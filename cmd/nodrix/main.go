@@ -263,16 +263,23 @@ func runAgent(ctx context.Context, path string) error {
 	}
 	defer j.Close()
 	var syncWorker func(context.Context)
-	t, tlsErr := tlsConfig(c.TLS, false)
-	if tlsErr == nil {
-		syncer, syncErr := agent.NewSyncer(j, agent.SyncConfig{URL: c.ControllerURL, JoinFile: c.JoinFile, TLS: t, RequestTimeout: time.Duration(c.RequestTimeout), PollInterval: time.Duration(c.PollInterval), EffectTimeout: time.Duration(c.EffectTimeout), Parallelism: c.Parallelism})
-		if syncErr == nil {
-			syncWorker = syncer.Run
-		} else {
-			slog.Warn("remote synchronization unavailable; local authority remains active", "reason", syncErr.Error())
-		}
+	if c.ControllerURL == "" {
+		// An explicitly local installation must not require a fictitious
+		// remote endpoint or missing TLS/join files. The same durable
+		// node identity, journal and authority fence still govern effects.
+		slog.Info("local-only operation configured", "node", c.Node)
 	} else {
-		slog.Warn("controller TLS configuration unavailable; local authority remains active", "reason", tlsErr.Error())
+		t, tlsErr := tlsConfig(c.TLS, false)
+		if tlsErr == nil {
+			syncer, syncErr := agent.NewSyncer(j, agent.SyncConfig{URL: c.ControllerURL, JoinFile: c.JoinFile, TLS: t, RequestTimeout: time.Duration(c.RequestTimeout), PollInterval: time.Duration(c.PollInterval), EffectTimeout: time.Duration(c.EffectTimeout), Parallelism: c.Parallelism})
+			if syncErr == nil {
+				syncWorker = syncer.Run
+			} else {
+				slog.Warn("remote synchronization unavailable; local authority remains active", "reason", syncErr.Error())
+			}
+		} else {
+			slog.Warn("controller TLS configuration unavailable; local authority remains active", "reason", tlsErr.Error())
+		}
 	}
 	local, l, e := localapi.Listen(c.Socket, bound(j.Local(agent.Policy{File: c.GrantFile}, time.Duration(c.EffectTimeout)), c.RequestBytes), func(uint32) bool { return true })
 	if e != nil {
