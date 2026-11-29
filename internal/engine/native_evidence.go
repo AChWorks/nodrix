@@ -15,7 +15,8 @@ type DirectionCounters struct {
 // or application upload/download. MTU is the observed interface setting,
 // not a measured path MTU or a claim that the adapter can change it.
 type NativeLinkReading struct {
-	Source         string            `json:"source"`
+	Source string `json:"source"`
+	// ArtifactSHA256 identifies the STL artifact used to verify link identity.
 	ArtifactSHA256 string            `json:"artifact_sha256"`
 	Interface      string            `json:"interface"`
 	IfIndex        int               `json:"ifindex"`
@@ -24,18 +25,12 @@ type NativeLinkReading struct {
 	Egress         DirectionCounters `json:"egress"`
 }
 
-// Keep the existing interface-name decoding contract, while optional
-// telemetry cannot invalidate an otherwise valid effect observation.
+// Preserve the existing status identity decoding contract. Do not use STL
+// GRE/IPIP totals: older producers lose absent/null availability upstream.
 type stlNativeStatus struct {
 	Interface     string          `json:"interface"`
 	IfIndex       json.RawMessage `json:"ifindex"`
 	Encapsulation json.RawMessage `json:"encapsulation"`
-	RXBytes       json.RawMessage `json:"rx_bytes"`
-	RXPackets     json.RawMessage `json:"rx_packets"`
-	RXErrors      json.RawMessage `json:"rx_errors"`
-	TXBytes       json.RawMessage `json:"tx_bytes"`
-	TXPackets     json.RawMessage `json:"tx_packets"`
-	TXErrors      json.RawMessage `json:"tx_errors"`
 }
 
 func positiveInt(raw json.RawMessage) *int {
@@ -54,10 +49,38 @@ func observedCounter(raw json.RawMessage) *uint64 {
 	return v
 }
 
+// Decode each optional layer independently. A malformed or absent field
+// cannot fabricate a zero or discard its valid siblings. stats64 is the
+// native 64-bit kernel counter source; no inference from legacy STL totals.
+func kernelDirection(raw json.RawMessage) DirectionCounters {
+	var d struct {
+		Bytes   json.RawMessage `json:"bytes"`
+		Packets json.RawMessage `json:"packets"`
+		Errors  json.RawMessage `json:"errors"`
+	}
+	if json.Unmarshal(raw, &d) != nil {
+		return DirectionCounters{}
+	}
+	return DirectionCounters{
+		Bytes: observedCounter(d.Bytes), Packets: observedCounter(d.Packets), Errors: observedCounter(d.Errors),
+	}
+}
+
+func kernelCounters(raw json.RawMessage) (ingress, egress DirectionCounters) {
+	var stats struct {
+		RX json.RawMessage `json:"rx"`
+		TX json.RawMessage `json:"tx"`
+	}
+	if json.Unmarshal(raw, &stats) != nil {
+		return ingress, egress
+	}
+	return kernelDirection(stats.RX), kernelDirection(stats.TX)
+}
+
 // Only called after the existing STL spec/kernel ownership readback has
-// independently matched. The optional upstream projection must also match
-// the interface name, index and native mode; otherwise no counters are
-// attributable to this resource. No second counter collection is necessary.
+// independently matched. The status projection must also match the
+// interface name, index and native mode. All counters and MTU come from
+// the same native inventory row, not the lossy status counter fields.
 func passiveNativeLink(status stlResult, k kernelLink, digest string) *NativeLinkReading {
 	if !status.Verified || status.Link.Encapsulation != "native" {
 		return nil
@@ -78,10 +101,10 @@ func passiveNativeLink(status stlResult, k kernelLink, digest string) *NativeLin
 		nativeIndex == nil || d.Interface != k.Name || *nativeIndex != *index {
 		return nil
 	}
+	ingress, egress := kernelCounters(k.Stats64)
 	return &NativeLinkReading{
-		Source: "stl_link_status", ArtifactSHA256: digest,
+		Source: "linux_ip_link_stats64", ArtifactSHA256: digest,
 		Interface: k.Name, IfIndex: *index, MTUBytes: positiveInt(k.MTU),
-		Ingress: DirectionCounters{Bytes: observedCounter(d.RXBytes), Packets: observedCounter(d.RXPackets), Errors: observedCounter(d.RXErrors)},
-		Egress:  DirectionCounters{Bytes: observedCounter(d.TXBytes), Packets: observedCounter(d.TXPackets), Errors: observedCounter(d.TXErrors)},
+		Ingress: ingress, Egress: egress,
 	}
 }

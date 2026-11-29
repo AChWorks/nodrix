@@ -29,8 +29,8 @@ type stlResult struct {
 	Removed   bool      `json:"removed"`
 	ID        string    `json:"link_id"`
 	Operation string    `json:"operation"`
-	// Optional upstream telemetry is decoded separately so a missing or
-	// incompatible counter projection cannot change effect admission.
+	// STL status supplies native identity, not trustworthy counter availability.
+	// Legacy producers can serialize missing kernel counters as zeros.
 	Gre   stlNativeStatus `json:"gre_state"`
 	IPIP  stlNativeStatus `json:"ipip_state"`
 	Error struct {
@@ -63,11 +63,12 @@ func (s STL) call(ctx context.Context, input []byte, args ...string) (stlResult,
 }
 
 type kernelLink struct {
-	Name  string          `json:"ifname"`
-	Alias string          `json:"ifalias"`
-	Index json.RawMessage `json:"ifindex"`
-	MTU   json.RawMessage `json:"mtu"`
-	Info  struct {
+	Name    string          `json:"ifname"`
+	Alias   string          `json:"ifalias"`
+	Index   json.RawMessage `json:"ifindex"`
+	MTU     json.RawMessage `json:"mtu"`
+	Stats64 json.RawMessage `json:"stats64"`
+	Info    struct {
 		Kind string `json:"info_kind"`
 		Data struct {
 			Local  string `json:"local"`
@@ -78,17 +79,37 @@ type kernelLink struct {
 	} `json:"linkinfo"`
 }
 
-func (s STL) kernel(ctx context.Context) ([]kernelLink, error) {
-	out, e := exec.CommandContext(ctx, s.IP, "-j", "-d", "link", "show").Output()
-	if e != nil {
-		return nil, e
+func readKernelLinks(ctx context.Context, run func(context.Context, ...string) ([]byte, error), withStats bool) ([]kernelLink, error) {
+	read := func(args ...string) ([]kernelLink, error) {
+		out, e := run(ctx, args...)
+		if e != nil {
+			return nil, e
+		}
+		var rows []kernelLink
+		e = json.Unmarshal(out, &rows)
+		return rows, e
 	}
-	var rows []kernelLink
-	e = json.Unmarshal(out, &rows)
-	return rows, e
+	if withStats {
+		// Extend the existing native identity inventory, not a second
+		// counter collector. Optional metrics must not block ordinary
+		// inspection when the installed ip cannot supply statistics.
+		rows, e := read("-j", "-d", "-s", "link", "show")
+		if e == nil {
+			return rows, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
+	return read("-j", "-d", "link", "show")
+}
+
+func (s STL) kernel(ctx context.Context, withStats bool) ([]kernelLink, error) {
+	return readKernelLinks(ctx, func(ctx context.Context, args ...string) ([]byte, error) {
+		return exec.CommandContext(ctx, s.IP, args...).Output()
+	}, withStats)
 }
 func (s STL) Inspect(ctx context.Context, v protocol.Resource) (Observation, error) {
-	l := v.Link
 	list, e := s.call(ctx, nil, "link", "list")
 	if e != nil {
 		return Observation{}, e
@@ -100,7 +121,7 @@ func (s STL) Inspect(ctx context.Context, v protocol.Resource) (Observation, err
 			break
 		}
 	}
-	rows, e := s.kernel(ctx)
+	rows, e := s.kernel(ctx, true)
 	if e != nil {
 		return Observation{}, e
 	}
@@ -123,6 +144,13 @@ func (s STL) Inspect(ctx context.Context, v protocol.Resource) (Observation, err
 	if e != nil {
 		return Observation{}, e
 	}
+	return nativeLinkObservation(status, k, v, s.Digest), nil
+}
+
+// Keep the existing effect identity predicates independent of optional
+// telemetry. Both the receipt and passive evidence use this same readback.
+func nativeLinkObservation(status stlResult, k *kernelLink, v protocol.Resource, digest string) Observation {
+	l := v.Link
 	exact := k != nil && status.Verified && status.Link.ID == v.Instance && status.Link.Backend == l.Backend && status.Link.Encapsulation == "native" && status.Link.Local == l.Local && status.Link.Peer == l.Peer
 	if exact {
 		d := k.Info.Data
@@ -140,9 +168,9 @@ func (s STL) Inspect(ctx context.Context, v protocol.Resource) (Observation, err
 	}
 	o := Observation{Present: true, Exact: exact, Owned: exact, Detail: "STL native local state inspected; peer traffic not measured"}
 	if exact {
-		o.PassiveLink = passiveNativeLink(status, *k, s.Digest)
+		o.PassiveLink = passiveNativeLink(status, *k, digest)
 	}
-	return o, nil
+	return o
 }
 func (s STL) Ensure(ctx context.Context, v protocol.Resource) error {
 	l := v.Link
@@ -184,7 +212,7 @@ func preflightRoutes(raw []byte) error {
 }
 
 func (s STL) Remove(ctx context.Context, v protocol.Resource) error {
-	links, e := s.kernel(ctx)
+	links, e := s.kernel(ctx, false)
 	if e != nil {
 		return NoEffect(e)
 	}
