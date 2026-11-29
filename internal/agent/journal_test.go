@@ -162,13 +162,28 @@ func TestConcurrentDisjointClaimsAndOwnership(t *testing.T) {
 			t.Fatal("disjoint effect blocked")
 		}
 	}
-	execute(t, j, cmd("conflict", "ensure", v3, 0), "remote", "rejected")
+	// The conflicting allocation shares an actual native-address write
+	// boundary. It must not cross the effect boundary while the first
+	// allocation is admitted; after release the durable claim rejects it.
+	conflictDone := make(chan result, 1)
+	go func() {
+		r, e := j.Execute(ctx, cmd("conflict", "ensure", v3, 0), "remote", nil)
+		conflictDone <- result{r, e}
+	}()
 	close(a.release)
 	for range 2 {
 		res := <-done
 		if res.e != nil || res.r.State != "verified" {
 			t.Fatalf("effect failed %+v", res)
 		}
+	}
+	select {
+	case res := <-conflictDone:
+		if res.e != nil || res.r.State != "rejected" {
+			t.Fatalf("overlapping allocation admitted: %+v", res)
+		}
+	case <-ctx.Done():
+		t.Fatal("overlapping allocation did not terminate after dependency released")
 	}
 	v4 := link("44444444444444444444444444444444", "10.0.2.1/30", "10.0.2.2/30")
 	a.mu.Lock()
