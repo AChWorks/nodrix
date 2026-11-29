@@ -37,11 +37,11 @@ func TestNativeRouteLifecycleAndForeignSlot(t *testing.T) {
 			if reflect.DeepEqual(args, []string{"-j", "-d", "-N", "-4", "route", "show", "table", "main", "exact", "192.0.2.2/32"}) {
 				return json.Marshal(rows)
 			}
-			if reflect.DeepEqual(args, []string{"-j", "-4", "address", "show", "dev", "lo"}) {
+			if reflect.DeepEqual(args, []string{"-j", "-4", "address", "show"}) {
 				if hasSource {
-					return []byte(`[{"ifname":"lo","addr_info":[{"family":"inet","local":"192.0.2.1","prefixlen":32}]}]`), nil
+					return []byte(`[{"ifname":"lo","flags":["LOOPBACK"],"addr_info":[{"family":"inet","local":"192.0.2.1","prefixlen":32}]}]`), nil
 				}
-				return []byte(`[{"ifname":"lo","addr_info":[]}]`), nil
+				return []byte(`[{"ifname":"lo","flags":["LOOPBACK"],"addr_info":[]}]`), nil
 			}
 			mutations = append(mutations, append([]string(nil), args...))
 			want := []string{"-4", "route", args[2], "192.0.2.2/32", "table", "main", "dev", "stltest", "src", "192.0.2.1", "proto", "static", "scope", "link", "metric", "20"}

@@ -70,22 +70,23 @@ type backhaulConfig struct {
 	ObserveInterval duration `json:"observe_interval"`
 }
 type agentConfig struct {
-	Node           string          `json:"node"`
-	Epoch          string          `json:"epoch"`
-	Journal        string          `json:"journal"`
-	Socket         string          `json:"socket"`
-	ControllerURL  string          `json:"controller_url"`
-	TLS            tlsFiles        `json:"tls"`
-	JoinFile       string          `json:"join_file"`
-	GrantFile      string          `json:"grant_file"`
-	RequestBytes   int64           `json:"request_bytes"`
-	RequestTimeout duration        `json:"request_timeout"`
-	PollInterval   duration        `json:"poll_interval"`
-	EffectTimeout  duration        `json:"effect_timeout"`
-	Parallelism    int             `json:"parallelism"`
-	STL            *engine.STL     `json:"stl"`
-	RouteBindings  bool            `json:"route_bindings"`
-	Backhaul       *backhaulConfig `json:"backhaul"`
+	Node             string          `json:"node"`
+	Epoch            string          `json:"epoch"`
+	Journal          string          `json:"journal"`
+	Socket           string          `json:"socket"`
+	ControllerURL    string          `json:"controller_url"`
+	TLS              tlsFiles        `json:"tls"`
+	JoinFile         string          `json:"join_file"`
+	GrantFile        string          `json:"grant_file"`
+	RequestBytes     int64           `json:"request_bytes"`
+	RequestTimeout   duration        `json:"request_timeout"`
+	PollInterval     duration        `json:"poll_interval"`
+	EffectTimeout    duration        `json:"effect_timeout"`
+	Parallelism      int             `json:"parallelism"`
+	STL              *engine.STL     `json:"stl"`
+	RouteBindings    bool            `json:"route_bindings"`
+	LogicalAddressIP string          `json:"logical_address_ip"`
+	Backhaul         *backhaulConfig `json:"backhaul"`
 }
 
 func config(path string, out any) error {
@@ -257,6 +258,12 @@ func runAgent(ctx context.Context, path string) error {
 			return errors.New("native route bindings require a configured STL adapter")
 		}
 		registry["route"] = engine.RouteBinding{STL: *c.STL}
+	}
+	if c.LogicalAddressIP != "" {
+		if !filepath.IsAbs(c.LogicalAddressIP) {
+			return errors.New("logical address adapter requires an absolute ip executable path")
+		}
+		registry["address"] = engine.LogicalAddress{IP: c.LogicalAddressIP}
 	}
 	if b := c.Backhaul; b != nil {
 		registry["backhaul"] = engine.Backhaul{Binary: b.Binary, Digest: b.Digest, Root: b.Root, Credentials: b.Credentials, Systemctl: b.Systemctl, SS: b.SS, Template: b.Template, TemplateDigest: b.TemplateDigest, EngineUID: b.EngineUID, EngineGID: b.EngineGID, ObserveInterval: time.Duration(b.ObserveInterval)}

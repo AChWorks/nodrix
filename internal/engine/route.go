@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/netip"
-	"os/exec"
 	"strconv"
 
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -26,11 +24,7 @@ func (r RouteBinding) ip(ctx context.Context, args ...string) ([]byte, error) {
 	if r.runIP != nil {
 		return r.runIP(ctx, args...)
 	}
-	out, err := exec.CommandContext(ctx, r.STL.IP, args...).Output()
-	if err != nil {
-		return nil, fmt.Errorf("native route %s: %w", args[0], err)
-	}
-	return out, nil
+	return nativeIP(ctx, r.STL.IP, args...)
 }
 
 func (r RouteBinding) link(ctx context.Context, id string) (string, error) {
@@ -137,27 +131,12 @@ func (r RouteBinding) slot(ctx context.Context, b *protocol.RouteBinding) (*rout
 }
 
 func (r RouteBinding) sourcePresent(ctx context.Context, source string) (bool, error) {
-	out, err := r.ip(ctx, "-j", "-4", "address", "show", "dev", "lo")
+	out, err := r.ip(ctx, "-j", "-4", "address", "show")
 	if err != nil {
 		return false, err
 	}
-	var rows []struct {
-		Name      string `json:"ifname"`
-		Addresses []struct {
-			Family string `json:"family"`
-			Local  string `json:"local"`
-			Prefix int    `json:"prefixlen"`
-		} `json:"addr_info"`
-	}
-	if err = json.Unmarshal(out, &rows); err != nil || len(rows) != 1 || rows[0].Name != "lo" {
-		return false, errors.New("cannot verify logical loopback address")
-	}
-	for _, a := range rows[0].Addresses {
-		if a.Family == "inet" && a.Local == source && a.Prefix == 32 {
-			return true, nil
-		}
-	}
-	return false, nil
+	_, usable, err := addressInventory(out, source)
+	return usable, err
 }
 
 func (r RouteBinding) Inspect(ctx context.Context, v protocol.Resource) (Observation, error) {

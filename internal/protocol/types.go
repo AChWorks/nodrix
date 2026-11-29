@@ -45,9 +45,15 @@ type Backhaul struct {
 	UDP        bool   `json:"udp,omitempty"`
 }
 
+// LogicalAddress is a stable, separately managed IPv4 loopback host address.
+// Its lifecycle is independent of any individual tunnel or route.
+type LogicalAddress struct {
+	IP string `json:"ip"`
+}
+
 // RouteBinding is one explicit native IPv4 host route to a logical peer.
-// The source address is separately provisioned and never modified by this
-// adapter. Independent metrics allow staged alternatives on the same peer.
+// The source may be NODRIX-managed or externally provisioned. The route
+// adapter does not change it. Independent metrics allow staged alternatives.
 type RouteBinding struct {
 	LinkID      string  `json:"link_id"`
 	Source      string  `json:"source"`
@@ -55,11 +61,12 @@ type RouteBinding struct {
 	Metric      *uint32 `json:"metric"`
 }
 type Resource struct {
-	Engine   string        `json:"engine"`
-	Instance string        `json:"instance"`
-	Link     *Link         `json:"link,omitempty"`
-	Backhaul *Backhaul     `json:"backhaul,omitempty"`
-	Route    *RouteBinding `json:"route,omitempty"`
+	Engine   string          `json:"engine"`
+	Instance string          `json:"instance"`
+	Link     *Link           `json:"link,omitempty"`
+	Backhaul *Backhaul       `json:"backhaul,omitempty"`
+	Route    *RouteBinding   `json:"route,omitempty"`
+	Address  *LogicalAddress `json:"address,omitempty"`
 }
 
 func (r Resource) Key() string { return r.Engine + ":" + r.Instance }
@@ -69,7 +76,7 @@ func (r Resource) Validate() error {
 	}
 	switch r.Engine {
 	case "stl":
-		if !linkPattern.MatchString(r.Instance) || r.Link == nil || r.Backhaul != nil || r.Route != nil {
+		if !linkPattern.MatchString(r.Instance) || r.Link == nil || r.Backhaul != nil || r.Route != nil || r.Address != nil {
 			return errors.New("STL link identity or payload invalid")
 		}
 		l := r.Link
@@ -90,7 +97,7 @@ func (r Resource) Validate() error {
 			return errors.New("invalid unicast underlay")
 		}
 	case "backhaul":
-		if r.Backhaul == nil || r.Link != nil || r.Route != nil {
+		if r.Backhaul == nil || r.Link != nil || r.Route != nil || r.Address != nil {
 			return errors.New("Backhaul payload required")
 		}
 		b := r.Backhaul
@@ -115,8 +122,16 @@ func (r Resource) Validate() error {
 		default:
 			return errors.New("invalid Backhaul role")
 		}
+	case "address":
+		if r.Address == nil || r.Link != nil || r.Backhaul != nil || r.Route != nil {
+			return errors.New("logical address payload required")
+		}
+		a, e := netip.ParseAddr(r.Address.IP)
+		if e != nil || !a.Is4() || !a.IsGlobalUnicast() {
+			return errors.New("logical address requires unicast IPv4")
+		}
 	case "route":
-		if r.Route == nil || r.Route.Metric == nil || r.Link != nil || r.Backhaul != nil || !linkPattern.MatchString(r.Route.LinkID) {
+		if r.Route == nil || r.Route.Metric == nil || r.Link != nil || r.Backhaul != nil || r.Address != nil || !linkPattern.MatchString(r.Route.LinkID) {
 			return errors.New("native STL route binding payload required")
 		}
 		a, e := netip.ParseAddr(r.Route.Source)

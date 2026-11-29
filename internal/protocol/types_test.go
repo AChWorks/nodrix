@@ -48,3 +48,21 @@ func TestRouteBindingRequiresExplicitHostAndMetric(t *testing.T) {
 		}
 	}
 }
+
+func TestLogicalAddressTypedPayload(t *testing.T) {
+	r := Resource{Engine: "address", Instance: "logical", Address: &LogicalAddress{IP: "192.0.2.1"}}
+	if e := r.Validate(); e != nil {
+		t.Fatal(e)
+	}
+	for _, ip := range []string{"127.0.0.1", "0.0.0.0", "224.0.0.1", "192.0.2.1/32", "2001:db8::1"} {
+		r.Address.IP = ip
+		if e := r.Validate(); e == nil {
+			t.Fatal("invalid logical IP", ip)
+		}
+	}
+	r.Address.IP = "192.0.2.1"
+	r.Link = &Link{}
+	if e := r.Validate(); e == nil {
+		t.Fatal("mixed payload admitted")
+	}
+}

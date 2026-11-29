@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"syscall"
 
@@ -23,7 +24,7 @@ import (
 var schema string
 
 type held struct {
-	mu   sync.Mutex
+	mu   sync.RWMutex
 	refs int
 }
 type Journal struct {
@@ -175,7 +176,7 @@ func (j *Journal) init(ctx context.Context) error {
 	}
 	return tx.Commit()
 }
-func (j *Journal) lockResource(key string) func() {
+func (j *Journal) lockResource(key string, exclusive bool) func() {
 	j.locksMu.Lock()
 	h := j.locks[key]
 	if h == nil {
@@ -184,9 +185,17 @@ func (j *Journal) lockResource(key string) func() {
 	}
 	h.refs++
 	j.locksMu.Unlock()
-	h.mu.Lock()
+	if exclusive {
+		h.mu.Lock()
+	} else {
+		h.mu.RLock()
+	}
 	return func() {
-		h.mu.Unlock()
+		if exclusive {
+			h.mu.Unlock()
+		} else {
+			h.mu.RUnlock()
+		}
 		j.locksMu.Lock()
 		h.refs--
 		if h.refs == 0 {
@@ -195,6 +204,37 @@ func (j *Journal) lockResource(key string) func() {
 		j.locksMu.Unlock()
 	}
 }
+
+// Acquire resource and shared network dependencies in a single deterministic
+// order. Readers of a common link/address can run concurrently; removal or
+// allocation of the dependency itself needs its exclusive lock.
+func (j *Journal) lockOperation(v protocol.Resource) func() {
+	requests := map[string]bool{v.Key(): true}
+	if v.Route != nil {
+		requests["stl:"+v.Route.LinkID] = false
+	}
+	for _, ip := range localAddressUses(v) {
+		requests[engine.LocalAddressClaim(ip)] = false
+	}
+	if ip := allocatedAddress(v); ip != "" {
+		requests[engine.LocalAddressClaim(ip)] = true
+	}
+	keys := make([]string, 0, len(requests))
+	for key := range requests {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	unlocks := make([]func(), 0, len(keys))
+	for _, key := range keys {
+		unlocks = append(unlocks, j.lockResource(key, requests[key]))
+	}
+	return func() {
+		for i := len(unlocks) - 1; i >= 0; i-- {
+			unlocks[i]()
+		}
+	}
+}
+
 func readState(ctx context.Context, tx *sql.Tx, key string) (resourceState, error) {
 	var s resourceState
 	e := tx.QueryRowContext(ctx, "SELECT fence,local_authority,managed,spec,pending FROM resources WHERE key=?", key).Scan(&s.Fence, &s.Local, &s.Managed, &s.Spec, &s.Pending)
@@ -257,13 +297,7 @@ func (j *Journal) Execute(ctx context.Context, c protocol.Command, source string
 		return empty, errors.New("invalid or foreign command envelope")
 	}
 	a, adapterErr := j.adapters.For(c.Resource)
-	// Route operations coordinate with the exact STL dependency. A link
-	// cannot be removed concurrently with admission of a dependent route.
-	if c.Resource.Route != nil {
-		unlockLink := j.lockResource("stl:" + c.Resource.Route.LinkID)
-		defer unlockLink()
-	}
-	unlock := j.lockResource(c.Resource.Key())
+	unlock := j.lockOperation(c.Resource)
 	defer unlock()
 	if authorize != nil {
 		if e := authorize(c); e != nil {
@@ -365,6 +399,15 @@ func (j *Journal) Execute(ctx context.Context, c protocol.Command, source string
 		}
 		if !errors.Is(e, sql.ErrNoRows) {
 			return empty, e
+		}
+	}
+	if c.Action == "ensure" || c.Action == "adopt" || c.Action == "remove" {
+		conflict, err := checkAddressDependencies(ctx, tx, c)
+		if err != nil {
+			return empty, err
+		}
+		if conflict != "" {
+			return reject(conflict)
 		}
 	}
 	if c.Action == "release" && len(s.Spec) > 0 && !sameSpec(s.Spec, c.Resource) {
@@ -562,23 +605,23 @@ func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command,
 	if e != nil || (!o.Exact && !(o.Present && o.Owned)) {
 		return terminal(ctx, tx, c, source, s, "rejected", "pending effect still unknown or drifted; claims retained")
 	}
-	// Linux route metadata has no NODRIX-specific creation receipt. An
-	// exact route after an interrupted first add could be a concurrent
-	// identical native writer. Preserve the route, but do not infer
+	// Native route/address metadata has no NODRIX-specific creation receipt. An
+	// exact native effect after an interrupted first add could be a concurrent
+	// identical native writer. Preserve the effect, but do not infer
 	// ownership from its attributes. Explicit adoption resolves this.
-	if old.Resource.Engine == "route" && old.Action == "ensure" && !s.Managed && o.Present {
+	if (old.Resource.Engine == "route" || old.Resource.Engine == "address") && old.Action == "ensure" && !s.Managed && o.Present {
 		if e = finishResource(ctx, tx, old, false); e != nil {
 			return protocol.Receipt{}, e
 		}
 		if _, e = tx.ExecContext(ctx, "DELETE FROM claims WHERE resource=?", old.Resource.Key()); e != nil {
 			return protocol.Receipt{}, e
 		}
-		prior := receipt(old, s, "rejected", "route exists but first creation ownership unproven; explicitly adopt after exact readback")
+		prior := receipt(old, s, "rejected", "native resource exists but first creation ownership unproven; explicitly adopt after exact readback")
 		prior.Observed = observed(o)
 		if e = updateReceipt(ctx, tx, prior); e != nil {
 			return protocol.Receipt{}, e
 		}
-		return terminal(ctx, tx, c, source, s, "verified", "ambiguous route creation resolved without claiming or removing the route")
+		return terminal(ctx, tx, c, source, s, "verified", "ambiguous native creation resolved without claiming or removing the resource")
 	}
 	if o.Present && o.Owned && !o.Exact {
 		// The adapter proves the partial artifacts are ours, not that the

@@ -18,7 +18,7 @@ import (
 )
 
 // Opt-in, isolated guest-only proof using the existing verified STL link.
-// The logical source is an external fixture, not a product-owned address.
+// A journal-owned logical source and both routes are exercised together.
 // No Controller credentials, Backhaul, public listener or remote effects.
 func TestNativeRouteBindingLifecycle(t *testing.T) {
 	if os.Getenv("NODRIX_TEST_NATIVE_ROUTE") != "1" {
@@ -94,7 +94,8 @@ func TestNativeRouteBindingLifecycle(t *testing.T) {
 			t.Fatal(o, e)
 		}
 	}
-	run("-4", "address", "add", source+"/32", "dev", "lo")
+	address := protocol.Resource{Engine: "address", Instance: "logical-source", Address: &protocol.LogicalAddress{IP: source}}
+	addressAdapter := engine.LogicalAddress{IP: "/usr/sbin/ip"}
 	// If any effect fails, retain the exact fixture address and journal for
 	// safe reconciliation rather than deleting potentially unknown state.
 	clean := false
@@ -103,7 +104,7 @@ func TestNativeRouteBindingLifecycle(t *testing.T) {
 			t.Log("fixture retained on failure; inspect exact journal and route before cleanup")
 		}
 	}()
-	registry := engine.Registry{"route": adapter}
+	registry := engine.Registry{"route": adapter, "address": addressAdapter}
 	path := filepath.Join(dir, "journal.db")
 	j, e := Open(ctx, path, "route-fixture", "stage-b", registry)
 	if e != nil {
@@ -123,15 +124,27 @@ func TestNativeRouteBindingLifecycle(t *testing.T) {
 		}
 		t.Logf("%s: %s %s", id, r.State, r.Detail)
 	}
+	do("address-take", "takeover", address, 0)
+	do("address-add", "ensure", address, 1)
+	t.Log("actual logical source:", string(run("-j", "-4", "address", "show", "dev", "lo")))
 	do("primary-take", "takeover", p, 0)
 	do("primary-add", "ensure", p, 1)
 	do("primary-reapply", "ensure", p, 1)
 	do("alternate-take", "takeover", alt, 0)
 	do("alternate-add", "ensure", alt, 1)
 	t.Log("actual two metric slots:", string(run("-j", "-d", "-N", "-4", "route", "show", "table", "main", "exact", dest+"/32")))
-	// Simulated external loss of an already proven owned route. The
-	// alternate is untouched. Reopen the actual SQLite journal and repair.
-	if e = adapter.Remove(ctx, p); e != nil {
+	// The address is shared by both paths; its removal must not erase
+	// active routes. Simulate volatile kernel state loss, not a real reboot.
+	c := protocol.Command{Version: protocol.Version, ID: "address-dependency", Node: "route-fixture", Epoch: "stage-b", Actor: "local-uid:0", Action: "remove", Resource: address, Fence: 1}
+	if r, err := j.Execute(ctx, c, "local", nil); err != nil || r.State != "rejected" {
+		t.Fatal("dependent logical address removal admitted", r, err)
+	}
+	for _, v := range []protocol.Resource{p, alt} {
+		if e = adapter.Remove(ctx, v); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if e = addressAdapter.Remove(ctx, address); e != nil {
 		t.Fatal(e)
 	}
 	j.Close()
@@ -140,7 +153,9 @@ func TestNativeRouteBindingLifecycle(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	do("address-recover", "ensure", address, 1)
 	do("primary-recover", "ensure", p, 1)
+	do("alternate-recover", "ensure", alt, 1)
 	do("primary-remove", "remove", p, 1)
 	o, e := adapter.Inspect(ctx, alt)
 	if e != nil || !o.Present || !o.Exact {
@@ -153,7 +168,10 @@ func TestNativeRouteBindingLifecycle(t *testing.T) {
 			t.Fatal(o, e)
 		}
 	}
-	run("-4", "address", "del", source+"/32", "dev", "lo")
+	do("address-remove", "remove", address, 1)
+	if o, err := addressAdapter.Inspect(ctx, address); err != nil || o.Present || !o.Exact {
+		t.Fatal("logical address not absent", o, err)
+	}
 	clean = true
-	t.Log("exact native routes removed; fixture address removed; journal retained")
+	t.Log("exact native routes and managed logical address removed; journal retained")
 }
