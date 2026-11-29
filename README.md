@@ -1,0 +1,18 @@
+# NODRIX
+
+**Unified Network Orchestration** — an AChWorks project.
+
+NODRIX is intended to unify Linux node, tunnel, private link, service, path selection, monitoring, recovery and DNS/CDN management for human and AI operators. Independent engines carry traffic; a coherent management layer coordinates them.
+
+The project is currently in architecture discovery. No working runtime, supported release, finalized stack or distribution license is claimed.
+
+## Project map
+
+- [Project specification](docs/PROJECT-SPEC.md) — canonical product intent, requirements and provisional architecture boundary.
+- [Issues](https://github.com/AChWorks/nodrix/issues) — current work, evidence, architecture decisions and acceptance.
+- [AChWorks descriptor](achworks.yaml) — discovery metadata.
+- [Koinon](https://github.com/AChWorks/koinon) — relevant ecosystem engineering contracts and project intake.
+
+Start with the specification and active Issue. Do not start product implementation before the architecture decision gate. Keep code/behavior changes subject to independent review, respect repository mutation scope and obtain Owner approval for user-visible UX and consequential decisions. Related repositories are read-only unless expressly authorized.
+
+Installation instructions will follow a validated implementation. No production deployment or release exists yet.

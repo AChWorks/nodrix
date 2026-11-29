@@ -1,0 +1,17 @@
+# Descriptor guidance: https://github.com/AChWorks/koinon/blob/main/docs/descriptor.md
+schemaVersion: achworks.dev/v1alpha1
+kind: Product
+metadata:
+  name: nodrix
+  title: NODRIX
+  description: Unified network, node, tunnel and service orchestration.
+spec:
+  type: network-orchestration
+  lifecycle: planned
+  system: nodrix
+  ownership: AChWorks
+  documentation:
+    path: docs/PROJECT-SPEC.md
+  source:
+    repository: AChWorks/nodrix
+    url: https://github.com/AChWorks/nodrix
