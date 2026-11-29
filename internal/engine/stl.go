@@ -1,0 +1,174 @@
+package engine
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"os/exec"
+	"strings"
+
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+type STL struct{ Binary, IP, Digest string }
+type stlLink struct {
+	ID, Backend, Encapsulation string
+	Local                      string `json:"local_address"`
+	Peer                       string `json:"peer_address"`
+}
+type stlResult struct {
+	Schema    int       `json:"schema_version"`
+	Links     []stlLink `json:"links"`
+	Link      stlLink   `json:"link"`
+	Verified  bool      `json:"interface_verified"`
+	Changed   bool      `json:"changed"`
+	Removed   bool      `json:"removed"`
+	ID        string    `json:"link_id"`
+	Operation string    `json:"operation"`
+	Gre       struct {
+		Interface string `json:"interface"`
+	} `json:"gre_state"`
+	IPIP struct {
+		Interface string `json:"interface"`
+	} `json:"ipip_state"`
+	Error struct {
+		Code   string `json:"code"`
+		Reason string `json:"reason_code"`
+	} `json:"error"`
+}
+
+func (s STL) call(ctx context.Context, input []byte, args ...string) (stlResult, error) {
+	var r stlResult
+	if e := verifyBinary(s.Binary, s.Digest); e != nil {
+		return r, e
+	}
+	cmd := exec.CommandContext(ctx, s.Binary, append(args, "--json")...)
+	cmd.Stdin = bytes.NewReader(input)
+	out, e := cmd.Output()
+	decode := json.Unmarshal(out, &r)
+	if e != nil {
+		// STL promises redacted machine error fields. Keep stage/code; don't
+		// include raw stderr or arbitrary receiver handoff/credential content.
+		if decode == nil && r.Schema == 1 && r.Error.Code != "" {
+			return r, fmt.Errorf("STL %s: %s / %s", strings.Join(args[:2], " "), r.Error.Code, r.Error.Reason)
+		}
+		return r, fmt.Errorf("STL %s: %w", args[0], e)
+	}
+	if decode != nil || r.Schema != 1 {
+		return r, errors.New("unsupported STL machine response")
+	}
+	return r, nil
+}
+
+type kernelLink struct {
+	Alias string `json:"ifalias"`
+	Info  struct {
+		Kind string `json:"info_kind"`
+		Data struct {
+			Local  string `json:"local"`
+			Remote string `json:"remote"`
+			IKey   string `json:"ikey"`
+			OKey   string `json:"okey"`
+		} `json:"info_data"`
+	} `json:"linkinfo"`
+}
+
+func (s STL) kernel(ctx context.Context) ([]kernelLink, error) {
+	out, e := exec.CommandContext(ctx, s.IP, "-j", "-d", "link", "show").Output()
+	if e != nil {
+		return nil, e
+	}
+	var rows []kernelLink
+	e = json.Unmarshal(out, &rows)
+	return rows, e
+}
+func (s STL) Inspect(ctx context.Context, v protocol.Resource) (Observation, error) {
+	l := v.Link
+	list, e := s.call(ctx, nil, "link", "list")
+	if e != nil {
+		return Observation{}, e
+	}
+	found := false
+	for _, x := range list.Links {
+		if x.ID == v.Instance {
+			found = true
+			break
+		}
+	}
+	rows, e := s.kernel(ctx)
+	if e != nil {
+		return Observation{}, e
+	}
+	var k *kernelLink
+	for i := range rows {
+		if rows[i].Alias == "stl:"+v.Instance {
+			if k != nil {
+				return Observation{}, errors.New("duplicate STL kernel identity")
+			}
+			k = &rows[i]
+		}
+	}
+	if !found {
+		if k != nil {
+			return Observation{true, false, "unclaimed live STL kernel resource"}, nil
+		}
+		return Observation{false, true, "STL state and owned kernel alias absent"}, nil
+	}
+	status, e := s.call(ctx, nil, "link", "status", v.Instance)
+	if e != nil {
+		return Observation{}, e
+	}
+	exact := k != nil && status.Verified && status.Link.ID == v.Instance && status.Link.Backend == l.Backend && status.Link.Encapsulation == "native" && status.Link.Local == l.Local && status.Link.Peer == l.Peer
+	if exact {
+		d := k.Info.Data
+		exact = k.Info.Kind == l.Backend && d.Local == l.UnderlayLocal && d.Remote == l.UnderlayPeer
+		if l.Backend == "gre" {
+			if l.Key == nil {
+				exact = exact && d.IKey == "" && d.OKey == ""
+			} else {
+				var a [4]byte
+				binary.BigEndian.PutUint32(a[:], *l.Key)
+				key := netip.AddrFrom4(a).String()
+				exact = exact && d.IKey == key && d.OKey == key
+			}
+		}
+	}
+	return Observation{true, exact, "STL native local state inspected; peer traffic not measured"}, nil
+}
+func (s STL) Ensure(ctx context.Context, v protocol.Resource) error {
+	l := v.Link
+	link := map[string]any{"id": v.Instance, "backend": l.Backend, "encapsulation": "native", "underlay": map[string]string{"local": l.UnderlayLocal, "peer": l.UnderlayPeer}, "addresses": map[string]string{"local": l.Local, "peer": l.Peer}}
+	if l.Backend == "gre" && l.Key != nil {
+		link["gre"] = map[string]any{"key_enabled": true, "key": *l.Key}
+	}
+	raw, e := json.Marshal(map[string]any{"schema_version": 1, "link": link})
+	if e != nil {
+		return e
+	}
+	r, e := s.call(ctx, raw, "link", "ensure", "--stdin")
+	if e != nil {
+		return e
+	}
+	if r.ID != v.Instance || r.Operation != "link_ensure" || r.Removed {
+		return errors.New("unexpected STL ensure receipt")
+	}
+	return nil
+}
+func (s STL) Remove(ctx context.Context, v protocol.Resource) error {
+	r, e := s.call(ctx, nil, "link", "remove", v.Instance, "--confirm", v.Instance)
+	if e != nil {
+		return e
+	}
+	if r.ID != v.Instance || r.Operation != "link_remove" || !r.Removed {
+		return errors.New("unexpected STL removal receipt")
+	}
+	return nil
+}
+
+// STL owns its own native kernel claims; its canonical locked engine
+// rejects overlapping address/interface/backend resources.
+func (s STL) Claims(v protocol.Resource) []string { return nil }

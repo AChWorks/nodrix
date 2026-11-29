@@ -1,0 +1,163 @@
+package controller
+
+import (
+	"errors"
+	"log/slog"
+	"net/http"
+
+	"github.com/AChWorks/nodrix/internal/localapi"
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+func sendError(w http.ResponseWriter, e error) {
+	switch {
+	case errors.Is(e, ErrDenied):
+		localapi.Error(w, http.StatusForbidden, e)
+	case errors.Is(e, ErrConflict):
+		localapi.Error(w, http.StatusConflict, e)
+	default:
+		// DB details may include DSN or payload. Report class with correlation
+		// via operation ID at caller; do not expose arbitrary SQL diagnostics.
+		slog.Error("controller request failed", "class", "storage_or_validation", "error_type", errors.Unwrap(e) != nil)
+		localapi.Error(w, http.StatusUnprocessableEntity, errors.New("request not admitted; inspect operation identity and controller state"))
+	}
+}
+func (s *Store) Local() http.Handler {
+	m := http.NewServeMux()
+	m.HandleFunc("POST /v1/nodes/register", func(w http.ResponseWriter, r *http.Request) {
+		var v protocol.NodeRegistration
+		if e := localapi.Decode(r, &v); e != nil {
+			localapi.Error(w, 400, errors.New("invalid registration"))
+			return
+		}
+		if e := s.Register(r.Context(), v); e != nil {
+			sendError(w, e)
+			return
+		}
+		localapi.JSON(w, 201, map[string]string{"node": v.Node})
+	})
+	m.HandleFunc("POST /v1/nodes/{node}/revoke", func(w http.ResponseWriter, r *http.Request) {
+		if e := s.Revoke(r.Context(), r.PathValue("node")); e != nil {
+			sendError(w, e)
+			return
+		}
+		localapi.JSON(w, 200, map[string]bool{"revoked": true})
+	})
+	m.HandleFunc("POST /v1/jobs", func(w http.ResponseWriter, r *http.Request) {
+		var c protocol.Command
+		if e := localapi.Decode(r, &c); e != nil {
+			localapi.Error(w, 400, errors.New("invalid operation JSON"))
+			return
+		}
+		if e := s.Enqueue(r.Context(), c, localapi.Actor(r.Context())); e != nil {
+			sendError(w, e)
+			return
+		}
+		localapi.JSON(w, 202, map[string]string{"id": c.ID})
+	})
+	m.HandleFunc("GET /v1/jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
+		j, e := s.Job(r.Context(), r.PathValue("id"))
+		if e != nil {
+			sendError(w, e)
+			return
+		}
+		localapi.JSON(w, 200, j)
+	})
+	m.HandleFunc("GET /v1/authority", func(w http.ResponseWriter, r *http.Request) {
+		a, e := s.Authority(r.Context(), r.URL.Query().Get("node"), r.URL.Query().Get("resource"))
+		if e != nil {
+			sendError(w, e)
+			return
+		}
+		localapi.JSON(w, 200, a)
+	})
+	return m
+}
+func (s *Store) Remote() http.Handler {
+	m := http.NewServeMux()
+	cert := func(r *http.Request) string {
+		if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 {
+			return ""
+		}
+		return protocol.Digest(r.TLS.PeerCertificates[0].Raw)
+	}
+	auth := func(w http.ResponseWriter, r *http.Request) (string, bool) {
+		if cert(r) == "" {
+			sendError(w, ErrDenied)
+			return "", false
+		}
+		n, e := s.Authenticate(r.Context(), cert(r))
+		if e != nil {
+			sendError(w, e)
+			return "", false
+		}
+		return n, true
+	}
+	m.HandleFunc("POST /v1/join", func(w http.ResponseWriter, r *http.Request) {
+		if cert(r) == "" {
+			sendError(w, ErrDenied)
+			return
+		}
+		var j protocol.Join
+		if e := localapi.Decode(r, &j); e != nil {
+			localapi.Error(w, 400, errors.New("invalid join"))
+			return
+		}
+		v, e := s.Join(r.Context(), cert(r), j)
+		if e != nil {
+			sendError(w, e)
+			return
+		}
+		localapi.JSON(w, 200, v)
+	})
+	m.HandleFunc("GET /v1/session", func(w http.ResponseWriter, r *http.Request) {
+		if n, ok := auth(w, r); ok {
+			localapi.JSON(w, 200, protocol.JoinResult{Version: protocol.Version, Node: n, Epoch: s.epoch})
+		}
+	})
+	m.HandleFunc("GET /v1/poll", func(w http.ResponseWriter, r *http.Request) {
+		n, ok := auth(w, r)
+		if !ok {
+			return
+		}
+		p, e := s.Poll(r.Context(), n)
+		if e != nil {
+			sendError(w, e)
+			return
+		}
+		localapi.JSON(w, 200, p)
+	})
+	m.HandleFunc("POST /v1/receipt", func(w http.ResponseWriter, r *http.Request) {
+		n, ok := auth(w, r)
+		if !ok {
+			return
+		}
+		var v protocol.Receipt
+		if e := localapi.Decode(r, &v); e != nil {
+			localapi.Error(w, 400, errors.New("invalid receipt"))
+			return
+		}
+		if e := s.AcceptReceipt(r.Context(), n, v); e != nil {
+			sendError(w, e)
+			return
+		}
+		localapi.JSON(w, 200, map[string]bool{"accepted": true})
+	})
+	m.HandleFunc("POST /v1/local-evidence", func(w http.ResponseWriter, r *http.Request) {
+		n, ok := auth(w, r)
+		if !ok {
+			return
+		}
+		var v protocol.LocalEvidence
+		if e := localapi.Decode(r, &v); e != nil {
+			localapi.Error(w, 400, errors.New("invalid local evidence"))
+			return
+		}
+		if e := s.AcceptLocal(r.Context(), n, v); e != nil {
+			sendError(w, e)
+			return
+		}
+		localapi.JSON(w, 200, map[string]bool{"accepted": true})
+	})
+	return m
+}

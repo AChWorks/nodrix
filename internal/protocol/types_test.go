@@ -1,0 +1,27 @@
+package protocol
+
+import "testing"
+
+func TestTypedOperationAndFingerprint(t *testing.T) {
+	r := Resource{Engine: "stl", Instance: "lnk_0123456789abcdef0123456789abcdef", Link: &Link{Backend: "gre", UnderlayLocal: "192.0.2.1", UnderlayPeer: "192.0.2.2", Local: "10.0.0.1/30", Peer: "10.0.0.2/30"}}
+	c := Command{Version: Version, ID: "op", Node: "node", Epoch: "epoch", Actor: "local-uid:0", Action: "ensure", Resource: r}
+	if e := c.Validate(); e != nil {
+		t.Fatal(e)
+	}
+	receipt := NewReceipt(c, "verified", "observed")
+	if !receipt.Match(c) {
+		t.Fatal("receipt not bound")
+	}
+	c.Fence++
+	if receipt.Match(c) {
+		t.Fatal("stale receipt accepted")
+	}
+	c.Action = "shell"
+	if c.Validate() == nil {
+		t.Fatal("arbitrary action admitted")
+	}
+	r.Instance = "../foreign"
+	if r.Validate() == nil {
+		t.Fatal("path-like resource identity admitted")
+	}
+}

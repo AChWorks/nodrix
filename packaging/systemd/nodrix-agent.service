@@ -1,0 +1,18 @@
+[Unit]
+Description=NODRIX node-local typed executor
+After=network-online.target simple-tun-link-restore.service
+Wants=network-online.target
+[Service]
+# STL's supported CLI owns privileged kernel and persistence operations.
+# Controller never sends arbitrary shell commands; the Agent admits typed
+# local effects only. Backhaul itself runs as a separate unprivileged user.
+User=root
+Group=nodrix-local
+RuntimeDirectory=nodrix-agent
+RuntimeDirectoryMode=0750
+ExecStart=/usr/local/bin/nodrix agent -config /etc/nodrix/agent.json
+Restart=on-failure
+RestartSec=2s
+UMask=0077
+[Install]
+WantedBy=multi-user.target
