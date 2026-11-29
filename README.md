@@ -4,7 +4,7 @@
 
 NODRIX is intended to unify Linux node, tunnel, private link, service, path selection, monitoring, recovery and DNS/CDN management for human and AI operators. Independent engines carry traffic; a coherent management layer coordinates them.
 
-The architectural direction is accepted; the next step is scoped implementation validation. No working runtime or supported release is claimed; exact implementation dependencies and support profiles remain evidence-led. The Owner selected GNU AGPL v3.0 for NODRIX; formal license publication and third-party distribution compliance remain to be finalized before software distribution.
+The architecture design is accepted and closed; the next step is Stage A decision validation under scoped authorization. No working runtime or supported release is claimed; exact implementation dependencies and support profiles remain evidence-led. The Owner selected GNU AGPL v3.0 for NODRIX; formal license publication and third-party distribution compliance remain to be finalized before software distribution.
 
 ## Project map
 
