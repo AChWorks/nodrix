@@ -27,7 +27,7 @@ func TestBackhaulReleaseLoopback(t *testing.T) {
 
 // Wildcard sockets are deliberately not opened on the shared Dev host.
 // This fixture must run in an explicitly isolated network namespace with
-// only loopback interfaces; the guard is test-only, never runtime policy.
+// only loopback connectivity; the guard is test-only, never runtime policy.
 func TestBackhaulReleaseWildcardIsolated(t *testing.T) {
 	if os.Getenv("NODRIX_TEST_BACKHAUL_ISOLATED_WILDCARD") != "1" {
 		t.Skip("requires an authorized loopback-only network namespace")
@@ -36,10 +36,21 @@ func TestBackhaulReleaseWildcardIsolated(t *testing.T) {
 	if err != nil || len(interfaces) == 0 {
 		t.Fatal("cannot establish isolated network fixture", err)
 	}
+	loopbackUp := false
 	for _, iface := range interfaces {
-		if iface.Flags&net.FlagLoopback == 0 {
-			t.Fatal("refusing wildcard test outside loopback-only network namespace")
+		if iface.Flags&net.FlagLoopback != 0 {
+			loopbackUp = loopbackUp || iface.Flags&net.FlagUp != 0
+			continue
 		}
+		// Linux may instantiate default inactive GRE/IPIP interfaces even
+		// in a fresh namespace. They must have no addresses and be down.
+		addrs, err := iface.Addrs()
+		if err != nil || len(addrs) != 0 || iface.Flags&net.FlagUp != 0 {
+			t.Fatalf("refusing wildcard test with non-loopback connectivity on %s", iface.Name)
+		}
+	}
+	if !loopbackUp {
+		t.Fatal("isolated test requires an active loopback")
 	}
 	testBackhaulReleaseLoopback(t, "wildcard")
 }
