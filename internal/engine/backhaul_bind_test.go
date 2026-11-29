@@ -43,14 +43,14 @@ func TestBackhaulListenerReadbackScopesAndOwners(t *testing.T) {
 		ok        bool
 		detail    string
 	}{
-		{"waiting for peer", control, true, "awaits peer"},
+		{"waiting for peer", control, true, "entry listener absent, peer handshake and service reachability not measured"},
 		{"fully bound", control + entry + udp, true, "peer payload"},
 		{"foreign wildcard overlapping entry", control + "tcp LISTEN 0 8 *:9001 *:* users:((\"other\",pid=456,fd=3))\n", false, "foreign"},
 		{"unknown PID", control + "tcp LISTEN 0 8 127.0.0.1:9001 0.0.0.0:*\n", false, "unverified"},
 		{"shared socket", strings.Replace(control, "fd=3))", "fd=3),(\"other\",pid=456,fd=6))", 1), false, "foreign"},
 		{"scoped owned bind is not exact", strings.Replace(control, "*:9000", "[::]%eth0:9000", 1), false, "scope"},
 		{"specific owned instead of wildcard", strings.Replace(control, "*:9000", "127.0.0.1:9000", 1), false, "scope"},
-		{"disjoint unrelated socket", control + "tcp LISTEN 0 8 127.0.0.2:9001 0.0.0.0:* users:((\"other\",pid=456,fd=3))\n", true, "awaits peer"},
+		{"disjoint unrelated socket", control + "tcp LISTEN 0 8 127.0.0.2:9001 0.0.0.0:* users:((\"other\",pid=456,fd=3))\n", true, "entry listener absent, peer handshake and service reachability not measured"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ok, detail := inspectBackhaulListeners(tc.raw, v, 123)

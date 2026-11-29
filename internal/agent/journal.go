@@ -110,7 +110,7 @@ func (j *Journal) init(ctx context.Context) error {
 	if e = tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); e != nil {
 		return e
 	}
-	if version != 0 && version != 1 {
+	if version != 0 && version != 1 && version != 2 {
 		return errors.New("unsupported journal schema; explicit migration required")
 	}
 	if version == 0 {
@@ -125,7 +125,25 @@ func (j *Journal) init(ctx context.Context) error {
 	if _, e = tx.ExecContext(ctx, schema); e != nil {
 		return e
 	}
-	if _, e = tx.ExecContext(ctx, "PRAGMA user_version=1"); e != nil {
+	// Version 1 used one flat identifier namespace. Migrate the existing
+	// keys and pending references together without touching wire IDs, receipt
+	// bytes, outbox order, claims, fingerprints or ownership.
+	if version == 1 {
+		var missing int
+		if e = tx.QueryRowContext(ctx, "SELECT count(*) FROM resources r LEFT JOIN operations o ON o.id=r.pending WHERE r.pending IS NOT NULL AND o.id IS NULL").Scan(&missing); e != nil {
+			return e
+		}
+		if missing != 0 {
+			return errors.New("inconsistent pending operation during journal migration")
+		}
+		if _, e = tx.ExecContext(ctx, "UPDATE resources SET pending=(SELECT source||':'||id FROM operations WHERE id=resources.pending) WHERE pending IS NOT NULL"); e != nil {
+			return e
+		}
+		if _, e = tx.ExecContext(ctx, "UPDATE operations SET id=source||':'||id"); e != nil {
+			return e
+		}
+	}
+	if _, e = tx.ExecContext(ctx, "PRAGMA user_version=2"); e != nil {
 		return e
 	}
 	if _, e = tx.ExecContext(ctx, "INSERT INTO identity(singleton,node,epoch) VALUES(1,?,?) ON CONFLICT DO NOTHING", j.node, j.epoch); e != nil {
@@ -138,15 +156,20 @@ func (j *Journal) init(ctx context.Context) error {
 	if node != j.node || epoch != j.epoch {
 		return errors.New("node journal identity mismatch; explicit recovery required")
 	}
-	rows, e := tx.QueryContext(ctx, "SELECT command FROM operations WHERE state='pending'")
+	rows, e := tx.QueryContext(ctx, "SELECT source,command FROM operations WHERE state='pending'")
 	if e != nil {
 		return e
 	}
-	var pending []protocol.Command
+	type pendingOperation struct {
+		source  string
+		command protocol.Command
+	}
+	var pending []pendingOperation
 	for rows.Next() {
 		var b []byte
 		var c protocol.Command
-		if e = rows.Scan(&b); e != nil {
+		var source string
+		if e = rows.Scan(&source, &b); e != nil {
 			rows.Close()
 			return e
 		}
@@ -154,23 +177,24 @@ func (j *Journal) init(ctx context.Context) error {
 			rows.Close()
 			return e
 		}
-		pending = append(pending, c)
+		pending = append(pending, pendingOperation{source, c})
 	}
 	e = rows.Err()
 	rows.Close()
 	if e != nil {
 		return e
 	}
-	for _, c := range pending {
+	for _, op := range pending {
+		c := op.command
 		state, e := readState(ctx, tx, c.Resource.Key())
 		if e != nil {
 			return e
 		}
-		if state.Pending.String != c.ID {
+		if state.Pending.String != operationKey(op.source, c.ID) {
 			return errors.New("inconsistent pending resource journal")
 		}
 		r := receipt(c, state, "uncertain", "executor interrupted before terminal receipt; inspect/reconcile, do not replay")
-		if e = updateReceipt(ctx, tx, r); e != nil {
+		if e = updateReceipt(ctx, tx, op.source, r); e != nil {
 			return e
 		}
 	}
@@ -248,20 +272,26 @@ func receipt(c protocol.Command, s resourceState, state, detail string) protocol
 	r.LocalAuthority = s.Local
 	return r
 }
+
+// The Controller job namespace and node-local evidence namespace are
+// independent. A valid wire ID contains no colon; the persisted key cannot
+// collide across sources. Never derive source from an untrusted command.
+func operationKey(source, id string) string { return source + ":" + id }
+
 func insertOperation(ctx context.Context, tx *sql.Tx, c protocol.Command, source, state string) error {
 	b, e := json.Marshal(c)
 	if e != nil {
 		return e
 	}
-	_, e = tx.ExecContext(ctx, "INSERT INTO operations(id,source,fingerprint,command,state) VALUES(?,?,?,?,?)", c.ID, source, c.Fingerprint(), b, state)
+	_, e = tx.ExecContext(ctx, "INSERT INTO operations(id,source,fingerprint,command,state) VALUES(?,?,?,?,?)", operationKey(source, c.ID), source, c.Fingerprint(), b, state)
 	return e
 }
-func updateReceipt(ctx context.Context, tx *sql.Tx, r protocol.Receipt) error {
+func updateReceipt(ctx context.Context, tx *sql.Tx, source string, r protocol.Receipt) error {
 	b, e := json.Marshal(r)
 	if e != nil {
 		return e
 	}
-	tag, e := tx.ExecContext(ctx, "UPDATE operations SET state=?,receipt=?,sent=0 WHERE id=?", r.State, b, r.ID)
+	tag, e := tx.ExecContext(ctx, "UPDATE operations SET state=?,receipt=?,sent=0 WHERE id=?", r.State, b, operationKey(source, r.ID))
 	if e != nil {
 		return e
 	}
@@ -282,7 +312,7 @@ func commitTerminal(ctx context.Context, tx *sql.Tx, c protocol.Command, source 
 	if e := insertOperation(ctx, tx, c, source, r.State); e != nil {
 		return r, e
 	}
-	if e := updateReceipt(ctx, tx, r); e != nil {
+	if e := updateReceipt(ctx, tx, source, r); e != nil {
 		return r, e
 	}
 	return r, tx.Commit()
@@ -323,7 +353,7 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	defer tx.Rollback()
 	var fp, origin string
 	var old []byte
-	e = tx.QueryRowContext(ctx, "SELECT fingerprint,source,receipt FROM operations WHERE id=?", c.ID).Scan(&fp, &origin, &old)
+	e = tx.QueryRowContext(ctx, "SELECT fingerprint,source,receipt FROM operations WHERE id=?", operationKey(source, c.ID)).Scan(&fp, &origin, &old)
 	if e == nil {
 		if fp != c.Fingerprint() || origin != source {
 			return empty, errors.New("operation ID reused with different fingerprint or authority")
@@ -519,7 +549,7 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	if e = insertOperation(ctx, tx, c, source, "pending"); e != nil {
 		return empty, e
 	}
-	if _, e = tx.ExecContext(ctx, "UPDATE resources SET pending=? WHERE key=?", c.ID, c.Resource.Key()); e != nil {
+	if _, e = tx.ExecContext(ctx, "UPDATE resources SET pending=? WHERE key=?", operationKey(source, c.ID), c.Resource.Key()); e != nil {
 		return empty, e
 	}
 	if e = tx.Commit(); e != nil {
@@ -583,7 +613,7 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 			}
 		}
 	}
-	if e = updateReceipt(done, tx, r); e != nil {
+	if e = updateReceipt(done, tx, source, r); e != nil {
 		return empty, e
 	}
 	return r, tx.Commit()
@@ -619,8 +649,9 @@ func observed(o engine.Observation) string {
 }
 func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command, source string, s resourceState, a engine.Adapter, authorize func(protocol.Command) error) (protocol.Receipt, error) {
 	var old protocol.Command
+	var oldSource string
 	var b []byte
-	if e := tx.QueryRowContext(ctx, "SELECT command FROM operations WHERE id=?", s.Pending.String).Scan(&b); e != nil {
+	if e := tx.QueryRowContext(ctx, "SELECT source,command FROM operations WHERE id=?", s.Pending.String).Scan(&oldSource, &b); e != nil {
 		return protocol.Receipt{}, e
 	}
 	if e := json.Unmarshal(b, &old); e != nil {
@@ -657,7 +688,7 @@ func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command,
 		}
 		prior := receipt(old, s, "rejected", "native resource exists but first creation ownership unproven; explicitly adopt after exact readback")
 		prior.Observed = observed(o)
-		if e = updateReceipt(ctx, tx, prior); e != nil {
+		if e = updateReceipt(ctx, tx, oldSource, prior); e != nil {
 			return protocol.Receipt{}, e
 		}
 		r := receipt(c, s, "verified", "ambiguous native creation resolved without claiming or removing the resource")
@@ -676,7 +707,7 @@ func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command,
 			return protocol.Receipt{}, e
 		}
 		prior := receipt(old, s, "rejected", "owned partial effect reconciled; explicit ensure or remove required")
-		if e = updateReceipt(ctx, tx, prior); e != nil {
+		if e = updateReceipt(ctx, tx, oldSource, prior); e != nil {
 			return protocol.Receipt{}, e
 		}
 		return terminal(ctx, tx, c, source, s, "verified", "owned partial state established; prior operation did not succeed")
@@ -705,7 +736,7 @@ func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command,
 	}
 	original := receipt(old, s, result, detail)
 	original.Observed = observed(o)
-	if e = updateReceipt(ctx, tx, original); e != nil {
+	if e = updateReceipt(ctx, tx, oldSource, original); e != nil {
 		return protocol.Receipt{}, e
 	}
 	r := receipt(c, s, "verified", "pending outcome reconciled by exact readback: "+result)
@@ -737,7 +768,7 @@ func (j *Journal) Outbox(ctx context.Context) ([]Evidence, error) {
 	return out, rows.Err()
 }
 func (j *Journal) MarkSent(ctx context.Context, v Evidence) error {
-	_, e := j.db.ExecContext(ctx, "UPDATE operations SET sent=1 WHERE id=? AND receipt=?", v.Command.ID, v.raw)
+	_, e := j.db.ExecContext(ctx, "UPDATE operations SET sent=1 WHERE id=? AND receipt=?", operationKey(v.Source, v.Command.ID), v.raw)
 	return e
 }
 func (j *Journal) Status(ctx context.Context, key string) (map[string]any, error) {
@@ -750,7 +781,7 @@ func (j *Journal) Status(ctx context.Context, key string) (map[string]any, error
 	if e != nil {
 		return nil, e
 	}
-	out := map[string]any{"fence": s.Fence, "local_authority": s.Local, "managed": s.Managed, "pending": s.Pending.String}
+	out := map[string]any{"fence": s.Fence, "local_authority": s.Local, "managed": s.Managed, "pending": ""}
 	// Authorized operators can reconstruct the exact managed or pending
 	// specification after an outage without guessing it from kernel names.
 	// Resource payloads contain credential references, not credential values.
@@ -763,13 +794,16 @@ func (j *Journal) Status(ctx context.Context, key string) (map[string]any, error
 	}
 	if s.Pending.Valid {
 		var raw []byte
-		if e = tx.QueryRowContext(ctx, "SELECT command FROM operations WHERE id=?", s.Pending.String).Scan(&raw); e != nil {
+		var source string
+		if e = tx.QueryRowContext(ctx, "SELECT source,command FROM operations WHERE id=?", s.Pending.String).Scan(&source, &raw); e != nil {
 			return nil, e
 		}
 		var command protocol.Command
 		if e = json.Unmarshal(raw, &command); e != nil {
 			return nil, e
 		}
+		out["pending"] = command.ID
+		out["pending_source"] = source
 		out["pending_command"] = command
 	}
 	return out, tx.Commit()

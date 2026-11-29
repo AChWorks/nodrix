@@ -150,7 +150,7 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 	if err = s.Enqueue(ctx, stale, stale.Actor); err != nil {
 		t.Fatal(err)
 	}
-	execute(t, j, cmd("pg-takeover", "takeover", v, 0), "local", "verified")
+	execute(t, j, cmd(stale.ID, "takeover", v, 0), "local", "verified")
 	if err = syncer.cycle(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -170,6 +170,19 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 	desired, ok2 := auth["central_desired"].(map[string]any)
 	if !ok || !ok2 || returned["present"] != true || returned["current_fence"] != true || desired["current_fence"] != false {
 		t.Fatalf("returned actual state and stale central desired not distinguished: %+v", auth)
+	}
+	// Same resource must remain usable after the local/remote ID collision,
+	// including a replay of the already rejected central operation.
+	afterCollision := cmd("pg-after-collision", "inspect", v, 2)
+	if err = s.Enqueue(ctx, afterCollision, afterCollision.Actor); err != nil {
+		t.Fatal(err)
+	}
+	if err = syncer.cycle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	afterJob, err := s.Job(ctx, afterCollision.ID)
+	if err != nil || afterJob.State != "verified" || afterJob.Receipt.Observed != "present" || a.count != 1 {
+		t.Fatalf("resource queue did not progress: %+v %v", afterJob, err)
 	}
 	// Real PostgreSQL accepts the update of an uncertain receipt only
 	// after explicit local readback. The effect is not repeated.

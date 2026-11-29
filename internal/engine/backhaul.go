@@ -39,21 +39,27 @@ func (b Backhaul) instance(v protocol.Resource) (string, string) {
 	return filepath.Join(b.Root, id), "nodrix-backhaul@" + id + ".service"
 }
 func regularOwned(path string, private bool) ([]byte, error) {
+	return regularOwnedBy(path, private, 0)
+}
+func regularOwnedBy(path string, private bool, uid uint32) ([]byte, error) {
 	st, e := os.Lstat(path)
 	if e != nil {
 		return nil, e
 	}
-	if !st.Mode().IsRegular() || st.Sys().(*syscall.Stat_t).Uid != 0 || st.Mode().Perm()&0022 != 0 || private && st.Mode().Perm()&0077 != 0 {
+	if !st.Mode().IsRegular() || st.Sys().(*syscall.Stat_t).Uid != uid || st.Mode().Perm()&0022 != 0 || private && st.Mode().Perm()&0077 != 0 {
 		return nil, errors.New("untrusted protected file")
 	}
 	return os.ReadFile(path)
 }
 func ownedDir(path string) error {
+	return ownedDirBy(path, 0)
+}
+func ownedDirBy(path string, uid uint32) error {
 	st, e := os.Lstat(path)
 	if e != nil {
 		return e
 	}
-	if !st.IsDir() || st.Sys().(*syscall.Stat_t).Uid != 0 || st.Mode().Perm()&0022 != 0 {
+	if !st.IsDir() || st.Sys().(*syscall.Stat_t).Uid != uid || st.Mode().Perm()&0022 != 0 {
 		return errors.New("untrusted engine directory")
 	}
 	return nil
@@ -330,7 +336,7 @@ func inspectBackhaulListeners(raw string, v protocol.Resource, pid int) (bool, s
 	}
 	for k, ok := range expected {
 		if k != control && !ok {
-			return true, "control listener verified; entry listener awaits peer handshake, service reachability not proven"
+			return true, "control listener verified; required entry listener absent, peer handshake and service reachability not measured"
 		}
 	}
 	return true, "control and entry listeners verified; peer payload and address-family reachability not measured"
@@ -353,7 +359,7 @@ func (b Backhaul) Inspect(ctx context.Context, v protocol.Resource) (Observation
 	if e != nil {
 		return Observation{}, e
 	}
-	exists, e := b.files(v, dir)
+	removing, e := b.removal(v, dir)
 	if e != nil {
 		return Observation{}, e
 	}
@@ -361,8 +367,20 @@ func (b Backhaul) Inspect(ctx context.Context, v protocol.Resource) (Observation
 	if e != nil {
 		return Observation{}, e
 	}
+	if removing != nil {
+		if pid > 0 {
+			if e = b.pidOwns(pid, dir); e != nil {
+				return Observation{}, e
+			}
+		}
+		return Observation{Present: true, Owned: true, Detail: "owned Backhaul removal incomplete; explicit remove required"}, nil
+	}
+	exists, e := b.files(v, dir)
+	if e != nil {
+		return Observation{}, e
+	}
 	if !exists {
-		if pid != 0 || p["ActiveState"] == "active" || p["UnitFileState"] == "enabled" {
+		if !backhaulStopped(p) {
 			return Observation{Present: true, Detail: "unit exists without owned configuration"}, nil
 		}
 		return Observation{Exact: true, Detail: "Backhaul configuration and active/enabled instance absent"}, nil
@@ -488,6 +506,13 @@ func (b Backhaul) Ensure(ctx context.Context, v protocol.Resource) error {
 		return NoEffect(errors.New("positive observation interval required"))
 	}
 	dir, unit := b.instance(v)
+	removing, e := b.removal(v, dir)
+	if e != nil {
+		return NoEffect(e)
+	}
+	if removing != nil {
+		return NoEffect(errors.New("finish owned Backhaul removal before ensure"))
+	}
 	o, e := b.Inspect(ctx, v)
 	if e != nil {
 		return NoEffect(e)
@@ -523,7 +548,25 @@ func (b Backhaul) Ensure(ctx context.Context, v protocol.Resource) error {
 		}
 	}
 }
+func backhaulStopped(p map[string]string) bool {
+	if p["MainPID"] != "0" || (p["ActiveState"] != "inactive" && p["ActiveState"] != "failed") {
+		return false
+	}
+	// Only observed non-enabled unit states establish absence. Unknown,
+	// missing or transitional state is not evidence that removal is safe.
+	switch p["UnitFileState"] {
+	case "disabled", "static", "indirect", "linked", "linked-runtime":
+		return true
+	default:
+		return false
+	}
+}
+
 func (b Backhaul) Remove(ctx context.Context, v protocol.Resource) error {
+	return b.remove(ctx, v, os.Remove)
+}
+
+func (b Backhaul) remove(ctx context.Context, v protocol.Resource, remove func(string) error) error {
 	dir, unit := b.instance(v)
 	o, e := b.Inspect(ctx, v)
 	if e != nil {
@@ -542,22 +585,27 @@ func (b Backhaul) Remove(ctx context.Context, v protocol.Resource) error {
 	if e != nil {
 		return e
 	}
-	if p["ActiveState"] == "active" || p["MainPID"] != "0" || p["UnitFileState"] == "enabled" {
-		return errors.New("Backhaul service still present")
+	if !backhaulStopped(p) {
+		return errors.New("Backhaul service still present or stopping")
 	}
-	if ok, e := b.files(v, dir); e != nil || !ok {
+	removing, e := b.removal(v, dir)
+	if e != nil {
+		return e
+	}
+	if removing == nil {
+		if ok, e := b.files(v, dir); e != nil || !ok {
+			if e != nil {
+				return e
+			}
+			return ErrForeign
+		}
+		_, mark, e := b.expected(v)
 		if e != nil {
 			return e
 		}
-		return ErrForeign
-	}
-	for _, n := range []string{"config.toml", "owner.json"} {
-		if e = os.Remove(filepath.Join(dir, n)); e != nil {
+		if e = beginBackhaulRemoval(dir, mark, 0); e != nil {
 			return e
 		}
 	}
-	if e = os.Remove(dir); e != nil {
-		return e
-	}
-	return syncDir(b.Root)
+	return finishBackhaulRemoval(v, dir, b.Digest, 0, remove)
 }
