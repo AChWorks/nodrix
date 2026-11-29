@@ -161,7 +161,37 @@ func (b Backhaul) removal(v protocol.Resource, dir string) (*backhaulRemoval, er
 	return readBackhaulRemoval(v, dir, b.Digest, 0)
 }
 
-func finishBackhaulRemoval(v protocol.Resource, dir, binary string, uid uint32, remove func(string) error) error {
+// Visible absence is not sufficient after an interrupted unlink. Confirm
+// the instance and its removal proof are both absent across a successful
+// synchronization of their parent. Use this same boundary in removal and
+// independent readback, so reconciliation cannot commit durable SQLite
+// ownership changes based only on unsynchronized filesystem metadata.
+func confirmBackhaulAbsence(dir string, uid uint32, syncDirectory func(string) error) error {
+	root := filepath.Dir(dir)
+	if err := ownedDirBy(root, uid); err != nil {
+		return err
+	}
+	checkAbsent := func() error {
+		for _, path := range []string{dir, removalPath(dir)} {
+			if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+				if err != nil {
+					return err
+				}
+				return ErrForeign
+			}
+		}
+		return nil
+	}
+	if err := checkAbsent(); err != nil {
+		return err
+	}
+	if err := syncDirectory(root); err != nil {
+		return fmt.Errorf("confirm Backhaul removal absence durability: %w", err)
+	}
+	return checkAbsent()
+}
+
+func finishBackhaulRemoval(v protocol.Resource, dir, binary string, uid uint32, remove, syncDirectory func(string) error) error {
 	r, err := readBackhaulRemoval(v, dir, binary, uid)
 	if err != nil {
 		return err
@@ -172,7 +202,7 @@ func finishBackhaulRemoval(v protocol.Resource, dir, binary string, uid uint32, 
 	// On retry, re-fsync the proof's parent before deleting anything. In
 	// particular a previous publish may have returned a sync error.
 	root := filepath.Dir(dir)
-	if err = syncDir(root); err != nil {
+	if err = syncDirectory(root); err != nil {
 		return err
 	}
 	if _, err = removalDirectory(dir, uid); err == nil {
@@ -181,7 +211,7 @@ func finishBackhaulRemoval(v protocol.Resource, dir, binary string, uid uint32, 
 				return err
 			}
 		}
-		if err = syncDir(dir); err != nil {
+		if err = syncDirectory(dir); err != nil {
 			return err
 		}
 		// Not recursive: never remove an unexpected entry.
@@ -191,7 +221,7 @@ func finishBackhaulRemoval(v protocol.Resource, dir, binary string, uid uint32, 
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err = syncDir(root); err != nil {
+	if err = syncDirectory(root); err != nil {
 		return err
 	}
 	if _, err = os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
@@ -203,5 +233,5 @@ func finishBackhaulRemoval(v protocol.Resource, dir, binary string, uid uint32, 
 	if err = remove(removalPath(dir)); err != nil {
 		return err
 	}
-	return syncDir(root)
+	return confirmBackhaulAbsence(dir, uid, syncDirectory)
 }

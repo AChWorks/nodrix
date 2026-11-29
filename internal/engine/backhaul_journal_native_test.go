@@ -71,7 +71,7 @@ func TestNativeBackhaulRemovalJournalFaults(t *testing.T) {
 	}
 	defer backend.Close()
 	prefix := "removal-" + protocol.Digest([]byte(temp))[:20]
-	for _, boundary := range []string{"before-config", "after-config", "after-owner", "after-directory", "after-proof"} {
+	for _, boundary := range []string{"before-config", "after-config", "after-owner", "after-directory", "after-proof", "final-sync-failure"} {
 		t.Run(boundary, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 			defer cancel()
@@ -112,6 +112,10 @@ func TestNativeBackhaulRemovalJournalFaults(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "journal.db")
 			count := 0
 			fault := errors.New("injected deletion interruption")
+			syncFailure := errors.New("injected directory synchronization failure")
+			failSync := boundary == "final-sync-failure"
+			durableBoundary := boundary == "after-proof" || boundary == "final-sync-failure"
+			syncFailures := 0
 			faulted := engine.BackhaulRemovalFaultFixtureForTest(b, func(p string) error {
 				count++
 				if boundary == "before-config" && count == 1 {
@@ -125,6 +129,19 @@ func TestNativeBackhaulRemovalJournalFaults(t *testing.T) {
 					return fault
 				}
 				return nil
+			}, func(p string) error {
+				// Fail only after the actual removal proof has been unlinked.
+				// The callback is process-local and never changes host fsync policy.
+				if failSync && count == 4 && p == b.Root {
+					syncFailures++
+					return syncFailure
+				}
+				f, err := os.Open(p)
+				if err != nil {
+					return err
+				}
+				defer f.Close()
+				return f.Sync()
 			})
 			open := func(a engine.Adapter) *agent.Journal {
 				t.Helper()
@@ -151,10 +168,34 @@ func TestNativeBackhaulRemovalJournalFaults(t *testing.T) {
 			execute(cmd("sibling", "ensure", sibling), "remote", "verified")
 			interrupted := cmd("interrupted", "remove", v)
 			r := execute(interrupted, "remote", "uncertain")
-			if !strings.Contains(r.Detail, fault.Error()) {
+			expectedFailure := fault
+			if boundary == "final-sync-failure" {
+				expectedFailure = syncFailure
+			}
+			if !strings.Contains(r.Detail, expectedFailure.Error()) {
 				t.Fatal("did not reach intended deletion boundary", r)
 			}
 			j.Close()
+			if durableBoundary {
+				// The unlink is visible but its durability was not confirmed.
+				// Reopen the same Journal with a failing absence confirmation.
+				failSync = true
+				j = open(faulted)
+				before := syncFailures
+				execute(interrupted, "remote", "uncertain")
+				execute(cmd("reconcile-unsynced", "reconcile", v), "local", "rejected")
+				if syncFailures != before+1 {
+					t.Fatalf("reconciliation did not attempt directory sync: %d -> %d", before, syncFailures)
+				}
+				execute(interrupted, "remote", "uncertain")
+				status, err := j.Status(ctx, v.Key())
+				if err != nil || status["managed"] != true || status["pending"] == "" {
+					t.Fatal("failed durability confirmation released ownership or pending state", status, err)
+				}
+				j.Close()
+			}
+			// Restore real synchronization, but claims must still be reserved
+			// until explicit reconciliation succeeds.
 			j = open(b)
 			execute(interrupted, "remote", "uncertain")
 			expectConflict := func(id string) {
@@ -166,7 +207,7 @@ func TestNativeBackhaulRemovalJournalFaults(t *testing.T) {
 			}
 			expectConflict("before-reconcile")
 			execute(cmd("reconcile", "reconcile", v), "local", "verified")
-			if boundary == "after-proof" {
+			if durableBoundary {
 				if r := execute(interrupted, "remote", "verified"); r.Observed != "absent" {
 					t.Fatal("completed removal not reconciled", r)
 				}
@@ -184,6 +225,12 @@ func TestNativeBackhaulRemovalJournalFaults(t *testing.T) {
 			}
 			execute(cmd("reuse-claims", "ensure", replacement), "remote", "verified")
 			execute(cmd("remove-replacement", "remove", replacement), "remote", "verified")
+			if durableBoundary {
+				// Recreate the same identity, not only a replacement using
+				// its claims. A stale proof must not strand that identity.
+				execute(cmd("recreate-target", "ensure", v), "remote", "verified")
+				execute(cmd("remove-recreated", "remove", v), "remote", "verified")
+			}
 			o, err := b.Inspect(ctx, sibling)
 			if err != nil || !o.Present || !o.Owned || !o.Exact {
 				t.Fatal("independent sibling affected", o, err)

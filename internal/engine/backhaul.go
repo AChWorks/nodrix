@@ -354,6 +354,10 @@ func (b Backhaul) listeners(ctx context.Context, v protocol.Resource, pid int) (
 	return ok, detail, nil
 }
 func (b Backhaul) Inspect(ctx context.Context, v protocol.Resource) (Observation, error) {
+	return b.inspect(ctx, v, syncDir)
+}
+
+func (b Backhaul) inspect(ctx context.Context, v protocol.Resource, syncDirectory func(string) error) (Observation, error) {
 	dir, unit := b.instance(v)
 	p, e := b.unit(ctx, unit, dir)
 	if e != nil {
@@ -383,7 +387,10 @@ func (b Backhaul) Inspect(ctx context.Context, v protocol.Resource) (Observation
 		if !backhaulStopped(p) {
 			return Observation{Present: true, Detail: "unit exists without owned configuration"}, nil
 		}
-		return Observation{Exact: true, Detail: "Backhaul configuration and active/enabled instance absent"}, nil
+		if e = confirmBackhaulAbsence(dir, 0, syncDirectory); e != nil {
+			return Observation{}, e
+		}
+		return Observation{Exact: true, Detail: "Backhaul configuration and removal proof durably absent; no active/enabled instance"}, nil
 	}
 	if pid > 0 {
 		if e = b.pidOwns(pid, dir); e != nil {
@@ -563,12 +570,12 @@ func backhaulStopped(p map[string]string) bool {
 }
 
 func (b Backhaul) Remove(ctx context.Context, v protocol.Resource) error {
-	return b.remove(ctx, v, os.Remove)
+	return b.remove(ctx, v, os.Remove, syncDir)
 }
 
-func (b Backhaul) remove(ctx context.Context, v protocol.Resource, remove func(string) error) error {
+func (b Backhaul) remove(ctx context.Context, v protocol.Resource, remove, syncDirectory func(string) error) error {
 	dir, unit := b.instance(v)
-	o, e := b.Inspect(ctx, v)
+	o, e := b.inspect(ctx, v, syncDirectory)
 	if e != nil {
 		return NoEffect(e)
 	}
@@ -607,5 +614,5 @@ func (b Backhaul) remove(ctx context.Context, v protocol.Resource, remove func(s
 			return e
 		}
 	}
-	return finishBackhaulRemoval(v, dir, b.Digest, 0, remove)
+	return finishBackhaulRemoval(v, dir, b.Digest, 0, remove, syncDirectory)
 }
