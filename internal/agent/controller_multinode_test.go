@@ -4,11 +4,14 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -49,6 +52,7 @@ type fixtureNode struct {
 	id, path string
 	spec     protocol.Resource
 	adapter  *addressFixtureEngine
+	registry engine.Registry
 	j        *Journal
 	sync     *Syncer
 	fault    *fixtureFaultTransport
@@ -67,7 +71,7 @@ func (n *fixtureNode) reopen(t *testing.T, ctx context.Context) {
 		n.j = nil
 	}
 	var err error
-	n.j, err = Open(ctx, n.path, n.id, "epoch-a", engine.Registry{"address": n.adapter})
+	n.j, err = Open(ctx, n.path, n.id, "epoch-a", n.registry)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,13 +81,17 @@ func (n *fixtureNode) reopen(t *testing.T, ctx context.Context) {
 }
 
 func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.Store, url string, pool *x509.CertPool, now time.Time, issue func(*testing.T, int64, x509.ExtKeyUsage) tls.Certificate) {
-	newNode := func(id, ip string, serial int64) *fixtureNode {
+	newNode := func(id, ip string, serial int64, configured bool) *fixtureNode {
 		t.Helper()
 		dir := t.TempDir()
 		n := &fixtureNode{
 			id: id, path: filepath.Join(dir, "journal.db"),
 			spec:    protocol.Resource{Engine: "address", Instance: "logical", Address: &protocol.LogicalAddress{IP: ip}},
 			adapter: &addressFixtureEngine{routeFixtureEngine{state: map[string]bool{}}},
+		}
+		n.registry = engine.Registry{}
+		if configured {
+			n.registry["address"] = n.adapter
 		}
 		n.reopen(t, ctx)
 		t.Cleanup(func() {
@@ -115,8 +123,8 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 		}
 		return n
 	}
-	a := newNode("fault-node-a", "192.0.2.11", 4)
-	b := newNode("fault-node-b", "192.0.2.12", 5)
+	a := newNode("fault-node-a", "192.0.2.11", 4, true)
+	b := newNode("fault-node-b", "192.0.2.12", 5, true)
 	enqueue := func(c protocol.Command) {
 		t.Helper()
 		if err := s.Enqueue(ctx, c, c.Actor); err != nil {
@@ -157,6 +165,56 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 		}
 		return v
 	}
+
+	// A new node may enroll without any engine. Distinguish an unknown
+	// report from an explicitly empty one, and keep inventory advisory.
+	c := newNode("fault-node-empty", "192.0.2.13", 6, false)
+	inventory := func(n *fixtureNode, names []string) protocol.NodeInventory {
+		t.Helper()
+		resp := httptest.NewRecorder()
+		s.Local().ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "/v1/nodes/"+n.id+"/inventory", nil))
+		var v protocol.NodeInventory
+		if resp.Code != http.StatusOK || json.Unmarshal(resp.Body.Bytes(), &v) != nil || v.Node != n.id ||
+			!v.Enrolled || v.Revoked || !reflect.DeepEqual(v.ConfiguredAdapters, names) {
+			t.Fatalf("%s inventory: %d %+v", n.id, resp.Code, v)
+		}
+		return v
+	}
+	inventory(c, nil)
+	cycle(c)
+	inventory(c, []string{})
+	withoutAdapter := c.command("fault-empty-unconfigured", "ensure", 0)
+	enqueue(withoutAdapter)
+	cycle(c)
+	if r := job(withoutAdapter, "rejected", "", 0); r.Detail != "adapter address not configured" {
+		t.Fatal("wrong unsupported operation outcome", r)
+	}
+	if c.adapter.count != 0 {
+		t.Fatal("unconfigured engine ran an effect")
+	}
+	// Reopen with a newly configured adapter; a fresh authorized request
+	// may be queued even before the report changes.
+	c.registry = engine.Registry{"address": c.adapter}
+	c.reopen(t, ctx)
+	installed := c.command("fault-empty-configured", "ensure", 0)
+	enqueue(installed)
+	cycle(c)
+	job(installed, "verified", "present", 0)
+	inventory(c, []string{"address"})
+	outbox(c, 0)
+	if c.adapter.count != 1 {
+		t.Fatal("fresh compatible adapter effect was not verified")
+	}
+	foreign := protocol.PollRequest{Version: protocol.Version, Node: c.id, Epoch: "epoch-a", ConfiguredAdapters: []string{}}
+	if err := a.sync.request(ctx, http.MethodPost, "/v1/poll", foreign, nil); !errors.Is(err, httpStatus(403)) {
+		t.Fatal("cross-node inventory report not denied", err)
+	}
+	foreign.Node, foreign.Epoch = c.id, "other-epoch"
+	if err := c.sync.request(ctx, http.MethodPost, "/v1/poll", foreign, nil); !errors.Is(err, httpStatus(403)) {
+		t.Fatal("foreign generation inventory report not denied", err)
+	}
+	inventory(c, []string{"address"})
+	t.Log("management-only enrollment, advisory inventory, later adapter configuration and identity-bound reports: PASS")
 
 	// The same resource key in different nodes must have independent
 	// desired state, receipts and claims.

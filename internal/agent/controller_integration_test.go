@@ -123,7 +123,7 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A dispatched mutation with no readback is not a verified effect.
-	if p, e := s.Poll(ctx, "node-a"); e != nil || len(p.Commands) != 1 || p.Commands[0].ID != c.ID {
+	if p, e := s.Poll(ctx, "node-a", protocol.PollRequest{Version: protocol.Version, Node: "node-a", Epoch: "epoch-a", ConfiguredAdapters: j.adapters.Configured()}); e != nil || len(p.Commands) != 1 || p.Commands[0].ID != c.ID {
 		t.Fatalf("dispatch: %+v, %v", p, e)
 	}
 	unsupported := protocol.NewReceipt(c, "verified", "no observation")

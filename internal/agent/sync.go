@@ -133,7 +133,11 @@ func (s *Syncer) cycle(ctx context.Context) error {
 		return e
 	}
 	var p protocol.PollResult
-	if e := s.request(ctx, "GET", "/v1/poll", nil, &p); e != nil {
+	report := protocol.PollRequest{
+		Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch,
+		ConfiguredAdapters: s.j.adapters.Configured(),
+	}
+	if e := s.request(ctx, "POST", "/v1/poll", report, &p); e != nil {
 		return e
 	}
 	if p.Version != protocol.Version || p.Epoch != s.j.epoch {

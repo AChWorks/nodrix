@@ -94,3 +94,20 @@ func TestVerifiedEffectRequiresMatchingObservation(t *testing.T) {
 		}
 	}
 }
+
+func TestPollInventoryDoesNotImposeEngineAllowlist(t *testing.T) {
+	p := PollRequest{Version: Version, Node: "node", Epoch: "epoch", ConfiguredAdapters: []string{}}
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	p.ConfiguredAdapters = []string{"future-adapter", "address", "vendor_engine"}
+	if err := p.Validate(); err != nil {
+		t.Fatal("valid future adapter identity denied", err)
+	}
+	for _, invalid := range [][]string{nil, {"address", "address"}, {"../foreign"}} {
+		p.ConfiguredAdapters = invalid
+		if err := p.Validate(); err == nil {
+			t.Fatal("invalid report admitted", invalid)
+		}
+	}
+}

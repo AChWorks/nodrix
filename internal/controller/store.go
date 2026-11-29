@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -200,14 +201,23 @@ func (s *Store) Enqueue(ctx context.Context, c protocol.Command, actor string) e
 	}
 	return tx.Commit(ctx)
 }
-func (s *Store) Poll(ctx context.Context, node string) (protocol.PollResult, error) {
+func (s *Store) Poll(ctx context.Context, node string, report protocol.PollRequest) (protocol.PollResult, error) {
 	result := protocol.PollResult{Version: protocol.Version, Epoch: s.epoch, Commands: []protocol.Command{}}
+	if report.Validate() != nil || report.Node != node || report.Epoch != s.epoch {
+		return result, ErrDenied
+	}
+	adapters := append([]string{}, report.ConfiguredAdapters...)
+	sort.Strings(adapters)
+	raw, e := json.Marshal(adapters)
+	if e != nil {
+		return result, e
+	}
 	tx, e := s.db.Begin(ctx)
 	if e != nil {
 		return result, e
 	}
 	defer tx.Rollback(ctx)
-	tag, e := tx.Exec(ctx, "UPDATE nodes SET last_seen=now() WHERE id=$1 AND enrolled AND NOT revoked", node)
+	tag, e := tx.Exec(ctx, "UPDATE nodes SET last_seen=now(),configured_adapters=$2 WHERE id=$1 AND enrolled AND NOT revoked", node, raw)
 	if e != nil {
 		return result, e
 	}
@@ -240,6 +250,22 @@ func (s *Store) Poll(ctx context.Context, node string) (protocol.PollResult, err
 	}
 	return result, tx.Commit(ctx)
 }
+
+// Inventory is a historical, authenticated node report, not an admission
+// policy. A missing/stale report must not block authorized operations.
+func (s *Store) Inventory(ctx context.Context, node string) (protocol.NodeInventory, error) {
+	out := protocol.NodeInventory{Node: node}
+	var raw []byte
+	e := s.db.QueryRow(ctx, "SELECT enrolled,revoked,last_seen,configured_adapters FROM nodes WHERE id=$1", node).Scan(&out.Enrolled, &out.Revoked, &out.LastSeen, &raw)
+	if e != nil {
+		return out, e
+	}
+	if raw != nil {
+		e = json.Unmarshal(raw, &out.ConfiguredAdapters)
+	}
+	return out, e
+}
+
 func updateFence(ctx context.Context, tx pgx.Tx, r protocol.Receipt) error {
 	var fence int64
 	var local bool

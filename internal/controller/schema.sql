@@ -8,6 +8,8 @@ CREATE TABLE IF NOT EXISTS nodes (
  enrolled boolean NOT NULL DEFAULT false, revoked boolean NOT NULL DEFAULT false,
  last_seen timestamptz
 );
+-- NULL means inventory not reported yet. The same poll updates last_seen.
+ALTER TABLE nodes ADD COLUMN IF NOT EXISTS configured_adapters jsonb;
 CREATE TABLE IF NOT EXISTS resource_authority (
  node text NOT NULL REFERENCES nodes(id), resource text NOT NULL,
  fence bigint NOT NULL CHECK(fence>=0), local_authority boolean NOT NULL,

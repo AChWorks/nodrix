@@ -262,9 +262,8 @@ func agentRegistry(c agentConfig) (engine.Registry, error) {
 	if b := c.Backhaul; b != nil {
 		registry["backhaul"] = engine.Backhaul{Binary: b.Binary, Digest: b.Digest, Root: b.Root, Credentials: b.Credentials, Systemctl: b.Systemctl, SS: b.SS, Template: b.Template, TemplateDigest: b.TemplateDigest, EngineUID: b.EngineUID, EngineGID: b.EngineGID, ObserveInterval: time.Duration(b.ObserveInterval)}
 	}
-	if len(registry) == 0 {
-		return nil, errors.New("at least one configured engine adapter required")
-	}
+	// A new or management-only node can enroll and synchronize before
+	// any engine is installed. Unsupported effects remain adapter errors.
 	return registry, nil
 }
 

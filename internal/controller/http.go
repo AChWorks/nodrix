@@ -7,6 +7,7 @@ import (
 
 	"github.com/AChWorks/nodrix/internal/localapi"
 	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
 )
 
 func sendError(w http.ResponseWriter, e error) {
@@ -42,6 +43,18 @@ func (s *Store) Local() http.Handler {
 			return
 		}
 		localapi.JSON(w, 200, map[string]bool{"revoked": true})
+	})
+	m.HandleFunc("GET /v1/nodes/{node}/inventory", func(w http.ResponseWriter, r *http.Request) {
+		v, e := s.Inventory(r.Context(), r.PathValue("node"))
+		if errors.Is(e, pgx.ErrNoRows) {
+			localapi.Error(w, http.StatusNotFound, errors.New("unknown node"))
+			return
+		}
+		if e != nil {
+			sendError(w, e)
+			return
+		}
+		localapi.JSON(w, 200, v)
 	})
 	m.HandleFunc("POST /v1/jobs", func(w http.ResponseWriter, r *http.Request) {
 		var c protocol.Command
@@ -115,12 +128,17 @@ func (s *Store) Remote() http.Handler {
 			localapi.JSON(w, 200, protocol.JoinResult{Version: protocol.Version, Node: n, Epoch: s.epoch})
 		}
 	})
-	m.HandleFunc("GET /v1/poll", func(w http.ResponseWriter, r *http.Request) {
+	m.HandleFunc("POST /v1/poll", func(w http.ResponseWriter, r *http.Request) {
 		n, ok := auth(w, r)
 		if !ok {
 			return
 		}
-		p, e := s.Poll(r.Context(), n)
+		var report protocol.PollRequest
+		if e := localapi.Decode(r, &report); e != nil {
+			localapi.Error(w, http.StatusBadRequest, errors.New("invalid poll report"))
+			return
+		}
+		p, e := s.Poll(r.Context(), n, report)
 		if e != nil {
 			sendError(w, e)
 			return

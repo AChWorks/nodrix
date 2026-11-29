@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"regexp"
 	"strings"
+	"time"
 )
 
 const Version = 1
@@ -276,6 +277,41 @@ type JoinResult struct {
 	Node    string `json:"node"`
 	Epoch   string `json:"epoch"`
 }
+
+// PollRequest reports the configured adapter set, not engine health,
+// installed-version qualification, authorization or a compatibility promise.
+// An empty array is valid for a management-only node.
+type PollRequest struct {
+	Version            int      `json:"version"`
+	Node               string   `json:"node"`
+	Epoch              string   `json:"epoch"`
+	ConfiguredAdapters []string `json:"configured_adapters"`
+}
+
+func (p PollRequest) Validate() error {
+	if p.Version != Version || !ValidID(p.Node) || !ValidID(p.Epoch) || p.ConfiguredAdapters == nil {
+		return errors.New("invalid poll identity or missing adapter inventory")
+	}
+	seen := make(map[string]bool, len(p.ConfiguredAdapters))
+	for _, name := range p.ConfiguredAdapters {
+		if !ValidID(name) || seen[name] {
+			return errors.New("invalid or duplicate adapter identity")
+		}
+		seen[name] = true
+	}
+	return nil
+}
+
+// NodeInventory distinguishes never reported (null) from a reported empty
+// adapter set. LastSeen is Controller time, not proof of current reachability.
+type NodeInventory struct {
+	Node               string     `json:"node"`
+	Enrolled           bool       `json:"enrolled"`
+	Revoked            bool       `json:"revoked"`
+	LastSeen           *time.Time `json:"last_seen"`
+	ConfiguredAdapters []string   `json:"configured_adapters"`
+}
+
 type PollResult struct {
 	Version  int       `json:"version"`
 	Epoch    string    `json:"epoch"`

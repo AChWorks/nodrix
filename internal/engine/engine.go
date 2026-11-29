@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
@@ -26,6 +27,19 @@ type Adapter interface {
 	Claims(protocol.Resource) []string
 }
 type Registry map[string]Adapter
+
+// Configured returns a deterministic snapshot of the actual registry.
+// An installed engine can still fail its own runtime inspection.
+func (r Registry) Configured() []string {
+	names := make([]string, 0, len(r))
+	for name, adapter := range r {
+		if adapter != nil {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
 
 func (r Registry) For(v protocol.Resource) (Adapter, error) {
 	a := r[v.Engine]
