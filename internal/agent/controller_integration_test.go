@@ -67,7 +67,7 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 	}
 	pool := x509.NewCertPool()
 	pool.AddCert(ca)
-	issue := func(serial int64, usage x509.ExtKeyUsage) tls.Certificate {
+	issue := func(t *testing.T, serial int64, usage x509.ExtKeyUsage) tls.Certificate {
 		t.Helper()
 		pub, key, err := ed25519.GenerateKey(rand.Reader)
 		if err != nil {
@@ -80,8 +80,8 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 		}
 		return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 	}
-	serverCert := issue(2, x509.ExtKeyUsageServerAuth)
-	clientCert := issue(3, x509.ExtKeyUsageClientAuth)
+	serverCert := issue(t, 2, x509.ExtKeyUsageServerAuth)
+	clientCert := issue(t, 3, x509.ExtKeyUsageClientAuth)
 	server := httptest.NewUnstartedServer(s.Remote())
 	server.TLS = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{serverCert}, ClientCAs: pool, ClientAuth: tls.RequireAndVerifyClientCert}
 	server.StartTLS()
@@ -238,4 +238,8 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 	}
 
 	t.Log("real PostgreSQL + SQLite + mTLS: generation-bound one-use enrollment, evidence-backed receipt, uncertain-effect reconciliation, idempotent effect, stale queued effect rejected, authority reconciliation, revoked node denied")
+
+	t.Run("multi_node_fault_matrix", func(t *testing.T) {
+		testMultiNodeFaultMatrix(t, ctx, s, server.URL, pool, now, issue)
+	})
 }
