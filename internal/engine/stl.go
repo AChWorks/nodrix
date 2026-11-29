@@ -159,7 +159,52 @@ func (s STL) Ensure(ctx context.Context, v protocol.Resource) error {
 	}
 	return nil
 }
+
+// preflightRoutes refuses a link deletion which would implicitly delete an
+// explicitly installed route outside the link's ordinary kernel address routes.
+// The Journal separately fences managed and unresolved route dependencies.
+func preflightRoutes(raw []byte) error {
+	var rows []struct {
+		Protocol string `json:"protocol"`
+		Dst      string `json:"dst"`
+	}
+	if err := json.Unmarshal(raw, &rows); err != nil || rows == nil {
+		return errors.New("unreadable STL dependent route inventory")
+	}
+	for _, row := range rows {
+		if row.Protocol != "2" || row.Dst == "" {
+			return fmt.Errorf("STL link still has non-kernel or unknown route %q; reconcile dependent routes before removal", row.Dst)
+		}
+	}
+	return nil
+}
+
 func (s STL) Remove(ctx context.Context, v protocol.Resource) error {
+	links, e := s.kernel(ctx)
+	if e != nil {
+		return e
+	}
+	name := ""
+	for _, l := range links {
+		if l.Alias != "stl:"+v.Instance {
+			continue
+		}
+		if name != "" || l.Name == "" {
+			return errors.New("ambiguous STL kernel identity before removal")
+		}
+		name = l.Name
+	}
+	if name != "" {
+		for _, family := range []string{"-4", "-6"} {
+			raw, err := exec.CommandContext(ctx, s.IP, "-j", "-d", "-N", family, "route", "show", "table", "all", "dev", name).Output()
+			if err != nil {
+				return fmt.Errorf("inspect STL dependent %s routes: %w", family, err)
+			}
+			if err = preflightRoutes(raw); err != nil {
+				return err
+			}
+		}
+	}
 	r, e := s.call(ctx, nil, "link", "remove", v.Instance, "--confirm", v.Instance)
 	if e != nil {
 		return e
