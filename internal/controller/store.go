@@ -99,7 +99,7 @@ func (s *Store) Register(ctx context.Context, r protocol.NodeRegistration) error
 	return e
 }
 func (s *Store) Join(ctx context.Context, cert string, j protocol.Join) (protocol.JoinResult, error) {
-	if j.Version != protocol.Version || !protocol.ValidID(j.Node) || len(j.Secret) < 32 {
+	if j.Version != protocol.Version || j.Epoch != s.epoch || !protocol.ValidID(j.Node) || len(j.Secret) < 32 {
 		return protocol.JoinResult{}, ErrDenied
 	}
 	tag, e := s.db.Exec(ctx, "UPDATE nodes SET enrolled=true,last_seen=now() WHERE id=$1 AND certificate=$2 AND join_digest=$3 AND join_expires>now() AND NOT enrolled AND NOT revoked", j.Node, cert, protocol.Digest([]byte(j.Secret)))

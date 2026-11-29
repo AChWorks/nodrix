@@ -71,7 +71,7 @@ func (s *Syncer) request(ctx context.Context, method, path string, in, out any) 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return httpStatus(resp.StatusCode)
+		return fmt.Errorf("controller %s: %w", path, httpStatus(resp.StatusCode))
 	}
 	if out != nil {
 		return json.NewDecoder(resp.Body).Decode(out)
@@ -87,7 +87,7 @@ func (s *Syncer) session(ctx context.Context) error {
 		if e2 != nil {
 			return errors.New("join credential unavailable")
 		}
-		e = s.request(ctx, "POST", "/v1/join", protocol.Join{Version: protocol.Version, Node: s.j.node, Secret: strings.TrimSpace(string(secret))}, &v)
+		e = s.request(ctx, "POST", "/v1/join", protocol.Join{Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch, Secret: strings.TrimSpace(string(secret))}, &v)
 		if e != nil {
 			return e
 		}

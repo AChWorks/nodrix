@@ -275,8 +275,11 @@ func updateReceipt(ctx context.Context, tx *sql.Tx, r protocol.Receipt) error {
 	return nil
 }
 func terminal(ctx context.Context, tx *sql.Tx, c protocol.Command, source string, s resourceState, state, detail string) (protocol.Receipt, error) {
-	r := receipt(c, s, state, detail)
-	if e := insertOperation(ctx, tx, c, source, state); e != nil {
+	return commitTerminal(ctx, tx, c, source, receipt(c, s, state, detail))
+}
+
+func commitTerminal(ctx context.Context, tx *sql.Tx, c protocol.Command, source string, r protocol.Receipt) (protocol.Receipt, error) {
+	if e := insertOperation(ctx, tx, c, source, r.State); e != nil {
 		return r, e
 	}
 	if e := updateReceipt(ctx, tx, r); e != nil {
@@ -453,7 +456,9 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		if !o.Exact {
 			return reject("present but desired identity/state does not match: " + o.Detail)
 		}
-		return terminal(ctx, tx, c, source, s, "verified", o.Detail)
+		r := receipt(c, s, "verified", o.Detail)
+		r.Observed = observed(o)
+		return commitTerminal(ctx, tx, c, source, r)
 	}
 	if c.Action == "release" {
 		if s.Managed && (!o.Present || !o.Exact) {
@@ -469,13 +474,7 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		s.Local = false
 		r := receipt(c, s, "verified", "returned central authority after local readback")
 		r.Observed = observed(o)
-		if e = insertOperation(ctx, tx, c, source, r.State); e != nil {
-			return empty, e
-		}
-		if e = updateReceipt(ctx, tx, r); e != nil {
-			return empty, e
-		}
-		return r, tx.Commit()
+		return commitTerminal(ctx, tx, c, source, r)
 	}
 	if !o.Exact && !(o.Present && o.Owned && s.Managed && (c.Action == "ensure" || c.Action == "remove")) {
 		return reject("resource identity or absence not independently verified; reconcile before mutation")
@@ -653,7 +652,9 @@ func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command,
 		if e = updateReceipt(ctx, tx, prior); e != nil {
 			return protocol.Receipt{}, e
 		}
-		return terminal(ctx, tx, c, source, s, "verified", "ambiguous native creation resolved without claiming or removing the resource")
+		r := receipt(c, s, "verified", "ambiguous native creation resolved without claiming or removing the resource")
+		r.Observed = observed(o)
+		return commitTerminal(ctx, tx, c, source, r)
 	}
 	if o.Present && o.Owned && !o.Exact {
 		// The adapter proves the partial artifacts are ours, not that the
@@ -699,7 +700,9 @@ func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command,
 	if e = updateReceipt(ctx, tx, original); e != nil {
 		return protocol.Receipt{}, e
 	}
-	return terminal(ctx, tx, c, source, s, "verified", "pending outcome reconciled by exact readback: "+result)
+	r := receipt(c, s, "verified", "pending outcome reconciled by exact readback: "+result)
+	r.Observed = observed(o)
+	return commitTerminal(ctx, tx, c, source, r)
 }
 func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }
 func (j *Journal) Outbox(ctx context.Context) ([]Evidence, error) {

@@ -242,11 +242,19 @@ func (r Receipt) ValidateFor(c Command, source string) error {
 			return errors.New("remote mutation under local authority")
 		}
 	}
-	if (c.Action == "ensure" || c.Action == "adopt") && r.Observed != "" && r.Observed != "present" {
-		return errors.New("verified creation is not present")
-	}
-	if c.Action == "remove" && r.Observed != "" && r.Observed != "absent" {
-		return errors.New("verified removal is not absent")
+	// Central desired state is advanced only by a verified mutation with
+	// the corresponding exact observation. Old local history predating
+	// structured observations can still be uploaded as historical evidence;
+	// it does not establish central desired state.
+	switch c.Action {
+	case "ensure", "adopt":
+		if r.Observed != "present" && (source == "remote" || r.Observed != "") {
+			return errors.New("verified creation requires exact present observation")
+		}
+	case "remove":
+		if r.Observed != "absent" && (source == "remote" || r.Observed != "") {
+			return errors.New("verified removal requires exact absent observation")
+		}
 	}
 	return nil
 }
@@ -260,6 +268,7 @@ type NodeRegistration struct {
 type Join struct {
 	Version int    `json:"version"`
 	Node    string `json:"node"`
+	Epoch   string `json:"epoch"`
 	Secret  string `json:"secret"`
 }
 type JoinResult struct {

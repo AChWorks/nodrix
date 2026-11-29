@@ -66,3 +66,31 @@ func TestLogicalAddressTypedPayload(t *testing.T) {
 		t.Fatal("mixed payload admitted")
 	}
 }
+
+func TestVerifiedEffectRequiresMatchingObservation(t *testing.T) {
+	v := Resource{Engine: "address", Instance: "source", Address: &LogicalAddress{IP: "192.0.2.1"}}
+	for _, tc := range []struct{ action, observed string }{{"ensure", "present"}, {"adopt", "present"}, {"remove", "absent"}} {
+		c := Command{Version: Version, ID: "op", Node: "node", Epoch: "epoch", Actor: "local-uid:0", Action: tc.action, Resource: v}
+		r := NewReceipt(c, "verified", "test")
+		if r.ValidateFor(c, "remote") == nil {
+			t.Fatal("missing observation admitted", tc.action)
+		}
+		// Prior local-only evidence has no structured observation.
+		// Retain it as history without synthesizing one.
+		if err := r.ValidateFor(c, "local"); err != nil {
+			t.Fatal(err)
+		}
+		r.Observed = tc.observed
+		if err := r.ValidateFor(c, "remote"); err != nil {
+			t.Fatal(err)
+		}
+		if tc.observed == "present" {
+			r.Observed = "absent"
+		} else {
+			r.Observed = "present"
+		}
+		if r.ValidateFor(c, "remote") == nil || r.ValidateFor(c, "local") == nil {
+			t.Fatal("contradictory observation admitted", tc.action)
+		}
+	}
+}

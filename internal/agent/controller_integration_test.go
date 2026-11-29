@@ -105,10 +105,16 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer syncer.client.CloseIdleConnections()
+	// A correct fixture credential presented to the wrong generation
+	// cannot consume the one-use enrollment. The subsequent real HTTPS
+	// session must still succeed.
+	if err = syncer.request(ctx, "POST", "/v1/join", protocol.Join{Version: protocol.Version, Node: "node-a", Epoch: "other-epoch", Secret: join}, nil); err == nil {
+		t.Fatal("foreign epoch enrollment admitted")
+	}
 	if err = syncer.session(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.Join(ctx, reg.CertificateSHA256, protocol.Join{Version: 1, Node: "node-a", Secret: join}); err == nil {
+	if _, err = s.Join(ctx, reg.CertificateSHA256, protocol.Join{Version: protocol.Version, Node: "node-a", Epoch: "epoch-a", Secret: join}); err == nil {
 		t.Fatal("enrollment replay admitted")
 	}
 	v := link("11111111111111111111111111111111", "10.0.0.1/30", "10.0.0.2/30")
@@ -116,11 +122,22 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 	if err = s.Enqueue(ctx, c, c.Actor); err != nil {
 		t.Fatal(err)
 	}
+	// A dispatched mutation with no readback is not a verified effect.
+	if p, e := s.Poll(ctx, "node-a"); e != nil || len(p.Commands) != 1 || p.Commands[0].ID != c.ID {
+		t.Fatalf("dispatch: %+v, %v", p, e)
+	}
+	unsupported := protocol.NewReceipt(c, "verified", "no observation")
+	if err = s.AcceptReceipt(ctx, "node-a", unsupported); err == nil {
+		t.Fatal("verified mutation without exact readback admitted")
+	}
+	if job, e := s.Job(ctx, c.ID); e != nil || job.State != "dispatched" || job.Receipt != nil {
+		t.Fatalf("invalid receipt changed job: %+v, %v", job, e)
+	}
 	if err = syncer.cycle(ctx); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.Job(ctx, c.ID)
-	if err != nil || got.State != "verified" || got.Receipt == nil || !got.Receipt.Match(c) || a.count != 1 {
+	if err != nil || got.State != "verified" || got.Receipt == nil || !got.Receipt.Match(c) || got.Receipt.Observed != "present" || a.count != 1 {
 		t.Fatalf("controller receipt/effect mismatch: %+v, %v", got, err)
 	}
 	if err = s.Enqueue(ctx, c, c.Actor); err != nil {
@@ -154,6 +171,44 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 	if !ok || !ok2 || returned["present"] != true || returned["current_fence"] != true || desired["current_fence"] != false {
 		t.Fatalf("returned actual state and stale central desired not distinguished: %+v", auth)
 	}
+	// Real PostgreSQL accepts the update of an uncertain receipt only
+	// after explicit local readback. The effect is not repeated.
+	v2 := link("22222222222222222222222222222222", "10.0.1.1/30", "10.0.1.2/30")
+	lost := cmd("pg-lost", "ensure", v2, 0)
+	a.fail = true
+	if err = s.Enqueue(ctx, lost, lost.Actor); err != nil {
+		t.Fatal(err)
+	}
+	if err = syncer.cycle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	uncertain, err := s.Job(ctx, lost.ID)
+	if err != nil || uncertain.State != "uncertain" || uncertain.Receipt == nil || a.count != 2 {
+		t.Fatalf("lost acknowledgment: %+v %v", uncertain, err)
+	}
+	observed := execute(t, j, cmd("pg-readback", "reconcile", v2, 0), "local", "verified")
+	if observed.Observed != "present" {
+		t.Fatal("missing reconciliation observation", observed)
+	}
+	a.fail = false
+	if err = syncer.cycle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	repaired, err := s.Job(ctx, lost.ID)
+	if err != nil || repaired.State != "verified" || repaired.Receipt == nil || repaired.Receipt.Observed != "present" || a.count != 2 {
+		t.Fatalf("reconciled acknowledgment: %+v %v", repaired, err)
+	}
+	inspect := cmd("pg-inspect", "inspect", v2, 0)
+	if err = s.Enqueue(ctx, inspect, inspect.Actor); err != nil {
+		t.Fatal(err)
+	}
+	if err = syncer.cycle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	read, err := s.Job(ctx, inspect.ID)
+	if err != nil || read.State != "verified" || read.Receipt == nil || read.Receipt.Observed != "present" {
+		t.Fatalf("inspection readback: %+v %v", read, err)
+	}
 	// A forged authority transition or an unsolicited receipt for a
 	// queued operation must not advance the controller view.
 	c2 := cmd("pg-queued", "inspect", v, 2)
@@ -182,5 +237,5 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 		t.Fatal("revoked local evidence accepted")
 	}
 
-	t.Log("real PostgreSQL + SQLite + mTLS: one-use enrollment, idempotent effect, persisted receipt, stale queued effect rejected, authority reconciliation, revoked node denied")
+	t.Log("real PostgreSQL + SQLite + mTLS: generation-bound one-use enrollment, evidence-backed receipt, uncertain-effect reconciliation, idempotent effect, stale queued effect rejected, authority reconciliation, revoked node denied")
 }

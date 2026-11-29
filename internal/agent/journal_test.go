@@ -346,3 +346,40 @@ func TestReconcileOwnedPartialThenRepair(t *testing.T) {
 	execute(t, j, cmd("repair", "ensure", v, 0), "remote", "verified")
 	execute(t, j, cmd("remove", "remove", v, 0), "remote", "verified")
 }
+
+func TestExactObservationAndChangedOutboxAcknowledgment(t *testing.T) {
+	ctx := context.Background()
+	a := &fakeEngine{state: map[string]bool{}}
+	j := open(t, filepath.Join(t.TempDir(), "journal.db"), a)
+	defer j.Close()
+	v := link("11111111111111111111111111111111", "10.0.0.1/30", "10.0.0.2/30")
+	if r := execute(t, j, cmd("inspect-absent", "inspect", v, 0), "remote", "verified"); r.Observed != "absent" {
+		t.Fatal(r)
+	}
+	a.fail = true
+	c := cmd("lost-ack", "ensure", v, 0)
+	execute(t, j, c, "remote", "uncertain")
+	out, err := j.Outbox(ctx)
+	if err != nil || len(out) != 2 || out[1].Receipt.State != "uncertain" {
+		t.Fatal(out, err)
+	}
+	old := out[1]
+	if r := execute(t, j, cmd("readback", "reconcile", v, 0), "local", "verified"); r.Observed != "present" {
+		t.Fatal(r)
+	}
+	// Late acknowledgment of the uncertain snapshot must not mark a
+	// newer, reconciled receipt as delivered.
+	if err = j.MarkSent(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	out, err = j.Outbox(ctx)
+	if err != nil || len(out) != 3 || out[1].Receipt.State != "verified" || out[1].Receipt.Observed != "present" {
+		t.Fatal(out, err)
+	}
+	if r := execute(t, j, cmd("inspect-present", "inspect", v, 0), "remote", "verified"); r.Observed != "present" {
+		t.Fatal(r)
+	}
+	if a.count != 1 {
+		t.Fatal("readback repeated effect")
+	}
+}
