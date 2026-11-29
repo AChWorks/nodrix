@@ -52,6 +52,16 @@ func checkAddressDependencies(ctx context.Context, tx *sql.Tx, c protocol.Comman
 	v := c.Resource
 	ip := allocatedAddress(v)
 	if c.Action != "remove" {
+		if v.Route != nil {
+			var owner string
+			err := tx.QueryRowContext(ctx, "SELECT resource FROM claims WHERE key=?", engine.LocalAddressClaim(v.Route.Destination)).Scan(&owner)
+			if err == nil {
+				return "route destination is a managed or unresolved local address: " + owner, nil
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return "", err
+			}
+		}
 		for _, dep := range localAddressUses(v) {
 			var pending sql.NullString
 			err := tx.QueryRowContext(ctx, "SELECT r.pending FROM claims c JOIN resources r ON r.key=c.resource WHERE c.key=?", engine.LocalAddressClaim(dep)).Scan(&pending)
@@ -66,7 +76,7 @@ func checkAddressDependencies(ctx context.Context, tx *sql.Tx, c protocol.Comman
 	if ip == "" {
 		return "", nil
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT r.key,r.managed,r.spec,o.command FROM resources r LEFT JOIN operations o ON o.id=r.pending WHERE r.key<>? AND (r.managed=1 OR r.pending IS NOT NULL) AND (?='remove' OR r.key LIKE 'address:%' OR (?='address' AND r.key LIKE 'stl:%'))", v.Key(), c.Action, v.Engine)
+	rows, err := tx.QueryContext(ctx, "SELECT r.key,r.managed,r.spec,o.command FROM resources r LEFT JOIN operations o ON o.id=r.pending WHERE r.key<>? AND (r.managed=1 OR r.pending IS NOT NULL) AND (?='remove' OR r.key LIKE 'address:%' OR (?='address' AND (r.key LIKE 'stl:%' OR r.key LIKE 'route:%')))", v.Key(), c.Action, v.Engine)
 	if err != nil {
 		return "", err
 	}
@@ -98,6 +108,9 @@ func checkAddressDependencies(ctx context.Context, tx *sql.Tx, c protocol.Comman
 			// contract; prevent cross-adapter aliasing of a logical /32.
 			if allocatedAddress(other) == ip && (v.Address != nil || other.Address != nil) {
 				return "local address allocation already owned or unresolved: " + key, nil
+			}
+			if c.Action != "remove" && v.Address != nil && other.Route != nil && other.Route.Destination == ip {
+				return "logical address conflicts with managed or unresolved route destination: " + key, nil
 			}
 			if c.Action == "remove" && slices.Contains(localAddressUses(other), ip) {
 				return "dependent managed or unresolved resource: " + key, nil

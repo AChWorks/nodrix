@@ -116,6 +116,19 @@ func (a LogicalAddress) Ensure(ctx context.Context, v protocol.Resource) error {
 	if o.Present || !o.Exact {
 		return ErrForeign
 	}
+	// Assigning a local address changes local-table precedence. Do not
+	// silently shadow an existing explicit host route to that address.
+	out, err := a.ip(ctx, "-j", "-d", "-N", "-4", "route", "show", "table", "all", "exact", v.Address.IP+"/32")
+	if err != nil {
+		return err
+	}
+	var existing []json.RawMessage
+	if err = json.Unmarshal(out, &existing); err != nil || existing == nil {
+		return errors.New("invalid exact host-route inventory")
+	}
+	if len(existing) != 0 {
+		return errors.New("logical address would shadow an existing native host route")
+	}
 	// Exclusive add, never replace an address.
 	_, err = a.ip(ctx, "-4", "address", "add", v.Address.IP+"/32", "dev", "lo", "scope", "global")
 	return err

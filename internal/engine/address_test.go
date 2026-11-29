@@ -19,6 +19,7 @@ func TestLogicalAddressNativeLifecycle(t *testing.T) {
 	v := protocol.Resource{Engine: "address", Instance: "logical", Address: &protocol.LogicalAddress{IP: addressFixtureIP}}
 	inventory := addressFixtureAbsent
 	routes := "[" + addressFixtureLocalRoute + "]"
+	exactRoutes := "[]"
 	var mutations []string
 	a := LogicalAddress{runIP: func(_ context.Context, args ...string) ([]byte, error) {
 		if reflect.DeepEqual(args, []string{"-j", "-4", "address", "show"}) {
@@ -26,6 +27,9 @@ func TestLogicalAddressNativeLifecycle(t *testing.T) {
 		}
 		if reflect.DeepEqual(args, []string{"-j", "-d", "-N", "-4", "route", "show", "table", "all"}) {
 			return []byte(routes), nil
+		}
+		if reflect.DeepEqual(args, []string{"-j", "-d", "-N", "-4", "route", "show", "table", "all", "exact", addressFixtureIP + "/32"}) {
+			return []byte(exactRoutes), nil
 		}
 		if len(args) != 8 || !reflect.DeepEqual(args, []string{"-4", "address", args[2], addressFixtureIP + "/32", "dev", "lo", "scope", "global"}) {
 			t.Fatalf("unexpected mutation %v", args)
@@ -44,6 +48,11 @@ func TestLogicalAddressNativeLifecycle(t *testing.T) {
 	if o, e := a.Inspect(ctx, v); e != nil || !o.Exact || o.Present {
 		t.Fatal(o, e)
 	}
+	exactRoutes = "[{\"dst\":\"192.0.2.1\",\"dev\":\"other\"}]"
+	if e := a.Ensure(ctx, v); e == nil || len(mutations) != 0 {
+		t.Fatal("existing host route silently shadowed", e, mutations)
+	}
+	exactRoutes = "[]"
 	if e := a.Ensure(ctx, v); e != nil {
 		t.Fatal(e)
 	}

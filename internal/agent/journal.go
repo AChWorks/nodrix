@@ -212,6 +212,8 @@ func (j *Journal) lockOperation(v protocol.Resource) func() {
 	requests := map[string]bool{v.Key(): true}
 	if v.Route != nil {
 		requests["stl:"+v.Route.LinkID] = false
+		// Coordinate destination use with logical address allocation.
+		requests[engine.LocalAddressClaim(v.Route.Destination)] = false
 	}
 	for _, ip := range localAddressUses(v) {
 		requests[engine.LocalAddressClaim(ip)] = false

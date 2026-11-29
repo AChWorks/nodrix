@@ -57,6 +57,11 @@ func TestLogicalAddressOwnershipDependenciesAndRecovery(t *testing.T) {
 	a.fail = false
 	execute(t, j, cmd("link-own", "ensure", dependent, 0), "remote", "verified")
 	execute(t, j, cmd("path-own", "ensure", p, 0), "remote", "verified")
+	remoteAddress := protocol.Resource{Engine: "address", Instance: "remote-address", Address: &protocol.LogicalAddress{IP: p.Route.Destination}}
+	execute(t, j, cmd("route-destination-conflict", "ensure", remoteAddress, 0), "remote", "rejected")
+	reverse := fixtureBinding("reverse", dependent.Instance, 100)
+	reverse.Route.Source, reverse.Route.Destination = p.Route.Destination, p.Route.Source
+	execute(t, j, cmd("local-destination-conflict", "ensure", reverse, 0), "remote", "rejected")
 	if res := execute(t, j, cmd("address-dependent", "remove", v, 0), "remote", "rejected"); !strings.Contains(res.Detail, "dependent managed") {
 		t.Fatal(res)
 	}
