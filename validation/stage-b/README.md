@@ -81,7 +81,7 @@ Reproduction on the authorized lab only (identities, current fence/ownership and
 
 | Actual result | Observed evidence |
 | --- | --- |
-| Two independent physical links and stable logical pair, both configured by deployed Agent | Local typed ensure receipts and actual route selections; both directions GRE-logical and IPIP-inner probes had 0% loss. |
+| Two distinct native tunnel links and stable logical pair, both configured by deployed Agent | Local typed ensure receipts and actual route selections; both directions GRE-logical and IPIP-inner probes had 0% loss. |
 | Managed warm switch GRE to IPIP, including A Agent stop/start | A and B route get changed from stl86c0498500f3 to sti86c0498500f3. B verified the same established TCP ports after both switches and A Agent stop. One 30s stream, receiver 18,874,368 bytes, 5.032546 Mbps; all 30 one-second receive intervals nonzero, minimum 4.194002 Mbps. Receiver process CPU 0.188%, sender 0.247% (iperf3 measurement, not total VM CPU). |
 | Real cold stop/start B, Controller absent | Boot ID 8c4a3024-fbf6-4252-9ab0-4d0eb39ee7bc -> 39d6a534-b01b-4ad6-bfcf-3b3e46d261cb. STL restore and NODRIX restore exit 0; latter reports verified address and IPIP route, Agent active. Route metric 100 selected, retired metric 20 absent; fences unchanged at 1 and pending empty. |
 | Post-boot B-to-A receiver-confirmed TCP | 1,966,080 bytes, 5.233416 Mbps, 3.005425s. |
