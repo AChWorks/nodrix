@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/netip"
 	"slices"
+	"strconv"
 
 	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -24,8 +25,8 @@ func localAddressUses(v protocol.Resource) []string {
 	case v.Backhaul != nil && v.Backhaul.Role == "server":
 		var out []string
 		for _, endpoint := range []string{v.Backhaul.Tunnel, v.Backhaul.Entry} {
-			if a, err := netip.ParseAddrPort(endpoint); err == nil && a.Addr().Unmap().Is4() {
-				out = append(out, a.Addr().Unmap().String())
+			if a, err := protocol.ParseBindEndpoint(endpoint); err == nil && a.Addr().Is4() {
+				out = append(out, a.Addr().String())
 			}
 		}
 		return out
@@ -115,6 +116,43 @@ func checkAddressDependencies(ctx context.Context, tx *sql.Tx, c protocol.Comman
 			if c.Action == "remove" && slices.Contains(localAddressUses(other), ip) {
 				return "dependent managed or unresolved resource: " + key, nil
 			}
+		}
+	}
+	return "", rows.Err()
+}
+
+// Check overlapping specific/wildcard bind claims within the same SQLite
+// transaction as reservation. Retain the existing claims for uncertain
+// effects and absent-but-managed instances; kernel preflight is additional.
+func overlappingBindClaim(ctx context.Context, tx *sql.Tx, claim, resource string) (string, error) {
+	network, endpoint, ok := engine.ParseBindClaim(claim)
+	if !ok {
+		return "", nil
+	}
+	if !endpoint.Addr().IsUnspecified() {
+		// Specific binds only need an indexed wildcard lookup here; the
+		// normal exact-key reservation immediately below handles aliases.
+		wildcard := network + ":" + netip.AddrPortFrom(netip.IPv6Unspecified(), endpoint.Port()).String()
+		var key string
+		err := tx.QueryRowContext(ctx, "SELECT key FROM claims WHERE key=? AND resource<>?", wildcard, resource).Scan(&key)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
+		return key, err
+	}
+	pattern := network + ":%:" + strconv.Itoa(int(endpoint.Port()))
+	rows, err := tx.QueryContext(ctx, "SELECT key FROM claims WHERE key LIKE ? AND resource<>?", pattern, resource)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key string
+		if err = rows.Scan(&key); err != nil {
+			return "", err
+		}
+		if engine.BindClaimsOverlap(claim, key) {
+			return key, nil
 		}
 	}
 	return "", rows.Err()

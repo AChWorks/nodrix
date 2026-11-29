@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -228,13 +229,113 @@ func (b Backhaul) pidOwns(pid int, dir string) error {
 	}
 	return nil
 }
-func canonicalEndpoint(s string) string {
-	a, e := netip.ParseAddrPort(s)
-	if e != nil {
-		return s
+
+// Canonical bind claims preserve existing specific-IP keys and unify all
+// unspecified bind spellings. A wildcard reserves the whole protocol/port,
+// because native Backhaul can use a dual-stack listener.
+func bindClaim(network, endpoint string) string {
+	a, err := protocol.ParseBindEndpoint(endpoint)
+	if err != nil {
+		return "" // only used after Resource.Validate
 	}
-	return netip.AddrPortFrom(a.Addr().Unmap(), a.Port()).String()
+	return network + ":" + a.String()
 }
+
+// ParseBindClaim identifies only the canonical TCP/UDP claim family,
+// keeping database lookup policy in the journal rather than the adapter.
+func ParseBindClaim(claim string) (network string, endpoint netip.AddrPort, ok bool) {
+	network, raw, ok := strings.Cut(claim, ":")
+	if !ok || network != "tcp" && network != "udp" {
+		return "", netip.AddrPort{}, false
+	}
+	endpoint, err := protocol.ParseBindEndpoint(raw)
+	return network, endpoint, err == nil
+}
+
+func BindClaimsOverlap(a, b string) bool {
+	an, x, aok := ParseBindClaim(a)
+	bn, y, bok := ParseBindClaim(b)
+	return aok && bok && an == bn && protocol.BindEndpointsOverlap(x, y)
+}
+
+// ss represents an IPv6 dual-stack wildcard as *:port. Strip a kernel
+// interface qualifier for conservative overlap detection of foreign binds;
+// the typed adapter does not itself request interface-scoped sockets.
+func observedBind(network, endpoint string) (claim string, scoped bool) {
+	// iproute2 prints interface scope outside brackets for IPv6, e.g.
+	// [::]%eth0:9000, unlike net.SplitHostPort's [::%eth0]:9000 syntax.
+	if i := strings.Index(endpoint, "]%"); i >= 0 {
+		if j := strings.LastIndexByte(endpoint, ':'); j > i+2 {
+			endpoint, scoped = endpoint[:i+1]+endpoint[j:], true
+		}
+	}
+	host, port, err := net.SplitHostPort(endpoint)
+	if err != nil {
+		return "", false
+	}
+	if h, _, ok := strings.Cut(host, "%"); ok {
+		host, scoped = h, true
+	}
+	if host == "*" {
+		host = "::"
+	}
+	return bindClaim(network, net.JoinHostPort(host, port)), scoped
+}
+
+var listenerPID = regexp.MustCompile(`pid=([0-9]+),`)
+
+func soleListenerPID(line string, pid int) bool {
+	matches := listenerPID.FindAllStringSubmatch(line, -1)
+	if len(matches) == 0 {
+		return false
+	}
+	for _, m := range matches {
+		if m[1] != strconv.Itoa(pid) {
+			return false
+		}
+	}
+	return true
+}
+
+func inspectBackhaulListeners(raw string, v protocol.Resource, pid int) (bool, string) {
+	control := bindClaim("tcp", v.Backhaul.Tunnel)
+	expected := map[string]bool{control: false, bindClaim("tcp", v.Backhaul.Entry): false}
+	if v.Backhaul.UDP {
+		expected[bindClaim("udp", v.Backhaul.Entry)] = false
+	}
+	for _, line := range strings.Split(raw, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 6 {
+			continue
+		}
+		k, scoped := observedBind(f[0], f[4])
+		if k == "" {
+			continue
+		}
+		for want := range expected {
+			if !BindClaimsOverlap(want, k) {
+				continue
+			}
+			if !soleListenerPID(line, pid) {
+				return false, "required endpoint overlaps a foreign or unverified listener"
+			}
+			if want != k || scoped {
+				return false, "listener bind scope differs from configured endpoint"
+			}
+			expected[want] = true
+		}
+	}
+	if !expected[control] {
+		return false, "control listener absent"
+	}
+	for k, ok := range expected {
+		if k != control && !ok {
+			return true, "control listener verified; entry listener awaits peer handshake, service reachability not proven"
+		}
+	}
+	return true, "control and entry listeners verified; peer payload and address-family reachability not measured"
+}
+
 func (b Backhaul) listeners(ctx context.Context, v protocol.Resource, pid int) (bool, string, error) {
 	if v.Backhaul.Role != "server" {
 		return true, "client process running; peer connection not measured", nil
@@ -243,33 +344,8 @@ func (b Backhaul) listeners(ctx context.Context, v protocol.Resource, pid int) (
 	if e != nil {
 		return false, "", e
 	}
-	control := "tcp:" + canonicalEndpoint(v.Backhaul.Tunnel)
-	expected := map[string]bool{control: false, "tcp:" + canonicalEndpoint(v.Backhaul.Entry): false}
-	if v.Backhaul.UDP {
-		expected["udp:"+canonicalEndpoint(v.Backhaul.Entry)] = false
-	}
-	for _, line := range strings.Split(string(out), "\n") {
-		f := strings.Fields(line)
-		if len(f) < 7 {
-			continue
-		}
-		k := f[0] + ":" + canonicalEndpoint(f[4])
-		if _, ok := expected[k]; ok {
-			if !strings.Contains(line, "pid="+strconv.Itoa(pid)+",") {
-				return false, "required endpoint occupied by another process", nil
-			}
-			expected[k] = true
-		}
-	}
-	if !expected[control] {
-		return false, "control listener absent", nil
-	}
-	for k, ok := range expected {
-		if k != control && !ok {
-			return true, "control listener verified; entry listener awaits peer handshake, service reachability not proven", nil
-		}
-	}
-	return true, "control and entry listeners verified; peer payload not measured", nil
+	ok, detail := inspectBackhaulListeners(string(out), v, pid)
+	return ok, detail, nil
 }
 func (b Backhaul) Inspect(ctx context.Context, v protocol.Resource) (Observation, error) {
 	dir, unit := b.instance(v)
@@ -310,9 +386,9 @@ func (b Backhaul) Claims(v protocol.Resource) []string {
 		return nil
 	}
 	c := v.Backhaul
-	out := []string{"tcp:" + canonicalEndpoint(c.Tunnel), "tcp:" + canonicalEndpoint(c.Entry)}
+	out := []string{bindClaim("tcp", c.Tunnel), bindClaim("tcp", c.Entry)}
 	if c.UDP {
-		out = append(out, "udp:"+canonicalEndpoint(c.Entry))
+		out = append(out, bindClaim("udp", c.Entry))
 	}
 	return out
 }
@@ -328,7 +404,7 @@ func (b Backhaul) preflight(v protocol.Resource) error {
 		if e != nil {
 			return fmt.Errorf("required TCP bind unavailable: %w", e)
 		}
-		l.Close()
+		defer l.Close()
 	}
 	if c.UDP {
 		l, e := net.ListenPacket("udp", c.Entry)

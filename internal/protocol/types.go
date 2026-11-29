@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -108,15 +110,20 @@ func (r Resource) Validate() error {
 		if !ValidID(b.Credential) {
 			return errors.New("invalid local credential reference")
 		}
-		if !endpoint(b.Tunnel) {
-			return errors.New("tunnel endpoint must be an explicit IP and port")
-		}
 		switch b.Role {
 		case "server":
-			if !endpoint(b.Entry) || !endpoint(b.Backend) || b.Entry == b.Tunnel {
-				return errors.New("invalid server entry/backend")
+			tunnel, err := ParseBindEndpoint(b.Tunnel)
+			entry, entryErr := ParseBindEndpoint(b.Entry)
+			if err != nil || entryErr != nil || !dialEndpoint(b.Backend) {
+				return errors.New("server requires numeric local binds and a valid backend host:port")
+			}
+			if BindEndpointsOverlap(tunnel, entry) {
+				return errors.New("Backhaul TCP control and entry binds overlap")
 			}
 		case "client":
+			if !dialEndpoint(b.Tunnel) {
+				return errors.New("client tunnel requires a valid remote host:port")
+			}
 			if b.Entry != "" || b.Backend != "" || b.UDP {
 				return errors.New("server-only fields on client")
 			}
@@ -145,9 +152,79 @@ func (r Resource) Validate() error {
 	}
 	return nil
 }
-func endpoint(v string) bool {
-	a, e := netip.ParseAddrPort(v)
-	return e == nil && a.Port() != 0 && !a.Addr().IsUnspecified() && !a.Addr().IsMulticast() && a.Addr().Zone() == ""
+
+// ParseBindEndpoint represents the Backhaul native TCP/UDP bind profile.
+// Its upstream calls use the generic "tcp"/"udp" network, not a guaranteed
+// family-exclusive socket. All unspecified forms therefore mean a wildcard
+// claim, potentially covering both families. Actual family availability is
+// an installed-runtime property, not an assertion made by this parser.
+func ParseBindEndpoint(v string) (netip.AddrPort, error) {
+	host, port, err := net.SplitHostPort(v)
+	if err != nil {
+		return netip.AddrPort{}, err
+	}
+	n, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || n == 0 {
+		return netip.AddrPort{}, errors.New("invalid bind port")
+	}
+	if host == "" {
+		host = "::"
+	}
+	a, err := netip.ParseAddr(host)
+	if err != nil || a.Zone() != "" {
+		return netip.AddrPort{}, errors.New("bind requires numeric unscoped IP or wildcard")
+	}
+	a = a.Unmap()
+	if a.IsMulticast() {
+		return netip.AddrPort{}, errors.New("multicast bind is not a Backhaul TCP listener")
+	}
+	if a.IsUnspecified() {
+		a = netip.IPv6Unspecified()
+	}
+	return netip.AddrPortFrom(a, uint16(n)), nil
+}
+
+func BindEndpointsOverlap(a, b netip.AddrPort) bool {
+	return a.IsValid() && b.IsValid() && a.Port() == b.Port() &&
+		(a.Addr().IsUnspecified() || b.Addr().IsUnspecified() || a.Addr() == b.Addr())
+}
+
+// Validate destination syntax, not DNS availability or a peer's health.
+// DNS lookup belongs to the engine at connection time (including reconnect).
+func dialEndpoint(v string) bool {
+	host, port, err := net.SplitHostPort(v)
+	if err != nil || host == "" {
+		return false
+	}
+	n, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || n == 0 {
+		return false
+	}
+	if a, err := netip.ParseAddr(host); err == nil {
+		if a.Zone() != "" {
+			return false
+		}
+		a = a.Unmap()
+		return !a.IsUnspecified() && !a.IsMulticast()
+	}
+	// An ASCII DNS hostname (including single-label and absolute names).
+	// Do not resolve it centrally or turn transient DNS errors into a
+	// permanent compatibility restriction. Exclude configuration syntax.
+	host = strings.TrimSuffix(host, ".")
+	if len(host) == 0 || len(host) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, c := range label {
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 type Command struct {

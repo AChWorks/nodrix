@@ -489,7 +489,15 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	// effect. Claims survive uncertain results and are freed only on verified
 	// absence. STL independently validates native kernel claims.
 	if c.Action != "remove" {
-		for _, claim := range a.Claims(c.Resource) {
+		claims := a.Claims(c.Resource)
+		for _, claim := range claims {
+			conflict, err := overlappingBindClaim(ctx, tx, claim, c.Resource.Key())
+			if err != nil {
+				return empty, err
+			}
+			if conflict != "" {
+				return reject("conflicting local bind claim: " + conflict)
+			}
 			var owner string
 			e = tx.QueryRowContext(ctx, "SELECT resource FROM claims WHERE key=?", claim).Scan(&owner)
 			if e == nil && owner != c.Resource.Key() {
@@ -502,7 +510,7 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 				return reject("owned network claim missing; explicit reconciliation required: " + claim)
 			}
 		}
-		for _, claim := range a.Claims(c.Resource) {
+		for _, claim := range claims {
 			if _, e = tx.ExecContext(ctx, "INSERT INTO claims(key,resource) VALUES(?,?) ON CONFLICT DO NOTHING", claim, c.Resource.Key()); e != nil {
 				return empty, e
 			}

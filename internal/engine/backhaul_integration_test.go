@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,6 +21,30 @@ import (
 // upstream release and the same config renderer used by the native adapter.
 // It is not a deployed systemd or inter-node credential acceptance test.
 func TestBackhaulReleaseLoopback(t *testing.T) {
+	t.Run("numeric", func(t *testing.T) { testBackhaulReleaseLoopback(t, "numeric") })
+	t.Run("hostname", func(t *testing.T) { testBackhaulReleaseLoopback(t, "hostname") })
+}
+
+// Wildcard sockets are deliberately not opened on the shared Dev host.
+// This fixture must run in an explicitly isolated network namespace with
+// only loopback interfaces; the guard is test-only, never runtime policy.
+func TestBackhaulReleaseWildcardIsolated(t *testing.T) {
+	if os.Getenv("NODRIX_TEST_BACKHAUL_ISOLATED_WILDCARD") != "1" {
+		t.Skip("requires an authorized loopback-only network namespace")
+	}
+	interfaces, err := net.Interfaces()
+	if err != nil || len(interfaces) == 0 {
+		t.Fatal("cannot establish isolated network fixture", err)
+	}
+	for _, iface := range interfaces {
+		if iface.Flags&net.FlagLoopback == 0 {
+			t.Fatal("refusing wildcard test outside loopback-only network namespace")
+		}
+	}
+	testBackhaulReleaseLoopback(t, "wildcard")
+}
+
+func testBackhaulReleaseLoopback(t *testing.T, profile string) {
 	bin := os.Getenv("NODRIX_TEST_BACKHAUL_BINARY")
 	if bin == "" {
 		t.Skip("requires an independently verified upstream Backhaul binary")
@@ -83,6 +108,19 @@ func TestBackhaulReleaseLoopback(t *testing.T) {
 	token := hex.EncodeToString(nonce[:])
 	srv := protocol.Resource{Engine: "backhaul", Instance: "server-fixture", Backhaul: &protocol.Backhaul{Role: "server", Transport: "tcp", Tunnel: ctlAddr, Entry: entryAddr, Backend: backend.Addr().String(), Credential: "fixture", UDP: true}}
 	cli := protocol.Resource{Engine: "backhaul", Instance: "client-fixture", Backhaul: &protocol.Backhaul{Role: "client", Transport: "tcp", Tunnel: ctlAddr, Credential: "fixture"}}
+	if profile == "hostname" {
+		// Only the existing OS loopback hostname is used. The controller
+		// address, entry listener and synthetic backend remain local.
+		_, ctlPort, _ := net.SplitHostPort(ctlAddr)
+		_, backendPort, _ := net.SplitHostPort(backend.Addr().String())
+		cli.Backhaul.Tunnel = net.JoinHostPort("localhost", ctlPort)
+		srv.Backhaul.Backend = net.JoinHostPort("localhost", backendPort)
+	} else if profile == "wildcard" {
+		_, ctlPort, _ := net.SplitHostPort(ctlAddr)
+		_, entryPort, _ := net.SplitHostPort(entryAddr)
+		srv.Backhaul.Tunnel = net.JoinHostPort("0.0.0.0", ctlPort)
+		srv.Backhaul.Entry = net.JoinHostPort("::", entryPort)
+	}
 	root := t.TempDir()
 	start := func(v protocol.Resource) *exec.Cmd {
 		t.Helper()
@@ -108,15 +146,51 @@ func TestBackhaulReleaseLoopback(t *testing.T) {
 		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait(); _ = log.Close() })
 		return cmd
 	}
-	start(srv)
+	server := start(srv)
 	start(cli)
 	payload := make([]byte, 64*1024)
 	if _, e = rand.Read(payload); e != nil {
 		t.Fatal(e)
 	}
+	targets := []struct{ network, address string }{{"4", entryAddr}}
+	if profile == "wildcard" {
+		// Qualification of each reachable address family is separate.
+		// An absent IPv6 loopback capability does not make IPv4 invalid.
+		l, err := net.Listen("tcp6", "[::1]:0")
+		if err == nil {
+			l.Close()
+			_, port, _ := net.SplitHostPort(entryAddr)
+			targets = append(targets, struct{ network, address string }{"6", net.JoinHostPort("::1", port)})
+		} else {
+			t.Logf("IPv6 loopback unavailable; IPv6 entry not qualified: %v", err)
+		}
+	}
+	for _, target := range targets {
+		verifyBackhaulEcho(t, ctx, target.network, target.address, payload)
+	}
+	// Check real native listener output with the same parser used by the
+	// systemd adapter, without treating listener presence as payload proof.
+	ss, err := exec.LookPath("ss")
+	if err != nil {
+		t.Fatal("ss is needed for the native listener qualification", err)
+	}
+	raw, err := exec.CommandContext(ctx, ss, "-H", "-lntup").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok, detail := inspectBackhaulListeners(string(raw), srv, server.Process.Pid)
+	if !ok || !strings.Contains(detail, "control and entry listeners verified") {
+		t.Fatal("actual socket readback:", detail)
+	}
+	t.Log("actual native listener readback:", detail)
+}
+
+func verifyBackhaulEcho(t *testing.T, ctx context.Context, family, entryAddr string, payload []byte) {
+	t.Helper()
+	var e error
 	var tcpOK bool
 	for ctx.Err() == nil {
-		c, e := net.DialTimeout("tcp4", entryAddr, 300*time.Millisecond)
+		c, e := net.DialTimeout("tcp"+family, entryAddr, 300*time.Millisecond)
 		if e == nil {
 			_ = c.SetDeadline(time.Now().Add(2 * time.Second))
 			_, e = c.Write(payload)
@@ -135,9 +209,9 @@ func TestBackhaulReleaseLoopback(t *testing.T) {
 	if !tcpOK {
 		t.Fatal("TCP echo did not return exact payload")
 	}
-	t.Logf("actual Backhaul TCP receiver echo verified %d bytes in both directions", len(payload))
+	t.Logf("actual Backhaul TCP%s entry receiver echo verified %d bytes in both directions", family, len(payload))
 	packet := payload[:1024]
-	udp, e := net.Dial("udp4", entryAddr)
+	udp, e := net.Dial("udp"+family, entryAddr)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -158,5 +232,5 @@ func TestBackhaulReleaseLoopback(t *testing.T) {
 	if !udpOK {
 		t.Fatal("UDP-over-TCP echo did not return exact datagram")
 	}
-	t.Logf("actual Backhaul UDP-over-TCP receiver echo verified %d bytes in both directions", len(packet))
+	t.Logf("actual Backhaul UDP%s-over-TCP entry receiver echo verified %d bytes in both directions", family, len(packet))
 }

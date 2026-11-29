@@ -111,3 +111,36 @@ func TestPollInventoryDoesNotImposeEngineAllowlist(t *testing.T) {
 		}
 	}
 }
+
+func TestBackhaulEndpointProfiles(t *testing.T) {
+	tests := []struct {
+		name, tunnel, entry, backend, role string
+		valid                              bool
+	}{
+		{"numeric", "127.0.0.1:9000", "127.0.0.1:9001", "127.0.0.1:9002", "server", true},
+		{"distinct local IP same port", "127.0.0.1:9000", "127.0.0.2:9000", "backend.internal.:9002", "server", true},
+		{"wildcard entry", "127.0.0.1:9000", ":9001", "backend:9002", "server", true},
+		{"wildcard control", "0.0.0.0:9000", "[::]:9001", "backend:9002", "server", true},
+		{"canonical mapped overlap", "127.0.0.1:9000", "[::ffff:127.0.0.1]:9000", "backend:9002", "server", false},
+		{"canonical IPv6 overlap", "[2001:db8::1]:9000", "[2001:0db8::1]:9000", "backend:9002", "server", false},
+		{"wildcard overlaps IPv4", "[::]:9000", "127.0.0.1:9000", "backend:9002", "server", false},
+		{"wildcard overlaps IPv6", "0.0.0.0:9000", "[::1]:9000", "backend:9002", "server", false},
+		{"DNS local bind not stable", "host:9000", "127.0.0.1:9001", "backend:9002", "server", false},
+		{"mapped multicast", "[::ffff:224.0.0.1]:9000", "127.0.0.1:9001", "backend:9002", "server", false},
+		{"DNS remote", "engine.example:9000", "", "", "client", true},
+		{"single label remote", "localhost:9000", "", "", "client", true},
+		{"wildcard remote", ":9000", "", "", "client", false},
+		{"mapped unspecified remote", "[::ffff:0.0.0.0]:9000", "", "", "client", false},
+		{"invalid port", "engine.example:65536", "", "", "client", false},
+		{"injection", "engine=example:9000", "", "", "client", false},
+		{"invalid label", "engine..example:9000", "", "", "client", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := Resource{Engine: "backhaul", Instance: "profile", Backhaul: &Backhaul{Role: tc.role, Transport: "tcp", Tunnel: tc.tunnel, Entry: tc.entry, Backend: tc.backend, Credential: "fixture"}}
+			if err := r.Validate(); (err == nil) != tc.valid {
+				t.Fatalf("valid=%t; got %v", tc.valid, err)
+			}
+		})
+	}
+}
