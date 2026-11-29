@@ -1,0 +1,158 @@
+package agent
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"math/big"
+	"net"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
+)
+
+// This test is deliberately restricted to an explicitly provisioned disposable
+// database. It exercises real PostgreSQL, SQLite and the production HTTPS
+// handlers and sync client using process-local, short-lived test credentials.
+// It does not claim to validate deployment PKI or the native engine.
+func TestControllerAgentPostgresTLS(t *testing.T) {
+	dsn := os.Getenv("NODRIX_TEST_PG_DSN")
+	if dsn == "" {
+		t.Skip("requires disposable PostgreSQL integration database")
+	}
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil || cfg.Database != "nodrix_stage_b_test" {
+		t.Fatal("use the dedicated nodrix_stage_b_test database")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tables int
+	err = conn.QueryRow(ctx, "SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname='public'").Scan(&tables)
+	conn.Close(ctx)
+	if err != nil || tables != 0 {
+		t.Fatal("integration database must be empty")
+	}
+	s, err := controller.Open(ctx, dsn, "epoch-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Now()
+	caPub, caKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "NODRIX test CA"}, NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	caDER, err := x509.CreateCertificate(rand.Reader, ca, ca, caPub, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca, err = x509.ParseCertificate(caDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	pool.AddCert(ca)
+	issue := func(serial int64, usage x509.ExtKeyUsage) tls.Certificate {
+		t.Helper()
+		pub, key, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		leaf := &x509.Certificate{SerialNumber: big.NewInt(serial), NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{usage}, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}}
+		der, err := x509.CreateCertificate(rand.Reader, leaf, ca, pub, caKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+	}
+	serverCert := issue(2, x509.ExtKeyUsageServerAuth)
+	clientCert := issue(3, x509.ExtKeyUsageClientAuth)
+	server := httptest.NewUnstartedServer(s.Remote())
+	server.TLS = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{serverCert}, ClientCAs: pool, ClientAuth: tls.RequireAndVerifyClientCert}
+	server.StartTLS()
+	defer server.Close()
+	// Fixture data is generated inside the test; no deployed credentials.
+	join := "nodrix-integration-test-only-enrollment-fixture"
+	reg := protocol.NodeRegistration{Node: "node-a", CertificateSHA256: protocol.Digest(clientCert.Certificate[0]), JoinSHA256: protocol.Digest([]byte(join)), ExpiresAt: now.Add(time.Hour).Format(time.RFC3339)}
+	if err = s.Register(ctx, reg); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	joinFile := filepath.Join(dir, "fixture")
+	if err = os.WriteFile(joinFile, []byte(join), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a := &fakeEngine{state: map[string]bool{}}
+	j := open(t, filepath.Join(dir, "journal.db"), a)
+	defer j.Close()
+	syncer, err := NewSyncer(j, SyncConfig{URL: server.URL, JoinFile: joinFile, RequestTimeout: 5 * time.Second, PollInterval: time.Millisecond, EffectTimeout: 5 * time.Second, Parallelism: 2, TLS: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool, Certificates: []tls.Certificate{clientCert}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syncer.client.CloseIdleConnections()
+	if err = syncer.session(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Join(ctx, reg.CertificateSHA256, protocol.Join{Version: 1, Node: "node-a", Secret: join}); err == nil {
+		t.Fatal("enrollment replay admitted")
+	}
+	v := link("11111111111111111111111111111111", "10.0.0.1/30", "10.0.0.2/30")
+	c := cmd("pg-ensure", "ensure", v, 0)
+	if err = s.Enqueue(ctx, c, c.Actor); err != nil {
+		t.Fatal(err)
+	}
+	if err = syncer.cycle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Job(ctx, c.ID)
+	if err != nil || got.State != "verified" || got.Receipt == nil || !got.Receipt.Match(c) || a.count != 1 {
+		t.Fatalf("controller receipt/effect mismatch: %+v, %v", got, err)
+	}
+	if err = s.Enqueue(ctx, c, c.Actor); err != nil {
+		t.Fatal(err)
+	}
+	if err = syncer.cycle(ctx); err != nil || a.count != 1 {
+		t.Fatal("duplicate controller effect", err)
+	}
+	stale := cmd("pg-stale", "remove", v, 0)
+	if err = s.Enqueue(ctx, stale, stale.Actor); err != nil {
+		t.Fatal(err)
+	}
+	execute(t, j, cmd("pg-takeover", "takeover", v, 0), "local", "verified")
+	if err = syncer.cycle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.Job(ctx, stale.ID)
+	if err != nil || got.State != "rejected" || got.Receipt.CurrentFence != 1 || !got.Receipt.LocalAuthority || !a.state[v.Key()] {
+		t.Fatalf("stale queued effect not fenced: %+v, %v", got, err)
+	}
+	execute(t, j, cmd("pg-release", "release", v, 1), "local", "verified")
+	if err = syncer.cycle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	auth, err := s.Authority(ctx, "node-a", v.Key())
+	if err != nil || auth["fence"] != int64(2) || auth["local_authority"] != false {
+		t.Fatalf("authority reconciliation mismatch: %+v, %v", auth, err)
+	}
+	if err = s.Revoke(ctx, "node-a"); err != nil {
+		t.Fatal(err)
+	}
+	if err = syncer.session(ctx); err == nil {
+		t.Fatal("revoked node authenticated")
+	}
+	t.Log("real PostgreSQL + SQLite + mTLS: one-use enrollment, idempotent effect, persisted receipt, stale queued effect rejected, authority reconciliation, revoked node denied")
+}
