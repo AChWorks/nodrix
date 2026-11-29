@@ -1,0 +1,333 @@
+package agent
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/engine"
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+// Fault injection is confined to the HTTP client in this opt-in test.
+// A lost reply is injected only after the real authenticated server has
+// completed a successful receipt request. No installed network, daemon or
+// credential is used. The independent effect adapters are synthetic.
+type fixtureFaultTransport struct {
+	base                 http.RoundTripper
+	offline, loseReceipt bool
+	lost                 int
+}
+
+func (f *fixtureFaultTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if f.offline {
+		return nil, errors.New("fixture management partition")
+	}
+	resp, err := f.base.RoundTrip(r)
+	if err == nil && f.loseReceipt && r.Method == http.MethodPost && r.URL.Path == "/v1/receipt" && resp.StatusCode == http.StatusOK {
+		_, readErr := io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		if readErr != nil {
+			return nil, readErr
+		}
+		f.loseReceipt = false
+		f.lost++
+		return nil, io.ErrUnexpectedEOF
+	}
+	return resp, err
+}
+
+type fixtureNode struct {
+	id, path string
+	spec     protocol.Resource
+	adapter  *addressFixtureEngine
+	registry engine.Registry
+	j        *Journal
+	sync     *Syncer
+	fault    *fixtureFaultTransport
+}
+
+func (n *fixtureNode) command(id, action string, fence int64) protocol.Command {
+	c := cmd(id, action, n.spec, fence)
+	c.Node = n.id
+	return c
+}
+
+func (n *fixtureNode) reopen(t *testing.T, ctx context.Context) {
+	t.Helper()
+	if n.j != nil {
+		n.j.Close()
+		n.j = nil
+	}
+	var err error
+	n.j, err = Open(ctx, n.path, n.id, "epoch-a", n.registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.sync != nil {
+		n.sync.j = n.j
+	}
+}
+
+func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.Store, url string, pool *x509.CertPool, now time.Time, issue func(*testing.T, int64, x509.ExtKeyUsage) tls.Certificate) {
+	newNode := func(id, ip string, serial int64, configured bool) *fixtureNode {
+		t.Helper()
+		dir := t.TempDir()
+		n := &fixtureNode{
+			id: id, path: filepath.Join(dir, "journal.db"),
+			spec:    protocol.Resource{Engine: "address", Instance: "logical", Address: &protocol.LogicalAddress{IP: ip}},
+			adapter: &addressFixtureEngine{routeFixtureEngine{state: map[string]bool{}}},
+		}
+		n.registry = engine.Registry{}
+		if configured {
+			n.registry["address"] = n.adapter
+		}
+		n.reopen(t, ctx)
+		t.Cleanup(func() {
+			if n.j != nil {
+				n.j.Close()
+			}
+		})
+		cert := issue(t, serial, x509.ExtKeyUsageClientAuth)
+		join := "nodrix-integration-test-only-enrollment-" + id
+		reg := protocol.NodeRegistration{Node: id, CertificateSHA256: protocol.Digest(cert.Certificate[0]), JoinSHA256: protocol.Digest([]byte(join)), ExpiresAt: now.Add(time.Hour).Format(time.RFC3339)}
+		if err := s.Register(ctx, reg); err != nil {
+			t.Fatal(err)
+		}
+		joinFile := filepath.Join(dir, "fixture")
+		if err := os.WriteFile(joinFile, []byte(join), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		n.sync, err = NewSyncer(n.j, SyncConfig{URL: url, JoinFile: joinFile, RequestTimeout: 5 * time.Second, PollInterval: time.Millisecond, EffectTimeout: 5 * time.Second, Parallelism: 2, TLS: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool, Certificates: []tls.Certificate{cert}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		base := n.sync.client.Transport.(*http.Transport)
+		t.Cleanup(base.CloseIdleConnections)
+		n.fault = &fixtureFaultTransport{base: base}
+		n.sync.client.Transport = n.fault
+		if err = n.sync.session(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	a := newNode("fault-node-a", "192.0.2.11", 4, true)
+	b := newNode("fault-node-b", "192.0.2.12", 5, true)
+	enqueue := func(c protocol.Command) {
+		t.Helper()
+		if err := s.Enqueue(ctx, c, c.Actor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cycle := func(n *fixtureNode) {
+		t.Helper()
+		if err := n.sync.cycle(ctx); err != nil {
+			t.Fatalf("%s sync: %v", n.id, err)
+		}
+	}
+	job := func(c protocol.Command, state, observed string, fence int64) protocol.Receipt {
+		t.Helper()
+		j, err := s.Job(ctx, c.ID)
+		if err != nil || j.State != state || j.Receipt == nil || !j.Receipt.Match(c) || j.Receipt.Observed != observed || j.Receipt.CurrentFence != fence {
+			t.Fatalf("%s job: %+v %v", c.ID, j, err)
+		}
+		return *j.Receipt
+	}
+	outbox := func(n *fixtureNode, size int) []Evidence {
+		t.Helper()
+		out, err := n.j.Outbox(ctx)
+		if err != nil || len(out) != size {
+			t.Fatalf("%s outbox: %+v %v", n.id, out, err)
+		}
+		return out
+	}
+	local := func(n *fixtureNode, id, action string, fence int64) protocol.Receipt {
+		t.Helper()
+		return execute(t, n.j, n.command(id, action, fence), "local", "verified")
+	}
+	authority := func(n *fixtureNode, fence int64, isLocal bool) map[string]any {
+		t.Helper()
+		v, err := s.Authority(ctx, n.id, n.spec.Key())
+		if err != nil || v["fence"] != fence || v["local_authority"] != isLocal {
+			t.Fatalf("%s authority: %+v %v", n.id, v, err)
+		}
+		return v
+	}
+
+	// A new node may enroll without any engine. Distinguish an unknown
+	// report from an explicitly empty one, and keep inventory advisory.
+	c := newNode("fault-node-empty", "192.0.2.13", 6, false)
+	inventory := func(n *fixtureNode, names []string) protocol.NodeInventory {
+		t.Helper()
+		resp := httptest.NewRecorder()
+		s.Local().ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "/v1/nodes/"+n.id+"/inventory", nil))
+		var v protocol.NodeInventory
+		if resp.Code != http.StatusOK || json.Unmarshal(resp.Body.Bytes(), &v) != nil || v.Node != n.id ||
+			!v.Enrolled || v.Revoked || !reflect.DeepEqual(v.ConfiguredAdapters, names) {
+			t.Fatalf("%s inventory: %d %+v", n.id, resp.Code, v)
+		}
+		return v
+	}
+	inventory(c, nil)
+	cycle(c)
+	inventory(c, []string{})
+	withoutAdapter := c.command("fault-empty-unconfigured", "ensure", 0)
+	enqueue(withoutAdapter)
+	cycle(c)
+	if r := job(withoutAdapter, "rejected", "", 0); r.Detail != "adapter address not configured" {
+		t.Fatal("wrong unsupported operation outcome", r)
+	}
+	if c.adapter.count != 0 {
+		t.Fatal("unconfigured engine ran an effect")
+	}
+	// Reopen with a newly configured adapter; a fresh authorized request
+	// may be queued even before the report changes.
+	c.registry = engine.Registry{"address": c.adapter}
+	c.reopen(t, ctx)
+	installed := c.command("fault-empty-configured", "ensure", 0)
+	enqueue(installed)
+	cycle(c)
+	job(installed, "verified", "present", 0)
+	inventory(c, []string{"address"})
+	outbox(c, 0)
+	if c.adapter.count != 1 {
+		t.Fatal("fresh compatible adapter effect was not verified")
+	}
+	foreign := protocol.PollRequest{Version: protocol.Version, Node: c.id, Epoch: "epoch-a", ConfiguredAdapters: []string{}}
+	if err := a.sync.request(ctx, http.MethodPost, "/v1/poll", foreign, nil); !errors.Is(err, httpStatus(403)) {
+		t.Fatal("cross-node inventory report not denied", err)
+	}
+	foreign.Node, foreign.Epoch = c.id, "other-epoch"
+	if err := c.sync.request(ctx, http.MethodPost, "/v1/poll", foreign, nil); !errors.Is(err, httpStatus(403)) {
+		t.Fatal("foreign generation inventory report not denied", err)
+	}
+	inventory(c, []string{"address"})
+	t.Log("management-only enrollment, advisory inventory, later adapter configuration and identity-bound reports: PASS")
+
+	// The same resource key in different nodes must have independent
+	// desired state, receipts and claims.
+	ensureA, ensureB := a.command("fault-a-create", "ensure", 0), b.command("fault-b-create", "ensure", 0)
+	enqueue(ensureA)
+	enqueue(ensureB)
+	a.fault.loseReceipt = true
+	if err := a.sync.cycle(ctx); err == nil || !errors.Is(err, io.ErrUnexpectedEOF) || a.fault.lost != 1 {
+		t.Fatal("fixture did not lose committed receipt acknowledgment", err)
+	}
+	rA := job(ensureA, "verified", "present", 0)
+	if a.adapter.count != 1 || outbox(a, 1)[0].Receipt != rA {
+		t.Fatal("lost acknowledgment was not durable")
+	}
+	cycle(b)
+	job(ensureB, "verified", "present", 0)
+	if b.adapter.count != 1 {
+		t.Fatal("other node effect missing")
+	}
+	// Exercise the actual mTLS request handler: B's valid session
+	// is not authority to submit A's matching receipt.
+	if err := b.sync.request(ctx, "POST", "/v1/receipt", rA, nil); !errors.Is(err, httpStatus(403)) {
+		t.Fatal("cross-node receipt not denied", err)
+	}
+	// A reopens the journal before retrying the committed receipt.
+	a.reopen(t, ctx)
+	outbox(a, 1)
+	cycle(a)
+	outbox(a, 0)
+	if a.adapter.count != 1 {
+		t.Fatal("receipt delivery retry repeated effect")
+	}
+	t.Log("lost committed HTTP acknowledgment, SQLite reopen, idempotent resend and cross-node denial: PASS")
+
+	// A is disconnected, yet has its independent local authority. B
+	// continues receiving and executing centrally coordinated work.
+	a.fault.offline = true
+	stale := a.command("fault-a-stale", "ensure", 0)
+	inspectB := b.command("fault-b-online", "inspect", 0)
+	enqueue(stale)
+	enqueue(inspectB)
+	local(a, "fault-a-takeover", "takeover", 0)
+	local(a, "fault-a-remove", "remove", 1)
+	if err := a.sync.cycle(ctx); err == nil {
+		t.Fatal("partition was not applied")
+	}
+	outbox(a, 2)
+	if j, err := s.Job(ctx, stale.ID); err != nil || j.State != "queued" {
+		t.Fatal("disconnected node advanced centrally", j, err)
+	}
+	cycle(b)
+	job(inspectB, "verified", "present", 0)
+	authority(b, 0, false)
+	if a.adapter.state[a.spec.Key()] || !b.adapter.state[b.spec.Key()] {
+		t.Fatal("node-local removal affected the other node")
+	}
+	t.Log("partition, independent local removal and unaffected peer progress: PASS")
+
+	// Reopen B's journal and simulate loss of its volatile effect state.
+	// The internal boot policy may restore a verified centrally owned
+	// resource without changing its fence or taking local authority.
+	b.fault.offline = true
+	b.reopen(t, ctx)
+	delete(b.adapter.state, b.spec.Key())
+	var boot []protocol.Receipt
+	if err := b.j.RestoreNetwork(ctx, time.Second, func(r protocol.Receipt) { boot = append(boot, r) }); err != nil {
+		t.Fatal(err)
+	}
+	if len(boot) != 1 || boot[0].Actor != bootRecoveryActor || boot[0].LocalAuthority || boot[0].CurrentFence != 0 || boot[0].Observed != "present" || b.adapter.count != 2 {
+		t.Fatal("boot evidence or restored effect mismatch", boot)
+	}
+	outbox(b, 1)
+	b.fault.offline = false
+	cycle(b)
+	outbox(b, 0)
+	v := authority(b, 0, false)
+	d, ok := v["central_desired"].(map[string]any)
+	if !ok || d["operation_id"] != ensureB.ID || d["current_fence"] != true || d["present"] != true {
+		t.Fatal("boot evidence changed central intent", v)
+	}
+	t.Log("centrally owned boot recovery and authenticated receipt synchronization: PASS")
+
+	// The delayed command cannot resurrect A's locally removed effect.
+	// After explicit return, a new correctly fenced command can do so.
+	a.reopen(t, ctx)
+	a.fault.offline = false
+	cycle(a)
+	staleReceipt := job(stale, "rejected", "", 1)
+	if !staleReceipt.LocalAuthority || a.adapter.state[a.spec.Key()] || a.adapter.count != 1 {
+		t.Fatal("stale central command crossed local fence")
+	}
+	outbox(a, 0)
+	authority(a, 1, true)
+	returned := local(a, "fault-a-return", "release", 1)
+	if returned.Observed != "absent" || returned.CurrentFence != 2 || returned.LocalAuthority {
+		t.Fatal("incorrect authority return", returned)
+	}
+	cycle(a)
+	v = authority(a, 2, false)
+	state, ok := v["returned_state"].(map[string]any)
+	d, desiredOK := v["central_desired"].(map[string]any)
+	if !ok || !desiredOK || state["present"] != false || state["current_fence"] != true || d["present"] != true || d["current_fence"] != false {
+		t.Fatal("returned actual state and old intent were conflated", v)
+	}
+	fresh := a.command("fault-a-fresh", "ensure", 2)
+	enqueue(fresh)
+	cycle(a)
+	job(fresh, "verified", "present", 2)
+	authority(a, 2, false)
+	outbox(a, 0)
+	outbox(b, 0)
+	if a.adapter.count != 2 || b.adapter.count != 2 || !a.adapter.state[a.spec.Key()] || !b.adapter.state[b.spec.Key()] {
+		t.Fatal("fresh fenced effect or independent node state mismatch")
+	}
+	t.Log("stale command rejection, returned state, fresh fenced reapply, both outboxes empty: PASS")
+}

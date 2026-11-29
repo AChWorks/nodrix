@@ -1,0 +1,120 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/localapi"
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+type Grant struct {
+	UID       uint32   `json:"uid"`
+	Resources []string `json:"resources"`
+	Actions   []string `json:"actions"`
+}
+type Policy struct{ File string }
+
+var ErrLocalDenied = errors.New("local peer grant does not permit resource/action")
+
+func (p Policy) Allows(uid uint32, resource, action string) error {
+	if uid == 0 {
+		return nil
+	}
+	if p.File == "" {
+		return ErrLocalDenied
+	}
+	st, e := os.Lstat(p.File)
+	if e != nil {
+		return ErrLocalDenied
+	}
+	if !st.Mode().IsRegular() || st.Sys().(*syscall.Stat_t).Uid != 0 || st.Mode().Perm()&0022 != 0 {
+		return ErrLocalDenied
+	}
+	raw, e := os.ReadFile(p.File)
+	if e != nil {
+		return ErrLocalDenied
+	}
+	var grants []Grant
+	if e = json.Unmarshal(raw, &grants); e != nil {
+		return ErrLocalDenied
+	}
+	for _, g := range grants {
+		if g.UID != uid {
+			continue
+		}
+		a, r := false, false
+		for _, v := range g.Resources {
+			if v == resource || v == "*" {
+				r = true
+			}
+		}
+		for _, v := range g.Actions {
+			if v == action || v == "*" {
+				a = true
+			}
+		}
+		if a && r {
+			return nil
+		}
+	}
+	return ErrLocalDenied
+}
+func (j *Journal) Local(policy Policy, effect time.Duration) http.Handler {
+	m := http.NewServeMux()
+	m.HandleFunc("POST /v1/operations", func(w http.ResponseWriter, r *http.Request) {
+		var c protocol.Command
+		if e := localapi.Decode(r, &c); e != nil {
+			localapi.Error(w, 400, errors.New("invalid operation JSON"))
+			return
+		}
+		uid, ok := localapi.UID(r.Context())
+		if !ok {
+			localapi.Error(w, 403, ErrLocalDenied)
+			return
+		}
+		c.Version, c.Node, c.Epoch, c.Actor = protocol.Version, j.node, j.epoch, localapi.Actor(r.Context())
+		auth := func(c protocol.Command) error { return policy.Allows(uid, c.Resource.Key(), c.Action) }
+		if e := auth(c); e != nil {
+			localapi.Error(w, 403, e)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), effect)
+		defer cancel()
+		receipt, e := j.Execute(ctx, c, "local", auth)
+		if e != nil {
+			if errors.Is(e, ErrLocalDenied) {
+				localapi.Error(w, 403, e)
+			} else {
+				localapi.Error(w, 409, errors.New("operation not admitted; inspect journal identity/claims"))
+			}
+			return
+		}
+		localapi.JSON(w, 200, receipt)
+	})
+	m.HandleFunc("GET /v1/resources", func(w http.ResponseWriter, r *http.Request) {
+		key := r.URL.Query().Get("key")
+		if !strings.Contains(key, ":") {
+			localapi.Error(w, 400, errors.New("resource key required"))
+			return
+		}
+		uid, ok := localapi.UID(r.Context())
+		if !ok || policy.Allows(uid, key, "inspect") != nil {
+			localapi.Error(w, 403, ErrLocalDenied)
+			return
+		}
+		v, e := j.Status(r.Context(), key)
+		if e != nil {
+			localapi.Error(w, 404, errors.New("unknown resource or journal unavailable"))
+			return
+		}
+		localapi.JSON(w, 200, v)
+	})
+	return m
+}

@@ -1,0 +1,369 @@
+// nodrix is the initial Linux machine runtime. Public interactive UX is
+// intentionally not defined by these experimental management interfaces.
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/agent"
+	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/engine"
+	"github.com/AChWorks/nodrix/internal/localapi"
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+type tlsFiles struct {
+	Cert       string `json:"cert"`
+	Key        string `json:"key"`
+	CA         string `json:"ca"`
+	ServerName string `json:"server_name,omitempty"`
+}
+type duration time.Duration
+
+func (d *duration) UnmarshalJSON(b []byte) error {
+	var s string
+	if e := json.Unmarshal(b, &s); e != nil {
+		return e
+	}
+	v, e := time.ParseDuration(s)
+	if e == nil {
+		*d = duration(v)
+	}
+	return e
+}
+
+type controllerConfig struct {
+	DSN            string   `json:"dsn"`
+	Epoch          string   `json:"epoch"`
+	Socket         string   `json:"socket"`
+	Listen         string   `json:"listen"`
+	TLS            tlsFiles `json:"tls"`
+	LocalOwners    []uint32 `json:"local_owners"`
+	RequestBytes   int64    `json:"request_bytes"`
+	RequestTimeout duration `json:"request_timeout"`
+}
+type backhaulConfig struct {
+	Binary          string   `json:"binary"`
+	Digest          string   `json:"digest"`
+	Root            string   `json:"root"`
+	Credentials     string   `json:"credentials"`
+	Systemctl       string   `json:"systemctl"`
+	SS              string   `json:"ss"`
+	Template        string   `json:"template"`
+	TemplateDigest  string   `json:"template_digest"`
+	EngineUID       int      `json:"engine_uid"`
+	EngineGID       int      `json:"engine_gid"`
+	ObserveInterval duration `json:"observe_interval"`
+}
+type agentConfig struct {
+	Node             string          `json:"node"`
+	Epoch            string          `json:"epoch"`
+	Journal          string          `json:"journal"`
+	Socket           string          `json:"socket"`
+	ControllerURL    string          `json:"controller_url"`
+	TLS              tlsFiles        `json:"tls"`
+	JoinFile         string          `json:"join_file"`
+	GrantFile        string          `json:"grant_file"`
+	RequestBytes     int64           `json:"request_bytes"`
+	RequestTimeout   duration        `json:"request_timeout"`
+	PollInterval     duration        `json:"poll_interval"`
+	EffectTimeout    duration        `json:"effect_timeout"`
+	Parallelism      int             `json:"parallelism"`
+	STL              *engine.STL     `json:"stl"`
+	RouteBindings    bool            `json:"route_bindings"`
+	LogicalAddressIP string          `json:"logical_address_ip"`
+	Backhaul         *backhaulConfig `json:"backhaul"`
+}
+
+func config(path string, out any) error {
+	if !filepath.IsAbs(path) {
+		return errors.New("absolute config path required")
+	}
+	st, e := os.Lstat(path)
+	if e != nil {
+		return e
+	}
+	if !st.Mode().IsRegular() || st.Mode().Perm()&0022 != 0 {
+		return errors.New("config file must be regular and not writable by other users")
+	}
+	uid := st.Sys().(*syscall.Stat_t).Uid
+	if uid != 0 && uid != uint32(os.Geteuid()) {
+		return errors.New("unexpected config owner")
+	}
+	f, e := os.Open(path)
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	d := json.NewDecoder(f)
+	d.DisallowUnknownFields()
+	if e = d.Decode(out); e != nil {
+		return e
+	}
+	var extra any
+	if !errors.Is(d.Decode(&extra), io.EOF) {
+		return errors.New("config must contain one JSON object")
+	}
+	return nil
+}
+func tlsConfig(c tlsFiles, server bool) (*tls.Config, error) {
+	pair, e := tls.LoadX509KeyPair(c.Cert, c.Key)
+	if e != nil {
+		return nil, fmt.Errorf("TLS key/certificate unavailable: %w", e)
+	}
+	ca, e := os.ReadFile(c.CA)
+	if e != nil {
+		return nil, e
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(ca) {
+		return nil, errors.New("trusted CA certificate required")
+	}
+	t := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}}
+	if server {
+		t.ClientCAs = pool
+		t.ClientAuth = tls.RequireAndVerifyClientCert
+	} else {
+		t.RootCAs = pool
+		t.ServerName = c.ServerName
+	}
+	return t, nil
+}
+func bound(handler http.Handler, bytes int64) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, bytes)
+		handler.ServeHTTP(w, r)
+	})
+}
+func ownerFunc(uids []uint32) func(uint32) bool {
+	return func(uid uint32) bool {
+		if uid == 0 {
+			return true
+		}
+		for _, v := range uids {
+			if uid == v {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+type running struct {
+	srv      *http.Server
+	listener net.Listener
+}
+
+func serve(ctx context.Context, servers []running, worker func(context.Context)) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	errs := make(chan error, len(servers))
+	for _, s := range servers {
+		go func(s running) {
+			e := s.srv.Serve(s.listener)
+			if !errors.Is(e, http.ErrServerClosed) {
+				errs <- e
+			} else {
+				errs <- nil
+			}
+		}(s)
+	}
+	done := make(chan struct{})
+	if worker != nil {
+		go func() { defer close(done); worker(ctx) }()
+	} else {
+		close(done)
+	}
+	var first error
+	select {
+	case <-ctx.Done():
+	case first = <-errs:
+	}
+	cancel()
+	for _, s := range servers {
+		// A graceful process stop may interrupt management. Independently
+		// supervised engine services are never tied to this server lifecycle.
+		shutdown, c := context.WithTimeout(context.Background(), 30*time.Second)
+		e := s.srv.Shutdown(shutdown)
+		c()
+		if e != nil {
+			s.srv.Close()
+			if first == nil {
+				first = e
+			}
+		}
+	}
+	<-done
+	return first
+}
+func runController(ctx context.Context, path string) error {
+	var c controllerConfig
+	if e := config(path, &c); e != nil {
+		return e
+	}
+	if c.RequestBytes <= 0 || c.RequestTimeout <= 0 {
+		return errors.New("positive request envelope/time budget required")
+	}
+	t, e := tlsConfig(c.TLS, true)
+	if e != nil {
+		return e
+	}
+	s, e := controller.Open(ctx, c.DSN, c.Epoch)
+	if e != nil {
+		return fmt.Errorf("controller database initialization failed: %T", e)
+	}
+	defer s.Close()
+	admin, l, e := localapi.Listen(c.Socket, bound(s.Local(), c.RequestBytes), ownerFunc(c.LocalOwners))
+	if e != nil {
+		return e
+	}
+	defer l.Close()
+	tcp, e := net.Listen("tcp", c.Listen)
+	if e != nil {
+		return e
+	}
+	defer tcp.Close()
+	remote := &http.Server{Handler: bound(s.Remote(), c.RequestBytes), ReadHeaderTimeout: time.Duration(c.RequestTimeout), ReadTimeout: time.Duration(c.RequestTimeout), WriteTimeout: time.Duration(c.RequestTimeout)}
+	slog.Info("controller ready", "epoch", c.Epoch, "address", c.Listen, "local_socket", c.Socket)
+	return serve(ctx, []running{{admin, l}, {remote, tls.NewListener(tcp, t)}}, nil)
+}
+func agentRegistry(c agentConfig) (engine.Registry, error) {
+	registry := engine.Registry{}
+	if c.STL != nil {
+		registry["stl"] = *c.STL
+	}
+	if c.RouteBindings {
+		if c.STL == nil {
+			return nil, errors.New("native route bindings require a configured STL adapter")
+		}
+		registry["route"] = engine.RouteBinding{STL: *c.STL}
+	}
+	if c.LogicalAddressIP != "" {
+		if !filepath.IsAbs(c.LogicalAddressIP) {
+			return nil, errors.New("logical address adapter requires an absolute ip executable path")
+		}
+		registry["address"] = engine.LogicalAddress{IP: c.LogicalAddressIP}
+	}
+	if b := c.Backhaul; b != nil {
+		registry["backhaul"] = engine.Backhaul{Binary: b.Binary, Digest: b.Digest, Root: b.Root, Credentials: b.Credentials, Systemctl: b.Systemctl, SS: b.SS, Template: b.Template, TemplateDigest: b.TemplateDigest, EngineUID: b.EngineUID, EngineGID: b.EngineGID, ObserveInterval: time.Duration(b.ObserveInterval)}
+	}
+	// A new or management-only node can enroll and synchronize before
+	// any engine is installed. Unsupported effects remain adapter errors.
+	return registry, nil
+}
+
+// This one-shot is separately enabled by the local administrator. It uses
+// the same private configuration, journal lock and adapter registry as Agent.
+func runNetworkRestore(ctx context.Context, path string) error {
+	var c agentConfig
+	if e := config(path, &c); e != nil {
+		return e
+	}
+	if c.EffectTimeout <= 0 {
+		return errors.New("positive effect budget required")
+	}
+	registry, e := agentRegistry(c)
+	if e != nil {
+		return e
+	}
+	j, e := agent.Open(ctx, c.Journal, c.Node, c.Epoch, registry)
+	if e != nil {
+		return e
+	}
+	defer j.Close()
+	return j.RestoreNetwork(ctx, time.Duration(c.EffectTimeout), func(r protocol.Receipt) {
+		slog.Info("boot network recovery result", "operation", r.ID, "resource", r.Resource, "state", r.State, "detail", r.Detail)
+	})
+}
+
+func runAgent(ctx context.Context, path string) error {
+	var c agentConfig
+	if e := config(path, &c); e != nil {
+		return e
+	}
+	if c.RequestBytes <= 0 || c.EffectTimeout <= 0 {
+		return errors.New("positive request envelope and effect budget required")
+	}
+	registry, e := agentRegistry(c)
+	if e != nil {
+		return e
+	}
+	j, e := agent.Open(ctx, c.Journal, c.Node, c.Epoch, registry)
+	if e != nil {
+		return e
+	}
+	defer j.Close()
+	var syncWorker func(context.Context)
+	if c.ControllerURL == "" {
+		// An explicitly local installation must not require a fictitious
+		// remote endpoint or missing TLS/join files. The same durable
+		// node identity, journal and authority fence still govern effects.
+		slog.Info("local-only operation configured", "node", c.Node)
+	} else {
+		t, tlsErr := tlsConfig(c.TLS, false)
+		if tlsErr == nil {
+			syncer, syncErr := agent.NewSyncer(j, agent.SyncConfig{URL: c.ControllerURL, JoinFile: c.JoinFile, TLS: t, RequestTimeout: time.Duration(c.RequestTimeout), PollInterval: time.Duration(c.PollInterval), EffectTimeout: time.Duration(c.EffectTimeout), Parallelism: c.Parallelism})
+			if syncErr == nil {
+				syncWorker = syncer.Run
+			} else {
+				slog.Warn("remote synchronization unavailable; local authority remains active", "reason", syncErr.Error())
+			}
+		} else {
+			slog.Warn("controller TLS configuration unavailable; local authority remains active", "reason", tlsErr.Error())
+		}
+	}
+	local, l, e := localapi.Listen(c.Socket, bound(j.Local(agent.Policy{File: c.GrantFile}, time.Duration(c.EffectTimeout)), c.RequestBytes), func(uint32) bool { return true })
+	if e != nil {
+		return e
+	}
+	defer l.Close()
+	slog.Info("agent local executor ready", "node", c.Node, "epoch", c.Epoch, "local_socket", c.Socket)
+	return serve(ctx, []running{{local, l}}, syncWorker)
+}
+func main() {
+	// Secret-bearing config belongs to the service user; don't inherit a
+	// permissive umask for state, WAL or generated files.
+	syscall.Umask(0077)
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+	if len(os.Args) < 2 {
+		fmt.Fprintln(os.Stderr, "usage: nodrix controller|agent|restore-network -config /absolute/path")
+		os.Exit(2)
+	}
+	f := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
+	path := f.String("config", "", "service configuration file")
+	if e := f.Parse(os.Args[2:]); e != nil || f.NArg() != 0 || *path == "" {
+		os.Exit(2)
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	var e error
+	switch os.Args[1] {
+	case "controller":
+		e = runController(ctx, *path)
+	case "agent":
+		e = runAgent(ctx, *path)
+	case "restore-network":
+		e = runNetworkRestore(ctx, *path)
+	default:
+		e = errors.New("unknown runtime mode")
+	}
+	if e != nil {
+		slog.Error("runtime stopped", "error", e.Error())
+		os.Exit(1)
+	}
+}
