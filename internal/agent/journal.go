@@ -256,10 +256,7 @@ func (j *Journal) Execute(ctx context.Context, c protocol.Command, source string
 	if c.Node != j.node || c.Epoch != j.epoch || c.Validate() != nil || (source != "local" && source != "remote") {
 		return empty, errors.New("invalid or foreign command envelope")
 	}
-	a, e := j.adapters.For(c.Resource)
-	if e != nil {
-		return empty, e
-	}
+	a, adapterErr := j.adapters.For(c.Resource)
 	unlock := j.lockResource(c.Resource.Key())
 	defer unlock()
 	if authorize != nil {
@@ -304,6 +301,9 @@ func (j *Journal) Execute(ctx context.Context, c protocol.Command, source string
 	if c.Fence != s.Fence {
 		return reject("stale resource fence")
 	}
+	if adapterErr != nil {
+		return reject(adapterErr.Error())
+	}
 	if source == "remote" && (c.Action == "takeover" || c.Action == "release" || (s.Local && c.Action != "inspect")) {
 		return reject("resource under local authority or local-only operation")
 	}
@@ -328,7 +328,7 @@ func (j *Journal) Execute(ctx context.Context, c protocol.Command, source string
 		if !s.Pending.Valid {
 			return reject("no unresolved effect")
 		}
-		return j.reconcile(ctx, tx, c, source, s, a)
+		return j.reconcile(ctx, tx, c, source, s, a, authorize)
 	}
 	if (c.Action == "ensure" || c.Action == "adopt" || c.Action == "remove") && s.Managed && !sameSpec(s.Spec, c.Resource) {
 		return reject("resource spec differs from owned revision; explicit replan required")
@@ -336,7 +336,7 @@ func (j *Journal) Execute(ctx context.Context, c protocol.Command, source string
 	if c.Action == "remove" && !s.Managed {
 		return reject("resource is not NODRIX-owned; explicit adopt required")
 	}
-	if c.Action == "release" && s.Managed && !sameSpec(s.Spec, c.Resource) {
+	if c.Action == "release" && len(s.Spec) > 0 && !sameSpec(s.Spec, c.Resource) {
 		return reject("release must inspect owned revision")
 	}
 	// Commit a resource row but do not hold an SQL transaction during OS IO.
@@ -362,7 +362,7 @@ func (j *Journal) Execute(ctx context.Context, c protocol.Command, source string
 		return reject("local observation unavailable: " + observeErr.Error())
 	}
 	if c.Action == "inspect" {
-		if o.Present && !o.Exact {
+		if !o.Exact {
 			return reject("present but desired identity/state does not match: " + o.Detail)
 		}
 		return terminal(ctx, tx, c, source, s, "verified", o.Detail)
@@ -371,7 +371,7 @@ func (j *Journal) Execute(ctx context.Context, c protocol.Command, source string
 		if s.Managed && (!o.Present || !o.Exact) {
 			return reject("owned effect not verified; reconcile before release")
 		}
-		if !s.Managed && o.Present {
+		if !s.Managed && (o.Present || !o.Exact) {
 			return reject("unowned present effect; explicit adopt before release")
 		}
 		if _, e = tx.ExecContext(ctx, "UPDATE resources SET fence=fence+1,local_authority=0 WHERE key=?", c.Resource.Key()); e != nil {
@@ -379,16 +379,24 @@ func (j *Journal) Execute(ctx context.Context, c protocol.Command, source string
 		}
 		s.Fence++
 		s.Local = false
-		return terminal(ctx, tx, c, source, s, "verified", "returned central authority after local readback")
+		r := receipt(c, s, "verified", "returned central authority after local readback")
+		r.Observed = observed(o)
+		if e = insertOperation(ctx, tx, c, source, r.State); e != nil {
+			return empty, e
+		}
+		if e = updateReceipt(ctx, tx, r); e != nil {
+			return empty, e
+		}
+		return r, tx.Commit()
+	}
+	if !o.Exact && !(o.Present && o.Owned && s.Managed && (c.Action == "ensure" || c.Action == "remove")) {
+		return reject("resource identity or absence not independently verified; reconcile before mutation")
 	}
 	if c.Action == "adopt" && (!o.Present || !o.Exact) {
 		return reject("adoption requires exact independently observed effect")
 	}
-	if c.Action == "ensure" && o.Present && (!s.Managed || !o.Exact) {
-		return reject("present resource is unowned or drifted; adopt/reconcile explicitly")
-	}
-	if c.Action == "remove" && o.Present && !o.Exact {
-		return reject("owned resource drifted; no blind removal")
+	if c.Action == "ensure" && o.Present && !s.Managed {
+		return reject("present resource is unowned by NODRIX; explicitly adopt before mutation")
 	}
 	// Reserve additional engine-specific resources before admitting any host
 	// effect. Claims survive uncertain results and are freed only on verified
@@ -440,7 +448,7 @@ func (j *Journal) Execute(ctx context.Context, c protocol.Command, source string
 		result, detail = "uncertain", "engine effect did not complete: "+e.Error()
 	} else if readErr != nil {
 		result, detail = "uncertain", "readback unavailable: "+readErr.Error()
-	} else if c.Action == "remove" && post.Present || c.Action != "remove" && (!post.Present || !post.Exact) {
+	} else if !post.Exact || (c.Action == "remove" && post.Present) || (c.Action != "remove" && !post.Present) {
 		result, detail = "uncertain", "actual state not confirmed: "+post.Detail
 	}
 	// If an HTTP client disconnects/cancels, still persist outcome using
@@ -453,6 +461,7 @@ func (j *Journal) Execute(ctx context.Context, c protocol.Command, source string
 	defer tx.Rollback()
 	r := receipt(c, s, result, detail)
 	if result == "verified" {
+		r.Observed = observed(post)
 		if e = finishResource(done, tx, c, true); e != nil {
 			return empty, e
 		}
@@ -482,7 +491,16 @@ func finishResource(ctx context.Context, tx *sql.Tx, c protocol.Command, verifie
 	_, e := tx.ExecContext(ctx, "UPDATE resources SET pending=NULL WHERE key=?", key)
 	return e
 }
-func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command, source string, s resourceState, a engine.Adapter) (protocol.Receipt, error) {
+func observed(o engine.Observation) string {
+	if !o.Exact {
+		return ""
+	}
+	if o.Present {
+		return "present"
+	}
+	return "absent"
+}
+func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command, source string, s resourceState, a engine.Adapter, authorize func(protocol.Command) error) (protocol.Receipt, error) {
 	var old protocol.Command
 	var b []byte
 	if e := tx.QueryRowContext(ctx, "SELECT command FROM operations WHERE id=?", s.Pending.String).Scan(&b); e != nil {
@@ -503,22 +521,57 @@ func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command,
 		return protocol.Receipt{}, e2
 	}
 	defer tx.Rollback()
-	if e != nil || o.Present && !o.Exact {
+	if authorize != nil && authorize(c) != nil {
+		return terminal(ctx, tx, c, source, s, "rejected", "local grant no longer permits reconciliation")
+	}
+	if e != nil || (!o.Exact && !(o.Present && o.Owned)) {
 		return terminal(ctx, tx, c, source, s, "rejected", "pending effect still unknown or drifted; claims retained")
 	}
-	success := o.Present && o.Exact && old.Action != "remove" || !o.Present && old.Action == "remove"
-	if !success {
-		// A known opposite state may be evidence for an operator, but cannot
-		// discard the outstanding claim or infer rollback of other side effects.
-		return terminal(ctx, tx, c, source, s, "rejected", "pending desired effect not verified; retain claim for explicit recovery")
+	if o.Present && o.Owned && !o.Exact {
+		// The adapter proves the partial artifacts are ours, not that the
+		// desired service effect succeeded. Keep their claims and permit
+		// an explicit repair/removal rather than deadlocking the resource.
+		raw, e := json.Marshal(old.Resource)
+		if e != nil {
+			return protocol.Receipt{}, e
+		}
+		if _, e = tx.ExecContext(ctx, "UPDATE resources SET managed=1,spec=?,pending=NULL WHERE key=?", raw, old.Resource.Key()); e != nil {
+			return protocol.Receipt{}, e
+		}
+		prior := receipt(old, s, "rejected", "owned partial effect reconciled; explicit ensure or remove required")
+		if e = updateReceipt(ctx, tx, prior); e != nil {
+			return protocol.Receipt{}, e
+		}
+		return terminal(ctx, tx, c, source, s, "verified", "owned partial state established; prior operation did not succeed")
 	}
-	if e = finishResource(ctx, tx, old, true); e != nil {
+	success := (o.Present && old.Action != "remove") || (!o.Present && old.Action == "remove")
+	result := "verified"
+	detail := "explicit readback reconciled previously uncertain local effect"
+	if success {
+		if e = finishResource(ctx, tx, old, true); e != nil {
+			return protocol.Receipt{}, e
+		}
+	} else {
+		// Exact opposite state is not a successful original effect. Retain
+		// pre-existing ownership; free new claims only when the adapter
+		// proves the resource (including its owned artifacts) absent.
+		result = "rejected"
+		detail = "explicit readback proves original desired effect not present"
+		if e = finishResource(ctx, tx, old, false); e != nil {
+			return protocol.Receipt{}, e
+		}
+		if !s.Managed && !o.Present {
+			if _, e = tx.ExecContext(ctx, "DELETE FROM claims WHERE resource=?", old.Resource.Key()); e != nil {
+				return protocol.Receipt{}, e
+			}
+		}
+	}
+	original := receipt(old, s, result, detail)
+	original.Observed = observed(o)
+	if e = updateReceipt(ctx, tx, original); e != nil {
 		return protocol.Receipt{}, e
 	}
-	if e = updateReceipt(ctx, tx, receipt(old, s, "verified", "explicit readback reconciled previously uncertain local effect")); e != nil {
-		return protocol.Receipt{}, e
-	}
-	return terminal(ctx, tx, c, source, s, "verified", "pending effect reconciled by readback")
+	return terminal(ctx, tx, c, source, s, "verified", "pending outcome reconciled by exact readback: "+result)
 }
 func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }
 func (j *Journal) Outbox(ctx context.Context) ([]Evidence, error) {

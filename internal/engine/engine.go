@@ -11,7 +11,10 @@ import (
 type Observation struct {
 	Present bool
 	Exact   bool
-	Detail  string
+	// Owned identifies independently verified adapter-owned artifacts even
+	// when the service has not reached its desired operational state.
+	Owned  bool
+	Detail string
 }
 
 // Inspect must distinguish observed absence, exact state, foreign/drifted

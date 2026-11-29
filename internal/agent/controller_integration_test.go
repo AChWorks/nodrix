@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,8 +31,8 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 		t.Skip("requires disposable PostgreSQL integration database")
 	}
 	cfg, err := pgx.ParseConfig(dsn)
-	if err != nil || cfg.Database != "nodrix_stage_b_test" {
-		t.Fatal("use the dedicated nodrix_stage_b_test database")
+	if err != nil || cfg.Database != "nodrix_stage_b_test" && !strings.HasPrefix(cfg.Database, "nodrix_stage_b_test_") {
+		t.Fatal("use a dedicated empty nodrix_stage_b_test database")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -148,11 +149,38 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 	if err != nil || auth["fence"] != int64(2) || auth["local_authority"] != false {
 		t.Fatalf("authority reconciliation mismatch: %+v, %v", auth, err)
 	}
+	returned, ok := auth["returned_state"].(map[string]any)
+	desired, ok2 := auth["central_desired"].(map[string]any)
+	if !ok || !ok2 || returned["present"] != true || returned["current_fence"] != true || desired["current_fence"] != false {
+		t.Fatalf("returned actual state and stale central desired not distinguished: %+v", auth)
+	}
+	// A forged authority transition or an unsolicited receipt for a
+	// queued operation must not advance the controller view.
+	c2 := cmd("pg-queued", "inspect", v, 2)
+	if err = s.Enqueue(ctx, c2, c2.Actor); err != nil {
+		t.Fatal(err)
+	}
+	forged := protocol.NewReceipt(c2, "verified", "not dispatched")
+	forged.CurrentFence = 9
+	if err = s.AcceptReceipt(ctx, "node-a", forged); err == nil {
+		t.Fatal("forged queued receipt admitted")
+	}
 	if err = s.Revoke(ctx, "node-a"); err != nil {
 		t.Fatal(err)
 	}
 	if err = syncer.session(ctx); err == nil {
 		t.Fatal("revoked node authenticated")
 	}
+	if err = s.AcceptReceipt(ctx, "node-a", *got.Receipt); err == nil {
+		t.Fatal("revoked node receipt accepted")
+	}
+	local := cmd("revoked-evidence", "takeover", v, 2)
+	evidence := protocol.NewReceipt(local, "verified", "synthetic")
+	evidence.CurrentFence = 3
+	evidence.LocalAuthority = true
+	if err = s.AcceptLocal(ctx, "node-a", protocol.LocalEvidence{Command: local, Receipt: evidence}); err == nil {
+		t.Fatal("revoked local evidence accepted")
+	}
+
 	t.Log("real PostgreSQL + SQLite + mTLS: one-use enrollment, idempotent effect, persisted receipt, stale queued effect rejected, authority reconciliation, revoked node denied")
 }

@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/protocol"
+	"golang.org/x/sys/unix"
 )
 
 type Backhaul struct {
@@ -63,7 +65,15 @@ func (b Backhaul) config(v protocol.Resource) ([]byte, error) {
 	if e != nil {
 		return nil, fmt.Errorf("local Backhaul credential unavailable: %w", e)
 	}
-	token := strings.TrimSpace(string(secret))
+	return renderBackhaul(v, strings.TrimSpace(string(secret)))
+}
+func renderBackhaul(v protocol.Resource, token string) ([]byte, error) {
+	if e := v.Validate(); e != nil {
+		return nil, e
+	}
+	if v.Engine != "backhaul" {
+		return nil, errors.New("not a Backhaul resource")
+	}
 	// Reject control bytes rather than quoting a potentially invalid TOML
 	// secret. Credential strength is chosen by the operator/provisioner.
 	if token == "" {
@@ -126,6 +136,20 @@ func (b Backhaul) unit(ctx context.Context, unit, dir string) (map[string]string
 	if props["LoadState"] != "loaded" || props["FragmentPath"] != b.Template || props["DropInPaths"] != "" || !strings.Contains(props["ExecStart"], "path="+b.Binary+" ; argv[]="+b.Binary+" -c "+filepath.Join(dir, "config.toml")+" ;") {
 		return nil, errors.New("effective Backhaul unit identity not qualified")
 	}
+	if b.EngineUID <= 0 || b.EngineGID <= 0 {
+		return nil, errors.New("separate unprivileged Backhaul user/group required")
+	}
+	u, e := user.LookupId(strconv.Itoa(b.EngineUID))
+	if e != nil {
+		return nil, e
+	}
+	g, e := user.LookupGroupId(strconv.Itoa(b.EngineGID))
+	if e != nil {
+		return nil, e
+	}
+	if (props["User"] != u.Username && props["User"] != u.Uid) || (props["Group"] != g.Name && props["Group"] != g.Gid) {
+		return nil, errors.New("effective Backhaul service user/group changed")
+	}
 	return props, nil
 }
 func (b Backhaul) files(v protocol.Resource, dir string) (bool, error) {
@@ -182,16 +206,27 @@ func (b Backhaul) pidOwns(pid int, dir string) error {
 	if e != nil {
 		return e
 	}
+	var uidOK, gidOK bool
 	for _, line := range strings.Split(string(status), "\n") {
 		if strings.HasPrefix(line, "Uid:") {
 			f := strings.Fields(line)
 			if len(f) != 5 || f[1] != strconv.Itoa(b.EngineUID) || f[2] != f[1] {
 				return ErrForeign
 			}
-			return nil
+			uidOK = true
+		}
+		if strings.HasPrefix(line, "Gid:") {
+			f := strings.Fields(line)
+			if len(f) != 5 || f[1] != strconv.Itoa(b.EngineGID) || f[2] != f[1] {
+				return ErrForeign
+			}
+			gidOK = true
 		}
 	}
-	return errors.New("cannot verify engine uid")
+	if !uidOK || !gidOK {
+		return errors.New("cannot verify engine uid/gid")
+	}
+	return nil
 }
 func canonicalEndpoint(s string) string {
 	a, e := netip.ParseAddrPort(s)
@@ -252,21 +287,23 @@ func (b Backhaul) Inspect(ctx context.Context, v protocol.Resource) (Observation
 	}
 	if !exists {
 		if pid != 0 || p["ActiveState"] == "active" || p["UnitFileState"] == "enabled" {
-			return Observation{true, false, "unit exists without owned configuration"}, nil
+			return Observation{Present: true, Detail: "unit exists without owned configuration"}, nil
 		}
-		return Observation{false, true, "Backhaul configuration and active/enabled instance absent"}, nil
+		return Observation{Exact: true, Detail: "Backhaul configuration and active/enabled instance absent"}, nil
+	}
+	if pid > 0 {
+		if e = b.pidOwns(pid, dir); e != nil {
+			return Observation{}, e
+		}
 	}
 	if p["ActiveState"] != "active" || p["UnitFileState"] != "enabled" || pid <= 0 {
-		return Observation{true, false, "owned files present, service not active/enabled"}, nil
-	}
-	if e = b.pidOwns(pid, dir); e != nil {
-		return Observation{}, e
+		return Observation{Present: true, Owned: true, Detail: "owned configuration verified; service not active/enabled"}, nil
 	}
 	ok, detail, e := b.listeners(ctx, v, pid)
 	if e != nil {
 		return Observation{}, e
 	}
-	return Observation{true, ok, detail}, nil
+	return Observation{Present: true, Exact: ok, Owned: true, Detail: detail}, nil
 }
 func (b Backhaul) Claims(v protocol.Resource) []string {
 	if v.Backhaul.Role != "server" {
@@ -327,6 +364,49 @@ func syncDir(path string) error {
 	defer f.Close()
 	return f.Sync()
 }
+
+// Publish complete, fsynced instance configuration at once. A crash
+// before publication cannot leave an ambiguous half-owned live directory.
+func (b Backhaul) publish(v protocol.Resource, dir string) error {
+	conf, mark, e := b.expected(v)
+	if e != nil {
+		return e
+	}
+	if e = ownedDir(b.Root); e != nil {
+		return e
+	}
+	staged, e := os.MkdirTemp(b.Root, ".stage-")
+	if e != nil {
+		return e
+	}
+	defer func() {
+		// Only these files within the uniquely created staging directory.
+		_ = os.Remove(filepath.Join(staged, "config.toml"))
+		_ = os.Remove(filepath.Join(staged, "owner.json"))
+		_ = os.Remove(staged)
+	}()
+	if e = os.Chown(staged, 0, b.EngineGID); e != nil {
+		return e
+	}
+	// umask 0077 is intentional for the Agent, but the engine's
+	// dedicated group needs traversal of its own configuration.
+	if e = os.Chmod(staged, 0750); e != nil {
+		return e
+	}
+	if e = writeNew(filepath.Join(staged, "config.toml"), conf, 0640, b.EngineGID); e != nil {
+		return e
+	}
+	if e = writeNew(filepath.Join(staged, "owner.json"), mark, 0600, 0); e != nil {
+		return e
+	}
+	if e = syncDir(staged); e != nil {
+		return e
+	}
+	if e = unix.Renameat2(unix.AT_FDCWD, staged, unix.AT_FDCWD, dir, unix.RENAME_NOREPLACE); e != nil {
+		return e
+	}
+	return syncDir(b.Root)
+}
 func (b Backhaul) Ensure(ctx context.Context, v protocol.Resource) error {
 	dir, unit := b.instance(v)
 	o, e := b.Inspect(ctx, v)
@@ -337,35 +417,16 @@ func (b Backhaul) Ensure(ctx context.Context, v protocol.Resource) error {
 		if o.Exact {
 			return nil
 		}
-		return ErrForeign
-	}
-	if e = b.preflight(v); e != nil {
-		return e
-	}
-	conf, mark, e := b.expected(v)
-	if e != nil {
-		return e
-	}
-	if e = ownedDir(b.Root); e != nil {
-		return e
-	}
-	if e = os.Mkdir(dir, 0750); e != nil {
-		return e
-	}
-	if e = os.Chown(dir, 0, b.EngineGID); e != nil {
-		return e
-	}
-	if e = writeNew(filepath.Join(dir, "config.toml"), conf, 0640, b.EngineGID); e != nil {
-		return e
-	}
-	if e = writeNew(filepath.Join(dir, "owner.json"), mark, 0600, 0); e != nil {
-		return e
-	}
-	if e = syncDir(dir); e != nil {
-		return e
-	}
-	if e = syncDir(b.Root); e != nil {
-		return e
+		if !o.Owned {
+			return ErrForeign
+		}
+	} else {
+		if e = b.preflight(v); e != nil {
+			return e
+		}
+		if e = b.publish(v, dir); e != nil {
+			return e
+		}
 	}
 	if _, e = b.control(ctx, "enable", "--now", unit); e != nil {
 		return e
@@ -395,7 +456,7 @@ func (b Backhaul) Remove(ctx context.Context, v protocol.Resource) error {
 	if !o.Present {
 		return nil
 	}
-	if !o.Exact {
+	if !o.Exact && !o.Owned {
 		return ErrForeign
 	}
 	if _, e = b.control(ctx, "disable", "--now", unit); e != nil {

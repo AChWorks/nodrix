@@ -251,3 +251,83 @@ func TestCrashAfterEffectBeforeReceipt(t *testing.T) {
 	execute(t, j, cmd("reconcile", "reconcile", v, 0), "local", "verified")
 	execute(t, j, cmd("crash", "ensure", v, 0), "remote", "verified")
 }
+
+// This adapter proves an exact absence after failing before an effect.
+type noEffect struct{ fakeEngine }
+
+func (a *noEffect) Ensure(context.Context, protocol.Resource) error {
+	return errors.New("failed before applying any resource")
+}
+func TestReconcileProvenAbsenceAndUnavailableAdapter(t *testing.T) {
+	ctx := context.Background()
+	a := &noEffect{fakeEngine{state: map[string]bool{}}}
+	j := open(t, filepath.Join(t.TempDir(), "journal.db"), a)
+	defer j.Close()
+	v := link("11111111111111111111111111111111", "10.0.0.1/30", "10.0.0.2/30")
+	execute(t, j, cmd("fail", "ensure", v, 0), "remote", "uncertain")
+	execute(t, j, cmd("reconcile-fail", "reconcile", v, 0), "local", "verified")
+	original := execute(t, j, cmd("fail", "ensure", v, 0), "remote", "rejected")
+	if original.Observed != "absent" {
+		t.Fatal("original failure was not preserved", original)
+	}
+	status, e := j.Status(ctx, v.Key())
+	if e != nil || status["pending"] != "" || status["managed"] != false {
+		t.Fatal(status, e)
+	}
+	// A separate resource can use the formerly held claim. This still
+	// fails at the synthetic engine, not at stale claim admission.
+	v2 := link("22222222222222222222222222222222", "10.0.0.1/30", "10.0.0.2/30")
+	execute(t, j, cmd("claim-reuse", "ensure", v2, 0), "remote", "uncertain")
+	unsupported := protocol.Resource{Engine: "backhaul", Instance: "fixture", Backhaul: &protocol.Backhaul{Role: "client", Transport: "tcp", Tunnel: "127.0.0.1:12345", Credential: "fixture"}}
+	r := execute(t, j, cmd("unsupported", "ensure", unsupported, 0), "remote", "rejected")
+	if r.Detail != "adapter backhaul not configured" {
+		t.Fatal(r)
+	}
+	if again := execute(t, j, cmd("unsupported", "ensure", unsupported, 0), "remote", "rejected"); again != r {
+		t.Fatal("unsupported operation was not durably rejected")
+	}
+}
+
+// A failed engine start can leave a fully identified owned configuration,
+// without a verified running service. Reconcile must retain the claim and
+// allow explicit repair; it must not turn partial state into success.
+type partialEngine struct {
+	fakeEngine
+	partial bool
+}
+
+func (a *partialEngine) Inspect(_ context.Context, v protocol.Resource) (engine.Observation, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	present := a.state[v.Key()]
+	return engine.Observation{Present: present, Exact: !present || !a.partial, Owned: present, Detail: "fixture owned state"}, nil
+}
+func (a *partialEngine) Ensure(_ context.Context, v protocol.Resource) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.state[v.Key()] = true
+	a.count++
+	if a.partial {
+		return errors.New("owned configuration published, service start failed")
+	}
+	return nil
+}
+func TestReconcileOwnedPartialThenRepair(t *testing.T) {
+	a := &partialEngine{fakeEngine: fakeEngine{state: map[string]bool{}}, partial: true}
+	j := open(t, filepath.Join(t.TempDir(), "journal.db"), a)
+	defer j.Close()
+	v := link("11111111111111111111111111111111", "10.0.0.1/30", "10.0.0.2/30")
+	execute(t, j, cmd("partial", "ensure", v, 0), "remote", "uncertain")
+	execute(t, j, cmd("pending", "ensure", v, 0), "remote", "rejected")
+	execute(t, j, cmd("resolve", "reconcile", v, 0), "local", "verified")
+	execute(t, j, cmd("partial", "ensure", v, 0), "remote", "rejected")
+	s, e := j.Status(context.Background(), v.Key())
+	if e != nil || s["managed"] != true || s["pending"] != "" {
+		t.Fatal(s, e)
+	}
+	v2 := link("22222222222222222222222222222222", "10.0.0.1/30", "10.0.0.2/30")
+	execute(t, j, cmd("conflict", "ensure", v2, 0), "remote", "rejected")
+	a.partial = false
+	execute(t, j, cmd("repair", "ensure", v, 0), "remote", "verified")
+	execute(t, j, cmd("remove", "remove", v, 0), "remote", "verified")
+}

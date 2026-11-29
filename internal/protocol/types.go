@@ -151,6 +151,7 @@ type Receipt struct {
 	Resource       string `json:"resource"`
 	State          string `json:"state"`
 	Detail         string `json:"detail"`
+	Observed       string `json:"observed,omitempty"`
 }
 
 func NewReceipt(c Command, state, detail string) Receipt {
@@ -160,6 +161,9 @@ func (r Receipt) Match(c Command) bool {
 	return r.Version == Version && r.ID == c.ID && r.Node == c.Node && r.Epoch == c.Epoch && r.Fence == c.Fence && r.Fingerprint == c.Fingerprint() && r.Actor == c.Actor && r.Resource == c.Resource.Key()
 }
 func (r Receipt) Validate() error {
+	if r.Observed != "" && r.Observed != "present" && r.Observed != "absent" {
+		return errors.New("invalid observation")
+	}
 	if r.CurrentFence < 0 {
 		return errors.New("invalid current fence")
 	}
@@ -168,6 +172,46 @@ func (r Receipt) Validate() error {
 	case "verified", "rejected", "uncertain":
 	default:
 		return fmt.Errorf("invalid receipt state")
+	}
+	return nil
+}
+
+// ValidateFor binds authority transitions to the admitted action. Historical
+// rejected stale commands may legitimately observe a different current fence.
+func (r Receipt) ValidateFor(c Command, source string) error {
+	if e := r.Validate(); e != nil {
+		return e
+	}
+	if !r.Match(c) {
+		return errors.New("receipt identity mismatch")
+	}
+	if source != "local" && source != "remote" {
+		return errors.New("invalid evidence source")
+	}
+	if r.State != "verified" {
+		return nil
+	}
+	switch c.Action {
+	case "takeover", "release":
+		if source != "local" || r.CurrentFence <= c.Fence || r.CurrentFence-c.Fence != 1 || r.LocalAuthority != (c.Action == "takeover") {
+			return errors.New("invalid local authority transition")
+		}
+		if c.Action == "release" && r.Observed == "" {
+			return errors.New("authority return needs exact observed state")
+		}
+	default:
+		if r.CurrentFence != c.Fence {
+			return errors.New("verified result has wrong fence")
+		}
+		if source == "remote" && r.LocalAuthority && c.Action != "inspect" {
+			return errors.New("remote mutation under local authority")
+		}
+	}
+	if (c.Action == "ensure" || c.Action == "adopt") && r.Observed != "" && r.Observed != "present" {
+		return errors.New("verified creation is not present")
+	}
+	if c.Action == "remove" && r.Observed != "" && r.Observed != "absent" {
+		return errors.New("verified removal is not absent")
 	}
 	return nil
 }

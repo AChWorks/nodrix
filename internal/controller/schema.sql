@@ -31,3 +31,13 @@ CREATE TABLE IF NOT EXISTS local_evidence (
  node text NOT NULL REFERENCES nodes(id), id text NOT NULL, command jsonb NOT NULL, receipt jsonb NOT NULL,
  received_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(node,id)
 );
+
+-- Observed authority return is independent from historical central desired intent.
+-- Do not silently replay a stale desired row after an offline change.
+CREATE TABLE IF NOT EXISTS returned_state (
+ node text NOT NULL REFERENCES nodes(id), resource text NOT NULL,
+ fence bigint NOT NULL, spec jsonb NOT NULL, present boolean NOT NULL,
+ operation_id text NOT NULL, received_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(node,resource),
+ FOREIGN KEY(node,operation_id) REFERENCES local_evidence(node,id)
+);

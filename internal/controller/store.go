@@ -129,6 +129,18 @@ func (s *Store) Revoke(ctx context.Context, node string) error {
 	}
 	return nil
 }
+
+// All mutating node transactions acquire the node row before operation
+// and authority rows. This serializes revocation with receipt admission and
+// avoids competing lock orders, without holding locks during host I/O.
+func lockActiveNode(ctx context.Context, tx pgx.Tx, node string) error {
+	var active bool
+	e := tx.QueryRow(ctx, "SELECT enrolled AND NOT revoked FROM nodes WHERE id=$1 FOR UPDATE", node).Scan(&active)
+	if errors.Is(e, pgx.ErrNoRows) || e == nil && !active {
+		return ErrDenied
+	}
+	return e
+}
 func (s *Store) Enqueue(ctx context.Context, c protocol.Command, actor string) error {
 	c.Actor = actor
 	c.Epoch = s.epoch
@@ -148,6 +160,9 @@ func (s *Store) Enqueue(ctx context.Context, c protocol.Command, actor string) e
 		return e
 	}
 	defer tx.Rollback(ctx)
+	if e = lockActiveNode(ctx, tx, c.Node); e != nil {
+		return e
+	}
 	var existing string
 	e = tx.QueryRow(ctx, "SELECT fingerprint FROM jobs WHERE id=$1", c.ID).Scan(&existing)
 	if e == nil {
@@ -158,14 +173,6 @@ func (s *Store) Enqueue(ctx context.Context, c protocol.Command, actor string) e
 	}
 	if !errors.Is(e, pgx.ErrNoRows) {
 		return e
-	}
-	var active bool
-	e = tx.QueryRow(ctx, "SELECT enrolled AND NOT revoked FROM nodes WHERE id=$1 FOR SHARE", c.Node).Scan(&active)
-	if e != nil || !active {
-		if e != nil && !errors.Is(e, pgx.ErrNoRows) {
-			return e
-		}
-		return ErrDenied
 	}
 	if _, e = tx.Exec(ctx, "INSERT INTO resource_authority(node,resource,fence,local_authority) VALUES($1,$2,0,false) ON CONFLICT DO NOTHING", c.Node, c.Resource.Key()); e != nil {
 		return e
@@ -234,8 +241,16 @@ func (s *Store) Poll(ctx context.Context, node string) (protocol.PollResult, err
 	return result, tx.Commit(ctx)
 }
 func updateFence(ctx context.Context, tx pgx.Tx, r protocol.Receipt) error {
-	// Old queued receipts cannot move the Controller's view back across local takeover.
-	_, e := tx.Exec(ctx, `INSERT INTO resource_authority(node,resource,fence,local_authority) VALUES($1,$2,$3,$4)
+	var fence int64
+	var local bool
+	e := tx.QueryRow(ctx, "SELECT fence,local_authority FROM resource_authority WHERE node=$1 AND resource=$2", r.Node, r.Resource).Scan(&fence, &local)
+	if e == nil && fence == r.CurrentFence && local != r.LocalAuthority {
+		return ErrConflict
+	}
+	if e != nil && !errors.Is(e, pgx.ErrNoRows) {
+		return e
+	}
+	_, e = tx.Exec(ctx, `INSERT INTO resource_authority(node,resource,fence,local_authority) VALUES($1,$2,$3,$4)
  ON CONFLICT(node,resource) DO UPDATE SET fence=excluded.fence,local_authority=excluded.local_authority
  WHERE resource_authority.fence<excluded.fence`, r.Node, r.Resource, r.CurrentFence, r.LocalAuthority)
 	return e
@@ -249,6 +264,9 @@ func (s *Store) AcceptReceipt(ctx context.Context, node string, r protocol.Recei
 		return e
 	}
 	defer tx.Rollback(ctx)
+	if e = lockActiveNode(ctx, tx, node); e != nil {
+		return e
+	}
 	var c protocol.Command
 	var state string
 	var old []byte
@@ -259,7 +277,7 @@ func (s *Store) AcceptReceipt(ctx context.Context, node string, r protocol.Recei
 	if e != nil {
 		return e
 	}
-	if !r.Match(c) {
+	if !r.Match(c) || state == "queued" || r.ValidateFor(c, "remote") != nil {
 		return ErrConflict
 	}
 	if len(old) > 0 {
@@ -272,7 +290,7 @@ func (s *Store) AcceptReceipt(ctx context.Context, node string, r protocol.Recei
 		}
 		// An explicitly reconciled uncertain result may become terminal; no
 		// arbitrary rewriting of a verified or rejected receipt is admitted.
-		if state != "uncertain" || r.State == "uncertain" {
+		if state != "uncertain" || r.State == "uncertain" || r.CurrentFence != previous.CurrentFence || r.LocalAuthority != previous.LocalAuthority {
 			return ErrConflict
 		}
 	}
@@ -303,7 +321,7 @@ func (s *Store) AcceptReceipt(ctx context.Context, node string, r protocol.Recei
 }
 func (s *Store) AcceptLocal(ctx context.Context, node string, v protocol.LocalEvidence) error {
 	c, r := v.Command, v.Receipt
-	if node != c.Node || c.Epoch != s.epoch || c.Validate() != nil || r.Validate() != nil || !r.Match(c) {
+	if node != c.Node || c.Epoch != s.epoch || c.Validate() != nil || r.ValidateFor(c, "local") != nil || !r.Match(c) {
 		return ErrDenied
 	}
 	raw, e := json.Marshal(c)
@@ -319,6 +337,9 @@ func (s *Store) AcceptLocal(ctx context.Context, node string, v protocol.LocalEv
 		return e
 	}
 	defer tx.Rollback(ctx)
+	if e = lockActiveNode(ctx, tx, node); e != nil {
+		return e
+	}
 	var priorC protocol.Command
 	var priorR protocol.Receipt
 	e = tx.QueryRow(ctx, "SELECT command,receipt FROM local_evidence WHERE node=$1 AND id=$2 FOR UPDATE", node, c.ID).Scan(&priorC, &priorR)
@@ -329,7 +350,7 @@ func (s *Store) AcceptLocal(ctx context.Context, node string, v protocol.LocalEv
 		if priorR == r {
 			return tx.Commit(ctx)
 		}
-		if priorR.State != "uncertain" || r.State == "uncertain" {
+		if priorR.State != "uncertain" || r.State == "uncertain" || r.CurrentFence != priorR.CurrentFence || r.LocalAuthority != priorR.LocalAuthority {
 			return ErrConflict
 		}
 		if _, e = tx.Exec(ctx, "UPDATE local_evidence SET receipt=$3,received_at=now() WHERE node=$1 AND id=$2", node, c.ID, receipt); e != nil {
@@ -344,6 +365,18 @@ func (s *Store) AcceptLocal(ctx context.Context, node string, v protocol.LocalEv
 	}
 	if e = updateFence(ctx, tx, r); e != nil {
 		return e
+	}
+	if r.State == "verified" && c.Action == "release" {
+		spec, e := json.Marshal(c.Resource)
+		if e != nil {
+			return e
+		}
+		_, e = tx.Exec(ctx, `INSERT INTO returned_state(node,resource,fence,spec,present,operation_id) VALUES($1,$2,$3,$4,$5,$6)
+	  ON CONFLICT(node,resource) DO UPDATE SET fence=excluded.fence,spec=excluded.spec,present=excluded.present,operation_id=excluded.operation_id,received_at=now()
+	  WHERE returned_state.fence<excluded.fence`, node, c.Resource.Key(), r.CurrentFence, spec, r.Observed == "present", c.ID)
+		if e != nil {
+			return e
+		}
 	}
 	return tx.Commit(ctx)
 }
@@ -370,10 +403,33 @@ func (s *Store) Job(ctx context.Context, id string) (Job, error) {
 func (s *Store) Authority(ctx context.Context, node, resource string) (map[string]any, error) {
 	var fence int64
 	var local bool
-	e := s.db.QueryRow(ctx, "SELECT fence,local_authority FROM resource_authority WHERE node=$1 AND resource=$2", node, resource).Scan(&fence, &local)
+	var returned, desired []byte
+	e := s.db.QueryRow(ctx, `SELECT a.fence,a.local_authority,
+ (SELECT jsonb_build_object('fence',r.fence,'spec',r.spec,'present',r.present,'operation_id',r.operation_id) FROM returned_state r WHERE r.node=a.node AND r.resource=a.resource),
+ (SELECT jsonb_build_object('fence',d.verified_fence,'spec',d.spec,'present',d.present,'operation_id',d.operation_id) FROM desired d WHERE d.node=a.node AND d.resource=a.resource)
+ FROM resource_authority a WHERE a.node=$1 AND a.resource=$2`, node, resource).Scan(&fence, &local, &returned, &desired)
 	if e != nil {
 		return nil, e
 	}
-	return map[string]any{"node": node, "resource": resource, "fence": fence, "local_authority": local}, nil
+	out := map[string]any{"node": node, "resource": resource, "fence": fence, "local_authority": local}
+	for _, v := range []struct {
+		key  string
+		data []byte
+	}{{"returned_state", returned}, {"central_desired", desired}} {
+		if len(v.data) == 0 {
+			continue
+		}
+		var snapshot struct {
+			Fence     int64             `json:"fence"`
+			Spec      protocol.Resource `json:"spec"`
+			Present   bool              `json:"present"`
+			Operation string            `json:"operation_id"`
+		}
+		if e = json.Unmarshal(v.data, &snapshot); e != nil {
+			return nil, e
+		}
+		out[v.key] = map[string]any{"fence": snapshot.Fence, "spec": snapshot.Spec, "present": snapshot.Present, "operation_id": snapshot.Operation, "current_fence": snapshot.Fence == fence}
+	}
+	return out, nil
 }
 func (s *Store) String() string { return fmt.Sprintf("controller %s", s.epoch) }

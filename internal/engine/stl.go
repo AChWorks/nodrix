@@ -114,9 +114,9 @@ func (s STL) Inspect(ctx context.Context, v protocol.Resource) (Observation, err
 	}
 	if !found {
 		if k != nil {
-			return Observation{true, false, "unclaimed live STL kernel resource"}, nil
+			return Observation{Present: true, Detail: "unclaimed live STL kernel resource"}, nil
 		}
-		return Observation{false, true, "STL state and owned kernel alias absent"}, nil
+		return Observation{Exact: true, Detail: "STL state and owned kernel alias absent"}, nil
 	}
 	status, e := s.call(ctx, nil, "link", "status", v.Instance)
 	if e != nil {
@@ -137,7 +137,7 @@ func (s STL) Inspect(ctx context.Context, v protocol.Resource) (Observation, err
 			}
 		}
 	}
-	return Observation{true, exact, "STL native local state inspected; peer traffic not measured"}, nil
+	return Observation{Present: true, Exact: exact, Owned: exact, Detail: "STL native local state inspected; peer traffic not measured"}, nil
 }
 func (s STL) Ensure(ctx context.Context, v protocol.Resource) error {
 	l := v.Link
