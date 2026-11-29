@@ -1,6 +1,6 @@
 # Stage B — real vertical slice: validation checkpoint
 
-Stage B is **in progress**, not accepted or production-ready. [Issue #1](https://github.com/AChWorks/nodrix/issues/1) is the live work/authority record; [PR #3](https://github.com/AChWorks/nodrix/pull/3) is the draft implementation. No public UI or release. The initial qualified adapter scope is native IPv4 GRE/IPIP and Backhaul TCP (including tested UDP forwarding), not a product-wide capability ceiling.
+The reviewed Stage B software baseline is integrated ([PR #3](https://github.com/AChWorks/nodrix/pull/3)); operational qualification remains incomplete and the product is not production-ready. [Issue #1](https://github.com/AChWorks/nodrix/issues/1) is the live work/authority record. No public UI or release. The initial qualified adapter scope is native IPv4 GRE/IPIP and Backhaul TCP (including tested UDP forwarding), not a product-wide capability ceiling.
 
 ## Reproduce
 

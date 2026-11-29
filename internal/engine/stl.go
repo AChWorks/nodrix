@@ -29,12 +29,10 @@ type stlResult struct {
 	Removed   bool      `json:"removed"`
 	ID        string    `json:"link_id"`
 	Operation string    `json:"operation"`
-	Gre       struct {
-		Interface string `json:"interface"`
-	} `json:"gre_state"`
-	IPIP struct {
-		Interface string `json:"interface"`
-	} `json:"ipip_state"`
+	// Optional upstream telemetry is decoded separately so a missing or
+	// incompatible counter projection cannot change effect admission.
+	Gre   stlNativeStatus `json:"gre_state"`
+	IPIP  stlNativeStatus `json:"ipip_state"`
 	Error struct {
 		Code   string `json:"code"`
 		Reason string `json:"reason_code"`
@@ -65,8 +63,10 @@ func (s STL) call(ctx context.Context, input []byte, args ...string) (stlResult,
 }
 
 type kernelLink struct {
-	Name  string `json:"ifname"`
-	Alias string `json:"ifalias"`
+	Name  string          `json:"ifname"`
+	Alias string          `json:"ifalias"`
+	Index json.RawMessage `json:"ifindex"`
+	MTU   json.RawMessage `json:"mtu"`
 	Info  struct {
 		Kind string `json:"info_kind"`
 		Data struct {
@@ -138,7 +138,11 @@ func (s STL) Inspect(ctx context.Context, v protocol.Resource) (Observation, err
 			}
 		}
 	}
-	return Observation{Present: true, Exact: exact, Owned: exact, Detail: "STL native local state inspected; peer traffic not measured"}, nil
+	o := Observation{Present: true, Exact: exact, Owned: exact, Detail: "STL native local state inspected; peer traffic not measured"}
+	if exact {
+		o.PassiveLink = passiveNativeLink(status, *k, s.Digest)
+	}
+	return o, nil
 }
 func (s STL) Ensure(ctx context.Context, v protocol.Resource) error {
 	l := v.Link

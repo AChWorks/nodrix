@@ -16,6 +16,9 @@ type Observation struct {
 	// when the service has not reached its desired operational state.
 	Owned  bool
 	Detail string
+	// PassiveLink is optional, local read-only evidence from the same
+	// verified native inspection. It is not used to admit host effects.
+	PassiveLink *NativeLinkReading
 }
 
 // Inspect must distinguish observed absence, exact state, foreign/drifted
