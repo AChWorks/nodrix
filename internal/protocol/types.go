@@ -44,11 +44,22 @@ type Backhaul struct {
 	Credential string `json:"credential"`
 	UDP        bool   `json:"udp,omitempty"`
 }
+
+// RouteBinding is one explicit native IPv4 host route to a logical peer.
+// The source address is separately provisioned and never modified by this
+// adapter. Independent metrics allow staged alternatives on the same peer.
+type RouteBinding struct {
+	LinkID      string  `json:"link_id"`
+	Source      string  `json:"source"`
+	Destination string  `json:"destination"`
+	Metric      *uint32 `json:"metric"`
+}
 type Resource struct {
-	Engine   string    `json:"engine"`
-	Instance string    `json:"instance"`
-	Link     *Link     `json:"link,omitempty"`
-	Backhaul *Backhaul `json:"backhaul,omitempty"`
+	Engine   string        `json:"engine"`
+	Instance string        `json:"instance"`
+	Link     *Link         `json:"link,omitempty"`
+	Backhaul *Backhaul     `json:"backhaul,omitempty"`
+	Route    *RouteBinding `json:"route,omitempty"`
 }
 
 func (r Resource) Key() string { return r.Engine + ":" + r.Instance }
@@ -58,7 +69,7 @@ func (r Resource) Validate() error {
 	}
 	switch r.Engine {
 	case "stl":
-		if !linkPattern.MatchString(r.Instance) || r.Link == nil || r.Backhaul != nil {
+		if !linkPattern.MatchString(r.Instance) || r.Link == nil || r.Backhaul != nil || r.Route != nil {
 			return errors.New("STL link identity or payload invalid")
 		}
 		l := r.Link
@@ -79,7 +90,7 @@ func (r Resource) Validate() error {
 			return errors.New("invalid unicast underlay")
 		}
 	case "backhaul":
-		if r.Backhaul == nil || r.Link != nil {
+		if r.Backhaul == nil || r.Link != nil || r.Route != nil {
 			return errors.New("Backhaul payload required")
 		}
 		b := r.Backhaul
@@ -103,6 +114,15 @@ func (r Resource) Validate() error {
 			}
 		default:
 			return errors.New("invalid Backhaul role")
+		}
+	case "route":
+		if r.Route == nil || r.Route.Metric == nil || r.Link != nil || r.Backhaul != nil || !linkPattern.MatchString(r.Route.LinkID) {
+			return errors.New("native STL route binding payload required")
+		}
+		a, e := netip.ParseAddr(r.Route.Source)
+		b, f := netip.ParseAddr(r.Route.Destination)
+		if e != nil || f != nil || !a.Is4() || !b.Is4() || !a.IsGlobalUnicast() || !b.IsGlobalUnicast() || a == b {
+			return errors.New("route binding requires distinct unicast IPv4 logical addresses")
 		}
 	default:
 		return errors.New("engine adapter not implemented")

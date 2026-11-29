@@ -257,6 +257,12 @@ func (j *Journal) Execute(ctx context.Context, c protocol.Command, source string
 		return empty, errors.New("invalid or foreign command envelope")
 	}
 	a, adapterErr := j.adapters.For(c.Resource)
+	// Route operations coordinate with the exact STL dependency. A link
+	// cannot be removed concurrently with admission of a dependent route.
+	if c.Resource.Route != nil {
+		unlockLink := j.lockResource("stl:" + c.Resource.Route.LinkID)
+		defer unlockLink()
+	}
 	unlock := j.lockResource(c.Resource.Key())
 	defer unlock()
 	if authorize != nil {
@@ -335,6 +341,31 @@ func (j *Journal) Execute(ctx context.Context, c protocol.Command, source string
 	}
 	if c.Action == "remove" && !s.Managed {
 		return reject("resource is not NODRIX-owned; explicit adopt required")
+	}
+	if c.Resource.Route != nil && (c.Action == "ensure" || c.Action == "adopt") {
+		var pending sql.NullString
+		e = tx.QueryRowContext(ctx, "SELECT pending FROM resources WHERE key=?", "stl:"+c.Resource.Route.LinkID).Scan(&pending)
+		if e != nil && !errors.Is(e, sql.ErrNoRows) {
+			return empty, e
+		}
+		if pending.Valid {
+			return reject("STL dependency has unresolved effect; reconcile it before route admission")
+		}
+	}
+	if c.Resource.Engine == "stl" && c.Action == "remove" {
+		var dependent string
+		e = tx.QueryRowContext(ctx, `SELECT r.key FROM resources r
+			LEFT JOIN operations o ON o.id=r.pending
+			WHERE r.key LIKE 'route:%' AND (
+				(r.managed=1 AND json_extract(CAST(r.spec AS TEXT),'$.route.link_id')=?) OR
+				(r.pending IS NOT NULL AND json_extract(CAST(o.command AS TEXT),'$.resource.route.link_id')=?)
+			) LIMIT 1`, c.Resource.Instance, c.Resource.Instance).Scan(&dependent)
+		if e == nil {
+			return reject("dependent managed or unresolved route: " + dependent)
+		}
+		if !errors.Is(e, sql.ErrNoRows) {
+			return empty, e
+		}
 	}
 	if c.Action == "release" && len(s.Spec) > 0 && !sameSpec(s.Spec, c.Resource) {
 		return reject("release must inspect owned revision")
@@ -431,7 +462,11 @@ func (j *Journal) Execute(ctx context.Context, c protocol.Command, source string
 	// journal retains the operation, claims and fence for explicit readback.
 	switch c.Action {
 	case "ensure":
-		e = a.Ensure(ctx, c.Resource)
+		// Exact already-owned state needs no second external effect. This
+		// also prevents a route add from being interpreted as an adoption.
+		if !o.Present || !o.Exact {
+			e = a.Ensure(ctx, c.Resource)
+		}
 	case "remove":
 		if o.Present {
 			e = a.Remove(ctx, c.Resource)
@@ -527,6 +562,24 @@ func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command,
 	if e != nil || (!o.Exact && !(o.Present && o.Owned)) {
 		return terminal(ctx, tx, c, source, s, "rejected", "pending effect still unknown or drifted; claims retained")
 	}
+	// Linux route metadata has no NODRIX-specific creation receipt. An
+	// exact route after an interrupted first add could be a concurrent
+	// identical native writer. Preserve the route, but do not infer
+	// ownership from its attributes. Explicit adoption resolves this.
+	if old.Resource.Engine == "route" && old.Action == "ensure" && !s.Managed && o.Present {
+		if e = finishResource(ctx, tx, old, false); e != nil {
+			return protocol.Receipt{}, e
+		}
+		if _, e = tx.ExecContext(ctx, "DELETE FROM claims WHERE resource=?", old.Resource.Key()); e != nil {
+			return protocol.Receipt{}, e
+		}
+		prior := receipt(old, s, "rejected", "route exists but first creation ownership unproven; explicitly adopt after exact readback")
+		prior.Observed = observed(o)
+		if e = updateReceipt(ctx, tx, prior); e != nil {
+			return protocol.Receipt{}, e
+		}
+		return terminal(ctx, tx, c, source, s, "verified", "ambiguous route creation resolved without claiming or removing the route")
+	}
 	if o.Present && o.Owned && !o.Exact {
 		// The adapter proves the partial artifacts are ours, not that the
 		// desired service effect succeeded. Keep their claims and permit
@@ -611,5 +664,27 @@ func (j *Journal) Status(ctx context.Context, key string) (map[string]any, error
 	if e != nil {
 		return nil, e
 	}
-	return map[string]any{"fence": s.Fence, "local_authority": s.Local, "managed": s.Managed, "pending": s.Pending.String}, tx.Commit()
+	out := map[string]any{"fence": s.Fence, "local_authority": s.Local, "managed": s.Managed, "pending": s.Pending.String}
+	// Authorized operators can reconstruct the exact managed or pending
+	// specification after an outage without guessing it from kernel names.
+	// Resource payloads contain credential references, not credential values.
+	if len(s.Spec) > 0 {
+		var spec protocol.Resource
+		if e = json.Unmarshal(s.Spec, &spec); e != nil {
+			return nil, e
+		}
+		out["spec"] = spec
+	}
+	if s.Pending.Valid {
+		var raw []byte
+		if e = tx.QueryRowContext(ctx, "SELECT command FROM operations WHERE id=?", s.Pending.String).Scan(&raw); e != nil {
+			return nil, e
+		}
+		var command protocol.Command
+		if e = json.Unmarshal(raw, &command); e != nil {
+			return nil, e
+		}
+		out["pending_command"] = command
+	}
+	return out, tx.Commit()
 }

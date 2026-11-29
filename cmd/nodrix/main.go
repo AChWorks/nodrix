@@ -84,6 +84,7 @@ type agentConfig struct {
 	EffectTimeout  duration        `json:"effect_timeout"`
 	Parallelism    int             `json:"parallelism"`
 	STL            *engine.STL     `json:"stl"`
+	RouteBindings  bool            `json:"route_bindings"`
 	Backhaul       *backhaulConfig `json:"backhaul"`
 }
 
@@ -250,6 +251,12 @@ func runAgent(ctx context.Context, path string) error {
 	registry := engine.Registry{}
 	if c.STL != nil {
 		registry["stl"] = *c.STL
+	}
+	if c.RouteBindings {
+		if c.STL == nil {
+			return errors.New("native route bindings require a configured STL adapter")
+		}
+		registry["route"] = engine.RouteBinding{STL: *c.STL}
 	}
 	if b := c.Backhaul; b != nil {
 		registry["backhaul"] = engine.Backhaul{Binary: b.Binary, Digest: b.Digest, Root: b.Root, Credentials: b.Credentials, Systemctl: b.Systemctl, SS: b.SS, Template: b.Template, TemplateDigest: b.TemplateDigest, EngineUID: b.EngineUID, EngineGID: b.EngineGID, ObserveInterval: time.Duration(b.ObserveInterval)}

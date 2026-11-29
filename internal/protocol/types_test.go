@@ -25,3 +25,26 @@ func TestTypedOperationAndFingerprint(t *testing.T) {
 		t.Fatal("path-like resource identity admitted")
 	}
 }
+
+func TestRouteBindingRequiresExplicitHostAndMetric(t *testing.T) {
+	zero := uint32(0)
+	valid := RouteBinding{LinkID: "lnk_11111111111111111111111111111111", Source: "192.0.2.1", Destination: "192.0.2.2", Metric: &zero}
+	v := Resource{Engine: "route", Instance: "route-a", Route: &valid}
+	if e := v.Validate(); e != nil {
+		t.Fatal(e)
+	}
+	for _, change := range []func(*RouteBinding){
+		func(r *RouteBinding) { r.Metric = nil },
+		func(r *RouteBinding) { r.LinkID = "lo" },
+		func(r *RouteBinding) { r.Destination = "0.0.0.0" },
+		func(r *RouteBinding) { r.Destination = "192.0.2.2/24" },
+		func(r *RouteBinding) { r.Destination = r.Source },
+	} {
+		r := valid
+		change(&r)
+		v.Route = &r
+		if e := v.Validate(); e == nil {
+			t.Fatalf("invalid route admitted: %+v", r)
+		}
+	}
+}

@@ -1,0 +1,125 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+func routeFixture(metric uint32) protocol.Resource {
+	return protocol.Resource{Engine: "route", Instance: "path-a", Route: &protocol.RouteBinding{
+		LinkID: "lnk_11111111111111111111111111111111", Source: "192.0.2.1",
+		Destination: "192.0.2.2", Metric: &metric,
+	}}
+}
+
+func TestNativeRouteLifecycleAndForeignSlot(t *testing.T) {
+	ctx := context.Background()
+	v := routeFixture(20)
+	var mutations [][]string
+	var rows = []map[string]any{
+		{"type": "1", "dst": "192.0.2.2", "dev": "other", "protocol": "4", "scope": "253", "prefsrc": "192.0.2.1", "metric": 100, "flags": []string{}},
+	}
+	hasSource := false
+	a := RouteBinding{
+		findLink: func(_ context.Context, id string) (string, error) {
+			if id != v.Route.LinkID {
+				t.Fatalf("incorrect link %s", id)
+			}
+			return "stltest", nil
+		},
+		runIP: func(_ context.Context, args ...string) ([]byte, error) {
+			if reflect.DeepEqual(args, []string{"-j", "-d", "-N", "-4", "route", "show", "table", "main", "exact", "192.0.2.2/32"}) {
+				return json.Marshal(rows)
+			}
+			if reflect.DeepEqual(args, []string{"-j", "-4", "address", "show", "dev", "lo"}) {
+				if hasSource {
+					return []byte(`[{"ifname":"lo","addr_info":[{"family":"inet","local":"192.0.2.1","prefixlen":32}]}]`), nil
+				}
+				return []byte(`[{"ifname":"lo","addr_info":[]}]`), nil
+			}
+			mutations = append(mutations, append([]string(nil), args...))
+			want := []string{"-4", "route", args[2], "192.0.2.2/32", "table", "main", "dev", "stltest", "src", "192.0.2.1", "proto", "static", "scope", "link", "metric", "20"}
+			if !reflect.DeepEqual(args, want) {
+				t.Fatalf("unscoped mutation %v", args)
+			}
+			switch args[2] {
+			case "add":
+				rows = append(rows, map[string]any{"type": "1", "dst": "192.0.2.2", "dev": "stltest", "protocol": "4", "scope": "253", "prefsrc": "192.0.2.1", "metric": 20, "flags": []string{}})
+			case "del":
+				rows = rows[:1]
+			default:
+				t.Fatalf("unexpected mutation %v", args)
+			}
+			return nil, nil
+		},
+	}
+	if o, e := a.Inspect(ctx, v); e != nil || o.Present || !o.Exact {
+		t.Fatal(o, e)
+	}
+	if e := a.Ensure(ctx, v); e == nil || len(mutations) != 0 {
+		t.Fatal("missing logical source admitted", e)
+	}
+	hasSource = true
+	if e := a.Ensure(ctx, v); e != nil {
+		t.Fatal(e)
+	}
+	if o, e := a.Inspect(ctx, v); e != nil || !o.Present || !o.Exact {
+		t.Fatal(o, e)
+	}
+	if e := a.Ensure(ctx, v); !errors.Is(e, ErrForeign) || len(mutations) != 1 {
+		t.Fatal("direct ensure implicitly adopted", e)
+	}
+	// A matching metric does not authorize touching a different gateway or
+	// a route with extra attributes, even if its remaining fields match.
+	rows[1]["gateway"] = "192.0.2.9"
+	if o, e := a.Inspect(ctx, v); e != nil || !o.Present || o.Exact || o.Owned {
+		t.Fatal(o, e)
+	}
+	if e := a.Remove(ctx, v); !errors.Is(e, ErrForeign) || len(mutations) != 1 {
+		t.Fatal("foreign route removed", e)
+	}
+	delete(rows[1], "gateway")
+	rows = append(rows, rows[1])
+	if o, e := a.Inspect(ctx, v); e != nil || !o.Present || o.Exact {
+		t.Fatal("ambiguous slot", o, e)
+	}
+	rows = rows[:2]
+	hasSource = false
+	if o, e := a.Inspect(ctx, v); e != nil || !o.Present || o.Exact || !o.Owned {
+		t.Fatal("partial source", o, e)
+	}
+	if e := a.Remove(ctx, v); e != nil {
+		t.Fatal(e)
+	}
+	if len(rows) != 1 || rows[0]["dev"] != "other" || len(mutations) != 2 {
+		t.Fatal("alternate route modified", rows, mutations)
+	}
+	if e := a.Remove(ctx, v); e != nil || len(mutations) != 2 {
+		t.Fatal("absent remove mutated", e)
+	}
+	if claim := a.Claims(v); len(claim) != 1 || !strings.HasSuffix(claim[0], ":20") {
+		t.Fatal(claim)
+	}
+}
+
+func TestNativeRouteZeroMetricAndInvalidInventory(t *testing.T) {
+	ctx := context.Background()
+	v := routeFixture(0)
+	a := RouteBinding{runIP: func(context.Context, ...string) ([]byte, error) {
+		return []byte(`[{"type":"1","dst":"192.0.2.2/32","dev":"stltest","protocol":"4","scope":"253","prefsrc":"192.0.2.1","flags":[]}]`), nil
+	}}
+	row, exact, err := a.slot(ctx, v.Route)
+	if err != nil || row == nil || !exact || row.Metric != 0 {
+		t.Fatal(row, exact, err)
+	}
+	a.runIP = func(context.Context, ...string) ([]byte, error) { return []byte("null"), nil }
+	if _, _, err = a.slot(ctx, v.Route); err == nil {
+		t.Fatal("invalid inventory treated as absence")
+	}
+}
