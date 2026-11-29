@@ -408,21 +408,24 @@ func (b Backhaul) publish(v protocol.Resource, dir string) error {
 	return syncDir(b.Root)
 }
 func (b Backhaul) Ensure(ctx context.Context, v protocol.Resource) error {
+	if b.ObserveInterval <= 0 {
+		return NoEffect(errors.New("positive observation interval required"))
+	}
 	dir, unit := b.instance(v)
 	o, e := b.Inspect(ctx, v)
 	if e != nil {
-		return e
+		return NoEffect(e)
 	}
 	if o.Present {
 		if o.Exact {
 			return nil
 		}
 		if !o.Owned {
-			return ErrForeign
+			return NoEffect(ErrForeign)
 		}
 	} else {
 		if e = b.preflight(v); e != nil {
-			return e
+			return NoEffect(e)
 		}
 		if e = b.publish(v, dir); e != nil {
 			return e
@@ -432,9 +435,6 @@ func (b Backhaul) Ensure(ctx context.Context, v protocol.Resource) error {
 		return e
 	}
 	interval := b.ObserveInterval
-	if interval <= 0 {
-		return errors.New("positive observation interval required")
-	}
 	for {
 		o, e = b.Inspect(ctx, v)
 		if e == nil && o.Present && o.Exact {
@@ -451,13 +451,13 @@ func (b Backhaul) Remove(ctx context.Context, v protocol.Resource) error {
 	dir, unit := b.instance(v)
 	o, e := b.Inspect(ctx, v)
 	if e != nil {
-		return e
+		return NoEffect(e)
 	}
 	if !o.Present {
 		return nil
 	}
 	if !o.Exact && !o.Owned {
-		return ErrForeign
+		return NoEffect(ErrForeign)
 	}
 	if _, e = b.control(ctx, "disable", "--now", unit); e != nil {
 		return e

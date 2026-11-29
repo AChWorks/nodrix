@@ -294,6 +294,13 @@ func sameSpec(raw []byte, v protocol.Resource) bool {
 	return string(a) == string(b)
 }
 func (j *Journal) Execute(ctx context.Context, c protocol.Command, source string, authorize func(protocol.Command) error) (protocol.Receipt, error) {
+	return j.execute(ctx, c, source, authorize, false)
+}
+
+// Boot restoration is an internal, explicitly enabled local policy. It can
+// repair the exact verified managed network specification at its current
+// fence without taking over central authority. No API caller can set it.
+func (j *Journal) execute(ctx context.Context, c protocol.Command, source string, authorize func(protocol.Command) error, bootRestore bool) (protocol.Receipt, error) {
 	var empty protocol.Receipt
 	if c.Node != j.node || c.Epoch != j.epoch || c.Validate() != nil || (source != "local" && source != "remote") {
 		return empty, errors.New("invalid or foreign command envelope")
@@ -352,7 +359,12 @@ func (j *Journal) Execute(ctx context.Context, c protocol.Command, source string
 	if s.Pending.Valid && c.Action != "inspect" && c.Action != "reconcile" {
 		return reject("unresolved prior effect; reconcile before mutation")
 	}
-	if source == "local" && !s.Local && c.Action != "takeover" && c.Action != "inspect" && c.Action != "reconcile" {
+	if bootRestore {
+		if source != "local" || c.Actor != bootRecoveryActor || c.Action != "ensure" ||
+			!recoverableNetworkResource(c.Resource) || !s.Managed || !sameSpec(s.Spec, c.Resource) {
+			return reject("boot restoration requires the exact verified owned network resource")
+		}
+	} else if source == "local" && !s.Local && c.Action != "takeover" && c.Action != "inspect" && c.Action != "reconcile" {
 		return reject("explicit local takeover required before mutation")
 	}
 	if c.Action == "takeover" {
@@ -487,6 +499,9 @@ func (j *Journal) Execute(ctx context.Context, c protocol.Command, source string
 			if e != nil && !errors.Is(e, sql.ErrNoRows) {
 				return empty, e
 			}
+			if bootRestore && errors.Is(e, sql.ErrNoRows) {
+				return reject("owned network claim missing; explicit reconciliation required: " + claim)
+			}
 		}
 		for _, claim := range a.Claims(c.Resource) {
 			if _, e = tx.ExecContext(ctx, "INSERT INTO claims(key,resource) VALUES(?,?) ON CONFLICT DO NOTHING", claim, c.Resource.Key()); e != nil {
@@ -524,7 +539,9 @@ func (j *Journal) Execute(ctx context.Context, c protocol.Command, source string
 		post, readErr = a.Inspect(ctx, c.Resource)
 	}
 	result, detail := "verified", "local effect verified: "+post.Detail
-	if e != nil {
+	if engine.IsNoEffect(e) {
+		result, detail = "rejected", "no native mutation attempted: "+e.Error()
+	} else if e != nil {
 		result, detail = "uncertain", "engine effect did not complete: "+e.Error()
 	} else if readErr != nil {
 		result, detail = "uncertain", "readback unavailable: "+readErr.Error()
@@ -544,6 +561,19 @@ func (j *Journal) Execute(ctx context.Context, c protocol.Command, source string
 		r.Observed = observed(post)
 		if e = finishResource(done, tx, c, true); e != nil {
 			return empty, e
+		}
+	}
+	if result == "rejected" {
+		// The adapter explicitly proves no mutation was attempted. Keep
+		// existing managed claims, release only the reservation for a
+		// new unowned resource, and permit a fresh authorized attempt.
+		if e = finishResource(done, tx, c, false); e != nil {
+			return empty, e
+		}
+		if !s.Managed {
+			if _, e = tx.ExecContext(done, "DELETE FROM claims WHERE resource=?", c.Resource.Key()); e != nil {
+				return empty, e
+			}
 		}
 	}
 	if e = updateReceipt(done, tx, r); e != nil {

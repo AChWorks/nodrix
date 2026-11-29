@@ -24,6 +24,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/localapi"
+	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
 type tlsFiles struct {
@@ -241,6 +242,56 @@ func runController(ctx context.Context, path string) error {
 	slog.Info("controller ready", "epoch", c.Epoch, "address", c.Listen, "local_socket", c.Socket)
 	return serve(ctx, []running{{admin, l}, {remote, tls.NewListener(tcp, t)}}, nil)
 }
+func agentRegistry(c agentConfig) (engine.Registry, error) {
+	registry := engine.Registry{}
+	if c.STL != nil {
+		registry["stl"] = *c.STL
+	}
+	if c.RouteBindings {
+		if c.STL == nil {
+			return nil, errors.New("native route bindings require a configured STL adapter")
+		}
+		registry["route"] = engine.RouteBinding{STL: *c.STL}
+	}
+	if c.LogicalAddressIP != "" {
+		if !filepath.IsAbs(c.LogicalAddressIP) {
+			return nil, errors.New("logical address adapter requires an absolute ip executable path")
+		}
+		registry["address"] = engine.LogicalAddress{IP: c.LogicalAddressIP}
+	}
+	if b := c.Backhaul; b != nil {
+		registry["backhaul"] = engine.Backhaul{Binary: b.Binary, Digest: b.Digest, Root: b.Root, Credentials: b.Credentials, Systemctl: b.Systemctl, SS: b.SS, Template: b.Template, TemplateDigest: b.TemplateDigest, EngineUID: b.EngineUID, EngineGID: b.EngineGID, ObserveInterval: time.Duration(b.ObserveInterval)}
+	}
+	if len(registry) == 0 {
+		return nil, errors.New("at least one configured engine adapter required")
+	}
+	return registry, nil
+}
+
+// This one-shot is separately enabled by the local administrator. It uses
+// the same private configuration, journal lock and adapter registry as Agent.
+func runNetworkRestore(ctx context.Context, path string) error {
+	var c agentConfig
+	if e := config(path, &c); e != nil {
+		return e
+	}
+	if c.EffectTimeout <= 0 {
+		return errors.New("positive effect budget required")
+	}
+	registry, e := agentRegistry(c)
+	if e != nil {
+		return e
+	}
+	j, e := agent.Open(ctx, c.Journal, c.Node, c.Epoch, registry)
+	if e != nil {
+		return e
+	}
+	defer j.Close()
+	return j.RestoreNetwork(ctx, time.Duration(c.EffectTimeout), func(r protocol.Receipt) {
+		slog.Info("boot network recovery result", "operation", r.ID, "resource", r.Resource, "state", r.State, "detail", r.Detail)
+	})
+}
+
 func runAgent(ctx context.Context, path string) error {
 	var c agentConfig
 	if e := config(path, &c); e != nil {
@@ -249,27 +300,9 @@ func runAgent(ctx context.Context, path string) error {
 	if c.RequestBytes <= 0 || c.EffectTimeout <= 0 {
 		return errors.New("positive request envelope and effect budget required")
 	}
-	registry := engine.Registry{}
-	if c.STL != nil {
-		registry["stl"] = *c.STL
-	}
-	if c.RouteBindings {
-		if c.STL == nil {
-			return errors.New("native route bindings require a configured STL adapter")
-		}
-		registry["route"] = engine.RouteBinding{STL: *c.STL}
-	}
-	if c.LogicalAddressIP != "" {
-		if !filepath.IsAbs(c.LogicalAddressIP) {
-			return errors.New("logical address adapter requires an absolute ip executable path")
-		}
-		registry["address"] = engine.LogicalAddress{IP: c.LogicalAddressIP}
-	}
-	if b := c.Backhaul; b != nil {
-		registry["backhaul"] = engine.Backhaul{Binary: b.Binary, Digest: b.Digest, Root: b.Root, Credentials: b.Credentials, Systemctl: b.Systemctl, SS: b.SS, Template: b.Template, TemplateDigest: b.TemplateDigest, EngineUID: b.EngineUID, EngineGID: b.EngineGID, ObserveInterval: time.Duration(b.ObserveInterval)}
-	}
-	if len(registry) == 0 {
-		return errors.New("at least one configured engine adapter required")
+	registry, e := agentRegistry(c)
+	if e != nil {
+		return e
 	}
 	j, e := agent.Open(ctx, c.Journal, c.Node, c.Epoch, registry)
 	if e != nil {
@@ -309,7 +342,7 @@ func main() {
 	syscall.Umask(0077)
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: nodrix controller|agent -config /absolute/path")
+		fmt.Fprintln(os.Stderr, "usage: nodrix controller|agent|restore-network -config /absolute/path")
 		os.Exit(2)
 	}
 	f := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
@@ -325,6 +358,8 @@ func main() {
 		e = runController(ctx, *path)
 	case "agent":
 		e = runAgent(ctx, *path)
+	case "restore-network":
+		e = runNetworkRestore(ctx, *path)
 	default:
 		e = errors.New("unknown runtime mode")
 	}

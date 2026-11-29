@@ -1,0 +1,15 @@
+[Unit]
+Description=NODRIX restore previously verified managed network resources
+Wants=network-online.target
+After=network-online.target simple-tun-link-restore.service
+
+[Service]
+Type=oneshot
+User=root
+Group=nodrix-local
+ExecStart=/usr/local/bin/nodrix restore-network -config /etc/nodrix/agent.json
+RemainAfterExit=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

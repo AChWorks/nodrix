@@ -153,9 +153,11 @@ func TestNativeRouteBindingLifecycle(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	do("address-recover", "ensure", address, 1)
-	do("primary-recover", "ensure", p, 1)
-	do("alternate-recover", "ensure", alt, 1)
+	if e = j.RestoreNetwork(ctx, 10*time.Second, func(r protocol.Receipt) {
+		t.Logf("boot restore %s: %s %s", r.Resource, r.State, r.Detail)
+	}); e != nil {
+		t.Fatal(e)
+	}
 	do("primary-remove", "remove", p, 1)
 	o, e := adapter.Inspect(ctx, alt)
 	if e != nil || !o.Present || !o.Exact {

@@ -182,7 +182,7 @@ func preflightRoutes(raw []byte) error {
 func (s STL) Remove(ctx context.Context, v protocol.Resource) error {
 	links, e := s.kernel(ctx)
 	if e != nil {
-		return e
+		return NoEffect(e)
 	}
 	name := ""
 	for _, l := range links {
@@ -190,7 +190,7 @@ func (s STL) Remove(ctx context.Context, v protocol.Resource) error {
 			continue
 		}
 		if name != "" || l.Name == "" {
-			return errors.New("ambiguous STL kernel identity before removal")
+			return NoEffect(errors.New("ambiguous STL kernel identity before removal"))
 		}
 		name = l.Name
 	}
@@ -198,10 +198,10 @@ func (s STL) Remove(ctx context.Context, v protocol.Resource) error {
 		for _, family := range []string{"-4", "-6"} {
 			raw, err := exec.CommandContext(ctx, s.IP, "-j", "-d", "-N", family, "route", "show", "table", "all", "dev", name).Output()
 			if err != nil {
-				return fmt.Errorf("inspect STL dependent %s routes: %w", family, err)
+				return NoEffect(fmt.Errorf("inspect STL dependent %s routes: %w", family, err))
 			}
 			if err = preflightRoutes(raw); err != nil {
-				return err
+				return NoEffect(err)
 			}
 		}
 	}

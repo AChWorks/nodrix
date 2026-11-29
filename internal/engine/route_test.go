@@ -26,6 +26,7 @@ func TestNativeRouteLifecycleAndForeignSlot(t *testing.T) {
 		{"type": "1", "dst": "192.0.2.2", "dev": "other", "protocol": "4", "scope": "253", "prefsrc": "192.0.2.1", "metric": 100, "flags": []string{}},
 	}
 	hasSource := false
+	localPeer := false
 	a := RouteBinding{
 		findLink: func(_ context.Context, id string) (string, error) {
 			if id != v.Route.LinkID {
@@ -38,6 +39,9 @@ func TestNativeRouteLifecycleAndForeignSlot(t *testing.T) {
 				return json.Marshal(rows)
 			}
 			if reflect.DeepEqual(args, []string{"-j", "-4", "address", "show"}) {
+				if localPeer {
+					return []byte(`[{"ifname":"lo","flags":["LOOPBACK"],"addr_info":[{"family":"inet","local":"192.0.2.1","prefixlen":32}]},{"ifname":"other","addr_info":[{"family":"inet","local":"192.0.2.2","prefixlen":32}]}]`), nil
+				}
 				if hasSource {
 					return []byte(`[{"ifname":"lo","flags":["LOOPBACK"],"addr_info":[{"family":"inet","local":"192.0.2.1","prefixlen":32}]}]`), nil
 				}
@@ -62,10 +66,15 @@ func TestNativeRouteLifecycleAndForeignSlot(t *testing.T) {
 	if o, e := a.Inspect(ctx, v); e != nil || o.Present || !o.Exact {
 		t.Fatal(o, e)
 	}
-	if e := a.Ensure(ctx, v); e == nil || len(mutations) != 0 {
+	if e := a.Ensure(ctx, v); !IsNoEffect(e) || len(mutations) != 0 {
 		t.Fatal("missing logical source admitted", e)
 	}
 	hasSource = true
+	localPeer = true
+	if e := a.Ensure(ctx, v); !IsNoEffect(e) || len(mutations) != 0 {
+		t.Fatal("local peer destination admitted", e)
+	}
+	localPeer = false
 	if e := a.Ensure(ctx, v); e != nil {
 		t.Fatal(e)
 	}

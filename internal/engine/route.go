@@ -130,13 +130,20 @@ func (r RouteBinding) slot(ctx context.Context, b *protocol.RouteBinding) (*rout
 	return found, exactShape, nil
 }
 
-func (r RouteBinding) sourcePresent(ctx context.Context, source string) (bool, error) {
+// Inspect source and peer in one native address inventory. A local
+// destination would take precedence over the qualified main-table peer
+// route, even if the main-table entry itself were exact.
+func (r RouteBinding) endpoints(ctx context.Context, b *protocol.RouteBinding) (sourceUsable, destinationLocal bool, err error) {
 	out, err := r.ip(ctx, "-j", "-4", "address", "show")
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
-	_, usable, err := addressInventory(out, source)
-	return usable, err
+	_, usable, err := addressInventory(out, b.Source)
+	if err != nil {
+		return false, false, err
+	}
+	peer, _, err := addressInventory(out, b.Destination)
+	return usable, peer.Present, err
 }
 
 func (r RouteBinding) Inspect(ctx context.Context, v protocol.Resource) (Observation, error) {
@@ -162,12 +169,15 @@ func (r RouteBinding) Inspect(ctx context.Context, v protocol.Resource) (Observa
 	if row.Dev != dev {
 		return Observation{Present: true, Detail: "route slot belongs to another interface"}, nil
 	}
-	source, err := r.sourcePresent(ctx, b.Source)
+	source, local, err := r.endpoints(ctx, b)
 	if err != nil {
 		return Observation{}, err
 	}
 	if !source {
 		return Observation{Present: true, Owned: true, Detail: "exact route identity; logical source address absent"}, nil
+	}
+	if local {
+		return Observation{Present: true, Owned: true, Detail: "exact route identity; peer destination also assigned locally"}, nil
 	}
 	return Observation{Present: true, Exact: true, Owned: true, Detail: "exact native host route; active path and peer payload not measured"}, nil
 }
@@ -181,23 +191,26 @@ func routeArgs(action, dev string, b *protocol.RouteBinding) []string {
 func (r RouteBinding) Ensure(ctx context.Context, v protocol.Resource) error {
 	o, err := r.Inspect(ctx, v)
 	if err != nil {
-		return err
+		return NoEffect(err)
 	}
 	if o.Present {
 		// The journal handles an already owned exact route as a readback.
 		// A route that appeared after admission must not be silently adopted.
-		return ErrForeign
+		return NoEffect(ErrForeign)
 	}
 	dev, err := r.link(ctx, v.Route.LinkID)
 	if err != nil {
-		return err
+		return NoEffect(err)
 	}
-	ok, err := r.sourcePresent(ctx, v.Route.Source)
+	ok, local, err := r.endpoints(ctx, v.Route)
 	if err != nil {
-		return err
+		return NoEffect(err)
 	}
 	if !ok {
-		return errors.New("provision and verify the logical /32 source address before adding its route")
+		return NoEffect(errors.New("provision and verify the logical /32 source address before adding its route"))
+	}
+	if local {
+		return NoEffect(errors.New("peer destination is assigned locally"))
 	}
 	// add is exclusive; a competing writer cannot be overwritten.
 	_, err = r.ip(ctx, routeArgs("add", dev, v.Route)...)
@@ -207,14 +220,14 @@ func (r RouteBinding) Ensure(ctx context.Context, v protocol.Resource) error {
 func (r RouteBinding) Remove(ctx context.Context, v protocol.Resource) error {
 	o, err := r.Inspect(ctx, v)
 	if err != nil || !o.Present {
-		return err
+		return NoEffect(err)
 	}
 	if !o.Owned {
-		return ErrForeign
+		return NoEffect(ErrForeign)
 	}
 	dev, err := r.link(ctx, v.Route.LinkID)
 	if err != nil {
-		return err
+		return NoEffect(err)
 	}
 	// Delete only this exact route, never a prefix-wide flush or replace.
 	_, err = r.ip(ctx, routeArgs("del", dev, v.Route)...)

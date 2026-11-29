@@ -1,6 +1,6 @@
 [Unit]
 Description=NODRIX node-local typed executor
-After=network-online.target simple-tun-link-restore.service
+After=network-online.target simple-tun-link-restore.service nodrix-network-restore.service
 Wants=network-online.target
 [Service]
 # STL's supported CLI owns privileged kernel and persistence operations.

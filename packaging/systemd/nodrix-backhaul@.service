@@ -1,6 +1,6 @@
 [Unit]
 Description=NODRIX-managed independent Backhaul instance %i
-After=network-online.target simple-tun-link-restore.service
+After=network-online.target simple-tun-link-restore.service nodrix-network-restore.service
 Wants=network-online.target
 
 [Service]
