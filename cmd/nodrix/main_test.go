@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -283,6 +284,8 @@ func TestTelemetryRemoteSync(t *testing.T) {
 	})
 	polled := make(chan struct{}, 1)
 	published := make(chan protocol.TelemetryPublication, 1)
+	var conflict atomic.Bool
+	var sends atomic.Int32
 	// This is a trusted loopback TLS session/poll fixture, not a test of
 	// deployed PKI, enrollment, or Controller database behavior.
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -306,7 +309,12 @@ func TestTelemetryRemoteSync(t *testing.T) {
 				http.Error(w, "invalid telemetry", 400)
 				return
 			}
-			json.NewEncoder(w).Encode(p.TelemetryPosition)
+			sends.Add(1)
+			if conflict.Load() {
+				http.Error(w, "fixture restore conflict", 409)
+			} else {
+				json.NewEncoder(w).Encode(p.TelemetryPosition)
+			}
 			select {
 			case published <- p:
 			default:
@@ -335,6 +343,7 @@ func TestTelemetryRemoteSync(t *testing.T) {
 	}{
 		{"invalid", `{"sample_timeout":"bad"}`, false},
 		{"valid", `{"sample_delay":"20ms","sample_timeout":"1s","buffer_bytes":4096}`, true},
+		{"conflicted", `{"sample_delay":"20ms","sample_timeout":"1s","buffer_bytes":4096}`, true},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			sub := filepath.Join(dir, fixture.name)
@@ -349,6 +358,7 @@ func TestTelemetryRemoteSync(t *testing.T) {
 				"tls":       tlsFiles{Cert: cert, Key: key, CA: cert},
 				"telemetry": json.RawMessage(fixture.raw),
 			})
+			conflict.Store(fixture.name == "conflicted")
 			stop := startConfigAgent(t, path, socket)
 			defer stop()
 			select {
@@ -364,6 +374,59 @@ func TestTelemetryRemoteSync(t *testing.T) {
 					}
 				case <-time.After(5 * time.Second):
 					t.Fatal("valid telemetry runtime did not publish")
+				}
+				if fixture.name == "conflicted" {
+					// The handler event alone does not prove the client
+					// received the response. Observe the durable latch
+					// before restarting; cancellation-at-response is
+					// independently covered by the sender regression.
+					check := func() bool {
+						t.Helper()
+						db, err := sql.Open("sqlite", journal+".telemetry")
+						if err != nil {
+							t.Fatal(err)
+						}
+						defer db.Close()
+						var found bool
+						err = db.QueryRow("SELECT conflicted_at IS NOT NULL FROM telemetry_delivery WHERE singleton=1").Scan(&found)
+						return err == nil && found
+					}
+					deadline := time.Now().Add(5 * time.Second)
+					for !check() {
+						if time.Now().After(deadline) {
+							t.Fatal("runtime conflict not persisted")
+						}
+						time.Sleep(5 * time.Millisecond)
+					}
+					stop()
+					before := sends.Load()
+					conflict.Store(false)
+					select {
+					case <-polled:
+					default:
+					}
+					var logs bytes.Buffer
+					prior := slog.Default()
+					slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+					t.Cleanup(func() { slog.SetDefault(prior) })
+					restarted := startConfigAgent(t, path, socket)
+					for n := 0; n < 3; n++ {
+						select {
+						case <-polled:
+						case <-time.After(5 * time.Second):
+							t.Fatal("conflict prevented restarted management")
+						}
+					}
+					restarted()
+					if sends.Load() != before {
+						t.Fatal("restarted Agent published conflicted stream")
+					}
+					if !strings.Contains(logs.String(), "telemetry stream requires explicit reconciliation") {
+						t.Fatal("persisted conflict not diagnosed on startup", logs.String())
+					}
+					if !check() {
+						t.Fatal("restart lost durable conflict")
+					}
 				}
 			} else {
 				stop()

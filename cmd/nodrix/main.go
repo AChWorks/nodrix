@@ -401,7 +401,11 @@ func runTelemetry(ctx context.Context, j *agent.Journal, c agentConfig, tc telem
 			}
 			slog.Info("telemetry collection active", "node", c.Node, "buffer_bytes", tc.BufferBytes)
 			var wg sync.WaitGroup
-			if syncer != nil {
+			conflict := spool.DeliveryConflict(ctx)
+			if conflict != nil {
+				slog.Warn("telemetry delivery state", "node", c.Node, "error", conflict.Error())
+			}
+			if syncer != nil && !errors.Is(conflict, agent.ErrTelemetryReconciliation) {
 				wg.Go(func() { syncer.RunTelemetry(ctx, spool) })
 			}
 			collector.Run(ctx)

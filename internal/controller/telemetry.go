@@ -46,10 +46,10 @@ func (s *Store) AcceptTelemetry(ctx context.Context, node string, p protocol.Tel
 		return empty, err
 	}
 	defer tx.Rollback(ctx)
-	// Reuse the node-first lock order. Telemetry never waits behind an
-	// active management/telemetry transaction, and revocation cannot
-	// race admission. Serialize only this node's short transaction.
-	if err = lockActiveNodeFor(ctx, tx, node, "FOR UPDATE NOWAIT"); err != nil {
+	// KEY SHARE protects identity from revocation/deletion, not the
+	// management writer lock. The independent stream row serializes
+	// intake; ordinary management need not wait for telemetry storage.
+	if err = lockActiveNodeFor(ctx, tx, node, "FOR KEY SHARE NOWAIT"); err != nil {
 		return empty, err
 	}
 	// ACK requires at least a local durable commit. Upgrade an explicitly
@@ -64,7 +64,7 @@ VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, node, p.Epoch, p.Stream); err != nil {
 	}
 	var last, dropped, accepted int64
 	if err = tx.QueryRow(ctx, `SELECT last_sequence,dropped,accepted_sequence FROM telemetry_streams
-WHERE node=$1 AND epoch=$2 AND stream=$3 FOR UPDATE`, node, p.Epoch, p.Stream).Scan(&last, &dropped, &accepted); err != nil {
+WHERE node=$1 AND epoch=$2 AND stream=$3 FOR UPDATE NOWAIT`, node, p.Epoch, p.Stream).Scan(&last, &dropped, &accepted); err != nil {
 		return empty, err
 	}
 	regressed := p.LastSequence < last || p.Dropped < dropped

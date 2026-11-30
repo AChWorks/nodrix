@@ -18,6 +18,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
 )
 
 // Fault injection is confined to the HTTP client in this opt-in test.
@@ -334,6 +335,40 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 		t.Fatal("fresh fenced effect or independent node state mismatch")
 	}
 	t.Log("stale command rejection, returned state, fresh fenced reapply, both outboxes empty: PASS")
+	t.Run("populated_schema_upgrade", func(t *testing.T) {
+		dsn := os.Getenv("NODRIX_TEST_PG_DSN")
+		conn, err := pgx.Connect(ctx, dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close(ctx)
+		var count int
+		if err = conn.QueryRow(ctx, "SELECT count(*) FROM telemetry_streams").Scan(&count); err != nil || count != 0 {
+			t.Fatal("upgrade fixture not empty", count, err)
+		}
+		// These two empty additive tables are the only schema delta from
+		// the preceding integrated Controller. Reconstruct that schema
+		// without copying SQL or touching populated management tables.
+		if _, err = conn.Exec(ctx, "DROP TABLE telemetry_observations,telemetry_streams"); err != nil {
+			t.Fatal(err)
+		}
+		upgrade, err := controller.Open(ctx, dsn, "epoch-a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer upgrade.Close()
+		after, err := upgrade.Job(ctx, fresh.ID)
+		if err != nil || after.State != "verified" || after.Receipt == nil || !after.Receipt.Match(fresh) {
+			t.Fatal("upgrade lost existing receipt", after, err)
+		}
+		if err = a.sync.cycle(ctx); err != nil {
+			t.Fatal("upgrade broke enrolled management", err)
+		}
+		if err = conn.QueryRow(ctx, "SELECT count(*) FROM telemetry_streams").Scan(&count); err != nil || count != 0 {
+			t.Fatal("upgrade did not create history schema", count, err)
+		}
+		t.Log("populated pre-telemetry schema upgrade preserves enrollment and management receipts")
+	})
 	t.Run("telemetry_history", func(t *testing.T) {
 		testTelemetryHistory(t, ctx, s, a, b)
 	})

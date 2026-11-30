@@ -121,25 +121,36 @@ func (s *Store) Authenticate(ctx context.Context, cert string) (string, error) {
 	return node, e
 }
 func (s *Store) Revoke(ctx context.Context, node string) error {
-	tag, e := s.db.Exec(ctx, "UPDATE nodes SET revoked=true WHERE id=$1", node)
-	if e != nil {
-		return e
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
 	}
-	if tag.RowsAffected() != 1 {
-		return errors.New("unknown node")
+	defer tx.Rollback(ctx)
+	// Revocation is the exclusive identity transition. Ordinary
+	// management changes non-key fields only and uses NO KEY UPDATE;
+	// telemetry holds KEY SHARE until its durable commit.
+	var id string
+	if err = tx.QueryRow(ctx, "SELECT id FROM nodes WHERE id=$1 FOR UPDATE", node).Scan(&id); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errors.New("unknown node")
+		}
+		return err
 	}
-	return nil
+	if _, err = tx.Exec(ctx, "UPDATE nodes SET revoked=true WHERE id=$1", node); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
-// All mutating node transactions acquire the node row before operation
-// and authority rows. This serializes revocation with receipt admission and
-// avoids competing lock orders, without holding locks during host I/O.
+// Management retains one exclusive writer per node (NO KEY UPDATE is
+// self-conflicting and conflicts with Poll's non-key UPDATE). It is
+// compatible with telemetry's identity-only KEY SHARE. Revocation
+// explicitly takes FOR UPDATE, conflicting with both kinds of admission.
 func lockActiveNode(ctx context.Context, tx pgx.Tx, node string) error {
-	return lockActiveNodeFor(ctx, tx, node, "FOR UPDATE")
+	return lockActiveNodeFor(ctx, tx, node, "FOR NO KEY UPDATE")
 }
 
-// The lock clause is selected only by internal callers, never from a
-// request. Management retains its existing exclusive node coordination.
+// Only internal callers select the lock clause; never request data.
 func lockActiveNodeFor(ctx context.Context, tx pgx.Tx, node, lock string) error {
 	var active bool
 	e := tx.QueryRow(ctx, "SELECT enrolled AND NOT revoked FROM nodes WHERE id=$1 "+lock, node).Scan(&active)

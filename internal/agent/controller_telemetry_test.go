@@ -6,8 +6,8 @@ import (
 	"errors"
 	"io"
 	"os"
-	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,6 +20,7 @@ import (
 // installed node credentials, interfaces or live service state are used.
 func testTelemetryHistory(t *testing.T, ctx context.Context, store *controller.Store, a, b *fixtureNode) {
 	t.Helper()
+	a.sync.telemetryAllowed.Store(true)
 	dsn := os.Getenv("NODRIX_TEST_PG_DSN")
 	db, err := pgx.Connect(ctx, dsn)
 	if err != nil {
@@ -220,7 +221,8 @@ FROM telemetry_streams s WHERE node=$1 AND epoch=$2 AND stream=$3`, p.Node, p.Ep
 	}
 	request(a.sync, p1, 409)
 	progress(p1, 6, 3, 5, 3)
-	// Telemetry must not wait behind an active node management lock.
+	// An exclusive identity transition (the revocation lock mode) must
+	// prevent new telemetry admission without waiting.
 	p7 := appendSample()
 	lock, err := db.Begin(ctx)
 	if err != nil {
@@ -252,18 +254,231 @@ FROM telemetry_streams s WHERE node=$1 AND epoch=$2 AND stream=$3`, p.Node, p.Ep
 	if _, err = db.Exec(ctx, "ALTER TABLE telemetry_observations DROP CONSTRAINT fixture_no_seven"); err != nil {
 		t.Fatal(err)
 	}
+	// Reverse contention: an ordinary management writer's NO KEY UPDATE
+	// lock remains compatible with telemetry's independent identity lock.
+	lock, err = db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Rollback(ctx)
+	if _, err = lock.Exec(ctx, "SELECT id FROM nodes WHERE id=$1 FOR NO KEY UPDATE", a.id); err != nil {
+		t.Fatal(err)
+	}
 	publish()
+	if err = lock.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
 	progress(p1, 7, 3, 7, 4)
-	// New spool incarnation may start at one without overwriting history.
+
+	// Hold a real storage relation lock after telemetry has acquired
+	// its identity and stream locks, before its observation INSERT can
+	// complete. Observe the blocked production request in pg_locks.
+	observer, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer observer.Close(ctx)
+	waitFor := func(query string, want bool) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			var found bool
+			if err := observer.QueryRow(ctx, query).Scan(&found); err != nil {
+				t.Fatal(err)
+			}
+			if found == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("database wait state not observed: %t, %s", want, query)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	waitInsert := `SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='relation' AND database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND relation='telemetry_observations'::regclass AND mode='RowExclusiveLock' AND NOT granted)`
+	blockWrite := func() pgx.Tx {
+		t.Helper()
+		tx, err := db.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { tx.Rollback(context.Background()) })
+		if _, err = tx.Exec(ctx, "LOCK TABLE telemetry_observations IN SHARE MODE"); err != nil {
+			t.Fatal(err)
+		}
+		return tx
+	}
+	type attempt struct {
+		ack protocol.TelemetryPosition
+		err error
+	}
+	startPublication := func(c context.Context) <-chan attempt {
+		t.Helper()
+		out := make(chan attempt, 1)
+		pos := previous
+		go func() { ack, err := a.sync.publishTelemetry(c, sp, pos); out <- attempt{ack, err} }()
+		waitFor(waitInsert, true)
+		return out
+	}
+	// Actual production mTLS poll, remote receipt, and local-evidence
+	// admission must complete while telemetry is still blocked.
+	p8 := appendSample()
+	block := blockWrite()
+	out := startPublication(ctx)
+	mgmtCtx, mgmtCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer mgmtCancel()
+	command := a.command("telemetry-held-management", "inspect", 2)
+	if err = store.Enqueue(mgmtCtx, command, command.Actor); err != nil {
+		t.Fatal("enqueue blocked by telemetry", err)
+	}
+	execute(t, a.j, a.command("telemetry-held-local", "inspect", 2), "local", "verified")
+	if err = a.sync.cycle(mgmtCtx); err != nil {
+		t.Fatal("poll or receipt blocked by telemetry", err)
+	}
+	job, err := store.Job(mgmtCtx, command.ID)
+	if err != nil || job.State != "verified" || job.Receipt == nil {
+		t.Fatal("management receipt absent while telemetry held", job, err)
+	}
+	pending, err := a.j.Outbox(mgmtCtx)
+	if err != nil || len(pending) != 0 {
+		t.Fatal("management outbox did not drain", pending, err)
+	}
+	var evidenceCount int
+	if err = observer.QueryRow(mgmtCtx, "SELECT count(*) FROM local_evidence WHERE node=$1 AND id='telemetry-held-local'", a.id).Scan(&evidenceCount); err != nil || evidenceCount != 1 {
+		t.Fatal("local evidence not committed", evidenceCount, err)
+	}
+	waitFor(waitInsert, true)
+	select {
+	case got := <-out:
+		t.Fatal("telemetry completed before storage released", got)
+	default:
+	}
+	if err = block.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := <-out
+	if got.err != nil || got.ack != p8.TelemetryPosition {
+		t.Fatal("held telemetry failed after release", got)
+	}
+	previous = got.ack
+	progress(p1, 8, 3, 8, 5)
+	t.Log("PG/mTLS: held admitted telemetry does not block enqueue, poll, receipt or local evidence; reverse lock compatibility PASS")
+
+	// Cancel a second admitted publication while blocked. It must not
+	// advance durable state or ACK SQLite. Retry the exact saved attempt.
+	p9 := appendSample()
+	block = blockWrite()
+	pubCtx, pubCancel := context.WithCancel(ctx)
+	out = startPublication(pubCtx)
+	pubCancel()
+	got = <-out
+	if !errors.Is(got.err, context.Canceled) {
+		t.Fatal("canceled telemetry did not return cancellation", got)
+	}
+	waitFor(waitInsert, false)
+	if err = block.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	progress(p1, 8, 3, 8, 5)
+	checkHead(p9)
+	pendingPublication, conflicted, exists, err := readDelivery(ctx, sp.db)
+	if err != nil || !exists || conflicted || !reflect.DeepEqual(pendingPublication, p9) {
+		t.Fatal("cancellation lost exact in-flight snapshot", pendingPublication, err)
+	}
+	publish()
+	progress(p1, 9, 3, 9, 6)
+
+	// Actual restored spool: preserve a closed, internally consistent
+	// copy before allocation, advance the Controller, then restore the
+	// older SQLite file and allocate different bytes at the same ID.
 	sp.Close()
-	sp = openA(filepath.Join(t.TempDir(), "journal.db"))
+	originalPath := a.path + ".telemetry"
+	backup, err := os.ReadFile(originalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sp = openA(a.path)
+	p10 := appendSample()
+	publish()
+	originalReceived := stored(p10)
+	progress(p1, 10, 3, 10, 7)
+	sp.Close()
+	advancedPath := a.path + ".advanced.telemetry"
+	if err = os.Rename(originalPath, advancedPath); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(originalPath, backup, 0600); err != nil {
+		t.Fatal(err)
+	}
+	sp = openA(a.path)
+	restoredSample := sample
+	restoredSample.Reason = strings.Replace(sample.Reason, "<raw>", "<bad>", 1)
+	if _, lost, err := sp.Append(ctx, restoredSample); err != nil || lost {
+		t.Fatal("restored sample not queued", lost, err)
+	}
+	restored, err := sp.publication(ctx)
+	if err != nil || restored.Sequence != p10.Sequence || restored.Stream != p10.Stream || restored.PayloadSHA256 == p10.PayloadSHA256 {
+		t.Fatal("fixture not conflicting", restored, err)
+	}
+	if _, err = a.sync.publishTelemetry(ctx, sp, previous); !errors.Is(err, ErrTelemetryReconciliation) || !errors.Is(err, httpStatus(409)) {
+		t.Fatal("actual restore conflict not latched", err)
+	}
+	for i := 0; i < 12; i++ {
+		if _, _, err = sp.Append(ctx, sample); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sp.Close()
+	sp = openA(a.path)
+	stats, err := sp.Stats(ctx)
+	if err != nil || stats.LastSequence <= 10 || stats.QueuedBytes > int64(len(raw)) {
+		t.Fatal("bounded collection did not advance", stats, err)
+	}
+	saved, conflicted, exists, err := readDelivery(ctx, sp.db)
+	if err != nil || !exists || !conflicted || !reflect.DeepEqual(saved, restored) {
+		t.Fatal("restore evidence lost", saved, err)
+	}
+	if _, err = a.sync.publishTelemetry(ctx, sp, previous); !errors.Is(err, ErrTelemetryReconciliation) {
+		t.Fatal("restore conflict silently cleared", err)
+	}
+	progress(p1, 10, 3, 10, 7)
+	if !stored(p10).Equal(originalReceived) {
+		t.Fatal("conflict modified central history")
+	}
+	// The isolated conflicted sender does not affect its own management
+	// cycle or another enrolled peer.
+	if err = a.sync.cycle(ctx); err != nil {
+		t.Fatal("conflict blocked management", err)
+	}
+	request(b.sync, peer, 200)
+	progress(peer, 1, 0, 1, 1)
+	// Explicit recovery: stop/close, archive owned spool, open fresh at
+	// the original path. No evidence deletion or rewriting.
+	sp.Close()
+	archiveBase := a.path + ".conflicted"
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if _, err = os.Stat(originalPath + suffix); !os.IsNotExist(err) {
+			t.Fatal("unexpected closed-spool sidecar", err)
+		}
+	}
+	if err = os.Rename(originalPath, archiveBase+".telemetry"); err != nil {
+		t.Fatal(err)
+	}
+	sp = openA(a.path)
+	archive := openA(archiveBase)
+	saved, conflicted, exists, err = readDelivery(ctx, archive.db)
+	archive.Close()
+	if err != nil || !exists || !conflicted || !reflect.DeepEqual(saved, restored) {
+		t.Fatal("explicit archive lost first conflict", err)
+	}
+	t.Log("PG/mTLS: cancellation/rollback exact retry, actual SQLite restore conflict, FIFO advancement/restart and explicit archive/new incarnation PASS")
 	newRecord := appendSample()
 	if newRecord.Stream == p1.Stream || newRecord.Sequence != 1 {
 		t.Fatal("spool recreation reused identity", newRecord)
 	}
 	publish()
 	progress(newRecord, 1, 0, 1, 1)
-	progress(p1, 7, 3, 7, 4)
+	progress(p1, 10, 3, 10, 7)
 	// Reopen actual Controller storage, preserving duplicate detection.
 	reopened, err := controller.Open(ctx, dsn, "epoch-a")
 	if err != nil {
@@ -276,9 +491,31 @@ FROM telemetry_streams s WHERE node=$1 AND epoch=$2 AND stream=$3`, p.Node, p.Ep
 	if _, err := reopened.AcceptTelemetry(ctx, a.id, p1); !errors.Is(err, controller.ErrTelemetryConflict) {
 		t.Fatal("retired row resurrected after reopen", err)
 	}
-	if err = store.Revoke(ctx, a.id); err != nil {
+	// Revocation is deliberately exclusive. Start it behind an already
+	// admitted publication; it cannot finish until that transaction
+	// commits or rolls back. No subsequent admission is permitted.
+	next := appendSample()
+	block = blockWrite()
+	out = startPublication(ctx)
+	revoked := make(chan error, 1)
+	go func() { revoked <- store.Revoke(ctx, a.id) }()
+	waitFor(`SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND wait_event_type='Lock' AND query LIKE 'SELECT id FROM nodes WHERE id=%FOR UPDATE%')`, true)
+	select {
+	case err := <-revoked:
+		t.Fatal("revocation completed before admitted telemetry", err)
+	default:
+	}
+	if err = block.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
+	got = <-out
+	if got.err != nil || got.ack != next.TelemetryPosition {
+		t.Fatal("admitted telemetry failed", got)
+	}
+	if err = <-revoked; err != nil {
+		t.Fatal("revocation failed", err)
+	}
+	progress(next, 2, 0, 2, 2)
 	request(a.sync, newRecord, 403)
 	if _, err = store.AcceptTelemetry(ctx, a.id, newRecord); !errors.Is(err, controller.ErrDenied) {
 		t.Fatal("revoked node accepted in transaction", err)
@@ -291,5 +528,5 @@ FROM telemetry_streams s WHERE node=$1 AND epoch=$2 AND stream=$3`, p.Node, p.Ep
 			t.Fatal("telemetry altered management receipts", node.id, out, err)
 		}
 	}
-	t.Log("actual PostgreSQL + mTLS telemetry: exact raw history, lost committed ACK/reopen, partition and local loss, conflicting and pruned identity protection, failed persistence, node isolation/revocation, independent new spool")
+	t.Log("actual PostgreSQL + mTLS telemetry: history, lock isolation, cancellation, restore conflict/archive, exact retry, peer independence, serialized revocation PASS")
 }

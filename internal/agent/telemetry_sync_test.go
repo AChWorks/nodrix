@@ -8,9 +8,12 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,6 +35,7 @@ func telemetryFixtureSyncer(t *testing.T, j *Journal, handler http.Handler) *Syn
 		t.Fatal(err)
 	}
 	t.Cleanup(syncer.client.CloseIdleConnections)
+	syncer.telemetryAllowed.Store(true)
 	return syncer
 }
 
@@ -75,7 +79,7 @@ func TestTelemetryPublicationAcknowledgment(t *testing.T) {
 	}))
 	setMode := func(m string) { mu.Lock(); mode = m; mu.Unlock() }
 	var prev protocol.TelemetryPosition
-	for _, m := range []string{"wrong", "unavailable", "conflict"} {
+	for _, m := range []string{"wrong", "unavailable"} {
 		setMode(m)
 		if got, err := syncer.publishTelemetry(ctx, spool, prev); err == nil || got != prev {
 			t.Fatal("unverified ack advanced progress", m, got, err)
@@ -112,10 +116,10 @@ func TestTelemetryPublicationAcknowledgment(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(seen) != 5 {
-		t.Fatalf("expected four record attempts and one loss snapshot, got %d", len(seen))
+	if len(seen) != 4 {
+		t.Fatalf("expected three record attempts and one loss snapshot, got %d", len(seen))
 	}
-	for _, p := range seen[:4] {
+	for _, p := range seen[:3] {
 		if !reflect.DeepEqual(p, seen[0]) || string(p.Observation) != string(raw) {
 			t.Fatal("raw record or identity changed", p)
 		}
@@ -313,4 +317,288 @@ func TestTelemetryDrainsBacklogDuringIdle(t *testing.T) {
 	if len(polls) != 1 || len(sent) != 0 {
 		t.Fatal("unexpected polls or redundant empty publication", len(polls), len(sent))
 	}
+}
+
+// A real SQLite single-connection wait separates snapshot preparation
+// from network admission. Drive the actual scheduled management cycle,
+// including the active, failed and canceled windows, not a mock gate.
+func TestTelemetryAdmissionAfterBlockedSnapshot(t *testing.T) {
+	for _, mode := range []string{"active", "failed", "canceled"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			path := filepath.Join(t.TempDir(), "journal.db")
+			j := open(t, path, &fakeEngine{state: map[string]bool{}})
+			defer j.Close()
+			sp := openSpool(t, path, 4096)
+			defer sp.Close()
+			if _, _, err := sp.Append(ctx, fixtureObservation()); err != nil {
+				t.Fatal(err)
+			}
+			var polls, sent atomic.Int32
+			active := make(chan struct{})
+			release := make(chan struct{})
+			var once sync.Once
+			defer once.Do(func() { close(release) })
+			syncer := telemetryFixtureSyncer(t, j, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1/session":
+					json.NewEncoder(w).Encode(protocol.JoinResult{Version: protocol.Version, Node: "node-a", Epoch: "epoch-a"})
+				case "/v1/poll":
+					if polls.Add(1) == 2 {
+						close(active)
+						select {
+						case <-release:
+						case <-r.Context().Done():
+							return
+						}
+						if mode == "failed" {
+							http.Error(w, "fixture failed cycle", 503)
+							return
+						}
+					}
+					json.NewEncoder(w).Encode(protocol.PollResult{Version: protocol.Version, Epoch: "epoch-a"})
+				case "/v1/telemetry":
+					sent.Add(1)
+					var p protocol.TelemetryPublication
+					if json.NewDecoder(r.Body).Decode(&p) != nil || p.Validate() != nil {
+						http.Error(w, "bad", 400)
+						return
+					}
+					json.NewEncoder(w).Encode(p.TelemetryPosition)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			if err := syncer.scheduledCycle(ctx); err != nil || !syncer.telemetryAllowed.Load() {
+				t.Fatal("initial successful window", err)
+			}
+			tx, err := sp.db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			before := sp.db.Stats().WaitCount
+			pubCtx, pubCancel := context.WithCancel(ctx)
+			defer pubCancel()
+			done := make(chan error, 1)
+			go func() { _, err := syncer.publishTelemetry(pubCtx, sp, protocol.TelemetryPosition{}); done <- err }()
+			deadline := time.Now().Add(2 * time.Second)
+			for sp.db.Stats().WaitCount == before {
+				if time.Now().After(deadline) {
+					t.Fatal("publication did not wait for real SQLite connection")
+				}
+				time.Sleep(time.Millisecond)
+			}
+			management := make(chan error, 1)
+			go func() { management <- syncer.scheduledCycle(ctx) }()
+			select {
+			case <-active:
+			case <-ctx.Done():
+				t.Fatal("management did not enter next cycle")
+			}
+			if syncer.telemetryAllowed.Load() {
+				t.Fatal("active management left window open")
+			}
+			if mode == "failed" {
+				once.Do(func() { close(release) })
+				if err := <-management; !errors.Is(err, httpStatus(503)) {
+					t.Fatal("failed cycle not observed", err)
+				}
+				if syncer.telemetryAllowed.Load() {
+					t.Fatal("failed management opened window")
+				}
+			}
+			if mode == "canceled" {
+				pubCancel()
+			}
+			if err := tx.Rollback(); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-done:
+				if mode == "canceled" {
+					if !errors.Is(err, context.Canceled) {
+						t.Fatal("cancellation lost", err)
+					}
+				} else if !errors.Is(err, errTelemetryPaused) {
+					t.Fatal("late snapshot was not paused", err)
+				}
+			case <-ctx.Done():
+				t.Fatal("publication did not return")
+			}
+			if sent.Load() != 0 {
+				t.Fatal("closed window admitted network request")
+			}
+			if mode != "failed" {
+				once.Do(func() { close(release) })
+				if err := <-management; err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := syncer.scheduledCycle(ctx); err != nil {
+				t.Fatal("subsequent cycle", err)
+			}
+			ack, err := syncer.publishTelemetry(ctx, sp, protocol.TelemetryPosition{})
+			if err != nil || ack.Sequence != 1 || sent.Load() != 1 {
+				t.Fatal("delivery did not resume", ack, sent.Load(), err)
+			}
+		})
+	}
+}
+
+// A conflict response can arrive after eviction. Retain the exact first
+// attempt, not the replacement queue head, and preserve it on reopen.
+func TestTelemetryConflictSurvivesEvictionAndRestart(t *testing.T) {
+	for _, mode := range []string{"normal", "failed_latch", "canceled", "status_only"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := context.Background()
+			path := filepath.Join(t.TempDir(), "journal.db")
+			j := open(t, path, &fakeEngine{state: map[string]bool{}})
+			defer j.Close()
+			sample := fixtureObservation()
+			raw, _ := json.Marshal(sample)
+			sp := openSpool(t, path, int64(len(raw)))
+			defer func() { sp.Close() }()
+			if mode != "status_only" {
+				if _, _, err := sp.Append(ctx, sample); err != nil {
+					t.Fatal(err)
+				}
+			}
+			original, err := sp.publication(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pubCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			var requests atomic.Int32
+			var accept atomic.Bool
+			syncer := telemetryFixtureSyncer(t, j, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var p protocol.TelemetryPublication
+				if r.URL.Path != "/v1/telemetry" || json.NewDecoder(r.Body).Decode(&p) != nil || p.Validate() != nil {
+					http.Error(w, "bad", 400)
+					return
+				}
+				n := requests.Add(1)
+				if accept.Load() {
+					json.NewEncoder(w).Encode(p.TelemetryPosition)
+					return
+				}
+				if !reflect.DeepEqual(p, original) {
+					t.Error("conflict retry changed original evidence")
+				}
+				if n == 1 {
+					// Force eviction while the immutable request is in flight.
+					for i := 0; i < 3; i++ {
+						if _, _, err := sp.Append(ctx, sample); err != nil {
+							t.Error(err)
+						}
+					}
+				}
+				http.Error(w, "fixture conflict", 409)
+			}))
+			if mode == "failed_latch" {
+				if _, err := sp.db.Exec("CREATE TRIGGER fixture_latch_failure BEFORE UPDATE OF conflicted_at ON telemetry_delivery BEGIN SELECT RAISE(ABORT,'fixture storage failure'); END"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "canceled" {
+				// Cancel after a 409 response was actually delivered to the
+				// client, not before HTTP admission.
+				syncer.client.Transport = cancelConflictTransport{base: syncer.client.Transport, cancel: cancel}
+			}
+			_, err = syncer.publishTelemetry(pubCtx, sp, protocol.TelemetryPosition{})
+			if !errors.Is(err, ErrTelemetryReconciliation) || !errors.Is(err, httpStatus(409)) {
+				t.Fatal("conflict not classified", err)
+			}
+			p, conflicted, exists, err := readDelivery(ctx, sp.db)
+			if err != nil || !exists || !reflect.DeepEqual(p, original) || conflicted != (mode != "failed_latch") {
+				t.Fatal("incorrect persisted evidence", p, conflicted, exists, err)
+			}
+			if mode == "failed_latch" {
+				// Even a failed durable latch cannot cause more network
+				// work in the same process.
+				if _, err = syncer.publishTelemetry(ctx, sp, protocol.TelemetryPosition{}); err == nil || requests.Load() != 1 {
+					t.Fatal("failed latch admitted next request", err)
+				}
+				if _, err = sp.db.Exec("DROP TRIGGER fixture_latch_failure"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for i := 0; i < 12; i++ {
+				if _, _, err = sp.Append(ctx, sample); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stats, err := sp.Stats(ctx)
+			if err != nil || stats.LastSequence <= original.LastSequence || stats.QueuedBytes > int64(len(raw)) {
+				t.Fatal("collection not bounded", stats, err)
+			}
+			sp.Close()
+			// Reopening after a smaller budget retains exactly one
+			// immutable diagnostic snapshot even if the FIFO is empty.
+			sp = openSpool(t, path, 1)
+			p, conflicted, exists, err = readDelivery(ctx, sp.db)
+			if err != nil || !exists || !reflect.DeepEqual(p, original) {
+				t.Fatal("restart lost conflict evidence", p, err)
+			}
+			if _, err = syncer.publishTelemetry(ctx, sp, protocol.TelemetryPosition{}); !errors.Is(err, ErrTelemetryReconciliation) {
+				t.Fatal("restart cleared conflict", err)
+			}
+			expected := int32(1)
+			if mode == "failed_latch" {
+				expected = 2
+			}
+			if requests.Load() != expected {
+				t.Fatal("unexpected new publication", requests.Load())
+			}
+			if err = sp.DeliveryConflict(ctx); !errors.Is(err, ErrTelemetryReconciliation) || !strings.Contains(err.Error(), original.Stream) {
+				t.Fatal("conflict not observable", err)
+			}
+			// A now willing Controller cannot make the old stream recover
+			// by normal advancement.
+			accept.Store(true)
+			if _, err = syncer.publishTelemetry(ctx, sp, protocol.TelemetryPosition{}); !errors.Is(err, ErrTelemetryReconciliation) || requests.Load() != expected {
+				t.Fatal("conflict auto-cleared", err)
+			}
+			sp.Close()
+			archive := path + ".archive"
+			// The closed SQLite fixture has no live WAL/SHM sidecars.
+			for _, suffix := range []string{"-wal", "-shm"} {
+				if _, err = os.Stat(path + ".telemetry" + suffix); !os.IsNotExist(err) {
+					t.Fatal("unexpected sidecar on closed spool", err)
+				}
+			}
+			if err = os.Rename(path+".telemetry", archive+".telemetry"); err != nil {
+				t.Fatal(err)
+			}
+			sp = openSpool(t, path, int64(len(raw)))
+			if _, _, err = sp.Append(ctx, sample); err != nil {
+				t.Fatal(err)
+			}
+			ack, err := syncer.publishTelemetry(ctx, sp, protocol.TelemetryPosition{})
+			if err != nil || ack.Stream == original.Stream || ack.Sequence != 1 || requests.Load() != expected+1 {
+				t.Fatal("new incarnation failed", ack, err)
+			}
+			archived := openSpool(t, archive, 1)
+			defer archived.Close()
+			p, conflicted, exists, err = readDelivery(ctx, archived.db)
+			if err != nil || !exists || !conflicted || !reflect.DeepEqual(p, original) {
+				t.Fatal("archive did not preserve conflict", p, err)
+			}
+		})
+	}
+}
+
+type cancelConflictTransport struct {
+	base   http.RoundTripper
+	cancel context.CancelFunc
+}
+
+func (t cancelConflictTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(r)
+	if err == nil && resp.StatusCode == 409 {
+		t.cancel()
+	}
+	return resp, err
 }

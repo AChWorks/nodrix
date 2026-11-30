@@ -21,6 +21,9 @@ type TelemetrySpool struct {
 	node     string
 	epoch    string
 	maxBytes int64
+	// Accessed only by the single sender. Fail closed on a known 409 even
+	// if the durable conflict update temporarily fails.
+	conflictPending bool
 }
 
 // Stream identifies this durable spool incarnation, not a kernel counter
@@ -41,7 +44,9 @@ type TelemetryStats struct {
 // OpenTelemetrySpool uses a separate SQLite file/connection/lock from the
 // management Journal. maxBytes bounds queued serialized payload bytes, not
 // the filesystem's allocation or WAL overhead. A reduced budget trims only
-// monitoring data, and never deletes operation receipts.
+// monitoring data, and never deletes operation receipts. One immutable
+// delivery snapshot (bounded by one record at its original queue budget)
+// may additionally survive eviction or a later policy shrink.
 func OpenTelemetrySpool(ctx context.Context, journalPath, node, epoch string, maxBytes int64) (*TelemetrySpool, error) {
 	if !protocol.ValidID(node) || !protocol.ValidID(epoch) || maxBytes <= 0 {
 		return nil, errors.New("telemetry requires node, epoch and positive buffer bytes")
@@ -114,7 +119,7 @@ PRAGMA user_version=1;`); err != nil {
 		if _, err = tx.ExecContext(ctx, "INSERT INTO telemetry_identity VALUES(1,?,?,?,0,0,0)", s.node, s.epoch, rand.Text()); err != nil {
 			return err
 		}
-	case 1:
+	case 1, 2:
 	default:
 		return errors.New("unsupported telemetry schema")
 	}
@@ -136,6 +141,29 @@ PRAGMA user_version=1;`); err != nil {
 	}
 	if bytes != stats.QueuedBytes || highest > stats.LastSequence {
 		return errors.New("inconsistent telemetry spool accounting")
+	}
+	// Upgrade only after verifying the existing file and its identity.
+	// One extra immutable in-flight snapshot survives a process crash
+	// and any FIFO eviction, so a known 409 cannot disappear on restart.
+	if version < 2 {
+		if _, err = tx.ExecContext(ctx, `
+CREATE TABLE telemetry_delivery (
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+ publication BLOB NOT NULL CHECK(length(publication)>0),
+ recorded_at TEXT NOT NULL,
+ conflicted_at TEXT
+);
+PRAGMA user_version=2;`); err != nil {
+			return err
+		}
+	}
+	pending, _, exists, err := readDelivery(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if exists && (pending.Validate() != nil || pending.Node != s.node || pending.Epoch != s.epoch ||
+		pending.Stream != stream || pending.LastSequence > stats.LastSequence || pending.Dropped > stats.Dropped) {
+		return errors.New("inconsistent telemetry delivery evidence")
 	}
 	if err = trimTelemetry(ctx, tx, &stats, s.maxBytes); err != nil {
 		return err
@@ -241,9 +269,13 @@ func (s *TelemetrySpool) Peek(ctx context.Context) (TelemetryRecord, bool, error
 // No SQL transaction or resource lock survives the network request. Even
 // an empty queue can report cumulative local loss and its stream identity.
 func (s *TelemetrySpool) publication(ctx context.Context) (p protocol.TelemetryPublication, err error) {
+	return s.publicationFrom(ctx, s.db)
+}
+
+func (s *TelemetrySpool) publicationFrom(ctx context.Context, q telemetryQuery) (p protocol.TelemetryPublication, err error) {
 	p.Version, p.Node, p.Epoch = protocol.Version, s.node, s.epoch
 	var payload []byte
-	err = s.db.QueryRowContext(ctx, `SELECT i.stream,i.last_sequence,i.dropped,coalesce(o.seq,0),o.payload
+	err = q.QueryRowContext(ctx, `SELECT i.stream,i.last_sequence,i.dropped,coalesce(o.seq,0),o.payload
 FROM telemetry_identity i LEFT JOIN telemetry_outbox o ON o.seq=(SELECT min(seq) FROM telemetry_outbox)
 WHERE i.singleton=1`).Scan(&p.Stream, &p.LastSequence, &p.Dropped, &p.Sequence, &payload)
 	if err == nil && p.Sequence > 0 {
@@ -262,6 +294,13 @@ func (s *TelemetrySpool) Ack(ctx context.Context, stream string, sequence int64)
 		return err
 	}
 	defer tx.Rollback()
+	if err = s.ack(ctx, tx, stream, sequence); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *TelemetrySpool) ack(ctx context.Context, tx *sql.Tx, stream string, sequence int64) error {
 	stats, err := readTelemetryStats(ctx, tx)
 	if err != nil {
 		return err
@@ -281,5 +320,5 @@ func (s *TelemetrySpool) Ack(ctx context.Context, stream string, sequence int64)
 	if err = writeTelemetryStats(ctx, tx, stats); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
