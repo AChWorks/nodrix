@@ -101,6 +101,13 @@ func (h QualifiedNodeHistory) evaluateGaugeThresholds(ctx context.Context, m Gau
 // no total of stacked interfaces or reinterpretation as peer goodput.
 type CounterMetric struct{ Direction, Counter string }
 
+// ValidateLink checks the supported local STL counter selection without
+// loading observations or classifying any measurement.
+func (m CounterMetric) ValidateLink() error {
+	_, err := m.unit(false)
+	return err
+}
+
 func (m CounterMetric) unit(allowDrops bool) (string, error) {
 	if m.Direction != "ingress" && m.Direction != "egress" {
 		return "", errors.New("select ingress or egress")

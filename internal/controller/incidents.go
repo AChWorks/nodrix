@@ -52,57 +52,202 @@ type IncidentReconciliation struct {
 	SourceFreshness                            string // no qualified cross-clock source-age oracle
 }
 
-type incidentReader func(context.Context) (evidence.IncidentEvidence, time.Time, error)
+// IncidentRequest supplies one independently committed historical policy.
+// Batches share only their immutable evidence snapshot, never write authority.
+type IncidentRequest[M any] struct {
+	Policy        IncidentPolicy
+	Metric        M
+	ReceiptMaxAge time.Duration
+}
+
+// IncidentBatchResult corresponds to the request at the same input index.
+// An error does not roll back another successful policy. An uncertain
+// commit response is reconciled through the existing durable cursor.
+type IncidentBatchResult struct {
+	Reconciliation IncidentReconciliation
+	Err            error
+}
 
 func (s *Store) ReconcileLinkIncidents(ctx context.Context, policy IncidentPolicy, q CounterHistoryQuery, metric evidence.CounterMetric, receiptAge time.Duration) (IncidentReconciliation, error) {
-	if err := q.Range.Validate(); err != nil {
-		return IncidentReconciliation{}, diagnostic.Known("incident.validate_link_range", "validation", err)
-	}
-	r := q.Range
-	scope := incidentScope{policy: policy,
-		definition: incidentDefinition{Node: q.Node, Epoch: s.epoch, Resource: q.Resource, Counter: metric, Threshold: policy.Threshold},
-		domain:     incidentDomain{Boot: []byte(r.BootID), Network: []byte(r.NetworkNamespace)},
-		origin:     r.FromNS, until: r.UntilNS, receiptAge: receiptAge}
-	return s.reconcileIncidents(ctx, scope, func(ctx context.Context) (evidence.IncidentEvidence, time.Time, error) {
-		h, err := s.ReadCounterHistory(ctx, q)
-		if err != nil {
-			return evidence.IncidentEvidence{}, time.Time{}, err
-		}
-		v, err := h.qualified.IncidentEvidence(ctx, metric, policy.Threshold)
-		return v, h.snapshotAt, err
-	})
+	v := s.ReconcileLinkIncidentBatch(ctx, q, []IncidentRequest[evidence.CounterMetric]{{Policy: policy, Metric: metric, ReceiptMaxAge: receiptAge}})[0]
+	return v.Reconciliation, v.Err
 }
 
 func (s *Store) ReconcileNodeIncidents(ctx context.Context, policy IncidentPolicy, q NodeResourceHistoryQuery, metric evidence.NodeIntervalMetric, receiptAge time.Duration) (IncidentReconciliation, error) {
-	if q.Range == nil {
-		return IncidentReconciliation{}, diagnostic.Known("incident.validate_node_range", "validation", errors.New("native interval range required"))
-	}
-	r := q.Range.Clone()
-	if err := metric.Validate(r); err != nil {
-		return IncidentReconciliation{}, diagnostic.Known("incident.validate_node_metric", "validation", err)
-	}
-	// Only the selected metric participates in the durable policy.
-	// Other requested interfaces and the network domain of a CPU
-	// metric cannot split its identity or require additional rollups.
-	if metric.CPU != "" {
-		r.Interfaces, r.NetworkNamespace = nil, ""
-	} else {
-		r.Interfaces = []string{metric.Interface}
-	}
-	q.Range = &r
-	scope := incidentScope{policy: policy,
-		definition: incidentDefinition{Node: q.Node, Epoch: s.epoch, Resource: protocol.TelemetryNodeResource,
-			CPU: metric.CPU, Interface: []byte(metric.Interface), Counter: metric.Counter, Threshold: policy.Threshold},
-		domain: incidentDomain{Boot: []byte(r.BootID), Mount: []byte(r.MountNamespace), Time: []byte(r.TimeNamespace), Network: []byte(r.NetworkNamespace)},
-		origin: r.FromNS, until: r.UntilNS, receiptAge: receiptAge}
-	return s.reconcileIncidents(ctx, scope, func(ctx context.Context) (evidence.IncidentEvidence, time.Time, error) {
-		h, err := s.ReadNodeResourceHistory(ctx, q)
-		if err != nil {
-			return evidence.IncidentEvidence{}, time.Time{}, err
+	v := s.ReconcileNodeIncidentBatch(ctx, q, []IncidentRequest[evidence.NodeIntervalMetric]{{Policy: policy, Metric: metric, ReceiptMaxAge: receiptAge}})[0]
+	return v.Reconciliation, v.Err
+}
+
+type incidentEvaluator[M any] func(context.Context, M, evidence.ThresholdPolicy) (evidence.IncidentEvidence, error)
+type incidentBatchReader[M any] func(context.Context, []M) (incidentEvaluator[M], time.Time, error)
+
+func (s *Store) ReconcileLinkIncidentBatch(ctx context.Context, q CounterHistoryQuery, requests []IncidentRequest[evidence.CounterMetric]) []IncidentBatchResult {
+	r := q.Range
+	return reconcileIncidentBatch(ctx, s, q.Node, requests, func(req IncidentRequest[evidence.CounterMetric]) (incidentScope, error) {
+		if err := r.Validate(); err != nil {
+			return incidentScope{}, diagnostic.Known("incident.validate_link_range", "validation", err)
 		}
-		v, err := h.qualified.IncidentEvidence(ctx, metric, policy.Threshold)
-		return v, h.snapshotAt, err
+		if !protocol.ValidID(q.Node) || protocol.TelemetryKind(q.Resource) != protocol.TelemetrySTL {
+			return incidentScope{}, errHistoryQuery
+		}
+		if err := req.Metric.ValidateLink(); err != nil {
+			return incidentScope{}, diagnostic.Known("incident.validate_link_metric", "validation", err)
+		}
+		return incidentScope{policy: req.Policy,
+			definition: incidentDefinition{Node: q.Node, Epoch: s.epoch, Resource: q.Resource, Counter: req.Metric, Threshold: req.Policy.Threshold},
+			domain:     incidentDomain{Boot: []byte(r.BootID), Network: []byte(r.NetworkNamespace)},
+			origin:     r.FromNS, until: r.UntilNS, receiptAge: req.ReceiptMaxAge}, nil
+	}, func(ctx context.Context, _ []evidence.CounterMetric) (incidentEvaluator[evidence.CounterMetric], time.Time, error) {
+		h, err := s.ReadCounterHistory(ctx, q)
+		if err != nil {
+			return nil, time.Time{}, err
+		}
+		return h.qualified.IncidentEvidence, h.snapshotAt, nil
 	})
+}
+
+func (s *Store) ReconcileNodeIncidentBatch(ctx context.Context, q NodeResourceHistoryQuery, requests []IncidentRequest[evidence.NodeIntervalMetric]) []IncidentBatchResult {
+	if q.Range != nil {
+		r := q.Range.Clone()
+		q.Range = &r
+	}
+	return reconcileIncidentBatch(ctx, s, q.Node, requests, func(req IncidentRequest[evidence.NodeIntervalMetric]) (incidentScope, error) {
+		if q.Range == nil {
+			return incidentScope{}, diagnostic.Known("incident.validate_node_range", "validation", errors.New("native interval range required"))
+		}
+		if !protocol.ValidID(q.Node) {
+			return incidentScope{}, errHistoryQuery
+		}
+		r, metric := *q.Range, req.Metric
+		if err := metric.Validate(r); err != nil {
+			return incidentScope{}, diagnostic.Known("incident.validate_node_metric", "validation", err)
+		}
+		// CPU identity never depends on the selected network namespace
+		// or interfaces. Other interface selections never split a policy.
+		network := []byte("")
+		if metric.CPU == "" {
+			network = []byte(r.NetworkNamespace)
+		}
+		return incidentScope{policy: req.Policy,
+			definition: incidentDefinition{Node: q.Node, Epoch: s.epoch, Resource: protocol.TelemetryNodeResource,
+				CPU: metric.CPU, Interface: []byte(metric.Interface), Counter: metric.Counter, Threshold: req.Policy.Threshold},
+			domain: incidentDomain{Boot: []byte(r.BootID), Mount: []byte(r.MountNamespace), Time: []byte(r.TimeNamespace), Network: network},
+			origin: r.FromNS, until: r.UntilNS, receiptAge: req.ReceiptMaxAge}, nil
+	}, func(ctx context.Context, metrics []evidence.NodeIntervalMetric) (incidentEvaluator[evidence.NodeIntervalMetric], time.Time, error) {
+		// One qualification for the exact common native range and the
+		// union of requested active interfaces. CPU and network windows
+		// are independent; no extra interfaces are derived.
+		r := *q.Range
+		r.Interfaces = nil
+		seen := map[string]bool{}
+		for _, m := range metrics {
+			if m.CPU == "" && !seen[m.Interface] {
+				seen[m.Interface] = true
+				r.Interfaces = append(r.Interfaces, m.Interface)
+			}
+		}
+		if len(r.Interfaces) == 0 {
+			r.NetworkNamespace = ""
+		}
+		h, err := s.ReadNodeResourceHistory(ctx, NodeResourceHistoryQuery{Node: q.Node, Range: &r})
+		if err != nil {
+			return nil, time.Time{}, err
+		}
+		return h.qualified.IncidentEvidence, h.snapshotAt, nil
+	})
+}
+
+type incidentPlan struct {
+	scope              incidentScope
+	key, fingerprint   string
+	definition, domain []byte
+	loaded             incidentLoad
+}
+
+func (p incidentPlan) obsolete() bool {
+	// The committed watermark is the last processed native endpoint,
+	// not the maximum previously requested horizon.
+	return p.loaded.checkpoint.Last != nil && p.scope.until < p.loaded.checkpoint.Last.To.Window.EndNS
+}
+
+func (s *Store) incidentSnapshotClock(ctx context.Context, node string) (time.Time, error) {
+	var snapshot time.Time
+	// Preserve existence checking and the same Controller database
+	// clock without reading or validating unrelated raw history.
+	err := s.db.QueryRow(ctx, "SELECT clock_timestamp() FROM nodes WHERE id=$1", node).Scan(&snapshot)
+	return snapshot, diagnostic.Wrap("counter_history.read_node", err)
+}
+
+// Load every optimistic checkpoint before opening the shared snapshot.
+// Each commit independently checks its original version; no stale snapshot
+// can overwrite a concurrent newer result. No batch-wide write lock.
+func reconcileIncidentBatch[M any](ctx context.Context, s *Store, node string, requests []IncidentRequest[M], scopeFor func(IncidentRequest[M]) (incidentScope, error), read incidentBatchReader[M]) []IncidentBatchResult {
+	out := make([]IncidentBatchResult, len(requests))
+	plans := make([]incidentPlan, len(requests))
+	var active []M
+	obsolete := false
+	for i, req := range requests {
+		if err := ctx.Err(); err != nil {
+			out[i].Err = err
+			continue
+		}
+		scope, err := scopeFor(req)
+		if err == nil {
+			plans[i], err = s.prepareIncident(ctx, scope)
+		}
+		if err != nil {
+			out[i].Err = err
+			continue
+		}
+		if plans[i].obsolete() {
+			obsolete = true
+		} else {
+			active = append(active, req.Metric)
+		}
+	}
+	var evaluate incidentEvaluator[M]
+	var snapshot time.Time
+	var readErr, clockErr error
+	if len(active) > 0 {
+		evaluate, snapshot, readErr = read(ctx, active)
+	}
+	// Obsolete requests do not depend on retained evidence, even if an
+	// unrelated active evaluation cannot read it. They still need a
+	// valid node and database-clock receipt assessment.
+	if obsolete && (len(active) == 0 || readErr != nil) {
+		snapshot, clockErr = s.incidentSnapshotClock(ctx, node)
+	}
+	for i, req := range requests {
+		if out[i].Err != nil {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			out[i].Err = err
+			continue
+		}
+		plan := plans[i]
+		if plan.obsolete() {
+			if clockErr != nil {
+				out[i].Err = diagnostic.Wrap("incident.read_evidence", clockErr)
+				continue
+			}
+			v := plan.result(snapshot)
+			v.Coverage, v.AnchorStatus = "horizon_behind_checkpoint", "not_reconciled"
+			out[i].Reconciliation, out[i].Err = assessIncidentReceipt(v, plan.scope.receiptAge)
+			continue
+		}
+		if readErr != nil {
+			out[i].Err = diagnostic.Wrap("incident.read_evidence", readErr)
+			continue
+		}
+		v, err := evaluate(ctx, req.Metric, req.Policy.Threshold)
+		if err != nil {
+			out[i].Err = diagnostic.Wrap("incident.read_evidence", err)
+			continue
+		}
+		out[i].Reconciliation, out[i].Err = s.finishIncident(ctx, plan, v, snapshot)
+	}
+	return out
 }
 
 // PostgreSQL text identities cannot contain NUL or invalid UTF-8. No
@@ -142,21 +287,21 @@ WHERE p.policy_id=$1 AND p.revision=$2`, scope.policy.ID, scope.policy.Revision,
 	return out, nil
 }
 
-func (s *Store) reconcileIncidents(ctx context.Context, scope incidentScope, read incidentReader) (IncidentReconciliation, error) {
+func (s *Store) prepareIncident(ctx context.Context, scope incidentScope) (incidentPlan, error) {
 	if !incidentText(scope.policy.ID) || !incidentText(scope.policy.Revision) ||
 		!incidentText(scope.policy.Threshold.Severity) || scope.receiptAge <= 0 {
-		return IncidentReconciliation{}, diagnostic.Known("incident.validate_policy", "validation", errors.New("policy identity, revision, valid severity text and positive receipt-age assessment required"))
+		return incidentPlan{}, diagnostic.Known("incident.validate_policy", "validation", errors.New("policy identity, revision, valid severity text and positive receipt-age assessment required"))
 	}
 	if err := scope.policy.Threshold.Validate(); err != nil {
-		return IncidentReconciliation{}, diagnostic.Known("incident.validate_threshold", "validation", err)
+		return incidentPlan{}, diagnostic.Known("incident.validate_threshold", "validation", err)
 	}
 	definition, err := json.Marshal(scope.definition)
 	if err != nil {
-		return IncidentReconciliation{}, diagnostic.Wrap("incident.encode_definition", err)
+		return incidentPlan{}, diagnostic.Wrap("incident.encode_definition", err)
 	}
 	domain, err := json.Marshal(scope.domain)
 	if err != nil {
-		return IncidentReconciliation{}, diagnostic.Wrap("incident.encode_domain", err)
+		return incidentPlan{}, diagnostic.Wrap("incident.encode_domain", err)
 	}
 	key, fingerprint := protocol.Digest(domain), protocol.Digest(definition)
 	// Read the optimistic version BEFORE the retained snapshot. A later
@@ -164,20 +309,18 @@ func (s *Store) reconcileIncidents(ctx context.Context, scope incidentScope, rea
 	// snapshot, even if that newer evaluation had no transitions.
 	loaded, err := s.loadIncident(ctx, scope, key, fingerprint)
 	if err != nil {
-		return IncidentReconciliation{}, err
+		return incidentPlan{}, err
 	}
-	v, snapshot, err := read(ctx)
-	if err != nil {
-		return IncidentReconciliation{}, diagnostic.Wrap("incident.read_evidence", err)
-	}
-	out := IncidentReconciliation{DomainKey: key, SnapshotAt: snapshot, Checkpoint: loaded.checkpoint, Transitions: []IncidentTransition{}, SourceFreshness: "unknown"}
-	if loaded.checkpoint.Last != nil && scope.until < loaded.checkpoint.Last.To.Window.EndNS {
-		// Delayed requests are harmless no-ops. Retrospective analytical
-		// reads remain available for any historical range.
-		out.Coverage = "horizon_behind_checkpoint"
-		out.AnchorStatus = "not_reconciled"
-		return assessIncidentReceipt(out, scope.receiptAge)
-	}
+	return incidentPlan{scope: scope, key: key, fingerprint: fingerprint, definition: definition, domain: domain, loaded: loaded}, nil
+}
+
+func (p incidentPlan) result(snapshot time.Time) IncidentReconciliation {
+	return IncidentReconciliation{DomainKey: p.key, SnapshotAt: snapshot, Checkpoint: p.loaded.checkpoint, Transitions: []IncidentTransition{}, SourceFreshness: "unknown"}
+}
+
+func (s *Store) finishIncident(ctx context.Context, plan incidentPlan, v evidence.IncidentEvidence, snapshot time.Time) (IncidentReconciliation, error) {
+	scope, key, loaded := plan.scope, plan.key, plan.loaded
+	out := plan.result(snapshot)
 	advanced, err := advanceIncidents(ctx, loaded.checkpoint, v, scope.policy.Threshold, snapshot, func(run IncidentRun) string {
 		var scratch [1024]byte
 		data := appendIncidentString(scratch[:0], "nodrix-incident-v1")
@@ -212,7 +355,7 @@ func (s *Store) reconcileIncidents(ctx context.Context, scope incidentScope, rea
 	if err != nil {
 		return IncidentReconciliation{}, err
 	}
-	if err = s.commitIncidents(ctx, scope, key, fingerprint, definition, domain, loaded, advanced); err != nil {
+	if err = s.commitIncidents(ctx, scope, key, plan.fingerprint, plan.definition, plan.domain, loaded, advanced); err != nil {
 		return IncidentReconciliation{}, err
 	}
 	return out, nil

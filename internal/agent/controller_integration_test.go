@@ -34,7 +34,9 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 	if err != nil || cfg.Database != "nodrix_stage_b_test" && !strings.HasPrefix(cfg.Database, "nodrix_stage_b_test_") {
 		t.Fatal("use a dedicated empty nodrix_stage_b_test database")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	// The retained-history batch comparison also runs under the race
+	// detector; this is only the disposable integration fixture budget.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	conn, err := pgx.Connect(ctx, dsn)
 	if err != nil {

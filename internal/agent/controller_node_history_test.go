@@ -127,20 +127,34 @@ func testNodeResourceHistory(t *testing.T, ctx context.Context, s *controller.St
 		refDigest(network.Timeline.Provenance(), network.Timeline.Episodes[0].OpenedAt) != pubs[1].PayloadSHA256 {
 		t.Fatal("native interface threshold", network, err)
 	}
-	// Both qualified native node metric families use the same durable
-	// lifecycle, not reconstructed samples or a second collector.
-	for _, m := range []evidence.NodeIntervalMetric{{CPU: "execution"}, {Interface: "lo", Counter: evidence.CounterMetric{Direction: "ingress", Counter: "bytes"}}} {
-		p := controller.IncidentPolicy{ID: "native-node-incident-" + m.CPU + m.Interface, Revision: "r1", Threshold: zeroPolicy}
-		v, err := s.ReconcileNodeIncidents(ctx, p, q, m, time.Minute)
-		if err != nil || len(v.Transitions) != 1 || v.Transitions[0].State != "open" || v.SourceFreshness != "unknown" ||
+	// Both qualified native node metric families share one sealed
+	// qualification for a batch without changing per-metric domains.
+	reqs := []controller.IncidentRequest[evidence.NodeIntervalMetric]{
+		{Policy: controller.IncidentPolicy{ID: "native-node-incident-execution", Revision: "r1", Threshold: zeroPolicy}, Metric: evidence.NodeIntervalMetric{CPU: "execution"}, ReceiptMaxAge: time.Minute},
+		{Policy: controller.IncidentPolicy{ID: "native-node-incident-lo", Revision: "r1", Threshold: zeroPolicy}, Metric: evidence.NodeIntervalMetric{Interface: "lo", Counter: evidence.CounterMetric{Direction: "ingress", Counter: "bytes"}}, ReceiptMaxAge: time.Minute},
+	}
+	batch := s.ReconcileNodeIncidentBatch(ctx, q, reqs)
+	for i, r := range batch {
+		v := r.Reconciliation
+		if r.Err != nil || len(v.Transitions) != 1 || v.Transitions[0].State != "open" || v.SourceFreshness != "unknown" ||
 			v.Transitions[0].Run == nil || v.Transitions[0].Run.First.Reference.PayloadSHA256 != pubs[0].PayloadSHA256 ||
-			v.Transitions[0].Run.Last.Reference.PayloadSHA256 != pubs[1].PayloadSHA256 {
-			t.Fatal("native durable node incident", v, err)
+			v.Transitions[0].Run.Last.Reference.PayloadSHA256 != pubs[1].PayloadSHA256 ||
+			!v.SnapshotAt.Equal(batch[0].Reconciliation.SnapshotAt) {
+			t.Fatal("native durable node incident batch", v, r.Err)
 		}
-		retry, err := s.ReconcileNodeIncidents(ctx, p, q, m, time.Minute)
-		if err != nil || len(retry.Transitions) != 0 || retry.Checkpoint.ActiveID != v.Checkpoint.ActiveID {
-			t.Fatal("native durable replay", retry, err)
+		req := reqs[i]
+		retry, err := s.ReconcileNodeIncidents(ctx, req.Policy, q, req.Metric, req.ReceiptMaxAge)
+		if err != nil || len(retry.Transitions) != 0 || retry.Checkpoint.ActiveID != v.Checkpoint.ActiveID || retry.DomainKey != v.DomainKey {
+			t.Fatal("native durable replay after batch", retry, err)
 		}
+	}
+	// CPU scope cannot be changed by unrelated network selections.
+	cpuOnly := r.Clone()
+	cpuOnly.Interfaces = nil
+	cpuOnly.NetworkNamespace = ""
+	replay, err := s.ReconcileNodeIncidents(ctx, reqs[0].Policy, controller.NodeResourceHistoryQuery{Node: q.Node, Range: &cpuOnly}, reqs[0].Metric, time.Minute)
+	if err != nil || replay.DomainKey != batch[0].Reconciliation.DomainKey || replay.Checkpoint.ActiveID != batch[0].Reconciliation.Checkpoint.ActiveID {
+		t.Fatal("CPU policy scope changed by batch interface union", replay, err)
 	}
 	// The raw inventory, references, analysis and range are explicitly
 	// detached; an edited or refreshed view has no evaluation capability.

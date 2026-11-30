@@ -32,7 +32,7 @@ func testDurableIncidentHistory(t *testing.T, ctx context.Context, s *controller
 		}
 	}
 	const ns = int64(time.Second)
-	q := controller.CounterHistoryQuery{Node: b.id, Resource: "stl:lnk_77777777777777777777777777777777", Range: evidence.CounterRange{BootID: "incident-boot", NetworkNamespace: "net:[77]", FromNS: 0, UntilNS: 5 * ns}}
+	q := controller.CounterHistoryQuery{Node: b.id, Resource: "stl:lnk_77777777777777777777777777777777", Range: evidence.CounterRange{BootID: "incident-boot", NetworkNamespace: "net:[77]", FromNS: 0, UntilNS: 100 * ns}}
 	metric := evidence.CounterMetric{Direction: "ingress", Counter: "bytes"}
 	p := controller.IncidentPolicy{ID: "durable-fixture", Revision: "r1", Threshold: evidence.ThresholdPolicy{Direction: "high", Trigger: 50, Recover: 20, OpenFor: 6 * time.Second, RecoverFor: 4 * time.Second, Severity: "fixture"}}
 	ptr := func(v uint64) *uint64 { return &v }
@@ -72,7 +72,7 @@ func testDurableIncidentHistory(t *testing.T, ctx context.Context, s *controller
 	p1 := publish("incident-a", 1, sample(1, 0, 0, series))
 	publish("incident-a", 2, sample(2, 4*ns, 400, series))
 	first := reconcile(s)
-	if first.Checkpoint.Pending == nil || first.Checkpoint.Pending.Intervals != 1 || len(first.Transitions) != 0 {
+	if first.Checkpoint.Pending == nil || first.Checkpoint.Pending.Intervals != 1 || len(first.Transitions) != 0 || first.Coverage != "unobserved_tail" {
 		t.Fatal("opening prematurely", first)
 	}
 	reopened, err := controller.Open(ctx, dsn, "epoch-a")
@@ -119,9 +119,63 @@ CREATE TRIGGER fixture_incident_durable BEFORE INSERT ON incident_transitions FO
 		t.Fatal("revision redefined", err)
 	}
 	q.Range.UntilNS = 5 * ns
-	if v := reconcile(s); v.Coverage != "horizon_behind_checkpoint" || v.Checkpoint.ActiveID != id || len(v.Transitions) != 0 {
-		t.Fatal("old horizon", v)
+	var oldVersion, newVersion int64
+	if err := db.QueryRow(ctx, "SELECT version FROM incident_domains WHERE policy_id=$1 AND revision=$2 AND domain_key=$3", p.ID, p.Revision, key).Scan(&oldVersion); err != nil {
+		t.Fatal(err)
 	}
+	// A definitively obsolete request must not access retained history.
+	// Holding this fixture-only table lock makes any such scan block.
+	func() {
+		hold, err := db.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer hold.Rollback(ctx)
+		if _, err = hold.Exec(ctx, "LOCK TABLE telemetry_observations IN ACCESS EXCLUSIVE MODE"); err != nil {
+			t.Fatal(err)
+		}
+		short, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		v, err := s.ReconcileLinkIncidents(short, p, q, metric, time.Minute)
+		if err != nil || v.Coverage != "horizon_behind_checkpoint" || v.AnchorStatus != "not_reconciled" ||
+			v.Checkpoint.ActiveID != id || len(v.Transitions) != 0 || v.Processed != 0 || v.SourceFreshness != "unknown" ||
+			!v.LastProcessedReceipt.ReceivedAt.Equal(opened.LastProcessedReceipt.ReceivedAt) ||
+			!v.LastProcessedReceipt.EvaluatedAt.Equal(v.SnapshotAt) || v.SnapshotAt.Before(opened.SnapshotAt) {
+			t.Fatal("obsolete request read history or changed contract", v, err)
+		}
+		bad := metric
+		bad.Counter = "drops"
+		if _, err := s.ReconcileLinkIncidents(short, p, q, bad, time.Minute); err == nil {
+			t.Fatal("invalid metric bypassed validation")
+		}
+		if _, err := s.ReconcileLinkIncidents(short, changed, q, metric, time.Minute); !errors.Is(err, controller.ErrConflict) {
+			t.Fatal("obsolete revision redefined", err)
+		}
+	}()
+	if err := db.QueryRow(ctx, "SELECT version FROM incident_domains WHERE policy_id=$1 AND revision=$2 AND domain_key=$3", p.ID, p.Revision, key).Scan(&newVersion); err != nil || newVersion != oldVersion {
+		t.Fatal("obsolete checkpoint advanced", oldVersion, newVersion, err)
+	}
+	// Mixed obsolete and active requests share the successful snapshot,
+	// but only the active request may advance its own policy.
+	newPolicy := p
+	newPolicy.ID = "incident-short-mixed"
+	mixedHorizon := s.ReconcileLinkIncidentBatch(ctx, q, []controller.IncidentRequest[evidence.CounterMetric]{
+		{Policy: p, Metric: metric, ReceiptMaxAge: time.Minute},
+		{Policy: newPolicy, Metric: metric, ReceiptMaxAge: time.Minute},
+	})
+	if len(mixedHorizon) != 2 || mixedHorizon[0].Err != nil || mixedHorizon[1].Err != nil ||
+		mixedHorizon[0].Reconciliation.Coverage != "horizon_behind_checkpoint" ||
+		mixedHorizon[1].Reconciliation.Processed != 1 ||
+		!mixedHorizon[0].Reconciliation.SnapshotAt.Equal(mixedHorizon[1].Reconciliation.SnapshotAt) {
+		t.Fatal("mixed horizon batch", mixedHorizon)
+	}
+	if err := db.QueryRow(ctx, "SELECT version FROM incident_domains WHERE policy_id=$1 AND revision=$2 AND domain_key=$3", p.ID, p.Revision, key).Scan(&newVersion); err != nil || newVersion != oldVersion {
+		t.Fatal("mixed batch advanced obsolete checkpoint", oldVersion, newVersion, err)
+	}
+	// Initial request ended at 100s, but processing reached 5s;
+	// the shorter 9s horizon above was allowed to open the incident.
+	// Equal-horizon late contradiction is exercised below.
+	t.Log("watermark-relative shorter-forward/equal/obsolete semantics and lock-independent obsolete read PASS")
 	q.Range.UntilNS = 9 * ns
 	// Age only this fixture's prefix. Real retention keeps the exact
 	// anchor and the independent incident decision.
@@ -294,5 +348,75 @@ WHEN (NEW.policy_id='durable-fixture' AND NEW.revision='r1') EXECUTE FUNCTION fi
 	if err = db.QueryRow(ctx, `SELECT octet_length(d.checkpoint),octet_length(e.event),(SELECT count(*) FROM incident_transitions WHERE policy_id=$1),(SELECT count(*) FROM telemetry_observations WHERE node=$3 AND resource=$4) FROM incident_domains d JOIN incident_transitions e USING(policy_id,revision,domain_key) WHERE d.policy_id=$1 AND d.domain_key=$2`, p.ID, large.DomainKey, b.id, q.Resource).Scan(&checkpointBytes, &eventBytes, &count, &rawCount); err != nil || count != 1 || rawCount != intervals+1 {
 		t.Fatal("volume storage", err, count, rawCount)
 	}
+	// Reuse one sealed source for independently committed policies.
+	// A failed policy and a competing duplicate do not undo successes.
+	other := p
+	other.ID = "incident-long-clear"
+	other.Threshold.Trigger, other.Threshold.Recover = 200, 150
+	egress := p
+	egress.ID = "incident-long-egress"
+	egress.Threshold.Trigger, egress.Threshold.Recover = 0, 0
+	reqs := []controller.IncidentRequest[evidence.CounterMetric]{
+		{Policy: p, Metric: metric, ReceiptMaxAge: time.Minute},
+		{Policy: other, Metric: metric, ReceiptMaxAge: time.Hour},
+		{Policy: egress, Metric: evidence.CounterMetric{Direction: "egress", Counter: "bytes"}, ReceiptMaxAge: time.Minute},
+	}
+	invalid := reqs[0]
+	invalid.Metric.Counter = "drops"
+	failing := reqs[0]
+	failing.Policy.ID = "incident-long-fail"
+	exec(`CREATE FUNCTION fixture_batch_fail() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN IF NEW.policy_id='incident-long-fail' THEN RAISE EXCEPTION 'fixture batch checkpoint failure'; END IF; RETURN NEW; END $$;
+CREATE TRIGGER fixture_batch_fail BEFORE UPDATE ON incident_domains FOR EACH ROW EXECUTE FUNCTION fixture_batch_fail()`)
+	mixed := append(append([]controller.IncidentRequest[evidence.CounterMetric]{}, reqs[:1]...), failing, invalid)
+	mixed = append(mixed, reqs[1:]...)
+	mixed = append(mixed, reqs[0])
+	firstBatch := s.ReconcileLinkIncidentBatch(ctx, q, mixed)
+	if len(firstBatch) != 6 || firstBatch[0].Err != nil || firstBatch[1].Err == nil || firstBatch[2].Err == nil ||
+		firstBatch[3].Err != nil || firstBatch[4].Err != nil || !errors.Is(firstBatch[5].Err, controller.ErrConflict) {
+		t.Fatal("independent batch outcomes", firstBatch)
+	}
+	if err := db.QueryRow(ctx, "SELECT count(*) FROM incident_domains WHERE policy_id='incident-long-fail'").Scan(&count); err != nil || count != 0 {
+		t.Fatal("failed batch item partially committed", count, err)
+	}
+	exec("DROP TRIGGER fixture_batch_fail ON incident_domains; DROP FUNCTION fixture_batch_fail()")
+	if v := firstBatch[0].Reconciliation; len(v.Transitions) != 0 || v.Checkpoint.ActiveID != large.Checkpoint.ActiveID {
+		t.Fatal("batch replay", v)
+	}
+	if v := firstBatch[3].Reconciliation; len(v.Transitions) != 0 || v.Checkpoint.ActiveID != "" || v.Processed != intervals {
+		t.Fatal("batch independent clear policy", v)
+	}
+	if v := firstBatch[4].Reconciliation; len(v.Transitions) != 1 || v.Processed != intervals || v.Transitions[0].Run == nil {
+		t.Fatal("batch independent egress policy", v)
+	}
+	for _, idx := range []int{0, 3, 4} {
+		if v := firstBatch[idx].Reconciliation; !v.SnapshotAt.Equal(firstBatch[0].Reconciliation.SnapshotAt) || v.SourceFreshness != "unknown" {
+			t.Fatal("batch did not bind one snapshot clock", v)
+		}
+	}
+	start = time.Now()
+	singles := make([]controller.IncidentReconciliation, len(reqs))
+	for i, r := range reqs {
+		singles[i], err = s.ReconcileLinkIncidents(ctx, r.Policy, q, r.Metric, r.ReceiptMaxAge)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	sequential := time.Since(start)
+	start = time.Now()
+	batch := s.ReconcileLinkIncidentBatch(ctx, q, reqs)
+	batched := time.Since(start)
+	for i, v := range batch {
+		single := singles[i]
+		if v.Err != nil || len(v.Reconciliation.Transitions) != 0 || v.Reconciliation.DomainKey != single.DomainKey ||
+			v.Reconciliation.ReplayedOrOlder != intervals || v.Reconciliation.Checkpoint.ActiveID != single.Checkpoint.ActiveID ||
+			v.Reconciliation.Checkpoint.EventSequence != single.Checkpoint.EventSequence ||
+			!v.Reconciliation.Checkpoint.Last.To.Same(single.Checkpoint.Last.To) ||
+			v.Reconciliation.LastProcessedReceipt.MaxAge != reqs[i].ReceiptMaxAge ||
+			!v.Reconciliation.SnapshotAt.Equal(batch[0].Reconciliation.SnapshotAt) {
+			t.Fatal("batch equivalent replay", i, v)
+		}
+	}
+	t.Logf("retained multi-policy replay %d policies x %d intervals: separate=%s shared=%s; exact policy state, partial failure, conflict and common snapshot PASS", len(reqs), intervals, sequential, batched)
 	t.Logf("retained volume %d intervals: retrospective=%s first-durable=%s replay=%s checkpoint=%dB event=%dB event-count=%d raw-count=%d", intervals, baseline, initial, replay, checkpointBytes, eventBytes, count, rawCount)
 }
