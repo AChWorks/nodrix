@@ -81,10 +81,12 @@ func (s *Syncer) RunTelemetry(ctx context.Context, spool *TelemetrySpool) {
 					if errors.Is(err, errTelemetryPaused) {
 						break
 					}
-					if ctx.Err() == nil && err.Error() != lastError {
-						slog.Warn("telemetry delivery unavailable; management independent", "node", s.j.node, "error", err.Error())
+					key := syncFailureKey(err)
+					if ctx.Err() == nil && key != lastError {
+						attrs := []any{"node", s.j.node, "epoch", s.j.epoch, "error", err.Error()}
+						slog.WarnContext(ctx, "telemetry delivery unavailable; management independent", append(attrs, syncFailureAttrs(err)...)...)
 					}
-					lastError = err.Error()
+					lastError = key
 					if errors.Is(err, ErrTelemetryReconciliation) && !spool.conflictPending {
 						// No further network attempts until explicit operator
 						// recovery. Collection and management continue.

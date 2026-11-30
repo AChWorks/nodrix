@@ -6,8 +6,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // RetentionPolicy is explicitly enabled by the operator. There is no
@@ -37,7 +37,7 @@ func (s *Store) PruneTelemetryBatch(ctx context.Context, cutoff time.Time, batch
 	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
-		return 0, err
+		return 0, diagnostic.Wrap("retention.begin", err)
 	}
 	defer tx.Rollback(ctx)
 	var node, stream string
@@ -51,10 +51,10 @@ LIMIT 1 FOR UPDATE OF st SKIP LOCKED`, s.epoch, cutoff).Scan(&node, &stream)
 		return 0, nil
 	}
 	if err != nil {
-		return 0, err
+		return 0, diagnostic.Wrap("retention.select_stream", err)
 	}
 	if err = requireDurableCommit(ctx, tx); err != nil {
-		return 0, err
+		return 0, diagnostic.Wrap("retention.durable_commit_policy", err)
 	}
 	tag, err := tx.Exec(ctx, `DELETE FROM telemetry_observations
 WHERE node=$1 AND epoch=$2 AND stream=$3 AND sequence IN (
@@ -63,18 +63,18 @@ WHERE node=$1 AND epoch=$2 AND stream=$3 AND sequence IN (
  ORDER BY received_at,sequence LIMIT $5
 )`, node, s.epoch, stream, cutoff, batchRows)
 	if err != nil {
-		return 0, err
+		return 0, diagnostic.Wrap("retention.delete_observations", err)
 	}
 	count := tag.RowsAffected()
 	if count > 0 {
 		if _, err = tx.Exec(ctx, `UPDATE telemetry_streams
 SET pruned_count=pruned_count+$4,last_pruned_at=clock_timestamp()
 WHERE node=$1 AND epoch=$2 AND stream=$3`, node, s.epoch, stream, count); err != nil {
-			return 0, err
+			return 0, diagnostic.Wrap("retention.update_frontier", err)
 		}
 	}
 	if err = tx.Commit(ctx); err != nil {
-		return 0, err
+		return 0, diagnostic.Wrap("retention.commit", err)
 	}
 	return count, nil
 }
@@ -88,7 +88,7 @@ func (s *Store) sweepTelemetry(ctx context.Context, p RetentionPolicy) (time.Tim
 	err := s.db.QueryRow(budget, "SELECT clock_timestamp()").Scan(&now)
 	cancel()
 	if err != nil {
-		return time.Time{}, 0, err
+		return time.Time{}, 0, diagnostic.Wrap("retention.read_clock", err)
 	}
 	cutoff := now.Add(-p.MaxAge)
 	var total int64
@@ -120,12 +120,8 @@ func (s *Store) RunTelemetryRetention(ctx context.Context, p RetentionPolicy) {
 			return
 		}
 		if err != nil {
-			var pgErr *pgconn.PgError
-			class := "storage_or_timeout"
-			if errors.As(err, &pgErr) {
-				class = pgErr.Code
-			}
-			slog.Warn("telemetry retention interrupted", "epoch", s.epoch, "cutoff", cutoff, "committed_rows", count, "class", class)
+			attrs := []any{"epoch", s.epoch, "cutoff", cutoff, "committed_rows", count}
+			slog.WarnContext(ctx, "telemetry retention interrupted", append(attrs, diagnostic.Describe(err).Attrs()...)...)
 		} else if count > 0 {
 			slog.Info("telemetry retention sweep", "epoch", s.epoch, "cutoff", cutoff, "pruned_rows", count)
 		}

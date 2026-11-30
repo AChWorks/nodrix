@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
@@ -22,10 +23,10 @@ func readDelivery(ctx context.Context, q telemetryQuery) (p protocol.TelemetryPu
 		return p, false, false, nil
 	}
 	if err != nil {
-		return p, false, false, err
+		return p, false, false, sqliteFailure("telemetry.read_delivery", err)
 	}
 	err = json.Unmarshal(raw, &p)
-	return p, conflicted, true, err
+	return p, conflicted, true, diagnostic.Wrap("telemetry.decode_delivery", err)
 }
 
 // DeliveryConflict exposes the durable reconciliation boundary to the
@@ -57,7 +58,7 @@ func (s *TelemetrySpool) prepareDelivery(ctx context.Context, previous protocol.
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return p, false, false, err
+		return p, false, false, sqliteFailure("telemetry.prepare_begin", err)
 	}
 	defer tx.Rollback()
 	p, conflicted, exists, err := readDelivery(ctx, tx)
@@ -79,23 +80,26 @@ func (s *TelemetrySpool) prepareDelivery(ctx context.Context, previous protocol.
 	}
 	raw, err := json.Marshal(p)
 	if err != nil {
-		return p, false, false, err
+		return p, false, false, diagnostic.Wrap("telemetry.encode_delivery", err)
 	}
 	if _, err = tx.ExecContext(ctx, "INSERT INTO telemetry_delivery VALUES(1,?,?,NULL)", raw, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
-		return p, false, false, err
+		return p, false, false, sqliteFailure("telemetry.insert_delivery", err)
 	}
 	err = tx.Commit()
-	return p, true, err == nil, err
+	return p, true, err == nil, sqliteFailure("telemetry.prepare_commit", err)
 }
 
 func (s *TelemetrySpool) markConflict(ctx context.Context) error {
 	s.conflictPending = true
 	tag, err := s.db.ExecContext(ctx, "UPDATE telemetry_delivery SET conflicted_at=coalesce(conflicted_at,?) WHERE singleton=1", time.Now().UTC().Format(time.RFC3339Nano))
 	if err != nil {
-		return err
+		return sqliteFailure("telemetry.mark_conflict", err)
 	}
 	n, err := tag.RowsAffected()
-	if err != nil || n != 1 {
+	if err != nil {
+		return sqliteFailure("telemetry.mark_conflict_rows", err)
+	}
+	if n != 1 {
 		return errors.New("telemetry conflict snapshot not found")
 	}
 	s.conflictPending = false
@@ -104,13 +108,13 @@ func (s *TelemetrySpool) markConflict(ctx context.Context) error {
 
 func (s *TelemetrySpool) releaseDelivery(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx, "DELETE FROM telemetry_delivery WHERE singleton=1 AND conflicted_at IS NULL")
-	return err
+	return sqliteFailure("telemetry.release_delivery", err)
 }
 
 func (s *TelemetrySpool) completeDelivery(ctx context.Context, p protocol.TelemetryPosition) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return sqliteFailure("telemetry.complete_begin", err)
 	}
 	defer tx.Rollback()
 	pending, conflicted, exists, err := readDelivery(ctx, tx)
@@ -126,7 +130,7 @@ func (s *TelemetrySpool) completeDelivery(ctx context.Context, p protocol.Teleme
 		}
 	}
 	if _, err = tx.ExecContext(ctx, "DELETE FROM telemetry_delivery WHERE singleton=1"); err != nil {
-		return err
+		return sqliteFailure("telemetry.delete_delivery", err)
 	}
-	return tx.Commit()
+	return sqliteFailure("telemetry.complete_commit", tx.Commit())
 }

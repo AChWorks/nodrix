@@ -1,10 +1,12 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"reflect"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
 )
@@ -232,9 +235,51 @@ FROM telemetry_streams s WHERE node=$1 AND epoch=$2 AND stream=$3`, p.Node, p.Ep
 	if _, err = lock.Exec(ctx, "SELECT id FROM nodes WHERE id=$1 FOR UPDATE", a.id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = a.sync.publishTelemetry(ctx, sp, previous); !errors.Is(err, httpStatus(422)) {
-		t.Fatal("expected retryable lock failure", err)
+	// Assert real server-side causal diagnostics match the correlation
+	// received by the Agent. No fabricated PG errors or HTTP handlers.
+	expectAdmissionFailure := func(stage, state, constraint string) {
+		t.Helper()
+		var logs bytes.Buffer
+		previousLogger := slog.Default()
+		slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+		defer slog.SetDefault(previousLogger)
+		_, failure := a.sync.publishTelemetry(ctx, sp, previous)
+		var remote *controllerHTTPError
+		if !errors.Is(failure, httpStatus(422)) || !errors.As(failure, &remote) || !diagnostic.ValidRequestID(remote.RequestID) {
+			t.Fatal("missing real admission failure correlation", failure)
+		}
+		var found bool
+		decoder := json.NewDecoder(&logs)
+		for {
+			var entry map[string]any
+			e := decoder.Decode(&entry)
+			if errors.Is(e, io.EOF) {
+				break
+			}
+			if e != nil {
+				t.Fatal(e)
+			}
+			if entry["request_id"] != remote.RequestID {
+				continue
+			}
+			if entry["stage"] != stage || entry["sqlstate"] != state || entry["node"] != a.id || entry["epoch"] != p7.Epoch ||
+				entry["stream"] != p7.Stream || entry["sequence"] != float64(p7.Sequence) || entry["status"] != float64(422) {
+				t.Fatal("incorrect real diagnostic fields", entry)
+			}
+			if constraint != "" && entry["constraint"] != constraint {
+				t.Fatal("lost constraint identity", entry)
+			}
+			if entry["cause"] == "" || entry["class"] == "" {
+				t.Fatal("missing diagnostic classification", entry)
+			}
+			found = true
+			t.Logf("real PG failure correlation: request_id=%s stage=%s sqlstate=%s class=%s constraint=%s", remote.RequestID, stage, state, entry["class"], constraint)
+		}
+		if !found {
+			t.Fatal("controller diagnostic missing", remote.RequestID)
+		}
 	}
+	expectAdmissionFailure("telemetry.lock_node", "55P03", "")
 	checkHead(p7)
 	if err = lock.Rollback(ctx); err != nil {
 		t.Fatal(err)
@@ -246,9 +291,7 @@ FROM telemetry_streams s WHERE node=$1 AND epoch=$2 AND stream=$3`, p.Node, p.Ep
 		t.Fatal(err)
 	}
 	defer db.Exec(context.Background(), "ALTER TABLE telemetry_observations DROP CONSTRAINT IF EXISTS fixture_no_seven")
-	if _, err = a.sync.publishTelemetry(ctx, sp, previous); !errors.Is(err, httpStatus(422)) {
-		t.Fatal("failed persistence ACKed", err)
-	}
+	expectAdmissionFailure("telemetry.insert_observation", "23514", "fixture_no_seven")
 	checkHead(p7)
 	progress(p1, 6, 3, 5, 3)
 	if _, err = db.Exec(ctx, "ALTER TABLE telemetry_observations DROP CONSTRAINT fixture_no_seven"); err != nil {

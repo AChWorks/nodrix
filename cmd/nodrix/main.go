@@ -24,6 +24,7 @@ import (
 
 	"github.com/AChWorks/nodrix/internal/agent"
 	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/localapi"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -278,7 +279,7 @@ func runController(ctx context.Context, path string) error {
 	}
 	s, e := controller.Open(ctx, c.DSN, c.Epoch)
 	if e != nil {
-		return fmt.Errorf("controller database initialization failed: %T", e)
+		return e // Open supplies safe, staged diagnostics with the causal error retained.
 	}
 	defer s.Close()
 	admin, l, e := localapi.Listen(c.Socket, bound(s.Local(time.Duration(c.RequestTimeout)), c.RequestBytes), ownerFunc(c.LocalOwners))
@@ -484,7 +485,11 @@ func main() {
 		e = errors.New("unknown runtime mode")
 	}
 	if e != nil {
-		slog.Error("runtime stopped", "error", e.Error())
+		if d := diagnostic.Describe(e); d.Stage != "" {
+			slog.Error("runtime stopped", append([]any{"mode", os.Args[1]}, d.Attrs()...)...)
+		} else {
+			slog.Error("runtime stopped", "mode", os.Args[1], "error", e.Error())
+		}
 		os.Exit(1)
 	}
 }

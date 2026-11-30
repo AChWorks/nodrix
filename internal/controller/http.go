@@ -5,35 +5,81 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/localapi"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
-func sendError(w http.ResponseWriter, e error) {
+// Log only known identity fields and registered route patterns. In
+// particular, never log raw request URLs, bodies, certificates or queries.
+func identityAttrs(node, resource, operation string) []any {
+	var attrs []any
+	if protocol.ValidID(node) {
+		attrs = append(attrs, "node", node)
+	}
+	if engine, instance, ok := strings.Cut(resource, ":"); ok && protocol.ValidID(engine) && protocol.ValidID(instance) {
+		attrs = append(attrs, "resource", resource)
+	}
+	if protocol.ValidID(operation) {
+		attrs = append(attrs, "operation", operation)
+	}
+	return attrs
+}
+
+// Failure IDs are generated here, not accepted from request headers.
+// The wire status/error body is unchanged; the optional header links the
+// Agent's HTTP error to the Controller's structured diagnostic.
+func (s *Store) failure(w http.ResponseWriter, r *http.Request, status int, cause, response error, attrs ...any) {
+	id := diagnostic.NewRequestID()
+	w.Header().Set(diagnostic.RequestIDHeader, id)
+	fields := []any{"component", "controller", "epoch", s.epoch, "request_id", id, "route", r.Pattern, "status", status}
+	fields = append(fields, attrs...)
+	fields = append(fields, diagnostic.Describe(cause).Attrs()...)
+	level := slog.LevelWarn
+	if status == http.StatusUnprocessableEntity {
+		level = slog.LevelError
+	}
+	slog.Log(r.Context(), level, "controller request failed", fields...)
+	localapi.Error(w, status, response)
+}
+
+func (s *Store) sendError(w http.ResponseWriter, r *http.Request, e error, attrs ...any) {
 	switch {
 	case errors.Is(e, ErrDenied):
-		localapi.Error(w, http.StatusForbidden, e)
+		if diagnostic.Describe(e).Class != "denied" {
+			e = diagnostic.WithDetail("request.authorize", "denied", ErrDenied.Error(), e)
+		}
+		s.failure(w, r, http.StatusForbidden, e, ErrDenied, attrs...)
 	case errors.Is(e, ErrConflict):
-		localapi.Error(w, http.StatusConflict, e)
+		// Keep the storage layer's specific conflict stage.
+		if diagnostic.Describe(e).Class != "conflict" {
+			e = diagnostic.WithDetail("request.conflict", "conflict", ErrConflict.Error(), e)
+		}
+		s.failure(w, r, http.StatusConflict, e, ErrConflict, attrs...)
 	default:
-		// DB details may include DSN or payload. Report class with correlation
-		// via operation ID at caller; do not expose arbitrary SQL diagnostics.
-		slog.Error("controller request failed", "class", "storage_or_validation", "error_type", errors.Unwrap(e) != nil)
-		localapi.Error(w, http.StatusUnprocessableEntity, errors.New("request not admitted; inspect operation identity and controller state"))
+		s.failure(w, r, http.StatusUnprocessableEntity, e, errors.New("request not admitted; inspect operation identity and controller state"), attrs...)
 	}
 }
-func sendHistoryPage(w http.ResponseWriter, page any, err error) {
+func (s *Store) invalid(w http.ResponseWriter, r *http.Request, stage string, err error, message string, attrs ...any) {
+	cause := diagnostic.Wrap(stage, err)
+	if diagnostic.Describe(cause).Class == "internal_error" {
+		cause = diagnostic.WithDetail(stage, "invalid_json", "request must be a single valid JSON document with declared fields", err)
+	}
+	s.failure(w, r, http.StatusBadRequest, cause, errors.New(message), attrs...)
+}
+func (s *Store) sendHistoryPage(w http.ResponseWriter, r *http.Request, page any, err error) {
+	attrs := identityAttrs(r.PathValue("node"), "", "")
 	switch {
 	case errors.Is(err, errHistoryQuery):
-		localapi.Error(w, http.StatusBadRequest, err)
+		s.failure(w, r, http.StatusBadRequest, diagnostic.Known("history.validate_query", "validation", errHistoryQuery), errHistoryQuery, attrs...)
 	case errors.Is(err, pgx.ErrNoRows):
-		localapi.Error(w, http.StatusNotFound, errors.New("unknown node"))
+		s.failure(w, r, http.StatusNotFound, err, errors.New("unknown node"), attrs...)
 	case err != nil:
-		sendError(w, err)
+		s.sendError(w, r, err, attrs...)
 	default:
 		localapi.JSON(w, http.StatusOK, page)
 	}
@@ -44,18 +90,18 @@ func (s *Store) Local(requestTimeout time.Duration) http.Handler {
 	m.HandleFunc("POST /v1/nodes/register", func(w http.ResponseWriter, r *http.Request) {
 		var v protocol.NodeRegistration
 		if e := localapi.Decode(r, &v); e != nil {
-			localapi.Error(w, 400, errors.New("invalid registration"))
+			s.invalid(w, r, "register.decode", e, "invalid registration")
 			return
 		}
 		if e := s.Register(r.Context(), v); e != nil {
-			sendError(w, e)
+			s.sendError(w, r, e, identityAttrs(v.Node, "", "")...)
 			return
 		}
 		localapi.JSON(w, 201, map[string]string{"node": v.Node})
 	})
 	m.HandleFunc("POST /v1/nodes/{node}/revoke", func(w http.ResponseWriter, r *http.Request) {
 		if e := s.Revoke(r.Context(), r.PathValue("node")); e != nil {
-			sendError(w, e)
+			s.sendError(w, r, e, identityAttrs(r.PathValue("node"), "", "")...)
 			return
 		}
 		localapi.JSON(w, 200, map[string]bool{"revoked": true})
@@ -63,11 +109,11 @@ func (s *Store) Local(requestTimeout time.Duration) http.Handler {
 	m.HandleFunc("GET /v1/nodes/{node}/inventory", func(w http.ResponseWriter, r *http.Request) {
 		v, e := s.Inventory(r.Context(), r.PathValue("node"))
 		if errors.Is(e, pgx.ErrNoRows) {
-			localapi.Error(w, http.StatusNotFound, errors.New("unknown node"))
+			s.failure(w, r, http.StatusNotFound, e, errors.New("unknown node"), identityAttrs(r.PathValue("node"), "", "")...)
 			return
 		}
 		if e != nil {
-			sendError(w, e)
+			s.sendError(w, r, e, identityAttrs(r.PathValue("node"), "", "")...)
 			return
 		}
 		localapi.JSON(w, 200, v)
@@ -75,11 +121,11 @@ func (s *Store) Local(requestTimeout time.Duration) http.Handler {
 	m.HandleFunc("POST /v1/jobs", func(w http.ResponseWriter, r *http.Request) {
 		var c protocol.Command
 		if e := localapi.Decode(r, &c); e != nil {
-			localapi.Error(w, 400, errors.New("invalid operation JSON"))
+			s.invalid(w, r, "enqueue.decode", e, "invalid operation JSON")
 			return
 		}
 		if e := s.Enqueue(r.Context(), c, localapi.Actor(r.Context())); e != nil {
-			sendError(w, e)
+			s.sendError(w, r, e, identityAttrs(c.Node, c.Resource.Key(), c.ID)...)
 			return
 		}
 		localapi.JSON(w, 202, map[string]string{"id": c.ID})
@@ -87,7 +133,7 @@ func (s *Store) Local(requestTimeout time.Duration) http.Handler {
 	m.HandleFunc("GET /v1/jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
 		j, e := s.Job(r.Context(), r.PathValue("id"))
 		if e != nil {
-			sendError(w, e)
+			s.sendError(w, r, e, identityAttrs("", "", r.PathValue("id"))...)
 			return
 		}
 		localapi.JSON(w, 200, j)
@@ -95,7 +141,7 @@ func (s *Store) Local(requestTimeout time.Duration) http.Handler {
 	m.HandleFunc("GET /v1/authority", func(w http.ResponseWriter, r *http.Request) {
 		a, e := s.Authority(r.Context(), r.URL.Query().Get("node"), r.URL.Query().Get("resource"))
 		if e != nil {
-			sendError(w, e)
+			s.sendError(w, r, e, identityAttrs(r.URL.Query().Get("node"), r.URL.Query().Get("resource"), "")...)
 			return
 		}
 		localapi.JSON(w, 200, a)
@@ -106,13 +152,13 @@ func (s *Store) Local(requestTimeout time.Duration) http.Handler {
 		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
 		defer cancel()
 		page, err := s.historyPage(ctx, r.PathValue("node"), r.URL.RawQuery)
-		sendHistoryPage(w, page, err)
+		s.sendHistoryPage(w, r, page, err)
 	})
 	m.HandleFunc("GET /v1/nodes/{node}/telemetry/streams", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
 		defer cancel()
 		page, err := s.streamPage(ctx, r.PathValue("node"), r.URL.RawQuery)
-		sendHistoryPage(w, page, err)
+		s.sendHistoryPage(w, r, page, err)
 	})
 	return m
 }
@@ -126,29 +172,29 @@ func (s *Store) Remote(requestTimeout time.Duration) http.Handler {
 	}
 	auth := func(w http.ResponseWriter, r *http.Request) (string, bool) {
 		if cert(r) == "" {
-			sendError(w, ErrDenied)
+			s.sendError(w, r, diagnostic.Known("authenticate.verify_certificate", "denied", ErrDenied))
 			return "", false
 		}
 		n, e := s.Authenticate(r.Context(), cert(r))
 		if e != nil {
-			sendError(w, e)
+			s.sendError(w, r, e)
 			return "", false
 		}
 		return n, true
 	}
 	m.HandleFunc("POST /v1/join", func(w http.ResponseWriter, r *http.Request) {
 		if cert(r) == "" {
-			sendError(w, ErrDenied)
+			s.sendError(w, r, diagnostic.Known("join.verify_certificate", "denied", ErrDenied))
 			return
 		}
 		var j protocol.Join
 		if e := localapi.Decode(r, &j); e != nil {
-			localapi.Error(w, 400, errors.New("invalid join"))
+			s.invalid(w, r, "join.decode", e, "invalid join")
 			return
 		}
 		v, e := s.Join(r.Context(), cert(r), j)
 		if e != nil {
-			sendError(w, e)
+			s.sendError(w, r, e, identityAttrs(j.Node, "", "")...)
 			return
 		}
 		localapi.JSON(w, 200, v)
@@ -165,12 +211,12 @@ func (s *Store) Remote(requestTimeout time.Duration) http.Handler {
 		}
 		var report protocol.PollRequest
 		if e := localapi.Decode(r, &report); e != nil {
-			localapi.Error(w, http.StatusBadRequest, errors.New("invalid poll report"))
+			s.invalid(w, r, "poll.decode", e, "invalid poll report", identityAttrs(n, "", "")...)
 			return
 		}
 		p, e := s.Poll(r.Context(), n, report)
 		if e != nil {
-			sendError(w, e)
+			s.sendError(w, r, e, identityAttrs(n, "", "")...)
 			return
 		}
 		localapi.JSON(w, 200, p)
@@ -186,29 +232,25 @@ func (s *Store) Remote(requestTimeout time.Duration) http.Handler {
 			return
 		}
 		var publication protocol.TelemetryPublication
+		attrs := identityAttrs(n, "", "")
 		if err := localapi.Decode(r, &publication); err != nil {
-			localapi.Error(w, http.StatusBadRequest, errors.New("invalid telemetry publication"))
+			s.invalid(w, r, "telemetry.decode", err, "invalid telemetry publication", attrs...)
 			return
+		}
+		if protocol.ValidID(publication.Stream) {
+			attrs = append(attrs, "stream", publication.Stream, "sequence", publication.Sequence)
 		}
 		ack, err := s.AcceptTelemetry(r.Context(), n, publication)
 		if errors.Is(err, ErrTelemetryConflict) {
-			localapi.Error(w, http.StatusConflict, err)
+			s.failure(w, r, http.StatusConflict, diagnostic.Known("telemetry.reconcile", "conflict", err), err, attrs...)
 			return
 		}
 		if err != nil {
 			if errors.Is(err, ErrDenied) {
-				sendError(w, err)
+				s.sendError(w, r, err, attrs...)
 				return
 			}
-			// Correlate admission failures without logging observation
-			// data, SQL detail, or a connection string.
-			var pgErr *pgconn.PgError
-			state := "storage_or_validation"
-			if errors.As(err, &pgErr) {
-				state = pgErr.Code
-			}
-			slog.Warn("telemetry publication not admitted", "node", n, "stream", publication.Stream, "sequence", publication.Sequence, "class", state)
-			localapi.Error(w, http.StatusUnprocessableEntity, errors.New("telemetry not admitted; retry or inspect stream and storage diagnostics"))
+			s.failure(w, r, http.StatusUnprocessableEntity, err, errors.New("telemetry not admitted; retry or inspect stream and storage diagnostics"), attrs...)
 			return
 		}
 		localapi.JSON(w, http.StatusOK, ack)
@@ -220,11 +262,11 @@ func (s *Store) Remote(requestTimeout time.Duration) http.Handler {
 		}
 		var v protocol.Receipt
 		if e := localapi.Decode(r, &v); e != nil {
-			localapi.Error(w, 400, errors.New("invalid receipt"))
+			s.invalid(w, r, "receipt.decode", e, "invalid receipt", identityAttrs(n, "", "")...)
 			return
 		}
 		if e := s.AcceptReceipt(r.Context(), n, v); e != nil {
-			sendError(w, e)
+			s.sendError(w, r, e, identityAttrs(n, v.Resource, v.ID)...)
 			return
 		}
 		localapi.JSON(w, 200, map[string]bool{"accepted": true})
@@ -236,11 +278,11 @@ func (s *Store) Remote(requestTimeout time.Duration) http.Handler {
 		}
 		var v protocol.LocalEvidence
 		if e := localapi.Decode(r, &v); e != nil {
-			localapi.Error(w, 400, errors.New("invalid local evidence"))
+			s.invalid(w, r, "local_evidence.decode", e, "invalid local evidence", identityAttrs(n, "", "")...)
 			return
 		}
 		if e := s.AcceptLocal(r.Context(), n, v); e != nil {
-			sendError(w, e)
+			s.sendError(w, r, e, identityAttrs(n, v.Command.Resource.Key(), v.Command.ID)...)
 			return
 		}
 		localapi.JSON(w, 200, map[string]bool{"accepted": true})
