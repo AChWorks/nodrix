@@ -201,7 +201,7 @@ func backhaulVersion(raw []byte) (version, commit string, err error) {
 // or imply an unsupported version. No version allowlist or upgrade action.
 func observeBinary(ctx context.Context, path, digest, source string, args []string, decode func([]byte) (string, string, error)) (*ArtifactEvidence, []CapabilityCheck) {
 	return observeBinaryEvidence(ctx, path, digest, source, decode, func() error {
-		return verifyBinary(path, digest)
+		return verifyBinary(ctx, path, digest)
 	}, func(ctx context.Context) ([]byte, error) {
 		return exec.CommandContext(ctx, path, args...).Output()
 	})

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -79,24 +80,24 @@ type telemetryConfig struct {
 	BufferBytes   int64    `json:"buffer_bytes"`
 }
 type agentConfig struct {
-	Node             string           `json:"node"`
-	Epoch            string           `json:"epoch"`
-	Journal          string           `json:"journal"`
-	Socket           string           `json:"socket"`
-	ControllerURL    string           `json:"controller_url"`
-	TLS              tlsFiles         `json:"tls"`
-	JoinFile         string           `json:"join_file"`
-	GrantFile        string           `json:"grant_file"`
-	RequestBytes     int64            `json:"request_bytes"`
-	RequestTimeout   duration         `json:"request_timeout"`
-	PollInterval     duration         `json:"poll_interval"`
-	EffectTimeout    duration         `json:"effect_timeout"`
-	Parallelism      int              `json:"parallelism"`
-	STL              *engine.STL      `json:"stl"`
-	RouteBindings    bool             `json:"route_bindings"`
-	LogicalAddressIP string           `json:"logical_address_ip"`
-	Backhaul         *backhaulConfig  `json:"backhaul"`
-	Telemetry        *telemetryConfig `json:"telemetry,omitempty"`
+	Node             string          `json:"node"`
+	Epoch            string          `json:"epoch"`
+	Journal          string          `json:"journal"`
+	Socket           string          `json:"socket"`
+	ControllerURL    string          `json:"controller_url"`
+	TLS              tlsFiles        `json:"tls"`
+	JoinFile         string          `json:"join_file"`
+	GrantFile        string          `json:"grant_file"`
+	RequestBytes     int64           `json:"request_bytes"`
+	RequestTimeout   duration        `json:"request_timeout"`
+	PollInterval     duration        `json:"poll_interval"`
+	EffectTimeout    duration        `json:"effect_timeout"`
+	Parallelism      int             `json:"parallelism"`
+	STL              *engine.STL     `json:"stl"`
+	RouteBindings    bool            `json:"route_bindings"`
+	LogicalAddressIP string          `json:"logical_address_ip"`
+	Backhaul         *backhaulConfig `json:"backhaul"`
+	Telemetry        json.RawMessage `json:"telemetry,omitempty"`
 }
 
 func config(path string, out any) error {
@@ -119,9 +120,13 @@ func config(path string, out any) error {
 		return e
 	}
 	defer f.Close()
-	d := json.NewDecoder(f)
+	return decodeConfig(f, out)
+}
+
+func decodeConfig(r io.Reader, out any) error {
+	d := json.NewDecoder(r)
 	d.DisallowUnknownFields()
-	if e = d.Decode(out); e != nil {
+	if e := d.Decode(out); e != nil {
 		return e
 	}
 	var extra any
@@ -129,6 +134,22 @@ func config(path string, out any) error {
 		return errors.New("config must contain one JSON object")
 	}
 	return nil
+}
+
+// The outer JSON and all management settings remain strict. Decode the
+// optional section only for the monitoring worker; boot restore ignores it.
+func parseTelemetry(raw json.RawMessage) (*telemetryConfig, error) {
+	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return nil, nil
+	}
+	var tc telemetryConfig
+	if err := decodeConfig(bytes.NewReader(raw), &tc); err != nil {
+		return nil, err
+	}
+	if tc.SampleDelay <= 0 || tc.SampleTimeout <= 0 || tc.BufferBytes <= 0 {
+		return nil, errors.New("positive sample_delay, sample_timeout and buffer_bytes required")
+	}
+	return &tc, nil
 }
 func tlsConfig(c tlsFiles, server bool) (*tls.Config, error) {
 	pair, e := tls.LoadX509KeyPair(c.Cert, c.Key)
@@ -336,22 +357,20 @@ func runAgent(ctx context.Context, path string) error {
 			slog.Warn("controller TLS configuration unavailable; local authority remains active", "reason", tlsErr.Error())
 		}
 	}
-	if tc := c.Telemetry; tc != nil {
-		if tc.SampleDelay <= 0 || tc.SampleTimeout <= 0 || tc.BufferBytes <= 0 {
-			slog.Warn("telemetry disabled; positive sample_delay, sample_timeout and buffer_bytes required", "node", c.Node)
+	if tc, err := parseTelemetry(c.Telemetry); err != nil {
+		slog.Warn("telemetry disabled; invalid optional configuration", "node", c.Node, "error", err.Error())
+	} else if tc != nil {
+		monitor := func(ctx context.Context) { runTelemetry(ctx, j, c, *tc) }
+		if syncWorker == nil {
+			syncWorker = monitor
 		} else {
-			monitor := func(ctx context.Context) { runTelemetry(ctx, j, c, *tc) }
-			if syncWorker == nil {
-				syncWorker = monitor
-			} else {
-				management := syncWorker
-				syncWorker = func(ctx context.Context) {
-					var wg sync.WaitGroup
-					wg.Add(1)
-					go func() { defer wg.Done(); monitor(ctx) }()
-					management(ctx)
-					wg.Wait()
-				}
+			management := syncWorker
+			syncWorker = func(ctx context.Context) {
+				var wg sync.WaitGroup
+				wg.Add(1)
+				go func() { defer wg.Done(); monitor(ctx) }()
+				management(ctx)
+				wg.Wait()
 			}
 		}
 	}

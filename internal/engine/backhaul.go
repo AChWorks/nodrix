@@ -132,7 +132,7 @@ func (b Backhaul) verifyTemplate() error {
 }
 
 func (b Backhaul) unit(ctx context.Context, unit, dir string) (map[string]string, error) {
-	if e := verifyBinary(b.Binary, b.Digest); e != nil {
+	if e := verifyBinary(ctx, b.Binary, b.Digest); e != nil {
 		return nil, e
 	}
 	if e := b.verifyTemplate(); e != nil {

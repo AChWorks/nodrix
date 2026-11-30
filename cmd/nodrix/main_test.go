@@ -1,15 +1,24 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/x509"
 	"database/sql"
 	"encoding/json"
+	"encoding/pem"
+	"log/slog"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
 func TestManagementOnlyAgentStarts(t *testing.T) {
@@ -33,57 +42,20 @@ func TestManagementOnlyAgentStarts(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			raw, err := json.Marshal(conf)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err = os.WriteFile(path, raw, 0600); err != nil {
-				t.Fatal(err)
-			}
-			ctx, cancel := context.WithCancel(context.Background())
-			done := make(chan error, 1)
-			go func(result chan<- error) { result <- runAgent(ctx, path) }(done)
-			// Always join the worker before its fixture directory is removed.
-			defer func() {
-				cancel()
-				if done == nil {
-					return
-				}
-				select {
-				case err := <-done:
-					if err != nil {
-						t.Error(err)
-					}
-				case <-time.After(5 * time.Second):
-					t.Error("agent did not stop")
-				}
-			}()
+			writeConfig(t, path, conf)
+			stop := startConfigAgent(t, path, socket)
+			defer stop()
 			deadline := time.NewTimer(5 * time.Second)
 			defer deadline.Stop()
-			for {
-				conn, err := net.DialTimeout("unix", socket, 50*time.Millisecond)
-				if err == nil {
-					conn.Close()
-					break
-				}
-				select {
-				case err := <-done:
-					done = nil
-					t.Fatalf("agent stopped before serving: %v", err)
-				case <-deadline.C:
-					t.Fatal("management-only agent did not start")
-				case <-time.After(10 * time.Millisecond):
-				}
-			}
 			if name == "disabled" {
-				if _, err = os.Stat(spoolPath); !os.IsNotExist(err) {
+				if _, err := os.Stat(spoolPath); !os.IsNotExist(err) {
 					t.Fatalf("omitted telemetry created spool: %v", err)
 				}
 				return
 			}
 			if name == "retry" {
 				// Remove only the test-owned empty directory, leaving Agent running.
-				if err = os.Remove(spoolPath); err != nil {
+				if err := os.Remove(spoolPath); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -119,5 +91,248 @@ func TestRegistryOnlyRequiresActualDependencies(t *testing.T) {
 	}
 	if _, err = agentRegistry(agentConfig{RouteBindings: true}); err == nil {
 		t.Fatal("route adapter has a real STL dependency")
+	}
+}
+
+// Use the actual optional-section decoder, management socket and one-shot
+// recovery path. Short fixture paths also exercise Linux Unix sockets when
+// the Go build/test cache is placed in a deep work directory.
+func TestOptionalTelemetryConfig(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw string
+		invalid   bool
+	}{
+		{"omit", "", false},
+		{"null", "null", false},
+		{"duration", `{"sample_delay":"1s","sample_timeout":"bad","buffer_bytes":4096}`, true},
+		{"type", `{"sample_delay":"1s","sample_timeout":"1s","buffer_bytes":"4096"}`, true},
+		{"scalar", `42`, true},
+		{"unknown", `{"sample_delay":"1s","sample_timeout":"1s","buffer_bytes":4096,"unexpected":true}`, true},
+		{"missing", `{"sample_timeout":"1s","buffer_bytes":4096}`, true},
+		{"nonpositive", `{"sample_delay":"0s","sample_timeout":"1s","buffer_bytes":4096}`, true},
+		{"negative", `{"sample_delay":"1s","sample_timeout":"1s","buffer_bytes":-1}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, err := os.MkdirTemp("", "ndx-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := os.RemoveAll(dir); err != nil {
+					t.Error(err)
+				}
+			})
+			journal := filepath.Join(dir, "j")
+			path := filepath.Join(dir, "c")
+			socket := filepath.Join(dir, "s")
+			conf := map[string]any{
+				"node": "management-only", "epoch": "test-epoch", "journal": journal,
+				"socket": socket, "request_bytes": 65536, "effect_timeout": "1s",
+			}
+			if tc.raw != "" {
+				conf["telemetry"] = json.RawMessage(tc.raw)
+			}
+			writeConfig(t, path, conf)
+			var decoded agentConfig
+			if err := config(path, &decoded); err != nil {
+				t.Fatal("optional section broke strict outer config", err)
+			}
+			if got, err := parseTelemetry(decoded.Telemetry); got != nil || (err != nil) != tc.invalid {
+				t.Fatalf("parse telemetry %+v %v", got, err)
+			}
+			if err := runNetworkRestore(context.Background(), path); err != nil {
+				t.Fatal("optional telemetry blocked boot restore", err)
+			}
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+			stop := startConfigAgent(t, path, socket)
+			stop()
+			if tc.invalid && (!strings.Contains(logs.String(), "telemetry disabled; invalid optional configuration") || !strings.Contains(logs.String(), "error=")) {
+				t.Fatalf("missing disabled-telemetry diagnostic: %s", logs.String())
+			}
+			if _, err := os.Stat(journal + ".telemetry"); !os.IsNotExist(err) {
+				t.Fatalf("disabled telemetry created a spool: %v", err)
+			}
+		})
+	}
+}
+
+func writeConfig(t *testing.T, path string, value any) {
+	t.Helper()
+	raw, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func startConfigAgent(t *testing.T, path, socket string) func() {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- runAgent(ctx, path) }()
+	stopped := false
+	stop := func() {
+		if stopped {
+			return
+		}
+		stopped = true
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("agent did not stop")
+		}
+	}
+	t.Cleanup(stop)
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	for {
+		conn, err := net.DialTimeout("unix", socket, 50*time.Millisecond)
+		if err == nil {
+			conn.Close()
+			break
+		}
+		select {
+		case err := <-done:
+			stopped = true
+			cancel()
+			t.Fatalf("agent stopped before serving: %v", err)
+		case <-deadline.C:
+			t.Fatal("management socket unavailable")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	tr := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+	}}
+	defer tr.CloseIdleConnections()
+	client := &http.Client{Transport: tr, Timeout: time.Second}
+	resp, err := client.Post("http://local/v1/operations", "application/json", strings.NewReader("invalid"))
+	if err != nil {
+		t.Fatal("local management request failed", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("local management handler returned %d", resp.StatusCode)
+	}
+	return stop
+}
+
+func TestRequiredConfigRemainsStrict(t *testing.T) {
+	dir, err := os.MkdirTemp("", "ndx-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+	})
+	path := filepath.Join(dir, "config")
+	journal, socket := filepath.Join(dir, "j"), filepath.Join(dir, "s")
+	for _, fixture := range []struct {
+		fields      string
+		decodeFails bool
+	}{
+		{`"effect_timeout":"bad"`, true},
+		{`"effect_timeout":0`, true},
+		{`"effect_timeout":"0s"`, false},
+		{`"effect_timeout":"1s","unknown_outer_field":true`, true},
+		{`"effect_timeout":"1s","tls":{"unknown_nested_field":true}`, true},
+	} {
+		raw := `{"node":"node-a","epoch":"epoch-a","journal":"` + journal + `","socket":"` + socket + `","request_bytes":4096,"telemetry":{"sample_timeout":"bad"},` + fixture.fields + `}`
+		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var decoded agentConfig
+		if err := config(path, &decoded); (err != nil) != fixture.decodeFails {
+			t.Fatalf("strict outer config changed for %s: %v", fixture.fields, err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		agentErr := runAgent(ctx, path)
+		cancel()
+		if agentErr == nil {
+			t.Fatalf("agent accepted %s", fixture.fields)
+		}
+		if err := runNetworkRestore(context.Background(), path); err == nil {
+			t.Fatalf("restore accepted %s", fixture.fields)
+		}
+	}
+	if _, err := os.Stat(journal); !os.IsNotExist(err) {
+		t.Fatal("invalid mandatory config opened journal", err)
+	}
+}
+
+func TestInvalidTelemetryRemoteSync(t *testing.T) {
+	dir, err := os.MkdirTemp("", "ndx-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+	})
+	polled := make(chan struct{}, 1)
+	// This is a trusted loopback TLS session/poll fixture, not a test of
+	// deployed PKI, enrollment, or Controller database behavior.
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/session":
+			json.NewEncoder(w).Encode(protocol.JoinResult{Version: protocol.Version, Node: "node-a", Epoch: "epoch-a"})
+		case "/v1/poll":
+			var req protocol.PollRequest
+			if json.NewDecoder(r.Body).Decode(&req) != nil || req.Validate() != nil || req.Node != "node-a" || req.Epoch != "epoch-a" {
+				http.Error(w, "invalid poll", 400)
+				return
+			}
+			json.NewEncoder(w).Encode(protocol.PollResult{Version: protocol.Version, Epoch: "epoch-a"})
+			select {
+			case polled <- struct{}{}:
+			default:
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	cert := filepath.Join(dir, "cert.pem")
+	key := filepath.Join(dir, "key.pem")
+	pair := server.TLS.Certificates[0]
+	encodedKey, err := x509.MarshalPKCS8PrivateKey(pair.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(key, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: encodedKey}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	journal, socket, path := filepath.Join(dir, "j"), filepath.Join(dir, "s"), filepath.Join(dir, "c")
+	writeConfig(t, path, map[string]any{
+		"node": "node-a", "epoch": "epoch-a", "journal": journal, "socket": socket,
+		"request_bytes": 65536, "effect_timeout": "1s", "request_timeout": "1s",
+		"poll_interval": "20ms", "parallelism": 1, "controller_url": server.URL,
+		"tls":       tlsFiles{Cert: cert, Key: key, CA: cert},
+		"telemetry": json.RawMessage(`{"sample_timeout":"bad"}`),
+	})
+	stop := startConfigAgent(t, path, socket)
+	defer stop()
+	select {
+	case <-polled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("invalid telemetry blocked remote sync")
+	}
+	if _, err := os.Stat(journal + ".telemetry"); !os.IsNotExist(err) {
+		t.Fatal("invalid config created spool", err)
 	}
 }

@@ -41,8 +41,11 @@ type stlResult struct {
 
 func (s STL) call(ctx context.Context, input []byte, args ...string) (stlResult, error) {
 	var r stlResult
-	if e := verifyBinary(s.Binary, s.Digest); e != nil {
+	if e := verifyBinary(ctx, s.Binary, s.Digest); e != nil {
 		return r, e
+	}
+	if err := ctx.Err(); err != nil {
+		return r, err
 	}
 	cmd := exec.CommandContext(ctx, s.Binary, append(args, "--json")...)
 	cmd.Stdin = bytes.NewReader(input)

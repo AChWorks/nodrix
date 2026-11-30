@@ -263,9 +263,60 @@ func TestTelemetryCollectorTimeoutStored(t *testing.T) {
 	if err = s.Ack(ctx, r.Stream, r.Sequence); err != nil {
 		t.Fatal(err)
 	}
+	// The actual observer must release its shared lock after the
+	// acquisition deadline; verify an exclusive writer can acquire it.
+	h := j.retainResourceLock(v.Key())
+	writer := h.mu.TryLock()
+	if writer {
+		h.mu.Unlock()
+	}
+	j.releaseResourceLock(v.Key(), h)
+	if !writer {
+		t.Fatal("acquisition timeout retained the resource read lock")
+	}
 	if key, _, _, err = c.step(ctx, key); err != nil || key != sibling.Key() {
 		t.Fatalf("sibling starved by timeout %q %v", key, err)
 	}
+	// Cancellation of the worker itself must interrupt the next native
+	// acquisition and return Run, not leave detached work holding a lock.
+	entered := make(chan struct{})
+	a.script(v, func(ctx context.Context, _ protocol.Resource) (engine.Observation, error) {
+		close(entered)
+		<-ctx.Done()
+		return engine.Observation{}, ctx.Err()
+	})
+	worker, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); c.Run(worker) }()
+	defer func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("collector did not stop")
+		}
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("collector never entered native observation")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("collector did not stop after cancellation")
+	}
+	h = j.retainResourceLock(v.Key())
+	writer = h.mu.TryLock()
+	if writer {
+		h.mu.Unlock()
+	}
+	j.releaseResourceLock(v.Key(), h)
+	if !writer {
+		t.Fatal("worker cancellation retained the resource read lock")
+	}
+
 }
 
 func TestTelemetrySpoolFailureIsIndependent(t *testing.T) {
@@ -336,29 +387,123 @@ func TestTelemetrySpoolAtomicEvictionFailure(t *testing.T) {
 
 func TestTelemetryForeignSQLitePreserved(t *testing.T) {
 	ctx := context.Background()
+	for _, fixture := range []struct {
+		name, ddl, query, value string
+	}{
+		{"table", "CREATE TABLE foreign_data (value TEXT); INSERT INTO foreign_data VALUES('preserve');", "SELECT value FROM foreign_data", "preserve"},
+		{"view", "CREATE VIEW foreign_view AS SELECT 'preserve' AS value;", "SELECT value FROM foreign_view", "preserve"},
+		{"application_id", "PRAGMA application_id=123456;", "", ""},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			journal := filepath.Join(t.TempDir(), "journal.db")
+			path := journal + ".telemetry"
+			db, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if _, err = db.Exec(fixture.ddl); err != nil {
+				t.Fatal(err)
+			}
+			snapshot := func() [4]string {
+				t.Helper()
+				var out [4]string
+				for i, q := range []string{
+					"PRAGMA journal_mode",
+					"PRAGMA user_version",
+					"PRAGMA application_id",
+					"SELECT coalesce(group_concat(type||':'||name||':'||coalesce(sql,''),';'),'') FROM (SELECT * FROM sqlite_master ORDER BY name)",
+				} {
+					if err := db.QueryRow(q).Scan(&out[i]); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return out
+			}
+			before := snapshot()
+			if before[1] != "0" {
+				t.Fatal("fixture must have user_version=0")
+			}
+			if s, err := OpenTelemetrySpool(ctx, journal, "node-a", "epoch-a", 4096); err == nil {
+				s.Close()
+				t.Fatal("foreign SQLite database accepted")
+			}
+			if after := snapshot(); after != before {
+				t.Fatalf("foreign DB changed from %+v to %+v", before, after)
+			}
+			if fixture.query != "" {
+				var value string
+				if err = db.QueryRow(fixture.query).Scan(&value); err != nil || value != fixture.value {
+					t.Fatal("foreign data changed", err)
+				}
+			}
+			// Rejecting foreign monitoring storage must not prevent local effects.
+			a := &fakeEngine{state: map[string]bool{}}
+			j := open(t, journal, a)
+			defer j.Close()
+			v := link("11111111111111111111111111111111", "10.0.0.1/30", "10.0.0.2/30")
+			execute(t, j, cmd("ensure", "ensure", v, 0), "remote", "verified")
+		})
+	}
+}
+
+func TestTelemetryEmptySQLiteInitialization(t *testing.T) {
+	ctx := context.Background()
 	journal := filepath.Join(t.TempDir(), "journal.db")
-	path := journal + ".telemetry"
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("sqlite", journal+".telemetry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Materialize a genuinely empty database on disk (no schema or
+	// application identity) rather than relying on a nonexistent path.
+	if _, err = db.Exec("VACUUM"); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s := openSpool(t, journal, 4096)
+	stats, err := s.Stats(ctx)
+	if err != nil || stats.Stream == "" || stats.LastSequence != 0 {
+		s.Close()
+		t.Fatal(stats, err)
+	}
+	stats, _, err = s.Append(ctx, fixtureObservation())
+	if err != nil || stats.QueuedBytes <= 1 {
+		s.Close()
+		t.Fatal("failed to seed owned data", stats, err)
+	}
+	// Even a matching v1 telemetry schema must not be used if the file has
+	// since acquired another application's independently assigned ID.
+	if _, err = s.db.Exec("PRAGMA application_id=123456"); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	s.Close()
+	if foreign, err := OpenTelemetrySpool(ctx, journal, "node-a", "epoch-a", 1); err == nil {
+		foreign.Close()
+		t.Fatal("foreign application identity accepted on reopen")
+	}
+	db, err = sql.Open("sqlite", journal+".telemetry")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err = db.Exec("CREATE TABLE foreign_data (value TEXT); INSERT INTO foreign_data VALUES('preserve');"); err != nil {
-		t.Fatal(err)
+	var id, version int
+	var stream string
+	var queued, dropped, sequence int64
+	if err = db.QueryRow("PRAGMA application_id").Scan(&id); err != nil || id != 123456 {
+		t.Fatal("foreign identity modified", id, err)
 	}
-	var before string
-	if err = db.QueryRow("PRAGMA journal_mode").Scan(&before); err != nil {
-		t.Fatal(err)
+	if err = db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 1 {
+		t.Fatal("foreign version modified", version, err)
 	}
-	if s, err := OpenTelemetrySpool(ctx, journal, "node-a", "epoch-a", 4096); err == nil {
-		s.Close()
-		t.Fatal("foreign SQLite database accepted")
+	if err = db.QueryRow("SELECT stream,queued_bytes,dropped,last_sequence FROM telemetry_identity").Scan(&stream, &queued, &dropped, &sequence); err != nil || stream != stats.Stream || queued != stats.QueuedBytes || dropped != stats.Dropped || sequence != stats.LastSequence {
+		t.Fatal("foreign spool accounting modified", stream, queued, dropped, sequence, err)
 	}
-	var after, value string
-	if err = db.QueryRow("PRAGMA journal_mode").Scan(&after); err != nil || after != before {
-		t.Fatalf("foreign DB journal mode changed from %s to %s: %v", before, after, err)
-	}
-	if err = db.QueryRow("SELECT value FROM foreign_data").Scan(&value); err != nil || value != "preserve" {
-		t.Fatal("foreign data changed", err)
+	var retained int64
+	if err = db.QueryRow("SELECT coalesce(sum(length(payload)),0) FROM telemetry_outbox").Scan(&retained); err != nil || retained != stats.QueuedBytes {
+		t.Fatal("foreign payload trimmed", retained, err)
 	}
 }

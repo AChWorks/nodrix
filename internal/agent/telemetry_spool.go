@@ -78,10 +78,20 @@ func (s *TelemetrySpool) init(ctx context.Context) error {
 	if err = tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
+	// NODRIX has not assigned an SQLite application_id to this spool
+	// schema. A nonzero ID independently identifies another application;
+	// do not claim it even if user_version or table names happen to match.
+	var applicationID int64
+	if err = tx.QueryRowContext(ctx, "PRAGMA application_id").Scan(&applicationID); err != nil {
+		return err
+	}
+	if applicationID != 0 {
+		return errors.New("foreign telemetry database application identity")
+	}
 	switch version {
 	case 0:
 		var count int
-		if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").Scan(&count); err != nil {
+		if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master").Scan(&count); err != nil {
 			return err
 		}
 		if count != 0 {
