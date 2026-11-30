@@ -105,7 +105,17 @@ func testNodeResourceHistory(t *testing.T, ctx context.Context, s *controller.St
 			t.Fatal("native capacity gauge unavailable", g)
 		}
 	}
-	t.Logf("actual native collector/mTLS/PostgreSQL CPU tick distribution and local loopback byte rates (including measured zero), path/RAM gauges, two exact source digests PASS")
+	zeroPolicy := evidence.ThresholdPolicy{Direction: "high", Trigger: 0, Recover: 0, Severity: "fixture"}
+	gauge, err := got.EvaluateGaugeThresholds(ctx, evidence.GaugeMetric{Kind: "memory_unavailable"}, zeroPolicy)
+	if err != nil || len(gauge.Assessments) != len(got.Observations) || gauge.DurationState != "not_measured" || gauge.Assessments[cpu.To].State != "breach" {
+		t.Fatal("native point gauge threshold", gauge, err)
+	}
+	network, err := got.EvaluateIntervalThreshold(ctx, evidence.NodeIntervalMetric{Interface: "lo", Counter: evidence.CounterMetric{Direction: "ingress", Counter: "bytes"}}, zeroPolicy)
+	if err != nil || network.Timeline.QualifiedIntervals != 1 || len(network.Timeline.Episodes) != 1 ||
+		got.References[network.Timeline.Episodes[0].OpenedAt].PayloadSHA256 != pubs[1].PayloadSHA256 {
+		t.Fatal("native interface threshold", network, err)
+	}
+	t.Logf("actual native collector/mTLS/PostgreSQL CPU tick distribution and local loopback byte rates, path/RAM gauges, two exact source digests PASS")
 
 	// Deterministic native order spans independent publication streams.
 	// Retention later removes the middle native position, never a zero fill.
@@ -148,6 +158,12 @@ func testNodeResourceHistory(t *testing.T, ctx context.Context, s *controller.St
 	if len(got.Analysis.CPU.Intervals) != 1 || got.Analysis.CPU.Intervals[0].Exclusion != "samples_not_adjacent" || got.Analysis.CPU.Intervals[0].Reading != nil {
 		t.Fatal("missing native sample fabricated coverage", got.Analysis.CPU)
 	}
+	cpuPolicy := evidence.ThresholdPolicy{Direction: "high", Trigger: .625, Recover: .5, OpenFor: 9 * time.Second, Severity: "fixture"}
+	cpuMetric := evidence.NodeIntervalMetric{CPU: "execution"}
+	noIncident, err := got.EvaluateIntervalThreshold(ctx, cpuMetric, cpuPolicy)
+	if err != nil || len(noIncident.Timeline.Episodes) != 0 || noIncident.Timeline.QualifiedIntervals != 0 {
+		t.Fatal("missing node acquisition opened incident", noIncident, err)
+	}
 	p2 := publish("node-analytics-b", 1, sample(2, 5*ns))
 	got = read(q)
 	if len(got.Analysis.CPU.Intervals) != 2 || len(got.Analysis.Network.Intervals) != 2 {
@@ -168,6 +184,12 @@ func testNodeResourceHistory(t *testing.T, ctx context.Context, s *controller.St
 		if network.Reading == nil || *(*network.Reading)[0].Ingress.Bytes.Delta != 100 || (*network.Reading)[0].Egress.Bytes.Delta != nil {
 			t.Fatal("network interval", network)
 		}
+	}
+	incident, err := got.EvaluateIntervalThreshold(ctx, cpuMetric, cpuPolicy)
+	if err != nil || len(incident.Timeline.Episodes) != 1 || incident.Timeline.Episodes[0].OpenElapsed.MinNS != 9*ns ||
+		incident.Timeline.Episodes[0].State != "unconfirmed" || incident.Timeline.Episodes[0].UnconfirmedReason != "unobserved_tail" ||
+		got.References[incident.Timeline.Episodes[0].OpenedAt].PayloadSHA256 != p3.PayloadSHA256 {
+		t.Fatal("late native threshold/provenance", incident, err)
 	}
 	// The snapshot is read-only and uses the same cancellation/scope
 	// contract as link history. Retention changes future coverage only.
@@ -196,6 +218,11 @@ func testNodeResourceHistory(t *testing.T, ctx context.Context, s *controller.St
 	if len(got.Analysis.CPU.Intervals) != 1 || got.Analysis.CPU.Intervals[0].Reading != nil || got.Analysis.CPU.Intervals[0].Exclusion != "samples_not_adjacent" {
 		t.Fatal("pruned sample fabricated coverage", got.Analysis.CPU)
 	}
+	afterPrune, err := got.EvaluateIntervalThreshold(ctx, cpuMetric, cpuPolicy)
+	if err != nil || len(afterPrune.Timeline.Episodes) != 0 || afterPrune.Timeline.QualifiedIntervals != 0 {
+		t.Fatal("pruned native incident evidence fabricated", afterPrune, err)
+	}
+	t.Log("advisory node gauges, qualified interval thresholds, duration bounds, incident provenance and retention reevaluation PASS")
 	var ack protocol.TelemetryPosition
 	if err = b.sync.request(ctx, "POST", "/v1/telemetry", p2, &ack); !errors.Is(err, httpStatus(409)) {
 		t.Fatal("pruned replay accepted", err)

@@ -30,8 +30,9 @@ type CounterObservationRef struct {
 }
 
 type CounterHistory struct {
-	Query CounterHistoryQuery
-	Epoch string
+	Query      CounterHistoryQuery
+	Epoch      string
+	SnapshotAt time.Time
 	// Streams are node-wide snapshot metadata, NOT resource-specific loss
 	// attribution. A pruned raw observation may no longer be retrievable.
 	Streams      []TelemetryStreamState
@@ -59,6 +60,7 @@ func (s *Store) ReadCounterHistory(ctx context.Context, q CounterHistoryQuery) (
 	if err != nil {
 		return CounterHistory{}, err
 	}
+	out.SnapshotAt = snapshot.SnapshotAt
 	out.Streams, out.References, out.Observations = snapshot.Streams, snapshot.References, snapshot.Observations
 	out.Analysis, err = evidence.AnalyzeLinkCounterHistory(ctx, out.Observations, q.Range)
 	if err != nil {
@@ -71,6 +73,7 @@ func (s *Store) ReadCounterHistory(ctx context.Context, q CounterHistoryQuery) (
 // analytical consumers. The resource-specific caller selects its type;
 // bytes are verified before decoding and scope is checked afterwards.
 type counterHistorySnapshot[T any] struct {
+	SnapshotAt   time.Time
 	Streams      []TelemetryStreamState
 	References   []CounterObservationRef
 	Observations []T
@@ -84,7 +87,7 @@ func readCounterSnapshot[T any](ctx context.Context, s *Store, nodeID, resource 
 	}
 	defer tx.Rollback(ctx)
 	var node string
-	if err = tx.QueryRow(ctx, "SELECT id FROM nodes WHERE id=$1", nodeID).Scan(&node); err != nil {
+	if err = tx.QueryRow(ctx, "SELECT id,clock_timestamp() FROM nodes WHERE id=$1", nodeID).Scan(&node, &out.SnapshotAt); err != nil {
 		return counterHistorySnapshot[T]{}, diagnostic.Wrap("counter_history.read_node", err)
 	}
 	rows, err := tx.Query(ctx, `SELECT stream,last_sequence,dropped,accepted_sequence,reported_at,pruned_count,last_pruned_at
@@ -153,6 +156,7 @@ type NodeResourceHistoryQuery struct {
 type NodeResourceHistory struct {
 	Query        NodeResourceHistoryQuery
 	Epoch        string
+	SnapshotAt   time.Time
 	Streams      []TelemetryStreamState
 	References   []CounterObservationRef
 	Observations []evidence.NodeResourceEvidence
@@ -178,5 +182,5 @@ func (s *Store) ReadNodeResourceHistory(ctx context.Context, q NodeResourceHisto
 	if err != nil {
 		return NodeResourceHistory{}, diagnostic.Wrap("node_history.analyze", err)
 	}
-	return NodeResourceHistory{Query: q, Epoch: s.epoch, Streams: snapshot.Streams, References: snapshot.References, Observations: snapshot.Observations, Analysis: analysis}, nil
+	return NodeResourceHistory{Query: q, Epoch: s.epoch, SnapshotAt: snapshot.SnapshotAt, Streams: snapshot.Streams, References: snapshot.References, Observations: snapshot.Observations, Analysis: analysis}, nil
 }

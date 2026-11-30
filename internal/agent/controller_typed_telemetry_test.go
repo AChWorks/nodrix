@@ -173,6 +173,26 @@ func testTypedTelemetryHistory(t *testing.T, ctx context.Context, s *controller.
 		counter.References[0].PayloadSHA256 != pubs[2].PayloadSHA256 {
 		t.Fatal("typed history contaminated native analytics", err)
 	}
+	if runtime.Fence == nil {
+		t.Fatal("Backhaul managed intent missing")
+	}
+	expect := evidence.RuntimeExpectation{Node: b.id, Epoch: "epoch-a", Resource: bh.Key(), Fence: *runtime.Fence, SpecSHA256: runtime.SpecSHA256, BackhaulRole: bh.Backhaul.Role, RequireUDP: bh.Backhaul.UDP}
+	health, err := s.ReadRuntimeHealthHistory(ctx, expect, time.Minute)
+	if err != nil || len(health.Observations) != 1 {
+		t.Fatal("retained Backhaul health", health, err)
+	}
+	row := health.Observations[0]
+	// Fixture has no verified main PID. Do not certify its listeners
+	// or treat a recent receipt as proof of source freshness.
+	if row.Reference.PayloadSHA256 != pubs[1].PayloadSHA256 || row.Local.State != "unknown" ||
+		row.Local.PeerState != "unmeasured" || row.Local.ServiceState != "unmeasured" || row.Receipt.State != "recent" {
+		t.Fatal("Backhaul runtime scope/provenance", row)
+	}
+	expect.Fence++
+	health, err = s.ReadRuntimeHealthHistory(ctx, expect, time.Minute)
+	if err != nil || len(health.Observations) != 1 || health.Observations[0].Local.Reason != "managed_intent_mismatch_or_unavailable" {
+		t.Fatal("stale runtime intent qualified", health, err)
+	}
 	q.Resource = node.Resource
 	if _, err = s.ReadCounterHistory(ctx, q); err == nil {
 		t.Fatal("node evidence admitted as managed STL rate history")
@@ -249,6 +269,10 @@ func testTypedTelemetryHistory(t *testing.T, ctx context.Context, s *controller.
 		t.Fatal("mixed rows survived expiry")
 	}
 	request(pubs[0], 409)
+	health, err = s.ReadRuntimeHealthHistory(ctx, expect, time.Minute)
+	if err != nil || len(health.Observations) != 0 {
+		t.Fatal("retained runtime history survived pruning", health, err)
+	}
 	var pruned int64
 	if err = db.QueryRow(ctx, "SELECT accepted_sequence,pruned_count FROM telemetry_streams WHERE node=$1 AND epoch=$2 AND stream=$3", b.id, "epoch-a", prev.Stream).Scan(&accepted, &pruned); err != nil ||
 		accepted != 3 || pruned != 3 {

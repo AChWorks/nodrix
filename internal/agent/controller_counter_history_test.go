@@ -125,6 +125,31 @@ func testCentralCounterHistory(t *testing.T, ctx context.Context, s *controller.
 		}
 	}
 	checkFull(complete)
+	policy := evidence.ThresholdPolicy{Direction: "high", Trigger: 50, Recover: 25, OpenFor: 6 * time.Second, Severity: "fixture"}
+	metric := evidence.CounterMetric{Direction: "ingress", Counter: "bytes"}
+	threshold, err := complete.EvaluateIntervalThreshold(ctx, metric, policy)
+	if err != nil || len(threshold.Timeline.Episodes) != 1 || threshold.Timeline.Episodes[0].State != "open" ||
+		threshold.Timeline.Episodes[0].OpenElapsed.MinNS != 6*ns ||
+		complete.References[threshold.Timeline.Episodes[0].OpenedAt].PayloadSHA256 != p3.PayloadSHA256 {
+		t.Fatal("retained STL threshold duration/provenance", threshold, err)
+	}
+	expect := evidence.RuntimeExpectation{Node: b.id, Epoch: "epoch-a", Resource: resource, Fence: 5, SpecSHA256: protocol.Digest([]byte("counter-spec"))}
+	checkRuntime := func(ctx context.Context) {
+		t.Helper()
+		v, err := s.ReadRuntimeHealthHistory(ctx, expect, time.Minute)
+		if err != nil || v.SnapshotAt.IsZero() || len(v.Observations) != 3 {
+			t.Fatal("STL runtime history", v, err)
+		}
+		for _, row := range v.Observations {
+			raw, ok := row.Observation.(evidence.ManagedLinkEvidence)
+			if !ok || row.Local.State != "local_not_ready" || row.Local.PeerState != "unmeasured" || row.Local.ServiceState != "unmeasured" ||
+				row.Receipt.State != "recent" || !row.Receipt.ReceivedAt.Equal(row.Reference.ReceivedAt) ||
+				!row.Receipt.EvaluatedAt.Equal(v.SnapshotAt) || raw.ObservedAt.Year() != 1970 {
+				t.Fatal("receipt freshness/local evidence conflated", row)
+			}
+		}
+	}
+	checkRuntime(ctx)
 	// Exact typed raw evidence, original publication identity and receipt
 	// time, including raw nanoseconds not present in PG time indexes.
 	pubs := map[string]map[int64]protocol.TelemetryPublication{
@@ -171,6 +196,9 @@ func testCentralCounterHistory(t *testing.T, ctx context.Context, s *controller.
 		t.Fatal("analytics waits for authority/stream row locks", err)
 	}
 	checkFull(v)
+	runtimeCtx, runtimeCancel := context.WithTimeout(ctx, time.Second)
+	checkRuntime(runtimeCtx)
+	runtimeCancel()
 	if err = hold.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -248,6 +276,14 @@ AND wait_event_type='Lock' AND query_start >= $1 AND query LIKE 'SELECT stream,s
 		t.Fatal(got.err)
 	}
 	checkFull(got.v)
+	still, err := got.v.EvaluateIntervalThreshold(ctx, metric, policy)
+	if err != nil || len(still.Timeline.Episodes) != 1 {
+		t.Fatal("old consistent snapshot lost threshold evidence", still, err)
+	}
+	freshThreshold, err := read().EvaluateIntervalThreshold(ctx, metric, policy)
+	if err != nil || len(freshThreshold.Timeline.Episodes) != 0 || freshThreshold.Timeline.QualifiedIntervals != 0 {
+		t.Fatal("pruned native position fabricated incident", freshThreshold, err)
+	}
 	after := read()
 	unknown(after)
 	if len(after.Observations) != 2 || state(after, p2.Stream).PrunedCount != 1 || state(after, p2.Stream).AcceptedSequence != 1 {
