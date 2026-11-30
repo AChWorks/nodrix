@@ -217,3 +217,51 @@ func TestNativeSTLPassiveEvidence(t *testing.T) {
 		}
 	}
 }
+
+// Optional local state is decoded alongside counters from the same
+// identity-verified native row; malformed/missing fields do not
+// fabricate administrative down or change effect/lineage predicates.
+func TestNativeLinkOperationalState(t *testing.T) {
+	for _, backend := range []string{"gre", "ipip"} {
+		for _, tc := range []struct {
+			name, flags, oper string
+			wantAdmin         *bool
+			wantOper          string
+		}{
+			{"up and unknown", `["UP","LOWER_UP"]`, `"UNKNOWN"`, boolPtrForNativeTest(true), "UNKNOWN"},
+			{"down", `["NOARP"]`, `"DOWN"`, boolPtrForNativeTest(false), "DOWN"},
+			{"observed empty flags", `[]`, `"DORMANT"`, boolPtrForNativeTest(false), "DORMANT"},
+			{"missing", "", "", nil, ""},
+			{"null", `null`, `null`, nil, ""},
+			{"malformed flag", `["UP",null]`, `"UP"`, nil, "UP"},
+			{"malformed flags", `false`, `42`, nil, ""},
+			{"future state", `["UP","FUTURE_FLAG"]`, `"FUTURE_STATE"`, boolPtrForNativeTest(true), "FUTURE_STATE"},
+		} {
+			t.Run(backend+"/"+tc.name, func(t *testing.T) {
+				status, k, v := nativeEvidenceFixture(t, backend, `{"rx":{"bytes":0}}`)
+				k.Flags, k.OperState = json.RawMessage(tc.flags), json.RawMessage(tc.oper)
+				o := nativeLinkObservation(status, &k, v, "digest")
+				r := o.PassiveLink
+				if !o.Present || !o.Owned || !o.Exact || r == nil || r.Ingress.Bytes == nil || *r.Ingress.Bytes != 0 ||
+					(r.AdminUp == nil) != (tc.wantAdmin == nil) || (r.AdminUp != nil && *r.AdminUp != *tc.wantAdmin) || r.OperState != tc.wantOper {
+					t.Fatalf("invalid optional local state projection: %+v", r)
+				}
+				raw, err := json.Marshal(r)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var round NativeLinkReading
+				if err = json.Unmarshal(raw, &round); err != nil || (round.AdminUp == nil) != (tc.wantAdmin == nil) ||
+					(round.AdminUp != nil && *round.AdminUp != *tc.wantAdmin) || round.OperState != tc.wantOper {
+					t.Fatal("optional state lost across JSON", string(raw), err)
+				}
+				k.Index = json.RawMessage("7")
+				if o = nativeLinkObservation(status, &k, v, "digest"); !o.Exact || o.PassiveLink != nil {
+					t.Fatal("local state attributed to mismatched native identity", o)
+				}
+			})
+		}
+	}
+}
+
+func boolPtrForNativeTest(v bool) *bool { return &v }

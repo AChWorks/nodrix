@@ -29,6 +29,7 @@ func testCentralCounterHistory(t *testing.T, ctx context.Context, s *controller.
 	const ns = int64(time.Second)
 	q := controller.CounterHistoryQuery{Node: b.id, Resource: resource, Range: evidence.CounterRange{BootID: "fixture-boot", NetworkNamespace: "net:[9]", FromNS: ns, UntilNS: 10 * ns}}
 	ptr := func(v uint64) *uint64 { return &v }
+	adminUp := false
 	sample := func(seq uint64, start, end int64, value uint64) evidence.ManagedLinkEvidence {
 		fence := int64(5)
 		// Regressed wall clock and submicrosecond precision. These are
@@ -41,7 +42,7 @@ func testCentralCounterHistory(t *testing.T, ctx context.Context, s *controller.
 			CounterSeries: "native-series", CounterSequence: seq, BootID: q.Range.BootID, NetworkNamespace: q.Range.NetworkNamespace,
 			CounterWindow: &evidence.BootTimeWindow{StartNS: start, EndNS: end}, LocalState: "verified", PeerState: "unmeasured",
 			Reading: &engine.NativeLinkReading{Source: engine.LinuxStats64Source, ArtifactSHA256: protocol.Digest([]byte("artifact")), Interface: "fixture", IfIndex: 5,
-				Ingress: engine.DirectionCounters{Bytes: ptr(value)}, Egress: engine.DirectionCounters{Bytes: ptr(0)}},
+				Ingress: engine.DirectionCounters{Bytes: ptr(value)}, Egress: engine.DirectionCounters{Bytes: ptr(0)}, AdminUp: &adminUp, OperState: "UNKNOWN"},
 		}
 	}
 	publication := func(stream string, seq int64, v evidence.ManagedLinkEvidence) protocol.TelemetryPublication {
@@ -96,7 +97,9 @@ func testCentralCounterHistory(t *testing.T, ctx context.Context, s *controller.
 	publish(p3, 200)
 	initial := read()
 	unknown(initial)
-	if len(initial.Observations) != 1 || initial.Analysis.Samples[0].Predecessor != "not_retained" {
+	if len(initial.Observations) != 1 || initial.Analysis.Samples[0].Predecessor != "not_retained" ||
+		initial.Observations[0].Reading == nil || initial.Observations[0].Reading.AdminUp == nil ||
+		*initial.Observations[0].Reading.AdminUp || initial.Observations[0].Reading.OperState != "UNKNOWN" {
 		t.Fatal(initial)
 	}
 	publish(p1, 200)

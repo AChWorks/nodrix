@@ -189,11 +189,16 @@ func testBackhaulReleaseLoopback(t *testing.T, profile string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ok, detail := inspectBackhaulListeners(string(raw), srv, server.Process.Pid)
+	reading, ok, detail := readBackhaulListeners(string(raw), srv, server.Process.Pid)
 	if !ok || !strings.Contains(detail, "control and entry listeners verified") {
 		t.Fatal("actual socket readback:", detail)
 	}
-	t.Log("actual native listener readback:", detail)
+	if !reading.Complete || reading.Control.State != "verified" || reading.EntryTCP.State != "verified" ||
+		!reading.Control.OwnedMatch || !reading.EntryTCP.OwnedMatch ||
+		(srv.Backhaul.UDP && (reading.EntryUDP.State != "verified" || !reading.EntryUDP.OwnedMatch)) {
+		t.Fatalf("actual typed socket evidence: %+v", reading)
+	}
+	t.Log("actual native listener readback:", detail, "typed control/TCP/UDP", reading.Control.State, reading.EntryTCP.State, reading.EntryUDP.State)
 }
 
 func verifyBackhaulEcho(t *testing.T, ctx context.Context, family, entryAddr string, payload []byte) {

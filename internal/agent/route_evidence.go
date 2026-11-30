@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"time"
 
@@ -32,7 +31,7 @@ func (j *Journal) ObserveManagedRoute(ctx context.Context, v protocol.Resource) 
 		return out, nil
 	}
 	defer unlock()
-	fence, reason, err := j.routeObservationIntent(ctx, v)
+	fence, _, reason, err := j.managedObservationIntent(ctx, v, "stale_route_intent")
 	out.Fence, out.Reason = fence, reason
 	if err != nil || reason != "" {
 		return out, err
@@ -53,52 +52,4 @@ func (j *Journal) ObserveManagedRoute(ctx context.Context, v protocol.Resource) 
 		out.Reason = "adapter_observation_failed"
 	}
 	return out, err
-}
-
-func (j *Journal) routeObservationIntent(ctx context.Context, v protocol.Resource) (*int64, string, error) {
-	tx, err := j.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, "journal_unavailable", err
-	}
-	defer tx.Rollback()
-	s, err := readState(ctx, tx, v.Key())
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, "not_managed", nil
-	}
-	if err != nil {
-		return nil, "journal_unavailable", err
-	}
-	fence := &s.Fence
-	if s.Pending.Valid {
-		return fence, "pending_effect", nil
-	}
-	if !s.Managed {
-		return fence, "not_managed", nil
-	}
-	if !sameSpec(s.Spec, v) {
-		return fence, "stale_route_intent", nil
-	}
-	// Reuse the same unresolved dependency checks as admission without
-	// reserving claims or requiring externally provisioned links/sources
-	// to become managed resources.
-	pending, err := pendingLinkDependency(ctx, tx, v.Route.LinkID)
-	if err != nil {
-		return fence, "journal_unavailable", err
-	}
-	if pending {
-		return fence, "pending_dependency", nil
-	}
-	for _, ip := range []string{v.Route.Source, v.Route.Destination} {
-		pending, err := pendingAddressDependency(ctx, tx, ip)
-		if err != nil {
-			return fence, "journal_unavailable", err
-		}
-		if pending {
-			return fence, "pending_dependency", nil
-		}
-	}
-	if err = tx.Commit(); err != nil {
-		return fence, "journal_unavailable", err
-	}
-	return fence, "", nil
 }

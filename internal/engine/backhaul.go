@@ -299,121 +299,162 @@ func observedBind(network, endpoint string) (claim string, scoped bool) {
 
 var listenerPID = regexp.MustCompile(`pid=([0-9]+),`)
 
-func soleListenerPID(line string, pid int) bool {
-	matches := listenerPID.FindAllStringSubmatch(line, -1)
-	if len(matches) == 0 {
-		return false
-	}
-	for _, m := range matches {
-		if m[1] != strconv.Itoa(pid) {
-			return false
-		}
-	}
-	return true
-}
-
+// The effect readback and the advisory runtime reader share the same
+// inspection, including ownership checks and the native socket parser.
+// Only effect readback is allowed to establish durable absence.
 func inspectBackhaulListeners(raw string, v protocol.Resource, pid int) (bool, string) {
-	control := bindClaim("tcp", v.Backhaul.Tunnel)
-	expected := map[string]bool{control: false, bindClaim("tcp", v.Backhaul.Entry): false}
-	if v.Backhaul.UDP {
-		expected[bindClaim("udp", v.Backhaul.Entry)] = false
-	}
-	for _, line := range strings.Split(raw, "\n") {
-		f := strings.Fields(line)
-		if len(f) < 6 {
-			continue
-		}
-		k, scoped := observedBind(f[0], f[4])
-		if k == "" {
-			continue
-		}
-		for want := range expected {
-			if !BindClaimsOverlap(want, k) {
-				continue
-			}
-			if !soleListenerPID(line, pid) {
-				return false, "required endpoint overlaps a foreign or unverified listener"
-			}
-			if want != k || scoped {
-				return false, "listener bind scope differs from configured endpoint"
-			}
-			expected[want] = true
-		}
-	}
-	if !expected[control] {
-		return false, "control listener absent"
-	}
-	for k, ok := range expected {
-		if k != control && !ok {
-			return true, "control listener verified; required entry listener absent, peer handshake and service reachability not measured"
-		}
-	}
-	return true, "control and entry listeners verified; peer payload and address-family reachability not measured"
+	_, ok, detail := readBackhaulListeners(raw, v, pid)
+	return ok, detail
 }
 
-func (b Backhaul) listeners(ctx context.Context, v protocol.Resource, pid int) (bool, string, error) {
-	if v.Backhaul.Role != "server" {
-		return true, "client process running; peer connection not measured", nil
+func (b Backhaul) listeners(ctx context.Context, v protocol.Resource, pid int) (*BackhaulListenerEvidence, bool, string, error) {
+	if v.Backhaul.Role != protocol.BackhaulServer {
+		return nil, true, "client process running; peer connection not measured", nil
 	}
 	out, e := exec.CommandContext(ctx, b.SS, "-H", "-lntup").Output()
 	if e != nil {
-		return false, "", e
+		return nil, false, "", e
 	}
-	ok, detail := inspectBackhaulListeners(string(out), v, pid)
-	return ok, detail, nil
+	reading, ok, detail := readBackhaulListeners(string(out), v, pid)
+	return &reading, ok, detail, nil
 }
+
 func (b Backhaul) Inspect(ctx context.Context, v protocol.Resource) (Observation, error) {
 	return b.inspect(ctx, v, syncDir)
 }
 
 func (b Backhaul) inspect(ctx context.Context, v protocol.Resource, syncDirectory func(string) error) (Observation, error) {
-	dir, unit := b.instance(v)
-	p, e := b.unit(ctx, unit, dir)
-	if e != nil {
-		return Observation{}, e
+	if syncDirectory == nil {
+		return Observation{}, errors.New("Backhaul effect readback requires absence durability verification")
 	}
-	removing, e := b.removal(v, dir)
+	o, _, err := b.readback(ctx, v, syncDirectory)
+	return o, err
+}
+
+// ObserveBackhaulRuntime never uses the effect readback as an admission
+// receipt. It does not fsync the absence boundary, start/stop processes,
+// probe a peer, or read socket state from a different ownership check.
+func (b Backhaul) ObserveBackhaulRuntime(ctx context.Context, v protocol.Resource) (BackhaulRuntimeReading, error) {
+	if v.Engine != "backhaul" || v.Validate() != nil {
+		return BackhaulRuntimeReading{}, errors.New("valid Backhaul resource required")
+	}
+	_, reading, err := b.readback(ctx, v, nil)
+	if err != nil && ctx.Err() != nil && !errors.Is(err, ctx.Err()) {
+		err = errors.Join(ctx.Err(), err)
+	}
+	return reading, err
+}
+
+// A nil syncDirectory is exclusively the advisory path. Its Observation
+// is never returned to effect callers; visible absence is not durable absence.
+func (b Backhaul) readback(ctx context.Context, v protocol.Resource, syncDirectory func(string) error) (Observation, BackhaulRuntimeReading, error) {
+	dir, unit := b.instance(v)
+	advisory := syncDirectory == nil
+	return readBackhaulRuntime(ctx, v, dir, unit, b, advisory, func() error {
+		if advisory {
+			return checkBackhaulVisibleAbsence(dir, 0)
+		}
+		return confirmBackhaulAbsence(dir, 0, syncDirectory)
+	})
+}
+
+// Native I/O is supplied by the existing adapter. The shared decision
+// path can be tested independently of a privileged installed systemd
+// instance, without substituting a second implementation or bypassing
+// production ownership and durability checks.
+type backhaulReadbackSource interface {
+	unit(context.Context, string, string) (map[string]string, error)
+	removal(protocol.Resource, string) (*backhaulRemoval, error)
+	files(protocol.Resource, string) (bool, error)
+	pidOwns(int, string) error
+	listeners(context.Context, protocol.Resource, int) (*BackhaulListenerEvidence, bool, string, error)
+}
+
+func readBackhaulRuntime(ctx context.Context, v protocol.Resource, dir, unit string, source backhaulReadbackSource, advisory bool, checkAbsence func() error) (Observation, BackhaulRuntimeReading, error) {
+	r := BackhaulRuntimeReading{
+		Role: v.Backhaul.Role, ConfigurationState: "unknown", ProcessState: "unknown",
+	}
+	fail := func(stage string, err error) (Observation, BackhaulRuntimeReading, error) {
+		r.Reason = stage
+		return Observation{}, r, err
+	}
+	p, e := source.unit(ctx, unit, dir)
 	if e != nil {
-		return Observation{}, e
+		return fail("unit_identity_unverified", e)
+	}
+	r.UnitActiveState, r.UnitFileState = p["ActiveState"], p["UnitFileState"]
+	removing, e := source.removal(v, dir)
+	if e != nil {
+		return fail("removal_state_unverified", e)
 	}
 	pid, e := strconv.Atoi(p["MainPID"])
 	if e != nil {
-		return Observation{}, e
+		return fail("main_pid_unavailable", e)
+	}
+	if pid >= 0 {
+		r.MainPID = &pid
+	}
+	if pid == 0 {
+		r.ProcessState = "no_main_pid"
+	}
+	verifyProcess := func() error {
+		if pid > 0 {
+			if e := source.pidOwns(pid, dir); e != nil {
+				return e
+			}
+			r.ProcessState = "verified"
+		}
+		return nil
 	}
 	if removing != nil {
-		if pid > 0 {
-			if e = b.pidOwns(pid, dir); e != nil {
-				return Observation{}, e
-			}
+		r.ConfigurationState = "removing"
+		if e = verifyProcess(); e != nil {
+			return fail("process_identity_unverified", e)
 		}
-		return Observation{Present: true, Owned: true, Detail: "owned Backhaul removal incomplete; explicit remove required"}, nil
+		return Observation{Present: true, Owned: true, Detail: "owned Backhaul removal incomplete; explicit remove required"}, r, nil
 	}
-	exists, e := b.files(v, dir)
+	exists, e := source.files(v, dir)
 	if e != nil {
-		return Observation{}, e
+		return fail("configuration_unverified", e)
 	}
 	if !exists {
+		r.ConfigurationState = "absent"
 		if !backhaulStopped(p) {
-			return Observation{Present: true, Detail: "unit exists without owned configuration"}, nil
+			return Observation{Present: true, Detail: "unit exists without owned configuration"}, r, nil
 		}
-		if e = confirmBackhaulAbsence(dir, 0, syncDirectory); e != nil {
-			return Observation{}, e
+		if e = checkAbsence(); e != nil {
+			r.ConfigurationState = "unknown"
+			return fail("configuration_absence_unverified", e)
 		}
-		return Observation{Exact: true, Detail: "Backhaul configuration and removal proof durably absent; no active/enabled instance"}, nil
-	}
-	if pid > 0 {
-		if e = b.pidOwns(pid, dir); e != nil {
-			return Observation{}, e
+		if advisory {
+			return Observation{}, r, nil
 		}
+		return Observation{Exact: true, Detail: "Backhaul configuration and removal proof durably absent; no active/enabled instance"}, r, nil
 	}
-	if p["ActiveState"] != "active" || p["UnitFileState"] != "enabled" || pid <= 0 {
-		return Observation{Present: true, Owned: true, Detail: "owned configuration verified; service not active/enabled"}, nil
+	r.ConfigurationState = "verified"
+	if e = verifyProcess(); e != nil {
+		return fail("process_identity_unverified", e)
 	}
-	ok, detail, e := b.listeners(ctx, v, pid)
+	ready := p["ActiveState"] == "active" && p["UnitFileState"] == "enabled" && pid > 0
+	if !ready {
+		// A locally verified process can have sockets even if its unit is
+		// disabled or transitioning. Observe them only in the advisory path;
+		// preserve the old effect readback predicate and reason.
+		if advisory && pid > 0 {
+			r.Listeners, _, _, e = source.listeners(ctx, v, pid)
+			if e != nil {
+				return fail("listener_inventory_unavailable", e)
+			}
+		}
+		return Observation{Present: true, Owned: true, Detail: "owned configuration verified; service not active/enabled"}, r, nil
+	}
+	var ok bool
+	var detail string
+	r.Listeners, ok, detail, e = source.listeners(ctx, v, pid)
 	if e != nil {
-		return Observation{}, e
+		return fail("listener_inventory_unavailable", e)
 	}
-	return Observation{Present: true, Exact: ok, Owned: true, Detail: detail}, nil
+	return Observation{Present: true, Exact: ok, Owned: true, Detail: detail}, r, nil
 }
 func (b Backhaul) Claims(v protocol.Resource) []string {
 	if v.Backhaul.Role != "server" {
