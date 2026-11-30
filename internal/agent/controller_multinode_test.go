@@ -375,4 +375,7 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 	t.Run("history_retention", func(t *testing.T) {
 		testHistoryRetention(t, ctx, s, a, b)
 	})
+	t.Run("central_counter_history", func(t *testing.T) {
+		testCentralCounterHistory(t, ctx, s, a, b)
+	})
 }
