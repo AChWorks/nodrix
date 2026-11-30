@@ -25,6 +25,73 @@ func (p RetentionPolicy) Validate() error {
 	return nil
 }
 
+// selectRetentionStream locks one eligible stream, or returns pgx.ErrNoRows.
+// Keep the normal path on the existing global receipt index. Under contention
+// walk ordered, bounded working sets, not the whole history or one lock per
+// observation. A cursor is local to this batch; later sweeps start fresh.
+func selectRetentionStream(ctx context.Context, tx pgx.Tx, epoch string, cutoff time.Time) (string, string, error) {
+	var node, stream string
+	var received time.Time
+	var sequence int64
+	var locked bool
+	err := tx.QueryRow(ctx, `SELECT o.node,o.stream,o.received_at,o.sequence,COALESCE(available.locked,false)
+FROM (
+ SELECT node,stream,received_at,sequence FROM telemetry_observations
+ WHERE epoch=$1 AND received_at<$2
+ ORDER BY received_at,node,stream,sequence LIMIT 1
+) o
+LEFT JOIN LATERAL (
+ SELECT true AS locked FROM telemetry_streams st
+ WHERE st.node=o.node AND st.epoch=$1 AND st.stream=o.stream
+ FOR UPDATE OF st SKIP LOCKED
+) available ON true`, epoch, cutoff).Scan(&node, &stream, &received, &sequence, &locked)
+	if err != nil {
+		return "", "", diagnostic.Wrap("retention.select_stream", err)
+	}
+	if locked {
+		return node, stream, nil
+	}
+	// Skip the first busy stream for this batch. Seek past each page's
+	// complete last receipt key using the existing ordered index. Small
+	// initial pages avoid scanning a long history for sparse contention;
+	// grow the working batch to amortize round trips in dense contention.
+	// These sizes bound only transient query work, never eligible history
+	// or stream count. The caller's existing context governs the search.
+	skipNode, skipStream := node, stream
+	cursorNode, cursorStream := node, stream
+	for pageRows := int64(128); ; {
+		err = tx.QueryRow(ctx, `WITH page AS MATERIALIZED (
+ SELECT node,stream,received_at,sequence FROM telemetry_observations
+ WHERE epoch=$1 AND received_at<$2
+ AND (received_at,node,stream,sequence)>($3,$4,$5,$6)
+ AND (node,stream)<>($7,$8)
+ ORDER BY received_at,node,stream,sequence LIMIT $9
+), chosen AS MATERIALIZED (
+ SELECT st.node,st.stream
+ FROM (SELECT node,stream,min(received_at) AS oldest FROM page GROUP BY node,stream) o
+ JOIN telemetry_streams st ON st.node=o.node AND st.epoch=$1 AND st.stream=o.stream
+ ORDER BY o.oldest,st.node,st.stream
+ LIMIT 1 FOR UPDATE OF st SKIP LOCKED
+), tail AS (
+ SELECT received_at,node,stream,sequence FROM page
+ ORDER BY received_at DESC,node DESC,stream DESC,sequence DESC LIMIT 1
+)
+SELECT tail.received_at,tail.node,tail.stream,tail.sequence,
+ chosen.node IS NOT NULL,COALESCE(chosen.node,''),COALESCE(chosen.stream,'')
+FROM tail LEFT JOIN chosen ON true`, epoch, cutoff, received, cursorNode, cursorStream, sequence, skipNode, skipStream, pageRows).
+			Scan(&received, &cursorNode, &cursorStream, &sequence, &locked, &node, &stream)
+		if err != nil {
+			return "", "", diagnostic.Wrap("retention.select_available_stream", err)
+		}
+		if locked {
+			return node, stream, nil
+		}
+		if pageRows < 4096 {
+			pageRows *= 2
+		}
+	}
+}
+
 // PruneTelemetryBatch removes at most batchRows expired rows from one
 // stream. Lock only that stream, using the same serialization boundary as
 // acceptance, including exact retained retries. Never acquire a node
@@ -40,18 +107,12 @@ func (s *Store) PruneTelemetryBatch(ctx context.Context, cutoff time.Time, batch
 		return 0, diagnostic.Wrap("retention.begin", err)
 	}
 	defer tx.Rollback(ctx)
-	var node, stream string
-	err = tx.QueryRow(ctx, `SELECT st.node,st.stream
-FROM telemetry_observations o
-JOIN telemetry_streams st USING(node,epoch,stream)
-WHERE o.epoch=$1 AND o.received_at<$2
-ORDER BY o.received_at,o.node,o.stream,o.sequence
-LIMIT 1 FOR UPDATE OF st SKIP LOCKED`, s.epoch, cutoff).Scan(&node, &stream)
+	node, stream, err := selectRetentionStream(ctx, tx, s.epoch, cutoff)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil
 	}
 	if err != nil {
-		return 0, diagnostic.Wrap("retention.select_stream", err)
+		return 0, err
 	}
 	if err = requireDurableCommit(ctx, tx); err != nil {
 		return 0, diagnostic.Wrap("retention.durable_commit_policy", err)

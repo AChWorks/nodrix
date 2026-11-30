@@ -427,4 +427,144 @@ func testHistoryRetention(t *testing.T, ctx context.Context, s *controller.Store
 		t.Fatal("retention blocked later management", err)
 	}
 	t.Log("real PG/mTLS + owner Unix socket: populated migration, exact raw pages/tied keys/deleted cursor, receipt-time retention, busy stream skip, atomic failure/cancel, management independence, worker drain, pruned frontier/reopen PASS")
+	t.Run("same_node_contention", func(t *testing.T) { testRetentionManyStreams(t, ctx, s, db) })
+}
+
+// Direct SQL supplies only disposable metadata. Authenticated publication,
+// retry and management are covered by the preceding real mTLS matrix.
+func testRetentionManyStreams(t *testing.T, ctx context.Context, s *controller.Store, db *pgx.Conn) {
+	t.Helper()
+	const node = "retention-contention-fixture"
+	cutoff := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO nodes(id,certificate,join_digest,join_expires) VALUES($1,$1,$1,now())", node)
+	defer func() {
+		clean, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		for _, q := range []string{"DELETE FROM telemetry_observations WHERE node=$1", "DELETE FROM telemetry_streams WHERE node=$1", "DELETE FROM nodes WHERE id=$1"} {
+			if _, err := db.Exec(clean, q, node); err != nil {
+				t.Error("retention fixture cleanup", err)
+				break
+			}
+		}
+	}()
+	exec(`INSERT INTO telemetry_streams(node,epoch,stream,last_sequence,accepted_sequence) VALUES
+($1,'epoch-a','a-busy',4096,4096),($1,'epoch-a','b-busy',2048,2048),($1,'epoch-a','c-next',3,3),
+($1,'epoch-a','d-tied',1,1),($1,'epoch-a','e-fresh',1,1),($1,'epoch-a','f-empty',0,0),($1,'other-epoch','a-busy',1,1)`, node)
+	exec(`INSERT INTO telemetry_observations(node,epoch,stream,sequence,resource,started_at,observed_at,received_at,payload,payload_sha256)
+SELECT $1,'epoch-a',stream,n,'fixture',receipt,receipt,receipt,convert_to('fixture','UTF8'),$4
+FROM (VALUES ('a-busy',4096,$2::timestamptz),('b-busy',2048,$3::timestamptz)) AS fixture(stream,count,receipt)
+CROSS JOIN LATERAL generate_series(1,fixture.count) n`, node, cutoff.Add(-4*time.Hour), cutoff.Add(-3*time.Hour), protocol.Digest([]byte("fixture")))
+	exec(`INSERT INTO telemetry_observations(node,epoch,stream,sequence,resource,started_at,observed_at,received_at,payload,payload_sha256)
+SELECT $1,epoch,stream,seq,'fixture',receipt,receipt,receipt,convert_to('fixture','UTF8'),$5
+FROM (VALUES ('epoch-a','c-next',1,$2::timestamptz),('epoch-a','c-next',2,$2),('epoch-a','c-next',3,$3::timestamptz),
+ ('epoch-a','d-tied',1,$2),('epoch-a','e-fresh',1,$3),('other-epoch','a-busy',1,$4::timestamptz)) AS fixture(epoch,stream,seq,receipt)`, node, cutoff.Add(-2*time.Hour), cutoff, cutoff.Add(-5*time.Hour), protocol.Digest([]byte("fixture")))
+	read, err := pgx.Connect(ctx, os.Getenv("NODRIX_TEST_PG_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Close(ctx)
+	check := func(epoch, stream string, wantRows, wantMin, wantPruned, wantAccepted int64) {
+		t.Helper()
+		var rows, min, pruned, accepted int64
+		if err := read.QueryRow(ctx, `SELECT count(o.sequence),COALESCE(min(o.sequence),0),st.pruned_count,st.accepted_sequence
+FROM telemetry_streams st LEFT JOIN telemetry_observations o USING(node,epoch,stream)
+WHERE st.node=$1 AND st.epoch=$2 AND st.stream=$3 GROUP BY st.pruned_count,st.accepted_sequence`, node, epoch, stream).Scan(&rows, &min, &pruned, &accepted); err != nil {
+			t.Fatal(err)
+		}
+		if rows != wantRows || min != wantMin || pruned != wantPruned || accepted != wantAccepted {
+			t.Fatalf("stream %s/%s rows=%d min=%d pruned=%d accepted=%d; want %d/%d/%d/%d", epoch, stream, rows, min, pruned, accepted, wantRows, wantMin, wantPruned, wantAccepted)
+		}
+	}
+	prune := func(batch, want int64) {
+		t.Helper()
+		n, err := s.PruneTelemetryBatch(ctx, cutoff, batch)
+		if err != nil || n != want {
+			t.Fatal("contention prune", n, want, err)
+		}
+	}
+	lock, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Rollback(ctx)
+	if _, err = lock.Exec(ctx, "SELECT stream FROM telemetry_streams WHERE node=$1 AND epoch='epoch-a' AND stream IN ('a-busy','b-busy') FOR UPDATE", node); err != nil {
+		t.Fatal(err)
+	}
+	// Force multiple ordered fallback pages across a busy backlog. Its selected row must be the
+	// only new stream lock, even while the subsequent delete is blocked.
+	t.Run("fallback_lock_scope", func(t *testing.T) {
+		hold, err := read.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer hold.Rollback(ctx)
+		if _, err = hold.Exec(ctx, "LOCK TABLE telemetry_observations IN SHARE MODE"); err != nil {
+			t.Fatal(err)
+		}
+		pctx, cancel := context.WithCancel(ctx)
+		type result struct {
+			n   int64
+			err error
+		}
+		done := make(chan result, 1)
+		go func() { n, err := s.PruneTelemetryBatch(pctx, cutoff, 1); done <- result{n, err} }()
+		finished := false
+		defer func() {
+			cancel()
+			if !finished {
+				<-done
+			}
+		}()
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			var waiting bool
+			if err = hold.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='relation'
+ AND database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND relation='telemetry_observations'::regclass
+ AND mode='RowExclusiveLock' AND NOT granted)`).Scan(&waiting); err != nil {
+				t.Fatal(err)
+			}
+			if waiting {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("fallback delete wait not observed")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if _, err = hold.Exec(ctx, "SELECT stream FROM telemetry_streams WHERE node=$1 AND epoch='epoch-a' AND stream='d-tied' FOR UPDATE NOWAIT", node); err != nil {
+			t.Fatal("fallback locked unrelated sibling", err)
+		}
+		cancel()
+		got := <-done
+		finished = true
+		if got.n != 0 || got.err == nil {
+			t.Fatal("canceled fallback committed", got)
+		}
+	})
+	check("epoch-a", "c-next", 3, 1, 0, 3)
+	prune(1, 1)
+	check("epoch-a", "c-next", 2, 2, 1, 3)
+	check("epoch-a", "d-tied", 1, 1, 0, 1)
+	prune(1, 1)
+	check("epoch-a", "c-next", 1, 3, 2, 3)
+	prune(1, 1)
+	check("epoch-a", "d-tied", 0, 0, 1, 1)
+	prune(1, 0)
+	check("epoch-a", "a-busy", 4096, 1, 0, 4096)
+	check("epoch-a", "b-busy", 2048, 1, 0, 2048)
+	check("epoch-a", "e-fresh", 1, 1, 0, 1)
+	check("epoch-a", "f-empty", 0, 0, 0, 0)
+	check("other-epoch", "a-busy", 1, 1, 0, 1)
+	if err = lock.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	prune(17, 17)
+	check("epoch-a", "a-busy", 4079, 18, 17, 4096)
+	t.Log("retention contention: same-node backlogs, paged fallback, sibling lock independence, deterministic ties, exact cutoff/epoch/frontier, resumed progress PASS")
 }
