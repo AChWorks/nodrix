@@ -25,6 +25,7 @@ type ResourceReading[T any] struct {
 type NodeResourceEvidence struct {
 	Node             string                              `json:"node"`
 	Epoch            string                              `json:"epoch"`
+	Resource         string                              `json:"resource"`
 	StartedAt        time.Time                           `json:"started_at"`
 	ObservedAt       time.Time                           `json:"observed_at"`
 	BootID           ResourceReading[string]             `json:"boot_id"`

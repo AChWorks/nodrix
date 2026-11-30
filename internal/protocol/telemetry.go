@@ -3,6 +3,7 @@ package protocol
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 )
 
 // TelemetryPosition identifies an exact publication or a status-only
@@ -41,3 +42,29 @@ func (p TelemetryPublication) Validate() error {
 	}
 	return nil
 }
+
+// The resource namespace identifies the observation kind without rewriting
+// legacy STL payloads or duplicating the discriminator in stored metadata.
+// Node resources have a singleton advisory key scoped by node and epoch.
+const (
+	TelemetrySTL          = "stl"
+	TelemetryBackhaul     = "backhaul"
+	TelemetryNode         = "node"
+	TelemetryNodeResource = "node:resources"
+)
+
+func TelemetryKind(resource string) string {
+	switch {
+	case strings.HasPrefix(resource, "stl:") && ValidSTLLinkID(strings.TrimPrefix(resource, "stl:")):
+		return TelemetrySTL
+	case strings.HasPrefix(resource, "backhaul:") && ValidID(strings.TrimPrefix(resource, "backhaul:")):
+		return TelemetryBackhaul
+	case resource == TelemetryNodeResource:
+		return TelemetryNode
+	default:
+		return ""
+	}
+}
+
+// Implemented intake types, not an engine/host health or version claim.
+func TelemetryKinds() []string { return []string{TelemetrySTL, TelemetryBackhaul, TelemetryNode} }

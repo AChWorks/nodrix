@@ -220,7 +220,7 @@ func (s *Store) Enqueue(ctx context.Context, c protocol.Command, actor string) e
 	return diagnostic.Wrap("enqueue.commit", tx.Commit(ctx))
 }
 func (s *Store) Poll(ctx context.Context, node string, report protocol.PollRequest) (protocol.PollResult, error) {
-	result := protocol.PollResult{Version: protocol.Version, Epoch: s.epoch, Commands: []protocol.Command{}}
+	result := protocol.PollResult{Version: protocol.Version, Epoch: s.epoch, Commands: []protocol.Command{}, TelemetryKinds: protocol.TelemetryKinds()}
 	if report.Validate() != nil || report.Node != node || report.Epoch != s.epoch {
 		return result, diagnostic.Known("poll.validate", "denied", ErrDenied)
 	}

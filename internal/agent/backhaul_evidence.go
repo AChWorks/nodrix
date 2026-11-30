@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -16,9 +18,8 @@ import (
 // native I/O. It observes only local runtime state; no peer/service probe,
 // operation, scheduler or public route is added.
 func (j *Journal) ObserveManagedBackhaul(ctx context.Context, v protocol.Resource) (out evidence.ManagedBackhaulEvidence, err error) {
-	out = evidence.ManagedBackhaulEvidence{Node: j.node, Epoch: j.epoch, Resource: v.Key(),
-		StartedAt: time.Now().UTC(), PeerState: "unmeasured", ServiceState: "unmeasured"}
-	defer func() { out.ObservedAt = time.Now().UTC() }()
+	out = j.beginBackhaulEvidence(v.Key())
+	defer func() { finishBackhaulEvidence(&out, err) }()
 	if v.Engine != "backhaul" || v.Validate() != nil {
 		out.Reason = "invalid_backhaul_intent"
 		return out, errors.New("valid managed Backhaul intent required")
@@ -54,4 +55,55 @@ func (j *Journal) ObserveManagedBackhaul(ctx context.Context, v protocol.Resourc
 		}
 	}
 	return out, err
+}
+
+func (j *Journal) beginBackhaulEvidence(key string) evidence.ManagedBackhaulEvidence {
+	return evidence.ManagedBackhaulEvidence{Node: j.node, Epoch: j.epoch, Resource: key,
+		StartedAt: time.Now().UTC(), PeerState: "unmeasured", ServiceState: "unmeasured"}
+}
+
+func finishBackhaulEvidence(out *evidence.ManagedBackhaulEvidence, err error) {
+	out.ObservedAt = time.Now().UTC()
+	if err != nil {
+		detail := diagnostic.Describe(err)
+		out.Failure = &detail
+	}
+}
+
+// Select the current local managed intent by key, never a desired
+// Controller spec or a cached config. The existing observer rechecks
+// the exact digest and pending dependencies under its own locks.
+// This preliminary read does not hold a transaction across native I/O.
+func (j *Journal) observeManagedBackhaulKey(ctx context.Context, key string) (out evidence.ManagedBackhaulEvidence, err error) {
+	out = j.beginBackhaulEvidence(key)
+	start := out.StartedAt
+	defer func() {
+		out.StartedAt = start
+		if out.ObservedAt.IsZero() {
+			finishBackhaulEvidence(&out, err)
+		}
+	}()
+	if protocol.TelemetryKind(key) != protocol.TelemetryBackhaul {
+		out.Reason = "invalid_backhaul_intent"
+		return out, errors.New("valid managed Backhaul key required")
+	}
+	var raw []byte
+	err = j.db.QueryRowContext(ctx, "SELECT spec FROM resources WHERE key=? AND managed=1", key).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		out.Reason = "not_managed"
+		return out, nil
+	}
+	if err != nil {
+		out.Reason = "journal_unavailable"
+		return out, sqliteFailure("observation.backhaul.select_intent", err)
+	}
+	var v protocol.Resource
+	if err = json.Unmarshal(raw, &v); err != nil || v.Key() != key || v.Validate() != nil {
+		out.Reason = "invalid_managed_spec"
+		if err == nil {
+			err = errors.New("invalid managed Backhaul specification")
+		}
+		return out, diagnostic.Wrap("observation.backhaul.decode_intent", err)
+	}
+	return j.ObserveManagedBackhaul(ctx, v)
 }

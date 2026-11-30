@@ -5,60 +5,191 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"slices"
 	"time"
+
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/evidence"
+	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
-// The existing managed-link observer remains the only native counter
-// producer. Sequential keyset traversal avoids a fleet-sized snapshot
-// or concurrent native inspections, and yields between acquisitions.
-type TelemetryCollector struct {
-	j       *Journal
-	spool   *TelemetrySpool
-	delay   time.Duration
-	timeout time.Duration
+// Additional sources are operator-selected. Existing telemetry settings
+// keep the STL-only behavior; an empty node selection measures CPU, RAM,
+// swap and network without unsolicited filesystem discovery.
+type NodeResourceSelection struct {
+	FilesystemPaths []string `json:"filesystem_paths,omitempty"`
+}
+type TelemetrySources struct {
+	STLLinks        *bool                  `json:"stl_links,omitempty"`
+	BackhaulRuntime bool                   `json:"backhaul_runtime,omitempty"`
+	NodeResources   *NodeResourceSelection `json:"node_resources,omitempty"`
 }
 
-func NewTelemetryCollector(j *Journal, spool *TelemetrySpool, delay, timeout time.Duration) (*TelemetryCollector, error) {
+type nodeAcquisition struct {
+	sample evidence.NodeResourceEvidence
+	err    error
+}
+
+// One scheduling loop, spool and sender. Managed sources use fair keyset
+// traversal and the actual existing observers. Node I/O can block inside
+// the kernel: keep at most one independent acquisition/result slot so it
+// cannot stall other resource sampling or management shutdown. That slot
+// owns only read-only native inputs, never the Journal or SQLite spool.
+// Run/step have one scheduler owner.
+type TelemetryCollector struct {
+	j           *Journal
+	spool       *TelemetrySpool
+	delay       time.Duration
+	timeout     time.Duration
+	sources     TelemetrySources
+	observeNode func(context.Context, string, string, []string) (evidence.NodeResourceEvidence, error)
+	nodePending <-chan nodeAcquisition
+	nodeContext context.Context
+	stlEnabled  bool
+}
+
+func NewTelemetryCollector(j *Journal, spool *TelemetrySpool, delay, timeout time.Duration, sources TelemetrySources) (*TelemetryCollector, error) {
 	if j == nil || spool == nil || spool.node != j.node || spool.epoch != j.epoch || delay <= 0 || timeout <= 0 {
 		return nil, errors.New("matching telemetry spool and positive sample delay and timeout required")
 	}
-	return &TelemetryCollector{j, spool, delay, timeout}, nil
+	// The acquisition goroutine only receives immutable owned paths.
+	if sources.NodeResources != nil {
+		sources.NodeResources = &NodeResourceSelection{FilesystemPaths: slices.Clone(sources.NodeResources.FilesystemPaths)}
+	}
+	return &TelemetryCollector{j: j, spool: spool, delay: delay, timeout: timeout, sources: sources, observeNode: observeNativeNodeResources, stlEnabled: sources.STLLinks == nil || *sources.STLLinks}, nil
 }
 
-func (j *Journal) nextManagedLink(ctx context.Context, after string) (string, error) {
+func (j *Journal) nextManagedTelemetryKey(ctx context.Context, after, lower, upper string) (string, error) {
 	var key string
-	err := j.db.QueryRowContext(ctx, "SELECT key FROM resources WHERE managed=1 AND key> ? AND key >= 'stl:' AND key < 'stl;' ORDER BY key LIMIT 1", after).Scan(&key)
-	if errors.Is(err, sql.ErrNoRows) && after != "" {
-		return j.nextManagedLink(ctx, "")
-	}
+	err := j.db.QueryRowContext(ctx, "SELECT key FROM resources WHERE managed=1 AND key>? AND key>=? AND key<? ORDER BY key LIMIT 1", after, lower, upper).Scan(&key)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
 	return key, err
 }
 
-// step advances on an acquired key even when its observation or spool
-// fails, so a single unhealthy resource cannot starve its siblings.
-// Storage is independent of the acquisition deadline: persist the
-// producer's explicit unknown/gap evidence if still running. The local
-// spool uses the worker context and its own SQLite coordination.
-func (c *TelemetryCollector) step(ctx context.Context, after string) (next string, stats TelemetryStats, lost bool, err error) {
-	readCtx, cancel := context.WithTimeout(ctx, c.timeout)
-	key, err := c.j.nextManagedLink(readCtx, after)
-	if err != nil || key == "" {
-		cancel()
-		return after, stats, false, err
+// Backhaul keys, the node singleton, and STL keys occupy disjoint sorted
+// ranges. Each selection uses indexed queries, not a fleet-sized queue.
+// A pending node acquisition is temporarily skipped, not duplicated.
+func (c *TelemetryCollector) nextKey(ctx context.Context, after string) (string, error) {
+	pick := func(after string) (string, error) {
+		if c.sources.BackhaulRuntime && after < "backhaul;" {
+			key, err := c.j.nextManagedTelemetryKey(ctx, after, "backhaul:", "backhaul;")
+			if err != nil || key != "" {
+				return key, err
+			}
+		}
+		if c.sources.NodeResources != nil && c.nodePending == nil && after < protocol.TelemetryNodeResource {
+			return protocol.TelemetryNodeResource, nil
+		}
+		if !c.stlEnabled {
+			return "", nil
+		}
+		return c.j.nextManagedTelemetryKey(ctx, after, "stl:", "stl;")
 	}
-	observation, observeErr := c.j.ObserveManagedLink(readCtx, key)
-	cancel()
+	key, err := pick(after)
+	if err == nil && key == "" && after != "" {
+		return pick("")
+	}
+	return key, err
+}
+
+// Publish a completed acquisition even when its own observation timeout
+// elapsed. Use the worker context for the independent spool. No raw
+// native/driver error text is logged; typed causes remain in process.
+func (c *TelemetryCollector) appendObservation(ctx context.Context, key string, sample evidence.TelemetrySample, observeErr error) (TelemetryStats, bool, error) {
 	if observeErr != nil && ctx.Err() == nil {
-		slog.Warn("telemetry observation incomplete", "node", c.j.node, "resource", key, "reason", observation.Reason, "error", observeErr.Error())
+		attrs := []any{"node", c.j.node, "resource", key}
+		slog.WarnContext(ctx, "telemetry observation incomplete", append(attrs, diagnostic.Describe(observeErr).Attrs()...)...)
 	}
 	if ctx.Err() != nil {
-		return key, stats, false, ctx.Err()
+		return TelemetryStats{}, false, ctx.Err()
 	}
-	stats, lost, err = c.spool.Append(ctx, observation)
+	stats, lost, err := c.spool.Append(ctx, sample)
+	return stats, lost, sqliteFailure("telemetry.append", err)
+}
+
+func (c *TelemetryCollector) step(ctx context.Context, after string) (next string, stats TelemetryStats, lost bool, err error) {
+	if err = ctx.Err(); err != nil {
+		return after, stats, false, err
+	}
+	if c.nodePending != nil {
+		select {
+		case completed := <-c.nodePending:
+			c.nodePending, c.nodeContext = nil, nil
+			stats, lost, err = c.appendObservation(ctx, protocol.TelemetryNodeResource, completed.sample, completed.err)
+			// Keep managed traversal position: a completed node result is not
+			// another selection from the keyset.
+			return after, stats, lost, err
+		default:
+			// A deadline is not a native result. Diagnose the outstanding
+			// acquisition once, without fabricating a sample or retrying
+			// a syscall which the kernel has not yet returned.
+			if c.nodeContext != nil {
+				select {
+				case <-c.nodeContext.Done():
+					// Normal completion also cancels this context after
+					// putting its result in the slot. Only report an
+					// actual deadline, not that normal cancellation.
+					if errors.Is(c.nodeContext.Err(), context.DeadlineExceeded) {
+						slog.WarnContext(ctx, "node telemetry acquisition deadline elapsed; awaiting native result", "node", c.j.node, "resource", protocol.TelemetryNodeResource)
+					}
+					c.nodeContext = nil
+				default:
+				}
+			}
+		}
+	}
+	readCtx, cancel := context.WithTimeout(ctx, c.timeout)
+	key, err := c.nextKey(readCtx, after)
+	if err != nil || key == "" {
+		cancel()
+		// Node evidence is independent of the management journal. A
+		// failed managed-key lookup must not starve it; still report the
+		// actual lookup failure and retry that cursor on later steps.
+		if err != nil && c.sources.NodeResources != nil && c.nodePending == nil && ctx.Err() == nil {
+			c.startNode(ctx)
+		}
+		return after, stats, false, sqliteFailure("telemetry.select_resource", err)
+	}
+	if key == protocol.TelemetryNodeResource {
+		cancel()
+		c.startNode(ctx)
+		return key, stats, false, nil
+	}
+	var sample evidence.TelemetrySample
+	var observeErr error
+	switch protocol.TelemetryKind(key) {
+	case protocol.TelemetrySTL:
+		sample, observeErr = c.j.ObserveManagedLink(readCtx, key)
+	case protocol.TelemetryBackhaul:
+		sample, observeErr = c.j.observeManagedBackhaulKey(readCtx, key)
+	default:
+		cancel()
+		return key, stats, false, errors.New("unknown managed telemetry key")
+	}
+	cancel()
+	stats, lost, err = c.appendObservation(ctx, key, sample, observeErr)
 	return key, stats, lost, err
+}
+
+// Own one acquisition until the real result arrives. Never start a
+// replacement merely because its deadline elapsed. The buffered result
+// channel permits a late kernel return after shutdown without touching
+// the collector, journal, spool, or a closed channel.
+func (c *TelemetryCollector) startNode(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	readCtx, cancel := context.WithTimeout(ctx, c.timeout)
+	result := make(chan nodeAcquisition, 1)
+	c.nodePending, c.nodeContext = result, readCtx
+	observe, node, epoch, paths := c.observeNode, c.j.node, c.j.epoch, c.sources.NodeResources.FilesystemPaths
+	go func() {
+		defer cancel()
+		sample, err := observe(readCtx, node, epoch, paths)
+		result <- nodeAcquisition{sample: sample, err: err}
+	}()
 }
 
 func (c *TelemetryCollector) Run(ctx context.Context) {
@@ -68,12 +199,15 @@ func (c *TelemetryCollector) Run(ctx context.Context) {
 		next, stats, lost, err := c.step(ctx, after)
 		after = next
 		if err != nil && ctx.Err() == nil {
-			slog.Warn("telemetry collection or buffering unavailable", "node", c.j.node, "resource", next, "error", err.Error())
+			attrs := []any{"node", c.j.node, "resource", next}
+			slog.WarnContext(ctx, "telemetry collection or buffering unavailable", append(attrs, diagnostic.Describe(err).Attrs()...)...)
 		}
 		if lost && !reportedLoss {
 			slog.Warn("telemetry buffer budget exceeded; observations dropped", "node", c.j.node, "stream", stats.Stream, "last_sequence", stats.LastSequence, "dropped", stats.Dropped, "queued_bytes", stats.QueuedBytes)
 		}
-		if err == nil {
+		// An asynchronous launch/empty selection has no spool accounting.
+		// Do not reset loss suppression until an actual append succeeded.
+		if err == nil && stats.Stream != "" {
 			reportedLoss = lost
 		}
 		timer := time.NewTimer(c.delay)

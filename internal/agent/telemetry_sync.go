@@ -2,10 +2,13 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
+	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
@@ -52,6 +55,20 @@ func (s *Syncer) publishTelemetry(ctx context.Context, spool *TelemetrySpool, pr
 			return previous, errors.Join(conflictError(p), err, saveErr)
 		}
 		return previous, errors.Join(conflictError(p), err)
+	}
+	// The actual response remains authoritative. Advertisements only
+	// improve diagnosis of an unsupported mixed-version publication;
+	// they never skip/ACK a record, gate management or invent a rejection.
+	if errors.Is(err, httpStatus(422)) && p.Sequence > 0 {
+		if advertised := s.telemetryKinds.Load(); advertised != nil {
+			var id evidence.TelemetryIdentity
+			if json.Unmarshal(p.Observation, &id) == nil {
+				kind := protocol.TelemetryKind(id.Resource)
+				if kind != "" && kind != protocol.TelemetrySTL && !slices.Contains(*advertised, kind) {
+					err = fmt.Errorf("Controller did not advertise %s telemetry; inspect peer compatibility and rejection: %w", kind, err)
+				}
+			}
+		}
 	}
 	if err == nil && ack != p.TelemetryPosition {
 		err = errors.New("controller telemetry acknowledgment identity mismatch")

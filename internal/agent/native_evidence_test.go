@@ -310,7 +310,7 @@ func TestNativeManagedLinkCounterEvidence(t *testing.T) {
 			spool.Close()
 		}
 	}()
-	collector, err := NewTelemetryCollector(j, spool, time.Millisecond, 5*time.Second)
+	collector, err := NewTelemetryCollector(j, spool, time.Millisecond, 5*time.Second, TelemetrySources{})
 	if err != nil {
 		t.Fatal(err)
 	}

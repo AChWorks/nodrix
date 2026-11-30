@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
@@ -48,7 +47,7 @@ type CounterHistory struct {
 // The caller supplies the request/cancellation budget.
 func (s *Store) ReadCounterHistory(ctx context.Context, q CounterHistoryQuery) (CounterHistory, error) {
 	out := CounterHistory{Query: q, Epoch: s.epoch, Streams: []TelemetryStreamState{}, References: []CounterObservationRef{}, Observations: []evidence.ManagedLinkEvidence{}}
-	if !protocol.ValidID(q.Node) || !strings.HasPrefix(q.Resource, "stl:") || !protocol.ValidSTLLinkID(strings.TrimPrefix(q.Resource, "stl:")) {
+	if !protocol.ValidID(q.Node) || protocol.TelemetryKind(q.Resource) != protocol.TelemetrySTL {
 		return CounterHistory{}, errHistoryQuery
 	}
 	if err := q.Range.Validate(); err != nil {

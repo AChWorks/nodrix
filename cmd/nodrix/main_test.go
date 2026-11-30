@@ -14,11 +14,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
@@ -477,5 +479,75 @@ func TestOptionalRetentionConfig(t *testing.T) {
 				t.Fatal("unknown outer field accepted")
 			}
 		})
+	}
+}
+
+func TestTypedTelemetrySourceConfig(t *testing.T) {
+	for _, tc := range []struct {
+		raw                 string
+		node, backhaul, stl bool
+		paths               []string
+	}{
+		{`{"sample_delay":"2s","sample_timeout":"5s","buffer_bytes":4096}`, false, false, true, nil},
+		{`{"sample_delay":"2s","sample_timeout":"5s","buffer_bytes":4096,"backhaul_runtime":true,"node_resources":{"filesystem_paths":["/","/var/lib"]}}`, true, true, true, []string{"/", "/var/lib"}},
+		{`{"sample_delay":"2s","sample_timeout":"5s","buffer_bytes":4096,"stl_links":false,"node_resources":{}}`, true, false, false, nil},
+		{`{"sample_delay":"2s","sample_timeout":"5s","buffer_bytes":4096,"stl_links":false}`, false, false, false, nil},
+	} {
+		got, err := parseTelemetry(json.RawMessage(tc.raw))
+		if err != nil || got == nil || (got.NodeResources != nil) != tc.node || got.BackhaulRuntime != tc.backhaul ||
+			(got.STLLinks == nil || *got.STLLinks) != tc.stl {
+			t.Fatal("source selection", got, err)
+		}
+		if got.NodeResources != nil && !reflect.DeepEqual(got.NodeResources.FilesystemPaths, tc.paths) {
+			t.Fatal("filesystem selection", got.NodeResources)
+		}
+	}
+}
+
+// Opt-in native runtime fixture on the authorized worker. Proves the
+// actual config -> scheduler -> spool path on a management-only node.
+func TestNativeTypedTelemetryRuntime(t *testing.T) {
+	if os.Getenv("NODRIX_TEST_NATIVE_NODE_RESOURCES") != "1" {
+		t.Skip("requires explicit native host validation")
+	}
+	dir := t.TempDir()
+	socket := filepath.Join(dir, "s")
+	journal := filepath.Join(dir, "journal.db")
+	path := filepath.Join(dir, "agent.json")
+	writeConfig(t, path, map[string]any{
+		"node": "management-only", "epoch": "test-epoch", "journal": journal, "socket": socket,
+		"request_bytes": 65536, "effect_timeout": "1s",
+		"telemetry": map[string]any{"sample_delay": "20ms", "sample_timeout": "2s", "buffer_bytes": 1048576,
+			"stl_links": false, "node_resources": map[string]any{"filesystem_paths": []string{dir}}},
+	})
+	stop := startConfigAgent(t, path, socket)
+	defer stop()
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	u := url.URL{Scheme: "file", Path: journal + ".telemetry", RawQuery: "mode=ro"}
+	for {
+		db, err := sql.Open("sqlite", u.String())
+		var raw []byte
+		if err == nil {
+			err = db.QueryRow("SELECT payload FROM telemetry_outbox ORDER BY seq LIMIT 1").Scan(&raw)
+			db.Close()
+		}
+		if err == nil {
+			var id evidence.TelemetryIdentity
+			var sample evidence.NodeResourceEvidence
+			if json.Unmarshal(raw, &id) != nil || id.ValidatePayload(raw) != nil || id.Node != "management-only" ||
+				id.Resource != protocol.TelemetryNodeResource || json.Unmarshal(raw, &sample) != nil ||
+				sample.CPU.Value == nil || sample.Memory.Value == nil || sample.Network.Value == nil ||
+				len(sample.Filesystems) != 1 || sample.Filesystems[0].Path != dir || sample.Filesystems[0].Reading.Value == nil {
+				t.Fatal("native typed runtime spool evidence unavailable")
+			}
+			t.Log("actual configured management-only Agent, native node collection, typed durable spool and local management PASS")
+			return
+		}
+		select {
+		case <-deadline.C:
+			t.Fatal("native typed telemetry worker did not collect", err)
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
 }

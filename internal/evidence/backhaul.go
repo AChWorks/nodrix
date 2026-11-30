@@ -1,6 +1,7 @@
 package evidence
 
 import (
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/engine"
@@ -17,6 +18,7 @@ type ManagedBackhaulEvidence struct {
 	SpecSHA256   string                         `json:"spec_sha256,omitempty"`
 	StartedAt    time.Time                      `json:"started_at"`
 	ObservedAt   time.Time                      `json:"observed_at"`
+	Failure      *diagnostic.Details            `json:"failure,omitempty"`
 	Reason       string                         `json:"reason,omitempty"`
 	PeerState    string                         `json:"peer_state"`
 	ServiceState string                         `json:"service_state"`

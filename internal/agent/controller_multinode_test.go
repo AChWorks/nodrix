@@ -381,4 +381,7 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 	t.Run("management_health", func(t *testing.T) {
 		testManagementHealth(t, ctx, s, a, b)
 	})
+	t.Run("typed_telemetry", func(t *testing.T) {
+		testTypedTelemetryHistory(t, ctx, s, a, b)
+	})
 }

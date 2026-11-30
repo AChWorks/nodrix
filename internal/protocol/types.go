@@ -402,9 +402,10 @@ type NodeInventory struct {
 }
 
 type PollResult struct {
-	Version  int       `json:"version"`
-	Epoch    string    `json:"epoch"`
-	Commands []Command `json:"commands"`
+	Version        int       `json:"version"`
+	Epoch          string    `json:"epoch"`
+	Commands       []Command `json:"commands"`
+	TelemetryKinds []string  `json:"telemetry_kinds,omitempty"`
 }
 type LocalEvidence struct {
 	Command Command `json:"command"`

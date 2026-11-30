@@ -8,7 +8,6 @@ import (
 	"math"
 	"net/url"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
@@ -138,7 +137,7 @@ func parseHistory(node, epoch, raw string) (historyScope, historyCursor, int64, 
 		return scope, after, 0, errHistoryQuery
 	}
 	scope.Resource, scope.Stream, scope.Basis = v.Get("resource"), v.Get("stream"), v.Get("basis")
-	if scope.Resource != "" && (!strings.HasPrefix(scope.Resource, "stl:") || !protocol.ValidSTLLinkID(strings.TrimPrefix(scope.Resource, "stl:"))) ||
+	if scope.Resource != "" && protocol.TelemetryKind(scope.Resource) == "" ||
 		scope.Stream != "" && !protocol.ValidID(scope.Stream) {
 		return scope, after, 0, errHistoryQuery
 	}
