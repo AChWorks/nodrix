@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -311,8 +314,36 @@ func TestNativeManagedLinkCounterEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Explicitly opted-in, bounded private lab traffic BETWEEN the two
+	// acquisition passes. Default native fixture remains passive.
+	positiveResource := os.Getenv("NODRIX_TEST_NATIVE_COUNTER_PING_RESOURCE")
+	var positiveLink *protocol.Link
+	if positiveResource != "" {
+		for _, v := range specs {
+			if v.Key() == positiveResource {
+				positiveLink = v.Link
+			}
+		}
+		if positiveLink == nil {
+			t.Fatal("positive-load resource must be one of the exact lab specs")
+		}
+	}
 	cursor := ""
 	for i := 0; i < 2*len(specs); i++ {
+		if i == len(specs) && positiveLink != nil {
+			local, _ := netip.ParsePrefix(positiveLink.Local)
+			peer, _ := netip.ParsePrefix(positiveLink.Peer)
+			if !local.Addr().IsPrivate() || !peer.Addr().IsPrivate() || !local.Contains(peer.Addr()) {
+				t.Fatal("positive-load fixture requires the private lab link's peer")
+			}
+			// Eight IPv4 ICMP echo requests, 120 payload bytes each,
+			// bounded by the fixture context. No new listener or route.
+			raw, err := exec.CommandContext(ctx, "ping", "-4", "-n", "-I", local.Addr().String(), "-c", "8", "-i", "0.1", "-W", "1", "-s", "120", peer.Addr().String()).CombinedOutput()
+			if err != nil {
+				t.Fatalf("bounded private link fixture traffic: %v: %s", err, raw)
+			}
+			t.Logf("positive-load fixture ping: %s", raw)
+		}
 		var lost bool
 		cursor, _, lost, err = collector.step(ctx, cursor)
 		if err != nil || lost || cursor == "" {
@@ -347,6 +378,33 @@ func TestNativeManagedLinkCounterEvidence(t *testing.T) {
 			t.Fatalf("%s sample a=%+v b=%+v interval=%+v", v.Key(), a, b, got)
 		}
 		t.Logf("backend=%s interface=%s index=%d elapsed_ns=%+v ingress_delta_bytes=%d egress_delta_bytes=%d continuity=%s", v.Link.Backend, b.Reading.Interface, b.Reading.IfIndex, *got.Elapsed, *got.Ingress.Bytes.Delta, *got.Egress.Bytes.Delta, got.Continuity)
+		analysis, err := evidence.AnalyzeLinkCounterHistory(ctx, []evidence.ManagedLinkEvidence{b, a}, evidence.CounterRange{
+			BootID: a.BootID, NetworkNamespace: a.NetworkNamespace,
+			FromNS: a.CounterWindow.StartNS, UntilNS: b.CounterWindow.EndNS,
+		})
+		if err != nil || len(analysis.Intervals) != 1 || !reflect.DeepEqual(analysis.Intervals[0].Interval, got) ||
+			analysis.Ingress.Bytes.Delta != strconv.FormatUint(*got.Ingress.Bytes.Delta, 10) ||
+			analysis.Egress.Bytes.Delta != strconv.FormatUint(*got.Egress.Bytes.Delta, 10) ||
+			analysis.Ingress.Bytes.Elapsed == nil || *analysis.Ingress.Bytes.Elapsed != *got.Elapsed ||
+			analysis.Egress.Bytes.Elapsed == nil || *analysis.Egress.Bytes.Elapsed != *got.Elapsed {
+			t.Fatal("central analytical derivation differs from native evidence", analysis, err)
+		}
+		if positiveResource == v.Key() {
+			// All eight exchanges completed between acquisitions. Inner
+			// IPv4 header + ICMP header + payload = 148 bytes per packet.
+			// Background traffic can increase, never excuse missing
+			// expected counters. Not receiver application goodput.
+			const expectedBytes = 8 * (20 + 8 + 120)
+			if *got.Ingress.Bytes.Delta < expectedBytes || *got.Egress.Bytes.Delta < expectedBytes ||
+				got.Ingress.Packets.Delta == nil || *got.Ingress.Packets.Delta < 8 ||
+				got.Egress.Packets.Delta == nil || *got.Egress.Packets.Delta < 8 {
+				t.Fatal("native counters do not cover the completed fixture traffic", got)
+			}
+			t.Logf("positive-load native %s: expected >=%d bytes/8 packets each direction; ingress=%d bytes/%d packets, egress=%d bytes/%d packets, covered local bytes/s ingress=%.6f [%.6f,%.6f] egress=%.6f [%.6f,%.6f]",
+				v.Link.Backend, expectedBytes, *got.Ingress.Bytes.Delta, *got.Ingress.Packets.Delta, *got.Egress.Bytes.Delta, *got.Egress.Packets.Delta,
+				*analysis.Ingress.Bytes.PerSecond, *analysis.Ingress.Bytes.MinPerSecond, *analysis.Ingress.Bytes.MaxPerSecond,
+				*analysis.Egress.Bytes.PerSecond, *analysis.Egress.Bytes.MinPerSecond, *analysis.Egress.Bytes.MaxPerSecond)
+		}
 	}
 	stats, err := spool.Stats(ctx)
 	if err != nil || stats.Dropped != 0 || stats.QueuedBytes != 0 || stats.LastSequence != int64(2*len(specs)) {
