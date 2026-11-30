@@ -106,6 +106,10 @@ func TestBackhaulNativeSystemdLifecycle(t *testing.T) {
 		if e != nil || o.Present || !o.Exact {
 			t.Fatalf("foreign or unreadable fixture instance: %+v %v", o, e)
 		}
+		r, e := b.ObserveBackhaulRuntime(ctx, v)
+		if e != nil || r.ConfigurationState != "absent" || r.ProcessState != "no_main_pid" || r.Listeners != nil {
+			t.Fatalf("advisory visible absence: %+v %v", r, e)
+		}
 		v := v
 		t.Cleanup(func() {
 			c, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -150,6 +154,21 @@ func TestBackhaulNativeSystemdLifecycle(t *testing.T) {
 		t.Fatal("synthetic payload not verified")
 	}
 	echo(entryAddr)
+	for _, v := range []protocol.Resource{srv, cli} {
+		r, err := b.ObserveBackhaulRuntime(ctx, v)
+		if err != nil || r.ConfigurationState != "verified" || r.ProcessState != "verified" ||
+			r.MainPID == nil || *r.MainPID <= 0 || r.UnitActiveState != "active" {
+			t.Fatalf("native runtime evidence: %+v %v", r, err)
+		}
+		if v.Backhaul.Role == "server" {
+			if r.Listeners == nil || !r.Listeners.Complete || r.Listeners.Control.State != "verified" ||
+				r.Listeners.EntryTCP.State != "verified" || r.Listeners.EntryUDP.State != "not_applicable" {
+				t.Fatalf("native server socket evidence: %+v", r)
+			}
+		} else if r.Listeners != nil {
+			t.Fatal("client was assessed against server listener requirements")
+		}
+	}
 	t.Log("real systemd Backhaul server/client run under independent service UID; payload verified")
 	_, unit := b.instance(cli)
 	if _, e = b.control(ctx, "stop", unit); e != nil {
@@ -158,6 +177,10 @@ func TestBackhaulNativeSystemdLifecycle(t *testing.T) {
 	o, e := b.Inspect(ctx, cli)
 	if e != nil || !o.Present || !o.Owned || o.Exact {
 		t.Fatal("stopped owned instance not distinguished", o, e)
+	}
+	r, e := b.ObserveBackhaulRuntime(ctx, cli)
+	if e != nil || r.ConfigurationState != "verified" || r.ProcessState != "no_main_pid" || r.Listeners != nil {
+		t.Fatalf("stopped runtime evidence: %+v %v", r, e)
 	}
 	if e = b.Ensure(ctx, cli); e != nil {
 		t.Fatal("repair", e)
@@ -172,6 +195,10 @@ func TestBackhaulNativeSystemdLifecycle(t *testing.T) {
 	o, e = b.Inspect(ctx, cli)
 	if e != nil || o.Present || !o.Exact {
 		t.Fatal(o, e)
+	}
+	r, e = b.ObserveBackhaulRuntime(ctx, cli)
+	if e != nil || r.ConfigurationState != "absent" || r.ProcessState != "no_main_pid" {
+		t.Fatalf("removed runtime evidence: %+v %v", r, e)
 	}
 	o, e = b.Inspect(ctx, srv)
 	if e != nil || !o.Owned {

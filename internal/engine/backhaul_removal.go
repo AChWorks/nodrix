@@ -161,34 +161,36 @@ func (b Backhaul) removal(v protocol.Resource, dir string) (*backhaulRemoval, er
 	return readBackhaulRemoval(v, dir, b.Digest, 0)
 }
 
-// Visible absence is not sufficient after an interrupted unlink. Confirm
-// the instance and its removal proof are both absent across a successful
-// synchronization of their parent. Use this same boundary in removal and
-// independent readback, so reconciliation cannot commit durable SQLite
-// ownership changes based only on unsynchronized filesystem metadata.
-func confirmBackhaulAbsence(dir string, uid uint32, syncDirectory func(string) error) error {
-	root := filepath.Dir(dir)
-	if err := ownedDirBy(root, uid); err != nil {
+// This is only an advisory filesystem observation, not durable absence.
+func checkBackhaulVisibleAbsence(dir string, uid uint32) error {
+	if err := ownedDirBy(filepath.Dir(dir), uid); err != nil {
 		return err
 	}
-	checkAbsent := func() error {
-		for _, path := range []string{dir, removalPath(dir)} {
-			if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-				if err != nil {
-					return err
-				}
-				return ErrForeign
+	return checkBackhaulNamesAbsent(dir)
+}
+
+func checkBackhaulNamesAbsent(dir string) error {
+	for _, path := range []string{dir, removalPath(dir)} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			if err != nil {
+				return err
 			}
+			return ErrForeign
 		}
-		return nil
 	}
-	if err := checkAbsent(); err != nil {
+	return nil
+}
+
+// Visible absence is not enough for reconciliation: both names must be
+// absent across a successful parent-directory synchronization.
+func confirmBackhaulAbsence(dir string, uid uint32, syncDirectory func(string) error) error {
+	if err := checkBackhaulVisibleAbsence(dir, uid); err != nil {
 		return err
 	}
-	if err := syncDirectory(root); err != nil {
+	if err := syncDirectory(filepath.Dir(dir)); err != nil {
 		return fmt.Errorf("confirm Backhaul removal absence durability: %w", err)
 	}
-	return checkAbsent()
+	return checkBackhaulNamesAbsent(dir)
 }
 
 func finishBackhaulRemoval(v protocol.Resource, dir, binary string, uid uint32, remove, syncDirectory func(string) error) error {

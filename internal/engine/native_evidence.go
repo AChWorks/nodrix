@@ -19,12 +19,16 @@ type DirectionCounters struct {
 type NativeLinkReading struct {
 	Source string `json:"source"`
 	// ArtifactSHA256 identifies the STL artifact used to verify link identity.
-	ArtifactSHA256 string            `json:"artifact_sha256"`
-	Interface      string            `json:"interface"`
-	IfIndex        int               `json:"ifindex"`
-	MTUBytes       *int              `json:"mtu_bytes,omitempty"`
-	Ingress        DirectionCounters `json:"ingress"`
-	Egress         DirectionCounters `json:"egress"`
+	ArtifactSHA256 string `json:"artifact_sha256"`
+	Interface      string `json:"interface"`
+	IfIndex        int    `json:"ifindex"`
+	MTUBytes       *int   `json:"mtu_bytes,omitempty"`
+	// These are local Linux interface observations, not peer reachability.
+	// Nil/empty means unavailable; an observed false or UNKNOWN is evidence.
+	AdminUp   *bool             `json:"admin_up,omitempty"`
+	OperState string            `json:"oper_state,omitempty"`
+	Ingress   DirectionCounters `json:"ingress"`
+	Egress    DirectionCounters `json:"egress"`
 }
 
 // Preserve the existing status identity decoding contract. Do not use STL
@@ -49,6 +53,31 @@ func observedCounter(raw json.RawMessage) *uint64 {
 		return nil
 	}
 	return v
+}
+
+// Missing/malformed flags cannot become a false administrative state.
+func nativeAdminUp(raw json.RawMessage) *bool {
+	var flags []json.RawMessage
+	if json.Unmarshal(raw, &flags) != nil || flags == nil {
+		return nil
+	}
+	var up bool
+	for _, flag := range flags {
+		var name string
+		if json.Unmarshal(flag, &name) != nil || name == "" {
+			return nil
+		}
+		up = up || name == "UP"
+	}
+	return &up
+}
+
+func nativeOperState(raw json.RawMessage) string {
+	var state string
+	if json.Unmarshal(raw, &state) != nil {
+		return ""
+	}
+	return state
 }
 
 // Decode each optional layer independently. A malformed or absent field
@@ -107,6 +136,7 @@ func passiveNativeLink(status stlResult, k kernelLink, digest string) *NativeLin
 	return &NativeLinkReading{
 		Source: LinuxStats64Source, ArtifactSHA256: digest,
 		Interface: k.Name, IfIndex: *index, MTUBytes: positiveInt(k.MTU),
+		AdminUp: nativeAdminUp(k.Flags), OperState: nativeOperState(k.OperState),
 		Ingress: ingress, Egress: egress,
 	}
 }

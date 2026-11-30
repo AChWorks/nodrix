@@ -1,0 +1,162 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"testing"
+
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+func backhaulRuntimeSpec() protocol.Resource {
+	return protocol.Resource{Engine: "backhaul", Instance: "runtime", Backhaul: &protocol.Backhaul{
+		Role: "server", Transport: "tcp", Tunnel: "127.0.0.1:19000", Entry: "127.0.0.1:19001",
+		Backend: "localhost:19002", Credential: "fixture", UDP: true,
+	}}
+}
+
+func TestBackhaulRuntimeListenerEvidence(t *testing.T) {
+	v := backhaulRuntimeSpec()
+	control := "tcp LISTEN 0 8 127.0.0.1:19000 0.0.0.0:* users:((\"backhaul\",pid=123,fd=3))\n"
+	entry := "tcp LISTEN 0 8 127.0.0.1:19001 0.0.0.0:* users:((\"backhaul\",pid=123,fd=4))\n"
+	udp := "udp UNCONN 0 0 127.0.0.1:19001 0.0.0.0:* users:((\"backhaul\",pid=123,fd=5))\n"
+	foreign := "tcp LISTEN 0 8 *:19001 *:* users:((\"other\",pid=456,fd=3))\n"
+	unverified := "tcp LISTEN 0 8 127.0.0.1:19001 0.0.0.0:*\n"
+	for _, tc := range []struct {
+		name, raw                   string
+		complete, effectExact       bool
+		control, entryTCP, entryUDP string
+		entryMatch                  bool
+		entryReason                 string
+	}{
+		{"empty inventory", "", true, false, "absent", "absent", "absent", false, ""},
+		{"waiting entry", control, true, true, "verified", "absent", "absent", false, ""},
+		{"full socket state", control + entry + udp, true, true, "verified", "verified", "verified", true, ""},
+		{"missing UDP", control + entry, true, true, "verified", "verified", "absent", true, ""},
+		{"foreign alongside owned", control + entry + udp + foreign, true, false, "verified", "conflict", "verified", true, "foreign_or_shared_owner"},
+		{"owner unobservable", control + unverified, true, false, "verified", "unknown", "absent", false, "owner_unverified"},
+		{"unknown and owned", control + entry + unverified, true, false, "verified", "unknown", "absent", true, "owner_unverified"},
+		{"foreign overrides unknown", control + unverified + foreign, true, false, "verified", "conflict", "absent", false, "foreign_or_shared_owner"},
+		{"incomplete inventory", control + entry + "malformed\n", false, true, "unknown", "unknown", "unknown", true, "listener_inventory_incomplete"},
+		{"incomplete address", control + "tcp LISTEN 0 8 invalid *:*\n", false, true, "unknown", "unknown", "unknown", false, "listener_inventory_incomplete"},
+		{"known conflict in incomplete inventory", control + foreign + "malformed\n", false, false, "unknown", "conflict", "unknown", false, "foreign_or_shared_owner"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, exact, _ := readBackhaulListeners(tc.raw, v, 123)
+			if exact != tc.effectExact || got.Complete != tc.complete || got.Control.State != tc.control ||
+				got.EntryTCP.State != tc.entryTCP || got.EntryUDP.State != tc.entryUDP ||
+				got.EntryTCP.OwnedMatch != tc.entryMatch || got.EntryTCP.Reason != tc.entryReason {
+				t.Fatalf("readback=%+v exact=%t", got, exact)
+			}
+		})
+	}
+	v.Backhaul.UDP = false
+	got, exact, _ := readBackhaulListeners(control+entry, v, 123)
+	if !exact || !got.Complete || got.EntryUDP.State != "not_applicable" {
+		t.Fatalf("unrequested UDP became a requirement: %+v", got)
+	}
+}
+
+// A discriminating fixture for the actual shared decision path. The
+// native ownership/absence/ss functions remain separately exercised.
+type runtimeReadbackFixture struct {
+	props      map[string]string
+	exists     bool
+	removing   bool
+	faultStage string
+	fault      error
+	calls      []string
+	raw        string
+}
+
+func (f *runtimeReadbackFixture) step(stage string) error {
+	f.calls = append(f.calls, stage)
+	if f.faultStage == stage {
+		return f.fault
+	}
+	return nil
+}
+func (f *runtimeReadbackFixture) unit(context.Context, string, string) (map[string]string, error) {
+	return f.props, f.step("unit")
+}
+func (f *runtimeReadbackFixture) removal(protocol.Resource, string) (*backhaulRemoval, error) {
+	var r *backhaulRemoval
+	if f.removing {
+		r = &backhaulRemoval{}
+	}
+	return r, f.step("removal")
+}
+func (f *runtimeReadbackFixture) files(protocol.Resource, string) (bool, error) {
+	return f.exists, f.step("files")
+}
+func (f *runtimeReadbackFixture) pidOwns(int, string) error { return f.step("pid") }
+func (f *runtimeReadbackFixture) listeners(_ context.Context, v protocol.Resource, pid int) (*BackhaulListenerEvidence, bool, string, error) {
+	if err := f.step("listeners"); err != nil {
+		return nil, false, "", err
+	}
+	if v.Backhaul.Role == "client" {
+		return nil, true, "client process running; peer connection not measured", nil
+	}
+	r, ok, detail := readBackhaulListeners(f.raw, v, pid)
+	return &r, ok, detail, nil
+}
+
+func TestBackhaulSharedRuntimeReadback(t *testing.T) {
+	ctx := context.Background()
+	v := backhaulRuntimeSpec()
+	fault := errors.New("fixture failure")
+	control := "tcp LISTEN 0 8 127.0.0.1:19000 0.0.0.0:* users:((\"backhaul\",pid=123,fd=3))\n"
+	for _, tc := range []struct {
+		name, active, enabled, pid        string
+		exists, removing, advisory        bool
+		faultStage                        string
+		wantPresent, wantExact, wantOwned bool
+		config, process, reason           string
+		listeners                         bool
+		calls                             []string
+	}{
+		{"legacy waiting entry", "active", "enabled", "123", true, false, false, "", true, true, true, "verified", "verified", "", true, []string{"unit", "removal", "files", "pid", "listeners"}},
+		{"advisory waiting entry", "active", "enabled", "123", true, false, true, "", true, true, true, "verified", "verified", "", true, []string{"unit", "removal", "files", "pid", "listeners"}},
+		{"legacy disabled active", "active", "disabled", "123", true, false, false, "", true, false, true, "verified", "verified", "", false, []string{"unit", "removal", "files", "pid"}},
+		{"advisory disabled active", "active", "disabled", "123", true, false, true, "", true, false, true, "verified", "verified", "", true, []string{"unit", "removal", "files", "pid", "listeners"}},
+		{"owned stopped", "inactive", "enabled", "0", true, false, true, "", true, false, true, "verified", "no_main_pid", "", false, []string{"unit", "removal", "files"}},
+		{"removal pending", "active", "enabled", "123", false, true, true, "", true, false, true, "removing", "verified", "", false, []string{"unit", "removal", "pid"}},
+		{"unit without configuration", "active", "enabled", "123", false, false, true, "", true, false, false, "absent", "unknown", "", false, []string{"unit", "removal", "files"}},
+		{"legacy durable absence", "inactive", "disabled", "0", false, false, false, "", false, true, false, "absent", "no_main_pid", "", false, []string{"unit", "removal", "files", "absence"}},
+		{"advisory visible absence", "inactive", "disabled", "0", false, false, true, "", false, false, false, "absent", "no_main_pid", "", false, []string{"unit", "removal", "files", "absence"}},
+		{"failed absence", "inactive", "disabled", "0", false, false, true, "absence", false, false, false, "unknown", "no_main_pid", "configuration_absence_unverified", false, []string{"unit", "removal", "files", "absence"}},
+		{"failed unit", "active", "enabled", "123", true, false, true, "unit", false, false, false, "unknown", "unknown", "unit_identity_unverified", false, []string{"unit"}},
+		{"failed files", "active", "enabled", "123", true, false, true, "files", false, false, false, "unknown", "unknown", "configuration_unverified", false, []string{"unit", "removal", "files"}},
+		{"unverified pid", "active", "enabled", "123", true, false, true, "pid", false, false, false, "verified", "unknown", "process_identity_unverified", false, []string{"unit", "removal", "files", "pid"}},
+		{"failed socket inventory", "active", "enabled", "123", true, false, true, "listeners", false, false, false, "verified", "verified", "listener_inventory_unavailable", false, []string{"unit", "removal", "files", "pid", "listeners"}},
+		{"missing pid", "active", "enabled", "", true, false, true, "", false, false, false, "unknown", "unknown", "main_pid_unavailable", false, []string{"unit", "removal"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &runtimeReadbackFixture{props: map[string]string{"ActiveState": tc.active, "UnitFileState": tc.enabled, "MainPID": tc.pid},
+				exists: tc.exists, removing: tc.removing, faultStage: tc.faultStage, fault: fault, raw: control}
+			o, r, err := readBackhaulRuntime(ctx, v, "fixture-dir", "fixture-unit", f, tc.advisory, func() error { return f.step("absence") })
+			wantErr := tc.reason != ""
+			if (err != nil) != wantErr || (tc.faultStage != "" && !errors.Is(err, fault)) ||
+				o.Present != tc.wantPresent || o.Exact != tc.wantExact || o.Owned != tc.wantOwned ||
+				r.ConfigurationState != tc.config || r.ProcessState != tc.process || r.Reason != tc.reason ||
+				(r.Listeners != nil) != tc.listeners || !reflect.DeepEqual(f.calls, tc.calls) {
+				t.Fatalf("effect=%+v runtime=%+v calls=%v err=%v", o, r, f.calls, err)
+			}
+			if r.Listeners != nil && (r.Listeners.Control.State != "verified" || r.Listeners.EntryTCP.State != "absent") {
+				t.Fatalf("entry absence lost: %+v", r.Listeners)
+			}
+		})
+	}
+	// A client has no server listener contract and remains unmeasured.
+	client := protocol.Resource{Engine: "backhaul", Instance: "client", Backhaul: &protocol.Backhaul{Role: "client", Transport: "tcp", Tunnel: "127.0.0.1:19000", Credential: "fixture"}}
+	f := &runtimeReadbackFixture{props: map[string]string{"ActiveState": "active", "UnitFileState": "enabled", "MainPID": "123"}, exists: true}
+	o, r, err := readBackhaulRuntime(ctx, client, "fixture", "fixture", f, true, func() error { t.Fatal("unexpected absence"); return nil })
+	if err != nil || !o.Exact || r.Role != "client" || r.ProcessState != "verified" || r.Listeners != nil {
+		t.Fatal(o, r, err)
+	}
+	// Effect callers must not be able to select the advisory absence path.
+	if o, err := (Backhaul{}).inspect(ctx, v, nil); err == nil || o.Exact {
+		t.Fatal("advisory mode admitted through effect readback")
+	}
+}
