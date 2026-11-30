@@ -72,3 +72,25 @@ ALTER TABLE telemetry_streams ADD COLUMN IF NOT EXISTS pruned_count bigint NOT N
 ALTER TABLE telemetry_streams ADD COLUMN IF NOT EXISTS last_pruned_at timestamptz;
 CREATE INDEX IF NOT EXISTS telemetry_retention_time ON telemetry_observations(epoch,received_at,node,stream,sequence);
 CREATE INDEX IF NOT EXISTS telemetry_node_history ON telemetry_observations(node,epoch,received_at,stream,sequence);
+
+-- Internal historical incident lifecycle. Policy revisions are immutable;
+-- per-native-domain checkpoint rows serialize only their own transitions.
+-- No foreign key to raw observations: retention must not erase incident
+-- decisions, and incidents must not pin or duplicate raw measurements.
+CREATE TABLE IF NOT EXISTS incident_policy_revisions (
+ policy_id text NOT NULL, revision text NOT NULL, definition jsonb NOT NULL,
+ fingerprint text NOT NULL, PRIMARY KEY(policy_id,revision)
+);
+CREATE TABLE IF NOT EXISTS incident_domains (
+ policy_id text NOT NULL, revision text NOT NULL, domain_key text NOT NULL,
+ native_scope jsonb NOT NULL, origin_ns bigint NOT NULL CHECK(origin_ns>=0),
+ version bigint NOT NULL DEFAULT 0 CHECK(version>=0), checkpoint bytea NOT NULL,
+ PRIMARY KEY(policy_id,revision,domain_key),
+ FOREIGN KEY(policy_id,revision) REFERENCES incident_policy_revisions(policy_id,revision)
+);
+CREATE TABLE IF NOT EXISTS incident_transitions (
+ policy_id text NOT NULL, revision text NOT NULL, domain_key text NOT NULL,
+ sequence bigint NOT NULL CHECK(sequence>0), event bytea NOT NULL,
+ PRIMARY KEY(policy_id,revision,domain_key,sequence),
+ FOREIGN KEY(policy_id,revision,domain_key) REFERENCES incident_domains(policy_id,revision,domain_key)
+);

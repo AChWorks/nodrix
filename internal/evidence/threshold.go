@@ -176,6 +176,27 @@ func runElapsed(r *thresholdRun) *ElapsedBounds {
 	return elapsedBounds(r.start, r.end)
 }
 
+// Both historical and durable consumers use precisely the same eligible
+// native edges and ordering. No receipt-order or reconstructed rate path.
+func qualifiedThresholdOrder(ctx context.Context, edges []thresholdEdge) ([]int, error) {
+	order := make([]int, 0, len(edges))
+	for i, e := range edges {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if e.exclusion != "" {
+			continue
+		}
+		actual := elapsedBounds(e.a, e.b)
+		if e.elapsed == nil || actual == nil || *actual != *e.elapsed {
+			return nil, errors.New("qualified interval timing mismatch")
+		}
+		order = append(order, i)
+	}
+	sort.Slice(order, func(i, j int) bool { return edges[order[i]].a.StartNS < edges[order[j]].a.StartNS })
+	return order, ctx.Err()
+}
+
 // Use only the analytical consumer's qualified timeline, never receipt
 // order or selected samples alone. Exclusions remain visible but cannot
 // create a duration or recovery. Comparable identity changes end the
@@ -189,7 +210,10 @@ func evaluateThresholdTimeline(ctx context.Context, edges []thresholdEdge, until
 	// than allocating one object for every interval or exposing the
 	// immutable qualified analysis's pointers.
 	elapsedView := make([]ElapsedBounds, len(edges))
-	order := make([]int, 0, len(edges))
+	order, err := qualifiedThresholdOrder(ctx, edges)
+	if err != nil {
+		return ThresholdTimeline{}, err
+	}
 	for i, e := range edges {
 		if err := ctx.Err(); err != nil {
 			return ThresholdTimeline{}, err
@@ -199,15 +223,7 @@ func evaluateThresholdTimeline(ctx context.Context, edges []thresholdEdge, until
 			elapsedView[i] = *e.elapsed
 			out.Intervals[i].Elapsed = &elapsedView[i]
 		}
-		if e.exclusion == "" {
-			actual := elapsedBounds(e.a, e.b)
-			if e.elapsed == nil || actual == nil || *actual != *e.elapsed {
-				return ThresholdTimeline{}, errors.New("qualified interval timing mismatch")
-			}
-			order = append(order, i)
-		}
 	}
-	sort.Slice(order, func(i, j int) bool { return edges[order[i]].a.StartNS < edges[order[j]].a.StartNS })
 	var opening, recovering *thresholdRun
 	active, last := -1, -1
 	// The active anchor is the source of the last known comparable

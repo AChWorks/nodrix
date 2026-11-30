@@ -346,10 +346,10 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 		if err = conn.QueryRow(ctx, "SELECT count(*) FROM telemetry_streams").Scan(&count); err != nil || count != 0 {
 			t.Fatal("upgrade fixture not empty", count, err)
 		}
-		// These two empty additive tables are the only schema delta from
-		// the preceding integrated Controller. Reconstruct that schema
-		// without copying SQL or touching populated management tables.
-		if _, err = conn.Exec(ctx, "DROP TABLE telemetry_observations,telemetry_streams"); err != nil {
+		// Reconstruct the pre-telemetry schema without copying SQL or
+		// touching populated management tables. All dropped tables are
+		// empty in this explicitly disposable test database.
+		if _, err = conn.Exec(ctx, "DROP TABLE incident_transitions,incident_domains,incident_policy_revisions,telemetry_observations,telemetry_streams"); err != nil {
 			t.Fatal(err)
 		}
 		upgrade, err := controller.Open(ctx, dsn, "epoch-a")
@@ -366,6 +366,9 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 		}
 		if err = conn.QueryRow(ctx, "SELECT count(*) FROM telemetry_streams").Scan(&count); err != nil || count != 0 {
 			t.Fatal("upgrade did not create history schema", count, err)
+		}
+		if err = conn.QueryRow(ctx, "SELECT count(*) FROM incident_domains").Scan(&count); err != nil || count != 0 {
+			t.Fatal("upgrade did not create incident schema", count, err)
 		}
 		t.Log("populated pre-telemetry schema upgrade preserves enrollment and management receipts")
 	})
@@ -385,4 +388,5 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 		testTypedTelemetryHistory(t, ctx, s, a, b)
 	})
 	t.Run("node_resource_history", func(t *testing.T) { testNodeResourceHistory(t, ctx, s, b) })
+	t.Run("durable_incident_history", func(t *testing.T) { testDurableIncidentHistory(t, ctx, s, b) })
 }
