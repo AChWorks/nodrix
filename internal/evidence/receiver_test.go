@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"os"
+	"reflect"
 	"testing"
 )
 
@@ -16,6 +17,9 @@ func reportFixture(p NativeL3Pair, d Direction, proto string, reverse bool) map[
 		start["connecting_to"] = map[string]any{"host": send.Resource.Route.Source}
 	} else {
 		start["accepted_connection"] = map[string]any{"host": send.Resource.Route.Source}
+	}
+	if proto == "TCP" {
+		start["tcp_mss_default"] = 1460
 	}
 	sum := map[string]any{"sender": false, "bytes": 1500000, "seconds": 3.0}
 	if proto == "UDP" {
@@ -136,7 +140,7 @@ func TestReceiverRejectsUnverifiedReports(t *testing.T) {
 	}
 }
 
-func TestReceiverZeroUnknownAndUDPSum(t *testing.T) {
+func TestReceiverZeroAndUnknownOptionalUDP(t *testing.T) {
 	p := pairFixture()
 	r := reportFixture(p, AtoB, "UDP", false)
 	s := reportSum(r)
@@ -144,12 +148,166 @@ func TestReceiverZeroUnknownAndUDPSum(t *testing.T) {
 	s["packets"] = 0
 	delete(s, "lost_packets")
 	s["jitter_ms"] = nil
-	end := r["end"].(map[string]any)
-	delete(end, "sum_received")
-	end["sum"] = s
 	got, err := p.DecodeIPerf3Receiver(AtoB, captureFixture(t, p, AtoB, "run", r))
 	if err != nil || got.Bytes != 0 || got.GoodputBPS != 0 || got.Packets == nil || *got.Packets != 0 || got.LostPackets != nil || got.JitterMS != nil {
 		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+// iperf3 3.18 iperf_api.c:3973-3996 emits legacy sum bytes
+// from total_sent, even when sender=false. sum_received uses total_received.
+func TestReceiverUDPAggregateProvenance(t *testing.T) {
+	for _, reverse := range []bool{false, true} {
+		orientation := "forward_server"
+		if reverse {
+			orientation = "reverse_client"
+		}
+		for _, tc := range []struct {
+			name      string
+			change    func(map[string]any)
+			wantBytes uint64
+			wantErr   bool
+		}{
+			{"dedicated_lossy", nil, 1200000, false},
+			{"dedicated_zero", func(r map[string]any) { reportSum(r)["bytes"] = 0 }, 0, false},
+			{"legacy_only", func(r map[string]any) { delete(r["end"].(map[string]any), "sum_received") }, 0, true},
+			{"null_receiver", func(r map[string]any) { r["end"].(map[string]any)["sum_received"] = nil }, 0, true},
+			{"receiver_bytes_missing", func(r map[string]any) { delete(reportSum(r), "bytes") }, 0, true},
+			{"receiver_bytes_malformed", func(r map[string]any) { reportSum(r)["bytes"] = "1200000" }, 0, true},
+			{"malformed_ignored_legacy", func(r map[string]any) { r["end"].(map[string]any)["sum"] = "not evidence" }, 1200000, false},
+			{"missing_optional", func(r map[string]any) {
+				delete(reportSum(r), "packets")
+				delete(reportSum(r), "lost_packets")
+				delete(reportSum(r), "jitter_ms")
+			}, 1200000, false},
+			{"null_optional", func(r map[string]any) {
+				reportSum(r)["packets"] = nil
+				reportSum(r)["lost_packets"] = nil
+				reportSum(r)["jitter_ms"] = nil
+			}, 1200000, false},
+			{"malformed_packets", func(r map[string]any) { reportSum(r)["packets"] = "1051" }, 0, true},
+			{"malformed_loss", func(r map[string]any) { reportSum(r)["lost_packets"] = -1 }, 0, true},
+			{"malformed_jitter", func(r map[string]any) { reportSum(r)["jitter_ms"] = "unknown" }, 0, true},
+		} {
+			t.Run(orientation+"/"+tc.name, func(t *testing.T) {
+				p := pairFixture()
+				r := reportFixture(p, AtoB, "UDP", reverse)
+				end := r["end"].(map[string]any)
+				reportSum(r)["bytes"] = 1200000
+				reportSum(r)["lost_packets"] = 210
+				end["sum_sent"] = map[string]any{"sender": true, "bytes": 1500000, "seconds": 3.0}
+				end["sum"] = map[string]any{"sender": false, "bytes": 1500000, "seconds": 3.0, "packets": 1051, "lost_packets": 210, "jitter_ms": 0.0}
+				if tc.change != nil {
+					tc.change(r)
+				}
+				got, err := p.DecodeIPerf3Receiver(AtoB, captureFixture(t, p, AtoB, "run", r))
+				if tc.wantErr {
+					if err == nil {
+						t.Fatalf("unqualified aggregate accepted: bytes=%d goodput=%g", got.Bytes, got.GoodputBPS)
+					}
+					return
+				}
+				if err != nil || got.Bytes != tc.wantBytes || got.GoodputBPS != float64(tc.wantBytes)*8/3 {
+					t.Fatalf("receiver bytes=%d goodput=%g err=%v", got.Bytes, got.GoodputBPS, err)
+				}
+				if tc.name == "missing_optional" || tc.name == "null_optional" {
+					if got.Packets != nil || got.LostPackets != nil || got.JitterMS != nil {
+						t.Fatal("legacy metrics filled receiver availability")
+					}
+				} else if got.Packets == nil || *got.Packets != 1051 || got.LostPackets == nil || *got.LostPackets != 210 || got.JitterMS == nil || *got.JitterMS != 0 {
+					t.Fatal("receiver optional metric lost")
+				}
+			})
+		}
+	}
+}
+
+func TestReceiverMSSComparison(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		first, second map[string]any
+		want          bool
+	}{
+		{"explicit_equal", map[string]any{"tcp_mss": 1200}, map[string]any{"tcp_mss": 1200}, true},
+		{"explicit_different", map[string]any{"tcp_mss": 1200}, map[string]any{"tcp_mss": 1360}, false},
+		{"explicit_vs_default", map[string]any{"tcp_mss": 1200}, map[string]any{"tcp_mss_default": 1200}, false},
+		{"default_equal", map[string]any{"tcp_mss_default": 1460}, map[string]any{"tcp_mss_default": 1460}, true},
+		{"default_different", map[string]any{"tcp_mss_default": 1460}, map[string]any{"tcp_mss_default": 1360}, false},
+		{"missing_both", nil, nil, false},
+		{"null_both", map[string]any{"tcp_mss": nil}, map[string]any{"tcp_mss": nil}, false},
+		{"default_null", map[string]any{"tcp_mss_default": nil}, map[string]any{"tcp_mss_default": nil}, false},
+		{"default_zero", map[string]any{"tcp_mss_default": 0}, map[string]any{"tcp_mss_default": 0}, false},
+		{"configured_zero", map[string]any{"tcp_mss": 0}, map[string]any{"tcp_mss": 0}, false},
+		{"missing_vs_known", nil, map[string]any{"tcp_mss": 1200}, false},
+		{"malformed_explicit", map[string]any{"tcp_mss": "1200"}, map[string]any{"tcp_mss": "1200"}, false},
+		{"fractional_explicit", map[string]any{"tcp_mss": 1200.5}, map[string]any{"tcp_mss": 1200.5}, false},
+		{"overflow_explicit", map[string]any{"tcp_mss": json.RawMessage("18446744073709551616")}, map[string]any{"tcp_mss": json.RawMessage("18446744073709551616")}, false},
+		{"malformed_default", map[string]any{"tcp_mss_default": -1}, map[string]any{"tcp_mss_default": -1}, false},
+		{"invalid_with_known", map[string]any{"tcp_mss": 1200, "tcp_mss_default": true}, map[string]any{"tcp_mss": 1200, "tcp_mss_default": true}, false},
+		{"both_observed_equal", map[string]any{"tcp_mss": 1200, "tcp_mss_default": 1460}, map[string]any{"tcp_mss": 1200, "tcp_mss_default": 1460}, true},
+		{"both_observed_different", map[string]any{"tcp_mss": 1200, "tcp_mss_default": 1460}, map[string]any{"tcp_mss": 1360, "tcp_mss_default": 1460}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := pairFixture()
+			decode := func(id string, settings map[string]any, bytes int) ReceiverMeasurement {
+				r := reportFixture(p, AtoB, "TCP", true)
+				start := reportStart(r)
+				delete(start, "tcp_mss_default")
+				for key, value := range settings {
+					start[key] = value
+				}
+				reportSum(r)["bytes"] = bytes
+				got, err := p.DecodeIPerf3Receiver(AtoB, captureFixture(t, p, AtoB, id, r))
+				if err != nil || got.Bytes != uint64(bytes) {
+					t.Fatalf("valid payload lost because of MSS metadata: bytes=%d err=%v", got.Bytes, err)
+				}
+				return got
+			}
+			a := decode("run1", tc.first, 1500000)
+			p.Revision++
+			b := decode("run2", tc.second, 1800000)
+			if got := ComparableReceiverWorkload(a, b); got != tc.want {
+				t.Fatalf("comparable=%v want=%v", got, tc.want)
+			}
+		})
+	}
+}
+
+// The fields retain their distinct values and availability independently of
+// comparison qualification (including the reported control-socket zero).
+func TestReceiverMSSProjection(t *testing.T) {
+	value := func(v uint64) *uint64 { return &v }
+	for _, tc := range []struct {
+		name                       string
+		start                      map[string]any
+		configured, controlDefault *uint64
+		malformed, comparable      bool
+	}{
+		{"configured", map[string]any{"tcp_mss": 1200}, value(1200), nil, false, true},
+		{"default", map[string]any{"tcp_mss_default": 1460}, nil, value(1460), false, true},
+		{"both", map[string]any{"tcp_mss": 1200, "tcp_mss_default": 1460}, value(1200), value(1460), false, true},
+		{"zero_default", map[string]any{"tcp_mss_default": 0}, nil, value(0), false, false},
+		{"missing", nil, nil, nil, false, false},
+		{"null", map[string]any{"tcp_mss": nil, "tcp_mss_default": nil}, nil, nil, false, false},
+		{"malformed_with_default", map[string]any{"tcp_mss": "1200", "tcp_mss_default": 1460}, nil, value(1460), true, false},
+		{"malformed_with_configured", map[string]any{"tcp_mss": 1200, "tcp_mss_default": false}, value(1200), nil, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := pairFixture()
+			r := reportFixture(p, AtoB, "TCP", false)
+			start := reportStart(r)
+			delete(start, "tcp_mss_default")
+			for k, v := range tc.start {
+				start[k] = v
+			}
+			got, err := p.DecodeIPerf3Receiver(AtoB, captureFixture(t, p, AtoB, "run", r))
+			if err != nil || got.Bytes != 1500000 || got.Workload.MSSMalformed != tc.malformed ||
+				!reflect.DeepEqual(got.Workload.TCPMSS, tc.configured) ||
+				!reflect.DeepEqual(got.Workload.TCPMSSDefault, tc.controlDefault) ||
+				got.Workload.comparable() != tc.comparable {
+				t.Fatalf("workload=%+v payload=%d err=%v", got.Workload, got.Bytes, err)
+			}
+		})
 	}
 }
 
@@ -223,7 +381,10 @@ func TestRetainedIPerf3Receiver(t *testing.T) {
 	if err != nil || got.Bytes != 18874368 || math.Abs(got.Seconds-30.003688) > 1e-6 || math.Abs(got.GoodputBPS-5032546.1323288) > 0.1 || got.Workload.Protocol != "TCP" {
 		t.Fatalf("%+v %v", got, err)
 	}
-	t.Logf("receiver report digest=%s bytes=%d seconds=%.6f goodput_bps=%.3f", got.ReportSHA256, got.Bytes, got.Seconds, got.GoodputBPS)
+	if got.Workload.TCPMSS != nil || got.Workload.TCPMSSDefault == nil || *got.Workload.TCPMSSDefault != 0 || got.Workload.MSSMalformed || got.Workload.comparable() {
+		t.Fatalf("unexpected historical control-socket MSS evidence: %+v", got.Workload)
+	}
+	t.Logf("receiver report digest=%s bytes=%d seconds=%.6f goodput_bps=%.3f tcp_mss_default=%d comparable=%v", got.ReportSHA256, got.Bytes, got.Seconds, got.GoodputBPS, *got.Workload.TCPMSSDefault, got.Workload.comparable())
 	raw, err = os.ReadFile(senderPath)
 	if err != nil {
 		t.Fatal(err)

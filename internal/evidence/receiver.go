@@ -41,10 +41,29 @@ type IPerfWorkload struct {
 	TargetBitrate   *uint64  `json:"target_bitrate"`
 	FQRate          *uint64  `json:"fqrate"`
 	SocketBuffer    *uint64
-	TCPMSS          *uint64
+	// TCPMSS is the explicitly configured setting. TCPMSSDefault is
+	// iperf3's reported control-socket default, not an effective
+	// data-stream MSS or measured path MTU.
+	TCPMSS        *uint64
+	TCPMSSDefault *uint64
+	MSSMalformed  bool
 }
 
 func (w IPerfWorkload) comparable() bool {
+	// A missing, malformed or zero-only TCP MSS report does not establish
+	// matching segmentation settings. Keep the measurement itself usable.
+	if w.Protocol == "TCP" {
+		if w.MSSMalformed {
+			return false
+		}
+		if w.TCPMSS != nil {
+			if *w.TCPMSS == 0 {
+				return false
+			}
+		} else if w.TCPMSSDefault == nil || *w.TCPMSSDefault == 0 {
+			return false
+		}
+	}
 	return w.Version != "" && w.Streams != nil && w.BlockSize != nil &&
 		w.OmitSeconds != nil && w.DurationSeconds != nil && w.TargetBytes != nil &&
 		w.TargetBlocks != nil && w.Reverse != nil && w.Bidir != nil &&
@@ -98,14 +117,27 @@ type iperfReport struct {
 		ConnectingTo *struct {
 			Host string `json:"host"`
 		} `json:"connecting_to"`
-		Connected    []iperfConnection `json:"connected"`
-		SocketBuffer *uint64           `json:"sock_bufsize"`
-		TCPMSS       *uint64           `json:"tcp_mss_default"`
+		Connected     []iperfConnection `json:"connected"`
+		SocketBuffer  *uint64           `json:"sock_bufsize"`
+		TCPMSS        json.RawMessage   `json:"tcp_mss"`
+		TCPMSSDefault json.RawMessage   `json:"tcp_mss_default"`
 	} `json:"start"`
 	End struct {
 		Received *iperfSummary `json:"sum_received"`
-		Sum      *iperfSummary `json:"sum"`
 	} `json:"end"`
+}
+
+// Decode each optional MSS field independently so malformed comparison
+// metadata cannot discard qualified receiver bytes or become a known zero.
+func reportedMSS(raw json.RawMessage) (*uint64, bool) {
+	if len(raw) == 0 {
+		return nil, false
+	}
+	var value *uint64
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return nil, true
+	}
+	return value, false
 }
 
 // DecodeIPerf3Receiver projects a completed one-way TCP/UDP report from
@@ -129,7 +161,11 @@ func (p NativeL3Pair) DecodeIPerf3Receiver(direction Direction, capture Receiver
 	}
 	start := report.Start
 	w := start.Workload
-	w.Version, w.SocketBuffer, w.TCPMSS = start.Version, start.SocketBuffer, start.TCPMSS
+	w.Version, w.SocketBuffer = start.Version, start.SocketBuffer
+	configured, configuredMalformed := reportedMSS(start.TCPMSS)
+	controlDefault, defaultMalformed := reportedMSS(start.TCPMSSDefault)
+	w.TCPMSS, w.TCPMSSDefault = configured, controlDefault
+	w.MSSMalformed = configuredMalformed || defaultMalformed
 	if (w.Protocol != "TCP" && w.Protocol != "UDP") || w.Reverse == nil || *w.Reverse > 1 ||
 		w.Bidir == nil || *w.Bidir != 0 || w.Streams == nil || *w.Streams == 0 {
 		return ReceiverMeasurement{}, errors.New("report is not a qualified one-direction TCP/UDP workload")
@@ -157,12 +193,11 @@ func (p NativeL3Pair) DecodeIPerf3Receiver(direction Direction, capture Receiver
 			return ReceiverMeasurement{}, errors.New("receiver connection does not match logical direction")
 		}
 	}
+	// iperf3's legacy UDP end.sum combines sender and receiver fields
+	// (3.18 iperf_api.c:3973-3996). Its sender flag identifies the local
+	// stream direction, not the provenance of its byte total. Only the
+	// dedicated receiver aggregate qualifies here; never substitute zero.
 	sum := report.End.Received
-	// Some local UDP reports expose a receiver summary under end.sum.
-	// Never take a sender aggregate or treat a missing receiver as zero.
-	if sum == nil && w.Protocol == "UDP" {
-		sum = report.End.Sum
-	}
 	if sum == nil || sum.Sender == nil || *sum.Sender || sum.Bytes == nil ||
 		sum.Seconds == nil || *sum.Seconds <= 0 {
 		return ReceiverMeasurement{}, errors.New("completed local receiver summary required")
