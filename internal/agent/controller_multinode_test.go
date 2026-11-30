@@ -177,7 +177,7 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 	inventory := func(n *fixtureNode, names []string) protocol.NodeInventory {
 		t.Helper()
 		resp := httptest.NewRecorder()
-		s.Local().ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "/v1/nodes/"+n.id+"/inventory", nil))
+		s.Local(5*time.Second).ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "/v1/nodes/"+n.id+"/inventory", nil))
 		var v protocol.NodeInventory
 		if resp.Code != http.StatusOK || json.Unmarshal(resp.Body.Bytes(), &v) != nil || v.Node != n.id ||
 			!v.Enrolled || v.Revoked || !reflect.DeepEqual(v.ConfiguredAdapters, names) {
@@ -371,5 +371,8 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 	})
 	t.Run("telemetry_history", func(t *testing.T) {
 		testTelemetryHistory(t, ctx, s, a, b)
+	})
+	t.Run("history_retention", func(t *testing.T) {
+		testHistoryRetention(t, ctx, s, a, b)
 	})
 }
