@@ -383,16 +383,18 @@ func readBackhaulRuntime(ctx context.Context, v protocol.Resource, dir, unit str
 		return fail("unit_identity_unverified", e)
 	}
 	r.UnitActiveState, r.UnitFileState = p["ActiveState"], p["UnitFileState"]
+	// Retain the independently observed unit property without certifying
+	// process ownership or changing removal-before-PID error precedence.
+	pid, pidErr := strconv.Atoi(p["MainPID"])
+	if pidErr == nil && pid >= 0 {
+		r.MainPID = &pid
+	}
 	removing, e := source.removal(v, dir)
 	if e != nil {
 		return fail("removal_state_unverified", e)
 	}
-	pid, e := strconv.Atoi(p["MainPID"])
-	if e != nil {
-		return fail("main_pid_unavailable", e)
-	}
-	if pid >= 0 {
-		r.MainPID = &pid
+	if pidErr != nil {
+		return fail("main_pid_unavailable", pidErr)
 	}
 	if pid == 0 {
 		r.ProcessState = "no_main_pid"

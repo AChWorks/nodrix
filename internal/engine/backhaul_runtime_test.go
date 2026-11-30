@@ -127,6 +127,8 @@ func TestBackhaulSharedRuntimeReadback(t *testing.T) {
 		{"advisory visible absence", "inactive", "disabled", "0", false, false, true, "", false, false, false, "absent", "no_main_pid", "", false, []string{"unit", "removal", "files", "absence"}},
 		{"failed absence", "inactive", "disabled", "0", false, false, true, "absence", false, false, false, "unknown", "no_main_pid", "configuration_absence_unverified", false, []string{"unit", "removal", "files", "absence"}},
 		{"failed unit", "active", "enabled", "123", true, false, true, "unit", false, false, false, "unknown", "unknown", "unit_identity_unverified", false, []string{"unit"}},
+		{"failed removal", "active", "enabled", "123", true, false, true, "removal", false, false, false, "unknown", "unknown", "removal_state_unverified", false, []string{"unit", "removal"}},
+		{"failed removal and missing PID", "active", "enabled", "", true, false, false, "removal", false, false, false, "unknown", "unknown", "removal_state_unverified", false, []string{"unit", "removal"}},
 		{"failed files", "active", "enabled", "123", true, false, true, "files", false, false, false, "unknown", "unknown", "configuration_unverified", false, []string{"unit", "removal", "files"}},
 		{"unverified pid", "active", "enabled", "123", true, false, true, "pid", false, false, false, "verified", "unknown", "process_identity_unverified", false, []string{"unit", "removal", "files", "pid"}},
 		{"failed socket inventory", "active", "enabled", "123", true, false, true, "listeners", false, false, false, "verified", "verified", "listener_inventory_unavailable", false, []string{"unit", "removal", "files", "pid", "listeners"}},
@@ -142,6 +144,11 @@ func TestBackhaulSharedRuntimeReadback(t *testing.T) {
 				r.ConfigurationState != tc.config || r.ProcessState != tc.process || r.Reason != tc.reason ||
 				(r.Listeners != nil) != tc.listeners || !reflect.DeepEqual(f.calls, tc.calls) {
 				t.Fatalf("effect=%+v runtime=%+v calls=%v err=%v", o, r, f.calls, err)
+			}
+			if tc.faultStage == "removal" {
+				if tc.pid == "123" && (r.MainPID == nil || *r.MainPID != 123) || tc.pid == "" && r.MainPID != nil {
+					t.Fatalf("independent MainPID lost or fabricated: %+v", r)
+				}
 			}
 			if r.Listeners != nil && (r.Listeners.Control.State != "verified" || r.Listeners.EntryTCP.State != "absent") {
 				t.Fatalf("entry absence lost: %+v", r.Listeners)
