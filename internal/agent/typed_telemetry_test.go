@@ -130,8 +130,9 @@ func TestTypedTelemetryCollectorSharedSpool(t *testing.T) {
 		strings.Contains(string(raw), bh.Backhaul.Credential) || backhaul.reads != 1 {
 		t.Fatal("managed Backhaul observation changed")
 	}
-	// A new node acquisition consumes no sequence until its actual result.
-	if stats := step(bh.Key(), protocol.TelemetryNodeResource); stats.Stream != "" {
+	// A new node acquisition consumes no spool sequence until its actual result.
+	// Its native sequence is allocated before I/O, independently of publication.
+	if stats := step(bh.Key(), protocol.TelemetryNodeResource); stats.Stream != "" || c.nodeSequence != 1 || c.nodeSeries == "" {
 		t.Fatal("launch allocated a fake sample")
 	}
 	select {
@@ -177,7 +178,7 @@ func TestTypedTelemetryCollectorSharedSpool(t *testing.T) {
 	step(linkSpec.Key(), linkSpec.Key())
 	raw = readTypedSpool(t, ctx, sp, protocol.TelemetryNodeResource)
 	var node evidence.NodeResourceEvidence
-	if json.Unmarshal(raw, &node) != nil || node.CPU.Value == nil || node.Network.Value == nil ||
+	if json.Unmarshal(raw, &node) != nil || node.CounterSeries != c.nodeSeries || node.CounterSequence != 1 || node.CPU.Value == nil || node.Network.Value == nil ||
 		len(node.Filesystems) != 2 || node.Filesystems[0].Path != "/selected" ||
 		node.Filesystems[0].Reading.Value == nil || node.Filesystems[1].Reading.Reason != "context_done" ||
 		node.BootID.Value != nil || node.NetworkNamespace.Value != nil || node.MountNamespace.Value != nil || calls.Load() != 1 {

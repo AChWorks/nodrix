@@ -369,3 +369,52 @@ func TestCounterHistoryInterveningSweepMatchesPairwise(t *testing.T) {
 		}
 	}
 }
+
+// Count strict intersections of outer acquisition envelopes in O(n log n).
+// Two adjacent edges sharing the very same sample may overlap at that
+// sample's uncertainty window, which is not duplicate counter coverage.
+// Every other possible overlap is conservatively excluded on both sides,
+// including an adjacent timed interval with unavailable/decreased counters.
+// Do not pick a winning lineage based on receipt order.
+func markCounterOverlap(samples []ManagedLinkEvidence, intervals []HistoricalCounterInterval) {
+	positions, pairs := linkCoverageInputs(samples, nil, intervals)
+	markNativeOverlap(positions, pairs)
+	for i := range intervals {
+		intervals[i].RollupExclusion = pairs[i].Exclusion
+	}
+}
+
+// An eligible pair has adjacent native positions and strictly ordered
+// endpoint windows. Any *other* acquisition that can lie within its
+// outer span makes that inference ambiguous, even if the extra sample
+// has a reversed/overlapping sequence, changed identity, duplicate
+// position, retired lineage or cannot produce an elapsed interval.
+// Consider all retained, valid windows in the selected clock domain.
+// Do not infer another pair or turn a sequence gap into a timed span.
+// Exclude only affected coverage; preserve the original pair result and
+// sample references. Sorting once keeps this pass O(n log n).
+func markInterveningAcquisitions(ctx context.Context, samples []ManagedLinkEvidence, dispositions []SampleDisposition, intervals []HistoricalCounterInterval) error {
+	positions, pairs := linkCoverageInputs(samples, dispositions, intervals)
+	if err := markNativeIntervening(ctx, positions, pairs); err != nil {
+		return err
+	}
+	for i := range intervals {
+		intervals[i].RollupExclusion = pairs[i].Exclusion
+	}
+	return nil
+}
+
+func linkCoverageInputs(samples []ManagedLinkEvidence, dispositions []SampleDisposition, intervals []HistoricalCounterInterval) ([]nativeCounterPosition, []nativeCounterPair) {
+	positions := make([]nativeCounterPosition, len(samples))
+	for i, sample := range samples {
+		positions[i].window = sample.CounterWindow
+		if dispositions != nil {
+			positions[i].domain = dispositions[i].Domain
+		}
+	}
+	pairs := make([]nativeCounterPair, len(intervals))
+	for i, v := range intervals {
+		pairs[i] = nativeCounterPair{From: v.From, To: v.To, Timed: v.Interval.Elapsed != nil, Exclusion: v.RollupExclusion}
+	}
+	return positions, pairs
+}
