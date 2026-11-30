@@ -118,16 +118,25 @@ func (b Backhaul) control(ctx context.Context, args ...string) (string, error) {
 	}
 	return string(out), nil
 }
+
+// Verify the configured template without reading an instance or credential.
+func (b Backhaul) verifyTemplate() error {
+	template, e := regularOwned(b.Template, false)
+	if e != nil {
+		return e
+	}
+	if protocol.Digest(template) != b.TemplateDigest {
+		return errors.New("Backhaul unit template changed")
+	}
+	return nil
+}
+
 func (b Backhaul) unit(ctx context.Context, unit, dir string) (map[string]string, error) {
 	if e := verifyBinary(b.Binary, b.Digest); e != nil {
 		return nil, e
 	}
-	template, e := regularOwned(b.Template, false)
-	if e != nil {
+	if e := b.verifyTemplate(); e != nil {
 		return nil, e
-	}
-	if protocol.Digest(template) != b.TemplateDigest {
-		return nil, errors.New("Backhaul unit template changed")
 	}
 	out, e := b.control(ctx, "show", unit, "--no-pager", "--property=LoadState,ActiveState,UnitFileState,FragmentPath,DropInPaths,MainPID,ExecStart,User,Group")
 	if e != nil {

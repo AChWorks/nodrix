@@ -57,22 +57,38 @@ type addressRow struct {
 	} `json:"addr_info"`
 }
 
-// Inspect every interface, not only lo: the same address on a different
-// device or duplicate address must not be treated as a free slot.
-func addressInventory(raw []byte, ip string) (Observation, bool, error) {
+// Decode the same native inventory for identity inspection and capability
+// discovery. A successful command with an ambiguous loopback is not evidence.
+func decodeAddressInventory(raw []byte) ([]addressRow, error) {
 	var rows []addressRow
 	if err := json.Unmarshal(raw, &rows); err != nil || rows == nil {
-		return Observation{}, false, errors.New("invalid native address inventory")
+		return nil, errors.New("invalid native address inventory")
 	}
-	var loopback, matches int
-	exact, usable := false, false
+	loopback := 0
 	for _, row := range rows {
 		if row.Name == "" {
-			return Observation{}, false, errors.New("missing native interface identity")
+			return nil, errors.New("missing native interface identity")
 		}
 		if row.Name == "lo" && slices.Contains(row.Flags, "LOOPBACK") {
 			loopback++
 		}
+	}
+	if loopback != 1 {
+		return nil, errors.New("cannot verify native loopback identity")
+	}
+	return rows, nil
+}
+
+// Inspect every interface, not only lo: the same address on a different
+// device or duplicate address must not be treated as a free slot.
+func addressInventory(raw []byte, ip string) (Observation, bool, error) {
+	rows, err := decodeAddressInventory(raw)
+	if err != nil {
+		return Observation{}, false, err
+	}
+	matches := 0
+	exact, usable := false, false
+	for _, row := range rows {
 		for _, v := range row.Addresses {
 			if v.Family != "inet" || v.Local != ip {
 				continue
@@ -83,9 +99,6 @@ func addressInventory(raw []byte, ip string) (Observation, bool, error) {
 				v.Label == "lo" && !v.Dynamic && !v.Secondary && v.Peer == "" && v.Broadcast == "" &&
 				v.Valid == 4294967295 && v.Preferred == 4294967295
 		}
-	}
-	if loopback != 1 {
-		return Observation{}, false, errors.New("cannot verify native loopback identity")
 	}
 	if matches == 0 {
 		return Observation{Exact: true, Detail: "logical address absent on all interfaces"}, false, nil
