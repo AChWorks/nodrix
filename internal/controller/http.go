@@ -67,7 +67,15 @@ func (s *Store) sendError(w http.ResponseWriter, r *http.Request, e error, attrs
 func (s *Store) invalid(w http.ResponseWriter, r *http.Request, stage string, err error, message string, attrs ...any) {
 	cause := diagnostic.Wrap(stage, err)
 	if diagnostic.Describe(cause).Class == "internal_error" {
-		cause = diagnostic.WithDetail(stage, "invalid_json", "request must be a single valid JSON document with declared fields", err)
+		var readFailure *localapi.BodyReadError
+		switch {
+		case errors.As(err, &readFailure):
+			cause = diagnostic.WithDetail(stage, "request_read", "request body read failed", err)
+		case errors.Is(err, localapi.ErrMultipleDocuments):
+			cause = diagnostic.Known(stage, "invalid_json", err)
+		default:
+			cause = diagnostic.WithDetail(stage, "invalid_json", "request must be a single valid JSON document with declared fields", err)
+		}
 	}
 	s.failure(w, r, http.StatusBadRequest, cause, errors.New(message), attrs...)
 }

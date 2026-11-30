@@ -11,6 +11,23 @@ import (
 
 var errTelemetryPaused = errors.New("telemetry idle window closed")
 
+// Preserve the identity of a fully prepared publication when reporting
+// delivery failures. An unsuccessful read may have only partial identity;
+// do not invent a stream or status-only sequence from that partial scan.
+type telemetryPublicationError struct {
+	stream   string
+	sequence int64
+	cause    error
+}
+
+func (e *telemetryPublicationError) Error() string {
+	return fmt.Sprintf("telemetry stream %s sequence %d: %v", e.stream, e.sequence, e.cause)
+}
+func (e *telemetryPublicationError) Unwrap() error { return e.cause }
+func publicationFailure(p protocol.TelemetryPosition, cause error) error {
+	return &telemetryPublicationError{stream: p.Stream, sequence: p.Sequence, cause: cause}
+}
+
 // Snapshot preparation and durable pending state precede network
 // admission. A detected identity conflict is a durable reconciliation
 // boundary, not a transient delivery failure.
@@ -53,10 +70,10 @@ func (s *Syncer) publishTelemetry(ctx context.Context, spool *TelemetrySpool, pr
 				err = errors.Join(err, releaseErr)
 			}
 		}
-		return previous, fmt.Errorf("telemetry stream %s sequence %d: %w", p.Stream, p.Sequence, err)
+		return previous, publicationFailure(p.TelemetryPosition, err)
 	}
 	if err = spool.completeDelivery(ctx, ack); err != nil {
-		return previous, err
+		return previous, publicationFailure(ack, err)
 	}
 	return ack, nil
 }
@@ -84,6 +101,10 @@ func (s *Syncer) RunTelemetry(ctx context.Context, spool *TelemetrySpool) {
 					key := syncFailureKey(err)
 					if ctx.Err() == nil && key != lastError {
 						attrs := []any{"node", s.j.node, "epoch", s.j.epoch, "error", err.Error()}
+						var failed *telemetryPublicationError
+						if errors.As(err, &failed) {
+							attrs = append(attrs, "stream", failed.stream, "sequence", failed.sequence)
+						}
 						slog.WarnContext(ctx, "telemetry delivery unavailable; management independent", append(attrs, syncFailureAttrs(err)...)...)
 					}
 					lastError = key

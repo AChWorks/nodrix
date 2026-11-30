@@ -29,18 +29,62 @@ func Actor(ctx context.Context) string {
 	}
 	return "local-uid:" + strconv.FormatUint(uint64(uid), 10)
 }
+
+// BodyReadError distinguishes an actual request transport/envelope error
+// from a JSON parser failure. Its message never exposes arbitrary input;
+// callers can inspect the exact underlying cause using errors.Is/As.
+type BodyReadError struct{ cause error }
+
+func (e *BodyReadError) Error() string { return "request body read failed" }
+func (e *BodyReadError) Unwrap() error { return e.cause }
+
+var ErrMultipleDocuments = errors.New("expected one JSON document")
+
+// A JSON decoder can return a complete document before reporting a read
+// error that accompanied its last bytes. Keep that real failure rather
+// than treating a subsequent EOF as successful validation.
+type bodyReader struct {
+	io.Reader
+	failure *BodyReadError
+}
+
+func (r *bodyReader) Read(p []byte) (int, error) {
+	if r.failure != nil {
+		return 0, r.failure
+	}
+	n, err := r.Reader.Read(p)
+	if err != nil && err != io.EOF {
+		r.failure = &BodyReadError{cause: err}
+		return n, r.failure
+	}
+	return n, err
+}
+
 func Decode(r *http.Request, v any) error {
 	defer r.Body.Close()
-	d := json.NewDecoder(r.Body)
+	body := &bodyReader{Reader: r.Body}
+	d := json.NewDecoder(body)
 	d.DisallowUnknownFields()
-	if err := d.Decode(v); err != nil {
+	err := d.Decode(v)
+	if body.failure != nil {
+		return body.failure
+	}
+	if err != nil {
 		return err
 	}
 	var x any
-	if err := d.Decode(&x); !errors.Is(err, io.EOF) {
-		return errors.New("expected one JSON document")
+	err = d.Decode(&x)
+	if body.failure != nil {
+		return body.failure
 	}
-	return nil
+	switch err {
+	case io.EOF:
+		return nil
+	case nil:
+		return ErrMultipleDocuments
+	default:
+		return err
+	}
 }
 func JSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")

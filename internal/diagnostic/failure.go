@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"strings"
 	"syscall"
 
@@ -77,6 +78,7 @@ func (e *failure) Error() string { return Describe(e).String() }
 type Details struct {
 	Stage, Class, Cause, SQLState, ErrorType string
 	Table, Column, Constraint                string
+	RequestBytesLimit                        *int64
 }
 
 func (d Details) String() string {
@@ -94,6 +96,9 @@ func (d Details) Attrs() []any {
 	a := []any{"stage", d.Stage, "class", d.Class, "cause", d.Cause, "error_type", d.ErrorType}
 	if d.SQLState != "" {
 		a = append(a, "sqlstate", d.SQLState)
+	}
+	if d.RequestBytesLimit != nil {
+		a = append(a, "request_bytes_limit", *d.RequestBytesLimit)
 	}
 	for _, v := range []struct{ key, value string }{{"table", d.Table}, {"column", d.Column}, {"constraint", d.Constraint}} {
 		if v.value != "" {
@@ -130,6 +135,7 @@ func Describe(err error) Details {
 	if d.Class != "internal_error" {
 		return d
 	}
+	var envelope *http.MaxBytesError
 	var pg *pgconn.PgError
 	var parse *pgconn.ParseConfigError
 	var connect *pgconn.ConnectError
@@ -148,6 +154,10 @@ func Describe(err error) Details {
 		d.Class, d.Cause = "canceled", "operation canceled"
 	case errors.Is(err, context.DeadlineExceeded) || pgconn.Timeout(err):
 		d.Class, d.Cause = "timeout", "operation deadline exceeded"
+	case errors.As(err, &envelope):
+		d.Class, d.Cause = "request_envelope", fmt.Sprintf("request body exceeds configured request_bytes (%d bytes)", envelope.Limit)
+		limit := envelope.Limit
+		d.RequestBytesLimit = &limit
 	case errors.As(err, &pg):
 		d.Class, d.Cause = "database", "PostgreSQL rejected the operation"
 		if validSQLState(pg.Code) {
