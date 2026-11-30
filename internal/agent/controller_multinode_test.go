@@ -25,9 +25,9 @@ import (
 // completed a successful receipt request. No installed network, daemon or
 // credential is used. The independent effect adapters are synthetic.
 type fixtureFaultTransport struct {
-	base                 http.RoundTripper
-	offline, loseReceipt bool
-	lost                 int
+	base                                http.RoundTripper
+	offline, loseReceipt, loseTelemetry bool
+	lost                                int
 }
 
 func (f *fixtureFaultTransport) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -35,13 +35,17 @@ func (f *fixtureFaultTransport) RoundTrip(r *http.Request) (*http.Response, erro
 		return nil, errors.New("fixture management partition")
 	}
 	resp, err := f.base.RoundTrip(r)
-	if err == nil && f.loseReceipt && r.Method == http.MethodPost && r.URL.Path == "/v1/receipt" && resp.StatusCode == http.StatusOK {
+	if err == nil && (f.loseReceipt && r.URL.Path == "/v1/receipt" || f.loseTelemetry && r.URL.Path == "/v1/telemetry") && r.Method == http.MethodPost && resp.StatusCode == http.StatusOK {
 		_, readErr := io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
 		if readErr != nil {
 			return nil, readErr
 		}
-		f.loseReceipt = false
+		if r.URL.Path == "/v1/receipt" {
+			f.loseReceipt = false
+		} else {
+			f.loseTelemetry = false
+		}
 		f.lost++
 		return nil, io.ErrUnexpectedEOF
 	}
@@ -330,4 +334,7 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 		t.Fatal("fresh fenced effect or independent node state mismatch")
 	}
 	t.Log("stale command rejection, returned state, fresh fenced reapply, both outboxes empty: PASS")
+	t.Run("telemetry_history", func(t *testing.T) {
+		testTelemetryHistory(t, ctx, s, a, b)
+	})
 }

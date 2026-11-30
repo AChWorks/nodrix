@@ -14,6 +14,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -29,6 +30,10 @@ type Syncer struct {
 	j      *Journal
 	c      SyncConfig
 	client *http.Client
+	// An unbuffered opportunity is offered only after a successful
+	// management cycle; absent/busy telemetry never delays the cycle.
+	telemetryReady   chan struct{}
+	telemetryAllowed atomic.Bool
 }
 
 func NewSyncer(j *Journal, c SyncConfig) (*Syncer, error) {
@@ -43,7 +48,7 @@ func NewSyncer(j *Journal, c SyncConfig) (*Syncer, error) {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil
 	tr.TLSClientConfig = c.TLS
-	return &Syncer{j, c, &http.Client{Transport: tr, Timeout: c.RequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	return &Syncer{j: j, c: c, client: &http.Client{Transport: tr, Timeout: c.RequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, telemetryReady: make(chan struct{})}, nil
 }
 
 type httpStatus int
@@ -171,9 +176,19 @@ func (s *Syncer) cycle(ctx context.Context) error {
 }
 func (s *Syncer) Run(ctx context.Context) {
 	defer s.client.CloseIdleConnections()
+	defer s.telemetryAllowed.Store(false)
 	for {
-		if e := s.cycle(ctx); e != nil && ctx.Err() == nil {
-			slog.Warn("controller synchronization unavailable", "node", s.j.node, "error", e.Error())
+		s.telemetryAllowed.Store(false)
+		if e := s.cycle(ctx); e != nil {
+			if ctx.Err() == nil {
+				slog.Warn("controller synchronization unavailable", "node", s.j.node, "error", e.Error())
+			}
+		} else {
+			s.telemetryAllowed.Store(true)
+			select {
+			case s.telemetryReady <- struct{}{}:
+			default:
+			}
 		}
 		select {
 		case <-ctx.Done():

@@ -271,7 +271,7 @@ func TestRequiredConfigRemainsStrict(t *testing.T) {
 	}
 }
 
-func TestInvalidTelemetryRemoteSync(t *testing.T) {
+func TestTelemetryRemoteSync(t *testing.T) {
 	dir, err := os.MkdirTemp("", "ndx-")
 	if err != nil {
 		t.Fatal(err)
@@ -282,6 +282,7 @@ func TestInvalidTelemetryRemoteSync(t *testing.T) {
 		}
 	})
 	polled := make(chan struct{}, 1)
+	published := make(chan protocol.TelemetryPublication, 1)
 	// This is a trusted loopback TLS session/poll fixture, not a test of
 	// deployed PKI, enrollment, or Controller database behavior.
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -297,6 +298,17 @@ func TestInvalidTelemetryRemoteSync(t *testing.T) {
 			json.NewEncoder(w).Encode(protocol.PollResult{Version: protocol.Version, Epoch: "epoch-a"})
 			select {
 			case polled <- struct{}{}:
+			default:
+			}
+		case "/v1/telemetry":
+			var p protocol.TelemetryPublication
+			if json.NewDecoder(r.Body).Decode(&p) != nil || p.Validate() != nil || p.Node != "node-a" || p.Epoch != "epoch-a" {
+				http.Error(w, "invalid telemetry", 400)
+				return
+			}
+			json.NewEncoder(w).Encode(p.TelemetryPosition)
+			select {
+			case published <- p:
 			default:
 			}
 		default:
@@ -317,22 +329,53 @@ func TestInvalidTelemetryRemoteSync(t *testing.T) {
 	if err := os.WriteFile(key, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: encodedKey}), 0600); err != nil {
 		t.Fatal(err)
 	}
-	journal, socket, path := filepath.Join(dir, "j"), filepath.Join(dir, "s"), filepath.Join(dir, "c")
-	writeConfig(t, path, map[string]any{
-		"node": "node-a", "epoch": "epoch-a", "journal": journal, "socket": socket,
-		"request_bytes": 65536, "effect_timeout": "1s", "request_timeout": "1s",
-		"poll_interval": "20ms", "parallelism": 1, "controller_url": server.URL,
-		"tls":       tlsFiles{Cert: cert, Key: key, CA: cert},
-		"telemetry": json.RawMessage(`{"sample_timeout":"bad"}`),
-	})
-	stop := startConfigAgent(t, path, socket)
-	defer stop()
-	select {
-	case <-polled:
-	case <-time.After(5 * time.Second):
-		t.Fatal("invalid telemetry blocked remote sync")
-	}
-	if _, err := os.Stat(journal + ".telemetry"); !os.IsNotExist(err) {
-		t.Fatal("invalid config created spool", err)
+	for _, fixture := range []struct {
+		name, raw string
+		enabled   bool
+	}{
+		{"invalid", `{"sample_timeout":"bad"}`, false},
+		{"valid", `{"sample_delay":"20ms","sample_timeout":"1s","buffer_bytes":4096}`, true},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			sub := filepath.Join(dir, fixture.name)
+			if err := os.Mkdir(sub, 0700); err != nil {
+				t.Fatal(err)
+			}
+			journal, socket, path := filepath.Join(sub, "j"), filepath.Join(sub, "s"), filepath.Join(sub, "c")
+			writeConfig(t, path, map[string]any{
+				"node": "node-a", "epoch": "epoch-a", "journal": journal, "socket": socket,
+				"request_bytes": 65536, "effect_timeout": "1s", "request_timeout": "1s",
+				"poll_interval": "20ms", "parallelism": 1, "controller_url": server.URL,
+				"tls":       tlsFiles{Cert: cert, Key: key, CA: cert},
+				"telemetry": json.RawMessage(fixture.raw),
+			})
+			stop := startConfigAgent(t, path, socket)
+			defer stop()
+			select {
+			case <-polled:
+			case <-time.After(5 * time.Second):
+				t.Fatal("telemetry blocked remote sync")
+			}
+			if fixture.enabled {
+				select {
+				case p := <-published:
+					if p.Sequence != 0 || p.LastSequence != 0 || p.Dropped != 0 || !protocol.ValidID(p.Stream) {
+						t.Fatal("unexpected initial status", p)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("valid telemetry runtime did not publish")
+				}
+			} else {
+				stop()
+				if _, err := os.Stat(journal + ".telemetry"); !os.IsNotExist(err) {
+					t.Fatal("invalid config created spool", err)
+				}
+				select {
+				case p := <-published:
+					t.Fatal("invalid telemetry published", p)
+				default:
+				}
+			}
+		})
 	}
 }

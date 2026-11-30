@@ -1,13 +1,16 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/AChWorks/nodrix/internal/localapi"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func sendError(w http.ResponseWriter, e error) {
@@ -86,7 +89,7 @@ func (s *Store) Local() http.Handler {
 	})
 	return m
 }
-func (s *Store) Remote() http.Handler {
+func (s *Store) Remote(requestTimeout time.Duration) http.Handler {
 	m := http.NewServeMux()
 	cert := func(r *http.Request) string {
 		if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 {
@@ -144,6 +147,44 @@ func (s *Store) Remote() http.Handler {
 			return
 		}
 		localapi.JSON(w, 200, p)
+	})
+	m.HandleFunc("POST /v1/telemetry", func(w http.ResponseWriter, r *http.Request) {
+		// HTTP read/write deadlines alone do not bound database work.
+		// Use the existing configured request budget for optional intake.
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		defer cancel()
+		r = r.WithContext(ctx)
+		n, ok := auth(w, r)
+		if !ok {
+			return
+		}
+		var publication protocol.TelemetryPublication
+		if err := localapi.Decode(r, &publication); err != nil {
+			localapi.Error(w, http.StatusBadRequest, errors.New("invalid telemetry publication"))
+			return
+		}
+		ack, err := s.AcceptTelemetry(r.Context(), n, publication)
+		if errors.Is(err, ErrTelemetryConflict) {
+			localapi.Error(w, http.StatusConflict, err)
+			return
+		}
+		if err != nil {
+			if errors.Is(err, ErrDenied) {
+				sendError(w, err)
+				return
+			}
+			// Correlate admission failures without logging observation
+			// data, SQL detail, or a connection string.
+			var pgErr *pgconn.PgError
+			state := "storage_or_validation"
+			if errors.As(err, &pgErr) {
+				state = pgErr.Code
+			}
+			slog.Warn("telemetry publication not admitted", "node", n, "stream", publication.Stream, "sequence", publication.Sequence, "class", state)
+			localapi.Error(w, http.StatusUnprocessableEntity, errors.New("telemetry not admitted; retry or inspect stream and storage diagnostics"))
+			return
+		}
+		localapi.JSON(w, http.StatusOK, ack)
 	})
 	m.HandleFunc("POST /v1/receipt", func(w http.ResponseWriter, r *http.Request) {
 		n, ok := auth(w, r)

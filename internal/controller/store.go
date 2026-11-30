@@ -135,8 +135,14 @@ func (s *Store) Revoke(ctx context.Context, node string) error {
 // and authority rows. This serializes revocation with receipt admission and
 // avoids competing lock orders, without holding locks during host I/O.
 func lockActiveNode(ctx context.Context, tx pgx.Tx, node string) error {
+	return lockActiveNodeFor(ctx, tx, node, "FOR UPDATE")
+}
+
+// The lock clause is selected only by internal callers, never from a
+// request. Management retains its existing exclusive node coordination.
+func lockActiveNodeFor(ctx context.Context, tx pgx.Tx, node, lock string) error {
 	var active bool
-	e := tx.QueryRow(ctx, "SELECT enrolled AND NOT revoked FROM nodes WHERE id=$1 FOR UPDATE", node).Scan(&active)
+	e := tx.QueryRow(ctx, "SELECT enrolled AND NOT revoked FROM nodes WHERE id=$1 "+lock, node).Scan(&active)
 	if errors.Is(e, pgx.ErrNoRows) || e == nil && !active {
 		return ErrDenied
 	}

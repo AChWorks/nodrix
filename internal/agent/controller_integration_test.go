@@ -82,7 +82,7 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 	}
 	serverCert := issue(t, 2, x509.ExtKeyUsageServerAuth)
 	clientCert := issue(t, 3, x509.ExtKeyUsageClientAuth)
-	server := httptest.NewUnstartedServer(s.Remote())
+	server := httptest.NewUnstartedServer(s.Remote(5 * time.Second))
 	server.TLS = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{serverCert}, ClientCAs: pool, ClientAuth: tls.RequireAndVerifyClientCert}
 	server.StartTLS()
 	defer server.Close()

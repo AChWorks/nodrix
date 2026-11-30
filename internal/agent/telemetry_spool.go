@@ -229,12 +229,28 @@ func (s *TelemetrySpool) Stats(ctx context.Context) (TelemetryStats, error) {
 // Peek returns the next retained record without removing it. The consumer
 // must acknowledge only a successful durable acceptance of this exact ID.
 // It may still be evicted by a later append while transmission is in flight.
-func (s *TelemetrySpool) Peek(ctx context.Context) (r TelemetryRecord, ok bool, err error) {
-	err = s.db.QueryRowContext(ctx, "SELECT i.stream,o.seq,o.payload FROM telemetry_identity i CROSS JOIN telemetry_outbox o ORDER BY o.seq LIMIT 1").Scan(&r.Stream, &r.Sequence, &r.Payload)
-	if errors.Is(err, sql.ErrNoRows) {
-		return TelemetryRecord{}, false, nil
+func (s *TelemetrySpool) Peek(ctx context.Context) (TelemetryRecord, bool, error) {
+	p, err := s.publication(ctx)
+	if err != nil || p.Sequence == 0 {
+		return TelemetryRecord{}, false, err
 	}
-	return r, err == nil, err
+	return TelemetryRecord{Stream: p.Stream, Sequence: p.Sequence, Payload: p.Observation}, true, nil
+}
+
+// publication takes a single SQLite snapshot of progress and the FIFO head.
+// No SQL transaction or resource lock survives the network request. Even
+// an empty queue can report cumulative local loss and its stream identity.
+func (s *TelemetrySpool) publication(ctx context.Context) (p protocol.TelemetryPublication, err error) {
+	p.Version, p.Node, p.Epoch = protocol.Version, s.node, s.epoch
+	var payload []byte
+	err = s.db.QueryRowContext(ctx, `SELECT i.stream,i.last_sequence,i.dropped,coalesce(o.seq,0),o.payload
+FROM telemetry_identity i LEFT JOIN telemetry_outbox o ON o.seq=(SELECT min(seq) FROM telemetry_outbox)
+WHERE i.singleton=1`).Scan(&p.Stream, &p.LastSequence, &p.Dropped, &p.Sequence, &payload)
+	if err == nil && p.Sequence > 0 {
+		p.Observation = payload
+		p.PayloadSHA256 = protocol.Digest(payload)
+	}
+	return
 }
 
 // Ack never removes another record or implicitly advances a cumulative

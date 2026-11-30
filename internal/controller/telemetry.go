@@ -1,0 +1,109 @@
+package controller
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/AChWorks/nodrix/internal/evidence"
+	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
+)
+
+var ErrTelemetryConflict = errors.New("telemetry publication or stream conflict; retain spool for reconciliation")
+
+// AcceptTelemetry is advisory evidence only. Authenticate at the existing
+// remote boundary and recheck the active node within the transaction,
+// serializing revocation with admission. No authority or job state changes.
+func (s *Store) AcceptTelemetry(ctx context.Context, node string, p protocol.TelemetryPublication) (protocol.TelemetryPosition, error) {
+	var empty protocol.TelemetryPosition
+	if node != p.Node || s.epoch != p.Epoch {
+		return empty, ErrDenied
+	}
+	if err := p.Validate(); err != nil {
+		return empty, err
+	}
+	var observation evidence.ManagedLinkEvidence
+	if p.Sequence != 0 {
+		if err := json.Unmarshal(p.Observation, &observation); err != nil {
+			return empty, errors.New("invalid typed telemetry observation")
+		}
+		if observation.Node != node || observation.Epoch != s.epoch {
+			return empty, ErrDenied
+		}
+		if !strings.HasPrefix(observation.Resource, "stl:") || !protocol.ValidSTLLinkID(strings.TrimPrefix(observation.Resource, "stl:")) ||
+			observation.StartedAt.IsZero() || observation.ObservedAt.IsZero() {
+			return empty, errors.New("invalid telemetry resource or acquisition time")
+		}
+		// Do not use the stricter rate-qualification predicate here.
+		// Unknown/gap/retired samples and regressed wall time are evidence.
+	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return empty, err
+	}
+	defer tx.Rollback(ctx)
+	// Reuse the node-first lock order. Telemetry never waits behind an
+	// active management/telemetry transaction, and revocation cannot
+	// race admission. Serialize only this node's short transaction.
+	if err = lockActiveNodeFor(ctx, tx, node, "FOR UPDATE NOWAIT"); err != nil {
+		return empty, err
+	}
+	// ACK requires at least a local durable commit. Upgrade an explicitly
+	// asynchronous session without weakening a stricter replication policy.
+	// No global configuration change.
+	if _, err = tx.Exec(ctx, "SELECT set_config('synchronous_commit','on',true) WHERE current_setting('synchronous_commit')='off'"); err != nil {
+		return empty, err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO telemetry_streams(node,epoch,stream)
+VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, node, p.Epoch, p.Stream); err != nil {
+		return empty, err
+	}
+	var last, dropped, accepted int64
+	if err = tx.QueryRow(ctx, `SELECT last_sequence,dropped,accepted_sequence FROM telemetry_streams
+WHERE node=$1 AND epoch=$2 AND stream=$3 FOR UPDATE`, node, p.Epoch, p.Stream).Scan(&last, &dropped, &accepted); err != nil {
+		return empty, err
+	}
+	regressed := p.LastSequence < last || p.Dropped < dropped
+	if p.Sequence > 0 && p.Sequence <= accepted {
+		var retained []byte
+		err = tx.QueryRow(ctx, `SELECT payload FROM telemetry_observations
+WHERE node=$1 AND epoch=$2 AND stream=$3 AND sequence=$4`, node, p.Epoch, p.Stream, p.Sequence).Scan(&retained)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return empty, fmt.Errorf("%w: sequence absent below accepted frontier", ErrTelemetryConflict)
+		}
+		if err != nil {
+			return empty, err
+		}
+		if !bytes.Equal(retained, p.Observation) {
+			return empty, fmt.Errorf("%w: retained payload differs", ErrTelemetryConflict)
+		}
+		// An exact retained retry is durably accepted even if its snapshot
+		// is stale. Do not regress the stream's recorded progress.
+	} else {
+		if regressed {
+			return empty, fmt.Errorf("%w: allocation or loss snapshot regressed", ErrTelemetryConflict)
+		}
+		if p.Sequence != 0 {
+			if _, err = tx.Exec(ctx, `INSERT INTO telemetry_observations(node,epoch,stream,sequence,resource,started_at,observed_at,payload,payload_sha256)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, node, p.Epoch, p.Stream, p.Sequence, observation.Resource,
+				observation.StartedAt, observation.ObservedAt, []byte(p.Observation), p.PayloadSHA256); err != nil {
+				return empty, err
+			}
+			accepted = p.Sequence
+		}
+	}
+	if !regressed {
+		if _, err = tx.Exec(ctx, `UPDATE telemetry_streams SET last_sequence=$4,dropped=$5,accepted_sequence=$6,reported_at=clock_timestamp()
+WHERE node=$1 AND epoch=$2 AND stream=$3`, node, p.Epoch, p.Stream, p.LastSequence, p.Dropped, accepted); err != nil {
+			return empty, err
+		}
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return empty, err
+	}
+	return p.TelemetryPosition, nil
+}
