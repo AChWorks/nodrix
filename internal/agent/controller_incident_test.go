@@ -172,6 +172,19 @@ CREATE TRIGGER fixture_incident_durable BEFORE INSERT ON incident_transitions FO
 	if err := db.QueryRow(ctx, "SELECT version FROM incident_domains WHERE policy_id=$1 AND revision=$2 AND domain_key=$3", p.ID, p.Revision, key).Scan(&newVersion); err != nil || newVersion != oldVersion {
 		t.Fatal("mixed batch advanced obsolete checkpoint", oldVersion, newVersion, err)
 	}
+	// A shared retained-read integrity failure affects active requests
+	// only; an obsolete result explicitly attests no raw-history integrity.
+	badDigest := protocol.Digest([]byte("fixture-corrupt-digest"))
+	exec("UPDATE telemetry_observations SET payload_sha256=$1 WHERE node=$2 AND epoch=$3 AND stream=$4 AND sequence=$5", badDigest, b.id, "epoch-a", p1.Stream, p1.Sequence)
+	broken := s.ReconcileLinkIncidentBatch(ctx, q, []controller.IncidentRequest[evidence.CounterMetric]{
+		{Policy: p, Metric: metric, ReceiptMaxAge: time.Minute},
+		{Policy: newPolicy, Metric: metric, ReceiptMaxAge: time.Minute},
+	})
+	exec("UPDATE telemetry_observations SET payload_sha256=$1 WHERE node=$2 AND epoch=$3 AND stream=$4 AND sequence=$5", p1.PayloadSHA256, b.id, "epoch-a", p1.Stream, p1.Sequence)
+	if len(broken) != 2 || broken[0].Err != nil || broken[0].Reconciliation.AnchorStatus != "not_reconciled" ||
+		broken[0].Reconciliation.Coverage != "horizon_behind_checkpoint" || broken[1].Err == nil {
+		t.Fatal("shared integrity failure or obsolete fallback", broken)
+	}
 	// Initial request ended at 100s, but processing reached 5s;
 	// the shorter 9s horizon above was allowed to open the incident.
 	// Equal-horizon late contradiction is exercised below.
@@ -376,8 +389,9 @@ CREATE TRIGGER fixture_batch_fail BEFORE UPDATE ON incident_domains FOR EACH ROW
 		firstBatch[3].Err != nil || firstBatch[4].Err != nil || !errors.Is(firstBatch[5].Err, controller.ErrConflict) {
 		t.Fatal("independent batch outcomes", firstBatch)
 	}
-	if err := db.QueryRow(ctx, "SELECT count(*) FROM incident_domains WHERE policy_id='incident-long-fail'").Scan(&count); err != nil || count != 0 {
-		t.Fatal("failed batch item partially committed", count, err)
+	var failedCount int
+	if err := db.QueryRow(ctx, "SELECT count(*) FROM incident_domains WHERE policy_id='incident-long-fail'").Scan(&failedCount); err != nil || failedCount != 0 {
+		t.Fatal("failed batch item partially committed", failedCount, err)
 	}
 	exec("DROP TRIGGER fixture_batch_fail ON incident_domains; DROP FUNCTION fixture_batch_fail()")
 	if v := firstBatch[0].Reconciliation; len(v.Transitions) != 0 || v.Checkpoint.ActiveID != large.Checkpoint.ActiveID {
