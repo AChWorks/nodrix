@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -28,7 +29,7 @@ func TestNodeCPUProjection(t *testing.T) {
 		t.Fatalf("complete CPU: %+v", got)
 	}
 	r := got.Value
-	if !nodeUintIs(r.LogicalCPUs, 2) || !nodeUintIs(r.User, math.MaxUint64) ||
+	if !nodeUintIs(r.LogicalCPUs, 2) || !reflect.DeepEqual(r.LogicalCPUIDs, []uint64{0, 8}) || !nodeUintIs(r.User, math.MaxUint64) ||
 		!nodeUintIs(r.Nice, 0) || !nodeUintIs(r.System, 3) || !nodeUintIs(r.Idle, 40) ||
 		!nodeUintIs(r.IOWait, 5) || !nodeUintIs(r.IRQ, 6) || !nodeUintIs(r.SoftIRQ, 7) ||
 		!nodeUintIs(r.Steal, 8) || !nodeUintIs(r.Guest, 9) || !nodeUintIs(r.GuestNice, 10) {
@@ -47,7 +48,7 @@ func TestNodeCPUProjection(t *testing.T) {
 		t.Fatalf("ambiguous aggregate and CPU rows qualified: %+v", duplicate)
 	}
 	count := parseNodeCPU([]byte(nodeCPUFixture + "cpu0 0\n"))
-	if count.State != "partial" || count.Value.LogicalCPUs != nil || !nodeUintIs(count.Value.User, math.MaxUint64) {
+	if count.State != "partial" || count.Value.LogicalCPUs != nil || len(count.Value.LogicalCPUIDs) != 0 || !nodeUintIs(count.Value.User, math.MaxUint64) {
 		t.Fatalf("ambiguous CPU count discarded independent ticks: %+v", count)
 	}
 	for _, raw := range []string{"", "intr 1\n", "cpu nonsense\n"} {
@@ -416,5 +417,36 @@ func TestNodeResourceNativeByteIdentities(t *testing.T) {
 		rows[1].Name != unicodeName || rows[1].NameBytes != nil || round.Filesystems[0].Path != "" ||
 		string(round.Filesystems[0].PathBytes) != rawPath {
 		t.Fatal("ambiguous native names or paths")
+	}
+}
+
+func TestNodeInterfaceIdentityBracketing(t *testing.T) {
+	s := fixtureNodeSource()
+	calls := 0
+	s.interfaces = func() ([]net.Interface, error) {
+		calls++
+		if calls == 1 {
+			return []net.Interface{{Name: "eth0", Index: 7}, {Name: "lo", Index: 1}}, nil
+		}
+		return []net.Interface{{Name: "eth0", Index: 8}, {Name: "lo", Index: 1}}, nil
+	}
+	got, err := observeNodeResources(context.Background(), "node-a", "epoch-a", nil, s)
+	if err != nil || calls != 2 || got.Network.State != "observed" || got.Network.Value.Interfaces[0].IfIndex != nil ||
+		got.Network.Value.Interfaces[0].IdentityReason != "interface_index_changed" ||
+		got.Network.Value.Interfaces[1].IfIndex == nil || *got.Network.Value.Interfaces[1].IfIndex != 1 {
+		t.Fatal(got.Network, err, calls)
+	}
+	s.interfaces = func() ([]net.Interface, error) {
+		return []net.Interface{{Name: "eth0", Index: 7}, {Name: "other", Index: 7}, {Name: "lo", Index: 1}}, nil
+	}
+	got, err = observeNodeResources(context.Background(), "node-a", "epoch-a", nil, s)
+	if err != nil || got.Network.Value.Interfaces[0].IfIndex != nil || got.Network.Value.Interfaces[0].IdentityReason != "interface_index_unavailable" || got.Network.Value.Interfaces[0].Ingress.Bytes == nil {
+		t.Fatal("ambiguous index erased raw counters or qualified identity", got.Network, err)
+	}
+	s.interfaces = func() ([]net.Interface, error) { return nil, unix.EIO }
+	got, err = observeNodeResources(context.Background(), "node-a", "epoch-a", nil, s)
+	if !errors.Is(err, unix.EIO) || got.Network.Value.IndexBeforeFailure == nil || got.Network.Value.IndexAfterFailure == nil ||
+		got.Network.Value.Interfaces[0].IfIndex != nil || got.Network.Value.Interfaces[0].Ingress.Bytes == nil {
+		t.Fatal("optional identity failure lost raw evidence or diagnostic", got.Network, err)
 	}
 }

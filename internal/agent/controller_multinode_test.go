@@ -384,4 +384,5 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 	t.Run("typed_telemetry", func(t *testing.T) {
 		testTypedTelemetryHistory(t, ctx, s, a, b)
 	})
+	t.Run("node_resource_history", func(t *testing.T) { testNodeResourceHistory(t, ctx, s, b) })
 }

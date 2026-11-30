@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -38,17 +39,18 @@ func (j *Journal) ObserveNodeResources(ctx context.Context, filesystemPaths []st
 // isolate one blocked native acquisition without retaining the journal.
 func observeNativeNodeResources(ctx context.Context, node, epoch string, paths []string) (evidence.NodeResourceEvidence, error) {
 	return observeNodeResources(ctx, node, epoch, paths, nodeResourceSource{
-		readFile: os.ReadFile, readlink: os.Readlink, statfs: unix.Statfs, clock: bootTimeNS,
+		readFile: os.ReadFile, readlink: os.Readlink, statfs: unix.Statfs, clock: bootTimeNS, interfaces: net.Interfaces,
 	})
 }
 
 // Native I/O seams for deterministic incomplete/failure/identity tests.
 // Production uses only the Linux procfs view and statfs.
 type nodeResourceSource struct {
-	readFile func(string) ([]byte, error)
-	readlink func(string) (string, error)
-	statfs   func(string, *unix.Statfs_t) error
-	clock    func() (int64, bool)
+	readFile   func(string) ([]byte, error)
+	readlink   func(string) (string, error)
+	statfs     func(string, *unix.Statfs_t) error
+	clock      func() (int64, bool)
+	interfaces func() ([]net.Interface, error)
 }
 
 func unobserved[T any](reason string) evidence.ResourceReading[T] {
@@ -154,8 +156,30 @@ func observeNodeResources(ctx context.Context, node, epoch string, paths []strin
 	out.CPU = readNodeProc(ctx, source, nodeCPUPath, "observation.node.cpu.read", parseNodeCPU,
 		func(r *evidence.NodeCPUReading, w *evidence.BootTimeWindow) { r.CounterWindow = w }, &failures)
 	out.Memory = readNodeProc(ctx, source, nodeMemoryPath, "observation.node.memory.read", parseNodeMemory, nil, &failures)
+	// Index snapshots bracket the procfs inventory, not the whole sample.
+	beforeIndices, beforeFailure := nodeInterfaceIndices(ctx, source, &failures)
 	out.Network = readNodeProc(ctx, source, nodeNetworkPath, "observation.node.network.read", parseNodeNetwork,
 		func(r *evidence.NodeNetworkReading, w *evidence.BootTimeWindow) { r.CounterWindow = w }, &failures)
+	if out.Network.Value != nil {
+		afterIndices, afterFailure := nodeInterfaceIndices(ctx, source, &failures)
+		out.Network.Value.IndexBeforeFailure, out.Network.Value.IndexAfterFailure = beforeFailure, afterFailure
+		for i := range out.Network.Value.Interfaces {
+			row := &out.Network.Value.Interfaces[i]
+			name := row.Name
+			if len(row.NameBytes) != 0 {
+				name = string(row.NameBytes)
+			}
+			a, b := beforeIndices[name], afterIndices[name]
+			switch {
+			case a <= 0 || b <= 0:
+				row.IdentityReason = "interface_index_unavailable"
+			case a != b:
+				row.IdentityReason = "interface_index_changed"
+			default:
+				row.IfIndex = &a
+			}
+		}
+	}
 	seen := map[string]bool{}
 	for _, path := range paths {
 		// Exact repeats need no second filesystem syscall. Do not clean
@@ -191,6 +215,35 @@ func observeNodeResources(ctx context.Context, node, epoch string, paths []strin
 		failures = append(failures, ctx.Err())
 	}
 	return out, errors.Join(failures...)
+}
+
+// net.Interfaces reads the current Linux link inventory without a
+// separate process or probe. Missing or contradictory identities do not
+// erase the original procfs counters. Index reuse between observations
+// remains possible; consumers may infer, never certify, continuity.
+func nodeInterfaceIndices(ctx context.Context, source nodeResourceSource, failures *[]error) (map[string]int, *diagnostic.Details) {
+	if source.interfaces == nil || ctx.Err() != nil {
+		return nil, nil
+	}
+	list, err := source.interfaces()
+	if err != nil {
+		wrapped := diagnostic.Wrap("observation.node.network.identity", err)
+		*failures = append(*failures, wrapped)
+		detail := diagnostic.Describe(wrapped)
+		return nil, &detail
+	}
+	names, indices := make(map[string]int, len(list)), make(map[int]int, len(list))
+	for _, row := range list {
+		names[row.Name]++
+		indices[row.Index]++
+	}
+	out := make(map[string]int, len(list))
+	for _, row := range list {
+		if row.Name != "" && row.Index > 0 && names[row.Name] == 1 && indices[row.Index] == 1 {
+			out[row.Name] = row.Index
+		}
+	}
+	return out, nil
 }
 
 func nativeTextIdentity(raw string) (string, []byte) {
@@ -264,6 +317,10 @@ func parseNodeCPU(raw []byte) evidence.ResourceReading[evidence.NodeCPUReading] 
 	if !cpusAmbiguous && len(cpus) > 0 {
 		n := uint64(len(cpus))
 		r.LogicalCPUs = &n
+		for id := range cpus {
+			r.LogicalCPUIDs = append(r.LogicalCPUIDs, id)
+		}
+		sort.Slice(r.LogicalCPUIDs, func(i, j int) bool { return r.LogicalCPUIDs[i] < r.LogicalCPUIDs[j] })
 	}
 	have := presentFields(r.LogicalCPUs)
 	for _, field := range fields {

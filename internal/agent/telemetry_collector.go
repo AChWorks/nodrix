@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"errors"
 	"log/slog"
@@ -37,15 +38,17 @@ type nodeAcquisition struct {
 // owns only read-only native inputs, never the Journal or SQLite spool.
 // Run/step have one scheduler owner.
 type TelemetryCollector struct {
-	j           *Journal
-	spool       *TelemetrySpool
-	delay       time.Duration
-	timeout     time.Duration
-	sources     TelemetrySources
-	observeNode func(context.Context, string, string, []string) (evidence.NodeResourceEvidence, error)
-	nodePending <-chan nodeAcquisition
-	nodeContext context.Context
-	stlEnabled  bool
+	j            *Journal
+	spool        *TelemetrySpool
+	delay        time.Duration
+	timeout      time.Duration
+	sources      TelemetrySources
+	observeNode  func(context.Context, string, string, []string) (evidence.NodeResourceEvidence, error)
+	nodePending  <-chan nodeAcquisition
+	nodeContext  context.Context
+	nodeSeries   string
+	nodeSequence uint64
+	stlEnabled   bool
 }
 
 func NewTelemetryCollector(j *Journal, spool *TelemetrySpool, delay, timeout time.Duration, sources TelemetrySources) (*TelemetryCollector, error) {
@@ -184,10 +187,19 @@ func (c *TelemetryCollector) startNode(ctx context.Context) {
 	readCtx, cancel := context.WithTimeout(ctx, c.timeout)
 	result := make(chan nodeAcquisition, 1)
 	c.nodePending, c.nodeContext = result, readCtx
+	// This process-local collector lineage is allocated before the actual
+	// read. Missing/evicted results therefore leave a detectable gap,
+	// independent of the spool incarnation and its other resource types.
+	if c.nodeSeries == "" || c.nodeSequence == ^uint64(0) {
+		c.nodeSeries, c.nodeSequence = rand.Text(), 0
+	}
+	c.nodeSequence++
+	series, sequence := c.nodeSeries, c.nodeSequence
 	observe, node, epoch, paths := c.observeNode, c.j.node, c.j.epoch, c.sources.NodeResources.FilesystemPaths
 	go func() {
 		defer cancel()
 		sample, err := observe(readCtx, node, epoch, paths)
+		sample.CounterSeries, sample.CounterSequence = series, sequence
 		result <- nodeAcquisition{sample: sample, err: err}
 	}()
 }

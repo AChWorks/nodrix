@@ -517,7 +517,7 @@ func TestNativeTypedTelemetryRuntime(t *testing.T) {
 	writeConfig(t, path, map[string]any{
 		"node": "management-only", "epoch": "test-epoch", "journal": journal, "socket": socket,
 		"request_bytes": 65536, "effect_timeout": "1s",
-		"telemetry": map[string]any{"sample_delay": "20ms", "sample_timeout": "2s", "buffer_bytes": 1048576,
+		"telemetry": map[string]any{"sample_delay": "50ms", "sample_timeout": "2s", "buffer_bytes": 1048576,
 			"stl_links": false, "node_resources": map[string]any{"filesystem_paths": []string{dir}}},
 	})
 	stop := startConfigAgent(t, path, socket)
@@ -527,21 +527,43 @@ func TestNativeTypedTelemetryRuntime(t *testing.T) {
 	u := url.URL{Scheme: "file", Path: journal + ".telemetry", RawQuery: "mode=ro"}
 	for {
 		db, err := sql.Open("sqlite", u.String())
-		var raw []byte
+		var raws [][]byte
 		if err == nil {
-			err = db.QueryRow("SELECT payload FROM telemetry_outbox ORDER BY seq LIMIT 1").Scan(&raw)
+			rows, e := db.Query("SELECT payload FROM telemetry_outbox ORDER BY seq LIMIT 2")
+			err = e
+			if err == nil {
+				for rows.Next() {
+					var raw []byte
+					if err = rows.Scan(&raw); err != nil {
+						break
+					}
+					raws = append(raws, raw)
+				}
+				if err == nil {
+					err = rows.Err()
+				}
+				rows.Close()
+			}
 			db.Close()
 		}
-		if err == nil {
-			var id evidence.TelemetryIdentity
-			var sample evidence.NodeResourceEvidence
-			if json.Unmarshal(raw, &id) != nil || id.ValidatePayload(raw) != nil || id.Node != "management-only" ||
-				id.Resource != protocol.TelemetryNodeResource || json.Unmarshal(raw, &sample) != nil ||
-				sample.CPU.Value == nil || sample.Memory.Value == nil || sample.Network.Value == nil ||
-				len(sample.Filesystems) != 1 || sample.Filesystems[0].Path != dir || sample.Filesystems[0].Reading.Value == nil {
-				t.Fatal("native typed runtime spool evidence unavailable")
+		if err == nil && len(raws) == 2 {
+			var samples []evidence.NodeResourceEvidence
+			for i, raw := range raws {
+				var id evidence.TelemetryIdentity
+				var sample evidence.NodeResourceEvidence
+				if json.Unmarshal(raw, &id) != nil || id.ValidatePayload(raw) != nil || id.Node != "management-only" ||
+					id.Resource != protocol.TelemetryNodeResource || json.Unmarshal(raw, &sample) != nil ||
+					sample.CounterSeries == "" || sample.CounterSequence != uint64(i+1) ||
+					sample.CPU.Value == nil || len(sample.CPU.Value.LogicalCPUIDs) == 0 || sample.Memory.Value == nil || sample.Network.Value == nil ||
+					len(sample.Filesystems) != 1 || sample.Filesystems[0].Path != dir || sample.Filesystems[0].Reading.Value == nil {
+					t.Fatal("native typed runtime spool evidence unavailable")
+				}
+				samples = append(samples, sample)
 			}
-			t.Log("actual configured management-only Agent, native node collection, typed durable spool and local management PASS")
+			if samples[0].CounterSeries != samples[1].CounterSeries {
+				t.Fatal("collector changed lineage between sequential samples")
+			}
+			t.Log("actual configured management-only Agent, two native node acquisitions with independent sequence/CPU IDs, typed durable spool and local management PASS")
 			return
 		}
 		select {

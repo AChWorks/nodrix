@@ -26,6 +26,8 @@ type NodeResourceEvidence struct {
 	Node             string                              `json:"node"`
 	Epoch            string                              `json:"epoch"`
 	Resource         string                              `json:"resource"`
+	CounterSeries    string                              `json:"counter_series,omitempty"`
+	CounterSequence  uint64                              `json:"counter_sequence,omitempty"`
 	StartedAt        time.Time                           `json:"started_at"`
 	ObservedAt       time.Time                           `json:"observed_at"`
 	BootID           ResourceReading[string]             `json:"boot_id"`
@@ -45,16 +47,18 @@ type NodeCPUReading struct {
 	CounterWindow *BootTimeWindow `json:"counter_window,omitempty"`
 	Source        string          `json:"source"`
 	LogicalCPUs   *uint64         `json:"logical_cpus,omitempty"`
-	User          *uint64         `json:"user_ticks,omitempty"`
-	Nice          *uint64         `json:"nice_ticks,omitempty"`
-	System        *uint64         `json:"system_ticks,omitempty"`
-	Idle          *uint64         `json:"idle_ticks,omitempty"`
-	IOWait        *uint64         `json:"iowait_ticks,omitempty"`
-	IRQ           *uint64         `json:"irq_ticks,omitempty"`
-	SoftIRQ       *uint64         `json:"softirq_ticks,omitempty"`
-	Steal         *uint64         `json:"steal_ticks,omitempty"`
-	Guest         *uint64         `json:"guest_ticks,omitempty"`
-	GuestNice     *uint64         `json:"guest_nice_ticks,omitempty"`
+	// Exact sorted CPU row IDs from the same procfs read, not entitlement.
+	LogicalCPUIDs []uint64 `json:"logical_cpu_ids,omitempty"`
+	User          *uint64  `json:"user_ticks,omitempty"`
+	Nice          *uint64  `json:"nice_ticks,omitempty"`
+	System        *uint64  `json:"system_ticks,omitempty"`
+	Idle          *uint64  `json:"idle_ticks,omitempty"`
+	IOWait        *uint64  `json:"iowait_ticks,omitempty"`
+	IRQ           *uint64  `json:"irq_ticks,omitempty"`
+	SoftIRQ       *uint64  `json:"softirq_ticks,omitempty"`
+	Steal         *uint64  `json:"steal_ticks,omitempty"`
+	Guest         *uint64  `json:"guest_ticks,omitempty"`
+	GuestNice     *uint64  `json:"guest_nice_ticks,omitempty"`
 }
 
 type NodeMemoryReading struct {
@@ -103,16 +107,21 @@ type NodeNetworkDirection struct {
 type NodeInterfaceReading struct {
 	// NameBytes preserves non-UTF-8 kernel names without JSON replacement.
 	// Name is empty only when the exact identity is carried by NameBytes.
-	NameBytes []byte               `json:"name_bytes,omitempty"`
-	Name      string               `json:"name"`
-	State     string               `json:"state"`
-	Reason    string               `json:"reason,omitempty"`
-	Ingress   NodeNetworkDirection `json:"ingress"`
-	Egress    NodeNetworkDirection `json:"egress"`
+	NameBytes []byte `json:"name_bytes,omitempty"`
+	Name      string `json:"name"`
+	// Optional name/index agreement across native inventory reads bracketing procfs.
+	IfIndex        *int                 `json:"ifindex,omitempty"`
+	IdentityReason string               `json:"identity_reason,omitempty"`
+	State          string               `json:"state"`
+	Reason         string               `json:"reason,omitempty"`
+	Ingress        NodeNetworkDirection `json:"ingress"`
+	Egress         NodeNetworkDirection `json:"egress"`
 }
 
 type NodeNetworkReading struct {
-	CounterWindow *BootTimeWindow        `json:"counter_window,omitempty"`
-	Source        string                 `json:"source"`
-	Interfaces    []NodeInterfaceReading `json:"interfaces"`
+	CounterWindow      *BootTimeWindow        `json:"counter_window,omitempty"`
+	Source             string                 `json:"source"`
+	Interfaces         []NodeInterfaceReading `json:"interfaces"`
+	IndexBeforeFailure *diagnostic.Details    `json:"index_before_failure,omitempty"`
+	IndexAfterFailure  *diagnostic.Details    `json:"index_after_failure,omitempty"`
 }
