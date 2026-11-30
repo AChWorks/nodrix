@@ -28,12 +28,13 @@ type held struct {
 	refs int
 }
 type Journal struct {
-	db          *sql.DB
-	lock        *os.File
-	node, epoch string
-	adapters    engine.Registry
-	locksMu     sync.Mutex
-	locks       map[string]*held
+	db            *sql.DB
+	lock          *os.File
+	node, epoch   string
+	adapters      engine.Registry
+	locksMu       sync.Mutex
+	locks         map[string]*held
+	counterSeries sync.Map // sampled managed STL resource -> *linkCounterLineage
 }
 type resourceState struct {
 	Fence          int64
@@ -514,6 +515,7 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		return empty, e
 	}
 	o, observeErr := a.Inspect(ctx, c.Resource)
+	j.noteLinkReadback(c.Resource, s, o, observeErr)
 	tx, e = j.db.BeginTx(ctx, nil)
 	if e != nil {
 		return empty, e
@@ -606,6 +608,13 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	}
 	// No SQL lock is held across engine IO. If the daemon dies here the
 	// journal retains the operation, claims and fence for explicit readback.
+	// Retire advisory counter lineage while holding the existing operation
+	// writer lock, before a possible native mutation or ownership transition.
+	// An exact already-owned ensure does not execute a native effect.
+	if c.Resource.Engine == "stl" && (c.Action == "remove" || c.Action == "adopt" ||
+		c.Action == "ensure" && (!o.Present || !o.Exact)) {
+		j.counterSeries.Delete(c.Resource.Key())
+	}
 	switch c.Action {
 	case "ensure":
 		// Exact already-owned state needs no second external effect. This
@@ -623,6 +632,7 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	var readErr error
 	if e == nil {
 		post, readErr = a.Inspect(ctx, c.Resource)
+		j.noteLinkReadback(c.Resource, s, post, readErr)
 	}
 	result, detail := "verified", "local effect verified: "+post.Detail
 	if engine.IsNoEffect(e) {
@@ -711,6 +721,11 @@ func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command,
 	}
 	if e := tx.Commit(); e != nil {
 		return protocol.Receipt{}, e
+	}
+	// Reconciliation crosses an unresolved effect boundary, even if
+	// the resource is exact again. No sample may bridge that interval.
+	if old.Resource.Engine == "stl" {
+		j.counterSeries.Delete(old.Resource.Key())
 	}
 	o, e := a.Inspect(ctx, old.Resource)
 	tx, e2 := j.db.BeginTx(ctx, nil)

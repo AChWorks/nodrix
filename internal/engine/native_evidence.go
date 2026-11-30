@@ -2,6 +2,8 @@ package engine
 
 import "encoding/json"
 
+const LinuxStats64Source = "linux_ip_link_stats64"
+
 // DirectionCounters are cumulative interface counters, not a sampled rate
 // or receiver-confirmed goodput. Nil means not observed; zero is a value.
 type DirectionCounters struct {
@@ -103,7 +105,7 @@ func passiveNativeLink(status stlResult, k kernelLink, digest string) *NativeLin
 	}
 	ingress, egress := kernelCounters(k.Stats64)
 	return &NativeLinkReading{
-		Source: "linux_ip_link_stats64", ArtifactSHA256: digest,
+		Source: LinuxStats64Source, ArtifactSHA256: digest,
 		Interface: k.Name, IfIndex: *index, MTUBytes: positiveInt(k.MTU),
 		Ingress: ingress, Egress: egress,
 	}
