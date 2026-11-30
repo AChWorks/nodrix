@@ -46,6 +46,24 @@ func allocatedAddress(v protocol.Resource) string {
 	return ""
 }
 
+func pendingLinkDependency(ctx context.Context, tx *sql.Tx, id string) (bool, error) {
+	var pending sql.NullString
+	err := tx.QueryRowContext(ctx, "SELECT pending FROM resources WHERE key=?", "stl:"+id).Scan(&pending)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return pending.Valid, err
+}
+
+func pendingAddressDependency(ctx context.Context, tx *sql.Tx, ip string) (bool, error) {
+	var pending sql.NullString
+	err := tx.QueryRowContext(ctx, "SELECT r.pending FROM claims c JOIN resources r ON r.key=c.resource WHERE c.key=?", engine.LocalAddressClaim(ip)).Scan(&pending)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return pending.Valid, err
+}
+
 // Inspect current and unresolved specifications, not a possibly stale kernel
 // snapshot, when removing an allocated address or admitting overlapping
 // allocations. No additional state store or per-dependency lifecycle.
@@ -64,12 +82,11 @@ func checkAddressDependencies(ctx context.Context, tx *sql.Tx, c protocol.Comman
 			}
 		}
 		for _, dep := range localAddressUses(v) {
-			var pending sql.NullString
-			err := tx.QueryRowContext(ctx, "SELECT r.pending FROM claims c JOIN resources r ON r.key=c.resource WHERE c.key=?", engine.LocalAddressClaim(dep)).Scan(&pending)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			pending, err := pendingAddressDependency(ctx, tx, dep)
+			if err != nil {
 				return "", err
 			}
-			if pending.Valid {
+			if pending {
 				return "local address dependency has unresolved effect: " + dep, nil
 			}
 		}
