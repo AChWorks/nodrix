@@ -28,12 +28,13 @@ type held struct {
 	refs int
 }
 type Journal struct {
-	db          *sql.DB
-	lock        *os.File
-	node, epoch string
-	adapters    engine.Registry
-	locksMu     sync.Mutex
-	locks       map[string]*held
+	db            *sql.DB
+	lock          *os.File
+	node, epoch   string
+	adapters      engine.Registry
+	locksMu       sync.Mutex
+	locks         map[string]*held
+	counterSeries sync.Map // sampled managed STL resource -> *linkCounterLineage
 }
 type resourceState struct {
 	Fence          int64
@@ -606,6 +607,13 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	}
 	// No SQL lock is held across engine IO. If the daemon dies here the
 	// journal retains the operation, claims and fence for explicit readback.
+	// Retire advisory counter lineage while holding the existing operation
+	// writer lock, before a possible native mutation or ownership transition.
+	// An exact already-owned ensure does not execute a native effect.
+	if c.Resource.Engine == "stl" && (c.Action == "remove" || c.Action == "adopt" ||
+		c.Action == "ensure" && (!o.Present || !o.Exact)) {
+		j.counterSeries.Delete(c.Resource.Key())
+	}
 	switch c.Action {
 	case "ensure":
 		// Exact already-owned state needs no second external effect. This
