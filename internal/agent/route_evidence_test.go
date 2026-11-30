@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/engine"
+	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
@@ -28,7 +29,7 @@ func (r *routeEvidenceEngine) ObserveRouteSelection(_ context.Context, v protoco
 	if r.reading != nil {
 		return *r.reading, r.readErr
 	}
-	return engine.NativeRouteEvidence{SlotState: "verified", Selection: &engine.RouteSelection{State: "selected", Source: v.Route.Source, Destination: v.Route.Destination}}, r.readErr
+	return engine.NativeRouteEvidence{SlotState: "verified", Selection: &engine.RouteSelection{State: "selected", Source: v.Route.Source, Destination: v.Route.Destination, Context: engine.LocalIPv4FIBContext}}, r.readErr
 }
 
 func TestManagedRouteEvidenceIsolation(t *testing.T) {
@@ -158,5 +159,66 @@ func TestRouteEvidenceWithoutObserver(t *testing.T) {
 	got, err := j.ObserveManagedRoute(ctx, v)
 	if err != nil || got.Reading != nil || got.Reason != "route_selection_unavailable" {
 		t.Fatal(got, err)
+	}
+}
+
+// The shared evidence contract consumes two actual Journal observations
+// without importing an Agent runtime into the eventual Controller planner.
+func TestManagedRoutePairComposition(t *testing.T) {
+	ctx := context.Background()
+	ra := &routeEvidenceEngine{routeFixtureEngine: routeFixtureEngine{state: map[string]bool{}}}
+	rb := &routeEvidenceEngine{routeFixtureEngine: routeFixtureEngine{state: map[string]bool{}}}
+	a, err := Open(ctx, filepath.Join(t.TempDir(), "a.db"), "node-a", "epoch-a", engine.Registry{"route": ra})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	b, err := Open(ctx, filepath.Join(t.TempDir(), "b.db"), "node-b", "epoch-b", engine.Registry{"route": rb})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	va := fixtureBinding("out-a", "lnk_11111111111111111111111111111111", 20)
+	vb := fixtureBinding("out-b", "lnk_22222222222222222222222222222222", 100)
+	vb.Route.Source, vb.Route.Destination = vb.Route.Destination, vb.Route.Source
+	ca, cb := cmd("create-a", "ensure", va, 0), cmd("create-b", "ensure", vb, 0)
+	cb.Node, cb.Epoch = "node-b", "epoch-b"
+	execute(t, a, ca, "remote", "verified")
+	execute(t, b, cb, "remote", "verified")
+	p := evidence.NativeL3Pair{ID: "pair", Revision: 1,
+		AtoB: evidence.DirectedRouteIntent{Node: evidence.NodeRef{Node: "node-a", Epoch: "epoch-a"}, Resource: va, Fence: 0, PeerLinkID: "lnk_33333333333333333333333333333333"},
+		BtoA: evidence.DirectedRouteIntent{Node: evidence.NodeRef{Node: "node-b", Epoch: "epoch-b"}, Resource: vb, Fence: 0, PeerLinkID: "lnk_44444444444444444444444444444444"},
+	}
+	oa, err := a.ObserveManagedRoute(ctx, va)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ob, err := b.ObserveManagedRoute(ctx, vb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := p.AssessRoutes(&oa, &ob)
+	if err != nil || got.TopologyIntent != "asymmetric" || got.AtoB.State != "selected" || got.BtoA.State != "selected" || got.PayloadState != "unmeasured" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	take := cmd("take-b", "takeover", vb, 0)
+	take.Node, take.Epoch = cb.Node, cb.Epoch
+	r := execute(t, b, take, "local", "verified")
+	if r.CurrentFence != 1 {
+		t.Fatal("local authority did not fence")
+	}
+	ob, err = b.ObserveManagedRoute(ctx, vb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = p.AssessRoutes(&oa, &ob)
+	if err != nil || got.AtoB.State != "selected" || got.BtoA.Reason != "observation_identity_unverified" || got.BtoA.State != "unknown" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	p.Revision++
+	p.BtoA.Fence = 1
+	got, err = p.AssessRoutes(&oa, &ob)
+	if err != nil || got.BtoA.State != "selected" || ra.count != 1 || rb.count != 1 {
+		t.Fatalf("%+v %v", got, err)
 	}
 }

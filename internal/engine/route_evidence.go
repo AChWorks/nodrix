@@ -23,6 +23,8 @@ type NativeRouteEvidence struct {
 	Selection      *RouteSelection `json:"selection,omitempty"`
 }
 
+const LocalIPv4FIBContext = "local_ipv4_fibmatch_no_flow_selectors"
+
 type RouteSelection struct {
 	Source             string  `json:"source"`
 	Destination        string  `json:"destination"`
@@ -69,7 +71,7 @@ func (r RouteBinding) ObserveRouteSelection(ctx context.Context, v protocol.Reso
 	}
 	out.ExpectedDevice = expected.Dev
 	b := v.Route
-	s := RouteSelection{Source: b.Source, Destination: b.Destination, UID: os.Geteuid(), Context: "local_ipv4_fibmatch_no_flow_selectors", State: "unknown"}
+	s := RouteSelection{Source: b.Source, Destination: b.Destination, UID: os.Geteuid(), Context: LocalIPv4FIBContext, State: "unknown"}
 	out.Selection = &s
 	raw, err := r.ip(ctx, "-j", "-d", "-N", "-4", "route", "get", "fibmatch", b.Destination, "from", b.Source, "uid", strconv.Itoa(s.UID))
 	if err != nil {

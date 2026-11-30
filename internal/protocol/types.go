@@ -24,8 +24,9 @@ const Version = 1
 var idPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
 var linkPattern = regexp.MustCompile(`^lnk_[0-9a-f]{32}$`)
 
-func ValidID(s string) bool  { return idPattern.MatchString(s) }
-func Digest(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
+func ValidID(s string) bool        { return idPattern.MatchString(s) }
+func ValidSTLLinkID(s string) bool { return linkPattern.MatchString(s) }
+func Digest(b []byte) string       { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
 func ValidDigest(s string) bool {
 	b, e := hex.DecodeString(s)
 	return e == nil && len(b) == sha256.Size && strings.ToLower(s) == s
@@ -90,7 +91,7 @@ func (r Resource) Validate() error {
 	}
 	switch r.Engine {
 	case "stl":
-		if !linkPattern.MatchString(r.Instance) || r.Link == nil || r.Backhaul != nil || r.Route != nil || r.Address != nil {
+		if !ValidSTLLinkID(r.Instance) || r.Link == nil || r.Backhaul != nil || r.Route != nil || r.Address != nil {
 			return errors.New("STL link identity or payload invalid")
 		}
 		l := r.Link
@@ -150,7 +151,7 @@ func (r Resource) Validate() error {
 			return errors.New("logical address requires unicast IPv4")
 		}
 	case "route":
-		if r.Route == nil || r.Route.Metric == nil || r.Link != nil || r.Backhaul != nil || r.Address != nil || !linkPattern.MatchString(r.Route.LinkID) {
+		if r.Route == nil || r.Route.Metric == nil || r.Link != nil || r.Backhaul != nil || r.Address != nil || !ValidSTLLinkID(r.Route.LinkID) {
 			return errors.New("native STL route binding payload required")
 		}
 		a, e := netip.ParseAddr(r.Route.Source)

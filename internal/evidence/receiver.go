@@ -1,0 +1,235 @@
+package evidence
+
+import (
+	"encoding/json"
+	"errors"
+	"math"
+	"net/netip"
+	"reflect"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+// ReceiverCapture is a receiver-local report supplied by a trusted caller.
+// Node and RunID identify acquisition, not assertions authenticated by JSON.
+// ComparisonContext identifies the caller's matched non-path test conditions;
+// it is not a substitute for the report's own workload fields.
+type ReceiverCapture struct {
+	Node              NodeRef
+	RunID             string
+	ComparisonContext string
+	CapturedAt        time.Time
+	Raw               []byte
+}
+
+// IPerfWorkload is the observed one-direction iperf3 test configuration.
+// Missing optional settings are distinct from zero. This projection is not
+// a restriction on future probes, tool versions or bidirectional tests.
+type IPerfWorkload struct {
+	Version         string
+	Protocol        string   `json:"protocol"`
+	Streams         *uint64  `json:"num_streams"`
+	BlockSize       *uint64  `json:"blksize"`
+	OmitSeconds     *float64 `json:"omit"`
+	DurationSeconds *float64 `json:"duration"`
+	TargetBytes     *uint64  `json:"bytes"`
+	TargetBlocks    *uint64  `json:"blocks"`
+	Reverse         *uint8   `json:"reverse"`
+	Bidir           *uint8   `json:"bidir"`
+	TOS             *uint8   `json:"tos"`
+	TargetBitrate   *uint64  `json:"target_bitrate"`
+	FQRate          *uint64  `json:"fqrate"`
+	SocketBuffer    *uint64
+	// TCPMSS is the explicitly configured setting. TCPMSSDefault is
+	// iperf3's reported control-socket default, not an effective
+	// data-stream MSS or measured path MTU.
+	TCPMSS        *uint64
+	TCPMSSDefault *uint64
+	MSSMalformed  bool
+}
+
+func (w IPerfWorkload) comparable() bool {
+	// A missing, malformed or zero-only TCP MSS report does not establish
+	// matching segmentation settings. Keep the measurement itself usable.
+	if w.Protocol == "TCP" {
+		if w.MSSMalformed {
+			return false
+		}
+		if w.TCPMSS != nil {
+			if *w.TCPMSS == 0 {
+				return false
+			}
+		} else if w.TCPMSSDefault == nil || *w.TCPMSSDefault == 0 {
+			return false
+		}
+	}
+	return w.Version != "" && w.Streams != nil && w.BlockSize != nil &&
+		w.OmitSeconds != nil && w.DurationSeconds != nil && w.TargetBytes != nil &&
+		w.TargetBlocks != nil && w.Reverse != nil && w.Bidir != nil &&
+		w.TOS != nil && w.TargetBitrate != nil && w.FQRate != nil && w.SocketBuffer != nil
+}
+
+// ReceiverMeasurement records payload measured at the named receiver,
+// not the selected physical path. PlannedPair/Revision remain context
+// even if the routes changed during this run (e.g. a switch benchmark).
+type ReceiverMeasurement struct {
+	RunID             string
+	PlannedPair       string
+	PairRevision      uint64
+	Direction         Direction
+	Sender            NodeRef
+	Receiver          NodeRef
+	Source            string
+	Destination       string
+	ComparisonContext string
+	CapturedAt        time.Time
+	ReportSHA256      string
+	Workload          IPerfWorkload
+	Bytes             uint64
+	Seconds           float64
+	GoodputBPS        float64
+	Packets           *uint64
+	LostPackets       *uint64
+	JitterMS          *float64
+}
+
+type iperfConnection struct {
+	LocalHost  string `json:"local_host"`
+	RemoteHost string `json:"remote_host"`
+}
+type iperfSummary struct {
+	Sender      *bool    `json:"sender"`
+	Bytes       *uint64  `json:"bytes"`
+	Seconds     *float64 `json:"seconds"`
+	Packets     *uint64  `json:"packets"`
+	LostPackets *uint64  `json:"lost_packets"`
+	JitterMS    *float64 `json:"jitter_ms"`
+}
+type iperfReport struct {
+	Error string `json:"error"`
+	Start struct {
+		Version            string        `json:"version"`
+		Workload           IPerfWorkload `json:"test_start"`
+		AcceptedConnection *struct {
+			Host string `json:"host"`
+		} `json:"accepted_connection"`
+		ConnectingTo *struct {
+			Host string `json:"host"`
+		} `json:"connecting_to"`
+		Connected     []iperfConnection `json:"connected"`
+		SocketBuffer  *uint64           `json:"sock_bufsize"`
+		TCPMSS        json.RawMessage   `json:"tcp_mss"`
+		TCPMSSDefault json.RawMessage   `json:"tcp_mss_default"`
+	} `json:"start"`
+	End struct {
+		Received *iperfSummary `json:"sum_received"`
+	} `json:"end"`
+}
+
+// Decode each optional MSS field independently so malformed comparison
+// metadata cannot discard qualified receiver bytes or become a known zero.
+func reportedMSS(raw json.RawMessage) (*uint64, bool) {
+	if len(raw) == 0 {
+		return nil, false
+	}
+	var value *uint64
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return nil, true
+	}
+	return value, false
+}
+
+// DecodeIPerf3Receiver projects a completed one-way TCP/UDP report from
+// the actual receiving process (forward server or reverse client).
+// Sender-side sum_received alone is not local receiver provenance.
+// No traffic is generated or authorized by this decoder.
+func (p NativeL3Pair) DecodeIPerf3Receiver(direction Direction, capture ReceiverCapture) (ReceiverMeasurement, error) {
+	if err := p.Validate(); err != nil {
+		return ReceiverMeasurement{}, err
+	}
+	send, receive, err := p.directions(direction)
+	if err != nil {
+		return ReceiverMeasurement{}, err
+	}
+	if capture.Node != receive.Node || !protocol.ValidID(capture.RunID) {
+		return ReceiverMeasurement{}, errors.New("receiver capture identity does not match directed pair")
+	}
+	var report iperfReport
+	if json.Unmarshal(capture.Raw, &report) != nil || report.Error != "" {
+		return ReceiverMeasurement{}, errors.New("invalid or failed iperf3 report")
+	}
+	start := report.Start
+	w := start.Workload
+	w.Version, w.SocketBuffer = start.Version, start.SocketBuffer
+	configured, configuredMalformed := reportedMSS(start.TCPMSS)
+	controlDefault, defaultMalformed := reportedMSS(start.TCPMSSDefault)
+	w.TCPMSS, w.TCPMSSDefault = configured, controlDefault
+	w.MSSMalformed = configuredMalformed || defaultMalformed
+	if (w.Protocol != "TCP" && w.Protocol != "UDP") || w.Reverse == nil || *w.Reverse > 1 ||
+		w.Bidir == nil || *w.Bidir != 0 || w.Streams == nil || *w.Streams == 0 {
+		return ReceiverMeasurement{}, errors.New("report is not a qualified one-direction TCP/UDP workload")
+	}
+	if (w.BlockSize != nil && *w.BlockSize == 0) ||
+		(w.OmitSeconds != nil && *w.OmitSeconds < 0) ||
+		(w.DurationSeconds != nil && *w.DurationSeconds < 0) {
+		return ReceiverMeasurement{}, errors.New("invalid reported workload")
+	}
+	// A server receives only in forward mode, a client only in reverse
+	// mode. A sender may contain a remote-reported sum_received as well.
+	if (*w.Reverse == 0 && (start.AcceptedConnection == nil || start.AcceptedConnection.Host == "" || start.ConnectingTo != nil)) ||
+		(*w.Reverse == 1 && (start.ConnectingTo == nil || start.ConnectingTo.Host == "" || start.AcceptedConnection != nil)) {
+		return ReceiverMeasurement{}, errors.New("report is not from the local receiving process")
+	}
+	source, _ := netip.ParseAddr(send.Resource.Route.Source)
+	destination, _ := netip.ParseAddr(send.Resource.Route.Destination)
+	if uint64(len(start.Connected)) != *w.Streams {
+		return ReceiverMeasurement{}, errors.New("receiver connection inventory incomplete")
+	}
+	for _, c := range start.Connected {
+		local, le := netip.ParseAddr(c.LocalHost)
+		remote, re := netip.ParseAddr(c.RemoteHost)
+		if le != nil || re != nil || local.Unmap() != destination || remote.Unmap() != source {
+			return ReceiverMeasurement{}, errors.New("receiver connection does not match logical direction")
+		}
+	}
+	// iperf3's legacy UDP end.sum combines sender and receiver fields
+	// (3.18 iperf_api.c:3973-3996). Its sender flag identifies the local
+	// stream direction, not the provenance of its byte total. Only the
+	// dedicated receiver aggregate qualifies here; never substitute zero.
+	sum := report.End.Received
+	if sum == nil || sum.Sender == nil || *sum.Sender || sum.Bytes == nil ||
+		sum.Seconds == nil || *sum.Seconds <= 0 {
+		return ReceiverMeasurement{}, errors.New("completed local receiver summary required")
+	}
+	rate := float64(*sum.Bytes) * 8 / *sum.Seconds
+	if math.IsNaN(rate) || math.IsInf(rate, 0) ||
+		(sum.JitterMS != nil && *sum.JitterMS < 0) ||
+		(sum.Packets != nil && sum.LostPackets != nil && *sum.LostPackets > *sum.Packets) {
+		return ReceiverMeasurement{}, errors.New("invalid receiver measurement")
+	}
+	out := ReceiverMeasurement{
+		RunID: capture.RunID, PlannedPair: p.ID, PairRevision: p.Revision, Direction: direction,
+		Sender: send.Node, Receiver: receive.Node, Source: source.String(), Destination: destination.String(),
+		ComparisonContext: capture.ComparisonContext, CapturedAt: capture.CapturedAt,
+		ReportSHA256: protocol.Digest(capture.Raw), Workload: w, Bytes: *sum.Bytes,
+		Seconds: *sum.Seconds, GoodputBPS: rate,
+	}
+	if w.Protocol == "UDP" {
+		out.Packets, out.LostPackets, out.JitterMS = sum.Packets, sum.LostPackets, sum.JitterMS
+	}
+	return out, nil
+}
+
+// ComparableReceiverWorkload only establishes matched reported workload and
+// caller-supplied comparison conditions in the same logical direction.
+// It is not a ranking, proof that a planned route carried the test, or a
+// guarantee of simultaneous pair behavior. Different plan revisions can
+// be compared without treating them as identical resource revisions.
+func ComparableReceiverWorkload(a, b ReceiverMeasurement) bool {
+	return a.RunID != "" && b.RunID != "" && a.RunID != b.RunID &&
+		a.ReportSHA256 != "" && b.ReportSHA256 != "" && a.ReportSHA256 != b.ReportSHA256 &&
+		a.Sender == b.Sender && a.Receiver == b.Receiver && a.Source == b.Source && a.Destination == b.Destination &&
+		a.ComparisonContext != "" && a.ComparisonContext == b.ComparisonContext &&
+		a.Workload.comparable() && b.Workload.comparable() && reflect.DeepEqual(a.Workload, b.Workload)
+}
