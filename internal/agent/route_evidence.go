@@ -7,31 +7,16 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/engine"
+	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
-
-// ManagedRouteEvidence binds one direction to a node incarnation and the
-// exact requested managed route revision. It is not an activation receipt
-// or proof of a working path pair. Peer payload is always unmeasured here.
-type ManagedRouteEvidence struct {
-	Node       string                      `json:"node"`
-	Epoch      string                      `json:"epoch"`
-	Resource   string                      `json:"resource"`
-	Route      *protocol.RouteBinding      `json:"route,omitempty"`
-	Fence      *int64                      `json:"fence,omitempty"`
-	StartedAt  time.Time                   `json:"started_at"`
-	ObservedAt time.Time                   `json:"observed_at"`
-	Reason     string                      `json:"reason,omitempty"`
-	PeerState  string                      `json:"peer_state"`
-	Reading    *engine.NativeRouteEvidence `json:"reading,omitempty"`
-}
 
 // The caller supplies the intended typed route, rather than discovering a
 // candidate by interface name. Hold the exact operation dependency keys as
 // shared locks, including source/destination addresses and STL link, through
 // native readback. Never hold a DB transaction during native I/O.
-func (j *Journal) ObserveManagedRoute(ctx context.Context, v protocol.Resource) (out ManagedRouteEvidence, err error) {
-	out = ManagedRouteEvidence{Node: j.node, Epoch: j.epoch, Resource: v.Key(), StartedAt: time.Now().UTC(), PeerState: "unmeasured"}
+func (j *Journal) ObserveManagedRoute(ctx context.Context, v protocol.Resource) (out evidence.ManagedRouteEvidence, err error) {
+	out = evidence.ManagedRouteEvidence{Node: j.node, Epoch: j.epoch, Resource: v.Key(), StartedAt: time.Now().UTC(), PeerState: "unmeasured"}
 	defer func() { out.ObservedAt = time.Now().UTC() }()
 	if v.Engine != "route" || v.Validate() != nil {
 		out.Reason = "invalid_route_intent"

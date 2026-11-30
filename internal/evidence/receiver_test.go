@@ -1,0 +1,237 @@
+package evidence
+
+import (
+	"encoding/json"
+	"math"
+	"os"
+	"testing"
+)
+
+func reportFixture(p NativeL3Pair, d Direction, proto string, reverse bool) map[string]any {
+	send, recv, _ := p.directions(d)
+	w := map[string]any{"protocol": proto, "num_streams": 1, "blksize": 1428, "omit": 0, "duration": 3, "bytes": 0, "blocks": 0, "reverse": 0, "bidir": 0, "tos": 0, "target_bitrate": 5000000, "fqrate": 0}
+	start := map[string]any{"version": "iperf 3.18", "test_start": w, "sock_bufsize": 0, "connected": []map[string]any{{"local_host": recv.Resource.Route.Source, "remote_host": send.Resource.Route.Source}}}
+	if reverse {
+		w["reverse"] = 1
+		start["connecting_to"] = map[string]any{"host": send.Resource.Route.Source}
+	} else {
+		start["accepted_connection"] = map[string]any{"host": send.Resource.Route.Source}
+	}
+	sum := map[string]any{"sender": false, "bytes": 1500000, "seconds": 3.0}
+	if proto == "UDP" {
+		sum["packets"] = 1051
+		sum["lost_packets"] = 0
+		sum["jitter_ms"] = 0.0
+	}
+	return map[string]any{"start": start, "end": map[string]any{"sum_received": sum}}
+}
+
+func captureFixture(t *testing.T, p NativeL3Pair, d Direction, id string, report map[string]any) ReceiverCapture {
+	t.Helper()
+	_, recv, _ := p.directions(d)
+	raw, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ReceiverCapture{Node: recv.Node, RunID: id, ComparisonContext: "matched-workload", Raw: raw}
+}
+func reportStart(r map[string]any) map[string]any { return r["start"].(map[string]any) }
+func reportWorkload(r map[string]any) map[string]any {
+	return reportStart(r)["test_start"].(map[string]any)
+}
+func reportSum(r map[string]any) map[string]any {
+	return r["end"].(map[string]any)["sum_received"].(map[string]any)
+}
+
+func TestReceiverMeasurementDirections(t *testing.T) {
+	for _, d := range []Direction{AtoB, BtoA} {
+		for _, proto := range []string{"TCP", "UDP"} {
+			for _, reverse := range []bool{false, true} {
+				p := pairFixture()
+				report := reportFixture(p, d, proto, reverse)
+				cap := captureFixture(t, p, d, "run", report)
+				got, err := p.DecodeIPerf3Receiver(d, cap)
+				send, recv, _ := p.directions(d)
+				if err != nil || got.Bytes != 1500000 || got.Seconds != 3 || got.GoodputBPS != 4000000 ||
+					got.Receiver != recv.Node || got.Sender != send.Node || got.Source != send.Resource.Route.Source ||
+					got.Destination != recv.Resource.Route.Source || got.PlannedPair != p.ID || got.PairRevision != p.Revision ||
+					got.Direction != d || !got.Workload.comparable() {
+					t.Fatalf("%+v %v", got, err)
+				}
+				if proto == "UDP" {
+					if got.Packets == nil || *got.Packets != 1051 || got.LostPackets == nil || *got.LostPackets != 0 || got.JitterMS == nil || *got.JitterMS != 0 {
+						t.Fatalf("lost zero evidence %+v", got)
+					}
+				} else if got.Packets != nil || got.LostPackets != nil || got.JitterMS != nil {
+					t.Fatal("fabricated UDP metrics")
+				}
+			}
+		}
+	}
+}
+
+func TestReceiverMultipleStreamsAndPartialProfile(t *testing.T) {
+	p := pairFixture()
+	r := reportFixture(p, AtoB, "TCP", false)
+	w := reportWorkload(r)
+	w["num_streams"] = 3
+	delete(w, "target_bitrate")
+	reportStart(r)["connected"] = []map[string]any{
+		{"local_host": "192.0.2.2", "remote_host": "192.0.2.1"},
+		{"local_host": "::ffff:192.0.2.2", "remote_host": "::ffff:192.0.2.1"},
+		{"local_host": "192.0.2.2", "remote_host": "192.0.2.1"},
+	}
+	got, err := p.DecodeIPerf3Receiver(AtoB, captureFixture(t, p, AtoB, "multistream", r))
+	if err != nil || got.Workload.Streams == nil || *got.Workload.Streams != 3 ||
+		got.GoodputBPS != 4000000 || got.Workload.TargetBitrate != nil || got.Workload.comparable() {
+		t.Fatalf("partial workload lost or made comparable: %+v %v", got, err)
+	}
+}
+
+func TestReceiverRejectsUnverifiedReports(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(map[string]any)
+	}{
+		{"sender_summary", func(r map[string]any) {
+			s := reportStart(r)
+			delete(s, "accepted_connection")
+			s["connecting_to"] = map[string]any{"host": "192.0.2.2"}
+		}},
+		{"reverse_sender", func(r map[string]any) { reportWorkload(r)["reverse"] = 1 }},
+		{"ambiguous_role", func(r map[string]any) { reportStart(r)["connecting_to"] = map[string]any{"host": "192.0.2.2"} }},
+		{"empty_role", func(r map[string]any) { reportStart(r)["accepted_connection"] = map[string]any{} }},
+		{"wrong_socket", func(r map[string]any) {
+			reportStart(r)["connected"] = []map[string]any{{"local_host": "192.0.2.1", "remote_host": "192.0.2.2"}}
+		}},
+		{"missing_stream", func(r map[string]any) { reportWorkload(r)["num_streams"] = 2 }},
+		{"missing_direction", func(r map[string]any) { delete(reportWorkload(r), "reverse") }},
+		{"bidir", func(r map[string]any) { reportWorkload(r)["bidir"] = 1 }},
+		{"failed", func(r map[string]any) { r["error"] = "interrupted" }},
+		{"sender_flag", func(r map[string]any) { reportSum(r)["sender"] = true }},
+		{"unknown_sender", func(r map[string]any) { delete(reportSum(r), "sender") }},
+		{"missing_bytes", func(r map[string]any) { delete(reportSum(r), "bytes") }},
+		{"null_bytes", func(r map[string]any) { reportSum(r)["bytes"] = nil }},
+		{"negative_bytes", func(r map[string]any) { reportSum(r)["bytes"] = -1 }},
+		{"zero_seconds", func(r map[string]any) { reportSum(r)["seconds"] = 0 }},
+		{"missing_seconds", func(r map[string]any) { delete(reportSum(r), "seconds") }},
+		{"bad_jitter", func(r map[string]any) { reportSum(r)["jitter_ms"] = -1 }},
+		{"bad_loss", func(r map[string]any) { reportSum(r)["lost_packets"] = 1052 }},
+		{"invalid_profile", func(r map[string]any) { reportWorkload(r)["omit"] = -1 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := pairFixture()
+			r := reportFixture(p, AtoB, "UDP", false)
+			tc.change(r)
+			if _, err := p.DecodeIPerf3Receiver(AtoB, captureFixture(t, p, AtoB, "run", r)); err == nil {
+				t.Fatal("unverified report accepted")
+			}
+		})
+	}
+	p := pairFixture()
+	c := captureFixture(t, p, AtoB, "run", reportFixture(p, AtoB, "TCP", false))
+	c.Node = p.AtoB.Node
+	if _, err := p.DecodeIPerf3Receiver(AtoB, c); err == nil {
+		t.Fatal("wrong capture node accepted")
+	}
+}
+
+func TestReceiverZeroUnknownAndUDPSum(t *testing.T) {
+	p := pairFixture()
+	r := reportFixture(p, AtoB, "UDP", false)
+	s := reportSum(r)
+	s["bytes"] = 0
+	s["packets"] = 0
+	delete(s, "lost_packets")
+	s["jitter_ms"] = nil
+	end := r["end"].(map[string]any)
+	delete(end, "sum_received")
+	end["sum"] = s
+	got, err := p.DecodeIPerf3Receiver(AtoB, captureFixture(t, p, AtoB, "run", r))
+	if err != nil || got.Bytes != 0 || got.GoodputBPS != 0 || got.Packets == nil || *got.Packets != 0 || got.LostPackets != nil || got.JitterMS != nil {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+func TestReceiverWorkloadComparison(t *testing.T) {
+	p := pairFixture()
+	first, err := p.DecodeIPerf3Receiver(AtoB, captureFixture(t, p, AtoB, "run1", reportFixture(p, AtoB, "TCP", false)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.ID = "other-pair"
+	p.Revision++
+	p.AtoB.Resource.Route.LinkID = "lnk_33333333333333333333333333333333"
+	for _, tc := range []struct {
+		name   string
+		want   bool
+		change func(map[string]any, *ReceiverCapture)
+	}{
+		{"other_path", true, nil},
+		{"target_rate", false, func(r map[string]any, c *ReceiverCapture) { reportWorkload(r)["target_bitrate"] = 10000000 }},
+		{"duration", false, func(r map[string]any, c *ReceiverCapture) { reportWorkload(r)["duration"] = 5 }},
+		{"missing_rate", false, func(r map[string]any, c *ReceiverCapture) { delete(reportWorkload(r), "target_bitrate") }},
+		{"different_context", false, func(r map[string]any, c *ReceiverCapture) { c.ComparisonContext = "different" }},
+		{"missing_context", false, func(r map[string]any, c *ReceiverCapture) { c.ComparisonContext = "" }},
+		{"duplicate_run", false, func(r map[string]any, c *ReceiverCapture) { c.RunID = "run1" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := reportFixture(p, AtoB, "TCP", false)
+			reportSum(r)["bytes"] = 1800000
+			c := captureFixture(t, p, AtoB, "run2", r)
+			if tc.change != nil {
+				tc.change(r, &c)
+				c.Raw, _ = json.Marshal(r)
+			}
+			second, err := p.DecodeIPerf3Receiver(AtoB, c)
+			if err != nil || ComparableReceiverWorkload(first, second) != tc.want {
+				t.Fatalf("comparison=%v want=%v err=%v", ComparableReceiverWorkload(first, second), tc.want, err)
+			}
+		})
+	}
+	duplicate := first
+	duplicate.RunID = "run2"
+	if ComparableReceiverWorkload(first, duplicate) {
+		t.Fatal("duplicate report compared")
+	}
+	rev, err := p.DecodeIPerf3Receiver(BtoA, captureFixture(t, p, BtoA, "reverse", reportFixture(p, BtoA, "TCP", false)))
+	if err != nil || ComparableReceiverWorkload(first, rev) {
+		t.Fatal("opposite direction compared", err)
+	}
+}
+
+// Replay retained evidence on the authorized lab guest. The pair identity
+// here is a fixture context, not a claim that the historical switch ran
+// under the new pair model or used one fixed path.
+func TestRetainedIPerf3Receiver(t *testing.T) {
+	receiverPath := os.Getenv("NODRIX_TEST_IPERF_RECEIVER_FILE")
+	senderPath := os.Getenv("NODRIX_TEST_IPERF_SENDER_FILE")
+	if receiverPath == "" || senderPath == "" {
+		t.Skip("requires retained lab receiver and sender reports")
+	}
+	p := pairFixture()
+	p.ID = "historical-switch-fixture"
+	p.AtoB.Resource.Route.Source = "10.231.43.1"
+	p.AtoB.Resource.Route.Destination = "10.231.43.2"
+	p.BtoA.Resource.Route.Source = "10.231.43.2"
+	p.BtoA.Resource.Route.Destination = "10.231.43.1"
+	raw, err := os.ReadFile(receiverPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := p.DecodeIPerf3Receiver(AtoB, ReceiverCapture{Node: p.BtoA.Node, RunID: "historical-switch", Raw: raw})
+	if err != nil || got.Bytes != 18874368 || math.Abs(got.Seconds-30.003688) > 1e-6 || math.Abs(got.GoodputBPS-5032546.1323288) > 0.1 || got.Workload.Protocol != "TCP" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	t.Logf("receiver report digest=%s bytes=%d seconds=%.6f goodput_bps=%.3f", got.ReportSHA256, got.Bytes, got.Seconds, got.GoodputBPS)
+	raw, err = os.ReadFile(senderPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Even if a caller mislabels the sender summary as a receiver capture,
+	// the report itself must not pass the local-receiver role checks.
+	if _, err = p.DecodeIPerf3Receiver(BtoA, ReceiverCapture{Node: p.AtoB.Node, RunID: "historical-sender", Raw: raw}); err == nil {
+		t.Fatal("sender-side report accepted as local receiver")
+	}
+	t.Logf("sender-only report rejected: %v", err)
+}
