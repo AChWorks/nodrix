@@ -42,15 +42,25 @@ func AssessManagementContact(node protocol.NodeInventory, epoch string, now time
 	case out.LastContact.After(now):
 		out.Reason = "controller_clock_regressed_or_inconsistent"
 	default:
-		age := now.Sub(*out.LastContact)
-		if out.LastContact.Add(age).Equal(now) {
-			out.Age = &age
-		}
-		if now.After(out.LastContact.Add(maxAge)) {
-			out.State, out.Reason = "stale", "last_contact_exceeds_freshness_policy"
+		out.Age, out.State = comparableWallAge(*out.LastContact, now, maxAge)
+		if out.State == "stale" {
+			out.Reason = "last_contact_exceeds_freshness_policy"
 		} else {
-			out.State, out.Reason = "recent", "authenticated_contact_within_freshness_policy"
+			out.Reason = "authenticated_contact_within_freshness_policy"
 		}
 	}
 	return out, nil
+}
+
+// Caller has established nonzero nonfuture timestamps and positive policy.
+func comparableWallAge(at, now time.Time, maxAge time.Duration) (*time.Duration, string) {
+	var age *time.Duration
+	d := now.Sub(at)
+	if at.Add(d).Equal(now) {
+		age = &d
+	}
+	if now.After(at.Add(maxAge)) {
+		return age, "stale"
+	}
+	return age, "recent"
 }

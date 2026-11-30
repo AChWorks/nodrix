@@ -28,10 +28,8 @@ func (ManagedLinkEvidence) telemetrySample()     {}
 func (ManagedBackhaulEvidence) telemetrySample() {}
 func (NodeResourceEvidence) telemetrySample()    {}
 
-// TelemetrySampleIdentity selects the actual value type rather than
-// accepting arbitrary JSON from a local producer. Validate its identity
-// without re-decoding large native inventories on the sampling path.
-func TelemetrySampleIdentity(sample TelemetrySample) (TelemetryIdentity, error) {
+// sampleIdentity projects typed source scope without imposing new read-time admission policy.
+func sampleIdentity(sample TelemetrySample) (TelemetryIdentity, string) {
 	var id TelemetryIdentity
 	var kind string
 	switch v := sample.(type) {
@@ -45,6 +43,17 @@ func TelemetrySampleIdentity(sample TelemetrySample) (TelemetryIdentity, error) 
 		id = TelemetryIdentity{v.Node, v.Epoch, v.Resource, v.StartedAt, v.ObservedAt}
 		kind = protocol.TelemetryNode
 	default:
+		return id, ""
+	}
+	return id, kind
+}
+
+// TelemetrySampleIdentity selects the actual value type rather than
+// accepting arbitrary JSON from a local producer. Validate its identity
+// without re-decoding large native inventories on the sampling path.
+func TelemetrySampleIdentity(sample TelemetrySample) (TelemetryIdentity, error) {
+	id, kind := sampleIdentity(sample)
+	if kind == "" {
 		return id, diagnostic.Known("telemetry.sample_type", "validation", errors.New("unsupported local telemetry sample type"))
 	}
 	if protocol.TelemetryKind(id.Resource) != kind {

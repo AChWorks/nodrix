@@ -56,6 +56,7 @@ type DirectionRollups struct {
 }
 
 type LinkCounterHistory struct {
+	queryRange      CounterRange // exact qualification scope, not only duration
 	Samples         []SampleDisposition
 	Intervals       []HistoricalCounterInterval
 	RequestedNS     int64
@@ -72,6 +73,7 @@ func AnalyzeLinkCounterHistory(ctx context.Context, samples []ManagedLinkEvidenc
 	if err := r.Validate(); err != nil {
 		return out, err
 	}
+	out.queryRange = r
 	out.RequestedNS = r.UntilNS - r.FromNS
 	positions := make([]nativeCounterPosition, len(samples))
 	for i := range samples {

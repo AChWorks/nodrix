@@ -75,7 +75,7 @@ func testCentralCounterHistory(t *testing.T, ctx context.Context, s *controller.
 	}
 	state := func(v controller.CounterHistory, stream string) controller.TelemetryStreamState {
 		t.Helper()
-		for _, st := range v.Streams {
+		for _, st := range v.Streams() {
 			if st.Stream == stream {
 				return st
 			}
@@ -85,7 +85,7 @@ func testCentralCounterHistory(t *testing.T, ctx context.Context, s *controller.
 	}
 	unknown := func(v controller.CounterHistory) {
 		t.Helper()
-		r := v.Analysis.Ingress.Bytes
+		r := v.Analysis().Ingress.Bytes
 		if r.State != "unknown" || r.Delta != "" || r.Elapsed != nil || r.PerSecond != nil {
 			t.Fatal("invented counter history", r)
 		}
@@ -97,25 +97,28 @@ func testCentralCounterHistory(t *testing.T, ctx context.Context, s *controller.
 	publish(p3, 200)
 	initial := read()
 	unknown(initial)
-	if len(initial.Observations) != 1 || initial.Analysis.Samples[0].Predecessor != "not_retained" ||
-		initial.Observations[0].Reading == nil || initial.Observations[0].Reading.AdminUp == nil ||
-		*initial.Observations[0].Reading.AdminUp || initial.Observations[0].Reading.OperState != "UNKNOWN" {
+	iv := initial.View()
+	if len(iv.Observations) != 1 || iv.Analysis.Samples[0].Predecessor != "not_retained" ||
+		iv.Observations[0].Reading == nil || iv.Observations[0].Reading.AdminUp == nil ||
+		*iv.Observations[0].Reading.AdminUp || iv.Observations[0].Reading.OperState != "UNKNOWN" {
 		t.Fatal(initial)
 	}
 	publish(p1, 200)
 	gap := read()
 	unknown(gap)
-	if len(gap.Analysis.Intervals) != 1 || gap.Analysis.Intervals[0].Interval.Reason != "samples_not_adjacent" {
+	gv := gap.View()
+	if len(gv.Analysis.Intervals) != 1 || gv.Analysis.Intervals[0].Interval.Reason != "samples_not_adjacent" {
 		t.Fatal(gap)
 	}
 	publish(p2, 200)
 	complete := read()
-	checkFull := func(v controller.CounterHistory) {
+	checkFull := func(h controller.CounterHistory) {
 		t.Helper()
+		v := h.View()
 		r := v.Analysis.Ingress.Bytes
 		if r.State != "partial" || r.Delta != "900" || r.Intervals != 2 || r.Elapsed == nil || *r.Elapsed != (evidence.ElapsedBounds{MinNS: 6 * ns, EstimateNS: 7500000000, MaxNS: 9 * ns}) ||
 			r.PerSecond == nil || *r.PerSecond != 120 || v.Analysis.Egress.Bytes.Delta != "0" || v.Analysis.Ingress.Packets.State != "unknown" ||
-			len(v.References) != 3 || len(v.Analysis.Intervals) != 2 || state(v, p2.Stream).PrunedCount != 0 {
+			len(v.References) != 3 || len(v.Analysis.Intervals) != 2 || state(h, p2.Stream).PrunedCount != 0 {
 			t.Fatal("incorrect complete retained native history", v)
 		}
 		for _, interval := range v.Analysis.Intervals {
@@ -125,16 +128,53 @@ func testCentralCounterHistory(t *testing.T, ctx context.Context, s *controller.
 		}
 	}
 	checkFull(complete)
+	policy := evidence.ThresholdPolicy{Direction: "high", Trigger: 50, Recover: 25, OpenFor: 6 * time.Second, Severity: "fixture"}
+	metric := evidence.CounterMetric{Direction: "ingress", Counter: "bytes"}
+	threshold, err := complete.EvaluateIntervalThreshold(ctx, metric, policy)
+	if err != nil || len(threshold.Timeline.Episodes) != 1 || threshold.Timeline.Episodes[0].State != "open" ||
+		threshold.Timeline.Episodes[0].OpenElapsed.MinNS != 6*ns ||
+		refDigest(threshold.Timeline.Provenance(), threshold.Timeline.Episodes[0].OpenedAt) != p3.PayloadSHA256 {
+		t.Fatal("retained STL threshold duration/provenance", threshold, err)
+	}
+	// Detached inspection data cannot change the bound history or provenance.
+	view := complete.View()
+	view.Query.Range.FromNS++
+	view.Query.Range.UntilNS++
+	view.Observations[0].CounterWindow.StartNS += ns
+	view.References[0], view.References[1] = view.References[1], view.References[0]
+	*view.Analysis.Intervals[0].Interval.Ingress.Bytes.Delta = 0
+	again, err := complete.EvaluateIntervalThreshold(ctx, metric, policy)
+	if err != nil || len(again.Timeline.Episodes) != 1 || refDigest(again.Timeline.Provenance(), again.Timeline.Episodes[0].OpenedAt) != p3.PayloadSHA256 {
+		t.Fatal("detached link view contaminated evaluation", again, err)
+	}
+	expect := evidence.RuntimeExpectation{Node: b.id, Epoch: "epoch-a", Resource: resource, Fence: 5, SpecSHA256: protocol.Digest([]byte("counter-spec"))}
+	checkRuntime := func(ctx context.Context) {
+		t.Helper()
+		v, err := s.ReadRuntimeHealthHistory(ctx, expect, time.Minute)
+		if err != nil || v.SnapshotAt.IsZero() || len(v.Observations) != 3 {
+			t.Fatal("STL runtime history", v, err)
+		}
+		for _, row := range v.Observations {
+			raw, ok := row.Observation.(evidence.ManagedLinkEvidence)
+			if !ok || row.Local.State != "local_not_ready" || row.Local.PeerState != "unmeasured" || row.Local.ServiceState != "unmeasured" ||
+				row.Receipt.State != "recent" || !row.Receipt.ReceivedAt.Equal(row.Reference.ReceivedAt) ||
+				!row.Receipt.EvaluatedAt.Equal(v.SnapshotAt) || raw.ObservedAt.Year() != 1970 {
+				t.Fatal("receipt freshness/local evidence conflated", row)
+			}
+		}
+	}
+	checkRuntime(ctx)
 	// Exact typed raw evidence, original publication identity and receipt
 	// time, including raw nanoseconds not present in PG time indexes.
 	pubs := map[string]map[int64]protocol.TelemetryPublication{
 		p1.Stream: {p1.Sequence: p1, p3.Sequence: p3}, p2.Stream: {p2.Sequence: p2},
 	}
-	for i, ref := range complete.References {
+	completeView := complete.View()
+	for i, ref := range completeView.References {
 		p := pubs[ref.Stream][ref.Sequence]
 		var actual time.Time
 		if err = db.QueryRow(ctx, "SELECT received_at FROM telemetry_observations WHERE node=$1 AND epoch=$2 AND stream=$3 AND sequence=$4", p.Node, p.Epoch, p.Stream, p.Sequence).Scan(&actual); err != nil ||
-			ref.PayloadSHA256 != p.PayloadSHA256 || !ref.ReceivedAt.Equal(actual) || complete.Observations[i].StartedAt.Nanosecond() != 123456789 {
+			ref.PayloadSHA256 != p.PayloadSHA256 || !ref.ReceivedAt.Equal(actual) || completeView.Observations[i].StartedAt.Nanosecond() != 123456789 {
 			t.Fatal("raw provenance not preserved", ref, err)
 		}
 	}
@@ -143,7 +183,7 @@ func testCentralCounterHistory(t *testing.T, ctx context.Context, s *controller.
 	other := q
 	other.Node = a.id
 	v, err := s.ReadCounterHistory(ctx, other)
-	if err != nil || len(v.Observations) != 0 {
+	if err != nil || v.Provenance().Len() != 0 {
 		t.Fatal("node scope leaked", v, err)
 	}
 	unknown(v)
@@ -171,6 +211,9 @@ func testCentralCounterHistory(t *testing.T, ctx context.Context, s *controller.
 		t.Fatal("analytics waits for authority/stream row locks", err)
 	}
 	checkFull(v)
+	runtimeCtx, runtimeCancel := context.WithTimeout(ctx, time.Second)
+	checkRuntime(runtimeCtx)
+	runtimeCancel()
 	if err = hold.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -248,9 +291,22 @@ AND wait_event_type='Lock' AND query_start >= $1 AND query LIKE 'SELECT stream,s
 		t.Fatal(got.err)
 	}
 	checkFull(got.v)
+	still, err := got.v.EvaluateIntervalThreshold(ctx, metric, policy)
+	if err != nil || len(still.Timeline.Episodes) != 1 {
+		t.Fatal("old consistent snapshot lost threshold evidence", still, err)
+	}
+	freshThreshold, err := read().EvaluateIntervalThreshold(ctx, metric, policy)
+	if err != nil || len(freshThreshold.Timeline.Episodes) != 0 || freshThreshold.Timeline.QualifiedIntervals != 0 {
+		t.Fatal("pruned native position fabricated incident", freshThreshold, err)
+	}
+	if still.Timeline.Provenance().Len() != 3 || freshThreshold.Timeline.Provenance().Len() != 2 ||
+		refDigest(still.Timeline.Provenance(), still.Timeline.Episodes[0].OpenedAt) != p3.PayloadSHA256 {
+		t.Fatal("refresh/prune changed earlier publication provenance")
+	}
+
 	after := read()
 	unknown(after)
-	if len(after.Observations) != 2 || state(after, p2.Stream).PrunedCount != 1 || state(after, p2.Stream).AcceptedSequence != 1 {
+	if after.Provenance().Len() != 2 || state(after, p2.Stream).PrunedCount != 1 || state(after, p2.Stream).AcceptedSequence != 1 {
 		t.Fatal("post-commit snapshot did not expose missing sample/frontier", after)
 	}
 	publish(p2, 409)
@@ -278,7 +334,7 @@ AND wait_event_type='Lock' AND query_start >= $1 AND query LIKE 'SELECT stream,s
 	}
 	after = read()
 	unknown(after)
-	if len(after.Observations) != 0 || state(after, p1.Stream).PrunedCount != 2 || state(after, p1.Stream).AcceptedSequence != 2 {
+	if after.Provenance().Len() != 0 || state(after, p1.Stream).PrunedCount != 2 || state(after, p1.Stream).AcceptedSequence != 2 {
 		t.Fatal("fully pruned native history", after)
 	}
 	publish(p1, 409)
@@ -298,14 +354,15 @@ AND wait_event_type='Lock' AND query_start >= $1 AND query LIKE 'SELECT stream,s
 	contradiction := publication("counter-reversed-b", 1, sample(3, 3*ns, 4*ns, 10))
 	publish(early, 200)
 	publish(delayed, 200)
-	prior := read()
+	prior := read().View()
 	if r := prior.Analysis.Ingress.Bytes; r.Delta != "100" || r.Intervals != 1 || r.Elapsed == nil ||
 		*r.Elapsed != (evidence.ElapsedBounds{MinNS: 5 * ns, EstimateNS: 6 * ns, MaxNS: 7 * ns}) {
 		t.Fatal("initial pair not eligible", r)
 	}
 	publish(contradiction, 200)
-	contradicted := read()
-	unknown(contradicted)
+	contradictedHistory := read()
+	unknown(contradictedHistory)
+	contradicted := contradictedHistory.View()
 	if len(contradicted.Analysis.Intervals) != 2 ||
 		contradicted.Analysis.Intervals[0].RollupExclusion != "intervening_acquisition_evidence" ||
 		contradicted.Analysis.Intervals[0].Interval.Ingress.Bytes.Delta == nil ||
@@ -329,7 +386,7 @@ AND wait_event_type='Lock' AND query_start >= $1 AND query LIKE 'SELECT stream,s
 	// replacement rate may be inferred across the contradictory span.
 	publish(publication("counter-reversed-b", 2, sample(5, 12*ns, 13*ns, 300)), 200)
 	publish(publication("counter-reversed-b", 3, sample(6, 16*ns, 17*ns, 400)), 200)
-	recovered := read()
+	recovered := read().View()
 	if r := recovered.Analysis.Ingress.Bytes; r.Delta != "100" || r.Intervals != 1 || r.Elapsed == nil ||
 		*r.Elapsed != (evidence.ElapsedBounds{MinNS: 3 * ns, EstimateNS: 4 * ns, MaxNS: 5 * ns}) ||
 		r.PerSecond == nil || *r.PerSecond != 25 {
