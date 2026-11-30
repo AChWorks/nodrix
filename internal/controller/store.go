@@ -21,8 +21,9 @@ var ErrDenied = errors.New("not authorized")
 var ErrConflict = errors.New("operation identity or resource authority conflict")
 
 type Store struct {
-	db    *pgxpool.Pool
-	epoch string
+	db          *pgxpool.Pool
+	epoch       string
+	sourceClock *sourceClock
 }
 
 func Open(ctx context.Context, dsn, epoch string) (*Store, error) {
@@ -38,7 +39,7 @@ func Open(ctx context.Context, dsn, epoch string) (*Store, error) {
 	if e != nil {
 		return nil, diagnostic.Wrap("controller.database.open_pool", e)
 	}
-	s := &Store{p, epoch}
+	s := &Store{db: p, epoch: epoch, sourceClock: newSourceClock()}
 	if e = s.migrate(ctx); e != nil {
 		p.Close()
 		return nil, diagnostic.Wrap("controller.database.migrate", e)
@@ -266,7 +267,11 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 			return result, diagnostic.Wrap("poll.dispatch_job", e)
 		}
 	}
-	return result, diagnostic.Wrap("poll.commit", tx.Commit(ctx))
+	if err := tx.Commit(ctx); err != nil {
+		return result, diagnostic.Wrap("poll.commit", err)
+	}
+	result.SourceAnchor = protocol.SourceAnchor(s.sourceClock.stamp(pollClockScope(node, s.epoch)...))
+	return result, nil
 }
 
 // Inventory is a historical, authenticated node report, not an admission

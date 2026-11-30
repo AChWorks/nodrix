@@ -14,7 +14,6 @@ import (
 	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
-	"golang.org/x/sys/unix"
 )
 
 // ObserveManagedLink reads only the exact managed journal intent. It holds
@@ -93,9 +92,9 @@ func (j *Journal) ObserveManagedLink(ctx context.Context, key string) (out evide
 	series := j.linkCounterSeries(key)
 	sequence := series.sequence.Add(1)
 	beforeBoot, beforeNamespace := localCounterDomain()
-	start, startOK := bootTimeNS()
+	start, startOK := evidence.BootTimeNS()
 	o, e := a.Inspect(ctx, v)
-	end, endOK := bootTimeNS()
+	end, endOK := evidence.BootTimeNS()
 	afterBoot, afterNamespace := localCounterDomain()
 	if e != nil {
 		out.Reason = "adapter_observation_failed"
@@ -169,15 +168,6 @@ func (j *Journal) noteLinkReadback(v protocol.Resource, s resourceState, o engin
 		sameSpec(s.Spec, v) {
 		j.counterSeries.Delete(v.Key())
 	}
-}
-
-func bootTimeNS() (int64, bool) {
-	var ts unix.Timespec
-	if err := unix.ClockGettime(unix.CLOCK_BOOTTIME, &ts); err != nil {
-		return 0, false
-	}
-	ns := ts.Nano()
-	return ns, ns >= 0
 }
 
 const (

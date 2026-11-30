@@ -219,6 +219,9 @@ func (s *Syncer) cycle(ctx context.Context) error {
 		return diagnostic.Known("controller.poll.verify_identity", "identity_mismatch", errors.New("controller poll identity mismatch"))
 	}
 	s.telemetryKinds.Store(&p.TelemetryKinds)
+	// An older peer may omit the anchor. Never attach a new poll to an
+	// already acquired or durably buffered observation.
+	s.j.sourceAnchor.Store(&p.SourceAnchor)
 	sem := make(chan struct{}, s.c.Parallelism)
 	var wg sync.WaitGroup
 	for _, c := range p.Commands {

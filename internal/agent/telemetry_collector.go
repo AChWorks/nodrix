@@ -160,6 +160,7 @@ func (c *TelemetryCollector) step(ctx context.Context, after string) (next strin
 		c.startNode(ctx)
 		return key, stats, false, nil
 	}
+	anchor := c.sourceAnchor()
 	var sample evidence.TelemetrySample
 	var observeErr error
 	switch protocol.TelemetryKind(key) {
@@ -172,7 +173,7 @@ func (c *TelemetryCollector) step(ctx context.Context, after string) (next strin
 		return key, stats, false, errors.New("unknown managed telemetry key")
 	}
 	cancel()
-	stats, lost, err = c.appendObservation(ctx, key, sample, observeErr)
+	stats, lost, err = c.appendObservation(ctx, key, evidence.WithSourceAnchor(sample, anchor), observeErr)
 	return key, stats, lost, err
 }
 
@@ -195,13 +196,22 @@ func (c *TelemetryCollector) startNode(ctx context.Context) {
 	}
 	c.nodeSequence++
 	series, sequence := c.nodeSeries, c.nodeSequence
+	anchor := c.sourceAnchor()
 	observe, node, epoch, paths := c.observeNode, c.j.node, c.j.epoch, c.sources.NodeResources.FilesystemPaths
 	go func() {
 		defer cancel()
 		sample, err := observe(readCtx, node, epoch, paths)
 		sample.CounterSeries, sample.CounterSequence = series, sequence
+		sample.SourceAnchor = anchor
 		result <- nodeAcquisition{sample: sample, err: err}
 	}()
+}
+
+func (c *TelemetryCollector) sourceAnchor() protocol.SourceAnchor {
+	if anchor := c.j.sourceAnchor.Load(); anchor != nil {
+		return *anchor
+	}
+	return ""
 }
 
 func (c *TelemetryCollector) Run(ctx context.Context) {

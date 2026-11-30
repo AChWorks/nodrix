@@ -12,11 +12,12 @@ import (
 // TelemetryIdentity is the common raw-history indexing projection. The
 // bytes, not this projection, are the durable observation and ACK identity.
 type TelemetryIdentity struct {
-	Node       string    `json:"node"`
-	Epoch      string    `json:"epoch"`
-	Resource   string    `json:"resource"`
-	StartedAt  time.Time `json:"started_at"`
-	ObservedAt time.Time `json:"observed_at"`
+	Node         string                `json:"node"`
+	Epoch        string                `json:"epoch"`
+	Resource     string                `json:"resource"`
+	StartedAt    time.Time             `json:"started_at"`
+	ObservedAt   time.Time             `json:"observed_at"`
+	SourceAnchor protocol.SourceAnchor `json:"source_anchor,omitempty"`
 }
 
 // TelemetrySample is the set of locally implemented observation types.
@@ -34,18 +35,37 @@ func sampleIdentity(sample TelemetrySample) (TelemetryIdentity, string) {
 	var kind string
 	switch v := sample.(type) {
 	case ManagedLinkEvidence:
-		id = TelemetryIdentity{v.Node, v.Epoch, v.Resource, v.StartedAt, v.ObservedAt}
+		id = TelemetryIdentity{Node: v.Node, Epoch: v.Epoch, Resource: v.Resource, StartedAt: v.StartedAt, ObservedAt: v.ObservedAt, SourceAnchor: v.SourceAnchor}
 		kind = protocol.TelemetrySTL
 	case ManagedBackhaulEvidence:
-		id = TelemetryIdentity{v.Node, v.Epoch, v.Resource, v.StartedAt, v.ObservedAt}
+		id = TelemetryIdentity{Node: v.Node, Epoch: v.Epoch, Resource: v.Resource, StartedAt: v.StartedAt, ObservedAt: v.ObservedAt, SourceAnchor: v.SourceAnchor}
 		kind = protocol.TelemetryBackhaul
 	case NodeResourceEvidence:
-		id = TelemetryIdentity{v.Node, v.Epoch, v.Resource, v.StartedAt, v.ObservedAt}
+		id = TelemetryIdentity{Node: v.Node, Epoch: v.Epoch, Resource: v.Resource, StartedAt: v.StartedAt, ObservedAt: v.ObservedAt, SourceAnchor: v.SourceAnchor}
 		kind = protocol.TelemetryNode
 	default:
 		return id, ""
 	}
 	return id, kind
+}
+
+// WithSourceAnchor attaches the anchor selected before acquisition. It
+// preserves the same value type and does not turn missing evidence into
+// a telemetry admission rule.
+func WithSourceAnchor(sample TelemetrySample, anchor protocol.SourceAnchor) TelemetrySample {
+	switch v := sample.(type) {
+	case ManagedLinkEvidence:
+		v.SourceAnchor = anchor
+		return v
+	case ManagedBackhaulEvidence:
+		v.SourceAnchor = anchor
+		return v
+	case NodeResourceEvidence:
+		v.SourceAnchor = anchor
+		return v
+	default:
+		return sample
+	}
 }
 
 // TelemetrySampleIdentity selects the actual value type rather than

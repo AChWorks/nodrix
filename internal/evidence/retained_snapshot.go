@@ -70,20 +70,31 @@ func (b RetainedBuilder[T]) Append(ref ObservationRef, raw []byte) error {
 	if b.data == nil || b.data.sealed {
 		return errors.New("retained snapshot builder unavailable or sealed")
 	}
-	if protocol.Digest(raw) != ref.PayloadSHA256 {
-		return diagnostic.Known("counter_history.verify_digest", "integrity", errors.New("retained observation payload digest mismatch"))
-	}
-	var sample T
-	if err := json.Unmarshal(raw, &sample); err != nil {
-		return diagnostic.Wrap("counter_history.decode_observation", err)
-	}
-	id, kind := sampleIdentity(sample)
-	if kind == "" || kind != protocol.TelemetryKind(b.data.resource) || id.Node != b.data.node || id.Epoch != b.data.epoch || id.Resource != b.data.resource {
-		return diagnostic.Known("counter_history.verify_scope", "integrity", errors.New("retained observation scope mismatch"))
+	sample, err := DecodeRetainedObservation[T](b.data.node, b.data.epoch, b.data.resource, ref, raw)
+	if err != nil {
+		return err
 	}
 	b.data.samples = append(b.data.samples, sample)
 	b.data.references = append(b.data.references, ref)
 	return nil
+}
+
+// DecodeRetainedObservation verifies the exact bytes and typed scope.
+// A single-publication consumer owns its new value without copying an
+// entire history or publishing a mutable view of a sealed snapshot.
+func DecodeRetainedObservation[T TelemetrySample](node, epoch, resource string, ref ObservationRef, raw []byte) (T, error) {
+	var sample T
+	if protocol.Digest(raw) != ref.PayloadSHA256 {
+		return sample, diagnostic.Known("counter_history.verify_digest", "integrity", errors.New("retained observation payload digest mismatch"))
+	}
+	if err := json.Unmarshal(raw, &sample); err != nil {
+		return sample, diagnostic.Wrap("counter_history.decode_observation", err)
+	}
+	id, kind := sampleIdentity(sample)
+	if kind == "" || kind != protocol.TelemetryKind(resource) || id.Node != node || id.Epoch != epoch || id.Resource != resource {
+		return sample, diagnostic.Known("counter_history.verify_scope", "integrity", errors.New("retained observation scope mismatch"))
+	}
+	return sample, nil
 }
 func (b RetainedBuilder[T]) Seal() RetainedSnapshot[T] {
 	if b.data == nil {

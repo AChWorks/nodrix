@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+	"sync/atomic"
 
 	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -29,7 +30,8 @@ type Journal struct {
 	adapters      engine.Registry
 	locksMu       sync.Mutex
 	locks         map[string]*held
-	counterSeries sync.Map // sampled managed STL resource -> *linkCounterLineage
+	counterSeries sync.Map                              // sampled managed STL resource -> *linkCounterLineage
+	sourceAnchor  atomic.Pointer[protocol.SourceAnchor] // last authenticated poll, sampled before acquisition
 }
 type resourceState struct {
 	Fence          int64
