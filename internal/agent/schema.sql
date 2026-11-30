@@ -6,6 +6,8 @@ CREATE TABLE IF NOT EXISTS resources (
  local_authority integer NOT NULL DEFAULT 0, managed integer NOT NULL DEFAULT 0,
  spec blob, pending text
 );
+-- Keyset monitoring must not scan retired resource tombstones.
+CREATE INDEX IF NOT EXISTS resources_managed_keys ON resources(key) WHERE managed=1;
 -- id is the internal source-qualified key; command and receipt retain wire IDs.
 CREATE TABLE IF NOT EXISTS operations (
  seq integer PRIMARY KEY AUTOINCREMENT, id text NOT NULL UNIQUE,

@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -70,24 +71,32 @@ type backhaulConfig struct {
 	EngineGID       int      `json:"engine_gid"`
 	ObserveInterval duration `json:"observe_interval"`
 }
+
+// Optional internal monitoring settings; omitted means no sampling.
+type telemetryConfig struct {
+	SampleDelay   duration `json:"sample_delay"`
+	SampleTimeout duration `json:"sample_timeout"`
+	BufferBytes   int64    `json:"buffer_bytes"`
+}
 type agentConfig struct {
-	Node             string          `json:"node"`
-	Epoch            string          `json:"epoch"`
-	Journal          string          `json:"journal"`
-	Socket           string          `json:"socket"`
-	ControllerURL    string          `json:"controller_url"`
-	TLS              tlsFiles        `json:"tls"`
-	JoinFile         string          `json:"join_file"`
-	GrantFile        string          `json:"grant_file"`
-	RequestBytes     int64           `json:"request_bytes"`
-	RequestTimeout   duration        `json:"request_timeout"`
-	PollInterval     duration        `json:"poll_interval"`
-	EffectTimeout    duration        `json:"effect_timeout"`
-	Parallelism      int             `json:"parallelism"`
-	STL              *engine.STL     `json:"stl"`
-	RouteBindings    bool            `json:"route_bindings"`
-	LogicalAddressIP string          `json:"logical_address_ip"`
-	Backhaul         *backhaulConfig `json:"backhaul"`
+	Node             string           `json:"node"`
+	Epoch            string           `json:"epoch"`
+	Journal          string           `json:"journal"`
+	Socket           string           `json:"socket"`
+	ControllerURL    string           `json:"controller_url"`
+	TLS              tlsFiles         `json:"tls"`
+	JoinFile         string           `json:"join_file"`
+	GrantFile        string           `json:"grant_file"`
+	RequestBytes     int64            `json:"request_bytes"`
+	RequestTimeout   duration         `json:"request_timeout"`
+	PollInterval     duration         `json:"poll_interval"`
+	EffectTimeout    duration         `json:"effect_timeout"`
+	Parallelism      int              `json:"parallelism"`
+	STL              *engine.STL      `json:"stl"`
+	RouteBindings    bool             `json:"route_bindings"`
+	LogicalAddressIP string           `json:"logical_address_ip"`
+	Backhaul         *backhaulConfig  `json:"backhaul"`
+	Telemetry        *telemetryConfig `json:"telemetry,omitempty"`
 }
 
 func config(path string, out any) error {
@@ -327,6 +336,25 @@ func runAgent(ctx context.Context, path string) error {
 			slog.Warn("controller TLS configuration unavailable; local authority remains active", "reason", tlsErr.Error())
 		}
 	}
+	if tc := c.Telemetry; tc != nil {
+		if tc.SampleDelay <= 0 || tc.SampleTimeout <= 0 || tc.BufferBytes <= 0 {
+			slog.Warn("telemetry disabled; positive sample_delay, sample_timeout and buffer_bytes required", "node", c.Node)
+		} else {
+			monitor := func(ctx context.Context) { runTelemetry(ctx, j, c, *tc) }
+			if syncWorker == nil {
+				syncWorker = monitor
+			} else {
+				management := syncWorker
+				syncWorker = func(ctx context.Context) {
+					var wg sync.WaitGroup
+					wg.Add(1)
+					go func() { defer wg.Done(); monitor(ctx) }()
+					management(ctx)
+					wg.Wait()
+				}
+			}
+		}
+	}
 	local, l, e := localapi.Listen(c.Socket, bound(j.Local(agent.Policy{File: c.GrantFile}, time.Duration(c.EffectTimeout)), c.RequestBytes), func(uint32) bool { return true })
 	if e != nil {
 		return e
@@ -335,6 +363,39 @@ func runAgent(ctx context.Context, path string) error {
 	slog.Info("agent local executor ready", "node", c.Node, "epoch", c.Epoch, "local_socket", c.Socket)
 	return serve(ctx, []running{{local, l}}, syncWorker)
 }
+
+// Opening or trimming the optional spool must not delay the local
+// management listener or the first remote receipt exchange. Retry a
+// transient open failure on the configured sampling delay.
+func runTelemetry(ctx context.Context, j *agent.Journal, c agentConfig, tc telemetryConfig) {
+	reported := false
+	for ctx.Err() == nil {
+		spool, err := agent.OpenTelemetrySpool(ctx, c.Journal, c.Node, c.Epoch, tc.BufferBytes)
+		if err == nil {
+			defer spool.Close()
+			collector, err := agent.NewTelemetryCollector(j, spool, time.Duration(tc.SampleDelay), time.Duration(tc.SampleTimeout))
+			if err != nil {
+				slog.Warn("telemetry collector unavailable; local authority remains active", "node", c.Node, "error", err.Error())
+				return
+			}
+			slog.Info("telemetry collection active", "node", c.Node, "buffer_bytes", tc.BufferBytes)
+			collector.Run(ctx)
+			return
+		}
+		if !reported && ctx.Err() == nil {
+			slog.Warn("telemetry spool unavailable; local authority remains active; retrying", "node", c.Node, "error", err.Error())
+			reported = true
+		}
+		timer := time.NewTimer(time.Duration(tc.SampleDelay))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
 func main() {
 	// Secret-bearing config belongs to the service user; don't inherit a
 	// permissive umask for state, WAL or generated files.
