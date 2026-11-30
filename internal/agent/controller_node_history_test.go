@@ -127,6 +127,21 @@ func testNodeResourceHistory(t *testing.T, ctx context.Context, s *controller.St
 		refDigest(network.Timeline.Provenance(), network.Timeline.Episodes[0].OpenedAt) != pubs[1].PayloadSHA256 {
 		t.Fatal("native interface threshold", network, err)
 	}
+	// Both qualified native node metric families use the same durable
+	// lifecycle, not reconstructed samples or a second collector.
+	for _, m := range []evidence.NodeIntervalMetric{{CPU: "execution"}, {Interface: "lo", Counter: evidence.CounterMetric{Direction: "ingress", Counter: "bytes"}}} {
+		p := controller.IncidentPolicy{ID: "native-node-incident-" + m.CPU + m.Interface, Revision: "r1", Threshold: zeroPolicy}
+		v, err := s.ReconcileNodeIncidents(ctx, p, q, m, time.Minute)
+		if err != nil || len(v.Transitions) != 1 || v.Transitions[0].State != "open" || v.SourceFreshness != "unknown" ||
+			v.Transitions[0].Run == nil || v.Transitions[0].Run.First.Reference.PayloadSHA256 != pubs[0].PayloadSHA256 ||
+			v.Transitions[0].Run.Last.Reference.PayloadSHA256 != pubs[1].PayloadSHA256 {
+			t.Fatal("native durable node incident", v, err)
+		}
+		retry, err := s.ReconcileNodeIncidents(ctx, p, q, m, time.Minute)
+		if err != nil || len(retry.Transitions) != 0 || retry.Checkpoint.ActiveID != v.Checkpoint.ActiveID {
+			t.Fatal("native durable replay", retry, err)
+		}
+	}
 	// The raw inventory, references, analysis and range are explicitly
 	// detached; an edited or refreshed view has no evaluation capability.
 	view.Query.Range.FromNS++

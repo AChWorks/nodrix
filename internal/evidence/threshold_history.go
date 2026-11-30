@@ -196,26 +196,34 @@ func nonemptyReason(reason, fallback string) string {
 // do not recompute continuity from filtered data, wall clock or receipt
 // order. The result carries snapshot-local input indices for provenance.
 func (h QualifiedNodeHistory) evaluateIntervalThreshold(ctx context.Context, m NodeIntervalMetric, p ThresholdPolicy) (ThresholdTimeline, error) {
+	edges, same, err := h.intervalThresholdEdges(ctx, m, p)
+	if err != nil {
+		return ThresholdTimeline{}, err
+	}
+	return evaluateThresholdTimeline(ctx, edges, h.analysis.queryRange.UntilNS, p, same)
+}
+
+func (h QualifiedNodeHistory) intervalThresholdEdges(ctx context.Context, m NodeIntervalMetric, p ThresholdPolicy) ([]thresholdEdge, func(int, int) bool, error) {
 	samples, analysis := h.source.data.samples, h.analysis
 	r := *analysis.queryRange
 	if err := m.Validate(r); err != nil {
-		return ThresholdTimeline{}, err
+		return nil, nil, err
 	}
 	if err := p.Validate(); err != nil {
-		return ThresholdTimeline{}, err
+		return nil, nil, err
 	}
 	comparison := compileThreshold(p)
 	var edges []thresholdEdge
 	if m.CPU != "" {
 		if analysis.CPU == nil || len(analysis.CPU.Samples) != len(samples) || analysis.CPU.RequestedNS != r.UntilNS-r.FromNS {
-			return ThresholdTimeline{}, errors.New("CPU timeline alignment mismatch")
+			return nil, nil, errors.New("CPU timeline alignment mismatch")
 		}
 		for _, v := range analysis.CPU.Intervals {
 			if err := ctx.Err(); err != nil {
-				return ThresholdTimeline{}, err
+				return nil, nil, err
 			}
 			if !validEdgeIndices(v.From, v.To, len(samples)) {
-				return ThresholdTimeline{}, errors.New("CPU interval provenance mismatch")
+				return nil, nil, errors.New("CPU interval provenance mismatch")
 			}
 			x, y := samples[v.From], samples[v.To]
 			e := thresholdEdge{from: v.From, to: v.To, elapsed: v.Elapsed, exclusion: v.Exclusion, assessment: unknownThreshold("fraction", nonemptyReason(v.Exclusion, "cpu_interval_unavailable"))}
@@ -232,13 +240,13 @@ func (h QualifiedNodeHistory) evaluateIntervalThreshold(ctx context.Context, m N
 			}
 			edges = append(edges, e)
 		}
-		return evaluateThresholdTimeline(ctx, edges, r.UntilNS, p, func(a, b int) bool {
+		return edges, func(a, b int) bool {
 			x, y := samples[a], samples[b]
 			return x.CounterSeries == y.CounterSeries && x.CPU.Value != nil && y.CPU.Value != nil && slices.Equal(x.CPU.Value.LogicalCPUIDs, y.CPU.Value.LogicalCPUIDs)
-		})
+		}, ctx.Err()
 	}
 	if analysis.Network == nil || len(analysis.Network.Samples) != len(samples) || analysis.Network.RequestedNS != r.UntilNS-r.FromNS {
-		return ThresholdTimeline{}, errors.New("network timeline alignment mismatch")
+		return nil, nil, errors.New("network timeline alignment mismatch")
 	}
 	unit, _ := m.Counter.unit(true)
 	// Each endpoint of a qualified rate retains the exact IfIndex.
@@ -246,10 +254,10 @@ func (h QualifiedNodeHistory) evaluateIntervalThreshold(ctx context.Context, m N
 	indices := map[int]int{}
 	for _, v := range analysis.Network.Intervals {
 		if err := ctx.Err(); err != nil {
-			return ThresholdTimeline{}, err
+			return nil, nil, err
 		}
 		if !validEdgeIndices(v.From, v.To, len(samples)) {
-			return ThresholdTimeline{}, errors.New("network interval provenance mismatch")
+			return nil, nil, errors.New("network interval provenance mismatch")
 		}
 		x, y := samples[v.From], samples[v.To]
 		e := thresholdEdge{from: v.From, to: v.To, elapsed: v.Elapsed, exclusion: v.Exclusion, assessment: unknownThreshold(unit, nonemptyReason(v.Exclusion, "interface_interval_unavailable"))}
@@ -262,7 +270,7 @@ func (h QualifiedNodeHistory) evaluateIntervalThreshold(ctx context.Context, m N
 		if v.Exclusion == "" && v.Reading != nil {
 			for _, row := range *v.Reading {
 				if err := ctx.Err(); err != nil {
-					return ThresholdTimeline{}, err
+					return nil, nil, err
 				}
 				if exactNativeText(row.Name, row.NameBytes) != m.Interface {
 					continue
@@ -287,35 +295,43 @@ func (h QualifiedNodeHistory) evaluateIntervalThreshold(ctx context.Context, m N
 		}
 		edges = append(edges, e)
 	}
-	return evaluateThresholdTimeline(ctx, edges, r.UntilNS, p, func(a, b int) bool {
+	return edges, func(a, b int) bool {
 		return samples[a].CounterSeries == samples[b].CounterSeries && indices[a] > 0 && indices[a] == indices[b]
-	})
+	}, ctx.Err()
 }
 
 func (h QualifiedLinkHistory) evaluateIntervalThreshold(ctx context.Context, m CounterMetric, p ThresholdPolicy) (ThresholdTimeline, error) {
+	edges, same, err := h.intervalThresholdEdges(ctx, m, p)
+	if err != nil {
+		return ThresholdTimeline{}, err
+	}
+	return evaluateThresholdTimeline(ctx, edges, h.analysis.queryRange.UntilNS, p, same)
+}
+
+func (h QualifiedLinkHistory) intervalThresholdEdges(ctx context.Context, m CounterMetric, p ThresholdPolicy) ([]thresholdEdge, func(int, int) bool, error) {
 	samples, analysis := h.source.data.samples, h.analysis
 	r := analysis.queryRange
 	unit, err := m.unit(false)
 	if err != nil {
-		return ThresholdTimeline{}, err
+		return nil, nil, err
 	}
 	if err = r.Validate(); err != nil {
-		return ThresholdTimeline{}, err
+		return nil, nil, err
 	}
 	if err = p.Validate(); err != nil {
-		return ThresholdTimeline{}, err
+		return nil, nil, err
 	}
 	comparison := compileThreshold(p)
 	if len(samples) != len(analysis.Samples) || analysis.RequestedNS != r.UntilNS-r.FromNS {
-		return ThresholdTimeline{}, errors.New("link timeline alignment mismatch")
+		return nil, nil, errors.New("link timeline alignment mismatch")
 	}
 	var edges []thresholdEdge
 	for _, v := range analysis.Intervals {
 		if err := ctx.Err(); err != nil {
-			return ThresholdTimeline{}, err
+			return nil, nil, err
 		}
 		if !validEdgeIndices(v.From, v.To, len(samples)) {
-			return ThresholdTimeline{}, errors.New("link interval provenance mismatch")
+			return nil, nil, errors.New("link interval provenance mismatch")
 		}
 		x, y := &samples[v.From], &samples[v.To]
 		e := thresholdEdge{from: v.From, to: v.To, a: x.CounterWindow, b: y.CounterWindow, elapsed: v.Interval.Elapsed, exclusion: v.RollupExclusion, assessment: unknownThreshold(unit, nonemptyReason(v.RollupExclusion, "link_interval_unavailable"))}
@@ -331,8 +347,8 @@ func (h QualifiedLinkHistory) evaluateIntervalThreshold(ctx context.Context, m C
 		}
 		edges = append(edges, e)
 	}
-	return evaluateThresholdTimeline(ctx, edges, r.UntilNS, p, func(a, b int) bool {
+	return edges, func(a, b int) bool {
 		x, y := &samples[a], &samples[b]
 		return linkSampleIdentity(x) && linkSampleIdentity(y) && sameLinkCounterIdentity(x, y)
-	})
+	}, ctx.Err()
 }
