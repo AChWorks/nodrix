@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -17,6 +18,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -70,6 +72,13 @@ type backhaulConfig struct {
 	EngineGID       int      `json:"engine_gid"`
 	ObserveInterval duration `json:"observe_interval"`
 }
+
+// Optional internal monitoring settings; omitted means no sampling.
+type telemetryConfig struct {
+	SampleDelay   duration `json:"sample_delay"`
+	SampleTimeout duration `json:"sample_timeout"`
+	BufferBytes   int64    `json:"buffer_bytes"`
+}
 type agentConfig struct {
 	Node             string          `json:"node"`
 	Epoch            string          `json:"epoch"`
@@ -88,6 +97,7 @@ type agentConfig struct {
 	RouteBindings    bool            `json:"route_bindings"`
 	LogicalAddressIP string          `json:"logical_address_ip"`
 	Backhaul         *backhaulConfig `json:"backhaul"`
+	Telemetry        json.RawMessage `json:"telemetry,omitempty"`
 }
 
 func config(path string, out any) error {
@@ -110,9 +120,13 @@ func config(path string, out any) error {
 		return e
 	}
 	defer f.Close()
-	d := json.NewDecoder(f)
+	return decodeConfig(f, out)
+}
+
+func decodeConfig(r io.Reader, out any) error {
+	d := json.NewDecoder(r)
 	d.DisallowUnknownFields()
-	if e = d.Decode(out); e != nil {
+	if e := d.Decode(out); e != nil {
 		return e
 	}
 	var extra any
@@ -120,6 +134,22 @@ func config(path string, out any) error {
 		return errors.New("config must contain one JSON object")
 	}
 	return nil
+}
+
+// The outer JSON and all management settings remain strict. Decode the
+// optional section only for the monitoring worker; boot restore ignores it.
+func parseTelemetry(raw json.RawMessage) (*telemetryConfig, error) {
+	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return nil, nil
+	}
+	var tc telemetryConfig
+	if err := decodeConfig(bytes.NewReader(raw), &tc); err != nil {
+		return nil, err
+	}
+	if tc.SampleDelay <= 0 || tc.SampleTimeout <= 0 || tc.BufferBytes <= 0 {
+		return nil, errors.New("positive sample_delay, sample_timeout and buffer_bytes required")
+	}
+	return &tc, nil
 }
 func tlsConfig(c tlsFiles, server bool) (*tls.Config, error) {
 	pair, e := tls.LoadX509KeyPair(c.Cert, c.Key)
@@ -327,6 +357,23 @@ func runAgent(ctx context.Context, path string) error {
 			slog.Warn("controller TLS configuration unavailable; local authority remains active", "reason", tlsErr.Error())
 		}
 	}
+	if tc, err := parseTelemetry(c.Telemetry); err != nil {
+		slog.Warn("telemetry disabled; invalid optional configuration", "node", c.Node, "error", err.Error())
+	} else if tc != nil {
+		monitor := func(ctx context.Context) { runTelemetry(ctx, j, c, *tc) }
+		if syncWorker == nil {
+			syncWorker = monitor
+		} else {
+			management := syncWorker
+			syncWorker = func(ctx context.Context) {
+				var wg sync.WaitGroup
+				wg.Add(1)
+				go func() { defer wg.Done(); monitor(ctx) }()
+				management(ctx)
+				wg.Wait()
+			}
+		}
+	}
 	local, l, e := localapi.Listen(c.Socket, bound(j.Local(agent.Policy{File: c.GrantFile}, time.Duration(c.EffectTimeout)), c.RequestBytes), func(uint32) bool { return true })
 	if e != nil {
 		return e
@@ -335,6 +382,39 @@ func runAgent(ctx context.Context, path string) error {
 	slog.Info("agent local executor ready", "node", c.Node, "epoch", c.Epoch, "local_socket", c.Socket)
 	return serve(ctx, []running{{local, l}}, syncWorker)
 }
+
+// Opening or trimming the optional spool must not delay the local
+// management listener or the first remote receipt exchange. Retry a
+// transient open failure on the configured sampling delay.
+func runTelemetry(ctx context.Context, j *agent.Journal, c agentConfig, tc telemetryConfig) {
+	reported := false
+	for ctx.Err() == nil {
+		spool, err := agent.OpenTelemetrySpool(ctx, c.Journal, c.Node, c.Epoch, tc.BufferBytes)
+		if err == nil {
+			defer spool.Close()
+			collector, err := agent.NewTelemetryCollector(j, spool, time.Duration(tc.SampleDelay), time.Duration(tc.SampleTimeout))
+			if err != nil {
+				slog.Warn("telemetry collector unavailable; local authority remains active", "node", c.Node, "error", err.Error())
+				return
+			}
+			slog.Info("telemetry collection active", "node", c.Node, "buffer_bytes", tc.BufferBytes)
+			collector.Run(ctx)
+			return
+		}
+		if !reported && ctx.Err() == nil {
+			slog.Warn("telemetry spool unavailable; local authority remains active; retrying", "node", c.Node, "error", err.Error())
+			reported = true
+		}
+		timer := time.NewTimer(time.Duration(tc.SampleDelay))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
 func main() {
 	// Secret-bearing config belongs to the service user; don't inherit a
 	// permissive umask for state, WAL or generated files.

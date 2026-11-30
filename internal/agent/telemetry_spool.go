@@ -1,0 +1,269 @@
+package agent
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"math"
+	"os"
+
+	"github.com/AChWorks/nodrix/internal/evidence"
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+// The monitoring spool is intentionally not an operation/receipt store.
+// Only immutable observations are lossy under its explicit byte budget.
+type TelemetrySpool struct {
+	db       *sql.DB
+	lock     *os.File
+	node     string
+	epoch    string
+	maxBytes int64
+}
+
+// Stream identifies this durable spool incarnation, not a kernel counter
+// lineage. Sequence is publication order; acquisition order is in Payload.
+type TelemetryRecord struct {
+	Stream   string          `json:"stream"`
+	Sequence int64           `json:"sequence"`
+	Payload  json.RawMessage `json:"observation"`
+}
+
+type TelemetryStats struct {
+	Stream       string
+	LastSequence int64
+	Dropped      int64
+	QueuedBytes  int64
+}
+
+// OpenTelemetrySpool uses a separate SQLite file/connection/lock from the
+// management Journal. maxBytes bounds queued serialized payload bytes, not
+// the filesystem's allocation or WAL overhead. A reduced budget trims only
+// monitoring data, and never deletes operation receipts.
+func OpenTelemetrySpool(ctx context.Context, journalPath, node, epoch string, maxBytes int64) (*TelemetrySpool, error) {
+	if !protocol.ValidID(node) || !protocol.ValidID(epoch) || maxBytes <= 0 {
+		return nil, errors.New("telemetry requires node, epoch and positive buffer bytes")
+	}
+	db, lock, err := openOwnedSQLite(journalPath+".telemetry", "telemetry spool")
+	if err != nil {
+		return nil, err
+	}
+	s := &TelemetrySpool{db: db, lock: lock, node: node, epoch: epoch, maxBytes: maxBytes}
+	if err = s.init(ctx); err != nil {
+		s.Close()
+		return nil, err
+	}
+	var mode string
+	if err = s.db.QueryRowContext(ctx, "PRAGMA journal_mode=WAL").Scan(&mode); err != nil || mode != "wal" {
+		s.Close()
+		if err != nil {
+			return nil, err
+		}
+		return nil, errors.New("telemetry WAL unavailable")
+	}
+	return s, nil
+}
+
+func (s *TelemetrySpool) Close() { s.db.Close(); s.lock.Close() }
+
+func (s *TelemetrySpool) init(ctx context.Context) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var version int
+	if err = tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	// NODRIX has not assigned an SQLite application_id to this spool
+	// schema. A nonzero ID independently identifies another application;
+	// do not claim it even if user_version or table names happen to match.
+	var applicationID int64
+	if err = tx.QueryRowContext(ctx, "PRAGMA application_id").Scan(&applicationID); err != nil {
+		return err
+	}
+	if applicationID != 0 {
+		return errors.New("foreign telemetry database application identity")
+	}
+	switch version {
+	case 0:
+		var count int
+		if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master").Scan(&count); err != nil {
+			return err
+		}
+		if count != 0 {
+			return errors.New("unowned existing telemetry database")
+		}
+		if _, err = tx.ExecContext(ctx, `
+CREATE TABLE telemetry_identity (
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+ node TEXT NOT NULL, epoch TEXT NOT NULL, stream TEXT NOT NULL,
+ last_sequence INTEGER NOT NULL CHECK(last_sequence>=0),
+ dropped INTEGER NOT NULL CHECK(dropped>=0 AND dropped<=last_sequence),
+ queued_bytes INTEGER NOT NULL CHECK(queued_bytes>=0)
+);
+CREATE TABLE telemetry_outbox (
+ seq INTEGER PRIMARY KEY CHECK(seq>0), payload BLOB NOT NULL CHECK(length(payload)>0)
+);
+PRAGMA user_version=1;`); err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, "INSERT INTO telemetry_identity VALUES(1,?,?,?,0,0,0)", s.node, s.epoch, rand.Text()); err != nil {
+			return err
+		}
+	case 1:
+	default:
+		return errors.New("unsupported telemetry schema")
+	}
+	var node, epoch, stream string
+	if err = tx.QueryRowContext(ctx, "SELECT node,epoch,stream FROM telemetry_identity WHERE singleton=1").Scan(&node, &epoch, &stream); err != nil {
+		return err
+	}
+	if node != s.node || epoch != s.epoch || !protocol.ValidID(stream) {
+		return errors.New("telemetry spool identity mismatch")
+	}
+	stats, err := readTelemetryStats(ctx, tx)
+	if err != nil {
+		return err
+	}
+	// Verify stored accounting at reopen, including rollback/restored copies.
+	var bytes, highest int64
+	if err = tx.QueryRowContext(ctx, "SELECT coalesce(sum(length(payload)),0),coalesce(max(seq),0) FROM telemetry_outbox").Scan(&bytes, &highest); err != nil {
+		return err
+	}
+	if bytes != stats.QueuedBytes || highest > stats.LastSequence {
+		return errors.New("inconsistent telemetry spool accounting")
+	}
+	if err = trimTelemetry(ctx, tx, &stats, s.maxBytes); err != nil {
+		return err
+	}
+	if err = writeTelemetryStats(ctx, tx, stats); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+type telemetryQuery interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func readTelemetryStats(ctx context.Context, q telemetryQuery) (v TelemetryStats, err error) {
+	err = q.QueryRowContext(ctx, "SELECT stream,last_sequence,dropped,queued_bytes FROM telemetry_identity WHERE singleton=1").Scan(&v.Stream, &v.LastSequence, &v.Dropped, &v.QueuedBytes)
+	return
+}
+func writeTelemetryStats(ctx context.Context, tx *sql.Tx, v TelemetryStats) error {
+	_, err := tx.ExecContext(ctx, "UPDATE telemetry_identity SET last_sequence=?,dropped=?,queued_bytes=? WHERE singleton=1", v.LastSequence, v.Dropped, v.QueuedBytes)
+	return err
+}
+
+func trimTelemetry(ctx context.Context, tx *sql.Tx, v *TelemetryStats, target int64) error {
+	// Evict FIFO only as needed. Normally each append removes at most the
+	// bytes it introduces; a policy reduction can trim more at reopen.
+	for v.QueuedBytes > target {
+		var size int64
+		err := tx.QueryRowContext(ctx, "DELETE FROM telemetry_outbox WHERE seq=(SELECT min(seq) FROM telemetry_outbox) RETURNING length(payload)").Scan(&size)
+		if err != nil {
+			return err
+		}
+		v.QueuedBytes -= size
+		v.Dropped++
+	}
+	return nil
+}
+
+// Append preserves the full typed observation, including failed acquisitions,
+// nil counters, uint64 values, clock windows and retired lineages. It does
+// not infer continuity or rates from publication sequence. Oversized records
+// consume a sequence and increment loss rather than erasing the whole queue.
+func (s *TelemetrySpool) Append(ctx context.Context, sample evidence.ManagedLinkEvidence) (stats TelemetryStats, lost bool, err error) {
+	if sample.Node != s.node || sample.Epoch != s.epoch {
+		return stats, false, errors.New("foreign telemetry observation")
+	}
+	payload, err := json.Marshal(sample)
+	if err != nil {
+		return stats, false, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return stats, false, err
+	}
+	defer tx.Rollback()
+	stats, err = readTelemetryStats(ctx, tx)
+	if err != nil {
+		return stats, false, err
+	}
+	if stats.LastSequence == math.MaxInt64 {
+		return stats, false, errors.New("telemetry sequence exhausted")
+	}
+	before := stats.Dropped
+	stats.LastSequence++
+	size := int64(len(payload))
+	if size > s.maxBytes {
+		stats.Dropped++
+	} else {
+		// Avoid temporary budget overshoot and signed integer overflow.
+		if err = trimTelemetry(ctx, tx, &stats, s.maxBytes-size); err != nil {
+			return stats, false, err
+		}
+		if _, err = tx.ExecContext(ctx, "INSERT INTO telemetry_outbox(seq,payload) VALUES(?,?)", stats.LastSequence, payload); err != nil {
+			return stats, false, err
+		}
+		stats.QueuedBytes += size
+	}
+	if err = writeTelemetryStats(ctx, tx, stats); err != nil {
+		return stats, false, err
+	}
+	if err = tx.Commit(); err != nil {
+		return stats, false, err
+	}
+	return stats, stats.Dropped != before, nil
+}
+
+func (s *TelemetrySpool) Stats(ctx context.Context) (TelemetryStats, error) {
+	return readTelemetryStats(ctx, s.db)
+}
+
+// Peek returns the next retained record without removing it. The consumer
+// must acknowledge only a successful durable acceptance of this exact ID.
+// It may still be evicted by a later append while transmission is in flight.
+func (s *TelemetrySpool) Peek(ctx context.Context) (r TelemetryRecord, ok bool, err error) {
+	err = s.db.QueryRowContext(ctx, "SELECT i.stream,o.seq,o.payload FROM telemetry_identity i CROSS JOIN telemetry_outbox o ORDER BY o.seq LIMIT 1").Scan(&r.Stream, &r.Sequence, &r.Payload)
+	if errors.Is(err, sql.ErrNoRows) {
+		return TelemetryRecord{}, false, nil
+	}
+	return r, err == nil, err
+}
+
+// Ack never removes another record or implicitly advances a cumulative
+// acknowledgment. Retrying an ack or acknowledging an already evicted
+// record is harmless. A foreign stream or unallocated sequence is rejected.
+func (s *TelemetrySpool) Ack(ctx context.Context, stream string, sequence int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	stats, err := readTelemetryStats(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if stream != stats.Stream || sequence <= 0 || sequence > stats.LastSequence {
+		return errors.New("invalid telemetry acknowledgment identity")
+	}
+	var size int64
+	err = tx.QueryRowContext(ctx, "DELETE FROM telemetry_outbox WHERE seq=? RETURNING length(payload)", sequence).Scan(&size)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	stats.QueuedBytes -= size
+	if err = writeTelemetryStats(ctx, tx, stats); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

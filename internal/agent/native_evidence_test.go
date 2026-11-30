@@ -278,7 +278,8 @@ func TestNativeManagedLinkCounterEvidence(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	adapter := engine.STL{Binary: os.Getenv("NODRIX_TEST_STL_BINARY"), IP: os.Getenv("NODRIX_TEST_STL_IP"), Digest: os.Getenv("NODRIX_TEST_STL_DIGEST")}
-	j, err := Open(ctx, filepath.Join(t.TempDir(), "journal.db"), "native-fixture", "native-fixture", engine.Registry{"stl": adapter})
+	journal := filepath.Join(t.TempDir(), "journal.db")
+	j, err := Open(ctx, journal, "native-fixture", "native-fixture", engine.Registry{"stl": adapter})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,20 +295,64 @@ func TestNativeManagedLinkCounterEvidence(t *testing.T) {
 		if _, err = j.db.ExecContext(ctx, "INSERT INTO resources(key,managed,spec) VALUES(?,1,?)", v.Key(), raw); err != nil {
 			t.Fatal(err)
 		}
-		a, err := j.ObserveManagedLink(ctx, v.Key())
-		if err != nil {
+	}
+	// Exercise the real bounded collector and its durable handoff with
+	// the same existing read-only fixture, not another native producer.
+	spool, err := OpenTelemetrySpool(ctx, journal, j.node, j.epoch, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if spool != nil {
+			spool.Close()
+		}
+	}()
+	collector, err := NewTelemetryCollector(j, spool, time.Millisecond, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cursor := ""
+	for i := 0; i < 2*len(specs); i++ {
+		var lost bool
+		cursor, _, lost, err = collector.step(ctx, cursor)
+		if err != nil || lost || cursor == "" {
+			t.Fatalf("native collection failed: %s %v %v", cursor, lost, err)
+		}
+	}
+	spool.Close()
+	spool, err = OpenTelemetrySpool(ctx, journal, j.node, j.epoch, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	samples := make(map[string][]evidence.ManagedLinkEvidence)
+	for i := int64(1); i <= int64(2*len(specs)); i++ {
+		record, ok, err := spool.Peek(ctx)
+		var sample evidence.ManagedLinkEvidence
+		if err != nil || !ok || record.Sequence != i || json.Unmarshal(record.Payload, &sample) != nil {
+			t.Fatalf("missing native buffered record %d: %+v %v", i, record, err)
+		}
+		samples[sample.Resource] = append(samples[sample.Resource], sample)
+		if err = spool.Ack(ctx, record.Stream, record.Sequence); err != nil {
 			t.Fatal(err)
 		}
-		b, err := j.ObserveManagedLink(ctx, v.Key())
-		if err != nil {
-			t.Fatal(err)
+	}
+	for _, v := range specs {
+		pair := samples[v.Key()]
+		if len(pair) != 2 {
+			t.Fatalf("%s missing two acquisitions: %d", v.Key(), len(pair))
 		}
+		a, b := pair[0], pair[1]
 		got := evidence.DeriveLinkCounterInterval(&a, &b)
 		if got.State != "estimated" || got.Continuity != "inferred" || got.Elapsed == nil || got.Ingress.Bytes.Delta == nil || got.Egress.Bytes.Delta == nil || got.Ingress.Errors.Delta == nil || got.Egress.Errors.Delta == nil || a.PeerState != "unmeasured" || b.PeerState != "unmeasured" {
 			t.Fatalf("%s sample a=%+v b=%+v interval=%+v", v.Key(), a, b, got)
 		}
 		t.Logf("backend=%s interface=%s index=%d elapsed_ns=%+v ingress_delta_bytes=%d egress_delta_bytes=%d continuity=%s", v.Link.Backend, b.Reading.Interface, b.Reading.IfIndex, *got.Elapsed, *got.Ingress.Bytes.Delta, *got.Egress.Bytes.Delta, got.Continuity)
 	}
+	stats, err := spool.Stats(ctx)
+	if err != nil || stats.Dropped != 0 || stats.QueuedBytes != 0 || stats.LastSequence != int64(2*len(specs)) {
+		t.Fatalf("unexpected spool result %+v %v", stats, err)
+	}
+	t.Logf("native telemetry durable reopen and exact ACK: %d observations", stats.LastSequence)
 	var operations, claims int
 	if err = j.db.QueryRowContext(ctx, "SELECT count(*) FROM operations").Scan(&operations); err != nil || operations != 0 {
 		t.Fatal("unexpected operations", operations, err)

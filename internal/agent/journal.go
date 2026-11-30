@@ -6,18 +6,13 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"sync"
-	"syscall"
 
 	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/protocol"
-	"golang.org/x/sys/unix"
-	_ "modernc.org/sqlite"
 )
 
 //go:embed schema.sql
@@ -53,46 +48,10 @@ func Open(ctx context.Context, path, node, epoch string, adapters engine.Registr
 	if !filepath.IsAbs(path) || !protocol.ValidID(node) || !protocol.ValidID(epoch) {
 		return nil, errors.New("absolute journal path, node and epoch required")
 	}
-	// The journal and lock are in a private daemon-owned directory; no
-	// untrusted process can replace the DB or lock during acquisition.
-	dir, e := os.Lstat(filepath.Dir(path))
+	db, lock, e := openOwnedSQLite(path, "journal")
 	if e != nil {
 		return nil, e
 	}
-	if !dir.IsDir() || dir.Mode().Perm()&0022 != 0 || dir.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
-		return nil, errors.New("journal directory is not private and owned")
-	}
-	for _, p := range []string{path, path + ".lock", path + "-wal", path + "-shm"} {
-		if st, e := os.Lstat(p); e == nil {
-			if !st.Mode().IsRegular() || st.Mode().Perm()&0022 != 0 || st.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
-				return nil, errors.New("foreign journal path")
-			}
-		} else if !errors.Is(e, os.ErrNotExist) {
-			return nil, e
-		}
-	}
-	fd, e := unix.Open(path+".lock", unix.O_CREAT|unix.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
-	if e != nil {
-		return nil, e
-	}
-	lock := os.NewFile(uintptr(fd), path+".lock")
-	if e = unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); e != nil {
-		lock.Close()
-		return nil, fmt.Errorf("node executor already active: %w", e)
-	}
-	u := url.URL{Scheme: "file", Path: path}
-	q := u.Query()
-	q.Add("_pragma", "busy_timeout(5000)")
-	q.Add("_pragma", "journal_mode(WAL)")
-	q.Add("_pragma", "synchronous(FULL)")
-	q.Add("_pragma", "foreign_keys(ON)")
-	u.RawQuery = q.Encode()
-	db, e := sql.Open("sqlite", u.String())
-	if e != nil {
-		lock.Close()
-		return nil, e
-	}
-	db.SetMaxOpenConns(1)
 	j := &Journal{db: db, lock: lock, node: node, epoch: epoch, adapters: adapters, locks: map[string]*held{}}
 	if e = j.init(ctx); e != nil {
 		j.Close()
