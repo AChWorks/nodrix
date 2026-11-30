@@ -50,14 +50,15 @@ func (d *duration) UnmarshalJSON(b []byte) error {
 }
 
 type controllerConfig struct {
-	DSN            string   `json:"dsn"`
-	Epoch          string   `json:"epoch"`
-	Socket         string   `json:"socket"`
-	Listen         string   `json:"listen"`
-	TLS            tlsFiles `json:"tls"`
-	LocalOwners    []uint32 `json:"local_owners"`
-	RequestBytes   int64    `json:"request_bytes"`
-	RequestTimeout duration `json:"request_timeout"`
+	DSN                string          `json:"dsn"`
+	Epoch              string          `json:"epoch"`
+	Socket             string          `json:"socket"`
+	Listen             string          `json:"listen"`
+	TLS                tlsFiles        `json:"tls"`
+	LocalOwners        []uint32        `json:"local_owners"`
+	RequestBytes       int64           `json:"request_bytes"`
+	RequestTimeout     duration        `json:"request_timeout"`
+	TelemetryRetention json.RawMessage `json:"telemetry_retention,omitempty"`
 }
 type backhaulConfig struct {
 	Binary          string   `json:"binary"`
@@ -151,6 +152,28 @@ func parseTelemetry(raw json.RawMessage) (*telemetryConfig, error) {
 	}
 	return &tc, nil
 }
+
+// Optional deletion policy, isolated from Controller readiness. Omitted
+// or invalid policy never deletes history; the critical config is strict.
+func parseRetention(raw json.RawMessage, timeout time.Duration) (*controller.RetentionPolicy, error) {
+	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return nil, nil
+	}
+	var config struct {
+		MaxAge        duration `json:"max_age"`
+		SweepInterval duration `json:"sweep_interval"`
+		BatchRows     int64    `json:"batch_rows"`
+	}
+	if err := decodeConfig(bytes.NewReader(raw), &config); err != nil {
+		return nil, err
+	}
+	p := controller.RetentionPolicy{MaxAge: time.Duration(config.MaxAge), SweepInterval: time.Duration(config.SweepInterval), BatchRows: config.BatchRows, BatchTimeout: timeout}
+	if err := p.Validate(); err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
 func tlsConfig(c tlsFiles, server bool) (*tls.Config, error) {
 	pair, e := tls.LoadX509KeyPair(c.Cert, c.Key)
 	if e != nil {
@@ -258,7 +281,7 @@ func runController(ctx context.Context, path string) error {
 		return fmt.Errorf("controller database initialization failed: %T", e)
 	}
 	defer s.Close()
-	admin, l, e := localapi.Listen(c.Socket, bound(s.Local(), c.RequestBytes), ownerFunc(c.LocalOwners))
+	admin, l, e := localapi.Listen(c.Socket, bound(s.Local(time.Duration(c.RequestTimeout)), c.RequestBytes), ownerFunc(c.LocalOwners))
 	if e != nil {
 		return e
 	}
@@ -270,7 +293,14 @@ func runController(ctx context.Context, path string) error {
 	defer tcp.Close()
 	remote := &http.Server{Handler: bound(s.Remote(time.Duration(c.RequestTimeout)), c.RequestBytes), ReadHeaderTimeout: time.Duration(c.RequestTimeout), ReadTimeout: time.Duration(c.RequestTimeout), WriteTimeout: time.Duration(c.RequestTimeout)}
 	slog.Info("controller ready", "epoch", c.Epoch, "address", c.Listen, "local_socket", c.Socket)
-	return serve(ctx, []running{{admin, l}, {remote, tls.NewListener(tcp, t)}}, nil)
+	var worker func(context.Context)
+	retention, err := parseRetention(c.TelemetryRetention, time.Duration(c.RequestTimeout))
+	if err != nil {
+		slog.Warn("telemetry retention disabled", "epoch", c.Epoch, "error", err.Error())
+	} else if retention != nil {
+		worker = func(ctx context.Context) { s.RunTelemetryRetention(ctx, *retention) }
+	}
+	return serve(ctx, []running{{admin, l}, {remote, tls.NewListener(tcp, t)}}, worker)
 }
 func agentRegistry(c agentConfig) (engine.Registry, error) {
 	registry := engine.Registry{}

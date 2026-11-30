@@ -26,7 +26,20 @@ func sendError(w http.ResponseWriter, e error) {
 		localapi.Error(w, http.StatusUnprocessableEntity, errors.New("request not admitted; inspect operation identity and controller state"))
 	}
 }
-func (s *Store) Local() http.Handler {
+func sendHistoryPage(w http.ResponseWriter, page any, err error) {
+	switch {
+	case errors.Is(err, errHistoryQuery):
+		localapi.Error(w, http.StatusBadRequest, err)
+	case errors.Is(err, pgx.ErrNoRows):
+		localapi.Error(w, http.StatusNotFound, errors.New("unknown node"))
+	case err != nil:
+		sendError(w, err)
+	default:
+		localapi.JSON(w, http.StatusOK, page)
+	}
+}
+
+func (s *Store) Local(requestTimeout time.Duration) http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("POST /v1/nodes/register", func(w http.ResponseWriter, r *http.Request) {
 		var v protocol.NodeRegistration
@@ -86,6 +99,20 @@ func (s *Store) Local() http.Handler {
 			return
 		}
 		localapi.JSON(w, 200, a)
+	})
+	// Owner-only local history; never install these routes on Remote.
+	// Reuse the request budget for read-only optional database work.
+	m.HandleFunc("GET /v1/nodes/{node}/telemetry/history", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		defer cancel()
+		page, err := s.historyPage(ctx, r.PathValue("node"), r.URL.RawQuery)
+		sendHistoryPage(w, page, err)
+	})
+	m.HandleFunc("GET /v1/nodes/{node}/telemetry/streams", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		defer cancel()
+		page, err := s.streamPage(ctx, r.PathValue("node"), r.URL.RawQuery)
+		sendHistoryPage(w, page, err)
 	})
 	return m
 }

@@ -442,3 +442,40 @@ func TestTelemetryRemoteSync(t *testing.T) {
 		})
 	}
 }
+
+func TestOptionalRetentionConfig(t *testing.T) {
+	for _, fixture := range []struct {
+		name, raw        string
+		enabled, invalid bool
+	}{
+		{"omitted", "", false, false},
+		{"null", "null", false, false},
+		{"valid", `{"max_age":"720h","sweep_interval":"5m","batch_rows":2000}`, true, false},
+		{"zero_age", `{"max_age":"0s","sweep_interval":"5m","batch_rows":2000}`, false, true},
+		{"unknown", `{"max_age":"720h","sweep_interval":"5m","batch_rows":2000,"typo":1}`, false, true},
+		{"wrong_type", `{"max_age":7,"sweep_interval":"5m","batch_rows":2000}`, false, true},
+		{"missing", `{"max_age":"720h","sweep_interval":"5m"}`, false, true},
+		{"array", `[]`, false, true},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			raw := `{"epoch":"epoch-a","request_timeout":"3s","request_bytes":4096}`
+			if fixture.raw != "" {
+				raw = strings.TrimSuffix(raw, "}") + `,"telemetry_retention":` + fixture.raw + "}"
+			}
+			var c controllerConfig
+			if err := decodeConfig(strings.NewReader(raw), &c); err != nil {
+				t.Fatal("optional policy prevented strict outer decode", err)
+			}
+			p, err := parseRetention(c.TelemetryRetention, time.Duration(c.RequestTimeout))
+			if (err != nil) != fixture.invalid || (p != nil) != fixture.enabled {
+				t.Fatal(p, err)
+			}
+			if p != nil && (p.MaxAge != 720*time.Hour || p.SweepInterval != 5*time.Minute || p.BatchRows != 2000 || p.BatchTimeout != 3*time.Second) {
+				t.Fatal(p)
+			}
+			if err = decodeConfig(strings.NewReader(strings.TrimSuffix(raw, "}")+`,"typo":1}`), &c); err == nil {
+				t.Fatal("unknown outer field accepted")
+			}
+		})
+	}
+}

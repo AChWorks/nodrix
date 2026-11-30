@@ -15,6 +15,13 @@ import (
 
 var ErrTelemetryConflict = errors.New("telemetry publication or stream conflict; retain spool for reconciliation")
 
+// Upgrade an explicitly asynchronous session, preserving any stronger
+// replication policy. Intake and history maintenance share this contract.
+func requireDurableCommit(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, "SELECT set_config('synchronous_commit','on',true) WHERE current_setting('synchronous_commit')='off'")
+	return err
+}
+
 // AcceptTelemetry is advisory evidence only. Authenticate at the existing
 // remote boundary and recheck the active node within the transaction,
 // serializing revocation with admission. No authority or job state changes.
@@ -55,7 +62,7 @@ func (s *Store) AcceptTelemetry(ctx context.Context, node string, p protocol.Tel
 	// ACK requires at least a local durable commit. Upgrade an explicitly
 	// asynchronous session without weakening a stricter replication policy.
 	// No global configuration change.
-	if _, err = tx.Exec(ctx, "SELECT set_config('synchronous_commit','on',true) WHERE current_setting('synchronous_commit')='off'"); err != nil {
+	if err = requireDurableCommit(ctx, tx); err != nil {
 		return empty, err
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO telemetry_streams(node,epoch,stream)

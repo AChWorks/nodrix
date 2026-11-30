@@ -65,3 +65,10 @@ CREATE TABLE IF NOT EXISTS telemetry_observations (
  FOREIGN KEY(node,epoch,stream) REFERENCES telemetry_streams(node,epoch,stream)
 );
 CREATE INDEX IF NOT EXISTS telemetry_resource_time ON telemetry_observations(node,epoch,resource,observed_at);
+
+-- Additive history maintenance metadata. Do not prune stream identities:
+-- the accepted frontier remains authoritative even with no retained rows.
+ALTER TABLE telemetry_streams ADD COLUMN IF NOT EXISTS pruned_count bigint NOT NULL DEFAULT 0 CHECK(pruned_count>=0 AND pruned_count<=accepted_sequence);
+ALTER TABLE telemetry_streams ADD COLUMN IF NOT EXISTS last_pruned_at timestamptz;
+CREATE INDEX IF NOT EXISTS telemetry_retention_time ON telemetry_observations(epoch,received_at,node,stream,sequence);
+CREATE INDEX IF NOT EXISTS telemetry_node_history ON telemetry_observations(node,epoch,received_at,stream,sequence);
