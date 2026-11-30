@@ -43,3 +43,25 @@ CREATE TABLE IF NOT EXISTS returned_state (
  PRIMARY KEY(node,resource),
  FOREIGN KEY(node,operation_id) REFERENCES local_evidence(node,id)
 );
+
+-- Advisory history, separate from management authority and receipts.
+-- A retained stream frontier prevents resurrection even after future
+-- history pruning; local allocation/drop counters are not remote loss.
+CREATE TABLE IF NOT EXISTS telemetry_streams (
+ node text NOT NULL REFERENCES nodes(id), epoch text NOT NULL, stream text NOT NULL,
+ last_sequence bigint NOT NULL DEFAULT 0 CHECK(last_sequence>=0),
+ dropped bigint NOT NULL DEFAULT 0 CHECK(dropped>=0 AND dropped<=last_sequence),
+ accepted_sequence bigint NOT NULL DEFAULT 0 CHECK(accepted_sequence>=0 AND accepted_sequence<=last_sequence),
+ reported_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY(node,epoch,stream)
+);
+CREATE TABLE IF NOT EXISTS telemetry_observations (
+ node text NOT NULL, epoch text NOT NULL, stream text NOT NULL,
+ sequence bigint NOT NULL CHECK(sequence>0), resource text NOT NULL,
+ started_at timestamptz NOT NULL, observed_at timestamptz NOT NULL,
+ received_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ payload bytea NOT NULL, payload_sha256 text NOT NULL,
+ PRIMARY KEY(node,epoch,stream,sequence),
+ FOREIGN KEY(node,epoch,stream) REFERENCES telemetry_streams(node,epoch,stream)
+);
+CREATE INDEX IF NOT EXISTS telemetry_resource_time ON telemetry_observations(node,epoch,resource,observed_at);

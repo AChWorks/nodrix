@@ -474,7 +474,7 @@ func TestTelemetryEmptySQLiteInitialization(t *testing.T) {
 		s.Close()
 		t.Fatal("failed to seed owned data", stats, err)
 	}
-	// Even a matching v1 telemetry schema must not be used if the file has
+	// Even a matching owned telemetry schema must not be used if the file has
 	// since acquired another application's independently assigned ID.
 	if _, err = s.db.Exec("PRAGMA application_id=123456"); err != nil {
 		s.Close()
@@ -496,7 +496,7 @@ func TestTelemetryEmptySQLiteInitialization(t *testing.T) {
 	if err = db.QueryRow("PRAGMA application_id").Scan(&id); err != nil || id != 123456 {
 		t.Fatal("foreign identity modified", id, err)
 	}
-	if err = db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 1 {
+	if err = db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 2 {
 		t.Fatal("foreign version modified", version, err)
 	}
 	if err = db.QueryRow("SELECT stream,queued_bytes,dropped,last_sequence FROM telemetry_identity").Scan(&stream, &queued, &dropped, &sequence); err != nil || stream != stats.Stream || queued != stats.QueuedBytes || dropped != stats.Dropped || sequence != stats.LastSequence {
@@ -505,5 +505,43 @@ func TestTelemetryEmptySQLiteInitialization(t *testing.T) {
 	var retained int64
 	if err = db.QueryRow("SELECT coalesce(sum(length(payload)),0) FROM telemetry_outbox").Scan(&retained); err != nil || retained != stats.QueuedBytes {
 		t.Fatal("foreign payload trimmed", retained, err)
+	}
+}
+
+// The integrated previous spool schema has real queued observations and
+// no delivery table. Reconstruct it without duplicating schema SQL.
+func TestTelemetrySpoolV1Upgrade(t *testing.T) {
+	ctx := context.Background()
+	journal := filepath.Join(t.TempDir(), "journal.db")
+	s := openSpool(t, journal, 4096)
+	stats, _, err := s.Append(ctx, fixtureObservation())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, ok, err := s.Peek(ctx)
+	if err != nil || !ok {
+		t.Fatal("missing pre-upgrade record", err)
+	}
+	if _, err = s.db.Exec("DROP TABLE telemetry_delivery; PRAGMA user_version=1"); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	s.Close()
+	s = openSpool(t, journal, 4096)
+	defer s.Close()
+	got, err := s.Stats(ctx)
+	if err != nil || got != stats {
+		t.Fatal("schema upgrade changed accounting", got, stats, err)
+	}
+	after, ok, err := s.Peek(ctx)
+	if err != nil || !ok || !reflect.DeepEqual(rec, after) {
+		t.Fatal("schema upgrade changed raw record", after, err)
+	}
+	if _, _, exists, err := readDelivery(ctx, s.db); err != nil || exists {
+		t.Fatal("unexpected pending delivery", exists, err)
+	}
+	var version int
+	if err = s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 2 {
+		t.Fatal("schema upgrade missing", version, err)
 	}
 }

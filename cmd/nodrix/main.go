@@ -268,7 +268,7 @@ func runController(ctx context.Context, path string) error {
 		return e
 	}
 	defer tcp.Close()
-	remote := &http.Server{Handler: bound(s.Remote(), c.RequestBytes), ReadHeaderTimeout: time.Duration(c.RequestTimeout), ReadTimeout: time.Duration(c.RequestTimeout), WriteTimeout: time.Duration(c.RequestTimeout)}
+	remote := &http.Server{Handler: bound(s.Remote(time.Duration(c.RequestTimeout)), c.RequestBytes), ReadHeaderTimeout: time.Duration(c.RequestTimeout), ReadTimeout: time.Duration(c.RequestTimeout), WriteTimeout: time.Duration(c.RequestTimeout)}
 	slog.Info("controller ready", "epoch", c.Epoch, "address", c.Listen, "local_socket", c.Socket)
 	return serve(ctx, []running{{admin, l}, {remote, tls.NewListener(tcp, t)}}, nil)
 }
@@ -339,6 +339,7 @@ func runAgent(ctx context.Context, path string) error {
 	}
 	defer j.Close()
 	var syncWorker func(context.Context)
+	var telemetrySync *agent.Syncer
 	if c.ControllerURL == "" {
 		// An explicitly local installation must not require a fictitious
 		// remote endpoint or missing TLS/join files. The same durable
@@ -350,6 +351,7 @@ func runAgent(ctx context.Context, path string) error {
 			syncer, syncErr := agent.NewSyncer(j, agent.SyncConfig{URL: c.ControllerURL, JoinFile: c.JoinFile, TLS: t, RequestTimeout: time.Duration(c.RequestTimeout), PollInterval: time.Duration(c.PollInterval), EffectTimeout: time.Duration(c.EffectTimeout), Parallelism: c.Parallelism})
 			if syncErr == nil {
 				syncWorker = syncer.Run
+				telemetrySync = syncer
 			} else {
 				slog.Warn("remote synchronization unavailable; local authority remains active", "reason", syncErr.Error())
 			}
@@ -360,7 +362,7 @@ func runAgent(ctx context.Context, path string) error {
 	if tc, err := parseTelemetry(c.Telemetry); err != nil {
 		slog.Warn("telemetry disabled; invalid optional configuration", "node", c.Node, "error", err.Error())
 	} else if tc != nil {
-		monitor := func(ctx context.Context) { runTelemetry(ctx, j, c, *tc) }
+		monitor := func(ctx context.Context) { runTelemetry(ctx, j, c, *tc, telemetrySync) }
 		if syncWorker == nil {
 			syncWorker = monitor
 		} else {
@@ -386,7 +388,7 @@ func runAgent(ctx context.Context, path string) error {
 // Opening or trimming the optional spool must not delay the local
 // management listener or the first remote receipt exchange. Retry a
 // transient open failure on the configured sampling delay.
-func runTelemetry(ctx context.Context, j *agent.Journal, c agentConfig, tc telemetryConfig) {
+func runTelemetry(ctx context.Context, j *agent.Journal, c agentConfig, tc telemetryConfig, syncer *agent.Syncer) {
 	reported := false
 	for ctx.Err() == nil {
 		spool, err := agent.OpenTelemetrySpool(ctx, c.Journal, c.Node, c.Epoch, tc.BufferBytes)
@@ -398,7 +400,16 @@ func runTelemetry(ctx context.Context, j *agent.Journal, c agentConfig, tc telem
 				return
 			}
 			slog.Info("telemetry collection active", "node", c.Node, "buffer_bytes", tc.BufferBytes)
+			var wg sync.WaitGroup
+			conflict := spool.DeliveryConflict(ctx)
+			if conflict != nil {
+				slog.Warn("telemetry delivery state", "node", c.Node, "error", conflict.Error())
+			}
+			if syncer != nil && !errors.Is(conflict, agent.ErrTelemetryReconciliation) {
+				wg.Go(func() { syncer.RunTelemetry(ctx, spool) })
+			}
 			collector.Run(ctx)
+			wg.Wait()
 			return
 		}
 		if !reported && ctx.Err() == nil {

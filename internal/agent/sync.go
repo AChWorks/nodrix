@@ -14,6 +14,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -29,6 +30,10 @@ type Syncer struct {
 	j      *Journal
 	c      SyncConfig
 	client *http.Client
+	// An unbuffered opportunity is offered only after a successful
+	// management cycle; absent/busy telemetry never delays the cycle.
+	telemetryReady   chan struct{}
+	telemetryAllowed atomic.Bool
 }
 
 func NewSyncer(j *Journal, c SyncConfig) (*Syncer, error) {
@@ -43,13 +48,21 @@ func NewSyncer(j *Journal, c SyncConfig) (*Syncer, error) {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil
 	tr.TLSClientConfig = c.TLS
-	return &Syncer{j, c, &http.Client{Transport: tr, Timeout: c.RequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	return &Syncer{j: j, c: c, client: &http.Client{Transport: tr, Timeout: c.RequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, telemetryReady: make(chan struct{})}, nil
 }
 
 type httpStatus int
 
 func (h httpStatus) Error() string { return fmt.Sprintf("controller HTTP %d", h) }
 func (s *Syncer) request(ctx context.Context, method, path string, in, out any) error {
+	return s.requestAdmitted(ctx, method, path, in, out, nil)
+}
+
+// Admission is the linearization point for an optional network request.
+// Prepare/marshal first; an atomic idle-window read never holds a lock
+// across HTTP or makes management wait. An admitted request may finish
+// independently when the next management cycle starts.
+func (s *Syncer) requestAdmitted(ctx context.Context, method, path string, in, out any, admit func() bool) error {
 	var body io.Reader
 	if in != nil {
 		b, e := json.Marshal(in)
@@ -64,6 +77,12 @@ func (s *Syncer) request(ctx context.Context, method, path string, in, out any) 
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if admit != nil && !admit() {
+		return errTelemetryPaused
 	}
 	resp, e := s.client.Do(req)
 	if e != nil {
@@ -169,11 +188,31 @@ func (s *Syncer) cycle(ctx context.Context) error {
 	wg.Wait()
 	return s.flush(ctx)
 }
+
+// scheduledCycle closes network admission before starting management
+// and opens it only on a successful complete session/receipt/poll cycle.
+func (s *Syncer) scheduledCycle(ctx context.Context) error {
+	s.telemetryAllowed.Store(false)
+	if err := s.cycle(ctx); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.telemetryAllowed.Store(true)
+	select {
+	case s.telemetryReady <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
 func (s *Syncer) Run(ctx context.Context) {
 	defer s.client.CloseIdleConnections()
+	defer s.telemetryAllowed.Store(false)
 	for {
-		if e := s.cycle(ctx); e != nil && ctx.Err() == nil {
-			slog.Warn("controller synchronization unavailable", "node", s.j.node, "error", e.Error())
+		if err := s.scheduledCycle(ctx); err != nil && ctx.Err() == nil {
+			slog.Warn("controller synchronization unavailable", "node", s.j.node, "error", err.Error())
 		}
 		select {
 		case <-ctx.Done():
