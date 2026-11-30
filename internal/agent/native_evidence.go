@@ -180,11 +180,22 @@ func bootTimeNS() (int64, bool) {
 	return ns, ns >= 0
 }
 
-func localCounterDomain() (boot, namespace string) {
-	if raw, err := os.ReadFile("/proc/sys/kernel/random/boot_id"); err == nil {
-		boot = strings.TrimSpace(string(raw))
+const (
+	localBootIDPath           = "/proc/sys/kernel/random/boot_id"
+	localNetworkNamespacePath = "/proc/self/ns/net"
+)
+
+func readBootID(read func(string) ([]byte, error)) (string, error) {
+	raw, err := read(localBootIDPath)
+	if err != nil {
+		return "", err
 	}
-	if v, err := os.Readlink("/proc/self/ns/net"); err == nil {
+	return strings.TrimSpace(string(raw)), nil
+}
+
+func localCounterDomain() (boot, namespace string) {
+	boot, _ = readBootID(os.ReadFile)
+	if v, err := os.Readlink(localNetworkNamespacePath); err == nil {
 		namespace = v
 	}
 	return boot, namespace
