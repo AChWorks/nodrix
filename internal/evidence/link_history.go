@@ -171,6 +171,12 @@ func AnalyzeLinkCounterHistory(ctx context.Context, samples []ManagedLinkEvidenc
 	// intersecting competing interval outside the requested boundary
 	// must not make the contained one appear trustworthy.
 	markCounterOverlap(samples, out.Intervals)
+	// Sequence is allocated before the native read starts. A retained
+	// third acquisition can fall inside an adjacent pair's possible
+	// elapsed span without producing a valid timed edge of its own.
+	if err := markInterveningAcquisitions(ctx, samples, out.Samples, out.Intervals); err != nil {
+		return LinkCounterHistory{}, err
+	}
 	for i := range out.Intervals {
 		if err := ctx.Err(); err != nil {
 			return LinkCounterHistory{}, err
@@ -218,6 +224,28 @@ func AnalyzeLinkCounterHistory(ctx context.Context, samples []ManagedLinkEvidenc
 	return out, nil
 }
 
+// Sorted endpoint counts answer strict open-span intersection queries,
+// including a zero-width observation strictly inside the span. A window
+// merely touching the outer boundary does not overlap elapsed coverage.
+type counterEnvelopes struct {
+	starts, ends []int64
+}
+
+func (e *counterEnvelopes) add(start, end int64) {
+	e.starts = append(e.starts, start)
+	e.ends = append(e.ends, end)
+}
+
+func (e *counterEnvelopes) sort() {
+	sort.Slice(e.starts, func(i, j int) bool { return e.starts[i] < e.starts[j] })
+	sort.Slice(e.ends, func(i, j int) bool { return e.ends[i] < e.ends[j] })
+}
+
+func (e counterEnvelopes) intersecting(start, end int64) int {
+	return sort.Search(len(e.starts), func(i int) bool { return e.starts[i] >= end }) -
+		sort.Search(len(e.ends), func(i int) bool { return e.ends[i] > start })
+}
+
 // Count strict intersections of outer acquisition envelopes in O(n log n).
 // Two adjacent edges sharing the very same sample may overlap at that
 // sample's uncertainty window, which is not duplicate counter coverage.
@@ -225,26 +253,23 @@ func AnalyzeLinkCounterHistory(ctx context.Context, samples []ManagedLinkEvidenc
 // including an adjacent timed interval with unavailable/decreased counters.
 // Do not pick a winning lineage based on receipt order.
 func markCounterOverlap(samples []ManagedLinkEvidence, intervals []HistoricalCounterInterval) {
-	starts, ends := []int64{}, []int64{}
+	var envelopes counterEnvelopes
 	from, to := map[int]struct{}{}, map[int]struct{}{}
 	for _, v := range intervals {
 		if v.Interval.Elapsed == nil {
 			continue
 		}
-		starts = append(starts, samples[v.From].CounterWindow.StartNS)
-		ends = append(ends, samples[v.To].CounterWindow.EndNS)
+		envelopes.add(samples[v.From].CounterWindow.StartNS, samples[v.To].CounterWindow.EndNS)
 		from[v.From], to[v.To] = struct{}{}, struct{}{}
 	}
-	sort.Slice(starts, func(i, j int) bool { return starts[i] < starts[j] })
-	sort.Slice(ends, func(i, j int) bool { return ends[i] < ends[j] })
+	envelopes.sort()
 	for i := range intervals {
 		v := &intervals[i]
 		if v.RollupExclusion != "" {
 			continue
 		}
 		a, b := samples[v.From].CounterWindow, samples[v.To].CounterWindow
-		overlaps := sort.Search(len(starts), func(i int) bool { return starts[i] >= b.EndNS }) -
-			sort.Search(len(ends), func(i int) bool { return ends[i] > a.StartNS }) - 1
+		overlaps := envelopes.intersecting(a.StartNS, b.EndNS) - 1
 		if _, ok := to[v.From]; ok && a.EndNS > a.StartNS {
 			overlaps--
 		}
@@ -255,6 +280,53 @@ func markCounterOverlap(samples []ManagedLinkEvidence, intervals []HistoricalCou
 			v.RollupExclusion = "overlapping_intervals"
 		}
 	}
+}
+
+// An eligible pair has adjacent native positions and strictly ordered
+// endpoint windows. Any *other* acquisition that can lie within its
+// outer span makes that inference ambiguous, even if the extra sample
+// has a reversed/overlapping sequence, changed identity, duplicate
+// position, retired lineage or cannot produce an elapsed interval.
+// Consider all retained, valid windows in the selected clock domain.
+// Do not infer another pair or turn a sequence gap into a timed span.
+// Exclude only affected coverage; preserve the original pair result and
+// sample references. Sorting once keeps this pass O(n log n).
+func markInterveningAcquisitions(ctx context.Context, samples []ManagedLinkEvidence, dispositions []SampleDisposition, intervals []HistoricalCounterInterval) error {
+	var envelopes counterEnvelopes
+	for i := range samples {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		w := samples[i].CounterWindow
+		if dispositions[i].Domain == "selected" && w != nil && w.StartNS >= 0 && w.EndNS >= w.StartNS {
+			envelopes.add(w.StartNS, w.EndNS)
+		}
+	}
+	envelopes.sort()
+	for i := range intervals {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		v := &intervals[i]
+		if v.RollupExclusion != "" {
+			continue
+		}
+		a, b := samples[v.From].CounterWindow, samples[v.To].CounterWindow
+		others := envelopes.intersecting(a.StartNS, b.EndNS)
+		// Remove precisely our two endpoint observations if their
+		// nonzero windows intersect the open span. An instantaneous
+		// endpoint sits on the outer boundary and is not counted.
+		if a.EndNS > a.StartNS {
+			others--
+		}
+		if b.EndNS > b.StartNS {
+			others--
+		}
+		if others > 0 {
+			v.RollupExclusion = "intervening_acquisition_evidence"
+		}
+	}
+	return ctx.Err()
 }
 
 func metricRate(v LinkCounterInterval, metric int) CounterRate {

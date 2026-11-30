@@ -219,3 +219,153 @@ func TestCounterHistoryScopeAndCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Sequence allocation precedes the acquisition window. A third retained
+// observation can contradict a locally estimated adjacent pair even if
+// it cannot form a valid timed interval of its own.
+func TestCounterHistoryContradictoryTimedObservations(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		third func() []ManagedLinkEvidence
+	}{
+		{"reversed_decrease", func() []ManagedLinkEvidence {
+			return []ManagedLinkEvidence{historySample("s", 3, 3*second, 4*second, 10)}
+		}},
+		{"overlapping_acquisition", func() []ManagedLinkEvidence {
+			return []ManagedLinkEvidence{historySample("s", 3, 6*second, 9*second, 10)}
+		}},
+		{"reversed_monotonic_but_ambiguous", func() []ManagedLinkEvidence {
+			return []ManagedLinkEvidence{historySample("s", 3, 3*second, 4*second, 150)}
+		}},
+		{"changed_identity", func() []ManagedLinkEvidence {
+			c := historySample("s", 3, 3*second, 4*second, 10)
+			c.Reading.IfIndex++
+			return []ManagedLinkEvidence{c}
+		}},
+		{"duplicate_native_position", func() []ManagedLinkEvidence {
+			return []ManagedLinkEvidence{
+				historySample("s", 3, 3*second, 4*second, 10),
+				historySample("s", 3, 9*second, 10*second, 250),
+			}
+		}},
+		{"retired_lineage", func() []ManagedLinkEvidence {
+			c := historySample("", 0, 3*second, 4*second, 10)
+			c.Reason = "counter_lineage_retired"
+			return []ManagedLinkEvidence{c}
+		}},
+		{"other_lineage_point_inside", func() []ManagedLinkEvidence {
+			return []ManagedLinkEvidence{historySample("other", 1, 4*second, 4*second, 10)}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := historySample("s", 1, second, 2*second, 100)
+			b := historySample("s", 2, 7*second, 8*second, 200)
+			r := historyRange(0, 20*second)
+			initial := analyze(t, r, b, a)
+			checkRollup(t, initial.Ingress.Bytes, "partial", "100", 1, ElapsedBounds{5 * second, 6 * second, 7 * second}, 100.0/6, 100.0/7, 20)
+			samples := append([]ManagedLinkEvidence{a, b}, tc.third()...)
+			// Input order must have no effect. Enumerate every permutation
+			// of this small fixture (including both duplicate publications).
+			var permute func(int)
+			permute = func(i int) {
+				if i < len(samples) {
+					for j := i; j < len(samples); j++ {
+						samples[i], samples[j] = samples[j], samples[i]
+						permute(i + 1)
+						samples[i], samples[j] = samples[j], samples[i]
+					}
+					return
+				}
+				got := analyze(t, r, samples...)
+				if len(got.Intervals) == 0 || got.Intervals[0].Interval.State != "estimated" ||
+					got.Intervals[0].Interval.Ingress.Bytes.Delta == nil || *got.Intervals[0].Interval.Ingress.Bytes.Delta != 100 ||
+					got.Intervals[0].RollupExclusion != "intervening_acquisition_evidence" {
+					t.Fatalf("pair evidence lost or contradictory coverage admitted: %+v", got.Intervals)
+				}
+				unknownRollup(t, got.Ingress.Bytes)
+				unknownRollup(t, got.Egress.Bytes)
+			}
+			permute(0)
+
+			// A skipped position prevents C from forming a replacement
+			// interval. A genuinely later, disjoint pair can re-baseline.
+			samples = append(samples,
+				historySample("s", 5, 12*second, 13*second, 300),
+				historySample("s", 6, 16*second, 17*second, 400))
+			got := analyze(t, r, samples...)
+			checkRollup(t, got.Ingress.Bytes, "partial", "100", 1, ElapsedBounds{3 * second, 4 * second, 5 * second}, 25, 20, 100.0/3)
+		})
+	}
+}
+
+func TestCounterHistoryUnrelatedTimedObservations(t *testing.T) {
+	a := historySample("s", 1, second, 2*second, 100)
+	b := historySample("s", 2, 7*second, 8*second, 200)
+	otherBoot := historySample("other-boot", 1, 3*second, 4*second, 10)
+	otherBoot.BootID = "different-boot"
+	otherNamespace := historySample("other-namespace", 1, 3*second, 4*second, 10)
+	otherNamespace.NetworkNamespace = "net:[2]"
+	unknownDomain := historySample("unknown", 1, 3*second, 4*second, 10)
+	unknownDomain.BootID = ""
+	invalidWindow := historySample("invalid", 1, 4*second, 3*second, 10)
+	before := historySample("before", 1, 0, second, 10)
+	after := historySample("after", 1, 8*second, 9*second, 10)
+	pointBefore := historySample("before-point", 1, second, second, 10)
+	pointAfter := historySample("after-point", 1, 8*second, 8*second, 10)
+	got := analyze(t, historyRange(0, 10*second), after, a, otherBoot, otherNamespace, b, unknownDomain, invalidWindow, before, pointBefore, pointAfter)
+	checkRollup(t, got.Ingress.Bytes, "partial", "100", 1, ElapsedBounds{5 * second, 6 * second, 7 * second}, 100.0/6, 100.0/7, 20)
+}
+
+func TestCounterHistoryInterveningSweepMatchesPairwise(t *testing.T) {
+	rng := rand.New(rand.NewPCG(91, 12))
+	for run := 0; run < 50; run++ {
+		// Candidate endpoints may be point readings or uncertain windows.
+		// Extra observations include same-time points, exact outer
+		// boundary touches, nested windows and unrelated clock domains.
+		var samples []ManagedLinkEvidence
+		var dispositions []SampleDisposition
+		var intervals []HistoricalCounterInterval
+		for j := 0; j < 12; j++ {
+			start := int64(rng.IntN(80))
+			end := start + int64(rng.IntN(5))
+			next := end + 1 + int64(rng.IntN(10))
+			i := len(samples)
+			samples = append(samples, historySample("s", 1, start, end, 10), historySample("s", 2, next, next+int64(rng.IntN(5)), 20))
+			dispositions = append(dispositions, SampleDisposition{Domain: "selected"}, SampleDisposition{Domain: "selected"})
+			intervals = append(intervals, HistoricalCounterInterval{From: i, To: i + 1, Interval: DeriveLinkCounterInterval(&samples[i], &samples[i+1])})
+		}
+		for j := 0; j < 20; j++ {
+			start := int64(rng.IntN(100))
+			end := start + int64(rng.IntN(8))
+			domain := "selected"
+			if rng.IntN(3) == 0 {
+				domain = "other"
+			}
+			samples = append(samples, historySample("", 0, start, end, 0))
+			dispositions = append(dispositions, SampleDisposition{Domain: domain})
+		}
+		want := make([]bool, len(intervals))
+		for i, v := range intervals {
+			a, b := samples[v.From].CounterWindow, samples[v.To].CounterWindow
+			for j, s := range samples {
+				if j == v.From || j == v.To || dispositions[j].Domain != "selected" {
+					continue
+				}
+				w := s.CounterWindow
+				if w.StartNS < b.EndNS && w.EndNS > a.StartNS {
+					want[i] = true
+				}
+			}
+		}
+		if err := markInterveningAcquisitions(context.Background(), samples, dispositions, intervals); err != nil {
+			t.Fatal(err)
+		}
+		got := make([]bool, len(intervals))
+		for i, v := range intervals {
+			got[i] = v.RollupExclusion == "intervening_acquisition_evidence"
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("intervening sweep mismatch run %d", run)
+		}
+	}
+}

@@ -283,4 +283,54 @@ AND wait_event_type='Lock' AND query_start >= $1 AND query LIKE 'SELECT stream,s
 		t.Fatal("analysis/pruning blocked management", err)
 	}
 	t.Log("real PG/mTLS native-sequence analytics: late cross-stream samples, exact provenance, weighted/bounded coverage, consistent snapshot across deletion, row-lock/cancellation/management independence, real retention and replay rejection PASS")
+
+	// F1: a late native observation can contradict an otherwise
+	// eligible pair without producing a valid interval of its own.
+	// Use a separate resource and actual authenticated publications.
+	resource = "stl:lnk_88888888888888888888888888888888"
+	q.Resource = resource
+	q.Range.UntilNS = 20 * ns
+	early := publication("counter-reversed-a", 1, sample(1, ns, 2*ns, 100))
+	delayed := publication("counter-reversed-a", 2, sample(2, 7*ns, 8*ns, 200))
+	contradiction := publication("counter-reversed-b", 1, sample(3, 3*ns, 4*ns, 10))
+	publish(early, 200)
+	publish(delayed, 200)
+	prior := read()
+	if r := prior.Analysis.Ingress.Bytes; r.Delta != "100" || r.Intervals != 1 || r.Elapsed == nil ||
+		*r.Elapsed != (evidence.ElapsedBounds{MinNS: 5 * ns, EstimateNS: 6 * ns, MaxNS: 7 * ns}) {
+		t.Fatal("initial pair not eligible", r)
+	}
+	publish(contradiction, 200)
+	contradicted := read()
+	unknown(contradicted)
+	if len(contradicted.Analysis.Intervals) != 2 ||
+		contradicted.Analysis.Intervals[0].RollupExclusion != "intervening_acquisition_evidence" ||
+		contradicted.Analysis.Intervals[0].Interval.Ingress.Bytes.Delta == nil ||
+		*contradicted.Analysis.Intervals[0].Interval.Ingress.Bytes.Delta != 100 ||
+		contradicted.Analysis.Intervals[1].Interval.Reason != "counter_windows_unverified" {
+		t.Fatal("contradictory evidence lost or rolled up", contradicted)
+	}
+	found := false
+	for i, ref := range contradicted.References {
+		if ref.Stream == contradiction.Stream && ref.Sequence == contradiction.Sequence {
+			o := contradicted.Observations[i]
+			found = ref.PayloadSHA256 == contradiction.PayloadSHA256 && o.CounterSequence == 3 &&
+				o.CounterWindow != nil && o.CounterWindow.StartNS == 3*ns && o.CounterWindow.EndNS == 4*ns &&
+				o.Reading != nil && o.Reading.Ingress.Bytes != nil && *o.Reading.Ingress.Bytes == 10
+		}
+	}
+	if !found || prior.Analysis.Ingress.Bytes.Delta != "100" {
+		t.Fatal("lost exact contradictory provenance or retroactively changed earlier snapshot")
+	}
+	// Preserve new, disjoint evidence after the gap. No nonadjacent
+	// replacement rate may be inferred across the contradictory span.
+	publish(publication("counter-reversed-b", 2, sample(5, 12*ns, 13*ns, 300)), 200)
+	publish(publication("counter-reversed-b", 3, sample(6, 16*ns, 17*ns, 400)), 200)
+	recovered := read()
+	if r := recovered.Analysis.Ingress.Bytes; r.Delta != "100" || r.Intervals != 1 || r.Elapsed == nil ||
+		*r.Elapsed != (evidence.ElapsedBounds{MinNS: 3 * ns, EstimateNS: 4 * ns, MaxNS: 5 * ns}) ||
+		r.PerSecond == nil || *r.PerSecond != 25 {
+		t.Fatal("disjoint later pair not independently eligible", recovered)
+	}
+	t.Log("F1: late cross-stream reversed acquisition invalidates old rollup coverage, preserves exact pair/source evidence and disjoint recovery PASS")
 }
