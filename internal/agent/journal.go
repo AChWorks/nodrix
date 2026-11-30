@@ -515,6 +515,7 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		return empty, e
 	}
 	o, observeErr := a.Inspect(ctx, c.Resource)
+	j.noteLinkReadback(c.Resource, s, o, observeErr)
 	tx, e = j.db.BeginTx(ctx, nil)
 	if e != nil {
 		return empty, e
@@ -631,6 +632,7 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	var readErr error
 	if e == nil {
 		post, readErr = a.Inspect(ctx, c.Resource)
+		j.noteLinkReadback(c.Resource, s, post, readErr)
 	}
 	result, detail := "verified", "local effect verified: "+post.Detail
 	if engine.IsNoEffect(e) {
@@ -719,6 +721,11 @@ func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command,
 	}
 	if e := tx.Commit(); e != nil {
 		return protocol.Receipt{}, e
+	}
+	// Reconciliation crosses an unresolved effect boundary, even if
+	// the resource is exact again. No sample may bridge that interval.
+	if old.Resource.Engine == "stl" {
+		j.counterSeries.Delete(old.Resource.Key())
 	}
 	o, e := a.Inspect(ctx, old.Resource)
 	tx, e2 := j.db.BeginTx(ctx, nil)

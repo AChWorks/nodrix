@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"golang.org/x/sys/unix"
@@ -107,7 +108,6 @@ func (j *Journal) ObserveManagedLink(ctx context.Context, key string) (out evide
 		if out.Reading == nil {
 			out.Reason = "passive_reading_unavailable"
 		} else {
-			out.CounterSeries, out.CounterSequence = series.id, sequence
 			if beforeBoot != "" && beforeBoot == afterBoot {
 				out.BootID = beforeBoot
 			}
@@ -116,6 +116,19 @@ func (j *Journal) ObserveManagedLink(ctx context.Context, key string) (out evide
 			}
 			if startOK && endOK && end >= start {
 				out.CounterWindow = &evidence.BootTimeWindow{StartNS: start, EndNS: end}
+			}
+			// Publication is linearized by the final map lookup, after
+			// acquisition and context reads. Deletion retires the unique
+			// lineage pointer; a later LoadOrStore cannot resurrect it.
+			// Never stamp this acquisition with a replacement series.
+			// A retirement after this lookup is outside this read window.
+			if current, ok := j.counterSeries.Load(key); ok && current == series {
+				out.CounterSeries, out.CounterSequence = series.id, sequence
+			} else {
+				// Keep independently verified native data and timing.
+				// Do not delete a replacement series established by a
+				// different reader; only this continuity is unqualified.
+				out.Reason = "counter_lineage_retired"
 			}
 		}
 	case !o.Present && o.Exact:
@@ -143,6 +156,19 @@ func (j *Journal) linkCounterSeries(key string) *linkCounterLineage {
 	}
 	series, _ := j.counterSeries.LoadOrStore(key, &linkCounterLineage{id: rand.Text()})
 	return series.(*linkCounterLineage)
+}
+
+// Existing operation readbacks can observe a counter lifecycle gap even
+// without a passive sample or native mutation. Only the exact owned intent
+// can invalidate its lineage: a different caller-supplied spec is not
+// evidence of drift in the managed link. Optional stats are not required
+// for a successful native identity readback.
+func (j *Journal) noteLinkReadback(v protocol.Resource, s resourceState, o engine.Observation, err error) {
+	if v.Engine == "stl" && s.Managed &&
+		(err != nil || !o.Present || !o.Exact || !o.Owned) &&
+		sameSpec(s.Spec, v) {
+		j.counterSeries.Delete(v.Key())
+	}
 }
 
 func bootTimeNS() (int64, bool) {
