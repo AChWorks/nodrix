@@ -42,6 +42,7 @@ func EvaluateNodeGaugeThresholds(ctx context.Context, samples []NodeResourceEvid
 	if err := p.Validate(); err != nil {
 		return nil, err
 	}
+	comparison := compileThreshold(p)
 	if len(samples) != len(analysis.Capacity) {
 		return nil, errors.New("node capacity snapshot alignment mismatch")
 	}
@@ -90,7 +91,7 @@ func EvaluateNodeGaugeThresholds(ctx context.Context, samples []NodeResourceEvid
 			out[i] = ThresholdAssessment{State: "not_applicable", Reason: v.Reason, Unit: "fraction"}
 			continue
 		}
-		out[i] = assessBand(p, capacityBand(v), "fraction", v.Reason)
+		out[i] = comparison.assessBand(capacityBand(v), "fraction", v.Reason)
 	}
 	return out, ctx.Err()
 }
@@ -200,6 +201,10 @@ func EvaluateNodeIntervalThreshold(ctx context.Context, samples []NodeResourceEv
 	if err := p.Validate(); err != nil {
 		return ThresholdTimeline{}, err
 	}
+	if analysis.queryRange == nil || !analysis.queryRange.sameQuery(r) {
+		return ThresholdTimeline{}, errors.New("node threshold query does not match the original qualified range")
+	}
+	comparison := compileThreshold(p)
 	var edges []thresholdEdge
 	if m.CPU != "" {
 		if analysis.CPU == nil || len(analysis.CPU.Samples) != len(samples) || analysis.CPU.RequestedNS != r.UntilNS-r.FromNS {
@@ -223,7 +228,7 @@ func EvaluateNodeIntervalThreshold(ctx context.Context, samples []NodeResourceEv
 			if v.Exclusion == "" && v.Reading != nil {
 				band := cpuBand(*v.Reading, m.CPU)
 				e.identityKnown = band != nil
-				e.assessment = assessBand(p, band, "fraction", nonemptyReason(v.Reading.Reason, "cpu_interval_unavailable"))
+				e.assessment = comparison.assessBand(band, "fraction", nonemptyReason(v.Reading.Reason, "cpu_interval_unavailable"))
 			}
 			edges = append(edges, e)
 		}
@@ -256,6 +261,9 @@ func EvaluateNodeIntervalThreshold(ctx context.Context, samples []NodeResourceEv
 		}
 		if v.Exclusion == "" && v.Reading != nil {
 			for _, row := range *v.Reading {
+				if err := ctx.Err(); err != nil {
+					return ThresholdTimeline{}, err
+				}
 				if exactNativeText(row.Name, row.NameBytes) != m.Interface {
 					continue
 				}
@@ -273,7 +281,7 @@ func EvaluateNodeIntervalThreshold(ctx context.Context, samples []NodeResourceEv
 				if e.identityKnown {
 					indices[v.To] = *row.IfIndex
 				}
-				e.assessment = assessBand(p, band, unit, nonemptyReason(rate.Reason, nonemptyReason(row.Reason, "interface_counter_unavailable")))
+				e.assessment = comparison.assessBand(band, unit, nonemptyReason(rate.Reason, nonemptyReason(row.Reason, "interface_counter_unavailable")))
 				break
 			}
 		}
@@ -295,6 +303,10 @@ func EvaluateLinkIntervalThreshold(ctx context.Context, samples []ManagedLinkEvi
 	if err = p.Validate(); err != nil {
 		return ThresholdTimeline{}, err
 	}
+	if analysis.queryRange != r {
+		return ThresholdTimeline{}, errors.New("link threshold query does not match the original qualified range")
+	}
+	comparison := compileThreshold(p)
 	if len(samples) != len(analysis.Samples) || analysis.RequestedNS != r.UntilNS-r.FromNS {
 		return ThresholdTimeline{}, errors.New("link timeline alignment mismatch")
 	}
@@ -316,7 +328,7 @@ func EvaluateLinkIntervalThreshold(ctx context.Context, samples []ManagedLinkEvi
 			rate := m.rate(d, CounterRate{})
 			band := rateBand(rate, v.Interval.Elapsed, unit)
 			e.identityKnown = band != nil
-			e.assessment = assessBand(p, band, unit, nonemptyReason(rate.Reason, "link_counter_unavailable"))
+			e.assessment = comparison.assessBand(band, unit, nonemptyReason(rate.Reason, "link_counter_unavailable"))
 		}
 		edges = append(edges, e)
 	}

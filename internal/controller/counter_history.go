@@ -171,6 +171,8 @@ func (s *Store) ReadNodeResourceHistory(ctx context.Context, q NodeResourceHisto
 		if err := q.Range.Validate(); err != nil {
 			return NodeResourceHistory{}, diagnostic.Known("node_history.validate_range", "validation", err)
 		}
+		query := q.Range.Clone()
+		q.Range = &query
 	}
 	snapshot, err := readCounterSnapshot(ctx, s, q.Node, protocol.TelemetryNodeResource, func(v evidence.NodeResourceEvidence) (string, string, string) {
 		return v.Node, v.Epoch, v.Resource

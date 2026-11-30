@@ -195,7 +195,7 @@ func AssessBackhaulLocalRuntime(s ManagedBackhaulEvidence, e RuntimeExpectation)
 	}
 	out.Components = append(out.Components, config, unit, process)
 	for _, name := range []string{"control_listener", "entry_tcp", "entry_udp"} {
-		if e.BackhaulRole == protocol.BackhaulClient || name == "entry_udp" && !e.RequireUDP {
+		if e.BackhaulRole == protocol.BackhaulClient {
 			out.Components = append(out.Components, runtimeNA(name))
 			continue
 		}
@@ -213,6 +213,28 @@ func AssessBackhaulLocalRuntime(s ManagedBackhaulEvidence, e RuntimeExpectation)
 				v = r.Listeners.EntryTCP
 			case "entry_udp":
 				v = r.Listeners.EntryUDP
+			}
+		}
+		if name == "entry_udp" {
+			// Applicability comes from the same exact managed runtime
+			// observation, not the caller's independent expectation alone.
+			// A mismatched or unavailable applicability cannot certify
+			// readiness of that revision, even with healthy TCP listeners.
+			switch {
+			case !e.RequireUDP && v.State == "not_applicable" && !v.OwnedMatch:
+				c := runtimeNA(name)
+				c.Observed = v.State
+				out.Components = append(out.Components, c)
+				continue
+			case !e.RequireUDP || v.State == "not_applicable":
+				c := runtimeComponent(name, v.State, nil, nil)
+				if v.State == "" {
+					c.Reason = "udp_applicability_unverified"
+				} else {
+					c.Reason = "udp_applicability_mismatch"
+				}
+				out.Components = append(out.Components, c)
+				continue
 			}
 		}
 		out.Components = append(out.Components, assessListener(name, v, complete))

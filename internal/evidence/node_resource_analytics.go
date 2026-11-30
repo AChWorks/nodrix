@@ -122,6 +122,18 @@ type NodeCounterRange struct {
 	Interfaces                                              []string
 }
 
+// Clone detaches the caller's interface selector slice from the query.
+func (r NodeCounterRange) Clone() NodeCounterRange {
+	r.Interfaces = slices.Clone(r.Interfaces)
+	return r
+}
+
+func (r NodeCounterRange) sameQuery(other NodeCounterRange) bool {
+	return r.BootID == other.BootID && r.MountNamespace == other.MountNamespace &&
+		r.TimeNamespace == other.TimeNamespace && r.NetworkNamespace == other.NetworkNamespace &&
+		r.FromNS == other.FromNS && r.UntilNS == other.UntilNS && slices.Equal(r.Interfaces, other.Interfaces)
+}
+
 func (r NodeCounterRange) Validate() error {
 	if r.BootID == "" || r.MountNamespace == "" || r.TimeNamespace == "" || r.FromNS < 0 || r.UntilNS <= r.FromNS {
 		return errors.New("node counter range requires boot, mount and time namespace and positive native time range")
@@ -348,9 +360,10 @@ type NodeCounterHistory[T any] struct {
 	RequestedNS int64
 }
 type NodeResourceHistory struct {
-	Capacity []NodeCapacitySnapshot
-	CPU      *NodeCounterHistory[CPUUtilization]
-	Network  *NodeCounterHistory[[]NodeInterfaceRates]
+	queryRange *NodeCounterRange // private detached qualification scope
+	Capacity   []NodeCapacitySnapshot
+	CPU        *NodeCounterHistory[CPUUtilization]
+	Network    *NodeCounterHistory[[]NodeInterfaceRates]
 }
 
 func nodeDomain(s NodeResourceEvidence, r NodeCounterRange, network bool) string {
@@ -454,6 +467,9 @@ func AnalyzeNodeResourceHistory(ctx context.Context, samples []NodeResourceEvide
 		if err := r.Validate(); err != nil {
 			return NodeResourceHistory{}, err
 		}
+		query := r.Clone()
+		out.queryRange = &query
+		r = &query
 	}
 	for i, s := range samples {
 		if err := ctx.Err(); err != nil {

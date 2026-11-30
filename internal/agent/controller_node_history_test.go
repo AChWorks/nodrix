@@ -86,6 +86,17 @@ func testNodeResourceHistory(t *testing.T, ctx context.Context, s *controller.St
 		return v
 	}
 	got := read(q)
+	// A stored history is tied to the exact original native query, not
+	// the mutable caller range or another equal-duration clock domain.
+	originalFrom, originalUntil := r.FromNS, r.UntilNS
+	r.FromNS++
+	r.UntilNS++
+	r.Interfaces[0] = "different-interface"
+	if got.Query.Range.FromNS != originalFrom || got.Query.Range.UntilNS != originalUntil || got.Query.Range.Interfaces[0] != "lo" {
+		t.Fatal("snapshot query aliased caller range", got.Query.Range)
+	}
+	r.FromNS, r.UntilNS = originalFrom, originalUntil
+	r.Interfaces[0] = "lo"
 	if len(got.Analysis.CPU.Intervals) != 1 || len(got.Analysis.Network.Intervals) != 1 {
 		t.Fatal("native intervals missing", got.Analysis.CPU, got.Analysis.Network)
 	}
@@ -114,6 +125,14 @@ func testNodeResourceHistory(t *testing.T, ctx context.Context, s *controller.St
 	if err != nil || network.Timeline.QualifiedIntervals != 1 || len(network.Timeline.Episodes) != 1 ||
 		got.References[network.Timeline.Episodes[0].OpenedAt].PayloadSHA256 != pubs[1].PayloadSHA256 {
 		t.Fatal("native interface threshold", network, err)
+	}
+	shifted := *got.Query.Range
+	shifted.FromNS++
+	shifted.UntilNS++
+	mismatched := got
+	mismatched.Query.Range = &shifted
+	if _, err := mismatched.EvaluateIntervalThreshold(ctx, evidence.NodeIntervalMetric{CPU: "execution"}, zeroPolicy); err == nil {
+		t.Fatal("native history accepted mismatched query with identical duration")
 	}
 	t.Logf("actual native collector/mTLS/PostgreSQL CPU tick distribution and local loopback byte rates, path/RAM gauges, two exact source digests PASS")
 

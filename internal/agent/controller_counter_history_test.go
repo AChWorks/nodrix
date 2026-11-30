@@ -133,6 +133,12 @@ func testCentralCounterHistory(t *testing.T, ctx context.Context, s *controller.
 		complete.References[threshold.Timeline.Episodes[0].OpenedAt].PayloadSHA256 != p3.PayloadSHA256 {
 		t.Fatal("retained STL threshold duration/provenance", threshold, err)
 	}
+	shifted := complete
+	shifted.Query.Range.FromNS++
+	shifted.Query.Range.UntilNS++
+	if _, err := shifted.EvaluateIntervalThreshold(ctx, metric, policy); err == nil {
+		t.Fatal("retained STL intervals reinterpreted in shifted query")
+	}
 	expect := evidence.RuntimeExpectation{Node: b.id, Epoch: "epoch-a", Resource: resource, Fence: 5, SpecSHA256: protocol.Digest([]byte("counter-spec"))}
 	checkRuntime := func(ctx context.Context) {
 		t.Helper()

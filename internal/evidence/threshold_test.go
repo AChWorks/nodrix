@@ -18,7 +18,7 @@ func TestThresholdExactBounds(t *testing.T) {
 		n, d  int64
 		state string
 	}{{8, 10, "breach"}, {7, 10, "hold"}, {69, 100, "clear"}} {
-		v := assessBand(p, scalarBand(big.NewInt(tc.n), big.NewInt(tc.d), "fraction"), "fraction", "")
+		v := compileThreshold(p).assessBand(scalarBand(big.NewInt(tc.n), big.NewInt(tc.d), "fraction"), "fraction", "")
 		if v.State != tc.state {
 			t.Fatal(tc, v)
 		}
@@ -28,7 +28,7 @@ func TestThresholdExactBounds(t *testing.T) {
 		n, d  int64
 		state string
 	}{{2, 10, "breach"}, {3, 10, "hold"}, {31, 100, "clear"}} {
-		v := assessBand(p, scalarBand(big.NewInt(tc.n), big.NewInt(tc.d), "fraction"), "fraction", "")
+		v := compileThreshold(p).assessBand(scalarBand(big.NewInt(tc.n), big.NewInt(tc.d), "fraction"), "fraction", "")
 		if v.State != tc.state {
 			t.Fatal(tc, v)
 		}
@@ -41,7 +41,7 @@ func TestThresholdExactBounds(t *testing.T) {
 		trigger, recover float64
 		state            string
 	}{{25, 20, "breach"}, {50, 20, "unknown"}, {110, 101, "clear"}, {110, 25, "hold"}, {110, 50, "unknown"}} {
-		v := assessBand(highPolicy(tc.trigger, tc.recover), band, "bytes/s", "")
+		v := compileThreshold(highPolicy(tc.trigger, tc.recover)).assessBand(band, "bytes/s", "")
 		if v.State != tc.state || *v.Min != 25 || *v.Max != 100 || *v.Estimate != 50 {
 			t.Fatal(tc, v)
 		}
@@ -50,20 +50,20 @@ func TestThresholdExactBounds(t *testing.T) {
 	// though the displayed float rounds to the threshold.
 	delta = 1 << 53
 	band = rateBand(CounterRate{State: "estimated", Delta: &delta}, &ElapsedBounds{second, second, second}, "bytes/s")
-	if v := assessBand(highPolicy(float64(1<<53)+2, float64(1<<53)+2), band, "bytes/s", ""); v.State != "clear" {
+	if v := compileThreshold(highPolicy(float64(1<<53)+2, float64(1<<53)+2)).assessBand(band, "bytes/s", ""); v.State != "clear" {
 		t.Fatal(v)
 	}
 	delta = 1<<53 + 3
 	band = rateBand(CounterRate{State: "estimated", Delta: &delta}, &ElapsedBounds{second, second, second}, "bytes/s")
-	if v := assessBand(highPolicy(float64(1<<53)+4, float64(1<<53)+4), band, "bytes/s", ""); v.State != "clear" || *v.Estimate != float64(1<<53)+4 {
+	if v := compileThreshold(highPolicy(float64(1<<53)+4, float64(1<<53)+4)).assessBand(band, "bytes/s", ""); v.State != "clear" || *v.Estimate != float64(1<<53)+4 {
 		t.Fatal(v)
 	}
 	delta = 0
 	band = rateBand(CounterRate{State: "estimated", Delta: &delta}, &ElapsedBounds{second, second, second}, "bytes/s")
-	if v := assessBand(highPolicy(0, 0), band, "bytes/s", ""); v.State != "breach" || *v.Estimate != 0 {
+	if v := compileThreshold(highPolicy(0, 0)).assessBand(band, "bytes/s", ""); v.State != "breach" || *v.Estimate != 0 {
 		t.Fatal(v)
 	}
-	if v := assessBand(highPolicy(0, 0), nil, "bytes/s", "missing"); v.State != "unknown" || v.Estimate != nil {
+	if v := compileThreshold(highPolicy(0, 0)).assessBand(nil, "bytes/s", "missing"); v.State != "unknown" || v.Estimate != nil {
 		t.Fatal(v)
 	}
 	for _, bad := range []ThresholdPolicy{highPolicy(math.NaN(), 0), highPolicy(1, 2), {Direction: "low", Trigger: 1, Recover: 0, Severity: "warn"}, {Direction: "high", Trigger: 1, Recover: 1, OpenFor: -1, Severity: "warn"}} {
@@ -229,5 +229,77 @@ func TestNodeIntervalThresholdProvenance(t *testing.T) {
 	cancel()
 	if _, err = EvaluateNodeIntervalThreshold(ctx, samples, h, r, NodeIntervalMetric{CPU: "execution"}, p); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
+	}
+}
+
+// A duration alone does not identify a native query. Same-length shifted
+// ranges and another native domain must never reuse the old qualification.
+func TestThresholdExactRangeBinding(t *testing.T) {
+	ctx := context.Background()
+	p := highPolicy(0, 0)
+	m := CounterMetric{"ingress", "bytes"}
+	s := []ManagedLinkEvidence{thresholdLink(1, 0, 0, 0), thresholdLink(2, second, second, 100)}
+	r := historyRange(0, second)
+	h := analyze(t, r, s...)
+	for _, bad := range []CounterRange{
+		{BootID: r.BootID, NetworkNamespace: r.NetworkNamespace, FromNS: second, UntilNS: 2 * second},
+		{BootID: "another-boot", NetworkNamespace: r.NetworkNamespace, FromNS: r.FromNS, UntilNS: r.UntilNS},
+	} {
+		if v, err := EvaluateLinkIntervalThreshold(ctx, s, h, bad, m, p); err == nil {
+			t.Errorf("link analysis was reinterpreted in a different range: %+v", v)
+		}
+	}
+	nodes := []NodeResourceEvidence{testNodeSample(1, 0), testNodeSample(2, 5*second)}
+	nr := testNodeRange()
+	nh, err := AnalyzeNodeResourceHistory(ctx, nodes, &nr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cpu := NodeIntervalMetric{CPU: "execution"}
+	bad := nr
+	bad.FromNS += second
+	bad.UntilNS += second
+	if v, err := EvaluateNodeIntervalThreshold(ctx, nodes, nh, bad, cpu, p); err == nil {
+		t.Errorf("node analysis was reinterpreted in a shifted range: %+v", v)
+	}
+	bad = nr
+	bad.MountNamespace = "other"
+	if v, err := EvaluateNodeIntervalThreshold(ctx, nodes, nh, bad, cpu, p); err == nil {
+		t.Errorf("node analysis was reinterpreted in another scope: %+v", v)
+	}
+	// The range's interface list is mutable caller-owned memory.
+	original := nr.Interfaces[0]
+	nr.Interfaces[0] = "different-interface"
+	if v, err := EvaluateNodeIntervalThreshold(ctx, nodes, nh, nr, cpu, p); err == nil {
+		t.Errorf("modified caller selection was accepted as the old query: %+v", v)
+	}
+	nr.Interfaces[0] = original
+	if _, err := EvaluateNodeIntervalThreshold(ctx, nodes, nh, nr, cpu, p); err != nil {
+		t.Fatal("original query must remain reusable", err)
+	}
+}
+
+func BenchmarkThresholdRetainedLinkHistory(b *testing.B) {
+	const intervals = 10000
+	samples := make([]ManagedLinkEvidence, intervals+1)
+	for i := range samples {
+		at := int64(i) * second
+		samples[i] = thresholdLink(uint64(i+1), at, at, uint64(i)*100)
+	}
+	r := historyRange(0, intervals*second)
+	ctx := context.Background()
+	h, err := AnalyzeLinkCounterHistory(ctx, samples, r)
+	if err != nil {
+		b.Fatal(err)
+	}
+	p := highPolicy(90, 80)
+	m := CounterMetric{"ingress", "bytes"}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		v, err := EvaluateLinkIntervalThreshold(ctx, samples, h, r, m, p)
+		if err != nil || len(v.Episodes) != 1 || v.QualifiedIntervals != intervals {
+			b.Fatal(err, len(v.Episodes), v.QualifiedIntervals)
+		}
 	}
 }

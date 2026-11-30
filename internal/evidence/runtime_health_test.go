@@ -68,6 +68,19 @@ func TestBackhaulLocalRuntimeAdvisory(t *testing.T) {
 	if v.Components[5].State != "not_applicable" {
 		t.Fatal(v)
 	}
+	// The same exact managed revision reports its actual listener
+	// applicability; a mistaken caller policy must not hide a required UDP entry.
+	r.Listeners.EntryUDP = engine.ListenerEvidence{State: "absent"}
+	v, err := AssessBackhaulLocalRuntime(s, e)
+	if err != nil || v.State != "unknown" || v.Components[5].Reason != "udp_applicability_mismatch" {
+		t.Errorf("required UDP hidden by caller expectation: %+v, %v", v, err)
+	}
+	r.Listeners.EntryUDP = engine.ListenerEvidence{}
+	v, err = AssessBackhaulLocalRuntime(s, e)
+	if err != nil || v.State != "unknown" || v.Components[5].Reason != "udp_applicability_unverified" {
+		t.Errorf("missing UDP applicability certified readiness: %+v, %v", v, err)
+	}
+	r.Listeners.EntryUDP = engine.ListenerEvidence{State: "not_applicable"}
 	e.RequireUDP = true
 	check("unknown")
 	r.Listeners.EntryUDP = engine.ListenerEvidence{State: "absent"}

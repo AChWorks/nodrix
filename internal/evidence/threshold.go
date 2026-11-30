@@ -74,15 +74,25 @@ func rateBand(r CounterRate, e *ElapsedBounds, unit string) *metricBand {
 func unknownThreshold(unit, reason string) ThresholdAssessment {
 	return ThresholdAssessment{State: "unknown", Reason: reason, Unit: unit}
 }
-func assessBand(p ThresholdPolicy, b *metricBand, unit, reason string) ThresholdAssessment {
+
+// Compile once per policy evaluation, not once per retained interval.
+type thresholdComparison struct {
+	direction        string
+	trigger, recover *big.Rat
+}
+
+func compileThreshold(p ThresholdPolicy) thresholdComparison {
+	return thresholdComparison{p.Direction, decimalThreshold(p.Trigger), decimalThreshold(p.Recover)}
+}
+func (p thresholdComparison) assessBand(b *metricBand, unit, reason string) ThresholdAssessment {
 	if b == nil {
 		return unknownThreshold(unit, nonemptyReason(reason, "metric_unavailable"))
 	}
 	f := func(r *big.Rat) *float64 { v, _ := r.Float64(); return &v }
 	out := ThresholdAssessment{State: "unknown", Reason: "threshold_uncertain", Unit: b.unit, Estimate: f(b.estimate), Min: f(b.min), Max: f(b.max)}
-	trigger, recover := decimalThreshold(p.Trigger), decimalThreshold(p.Recover)
+	trigger, recover := p.trigger, p.recover
 	var breach, clear, hold bool
-	if p.Direction == "high" {
+	if p.direction == "high" {
 		breach = b.min.Cmp(trigger) >= 0
 		clear = b.max.Cmp(recover) < 0
 		hold = b.min.Cmp(recover) >= 0 && b.max.Cmp(trigger) < 0
