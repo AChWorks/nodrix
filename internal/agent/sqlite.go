@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -10,7 +11,9 @@ import (
 	"syscall"
 
 	"golang.org/x/sys/unix"
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 )
 
 // openOwnedSQLite applies the same private path, exclusive process lock and
@@ -68,4 +71,25 @@ func openOwnedSQLite(path, kind string) (*sql.DB, *os.File, error) {
 	}
 	db.SetMaxOpenConns(1)
 	return db, lock, nil
+}
+
+// sqliteFailure retains the driver's typed cause and its documented result
+// code, without copying potentially value-bearing SQL error text to logs.
+func sqliteFailure(stage string, err error) error {
+	if err == nil {
+		return nil
+	}
+	var dbErr *sqlite.Error
+	if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) && errors.As(err, &dbErr) {
+		code := dbErr.Code()
+		reason := sqlite.ErrorCodeString[code]
+		if reason == "" {
+			reason = sqlite.ErrorCodeString[code&0xff] // primary SQLite result code
+		}
+		if reason == "" {
+			reason = "SQLite operation failed"
+		}
+		return diagnostic.WithDetail(stage, "sqlite", fmt.Sprintf("%s (SQLite result code %d)", reason, code), err)
+	}
+	return diagnostic.Wrap(stage, err)
 }

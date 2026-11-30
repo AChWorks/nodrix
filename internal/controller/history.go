@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
@@ -189,10 +190,10 @@ func (s *Store) historyPage(ctx context.Context, node, raw string) (TelemetryHis
 	scope, after, limit, err := parseHistory(node, s.epoch, raw)
 	page := TelemetryHistoryPage{Node: node, Epoch: s.epoch, TimeBasis: scope.Basis, Observations: []TelemetryHistoryRow{}}
 	if err != nil {
-		return page, err
+		return page, diagnostic.Wrap("history.validate_query", err)
 	}
 	if err = s.historyNode(ctx, node); err != nil {
-		return page, err
+		return page, diagnostic.Wrap("history.read_node", err)
 	}
 	// Only trusted field names and generated parameter positions enter
 	// the SQL text; all filter values remain parameters.
@@ -225,7 +226,7 @@ FROM telemetry_observations WHERE node=$1 AND epoch=$2`
 	query += " ORDER BY received_at,stream,sequence LIMIT " + param(limit+1)
 	rows, err := s.db.Query(ctx, query, args...)
 	if err != nil {
-		return page, err
+		return page, diagnostic.Wrap("history.query_rows", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
@@ -236,16 +237,16 @@ FROM telemetry_observations WHERE node=$1 AND epoch=$2`
 		}
 		var row TelemetryHistoryRow
 		if err = rows.Scan(&row.Stream, &row.Sequence, &row.Resource, &row.StartedAt, &row.ObservedAt, &row.ReceivedAt, &row.Payload, &row.PayloadSHA256); err != nil {
-			return page, err
+			return page, diagnostic.Wrap("history.scan_row", err)
 		}
 		page.Observations = append(page.Observations, row)
 	}
 	if err != nil {
-		return page, err
+		return page, diagnostic.Wrap("history.encode_cursor", err)
 	}
 	// Collect terminal query errors even when we stopped at lookahead.
 	rows.Close()
-	return page, rows.Err()
+	return page, diagnostic.Wrap("history.iterate_rows", rows.Err())
 }
 
 func (s *Store) streamPage(ctx context.Context, node, raw string) (TelemetryStreamPage, error) {
@@ -256,7 +257,7 @@ func (s *Store) streamPage(ctx context.Context, node, raw string) (TelemetryStre
 	}
 	limit, err := historyLimit(v)
 	if err != nil {
-		return page, err
+		return page, diagnostic.Wrap("streams.validate_limit", err)
 	}
 	var after streamCursor
 	if raw := v.Get("cursor"); raw != "" {
@@ -265,12 +266,12 @@ func (s *Store) streamPage(ctx context.Context, node, raw string) (TelemetryStre
 		}
 	}
 	if err = s.historyNode(ctx, node); err != nil {
-		return page, err
+		return page, diagnostic.Wrap("streams.read_node", err)
 	}
 	rows, err := s.db.Query(ctx, `SELECT stream,last_sequence,dropped,accepted_sequence,reported_at,pruned_count,last_pruned_at
 FROM telemetry_streams WHERE node=$1 AND epoch=$2 AND stream>$3 ORDER BY stream LIMIT $4`, node, s.epoch, after.Stream, limit+1)
 	if err != nil {
-		return page, err
+		return page, diagnostic.Wrap("streams.query_rows", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
@@ -281,14 +282,14 @@ FROM telemetry_streams WHERE node=$1 AND epoch=$2 AND stream>$3 ORDER BY stream 
 		}
 		var state TelemetryStreamState
 		if err = rows.Scan(&state.Stream, &state.LastSequence, &state.Dropped, &state.AcceptedSequence, &state.ReportedAt, &state.PrunedCount, &state.LastPrunedAt); err != nil {
-			return page, err
+			return page, diagnostic.Wrap("streams.scan_row", err)
 		}
 		page.Streams = append(page.Streams, state)
 	}
 	if err != nil {
-		return page, err
+		return page, diagnostic.Wrap("streams.encode_cursor", err)
 	}
 	// Collect terminal query errors even when we stopped at lookahead.
 	rows.Close()
-	return page, rows.Err()
+	return page, diagnostic.Wrap("streams.iterate_rows", rows.Err())
 }

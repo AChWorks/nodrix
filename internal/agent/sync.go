@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
@@ -54,6 +55,51 @@ func NewSyncer(j *Journal, c SyncConfig) (*Syncer, error) {
 type httpStatus int
 
 func (h httpStatus) Error() string { return fmt.Sprintf("controller HTTP %d", h) }
+
+type controllerHTTPError struct {
+	Method, Path, RequestID string
+	Status                  httpStatus
+}
+
+func (e *controllerHTTPError) Unwrap() error { return e.Status }
+func (e *controllerHTTPError) Error() string {
+	msg := fmt.Sprintf("controller %s %s: %s", e.Method, e.Path, e.Status)
+	if e.RequestID != "" {
+		msg += " (request_id=" + e.RequestID + ")"
+	}
+	return msg
+}
+
+// The correlation ID changes for each response. Deduplicate repeated
+// telemetry failures by stable cause, not by that random identifier.
+func syncFailureKey(err error) string {
+	var httpErr *controllerHTTPError
+	if errors.As(err, &httpErr) && httpErr.RequestID != "" {
+		// Preserve any additional local reconciliation cause in the key.
+		return strings.ReplaceAll(err.Error(), " (request_id="+httpErr.RequestID+")", "")
+	}
+	return err.Error()
+}
+func syncFailureAttrs(err error) []any {
+	var httpErr *controllerHTTPError
+	if errors.As(err, &httpErr) {
+		class := "http_status"
+		switch int(httpErr.Status) {
+		case http.StatusForbidden:
+			class = "denied"
+		case http.StatusConflict:
+			class = "conflict"
+		case http.StatusUnprocessableEntity:
+			class = "not_admitted"
+		}
+		a := []any{"stage", "controller.response", "method", httpErr.Method, "route", httpErr.Path, "status", int(httpErr.Status), "class", class, "cause", http.StatusText(int(httpErr.Status))}
+		if httpErr.RequestID != "" {
+			a = append(a, "request_id", httpErr.RequestID)
+		}
+		return a
+	}
+	return diagnostic.Describe(err).Attrs()
+}
 func (s *Syncer) request(ctx context.Context, method, path string, in, out any) error {
 	return s.requestAdmitted(ctx, method, path, in, out, nil)
 }
@@ -67,36 +113,42 @@ func (s *Syncer) requestAdmitted(ctx context.Context, method, path string, in, o
 	if in != nil {
 		b, e := json.Marshal(in)
 		if e != nil {
-			return e
+			return diagnostic.Wrap("controller."+method+" "+path+".encode_request", e)
 		}
 		body = bytes.NewReader(b)
 	}
 	req, e := http.NewRequestWithContext(ctx, method, s.c.URL+path, body)
 	if e != nil {
-		return e
+		return diagnostic.Wrap("controller."+method+" "+path+".build_request", e)
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return diagnostic.Wrap("controller."+method+" "+path+".before_request", err)
 	}
 	if admit != nil && !admit() {
 		return errTelemetryPaused
 	}
 	resp, e := s.client.Do(req)
 	if e != nil {
-		return e
+		// A verified HTTPS Controller URL carries no credentials/query.
+		// Preserve the transport cause and identify the operation path.
+		return diagnostic.Wrap("controller."+method+" "+path+".transport", e)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("controller %s: %w", path, httpStatus(resp.StatusCode))
+		id := resp.Header.Get(diagnostic.RequestIDHeader)
+		if !diagnostic.ValidRequestID(id) {
+			id = ""
+		}
+		return &controllerHTTPError{Method: method, Path: path, Status: httpStatus(resp.StatusCode), RequestID: id}
 	}
 	if out != nil {
-		return json.NewDecoder(resp.Body).Decode(out)
+		return diagnostic.Wrap("controller."+method+" "+path+".decode_response", json.NewDecoder(resp.Body).Decode(out))
 	}
 	_, e = io.Copy(io.Discard, resp.Body)
-	return e
+	return diagnostic.Wrap("controller."+method+" "+path+".read_response", e)
 }
 func (s *Syncer) session(ctx context.Context) error {
 	var v protocol.JoinResult
@@ -104,7 +156,7 @@ func (s *Syncer) session(ctx context.Context) error {
 	if errors.Is(e, httpStatus(403)) && s.c.JoinFile != "" {
 		secret, e2 := os.ReadFile(s.c.JoinFile)
 		if e2 != nil {
-			return errors.New("join credential unavailable")
+			return diagnostic.Wrap("controller.join.read_credential", e2)
 		}
 		e = s.request(ctx, "POST", "/v1/join", protocol.Join{Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch, Secret: strings.TrimSpace(string(secret))}, &v)
 		if e != nil {
@@ -115,14 +167,14 @@ func (s *Syncer) session(ctx context.Context) error {
 		return e
 	}
 	if v.Version != protocol.Version || v.Node != s.j.node || v.Epoch != s.j.epoch {
-		return errors.New("controller/node identity or protocol mismatch")
+		return diagnostic.Known("controller.session.verify_identity", "identity_mismatch", errors.New("controller/node identity or protocol mismatch"))
 	}
 	return nil
 }
 func (s *Syncer) flush(ctx context.Context) error {
 	out, e := s.j.Outbox(ctx)
 	if e != nil {
-		return e
+		return sqliteFailure("sync.read_outbox", e)
 	}
 	for _, v := range out {
 		path := "/v1/receipt"
@@ -133,13 +185,14 @@ func (s *Syncer) flush(ctx context.Context) error {
 		}
 		if e = s.request(ctx, "POST", path, payload, nil); e != nil {
 			if errors.Is(e, httpStatus(409)) {
-				slog.Error("receipt conflict retained", "operation", v.Command.ID)
+				attrs := []any{"node", s.j.node, "epoch", s.j.epoch, "operation", v.Command.ID, "resource", v.Command.Resource.Key()}
+				slog.ErrorContext(ctx, "receipt conflict retained", append(attrs, syncFailureAttrs(e)...)...)
 				continue
 			}
 			return e
 		}
 		if e = s.j.MarkSent(ctx, v); e != nil {
-			return e
+			return sqliteFailure("sync.mark_receipt_sent", e)
 		}
 	}
 	return nil
@@ -160,7 +213,7 @@ func (s *Syncer) cycle(ctx context.Context) error {
 		return e
 	}
 	if p.Version != protocol.Version || p.Epoch != s.j.epoch {
-		return errors.New("controller poll identity mismatch")
+		return diagnostic.Known("controller.poll.verify_identity", "identity_mismatch", errors.New("controller poll identity mismatch"))
 	}
 	sem := make(chan struct{}, s.c.Parallelism)
 	var wg sync.WaitGroup
@@ -212,7 +265,8 @@ func (s *Syncer) Run(ctx context.Context) {
 	defer s.telemetryAllowed.Store(false)
 	for {
 		if err := s.scheduledCycle(ctx); err != nil && ctx.Err() == nil {
-			slog.Warn("controller synchronization unavailable", "node", s.j.node, "error", err.Error())
+			attrs := []any{"node", s.j.node, "epoch", s.j.epoch, "error", err.Error()}
+			slog.WarnContext(ctx, "controller synchronization unavailable", append(attrs, syncFailureAttrs(err)...)...)
 		}
 		select {
 		case <-ctx.Done():

@@ -278,7 +278,10 @@ func (s *TelemetrySpool) publicationFrom(ctx context.Context, q telemetryQuery) 
 	err = q.QueryRowContext(ctx, `SELECT i.stream,i.last_sequence,i.dropped,coalesce(o.seq,0),o.payload
 FROM telemetry_identity i LEFT JOIN telemetry_outbox o ON o.seq=(SELECT min(seq) FROM telemetry_outbox)
 WHERE i.singleton=1`).Scan(&p.Stream, &p.LastSequence, &p.Dropped, &p.Sequence, &payload)
-	if err == nil && p.Sequence > 0 {
+	if err != nil {
+		return p, sqliteFailure("telemetry.read_publication", err)
+	}
+	if p.Sequence > 0 {
 		p.Observation = payload
 		p.PayloadSHA256 = protocol.Digest(payload)
 	}
@@ -303,7 +306,7 @@ func (s *TelemetrySpool) Ack(ctx context.Context, stream string, sequence int64)
 func (s *TelemetrySpool) ack(ctx context.Context, tx *sql.Tx, stream string, sequence int64) error {
 	stats, err := readTelemetryStats(ctx, tx)
 	if err != nil {
-		return err
+		return sqliteFailure("telemetry.ack.read_accounting", err)
 	}
 	if stream != stats.Stream || sequence <= 0 || sequence > stats.LastSequence {
 		return errors.New("invalid telemetry acknowledgment identity")
@@ -314,11 +317,11 @@ func (s *TelemetrySpool) ack(ctx context.Context, tx *sql.Tx, stream string, seq
 		return nil
 	}
 	if err != nil {
-		return err
+		return sqliteFailure("telemetry.ack.delete_record", err)
 	}
 	stats.QueuedBytes -= size
 	if err = writeTelemetryStats(ctx, tx, stats); err != nil {
-		return err
+		return sqliteFailure("telemetry.ack.update_accounting", err)
 	}
 	return nil
 }
