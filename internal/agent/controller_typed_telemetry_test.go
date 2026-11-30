@@ -169,8 +169,9 @@ func testTypedTelemetryHistory(t *testing.T, ctx context.Context, s *controller.
 	}
 	q := controller.CounterHistoryQuery{Node: b.id, Resource: linkSpec.Key(), Range: evidence.CounterRange{BootID: legacy.BootID, NetworkNamespace: legacy.NetworkNamespace, FromNS: 0, UntilNS: legacy.CounterWindow.EndNS + 1}}
 	counter, err := s.ReadCounterHistory(ctx, q)
-	if err != nil || len(counter.Observations) != 1 || counter.Observations[0].Resource != legacy.Resource ||
-		counter.References[0].PayloadSHA256 != pubs[2].PayloadSHA256 {
+	counterView := counter.View()
+	if err != nil || len(counterView.Observations) != 1 || counterView.Observations[0].Resource != legacy.Resource ||
+		counterView.References[0].PayloadSHA256 != pubs[2].PayloadSHA256 {
 		t.Fatal("typed history contaminated native analytics", err)
 	}
 	if runtime.Fence == nil {

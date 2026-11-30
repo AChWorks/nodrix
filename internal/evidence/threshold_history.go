@@ -32,10 +32,11 @@ func capacityBand(v CapacityUsage) *metricBand {
 	return scalarBand(new(big.Int).SetUint64(*v.UsedBytes), new(big.Int).SetUint64(*v.TotalBytes), "fraction")
 }
 
-// EvaluateNodeGaugeThresholds aligns point classifications with the
+// evaluateGaugeThresholds aligns point classifications with the
 // original snapshot. No implicit latest-by-arrival, aggregation, duration
 // or incident is manufactured from isolated gauge observations.
-func EvaluateNodeGaugeThresholds(ctx context.Context, samples []NodeResourceEvidence, analysis NodeResourceHistory, m GaugeMetric, p ThresholdPolicy) ([]ThresholdAssessment, error) {
+func (h QualifiedNodeHistory) evaluateGaugeThresholds(ctx context.Context, m GaugeMetric, p ThresholdPolicy) ([]ThresholdAssessment, error) {
+	samples, analysis := h.source.data.samples, h.analysis
 	if err := m.Validate(); err != nil {
 		return nil, err
 	}
@@ -194,15 +195,14 @@ func nonemptyReason(reason, fallback string) string {
 // Read-only consumers share the already-qualified NodeResourceHistory;
 // do not recompute continuity from filtered data, wall clock or receipt
 // order. The result carries snapshot-local input indices for provenance.
-func EvaluateNodeIntervalThreshold(ctx context.Context, samples []NodeResourceEvidence, analysis NodeResourceHistory, r NodeCounterRange, m NodeIntervalMetric, p ThresholdPolicy) (ThresholdTimeline, error) {
+func (h QualifiedNodeHistory) evaluateIntervalThreshold(ctx context.Context, m NodeIntervalMetric, p ThresholdPolicy) (ThresholdTimeline, error) {
+	samples, analysis := h.source.data.samples, h.analysis
+	r := *analysis.queryRange
 	if err := m.Validate(r); err != nil {
 		return ThresholdTimeline{}, err
 	}
 	if err := p.Validate(); err != nil {
 		return ThresholdTimeline{}, err
-	}
-	if analysis.queryRange == nil || !analysis.queryRange.sameQuery(r) {
-		return ThresholdTimeline{}, errors.New("node threshold query does not match the original qualified range")
 	}
 	comparison := compileThreshold(p)
 	var edges []thresholdEdge
@@ -292,7 +292,9 @@ func EvaluateNodeIntervalThreshold(ctx context.Context, samples []NodeResourceEv
 	})
 }
 
-func EvaluateLinkIntervalThreshold(ctx context.Context, samples []ManagedLinkEvidence, analysis LinkCounterHistory, r CounterRange, m CounterMetric, p ThresholdPolicy) (ThresholdTimeline, error) {
+func (h QualifiedLinkHistory) evaluateIntervalThreshold(ctx context.Context, m CounterMetric, p ThresholdPolicy) (ThresholdTimeline, error) {
+	samples, analysis := h.source.data.samples, h.analysis
+	r := analysis.queryRange
 	unit, err := m.unit(false)
 	if err != nil {
 		return ThresholdTimeline{}, err
@@ -302,9 +304,6 @@ func EvaluateLinkIntervalThreshold(ctx context.Context, samples []ManagedLinkEvi
 	}
 	if err = p.Validate(); err != nil {
 		return ThresholdTimeline{}, err
-	}
-	if analysis.queryRange != r {
-		return ThresholdTimeline{}, errors.New("link threshold query does not match the original qualified range")
 	}
 	comparison := compileThreshold(p)
 	if len(samples) != len(analysis.Samples) || analysis.RequestedNS != r.UntilNS-r.FromNS {

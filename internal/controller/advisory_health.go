@@ -15,18 +15,18 @@ import (
 // results are aligned to the original raw observation/reference indices;
 // a query-local episode is not a persisted incident or delivery identity.
 type GaugeThresholdEvaluation struct {
-	Metric        evidence.GaugeMetric
-	Policy        evidence.ThresholdPolicy
-	Assessments   []evidence.ThresholdAssessment
+	Metric evidence.GaugeMetric
+	Policy evidence.ThresholdPolicy
+	evidence.GaugeThresholdResult
 	DurationState string // not_measured for point gauges
 }
 
 func (h NodeResourceHistory) EvaluateGaugeThresholds(ctx context.Context, m evidence.GaugeMetric, p evidence.ThresholdPolicy) (GaugeThresholdEvaluation, error) {
-	v, err := evidence.EvaluateNodeGaugeThresholds(ctx, h.Observations, h.Analysis, m, p)
+	v, err := h.qualified.EvaluateGaugeThresholds(ctx, m, p)
 	if err != nil {
 		return GaugeThresholdEvaluation{}, diagnostic.Wrap("node_health.gauge_threshold", err)
 	}
-	return GaugeThresholdEvaluation{Metric: m, Policy: p, Assessments: v, DurationState: "not_measured"}, nil
+	return GaugeThresholdEvaluation{Metric: m, Policy: p, GaugeThresholdResult: v, DurationState: "not_measured"}, nil
 }
 
 type IntervalThresholdEvaluation[M any] struct {
@@ -36,17 +36,14 @@ type IntervalThresholdEvaluation[M any] struct {
 }
 
 func (h NodeResourceHistory) EvaluateIntervalThreshold(ctx context.Context, m evidence.NodeIntervalMetric, p evidence.ThresholdPolicy) (IntervalThresholdEvaluation[evidence.NodeIntervalMetric], error) {
-	if h.Query.Range == nil {
-		return IntervalThresholdEvaluation[evidence.NodeIntervalMetric]{}, diagnostic.Known("node_health.validate_range", "validation", errors.New("native interval history required"))
-	}
-	v, err := evidence.EvaluateNodeIntervalThreshold(ctx, h.Observations, h.Analysis, *h.Query.Range, m, p)
+	v, err := h.qualified.EvaluateIntervalThreshold(ctx, m, p)
 	if err != nil {
 		return IntervalThresholdEvaluation[evidence.NodeIntervalMetric]{}, diagnostic.Wrap("node_health.interval_threshold", err)
 	}
 	return IntervalThresholdEvaluation[evidence.NodeIntervalMetric]{Metric: m, Policy: p, Timeline: v}, nil
 }
 func (h CounterHistory) EvaluateIntervalThreshold(ctx context.Context, m evidence.CounterMetric, p evidence.ThresholdPolicy) (IntervalThresholdEvaluation[evidence.CounterMetric], error) {
-	v, err := evidence.EvaluateLinkIntervalThreshold(ctx, h.Observations, h.Analysis, h.Query.Range, m, p)
+	v, err := h.qualified.EvaluateIntervalThreshold(ctx, m, p)
 	if err != nil {
 		return IntervalThresholdEvaluation[evidence.CounterMetric]{}, diagnostic.Wrap("link_health.interval_threshold", err)
 	}
@@ -80,29 +77,30 @@ func (s *Store) ReadRuntimeHealthHistory(ctx context.Context, e evidence.Runtime
 	}
 	switch protocol.TelemetryKind(e.Resource) {
 	case protocol.TelemetrySTL:
-		return readRuntimeHealth(ctx, s, e, maxReceiptAge, func(v evidence.ManagedLinkEvidence) (string, string, string) { return v.Node, v.Epoch, v.Resource }, evidence.AssessSTLLocalRuntime)
+		return readRuntimeHealth(ctx, s, e, maxReceiptAge, evidence.AssessSTLLocalRuntime)
 	case protocol.TelemetryBackhaul:
-		return readRuntimeHealth(ctx, s, e, maxReceiptAge, func(v evidence.ManagedBackhaulEvidence) (string, string, string) { return v.Node, v.Epoch, v.Resource }, evidence.AssessBackhaulLocalRuntime)
+		return readRuntimeHealth(ctx, s, e, maxReceiptAge, evidence.AssessBackhaulLocalRuntime)
 	default:
 		return RuntimeHealthHistory{}, diagnostic.Known("runtime_health.validate_kind", "validation", errors.New("unsupported local runtime observation kind"))
 	}
 }
 func readRuntimeHealth[T evidence.TelemetrySample](ctx context.Context, s *Store, e evidence.RuntimeExpectation, maxAge time.Duration,
-	identity func(T) (string, string, string), assess func(T, evidence.RuntimeExpectation) (evidence.LocalRuntimeAssessment, error)) (RuntimeHealthHistory, error) {
-	snapshot, err := readCounterSnapshot(ctx, s, e.Node, e.Resource, identity)
+	assess func(T, evidence.RuntimeExpectation) (evidence.LocalRuntimeAssessment, error)) (RuntimeHealthHistory, error) {
+	snapshot, err := readCounterSnapshot[T](ctx, s, e.Node, e.Resource)
 	if err != nil {
 		return RuntimeHealthHistory{}, err
 	}
-	out := RuntimeHealthHistory{Expectation: e, ReceiptMaxAge: maxAge, SnapshotAt: snapshot.SnapshotAt, Streams: snapshot.Streams, Observations: make([]RuntimeHealthObservation, len(snapshot.Observations))}
-	for i, v := range snapshot.Observations {
+	out := RuntimeHealthHistory{Expectation: e, ReceiptMaxAge: maxAge, SnapshotAt: snapshot.SnapshotAt, Streams: snapshot.Streams, Observations: make([]RuntimeHealthObservation, snapshot.Source.Len())}
+	for i := 0; i < snapshot.Source.Len(); i++ {
 		if err := ctx.Err(); err != nil {
 			return RuntimeHealthHistory{}, err
 		}
+		v, _ := snapshot.Source.Observation(i)
 		local, err := assess(v, e)
 		if err != nil {
 			return RuntimeHealthHistory{}, diagnostic.Wrap("runtime_health.assess", err)
 		}
-		ref := snapshot.References[i]
+		ref, _ := snapshot.Source.Reference(i)
 		receipt, err := evidence.AssessReceiptFreshness(ref.ReceivedAt, snapshot.SnapshotAt, maxAge)
 		if err != nil {
 			return RuntimeHealthHistory{}, diagnostic.Wrap("runtime_health.receipt_freshness", err)

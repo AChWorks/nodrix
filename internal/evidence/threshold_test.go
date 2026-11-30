@@ -84,18 +84,18 @@ func TestNodeGaugeThresholds(t *testing.T) {
 	b.Memory.Value.Available = nil
 	b.Filesystems = append(b.Filesystems, b.Filesystems[0])
 	samples := []NodeResourceEvidence{b, a}
-	h, err := AnalyzeNodeResourceHistory(context.Background(), samples, nil)
+	h, err := QualifyNodeHistory(context.Background(), retainedFixture(t, samples), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	p := highPolicy(.3, .3)
 	gauge := func(kind, path string) []ThresholdAssessment {
 		t.Helper()
-		v, err := EvaluateNodeGaugeThresholds(context.Background(), samples, h, GaugeMetric{kind, path}, p)
+		v, err := h.EvaluateGaugeThresholds(context.Background(), GaugeMetric{kind, path}, p)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return v
+		return v.Assessments
 	}
 	if v := gauge("memory_unavailable", ""); v[0].State != "unknown" || v[1].State != "breach" || *v[1].Estimate != .3 {
 		t.Fatal(v)
@@ -116,8 +116,11 @@ func TestNodeGaugeThresholds(t *testing.T) {
 
 func linkThreshold(t *testing.T, samples []ManagedLinkEvidence, r CounterRange, p ThresholdPolicy) ThresholdTimeline {
 	t.Helper()
-	h := analyze(t, r, samples...)
-	v, err := EvaluateLinkIntervalThreshold(context.Background(), samples, h, r, CounterMetric{"ingress", "bytes"}, p)
+	h, err := QualifyLinkHistory(context.Background(), retainedFixture(t, samples), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := h.EvaluateIntervalThreshold(context.Background(), CounterMetric{"ingress", "bytes"}, p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,28 +209,28 @@ func TestNodeIntervalThresholdProvenance(t *testing.T) {
 	samples := []NodeResourceEvidence{c, a, b}
 	r := testNodeRange()
 	r.UntilNS = 13 * second
-	h, err := AnalyzeNodeResourceHistory(context.Background(), samples, &r)
+	h, err := QualifyNodeHistory(context.Background(), retainedFixture(t, samples), &r)
 	if err != nil {
 		t.Fatal(err)
 	}
 	p := highPolicy(.625, .5)
 	p.OpenFor = 9 * time.Second
-	v, err := EvaluateNodeIntervalThreshold(context.Background(), samples, h, r, NodeIntervalMetric{CPU: "execution"}, p)
+	v, err := h.EvaluateIntervalThreshold(context.Background(), NodeIntervalMetric{CPU: "execution"}, p)
 	if err != nil || len(v.Episodes) != 1 || v.Episodes[0].FirstFrom != 1 || v.Episodes[0].OpenedAt != 0 || v.Episodes[0].OpenElapsed.MinNS != 9*second || v.Episodes[0].State != "unconfirmed" {
 		t.Fatal(v, err)
 	}
 	p = highPolicy(20, 10)
-	v, err = EvaluateNodeIntervalThreshold(context.Background(), samples, h, r, NodeIntervalMetric{Interface: "eth0", Counter: CounterMetric{"ingress", "bytes"}}, p)
+	v, err = h.EvaluateIntervalThreshold(context.Background(), NodeIntervalMetric{Interface: "eth0", Counter: CounterMetric{"ingress", "bytes"}}, p)
 	if err != nil || len(v.Episodes) != 0 || v.Intervals[0].Assessment.State != "unknown" || v.Intervals[0].Assessment.Min == nil || v.QualifiedIntervals != 2 {
 		t.Fatal(v, err)
 	}
-	v, err = EvaluateNodeIntervalThreshold(context.Background(), samples, h, r, NodeIntervalMetric{Interface: "lo", Counter: CounterMetric{"egress", "bytes"}}, highPolicy(0, 0))
+	v, err = h.EvaluateIntervalThreshold(context.Background(), NodeIntervalMetric{Interface: "lo", Counter: CounterMetric{"egress", "bytes"}}, highPolicy(0, 0))
 	if err != nil || len(v.Episodes) != 1 || v.Episodes[0].State != "open" || *v.Intervals[0].Assessment.Estimate != 0 {
 		t.Fatal(v, err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err = EvaluateNodeIntervalThreshold(ctx, samples, h, r, NodeIntervalMetric{CPU: "execution"}, p); !errors.Is(err, context.Canceled) {
+	if _, err = h.EvaluateIntervalThreshold(ctx, NodeIntervalMetric{CPU: "execution"}, p); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 }
@@ -240,45 +243,43 @@ func TestThresholdExactRangeBinding(t *testing.T) {
 	m := CounterMetric{"ingress", "bytes"}
 	s := []ManagedLinkEvidence{thresholdLink(1, 0, 0, 0), thresholdLink(2, second, second, 100)}
 	r := historyRange(0, second)
-	h := analyze(t, r, s...)
-	for _, bad := range []CounterRange{
-		{BootID: r.BootID, NetworkNamespace: r.NetworkNamespace, FromNS: second, UntilNS: 2 * second},
-		{BootID: "another-boot", NetworkNamespace: r.NetworkNamespace, FromNS: r.FromNS, UntilNS: r.UntilNS},
-	} {
-		if v, err := EvaluateLinkIntervalThreshold(ctx, s, h, bad, m, p); err == nil {
-			t.Errorf("link analysis was reinterpreted in a different range: %+v", v)
-		}
-	}
-	nodes := []NodeResourceEvidence{testNodeSample(1, 0), testNodeSample(2, 5*second)}
-	nr := testNodeRange()
-	nh, err := AnalyzeNodeResourceHistory(ctx, nodes, &nr)
+	h, err := QualifyLinkHistory(ctx, retainedFixture(t, s), r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cpu := NodeIntervalMetric{CPU: "execution"}
-	bad := nr
-	bad.FromNS += second
-	bad.UntilNS += second
-	if v, err := EvaluateNodeIntervalThreshold(ctx, nodes, nh, bad, cpu, p); err == nil {
-		t.Errorf("node analysis was reinterpreted in a shifted range: %+v", v)
+	r.FromNS += second
+	r.UntilNS += second
+	r.BootID = "other"
+	if v, err := h.EvaluateIntervalThreshold(ctx, m, p); err != nil || len(v.Episodes) != 1 || h.Range() != historyRange(0, second) {
+		t.Fatal(v, err)
 	}
-	bad = nr
-	bad.MountNamespace = "other"
-	if v, err := EvaluateNodeIntervalThreshold(ctx, nodes, nh, bad, cpu, p); err == nil {
-		t.Errorf("node analysis was reinterpreted in another scope: %+v", v)
+	shifted, err := QualifyLinkHistory(ctx, h.Source(), r)
+	if err != nil {
+		t.Fatal(err)
 	}
-	// The range's interface list is mutable caller-owned memory.
-	original := nr.Interfaces[0]
+	if v, err := shifted.EvaluateIntervalThreshold(ctx, m, p); err != nil || v.QualifiedIntervals != 0 {
+		t.Fatal(v, err)
+	}
+	nodes := []NodeResourceEvidence{testNodeSample(1, 0), testNodeSample(2, 5*second)}
+	nr := testNodeRange()
+	nh, err := QualifyNodeHistory(ctx, retainedFixture(t, nodes), &nr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nr.FromNS++
+	nr.UntilNS++
+	nr.MountNamespace = "other"
 	nr.Interfaces[0] = "different-interface"
-	if v, err := EvaluateNodeIntervalThreshold(ctx, nodes, nh, nr, cpu, p); err == nil {
-		t.Errorf("modified caller selection was accepted as the old query: %+v", v)
+	view := nh.Range()
+	view.Interfaces[0] = "changed-view"
+	view.BootID = "other"
+	if !nh.Range().sameQuery(testNodeRange()) {
+		t.Fatal("query not detached")
 	}
-	nr.Interfaces[0] = original
-	if _, err := EvaluateNodeIntervalThreshold(ctx, nodes, nh, nr, cpu, p); err != nil {
-		t.Fatal("original query must remain reusable", err)
+	if v, err := nh.EvaluateIntervalThreshold(ctx, NodeIntervalMetric{CPU: "execution"}, p); err != nil || v.QualifiedIntervals != 1 {
+		t.Fatal(v, err)
 	}
 }
-
 func BenchmarkThresholdRetainedLinkHistory(b *testing.B) {
 	const intervals = 10000
 	samples := make([]ManagedLinkEvidence, intervals+1)
@@ -288,7 +289,7 @@ func BenchmarkThresholdRetainedLinkHistory(b *testing.B) {
 	}
 	r := historyRange(0, intervals*second)
 	ctx := context.Background()
-	h, err := AnalyzeLinkCounterHistory(ctx, samples, r)
+	h, err := QualifyLinkHistory(ctx, retainedFixture(b, samples), r)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -297,7 +298,7 @@ func BenchmarkThresholdRetainedLinkHistory(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		v, err := EvaluateLinkIntervalThreshold(ctx, samples, h, r, m, p)
+		v, err := h.EvaluateIntervalThreshold(ctx, m, p)
 		if err != nil || len(v.Episodes) != 1 || v.QualifiedIntervals != intervals {
 			b.Fatal(err, len(v.Episodes), v.QualifiedIntervals)
 		}

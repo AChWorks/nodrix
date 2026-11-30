@@ -135,12 +135,17 @@ type ThresholdInterval struct {
 	PendingElapsed *ElapsedBounds
 }
 type ThresholdTimeline struct {
+	provenance          PublicationProvenance
 	Intervals           []ThresholdInterval // aligned to existing analytical intervals
 	Episodes            []IncidentEpisode
 	LastWindow          *BootTimeWindow // most recent qualified metric endpoint in this query
 	UnobservedTailMinNS *int64
 	QualifiedIntervals  int
 }
+
+// Provenance resolves indices against the original immutable publication
+// snapshot, even after a different history read or retention change.
+func (v ThresholdTimeline) Provenance() PublicationProvenance { return v.provenance }
 
 type thresholdEdge struct {
 	from, to      int
@@ -180,12 +185,20 @@ func runElapsed(r *thresholdRun) *ElapsedBounds {
 // measurement only interrupts the pending duration, not the episode.
 func evaluateThresholdTimeline(ctx context.Context, edges []thresholdEdge, until int64, p ThresholdPolicy, sameIdentity func(int, int) bool) (ThresholdTimeline, error) {
 	out := ThresholdTimeline{Intervals: make([]ThresholdInterval, len(edges)), Episodes: []IncidentEpisode{}}
+	// Own returned elapsed values in one contiguous backing array rather
+	// than allocating one object for every interval or exposing the
+	// immutable qualified analysis's pointers.
+	elapsedView := make([]ElapsedBounds, len(edges))
 	order := make([]int, 0, len(edges))
 	for i, e := range edges {
 		if err := ctx.Err(); err != nil {
 			return ThresholdTimeline{}, err
 		}
-		out.Intervals[i] = ThresholdInterval{From: e.from, To: e.to, Elapsed: e.elapsed, Assessment: e.assessment, Exclusion: e.exclusion, Decision: "unknown"}
+		out.Intervals[i] = ThresholdInterval{From: e.from, To: e.to, Elapsed: nil, Assessment: e.assessment, Exclusion: e.exclusion, Decision: "unknown"}
+		if e.elapsed != nil {
+			elapsedView[i] = *e.elapsed
+			out.Intervals[i].Elapsed = &elapsedView[i]
+		}
 		if e.exclusion == "" {
 			actual := elapsedBounds(e.a, e.b)
 			if e.elapsed == nil || actual == nil || *actual != *e.elapsed {
@@ -308,6 +321,7 @@ func evaluateThresholdTimeline(ctx context.Context, edges []thresholdEdge, until
 	}
 	// This is only the provably uncovered tail; the actual endpoint
 	// within its native acquisition window is not known.
+	out.LastWindow = copyValue(out.LastWindow)
 	tail := max(int64(0), until-out.LastWindow.EndNS)
 	out.UnobservedTailMinNS = &tail
 	if tail > 0 {
