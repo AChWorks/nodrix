@@ -200,15 +200,29 @@ func (j *Journal) init(ctx context.Context) error {
 	}
 	return tx.Commit()
 }
-func (j *Journal) lockResource(key string, exclusive bool) func() {
+func (j *Journal) retainResourceLock(key string) *held {
 	j.locksMu.Lock()
+	defer j.locksMu.Unlock()
 	h := j.locks[key]
 	if h == nil {
 		h = &held{}
 		j.locks[key] = h
 	}
 	h.refs++
-	j.locksMu.Unlock()
+	return h
+}
+
+func (j *Journal) releaseResourceLock(key string, h *held) {
+	j.locksMu.Lock()
+	defer j.locksMu.Unlock()
+	h.refs--
+	if h.refs == 0 {
+		delete(j.locks, key)
+	}
+}
+
+func (j *Journal) lockResource(key string, exclusive bool) func() {
+	h := j.retainResourceLock(key)
 	if exclusive {
 		h.mu.Lock()
 	} else {
@@ -220,13 +234,21 @@ func (j *Journal) lockResource(key string, exclusive bool) func() {
 		} else {
 			h.mu.RUnlock()
 		}
-		j.locksMu.Lock()
-		h.refs--
-		if h.refs == 0 {
-			delete(j.locks, key)
-		}
-		j.locksMu.Unlock()
+		j.releaseResourceLock(key, h)
 	}
+}
+
+// Optional telemetry never queues behind an admitted resource mutation.
+func (j *Journal) tryReadResource(key string) (func(), bool) {
+	h := j.retainResourceLock(key)
+	if !h.mu.TryRLock() {
+		j.releaseResourceLock(key, h)
+		return nil, false
+	}
+	return func() {
+		h.mu.RUnlock()
+		j.releaseResourceLock(key, h)
+	}, true
 }
 
 // Acquire resource and shared network dependencies in a single deterministic

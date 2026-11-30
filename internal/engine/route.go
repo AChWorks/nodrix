@@ -39,7 +39,7 @@ func (r RouteBinding) link(ctx context.Context, id string) (string, error) {
 		(status.Link.Backend != "gre" && status.Link.Backend != "ipip") {
 		return "", errors.New("STL dependency is not a verified native link")
 	}
-	links, err := r.STL.kernel(ctx)
+	links, err := r.STL.kernel(ctx, false)
 	if err != nil {
 		return "", err
 	}
