@@ -122,11 +122,13 @@ func TestTypedTelemetryCollectorSharedSpool(t *testing.T) {
 	if key, err := onlyNode.nextKey(ctx, ""); err != nil || key != protocol.TelemetryNodeResource {
 		t.Fatal("node-only scope", key, err)
 	}
+	oldAnchor, newAnchor := protocol.SourceAnchor("old-poll-fixture"), protocol.SourceAnchor("new-poll-fixture")
+	j.sourceAnchor.Store(&oldAnchor)
 	step("", bh.Key())
 	raw := readTypedSpool(t, ctx, sp, bh.Key())
 	var local evidence.ManagedBackhaulEvidence
 	if json.Unmarshal(raw, &local) != nil || local.Reading == nil || local.Reading.Listeners == nil ||
-		local.Reading.Listeners.EntryTCP.State != "absent" || local.PeerState != "unmeasured" || local.ServiceState != "unmeasured" ||
+		local.Reading.Listeners.EntryTCP.State != "absent" || local.SourceAnchor != oldAnchor || local.PeerState != "unmeasured" || local.ServiceState != "unmeasured" ||
 		strings.Contains(string(raw), bh.Backhaul.Credential) || backhaul.reads != 1 {
 		t.Fatal("managed Backhaul observation changed")
 	}
@@ -140,6 +142,8 @@ func TestTypedTelemetryCollectorSharedSpool(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("node statfs not entered")
 	}
+	// A later poll must not freshen an already started acquisition.
+	j.sourceAnchor.Store(&newAnchor)
 	pending := c.nodePending
 	select {
 	case <-c.nodeContext.Done():
@@ -147,7 +151,10 @@ func TestTypedTelemetryCollectorSharedSpool(t *testing.T) {
 		t.Fatal("node acquisition deadline not observed")
 	}
 	step(protocol.TelemetryNodeResource, linkSpec.Key())
-	readTypedSpool(t, ctx, sp, linkSpec.Key())
+	var freshLink evidence.ManagedLinkEvidence
+	if err := json.Unmarshal(readTypedSpool(t, ctx, sp, linkSpec.Key()), &freshLink); err != nil || freshLink.SourceAnchor != newAnchor {
+		t.Fatal("managed link did not capture current pre-acquisition anchor", err)
+	}
 	// While the timed-out native syscall is still blocked, other sources
 	// continue and the node slot is not restarted or duplicated.
 	unlock := j.lockResource(bh.Key(), true)
@@ -178,7 +185,7 @@ func TestTypedTelemetryCollectorSharedSpool(t *testing.T) {
 	step(linkSpec.Key(), linkSpec.Key())
 	raw = readTypedSpool(t, ctx, sp, protocol.TelemetryNodeResource)
 	var node evidence.NodeResourceEvidence
-	if json.Unmarshal(raw, &node) != nil || node.CounterSeries != c.nodeSeries || node.CounterSequence != 1 || node.CPU.Value == nil || node.Network.Value == nil ||
+	if json.Unmarshal(raw, &node) != nil || node.CounterSeries != c.nodeSeries || node.CounterSequence != 1 || node.SourceAnchor != oldAnchor || node.CPU.Value == nil || node.Network.Value == nil ||
 		len(node.Filesystems) != 2 || node.Filesystems[0].Path != "/selected" ||
 		node.Filesystems[0].Reading.Value == nil || node.Filesystems[1].Reading.Reason != "context_done" ||
 		node.BootID.Value != nil || node.NetworkNamespace.Value != nil || node.MountNamespace.Value != nil || calls.Load() != 1 {

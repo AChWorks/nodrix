@@ -94,9 +94,12 @@ WHERE node=$1 AND epoch=$2 AND stream=$3 AND sequence=$4`, node, p.Epoch, p.Stre
 			return empty, fmt.Errorf("%w: allocation or loss snapshot regressed", ErrTelemetryConflict)
 		}
 		if p.Sequence != 0 {
-			if _, err = tx.Exec(ctx, `INSERT INTO telemetry_observations(node,epoch,stream,sequence,resource,started_at,observed_at,payload,payload_sha256)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, node, p.Epoch, p.Stream, p.Sequence, observation.Resource,
-				observation.StartedAt, observation.ObservedAt, []byte(p.Observation), p.PayloadSHA256); err != nil {
+			// Stamp only first admission. A replay must never refresh
+			// the source-age bound, even after an uncertain ACK.
+			receiptClock := s.sourceClock.stamp(receiptClockScope(node, p.Epoch, observation.Resource, p.Stream, p.Sequence, p.PayloadSHA256)...)
+			if _, err = tx.Exec(ctx, `INSERT INTO telemetry_observations(node,epoch,stream,sequence,resource,started_at,observed_at,payload,payload_sha256,receipt_clock)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,''))`, node, p.Epoch, p.Stream, p.Sequence, observation.Resource,
+				observation.StartedAt, observation.ObservedAt, []byte(p.Observation), p.PayloadSHA256, receiptClock); err != nil {
 				return empty, diagnostic.Wrap("telemetry.insert_observation", err)
 			}
 			accepted = p.Sequence

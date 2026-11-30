@@ -389,4 +389,5 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 	})
 	t.Run("node_resource_history", func(t *testing.T) { testNodeResourceHistory(t, ctx, s, b) })
 	t.Run("durable_incident_history", func(t *testing.T) { testDurableIncidentHistory(t, ctx, s, b) })
+	t.Run("source_health", func(t *testing.T) { testSourceHealth(t, ctx, s, b) })
 }

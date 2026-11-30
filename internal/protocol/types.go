@@ -406,6 +406,9 @@ type PollResult struct {
 	Epoch          string    `json:"epoch"`
 	Commands       []Command `json:"commands"`
 	TelemetryKinds []string  `json:"telemetry_kinds,omitempty"`
+	// Optional advisory causal anchor from this authenticated Controller.
+	// It is neither a credential nor a prerequisite for telemetry.
+	SourceAnchor SourceAnchor `json:"source_anchor,omitempty"`
 }
 type LocalEvidence struct {
 	Command Command `json:"command"`

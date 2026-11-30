@@ -6,6 +6,20 @@ import (
 	"strings"
 )
 
+// SourceAnchor is optional advisory evidence. Unknown or malformed
+// representations have no qualification value and must not interrupt
+// management or telemetry. Exact observation bytes remain in raw history.
+type SourceAnchor string
+
+func (a *SourceAnchor) UnmarshalJSON(raw []byte) error {
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		value = ""
+	}
+	*a = SourceAnchor(value)
+	return nil
+}
+
 // TelemetryPosition identifies an exact publication or a status-only
 // snapshot (Sequence=0). LastSequence and Dropped are cumulative local
 // allocation/capacity-loss evidence, not proof of remote loss. The

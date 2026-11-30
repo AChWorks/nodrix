@@ -64,6 +64,8 @@ CREATE TABLE IF NOT EXISTS telemetry_observations (
  PRIMARY KEY(node,epoch,stream,sequence),
  FOREIGN KEY(node,epoch,stream) REFERENCES telemetry_streams(node,epoch,stream)
 );
+-- First acceptance elapsed-clock proof; old rows remain readable.
+ALTER TABLE telemetry_observations ADD COLUMN IF NOT EXISTS receipt_clock text;
 CREATE INDEX IF NOT EXISTS telemetry_resource_time ON telemetry_observations(node,epoch,resource,observed_at);
 
 -- Additive history maintenance metadata. Do not prune stream identities:

@@ -39,7 +39,7 @@ func (j *Journal) ObserveNodeResources(ctx context.Context, filesystemPaths []st
 // isolate one blocked native acquisition without retaining the journal.
 func observeNativeNodeResources(ctx context.Context, node, epoch string, paths []string) (evidence.NodeResourceEvidence, error) {
 	return observeNodeResources(ctx, node, epoch, paths, nodeResourceSource{
-		readFile: os.ReadFile, readlink: os.Readlink, statfs: unix.Statfs, clock: bootTimeNS, interfaces: net.Interfaces,
+		readFile: os.ReadFile, readlink: os.Readlink, statfs: unix.Statfs, clock: evidence.BootTimeNS, interfaces: net.Interfaces,
 	})
 }
 

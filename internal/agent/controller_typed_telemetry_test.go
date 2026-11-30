@@ -34,6 +34,12 @@ func testTypedTelemetryHistory(t *testing.T, ctx context.Context, s *controller.
 		t.Fatal("actual poll capability missing", advertised)
 	}
 	j, linkSpec, bh, _ := typedTelemetryJournal(t, b.id)
+	// The independent synthetic managed fixture represents the same
+	// authenticated node. Capture the actual poll anchor before all reads.
+	anchor := b.j.sourceAnchor.Load()
+	if anchor == nil || *anchor == "" {
+		t.Fatal("missing poll anchor")
+	}
 	node, err := j.ObserveNodeResources(ctx, []string{t.TempDir()})
 	if err != nil || node.CPU.Value == nil || node.Memory.Value == nil || node.Network.Value == nil ||
 		len(node.Filesystems) != 1 || node.Filesystems[0].Reading.Value == nil {
@@ -47,6 +53,10 @@ func testTypedTelemetryHistory(t *testing.T, ctx context.Context, s *controller.
 	if err != nil || legacy.Reading == nil || legacy.CounterWindow == nil || legacy.BootID == "" || legacy.NetworkNamespace == "" {
 		t.Fatal("legacy managed fixture unavailable", err)
 	}
+	node.SourceAnchor, runtime.SourceAnchor, legacy.SourceAnchor = *anchor, *anchor, *anchor
+	// Synthetic positive local-state fixture; never a peer/service proof.
+	up := true
+	legacy.Reading.AdminUp, legacy.Reading.OperState = &up, "UP"
 	samples := []evidence.TelemetrySample{node, runtime, legacy}
 	path := filepath.Join(t.TempDir(), "spool")
 	open := func() *TelemetrySpool {
@@ -189,7 +199,27 @@ func testTypedTelemetryHistory(t *testing.T, ctx context.Context, s *controller.
 		row.Local.PeerState != "unmeasured" || row.Local.ServiceState != "unmeasured" || row.Receipt.State != "recent" {
 		t.Fatal("Backhaul runtime scope/provenance", row)
 	}
+	linkExact := controller.SourceObservationQuery{Node: b.id, Epoch: "epoch-a", Resource: linkSpec.Key(), Stream: pubs[2].Stream, Sequence: pubs[2].Sequence, PayloadSHA256: pubs[2].PayloadSHA256}
+	linkExpect := evidence.RuntimeExpectation{Node: b.id, Epoch: "epoch-a", Resource: linkSpec.Key(), Fence: *legacy.Fence, SpecSHA256: legacy.SpecSHA256}
+	linkFresh, err := s.ReadRuntimeObservationHealth(ctx, linkExpect, linkExact, time.Hour, time.Hour)
+	if err != nil || linkFresh.RecentLocalState != "local_ready" || linkFresh.Local.PeerState != "unmeasured" || linkFresh.Local.ServiceState != "unmeasured" {
+		t.Fatal("recent exact local state", linkFresh, err)
+	}
+	linkStale, err := s.ReadRuntimeObservationHealth(ctx, linkExpect, linkExact, time.Nanosecond, time.Hour)
+	if err != nil || linkStale.Source.State != "stale" || linkStale.RecentLocalState != "unknown" || linkStale.Local.State != "local_ready" {
+		t.Fatal("historical local state promoted despite stale source", linkStale, err)
+	}
+	exact := controller.SourceObservationQuery{Node: b.id, Epoch: "epoch-a", Resource: bh.Key(), Stream: pubs[1].Stream, Sequence: pubs[1].Sequence, PayloadSHA256: pubs[1].PayloadSHA256}
+	recent, err := s.ReadRuntimeObservationHealth(ctx, expect, exact, time.Hour, time.Hour)
+	if err != nil || recent.Source.State != "recent" || recent.RecentLocalState != "unknown" ||
+		recent.Local.PeerState != "unmeasured" || recent.Local.ServiceState != "unmeasured" {
+		t.Fatal("recent partial local evidence was promoted", recent, err)
+	}
 	expect.Fence++
+	recent, err = s.ReadRuntimeObservationHealth(ctx, expect, exact, time.Hour, time.Hour)
+	if err != nil || recent.RecentLocalState != "unknown" || recent.RecentLocalReason != "managed_intent_mismatch_or_unavailable" {
+		t.Fatal("recent but foreign revision qualified", recent, err)
+	}
 	health, err = s.ReadRuntimeHealthHistory(ctx, expect, time.Minute)
 	if err != nil || len(health.Observations) != 1 || health.Observations[0].Local.Reason != "managed_intent_mismatch_or_unavailable" {
 		t.Fatal("stale runtime intent qualified", health, err)

@@ -5,6 +5,7 @@ import (
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/engine"
+	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
 // ResourceReading is one advisory native observation. "observed" means
@@ -30,6 +31,7 @@ type NodeResourceEvidence struct {
 	CounterSequence  uint64                              `json:"counter_sequence,omitempty"`
 	StartedAt        time.Time                           `json:"started_at"`
 	ObservedAt       time.Time                           `json:"observed_at"`
+	SourceAnchor     protocol.SourceAnchor               `json:"source_anchor,omitempty"`
 	BootID           ResourceReading[string]             `json:"boot_id"`
 	NetworkNamespace ResourceReading[string]             `json:"network_namespace"`
 	MountNamespace   ResourceReading[string]             `json:"mount_namespace"`
