@@ -254,7 +254,7 @@ func (j *Journal) tryReadResource(key string) (func(), bool) {
 // Acquire resource and shared network dependencies in a single deterministic
 // order. Readers of a common link/address can run concurrently; removal or
 // allocation of the dependency itself needs its exclusive lock.
-func (j *Journal) lockOperation(v protocol.Resource) func() {
+func operationLockRequests(v protocol.Resource) map[string]bool {
 	requests := map[string]bool{v.Key(): true}
 	if v.Route != nil {
 		requests["stl:"+v.Route.LinkID] = false
@@ -267,20 +267,48 @@ func (j *Journal) lockOperation(v protocol.Resource) func() {
 	if ip := allocatedAddress(v); ip != "" {
 		requests[engine.LocalAddressClaim(ip)] = true
 	}
+	return requests
+}
+
+func orderedResourceKeys(requests map[string]bool) []string {
 	keys := make([]string, 0, len(requests))
 	for key := range requests {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
+	return keys
+}
+
+func unlockResources(unlocks []func()) {
+	for i := len(unlocks) - 1; i >= 0; i-- {
+		unlocks[i]()
+	}
+}
+
+func (j *Journal) lockOperation(v protocol.Resource) func() {
+	requests := operationLockRequests(v)
+	keys := orderedResourceKeys(requests)
 	unlocks := make([]func(), 0, len(keys))
 	for _, key := range keys {
 		unlocks = append(unlocks, j.lockResource(key, requests[key]))
 	}
-	return func() {
-		for i := len(unlocks) - 1; i >= 0; i-- {
-			unlocks[i]()
+	return func() { unlockResources(unlocks) }
+}
+
+// Take the same dependency set as an operation, all shared and nonblocking.
+// Release partial acquisitions immediately; observation never owns effects.
+func (j *Journal) tryReadOperation(v protocol.Resource) (func(), bool) {
+	keys := orderedResourceKeys(operationLockRequests(v))
+	unlocks := make([]func(), 0, len(keys))
+	for _, key := range keys {
+		unlock, ok := j.tryReadResource(key)
+		if !ok {
+			unlockResources(unlocks)
+			return nil, false
 		}
+		unlocks = append(unlocks, unlock)
 	}
+	return func() { unlockResources(unlocks) }, true
 }
 
 func readState(ctx context.Context, tx *sql.Tx, key string) (resourceState, error) {
@@ -446,12 +474,11 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		return reject("resource is not NODRIX-owned; explicit adopt required")
 	}
 	if c.Resource.Route != nil && (c.Action == "ensure" || c.Action == "adopt") {
-		var pending sql.NullString
-		e = tx.QueryRowContext(ctx, "SELECT pending FROM resources WHERE key=?", "stl:"+c.Resource.Route.LinkID).Scan(&pending)
-		if e != nil && !errors.Is(e, sql.ErrNoRows) {
-			return empty, e
+		pending, err := pendingLinkDependency(ctx, tx, c.Resource.Route.LinkID)
+		if err != nil {
+			return empty, err
 		}
-		if pending.Valid {
+		if pending {
 			return reject("STL dependency has unresolved effect; reconcile it before route admission")
 		}
 	}

@@ -61,14 +61,15 @@ func (r RouteBinding) link(ctx context.Context, id string) (string, error) {
 
 type routeRow struct {
 	// ip -j -d -N supplies numeric type, protocol and scope as strings.
-	Type     string   `json:"type"`
-	Dst      string   `json:"dst"`
-	Dev      string   `json:"dev"`
-	Protocol string   `json:"protocol"`
-	Scope    string   `json:"scope"`
-	Source   string   `json:"prefsrc"`
-	Metric   uint32   `json:"metric"`
-	Flags    []string `json:"flags"`
+	Type             string   `json:"type"`
+	Dst              string   `json:"dst"`
+	Dev              string   `json:"dev"`
+	Protocol         string   `json:"protocol"`
+	Scope            string   `json:"scope"`
+	Source           string   `json:"prefsrc"`
+	Metric           uint32   `json:"metric"`
+	Flags            []string `json:"flags"`
+	metricUnverified bool
 }
 
 func hostDestination(s string) (netip.Addr, bool) {
@@ -114,20 +115,36 @@ func (r RouteBinding) slot(ctx context.Context, b *protocol.RouteBinding) (*rout
 		if err = json.Unmarshal(raw, &fields); err != nil {
 			return nil, false, err
 		}
-		for field := range fields {
-			switch field {
-			case "type", "dst", "dev", "protocol", "scope", "prefsrc", "metric", "flags":
-			default:
-				exactShape = false
-			}
+		// Preserve existing ownership/admission semantics; optional
+		// selection evidence must not mistake explicit null for zero.
+		if rawMetric, ok := fields["metric"]; ok && string(rawMetric) == "null" {
+			row.metricUnverified = true
 		}
-		for _, flag := range row.Flags {
-			if flag != "linkdown" { // kernel observation, not an ownership attribute
-				exactShape = false
-			}
-		}
+		exactShape = directRouteShape(fields, row.Flags, false)
 	}
 	return found, exactShape, nil
+}
+
+// Only the native direct route shape is qualified. FIB match additionally
+// reports a table. Keep slot ownership and observation shape checks aligned.
+func directRouteShape(fields map[string]json.RawMessage, flags []string, fibmatch bool) bool {
+	for field := range fields {
+		switch field {
+		case "type", "dst", "dev", "protocol", "scope", "prefsrc", "metric", "flags":
+		case "table":
+			if !fibmatch {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	for _, flag := range flags {
+		if flag != "linkdown" {
+			return false
+		}
+	}
+	return true
 }
 
 // Inspect source and peer in one native address inventory. A local
@@ -147,39 +164,46 @@ func (r RouteBinding) endpoints(ctx context.Context, b *protocol.RouteBinding) (
 }
 
 func (r RouteBinding) Inspect(ctx context.Context, v protocol.Resource) (Observation, error) {
+	o, _, err := r.inspectRoute(ctx, v)
+	return o, err
+}
+
+// Keep the exact slot/ownership predicate shared with directional readback.
+// A verified row is returned only after the existing inspection succeeds.
+func (r RouteBinding) inspectRoute(ctx context.Context, v protocol.Resource) (Observation, *routeRow, error) {
 	if v.Engine != "route" || v.Validate() != nil {
-		return Observation{}, errors.New("invalid native route binding")
+		return Observation{}, nil, errors.New("invalid native route binding")
 	}
 	b := v.Route
 	row, shape, err := r.slot(ctx, b)
 	if err != nil {
-		return Observation{}, err
+		return Observation{}, nil, err
 	}
 	if row == nil {
-		return Observation{Exact: true, Detail: "exact host-route metric slot absent"}, nil
+		return Observation{Exact: true, Detail: "exact host-route metric slot absent"}, nil, nil
 	}
 	// Foreign route metadata is rejected before touching the dependency.
 	if !shape || row.Type != "1" || row.Protocol != "4" || row.Scope != "253" || row.Source != b.Source {
-		return Observation{Present: true, Detail: "occupied route slot has different or unsupported attributes"}, nil
+		return Observation{Present: true, Detail: "occupied route slot has different or unsupported attributes"}, nil, nil
 	}
 	dev, err := r.link(ctx, b.LinkID)
 	if err != nil {
-		return Observation{}, err
+		return Observation{}, nil, err
 	}
 	if row.Dev != dev {
-		return Observation{Present: true, Detail: "route slot belongs to another interface"}, nil
+		return Observation{Present: true, Detail: "route slot belongs to another interface"}, nil, nil
 	}
 	source, local, err := r.endpoints(ctx, b)
 	if err != nil {
-		return Observation{}, err
+		return Observation{}, nil, err
 	}
 	if !source {
-		return Observation{Present: true, Owned: true, Detail: "exact route identity; logical source address absent"}, nil
+		return Observation{Present: true, Owned: true, Detail: "exact route identity; logical source address absent"}, nil, nil
 	}
 	if local {
-		return Observation{Present: true, Owned: true, Detail: "exact route identity; peer destination also assigned locally"}, nil
+		return Observation{Present: true, Owned: true, Detail: "exact route identity; peer destination also assigned locally"}, nil, nil
 	}
-	return Observation{Present: true, Exact: true, Owned: true, Detail: "exact native host route; active path and peer payload not measured"}, nil
+	return Observation{Present: true, Exact: true, Owned: true, Detail: "exact native host route; active path and peer payload not measured"}, row, nil
 }
 
 func routeArgs(action, dev string, b *protocol.RouteBinding) []string {
