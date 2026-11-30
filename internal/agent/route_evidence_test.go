@@ -17,12 +17,16 @@ type routeEvidenceEngine struct {
 	reads   int
 	onRead  func()
 	readErr error
+	reading *engine.NativeRouteEvidence
 }
 
 func (r *routeEvidenceEngine) ObserveRouteSelection(_ context.Context, v protocol.Resource) (engine.NativeRouteEvidence, error) {
 	r.reads++
 	if r.onRead != nil {
 		r.onRead()
+	}
+	if r.reading != nil {
+		return *r.reading, r.readErr
 	}
 	return engine.NativeRouteEvidence{SlotState: "verified", Selection: &engine.RouteSelection{State: "selected", Source: v.Route.Source, Destination: v.Route.Destination}}, r.readErr
 }
@@ -59,6 +63,11 @@ func TestManagedRouteEvidenceIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	claimKey := r.Claims(v)[0]
+	var claimOwner string
+	if err := j.db.QueryRowContext(ctx, "SELECT resource FROM claims WHERE key=?", claimKey).Scan(&claimOwner); err != nil || claimOwner != v.Key() {
+		t.Fatal("missing original claim", claimOwner, err)
+	}
 	r.onRead = func() {
 		// Existing operation keys must be read-locked across native I/O;
 		// no SQLite transaction must be held across that observation.
@@ -82,6 +91,12 @@ func TestManagedRouteEvidenceIsolation(t *testing.T) {
 	if err != nil || got.Reading == nil || got.Reading.Selection.State != "selected" || got.PeerState != "unmeasured" || got.Node != "node-a" || got.Epoch != "epoch-a" || got.Resource != v.Key() || got.Fence == nil || *got.Fence != 0 || !reflect.DeepEqual(got.Route, v.Route) || got.ObservedAt.Before(got.StartedAt) {
 		t.Fatalf("evidence %+v err=%v", got, err)
 	}
+	r.reading = &engine.NativeRouteEvidence{SlotState: "unknown", SlotDetail: "unverified metric"}
+	got, err = j.ObserveManagedRoute(ctx, v)
+	if err != nil || got.Reason != "" || got.Reading == nil || got.Reading.SlotState != "unknown" || got.Reading.Selection != nil || got.PeerState != "unmeasured" || got.Fence == nil || *got.Fence != 0 {
+		t.Fatal("unverified slot evidence lost", got, err)
+	}
+	r.reading = nil
 	r.onRead = nil
 	stale := fixtureBinding("path", link.Instance, 20)
 	observeSkip(stale, "stale_route_intent")
@@ -110,6 +125,9 @@ func TestManagedRouteEvidenceIsolation(t *testing.T) {
 	current, err := j.Status(ctx, v.Key())
 	if err != nil || !reflect.DeepEqual(state, current) {
 		t.Fatal("observation changed route state", err)
+	}
+	if err := j.db.QueryRowContext(ctx, "SELECT resource FROM claims WHERE key=?", claimKey).Scan(&claimOwner); err != nil || claimOwner != v.Key() || !r.state[v.Key()] {
+		t.Fatal("observation changed claim or native effect state", claimOwner, err)
 	}
 	// Test actual uncertain dependency state produced by the Journal.
 	l.fail = true

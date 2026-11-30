@@ -49,7 +49,6 @@ func TestDirectionalRouteSelection(t *testing.T) {
 				{name: "malformed_metric", slotState: "verified", selection: "unknown", reason: "invalid_lookup_response", lookupChange: func(m map[string]any) { m["metric"] = "invalid" }, wantErr: true},
 				{name: "implicit_metric_zero", slotState: "verified", selection: "selected", zero: true, slotChange: func(m map[string]any) { delete(m, "metric") }, lookupChange: func(m map[string]any) { delete(m, "metric") }},
 				{name: "explicit_metric_zero", slotState: "verified", selection: "selected", zero: true},
-				{name: "null_slot_metric", slotState: "verified", selection: "unknown", reason: "slot_metric_unverified", zero: true, slotChange: func(m map[string]any) { m["metric"] = nil }},
 				{name: "linkdown", slotState: "verified", selection: "selected", lookupChange: func(m map[string]any) { m["flags"] = []string{"linkdown"} }},
 				{name: "lookup_ambiguous", slotState: "verified", selection: "unknown", reason: "ambiguous_lookup", ambiguous: true},
 				{name: "lookup_empty", slotState: "verified", selection: "unknown", reason: "invalid_lookup_response", empty: true, wantErr: true},
@@ -134,11 +133,7 @@ func TestDirectionalRouteSelection(t *testing.T) {
 						return
 					}
 					s := got.Selection
-					wantReads := 1
-					if tc.name == "null_slot_metric" {
-						wantReads = 0
-					}
-					if s == nil || s.State != tc.selection || s.Reason != tc.reason || s.Source != b.Source || s.Destination != b.Destination || s.UID != os.Geteuid() || lookups != wantReads {
+					if s == nil || s.State != tc.selection || s.Reason != tc.reason || s.Source != b.Source || s.Destination != b.Destination || s.UID != os.Geteuid() || lookups != 1 {
 						t.Fatalf("selection %+v calls=%d", s, lookups)
 					}
 					if s.LinkDown != (tc.name == "linkdown") {
@@ -151,6 +146,125 @@ func TestDirectionalRouteSelection(t *testing.T) {
 						t.Fatal("explicit zero lost")
 					}
 				})
+			}
+		})
+	}
+}
+
+// The advisory path must classify availability before matching a metric.
+// Keep the pre-existing effect admission contract separately asserted, even
+// for malformed inventory or null (which the legacy decoder treats as zero).
+func TestRouteSlotMetricAvailability(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name                string
+		metric              uint32
+		rows                []string // raw metric values; empty means omitted
+		advisory, admission string
+	}{
+		{"omitted_zero", 0, []string{""}, "verified", "verified"},
+		{"explicit_zero", 0, []string{"0"}, "verified", "verified"},
+		{"explicit_nonzero", 100, []string{"100"}, "verified", "verified"},
+		{"omitted_other", 100, []string{""}, "absent", "absent"},
+		{"known_other", 0, []string{"100"}, "absent", "absent"},
+		{"known_competing", 100, []string{"0", "100"}, "verified", "verified"},
+		{"null_zero", 0, []string{"null"}, "unknown", "verified"},
+		{"null_nonzero", 100, []string{"null"}, "unknown", "absent"},
+		{"null_other", 100, []string{"20", "null"}, "unknown", "absent"},
+		{"null_before_match", 100, []string{"null", "100"}, "unknown", "verified"},
+		{"null_after_match", 100, []string{"100", "null"}, "unknown", "verified"},
+		{"null_before_zero", 0, []string{"null", "0"}, "unknown", "present_unverified"},
+		{"null_after_omitted", 0, []string{"", "null"}, "unknown", "present_unverified"},
+		{"duplicate_known", 100, []string{"100", "100"}, "present_unverified", "present_unverified"},
+		{"invalid_string", 0, []string{`"0"`}, "unknown", "unknown"},
+		{"invalid_negative", 100, []string{"-1"}, "unknown", "unknown"},
+		{"invalid_overflow", 100, []string{"4294967296"}, "unknown", "unknown"},
+		{"invalid_fraction", 100, []string{"1.5"}, "unknown", "unknown"},
+		{"invalid_after_match", 100, []string{"100", "true"}, "unknown", "unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := routeFixture(tc.metric)
+			b := v.Route
+			makeRow := func(metric string) map[string]any {
+				row := map[string]any{"type": "1", "dst": b.Destination, "dev": "stltest", "protocol": "4", "scope": "253", "prefsrc": b.Source}
+				if metric != "" {
+					row["metric"] = json.RawMessage(metric)
+				}
+				return row
+			}
+			rows := []map[string]any{}
+			for _, metric := range tc.rows {
+				rows = append(rows, makeRow(metric))
+			}
+			lookups, inventories := 0, 0
+			var mutations [][]string
+			r := RouteBinding{
+				findLink: func(context.Context, string) (string, error) { return "stltest", nil },
+				runIP: func(_ context.Context, args ...string) ([]byte, error) {
+					switch {
+					case reflect.DeepEqual(args, []string{"-j", "-d", "-N", "-4", "route", "show", "table", "main", "exact", b.Destination + "/32"}):
+						inventories++
+						return json.Marshal(rows)
+					case reflect.DeepEqual(args, []string{"-j", "-4", "address", "show"}):
+						return []byte(`[{"ifname":"lo","flags":["LOOPBACK"],"addr_info":[{"family":"inet","local":"192.0.2.1","prefixlen":32}]}]`), nil
+					case reflect.DeepEqual(args, []string{"-j", "-d", "-N", "-4", "route", "get", "fibmatch", b.Destination, "from", b.Source, "uid", strconv.Itoa(os.Geteuid())}):
+						lookups++
+						row := makeRow(strconv.FormatUint(uint64(tc.metric), 10))
+						row["table"] = "254"
+						return json.Marshal([]any{row})
+					case reflect.DeepEqual(args, routeArgs("add", "stltest", b)), reflect.DeepEqual(args, routeArgs("del", "stltest", b)):
+						mutations = append(mutations, append([]string(nil), args...))
+						return nil, nil
+					default:
+						t.Fatalf("unexpected native action %v", args)
+						return nil, nil
+					}
+				},
+			}
+			got, err := r.ObserveRouteSelection(ctx, v)
+			wantErr := tc.admission == "unknown"
+			if got.SlotState != tc.advisory || (err != nil) != wantErr || inventories != 1 || len(mutations) != 0 {
+				t.Fatalf("advisory %+v err=%v inventories=%d mutations=%v", got, err, inventories, mutations)
+			}
+			if tc.advisory == "verified" {
+				if lookups != 1 || got.Selection == nil || got.Selection.State != "selected" {
+					t.Fatalf("verified selection %+v calls=%d", got.Selection, lookups)
+				}
+			} else if lookups != 0 || got.Selection != nil || (err == nil && got.SlotDetail == "") {
+				t.Fatalf("unverified slot must have reason and no lookup: %+v calls=%d", got, lookups)
+			}
+
+			// Test only mocked native effects. Observing must not change
+			// Inspect/Ensure/Remove decisions for the same inventory.
+			o, err := r.Inspect(ctx, v)
+			wantPresent := tc.admission == "verified" || tc.admission == "present_unverified"
+			wantExact := tc.admission == "verified" || tc.admission == "absent"
+			if (err != nil) != wantErr || o.Present != wantPresent || o.Exact != wantExact || o.Owned != (tc.admission == "verified") {
+				t.Fatalf("admission %+v err=%v", o, err)
+			}
+			beforeLookups := lookups
+			ensureErr := r.Ensure(ctx, v)
+			removeErr := r.Remove(ctx, v)
+			switch tc.admission {
+			case "verified":
+				if !errors.Is(ensureErr, ErrForeign) || removeErr != nil || !reflect.DeepEqual(mutations, [][]string{routeArgs("del", "stltest", b)}) {
+					t.Fatalf("verified effects changed: %v %v %v", ensureErr, removeErr, mutations)
+				}
+			case "absent":
+				if ensureErr != nil || removeErr != nil || !reflect.DeepEqual(mutations, [][]string{routeArgs("add", "stltest", b)}) {
+					t.Fatalf("absent effects changed: %v %v %v", ensureErr, removeErr, mutations)
+				}
+			case "present_unverified":
+				if !errors.Is(ensureErr, ErrForeign) || !errors.Is(removeErr, ErrForeign) || len(mutations) != 0 {
+					t.Fatalf("foreign effects changed: %v %v %v", ensureErr, removeErr, mutations)
+				}
+			case "unknown":
+				if !IsNoEffect(ensureErr) || !IsNoEffect(removeErr) || len(mutations) != 0 {
+					t.Fatalf("invalid inventory effects changed: %v %v %v", ensureErr, removeErr, mutations)
+				}
+			}
+			if lookups != beforeLookups {
+				t.Fatal("effect admission invoked advisory lookup")
 			}
 		})
 	}

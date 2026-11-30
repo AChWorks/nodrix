@@ -82,7 +82,9 @@ func hostDestination(s string) (netip.Addr, bool) {
 
 // Return the actual entry in the requested metric slot, not the result of
 // "route get", which can select another route or hide competing entries.
-func (r RouteBinding) slot(ctx context.Context, b *protocol.RouteBinding) (*routeRow, bool, error) {
+// Advisory selection needs metric availability before comparing slot identity.
+// Effect inspection retains its existing native decoder/admission semantics.
+func (r RouteBinding) slot(ctx context.Context, b *protocol.RouteBinding, observeSelection bool) (*routeRow, bool, error) {
 	out, err := r.ip(ctx, "-j", "-d", "-N", "-4", "route", "show", "table", "main", "exact", b.Destination+"/32")
 	if err != nil {
 		return nil, false, err
@@ -102,6 +104,17 @@ func (r RouteBinding) slot(ctx context.Context, b *protocol.RouteBinding) (*rout
 		if !ok || dst.String() != b.Destination {
 			return nil, false, errors.New("unexpected destination in exact native route inventory")
 		}
+		var fields map[string]json.RawMessage
+		if err = json.Unmarshal(raw, &fields); err != nil {
+			return nil, false, err
+		}
+		// iproute2 omits the default priority (zero). An explicit null
+		// is not an observed zero and could occupy any requested slot.
+		// Even a numeric match elsewhere cannot establish unique identity.
+		if observeSelection && string(fields["metric"]) == "null" {
+			row.metricUnverified = true
+			return &row, false, nil
+		}
 		if row.Metric != *b.Metric {
 			continue
 		}
@@ -111,15 +124,6 @@ func (r RouteBinding) slot(ctx context.Context, b *protocol.RouteBinding) (*rout
 		found = &row
 		// A gateway, nexthop group, TOS, encapsulation, expiry or any
 		// unqualified additional attribute is not our direct static route.
-		var fields map[string]json.RawMessage
-		if err = json.Unmarshal(raw, &fields); err != nil {
-			return nil, false, err
-		}
-		// Preserve existing ownership/admission semantics; optional
-		// selection evidence must not mistake explicit null for zero.
-		if rawMetric, ok := fields["metric"]; ok && string(rawMetric) == "null" {
-			row.metricUnverified = true
-		}
 		exactShape = directRouteShape(fields, row.Flags, false)
 	}
 	return found, exactShape, nil
@@ -164,23 +168,26 @@ func (r RouteBinding) endpoints(ctx context.Context, b *protocol.RouteBinding) (
 }
 
 func (r RouteBinding) Inspect(ctx context.Context, v protocol.Resource) (Observation, error) {
-	o, _, err := r.inspectRoute(ctx, v)
+	o, _, err := r.inspectRoute(ctx, v, false)
 	return o, err
 }
 
 // Keep the exact slot/ownership predicate shared with directional readback.
 // A verified row is returned only after the existing inspection succeeds.
-func (r RouteBinding) inspectRoute(ctx context.Context, v protocol.Resource) (Observation, *routeRow, error) {
+func (r RouteBinding) inspectRoute(ctx context.Context, v protocol.Resource, observeSelection bool) (Observation, *routeRow, error) {
 	if v.Engine != "route" || v.Validate() != nil {
 		return Observation{}, nil, errors.New("invalid native route binding")
 	}
 	b := v.Route
-	row, shape, err := r.slot(ctx, b)
+	row, shape, err := r.slot(ctx, b, observeSelection)
 	if err != nil {
 		return Observation{}, nil, err
 	}
 	if row == nil {
 		return Observation{Exact: true, Detail: "exact host-route metric slot absent"}, nil, nil
+	}
+	if row.metricUnverified {
+		return Observation{Detail: "native route inventory contains an unverified metric; exact slot identity unknown"}, nil, nil
 	}
 	// Foreign route metadata is rejected before touching the dependency.
 	if !shape || row.Type != "1" || row.Protocol != "4" || row.Scope != "253" || row.Source != b.Source {

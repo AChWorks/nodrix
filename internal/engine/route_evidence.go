@@ -51,7 +51,7 @@ type RouteSelectionObserver interface {
 
 func (r RouteBinding) ObserveRouteSelection(ctx context.Context, v protocol.Resource) (NativeRouteEvidence, error) {
 	out := NativeRouteEvidence{SlotState: "unknown"}
-	o, expected, err := r.inspectRoute(ctx, v)
+	o, expected, err := r.inspectRoute(ctx, v, true)
 	out.SlotDetail = o.Detail
 	if err != nil {
 		return out, err
@@ -71,10 +71,6 @@ func (r RouteBinding) ObserveRouteSelection(ctx context.Context, v protocol.Reso
 	b := v.Route
 	s := RouteSelection{Source: b.Source, Destination: b.Destination, UID: os.Geteuid(), Context: "local_ipv4_fibmatch_no_flow_selectors", State: "unknown"}
 	out.Selection = &s
-	if expected.metricUnverified {
-		s.Reason = "slot_metric_unverified"
-		return out, nil
-	}
 	raw, err := r.ip(ctx, "-j", "-d", "-N", "-4", "route", "get", "fibmatch", b.Destination, "from", b.Source, "uid", strconv.Itoa(s.UID))
 	if err != nil {
 		s.Reason = "lookup_failed"

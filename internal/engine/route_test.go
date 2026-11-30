@@ -123,12 +123,12 @@ func TestNativeRouteZeroMetricAndInvalidInventory(t *testing.T) {
 	a := RouteBinding{runIP: func(context.Context, ...string) ([]byte, error) {
 		return []byte(`[{"type":"1","dst":"192.0.2.2/32","dev":"stltest","protocol":"4","scope":"253","prefsrc":"192.0.2.1","flags":[]}]`), nil
 	}}
-	row, exact, err := a.slot(ctx, v.Route)
+	row, exact, err := a.slot(ctx, v.Route, false)
 	if err != nil || row == nil || !exact || row.Metric != 0 {
 		t.Fatal(row, exact, err)
 	}
 	a.runIP = func(context.Context, ...string) ([]byte, error) { return []byte("null"), nil }
-	if _, _, err = a.slot(ctx, v.Route); err == nil {
+	if _, _, err = a.slot(ctx, v.Route, false); err == nil {
 		t.Fatal("invalid inventory treated as absence")
 	}
 }
