@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -29,6 +30,16 @@ func ValidDigest(s string) bool {
 	b, e := hex.DecodeString(s)
 	return e == nil && len(b) == sha256.Size && strings.ToLower(s) == s
 }
+
+// NativeSTLBackends describes the implemented native link modes, not the
+// capabilities of an arbitrary installed STL executable or kernel.
+func NativeSTLBackends() []string { return []string{"gre", "ipip"} }
+
+const (
+	BackhaulTCP    = "tcp"
+	BackhaulServer = "server"
+	BackhaulClient = "client"
+)
 
 type Link struct {
 	UnderlayLocal string  `json:"underlay_local"`
@@ -83,7 +94,7 @@ func (r Resource) Validate() error {
 			return errors.New("STL link identity or payload invalid")
 		}
 		l := r.Link
-		if l.Backend != "gre" && l.Backend != "ipip" {
+		if !slices.Contains(NativeSTLBackends(), l.Backend) {
 			return errors.New("native STL adapter does not implement this backend")
 		}
 		if l.Backend == "ipip" && l.Key != nil {
@@ -104,14 +115,14 @@ func (r Resource) Validate() error {
 			return errors.New("Backhaul payload required")
 		}
 		b := r.Backhaul
-		if b.Transport != "tcp" {
+		if b.Transport != BackhaulTCP {
 			return errors.New("initial Backhaul adapter has qualified TCP configuration only")
 		}
 		if !ValidID(b.Credential) {
 			return errors.New("invalid local credential reference")
 		}
 		switch b.Role {
-		case "server":
+		case BackhaulServer:
 			tunnel, err := ParseBindEndpoint(b.Tunnel)
 			entry, entryErr := ParseBindEndpoint(b.Entry)
 			if err != nil || entryErr != nil || !dialEndpoint(b.Backend) {
@@ -120,7 +131,7 @@ func (r Resource) Validate() error {
 			if BindEndpointsOverlap(tunnel, entry) {
 				return errors.New("Backhaul TCP control and entry binds overlap")
 			}
-		case "client":
+		case BackhaulClient:
 			if !dialEndpoint(b.Tunnel) {
 				return errors.New("client tunnel requires a valid remote host:port")
 			}
