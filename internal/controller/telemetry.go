@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/evidence"
@@ -34,7 +33,7 @@ func (s *Store) AcceptTelemetry(ctx context.Context, node string, p protocol.Tel
 	if err := p.Validate(); err != nil {
 		return empty, diagnostic.Known("telemetry.validate_publication", "validation", err)
 	}
-	var observation evidence.ManagedLinkEvidence
+	var observation evidence.TelemetryIdentity
 	if p.Sequence != 0 {
 		if err := json.Unmarshal(p.Observation, &observation); err != nil {
 			return empty, diagnostic.WithDetail("telemetry.decode_observation", "validation", "invalid typed telemetry observation", err)
@@ -42,9 +41,8 @@ func (s *Store) AcceptTelemetry(ctx context.Context, node string, p protocol.Tel
 		if observation.Node != node || observation.Epoch != s.epoch {
 			return empty, diagnostic.Known("telemetry.validate_observation_scope", "denied", ErrDenied)
 		}
-		if !strings.HasPrefix(observation.Resource, "stl:") || !protocol.ValidSTLLinkID(strings.TrimPrefix(observation.Resource, "stl:")) ||
-			observation.StartedAt.IsZero() || observation.ObservedAt.IsZero() {
-			return empty, diagnostic.Known("telemetry.validate_observation", "validation", errors.New("invalid telemetry resource or acquisition time"))
+		if err := observation.ValidatePayload(p.Observation); err != nil {
+			return empty, diagnostic.WithDetail("telemetry.validate_observation", "validation", "invalid typed telemetry observation; inspect resource kind and acquisition fields", err)
 		}
 		// Do not use the stricter rate-qualification predicate here.
 		// Unknown/gap/retired samples and regressed wall time are evidence.

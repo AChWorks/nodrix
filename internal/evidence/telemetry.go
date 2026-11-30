@@ -1,0 +1,114 @@
+package evidence
+
+import (
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+// TelemetryIdentity is the common raw-history indexing projection. The
+// bytes, not this projection, are the durable observation and ACK identity.
+type TelemetryIdentity struct {
+	Node       string    `json:"node"`
+	Epoch      string    `json:"epoch"`
+	Resource   string    `json:"resource"`
+	StartedAt  time.Time `json:"started_at"`
+	ObservedAt time.Time `json:"observed_at"`
+}
+
+// TelemetrySample is the set of locally implemented observation types.
+// Existing STL JSON is unchanged; new types share its resource namespace
+// and acquisition fields, not a second envelope or stream.
+type TelemetrySample interface{ telemetrySample() }
+
+func (ManagedLinkEvidence) telemetrySample()     {}
+func (ManagedBackhaulEvidence) telemetrySample() {}
+func (NodeResourceEvidence) telemetrySample()    {}
+
+// TelemetrySampleIdentity selects the actual value type rather than
+// accepting arbitrary JSON from a local producer. Validate its identity
+// without re-decoding large native inventories on the sampling path.
+func TelemetrySampleIdentity(sample TelemetrySample) (TelemetryIdentity, error) {
+	var id TelemetryIdentity
+	var kind string
+	switch v := sample.(type) {
+	case ManagedLinkEvidence:
+		id = TelemetryIdentity{v.Node, v.Epoch, v.Resource, v.StartedAt, v.ObservedAt}
+		kind = protocol.TelemetrySTL
+	case ManagedBackhaulEvidence:
+		id = TelemetryIdentity{v.Node, v.Epoch, v.Resource, v.StartedAt, v.ObservedAt}
+		kind = protocol.TelemetryBackhaul
+	case NodeResourceEvidence:
+		id = TelemetryIdentity{v.Node, v.Epoch, v.Resource, v.StartedAt, v.ObservedAt}
+		kind = protocol.TelemetryNode
+	default:
+		return id, diagnostic.Known("telemetry.sample_type", "validation", errors.New("unsupported local telemetry sample type"))
+	}
+	if protocol.TelemetryKind(id.Resource) != kind {
+		return id, diagnostic.Known("telemetry.sample_type", "validation", errors.New("telemetry sample type and resource mismatch"))
+	}
+	if err := id.validateTime(); err != nil {
+		return id, diagnostic.Known("telemetry.sample_time", "validation", err)
+	}
+	if err := validateSampleShape(sample); err != nil {
+		return id, diagnostic.Known("telemetry.sample_shape", "validation", err)
+	}
+	return id, nil
+}
+
+func (id TelemetryIdentity) validateTime() error {
+	if id.StartedAt.IsZero() || id.ObservedAt.IsZero() {
+		return errors.New("invalid telemetry acquisition time")
+	}
+	return nil
+}
+
+// Validate only the type's actual required shape. This is not a rate or
+// health qualification, and does not reject unknown/partial/gap states.
+func validateSampleShape(sample TelemetrySample) error {
+	switch v := sample.(type) {
+	case ManagedBackhaulEvidence:
+		if v.PeerState != "unmeasured" || v.ServiceState != "unmeasured" {
+			return errors.New("invalid local Backhaul evidence scope")
+		}
+	case NodeResourceEvidence:
+		if v.CPU.State == "" || v.Memory.State == "" || v.Network.State == "" ||
+			v.BootID.State == "" || v.NetworkNamespace.State == "" || v.MountNamespace.State == "" ||
+			v.TimeNamespace.State == "" || v.Filesystems == nil {
+			return errors.New("missing node resource observation states")
+		}
+	}
+	return nil
+}
+
+// ValidatePayload selects the typed decoder after the caller checks the
+// common authenticated identity. Unknown fields are additive; raw bytes
+// and wall-clock regressions are retained. The discriminator is the
+// existing resource key, not another stored kind that could disagree.
+func (id TelemetryIdentity) ValidatePayload(raw []byte) error {
+	if err := id.validateTime(); err != nil {
+		return err
+	}
+	switch protocol.TelemetryKind(id.Resource) {
+	case protocol.TelemetrySTL:
+		var v ManagedLinkEvidence
+		return json.Unmarshal(raw, &v)
+	case protocol.TelemetryBackhaul:
+		var v ManagedBackhaulEvidence
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return err
+		}
+		return validateSampleShape(v)
+	case protocol.TelemetryNode:
+		var v NodeResourceEvidence
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return err
+		}
+		return validateSampleShape(v)
+	default:
+		return errors.New("unsupported telemetry resource kind or identity")
+	}
+}

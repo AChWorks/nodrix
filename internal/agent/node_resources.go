@@ -14,6 +14,7 @@ import (
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/evidence"
+	"github.com/AChWorks/nodrix/internal/protocol"
 	"golang.org/x/sys/unix"
 )
 
@@ -30,7 +31,13 @@ const (
 // paths intentionally request no filesystem reads. No journal transaction,
 // claim, operation lock, external process or network probe is involved.
 func (j *Journal) ObserveNodeResources(ctx context.Context, filesystemPaths []string) (evidence.NodeResourceEvidence, error) {
-	return observeNodeResources(ctx, j.node, j.epoch, filesystemPaths, nodeResourceSource{
+	return observeNativeNodeResources(ctx, j.node, j.epoch, filesystemPaths)
+}
+
+// This helper deliberately has no journal dependency. The collector can
+// isolate one blocked native acquisition without retaining the journal.
+func observeNativeNodeResources(ctx context.Context, node, epoch string, paths []string) (evidence.NodeResourceEvidence, error) {
+	return observeNodeResources(ctx, node, epoch, paths, nodeResourceSource{
 		readFile: os.ReadFile, readlink: os.Readlink, statfs: unix.Statfs, clock: bootTimeNS,
 	})
 }
@@ -126,7 +133,7 @@ func confirmNodeIdentity(ctx context.Context, before evidence.ResourceReading[st
 }
 
 func observeNodeResources(ctx context.Context, node, epoch string, paths []string, source nodeResourceSource) (out evidence.NodeResourceEvidence, err error) {
-	out = evidence.NodeResourceEvidence{Node: node, Epoch: epoch, StartedAt: time.Now().UTC(),
+	out = evidence.NodeResourceEvidence{Node: node, Epoch: epoch, Resource: protocol.TelemetryNodeResource, StartedAt: time.Now().UTC(),
 		Filesystems: []evidence.NodeFilesystemObservation{}}
 	defer func() { out.ObservedAt = time.Now().UTC() }()
 	var failures []error

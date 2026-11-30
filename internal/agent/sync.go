@@ -35,6 +35,9 @@ type Syncer struct {
 	// management cycle; absent/busy telemetry never delays the cycle.
 	telemetryReady   chan struct{}
 	telemetryAllowed atomic.Bool
+	// Advisory peer capabilities from the authenticated poll. A missing
+	// advertisement is not a new admission rule or a version lock.
+	telemetryKinds atomic.Pointer[[]string]
 }
 
 func NewSyncer(j *Journal, c SyncConfig) (*Syncer, error) {
@@ -215,6 +218,7 @@ func (s *Syncer) cycle(ctx context.Context) error {
 	if p.Version != protocol.Version || p.Epoch != s.j.epoch {
 		return diagnostic.Known("controller.poll.verify_identity", "identity_mismatch", errors.New("controller poll identity mismatch"))
 	}
+	s.telemetryKinds.Store(&p.TelemetryKinds)
 	sem := make(chan struct{}, s.c.Parallelism)
 	var wg sync.WaitGroup
 	for _, c := range p.Commands {

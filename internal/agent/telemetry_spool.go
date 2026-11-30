@@ -206,8 +206,12 @@ func trimTelemetry(ctx context.Context, tx *sql.Tx, v *TelemetryStats, target in
 // nil counters, uint64 values, clock windows and retired lineages. It does
 // not infer continuity or rates from publication sequence. Oversized records
 // consume a sequence and increment loss rather than erasing the whole queue.
-func (s *TelemetrySpool) Append(ctx context.Context, sample evidence.ManagedLinkEvidence) (stats TelemetryStats, lost bool, err error) {
-	if sample.Node != s.node || sample.Epoch != s.epoch {
+func (s *TelemetrySpool) Append(ctx context.Context, sample evidence.TelemetrySample) (stats TelemetryStats, lost bool, err error) {
+	id, err := evidence.TelemetrySampleIdentity(sample)
+	if err != nil {
+		return stats, false, err
+	}
+	if id.Node != s.node || id.Epoch != s.epoch {
 		return stats, false, errors.New("foreign telemetry observation")
 	}
 	payload, err := json.Marshal(sample)

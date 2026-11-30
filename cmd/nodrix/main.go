@@ -77,6 +77,7 @@ type backhaulConfig struct {
 
 // Optional internal monitoring settings; omitted means no sampling.
 type telemetryConfig struct {
+	agent.TelemetrySources
 	SampleDelay   duration `json:"sample_delay"`
 	SampleTimeout duration `json:"sample_timeout"`
 	BufferBytes   int64    `json:"buffer_bytes"`
@@ -425,7 +426,7 @@ func runTelemetry(ctx context.Context, j *agent.Journal, c agentConfig, tc telem
 		spool, err := agent.OpenTelemetrySpool(ctx, c.Journal, c.Node, c.Epoch, tc.BufferBytes)
 		if err == nil {
 			defer spool.Close()
-			collector, err := agent.NewTelemetryCollector(j, spool, time.Duration(tc.SampleDelay), time.Duration(tc.SampleTimeout))
+			collector, err := agent.NewTelemetryCollector(j, spool, time.Duration(tc.SampleDelay), time.Duration(tc.SampleTimeout), tc.TelemetrySources)
 			if err != nil {
 				slog.Warn("telemetry collector unavailable; local authority remains active", "node", c.Node, "error", err.Error())
 				return

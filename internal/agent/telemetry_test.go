@@ -181,7 +181,7 @@ func TestTelemetryCollectorFairnessAndGap(t *testing.T) {
 	j, a, v, sibling := newCounterTest(t)
 	s := openSpool(t, filepath.Join(t.TempDir(), "journal.db"), 1<<20)
 	defer s.Close()
-	c, err := NewTelemetryCollector(j, s, time.Millisecond, time.Second)
+	c, err := NewTelemetryCollector(j, s, time.Millisecond, time.Second, TelemetrySources{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +243,7 @@ func TestTelemetryCollectorTimeoutStored(t *testing.T) {
 	ctx := context.Background()
 	s := openSpool(t, filepath.Join(t.TempDir(), "journal.db"), 1<<20)
 	defer s.Close()
-	c, err := NewTelemetryCollector(j, s, time.Millisecond, 200*time.Millisecond)
+	c, err := NewTelemetryCollector(j, s, time.Millisecond, 200*time.Millisecond, TelemetrySources{})
 	if err != nil {
 		t.Fatal(err)
 	}
