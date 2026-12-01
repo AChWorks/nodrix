@@ -103,22 +103,35 @@ type agentConfig struct {
 	Telemetry        json.RawMessage `json:"telemetry,omitempty"`
 }
 
-func config(path string, out any) error {
+func openConfig(path string) (*os.File, error) {
 	if !filepath.IsAbs(path) {
-		return errors.New("absolute config path required")
+		return nil, errors.New("absolute config path required")
 	}
-	st, e := os.Lstat(path)
+	// Check the opened file rather than a separate path lookup, so a
+	// replacement between validation and reading cannot change the source.
+	f, e := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if e != nil {
-		return e
+		return nil, e
 	}
-	if !st.Mode().IsRegular() || st.Mode().Perm()&0022 != 0 {
-		return errors.New("config file must be regular and not writable by other users")
+	st, e := f.Stat()
+	if e == nil && (!st.Mode().IsRegular() || st.Mode().Perm()&0022 != 0) {
+		e = errors.New("config file must be regular and not writable by other users")
 	}
-	uid := st.Sys().(*syscall.Stat_t).Uid
-	if uid != 0 && uid != uint32(os.Geteuid()) {
-		return errors.New("unexpected config owner")
+	if e == nil {
+		uid := st.Sys().(*syscall.Stat_t).Uid
+		if uid != 0 && uid != uint32(os.Geteuid()) {
+			e = errors.New("unexpected config owner")
+		}
 	}
-	f, e := os.Open(path)
+	if e != nil {
+		f.Close()
+		return nil, e
+	}
+	return f, nil
+}
+
+func config(path string, out any) error {
+	f, e := openConfig(path)
 	if e != nil {
 		return e
 	}
@@ -176,18 +189,33 @@ func parseRetention(raw json.RawMessage, timeout time.Duration) (*controller.Ret
 	return &p, nil
 }
 
-func tlsConfig(c tlsFiles, server bool) (*tls.Config, error) {
-	pair, e := tls.LoadX509KeyPair(c.Cert, c.Key)
+// loadedTLS binds the exact PEM inputs to the TLS configuration constructed
+// from them. A later read of any configured path is not runtime evidence.
+type loadedTLS struct {
+	config                      *tls.Config
+	certificate, privateKey, ca []byte
+}
+
+func loadTLS(c tlsFiles, server bool) (loadedTLS, error) {
+	cert, e := os.ReadFile(c.Cert)
 	if e != nil {
-		return nil, fmt.Errorf("TLS key/certificate unavailable: %w", e)
+		return loadedTLS{}, fmt.Errorf("TLS key/certificate unavailable: %w", e)
+	}
+	key, e := os.ReadFile(c.Key)
+	if e != nil {
+		return loadedTLS{}, fmt.Errorf("TLS key/certificate unavailable: %w", e)
+	}
+	pair, e := tls.X509KeyPair(cert, key)
+	if e != nil {
+		return loadedTLS{}, fmt.Errorf("TLS key/certificate unavailable: %w", e)
 	}
 	ca, e := os.ReadFile(c.CA)
 	if e != nil {
-		return nil, e
+		return loadedTLS{}, e
 	}
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(ca) {
-		return nil, errors.New("trusted CA certificate required")
+		return loadedTLS{}, errors.New("trusted CA certificate required")
 	}
 	t := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}}
 	if server {
@@ -197,7 +225,12 @@ func tlsConfig(c tlsFiles, server bool) (*tls.Config, error) {
 		t.RootCAs = pool
 		t.ServerName = c.ServerName
 	}
-	return t, nil
+	return loadedTLS{config: t, certificate: cert, privateKey: key, ca: ca}, nil
+}
+
+func tlsConfig(c tlsFiles, server bool) (*tls.Config, error) {
+	loaded, e := loadTLS(c, server)
+	return loaded.config, e
 }
 func bound(handler http.Handler, bytes int64) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -267,22 +300,12 @@ func serve(ctx context.Context, servers []running, worker func(context.Context))
 	return first
 }
 func runController(ctx context.Context, path string) error {
-	var c controllerConfig
-	if e := config(path, &c); e != nil {
-		return e
-	}
-	if c.RequestBytes <= 0 || c.RequestTimeout <= 0 {
-		return errors.New("positive request envelope/time budget required")
-	}
-	t, e := tlsConfig(c.TLS, true)
+	runtime, e := openControllerRuntime(ctx, path)
 	if e != nil {
 		return e
 	}
-	s, e := controller.Open(ctx, c.DSN, c.Epoch)
-	if e != nil {
-		return e // Open supplies safe, staged diagnostics with the causal error retained.
-	}
-	defer s.Close()
+	defer runtime.store.Close()
+	c, t, s := runtime.config, runtime.tls, runtime.store
 	admin, l, e := localapi.Listen(c.Socket, bound(s.Local(time.Duration(c.RequestTimeout)), c.RequestBytes), ownerFunc(c.LocalOwners))
 	if e != nil {
 		return e

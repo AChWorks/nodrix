@@ -108,6 +108,10 @@ def setup(root, lives, pg, name, source_mode=None):
     if source_mode:
         sql += " PASSWORD '" + password + "'"
     sql += ";\nCREATE DATABASE " + db + " OWNER fixture_app;\n"
+    if source_mode:
+        # Reuse the exact private source cluster, but keep the runtime
+        # capture consumer isolated from the existing agent restore matrix.
+        sql += "CREATE DATABASE nodrix_stage_b_test_recovery_runtime OWNER fixture_app;\n"
     checked(str(pg / "psql"), "-X", "-v", "ON_ERROR_STOP=1", "-h", str(sock),
             "-p", str(port), "-U", "fixture_admin", "-d", "postgres", input=sql.encode())
     dsn = f"host={sock} port={port} user=fixture_app dbname={db} sslmode=disable"
@@ -157,6 +161,9 @@ def scenario(mode, pg):
             raise fixture.FixtureInterrupted(interrupted)
         env = os.environ.copy()
         env["NODRIX_TEST_PG_DSN"] = source_dsn
+        env["NODRIX_TEST_RECOVERY_RUNTIME_DSN"] = source_dsn.replace(
+            "dbname=nodrix_stage_b_test_recovery_source",
+            "dbname=nodrix_stage_b_test_recovery_runtime", 1)
         env["NODRIX_TEST_RECOVERY_RESTORE_DSN"] = target_dsn
         env.pop("NODRIX_TEST_RECOVERY_NATIVE_SERVICE", None)
         env.pop("NODRIX_TEST_RECOVERY_NATIVE_SERVICE_FILE", None)
@@ -167,8 +174,8 @@ def scenario(mode, pg):
         # connected source, alongside the complete native restore matrix.
         env["PGGSSENCMODE"] = "prefer"
         p = subprocess.Popen(["go", "test", "-v", "-count=1", "-run",
-                              "^(TestNativeDumpTransportPolicy|TestControllerAgentPostgresTLS)$",
-                              "./internal/controller", "./internal/agent"], env=env)
+                              "^(TestNativeDumpTransportPolicy|TestControllerAgentPostgresTLS|TestNativeLiveRecoverySource)$",
+                              "./internal/controller", "./internal/agent", "./cmd/nodrix"], env=env)
         source.children["go-recovery"] = p
         while p.poll() is None:
             source.check()
