@@ -48,14 +48,36 @@ const (
 	BtoA Direction = "b_to_a"
 )
 
+func (d DirectedRouteIntent) Validate() error {
+	if !d.Node.valid() || d.Fence < 0 || d.Resource.Engine != "route" || d.Resource.Validate() != nil ||
+		(d.PeerLinkID != "" && !protocol.ValidSTLLinkID(d.PeerLinkID)) {
+		return errors.New("invalid native directed route intent")
+	}
+	return nil
+}
+
+// AssessRetainedRoute uses the exact native intent and requires a managed
+// specification digest for a retained publication. The legacy inline
+// assessment still permits a missing digest. Do not mutate retained bytes.
+func (d DirectedRouteIntent) AssessRetainedRoute(sample *ManagedRouteEvidence) (DirectionAssessment, error) {
+	if err := d.Validate(); err != nil {
+		return DirectionAssessment{}, err
+	}
+	if sample != nil && sample.Reason == "" && !protocol.ValidDigest(sample.SpecSHA256) {
+		copy := *sample
+		copy.Reason = "route_specification_digest_unqualified"
+		sample = &copy
+	}
+	return assessDirection(d, sample), nil
+}
+
 func (p NativeL3Pair) Validate() error {
 	if !protocol.ValidID(p.ID) {
 		return errors.New("invalid pair identity")
 	}
 	for _, d := range []DirectedRouteIntent{p.AtoB, p.BtoA} {
-		if !d.Node.valid() || d.Fence < 0 || d.Resource.Engine != "route" || d.Resource.Validate() != nil ||
-			(d.PeerLinkID != "" && !protocol.ValidSTLLinkID(d.PeerLinkID)) {
-			return errors.New("invalid native directed route intent")
+		if err := d.Validate(); err != nil {
+			return err
 		}
 	}
 	a, b := p.AtoB.Resource.Route, p.BtoA.Resource.Route

@@ -11,20 +11,29 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// RuntimeSelection concerns only the retained snapshot for an exact
+// RetainedSelection concerns only the retained snapshot for an exact
 // resource, not uninterrupted sampling, the presently active authority
 // revision, or live peer/service health. Candidate is an independent
 // exact observation even when incomparable history prevents selection.
+type RetainedSelection struct {
+	SnapshotAt                    time.Time
+	RetainedCount, UnorderedCount int64
+	NodeEnrolled, NodeRevoked     bool
+	State, Reason                 string
+	ContinuityState               string
+}
+
+// RuntimeSelection preserves the existing local runtime and JSON projection.
 type RuntimeSelection struct {
-	Expectation                                         evidence.RuntimeExpectation
-	SnapshotAt                                          time.Time
-	RetainedCount, UnorderedCount                       int64
-	NodeEnrolled, NodeRevoked                           bool
-	State, Reason                                       string
+	Expectation evidence.RuntimeExpectation
+	RetainedSelection
 	Candidate                                           *RuntimeObservationHealth
 	SelectedRecentLocalState, SelectedRecentLocalReason string
-	ContinuityState                                     string
 }
+
+// Only the complete retained resource scope participates in ordering.
+// Expected specification/fence qualifies the result, never filters history.
+type retainedScope struct{ Node, Epoch, Resource string }
 
 // A missing or unqualified elapsed bound is -1, not zero. Only the
 // shared same-Store HMAC clock and authenticated serial collector
@@ -203,7 +212,7 @@ func (f runtimeFrontier) selectHead() (p runtimePosition, state, reason string) 
 	return p, state, reason
 }
 
-func (s *Store) runtimePositionAt(e evidence.RuntimeExpectation, ref CounterObservationRef, id evidence.TelemetryIdentity, receipt string, now int64, clockOK bool) runtimePosition {
+func (s *Store) runtimePositionAt(e retainedScope, ref CounterObservationRef, id evidence.TelemetryIdentity, receipt string, now int64, clockOK bool) runtimePosition {
 	p := runtimePosition{ref: ref, order: id.RuntimeOrder, before: -1, after: -1}
 	if !clockOK || now < 0 {
 		return p
@@ -237,14 +246,38 @@ func (s *Store) ReadRuntimeSelection(ctx context.Context, e evidence.RuntimeExpe
 }
 
 func readRuntimeSelection[T evidence.TelemetrySample](ctx context.Context, s *Store, e evidence.RuntimeExpectation, sourceMaxAge, receiptMaxAge time.Duration) (RuntimeSelection, error) {
-	out := RuntimeSelection{Expectation: e, SelectedRecentLocalState: "unknown", SelectedRecentLocalReason: "retained_selection_unqualified", ContinuityState: "unmeasured"}
+	scope := retainedScope{e.Node, e.Epoch, e.Resource}
+	selection, candidate, err := readRetainedSelection[T](ctx, s, scope, sourceMaxAge, receiptMaxAge)
+	if err != nil {
+		return RuntimeSelection{}, err
+	}
+	out := RuntimeSelection{Expectation: e, RetainedSelection: selection, SelectedRecentLocalState: "unknown", SelectedRecentLocalReason: "retained_selection_unqualified"}
+	if candidate == nil {
+		return out, ctx.Err()
+	}
+	health, err := assessRuntimeObservation(*candidate, e)
+	if err != nil {
+		return RuntimeSelection{}, err
+	}
+	out.Candidate = &health
+	if selection.State == "unique_retained" {
+		out.SelectedRecentLocalState, out.SelectedRecentLocalReason = health.RecentLocalState, health.RecentLocalReason
+	}
+	return out, ctx.Err()
+}
+
+// Both runtime and directed route consumers use the same complete-scope
+// snapshot, causal proof and exact publication read. No extra history index,
+// store or per-candidate revision filtering is introduced.
+func readRetainedSelection[T evidence.TelemetrySample](ctx context.Context, s *Store, e retainedScope, sourceMaxAge, receiptMaxAge time.Duration) (RetainedSelection, *SourceObservationAssessment, error) {
+	out := RetainedSelection{ContinuityState: "unmeasured"}
 	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return RuntimeSelection{}, diagnostic.Wrap("runtime_selection.begin", err)
+		return RetainedSelection{}, nil, diagnostic.Wrap("runtime_selection.begin", err)
 	}
 	defer tx.Rollback(ctx)
 	if err = tx.QueryRow(ctx, "SELECT enrolled,revoked,clock_timestamp() FROM nodes WHERE id=$1", e.Node).Scan(&out.NodeEnrolled, &out.NodeRevoked, &out.SnapshotAt); err != nil {
-		return RuntimeSelection{}, diagnostic.Wrap("runtime_selection.read_node", err)
+		return RetainedSelection{}, nil, diagnostic.Wrap("runtime_selection.read_node", err)
 	}
 	var now int64
 	var clockOK bool
@@ -254,60 +287,52 @@ func readRuntimeSelection[T evidence.TelemetrySample](ctx context.Context, s *St
 	rows, err := tx.Query(ctx, `SELECT stream,sequence,received_at,payload_sha256,COALESCE(receipt_clock,''),payload
 FROM telemetry_observations WHERE node=$1 AND epoch=$2 AND resource=$3`, e.Node, e.Epoch, e.Resource)
 	if err != nil {
-		return RuntimeSelection{}, diagnostic.Wrap("runtime_selection.query", err)
+		return RetainedSelection{}, nil, diagnostic.Wrap("runtime_selection.query", err)
 	}
 	defer rows.Close()
 	var f runtimeFrontier
 	for rows.Next() {
 		if err = ctx.Err(); err != nil {
-			return RuntimeSelection{}, err
+			return RetainedSelection{}, nil, err
 		}
 		var ref CounterObservationRef
 		var receipt string
 		var raw []byte
 		if err = rows.Scan(&ref.Stream, &ref.Sequence, &ref.ReceivedAt, &ref.PayloadSHA256, &receipt, &raw); err != nil {
-			return RuntimeSelection{}, diagnostic.Wrap("runtime_selection.scan", err)
+			return RetainedSelection{}, nil, diagnostic.Wrap("runtime_selection.scan", err)
 		}
 		id, err := evidence.DecodeRetainedIdentity(e.Node, e.Epoch, e.Resource, ref, raw)
 		if err != nil {
-			return RuntimeSelection{}, err
+			return RetainedSelection{}, nil, err
 		}
 		f.add(s.runtimePositionAt(e, ref, id, receipt, now, clockOK))
 	}
 	rows.Close()
 	if err = rows.Err(); err != nil {
-		return RuntimeSelection{}, diagnostic.Wrap("runtime_selection.iterate", err)
+		return RetainedSelection{}, nil, diagnostic.Wrap("runtime_selection.iterate", err)
 	}
 	out.RetainedCount, out.UnorderedCount = f.retained, f.unordered
 	pos, state, reason := f.selectHead()
 	out.State, out.Reason = state, reason
 	if state != "unique_retained" && state != "partial_retained" {
 		if err = tx.Commit(ctx); err != nil {
-			return RuntimeSelection{}, diagnostic.Wrap("runtime_selection.commit_snapshot", err)
+			return RetainedSelection{}, nil, diagnostic.Wrap("runtime_selection.commit_snapshot", err)
 		}
-		return out, ctx.Err()
+		return out, nil, ctx.Err()
 	}
 	var raw []byte
 	var receipt string
 	if err = tx.QueryRow(ctx, `SELECT payload,COALESCE(receipt_clock,'') FROM telemetry_observations
 WHERE node=$1 AND epoch=$2 AND resource=$3 AND stream=$4 AND sequence=$5`, e.Node, e.Epoch, e.Resource, pos.ref.Stream, pos.ref.Sequence).Scan(&raw, &receipt); err != nil {
-		return RuntimeSelection{}, diagnostic.Wrap("runtime_selection.read_selected", err)
+		return RetainedSelection{}, nil, diagnostic.Wrap("runtime_selection.read_selected", err)
 	}
 	if err = tx.Commit(ctx); err != nil {
-		return RuntimeSelection{}, diagnostic.Wrap("runtime_selection.commit_snapshot", err)
+		return RetainedSelection{}, nil, diagnostic.Wrap("runtime_selection.commit_snapshot", err)
 	}
 	q := SourceObservationQuery{Node: e.Node, Epoch: e.Epoch, Resource: e.Resource, Stream: pos.ref.Stream, Sequence: pos.ref.Sequence, PayloadSHA256: pos.ref.PayloadSHA256}
 	v, err := qualifySourceObservation[T](ctx, s, SourceObservationAssessment{Query: q, NodeEnrolled: out.NodeEnrolled, NodeRevoked: out.NodeRevoked}, pos.ref, raw, receipt, out.SnapshotAt, sourceMaxAge, receiptMaxAge)
 	if err != nil {
-		return RuntimeSelection{}, err
+		return RetainedSelection{}, nil, err
 	}
-	health, err := assessRuntimeObservation(v, e)
-	if err != nil {
-		return RuntimeSelection{}, err
-	}
-	out.Candidate = &health
-	if state == "unique_retained" {
-		out.SelectedRecentLocalState, out.SelectedRecentLocalReason = health.RecentLocalState, health.RecentLocalReason
-	}
-	return out, ctx.Err()
+	return out, &v, ctx.Err()
 }

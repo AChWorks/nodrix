@@ -106,6 +106,9 @@ func testRetainedRouteMonitoring(t *testing.T, ctx context.Context, s *controlle
 			t.Fatal("source freshness and identity", source)
 		}
 	}
+	t.Run("retained_head_selection", func(t *testing.T) {
+		testDirectedRouteSelection(t, ctx, s, a, b, q, capture, f.sample, r.sample)
+	})
 	// Exact retained selection remains historical when the acquisition is stale.
 	stale := q
 	stale.SourceMaxAge = time.Nanosecond
