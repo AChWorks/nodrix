@@ -211,17 +211,19 @@ func testDirectedRouteSelection(t *testing.T, ctx context.Context, s *controller
 		report.Service.State != "failed_attempt" || report.ExactPeer == nil {
 		t.Fatal("partial route erased independent evidence", report, err)
 	}
-	// Old clock after Controller restart remains unknown, including a
-	// single retained row with otherwise valid native evidence.
+	// Same-domain Controller reopen retains the original causal proof.
+	// A missing earlier receipt still prevents a unique route head.
 	reopened, err := controller.Open(ctx, os.Getenv("NODRIX_TEST_PG_DSN"), want.Node.Epoch)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer reopened.Close()
-	got = check(reopened, q.Path.Pair.BtoA, time.Hour, "unique_retained", q.Path.ReverseRef.PayloadSHA256, "unknown")
-	if got.Candidate.Source.State != "unknown" || got.CandidateAssessment.State != "selected" {
-		t.Fatal("restart freshened old native evidence", got)
+	got = check(reopened, q.Path.Pair.BtoA, time.Hour, "unique_retained", q.Path.ReverseRef.PayloadSHA256, "selected")
+	if got.Candidate.Source.State != "recent" || got.CandidateAssessment.State != "selected" {
+		t.Fatal("same-domain reopen lost original route proof", got)
 	}
+	check(reopened, q.Path.Pair.BtoA, time.Nanosecond, "unique_retained", q.Path.ReverseRef.PayloadSHA256, "unknown")
+	check(reopened, want, time.Hour, "partial_retained", p.PayloadSHA256, "unknown")
 	// Revoked enrollment may retain historical evidence but not recent qualification.
 	if _, err = db.Exec(ctx, "UPDATE nodes SET revoked=true WHERE id=$1", b.id); err != nil {
 		t.Fatal(err)
