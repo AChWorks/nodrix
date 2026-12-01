@@ -32,19 +32,21 @@ def make_tls(root):
     ca, ca_key = root / "pg-ca.pem", root / "pg-ca.key"
     cert, key, csr, extensions = (
         root / name for name in ("pg-server.pem", "pg-server.key", "pg-server.csr", "pg-server.ext"))
-    checked("openssl", "req", "-x509", "-newkey", "ed25519", "-nodes", "-days", "1",
+    # Use SHA-256 certificate signatures for tls-server-end-point;
+    # pgx does not support Ed25519 for required SCRAM channel binding.
+    checked("openssl", "req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes", "-days", "1",
             "-subj", "/CN=Disposable recovery database CA",
             "-addext", "basicConstraints=critical,CA:TRUE",
             "-addext", "keyUsage=critical,keyCertSign",
             "-keyout", str(ca_key), "-out", str(ca))
-    checked("openssl", "req", "-new", "-newkey", "ed25519", "-nodes",
+    checked("openssl", "req", "-new", "-newkey", "rsa:2048", "-sha256", "-nodes",
             "-subj", "/CN=127.0.0.1", "-keyout", str(key), "-out", str(csr))
     extensions.write_text("basicConstraints=critical,CA:FALSE\n"
                           "keyUsage=critical,digitalSignature\n"
                           "extendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\n")
     checked("openssl", "x509", "-req", "-in", str(csr), "-CA", str(ca),
             "-CAkey", str(ca_key), "-set_serial", str(secrets.randbits(120)),
-            "-days", "1", "-extfile", str(extensions), "-out", str(cert))
+            "-days", "1", "-sha256", "-extfile", str(extensions), "-out", str(cert))
     key.chmod(0o600)
     return ca, cert, key
 
