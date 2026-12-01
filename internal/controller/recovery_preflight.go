@@ -15,10 +15,11 @@ import (
 // manifest; the existing external requirements remain unresolved.
 // A nil Target means no successful destination observation was made.
 type RestorePreview struct {
-	Source             recovery.Manifest `json:"source"`
-	SourceCatalogState string            `json:"source_catalog_state"`
-	Target             *RestoreTarget    `json:"target,omitempty"`
-	Properties         []RestoreProperty `json:"properties"`
+	Source             recovery.Manifest         `json:"source"`
+	SourceCatalogState string                    `json:"source_catalog_state"`
+	Target             *RestoreTarget            `json:"target,omitempty"`
+	Properties         []RestoreProperty         `json:"properties"`
+	Native             *RestoreNativeObservation `json:"native,omitempty"`
 }
 
 // RestoreTarget is a read-only observation of one explicitly selected
@@ -177,6 +178,14 @@ func PreviewRecoveryTarget(ctx context.Context, path string, target *pgx.ConnCon
 	if err != nil {
 		return RestorePreview{}, err
 	}
+	return PreviewVerifiedRecoveryTarget(ctx, m, target, nil)
+}
+
+// PreviewVerifiedRecoveryTarget reuses target preflight when a trusted local
+// caller has already verified the exact archive and needs its private material.
+// The manifest supplies catalog names only, never connection settings.
+// This is still an observation, not a restore or writer-activation capability.
+func PreviewVerifiedRecoveryTarget(ctx context.Context, m recovery.Manifest, target *pgx.ConnConfig, native *RestoreNativeProfile) (RestorePreview, error) {
 	state, source := restoreSourceCatalog(m)
 	preview := RestorePreview{Source: m, SourceCatalogState: state}
 	if target == nil {
@@ -205,6 +214,17 @@ func PreviewRecoveryTarget(ctx context.Context, path string, target *pgx.ConnCon
 	preview.Target = t
 	if source != nil {
 		preview.Properties = compareRestoreProperties(source.DatabaseProperties, t.DatabaseProperties)
+	}
+	if native != nil {
+		observation, err := observeNativeRestoreConnection(ctx, conn, t, *native)
+		if err != nil {
+			d := diagnostic.Describe(err)
+			observation = RestoreNativeObservation{State: "failed", ObservedAt: time.Now().UTC(), Stage: d.Stage, Class: d.Class, SQLState: d.SQLState}
+		}
+		preview.Native = &observation
+		if ctx.Err() != nil {
+			return preview, diagnostic.Wrap("recovery.preview.native_canceled", ctx.Err())
+		}
 	}
 	return preview, nil
 }

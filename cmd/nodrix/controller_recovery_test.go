@@ -322,8 +322,17 @@ func testNativeRuntimeRecovery(t *testing.T, env, database string, unavailable b
 		ServiceFile: os.Getenv("NODRIX_TEST_RECOVERY_NATIVE_SERVICE_FILE"),
 	}
 	archive := filepath.Join(dir, "runtime-recovery.zip")
+	var references []recovery.ExternalReference
+	expectedVersion := recovery.FormatVersion
+	if !unavailable {
+		references = []recovery.ExternalReference{
+			{Scope: recovery.ReferenceDatabaseConnection, Locator: "fixture-private-db-recovery-reference"},
+			{Scope: recovery.ReferenceCASigning, Locator: "fixture-private-signer-reference"},
+		}
+		expectedVersion = recovery.ReferenceFormatVersion
+	}
 	start := time.Now()
-	m, err := r.createRecoveryBundle(ctx, archive, profile)
+	m, err := r.createRecoveryBundle(ctx, archive, profile, references...)
 	if err != nil {
 		t.Fatal(diagnostic.Wrap("fixture.runtime.backup", err))
 	}
@@ -334,7 +343,7 @@ func testNativeRuntimeRecovery(t *testing.T, env, database string, unavailable b
 		t.Fatal("runtime recovery manifest mismatch", err)
 	}
 	deps := inspected.Snapshot.Dependencies
-	if inspected.Version != recovery.FormatVersion || deps == nil ||
+	if inspected.Version != expectedVersion || deps == nil ||
 		deps.Connection.Login != cfg.User || deps.Connection.EffectiveRole != cfg.User {
 		t.Fatal("source connection dependency identity missing")
 	}
@@ -393,6 +402,15 @@ func testNativeRuntimeRecovery(t *testing.T, env, database string, unavailable b
 		}
 	}
 	t.Log("RECOVERY_REBOUND_CONFIGURATION_PASS")
+	if references != nil {
+		raw, err := os.ReadFile(filepath.Join(stageDir, recovery.ReferencesMember))
+		var actual []recovery.ExternalReference
+		if err != nil || json.Unmarshal(raw, &actual) != nil || !reflect.DeepEqual(actual, references) ||
+			bytes.Contains(manifestBytes, []byte("fixture-private-db-recovery-reference")) {
+			t.Fatal("private external reference preservation or manifest disclosure")
+		}
+		t.Log("RECOVERY_REFERENCE_V3_NATIVE_SOURCE_PASS")
+	}
 	if targetDSN := os.Getenv("NODRIX_TEST_RECOVERY_PREVIEW_DSN"); targetDSN != "" {
 		target, err := pgx.ParseConfig(targetDSN)
 		if err != nil || target.Database != "nodrix_stage_b_test_recovery_preview" || !filepath.IsAbs(target.Host) {
@@ -410,6 +428,14 @@ func testNativeRuntimeRecovery(t *testing.T, env, database string, unavailable b
 				t.Fatal("unavailable source catalog represented as known empty")
 			}
 			t.Log("RESTORE_PREFLIGHT_UNKNOWN_SOURCE_PASS")
+			targetBinding := binding
+			targetBinding.DSN = targetDSN
+			report, err := previewControllerRecovery(ctx, archive, recoveryReconciliationInput{Binding: &targetBinding, ObserveDatabase: true})
+			if err != nil || report.Target == nil || report.ReferenceState != "not_declared_in_archive" {
+				t.Fatal("unknown source inventory lost destination observation", err)
+			}
+			recoveryFindingFor(t, report, "database_catalog", "unresolved")
+			recoveryFindingFor(t, report, "database_occupancy", "reconciliation_required")
 		} else {
 			if preview.SourceCatalogState != "observed" ||
 				!slices.ContainsFunc(preview.Target.Roles, func(role controller.RestoreRole) bool {
@@ -427,6 +453,7 @@ func testNativeRuntimeRecovery(t *testing.T, env, database string, unavailable b
 				t.Fatal("missing real cluster globals or database property differences not reported")
 			}
 			t.Log("RESTORE_PREFLIGHT_MISSING_DEPENDENCIES_PASS")
+			testNativeDestinationReconciliation(t, ctx, archive, first, targetDSN, binding)
 			legacyPath := filepath.Join(dir, "historical-v1.zip")
 			writeLegacyRecoveryFixture(t, archive, legacyPath, inspected)
 			legacy, err := controller.PreviewRecoveryTarget(ctx, legacyPath, target)
@@ -443,6 +470,15 @@ func testNativeRuntimeRecovery(t *testing.T, env, database string, unavailable b
 			}
 			assertControllerStage(t, legacyStage, first, binding)
 			t.Log("RECOVERY_STAGING_V1_PASS")
+			targetBinding := binding
+			targetBinding.DSN = targetDSN
+			report, err := previewControllerRecovery(ctx, legacyPath, recoveryReconciliationInput{Binding: &targetBinding, ObserveDatabase: true})
+			if err != nil || report.Target == nil || report.SourceCatalogState != "legacy_unobserved" ||
+				report.ReferenceState != "not_declared_in_archive" || report.ReferenceCounts != nil {
+				t.Fatal("legacy reconciliation invented dependency evidence or lost target facts", err)
+			}
+			recoveryFindingFor(t, report, "database_catalog", "unresolved")
+			recoveryFindingFor(t, report, "database_occupancy", "reconciliation_required")
 
 			denied, err := pgx.ParseConfig(os.Getenv("NODRIX_TEST_RECOVERY_PREVIEW_DENIED_DSN"))
 			if err != nil || denied.Database != "nodrix_stage_b_test_recovery_preview_denied" ||
@@ -524,7 +560,7 @@ func writeLegacyRecoveryFixture(t *testing.T, src, dst string, manifest recovery
 	defer f.Close()
 	w := zip.NewWriter(f)
 	for _, entry := range z.File {
-		if entry.Name != recovery.ManifestMember {
+		if entry.Name != recovery.ManifestMember && entry.Name != recovery.ReferencesMember {
 			if err := w.Copy(entry); err != nil {
 				t.Fatal(err)
 			}
@@ -532,6 +568,9 @@ func writeLegacyRecoveryFixture(t *testing.T, src, dst string, manifest recovery
 	}
 	manifest.Version = recovery.LegacyFormatVersion
 	manifest.Snapshot.Dependencies = nil
+	if last := len(manifest.Components) - 1; manifest.Components[last].Name == recovery.ReferencesMember {
+		manifest.Components = manifest.Components[:last]
+	}
 	h := &zip.FileHeader{Name: recovery.ManifestMember, Method: zip.Store}
 	h.SetMode(0600)
 	entry, err := w.CreateHeader(h)

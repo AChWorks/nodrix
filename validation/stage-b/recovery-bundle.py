@@ -55,7 +55,7 @@ def quote(value):
     return "'" + str(value).replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
-def setup(root, lives, pg, name, source_mode=None):
+def setup(root, lives, pg, name, source_mode=None, destination_tls=False):
     folder = root / name
     folder.mkdir(mode=0o700)
     life = fixture.Lifetime(folder)
@@ -66,13 +66,14 @@ def setup(root, lives, pg, name, source_mode=None):
             "--auth-local=trust", "--auth-host=reject", "--no-locale", "--encoding=UTF8")
     port = 5432
     ca = None
-    if source_mode:
-        hba = "local all fixture_app scram-sha-256\nlocal all fixture_admin trust\n"
-        if source_mode == "tls":
+    if source_mode or destination_tls:
+        local_auth = "scram-sha-256" if source_mode else "trust"
+        hba = f"local all fixture_app {local_auth}\nlocal all fixture_admin trust\n"
+        if source_mode == "tls" or destination_tls:
             hba += "hostssl all fixture_app 127.0.0.1/32 scram-sha-256\n"
             hba += "hostnossl all all 127.0.0.1/32 reject\n"
         (data / "pg_hba.conf").write_text(hba)
-    if source_mode == "tls":
+    if source_mode == "tls" or destination_tls:
         ca, cert, key = make_tls(folder)
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
@@ -103,9 +104,9 @@ def setup(root, lives, pg, name, source_mode=None):
     db = "nodrix_stage_b_test_recovery_source" if source_mode else "nodrix_stage_b_test_recovery_restore"
     # Synthetic disposable SCRAM credential also exercises native pgpass
     # escaping. It is not printed or passed on a command line.
-    password = secrets.token_hex(18) + ":\\fixture" if source_mode else ""
+    password = secrets.token_hex(18) + ":\\fixture" if source_mode or destination_tls else ""
     sql = "CREATE ROLE fixture_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE"
-    if source_mode:
+    if password:
         sql += " PASSWORD '" + password + "'"
     sql += ";\nCREATE DATABASE " + db + " OWNER fixture_app;\n"
     # These are separate, private cluster globals, not application-owned
@@ -176,9 +177,39 @@ def setup(root, lives, pg, name, source_mode=None):
                            "channel_binding=prefer\ngssencmode=prefer\n"
                            f"sslrootcert={ca}\n")
         profile.chmod(0o600)
+    target_env = {}
+    if destination_tls:
+        # Preserve the existing Unix-socket native restore fixture.
+        # An additional private loopback TLS listener uses its own
+        # independent CA and SCRAM credential for destination preflight.
+        base = (f"host=127.0.0.1 port={port} user=fixture_app "
+                "dbname=nodrix_stage_b_test_recovery_preview "
+                "sslmode=verify-full channel_binding=require ")
+        target_env["NODRIX_TEST_RECOVERY_PREVIEW_TLS_DSN"] = (
+            base + f"sslrootcert={quote(ca)} password={quote(password)}")
+        target_env["NODRIX_TEST_RECOVERY_PREVIEW_BAD_AUTH_DSN"] = (
+            base + f"sslrootcert={quote(ca)} password={quote('fixture-invalid')}")
+        source_ca = root / "source" / "pg-ca.pem"
+        target_env["NODRIX_TEST_RECOVERY_PREVIEW_BAD_CA_DSN"] = (
+            base + f"sslrootcert={quote(source_ca)} password={quote(password)}")
+        # Deliberately mismatched service endpoint and weaker TLS default:
+        # the independently observed destination must win. Wrong native
+        # authentication and native CA remain separate negative cases.
+        target_service = folder / "target-native-service.conf"
+        common = ("host=wrong.invalid\nhostaddr=127.0.0.2\nport=1\n"
+                  "user=wrong_user\ndbname=wrong_db\nsslmode=prefer\n"
+                  "channel_binding=prefer\ngssencmode=prefer\n")
+        target_service.write_text("[fixture-target-native]\n" + common
+                                  + f"sslrootcert={ca}\n"
+                                  + "[fixture-target-bad-auth]\n" + common
+                                  + f"sslrootcert={ca}\npassword=fixture-invalid\n"
+                                  + "[fixture-target-bad-ca]\n" + common
+                                  + f"sslrootcert={source_ca}\n")
+        target_service.chmod(0o600)
+        target_env["NODRIX_TEST_RECOVERY_PREVIEW_NATIVE_FILE"] = str(target_service)
     print("PRIVATE_CLUSTER_READY", name, "pid", life.postgres.pid,
-          "mode", source_mode or "restore", flush=True)
-    return life, dsn, profile
+          "mode", source_mode or ("restore+tls" if destination_tls else "restore"), flush=True)
+    return life, dsn, profile, target_env, port
 
 
 def scenario(mode, pg):
@@ -197,13 +228,17 @@ def scenario(mode, pg):
     old_term = signal.signal(signal.SIGTERM, interrupt)
     old_int = signal.signal(signal.SIGINT, interrupt)
     try:
-        source, source_dsn, profile = setup(root, lives, pg, "source", mode)
+        source, source_dsn, profile, _, _ = setup(root, lives, pg, "source", mode)
         if interrupted:
             raise fixture.FixtureInterrupted(interrupted)
-        target, target_dsn, _ = setup(root, lives, pg, "target")
+        target, target_dsn, _, target_env, target_port = setup(root, lives, pg, "target", destination_tls=mode == "tls")
         if interrupted:
             raise fixture.FixtureInterrupted(interrupted)
         env = os.environ.copy()
+        for key in ("NODRIX_TEST_RECOVERY_PREVIEW_TLS_DSN", "NODRIX_TEST_RECOVERY_PREVIEW_BAD_AUTH_DSN",
+                    "NODRIX_TEST_RECOVERY_PREVIEW_BAD_CA_DSN", "NODRIX_TEST_RECOVERY_PREVIEW_NATIVE_FILE"):
+            env.pop(key, None)
+        env.update(target_env)
         env["NODRIX_TEST_PG_DSN"] = source_dsn
         env["NODRIX_TEST_RECOVERY_RUNTIME_DSN"] = source_dsn.replace(
             "dbname=nodrix_stage_b_test_recovery_source",
@@ -240,7 +275,7 @@ def scenario(mode, pg):
         if interrupted:
             raise fixture.FixtureInterrupted(interrupted)
         protected = checked(str(pg / "psql"), "-X", "-At", "-v", "ON_ERROR_STOP=1",
-                            "-h", str(target.root / "pgsock"), "-p", "5432", "-U", "fixture_admin",
+                            "-h", str(target.root / "pgsock"), "-p", str(target_port), "-U", "fixture_admin",
                             "-d", "nodrix_stage_b_test_recovery_preview",
                             input=b"SELECT value FROM unrelated.evidence; SELECT to_regclass('public.controller_identity') IS NULL;")
         if protected.strip().splitlines() != [b"314", b"t"]:

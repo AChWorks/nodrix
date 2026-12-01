@@ -247,7 +247,7 @@ func nativeDumpConnection(conn *pgx.Conn, database, user string, profile NativeD
 		parts = appendPGSetting(parts, "host", host)
 		parts = appendPGSetting(parts, "hostaddr", ip)
 	default:
-		return "", diagnostic.Known("recovery.native_endpoint", "configuration", errors.New("native PostgreSQL backup requires a connected Unix or TCP endpoint"))
+		return "", diagnostic.Known("recovery.native_endpoint", "configuration", errors.New("native PostgreSQL operation requires a connected Unix or TCP endpoint"))
 	}
 	parts = appendPGSetting(parts, "port", strconv.Itoa(port))
 	parts = appendPGSetting(parts, "sslmode", mode)
@@ -305,7 +305,7 @@ func nativePasswordFile(user, password string) (*os.File, error) {
 		return nil, diagnostic.Wrap("recovery.unlink_password_file", err)
 	}
 	// This file is inherited only by one native invocation already
-	// pinned to the exact source endpoint, database and user.
+	// pinned to the exact observed endpoint, database and user.
 	if _, err = fmt.Fprintf(f, "*:*:*:%s:%s\n", escapePGPass(user), escapePGPass(password)); err != nil {
 		f.Close()
 		return nil, diagnostic.Wrap("recovery.write_password_file", err)
@@ -339,6 +339,32 @@ func nativeDumpEnv(profile NativeDumpProfile) []string {
 	return env
 }
 
+// prepareNativeRecoveryConnection binds a native client invocation to an
+// already observed connection. The caller owns the returned inherited file.
+// Never build these arguments from archive-selected settings.
+func prepareNativeRecoveryConnection(conn *pgx.Conn, database, user string, profile NativeDumpProfile) (string, *os.File, error) {
+	settings, err := nativeProfileSettings(profile)
+	if err != nil {
+		return "", nil, err
+	}
+	connection, err := nativeDumpConnection(conn, database, user, profile, settings)
+	if err != nil {
+		return "", nil, err
+	}
+	var pass *os.File
+	// Explicit native password or password-file choices take precedence.
+	if settings["password"] == "" && settings["passfile"] == "" {
+		pass, err = nativePasswordFile(user, conn.Config().Password)
+		if err != nil {
+			return "", nil, err
+		}
+		if pass != nil {
+			connection += " passfile='/proc/self/fd/3'"
+		}
+	}
+	return connection, pass, nil
+}
+
 func runNativeDump(ctx context.Context, conn *pgx.Conn, database, user, role, snapshot string, profile NativeDumpProfile, w io.Writer) error {
 	executable := profile.Executable
 	if executable == "" {
@@ -348,25 +374,12 @@ func runNativeDump(ctx context.Context, conn *pgx.Conn, database, user, role, sn
 	if err != nil {
 		return diagnostic.WithDetail("recovery.find_pg_dump", "configuration", "compatible PostgreSQL pg_dump executable is required", err)
 	}
-	settings, err := nativeProfileSettings(profile)
+	connection, pass, err := prepareNativeRecoveryConnection(conn, database, user, profile)
 	if err != nil {
 		return err
 	}
-	connection, err := nativeDumpConnection(conn, database, user, profile, settings)
-	if err != nil {
-		return err
-	}
-	var pass *os.File
-	// Explicit native password or password-file choices take precedence.
-	if settings["password"] == "" && settings["passfile"] == "" {
-		pass, err = nativePasswordFile(user, conn.Config().Password)
-		if err != nil {
-			return err
-		}
-		if pass != nil {
-			defer pass.Close()
-			connection += " passfile='/proc/self/fd/3'"
-		}
+	if pass != nil {
+		defer pass.Close()
 	}
 	args := []string{"--no-password", "--format=custom", "--snapshot=" + snapshot, "--dbname=" + connection}
 	// Pin the source's effective role even if a native service includes

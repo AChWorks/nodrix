@@ -24,14 +24,16 @@ import (
 )
 
 const (
-	LegacyFormatVersion = 1
-	FormatVersion       = 2
-	ManifestMember      = "manifest.json"
-	DatabaseMember      = "database.dump"
-	ConfigMember        = "controller.json"
-	CertMember          = "tls/certificate.pem"
-	KeyMember           = "tls/private-key.pem"
-	CAMember            = "tls/client-ca.pem"
+	LegacyFormatVersion    = 1
+	FormatVersion          = 2 // Original dependency-inventory format.
+	ReferenceFormatVersion = 3
+	ManifestMember         = "manifest.json"
+	DatabaseMember         = "database.dump"
+	ReferencesMember       = "external-references.json"
+	ConfigMember           = "controller.json"
+	CertMember             = "tls/certificate.pem"
+	KeyMember              = "tls/private-key.pem"
+	CAMember               = "tls/client-ca.pem"
 )
 
 // Snapshot describes the full native database snapshot, not a point-in-time
@@ -65,6 +67,7 @@ type Manifest struct {
 // In particular, it is not appropriate to silently omit inaccessible keys.
 type Material struct {
 	Config, Certificate, PrivateKey, ClientCA []byte
+	References                                []ExternalReference `json:"-"`
 }
 
 func externalRequirements() []string {
@@ -77,8 +80,12 @@ func externalRequirements() []string {
 	}
 }
 
-func componentNames() []string {
-	return []string{ConfigMember, CertMember, KeyMember, CAMember, DatabaseMember}
+func componentNames(version int) []string {
+	names := []string{ConfigMember, CertMember, KeyMember, CAMember, DatabaseMember}
+	if version == ReferenceFormatVersion {
+		names = append(names, ReferencesMember)
+	}
+	return names
 }
 
 func invalid(stage, message string) error {
@@ -167,6 +174,20 @@ func Create(ctx context.Context, destination string, snapshot Snapshot, material
 	if err := validateMaterial(snapshot, material); err != nil {
 		return Manifest{}, err
 	}
+	// References are optional operator declarations, not auto-resolved
+	// secrets or proof that the dependencies can be recovered.
+	version := FormatVersion
+	var references []byte
+	if material.References != nil {
+		if err := validateExternalReferences(material.References); err != nil {
+			return Manifest{}, err
+		}
+		references, err = json.Marshal(material.References)
+		if err != nil {
+			return Manifest{}, diagnostic.Wrap("recovery.encode_references", err)
+		}
+		version = ReferenceFormatVersion
+	}
 	if destination == "" || dump == nil {
 		return Manifest{}, invalid("create", "destination and native snapshot dump are required")
 	}
@@ -204,9 +225,9 @@ func Create(ctx context.Context, destination string, snapshot Snapshot, material
 		}
 	}()
 	z := zip.NewWriter(f)
-	manifest = Manifest{Version: FormatVersion, DatabaseScope: "full_database", Snapshot: snapshot, ExternalRequirements: externalRequirements()}
+	manifest = Manifest{Version: version, DatabaseScope: "full_database", Snapshot: snapshot, ExternalRequirements: externalRequirements()}
 	for i, data := range [][]byte{material.Config, material.Certificate, material.PrivateKey, material.ClientCA} {
-		component, err := writeComponent(ctx, z, componentNames()[i], func(w io.Writer) error {
+		component, err := writeComponent(ctx, z, componentNames(version)[i], func(w io.Writer) error {
 			_, e := w.Write(data)
 			return e
 		})
@@ -220,6 +241,16 @@ func Create(ctx context.Context, destination string, snapshot Snapshot, material
 		return Manifest{}, diagnostic.Wrap("recovery.write_database", err)
 	}
 	manifest.Components = append(manifest.Components, component)
+	if version == ReferenceFormatVersion {
+		component, err := writeComponent(ctx, z, ReferencesMember, func(w io.Writer) error {
+			_, err := w.Write(references)
+			return err
+		})
+		if err != nil {
+			return Manifest{}, diagnostic.Wrap("recovery.write_references", err)
+		}
+		manifest.Components = append(manifest.Components, component)
+	}
 	if _, err := writeComponent(ctx, z, ManifestMember, func(w io.Writer) error { return json.NewEncoder(w).Encode(manifest) }); err != nil {
 		return Manifest{}, diagnostic.Wrap("recovery.write_manifest", err)
 	}
@@ -250,7 +281,7 @@ func Create(ctx context.Context, destination string, snapshot Snapshot, material
 }
 
 func validateManifest(m Manifest) error {
-	if (m.Version != LegacyFormatVersion && m.Version != FormatVersion) || m.DatabaseScope != "full_database" {
+	if (m.Version != LegacyFormatVersion && m.Version != FormatVersion && m.Version != ReferenceFormatVersion) || m.DatabaseScope != "full_database" {
 		return invalid("format", "unsupported recovery format or database scope")
 	}
 	if err := validateSnapshot(m.Snapshot); err != nil {
@@ -263,10 +294,10 @@ func validateManifest(m Manifest) error {
 	} else if err := validateDependencies(m.Snapshot.Dependencies); err != nil {
 		return err
 	}
-	if len(m.Components) != len(componentNames()) || len(m.ExternalRequirements) != len(externalRequirements()) {
+	if len(m.Components) != len(componentNames(m.Version)) || len(m.ExternalRequirements) != len(externalRequirements()) {
 		return invalid("manifest", "incomplete recovery component or external requirement inventory")
 	}
-	for i, n := range componentNames() {
+	for i, n := range componentNames(m.Version) {
 		c := m.Components[i]
 		if c.Name != n || c.Bytes == 0 || !protocol.ValidDigest(c.SHA256) {
 			return invalid("manifest", "invalid recovery component identity, size or digest")
@@ -313,6 +344,14 @@ func Inspect(ctx context.Context, path string) (Manifest, error) {
 	return m, err
 }
 
+// InspectMaterial is for trusted, local recovery preparation only. The
+// returned material contains private configuration, keys and references.
+// Never serialize or log it. All members, including the native database
+// stream, are verified from the same open archive before returning.
+func InspectMaterial(ctx context.Context, path string) (Manifest, Material, error) {
+	return verifyArchive(ctx, path, nil)
+}
+
 // verifyArchive owns the opened archive for the whole verification. The
 // optional private staging root receives exactly the bytes being verified,
 // never a second opening of the source or a path selected by archive data.
@@ -336,8 +375,8 @@ func verifyArchive(ctx context.Context, path string, stage *os.Root) (Manifest, 
 	if err != nil {
 		return Manifest{}, Material{}, diagnostic.Wrap("recovery.read_archive", err)
 	}
-	names := append(componentNames(), ManifestMember)
-	if len(z.File) != len(names) {
+	names := append(componentNames(ReferenceFormatVersion), ManifestMember)
+	if len(z.File) != len(names) && len(z.File) != len(names)-1 {
 		return Manifest{}, Material{}, invalid("archive", "unexpected recovery member inventory")
 	}
 	files := make(map[string]*zip.File, len(names))
@@ -355,6 +394,9 @@ func verifyArchive(ctx context.Context, path string, stage *os.Root) (Manifest, 
 			return Manifest{}, Material{}, invalid("archive", "unexpected, duplicate or invalid recovery member")
 		}
 		files[entry.Name] = entry
+	}
+	if files[ManifestMember] == nil {
+		return Manifest{}, Material{}, invalid("archive", "missing recovery manifest")
 	}
 	readManifest := func() (Manifest, error) {
 		r, e := files[ManifestMember].Open()
@@ -384,17 +426,21 @@ func verifyArchive(ctx context.Context, path string, stage *os.Root) (Manifest, 
 	if err := validateManifest(m); err != nil {
 		return Manifest{}, Material{}, err
 	}
+	if len(files) != len(componentNames(m.Version))+1 {
+		return Manifest{}, Material{}, invalid("archive", "member inventory does not match recovery format")
+	}
 	// Configuration and TLS material are needed for semantic identity
 	// verification; only those small runtime configuration objects are
 	// retained. The database archive is streamed without memory scaling.
 	var material Material
-	targets := map[string]*[]byte{ConfigMember: &material.Config, CertMember: &material.Certificate, KeyMember: &material.PrivateKey, CAMember: &material.ClientCA}
+	var references []byte
+	targets := map[string]*[]byte{ConfigMember: &material.Config, CertMember: &material.Certificate, KeyMember: &material.PrivateKey, CAMember: &material.ClientCA, ReferencesMember: &references}
 	for _, c := range m.Components {
 		if err := ctx.Err(); err != nil {
 			return Manifest{}, Material{}, diagnostic.Wrap("recovery.verify_component", err)
 		}
 		entry := files[c.Name]
-		if entry.UncompressedSize64 != c.Bytes {
+		if entry == nil || entry.UncompressedSize64 != c.Bytes {
 			return Manifest{}, Material{}, invalid("component_size", "recovery member size mismatch")
 		}
 		r, err := entry.Open()
@@ -434,6 +480,12 @@ func verifyArchive(ctx context.Context, path string, stage *os.Root) (Manifest, 
 	}
 	if err := validateMaterial(m.Snapshot, material); err != nil {
 		return Manifest{}, Material{}, err
+	}
+	if m.Version == ReferenceFormatVersion {
+		material.References, err = decodeExternalReferences(references)
+		if err != nil {
+			return Manifest{}, Material{}, err
+		}
 	}
 	return m, material, nil
 }
