@@ -63,6 +63,10 @@ func cloneBackhaulSample(v ManagedBackhaulEvidence) ManagedBackhaulEvidence {
 	if r := v.Reading; r != nil {
 		r.MainPID = copyValue(r.MainPID)
 		r.Listeners = copyValue(r.Listeners)
+		r.Peers = copyValue(r.Peers)
+		if r.Peers != nil {
+			r.Peers.Sockets = slices.Clone(r.Peers.Sockets)
+		}
 	}
 	return v
 }

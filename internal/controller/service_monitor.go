@@ -1,0 +1,234 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/evidence"
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+// MonitoringPath supplies separate exact native route observations. They
+// are not a retained telemetry kind or proof that the workload used them.
+type MonitoringPath struct {
+	Pair             evidence.NativeL3Pair
+	Forward, Reverse *evidence.ManagedRouteEvidence
+}
+
+// ExactPeerQuery retains separately addressed observations even when a
+// restart or legacy collector makes a retained head incomparable.
+type ExactPeerQuery struct {
+	Server, Client SourceObservationQuery
+}
+type ExactPeerAssessment struct {
+	Server, Client RuntimeObservationHealth
+	Assessment     evidence.PeerAssessment
+}
+
+type BackhaulMonitoringQuery struct {
+	Intent                                        evidence.BackhaulServiceIntent
+	ManagementMaxAge, SourceMaxAge, ReceiptMaxAge time.Duration
+	// Explicit exact node resource publications, not latest by wall/receipt
+	// order. Optional because collection/admission may be disabled or partial.
+	NodeResources []SourceObservationQuery
+	Links         []evidence.RuntimeExpectation
+	Path          *MonitoringPath
+	ExactPeer     *ExactPeerQuery
+}
+
+type MonitoredNode struct {
+	Management evidence.ManagementHealth
+	Resources  *SourceObservationAssessment
+	Runtime    RuntimeSelection
+}
+
+type MonitoredPath struct {
+	Routes  evidence.PairRouteAssessment
+	Control evidence.BackhaulControlDependency
+}
+
+// BackhaulMonitoringReport is a compositional read, not a global snapshot
+// or a health vote. Independent store reads preserve their own times and
+// exact sources. Runtime, control sockets, management and workload remain
+// distinct, including when they disagree.
+type BackhaulMonitoringReport struct {
+	Scope                                             evidence.ServiceScope
+	Server, Client                                    MonitoredNode
+	Links                                             []RuntimeSelection
+	Peer                                              evidence.PeerAssessment
+	SelectedRecentPeerState, SelectedRecentPeerReason string
+	Service                                           evidence.ServiceWorkloadAssessment
+	Path                                              *MonitoredPath
+	Consistency, ContinuityState                      string
+	ExactPeer                                         *ExactPeerAssessment
+}
+
+func (q BackhaulMonitoringQuery) validate(epoch string) (evidence.ServiceScope, error) {
+	scope, err := q.Intent.Scope()
+	if err != nil {
+		return scope, err
+	}
+	if scope.Server.Epoch != epoch || q.ManagementMaxAge <= 0 || q.SourceMaxAge <= 0 || q.ReceiptMaxAge <= 0 {
+		return scope, errors.New("current epoch and explicit positive freshness policies required")
+	}
+	inScope := func(node, ep string) bool {
+		return ep == epoch && (node == scope.Server.Node || node == scope.Client.Node)
+	}
+	if q.ExactPeer != nil {
+		for _, v := range []struct {
+			q SourceObservationQuery
+			e evidence.RuntimeExpectation
+		}{
+			{q.ExactPeer.Server, scope.Server}, {q.ExactPeer.Client, scope.Client},
+		} {
+			if v.q.Node != v.e.Node || v.q.Epoch != v.e.Epoch || v.q.Resource != v.e.Resource ||
+				!protocol.ValidID(v.q.Stream) || v.q.Sequence <= 0 || !protocol.ValidDigest(v.q.PayloadSHA256) {
+				return scope, errors.New("exact peer publication must match its monitored runtime scope")
+			}
+		}
+	}
+	nodes := map[string]bool{}
+	for _, v := range q.NodeResources {
+		if !inScope(v.Node, v.Epoch) || v.Resource != protocol.TelemetryNodeResource ||
+			!protocol.ValidID(v.Stream) || v.Sequence <= 0 || !protocol.ValidDigest(v.PayloadSHA256) || nodes[v.Node] {
+			return scope, errors.New("exact nonduplicated node resource publication within service scope required")
+		}
+		nodes[v.Node] = true
+	}
+	links := map[[2]string]bool{}
+	for _, v := range q.Links {
+		key := [2]string{v.Node, v.Resource}
+		if !inScope(v.Node, v.Epoch) || v.Validate() != nil || protocol.TelemetryKind(v.Resource) != protocol.TelemetrySTL || links[key] {
+			return scope, errors.New("exact nonduplicated link runtime expectation within service scope required")
+		}
+		links[key] = true
+	}
+	if p := q.Path; p != nil {
+		if err := p.Pair.Validate(); err != nil {
+			return scope, err
+		}
+		if !inScope(p.Pair.AtoB.Node.Node, p.Pair.AtoB.Node.Epoch) || !inScope(p.Pair.BtoA.Node.Node, p.Pair.BtoA.Node.Epoch) {
+			return scope, errors.New("native pair does not match service node scope")
+		}
+	}
+	return scope, nil
+}
+
+func selectedBackhaul(v RuntimeSelection) *evidence.ManagedBackhaulEvidence {
+	if v.Candidate == nil {
+		return nil
+	}
+	got, ok := v.Candidate.Observation.(evidence.ManagedBackhaulEvidence)
+	if !ok {
+		return nil
+	}
+	return &got
+}
+func recentSelected(v RuntimeSelection) bool {
+	return v.State == "unique_retained" && v.Candidate != nil &&
+		v.NodeEnrolled && !v.NodeRevoked && v.Candidate.Source.State == "recent"
+}
+
+// ReadBackhaulMonitoring consumes existing exact sources on demand. It
+// adds no writer lock, collector, network probe, history store, public
+// endpoint or effect admission. The caller owns the context budget and
+// the trusted workload capture. A partially completed read is returned
+// with its error, never silently converted to a healthy or empty report.
+func (s *Store) ReadBackhaulMonitoring(ctx context.Context, q BackhaulMonitoringQuery, capture *evidence.PairedServiceCapture) (BackhaulMonitoringReport, error) {
+	scope, err := q.validate(s.epoch)
+	if err != nil {
+		return BackhaulMonitoringReport{}, diagnostic.Known("service_monitor.validate", "validation", err)
+	}
+	out := BackhaulMonitoringReport{Scope: scope, Consistency: "independent_reads", ContinuityState: "unmeasured",
+		SelectedRecentPeerState: "unknown", SelectedRecentPeerReason: "retained_peer_selection_unqualified",
+		Links: []RuntimeSelection{}}
+	out.Service, err = q.Intent.AssessPairedService(capture)
+	if err != nil {
+		return out, diagnostic.Wrap("service_monitor.workload", err)
+	}
+	out.Peer, err = q.Intent.AssessPeers(nil, nil)
+	if err != nil {
+		return out, diagnostic.Wrap("service_monitor.peer", err)
+	}
+	if p := q.Path; p != nil {
+		r, err := p.Pair.AssessRoutes(p.Forward, p.Reverse)
+		if err != nil {
+			return out, diagnostic.Wrap("service_monitor.routes", err)
+		}
+		b, err := p.Pair.BackhaulControl(
+			evidence.BackhaulControlEnd{Node: q.Intent.Server.Node, Resource: q.Intent.Server.Resource},
+			evidence.BackhaulControlEnd{Node: q.Intent.Client.Node, Resource: q.Intent.Client.Resource})
+		if err != nil {
+			return out, diagnostic.Wrap("service_monitor.control_dependency", err)
+		}
+		out.Path = &MonitoredPath{Routes: r, Control: b}
+	}
+	for _, v := range []struct {
+		e    evidence.RuntimeExpectation
+		node *MonitoredNode
+	}{{scope.Server, &out.Server}, {scope.Client, &out.Client}} {
+		v.node.Management, err = s.ReadManagementHealth(ctx, v.e.Node, q.ManagementMaxAge)
+		if err != nil {
+			return out, diagnostic.Wrap("service_monitor.management", err)
+		}
+		v.node.Runtime, err = s.ReadRuntimeSelection(ctx, v.e, q.SourceMaxAge, q.ReceiptMaxAge)
+		if err != nil {
+			return out, diagnostic.Wrap("service_monitor.runtime", err)
+		}
+	}
+	out.Peer, err = q.Intent.AssessPeers(selectedBackhaul(out.Server.Runtime), selectedBackhaul(out.Client.Runtime))
+	if err != nil {
+		return out, diagnostic.Wrap("service_monitor.peer", err)
+	}
+	if recentSelected(out.Server.Runtime) && recentSelected(out.Client.Runtime) {
+		out.SelectedRecentPeerState, out.SelectedRecentPeerReason = out.Peer.State, out.Peer.Reason
+	}
+	if v := q.ExactPeer; v != nil {
+		read := func(ref SourceObservationQuery, e evidence.RuntimeExpectation, selection RuntimeSelection) (RuntimeObservationHealth, error) {
+			if selection.Candidate != nil && selection.Candidate.Query == ref {
+				return *selection.Candidate, nil
+			}
+			return s.ReadRuntimeObservationHealth(ctx, e, ref, q.SourceMaxAge, q.ReceiptMaxAge)
+		}
+		ex := ExactPeerAssessment{}
+		ex.Server, err = read(v.Server, scope.Server, out.Server.Runtime)
+		if err != nil {
+			return out, diagnostic.Wrap("service_monitor.exact_server", err)
+		}
+		ex.Client, err = read(v.Client, scope.Client, out.Client.Runtime)
+		if err != nil {
+			return out, diagnostic.Wrap("service_monitor.exact_client", err)
+		}
+		server, sok := ex.Server.Observation.(evidence.ManagedBackhaulEvidence)
+		client, cok := ex.Client.Observation.(evidence.ManagedBackhaulEvidence)
+		if !sok || !cok {
+			return out, diagnostic.Known("service_monitor.exact_peer", "integrity", errors.New("unexpected exact runtime observation type"))
+		}
+		ex.Assessment, err = q.Intent.AssessPeers(&server, &client)
+		if err != nil {
+			return out, diagnostic.Wrap("service_monitor.exact_peer", err)
+		}
+		out.ExactPeer = &ex
+	}
+	for _, v := range q.NodeResources {
+		r, err := s.ReadSourceObservation(ctx, v, q.SourceMaxAge, q.ReceiptMaxAge)
+		if err != nil {
+			return out, diagnostic.Wrap("service_monitor.node_resources", err)
+		}
+		if v.Node == scope.Server.Node {
+			out.Server.Resources = &r
+		} else {
+			out.Client.Resources = &r
+		}
+	}
+	for _, v := range q.Links {
+		r, err := s.ReadRuntimeSelection(ctx, v, q.SourceMaxAge, q.ReceiptMaxAge)
+		if err != nil {
+			return out, diagnostic.Wrap("service_monitor.link_runtime", err)
+		}
+		out.Links = append(out.Links, r)
+	}
+	return out, ctx.Err()
+}

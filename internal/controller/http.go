@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/localapi"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
@@ -167,6 +168,31 @@ func (s *Store) Local(requestTimeout time.Duration) http.Handler {
 		defer cancel()
 		page, err := s.streamPage(ctx, r.PathValue("node"), r.URL.RawQuery)
 		s.sendHistoryPage(w, r, page, err)
+	})
+	// Experimental machine consumer on the existing owner-only Unix
+	// socket. No Remote route, new privilege, persisted probe or UI.
+	m.HandleFunc("POST /v1/monitoring/backhaul", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		defer cancel()
+		r = r.WithContext(ctx)
+		var v struct {
+			Query   BackhaulMonitoringQuery        `json:"query"`
+			Capture *evidence.PairedServiceCapture `json:"capture,omitempty"`
+		}
+		if err := localapi.Decode(r, &v); err != nil {
+			s.invalid(w, r, "service_monitor.decode", err, "invalid monitoring request")
+			return
+		}
+		report, err := s.ReadBackhaulMonitoring(ctx, v.Query, v.Capture)
+		if err != nil {
+			if diagnostic.Describe(err).Class == "validation" {
+				s.failure(w, r, http.StatusBadRequest, err, errors.New("invalid monitoring scope or freshness policy"))
+				return
+			}
+			s.failure(w, r, http.StatusUnprocessableEntity, err, errors.New("monitoring read incomplete; inspect Controller diagnostics"))
+			return
+		}
+		localapi.JSON(w, http.StatusOK, report)
 	})
 	return m
 }
