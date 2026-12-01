@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"io"
+	"path/filepath"
+	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/recovery"
@@ -31,12 +34,9 @@ func loadControllerRuntime(path string) (*loadedController, error) {
 	if err != nil {
 		return nil, err
 	}
-	var c controllerConfig
-	if err := decodeConfig(bytes.NewReader(raw), &c); err != nil {
+	c, err := decodeControllerRuntimeConfig(raw)
+	if err != nil {
 		return nil, err
-	}
-	if c.RequestBytes <= 0 || c.RequestTimeout <= 0 {
-		return nil, errors.New("positive request envelope/time budget required")
 	}
 	t, err := loadTLS(c.TLS, true)
 	if err != nil {
@@ -49,6 +49,56 @@ func loadControllerRuntime(path string) (*loadedController, error) {
 			PrivateKey: t.privateKey, ClientCA: t.ca,
 		},
 	}, nil
+}
+
+// Configuration validation is shared by startup and the offline proposed
+// configuration builder. Neither decoding nor rebinding opens a database.
+func decodeControllerRuntimeConfig(raw []byte) (controllerConfig, error) {
+	var c controllerConfig
+	if err := decodeConfig(bytes.NewReader(raw), &c); err != nil {
+		return controllerConfig{}, err
+	}
+	if c.RequestBytes <= 0 || c.RequestTimeout <= 0 {
+		return controllerConfig{}, errors.New("positive request envelope/time budget required")
+	}
+	return c, nil
+}
+
+// controllerRestoreBinding is chosen independently of the archive. All
+// deployment fields below are explicitly replaced, including a caller's
+// choice of environment-based DB settings or no local owner UIDs.
+// This does not prove connectivity, privilege, endpoint/trust compatibility
+// or writer revocation. Those must be reconciled before activation.
+type controllerRestoreBinding struct {
+	DSN, Listen, Socket string
+	LocalOwners         []uint32
+}
+
+func prepareControllerRestoreConfig(original []byte, directory string, binding controllerRestoreBinding) ([]byte, error) {
+	c, err := decodeControllerRuntimeConfig(original)
+	if err != nil {
+		return nil, err
+	}
+	c.DSN, c.Listen, c.Socket = binding.DSN, binding.Listen, binding.Socket
+	c.LocalOwners = binding.LocalOwners
+	c.TLS.Cert = filepath.Join(directory, recovery.CertMember)
+	c.TLS.Key = filepath.Join(directory, recovery.KeyMember)
+	c.TLS.CA = filepath.Join(directory, recovery.CAMember)
+	// The normal decoder expects duration strings. Keep the same schema
+	// and raw optional retention value without adding a second decoder.
+	return json.MarshalIndent(struct {
+		controllerConfig
+		RequestTimeout string `json:"request_timeout"`
+	}{c, time.Duration(c.RequestTimeout).String()}, "", "  ")
+}
+
+// stageControllerRestore prepares files only. The source epoch is retained
+// as recovery evidence, not authority to run another writer. No database
+// connection, listener, service installation or restore occurs here.
+func stageControllerRestore(ctx context.Context, archive, destination string, binding controllerRestoreBinding) (recovery.Manifest, error) {
+	return recovery.Stage(ctx, archive, destination, func(original []byte, directory string) ([]byte, error) {
+		return prepareControllerRestoreConfig(original, directory, binding)
+	})
 }
 
 type controllerRuntime struct {

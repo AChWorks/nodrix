@@ -374,6 +374,25 @@ func testNativeRuntimeRecovery(t *testing.T, env, database string, unavailable b
 			t.Fatal("foreign server reference absent")
 		}
 	}
+	// Explicit independently chosen settings need not be connectable for
+	// offline staging. Deliberately never open a Store using the proposal.
+	binding := controllerRestoreBinding{
+		DSN:    "host=unreachable.invalid dbname=fixture-rebound",
+		Listen: "127.0.0.1:0", Socket: filepath.Join(dir, "replacement.sock"),
+		LocalOwners: []uint32{uint32(os.Getuid()), 12345},
+	}
+	stageDir := filepath.Join(dir, "offline-stage")
+	staged, err := stageControllerRestore(ctx, archive, stageDir, binding)
+	if err != nil || !reflect.DeepEqual(staged, inspected) {
+		t.Fatal("offline staging failed", err)
+	}
+	assertControllerStage(t, stageDir, first, binding)
+	for _, name := range []string{"controller.json", "cert.pem", "key.pem", "ca.pem"} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("offline staging wrote an original deployment path", name)
+		}
+	}
+	t.Log("RECOVERY_REBOUND_CONFIGURATION_PASS")
 	if targetDSN := os.Getenv("NODRIX_TEST_RECOVERY_PREVIEW_DSN"); targetDSN != "" {
 		target, err := pgx.ParseConfig(targetDSN)
 		if err != nil || target.Database != "nodrix_stage_b_test_recovery_preview" || !filepath.IsAbs(target.Host) {
@@ -417,6 +436,13 @@ func testNativeRuntimeRecovery(t *testing.T, env, database string, unavailable b
 				t.Fatal("historical V1 preview invented source dependencies", err)
 			}
 			t.Log("RESTORE_PREFLIGHT_V1_PASS")
+			legacyStage := filepath.Join(dir, "legacy-stage")
+			stagedLegacy, err := stageControllerRestore(ctx, legacyPath, legacyStage, binding)
+			if err != nil || !reflect.DeepEqual(stagedLegacy, legacy.Source) {
+				t.Fatal("historical V1 staging failed", err)
+			}
+			assertControllerStage(t, legacyStage, first, binding)
+			t.Log("RECOVERY_STAGING_V1_PASS")
 
 			denied, err := pgx.ParseConfig(os.Getenv("NODRIX_TEST_RECOVERY_PREVIEW_DENIED_DSN"))
 			if err != nil || denied.Database != "nodrix_stage_b_test_recovery_preview_denied" ||
@@ -517,5 +543,102 @@ func writeLegacyRecoveryFixture(t *testing.T, src, dst string, manifest recovery
 	}
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func assertControllerStage(t *testing.T, directory string, original recovery.Material, binding controllerRestoreBinding) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(directory, recovery.ConfigMember))
+	if err != nil || !bytes.Equal(raw, original.Config) {
+		t.Fatal("original configuration not preserved")
+	}
+	proposal, err := loadControllerRuntime(filepath.Join(directory, recovery.CandidateConfigMember))
+	if err != nil {
+		t.Fatal("proposed configuration could not be decoded with staged TLS")
+	}
+	want, err := decodeControllerRuntimeConfig(original.Config)
+	if err != nil {
+		t.Fatal("fixture source decode")
+	}
+	got := proposal.config
+	if got.DSN != binding.DSN || got.Socket != binding.Socket || got.Listen != binding.Listen ||
+		!reflect.DeepEqual(got.LocalOwners, binding.LocalOwners) ||
+		got.Epoch != want.Epoch || got.RequestBytes != want.RequestBytes || got.RequestTimeout != want.RequestTimeout ||
+		got.TLS.Cert != filepath.Join(directory, recovery.CertMember) ||
+		got.TLS.Key != filepath.Join(directory, recovery.KeyMember) ||
+		got.TLS.CA != filepath.Join(directory, recovery.CAMember) || got.TLS.ServerName != want.TLS.ServerName {
+		t.Fatal("proposed configuration binding or original settings differ")
+	}
+	var originalOptional, proposedOptional any
+	if json.Unmarshal(want.TelemetryRetention, &originalOptional) != nil ||
+		json.Unmarshal(got.TelemetryRetention, &proposedOptional) != nil ||
+		!reflect.DeepEqual(originalOptional, proposedOptional) {
+		t.Fatal("optional retention value changed")
+	}
+	if !bytes.Equal(proposal.material.Certificate, original.Certificate) ||
+		!bytes.Equal(proposal.material.PrivateKey, original.PrivateKey) ||
+		!bytes.Equal(proposal.material.ClientCA, original.ClientCA) {
+		t.Fatal("staged trust material differs")
+	}
+	assertRuntimeTLS(t, proposal.tls, recoveryTLSClient(t, original), true)
+}
+
+// A valid integrity envelope may still contain an unsupported Controller
+// configuration. The stricter startup decoder owns proposal preparation;
+// no final staging directory is published when it rejects that proposal.
+func TestOfflineRecoveryRejectsInvalidControllerConfig(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	for _, tc := range []struct {
+		name string
+		edit func(map[string]json.RawMessage)
+	}{
+		{"unknown_field", func(m map[string]json.RawMessage) { m["unknown"] = json.RawMessage("true") }},
+		{"missing_budget", func(m map[string]json.RawMessage) { delete(m, "request_bytes") }},
+		{"invalid_duration", func(m map[string]json.RawMessage) { m["request_timeout"] = json.RawMessage(`"invalid"`) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := filepath.Join(root, tc.name)
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			material := recoveryRuntimeMaterial(t, dir, "offline-fixture", "fixture-old-settings")
+			var config map[string]json.RawMessage
+			if err := json.Unmarshal(material.Config, &config); err != nil {
+				t.Fatal("fixture decode")
+			}
+			tc.edit(config)
+			var err error
+			material.Config, err = json.Marshal(config)
+			if err != nil {
+				t.Fatal("fixture encode")
+			}
+			snapshot := recovery.Snapshot{
+				Epoch: "offline-fixture", SchemaVersion: 1, PostgreSQLVersion: 170012,
+				Database: "fixture", StartedAt: time.Now().UTC(),
+				Dependencies: &recovery.DependencyInventory{
+					Connection:         recovery.DatabaseConnection{Network: "unix", Endpoint: "/fixture/.s.PGSQL.5432", Login: "fixture", EffectiveRole: "fixture", SourceSSLPolicy: "disable"},
+					CatalogUnavailable: &recovery.InventoryFailure{Class: "database_error", SQLState: "42501"},
+				},
+			}
+			archive := filepath.Join(dir, "source.zip")
+			if _, err := recovery.Create(ctx, archive, snapshot, material, func(_ context.Context, w io.Writer) error {
+				_, err := io.WriteString(w, "synthetic fixture only")
+				return err
+			}); err != nil {
+				t.Fatal("fixture archive creation", err)
+			}
+			if _, err := recovery.Inspect(ctx, archive); err != nil {
+				t.Fatal("fixture integrity invalid", err)
+			}
+			dest := filepath.Join(dir, "stage")
+			if _, err := stageControllerRestore(ctx, archive, dest, controllerRestoreBinding{}); err == nil {
+				t.Fatal("unsupported startup configuration published as a proposal")
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil || len(entries) != 1 || entries[0].Name() != "source.zip" {
+				t.Fatal("failed proposal left output or staging residue", err)
+			}
+		})
 	}
 }

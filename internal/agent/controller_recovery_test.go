@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -319,39 +318,20 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 		t.Fatal("preview changed destination")
 	}
 	t.Log("RESTORE_PREFLIGHT_MATCHING_PASS target_empty_relations=true references_observed=true")
-	// Read only exact known members from the privately created and
-	// verified artifact. Recheck the selected dump's hash as it is
-	// staged, never extract archive paths into the filesystem.
-	z, err := zip.OpenReader(archive)
-	if err != nil {
-		t.Fatal(err)
+	// The product staging primitive verifies and streams the exact
+	// archive into a new private directory. Only the isolated fixture
+	// subsequently invokes native restore with independent target settings.
+	stageDir := filepath.Join(dir, "verified-stage")
+	staged, err := recovery.Stage(ctx, archive, stageDir, nil)
+	if err != nil || !reflect.DeepEqual(staged, verified) {
+		t.Fatal("native payload staging", err)
 	}
-	dumpPath := filepath.Join(dir, "verified.dump")
-	for _, entry := range z.File {
-		if entry.Name != recovery.DatabaseMember {
-			continue
-		}
-		in, err := entry.Open()
-		if err != nil {
-			z.Close()
-			t.Fatal(err)
-		}
-		f, err := os.OpenFile(dumpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if err != nil {
-			in.Close()
-			z.Close()
-			t.Fatal(err)
-		}
-		h := sha256.New()
-		n, copyErr := io.Copy(io.MultiWriter(f, h), in)
-		closeErr := errors.Join(in.Close(), f.Close())
-		want := verified.Components[len(verified.Components)-1]
-		if copyErr != nil || closeErr != nil || uint64(n) != want.Bytes || hex.EncodeToString(h.Sum(nil)) != want.SHA256 {
-			z.Close()
-			t.Fatal("verified dump staging failed", copyErr, closeErr)
-		}
+	dumpPath := filepath.Join(stageDir, recovery.DatabaseMember)
+	stagedConfig, err := os.ReadFile(filepath.Join(stageDir, recovery.ConfigMember))
+	if err != nil || !bytes.Equal(stagedConfig, material.Config) {
+		t.Fatal("staged original config differs")
 	}
-	z.Close()
+	t.Log("RECOVERY_NATIVE_STAGING_PASS")
 	restoreStart := time.Now()
 	restore := exec.CommandContext(ctx, pgRestore, "--exit-on-error", "--single-transaction", "--no-password",
 		"--host="+targetConfig.Host, "--port="+strconv.Itoa(int(targetConfig.Port)), "--username="+targetConfig.User, "--dbname="+targetConfig.Database, dumpPath)
