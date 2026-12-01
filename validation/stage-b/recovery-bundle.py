@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""Opt-in recovery acceptance using two disposable PostgreSQL clusters.
+
+No installed Controller, Agent, engine, production DB, or public listener is
+modified. Reuse the existing process fixture's exact-child cleanup semantics.
+"""
+import argparse
+import importlib.util
+import os
+from pathlib import Path
+import secrets
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location(
+    "installed_process_fixture", Path(__file__).with_name("installed-process.py"))
+fixture = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fixture)
+
+
+def checked(*args, **kwargs):
+    return subprocess.run(args, check=True, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, timeout=90, **kwargs).stdout
+
+
+def make_tls(root):
+    ca, ca_key = root / "pg-ca.pem", root / "pg-ca.key"
+    cert, key, csr, extensions = (
+        root / name for name in ("pg-server.pem", "pg-server.key", "pg-server.csr", "pg-server.ext"))
+    # Use SHA-256 certificate signatures for tls-server-end-point;
+    # pgx does not support Ed25519 for required SCRAM channel binding.
+    checked("openssl", "req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes", "-days", "1",
+            "-subj", "/CN=Disposable recovery database CA",
+            "-addext", "basicConstraints=critical,CA:TRUE",
+            "-addext", "keyUsage=critical,keyCertSign",
+            "-keyout", str(ca_key), "-out", str(ca))
+    checked("openssl", "req", "-new", "-newkey", "rsa:2048", "-sha256", "-nodes",
+            "-subj", "/CN=127.0.0.1", "-keyout", str(key), "-out", str(csr))
+    extensions.write_text("basicConstraints=critical,CA:FALSE\n"
+                          "keyUsage=critical,digitalSignature\n"
+                          "extendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\n")
+    checked("openssl", "x509", "-req", "-in", str(csr), "-CA", str(ca),
+            "-CAkey", str(ca_key), "-set_serial", str(secrets.randbits(120)),
+            "-days", "1", "-sha256", "-extfile", str(extensions), "-out", str(cert))
+    key.chmod(0o600)
+    return ca, cert, key
+
+
+def quote(value):
+    return "'" + str(value).replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def setup(root, lives, pg, name, source_mode=None):
+    folder = root / name
+    folder.mkdir(mode=0o700)
+    life = fixture.Lifetime(folder)
+    lives.append(life)
+    sock, data = folder / "pgsock", folder / "pg"
+    sock.mkdir(mode=0o700)
+    checked(str(pg / "initdb"), "-D", str(data), "-U", "fixture_admin",
+            "--auth-local=trust", "--auth-host=reject", "--no-locale", "--encoding=UTF8")
+    port = 5432
+    ca = None
+    if source_mode:
+        hba = "local all fixture_app scram-sha-256\nlocal all fixture_admin trust\n"
+        if source_mode == "tls":
+            hba += "hostssl all fixture_app 127.0.0.1/32 scram-sha-256\n"
+            hba += "hostnossl all all 127.0.0.1/32 reject\n"
+        (data / "pg_hba.conf").write_text(hba)
+    if source_mode == "tls":
+        ca, cert, key = make_tls(folder)
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        # Exact owned foreground child, with only the private socket and
+        # loopback TLS listener. Lifetime verifies shutdown before removal.
+        life.check()
+        life.pg_ctl = pg / "pg_ctl"
+        with (folder / "pg.log").open("ab") as log:
+            life.postgres = subprocess.Popen([
+                str(pg / "postgres"), "-D", str(data), "-h", "127.0.0.1",
+                "-p", str(port), "-k", str(sock), "-c", "ssl=on",
+                "-c", f"ssl_cert_file={cert}", "-c", f"ssl_key_file={key}"
+            ], stdout=log, stderr=log)
+        life.check()
+    else:
+        life.start_postgres(pg, data, sock)
+
+    def ready():
+        if life.postgres.poll() is not None:
+            raise RuntimeError("private postmaster exited")
+        return subprocess.run([str(pg / "pg_isready"), "-h", str(sock),
+                               "-p", str(port), "-U", "fixture_admin", "-d", "postgres"],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=3).returncode == 0
+
+    fixture.wait_for("private PostgreSQL " + name, ready, check=life.check)
+    db = "nodrix_stage_b_test_recovery_source" if source_mode else "nodrix_stage_b_test_recovery_restore"
+    # Synthetic disposable SCRAM credential also exercises native pgpass
+    # escaping. It is not printed or passed on a command line.
+    password = secrets.token_hex(18) + ":\\fixture" if source_mode else ""
+    sql = "CREATE ROLE fixture_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE"
+    if source_mode:
+        sql += " PASSWORD '" + password + "'"
+    sql += ";\nCREATE DATABASE " + db + " OWNER fixture_app;\n"
+    checked(str(pg / "psql"), "-X", "-v", "ON_ERROR_STOP=1", "-h", str(sock),
+            "-p", str(port), "-U", "fixture_admin", "-d", "postgres", input=sql.encode())
+    dsn = f"host={sock} port={port} user=fixture_app dbname={db} sslmode=disable"
+    if source_mode:
+        dsn += " password=" + quote(password)
+    profile = None
+    if source_mode == "tls":
+        dsn = (f"host=127.0.0.1 port={port} user=fixture_app dbname={db} "
+               f"sslmode=verify-full sslrootcert={quote(ca)} channel_binding=require "
+               "password=" + quote(password))
+        profile = folder / "native-service.conf"
+        # Deliberately conflicting endpoint/role and weaker SSL defaults:
+        # the live Store identity and transport policy must win. Use only
+        # loopback addresses; no external destination is involved.
+        profile.write_text("[fixture-native]\n"
+                           "host=wrong.invalid\nhostaddr=127.0.0.2\nport=1\n"
+                           "user=wrong_user\ndbname=wrong_db\nsslmode=prefer\n"
+                           "channel_binding=prefer\ngssencmode=prefer\n"
+                           f"sslrootcert={ca}\n")
+        profile.chmod(0o600)
+    print("PRIVATE_CLUSTER_READY", name, "pid", life.postgres.pid,
+          "mode", source_mode or "restore", flush=True)
+    return life, dsn, profile
+
+
+def scenario(mode, pg):
+    root = Path(tempfile.mkdtemp(prefix="nodrix-recovery-test-", dir="/tmp"))
+    print("RECOVERY_FIXTURE_ROOT", mode, root, flush=True)
+    lives = []
+    interrupted = None
+
+    def interrupt(signum, frame):
+        nonlocal interrupted
+        if interrupted is None:
+            interrupted = signum
+        for life in lives:
+            life.interrupt(signum, frame)
+
+    old_term = signal.signal(signal.SIGTERM, interrupt)
+    old_int = signal.signal(signal.SIGINT, interrupt)
+    try:
+        source, source_dsn, profile = setup(root, lives, pg, "source", mode)
+        if interrupted:
+            raise fixture.FixtureInterrupted(interrupted)
+        target, target_dsn, _ = setup(root, lives, pg, "target")
+        if interrupted:
+            raise fixture.FixtureInterrupted(interrupted)
+        env = os.environ.copy()
+        env["NODRIX_TEST_PG_DSN"] = source_dsn
+        env["NODRIX_TEST_RECOVERY_RESTORE_DSN"] = target_dsn
+        env.pop("NODRIX_TEST_RECOVERY_NATIVE_SERVICE", None)
+        env.pop("NODRIX_TEST_RECOVERY_NATIVE_SERVICE_FILE", None)
+        if profile:
+            env["NODRIX_TEST_RECOVERY_NATIVE_SERVICE"] = "fixture-native"
+            env["NODRIX_TEST_RECOVERY_NATIVE_SERVICE_FILE"] = str(profile)
+        # Exercise the real transport-policy builder for each actual
+        # connected source, alongside the complete native restore matrix.
+        env["PGGSSENCMODE"] = "prefer"
+        p = subprocess.Popen(["go", "test", "-v", "-count=1", "-run",
+                              "^(TestNativeDumpTransportPolicy|TestControllerAgentPostgresTLS)$",
+                              "./internal/controller", "./internal/agent"], env=env)
+        source.children["go-recovery"] = p
+        while p.poll() is None:
+            source.check()
+            target.check()
+            time.sleep(.2)
+        del source.children["go-recovery"]
+        if p.returncode:
+            raise RuntimeError("native recovery integration exit=" + str(p.returncode))
+        if interrupted:
+            raise fixture.FixtureInterrupted(interrupted)
+        print("NATIVE_PG_RECOVERY_ACCEPTANCE_PASS", mode, flush=True)
+    finally:
+        failures = []
+        for life in reversed(lives):
+            try:
+                life.close()
+            except Exception as exc:
+                failures.append(str(exc))
+        signal.signal(signal.SIGTERM, old_term)
+        signal.signal(signal.SIGINT, old_int)
+        if failures:
+            raise RuntimeError("private recovery fixture retained: " + "; ".join(failures))
+        root.rmdir()
+        print("RECOVERY_FIXTURE_REMOVED", mode, root, flush=True)
+
+
+def main():
+    if os.geteuid() == 0 or not __debug__:
+        raise RuntimeError("run with assertions as an unprivileged worker")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", choices=("socket", "tls", "both"), default="both")
+    args = parser.parse_args()
+    pg = Path(checked("pg_config", "--bindir").decode().strip())
+    for mode in ("socket", "tls") if args.source == "both" else (args.source,):
+        scenario(mode, pg)
+    print("RECOVERY_ACCEPTANCE_COMPLETE", flush=True)
+
+
+if __name__ == "__main__":
+    main()
