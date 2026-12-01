@@ -23,6 +23,7 @@ type NodeResourceSelection struct {
 type TelemetrySources struct {
 	STLLinks        *bool                  `json:"stl_links,omitempty"`
 	BackhaulRuntime bool                   `json:"backhaul_runtime,omitempty"`
+	RouteSelection  bool                   `json:"route_selection,omitempty"`
 	NodeResources   *NodeResourceSelection `json:"node_resources,omitempty"`
 }
 
@@ -72,7 +73,7 @@ func (j *Journal) nextManagedTelemetryKey(ctx context.Context, after, lower, upp
 	return key, err
 }
 
-// Backhaul keys, the node singleton, and STL keys occupy disjoint sorted
+// Backhaul keys, the node singleton, route keys and STL keys occupy disjoint sorted
 // ranges. Each selection uses indexed queries, not a fleet-sized queue.
 // A pending node acquisition is temporarily skipped, not duplicated.
 func (c *TelemetryCollector) nextKey(ctx context.Context, after string) (string, error) {
@@ -85,6 +86,12 @@ func (c *TelemetryCollector) nextKey(ctx context.Context, after string) (string,
 		}
 		if c.sources.NodeResources != nil && c.nodePending == nil && after < protocol.TelemetryNodeResource {
 			return protocol.TelemetryNodeResource, nil
+		}
+		if c.sources.RouteSelection && after < "route;" {
+			key, err := c.j.nextManagedTelemetryKey(ctx, after, "route:", "route;")
+			if err != nil || key != "" {
+				return key, err
+			}
 		}
 		if !c.stlEnabled {
 			return "", nil
@@ -170,6 +177,8 @@ func (c *TelemetryCollector) step(ctx context.Context, after string) (next strin
 		sample, observeErr = c.j.ObserveManagedLink(readCtx, key)
 	case protocol.TelemetryBackhaul:
 		sample, observeErr = c.j.observeManagedBackhaulKey(readCtx, key)
+	case protocol.TelemetryRoute:
+		sample, observeErr = c.j.observeManagedRouteKey(readCtx, key)
 	default:
 		cancel()
 		return key, stats, false, errors.New("unknown managed telemetry key")

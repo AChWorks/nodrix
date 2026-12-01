@@ -2,8 +2,6 @@ package agent
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
 	"errors"
 	"time"
 
@@ -83,27 +81,10 @@ func (j *Journal) observeManagedBackhaulKey(ctx context.Context, key string) (ou
 			finishBackhaulEvidence(&out, err)
 		}
 	}()
-	if protocol.TelemetryKind(key) != protocol.TelemetryBackhaul {
-		out.Reason = "invalid_backhaul_intent"
-		return out, errors.New("valid managed Backhaul key required")
-	}
-	var raw []byte
-	err = j.db.QueryRowContext(ctx, "SELECT spec FROM resources WHERE key=? AND managed=1", key).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		out.Reason = "not_managed"
-		return out, nil
-	}
-	if err != nil {
-		out.Reason = "journal_unavailable"
-		return out, sqliteFailure("observation.backhaul.select_intent", err)
-	}
-	var v protocol.Resource
-	if err = json.Unmarshal(raw, &v); err != nil || v.Key() != key || v.Validate() != nil {
-		out.Reason = "invalid_managed_spec"
-		if err == nil {
-			err = errors.New("invalid managed Backhaul specification")
-		}
-		return out, diagnostic.Wrap("observation.backhaul.decode_intent", err)
+	v, reason, err := j.managedObservationSpec(ctx, key, protocol.TelemetryBackhaul)
+	out.Reason = reason
+	if err != nil || reason != "" {
+		return out, err
 	}
 	return j.ObserveManagedBackhaul(ctx, v)
 }

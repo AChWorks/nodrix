@@ -1,6 +1,7 @@
 package evidence
 
 import (
+	"encoding/json"
 	"errors"
 	"net/netip"
 	"time"
@@ -139,6 +140,16 @@ func assessDirection(want DirectedRouteIntent, got *ManagedRouteEvidence) Direct
 		got.Route.Destination != route.Destination || got.Route.LinkID != route.LinkID || *got.Route.Metric != *route.Metric {
 		out.Reason = "observation_identity_unverified"
 		return out
+	}
+	// New native publications carry the exact managed Resource digest.
+	// Previously supported external observations can omit it, but cannot
+	// substitute a conflicting digest for the typed route/fence.
+	if got.SpecSHA256 != "" {
+		raw, err := json.Marshal(want.Resource)
+		if err != nil || got.SpecSHA256 != protocol.Digest(raw) {
+			out.Reason = "observation_specification_digest_unverified"
+			return out
+		}
 	}
 	if got.StartedAt.IsZero() || got.ObservedAt.IsZero() || got.ObservedAt.Before(got.StartedAt) {
 		out.Reason = "observation_interval_invalid"

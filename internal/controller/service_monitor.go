@@ -11,11 +11,13 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// MonitoringPath supplies separate exact native route observations. They
-// are not a retained telemetry kind or proof that the workload used them.
+// MonitoringPath selects independent exact directed-route observations.
+// A caller may supply an external observation or a retained reference per
+// direction, never both. Neither proves the workload used that route.
 type MonitoringPath struct {
-	Pair             evidence.NativeL3Pair
-	Forward, Reverse *evidence.ManagedRouteEvidence
+	Pair                   evidence.NativeL3Pair
+	Forward, Reverse       *evidence.ManagedRouteEvidence
+	ForwardRef, ReverseRef *SourceObservationQuery
 }
 
 // ExactPeerQuery retains separately addressed observations even when a
@@ -49,9 +51,18 @@ type MonitoredNode struct {
 	Runtime       RuntimeSelection
 }
 
+// ExactRouteSource retains the original publication, not a substitute
+// selected by receipt order. Freshness and local route assessment remain
+// independent. Even a recent exact source is not proof of current selection.
+type ExactRouteSource struct {
+	Query       SourceObservationQuery
+	State       string
+	Observation *SourceObservationAssessment
+}
 type MonitoredPath struct {
-	Routes  evidence.PairRouteAssessment
-	Control evidence.BackhaulControlDependency
+	Routes                       evidence.PairRouteAssessment
+	Control                      evidence.BackhaulControlDependency
+	ForwardSource, ReverseSource *ExactRouteSource
 }
 
 // BackhaulMonitoringReport is a compositional read, not a global snapshot
@@ -117,6 +128,19 @@ func (q BackhaulMonitoringQuery) validate(epoch string) (evidence.ServiceScope, 
 		if !inScope(p.Pair.AtoB.Node.Node, p.Pair.AtoB.Node.Epoch) || !inScope(p.Pair.BtoA.Node.Node, p.Pair.BtoA.Node.Epoch) {
 			return scope, errors.New("native pair does not match service node scope")
 		}
+		for _, direction := range []struct {
+			ref    *SourceObservationQuery
+			inline *evidence.ManagedRouteEvidence
+			intent evidence.DirectedRouteIntent
+		}{{p.ForwardRef, p.Forward, p.Pair.AtoB}, {p.ReverseRef, p.Reverse, p.Pair.BtoA}} {
+			if ref := direction.ref; ref != nil {
+				if direction.inline != nil || ref.Node != direction.intent.Node.Node ||
+					ref.Epoch != direction.intent.Node.Epoch || ref.Resource != direction.intent.Resource.Key() ||
+					!protocol.ValidID(ref.Stream) || ref.Sequence <= 0 || !protocol.ValidDigest(ref.PayloadSHA256) {
+					return scope, errors.New("one exact retained route reference or external observation per matching direction required")
+				}
+			}
+		}
 	}
 	return scope, nil
 }
@@ -159,9 +183,29 @@ func (s *Store) ReadBackhaulMonitoring(ctx context.Context, q BackhaulMonitoring
 		return out, diagnostic.Wrap("service_monitor.peer", err)
 	}
 	if p := q.Path; p != nil {
-		r, err := p.Pair.AssessRoutes(p.Forward, p.Reverse)
+		forward, reverse := p.Forward, p.Reverse
+		var fsource, rsource *ExactRouteSource
+		if p.ForwardRef != nil {
+			forward, fsource, err = s.readExactRoute(ctx, *p.ForwardRef, q.SourceMaxAge, q.ReceiptMaxAge)
+			if err != nil {
+				return out, diagnostic.Wrap("service_monitor.forward_route", err)
+			}
+		}
+		if p.ReverseRef != nil {
+			reverse, rsource, err = s.readExactRoute(ctx, *p.ReverseRef, q.SourceMaxAge, q.ReceiptMaxAge)
+			if err != nil {
+				return out, diagnostic.Wrap("service_monitor.reverse_route", err)
+			}
+		}
+		r, err := p.Pair.AssessRoutes(forward, reverse)
 		if err != nil {
 			return out, diagnostic.Wrap("service_monitor.routes", err)
+		}
+		if fsource != nil && fsource.State == "exact_not_retained" {
+			r.AtoB.Reason = "requested_exact_route_observation_not_retained"
+		}
+		if rsource != nil && rsource.State == "exact_not_retained" {
+			r.BtoA.Reason = "requested_exact_route_observation_not_retained"
 		}
 		b, err := p.Pair.BackhaulControl(
 			evidence.BackhaulControlEnd{Node: q.Intent.Server.Node, Resource: q.Intent.Server.Resource},
@@ -169,7 +213,7 @@ func (s *Store) ReadBackhaulMonitoring(ctx context.Context, q BackhaulMonitoring
 		if err != nil {
 			return out, diagnostic.Wrap("service_monitor.control_dependency", err)
 		}
-		out.Path = &MonitoredPath{Routes: r, Control: b}
+		out.Path = &MonitoredPath{Routes: r, Control: b, ForwardSource: fsource, ReverseSource: rsource}
 	}
 	for _, v := range []struct {
 		e    evidence.RuntimeExpectation
@@ -266,4 +310,27 @@ func (s *Store) ReadBackhaulMonitoring(ctx context.Context, q BackhaulMonitoring
 		out.Links = append(out.Links, r)
 	}
 	return out, ctx.Err()
+}
+
+func (s *Store) readExactRoute(ctx context.Context, q SourceObservationQuery, sourceMaxAge, receiptMaxAge time.Duration) (*evidence.ManagedRouteEvidence, *ExactRouteSource, error) {
+	out := &ExactRouteSource{Query: q, State: "unknown"}
+	v, err := s.ReadSourceObservation(ctx, q, sourceMaxAge, receiptMaxAge)
+	if errors.Is(err, pgx.ErrNoRows) {
+		out.State = "exact_not_retained"
+		return nil, out, nil
+	}
+	if err != nil {
+		return nil, out, err
+	}
+	sample, ok := v.Observation.(evidence.ManagedRouteEvidence)
+	if !ok {
+		return nil, out, diagnostic.Known("service_monitor.route_type", "integrity", errors.New("unexpected exact route observation type"))
+	}
+	out.Observation, out.State = &v, "exact_retained"
+	// Preserve the original retained observation, including a missing
+	// revision digest. Do not use an unbound reading to assert selection.
+	if sample.Reason == "" && !protocol.ValidDigest(sample.SpecSHA256) {
+		sample.Reason = "route_specification_digest_unqualified"
+	}
+	return &sample, out, nil
 }
