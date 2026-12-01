@@ -309,28 +309,36 @@ func (r *contextReaderAt) ReadAt(p []byte, off int64) (int, error) {
 // executes SQL, or opens a database. This detects damage, not malicious
 // replacement of both the data and its unkeyed manifest.
 func Inspect(ctx context.Context, path string) (Manifest, error) {
+	m, _, err := verifyArchive(ctx, path, nil)
+	return m, err
+}
+
+// verifyArchive owns the opened archive for the whole verification. The
+// optional private staging root receives exactly the bytes being verified,
+// never a second opening of the source or a path selected by archive data.
+func verifyArchive(ctx context.Context, path string, stage *os.Root) (Manifest, Material, error) {
 	if err := ctx.Err(); err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.inspect", err)
+		return Manifest{}, Material{}, diagnostic.Wrap("recovery.inspect", err)
 	}
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.open_archive", err)
+		return Manifest{}, Material{}, diagnostic.Wrap("recovery.open_archive", err)
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.stat_archive", err)
+		return Manifest{}, Material{}, diagnostic.Wrap("recovery.stat_archive", err)
 	}
 	if !st.Mode().IsRegular() {
-		return Manifest{}, invalid("archive", "recovery artifact must be a regular file")
+		return Manifest{}, Material{}, invalid("archive", "recovery artifact must be a regular file")
 	}
 	z, err := zip.NewReader(&contextReaderAt{ctx: ctx, reader: f}, st.Size())
 	if err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.read_archive", err)
+		return Manifest{}, Material{}, diagnostic.Wrap("recovery.read_archive", err)
 	}
 	names := append(componentNames(), ManifestMember)
 	if len(z.File) != len(names) {
-		return Manifest{}, invalid("archive", "unexpected recovery member inventory")
+		return Manifest{}, Material{}, invalid("archive", "unexpected recovery member inventory")
 	}
 	files := make(map[string]*zip.File, len(names))
 	for _, entry := range z.File {
@@ -344,7 +352,7 @@ func Inspect(ctx context.Context, path string) (Manifest, error) {
 		}
 		if !allowed || files[entry.Name] != nil || !entry.Mode().IsRegular() || entry.Method != zip.Store ||
 			entry.UncompressedSize64 != entry.CompressedSize64 || entry.UncompressedSize64 == 0 {
-			return Manifest{}, invalid("archive", "unexpected, duplicate or invalid recovery member")
+			return Manifest{}, Material{}, invalid("archive", "unexpected, duplicate or invalid recovery member")
 		}
 		files[entry.Name] = entry
 	}
@@ -371,10 +379,10 @@ func Inspect(ctx context.Context, path string) (Manifest, error) {
 	}
 	m, err := readManifest()
 	if err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.read_manifest", err)
+		return Manifest{}, Material{}, diagnostic.Wrap("recovery.read_manifest", err)
 	}
 	if err := validateManifest(m); err != nil {
-		return Manifest{}, err
+		return Manifest{}, Material{}, err
 	}
 	// Configuration and TLS material are needed for semantic identity
 	// verification; only those small runtime configuration objects are
@@ -383,15 +391,15 @@ func Inspect(ctx context.Context, path string) (Manifest, error) {
 	targets := map[string]*[]byte{ConfigMember: &material.Config, CertMember: &material.Certificate, KeyMember: &material.PrivateKey, CAMember: &material.ClientCA}
 	for _, c := range m.Components {
 		if err := ctx.Err(); err != nil {
-			return Manifest{}, diagnostic.Wrap("recovery.verify_component", err)
+			return Manifest{}, Material{}, diagnostic.Wrap("recovery.verify_component", err)
 		}
 		entry := files[c.Name]
 		if entry.UncompressedSize64 != c.Bytes {
-			return Manifest{}, invalid("component_size", "recovery member size mismatch")
+			return Manifest{}, Material{}, invalid("component_size", "recovery member size mismatch")
 		}
 		r, err := entry.Open()
 		if err != nil {
-			return Manifest{}, diagnostic.Wrap("recovery.open_component", err)
+			return Manifest{}, Material{}, diagnostic.Wrap("recovery.open_component", err)
 		}
 		digest := sha256.New()
 		var data bytes.Buffer
@@ -400,23 +408,32 @@ func Inspect(ctx context.Context, path string) (Manifest, error) {
 			w = io.MultiWriter(digest, &data)
 		}
 		counted := &ctxWriter{ctx: ctx, w: w}
-		_, readErr := io.Copy(counted, r)
+		var readErr error
+		if stage == nil {
+			_, readErr = io.Copy(counted, r)
+		} else {
+			readErr = writeStageFile(stage, c.Name, func(out io.Writer) error {
+				counted.w = io.MultiWriter(w, out)
+				_, err := io.Copy(counted, r)
+				return err
+			})
+		}
 		closeErr := r.Close()
 		if readErr != nil {
-			return Manifest{}, diagnostic.Wrap("recovery.verify_component", readErr)
+			return Manifest{}, Material{}, diagnostic.Wrap("recovery.verify_component", readErr)
 		}
 		if closeErr != nil {
-			return Manifest{}, diagnostic.Wrap("recovery.close_component", closeErr)
+			return Manifest{}, Material{}, diagnostic.Wrap("recovery.close_component", closeErr)
 		}
 		if counted.n != c.Bytes || hex.EncodeToString(digest.Sum(nil)) != c.SHA256 {
-			return Manifest{}, invalid("component_digest", "recovery member integrity mismatch")
+			return Manifest{}, Material{}, invalid("component_digest", "recovery member integrity mismatch")
 		}
 		if target := targets[c.Name]; target != nil {
 			*target = data.Bytes()
 		}
 	}
 	if err := validateMaterial(m.Snapshot, material); err != nil {
-		return Manifest{}, err
+		return Manifest{}, Material{}, err
 	}
-	return m, nil
+	return m, material, nil
 }
