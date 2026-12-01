@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -258,7 +259,16 @@ func TestRecoveryRuntimeLoadFailures(t *testing.T) {
 // recovery-bundle.py but uses a distinct empty fixture database. The existing
 // agent integration in that fixture proves actual cross-cluster restore.
 func TestNativeLiveRecoverySource(t *testing.T) {
-	dsn := os.Getenv("NODRIX_TEST_RECOVERY_RUNTIME_DSN")
+	testNativeRuntimeRecovery(t, "NODRIX_TEST_RECOVERY_RUNTIME_DSN", "nodrix_stage_b_test_recovery_runtime", false)
+}
+
+func TestNativePartialRecoveryInventory(t *testing.T) {
+	testNativeRuntimeRecovery(t, "NODRIX_TEST_RECOVERY_PARTIAL_DSN", "nodrix_stage_b_test_recovery_partial", true)
+}
+
+func testNativeRuntimeRecovery(t *testing.T, env, database string, unavailable bool) {
+	t.Helper()
+	dsn := os.Getenv(env)
 	if dsn == "" {
 		t.Skip("requires the private recovery-bundle.py fixture")
 	}
@@ -266,7 +276,7 @@ func TestNativeLiveRecoverySource(t *testing.T) {
 	if err != nil {
 		t.Fatal(diagnostic.Wrap("fixture.runtime.parse", err))
 	}
-	if cfg.Database != "nodrix_stage_b_test_recovery_runtime" ||
+	if cfg.Database != database ||
 		(!filepath.IsAbs(cfg.Host) && cfg.Host != "127.0.0.1") {
 		t.Fatal("requires the dedicated private runtime recovery fixture database")
 	}
@@ -321,6 +331,47 @@ func TestNativeLiveRecoverySource(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(m, inspected) || m.Snapshot.Epoch != "runtime-first" ||
 		m.Snapshot.Database != cfg.Database {
 		t.Fatal("runtime recovery manifest mismatch", err)
+	}
+	deps := inspected.Snapshot.Dependencies
+	if inspected.Version != recovery.FormatVersion || deps == nil ||
+		deps.Connection.Login != cfg.User || deps.Connection.EffectiveRole != cfg.User {
+		t.Fatal("source connection dependency identity missing")
+	}
+	if filepath.IsAbs(cfg.Host) {
+		if deps.Connection.Network != "unix" || deps.Connection.SourceSSLPolicy != "disable" {
+			t.Fatal("wrong socket connection observation")
+		}
+	} else if deps.Connection.Network != "tcp" || deps.Connection.SourceSSLPolicy != "verify-full" ||
+		deps.Connection.ChannelBinding != "require" {
+		t.Fatal("wrong TLS connection observation")
+	}
+	if profile.Service == "" {
+		if deps.NativeProfile != nil {
+			t.Fatal("unexpected native service declaration")
+		}
+	} else if deps.NativeProfile == nil || deps.NativeProfile.Service != profile.Service ||
+		deps.NativeProfile.ServiceFile != profile.ServiceFile {
+		t.Fatal("native service reference not retained")
+	}
+	manifestBytes, err := json.Marshal(inspected)
+	encodedPassword, _ := json.Marshal(cfg.Password)
+	if err != nil || bytes.Contains(manifestBytes, []byte("fixture-metadata-not-for-manifest")) ||
+		(cfg.Password != "" && bytes.Contains(manifestBytes, encodedPassword[1:len(encodedPassword)-1])) {
+		t.Fatal("manifest encoding or credential disclosure")
+	}
+	if unavailable {
+		if deps.Catalog != nil || deps.CatalogUnavailable == nil || deps.CatalogUnavailable.SQLState != "42501" {
+			t.Fatal("unavailable catalog was not represented explicitly")
+		}
+		t.Log("RECOVERY_CATALOG_UNAVAILABLE_PASS sqlstate=42501")
+	} else {
+		if deps.Catalog == nil || deps.CatalogUnavailable != nil {
+			t.Fatal("catalog observation unexpectedly unavailable")
+		}
+		if os.Getenv("NODRIX_TEST_RECOVERY_DEPENDENCIES") == "1" &&
+			!slices.Contains(deps.Catalog.ForeignServers, recovery.ForeignServerReference{Name: "fixture_recovery_remote", Wrapper: "fixture_recovery_wrapper"}) {
+			t.Fatal("foreign server reference absent")
+		}
 	}
 	z, err := zip.OpenReader(archive)
 	if err != nil {

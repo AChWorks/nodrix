@@ -40,7 +40,13 @@ func fixtureMaterial(t *testing.T) (Snapshot, Material) {
 		t.Fatal(err)
 	}
 	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	return Snapshot{Epoch: "recovery-fixture", SchemaVersion: 1, PostgreSQLVersion: 170012, Database: "fixture", StartedAt: now},
+	return Snapshot{Epoch: "recovery-fixture", SchemaVersion: 1, PostgreSQLVersion: 170012, Database: "fixture", StartedAt: now,
+			Dependencies: &DependencyInventory{
+				Connection: DatabaseConnection{Network: "unix", Endpoint: "/fixture/.s.PGSQL.5432", Login: "fixture", EffectiveRole: "fixture", SourceSSLPolicy: "disable"},
+				Catalog: &DatabaseCatalog{Owner: "fixture", Encoding: "UTF8", Collation: "C", CType: "C",
+					DefaultTablespace: "pg_default", ReferencedRoles: []string{"fixture"}, Tablespaces: []string{"pg_default"},
+					Extensions: []ExtensionReference{}, ForeignServers: []ForeignServerReference{}},
+			}},
 		Material{Config: []byte(`{"epoch":"recovery-fixture","dsn":"fixture-only","tls":{"cert":"/fixture/cert","key":"/fixture/key","ca":"/fixture/ca"}}`), Certificate: cert, PrivateKey: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), ClientCA: cert}
 }
 
@@ -82,6 +88,9 @@ func TestRecoveryBundlePublicationAndInspection(t *testing.T) {
 	got, err := Inspect(context.Background(), path)
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatal("manifest roundtrip failed", err)
+	}
+	if got.Version != FormatVersion || got.Snapshot.Dependencies == nil {
+		t.Fatal("new bundle missing dependency inventory")
 	}
 	if got.Components[4].Bytes != 2*1024*1024 {
 		t.Fatal("database component size")
@@ -334,5 +343,89 @@ func TestInspectNonRegularArtifact(t *testing.T) {
 	}
 	if _, err := Inspect(context.Background(), path); err == nil {
 		t.Fatal("FIFO accepted as backup")
+	}
+}
+
+func TestRecoveryDependencyVersionsAndUnavailable(t *testing.T) {
+	s, m := fixtureMaterial(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	src := filepath.Join(dir, "current.zip")
+	if _, err := Create(ctx, src, s, m, fixtureDump); err != nil {
+		t.Fatal(err)
+	}
+	// Construct the exact historical manifest shape: all V1 members
+	// and original digests, but no V2 dependency field.
+	legacy := filepath.Join(dir, "legacy.zip")
+	rewriteFixture(t, src, legacy, func(n string, b []byte) (string, []byte, bool) {
+		if n == ManifestMember {
+			var manifest Manifest
+			if err := json.Unmarshal(b, &manifest); err != nil {
+				t.Fatal(err)
+			}
+			manifest.Version = LegacyFormatVersion
+			manifest.Snapshot.Dependencies = nil
+			b, _ = json.Marshal(manifest)
+		}
+		return n, b, true
+	}, "")
+	got, err := Inspect(ctx, legacy)
+	if err != nil || got.Version != LegacyFormatVersion || got.Snapshot.Dependencies != nil {
+		t.Fatal("historical bundle was rejected or invented inventory", err)
+	}
+	partial := *s.Dependencies
+	partial.Catalog = nil
+	partial.CatalogUnavailable = &InventoryFailure{Class: "database_error", SQLState: "42501"}
+	s.Dependencies = &partial
+	path := filepath.Join(dir, "unavailable.zip")
+	want, err := Create(ctx, path, s, m, fixtureDump)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = Inspect(ctx, path)
+	if err != nil || !reflect.DeepEqual(want, got) || got.Snapshot.Dependencies.Catalog != nil ||
+		got.Snapshot.Dependencies.CatalogUnavailable.SQLState != "42501" {
+		t.Fatal("unavailable catalog did not roundtrip", err)
+	}
+	for _, tc := range []struct {
+		name    string
+		version int
+		change  func(*DependencyInventory) *DependencyInventory
+	}{
+		{"v2_missing", FormatVersion, func(*DependencyInventory) *DependencyInventory { return nil }},
+		{"v1_present", LegacyFormatVersion, func(d *DependencyInventory) *DependencyInventory { return d }},
+		{"no_observation", FormatVersion, func(d *DependencyInventory) *DependencyInventory { d.Catalog = nil; return d }},
+		{"both_observations", FormatVersion, func(d *DependencyInventory) *DependencyInventory {
+			d.CatalogUnavailable = &InventoryFailure{Class: "database_error"}
+			return d
+		}},
+		{"missing_role", FormatVersion, func(d *DependencyInventory) *DependencyInventory {
+			d.Catalog.ReferencedRoles = []string{"other"}
+			return d
+		}},
+		{"duplicate_role", FormatVersion, func(d *DependencyInventory) *DependencyInventory {
+			d.Catalog.ReferencedRoles = []string{"fixture", "fixture"}
+			return d
+		}},
+		{"missing_array", FormatVersion, func(d *DependencyInventory) *DependencyInventory { d.Catalog.Extensions = nil; return d }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dst := filepath.Join(dir, tc.name+".zip")
+			rewriteFixture(t, src, dst, func(n string, b []byte) (string, []byte, bool) {
+				if n == ManifestMember {
+					var manifest Manifest
+					if err := json.Unmarshal(b, &manifest); err != nil {
+						t.Fatal(err)
+					}
+					manifest.Version = tc.version
+					manifest.Snapshot.Dependencies = tc.change(manifest.Snapshot.Dependencies)
+					b, _ = json.Marshal(manifest)
+				}
+				return n, b, true
+			}, "")
+			if _, err := Inspect(ctx, dst); err == nil {
+				t.Fatal("contradictory recovery dependency metadata accepted")
+			}
+		})
 	}
 }

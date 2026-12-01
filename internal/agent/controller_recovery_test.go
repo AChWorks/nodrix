@@ -2,6 +2,7 @@ package agent
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -15,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -149,6 +151,14 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 	if err := target.QueryRow(ctx, "SELECT count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public'").Scan(&objects); err != nil || objects != 0 {
 		t.Fatal("restore target must be empty", diagnostic.Wrap("fixture.empty_target", err))
 	}
+	// Exercise references to actual cluster globals in the self-contained
+	// fixture. A direct integration invocation need not provision them.
+	checkDependencies := os.Getenv("NODRIX_TEST_RECOVERY_DEPENDENCIES") == "1"
+	if checkDependencies {
+		if _, err := source.Exec(ctx, "GRANT SELECT ON public.controller_identity TO fixture_recovery_reader; ALTER TABLE public.controller_identity SET TABLESPACE fixture_recovery_space"); err != nil {
+			t.Fatal(diagnostic.Wrap("fixture.recovery.dependencies", err))
+		}
+	}
 	before := databaseContent(t, ctx, source)
 	schema := databaseSchemaEvidence(t, ctx, source)
 	for _, name := range []string{"controller_identity", "nodes", "resource_authority", "jobs", "desired", "local_evidence", "returned_state", "telemetry_streams", "telemetry_observations", "incident_policy_revisions", "incident_domains", "incident_transitions"} {
@@ -246,6 +256,31 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 	if verified.Snapshot.Epoch != "epoch-a" || verified.Snapshot.Database != sourceConfig.Database || verified.Snapshot.SchemaVersion != 1 {
 		t.Fatal("wrong database snapshot identity")
 	}
+	// Catalog observation belongs to the same exporting snapshot and is
+	// deliberately scoped to this database, not all cluster globals.
+	deps := verified.Snapshot.Dependencies
+	if verified.Version != recovery.FormatVersion || deps == nil || deps.Catalog == nil ||
+		deps.CatalogUnavailable != nil || deps.Connection.Login != sourceConfig.User ||
+		deps.Catalog.Owner != sourceConfig.User || deps.Catalog.Encoding == "" {
+		t.Fatal("native recovery lacks observed catalog or source identity")
+	}
+	cat := deps.Catalog
+	if !slices.ContainsFunc(cat.Extensions, func(e recovery.ExtensionReference) bool { return e.Name == "plpgsql" && e.Version != "" }) {
+		t.Fatal("installed extension reference absent")
+	}
+	if checkDependencies {
+		if !slices.Contains(cat.ReferencedRoles, "fixture_recovery_reader") ||
+			!slices.Contains(cat.Tablespaces, "fixture_recovery_space") ||
+			slices.Contains(cat.ReferencedRoles, "fixture_unrelated") ||
+			slices.Contains(cat.Tablespaces, "fixture_unrelated_space") {
+			t.Fatal("missing database-scoped dependency or unrelated cluster global included")
+		}
+	}
+	manifestBytes, err := json.Marshal(verified)
+	encodedPassword, _ := json.Marshal(sourceConfig.Password)
+	if err != nil || (sourceConfig.Password != "" && bytes.Contains(manifestBytes, encodedPassword[1:len(encodedPassword)-1])) {
+		t.Fatal("manifest encoding or source credential disclosure")
+	}
 	// Read only exact known members from the privately created and
 	// verified artifact. Recheck the selected dump's hash as it is
 	// staged, never extract archive paths into the filesystem.
@@ -297,6 +332,16 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 	}
 	if len(before) != len(after) || !reflect.DeepEqual(schema, databaseSchemaEvidence(t, ctx, target)) {
 		t.Fatal("restored native schema/sequence state differs")
+	}
+	if checkDependencies {
+		var allowed bool
+		var space string
+		err := target.QueryRow(ctx, `SELECT has_table_privilege('fixture_recovery_reader','public.controller_identity','SELECT'),
+		 (SELECT t.spcname FROM pg_catalog.pg_tablespace t JOIN pg_catalog.pg_class c ON c.reltablespace=t.oid WHERE c.oid='public.controller_identity'::regclass)`).Scan(&allowed, &space)
+		if err != nil || !allowed || space != "fixture_recovery_space" {
+			t.Fatal("restored role grant or tablespace differs", diagnostic.Wrap("fixture.recovery.restored_dependencies", err))
+		}
+		t.Log("RECOVERY_SCOPED_DEPENDENCIES_PASS role_acl_and_tablespace_restored=true unrelated_globals_excluded=true")
 	}
 	var sourceLate, targetLate bool
 	if err := source.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM nodes WHERE id=$1)", lateNode).Scan(&sourceLate); err != nil {

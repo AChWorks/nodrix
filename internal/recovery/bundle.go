@@ -24,23 +24,25 @@ import (
 )
 
 const (
-	FormatVersion  = 1
-	ManifestMember = "manifest.json"
-	DatabaseMember = "database.dump"
-	ConfigMember   = "controller.json"
-	CertMember     = "tls/certificate.pem"
-	KeyMember      = "tls/private-key.pem"
-	CAMember       = "tls/client-ca.pem"
+	LegacyFormatVersion = 1
+	FormatVersion       = 2
+	ManifestMember      = "manifest.json"
+	DatabaseMember      = "database.dump"
+	ConfigMember        = "controller.json"
+	CertMember          = "tls/certificate.pem"
+	KeyMember           = "tls/private-key.pem"
+	CAMember            = "tls/client-ca.pem"
 )
 
 // Snapshot describes the full native database snapshot, not a point-in-time
 // recovery/WAL guarantee. StartedAt is the exporting transaction's start.
 type Snapshot struct {
-	Epoch             string    `json:"epoch"`
-	SchemaVersion     int       `json:"schema_version"`
-	PostgreSQLVersion int       `json:"postgresql_version_num"`
-	Database          string    `json:"database"`
-	StartedAt         time.Time `json:"started_at"`
+	Epoch             string               `json:"epoch"`
+	SchemaVersion     int                  `json:"schema_version"`
+	PostgreSQLVersion int                  `json:"postgresql_version_num"`
+	Database          string               `json:"database"`
+	StartedAt         time.Time            `json:"started_at"`
+	Dependencies      *DependencyInventory `json:"dependencies,omitempty"`
 }
 
 type Component struct {
@@ -159,6 +161,9 @@ func Create(ctx context.Context, destination string, snapshot Snapshot, material
 	if err := validateSnapshot(snapshot); err != nil {
 		return Manifest{}, err
 	}
+	if err := validateDependencies(snapshot.Dependencies); err != nil {
+		return Manifest{}, err
+	}
 	if err := validateMaterial(snapshot, material); err != nil {
 		return Manifest{}, err
 	}
@@ -245,10 +250,17 @@ func Create(ctx context.Context, destination string, snapshot Snapshot, material
 }
 
 func validateManifest(m Manifest) error {
-	if m.Version != FormatVersion || m.DatabaseScope != "full_database" {
+	if (m.Version != LegacyFormatVersion && m.Version != FormatVersion) || m.DatabaseScope != "full_database" {
 		return invalid("format", "unsupported recovery format or database scope")
 	}
 	if err := validateSnapshot(m.Snapshot); err != nil {
+		return err
+	}
+	if m.Version == LegacyFormatVersion {
+		if m.Snapshot.Dependencies != nil {
+			return invalid("dependencies", "legacy recovery format cannot contain dependency inventory")
+		}
+	} else if err := validateDependencies(m.Snapshot.Dependencies); err != nil {
 		return err
 	}
 	if len(m.Components) != len(componentNames()) || len(m.ExternalRequirements) != len(externalRequirements()) {
@@ -322,7 +334,7 @@ func Inspect(ctx context.Context, path string) (Manifest, error) {
 	}
 	files := make(map[string]*zip.File, len(names))
 	for _, entry := range z.File {
-		// V1 writes only stored, regular, exactly named entries.
+		// Both formats use only stored, regular, exactly named entries.
 		allowed := false
 		for _, name := range names {
 			if entry.Name == name {
