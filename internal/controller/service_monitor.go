@@ -8,6 +8,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
 )
 
 // MonitoringPath supplies separate exact native route observations. They
@@ -23,8 +24,10 @@ type ExactPeerQuery struct {
 	Server, Client SourceObservationQuery
 }
 type ExactPeerAssessment struct {
-	Server, Client RuntimeObservationHealth
-	Assessment     evidence.PeerAssessment
+	Query                    ExactPeerQuery
+	Server, Client           *RuntimeObservationHealth
+	ServerState, ClientState string
+	Assessment               evidence.PeerAssessment
 }
 
 type BackhaulMonitoringQuery struct {
@@ -39,9 +42,11 @@ type BackhaulMonitoringQuery struct {
 }
 
 type MonitoredNode struct {
-	Management evidence.ManagementHealth
-	Resources  *SourceObservationAssessment
-	Runtime    RuntimeSelection
+	Management    evidence.ManagementHealth
+	Resources     *SourceObservationAssessment
+	ResourceQuery *SourceObservationQuery
+	ResourceState string
+	Runtime       RuntimeSelection
 }
 
 type MonitoredPath struct {
@@ -144,6 +149,7 @@ func (s *Store) ReadBackhaulMonitoring(ctx context.Context, q BackhaulMonitoring
 	out := BackhaulMonitoringReport{Scope: scope, Consistency: "independent_reads", ContinuityState: "unmeasured",
 		SelectedRecentPeerState: "unknown", SelectedRecentPeerReason: "retained_peer_selection_unqualified",
 		Links: []RuntimeSelection{}}
+	out.Server.ResourceState, out.Client.ResourceState = "unmeasured", "unmeasured"
 	out.Service, err = q.Intent.AssessPairedService(capture)
 	if err != nil {
 		return out, diagnostic.Wrap("service_monitor.workload", err)
@@ -186,42 +192,71 @@ func (s *Store) ReadBackhaulMonitoring(ctx context.Context, q BackhaulMonitoring
 		out.SelectedRecentPeerState, out.SelectedRecentPeerReason = out.Peer.State, out.Peer.Reason
 	}
 	if v := q.ExactPeer; v != nil {
-		read := func(ref SourceObservationQuery, e evidence.RuntimeExpectation, selection RuntimeSelection) (RuntimeObservationHealth, error) {
+		read := func(ref SourceObservationQuery, e evidence.RuntimeExpectation, selection RuntimeSelection) (*RuntimeObservationHealth, string, error) {
 			if selection.Candidate != nil && selection.Candidate.Query == ref {
-				return *selection.Candidate, nil
+				return selection.Candidate, "exact_retained", nil
 			}
-			return s.ReadRuntimeObservationHealth(ctx, e, ref, q.SourceMaxAge, q.ReceiptMaxAge)
+			got, err := s.ReadRuntimeObservationHealth(ctx, e, ref, q.SourceMaxAge, q.ReceiptMaxAge)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, "exact_not_retained", nil
+			}
+			if err != nil {
+				return nil, "unknown", err
+			}
+			return &got, "exact_retained", nil
 		}
-		ex := ExactPeerAssessment{}
-		ex.Server, err = read(v.Server, scope.Server, out.Server.Runtime)
+		ex := ExactPeerAssessment{Query: *v}
+		ex.Server, ex.ServerState, err = read(v.Server, scope.Server, out.Server.Runtime)
 		if err != nil {
 			return out, diagnostic.Wrap("service_monitor.exact_server", err)
 		}
-		ex.Client, err = read(v.Client, scope.Client, out.Client.Runtime)
+		ex.Client, ex.ClientState, err = read(v.Client, scope.Client, out.Client.Runtime)
 		if err != nil {
 			return out, diagnostic.Wrap("service_monitor.exact_client", err)
 		}
-		server, sok := ex.Server.Observation.(evidence.ManagedBackhaulEvidence)
-		client, cok := ex.Client.Observation.(evidence.ManagedBackhaulEvidence)
-		if !sok || !cok {
-			return out, diagnostic.Known("service_monitor.exact_peer", "integrity", errors.New("unexpected exact runtime observation type"))
+		exact := func(h *RuntimeObservationHealth) (*evidence.ManagedBackhaulEvidence, error) {
+			if h == nil {
+				return nil, nil
+			}
+			sample, ok := h.Observation.(evidence.ManagedBackhaulEvidence)
+			if !ok {
+				return nil, diagnostic.Known("service_monitor.exact_peer", "integrity", errors.New("unexpected exact runtime observation type"))
+			}
+			return &sample, nil
 		}
-		ex.Assessment, err = q.Intent.AssessPeers(&server, &client)
+		server, err := exact(ex.Server)
+		if err != nil {
+			return out, err
+		}
+		client, err := exact(ex.Client)
+		if err != nil {
+			return out, err
+		}
+		ex.Assessment, err = q.Intent.AssessPeers(server, client)
 		if err != nil {
 			return out, diagnostic.Wrap("service_monitor.exact_peer", err)
+		}
+		if server == nil || client == nil {
+			ex.Assessment.State, ex.Assessment.Reason = "unknown", "requested_exact_peer_observation_not_retained"
 		}
 		out.ExactPeer = &ex
 	}
 	for _, v := range q.NodeResources {
+		node := &out.Client
+		if v.Node == scope.Server.Node {
+			node = &out.Server
+		}
+		node.ResourceQuery = &v
 		r, err := s.ReadSourceObservation(ctx, v, q.SourceMaxAge, q.ReceiptMaxAge)
+		if errors.Is(err, pgx.ErrNoRows) {
+			// Absence does not prove pruning, non-delivery or loss.
+			node.ResourceState = "exact_not_retained"
+			continue
+		}
 		if err != nil {
 			return out, diagnostic.Wrap("service_monitor.node_resources", err)
 		}
-		if v.Node == scope.Server.Node {
-			out.Server.Resources = &r
-		} else {
-			out.Client.Resources = &r
-		}
+		node.Resources, node.ResourceState = &r, "exact_retained"
 	}
 	for _, v := range q.Links {
 		r, err := s.ReadRuntimeSelection(ctx, v, q.SourceMaxAge, q.ReceiptMaxAge)

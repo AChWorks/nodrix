@@ -101,6 +101,31 @@ func testBackhaulMonitoring(t *testing.T, ctx context.Context, s *controller.Sto
 	server.RuntimeOrder = protocol.RuntimeOrder{}
 	publish(a, "monitoring-unordered", scope.Server.Resource, server)
 	check("unknown")
+	// Missing optional retained rows must not erase the independent
+	// runtime, service or other exact observation. Never substitute a
+	// retained head for the caller's missing exact identity.
+	absent := q
+	missingPeer := *q.ExactPeer
+	missingPeer.Server.Sequence += 1000
+	absent.ExactPeer = &missingPeer
+	absent.NodeResources = append([]controller.SourceObservationQuery(nil), q.NodeResources...)
+	absent.NodeResources[1].Sequence += 1000
+	r, err := s.ReadBackhaulMonitoring(ctx, absent, capture)
+	if err != nil || r.ExactPeer == nil || r.ExactPeer.Server != nil || r.ExactPeer.Client == nil ||
+		r.ExactPeer.ServerState != "exact_not_retained" || r.ExactPeer.ClientState != "exact_retained" ||
+		r.ExactPeer.Query.Server != missingPeer.Server || r.ExactPeer.Assessment.State != "unknown" ||
+		r.Client.Resources != nil || r.Client.ResourceState != "exact_not_retained" ||
+		r.Client.ResourceQuery == nil || *r.Client.ResourceQuery != absent.NodeResources[1] ||
+		r.Server.ResourceState != "exact_retained" || r.Service.State != "failed_attempt" {
+		t.Fatal("missing optional observation destroyed independent evidence", r, err)
+	}
+	bad := q
+	badPeer := *q.ExactPeer
+	badPeer.Server.PayloadSHA256 = protocol.Digest([]byte("different"))
+	bad.ExactPeer = &badPeer
+	if _, err = s.ReadBackhaulMonitoring(ctx, bad, capture); err == nil {
+		t.Fatal("digest integrity failure demoted to absence")
+	}
 	raw, err := json.Marshal(map[string]any{"query": q, "capture": capture})
 	if err != nil {
 		t.Fatal(err)
