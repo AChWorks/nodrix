@@ -33,6 +33,18 @@ type ServiceDirectionMeasurement struct {
 	ReceiverElapsed  time.Duration
 	GoodputBPS       float64
 	PayloadSHA256    string
+	ReceiverProgress *ReceiverProgressAssessment `json:",omitempty"`
+}
+
+// ReceiverProgressAssessment describes the largest receiver-local interval
+// between verified complete blocks, including start to first completion.
+// It is scoped to the finite captured workload, not packet loss, an outage
+// duration, a proof of the current path, or a continuous health lease.
+// A legacy missing field is omitted; malformed optional evidence is unknown.
+type ReceiverProgressAssessment struct {
+	State, Reason               string
+	BlockBytes, CompletedBlocks uint64        `json:",omitempty"`
+	MaxGap, MaxGapEndOffset     time.Duration `json:",omitempty"`
 }
 
 type ServiceWorkloadAssessment struct {
@@ -85,13 +97,14 @@ type pairReceipt struct {
 	Elapsed   int64  `json:"elapsed_ns"`
 }
 type pairStream struct {
-	Event     string      `json:"event"`
-	Run       string      `json:"run"`
-	Direction string      `json:"direction"`
-	Role      string      `json:"local_role"`
-	Start     *int64      `json:"local_start_ns"`
-	End       *int64      `json:"local_end_ns"`
-	Receiver  pairReceipt `json:"receiver"`
+	Event     string          `json:"event"`
+	Run       string          `json:"run"`
+	Direction string          `json:"direction"`
+	Role      string          `json:"local_role"`
+	Start     *int64          `json:"local_start_ns"`
+	End       *int64          `json:"local_end_ns"`
+	Receiver  pairReceipt     `json:"receiver"`
+	Progress  json.RawMessage `json:"receiver_progress"`
 }
 type pairReport struct {
 	Event    string       `json:"event"`
@@ -111,6 +124,49 @@ func validStream(s pairStream, run, direction, role string, count uint64) bool {
 		(role != "receiver" || r.Elapsed == *s.End-*s.Start)
 }
 func streamOverlap(a, b pairStream) int64 { return min(*a.End, *b.End) - max(*a.Start, *b.Start) }
+
+// Only the independently captured receiver-side record may qualify progress.
+// Its exact payload receipt and elapsed interval have already been verified
+// against the sender and the local acquisition window. Optional metadata
+// never invalidates an independently verified legacy payload receipt.
+func receiverProgress(s pairStream) *ReceiverProgressAssessment {
+	if len(s.Progress) == 0 {
+		return nil
+	}
+	out := &ReceiverProgressAssessment{State: "unknown", Reason: "receiver_progress_unqualified"}
+	var p struct {
+		Version         int    `json:"version"`
+		BlockBytes      uint64 `json:"block_bytes"`
+		CompletedBlocks uint64 `json:"completed_blocks"`
+		MaxGap          int64  `json:"max_gap_ns"`
+		MaxGapEndOffset int64  `json:"max_gap_end_offset_ns"`
+	}
+	r := s.Receiver
+	if s.Role != "receiver" || json.Unmarshal(s.Progress, &p) != nil || p.Version != 1 ||
+		r.Bytes == 0 || r.Elapsed <= 0 || p.BlockBytes == 0 ||
+		p.CompletedBlocks != 1+(r.Bytes-1)/p.BlockBytes ||
+		p.MaxGap <= 0 || p.MaxGapEndOffset < p.MaxGap || p.MaxGapEndOffset > r.Elapsed {
+		return out
+	}
+	// The reported maximum occupies one interval. The time before
+	// and after it must fit the remaining intervals, none larger
+	// than that maximum. Clock resolution permits zero-length gaps.
+	// Use division rather than potentially overflowing multiplication.
+	gap := uint64(p.MaxGap)
+	needed := func(ns int64) uint64 {
+		if ns == 0 {
+			return 0
+		}
+		return 1 + (uint64(ns)-1)/gap
+	}
+	if needed(p.MaxGapEndOffset-p.MaxGap)+needed(r.Elapsed-p.MaxGapEndOffset) > p.CompletedBlocks-1 {
+		return out
+	}
+	out.State, out.Reason = "observed", "verified_receiver_block_progress"
+	out.BlockBytes, out.CompletedBlocks = p.BlockBytes, p.CompletedBlocks
+	out.MaxGap, out.MaxGapEndOffset = time.Duration(p.MaxGap), time.Duration(p.MaxGapEndOffset)
+	return out
+}
 
 func (i BackhaulServiceIntent) AssessPairedService(c *PairedServiceCapture) (ServiceWorkloadAssessment, error) {
 	scope, err := i.Scope()
@@ -234,12 +290,14 @@ func (i BackhaulServiceIntent) AssessPairedService(c *PairedServiceCapture) (Ser
 		bf.Receiver != cf.Receiver || br.Receiver != cr.Receiver || streamOverlap(bf, br) <= 0 {
 		return out, nil
 	}
-	measurement := func(r pairReceipt, sender, receiver NodeRef) *ServiceDirectionMeasurement {
+	measurement := func(s pairStream, sender, receiver NodeRef) *ServiceDirectionMeasurement {
+		r := s.Receiver
 		return &ServiceDirectionMeasurement{Sender: sender, Receiver: receiver, Bytes: r.Bytes, ReceiverElapsed: time.Duration(r.Elapsed),
-			GoodputBPS: float64(r.Bytes) * 8 * float64(time.Second) / float64(r.Elapsed), PayloadSHA256: r.SHA256}
+			GoodputBPS: float64(r.Bytes) * 8 * float64(time.Second) / float64(r.Elapsed), PayloadSHA256: r.SHA256,
+			ReceiverProgress: receiverProgress(s)}
 	}
-	out.Forward = measurement(bf.Receiver, i.Server.Node, i.Client.Node)
-	out.Reverse = measurement(cr.Receiver, i.Client.Node, i.Server.Node)
+	out.Forward = measurement(bf, i.Server.Node, i.Client.Node)
+	out.Reverse = measurement(cr, i.Client.Node, i.Server.Node)
 	out.ClientOverlap, out.BackendOverlap = time.Duration(report.Overlap), time.Duration(streamOverlap(bf, br))
 	out.OfferedBPS = *report.Profile.Rate
 	out.State, out.Reason = "verified_workload", "independent_directional_receiver_records_match"
