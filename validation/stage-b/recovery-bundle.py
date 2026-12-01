@@ -108,12 +108,38 @@ def setup(root, lives, pg, name, source_mode=None):
     if source_mode:
         sql += " PASSWORD '" + password + "'"
     sql += ";\nCREATE DATABASE " + db + " OWNER fixture_app;\n"
+    # These are separate, private cluster globals, not application-owned
+    # objects. Recreate the same names at different target locations.
+    space = folder / "recovery-space"
+    space.mkdir(mode=0o700)
+    sql += ("CREATE ROLE fixture_recovery_reader NOLOGIN;\n"
+            "CREATE TABLESPACE fixture_recovery_space LOCATION '" + str(space) + "';\n"
+            "GRANT CREATE ON TABLESPACE fixture_recovery_space TO fixture_app;\n")
     if source_mode:
         # Reuse the exact private source cluster, but keep the runtime
         # capture consumer isolated from the existing agent restore matrix.
-        sql += "CREATE DATABASE nodrix_stage_b_test_recovery_runtime OWNER fixture_app;\n"
+        sql += ("CREATE DATABASE nodrix_stage_b_test_recovery_runtime OWNER fixture_app;\n"
+                "CREATE DATABASE nodrix_stage_b_test_recovery_partial OWNER fixture_app;\n")
+        unrelated = folder / "unrelated-space"
+        unrelated.mkdir(mode=0o700)
+        sql += ("CREATE ROLE fixture_unrelated NOLOGIN;\n"
+                "CREATE TABLESPACE fixture_unrelated_space LOCATION '" + str(unrelated) + "';\n"
+                "CREATE DATABASE fixture_unrelated_db OWNER fixture_unrelated TABLESPACE fixture_unrelated_space;\n")
     checked(str(pg / "psql"), "-X", "-v", "ON_ERROR_STOP=1", "-h", str(sock),
             "-p", str(port), "-U", "fixture_admin", "-d", "postgres", input=sql.encode())
+    if source_mode:
+        # The foreign server is metadata-only: no handler or foreign table
+        # and no real remote endpoint. The option is a synthetic sentinel.
+        checked(str(pg / "psql"), "-X", "-v", "ON_ERROR_STOP=1", "-h", str(sock),
+                "-p", str(port), "-U", "fixture_admin", "-d", "nodrix_stage_b_test_recovery_runtime",
+                input=b"CREATE FOREIGN DATA WRAPPER fixture_recovery_wrapper NO HANDLER NO VALIDATOR;\n"
+                      b"CREATE SERVER fixture_recovery_remote FOREIGN DATA WRAPPER fixture_recovery_wrapper "
+                      b"OPTIONS (opaque_token 'fixture-metadata-not-for-manifest');\n")
+        # Restricted catalog observation must not require elevated access.
+        # This grant change is in a disposable database in this cluster.
+        checked(str(pg / "psql"), "-X", "-v", "ON_ERROR_STOP=1", "-h", str(sock),
+                "-p", str(port), "-U", "fixture_admin", "-d", "nodrix_stage_b_test_recovery_partial",
+                input=b"REVOKE SELECT ON pg_catalog.pg_shdepend FROM PUBLIC;\n")
     dsn = f"host={sock} port={port} user=fixture_app dbname={db} sslmode=disable"
     if source_mode:
         dsn += " password=" + quote(password)
@@ -165,6 +191,9 @@ def scenario(mode, pg):
             "dbname=nodrix_stage_b_test_recovery_source",
             "dbname=nodrix_stage_b_test_recovery_runtime", 1)
         env["NODRIX_TEST_RECOVERY_RESTORE_DSN"] = target_dsn
+        env["NODRIX_TEST_RECOVERY_PARTIAL_DSN"] = source_dsn.replace(
+            "dbname=nodrix_stage_b_test_recovery_source", "dbname=nodrix_stage_b_test_recovery_partial", 1)
+        env["NODRIX_TEST_RECOVERY_DEPENDENCIES"] = "1"
         env.pop("NODRIX_TEST_RECOVERY_NATIVE_SERVICE", None)
         env.pop("NODRIX_TEST_RECOVERY_NATIVE_SERVICE_FILE", None)
         if profile:
@@ -174,7 +203,7 @@ def scenario(mode, pg):
         # connected source, alongside the complete native restore matrix.
         env["PGGSSENCMODE"] = "prefer"
         p = subprocess.Popen(["go", "test", "-v", "-count=1", "-run",
-                              "^(TestNativeDumpTransportPolicy|TestControllerAgentPostgresTLS|TestNativeLiveRecoverySource)$",
+                              "^(TestNativeDumpTransportPolicy|TestControllerAgentPostgresTLS|TestNativeLiveRecoverySource|TestNativePartialRecoveryInventory)$",
                               "./internal/controller", "./internal/agent", "./cmd/nodrix"], env=env)
         source.children["go-recovery"] = p
         while p.poll() is None:

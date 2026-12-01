@@ -56,6 +56,10 @@ func (s *Store) CreateRecoveryBundle(ctx context.Context, destination string, ma
 		return recovery.Manifest{}, diagnostic.Known("recovery.snapshot_epoch", "conflict", errors.New("live Store and snapshot identity differ"))
 	}
 	metadata.StartedAt = metadata.StartedAt.UTC()
+	metadata.Dependencies, err = recoveryDependencies(ctx, tx, user, role, profile)
+	if err != nil {
+		return recovery.Manifest{}, err
+	}
 	return recovery.Create(ctx, destination, metadata, material, func(ctx context.Context, w io.Writer) error {
 		if err := runNativeDump(ctx, tx.Conn(), metadata.Database, user, role, snapshot, profile, w); err != nil {
 			return err
