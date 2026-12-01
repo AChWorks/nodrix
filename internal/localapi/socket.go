@@ -95,25 +95,55 @@ func Error(w http.ResponseWriter, status int, err error) {
 	JSON(w, status, map[string]string{"error": err.Error()})
 }
 
-// Serve only through a configured, owner-controlled directory. An existing
-// socket is removed only after an unsuccessful local connect, never if active
-// or if the path is not the socket of this service UID.
-func Listen(path string, handler http.Handler, allow func(uint32) bool) (*http.Server, net.Listener, error) {
+// SocketPathState describes a passive, point-in-time filesystem check.
+// An owned existing socket is not known stale, and an absent path is not
+// a reservation or proof of the future daemon's effective permissions.
+type SocketPathState string
+
+const (
+	SocketAbsent  SocketPathState = "absent"
+	SocketOwned   SocketPathState = "owned_socket_present"
+	SocketForeign SocketPathState = "foreign_path"
+)
+
+// InspectSocketPath applies the same parent/path checks as Listen for the
+// independently selected daemon UID. It never dials, binds, removes or
+// creates a socket, directory, or other file.
+func InspectSocketPath(path string, uid uint32) (SocketPathState, error) {
 	if !filepath.IsAbs(path) {
-		return nil, nil, errors.New("socket path must be absolute")
+		return "", errors.New("socket path must be absolute")
 	}
 	parent := filepath.Dir(path)
 	st, err := os.Lstat(parent)
 	if err != nil {
-		return nil, nil, err
+		return "", err
 	}
-	if !st.IsDir() || st.Mode().Perm()&0022 != 0 || st.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
-		return nil, nil, errors.New("socket parent must be owned by daemon and not group/world writable")
+	if !st.IsDir() || st.Mode().Perm()&0022 != 0 || st.Sys().(*syscall.Stat_t).Uid != uid {
+		return "", errors.New("socket parent must be owned by daemon and not group/world writable")
 	}
 	if st, err := os.Lstat(path); err == nil {
-		if st.Mode()&os.ModeSocket == 0 || st.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
-			return nil, nil, errors.New("foreign socket path")
+		if st.Mode()&os.ModeSocket == 0 || st.Sys().(*syscall.Stat_t).Uid != uid {
+			return SocketForeign, nil
 		}
+		return SocketOwned, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	return SocketAbsent, nil
+}
+
+// Serve only through a configured, owner-controlled directory. An existing
+// socket is removed only after an unsuccessful local connect, never if active
+// or if the path is not the socket of this service UID.
+func Listen(path string, handler http.Handler, allow func(uint32) bool) (*http.Server, net.Listener, error) {
+	state, err := InspectSocketPath(path, uint32(os.Geteuid()))
+	if err != nil {
+		return nil, nil, err
+	}
+	if state == SocketForeign {
+		return nil, nil, errors.New("foreign socket path")
+	}
+	if state == SocketOwned {
 		conn, e := net.DialTimeout("unix", path, time.Second)
 		if e == nil {
 			conn.Close()
@@ -125,8 +155,6 @@ func Listen(path string, handler http.Handler, allow func(uint32) bool) (*http.S
 		if err = os.Remove(path); err != nil {
 			return nil, nil, err
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, nil, err
 	}
 	l, err := net.Listen("unix", path)
 	if err != nil {

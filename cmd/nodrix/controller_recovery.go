@@ -72,6 +72,9 @@ func decodeControllerRuntimeConfig(raw []byte) (controllerConfig, error) {
 type controllerRestoreBinding struct {
 	DSN, Listen, Socket string
 	LocalOwners         []uint32
+	// Nil reuses staged original TLS. An explicit replacement is chosen
+	// independently; staging writes only the proposal, never these paths.
+	TLS *tlsFiles
 }
 
 func prepareControllerRestoreConfig(original []byte, directory string, binding controllerRestoreBinding) ([]byte, error) {
@@ -81,9 +84,13 @@ func prepareControllerRestoreConfig(original []byte, directory string, binding c
 	}
 	c.DSN, c.Listen, c.Socket = binding.DSN, binding.Listen, binding.Socket
 	c.LocalOwners = binding.LocalOwners
-	c.TLS.Cert = filepath.Join(directory, recovery.CertMember)
-	c.TLS.Key = filepath.Join(directory, recovery.KeyMember)
-	c.TLS.CA = filepath.Join(directory, recovery.CAMember)
+	if binding.TLS == nil {
+		c.TLS.Cert = filepath.Join(directory, recovery.CertMember)
+		c.TLS.Key = filepath.Join(directory, recovery.KeyMember)
+		c.TLS.CA = filepath.Join(directory, recovery.CAMember)
+	} else {
+		c.TLS = *binding.TLS
+	}
 	// The normal decoder expects duration strings. Keep the same schema
 	// and raw optional retention value without adding a second decoder.
 	return json.MarshalIndent(struct {
@@ -122,6 +129,8 @@ func openControllerRuntime(ctx context.Context, path string) (*controllerRuntime
 // orchestration. A profile is supplied by the trusted local caller; external
 // database connection and CA signing dependencies remain external. No new
 // command, HTTP endpoint, scheduler or restore authority is exposed here.
-func (r *controllerRuntime) createRecoveryBundle(ctx context.Context, destination string, profile controller.NativeDumpProfile) (recovery.Manifest, error) {
-	return r.store.CreateRecoveryBundle(ctx, destination, r.material, profile)
+func (r *controllerRuntime) createRecoveryBundle(ctx context.Context, destination string, profile controller.NativeDumpProfile, references ...recovery.ExternalReference) (recovery.Manifest, error) {
+	material := r.material
+	material.References = references
+	return r.store.CreateRecoveryBundle(ctx, destination, material, profile)
 }
