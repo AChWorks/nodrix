@@ -63,7 +63,7 @@ func observeNativeRestoreConnection(ctx context.Context, conn *pgx.Conn, target 
 	// role, quoted as an identifier. No source catalog text enters SQL.
 	query := "BEGIN READ ONLY; SET LOCAL search_path = pg_catalog; SET LOCAL ROLE " +
 		pgx.Identifier{target.Connection.EffectiveRole}.Sanitize() +
-		`; SELECT json_build_object('database',current_database(),'database_oid',(SELECT oid FROM pg_catalog.pg_database WHERE datname=current_database()),'login',session_user,
+		`; SELECT json_build_object('database',current_database(),'database_oid',(SELECT oid::bigint FROM pg_catalog.pg_database WHERE datname=current_database()),'login',session_user,
         'role',current_user,'version',current_setting('server_version_num')::integer,
         'read_only',current_setting('transaction_read_only')='on',
         'tls',(SELECT ssl FROM pg_catalog.pg_stat_ssl WHERE pid=pg_backend_pid())); ROLLBACK;`
