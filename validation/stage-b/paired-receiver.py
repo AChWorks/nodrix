@@ -98,6 +98,11 @@ def transfer(ch, spec, sender):
     start = time.monotonic_ns()
     digest = hashlib.sha256()
     offset = 0
+    # Receiver-local progress covers verified complete blocks, including
+    # the interval from acquisition start to the first completed block.
+    # No remote clock comparison and no change to the wire receipt.
+    previous_progress = start
+    max_gap = max_gap_end = completed_blocks = 0
     while offset < count:
         size = min(BLOCK, count - offset)
         expected = block_data(spec, offset, size)
@@ -114,7 +119,14 @@ def transfer(ch, spec, sender):
                 raise ValueError(f"payload mismatch at offset {offset}")
             digest.update(data)
         offset += size
-    end = time.monotonic_ns()
+        if not sender:
+            completed = time.monotonic_ns()
+            gap = completed - previous_progress
+            if gap > max_gap:
+                max_gap, max_gap_end = gap, completed - start
+            previous_progress = completed
+            completed_blocks += 1
+    end = time.monotonic_ns() if sender else previous_progress
     identity = {"run": spec["run"], "direction": spec["direction"],
                 "bytes": offset, "sha256": digest.hexdigest()}
     if sender:
@@ -133,10 +145,16 @@ def transfer(ch, spec, sender):
         receipt = {"type": "receiver", **identity, "elapsed_ns": end - start}
         ch.send_record(receipt)
         ch.expect({"type": "ack", **identity})
-    return {"run": spec["run"], "direction": spec["direction"],
-            "local_role": "sender" if sender else "receiver",
-            "local_start_ns": start, "local_end_ns": end,
-            "receiver": receipt}
+    result = {"run": spec["run"], "direction": spec["direction"],
+              "local_role": "sender" if sender else "receiver",
+              "local_start_ns": start, "local_end_ns": end,
+              "receiver": receipt}
+    if not sender:
+        result["receiver_progress"] = {
+            "version": 1, "block_bytes": BLOCK,
+            "completed_blocks": completed_blocks, "max_gap_ns": max_gap,
+            "max_gap_end_offset_ns": max_gap_end}
+    return result
 
 
 class Handler(socketserver.BaseRequestHandler):

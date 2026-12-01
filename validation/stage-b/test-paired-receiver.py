@@ -2,6 +2,7 @@
 import importlib.util
 import socket
 import threading
+import time
 import unittest
 import uuid
 from pathlib import Path
@@ -49,6 +50,41 @@ class ReceiverTests(unittest.TestCase):
                 other = server_streams[stream["direction"]]
                 self.assertEqual(other["receiver"], stream["receiver"])
                 self.assertNotEqual(other["local_role"], stream["local_role"])
+                receiver = other if other["local_role"] == "receiver" else stream
+                sender = stream if receiver is other else other
+                progress = receiver["receiver_progress"]
+                self.assertNotIn("receiver_progress", sender)
+                self.assertNotIn("receiver_progress", receiver["receiver"])
+                self.assertEqual(progress["version"], 1)
+                self.assertEqual(progress["block_bytes"], pr.BLOCK)
+                self.assertEqual(progress["completed_blocks"], 1 + (settings["bytes"] - 1) // pr.BLOCK)
+                elapsed = receiver["receiver"]["elapsed_ns"]
+                self.assertEqual(elapsed, receiver["local_end_ns"] - receiver["local_start_ns"])
+                self.assertGreaterEqual(progress["max_gap_ns"], (elapsed + progress["completed_blocks"] - 1) // progress["completed_blocks"])
+                self.assertLessEqual(progress["max_gap_ns"], progress["max_gap_end_offset_ns"])
+                self.assertLessEqual(progress["max_gap_end_offset_ns"], elapsed)
+
+    def test_receiver_progress_observes_delayed_block(self):
+        a, b = socket.socketpair()
+        with a, b:
+            spec = pr.header(uuid.uuid4().hex, "forward", pr.profile(pr.BLOCK + 7, 0))
+            peer = pr.Channel(a, 5)
+            result = []
+            def receive():
+                result.append(pr.transfer(pr.Channel(b, 5), spec, sender=False))
+            worker = threading.Thread(target=receive)
+            worker.start()
+            try:
+                peer.send(pr.block_data(spec, 0, pr.BLOCK))
+                time.sleep(.2)
+                peer.send(pr.block_data(spec, pr.BLOCK, 7))
+                receipt = peer.read_record()
+                peer.send_record({"type": "ack", **{key: receipt[key] for key in ("run", "direction", "bytes", "sha256")}})
+            finally:
+                worker.join(timeout=6)
+            self.assertEqual(len(result), 1)
+            self.assertEqual(result[0]["receiver_progress"]["completed_blocks"], 2)
+            self.assertGreaterEqual(result[0]["receiver_progress"]["max_gap_ns"], 100_000_000)
 
     def test_corrupted_payload_is_rejected(self):
         a, b = socket.socketpair()
