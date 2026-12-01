@@ -16,7 +16,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -128,13 +127,29 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 	if err != nil {
 		t.Fatal(diagnostic.Wrap("fixture.restore_config", err))
 	}
-	// This is an opt-in test consumer, not a product restore path.
-	// Only an explicitly provided empty disposable Unix-socket database
-	// is eligible; the target is never opened as a running Store.
-	if !strings.HasPrefix(targetConfig.Database, "nodrix_stage_b_test_recovery_restore") ||
+	// Test-only identity guard; product restore accepts independently
+	// selected configurations, not fixture names or fixed PostgreSQL versions.
+	if targetConfig.Database != "nodrix_stage_b_test_recovery_restore" ||
 		!filepath.IsAbs(targetConfig.Host) || targetConfig.Password != "" ||
 		(targetConfig.Host == sourceConfig.Host && targetConfig.Port == sourceConfig.Port && targetConfig.Database == sourceConfig.Database) {
-		t.Fatal("restore fixture requires a distinct, explicitly provisioned empty private Unix-socket test database with local fixture authentication")
+		t.Fatal("restore fixture requires a distinct, explicitly provisioned private Unix-socket test database")
+	}
+	native := controller.NativeDumpProfile{}
+	tlsDestination := false
+	if dsn := os.Getenv("NODRIX_TEST_RECOVERY_RESTORE_TLS_DSN"); dsn != "" {
+		cfg, err := pgx.ParseConfig(dsn)
+		if err != nil || cfg.Host != "127.0.0.1" || cfg.Port != targetConfig.Port || cfg.User != targetConfig.User ||
+			cfg.Database != targetConfig.Database || cfg.TLSConfig == nil || cfg.TLSConfig.InsecureSkipVerify ||
+			cfg.ChannelBinding != "require" || len(cfg.Fallbacks) != 0 ||
+			(cfg.Host == sourceConfig.Host && cfg.Port == sourceConfig.Port) {
+			t.Fatal("restore requires dedicated loopback TLS target with independently selected trust")
+		}
+		targetConfig, restoreDSN = cfg, dsn
+		native.Service, native.ServiceFile = "fixture-target-native", os.Getenv("NODRIX_TEST_RECOVERY_PREVIEW_NATIVE_FILE")
+		if native.ServiceFile == "" {
+			t.Fatal("missing independent native target profile")
+		}
+		tlsDestination = true
 	}
 	source, err := pgx.Connect(ctx, sourceDSN)
 	if err != nil {
@@ -189,6 +204,7 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 	if err != nil {
 		t.Fatal(err)
 	}
+	native.Executable = pgRestore
 	profile := controller.NativeDumpProfile{Service: os.Getenv("NODRIX_TEST_RECOVERY_NATIVE_SERVICE"), ServiceFile: os.Getenv("NODRIX_TEST_RECOVERY_NATIVE_SERVICE_FILE")}
 	// Coordinate a genuine native dump: the wrapper runs only after
 	// the source snapshot was exported, and execs the actual pg_dump
@@ -318,30 +334,53 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 		t.Fatal("preview changed destination")
 	}
 	t.Log("RESTORE_PREFLIGHT_MATCHING_PASS target_empty_relations=true references_observed=true")
-	// The product staging primitive verifies and streams the exact
-	// archive into a new private directory. Only the isolated fixture
-	// subsequently invokes native restore with independent target settings.
-	stageDir := filepath.Join(dir, "verified-stage")
-	staged, err := recovery.Stage(ctx, archive, stageDir, nil)
-	if err != nil || !reflect.DeepEqual(staged, verified) {
-		t.Fatal("native payload staging", err)
+	// Use the product native execution path, not a fixture-specific
+	// pg_restore invocation. Reuse the preview as the accepted plan.
+	restoreInput := controller.RestoreDatabaseInput{Expected: preview, Target: targetConfig, ScratchParent: dir, Native: native}
+	badPlan := restoreInput
+	changed := *preview.Target
+	changed.DatabaseOID++
+	badPlan.Expected.Target = &changed
+	rejected, err := controller.RestoreRecoveryDatabase(ctx, archive, badPlan)
+	if err == nil || rejected.State != controller.RestoreNotStarted ||
+		diagnostic.Describe(err).Stage != "recovery.restore.target_changed" {
+		t.Fatal("changed target plan reached native restore", err)
 	}
-	dumpPath := filepath.Join(stageDir, recovery.DatabaseMember)
-	stagedConfig, err := os.ReadFile(filepath.Join(stageDir, recovery.ConfigMember))
-	if err != nil || !bytes.Equal(stagedConfig, material.Config) {
-		t.Fatal("staged original config differs")
+	if tlsDestination {
+		// Actual bad native authentication/trust through pg_restore,
+		// not a weaker or automatically retried native connection.
+		for _, service := range []string{"fixture-target-bad-auth", "fixture-target-bad-ca"} {
+			bad := restoreInput
+			bad.Native.Service = service
+			outcome, err := controller.RestoreRecoveryDatabase(ctx, archive, bad)
+			if err == nil || outcome.State != controller.RestoreOutcomeUnknown ||
+				outcome.NativeExitCode == nil || *outcome.NativeExitCode == 0 {
+				t.Fatal("native restore authentication/trust failure misreported", err)
+			}
+			untouched, err := controller.PreviewRecoveryTarget(ctx, archive, targetConfig)
+			if err != nil || untouched.Target == nil || untouched.Target.NonSystemRelations != 0 || untouched.Target.ControllerIdentityRelation {
+				t.Fatal("failed native connection modified selected target", err)
+			}
+			t.Log("RECOVERY_RESTORE_NATIVE_CONNECTION_FAILURE_PASS", service)
+		}
 	}
-	t.Log("RECOVERY_NATIVE_STAGING_PASS")
 	restoreStart := time.Now()
-	restore := exec.CommandContext(ctx, pgRestore, "--exit-on-error", "--single-transaction", "--no-password",
-		"--host="+targetConfig.Host, "--port="+strconv.Itoa(int(targetConfig.Port)), "--username="+targetConfig.User, "--dbname="+targetConfig.Database, dumpPath)
-	// Fixture-only native restore: explicit empty private socket target;
-	// no arbitrary archive-derived execution or source DB credentials.
-	restore.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "PGSSLMODE=disable", "LC_ALL=C"}
-	if err := restore.Run(); err != nil {
-		t.Fatal(diagnostic.WithDetail("fixture.pg_restore", "native_tool", "native restore to disposable target failed", err))
+	outcome, err := controller.RestoreRecoveryDatabase(ctx, archive, restoreInput)
+	if err != nil || outcome.State != controller.RestoreIdentityVerified || outcome.NativeExitCode == nil ||
+		*outcome.NativeExitCode != 0 || outcome.RestoredEpoch != verified.Snapshot.Epoch ||
+		outcome.RestoredSchemaVersion != verified.Snapshot.SchemaVersion ||
+		outcome.After == nil || outcome.After.DatabaseOID != preview.Target.DatabaseOID ||
+		!reflect.DeepEqual(outcome.Source, verified) {
+		t.Fatal("product native restore failed", err)
 	}
 	restoreDuration := time.Since(restoreStart)
+	if tlsDestination && (outcome.After.Connection.Network != "tcp" ||
+		outcome.After.Connection.SourceSSLPolicy != "verify-full" ||
+		outcome.After.Connection.ChannelBinding != "require") {
+		t.Fatal("selected TLS destination evidence mismatch")
+	}
+	t.Logf("RECOVERY_NATIVE_EXECUTION_PASS target_tls=%t identity_verified=true", tlsDestination)
+	t.Log("RECOVERY_NATIVE_STAGING_PASS")
 	after := databaseContent(t, ctx, target)
 	for name, want := range before {
 		if got, ok := after[name]; !ok || got != want {
@@ -367,7 +406,16 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 		!reflect.DeepEqual(schema, databaseSchemaEvidence(t, ctx, target)) {
 		t.Fatal("occupied destination observation or unchanged target regression", err)
 	}
+	occupiedInput := restoreInput
+	occupiedInput.Expected = occupied
+	refused, err := controller.RestoreRecoveryDatabase(ctx, archive, occupiedInput)
+	if err == nil || refused.State != controller.RestoreNotStarted ||
+		diagnostic.Describe(err).Stage != "recovery.restore.occupied_target" ||
+		!reflect.DeepEqual(after, databaseContent(t, ctx, target)) {
+		t.Fatal("occupied independent destination was not preserved", err)
+	}
 	t.Log("RESTORE_PREFLIGHT_OCCUPIED_PASS controller_identity_relation=true data_and_schema_unchanged=true")
+	testNativeRestoreFailureBoundaries(t, ctx, archive, dir, restoreInput, before, schema)
 	var sourceLate, targetLate bool
 	if err := source.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM nodes WHERE id=$1)", lateNode).Scan(&sourceLate); err != nil {
 		t.Fatal(err)
@@ -491,5 +539,97 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 	}
 	if err := source.Ping(ctx); err != nil {
 		t.Fatal("source unavailable after native failure", err)
+	}
+}
+
+// Additional fixture databases are explicitly provisioned by the
+// self-contained private cluster harness. They are not product policy.
+func testNativeRestoreFailureBoundaries(t *testing.T, ctx context.Context, archive, dir string, base controller.RestoreDatabaseInput, before map[string]tableSnapshot, schema []string) {
+	t.Helper()
+	for _, suffix := range []string{"rollback", "uncertain"} {
+		dsn := os.Getenv("NODRIX_TEST_RECOVERY_RESTORE_" + strings.ToUpper(suffix) + "_DSN")
+		if dsn == "" {
+			continue
+		}
+		cfg, err := pgx.ParseConfig(dsn)
+		if err != nil || cfg.Database != "nodrix_stage_b_test_recovery_restore_"+suffix ||
+			cfg.Host != base.Target.Host || cfg.Port != base.Target.Port || cfg.User != base.Target.User ||
+			len(cfg.Fallbacks) != 0 || (cfg.TLSConfig == nil) != (base.Target.TLSConfig == nil) ||
+			(cfg.TLSConfig != nil && (cfg.TLSConfig.InsecureSkipVerify || cfg.ChannelBinding != "require")) {
+			t.Fatal("requires dedicated independent restore failure database")
+		}
+		plan, err := controller.PreviewRecoveryTarget(ctx, archive, cfg)
+		if err != nil || plan.Target == nil || plan.Target.NonSystemRelations != 0 || plan.Target.ControllerIdentityRelation {
+			t.Fatal("restore failure fixture not empty of relations", err)
+		}
+		input := base
+		input.Target, input.Expected = cfg, plan
+		if suffix == "uncertain" {
+			// A process claiming success without producing the restored
+			// identity must not be reported as a verified restore.
+			fake := filepath.Join(dir, "native-false-success")
+			if err := os.WriteFile(fake, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			check := input
+			check.Native.Executable = fake
+			unverified, err := controller.RestoreRecoveryDatabase(ctx, archive, check)
+			if err == nil || unverified.State != controller.RestoreUnverified ||
+				unverified.NativeExitCode == nil || *unverified.NativeExitCode != 0 ||
+				unverified.After == nil || unverified.After.ControllerIdentityRelation ||
+				diagnostic.Describe(err).Stage != "recovery.restore.verify_target" {
+				t.Fatal("native process exit zero was mistaken for verified restore", err)
+			}
+			t.Log("RECOVERY_RESTORE_UNVERIFIED_SUCCESS_PASS")
+			// A real successful pg_restore whose wrapper loses the
+			// successful completion acknowledgement. This models the
+			// uncertain commit boundary, not an actual power loss.
+			wrapper := filepath.Join(dir, "native-lost-ack")
+			body := "#!/bin/sh\n" + shellValue(base.Native.Executable) + " \"$@\" || exit $?\nexit 23\n"
+			if err := os.WriteFile(wrapper, []byte(body), 0700); err != nil {
+				t.Fatal(err)
+			}
+			input.Native.Executable = wrapper
+		}
+		outcome, err := controller.RestoreRecoveryDatabase(ctx, archive, input)
+		if err == nil || outcome.State != controller.RestoreOutcomeUnknown ||
+			outcome.NativeExitCode == nil || *outcome.NativeExitCode == 0 || outcome.After != nil {
+			t.Fatal("failed execution reported rollback or success", err)
+		}
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) {
+			t.Fatal("protected native causal error not retained")
+		}
+		conn, err := pgx.ConnectConfig(ctx, cfg)
+		if err != nil {
+			t.Fatal(diagnostic.Wrap("fixture.restore.failure_recheck", err))
+		}
+		if suffix == "rollback" {
+			var count int
+			var trigger bool
+			err = conn.QueryRow(ctx, `SELECT (SELECT count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public'), EXISTS(SELECT 1 FROM pg_catalog.pg_event_trigger WHERE evtname='fixture_restore_abort')`).Scan(&count, &trigger)
+			if err != nil || count != 0 || !trigger || !bytes.Contains(exit.Stderr, []byte("fixture-native-rollback-sentinel")) {
+				conn.Close(ctx)
+				t.Fatal("actual native DDL failure did not roll back or preserve existing fixture object", diagnostic.Wrap("fixture.restore.rollback", err))
+			}
+			t.Log("RECOVERY_RESTORE_TRANSACTION_ROLLBACK_PASS")
+		} else {
+			if *outcome.NativeExitCode != 23 || !reflect.DeepEqual(databaseContent(t, ctx, conn), before) ||
+				!reflect.DeepEqual(databaseSchemaEvidence(t, ctx, conn), schema) {
+				conn.Close(ctx)
+				t.Fatal("lost acknowledgement fixture did not actually commit")
+			}
+			t.Log("RECOVERY_RESTORE_LOST_ACK_RECONCILED_PASS")
+		}
+		conn.Close(ctx)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "nodrix-native-restore-") {
+			t.Fatal("restore retained task-owned private scratch")
+		}
 	}
 }

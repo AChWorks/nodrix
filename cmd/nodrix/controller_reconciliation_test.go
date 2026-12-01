@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -246,7 +247,8 @@ func testNativeDestinationReconciliation(t *testing.T, ctx context.Context, arch
 	in.Native = &controller.RestoreNativeProfile{Psql: filepath.Join(filepath.Dir(archive), "nonexistent-psql")}
 	partial, err := previewControllerRecovery(ctx, archive, in)
 	if err != nil || partial.Target == nil || partial.Native == nil || partial.Native.State != "failed" ||
-		partial.Native.Class != "configuration" || partial.Native.Stage != "recovery.preview.find_psql" {
+		partial.Native.Class != "configuration" || partial.Native.Stage != "recovery.preview.find_psql" ||
+		partial.Native.Failure() == nil || partial.Native.ExitCode != nil {
 		t.Fatal("native-client failure hid or fabricated target facts", err)
 	}
 	recoveryFindingFor(t, partial, "database_connection", "observed")
@@ -313,6 +315,24 @@ func testNativeDestinationReconciliation(t *testing.T, ctx context.Context, arch
 		}
 		recoveryFindingFor(t, failed, "database_connection", "observed")
 		recoveryFindingFor(t, failed, "native_database_client", "failed")
+		var nativeExit *exec.ExitError
+		if failed.Native.ExitCode == nil || *failed.Native.ExitCode == 0 ||
+			!errors.As(failed.Native.Failure(), &nativeExit) || len(nativeExit.Stderr) == 0 {
+			t.Fatal("native protected diagnostic missing")
+		}
+		// The fixture fixes the locale only for test evidence. Product
+		// code never guesses SQLSTATE from localized libpq stderr.
+		expected := "password authentication failed"
+		if service == "fixture-target-bad-ca" {
+			expected = "certificate verify failed"
+		}
+		if !bytes.Contains(nativeExit.Stderr, []byte(expected)) {
+			t.Fatal("protected native diagnostic does not distinguish the tested failure", service)
+		}
+		encoded, err := json.Marshal(failed)
+		if err != nil || bytes.Contains(encoded, []byte(expected)) || bytes.Contains(encoded, []byte("fixture-invalid")) {
+			t.Fatal("native causal diagnostic exposed in general report")
+		}
 		t.Log("RECOVERY_RECONCILIATION_NATIVE_FAILURE_PASS", service)
 	}
 }
@@ -384,5 +404,68 @@ func TestExplicitReplacementRecoveryTLS(t *testing.T) {
 	recoveryFindingFor(t, r, "management_client_tls", "unresolved")
 	if _, err := os.Lstat(selected.CA); !os.IsNotExist(err) {
 		t.Fatal("missing external destination file was created")
+	}
+}
+
+// Exercise the real archive verifier/staging boundary with no live
+// database. An invalid or changed source, missing native tool, absent
+// plan or cancellation must not dial the independently chosen target.
+func TestNativeRestoreAdmissionBeforeTarget(t *testing.T) {
+	dir := t.TempDir()
+	m := recoveryRuntimeMaterial(t, filepath.Join(dir, "unused-source"), "reconciliation-fixture", "service=missing servicefile=/nonexistent/source")
+	archive := writeReconciliationFixture(t, dir, m)
+	manifest, err := recovery.Inspect(context.Background(), archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	corrupt := filepath.Join(dir, "corrupt.zip")
+	if err := os.WriteFile(corrupt, []byte("not a bundle"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := pgx.ParseConfig("host=127.0.0.1 port=5432 user=fixture dbname=fixture sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	cfg.DialFunc = func(context.Context, string, string) (net.Conn, error) {
+		called = true
+		return nil, errors.New("unexpected dial")
+	}
+	input := controller.RestoreDatabaseInput{
+		Expected: controller.RestorePreview{Source: manifest, Target: &controller.RestoreTarget{}},
+		Target:   cfg, ScratchParent: dir, Native: controller.NativeDumpProfile{Executable: filepath.Join(dir, "nonexistent-pg-restore")},
+	}
+	changed := input
+	changed.Expected.Source.Snapshot.Epoch = "different-fixture"
+	absent := input
+	absent.Expected.Target = nil
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, tc := range []struct {
+		name, path string
+		input      controller.RestoreDatabaseInput
+		ctx        context.Context
+	}{
+		{"corrupt", corrupt, input, context.Background()},
+		{"changed", archive, changed, context.Background()},
+		{"no_tool", archive, input, context.Background()},
+		{"no_plan", archive, absent, context.Background()},
+		{"canceled", archive, input, canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := controller.RestoreRecoveryDatabase(tc.ctx, tc.path, tc.input)
+			if err == nil || r.State != controller.RestoreNotStarted || called || r.NativeExitCode != nil {
+				t.Fatal("unaccepted restore input reached target or native execution")
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range entries {
+				if strings.HasPrefix(e.Name(), "nodrix-native-restore-") {
+					t.Fatal("admission failure retained private scratch")
+				}
+			}
+		})
 	}
 }

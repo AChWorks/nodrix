@@ -27,6 +27,7 @@ type RestorePreview struct {
 // other object types, permissions, active sessions and concurrent DDL
 // are not excluded by it. No application rows are read.
 type RestoreTarget struct {
+	DatabaseOID                uint32                      `json:"database_oid"`
 	Database                   string                      `json:"database"`
 	PostgreSQLVersion          int                         `json:"postgresql_version_num"`
 	ObservedAt                 time.Time                   `json:"observed_at"`
@@ -86,7 +87,7 @@ WITH db AS (
  SELECT a.name::text AS name, a.default_version FROM pg_catalog.pg_available_extensions a
  JOIN wanted_extensions w ON a.name::text = w.name
 )
-SELECT current_database()::text, current_setting('server_version_num')::integer,
+SELECT db.oid, current_database()::text, current_setting('server_version_num')::integer,
  transaction_timestamp(), session_user::text, current_user::text,
  ` + recoveryDatabasePropertiesSQL + `,
  (SELECT count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
@@ -151,7 +152,7 @@ func readRestoreTarget(ctx context.Context, tx pgx.Tx, source *recovery.Database
 	}
 	var t RestoreTarget
 	var login, role string
-	dest := []any{&t.Database, &t.PostgreSQLVersion, &t.ObservedAt, &login, &role}
+	dest := []any{&t.DatabaseOID, &t.Database, &t.PostgreSQLVersion, &t.ObservedAt, &login, &role}
 	dest = append(dest, databasePropertyDestinations(&t.DatabaseProperties)...)
 	dest = append(dest, &t.NonSystemRelations, &t.ControllerIdentityRelation, &t.Roles, &t.Tablespaces, &t.Extensions)
 	if err := tx.QueryRow(ctx, restoreTargetSQL, roles, spaces, extensions, versions).Scan(dest...); err != nil {
@@ -196,20 +197,9 @@ func PreviewVerifiedRecoveryTarget(ctx context.Context, m recovery.Manifest, tar
 		return preview, diagnostic.Wrap("recovery.preview.connect_target", err)
 	}
 	defer conn.Close(context.Background())
-	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
-	if err != nil {
-		return preview, diagnostic.Wrap("recovery.preview.begin", err)
-	}
-	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, "SET LOCAL search_path = pg_catalog"); err != nil {
-		return preview, diagnostic.Wrap("recovery.preview.search_path", err)
-	}
-	t, err := readRestoreTarget(ctx, tx, source)
+	t, err := observeRestoreTarget(ctx, conn, source)
 	if err != nil {
 		return preview, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return preview, diagnostic.Wrap("recovery.preview.end", err)
 	}
 	preview.Target = t
 	if source != nil {
@@ -219,7 +209,7 @@ func PreviewVerifiedRecoveryTarget(ctx context.Context, m recovery.Manifest, tar
 		observation, err := observeNativeRestoreConnection(ctx, conn, t, *native)
 		if err != nil {
 			d := diagnostic.Describe(err)
-			observation = RestoreNativeObservation{State: "failed", ObservedAt: time.Now().UTC(), Stage: d.Stage, Class: d.Class, SQLState: d.SQLState}
+			observation = RestoreNativeObservation{State: "failed", ObservedAt: time.Now().UTC(), Stage: d.Stage, Class: d.Class, SQLState: d.SQLState, ExitCode: nativeExitCode(err), cause: err}
 		}
 		preview.Native = &observation
 		if ctx.Err() != nil {
@@ -227,4 +217,25 @@ func PreviewVerifiedRecoveryTarget(ctx context.Context, m recovery.Manifest, tar
 		}
 	}
 	return preview, nil
+}
+
+// observeRestoreTarget is shared by advisory preview and explicit restore
+// execution. Neither opens a Store or applies migrations.
+func observeRestoreTarget(ctx context.Context, conn *pgx.Conn, source *recovery.DatabaseCatalog) (*RestoreTarget, error) {
+	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, diagnostic.Wrap("recovery.preview.begin", err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "SET LOCAL search_path = pg_catalog"); err != nil {
+		return nil, diagnostic.Wrap("recovery.preview.search_path", err)
+	}
+	t, err := readRestoreTarget(ctx, tx, source)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, diagnostic.Wrap("recovery.preview.end", err)
+	}
+	return t, nil
 }

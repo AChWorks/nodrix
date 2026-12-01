@@ -22,9 +22,11 @@ import (
 
 // NativeDumpProfile supplies compatible libpq-specific settings, e.g. the
 // native client CA/certificate paths or service credentials. It is trusted
-// local runtime configuration, not archive-controlled input. The live Store
-// supplies the exact database, connected endpoint, user and snapshot.
-// Ordinary local/password connections do not require a service file.
+// local runtime configuration, not archive-controlled input. The observed
+// connection supplies the exact database, endpoint and login; backup also
+// pins the exported snapshot. Executable selects the native tool for the
+// calling operation (pg_dump or pg_restore). Ordinary local/password
+// connections do not require a service file.
 type NativeDumpProfile struct {
 	Executable  string
 	Service     string

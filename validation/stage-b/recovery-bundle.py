@@ -135,7 +135,9 @@ def setup(root, lives, pg, name, source_mode=None, destination_tls=False):
                 "CREATE DATABASE fixture_unrelated_db OWNER fixture_unrelated TABLESPACE fixture_unrelated_space;\n")
     if not source_mode:
         sql += ("CREATE DATABASE nodrix_stage_b_test_recovery_preview OWNER fixture_admin;\n"
-                "CREATE DATABASE nodrix_stage_b_test_recovery_preview_denied OWNER fixture_admin;\n")
+                "CREATE DATABASE nodrix_stage_b_test_recovery_preview_denied OWNER fixture_admin;\n"
+                "CREATE DATABASE nodrix_stage_b_test_recovery_restore_rollback OWNER fixture_app;\n"
+                "CREATE DATABASE nodrix_stage_b_test_recovery_restore_uncertain OWNER fixture_app;\n")
     checked(str(pg / "psql"), "-X", "-v", "ON_ERROR_STOP=1", "-h", str(sock),
             "-p", str(port), "-U", "fixture_admin", "-d", "postgres", input=sql.encode())
     if source_mode:
@@ -159,6 +161,17 @@ def setup(root, lives, pg, name, source_mode=None, destination_tls=False):
         checked(str(pg / "psql"), "-X", "-v", "ON_ERROR_STOP=1", "-h", str(sock),
                 "-p", str(port), "-U", "fixture_admin", "-d", "nodrix_stage_b_test_recovery_preview_denied",
                 input=b"REVOKE SELECT ON pg_catalog.pg_roles FROM PUBLIC;\n")
+        # An isolated, intentional server-side failure late enough that
+        # preceding DDL must roll back in the native single transaction.
+        # The event trigger is a fixture-owned object, not a product gate.
+        checked(str(pg / "psql"), "-X", "-v", "ON_ERROR_STOP=1", "-h", str(sock),
+                "-p", str(port), "-U", "fixture_admin", "-d", "nodrix_stage_b_test_recovery_restore_rollback",
+                input=b"CREATE FUNCTION public.fixture_restore_abort() RETURNS event_trigger LANGUAGE plpgsql AS $$ "
+                      b"BEGIN IF to_regclass('public.nodes') IS NOT NULL THEN "
+                      b"RAISE EXCEPTION 'fixture-native-rollback-sentinel'; END IF; END $$; "
+                      b"CREATE EVENT TRIGGER fixture_restore_abort ON ddl_command_end "
+                      b"WHEN TAG IN ('CREATE TABLE') EXECUTE FUNCTION public.fixture_restore_abort();")
+
     dsn = f"host={sock} port={port} user=fixture_app dbname={db} sslmode=disable"
     if source_mode:
         dsn += " password=" + quote(password)
@@ -187,6 +200,10 @@ def setup(root, lives, pg, name, source_mode=None, destination_tls=False):
                 "sslmode=verify-full channel_binding=require ")
         target_env["NODRIX_TEST_RECOVERY_PREVIEW_TLS_DSN"] = (
             base + f"sslrootcert={quote(ca)} password={quote(password)}")
+        target_env["NODRIX_TEST_RECOVERY_RESTORE_TLS_DSN"] = target_env[
+            "NODRIX_TEST_RECOVERY_PREVIEW_TLS_DSN"].replace(
+                "dbname=nodrix_stage_b_test_recovery_preview",
+                "dbname=nodrix_stage_b_test_recovery_restore", 1)
         target_env["NODRIX_TEST_RECOVERY_PREVIEW_BAD_AUTH_DSN"] = (
             base + f"sslrootcert={quote(ca)} password={quote('fixture-invalid')}")
         source_ca = root / "source" / "pg-ca.pem"
@@ -235,7 +252,7 @@ def scenario(mode, pg):
         if interrupted:
             raise fixture.FixtureInterrupted(interrupted)
         env = os.environ.copy()
-        for key in ("NODRIX_TEST_RECOVERY_PREVIEW_TLS_DSN", "NODRIX_TEST_RECOVERY_PREVIEW_BAD_AUTH_DSN",
+        for key in ("NODRIX_TEST_RECOVERY_RESTORE_TLS_DSN", "NODRIX_TEST_RECOVERY_PREVIEW_TLS_DSN", "NODRIX_TEST_RECOVERY_PREVIEW_BAD_AUTH_DSN",
                     "NODRIX_TEST_RECOVERY_PREVIEW_BAD_CA_DSN", "NODRIX_TEST_RECOVERY_PREVIEW_NATIVE_FILE"):
             env.pop(key, None)
         env.update(target_env)
@@ -244,6 +261,11 @@ def scenario(mode, pg):
             "dbname=nodrix_stage_b_test_recovery_source",
             "dbname=nodrix_stage_b_test_recovery_runtime", 1)
         env["NODRIX_TEST_RECOVERY_RESTORE_DSN"] = target_dsn
+        execution_dsn = target_env.get("NODRIX_TEST_RECOVERY_RESTORE_TLS_DSN", target_dsn)
+        for suffix in ("rollback", "uncertain"):
+            env["NODRIX_TEST_RECOVERY_RESTORE_" + suffix.upper() + "_DSN"] = execution_dsn.replace(
+                "dbname=nodrix_stage_b_test_recovery_restore",
+                "dbname=nodrix_stage_b_test_recovery_restore_" + suffix, 1)
         env["NODRIX_TEST_RECOVERY_PREVIEW_DSN"] = target_dsn.replace(
             "dbname=nodrix_stage_b_test_recovery_restore",
             "dbname=nodrix_stage_b_test_recovery_preview", 1)
@@ -261,6 +283,7 @@ def scenario(mode, pg):
         # Exercise the real transport-policy builder for each actual
         # connected source, alongside the complete native restore matrix.
         env["PGGSSENCMODE"] = "prefer"
+        env["LC_ALL"] = "C"
         p = subprocess.Popen(["go", "test", "-v", "-count=1", "-run",
                               "^(TestNativeDumpTransportPolicy|TestControllerAgentPostgresTLS|TestNativeLiveRecoverySource|TestNativePartialRecoveryInventory|TestRestoreTargetExtensionAvailability)$",
                               "./internal/controller", "./internal/agent", "./cmd/nodrix"], env=env)
