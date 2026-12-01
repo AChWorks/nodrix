@@ -1,0 +1,385 @@
+// Package recovery implements the local, private recovery artifact. An
+// integrity-checked bundle is not an authenticated/encrypted remote artifact
+// and does not authorize restoring or activating a Controller.
+package recovery
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+const (
+	FormatVersion  = 1
+	ManifestMember = "manifest.json"
+	DatabaseMember = "database.dump"
+	ConfigMember   = "controller.json"
+	CertMember     = "tls/certificate.pem"
+	KeyMember      = "tls/private-key.pem"
+	CAMember       = "tls/client-ca.pem"
+)
+
+// Snapshot describes the full native database snapshot, not a point-in-time
+// recovery/WAL guarantee. StartedAt is the exporting transaction's start.
+type Snapshot struct {
+	Epoch             string    `json:"epoch"`
+	SchemaVersion     int       `json:"schema_version"`
+	PostgreSQLVersion int       `json:"postgresql_version_num"`
+	Database          string    `json:"database"`
+	StartedAt         time.Time `json:"started_at"`
+}
+
+type Component struct {
+	Name   string `json:"name"`
+	Bytes  uint64 `json:"bytes"`
+	SHA256 string `json:"sha256"`
+}
+
+type Manifest struct {
+	Version              int         `json:"format_version"`
+	DatabaseScope        string      `json:"database_scope"`
+	Snapshot             Snapshot    `json:"snapshot"`
+	Components           []Component `json:"components"`
+	ExternalRequirements []string    `json:"external_requirements"`
+}
+
+// Material is the exact captured Controller configuration and corresponding
+// loaded TLS material. The caller owns acquisition of a coherent configuration
+// generation; independently reading changing files is not a config snapshot.
+// In particular, it is not appropriate to silently omit inaccessible keys.
+type Material struct {
+	Config, Certificate, PrivateKey, ClientCA []byte
+}
+
+func externalRequirements() []string {
+	return []string{
+		"postgresql_cluster_roles_tablespaces_auth_and_external_dependencies",
+		"externally_referenced_configuration_and_credentials",
+		"external_ca_signing_and_renewal_material",
+		"agent_local_journals_and_spools",
+		"deployment_and_controller_writer_reconciliation",
+	}
+}
+
+func componentNames() []string {
+	return []string{ConfigMember, CertMember, KeyMember, CAMember, DatabaseMember}
+}
+
+func invalid(stage, message string) error {
+	return diagnostic.Known("recovery."+stage, "validation", errors.New(message))
+}
+
+func validateSnapshot(s Snapshot) error {
+	if !protocol.ValidID(s.Epoch) || s.SchemaVersion <= 0 || s.PostgreSQLVersion <= 0 || s.Database == "" || s.StartedAt.IsZero() {
+		return invalid("snapshot", "incomplete recovery snapshot identity")
+	}
+	return nil
+}
+
+func validateMaterial(s Snapshot, m Material) error {
+	// The full configuration schema is owned by the Controller config
+	// loader. Preserve its original bytes and check the identity here.
+	var identity struct {
+		Epoch string `json:"epoch"`
+	}
+	if err := json.Unmarshal(m.Config, &identity); err != nil {
+		return diagnostic.Wrap("recovery.config_identity", err)
+	}
+	if identity.Epoch != s.Epoch {
+		return invalid("config_identity", "configuration and database epochs differ")
+	}
+	if _, err := tls.X509KeyPair(m.Certificate, m.PrivateKey); err != nil {
+		return diagnostic.WithDetail("recovery.tls_keypair", "configuration", "captured TLS certificate and private key are not a usable pair", err)
+	}
+	if !x509.NewCertPool().AppendCertsFromPEM(m.ClientCA) {
+		return invalid("tls_client_ca", "captured client trust material is not a CA certificate bundle")
+	}
+	// Expiry is deliberately not a backup admission gate. A historical
+	// certificate may still be essential recovery material.
+	return nil
+}
+
+// ctxWriter checks cancellation between writes without buffering a full dump.
+type ctxWriter struct {
+	ctx context.Context
+	w   io.Writer
+	n   uint64
+}
+
+func (w *ctxWriter) Write(p []byte) (int, error) {
+	if err := w.ctx.Err(); err != nil {
+		return 0, err
+	}
+	n, err := w.w.Write(p)
+	w.n += uint64(n)
+	return n, err
+}
+
+func writeComponent(ctx context.Context, z *zip.Writer, name string, write func(io.Writer) error) (Component, error) {
+	// pg_dump already compresses its custom-format archive. Stored entries
+	// avoid another compression pass and bound verification to actual bytes.
+	h := &zip.FileHeader{Name: name, Method: zip.Store}
+	h.SetMode(0600)
+	entry, err := z.CreateHeader(h)
+	if err != nil {
+		return Component{}, err
+	}
+	digest := sha256.New()
+	w := &ctxWriter{ctx: ctx, w: io.MultiWriter(entry, digest)}
+	if err := write(w); err != nil {
+		return Component{}, err
+	}
+	if w.n == 0 {
+		return Component{}, invalid("component", "empty recovery component")
+	}
+	return Component{Name: name, Bytes: w.n, SHA256: hex.EncodeToString(digest.Sum(nil))}, nil
+}
+
+// Create streams a complete full-database bundle to a private, same-directory
+// temporary file. The caller supplies a native dump of precisely Snapshot,
+// not SQL assembled from application tables. The final name is never replaced.
+// A failed/canceled dump does not publish an artifact. If directory sync fails
+// after publication, the final file is retained and the error reports the
+// uncertain durability boundary; inspect it before retrying.
+func Create(ctx context.Context, destination string, snapshot Snapshot, material Material, dump func(context.Context, io.Writer) error) (manifest Manifest, err error) {
+	if err := validateSnapshot(snapshot); err != nil {
+		return Manifest{}, err
+	}
+	if err := validateMaterial(snapshot, material); err != nil {
+		return Manifest{}, err
+	}
+	if destination == "" || dump == nil {
+		return Manifest{}, invalid("create", "destination and native snapshot dump are required")
+	}
+	if err := ctx.Err(); err != nil {
+		return Manifest{}, diagnostic.Wrap("recovery.create", err)
+	}
+	dir := filepath.Dir(destination)
+	// Use the actual opened directory for publication and sync. Root-relative
+	// paths keep staging and the final name in the same directory.
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return Manifest{}, diagnostic.Wrap("recovery.open_destination", err)
+	}
+	defer root.Close()
+	directory, err := root.Open(".")
+	if err != nil {
+		return Manifest{}, diagnostic.Wrap("recovery.open_destination_directory", err)
+	}
+	defer directory.Close()
+	final := filepath.Base(destination)
+	if _, err := root.Lstat(final); err == nil {
+		return Manifest{}, diagnostic.Wrap("recovery.destination_exists", os.ErrExist)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return Manifest{}, diagnostic.Wrap("recovery.inspect_destination", err)
+	}
+	tmp := ".nodrix-recovery-" + diagnostic.NewRequestID() + ".partial"
+	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return Manifest{}, diagnostic.Wrap("recovery.create_staging", err)
+	}
+	defer func() {
+		f.Close()
+		if cleanup := root.Remove(tmp); cleanup != nil && !errors.Is(cleanup, os.ErrNotExist) {
+			err = errors.Join(err, diagnostic.Wrap("recovery.remove_staging", cleanup))
+		}
+	}()
+	z := zip.NewWriter(f)
+	manifest = Manifest{Version: FormatVersion, DatabaseScope: "full_database", Snapshot: snapshot, ExternalRequirements: externalRequirements()}
+	for i, data := range [][]byte{material.Config, material.Certificate, material.PrivateKey, material.ClientCA} {
+		component, err := writeComponent(ctx, z, componentNames()[i], func(w io.Writer) error {
+			_, e := w.Write(data)
+			return e
+		})
+		if err != nil {
+			return Manifest{}, diagnostic.Wrap("recovery.write_material", err)
+		}
+		manifest.Components = append(manifest.Components, component)
+	}
+	component, err := writeComponent(ctx, z, DatabaseMember, func(w io.Writer) error { return dump(ctx, w) })
+	if err != nil {
+		return Manifest{}, diagnostic.Wrap("recovery.write_database", err)
+	}
+	manifest.Components = append(manifest.Components, component)
+	if _, err := writeComponent(ctx, z, ManifestMember, func(w io.Writer) error { return json.NewEncoder(w).Encode(manifest) }); err != nil {
+		return Manifest{}, diagnostic.Wrap("recovery.write_manifest", err)
+	}
+	if err := z.Close(); err != nil {
+		return Manifest{}, diagnostic.Wrap("recovery.finalize_archive", err)
+	}
+	if err := f.Sync(); err != nil {
+		return Manifest{}, diagnostic.Wrap("recovery.sync_archive", err)
+	}
+	if err := f.Close(); err != nil {
+		return Manifest{}, diagnostic.Wrap("recovery.close_archive", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return Manifest{}, diagnostic.Wrap("recovery.before_publication", err)
+	}
+	// A hard link in the same directory atomically publishes without
+	// replacing an existing backup, even under concurrent creation.
+	if err := root.Link(tmp, final); err != nil {
+		return Manifest{}, diagnostic.Wrap("recovery.publish", err)
+	}
+	if err := root.Remove(tmp); err != nil {
+		return manifest, diagnostic.WithDetail("recovery.remove_published_staging", "publication_uncertain", "backup name published; staging cleanup failed; inspect before retrying", err)
+	}
+	if err := directory.Sync(); err != nil {
+		return manifest, diagnostic.WithDetail("recovery.sync_destination", "publication_uncertain", "backup name published; directory durability unconfirmed; inspect before retrying", err)
+	}
+	return manifest, nil
+}
+
+func validateManifest(m Manifest) error {
+	if m.Version != FormatVersion || m.DatabaseScope != "full_database" {
+		return invalid("format", "unsupported recovery format or database scope")
+	}
+	if err := validateSnapshot(m.Snapshot); err != nil {
+		return err
+	}
+	if len(m.Components) != len(componentNames()) || len(m.ExternalRequirements) != len(externalRequirements()) {
+		return invalid("manifest", "incomplete recovery component or external requirement inventory")
+	}
+	for i, n := range componentNames() {
+		c := m.Components[i]
+		if c.Name != n || c.Bytes == 0 || !protocol.ValidDigest(c.SHA256) {
+			return invalid("manifest", "invalid recovery component identity, size or digest")
+		}
+	}
+	for i, requirement := range externalRequirements() {
+		if m.ExternalRequirements[i] != requirement {
+			return invalid("manifest", "unsupported recovery external requirement inventory")
+		}
+	}
+	return nil
+}
+
+// Inspect validates the exact versioned member inventory and streams every
+// member through SHA-256 and ZIP CRC verification. It never extracts paths,
+// executes SQL, or opens a database. This detects damage, not malicious
+// replacement of both the data and its unkeyed manifest.
+func Inspect(ctx context.Context, path string) (Manifest, error) {
+	if err := ctx.Err(); err != nil {
+		return Manifest{}, diagnostic.Wrap("recovery.inspect", err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return Manifest{}, diagnostic.Wrap("recovery.open_archive", err)
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return Manifest{}, diagnostic.Wrap("recovery.stat_archive", err)
+	}
+	if !st.Mode().IsRegular() {
+		return Manifest{}, invalid("archive", "recovery artifact must be a regular file")
+	}
+	z, err := zip.NewReader(f, st.Size())
+	if err != nil {
+		return Manifest{}, diagnostic.Wrap("recovery.read_archive", err)
+	}
+	names := append(componentNames(), ManifestMember)
+	if len(z.File) != len(names) {
+		return Manifest{}, invalid("archive", "unexpected recovery member inventory")
+	}
+	files := make(map[string]*zip.File, len(names))
+	for _, entry := range z.File {
+		// V1 writes only stored, regular, exactly named entries.
+		allowed := false
+		for _, name := range names {
+			if entry.Name == name {
+				allowed = true
+				break
+			}
+		}
+		if !allowed || files[entry.Name] != nil || !entry.Mode().IsRegular() || entry.Method != zip.Store ||
+			entry.UncompressedSize64 != entry.CompressedSize64 || entry.UncompressedSize64 == 0 {
+			return Manifest{}, invalid("archive", "unexpected, duplicate or invalid recovery member")
+		}
+		files[entry.Name] = entry
+	}
+	readManifest := func() (Manifest, error) {
+		r, e := files[ManifestMember].Open()
+		if e != nil {
+			return Manifest{}, e
+		}
+		defer r.Close()
+		var m Manifest
+		d := json.NewDecoder(r)
+		d.DisallowUnknownFields()
+		if e = d.Decode(&m); e != nil {
+			return Manifest{}, e
+		}
+		var extra any
+		if e = d.Decode(&extra); !errors.Is(e, io.EOF) {
+			if e == nil {
+				e = errors.New("trailing recovery manifest data")
+			}
+			return Manifest{}, e
+		}
+		return m, nil
+	}
+	m, err := readManifest()
+	if err != nil {
+		return Manifest{}, diagnostic.Wrap("recovery.read_manifest", err)
+	}
+	if err := validateManifest(m); err != nil {
+		return Manifest{}, err
+	}
+	// Configuration and TLS material are needed for semantic identity
+	// verification; only those small runtime configuration objects are
+	// retained. The database archive is streamed without memory scaling.
+	var material Material
+	targets := map[string]*[]byte{ConfigMember: &material.Config, CertMember: &material.Certificate, KeyMember: &material.PrivateKey, CAMember: &material.ClientCA}
+	for _, c := range m.Components {
+		if err := ctx.Err(); err != nil {
+			return Manifest{}, diagnostic.Wrap("recovery.verify_component", err)
+		}
+		entry := files[c.Name]
+		if entry.UncompressedSize64 != c.Bytes {
+			return Manifest{}, invalid("component_size", "recovery member size mismatch")
+		}
+		r, err := entry.Open()
+		if err != nil {
+			return Manifest{}, diagnostic.Wrap("recovery.open_component", err)
+		}
+		digest := sha256.New()
+		var data bytes.Buffer
+		var w io.Writer = digest
+		if targets[c.Name] != nil {
+			w = io.MultiWriter(digest, &data)
+		}
+		counted := &ctxWriter{ctx: ctx, w: w}
+		_, readErr := io.Copy(counted, r)
+		closeErr := r.Close()
+		if readErr != nil {
+			return Manifest{}, diagnostic.Wrap("recovery.verify_component", readErr)
+		}
+		if closeErr != nil {
+			return Manifest{}, diagnostic.Wrap("recovery.close_component", closeErr)
+		}
+		if counted.n != c.Bytes || hex.EncodeToString(digest.Sum(nil)) != c.SHA256 {
+			return Manifest{}, invalid("component_digest", "recovery member integrity mismatch")
+		}
+		if target := targets[c.Name]; target != nil {
+			*target = data.Bytes()
+		}
+	}
+	if err := validateMaterial(m.Snapshot, material); err != nil {
+		return Manifest{}, err
+	}
+	return m, nil
+}
