@@ -327,6 +327,7 @@ func testNativeRuntimeRecovery(t *testing.T, env, database string, unavailable b
 	if err != nil {
 		t.Fatal(diagnostic.Wrap("fixture.runtime.backup", err))
 	}
+	backupDuration := time.Since(start)
 	inspected, err := recovery.Inspect(ctx, archive)
 	if err != nil || !reflect.DeepEqual(m, inspected) || m.Snapshot.Epoch != "runtime-first" ||
 		m.Snapshot.Database != cfg.Database {
@@ -373,6 +374,75 @@ func testNativeRuntimeRecovery(t *testing.T, env, database string, unavailable b
 			t.Fatal("foreign server reference absent")
 		}
 	}
+	if targetDSN := os.Getenv("NODRIX_TEST_RECOVERY_PREVIEW_DSN"); targetDSN != "" {
+		target, err := pgx.ParseConfig(targetDSN)
+		if err != nil || target.Database != "nodrix_stage_b_test_recovery_preview" || !filepath.IsAbs(target.Host) {
+			t.Fatal("requires dedicated private preview target")
+		}
+		preview, err := controller.PreviewRecoveryTarget(ctx, archive, target)
+		if err != nil || preview.Target == nil || !reflect.DeepEqual(preview.Source, inspected) ||
+			preview.Target.Database != target.Database || preview.Target.ControllerIdentityRelation ||
+			preview.Target.NonSystemRelations != 1 {
+			t.Fatal("protected non-public target preview mismatch", err)
+		}
+		if unavailable {
+			if preview.SourceCatalogState != "unavailable" || preview.Properties != nil ||
+				preview.Target.Roles != nil || preview.Target.Tablespaces != nil || preview.Target.Extensions != nil {
+				t.Fatal("unavailable source catalog represented as known empty")
+			}
+			t.Log("RESTORE_PREFLIGHT_UNKNOWN_SOURCE_PASS")
+		} else {
+			if preview.SourceCatalogState != "observed" ||
+				!slices.ContainsFunc(preview.Target.Roles, func(role controller.RestoreRole) bool {
+					return role.Name == "fixture_runtime_reader" && !role.Present && role.CanLogin == nil
+				}) ||
+				!slices.ContainsFunc(preview.Target.Tablespaces, func(space controller.RestoreTablespace) bool {
+					return space.Name == "fixture_runtime_space" && !space.Present
+				}) ||
+				!slices.ContainsFunc(preview.Properties, func(p controller.RestoreProperty) bool {
+					return p.Name == "owner" && p.State == "different"
+				}) ||
+				!slices.ContainsFunc(preview.Properties, func(p controller.RestoreProperty) bool {
+					return p.Name == "default_tablespace" && p.State == "different"
+				}) {
+				t.Fatal("missing real cluster globals or database property differences not reported")
+			}
+			t.Log("RESTORE_PREFLIGHT_MISSING_DEPENDENCIES_PASS")
+			legacyPath := filepath.Join(dir, "historical-v1.zip")
+			writeLegacyRecoveryFixture(t, archive, legacyPath, inspected)
+			legacy, err := controller.PreviewRecoveryTarget(ctx, legacyPath, target)
+			if err != nil || legacy.Target == nil || legacy.Source.Version != recovery.LegacyFormatVersion ||
+				legacy.SourceCatalogState != "legacy_unobserved" || legacy.Properties != nil ||
+				legacy.Target.Roles != nil || legacy.Target.Tablespaces != nil || legacy.Target.Extensions != nil {
+				t.Fatal("historical V1 preview invented source dependencies", err)
+			}
+			t.Log("RESTORE_PREFLIGHT_V1_PASS")
+
+			denied, err := pgx.ParseConfig(os.Getenv("NODRIX_TEST_RECOVERY_PREVIEW_DENIED_DSN"))
+			if err != nil || denied.Database != "nodrix_stage_b_test_recovery_preview_denied" ||
+				denied.Host != target.Host || denied.Port != target.Port {
+				t.Fatal("requires private denied-catalog target")
+			}
+			partial, err := controller.PreviewRecoveryTarget(ctx, archive, denied)
+			if err == nil || diagnostic.Describe(err).SQLState != "42501" ||
+				partial.Target != nil || !reflect.DeepEqual(partial.Source, inspected) {
+				t.Fatal("denied target metadata reported as observed or lost source", err)
+			}
+			t.Log("RESTORE_PREFLIGHT_DENIED_TARGET_PASS sqlstate=42501")
+		}
+		// No network access is attempted beyond the explicit caller's
+		// destination. An unreachable destination must not lose the
+		// successfully inspected source or produce invented target facts.
+		unreachable := target.Copy()
+		unreachable.DialFunc = func(context.Context, string, string) (net.Conn, error) {
+			return nil, errors.New("fixture unreachable target")
+		}
+		partial, err := controller.PreviewRecoveryTarget(ctx, archive, unreachable)
+		if err == nil || partial.Target != nil || !reflect.DeepEqual(partial.Source, inspected) {
+			t.Fatal("unreachable target reported as observed or lost source", err)
+		}
+		t.Log("RESTORE_PREFLIGHT_UNREACHABLE_TARGET_PASS")
+	}
 	z, err := zip.OpenReader(archive)
 	if err != nil {
 		t.Fatal(err)
@@ -409,5 +479,43 @@ func testNativeRuntimeRecovery(t *testing.T, env, database string, unavailable b
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("LIVE_RECOVERY_SOURCE_PASS epoch=%s artifact_bytes=%d duration=%s", m.Snapshot.Epoch, st.Size(), time.Since(start))
+	t.Logf("LIVE_RECOVERY_SOURCE_PASS epoch=%s artifact_bytes=%d duration=%s", m.Snapshot.Epoch, st.Size(), backupDuration)
+}
+
+// Preserve the native payload and historical V1 member format.
+// This reconstructs a V1-shaped test archive, not a retained old artifact.
+func writeLegacyRecoveryFixture(t *testing.T, src, dst string, manifest recovery.Manifest) {
+	t.Helper()
+	z, err := zip.OpenReader(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer z.Close()
+	f, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	w := zip.NewWriter(f)
+	for _, entry := range z.File {
+		if entry.Name != recovery.ManifestMember {
+			if err := w.Copy(entry); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	manifest.Version = recovery.LegacyFormatVersion
+	manifest.Snapshot.Dependencies = nil
+	h := &zip.FileHeader{Name: recovery.ManifestMember, Method: zip.Store}
+	h.SetMode(0600)
+	entry, err := w.CreateHeader(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.NewEncoder(entry).Encode(manifest); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
 }

@@ -120,11 +120,21 @@ def setup(root, lives, pg, name, source_mode=None):
         # capture consumer isolated from the existing agent restore matrix.
         sql += ("CREATE DATABASE nodrix_stage_b_test_recovery_runtime OWNER fixture_app;\n"
                 "CREATE DATABASE nodrix_stage_b_test_recovery_partial OWNER fixture_app;\n")
+        runtime_space = folder / "runtime-space"
+        runtime_space.mkdir(mode=0o700)
+        sql += ("CREATE ROLE fixture_runtime_reader NOLOGIN;\n"
+                "GRANT CONNECT ON DATABASE nodrix_stage_b_test_recovery_runtime TO fixture_runtime_reader;\n"
+                "CREATE TABLESPACE fixture_runtime_space LOCATION '" + str(runtime_space) + "';\n"
+                "GRANT CREATE ON TABLESPACE fixture_runtime_space TO fixture_app;\n"
+                "ALTER DATABASE nodrix_stage_b_test_recovery_runtime SET TABLESPACE fixture_runtime_space;\n")
         unrelated = folder / "unrelated-space"
         unrelated.mkdir(mode=0o700)
         sql += ("CREATE ROLE fixture_unrelated NOLOGIN;\n"
                 "CREATE TABLESPACE fixture_unrelated_space LOCATION '" + str(unrelated) + "';\n"
                 "CREATE DATABASE fixture_unrelated_db OWNER fixture_unrelated TABLESPACE fixture_unrelated_space;\n")
+    if not source_mode:
+        sql += ("CREATE DATABASE nodrix_stage_b_test_recovery_preview OWNER fixture_admin;\n"
+                "CREATE DATABASE nodrix_stage_b_test_recovery_preview_denied OWNER fixture_admin;\n")
     checked(str(pg / "psql"), "-X", "-v", "ON_ERROR_STOP=1", "-h", str(sock),
             "-p", str(port), "-U", "fixture_admin", "-d", "postgres", input=sql.encode())
     if source_mode:
@@ -140,6 +150,14 @@ def setup(root, lives, pg, name, source_mode=None):
         checked(str(pg / "psql"), "-X", "-v", "ON_ERROR_STOP=1", "-h", str(sock),
                 "-p", str(port), "-U", "fixture_admin", "-d", "nodrix_stage_b_test_recovery_partial",
                 input=b"REVOKE SELECT ON pg_catalog.pg_shdepend FROM PUBLIC;\n")
+    else:
+        checked(str(pg / "psql"), "-X", "-v", "ON_ERROR_STOP=1", "-h", str(sock),
+                "-p", str(port), "-U", "fixture_admin", "-d", "nodrix_stage_b_test_recovery_preview",
+                input=b"CREATE SCHEMA unrelated; CREATE TABLE unrelated.evidence (value integer); "
+                      b"INSERT INTO unrelated.evidence VALUES (314);")
+        checked(str(pg / "psql"), "-X", "-v", "ON_ERROR_STOP=1", "-h", str(sock),
+                "-p", str(port), "-U", "fixture_admin", "-d", "nodrix_stage_b_test_recovery_preview_denied",
+                input=b"REVOKE SELECT ON pg_catalog.pg_roles FROM PUBLIC;\n")
     dsn = f"host={sock} port={port} user=fixture_app dbname={db} sslmode=disable"
     if source_mode:
         dsn += " password=" + quote(password)
@@ -191,6 +209,12 @@ def scenario(mode, pg):
             "dbname=nodrix_stage_b_test_recovery_source",
             "dbname=nodrix_stage_b_test_recovery_runtime", 1)
         env["NODRIX_TEST_RECOVERY_RESTORE_DSN"] = target_dsn
+        env["NODRIX_TEST_RECOVERY_PREVIEW_DSN"] = target_dsn.replace(
+            "dbname=nodrix_stage_b_test_recovery_restore",
+            "dbname=nodrix_stage_b_test_recovery_preview", 1)
+        env["NODRIX_TEST_RECOVERY_PREVIEW_DENIED_DSN"] = target_dsn.replace(
+            "dbname=nodrix_stage_b_test_recovery_restore",
+            "dbname=nodrix_stage_b_test_recovery_preview_denied", 1)
         env["NODRIX_TEST_RECOVERY_PARTIAL_DSN"] = source_dsn.replace(
             "dbname=nodrix_stage_b_test_recovery_source", "dbname=nodrix_stage_b_test_recovery_partial", 1)
         env["NODRIX_TEST_RECOVERY_DEPENDENCIES"] = "1"
@@ -203,7 +227,7 @@ def scenario(mode, pg):
         # connected source, alongside the complete native restore matrix.
         env["PGGSSENCMODE"] = "prefer"
         p = subprocess.Popen(["go", "test", "-v", "-count=1", "-run",
-                              "^(TestNativeDumpTransportPolicy|TestControllerAgentPostgresTLS|TestNativeLiveRecoverySource|TestNativePartialRecoveryInventory)$",
+                              "^(TestNativeDumpTransportPolicy|TestControllerAgentPostgresTLS|TestNativeLiveRecoverySource|TestNativePartialRecoveryInventory|TestRestoreTargetExtensionAvailability)$",
                               "./internal/controller", "./internal/agent", "./cmd/nodrix"], env=env)
         source.children["go-recovery"] = p
         while p.poll() is None:
@@ -215,6 +239,13 @@ def scenario(mode, pg):
             raise RuntimeError("native recovery integration exit=" + str(p.returncode))
         if interrupted:
             raise fixture.FixtureInterrupted(interrupted)
+        protected = checked(str(pg / "psql"), "-X", "-At", "-v", "ON_ERROR_STOP=1",
+                            "-h", str(target.root / "pgsock"), "-p", "5432", "-U", "fixture_admin",
+                            "-d", "nodrix_stage_b_test_recovery_preview",
+                            input=b"SELECT value FROM unrelated.evidence; SELECT to_regclass('public.controller_identity') IS NULL;")
+        if protected.strip().splitlines() != [b"314", b"t"]:
+            raise RuntimeError("preview changed protected destination evidence")
+        print("RESTORE_PREFLIGHT_PROTECTED_TARGET_PASS", mode, flush=True)
         print("NATIVE_PG_RECOVERY_ACCEPTANCE_PASS", mode, flush=True)
     finally:
         failures = []
