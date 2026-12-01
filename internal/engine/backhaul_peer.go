@@ -44,14 +44,6 @@ func (r *BackhaulPeerReading) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-func normalizedSocketEndpoint(v string) (netip.AddrPort, bool) {
-	a, err := netip.ParseAddrPort(v)
-	if err != nil || !a.IsValid() || a.Port() == 0 || a.Addr().Zone() != "" || a.Addr().IsUnspecified() || a.Addr().IsMulticast() {
-		return netip.AddrPort{}, false
-	}
-	return netip.AddrPortFrom(a.Addr().Unmap(), a.Port()), true
-}
-
 // The reference adapter can bind a wildcard server; a numeric dial target
 // is needed for exact matching. Hostnames remain valid managed intents;
 // this passive reader does not resolve them or invent a peer identity.
@@ -60,7 +52,7 @@ func peerScope(v protocol.Resource) (netip.AddrPort, bool) {
 		a, err := protocol.ParseBindEndpoint(v.Backhaul.Tunnel)
 		return a, err == nil
 	}
-	return normalizedSocketEndpoint(v.Backhaul.Tunnel)
+	return protocol.ParseNumericEndpoint(v.Backhaul.Tunnel)
 }
 
 func readBackhaulPeers(raw string, v protocol.Resource, pid int) BackhaulPeerReading {
@@ -82,8 +74,8 @@ func readBackhaulPeers(raw string, v protocol.Resource, pid int) BackhaulPeerRea
 			out.Complete = false
 			continue
 		}
-		local, lok := normalizedSocketEndpoint(f[2])
-		remote, rok := normalizedSocketEndpoint(f[3])
+		local, lok := protocol.ParseNumericEndpoint(f[2])
+		remote, rok := protocol.ParseNumericEndpoint(f[3])
 		if !lok || !rok {
 			out.Complete = false
 			continue
@@ -92,7 +84,7 @@ func readBackhaulPeers(raw string, v protocol.Resource, pid int) BackhaulPeerRea
 		if v.Backhaul.Role == protocol.BackhaulServer {
 			end = local
 		}
-		if end.Port() != target.Port() || !target.Addr().IsUnspecified() && end.Addr() != target.Addr().Unmap() {
+		if end.Port() != target.Port() || !target.Addr().IsUnspecified() && end.Addr() != target.Addr() {
 			continue
 		}
 		if listenerOwner(line, pid) != "verified" {

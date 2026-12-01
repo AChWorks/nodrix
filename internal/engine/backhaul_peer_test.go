@@ -57,3 +57,22 @@ func TestBackhaulPeerSocketEvidence(t *testing.T) {
 		}
 	}
 }
+
+func TestBackhaulPeerMappedAndInvalidEndpoints(t *testing.T) {
+	c := protocol.Resource{Engine: "backhaul", Instance: "client", Backhaul: &protocol.Backhaul{Role: protocol.BackhaulClient, Transport: protocol.BackhaulTCP, Tunnel: "[::ffff:127.0.0.1]:19000", Credential: "fixture"}}
+	good := "0 0 127.0.0.2:20000 127.0.0.1:19000 users:((\"backhaul\",pid=456,fd=4))\n"
+	r := readBackhaulPeers(good, c, 456)
+	want := PeerSocket{Local: netip.MustParseAddrPort("127.0.0.2:20000"), Remote: netip.MustParseAddrPort("127.0.0.1:19000")}
+	if c.Validate() != nil || !r.Complete || len(r.Sockets) != 1 || r.Sockets[0] != want {
+		t.Fatal("mapped client", r)
+	}
+	for _, bad := range []string{"[::ffff:0.0.0.0]:20000", "[::ffff:224.0.0.1]:20000", "[::ffff:127.0.0.2%eth0]:20000", "[fe80::1%eth0]:20000", "0.0.0.0:20000", "[::]:20000", "224.0.0.1:20000", "127.0.0.2:0", "invalid"} {
+		t.Run(bad, func(t *testing.T) {
+			raw := "0 0 " + bad + " 127.0.0.1:19000 users:((\"backhaul\",pid=456,fd=5))\n"
+			r := readBackhaulPeers(raw, c, 456)
+			if r.Complete || len(r.Sockets) != 0 {
+				t.Fatal("invalid socket admitted", r)
+			}
+		})
+	}
+}

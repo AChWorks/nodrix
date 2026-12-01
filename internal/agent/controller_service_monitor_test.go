@@ -18,11 +18,12 @@ import (
 
 // Authenticated synthetic observations through production mTLS intake,
 // PostgreSQL retention and the same owner-local consumer as installation.
+// Mapped numeric intent is retained exactly; native tuples/capture stay IPv4.
 func testBackhaulMonitoring(t *testing.T, ctx context.Context, s *controller.Store, a, b *fixtureNode) {
 	t.Helper()
 	intent := evidence.BackhaulServiceIntent{ID: "monitor-service", Revision: 1,
-		Server: evidence.BackhaulServiceEnd{Node: evidence.NodeRef{Node: a.id, Epoch: "epoch-a"}, Fence: 0, Resource: protocol.Resource{Engine: "backhaul", Instance: "server", Backhaul: &protocol.Backhaul{Role: "server", Transport: "tcp", Tunnel: "192.0.2.31:19000", Entry: "192.0.2.31:19001", Backend: "127.0.0.1:19002", Credential: "fixture"}}},
-		Client: evidence.BackhaulServiceEnd{Node: evidence.NodeRef{Node: b.id, Epoch: "epoch-a"}, Fence: 0, Resource: protocol.Resource{Engine: "backhaul", Instance: "client", Backhaul: &protocol.Backhaul{Role: "client", Transport: "tcp", Tunnel: "192.0.2.31:19000", Credential: "fixture"}}}}
+		Server: evidence.BackhaulServiceEnd{Node: evidence.NodeRef{Node: a.id, Epoch: "epoch-a"}, Fence: 0, Resource: protocol.Resource{Engine: "backhaul", Instance: "server", Backhaul: &protocol.Backhaul{Role: "server", Transport: "tcp", Tunnel: "192.0.2.31:19000", Entry: "192.0.2.31:19001", Backend: "[::ffff:127.0.0.1]:19002", Credential: "fixture"}}},
+		Client: evidence.BackhaulServiceEnd{Node: evidence.NodeRef{Node: b.id, Epoch: "epoch-a"}, Fence: 0, Resource: protocol.Resource{Engine: "backhaul", Instance: "client", Backhaul: &protocol.Backhaul{Role: "client", Transport: "tcp", Tunnel: "[::ffff:192.0.2.31]:19000", Credential: "fixture"}}}}
 	scope, err := intent.Scope()
 	if err != nil {
 		t.Fatal(err)

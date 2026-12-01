@@ -61,13 +61,11 @@ func (i BackhaulServiceIntent) Scope() (ServiceScope, error) {
 	return ServiceScope{ID: i.ID, Revision: i.Revision, Server: s, Client: c}, nil
 }
 
-func endpoint(raw string) (netip.AddrPort, bool) {
-	v, err := netip.ParseAddrPort(raw)
-	return v, err == nil && validSocketEndpoint(v)
-}
+// Retained native tuples must already be canonical. Only acquisition
+// and configured numeric endpoint parsing normalize address spelling.
 func validSocketEndpoint(v netip.AddrPort) bool {
-	return v.IsValid() && v.Port() > 0 && v.Addr().Zone() == "" && !v.Addr().IsUnspecified() &&
-		!v.Addr().IsMulticast() && v.Addr() == v.Addr().Unmap()
+	canonical, ok := protocol.CanonicalNumericEndpoint(v)
+	return ok && canonical == v
 }
 func bindContains(bind, actual netip.AddrPort) bool {
 	return validSocketEndpoint(actual) && actual.Port() == bind.Port() &&
@@ -98,7 +96,7 @@ func (i BackhaulServiceIntent) AssessPeers(server, client *ManagedBackhaulEviden
 	if err != nil {
 		return out, err
 	}
-	dial, ok := endpoint(i.Client.Resource.Backhaul.Tunnel)
+	dial, ok := protocol.ParseNumericEndpoint(i.Client.Resource.Backhaul.Tunnel)
 	if !ok || !bindContains(bind, dial) {
 		out.State, out.Reason = "unknown", "control_endpoint_binding_unqualified"
 		return out, nil

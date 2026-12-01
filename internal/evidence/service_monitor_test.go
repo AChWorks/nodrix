@@ -147,3 +147,72 @@ func TestPairedServiceAssessment(t *testing.T) {
 		})
 	}
 }
+
+// Numeric intent equivalence must not turn into equivalence of the managed
+// specification digest or acceptance of noncanonical retained tuples.
+func TestMappedBackhaulPeerIntent(t *testing.T) {
+	i := serviceFixture()
+	original, err := i.Scope()
+	if err != nil {
+		t.Fatal(err)
+	}
+	i.Client.Resource.Backhaul.Tunnel = "[::ffff:192.0.2.1]:19000"
+	scope, err := i.Scope()
+	if err != nil || scope.Client.SpecSHA256 == original.Client.SpecSHA256 || scope.Server != original.Server {
+		t.Fatal("mapped intent lost exact revision identity", scope, err)
+	}
+	sock := engine.PeerSocket{Local: netip.MustParseAddrPort("192.0.2.1:19000"), Remote: netip.MustParseAddrPort("192.0.2.2:32100")}
+	s := peerSample(scope.Server, sock)
+	c := peerSample(scope.Client, engine.PeerSocket{Local: sock.Remote, Remote: sock.Local})
+	r, err := i.AssessPeers(&s, &c)
+	if err != nil || r.State != "matching_tcp_observations" || len(r.Matches) != 1 || r.Matches[0] != sock {
+		t.Fatalf("mapped intent did not match canonical native evidence: %+v %v", r, err)
+	}
+	c.SpecSHA256 = original.Client.SpecSHA256
+	r, err = i.AssessPeers(&s, &c)
+	if err != nil || r.State != "unknown" || len(r.Matches) != 0 {
+		t.Fatal("equivalent spelling substituted an older exact intent", r, err)
+	}
+	c.SpecSHA256 = scope.Client.SpecSHA256
+	c.Reading.Peers.Sockets[0].Remote = netip.MustParseAddrPort("[::ffff:192.0.2.1]:19000")
+	r, err = i.AssessPeers(&s, &c)
+	if err != nil || r.State != "unknown" || len(r.Matches) != 0 || r.ClientComplete {
+		t.Fatal("noncanonical retained tuple admitted", r, err)
+	}
+	i.Client.Resource.Backhaul.Tunnel = "[::ffff:192.0.2.9]:19000"
+	scope, err = i.Scope()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c = peerSample(scope.Client, engine.PeerSocket{Local: sock.Remote, Remote: sock.Local})
+	r, err = i.AssessPeers(&s, &c)
+	if err != nil || r.State != "unknown" || r.Reason != "control_endpoint_binding_unqualified" || len(r.Matches) != 0 {
+		t.Fatal("different mapped destination matched", r, err)
+	}
+}
+
+func TestMappedBackhaulBackendIntent(t *testing.T) {
+	i := serviceFixture()
+	old := pairedFixture(t, i)
+	i.Server.Resource.Backhaul.Backend = "[::ffff:127.0.0.1]:19002"
+	capture := pairedFixture(t, i)
+	if capture.Scope.Server.SpecSHA256 == old.Scope.Server.SpecSHA256 || capture.Scope.Client != old.Scope.Client {
+		t.Fatal("mapped backend lost exact specification identity")
+	}
+	r, err := i.AssessPairedService(&capture)
+	if err != nil || r.State != "verified_workload" || r.Forward == nil || r.Reverse == nil || r.Forward.Bytes != 100 || r.Reverse.Bytes != 100 {
+		t.Fatalf("mapped backend did not match IPv4 receiver capture: %+v %v", r, err)
+	}
+	r, err = i.AssessPairedService(&old)
+	if err != nil || r.State != "unknown" || r.Forward != nil || r.Reverse != nil {
+		t.Fatal("old capture substituted for mapped exact scope", r, err)
+	}
+	for _, target := range []string{"[::ffff:127.0.0.2]:19002", "[::ffff:127.0.0.1]:19003", "[2001:db8::1]:19002", "backend.example:19002"} {
+		i.Server.Resource.Backhaul.Backend = target
+		c := pairedFixture(t, i)
+		r, err := i.AssessPairedService(&c)
+		if err != nil || r.State != "unknown" || r.Forward != nil || r.Reverse != nil {
+			t.Fatal("different or unresolved backend accepted", target, r, err)
+		}
+	}
+}

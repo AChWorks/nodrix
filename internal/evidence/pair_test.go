@@ -1,6 +1,7 @@
 package evidence
 
 import (
+	"net"
 	"testing"
 	"time"
 
@@ -147,6 +148,11 @@ func TestBackhaulControlDirectionAndBinding(t *testing.T) {
 			change      func(*BackhaulControlEnd, *BackhaulControlEnd)
 		}{
 			{"logical", "intent_matches", nil},
+			{"mapped", "intent_matches", func(l, c *BackhaulControlEnd) {
+				host, port, _ := net.SplitHostPort(c.Resource.Backhaul.Tunnel)
+				c.Resource.Backhaul.Tunnel = net.JoinHostPort("::ffff:"+host, port)
+			}},
+			{"mapped_other", "different", func(l, c *BackhaulControlEnd) { c.Resource.Backhaul.Tunnel = "[::ffff:192.0.2.9]:9000" }},
 			{"wildcard", "intent_matches", func(l, c *BackhaulControlEnd) { l.Resource.Backhaul.Tunnel = ":9000" }},
 			{"other_port", "different", func(l, c *BackhaulControlEnd) { l.Resource.Backhaul.Tunnel = ":9003" }},
 			{"external", "different", func(l, c *BackhaulControlEnd) { c.Resource.Backhaul.Tunnel = "192.0.2.9:9000" }},

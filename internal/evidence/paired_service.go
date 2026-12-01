@@ -133,7 +133,7 @@ func (i BackhaulServiceIntent) AssessPairedService(c *PairedServiceCapture) (Ser
 	if err != nil {
 		return out, err
 	}
-	backend, bok := endpoint(i.Server.Resource.Backhaul.Backend)
+	backend, bok := protocol.ParseNumericEndpoint(i.Server.Resource.Backhaul.Backend)
 	if c.Scope != scope || c.Origin != i.Server.Node || c.BackendNode != i.Client.Node || !protocol.ValidID(c.AttemptID) || c.CapturedAt.IsZero() ||
 		!c.ExitKnown || !bindContains(entry, c.Entry) || !bok || backend != c.Backend {
 		return out, nil
