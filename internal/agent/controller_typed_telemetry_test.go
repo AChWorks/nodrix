@@ -312,5 +312,6 @@ func testTypedTelemetryHistory(t *testing.T, ctx context.Context, s *controller.
 	if err = b.sync.cycle(ctx); err != nil {
 		t.Fatal("typed delivery/retention blocked management", err)
 	}
+	t.Run("runtime_selection", func(t *testing.T) { testRuntimeSelection(t, ctx, s, b, legacy, runtime) })
 	t.Log("mixed STL/Backhaul/native node telemetry: actual mTLS capability, exact FIFO ACK/restart, raw history filters/paging, scope and conflict rejection, unchanged native counter analytics, populated schema reopen, retention/frontier and management PASS")
 }

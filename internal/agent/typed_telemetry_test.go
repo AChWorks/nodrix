@@ -128,10 +128,11 @@ func TestTypedTelemetryCollectorSharedSpool(t *testing.T) {
 	raw := readTypedSpool(t, ctx, sp, bh.Key())
 	var local evidence.ManagedBackhaulEvidence
 	if json.Unmarshal(raw, &local) != nil || local.Reading == nil || local.Reading.Listeners == nil ||
-		local.Reading.Listeners.EntryTCP.State != "absent" || local.SourceAnchor != oldAnchor || local.PeerState != "unmeasured" || local.ServiceState != "unmeasured" ||
+		local.Reading.Listeners.EntryTCP.State != "absent" || !local.RuntimeOrder.Valid() || local.RuntimeOrder.Sequence != 1 || local.SourceAnchor != oldAnchor || local.PeerState != "unmeasured" || local.ServiceState != "unmeasured" ||
 		strings.Contains(string(raw), bh.Backhaul.Credential) || backhaul.reads != 1 {
 		t.Fatal("managed Backhaul observation changed")
 	}
+	managedSeries := local.RuntimeOrder.Series
 	// A new node acquisition consumes no spool sequence until its actual result.
 	// Its native sequence is allocated before I/O, independently of publication.
 	if stats := step(bh.Key(), protocol.TelemetryNodeResource); stats.Stream != "" || c.nodeSequence != 1 || c.nodeSeries == "" {
@@ -152,7 +153,7 @@ func TestTypedTelemetryCollectorSharedSpool(t *testing.T) {
 	}
 	step(protocol.TelemetryNodeResource, linkSpec.Key())
 	var freshLink evidence.ManagedLinkEvidence
-	if err := json.Unmarshal(readTypedSpool(t, ctx, sp, linkSpec.Key()), &freshLink); err != nil || freshLink.SourceAnchor != newAnchor {
+	if err := json.Unmarshal(readTypedSpool(t, ctx, sp, linkSpec.Key()), &freshLink); err != nil || freshLink.SourceAnchor != newAnchor || freshLink.RuntimeOrder.Series != managedSeries || freshLink.RuntimeOrder.Sequence != 2 {
 		t.Fatal("managed link did not capture current pre-acquisition anchor", err)
 	}
 	// While the timed-out native syscall is still blocked, other sources
@@ -164,7 +165,7 @@ func TestTypedTelemetryCollectorSharedSpool(t *testing.T) {
 	// Decode each independent observation into a fresh value; omitted
 	// optional fields must not inherit the previous sample's fields.
 	local = evidence.ManagedBackhaulEvidence{}
-	if json.Unmarshal(raw, &local) != nil || local.Reason != "effect_in_progress" || local.Reading != nil || backhaul.reads != 1 {
+	if json.Unmarshal(raw, &local) != nil || local.Reason != "effect_in_progress" || local.Reading != nil || backhaul.reads != 1 || local.RuntimeOrder.Series != managedSeries || local.RuntimeOrder.Sequence != 3 {
 		t.Fatal("Backhaul contention lost", local)
 	}
 	step(bh.Key(), linkSpec.Key())
@@ -196,7 +197,7 @@ func TestTypedTelemetryCollectorSharedSpool(t *testing.T) {
 	raw = readTypedSpool(t, ctx, sp, bh.Key())
 	local = evidence.ManagedBackhaulEvidence{}
 	if json.Unmarshal(raw, &local) != nil || local.Reading == nil || local.Failure == nil ||
-		local.Failure.Stage != "observation.backhaul.runtime" || local.Failure.Class != "system" || local.Reason != "adapter_observation_failed" {
+		local.Failure.Stage != "observation.backhaul.runtime" || local.Failure.Class != "system" || local.Reason != "adapter_observation_failed" || local.RuntimeOrder.Series != managedSeries || local.RuntimeOrder.Sequence != 5 {
 		t.Fatal("typed Backhaul failure lost", local)
 	}
 	after, err := j.Outbox(ctx)

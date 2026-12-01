@@ -48,6 +48,7 @@ type TelemetryCollector struct {
 	nodeContext  context.Context
 	nodeSeries   string
 	nodeSequence uint64
+	runtimeOrder protocol.RuntimeOrder
 	stlEnabled   bool
 }
 
@@ -161,6 +162,7 @@ func (c *TelemetryCollector) step(ctx context.Context, after string) (next strin
 		return key, stats, false, nil
 	}
 	anchor := c.sourceAnchor()
+	order := c.nextRuntimeOrder()
 	var sample evidence.TelemetrySample
 	var observeErr error
 	switch protocol.TelemetryKind(key) {
@@ -173,7 +175,7 @@ func (c *TelemetryCollector) step(ctx context.Context, after string) (next strin
 		return key, stats, false, errors.New("unknown managed telemetry key")
 	}
 	cancel()
-	stats, lost, err = c.appendObservation(ctx, key, evidence.WithSourceAnchor(sample, anchor), observeErr)
+	stats, lost, err = c.appendObservation(ctx, key, evidence.WithRuntimeCapture(sample, anchor, order), observeErr)
 	return key, stats, lost, err
 }
 
@@ -205,6 +207,17 @@ func (c *TelemetryCollector) startNode(ctx context.Context) {
 		sample.SourceAnchor = anchor
 		result <- nodeAcquisition{sample: sample, err: err}
 	}()
+}
+
+// The single managed acquisition owner orders all attempts (not only
+// successful counter reads). No per-resource map, persistent counter, or
+// publication order dependency. A new collector has an independent series.
+func (c *TelemetryCollector) nextRuntimeOrder() protocol.RuntimeOrder {
+	if c.runtimeOrder.Series == "" || c.runtimeOrder.Sequence == ^uint64(0) {
+		c.runtimeOrder = protocol.RuntimeOrder{Series: rand.Text()}
+	}
+	c.runtimeOrder.Sequence++
+	return c.runtimeOrder
 }
 
 func (c *TelemetryCollector) sourceAnchor() protocol.SourceAnchor {

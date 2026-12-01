@@ -30,6 +30,7 @@ type ManagedLinkEvidence struct {
 	StartedAt        time.Time                 `json:"started_at"`
 	ObservedAt       time.Time                 `json:"observed_at"`
 	SourceAnchor     protocol.SourceAnchor     `json:"source_anchor,omitempty"`
+	RuntimeOrder     protocol.RuntimeOrder     `json:"runtime_order,omitzero"`
 	SpecSHA256       string                    `json:"spec_sha256,omitempty"`
 	CounterSequence  uint64                    `json:"counter_sequence,omitempty"`
 	CounterSeries    string                    `json:"counter_series,omitempty"`

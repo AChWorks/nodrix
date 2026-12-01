@@ -20,6 +20,28 @@ func (a *SourceAnchor) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
+// RuntimeOrder is an optional acquisition position in one serial managed
+// collector incarnation, not a counter lineage, publication sequence, or
+// clock. It orders observations of the same resource, including partial
+// reads. Unknown representations remain admissible raw evidence.
+type RuntimeOrder struct {
+	Series   string `json:"series"`
+	Sequence uint64 `json:"sequence"`
+}
+
+func (o RuntimeOrder) Valid() bool { return ValidID(o.Series) && o.Sequence > 0 }
+
+func (o *RuntimeOrder) UnmarshalJSON(raw []byte) error {
+	type wire RuntimeOrder
+	var v wire
+	if err := json.Unmarshal(raw, &v); err != nil || !RuntimeOrder(v).Valid() {
+		*o = RuntimeOrder{}
+	} else {
+		*o = RuntimeOrder(v)
+	}
+	return nil
+}
+
 // TelemetryPosition identifies an exact publication or a status-only
 // snapshot (Sequence=0). LastSequence and Dropped are cumulative local
 // allocation/capacity-loss evidence, not proof of remote loss. The

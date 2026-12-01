@@ -18,6 +18,7 @@ type TelemetryIdentity struct {
 	StartedAt    time.Time             `json:"started_at"`
 	ObservedAt   time.Time             `json:"observed_at"`
 	SourceAnchor protocol.SourceAnchor `json:"source_anchor,omitempty"`
+	RuntimeOrder protocol.RuntimeOrder `json:"runtime_order,omitzero"`
 }
 
 // TelemetrySample is the set of locally implemented observation types.
@@ -35,10 +36,10 @@ func sampleIdentity(sample TelemetrySample) (TelemetryIdentity, string) {
 	var kind string
 	switch v := sample.(type) {
 	case ManagedLinkEvidence:
-		id = TelemetryIdentity{Node: v.Node, Epoch: v.Epoch, Resource: v.Resource, StartedAt: v.StartedAt, ObservedAt: v.ObservedAt, SourceAnchor: v.SourceAnchor}
+		id = TelemetryIdentity{Node: v.Node, Epoch: v.Epoch, Resource: v.Resource, StartedAt: v.StartedAt, ObservedAt: v.ObservedAt, SourceAnchor: v.SourceAnchor, RuntimeOrder: v.RuntimeOrder}
 		kind = protocol.TelemetrySTL
 	case ManagedBackhaulEvidence:
-		id = TelemetryIdentity{Node: v.Node, Epoch: v.Epoch, Resource: v.Resource, StartedAt: v.StartedAt, ObservedAt: v.ObservedAt, SourceAnchor: v.SourceAnchor}
+		id = TelemetryIdentity{Node: v.Node, Epoch: v.Epoch, Resource: v.Resource, StartedAt: v.StartedAt, ObservedAt: v.ObservedAt, SourceAnchor: v.SourceAnchor, RuntimeOrder: v.RuntimeOrder}
 		kind = protocol.TelemetryBackhaul
 	case NodeResourceEvidence:
 		id = TelemetryIdentity{Node: v.Node, Epoch: v.Epoch, Resource: v.Resource, StartedAt: v.StartedAt, ObservedAt: v.ObservedAt, SourceAnchor: v.SourceAnchor}
@@ -49,19 +50,16 @@ func sampleIdentity(sample TelemetrySample) (TelemetryIdentity, string) {
 	return id, kind
 }
 
-// WithSourceAnchor attaches the anchor selected before acquisition. It
-// preserves the same value type and does not turn missing evidence into
-// a telemetry admission rule.
-func WithSourceAnchor(sample TelemetrySample, anchor protocol.SourceAnchor) TelemetrySample {
+// WithRuntimeCapture attaches the anchor and serial managed acquisition
+// position chosen before the read, including failed and partial reads.
+// Node resource observations retain their existing separate native order.
+func WithRuntimeCapture(sample TelemetrySample, anchor protocol.SourceAnchor, order protocol.RuntimeOrder) TelemetrySample {
 	switch v := sample.(type) {
 	case ManagedLinkEvidence:
-		v.SourceAnchor = anchor
+		v.SourceAnchor, v.RuntimeOrder = anchor, order
 		return v
 	case ManagedBackhaulEvidence:
-		v.SourceAnchor = anchor
-		return v
-	case NodeResourceEvidence:
-		v.SourceAnchor = anchor
+		v.SourceAnchor, v.RuntimeOrder = anchor, order
 		return v
 	default:
 		return sample
