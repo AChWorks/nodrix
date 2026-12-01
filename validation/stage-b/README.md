@@ -31,6 +31,8 @@ This is real process-level management acceptance, not installed inter-VM engine,
 
 A node configured without a Controller URL intentionally runs in local-only mode; no fictitious remote endpoint or TLS files are needed. The same durable node/epoch identity, operation authorization and journal/fences govern local effects. This does not establish remote trust or enroll the node. A Controller URL with failed trust initialization remains a distinguishable remote-unavailable condition.
 
+The process acceptance also verifies same-native-domain Controller restart with exact retained node-resource source ages before/after, unchanged original bytes/first receipts, strict stale-age policy, and actual delayed offline samples whose poll anchors predate the restarted Controller. It reuses the existing outage/recovery scenario and owner-local compositional reader with detached fixture service intent; no engine, public endpoint or live service claim. This proof test requires a qualified native Linux clock domain and PostgreSQL core random UUID support; unsupported environments retain the conservative Store-local runtime fallback.
+
 ### Explicit-direction paired TCP receiver workload
 
 Use `paired-receiver.py` in an explicitly authorized isolated non-production lab for a matched concurrent TCP workload through a managed service, including direct Backhaul and Backhaul over native logical GRE/IPIP paths. It is a standard-library Python validation fixture, not a product engine, telemetry collector, automatic probe, access policy or throughput limit. The fixture neither provisions instances nor changes routes. Run its local tests with `python3 -B validation/stage-b/test-paired-receiver.py -v`.
