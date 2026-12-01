@@ -153,4 +153,6 @@ func testBackhaulMonitoring(t *testing.T, ctx context.Context, s *controller.Sto
 	if w = request(s.Local(5*time.Second), path, []byte("{}")); w.Code != 400 {
 		t.Fatal("invalid scope accepted", w.Code)
 	}
+	t.Run("retained_route_sources", func(t *testing.T) { testRetainedRouteMonitoring(t, ctx, s, a, b, q, capture) })
+
 }

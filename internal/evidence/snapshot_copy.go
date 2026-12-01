@@ -70,6 +70,22 @@ func cloneBackhaulSample(v ManagedBackhaulEvidence) ManagedBackhaulEvidence {
 	}
 	return v
 }
+func cloneRouteSample(v ManagedRouteEvidence) ManagedRouteEvidence {
+	v.Fence = copyValue(v.Fence)
+	v.Failure = copyDetails(v.Failure)
+	v.Route = copyValue(v.Route)
+	if v.Route != nil {
+		v.Route.Metric = copyValue(v.Route.Metric)
+	}
+	v.Reading = copyValue(v.Reading)
+	if v.Reading != nil {
+		v.Reading.Selection = copyValue(v.Reading.Selection)
+		if v.Reading.Selection != nil {
+			v.Reading.Selection.Metric = copyValue(v.Reading.Selection.Metric)
+		}
+	}
+	return v
+}
 func cloneNodeSample(v NodeResourceEvidence) NodeResourceEvidence {
 	v.BootID = copyReading(v.BootID, plain[string])
 	v.NetworkNamespace = copyReading(v.NetworkNamespace, plain[string])
@@ -133,6 +149,8 @@ func cloneSample[T TelemetrySample](v T) T {
 		return any(cloneLinkSample(x)).(T)
 	case ManagedBackhaulEvidence:
 		return any(cloneBackhaulSample(x)).(T)
+	case ManagedRouteEvidence:
+		return any(cloneRouteSample(x)).(T)
 	case NodeResourceEvidence:
 		return any(cloneNodeSample(x)).(T)
 	default:

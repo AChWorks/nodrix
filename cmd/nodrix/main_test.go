@@ -484,17 +484,18 @@ func TestOptionalRetentionConfig(t *testing.T) {
 
 func TestTypedTelemetrySourceConfig(t *testing.T) {
 	for _, tc := range []struct {
-		raw                 string
-		node, backhaul, stl bool
-		paths               []string
+		raw                        string
+		node, backhaul, stl, route bool
+		paths                      []string
 	}{
-		{`{"sample_delay":"2s","sample_timeout":"5s","buffer_bytes":4096}`, false, false, true, nil},
-		{`{"sample_delay":"2s","sample_timeout":"5s","buffer_bytes":4096,"backhaul_runtime":true,"node_resources":{"filesystem_paths":["/","/var/lib"]}}`, true, true, true, []string{"/", "/var/lib"}},
-		{`{"sample_delay":"2s","sample_timeout":"5s","buffer_bytes":4096,"stl_links":false,"node_resources":{}}`, true, false, false, nil},
-		{`{"sample_delay":"2s","sample_timeout":"5s","buffer_bytes":4096,"stl_links":false}`, false, false, false, nil},
+		{`{"sample_delay":"2s","sample_timeout":"5s","buffer_bytes":4096}`, false, false, true, false, nil},
+		{`{"sample_delay":"2s","sample_timeout":"5s","buffer_bytes":4096,"backhaul_runtime":true,"node_resources":{"filesystem_paths":["/","/var/lib"]}}`, true, true, true, false, []string{"/", "/var/lib"}},
+		{`{"sample_delay":"2s","sample_timeout":"5s","buffer_bytes":4096,"stl_links":false,"node_resources":{}}`, true, false, false, false, nil},
+		{`{"sample_delay":"2s","sample_timeout":"5s","buffer_bytes":4096,"stl_links":false}`, false, false, false, false, nil},
+		{`{"sample_delay":"2s","sample_timeout":"5s","buffer_bytes":4096,"stl_links":false,"route_selection":true}`, false, false, false, true, nil},
 	} {
 		got, err := parseTelemetry(json.RawMessage(tc.raw))
-		if err != nil || got == nil || (got.NodeResources != nil) != tc.node || got.BackhaulRuntime != tc.backhaul ||
+		if err != nil || got == nil || (got.NodeResources != nil) != tc.node || got.BackhaulRuntime != tc.backhaul || got.RouteSelection != tc.route ||
 			(got.STLLinks == nil || *got.STLLinks) != tc.stl {
 			t.Fatal("source selection", got, err)
 		}

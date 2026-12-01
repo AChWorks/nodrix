@@ -29,6 +29,7 @@ type TelemetrySample interface{ telemetrySample() }
 func (ManagedLinkEvidence) telemetrySample()     {}
 func (ManagedBackhaulEvidence) telemetrySample() {}
 func (NodeResourceEvidence) telemetrySample()    {}
+func (ManagedRouteEvidence) telemetrySample()    {}
 
 // sampleIdentity projects typed source scope without imposing new read-time admission policy.
 func sampleIdentity(sample TelemetrySample) (TelemetryIdentity, string) {
@@ -41,6 +42,9 @@ func sampleIdentity(sample TelemetrySample) (TelemetryIdentity, string) {
 	case ManagedBackhaulEvidence:
 		id = TelemetryIdentity{Node: v.Node, Epoch: v.Epoch, Resource: v.Resource, StartedAt: v.StartedAt, ObservedAt: v.ObservedAt, SourceAnchor: v.SourceAnchor, RuntimeOrder: v.RuntimeOrder}
 		kind = protocol.TelemetryBackhaul
+	case ManagedRouteEvidence:
+		id = TelemetryIdentity{Node: v.Node, Epoch: v.Epoch, Resource: v.Resource, StartedAt: v.StartedAt, ObservedAt: v.ObservedAt, SourceAnchor: v.SourceAnchor, RuntimeOrder: v.RuntimeOrder}
+		kind = protocol.TelemetryRoute
 	case NodeResourceEvidence:
 		id = TelemetryIdentity{Node: v.Node, Epoch: v.Epoch, Resource: v.Resource, StartedAt: v.StartedAt, ObservedAt: v.ObservedAt, SourceAnchor: v.SourceAnchor}
 		kind = protocol.TelemetryNode
@@ -59,6 +63,9 @@ func WithRuntimeCapture(sample TelemetrySample, anchor protocol.SourceAnchor, or
 		v.SourceAnchor, v.RuntimeOrder = anchor, order
 		return v
 	case ManagedBackhaulEvidence:
+		v.SourceAnchor, v.RuntimeOrder = anchor, order
+		return v
+	case ManagedRouteEvidence:
 		v.SourceAnchor, v.RuntimeOrder = anchor, order
 		return v
 	default:
@@ -101,6 +108,10 @@ func validateSampleShape(sample TelemetrySample) error {
 		if v.PeerState != "unmeasured" || v.ServiceState != "unmeasured" {
 			return errors.New("invalid local Backhaul evidence scope")
 		}
+	case ManagedRouteEvidence:
+		if v.PeerState != "unmeasured" {
+			return errors.New("invalid local route evidence scope")
+		}
 	case NodeResourceEvidence:
 		if v.CPU.State == "" || v.Memory.State == "" || v.Network.State == "" ||
 			v.BootID.State == "" || v.NetworkNamespace.State == "" || v.MountNamespace.State == "" ||
@@ -125,6 +136,12 @@ func (id TelemetryIdentity) ValidatePayload(raw []byte) error {
 		return json.Unmarshal(raw, &v)
 	case protocol.TelemetryBackhaul:
 		var v ManagedBackhaulEvidence
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return err
+		}
+		return validateSampleShape(v)
+	case protocol.TelemetryRoute:
+		var v ManagedRouteEvidence
 		if err := json.Unmarshal(raw, &v); err != nil {
 			return err
 		}

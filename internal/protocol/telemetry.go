@@ -85,6 +85,7 @@ func (p TelemetryPublication) Validate() error {
 const (
 	TelemetrySTL          = "stl"
 	TelemetryBackhaul     = "backhaul"
+	TelemetryRoute        = "route"
 	TelemetryNode         = "node"
 	TelemetryNodeResource = "node:resources"
 )
@@ -95,6 +96,8 @@ func TelemetryKind(resource string) string {
 		return TelemetrySTL
 	case strings.HasPrefix(resource, "backhaul:") && ValidID(strings.TrimPrefix(resource, "backhaul:")):
 		return TelemetryBackhaul
+	case strings.HasPrefix(resource, "route:") && ValidID(strings.TrimPrefix(resource, "route:")):
+		return TelemetryRoute
 	case resource == TelemetryNodeResource:
 		return TelemetryNode
 	default:
@@ -103,4 +106,6 @@ func TelemetryKind(resource string) string {
 }
 
 // Implemented intake types, not an engine/host health or version claim.
-func TelemetryKinds() []string { return []string{TelemetrySTL, TelemetryBackhaul, TelemetryNode} }
+func TelemetryKinds() []string {
+	return []string{TelemetrySTL, TelemetryBackhaul, TelemetryNode, TelemetryRoute}
+}

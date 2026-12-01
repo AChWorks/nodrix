@@ -390,7 +390,7 @@ func TestTypedTelemetryPeerAdvertisementAdvisory(t *testing.T) {
 	if err != nil || ack != head.TelemetryPosition || attempts.Load() != 2 {
 		t.Fatal("advertisement incorrectly gated delivery", ack, err)
 	}
-	if !slices.Equal(protocol.TelemetryKinds(), []string{"stl", "backhaul", "node"}) {
+	if !slices.Equal(protocol.TelemetryKinds(), []string{"stl", "backhaul", "node", "route"}) {
 		t.Fatal("implemented kind inventory")
 	}
 }

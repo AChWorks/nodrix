@@ -41,6 +41,8 @@ func (s *Store) ReadSourceObservation(ctx context.Context, q SourceObservationQu
 		return readSourceObservation[evidence.ManagedLinkEvidence](ctx, s, q, sourceMaxAge, receiptMaxAge)
 	case protocol.TelemetryBackhaul:
 		return readSourceObservation[evidence.ManagedBackhaulEvidence](ctx, s, q, sourceMaxAge, receiptMaxAge)
+	case protocol.TelemetryRoute:
+		return readSourceObservation[evidence.ManagedRouteEvidence](ctx, s, q, sourceMaxAge, receiptMaxAge)
 	default:
 		return readSourceObservation[evidence.NodeResourceEvidence](ctx, s, q, sourceMaxAge, receiptMaxAge)
 	}
