@@ -176,7 +176,7 @@ func testRuntimeSelection(t *testing.T, ctx context.Context, s *controller.Store
 		t.Fatal(err)
 	}
 	// The same serial ordering applies to Backhaul partial observations;
-	// a different Store loses freshness but not raw serial order.
+	// a same-domain Store preserves freshness and raw serial order.
 	bh.SourceAnchor = poll()
 	bh.RuntimeOrder = protocol.RuntimeOrder{Series: "runtime-fixture-backhaul", Sequence: 1}
 	publish("bh-old", bh)
@@ -190,9 +190,38 @@ func testRuntimeSelection(t *testing.T, ctx context.Context, s *controller.Store
 		t.Fatal(err)
 	}
 	v := check(reopened, be, time.Hour, "unique_retained", "bh-new", "unknown")
-	if v.Candidate.Source.State != "unknown" {
-		t.Fatal("foreign Store qualified old clock")
+	if v.Candidate.Source.State != "recent" {
+		t.Fatal("same-domain Store lost source proof", v.Candidate.Source)
 	}
+	// The earlier multi-series frontier remains causally comparable;
+	// the same-boot reopen does not fall back to publication ordering.
+	check(reopened, e, time.Hour, "unique_retained", "c-later", "local_ready")
+	// Bind a newer collector to a causal anchor from the reopened
+	// Store, then admit there using the existing authenticated Store
+	// boundary. A delayed exact retry on the original Store cannot
+	// replace the new head. The suite's mTLS paths were already tested.
+	polled, err := reopened.Poll(ctx, b.id, protocol.PollRequest{Version: protocol.Version, Node: b.id, Epoch: "epoch-a", ConfiguredAdapters: b.j.adapters.Configured()})
+	if err != nil || polled.SourceAnchor == "" {
+		t.Fatal("reopened poll", err)
+	}
+	link.SourceAnchor = polled.SourceAnchor
+	link.RuntimeOrder = protocol.RuntimeOrder{Series: "runtime-after-reopen", Sequence: 1}
+	raw, err = json.Marshal(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := last
+	next.Stream = "runtime-select-after-reopen"
+	next.Observation, next.PayloadSHA256 = raw, protocol.Digest(raw)
+	if ack, err := reopened.AcceptTelemetry(ctx, b.id, next); err != nil || ack != next.TelemetryPosition {
+		t.Fatal("reopened telemetry", err)
+	}
+	check(reopened, e, time.Hour, "unique_retained", "after-reopen", "local_ready")
+	check(s, e, time.Hour, "unique_retained", "after-reopen", "local_ready")
+	if ack, err := reopened.AcceptTelemetry(ctx, b.id, last); err != nil || ack != last.TelemetryPosition {
+		t.Fatal("reopened old exact retry", err)
+	}
+	check(reopened, e, time.Hour, "unique_retained", "after-reopen", "local_ready")
 	reopened.Close()
 	// Revocation at the snapshot boundary cannot promote a recent local state.
 	if _, err = db.Exec(ctx, "UPDATE nodes SET revoked=true WHERE id=$1", b.id); err != nil {

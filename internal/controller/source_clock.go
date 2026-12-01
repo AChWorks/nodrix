@@ -11,11 +11,10 @@ import (
 	"github.com/AChWorks/nodrix/internal/evidence"
 )
 
-// This process-local, advisory clock binds causal observations to one
-// Controller Store incarnation. No synchronized Agent wall clock,
-// per-poll database row, persistent key, or new request is necessary.
-// A restart or another Controller instance intentionally loses qualification,
-// never the original observation, receipt, or management authority.
+// This advisory clock binds causal observations to a verified native
+// clock domain and the Controller epoch, or one Store incarnation when
+// the durable domain is unavailable. It never authenticates an operation.
+// No synchronized Agent wall clock, per-poll row or new request.
 type sourceClock struct {
 	key [sha256.Size]byte
 	now func() (int64, bool)

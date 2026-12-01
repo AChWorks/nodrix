@@ -36,7 +36,7 @@ type RuntimeSelection struct {
 type retainedScope struct{ Node, Epoch, Resource string }
 
 // A missing or unqualified elapsed bound is -1, not zero. Only the
-// shared same-Store HMAC clock and authenticated serial collector
+// shared qualified HMAC clock domain and authenticated serial collector
 // positions provide order; publication and wall-clock order do not.
 type runtimePosition struct {
 	ref           CounterObservationRef

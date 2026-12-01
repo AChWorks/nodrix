@@ -2,6 +2,8 @@ CREATE TABLE IF NOT EXISTS controller_identity (
  singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
  epoch text NOT NULL, schema_version integer NOT NULL CHECK(schema_version=1)
 );
+-- Optional advisory proof seed; not an enrollment or operation credential.
+ALTER TABLE controller_identity ADD COLUMN IF NOT EXISTS source_clock_seed bytea;
 CREATE TABLE IF NOT EXISTS nodes (
  id text PRIMARY KEY, certificate text NOT NULL UNIQUE,
  join_digest text NOT NULL, join_expires timestamptz NOT NULL,

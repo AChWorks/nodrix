@@ -160,13 +160,26 @@ func testSourceHealth(t *testing.T, ctx context.Context, s *controller.Store, b 
 	if _, err = db.Exec(ctx, "UPDATE telemetry_observations SET receipt_clock=$5 WHERE node=$1 AND epoch=$2 AND stream=$3 AND sequence=$4", q.Node, q.Epoch, q.Stream, q.Sequence, token); err != nil {
 		t.Fatal(err)
 	}
-	// A separate Controller Store incarnation has no trusted previous
-	// elapsed-clock relationship, even though historical receipts survive.
+	// Same database, epoch and native clock domain retain the original
+	// causal bounds across an independent Store reopen. An exact retry
+	// on that Store must not refresh the age or the persisted receipt.
 	reopened, err := controller.Open(ctx, os.Getenv("NODRIX_TEST_PG_DSN"), "epoch-a")
 	if err != nil {
 		t.Fatal(err)
 	}
-	read(reopened, q, time.Hour, "unknown")
+	again := read(reopened, q, time.Hour, "recent")
+	if again.Source.LowerAge == nil || again.Source.UpperAge == nil ||
+		*again.Source.LowerAge < *retry.Source.LowerAge ||
+		*again.Source.UpperAge < *retry.Source.UpperAge {
+		t.Fatal("same-domain reopen lost or refreshed acquisition bounds", again.Source)
+	}
+	if ack, err := reopened.AcceptTelemetry(ctx, b.id, p); err != nil || ack != p.TelemetryPosition {
+		t.Fatal("same-domain exact retry", err)
+	}
+	if receiptStamp(q) != token || !again.Reference.ReceivedAt.Equal(first.Reference.ReceivedAt) {
+		t.Fatal("reopen changed first receipt")
+	}
+	read(reopened, q, time.Nanosecond, "stale")
 	reopened.Close()
 	// Reproduce a populated pre-proof schema in the disposable database.
 	// Migration is additive and cannot assign a new clock to old rows.

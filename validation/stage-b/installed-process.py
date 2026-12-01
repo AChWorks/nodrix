@@ -411,10 +411,57 @@ def fixture(life):
                 assert inventory(node)["last_seen"] > seen[node], "management stopped during reads"
             print(label, json.dumps(metrics), flush=True)
 
+        def controller_clock():
+            p = procs["controller"].pid
+            ns = Path(f"/proc/{p}/ns")
+            current, children = os.readlink(ns / "time"), os.readlink(ns / "time_for_children")
+            assert current == children
+            return {"pid": p, "boot_id": Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
+                    "offsets": Path(f"/proc/{p}/timens_offsets").read_text().strip()}
+
+        def exact_source_query(rows):
+            # Consume the existing owner-local compositional reader with
+            # exact native node publications. The service intent is a
+            # detached fixture scope: no Backhaul adapter/effect is used.
+            ends = {}
+            for side, node, role in zip(("Server", "Client"), NODES, ("server", "client")):
+                spec = {"role": role, "transport": "tcp", "tunnel": "127.0.0.1:19000",
+                        "credential": "fixture"}
+                if role == "server":
+                    spec.update(entry="127.0.0.1:19001", backend="127.0.0.1:19002")
+                ends[side] = {"Node": {"Node": node, "Epoch": EPOCH}, "Fence": 0,
+                              "Resource": {"engine": "backhaul", "instance": role, "backhaul": spec}}
+            return {"Intent": {"ID": "source-clock-fixture", "Revision": 1, **ends},
+                    "ManagementMaxAge": 120000000000, "SourceMaxAge": 120000000000,
+                    "ReceiptMaxAge": 120000000000,
+                    "NodeResources": [{"Node": node, "Epoch": EPOCH, "Resource": row["resource"],
+                                       "Stream": row["stream"], "Sequence": row["sequence"],
+                                       "PayloadSHA256": row["payload_sha256"]}
+                                      for node, row in rows.items()]}
+
+        def exact_sources(query, expected):
+            report = request(controller_socket, "/v1/monitoring/backhaul", "POST", {"query": query})
+            assert report["ContinuityState"] == "unmeasured" and report["Service"]["State"] == "unmeasured"
+            result = {}
+            for side, node in zip(("Server", "Client"), NODES):
+                r = report[side]
+                assert r["Management"]["State"] == "recent" and r["ResourceState"] == "exact_retained"
+                obs = r["Resources"]
+                assert obs["NodeEnrolled"] and not obs["NodeRevoked"]
+                assert obs["Source"]["State"] == expected, (node, obs["Source"])
+                assert obs["Receipt"]["State"] == "recent"
+                if expected == "recent":
+                    assert 0 <= obs["Source"]["LowerAge"] <= obs["Source"]["UpperAge"] <= query["SourceMaxAge"]
+                result[node] = obs
+            return result
+
         load_phase("baseline")
         before = {node: history(node) for node in NODES}
         for node in NODES:
             validate_rows(node, before[node])
+        exact_query = exact_source_query({node: rows[-1] for node, rows in before.items()})
+        exact_before = exact_sources(exact_query, "recent")
+        clock_before = controller_clock()
         stop("controller")
         offline = {}
         for node in NODES:
@@ -438,6 +485,7 @@ def fixture(life):
         offline = {node: spool(node) for node in NODES}
         assert all(state[2] == 0 and state[3] for state in offline.values())
         start("controller", "controller")
+        delayed_rows = {}
         for node in NODES:
             stream, last, dropped, queued = offline[node]
             def delivered():
@@ -456,6 +504,11 @@ def fixture(life):
             after = {(r["stream"], r["sequence"]): r for r in recovered}
             assert all(after.get(k) == v for k, v in original.items())
             assert match["accepted_sequence"] >= max(queued) and match["dropped"] == 0
+            # These exact publications were queued while the Controller
+            # was stopped. A nonempty captured anchor predates the new
+            # Controller process; the original receipt is admitted there.
+            delayed_rows[node] = next(r for r in recovered if r["sequence"] in queued
+                                      and json.loads(base64.b64decode(r["payload_base64"])).get("source_anchor"))
 
             def acknowledged():
                 path = root / f"{node}.db.telemetry"
@@ -484,6 +537,24 @@ def fixture(life):
                    "retained_samples": len(recovered), "dropped": match["dropped"],
                    "first_receipts_unchanged": len(original),
                    "acquisition_series": len(new_series)}), flush=True)
+        clock_after = controller_clock()
+        assert clock_after["pid"] != clock_before["pid"]
+        assert clock_after["boot_id"] == clock_before["boot_id"] and clock_after["offsets"] == clock_before["offsets"]
+        exact_after = exact_sources(exact_query, "recent")
+        for node in NODES:
+            old, new = exact_before[node], exact_after[node]
+            assert all(old[k] == new[k] for k in ("Query", "Reference", "Observation"))
+            assert new["Source"]["LowerAge"] >= old["Source"]["LowerAge"]
+            assert new["Source"]["UpperAge"] >= old["Source"]["UpperAge"]
+        exact_sources({**exact_query, "SourceMaxAge": 1}, "stale")
+        delayed = exact_sources(exact_source_query(delayed_rows), "recent")
+        print("same_boot_source_clock", json.dumps({
+            "old_controller_pid": clock_before["pid"], "new_controller_pid": clock_after["pid"],
+            "before_lower_age_ns": {n: exact_before[n]["Source"]["LowerAge"] for n in NODES},
+            "after_lower_age_ns": {n: exact_after[n]["Source"]["LowerAge"] for n in NODES},
+            "delayed_pre_restart_anchor": {n: delayed[n]["Query"]["Sequence"] for n in NODES},
+            "exact_original_receipts_preserved": True, "stale_policy_preserved": True,
+        }), flush=True)
         load_phase("post_recovery")
         for name in NODES:
             stop(name)

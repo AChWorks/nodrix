@@ -39,11 +39,12 @@ func Open(ctx context.Context, dsn, epoch string) (*Store, error) {
 	if e != nil {
 		return nil, diagnostic.Wrap("controller.database.open_pool", e)
 	}
-	s := &Store{db: p, epoch: epoch, sourceClock: newSourceClock()}
+	s := &Store{db: p, epoch: epoch}
 	if e = s.migrate(ctx); e != nil {
 		p.Close()
 		return nil, diagnostic.Wrap("controller.database.migrate", e)
 	}
+	s.sourceClock = s.openSourceClock(ctx)
 	return s, nil
 }
 func (s *Store) Close() { s.db.Close() }
