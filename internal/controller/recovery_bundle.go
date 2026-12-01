@@ -44,11 +44,11 @@ func (s *Store) CreateRecoveryBundle(ctx context.Context, destination string, ma
 	}
 	defer tx.Rollback(ctx)
 	var metadata recovery.Snapshot
-	var snapshot, user string
+	var snapshot, user, role string
 	err = tx.QueryRow(ctx, `SELECT epoch,schema_version,current_setting('server_version_num')::integer,
-		current_database(),transaction_timestamp(),pg_export_snapshot(),session_user
+		current_database(),transaction_timestamp(),pg_export_snapshot(),session_user,current_user
 		FROM public.controller_identity WHERE singleton`).Scan(&metadata.Epoch, &metadata.SchemaVersion, &metadata.PostgreSQLVersion,
-		&metadata.Database, &metadata.StartedAt, &snapshot, &user)
+		&metadata.Database, &metadata.StartedAt, &snapshot, &user, &role)
 	if err != nil {
 		return recovery.Manifest{}, diagnostic.Wrap("recovery.export_snapshot", err)
 	}
@@ -57,7 +57,7 @@ func (s *Store) CreateRecoveryBundle(ctx context.Context, destination string, ma
 	}
 	metadata.StartedAt = metadata.StartedAt.UTC()
 	return recovery.Create(ctx, destination, metadata, material, func(ctx context.Context, w io.Writer) error {
-		if err := runNativeDump(ctx, tx.Conn(), metadata.Database, user, snapshot, profile, w); err != nil {
+		if err := runNativeDump(ctx, tx.Conn(), metadata.Database, user, role, snapshot, profile, w); err != nil {
 			return err
 		}
 		// Keep the exporter open until pg_dump completes, then release it
@@ -85,35 +85,52 @@ func sourceSSLMode(conn *pgx.Conn) (mode, host string) {
 		return "disable", ""
 	}
 	state := t.ConnectionState()
-	if len(state.VerifiedChains) > 0 {
-		return "verify-full", state.ServerName
-	}
 	cfg := conn.Config()
+	configs := []*tls.Config{cfg.TLSConfig}
+	for _, fallback := range cfg.Fallbacks {
+		configs = append(configs, fallback.TLSConfig)
+	}
+	host = state.ServerName
+	if host == "" && len(state.VerifiedChains) > 0 && len(state.PeerCertificates) > 0 {
+		// Go intentionally omits IP literals from SNI. Recover the
+		// configured verified identity, preferring the connected IP
+		// when the connection used a fallback configuration.
+		for _, candidate := range configs {
+			if candidate == nil || candidate.InsecureSkipVerify || candidate.ServerName == "" ||
+				state.PeerCertificates[0].VerifyHostname(candidate.ServerName) != nil {
+				continue
+			}
+			if host == "" {
+				host = candidate.ServerName
+			}
+			if addr, ok := t.RemoteAddr().(*net.TCPAddr); ok && net.ParseIP(candidate.ServerName).Equal(addr.IP) {
+				host = candidate.ServerName
+				break
+			}
+		}
+	}
+	if len(state.VerifiedChains) > 0 {
+		return "verify-full", host
+	}
 	// pgx implements verify-ca via a custom peer certificate verifier.
 	// When the selected fallback isn't exposed, preserve the strongest
 	// configured verification instead of silently discarding it.
-	check := func(t *tls.Config) string {
-		if t == nil {
-			return "disable"
+	mode = "require"
+	for _, candidate := range configs {
+		if candidate == nil {
+			continue
 		}
-		if !t.InsecureSkipVerify {
-			return "verify-full"
+		needed := "require"
+		if !candidate.InsecureSkipVerify {
+			needed = "verify-full"
+		} else if candidate.VerifyPeerCertificate != nil || candidate.VerifyConnection != nil {
+			needed = "verify-ca"
 		}
-		if t.VerifyPeerCertificate != nil || t.VerifyConnection != nil {
-			return "verify-ca"
-		}
-		return "require"
-	}
-	mode = check(cfg.TLSConfig)
-	for _, fallback := range cfg.Fallbacks {
-		if sslStrength(check(fallback.TLSConfig)) > sslStrength(mode) {
-			mode = check(fallback.TLSConfig)
+		if sslStrength(needed) > sslStrength(mode) {
+			mode = needed
 		}
 	}
-	if sslStrength(mode) < sslStrength("require") {
-		mode = "require"
-	}
-	return mode, state.ServerName
+	return mode, host
 }
 func sslStrength(mode string) int {
 	switch mode {
@@ -154,7 +171,7 @@ func nativeProfileSettings(profile NativeDumpProfile) (map[string]string, error)
 // copying an arbitrary DSN to the process list. The native service is
 // allowed to supply authentication/verification options but not redirect
 // the snapshot to another database, endpoint or role.
-func nativeDumpConnection(conn *pgx.Conn, database, user string, profile NativeDumpProfile, settings map[string]string) (string, int, error) {
+func nativeDumpConnection(conn *pgx.Conn, database, user string, profile NativeDumpProfile, settings map[string]string) (string, error) {
 	var parts []string
 	if profile.Service != "" {
 		parts = appendPGSetting(parts, "service", profile.Service)
@@ -164,7 +181,7 @@ func nativeDumpConnection(conn *pgx.Conn, database, user string, profile NativeD
 	mode, verifiedHost := sourceSSLMode(conn)
 	if nativeMode := settings["sslmode"]; nativeMode != "" {
 		if sslStrength(nativeMode) < 0 {
-			return "", 0, diagnostic.Known("recovery.native_sslmode", "configuration", errors.New("invalid native PostgreSQL SSL mode"))
+			return "", diagnostic.Known("recovery.native_sslmode", "configuration", errors.New("invalid native PostgreSQL SSL mode"))
 		}
 		if sslStrength(nativeMode) > sslStrength(mode) {
 			mode = nativeMode
@@ -182,7 +199,7 @@ func nativeDumpConnection(conn *pgx.Conn, database, user string, profile NativeD
 		base := filepath.Base(addr.Name)
 		p, err := strconv.ParseUint(strings.TrimPrefix(base, prefix), 10, 16)
 		if !strings.HasPrefix(base, prefix) || err != nil || p == 0 {
-			return "", 0, diagnostic.Known("recovery.native_socket", "configuration", errors.New("cannot identify the connected PostgreSQL Unix socket"))
+			return "", diagnostic.Known("recovery.native_socket", "configuration", errors.New("cannot identify the connected PostgreSQL Unix socket"))
 		}
 		port = int(p)
 		parts = appendPGSetting(parts, "host", filepath.Dir(addr.Name))
@@ -206,23 +223,36 @@ func nativeDumpConnection(conn *pgx.Conn, database, user string, profile NativeD
 		parts = appendPGSetting(parts, "host", host)
 		parts = appendPGSetting(parts, "hostaddr", ip)
 	default:
-		return "", 0, diagnostic.Known("recovery.native_endpoint", "configuration", errors.New("native PostgreSQL backup requires a connected Unix or TCP endpoint"))
+		return "", diagnostic.Known("recovery.native_endpoint", "configuration", errors.New("native PostgreSQL backup requires a connected Unix or TCP endpoint"))
 	}
 	parts = appendPGSetting(parts, "port", strconv.Itoa(port))
 	parts = appendPGSetting(parts, "sslmode", mode)
-	return strings.Join(parts, " "), port, nil
+	// Preserve explicitly configured authentication/transport requirements
+	// of the live Store. Native clients that cannot implement them
+	// fail with their real compatibility error, not a weaker retry.
+	cfg := conn.Config()
+	if cfg.ChannelBinding == "require" {
+		parts = appendPGSetting(parts, "channel_binding", cfg.ChannelBinding)
+	}
+	if cfg.RequireAuth != "" {
+		parts = appendPGSetting(parts, "require_auth", cfg.RequireAuth)
+	}
+	if cfg.SSLNegotiation == "direct" {
+		parts = appendPGSetting(parts, "sslnegotiation", cfg.SSLNegotiation)
+	}
+	return strings.Join(parts, " "), nil
 }
 
 // Native diagnostic output can contain arbitrary database values. Keep a
 // bounded prefix on the causal ExitError for protected inspection, not in
 // general API/log text. This is a diagnostic bound, never a dump-size limit.
-type dumpDiagnostic struct{ bytes.Buffer }
+type dumpDiagnostic struct{ buffer bytes.Buffer }
 
 func (d *dumpDiagnostic) Write(p []byte) (int, error) {
 	const budget = 16 * 1024
 	n := len(p)
-	if remaining := budget - d.Len(); remaining > 0 {
-		_, _ = d.Buffer.Write(p[:min(remaining, len(p))])
+	if remaining := budget - d.buffer.Len(); remaining > 0 {
+		_, _ = d.buffer.Write(p[:min(remaining, len(p))])
 	}
 	return n, nil
 }
@@ -285,7 +315,7 @@ func nativeDumpEnv(profile NativeDumpProfile) []string {
 	return env
 }
 
-func runNativeDump(ctx context.Context, conn *pgx.Conn, database, user, snapshot string, profile NativeDumpProfile, w io.Writer) error {
+func runNativeDump(ctx context.Context, conn *pgx.Conn, database, user, role, snapshot string, profile NativeDumpProfile, w io.Writer) error {
 	executable := profile.Executable
 	if executable == "" {
 		executable = "pg_dump"
@@ -298,7 +328,7 @@ func runNativeDump(ctx context.Context, conn *pgx.Conn, database, user, snapshot
 	if err != nil {
 		return err
 	}
-	connection, _, err := nativeDumpConnection(conn, database, user, profile, settings)
+	connection, err := nativeDumpConnection(conn, database, user, profile, settings)
 	if err != nil {
 		return err
 	}
@@ -314,12 +344,17 @@ func runNativeDump(ctx context.Context, conn *pgx.Conn, database, user, snapshot
 			connection += " passfile='/proc/self/fd/3'"
 		}
 	}
-	cmd := exec.CommandContext(ctx, path, "--no-password", "--format=custom", "--snapshot="+snapshot, "--dbname="+connection)
+	args := []string{"--no-password", "--format=custom", "--snapshot=" + snapshot, "--dbname=" + connection}
+	// Pin the source's effective role even if a native service includes
+	// its own startup options. Login identity alone is insufficient.
+	args = append(args, "--role="+role)
+	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Env = nativeDumpEnv(profile)
 	if pass != nil {
 		cmd.ExtraFiles = []*os.File{pass}
 	}
-	cmd.Stdout = w
+	output := &customDumpWriter{destination: w}
+	cmd.Stdout = output
 	stderr := new(dumpDiagnostic)
 	cmd.Stderr = stderr
 	if err = cmd.Run(); err != nil {
@@ -328,10 +363,32 @@ func runNativeDump(ctx context.Context, conn *pgx.Conn, database, user, snapshot
 		}
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
-			exit.Stderr = stderr.Bytes()
+			exit.Stderr = stderr.buffer.Bytes()
 			return diagnostic.WithDetail("recovery.pg_dump", "native_tool", fmt.Sprintf("pg_dump exited with status %d; verify native connection, privileges and tool compatibility", exit.ExitCode()), exit)
 		}
 		return diagnostic.Wrap("recovery.pg_dump", err)
 	}
+	if output.header != len("PGDMP") {
+		return diagnostic.Known("recovery.pg_dump_format", "native_tool", errors.New("native dump did not return a PostgreSQL custom archive"))
+	}
 	return nil
+}
+
+// Only validate the intrinsic native archive magic, not a home-grown dump
+// parser. The native tool's successful exit remains required; the actual
+// restore qualification exercises the complete archive.
+type customDumpWriter struct {
+	destination io.Writer
+	header      int
+}
+
+func (w *customDumpWriter) Write(p []byte) (int, error) {
+	const magic = "PGDMP"
+	n := min(len(p), len(magic)-w.header)
+	if string(p[:n]) != magic[w.header:w.header+n] {
+		return 0, diagnostic.Known("recovery.pg_dump_format", "native_tool", errors.New("native dump did not return a PostgreSQL custom archive"))
+	}
+	written, err := w.destination.Write(p)
+	w.header += min(written, n)
+	return written, err
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/AChWorks/nodrix/internal/recovery"
+	"github.com/jackc/pgservicefile"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -185,7 +186,7 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 	// with exactly the production-generated arguments and inherited fd.
 	ready, permit := filepath.Join(dir, "exported"), filepath.Join(dir, "proceed")
 	wrapper := filepath.Join(dir, "pg-dump-gate")
-	body := "#!/bin/sh\nset -eu\n: > " + shellValue(ready) + "\nwhile [ ! -e " + shellValue(permit) + " ]; do sleep .02; done\nexec " + shellValue(pgDump) + " \"$@\"\n"
+	body := "#!/bin/sh\nset -eu\n[ -z \"${PGPASSWORD+x}\" ] || exit 97\nfor arg do case \"$arg\" in *password=*) exit 98;; esac; done\n: > " + shellValue(ready) + "\nwhile [ ! -e " + shellValue(permit) + " ]; do sleep .02; done\nexec " + shellValue(pgDump) + " \"$@\"\n"
 	if err := os.WriteFile(wrapper, []byte(body), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -319,13 +320,61 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 		len(after), total, st.Size(), backupDuration.Milliseconds(), restoreDuration.Milliseconds(), verified.Snapshot.PostgreSQLVersion)
 	// Native failure is separately exercised through the real Store:
 	// the snapshot must unwind and no completed artifact may appear.
-	failed := filepath.Join(dir, "failed.zip")
-	profile.Executable = filepath.Join(dir, "missing-pg-dump")
-	if _, err := s.CreateRecoveryBundle(ctx, failed, material, profile); err == nil {
-		t.Fatal("unavailable native tool reported success")
+	failedNative := func(name string, p controller.NativeDumpProfile) {
+		t.Helper()
+		failed := filepath.Join(dir, name+".zip")
+		if _, err := s.CreateRecoveryBundle(ctx, failed, material, p); err == nil {
+			t.Fatal("failed native backup reported success", name)
+		}
+		if _, err := os.Stat(failed); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("failed native dump published artifact", name)
+		}
 	}
-	if _, err := os.Stat(failed); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("failed native dump published artifact")
+	missing := profile
+	missing.Executable = filepath.Join(dir, "missing-pg-dump")
+	failedNative("missing-tool", missing)
+	junk := profile
+	junk.Executable = filepath.Join(dir, "wrong-format-tool")
+	if err := os.WriteFile(junk.Executable, []byte("#!/bin/sh\nprintf 'not a native dump'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	failedNative("wrong-native-format", junk)
+	// The actual pg_dump process must fail when its explicit native
+	// authentication is incompatible, without publishing a backup.
+	badProfile := controller.NativeDumpProfile{Executable: pgDump, Service: "bad-native", ServiceFile: filepath.Join(dir, "bad-service.conf")}
+	badSettings := "[bad-native]\npassword=fixture-intentionally-wrong\n"
+	_, tlsSource := source.PgConn().Conn().(*tls.Conn)
+	if tlsSource && profile.ServiceFile != "" {
+		services, err := pgservicefile.ReadServicefile(profile.ServiceFile)
+		if err != nil {
+			t.Fatal(diagnostic.Wrap("fixture.native_profile", err))
+		}
+		service, err := services.GetService(profile.Service)
+		if err != nil {
+			t.Fatal(diagnostic.Wrap("fixture.native_profile", err))
+		}
+		if ca := service.Settings["sslrootcert"]; ca != "" {
+			badSettings += "sslrootcert=" + ca + "\n"
+		}
+	}
+	if sourceConfig.Password != "" {
+		if err := os.WriteFile(badProfile.ServiceFile, []byte(badSettings), 0600); err != nil {
+			t.Fatal(err)
+		}
+		failedNative("bad-native-auth", badProfile)
+	}
+	if tlsSource {
+		// Use the correct source password but wrong CA. Failure must be
+		// attributable to source TLS trust, not an invalid password.
+		wrongCA := filepath.Join(dir, "wrong-pg-ca.pem")
+		if err := os.WriteFile(wrongCA, material.ClientCA, 0600); err != nil {
+			t.Fatal(err)
+		}
+		wrongTrust := controller.NativeDumpProfile{Executable: pgDump, Service: "bad-trust", ServiceFile: filepath.Join(dir, "bad-trust.conf")}
+		if err := os.WriteFile(wrongTrust.ServiceFile, []byte("[bad-trust]\nsslmode=prefer\nsslrootcert="+wrongCA+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		failedNative("bad-native-trust", wrongTrust)
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {

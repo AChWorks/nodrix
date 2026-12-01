@@ -16,6 +16,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
@@ -267,6 +268,30 @@ func validateManifest(m Manifest) error {
 	return nil
 }
 
+type contextReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (r *contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.reader.Read(p)
+}
+
+type contextReaderAt struct {
+	ctx    context.Context
+	reader io.ReaderAt
+}
+
+func (r *contextReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.reader.ReadAt(p, off)
+}
+
 // Inspect validates the exact versioned member inventory and streams every
 // member through SHA-256 and ZIP CRC verification. It never extracts paths,
 // executes SQL, or opens a database. This detects damage, not malicious
@@ -275,7 +300,7 @@ func Inspect(ctx context.Context, path string) (Manifest, error) {
 	if err := ctx.Err(); err != nil {
 		return Manifest{}, diagnostic.Wrap("recovery.inspect", err)
 	}
-	f, err := os.Open(path)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return Manifest{}, diagnostic.Wrap("recovery.open_archive", err)
 	}
@@ -287,7 +312,7 @@ func Inspect(ctx context.Context, path string) (Manifest, error) {
 	if !st.Mode().IsRegular() {
 		return Manifest{}, invalid("archive", "recovery artifact must be a regular file")
 	}
-	z, err := zip.NewReader(f, st.Size())
+	z, err := zip.NewReader(&contextReaderAt{ctx: ctx, reader: f}, st.Size())
 	if err != nil {
 		return Manifest{}, diagnostic.Wrap("recovery.read_archive", err)
 	}
@@ -318,7 +343,7 @@ func Inspect(ctx context.Context, path string) (Manifest, error) {
 		}
 		defer r.Close()
 		var m Manifest
-		d := json.NewDecoder(r)
+		d := json.NewDecoder(&contextReader{ctx: ctx, reader: r})
 		d.DisallowUnknownFields()
 		if e = d.Decode(&m); e != nil {
 			return Manifest{}, e

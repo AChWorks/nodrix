@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -323,5 +324,15 @@ func TestRecoveryBundleIntegrityFailures(t *testing.T) {
 	cancel()
 	if _, err = Inspect(ctx, src); !errors.Is(err, context.Canceled) {
 		t.Fatal("canceled inspection continued", err)
+	}
+}
+
+func TestInspectNonRegularArtifact(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "fifo")
+	if err := syscall.Mkfifo(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Inspect(context.Background(), path); err == nil {
+		t.Fatal("FIFO accepted as backup")
 	}
 }
