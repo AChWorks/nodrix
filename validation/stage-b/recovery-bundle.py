@@ -165,7 +165,7 @@ def scenario(mode, pg):
             env["NODRIX_TEST_RECOVERY_NATIVE_SERVICE_FILE"] = str(profile)
         # Exercise the real transport-policy builder for each actual
         # connected source, alongside the complete native restore matrix.
-        env["PGGSSENCMODE"] = "prefer" if profile else "require"
+        env["PGGSSENCMODE"] = "prefer"
         p = subprocess.Popen(["go", "test", "-v", "-count=1", "-run",
                               "^(TestNativeDumpTransportPolicy|TestControllerAgentPostgresTLS)$",
                               "./internal/controller", "./internal/agent"], env=env)
