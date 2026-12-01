@@ -11,6 +11,19 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// The source and destination observations use exactly the same database
+// property representation, including optional version-dependent fields.
+const recoveryDatabasePropertiesSQL = `pg_get_userbyid(db.datdba)::text, pg_encoding_to_char(db.encoding)::text,
+ db.datcollate::text, db.datctype::text,
+ COALESCE(to_jsonb(db)->>'datlocprovider',''),
+ COALESCE(to_jsonb(db)->>'datlocale',to_jsonb(db)->>'daticulocale',''),
+ COALESCE(to_jsonb(db)->>'datcollversion',''),
+ (SELECT spcname::text FROM pg_catalog.pg_tablespace WHERE oid = db.dattablespace)`
+
+func databasePropertyDestinations(p *recovery.DatabaseProperties) []any {
+	return []any{&p.Owner, &p.Encoding, &p.Collation, &p.CType, &p.LocaleProvider, &p.Locale, &p.CollationVersion, &p.DefaultTablespace}
+}
+
 // The current-database shared dependency catalog is scoped explicitly:
 // pg_shdepend also contains objects from unrelated databases and cluster
 // globals. Include the current database itself, and actual tablespace
@@ -36,12 +49,7 @@ WITH db AS (
  UNION SELECT t.spcname::text FROM pg_catalog.pg_tablespace t JOIN db ON db.dattablespace = t.oid
  UNION SELECT t.spcname::text FROM pg_catalog.pg_tablespace t JOIN pg_catalog.pg_class c ON c.reltablespace = t.oid
 )
-SELECT pg_get_userbyid(db.datdba)::text, pg_encoding_to_char(db.encoding)::text,
- db.datcollate::text, db.datctype::text,
- COALESCE(to_jsonb(db)->>'datlocprovider',''),
- COALESCE(to_jsonb(db)->>'datlocale',to_jsonb(db)->>'daticulocale',''),
- COALESCE(to_jsonb(db)->>'datcollversion',''),
- (SELECT spcname::text FROM pg_catalog.pg_tablespace WHERE oid = db.dattablespace),
+SELECT ` + recoveryDatabasePropertiesSQL + `,
  ARRAY(SELECT name FROM roles ORDER BY name COLLATE "C"),
  ARRAY(SELECT name FROM spaces ORDER BY name COLLATE "C"),
  COALESCE((SELECT jsonb_agg(jsonb_build_object('name',e.extname,'schema',n.nspname,'version',e.extversion)
@@ -54,9 +62,8 @@ FROM db`
 
 func readRecoveryCatalog(ctx context.Context, tx pgx.Tx) (*recovery.DatabaseCatalog, error) {
 	var c recovery.DatabaseCatalog
-	err := tx.QueryRow(ctx, recoveryCatalogSQL).Scan(&c.Owner, &c.Encoding, &c.Collation, &c.CType,
-		&c.LocaleProvider, &c.Locale, &c.CollationVersion, &c.DefaultTablespace,
-		&c.ReferencedRoles, &c.Tablespaces, &c.Extensions, &c.ForeignServers)
+	err := tx.QueryRow(ctx, recoveryCatalogSQL).Scan(append(databasePropertyDestinations(&c.DatabaseProperties),
+		&c.ReferencedRoles, &c.Tablespaces, &c.Extensions, &c.ForeignServers)...)
 	if err != nil {
 		return nil, err
 	}
@@ -96,13 +103,16 @@ func observeRecoveryCatalog(ctx context.Context, tx pgx.Tx, read func(context.Co
 	return catalog, nil, nil
 }
 
-func recoveryDependencies(ctx context.Context, tx pgx.Tx, login, role string, profile NativeDumpProfile) (*recovery.DependencyInventory, error) {
-	conn := tx.Conn()
+func recoveryConnectionObservation(conn *pgx.Conn, login, role string) recovery.DatabaseConnection {
 	c := recovery.DatabaseConnection{Login: login, EffectiveRole: role, ChannelBinding: conn.Config().ChannelBinding}
 	c.SourceSSLPolicy, c.ServerName = sourceSSLMode(conn)
 	addr := conn.PgConn().Conn().RemoteAddr()
 	c.Network, c.Endpoint = addr.Network(), addr.String()
-	d := &recovery.DependencyInventory{Connection: c}
+	return c
+}
+
+func recoveryDependencies(ctx context.Context, tx pgx.Tx, login, role string, profile NativeDumpProfile) (*recovery.DependencyInventory, error) {
+	d := &recovery.DependencyInventory{Connection: recoveryConnectionObservation(tx.Conn(), login, role)}
 	if profile.Service != "" || profile.ServiceFile != "" {
 		d.NativeProfile = &recovery.NativeProfileReference{Service: profile.Service, ServiceFile: profile.ServiceFile}
 	}

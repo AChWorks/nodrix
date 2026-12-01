@@ -34,19 +34,25 @@ type NativeProfileReference struct {
 	ServiceFile string `json:"service_file"`
 }
 
+// DatabaseProperties are observed database settings, not a portability or
+// locale-equivalence guarantee. Empty optional locale fields remain unknown.
+type DatabaseProperties struct {
+	Owner             string `json:"owner"`
+	Encoding          string `json:"encoding"`
+	Collation         string `json:"collation"`
+	CType             string `json:"ctype"`
+	LocaleProvider    string `json:"locale_provider,omitempty"`
+	Locale            string `json:"locale,omitempty"`
+	CollationVersion  string `json:"collation_version,omitempty"`
+	DefaultTablespace string `json:"default_tablespace"`
+}
+
 type DatabaseCatalog struct {
-	Owner             string                   `json:"owner"`
-	Encoding          string                   `json:"encoding"`
-	Collation         string                   `json:"collation"`
-	CType             string                   `json:"ctype"`
-	LocaleProvider    string                   `json:"locale_provider,omitempty"`
-	Locale            string                   `json:"locale,omitempty"`
-	CollationVersion  string                   `json:"collation_version,omitempty"`
-	DefaultTablespace string                   `json:"default_tablespace"`
-	ReferencedRoles   []string                 `json:"referenced_roles"`
-	Tablespaces       []string                 `json:"tablespaces"`
-	Extensions        []ExtensionReference     `json:"extensions"`
-	ForeignServers    []ForeignServerReference `json:"foreign_servers"`
+	DatabaseProperties
+	ReferencedRoles []string                 `json:"referenced_roles"`
+	Tablespaces     []string                 `json:"tablespaces"`
+	Extensions      []ExtensionReference     `json:"extensions"`
+	ForeignServers  []ForeignServerReference `json:"foreign_servers"`
 }
 
 type ExtensionReference struct {

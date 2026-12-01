@@ -43,8 +43,7 @@ func fixtureMaterial(t *testing.T) (Snapshot, Material) {
 	return Snapshot{Epoch: "recovery-fixture", SchemaVersion: 1, PostgreSQLVersion: 170012, Database: "fixture", StartedAt: now,
 			Dependencies: &DependencyInventory{
 				Connection: DatabaseConnection{Network: "unix", Endpoint: "/fixture/.s.PGSQL.5432", Login: "fixture", EffectiveRole: "fixture", SourceSSLPolicy: "disable"},
-				Catalog: &DatabaseCatalog{Owner: "fixture", Encoding: "UTF8", Collation: "C", CType: "C",
-					DefaultTablespace: "pg_default", ReferencedRoles: []string{"fixture"}, Tablespaces: []string{"pg_default"},
+				Catalog: &DatabaseCatalog{DatabaseProperties: DatabaseProperties{Owner: "fixture", Encoding: "UTF8", Collation: "C", CType: "C", DefaultTablespace: "pg_default"}, ReferencedRoles: []string{"fixture"}, Tablespaces: []string{"pg_default"},
 					Extensions: []ExtensionReference{}, ForeignServers: []ForeignServerReference{}},
 			}},
 		Material{Config: []byte(`{"epoch":"recovery-fixture","dsn":"fixture-only","tls":{"cert":"/fixture/cert","key":"/fixture/key","ca":"/fixture/ca"}}`), Certificate: cert, PrivateKey: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), ClientCA: cert}
@@ -427,5 +426,21 @@ func TestRecoveryDependencyVersionsAndUnavailable(t *testing.T) {
 				t.Fatal("contradictory recovery dependency metadata accepted")
 			}
 		})
+	}
+}
+
+func TestDatabaseCatalogV2WireShape(t *testing.T) {
+	// Flat catalog representation written before the shared property refactor.
+	const historical = `{"owner":"fixture","encoding":"UTF8","collation":"C","ctype":"C","locale_provider":"i","locale":"en-US","collation_version":"153.120","default_tablespace":"pg_default","referenced_roles":["fixture"],"tablespaces":["pg_default"],"extensions":[{"name":"plpgsql","schema":"pg_catalog","version":"1.0"}],"foreign_servers":[]}`
+	var catalog DatabaseCatalog
+	if err := json.Unmarshal([]byte(historical), &catalog); err != nil {
+		t.Fatal(err)
+	}
+	if catalog.Owner != "fixture" || catalog.Locale != "en-US" || len(catalog.Extensions) != 1 {
+		t.Fatal("historical V2 properties not decoded")
+	}
+	raw, err := json.Marshal(catalog)
+	if err != nil || string(raw) != historical {
+		t.Fatal("historical V2 wire shape changed", err)
 	}
 }

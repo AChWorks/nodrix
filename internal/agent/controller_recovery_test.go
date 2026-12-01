@@ -281,6 +281,44 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 	if err != nil || (sourceConfig.Password != "" && bytes.Contains(manifestBytes, encodedPassword[1:len(encodedPassword)-1])) {
 		t.Fatal("manifest encoding or source credential disclosure")
 	}
+	preview, err := controller.PreviewRecoveryTarget(ctx, archive, targetConfig)
+	if err != nil || preview.Target == nil || !reflect.DeepEqual(preview.Source, verified) ||
+		preview.SourceCatalogState != "observed" || preview.Target.Database != targetConfig.Database ||
+		preview.Target.Connection.Login != targetConfig.User ||
+		(checkDependencies && preview.Target.Connection.Endpoint == deps.Connection.Endpoint) ||
+		preview.Target.ControllerIdentityRelation || preview.Target.NonSystemRelations != 0 ||
+		preview.Target.PostgreSQLVersion != verified.Snapshot.PostgreSQLVersion {
+		t.Fatal("empty separate-cluster preview mismatch", err)
+	}
+	if len(preview.Target.Roles) != len(cat.ReferencedRoles) || len(preview.Target.Tablespaces) != len(cat.Tablespaces) ||
+		len(preview.Target.Extensions) != len(cat.Extensions) {
+		t.Fatal("preview did not cover exact source references")
+	}
+	for _, r := range preview.Target.Roles {
+		if !r.Present || r.CanLogin == nil {
+			t.Fatal("provisioned role reported absent")
+		}
+	}
+	for _, space := range preview.Target.Tablespaces {
+		if !space.Present {
+			t.Fatal("provisioned tablespace reported absent")
+		}
+	}
+	if !slices.ContainsFunc(preview.Target.Extensions, func(e controller.RestoreExtension) bool {
+		return e.Name == "plpgsql" && e.ExactVersionAvailable && e.InstalledVersion != nil &&
+			*e.InstalledVersion == e.SourceVersion && e.DefaultVersion != nil
+	}) {
+		t.Fatal("target extension observation missing")
+	}
+	if !slices.ContainsFunc(preview.Properties, func(p controller.RestoreProperty) bool {
+		return p.Name == "encoding" && p.State == "equal"
+	}) {
+		t.Fatal("database property comparison missing")
+	}
+	if err := target.QueryRow(ctx, "SELECT count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public'").Scan(&objects); err != nil || objects != 0 {
+		t.Fatal("preview changed destination")
+	}
+	t.Log("RESTORE_PREFLIGHT_MATCHING_PASS target_empty_relations=true references_observed=true")
 	// Read only exact known members from the privately created and
 	// verified artifact. Recheck the selected dump's hash as it is
 	// staged, never extract archive paths into the filesystem.
@@ -343,6 +381,13 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 		}
 		t.Log("RECOVERY_SCOPED_DEPENDENCIES_PASS role_acl_and_tablespace_restored=true unrelated_globals_excluded=true")
 	}
+	occupied, err := controller.PreviewRecoveryTarget(ctx, archive, targetConfig)
+	if err != nil || occupied.Target == nil || !occupied.Target.ControllerIdentityRelation ||
+		occupied.Target.NonSystemRelations <= 0 || !reflect.DeepEqual(after, databaseContent(t, ctx, target)) ||
+		!reflect.DeepEqual(schema, databaseSchemaEvidence(t, ctx, target)) {
+		t.Fatal("occupied destination observation or unchanged target regression", err)
+	}
+	t.Log("RESTORE_PREFLIGHT_OCCUPIED_PASS controller_identity_relation=true data_and_schema_unchanged=true")
 	var sourceLate, targetLate bool
 	if err := source.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM nodes WHERE id=$1)", lateNode).Scan(&sourceLate); err != nil {
 		t.Fatal(err)
