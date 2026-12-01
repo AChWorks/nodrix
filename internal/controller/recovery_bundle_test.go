@@ -2,11 +2,18 @@ package controller
 
 import (
 	"bytes"
+	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/jackc/pgx/v5"
 )
 
 func TestNativeDumpArchiveMagic(t *testing.T) {
@@ -73,4 +80,75 @@ func TestNativeDumpDiagnosticsAndEnvironment(t *testing.T) {
 	if quotePGValue(`a'b\c`) != `'a\'b\\c'` {
 		t.Fatal("libpq identity quoting")
 	}
+}
+
+// Opt-in read-only qualification against the actual recovery fixture
+// source connection, not a synthetic TLS config or a Kerberos deployment.
+// The companion native restore fixture executes pg_dump with the same
+// production argument builder, including a conflicting prefer profile.
+func TestNativeDumpTransportPolicy(t *testing.T) {
+	dsn := os.Getenv("NODRIX_TEST_PG_DSN")
+	if dsn == "" || os.Getenv("NODRIX_TEST_RECOVERY_RESTORE_DSN") == "" {
+		t.Skip("requires disposable recovery PostgreSQL source and target")
+	}
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil || cfg.Database != "nodrix_stage_b_test_recovery_source" {
+		t.Fatal("use the dedicated recovery source fixture")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	conn, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(diagnostic.Wrap("fixture.connect", err))
+	}
+	defer conn.Close(ctx)
+	_, tlsSource := conn.PgConn().Conn().(*tls.Conn)
+	for _, tc := range []struct {
+		name, env, service string
+		conflict           bool
+	}{
+		{name: "default"},
+		{name: "environment_prefer", env: "prefer"},
+		{name: "service_prefer", service: "prefer"},
+		{name: "service_disable", env: "require", service: "disable"},
+		{name: "service_precedence", env: "require", service: "prefer"},
+		{name: "environment_require", env: "require", conflict: true},
+		{name: "service_require", env: "disable", service: "require", conflict: true},
+		{name: "invalid_mode", env: "invalid", conflict: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("PGGSSENCMODE", tc.env)
+			var profile NativeDumpProfile
+			if tc.service != "" {
+				profile.Service = "fixture-native"
+				profile.ServiceFile = filepath.Join(t.TempDir(), "native.conf")
+				if err := os.WriteFile(profile.ServiceFile, []byte("[fixture-native]\ngssencmode="+tc.service+"\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			settings, err := nativeProfileSettings(profile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			args, err := nativeDumpConnection(conn, cfg.Database, cfg.User, profile, settings)
+			if tlsSource && tc.conflict {
+				d := diagnostic.Describe(err)
+				if err == nil || args != "" || d.Stage != "recovery.native_gssencmode" || d.Class != "configuration" {
+					t.Fatal("required TLS conflict did not return explicit configuration diagnostic", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tlsSource {
+				if !strings.Contains(args, " sslmode='verify-full'") || !strings.Contains(args, " gssencmode='disable'") {
+					t.Fatal("native argument builder did not preserve required TLS")
+				}
+			} else if strings.Contains(args, " gssencmode=") {
+				t.Fatal("non-TLS connection was given a TLS-only GSS encryption override")
+			}
+		})
+	}
+	t.Logf("NATIVE_DUMP_TRANSPORT_POLICY_PASS tls_source=%t default_environment_service=checked", tlsSource)
 }

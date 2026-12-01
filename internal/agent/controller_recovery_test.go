@@ -320,15 +320,17 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 		len(after), total, st.Size(), backupDuration.Milliseconds(), restoreDuration.Milliseconds(), verified.Snapshot.PostgreSQLVersion)
 	// Native failure is separately exercised through the real Store:
 	// the snapshot must unwind and no completed artifact may appear.
-	failedNative := func(name string, p controller.NativeDumpProfile) {
+	failedNative := func(name string, p controller.NativeDumpProfile) error {
 		t.Helper()
 		failed := filepath.Join(dir, name+".zip")
-		if _, err := s.CreateRecoveryBundle(ctx, failed, material, p); err == nil {
+		_, failure := s.CreateRecoveryBundle(ctx, failed, material, p)
+		if failure == nil {
 			t.Fatal("failed native backup reported success", name)
 		}
 		if _, err := os.Stat(failed); !errors.Is(err, os.ErrNotExist) {
 			t.Fatal("failed native dump published artifact", name)
 		}
+		return failure
 	}
 	missing := profile
 	missing.Executable = filepath.Join(dir, "missing-pg-dump")
@@ -375,6 +377,38 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 			t.Fatal(err)
 		}
 		failedNative("bad-native-trust", wrongTrust)
+
+		// An incompatible explicit GSS transport requirement must fail
+		// before launching the native client, with no published artifact.
+		invoked := filepath.Join(dir, "gss-conflict-native-invoked")
+		notCalled := filepath.Join(dir, "gss-conflict-native")
+		if err := os.WriteFile(notCalled, []byte("#!/bin/sh\n: > "+shellValue(invoked)+"\nexit 99\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		for _, via := range []string{"environment", "service"} {
+			t.Run("gss_conflict_"+via, func(t *testing.T) {
+				p := controller.NativeDumpProfile{Executable: notCalled}
+				if via == "environment" {
+					t.Setenv("PGGSSENCMODE", "require")
+				} else {
+					t.Setenv("PGGSSENCMODE", "disable")
+					p.Service = "gss-conflict"
+					p.ServiceFile = filepath.Join(dir, "gss-conflict.conf")
+					if err := os.WriteFile(p.ServiceFile, []byte("[gss-conflict]\ngssencmode=require\n"), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				err := failedNative("gss-conflict-"+via, p)
+				d := diagnostic.Describe(err)
+				if d.Class != "configuration" || !strings.HasSuffix(d.Stage, "recovery.native_gssencmode") {
+					t.Fatal("wrong conflict diagnostic", err)
+				}
+				if _, err := os.Stat(invoked); !errors.Is(err, os.ErrNotExist) {
+					t.Fatal("incompatible transport launched native client")
+				}
+			})
+		}
+		t.Log("NATIVE_GSS_CONFLICT_NO_PUBLICATION_PASS")
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {

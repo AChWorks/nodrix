@@ -125,7 +125,7 @@ def setup(root, lives, pg, name, source_mode=None):
         profile.write_text("[fixture-native]\n"
                            "host=wrong.invalid\nhostaddr=127.0.0.2\nport=1\n"
                            "user=wrong_user\ndbname=wrong_db\nsslmode=prefer\n"
-                           "channel_binding=prefer\n"
+                           "channel_binding=prefer\ngssencmode=prefer\n"
                            f"sslrootcert={ca}\n")
         profile.chmod(0o600)
     print("PRIVATE_CLUSTER_READY", name, "pid", life.postgres.pid,
@@ -163,8 +163,12 @@ def scenario(mode, pg):
         if profile:
             env["NODRIX_TEST_RECOVERY_NATIVE_SERVICE"] = "fixture-native"
             env["NODRIX_TEST_RECOVERY_NATIVE_SERVICE_FILE"] = str(profile)
+        # Exercise the real transport-policy builder for each actual
+        # connected source, alongside the complete native restore matrix.
+        env["PGGSSENCMODE"] = "prefer" if profile else "require"
         p = subprocess.Popen(["go", "test", "-v", "-count=1", "-run",
-                              "^TestControllerAgentPostgresTLS$", "./internal/agent"], env=env)
+                              "^(TestNativeDumpTransportPolicy|TestControllerAgentPostgresTLS)$",
+                              "./internal/controller", "./internal/agent"], env=env)
         source.children["go-recovery"] = p
         while p.poll() is None:
             source.check()

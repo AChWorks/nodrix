@@ -205,6 +205,26 @@ func nativeDumpConnection(conn *pgx.Conn, database, user string, profile NativeD
 		parts = appendPGSetting(parts, "host", filepath.Dir(addr.Name))
 		parts = appendPGSetting(parts, "hostaddr", "")
 	case *net.TCPAddr:
+		// libpq prefers GSS encryption to TLS even with sslmode=verify-full.
+		// Bind the required TLS transport explicitly, not just its SSL mode.
+		// A native service setting takes precedence over the environment;
+		// a required alternative transport is an incompatible policy, not
+		// permission to silently replace either trust mechanism. This does
+		// not disable GSS authentication over TLS or affect Unix sockets.
+		if sslStrength(mode) >= sslStrength("require") {
+			gssMode := settings["gssencmode"]
+			if gssMode == "" {
+				gssMode = os.Getenv("PGGSSENCMODE")
+			}
+			switch gssMode {
+			case "", "prefer", "disable":
+				parts = appendPGSetting(parts, "gssencmode", "disable")
+			case "require":
+				return "", diagnostic.Known("recovery.native_gssencmode", "configuration", errors.New("native PostgreSQL GSS encryption requirement conflicts with required TLS transport"))
+			default:
+				return "", diagnostic.Known("recovery.native_gssencmode", "configuration", errors.New("invalid native PostgreSQL GSS encryption mode"))
+			}
+		}
 		port = addr.Port
 		host := verifiedHost
 		if host == "" {
