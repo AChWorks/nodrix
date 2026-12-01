@@ -201,6 +201,39 @@ func BindEndpointsOverlap(a, b netip.AddrPort) bool {
 		(a.Addr().IsUnspecified() || b.Addr().IsUnspecified() || a.Addr() == b.Addr())
 }
 
+// CanonicalNumericEndpoint is the shared identity of a concrete numeric
+// Backhaul endpoint. Check the zone before Unmap (which can discard it)
+// and address class afterward (mapped wildcard/multicast are not peers).
+// This is not a bind parser, DNS resolver, or proof of reachability.
+func CanonicalNumericEndpoint(v netip.AddrPort) (netip.AddrPort, bool) {
+	if !v.IsValid() || v.Port() == 0 || v.Addr().Zone() != "" {
+		return netip.AddrPort{}, false
+	}
+	a := v.Addr().Unmap()
+	if a.IsUnspecified() || a.IsMulticast() {
+		return netip.AddrPort{}, false
+	}
+	return netip.AddrPortFrom(a, v.Port()), true
+}
+
+// ParseNumericEndpoint accepts the numeric host:port syntax of managed
+// destinations, preserving address equivalence without rewriting intent.
+func ParseNumericEndpoint(v string) (netip.AddrPort, bool) {
+	host, port, err := net.SplitHostPort(v)
+	if err != nil {
+		return netip.AddrPort{}, false
+	}
+	a, err := netip.ParseAddr(host)
+	if err != nil {
+		return netip.AddrPort{}, false
+	}
+	n, err := strconv.ParseUint(port, 10, 16)
+	if err != nil {
+		return netip.AddrPort{}, false
+	}
+	return CanonicalNumericEndpoint(netip.AddrPortFrom(a, uint16(n)))
+}
+
 // Validate destination syntax, not DNS availability or a peer's health.
 // DNS lookup belongs to the engine at connection time (including reconnect).
 func dialEndpoint(v string) bool {
@@ -213,11 +246,8 @@ func dialEndpoint(v string) bool {
 		return false
 	}
 	if a, err := netip.ParseAddr(host); err == nil {
-		if a.Zone() != "" {
-			return false
-		}
-		a = a.Unmap()
-		return !a.IsUnspecified() && !a.IsMulticast()
+		_, ok := CanonicalNumericEndpoint(netip.AddrPortFrom(a, uint16(n)))
+		return ok
 	}
 	// An ASCII DNS hostname (including single-label and absolute names).
 	// Do not resolve it centrally or turn transient DNS errors into a

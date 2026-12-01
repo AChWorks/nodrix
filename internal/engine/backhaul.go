@@ -339,6 +339,12 @@ func (b Backhaul) ObserveBackhaulRuntime(ctx context.Context, v protocol.Resourc
 		return BackhaulRuntimeReading{}, errors.New("valid Backhaul resource required")
 	}
 	_, reading, err := b.readback(ctx, v, nil)
+	// Peer acquisition is advisory only; failure must not erase local
+	// readback or alter operation receipts. Reuse this exact process scope.
+	if err == nil && reading.ConfigurationState == "verified" && reading.ProcessState == "verified" && reading.MainPID != nil && *reading.MainPID > 0 {
+		peers := b.observePeers(ctx, v, *reading.MainPID)
+		reading.Peers = &peers
+	}
 	if err != nil && ctx.Err() != nil && !errors.Is(err, ctx.Err()) {
 		err = errors.Join(ctx.Err(), err)
 	}

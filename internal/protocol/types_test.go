@@ -1,6 +1,9 @@
 package protocol
 
-import "testing"
+import (
+	"net/netip"
+	"testing"
+)
 
 func TestTypedOperationAndFingerprint(t *testing.T) {
 	r := Resource{Engine: "stl", Instance: "lnk_0123456789abcdef0123456789abcdef", Link: &Link{Backend: "gre", UnderlayLocal: "192.0.2.1", UnderlayPeer: "192.0.2.2", Local: "10.0.0.1/30", Peer: "10.0.0.2/30"}}
@@ -142,5 +145,46 @@ func TestBackhaulEndpointProfiles(t *testing.T) {
 				t.Fatalf("valid=%t; got %v", tc.valid, err)
 			}
 		})
+	}
+}
+
+func TestCanonicalNumericEndpoint(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{"192.0.2.1:9000", "192.0.2.1:9000"},
+		{"[192.0.2.1]:9000", "192.0.2.1:9000"},
+		{"[::ffff:192.0.2.1]:9000", "192.0.2.1:9000"},
+		{"[::ffff:c000:201]:9000", "192.0.2.1:9000"},
+		{"[2001:0db8::1]:9000", "[2001:db8::1]:9000"},
+		{"127.0.0.1:65535", "127.0.0.1:65535"},
+	} {
+		t.Run(tc.raw, func(t *testing.T) {
+			got, ok := ParseNumericEndpoint(tc.raw)
+			if !ok || got != netip.MustParseAddrPort(tc.want) || !dialEndpoint(tc.raw) {
+				t.Fatal("numeric intent disagreement", got, ok)
+			}
+			if canonical, ok := CanonicalNumericEndpoint(got); !ok || canonical != got {
+				t.Fatal("not idempotent", canonical, ok)
+			}
+		})
+	}
+	for _, raw := range []string{
+		"", "invalid", "192.0.2.1", "[::ffff:192.0.2.1]", "192.0.2.1:0", "192.0.2.1:65536", "192.0.2.1:-1", "192.0.2.1:abc", "192.0.2.1:1:2",
+		":9000", "0.0.0.0:9000", "[::]:9000", "[::ffff:0.0.0.0]:9000",
+		"224.0.0.1:9000", "[ff02::1]:9000", "[::ffff:224.0.0.1]:9000",
+		"[fe80::1%eth0]:9000", "[::ffff:192.0.2.1%eth0]:9000",
+	} {
+		t.Run(raw, func(t *testing.T) {
+			if got, ok := ParseNumericEndpoint(raw); ok || got.IsValid() || dialEndpoint(raw) {
+				t.Fatal("invalid destination admitted", got, ok)
+			}
+		})
+	}
+	for _, raw := range []string{"localhost:9000", "engine.example.:9000"} {
+		if got, ok := ParseNumericEndpoint(raw); ok || got.IsValid() || !dialEndpoint(raw) {
+			t.Fatal("DNS intent and numeric evidence conflated", raw, got, ok)
+		}
+	}
+	if got, ok := CanonicalNumericEndpoint(netip.AddrPort{}); ok || got.IsValid() {
+		t.Fatal("invalid zero value admitted", got, ok)
 	}
 }

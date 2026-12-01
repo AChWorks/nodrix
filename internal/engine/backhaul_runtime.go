@@ -36,6 +36,7 @@ type BackhaulRuntimeReading struct {
 	MainPID            *int                      `json:"main_pid,omitempty"`
 	ProcessState       string                    `json:"process_state"`
 	Listeners          *BackhaulListenerEvidence `json:"listeners,omitempty"`
+	Peers              *BackhaulPeerReading      `json:"peers,omitempty"`
 	Reason             string                    `json:"reason,omitempty"`
 }
 

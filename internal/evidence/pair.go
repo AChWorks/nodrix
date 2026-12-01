@@ -2,9 +2,7 @@ package evidence
 
 import (
 	"errors"
-	"net"
 	"net/netip"
-	"strconv"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/engine"
@@ -234,14 +232,12 @@ func (p NativeL3Pair) BackhaulControl(listener, dialer BackhaulControlEnd) (Back
 	// Wildcard family support remains an installed-runtime observation.
 	send, _, _ := p.directions(d)
 	destination, _ := netip.ParseAddr(send.Resource.Route.Destination)
-	host, port, _ := net.SplitHostPort(dialer.Resource.Backhaul.Tunnel)
-	dialIP, err := netip.ParseAddr(host)
-	if err != nil {
+	dial, ok := protocol.ParseNumericEndpoint(dialer.Resource.Backhaul.Tunnel)
+	if !ok {
 		return out, nil
 	}
-	n, _ := strconv.ParseUint(port, 10, 16)
 	bind, _ := protocol.ParseBindEndpoint(listener.Resource.Backhaul.Tunnel)
-	if dialIP.Unmap() != destination || uint16(n) != bind.Port() ||
+	if dial.Addr() != destination || dial.Port() != bind.Port() ||
 		(!bind.Addr().IsUnspecified() && bind.Addr() != destination) {
 		out.BindingState = "different"
 		return out, nil
