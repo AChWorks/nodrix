@@ -59,6 +59,11 @@ WHERE o.node=$1 AND o.epoch=$2 AND o.stream=$3 AND o.sequence=$4 AND o.resource=
 	if err != nil {
 		return SourceObservationAssessment{}, diagnostic.Wrap("source_health.read_exact_observation", err)
 	}
+	return qualifySourceObservation[T](ctx, s, out, ref, raw, receiptClock, dbNow, sourceMaxAge, receiptMaxAge)
+}
+
+func qualifySourceObservation[T evidence.TelemetrySample](ctx context.Context, s *Store, out SourceObservationAssessment, ref CounterObservationRef, raw []byte, receiptClock string, dbNow time.Time, sourceMaxAge, receiptMaxAge time.Duration) (SourceObservationAssessment, error) {
+	q := out.Query
 	if ref.PayloadSHA256 != q.PayloadSHA256 {
 		return SourceObservationAssessment{}, diagnostic.Known("source_health.verify_publication", "integrity", errors.New("exact observation digest mismatch"))
 	}
@@ -70,13 +75,7 @@ WHERE o.node=$1 AND o.epoch=$2 AND o.stream=$3 AND o.sequence=$4 AND o.resource=
 	if err != nil {
 		return SourceObservationAssessment{}, err
 	}
-	var before, after *int64
-	if ns, ok := s.sourceClock.verify(string(id.SourceAnchor), pollClockScope(q.Node, q.Epoch)...); ok {
-		before = &ns
-	}
-	if ns, ok := s.sourceClock.verify(receiptClock, receiptClockScope(q.Node, q.Epoch, q.Resource, q.Stream, q.Sequence, ref.PayloadSHA256)...); ok {
-		after = &ns
-	}
+	before, after := s.sourceClockBounds(q, id.SourceAnchor, receiptClock)
 	var now int64
 	var clockOK bool
 	if s.sourceClock != nil {
@@ -92,6 +91,18 @@ WHERE o.node=$1 AND o.epoch=$2 AND o.stream=$3 AND o.sequence=$4 AND o.resource=
 	}
 	out.Reference, out.Observation = ref, v
 	return out, ctx.Err()
+}
+
+// Verify exactly the same proof domains for single-publication freshness
+// and retained ordering. Consumers independently qualify the clock bounds.
+func (s *Store) sourceClockBounds(q SourceObservationQuery, anchor protocol.SourceAnchor, receiptClock string) (before, after *int64) {
+	if ns, ok := s.sourceClock.verify(string(anchor), pollClockScope(q.Node, q.Epoch)...); ok {
+		before = &ns
+	}
+	if ns, ok := s.sourceClock.verify(receiptClock, receiptClockScope(q.Node, q.Epoch, q.Resource, q.Stream, q.Sequence, q.PayloadSHA256)...); ok {
+		after = &ns
+	}
+	return
 }
 
 type RuntimeObservationHealth struct {
@@ -111,6 +122,11 @@ func (s *Store) ReadRuntimeObservationHealth(ctx context.Context, e evidence.Run
 	if err != nil {
 		return RuntimeObservationHealth{}, err
 	}
+	return assessRuntimeObservation(v, e)
+}
+
+func assessRuntimeObservation(v SourceObservationAssessment, e evidence.RuntimeExpectation) (RuntimeObservationHealth, error) {
+	var err error
 	out := RuntimeObservationHealth{SourceObservationAssessment: v, RecentLocalState: "unknown", RecentLocalReason: "source_freshness_unqualified"}
 	switch sample := v.Observation.(type) {
 	case evidence.ManagedLinkEvidence:

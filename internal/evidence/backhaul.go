@@ -20,6 +20,7 @@ type ManagedBackhaulEvidence struct {
 	StartedAt    time.Time                      `json:"started_at"`
 	ObservedAt   time.Time                      `json:"observed_at"`
 	SourceAnchor protocol.SourceAnchor          `json:"source_anchor,omitempty"`
+	RuntimeOrder protocol.RuntimeOrder          `json:"runtime_order,omitzero"`
 	Failure      *diagnostic.Details            `json:"failure,omitempty"`
 	Reason       string                         `json:"reason,omitempty"`
 	PeerState    string                         `json:"peer_state"`

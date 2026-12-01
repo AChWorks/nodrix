@@ -79,20 +79,56 @@ func (b RetainedBuilder[T]) Append(ref ObservationRef, raw []byte) error {
 	return nil
 }
 
+func verifyRetainedDigest(ref ObservationRef, raw []byte) error {
+	if protocol.Digest(raw) != ref.PayloadSHA256 {
+		return diagnostic.Known("counter_history.verify_digest", "integrity", errors.New("retained observation payload digest mismatch"))
+	}
+	return nil
+}
+
+func verifyRetainedScope(node, epoch, resource string, id TelemetryIdentity, kind string) error {
+	if kind == "" || kind != protocol.TelemetryKind(resource) || id.Node != node || id.Epoch != epoch || id.Resource != resource {
+		return diagnostic.Known("counter_history.verify_scope", "integrity", errors.New("retained observation scope mismatch"))
+	}
+	return nil
+}
+
+// DecodeRetainedIdentity verifies the exact bytes and their common
+// acquisition/scope projection. Admission has already validated the
+// typed observation. A selection-only reader need not allocate or
+// certify every historical engine inventory. Decode the selected
+// publication fully before interpreting its local runtime components.
+func DecodeRetainedIdentity(node, epoch, resource string, ref ObservationRef, raw []byte) (TelemetryIdentity, error) {
+	var id TelemetryIdentity
+	if err := verifyRetainedDigest(ref, raw); err != nil {
+		return id, err
+	}
+	if err := json.Unmarshal(raw, &id); err != nil {
+		return TelemetryIdentity{}, diagnostic.Wrap("counter_history.decode_observation", err)
+	}
+	if err := verifyRetainedScope(node, epoch, resource, id, protocol.TelemetryKind(id.Resource)); err != nil {
+		return TelemetryIdentity{}, err
+	}
+	if err := id.validateTime(); err != nil {
+		return TelemetryIdentity{}, diagnostic.Known("runtime_selection.decode_identity", "integrity", err)
+	}
+	return id, nil
+}
+
 // DecodeRetainedObservation verifies the exact bytes and typed scope.
 // A single-publication consumer owns its new value without copying an
 // entire history or publishing a mutable view of a sealed snapshot.
 func DecodeRetainedObservation[T TelemetrySample](node, epoch, resource string, ref ObservationRef, raw []byte) (T, error) {
 	var sample T
-	if protocol.Digest(raw) != ref.PayloadSHA256 {
-		return sample, diagnostic.Known("counter_history.verify_digest", "integrity", errors.New("retained observation payload digest mismatch"))
+	if err := verifyRetainedDigest(ref, raw); err != nil {
+		return sample, err
 	}
 	if err := json.Unmarshal(raw, &sample); err != nil {
 		return sample, diagnostic.Wrap("counter_history.decode_observation", err)
 	}
 	id, kind := sampleIdentity(sample)
-	if kind == "" || kind != protocol.TelemetryKind(resource) || id.Node != node || id.Epoch != epoch || id.Resource != resource {
-		return sample, diagnostic.Known("counter_history.verify_scope", "integrity", errors.New("retained observation scope mismatch"))
+	if err := verifyRetainedScope(node, epoch, resource, id, kind); err != nil {
+		return sample, err
 	}
 	return sample, nil
 }
