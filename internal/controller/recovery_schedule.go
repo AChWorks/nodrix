@@ -28,12 +28,16 @@ type BackupSchedule struct {
 	ID, Catalog       string
 	Interval, Timeout time.Duration
 	Native            NativeDumpProfile
+	HistoryScope      recovery.BackupHistoryScope
 	References        []recovery.ExternalReference
 }
 
 func (p BackupSchedule) Validate() error {
 	if p.ID == "" || p.Catalog == "" || p.Interval <= 0 || p.Timeout < 0 {
 		return errors.New("backup schedule needs an ID, catalog, positive interval and optional nonnegative timeout")
+	}
+	if !p.HistoryScope.Valid() {
+		return errors.New("unsupported backup history scope")
 	}
 	return nil
 }
@@ -92,7 +96,7 @@ func backupScheduleWait(ctx context.Context, delay time.Duration) bool {
 func (s *Store) RunBackupSchedule(ctx context.Context, p BackupSchedule, material recovery.Material) {
 	material.References = p.References
 	runBackupSchedule(ctx, p, func(ctx context.Context) (BackupEntry, error) {
-		return s.createScheduledCatalogBackup(ctx, p.Catalog, p.ID, material, p.Native)
+		return s.createScheduledCatalogBackup(ctx, p.Catalog, p.ID, material, BackupOptions{Native: p.Native, HistoryScope: p.HistoryScope})
 	})
 }
 

@@ -117,20 +117,28 @@ func (s *Store) PruneTelemetryBatch(ctx context.Context, cutoff time.Time, batch
 	if err = requireDurableCommit(ctx, tx); err != nil {
 		return 0, diagnostic.Wrap("retention.durable_commit_policy", err)
 	}
-	tag, err := tx.Exec(ctx, `DELETE FROM telemetry_observations
-WHERE node=$1 AND epoch=$2 AND stream=$3 AND sequence IN (
- SELECT sequence FROM telemetry_observations
- WHERE node=$1 AND epoch=$2 AND stream=$3 AND received_at<$4
- ORDER BY received_at,sequence LIMIT $5
-)`, node, s.epoch, stream, cutoff, batchRows)
+	var count int64
+	var removedHead bool
+	err = tx.QueryRow(ctx, `WITH removed AS (
+ DELETE FROM telemetry_observations
+ WHERE node=$1 AND epoch=$2 AND stream=$3 AND sequence IN (
+  SELECT sequence FROM telemetry_observations
+  WHERE node=$1 AND epoch=$2 AND stream=$3 AND received_at<$4
+  ORDER BY received_at,sequence LIMIT $5
+ ) RETURNING sequence
+)
+SELECT count(*),COALESCE(bool_or(sequence=(
+ SELECT accepted_sequence FROM telemetry_streams WHERE node=$1 AND epoch=$2 AND stream=$3
+)),false) FROM removed`, node, s.epoch, stream, cutoff, batchRows).Scan(&count, &removedHead)
 	if err != nil {
 		return 0, diagnostic.Wrap("retention.delete_observations", err)
 	}
-	count := tag.RowsAffected()
 	if count > 0 {
 		if _, err = tx.Exec(ctx, `UPDATE telemetry_streams
-SET pruned_count=pruned_count+$4,last_pruned_at=clock_timestamp()
-WHERE node=$1 AND epoch=$2 AND stream=$3`, node, s.epoch, stream, count); err != nil {
+SET pruned_count=pruned_count+$4,last_pruned_at=clock_timestamp(),
+ retained_head_sha256=CASE WHEN $5 THEN NULL ELSE retained_head_sha256 END,
+ retained_head_sequence=CASE WHEN $5 THEN NULL ELSE retained_head_sequence END
+WHERE node=$1 AND epoch=$2 AND stream=$3`, node, s.epoch, stream, count, removedHead); err != nil {
 			return 0, diagnostic.Wrap("retention.update_frontier", err)
 		}
 	}

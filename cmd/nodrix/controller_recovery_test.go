@@ -345,7 +345,7 @@ func testNativeRuntimeRecovery(t *testing.T, env, database string, unavailable, 
 		t.Fatal(err)
 	}
 	start := time.Now()
-	entry, err := r.createCatalogBackup(ctx, catalog, profile, references...)
+	entry, err := r.createCatalogBackup(ctx, catalog, controller.BackupOptions{Native: profile}, references...)
 	if err != nil || entry.State != controller.BackupCompleted || entry.Completion == nil || entry.Completion.Artifact == nil {
 		t.Fatal("managed runtime backup", diagnostic.Wrap("fixture.runtime.backup", err))
 	}
@@ -772,7 +772,7 @@ func TestNativeUnresolvedMembershipGrantor(t *testing.T) {
 				ServiceFile: os.Getenv("NODRIX_TEST_RECOVERY_NATIVE_SERVICE_FILE"),
 			}
 			archive := filepath.Join(dir, "grantor.zip")
-			created, err := runtime.createRecoveryBundle(ctx, archive, profile)
+			created, err := runtime.createRecoveryBundle(ctx, archive, controller.BackupOptions{Native: profile})
 			if err != nil {
 				t.Fatal(diagnostic.Wrap("fixture.grantor.backup", err))
 			}

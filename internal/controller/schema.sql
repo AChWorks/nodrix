@@ -77,6 +77,27 @@ ALTER TABLE telemetry_streams ADD COLUMN IF NOT EXISTS last_pruned_at timestampt
 CREATE INDEX IF NOT EXISTS telemetry_retention_time ON telemetry_observations(epoch,received_at,node,stream,sequence);
 CREATE INDEX IF NOT EXISTS telemetry_node_history ON telemetry_observations(node,epoch,received_at,stream,sequence);
 
+-- Compact backup may omit the raw history table data, but must preserve
+-- independent proof for the Agent's one possibly unacknowledged head.
+-- Migrate only once; a normally pruned/missing head has no such proof.
+DO $migration$
+BEGIN
+ IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute
+   WHERE attrelid='public.telemetry_streams'::regclass
+     AND attname='retained_head_sha256' AND NOT attisdropped) THEN
+  ALTER TABLE public.telemetry_streams ADD COLUMN retained_head_sha256 text,
+   ADD COLUMN retained_head_sequence bigint;
+  UPDATE public.telemetry_streams st
+   SET (retained_head_sequence,retained_head_sha256)=(
+    SELECT o.sequence,o.payload_sha256 FROM public.telemetry_observations o
+    WHERE o.node=st.node AND o.epoch=st.epoch AND o.stream=st.stream
+      AND o.sequence=st.accepted_sequence)
+   WHERE st.accepted_sequence>0;
+ END IF;
+END
+$migration$;
+
+
 -- Internal historical incident lifecycle. Policy revisions are immutable;
 -- per-native-domain checkpoint rows serialize only their own transitions.
 -- No foreign key to raw observations: retention must not erase incident

@@ -55,7 +55,7 @@ def quote(value):
     return "'" + str(value).replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
-def setup(root, lives, pg, name, source_mode=None, destination_tls=False, schedule=False):
+def setup(root, lives, pg, name, source_mode=None, destination_tls=False, schedule=False, history=False):
     folder = root / name
     folder.mkdir(mode=0o700)
     life = fixture.Lifetime(folder)
@@ -144,6 +144,8 @@ def setup(root, lives, pg, name, source_mode=None, destination_tls=False, schedu
                 "CREATE DATABASE nodrix_stage_b_test_recovery_cluster_partial OWNER fixture_app;\n")
         if schedule:
             sql += "CREATE DATABASE nodrix_stage_b_test_recovery_schedule OWNER fixture_app;\n"
+        if history:
+            sql += "CREATE DATABASE nodrix_stage_b_test_recovery_history_source OWNER fixture_app;\n"
         runtime_space = folder / "runtime-space"
         runtime_space.mkdir(mode=0o700)
         sql += ("CREATE ROLE fixture_runtime_reader NOLOGIN;\n"
@@ -159,6 +161,9 @@ def setup(root, lives, pg, name, source_mode=None, destination_tls=False, schedu
                 "CREATE TABLESPACE fixture_unrelated_space LOCATION '" + str(unrelated) + "';\n"
                 "CREATE DATABASE fixture_unrelated_db OWNER fixture_unrelated TABLESPACE fixture_unrelated_space;\n")
     if not source_mode:
+        if history:
+            for suffix in ("full", "compact"):
+                sql += f"CREATE DATABASE nodrix_stage_b_test_recovery_history_{suffix} OWNER fixture_app;\n"
         # A named role exists at both ends but has different attributes.
         # Advisory comparison must notice the difference without blocking
         # the native database restore, whose ACL still refers to that role.
@@ -319,7 +324,7 @@ def run_recovery_tests(source, lives, env, tests, packages):
         raise RuntimeError("native recovery integration exit=" + str(p.returncode))
 
 
-def scenario(mode, pg, preview_only=False, schedule_only=False):
+def scenario(mode, pg, preview_only=False, schedule_only=False, history_only=False):
     root = Path(tempfile.mkdtemp(prefix="nodrix-recovery-test-", dir="/tmp"))
     print("RECOVERY_FIXTURE_ROOT", mode, root, flush=True)
     lives = []
@@ -335,7 +340,7 @@ def scenario(mode, pg, preview_only=False, schedule_only=False):
     old_term = signal.signal(signal.SIGTERM, interrupt)
     old_int = signal.signal(signal.SIGINT, interrupt)
     try:
-        source, source_dsn, profile, _, _ = setup(root, lives, pg, "source", mode, schedule=not preview_only)
+        source, source_dsn, profile, _, _ = setup(root, lives, pg, "source", mode, schedule=not preview_only, history=not preview_only and not schedule_only)
         if interrupted:
             raise fixture.FixtureInterrupted(interrupted)
         if schedule_only:
@@ -354,7 +359,7 @@ def scenario(mode, pg, preview_only=False, schedule_only=False):
                 raise fixture.FixtureInterrupted(interrupted)
             print("RECOVERY_SCHEDULE_ACCEPTANCE_PASS", mode, flush=True)
             return
-        target, target_dsn, _, target_env, target_port = setup(root, lives, pg, "target", destination_tls=mode == "tls")
+        target, target_dsn, _, target_env, target_port = setup(root, lives, pg, "target", destination_tls=mode == "tls", history=not preview_only)
         if interrupted:
             raise fixture.FixtureInterrupted(interrupted)
         env = os.environ.copy()
@@ -368,6 +373,14 @@ def scenario(mode, pg, preview_only=False, schedule_only=False):
             "dbname=nodrix_stage_b_test_recovery_runtime", 1)
         env["NODRIX_TEST_RECOVERY_RESTORE_DSN"] = target_dsn
         execution_dsn = target_env.get("NODRIX_TEST_RECOVERY_RESTORE_TLS_DSN", target_dsn)
+        if not preview_only:
+            env["NODRIX_TEST_RECOVERY_HISTORY_SOURCE_DSN"] = source_dsn.replace(
+                "dbname=nodrix_stage_b_test_recovery_source",
+                "dbname=nodrix_stage_b_test_recovery_history_source", 1)
+            for suffix in ("full", "compact"):
+                env["NODRIX_TEST_RECOVERY_HISTORY_" + suffix.upper() + "_DSN"] = execution_dsn.replace(
+                    "dbname=nodrix_stage_b_test_recovery_restore",
+                    "dbname=nodrix_stage_b_test_recovery_history_" + suffix, 1)
         for suffix in ("rollback", "uncertain", "interrupted"):
             env["NODRIX_TEST_RECOVERY_RESTORE_" + suffix.upper() + "_DSN"] = execution_dsn.replace(
                 "dbname=nodrix_stage_b_test_recovery_restore",
@@ -408,6 +421,13 @@ def scenario(mode, pg, preview_only=False, schedule_only=False):
                 "dbname=nodrix_stage_b_test_recovery_schedule", 1)
             tests += ["TestNativeControllerBackupSchedule", "TestNativeDumpTransportPolicy", "TestControllerAgentPostgresTLS"]
             packages.append("./internal/agent")
+        if history_only:
+            # Requalify actual intake/pruning/migration, the new history
+            # scope and configured scheduling; do not rerun unchanged
+            # native restore failure-boundary/preflight experiments.
+            env.pop("NODRIX_TEST_RECOVERY_RESTORE_DSN", None)
+            tests = ["TestControllerAgentPostgresTLS", "TestNativeControllerBackupSchedule"]
+            packages = ["./internal/agent", "./cmd/nodrix"]
         run_recovery_tests(source, lives, env, tests, packages)
         if interrupted:
             raise fixture.FixtureInterrupted(interrupted)
@@ -418,7 +438,8 @@ def scenario(mode, pg, preview_only=False, schedule_only=False):
         if protected.strip().splitlines() != [b"314", b"t"]:
             raise RuntimeError("preview changed protected destination evidence")
         print("RESTORE_PREFLIGHT_PROTECTED_TARGET_PASS", mode, flush=True)
-        print("RECOVERY_PREVIEW_ACCEPTANCE_PASS" if preview_only else "NATIVE_PG_RECOVERY_ACCEPTANCE_PASS", mode, flush=True)
+        print("RECOVERY_HISTORY_ACCEPTANCE_PASS" if history_only else
+              "RECOVERY_PREVIEW_ACCEPTANCE_PASS" if preview_only else "NATIVE_PG_RECOVERY_ACCEPTANCE_PASS", mode, flush=True)
     finally:
         failures = []
         for life in reversed(lives):
@@ -444,11 +465,14 @@ def main():
                         help="run affected catalog/preview tests, not native database restore matrix")
     scope.add_argument("--schedule-only", action="store_true",
                        help="qualify scheduled native backup and Controller restart without repeating restore")
+    scope.add_argument("--history-only", action="store_true",
+                       help="qualify native history scope, real intake/pruning and scheduled backup")
     args = parser.parse_args()
     pg = Path(checked("pg_config", "--bindir").decode().strip())
     for mode in ("socket", "tls") if args.source == "both" else (args.source,):
-        scenario(mode, pg, args.preview_only, args.schedule_only)
-    print("RECOVERY_SCHEDULE_ACCEPTANCE_COMPLETE" if args.schedule_only else
+        scenario(mode, pg, args.preview_only, args.schedule_only, args.history_only)
+    print("RECOVERY_HISTORY_ACCEPTANCE_COMPLETE" if args.history_only else
+          "RECOVERY_SCHEDULE_ACCEPTANCE_COMPLETE" if args.schedule_only else
           "RECOVERY_PREVIEW_ACCEPTANCE_COMPLETE" if args.preview_only else "RECOVERY_ACCEPTANCE_COMPLETE", flush=True)
 
 

@@ -69,8 +69,10 @@ VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, node, p.Epoch, p.Stream); err != nil {
 		return empty, diagnostic.Wrap("telemetry.initialize_stream", err)
 	}
 	var last, dropped, accepted int64
-	if err = tx.QueryRow(ctx, `SELECT last_sequence,dropped,accepted_sequence FROM telemetry_streams
-WHERE node=$1 AND epoch=$2 AND stream=$3 FOR UPDATE NOWAIT`, node, p.Epoch, p.Stream).Scan(&last, &dropped, &accepted); err != nil {
+	var headDigest *string
+	var headSequence *int64
+	if err = tx.QueryRow(ctx, `SELECT last_sequence,dropped,accepted_sequence,retained_head_sha256,retained_head_sequence FROM telemetry_streams
+WHERE node=$1 AND epoch=$2 AND stream=$3 FOR UPDATE NOWAIT`, node, p.Epoch, p.Stream).Scan(&last, &dropped, &accepted, &headDigest, &headSequence); err != nil {
 		return empty, diagnostic.Wrap("telemetry.lock_stream", err)
 	}
 	regressed := p.LastSequence < last || p.Dropped < dropped
@@ -79,16 +81,21 @@ WHERE node=$1 AND epoch=$2 AND stream=$3 FOR UPDATE NOWAIT`, node, p.Epoch, p.St
 		err = tx.QueryRow(ctx, `SELECT payload FROM telemetry_observations
 WHERE node=$1 AND epoch=$2 AND stream=$3 AND sequence=$4`, node, p.Epoch, p.Stream, p.Sequence).Scan(&retained)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return empty, fmt.Errorf("%w: sequence absent below accepted frontier", ErrTelemetryConflict)
-		}
-		if err != nil {
+			// A compact recovery bundle deliberately omits raw history.
+			// The separately retained frontier digest proves only this
+			// exact accepted head, never an arbitrary earlier sequence.
+			// Validate already checked SHA256 against the submitted bytes.
+			// Ordinary history pruning clears proof when it prunes the head.
+			if p.Sequence != accepted || headSequence == nil || *headSequence != p.Sequence || headDigest == nil || *headDigest != p.PayloadSHA256 {
+				return empty, fmt.Errorf("%w: sequence absent below accepted frontier", ErrTelemetryConflict)
+			}
+		} else if err != nil {
 			return empty, diagnostic.Wrap("telemetry.read_retained", err)
-		}
-		if !bytes.Equal(retained, p.Observation) {
+		} else if !bytes.Equal(retained, p.Observation) {
 			return empty, fmt.Errorf("%w: retained payload differs", ErrTelemetryConflict)
 		}
-		// An exact retained retry is durably accepted even if its snapshot
-		// is stale. Do not regress the stream's recorded progress.
+		// An exact retained or independently proven head retry is accepted
+		// even if its snapshot is stale. Do not regress stream progress.
 	} else {
 		if regressed {
 			return empty, fmt.Errorf("%w: allocation or loss snapshot regressed", ErrTelemetryConflict)
@@ -103,11 +110,13 @@ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,''))`, node, p.Epoch, p.Stream, p.S
 				return empty, diagnostic.Wrap("telemetry.insert_observation", err)
 			}
 			accepted = p.Sequence
+			headDigest = &p.PayloadSHA256
+			headSequence = &p.Sequence
 		}
 	}
 	if !regressed {
-		if _, err = tx.Exec(ctx, `UPDATE telemetry_streams SET last_sequence=$4,dropped=$5,accepted_sequence=$6,reported_at=clock_timestamp()
-WHERE node=$1 AND epoch=$2 AND stream=$3`, node, p.Epoch, p.Stream, p.LastSequence, p.Dropped, accepted); err != nil {
+		if _, err = tx.Exec(ctx, `UPDATE telemetry_streams SET last_sequence=$4,dropped=$5,accepted_sequence=$6,retained_head_sha256=$7,retained_head_sequence=$8,reported_at=clock_timestamp()
+WHERE node=$1 AND epoch=$2 AND stream=$3`, node, p.Epoch, p.Stream, p.LastSequence, p.Dropped, accepted, headDigest, headSequence); err != nil {
 			return empty, diagnostic.Wrap("telemetry.update_stream", err)
 		}
 	}

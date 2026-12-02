@@ -257,6 +257,9 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 	t.Run("multi_node_fault_matrix", func(t *testing.T) {
 		testMultiNodeFaultMatrix(t, ctx, s, server.URL, pool, now, issue)
 	})
+	if os.Getenv("NODRIX_TEST_RECOVERY_HISTORY_SOURCE_DSN") != "" {
+		t.Run("native_history_scope", func(t *testing.T) { testNativeBackupHistoryScope(t, ctx, serverCert, caDER) })
+	}
 	if restoreDSN := os.Getenv("NODRIX_TEST_RECOVERY_RESTORE_DSN"); restoreDSN != "" {
 		t.Run("native_recovery_bundle", func(t *testing.T) {
 			testRecoveryBundle(t, ctx, s, dsn, restoreDSN, serverCert, caDER)

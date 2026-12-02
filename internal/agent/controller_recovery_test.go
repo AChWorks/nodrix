@@ -122,6 +122,26 @@ UNION ALL SELECT 'index:'||indexname||':'||indexdef FROM pg_catalog.pg_indexes W
 
 func shellValue(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
 
+// Reuse fixture-only trust/config capture for full and compact native recovery.
+func recoveryFixtureMaterial(t *testing.T, dir, epoch, sourceDSN string, serverCert tls.Certificate, caDER []byte) recovery.Material {
+	t.Helper()
+	keyDER, err := x509.MarshalPKCS8PrivateKey(serverCert.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := json.Marshal(map[string]any{
+		"epoch": epoch, "dsn": sourceDSN, "listen": "127.0.0.1:8443",
+		"socket":        filepath.Join(dir, "controller.sock"),
+		"tls":           map[string]string{"cert": filepath.Join(dir, "cert.pem"), "key": filepath.Join(dir, "key.pem"), "ca": filepath.Join(dir, "ca.pem")},
+		"request_bytes": 1048576, "request_timeout": "5s", "local_owners": []uint32{uint32(os.Getuid())},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return recovery.Material{Config: config, Certificate: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: serverCert.Certificate[0]}),
+		PrivateKey: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), ClientCA: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})}
+}
+
 func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, sourceDSN, restoreDSN string, serverCert tls.Certificate, caDER []byte) {
 	t.Helper()
 	sourceConfig, err := pgx.ParseConfig(sourceDSN)
@@ -186,21 +206,7 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 		}
 	}
 	dir := t.TempDir()
-	keyDER, err := x509.MarshalPKCS8PrivateKey(serverCert.PrivateKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	config, err := json.Marshal(map[string]any{
-		"epoch": "epoch-a", "dsn": sourceDSN, "listen": "127.0.0.1:8443",
-		"socket":        filepath.Join(dir, "controller.sock"),
-		"tls":           map[string]string{"cert": filepath.Join(dir, "cert.pem"), "key": filepath.Join(dir, "key.pem"), "ca": filepath.Join(dir, "ca.pem")},
-		"request_bytes": 1048576, "request_timeout": "5s", "local_owners": []uint32{uint32(os.Getuid())},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	material := recovery.Material{Config: config, Certificate: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: serverCert.Certificate[0]}),
-		PrivateKey: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), ClientCA: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})}
+	material := recoveryFixtureMaterial(t, dir, "epoch-a", sourceDSN, serverCert, caDER)
 	expectedVersion := recovery.ClusterFormatVersion
 	if tlsDestination {
 		// A source reference is an opaque declaration, not a source
@@ -245,7 +251,7 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 	defer cancel()
 	start := time.Now()
 	go func() {
-		entry, err := s.CreateCatalogBackup(backupCtx, catalog, material, profile)
+		entry, err := s.CreateCatalogBackup(backupCtx, catalog, material, controller.BackupOptions{Native: profile})
 		out <- result{entry, err}
 	}()
 	// If the test fails before opening the gate, cancel and join the
@@ -662,7 +668,7 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 	failedNative := func(name string, p controller.NativeDumpProfile) error {
 		t.Helper()
 		failed := filepath.Join(dir, name+".zip")
-		_, failure := s.CreateRecoveryBundle(ctx, failed, material, p)
+		_, failure := s.CreateRecoveryBundle(ctx, failed, material, controller.BackupOptions{Native: p})
 		if failure == nil {
 			t.Fatal("failed native backup reported success", name)
 		}
@@ -675,7 +681,7 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 	missing.Executable = filepath.Join(dir, "missing-pg-dump")
 	// A real native-client failure is recorded separately without
 	// replacing the previous successful catalog artifact.
-	failed, err := s.CreateCatalogBackup(ctx, catalog, material, missing)
+	failed, err := s.CreateCatalogBackup(ctx, catalog, material, controller.BackupOptions{Native: missing})
 	if err == nil || failed.State != controller.BackupFailed || failed.ArtifactState != controller.BackupArtifactMissing ||
 		failed.Completion == nil || failed.Completion.Failure == nil {
 		t.Fatal("failed native backup was not recorded", err)

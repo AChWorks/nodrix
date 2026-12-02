@@ -135,17 +135,17 @@ func openControllerRuntime(ctx context.Context, path string) (*controllerRuntime
 // orchestration. A profile is supplied by the trusted local caller; external
 // database connection and CA signing dependencies remain external. No new
 // command, HTTP endpoint, scheduler or restore authority is exposed here.
-func (r *controllerRuntime) createRecoveryBundle(ctx context.Context, destination string, profile controller.NativeDumpProfile, references ...recovery.ExternalReference) (recovery.Manifest, error) {
+func (r *controllerRuntime) createRecoveryBundle(ctx context.Context, destination string, options controller.BackupOptions, references ...recovery.ExternalReference) (recovery.Manifest, error) {
 	material := r.material
 	material.References = references
-	return r.store.CreateRecoveryBundle(ctx, destination, material, profile)
+	return r.store.CreateRecoveryBundle(ctx, destination, material, options)
 }
 
 // createCatalogBackup uses the same loaded runtime generation as a direct
 // native backup. The catalog path/profile are independently selected by
 // the internal caller; no new UI, config or management endpoint yet.
-func (r *controllerRuntime) createCatalogBackup(ctx context.Context, catalog string, profile controller.NativeDumpProfile, references ...recovery.ExternalReference) (controller.BackupEntry, error) {
+func (r *controllerRuntime) createCatalogBackup(ctx context.Context, catalog string, options controller.BackupOptions, references ...recovery.ExternalReference) (controller.BackupEntry, error) {
 	material := r.material
 	material.References = references
-	return r.store.CreateCatalogBackup(ctx, catalog, material, profile)
+	return r.store.CreateCatalogBackup(ctx, catalog, material, options)
 }
