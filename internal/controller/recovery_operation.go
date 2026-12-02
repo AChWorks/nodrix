@@ -315,6 +315,10 @@ func ReadRestoreOperation(path string) (o RestoreOperation, err error) {
 // does not establish causality, complete data equality, exclusive
 // ownership, process termination or safe writer activation.
 func ReconcileRestoreOperation(ctx context.Context, path string, target *pgx.ConnConfig) (RestoreOperation, RestoreIdentityObservation, error) {
+	return reconcileRestoreOperationWith(ctx, path, target, nil)
+}
+
+func reconcileRestoreOperationWith(ctx context.Context, path string, target *pgx.ConnConfig, observe func(pgx.Tx, string) error) (RestoreOperation, RestoreIdentityObservation, error) {
 	o, err := ReadRestoreOperation(path)
 	observation := RestoreIdentityObservation{State: RestoreIdentityUnobserved}
 	if err != nil {
@@ -331,6 +335,6 @@ func ReconcileRestoreOperation(ctx context.Context, path string, target *pgx.Con
 		return o, observation, diagnostic.Wrap("recovery.operation.connect_target", err)
 	}
 	defer conn.Close(context.Background())
-	observation, err = observeRestoredIdentity(ctx, conn, o.Intent.Source, o.Intent.Target)
+	observation, err = observeRestoredIdentityWith(ctx, conn, o.Intent.Source, o.Intent.Target, observe)
 	return o, observation, err
 }

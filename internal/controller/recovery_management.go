@@ -1,0 +1,213 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"sort"
+
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/recovery"
+	"github.com/jackc/pgx/v5"
+)
+
+type RestoredNodeManagement struct {
+	Node           string                         `json:"node"`
+	Registered     bool                           `json:"registered"`
+	Enrolled       bool                           `json:"enrolled"`
+	Revoked        bool                           `json:"revoked"`
+	State          string                         `json:"state"`
+	AgentSnapshots []recovery.AgentStateManifest  `json:"agent_snapshots,omitempty"`
+	Comparison     *recovery.ManagementComparison `json:"comparison,omitempty"`
+	FailureStage   string                         `json:"failure_stage,omitempty"`
+	FailureClass   string                         `json:"failure_class,omitempty"`
+}
+
+type RestoredManagementReport struct {
+	Operation RestoreOperation           `json:"operation"`
+	Identity  RestoreIdentityObservation `json:"identity"`
+	Nodes     []RestoredNodeManagement   `json:"nodes,omitempty"`
+}
+
+// ObserveRestoredManagement compares the exact independently staged Agent
+// snapshots against a read-only observation of the recorded restore target.
+// All Controller rows share the same observed target and repeatable-read
+// snapshot. Agent snapshots are independent historical observations.
+// Unselected, different-epoch, unavailable or multiply selected nodes
+// cannot acquire an invented comparison; no effect or writer is admitted.
+// The trusted local caller selects the restore record and observations.
+// No old Controller connection, Agent network call, Store.Open, schema
+// migration, operation replay, credential change or telemetry change.
+func ObserveRestoredManagement(ctx context.Context, recordPath string, target *pgx.ConnConfig, agents []recovery.AgentManagementObservation) (out RestoredManagementReport, err error) {
+	var nodes []RestoredNodeManagement
+	out.Operation, out.Identity, err = reconcileRestoreOperationWith(ctx, recordPath, target, func(tx pgx.Tx, epoch string) error {
+		nodes, err = readRestoredManagement(ctx, tx, epoch, agents)
+		return err
+	})
+	if err == nil && out.Identity.State == RestoreIdentityMatches {
+		out.Nodes = nodes
+	}
+	return out, err
+}
+
+func readRestoredManagement(ctx context.Context, tx pgx.Tx, epoch string, agents []recovery.AgentManagementObservation) ([]RestoredNodeManagement, error) {
+	rows, err := tx.Query(ctx, "SELECT id,enrolled,revoked FROM public.nodes ORDER BY id")
+	if err != nil {
+		return nil, diagnostic.Wrap("recovery.management.nodes", err)
+	}
+	nodes := map[string]*RestoredNodeManagement{}
+	for rows.Next() {
+		var n RestoredNodeManagement
+		if err := rows.Scan(&n.Node, &n.Enrolled, &n.Revoked); err != nil {
+			rows.Close()
+			return nil, diagnostic.Wrap("recovery.management.node", err)
+		}
+		n.Registered = true
+		nodes[n.Node] = &n
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, diagnostic.Wrap("recovery.management.nodes", err)
+	}
+	selected := map[string][]recovery.AgentManagementObservation{}
+	for _, observation := range agents {
+		node := observation.Manifest.Node
+		selected[node] = append(selected[node], observation)
+		if _, ok := nodes[node]; !ok {
+			nodes[node] = &RestoredNodeManagement{Node: node}
+		}
+	}
+	keys := make([]string, 0, len(nodes))
+	for node := range nodes {
+		keys = append(keys, node)
+	}
+	sort.Strings(keys)
+	out := make([]RestoredNodeManagement, 0, len(keys))
+	for _, node := range keys {
+		n := nodes[node]
+		observations := selected[node]
+		for _, a := range observations {
+			n.AgentSnapshots = append(n.AgentSnapshots, a.Manifest)
+		}
+		switch {
+		case len(observations) == 0:
+			n.State = "agent_evidence_not_selected"
+		case len(observations) > 1:
+			n.State = "multiple_agent_snapshots"
+		case observations[0].Manifest.Epoch != epoch:
+			n.State = "different_epoch"
+		case observations[0].Evidence == nil:
+			n.State = "agent_evidence_unavailable"
+			n.FailureStage, n.FailureClass = observations[0].FailureStage, observations[0].FailureClass
+		default:
+			// A bad row or unavailable relation for one selected node
+			// must not erase independent evidence for other nodes.
+			// A nested read-only savepoint also isolates SQL failures.
+			nodeTx, err := tx.Begin(ctx)
+			if err != nil {
+				return nil, diagnostic.Wrap("recovery.management.node_begin", err)
+			}
+			state, err := readControllerManagement(ctx, nodeTx, node, epoch)
+			if err != nil {
+				if rollback := nodeTx.Rollback(ctx); rollback != nil {
+					return nil, diagnostic.Wrap("recovery.management.node_rollback", errors.Join(err, rollback))
+				}
+				d := diagnostic.Describe(err)
+				n.State, n.FailureStage, n.FailureClass = "controller_evidence_unavailable", d.Stage, d.Class
+			} else {
+				if err := nodeTx.Commit(ctx); err != nil {
+					return nil, diagnostic.Wrap("recovery.management.node_commit", err)
+				}
+				c := recovery.CompareManagement(state, *observations[0].Evidence)
+				n.State, n.Comparison = "compared_saved_evidence", &c
+			}
+		}
+		out = append(out, *n)
+	}
+	return out, nil
+}
+
+// Project only the selected node's rows, without joining raw telemetry.
+// Physical scan costs depend on the database plan and retained history.
+// Historical desired/returned rows
+// remain separate from the current durable authority row.
+func readControllerManagement(ctx context.Context, tx pgx.Tx, node, epoch string) (out recovery.ManagementEvidence, err error) {
+	rows, err := tx.Query(ctx, `WITH keys AS (
+ SELECT resource FROM public.resource_authority WHERE node=$1
+ UNION SELECT resource FROM public.desired WHERE node=$1
+ UNION SELECT resource FROM public.returned_state WHERE node=$1
+)
+SELECT k.resource,a.fence,a.local_authority,d.verified_fence,d.present,d.spec,d.operation_id,r.fence,r.present,r.spec,r.operation_id
+FROM keys k
+LEFT JOIN public.resource_authority a ON a.node=$1 AND a.resource=k.resource
+LEFT JOIN public.desired d ON d.node=$1 AND d.resource=k.resource
+LEFT JOIN public.returned_state r ON r.node=$1 AND r.resource=k.resource ORDER BY k.resource`, node)
+	if err != nil {
+		return out, diagnostic.Wrap("recovery.management.controller_resources", err)
+	}
+	for rows.Next() {
+		var v recovery.ManagementAuthority
+		var fence, desiredFence, returnedFence *int64
+		var local, desiredPresent, returnedPresent *bool
+		var desiredSpec, returnedSpec []byte
+		var desiredOp, returnedOp *string
+		if err := rows.Scan(&v.Resource, &fence, &local, &desiredFence, &desiredPresent, &desiredSpec, &desiredOp, &returnedFence, &returnedPresent, &returnedSpec, &returnedOp); err != nil {
+			rows.Close()
+			return out, diagnostic.Wrap("recovery.management.controller_resource", err)
+		}
+		if fence != nil && local != nil {
+			v.AuthorityKnown, v.Fence, v.LocalAuthority = true, *fence, *local
+		}
+		for _, historical := range []struct {
+			to      **recovery.HistoricalResourceEvidence
+			fence   *int64
+			present *bool
+			spec    []byte
+			op      *string
+		}{{&v.Desired, desiredFence, desiredPresent, desiredSpec, desiredOp}, {&v.Returned, returnedFence, returnedPresent, returnedSpec, returnedOp}} {
+			if historical.fence == nil {
+				continue
+			}
+			if historical.present == nil || historical.op == nil {
+				rows.Close()
+				return out, diagnostic.Known("recovery.management.historical_resource", "validation", errors.New("incomplete historical resource evidence"))
+			}
+			digest, err := recovery.ManagementSpecDigest(v.Resource, historical.spec)
+			if err != nil {
+				rows.Close()
+				return out, err
+			}
+			*historical.to = &recovery.HistoricalResourceEvidence{Fence: *historical.fence, Present: *historical.present, SpecSHA256: digest, Operation: *historical.op}
+		}
+		out.Resources = append(out.Resources, v)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return out, diagnostic.Wrap("recovery.management.controller_resources", err)
+	}
+	rows, err = tx.Query(ctx, `SELECT 'remote',id,resource,fingerprint,state,command,receipt FROM public.jobs WHERE node=$1
+UNION ALL
+SELECT 'local',id,receipt->>'resource',NULL,receipt->>'state',command,receipt FROM public.local_evidence WHERE node=$1
+ORDER BY 1,2`, node)
+	if err != nil {
+		return out, diagnostic.Wrap("recovery.management.controller_operations", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key recovery.OperationIdentity
+		var resource, state string
+		var fingerprint *string
+		var command, receipt []byte
+		if err := rows.Scan(&key.Source, &key.ID, &resource, &fingerprint, &state, &command, &receipt); err != nil {
+			return out, diagnostic.Wrap("recovery.management.controller_operation", err)
+		}
+		if key.Source == "remote" && fingerprint == nil {
+			return out, diagnostic.Known("recovery.management.controller_fingerprint", "validation", errors.New("saved remote job fingerprint unavailable"))
+		}
+		v, err := recovery.ProjectManagementOperation(key, node, epoch, state, &resource, fingerprint, command, receipt, nil)
+		if err != nil {
+			return out, err
+		}
+		out.Operations = append(out.Operations, v)
+	}
+	return out, diagnostic.Wrap("recovery.management.controller_operations", rows.Err())
+}
