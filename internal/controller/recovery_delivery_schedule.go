@@ -84,22 +84,32 @@ func scheduledDeliveryMatches(e BackupEntry, scheduleID string, selection Backup
 	return false
 }
 
+func deliveryIntentMatches(a BackupDeliveryEntry, selection BackupDeliverySelection, artifact BackupArtifact) bool {
+	return a.Intent != nil && sameTelegramDestination(a.Intent.Destination, selection.Destination) && a.Intent.Artifact == artifact
+}
+
 // A retry never overrides uncertainty, invalid evidence or an acknowledgement.
 // Manual delivery to the same recorded bot/chat/topic and exact artifact can
 // satisfy a scheduled delivery. Other independently selected attempts do not.
 // An unattributed invalid/preparing attempt cannot establish safe automation;
 // it does not prohibit a deliberate, independently authorized manual resend.
 func deliveryRelevant(a BackupDeliveryEntry, selection BackupDeliverySelection, artifact BackupArtifact) bool {
-	if a.State == DeliveryRecordInvalid || a.SelectionFailure != nil {
+	if a.SelectionFailure != nil {
 		return true
 	}
-	if a.Selection != nil && sameBackupDeliverySelection(*a.Selection, selection) {
+	// A valid explicit selection is authoritative even when its safe
+	// destination summary is identical to another generation's summary.
+	// Intent equivalence is a fallback only for unattributed attempts.
+	if a.Selection != nil {
+		return sameBackupDeliverySelection(*a.Selection, selection)
+	}
+	if a.State == DeliveryRecordInvalid {
 		return true
 	}
 	if a.Intent != nil {
-		return sameTelegramDestination(a.Intent.Destination, selection.Destination) && a.Intent.Artifact == artifact
+		return deliveryIntentMatches(a, selection, artifact)
 	}
-	return a.Selection == nil && a.State != DeliveryNotStarted
+	return a.State != DeliveryNotStarted
 }
 
 func retryAfterPending(c *BackupDeliveryCompletion, now time.Time) bool {
@@ -111,15 +121,22 @@ func scheduledDeliveryDue(attempts []BackupDeliveryEntry, selection BackupDelive
 	var latest *BackupDeliveryCompletion
 	blocked := false
 	for _, a := range attempts {
-		if !deliveryRelevant(a, selection, artifact) {
-			continue
-		}
+		relevant := deliveryRelevant(a, selection, artifact)
 		if a.SelectionFailure != nil || (a.Intent != nil && a.Intent.Artifact != artifact) {
-			blocked = true
+			if relevant {
+				blocked = true
+			}
 			continue
 		}
-		if retryAfterPending(a.Completion, now) {
+		// Retain the existing provider-delay observation for the same
+		// destination summary and artifact, even across generation IDs.
+		// This is only a temporary wait, not another selection's retry
+		// history, acknowledgement or uncertain outcome.
+		if retryAfterPending(a.Completion, now) && (relevant || deliveryIntentMatches(a, selection, artifact)) {
 			throttled = true
+		}
+		if !relevant {
+			continue
 		}
 		switch a.State {
 		case DeliveryNotStarted, DeliveryRejected:

@@ -279,12 +279,15 @@ func readBackupEntryRecords(id string, readEvent func(string, any) (bool, error)
 		return invalidRecord(backupInvalid("record", "invalid backup start record"))
 	}
 	e.Start = &start
-	// Completion is published after schedule attribution. Observe it
-	// first so concurrent publication cannot make a scheduled terminal
-	// operation appear manual. Preserve valid attribution independently
-	// even when the completion is absent, unreadable or invalid.
+	// Observe immutable events in reverse publication order: result,
+	// delivery plan, then schedule. A later event cannot be observed
+	// after an earlier prerequisite was read as absent during ordinary
+	// publication. Validate relationships after retaining these reads;
+	// invalid optional evidence never erases independent valid evidence.
 	var c BackupCompletion
 	complete, completionErr := readEvent(recoveryOperationResult, &c)
+	var plan BackupScheduleDeliveryPlan
+	planned, planErr := readEvent(backupDeliveryPlanMember, &plan)
 	var scheduled BackupScheduleAttempt
 	if ok, err := readEvent(backupScheduleMember, &scheduled); err != nil {
 		e.ScheduleFailure = backupFailure(err)
@@ -295,10 +298,9 @@ func readBackupEntryRecords(id string, readEvent func(string, any) (bool, error)
 			e.Schedule = &scheduled
 		}
 	}
-	var plan BackupScheduleDeliveryPlan
-	if ok, err := readEvent(backupDeliveryPlanMember, &plan); err != nil {
-		e.DeliveryPlanFailure = backupFailure(err)
-	} else if ok {
+	if planErr != nil {
+		e.DeliveryPlanFailure = backupFailure(planErr)
+	} else if planned {
 		if e.Schedule == nil || plan.BackupID != id || plan.ScheduleID != e.Schedule.ScheduleID ||
 			len(plan.Selections) == 0 || !validDeliverySelections(plan.Selections) {
 			e.DeliveryPlanFailure = backupFailure(backupInvalid("delivery_plan", "invalid backup delivery plan"))

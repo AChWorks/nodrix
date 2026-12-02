@@ -204,6 +204,27 @@ func TestScheduledDeliveryRetryEvidence(t *testing.T) {
 	check("other destination", []BackupDeliveryEntry{{Selection: &other, State: DeliveryOutcomeUnknown}}, time.Second, now, true, false)
 	invalid := BackupDeliveryEntry{State: DeliveryRecordInvalid}
 	check("invalid", []BackupDeliveryEntry{invalid}, time.Second, now, false, false)
+	// An independently selected generation may have the same safe
+	// destination summary (e.g. different trusted proxy paths). Its
+	// completion and uncertainty do not belong to this generation.
+	alias := p
+	alias.ID = "separate-route"
+	intent := &BackupDeliveryIntent{Artifact: a, Destination: p.Destination}
+	for _, state := range []string{DeliveryDelivered, DeliveryOutcomeUnknown, DeliveryRejected, DeliveryRecordInvalid, DeliveryPreparing} {
+		entry := BackupDeliveryEntry{Selection: &alias, Intent: intent, State: state}
+		if state == DeliveryRejected {
+			entry.Completion = &BackupDeliveryCompletion{State: state, ErrorCode: 413, At: now}
+		}
+		check("other generation "+state, []BackupDeliveryEntry{entry}, time.Second, now, true, false)
+	}
+	limitedAlias := attempt
+	limitedAlias.Selection, limitedAlias.Intent = &alias, intent
+	check("provider delay separate from other generation", []BackupDeliveryEntry{limitedAlias}, 0, now, false, true)
+	check("expired provider delay is not a retry of other generation", []BackupDeliveryEntry{limitedAlias}, 0, now.Add(time.Minute), true, false)
+	check("unattributed preparation", []BackupDeliveryEntry{{State: DeliveryPreparing}}, time.Second, now, false, false)
+	badAttribution := BackupDeliveryEntry{State: DeliveryDelivered, Intent: intent, SelectionFailure: &BackupFailure{Class: "validation"}}
+	check("invalid selection attribution", []BackupDeliveryEntry{badAttribution}, time.Second, now, false, false)
+
 }
 
 func TestConfiguredDeliveryAdmissionChangedPlan(t *testing.T) {
@@ -239,5 +260,110 @@ func TestConfiguredDeliveryAdmissionChangedPlan(t *testing.T) {
 	defer f.Close()
 	if _, err := recovery.VerifyArchiveFile(ctx, f); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Exercise two actual configured proxy routes with identical safe evidence.
+// Each sweep reopens the catalog and immutable attempt records; a fresh
+// policy/selection after the first outcome represents a restarted worker.
+func TestConfiguredDeliveryIndependentGenerations(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		state  string
+	}{
+		{"acknowledged", 200, DeliveryDelivered},
+		{"uncertain", 502, DeliveryOutcomeUnknown},
+		{"rejected", 413, DeliveryRejected},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			dir := t.TempDir()
+			var current atomic.Pointer[BackupEntry]
+			var callsA, callsB atomic.Int64
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				b := current.Load()
+				a := b.Completion.Artifact
+				if err := telegramFixtureRead(r, b.ID, a.Bytes, a.SHA256, "-100123", ""); err != nil {
+					t.Error(err)
+					w.WriteHeader(400)
+					return
+				}
+				switch r.URL.Path {
+				case "/route-a/bot123:fixture-token/sendDocument":
+					callsA.Add(1)
+					if tc.status != 200 {
+						w.WriteHeader(tc.status)
+						json.NewEncoder(w).Encode(map[string]any{"ok": false, "error_code": tc.status})
+						return
+					}
+					telegramFixtureAck(w, 17, a.Bytes, -100123)
+				case "/route-b/bot123:fixture-token/sendDocument":
+					callsB.Add(1)
+					telegramFixtureAck(w, 18, a.Bytes, -100123)
+				default:
+					t.Error("wrong independently selected proxy route")
+					w.WriteHeader(400)
+				}
+			}))
+			defer server.Close()
+
+			p := BackupDeliveryPolicy{ID: "generation-a", ScheduleID: "nightly", Catalog: dir,
+				CheckInterval: time.Second, RetryInterval: time.Nanosecond,
+				Destination: TelegramBackupDestination{BaseURL: server.URL + "/route-a", BotToken: "123:fixture-token", ChatID: "-100123"}}
+			q := p
+			q.ID, q.Destination.BaseURL = "generation-b", server.URL+"/route-b"
+			selA, err := p.Selection()
+			if err != nil {
+				t.Fatal(err)
+			}
+			selB, err := q.Selection()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !sameTelegramDestination(selA.Destination, selB.Destination) || sameBackupDeliverySelection(selA, selB) {
+				t.Fatal("fixture must use equal safe summaries but different selection IDs")
+			}
+			b, err := createCatalogBackupForSchedule(ctx, dir, p.ScheduleID, catalogFixture(t), selA, selB)
+			if err != nil {
+				t.Fatal(err)
+			}
+			current.Store(&b)
+			sweep := func(policy BackupDeliveryPolicy) {
+				t.Helper()
+				selection, err := policy.Selection()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := sweepScheduledBackupDelivery(ctx, policy, selection, server.Client()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sweep(p)
+			// A's outcome must not stand in for B's planned delivery.
+			sweep(q)
+			// No in-memory success latch: re-read persisted history on
+			// each policy invocation, including after both have run.
+			sweep(p)
+			sweep(q)
+			history, err := ListBackupDeliveries(ctx, dir, b.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if callsA.Load() != 1 || callsB.Load() != 1 || len(history.Attempts) != 2 {
+				t.Fatalf("independent delivery suppressed or replayed: calls A=%d B=%d attempts=%d", callsA.Load(), callsB.Load(), len(history.Attempts))
+			}
+			want := map[string]string{selA.ID: tc.state, selB.ID: DeliveryDelivered}
+			for _, entry := range history.Attempts {
+				if entry.Selection == nil || entry.SelectionFailure != nil || entry.State != want[entry.Selection.ID] ||
+					entry.Intent == nil || entry.Intent.Artifact != *b.Completion.Artifact {
+					t.Fatal("independent persisted outcome not bound to selection")
+				}
+				delete(want, entry.Selection.ID)
+			}
+			if len(want) != 0 {
+				t.Fatal("missing generation outcome")
+			}
+		})
 	}
 }
