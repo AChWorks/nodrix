@@ -61,6 +61,7 @@ type controllerConfig struct {
 	RequestTimeout     duration        `json:"request_timeout"`
 	TelemetryRetention json.RawMessage `json:"telemetry_retention,omitempty"`
 	BackupSchedules    json.RawMessage `json:"backup_schedules,omitempty"`
+	BackupRetention    json.RawMessage `json:"backup_retention,omitempty"`
 }
 type backhaulConfig struct {
 	Binary          string   `json:"binary"`
@@ -332,6 +333,14 @@ func runController(ctx context.Context, path string) error {
 	} else {
 		for _, schedule := range schedules {
 			workers = append(workers, func(ctx context.Context) { s.RunBackupSchedule(ctx, schedule, runtime.material) })
+		}
+	}
+	policies, err := parseBackupRetention(c.BackupRetention)
+	if err != nil {
+		slog.Warn("backup retention disabled", "epoch", c.Epoch, "error", err.Error())
+	} else {
+		for _, policy := range policies {
+			workers = append(workers, func(ctx context.Context) { controller.RunBackupRetention(ctx, policy) })
 		}
 	}
 	var worker func(context.Context)

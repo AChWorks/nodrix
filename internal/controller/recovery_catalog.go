@@ -326,6 +326,11 @@ func ListBackupCatalog(ctx context.Context, catalog string) (BackupCatalog, erro
 		return out, diagnostic.Wrap("recovery.backup_catalog.open", err)
 	}
 	defer root.Close()
+	return listBackupCatalogAt(ctx, root)
+}
+
+func listBackupCatalogAt(ctx context.Context, root *os.Root) (BackupCatalog, error) {
+	out := BackupCatalog{Entries: []BackupEntry{}}
 	directory, err := root.Open(".")
 	if err != nil {
 		return out, diagnostic.Wrap("recovery.backup_catalog.list", err)
