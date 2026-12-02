@@ -145,13 +145,17 @@ func TestRestoreClusterConcurrentCatalog(t *testing.T) {
 			t.Fatal("missing exact disposable tablespace identity")
 		}
 	}
-	conn, err := pgx.ConnectConfig(ctx, cfg)
-	if err != nil {
-		t.Fatal("fixture connection failed")
-	}
-	defer conn.Close(ctx)
-	if _, err := conn.Exec(ctx, "SET ROLE fixture_recovery_mvcc_role"); err != nil {
-		t.Fatal("select fixture role failed")
+	openRole := func() *pgx.Conn {
+		t.Helper()
+		conn, err := pgx.ConnectConfig(ctx, cfg)
+		if err != nil {
+			t.Fatal("fixture connection failed")
+		}
+		if _, err := conn.Exec(ctx, "SET ROLE fixture_recovery_mvcc_role"); err != nil {
+			conn.Close(ctx)
+			t.Fatal("select fixture role failed")
+		}
+		return conn
 	}
 	source := &recovery.DatabaseCatalog{Tablespaces: []string{"fixture_recovery_mvcc_space", "fixture_recovery_mvcc_drop"}}
 	hasParent := func(o *RestoreClusterObservation) bool {
@@ -168,17 +172,32 @@ func TestRestoreClusterConcurrentCatalog(t *testing.T) {
 		return o.Tablespaces[i]
 	}
 	var got *RestoreClusterObservation
+	// Qualify the initial privileges in a separate completed session.
+	// Do not prime the reader's native ACL caches for these tablespaces:
+	// the experiment changes the catalog before its first evaluation.
+	before := openRole()
+	defer before.Close(ctx)
+	_, err = observeRestoreTargetWith(ctx, before, source, func(tx pgx.Tx, target *RestoreTarget) error {
+		roles, spaces := clusterNames(source, target, nil)
+		got, err = observeRestoreCluster(ctx, tx, roles, spaces, readRestoreCluster)
+		return err
+	})
+	if err != nil || got == nil || got.State != "observed" || !hasParent(got) {
+		t.Fatal("fixture initial membership absent", err, got)
+	}
+	initial := space(got, "fixture_recovery_mvcc_space")
+	if initial.LoginCreate == nil || !*initial.LoginCreate || initial.RoleCreate == nil || !*initial.RoleCreate {
+		t.Fatal("fixture initial inherited privileges absent", initial)
+	}
+	if err := before.Close(ctx); err != nil {
+		t.Fatal("initial fixture session did not close", err)
+	}
+	conn := openRole()
+	defer conn.Close(ctx)
+	got = nil
 	target, err := observeRestoreTargetWith(ctx, conn, source, func(tx pgx.Tx, target *RestoreTarget) error {
 		// The base observation has established the Repeatable Read snapshot.
 		roles, spaces := clusterNames(source, target, nil)
-		initial, err := observeRestoreCluster(ctx, tx, roles, spaces, readRestoreCluster)
-		if err != nil {
-			return err
-		}
-		s := space(initial, "fixture_recovery_mvcc_space")
-		if initial.State != "observed" || !hasParent(initial) || s.LoginCreate == nil || !*s.LoginCreate || s.RoleCreate == nil || !*s.RoleCreate {
-			t.Fatal("fixture initial inherited privileges absent", initial)
-		}
 		// Commit a membership change and remove a dedicated unused tablespace
 		// after the reader snapshot was established, before the second read.
 		if _, err := admin.Exec(ctx, "REVOKE fixture_recovery_mvcc_parent FROM fixture_recovery_mvcc_role"); err != nil {
@@ -191,7 +210,8 @@ func TestRestoreClusterConcurrentCatalog(t *testing.T) {
 		return err
 	})
 	if err != nil || target == nil || got == nil || got.State != "partial" || got.CatalogBasis != "repeatable_read_snapshot" || got.PrivilegeBasis != "native_evaluation_not_snapshot_bound" || !hasParent(got) {
-		t.Fatal("snapshot/privilege boundary not retained", err, got)
+		encoded, _ := json.Marshal(got)
+		t.Fatal("snapshot/privilege boundary not retained", err, string(encoded))
 	}
 	if target.Connection.Login != "fixture_app" || target.Connection.EffectiveRole != "fixture_recovery_mvcc_role" {
 		t.Fatal("fixture roles not distinct")
