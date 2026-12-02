@@ -173,15 +173,31 @@ func writeComponent(ctx context.Context, z *zip.Writer, name string, write func(
 // A failed/canceled dump does not publish an artifact. If directory sync fails
 // after publication, the final file is retained and the error reports the
 // uncertain durability boundary; inspect it before retrying.
-func Create(ctx context.Context, destination string, snapshot Snapshot, material Material, dump func(context.Context, io.Writer) error) (manifest Manifest, err error) {
+func Create(ctx context.Context, destination string, snapshot Snapshot, material Material, dump func(context.Context, io.Writer) error) (Manifest, error) {
+	r, err := CreateWithReceipt(ctx, destination, snapshot, material, dump)
+	return r.Manifest, err
+}
+
+// ArchiveReceipt records the actual bytes written by the native bundle
+// publisher. It is private trusted evidence, not authenticated provenance
+// or proof of a subsequent readback. A nonzero receipt with an error
+// means the final name was published but cleanup/durability is uncertain.
+type ArchiveReceipt struct {
+	Manifest Manifest
+	Bytes    uint64
+	SHA256   string
+}
+
+// CreateWithReceipt shares the existing publication and native ZIP contract.
+func CreateWithReceipt(ctx context.Context, destination string, snapshot Snapshot, material Material, dump func(context.Context, io.Writer) error) (receipt ArchiveReceipt, err error) {
 	if err := validateSnapshot(snapshot); err != nil {
-		return Manifest{}, err
+		return ArchiveReceipt{}, err
 	}
 	if err := validateDependencies(snapshot.Dependencies); err != nil {
-		return Manifest{}, err
+		return ArchiveReceipt{}, err
 	}
 	if err := validateMaterial(snapshot, material); err != nil {
-		return Manifest{}, err
+		return ArchiveReceipt{}, err
 	}
 	// References are optional operator declarations, not auto-resolved
 	// secrets or proof that the dependencies can be recovered.
@@ -189,11 +205,11 @@ func Create(ctx context.Context, destination string, snapshot Snapshot, material
 	var references []byte
 	if material.References != nil {
 		if err := validateExternalReferences(material.References); err != nil {
-			return Manifest{}, err
+			return ArchiveReceipt{}, err
 		}
 		references, err = json.Marshal(material.References)
 		if err != nil {
-			return Manifest{}, diagnostic.Wrap("recovery.encode_references", err)
+			return ArchiveReceipt{}, diagnostic.Wrap("recovery.encode_references", err)
 		}
 		version = ReferenceFormatVersion
 	}
@@ -201,34 +217,34 @@ func Create(ctx context.Context, destination string, snapshot Snapshot, material
 		version = ClusterFormatVersion
 	}
 	if destination == "" || dump == nil {
-		return Manifest{}, invalid("create", "destination and native snapshot dump are required")
+		return ArchiveReceipt{}, invalid("create", "destination and native snapshot dump are required")
 	}
 	if err := ctx.Err(); err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.create", err)
+		return ArchiveReceipt{}, diagnostic.Wrap("recovery.create", err)
 	}
 	dir := filepath.Dir(destination)
 	// Use the actual opened directory for publication and sync. Root-relative
 	// paths keep staging and the final name in the same directory.
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.open_destination", err)
+		return ArchiveReceipt{}, diagnostic.Wrap("recovery.open_destination", err)
 	}
 	defer root.Close()
 	directory, err := root.Open(".")
 	if err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.open_destination_directory", err)
+		return ArchiveReceipt{}, diagnostic.Wrap("recovery.open_destination_directory", err)
 	}
 	defer directory.Close()
 	final := filepath.Base(destination)
 	if _, err := root.Lstat(final); err == nil {
-		return Manifest{}, diagnostic.Wrap("recovery.destination_exists", os.ErrExist)
+		return ArchiveReceipt{}, diagnostic.Wrap("recovery.destination_exists", os.ErrExist)
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return Manifest{}, diagnostic.Wrap("recovery.inspect_destination", err)
+		return ArchiveReceipt{}, diagnostic.Wrap("recovery.inspect_destination", err)
 	}
 	tmp := ".nodrix-recovery-" + diagnostic.NewRequestID() + ".partial"
 	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.create_staging", err)
+		return ArchiveReceipt{}, diagnostic.Wrap("recovery.create_staging", err)
 	}
 	defer func() {
 		f.Close()
@@ -236,21 +252,25 @@ func Create(ctx context.Context, destination string, snapshot Snapshot, material
 			err = errors.Join(err, diagnostic.Wrap("recovery.remove_staging", cleanup))
 		}
 	}()
-	z := zip.NewWriter(f)
-	manifest = Manifest{Version: version, DatabaseScope: "full_database", Snapshot: snapshot, ExternalRequirements: externalRequirements()}
+	// Capture the exact ZIP identity in the existing output pass. No
+	// additional copy, archive reread or database snapshot is needed.
+	digest := sha256.New()
+	counted := &ctxWriter{ctx: ctx, w: io.MultiWriter(f, digest)}
+	z := zip.NewWriter(counted)
+	manifest := Manifest{Version: version, DatabaseScope: "full_database", Snapshot: snapshot, ExternalRequirements: externalRequirements()}
 	for i, data := range [][]byte{material.Config, material.Certificate, material.PrivateKey, material.ClientCA} {
 		component, err := writeComponent(ctx, z, componentNames(material.References != nil)[i], func(w io.Writer) error {
 			_, e := w.Write(data)
 			return e
 		})
 		if err != nil {
-			return Manifest{}, diagnostic.Wrap("recovery.write_material", err)
+			return ArchiveReceipt{}, diagnostic.Wrap("recovery.write_material", err)
 		}
 		manifest.Components = append(manifest.Components, component)
 	}
 	component, err := writeComponent(ctx, z, DatabaseMember, func(w io.Writer) error { return dump(ctx, w) })
 	if err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.write_database", err)
+		return ArchiveReceipt{}, diagnostic.Wrap("recovery.write_database", err)
 	}
 	manifest.Components = append(manifest.Components, component)
 	if material.References != nil {
@@ -259,37 +279,38 @@ func Create(ctx context.Context, destination string, snapshot Snapshot, material
 			return err
 		})
 		if err != nil {
-			return Manifest{}, diagnostic.Wrap("recovery.write_references", err)
+			return ArchiveReceipt{}, diagnostic.Wrap("recovery.write_references", err)
 		}
 		manifest.Components = append(manifest.Components, component)
 	}
 	if _, err := writeComponent(ctx, z, ManifestMember, func(w io.Writer) error { return json.NewEncoder(w).Encode(manifest) }); err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.write_manifest", err)
+		return ArchiveReceipt{}, diagnostic.Wrap("recovery.write_manifest", err)
 	}
 	if err := z.Close(); err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.finalize_archive", err)
+		return ArchiveReceipt{}, diagnostic.Wrap("recovery.finalize_archive", err)
 	}
 	if err := f.Sync(); err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.sync_archive", err)
+		return ArchiveReceipt{}, diagnostic.Wrap("recovery.sync_archive", err)
 	}
 	if err := f.Close(); err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.close_archive", err)
+		return ArchiveReceipt{}, diagnostic.Wrap("recovery.close_archive", err)
 	}
 	if err := ctx.Err(); err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.before_publication", err)
+		return ArchiveReceipt{}, diagnostic.Wrap("recovery.before_publication", err)
 	}
+	receipt = ArchiveReceipt{Manifest: manifest, Bytes: counted.n, SHA256: hex.EncodeToString(digest.Sum(nil))}
 	// A hard link in the same directory atomically publishes without
 	// replacing an existing backup, even under concurrent creation.
 	if err := root.Link(tmp, final); err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.publish", err)
+		return ArchiveReceipt{}, diagnostic.Wrap("recovery.publish", err)
 	}
 	if err := root.Remove(tmp); err != nil {
-		return manifest, diagnostic.WithDetail("recovery.remove_published_staging", "publication_uncertain", "backup name published; staging cleanup failed; inspect before retrying", err)
+		return receipt, diagnostic.WithDetail("recovery.remove_published_staging", "publication_uncertain", "backup name published; staging cleanup failed; inspect before retrying", err)
 	}
 	if err := directory.Sync(); err != nil {
-		return manifest, diagnostic.WithDetail("recovery.sync_destination", "publication_uncertain", "backup name published; directory durability unconfirmed; inspect before retrying", err)
+		return receipt, diagnostic.WithDetail("recovery.sync_destination", "publication_uncertain", "backup name published; directory durability unconfirmed; inspect before retrying", err)
 	}
-	return manifest, nil
+	return receipt, nil
 }
 
 // ValidateManifest checks the versioned metadata contract only. It does
@@ -383,6 +404,18 @@ func verifyArchive(ctx context.Context, path string, stage *os.Root, stageMember
 		return Manifest{}, Material{}, diagnostic.Wrap("recovery.open_archive", err)
 	}
 	defer f.Close()
+	return verifyOpenedArchive(ctx, f, stage, stageMembers...)
+}
+
+// VerifyArchiveFile verifies a caller-owned, opened regular archive.
+// ReaderAt leaves the file offset unchanged. The caller retains the
+// descriptor and must protect its generation throughout subsequent use.
+func VerifyArchiveFile(ctx context.Context, f *os.File) (Manifest, error) {
+	m, _, err := verifyOpenedArchive(ctx, f, nil)
+	return m, err
+}
+
+func verifyOpenedArchive(ctx context.Context, f *os.File, stage *os.Root, stageMembers ...string) (Manifest, Material, error) {
 	st, err := f.Stat()
 	if err != nil {
 		return Manifest{}, Material{}, diagnostic.Wrap("recovery.stat_archive", err)

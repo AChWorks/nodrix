@@ -134,3 +134,12 @@ func (r *controllerRuntime) createRecoveryBundle(ctx context.Context, destinatio
 	material.References = references
 	return r.store.CreateRecoveryBundle(ctx, destination, material, profile)
 }
+
+// createCatalogBackup uses the same loaded runtime generation as a direct
+// native backup. The catalog path/profile are independently selected by
+// the internal caller; no new UI, config or management endpoint yet.
+func (r *controllerRuntime) createCatalogBackup(ctx context.Context, catalog string, profile controller.NativeDumpProfile, references ...recovery.ExternalReference) (controller.BackupEntry, error) {
+	material := r.material
+	material.References = references
+	return r.store.CreateCatalogBackup(ctx, catalog, material, profile)
+}

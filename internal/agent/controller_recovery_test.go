@@ -12,6 +12,8 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -230,15 +232,22 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 	}
 	profile.Executable = wrapper
 	archive := filepath.Join(dir, "controller-recovery.zip")
+	catalog := filepath.Join(dir, "backup-catalog")
+	if err := os.Mkdir(catalog, 0700); err != nil {
+		t.Fatal(err)
+	}
 	type result struct {
-		m   recovery.Manifest
-		err error
+		entry controller.BackupEntry
+		err   error
 	}
 	out := make(chan result, 1)
 	backupCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	start := time.Now()
-	go func() { m, err := s.CreateRecoveryBundle(backupCtx, archive, material, profile); out <- result{m, err} }()
+	go func() {
+		entry, err := s.CreateCatalogBackup(backupCtx, catalog, material, profile)
+		out <- result{entry, err}
+	}()
 	// If the test fails before opening the gate, cancel and join the
 	// owned backup rather than leaving the exporter/native child.
 	joined := false
@@ -261,6 +270,13 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
+	// The independent catalog reader can observe an in-flight backup
+	// without blocking on PostgreSQL or treating it as a terminal failure.
+	pending, err := controller.ListBackupCatalog(ctx, catalog)
+	if err != nil || len(pending.Entries) != 1 || pending.Entries[0].State != controller.BackupOutcomeUnknown ||
+		pending.Entries[0].ArtifactState != controller.BackupArtifactMissing || pending.LastCompletedID != "" {
+		t.Fatal("catalog observation during native backup", err)
+	}
 	// Actual management commit after the exported snapshot. It must
 	// succeed while the backup exporter is held, and must not appear
 	// inside the restored point-in-time database.
@@ -277,8 +293,132 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 		t.Fatal("native snapshot backup", r.err)
 	}
 	backupDuration := time.Since(start)
+	listed, err := controller.ListBackupCatalog(ctx, catalog)
+	if err != nil || len(listed.Entries) != 1 || listed.LastCompletedID != r.entry.ID ||
+		!reflect.DeepEqual(listed.Entries[0], r.entry) || r.entry.State != controller.BackupCompleted ||
+		r.entry.ArtifactState != controller.BackupArtifactPresent || r.entry.Completion == nil ||
+		r.entry.Completion.Artifact == nil || pending.Entries[0].ID != r.entry.ID {
+		t.Fatal("completed native backup not durably listed", err)
+	}
+	// Download actual bytes from the same receipt-verified descriptor
+	// into a separate private file. Subsequent restore uses this export,
+	// not the source catalog path.
+	downloadStart := time.Now()
+	f, downloaded, artifact, err := controller.OpenCatalogBackup(ctx, catalog, r.entry.ID)
+	if err != nil || downloaded.ArtifactState != controller.BackupArtifactVerified ||
+		!reflect.DeepEqual(artifact, *r.entry.Completion.Artifact) {
+		t.Fatal("verified native backup download", err)
+	}
+	dst, err := os.OpenFile(archive, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	hash := sha256.New()
+	n, copyErr := io.Copy(io.MultiWriter(dst, hash), f)
+	if err := errors.Join(copyErr, f.Close(), dst.Sync(), dst.Close()); err != nil ||
+		uint64(n) != artifact.Bytes || hex.EncodeToString(hash.Sum(nil)) != artifact.SHA256 {
+		t.Fatal("downloaded archive bytes differ", err)
+	}
+	t.Logf("RECOVERY_CATALOG_DOWNLOAD_PASS bytes=%d download_ms=%d original_preserved=true", n, time.Since(downloadStart).Milliseconds())
+	// Transfer the real native archive to a disposable loopback Bot API
+	// fixture. The receiving side independently saves and hashes the
+	// multipart document; subsequent native restore consumes only that
+	// received ZIP, never a second read of the original catalog path.
+	received := filepath.Join(dir, "telegram-received.zip")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/bot1:fixture-token/sendDocument" || request.Method != "POST" {
+			t.Error("incorrect selected fixture endpoint")
+			w.WriteHeader(400)
+			return
+		}
+		reader, err := request.MultipartReader()
+		if err != nil {
+			t.Error("multipart fixture", err)
+			w.WriteHeader(400)
+			return
+		}
+		var chat string
+		var documents int
+		for {
+			part, err := reader.NextPart()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				t.Error("multipart fixture part", err)
+				w.WriteHeader(400)
+				return
+			}
+			switch part.FormName() {
+			case "chat_id":
+				value, err := io.ReadAll(part)
+				if err != nil {
+					t.Error(err)
+					w.WriteHeader(400)
+					return
+				}
+				chat = string(value)
+			case "document":
+				documents++
+				if part.FileName() != "nodrix-"+r.entry.ID+".zip" {
+					t.Error("wrong backup filename")
+					w.WriteHeader(400)
+					return
+				}
+				output, err := os.OpenFile(received, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+				if err != nil {
+					t.Error(err)
+					w.WriteHeader(400)
+					return
+				}
+				digest := sha256.New()
+				size, copyErr := io.Copy(io.MultiWriter(output, digest), part)
+				if err := errors.Join(copyErr, output.Sync(), output.Close()); err != nil ||
+					uint64(size) != artifact.Bytes || hex.EncodeToString(digest.Sum(nil)) != artifact.SHA256 {
+					t.Error("received document differs", err)
+					w.WriteHeader(400)
+					return
+				}
+			}
+			if err := part.Close(); err != nil {
+				t.Error(err)
+				w.WriteHeader(400)
+				return
+			}
+		}
+		if documents != 1 || chat != "-100123" {
+			t.Error("wrong selected fixture destination")
+			w.WriteHeader(400)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": map[string]any{
+			"message_id": 17, "chat": map[string]any{"id": int64(-100123)},
+			"document": map[string]any{"file_id": "fixture-document", "file_unique_id": "fixture-unique", "file_size": artifact.Bytes},
+		}})
+	}))
+	defer server.Close()
+	deliveryStart := time.Now()
+	delivered, err := controller.DeliverCatalogBackup(ctx, catalog, r.entry.ID, controller.TelegramBackupDestination{
+		BaseURL: server.URL, BotToken: "1:fixture-token", ChatID: "-100123",
+	}, server.Client())
+	if err != nil || delivered.State != controller.DeliveryDelivered || delivered.Intent == nil || delivered.Intent.Artifact != artifact ||
+		delivered.Completion == nil || delivered.Completion.Receipt == nil || delivered.Completion.Receipt.MessageID != 17 {
+		t.Fatal("native catalog Telegram fixture delivery", err)
+	}
+	deliveries, err := controller.ListBackupDeliveries(ctx, catalog, r.entry.ID)
+	if err != nil || len(deliveries.Attempts) != 1 || deliveries.LastDeliveredID != delivered.ID || !reflect.DeepEqual(deliveries.Attempts[0], delivered) {
+		t.Fatal("delivery receipt not durable", err)
+	}
+	server.Close()
+	t.Logf("RECOVERY_CATALOG_TELEGRAM_FIXTURE_PASS bytes=%d delivery_ms=%d ordinary_zip=true", artifact.Bytes, time.Since(deliveryStart).Milliseconds())
+	// The separate downloaded copy was already verified. Exercise the
+	// off-host receiving side as the actual restore input.
+	archive = received
 	verified, err := recovery.Inspect(ctx, archive)
-	if err != nil || !reflect.DeepEqual(verified, r.m) {
+	if err != nil || verified.Version != artifact.FormatVersion || verified.DatabaseScope != artifact.DatabaseScope ||
+		!verified.Snapshot.StartedAt.Equal(artifact.SnapshotAt) || verified.Snapshot.SchemaVersion != artifact.SchemaVersion {
 		t.Fatal("bundle verification", err)
 	}
 	if verified.Snapshot.Epoch != "epoch-a" || verified.Snapshot.Database != sourceConfig.Database || verified.Snapshot.SchemaVersion != 1 {
@@ -514,6 +654,7 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 	for _, table := range after {
 		total += table.Rows
 	}
+	t.Log("RECOVERY_CATALOG_DELIVERED_NATIVE_RESTORE_PASS exact_database=true")
 	t.Logf("RECOVERY_BUNDLE_RESTORE_PASS tables=%d rows=%d schema_and_sequences=exact post_snapshot_registration=excluded source_management=continued archive_bytes=%d backup_ms=%d restore_ms=%d pg_version_num=%d",
 		len(after), total, st.Size(), backupDuration.Milliseconds(), restoreDuration.Milliseconds(), verified.Snapshot.PostgreSQLVersion)
 	// Native failure is separately exercised through the real Store:
@@ -532,7 +673,21 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 	}
 	missing := profile
 	missing.Executable = filepath.Join(dir, "missing-pg-dump")
-	failedNative("missing-tool", missing)
+	// A real native-client failure is recorded separately without
+	// replacing the previous successful catalog artifact.
+	failed, err := s.CreateCatalogBackup(ctx, catalog, material, missing)
+	if err == nil || failed.State != controller.BackupFailed || failed.ArtifactState != controller.BackupArtifactMissing ||
+		failed.Completion == nil || failed.Completion.Failure == nil {
+		t.Fatal("failed native backup was not recorded", err)
+	}
+	listed, err = controller.ListBackupCatalog(ctx, catalog)
+	if err != nil || len(listed.Entries) != 2 || listed.LastCompletedID != r.entry.ID ||
+		!slices.ContainsFunc(listed.Entries, func(e controller.BackupEntry) bool {
+			return e.ID == r.entry.ID && e.State == controller.BackupCompleted && e.ArtifactState == controller.BackupArtifactPresent
+		}) {
+		t.Fatal("failed native backup changed prior successful artifact", err)
+	}
+	t.Log("RECOVERY_CATALOG_NATIVE_FAILURE_PASS previous_backup_preserved=true")
 	junk := profile
 	junk.Executable = filepath.Join(dir, "wrong-format-tool")
 	if err := os.WriteFile(junk.Executable, []byte("#!/bin/sh\nprintf 'not a native dump'\n"), 0700); err != nil {

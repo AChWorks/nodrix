@@ -39,7 +39,7 @@ func TestRestoreOperationAtomicPublication(t *testing.T) {
 	var wg sync.WaitGroup
 	for _, event := range []RestoreOperationCompletion{a, b} {
 		wg.Add(1)
-		go func() { defer wg.Done(); results <- j.publish(restoreOperationResult, event) }()
+		go func() { defer wg.Done(); results <- j.publish(recoveryOperationResult, event) }()
 	}
 	wg.Wait()
 	close(results)
@@ -89,7 +89,7 @@ func TestRestoreOperationRejectsContradictoryRecords(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer j.root.Close()
-			if err := j.publish(restoreOperationResult, tc.completion(j.start.ID)); err != nil {
+			if err := j.publish(recoveryOperationResult, tc.completion(j.start.ID)); err != nil {
 				t.Fatal(err)
 			}
 			if _, _, err := ReconcileRestoreOperation(context.Background(), path, nil); err == nil {
