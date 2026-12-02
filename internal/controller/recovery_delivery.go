@@ -13,14 +13,15 @@ import (
 )
 
 const (
-	deliveryPrefix         = "delivery-"
-	deliveryIntentMember   = "intent.json"
-	DeliveryPreparing      = "preparing"
-	DeliveryNotStarted     = "not_started"
-	DeliveryOutcomeUnknown = "outcome_unknown"
-	DeliveryRejected       = "rejected"
-	DeliveryDelivered      = "delivered"
-	DeliveryRecordInvalid  = "record_invalid"
+	deliveryPrefix          = "delivery-"
+	deliveryIntentMember    = "intent.json"
+	deliverySelectionMember = "schedule-delivery.json"
+	DeliveryPreparing       = "preparing"
+	DeliveryNotStarted      = "not_started"
+	DeliveryOutcomeUnknown  = "outcome_unknown"
+	DeliveryRejected        = "rejected"
+	DeliveryDelivered       = "delivered"
+	DeliveryRecordInvalid   = "record_invalid"
 )
 
 type BackupDeliveryIntent struct {
@@ -41,13 +42,15 @@ type BackupDeliveryCompletion struct {
 	Failure    *BackupFailure           `json:"failure,omitempty"`
 }
 type BackupDeliveryEntry struct {
-	ID            string                    `json:"id"`
-	BackupID      string                    `json:"backup_id"`
-	Start         *RecoveryOperationStart   `json:"start,omitempty"`
-	Intent        *BackupDeliveryIntent     `json:"intent,omitempty"`
-	Completion    *BackupDeliveryCompletion `json:"completion,omitempty"`
-	State         string                    `json:"state"`
-	RecordFailure *BackupFailure            `json:"record_failure,omitempty"`
+	ID               string                    `json:"id"`
+	BackupID         string                    `json:"backup_id"`
+	Start            *RecoveryOperationStart   `json:"start,omitempty"`
+	Intent           *BackupDeliveryIntent     `json:"intent,omitempty"`
+	Completion       *BackupDeliveryCompletion `json:"completion,omitempty"`
+	State            string                    `json:"state"`
+	RecordFailure    *BackupFailure            `json:"record_failure,omitempty"`
+	Selection        *BackupDeliverySelection  `json:"selection,omitempty"`
+	SelectionFailure *BackupFailure            `json:"selection_failure,omitempty"`
 	// Immediate executor evidence only if record publication failed.
 	// An acknowledged remote send may otherwise be unrecoverable.
 	ObservedCompletion *BackupDeliveryCompletion `json:"observed_completion,omitempty"`
@@ -68,8 +71,19 @@ func deliveryInvalid(message string) error {
 // It never retries, deletes or changes the local backup. A deliberate retry
 // is another attempt with fresh independently supplied configuration;
 // an uncertain prior attempt may already have delivered a document.
-// No live call is made by other recovery operations or on startup.
+// Other recovery operations do not imply delivery; the separately
+// configured schedule worker uses the same internal executor.
 func DeliverCatalogBackup(ctx context.Context, catalog, backupID string, d TelegramBackupDestination, client *http.Client) (BackupDeliveryEntry, error) {
+	return deliverCatalogBackup(ctx, catalog, backupID, d, client, nil)
+}
+
+type scheduledDeliveryAdmission struct {
+	Selection  BackupDeliverySelection
+	ScheduleID string
+	Artifact   BackupArtifact
+}
+
+func deliverCatalogBackup(ctx context.Context, catalog, backupID string, d TelegramBackupDestination, client *http.Client, admitted *scheduledDeliveryAdmission) (BackupDeliveryEntry, error) {
 	if catalog == "" {
 		return BackupDeliveryEntry{}, backupInvalid("path", "explicit backup catalog directory required")
 	}
@@ -93,17 +107,26 @@ func DeliverCatalogBackup(ctx context.Context, catalog, backupID string, d Teleg
 		return entry, err
 	}
 	defer j.root.Close()
+	if admitted != nil {
+		if err := j.publish(deliverySelectionMember, admitted.Selection); err != nil {
+			return readBackupDelivery(j.root, backupID, id), err
+		}
+	}
 	result := telegramDeliveryResult{State: DeliveryNotStarted}
 	executionErr := func() error {
 		endpoint, destination, err := telegramRequestDestination(d)
 		if err != nil {
 			return err
 		}
-		f, _, artifact, err := openBackupArchive(ctx, backup, backupID)
+		f, source, artifact, err := openBackupArchive(ctx, backup, backupID)
 		if err != nil {
 			return err
 		}
 		defer f.Close()
+		if admitted != nil && (!scheduledDeliveryMatches(source, admitted.ScheduleID, admitted.Selection) ||
+			artifact != admitted.Artifact || !sameTelegramDestination(destination, admitted.Selection.Destination)) {
+			return deliveryInvalid("scheduled delivery selection or artifact changed before admission")
+		}
 		intent := BackupDeliveryIntent{ID: id, BackupID: backupID, At: time.Now().UTC(), Artifact: artifact, Destination: destination}
 		if err := j.publish(deliveryIntentMember, intent); err != nil {
 			return err
@@ -172,6 +195,7 @@ func readBackupDelivery(root *os.Root, backupID, id string) (e BackupDeliveryEnt
 	complete, completionErr := readRecoveryOperationEvent(root, recoveryOperationResult, &c)
 	// Even an unreadable terminal event must not erase the separately
 	// admitted intent; its possible remote effect still needs review.
+	var selection BackupDeliverySelection
 	var intent BackupDeliveryIntent
 	admitted, err := readRecoveryOperationEvent(root, deliveryIntentMember, &intent)
 	if err != nil {
@@ -183,6 +207,17 @@ func readBackupDelivery(root *os.Root, backupID, id string) (e BackupDeliveryEnt
 		}
 		e.Intent = &intent
 		e.State = DeliveryOutcomeUnknown
+	}
+	selected, selectionErr := readRecoveryOperationEvent(root, deliverySelectionMember, &selection)
+	if selectionErr != nil {
+		e.SelectionFailure = backupFailure(selectionErr)
+	} else if selected {
+		if !validDeliverySelections([]BackupDeliverySelection{selection}) ||
+			(e.Intent != nil && !sameTelegramDestination(selection.Destination, e.Intent.Destination)) {
+			e.SelectionFailure = backupFailure(deliveryInvalid("invalid scheduled delivery selection"))
+		} else {
+			e.Selection = &selection
+		}
 	}
 	if completionErr != nil {
 		return invalid(completionErr)

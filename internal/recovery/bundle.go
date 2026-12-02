@@ -245,6 +245,58 @@ func CreateWithReceipt(ctx context.Context, destination string, snapshot Snapsho
 	if err := ctx.Err(); err != nil {
 		return ArchiveReceipt{}, diagnostic.Wrap("recovery.create", err)
 	}
+	return publishPrivateArchive(ctx, destination, func(f *os.File) (ArchiveReceipt, error) {
+		// Capture the exact ZIP identity in the existing output pass. No
+		// additional copy, archive reread or database snapshot is needed.
+		digest := sha256.New()
+		counted := &ctxWriter{ctx: ctx, w: io.MultiWriter(f, digest)}
+		z := zip.NewWriter(counted)
+		manifest := Manifest{Version: version, DatabaseScope: string(scope), Snapshot: snapshot, ExternalRequirements: externalRequirements()}
+		for i, data := range [][]byte{material.Config, material.Certificate, material.PrivateKey, material.ClientCA} {
+			component, err := writeComponent(ctx, z, componentNames(material.References != nil)[i], func(w io.Writer) error {
+				_, e := w.Write(data)
+				return e
+			})
+			if err != nil {
+				return ArchiveReceipt{}, diagnostic.Wrap("recovery.write_material", err)
+			}
+			manifest.Components = append(manifest.Components, component)
+		}
+		component, err := writeComponent(ctx, z, DatabaseMember, func(w io.Writer) error { return dump(ctx, w) })
+		if err != nil {
+			return ArchiveReceipt{}, diagnostic.Wrap("recovery.write_database", err)
+		}
+		manifest.Components = append(manifest.Components, component)
+		if material.References != nil {
+			component, err := writeComponent(ctx, z, ReferencesMember, func(w io.Writer) error {
+				_, err := w.Write(references)
+				return err
+			})
+			if err != nil {
+				return ArchiveReceipt{}, diagnostic.Wrap("recovery.write_references", err)
+			}
+			manifest.Components = append(manifest.Components, component)
+		}
+		if _, err := writeComponent(ctx, z, ManifestMember, func(w io.Writer) error { return json.NewEncoder(w).Encode(manifest) }); err != nil {
+			return ArchiveReceipt{}, diagnostic.Wrap("recovery.write_manifest", err)
+		}
+		if err := z.Close(); err != nil {
+			return ArchiveReceipt{}, diagnostic.Wrap("recovery.finalize_archive", err)
+		}
+		return ArchiveReceipt{Manifest: manifest, Bytes: counted.n, SHA256: hex.EncodeToString(digest.Sum(nil))}, nil
+	})
+}
+
+// Native creation and explicit remote ingestion share the same private
+// staging and atomic no-replace publication. The preparation callback
+// must finish content/identity verification before the common sync/link.
+func publishPrivateArchive(ctx context.Context, destination string, prepare func(*os.File) (ArchiveReceipt, error)) (receipt ArchiveReceipt, err error) {
+	if destination == "" {
+		return ArchiveReceipt{}, invalid("create", "explicit archive destination required")
+	}
+	if err := ctx.Err(); err != nil {
+		return ArchiveReceipt{}, diagnostic.Wrap("recovery.create", err)
+	}
 	dir := filepath.Dir(destination)
 	// Use the actual opened directory for publication and sync. Root-relative
 	// paths keep staging and the final name in the same directory.
@@ -265,7 +317,7 @@ func CreateWithReceipt(ctx context.Context, destination string, snapshot Snapsho
 		return ArchiveReceipt{}, diagnostic.Wrap("recovery.inspect_destination", err)
 	}
 	tmp := ".nodrix-recovery-" + diagnostic.NewRequestID() + ".partial"
-	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	f, err := root.OpenFile(tmp, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return ArchiveReceipt{}, diagnostic.Wrap("recovery.create_staging", err)
 	}
@@ -275,42 +327,9 @@ func CreateWithReceipt(ctx context.Context, destination string, snapshot Snapsho
 			err = errors.Join(err, diagnostic.Wrap("recovery.remove_staging", cleanup))
 		}
 	}()
-	// Capture the exact ZIP identity in the existing output pass. No
-	// additional copy, archive reread or database snapshot is needed.
-	digest := sha256.New()
-	counted := &ctxWriter{ctx: ctx, w: io.MultiWriter(f, digest)}
-	z := zip.NewWriter(counted)
-	manifest := Manifest{Version: version, DatabaseScope: string(scope), Snapshot: snapshot, ExternalRequirements: externalRequirements()}
-	for i, data := range [][]byte{material.Config, material.Certificate, material.PrivateKey, material.ClientCA} {
-		component, err := writeComponent(ctx, z, componentNames(material.References != nil)[i], func(w io.Writer) error {
-			_, e := w.Write(data)
-			return e
-		})
-		if err != nil {
-			return ArchiveReceipt{}, diagnostic.Wrap("recovery.write_material", err)
-		}
-		manifest.Components = append(manifest.Components, component)
-	}
-	component, err := writeComponent(ctx, z, DatabaseMember, func(w io.Writer) error { return dump(ctx, w) })
+	receipt, err = prepare(f)
 	if err != nil {
-		return ArchiveReceipt{}, diagnostic.Wrap("recovery.write_database", err)
-	}
-	manifest.Components = append(manifest.Components, component)
-	if material.References != nil {
-		component, err := writeComponent(ctx, z, ReferencesMember, func(w io.Writer) error {
-			_, err := w.Write(references)
-			return err
-		})
-		if err != nil {
-			return ArchiveReceipt{}, diagnostic.Wrap("recovery.write_references", err)
-		}
-		manifest.Components = append(manifest.Components, component)
-	}
-	if _, err := writeComponent(ctx, z, ManifestMember, func(w io.Writer) error { return json.NewEncoder(w).Encode(manifest) }); err != nil {
-		return ArchiveReceipt{}, diagnostic.Wrap("recovery.write_manifest", err)
-	}
-	if err := z.Close(); err != nil {
-		return ArchiveReceipt{}, diagnostic.Wrap("recovery.finalize_archive", err)
+		return ArchiveReceipt{}, err
 	}
 	if err := f.Sync(); err != nil {
 		return ArchiveReceipt{}, diagnostic.Wrap("recovery.sync_archive", err)
@@ -321,7 +340,6 @@ func CreateWithReceipt(ctx context.Context, destination string, snapshot Snapsho
 	if err := ctx.Err(); err != nil {
 		return ArchiveReceipt{}, diagnostic.Wrap("recovery.before_publication", err)
 	}
-	receipt = ArchiveReceipt{Manifest: manifest, Bytes: counted.n, SHA256: hex.EncodeToString(digest.Sum(nil))}
 	// A hard link in the same directory atomically publishes without
 	// replacing an existing backup, even under concurrent creation.
 	if err := root.Link(tmp, final); err != nil {

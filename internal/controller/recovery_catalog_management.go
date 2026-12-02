@@ -107,7 +107,7 @@ func InspectBackupCatalog(ctx context.Context, catalog string) (BackupCatalogOve
 					d.UnorderedAttempts++
 					out.PartialDeliveryObservation = true
 				}
-				if a.State == DeliveryRecordInvalid {
+				if a.State == DeliveryRecordInvalid || a.SelectionFailure != nil {
 					out.PartialDeliveryObservation = true
 				}
 				if laterDeliveryAttempt(&a, d.LastAttempt) {

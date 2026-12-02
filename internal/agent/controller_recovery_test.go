@@ -333,6 +333,35 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 	// received ZIP, never a second read of the original catalog path.
 	received := filepath.Join(dir, "telegram-received.zip")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/bot1:fixture-token/getFile":
+			if request.Method != "POST" || request.FormValue("file_id") != "fixture-document" {
+				t.Error("wrong received file selection")
+				w.WriteHeader(400)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": map[string]any{
+				"file_id": "fixture-document", "file_unique_id": "fixture-unique",
+				"file_size": artifact.Bytes, "file_path": "documents/fixture.zip",
+			}})
+			return
+		case "/file/bot1:fixture-token/documents/fixture.zip":
+			if request.Method != "GET" {
+				w.WriteHeader(400)
+				return
+			}
+			f, err := os.Open(received)
+			if err != nil {
+				t.Error(err)
+				w.WriteHeader(500)
+				return
+			}
+			defer f.Close()
+			if _, err := io.Copy(w, f); err != nil {
+				t.Error(err)
+			}
+			return
+		}
 		if request.URL.Path != "/bot1:fixture-token/sendDocument" || request.Method != "POST" {
 			t.Error("incorrect selected fixture endpoint")
 			w.WriteHeader(400)
@@ -417,11 +446,24 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 	if err != nil || len(deliveries.Attempts) != 1 || deliveries.LastDeliveredID != delivered.ID || !reflect.DeepEqual(deliveries.Attempts[0], delivered) {
 		t.Fatal("delivery receipt not durable", err)
 	}
-	server.Close()
 	t.Logf("RECOVERY_CATALOG_TELEGRAM_FIXTURE_PASS bytes=%d delivery_ms=%d ordinary_zip=true", artifact.Bytes, time.Since(deliveryStart).Milliseconds())
-	// The separate downloaded copy was already verified. Exercise the
-	// off-host receiving side as the actual restore input.
-	archive = received
+	// Exercise the actual getFile/download consumer using only the
+	// independent fixture receipt and provider-held ZIP.
+	selected, err := controller.TelegramFileFromDelivery(deliveries.Attempts[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	retrieved := filepath.Join(dir, "telegram-retrieved.zip")
+	retrievalStart := time.Now()
+	retrievalObservation, err := controller.RetrieveTelegramBackup(ctx, controller.TelegramBackupSource{
+		BaseURL: server.URL, BotToken: "1:fixture-token",
+	}, selected, retrieved, server.Client())
+	if err != nil || !retrievalObservation.MatchedExpected || retrievalObservation.Artifact == nil || *retrievalObservation.Artifact != artifact {
+		t.Fatal("native Telegram fixture readback", err)
+	}
+	server.Close()
+	t.Logf("RECOVERY_CATALOG_TELEGRAM_RETRIEVAL_PASS bytes=%d retrieval_ms=%d receipt_bound=true", artifact.Bytes, time.Since(retrievalStart).Milliseconds())
+	archive = retrieved
 	verified, err := recovery.Inspect(ctx, archive)
 	if err != nil || verified.Version != artifact.FormatVersion || verified.DatabaseScope != artifact.DatabaseScope ||
 		!verified.Snapshot.StartedAt.Equal(artifact.SnapshotAt) || verified.Snapshot.SchemaVersion != artifact.SchemaVersion {

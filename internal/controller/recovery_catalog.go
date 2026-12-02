@@ -78,16 +78,18 @@ type BackupCompletion struct {
 // No missing completion is interpreted as rollback, failure, liveness or
 // success. An independently verified download does not rewrite history.
 type BackupEntry struct {
-	ID              string                  `json:"id"`
-	Start           *RecoveryOperationStart `json:"start,omitempty"`
-	Schedule        *BackupScheduleAttempt  `json:"schedule,omitempty"`
-	ScheduleFailure *BackupFailure          `json:"schedule_failure,omitempty"`
-	Completion      *BackupCompletion       `json:"completion,omitempty"`
-	State           string                  `json:"state"`
-	ArtifactState   string                  `json:"artifact_state"`
-	ObservedBytes   *uint64                 `json:"observed_bytes,omitempty"`
-	RecordFailure   *BackupFailure          `json:"record_failure,omitempty"`
-	ArtifactFailure *BackupFailure          `json:"artifact_failure,omitempty"`
+	ID                  string                      `json:"id"`
+	Start               *RecoveryOperationStart     `json:"start,omitempty"`
+	Schedule            *BackupScheduleAttempt      `json:"schedule,omitempty"`
+	ScheduleFailure     *BackupFailure              `json:"schedule_failure,omitempty"`
+	DeliveryPlan        *BackupScheduleDeliveryPlan `json:"delivery_plan,omitempty"`
+	DeliveryPlanFailure *BackupFailure              `json:"delivery_plan_failure,omitempty"`
+	Completion          *BackupCompletion           `json:"completion,omitempty"`
+	State               string                      `json:"state"`
+	ArtifactState       string                      `json:"artifact_state"`
+	ObservedBytes       *uint64                     `json:"observed_bytes,omitempty"`
+	RecordFailure       *BackupFailure              `json:"record_failure,omitempty"`
+	ArtifactFailure     *BackupFailure              `json:"artifact_failure,omitempty"`
 	// Returned only to the invoking caller when terminal record publication
 	// fails. This is execution evidence, never a durable catalog result.
 	ObservedCompletion *BackupCompletion `json:"observed_completion,omitempty"`
@@ -150,17 +152,17 @@ func (s *Store) CreateCatalogBackup(ctx context.Context, catalog string, materia
 	return s.createScheduledCatalogBackup(ctx, catalog, "", material, options)
 }
 
-func (s *Store) createScheduledCatalogBackup(ctx context.Context, catalog, scheduleID string, material recovery.Material, options BackupOptions) (BackupEntry, error) {
+func (s *Store) createScheduledCatalogBackup(ctx context.Context, catalog, scheduleID string, material recovery.Material, options BackupOptions, deliveries ...BackupDeliverySelection) (BackupEntry, error) {
 	return createCatalogBackupForSchedule(ctx, catalog, scheduleID, func(ctx context.Context, path string) (recovery.ArchiveReceipt, error) {
 		return s.createRecoveryBundleWithReceipt(ctx, path, material, options)
-	})
+	}, deliveries...)
 }
 
 func createCatalogBackup(ctx context.Context, catalog string, create func(context.Context, string) (recovery.ArchiveReceipt, error)) (BackupEntry, error) {
 	return createCatalogBackupForSchedule(ctx, catalog, "", create)
 }
 
-func createCatalogBackupForSchedule(ctx context.Context, catalog, scheduleID string, create func(context.Context, string) (recovery.ArchiveReceipt, error)) (BackupEntry, error) {
+func createCatalogBackupForSchedule(ctx context.Context, catalog, scheduleID string, create func(context.Context, string) (recovery.ArchiveReceipt, error), deliveries ...BackupDeliverySelection) (BackupEntry, error) {
 	if catalog == "" {
 		return BackupEntry{}, backupInvalid("path", "explicit backup catalog directory required")
 	}
@@ -182,6 +184,12 @@ func createCatalogBackupForSchedule(ctx context.Context, catalog, scheduleID str
 		attempt := BackupScheduleAttempt{ID: id, ScheduleID: scheduleID, At: j.start.CreatedAt}
 		if err := j.publish(backupScheduleMember, attempt); err != nil {
 			return readBackupEntry(j.root, id), err
+		}
+		if len(deliveries) != 0 {
+			plan := BackupScheduleDeliveryPlan{BackupID: id, ScheduleID: scheduleID, Selections: deliveries}
+			if err := j.publish(backupDeliveryPlanMember, plan); err != nil {
+				return readBackupEntry(j.root, id), err
+			}
 		}
 	}
 	r, createErr := create(ctx, filepath.Join(path, backupArchive))
@@ -285,6 +293,17 @@ func readBackupEntryRecords(id string, readEvent func(string, any) (bool, error)
 			e.ScheduleFailure = backupFailure(backupInvalid("schedule", "invalid backup schedule attempt"))
 		} else {
 			e.Schedule = &scheduled
+		}
+	}
+	var plan BackupScheduleDeliveryPlan
+	if ok, err := readEvent(backupDeliveryPlanMember, &plan); err != nil {
+		e.DeliveryPlanFailure = backupFailure(err)
+	} else if ok {
+		if e.Schedule == nil || plan.BackupID != id || plan.ScheduleID != e.Schedule.ScheduleID ||
+			len(plan.Selections) == 0 || !validDeliverySelections(plan.Selections) {
+			e.DeliveryPlanFailure = backupFailure(backupInvalid("delivery_plan", "invalid backup delivery plan"))
+		} else {
+			e.DeliveryPlan = &plan
 		}
 	}
 	if completionErr != nil {

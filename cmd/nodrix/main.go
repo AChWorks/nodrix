@@ -61,6 +61,7 @@ type controllerConfig struct {
 	RequestTimeout     duration        `json:"request_timeout"`
 	TelemetryRetention json.RawMessage `json:"telemetry_retention,omitempty"`
 	BackupSchedules    json.RawMessage `json:"backup_schedules,omitempty"`
+	BackupDeliveries   json.RawMessage `json:"backup_deliveries,omitempty"`
 	BackupRetention    json.RawMessage `json:"backup_retention,omitempty"`
 }
 type backhaulConfig struct {
@@ -331,6 +332,19 @@ func runController(ctx context.Context, path string) error {
 	if err != nil {
 		slog.Warn("backup schedules disabled", "epoch", c.Epoch, "error", err.Error())
 	} else {
+		deliveries, err := parseBackupDeliveryPolicies(c.BackupDeliveries, schedules)
+		if err != nil {
+			slog.Warn("backup delivery policies disabled", "epoch", c.Epoch, "error", err.Error())
+		}
+		for _, policy := range deliveries {
+			selection, _ := policy.Selection() // validated by the parser
+			for i := range schedules {
+				if schedules[i].ID == policy.ScheduleID {
+					schedules[i].Deliveries = append(schedules[i].Deliveries, selection)
+				}
+			}
+			workers = append(workers, func(ctx context.Context) { controller.RunBackupDeliveryPolicy(ctx, policy, nil) })
+		}
 		for _, schedule := range schedules {
 			workers = append(workers, func(ctx context.Context) { s.RunBackupSchedule(ctx, schedule, runtime.material) })
 		}

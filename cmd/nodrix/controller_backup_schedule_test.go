@@ -4,13 +4,18 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -145,6 +150,78 @@ func TestNativeControllerBackupSchedule(t *testing.T) {
 		native["service_file"] = os.Getenv("NODRIX_TEST_RECOVERY_NATIVE_SERVICE_FILE")
 	}
 	config["telemetry_retention"] = map[string]any{"max_age": "720h", "sweep_interval": "1h", "batch_rows": 10}
+	var sends atomic.Int64
+	var deliveredDigest atomic.Value
+	var deliveredBytes atomic.Uint64
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/bot1:fixture-delivery-token/sendDocument" || r.Method != "POST" {
+			t.Error("wrong selected backup delivery endpoint")
+			w.WriteHeader(400)
+			return
+		}
+		reader, err := r.MultipartReader()
+		if err != nil {
+			t.Error(err)
+			w.WriteHeader(400)
+			return
+		}
+		var chat string
+		var count int
+		var n int64
+		h := sha256.New()
+		for {
+			part, err := reader.NextPart()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				t.Error(err)
+				w.WriteHeader(400)
+				return
+			}
+			switch part.FormName() {
+			case "chat_id":
+				data, err := io.ReadAll(part)
+				if err != nil {
+					t.Error(err)
+					w.WriteHeader(400)
+					return
+				}
+				chat = string(data)
+			case "document":
+				count++
+				n, err = io.Copy(h, part)
+				if err != nil {
+					t.Error(err)
+					w.WriteHeader(400)
+					return
+				}
+			}
+			part.Close()
+		}
+		if count != 1 || chat != "-100123" || n <= 0 {
+			t.Error("invalid fixture document")
+			w.WriteHeader(400)
+			return
+		}
+		switch sends.Add(1) {
+		case 1:
+			w.WriteHeader(429)
+			io.WriteString(w, `{"ok":false,"error_code":429,"parameters":{"retry_after":1}}`)
+		case 2:
+			deliveredDigest.Store(hex.EncodeToString(h.Sum(nil)))
+			deliveredBytes.Store(uint64(n))
+			fmt.Fprintf(w, `{"ok":true,"result":{"message_id":17,"chat":{"id":-100123},"document":{"file_id":"fixture-document","file_unique_id":"fixture-unique","file_size":%d}}}`, n)
+		default:
+			t.Error("unexpected automatic resend")
+			w.WriteHeader(500)
+		}
+	}))
+	defer provider.Close()
+	config["backup_deliveries"] = []any{
+		map[string]any{"id": "fixture-telegram-v1", "schedule_id": "successful", "check_interval": "20ms", "retry_interval": "100ms", "timeout": "5s",
+			"telegram": map[string]any{"base_url": provider.URL, "bot_token": "1:fixture-delivery-token", "chat_id": "-100123"}},
+	}
 	config["backup_schedules"] = []any{
 		map[string]any{"id": "successful", "catalog": catalog, "interval": "1h", "timeout": "20s", "native": native,
 			"references": []any{map[string]any{"scope": "database_connection", "locator": "fixture-private-reference"}}},
@@ -253,6 +330,27 @@ func TestNativeControllerBackupSchedule(t *testing.T) {
 	stop := start()
 	register("scheduled-before-stop", "a")
 	success := waitEntry(catalog, "successful", controller.BackupCompleted)
+	if success.DeliveryPlan == nil || len(success.DeliveryPlan.Selections) != 1 || success.DeliveryPlan.Selections[0].ID != "fixture-telegram-v1" {
+		t.Fatal("configured delivery not bound to native schedule")
+	}
+	waitDelivery := func(delivered bool) controller.BackupDeliveries {
+		t.Helper()
+		for {
+			h, err := controller.ListBackupDeliveries(ctx, catalog, success.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(h.Attempts) != 0 && h.Attempts[0].Completion != nil && (!delivered || h.LastDeliveredID != "") {
+				return h
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatal("scheduled delivery not observed")
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+	}
+	waitDelivery(false)
 	failed := waitEntry(failedCatalog, "failed", controller.BackupFailed)
 	compact := waitEntry(compactCatalog, "compact", controller.BackupCompleted)
 	compactFile, _, compactArtifact, err := controller.OpenCatalogBackup(ctx, compactCatalog, compact.ID)
@@ -318,6 +416,20 @@ func TestNativeControllerBackupSchedule(t *testing.T) {
 
 	stop = start()
 	register("scheduled-after-restart", "b")
+	history := waitDelivery(true)
+	if len(history.Attempts) != 2 || history.Attempts[0].State != controller.DeliveryDelivered ||
+		history.Attempts[1].State != controller.DeliveryRejected || history.Attempts[1].Completion.ErrorCode != 429 ||
+		history.Attempts[0].Selection == nil || history.Attempts[0].Selection.ID != "fixture-telegram-v1" ||
+		deliveredBytes.Load() != a.Bytes || deliveredDigest.Load() != a.SHA256 || sends.Load() != 2 {
+		t.Fatal("native scheduled delivery/retry evidence differs")
+	}
+	for _, entry := range history.Attempts {
+		raw, err := json.Marshal(entry)
+		if err != nil || bytes.Contains(raw, []byte("fixture-delivery-token")) {
+			t.Fatal("delivery credential leaked", err)
+		}
+	}
+	t.Log("NATIVE_CONFIGURED_BACKUP_DELIVERY_PASS exact_bytes=true rate_limit_retry=true restart=true private_receipt=true")
 	// The first run was completed; restarting within an hour should not
 	// produce another immediate operation or prevent management startup.
 	timer := time.NewTimer(200 * time.Millisecond)
@@ -336,6 +448,9 @@ func TestNativeControllerBackupSchedule(t *testing.T) {
 	ops, err := controller.ListBackupRetentions(ctx, retentionCatalog)
 	if err != nil || len(ops) != 1 || ops[0].ID != cleanupID || ops[0].State != controller.RetentionCompleted {
 		t.Fatal("retention restart replayed or lost history", err)
+	}
+	if sends.Load() != 2 {
+		t.Fatal("acknowledged delivery repeated after restart")
 	}
 	stop()
 	t.Log("NATIVE_CONTROLLER_BACKUP_HISTORY_SCOPE_PASS explicit_scope=true zero_rows=true restart=true")
