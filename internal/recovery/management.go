@@ -63,10 +63,11 @@ type ManagementEvidence struct {
 // staging. A failed historical observation is distinct from failed
 // staging, and does not restrict the existing recovery path.
 type AgentManagementObservation struct {
-	Manifest     AgentStateManifest  `json:"manifest"`
-	Evidence     *ManagementEvidence `json:"evidence,omitempty"`
-	FailureStage string              `json:"failure_stage,omitempty"`
-	FailureClass string              `json:"failure_class,omitempty"`
+	Telemetry    *AgentTelemetryObservation `json:"telemetry,omitempty"`
+	Manifest     AgentStateManifest         `json:"manifest"`
+	Evidence     *ManagementEvidence        `json:"evidence,omitempty"`
+	FailureStage string                     `json:"failure_stage,omitempty"`
+	FailureClass string                     `json:"failure_class,omitempty"`
 }
 
 func invalidManagement(stage, detail string) error {

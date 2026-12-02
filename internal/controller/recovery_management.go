@@ -11,15 +11,17 @@ import (
 )
 
 type RestoredNodeManagement struct {
-	Node           string                         `json:"node"`
-	Registered     bool                           `json:"registered"`
-	Enrolled       bool                           `json:"enrolled"`
-	Revoked        bool                           `json:"revoked"`
-	State          string                         `json:"state"`
-	AgentSnapshots []recovery.AgentStateManifest  `json:"agent_snapshots,omitempty"`
-	Comparison     *recovery.ManagementComparison `json:"comparison,omitempty"`
-	FailureStage   string                         `json:"failure_stage,omitempty"`
-	FailureClass   string                         `json:"failure_class,omitempty"`
+	Telemetry       *recovery.TelemetryComparison  `json:"telemetry,omitempty"`
+	FailureSQLState string                         `json:"failure_sqlstate,omitempty"`
+	Node            string                         `json:"node"`
+	Registered      bool                           `json:"registered"`
+	Enrolled        bool                           `json:"enrolled"`
+	Revoked         bool                           `json:"revoked"`
+	State           string                         `json:"state"`
+	AgentSnapshots  []recovery.AgentStateManifest  `json:"agent_snapshots,omitempty"`
+	Comparison      *recovery.ManagementComparison `json:"comparison,omitempty"`
+	FailureStage    string                         `json:"failure_stage,omitempty"`
+	FailureClass    string                         `json:"failure_class,omitempty"`
 }
 
 type RestoredManagementReport struct {
@@ -30,7 +32,7 @@ type RestoredManagementReport struct {
 
 // ObserveRestoredManagement compares the exact independently staged Agent
 // snapshots against a read-only observation of the recorded restore target.
-// All Controller rows share the same observed target and repeatable-read
+// Management and telemetry rows share the same observed target and repeatable-read
 // snapshot. Agent snapshots are independent historical observations.
 // Unselected, different-epoch, unavailable or multiply selected nodes
 // cannot acquire an invented comparison; no effect or writer is admitted.
@@ -95,35 +97,65 @@ func readRestoredManagement(ctx context.Context, tx pgx.Tx, epoch string, agents
 			n.State = "multiple_agent_snapshots"
 		case observations[0].Manifest.Epoch != epoch:
 			n.State = "different_epoch"
-		case observations[0].Evidence == nil:
-			n.State = "agent_evidence_unavailable"
-			n.FailureStage, n.FailureClass = observations[0].FailureStage, observations[0].FailureClass
 		default:
-			// A bad row or unavailable relation for one selected node
-			// must not erase independent evidence for other nodes.
-			// A nested read-only savepoint also isolates SQL failures.
-			nodeTx, err := tx.Begin(ctx)
-			if err != nil {
-				return nil, diagnostic.Wrap("recovery.management.node_begin", err)
-			}
-			state, err := readControllerManagement(ctx, nodeTx, node, epoch)
-			if err != nil {
-				if rollback := nodeTx.Rollback(ctx); rollback != nil {
-					return nil, diagnostic.Wrap("recovery.management.node_rollback", errors.Join(err, rollback))
-				}
-				d := diagnostic.Describe(err)
-				n.State, n.FailureStage, n.FailureClass = "controller_evidence_unavailable", d.Stage, d.Class
+			agent := observations[0]
+			if agent.Evidence == nil {
+				n.State = "agent_evidence_unavailable"
+				n.FailureStage, n.FailureClass = agent.FailureStage, agent.FailureClass
 			} else {
-				if err := nodeTx.Commit(ctx); err != nil {
-					return nil, diagnostic.Wrap("recovery.management.node_commit", err)
+				state, failed, err := readRecoveryScope(ctx, tx, "recovery.management", func(nodeTx pgx.Tx) (recovery.ManagementEvidence, error) {
+					return readControllerManagement(ctx, nodeTx, node, epoch)
+				})
+				if err != nil {
+					return nil, err
 				}
-				c := recovery.CompareManagement(state, *observations[0].Evidence)
-				n.State, n.Comparison = "compared_saved_evidence", &c
+				if failed != nil {
+					n.State, n.FailureStage, n.FailureClass, n.FailureSQLState = "controller_evidence_unavailable", failed.Stage, failed.Class, failed.SQLState
+				} else {
+					c := recovery.CompareManagement(state, *agent.Evidence)
+					n.State, n.Comparison = "compared_saved_evidence", &c
+				}
 			}
+			// Telemetry and management are independent observations from
+			// the same restored snapshot. Neither failure erases the other.
+			comparison, failed, err := readRecoveryScope(ctx, tx, "recovery.telemetry", func(nodeTx pgx.Tx) (recovery.TelemetryComparison, error) {
+				return readRestoredTelemetry(ctx, nodeTx, node, epoch, agent.Telemetry)
+			})
+			if err != nil {
+				return nil, err
+			}
+			if failed != nil {
+				comparison = recovery.TelemetryComparison{
+					State: "controller_evidence_unavailable", Agent: agent.Telemetry,
+					FailureStage: failed.Stage, FailureClass: failed.Class, FailureSQLState: failed.SQLState,
+				}
+			}
+			n.Telemetry = &comparison
 		}
 		out = append(out, *n)
 	}
 	return out, nil
+}
+
+// A query or application projection failure is confined to its savepoint.
+// Failure to restore the outer snapshot is a report-level failure.
+func readRecoveryScope[T any](ctx context.Context, tx pgx.Tx, scope string, read func(pgx.Tx) (T, error)) (value T, failure *diagnostic.Details, err error) {
+	sub, err := tx.Begin(ctx)
+	if err != nil {
+		return value, nil, diagnostic.Wrap(scope+".node_begin", err)
+	}
+	value, err = read(sub)
+	if err != nil {
+		if rollback := sub.Rollback(ctx); rollback != nil {
+			return value, nil, diagnostic.Wrap(scope+".node_rollback", errors.Join(err, rollback))
+		}
+		d := diagnostic.Describe(err)
+		return value, &d, nil
+	}
+	if err := sub.Commit(ctx); err != nil {
+		return value, nil, diagnostic.Wrap(scope+".node_commit", err)
+	}
+	return value, nil, nil
 }
 
 // Project only the selected node's rows, without joining raw telemetry.
