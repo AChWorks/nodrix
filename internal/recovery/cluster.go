@@ -76,24 +76,46 @@ func validateCluster(c *DatabaseCatalog, o *ClusterObservation) error {
 		roots[name] = true
 	}
 	roles := make(map[string]*RoleAttributes, len(o.Roles))
+	var reachable []string
 	for _, role := range o.Roles {
 		_, duplicate := roles[role.Name]
 		if role.Name == "" || duplicate || role.Requested != roots[role.Name] || (!role.Requested && role.Attributes == nil) {
 			return bad()
 		}
 		roles[role.Name] = role.Attributes
+		if role.Requested {
+			reachable = append(reachable, role.Name)
+		}
 		delete(roots, role.Name)
 	}
 	if len(roots) != 0 {
 		return bad()
 	}
 	grants := make(map[[3]string]bool, len(o.Memberships))
+	parents := make(map[string][]string)
 	for _, grant := range o.Memberships {
 		key := [3]string{grant.Member, grant.Role, grant.Grantor}
 		if grants[key] || roles[grant.Member] == nil || roles[grant.Role] == nil || grant.Grantor == "" || (grant.Inherit == nil) != (grant.Set == nil) {
 			return bad()
 		}
 		grants[key] = true
+		parents[grant.Member] = append(parents[grant.Member], grant.Role)
+	}
+	// Every non-root row must actually belong to the archived ancestor
+	// graph. A disconnected role is not evidence of scoped ancestry.
+	// This verifies internal structure, not completeness or authenticity.
+	seen := make(map[string]bool, len(roles))
+	for len(reachable) > 0 {
+		name := reachable[len(reachable)-1]
+		reachable = reachable[:len(reachable)-1]
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		reachable = append(reachable, parents[name]...)
+	}
+	if len(seen) != len(roles) {
+		return bad()
 	}
 	spaces := make(map[string]bool, len(c.Tablespaces))
 	for _, name := range c.Tablespaces {

@@ -162,7 +162,9 @@ def setup(root, lives, pg, name, source_mode=None, destination_tls=False):
                 "GRANT fixture_recovery_mvcc_parent TO fixture_recovery_mvcc_role;\n"
                 "GRANT fixture_recovery_mvcc_role TO fixture_app;\n"
                 "GRANT CREATE ON TABLESPACE fixture_recovery_mvcc_space TO fixture_recovery_mvcc_parent, fixture_app;\n"
-                "GRANT CREATE ON TABLESPACE fixture_recovery_mvcc_drop TO fixture_recovery_mvcc_parent;\n")
+                "GRANT CREATE ON TABLESPACE fixture_recovery_mvcc_drop TO fixture_recovery_mvcc_parent;\n"
+                "CREATE ROLE fixture_recovery_mvcc_owner NOLOGIN;\n"
+                "CREATE DATABASE nodrix_stage_b_test_recovery_owner OWNER fixture_recovery_mvcc_owner;\n")
         sql += ("CREATE DATABASE nodrix_stage_b_test_recovery_preview OWNER fixture_admin;\n"
                 "CREATE DATABASE nodrix_stage_b_test_recovery_preview_denied OWNER fixture_admin;\n"
                 "CREATE DATABASE nodrix_stage_b_test_recovery_restore_rollback OWNER fixture_app;\n"

@@ -13,7 +13,9 @@ import (
 
 // The source and destination observations use exactly the same database
 // property representation, including optional version-dependent fields.
-const recoveryDatabasePropertiesSQL = `pg_get_userbyid(db.datdba)::text, pg_encoding_to_char(db.encoding)::text,
+// Resolve the database owner through explicit snapshot rows, not the
+// internal name lookup that can see a concurrent role rename.
+const recoveryDatabasePropertiesSQL = `(SELECT rolname::text FROM pg_catalog.pg_roles WHERE oid=db.datdba), pg_encoding_to_char(db.encoding)::text,
  db.datcollate::text, db.datctype::text,
  COALESCE(to_jsonb(db)->>'datlocprovider',''),
  COALESCE(to_jsonb(db)->>'datlocale',to_jsonb(db)->>'daticulocale',''),
@@ -40,7 +42,7 @@ WITH db AS (
 ), roles AS (
  SELECT r.rolname::text AS name FROM pg_catalog.pg_roles r
  JOIN shared s ON s.refclassid = 'pg_catalog.pg_authid'::regclass AND s.refobjid = r.oid
- UNION SELECT pg_get_userbyid(datdba)::text FROM db
+ UNION SELECT r.rolname::text FROM db JOIN pg_catalog.pg_roles r ON r.oid=db.datdba
  UNION SELECT session_user::text
  UNION SELECT current_user::text
 ), spaces AS (

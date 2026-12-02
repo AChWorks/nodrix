@@ -242,4 +242,42 @@ func TestRestoreClusterConcurrentCatalog(t *testing.T) {
 		t.Fatal("new snapshot did not observe committed catalog changes", err, got)
 	}
 	t.Log("RESTORE_CLUSTER_CONCURRENT_CATALOG_PASS snapshot_grant_retained=true native_login_true_current_role_false=true dropped_privileges_null=true fresh_snapshot_reconciled=true")
+
+	// The database owner name must use the same explicit catalog rows.
+	// Use a dedicated database and role, not the shared preview owner.
+	ownerCfg := cfg.Copy()
+	ownerCfg.Database = "nodrix_stage_b_test_recovery_owner"
+	ownerConn, err := pgx.ConnectConfig(ctx, ownerCfg)
+	if err != nil {
+		t.Fatal("dedicated owner fixture unavailable")
+	}
+	defer ownerConn.Close(ctx)
+	tx, err := ownerConn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	initialOwner, err := readRecoveryCatalog(ctx, tx)
+	if err != nil || initialOwner.Owner != "fixture_recovery_mvcc_owner" {
+		t.Fatal("dedicated initial owner mismatch", err)
+	}
+	if _, err := admin.Exec(ctx, "ALTER ROLE fixture_recovery_mvcc_owner RENAME TO fixture_recovery_mvcc_owner_renamed"); err != nil {
+		t.Fatal("fixture owner rename failed", err)
+	}
+	sourceCatalog, err := readRecoveryCatalog(ctx, tx)
+	if err != nil || sourceCatalog.Owner != "fixture_recovery_mvcc_owner" || !slices.Contains(sourceCatalog.ReferencedRoles, "fixture_recovery_mvcc_owner") || slices.Contains(sourceCatalog.ReferencedRoles, "fixture_recovery_mvcc_owner_renamed") {
+		t.Fatal("source snapshot owner name changed", err, sourceCatalog)
+	}
+	destination, err := readRestoreTarget(ctx, tx, sourceCatalog)
+	if err != nil || destination.DatabaseProperties.Owner != "fixture_recovery_mvcc_owner" {
+		t.Fatal("destination snapshot owner name changed", err, destination)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := observeRestoreTarget(ctx, ownerConn, sourceCatalog)
+	if err != nil || fresh.DatabaseProperties.Owner != "fixture_recovery_mvcc_owner_renamed" {
+		t.Fatal("fresh owner snapshot not reconciled", err, fresh)
+	}
+	t.Log("RECOVERY_DATABASE_OWNER_SNAPSHOT_PASS old_owner_retained=true fresh_rename_observed=true")
 }

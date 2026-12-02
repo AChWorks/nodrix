@@ -119,6 +119,9 @@ func TestSourceClusterStructuralEvidence(t *testing.T) {
 		{"unexpected_scope", func(o *ClusterObservation) { o.Tablespaces[0].Name = "other" }},
 		{"unknown_labeled_observed", func(o *ClusterObservation) { o.Tablespaces[0].RoleCreate = nil }},
 		{"inconsistent_grant", func(o *ClusterObservation) { o.Memberships[0].Role = "other" }},
+		{"disconnected_ancestor", func(o *ClusterObservation) {
+			o.Roles = append(o.Roles, ClusterRole{Name: "disconnected", Attributes: &RoleAttributes{}})
+		}},
 		{"incomplete_arrays", func(o *ClusterObservation) { o.Memberships = nil }},
 		{"unavailable_with_rows", func(o *ClusterObservation) {
 			o.State = "unavailable"
