@@ -137,3 +137,100 @@ func TestBackupScheduleWorker(t *testing.T) {
 	}
 	cancel()
 }
+
+// Publish the actual earlier schedule and later result between two event
+// observations. A reader that observes the schedule first can incorrectly
+// return a terminal operation without its already published attribution.
+// No timing assumptions or shared test hooks are needed.
+func TestBackupScheduleConcurrentPublication(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	p := BackupSchedule{ID: "concurrent", Catalog: dir, Interval: time.Hour}
+	id := diagnostic.NewRequestID()
+	j, err := createRecoveryOperationJournal(backupDirectory(dir, id), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.root.Close()
+	attempt := BackupScheduleAttempt{ID: id, ScheduleID: p.ID, At: j.start.CreatedAt}
+	create := catalogFixture(t)
+	var completion BackupCompletion
+	published := false
+	observed := readBackupEntryRecords(id, func(name string, v any) (bool, error) {
+		ok, err := readRecoveryOperationEvent(j.root, name, v)
+		if err != nil {
+			return ok, err
+		}
+		if name != recoveryOperationStart && !published {
+			if ok {
+				t.Fatal("fixture expected the first later event to be absent")
+			}
+			if err := j.publish(backupScheduleMember, attempt); err != nil {
+				t.Fatal(err)
+			}
+			r, err := create(ctx, filepath.Join(backupDirectory(dir, id), backupArchive))
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := artifactSummary(r)
+			completion = BackupCompletion{ID: id, At: time.Now().UTC(), State: BackupCompleted, Artifact: &a}
+			if err := j.publish(recoveryOperationResult, completion); err != nil {
+				t.Fatal(err)
+			}
+			published = true
+		}
+		return ok, err
+	})
+	if !published || observed.State != BackupOutcomeUnknown || observed.Completion != nil ||
+		observed.Schedule == nil || *observed.Schedule != attempt || observed.ScheduleFailure != nil ||
+		observed.RecordFailure != nil {
+		t.Fatalf("inconsistent observation across publication: %+v", observed)
+	}
+	// A subsequent ordinary catalog read must see both immutable events.
+	c := readCatalog(t, dir)
+	terminal := assertCatalogEntry(t, c, id)
+	if terminal.State != BackupCompleted || terminal.Completion == nil ||
+		terminal.Schedule == nil || *terminal.Schedule != attempt ||
+		terminal.ScheduleFailure != nil || terminal.RecordFailure != nil || c.LastCompletedID != id {
+		t.Fatalf("terminal schedule attribution lost: %+v", terminal)
+	}
+	if delay, regressed := backupScheduleDelay(c.Entries, p, completion.At.Add(10*time.Minute)); delay != 50*time.Minute || regressed {
+		t.Fatal("completed schedule restart cadence", delay, regressed)
+	}
+	readDownload(t, ctx, dir, id)
+}
+
+// Independently admitted schedule history must survive either an unreadable
+// terminal event or a decoded event that fails completion validation.
+func TestBackupScheduleCorruptCompletion(t *testing.T) {
+	for _, tc := range []struct {
+		name, result string
+	}{
+		{"unreadable", "invalid"},
+		{"invalid", `{"id":"different","at":"2026-01-01T00:00:00Z","state":"completed"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			dir := t.TempDir()
+			p := BackupSchedule{ID: "nightly", Catalog: dir, Interval: time.Hour}
+			entry, err := createCatalogBackupForSchedule(ctx, dir, p.ID, catalogFixture(t))
+			if err != nil || entry.Schedule == nil || entry.Completion == nil {
+				t.Fatal("scheduled fixture publication", err)
+			}
+			if err := os.WriteFile(filepath.Join(backupDirectory(dir, entry.ID), recoveryOperationResult), []byte(tc.result), 0600); err != nil {
+				t.Fatal(err)
+			}
+			c := readCatalog(t, dir)
+			got := assertCatalogEntry(t, c, entry.ID)
+			if got.State != BackupRecordInvalid || got.Completion != nil || got.RecordFailure == nil ||
+				got.Schedule == nil || *got.Schedule != *entry.Schedule || got.ScheduleFailure != nil ||
+				got.ArtifactState != BackupArtifactPresent || got.ObservedBytes == nil || c.LastCompletedID != "" {
+				t.Fatalf("corrupt result erased independent evidence: %+v", got)
+			}
+			if delay, regressed := backupScheduleDelay(c.Entries, p, entry.Schedule.At.Add(time.Minute)); delay != 59*time.Minute || regressed {
+				t.Fatal("admitted schedule restart cadence lost", delay, regressed)
+			}
+			readDownload(t, ctx, dir, entry.ID)
+		})
+	}
+}

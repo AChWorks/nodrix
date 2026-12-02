@@ -235,16 +235,23 @@ func observeBackupArtifact(root *os.Root, entry *BackupEntry) {
 	}
 }
 
-func readBackupEntry(root *os.Root, id string) (e BackupEntry) {
+func readBackupEntry(root *os.Root, id string) BackupEntry {
+	e := readBackupEntryRecords(id, func(name string, v any) (bool, error) {
+		return readRecoveryOperationEvent(root, name, v)
+	})
+	observeBackupArtifact(root, &e)
+	return e
+}
+
+func readBackupEntryRecords(id string, readEvent func(string, any) (bool, error)) (e BackupEntry) {
 	e = BackupEntry{ID: id, State: BackupOutcomeUnknown}
-	defer func() { observeBackupArtifact(root, &e) }()
 	invalidRecord := func(err error) BackupEntry {
 		e.State = BackupRecordInvalid
 		e.RecordFailure = backupFailure(err)
 		return e
 	}
 	var start RecoveryOperationStart
-	ok, err := readRecoveryOperationEvent(root, recoveryOperationStart, &start)
+	ok, err := readEvent(recoveryOperationStart, &start)
 	if err != nil {
 		return invalidRecord(err)
 	}
@@ -257,8 +264,14 @@ func readBackupEntry(root *os.Root, id string) (e BackupEntry) {
 		return invalidRecord(backupInvalid("record", "invalid backup start record"))
 	}
 	e.Start = &start
+	// Completion is published after schedule attribution. Observe it
+	// first so concurrent publication cannot make a scheduled terminal
+	// operation appear manual. Preserve valid attribution independently
+	// even when the completion is absent, unreadable or invalid.
+	var c BackupCompletion
+	complete, completionErr := readEvent(recoveryOperationResult, &c)
 	var scheduled BackupScheduleAttempt
-	if ok, err := readRecoveryOperationEvent(root, backupScheduleMember, &scheduled); err != nil {
+	if ok, err := readEvent(backupScheduleMember, &scheduled); err != nil {
 		e.ScheduleFailure = backupFailure(err)
 	} else if ok {
 		if scheduled.ID != id || scheduled.ScheduleID == "" || !scheduled.At.Equal(start.CreatedAt) {
@@ -267,12 +280,10 @@ func readBackupEntry(root *os.Root, id string) (e BackupEntry) {
 			e.Schedule = &scheduled
 		}
 	}
-	var c BackupCompletion
-	ok, err = readRecoveryOperationEvent(root, recoveryOperationResult, &c)
-	if err != nil {
-		return invalidRecord(err)
+	if completionErr != nil {
+		return invalidRecord(completionErr)
 	}
-	if !ok {
+	if !complete {
 		return e
 	}
 	if !validBackupCompletion(id, c) {
