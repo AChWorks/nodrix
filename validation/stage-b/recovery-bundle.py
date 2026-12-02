@@ -55,7 +55,7 @@ def quote(value):
     return "'" + str(value).replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
-def setup(root, lives, pg, name, source_mode=None, destination_tls=False):
+def setup(root, lives, pg, name, source_mode=None, destination_tls=False, schedule=False):
     folder = root / name
     folder.mkdir(mode=0o700)
     life = fixture.Lifetime(folder)
@@ -142,6 +142,8 @@ def setup(root, lives, pg, name, source_mode=None, destination_tls=False):
         sql += ("CREATE DATABASE nodrix_stage_b_test_recovery_runtime OWNER fixture_app;\n"
                 "CREATE DATABASE nodrix_stage_b_test_recovery_partial OWNER fixture_app;\n"
                 "CREATE DATABASE nodrix_stage_b_test_recovery_cluster_partial OWNER fixture_app;\n")
+        if schedule:
+            sql += "CREATE DATABASE nodrix_stage_b_test_recovery_schedule OWNER fixture_app;\n"
         runtime_space = folder / "runtime-space"
         runtime_space.mkdir(mode=0o700)
         sql += ("CREATE ROLE fixture_runtime_reader NOLOGIN;\n"
@@ -304,7 +306,20 @@ SELECT count(*) FROM pg_catalog.pg_auth_members m
     return life, dsn, profile, target_env, port
 
 
-def scenario(mode, pg, preview_only=False):
+def run_recovery_tests(source, lives, env, tests, packages):
+    p = subprocess.Popen(["go", "test", "-v", "-count=1", "-run",
+                          "^(" + "|".join(tests) + ")$", *packages], env=env)
+    source.children["go-recovery"] = p
+    while p.poll() is None:
+        for life in lives:
+            life.check()
+        time.sleep(.2)
+    del source.children["go-recovery"]
+    if p.returncode:
+        raise RuntimeError("native recovery integration exit=" + str(p.returncode))
+
+
+def scenario(mode, pg, preview_only=False, schedule_only=False):
     root = Path(tempfile.mkdtemp(prefix="nodrix-recovery-test-", dir="/tmp"))
     print("RECOVERY_FIXTURE_ROOT", mode, root, flush=True)
     lives = []
@@ -320,9 +335,25 @@ def scenario(mode, pg, preview_only=False):
     old_term = signal.signal(signal.SIGTERM, interrupt)
     old_int = signal.signal(signal.SIGINT, interrupt)
     try:
-        source, source_dsn, profile, _, _ = setup(root, lives, pg, "source", mode)
+        source, source_dsn, profile, _, _ = setup(root, lives, pg, "source", mode, schedule=not preview_only)
         if interrupted:
             raise fixture.FixtureInterrupted(interrupted)
+        if schedule_only:
+            env = os.environ.copy()
+            env["NODRIX_TEST_RECOVERY_SCHEDULE_DSN"] = source_dsn.replace(
+                "dbname=nodrix_stage_b_test_recovery_source",
+                "dbname=nodrix_stage_b_test_recovery_schedule", 1)
+            env.pop("NODRIX_TEST_RECOVERY_NATIVE_SERVICE", None)
+            env.pop("NODRIX_TEST_RECOVERY_NATIVE_SERVICE_FILE", None)
+            if profile:
+                env["NODRIX_TEST_RECOVERY_NATIVE_SERVICE"] = "fixture-native"
+                env["NODRIX_TEST_RECOVERY_NATIVE_SERVICE_FILE"] = str(profile)
+            env["LC_ALL"] = "C"
+            run_recovery_tests(source, lives, env, ["TestNativeControllerBackupSchedule"], ["./cmd/nodrix"])
+            if interrupted:
+                raise fixture.FixtureInterrupted(interrupted)
+            print("RECOVERY_SCHEDULE_ACCEPTANCE_PASS", mode, flush=True)
+            return
         target, target_dsn, _, target_env, target_port = setup(root, lives, pg, "target", destination_tls=mode == "tls")
         if interrupted:
             raise fixture.FixtureInterrupted(interrupted)
@@ -372,18 +403,12 @@ def scenario(mode, pg, preview_only=False):
                  "TestRestoreClusterConcurrentCatalog"]
         packages = ["./internal/controller", "./cmd/nodrix"]
         if not preview_only:
-            tests += ["TestNativeDumpTransportPolicy", "TestControllerAgentPostgresTLS"]
+            env["NODRIX_TEST_RECOVERY_SCHEDULE_DSN"] = source_dsn.replace(
+                "dbname=nodrix_stage_b_test_recovery_source",
+                "dbname=nodrix_stage_b_test_recovery_schedule", 1)
+            tests += ["TestNativeControllerBackupSchedule", "TestNativeDumpTransportPolicy", "TestControllerAgentPostgresTLS"]
             packages.append("./internal/agent")
-        p = subprocess.Popen(["go", "test", "-v", "-count=1", "-run",
-                              "^(" + "|".join(tests) + ")$", *packages], env=env)
-        source.children["go-recovery"] = p
-        while p.poll() is None:
-            source.check()
-            target.check()
-            time.sleep(.2)
-        del source.children["go-recovery"]
-        if p.returncode:
-            raise RuntimeError("native recovery integration exit=" + str(p.returncode))
+        run_recovery_tests(source, lives, env, tests, packages)
         if interrupted:
             raise fixture.FixtureInterrupted(interrupted)
         protected = checked(str(pg / "psql"), "-X", "-At", "-v", "ON_ERROR_STOP=1",
@@ -414,13 +439,17 @@ def main():
         raise RuntimeError("run with assertions as an unprivileged worker")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", choices=("socket", "tls", "both"), default="both")
-    parser.add_argument("--preview-only", action="store_true",
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--preview-only", action="store_true",
                         help="run affected catalog/preview tests, not native database restore matrix")
+    scope.add_argument("--schedule-only", action="store_true",
+                       help="qualify scheduled native backup and Controller restart without repeating restore")
     args = parser.parse_args()
     pg = Path(checked("pg_config", "--bindir").decode().strip())
     for mode in ("socket", "tls") if args.source == "both" else (args.source,):
-        scenario(mode, pg, args.preview_only)
-    print("RECOVERY_PREVIEW_ACCEPTANCE_COMPLETE" if args.preview_only else "RECOVERY_ACCEPTANCE_COMPLETE", flush=True)
+        scenario(mode, pg, args.preview_only, args.schedule_only)
+    print("RECOVERY_SCHEDULE_ACCEPTANCE_COMPLETE" if args.schedule_only else
+          "RECOVERY_PREVIEW_ACCEPTANCE_COMPLETE" if args.preview_only else "RECOVERY_ACCEPTANCE_COMPLETE", flush=True)
 
 
 if __name__ == "__main__":

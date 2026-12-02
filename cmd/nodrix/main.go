@@ -60,6 +60,7 @@ type controllerConfig struct {
 	RequestBytes       int64           `json:"request_bytes"`
 	RequestTimeout     duration        `json:"request_timeout"`
 	TelemetryRetention json.RawMessage `json:"telemetry_retention,omitempty"`
+	BackupSchedules    json.RawMessage `json:"backup_schedules,omitempty"`
 }
 type backhaulConfig struct {
 	Binary          string   `json:"binary"`
@@ -318,12 +319,31 @@ func runController(ctx context.Context, path string) error {
 	defer tcp.Close()
 	remote := &http.Server{Handler: bound(s.Remote(time.Duration(c.RequestTimeout)), c.RequestBytes), ReadHeaderTimeout: time.Duration(c.RequestTimeout), ReadTimeout: time.Duration(c.RequestTimeout), WriteTimeout: time.Duration(c.RequestTimeout)}
 	slog.Info("controller ready", "epoch", c.Epoch, "address", c.Listen, "local_socket", c.Socket)
-	var worker func(context.Context)
+	var workers []func(context.Context)
 	retention, err := parseRetention(c.TelemetryRetention, time.Duration(c.RequestTimeout))
 	if err != nil {
 		slog.Warn("telemetry retention disabled", "epoch", c.Epoch, "error", err.Error())
 	} else if retention != nil {
-		worker = func(ctx context.Context) { s.RunTelemetryRetention(ctx, *retention) }
+		workers = append(workers, func(ctx context.Context) { s.RunTelemetryRetention(ctx, *retention) })
+	}
+	schedules, err := parseBackupSchedules(c.BackupSchedules)
+	if err != nil {
+		slog.Warn("backup schedules disabled", "epoch", c.Epoch, "error", err.Error())
+	} else {
+		for _, schedule := range schedules {
+			workers = append(workers, func(ctx context.Context) { s.RunBackupSchedule(ctx, schedule, runtime.material) })
+		}
+	}
+	var worker func(context.Context)
+	if len(workers) != 0 {
+		worker = func(ctx context.Context) {
+			var wg sync.WaitGroup
+			for _, run := range workers {
+				wg.Add(1)
+				go func() { defer wg.Done(); run(ctx) }()
+			}
+			wg.Wait()
+		}
 	}
 	return serve(ctx, []running{{admin, l}, {remote, tls.NewListener(tcp, t)}}, worker)
 }
