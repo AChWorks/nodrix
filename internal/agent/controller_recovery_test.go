@@ -11,12 +11,15 @@ import (
 	"encoding/pem"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -365,7 +368,8 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 		}
 	}
 	restoreStart := time.Now()
-	outcome, err := controller.RestoreRecoveryDatabase(ctx, archive, restoreInput)
+	record := filepath.Join(dir, "successful-operation")
+	outcome, err := controller.RestoreRecoveryDatabaseRecorded(ctx, archive, restoreInput, record)
 	if err != nil || outcome.State != controller.RestoreIdentityVerified || outcome.NativeExitCode == nil ||
 		*outcome.NativeExitCode != 0 || outcome.RestoredEpoch != verified.Snapshot.Epoch ||
 		outcome.RestoredSchemaVersion != verified.Snapshot.SchemaVersion ||
@@ -379,7 +383,14 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 		outcome.After.Connection.ChannelBinding != "require") {
 		t.Fatal("selected TLS destination evidence mismatch")
 	}
+	recorded, observation, err := controller.ReconcileRestoreOperation(ctx, record, targetConfig)
+	if err != nil || recorded.State != controller.RestoreIdentityVerified || recorded.Intent == nil ||
+		recorded.Completion == nil || observation.State != controller.RestoreIdentityMatches ||
+		!reflect.DeepEqual(recorded.Intent.Source, verified) || recorded.Intent.Target.DatabaseOID != preview.Target.DatabaseOID {
+		t.Fatal("durable successful restore record or independent observation mismatch", err)
+	}
 	t.Logf("RECOVERY_NATIVE_EXECUTION_PASS target_tls=%t identity_verified=true", tlsDestination)
+	t.Log("RECOVERY_OPERATION_REOPEN_SUCCESS_PASS")
 	t.Log("RECOVERY_NATIVE_STAGING_PASS")
 	after := databaseContent(t, ctx, target)
 	for name, want := range before {
@@ -564,6 +575,38 @@ func testNativeRestoreFailureBoundaries(t *testing.T, ctx context.Context, archi
 		}
 		input := base
 		input.Target, input.Expected = cfg, plan
+		if suffix == "rollback" {
+			// Obstruct atomic intent publication after the dedicated
+			// destination connection begins. The executor must not
+			// launch the native tool without the durable intent.
+			blockedPath := filepath.Join(dir, "obstructed-operation")
+			blocked := input
+			blocked.Target = cfg.Copy()
+			dial := blocked.Target.DialFunc
+			blocked.Target.DialFunc = func(ctx context.Context, network, address string) (net.Conn, error) {
+				if err := os.Mkdir(filepath.Join(blockedPath, "intent.json"), 0700); err != nil {
+					return nil, err
+				}
+				return dial(ctx, network, address)
+			}
+			marker := filepath.Join(dir, "obstructed-native-started")
+			blocked.Native.Executable = filepath.Join(dir, "obstructed-native")
+			if err := os.WriteFile(blocked.Native.Executable, []byte("#!/bin/sh\n: > "+shellValue(marker)+"\nexit 9\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			result, err := controller.RestoreRecoveryDatabaseRecorded(ctx, archive, blocked, blockedPath)
+			if err == nil || result.State != controller.RestoreNotStarted ||
+				diagnostic.Describe(err).Stage != "recovery.operation.publish_event" {
+				t.Fatal("failed durable intent publication reached native execution", err)
+			}
+			if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("native executable launched without durable intent")
+			}
+			if _, err := controller.ReadRestoreOperation(blockedPath); err == nil {
+				t.Fatal("foreign event shape accepted")
+			}
+			t.Log("RECOVERY_OPERATION_WRITE_AHEAD_FAILURE_PASS")
+		}
 		if suffix == "uncertain" {
 			// A process claiming success without producing the restored
 			// identity must not be reported as a verified restore.
@@ -573,12 +616,17 @@ func testNativeRestoreFailureBoundaries(t *testing.T, ctx context.Context, archi
 			}
 			check := input
 			check.Native.Executable = fake
-			unverified, err := controller.RestoreRecoveryDatabase(ctx, archive, check)
+			unverifiedRecord := filepath.Join(dir, "unverified-operation")
+			unverified, err := controller.RestoreRecoveryDatabaseRecorded(ctx, archive, check, unverifiedRecord)
 			if err == nil || unverified.State != controller.RestoreUnverified ||
 				unverified.NativeExitCode == nil || *unverified.NativeExitCode != 0 ||
 				unverified.After == nil || unverified.After.ControllerIdentityRelation ||
 				diagnostic.Describe(err).Stage != "recovery.restore.verify_target" {
 				t.Fatal("native process exit zero was mistaken for verified restore", err)
+			}
+			prior, observation, err := controller.ReconcileRestoreOperation(ctx, unverifiedRecord, cfg)
+			if err != nil || prior.State != controller.RestoreUnverified || observation.State != controller.RestoreIdentityAbsent {
+				t.Fatal("unverified operation was promoted", err)
 			}
 			t.Log("RECOVERY_RESTORE_UNVERIFIED_SUCCESS_PASS")
 			// A real successful pg_restore whose wrapper loses the
@@ -591,7 +639,8 @@ func testNativeRestoreFailureBoundaries(t *testing.T, ctx context.Context, archi
 			}
 			input.Native.Executable = wrapper
 		}
-		outcome, err := controller.RestoreRecoveryDatabase(ctx, archive, input)
+		record := filepath.Join(dir, suffix+"-operation")
+		outcome, err := controller.RestoreRecoveryDatabaseRecorded(ctx, archive, input, record)
 		if err == nil || outcome.State != controller.RestoreOutcomeUnknown ||
 			outcome.NativeExitCode == nil || *outcome.NativeExitCode == 0 || outcome.After != nil {
 			t.Fatal("failed execution reported rollback or success", err)
@@ -600,6 +649,32 @@ func testNativeRestoreFailureBoundaries(t *testing.T, ctx context.Context, archi
 		if !errors.As(err, &exit) {
 			t.Fatal("protected native causal error not retained")
 		}
+		// Read a fresh observation without modifying the immutable
+		// uncertain completion or using any archived credentials.
+		recorded, obs, reconcileErr := controller.ReconcileRestoreOperation(ctx, record, cfg)
+		expected := controller.RestoreIdentityAbsent
+		if suffix == "uncertain" {
+			expected = controller.RestoreIdentityMatches
+		}
+		if reconcileErr != nil || recorded.State != controller.RestoreOutcomeUnknown ||
+			recorded.Completion == nil || recorded.Completion.NativeExitCode == nil ||
+			*recorded.Completion.NativeExitCode != *outcome.NativeExitCode || obs.State != expected {
+			t.Fatal("recorded uncertain result or reconciliation mismatch", reconcileErr)
+		}
+		encoded, err := json.Marshal(recorded)
+		if err != nil || bytes.Contains(encoded, []byte("fixture-native-rollback-sentinel")) ||
+			(cfg.Password != "" && bytes.Contains(encoded, []byte(cfg.Password))) {
+			t.Fatal("private diagnostic or credential in record")
+		}
+		other, wrongObs, err := controller.ReconcileRestoreOperation(ctx, record, base.Target)
+		if err != nil || other.State != controller.RestoreOutcomeUnknown || wrongObs.State != controller.RestoreTargetDifferent || wrongObs.Epoch != "" {
+			t.Fatal("wrong database was accepted or its identity read", err)
+		}
+		again, err := controller.ReadRestoreOperation(record)
+		if err != nil || !reflect.DeepEqual(recorded, again) {
+			t.Fatal("reconciliation rewrote uncertain record", err)
+		}
+		t.Log("RECOVERY_OPERATION_UNCERTAIN_RECONCILIATION_PASS", suffix)
 		conn, err := pgx.ConnectConfig(ctx, cfg)
 		if err != nil {
 			t.Fatal(diagnostic.Wrap("fixture.restore.failure_recheck", err))
@@ -623,6 +698,7 @@ func testNativeRestoreFailureBoundaries(t *testing.T, ctx context.Context, archi
 		}
 		conn.Close(ctx)
 	}
+	testInterruptedRecordedRestore(t, ctx, archive, dir, base, before, schema)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -632,4 +708,106 @@ func testNativeRestoreFailureBoundaries(t *testing.T, ctx context.Context, archi
 			t.Fatal("restore retained task-owned private scratch")
 		}
 	}
+}
+
+// The self-contained private fixture runs a separate Go test process
+// only for the crash boundary. Its actual native restore finishes, then
+// the wrapper kills that exact disposable parent before result publication.
+// This proves process loss after real commit, not a host power loss.
+func testInterruptedRecordedRestore(t *testing.T, ctx context.Context, archive, dir string, base controller.RestoreDatabaseInput, before map[string]tableSnapshot, schema []string) {
+	t.Helper()
+	dsn := os.Getenv("NODRIX_TEST_RECOVERY_RESTORE_INTERRUPTED_DSN")
+	if dsn == "" {
+		return
+	}
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil || cfg.Database != "nodrix_stage_b_test_recovery_restore_interrupted" ||
+		cfg.Host != base.Target.Host || cfg.Port != base.Target.Port || cfg.User != base.Target.User ||
+		len(cfg.Fallbacks) != 0 || (cfg.TLSConfig == nil) != (base.Target.TLSConfig == nil) ||
+		(cfg.TLSConfig != nil && (cfg.TLSConfig.InsecureSkipVerify || cfg.ChannelBinding != "require")) {
+		t.Fatal("requires dedicated independent interruption fixture")
+	}
+	crashDir, err := os.MkdirTemp(dir, "interrupted-worker-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(crashDir)
+	// Child writes only inside its private directory and authenticates
+	// through the independently selected fixture config. No DSN in argv.
+	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestInterruptedRecordedRestoreChild$")
+	child.Env = append(os.Environ(),
+		"NODRIX_TEST_RESTORE_CHILD_DIR="+crashDir,
+		"NODRIX_TEST_RESTORE_CHILD_ARCHIVE="+archive,
+		"NODRIX_TEST_RESTORE_CHILD_DSN="+dsn,
+		"NODRIX_TEST_RESTORE_CHILD_NATIVE="+base.Native.Executable,
+		"NODRIX_TEST_RESTORE_CHILD_SERVICE="+base.Native.Service,
+		"NODRIX_TEST_RESTORE_CHILD_SERVICE_FILE="+base.Native.ServiceFile)
+	// The fixture does not expose arbitrary child output or credentials.
+	err = child.Run()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		t.Fatal("disposable child did not terminate by signal")
+	}
+	status, ok := exit.Sys().(syscall.WaitStatus)
+	if !ok || !status.Signaled() || status.Signal() != syscall.SIGKILL {
+		t.Fatal("unexpected child termination")
+	}
+	record := filepath.Join(crashDir, "operation")
+	prior, obs, err := controller.ReconcileRestoreOperation(ctx, record, cfg)
+	if err != nil || prior.State != controller.RestoreOutcomeUnknown || prior.Intent == nil || prior.Completion != nil ||
+		obs.State != controller.RestoreIdentityMatches {
+		t.Fatal("interrupted execution lost intent or fabricated completion", err)
+	}
+	conn, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(diagnostic.Wrap("fixture.interrupted.recheck", err))
+	}
+	defer conn.Close(ctx)
+	if !reflect.DeepEqual(databaseContent(t, ctx, conn), before) || !reflect.DeepEqual(databaseSchemaEvidence(t, ctx, conn), schema) {
+		t.Fatal("interrupted native operation did not actually commit exact data")
+	}
+	entries, err := os.ReadDir(crashDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(entries, func(e os.DirEntry) bool { return strings.HasPrefix(e.Name(), "nodrix-native-restore-") && e.IsDir() }) {
+		t.Fatal("expected crash-retained scratch not found")
+	}
+	t.Log("RECOVERY_OPERATION_PROCESS_LOSS_AFTER_COMMIT_PASS")
+}
+
+func TestInterruptedRecordedRestoreChild(t *testing.T) {
+	dir := os.Getenv("NODRIX_TEST_RESTORE_CHILD_DIR")
+	if dir == "" {
+		t.Skip("disposable interruption subprocess only")
+	}
+	cfg, err := pgx.ParseConfig(os.Getenv("NODRIX_TEST_RESTORE_CHILD_DSN"))
+	if err != nil || cfg.Database != "nodrix_stage_b_test_recovery_restore_interrupted" ||
+		(!filepath.IsAbs(cfg.Host) && cfg.Host != "127.0.0.1") || len(cfg.Fallbacks) != 0 {
+		t.Fatal("invalid private interruption target")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	archive := os.Getenv("NODRIX_TEST_RESTORE_CHILD_ARCHIVE")
+	plan, err := controller.PreviewRecoveryTarget(ctx, archive, cfg)
+	if err != nil || plan.Target == nil || plan.Target.NonSystemRelations != 0 || plan.Target.ControllerIdentityRelation {
+		t.Fatal("invalid private interruption preview", err)
+	}
+	native := os.Getenv("NODRIX_TEST_RESTORE_CHILD_NATIVE")
+	if !filepath.IsAbs(native) {
+		t.Fatal("explicit native fixture executable required")
+	}
+	wrapper := filepath.Join(dir, "interrupted-native")
+	// The shell is a direct child of this Go test process. Verify its
+	// parent identity before running the native tool or sending a signal.
+	// Only a successful real commit reaches the deliberate parent kill.
+	pid := strconv.Itoa(os.Getpid())
+	body := "#!/bin/sh\n[ \"$PPID\" = " + pid + " ] || exit 91\n" + shellValue(native) + " \"$@\" || exit $?\nkill -KILL " + pid + "\n"
+	if err := os.WriteFile(wrapper, []byte(body), 0700); err != nil {
+		t.Fatal(err)
+	}
+	input := controller.RestoreDatabaseInput{Expected: plan, Target: cfg, ScratchParent: dir,
+		Native: controller.NativeDumpProfile{Executable: wrapper, Service: os.Getenv("NODRIX_TEST_RESTORE_CHILD_SERVICE"), ServiceFile: os.Getenv("NODRIX_TEST_RESTORE_CHILD_SERVICE_FILE")}}
+	_, err = controller.RestoreRecoveryDatabaseRecorded(ctx, archive, input, filepath.Join(dir, "operation"))
+	t.Fatal("interruption child unexpectedly returned", err)
 }
