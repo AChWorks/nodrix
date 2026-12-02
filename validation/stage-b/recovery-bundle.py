@@ -162,7 +162,7 @@ def setup(root, lives, pg, name, source_mode=None, destination_tls=False, schedu
                 "CREATE DATABASE fixture_unrelated_db OWNER fixture_unrelated TABLESPACE fixture_unrelated_space;\n")
     if not source_mode:
         if history:
-            for suffix in ("full", "compact"):
+            for suffix in ("full", "compact", "repeat"):
                 sql += f"CREATE DATABASE nodrix_stage_b_test_recovery_history_{suffix} OWNER fixture_app;\n"
         # A named role exists at both ends but has different attributes.
         # Advisory comparison must notice the difference without blocking
@@ -377,7 +377,7 @@ def scenario(mode, pg, preview_only=False, schedule_only=False, history_only=Fal
             env["NODRIX_TEST_RECOVERY_HISTORY_SOURCE_DSN"] = source_dsn.replace(
                 "dbname=nodrix_stage_b_test_recovery_source",
                 "dbname=nodrix_stage_b_test_recovery_history_source", 1)
-            for suffix in ("full", "compact"):
+            for suffix in ("full", "compact", "repeat"):
                 env["NODRIX_TEST_RECOVERY_HISTORY_" + suffix.upper() + "_DSN"] = execution_dsn.replace(
                     "dbname=nodrix_stage_b_test_recovery_restore",
                     "dbname=nodrix_stage_b_test_recovery_history_" + suffix, 1)

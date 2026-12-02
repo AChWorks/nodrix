@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/AChWorks/nodrix/internal/recovery"
 	"github.com/jackc/pgx/v5"
@@ -37,8 +38,8 @@ func testNativeBackupHistoryScope(t *testing.T, ctx context.Context, cert tls.Ce
 		}
 		return cfg
 	}
-	sourceCfg, fullCfg, compactCfg := fixtureConfig("source"), fixtureConfig("full"), fixtureConfig("compact")
-	for _, cfg := range []*pgx.ConnConfig{fullCfg, compactCfg} {
+	sourceCfg, fullCfg, compactCfg, repeatCfg := fixtureConfig("source"), fixtureConfig("full"), fixtureConfig("compact"), fixtureConfig("repeat")
+	for _, cfg := range []*pgx.ConnConfig{fullCfg, compactCfg, repeatCfg} {
 		if cfg.Host == sourceCfg.Host && cfg.Port == sourceCfg.Port {
 			t.Fatal("independent destination cluster required")
 		}
@@ -56,7 +57,7 @@ func testNativeBackupHistoryScope(t *testing.T, ctx context.Context, cert tls.Ce
 		}
 		return c
 	}
-	source, full, compact := openEmpty(sourceCfg), openEmpty(fullCfg), openEmpty(compactCfg)
+	source, full, compact, repeated := openEmpty(sourceCfg), openEmpty(fullCfg), openEmpty(compactCfg), openEmpty(repeatCfg)
 	s, err := controller.Open(ctx, sourceCfg.ConnString(), epoch)
 	if err != nil {
 		t.Fatal("source store", err)
@@ -139,6 +140,43 @@ func testNativeBackupHistoryScope(t *testing.T, ctx context.Context, cert tls.Ce
 		}
 	}
 	conflict(s, pruned)
+	// A status-only stream legitimately has no accepted head or proof.
+	empty := first
+	empty.Stream, empty.Sequence, empty.PayloadSHA256, empty.Observation = "status-only", 0, "", nil
+	publish(s, empty)
+	material := recoveryFixtureMaterial(t, dir, epoch, sourceCfg.ConnString(), cert, ca)
+	material.References = []recovery.ExternalReference{{Scope: recovery.ReferenceDatabaseConnection, Locator: "fixture-private-reference"}}
+	native := controller.NativeDumpProfile{Service: os.Getenv("NODRIX_TEST_RECOVERY_NATIVE_SERVICE"), ServiceFile: os.Getenv("NODRIX_TEST_RECOVERY_NATIVE_SERVICE_FILE")}
+	options := controller.BackupOptions{Native: native, HistoryScope: recovery.WithoutTelemetryHistory}
+	rejectCompact := func(name string, store *controller.Store, db *pgx.Conn, m recovery.Material, native controller.NativeDumpProfile, fullAvailable bool) {
+		t.Helper()
+		before := databaseContent(t, ctx, db)
+		path := filepath.Join(dir, name+"-rejected.zip")
+		_, err := store.CreateRecoveryBundle(ctx, path, m, controller.BackupOptions{Native: native, HistoryScope: recovery.WithoutTelemetryHistory})
+		if d := diagnostic.Describe(err); err == nil || d.Stage != "recovery.history.head_proof" || d.Class != "conflict" {
+			t.Fatal("compact proof conflict expected", name, d)
+		}
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("invalid compact archive published", name)
+		}
+		if fullAvailable {
+			path := filepath.Join(dir, name+"-full.zip")
+			full, err := store.CreateRecoveryBundle(ctx, path, m, controller.BackupOptions{Native: native})
+			if err != nil || full.DatabaseScope != string(recovery.FullDatabase) {
+				t.Fatal("full backup unavailable", name, diagnostic.Describe(err))
+			}
+			if inspected, err := recovery.Inspect(ctx, path); err != nil || !reflect.DeepEqual(full, inspected) {
+				t.Fatal("full archive verification", name, diagnostic.Describe(err))
+			}
+		}
+		if !reflect.DeepEqual(before, databaseContent(t, ctx, db)) {
+			t.Fatal("proof validation mutated source", name)
+		}
+	}
+	// Inject valid-format but incorrect digest BEFORE the actual legacy
+	// migration. Copying metadata alone must never qualify this head.
+	wrongDigest := protocol.Digest([]byte("contradictory-fixture-payload"))
+	execSource("UPDATE telemetry_observations SET payload_sha256=$1 WHERE stream=$2 AND sequence=$3", wrongDigest, pending.Stream, pending.Sequence)
 	// Exercise the actual one-time migration on populated pre-proof data.
 	s.Close()
 	execSource("ALTER TABLE telemetry_streams DROP COLUMN retained_head_sha256,DROP COLUMN retained_head_sequence")
@@ -149,9 +187,19 @@ func testNativeBackupHistoryScope(t *testing.T, ctx context.Context, cert tls.Ce
 	var digest *string
 	var sequence *int64
 	if err := source.QueryRow(ctx, "SELECT retained_head_sha256,retained_head_sequence FROM telemetry_streams WHERE stream=$1", pending.Stream).Scan(&digest, &sequence); err != nil ||
-		digest == nil || *digest != pending.PayloadSHA256 || sequence == nil || *sequence != pending.Sequence {
-		t.Fatal("legacy migration did not retain exact head proof", err)
+		digest == nil || *digest != wrongDigest || sequence == nil || *sequence != pending.Sequence {
+		t.Fatal("legacy migration did not copy stored head metadata", err)
 	}
+	rejectCompact("legacy-contradiction", s, source, material, native, true)
+	// Fixture-only reconciliation; the product must not rewrite either
+	// field, fabricate a replacement proof or publish a compact archive.
+	execSource("UPDATE telemetry_observations SET payload_sha256=$1 WHERE stream=$2 AND sequence=$3", pending.PayloadSHA256, pending.Stream, pending.Sequence)
+	execSource("UPDATE telemetry_streams SET retained_head_sha256=$1 WHERE stream=$2", pending.PayloadSHA256, pending.Stream)
+	// A payload change after migration leaves both digest columns equal,
+	// but invalidates the same independent byte-integrity obligation.
+	execSource("UPDATE telemetry_observations SET payload=$1 WHERE stream=$2 AND sequence=$3", []byte(first.Observation), pending.Stream, pending.Sequence)
+	rejectCompact("matching-stored-digests", s, source, material, native, false)
+	execSource("UPDATE telemetry_observations SET payload=$1 WHERE stream=$2 AND sequence=$3", []byte(pending.Observation), pending.Stream, pending.Sequence)
 	if err := source.QueryRow(ctx, "SELECT retained_head_sha256,retained_head_sequence FROM telemetry_streams WHERE stream=$1", pruned.Stream).Scan(&digest, &sequence); err != nil || digest != nil || sequence != nil {
 		t.Fatal("legacy migration invented pruned proof", err)
 	}
@@ -165,36 +213,26 @@ func testNativeBackupHistoryScope(t *testing.T, ctx context.Context, cert tls.Ce
 	execSource("INSERT INTO incident_policy_revisions VALUES('fixture','v1','{}','fixture')")
 	execSource(`INSERT INTO incident_domains VALUES('fixture','v1','fixture-domain','{}',1,1,convert_to('{"ActiveID":"fixture-active","ActiveState":"opened","EventSequence":1}','UTF8'))`)
 	execSource(`INSERT INTO incident_transitions VALUES('fixture','v1','fixture-domain',1,convert_to('{"IncidentID":"fixture-active","State":"opened"}','UTF8'))`)
-	material := recoveryFixtureMaterial(t, dir, epoch, sourceCfg.ConnString(), cert, ca)
-	material.References = []recovery.ExternalReference{{Scope: recovery.ReferenceDatabaseConnection, Locator: "fixture-private-reference"}}
-	native := controller.NativeDumpProfile{Service: os.Getenv("NODRIX_TEST_RECOVERY_NATIVE_SERVICE"), ServiceFile: os.Getenv("NODRIX_TEST_RECOVERY_NATIVE_SERVICE_FILE")}
-	options := controller.BackupOptions{Native: native, HistoryScope: recovery.WithoutTelemetryHistory}
 	// A damaged retained head proof must not silently omit the required
 	// retry evidence. Full backup remains supported without that check.
 	execSource("UPDATE telemetry_streams SET retained_head_sha256=NULL WHERE stream=$1", pending.Stream)
-	rejected := filepath.Join(dir, "unproven.zip")
-	if _, err := s.CreateRecoveryBundle(ctx, rejected, material, options); err == nil {
-		t.Fatal("inconsistent proof silently omitted")
-	}
-	if _, err := os.Stat(rejected); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("invalid compact archive published")
-	}
+	rejectCompact("unproven", s, source, material, native, false)
 	execSource("UPDATE telemetry_streams SET retained_head_sha256=$1 WHERE stream=$2", pending.PayloadSHA256, pending.Stream)
 	before := databaseContent(t, ctx, source)
 	schema := databaseSchemaEvidence(t, ctx, source)
-	if before["telemetry_observations"].Rows != 2 || before["telemetry_streams"].Rows != 2 {
+	if before["telemetry_observations"].Rows != 2 || before["telemetry_streams"].Rows != 3 {
 		t.Fatal("fixture history", before)
+	}
+	targetNative := controller.NativeDumpProfile{}
+	if file := os.Getenv("NODRIX_TEST_RECOVERY_PREVIEW_NATIVE_FILE"); file != "" {
+		targetNative.Service = "fixture-target-native"
+		targetNative.ServiceFile = file
 	}
 	restore := func(path string, cfg *pgx.ConnConfig, expected recovery.Manifest) {
 		t.Helper()
 		preview, err := controller.PreviewRecoveryTarget(ctx, path, cfg)
 		if err != nil || !reflect.DeepEqual(preview.Source, expected) || preview.Target == nil {
 			t.Fatal("restore preview", err)
-		}
-		targetNative := controller.NativeDumpProfile{}
-		if file := os.Getenv("NODRIX_TEST_RECOVERY_PREVIEW_NATIVE_FILE"); file != "" {
-			targetNative.Service = "fixture-target-native"
-			targetNative.ServiceFile = file
 		}
 		result, err := controller.RestoreRecoveryDatabase(ctx, path, controller.RestoreDatabaseInput{Expected: preview, Target: cfg, ScratchParent: dir, Native: targetNative})
 		if err != nil || result.State != controller.RestoreIdentityVerified || !reflect.DeepEqual(result.Source, expected) {
@@ -306,6 +344,57 @@ func testNativeBackupHistoryScope(t *testing.T, ctx context.Context, cert tls.Ce
 		t.Fatal("reopen restored Store", err)
 	}
 	defer restored.Close()
+	// Re-export actual compact-restored state. A LEFT JOIN must inspect
+	// independent proof even when no raw head remains. Null/null is
+	// legitimate for pruned or status-only streams; a proof on an empty
+	// accepted frontier is not.
+	repeatMaterial := recoveryFixtureMaterial(t, dir, epoch, compactCfg.ConnString(), cert, ca)
+	repeatMaterial.References = material.References
+	execRestored := func(q string, args ...any) {
+		t.Helper()
+		if _, err := compact.Exec(ctx, q, args...); err != nil {
+			t.Fatal("restored fixture SQL", err)
+		}
+	}
+	setProof := func(stream string, seq any, digest any) {
+		t.Helper()
+		execRestored("UPDATE telemetry_streams SET retained_head_sequence=$1,retained_head_sha256=$2 WHERE stream=$3", seq, digest, stream)
+	}
+	for _, tc := range []struct {
+		name   string
+		seq    any
+		digest any
+	}{
+		{"absent-sequence", nil, pending.PayloadSHA256},
+		{"absent-digest", pending.Sequence, nil},
+		{"malformed-digest", pending.Sequence, "not-a-digest"},
+		{"wrong-sequence", pending.Sequence + 1, pending.PayloadSHA256},
+	} {
+		setProof(pending.Stream, tc.seq, tc.digest)
+		rejectCompact(tc.name, restored, compact, repeatMaterial, targetNative, tc.name == "absent-sequence")
+	}
+	setProof(pending.Stream, pending.Sequence, pending.PayloadSHA256)
+	setProof(empty.Stream, int64(0), pending.PayloadSHA256)
+	rejectCompact("zero-frontier-proof", restored, compact, repeatMaterial, targetNative, false)
+	setProof(empty.Stream, nil, nil)
+	repeatBefore := databaseContent(t, ctx, compact)
+	repeatPath := filepath.Join(dir, "repeat-compact.zip")
+	repeatManifest, err := restored.CreateRecoveryBundle(ctx, repeatPath, repeatMaterial, controller.BackupOptions{Native: targetNative, HistoryScope: recovery.WithoutTelemetryHistory})
+	if err != nil || repeatManifest.Version != recovery.HistoryFormatVersion || repeatManifest.Snapshot.OmittedTelemetryObservations == nil || *repeatManifest.Snapshot.OmittedTelemetryObservations != 0 {
+		t.Fatal("valid omitted head re-export", diagnostic.Describe(err))
+	}
+	restore(repeatPath, repeatCfg, repeatManifest)
+	if !reflect.DeepEqual(repeatBefore, databaseContent(t, ctx, repeated)) || !reflect.DeepEqual(repeatBefore, databaseContent(t, ctx, compact)) || !reflect.DeepEqual(schema, databaseSchemaEvidence(t, ctx, repeated)) {
+		t.Fatal("repeat compact restore changed required state")
+	}
+	repeatedStore, err := controller.Open(ctx, repeatCfg.ConnString(), epoch)
+	if err != nil {
+		t.Fatal("reopen repeat compact restore", diagnostic.Describe(err))
+	}
+	defer repeatedStore.Close()
+	// Verify the actual pending SQLite publication survives BOTH restores
+	// without resurrecting history, then ordinary intake/pruning on the
+	// twice-restored Store using the existing assertions below.
 	sp = openSpool()
 	retry, fresh, send, err := sp.prepareDelivery(ctx, protocol.TelemetryPosition{})
 	if err != nil || fresh || !send || !reflect.DeepEqual(retry, pending) {
@@ -322,28 +411,36 @@ func testNativeBackupHistoryScope(t *testing.T, ctx context.Context, cert tls.Ce
 	conflict(restored, first)
 	conflict(restored, pruned)
 	publish(restored, retry)
+	if err := compact.QueryRow(ctx, "SELECT count(*) FROM telemetry_observations").Scan(&rawCount); err != nil || rawCount != 0 {
+		t.Fatal("first compact retry resurrected history", err)
+	}
+	conflict(repeatedStore, wrong)
+	conflict(repeatedStore, first)
+	conflict(repeatedStore, pruned)
+	publish(repeatedStore, retry)
 	if err := sp.completeDelivery(ctx, retry.TelemetryPosition); err != nil {
 		t.Fatal(err)
 	}
-	if err := compact.QueryRow(ctx, "SELECT count(*) FROM telemetry_observations").Scan(&rawCount); err != nil || rawCount != 0 {
+	if err := repeated.QueryRow(ctx, "SELECT count(*) FROM telemetry_observations").Scan(&rawCount); err != nil || rawCount != 0 {
 		t.Fatal("retry resurrected omitted history", err)
 	}
 	next := prepare("after-recovery")
-	publish(restored, next)
+	publish(repeatedStore, next)
 	if err := sp.completeDelivery(ctx, next.TelemetryPosition); err != nil {
 		t.Fatal(err)
 	}
-	if err := compact.QueryRow(ctx, "SELECT count(*) FROM telemetry_observations").Scan(&rawCount); err != nil || rawCount != 1 {
+	if err := repeated.QueryRow(ctx, "SELECT count(*) FROM telemetry_observations").Scan(&rawCount); err != nil || rawCount != 1 {
 		t.Fatal("new history not admitted", err)
 	}
-	if n, err := restored.PruneTelemetryBatch(ctx, time.Now().Add(time.Hour), 10); err != nil || n != 1 {
+	if n, err := repeatedStore.PruneTelemetryBatch(ctx, time.Now().Add(time.Hour), 10); err != nil || n != 1 {
 		t.Fatal("post-restore ordinary prune", n, err)
 	}
-	conflict(restored, next)
-	conflict(restored, pending)
+	conflict(repeatedStore, next)
+	conflict(repeatedStore, pending)
 	var prunedCount int64
-	if err := compact.QueryRow(ctx, "SELECT pruned_count,retained_head_sha256,retained_head_sequence FROM telemetry_streams WHERE stream=$1", pending.Stream).Scan(&prunedCount, &digest, &sequence); err != nil || prunedCount != 1 || digest != nil || sequence != nil {
+	if err := repeated.QueryRow(ctx, "SELECT pruned_count,retained_head_sha256,retained_head_sequence FROM telemetry_streams WHERE stream=$1", pending.Stream).Scan(&prunedCount, &digest, &sequence); err != nil || prunedCount != 1 || digest != nil || sequence != nil {
 		t.Fatal("ordinary pruning misaccounted omission or retained pruned head proof", err)
 	}
+	t.Log("NATIVE_HISTORY_HEAD_PROOF_INTEGRITY_PASS legacy_corruption=true actual_bytes=true absent_proof_structure=true empty_pruned=true full_available=true repeat_compact_restore=true source_unchanged=true")
 	t.Logf("NATIVE_HISTORY_SCOPE_PASS omitted=2 full_exact=true compact_required_exact=true snapshot_late_excluded=true source_unchanged=true pending_spool=true pruned_replay_conflict=true new_intake=true full_bytes=%d compact_bytes=%d", fullManifest.Components[4].Bytes, manifest.Components[4].Bytes)
 }
