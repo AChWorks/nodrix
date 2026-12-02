@@ -100,6 +100,12 @@ func TestStageOfflineManagementHistoricalFailurePreservesStage(t *testing.T) {
 		t.Fatal(err)
 	}
 	j.Close()
+	sp := openSpool(t, path, 1<<20)
+	if _, _, err := sp.Append(ctx, fixtureObservation()); err != nil {
+		sp.Close()
+		t.Fatal(err)
+	}
+	sp.Close()
 	before := fileDigest(t, path)
 	archive, stage := filepath.Join(root, "archive"), filepath.Join(root, "stage")
 	m, err := BackupOfflineState(ctx, path, "node-a", "epoch-a", archive)
@@ -107,8 +113,9 @@ func TestStageOfflineManagementHistoricalFailurePreservesStage(t *testing.T) {
 		t.Fatal("historical evidence must remain recoverable", err)
 	}
 	obs, err := StageOfflineManagement(ctx, archive, stage, m)
-	if err != nil || obs.Evidence != nil || obs.FailureStage == "" || obs.FailureClass == "" {
-		t.Fatal("failed historical observation not distinguished from staging", obs.FailureStage, obs.FailureClass, err)
+	if err != nil || obs.Evidence != nil || obs.FailureStage == "" || obs.FailureClass == "" ||
+		obs.Telemetry == nil || obs.Telemetry.Evidence == nil || obs.Telemetry.Evidence.Next.Sequence != 1 {
+		t.Fatal("failed historical observation not isolated from staging and telemetry", obs.FailureStage, obs.FailureClass, err)
 	}
 	if fileDigest(t, path) != before || fileDigest(t, filepath.Join(stage, recovery.AgentJournalMember)) != m.Components[0].SHA256 {
 		t.Fatal("invalid history lost or mutated")
@@ -122,7 +129,7 @@ func TestStageOfflineManagementHistoricalFailurePreservesStage(t *testing.T) {
 	changed.Components = append([]recovery.AgentStateComponent(nil), m.Components...)
 	changed.Components[0].SHA256 = protocol.Digest([]byte("wrong"))
 	bad := filepath.Join(root, "bad")
-	if obs, err := StageOfflineManagement(ctx, archive, bad, changed); err == nil || obs.Evidence != nil {
+	if obs, err := StageOfflineManagement(ctx, archive, bad, changed); err == nil || obs.Evidence != nil || obs.Telemetry != nil {
 		t.Fatal("unverified artifact yielded management evidence")
 	}
 	requireAbsent(t, bad)
@@ -261,6 +268,60 @@ func TestRestoredManagementCapture(t *testing.T) {
 	enqueue(lost)
 	enqueue(queued)
 	poll()
+	// Saved telemetry evidence is independent of the management journal.
+	// Node A has an exact pending publication already accepted at the
+	// snapshot; node B has a fully ACKed publication.
+	sample := fixtureObservation()
+	rawSample, err := json.Marshal(sample)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spoolA := openSpool(t, path, int64(len(rawSample)))
+	defer func() {
+		if spoolA != nil {
+			spoolA.Close()
+		}
+	}()
+	spoolB, err := OpenTelemetrySpool(ctx, filepath.Join(dir, "node-b.db"), "node-b", "epoch-a", 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if spoolB != nil {
+			spoolB.Close()
+		}
+	}()
+	publish := func(sp *TelemetrySpool, node string, ack bool) protocol.TelemetryPublication {
+		t.Helper()
+		observation := sample
+		observation.Node = node
+		if _, _, err := sp.Append(ctx, observation); err != nil {
+			t.Fatal(err)
+		}
+		p, fresh, send, err := sp.prepareDelivery(ctx, protocol.TelemetryPosition{})
+		if err != nil || !fresh || !send || p.Sequence == 0 {
+			t.Fatal("durable telemetry preparation", err)
+		}
+		position, err := s.AcceptTelemetry(ctx, node, p)
+		if err != nil || position != p.TelemetryPosition {
+			t.Fatal("native telemetry acceptance", err)
+		}
+		if ack {
+			if err := sp.completeDelivery(ctx, position); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return p
+	}
+	pending := publish(spoolA, "node-a", false)
+	publish(spoolB, "node-b", true)
+	// An independently retired stream must not be merged into the
+	// selected local spool's incarnation.
+	retired := pending
+	retired.Stream = "fixture-retired-stream"
+	if _, err := s.AcceptTelemetry(ctx, "node-a", retired); err != nil {
+		t.Fatal("retired stream evidence", err)
+	}
 	// Fixture-only TLS material, generated in memory, never printed.
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -274,12 +335,27 @@ func TestRestoredManagementCapture(t *testing.T) {
 	}
 	material := recoveryFixtureMaterial(t, dir, "epoch-a", cfg.ConnString(), tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, der)
 	options := controller.BackupOptions{Native: controller.NativeDumpProfile{Service: os.Getenv("NODRIX_TEST_RECOVERY_NATIVE_SERVICE"), ServiceFile: os.Getenv("NODRIX_TEST_RECOVERY_NATIVE_SERVICE_FILE")}}
+	if os.Getenv("NODRIX_TEST_RECOVERY_MANAGEMENT_COMPACT") == "1" {
+		options.HistoryScope = recovery.WithoutTelemetryHistory
+	}
 	start := time.Now()
 	m, err := s.CreateRecoveryBundle(ctx, filepath.Join(dir, "old-controller.zip"), material, options)
 	if err != nil {
 		t.Fatal("native backup", err)
 	}
 	writeManagementFixture(t, dir, "controller-accepted.json", m)
+	// New queue allocation evicts the accepted pending head while its
+	// independent delivery bytes remain durable. Node B receives and
+	// completes another ACK after the old Controller snapshot.
+	sample.ObservedAt = sample.ObservedAt.Add(time.Second)
+	if _, lost, err := spoolA.Append(ctx, sample); err != nil || !lost {
+		t.Fatal("pending head eviction", err)
+	}
+	publish(spoolB, "node-b", true)
+	spoolA.Close()
+	spoolA = nil
+	spoolB.Close()
+	spoolB = nil
 	// These receipts are actually persisted and ACKed *after* the old
 	// Controller snapshot, not fabricated comparison rows.
 	execute(t, j, lost, "remote", "verified")
@@ -404,9 +480,47 @@ func TestRestoredManagementObserve(t *testing.T) {
 		states["local:local-pending-take"].State != "agent_only" {
 		t.Fatal("missing or ambiguous receipt evidence", states)
 	}
+	// Full socket restore has the exact raw retained head; compact TLS
+	// restore has only the independently saved accepted-head proof.
+	tel := a.Telemetry
+	wantPending := "matching_retained_digest"
+	if accepted.DatabaseScope == string(recovery.WithoutTelemetryHistory) {
+		wantPending = "matching_saved_head_proof"
+	}
+	if tel == nil || tel.State != "compared_saved_evidence" || tel.Agent == nil || tel.Agent.Evidence == nil ||
+		len(tel.ControllerStreams) != 2 || tel.Pending == nil || tel.Pending.State != wantPending ||
+		tel.Next == nil || tel.Next.State != "above_accepted_frontier" ||
+		tel.Agent.Evidence.Pending == nil || tel.Agent.Evidence.Pending.QueueState != "not_retained" ||
+		tel.Agent.Evidence.Pending.Position.Sequence != 1 || tel.Agent.Evidence.Next.Sequence != 2 ||
+		tel.Agent.Evidence.Next.LastSequence != 2 || tel.Agent.Evidence.Next.Dropped != 1 ||
+		tel.Agent.Evidence.QueuedCount != 1 {
+		t.Fatal("saved pending and FIFO frontier not distinguished", tel)
+	}
+	var selectedStream *recovery.SavedTelemetryStream
+	for i := range tel.ControllerStreams {
+		v := &tel.ControllerStreams[i]
+		if v.Stream == tel.Agent.Evidence.Next.Stream {
+			selectedStream = v
+		}
+	}
+	if selectedStream == nil || selectedStream.AcceptedSequence != 1 || selectedStream.LastSequence != 1 || selectedStream.Dropped != 0 {
+		t.Fatal("restored stream counters altered or merged", selectedStream)
+	}
+	b := nodes["node-b"].Telemetry
+	if b == nil || b.Next == nil || b.Next.State != "status_not_regressed" || b.Pending != nil ||
+		b.Agent.Evidence.Next.Sequence != 0 || b.Agent.Evidence.Next.LastSequence != 2 ||
+		b.Agent.Evidence.QueuedCount != 0 || len(b.ControllerStreams) != 1 ||
+		b.ControllerStreams[0].AcceptedSequence != 1 {
+		t.Fatal("post-snapshot ACK position lost", b)
+	}
+	if nodes["node-orphan"].Telemetry == nil || nodes["node-orphan"].Telemetry.State != "spool_absent" ||
+		nodes["node-unreachable"].Telemetry != nil || nodes["node-revoked"].Telemetry != nil {
+		t.Fatal("missing or unselected spool semantics")
+	}
 	if !reflect.DeepEqual(before, databaseContent(t, ctx, conn)) {
 		t.Fatal("comparison changed restored native database")
 	}
+	t.Log("RESTORED_TELEMETRY_FRONTIER_PASS", accepted.DatabaseScope, wantPending)
 	for _, obs := range selected {
 		for _, c := range obs.Manifest.Components {
 			for _, suffix := range []string{"-archive", "-stage"} {
@@ -458,8 +572,83 @@ func TestRestoredManagementObserve(t *testing.T) {
 	corruptBefore := databaseContent(t, ctx, conn)
 	r3, err := controller.ObserveRestoredManagement(ctx, record, cfg, selected)
 	if err != nil || r3.Nodes[0].State != "controller_evidence_unavailable" || r3.Nodes[0].Comparison != nil ||
-		r3.Nodes[1].Comparison == nil || !reflect.DeepEqual(corruptBefore, databaseContent(t, ctx, conn)) {
+		r3.Nodes[1].Comparison == nil || r3.Nodes[0].Telemetry == nil || r3.Nodes[0].Telemetry.Pending == nil ||
+		r3.Nodes[0].Telemetry.Pending.State != wantPending ||
+		!reflect.DeepEqual(corruptBefore, databaseContent(t, ctx, conn)) {
 		t.Fatal("independent selected evidence lost or rewritten", err)
 	}
+	// Optional F1 from PR #52: use a fixture-only view to produce a
+	// genuine PostgreSQL statement error, not an application decode
+	// error. No function, runtime mutation or production schema change.
+	if _, err := conn.Exec(ctx, `ALTER TABLE public.jobs RENAME TO fixture_saved_jobs;
+CREATE VIEW public.jobs AS SELECT seq,id,node,resource,command,
+CASE WHEN node='node-a' THEN (1/(length(node)-length('node-a')))::text ELSE fingerprint END AS fingerprint,
+state,receipt,created_at,finished_at FROM public.fixture_saved_jobs`); err != nil {
+		t.Fatal("private statement error fixture", diagnostic.Describe(err))
+	}
+	sqlBefore := databaseContent(t, ctx, conn)
+	r4, err := controller.ObserveRestoredManagement(ctx, record, cfg, selected)
+	if err != nil || r4.Nodes[0].State != "controller_evidence_unavailable" || r4.Nodes[0].Comparison != nil ||
+		r4.Nodes[0].FailureSQLState != "22012" || r4.Nodes[0].Telemetry == nil || r4.Nodes[0].Telemetry.Pending == nil ||
+		r4.Nodes[0].Telemetry.Pending.State != wantPending || r4.Nodes[1].Comparison == nil ||
+		!reflect.DeepEqual(sqlBefore, databaseContent(t, ctx, conn)) {
+		t.Fatal("genuine SQL-error savepoint isolation", err)
+	}
+	t.Log("RESTORED_MANAGEMENT_SQL_SAVEPOINT_PASS sqlstate=22012")
+	// The recorded proof/digest may be inconsistent even when native
+	// integrity is intact. Exercise both actual raw and compact paths,
+	// followed by absence of all exact proof for the accepted head.
+	badDigest := protocol.Digest([]byte("fixture-contradictory-payload"))
+	want := "inconsistent_retained_digest"
+	if accepted.DatabaseScope == string(recovery.WithoutTelemetryHistory) {
+		want = "different_saved_head_proof"
+		_, err = conn.Exec(ctx, "UPDATE public.telemetry_streams SET retained_head_sha256=$1 WHERE node='node-a' AND stream=$2", badDigest, selectedStream.Stream)
+	} else {
+		_, err = conn.Exec(ctx, "UPDATE public.telemetry_observations SET payload_sha256=$1 WHERE node='node-a' AND stream=$2", badDigest, selectedStream.Stream)
+	}
+	if err != nil {
+		t.Fatal("fixture digest change", diagnostic.Describe(err))
+	}
+	changedBefore := databaseContent(t, ctx, conn)
+	changed, err := controller.ObserveRestoredManagement(ctx, record, cfg, selected)
+	if err != nil || changed.Nodes[0].Telemetry == nil || changed.Nodes[0].Telemetry.Pending == nil ||
+		changed.Nodes[0].Telemetry.Pending.State != want || changed.Nodes[1].Comparison == nil ||
+		!reflect.DeepEqual(changedBefore, databaseContent(t, ctx, conn)) {
+		t.Fatal("contradictory saved telemetry evidence", err)
+	}
+	// Test-only representation of an ordinary pruned head, preserving
+	// the durable frontier. Existing prune behavior is already qualified.
+	if _, err := conn.Exec(ctx, "DELETE FROM public.telemetry_observations WHERE node='node-a' AND stream=$1", selectedStream.Stream); err != nil {
+		t.Fatal("fixture raw removal", diagnostic.Describe(err))
+	}
+	if _, err := conn.Exec(ctx, "UPDATE public.telemetry_streams SET retained_head_sha256=NULL,retained_head_sequence=NULL WHERE node='node-a' AND stream=$1", selectedStream.Stream); err != nil {
+		t.Fatal("fixture proof removal", diagnostic.Describe(err))
+	}
+	prunedBefore := databaseContent(t, ctx, conn)
+	pruned, err := controller.ObserveRestoredManagement(ctx, record, cfg, selected)
+	if err != nil || pruned.Nodes[0].Telemetry == nil || pruned.Nodes[0].Telemetry.Pending == nil ||
+		pruned.Nodes[0].Telemetry.Pending.State != "no_retained_proof" || pruned.Nodes[1].Comparison == nil ||
+		!reflect.DeepEqual(prunedBefore, databaseContent(t, ctx, conn)) {
+		t.Fatal("absent accepted head evidence", err)
+	}
+	t.Log("RESTORED_TELEMETRY_CONFLICT_AND_ABSENCE_PASS", accepted.DatabaseScope)
+	// The inverse failure direction must also preserve independent
+	// management evidence: a genuine SQL error only in B's stream view.
+	if _, err := conn.Exec(ctx, `ALTER TABLE public.telemetry_streams RENAME TO fixture_saved_telemetry_streams;
+CREATE VIEW public.telemetry_streams AS SELECT node,epoch,stream,last_sequence,dropped,
+CASE WHEN node='node-b' THEN (1/(length(node)-length('node-b')))::bigint ELSE accepted_sequence END AS accepted_sequence,
+pruned_count,retained_head_sequence,retained_head_sha256 FROM public.fixture_saved_telemetry_streams`); err != nil {
+		t.Fatal("private telemetry statement error fixture", diagnostic.Describe(err))
+	}
+	telBefore := databaseContent(t, ctx, conn)
+	r5, err := controller.ObserveRestoredManagement(ctx, record, cfg, selected)
+	if err != nil || r5.Nodes[1].Comparison == nil || r5.Nodes[1].Telemetry == nil ||
+		r5.Nodes[1].Telemetry.State != "controller_evidence_unavailable" || r5.Nodes[1].Telemetry.FailureSQLState != "22012" ||
+		r5.Nodes[1].Telemetry.Next != nil || r5.Nodes[0].Telemetry == nil || r5.Nodes[0].Telemetry.Pending == nil ||
+		r5.Nodes[0].Telemetry.Pending.State != "no_retained_proof" || r5.Nodes[2].Comparison == nil ||
+		!reflect.DeepEqual(telBefore, databaseContent(t, ctx, conn)) {
+		t.Fatal("genuine telemetry SQL-error savepoint isolation", err)
+	}
+	t.Log("RESTORED_TELEMETRY_SQL_SAVEPOINT_PASS sqlstate=22012")
 	t.Logf("RESTORED_MANAGEMENT_OBSERVATION_PASS nodes=%d differences=%d elapsed_ms=%d source_absent=true no_writer_activation=true", len(nodes), len(a.Comparison.Operations), time.Since(start).Milliseconds())
 }

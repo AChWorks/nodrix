@@ -11,13 +11,18 @@ import (
 )
 
 // StageOfflineManagement uses ordinary verified staging and additionally
-// observes saved management evidence on the same private immutable journal
+// observes management and optional telemetry evidence on the same private
+// immutable native components
 // before publication. No second copy, runtime startup or new admission
-// requirement. A malformed historical row makes this extra observation
-// unavailable, but does not erase or prevent staging otherwise valid data.
+// requirement. A malformed historical row makes the affected projection
+// unavailable, but does not erase independent evidence or prevent staging.
 func StageOfflineManagement(ctx context.Context, directory, destination string, expected recovery.AgentStateManifest) (recovery.AgentManagementObservation, error) {
-	out := recovery.AgentManagementObservation{Manifest: expected}
+	out := recovery.AgentManagementObservation{Manifest: expected, Telemetry: &recovery.AgentTelemetryObservation{State: "spool_absent"}}
 	err := stageOfflineState(ctx, directory, destination, expected, func(path string, component recovery.AgentStateComponent) {
+		if component.Name == recovery.AgentTelemetryMember {
+			out.Telemetry = observeOfflineTelemetry(ctx, path, expected.Node, expected.Epoch, component.SchemaVersion)
+			return
+		}
 		if component.Name != recovery.AgentJournalMember {
 			return
 		}

@@ -380,6 +380,10 @@ def scenario(mode, pg, preview_only=False, schedule_only=False, history_only=Fal
             env = {k: v for k, v in os.environ.items() if not k.startswith("NODRIX_TEST_")}
             env["NODRIX_TEST_RECOVERY_MANAGEMENT_DIR"] = str(artifacts)
             env["NODRIX_TEST_RECOVERY_MANAGEMENT_SOURCE_DSN"] = source_dsn
+            # Full native socket image and compact native TLS image
+            # exercise raw bytes and independently retained head proof.
+            if mode == "tls":
+                env["NODRIX_TEST_RECOVERY_MANAGEMENT_COMPACT"] = "1"
             env["LC_ALL"] = "C"
             if profile:
                 env["NODRIX_TEST_RECOVERY_NATIVE_SERVICE"] = "fixture-native"
