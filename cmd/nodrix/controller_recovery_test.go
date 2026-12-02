@@ -259,14 +259,18 @@ func TestRecoveryRuntimeLoadFailures(t *testing.T) {
 // recovery-bundle.py but uses a distinct empty fixture database. The existing
 // agent integration in that fixture proves actual cross-cluster restore.
 func TestNativeLiveRecoverySource(t *testing.T) {
-	testNativeRuntimeRecovery(t, "NODRIX_TEST_RECOVERY_RUNTIME_DSN", "nodrix_stage_b_test_recovery_runtime", false)
+	testNativeRuntimeRecovery(t, "NODRIX_TEST_RECOVERY_RUNTIME_DSN", "nodrix_stage_b_test_recovery_runtime", false, false)
 }
 
 func TestNativePartialRecoveryInventory(t *testing.T) {
-	testNativeRuntimeRecovery(t, "NODRIX_TEST_RECOVERY_PARTIAL_DSN", "nodrix_stage_b_test_recovery_partial", true)
+	testNativeRuntimeRecovery(t, "NODRIX_TEST_RECOVERY_PARTIAL_DSN", "nodrix_stage_b_test_recovery_partial", true, false)
 }
 
-func testNativeRuntimeRecovery(t *testing.T, env, database string, unavailable bool) {
+func TestNativeUnavailableSourceCluster(t *testing.T) {
+	testNativeRuntimeRecovery(t, "NODRIX_TEST_RECOVERY_CLUSTER_PARTIAL_DSN", "nodrix_stage_b_test_recovery_cluster_partial", false, true)
+}
+
+func testNativeRuntimeRecovery(t *testing.T, env, database string, unavailable, clusterUnavailable bool) {
 	t.Helper()
 	dsn := os.Getenv(env)
 	if dsn == "" {
@@ -324,12 +328,15 @@ func testNativeRuntimeRecovery(t *testing.T, env, database string, unavailable b
 	archive := filepath.Join(dir, "runtime-recovery.zip")
 	var references []recovery.ExternalReference
 	expectedVersion := recovery.FormatVersion
-	if !unavailable {
+	if !unavailable && !clusterUnavailable {
 		references = []recovery.ExternalReference{
 			{Scope: recovery.ReferenceDatabaseConnection, Locator: "fixture-private-db-recovery-reference"},
 			{Scope: recovery.ReferenceCASigning, Locator: "fixture-private-signer-reference"},
 		}
-		expectedVersion = recovery.ReferenceFormatVersion
+		expectedVersion = recovery.ClusterFormatVersion
+	}
+	if clusterUnavailable {
+		expectedVersion = recovery.ClusterFormatVersion
 	}
 	start := time.Now()
 	m, err := r.createRecoveryBundle(ctx, archive, profile, references...)
@@ -365,22 +372,41 @@ func testNativeRuntimeRecovery(t *testing.T, env, database string, unavailable b
 	}
 	manifestBytes, err := json.Marshal(inspected)
 	encodedPassword, _ := json.Marshal(cfg.Password)
-	if err != nil || bytes.Contains(manifestBytes, []byte("fixture-metadata-not-for-manifest")) ||
+	if err != nil || bytes.Contains(manifestBytes, []byte("fixture-metadata-not-for-manifest")) || bytes.Contains(manifestBytes, []byte("/runtime-space")) || bytes.Contains(manifestBytes, []byte("/recovery-space")) ||
 		(cfg.Password != "" && bytes.Contains(manifestBytes, encodedPassword[1:len(encodedPassword)-1])) {
 		t.Fatal("manifest encoding or credential disclosure")
 	}
 	if unavailable {
-		if deps.Catalog != nil || deps.CatalogUnavailable == nil || deps.CatalogUnavailable.SQLState != "42501" {
+		if deps.Cluster != nil || deps.Catalog != nil || deps.CatalogUnavailable == nil || deps.CatalogUnavailable.SQLState != "42501" {
 			t.Fatal("unavailable catalog was not represented explicitly")
 		}
 		t.Log("RECOVERY_CATALOG_UNAVAILABLE_PASS sqlstate=42501")
+	} else if clusterUnavailable {
+		if deps.Catalog == nil || deps.CatalogUnavailable != nil || deps.Cluster == nil ||
+			deps.Cluster.State != "unavailable" || deps.Cluster.Unavailable == nil || deps.Cluster.Unavailable.SQLState != "42501" ||
+			deps.Cluster.Roles != nil || deps.Cluster.Memberships != nil || deps.Cluster.Tablespaces != nil {
+			t.Fatal("optional source cluster failure erased base inventory or invented evidence")
+		}
+		t.Log("RECOVERY_SOURCE_CLUSTER_UNAVAILABLE_PASS sqlstate=42501")
 	} else {
-		if deps.Catalog == nil || deps.CatalogUnavailable != nil {
+		if deps.Catalog == nil || deps.CatalogUnavailable != nil || deps.Cluster == nil || deps.Cluster.State != "observed" {
 			t.Fatal("catalog observation unexpectedly unavailable")
 		}
 		if os.Getenv("NODRIX_TEST_RECOVERY_DEPENDENCIES") == "1" &&
 			!slices.Contains(deps.Catalog.ForeignServers, recovery.ForeignServerReference{Name: "fixture_recovery_remote", Wrapper: "fixture_recovery_wrapper"}) {
 			t.Fatal("foreign server reference absent")
+		}
+		if os.Getenv("NODRIX_TEST_RECOVERY_DEPENDENCIES") == "1" {
+			if !slices.ContainsFunc(deps.Cluster.Memberships, func(g recovery.ClusterMembership) bool {
+				return g.Member == "fixture_runtime_reader" && g.Role == "fixture_runtime_parent"
+			}) || !slices.ContainsFunc(deps.Cluster.Roles, func(role recovery.ClusterRole) bool {
+				return role.Name == "fixture_runtime_parent" && !role.Requested && role.Attributes != nil
+			}) || slices.ContainsFunc(deps.Cluster.Roles, func(role recovery.ClusterRole) bool {
+				return role.Name == "fixture_recovery_unrelated_member" || role.Name == "fixture_unrelated"
+			}) {
+				t.Fatal("source cluster scope or ancestor evidence incorrect")
+			}
+			t.Log("RECOVERY_SOURCE_CLUSTER_INVENTORY_PASS scoped_ancestors=true unrelated_excluded=true")
 		}
 	}
 	// Explicit independently chosen settings need not be connectable for
@@ -409,7 +435,7 @@ func testNativeRuntimeRecovery(t *testing.T, env, database string, unavailable b
 			bytes.Contains(manifestBytes, []byte("fixture-private-db-recovery-reference")) {
 			t.Fatal("private external reference preservation or manifest disclosure")
 		}
-		t.Log("RECOVERY_REFERENCE_V3_NATIVE_SOURCE_PASS")
+		t.Log("RECOVERY_PRIVATE_REFERENCE_NATIVE_SOURCE_PASS")
 	}
 	if targetDSN := os.Getenv("NODRIX_TEST_RECOVERY_PREVIEW_DSN"); targetDSN != "" {
 		target, err := pgx.ParseConfig(targetDSN)
@@ -436,6 +462,11 @@ func testNativeRuntimeRecovery(t *testing.T, env, database string, unavailable b
 			}
 			recoveryFindingFor(t, report, "database_catalog", "unresolved")
 			recoveryFindingFor(t, report, "database_occupancy", "reconciliation_required")
+		} else if clusterUnavailable {
+			if preview.SourceCatalogState != "observed" || preview.Cluster == nil ||
+				preview.ClusterComparison.SourceState != "unavailable" || preview.ClusterComparison.State != "unknown" {
+				t.Fatal("unavailable source cluster erased observed destination or appeared equal")
+			}
 		} else {
 			if preview.SourceCatalogState != "observed" ||
 				!slices.ContainsFunc(preview.Target.Roles, func(role controller.RestoreRole) bool {
@@ -458,7 +489,7 @@ func testNativeRuntimeRecovery(t *testing.T, env, database string, unavailable b
 			writeLegacyRecoveryFixture(t, archive, legacyPath, inspected)
 			legacy, err := controller.PreviewRecoveryTarget(ctx, legacyPath, target)
 			if err != nil || legacy.Target == nil || legacy.Source.Version != recovery.LegacyFormatVersion ||
-				legacy.SourceCatalogState != "legacy_unobserved" || legacy.Properties != nil ||
+				legacy.SourceCatalogState != "legacy_unobserved" || legacy.ClusterComparison.SourceState != "legacy_unobserved" || legacy.ClusterComparison.State != "unknown" || legacy.Properties != nil ||
 				legacy.Target.Roles != nil || legacy.Target.Tablespaces != nil || legacy.Target.Extensions != nil || legacy.Cluster == nil || legacy.Cluster.State != "observed" {
 				t.Fatal("historical V1 preview invented source dependencies", err)
 			}
@@ -678,6 +709,113 @@ func TestOfflineRecoveryRejectsInvalidControllerConfig(t *testing.T) {
 			if err != nil || len(entries) != 1 || entries[0].Name() != "source.zip" {
 				t.Fatal("failed proposal left output or staging residue", err)
 			}
+		})
+	}
+}
+
+// Qualify the pre-16 dangling-grantor catalog shape using dedicated role
+// pairs in the fixture's two disposable clusters. The source and target
+// cases are independent: only the named side has an unresolved grantor.
+// The native dump, archive verifier and read-only preview are the actual
+// product paths; no elevated product credential or archive input is used.
+func TestNativeUnresolvedMembershipGrantor(t *testing.T) {
+	for _, side := range []string{"source", "target"} {
+		t.Run(side, func(t *testing.T) {
+			dsn := os.Getenv("NODRIX_TEST_RECOVERY_GRANTOR_" + strings.ToUpper(side) + "_DSN")
+			if dsn == "" {
+				t.Skip("requires private recovery dangling-grantor fixture")
+			}
+			cfg, err := pgx.ParseConfig(dsn)
+			if err != nil || cfg.Database != "nodrix_stage_b_test_recovery_grantor_"+side ||
+				cfg.User != "fixture_app" || (!filepath.IsAbs(cfg.Host) && cfg.Host != "127.0.0.1") {
+				t.Fatal("requires dedicated private source fixture")
+			}
+			targetDSN := os.Getenv("NODRIX_TEST_RECOVERY_PREVIEW_DSN")
+			target, err := pgx.ParseConfig(targetDSN)
+			if err != nil || target.Database != "nodrix_stage_b_test_recovery_preview" ||
+				target.User != "fixture_app" || !filepath.IsAbs(target.Host) {
+				t.Fatal("requires dedicated private target fixture")
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			member, parent := "fixture_dangling_"+side+"_member", "fixture_dangling_"+side+"_parent"
+			dir := t.TempDir()
+			material := recoveryRuntimeMaterial(t, dir, "grantor-fixture", dsn)
+			runtime, err := openControllerRuntime(ctx, installRecoveryRuntimeMaterial(t, dir, material))
+			if err != nil {
+				t.Fatal(diagnostic.Wrap("fixture.grantor.open", err))
+			}
+			defer runtime.store.Close()
+			profile := controller.NativeDumpProfile{
+				Service:     os.Getenv("NODRIX_TEST_RECOVERY_NATIVE_SERVICE"),
+				ServiceFile: os.Getenv("NODRIX_TEST_RECOVERY_NATIVE_SERVICE_FILE"),
+			}
+			archive := filepath.Join(dir, "grantor.zip")
+			created, err := runtime.createRecoveryBundle(ctx, archive, profile)
+			if err != nil {
+				t.Fatal(diagnostic.Wrap("fixture.grantor.backup", err))
+			}
+			verified, err := recovery.Inspect(ctx, archive)
+			if err != nil || !reflect.DeepEqual(verified, created) || verified.Version != recovery.ClusterFormatVersion {
+				t.Fatal("native V4 archive did not verify", err)
+			}
+			deps := verified.Snapshot.Dependencies
+			if deps == nil || deps.Catalog == nil || deps.CatalogUnavailable != nil ||
+				!slices.Contains(deps.Catalog.ReferencedRoles, member) || slices.Contains(deps.Catalog.ReferencedRoles, parent) {
+				t.Fatal("base source inventory lost or parent not scoped solely by ancestry")
+			}
+			assertUnavailable := func(o *recovery.ClusterObservation) {
+				t.Helper()
+				if o == nil || o.State != "unavailable" || o.Unavailable == nil ||
+					o.Unavailable.Class != "catalog_incomplete" || o.Unavailable.SQLState != "" ||
+					o.Roles != nil || o.Memberships != nil || o.Tablespaces != nil ||
+					o.CatalogBasis != "" || o.PrivilegeBasis != "" {
+					t.Fatal("incomplete grantor evidence presented as observed", o)
+				}
+			}
+			assertNormal := func(o *recovery.ClusterObservation) {
+				t.Helper()
+				if o == nil || o.State != "observed" ||
+					!slices.ContainsFunc(o.Memberships, func(g recovery.ClusterMembership) bool {
+						return g.Member == member && g.Role == parent && g.Grantor == "fixture_admin"
+					}) || !slices.ContainsFunc(o.Roles, func(r recovery.ClusterRole) bool {
+					return r.Name == parent && r.Attributes != nil
+				}) {
+					t.Fatal("normal resolved grantor or ancestor evidence changed", o)
+				}
+			}
+			if side == "source" {
+				assertUnavailable(deps.Cluster)
+			} else {
+				assertNormal(deps.Cluster)
+			}
+			// Exercise the independently configured target and the actual
+			// report consumer. The protected preview DB must stay intact.
+			binding := controllerRestoreBinding{DSN: targetDSN, Listen: "127.0.0.1:0", Socket: filepath.Join(dir, "candidate.sock")}
+			report, err := previewControllerRecovery(ctx, archive, recoveryReconciliationInput{Binding: &binding, ObserveDatabase: true})
+			if err != nil || report.Target == nil || report.SourceCatalogState != "observed" ||
+				report.Target.NonSystemRelations != 1 || report.Target.ControllerIdentityRelation ||
+				report.ClusterComparison.State != "unknown" || report.ClusterComparison.Entries != nil ||
+				!slices.ContainsFunc(report.Target.Roles, func(r controller.RestoreRole) bool {
+					return r.Name == member && r.Present
+				}) {
+				t.Fatal("unresolved grantor lost base observation or fabricated comparison", err, report.ClusterComparison)
+			}
+			recoveryFindingFor(t, report, "database_cluster_comparison", "unresolved")
+			if side == "source" {
+				assertNormal(report.Cluster)
+				if report.ClusterComparison.SourceState != "unavailable" || report.ClusterComparison.TargetState != "observed" {
+					t.Fatal("source limitation not distinguished", report.ClusterComparison)
+				}
+			} else {
+				assertUnavailable(report.Cluster)
+				f := recoveryFindingFor(t, report, "database_cluster_observation", "unavailable")
+				if f.Class != "catalog_incomplete" || f.SQLState != "" ||
+					report.ClusterComparison.SourceState != "observed" || report.ClusterComparison.TargetState != "unavailable" {
+					t.Fatal("target limitation not distinguished", f, report.ClusterComparison)
+				}
+			}
+			t.Log("RECOVERY_DANGLING_GRANTOR_PASS side=" + side + " native_backup=true base_catalog_preserved=true comparison_unknown=true")
 		})
 	}
 }

@@ -15,12 +15,13 @@ import (
 // manifest; the existing external requirements remain unresolved.
 // A nil Target means no successful destination observation was made.
 type RestorePreview struct {
-	Source             recovery.Manifest          `json:"source"`
-	SourceCatalogState string                     `json:"source_catalog_state"`
-	Target             *RestoreTarget             `json:"target,omitempty"`
-	Properties         []RestoreProperty          `json:"properties"`
-	Native             *RestoreNativeObservation  `json:"native,omitempty"`
-	Cluster            *RestoreClusterObservation `json:"cluster,omitempty"`
+	Source             recovery.Manifest            `json:"source"`
+	SourceCatalogState string                       `json:"source_catalog_state"`
+	Target             *RestoreTarget               `json:"target,omitempty"`
+	Properties         []RestoreProperty            `json:"properties"`
+	Native             *RestoreNativeObservation    `json:"native,omitempty"`
+	Cluster            *recovery.ClusterObservation `json:"cluster,omitempty"`
+	ClusterComparison  recovery.ClusterComparison   `json:"cluster_comparison"`
 }
 
 // RestoreTarget is a read-only observation of one explicitly selected
@@ -189,7 +190,11 @@ func PreviewRecoveryTarget(ctx context.Context, path string, target *pgx.ConnCon
 // This is still an observation, not a restore or writer-activation capability.
 func PreviewVerifiedRecoveryTarget(ctx context.Context, m recovery.Manifest, target *pgx.ConnConfig, native *RestoreNativeProfile, selection *RestoreClusterSelection) (RestorePreview, error) {
 	state, source := restoreSourceCatalog(m)
-	preview := RestorePreview{Source: m, SourceCatalogState: state}
+	var sourceCluster *recovery.ClusterObservation
+	if m.Snapshot.Dependencies != nil {
+		sourceCluster = m.Snapshot.Dependencies.Cluster
+	}
+	preview := RestorePreview{Source: m, SourceCatalogState: state, ClusterComparison: recovery.CompareCluster(m.Snapshot.Dependencies, nil)}
 	if target == nil {
 		return preview, diagnostic.Known("recovery.preview.target", "configuration", errors.New("explicit target connection configuration is required"))
 	}
@@ -199,9 +204,9 @@ func PreviewVerifiedRecoveryTarget(ctx context.Context, m recovery.Manifest, tar
 	}
 	defer conn.Close(context.Background())
 	t, err := observeRestoreTargetWith(ctx, conn, source, func(tx pgx.Tx, target *RestoreTarget) error {
-		roles, spaces := clusterNames(source, target, selection)
+		roles, spaces := clusterNames(source, target, selection, sourceCluster)
 		var err error
-		preview.Cluster, err = observeRestoreCluster(ctx, tx, roles, spaces, readRestoreCluster)
+		preview.Cluster, err = observeRestoreCluster(ctx, tx, roles, spaces, readClusterObservation)
 		return err
 	})
 	if err != nil {
@@ -209,6 +214,7 @@ func PreviewVerifiedRecoveryTarget(ctx context.Context, m recovery.Manifest, tar
 		return preview, err
 	}
 	preview.Target = t
+	preview.ClusterComparison = recovery.CompareCluster(m.Snapshot.Dependencies, preview.Cluster)
 	if source != nil {
 		preview.Properties = compareRestoreProperties(source.DatabaseProperties, t.DatabaseProperties)
 	}

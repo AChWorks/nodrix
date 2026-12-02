@@ -199,7 +199,7 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 	}
 	material := recovery.Material{Config: config, Certificate: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: serverCert.Certificate[0]}),
 		PrivateKey: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), ClientCA: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})}
-	expectedVersion := recovery.FormatVersion
+	expectedVersion := recovery.ClusterFormatVersion
 	if tlsDestination {
 		// A source reference is an opaque declaration, not a source
 		// of permission or a destination DSN. The independently
@@ -208,7 +208,6 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 			{Scope: recovery.ReferenceDatabaseConnection, Locator: "offline-vault:private-fixture-db-reference"},
 			{Scope: recovery.ReferenceCASigning, Locator: "offline-signer:private-fixture-signing-reference"},
 		}
-		expectedVersion = recovery.ReferenceFormatVersion
 	}
 	pgDump, err := exec.LookPath("pg_dump")
 	if err != nil {
@@ -289,7 +288,7 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 	// deliberately scoped to this database, not all cluster globals.
 	deps := verified.Snapshot.Dependencies
 	if verified.Version != expectedVersion || deps == nil || deps.Catalog == nil ||
-		deps.CatalogUnavailable != nil || deps.Connection.Login != sourceConfig.User ||
+		deps.CatalogUnavailable != nil || deps.Cluster == nil || deps.Cluster.State != "observed" || deps.Connection.Login != sourceConfig.User ||
 		deps.Catalog.Owner != sourceConfig.User || deps.Catalog.Encoding == "" {
 		t.Fatal("native recovery lacks observed catalog or source identity")
 	}
@@ -303,6 +302,15 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 			slices.Contains(cat.ReferencedRoles, "fixture_unrelated") ||
 			slices.Contains(cat.Tablespaces, "fixture_unrelated_space") {
 			t.Fatal("missing database-scoped dependency or unrelated cluster global included")
+		}
+		if !slices.ContainsFunc(deps.Cluster.Memberships, func(g recovery.ClusterMembership) bool {
+			return g.Member == "fixture_app" && g.Role == "fixture_recovery_storage"
+		}) || !slices.ContainsFunc(deps.Cluster.Memberships, func(g recovery.ClusterMembership) bool {
+			return g.Member == "fixture_recovery_storage" && g.Role == "fixture_recovery_storage_parent"
+		}) || slices.ContainsFunc(deps.Cluster.Roles, func(r recovery.ClusterRole) bool {
+			return r.Name == "fixture_recovery_unrelated_member" || r.Name == "fixture_unrelated"
+		}) {
+			t.Fatal("source grant ancestry or scope missing")
 		}
 	}
 	manifestBytes, err := json.Marshal(verified)
@@ -322,7 +330,7 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 		receipt, err := recovery.StageExternalMaterial(ctx, archive, recovered, verified, []recovery.LocalReferenceSelection{{Index: 0, Path: sourceFile}})
 		if err != nil || !receipt.ReferencesDeclared || len(receipt.Entries) != 2 ||
 			receipt.Entries[0].State != recovery.ReferenceRecovered || receipt.Entries[1].State != recovery.ReferenceNotSelected {
-			t.Fatal("actual V3 external credential recovery failed", err)
+			t.Fatal("actual external credential recovery failed", err)
 		}
 		raw, err := os.ReadFile(filepath.Join(recovered, recovery.ExternalMaterialReceiptMember))
 		if err != nil || bytes.Contains(raw, []byte(sourceFile)) || bytes.Contains(raw, []byte("private-fixture-db-reference")) ||
@@ -360,6 +368,11 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 		preview.Target.ControllerIdentityRelation || preview.Target.NonSystemRelations != 0 ||
 		preview.Target.PostgreSQLVersion != verified.Snapshot.PostgreSQLVersion {
 		t.Fatal("empty separate-cluster preview mismatch", err)
+	}
+	if checkDependencies && !slices.ContainsFunc(preview.ClusterComparison.Entries, func(e recovery.ClusterComparisonEntry) bool {
+		return e.Kind == "role" && e.Name == "fixture_recovery_reader" && e.State == "different"
+	}) {
+		t.Fatal("actual destination role attribute difference not observed")
 	}
 	if len(preview.Target.Roles) != len(cat.ReferencedRoles) || len(preview.Target.Tablespaces) != len(cat.Tablespaces) ||
 		len(preview.Target.Extensions) != len(cat.Extensions) {
