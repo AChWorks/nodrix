@@ -362,6 +362,12 @@ func TestRestoredManagementCapture(t *testing.T) {
 	execute(t, j, lost, "remote", "verified")
 	execute(t, j, cmd("newer-take", "takeover", v, 2), "local", "verified")
 	execute(t, j, cmd("local-pending-take", "takeover", v2, 0), "local", "verified")
+	// A real post-snapshot takeover of an unowned resource leaves
+	// terminal authority evidence but no managed claim. Use this to
+	// exercise a missing current resource row in the writer fixture.
+	if os.Getenv("NODRIX_TEST_RECOVERY_WRITER") == "1" {
+		execute(t, j, cmd("migration-unclaimed-take", "takeover", writerUnclaimedResource(), 0), "local", "verified")
+	}
 	a.fail = true
 	execute(t, j, cmd("local-pending", "ensure", v2, 1), "local", "uncertain")
 	deliver()

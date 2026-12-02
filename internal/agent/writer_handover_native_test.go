@@ -162,6 +162,7 @@ func testRestoredWriterHandover(t *testing.T, ctx context.Context, dir, archive,
 	}
 	selection := controller.WriterHandoverSelection{CertificateSHA256: protocol.Digest(certA.Raw)}
 	v, v2 := recoveryResources()
+	testContradictoryWriterJournal(t, ctx, dir, conn, s, h, selection)
 	// Real contradictory fence on the disposable restored target: the
 	// earlier history imports must roll back with the failed admission.
 	if _, err := conn.Exec(ctx, "UPDATE resource_authority SET fence=99 WHERE node='node-a' AND resource=$1", v.Key()); err != nil {
@@ -294,10 +295,19 @@ func testRestoredWriterHandover(t *testing.T, ctx context.Context, dir, archive,
 		t.Fatal("restored frontier not advanced", err)
 	}
 	execute(t, j, cmd("migration-readback", "reconcile", v2, 1), "local", "verified")
-	execute(t, j, cmd("migration-release", "release", v2, 1), "local", "verified")
+	release := cmd("migration-release", "release", v2, 1)
+	released := execute(t, j, release, "local", "verified")
+	testWriterLocalEvidenceGeneration(t, ctx, conn, s, syncer, release, released, generation)
 	if err := syncer.cycle(ctx); err != nil || a.count != 0 {
 		t.Fatal("readback or local return replayed effect", err)
 	}
+	var stored protocol.Receipt
+	var storedFence int64
+	if err := conn.QueryRow(ctx, `SELECT l.receipt,r.fence FROM local_evidence l JOIN returned_state r
+ON r.node=l.node AND r.operation_id=l.id WHERE l.node=$1 AND l.id=$2`, release.Node, release.ID).Scan(&stored, &storedFence); err != nil || stored != released || storedFence != released.CurrentFence {
+		t.Fatal("ordinary local release evidence not accepted", err)
+	}
+	t.Log("RESTORED_WRITER_LOCAL_SOURCE_PASS valid_local_accepted=true nonempty_local_generation_rejected=true")
 	fresh := cmd("new-writer-effect", "ensure", link("33333333333333333333333333333333", "10.0.2.1/30", "10.0.2.2/30"), 0)
 	if err := s.Enqueue(ctx, fresh, fresh.Actor); err != nil {
 		t.Fatal(err)
