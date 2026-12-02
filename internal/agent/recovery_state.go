@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"path/filepath"
 	"syscall"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
@@ -29,6 +30,11 @@ func BackupOfflineState(ctx context.Context, journalPath, node, epoch, destinati
 	}
 	if !protocol.ValidID(node) || !protocol.ValidID(epoch) {
 		return recovery.AgentStateManifest{}, diagnostic.Known("agent.recovery.identity", "validation", errors.New("explicit node and epoch required"))
+	}
+	// A missing spool or sidecar is still reserved for the original Agent.
+	name := filepath.Base(journalPath)
+	if err := recovery.CheckAgentStateDestination(destination, filepath.Dir(journalPath), []string{name, name + ".telemetry"}); err != nil {
+		return recovery.AgentStateManifest{}, err
 	}
 	// Check existence before acquiring a lock; recheck after both locks
 	// have been acquired. The normal owned-path contract applies.
@@ -198,7 +204,7 @@ func nativeSQLiteBackup(ctx context.Context, source, destination string) (err er
 }
 
 // Inspect a standalone private copy with native integrity and foreign-key
-// checks, explicit schema/identity and the expected table inventory. This
+// checks, the canonical table structure and existing recovery preconditions. This
 // does not run runtime migrations, reclassify pending operations, apply a
 // retention budget or certify actual host/Controller authority.
 func inspectOfflineSQLite(ctx context.Context, path, member, node, epoch string) (version int, err error) {
@@ -214,47 +220,6 @@ func inspectOfflineSQLite(ctx context.Context, path, member, node, epoch string)
 	// TelemetrySpool.init, not new product/version policy.
 	if version != 1 && version != 2 {
 		return 0, diagnostic.Known("agent.recovery.inspect_schema", "configuration", errors.New("unsupported saved Agent SQLite schema"))
-	}
-	var actualNode, actualEpoch string
-	var tables []string
-	switch member {
-	case recovery.AgentJournalMember:
-		err = db.QueryRowContext(ctx, "SELECT node,epoch FROM identity WHERE singleton=1").Scan(&actualNode, &actualEpoch)
-		tables = []string{"identity", "resources", "operations", "claims"}
-	case recovery.AgentTelemetryMember:
-		var stream string
-		var appID int64
-		if err = db.QueryRowContext(ctx, "PRAGMA application_id").Scan(&appID); err != nil {
-			return 0, sqliteFailure("agent.recovery.inspect_application", err)
-		}
-		if appID != 0 {
-			return 0, diagnostic.Known("agent.recovery.inspect_application", "validation", errors.New("foreign telemetry application identity"))
-		}
-		err = db.QueryRowContext(ctx, "SELECT node,epoch,stream FROM telemetry_identity WHERE singleton=1").Scan(&actualNode, &actualEpoch, &stream)
-		if err == nil && !protocol.ValidID(stream) {
-			return 0, diagnostic.Known("agent.recovery.inspect_identity", "validation", errors.New("invalid saved telemetry stream identity"))
-		}
-		tables = []string{"telemetry_identity", "telemetry_outbox"}
-		if version == 2 {
-			tables = append(tables, "telemetry_delivery")
-		}
-	default:
-		return 0, diagnostic.Known("agent.recovery.inspect_component", "validation", errors.New("unknown Agent recovery component"))
-	}
-	if err != nil {
-		return 0, sqliteFailure("agent.recovery.inspect_identity", err)
-	}
-	if actualNode != node || actualEpoch != epoch {
-		return 0, diagnostic.Known("agent.recovery.inspect_identity", "conflict", errors.New("saved Agent SQLite identity differs from selected node or epoch"))
-	}
-	for _, table := range tables {
-		var exists bool
-		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?)", table).Scan(&exists); err != nil {
-			return 0, sqliteFailure("agent.recovery.inspect_tables", err)
-		}
-		if !exists {
-			return 0, diagnostic.Known("agent.recovery.inspect_tables", "validation", errors.New("required saved Agent SQLite table missing: "+table))
-		}
 	}
 	rows, err := db.QueryContext(ctx, "PRAGMA integrity_check")
 	if err != nil {
@@ -287,7 +252,94 @@ func inspectOfflineSQLite(ctx context.Context, path, member, node, epoch string)
 		rows.Close()
 		return 0, diagnostic.Known("agent.recovery.foreign_keys", "validation", errors.New("native SQLite foreign-key check failed"))
 	}
-	return version, sqliteFailure("agent.recovery.foreign_keys", errors.Join(rows.Err(), rows.Close()))
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return 0, sqliteFailure("agent.recovery.foreign_keys", err)
+	}
+	// Check the actual native structure and application preconditions on
+	// the same immutable private copy, without running runtime migrations.
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return 0, sqliteFailure("agent.recovery.inspect_begin", err)
+	}
+	defer tx.Rollback()
+	var definition string
+	switch member {
+	case recovery.AgentJournalMember:
+		definition = schema // V1/V2 have the same table layout, different keys.
+	case recovery.AgentTelemetryMember:
+		definition = telemetrySchemaV1
+		if version == 2 {
+			definition += telemetrySchemaDelivery
+		}
+	default:
+		return 0, diagnostic.Known("agent.recovery.inspect_component", "validation", errors.New("unknown Agent recovery component"))
+	}
+	if err := validateOfflineStructure(ctx, tx, definition); err != nil {
+		return 0, err
+	}
+	switch member {
+	case recovery.AgentJournalMember:
+		err = validateOfflineJournal(ctx, tx, version, node, epoch)
+	case recovery.AgentTelemetryMember:
+		err = validateOfflineTelemetry(ctx, tx, version, node, epoch)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return version, sqliteFailure("agent.recovery.inspect_commit", tx.Commit())
+}
+
+func validateOfflineJournal(ctx context.Context, tx *sql.Tx, version int, node, epoch string) error {
+	if err := validateJournalIdentity(ctx, tx, node, epoch); err != nil {
+		return sqliteFailure("agent.recovery.journal_identity", err)
+	}
+	ops, err := readUnresolvedOperations(ctx, tx, true)
+	if err != nil {
+		return sqliteFailure("agent.recovery.unresolved_operations", err)
+	}
+	// Each unresolved operation must own exactly its own resource's pending
+	// reference, in the source version's namespace. Matching cardinality
+	// also excludes orphan, terminal and duplicate resource references.
+	var refs int
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM resources WHERE pending IS NOT NULL").Scan(&refs); err != nil {
+		return sqliteFailure("agent.recovery.pending_references", err)
+	}
+	if refs != len(ops) {
+		return diagnostic.Known("agent.recovery.pending_references", "validation", errors.New("unresolved operation and resource reference counts differ"))
+	}
+	for _, op := range ops {
+		state, err := unresolvedResourceState(ctx, tx, op, version)
+		if err != nil {
+			return sqliteFailure("agent.recovery.pending_resource", err)
+		}
+		if !state.Pending.Valid || state.Pending.String != op.id || op.command.Node != node || op.command.Epoch != epoch {
+			return diagnostic.Known("agent.recovery.pending_resource", "validation", errors.New("unresolved operation identity or pending resource reference is inconsistent"))
+		}
+	}
+	return nil
+}
+
+func validateOfflineTelemetry(ctx context.Context, tx *sql.Tx, version int, node, epoch string) error {
+	if err := validateTelemetryApplication(ctx, tx); err != nil {
+		return sqliteFailure("agent.recovery.telemetry_application", err)
+	}
+	stats, err := readTelemetryRecoveryStats(ctx, tx, node, epoch)
+	if err != nil {
+		return sqliteFailure("agent.recovery.telemetry_accounting", err)
+	}
+	if version == 2 {
+		return sqliteFailure("agent.recovery.telemetry_delivery", validateTelemetryRecoveryDelivery(ctx, tx, node, epoch, stats))
+	}
+	// V1 startup creates the delivery table. Its name must not already
+	// be occupied by a table, view or index in a declared V1 database.
+	var occupied bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='telemetry_delivery' COLLATE NOCASE AND type IN ('table','view','index'))").Scan(&occupied); err != nil {
+		return sqliteFailure("agent.recovery.telemetry_legacy", err)
+	}
+	if occupied {
+		return diagnostic.Known("agent.recovery.telemetry_legacy", "validation", errors.New("legacy telemetry delivery migration namespace is already occupied"))
+	}
+	return nil
 }
 
 // StageOfflineState makes a verified private independent candidate, not an

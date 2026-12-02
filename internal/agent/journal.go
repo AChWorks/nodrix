@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
@@ -111,49 +112,18 @@ func (j *Journal) init(ctx context.Context) error {
 	if _, e = tx.ExecContext(ctx, "INSERT INTO identity(singleton,node,epoch) VALUES(1,?,?) ON CONFLICT DO NOTHING", j.node, j.epoch); e != nil {
 		return e
 	}
-	var node, epoch string
-	if e = tx.QueryRowContext(ctx, "SELECT node,epoch FROM identity WHERE singleton=1").Scan(&node, &epoch); e != nil {
+	if e = validateJournalIdentity(ctx, tx, j.node, j.epoch); e != nil {
 		return e
 	}
-	if node != j.node || epoch != j.epoch {
-		return errors.New("node journal identity mismatch; explicit recovery required")
-	}
-	rows, e := tx.QueryContext(ctx, "SELECT source,command FROM operations WHERE state='pending'")
-	if e != nil {
-		return e
-	}
-	type pendingOperation struct {
-		source  string
-		command protocol.Command
-	}
-	var pending []pendingOperation
-	for rows.Next() {
-		var b []byte
-		var c protocol.Command
-		var source string
-		if e = rows.Scan(&source, &b); e != nil {
-			rows.Close()
-			return e
-		}
-		if e = json.Unmarshal(b, &c); e != nil {
-			rows.Close()
-			return e
-		}
-		pending = append(pending, pendingOperation{source, c})
-	}
-	e = rows.Err()
-	rows.Close()
+	pending, e := readUnresolvedOperations(ctx, tx, false)
 	if e != nil {
 		return e
 	}
 	for _, op := range pending {
 		c := op.command
-		state, e := readState(ctx, tx, c.Resource.Key())
+		state, e := unresolvedResourceState(ctx, tx, op, 2)
 		if e != nil {
 			return e
-		}
-		if state.Pending.String != operationKey(op.source, c.ID) {
-			return errors.New("inconsistent pending resource journal")
 		}
 		r := receipt(c, state, "uncertain", "executor interrupted before terminal receipt; inspect/reconcile, do not replay")
 		if e = updateReceipt(ctx, tx, op.source, r); e != nil {
@@ -162,6 +132,66 @@ func (j *Journal) init(ctx context.Context) error {
 	}
 	return tx.Commit()
 }
+
+// Shared read-only checks for the existing restart reconciliation path.
+func validateJournalIdentity(ctx context.Context, tx *sql.Tx, node, epoch string) error {
+	var actualNode, actualEpoch string
+	if err := tx.QueryRowContext(ctx, "SELECT node,epoch FROM identity WHERE singleton=1").Scan(&actualNode, &actualEpoch); err != nil {
+		return err
+	}
+	if actualNode != node || actualEpoch != epoch {
+		return diagnostic.Known("journal.identity", "conflict", errors.New("node journal identity mismatch; explicit recovery required"))
+	}
+	return nil
+}
+
+type unresolvedOperation struct {
+	id, source string
+	command    protocol.Command
+}
+
+// Startup reclassifies interrupted operations only; offline recovery also
+// verifies retained uncertain operations, without changing either state.
+func readUnresolvedOperations(ctx context.Context, tx *sql.Tx, includeUncertain bool) ([]unresolvedOperation, error) {
+	query := "SELECT id,source,command FROM operations WHERE state='pending'"
+	if includeUncertain {
+		query += " OR state='uncertain'"
+	}
+	rows, err := tx.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var pending []unresolvedOperation
+	for rows.Next() {
+		var raw []byte
+		var op unresolvedOperation
+		if err := rows.Scan(&op.id, &op.source, &raw); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(raw, &op.command); err != nil {
+			return nil, err
+		}
+		pending = append(pending, op)
+	}
+	return pending, rows.Err()
+}
+
+func unresolvedResourceState(ctx context.Context, tx *sql.Tx, op unresolvedOperation, version int) (resourceState, error) {
+	state, err := readState(ctx, tx, op.command.Resource.Key())
+	if err != nil {
+		return state, err
+	}
+	key := op.command.ID
+	if version != 1 {
+		key = operationKey(op.source, key)
+	}
+	if state.Pending.String != key {
+		return state, diagnostic.Known("journal.pending_resource", "validation", errors.New("inconsistent pending resource journal"))
+	}
+	return state, nil
+}
+
 func (j *Journal) retainResourceLock(key string) *held {
 	j.locksMu.Lock()
 	defer j.locksMu.Unlock()

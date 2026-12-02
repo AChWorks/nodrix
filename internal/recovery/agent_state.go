@@ -65,6 +65,47 @@ func validateAgentStateManifest(m AgentStateManifest) error {
 	return nil
 }
 
+// CheckAgentStateDestination protects the selected source namespace even
+// when an optional database, sidecar or lock does not currently exist.
+// Compare actual parent-directory identity (including ordinary symlink
+// or mount aliases), using the same absolute/clean path as publication.
+// The caller already owns a stable trusted source and destination parent;
+// this is not a guard against concurrent hostile namespace mutation.
+func CheckAgentStateDestination(destination, sourceDirectory string, sqliteMembers []string, otherMembers ...string) error {
+	if destination == "" {
+		return invalid("agent_state.destination", "explicit staging destination required")
+	}
+	destination, err := filepath.Abs(destination)
+	if err != nil {
+		return diagnostic.Wrap("recovery.agent_state.destination_path", err)
+	}
+	name := filepath.Base(destination)
+	reserved := false
+	for _, member := range otherMembers {
+		reserved = reserved || name == member
+	}
+	for _, member := range sqliteMembers {
+		for _, suffix := range []string{"", "-wal", "-shm", "-journal", ".lock"} {
+			reserved = reserved || name == member+suffix
+		}
+	}
+	if !reserved {
+		return nil
+	}
+	source, err := os.Stat(sourceDirectory)
+	if err != nil {
+		return diagnostic.Wrap("recovery.agent_state.source_parent", err)
+	}
+	parent, err := os.Stat(filepath.Dir(destination))
+	if err != nil {
+		return diagnostic.Wrap("recovery.agent_state.destination_parent", err)
+	}
+	if os.SameFile(source, parent) {
+		return diagnostic.Known("recovery.agent_state.destination_conflict", "conflict", errors.New("destination occupies a reserved source state member; choose a separate destination"))
+	}
+	return nil
+}
+
 // NativeAgentCapture writes a standalone native database at an invocation-
 // owned private path and returns its observed schema version. Source locks,
 // SQLite snapshot acquisition and native validation belong to the Agent.
@@ -181,6 +222,9 @@ func StageAgentState(ctx context.Context, directory, destination string, expecte
 		return diagnostic.Wrap("recovery.agent_state.open_directory", err)
 	}
 	defer root.Close()
+	if err := CheckAgentStateDestination(destination, directory, agentStateMembers(true), AgentStateManifestMember); err != nil {
+		return err
+	}
 	m, err := readAgentStateManifest(ctx, root)
 	if err != nil {
 		return err
