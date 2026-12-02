@@ -16,42 +16,50 @@ import (
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 )
 
-// openOwnedSQLite applies the same private path, exclusive process lock and
-// durability contract to the critical journal and the independent telemetry
-// spool. Each has its own connection, transactions and schema ownership.
-func openOwnedSQLite(path, kind string) (*sql.DB, *os.File, error) {
+// lockOwnedSQLite shares the existing owned-path and exclusive process lock
+// contract between runtime startup and offline native recovery.
+func lockOwnedSQLite(path, kind string) (*os.File, error) {
 	if !filepath.IsAbs(path) {
-		return nil, nil, errors.New("absolute SQLite path required")
+		return nil, errors.New("absolute SQLite path required")
 	}
 	// The database and lock are in a private daemon-owned directory; no
 	// untrusted process can replace the DB or lock during acquisition.
 	dir, e := os.Lstat(filepath.Dir(path))
 	if e != nil {
-		return nil, nil, e
+		return nil, e
 	}
 	if !dir.IsDir() || dir.Mode().Perm()&0022 != 0 || dir.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
-		return nil, nil, fmt.Errorf("%s directory is not private and owned", kind)
+		return nil, fmt.Errorf("%s directory is not private and owned", kind)
 	}
 	for _, p := range []string{path, path + ".lock", path + "-wal", path + "-shm"} {
 		if st, e := os.Lstat(p); e == nil {
 			if !st.Mode().IsRegular() || st.Mode().Perm()&0022 != 0 || st.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
-				return nil, nil, fmt.Errorf("foreign %s path", kind)
+				return nil, fmt.Errorf("foreign %s path", kind)
 			}
 		} else if !errors.Is(e, os.ErrNotExist) {
-			return nil, nil, e
+			return nil, e
 		}
 	}
 	fd, e := unix.Open(path+".lock", unix.O_CREAT|unix.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
 	if e != nil {
-		return nil, nil, e
+		return nil, e
 	}
 	lock := os.NewFile(uintptr(fd), path+".lock")
 	if e = unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); e != nil {
 		lock.Close()
 		if kind == "journal" {
-			return nil, nil, fmt.Errorf("node executor already active: %w", e)
+			return nil, fmt.Errorf("node executor already active: %w", e)
 		}
-		return nil, nil, fmt.Errorf("%s already active: %w", kind, e)
+		return nil, fmt.Errorf("%s already active: %w", kind, e)
+	}
+	return lock, nil
+}
+
+// Each runtime database has its own connection, durability and schema ownership.
+func openOwnedSQLite(path, kind string) (*sql.DB, *os.File, error) {
+	lock, e := lockOwnedSQLite(path, kind)
+	if e != nil {
+		return nil, nil, e
 	}
 	u := url.URL{Scheme: "file", Path: path}
 	q := u.Query()

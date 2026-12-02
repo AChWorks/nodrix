@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
@@ -73,36 +74,7 @@ func OpenTelemetrySpool(ctx context.Context, journalPath, node, epoch string, ma
 
 func (s *TelemetrySpool) Close() { s.db.Close(); s.lock.Close() }
 
-func (s *TelemetrySpool) init(ctx context.Context) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var version int
-	if err = tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
-		return err
-	}
-	// NODRIX has not assigned an SQLite application_id to this spool
-	// schema. A nonzero ID independently identifies another application;
-	// do not claim it even if user_version or table names happen to match.
-	var applicationID int64
-	if err = tx.QueryRowContext(ctx, "PRAGMA application_id").Scan(&applicationID); err != nil {
-		return err
-	}
-	if applicationID != 0 {
-		return errors.New("foreign telemetry database application identity")
-	}
-	switch version {
-	case 0:
-		var count int
-		if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master").Scan(&count); err != nil {
-			return err
-		}
-		if count != 0 {
-			return errors.New("unowned existing telemetry database")
-		}
-		if _, err = tx.ExecContext(ctx, `
+const telemetrySchemaV1 = `
 CREATE TABLE telemetry_identity (
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
  node TEXT NOT NULL, epoch TEXT NOT NULL, stream TEXT NOT NULL,
@@ -113,7 +85,40 @@ CREATE TABLE telemetry_identity (
 CREATE TABLE telemetry_outbox (
  seq INTEGER PRIMARY KEY CHECK(seq>0), payload BLOB NOT NULL CHECK(length(payload)>0)
 );
-PRAGMA user_version=1;`); err != nil {
+`
+
+const telemetrySchemaDelivery = `
+CREATE TABLE telemetry_delivery (
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+ publication BLOB NOT NULL CHECK(length(publication)>0),
+ recorded_at TEXT NOT NULL,
+ conflicted_at TEXT
+);
+`
+
+func (s *TelemetrySpool) init(ctx context.Context) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var version int
+	if err = tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if err = validateTelemetryApplication(ctx, tx); err != nil {
+		return err
+	}
+	switch version {
+	case 0:
+		var count int
+		if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master").Scan(&count); err != nil {
+			return err
+		}
+		if count != 0 {
+			return errors.New("unowned existing telemetry database")
+		}
+		if _, err = tx.ExecContext(ctx, telemetrySchemaV1+"PRAGMA user_version=1;"); err != nil {
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, "INSERT INTO telemetry_identity VALUES(1,?,?,?,0,0,0)", s.node, s.epoch, rand.Text()); err != nil {
@@ -123,47 +128,20 @@ PRAGMA user_version=1;`); err != nil {
 	default:
 		return errors.New("unsupported telemetry schema")
 	}
-	var node, epoch, stream string
-	if err = tx.QueryRowContext(ctx, "SELECT node,epoch,stream FROM telemetry_identity WHERE singleton=1").Scan(&node, &epoch, &stream); err != nil {
-		return err
-	}
-	if node != s.node || epoch != s.epoch || !protocol.ValidID(stream) {
-		return errors.New("telemetry spool identity mismatch")
-	}
-	stats, err := readTelemetryStats(ctx, tx)
+	stats, err := readTelemetryRecoveryStats(ctx, tx, s.node, s.epoch)
 	if err != nil {
 		return err
-	}
-	// Verify stored accounting at reopen, including rollback/restored copies.
-	var bytes, highest int64
-	if err = tx.QueryRowContext(ctx, "SELECT coalesce(sum(length(payload)),0),coalesce(max(seq),0) FROM telemetry_outbox").Scan(&bytes, &highest); err != nil {
-		return err
-	}
-	if bytes != stats.QueuedBytes || highest > stats.LastSequence {
-		return errors.New("inconsistent telemetry spool accounting")
 	}
 	// Upgrade only after verifying the existing file and its identity.
 	// One extra immutable in-flight snapshot survives a process crash
 	// and any FIFO eviction, so a known 409 cannot disappear on restart.
 	if version < 2 {
-		if _, err = tx.ExecContext(ctx, `
-CREATE TABLE telemetry_delivery (
- singleton INTEGER PRIMARY KEY CHECK(singleton=1),
- publication BLOB NOT NULL CHECK(length(publication)>0),
- recorded_at TEXT NOT NULL,
- conflicted_at TEXT
-);
-PRAGMA user_version=2;`); err != nil {
+		if _, err = tx.ExecContext(ctx, telemetrySchemaDelivery+"PRAGMA user_version=2;"); err != nil {
 			return err
 		}
 	}
-	pending, _, exists, err := readDelivery(ctx, tx)
-	if err != nil {
+	if err = validateTelemetryRecoveryDelivery(ctx, tx, s.node, s.epoch, stats); err != nil {
 		return err
-	}
-	if exists && (pending.Validate() != nil || pending.Node != s.node || pending.Epoch != s.epoch ||
-		pending.Stream != stream || pending.LastSequence > stats.LastSequence || pending.Dropped > stats.Dropped) {
-		return errors.New("inconsistent telemetry delivery evidence")
 	}
 	if err = trimTelemetry(ctx, tx, &stats, s.maxBytes); err != nil {
 		return err
@@ -172,6 +150,57 @@ PRAGMA user_version=2;`); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// The read-only recovery preconditions are shared by ordinary startup and
+// offline capture/staging. Migration, trimming and ACKs stay in runtime.
+func validateTelemetryApplication(ctx context.Context, q telemetryQuery) error {
+	// NODRIX has not assigned an SQLite application_id to this spool
+	// schema. A nonzero ID independently identifies another application;
+	// do not claim it even if user_version or table names happen to match.
+	var applicationID int64
+	if err := q.QueryRowContext(ctx, "PRAGMA application_id").Scan(&applicationID); err != nil {
+		return err
+	}
+	if applicationID != 0 {
+		return diagnostic.Known("telemetry.application_identity", "validation", errors.New("foreign telemetry database application identity"))
+	}
+	return nil
+}
+
+func readTelemetryRecoveryStats(ctx context.Context, q telemetryQuery, node, epoch string) (TelemetryStats, error) {
+	var actualNode, actualEpoch, stream string
+	if err := q.QueryRowContext(ctx, "SELECT node,epoch,stream FROM telemetry_identity WHERE singleton=1").Scan(&actualNode, &actualEpoch, &stream); err != nil {
+		return TelemetryStats{}, err
+	}
+	if actualNode != node || actualEpoch != epoch || !protocol.ValidID(stream) {
+		return TelemetryStats{}, diagnostic.Known("telemetry.identity", "conflict", errors.New("telemetry spool identity mismatch"))
+	}
+	stats, err := readTelemetryStats(ctx, q)
+	if err != nil {
+		return TelemetryStats{}, err
+	}
+	// Verify stored accounting at reopen, including rollback/restored copies.
+	var bytes, highest int64
+	if err = q.QueryRowContext(ctx, "SELECT coalesce(sum(length(payload)),0),coalesce(max(seq),0) FROM telemetry_outbox").Scan(&bytes, &highest); err != nil {
+		return TelemetryStats{}, err
+	}
+	if bytes != stats.QueuedBytes || highest > stats.LastSequence {
+		return TelemetryStats{}, diagnostic.Known("telemetry.accounting", "validation", errors.New("inconsistent telemetry spool accounting"))
+	}
+	return stats, nil
+}
+
+func validateTelemetryRecoveryDelivery(ctx context.Context, q telemetryQuery, node, epoch string, stats TelemetryStats) error {
+	pending, _, exists, err := readDelivery(ctx, q)
+	if err != nil {
+		return err
+	}
+	if exists && (pending.Validate() != nil || pending.Node != node || pending.Epoch != epoch ||
+		pending.Stream != stats.Stream || pending.LastSequence > stats.LastSequence || pending.Dropped > stats.Dropped) {
+		return diagnostic.Known("telemetry.delivery_evidence", "validation", errors.New("inconsistent telemetry delivery evidence"))
+	}
+	return nil
 }
 
 type telemetryQuery interface {
