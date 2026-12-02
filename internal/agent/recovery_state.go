@@ -25,6 +25,24 @@ import (
 // process loss. Never stop another process, initialize a missing database,
 // trim a spool, rewrite a fence, or reopen the source with runtime migration.
 func BackupOfflineState(ctx context.Context, journalPath, node, epoch, destination string) (recovery.AgentStateManifest, error) {
+	return backupOfflineState(ctx, journalPath, node, epoch, destination, nil)
+}
+
+// BindAndBackupWriterGeneration commits the explicit binding and captures
+// the exact selected journal/spool under the same existing ownership
+// locks. The source Agent must remain the sole local owner. If capture
+// fails after the binding commits, repeat the same selection; no rollback
+// to the old writer or restoration of stale journal bytes is implied.
+func BindAndBackupWriterGeneration(ctx context.Context, journalPath, node, epoch, destination, previous, next string) (binding WriterBinding, manifest recovery.AgentStateManifest, err error) {
+	manifest, err = backupOfflineState(ctx, journalPath, node, epoch, destination, func() error {
+		var e error
+		binding, e = bindLockedWriterGeneration(ctx, journalPath, node, epoch, previous, next)
+		return e
+	})
+	return
+}
+
+func backupOfflineState(ctx context.Context, journalPath, node, epoch, destination string, beforeCapture func() error) (recovery.AgentStateManifest, error) {
 	if err := ctx.Err(); err != nil {
 		return recovery.AgentStateManifest{}, diagnostic.Wrap("agent.recovery.before_capture", err)
 	}
@@ -66,7 +84,15 @@ func BackupOfflineState(ctx context.Context, journalPath, node, epoch, destinati
 	if err != nil {
 		return recovery.AgentStateManifest{}, diagnostic.Wrap("agent.recovery.source_spool", err)
 	}
+	// The migration-only callback runs inside the private publisher,
+	// after destination namespace/ownership preparation and before
+	// the first native snapshot; never run it for an occupied target.
 	return recovery.CreateAgentState(ctx, destination, node, epoch, telemetry, func(path, member string) (int, error) {
+		if member == recovery.AgentJournalMember && beforeCapture != nil {
+			if err := beforeCapture(); err != nil {
+				return 0, err
+			}
+		}
 		source := journalPath
 		if member == recovery.AgentTelemetryMember {
 			source = spoolPath
@@ -221,7 +247,7 @@ func inspectOfflineSQLite(ctx context.Context, path, member, node, epoch string)
 	}
 	// These are the existing native schemas accepted by Journal.init and
 	// TelemetrySpool.init, not new product/version policy.
-	if version != 1 && version != 2 {
+	if version != 1 && version != 2 && !(member == recovery.AgentJournalMember && version == 3) {
 		return 0, diagnostic.Known("agent.recovery.inspect_schema", "configuration", errors.New("unsupported saved Agent SQLite schema"))
 	}
 	rows, err := db.QueryContext(ctx, "PRAGMA integrity_check")
@@ -269,6 +295,9 @@ func inspectOfflineSQLite(ctx context.Context, path, member, node, epoch string)
 	switch member {
 	case recovery.AgentJournalMember:
 		definition = schema // V1/V2 have the same table layout, different keys.
+		if version == 3 {
+			definition += writerBindingSchema
+		}
 	case recovery.AgentTelemetryMember:
 		definition = telemetrySchemaV1
 		if version == 2 {
@@ -295,6 +324,9 @@ func inspectOfflineSQLite(ctx context.Context, path, member, node, epoch string)
 func validateOfflineJournal(ctx context.Context, tx *sql.Tx, version int, node, epoch string) error {
 	if err := validateJournalIdentity(ctx, tx, node, epoch); err != nil {
 		return sqliteFailure("agent.recovery.journal_identity", err)
+	}
+	if _, err := readWriterBinding(ctx, tx, version); err != nil {
+		return err
 	}
 	ops, err := readUnresolvedOperations(ctx, tx, true)
 	if err != nil {

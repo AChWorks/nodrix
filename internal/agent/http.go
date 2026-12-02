@@ -80,6 +80,7 @@ func (j *Journal) Local(policy Policy, effect time.Duration) http.Handler {
 			return
 		}
 		c.Version, c.Node, c.Epoch, c.Actor = protocol.Version, j.node, j.epoch, localapi.Actor(r.Context())
+		c.WriterGeneration = ""
 		auth := func(c protocol.Command) error { return policy.Allows(uid, c.Resource.Key(), c.Action) }
 		if e := auth(c); e != nil {
 			localapi.Error(w, 403, e)

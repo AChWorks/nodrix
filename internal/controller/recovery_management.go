@@ -11,17 +11,19 @@ import (
 )
 
 type RestoredNodeManagement struct {
-	Telemetry       *recovery.TelemetryComparison  `json:"telemetry,omitempty"`
-	FailureSQLState string                         `json:"failure_sqlstate,omitempty"`
-	Node            string                         `json:"node"`
-	Registered      bool                           `json:"registered"`
-	Enrolled        bool                           `json:"enrolled"`
-	Revoked         bool                           `json:"revoked"`
-	State           string                         `json:"state"`
-	AgentSnapshots  []recovery.AgentStateManifest  `json:"agent_snapshots,omitempty"`
-	Comparison      *recovery.ManagementComparison `json:"comparison,omitempty"`
-	FailureStage    string                         `json:"failure_stage,omitempty"`
-	FailureClass    string                         `json:"failure_class,omitempty"`
+	ControllerWriterGeneration string                         `json:"controller_writer_generation,omitempty"`
+	NodeWriterGeneration       string                         `json:"node_writer_generation,omitempty"`
+	Telemetry                  *recovery.TelemetryComparison  `json:"telemetry,omitempty"`
+	FailureSQLState            string                         `json:"failure_sqlstate,omitempty"`
+	Node                       string                         `json:"node"`
+	Registered                 bool                           `json:"registered"`
+	Enrolled                   bool                           `json:"enrolled"`
+	Revoked                    bool                           `json:"revoked"`
+	State                      string                         `json:"state"`
+	AgentSnapshots             []recovery.AgentStateManifest  `json:"agent_snapshots,omitempty"`
+	Comparison                 *recovery.ManagementComparison `json:"comparison,omitempty"`
+	FailureStage               string                         `json:"failure_stage,omitempty"`
+	FailureClass               string                         `json:"failure_class,omitempty"`
 }
 
 type RestoredManagementReport struct {
@@ -52,18 +54,31 @@ func ObserveRestoredManagement(ctx context.Context, recordPath string, target *p
 }
 
 func readRestoredManagement(ctx context.Context, tx pgx.Tx, epoch string, agents []recovery.AgentManagementObservation) ([]RestoredNodeManagement, error) {
-	rows, err := tx.Query(ctx, "SELECT id,enrolled,revoked FROM public.nodes ORDER BY id")
+	var version int
+	if err := tx.QueryRow(ctx, "SELECT schema_version FROM public.controller_identity WHERE singleton").Scan(&version); err != nil {
+		return nil, diagnostic.Wrap("recovery.management.schema_version", err)
+	}
+	var writerGeneration string
+	query := "SELECT id,enrolled,revoked,''::text FROM public.nodes ORDER BY id"
+	if version == 2 {
+		if err := tx.QueryRow(ctx, "SELECT writer_generation FROM public.controller_identity WHERE singleton").Scan(&writerGeneration); err != nil {
+			return nil, diagnostic.Wrap("recovery.management.writer_generation", err)
+		}
+		query = "SELECT id,enrolled,revoked,writer_generation FROM public.nodes ORDER BY id"
+	}
+	rows, err := tx.Query(ctx, query)
 	if err != nil {
 		return nil, diagnostic.Wrap("recovery.management.nodes", err)
 	}
 	nodes := map[string]*RestoredNodeManagement{}
 	for rows.Next() {
 		var n RestoredNodeManagement
-		if err := rows.Scan(&n.Node, &n.Enrolled, &n.Revoked); err != nil {
+		if err := rows.Scan(&n.Node, &n.Enrolled, &n.Revoked, &n.NodeWriterGeneration); err != nil {
 			rows.Close()
 			return nil, diagnostic.Wrap("recovery.management.node", err)
 		}
 		n.Registered = true
+		n.ControllerWriterGeneration = writerGeneration
 		nodes[n.Node] = &n
 	}
 	rows.Close()
@@ -75,7 +90,7 @@ func readRestoredManagement(ctx context.Context, tx pgx.Tx, epoch string, agents
 		node := observation.Manifest.Node
 		selected[node] = append(selected[node], observation)
 		if _, ok := nodes[node]; !ok {
-			nodes[node] = &RestoredNodeManagement{Node: node}
+			nodes[node] = &RestoredNodeManagement{Node: node, ControllerWriterGeneration: writerGeneration}
 		}
 	}
 	keys := make([]string, 0, len(nodes))
@@ -112,6 +127,7 @@ func readRestoredManagement(ctx context.Context, tx pgx.Tx, epoch string, agents
 				if failed != nil {
 					n.State, n.FailureStage, n.FailureClass, n.FailureSQLState = "controller_evidence_unavailable", failed.Stage, failed.Class, failed.SQLState
 				} else {
+					state.WriterGeneration = n.NodeWriterGeneration
 					c := recovery.CompareManagement(state, *agent.Evidence)
 					n.State, n.Comparison = "compared_saved_evidence", &c
 				}

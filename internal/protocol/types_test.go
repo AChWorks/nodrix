@@ -188,3 +188,27 @@ func TestCanonicalNumericEndpoint(t *testing.T) {
 		t.Fatal("invalid zero value admitted", got, ok)
 	}
 }
+
+func TestLocalEvidenceWriterGeneration(t *testing.T) {
+	c := Command{Version: Version, ID: "local-evidence", Node: "node", Epoch: "epoch", Actor: "local-uid:0", Action: "inspect", Resource: Resource{Engine: "address", Instance: "source", Address: &LogicalAddress{IP: "192.0.2.1"}}}
+	// The exact historical ordinary representation omits the new field.
+	legacy := []byte(`{"version":1,"id":"local-evidence","node":"node","epoch":"epoch","fence":0,"actor":"local-uid:0","action":"inspect","resource":{"engine":"address","instance":"source","address":{"ip":"192.0.2.1"}}}`)
+	if c.Fingerprint() != Digest(legacy) {
+		t.Fatal("ordinary local fingerprint changed")
+	}
+	for _, state := range []string{"verified", "uncertain", "rejected"} {
+		r := NewReceipt(c, state, "fixture")
+		if err := r.ValidateFor(c, "local"); err != nil {
+			t.Fatal("ordinary local evidence denied", state, err)
+		}
+		bound := c
+		bound.WriterGeneration = Digest([]byte("writer"))
+		r = NewReceipt(bound, state, "fixture")
+		if r.ValidateFor(bound, "local") == nil {
+			t.Error("nonempty local generation accepted", state)
+		}
+		if err := r.ValidateFor(bound, "remote"); err != nil {
+			t.Error("historical remote generation rejected", state, err)
+		}
+	}
+}

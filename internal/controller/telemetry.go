@@ -55,7 +55,7 @@ func (s *Store) AcceptTelemetry(ctx context.Context, node string, p protocol.Tel
 	// KEY SHARE protects identity from revocation/deletion, not the
 	// management writer lock. The independent stream row serializes
 	// intake; ordinary management need not wait for telemetry storage.
-	if err = lockActiveNodeFor(ctx, tx, node, "FOR KEY SHARE NOWAIT"); err != nil {
+	if err = s.lockActiveNodeFor(ctx, tx, node, "FOR KEY SHARE NOWAIT"); err != nil {
 		return empty, diagnostic.Wrap("telemetry.lock_node", err)
 	}
 	// ACK requires at least a local durable commit. Upgrade an explicitly

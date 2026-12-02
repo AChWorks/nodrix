@@ -154,7 +154,11 @@ func (s *Store) openSourceClock(ctx context.Context) *sourceClock {
 		seed, err = s.loadSourceClockSeed(ctx)
 		if err == nil {
 			var clock *sourceClock
-			clock, err = domainSourceClock(seed, s.epoch, domain)
+			scope := s.epoch
+			if s.writerGeneration != "" {
+				scope += "\x00" + s.writerGeneration
+			}
+			clock, err = domainSourceClock(seed, scope, domain)
 			clear(seed)
 			if err == nil {
 				return clock

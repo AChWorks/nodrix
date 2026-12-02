@@ -17,17 +17,30 @@ import (
 
 //go:embed schema.sql
 var schema string
+
+//go:embed writer_schema.sql
+var writerSchema string
+
+const schemaMigrationLock int64 = 481044219
+
 var ErrDenied = errors.New("not authorized")
 var ErrConflict = errors.New("operation identity or resource authority conflict")
 
 type Store struct {
-	db          *pgxpool.Pool
-	epoch       string
-	sourceClock *sourceClock
+	db               *pgxpool.Pool
+	epoch            string
+	writerGeneration string
+	sourceClock      *sourceClock
 }
 
 func Open(ctx context.Context, dsn, epoch string) (*Store, error) {
-	if !protocol.ValidID(epoch) {
+	return OpenWithWriterKey(ctx, dsn, epoch, "")
+}
+
+// The existing ordinary database needs no key binding. An explicitly
+// recovered database must be opened with its selected loaded TLS key.
+func OpenWithWriterKey(ctx context.Context, dsn, epoch, key string) (*Store, error) {
+	if !protocol.ValidID(epoch) || !protocol.ValidWriterGeneration(key) {
 		return nil, diagnostic.Known("controller.database.validate", "configuration", errors.New("controller epoch required"))
 	}
 	cfg, e := pgxpool.ParseConfig(dsn)
@@ -40,7 +53,7 @@ func Open(ctx context.Context, dsn, epoch string) (*Store, error) {
 		return nil, diagnostic.Wrap("controller.database.open_pool", e)
 	}
 	s := &Store{db: p, epoch: epoch}
-	if e = s.migrate(ctx); e != nil {
+	if e = s.migrate(ctx, key); e != nil {
 		p.Close()
 		return nil, diagnostic.Wrap("controller.database.migrate", e)
 	}
@@ -48,14 +61,14 @@ func Open(ctx context.Context, dsn, epoch string) (*Store, error) {
 	return s, nil
 }
 func (s *Store) Close() { s.db.Close() }
-func (s *Store) migrate(ctx context.Context) error {
+func (s *Store) migrate(ctx context.Context, key string) error {
 	tx, e := s.db.Begin(ctx)
 	if e != nil {
 		return diagnostic.Wrap("controller.migrate.begin", e)
 	}
 	defer tx.Rollback(ctx)
 	// Migration lock is local to this database; no shared service ownership.
-	if _, e = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(481044219)"); e != nil {
+	if _, e = tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", schemaMigrationLock); e != nil {
 		return diagnostic.Wrap("controller.migrate.lock", e)
 	}
 	var identityExists bool
@@ -75,49 +88,81 @@ func (s *Store) migrate(ctx context.Context) error {
 		if e = tx.QueryRow(ctx, "SELECT schema_version FROM public.controller_identity WHERE singleton").Scan(&version); e != nil {
 			return diagnostic.Wrap("controller.migrate.read_schema_version", e)
 		}
-		if version != 1 {
+		if version != 1 && version != 2 {
 			return diagnostic.Known("controller.migrate.schema_version", "configuration", errors.New("unsupported Controller schema"))
 		}
 	}
 	if _, e = tx.Exec(ctx, schema); e != nil {
 		return diagnostic.Wrap("controller.migrate.apply_schema", e)
 	}
+	if _, e = tx.Exec(ctx, writerSchema); e != nil {
+		return diagnostic.Wrap("controller.migrate.writer_schema", e)
+	}
 	if _, e = tx.Exec(ctx, "INSERT INTO controller_identity(epoch,schema_version) VALUES($1,1) ON CONFLICT(singleton) DO NOTHING", s.epoch); e != nil {
 		return diagnostic.Wrap("controller.migrate.initialize_identity", e)
 	}
-	var actual string
-	if e = tx.QueryRow(ctx, "SELECT epoch FROM controller_identity WHERE singleton").Scan(&actual); e != nil {
+	var actual, generation string
+	var version int
+	if e = tx.QueryRow(ctx, "SELECT epoch,schema_version,writer_generation FROM controller_identity WHERE singleton").Scan(&actual, &version, &generation); e != nil {
 		return diagnostic.Wrap("controller.migrate.read_epoch", e)
 	}
 	if actual != s.epoch {
 		return diagnostic.Known("controller.migrate.verify_epoch", "conflict", errors.New("controller identity does not match durable database; explicit recovery required"))
 	}
-	return diagnostic.Wrap("controller.migrate.commit", tx.Commit(ctx))
+	if version == 2 {
+		var exists bool
+		if generation == "" || generation != key || !protocol.ValidWriterGeneration(generation) {
+			return diagnostic.Known("controller.migrate.writer_generation", "conflict", errors.New("recovered Controller requires its independently selected writer TLS key"))
+		}
+		if e = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM public.writer_transitions WHERE generation=$1)", generation).Scan(&exists); e != nil {
+			return diagnostic.Wrap("controller.migrate.writer_transition", e)
+		}
+		if !exists {
+			return diagnostic.Known("controller.migrate.writer_transition", "conflict", errors.New("recovered writer transition evidence missing"))
+		}
+	} else if generation != "" {
+		return diagnostic.Known("controller.migrate.writer_generation", "conflict", errors.New("legacy database has unexpected writer binding"))
+	}
+	if e = tx.Commit(ctx); e != nil {
+		return diagnostic.Wrap("controller.migrate.commit", e)
+	}
+	s.writerGeneration = generation
+	return nil
 }
-func (s *Store) Register(ctx context.Context, r protocol.NodeRegistration) error {
+func registrationExpiry(r protocol.NodeRegistration) (time.Time, error) {
 	expiry, e := time.Parse(time.RFC3339, r.ExpiresAt)
 	if e != nil || !expiry.After(time.Now()) || !protocol.ValidID(r.Node) || !protocol.ValidDigest(r.CertificateSHA256) || !protocol.ValidDigest(r.JoinSHA256) {
-		return diagnostic.Known("register.validate", "validation", errors.New("invalid registration or join expiry"))
+		return time.Time{}, diagnostic.Known("register.validate", "validation", errors.New("invalid registration or join expiry"))
 	}
-	_, e = s.db.Exec(ctx, "INSERT INTO nodes(id,certificate,join_digest,join_expires) VALUES($1,$2,$3,$4)", r.Node, r.CertificateSHA256, r.JoinSHA256, expiry)
+	return expiry, nil
+}
+func (s *Store) Register(ctx context.Context, r protocol.NodeRegistration) error {
+	expiry, e := registrationExpiry(r)
+	if e != nil {
+		return e
+	}
+	tag, e := s.db.Exec(ctx, "INSERT INTO nodes(id,certificate,join_digest,join_expires,writer_generation) SELECT $1,$2,$3,$4,$5 FROM controller_identity WHERE singleton AND writer_generation=$5", r.Node, r.CertificateSHA256, r.JoinSHA256, expiry, s.writerGeneration)
+	if e == nil && tag.RowsAffected() != 1 {
+		return diagnostic.Known("register.writer_generation", "denied", ErrDenied)
+	}
 	return diagnostic.Wrap("register.insert_node", e)
 }
 func (s *Store) Join(ctx context.Context, cert string, j protocol.Join) (protocol.JoinResult, error) {
-	if j.Version != protocol.Version || j.Epoch != s.epoch || !protocol.ValidID(j.Node) || len(j.Secret) < 32 {
+	if j.Version != protocol.Version || j.Epoch != s.epoch || j.WriterGeneration != s.writerGeneration || !protocol.ValidID(j.Node) || len(j.Secret) < 32 {
 		return protocol.JoinResult{}, diagnostic.Known("join.validate", "denied", ErrDenied)
 	}
-	tag, e := s.db.Exec(ctx, "UPDATE nodes SET enrolled=true,last_seen=now() WHERE id=$1 AND certificate=$2 AND join_digest=$3 AND join_expires>now() AND NOT enrolled AND NOT revoked", j.Node, cert, protocol.Digest([]byte(j.Secret)))
+	tag, e := s.db.Exec(ctx, "UPDATE nodes SET enrolled=true,last_seen=now(),contact_generation=$4 WHERE id=$1 AND certificate=$2 AND join_digest=$3 AND join_expires>now() AND NOT enrolled AND NOT revoked AND writer_generation=$4 AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$4)", j.Node, cert, protocol.Digest([]byte(j.Secret)), s.writerGeneration)
 	if e != nil {
 		return protocol.JoinResult{}, diagnostic.Wrap("join.enroll_node", e)
 	}
 	if tag.RowsAffected() != 1 {
 		return protocol.JoinResult{}, diagnostic.Known("join.admit", "denied", ErrDenied)
 	}
-	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch}, nil
+	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration}, nil
 }
 func (s *Store) Authenticate(ctx context.Context, cert string) (string, error) {
 	var node string
-	e := s.db.QueryRow(ctx, "SELECT id FROM nodes WHERE certificate=$1 AND enrolled AND NOT revoked", cert).Scan(&node)
+	e := s.db.QueryRow(ctx, "SELECT id FROM nodes WHERE certificate=$1 AND enrolled AND NOT revoked AND writer_generation=$2 AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$2)", cert, s.writerGeneration).Scan(&node)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return "", diagnostic.Known("authenticate.node", "denied", ErrDenied)
 	}
@@ -133,7 +178,7 @@ func (s *Store) Revoke(ctx context.Context, node string) error {
 	// management changes non-key fields only and uses NO KEY UPDATE;
 	// telemetry holds KEY SHARE until its durable commit.
 	var id string
-	if err = tx.QueryRow(ctx, "SELECT id FROM nodes WHERE id=$1 FOR UPDATE", node).Scan(&id); err != nil {
+	if err = tx.QueryRow(ctx, "SELECT id FROM nodes WHERE id=$1 AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$2) FOR UPDATE", node, s.writerGeneration).Scan(&id); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return diagnostic.Known("revoke.lock_node", "not_found", errors.New("unknown node"))
 		}
@@ -149,14 +194,14 @@ func (s *Store) Revoke(ctx context.Context, node string) error {
 // self-conflicting and conflicts with Poll's non-key UPDATE). It is
 // compatible with telemetry's identity-only KEY SHARE. Revocation
 // explicitly takes FOR UPDATE, conflicting with both kinds of admission.
-func lockActiveNode(ctx context.Context, tx pgx.Tx, node string) error {
-	return lockActiveNodeFor(ctx, tx, node, "FOR NO KEY UPDATE")
+func (s *Store) lockActiveNode(ctx context.Context, tx pgx.Tx, node string) error {
+	return s.lockActiveNodeFor(ctx, tx, node, "FOR NO KEY UPDATE")
 }
 
 // Only internal callers select the lock clause; never request data.
-func lockActiveNodeFor(ctx context.Context, tx pgx.Tx, node, lock string) error {
+func (s *Store) lockActiveNodeFor(ctx context.Context, tx pgx.Tx, node, lock string) error {
 	var active bool
-	e := tx.QueryRow(ctx, "SELECT enrolled AND NOT revoked FROM nodes WHERE id=$1 "+lock, node).Scan(&active)
+	e := tx.QueryRow(ctx, "SELECT enrolled AND NOT revoked AND writer_generation=$2 AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$2) FROM nodes WHERE id=$1 "+lock, node, s.writerGeneration).Scan(&active)
 	if errors.Is(e, pgx.ErrNoRows) || e == nil && !active {
 		return diagnostic.Known("active_node.verify", "denied", ErrDenied)
 	}
@@ -165,6 +210,7 @@ func lockActiveNodeFor(ctx context.Context, tx pgx.Tx, node, lock string) error 
 func (s *Store) Enqueue(ctx context.Context, c protocol.Command, actor string) error {
 	c.Actor = actor
 	c.Epoch = s.epoch
+	c.WriterGeneration = s.writerGeneration
 	c.Version = protocol.Version
 	if e := c.Validate(); e != nil {
 		return diagnostic.Known("enqueue.validate", "validation", e)
@@ -181,7 +227,7 @@ func (s *Store) Enqueue(ctx context.Context, c protocol.Command, actor string) e
 		return diagnostic.Wrap("enqueue.begin", e)
 	}
 	defer tx.Rollback(ctx)
-	if e = lockActiveNode(ctx, tx, c.Node); e != nil {
+	if e = s.lockActiveNode(ctx, tx, c.Node); e != nil {
 		return diagnostic.Wrap("enqueue.lock_node", e)
 	}
 	var existing string
@@ -222,8 +268,8 @@ func (s *Store) Enqueue(ctx context.Context, c protocol.Command, actor string) e
 	return diagnostic.Wrap("enqueue.commit", tx.Commit(ctx))
 }
 func (s *Store) Poll(ctx context.Context, node string, report protocol.PollRequest) (protocol.PollResult, error) {
-	result := protocol.PollResult{Version: protocol.Version, Epoch: s.epoch, Commands: []protocol.Command{}, TelemetryKinds: protocol.TelemetryKinds()}
-	if report.Validate() != nil || report.Node != node || report.Epoch != s.epoch {
+	result := protocol.PollResult{Version: protocol.Version, Epoch: s.epoch, WriterGeneration: s.writerGeneration, Commands: []protocol.Command{}, TelemetryKinds: protocol.TelemetryKinds()}
+	if report.Validate() != nil || report.Node != node || report.Epoch != s.epoch || report.WriterGeneration != s.writerGeneration {
 		return result, diagnostic.Known("poll.validate", "denied", ErrDenied)
 	}
 	adapters := append([]string{}, report.ConfiguredAdapters...)
@@ -237,7 +283,7 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 		return result, diagnostic.Wrap("poll.begin", e)
 	}
 	defer tx.Rollback(ctx)
-	tag, e := tx.Exec(ctx, "UPDATE nodes SET last_seen=now(),configured_adapters=$2 WHERE id=$1 AND enrolled AND NOT revoked", node, raw)
+	tag, e := tx.Exec(ctx, "UPDATE nodes SET last_seen=now(),configured_adapters=$2,contact_generation=$3 WHERE id=$1 AND enrolled AND NOT revoked AND writer_generation=$3 AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$3)", node, raw, s.writerGeneration)
 	if e != nil {
 		return result, diagnostic.Wrap("poll.update_contact", e)
 	}
@@ -245,8 +291,8 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 		return result, diagnostic.Known("poll.admit", "denied", ErrDenied)
 	}
 	rows, e := tx.Query(ctx, `SELECT command FROM jobs WHERE id IN (
- SELECT DISTINCT ON(resource) id FROM jobs WHERE node=$1 AND state IN ('queued','dispatched') ORDER BY resource,seq
- ) ORDER BY seq`, node)
+ SELECT DISTINCT ON(resource) id FROM jobs WHERE node=$1 AND state IN ('queued','dispatched') AND coalesce(command->>'writer_generation','')=$2 ORDER BY resource,seq
+ ) ORDER BY seq`, node, s.writerGeneration)
 	if e != nil {
 		return result, diagnostic.Wrap("poll.read_commands", e)
 	}
@@ -278,9 +324,9 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 // Inventory is a historical, authenticated node report, not an admission
 // policy. A missing/stale report must not block authorized operations.
 func (s *Store) Inventory(ctx context.Context, node string) (protocol.NodeInventory, error) {
-	out := protocol.NodeInventory{Node: node}
+	out := protocol.NodeInventory{Node: node, ControllerWriterGeneration: s.writerGeneration}
 	var raw []byte
-	e := s.db.QueryRow(ctx, "SELECT enrolled,revoked,last_seen,configured_adapters FROM nodes WHERE id=$1", node).Scan(&out.Enrolled, &out.Revoked, &out.LastSeen, &raw)
+	e := s.db.QueryRow(ctx, "SELECT enrolled,revoked,CASE WHEN contact_generation=$2 AND writer_generation=$2 THEN last_seen END,CASE WHEN contact_generation=$2 AND writer_generation=$2 THEN configured_adapters END,writer_generation FROM nodes WHERE id=$1", node, s.writerGeneration).Scan(&out.Enrolled, &out.Revoked, &out.LastSeen, &raw, &out.WriterGeneration)
 	if e != nil {
 		return out, diagnostic.Wrap("inventory.read_node", e)
 	}
@@ -305,6 +351,14 @@ func updateFence(ctx context.Context, tx pgx.Tx, r protocol.Receipt) error {
  WHERE resource_authority.fence<excluded.fence`, r.Node, r.Resource, r.CurrentFence, r.LocalAuthority)
 	return diagnostic.Wrap("authority.update_fence", e)
 }
+
+// Shared normal and recovery progression: only explicit reconciliation
+// of an uncertain receipt may replace its historical outcome.
+func canAdvanceReceipt(previous, next protocol.Receipt) bool {
+	return previous.State == "uncertain" && next.State != "uncertain" &&
+		next.CurrentFence == previous.CurrentFence && next.LocalAuthority == previous.LocalAuthority
+}
+
 func (s *Store) AcceptReceipt(ctx context.Context, node string, r protocol.Receipt) error {
 	if node != r.Node || r.Epoch != s.epoch || r.Validate() != nil {
 		return diagnostic.Known("receipt.validate", "denied", ErrDenied)
@@ -314,7 +368,7 @@ func (s *Store) AcceptReceipt(ctx context.Context, node string, r protocol.Recei
 		return diagnostic.Wrap("receipt.begin", e)
 	}
 	defer tx.Rollback(ctx)
-	if e = lockActiveNode(ctx, tx, node); e != nil {
+	if e = s.lockActiveNode(ctx, tx, node); e != nil {
 		return diagnostic.Wrap("receipt.lock_node", e)
 	}
 	var c protocol.Command
@@ -340,7 +394,7 @@ func (s *Store) AcceptReceipt(ctx context.Context, node string, r protocol.Recei
 		}
 		// An explicitly reconciled uncertain result may become terminal; no
 		// arbitrary rewriting of a verified or rejected receipt is admitted.
-		if state != "uncertain" || r.State == "uncertain" || r.CurrentFence != previous.CurrentFence || r.LocalAuthority != previous.LocalAuthority {
+		if state != "uncertain" || !canAdvanceReceipt(previous, r) {
 			return diagnostic.Known("receipt.conflicting_terminal", "conflict", ErrConflict)
 		}
 	}
@@ -354,7 +408,7 @@ func (s *Store) AcceptReceipt(ctx context.Context, node string, r protocol.Recei
 	if e = updateFence(ctx, tx, r); e != nil {
 		return diagnostic.Wrap("receipt.update_authority", e)
 	}
-	if r.State == "verified" && r.CurrentFence == c.Fence && !r.LocalAuthority && (c.Action == "ensure" || c.Action == "adopt" || c.Action == "remove") {
+	if c.WriterGeneration == s.writerGeneration && r.State == "verified" && r.CurrentFence == c.Fence && !r.LocalAuthority && (c.Action == "ensure" || c.Action == "adopt" || c.Action == "remove") {
 		spec, e := json.Marshal(c.Resource)
 		if e != nil {
 			return diagnostic.Wrap("receipt.marshal_spec", e)
@@ -387,7 +441,7 @@ func (s *Store) AcceptLocal(ctx context.Context, node string, v protocol.LocalEv
 		return diagnostic.Wrap("local_evidence.begin", e)
 	}
 	defer tx.Rollback(ctx)
-	if e = lockActiveNode(ctx, tx, node); e != nil {
+	if e = s.lockActiveNode(ctx, tx, node); e != nil {
 		return diagnostic.Wrap("local_evidence.lock_node", e)
 	}
 	var priorC protocol.Command
@@ -400,7 +454,7 @@ func (s *Store) AcceptLocal(ctx context.Context, node string, v protocol.LocalEv
 		if priorR == r {
 			return diagnostic.Wrap("local_evidence.commit", tx.Commit(ctx))
 		}
-		if priorR.State != "uncertain" || r.State == "uncertain" || r.CurrentFence != priorR.CurrentFence || r.LocalAuthority != priorR.LocalAuthority {
+		if !canAdvanceReceipt(priorR, r) {
 			return diagnostic.Known("local_evidence.conflicting_terminal", "conflict", ErrConflict)
 		}
 		if _, e = tx.Exec(ctx, "UPDATE local_evidence SET receipt=$3,received_at=now() WHERE node=$1 AND id=$2", node, c.ID, receipt); e != nil {

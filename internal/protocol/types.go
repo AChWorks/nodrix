@@ -270,18 +270,19 @@ func dialEndpoint(v string) bool {
 }
 
 type Command struct {
-	Version  int      `json:"version"`
-	ID       string   `json:"id"`
-	Node     string   `json:"node"`
-	Epoch    string   `json:"epoch"`
-	Fence    int64    `json:"fence"`
-	Actor    string   `json:"actor"`
-	Action   string   `json:"action"`
-	Resource Resource `json:"resource"`
+	WriterGeneration string   `json:"writer_generation,omitempty"`
+	Version          int      `json:"version"`
+	ID               string   `json:"id"`
+	Node             string   `json:"node"`
+	Epoch            string   `json:"epoch"`
+	Fence            int64    `json:"fence"`
+	Actor            string   `json:"actor"`
+	Action           string   `json:"action"`
+	Resource         Resource `json:"resource"`
 }
 
 func (c Command) Validate() error {
-	if c.Version != Version || !ValidID(c.ID) || !ValidID(c.Node) || !ValidID(c.Epoch) || c.Fence < 0 || c.Actor == "" {
+	if c.Version != Version || !ValidID(c.ID) || !ValidID(c.Node) || !ValidID(c.Epoch) || c.Fence < 0 || c.Actor == "" || !ValidWriterGeneration(c.WriterGeneration) {
 		return errors.New("invalid operation envelope")
 	}
 	switch c.Action {
@@ -291,6 +292,20 @@ func (c Command) Validate() error {
 	}
 	return c.Resource.Validate()
 }
+
+// Local operation identity is independent of any Controller generation.
+// Keep the historical remote generation valid for evidence reconciliation;
+// current remote admission is a separate Agent/Controller decision.
+func (c Command) ValidateSource(source string) error {
+	if source != "local" && source != "remote" {
+		return errors.New("invalid evidence source")
+	}
+	if source == "local" && c.WriterGeneration != "" {
+		return errors.New("local command must have an empty writer generation")
+	}
+	return nil
+}
+
 func (c Command) Fingerprint() string { b, _ := json.Marshal(c); return Digest(b) }
 
 type Receipt struct {
@@ -340,8 +355,8 @@ func (r Receipt) ValidateFor(c Command, source string) error {
 	if !r.Match(c) {
 		return errors.New("receipt identity mismatch")
 	}
-	if source != "local" && source != "remote" {
-		return errors.New("invalid evidence source")
+	if e := c.ValidateSource(source); e != nil {
+		return e
 	}
 	if r.State != "verified" {
 		return nil
@@ -386,21 +401,24 @@ type NodeRegistration struct {
 	ExpiresAt         string `json:"expires_at"`
 }
 type Join struct {
-	Version int    `json:"version"`
-	Node    string `json:"node"`
-	Epoch   string `json:"epoch"`
-	Secret  string `json:"secret"`
+	WriterGeneration string `json:"writer_generation,omitempty"`
+	Version          int    `json:"version"`
+	Node             string `json:"node"`
+	Epoch            string `json:"epoch"`
+	Secret           string `json:"secret"`
 }
 type JoinResult struct {
-	Version int    `json:"version"`
-	Node    string `json:"node"`
-	Epoch   string `json:"epoch"`
+	WriterGeneration string `json:"writer_generation,omitempty"`
+	Version          int    `json:"version"`
+	Node             string `json:"node"`
+	Epoch            string `json:"epoch"`
 }
 
 // PollRequest reports the configured adapter set, not engine health,
 // installed-version qualification, authorization or a compatibility promise.
 // An empty array is valid for a management-only node.
 type PollRequest struct {
+	WriterGeneration   string   `json:"writer_generation,omitempty"`
 	Version            int      `json:"version"`
 	Node               string   `json:"node"`
 	Epoch              string   `json:"epoch"`
@@ -408,7 +426,7 @@ type PollRequest struct {
 }
 
 func (p PollRequest) Validate() error {
-	if p.Version != Version || !ValidID(p.Node) || !ValidID(p.Epoch) || p.ConfiguredAdapters == nil {
+	if p.Version != Version || !ValidID(p.Node) || !ValidID(p.Epoch) || p.ConfiguredAdapters == nil || !ValidWriterGeneration(p.WriterGeneration) {
 		return errors.New("invalid poll identity or missing adapter inventory")
 	}
 	seen := make(map[string]bool, len(p.ConfiguredAdapters))
@@ -424,18 +442,21 @@ func (p PollRequest) Validate() error {
 // NodeInventory distinguishes never reported (null) from a reported empty
 // adapter set. LastSeen is Controller time, not proof of current reachability.
 type NodeInventory struct {
-	Node               string     `json:"node"`
-	Enrolled           bool       `json:"enrolled"`
-	Revoked            bool       `json:"revoked"`
-	LastSeen           *time.Time `json:"last_seen"`
-	ConfiguredAdapters []string   `json:"configured_adapters"`
+	WriterGeneration           string     `json:"writer_generation,omitempty"`
+	ControllerWriterGeneration string     `json:"controller_writer_generation,omitempty"`
+	Node                       string     `json:"node"`
+	Enrolled                   bool       `json:"enrolled"`
+	Revoked                    bool       `json:"revoked"`
+	LastSeen                   *time.Time `json:"last_seen"`
+	ConfiguredAdapters         []string   `json:"configured_adapters"`
 }
 
 type PollResult struct {
-	Version        int       `json:"version"`
-	Epoch          string    `json:"epoch"`
-	Commands       []Command `json:"commands"`
-	TelemetryKinds []string  `json:"telemetry_kinds,omitempty"`
+	WriterGeneration string    `json:"writer_generation,omitempty"`
+	Version          int       `json:"version"`
+	Epoch            string    `json:"epoch"`
+	Commands         []Command `json:"commands"`
+	TelemetryKinds   []string  `json:"telemetry_kinds,omitempty"`
 	// Optional advisory causal anchor from this authenticated Controller.
 	// It is neither a credential nor a prerequisite for telemetry.
 	SourceAnchor SourceAnchor `json:"source_anchor,omitempty"`

@@ -25,14 +25,15 @@ type held struct {
 	refs int
 }
 type Journal struct {
-	db            *sql.DB
-	lock          *os.File
-	node, epoch   string
-	adapters      engine.Registry
-	locksMu       sync.Mutex
-	locks         map[string]*held
-	counterSeries sync.Map                              // sampled managed STL resource -> *linkCounterLineage
-	sourceAnchor  atomic.Pointer[protocol.SourceAnchor] // last authenticated poll, sampled before acquisition
+	db               *sql.DB
+	lock             *os.File
+	node, epoch      string
+	writerGeneration string
+	adapters         engine.Registry
+	locksMu          sync.Mutex
+	locks            map[string]*held
+	counterSeries    sync.Map                              // sampled managed STL resource -> *linkCounterLineage
+	sourceAnchor     atomic.Pointer[protocol.SourceAnchor] // last authenticated poll, sampled before acquisition
 }
 type resourceState struct {
 	Fence          int64
@@ -73,7 +74,7 @@ func (j *Journal) init(ctx context.Context) error {
 	if e = tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); e != nil {
 		return e
 	}
-	if version != 0 && version != 1 && version != 2 {
+	if version != 0 && version != 1 && version != 2 && version != 3 {
 		return errors.New("unsupported journal schema; explicit migration required")
 	}
 	if version == 0 {
@@ -88,33 +89,28 @@ func (j *Journal) init(ctx context.Context) error {
 	if _, e = tx.ExecContext(ctx, schema); e != nil {
 		return e
 	}
-	// Version 1 used one flat identifier namespace. Migrate the existing
-	// keys and pending references together without touching wire IDs, receipt
-	// bytes, outbox order, claims, fingerprints or ownership.
 	if version == 1 {
-		var missing int
-		if e = tx.QueryRowContext(ctx, "SELECT count(*) FROM resources r LEFT JOIN operations o ON o.id=r.pending WHERE r.pending IS NOT NULL AND o.id IS NULL").Scan(&missing); e != nil {
-			return e
-		}
-		if missing != 0 {
-			return errors.New("inconsistent pending operation during journal migration")
-		}
-		if _, e = tx.ExecContext(ctx, "UPDATE resources SET pending=(SELECT source||':'||id FROM operations WHERE id=resources.pending) WHERE pending IS NOT NULL"); e != nil {
-			return e
-		}
-		if _, e = tx.ExecContext(ctx, "UPDATE operations SET id=source||':'||id"); e != nil {
+		if e = migrateJournalKeys(ctx, tx); e != nil {
 			return e
 		}
 	}
-	if _, e = tx.ExecContext(ctx, "PRAGMA user_version=2"); e != nil {
-		return e
+	if version < 3 {
+		if _, e = tx.ExecContext(ctx, "PRAGMA user_version=2"); e != nil {
+			return e
+		}
 	}
+
 	if _, e = tx.ExecContext(ctx, "INSERT INTO identity(singleton,node,epoch) VALUES(1,?,?) ON CONFLICT DO NOTHING", j.node, j.epoch); e != nil {
 		return e
 	}
 	if e = validateJournalIdentity(ctx, tx, j.node, j.epoch); e != nil {
 		return e
 	}
+	binding, e := readWriterBinding(ctx, tx, version)
+	if e != nil {
+		return e
+	}
+	j.writerGeneration = binding.Generation
 	pending, e := readUnresolvedOperations(ctx, tx, false)
 	if e != nil {
 		return e
@@ -131,6 +127,23 @@ func (j *Journal) init(ctx context.Context) error {
 		}
 	}
 	return tx.Commit()
+}
+
+// Version 1 used one flat identifier namespace. Preserve wire IDs,
+// commands, receipts, claims and pending references when moving to V2+.
+func migrateJournalKeys(ctx context.Context, tx *sql.Tx) error {
+	var missing int
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM resources r LEFT JOIN operations o ON o.id=r.pending WHERE r.pending IS NOT NULL AND o.id IS NULL").Scan(&missing); err != nil {
+		return err
+	}
+	if missing != 0 {
+		return errors.New("inconsistent pending operation during journal migration")
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE resources SET pending=(SELECT source||':'||id FROM operations WHERE id=resources.pending) WHERE pending IS NOT NULL"); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "UPDATE operations SET id=source||':'||id")
+	return err
 }
 
 // Shared read-only checks for the existing restart reconciliation path.
@@ -379,6 +392,13 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	var empty protocol.Receipt
 	if c.Node != j.node || c.Epoch != j.epoch || c.Validate() != nil || (source != "local" && source != "remote") {
 		return empty, errors.New("invalid or foreign command envelope")
+	}
+	// Historical commands may remain in the journal indefinitely. An
+	// explicitly rebound node accepts new remote effects only from its
+	// selected writer generation. Local authority is independent.
+	if (source == "remote" && c.WriterGeneration != j.writerGeneration) ||
+		c.ValidateSource(source) != nil {
+		return empty, diagnostic.Known("journal.writer_generation", "conflict", errors.New("command belongs to a different writer generation"))
 	}
 	a, adapterErr := j.adapters.For(c.Resource)
 	unlock := j.lockOperation(c.Resource)

@@ -62,16 +62,25 @@ func (s *Store) createRecoveryBundleWithReceipt(ctx context.Context, destination
 	}
 	defer tx.Rollback(ctx)
 	var metadata recovery.Snapshot
-	var snapshot, user, role string
+	var snapshot, user, role, writerGeneration string
 	err = tx.QueryRow(ctx, `SELECT epoch,schema_version,current_setting('server_version_num')::integer,
-		current_database(),transaction_timestamp(),pg_export_snapshot(),session_user,current_user
+		current_database(),transaction_timestamp(),pg_export_snapshot(),session_user,current_user,writer_generation
 		FROM public.controller_identity WHERE singleton`).Scan(&metadata.Epoch, &metadata.SchemaVersion, &metadata.PostgreSQLVersion,
-		&metadata.Database, &metadata.StartedAt, &snapshot, &user, &role)
+		&metadata.Database, &metadata.StartedAt, &snapshot, &user, &role, &writerGeneration)
 	if err != nil {
 		return recovery.ArchiveReceipt{}, diagnostic.Wrap("recovery.export_snapshot", err)
 	}
-	if metadata.Epoch != s.epoch {
+	if metadata.Epoch != s.epoch || writerGeneration != s.writerGeneration {
 		return recovery.ArchiveReceipt{}, diagnostic.Known("recovery.snapshot_epoch", "conflict", errors.New("live Store and snapshot identity differ"))
+	}
+	if writerGeneration != "" {
+		key, err := writerKeyFromPEM(material.Certificate)
+		if err != nil {
+			return recovery.ArchiveReceipt{}, err
+		}
+		if key != writerGeneration {
+			return recovery.ArchiveReceipt{}, writerConflict("backup_generation", "loaded recovery certificate differs from the current writer binding")
+		}
 	}
 	metadata.StartedAt = metadata.StartedAt.UTC()
 	if options.HistoryScope == recovery.WithoutTelemetryHistory {

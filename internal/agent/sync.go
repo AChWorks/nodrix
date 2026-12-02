@@ -51,7 +51,23 @@ func NewSyncer(j *Journal, c SyncConfig) (*Syncer, error) {
 	c.URL = strings.TrimRight(c.URL, "/")
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil
-	tr.TLSClientConfig = c.TLS
+	tr.TLSClientConfig = c.TLS.Clone()
+	if j.writerGeneration != "" {
+		// Preserve ordinary chain/name verification and any caller's
+		// existing verifier. The selected public key binds only this
+		// explicitly migrated journal to its new writer.
+		prior := tr.TLSClientConfig.VerifyConnection
+		tr.TLSClientConfig.VerifyConnection = func(state tls.ConnectionState) error {
+			if len(state.PeerCertificates) == 0 || len(state.VerifiedChains) == 0 ||
+				protocol.WriterKey(state.PeerCertificates[0]) != j.writerGeneration {
+				return diagnostic.Known("sync.writer_key", "identity_mismatch", errors.New("authenticated Controller key differs from selected writer generation"))
+			}
+			if prior != nil {
+				return prior(state)
+			}
+			return nil
+		}
+	}
 	return &Syncer{j: j, c: c, client: &http.Client{Transport: tr, Timeout: c.RequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, telemetryReady: make(chan struct{})}, nil
 }
 
@@ -161,7 +177,7 @@ func (s *Syncer) session(ctx context.Context) error {
 		if e2 != nil {
 			return diagnostic.Wrap("controller.join.read_credential", e2)
 		}
-		e = s.request(ctx, "POST", "/v1/join", protocol.Join{Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch, Secret: strings.TrimSpace(string(secret))}, &v)
+		e = s.request(ctx, "POST", "/v1/join", protocol.Join{Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch, WriterGeneration: s.j.writerGeneration, Secret: strings.TrimSpace(string(secret))}, &v)
 		if e != nil {
 			return e
 		}
@@ -169,7 +185,7 @@ func (s *Syncer) session(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
-	if v.Version != protocol.Version || v.Node != s.j.node || v.Epoch != s.j.epoch {
+	if v.Version != protocol.Version || v.Node != s.j.node || v.Epoch != s.j.epoch || v.WriterGeneration != s.j.writerGeneration {
 		return diagnostic.Known("controller.session.verify_identity", "identity_mismatch", errors.New("controller/node identity or protocol mismatch"))
 	}
 	return nil
@@ -209,13 +225,13 @@ func (s *Syncer) cycle(ctx context.Context) error {
 	}
 	var p protocol.PollResult
 	report := protocol.PollRequest{
-		Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch,
+		Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch, WriterGeneration: s.j.writerGeneration,
 		ConfiguredAdapters: s.j.adapters.Configured(),
 	}
 	if e := s.request(ctx, "POST", "/v1/poll", report, &p); e != nil {
 		return e
 	}
-	if p.Version != protocol.Version || p.Epoch != s.j.epoch {
+	if p.Version != protocol.Version || p.Epoch != s.j.epoch || p.WriterGeneration != s.j.writerGeneration {
 		return diagnostic.Known("controller.poll.verify_identity", "identity_mismatch", errors.New("controller poll identity mismatch"))
 	}
 	s.telemetryKinds.Store(&p.TelemetryKinds)
