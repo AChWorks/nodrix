@@ -22,7 +22,13 @@ A nonzero exit is not evidence that a native or binding effect rolled back.
   nodrix recovery backup -config "$SOURCE_CONFIG" -archive "$NEW_BACKUP"
   ```
 
-  Full database export is the default. The optional
+  Full database export is the default. An initialized ordinary version-1
+  source that predates writer binding can also be captured read-only;
+  starting an upgraded Controller on the source is not a backup prerequisite.
+  The destination uses the existing native schema and writer preparation
+  contracts. Older sources without the independent compact-history proof
+  fields should use a full backup, which does not require those fields.
+  The optional
   `-history-scope without_telemetry_history` deliberately omits raw telemetry
   history, not required management state or delivery frontiers. Native
   executable and service profile are selectable. Optional `-references FILE`

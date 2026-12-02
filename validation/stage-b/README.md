@@ -181,7 +181,11 @@ recovery boundaries. Default tests exercise offline plan inspection, protected
 plan publication, exact selected material and menu cancellation. Run
 `python3 validation/stage-b/recovery-bundle.py --source both --operator-only`
 for the existing disposable socket/TLS native source-unavailable fixture
-consumed by the new command dispatch. It verifies the real PostgreSQL restore,
+consumed by the new command dispatch. The socket case also captures a real
+ordinary version-1 source without writer or compact-history proof fields
+using the CLI, verifies full backup without source schema mutation and the
+actionable compact fallback, then restores that exact legacy archive.
+The TLS case retains the existing compact source capture. It verifies the real PostgreSQL restore,
 explicit confirmation and exact resume, selected TLS trust, private SQLite node
 backup/bind/capture, separate node admission/retry, mismatched manifest and
 active-lock failures, absent/revoked nodes, new-generation contact through the

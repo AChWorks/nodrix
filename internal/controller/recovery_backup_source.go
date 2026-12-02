@@ -24,11 +24,17 @@ func BackupSelectedRecoverySource(ctx context.Context, dsn, epoch, destination s
 		return recovery.Manifest{}, diagnostic.Wrap("recovery.source.open", err)
 	}
 	defer p.Close()
-	var actual, generation string
-	if err := p.QueryRow(ctx, "SELECT epoch,writer_generation FROM public.controller_identity WHERE singleton").Scan(&actual, &generation); err != nil {
+	var actual string
+	var version int
+	var selectedGeneration *string
+	if err := p.QueryRow(ctx, "SELECT epoch,schema_version,"+backupWriterColumn+" FROM public.controller_identity i WHERE singleton").Scan(&actual, &version, &selectedGeneration); err != nil {
 		return recovery.Manifest{}, diagnostic.Wrap("recovery.source.identity", err)
 	}
-	if !protocol.ValidID(epoch) || actual != epoch || !protocol.ValidWriterGeneration(generation) {
+	generation, err := backupWriterIdentity(version, selectedGeneration)
+	if err != nil {
+		return recovery.Manifest{}, err
+	}
+	if !protocol.ValidID(epoch) || actual != epoch {
 		return recovery.Manifest{}, writerConflict("backup_source", "selected source identity does not match the existing Controller database")
 	}
 	s := &Store{db: p, epoch: epoch, writerGeneration: generation}
