@@ -148,14 +148,35 @@ func runRecoveryCommand(ctx context.Context, args []string, in io.Reader, out, p
 func guidedRecovery(ctx context.Context, in io.Reader, out, prompts io.Writer) error {
 	reader := bufio.NewReader(in)
 	ask := func(label string) (string, error) {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		if _, err := fmt.Fprint(prompts, label+": "); err != nil {
 			return "", err
 		}
-		s, err := reader.ReadString('\n')
-		if err != nil {
-			return "", err
+		// A terminal or open pipe can block in ReadString after a signal.
+		// Only one prompt read is ever outstanding. On cancellation the
+		// CLI exits, releasing its input; no further prompt or operation
+		// can use that reader. The buffered result also lets a completing
+		// read return without a waiting receiver.
+		type inputResult struct {
+			line string
+			err  error
 		}
-		return strings.TrimSpace(s), nil
+		result := make(chan inputResult, 1)
+		go func() {
+			line, err := reader.ReadString('\n')
+			result <- inputResult{line, err}
+		}()
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case input := <-result:
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+			return strings.TrimSpace(input.line), input.err
+		}
 	}
 	for {
 		if err := ctx.Err(); err != nil {
@@ -223,6 +244,9 @@ func guidedRecovery(ctx context.Context, in io.Reader, out, prompts io.Writer) e
 					args = append(args, "-accept-reconciled")
 				}
 			}
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		if err := runRecoveryCommand(ctx, args, in, out, prompts); err != nil {
 			fmt.Fprintln(prompts, diagnostic.Describe(err).String())

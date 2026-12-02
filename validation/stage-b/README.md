@@ -178,13 +178,19 @@ Run `go test -v -count=1 -run '^TestWriterBindingPreservesJournalAndSpool$' ./in
 
 The [local recovery guide](../../docs/RECOVERY.md) owns the operator commands and
 recovery boundaries. Default tests exercise offline plan inspection, protected
-plan publication, exact selected material and menu cancellation. Run
+plan publication, exact selected material and menu cancellation, including
+real CLI subprocess SIGINT/SIGTERM while idle with open stdin. Run
 `python3 validation/stage-b/recovery-bundle.py --source both --operator-only`
 for the existing disposable socket/TLS native source-unavailable fixture
 consumed by the new command dispatch. The socket case also captures a real
 ordinary version-1 source without writer or compact-history proof fields
 using the CLI, verifies full backup without source schema mutation and the
 actionable compact fallback, then restores that exact legacy archive.
+A separate valid native archive with an unsupported Controller schema verifies
+source-only inspection, actionable incompatibility and absence of plan,
+native child, admitted restore record or destination mutation, including an
+older published plan; original archive bytes remain unchanged. The socket
+case also prepares and resumes a V2 successor in a separate empty database.
 The TLS case retains the existing compact source capture. It verifies the real PostgreSQL restore,
 explicit confirmation and exact resume, selected TLS trust, private SQLite node
 backup/bind/capture, separate node admission/retry, mismatched manifest and

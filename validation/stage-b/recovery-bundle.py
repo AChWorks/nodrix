@@ -55,7 +55,7 @@ def quote(value):
     return "'" + str(value).replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
-def setup(root, lives, pg, name, source_mode=None, destination_tls=False, schedule=False, history=False):
+def setup(root, lives, pg, name, source_mode=None, destination_tls=False, schedule=False, history=False, operator_successor=False):
     folder = root / name
     folder.mkdir(mode=0o700)
     life = fixture.Lifetime(folder)
@@ -161,6 +161,8 @@ def setup(root, lives, pg, name, source_mode=None, destination_tls=False, schedu
                 "CREATE TABLESPACE fixture_unrelated_space LOCATION '" + str(unrelated) + "';\n"
                 "CREATE DATABASE fixture_unrelated_db OWNER fixture_unrelated TABLESPACE fixture_unrelated_space;\n")
     if not source_mode:
+        if operator_successor:
+            sql += "CREATE DATABASE nodrix_stage_b_test_recovery_successor OWNER fixture_app;\n"
         if history:
             for suffix in ("full", "compact", "repeat"):
                 sql += f"CREATE DATABASE nodrix_stage_b_test_recovery_history_{suffix} OWNER fixture_app;\n"
@@ -368,7 +370,7 @@ def scenario(mode, pg, preview_only=False, schedule_only=False, history_only=Fal
                 raise fixture.FixtureInterrupted(interrupted)
             print("RECOVERY_SCHEDULE_ACCEPTANCE_PASS", mode, flush=True)
             return
-        target, target_dsn, _, target_env, target_port = setup(root, lives, pg, "target", destination_tls=mode == "tls", history=not preview_only and not management_only)
+        target, target_dsn, _, target_env, target_port = setup(root, lives, pg, "target", destination_tls=mode == "tls", history=not preview_only and not management_only, operator_successor=operator_only and mode == "socket")
         if interrupted:
             raise fixture.FixtureInterrupted(interrupted)
         if management_only:

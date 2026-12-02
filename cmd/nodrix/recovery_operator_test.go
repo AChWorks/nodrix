@@ -7,8 +7,11 @@ import (
 	"errors"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -75,6 +78,102 @@ func TestRecoveryOperatorOfflineAndMenu(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "unused.restore")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("canceled apply left a restore record")
+	}
+}
+
+// Re-exec the test binary only to exercise the real CLI entry point and
+// its OS-signal context with a pipe deliberately kept open.
+func TestRecoveryPromptSubprocess(t *testing.T) {
+	if os.Getenv("NODRIX_TEST_RECOVERY_PROMPT_CHILD") != "1" {
+		return
+	}
+	os.Args = []string{"nodrix", "recovery"}
+	main()
+	os.Exit(0)
+}
+
+type recoveryPromptObserver struct {
+	buf    bytes.Buffer
+	prompt string
+	ready  chan struct{}
+	once   sync.Once
+}
+
+func (w *recoveryPromptObserver) Write(data []byte) (int, error) {
+	n, err := w.buf.Write(data)
+	if strings.Contains(w.buf.String(), w.prompt) {
+		w.once.Do(func() { close(w.ready) })
+	}
+	return n, err
+}
+
+func TestRecoveryIdlePromptCancellation(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, prompt string
+		signal       os.Signal
+		confirm      bool
+	}{
+		{"idle-menu", "Select: ", os.Interrupt, false},
+		{"idle-confirmation", "Confirm selected operation", syscall.SIGTERM, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			dir := t.TempDir()
+			plan := filepath.Join(dir, "not-executed")
+			cmd := exec.CommandContext(ctx, executable, "-test.run=^TestRecoveryPromptSubprocess$")
+			cmd.Env = append(os.Environ(), "NODRIX_TEST_RECOVERY_PROMPT_CHILD=1")
+			cmd.Dir = dir
+			var stdout bytes.Buffer
+			observer := &recoveryPromptObserver{prompt: tc.prompt, ready: make(chan struct{})}
+			cmd.Stdout, cmd.Stderr = &stdout, observer
+			stdin, err := cmd.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stdin.Close()
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			waited := false
+			defer func() {
+				if !waited {
+					_ = cmd.Process.Kill()
+					_ = cmd.Wait()
+				}
+			}()
+			if tc.confirm {
+				if _, err := stdin.Write([]byte("2\nunused.zip\nunused.json\n" + plan + "\n")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			select {
+			case <-observer.ready:
+			case <-ctx.Done():
+				t.Fatal("expected prompt never appeared")
+			}
+			if err := cmd.Process.Signal(tc.signal); err != nil {
+				t.Fatal(err)
+			}
+			err = cmd.Wait()
+			waited = true
+			var exit *exec.ExitError
+			if ctx.Err() != nil || !errors.As(err, &exit) || exit.ExitCode() != 1 ||
+				!strings.Contains(observer.buf.String(), `"class":"canceled"`) {
+				t.Fatalf("signal did not cancel idle CLI while stdin remained open: %v", err)
+			}
+			if stdout.Len() != 0 {
+				t.Fatal("idle cancellation emitted a recovery effect result")
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil || len(entries) != 0 {
+				t.Fatal("idle cancellation left a recovery effect")
+			}
+		})
 	}
 }
 
@@ -212,6 +311,25 @@ func TestNativeRecoveryOperatorLegacyCapture(t *testing.T) {
 		t.Fatal("read-only legacy source backup migrated the schema", diagnostic.Describe(err))
 	}
 	t.Log("RECOVERY_OPERATOR_PREWRITER_SOURCE_PASS")
+
+	// On this exact disposable database only, create a native snapshot
+	// with an unsupported Controller identity. Its format, bytes, and
+	// declared schema are valid, but this runtime cannot activate it.
+	const unsupported = 3
+	if controller.SupportsControllerSchema(unsupported) {
+		t.Fatal("update unsupported fixture when runtime capability changes")
+	}
+	if _, err := conn.Exec(ctx, `ALTER TABLE public.controller_identity DROP CONSTRAINT controller_identity_schema_version_check;
+	ALTER TABLE public.controller_identity ADD COLUMN writer_generation text NOT NULL DEFAULT '';
+	UPDATE public.controller_identity SET schema_version=3 WHERE singleton`); err != nil {
+		t.Fatal(diagnostic.Describe(err))
+	}
+	incompatible := filepath.Join(dir, "incompatible-controller.zip")
+	output := operatorJSON(t, ctx, false, append(args, "-archive", incompatible)...)
+	if operatorField[recovery.Snapshot](t, output, "snapshot").SchemaVersion != unsupported {
+		t.Fatal("incompatible native backup not preserved")
+	}
+	t.Log("RECOVERY_OPERATOR_INCOMPATIBLE_SOURCE_BACKUP_PASS")
 }
 
 // Reuse the source-unavailable native fixture (actual old PG snapshot
@@ -317,6 +435,9 @@ func TestNativeRecoveryOperator(t *testing.T) {
 	}
 	recoveryFindingFor(t, r, "management_server_tls", "offline_verified")
 	recoveryFindingFor(t, r, "management_client_tls", "offline_verified")
+	if r.Target.Connection.Network == "unix" {
+		testUnsupportedOperatorSchema(t, ctx, conn, dir, root, cont, plan)
+	}
 	apply := []string{"apply", "-archive", archive, "-config", cont, "-plan", plan, "-scratch", root}
 	operatorJSON(t, ctx, true, apply...)
 	if _, err := os.Stat(plan + ".restore"); !errors.Is(err, os.ErrNotExist) {
@@ -432,7 +553,12 @@ func TestNativeRecoveryOperator(t *testing.T) {
 	agentDone := make(chan error, 1)
 	go func() { contDone <- runController(runCtx, cont) }()
 	go func() { agentDone <- runAgent(runCtx, configs["node-b"]) }()
-	defer func() {
+	stopped := false
+	stopRuntime := func() {
+		if stopped {
+			return
+		}
+		stopped = true
 		stop()
 		for _, done := range []chan error{contDone, agentDone} {
 			select {
@@ -444,7 +570,8 @@ func TestNativeRecoveryOperator(t *testing.T) {
 				t.Error("runtime shutdown unverified")
 			}
 		}
-	}()
+	}
+	defer stopRuntime()
 	deadline := time.Now().Add(15 * time.Second)
 	for nodeState(status(), "node-b") != "contact_observed" {
 		if time.Now().After(deadline) {
@@ -468,5 +595,121 @@ func TestNativeRecoveryOperator(t *testing.T) {
 	if err != nil || len(recoveredMaterial.References) != 1 || recoveredMaterial.References[0] != refs[0] {
 		t.Fatal("selected external reference did not survive native backup", err)
 	}
+	if r.Target.Connection.Network == "unix" {
+		stopRuntime()
+		if t.Failed() {
+			return
+		}
+		// The existing recovered V2 writer can use the same combined
+		// operation on a fresh independently selected database.
+		successorDSN := strings.Replace(dsn, "dbname=nodrix_stage_b_test_recovery_restore", "dbname=nodrix_stage_b_test_recovery_successor", 1)
+		successorConfig, err := pgxpool.ParseConfig(successorDSN)
+		if err != nil || successorConfig.ConnConfig.Database != "nodrix_stage_b_test_recovery_successor" ||
+			successorConfig.ConnConfig.Host != filepath.Join(filepath.Dir(dir), "target", "pgsock") {
+			t.Fatal("expected independently provisioned fixture successor")
+		}
+		successorRoot := filepath.Join(root, "successor")
+		if err := os.Mkdir(successorRoot, 0700); err != nil {
+			t.Fatal(err)
+		}
+		successorMaterial := recoveryRuntimeMaterial(t, successorRoot, "epoch-a", successorDSN)
+		successorController := installRecoveryRuntimeMaterial(t, successorRoot, successorMaterial)
+		successorPlan := filepath.Join(successorRoot, "plan.json")
+		planned := operatorJSON(t, ctx, false, "plan", "-archive", recovered, "-config", successorController, "-plan", successorPlan)
+		nextGeneration := operatorField[string](t, planned, "writer_generation")
+		if nextGeneration == generation || !protocol.ValidDigest(nextGeneration) {
+			t.Fatal("successor writer must be fresh")
+		}
+		result := operatorJSON(t, ctx, false, "apply", "-archive", recovered, "-config", successorController, "-plan", successorPlan, "-scratch", successorRoot, "-confirm")
+		next := operatorField[controller.WriterTransition](t, result, "transition")
+		if next.State != "prepared" || next.PredecessorKey != generation || next.Generation != nextGeneration {
+			t.Fatal("supported V2 source did not prepare the actual successor")
+		}
+		repeat := operatorJSON(t, ctx, false, "resume", "-plan", successorPlan, "-config", successorController, "-confirm")
+		if operatorField[controller.WriterTransition](t, repeat, "transition").State != "already_prepared" {
+			t.Fatal("successor resume not idempotent")
+		}
+		t.Log("RECOVERY_OPERATOR_V2_SUCCESSOR_PASS")
+	}
 	t.Log("RECOVERY_OPERATOR_NATIVE_PASS")
+}
+
+// Reuse the real native incompatible archive and the actual independent,
+// empty fixture destination. Simulate an older executable's accepted plan
+// and prove that the current guard acts before the native child or intent.
+func testUnsupportedOperatorSchema(t *testing.T, ctx context.Context, conn *pgx.Conn, dir, root, cont, supportedPlan string) {
+	t.Helper()
+	archive := filepath.Join(dir, "incompatible-controller.zip")
+	before, err := os.ReadFile(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, material, err := recovery.InspectMaterial(ctx, archive)
+	if err != nil || controller.SupportsControllerSchema(m.Snapshot.SchemaVersion) {
+		t.Fatal("expected integrity-valid unsupported archive", err)
+	}
+	offline := operatorJSON(t, ctx, false, "plan", "-archive", archive)
+	if operatorField[string](t, offline, "state") != "source_inspected" {
+		t.Fatal("offline inspection not available")
+	}
+	recoveryFindingFor(t, operatorField[recoveryReconciliation](t, offline, "report"), "writer_preparation_schema", "unsupported")
+	plan := filepath.Join(root, "incompatible-plan.json")
+	var out, prompts bytes.Buffer
+	err = runRecoveryCommand(ctx, []string{"plan", "-archive", archive, "-config", cont, "-plan", plan}, strings.NewReader(""), &out, &prompts)
+	if err == nil || diagnostic.Describe(err).Stage != "recovery.operator.writer_schema" {
+		t.Fatal("incompatible planning did not report capability", diagnostic.Describe(err))
+	}
+	var result map[string]json.RawMessage
+	if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	report := operatorField[recoveryReconciliation](t, result, "report")
+	if operatorField[string](t, result, "state") != "not_published" || report.Target != nil {
+		t.Fatal("incompatible plan proceeded to target observation")
+	}
+	recoveryFindingFor(t, report, "writer_preparation_schema", "unsupported")
+	if _, err := os.Stat(plan); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("incompatible plan published")
+	}
+
+	p, err := readOperatorPlan(supportedPlan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Report.Source = m
+	p.SourceCertificate = material.Certificate
+	probe := filepath.Join(root, "restore-execution-probe")
+	if err := os.WriteFile(probe, []byte("#!/bin/sh\nprintf started > \"$0.started\"\nexit 23\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	p.Native.Executable = probe
+	if err := publishOperatorPlan(plan, p); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"apply", "resume"} {
+		out.Reset()
+		prompts.Reset()
+		args := []string{action, "-plan", plan, "-config", cont, "-confirm"}
+		if action == "apply" {
+			args = append(args, "-archive", archive, "-scratch", root)
+		}
+		err := runRecoveryCommand(ctx, args, strings.NewReader(""), &out, &prompts)
+		if err == nil || diagnostic.Describe(err).Stage != "recovery.operator.writer_schema" {
+			t.Fatal(action, "did not recheck old accepted plan", diagnostic.Describe(err))
+		}
+	}
+	for _, path := range []string{plan + ".restore", probe + ".started"} {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("incompatible recovery entered native effect path", path)
+		}
+	}
+	var count int
+	if err := conn.QueryRow(ctx, "SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname='public'").Scan(&count); err != nil || count != 0 {
+		t.Fatal("incompatible recovery changed destination", err)
+	}
+	after, err := os.ReadFile(archive)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("incompatible recovery changed original archive", err)
+	}
+	t.Log("RECOVERY_OPERATOR_UNSUPPORTED_SCHEMA_NO_EFFECT_PASS")
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"net/url"
 	"os"
@@ -207,14 +208,37 @@ func selectedAgentTrust(c agentConfig) (*recoveryTrustInput, error) {
 	return &recoveryTrustInput{ServerRoots: loaded.config.RootCAs, ServerName: name, ClientChain: loaded.config.Certificates[0].Certificate}, nil
 }
 
+// This checks the actual combined restore-and-writer consumer, not archive
+// integrity or the general native restore primitive. Inspection and backup
+// of incompatible sources remain available.
+func operatorWriterSchema(version int) error {
+	if controller.SupportsControllerSchema(version) {
+		return nil
+	}
+	return operatorError("writer_schema", fmt.Sprintf("Controller schema %d is unsupported for writer preparation by this runtime; preserve the archive and select a compatible runtime or a separate data-only recovery", version))
+}
+
 func createOperatorPlan(ctx context.Context, archive, configPath, agentPath, planPath string, native controller.NativeDumpProfile, psql string, daemonUID *uint32, w io.Writer) error {
 	m, material, err := recovery.InspectMaterial(ctx, archive)
 	if err != nil {
 		return err
 	}
-	if configPath == "" {
+	schemaErr := operatorWriterSchema(m.Snapshot.SchemaVersion)
+	if configPath == "" || schemaErr != nil {
 		report, err := previewControllerRecoveryMaterial(ctx, m, material, recoveryReconciliationInput{})
-		return errors.Join(err, emitRecovery(w, map[string]any{"state": "source_inspected", "report": report, "next": "Select and observe an independent destination to produce an executable plan."}))
+		result := map[string]any{"state": "source_inspected", "report": report, "next": "Select and observe an independent destination to produce an executable plan."}
+		if schemaErr != nil {
+			action := diagnostic.Describe(schemaErr).Cause
+			report.finding("writer_preparation_schema", "unsupported", action, schemaErr)
+			result["report"], result["next"] = report, action
+			if configPath != "" {
+				// No target access or executable plan for a known
+				// incompatible combined operation. Retain source evidence.
+				result["state"] = "not_published"
+				return errors.Join(schemaErr, err, emitRecovery(w, result))
+			}
+		}
+		return errors.Join(err, emitRecovery(w, result))
 	}
 	loaded, err := loadSelectedController(configPath)
 	if err != nil {
@@ -338,6 +362,12 @@ func applyOperatorRecovery(ctx context.Context, action, archive, configPath, pla
 	}
 	p, err := readOperatorPlan(planPath)
 	if err != nil {
+		return err
+	}
+	// Revalidate even a plan published by an earlier executable. Do not
+	// enter the native executor or create an admitted restore record when
+	// the combined operation cannot prepare this source schema.
+	if err := operatorWriterSchema(p.Report.Source.Snapshot.SchemaVersion); err != nil {
 		return err
 	}
 	loaded, leaf, err := selectedPlanController(p, configPath)

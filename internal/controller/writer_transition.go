@@ -121,7 +121,7 @@ func PrepareRestoredWriter(ctx context.Context, recordPath string, target *pgx.C
 	if err := tx.QueryRow(ctx, "SELECT epoch,schema_version FROM public.controller_identity WHERE singleton FOR UPDATE").Scan(&epoch, &version); err != nil {
 		return out, diagnostic.Wrap("recovery.writer.identity", err)
 	}
-	if epoch != out.Epoch || (version != 1 && version != 2) {
+	if epoch != out.Epoch || !SupportsControllerSchema(version) {
 		return out, writerConflict("identity", "restored epoch or schema is incompatible with selected transition")
 	}
 	// A version-1 archive predating this implementation may not contain

@@ -55,7 +55,10 @@ A nonzero exit is not evidence that a native or binding effect rolled back.
 
 ## 2. Inspect and plan on the destination
 
-An offline inspection needs only the backup:
+An offline inspection needs only the backup. It remains available for a
+Controller schema this runtime cannot prepare, with an explicit compatibility
+finding. Backup, archive preservation and separate native data-only recovery
+are not subject to the combined writer-preparation capability.
 
 ```sh
 nodrix recovery plan -archive "$BACKUP"
@@ -84,7 +87,10 @@ verified source, observed database and selected management key. Its findings
 are advisory; an observed match is not closure of every dependency or permission
 to activate a writer. Resolve actual applicable dependencies and retain a
 rollback plan. A new plan may be chosen for changed observations; the accepted
-plan file is never silently overwritten.
+plan file is never silently overwritten. A schema unsupported by the
+current Controller's writer-preparation capability is reported before target
+access and no executable plan is published. Select a compatible runtime or
+a separate data-only recovery; the source is not modified.
 
 ## 3. Restore and prepare the new writer
 
@@ -99,8 +105,11 @@ nodrix recovery apply -archive "$BACKUP" -config "$DEST_CONFIG" -plan "$PLAN" -c
 nodrix recovery status -plan "$PLAN" -config "$DEST_CONFIG"
 ```
 
-The existing native restore executor revalidates source/destination and uses
-an independently selected empty destination, not destructive in-place
+Apply/resume recheck the actual writer-preparation capability of the
+accepted source before entering the native executor, including plans made
+by earlier executables. The existing native restore executor revalidates
+source/destination and uses an independently selected empty destination,
+not destructive in-place
 replacement. It publishes an intent before starting pg_restore and records
 its terminal result separately. The selected recovered writer is prepared
 transactionally; no Agent is admitted by that action. `-record` selects
