@@ -3,6 +3,10 @@ package controller
 import (
 	"context"
 	"errors"
+	"os"
+	"syscall"
+
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"sort"
 	"time"
 )
@@ -135,19 +139,46 @@ type BackupRetentionSelection struct {
 	MaxArtifacts *int      `json:"max_artifacts,omitempty"`
 }
 
+// FilesystemIdentity binds a preview to the selected local catalog and
+// regular archive generation, not to an authenticated remote object.
+type FilesystemIdentity struct {
+	Device uint64 `json:"device,string"`
+	Inode  uint64 `json:"inode,string"`
+}
+
+type BackupFileGeneration struct {
+	Identity   FilesystemIdentity `json:"identity"`
+	ModifiedAt time.Time          `json:"modified_at"`
+	ChangedAt  time.Time          `json:"changed_at"`
+}
+
+func filesystemIdentity(info os.FileInfo) FilesystemIdentity {
+	st := info.Sys().(*syscall.Stat_t)
+	return FilesystemIdentity{Device: uint64(st.Dev), Inode: uint64(st.Ino)}
+}
+
+func backupFileGeneration(info os.FileInfo) BackupFileGeneration {
+	st := info.Sys().(*syscall.Stat_t)
+	return BackupFileGeneration{Identity: filesystemIdentity(info), ModifiedAt: info.ModTime().UTC(),
+		ChangedAt: time.Unix(st.Ctim.Sec, st.Ctim.Nsec).UTC()}
+}
+
 type BackupRetentionCandidate struct {
-	ID          string         `json:"id"`
-	CompletedAt time.Time      `json:"completed_at"`
-	Artifact    BackupArtifact `json:"artifact"`
-	OlderThan   bool           `json:"older_than"`
-	ExcessCount bool           `json:"excess_count"`
+	ID          string               `json:"id"`
+	CompletedAt time.Time            `json:"completed_at"`
+	Artifact    BackupArtifact       `json:"artifact"`
+	Generation  BackupFileGeneration `json:"generation"`
+	OlderThan   bool                 `json:"older_than"`
+	ExcessCount bool                 `json:"excess_count"`
 }
 
 // BackupRetentionPreview is a non-destructive point-in-time metadata
-// observation, not a verified deletion plan or guaranteed reclaimed space.
-// It covers only archive members; all record and delivery history remains
-// outside this selection. No policy is installed or executed.
+// observation, not a byte-integrity check or guaranteed reclaimed space.
+// It binds the candidate file generations and catalog for separately
+// confirmed execution. All record and delivery history remains outside
+// the selection; preview alone never authorizes or executes deletion.
 type BackupRetentionPreview struct {
+	CatalogIdentity    FilesystemIdentity         `json:"catalog_identity"`
 	Selection          BackupRetentionSelection   `json:"selection"`
 	Usage              BackupArchiveUsage         `json:"usage"`
 	Candidates         []BackupRetentionCandidate `json:"candidates"`
@@ -159,11 +190,34 @@ func PreviewBackupRetention(ctx context.Context, catalog string, selection Backu
 	if selection.MaxArtifacts != nil && *selection.MaxArtifacts < 0 {
 		return BackupRetentionPreview{}, errors.New("maximum backup artifact count must be nonnegative")
 	}
-	c, err := ListBackupCatalog(ctx, catalog)
+	if catalog == "" {
+		return BackupRetentionPreview{}, backupInvalid("path", "explicit backup catalog directory required")
+	}
+	root, err := os.OpenRoot(catalog)
+	if err != nil {
+		return BackupRetentionPreview{}, diagnostic.Wrap("recovery.retention.open_catalog", err)
+	}
+	defer root.Close()
+	return previewBackupRetentionAt(ctx, root, selection)
+}
+
+func previewBackupRetentionAt(ctx context.Context, root *os.Root, selection BackupRetentionSelection) (BackupRetentionPreview, error) {
+	info, err := root.Stat(".")
+	if err != nil {
+		return BackupRetentionPreview{}, diagnostic.Wrap("recovery.retention.stat_catalog", err)
+	}
+	c, err := listBackupCatalogAt(ctx, root)
 	if err != nil {
 		return BackupRetentionPreview{}, err
 	}
-	out := BackupRetentionPreview{Selection: selection, Usage: backupArchiveUsage(c.Entries), Candidates: []BackupRetentionCandidate{}}
+	// Copy the optional count so callers cannot mutate a returned plan
+	// by subsequently changing their original selection variable.
+	if selection.MaxArtifacts != nil {
+		n := *selection.MaxArtifacts
+		selection.MaxArtifacts = &n
+	}
+	selection.OlderThan = selection.OlderThan.UTC()
+	out := BackupRetentionPreview{CatalogIdentity: filesystemIdentity(info), Selection: selection, Usage: backupArchiveUsage(c.Entries), Candidates: []BackupRetentionCandidate{}}
 	var completed []BackupEntry
 	for _, e := range c.Entries {
 		if completedArchiveCandidate(e) {
@@ -184,7 +238,19 @@ func PreviewBackupRetention(ctx context.Context, catalog string, selection Backu
 		age := !selection.OlderThan.IsZero() && e.Completion.At.Before(selection.OlderThan)
 		count := selection.MaxArtifacts != nil && i >= *selection.MaxArtifacts
 		if age || count {
-			out.Candidates = append(out.Candidates, BackupRetentionCandidate{ID: e.ID, CompletedAt: e.Completion.At, Artifact: *e.Completion.Artifact, OlderThan: age, ExcessCount: count})
+			dir, err := openBackupDirectory(root, e.ID)
+			if err != nil {
+				return BackupRetentionPreview{}, err
+			}
+			info, err := dir.Lstat(backupArchive)
+			dir.Close()
+			if err != nil {
+				return BackupRetentionPreview{}, diagnostic.Wrap("recovery.retention.stat_candidate", err)
+			}
+			if !info.Mode().IsRegular() || uint64(info.Size()) != e.Completion.Artifact.Bytes {
+				return BackupRetentionPreview{}, retentionConflict("archive changed during preview; refresh selection")
+			}
+			out.Candidates = append(out.Candidates, BackupRetentionCandidate{ID: e.ID, CompletedAt: e.Completion.At, Artifact: *e.Completion.Artifact, Generation: backupFileGeneration(info), OlderThan: age, ExcessCount: count})
 			out.CandidateBytes += *e.ObservedBytes
 		}
 	}

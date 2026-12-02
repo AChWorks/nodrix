@@ -126,7 +126,8 @@ func TestNativeControllerBackupSchedule(t *testing.T) {
 		}
 	})
 	socket, catalog, failedCatalog := filepath.Join(dir, "controller.sock"), filepath.Join(dir, "backup"), filepath.Join(dir, "failed")
-	for _, d := range []string{catalog, failedCatalog} {
+	retentionCatalog := filepath.Join(dir, "retention")
+	for _, d := range []string{catalog, failedCatalog, retentionCatalog} {
 		if err := os.Mkdir(d, 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -147,11 +148,26 @@ func TestNativeControllerBackupSchedule(t *testing.T) {
 			"references": []any{map[string]any{"scope": "database_connection", "locator": "fixture-private-reference"}}},
 		map[string]any{"id": "failed", "catalog": failedCatalog, "interval": "1h", "native": map[string]any{"executable": filepath.Join(dir, "missing-pg-dump")}},
 	}
+	// Independently selected fixture-only deletion policy. It must never
+	// alter the separate successful schedule's catalog.
+	config["backup_retention"] = []any{map[string]any{"id": "fixture-cleanup", "catalog": retentionCatalog, "sweep_interval": "1h", "max_artifacts": 0}}
 	material.Config, err = json.Marshal(config)
 	if err != nil {
 		t.Fatal(err)
 	}
 	path := installRecoveryRuntimeMaterial(t, dir, material)
+	// Seed the cleanup catalog using the actual native backup path. No
+	// synthetic archive or external installation is needed.
+	runtime, err := openControllerRuntime(ctx, path)
+	if err != nil {
+		t.Fatal("open private seed runtime", err)
+	}
+	profile := controller.NativeDumpProfile{Service: os.Getenv("NODRIX_TEST_RECOVERY_NATIVE_SERVICE"), ServiceFile: os.Getenv("NODRIX_TEST_RECOVERY_NATIVE_SERVICE_FILE")}
+	seed, err := runtime.createCatalogBackup(ctx, retentionCatalog, profile)
+	runtime.store.Close()
+	if err != nil || seed.State != controller.BackupCompleted {
+		t.Fatal("seed native backup", err)
+	}
 	start := func() func() {
 		t.Helper()
 		runCtx, stopCtx := context.WithCancel(ctx)
@@ -258,6 +274,32 @@ func TestNativeControllerBackupSchedule(t *testing.T) {
 	if err != nil || !bytes.Equal(got, material.Config) {
 		t.Fatal("scheduled backup did not use exact loaded config", err)
 	}
+	// Observe the real worker's durable operation and archive absence.
+	var cleanupID string
+	for cleanupID == "" {
+		ops, err := controller.ListBackupRetentions(ctx, retentionCatalog)
+		if err != nil {
+			t.Fatal("retention observation", err)
+		}
+		for _, op := range ops {
+			if op.State == controller.RetentionCompleted && op.Intent != nil && op.Intent.PolicyID == "fixture-cleanup" &&
+				len(op.Items) == 1 && op.Items[0].BackupID == seed.ID && op.Items[0].State == controller.RetentionRemoved {
+				cleanupID = op.ID
+			}
+		}
+		if cleanupID != "" {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("retention worker not observed")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	cleaned, err := controller.ListBackupCatalog(ctx, retentionCatalog)
+	if err != nil || len(cleaned.Entries) != 1 || cleaned.Entries[0].ArtifactState != controller.BackupArtifactMissing || cleaned.LastCompletedID != seed.ID {
+		t.Fatal("retention erased history or did not remove archive", err)
+	}
 	stop()
 
 	stop = start()
@@ -277,6 +319,11 @@ func TestNativeControllerBackupSchedule(t *testing.T) {
 			t.Fatal("schedule retriggered on restart", len(c.Entries), err)
 		}
 	}
+	ops, err := controller.ListBackupRetentions(ctx, retentionCatalog)
+	if err != nil || len(ops) != 1 || ops[0].ID != cleanupID || ops[0].State != controller.RetentionCompleted {
+		t.Fatal("retention restart replayed or lost history", err)
+	}
 	stop()
+	t.Log("NATIVE_CONTROLLER_BACKUP_RETENTION_PASS explicit_policy=true durable_removal=true independent_catalog=true restart=true management=true")
 	t.Logf("NATIVE_CONTROLLER_BACKUP_SCHEDULE_PASS archive_bytes=%d success_and_failure=true restart=true management=true", a.Bytes)
 }
