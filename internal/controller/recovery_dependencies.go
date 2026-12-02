@@ -118,5 +118,8 @@ func recoveryDependencies(ctx context.Context, tx pgx.Tx, login, role string, pr
 	}
 	var err error
 	d.Catalog, d.CatalogUnavailable, err = observeOptionalRecoveryCatalog(ctx, tx, "recovery.catalog", readRecoveryCatalog)
+	if err == nil && d.Catalog != nil {
+		d.Cluster, err = observeCluster(ctx, tx, "recovery.source.cluster", d.Catalog.ReferencedRoles, d.Catalog.Tablespaces, readClusterObservation)
+	}
 	return d, err
 }

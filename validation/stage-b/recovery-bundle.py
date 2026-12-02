@@ -128,10 +128,13 @@ def setup(root, lives, pg, name, source_mode=None, destination_tls=False):
         # Reuse the exact private source cluster, but keep the runtime
         # capture consumer isolated from the existing agent restore matrix.
         sql += ("CREATE DATABASE nodrix_stage_b_test_recovery_runtime OWNER fixture_app;\n"
-                "CREATE DATABASE nodrix_stage_b_test_recovery_partial OWNER fixture_app;\n")
+                "CREATE DATABASE nodrix_stage_b_test_recovery_partial OWNER fixture_app;\n"
+                "CREATE DATABASE nodrix_stage_b_test_recovery_cluster_partial OWNER fixture_app;\n")
         runtime_space = folder / "runtime-space"
         runtime_space.mkdir(mode=0o700)
         sql += ("CREATE ROLE fixture_runtime_reader NOLOGIN;\n"
+                "CREATE ROLE fixture_runtime_parent NOLOGIN;\n"
+                "GRANT fixture_runtime_parent TO fixture_runtime_reader;\n"
                 "GRANT CONNECT ON DATABASE nodrix_stage_b_test_recovery_runtime TO fixture_runtime_reader;\n"
                 "CREATE TABLESPACE fixture_runtime_space LOCATION '" + str(runtime_space) + "';\n"
                 "GRANT CREATE ON TABLESPACE fixture_runtime_space TO fixture_app;\n"
@@ -142,6 +145,10 @@ def setup(root, lives, pg, name, source_mode=None, destination_tls=False):
                 "CREATE TABLESPACE fixture_unrelated_space LOCATION '" + str(unrelated) + "';\n"
                 "CREATE DATABASE fixture_unrelated_db OWNER fixture_unrelated TABLESPACE fixture_unrelated_space;\n")
     if not source_mode:
+        # A named role exists at both ends but has different attributes.
+        # Advisory comparison must notice the difference without blocking
+        # the native database restore, whose ACL still refers to that role.
+        sql += "ALTER ROLE fixture_recovery_reader NOINHERIT;\n"
         # Independent, empty tablespaces and grants for the read-only
         # snapshot vs native ACL evaluation experiment. No restored object
         # depends on these; only the fixture test may revoke/drop them.
@@ -176,6 +183,9 @@ def setup(root, lives, pg, name, source_mode=None, destination_tls=False):
         checked(str(pg / "psql"), "-X", "-v", "ON_ERROR_STOP=1", "-h", str(sock),
                 "-p", str(port), "-U", "fixture_admin", "-d", "nodrix_stage_b_test_recovery_partial",
                 input=b"REVOKE SELECT ON pg_catalog.pg_shdepend FROM PUBLIC;\n")
+        checked(str(pg / "psql"), "-X", "-v", "ON_ERROR_STOP=1", "-h", str(sock),
+                "-p", str(port), "-U", "fixture_admin", "-d", "nodrix_stage_b_test_recovery_cluster_partial",
+                input=b"REVOKE SELECT ON pg_catalog.pg_auth_members FROM PUBLIC;\n")
     else:
         checked(str(pg / "psql"), "-X", "-v", "ON_ERROR_STOP=1", "-h", str(sock),
                 "-p", str(port), "-U", "fixture_admin", "-d", "nodrix_stage_b_test_recovery_preview",
@@ -297,6 +307,8 @@ def scenario(mode, pg, preview_only=False):
             "dbname=nodrix_stage_b_test_recovery_preview_denied", 1)
         env["NODRIX_TEST_RECOVERY_PARTIAL_DSN"] = source_dsn.replace(
             "dbname=nodrix_stage_b_test_recovery_source", "dbname=nodrix_stage_b_test_recovery_partial", 1)
+        env["NODRIX_TEST_RECOVERY_CLUSTER_PARTIAL_DSN"] = source_dsn.replace(
+            "dbname=nodrix_stage_b_test_recovery_source", "dbname=nodrix_stage_b_test_recovery_cluster_partial", 1)
         env["NODRIX_TEST_RECOVERY_DEPENDENCIES"] = "1"
         env["NODRIX_TEST_RECOVERY_CLUSTER_MUTATION"] = "1"
         env.pop("NODRIX_TEST_RECOVERY_NATIVE_SERVICE", None)
@@ -309,6 +321,7 @@ def scenario(mode, pg, preview_only=False):
         env["PGGSSENCMODE"] = "prefer"
         env["LC_ALL"] = "C"
         tests = ["TestNativeLiveRecoverySource", "TestNativePartialRecoveryInventory",
+                 "TestNativeUnavailableSourceCluster",
                  "TestRestoreTargetExtensionAvailability", "TestRestoreClusterObservation",
                  "TestRestoreClusterConcurrentCatalog"]
         packages = ["./internal/controller", "./cmd/nodrix"]

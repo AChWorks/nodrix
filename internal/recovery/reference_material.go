@@ -25,7 +25,7 @@ const (
 )
 
 // LocalReferenceSelection binds an independently chosen local file to
-// an ordinal in the exact accepted V3 declaration. Paths are never
+// an ordinal in the exact accepted private declaration. Paths are never
 // obtained by parsing archive locators. ExpectedSHA256 is optional
 // independent content evidence, not an assertion supplied by the archive.
 // A caller must establish source trust and a stable file generation.
@@ -229,7 +229,7 @@ func readExternalMaterialReceipt(ctx context.Context, root *os.Root, expected Ma
 		return ExternalMaterialReceipt{}, invalid("external_material.receipt", "trailing receipt data")
 	}
 	if r.Version != externalMaterialReceiptVersion || !reflect.DeepEqual(r.Source, expected) ||
-		r.ReferencesDeclared != (r.Source.Version == ReferenceFormatVersion) || r.Entries == nil {
+		r.ReferencesDeclared != r.Source.hasExternalReferences() || r.Entries == nil {
 		return ExternalMaterialReceipt{}, invalid("external_material.receipt", "receipt version, source or declaration state differs")
 	}
 	if err := ValidateManifest(expected); err != nil {
@@ -253,14 +253,14 @@ func readExternalMaterialReceipt(ctx context.Context, root *os.Root, expected Ma
 }
 
 // expected has already passed ValidateManifest. V1/V2 have no
-// declaration. V3 stores the original component bytes, whose size and
-// digest are bound by the independently accepted manifest, not the receipt.
+// declaration. V3 and optional V4 declarations store the original bytes;
+// their size and digest are bound by the accepted manifest, not the receipt.
 // Derive the count by the same decoder used at archive verification.
 func verifiedReferenceCount(ctx context.Context, root *os.Root, expected Manifest) (int, error) {
-	if expected.Version != ReferenceFormatVersion {
+	if !expected.hasExternalReferences() {
 		return 0, nil
 	}
-	component := expected.Components[len(expected.Components)-1] // validated V3 inventory
+	component := expected.Components[len(expected.Components)-1] // validated declaration inventory
 	f, err := openRegularStageMember(root, ReferencesMember)
 	if err != nil {
 		return 0, diagnostic.Wrap("recovery.external_material.open_declaration", err)

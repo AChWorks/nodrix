@@ -28,6 +28,7 @@ const (
 	LegacyFormatVersion    = 1
 	FormatVersion          = 2 // Original dependency-inventory format.
 	ReferenceFormatVersion = 3
+	ClusterFormatVersion   = 4 // Scoped source cluster observation; optional external references.
 	ManifestMember         = "manifest.json"
 	DatabaseMember         = "database.dump"
 	ReferencesMember       = "external-references.json"
@@ -81,12 +82,19 @@ func externalRequirements() []string {
 	}
 }
 
-func componentNames(version int) []string {
+func componentNames(references bool) []string {
 	names := []string{ConfigMember, CertMember, KeyMember, CAMember, DatabaseMember}
-	if version == ReferenceFormatVersion {
+	if references {
 		names = append(names, ReferencesMember)
 	}
 	return names
+}
+
+// V3 always declares references; V4 may include the same optional
+// component. ValidateManifest checks the exact ordered inventory before use.
+func (m Manifest) hasExternalReferences() bool {
+	return m.Version == ReferenceFormatVersion ||
+		(m.Version == ClusterFormatVersion && len(m.Components) == len(componentNames(true)))
 }
 
 func invalid(stage, message string) error {
@@ -189,6 +197,9 @@ func Create(ctx context.Context, destination string, snapshot Snapshot, material
 		}
 		version = ReferenceFormatVersion
 	}
+	if snapshot.Dependencies.Cluster != nil {
+		version = ClusterFormatVersion
+	}
 	if destination == "" || dump == nil {
 		return Manifest{}, invalid("create", "destination and native snapshot dump are required")
 	}
@@ -228,7 +239,7 @@ func Create(ctx context.Context, destination string, snapshot Snapshot, material
 	z := zip.NewWriter(f)
 	manifest = Manifest{Version: version, DatabaseScope: "full_database", Snapshot: snapshot, ExternalRequirements: externalRequirements()}
 	for i, data := range [][]byte{material.Config, material.Certificate, material.PrivateKey, material.ClientCA} {
-		component, err := writeComponent(ctx, z, componentNames(version)[i], func(w io.Writer) error {
+		component, err := writeComponent(ctx, z, componentNames(material.References != nil)[i], func(w io.Writer) error {
 			_, e := w.Write(data)
 			return e
 		})
@@ -242,7 +253,7 @@ func Create(ctx context.Context, destination string, snapshot Snapshot, material
 		return Manifest{}, diagnostic.Wrap("recovery.write_database", err)
 	}
 	manifest.Components = append(manifest.Components, component)
-	if version == ReferenceFormatVersion {
+	if material.References != nil {
 		component, err := writeComponent(ctx, z, ReferencesMember, func(w io.Writer) error {
 			_, err := w.Write(references)
 			return err
@@ -284,7 +295,7 @@ func Create(ctx context.Context, destination string, snapshot Snapshot, material
 // ValidateManifest checks the versioned metadata contract only. It does
 // not verify payload bytes, authenticity or authorization.
 func ValidateManifest(m Manifest) error {
-	if (m.Version != LegacyFormatVersion && m.Version != FormatVersion && m.Version != ReferenceFormatVersion) || m.DatabaseScope != "full_database" {
+	if (m.Version != LegacyFormatVersion && m.Version != FormatVersion && m.Version != ReferenceFormatVersion && m.Version != ClusterFormatVersion) || m.DatabaseScope != "full_database" {
 		return invalid("format", "unsupported recovery format or database scope")
 	}
 	if err := validateSnapshot(m.Snapshot); err != nil {
@@ -297,10 +308,13 @@ func ValidateManifest(m Manifest) error {
 	} else if err := validateDependencies(m.Snapshot.Dependencies); err != nil {
 		return err
 	}
-	if len(m.Components) != len(componentNames(m.Version)) || len(m.ExternalRequirements) != len(externalRequirements()) {
+	if d := m.Snapshot.Dependencies; d != nil && (d.Cluster != nil) != (m.Version == ClusterFormatVersion) {
+		return invalid("dependencies", "source cluster observation does not match recovery format")
+	}
+	if len(m.Components) != len(componentNames(m.hasExternalReferences())) || len(m.ExternalRequirements) != len(externalRequirements()) {
 		return invalid("manifest", "incomplete recovery component or external requirement inventory")
 	}
-	for i, n := range componentNames(m.Version) {
+	for i, n := range componentNames(m.hasExternalReferences()) {
 		c := m.Components[i]
 		if c.Name != n || c.Bytes == 0 || !protocol.ValidDigest(c.SHA256) {
 			return invalid("manifest", "invalid recovery component identity, size or digest")
@@ -380,13 +394,13 @@ func verifyArchive(ctx context.Context, path string, stage *os.Root, stageMember
 	if err != nil {
 		return Manifest{}, Material{}, diagnostic.Wrap("recovery.read_archive", err)
 	}
-	names := append(componentNames(ReferenceFormatVersion), ManifestMember)
+	names := append(componentNames(true), ManifestMember)
 	if len(z.File) != len(names) && len(z.File) != len(names)-1 {
 		return Manifest{}, Material{}, invalid("archive", "unexpected recovery member inventory")
 	}
 	files := make(map[string]*zip.File, len(names))
 	for _, entry := range z.File {
-		// Both formats use only stored, regular, exactly named entries.
+		// All supported formats use only stored, regular, exactly named entries.
 		allowed := false
 		for _, name := range names {
 			if entry.Name == name {
@@ -431,7 +445,7 @@ func verifyArchive(ctx context.Context, path string, stage *os.Root, stageMember
 	if err := ValidateManifest(m); err != nil {
 		return Manifest{}, Material{}, err
 	}
-	if len(files) != len(componentNames(m.Version))+1 {
+	if len(files) != len(componentNames(m.hasExternalReferences()))+1 {
 		return Manifest{}, Material{}, invalid("archive", "member inventory does not match recovery format")
 	}
 	// Configuration and TLS material are needed for semantic identity
@@ -486,7 +500,7 @@ func verifyArchive(ctx context.Context, path string, stage *os.Root, stageMember
 	if err := validateMaterial(m.Snapshot, material); err != nil {
 		return Manifest{}, Material{}, err
 	}
-	if m.Version == ReferenceFormatVersion {
+	if m.hasExternalReferences() {
 		material.References, err = decodeExternalReferences(references)
 		if err != nil {
 			return Manifest{}, Material{}, err

@@ -15,59 +15,6 @@ type RestoreClusterSelection struct {
 	Roles, Tablespaces []string
 }
 
-// RestoreClusterObservation separates explicit catalog rows in the target
-// preview's read-only snapshot from native privilege evaluations. PostgreSQL
-// internal catalog/ACL access is not bound to that transaction snapshot:
-// concurrent role or tablespace changes can produce different generations.
-// Missing, partial and unavailable observations grant no restore authority.
-type RestoreClusterObservation struct {
-	State          string                     `json:"state"`
-	CatalogBasis   string                     `json:"catalog_basis,omitempty"`
-	PrivilegeBasis string                     `json:"privilege_basis,omitempty"`
-	Roles          []RestoreClusterRole       `json:"roles"`
-	Memberships    []RestoreClusterMembership `json:"memberships"`
-	Tablespaces    []RestoreClusterSpace      `json:"tablespaces"`
-	Unavailable    *recovery.InventoryFailure `json:"unavailable,omitempty"`
-}
-
-type RestoreClusterRole struct {
-	Name       string                 `json:"name"`
-	Requested  bool                   `json:"requested"`
-	Attributes *RestoreRoleAttributes `json:"attributes,omitempty"` // nil: requested role absent
-}
-
-type RestoreRoleAttributes struct {
-	Login       bool `json:"login"`
-	Inherit     bool `json:"inherit"`
-	Superuser   bool `json:"superuser"`
-	CreateRole  bool `json:"create_role"`
-	CreateDB    bool `json:"create_db"`
-	Replication bool `json:"replication"`
-	BypassRLS   bool `json:"bypass_rls"`
-}
-
-// Each row is a direct grant; ancestor roles are traversed, but unrelated
-// members of a selected role are not enumerated. Pre-16 PostgreSQL does
-// not have per-grant inherit/set options; null preserves that distinction.
-type RestoreClusterMembership struct {
-	Member  string `json:"member"`
-	Role    string `json:"role"`
-	Grantor string `json:"grantor"`
-	Admin   bool   `json:"admin"`
-	Inherit *bool  `json:"inherit,omitempty"`
-	Set     *bool  `json:"set,omitempty"`
-}
-
-type RestoreClusterSpace struct {
-	Name    string  `json:"name"`
-	Present bool    `json:"present"` // presence in explicit catalog snapshot
-	Owner   *string `json:"owner,omitempty"`
-	// Native evaluations can be nil even when Present is true. Do not
-	// conflate an unavailable evaluation with an observed false.
-	LoginCreate *bool `json:"login_create"`
-	RoleCreate  *bool `json:"effective_role_create"`
-}
-
 // Only scoped names and safe catalog attributes are queried. Role
 // passwords, connection options, tablespace paths and foreign credentials
 // never enter this report. UNION terminates repeated ancestor traversal.
@@ -100,12 +47,17 @@ SELECT
  FROM wanted_spaces w LEFT JOIN pg_catalog.pg_tablespace t ON t.spcname::text=w.name
  LEFT JOIN pg_catalog.pg_roles owner ON owner.oid=t.spcowner),'[]'::jsonb)`
 
-func clusterNames(source *recovery.DatabaseCatalog, target *RestoreTarget, selection *RestoreClusterSelection) (roles, spaces []string) {
+func clusterNames(source *recovery.DatabaseCatalog, target *RestoreTarget, selection *RestoreClusterSelection, sourceCluster *recovery.ClusterObservation) (roles, spaces []string) {
 	roles = []string{target.Connection.Login, target.Connection.EffectiveRole, target.DatabaseProperties.Owner}
 	spaces = []string{target.DatabaseProperties.DefaultTablespace}
 	if source != nil {
 		roles = append(roles, source.ReferencedRoles...)
 		spaces = append(spaces, source.Tablespaces...)
+	}
+	if sourceCluster != nil {
+		for _, role := range sourceCluster.Roles {
+			roles = append(roles, role.Name)
+		}
 	}
 	if selection != nil {
 		roles = append(roles, selection.Roles...)
@@ -116,8 +68,8 @@ func clusterNames(source *recovery.DatabaseCatalog, target *RestoreTarget, selec
 	return slices.Compact(roles), slices.Compact(spaces)
 }
 
-func readRestoreCluster(ctx context.Context, tx pgx.Tx, roles, spaces []string) (*RestoreClusterObservation, error) {
-	o := &RestoreClusterObservation{
+func readClusterObservation(ctx context.Context, tx pgx.Tx, roles, spaces []string) (*recovery.ClusterObservation, error) {
+	o := &recovery.ClusterObservation{
 		State:          "observed",
 		CatalogBasis:   "repeatable_read_snapshot",
 		PrivilegeBasis: "native_evaluation_not_snapshot_bound",
@@ -137,15 +89,19 @@ func readRestoreCluster(ctx context.Context, tx pgx.Tx, roles, spaces []string) 
 // A restricted optional catalog must not erase the already qualified
 // target snapshot or require a more privileged restore account. If the
 // savepoint cannot be reconciled, the enclosing snapshot is not verified.
-func observeRestoreCluster(ctx context.Context, tx pgx.Tx, roles, spaces []string, read func(context.Context, pgx.Tx, []string, []string) (*RestoreClusterObservation, error)) (*RestoreClusterObservation, error) {
-	o, failure, err := observeOptionalRecoveryCatalog(ctx, tx, "recovery.preview.cluster", func(ctx context.Context, sp pgx.Tx) (*RestoreClusterObservation, error) {
+func observeRestoreCluster(ctx context.Context, tx pgx.Tx, roles, spaces []string, read func(context.Context, pgx.Tx, []string, []string) (*recovery.ClusterObservation, error)) (*recovery.ClusterObservation, error) {
+	return observeCluster(ctx, tx, "recovery.preview.cluster", roles, spaces, read)
+}
+
+func observeCluster(ctx context.Context, tx pgx.Tx, stage string, roles, spaces []string, read func(context.Context, pgx.Tx, []string, []string) (*recovery.ClusterObservation, error)) (*recovery.ClusterObservation, error) {
+	o, failure, err := observeOptionalRecoveryCatalog(ctx, tx, stage, func(ctx context.Context, sp pgx.Tx) (*recovery.ClusterObservation, error) {
 		return read(ctx, sp, roles, spaces)
 	})
 	if err != nil {
 		return nil, err
 	}
 	if failure != nil {
-		return &RestoreClusterObservation{State: "unavailable", Unavailable: failure}, nil
+		return &recovery.ClusterObservation{State: "unavailable", Unavailable: failure}, nil
 	}
 	return o, nil
 }

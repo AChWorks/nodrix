@@ -11,6 +11,7 @@ type DependencyInventory struct {
 	NativeProfile      *NativeProfileReference `json:"native_profile,omitempty"`
 	Catalog            *DatabaseCatalog        `json:"catalog,omitempty"`
 	CatalogUnavailable *InventoryFailure       `json:"catalog_unavailable,omitempty"`
+	Cluster            *ClusterObservation     `json:"cluster,omitempty"`
 }
 
 // DatabaseConnection describes the actual connected snapshot exporter.
@@ -114,8 +115,8 @@ func validateDependencies(d *DependencyInventory) error {
 		return invalid("dependencies", "catalog observation must distinguish observed from unavailable")
 	}
 	if d.CatalogUnavailable != nil {
-		if d.CatalogUnavailable.Class == "" {
-			return invalid("dependencies", "unavailable catalog lacks diagnostic class")
+		if d.CatalogUnavailable.Class == "" || d.Cluster != nil {
+			return invalid("dependencies", "inconsistent unavailable catalog observation")
 		}
 		return nil
 	}
@@ -141,5 +142,5 @@ func validateDependencies(d *DependencyInventory) error {
 		}
 		previous = server.Name
 	}
-	return nil
+	return validateCluster(d.Catalog, d.Cluster)
 }
