@@ -115,7 +115,15 @@ def setup(root, lives, pg, name, source_mode=None, destination_tls=False):
     space.mkdir(mode=0o700)
     sql += ("CREATE ROLE fixture_recovery_reader NOLOGIN;\n"
             "CREATE TABLESPACE fixture_recovery_space LOCATION '" + str(space) + "';\n"
-            "GRANT CREATE ON TABLESPACE fixture_recovery_space TO fixture_app;\n")
+            "CREATE ROLE fixture_recovery_storage NOLOGIN;\n"
+            "CREATE ROLE fixture_recovery_storage_parent NOLOGIN;\n"
+            "GRANT fixture_recovery_storage_parent TO fixture_recovery_storage;\n"
+            "GRANT fixture_recovery_storage TO fixture_app;\n"
+            "GRANT CREATE ON TABLESPACE fixture_recovery_space TO fixture_recovery_storage_parent;\n"
+            "CREATE ROLE fixture_recovery_unrelated_member NOLOGIN;\n"
+            "GRANT fixture_recovery_storage TO fixture_recovery_unrelated_member;\n"
+            "CREATE ROLE fixture_recovery_selected NOLOGIN;\n"
+            "GRANT fixture_recovery_reader TO fixture_recovery_selected;\n")
     if source_mode:
         # Reuse the exact private source cluster, but keep the runtime
         # capture consumer isolated from the existing agent restore matrix.
@@ -134,6 +142,20 @@ def setup(root, lives, pg, name, source_mode=None, destination_tls=False):
                 "CREATE TABLESPACE fixture_unrelated_space LOCATION '" + str(unrelated) + "';\n"
                 "CREATE DATABASE fixture_unrelated_db OWNER fixture_unrelated TABLESPACE fixture_unrelated_space;\n")
     if not source_mode:
+        # Independent, empty tablespaces and grants for the read-only
+        # snapshot vs native ACL evaluation experiment. No restored object
+        # depends on these; only the fixture test may revoke/drop them.
+        for space_name, subdir in (("fixture_recovery_mvcc_space", "mvcc-space"),
+                             ("fixture_recovery_mvcc_drop", "mvcc-drop")):
+            location = folder / subdir
+            location.mkdir(mode=0o700)
+            sql += f"CREATE TABLESPACE {space_name} LOCATION '{location}';\n"
+        sql += ("CREATE ROLE fixture_recovery_mvcc_role NOLOGIN;\n"
+                "CREATE ROLE fixture_recovery_mvcc_parent NOLOGIN;\n"
+                "GRANT fixture_recovery_mvcc_parent TO fixture_recovery_mvcc_role;\n"
+                "GRANT fixture_recovery_mvcc_role TO fixture_app;\n"
+                "GRANT CREATE ON TABLESPACE fixture_recovery_mvcc_space TO fixture_recovery_mvcc_parent, fixture_app;\n"
+                "GRANT CREATE ON TABLESPACE fixture_recovery_mvcc_drop TO fixture_recovery_mvcc_parent;\n")
         sql += ("CREATE DATABASE nodrix_stage_b_test_recovery_preview OWNER fixture_admin;\n"
                 "CREATE DATABASE nodrix_stage_b_test_recovery_preview_denied OWNER fixture_admin;\n"
                 "CREATE DATABASE nodrix_stage_b_test_recovery_restore_rollback OWNER fixture_app;\n"
@@ -230,7 +252,7 @@ def setup(root, lives, pg, name, source_mode=None, destination_tls=False):
     return life, dsn, profile, target_env, port
 
 
-def scenario(mode, pg):
+def scenario(mode, pg, preview_only=False):
     root = Path(tempfile.mkdtemp(prefix="nodrix-recovery-test-", dir="/tmp"))
     print("RECOVERY_FIXTURE_ROOT", mode, root, flush=True)
     lives = []
@@ -276,6 +298,7 @@ def scenario(mode, pg):
         env["NODRIX_TEST_RECOVERY_PARTIAL_DSN"] = source_dsn.replace(
             "dbname=nodrix_stage_b_test_recovery_source", "dbname=nodrix_stage_b_test_recovery_partial", 1)
         env["NODRIX_TEST_RECOVERY_DEPENDENCIES"] = "1"
+        env["NODRIX_TEST_RECOVERY_CLUSTER_MUTATION"] = "1"
         env.pop("NODRIX_TEST_RECOVERY_NATIVE_SERVICE", None)
         env.pop("NODRIX_TEST_RECOVERY_NATIVE_SERVICE_FILE", None)
         if profile:
@@ -285,9 +308,15 @@ def scenario(mode, pg):
         # connected source, alongside the complete native restore matrix.
         env["PGGSSENCMODE"] = "prefer"
         env["LC_ALL"] = "C"
+        tests = ["TestNativeLiveRecoverySource", "TestNativePartialRecoveryInventory",
+                 "TestRestoreTargetExtensionAvailability", "TestRestoreClusterObservation",
+                 "TestRestoreClusterConcurrentCatalog"]
+        packages = ["./internal/controller", "./cmd/nodrix"]
+        if not preview_only:
+            tests += ["TestNativeDumpTransportPolicy", "TestControllerAgentPostgresTLS"]
+            packages.append("./internal/agent")
         p = subprocess.Popen(["go", "test", "-v", "-count=1", "-run",
-                              "^(TestNativeDumpTransportPolicy|TestControllerAgentPostgresTLS|TestNativeLiveRecoverySource|TestNativePartialRecoveryInventory|TestRestoreTargetExtensionAvailability)$",
-                              "./internal/controller", "./internal/agent", "./cmd/nodrix"], env=env)
+                              "^(" + "|".join(tests) + ")$", *packages], env=env)
         source.children["go-recovery"] = p
         while p.poll() is None:
             source.check()
@@ -305,7 +334,7 @@ def scenario(mode, pg):
         if protected.strip().splitlines() != [b"314", b"t"]:
             raise RuntimeError("preview changed protected destination evidence")
         print("RESTORE_PREFLIGHT_PROTECTED_TARGET_PASS", mode, flush=True)
-        print("NATIVE_PG_RECOVERY_ACCEPTANCE_PASS", mode, flush=True)
+        print("RECOVERY_PREVIEW_ACCEPTANCE_PASS" if preview_only else "NATIVE_PG_RECOVERY_ACCEPTANCE_PASS", mode, flush=True)
     finally:
         failures = []
         for life in reversed(lives):
@@ -326,11 +355,13 @@ def main():
         raise RuntimeError("run with assertions as an unprivileged worker")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", choices=("socket", "tls", "both"), default="both")
+    parser.add_argument("--preview-only", action="store_true",
+                        help="run affected catalog/preview tests, not native database restore matrix")
     args = parser.parse_args()
     pg = Path(checked("pg_config", "--bindir").decode().strip())
     for mode in ("socket", "tls") if args.source == "both" else (args.source,):
-        scenario(mode, pg)
-    print("RECOVERY_ACCEPTANCE_COMPLETE", flush=True)
+        scenario(mode, pg, args.preview_only)
+    print("RECOVERY_PREVIEW_ACCEPTANCE_COMPLETE" if args.preview_only else "RECOVERY_ACCEPTANCE_COMPLETE", flush=True)
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +33,48 @@ func recoveryFindingFor(t *testing.T, r recoveryReconciliation, scope, state str
 	}
 	t.Fatal("missing finding", scope)
 	return recoveryFinding{}
+}
+
+func TestRecoveryCatalogExtensionSchema(t *testing.T) {
+	version, schema, other := "1.0", "expected_schema", "other_schema"
+	r := recoveryReconciliation{
+		Source:             recovery.Manifest{Snapshot: recovery.Snapshot{Dependencies: &recovery.DependencyInventory{Catalog: &recovery.DatabaseCatalog{Extensions: []recovery.ExtensionReference{{Name: "fixture", Version: version, Schema: schema}}}}}},
+		SourceCatalogState: "observed",
+		Target:             &controller.RestoreTarget{Extensions: []controller.RestoreExtension{{Name: "fixture", SourceVersion: version, ExactVersionAvailable: true, InstalledVersion: &version, InstalledSchema: &other}}},
+	}
+	r.catalogFindings()
+	recoveryFindingFor(t, r, "database_catalog", "reconciliation_required")
+	r.Findings = nil
+	r.Target.Extensions[0].InstalledSchema = &schema
+	r.catalogFindings()
+	recoveryFindingFor(t, r, "database_catalog", "observed")
+}
+
+func TestRecoveryClusterFindingPrivilegeEvidence(t *testing.T) {
+	no := false
+	owner := "fixture"
+	for _, tc := range []struct {
+		name    string
+		cluster controller.RestoreClusterObservation
+		want    string
+	}{
+		{"native false", controller.RestoreClusterObservation{State: "observed", Tablespaces: []controller.RestoreClusterSpace{{Present: true, Owner: &owner, LoginCreate: &no, RoleCreate: &no}}}, "observed"},
+		{"snapshot present native unknown", controller.RestoreClusterObservation{State: "partial", Tablespaces: []controller.RestoreClusterSpace{{Present: true, Owner: &owner, LoginCreate: &no}}}, "partial"},
+		{"snapshot absent", controller.RestoreClusterObservation{State: "observed", Tablespaces: []controller.RestoreClusterSpace{{Present: false}}}, "reconciliation_required"},
+		{"catalog unavailable", controller.RestoreClusterObservation{State: "unavailable", Unavailable: &recovery.InventoryFailure{Class: "database_authorization", SQLState: "42501"}}, "unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := recoveryReconciliation{Cluster: &tc.cluster}
+			r.clusterFindings()
+			f := recoveryFindingFor(t, r, "database_cluster_observation", tc.want)
+			if (tc.want == "observed" && !strings.Contains(f.Action, "generations differ")) || (tc.want == "partial" && !strings.Contains(f.Action, "not snapshot-bound")) {
+				t.Fatal("native/snapshot boundary missing from finding", f)
+			}
+			if tc.want == "unavailable" && f.SQLState != "42501" {
+				t.Fatal("catalog failure diagnostic lost", f)
+			}
+		})
+	}
 }
 
 func writeReconciliationFixture(t *testing.T, dir string, m recovery.Material) string {
@@ -211,8 +254,9 @@ func testNativeDestinationReconciliation(t *testing.T, ctx context.Context, arch
 	binding.DSN = targetDSN
 	in := recoveryReconciliationInput{
 		Binding: &binding, ObserveDatabase: true, DaemonUID: &uid,
-		Trust:  &recoveryTrustInput{ServerRoots: client.RootCAs, ServerName: "localhost", ClientChain: client.Certificates[0].Certificate},
-		Native: &controller.RestoreNativeProfile{},
+		Trust:   &recoveryTrustInput{ServerRoots: client.RootCAs, ServerName: "localhost", ClientChain: client.Certificates[0].Certificate},
+		Native:  &controller.RestoreNativeProfile{},
+		Cluster: &controller.RestoreClusterSelection{Roles: []string{"fixture_recovery_selected"}, Tablespaces: []string{"fixture_recovery_space"}},
 	}
 	check := func(wantTLS bool) recoveryReconciliation {
 		t.Helper()
@@ -231,6 +275,13 @@ func testNativeDestinationReconciliation(t *testing.T, ctx context.Context, arch
 		recoveryFindingFor(t, r, "native_database_client", "observed")
 		recoveryFindingFor(t, r, "database_occupancy", "reconciliation_required")
 		recoveryFindingFor(t, r, "database_catalog", "reconciliation_required")
+		recoveryFindingFor(t, r, "database_cluster_observation", "reconciliation_required")
+		recoveryFindingFor(t, r, "database_cluster", "unresolved")
+		if r.Cluster == nil || r.Cluster.State != "observed" || !slices.ContainsFunc(r.Cluster.Memberships, func(m controller.RestoreClusterMembership) bool {
+			return m.Member == "fixture_recovery_selected" && m.Role == "fixture_recovery_reader"
+		}) {
+			t.Fatal("independently selected role membership not included in reconciliation")
+		}
 		recoveryFindingFor(t, r, "writer_authority", "unresolved")
 		recoveryFindingFor(t, r, "management_server_tls", "offline_verified")
 		recoveryFindingFor(t, r, "management_client_tls", "offline_verified")

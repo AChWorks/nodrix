@@ -424,7 +424,7 @@ func testNativeRuntimeRecovery(t *testing.T, env, database string, unavailable b
 		}
 		if unavailable {
 			if preview.SourceCatalogState != "unavailable" || preview.Properties != nil ||
-				preview.Target.Roles != nil || preview.Target.Tablespaces != nil || preview.Target.Extensions != nil {
+				preview.Target.Roles != nil || preview.Target.Tablespaces != nil || preview.Target.Extensions != nil || preview.Cluster == nil || preview.Cluster.State != "observed" {
 				t.Fatal("unavailable source catalog represented as known empty")
 			}
 			t.Log("RESTORE_PREFLIGHT_UNKNOWN_SOURCE_PASS")
@@ -459,7 +459,7 @@ func testNativeRuntimeRecovery(t *testing.T, env, database string, unavailable b
 			legacy, err := controller.PreviewRecoveryTarget(ctx, legacyPath, target)
 			if err != nil || legacy.Target == nil || legacy.Source.Version != recovery.LegacyFormatVersion ||
 				legacy.SourceCatalogState != "legacy_unobserved" || legacy.Properties != nil ||
-				legacy.Target.Roles != nil || legacy.Target.Tablespaces != nil || legacy.Target.Extensions != nil {
+				legacy.Target.Roles != nil || legacy.Target.Tablespaces != nil || legacy.Target.Extensions != nil || legacy.Cluster == nil || legacy.Cluster.State != "observed" {
 				t.Fatal("historical V1 preview invented source dependencies", err)
 			}
 			t.Log("RESTORE_PREFLIGHT_V1_PASS")

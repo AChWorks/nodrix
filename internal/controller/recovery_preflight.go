@@ -15,11 +15,12 @@ import (
 // manifest; the existing external requirements remain unresolved.
 // A nil Target means no successful destination observation was made.
 type RestorePreview struct {
-	Source             recovery.Manifest         `json:"source"`
-	SourceCatalogState string                    `json:"source_catalog_state"`
-	Target             *RestoreTarget            `json:"target,omitempty"`
-	Properties         []RestoreProperty         `json:"properties"`
-	Native             *RestoreNativeObservation `json:"native,omitempty"`
+	Source             recovery.Manifest          `json:"source"`
+	SourceCatalogState string                     `json:"source_catalog_state"`
+	Target             *RestoreTarget             `json:"target,omitempty"`
+	Properties         []RestoreProperty          `json:"properties"`
+	Native             *RestoreNativeObservation  `json:"native,omitempty"`
+	Cluster            *RestoreClusterObservation `json:"cluster,omitempty"`
 }
 
 // RestoreTarget is a read-only observation of one explicitly selected
@@ -179,14 +180,14 @@ func PreviewRecoveryTarget(ctx context.Context, path string, target *pgx.ConnCon
 	if err != nil {
 		return RestorePreview{}, err
 	}
-	return PreviewVerifiedRecoveryTarget(ctx, m, target, nil)
+	return PreviewVerifiedRecoveryTarget(ctx, m, target, nil, nil)
 }
 
 // PreviewVerifiedRecoveryTarget reuses target preflight when a trusted local
 // caller has already verified the exact archive and needs its private material.
 // The manifest supplies catalog names only, never connection settings.
 // This is still an observation, not a restore or writer-activation capability.
-func PreviewVerifiedRecoveryTarget(ctx context.Context, m recovery.Manifest, target *pgx.ConnConfig, native *RestoreNativeProfile) (RestorePreview, error) {
+func PreviewVerifiedRecoveryTarget(ctx context.Context, m recovery.Manifest, target *pgx.ConnConfig, native *RestoreNativeProfile, selection *RestoreClusterSelection) (RestorePreview, error) {
 	state, source := restoreSourceCatalog(m)
 	preview := RestorePreview{Source: m, SourceCatalogState: state}
 	if target == nil {
@@ -197,8 +198,14 @@ func PreviewVerifiedRecoveryTarget(ctx context.Context, m recovery.Manifest, tar
 		return preview, diagnostic.Wrap("recovery.preview.connect_target", err)
 	}
 	defer conn.Close(context.Background())
-	t, err := observeRestoreTarget(ctx, conn, source)
+	t, err := observeRestoreTargetWith(ctx, conn, source, func(tx pgx.Tx, target *RestoreTarget) error {
+		roles, spaces := clusterNames(source, target, selection)
+		var err error
+		preview.Cluster, err = observeRestoreCluster(ctx, tx, roles, spaces, readRestoreCluster)
+		return err
+	})
 	if err != nil {
+		preview.Cluster = nil
 		return preview, err
 	}
 	preview.Target = t
@@ -222,6 +229,10 @@ func PreviewVerifiedRecoveryTarget(ctx context.Context, m recovery.Manifest, tar
 // observeRestoreTarget is shared by advisory preview and explicit restore
 // execution. Neither opens a Store or applies migrations.
 func observeRestoreTarget(ctx context.Context, conn *pgx.Conn, source *recovery.DatabaseCatalog) (*RestoreTarget, error) {
+	return observeRestoreTargetWith(ctx, conn, source, nil)
+}
+
+func observeRestoreTargetWith(ctx context.Context, conn *pgx.Conn, source *recovery.DatabaseCatalog, observe func(pgx.Tx, *RestoreTarget) error) (*RestoreTarget, error) {
 	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return nil, diagnostic.Wrap("recovery.preview.begin", err)
@@ -233,6 +244,11 @@ func observeRestoreTarget(ctx context.Context, conn *pgx.Conn, source *recovery.
 	t, err := readRestoreTarget(ctx, tx, source)
 	if err != nil {
 		return nil, err
+	}
+	if observe != nil {
+		if err := observe(tx, t); err != nil {
+			return nil, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, diagnostic.Wrap("recovery.preview.end", err)

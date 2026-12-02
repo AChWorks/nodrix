@@ -80,25 +80,25 @@ func readRecoveryCatalog(ctx context.Context, tx pgx.Tx) (*recovery.DatabaseCata
 // the already supported native backup. A savepoint isolates actual SQL
 // failure from the exporting transaction. If rollback or the connection
 // fails, the snapshot is no longer proven usable; fail rather than guessing.
-func observeRecoveryCatalog(ctx context.Context, tx pgx.Tx, read func(context.Context, pgx.Tx) (*recovery.DatabaseCatalog, error)) (*recovery.DatabaseCatalog, *recovery.InventoryFailure, error) {
+func observeOptionalRecoveryCatalog[T any](ctx context.Context, tx pgx.Tx, stage string, read func(context.Context, pgx.Tx) (*T, error)) (*T, *recovery.InventoryFailure, error) {
 	sp, err := tx.Begin(ctx)
 	if err != nil {
-		return nil, nil, diagnostic.Wrap("recovery.catalog.begin", err)
+		return nil, nil, diagnostic.Wrap(stage+".begin", err)
 	}
 	defer sp.Rollback(ctx)
 	catalog, err := read(ctx, sp)
 	if err != nil {
 		if rollback := sp.Rollback(ctx); rollback != nil {
-			return nil, nil, diagnostic.Wrap("recovery.catalog.rollback", errors.Join(err, rollback))
+			return nil, nil, diagnostic.Wrap(stage+".rollback", errors.Join(err, rollback))
 		}
 		if ctx.Err() != nil {
-			return nil, nil, diagnostic.Wrap("recovery.catalog.canceled", ctx.Err())
+			return nil, nil, diagnostic.Wrap(stage+".canceled", ctx.Err())
 		}
 		d := diagnostic.Describe(err)
 		return nil, &recovery.InventoryFailure{Class: d.Class, SQLState: d.SQLState}, nil
 	}
 	if err := sp.Commit(ctx); err != nil {
-		return nil, nil, diagnostic.Wrap("recovery.catalog.release", err)
+		return nil, nil, diagnostic.Wrap(stage+".release", err)
 	}
 	return catalog, nil, nil
 }
@@ -117,6 +117,6 @@ func recoveryDependencies(ctx context.Context, tx pgx.Tx, login, role string, pr
 		d.NativeProfile = &recovery.NativeProfileReference{Service: profile.Service, ServiceFile: profile.ServiceFile}
 	}
 	var err error
-	d.Catalog, d.CatalogUnavailable, err = observeRecoveryCatalog(ctx, tx, readRecoveryCatalog)
+	d.Catalog, d.CatalogUnavailable, err = observeOptionalRecoveryCatalog(ctx, tx, "recovery.catalog", readRecoveryCatalog)
 	return d, err
 }

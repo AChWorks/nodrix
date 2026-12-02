@@ -25,6 +25,7 @@ type recoveryReconciliationInput struct {
 	DaemonUID       *uint32
 	Trust           *recoveryTrustInput
 	Native          *controller.RestoreNativeProfile
+	Cluster         *controller.RestoreClusterSelection
 }
 
 type recoveryTrustInput struct {
@@ -56,17 +57,18 @@ type recoveryReferenceCount struct {
 // Existing manifest identity/catalog observations are reused. Every check
 // is advisory; even a fully observed report grants no restore authority.
 type recoveryReconciliation struct {
-	Source                recovery.Manifest                    `json:"source"`
-	SourceConnectionInput string                               `json:"source_connection_input"`
-	ManagementTLSInput    string                               `json:"management_tls_input"`
-	ReferenceState        string                               `json:"reference_state"`
-	ReferenceCounts       []recoveryReferenceCount             `json:"reference_counts,omitempty"`
-	ObservedAt            time.Time                            `json:"observed_at"`
-	SourceCatalogState    string                               `json:"source_catalog_state"`
-	Target                *controller.RestoreTarget            `json:"target,omitempty"`
-	Properties            []controller.RestoreProperty         `json:"properties,omitempty"`
-	Native                *controller.RestoreNativeObservation `json:"native,omitempty"`
-	Findings              []recoveryFinding                    `json:"findings"`
+	Source                recovery.Manifest                     `json:"source"`
+	SourceConnectionInput string                                `json:"source_connection_input"`
+	ManagementTLSInput    string                                `json:"management_tls_input"`
+	ReferenceState        string                                `json:"reference_state"`
+	ReferenceCounts       []recoveryReferenceCount              `json:"reference_counts,omitempty"`
+	ObservedAt            time.Time                             `json:"observed_at"`
+	SourceCatalogState    string                                `json:"source_catalog_state"`
+	Target                *controller.RestoreTarget             `json:"target,omitempty"`
+	Properties            []controller.RestoreProperty          `json:"properties,omitempty"`
+	Native                *controller.RestoreNativeObservation  `json:"native,omitempty"`
+	Cluster               *controller.RestoreClusterObservation `json:"cluster,omitempty"`
+	Findings              []recoveryFinding                     `json:"findings"`
 }
 
 func (r *recoveryReconciliation) finding(scope, state, action string, err error) {
@@ -145,8 +147,8 @@ func previewControllerRecovery(ctx context.Context, archive string, in recoveryR
 		if err != nil {
 			r.finding("database_connection", "failed", "Resolve the independently selected destination connection configuration, credentials and trust files.", diagnostic.Wrap("recovery.reconcile.parse_target", err))
 		} else {
-			preview, err := controller.PreviewVerifiedRecoveryTarget(ctx, m, cfg.ConnConfig, in.Native)
-			r.Target, r.Properties, r.Native = preview.Target, preview.Properties, preview.Native
+			preview, err := controller.PreviewVerifiedRecoveryTarget(ctx, m, cfg.ConnConfig, in.Native, in.Cluster)
+			r.Target, r.Properties, r.Native, r.Cluster = preview.Target, preview.Properties, preview.Native, preview.Cluster
 			if r.Target == nil {
 				r.finding("database_connection", "failed", "Resolve target authentication, TLS, reachability or catalog access using the reported failure stage.", err)
 			} else {
@@ -185,7 +187,8 @@ func previewControllerRecovery(ctx context.Context, archive string, in recoveryR
 	default:
 		r.finding("native_database_client", "failed", "Resolve the native-client executable, authentication, trust or transport failure at the reported native stage.", nil)
 	}
-	r.finding("database_cluster", "unresolved", "Reconcile cluster role definitions/memberships, tablespace locations, extensions, foreign dependencies and restore privileges; catalog presence is not closure.", nil)
+	r.clusterFindings()
+	r.finding("database_cluster", "unresolved", "Reconcile source role definitions/memberships, destination tablespace locations, extensions, foreign dependencies and actual restore privileges; observed catalog attributes are not dependency closure.", nil)
 	r.finding("ca_signing", "unresolved", "Recover or explicitly replace the external CA signing/renewal material; archived client CA certificates are not signing authority.", nil)
 	r.finding("provider_credentials", "unresolved", "Review external provider associations and recover any required protected credentials without contacting providers.", nil)
 	r.finding("agent_local_state", "unresolved", "Reconcile Agent journals, receipts, spools and unreachable nodes separately.", nil)
@@ -204,8 +207,13 @@ func (r *recoveryReconciliation) catalogFindings() {
 		for _, space := range r.Target.Tablespaces {
 			different = different || !space.Present
 		}
+		// An installed exact version in the wrong schema is not a match.
+		schemas := make(map[string]string)
+		for _, ext := range r.Source.Snapshot.Dependencies.Catalog.Extensions {
+			schemas[ext.Name] = ext.Schema
+		}
 		for _, ext := range r.Target.Extensions {
-			different = different || !ext.ExactVersionAvailable || (ext.InstalledVersion != nil && *ext.InstalledVersion != ext.SourceVersion) ||
+			different = different || !ext.ExactVersionAvailable || (ext.InstalledVersion != nil && (*ext.InstalledVersion != ext.SourceVersion || ext.InstalledSchema == nil || *ext.InstalledSchema != schemas[ext.Name])) ||
 				(ext.InstalledVersion == nil && (ext.DefaultVersion == nil || *ext.DefaultVersion != ext.SourceVersion))
 		}
 		for _, p := range r.Properties {
@@ -225,6 +233,37 @@ func (r *recoveryReconciliation) catalogFindings() {
 	default:
 		r.finding("database_occupancy", "observed_no_relations", "No counted non-system relations; verify other objects, concurrent writers and restore target ownership separately.", nil)
 	}
+}
+
+func (r *recoveryReconciliation) clusterFindings() {
+	if r.Cluster == nil {
+		r.finding("database_cluster_observation", "unresolved", "Observe the independently selected cluster roles, memberships and tablespaces.", nil)
+		return
+	}
+	if r.Cluster.State != "observed" && r.Cluster.State != "partial" {
+		r.finding("database_cluster_observation", "unavailable", "Resolve optional catalog access or establish equivalent trusted dependency evidence; no additional privilege is required by this advisory observation.", nil)
+		if d := r.Cluster.Unavailable; d != nil {
+			r.Findings[len(r.Findings)-1].Class, r.Findings[len(r.Findings)-1].SQLState = d.Class, d.SQLState
+		}
+		return
+	}
+	if r.Cluster.State == "partial" {
+		r.finding("database_cluster_observation", "partial", "Catalog snapshot retained, but some observed tablespace ownership or native privilege evidence is unavailable. Review missing dependencies and re-observe affected privileges; native ACL evaluation is not snapshot-bound.", nil)
+		return
+	}
+	for _, role := range r.Cluster.Roles {
+		if role.Attributes == nil {
+			r.finding("database_cluster_observation", "reconciliation_required", "A requested role is absent; reconcile selected roles and grant relationships before choosing a restore plan.", nil)
+			return
+		}
+	}
+	for _, space := range r.Cluster.Tablespaces {
+		if !space.Present {
+			r.finding("database_cluster_observation", "reconciliation_required", "A requested tablespace is absent; reconcile its intended location and privileges.", nil)
+			return
+		}
+	}
+	r.finding("database_cluster_observation", "observed", "Scoped catalog snapshot and separate native tablespace CREATE evaluations are available. Concurrent changes may make their generations differ; compare independently recovered requirements and verify actual object privileges and rollback separately.", nil)
 }
 
 func (r *recoveryReconciliation) deploymentFindings(in recoveryReconciliationInput) {
