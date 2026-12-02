@@ -60,6 +60,13 @@ func OpenWithWriterKey(ctx context.Context, dsn, epoch, key string) (*Store, err
 	s.sourceClock = s.openSourceClock(ctx)
 	return s, nil
 }
+
+// SupportsControllerSchema is the runtime and writer preparation capability,
+// not an archive-format or native data-only restore restriction.
+func SupportsControllerSchema(version int) bool {
+	return version == 1 || version == 2
+}
+
 func (s *Store) Close() { s.db.Close() }
 func (s *Store) migrate(ctx context.Context, key string) error {
 	tx, e := s.db.Begin(ctx)
@@ -88,7 +95,7 @@ func (s *Store) migrate(ctx context.Context, key string) error {
 		if e = tx.QueryRow(ctx, "SELECT schema_version FROM public.controller_identity WHERE singleton").Scan(&version); e != nil {
 			return diagnostic.Wrap("controller.migrate.read_schema_version", e)
 		}
-		if version != 1 && version != 2 {
+		if !SupportsControllerSchema(version) {
 			return diagnostic.Known("controller.migrate.schema_version", "configuration", errors.New("unsupported Controller schema"))
 		}
 	}

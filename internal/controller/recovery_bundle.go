@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/AChWorks/nodrix/internal/recovery"
 	"github.com/jackc/pgservicefile"
 	"github.com/jackc/pgx/v5"
@@ -40,6 +41,27 @@ type BackupOptions struct {
 	HistoryScope recovery.BackupHistoryScope
 }
 
+// Read the optional additive writer column without executing a schema
+// migration. Older initialized version-1 databases legitimately lack it;
+// a recovered version-2 identity must still carry its selected generation.
+// This expression is shared by the selected-source observation and the
+// actual exported snapshot, so a missing column cannot force an upgrade.
+const backupWriterColumn = "to_jsonb(i)->>'writer_generation'"
+
+func backupWriterIdentity(version int, selected *string) (string, error) {
+	if selected == nil {
+		if version == 1 {
+			return "", nil
+		}
+		return "", writerConflict("backup_generation", "selected Controller schema lacks its required writer identity")
+	}
+	generation := *selected
+	if !protocol.ValidWriterGeneration(generation) || (version == 1 && generation != "") || (version == 2 && generation == "") {
+		return "", writerConflict("backup_generation", "selected Controller schema and writer identity disagree")
+	}
+	return generation, nil
+}
+
 // CreateRecoveryBundle captures the Controller database, including
 // retained history by default, stream frontiers, identity seed, fences and operation
 // receipts. PostgreSQL exports a repeatable-read snapshot to its native
@@ -62,13 +84,18 @@ func (s *Store) createRecoveryBundleWithReceipt(ctx context.Context, destination
 	}
 	defer tx.Rollback(ctx)
 	var metadata recovery.Snapshot
-	var snapshot, user, role, writerGeneration string
+	var snapshot, user, role string
+	var selectedGeneration *string
 	err = tx.QueryRow(ctx, `SELECT epoch,schema_version,current_setting('server_version_num')::integer,
-		current_database(),transaction_timestamp(),pg_export_snapshot(),session_user,current_user,writer_generation
-		FROM public.controller_identity WHERE singleton`).Scan(&metadata.Epoch, &metadata.SchemaVersion, &metadata.PostgreSQLVersion,
-		&metadata.Database, &metadata.StartedAt, &snapshot, &user, &role, &writerGeneration)
+		current_database(),transaction_timestamp(),pg_export_snapshot(),session_user,current_user,`+backupWriterColumn+`
+		FROM public.controller_identity i WHERE singleton`).Scan(&metadata.Epoch, &metadata.SchemaVersion, &metadata.PostgreSQLVersion,
+		&metadata.Database, &metadata.StartedAt, &snapshot, &user, &role, &selectedGeneration)
 	if err != nil {
 		return recovery.ArchiveReceipt{}, diagnostic.Wrap("recovery.export_snapshot", err)
+	}
+	writerGeneration, err := backupWriterIdentity(metadata.SchemaVersion, selectedGeneration)
+	if err != nil {
+		return recovery.ArchiveReceipt{}, err
 	}
 	if metadata.Epoch != s.epoch || writerGeneration != s.writerGeneration {
 		return recovery.ArchiveReceipt{}, diagnostic.Known("recovery.snapshot_epoch", "conflict", errors.New("live Store and snapshot identity differ"))

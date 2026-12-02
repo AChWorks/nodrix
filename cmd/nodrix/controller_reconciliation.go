@@ -24,8 +24,11 @@ type recoveryReconciliationInput struct {
 	ObserveDatabase bool
 	DaemonUID       *uint32
 	Trust           *recoveryTrustInput
-	Native          *controller.RestoreNativeProfile
-	Cluster         *controller.RestoreClusterSelection
+	// Optional coherent destination material already loaded by the caller.
+	// Never serialize this private material in the reconciliation report.
+	SelectedMaterial *recovery.Material
+	Native           *controller.RestoreNativeProfile
+	Cluster          *controller.RestoreClusterSelection
 }
 
 type recoveryTrustInput struct {
@@ -122,6 +125,11 @@ func previewControllerRecovery(ctx context.Context, archive string, in recoveryR
 	if err != nil {
 		return recoveryReconciliation{}, err
 	}
+	return previewControllerRecoveryMaterial(ctx, m, material, in)
+}
+
+// Reuse the already verified archive/material in an operator plan.
+func previewControllerRecoveryMaterial(ctx context.Context, m recovery.Manifest, material recovery.Material, in recoveryReconciliationInput) (recoveryReconciliation, error) {
 	source, err := decodeControllerRuntimeConfig(material.Config)
 	if err != nil {
 		return recoveryReconciliation{Source: m}, diagnostic.Wrap("recovery.reconcile.source_config", err)
@@ -334,7 +342,12 @@ func verifyRecoveryChain(chain [][]byte, roots *x509.CertPool, name string, usag
 // fails; never silently fall back to the historical keypair or client CA.
 func (r *recoveryReconciliation) selectedTrustFindings(material recovery.Material, in recoveryReconciliationInput) {
 	r.ManagementTLSInput = "archived_material"
-	if in.Binding != nil && in.Binding.TLS != nil {
+	if in.SelectedMaterial != nil {
+		r.ManagementTLSInput = "explicit_destination_material"
+		material.Certificate = in.SelectedMaterial.Certificate
+		material.PrivateKey = in.SelectedMaterial.PrivateKey
+		material.ClientCA = in.SelectedMaterial.ClientCA
+	} else if in.Binding != nil && in.Binding.TLS != nil {
 		r.ManagementTLSInput = "explicit_destination_material"
 		loaded, err := loadTLS(*in.Binding.TLS, true)
 		if err != nil {

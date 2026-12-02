@@ -38,6 +38,9 @@ func verifyTelemetryHeadProofs(ctx context.Context, tx pgx.Tx) error {
   AND o.stream=s.stream AND o.sequence=s.accepted_sequence
  WHERE o.sequence IS NOT NULL OR s.retained_head_sequence IS NOT NULL OR s.retained_head_sha256 IS NOT NULL`)
 	if err != nil {
+		if diagnostic.Describe(err).SQLState == "42703" {
+			return diagnostic.WithDetail(stage, "database_schema", "source does not have compact-history proof fields; use a full backup or reconcile the source schema", err)
+		}
 		return diagnostic.Wrap(stage, err)
 	}
 	defer rows.Close()

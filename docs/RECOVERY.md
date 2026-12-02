@@ -1,0 +1,210 @@
+# Local Controller recovery and migration
+
+This is the experimental local operational recovery workflow. It does not
+require the previous Controller, a browser, a remote management API, Internet
+access or an AI service. It uses the same native recovery and durable writer
+contracts as the Controller and Agent. Read [the project specification](PROJECT-SPEC.md)
+and [current recovery acceptance](https://github.com/AChWorks/nodrix/issues/28)
+for remaining installation, failure, capacity and release qualification.
+
+Run `nodrix recovery` for the guided menu, or `nodrix recovery help` for
+non-interactive commands. The latter report a structured JSON result on stdout
+when an observation is available and actionable diagnostics on stderr.
+A nonzero exit is not evidence that a native or binding effect rolled back.
+
+## 1. Select and preserve the source
+
+- Select the actual source configuration and use a compatible initialized
+  Controller database. With the same configuration as the running writer
+  (or a stopped writer), create a native ZIP:
+
+  ```sh
+  nodrix recovery backup -config "$SOURCE_CONFIG" -archive "$NEW_BACKUP"
+  ```
+
+  Full database export is the default. An initialized ordinary version-1
+  source that predates writer binding can also be captured read-only;
+  starting an upgraded Controller on the source is not a backup prerequisite.
+  The destination uses the existing native schema and writer preparation
+  contracts. Older sources without the independent compact-history proof
+  fields should use a full backup, which does not require those fields.
+  The optional
+  `-history-scope without_telemetry_history` deliberately omits raw telemetry
+  history, not required management state or delivery frontiers. Native
+  executable and service profile are selectable. Optional `-references FILE`
+  accepts a protected JSON array of `{"scope":"...","locator":"..."}`
+  declarations for external material; locators are opaque, not automatically
+  accessed or printed. This local command reads
+  the independently selected configuration and native snapshot, not the
+  configuration loaded in another process. Use the Controller's existing
+  scheduled backup mechanism when exact running-process material is needed.
+  Existing files are not overwritten. The ZIP is sensitive plaintext; retain
+  it in the selected protected storage and independently establish provenance.
+- Before a host upgrade or stateful change, retain verified recovery material,
+  previous binaries/configuration, native engine state and dependencies.
+  Stop a selected Agent when capturing its SQLite state (the ordinary
+  Journal and spool ownership locks exclude an active Agent):
+
+  ```sh
+  nodrix recovery node backup -config "$ACTUAL_AGENT_CONFIG" -artifact "$NEW_AGENT_SNAPSHOT"
+  ```
+
+  This does not bind, start, restore or alter the Agent. It includes committed
+  journal and optional spool bytes. It is not a complete host/engine backup.
+  Do not restore a stale copy as an active writer after subsequent effects.
+
+## 2. Inspect and plan on the destination
+
+An offline inspection needs only the backup. It remains available for a
+Controller schema this runtime cannot prepare, with an explicit compatibility
+finding. Backup, archive preservation and separate native data-only recovery
+are not subject to the combined writer-preparation capability.
+
+```sh
+nodrix recovery plan -archive "$BACKUP"
+```
+
+Prepare an independently selected compatible PostgreSQL destination (normally a
+separate database/host for migration), native clients, actual database role and
+authentication, deployment configuration, protected certificate and key and
+trust roots. Review missing/changed roles, tablespaces, extensions, native
+credentials, provider and CA-signing dependencies where applicable. Use the same
+data epoch; select a fresh management writer key. Browser/dashboard certificates
+are independent. Do not derive destination credentials, listeners or paths
+from the archived configuration automatically.
+
+```sh
+nodrix recovery plan -archive "$BACKUP" -config "$DEST_CONFIG" -plan "$NEW_PLAN"
+```
+
+Optional `-agent-config` selects a representative replacement Agent config
+for offline mutual trust evaluation. It must be a real management configuration
+with its selected public trust roots, key pair and intended HTTPS name; this
+does not contact the old Controller. `-daemon-uid` selects the actual target
+service identity for Unix socket observations. Native `-psql`, `-pg-restore`,
+`-service` and `-service-file` are configurable. The private plan binds the
+verified source, observed database and selected management key. Its findings
+are advisory; an observed match is not closure of every dependency or permission
+to activate a writer. Resolve actual applicable dependencies and retain a
+rollback plan. A new plan may be chosen for changed observations; the accepted
+plan file is never silently overwritten. A schema unsupported by the
+current Controller's writer-preparation capability is reported before target
+access and no executable plan is published. Select a compatible runtime or
+a separate data-only recovery; the source is not modified.
+
+## 3. Restore and prepare the new writer
+
+Stop/isolate the previous writer or establish its actual unavailability and
+appropriate writer-exclusivity context. Preserve independently supervised
+engines and their native state. Establish exclusive ownership of the selected
+destination, verify its actual service and database identities, and confirm
+the reviewed native restore and selected fresh writer:
+
+```sh
+nodrix recovery apply -archive "$BACKUP" -config "$DEST_CONFIG" -plan "$PLAN" -confirm
+nodrix recovery status -plan "$PLAN" -config "$DEST_CONFIG"
+```
+
+Apply/resume recheck the actual writer-preparation capability of the
+accepted source before entering the native executor, including plans made
+by earlier executables. The existing native restore executor revalidates
+source/destination and uses an independently selected empty destination,
+not destructive in-place
+replacement. It publishes an intent before starting pg_restore and records
+its terminal result separately. The selected recovered writer is prepared
+transactionally; no Agent is admitted by that action. `-record` selects
+the durable record directory (default `PLAN.restore`); keep the same record
+through status and resume. `-scratch` selects compatible local scratch storage
+(default system temp). Neither a backup nor the CLI stops, starts, installs
+or configures an operating-system service automatically.
+
+After a lost response, inspect the record, current database identity and
+writer transition. Never blindly rerun a previously admitted native restore:
+
+```sh
+nodrix recovery status -plan "$PLAN" -config "$DEST_CONFIG"
+nodrix recovery resume -plan "$PLAN" -config "$DEST_CONFIG" -confirm
+```
+
+Without the destination config, status reads the saved record alone. If native
+completion is uncertain and the writer is not prepared, independently verify
+native child termination and actual restored data, ownership and dependencies.
+Only after that independent reconciliation use `-accept-reconciled` with
+resume. An identity match by itself is not the required evidence. Resume never
+re-executes an admitted pg_restore. Exact already-prepared selection is
+reobserved. An unadmitted/rolled-back restore can use a fresh independently
+selected record/plan after inspection.
+
+After the writer is prepared, start only the selected destination Controller
+with the independently prepared configuration, using the actual service manager.
+Check its listener, owner socket, service identity and mutual TLS. Do not
+activate the retired writer concurrently.
+
+## 4. Migrate each Agent independently
+
+For each available node, select its actual configuration and stopped Journal.
+Keep data-plane services running independently. Prepare a replacement Agent
+configuration (same actual node, epoch and Journal path; select the new
+Controller URL and trusted certificate material, retaining the other required
+engine/local/telemetry settings). The public Controller certificate and its
+independently accepted generation can be transferred offline; a public CA
+bundle is not the private signing key.
+
+```sh
+nodrix recovery node prepare -config "$ACTUAL_AGENT_CONFIG" \
+  -replacement "$REPLACEMENT_AGENT_CONFIG" -controller-cert "$DEST_PUBLIC_CERT" \
+  -writer-generation "$ACCEPTED_WRITER_GENERATION" -artifact "$NEW_BOUND_ARTIFACT" -confirm
+```
+
+For an already bound Agent, supply its actual previous generation via
+`-previous`; ordinary unbound journals use the empty value. Optional
+`-controller-client-ca` checks the chosen client chain before binding.
+The existing native lock, binding and capture preserve journal, fences,
+receipts, spool and native effects. A binding can commit before a capture
+failure: repeat the exact same selected transition with a new private artifact
+path after inspecting the actual state, not with the retired key. No config
+file is silently replaced. Retain the protected artifact and independently
+accepted canonical manifest digest reported by prepare. If the command response
+is lost, `nodrix recovery node status -artifact "$BOUND_ARTIFACT"` reopens the
+published manifest and reports the same canonical digest without another
+capture; this is metadata observation, not byte or sender verification.
+Transfer it with the
+public client certificate through the operator's selected trusted local or
+offline method; no public service or external provider is required.
+
+On the destination:
+
+```sh
+nodrix recovery node admit -plan "$PLAN" -config "$DEST_CONFIG" \
+  -artifact "$RECEIVED_BOUND_ARTIFACT" -manifest-sha256 "$ACCEPTED_MANIFEST_DIGEST" \
+  -client-cert "$AGENT_PUBLIC_CERT" -confirm
+```
+
+An independently selected `-registration` JSON record can enroll an absent or
+unenrolled node with its explicit registration identity, join digest and
+expiration through the existing registration contract. Existing revoked nodes
+are not revived implicitly. The selected artifact is staged and verified;
+saved authority/history and the exact node's eligibility commit together.
+Exact retries are safe and return already-admitted evidence. Other nodes
+remain independent.
+
+Install the explicitly selected replacement Agent configuration with the
+ordinary service manager and restart only that Agent. Use status to
+distinguish unadmitted, pending enrollment, admitted without contact, revoked
+and current-generation authenticated contact. The last contact timestamp is
+historical evidence, not continuous liveness or service-health certification.
+Verify actual managed effects and end-to-end traffic independently. An
+unreachable Agent can continue permitted local administration and data-plane
+operation; do not infer that it has been recovered, revoked or contacted.
+Reconcile it when available using the same per-node process.
+
+## Recovery boundary
+
+Before binding, retain the previous deployment and native rollback options.
+Once a new writer/Agent binding exists, do not reactivate retired keys or
+stale Journal snapshots. Reconcile the actual current state and select a fresh
+successor key if a subsequent migration is necessary; same-key certificate
+renewal preserves the accepted writer identity. No arbitrary fleet size,
+backup size, retention policy or extra security service is imposed by this
+workflow. Native compatibility, resource availability, chosen policies,
+actual identity and existing effect/fence semantics remain applicable.
