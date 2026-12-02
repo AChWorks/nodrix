@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -37,6 +38,8 @@ const (
 	CertMember             = "tls/certificate.pem"
 	KeyMember              = "tls/private-key.pem"
 	CAMember               = "tls/client-ca.pem"
+	archiveStagingPrefix   = ".nodrix-recovery-"
+	archiveStagingSuffix   = ".partial"
 )
 
 type BackupHistoryScope string
@@ -287,6 +290,18 @@ func CreateWithReceipt(ctx context.Context, destination string, snapshot Snapsho
 	})
 }
 
+// IsArchiveStagingName recognizes only the private publisher's temporary
+// member name format. This is storage attribution, never cleanup authority
+// or evidence that a particular publication is abandoned.
+func IsArchiveStagingName(name string) bool {
+	id, ok := strings.CutPrefix(name, archiveStagingPrefix)
+	if !ok {
+		return false
+	}
+	id, ok = strings.CutSuffix(id, archiveStagingSuffix)
+	return ok && diagnostic.ValidRequestID(id)
+}
+
 // Native creation and explicit remote ingestion share the same private
 // staging and atomic no-replace publication. The preparation callback
 // must finish content/identity verification before the common sync/link.
@@ -316,7 +331,7 @@ func publishPrivateArchive(ctx context.Context, destination string, prepare func
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return ArchiveReceipt{}, diagnostic.Wrap("recovery.inspect_destination", err)
 	}
-	tmp := ".nodrix-recovery-" + diagnostic.NewRequestID() + ".partial"
+	tmp := archiveStagingPrefix + diagnostic.NewRequestID() + archiveStagingSuffix
 	f, err := root.OpenFile(tmp, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return ArchiveReceipt{}, diagnostic.Wrap("recovery.create_staging", err)

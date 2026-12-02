@@ -17,6 +17,8 @@ import (
 const (
 	backupRetentionPrefix = "retention-"
 	backupRetentionIntent = "intent.json"
+	retentionItemPrefix   = "item-"
+	retentionItemSuffix   = ".json"
 
 	RetentionPreparing      = "preparing"
 	RetentionOutcomeUnknown = "outcome_unknown"
@@ -65,7 +67,7 @@ func retentionConflict(message string) error {
 	return diagnostic.WithDetail("recovery.retention.selection", "conflict", message, ErrConflict)
 }
 
-func retentionItemMember(id string) string { return "item-" + id + ".json" }
+func retentionItemMember(id string) string { return retentionItemPrefix + id + retentionItemSuffix }
 
 // Compare the approved exact candidate set and the remaining completed
 // count, not unrelated usage metadata. A new selection is never applied
