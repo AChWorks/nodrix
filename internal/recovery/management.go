@@ -55,8 +55,10 @@ type ManagementAuthority struct {
 }
 
 type ManagementEvidence struct {
-	Resources  []ManagementAuthority `json:"resources"`
-	Operations []ManagementOperation `json:"operations"`
+	PreviousWriterGeneration string                `json:"previous_writer_generation,omitempty"`
+	WriterGeneration         string                `json:"writer_generation,omitempty"`
+	Resources                []ManagementAuthority `json:"resources"`
+	Operations               []ManagementOperation `json:"operations"`
 }
 
 // This evidence comes from the exact private copy verified by offline
@@ -146,9 +148,11 @@ type OperationDifference struct {
 	Agent      *ManagementOperation `json:"agent,omitempty"`
 }
 type ManagementComparison struct {
-	Authority                []AuthorityDifference `json:"authority"`
-	Operations               []OperationDifference `json:"operations"`
-	MatchingTerminalReceipts int                   `json:"matching_terminal_receipts"`
+	ControllerWriterGeneration string                `json:"controller_writer_generation,omitempty"`
+	AgentWriterGeneration      string                `json:"agent_writer_generation,omitempty"`
+	Authority                  []AuthorityDifference `json:"authority"`
+	Operations                 []OperationDifference `json:"operations"`
+	MatchingTerminalReceipts   int                   `json:"matching_terminal_receipts"`
 }
 
 // Compare only independently selected evidence for one node and epoch.
@@ -157,7 +161,7 @@ type ManagementComparison struct {
 // Keep unresolved operations visible even if their evidence agrees.
 // Matching terminal receipt pairs are counted, not duplicated in output.
 func CompareManagement(controller, agent ManagementEvidence) ManagementComparison {
-	out := ManagementComparison{Authority: []AuthorityDifference{}, Operations: []OperationDifference{}}
+	out := ManagementComparison{ControllerWriterGeneration: controller.WriterGeneration, AgentWriterGeneration: agent.WriterGeneration, Authority: []AuthorityDifference{}, Operations: []OperationDifference{}}
 	resources := map[string]*AuthorityDifference{}
 	for _, v := range controller.Resources {
 		r := AuthorityDifference{Resource: v.Resource, State: "controller_only", Controller: &v}

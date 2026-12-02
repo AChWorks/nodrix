@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"sort"
 	"strings"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
@@ -26,7 +27,7 @@ func StageOfflineManagement(ctx context.Context, directory, destination string, 
 		if component.Name != recovery.AgentJournalMember {
 			return
 		}
-		evidence, err := readOfflineManagement(ctx, path, expected.Node, expected.Epoch, component.SchemaVersion)
+		evidence, err := readOfflineManagement(ctx, path, expected.Node, expected.Epoch, component.SchemaVersion, nil)
 		if err != nil {
 			d := diagnostic.Describe(err)
 			out.FailureStage, out.FailureClass = d.Stage, d.Class
@@ -42,7 +43,7 @@ func StageOfflineManagement(ctx context.Context, directory, destination string, 
 }
 
 func savedOperationIdentity(source, id string, version int) (recovery.OperationIdentity, error) {
-	if version == 2 {
+	if version >= 2 {
 		var ok bool
 		id, ok = strings.CutPrefix(id, source+":")
 		if !ok {
@@ -52,7 +53,7 @@ func savedOperationIdentity(source, id string, version int) (recovery.OperationI
 	return recovery.OperationIdentity{Source: source, ID: id}, nil
 }
 
-func readOfflineManagement(ctx context.Context, path, node, epoch string, version int) (out recovery.ManagementEvidence, err error) {
+func readOfflineManagement(ctx context.Context, path, node, epoch string, version int, collect func(recovery.SavedWriterOperation)) (out recovery.ManagementEvidence, err error) {
 	db, err := sql.Open("sqlite", sqliteRecoveryURI(path, "ro", true))
 	if err != nil {
 		return out, sqliteFailure("agent.recovery.management.open", err)
@@ -63,6 +64,12 @@ func readOfflineManagement(ctx context.Context, path, node, epoch string, versio
 		return out, sqliteFailure("agent.recovery.management.begin", err)
 	}
 	defer tx.Rollback()
+	binding, err := readWriterBinding(ctx, tx, version)
+	if err != nil {
+		return out, err
+	}
+	out.WriterGeneration = binding.Generation
+	out.PreviousWriterGeneration = binding.Predecessor
 	rows, err := tx.QueryContext(ctx, `SELECT r.key,r.fence,r.local_authority,r.managed,r.spec,r.pending,o.source
 FROM resources r LEFT JOIN operations o ON o.id=r.pending ORDER BY r.key`)
 	if err != nil {
@@ -97,7 +104,7 @@ FROM resources r LEFT JOIN operations o ON o.id=r.pending ORDER BY r.key`)
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return out, sqliteFailure("agent.recovery.management.resources", err)
 	}
-	rows, err = tx.QueryContext(ctx, "SELECT id,source,fingerprint,command,state,receipt,sent FROM operations ORDER BY source,id")
+	rows, err = tx.QueryContext(ctx, "SELECT id,source,fingerprint,command,state,receipt,sent FROM operations ORDER BY seq")
 	if err != nil {
 		return out, sqliteFailure("agent.recovery.management.operations", err)
 	}
@@ -120,9 +127,19 @@ FROM resources r LEFT JOIN operations o ON o.id=r.pending ORDER BY r.key`)
 			return out, err
 		}
 		out.Operations = append(out.Operations, v)
+		if collect != nil {
+			collect(recovery.SavedWriterOperation{Evidence: v, Command: command, Receipt: receipt})
+		}
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return out, sqliteFailure("agent.recovery.management.operations", err)
 	}
+	sort.Slice(out.Operations, func(i, j int) bool {
+		a, b := out.Operations[i].Identity, out.Operations[j].Identity
+		if a.Source != b.Source {
+			return a.Source < b.Source
+		}
+		return a.ID < b.ID
+	})
 	return out, sqliteFailure("agent.recovery.management.commit", tx.Commit())
 }

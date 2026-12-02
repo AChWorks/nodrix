@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/AChWorks/nodrix/internal/recovery"
 )
 
@@ -126,7 +128,11 @@ func openControllerRuntime(ctx context.Context, path string) (*controllerRuntime
 	if err != nil {
 		return nil, err
 	}
-	store, err := controller.Open(ctx, loaded.config.DSN, loaded.config.Epoch)
+	leaf, err := x509.ParseCertificate(loaded.tls.Certificates[0].Certificate[0])
+	if err != nil {
+		return nil, err
+	}
+	store, err := controller.OpenWithWriterKey(ctx, loaded.config.DSN, loaded.config.Epoch, protocol.WriterKey(leaf))
 	if err != nil {
 		return nil, err
 	}

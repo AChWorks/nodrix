@@ -20,7 +20,7 @@ func (s *Store) ReadManagementHealth(ctx context.Context, node string, maxAge ti
 	}
 	inv := protocol.NodeInventory{Node: node}
 	var now time.Time
-	if err := s.db.QueryRow(ctx, "SELECT enrolled,revoked,last_seen,clock_timestamp() FROM nodes WHERE id=$1", node).Scan(&inv.Enrolled, &inv.Revoked, &inv.LastSeen, &now); err != nil {
+	if err := s.db.QueryRow(ctx, "SELECT enrolled,revoked,CASE WHEN contact_generation=$2 AND writer_generation=$2 THEN last_seen END,clock_timestamp() FROM nodes WHERE id=$1", node, s.writerGeneration).Scan(&inv.Enrolled, &inv.Revoked, &inv.LastSeen, &now); err != nil {
 		return evidence.ManagementHealth{}, diagnostic.Wrap("management_health.read_contact", err)
 	}
 	return evidence.AssessManagementContact(inv, s.epoch, now, maxAge)

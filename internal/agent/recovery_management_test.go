@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -328,7 +329,7 @@ func TestRestoredManagementCapture(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	ca := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "disposable recovery fixture"}, NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature}
+	ca := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "disposable recovery fixture"}, NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	der, err := x509.CreateCertificate(rand.Reader, ca, ca, pub, key)
 	if err != nil {
 		t.Fatal(err)
@@ -418,6 +419,10 @@ func TestRestoredManagementObserve(t *testing.T) {
 		t.Fatal("source-unavailable native restore", result.State, err)
 	}
 	t.Logf("RESTORED_MANAGEMENT_NATIVE_RESTORE_PASS elapsed_ms=%d", time.Since(start).Milliseconds())
+	if os.Getenv("NODRIX_TEST_RECOVERY_WRITER") == "1" {
+		testRestoredWriterHandover(t, ctx, dir, archive, record, cfg)
+		return
+	}
 	var selected []recovery.AgentManagementObservation
 	for _, node := range []string{"node-a", "node-b", "node-orphan"} {
 		var m recovery.AgentStateManifest

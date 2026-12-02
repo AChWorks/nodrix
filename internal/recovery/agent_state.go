@@ -48,7 +48,7 @@ func agentStateMembers(telemetry bool) []string {
 	return members
 }
 
-func validateAgentStateManifest(m AgentStateManifest) error {
+func ValidateAgentStateManifest(m AgentStateManifest) error {
 	if m.Version != 1 || !protocol.ValidID(m.Node) || !protocol.ValidID(m.Epoch) ||
 		m.StartedAt.IsZero() || m.FinishedAt.IsZero() {
 		return invalid("agent_state.manifest", "invalid node-local snapshot format or identity")
@@ -141,7 +141,7 @@ func CreateAgentState(ctx context.Context, destination, node, epoch string, tele
 			})
 		}
 		m.FinishedAt = time.Now().UTC()
-		if err := validateAgentStateManifest(m); err != nil {
+		if err := ValidateAgentStateManifest(m); err != nil {
 			return err
 		}
 		return writeAgentStateManifest(stage, m)
@@ -199,7 +199,7 @@ func readAgentStateManifest(ctx context.Context, root *os.Root) (AgentStateManif
 		}
 		return AgentStateManifest{}, invalid("agent_state.manifest", "trailing manifest content")
 	}
-	return m, validateAgentStateManifest(m)
+	return m, ValidateAgentStateManifest(m)
 }
 
 // NativeAgentVerification checks a private staged copy without mutating its
@@ -212,7 +212,7 @@ type NativeAgentVerification func(path string, component AgentStateComponent) er
 // overwrite a live/previous destination. The caller selects and trusts both
 // parents and the expected manifest; no writer transfer is implied.
 func StageAgentState(ctx context.Context, directory, destination string, expected AgentStateManifest, verify NativeAgentVerification) error {
-	if err := validateAgentStateManifest(expected); err != nil {
+	if err := ValidateAgentStateManifest(expected); err != nil {
 		return err
 	}
 	if verify == nil {
