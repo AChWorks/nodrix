@@ -50,6 +50,33 @@ func TestRecoveryCatalogExtensionSchema(t *testing.T) {
 	recoveryFindingFor(t, r, "database_catalog", "observed")
 }
 
+func TestRecoveryClusterFindingPrivilegeEvidence(t *testing.T) {
+	no := false
+	owner := "fixture"
+	for _, tc := range []struct {
+		name    string
+		cluster controller.RestoreClusterObservation
+		want    string
+	}{
+		{"native false", controller.RestoreClusterObservation{State: "observed", Tablespaces: []controller.RestoreClusterSpace{{Present: true, Owner: &owner, LoginCreate: &no, RoleCreate: &no}}}, "observed"},
+		{"snapshot present native unknown", controller.RestoreClusterObservation{State: "partial", Tablespaces: []controller.RestoreClusterSpace{{Present: true, Owner: &owner, LoginCreate: &no}}}, "partial"},
+		{"snapshot absent", controller.RestoreClusterObservation{State: "observed", Tablespaces: []controller.RestoreClusterSpace{{Present: false}}}, "reconciliation_required"},
+		{"catalog unavailable", controller.RestoreClusterObservation{State: "unavailable", Unavailable: &recovery.InventoryFailure{Class: "database_authorization", SQLState: "42501"}}, "unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := recoveryReconciliation{Cluster: &tc.cluster}
+			r.clusterFindings()
+			f := recoveryFindingFor(t, r, "database_cluster_observation", tc.want)
+			if (tc.want == "observed" && !strings.Contains(f.Action, "generations differ")) || (tc.want == "partial" && !strings.Contains(f.Action, "not snapshot-bound")) {
+				t.Fatal("native/snapshot boundary missing from finding", f)
+			}
+			if tc.want == "unavailable" && f.SQLState != "42501" {
+				t.Fatal("catalog failure diagnostic lost", f)
+			}
+		})
+	}
+}
+
 func writeReconciliationFixture(t *testing.T, dir string, m recovery.Material) string {
 	t.Helper()
 	snapshot := recovery.Snapshot{

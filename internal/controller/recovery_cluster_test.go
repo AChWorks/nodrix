@@ -2,10 +2,12 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -54,7 +56,7 @@ func TestRestoreClusterObservation(t *testing.T) {
 		got, err = observeRestoreCluster(ctx, tx, roles, spaces, readRestoreCluster)
 		return err
 	})
-	if err != nil || target == nil || got == nil || got.State != "observed" {
+	if err != nil || target == nil || got == nil || got.State != "observed" || got.CatalogBasis != "repeatable_read_snapshot" || got.PrivilegeBasis != "native_evaluation_not_snapshot_bound" {
 		t.Fatal("cluster observation failed", err, got)
 	}
 	for _, want := range []struct {
@@ -88,11 +90,11 @@ func TestRestoreClusterObservation(t *testing.T) {
 		}
 	}
 	i := slices.IndexFunc(got.Tablespaces, func(s RestoreClusterSpace) bool { return s.Name == "fixture_recovery_space" })
-	if i < 0 || got.Tablespaces[i].Owner == nil || got.Tablespaces[i].RoleCreate == nil || !*got.Tablespaces[i].RoleCreate || got.Tablespaces[i].LoginCreate == nil || !*got.Tablespaces[i].LoginCreate {
+	if i < 0 || !got.Tablespaces[i].Present || got.Tablespaces[i].Owner == nil || got.Tablespaces[i].RoleCreate == nil || !*got.Tablespaces[i].RoleCreate || got.Tablespaces[i].LoginCreate == nil || !*got.Tablespaces[i].LoginCreate {
 		t.Fatal("inherited tablespace privilege not observed", got.Tablespaces)
 	}
 	i = slices.IndexFunc(got.Tablespaces, func(s RestoreClusterSpace) bool { return s.Name == "missing space 'quoted" })
-	if i < 0 || got.Tablespaces[i].Owner != nil || got.Tablespaces[i].RoleCreate != nil || got.Tablespaces[i].LoginCreate != nil {
+	if i < 0 || got.Tablespaces[i].Present || got.Tablespaces[i].Owner != nil || got.Tablespaces[i].RoleCreate != nil || got.Tablespaces[i].LoginCreate != nil {
 		t.Fatal("missing tablespace fabricated attributes", got.Tablespaces)
 	}
 	// A real SQL error aborts only the optional savepoint, not the target
@@ -104,8 +106,120 @@ func TestRestoreClusterObservation(t *testing.T) {
 		})
 		return err
 	})
-	if err != nil || target == nil || got == nil || got.State != "unavailable" || got.Unavailable == nil || got.Unavailable.SQLState != "22012" || got.Roles != nil || got.Memberships != nil || got.Tablespaces != nil {
+	if err != nil || target == nil || got == nil || got.State != "unavailable" || got.Unavailable == nil || got.Unavailable.SQLState != "22012" || got.Roles != nil || got.Memberships != nil || got.Tablespaces != nil || got.CatalogBasis != "" || got.PrivilegeBasis != "" {
 		t.Fatal("optional failure erased target or invented cluster evidence", err, got)
 	}
 	t.Log("RESTORE_CLUSTER_SCOPE_AND_INHERITED_PRIVILEGE_PASS optional_savepoint_rollback=true")
+}
+
+// Only the private recovery harness opts in to this mutation. Both
+// tablespaces and the grant are dedicated to this one experiment.
+func TestRestoreClusterConcurrentCatalog(t *testing.T) {
+	if os.Getenv("NODRIX_TEST_RECOVERY_CLUSTER_MUTATION") != "1" {
+		t.Skip("requires disposable recovery cluster mutation fixture")
+	}
+	cfg, err := pgx.ParseConfig(os.Getenv("NODRIX_TEST_RECOVERY_PREVIEW_DSN"))
+	if err != nil || cfg.Database != "nodrix_stage_b_test_recovery_preview" || cfg.User != "fixture_app" || len(cfg.Fallbacks) != 0 {
+		t.Fatal("requires dedicated recovery preview connection")
+	}
+	folder := filepath.Dir(cfg.Host)
+	root := filepath.Dir(folder)
+	if filepath.Base(cfg.Host) != "pgsock" || filepath.Base(folder) != "target" ||
+		filepath.Dir(root) != "/tmp" || !strings.HasPrefix(filepath.Base(root), "nodrix-recovery-test-") {
+		t.Fatal("requires private fixture socket path")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	// Use a separate known fixture-admin Unix-socket session. No privileged
+	// product observation or source/archive-derived credentials.
+	adminCfg := cfg.Copy()
+	adminCfg.User, adminCfg.Password = "fixture_admin", ""
+	admin, err := pgx.ConnectConfig(ctx, adminCfg)
+	if err != nil {
+		t.Fatal("fixture admin connection failed")
+	}
+	defer admin.Close(ctx)
+	for _, pair := range [][2]string{{"fixture_recovery_mvcc_space", "mvcc-space"}, {"fixture_recovery_mvcc_drop", "mvcc-drop"}} {
+		var location, owner string
+		if err := admin.QueryRow(ctx, "SELECT pg_tablespace_location(oid), pg_get_userbyid(spcowner) FROM pg_catalog.pg_tablespace WHERE spcname=$1", pair[0]).Scan(&location, &owner); err != nil || location != filepath.Join(folder, pair[1]) || owner != "fixture_admin" {
+			t.Fatal("missing exact disposable tablespace identity")
+		}
+	}
+	conn, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal("fixture connection failed")
+	}
+	defer conn.Close(ctx)
+	if _, err := conn.Exec(ctx, "SET ROLE fixture_recovery_mvcc_role"); err != nil {
+		t.Fatal("select fixture role failed")
+	}
+	source := &recovery.DatabaseCatalog{Tablespaces: []string{"fixture_recovery_mvcc_space", "fixture_recovery_mvcc_drop"}}
+	hasParent := func(o *RestoreClusterObservation) bool {
+		return slices.ContainsFunc(o.Memberships, func(m RestoreClusterMembership) bool {
+			return m.Member == "fixture_recovery_mvcc_role" && m.Role == "fixture_recovery_mvcc_parent"
+		})
+	}
+	space := func(o *RestoreClusterObservation, name string) RestoreClusterSpace {
+		t.Helper()
+		i := slices.IndexFunc(o.Tablespaces, func(s RestoreClusterSpace) bool { return s.Name == name })
+		if i < 0 {
+			t.Fatal("missing requested tablespace", name)
+		}
+		return o.Tablespaces[i]
+	}
+	var got *RestoreClusterObservation
+	target, err := observeRestoreTargetWith(ctx, conn, source, func(tx pgx.Tx, target *RestoreTarget) error {
+		// The base observation has established the Repeatable Read snapshot.
+		roles, spaces := clusterNames(source, target, nil)
+		initial, err := observeRestoreCluster(ctx, tx, roles, spaces, readRestoreCluster)
+		if err != nil {
+			return err
+		}
+		s := space(initial, "fixture_recovery_mvcc_space")
+		if initial.State != "observed" || !hasParent(initial) || s.LoginCreate == nil || !*s.LoginCreate || s.RoleCreate == nil || !*s.RoleCreate {
+			t.Fatal("fixture initial inherited privileges absent", initial)
+		}
+		// Commit a membership change and remove a dedicated unused tablespace
+		// after the reader snapshot was established, before the second read.
+		if _, err := admin.Exec(ctx, "REVOKE fixture_recovery_mvcc_parent FROM fixture_recovery_mvcc_role"); err != nil {
+			return err
+		}
+		if _, err := admin.Exec(ctx, "DROP TABLESPACE fixture_recovery_mvcc_drop"); err != nil {
+			return err
+		}
+		got, err = observeRestoreCluster(ctx, tx, roles, spaces, readRestoreCluster)
+		return err
+	})
+	if err != nil || target == nil || got == nil || got.State != "partial" || got.CatalogBasis != "repeatable_read_snapshot" || got.PrivilegeBasis != "native_evaluation_not_snapshot_bound" || !hasParent(got) {
+		t.Fatal("snapshot/privilege boundary not retained", err, got)
+	}
+	if target.Connection.Login != "fixture_app" || target.Connection.EffectiveRole != "fixture_recovery_mvcc_role" {
+		t.Fatal("fixture roles not distinct")
+	}
+	retained, dropped := space(got, "fixture_recovery_mvcc_space"), space(got, "fixture_recovery_mvcc_drop")
+	if !retained.Present || retained.Owner == nil || retained.LoginCreate == nil || !*retained.LoginCreate || retained.RoleCreate == nil || *retained.RoleCreate {
+		t.Fatal("native privilege change not distinguished from snapshot membership", retained)
+	}
+	if !dropped.Present || dropped.Owner == nil || dropped.LoginCreate != nil || dropped.RoleCreate != nil {
+		t.Fatal("snapshot-present dropped object did not retain unavailable native privileges", dropped)
+	}
+	encoded, err := json.Marshal(dropped)
+	if err != nil || !strings.Contains(string(encoded), `"login_create":null`) || !strings.Contains(string(encoded), `"effective_role_create":null`) {
+		t.Fatal("unavailable privileges not explicit in report")
+	}
+	encoded, err = json.Marshal(retained)
+	if err != nil || !strings.Contains(string(encoded), `"effective_role_create":false`) {
+		t.Fatal("false privilege not explicit in report")
+	}
+	// A new snapshot sees the committed catalog changes, not a fabricated
+	// previous graph. Native false remains different from an absent object.
+	target, err = observeRestoreTargetWith(ctx, conn, source, func(tx pgx.Tx, target *RestoreTarget) error {
+		roles, spaces := clusterNames(source, target, nil)
+		got, err = observeRestoreCluster(ctx, tx, roles, spaces, readRestoreCluster)
+		return err
+	})
+	if err != nil || target == nil || got.State != "observed" || hasParent(got) || space(got, "fixture_recovery_mvcc_drop").Present {
+		t.Fatal("new snapshot did not observe committed catalog changes", err, got)
+	}
+	t.Log("RESTORE_CLUSTER_CONCURRENT_CATALOG_PASS snapshot_grant_retained=true native_login_true_current_role_false=true dropped_privileges_null=true fresh_snapshot_reconciled=true")
 }

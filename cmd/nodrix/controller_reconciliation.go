@@ -240,11 +240,15 @@ func (r *recoveryReconciliation) clusterFindings() {
 		r.finding("database_cluster_observation", "unresolved", "Observe the independently selected cluster roles, memberships and tablespaces.", nil)
 		return
 	}
-	if r.Cluster.State != "observed" {
+	if r.Cluster.State != "observed" && r.Cluster.State != "partial" {
 		r.finding("database_cluster_observation", "unavailable", "Resolve optional catalog access or establish equivalent trusted dependency evidence; no additional privilege is required by this advisory observation.", nil)
 		if d := r.Cluster.Unavailable; d != nil {
 			r.Findings[len(r.Findings)-1].Class, r.Findings[len(r.Findings)-1].SQLState = d.Class, d.SQLState
 		}
+		return
+	}
+	if r.Cluster.State == "partial" {
+		r.finding("database_cluster_observation", "partial", "Catalog snapshot retained, but some observed tablespace ownership or native privilege evidence is unavailable. Review missing dependencies and re-observe affected privileges; native ACL evaluation is not snapshot-bound.", nil)
 		return
 	}
 	for _, role := range r.Cluster.Roles {
@@ -254,12 +258,12 @@ func (r *recoveryReconciliation) clusterFindings() {
 		}
 	}
 	for _, space := range r.Cluster.Tablespaces {
-		if space.Owner == nil {
+		if !space.Present {
 			r.finding("database_cluster_observation", "reconciliation_required", "A requested tablespace is absent; reconcile its intended location and privileges.", nil)
 			return
 		}
 	}
-	r.finding("database_cluster_observation", "observed", "Scoped destination roles, ancestor grants and tablespace CREATE observations are available; compare independently recovered requirements and verify actual object privileges and rollback separately.", nil)
+	r.finding("database_cluster_observation", "observed", "Scoped catalog snapshot and separate native tablespace CREATE evaluations are available. Concurrent changes may make their generations differ; compare independently recovered requirements and verify actual object privileges and rollback separately.", nil)
 }
 
 func (r *recoveryReconciliation) deploymentFindings(in recoveryReconciliationInput) {

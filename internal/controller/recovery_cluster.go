@@ -15,16 +15,19 @@ type RestoreClusterSelection struct {
 	Roles, Tablespaces []string
 }
 
-// RestoreClusterObservation is advisory evidence from the same read-only
-// snapshot as the target preview. Missing, unavailable and unselected
-// dependencies are distinct. This is not a cluster-global dump or a gate
-// added to the independently authorized native restore executor.
+// RestoreClusterObservation separates explicit catalog rows in the target
+// preview's read-only snapshot from native privilege evaluations. PostgreSQL
+// internal catalog/ACL access is not bound to that transaction snapshot:
+// concurrent role or tablespace changes can produce different generations.
+// Missing, partial and unavailable observations grant no restore authority.
 type RestoreClusterObservation struct {
-	State       string                     `json:"state"`
-	Roles       []RestoreClusterRole       `json:"roles"`
-	Memberships []RestoreClusterMembership `json:"memberships"`
-	Tablespaces []RestoreClusterSpace      `json:"tablespaces"`
-	Unavailable *recovery.InventoryFailure `json:"unavailable,omitempty"`
+	State          string                     `json:"state"`
+	CatalogBasis   string                     `json:"catalog_basis,omitempty"`
+	PrivilegeBasis string                     `json:"privilege_basis,omitempty"`
+	Roles          []RestoreClusterRole       `json:"roles"`
+	Memberships    []RestoreClusterMembership `json:"memberships"`
+	Tablespaces    []RestoreClusterSpace      `json:"tablespaces"`
+	Unavailable    *recovery.InventoryFailure `json:"unavailable,omitempty"`
 }
 
 type RestoreClusterRole struct {
@@ -56,15 +59,21 @@ type RestoreClusterMembership struct {
 }
 
 type RestoreClusterSpace struct {
-	Name        string  `json:"name"`
-	Owner       *string `json:"owner,omitempty"` // nil: absent
-	LoginCreate *bool   `json:"login_create,omitempty"`
-	RoleCreate  *bool   `json:"effective_role_create,omitempty"`
+	Name    string  `json:"name"`
+	Present bool    `json:"present"` // presence in explicit catalog snapshot
+	Owner   *string `json:"owner,omitempty"`
+	// Native evaluations can be nil even when Present is true. Do not
+	// conflate an unavailable evaluation with an observed false.
+	LoginCreate *bool `json:"login_create"`
+	RoleCreate  *bool `json:"effective_role_create"`
 }
 
 // Only scoped names and safe catalog attributes are queried. Role
 // passwords, connection options, tablespace paths and foreign credentials
 // never enter this report. UNION terminates repeated ancestor traversal.
+// Resolve catalog owner/grantor names through explicit snapshot joins, not
+// internal name lookup functions. Native has_tablespace_privilege retains
+// PostgreSQL ACL semantics, including its independent catalog generation.
 const restoreClusterSQL = `
 WITH RECURSIVE wanted_roles(name) AS (SELECT unnest($1::text[])),
  ancestors(oid) AS (
@@ -79,15 +88,17 @@ SELECT
  'attributes',CASE WHEN r.oid IS NOT NULL THEN jsonb_build_object('login',r.rolcanlogin,'inherit',r.rolinherit,
  'superuser',r.rolsuper,'create_role',r.rolcreaterole,'create_db',r.rolcreatedb,'replication',r.rolreplication,'bypass_rls',r.rolbypassrls) END)
  ORDER BY n.name COLLATE "C") FROM role_names n LEFT JOIN pg_catalog.pg_roles r ON r.rolname::text=n.name),'[]'::jsonb),
- COALESCE((SELECT jsonb_agg(jsonb_build_object('member',member.rolname,'role',parent.rolname,'grantor',pg_get_userbyid(m.grantor),
+ COALESCE((SELECT jsonb_agg(jsonb_build_object('member',member.rolname,'role',parent.rolname,'grantor',grantor.rolname,
  'admin',m.admin_option,'inherit',to_jsonb(m)->'inherit_option','set',to_jsonb(m)->'set_option')
- ORDER BY member.rolname::text COLLATE "C",parent.rolname::text COLLATE "C",pg_get_userbyid(m.grantor)::text COLLATE "C")
+ ORDER BY member.rolname::text COLLATE "C",parent.rolname::text COLLATE "C",grantor.rolname::text COLLATE "C")
  FROM pg_catalog.pg_auth_members m JOIN ancestors a ON a.oid=m.member
- JOIN pg_catalog.pg_roles member ON member.oid=m.member JOIN pg_catalog.pg_roles parent ON parent.oid=m.roleid),'[]'::jsonb),
- COALESCE((SELECT jsonb_agg(jsonb_build_object('name',w.name,'owner',CASE WHEN t.oid IS NOT NULL THEN pg_get_userbyid(t.spcowner) END,
+ JOIN pg_catalog.pg_roles member ON member.oid=m.member JOIN pg_catalog.pg_roles parent ON parent.oid=m.roleid
+ JOIN pg_catalog.pg_roles grantor ON grantor.oid=m.grantor),'[]'::jsonb),
+ COALESCE((SELECT jsonb_agg(jsonb_build_object('name',w.name,'present',t.oid IS NOT NULL,'owner',owner.rolname,
  'login_create',pg_catalog.has_tablespace_privilege(session_user,t.oid,'CREATE'),
  'effective_role_create',pg_catalog.has_tablespace_privilege(current_user,t.oid,'CREATE')) ORDER BY w.name COLLATE "C")
- FROM wanted_spaces w LEFT JOIN pg_catalog.pg_tablespace t ON t.spcname::text=w.name),'[]'::jsonb)`
+ FROM wanted_spaces w LEFT JOIN pg_catalog.pg_tablespace t ON t.spcname::text=w.name
+ LEFT JOIN pg_catalog.pg_roles owner ON owner.oid=t.spcowner),'[]'::jsonb)`
 
 func clusterNames(source *recovery.DatabaseCatalog, target *RestoreTarget, selection *RestoreClusterSelection) (roles, spaces []string) {
 	roles = []string{target.Connection.Login, target.Connection.EffectiveRole, target.DatabaseProperties.Owner}
@@ -106,9 +117,19 @@ func clusterNames(source *recovery.DatabaseCatalog, target *RestoreTarget, selec
 }
 
 func readRestoreCluster(ctx context.Context, tx pgx.Tx, roles, spaces []string) (*RestoreClusterObservation, error) {
-	o := &RestoreClusterObservation{State: "observed"}
+	o := &RestoreClusterObservation{
+		State:          "observed",
+		CatalogBasis:   "repeatable_read_snapshot",
+		PrivilegeBasis: "native_evaluation_not_snapshot_bound",
+	}
 	if err := tx.QueryRow(ctx, restoreClusterSQL, roles, spaces).Scan(&o.Roles, &o.Memberships, &o.Tablespaces); err != nil {
 		return nil, err
+	}
+	for _, space := range o.Tablespaces {
+		if space.Present && (space.Owner == nil || space.LoginCreate == nil || space.RoleCreate == nil) {
+			o.State = "partial"
+			break
+		}
 	}
 	return o, nil
 }
