@@ -110,7 +110,7 @@ func publishOperatorPlan(path string, p operatorRecoveryPlan) error {
 	if err != nil {
 		return diagnostic.Wrap("recovery.operator.plan_create", err)
 	}
-	defer os.Remove(f.Name())
+	defer func() { _ = os.Remove(f.Name()) }()
 	if err := json.NewEncoder(f).Encode(p); err != nil {
 		f.Close()
 		return diagnostic.Wrap("recovery.operator.plan_write", err)
@@ -120,6 +120,9 @@ func publishOperatorPlan(path string, p operatorRecoveryPlan) error {
 	}
 	if err := os.Link(f.Name(), absolute); err != nil {
 		return diagnostic.Wrap("recovery.operator.plan_publish", err)
+	}
+	if err := os.Remove(f.Name()); err != nil {
+		return diagnostic.WithDetail("recovery.operator.plan_cleanup", "publication_uncertain", "plan exists; staging cleanup or durability unconfirmed", err)
 	}
 	dir, err := os.Open(parent)
 	if err == nil {
@@ -413,6 +416,9 @@ func prepareOperatorNode(ctx context.Context, configPath, replacement, certPath,
 	if next.Node != current.Node || next.Epoch != current.Epoch || next.Journal != current.Journal {
 		return operatorError("node_identity", "replacement configuration must select the actual same node, epoch and configured journal")
 	}
+	if _, err := agentRegistry(next); err != nil {
+		return diagnostic.Wrap("recovery.operator.agent_registry", err)
+	}
 	trust, err := selectedAgentTrust(next)
 	if err != nil {
 		return err
@@ -443,7 +449,7 @@ func prepareOperatorNode(ctx context.Context, configPath, replacement, certPath,
 	}
 	binding, manifest, err := agent.BindAndBackupWriterGeneration(ctx, current.Journal, current.Node, current.Epoch, artifact, previous, generation)
 	if err != nil {
-		return errors.Join(err, emitRecovery(w, map[string]any{"binding": binding, "next": "If binding committed, retry the exact same generation selection with a new private artifact path; never restore a stale journal."}))
+		return errors.Join(err, emitRecovery(w, map[string]any{"binding": binding, "next": "If an artifact exists, inspect it with node status before retrying. If binding committed without publication, retry the exact generation with a new private artifact path; never restore a stale journal."}))
 	}
 	b, err := json.Marshal(manifest)
 	if err != nil {
@@ -454,7 +460,34 @@ func prepareOperatorNode(ctx context.Context, configPath, replacement, certPath,
 		"next": "Transfer the protected artifact and independently accepted manifest digest and public client certificate to the destination; admit before resuming remote management."})
 }
 
-func admitOperatorNode(ctx context.Context, planPath, configPath, recordPath, artifact, manifestDigest, certPath, registrationPath, scratch string, confirm bool, w io.Writer) error {
+// A lost command response need not cause another native capture. Reopen
+// published metadata and compute the canonical digest; actual component
+// verification remains the admission executor's responsibility.
+func inspectOperatorNodeArtifact(ctx context.Context, artifact, certPath string, w io.Writer) error {
+	if artifact == "" {
+		return operatorError("node_artifact", "select a published Agent artifact directory")
+	}
+	manifest, err := recovery.ReadAgentStateManifest(ctx, artifact)
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(manifest)
+	if err != nil {
+		return diagnostic.Wrap("recovery.operator.manifest", err)
+	}
+	out := map[string]any{"state": "manifest_observed", "manifest": manifest, "manifest_sha256": protocol.Digest(data),
+		"note": "Metadata only; verify independent provenance and select the actual native artifact for admission."}
+	if certPath != "" {
+		_, leaf, err := loadPublicChain(certPath)
+		if err != nil {
+			return err
+		}
+		out["certificate_sha256"] = protocol.Digest(leaf.Raw)
+	}
+	return emitRecovery(w, out)
+}
+
+func admitOperatorNode(ctx context.Context, planPath, configPath, recordPath, artifact, manifestDigest, certPath, registrationPath, scratch string, confirm bool, w io.Writer) (err error) {
 	if !confirm {
 		return operatorError("node_confirm", "confirm the actual stopped Agent selection, protected artifact, trusted client identity and reconciled native effects")
 	}
@@ -503,7 +536,9 @@ func admitOperatorNode(ctx context.Context, planPath, configPath, recordPath, ar
 	if err != nil {
 		return diagnostic.Wrap("recovery.operator.node_stage", err)
 	}
-	defer os.RemoveAll(stage)
+	defer func() {
+		err = errors.Join(err, diagnostic.Wrap("recovery.operator.node_stage_cleanup", os.RemoveAll(stage)))
+	}()
 	handover, err := agent.StageWriterHandover(ctx, artifact, filepath.Join(stage, "verified"), manifest)
 	if err != nil {
 		return err

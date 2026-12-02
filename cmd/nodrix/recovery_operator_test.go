@@ -285,6 +285,17 @@ func TestNativeRecoveryOperator(t *testing.T) {
 		}
 		return "missing"
 	}
+	keyPath := filepath.Join(root, "key.pem")
+	if err := os.Rename(keyPath, keyPath+".held"); err != nil {
+		t.Fatal(err)
+	}
+	observedWithoutKey := status()
+	if err := os.Rename(keyPath+".held", keyPath); err != nil {
+		t.Fatal(err)
+	}
+	if observedWithoutKey.State != "prepared" {
+		t.Fatal("read-only status unexpectedly depended on private TLS key")
+	}
 	if s := status(); s.State != "prepared" || nodeState(s, "node-a") != "not_admitted" || nodeState(s, "node-unreachable") != "not_admitted" || nodeState(s, "node-revoked") != "revoked" {
 		t.Fatal("restored eligibility or stale contact incorrectly reported")
 	}
@@ -308,6 +319,10 @@ func TestNativeRecoveryOperator(t *testing.T) {
 		}
 		prepared := operatorJSON(t, ctx, false, append(prepare, "-writer-generation", generation)...)
 		digest := operatorField[string](t, prepared, "manifest_sha256")
+		reopened := operatorJSON(t, ctx, false, "node", "status", "-artifact", artifact)
+		if operatorField[string](t, reopened, "state") != "manifest_observed" || operatorField[string](t, reopened, "manifest_sha256") != digest {
+			t.Fatal("cannot recover published manifest selection after lost response")
+		}
 		admit := []string{"node", "admit", "-plan", plan, "-config", cont, "-artifact", artifact, "-client-cert", filepath.Join(clientDir, node, "cert.pem"), "-scratch", root, "-confirm"}
 		operatorJSON(t, ctx, true, append(append([]string{}, admit...), "-manifest-sha256", protocol.Digest([]byte("wrong")))...)
 		admit = append(admit, "-manifest-sha256", digest)
@@ -352,7 +367,10 @@ func TestNativeRecoveryOperator(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	recovered := filepath.Join(root, "recovered.zip")
-	backupArgs := []string{"backup", "-config", cont, "-archive", recovered}
+	refs := []recovery.ExternalReference{{Scope: recovery.ReferenceCASigning, Locator: "private-fixture-opaque-locator"}}
+	refPath := filepath.Join(root, "references.json")
+	operatorWriteConfig(t, refPath, refs)
+	backupArgs := []string{"backup", "-config", cont, "-archive", recovered, "-references", refPath}
 	if service := os.Getenv("NODRIX_TEST_RECOVERY_PREVIEW_NATIVE_FILE"); service != "" {
 		backupArgs = append(backupArgs, "-service", "fixture-target-native", "-service-file", service)
 	}
@@ -360,8 +378,9 @@ func TestNativeRecoveryOperator(t *testing.T) {
 	if operatorField[recovery.Snapshot](t, backup, "snapshot").SchemaVersion != 2 {
 		t.Fatal("new writer backup identity not preserved")
 	}
-	if _, err := recovery.Inspect(ctx, recovered); err != nil {
-		t.Fatal(err)
+	_, recoveredMaterial, err := recovery.InspectMaterial(ctx, recovered)
+	if err != nil || len(recoveredMaterial.References) != 1 || recoveredMaterial.References[0] != refs[0] {
+		t.Fatal("selected external reference did not survive native backup", err)
 	}
 	t.Log("RECOVERY_OPERATOR_NATIVE_PASS")
 }

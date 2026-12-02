@@ -25,7 +25,10 @@ A nonzero exit is not evidence that a native or binding effect rolled back.
   Full database export is the default. The optional
   `-history-scope without_telemetry_history` deliberately omits raw telemetry
   history, not required management state or delivery frontiers. Native
-  executable and service profile are selectable. This local command reads
+  executable and service profile are selectable. Optional `-references FILE`
+  accepts a protected JSON array of `{"scope":"...","locator":"..."}`
+  declarations for external material; locators are opaque, not automatically
+  accessed or printed. This local command reads
   the independently selected configuration and native snapshot, not the
   configuration loaded in another process. Use the Controller's existing
   scheduled backup mechanism when exact running-process material is needed.
@@ -146,7 +149,11 @@ receipts, spool and native effects. A binding can commit before a capture
 failure: repeat the exact same selected transition with a new private artifact
 path after inspecting the actual state, not with the retired key. No config
 file is silently replaced. Retain the protected artifact and independently
-accepted canonical manifest digest reported by prepare. Transfer it with the
+accepted canonical manifest digest reported by prepare. If the command response
+is lost, `nodrix recovery node status -artifact "$BOUND_ARTIFACT"` reopens the
+published manifest and reports the same canonical digest without another
+capture; this is metadata observation, not byte or sender verification.
+Transfer it with the
 public client certificate through the operator's selected trusted local or
 offline method; no public service or external provider is required.
 

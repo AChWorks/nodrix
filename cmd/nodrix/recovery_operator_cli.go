@@ -22,9 +22,10 @@ const recoveryUsage = `NODRIX local recovery
   recovery status  -plan FILE [-config CONTROLLER]
   recovery resume  -plan FILE -config CONTROLLER -confirm [-accept-reconciled]
   recovery node backup  -config AGENT -artifact NEW_DIR
+  recovery node status  -artifact DIR [-client-cert PEM]
   recovery node prepare -config AGENT [-replacement AGENT] -controller-cert PEM -artifact DIR [-previous KEY] [-writer-generation KEY] [-controller-client-ca PEM] -confirm
   recovery node admit   -plan FILE -config CONTROLLER -artifact DIR -manifest-sha256 DIGEST -client-cert PEM [-registration FILE] -confirm
-  recovery backup  -config CONTROLLER -archive NEW_ZIP [-history-scope full_database|without_telemetry_history]
+  recovery backup  -config CONTROLLER -archive NEW_ZIP [-history-scope full_database|without_telemetry_history] [-references FILE]
 Options: -record PATH (default PLAN.restore), -scratch DIR (system default if omitted);
 plan: -daemon-uid UID, -psql PATH, -pg-restore PATH, -service NAME, -service-file PATH;
 backup: -pg-dump PATH, -service NAME, -service-file PATH.
@@ -44,7 +45,7 @@ func runRecoveryCommand(ctx context.Context, args []string, in io.Reader, out, p
 	args = args[1:]
 	if action == "node" {
 		if len(args) == 0 {
-			return operatorError("action", "select node backup, prepare or admit")
+			return operatorError("action", "select node backup, status, prepare or admit")
 		}
 		action += " " + args[0]
 		args = args[1:]
@@ -75,6 +76,7 @@ func runRecoveryCommand(ctx context.Context, args []string, in io.Reader, out, p
 	service := f.String("service", "", "native database service name")
 	serviceFile := f.String("service-file", "", "native database service file")
 	scope := f.String("history-scope", "", "full_database or without_telemetry_history")
+	references := f.String("references", "", "optional private external reference declaration array")
 	if err := f.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -111,6 +113,8 @@ func runRecoveryCommand(ctx context.Context, args []string, in io.Reader, out, p
 			return err
 		}
 		return emitRecovery(out, m)
+	case "node status":
+		return inspectOperatorNodeArtifact(ctx, *artifact, *clientCert, out)
 	case "node prepare":
 		return prepareOperatorNode(ctx, *configPath, *replacement, *controllerCert, *artifact, *previous, *expectedGeneration, *clientCA, *confirm, out)
 	case "node admit":
@@ -119,6 +123,14 @@ func runRecoveryCommand(ctx context.Context, args []string, in io.Reader, out, p
 		loaded, err := loadSelectedController(*configPath)
 		if err != nil {
 			return err
+		}
+		if *references != "" {
+			if err := readSelectedConfig(*references, &loaded.material.References); err != nil {
+				return err
+			}
+			if loaded.material.References == nil {
+				return operatorError("references", "select an explicit external reference declaration array")
+			}
 		}
 		m, err := controller.BackupSelectedRecoverySource(ctx, loaded.config.DSN, loaded.config.Epoch, *archive, loaded.material,
 			controller.BackupOptions{Native: controller.NativeDumpProfile{Executable: *dump, Service: *service, ServiceFile: *serviceFile}, HistoryScope: recovery.BackupHistoryScope(*scope)})
@@ -149,7 +161,7 @@ func guidedRecovery(ctx context.Context, in io.Reader, out, prompts io.Writer) e
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		fmt.Fprint(prompts, "\nNODRIX Recovery\n1. Plan  2. Apply  3. Status  4. Prepare node\n5. Admit node  6. Resume  7. Backup Controller  8. Backup node  0. Exit\n")
+		fmt.Fprint(prompts, "\nNODRIX Recovery\n1. Plan  2. Apply  3. Status  4. Prepare node\n5. Admit node  6. Resume  7. Backup Controller  8. Backup node  9. Node artifact status  0. Exit\n")
 		choice, err := ask("Select")
 		if errors.Is(err, io.EOF) {
 			return nil
@@ -174,9 +186,11 @@ func guidedRecovery(ctx context.Context, in io.Reader, out, prompts io.Writer) e
 		case "6":
 			args, fields = []string{"resume"}, []string{"plan", "config"}
 		case "7":
-			args, fields = []string{"backup"}, []string{"config", "archive", "history-scope"}
+			args, fields = []string{"backup"}, []string{"config", "archive", "history-scope", "references"}
 		case "8":
 			args, fields = []string{"node", "backup"}, []string{"config", "artifact"}
+		case "9":
+			args, fields = []string{"node", "status"}, []string{"artifact", "client-cert"}
 		default:
 			fmt.Fprintln(prompts, "Unknown selection; choose an action.")
 			continue
