@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"filippo.io/age"
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -318,6 +319,45 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 	if err != nil || (sourceConfig.Password != "" && bytes.Contains(manifestBytes, encodedPassword[1:len(encodedPassword)-1])) {
 		t.Fatal("manifest encoding or source credential disclosure")
 	}
+	// Exercise the real encrypted export and offline recovery path before
+	// every native restore operation. Only the public recipient reaches
+	// export; an independently selected identity opens the ciphertext.
+	// The original test ZIP is removed so native restore cannot fall
+	// back to it. The running source DB remains available for the
+	// existing concurrent-management acceptance.
+	var recipient age.Recipient
+	var identity age.Identity
+	if tlsDestination {
+		id, err := age.GenerateHybridIdentity()
+		if err != nil {
+			t.Fatal("fixture hybrid identity generation")
+		}
+		identity, recipient = id, id.Recipient()
+	} else {
+		id, err := age.GenerateX25519Identity()
+		if err != nil {
+			t.Fatal("fixture X25519 identity generation")
+		}
+		identity, recipient = id, id.Recipient()
+	}
+	encrypted := filepath.Join(dir, "controller-recovery.zip.age")
+	encryptStart := time.Now()
+	exported, err := recovery.EncryptArchive(ctx, archive, encrypted, &verified, recipient)
+	if err != nil || !reflect.DeepEqual(exported.Source, verified) {
+		t.Fatal("native archive encrypted export", err)
+	}
+	encryptDuration := time.Since(encryptStart)
+	if err := os.Remove(archive); err != nil {
+		t.Fatal(err)
+	}
+	archive = filepath.Join(dir, "controller-recovered.zip")
+	decryptStart := time.Now()
+	recoveredManifest, err := recovery.DecryptArchive(ctx, encrypted, archive, exported.SHA256, identity)
+	if err != nil || !reflect.DeepEqual(recoveredManifest, verified) {
+		t.Fatal("offline recovery of encrypted native archive", err)
+	}
+	t.Logf("RECOVERY_ENCRYPTED_ARCHIVE_REOPEN_PASS ciphertext_bytes=%d encrypt_ms=%d decrypt_ms=%d original_zip_removed=true", exported.Bytes, encryptDuration.Milliseconds(), time.Since(decryptStart).Milliseconds())
+
 	if tlsDestination {
 		// Use a real independently selected credential file, then remove
 		// that disposable input. All following preview/restore operations
@@ -514,6 +554,7 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 	for _, table := range after {
 		total += table.Rows
 	}
+	t.Log("RECOVERY_ENCRYPTED_ARCHIVE_NATIVE_RESTORE_PASS exact_database=true")
 	t.Logf("RECOVERY_BUNDLE_RESTORE_PASS tables=%d rows=%d schema_and_sequences=exact post_snapshot_registration=excluded source_management=continued archive_bytes=%d backup_ms=%d restore_ms=%d pg_version_num=%d",
 		len(after), total, st.Size(), backupDuration.Milliseconds(), restoreDuration.Milliseconds(), verified.Snapshot.PostgreSQLVersion)
 	// Native failure is separately exercised through the real Store:

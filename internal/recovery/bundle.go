@@ -1,6 +1,7 @@
-// Package recovery implements the local, private recovery artifact. An
-// integrity-checked bundle is not an authenticated/encrypted remote artifact
-// and does not authorize restoring or activating a Controller.
+// Package recovery implements private recovery artifacts and encrypted
+// export/offline recovery. A local integrity-checked ZIP is plaintext;
+// neither integrity nor decryption authenticates a sender or authorizes
+// restoring or activating a Controller.
 package recovery
 
 import (
@@ -15,7 +16,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"path/filepath"
 	"slices"
 	"syscall"
 	"time"
@@ -203,93 +203,46 @@ func Create(ctx context.Context, destination string, snapshot Snapshot, material
 	if destination == "" || dump == nil {
 		return Manifest{}, invalid("create", "destination and native snapshot dump are required")
 	}
-	if err := ctx.Err(); err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.create", err)
-	}
-	dir := filepath.Dir(destination)
-	// Use the actual opened directory for publication and sync. Root-relative
-	// paths keep staging and the final name in the same directory.
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.open_destination", err)
-	}
-	defer root.Close()
-	directory, err := root.Open(".")
-	if err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.open_destination_directory", err)
-	}
-	defer directory.Close()
-	final := filepath.Base(destination)
-	if _, err := root.Lstat(final); err == nil {
-		return Manifest{}, diagnostic.Wrap("recovery.destination_exists", os.ErrExist)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return Manifest{}, diagnostic.Wrap("recovery.inspect_destination", err)
-	}
-	tmp := ".nodrix-recovery-" + diagnostic.NewRequestID() + ".partial"
-	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.create_staging", err)
-	}
-	defer func() {
-		f.Close()
-		if cleanup := root.Remove(tmp); cleanup != nil && !errors.Is(cleanup, os.ErrNotExist) {
-			err = errors.Join(err, diagnostic.Wrap("recovery.remove_staging", cleanup))
+	published, err := publishRecoveryFile(ctx, destination, func(f *os.File) error {
+		z := zip.NewWriter(f)
+		manifest = Manifest{Version: version, DatabaseScope: "full_database", Snapshot: snapshot, ExternalRequirements: externalRequirements()}
+		for i, data := range [][]byte{material.Config, material.Certificate, material.PrivateKey, material.ClientCA} {
+			component, err := writeComponent(ctx, z, componentNames(material.References != nil)[i], func(w io.Writer) error {
+				_, e := w.Write(data)
+				return e
+			})
+			if err != nil {
+				return diagnostic.Wrap("recovery.write_material", err)
+			}
+			manifest.Components = append(manifest.Components, component)
 		}
-	}()
-	z := zip.NewWriter(f)
-	manifest = Manifest{Version: version, DatabaseScope: "full_database", Snapshot: snapshot, ExternalRequirements: externalRequirements()}
-	for i, data := range [][]byte{material.Config, material.Certificate, material.PrivateKey, material.ClientCA} {
-		component, err := writeComponent(ctx, z, componentNames(material.References != nil)[i], func(w io.Writer) error {
-			_, e := w.Write(data)
-			return e
-		})
+		component, err := writeComponent(ctx, z, DatabaseMember, func(w io.Writer) error { return dump(ctx, w) })
 		if err != nil {
-			return Manifest{}, diagnostic.Wrap("recovery.write_material", err)
+			return diagnostic.Wrap("recovery.write_database", err)
 		}
 		manifest.Components = append(manifest.Components, component)
-	}
-	component, err := writeComponent(ctx, z, DatabaseMember, func(w io.Writer) error { return dump(ctx, w) })
-	if err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.write_database", err)
-	}
-	manifest.Components = append(manifest.Components, component)
-	if material.References != nil {
-		component, err := writeComponent(ctx, z, ReferencesMember, func(w io.Writer) error {
-			_, err := w.Write(references)
-			return err
-		})
-		if err != nil {
-			return Manifest{}, diagnostic.Wrap("recovery.write_references", err)
+		if material.References != nil {
+			component, err := writeComponent(ctx, z, ReferencesMember, func(w io.Writer) error {
+				_, err := w.Write(references)
+				return err
+			})
+			if err != nil {
+				return diagnostic.Wrap("recovery.write_references", err)
+			}
+			manifest.Components = append(manifest.Components, component)
 		}
-		manifest.Components = append(manifest.Components, component)
+		if _, err := writeComponent(ctx, z, ManifestMember, func(w io.Writer) error { return json.NewEncoder(w).Encode(manifest) }); err != nil {
+			return diagnostic.Wrap("recovery.write_manifest", err)
+		}
+		if err := z.Close(); err != nil {
+			return diagnostic.Wrap("recovery.finalize_archive", err)
+		}
+		return nil
+	})
+	if !published {
+		return Manifest{}, err
 	}
-	if _, err := writeComponent(ctx, z, ManifestMember, func(w io.Writer) error { return json.NewEncoder(w).Encode(manifest) }); err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.write_manifest", err)
-	}
-	if err := z.Close(); err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.finalize_archive", err)
-	}
-	if err := f.Sync(); err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.sync_archive", err)
-	}
-	if err := f.Close(); err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.close_archive", err)
-	}
-	if err := ctx.Err(); err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.before_publication", err)
-	}
-	// A hard link in the same directory atomically publishes without
-	// replacing an existing backup, even under concurrent creation.
-	if err := root.Link(tmp, final); err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.publish", err)
-	}
-	if err := root.Remove(tmp); err != nil {
-		return manifest, diagnostic.WithDetail("recovery.remove_published_staging", "publication_uncertain", "backup name published; staging cleanup failed; inspect before retrying", err)
-	}
-	if err := directory.Sync(); err != nil {
-		return manifest, diagnostic.WithDetail("recovery.sync_destination", "publication_uncertain", "backup name published; directory durability unconfirmed; inspect before retrying", err)
-	}
-	return manifest, nil
+	return manifest, err
 }
 
 // ValidateManifest checks the versioned metadata contract only. It does
@@ -375,22 +328,38 @@ func InspectMaterial(ctx context.Context, path string) (Manifest, Material, erro
 // With explicit member names, only those verified components are staged;
 // the complete archive is always verified.
 func verifyArchive(ctx context.Context, path string, stage *os.Root, stageMembers ...string) (Manifest, Material, error) {
+	f, st, err := openRecoveryFile(ctx, path)
+	if err != nil {
+		return Manifest{}, Material{}, err
+	}
+	defer f.Close()
+	return verifyOpenedArchive(ctx, f, st.Size(), stage, stageMembers...)
+}
+
+func openRecoveryFile(ctx context.Context, path string) (*os.File, os.FileInfo, error) {
 	if err := ctx.Err(); err != nil {
-		return Manifest{}, Material{}, diagnostic.Wrap("recovery.inspect", err)
+		return nil, nil, diagnostic.Wrap("recovery.inspect", err)
 	}
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return Manifest{}, Material{}, diagnostic.Wrap("recovery.open_archive", err)
+		return nil, nil, diagnostic.Wrap("recovery.open_archive", err)
 	}
-	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return Manifest{}, Material{}, diagnostic.Wrap("recovery.stat_archive", err)
+		f.Close()
+		return nil, nil, diagnostic.Wrap("recovery.stat_archive", err)
 	}
 	if !st.Mode().IsRegular() {
-		return Manifest{}, Material{}, invalid("archive", "recovery artifact must be a regular file")
+		f.Close()
+		return nil, nil, invalid("archive", "recovery artifact must be a regular file")
 	}
-	z, err := zip.NewReader(&contextReaderAt{ctx: ctx, reader: f}, st.Size())
+	return f, st, nil
+}
+
+// verifyOpenedArchive reads one stable generation supplied by the caller.
+// It never closes or reopens the descriptor.
+func verifyOpenedArchive(ctx context.Context, f io.ReaderAt, size int64, stage *os.Root, stageMembers ...string) (Manifest, Material, error) {
+	z, err := zip.NewReader(&contextReaderAt{ctx: ctx, reader: f}, size)
 	if err != nil {
 		return Manifest{}, Material{}, diagnostic.Wrap("recovery.read_archive", err)
 	}
