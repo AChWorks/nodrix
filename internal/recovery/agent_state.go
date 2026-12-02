@@ -68,7 +68,8 @@ func validateAgentStateManifest(m AgentStateManifest) error {
 // CheckAgentStateDestination protects the selected source namespace even
 // when an optional database, sidecar or lock does not currently exist.
 // Compare actual parent-directory identity (including ordinary symlink
-// or mount aliases), using the same absolute/clean path as publication.
+// or mount aliases). Preserve the source directory's filesystem lookup
+// semantics; only the destination is normalized as in publication.
 // The caller already owns a stable trusted source and destination parent;
 // this is not a guard against concurrent hostile namespace mutation.
 func CheckAgentStateDestination(destination, sourceDirectory string, sqliteMembers []string, otherMembers ...string) error {

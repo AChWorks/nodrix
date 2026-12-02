@@ -32,8 +32,11 @@ func BackupOfflineState(ctx context.Context, journalPath, node, epoch, destinati
 		return recovery.AgentStateManifest{}, diagnostic.Known("agent.recovery.identity", "validation", errors.New("explicit node and epoch required"))
 	}
 	// A missing spool or sidecar is still reserved for the original Agent.
-	name := filepath.Base(journalPath)
-	if err := recovery.CheckAgentStateDestination(destination, filepath.Dir(journalPath), []string{name, name + ".telemetry"}); err != nil {
+	// Split preserves the configured directory spelling. Dir/Clean can
+	// resolve link/.. lexically to a different parent from the filesystem
+	// namespace actually used by native SQLite and the ownership locks.
+	parent, name := filepath.Split(journalPath)
+	if err := recovery.CheckAgentStateDestination(destination, parent, []string{name, name + ".telemetry"}); err != nil {
 		return recovery.AgentStateManifest{}, err
 	}
 	// Check existence before acquiring a lock; recheck after both locks

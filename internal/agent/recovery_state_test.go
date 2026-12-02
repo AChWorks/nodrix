@@ -635,3 +635,139 @@ func TestOfflineStateReservedDestination(t *testing.T) {
 	s := openSpool(t, path, 10000)
 	s.Close()
 }
+
+// The configured path is deliberately not cleaned. In a stable filesystem
+// a symlink followed by ".." resolves differently from filepath.Dir's
+// lexical parent. Native SQLite and flock must select the real namespace.
+func TestOfflineStateReservedDestinationSourceParent(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	lexical := filepath.Join(root, "lexical")
+	actual := filepath.Join(root, "actual")
+	child := filepath.Join(actual, "child")
+	for _, dir := range []string{lexical, actual, child} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(child, filepath.Join(lexical, "link")); err != nil {
+		t.Fatal(err)
+	}
+	path := lexical + "/link/../local.db"
+	realPath := filepath.Join(actual, "local.db")
+	lexicalPath := filepath.Join(lexical, "local.db")
+	a := &fakeEngine{state: map[string]bool{}}
+	j := open(t, path, a)
+	v, _ := recoveryResources()
+	take := cmd("alias-take", "takeover", v, 0)
+	receipt := execute(t, j, take, "local", "verified")
+	// Check which database SQLite actually opened, and which lock it
+	// holds, rather than assuming the driver's path handling.
+	assertSameFile := func(info os.FileInfo, path string) {
+		t.Helper()
+		other, err := os.Stat(path)
+		if err != nil || !os.SameFile(info, other) {
+			t.Fatalf("different selected filesystem object %s: %v", path, err)
+		}
+	}
+	var seq int
+	var name, filename string
+	if err := j.db.QueryRowContext(ctx, "PRAGMA database_list").Scan(&seq, &name, &filename); err != nil {
+		j.Close()
+		t.Fatal(err)
+	}
+	native, err := os.Stat(filename)
+	if err != nil {
+		j.Close()
+		t.Fatal(err)
+	}
+	assertSameFile(native, realPath)
+	lock, err := j.lock.Stat()
+	if err != nil {
+		j.Close()
+		t.Fatal(err)
+	}
+	assertSameFile(lock, realPath+".lock")
+	if _, err := BackupOfflineState(ctx, path, "node-a", "epoch-a", filepath.Join(root, "active")); diagnostic.Describe(err).Class != "conflict" {
+		j.Close()
+		t.Fatal("capture did not contend on the configured journal lock", err)
+	}
+	requireAbsent(t, filepath.Join(root, "active"))
+	j.Close()
+	for _, suffix := range []string{"", ".lock", ".telemetry", ".telemetry.lock", "-wal", "-shm", "-journal"} {
+		requireAbsent(t, lexicalPath+suffix)
+	}
+	original := fileDigest(t, realPath)
+	// Include an ordinary destination alias in addition to the real path.
+	destinationAlias := filepath.Join(root, "destination-alias")
+	if err := os.Symlink(actual, destinationAlias); err != nil {
+		t.Fatal(err)
+	}
+	for i, suffix := range []string{".telemetry.lock", ".telemetry", "-wal", "-shm", "-journal", ".telemetry-wal", ".telemetry-shm", ".telemetry-journal"} {
+		t.Run(suffix, func(t *testing.T) {
+			parent := actual
+			if i%2 == 0 {
+				parent = destinationAlias
+			}
+			dest := parent + "/./local.db" + suffix
+			_, err := BackupOfflineState(ctx, path, "node-a", "epoch-a", dest)
+			if err == nil {
+				t.Error("published at reserved name in actual configured parent")
+				if err := os.RemoveAll(dest); err != nil {
+					t.Fatal(err)
+				}
+			} else if diagnostic.Describe(err).Class != "conflict" {
+				t.Fatal("reserved source collision not diagnosed", err)
+			}
+			requireAbsent(t, realPath+suffix)
+			if got := fileDigest(t, realPath); got != original {
+				t.Fatal("reserved destination changed original journal")
+			}
+		})
+	}
+	// The lexical parent is a genuinely different namespace: the same
+	// basename is valid there. No blanket ban on symlinks or dot-dot.
+	archive := filepath.Join(lexical, "local.db.telemetry")
+	m, err := BackupOfflineState(ctx, path, "node-a", "epoch-a", archive)
+	if err != nil || m.TelemetryPresent || len(m.Components) != 1 {
+		t.Fatal("independent capture failed", m, err)
+	}
+	if fileDigest(t, realPath) != original {
+		t.Fatal("independent capture changed original journal")
+	}
+	requireAbsent(t, realPath+".telemetry")
+	// Reopen the original configured path and its optional spool normally.
+	j = open(t, path, a)
+	if got := execute(t, j, take, "local", "verified"); got != receipt {
+		j.Close()
+		t.Fatal("original receipt changed")
+	}
+	j.Close()
+	s := openSpool(t, path, 10000)
+	spoolLock, err := s.lock.Stat()
+	if err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	assertSameFile(spoolLock, realPath+".telemetry.lock")
+	var node, epoch string
+	if err := s.db.QueryRowContext(ctx, "SELECT node,epoch FROM telemetry_identity WHERE singleton=1").Scan(&node, &epoch); err != nil || node != "node-a" || epoch != "epoch-a" {
+		s.Close()
+		t.Fatal("wrong original spool identity", node, epoch, err)
+	}
+	s.Close()
+	if info, err := os.Stat(path + ".telemetry"); err != nil {
+		t.Fatal(err)
+	} else {
+		assertSameFile(info, realPath+".telemetry")
+	}
+	restored := filepath.Join(root, "candidate")
+	if err := StageOfflineState(ctx, archive, restored, m); err != nil {
+		t.Fatal("captured artifact failed verified staging", err)
+	}
+	j = open(t, filepath.Join(restored, recovery.AgentJournalMember), a)
+	defer j.Close()
+	if got := execute(t, j, take, "local", "verified"); got != receipt {
+		t.Fatal("captured wrong database")
+	}
+}
