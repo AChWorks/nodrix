@@ -16,10 +16,12 @@ import (
 )
 
 const (
-	recoveryOperationVersion = 1
-	recoveryOperationStart   = "operation.json"
-	restoreOperationIntent   = "intent.json"
-	recoveryOperationResult  = "result.json"
+	recoveryOperationVersion   = 1
+	recoveryOperationStart     = "operation.json"
+	restoreOperationIntent     = "intent.json"
+	recoveryOperationResult    = "result.json"
+	recoveryEventStagingPrefix = ".event-"
+	recoveryEventStagingSuffix = ".partial"
 
 	// Preparing is an observation of a record without intent/result,
 	// not proof that an active invocation will never start.
@@ -124,7 +126,7 @@ func createRecoveryOperationJournalAt(parent *os.Root, name, id string) (*recove
 // contract as recovery archive publication. Temporary names are unique
 // and never interpreted as admitted or completed events by readers.
 func (j *recoveryOperationJournal) publish(name string, value any) (err error) {
-	tmp := ".event-" + diagnostic.NewRequestID() + ".partial"
+	tmp := recoveryEventStagingPrefix + diagnostic.NewRequestID() + recoveryEventStagingSuffix
 	f, err := j.root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return diagnostic.Wrap("recovery.operation.create_event", err)
