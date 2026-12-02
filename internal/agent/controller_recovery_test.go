@@ -199,6 +199,17 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 	}
 	material := recovery.Material{Config: config, Certificate: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: serverCert.Certificate[0]}),
 		PrivateKey: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), ClientCA: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})}
+	expectedVersion := recovery.FormatVersion
+	if tlsDestination {
+		// A source reference is an opaque declaration, not a source
+		// of permission or a destination DSN. The independently
+		// provisioned destination credential file is selected explicitly.
+		material.References = []recovery.ExternalReference{
+			{Scope: recovery.ReferenceDatabaseConnection, Locator: "offline-vault:private-fixture-db-reference"},
+			{Scope: recovery.ReferenceCASigning, Locator: "offline-signer:private-fixture-signing-reference"},
+		}
+		expectedVersion = recovery.ReferenceFormatVersion
+	}
 	pgDump, err := exec.LookPath("pg_dump")
 	if err != nil {
 		t.Fatal(err)
@@ -277,7 +288,7 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 	// Catalog observation belongs to the same exporting snapshot and is
 	// deliberately scoped to this database, not all cluster globals.
 	deps := verified.Snapshot.Dependencies
-	if verified.Version != recovery.FormatVersion || deps == nil || deps.Catalog == nil ||
+	if verified.Version != expectedVersion || deps == nil || deps.Catalog == nil ||
 		deps.CatalogUnavailable != nil || deps.Connection.Login != sourceConfig.User ||
 		deps.Catalog.Owner != sourceConfig.User || deps.Catalog.Encoding == "" {
 		t.Fatal("native recovery lacks observed catalog or source identity")
@@ -298,6 +309,48 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 	encodedPassword, _ := json.Marshal(sourceConfig.Password)
 	if err != nil || (sourceConfig.Password != "" && bytes.Contains(manifestBytes, encodedPassword[1:len(encodedPassword)-1])) {
 		t.Fatal("manifest encoding or source credential disclosure")
+	}
+	if tlsDestination {
+		// Use a real independently selected credential file, then remove
+		// that disposable input. All following preview/restore operations
+		// use a connection config parsed from the verified recovered bytes.
+		sourceFile := filepath.Join(dir, "offline-destination-credential")
+		if err := os.WriteFile(sourceFile, []byte(restoreDSN), 0600); err != nil {
+			t.Fatal(err)
+		}
+		recovered := filepath.Join(dir, "external-material")
+		receipt, err := recovery.StageExternalMaterial(ctx, archive, recovered, verified, []recovery.LocalReferenceSelection{{Index: 0, Path: sourceFile}})
+		if err != nil || !receipt.ReferencesDeclared || len(receipt.Entries) != 2 ||
+			receipt.Entries[0].State != recovery.ReferenceRecovered || receipt.Entries[1].State != recovery.ReferenceNotSelected {
+			t.Fatal("actual V3 external credential recovery failed", err)
+		}
+		raw, err := os.ReadFile(filepath.Join(recovered, recovery.ExternalMaterialReceiptMember))
+		if err != nil || bytes.Contains(raw, []byte(sourceFile)) || bytes.Contains(raw, []byte("private-fixture-db-reference")) ||
+			(targetConfig.Password != "" && bytes.Contains(raw, []byte(targetConfig.Password))) {
+			t.Fatal("external credential or locator leaked into receipt")
+		}
+		if err := os.Remove(sourceFile); err != nil {
+			t.Fatal(err)
+		}
+		f, err := recovery.OpenRecoveredExternalMaterial(ctx, recovered, verified, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		credential, err := io.ReadAll(f)
+		closeErr := f.Close()
+		if err != nil || closeErr != nil || string(credential) != restoreDSN {
+			t.Fatal("verified recovered credential differs")
+		}
+		recoveredConfig, err := pgx.ParseConfig(string(credential))
+		if err != nil || recoveredConfig.Database != targetConfig.Database || recoveredConfig.Host != targetConfig.Host ||
+			recoveredConfig.Port != targetConfig.Port || recoveredConfig.User != targetConfig.User ||
+			recoveredConfig.Password != targetConfig.Password || recoveredConfig.TLSConfig == nil ||
+			recoveredConfig.TLSConfig.InsecureSkipVerify || recoveredConfig.ChannelBinding != "require" ||
+			len(recoveredConfig.Fallbacks) != 0 {
+			t.Fatal("recovered independently selected credential or policy mismatch")
+		}
+		targetConfig = recoveredConfig
+		t.Log("RECOVERY_EXTERNAL_MATERIAL_CREDENTIAL_REOPEN_PASS")
 	}
 	preview, err := controller.PreviewRecoveryTarget(ctx, archive, targetConfig)
 	if err != nil || preview.Target == nil || !reflect.DeepEqual(preview.Source, verified) ||
@@ -390,6 +443,9 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 		t.Fatal("durable successful restore record or independent observation mismatch", err)
 	}
 	t.Logf("RECOVERY_NATIVE_EXECUTION_PASS target_tls=%t identity_verified=true", tlsDestination)
+	if tlsDestination {
+		t.Log("RECOVERY_EXTERNAL_MATERIAL_NATIVE_RESTORE_PASS")
+	}
 	t.Log("RECOVERY_OPERATION_REOPEN_SUCCESS_PASS")
 	t.Log("RECOVERY_NATIVE_STAGING_PASS")
 	after := databaseContent(t, ctx, target)

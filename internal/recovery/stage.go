@@ -34,37 +34,85 @@ type ConfigPreparation func(original []byte, directory string) ([]byte, error)
 // a private .partial directory; a parent-sync failure after rename retains
 // the published directory and returns publication_uncertain.
 func Stage(ctx context.Context, archive, destination string, prepare ConfigPreparation) (manifest Manifest, err error) {
+	var m Manifest
+	published, err := publishPrivateStage(ctx, destination, func(stage *os.Root, final string) error {
+		if err := stage.Mkdir("tls", 0700); err != nil {
+			return diagnostic.Wrap("recovery.stage_tls_directory", err)
+		}
+		verified, material, err := verifyArchive(ctx, archive, stage)
+		if err != nil {
+			return err
+		}
+		m = verified
+		if err := writeStageFile(stage, ManifestMember, func(w io.Writer) error {
+			return json.NewEncoder(&ctxWriter{ctx: ctx, w: w}).Encode(m)
+		}); err != nil {
+			return diagnostic.Wrap("recovery.stage_manifest", err)
+		}
+		if prepare != nil {
+			if err := ctx.Err(); err != nil {
+				return diagnostic.Wrap("recovery.stage_prepare", err)
+			}
+			candidate, err := prepare(material.Config, final)
+			if err != nil {
+				return diagnostic.Wrap("recovery.stage_prepare", err)
+			}
+			if len(candidate) == 0 {
+				return invalid("stage_prepare", "empty proposed configuration")
+			}
+			if err := writeStageFile(stage, CandidateConfigMember, func(w io.Writer) error {
+				_, err := (&ctxWriter{ctx: ctx, w: w}).Write(candidate)
+				return err
+			}); err != nil {
+				return diagnostic.Wrap("recovery.stage_candidate", err)
+			}
+		}
+		if err := syncStageDirectory(stage, "tls"); err != nil {
+			return diagnostic.Wrap("recovery.stage_sync_directory", err)
+		}
+		return nil
+	})
+	if !published {
+		return Manifest{}, err
+	}
+	return m, err
+}
+
+// publishPrivateStage owns only the directory it creates. All files
+// and child directories must be synced by prepare before it returns.
+// The final directory is never visible with partially prepared content.
+// Keep the published flag on uncertain parent durability.
+func publishPrivateStage(ctx context.Context, destination string, prepare func(*os.Root, string) error) (published bool, err error) {
 	if destination == "" {
-		return Manifest{}, invalid("stage", "explicit staging destination required")
+		return false, invalid("stage", "explicit staging destination required")
 	}
 	if err := ctx.Err(); err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.stage", err)
+		return false, diagnostic.Wrap("recovery.stage", err)
 	}
 	destination, err = filepath.Abs(destination)
 	if err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.stage_path", err)
+		return false, diagnostic.Wrap("recovery.stage_path", err)
 	}
 	parent, err := os.OpenRoot(filepath.Dir(destination))
 	if err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.stage_parent", err)
+		return false, diagnostic.Wrap("recovery.stage_parent", err)
 	}
 	defer parent.Close()
 	directory, err := parent.Open(".")
 	if err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.stage_parent_directory", err)
+		return false, diagnostic.Wrap("recovery.stage_parent_directory", err)
 	}
 	defer directory.Close()
 	final := filepath.Base(destination)
 	if _, err := parent.Lstat(final); err == nil {
-		return Manifest{}, diagnostic.Wrap("recovery.stage_exists", os.ErrExist)
+		return false, diagnostic.Wrap("recovery.stage_exists", os.ErrExist)
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return Manifest{}, diagnostic.Wrap("recovery.stage_destination", err)
+		return false, diagnostic.Wrap("recovery.stage_destination", err)
 	}
 	tmp := ".nodrix-restore-" + diagnostic.NewRequestID() + ".partial"
 	if err := parent.Mkdir(tmp, 0700); err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.stage_create", err)
+		return false, diagnostic.Wrap("recovery.stage_create", err)
 	}
-	published := false
 	defer func() {
 		if !published {
 			if cleanup := parent.RemoveAll(tmp); cleanup != nil {
@@ -74,56 +122,27 @@ func Stage(ctx context.Context, archive, destination string, prepare ConfigPrepa
 	}()
 	stage, err := parent.OpenRoot(tmp)
 	if err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.stage_open", err)
+		return false, diagnostic.Wrap("recovery.stage_open", err)
 	}
 	defer stage.Close()
-	if err := stage.Mkdir("tls", 0700); err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.stage_tls_directory", err)
+	if err := prepare(stage, destination); err != nil {
+		return false, err
 	}
-	m, material, err := verifyArchive(ctx, archive, stage)
-	if err != nil {
-		return Manifest{}, err
-	}
-	if err := writeStageFile(stage, ManifestMember, func(w io.Writer) error {
-		return json.NewEncoder(&ctxWriter{ctx: ctx, w: w}).Encode(m)
-	}); err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.stage_manifest", err)
-	}
-	if prepare != nil {
-		if err := ctx.Err(); err != nil {
-			return Manifest{}, diagnostic.Wrap("recovery.stage_prepare", err)
-		}
-		candidate, err := prepare(material.Config, destination)
-		if err != nil {
-			return Manifest{}, diagnostic.Wrap("recovery.stage_prepare", err)
-		}
-		if len(candidate) == 0 {
-			return Manifest{}, invalid("stage_prepare", "empty proposed configuration")
-		}
-		if err := writeStageFile(stage, CandidateConfigMember, func(w io.Writer) error {
-			_, err := (&ctxWriter{ctx: ctx, w: w}).Write(candidate)
-			return err
-		}); err != nil {
-			return Manifest{}, diagnostic.Wrap("recovery.stage_candidate", err)
-		}
-	}
-	for _, name := range []string{"tls", "."} {
-		if err := syncStageDirectory(stage, name); err != nil {
-			return Manifest{}, diagnostic.Wrap("recovery.stage_sync_directory", err)
-		}
+	if err := syncStageDirectory(stage, "."); err != nil {
+		return false, diagnostic.Wrap("recovery.stage_sync_directory", err)
 	}
 	if err := ctx.Err(); err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.stage_before_publication", err)
+		return false, diagnostic.Wrap("recovery.stage_before_publication", err)
 	}
 	fd := int(directory.Fd())
 	if err := unix.Renameat2(fd, tmp, fd, final, unix.RENAME_NOREPLACE); err != nil {
-		return Manifest{}, diagnostic.Wrap("recovery.stage_publish", err)
+		return false, diagnostic.Wrap("recovery.stage_publish", err)
 	}
 	published = true
 	if err := directory.Sync(); err != nil {
-		return m, diagnostic.WithDetail("recovery.stage_sync_parent", "publication_uncertain", "staging directory published; parent durability unconfirmed; inspect before retrying", err)
+		return true, diagnostic.WithDetail("recovery.stage_sync_parent", "publication_uncertain", "staging directory published; parent durability unconfirmed; inspect before retrying", err)
 	}
-	return m, nil
+	return true, nil
 }
 
 // Both the database stream and small members use exclusive private files,
