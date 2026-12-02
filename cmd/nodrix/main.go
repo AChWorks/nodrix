@@ -529,8 +529,17 @@ func main() {
 	// permissive umask for state, WAL or generated files.
 	syscall.Umask(0077)
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+	if len(os.Args) >= 2 && os.Args[1] == "recovery" {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		if err := runRecoveryCommand(ctx, os.Args[2:], os.Stdin, os.Stdout, os.Stderr); err != nil {
+			slog.Error("recovery stopped", diagnostic.Describe(err).Attrs()...)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: nodrix controller|agent|restore-network -config /absolute/path")
+		fmt.Fprintln(os.Stderr, "usage: nodrix controller|agent|restore-network -config /absolute/path | nodrix recovery")
 		os.Exit(2)
 	}
 	f := flag.NewFlagSet(os.Args[1], flag.ExitOnError)

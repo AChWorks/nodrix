@@ -324,8 +324,8 @@ def run_recovery_tests(source, lives, env, tests, packages):
         raise RuntimeError("native recovery integration exit=" + str(p.returncode))
 
 
-def scenario(mode, pg, preview_only=False, schedule_only=False, history_only=False, storage_only=False, management_only=False, writer_only=False):
-    management_only = management_only or writer_only
+def scenario(mode, pg, preview_only=False, schedule_only=False, history_only=False, storage_only=False, management_only=False, writer_only=False, operator_only=False):
+    management_only = management_only or writer_only or operator_only
     root = Path(tempfile.mkdtemp(prefix="nodrix-recovery-test-", dir="/tmp"))
     print("RECOVERY_FIXTURE_ROOT", mode, root, flush=True)
     lives = []
@@ -406,10 +406,13 @@ def scenario(mode, pg, preview_only=False, schedule_only=False, history_only=Fal
                 "NODRIX_TEST_RECOVERY_RESTORE_TLS_DSN", target_dsn)
             if "NODRIX_TEST_RECOVERY_PREVIEW_NATIVE_FILE" in target_env:
                 env["NODRIX_TEST_RECOVERY_PREVIEW_NATIVE_FILE"] = target_env["NODRIX_TEST_RECOVERY_PREVIEW_NATIVE_FILE"]
-            run_recovery_tests(target, lives, env, ["TestRestoredManagementObserve"], ["./internal/agent"])
+            if operator_only:
+                run_recovery_tests(target, lives, env, ["TestNativeRecoveryOperator"], ["./cmd/nodrix"])
+            else:
+                run_recovery_tests(target, lives, env, ["TestRestoredManagementObserve"], ["./internal/agent"])
             if interrupted:
                 raise fixture.FixtureInterrupted(interrupted)
-            print("RECOVERY_WRITER_ACCEPTANCE_PASS" if writer_only else "RECOVERY_MANAGEMENT_ACCEPTANCE_PASS", mode, flush=True)
+            print("RECOVERY_OPERATOR_ACCEPTANCE_PASS" if operator_only else "RECOVERY_WRITER_ACCEPTANCE_PASS" if writer_only else "RECOVERY_MANAGEMENT_ACCEPTANCE_PASS", mode, flush=True)
             return
         env = os.environ.copy()
         for key in ("NODRIX_TEST_RECOVERY_RESTORE_TLS_DSN", "NODRIX_TEST_RECOVERY_PREVIEW_TLS_DSN", "NODRIX_TEST_RECOVERY_PREVIEW_BAD_AUTH_DSN",
@@ -522,11 +525,14 @@ def main():
                        help="qualify restored management evidence with source cluster removed")
     scope.add_argument("--writer-only", action="store_true",
                        help="qualify explicitly selected writer handover after native source-unavailable restore")
+    scope.add_argument("--operator-only", action="store_true",
+                       help="qualify the local recovery commands on a native source-unavailable fixture")
     args = parser.parse_args()
     pg = Path(checked("pg_config", "--bindir").decode().strip())
     for mode in ("socket", "tls") if args.source == "both" else (args.source,):
-        scenario(mode, pg, args.preview_only, args.schedule_only, args.history_only, args.storage_only, args.management_only, args.writer_only)
-    print("RECOVERY_WRITER_ACCEPTANCE_COMPLETE" if args.writer_only else
+        scenario(mode, pg, args.preview_only, args.schedule_only, args.history_only, args.storage_only, args.management_only, args.writer_only, args.operator_only)
+    print("RECOVERY_OPERATOR_ACCEPTANCE_COMPLETE" if args.operator_only else
+          "RECOVERY_WRITER_ACCEPTANCE_COMPLETE" if args.writer_only else
           "RECOVERY_MANAGEMENT_ACCEPTANCE_COMPLETE" if args.management_only else
           "DATABASE_STORAGE_ACCEPTANCE_COMPLETE" if args.storage_only else
           "RECOVERY_HISTORY_ACCEPTANCE_COMPLETE" if args.history_only else
