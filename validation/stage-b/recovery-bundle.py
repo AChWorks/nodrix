@@ -324,7 +324,7 @@ def run_recovery_tests(source, lives, env, tests, packages):
         raise RuntimeError("native recovery integration exit=" + str(p.returncode))
 
 
-def scenario(mode, pg, preview_only=False, schedule_only=False, history_only=False):
+def scenario(mode, pg, preview_only=False, schedule_only=False, history_only=False, storage_only=False):
     root = Path(tempfile.mkdtemp(prefix="nodrix-recovery-test-", dir="/tmp"))
     print("RECOVERY_FIXTURE_ROOT", mode, root, flush=True)
     lives = []
@@ -340,9 +340,17 @@ def scenario(mode, pg, preview_only=False, schedule_only=False, history_only=Fal
     old_term = signal.signal(signal.SIGTERM, interrupt)
     old_int = signal.signal(signal.SIGINT, interrupt)
     try:
-        source, source_dsn, profile, _, _ = setup(root, lives, pg, "source", mode, schedule=not preview_only, history=not preview_only and not schedule_only)
+        source, source_dsn, profile, _, _ = setup(root, lives, pg, "source", mode, schedule=not preview_only and not storage_only, history=not preview_only and not schedule_only and not storage_only)
         if interrupted:
             raise fixture.FixtureInterrupted(interrupted)
+        if storage_only:
+            env = os.environ.copy()
+            env["NODRIX_TEST_STORAGE_DSN"] = source_dsn
+            run_recovery_tests(source, lives, env, ["TestNativeControllerStorageInspection"], ["./internal/controller"])
+            if interrupted:
+                raise fixture.FixtureInterrupted(interrupted)
+            print("DATABASE_STORAGE_ACCEPTANCE_PASS", mode, flush=True)
+            return
         if schedule_only:
             env = os.environ.copy()
             env["NODRIX_TEST_RECOVERY_SCHEDULE_DSN"] = source_dsn.replace(
@@ -467,11 +475,14 @@ def main():
                        help="qualify scheduled native backup and Controller restart without repeating restore")
     scope.add_argument("--history-only", action="store_true",
                        help="qualify native history scope, real intake/pruning and scheduled backup")
+    scope.add_argument("--storage-only", action="store_true",
+                       help="qualify native read-only database storage observation")
     args = parser.parse_args()
     pg = Path(checked("pg_config", "--bindir").decode().strip())
     for mode in ("socket", "tls") if args.source == "both" else (args.source,):
-        scenario(mode, pg, args.preview_only, args.schedule_only, args.history_only)
-    print("RECOVERY_HISTORY_ACCEPTANCE_COMPLETE" if args.history_only else
+        scenario(mode, pg, args.preview_only, args.schedule_only, args.history_only, args.storage_only)
+    print("DATABASE_STORAGE_ACCEPTANCE_COMPLETE" if args.storage_only else
+          "RECOVERY_HISTORY_ACCEPTANCE_COMPLETE" if args.history_only else
           "RECOVERY_SCHEDULE_ACCEPTANCE_COMPLETE" if args.schedule_only else
           "RECOVERY_PREVIEW_ACCEPTANCE_COMPLETE" if args.preview_only else "RECOVERY_ACCEPTANCE_COMPLETE", flush=True)
 
