@@ -30,11 +30,15 @@ type BackupSchedule struct {
 	Native            NativeDumpProfile
 	HistoryScope      recovery.BackupHistoryScope
 	References        []recovery.ExternalReference
+	Deliveries        []BackupDeliverySelection
 }
 
 func (p BackupSchedule) Validate() error {
 	if p.ID == "" || p.Catalog == "" || p.Interval <= 0 || p.Timeout < 0 {
 		return errors.New("backup schedule needs an ID, catalog, positive interval and optional nonnegative timeout")
+	}
+	if !validDeliverySelections(p.Deliveries) {
+		return errors.New("invalid backup delivery selections")
 	}
 	if !p.HistoryScope.Valid() {
 		return errors.New("unsupported backup history scope")
@@ -89,14 +93,15 @@ func backupScheduleWait(ctx context.Context, delay time.Duration) bool {
 }
 
 // RunBackupSchedule operates on the already loaded configuration/trust
-// generation and Store. No delivery, deletion, automatic restoration or
+// generation and Store. Delivery selections are recorded, but the independent
+// configured delivery worker owns transfer. No deletion, automatic restoration or
 // catch-up burst is implied. The Controller owns a single worker per
 // configured schedule; schedules in independently managed processes are
 // not a distributed singleton. A new invocation always has a new ID.
 func (s *Store) RunBackupSchedule(ctx context.Context, p BackupSchedule, material recovery.Material) {
 	material.References = p.References
 	runBackupSchedule(ctx, p, func(ctx context.Context) (BackupEntry, error) {
-		return s.createScheduledCatalogBackup(ctx, p.Catalog, p.ID, material, BackupOptions{Native: p.Native, HistoryScope: p.HistoryScope})
+		return s.createScheduledCatalogBackup(ctx, p.Catalog, p.ID, material, BackupOptions{Native: p.Native, HistoryScope: p.HistoryScope}, p.Deliveries...)
 	})
 }
 

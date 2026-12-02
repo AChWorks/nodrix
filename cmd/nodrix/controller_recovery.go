@@ -74,8 +74,9 @@ type controllerRestoreBinding struct {
 	LocalOwners         []uint32
 	// Backup schedules and retention contain deployment-specific local paths. A proposed
 	// replacement must select its policies independently of archived paths.
-	BackupSchedules json.RawMessage
-	BackupRetention json.RawMessage
+	BackupSchedules  json.RawMessage
+	BackupDeliveries json.RawMessage
+	BackupRetention  json.RawMessage
 	// Nil reuses staged original TLS. An explicit replacement is chosen
 	// independently; staging writes only the proposal, never these paths.
 	TLS *tlsFiles
@@ -89,6 +90,7 @@ func prepareControllerRestoreConfig(original []byte, directory string, binding c
 	c.DSN, c.Listen, c.Socket = binding.DSN, binding.Listen, binding.Socket
 	c.LocalOwners = binding.LocalOwners
 	c.BackupSchedules = binding.BackupSchedules
+	c.BackupDeliveries = binding.BackupDeliveries
 	c.BackupRetention = binding.BackupRetention
 	if binding.TLS == nil {
 		c.TLS.Cert = filepath.Join(directory, recovery.CertMember)

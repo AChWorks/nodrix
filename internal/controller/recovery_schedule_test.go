@@ -2,9 +2,11 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -231,6 +233,123 @@ func TestBackupScheduleCorruptCompletion(t *testing.T) {
 				t.Fatal("admitted schedule restart cadence lost", delay, regressed)
 			}
 			readDownload(t, ctx, dir, entry.ID)
+		})
+	}
+}
+
+// Publish the real immutable events just after each selected observation.
+// In particular, publishing after a missing schedule read used to let the
+// later plan read manufacture a false invalid-plan diagnosis.
+func TestBackupScheduleDeliveryPlanConcurrentPublication(t *testing.T) {
+	for _, tc := range []struct {
+		after                  string
+		wantSchedule, wantPlan bool
+	}{
+		{recoveryOperationResult, true, true},
+		{backupDeliveryPlanMember, true, false},
+		{backupScheduleMember, false, false},
+	} {
+		t.Run(tc.after, func(t *testing.T) {
+			ctx := context.Background()
+			dir := t.TempDir()
+			id := diagnostic.NewRequestID()
+			j, err := createRecoveryOperationJournal(backupDirectory(dir, id), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer j.root.Close()
+			schedule := BackupScheduleAttempt{ID: id, ScheduleID: "nightly", At: j.start.CreatedAt}
+			plan := BackupScheduleDeliveryPlan{BackupID: id, ScheduleID: schedule.ScheduleID,
+				Selections: []BackupDeliverySelection{{ID: "route", Destination: TelegramDestinationEvidence{Server: "https://fixture.invalid", ChatID: "-1"}}}}
+			published := false
+			observed := readBackupEntryRecords(id, func(name string, v any) (bool, error) {
+				ok, err := readRecoveryOperationEvent(j.root, name, v)
+				if err != nil || name != tc.after {
+					return ok, err
+				}
+				if ok || published {
+					t.Fatal("fixture expected a missing event before publication")
+				}
+				if err := j.publish(backupScheduleMember, schedule); err != nil {
+					t.Fatal(err)
+				}
+				if err := j.publish(backupDeliveryPlanMember, plan); err != nil {
+					t.Fatal(err)
+				}
+				r, err := catalogFixture(t)(ctx, filepath.Join(backupDirectory(dir, id), backupArchive))
+				if err != nil {
+					t.Fatal(err)
+				}
+				artifact := artifactSummary(r)
+				if err := j.publish(recoveryOperationResult, BackupCompletion{ID: id, At: time.Now().UTC(), State: BackupCompleted, Artifact: &artifact}); err != nil {
+					t.Fatal(err)
+				}
+				published = true
+				return ok, err
+			})
+			if !published || observed.State != BackupOutcomeUnknown || observed.Completion != nil ||
+				observed.ScheduleFailure != nil || observed.DeliveryPlanFailure != nil || observed.RecordFailure != nil ||
+				(observed.Schedule != nil) != tc.wantSchedule || (observed.DeliveryPlan != nil) != tc.wantPlan {
+				t.Fatalf("inconsistent observation across publication: %+v", observed)
+			}
+			if observed.Schedule != nil && *observed.Schedule != schedule || observed.DeliveryPlan != nil && !reflect.DeepEqual(*observed.DeliveryPlan, plan) {
+				t.Fatal("observed immutable attribution differs")
+			}
+			terminal := assertCatalogEntry(t, readCatalog(t, dir), id)
+			if terminal.State != BackupCompleted || terminal.Completion == nil || terminal.Schedule == nil || *terminal.Schedule != schedule ||
+				terminal.DeliveryPlan == nil || !reflect.DeepEqual(*terminal.DeliveryPlan, plan) ||
+				terminal.RecordFailure != nil || terminal.ScheduleFailure != nil || terminal.DeliveryPlanFailure != nil {
+				t.Fatalf("terminal attribution not retained: %+v", terminal)
+			}
+		})
+	}
+}
+
+func TestBackupScheduleDeliveryPlanInvalidEvidence(t *testing.T) {
+	for _, tc := range []string{"corrupt plan", "wrong backup", "wrong schedule", "missing schedule", "corrupt schedule", "legacy absent plan"} {
+		t.Run(tc, func(t *testing.T) {
+			ctx := context.Background()
+			dir := t.TempDir()
+			s := BackupDeliverySelection{ID: "route", Destination: TelegramDestinationEvidence{Server: "https://fixture.invalid", ChatID: "-1"}}
+			b, err := createCatalogBackupForSchedule(ctx, dir, "nightly", catalogFixture(t), s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			base := backupDirectory(dir, b.ID)
+			path := filepath.Join(base, backupDeliveryPlanMember)
+			plan := *b.DeliveryPlan
+			switch tc {
+			case "corrupt plan":
+				err = os.WriteFile(path, []byte("invalid"), 0600)
+			case "wrong backup", "wrong schedule":
+				if tc == "wrong backup" {
+					plan.BackupID = diagnostic.NewRequestID()
+				} else {
+					plan.ScheduleID = "other"
+				}
+				raw, encodeErr := json.Marshal(plan)
+				if encodeErr != nil {
+					t.Fatal(encodeErr)
+				}
+				err = os.WriteFile(path, raw, 0600)
+			case "missing schedule":
+				err = os.Remove(filepath.Join(base, backupScheduleMember))
+			case "corrupt schedule":
+				err = os.WriteFile(filepath.Join(base, backupScheduleMember), []byte("invalid"), 0600)
+			case "legacy absent plan":
+				err = os.Remove(path)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := assertCatalogEntry(t, readCatalog(t, dir), b.ID)
+			scheduleValid := tc != "missing schedule" && tc != "corrupt schedule"
+			if got.State != BackupCompleted || !reflect.DeepEqual(got.Completion, b.Completion) ||
+				got.RecordFailure != nil || (got.Schedule != nil) != scheduleValid ||
+				(got.ScheduleFailure != nil) != (tc == "corrupt schedule") ||
+				got.DeliveryPlan != nil || (got.DeliveryPlanFailure != nil) != (tc != "legacy absent plan") {
+				t.Fatalf("independent evidence incorrectly classified: %+v", got)
+			}
 		})
 	}
 }

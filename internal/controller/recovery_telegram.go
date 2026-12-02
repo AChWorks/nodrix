@@ -65,27 +65,44 @@ func telegramFailure(stage, class, detail string, err error) error {
 	return diagnostic.WithDetail("recovery.telegram."+stage, class, detail, err)
 }
 
-func telegramRequestDestination(d TelegramBackupDestination) (string, TelegramDestinationEvidence, error) {
-	base := d.BaseURL
+func telegramRequestBase(base, token string) (*url.URL, *int64, error) {
 	if base == "" {
 		base = "https://api.telegram.org"
 	}
 	u, err := url.Parse(base)
-	if err != nil || u == nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") ||
-		d.BotToken == "" || d.ChatID == "" {
-		return "", TelegramDestinationEvidence{}, telegramFailure("destination", "configuration", "select a valid Bot API base URL, bot token and chat", errors.New("invalid Telegram destination"))
+	if err != nil || u == nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || token == "" {
+		return nil, nil, telegramFailure("destination", "configuration", "select a valid Bot API base URL and bot token", errors.New("invalid Telegram connection"))
 	}
-	e := TelegramDestinationEvidence{Server: u.Scheme + "://" + u.Host, ChatID: d.ChatID,
-		MessageThreadID: d.MessageThreadID, DirectMessagesTopicID: d.DirectMessagesTopicID}
-	// The conventional numeric bot ID before the token separator is
-	// nonsecret. Do not treat an unrecognized token prefix as identity.
-	if prefix, _, ok := strings.Cut(d.BotToken, ":"); ok {
+	var botID *int64
+	if prefix, _, ok := strings.Cut(token, ":"); ok {
 		if id, err := strconv.ParseInt(prefix, 10, 64); err == nil && id > 0 {
-			e.BotID = &id
+			botID = &id
 		}
 	}
-	endpoint := u.JoinPath("bot"+url.PathEscape(d.BotToken), "sendDocument").String()
-	return endpoint, e, nil
+	return u, botID, nil
+}
+
+func telegramRequestDestination(d TelegramBackupDestination) (string, TelegramDestinationEvidence, error) {
+	u, botID, err := telegramRequestBase(d.BaseURL, d.BotToken)
+	if err != nil {
+		return "", TelegramDestinationEvidence{}, err
+	}
+	if d.ChatID == "" {
+		return "", TelegramDestinationEvidence{}, telegramFailure("destination", "configuration", "select a Telegram chat", errors.New("invalid Telegram destination"))
+	}
+	e := TelegramDestinationEvidence{Server: u.Scheme + "://" + u.Host, BotID: botID, ChatID: d.ChatID,
+		MessageThreadID: d.MessageThreadID, DirectMessagesTopicID: d.DirectMessagesTopicID}
+	return u.JoinPath("bot"+url.PathEscape(d.BotToken), "sendDocument").String(), e, nil
+}
+
+// Use only the independently configured credential-bearing origin/route.
+func telegramHTTPClient(client *http.Client) *http.Client {
+	if client == nil {
+		client = http.DefaultClient
+	}
+	transport := *client
+	transport.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &transport
 }
 
 type telegramUploadDigest struct {
@@ -211,13 +228,7 @@ func sendTelegramBackup(ctx context.Context, client *http.Client, endpoint strin
 		req.ContentLength = int64(artifact.Bytes) + int64(len(frame))
 	}
 	req.Header.Set("Content-Type", w.FormDataContentType())
-	if client == nil {
-		client = http.DefaultClient
-	}
-	transport := *client
-	// Do not forward a credential-bearing URL or private archive to a
-	// location that the caller did not select. Configure the final URL.
-	transport.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	transport := telegramHTTPClient(client)
 	if err := ctx.Err(); err != nil {
 		return r, diagnostic.Wrap("recovery.telegram.send", err)
 	}
