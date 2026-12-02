@@ -79,6 +79,8 @@ type BackupCompletion struct {
 type BackupEntry struct {
 	ID              string                  `json:"id"`
 	Start           *RecoveryOperationStart `json:"start,omitempty"`
+	Schedule        *BackupScheduleAttempt  `json:"schedule,omitempty"`
+	ScheduleFailure *BackupFailure          `json:"schedule_failure,omitempty"`
 	Completion      *BackupCompletion       `json:"completion,omitempty"`
 	State           string                  `json:"state"`
 	ArtifactState   string                  `json:"artifact_state"`
@@ -138,12 +140,20 @@ func validBackupCompletion(id string, c BackupCompletion) bool {
 // invocation creates its own record and artifact. No DB schema, delivery,
 // scheduler, automatic retention or public UI/API is introduced here.
 func (s *Store) CreateCatalogBackup(ctx context.Context, catalog string, material recovery.Material, profile NativeDumpProfile) (BackupEntry, error) {
-	return createCatalogBackup(ctx, catalog, func(ctx context.Context, path string) (recovery.ArchiveReceipt, error) {
+	return s.createScheduledCatalogBackup(ctx, catalog, "", material, profile)
+}
+
+func (s *Store) createScheduledCatalogBackup(ctx context.Context, catalog, scheduleID string, material recovery.Material, profile NativeDumpProfile) (BackupEntry, error) {
+	return createCatalogBackupForSchedule(ctx, catalog, scheduleID, func(ctx context.Context, path string) (recovery.ArchiveReceipt, error) {
 		return s.createRecoveryBundleWithReceipt(ctx, path, material, profile)
 	})
 }
 
 func createCatalogBackup(ctx context.Context, catalog string, create func(context.Context, string) (recovery.ArchiveReceipt, error)) (BackupEntry, error) {
+	return createCatalogBackupForSchedule(ctx, catalog, "", create)
+}
+
+func createCatalogBackupForSchedule(ctx context.Context, catalog, scheduleID string, create func(context.Context, string) (recovery.ArchiveReceipt, error)) (BackupEntry, error) {
 	if catalog == "" {
 		return BackupEntry{}, backupInvalid("path", "explicit backup catalog directory required")
 	}
@@ -161,6 +171,12 @@ func createCatalogBackup(ctx context.Context, catalog string, create func(contex
 		return entry, err
 	}
 	defer j.root.Close()
+	if scheduleID != "" {
+		attempt := BackupScheduleAttempt{ID: id, ScheduleID: scheduleID, At: j.start.CreatedAt}
+		if err := j.publish(backupScheduleMember, attempt); err != nil {
+			return readBackupEntry(j.root, id), err
+		}
+	}
 	r, createErr := create(ctx, filepath.Join(path, backupArchive))
 	completion := BackupCompletion{ID: id, At: time.Now().UTC(), State: BackupFailed}
 	// Only the trusted publisher can supply a receipt; the native
@@ -241,6 +257,16 @@ func readBackupEntry(root *os.Root, id string) (e BackupEntry) {
 		return invalidRecord(backupInvalid("record", "invalid backup start record"))
 	}
 	e.Start = &start
+	var scheduled BackupScheduleAttempt
+	if ok, err := readRecoveryOperationEvent(root, backupScheduleMember, &scheduled); err != nil {
+		e.ScheduleFailure = backupFailure(err)
+	} else if ok {
+		if scheduled.ID != id || scheduled.ScheduleID == "" || !scheduled.At.Equal(start.CreatedAt) {
+			e.ScheduleFailure = backupFailure(backupInvalid("schedule", "invalid backup schedule attempt"))
+		} else {
+			e.Schedule = &scheduled
+		}
+	}
 	var c BackupCompletion
 	ok, err = readRecoveryOperationEvent(root, recoveryOperationResult, &c)
 	if err != nil {
