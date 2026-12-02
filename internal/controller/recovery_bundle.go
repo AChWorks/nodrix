@@ -523,7 +523,7 @@ func (w *customDumpWriter) Write(p []byte) (int, error) {
 	if err != nil {
 		w.failure = err
 	} else if written != len(p) {
-		w.failure = diagnostic.Known("recovery.native_archive_write", "incomplete_io", io.ErrShortWrite)
+		w.failure = diagnostic.Wrap("recovery.native_archive_write", io.ErrShortWrite)
 	}
 	return written, w.failure
 }

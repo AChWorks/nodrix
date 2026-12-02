@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"syscall"
 	"testing"
@@ -75,6 +76,9 @@ func TestDiagnosticClasses(t *testing.T) {
 		{&pgconn.PgError{Code: "ZZ999"}, "database", "PostgreSQL rejected the operation", "ZZ999"},
 		{&pgconn.PgError{Code: "unsafe raw code"}, "database", "PostgreSQL rejected the operation", ""},
 		{syscall.ECONNREFUSED, "system", "connection refused", ""},
+		{io.ErrShortWrite, "incomplete_io", "short write", ""},
+		{fmt.Errorf("fixture-secret: %w", io.ErrShortWrite), "incomplete_io", "short write", ""},
+		{errors.Join(io.ErrShortWrite, syscall.ENOSPC), "system", "no space left on device", ""},
 		{x509.UnknownAuthorityError{}, "tls_verification", "certificate authority not trusted", ""},
 		{&json.SyntaxError{Offset: 42}, "invalid_json", "invalid JSON at byte 42", ""},
 	}

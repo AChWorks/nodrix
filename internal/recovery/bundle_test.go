@@ -123,6 +123,18 @@ func TestRecoveryBundleFailureDoesNotPublish(t *testing.T) {
 			w.Write([]byte("partial"))
 			return errors.New("fixture native failure")
 		}},
+		{"short_write", func(_ context.Context, _ context.CancelFunc, w io.Writer) error {
+			if _, err := w.Write([]byte("partial")); err != nil {
+				return err
+			}
+			return io.ErrShortWrite
+		}},
+		{"wrapped_short_write", func(_ context.Context, _ context.CancelFunc, w io.Writer) error {
+			if _, err := w.Write([]byte("partial")); err != nil {
+				return err
+			}
+			return &os.PathError{Op: "write", Path: "fixture-private-path", Err: io.ErrShortWrite}
+		}},
 		{"empty_dump", func(context.Context, context.CancelFunc, io.Writer) error { return nil }},
 		{"canceled_after_write", func(_ context.Context, cancel context.CancelFunc, w io.Writer) error {
 			w.Write([]byte("partial"))

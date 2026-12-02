@@ -60,11 +60,36 @@ func TestNativeDumpOutputFailure(t *testing.T) {
 		})
 	}
 	ctx := context.Background()
-	err := runNativeDumpCommand(ctx, exec.CommandContext(ctx, "sh", "-c", "printf PGDMPfixture"), dumpTestWriter(func([]byte) (int, error) { return 0, nil }))
-	if d := diagnostic.Describe(err); !errors.Is(err, io.ErrShortWrite) || d.Class != "incomplete_io" {
-		t.Fatalf("short archive write was not identified: %+v", d)
+	wrappedShort := &os.PathError{Op: "write", Path: secret, Err: io.ErrShortWrite}
+	partialStorage := &os.PathError{Op: "write", Path: secret, Err: syscall.ENOSPC}
+	shortNil := dumpTestWriter(func(p []byte) (int, error) { return len(p) - 1, nil })
+	for _, tc := range []struct {
+		name         string
+		writer       io.Writer
+		want         error
+		original     error
+		class, cause string
+	}{
+		{"short_nil", shortNil, io.ErrShortWrite, nil, "incomplete_io", "short write"},
+		{"short_explicit", dumpTestWriter(func(p []byte) (int, error) { return len(p) - 1, io.ErrShortWrite }), io.ErrShortWrite, nil, "incomplete_io", "short write"},
+		{"short_wrapped", dumpTestWriter(func(p []byte) (int, error) { return len(p) - 1, wrappedShort }), io.ErrShortWrite, wrappedShort, "incomplete_io", "short write"},
+		{"short_multiwriter", io.MultiWriter(io.Discard, shortNil), io.ErrShortWrite, nil, "incomplete_io", "short write"},
+		{"partial_storage_error", dumpTestWriter(func(p []byte) (int, error) { return len(p) - 1, partialStorage }), syscall.ENOSPC, partialStorage, "system", syscall.ENOSPC.Error()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.CommandContext(ctx, "sh", "-c", "printf PGDMPfixture; printf fixture-private-path >&2; exit 23")
+			err := runNativeDumpCommand(ctx, cmd, tc.writer)
+			d := diagnostic.Describe(err)
+			var exit *exec.ExitError
+			if !errors.Is(err, tc.want) || (tc.original != nil && !errors.Is(err, tc.original)) ||
+				!errors.As(err, &exit) || exit.ExitCode() != 23 ||
+				!strings.HasPrefix(d.Stage, "recovery.pg_dump_output") || d.Class != tc.class || d.Cause != tc.cause ||
+				strings.Contains(err.Error(), secret) || strings.Contains(d.String(), secret) || !strings.Contains(string(exit.Stderr), secret) {
+				t.Fatalf("lost short-write or specific storage cause, redaction or secondary child evidence: %+v", d)
+			}
+		})
 	}
-	err = runNativeDumpCommand(ctx, exec.CommandContext(ctx, "sh", "-c", "printf invalid; exit 23"), io.Discard)
+	err := runNativeDumpCommand(ctx, exec.CommandContext(ctx, "sh", "-c", "printf invalid; exit 23"), io.Discard)
 	if d := diagnostic.Describe(err); d.Class != "native_tool" || !strings.Contains(d.Stage, "recovery.pg_dump_format") {
 		t.Fatalf("invalid native format was hidden by child exit: %+v", d)
 	}
