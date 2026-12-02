@@ -280,7 +280,13 @@ AND wait_event_type='Lock' AND query_start >= $1 AND query LIKE 'SELECT stream,s
 	if _, err = hold.Exec(ctx, "DELETE FROM telemetry_observations WHERE node=$1 AND epoch=$2 AND stream=$3 AND sequence=$4", b.id, "epoch-a", p2.Stream, p2.Sequence); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = hold.Exec(ctx, "UPDATE telemetry_streams SET pruned_count=pruned_count+1,last_pruned_at=clock_timestamp() WHERE node=$1 AND epoch=$2 AND stream=$3", b.id, "epoch-a", p2.Stream); err != nil {
+	// This coordinated SQL fixture models an ordinary retention commit.
+	// Unlike compact backup omission, pruning the accepted head also
+	// removes its independent retry proof in the same transaction.
+	if _, err = hold.Exec(ctx, `UPDATE telemetry_streams SET pruned_count=pruned_count+1,last_pruned_at=clock_timestamp(),
+ retained_head_sha256=CASE WHEN accepted_sequence=$4 THEN NULL ELSE retained_head_sha256 END,
+ retained_head_sequence=CASE WHEN accepted_sequence=$4 THEN NULL ELSE retained_head_sequence END
+WHERE node=$1 AND epoch=$2 AND stream=$3`, b.id, "epoch-a", p2.Stream, p2.Sequence); err != nil {
 		t.Fatal(err)
 	}
 	if err = hold.Commit(ctx); err != nil {

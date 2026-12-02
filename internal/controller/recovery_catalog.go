@@ -42,12 +42,13 @@ const (
 // No database credentials, archived paths, locator or full manifest enter
 // the catalog. SHA256 binds the entire file, not just its named members.
 type BackupArtifact struct {
-	FormatVersion int       `json:"format_version"`
-	DatabaseScope string    `json:"database_scope"`
-	SnapshotAt    time.Time `json:"snapshot_at"`
-	SchemaVersion int       `json:"schema_version"`
-	Bytes         uint64    `json:"bytes"`
-	SHA256        string    `json:"sha256"`
+	FormatVersion                int       `json:"format_version"`
+	DatabaseScope                string    `json:"database_scope"`
+	OmittedTelemetryObservations int64     `json:"omitted_telemetry_observations,omitempty"`
+	SnapshotAt                   time.Time `json:"snapshot_at"`
+	SchemaVersion                int       `json:"schema_version"`
+	Bytes                        uint64    `json:"bytes"`
+	SHA256                       string    `json:"sha256"`
 }
 
 type BackupFailure struct {
@@ -107,14 +108,20 @@ func backupDirectory(catalog, id string) string {
 }
 
 func artifactSummary(r recovery.ArchiveReceipt) BackupArtifact {
+	var omitted int64
+	if r.Manifest.Snapshot.OmittedTelemetryObservations != nil {
+		omitted = *r.Manifest.Snapshot.OmittedTelemetryObservations
+	}
 	return BackupArtifact{FormatVersion: r.Manifest.Version, DatabaseScope: r.Manifest.DatabaseScope,
-		SnapshotAt: r.Manifest.Snapshot.StartedAt, SchemaVersion: r.Manifest.Snapshot.SchemaVersion,
+		OmittedTelemetryObservations: omitted, SnapshotAt: r.Manifest.Snapshot.StartedAt, SchemaVersion: r.Manifest.Snapshot.SchemaVersion,
 		Bytes: r.Bytes, SHA256: r.SHA256}
 }
 
 func validBackupArtifact(a *BackupArtifact) bool {
 	return a != nil && a.FormatVersion > 0 && a.DatabaseScope != "" && !a.SnapshotAt.IsZero() &&
-		a.SchemaVersion > 0 && a.Bytes > 0 && protocol.ValidDigest(a.SHA256)
+		a.SchemaVersion > 0 && a.Bytes > 0 && protocol.ValidDigest(a.SHA256) && a.OmittedTelemetryObservations >= 0 &&
+		(a.FormatVersion == recovery.HistoryFormatVersion) == (a.DatabaseScope == string(recovery.WithoutTelemetryHistory)) &&
+		(a.OmittedTelemetryObservations == 0 || a.DatabaseScope == string(recovery.WithoutTelemetryHistory))
 }
 
 func validBackupCompletion(id string, c BackupCompletion) bool {
@@ -139,13 +146,13 @@ func validBackupCompletion(id string, c BackupCompletion) bool {
 // is an independently chosen, existing protected local directory. Each
 // invocation creates its own record and artifact. No DB schema, delivery,
 // scheduler, automatic retention or public UI/API is introduced here.
-func (s *Store) CreateCatalogBackup(ctx context.Context, catalog string, material recovery.Material, profile NativeDumpProfile) (BackupEntry, error) {
-	return s.createScheduledCatalogBackup(ctx, catalog, "", material, profile)
+func (s *Store) CreateCatalogBackup(ctx context.Context, catalog string, material recovery.Material, options BackupOptions) (BackupEntry, error) {
+	return s.createScheduledCatalogBackup(ctx, catalog, "", material, options)
 }
 
-func (s *Store) createScheduledCatalogBackup(ctx context.Context, catalog, scheduleID string, material recovery.Material, profile NativeDumpProfile) (BackupEntry, error) {
+func (s *Store) createScheduledCatalogBackup(ctx context.Context, catalog, scheduleID string, material recovery.Material, options BackupOptions) (BackupEntry, error) {
 	return createCatalogBackupForSchedule(ctx, catalog, scheduleID, func(ctx context.Context, path string) (recovery.ArchiveReceipt, error) {
-		return s.createRecoveryBundleWithReceipt(ctx, path, material, profile)
+		return s.createRecoveryBundleWithReceipt(ctx, path, material, options)
 	})
 }
 

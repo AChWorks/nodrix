@@ -29,11 +29,12 @@ func TestOptionalBackupSchedulesConfig(t *testing.T) {
 		{"omitted", "", 0, false},
 		{"null", "null", 0, false},
 		{"empty", "[]", 0, false},
-		{"valid", `[{"id":"nightly","catalog":"/fixture/a","interval":"1h","timeout":"20m","native":{"service":"fixture","service_file":"/fixture/service"},"references":[{"scope":"database_connection","locator":"private-fixture"}]},{"id":"weekly","catalog":"/fixture/b","interval":"168h","references":[]}]`, 2, false},
+		{"valid", `[{"id":"nightly","catalog":"/fixture/a","interval":"1h","timeout":"20m","native":{"service":"fixture","service_file":"/fixture/service"},"references":[{"scope":"database_connection","locator":"private-fixture"}]},{"id":"weekly","catalog":"/fixture/b","interval":"168h","history_scope":"without_telemetry_history","references":[]}]`, 2, false},
 		{"duplicate", `[{"id":"same","catalog":"/fixture/a","interval":"1h"},{"id":"same","catalog":"/fixture/b","interval":"1h"}]`, 0, true},
 		{"zero", `[{"id":"a","catalog":"/fixture/a","interval":"0s"}]`, 0, true},
 		{"timeout", `[{"id":"a","catalog":"/fixture/a","interval":"1h","timeout":"-1s"}]`, 0, true},
 		{"unknown", `[{"id":"a","catalog":"/fixture/a","interval":"1h","typo":"private-fixture"}]`, 0, true},
+		{"invalid-history-scope", `[{"id":"a","catalog":"/fixture/a","interval":"1h","history_scope":"private-fixture"}]`, 0, true},
 		{"invalid-duration", `[{"id":"a","catalog":"/fixture/a","interval":"private-fixture"}]`, 0, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -56,7 +57,7 @@ func TestOptionalBackupSchedulesConfig(t *testing.T) {
 				a, b := schedules[0], schedules[1]
 				if a.Interval != time.Hour || a.Timeout != 20*time.Minute || a.Native.Service != "fixture" ||
 					a.Native.ServiceFile != "/fixture/service" || len(a.References) != 1 ||
-					b.Interval != 168*time.Hour || b.Timeout != 0 || b.References == nil || len(b.References) != 0 {
+					b.Interval != 168*time.Hour || b.Timeout != 0 || b.HistoryScope != recovery.WithoutTelemetryHistory || a.HistoryScope != "" || b.References == nil || len(b.References) != 0 {
 					t.Fatal("schedule configuration changed")
 				}
 			}
@@ -127,7 +128,8 @@ func TestNativeControllerBackupSchedule(t *testing.T) {
 	})
 	socket, catalog, failedCatalog := filepath.Join(dir, "controller.sock"), filepath.Join(dir, "backup"), filepath.Join(dir, "failed")
 	retentionCatalog := filepath.Join(dir, "retention")
-	for _, d := range []string{catalog, failedCatalog, retentionCatalog} {
+	compactCatalog := filepath.Join(dir, "compact")
+	for _, d := range []string{catalog, failedCatalog, retentionCatalog, compactCatalog} {
 		if err := os.Mkdir(d, 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -147,6 +149,7 @@ func TestNativeControllerBackupSchedule(t *testing.T) {
 		map[string]any{"id": "successful", "catalog": catalog, "interval": "1h", "timeout": "20s", "native": native,
 			"references": []any{map[string]any{"scope": "database_connection", "locator": "fixture-private-reference"}}},
 		map[string]any{"id": "failed", "catalog": failedCatalog, "interval": "1h", "native": map[string]any{"executable": filepath.Join(dir, "missing-pg-dump")}},
+		map[string]any{"id": "compact", "catalog": compactCatalog, "interval": "1h", "native": native, "history_scope": "without_telemetry_history"},
 	}
 	// Independently selected fixture-only deletion policy. It must never
 	// alter the separate successful schedule's catalog.
@@ -163,7 +166,7 @@ func TestNativeControllerBackupSchedule(t *testing.T) {
 		t.Fatal("open private seed runtime", err)
 	}
 	profile := controller.NativeDumpProfile{Service: os.Getenv("NODRIX_TEST_RECOVERY_NATIVE_SERVICE"), ServiceFile: os.Getenv("NODRIX_TEST_RECOVERY_NATIVE_SERVICE_FILE")}
-	seed, err := runtime.createCatalogBackup(ctx, retentionCatalog, profile)
+	seed, err := runtime.createCatalogBackup(ctx, retentionCatalog, controller.BackupOptions{Native: profile})
 	runtime.store.Close()
 	if err != nil || seed.State != controller.BackupCompleted {
 		t.Fatal("seed native backup", err)
@@ -251,6 +254,17 @@ func TestNativeControllerBackupSchedule(t *testing.T) {
 	register("scheduled-before-stop", "a")
 	success := waitEntry(catalog, "successful", controller.BackupCompleted)
 	failed := waitEntry(failedCatalog, "failed", controller.BackupFailed)
+	compact := waitEntry(compactCatalog, "compact", controller.BackupCompleted)
+	compactFile, _, compactArtifact, err := controller.OpenCatalogBackup(ctx, compactCatalog, compact.ID)
+	if err != nil {
+		t.Fatal("compact scheduled artifact", err)
+	}
+	m, err := recovery.VerifyArchiveFile(ctx, compactFile)
+	compactFile.Close()
+	if err != nil || compactArtifact.FormatVersion != recovery.HistoryFormatVersion ||
+		m.DatabaseScope != string(recovery.WithoutTelemetryHistory) || m.Snapshot.OmittedTelemetryObservations == nil || *m.Snapshot.OmittedTelemetryObservations != 0 {
+		t.Fatal("scheduled compact scope did not reach native artifact", err)
+	}
 	if failed.Completion == nil || failed.Completion.Failure == nil {
 		t.Fatal("scheduled native failure missing")
 	}
@@ -313,7 +327,7 @@ func TestNativeControllerBackupSchedule(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("restart observation timeout")
 	}
-	for _, d := range []string{catalog, failedCatalog} {
+	for _, d := range []string{catalog, failedCatalog, compactCatalog} {
 		c, err := controller.ListBackupCatalog(ctx, d)
 		if err != nil || len(c.Entries) != 1 {
 			t.Fatal("schedule retriggered on restart", len(c.Entries), err)
@@ -324,6 +338,7 @@ func TestNativeControllerBackupSchedule(t *testing.T) {
 		t.Fatal("retention restart replayed or lost history", err)
 	}
 	stop()
+	t.Log("NATIVE_CONTROLLER_BACKUP_HISTORY_SCOPE_PASS explicit_scope=true zero_rows=true restart=true")
 	t.Log("NATIVE_CONTROLLER_BACKUP_RETENTION_PASS explicit_policy=true durable_removal=true independent_catalog=true restart=true management=true")
 	t.Logf("NATIVE_CONTROLLER_BACKUP_SCHEDULE_PASS archive_bytes=%d success_and_failure=true restart=true management=true", a.Bytes)
 }

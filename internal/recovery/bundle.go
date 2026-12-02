@@ -29,6 +29,7 @@ const (
 	FormatVersion          = 2 // Original dependency-inventory format.
 	ReferenceFormatVersion = 3
 	ClusterFormatVersion   = 4 // Scoped source cluster observation; optional external references.
+	HistoryFormatVersion   = 5 // Explicit omission of raw telemetry observations.
 	ManifestMember         = "manifest.json"
 	DatabaseMember         = "database.dump"
 	ReferencesMember       = "external-references.json"
@@ -38,7 +39,19 @@ const (
 	CAMember               = "tls/client-ca.pem"
 )
 
-// Snapshot describes the full native database snapshot, not a point-in-time
+type BackupHistoryScope string
+
+const (
+	FullDatabase            BackupHistoryScope = "full_database"
+	WithoutTelemetryHistory BackupHistoryScope = "without_telemetry_history"
+)
+
+// The zero value preserves full native backup behavior.
+func (s BackupHistoryScope) Valid() bool {
+	return s == "" || s == FullDatabase || s == WithoutTelemetryHistory
+}
+
+// Snapshot describes the exported native database snapshot, not a point-in-time
 // recovery/WAL guarantee. StartedAt is the exporting transaction's start.
 type Snapshot struct {
 	Epoch             string               `json:"epoch"`
@@ -47,6 +60,8 @@ type Snapshot struct {
 	Database          string               `json:"database"`
 	StartedAt         time.Time            `json:"started_at"`
 	Dependencies      *DependencyInventory `json:"dependencies,omitempty"`
+	// Counts rows actually omitted by this export, not pruned rows or loss.
+	OmittedTelemetryObservations *int64 `json:"omitted_telemetry_observations,omitempty"`
 }
 
 type Component struct {
@@ -90,11 +105,11 @@ func componentNames(references bool) []string {
 	return names
 }
 
-// V3 always declares references; V4 may include the same optional
+// V3 always declares references; V4/V5 may include the same optional
 // component. ValidateManifest checks the exact ordered inventory before use.
 func (m Manifest) hasExternalReferences() bool {
 	return m.Version == ReferenceFormatVersion ||
-		(m.Version == ClusterFormatVersion && len(m.Components) == len(componentNames(true)))
+		((m.Version == ClusterFormatVersion || m.Version == HistoryFormatVersion) && len(m.Components) == len(componentNames(true)))
 }
 
 func invalid(stage, message string) error {
@@ -167,7 +182,7 @@ func writeComponent(ctx context.Context, z *zip.Writer, name string, write func(
 	return Component{Name: name, Bytes: w.n, SHA256: hex.EncodeToString(digest.Sum(nil))}, nil
 }
 
-// Create streams a complete full-database bundle to a private, same-directory
+// Create streams a versioned native database bundle to a private, same-directory
 // temporary file. The caller supplies a native dump of precisely Snapshot,
 // not SQL assembled from application tables. The final name is never replaced.
 // A failed/canceled dump does not publish an artifact. If directory sync fails
@@ -216,6 +231,14 @@ func CreateWithReceipt(ctx context.Context, destination string, snapshot Snapsho
 	if snapshot.Dependencies.Cluster != nil {
 		version = ClusterFormatVersion
 	}
+	scope := FullDatabase
+	if snapshot.OmittedTelemetryObservations != nil {
+		if *snapshot.OmittedTelemetryObservations < 0 {
+			return ArchiveReceipt{}, invalid("history_scope", "invalid omitted telemetry row count")
+		}
+		version = HistoryFormatVersion
+		scope = WithoutTelemetryHistory
+	}
 	if destination == "" || dump == nil {
 		return ArchiveReceipt{}, invalid("create", "destination and native snapshot dump are required")
 	}
@@ -257,7 +280,7 @@ func CreateWithReceipt(ctx context.Context, destination string, snapshot Snapsho
 	digest := sha256.New()
 	counted := &ctxWriter{ctx: ctx, w: io.MultiWriter(f, digest)}
 	z := zip.NewWriter(counted)
-	manifest := Manifest{Version: version, DatabaseScope: "full_database", Snapshot: snapshot, ExternalRequirements: externalRequirements()}
+	manifest := Manifest{Version: version, DatabaseScope: string(scope), Snapshot: snapshot, ExternalRequirements: externalRequirements()}
 	for i, data := range [][]byte{material.Config, material.Certificate, material.PrivateKey, material.ClientCA} {
 		component, err := writeComponent(ctx, z, componentNames(material.References != nil)[i], func(w io.Writer) error {
 			_, e := w.Write(data)
@@ -316,7 +339,16 @@ func CreateWithReceipt(ctx context.Context, destination string, snapshot Snapsho
 // ValidateManifest checks the versioned metadata contract only. It does
 // not verify payload bytes, authenticity or authorization.
 func ValidateManifest(m Manifest) error {
-	if (m.Version != LegacyFormatVersion && m.Version != FormatVersion && m.Version != ReferenceFormatVersion && m.Version != ClusterFormatVersion) || m.DatabaseScope != "full_database" {
+	switch m.Version {
+	case LegacyFormatVersion, FormatVersion, ReferenceFormatVersion, ClusterFormatVersion:
+		if m.DatabaseScope != string(FullDatabase) || m.Snapshot.OmittedTelemetryObservations != nil {
+			return invalid("format", "unsupported recovery format or database scope")
+		}
+	case HistoryFormatVersion:
+		if m.DatabaseScope != string(WithoutTelemetryHistory) || m.Snapshot.OmittedTelemetryObservations == nil || *m.Snapshot.OmittedTelemetryObservations < 0 {
+			return invalid("history_scope", "explicit telemetry omission and nonnegative row count required")
+		}
+	default:
 		return invalid("format", "unsupported recovery format or database scope")
 	}
 	if err := validateSnapshot(m.Snapshot); err != nil {
@@ -329,7 +361,7 @@ func ValidateManifest(m Manifest) error {
 	} else if err := validateDependencies(m.Snapshot.Dependencies); err != nil {
 		return err
 	}
-	if d := m.Snapshot.Dependencies; d != nil && (d.Cluster != nil) != (m.Version == ClusterFormatVersion) {
+	if d := m.Snapshot.Dependencies; d != nil && m.Version != HistoryFormatVersion && (d.Cluster != nil) != (m.Version == ClusterFormatVersion) {
 		return invalid("dependencies", "source cluster observation does not match recovery format")
 	}
 	if len(m.Components) != len(componentNames(m.hasExternalReferences())) || len(m.ExternalRequirements) != len(externalRequirements()) {

@@ -33,18 +33,29 @@ type NativeDumpProfile struct {
 	ServiceFile string
 }
 
-// CreateRecoveryBundle captures the full Controller database, including
-// retained history, stream frontiers, identity seed, fences and operation
+// BackupOptions separates source native-client configuration from the
+// independently selected history scope. Zero scope exports all data.
+type BackupOptions struct {
+	Native       NativeDumpProfile
+	HistoryScope recovery.BackupHistoryScope
+}
+
+// CreateRecoveryBundle captures the Controller database, including
+// retained history by default, stream frontiers, identity seed, fences and operation
 // receipts. PostgreSQL exports a repeatable-read snapshot to its native
 // dump tool. It does not pause Agents, take over claims or mutate a writer.
 // Material must be the coherent captured runtime config/trust generation.
 // No restore/activation is exposed by this operation.
-func (s *Store) CreateRecoveryBundle(ctx context.Context, destination string, material recovery.Material, profile NativeDumpProfile) (recovery.Manifest, error) {
-	r, err := s.createRecoveryBundleWithReceipt(ctx, destination, material, profile)
+func (s *Store) CreateRecoveryBundle(ctx context.Context, destination string, material recovery.Material, options BackupOptions) (recovery.Manifest, error) {
+	r, err := s.createRecoveryBundleWithReceipt(ctx, destination, material, options)
 	return r.Manifest, err
 }
 
-func (s *Store) createRecoveryBundleWithReceipt(ctx context.Context, destination string, material recovery.Material, profile NativeDumpProfile) (recovery.ArchiveReceipt, error) {
+func (s *Store) createRecoveryBundleWithReceipt(ctx context.Context, destination string, material recovery.Material, options BackupOptions) (recovery.ArchiveReceipt, error) {
+	if !options.HistoryScope.Valid() {
+		return recovery.ArchiveReceipt{}, diagnostic.Known("recovery.history_scope", "validation", errors.New("unsupported backup history scope"))
+	}
+	profile := options.Native
 	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return recovery.ArchiveReceipt{}, diagnostic.Wrap("recovery.begin_snapshot", err)
@@ -63,12 +74,19 @@ func (s *Store) createRecoveryBundleWithReceipt(ctx context.Context, destination
 		return recovery.ArchiveReceipt{}, diagnostic.Known("recovery.snapshot_epoch", "conflict", errors.New("live Store and snapshot identity differ"))
 	}
 	metadata.StartedAt = metadata.StartedAt.UTC()
+	if options.HistoryScope == recovery.WithoutTelemetryHistory {
+		omitted, err := observeTelemetryOmission(ctx, tx)
+		if err != nil {
+			return recovery.ArchiveReceipt{}, err
+		}
+		metadata.OmittedTelemetryObservations = &omitted
+	}
 	metadata.Dependencies, err = recoveryDependencies(ctx, tx, user, role, profile)
 	if err != nil {
 		return recovery.ArchiveReceipt{}, err
 	}
 	return recovery.CreateWithReceipt(ctx, destination, metadata, material, func(ctx context.Context, w io.Writer) error {
-		if err := runNativeDump(ctx, tx.Conn(), metadata.Database, user, role, snapshot, profile, w); err != nil {
+		if err := runNativeDump(ctx, tx.Conn(), metadata.Database, user, role, snapshot, options, w); err != nil {
 			return err
 		}
 		// Keep the exporter open until pg_dump completes, then release it
@@ -372,7 +390,8 @@ func prepareNativeRecoveryConnection(conn *pgx.Conn, database, user string, prof
 	return connection, pass, nil
 }
 
-func runNativeDump(ctx context.Context, conn *pgx.Conn, database, user, role, snapshot string, profile NativeDumpProfile, w io.Writer) error {
+func runNativeDump(ctx context.Context, conn *pgx.Conn, database, user, role, snapshot string, options BackupOptions, w io.Writer) error {
+	profile := options.Native
 	executable := profile.Executable
 	if executable == "" {
 		executable = "pg_dump"
@@ -389,6 +408,12 @@ func runNativeDump(ctx context.Context, conn *pgx.Conn, database, user, role, sn
 		defer pass.Close()
 	}
 	args := []string{"--no-password", "--format=custom", "--snapshot=" + snapshot, "--dbname=" + connection}
+	if options.HistoryScope == recovery.WithoutTelemetryHistory {
+		// Preserve the exact native schema, sequences, dependencies and
+		// all other data. Only this product-owned advisory table's rows
+		// are excluded, not an operator-controlled wildcard or schema.
+		args = append(args, "--exclude-table-data=public.telemetry_observations")
+	}
 	// Pin the source's effective role even if a native service includes
 	// its own startup options. Login identity alone is insufficient.
 	args = append(args, "--role="+role)
