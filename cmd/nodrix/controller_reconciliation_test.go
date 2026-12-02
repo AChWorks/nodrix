@@ -469,3 +469,80 @@ func TestNativeRestoreAdmissionBeforeTarget(t *testing.T) {
 		})
 	}
 }
+
+// Recorded pre-admission failures remain inspectable without native
+// access. Existing operation records are never adopted for a new effect.
+func TestRecordedRestoreAdmissionAndRecordOwnership(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	m := recoveryRuntimeMaterial(t, filepath.Join(dir, "unused-source"), "reconciliation-fixture", "password=fixture-private-not-for-operation")
+	archive := writeReconciliationFixture(t, dir, m)
+	manifest, err := recovery.Inspect(ctx, archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := pgx.ParseConfig("host=127.0.0.1 port=5432 user=fixture dbname=fixture sslmode=disable password=fixture-private-not-for-operation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	cfg.DialFunc = func(context.Context, string, string) (net.Conn, error) {
+		called = true
+		return nil, errors.New("unexpected dial")
+	}
+	input := controller.RestoreDatabaseInput{
+		Expected: controller.RestorePreview{Source: manifest, Target: &controller.RestoreTarget{}},
+		Target:   cfg, ScratchParent: dir, Native: controller.NativeDumpProfile{Executable: filepath.Join(dir, "missing-native")},
+	}
+	record := filepath.Join(dir, "operation")
+	result, err := controller.RestoreRecoveryDatabaseRecorded(ctx, archive, input, record)
+	if err == nil || result.State != controller.RestoreNotStarted || called {
+		t.Fatal("admission failure launched an operation")
+	}
+	prior, obs, err := controller.ReconcileRestoreOperation(ctx, record, cfg)
+	if err != nil || called || prior.State != controller.RestoreNotStarted || prior.Intent != nil ||
+		prior.Completion == nil || prior.Completion.FailureStage != "recovery.restore.find_pg_restore" ||
+		obs.State != controller.RestoreIdentityUnobserved {
+		t.Fatal("reopened pre-admission result mismatch", err)
+	}
+	original := map[string][]byte{}
+	st, err := os.Stat(record)
+	if err != nil || st.Mode().Perm() != 0700 {
+		t.Fatal("operation directory not private", err)
+	}
+	for _, name := range []string{"operation.json", "result.json"} {
+		p := filepath.Join(record, name)
+		st, err := os.Stat(p)
+		if err != nil || st.Mode().Perm() != 0600 {
+			t.Fatal("record file not private", err)
+		}
+		raw, err := os.ReadFile(p)
+		if err != nil || bytes.Contains(raw, []byte("fixture-private-not-for-operation")) {
+			t.Fatal("record exposed private material", err)
+		}
+		original[name] = raw
+	}
+	// Even a later valid invocation cannot reuse a previous record
+	// directory as a replay token or overwrite the prior result.
+	result, err = controller.RestoreRecoveryDatabaseRecorded(ctx, archive, input, record)
+	if !errors.Is(err, os.ErrExist) || result.State != controller.RestoreNotStarted || called {
+		t.Fatal("existing operation reused", err)
+	}
+	for name, want := range original {
+		got, err := os.ReadFile(filepath.Join(record, name))
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatal("existing record overwritten", err)
+		}
+	}
+	entries, err := os.ReadDir(record)
+	if err != nil || len(entries) != 2 {
+		t.Fatal("unexpected retained operation files", err)
+	}
+	// Incomplete/corrupt completion must never initiate a target read.
+	if err := os.WriteFile(filepath.Join(record, "result.json"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := controller.ReconcileRestoreOperation(ctx, record, cfg); err == nil || called {
+		t.Fatal("corrupt record treated as valid")
+	}
+}

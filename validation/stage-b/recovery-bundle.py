@@ -137,7 +137,8 @@ def setup(root, lives, pg, name, source_mode=None, destination_tls=False):
         sql += ("CREATE DATABASE nodrix_stage_b_test_recovery_preview OWNER fixture_admin;\n"
                 "CREATE DATABASE nodrix_stage_b_test_recovery_preview_denied OWNER fixture_admin;\n"
                 "CREATE DATABASE nodrix_stage_b_test_recovery_restore_rollback OWNER fixture_app;\n"
-                "CREATE DATABASE nodrix_stage_b_test_recovery_restore_uncertain OWNER fixture_app;\n")
+                "CREATE DATABASE nodrix_stage_b_test_recovery_restore_uncertain OWNER fixture_app;\n"
+                "CREATE DATABASE nodrix_stage_b_test_recovery_restore_interrupted OWNER fixture_app;\n")
     checked(str(pg / "psql"), "-X", "-v", "ON_ERROR_STOP=1", "-h", str(sock),
             "-p", str(port), "-U", "fixture_admin", "-d", "postgres", input=sql.encode())
     if source_mode:
@@ -262,7 +263,7 @@ def scenario(mode, pg):
             "dbname=nodrix_stage_b_test_recovery_runtime", 1)
         env["NODRIX_TEST_RECOVERY_RESTORE_DSN"] = target_dsn
         execution_dsn = target_env.get("NODRIX_TEST_RECOVERY_RESTORE_TLS_DSN", target_dsn)
-        for suffix in ("rollback", "uncertain"):
+        for suffix in ("rollback", "uncertain", "interrupted"):
             env["NODRIX_TEST_RECOVERY_RESTORE_" + suffix.upper() + "_DSN"] = execution_dsn.replace(
                 "dbname=nodrix_stage_b_test_recovery_restore",
                 "dbname=nodrix_stage_b_test_recovery_restore_" + suffix, 1)

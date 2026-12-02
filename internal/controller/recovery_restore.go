@@ -86,7 +86,13 @@ func restoreConflict(stage, detail string) error {
 // as authority to activate a writer. The caller must provide stable target
 // routing and exclusive ownership; connection identity and database OID
 // are point-in-time observations, not universal cluster authentication.
-func RestoreRecoveryDatabase(ctx context.Context, archive string, in RestoreDatabaseInput) (result RestoreDatabaseResult, err error) {
+func RestoreRecoveryDatabase(ctx context.Context, archive string, in RestoreDatabaseInput) (RestoreDatabaseResult, error) {
+	return restoreRecoveryDatabase(ctx, archive, in, nil)
+}
+
+// The optional write-ahead observer is internal; the durable operation
+// wrapper owns its publication and the native executor owns the effect.
+func restoreRecoveryDatabase(ctx context.Context, archive string, in RestoreDatabaseInput, beforeNativeStart func(RestoreDatabaseResult) error) (result RestoreDatabaseResult, err error) {
 	result.State = RestoreNotStarted
 	if err := ctx.Err(); err != nil {
 		return result, diagnostic.Wrap("recovery.restore", err)
@@ -165,6 +171,11 @@ func RestoreRecoveryDatabase(ctx context.Context, archive string, in RestoreData
 	}
 	stderr := new(dumpDiagnostic)
 	cmd.Stderr = stderr
+	if beforeNativeStart != nil {
+		if err := beforeNativeStart(result); err != nil {
+			return result, err
+		}
+	}
 	if err := cmd.Start(); err != nil {
 		return result, diagnostic.Wrap("recovery.restore.start_pg_restore", err)
 	}
@@ -186,34 +197,77 @@ func RestoreRecoveryDatabase(ctx context.Context, archive string, in RestoreData
 	// Verify on the original independently selected observation session.
 	// A lost session or wrong epoch/schema remains explicitly unverified,
 	// not a reason to rerun or destructively undo the restore.
-	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
-	if err != nil {
-		return result, diagnostic.Wrap("recovery.restore.verify_begin", err)
-	}
-	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, "SET LOCAL search_path = pg_catalog"); err != nil {
-		return result, diagnostic.Wrap("recovery.restore.verify_search_path", err)
-	}
-	after, err := readRestoreTarget(ctx, tx, source)
+	observation, err := observeRestoredIdentity(ctx, conn, m, target)
+	result.After = observation.Target
 	if err != nil {
 		return result, err
 	}
-	result.After = after
-	if !sameRestoreDatabase(target, after) || !after.ControllerIdentityRelation {
+	switch observation.State {
+	case RestoreIdentityMatches:
+		result.RestoredEpoch, result.RestoredSchemaVersion = observation.Epoch, observation.SchemaVersion
+		result.State = RestoreIdentityVerified
+		return result, nil
+	case RestoreIdentityDifferent:
+		return result, restoreConflict("verify_identity", "restored Controller epoch or schema version differs from the verified bundle")
+	default:
 		return result, restoreConflict("verify_target", "native restore completion reported but destination identity was not established")
 	}
+}
+
+// RestoreIdentityObservation is a point-in-time read-only observation,
+// not proof that a particular restore caused the data or that a writer
+// can safely be activated. State stays unobserved on query/commit failure.
+const (
+	RestoreIdentityUnobserved = "unobserved"
+	RestoreTargetDifferent    = "target_different"
+	RestoreIdentityAbsent     = "identity_absent"
+	RestoreIdentityDifferent  = "identity_different"
+	RestoreIdentityMatches    = "identity_matches"
+)
+
+type RestoreIdentityObservation struct {
+	State         string         `json:"state"`
+	Target        *RestoreTarget `json:"target,omitempty"`
+	Epoch         string         `json:"epoch,omitempty"`
+	SchemaVersion int            `json:"schema_version,omitempty"`
+}
+
+// Share the same snapshot and identity check between native completion
+// and later offline reconciliation. Never read identity rows in a
+// different observed database or a missing identity relation.
+func observeRestoredIdentity(ctx context.Context, conn *pgx.Conn, m recovery.Manifest, expected *RestoreTarget) (o RestoreIdentityObservation, err error) {
+	o.State = RestoreIdentityUnobserved
+	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return o, diagnostic.Wrap("recovery.restore.verify_begin", err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "SET LOCAL search_path = pg_catalog"); err != nil {
+		return o, diagnostic.Wrap("recovery.restore.verify_search_path", err)
+	}
+	_, source := restoreSourceCatalog(m)
+	o.Target, err = readRestoreTarget(ctx, tx, source)
+	if err != nil {
+		return o, err
+	}
+	state := RestoreTargetDifferent
 	var epoch string
 	var version int
-	if err := tx.QueryRow(ctx, "SELECT epoch,schema_version FROM public.controller_identity WHERE singleton").Scan(&epoch, &version); err != nil {
-		return result, diagnostic.Wrap("recovery.restore.verify_identity", err)
-	}
-	if epoch != m.Snapshot.Epoch || version != m.Snapshot.SchemaVersion {
-		return result, restoreConflict("verify_identity", "restored Controller epoch or schema version differs from the verified bundle")
+	if sameRestoreDatabase(expected, o.Target) {
+		state = RestoreIdentityAbsent
+		if o.Target.ControllerIdentityRelation {
+			if err := tx.QueryRow(ctx, "SELECT epoch,schema_version FROM public.controller_identity WHERE singleton").Scan(&epoch, &version); err != nil {
+				return o, diagnostic.Wrap("recovery.restore.verify_identity", err)
+			}
+			state = RestoreIdentityDifferent
+			if epoch == m.Snapshot.Epoch && version == m.Snapshot.SchemaVersion {
+				state = RestoreIdentityMatches
+			}
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return result, diagnostic.Wrap("recovery.restore.verify_commit", err)
+		return o, diagnostic.Wrap("recovery.restore.verify_commit", err)
 	}
-	result.RestoredEpoch, result.RestoredSchemaVersion = epoch, version
-	result.State = RestoreIdentityVerified
-	return result, nil
+	o.State, o.Epoch, o.SchemaVersion = state, epoch, version
+	return o, nil
 }

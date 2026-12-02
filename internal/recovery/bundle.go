@@ -280,7 +280,9 @@ func Create(ctx context.Context, destination string, snapshot Snapshot, material
 	return manifest, nil
 }
 
-func validateManifest(m Manifest) error {
+// ValidateManifest checks the versioned metadata contract only. It does
+// not verify payload bytes, authenticity or authorization.
+func ValidateManifest(m Manifest) error {
 	if (m.Version != LegacyFormatVersion && m.Version != FormatVersion && m.Version != ReferenceFormatVersion) || m.DatabaseScope != "full_database" {
 		return invalid("format", "unsupported recovery format or database scope")
 	}
@@ -423,7 +425,7 @@ func verifyArchive(ctx context.Context, path string, stage *os.Root) (Manifest, 
 	if err != nil {
 		return Manifest{}, Material{}, diagnostic.Wrap("recovery.read_manifest", err)
 	}
-	if err := validateManifest(m); err != nil {
+	if err := ValidateManifest(m); err != nil {
 		return Manifest{}, Material{}, err
 	}
 	if len(files) != len(componentNames(m.Version))+1 {
