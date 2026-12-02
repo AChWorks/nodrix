@@ -397,7 +397,7 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	// explicitly rebound node accepts new remote effects only from its
 	// selected writer generation. Local authority is independent.
 	if (source == "remote" && c.WriterGeneration != j.writerGeneration) ||
-		(source == "local" && c.WriterGeneration != "") {
+		c.ValidateSource(source) != nil {
 		return empty, diagnostic.Known("journal.writer_generation", "conflict", errors.New("command belongs to a different writer generation"))
 	}
 	a, adapterErr := j.adapters.For(c.Resource)

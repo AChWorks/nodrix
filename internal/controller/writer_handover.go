@@ -139,10 +139,14 @@ func (s *Store) AdmitWriterHandover(ctx context.Context, h recovery.WriterHandov
 			}
 		}
 	}
-	if err := importWriterHistory(ctx, tx, node, s.epoch, s.writerGeneration, h.Operations); err != nil {
+	selectedAuthority, err := indexWriterAuthority(h.Resources)
+	if err != nil {
 		return out, err
 	}
-	if err := reconcileWriterAuthority(ctx, tx, node, h.Resources); err != nil {
+	if err := importWriterHistory(ctx, tx, node, s.epoch, s.writerGeneration, selectedAuthority, h.Operations); err != nil {
+		return out, err
+	}
+	if err := reconcileWriterAuthority(ctx, tx, node, selectedAuthority); err != nil {
 		return out, err
 	}
 	// Eligibility is the final effect of the same transaction. Historical
@@ -169,7 +173,22 @@ func countRetiredJobs(ctx context.Context, tx pgx.Tx, node, generation string, o
 WHERE node=$1 AND state IN ('queued','dispatched','uncertain') AND coalesce(command->>'writer_generation','')<>$2`, node, generation).Scan(out))
 }
 
-func reconcileWriterAuthority(ctx context.Context, tx pgx.Tx, node string, resources []recovery.ManagementAuthority) error {
+// Index the current authority once. Both the validated retained receipts
+// and the restored Controller must agree with this same selected state.
+func indexWriterAuthority(resources []recovery.ManagementAuthority) (map[string]recovery.ManagementAuthority, error) {
+	selected := make(map[string]recovery.ManagementAuthority, len(resources))
+	for _, r := range resources {
+		engine, instance, ok := strings.Cut(r.Resource, ":")
+		_, duplicate := selected[r.Resource]
+		if !ok || !protocol.ValidID(engine) || !protocol.ValidID(instance) || !r.AuthorityKnown || r.Local == nil || r.Fence < 0 || duplicate {
+			return nil, writerConflict("handover_authority", "invalid or duplicate saved resource authority")
+		}
+		selected[r.Resource] = r
+	}
+	return selected, nil
+}
+
+func reconcileWriterAuthority(ctx context.Context, tx pgx.Tx, node string, selected map[string]recovery.ManagementAuthority) error {
 	type authority struct {
 		fence int64
 		local bool
@@ -192,14 +211,8 @@ func reconcileWriterAuthority(ctx context.Context, tx pgx.Tx, node string, resou
 	if err := rows.Err(); err != nil {
 		return diagnostic.Wrap("recovery.writer.handover.authority", err)
 	}
-	seen := map[string]bool{}
-	for _, r := range resources {
-		engine, instance, ok := strings.Cut(r.Resource, ":")
-		if !ok || !protocol.ValidID(engine) || !protocol.ValidID(instance) || !r.AuthorityKnown || r.Local == nil || r.Fence < 0 || seen[r.Resource] {
-			return writerConflict("handover_authority", "invalid or duplicate saved resource authority")
-		}
-		seen[r.Resource] = true
-		old, exists := central[r.Resource]
+	for key, r := range selected {
+		old, exists := central[key]
 		if exists && (old.fence > r.Fence || (old.fence == r.Fence && old.local != r.LocalAuthority)) {
 			return writerConflict("handover_authority", "saved Agent authority regresses or contradicts restored authority; preserve both for explicit reconciliation")
 		}
@@ -211,14 +224,32 @@ ON CONFLICT(node,resource) DO UPDATE SET fence=excluded.fence,local_authority=ex
 		}
 	}
 	for key, old := range central {
-		if !seen[key] && (old.fence > 0 || old.local) {
+		if _, exists := selected[key]; !exists && (old.fence > 0 || old.local) {
 			return writerConflict("handover_authority", "restored noninitial authority is absent from selected Agent; reconcile missing local evidence")
 		}
 	}
 	return nil
 }
 
-func importWriterHistory(ctx context.Context, tx pgx.Tx, node, epoch, generation string, ops []recovery.SavedWriterOperation) error {
+// Check retained authority evidence only at handover admission. A receipt
+// describes its recorded fence, not a current host effect. Older fences
+// may have different authority; equal fences must agree. Never infer or
+// repair the selected journal's current authority from receipt history.
+func checkWriterReceiptAuthority(selected map[string]recovery.ManagementAuthority, r protocol.Receipt) error {
+	current, exists := selected[r.Resource]
+	switch {
+	case !exists:
+		return writerConflict("handover_receipt_authority", "retained receipt has no corresponding selected current resource authority; reconcile the original journal")
+	case r.CurrentFence > current.Fence:
+		return writerConflict("handover_receipt_authority", "retained receipt fence exceeds selected current resource fence; reconcile the original journal")
+	case r.CurrentFence == current.Fence && r.LocalAuthority != current.LocalAuthority:
+		return writerConflict("handover_receipt_authority", "retained receipt contradicts selected local authority at the same fence; reconcile the original journal")
+	default:
+		return nil
+	}
+}
+
+func importWriterHistory(ctx context.Context, tx pgx.Tx, node, epoch, generation string, selected map[string]recovery.ManagementAuthority, ops []recovery.SavedWriterOperation) error {
 	seen := map[recovery.OperationIdentity]bool{}
 	for _, op := range ops {
 		ev := op.Evidence
@@ -238,7 +269,7 @@ func importWriterHistory(ctx context.Context, tx pgx.Tx, node, epoch, generation
 			return diagnostic.Wrap("recovery.writer.handover.command", err)
 		}
 		if !protocol.ValidWriterGeneration(c.WriterGeneration) || c.WriterGeneration == generation ||
-			(ev.Identity.Source == "local" && c.WriterGeneration != "") {
+			c.ValidateSource(ev.Identity.Source) != nil {
 			return writerConflict("handover_history", "selected history contains an incompatible writer generation")
 		}
 		var r *protocol.Receipt
@@ -249,6 +280,9 @@ func importWriterHistory(ctx context.Context, tx pgx.Tx, node, epoch, generation
 			}
 			if r.ValidateFor(c, ev.Identity.Source) != nil {
 				return writerConflict("handover_history", "saved receipt contradicts operation authority")
+			}
+			if err := checkWriterReceiptAuthority(selected, *r); err != nil {
+				return err
 			}
 		} else if ev.State != "pending" {
 			return writerConflict("handover_history", "saved operation lacks its required receipt")

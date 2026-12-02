@@ -292,6 +292,20 @@ func (c Command) Validate() error {
 	}
 	return c.Resource.Validate()
 }
+
+// Local operation identity is independent of any Controller generation.
+// Keep the historical remote generation valid for evidence reconciliation;
+// current remote admission is a separate Agent/Controller decision.
+func (c Command) ValidateSource(source string) error {
+	if source != "local" && source != "remote" {
+		return errors.New("invalid evidence source")
+	}
+	if source == "local" && c.WriterGeneration != "" {
+		return errors.New("local command must have an empty writer generation")
+	}
+	return nil
+}
+
 func (c Command) Fingerprint() string { b, _ := json.Marshal(c); return Digest(b) }
 
 type Receipt struct {
@@ -341,8 +355,8 @@ func (r Receipt) ValidateFor(c Command, source string) error {
 	if !r.Match(c) {
 		return errors.New("receipt identity mismatch")
 	}
-	if source != "local" && source != "remote" {
-		return errors.New("invalid evidence source")
+	if e := c.ValidateSource(source); e != nil {
+		return e
 	}
 	if r.State != "verified" {
 		return nil
