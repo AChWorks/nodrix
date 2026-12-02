@@ -6,9 +6,11 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -338,15 +340,34 @@ func testNativeRuntimeRecovery(t *testing.T, env, database string, unavailable, 
 	if clusterUnavailable {
 		expectedVersion = recovery.ClusterFormatVersion
 	}
+	catalog := filepath.Join(dir, "backup-catalog")
+	if err := os.Mkdir(catalog, 0700); err != nil {
+		t.Fatal(err)
+	}
 	start := time.Now()
-	m, err := r.createRecoveryBundle(ctx, archive, profile, references...)
-	if err != nil {
-		t.Fatal(diagnostic.Wrap("fixture.runtime.backup", err))
+	entry, err := r.createCatalogBackup(ctx, catalog, profile, references...)
+	if err != nil || entry.State != controller.BackupCompleted || entry.Completion == nil || entry.Completion.Artifact == nil {
+		t.Fatal("managed runtime backup", diagnostic.Wrap("fixture.runtime.backup", err))
 	}
 	backupDuration := time.Since(start)
+	f, observed, artifact, err := controller.OpenCatalogBackup(ctx, catalog, entry.ID)
+	if err != nil || observed.ArtifactState != controller.BackupArtifactVerified ||
+		!reflect.DeepEqual(artifact, *entry.Completion.Artifact) {
+		t.Fatal("managed runtime backup reopening", err)
+	}
+	dst, err := os.OpenFile(archive, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	hash := sha256.New()
+	n, copyErr := io.Copy(io.MultiWriter(dst, hash), f)
+	if err := errors.Join(copyErr, f.Close(), dst.Sync(), dst.Close()); err != nil || uint64(n) != artifact.Bytes || hex.EncodeToString(hash.Sum(nil)) != artifact.SHA256 {
+		t.Fatal("runtime exported archive differs", err)
+	}
 	inspected, err := recovery.Inspect(ctx, archive)
-	if err != nil || !reflect.DeepEqual(m, inspected) || m.Snapshot.Epoch != "runtime-first" ||
-		m.Snapshot.Database != cfg.Database {
+	if err != nil || inspected.Version != artifact.FormatVersion || !inspected.Snapshot.StartedAt.Equal(artifact.SnapshotAt) ||
+		inspected.Snapshot.Epoch != "runtime-first" || inspected.Snapshot.Database != cfg.Database {
 		t.Fatal("runtime recovery manifest mismatch", err)
 	}
 	deps := inspected.Snapshot.Dependencies
@@ -572,7 +593,7 @@ func testNativeRuntimeRecovery(t *testing.T, env, database string, unavailable, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("LIVE_RECOVERY_SOURCE_PASS epoch=%s artifact_bytes=%d duration=%s", m.Snapshot.Epoch, st.Size(), backupDuration)
+	t.Logf("LIVE_RECOVERY_SOURCE_PASS epoch=%s artifact_bytes=%d duration=%s", inspected.Snapshot.Epoch, st.Size(), backupDuration)
 }
 
 // Preserve the native payload and historical V1 member format.

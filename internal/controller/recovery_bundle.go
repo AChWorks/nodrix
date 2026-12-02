@@ -40,9 +40,14 @@ type NativeDumpProfile struct {
 // Material must be the coherent captured runtime config/trust generation.
 // No restore/activation is exposed by this operation.
 func (s *Store) CreateRecoveryBundle(ctx context.Context, destination string, material recovery.Material, profile NativeDumpProfile) (recovery.Manifest, error) {
+	r, err := s.createRecoveryBundleWithReceipt(ctx, destination, material, profile)
+	return r.Manifest, err
+}
+
+func (s *Store) createRecoveryBundleWithReceipt(ctx context.Context, destination string, material recovery.Material, profile NativeDumpProfile) (recovery.ArchiveReceipt, error) {
 	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return recovery.Manifest{}, diagnostic.Wrap("recovery.begin_snapshot", err)
+		return recovery.ArchiveReceipt{}, diagnostic.Wrap("recovery.begin_snapshot", err)
 	}
 	defer tx.Rollback(ctx)
 	var metadata recovery.Snapshot
@@ -52,17 +57,17 @@ func (s *Store) CreateRecoveryBundle(ctx context.Context, destination string, ma
 		FROM public.controller_identity WHERE singleton`).Scan(&metadata.Epoch, &metadata.SchemaVersion, &metadata.PostgreSQLVersion,
 		&metadata.Database, &metadata.StartedAt, &snapshot, &user, &role)
 	if err != nil {
-		return recovery.Manifest{}, diagnostic.Wrap("recovery.export_snapshot", err)
+		return recovery.ArchiveReceipt{}, diagnostic.Wrap("recovery.export_snapshot", err)
 	}
 	if metadata.Epoch != s.epoch {
-		return recovery.Manifest{}, diagnostic.Known("recovery.snapshot_epoch", "conflict", errors.New("live Store and snapshot identity differ"))
+		return recovery.ArchiveReceipt{}, diagnostic.Known("recovery.snapshot_epoch", "conflict", errors.New("live Store and snapshot identity differ"))
 	}
 	metadata.StartedAt = metadata.StartedAt.UTC()
 	metadata.Dependencies, err = recoveryDependencies(ctx, tx, user, role, profile)
 	if err != nil {
-		return recovery.Manifest{}, err
+		return recovery.ArchiveReceipt{}, err
 	}
-	return recovery.Create(ctx, destination, metadata, material, func(ctx context.Context, w io.Writer) error {
+	return recovery.CreateWithReceipt(ctx, destination, metadata, material, func(ctx context.Context, w io.Writer) error {
 		if err := runNativeDump(ctx, tx.Conn(), metadata.Database, user, role, snapshot, profile, w); err != nil {
 			return err
 		}

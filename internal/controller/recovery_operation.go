@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
@@ -15,17 +16,17 @@ import (
 )
 
 const (
-	restoreOperationVersion = 1
-	restoreOperationStart   = "operation.json"
-	restoreOperationIntent  = "intent.json"
-	restoreOperationResult  = "result.json"
+	recoveryOperationVersion = 1
+	recoveryOperationStart   = "operation.json"
+	restoreOperationIntent   = "intent.json"
+	recoveryOperationResult  = "result.json"
 
 	// Preparing is an observation of a record without intent/result,
 	// not proof that an active invocation will never start.
 	RestorePreparing = "preparing"
 )
 
-type RestoreOperationStart struct {
+type RecoveryOperationStart struct {
 	Version   int       `json:"version"`
 	ID        string    `json:"id"`
 	CreatedAt time.Time `json:"created_at"`
@@ -58,22 +59,26 @@ type RestoreOperationCompletion struct {
 // RestoreOperation is an immutable recorded execution history. No
 // observation turns an uncertain execution into a successful execution.
 type RestoreOperation struct {
-	Start      RestoreOperationStart       `json:"start"`
+	Start      RecoveryOperationStart      `json:"start"`
 	Intent     *RestoreOperationIntent     `json:"intent,omitempty"`
 	Completion *RestoreOperationCompletion `json:"completion,omitempty"`
 	State      string                      `json:"state"`
 }
 
-type restoreOperationJournal struct {
+type recoveryOperationJournal struct {
 	root  *os.Root
-	start RestoreOperationStart
+	start RecoveryOperationStart
 }
 
 // Use a newly created private directory in a trusted, caller-selected
 // parent. Its creation is synced before any effect may be admitted.
 // Failed/incomplete initialization is retained for inspection, never
 // adopted by a later invocation or automatically removed.
-func createRestoreOperationJournal(path string) (*restoreOperationJournal, error) {
+func createRestoreOperationJournal(path string) (*recoveryOperationJournal, error) {
+	return createRecoveryOperationJournal(path, diagnostic.NewRequestID())
+}
+
+func createRecoveryOperationJournal(path, id string) (*recoveryOperationJournal, error) {
 	if path == "" {
 		return nil, diagnostic.Known("recovery.operation.path", "configuration", errors.New("explicit operation record directory required"))
 	}
@@ -86,12 +91,16 @@ func createRestoreOperationJournal(path string) (*restoreOperationJournal, error
 		return nil, diagnostic.Wrap("recovery.operation.parent", err)
 	}
 	defer parent.Close()
+	return createRecoveryOperationJournalAt(parent, filepath.Base(absolute), id)
+}
+
+// Create a new private record within the already opened trusted parent.
+func createRecoveryOperationJournalAt(parent *os.Root, name, id string) (*recoveryOperationJournal, error) {
 	dir, err := parent.Open(".")
 	if err != nil {
 		return nil, diagnostic.Wrap("recovery.operation.parent_directory", err)
 	}
 	defer dir.Close()
-	name := filepath.Base(absolute)
 	if err := parent.Mkdir(name, 0700); err != nil {
 		return nil, diagnostic.Wrap("recovery.operation.create", err)
 	}
@@ -99,14 +108,14 @@ func createRestoreOperationJournal(path string) (*restoreOperationJournal, error
 	if err != nil {
 		return nil, diagnostic.Wrap("recovery.operation.open", err)
 	}
-	j := &restoreOperationJournal{root: root, start: RestoreOperationStart{Version: restoreOperationVersion, ID: diagnostic.NewRequestID(), CreatedAt: time.Now().UTC()}}
-	if err := j.publish(restoreOperationStart, j.start); err != nil {
+	j := &recoveryOperationJournal{root: root, start: RecoveryOperationStart{Version: recoveryOperationVersion, ID: id, CreatedAt: time.Now().UTC()}}
+	if err := j.publish(recoveryOperationStart, j.start); err != nil {
 		root.Close()
 		return nil, err
 	}
 	if err := dir.Sync(); err != nil {
 		root.Close()
-		return nil, diagnostic.WithDetail("recovery.operation.sync_parent", "publication_uncertain", "operation directory exists; durability not confirmed; no restore started", err)
+		return nil, diagnostic.WithDetail("recovery.operation.sync_parent", "publication_uncertain", "operation directory exists; durability not confirmed; no operation started", err)
 	}
 	return j, nil
 }
@@ -114,7 +123,7 @@ func createRestoreOperationJournal(path string) (*restoreOperationJournal, error
 // Atomic no-replace publication, with the same file and parent sync
 // contract as recovery archive publication. Temporary names are unique
 // and never interpreted as admitted or completed events by readers.
-func (j *restoreOperationJournal) publish(name string, value any) (err error) {
+func (j *recoveryOperationJournal) publish(name string, value any) (err error) {
 	tmp := ".event-" + diagnostic.NewRequestID() + ".partial"
 	f, err := j.root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
@@ -173,13 +182,13 @@ func RestoreRecoveryDatabaseRecorded(ctx context.Context, archive string, in Res
 	// Persist terminal evidence even on context cancellation. A failed
 	// publication does not erase the returned executor state; the earlier
 	// intent stays uncertain for a future independent observer.
-	if err := journal.publish(restoreOperationResult, completion); err != nil {
+	if err := journal.publish(recoveryOperationResult, completion); err != nil {
 		return result, errors.Join(executionErr, err)
 	}
 	return result, executionErr
 }
 
-func readRestoreOperationEvent(root *os.Root, name string, v any) (bool, error) {
+func readRecoveryOperationEvent(root *os.Root, name string, v any) (bool, error) {
 	// The operation directory is a trusted local record, not archive
 	// input. Reject nonregular/foreign member shapes before reading.
 	info, err := root.Lstat(name)
@@ -192,11 +201,18 @@ func readRestoreOperationEvent(root *os.Root, name string, v any) (bool, error) 
 	if !info.Mode().IsRegular() {
 		return false, operationInvalid()
 	}
-	f, err := root.Open(name)
+	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return false, diagnostic.Wrap("recovery.operation.read_event", err)
 	}
 	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil {
+		return false, diagnostic.Wrap("recovery.operation.stat_event", err)
+	}
+	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		return false, operationInvalid()
+	}
 	decoder := json.NewDecoder(f)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(v); err != nil {
@@ -210,7 +226,7 @@ func readRestoreOperationEvent(root *os.Root, name string, v any) (bool, error) 
 }
 
 func operationInvalid() error {
-	return diagnostic.Known("recovery.operation.record", "validation", errors.New("invalid or incomplete restore operation record; inspect protected record before reconciliation"))
+	return diagnostic.Known("recovery.operation.record", "validation", errors.New("invalid or incomplete recovery operation record; inspect protected record before reconciliation"))
 }
 
 // ReadRestoreOperation reads the existing immutable events; no locks,
@@ -224,21 +240,21 @@ func ReadRestoreOperation(path string) (o RestoreOperation, err error) {
 		return o, diagnostic.Wrap("recovery.operation.open_record", err)
 	}
 	defer root.Close()
-	ok, err := readRestoreOperationEvent(root, restoreOperationStart, &o.Start)
+	ok, err := readRecoveryOperationEvent(root, recoveryOperationStart, &o.Start)
 	if err != nil {
 		return o, err
 	}
-	if !ok || o.Start.Version != restoreOperationVersion || !diagnostic.ValidRequestID(o.Start.ID) || o.Start.CreatedAt.IsZero() {
+	if !ok || o.Start.Version != recoveryOperationVersion || !diagnostic.ValidRequestID(o.Start.ID) || o.Start.CreatedAt.IsZero() {
 		return o, operationInvalid()
 	}
 	o.State = RestorePreparing
 	var completion RestoreOperationCompletion
-	complete, err := readRestoreOperationEvent(root, restoreOperationResult, &completion)
+	complete, err := readRecoveryOperationEvent(root, recoveryOperationResult, &completion)
 	if err != nil {
 		return o, err
 	}
 	var intent RestoreOperationIntent
-	admitted, err := readRestoreOperationEvent(root, restoreOperationIntent, &intent)
+	admitted, err := readRecoveryOperationEvent(root, restoreOperationIntent, &intent)
 	if err != nil {
 		return o, err
 	}
