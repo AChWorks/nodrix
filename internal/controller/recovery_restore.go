@@ -235,7 +235,13 @@ type RestoreIdentityObservation struct {
 // Share the same snapshot and identity check between native completion
 // and later offline reconciliation. Never read identity rows in a
 // different observed database or a missing identity relation.
-func observeRestoredIdentity(ctx context.Context, conn *pgx.Conn, m recovery.Manifest, expected *RestoreTarget) (o RestoreIdentityObservation, err error) {
+func observeRestoredIdentity(ctx context.Context, conn *pgx.Conn, m recovery.Manifest, expected *RestoreTarget) (RestoreIdentityObservation, error) {
+	return observeRestoredIdentityWith(ctx, conn, m, expected, nil)
+}
+
+// Additional read-only recovery evidence belongs to the same selected
+// database/epoch snapshot. Never call a consumer on a different target.
+func observeRestoredIdentityWith(ctx context.Context, conn *pgx.Conn, m recovery.Manifest, expected *RestoreTarget, observe func(pgx.Tx, string) error) (o RestoreIdentityObservation, err error) {
 	o.State = RestoreIdentityUnobserved
 	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
@@ -263,6 +269,11 @@ func observeRestoredIdentity(ctx context.Context, conn *pgx.Conn, m recovery.Man
 			if epoch == m.Snapshot.Epoch && version == m.Snapshot.SchemaVersion {
 				state = RestoreIdentityMatches
 			}
+		}
+	}
+	if state == RestoreIdentityMatches && observe != nil {
+		if err := observe(tx, epoch); err != nil {
+			return o, err
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {

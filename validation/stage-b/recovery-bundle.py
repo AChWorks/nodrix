@@ -324,7 +324,7 @@ def run_recovery_tests(source, lives, env, tests, packages):
         raise RuntimeError("native recovery integration exit=" + str(p.returncode))
 
 
-def scenario(mode, pg, preview_only=False, schedule_only=False, history_only=False, storage_only=False):
+def scenario(mode, pg, preview_only=False, schedule_only=False, history_only=False, storage_only=False, management_only=False):
     root = Path(tempfile.mkdtemp(prefix="nodrix-recovery-test-", dir="/tmp"))
     print("RECOVERY_FIXTURE_ROOT", mode, root, flush=True)
     lives = []
@@ -340,7 +340,7 @@ def scenario(mode, pg, preview_only=False, schedule_only=False, history_only=Fal
     old_term = signal.signal(signal.SIGTERM, interrupt)
     old_int = signal.signal(signal.SIGINT, interrupt)
     try:
-        source, source_dsn, profile, _, _ = setup(root, lives, pg, "source", mode, schedule=not preview_only and not storage_only, history=not preview_only and not schedule_only and not storage_only)
+        source, source_dsn, profile, _, _ = setup(root, lives, pg, "source", mode, schedule=not preview_only and not storage_only and not management_only, history=not preview_only and not schedule_only and not storage_only and not management_only)
         if interrupted:
             raise fixture.FixtureInterrupted(interrupted)
         if storage_only:
@@ -367,9 +367,43 @@ def scenario(mode, pg, preview_only=False, schedule_only=False, history_only=Fal
                 raise fixture.FixtureInterrupted(interrupted)
             print("RECOVERY_SCHEDULE_ACCEPTANCE_PASS", mode, flush=True)
             return
-        target, target_dsn, _, target_env, target_port = setup(root, lives, pg, "target", destination_tls=mode == "tls", history=not preview_only)
+        target, target_dsn, _, target_env, target_port = setup(root, lives, pg, "target", destination_tls=mode == "tls", history=not preview_only and not management_only)
         if interrupted:
             raise fixture.FixtureInterrupted(interrupted)
+        if management_only:
+            # The exact source postmaster and all source cluster files are
+            # removed between capture and observation. Keep only the
+            # independently selected artifact and accepted manifests.
+            artifacts = root / "management"
+            artifacts.mkdir(mode=0o700)
+            lives.append(fixture.Lifetime(artifacts))
+            env = {k: v for k, v in os.environ.items() if not k.startswith("NODRIX_TEST_")}
+            env["NODRIX_TEST_RECOVERY_MANAGEMENT_DIR"] = str(artifacts)
+            env["NODRIX_TEST_RECOVERY_MANAGEMENT_SOURCE_DSN"] = source_dsn
+            env["LC_ALL"] = "C"
+            if profile:
+                env["NODRIX_TEST_RECOVERY_NATIVE_SERVICE"] = "fixture-native"
+                env["NODRIX_TEST_RECOVERY_NATIVE_SERVICE_FILE"] = str(profile)
+            run_recovery_tests(source, lives, env, ["TestRestoredManagementCapture"], ["./internal/agent"])
+            source.close()
+            lives.remove(source)
+            if source.root.exists() or source.postgres.poll() != 0:
+                raise RuntimeError("original source removal unverified")
+            if interrupted:
+                raise fixture.FixtureInterrupted(interrupted)
+            print("RECOVERY_MANAGEMENT_SOURCE_UNAVAILABLE", mode, flush=True)
+            env.pop("NODRIX_TEST_RECOVERY_MANAGEMENT_SOURCE_DSN")
+            env.pop("NODRIX_TEST_RECOVERY_NATIVE_SERVICE", None)
+            env.pop("NODRIX_TEST_RECOVERY_NATIVE_SERVICE_FILE", None)
+            env["NODRIX_TEST_RECOVERY_MANAGEMENT_TARGET_DSN"] = target_env.get(
+                "NODRIX_TEST_RECOVERY_RESTORE_TLS_DSN", target_dsn)
+            if "NODRIX_TEST_RECOVERY_PREVIEW_NATIVE_FILE" in target_env:
+                env["NODRIX_TEST_RECOVERY_PREVIEW_NATIVE_FILE"] = target_env["NODRIX_TEST_RECOVERY_PREVIEW_NATIVE_FILE"]
+            run_recovery_tests(target, lives, env, ["TestRestoredManagementObserve"], ["./internal/agent"])
+            if interrupted:
+                raise fixture.FixtureInterrupted(interrupted)
+            print("RECOVERY_MANAGEMENT_ACCEPTANCE_PASS", mode, flush=True)
+            return
         env = os.environ.copy()
         for key in ("NODRIX_TEST_RECOVERY_RESTORE_TLS_DSN", "NODRIX_TEST_RECOVERY_PREVIEW_TLS_DSN", "NODRIX_TEST_RECOVERY_PREVIEW_BAD_AUTH_DSN",
                     "NODRIX_TEST_RECOVERY_PREVIEW_BAD_CA_DSN", "NODRIX_TEST_RECOVERY_PREVIEW_NATIVE_FILE"):
@@ -477,11 +511,14 @@ def main():
                        help="qualify native history scope, real intake/pruning and scheduled backup")
     scope.add_argument("--storage-only", action="store_true",
                        help="qualify native read-only database storage observation")
+    scope.add_argument("--management-only", action="store_true",
+                       help="qualify restored management evidence with source cluster removed")
     args = parser.parse_args()
     pg = Path(checked("pg_config", "--bindir").decode().strip())
     for mode in ("socket", "tls") if args.source == "both" else (args.source,):
-        scenario(mode, pg, args.preview_only, args.schedule_only, args.history_only, args.storage_only)
-    print("DATABASE_STORAGE_ACCEPTANCE_COMPLETE" if args.storage_only else
+        scenario(mode, pg, args.preview_only, args.schedule_only, args.history_only, args.storage_only, args.management_only)
+    print("RECOVERY_MANAGEMENT_ACCEPTANCE_COMPLETE" if args.management_only else
+          "DATABASE_STORAGE_ACCEPTANCE_COMPLETE" if args.storage_only else
           "RECOVERY_HISTORY_ACCEPTANCE_COMPLETE" if args.history_only else
           "RECOVERY_SCHEDULE_ACCEPTANCE_COMPLETE" if args.schedule_only else
           "RECOVERY_PREVIEW_ACCEPTANCE_COMPLETE" if args.preview_only else "RECOVERY_ACCEPTANCE_COMPLETE", flush=True)

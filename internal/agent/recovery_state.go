@@ -350,6 +350,12 @@ func validateOfflineTelemetry(ctx context.Context, tx *sql.Tx, version int, node
 // A later normal startup can mutate its own staged DBs; never activate
 // them alongside an original writer or infer epoch/fence reconciliation.
 func StageOfflineState(ctx context.Context, directory, destination string, expected recovery.AgentStateManifest) error {
+	return stageOfflineState(ctx, directory, destination, expected, nil)
+}
+
+// The optional observation consumes only a verified private copy; it does
+// not change the original staging verification or publication contract.
+func stageOfflineState(ctx context.Context, directory, destination string, expected recovery.AgentStateManifest, observe func(string, recovery.AgentStateComponent)) error {
 	return recovery.StageAgentState(ctx, directory, destination, expected, func(path string, component recovery.AgentStateComponent) error {
 		version, err := inspectOfflineSQLite(ctx, path, component.Name, expected.Node, expected.Epoch)
 		if err != nil {
@@ -357,6 +363,9 @@ func StageOfflineState(ctx context.Context, directory, destination string, expec
 		}
 		if version != component.SchemaVersion {
 			return diagnostic.Known("agent.recovery.inspect_schema", "conflict", errors.New("native SQLite schema differs from accepted manifest"))
+		}
+		if observe != nil {
+			observe(path, component)
 		}
 		return nil
 	})
