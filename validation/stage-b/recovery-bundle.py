@@ -115,7 +115,15 @@ def setup(root, lives, pg, name, source_mode=None, destination_tls=False):
     space.mkdir(mode=0o700)
     sql += ("CREATE ROLE fixture_recovery_reader NOLOGIN;\n"
             "CREATE TABLESPACE fixture_recovery_space LOCATION '" + str(space) + "';\n"
-            "GRANT CREATE ON TABLESPACE fixture_recovery_space TO fixture_app;\n")
+            "CREATE ROLE fixture_recovery_storage NOLOGIN;\n"
+            "CREATE ROLE fixture_recovery_storage_parent NOLOGIN;\n"
+            "GRANT fixture_recovery_storage_parent TO fixture_recovery_storage;\n"
+            "GRANT fixture_recovery_storage TO fixture_app;\n"
+            "GRANT CREATE ON TABLESPACE fixture_recovery_space TO fixture_recovery_storage_parent;\n"
+            "CREATE ROLE fixture_recovery_unrelated_member NOLOGIN;\n"
+            "GRANT fixture_recovery_storage TO fixture_recovery_unrelated_member;\n"
+            "CREATE ROLE fixture_recovery_selected NOLOGIN;\n"
+            "GRANT fixture_recovery_reader TO fixture_recovery_selected;\n")
     if source_mode:
         # Reuse the exact private source cluster, but keep the runtime
         # capture consumer isolated from the existing agent restore matrix.
@@ -286,7 +294,7 @@ def scenario(mode, pg):
         env["PGGSSENCMODE"] = "prefer"
         env["LC_ALL"] = "C"
         p = subprocess.Popen(["go", "test", "-v", "-count=1", "-run",
-                              "^(TestNativeDumpTransportPolicy|TestControllerAgentPostgresTLS|TestNativeLiveRecoverySource|TestNativePartialRecoveryInventory|TestRestoreTargetExtensionAvailability)$",
+                              "^(TestNativeDumpTransportPolicy|TestControllerAgentPostgresTLS|TestNativeLiveRecoverySource|TestNativePartialRecoveryInventory|TestRestoreTargetExtensionAvailability|TestRestoreClusterObservation)$",
                               "./internal/controller", "./internal/agent", "./cmd/nodrix"], env=env)
         source.children["go-recovery"] = p
         while p.poll() is None:
