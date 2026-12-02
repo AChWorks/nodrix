@@ -124,6 +124,18 @@ def setup(root, lives, pg, name, source_mode=None, destination_tls=False):
             "GRANT fixture_recovery_storage TO fixture_recovery_unrelated_member;\n"
             "CREATE ROLE fixture_recovery_selected NOLOGIN;\n"
             "GRANT fixture_recovery_reader TO fixture_recovery_selected;\n")
+    # Both pairs are private fixture roles, not application login roles.
+    # One dangling grantor per cluster exercises both source and target
+    # observation independently; the other side retains the normal grant.
+    for side in ("source", "target"):
+        member = "fixture_dangling_" + side + "_member"
+        parent = "fixture_dangling_" + side + "_parent"
+        sql += f"CREATE ROLE {member} NOLOGIN; CREATE ROLE {parent} NOLOGIN;\n"
+        sql += f"GRANT {parent} TO {member};\n"
+        if source_mode:
+            database = "nodrix_stage_b_test_recovery_grantor_" + side
+            sql += f"CREATE DATABASE {database} OWNER fixture_app;\n"
+            sql += f"GRANT CONNECT ON DATABASE {database} TO {member};\n"
     if source_mode:
         # Reuse the exact private source cluster, but keep the runtime
         # capture consumer isolated from the existing agent restore matrix.
@@ -172,6 +184,34 @@ def setup(root, lives, pg, name, source_mode=None, destination_tls=False):
                 "CREATE DATABASE nodrix_stage_b_test_recovery_restore_interrupted OWNER fixture_app;\n")
     checked(str(pg / "psql"), "-X", "-v", "ON_ERROR_STOP=1", "-h", str(sock),
             "-p", str(port), "-U", "fixture_admin", "-d", "postgres", input=sql.encode())
+    # Before PostgreSQL 16, a dropped grantor could leave its OID in
+    # pg_auth_members. Newer versions disallow that state through ordinary
+    # DDL, so reproduce the historical row on this exact disposable
+    # postmaster only. No product-side catalog writes or superuser access.
+    # https://www.postgresql.org/message-id/E1oOjHN-00092c-RO%40gemulon.postgresql.org
+    side = "source" if source_mode else "target"
+    member, parent = "fixture_dangling_" + side + "_member", "fixture_dangling_" + side + "_parent"
+    dangling_sql = f"""
+CREATE ROLE fixture_dropped_grantor NOLOGIN;
+CREATE TEMP TABLE fixture_grantor_oid AS
+ SELECT oid FROM pg_catalog.pg_roles WHERE rolname='fixture_dropped_grantor';
+DROP ROLE fixture_dropped_grantor;
+UPDATE pg_catalog.pg_auth_members SET grantor=(SELECT oid FROM fixture_grantor_oid)
+ WHERE member=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname='{member}')
+ AND roleid=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname='{parent}');
+SELECT count(*) FROM pg_catalog.pg_auth_members m
+ JOIN pg_catalog.pg_roles member ON member.oid=m.member
+ JOIN pg_catalog.pg_roles parent ON parent.oid=m.roleid
+ LEFT JOIN pg_catalog.pg_roles grantor ON grantor.oid=m.grantor
+ WHERE member.rolname='{member}' AND parent.rolname='{parent}'
+ AND m.grantor=(SELECT oid FROM fixture_grantor_oid) AND grantor.oid IS NULL;
+"""
+    result = checked(str(pg / "psql"), "-X", "-qAt", "-v", "ON_ERROR_STOP=1",
+                     "-h", str(sock), "-p", str(port), "-U", "fixture_admin",
+                     "-d", "postgres", input=dangling_sql.encode())
+    if result.strip() != b"1":
+        raise RuntimeError("representative dangling grantor fixture not established")
+    print("RECOVERY_DANGLING_GRANTOR_FIXTURE_READY", side, flush=True)
     if source_mode:
         # The foreign server is metadata-only: no handler or foreign table
         # and no real remote endpoint. The option is a synthetic sentinel.
@@ -311,6 +351,10 @@ def scenario(mode, pg, preview_only=False):
             "dbname=nodrix_stage_b_test_recovery_source", "dbname=nodrix_stage_b_test_recovery_partial", 1)
         env["NODRIX_TEST_RECOVERY_CLUSTER_PARTIAL_DSN"] = source_dsn.replace(
             "dbname=nodrix_stage_b_test_recovery_source", "dbname=nodrix_stage_b_test_recovery_cluster_partial", 1)
+        for side in ("source", "target"):
+            env["NODRIX_TEST_RECOVERY_GRANTOR_" + side.upper() + "_DSN"] = source_dsn.replace(
+                "dbname=nodrix_stage_b_test_recovery_source",
+                "dbname=nodrix_stage_b_test_recovery_grantor_" + side, 1)
         env["NODRIX_TEST_RECOVERY_DEPENDENCIES"] = "1"
         env["NODRIX_TEST_RECOVERY_CLUSTER_MUTATION"] = "1"
         env.pop("NODRIX_TEST_RECOVERY_NATIVE_SERVICE", None)
@@ -323,7 +367,7 @@ def scenario(mode, pg, preview_only=False):
         env["PGGSSENCMODE"] = "prefer"
         env["LC_ALL"] = "C"
         tests = ["TestNativeLiveRecoverySource", "TestNativePartialRecoveryInventory",
-                 "TestNativeUnavailableSourceCluster",
+                 "TestNativeUnavailableSourceCluster", "TestNativeUnresolvedMembershipGrantor",
                  "TestRestoreTargetExtensionAvailability", "TestRestoreClusterObservation",
                  "TestRestoreClusterConcurrentCatalog"]
         packages = ["./internal/controller", "./cmd/nodrix"]
