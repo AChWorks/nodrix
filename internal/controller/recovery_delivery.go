@@ -138,10 +138,12 @@ func validDeliveryCompletion(c BackupDeliveryCompletion, id string, i *BackupDel
 	case DeliveryOutcomeUnknown:
 		return i != nil && c.Receipt == nil && c.Failure != nil
 	case DeliveryRejected:
-		return i != nil && c.Receipt == nil && c.Failure != nil && telegramRejected(c.HTTPStatus, c.ErrorCode)
+		return i != nil && c.Failure != nil &&
+			telegramAcknowledgementState(c.HTTPStatus, c.ErrorCode, c.RetryAfter, c.Receipt != nil) == DeliveryRejected
 	case DeliveryDelivered:
-		r := c.Receipt
-		return i != nil && c.Failure == nil && c.HTTPStatus >= 200 && c.HTTPStatus < 300 && telegramReceiptMatches(i.Destination, i.Artifact, r)
+		return i != nil && c.Failure == nil &&
+			telegramAcknowledgementState(c.HTTPStatus, c.ErrorCode, c.RetryAfter, c.Receipt != nil) == DeliveryDelivered &&
+			telegramReceiptMatches(i.Destination, i.Artifact, c.Receipt)
 	default:
 		return false
 	}

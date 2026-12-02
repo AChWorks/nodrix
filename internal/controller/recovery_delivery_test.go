@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -227,6 +228,159 @@ func TestTelegramBackupUncertainAndNoAutomaticReplay(t *testing.T) {
 	entry, err = DeliverCatalogBackup(ctx, dir, backup.ID, TelegramBackupDestination{BaseURL: early.URL, BotToken: "1:fixture-secret", ChatID: "-1"}, early.Client())
 	if err == nil || (entry.State != DeliveryRejected && entry.State != DeliveryOutcomeUnknown) {
 		t.Fatal("early response misclassified", err)
+	}
+}
+
+func TestTelegramBackupContradictoryAcknowledgements(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	backup, err := createCatalogBackup(ctx, dir, catalogFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := *backup.Completion.Artifact
+	// Optional size and topic observations are deliberately omitted.
+	const message = `{"message_id":17,"chat":{"id":-1},"document":{"file_id":"fixture","file_unique_id":"fixture-unique"}}`
+	wait := int64(7)
+	cases := []struct {
+		name, body, state string
+		status, code      int
+		retryAfter        *int64
+	}{
+		{"normal_success", `{"ok":true,"result":` + message + `}`, DeliveryDelivered, 200, 0, nil},
+		{"success_with_error", `{"ok":true,"error_code":429,"parameters":{"retry_after":7},"result":` + message + `}`, DeliveryOutcomeUnknown, 200, 429, &wait},
+		{"success_with_error_only", `{"ok":true,"error_code":429,"result":` + message + `}`, DeliveryOutcomeUnknown, 200, 429, nil},
+		{"success_with_retry_after", `{"ok":true,"parameters":{"retry_after":7},"result":` + message + `}`, DeliveryOutcomeUnknown, 200, 0, &wait},
+		{"failure_with_message", `{"ok":false,"error_code":429,"parameters":{"retry_after":7},"result":` + message + `}`, DeliveryOutcomeUnknown, 429, 429, &wait},
+		{"proxy_failure_with_message", `{"ok":false,"error_code":413,"result":` + message + `}`, DeliveryOutcomeUnknown, 200, 413, nil},
+		{"failure_with_partial_message", `{"ok":false,"error_code":413,"result":{"message_id":17}}`, DeliveryOutcomeUnknown, 413, 413, nil},
+		{"valid_proxy_rejection", `{"ok":false,"error_code":413,"result":null}`, DeliveryRejected, 200, 413, nil},
+		{"valid_empty_result_rejection", `{"ok":false,"error_code":429,"result":{},"parameters":{"retry_after":7}}`, DeliveryRejected, 429, 429, &wait},
+		{"valid_size_rejection", `{"ok":false,"error_code":413}`, DeliveryRejected, 413, 413, nil},
+	}
+	var last string
+	for index, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int64
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if err := telegramFixtureRead(r, backup.ID, a.Bytes, a.SHA256, "-1", "42"); err != nil {
+					t.Error(err)
+					w.WriteHeader(400)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				io.WriteString(w, tc.body)
+			}))
+			defer server.Close()
+			thread := int64(42)
+			d := TelegramBackupDestination{BaseURL: server.URL, BotToken: "1:fixture-secret", ChatID: "-1", MessageThreadID: &thread}
+			e, err := DeliverCatalogBackup(ctx, dir, backup.ID, d, server.Client())
+			if calls.Load() != 1 || e.Intent == nil || e.Completion == nil || e.State != tc.state || e.Completion.State != tc.state ||
+				e.Completion.HTTPStatus != tc.status || e.Completion.ErrorCode != tc.code ||
+				!reflect.DeepEqual(e.Completion.RetryAfter, tc.retryAfter) || e.Intent.Artifact != a {
+				t.Fatalf("acknowledgement got state=%s want=%s: %v", e.State, tc.state, err)
+			}
+			if tc.state == DeliveryDelivered {
+				if err != nil || e.Completion.Receipt == nil || e.Completion.Receipt.FileSize != nil || e.Completion.Receipt.MessageThreadID != nil {
+					t.Fatal("normal success invented optional evidence", err)
+				}
+				last = e.ID
+			} else if err == nil || e.Completion.Receipt != nil || e.Completion.Failure == nil {
+				t.Fatal("unconfirmed attempt retained a definitive receipt", err)
+			}
+			listed, err := ListBackupDeliveries(ctx, dir, backup.ID)
+			if err != nil || len(listed.Attempts) != index+1 || listed.LastDeliveredID != last {
+				t.Fatal("acknowledgement changed historical success frontier", err)
+			}
+			var matched bool
+			for _, attempt := range listed.Attempts {
+				if attempt.ID == e.ID {
+					matched = reflect.DeepEqual(attempt, e)
+				}
+			}
+			if !matched {
+				t.Fatal("durable response classification differs from immediate result")
+			}
+			_, got, _ := readDownload(t, ctx, dir, backup.ID)
+			if got != a {
+				t.Fatal("response altered original backup")
+			}
+		})
+	}
+}
+
+func TestTelegramBackupContradictoryDurableCompletions(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	backup, err := createCatalogBackup(ctx, dir, catalogFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := *backup.Completion.Artifact
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := telegramFixtureRead(r, backup.ID, a.Bytes, a.SHA256, "-1", ""); err != nil {
+			t.Error(err)
+			w.WriteHeader(400)
+			return
+		}
+		telegramFixtureAck(w, 17, a.Bytes, -1)
+	}))
+	defer server.Close()
+	d := TelegramBackupDestination{BaseURL: server.URL, BotToken: "1:fixture-secret", ChatID: "-1"}
+	previous, err := DeliverCatalogBackup(ctx, dir, backup.ID, d, server.Client())
+	if err != nil || previous.State != DeliveryDelivered {
+		t.Fatal("previous delivery", err)
+	}
+	wait := int64(7)
+	cases := []struct {
+		name   string
+		modify func(*BackupDeliveryCompletion)
+	}{
+		{"delivered_with_error", func(c *BackupDeliveryCompletion) { c.ErrorCode = 429 }},
+		{"delivered_with_retry_after", func(c *BackupDeliveryCompletion) { c.RetryAfter = &wait }},
+		{"rejected_with_receipt", func(c *BackupDeliveryCompletion) {
+			c.State = DeliveryRejected
+			c.HTTPStatus = 429
+			c.ErrorCode = 429
+			c.Failure = &BackupFailure{Class: "telegram_rejected"}
+		}},
+	}
+	for index, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			id := diagnostic.NewRequestID()
+			j, err := createRecoveryOperationJournal(filepath.Join(backupDirectory(dir, backup.ID), deliveryPrefix+id), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer j.root.Close()
+			intent := *previous.Intent
+			intent.ID = id
+			intent.At = time.Now().UTC()
+			if err := j.publish(deliveryIntentMember, intent); err != nil {
+				t.Fatal(err)
+			}
+			completion := *previous.Completion
+			completion.ID = id
+			completion.At = previous.Completion.At.Add(time.Second)
+			tc.modify(&completion)
+			if err := j.publish(recoveryOperationResult, completion); err != nil {
+				t.Fatal(err)
+			}
+			e := readBackupDelivery(j.root, backup.ID, id)
+			if e.State != DeliveryRecordInvalid || e.RecordFailure == nil || e.Completion != nil || !reflect.DeepEqual(e.Intent, &intent) {
+				t.Fatalf("contradictory durable record state=%s", e.State)
+			}
+			listed, err := ListBackupDeliveries(ctx, dir, backup.ID)
+			if err != nil || len(listed.Attempts) != index+2 || listed.LastDeliveredID != previous.ID {
+				t.Fatal("contradictory durable completion replaced earlier success", err)
+			}
+			_, got, _ := readDownload(t, ctx, dir, backup.ID)
+			if got != a {
+				t.Fatal("contradictory record changed backup")
+			}
+		})
 	}
 }
 

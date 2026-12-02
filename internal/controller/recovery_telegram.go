@@ -123,8 +123,24 @@ func (b *telegramUploadBody) Close() error {
 	b.closed = true
 	return nil
 }
-func telegramRejected(status, code int) bool {
-	return code >= 400 && code < 500 && ((status >= 200 && status < 300) || (status >= 400 && status < 500))
+
+// telegramAcknowledgementState evaluates evidence shared by live responses
+// and durable completions. A Message and explicit API failure evidence
+// cannot establish either a successful delivery or a definitive rejection.
+// The transport additionally checks the declared ok flag, upload identity
+// and receipt binding; the persisted state represents that declaration.
+func telegramAcknowledgementState(status, code int, retryAfter *int64, messageEvidence bool) string {
+	httpSuccess := status >= 200 && status < 300
+	if messageEvidence {
+		if httpSuccess && code == 0 && retryAfter == nil {
+			return DeliveryDelivered
+		}
+		return DeliveryOutcomeUnknown
+	}
+	if code >= 400 && code < 500 && (httpSuccess || (status >= 400 && status < 500)) {
+		return DeliveryRejected
+	}
+	return DeliveryOutcomeUnknown
 }
 func telegramReceiptMatches(d TelegramDestinationEvidence, a BackupArtifact, r *TelegramDeliveryReceipt) bool {
 	if r == nil || r.MessageID <= 0 || r.ChatID == 0 || r.FileID == "" || r.FileUniqueID == "" ||
@@ -242,20 +258,15 @@ func sendTelegramBackup(ctx context.Context, client *http.Client, endpoint strin
 	if err := decoder.Decode(&payload); err != nil {
 		return r, telegramFailure("response", "delivery_unknown", "Bot API response could not be interpreted; inspect before retrying", err)
 	}
-	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
-		return r, telegramFailure("response", "delivery_unknown", "Bot API response has unexpected trailing data; inspect before retrying", errors.New("invalid response framing"))
-	}
+	// Preserve numeric observations even when later evidence cannot
+	// establish a terminal outcome. Raw provider text remains private.
 	r.ErrorCode = payload.ErrorCode
 	if payload.Parameters.RetryAfter != nil && *payload.Parameters.RetryAfter >= 0 {
 		r.RetryAfter = payload.Parameters.RetryAfter
 	}
-	if payload.OK != nil && !*payload.OK && telegramRejected(resp.StatusCode, payload.ErrorCode) {
-		r.State = DeliveryRejected
-		return r, telegramFailure("rejected", "telegram_rejected", "Bot API rejected the document; inspect status/error code and any retry-after", errors.New("Bot API rejection"))
-	}
-	if payload.OK == nil || !*payload.OK || resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return r, telegramFailure("response", "delivery_unknown", "Bot API did not provide a trustworthy success acknowledgement; inspect before retrying", errors.New("unconfirmed Bot API response"))
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return r, telegramFailure("response", "delivery_unknown", "Bot API response has unexpected trailing data; inspect before retrying", errors.New("invalid response framing"))
 	}
 	ack := payload.Result
 	receipt := &TelegramDeliveryReceipt{MessageID: ack.MessageID, ChatID: ack.Chat.ID, ChatUsername: ack.Chat.Username,
@@ -263,6 +274,17 @@ func sendTelegramBackup(ctx context.Context, client *http.Client, endpoint strin
 		FileUniqueID: ack.Document.FileUniqueID, FileSize: ack.Document.FileSize}
 	if ack.DirectMessagesTopic != nil {
 		receipt.DirectMessagesTopicID = &ack.DirectMessagesTopic.TopicID
+	}
+	// An absent/null/empty result is not Message evidence. Even a
+	// partial nonempty receipt accompanying ok=false is contradictory:
+	// a failed binding is not proof that no remote effect occurred.
+	state := telegramAcknowledgementState(r.HTTPStatus, r.ErrorCode, r.RetryAfter, *receipt != (TelegramDeliveryReceipt{}))
+	if payload.OK != nil && !*payload.OK && state == DeliveryRejected {
+		r.State = DeliveryRejected
+		return r, telegramFailure("rejected", "telegram_rejected", "Bot API rejected the document; inspect status/error code and any retry-after", errors.New("Bot API rejection"))
+	}
+	if payload.OK == nil || !*payload.OK || state != DeliveryDelivered {
+		return r, telegramFailure("response", "delivery_unknown", "Bot API response is incomplete or contradictory; inspect before retrying", errors.New("unconfirmed Bot API response"))
 	}
 	if counted.n != artifact.Bytes || hex.EncodeToString(h.Sum(nil)) != artifact.SHA256 || !telegramReceiptMatches(d, artifact, receipt) {
 		return r, telegramFailure("acknowledgement", "delivery_unknown", "acknowledgement or streamed artifact identity is incomplete or differs; inspect before retrying", errors.New("unconfirmed document receipt"))
