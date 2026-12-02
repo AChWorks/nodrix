@@ -250,7 +250,7 @@ func (r *recoveryReconciliation) clusterFindings() {
 		return
 	}
 	if r.Cluster.State != "observed" && r.Cluster.State != "partial" {
-		r.finding("database_cluster_observation", "unavailable", "Resolve optional catalog access or establish equivalent trusted dependency evidence; no additional privilege is required by this advisory observation.", nil)
+		r.finding("database_cluster_observation", "unavailable", "Reconcile unavailable or incomplete membership/catalog evidence or establish equivalent trusted dependency evidence; no additional privilege is required by this advisory observation.", nil)
 		if d := r.Cluster.Unavailable; d != nil {
 			r.Findings[len(r.Findings)-1].Class, r.Findings[len(r.Findings)-1].SQLState = d.Class, d.SQLState
 		}

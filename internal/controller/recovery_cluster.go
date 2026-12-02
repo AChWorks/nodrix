@@ -2,8 +2,10 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"slices"
 
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/recovery"
 	"github.com/jackc/pgx/v5"
 )
@@ -19,7 +21,9 @@ type RestoreClusterSelection struct {
 // passwords, connection options, tablespace paths and foreign credentials
 // never enter this report. UNION terminates repeated ancestor traversal.
 // Resolve catalog owner/grantor names through explicit snapshot joins, not
-// internal name lookup functions. Native has_tablespace_privilege retains
+// internal name lookup functions. Retain rows with unresolved identities
+// rather than hiding them behind inner joins: pre-16 PostgreSQL can retain
+// a membership after its grantor was dropped. Native has_tablespace_privilege retains
 // PostgreSQL ACL semantics, including its independent catalog generation.
 const restoreClusterSQL = `
 WITH RECURSIVE wanted_roles(name) AS (SELECT unnest($1::text[])),
@@ -35,12 +39,12 @@ SELECT
  'attributes',CASE WHEN r.oid IS NOT NULL THEN jsonb_build_object('login',r.rolcanlogin,'inherit',r.rolinherit,
  'superuser',r.rolsuper,'create_role',r.rolcreaterole,'create_db',r.rolcreatedb,'replication',r.rolreplication,'bypass_rls',r.rolbypassrls) END)
  ORDER BY n.name COLLATE "C") FROM role_names n LEFT JOIN pg_catalog.pg_roles r ON r.rolname::text=n.name),'[]'::jsonb),
- COALESCE((SELECT jsonb_agg(jsonb_build_object('member',member.rolname,'role',parent.rolname,'grantor',grantor.rolname,
+ COALESCE((SELECT jsonb_agg(jsonb_build_object('member',COALESCE(member.rolname::text,''),'role',COALESCE(parent.rolname::text,''),'grantor',COALESCE(grantor.rolname::text,''),
  'admin',m.admin_option,'inherit',to_jsonb(m)->'inherit_option','set',to_jsonb(m)->'set_option')
  ORDER BY member.rolname::text COLLATE "C",parent.rolname::text COLLATE "C",grantor.rolname::text COLLATE "C")
  FROM pg_catalog.pg_auth_members m JOIN ancestors a ON a.oid=m.member
- JOIN pg_catalog.pg_roles member ON member.oid=m.member JOIN pg_catalog.pg_roles parent ON parent.oid=m.roleid
- JOIN pg_catalog.pg_roles grantor ON grantor.oid=m.grantor),'[]'::jsonb),
+ LEFT JOIN pg_catalog.pg_roles member ON member.oid=m.member LEFT JOIN pg_catalog.pg_roles parent ON parent.oid=m.roleid
+ LEFT JOIN pg_catalog.pg_roles grantor ON grantor.oid=m.grantor),'[]'::jsonb),
  COALESCE((SELECT jsonb_agg(jsonb_build_object('name',w.name,'present',t.oid IS NOT NULL,'owner',owner.rolname,
  'login_create',pg_catalog.has_tablespace_privilege(session_user,t.oid,'CREATE'),
  'effective_role_create',pg_catalog.has_tablespace_privilege(current_user,t.oid,'CREATE')) ORDER BY w.name COLLATE "C")
@@ -76,6 +80,15 @@ func readClusterObservation(ctx context.Context, tx pgx.Tx, roles, spaces []stri
 	}
 	if err := tx.QueryRow(ctx, restoreClusterSQL, roles, spaces).Scan(&o.Roles, &o.Memberships, &o.Tablespaces); err != nil {
 		return nil, err
+	}
+	// An unresolved membership identity makes the scoped graph incomplete.
+	// Do not invent a grantor or pass a truncated graph to archive validation
+	// or comparison. The existing optional savepoint preserves the base
+	// inventory and native backup; this is evidence, not an admission gate.
+	for _, grant := range o.Memberships {
+		if grant.Member == "" || grant.Role == "" || grant.Grantor == "" {
+			return nil, diagnostic.Known("recovery.cluster.membership", "catalog_incomplete", errors.New("scoped membership identity cannot be resolved in catalog snapshot"))
+		}
 	}
 	for _, space := range o.Tablespaces {
 		if space.Present && (space.Owner == nil || space.LoginCreate == nil || space.RoleCreate == nil) {
