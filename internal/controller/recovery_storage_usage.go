@@ -11,6 +11,7 @@ import (
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/recovery"
+	"golang.org/x/sys/unix"
 )
 
 // A scope corresponds to the caller's zero-based catalog selection. Paths
@@ -257,17 +258,48 @@ func summarizeBackupStorage(out *BackupStorageUsage, files map[FilesystemIdentit
 	out.DuplicateNames -= len(files)
 }
 
+// The same directory inode can have distinct visible descendants through
+// different mounts (for example a nonrecursive bind alias). Only equivalent
+// mounted views may share a scan; regular-file identity remains independent.
+type backupStorageRootView struct {
+	identity FilesystemIdentity
+	mountID  uint64
+}
+
+// A nonzero, nonreused native mount ID from the already opened root makes
+// this optimization safe in a stable mount topology. Do not fall back to a
+// potentially recycled legacy mount ID or infer equivalence from pathname.
+// On older kernels or inaccessible/unsupported statx evidence, simply scan
+// the view independently. This is not a product prerequisite or a failure.
+func backupStorageMountID(root *os.Root) uint64 {
+	d, err := root.Open(".")
+	if err != nil {
+		return 0
+	}
+	defer d.Close()
+	var st unix.Statx_t
+	if err := unix.Statx(int(d.Fd()), "", unix.AT_EMPTY_PATH, unix.STATX_MNT_ID_UNIQUE, &st); err != nil ||
+		st.Mask&unix.STATX_MNT_ID_UNIQUE == 0 {
+		return 0
+	}
+	return st.Mnt_id
+}
+
 // InspectBackupStorage is independent of archive/operation validity. It
 // reads metadata only from explicitly selected trusted managed catalog
-// roots. Same root identities are scanned once; hard-linked regular
+// roots. Proven equivalent mounted root views are scanned once; hard-linked regular
 // members are counted once across all roots. A published name wins over
 // its own staging alias. No journal decoding, archive hashing, mutation,
 // provider operation, new policy or background scan is introduced.
-func InspectBackupStorage(ctx context.Context, catalogs []string) (out BackupStorageUsage, err error) {
+func InspectBackupStorage(ctx context.Context, catalogs []string) (BackupStorageUsage, error) {
+	return inspectBackupStorage(ctx, catalogs, backupStorageMountID)
+}
+
+func inspectBackupStorage(ctx context.Context, catalogs []string, mountID func(*os.Root) uint64) (out BackupStorageUsage, err error) {
 	out.StartedAt = time.Now().UTC()
 	out.Catalogs = []BackupStorageCatalog{}
 	files := make(map[FilesystemIdentity]backupStorageFile)
-	roots := make(map[FilesystemIdentity]int)
+	roots := make(map[backupStorageRootView]int)
 	defer func() {
 		summarizeBackupStorage(&out, files)
 		out.FinishedAt = time.Now().UTC()
@@ -292,11 +324,16 @@ func InspectBackupStorage(ctx context.Context, catalogs []string) (out BackupSto
 			} else {
 				id := filesystemIdentity(info)
 				scope.Identity = &id
-				if prior, exists := roots[id]; exists {
+				view := backupStorageRootView{identity: id, mountID: mountID(root)}
+				if ctx.Err() != nil {
+					e = diagnostic.Wrap("storage.backup.scan", ctx.Err())
+				} else if prior, exists := roots[view]; view.mountID != 0 && exists {
 					scope.State = "duplicate"
 					scope.DuplicateOf = &prior
 				} else {
-					roots[id] = i
+					if view.mountID != 0 {
+						roots[view] = i
+					}
 					scope.State = "observed"
 					scan := backupStorageScan{scope: &scope, files: files}
 					scan.scan(ctx, root, storageCatalogDirectory)

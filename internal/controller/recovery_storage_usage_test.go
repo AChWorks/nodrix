@@ -128,11 +128,31 @@ func TestBackupStorageInventory(t *testing.T) {
 	}
 	add(2, sparse, partialEvent)
 	got, err := InspectBackupStorage(ctx, []string{dir, alias, other, other})
-	if err != nil || got.Partial || !reflect.DeepEqual(got.Categories, want) || got.DuplicateNames != 3 || got.ChangedFiles != 0 ||
-		len(got.Catalogs) != 4 || got.Catalogs[0].State != "observed" || got.Catalogs[2].State != "observed" ||
-		got.Catalogs[1].State != "duplicate" || got.Catalogs[1].DuplicateOf == nil || *got.Catalogs[1].DuplicateOf != 0 ||
-		got.Catalogs[3].State != "duplicate" || got.Catalogs[3].DuplicateOf == nil || *got.Catalogs[3].DuplicateOf != 2 {
+	if err != nil || got.Partial || !reflect.DeepEqual(got.Categories, want) || got.ChangedFiles != 0 ||
+		len(got.Catalogs) != 4 || got.Catalogs[0].State != "observed" || got.Catalogs[2].State != "observed" {
 		t.Fatalf("native catalog storage differs: %+v want %+v err %v", got, want, err)
+	}
+	// On kernels without nonreused mount IDs, aliases are scanned rather
+	// than skipped. Regular-file identity still produces the same union.
+	duplicateNames := 3
+	for _, pair := range [][2]int{{0, 1}, {2, 3}} {
+		first, again := got.Catalogs[pair[0]], got.Catalogs[pair[1]]
+		switch again.State {
+		case "duplicate":
+			if again.DuplicateOf == nil || *again.DuplicateOf != pair[0] || again.ObservedNames != 0 {
+				t.Fatal("incorrect alias reference", again)
+			}
+		case "observed":
+			if again.DuplicateOf != nil || again.ObservedNames != first.ObservedNames {
+				t.Fatal("incomplete independent alias scan", again)
+			}
+			duplicateNames += again.ObservedNames
+		default:
+			t.Fatal("invalid alias state", again)
+		}
+	}
+	if got.DuplicateNames != duplicateNames {
+		t.Fatal("incorrect duplicate file count", got.DuplicateNames, duplicateNames)
 	}
 	// Reverse selection must produce identical union attribution.
 	reverse, err := InspectBackupStorage(ctx, []string{other, dir})
@@ -224,5 +244,72 @@ func TestBackupStorageChangedAndAmbiguousIdentities(t *testing.T) {
 	if !out.Partial || out.ChangedFiles != 1 || out.DuplicateNames != 2 || out.Categories[3].ObservedFiles != 0 ||
 		out.Categories[0].ObservedFiles != 0 || out.Categories[1].ObservedFiles != 0 || out.Categories[2].ObservedFiles != 0 {
 		t.Fatal("changing size treated as stable", out)
+	}
+}
+
+// Missing native mount evidence must never turn equal directory inodes
+// into a skipped scan. The selected aliases retain their actual inode
+// identity, while the regular-file union remains unique.
+func TestBackupStorageMountIdentityUnavailable(t *testing.T) {
+	dir := t.TempDir()
+	base := backupDirectory(dir, diagnostic.NewRequestID())
+	if err := os.Mkdir(base, 0700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(base, backupArchive)
+	if err := os.WriteFile(file, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(dir, alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, selection := range [][]string{{dir, alias, dir}, {alias, dir, alias}} {
+		got, err := inspectBackupStorage(context.Background(), selection, func(*os.Root) uint64 { return 0 })
+		if err != nil || got.Partial || got.Categories[0].ObservedFiles != 1 ||
+			got.Categories[0].ApparentBytes != 7 || got.DuplicateNames != 2 || len(got.Catalogs) != 3 {
+			t.Fatal("unavailable mount evidence lost storage", got, err)
+		}
+		for i, scope := range got.Catalogs {
+			if scope.Index != i || scope.State != "observed" || scope.Identity == nil ||
+				*scope.Identity != *got.Catalogs[0].Identity || scope.DuplicateOf != nil || scope.ObservedNames != 1 {
+				t.Fatal("unproven view skipped", scope)
+			}
+		}
+	}
+}
+
+func TestBackupStorageCancellationAfterObservation(t *testing.T) {
+	dir, other, last := t.TempDir(), t.TempDir(), t.TempDir()
+	base := backupDirectory(dir, diagnostic.NewRequestID())
+	if err := os.Mkdir(base, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, backupArchive), []byte("retained fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	calls := 0
+	got, err := inspectBackupStorage(ctx, []string{dir, other, last}, func(root *os.Root) uint64 {
+		calls++
+		// Entering the next native root observation proves the first
+		// catalog traversal has already collected its file metadata.
+		if calls == 2 {
+			cancel()
+		}
+		return backupStorageMountID(root)
+	})
+	if !errors.Is(err, context.Canceled) || !got.Partial || calls != 2 ||
+		len(got.Catalogs) != 3 || got.Categories[0].ObservedFiles != 1 || got.Categories[0].ApparentBytes != 16 ||
+		got.Catalogs[0].State != "observed" || got.Catalogs[0].ObservedNames != 1 ||
+		got.Catalogs[1].State != "unavailable" || got.Catalogs[1].ObservedNames != 0 || got.Catalogs[1].Failure == nil ||
+		got.Catalogs[2].State != "unavailable" || got.Catalogs[2].ObservedNames != 0 || got.Catalogs[2].Failure == nil {
+		t.Fatal("cancellation erased prior or fabricated later observations", got, err)
+	}
+	for i, scope := range got.Catalogs {
+		if scope.Index != i {
+			t.Fatal("selection ordinal changed", scope)
+		}
 	}
 }

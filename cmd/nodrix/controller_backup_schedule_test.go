@@ -471,10 +471,18 @@ func TestNativeControllerBackupSchedule(t *testing.T) {
 		storage.Categories[1].Kind != "records" || storage.Categories[1].ObservedFiles == 0 ||
 		storage.Categories[1].ApparentBytes == 0 || storage.Categories[2].ObservedFiles != 0 ||
 		storage.Categories[3].ObservedFiles != 0 || storage.ChangedFiles != 0 ||
-		len(storage.Catalogs) != 5 || storage.Catalogs[4].DuplicateOf == nil || *storage.Catalogs[4].DuplicateOf != 0 {
+		len(storage.Catalogs) != 5 {
 		t.Fatal("native backup storage evidence differs", storage, err)
 	}
-	t.Logf("NATIVE_BACKUP_STORAGE_PASS archives=%d archive_bytes=%d record_files=%d record_bytes=%d duplicate_root=true retention_history=true", storage.Categories[0].ObservedFiles, storage.Categories[0].ApparentBytes, storage.Categories[1].ObservedFiles, storage.Categories[1].ApparentBytes)
+	repeated := storage.Catalogs[4]
+	if repeated.State == "duplicate" {
+		if repeated.DuplicateOf == nil || *repeated.DuplicateOf != 0 {
+			t.Fatal("incorrect equivalent mount view", repeated)
+		}
+	} else if repeated.State != "observed" || repeated.DuplicateOf != nil || repeated.ObservedNames != storage.Catalogs[0].ObservedNames {
+		t.Fatal("repeated catalog not independently observed", repeated)
+	}
+	t.Logf("NATIVE_BACKUP_STORAGE_PASS archives=%d archive_bytes=%d record_files=%d record_bytes=%d repeated_root=%s retention_history=true", storage.Categories[0].ObservedFiles, storage.Categories[0].ApparentBytes, storage.Categories[1].ObservedFiles, storage.Categories[1].ApparentBytes, repeated.State)
 	t.Log("NATIVE_CONTROLLER_BACKUP_HISTORY_SCOPE_PASS explicit_scope=true zero_rows=true restart=true")
 	t.Log("NATIVE_CONTROLLER_BACKUP_RETENTION_PASS explicit_policy=true durable_removal=true independent_catalog=true restart=true management=true")
 	t.Logf("NATIVE_CONTROLLER_BACKUP_SCHEDULE_PASS archive_bytes=%d success_and_failure=true restart=true management=true", a.Bytes)
