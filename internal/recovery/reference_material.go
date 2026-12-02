@@ -75,8 +75,9 @@ func materialFailure(index int, stage, class, detail string, err error) error {
 
 // StageExternalMaterial verifies the entire archive once and compares
 // its manifest to the accepted identity before any selected file access.
-// It copies only independently selected regular local files, not the
-// whole database archive. Unselected references remain unresolved; any
+// It preserves the exact private reference declaration for offline
+// receipt reopening and copies independently selected regular local files,
+// not the whole database archive. Unselected references remain unresolved; any
 // failed selected copy/digest check aborts publication of this selected
 // set. Callers may choose another explicit subset. No reference is
 // automatically resolved, credential used, or provider contacted.
@@ -87,7 +88,9 @@ func materialFailure(index int, stage, class, detail string, err error) error {
 func StageExternalMaterial(ctx context.Context, archive, destination string, expected Manifest, selections []LocalReferenceSelection) (receipt ExternalMaterialReceipt, err error) {
 	var result ExternalMaterialReceipt
 	published, err := publishPrivateStage(ctx, destination, func(stage *os.Root, _ string) error {
-		m, material, err := InspectMaterial(ctx, archive)
+		// Retain the actual bytes checked by the full verifier, not a
+		// re-encoded declaration or a second opening of the source archive.
+		m, material, err := verifyArchive(ctx, archive, stage, ReferencesMember)
 		if err != nil {
 			return err
 		}
@@ -190,8 +193,9 @@ func copySelectedMaterial(ctx context.Context, stage *os.Root, selection LocalRe
 }
 
 // ReadExternalMaterialReceipt reopens the protected selection metadata
-// against the accepted manifest without reading material bytes. Recorded
-// recovery status is historical evidence, not current member integrity;
+// against the accepted manifest and its exact private declaration
+// without reading recovered material bytes. Recorded recovery status
+// is historical evidence, not current member integrity;
 // use OpenRecoveredExternalMaterial before consumption.
 func ReadExternalMaterialReceipt(ctx context.Context, directory string, expected Manifest) (ExternalMaterialReceipt, error) {
 	if err := ctx.Err(); err != nil {
@@ -225,12 +229,18 @@ func readExternalMaterialReceipt(ctx context.Context, root *os.Root, expected Ma
 		return ExternalMaterialReceipt{}, invalid("external_material.receipt", "trailing receipt data")
 	}
 	if r.Version != externalMaterialReceiptVersion || !reflect.DeepEqual(r.Source, expected) ||
-		r.ReferencesDeclared != (r.Source.Version == ReferenceFormatVersion) || r.Entries == nil ||
-		(!r.ReferencesDeclared && len(r.Entries) != 0) {
+		r.ReferencesDeclared != (r.Source.Version == ReferenceFormatVersion) || r.Entries == nil {
 		return ExternalMaterialReceipt{}, invalid("external_material.receipt", "receipt version, source or declaration state differs")
 	}
-	if err := ValidateManifest(r.Source); err != nil {
+	if err := ValidateManifest(expected); err != nil {
 		return ExternalMaterialReceipt{}, err
+	}
+	count, err := verifiedReferenceCount(ctx, root, expected)
+	if err != nil {
+		return ExternalMaterialReceipt{}, err
+	}
+	if len(r.Entries) != count {
+		return ExternalMaterialReceipt{}, invalid("external_material.receipt_cardinality", "receipt inventory differs from the verified source declaration")
 	}
 	for i, e := range r.Entries {
 		if e.Index != i || (e.State == ReferenceNotSelected && (e.Bytes != 0 || e.SHA256 != "")) ||
@@ -240,6 +250,42 @@ func readExternalMaterialReceipt(ctx context.Context, root *os.Root, expected Ma
 		}
 	}
 	return r, nil
+}
+
+// expected has already passed ValidateManifest. V1/V2 have no
+// declaration. V3 stores the original component bytes, whose size and
+// digest are bound by the independently accepted manifest, not the receipt.
+// Derive the count by the same decoder used at archive verification.
+func verifiedReferenceCount(ctx context.Context, root *os.Root, expected Manifest) (int, error) {
+	if expected.Version != ReferenceFormatVersion {
+		return 0, nil
+	}
+	component := expected.Components[len(expected.Components)-1] // validated V3 inventory
+	f, err := openRegularStageMember(root, ReferencesMember)
+	if err != nil {
+		return 0, diagnostic.Wrap("recovery.external_material.open_declaration", err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return 0, diagnostic.Wrap("recovery.external_material.stat_declaration", err)
+	}
+	if uint64(info.Size()) != component.Bytes {
+		return 0, invalid("external_material.declaration_digest", "private declaration no longer matches the accepted source")
+	}
+	raw, err := io.ReadAll(&contextReader{ctx: ctx, reader: f})
+	if err != nil {
+		return 0, diagnostic.Wrap("recovery.external_material.read_declaration", err)
+	}
+	sum := sha256.Sum256(raw)
+	if uint64(len(raw)) != component.Bytes || hex.EncodeToString(sum[:]) != component.SHA256 {
+		return 0, invalid("external_material.declaration_digest", "private declaration no longer matches the accepted source")
+	}
+	refs, err := decodeExternalReferences(raw)
+	if err != nil {
+		return 0, err
+	}
+	return len(refs), nil
 }
 
 func openRegularStageMember(root *os.Root, name string) (*os.File, error) {
@@ -266,8 +312,9 @@ func openRegularStageMember(root *os.Root, name string) (*os.File, error) {
 }
 
 // OpenRecoveredExternalMaterial rechecks a selected member against the
-// protected receipt and the independently accepted source manifest. It
-// returns the same verified descriptor at offset zero. The caller owns
+// protected receipt, exact source declaration and independently
+// accepted source manifest. It returns the same verified descriptor at
+// offset zero. The caller owns
 // close and any semantic use; neither this receipt nor its unkeyed
 // digest authenticates the recovered file's authorship or authorization.
 // The directory must remain trusted and stable while material is used.

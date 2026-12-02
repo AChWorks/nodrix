@@ -74,8 +74,8 @@ func TestExternalMaterialRecoveryAndReopen(t *testing.T) {
 		receipt.Entries[2].State != ReferenceRecovered || receipt.Entries[2].Bytes != 0 || receipt.Entries[3].State != ReferenceNotSelected {
 		t.Fatal("reference ordinal, empty material or omitted scope lost")
 	}
-	assertOnly(t, dest, ExternalMaterialReceiptMember, "reference-0.material", "reference-2.material")
-	for _, name := range []string{".", ExternalMaterialReceiptMember, "reference-0.material", "reference-2.material"} {
+	assertOnly(t, dest, ExternalMaterialReceiptMember, ReferencesMember, "reference-0.material", "reference-2.material")
+	for _, name := range []string{".", ExternalMaterialReceiptMember, ReferencesMember, "reference-0.material", "reference-2.material"} {
 		st, err := os.Lstat(filepath.Join(dest, name))
 		if err != nil {
 			t.Fatal(err)
@@ -221,19 +221,43 @@ func TestExternalMaterialFailuresAreNotPublished(t *testing.T) {
 
 func TestExternalMaterialDeclarationAndReceiptValidation(t *testing.T) {
 	ctx := context.Background()
-	for _, declared := range []bool{false, true} {
+	for _, version := range []int{LegacyFormatVersion, FormatVersion, ReferenceFormatVersion} {
 		dir := t.TempDir()
 		var refs []ExternalReference
+		declared := version == ReferenceFormatVersion
 		if declared {
 			refs = []ExternalReference{}
 		}
 		archive, manifest := materialFixture(t, dir, refs)
+		if version == LegacyFormatVersion {
+			legacy := filepath.Join(dir, "legacy.zip")
+			manifest.Version = LegacyFormatVersion
+			manifest.Snapshot.Dependencies = nil
+			rewriteFixture(t, archive, legacy, func(n string, b []byte) (string, []byte, bool) {
+				if n == ManifestMember {
+					var err error
+					b, err = json.Marshal(manifest)
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				return n, b, true
+			}, "")
+			archive = legacy
+		}
 		dest := filepath.Join(dir, "recovered")
 		receipt, err := StageExternalMaterial(ctx, archive, dest, manifest, nil)
 		if err != nil || receipt.ReferencesDeclared != declared || receipt.Entries == nil || len(receipt.Entries) != 0 {
 			t.Fatal("absent/empty declarations conflated", err)
 		}
-		assertOnly(t, dest, ExternalMaterialReceiptMember)
+		if declared {
+			assertOnly(t, dest, ExternalMaterialReceiptMember, ReferencesMember)
+		} else {
+			assertOnly(t, dest, ExternalMaterialReceiptMember)
+		}
+		if got, err := ReadExternalMaterialReceipt(ctx, dest, manifest); err != nil || !reflect.DeepEqual(got, receipt) {
+			t.Fatal("absent/empty declaration did not reopen", err)
+		}
 		if _, err := StageExternalMaterial(ctx, archive, filepath.Join(dir, "invalid-selection"), manifest, []LocalReferenceSelection{{Index: 0, Path: "unused"}}); err == nil {
 			t.Fatal("reference invented")
 		}
@@ -294,5 +318,194 @@ func TestExternalMaterialDeclarationAndReceiptValidation(t *testing.T) {
 	}
 	if f, err := OpenRecoveredExternalMaterial(ctx, dest, manifest, 0); err == nil || f != nil {
 		t.Fatal("replacement symlink accepted")
+	}
+}
+
+// A receipt must not define its own ordinal universe: even individually
+// valid entries must cover exactly the independently verified declaration.
+func TestExternalMaterialReceiptCardinality(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name     string
+		declared int
+		change   func([]ExternalMaterialEntry, ExternalMaterialEntry) []ExternalMaterialEntry
+	}{
+		{"missing_trailing_unresolved", 2, func(entries []ExternalMaterialEntry, _ ExternalMaterialEntry) []ExternalMaterialEntry {
+			return entries[:1]
+		}},
+		{"additional_consecutive", 2, func(entries []ExternalMaterialEntry, _ ExternalMaterialEntry) []ExternalMaterialEntry {
+			return append(entries, ExternalMaterialEntry{Index: 2, State: ReferenceNotSelected})
+		}},
+		{"empty_declaration_nonempty_receipt", 0, func(_ []ExternalMaterialEntry, recovered ExternalMaterialEntry) []ExternalMaterialEntry {
+			return []ExternalMaterialEntry{recovered}
+		}},
+		{"nonempty_declaration_empty_receipt", 2, func(entries []ExternalMaterialEntry, _ ExternalMaterialEntry) []ExternalMaterialEntry {
+			return entries[:0]
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			refs := make([]ExternalReference, tc.declared)
+			for i := range refs {
+				refs[i] = ExternalReference{Scope: ReferenceDeployment, Locator: "private-duplicate"}
+			}
+			archive, manifest := materialFixture(t, dir, refs)
+			payload := []byte("private-material")
+			source := filepath.Join(dir, "selected")
+			if err := os.WriteFile(source, payload, 0600); err != nil {
+				t.Fatal(err)
+			}
+			var selections []LocalReferenceSelection
+			if tc.declared != 0 {
+				selections = []LocalReferenceSelection{{Index: 0, Path: source}}
+			}
+			dest := filepath.Join(dir, "recovered")
+			receipt, err := StageExternalMaterial(ctx, archive, dest, manifest, selections)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Make a forged extra selected ordinal viable, not merely a
+			// receipt whose material file is missing.
+			sum := sha256.Sum256(payload)
+			fake := ExternalMaterialEntry{Index: 0, State: ReferenceRecovered, Bytes: uint64(len(payload)), SHA256: hex.EncodeToString(sum[:])}
+			if tc.declared == 0 {
+				if err := os.WriteFile(filepath.Join(dest, externalMaterialMember(0)), payload, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			receipt.Entries = tc.change(receipt.Entries, fake)
+			raw, err := json.Marshal(receipt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dest, ExternalMaterialReceiptMember), raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			const wantStage = "recovery.external_material.receipt_cardinality"
+			if got, err := ReadExternalMaterialReceipt(ctx, dest, manifest); err == nil || got.Version != 0 || diagnostic.Describe(err).Stage != wantStage {
+				t.Errorf("receipt reader did not reject inconsistent cardinality: %v", err)
+			}
+			f, err := OpenRecoveredExternalMaterial(ctx, dest, manifest, 0)
+			if f != nil {
+				f.Close()
+			}
+			if err == nil || f != nil || diagnostic.Describe(err).Stage != wantStage {
+				t.Errorf("material opener did not reject inconsistent cardinality: %v", err)
+			}
+		})
+	}
+}
+
+// Preserve byte identity, not just a semantically equivalent declaration.
+// Valid JSON need not have the encoder's formatting or property order.
+func TestExternalMaterialExactDeclarationEvidence(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	refs := []ExternalReference{{Scope: ReferenceDeployment, Locator: "private-locator"}, {Scope: ReferenceDeployment, Locator: "private-locator"}}
+	original, manifest := materialFixture(t, dir, refs)
+	declaration := []byte(" [\n  {\"locator\":\"private-locator\", \"scope\":\"deployment\"},\n  {\"scope\":\"deployment\",\"locator\":\"private-locator\"}\n ] \n")
+	sum := sha256.Sum256(declaration)
+	component := &manifest.Components[len(manifest.Components)-1]
+	component.Bytes, component.SHA256 = uint64(len(declaration)), hex.EncodeToString(sum[:])
+	archive := filepath.Join(dir, "noncanonical.zip")
+	rewriteFixture(t, original, archive, func(n string, b []byte) (string, []byte, bool) {
+		if n == ReferencesMember {
+			b = declaration
+		}
+		if n == ManifestMember {
+			var err error
+			b, err = json.Marshal(manifest)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		return n, b, true
+	}, "")
+	accepted, err := Inspect(ctx, archive)
+	if err != nil || !reflect.DeepEqual(accepted, manifest) {
+		t.Fatal("valid noncanonical declaration rejected", err)
+	}
+	source := filepath.Join(dir, "selected")
+	payload := []byte("private payload")
+	if err := os.WriteFile(source, payload, 0600); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(dir, "recovered")
+	receipt, err := StageExternalMaterial(ctx, archive, dest, accepted, []LocalReferenceSelection{{Index: 0, Path: source}})
+	if err != nil || len(receipt.Entries) != 2 || receipt.Entries[1].State != ReferenceNotSelected {
+		t.Fatal("stage failed", err)
+	}
+	declPath := filepath.Join(dest, ReferencesMember)
+	stored, err := os.ReadFile(declPath)
+	if err != nil || !bytes.Equal(stored, declaration) {
+		t.Fatal("declaration not preserved byte for byte", err)
+	}
+	// The accepted manifest plus exact private declaration suffice to
+	// reopen offline; neither the archive nor the original selected
+	// local material is needed anymore.
+	for _, p := range []string{archive, original, source} {
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reopened, err := ReadExternalMaterialReceipt(ctx, dest, accepted)
+	if err != nil || !reflect.DeepEqual(reopened, receipt) {
+		t.Fatal("offline receipt reopen", err)
+	}
+	f, err := OpenRecoveredExternalMaterial(ctx, dest, accepted, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(f)
+	f.Close()
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Fatal("offline material reopen", err)
+	}
+	// Change a locator without changing the reference count or byte
+	// length. Both consumers must reject the altered evidence before
+	// admitting material, even though the receipt itself is unchanged.
+	altered := bytes.Replace(declaration, []byte("private-locator"), []byte("changed-locator"), 1)
+	if len(altered) != len(declaration) || bytes.Equal(altered, declaration) {
+		t.Fatal("invalid same-length mutation")
+	}
+	for _, tc := range []struct {
+		name, stage string
+		prepare     func() error
+	}{
+		{"different_same_length", "recovery.external_material.declaration_digest", func() error { return os.WriteFile(declPath, altered, 0600) }},
+		{"truncated", "recovery.external_material.declaration_digest", func() error { return os.WriteFile(declPath, declaration[:len(declaration)-1], 0600) }},
+		{"missing", "recovery.external_material.open_declaration", func() error { return os.Remove(declPath) }},
+		{"symlink", "recovery.external_material.open_declaration/recovery.external_material.member", func() error {
+			other := filepath.Join(dir, "other-declaration")
+			if err := os.WriteFile(other, declaration, 0600); err != nil {
+				return err
+			}
+			if err := os.Remove(declPath); err != nil {
+				return err
+			}
+			return os.Symlink(other, declPath)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.prepare(); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := ReadExternalMaterialReceipt(ctx, dest, accepted); err == nil || got.Version != 0 || diagnostic.Describe(err).Stage != tc.stage {
+				t.Fatal("receipt accepted invalid declaration evidence", err)
+			}
+			f, err := OpenRecoveredExternalMaterial(ctx, dest, accepted, 0)
+			if f != nil {
+				f.Close()
+			}
+			if err == nil || f != nil || diagnostic.Describe(err).Stage != tc.stage {
+				t.Fatal("material opener accepted invalid declaration evidence", err)
+			}
+			if err := os.Remove(declPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(declPath, declaration, 0600); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

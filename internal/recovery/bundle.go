@@ -16,6 +16,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 
@@ -357,7 +358,9 @@ func InspectMaterial(ctx context.Context, path string) (Manifest, Material, erro
 // verifyArchive owns the opened archive for the whole verification. The
 // optional private staging root receives exactly the bytes being verified,
 // never a second opening of the source or a path selected by archive data.
-func verifyArchive(ctx context.Context, path string, stage *os.Root) (Manifest, Material, error) {
+// With explicit member names, only those verified components are staged;
+// the complete archive is always verified.
+func verifyArchive(ctx context.Context, path string, stage *os.Root, stageMembers ...string) (Manifest, Material, error) {
 	if err := ctx.Err(); err != nil {
 		return Manifest{}, Material{}, diagnostic.Wrap("recovery.inspect", err)
 	}
@@ -457,7 +460,7 @@ func verifyArchive(ctx context.Context, path string, stage *os.Root) (Manifest, 
 		}
 		counted := &ctxWriter{ctx: ctx, w: w}
 		var readErr error
-		if stage == nil {
+		if stage == nil || (len(stageMembers) != 0 && !slices.Contains(stageMembers, c.Name)) {
 			_, readErr = io.Copy(counted, r)
 		} else {
 			readErr = writeStageFile(stage, c.Name, func(out io.Writer) error {
