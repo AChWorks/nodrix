@@ -48,7 +48,8 @@ func conflictError(p protocol.TelemetryPublication) error {
 
 // prepareDelivery persists the exact attempt before network admission.
 // No request can start if this fails. A fresh ordinary failure may release
-// the snapshot; a recovered/uncertain attempt is retried exactly. A
+// the snapshot; a recovered/uncertain attempt or an actual extended-shape
+// rejection with missing peer capability is retried exactly. A
 // conflicting attempt is never released by the normal delivery loop.
 func (s *TelemetrySpool) prepareDelivery(ctx context.Context, previous protocol.TelemetryPosition) (p protocol.TelemetryPublication, fresh, send bool, err error) {
 	if s.conflictPending {

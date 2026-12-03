@@ -66,6 +66,10 @@ func (o opsOptions) request(action string) (string, string, error) {
 		add("node", o.node)
 		add("state", o.state)
 		return get("/v1/jobs")
+	case "cancel-measurement":
+		if required(o.id) {
+			return http.MethodPost, "/v1/jobs/" + url.PathEscape(o.id) + "/cancel-measurement", nil
+		}
 	case "job":
 		if required(o.id) {
 			return get("/v1/jobs/" + url.PathEscape(o.id))
@@ -75,6 +79,14 @@ func (o opsOptions) request(action string) (string, string, error) {
 			add("node", o.node)
 			add("resource", o.resource)
 			return get("/v1/authority")
+		}
+	case "probe-definitions":
+		list()
+		add("node", o.node)
+		return get("/v1/monitoring/probe-definitions")
+	case "probe-definition":
+		if required(o.node) && required(o.id) {
+			return get("/v1/nodes/" + node + "/probe-definitions/" + url.PathEscape(o.id))
 		}
 	case "probes", "probe":
 		add("source_age", o.sourceAge)
@@ -105,6 +117,10 @@ func (o opsOptions) request(action string) (string, string, error) {
 			add("receipt_age", o.receiptAge)
 			add("contact_age", o.contactAge)
 			return get("/v1/nodes/" + node + "/capabilities")
+		}
+	case "local-probe-definition":
+		if required(o.id) {
+			return get("/v1/probes/" + url.PathEscape(o.id) + "/definition")
 		}
 	case "local-probe":
 		if required(o.id) {
@@ -181,7 +197,7 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.Usage = func() {
 		f.SetOutput(stderr)
 		defer f.SetOutput(io.Discard)
-		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: overview nodes node resources jobs job authority streams history capacity capabilities probes probe local-capabilities local-resource\nWrite JSON on stdin: register preview submit enqueue inspect diagnosis local-operation\nActive local measurement: local-probe - use -id before action\nRevoke selected node: revoke - use -node before action")
+		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: overview nodes node resources jobs job authority streams history capacity capabilities probes probe probe-definitions probe-definition local-capabilities local-resource local-probe-definition\nWrite JSON on stdin: register preview submit enqueue inspect diagnosis local-operation\nActive local measurement: local-probe - use -id before action\nCancel requested central measurement: cancel-measurement - use -id before action\nRevoke selected node: revoke - use -node before action")
 		f.PrintDefaults()
 	}
 	if err := f.Parse(args); err != nil {
@@ -200,7 +216,7 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 		return diagnostic.Known("ops.arguments", "validation", err)
 	}
 	var body io.Reader
-	if method == http.MethodPost && action != "revoke" && action != "local-probe" {
+	if method == http.MethodPost && action != "revoke" && action != "local-probe" && action != "cancel-measurement" {
 		// Validate framing before contacting the local service. Native typed
 		// validation, authority, receipt and peer UID checks remain server-side.
 		dec := json.NewDecoder(in)

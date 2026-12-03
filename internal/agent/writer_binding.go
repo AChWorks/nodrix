@@ -129,9 +129,9 @@ func bindLockedWriterGeneration(ctx context.Context, path, node, epoch, previous
 	if version != 1 && version != 2 && version != 3 {
 		return out, writerBindingConflict("unsupported selected journal schema")
 	}
-	definition := schema
-	if version == 3 {
-		definition += writerBindingSchema
+	definition, err := journalOfflineDefinition(ctx, tx, version)
+	if err != nil {
+		return out, err
 	}
 	if err := validateOfflineStructure(ctx, tx, definition); err != nil {
 		return out, err

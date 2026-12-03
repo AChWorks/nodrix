@@ -20,6 +20,9 @@ import (
 //go:embed schema.sql
 var schema string
 
+//go:embed probe_schema.sql
+var probeSchema string
+
 type held struct {
 	mu   sync.RWMutex
 	refs int
@@ -32,7 +35,9 @@ type Journal struct {
 	adapters         engine.Registry
 	locksMu          sync.Mutex
 	locks            map[string]*held
-	counterSeries    sync.Map                              // sampled managed STL resource -> *linkCounterLineage
+	counterSeries    sync.Map // sampled managed STL resource -> *linkCounterLineage
+	probeControl     atomic.Pointer[probeControlConfig]
+	probeChange      atomic.Uint64
 	sourceAnchor     atomic.Pointer[protocol.SourceAnchor] // last authenticated poll, sampled before acquisition
 }
 type resourceState struct {
@@ -86,7 +91,7 @@ func (j *Journal) init(ctx context.Context) error {
 			return errors.New("unowned existing database schema")
 		}
 	}
-	if _, e = tx.ExecContext(ctx, schema); e != nil {
+	if _, e = tx.ExecContext(ctx, schema+probeSchema); e != nil {
 		return e
 	}
 	if version == 1 {
@@ -117,6 +122,20 @@ func (j *Journal) init(ctx context.Context) error {
 	}
 	for _, op := range pending {
 		c := op.command
+		if c.Action == "measure" {
+			// An interrupted read-only attempt must not be replayed or
+			// create a pending native mutation/reconcile requirement.
+			state, e := readState(ctx, tx, c.Resource.Key())
+			if e != nil {
+				return e
+			}
+			r := receipt(c, state, "uncertain", "measurement interrupted before verified result; submit a new explicit attempt")
+			r.ProbeRevision = c.PreviousProbeRevision
+			if e = updateReceipt(ctx, tx, op.source, r); e != nil {
+				return e
+			}
+			continue
+		}
 		state, e := unresolvedResourceState(ctx, tx, op, 2)
 		if e != nil {
 			return e
@@ -400,6 +419,9 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		c.ValidateSource(source) != nil {
 		return empty, diagnostic.Known("journal.writer_generation", "conflict", errors.New("command belongs to a different writer generation"))
 	}
+	if c.Action == "measure" && !bootRestore {
+		return j.executeMeasurement(ctx, c, source, authorize, false)
+	}
 	a, adapterErr := j.adapters.For(c.Resource)
 	unlock := j.lockOperation(c.Resource)
 	defer unlock()
@@ -445,7 +467,7 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	if c.Fence != s.Fence {
 		return reject("stale resource fence")
 	}
-	if adapterErr != nil {
+	if adapterErr != nil && c.Resource.Engine != "probe" {
 		return reject(adapterErr.Error())
 	}
 	if source == "remote" && (c.Action == "takeover" || c.Action == "release" || (s.Local && c.Action != "inspect")) {
@@ -461,6 +483,9 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		}
 	} else if source == "local" && !s.Local && c.Action != "takeover" && c.Action != "inspect" && c.Action != "reconcile" {
 		return reject("explicit local takeover required before mutation")
+	}
+	if c.Resource.Engine == "probe" {
+		return j.executeProbeConfiguration(ctx, tx, c, source, s)
 	}
 	if c.Action == "takeover" {
 		if s.Local {

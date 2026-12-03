@@ -129,6 +129,31 @@ func (s *Store) Local(requestTimeout time.Duration) http.Handler {
 		}
 		localapi.JSON(w, 200, v)
 	})
+	m.HandleFunc("GET /v1/monitoring/probe-definitions", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		defer cancel()
+		q, err := ParseBrowseQuery("probe_definitions", r.URL.RawQuery)
+		if err != nil {
+			s.sendError(w, r, err)
+			return
+		}
+		page, err := s.ListProbeDefinitions(ctx, q)
+		if err != nil {
+			s.sendError(w, r, err)
+			return
+		}
+		localapi.JSON(w, 200, page)
+	})
+	m.HandleFunc("GET /v1/nodes/{node}/probe-definitions/{id}", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		defer cancel()
+		v, err := s.ReadProbeDefinition(ctx, r.PathValue("node"), r.PathValue("id"))
+		if err != nil {
+			s.sendError(w, r, err)
+			return
+		}
+		localapi.JSON(w, 200, v)
+	})
 	m.HandleFunc("POST /v1/jobs", func(w http.ResponseWriter, r *http.Request) {
 		var c protocol.Command
 		if e := localapi.Decode(r, &c); e != nil {
@@ -140,6 +165,16 @@ func (s *Store) Local(requestTimeout time.Duration) http.Handler {
 			return
 		}
 		localapi.JSON(w, 202, map[string]string{"id": c.ID})
+	})
+	m.HandleFunc("POST /v1/jobs/{id}/cancel-measurement", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		defer cancel()
+		job, err := s.CancelMeasurement(ctx, r.PathValue("id"))
+		if err != nil {
+			s.sendError(w, r, err, identityAttrs("", "", r.PathValue("id"))...)
+			return
+		}
+		localapi.JSON(w, 200, job)
 	})
 	m.HandleFunc("GET /v1/jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
 		j, e := s.Job(r.Context(), r.PathValue("id"))
@@ -237,7 +272,7 @@ func (s *Store) Remote(requestTimeout time.Duration) http.Handler {
 	})
 	m.HandleFunc("GET /v1/session", func(w http.ResponseWriter, r *http.Request) {
 		if n, ok := auth(w, r); ok {
-			localapi.JSON(w, 200, protocol.JoinResult{Version: protocol.Version, Node: n, Epoch: s.epoch, WriterGeneration: s.writerGeneration})
+			localapi.JSON(w, 200, protocol.JoinResult{Version: protocol.Version, Node: n, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true})
 		}
 	})
 	m.HandleFunc("POST /v1/poll", func(w http.ResponseWriter, r *http.Request) {
@@ -256,6 +291,26 @@ func (s *Store) Remote(requestTimeout time.Duration) http.Handler {
 			return
 		}
 		localapi.JSON(w, 200, p)
+	})
+	m.HandleFunc("POST /v1/probe-catalog", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		defer cancel()
+		r = r.WithContext(ctx)
+		n, ok := auth(w, r)
+		if !ok {
+			return
+		}
+		var publication protocol.ProbeCatalogPublication
+		if err := localapi.Decode(r, &publication); err != nil {
+			s.invalid(w, r, "probe_catalog.decode", err, "invalid probe catalog", identityAttrs(n, "", "")...)
+			return
+		}
+		digest, err := s.AcceptProbeCatalog(ctx, n, publication)
+		if err != nil {
+			s.sendError(w, r, err, identityAttrs(n, "", "")...)
+			return
+		}
+		localapi.JSON(w, 200, map[string]string{"digest": digest})
 	})
 	m.HandleFunc("POST /v1/telemetry", func(w http.ResponseWriter, r *http.Request) {
 		// HTTP read/write deadlines alone do not bound database work.

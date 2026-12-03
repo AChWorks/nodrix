@@ -22,6 +22,7 @@ import subprocess
 import tempfile
 import time
 from urllib.parse import urlencode
+import zipfile
 
 NODES = ("process-a", "process-b")
 EPOCH = "process-fixture"
@@ -373,13 +374,14 @@ def fixture(life, upgrade_from=None, baseline_sha256=None):
             assert sequences == list(range(1, sequences[-1] + 1)), "unexpected retained sequence gap"
             return len(identities)
 
-        def remote_get(node, route, expected):
+        def remote_get(node, route, expected, method="GET", body=None):
             context = ssl.create_default_context(cafile=str(ca))
             if node:
                 context.load_cert_chain(certs[node]["cert"], certs[node]["key"])
             conn = http.client.HTTPSConnection("127.0.0.1", port, timeout=2, context=context)
             try:
-                conn.request("GET", route)
+                conn.request(method, route, body=None if body is None else json.dumps(body),
+                             headers={"Content-Type": "application/json"})
                 res = conn.getresponse()
                 raw = res.read()
                 if expected is None:
@@ -565,6 +567,51 @@ OR s.retained_head_sha256 IS DISTINCT FROM o.payload_sha256"""))
             wait("fresh independent head evidence", lambda: inconsistent_heads() == 0)
             compact_backup("after-reupgrade-compact")
             print("MIXED_VERSION_COMPACT_RECONCILIATION_PASS", flush=True)
+            # Queue a new monitoring definition while this Agent is still
+            # the old actual executable. Negotiation must keep it queued
+            # without preventing normal contact/native telemetry.
+            probe_id = "installed-managed"
+            managed = {"spec": {"id": probe_id, "kind": "tcp", "layer": "endpoint",
+                                "address": "127.0.0.1", "port": 1,
+                                "dependencies": [{"node": a, "epoch": EPOCH,
+                                    "resource": "route:fixture-unrecorded", "fence": 0,
+                                    "spec_sha256": sha(b"fixture-unrecorded")}]},
+                       "interval": "200ms", "paused": True}
+
+            def probe_job(job_id):
+                return request(controller_socket, "/v1/jobs/" + job_id)
+
+            def enqueue_probe(job_id, action, definition, revision=""):
+                command = {"id": job_id, "node": a, "action": action, "fence": 0,
+                           "resource": {"engine": "probe", "instance": probe_id, "probe": definition}}
+                if revision:
+                    command["previous_probe_revision"] = revision
+                assert request(controller_socket, "/v1/jobs", "POST", command, 202)["id"] == job_id
+
+            def terminal_probe(job_id, state="verified"):
+                def observed():
+                    job = probe_job(job_id)
+                    if job["state"] in ("verified", "rejected", "uncertain"):
+                        assert job["state"] == state, (job_id, job)
+                        return job
+                return wait("probe terminal receipt " + job_id, observed)
+
+            def definition(probe=probe_id):
+                return request(controller_socket, f"/v1/nodes/{a}/probe-definitions/{probe}")
+
+            def applied(revision):
+                def observed():
+                    row = definition()
+                    actual = row.get("actual")
+                    if actual and actual.get("revision") == revision:
+                        return actual
+                return wait("exact applied definition " + revision, observed)
+
+            enqueue_probe("installed-probe-setup", "ensure", managed)
+            seen = inventory(a)["last_seen"]
+            wait("old Agent continues management", lambda: inventory(a)["last_seen"] > seen)
+            assert probe_job("installed-probe-setup")["state"] == "queued"
+            print("MIXED_VERSION_PROBE_CAPABILITY_PASS old Agent remains usable; new command queued", flush=True)
             for node, sibling in ((a, b), (b, a)):
                 prior = history(node)
                 sibling_seen = inventory(sibling)["last_seen"]
@@ -584,6 +631,269 @@ OR s.retained_head_sha256 IS DISTINCT FROM o.payload_sha256"""))
             assert schema() == EPOCH + "|1|t"
             for node in NODES:
                 validate_rows(node, history(node))
+            setup = terminal_probe("installed-probe-setup")
+            revision = setup["receipt"]["probe_revision"]
+            assert applied(revision)["effective"]["paused"]
+            # Real loopback native TCP target, no provider or host network
+            # mutation. Test a paused definition with explicit Run now,
+            # then actual periodic collection and retirement.
+            with socket.socket() as listener:
+                listener.bind(("127.0.0.1", 0))
+                listener.listen()
+                listener.settimeout(3)
+                managed["spec"]["port"] = listener.getsockname()[1]
+                enqueue_probe("installed-probe-edit", "ensure", managed, revision)
+                revision = terminal_probe("installed-probe-edit")["receipt"]["probe_revision"]
+                assert applied(revision)["effective"]["paused"]
+                enqueue_probe("installed-probe-run", "measure", managed, revision)
+                result = terminal_probe("installed-probe-run")["receipt"]
+                with listener.accept()[0]:
+                    pass
+                assert result["probe_result"]["outcome"] == "success"
+                assert result["probe_result"]["configuration_revision"] == revision
+                assert result["probe_revision"] == revision
+                # Pause remains the setting after Run now. Stop the
+                # Agent, record cancellation and verify native backup.
+                assert applied(revision)["effective"]["paused"]
+                stop(a)
+                node_archive = root / "monitoring-node-snapshot"
+                checked_run(str(binary), "recovery", "node", "backup", "-config",
+                            str(root / f"{a}.json"), "-artifact", str(node_archive))
+                enqueue_probe("installed-probe-cancel", "measure", managed, revision)
+                cancellation = request(controller_socket, "/v1/jobs/installed-probe-cancel/cancel-measurement", "POST")
+                assert cancellation["state"] == "queued" and cancellation["cancel_requested"]
+                # A valid local file definition and an invalid sibling
+                # exercise optional-source isolation in actual startup.
+                cfg = json.loads((root / f"{a}.json").read_text())
+                local = {"spec": {"id": "installed-local", "kind": "tcp", "layer": "endpoint",
+                                   "address": "127.0.0.1", "port": managed["spec"]["port"]},
+                         "interval": "1m", "paused": True}
+                invalid = json.loads(json.dumps(local))
+                invalid["spec"]["id"], invalid["spec"]["port"] = "installed-invalid", 0
+                cfg["telemetry"]["reachability"] = {"probes": [local, invalid]}
+                config(a, cfg)
+                start(a, "agent", binary)
+                canceled = terminal_probe("installed-probe-cancel", "rejected")
+                assert canceled["cancel_requested"] and not canceled["receipt"].get("probe_result")
+                wait("local-only definition", lambda: definition("installed-local").get("actual", {}).get("state") == "local")
+                wait("invalid sibling declaration", lambda: definition("installed-invalid").get("actual", {}).get("state") == "conflict")
+                assert applied(revision)["effective"]["paused"]
+                before_native = len(history(a))
+                wait("healthy source after optional config failure", lambda: len(history(a)) > before_native)
+                # Old Controller with current Agents and persisted
+                # monitoring configuration. No pending new operations
+                # and no scheduled new-format probe publications yet.
+                stop("controller")
+                start("controller", "controller", baseline)
+                wait("old controller with current agents", lambda: controller_socket.exists())
+                seen = inventory(a)["last_seen"]
+                wait("current Agent polls old Controller", lambda: inventory(a)["last_seen"] > seen)
+                assert not remote_get(a, "/v1/session", 200).get("probe_control")
+                assert procs[a].poll() is None and procs[b].poll() is None
+                stop("controller")
+                start("controller", "controller", binary)
+                wait("current controller restored", lambda: controller_socket.exists())
+                assert applied(revision)["effective"]["paused"]
+                print("MIXED_VERSION_MANAGED_PROBE_PASS installed exact receipt, paused Run now, restart, cancel, optional isolation, current Agent with old Controller and reupgrade", flush=True)
+                managed["paused"] = False
+                enqueue_probe("installed-probe-resume", "ensure", managed, revision)
+                revision = terminal_probe("installed-probe-resume")["receipt"]["probe_revision"]
+                def measured():
+                    for row in history(a, resource="probe:"+probe_id):
+                        v = json.loads(base64.b64decode(row["payload_base64"]))
+                        if v.get("configuration_revision") == revision:
+                            assert v["outcome"] == "success" and v["spec"]["dependencies"] == managed["spec"]["dependencies"]
+                            return row
+                retained = wait("native scheduled composed observation", measured)
+
+                # Exercise the ordinary Controller downgrade AFTER the
+                # extended shape is already retained and another exact
+                # composed observation has been queued while disconnected.
+                # No test-only queue mutation or digest rewriting.
+                def advertised(node):
+                    version = remote_get(node, "/v1/session", 200)["version"]
+                    return remote_get(node, "/v1/poll", 200, method="POST", body={
+                        "version": version, "node": node, "epoch": EPOCH, "configured_adapters": []})
+
+                current = advertised(b)
+                assert "probe" in current["telemetry_kinds"]
+                assert "probe_dependencies" in current["telemetry_features"]
+
+                def queued_composed():
+                    path = root / f"{a}.db.telemetry"
+                    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+                        db.execute("BEGIN")
+                        stream, last, dropped = db.execute(
+                            "SELECT stream,last_sequence,dropped FROM telemetry_identity").fetchone()
+                        rows = dict(db.execute("SELECT seq,payload FROM telemetry_outbox ORDER BY seq"))
+                        assert dropped == 0
+                        for seq, raw in rows.items():
+                            v = json.loads(raw)
+                            if v["resource"] != "probe:"+probe_id or not v["spec"].get("dependencies"):
+                                continue
+                            later = next(((n, data) for n, data in rows.items()
+                                          if n > seq and json.loads(data)["resource"] == "node:resources"), None)
+                            if later:
+                                return stream, seq, raw, later, rows
+
+                def pending_publication(path):
+                    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+                        row = db.execute("SELECT publication,conflicted_at FROM telemetry_delivery").fetchone()
+                        if row:
+                            assert row[1] is None, "compatibility rejection became conflict latch"
+                            return row[0]
+
+                def frontier():
+                    return next(v for v in request(controller_socket, f"/v1/nodes/{a}/telemetry/streams")["streams"]
+                                if v["stream"] == pending_stream)
+
+                def log_after(name, offset):
+                    for line in (root / f"{name}.log").read_bytes()[offset:].splitlines():
+                        try:
+                            yield json.loads(line)
+                        except (ValueError, UnicodeError):
+                            # An append can still be in progress.
+                            continue
+
+                stop("controller")
+                pending_stream, head_seq, head_raw, successor, queued_rows = wait(
+                    "offline composed head and compatible successor", queued_composed)
+                successor_seq, successor_raw = successor
+                head_sha = sha(head_raw)
+                agent_offset = (root / f"{a}.log").stat().st_size
+                controller_offset = (root / "controller.log").stat().st_size
+                start("controller", "controller", baseline)
+                wait("old controller ready with extended history", lambda: controller_socket.exists())
+                old = advertised(b)
+                assert "probe" in old["telemetry_kinds"] and "probe_dependencies" not in old.get("telemetry_features", [])
+                # The earlier retained extended observation remains
+                # byte-for-byte available via raw history; the old typed
+                # reader cannot decode it and must not report success.
+                request(controller_socket, f"/v1/nodes/{a}/probes/{probe_id}", expected=422)
+                assert retained in history(a, resource="probe:"+probe_id)
+
+                def diagnosed(offset):
+                    for record in log_after(a, offset):
+                        message = record.get("error", "")
+                        if ("advertised probe=true, did not advertise probe_dependencies" in message
+                                and f"sequence {head_seq}:" in message and head_sha in message
+                                and "exact FIFO snapshot retained" in message and record.get("status") == 422):
+                            return record.get("request_id")
+                rejected_id = wait("actual same-kind rejection diagnostic", lambda: diagnosed(agent_offset))
+                assert any(record.get("request_id") == rejected_id and record.get("status") == 422 and
+                           record.get("stage", "").split("/", 1)[0] == "telemetry.validate_observation" and
+                           record.get("route") == "POST /v1/telemetry" and
+                           record.get("node") == a and record.get("stream") == pending_stream and
+                           record.get("sequence") == head_seq
+                           for record in log_after("controller", controller_offset))
+                pending_path = root / f"{a}.db.telemetry"
+                exact_pending = pending_publication(pending_path)
+                assert exact_pending
+                pending_value = json.loads(exact_pending)
+                assert pending_value["stream"] == pending_stream and pending_value["sequence"] == head_seq
+                assert pending_value["payload_sha256"] == head_sha and pending_value["observation"] == json.loads(head_raw)
+                blocked_frontier = frontier()
+                assert blocked_frontier["accepted_sequence"] == head_seq-1 and blocked_frontier["dropped"] == 0
+                old_sibling_seen = inventory(b)["last_seen"]
+                sibling_before = len(history(b))
+                seen = inventory(a)["last_seen"]
+                wait("blocked node management continuity", lambda: inventory(a)["last_seen"] > seen)
+                wait("sibling management and telemetry continuity", lambda:
+                     inventory(b)["last_seen"] > old_sibling_seen and len(history(b)) > sibling_before)
+                assert frontier() == blocked_frontier and pending_publication(pending_path) == exact_pending
+                assert any(seq == successor_seq and digest == sha(successor_raw)
+                           for seq, digest in spool(a)[3].items())
+                assert not any(r["sequence"] == successor_seq for r in history(a, stream=pending_stream))
+
+                # Preserve the exact prepared attempt through Agent
+                # restart and the existing offline backup mechanism.
+                stop(a)
+                archived = root / "rollback-pending-node"
+                checked_run(str(binary), "recovery", "node", "backup", "-config",
+                            str(root / f"{a}.json"), "-artifact", str(archived))
+                assert pending_publication(archived / "journal.db.telemetry") == exact_pending
+                restart_offset = (root / f"{a}.log").stat().st_size
+                start(a, "agent", binary)
+                wait("same durable rejection after restart", lambda: diagnosed(restart_offset))
+                assert pending_publication(pending_path) == exact_pending
+                assert frontier() == blocked_frontier and spool(a)[2] == 0
+                print("MIXED_VERSION_EXTENDED_PROBE_REJECTION_PASS", json.dumps({
+                    "stream": pending_stream, "sequence": head_seq, "sha256": head_sha,
+                    "compatible_successor": successor_seq, "accepted_frontier": blocked_frontier["accepted_sequence"],
+                    "old_advertised_probe": True, "old_advertised_feature": False,
+                    "status": 422, "request_id": rejected_id, "old_typed_read_status": 422,
+                    "raw_retained_unchanged": True, "management_and_sibling": True,
+                    "backup_and_restart_exact_pending": True}), flush=True)
+
+                stop("controller")
+                start("controller", "controller", binary)
+                wait("compatible controller returns", lambda: controller_socket.exists())
+                def all_exact():
+                    got = {r["sequence"]: r for resource in ("probe:"+probe_id, "node:resources")
+                           for r in history(a, stream=pending_stream, resource=resource)}
+                    for seq, raw in queued_rows.items():
+                        r = got.get(seq)
+                        if not r:
+                            return False
+                        assert r["payload_sha256"] == sha(raw) and base64.b64decode(r["payload_base64"]) == raw
+                    return True
+                wait("exact mixed FIFO drain", all_exact)
+                def acknowledged():
+                    with closing(sqlite3.connect(pending_path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+                        db.execute("BEGIN")
+                        rows = {seq for (seq,) in db.execute("SELECT seq FROM telemetry_outbox")}
+                        for (raw,) in db.execute("SELECT publication FROM telemetry_delivery"):
+                            rows.add(json.loads(raw)["sequence"])
+                        return not rows.intersection(queued_rows)
+                wait("exact local ACK cleanup", acknowledged)
+                assert frontier()["accepted_sequence"] >= max(queued_rows) and frontier()["dropped"] == 0
+                assert spool(a)[0] == pending_stream and spool(a)[2] == 0
+                assert retained in history(a, resource="probe:"+probe_id)
+                request(controller_socket, f"/v1/nodes/{a}/probes/{probe_id}")
+                print("MIXED_VERSION_EXTENDED_PROBE_RECOVERY_PASS", json.dumps({
+                    "stream": pending_stream, "sequence": head_seq, "sha256": head_sha,
+                    "exact_queued_rows": len(queued_rows), "compatible_successor": successor_seq,
+                    "accepted_frontier": frontier()["accepted_sequence"], "dropped": 0,
+                    "retained_first_receipt_unchanged": True, "typed_reader_recovered": True}), flush=True)
+
+                managed["paused"] = True
+                enqueue_probe("installed-probe-pause", "ensure", managed, revision)
+                revision = terminal_probe("installed-probe-pause")["receipt"]["probe_revision"]
+                assert applied(revision)["effective"]["paused"]
+                enqueue_probe("installed-probe-retire", "remove", managed, revision)
+                revision = terminal_probe("installed-probe-retire")["receipt"]["probe_revision"]
+                assert applied(revision)["state"] == "retired"
+                assert any(row["payload_sha256"] == retained["payload_sha256"] for row in history(a, resource="probe:"+probe_id))
+                # Native full and compact archives must preserve the
+                # managed configuration, typed terminal result and cancel
+                # intent. Restore into independent disposable databases;
+                # do not activate another Controller from the copy.
+                for mode in ("full_database", "without_telemetry_history"):
+                    suffix = "full" if mode == "full_database" else "compact"
+                    archive = root / ("monitoring-" + suffix + ".zip")
+                    checked_run(str(binary), "recovery", "backup", "-config", str(root / "controller.json"),
+                                "-archive", str(archive), "-history-scope", mode)
+                    checked_run(str(binary), "recovery", "plan", "-archive", str(archive))
+                    dbname = "nodrix_process_restore_" + suffix
+                    checked_run(*admin, "-c", f"CREATE DATABASE {dbname} OWNER fixture_app")
+                    payload = root / ("monitoring-" + suffix + ".dump")
+                    with zipfile.ZipFile(archive) as z, z.open("database.dump") as src, payload.open("wb") as dest:
+                        shutil.copyfileobj(src, dest)
+                    checked_run(str(pg / "pg_restore"), "-h", str(pg_socket), "-U", "fixture_app",
+                                "-d", dbname, "--exit-on-error", "--single-transaction", str(payload))
+                    def restored(sql):
+                        return checked_run(*admin, "-d", dbname, "-At", "-c", sql).decode().strip()
+                    assert json.loads(restored("SELECT receipt::text FROM jobs WHERE id='installed-probe-run'")) == result
+                    assert restored("SELECT cancel_requested FROM jobs WHERE id='installed-probe-cancel'") == "t"
+                    assert restored("SELECT present FROM desired WHERE node='process-a' AND resource='probe:installed-managed'") == "f"
+                    report = json.loads(restored("SELECT probe_catalog::text FROM nodes WHERE id='process-a'"))
+                    assert any(d["id"] == probe_id and d.get("revision") == revision and d["state"] == "retired" for d in report["definitions"])
+                    count = int(restored("SELECT count(*) FROM telemetry_observations WHERE resource='probe:installed-managed'"))
+                    assert (count > 0) == (mode == "full_database")
+                    if count:
+                        assert restored("SELECT count(*) FROM telemetry_observations WHERE payload_sha256='" + retained["payload_sha256"] + "'") == "1"
+                    print("INSTALLED_MONITORING_RESTORE_PASS", suffix, json.dumps({"retained_probe_rows": count, "typed_receipt": True, "retired_definition": True, "cancel_intent": True}), flush=True)
+            for node in NODES:
                 stop(node)
             stop("controller")
             print("MIXED_VERSION_ACCEPTANCE_PASS", flush=True)

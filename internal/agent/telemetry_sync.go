@@ -31,6 +31,37 @@ func publicationFailure(p protocol.TelemetryPosition, cause error) error {
 	return &telemetryPublicationError{stream: p.Stream, sequence: p.Sequence, cause: cause}
 }
 
+// Publish both advertisements in one immutable authenticated-poll snapshot.
+// The HTTP response is still authoritative, including when a peer changes
+// between its poll and the actual publication.
+type telemetryPeerCapabilities struct {
+	kinds, features []string
+}
+
+// Diagnose an actual rejection rather than blocking admission based on a
+// missing hint. For a valid extended probe rejected by a peer that did not
+// advertise its shape, retain the already-prepared exact delivery snapshot.
+// This is not a conflict latch: normal retries can recover after reupgrade.
+func diagnoseTelemetryRejection(p protocol.TelemetryPublication, peer *telemetryPeerCapabilities, err error) (error, bool) {
+	if !errors.Is(err, httpStatus(422)) || p.Sequence == 0 || peer == nil {
+		return err, false
+	}
+	var id evidence.TelemetryIdentity
+	if json.Unmarshal(p.Observation, &id) != nil {
+		return err, false
+	}
+	kind := protocol.TelemetryKind(id.Resource)
+	if kind == protocol.TelemetryProbe && !slices.Contains(peer.features, protocol.TelemetryFeatureProbeDependencies) {
+		if sample, e := evidence.DecodeProbeEvidence(p.Observation); e == nil && sample.Spec.UsesExtendedDependencies() {
+			return fmt.Errorf("Controller rejected extended probe telemetry (last authenticated poll advertised probe=%t, did not advertise %s); exact FIFO snapshot retained (sha256=%s); subsequent telemetry waits for compatible Controller, configured buffer eviction may still occur; preserve spool and database, restore compatible Controller to drain: %w", slices.Contains(peer.kinds, kind), protocol.TelemetryFeatureProbeDependencies, p.PayloadSHA256, err), true
+		}
+	}
+	if kind != "" && kind != protocol.TelemetrySTL && !slices.Contains(peer.kinds, kind) {
+		return fmt.Errorf("Controller did not advertise %s telemetry; inspect peer compatibility and rejection: %w", kind, err), false
+	}
+	return err, false
+}
+
 // Snapshot preparation and durable pending state precede network
 // admission. A detected identity conflict is a durable reconciliation
 // boundary, not a transient delivery failure.
@@ -42,6 +73,7 @@ func (s *Syncer) publishTelemetry(ctx context.Context, spool *TelemetrySpool, pr
 	if err != nil || !send {
 		return previous, err
 	}
+	peer := s.telemetryCapabilities.Load()
 	var ack protocol.TelemetryPosition
 	err = s.requestAdmitted(ctx, "POST", "/v1/telemetry", p, &ack, s.telemetryAllowed.Load)
 	if errors.Is(err, httpStatus(409)) {
@@ -56,28 +88,18 @@ func (s *Syncer) publishTelemetry(ctx context.Context, spool *TelemetrySpool, pr
 		}
 		return previous, errors.Join(conflictError(p), err)
 	}
-	// The actual response remains authoritative. Advertisements only
-	// improve diagnosis of an unsupported mixed-version publication;
-	// they never skip/ACK a record, gate management or invent a rejection.
-	if errors.Is(err, httpStatus(422)) && p.Sequence > 0 {
-		if advertised := s.telemetryKinds.Load(); advertised != nil {
-			var id evidence.TelemetryIdentity
-			if json.Unmarshal(p.Observation, &id) == nil {
-				kind := protocol.TelemetryKind(id.Resource)
-				if kind != "" && kind != protocol.TelemetrySTL && !slices.Contains(*advertised, kind) {
-					err = fmt.Errorf("Controller did not advertise %s telemetry; inspect peer compatibility and rejection: %w", kind, err)
-				}
-			}
-		}
-	}
+	// Incompatible-shape rejection keeps the existing durable attempt
+	// even if later collection evicts its ordinary queue record.
+	err, retain := diagnoseTelemetryRejection(p, peer, err)
 	if err == nil && ack != p.TelemetryPosition {
 		err = errors.New("controller telemetry acknowledgment identity mismatch")
 	}
 	if err != nil {
 		// A fresh non-conflict failure does not pin a record through
 		// a long partition. An uncertain recovered attempt must be
-		// replayed exactly; a failed cleanup leaves it durable as well.
-		if fresh && ctx.Err() == nil {
+		// replayed exactly; compatibility rejection and failed cleanup
+		// also leave the original durable snapshot.
+		if fresh && !retain && ctx.Err() == nil {
 			if releaseErr := spool.releaseDelivery(ctx); releaseErr != nil {
 				// A closed window is normally quiet, but a failure to
 				// release its prepared snapshot is diagnostic evidence.

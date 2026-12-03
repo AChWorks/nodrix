@@ -2,6 +2,8 @@ package evidence
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -80,7 +82,10 @@ func (b RetainedBuilder[T]) Append(ref ObservationRef, raw []byte) error {
 }
 
 func verifyRetainedDigest(ref ObservationRef, raw []byte) error {
-	if protocol.Digest(raw) != ref.PayloadSHA256 {
+	digest := sha256.Sum256(raw)
+	var encoded [sha256.Size * 2]byte
+	hex.Encode(encoded[:], digest[:])
+	if string(encoded[:]) != ref.PayloadSHA256 {
 		return diagnostic.Known("counter_history.verify_digest", "integrity", errors.New("retained observation payload digest mismatch"))
 	}
 	return nil

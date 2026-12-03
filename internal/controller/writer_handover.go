@@ -394,7 +394,7 @@ func compareImportedReceipt(c protocol.Command, source, state string, raw []byte
 	if next == nil {
 		return false, writerConflict("handover_history", "selected Agent lacks a retained Controller receipt")
 	}
-	if previous == *next {
+	if previous.Equal(*next) {
 		return true, nil
 	}
 	if !canAdvanceReceipt(previous, *next) {

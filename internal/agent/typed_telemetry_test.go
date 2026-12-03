@@ -370,7 +370,7 @@ func TestTypedTelemetryPeerAdvertisementAdvisory(t *testing.T) {
 		json.NewEncoder(w).Encode(p.TelemetryPosition)
 	}))
 	oldKinds := []string{protocol.TelemetrySTL}
-	syncer.telemetryKinds.Store(&oldKinds)
+	syncer.telemetryCapabilities.Store(&telemetryPeerCapabilities{kinds: oldKinds})
 	head, err := sp.publication(ctx)
 	if err != nil {
 		t.Fatal(err)

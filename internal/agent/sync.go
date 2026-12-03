@@ -37,7 +37,16 @@ type Syncer struct {
 	telemetryAllowed atomic.Bool
 	// Advisory peer capabilities from the authenticated poll. A missing
 	// advertisement is not a new admission rule or a version lock.
-	telemetryKinds atomic.Pointer[[]string]
+	telemetryCapabilities atomic.Pointer[telemetryPeerCapabilities]
+	peerProbeControl      bool
+	peerProbeCatalog      bool
+	catalogReady          chan probeCatalogTicket
+	catalogTicket         probeCatalogTicket
+	catalogProof          atomic.Pointer[probeCatalogProof]
+	probeReceiptDeferred  bool
+	measureMu             sync.Mutex
+	measureWG             sync.WaitGroup
+	measurements          map[string]activeMeasurement
 }
 
 func NewSyncer(j *Journal, c SyncConfig) (*Syncer, error) {
@@ -68,7 +77,7 @@ func NewSyncer(j *Journal, c SyncConfig) (*Syncer, error) {
 			return nil
 		}
 	}
-	return &Syncer{j: j, c: c, client: &http.Client{Transport: tr, Timeout: c.RequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, telemetryReady: make(chan struct{})}, nil
+	return &Syncer{j: j, c: c, client: &http.Client{Transport: tr, Timeout: c.RequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, telemetryReady: make(chan struct{}), catalogReady: make(chan probeCatalogTicket, 1)}, nil
 }
 
 type httpStatus int
@@ -188,6 +197,8 @@ func (s *Syncer) session(ctx context.Context) error {
 	if v.Version != protocol.Version || v.Node != s.j.node || v.Epoch != s.j.epoch || v.WriterGeneration != s.j.writerGeneration {
 		return diagnostic.Known("controller.session.verify_identity", "identity_mismatch", errors.New("controller/node identity or protocol mismatch"))
 	}
+	s.peerProbeControl = v.ProbeControl
+	s.peerProbeCatalog = v.ProbeCatalog
 	return nil
 }
 func (s *Syncer) flush(ctx context.Context) error {
@@ -195,7 +206,14 @@ func (s *Syncer) flush(ctx context.Context) error {
 	if e != nil {
 		return sqliteFailure("sync.read_outbox", e)
 	}
+	deferred := false
 	for _, v := range out {
+		// An older strict peer cannot admit the new typed configuration
+		// receipts. Preserve them and continue independent native receipts.
+		if v.Command.Resource.Engine == "probe" && !s.peerProbeControl {
+			deferred = true
+			continue
+		}
 		path := "/v1/receipt"
 		var payload any = v.Receipt
 		if v.Source == "local" {
@@ -214,9 +232,14 @@ func (s *Syncer) flush(ctx context.Context) error {
 			return sqliteFailure("sync.mark_receipt_sent", e)
 		}
 	}
+	if deferred && !s.probeReceiptDeferred {
+		slog.WarnContext(ctx, "monitoring configuration receipts retained; Controller does not advertise probe control", "node", s.j.node)
+	}
+	s.probeReceiptDeferred = deferred
 	return nil
 }
 func (s *Syncer) cycle(ctx context.Context) error {
+	s.catalogTicket = probeCatalogTicket{}
 	if e := s.session(ctx); e != nil {
 		return e
 	}
@@ -226,7 +249,11 @@ func (s *Syncer) cycle(ctx context.Context) error {
 	var p protocol.PollResult
 	report := protocol.PollRequest{
 		Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch, WriterGeneration: s.j.writerGeneration,
-		ConfiguredAdapters: s.j.adapters.Configured(),
+		ConfiguredAdapters: s.j.adapters.Configured(), ProbeControl: s.peerProbeControl && s.j.SupportsProbeControl(),
+	}
+	report.ProbeCatalog = s.peerProbeCatalog && s.j.SupportsProbeControl()
+	if proof := s.catalogProof.Load(); report.ProbeCatalog && proof != nil && proof.version == s.j.probeChange.Load() {
+		report.ProbeCatalogDigest = proof.digest
 	}
 	if e := s.request(ctx, "POST", "/v1/poll", report, &p); e != nil {
 		return e
@@ -234,13 +261,24 @@ func (s *Syncer) cycle(ctx context.Context) error {
 	if p.Version != protocol.Version || p.Epoch != s.j.epoch || p.WriterGeneration != s.j.writerGeneration {
 		return diagnostic.Known("controller.poll.verify_identity", "identity_mismatch", errors.New("controller poll identity mismatch"))
 	}
-	s.telemetryKinds.Store(&p.TelemetryKinds)
+	s.telemetryCapabilities.Store(&telemetryPeerCapabilities{p.TelemetryKinds, p.TelemetryFeatures})
+	if report.ProbeCatalog && p.ProbeCatalogSequence > 0 {
+		s.catalogTicket = probeCatalogTicket{p.ProbeCatalogSequence, p.ProbeCatalogDigest}
+	}
 	// An older peer may omit the anchor. Never attach a new poll to an
 	// already acquired or durably buffered observation.
 	s.j.sourceAnchor.Store(&p.SourceAnchor)
 	sem := make(chan struct{}, s.c.Parallelism)
 	var wg sync.WaitGroup
+	canceled := make(map[string]bool, len(p.CancelMeasurements))
+	for _, id := range p.CancelMeasurements {
+		canceled[id] = true
+	}
 	for _, c := range p.Commands {
+		if c.Action == "measure" {
+			s.dispatchMeasurement(ctx, c, canceled[c.ID])
+			continue
+		}
 		select {
 		case sem <- struct{}{}:
 		case <-ctx.Done():
@@ -276,6 +314,17 @@ func (s *Syncer) scheduledCycle(ctx context.Context) error {
 		return err
 	}
 	s.telemetryAllowed.Store(true)
+	if s.catalogTicket.sequence > 0 {
+		// Coalesce opportunities; management must never wait for publication.
+		select {
+		case <-s.catalogReady:
+		default:
+		}
+		select {
+		case s.catalogReady <- s.catalogTicket:
+		default:
+		}
+	}
 	select {
 	case s.telemetryReady <- struct{}{}:
 	default:
@@ -284,8 +333,13 @@ func (s *Syncer) scheduledCycle(ctx context.Context) error {
 }
 
 func (s *Syncer) Run(ctx context.Context) {
+	defer s.stopMeasurements()
 	defer s.client.CloseIdleConnections()
 	defer s.telemetryAllowed.Store(false)
+	catalogCtx, stopCatalog := context.WithCancel(ctx)
+	catalogDone := make(chan struct{})
+	go func() { defer close(catalogDone); s.runProbeCatalog(catalogCtx) }()
+	defer func() { stopCatalog(); <-catalogDone }()
 	for {
 		if err := s.scheduledCycle(ctx); err != nil && ctx.Err() == nil {
 			attrs := []any{"node", s.j.node, "epoch", s.j.epoch, "error", err.Error()}

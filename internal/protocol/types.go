@@ -76,12 +76,13 @@ type RouteBinding struct {
 	Metric      *uint32 `json:"metric"`
 }
 type Resource struct {
-	Engine   string          `json:"engine"`
-	Instance string          `json:"instance"`
-	Link     *Link           `json:"link,omitempty"`
-	Backhaul *Backhaul       `json:"backhaul,omitempty"`
-	Route    *RouteBinding   `json:"route,omitempty"`
-	Address  *LogicalAddress `json:"address,omitempty"`
+	Engine   string           `json:"engine"`
+	Instance string           `json:"instance"`
+	Link     *Link            `json:"link,omitempty"`
+	Backhaul *Backhaul        `json:"backhaul,omitempty"`
+	Route    *RouteBinding    `json:"route,omitempty"`
+	Address  *LogicalAddress  `json:"address,omitempty"`
+	Probe    *ProbeDefinition `json:"probe,omitempty"`
 }
 
 func (r Resource) Key() string { return r.Engine + ":" + r.Instance }
@@ -89,7 +90,15 @@ func (r Resource) Validate() error {
 	if !ValidID(r.Instance) {
 		return errors.New("invalid instance identity")
 	}
+	if r.Engine != "probe" && r.Probe != nil {
+		return errors.New("probe definition belongs to a monitoring resource")
+	}
 	switch r.Engine {
+	case "probe":
+		if r.Probe == nil || r.Link != nil || r.Backhaul != nil || r.Route != nil || r.Address != nil || r.Probe.Spec.ID != r.Instance {
+			return errors.New("exact monitoring definition and resource identity required")
+		}
+		return r.Probe.Validate()
 	case "stl":
 		if !ValidSTLLinkID(r.Instance) || r.Link == nil || r.Backhaul != nil || r.Route != nil || r.Address != nil {
 			return errors.New("STL link identity or payload invalid")
@@ -270,15 +279,16 @@ func dialEndpoint(v string) bool {
 }
 
 type Command struct {
-	WriterGeneration string   `json:"writer_generation,omitempty"`
-	Version          int      `json:"version"`
-	ID               string   `json:"id"`
-	Node             string   `json:"node"`
-	Epoch            string   `json:"epoch"`
-	Fence            int64    `json:"fence"`
-	Actor            string   `json:"actor"`
-	Action           string   `json:"action"`
-	Resource         Resource `json:"resource"`
+	WriterGeneration      string   `json:"writer_generation,omitempty"`
+	Version               int      `json:"version"`
+	ID                    string   `json:"id"`
+	Node                  string   `json:"node"`
+	Epoch                 string   `json:"epoch"`
+	Fence                 int64    `json:"fence"`
+	Actor                 string   `json:"actor"`
+	Action                string   `json:"action"`
+	Resource              Resource `json:"resource"`
+	PreviousProbeRevision string   `json:"previous_probe_revision,omitempty"`
 }
 
 func (c Command) Validate() error {
@@ -286,9 +296,16 @@ func (c Command) Validate() error {
 		return errors.New("invalid operation envelope")
 	}
 	switch c.Action {
-	case "ensure", "adopt", "inspect", "remove", "takeover", "release", "reconcile":
+	case "ensure", "adopt", "inspect", "remove", "takeover", "release", "reconcile", "measure":
 	default:
 		return errors.New("unknown typed operation")
+	}
+	if c.PreviousProbeRevision != "" && (c.Resource.Engine != "probe" || !ValidDigest(c.PreviousProbeRevision) ||
+		!slices.Contains([]string{"ensure", "adopt", "remove", "measure"}, c.Action)) {
+		return errors.New("previous probe revision applies to an exact monitoring configuration mutation")
+	}
+	if c.Action == "measure" && (c.Resource.Engine != "probe" || !ValidDigest(c.PreviousProbeRevision)) {
+		return errors.New("measurement requires an exact effective probe revision")
 	}
 	return c.Resource.Validate()
 }
@@ -309,19 +326,21 @@ func (c Command) ValidateSource(source string) error {
 func (c Command) Fingerprint() string { b, _ := json.Marshal(c); return Digest(b) }
 
 type Receipt struct {
-	Version        int    `json:"version"`
-	ID             string `json:"id"`
-	Node           string `json:"node"`
-	Epoch          string `json:"epoch"`
-	Fence          int64  `json:"fence"`
-	CurrentFence   int64  `json:"current_fence"`
-	LocalAuthority bool   `json:"local_authority"`
-	Fingerprint    string `json:"fingerprint"`
-	Actor          string `json:"actor"`
-	Resource       string `json:"resource"`
-	State          string `json:"state"`
-	Detail         string `json:"detail"`
-	Observed       string `json:"observed,omitempty"`
+	Version        int           `json:"version"`
+	ID             string        `json:"id"`
+	Node           string        `json:"node"`
+	Epoch          string        `json:"epoch"`
+	Fence          int64         `json:"fence"`
+	CurrentFence   int64         `json:"current_fence"`
+	LocalAuthority bool          `json:"local_authority"`
+	Fingerprint    string        `json:"fingerprint"`
+	Actor          string        `json:"actor"`
+	Resource       string        `json:"resource"`
+	State          string        `json:"state"`
+	Detail         string        `json:"detail"`
+	Observed       string        `json:"observed,omitempty"`
+	ProbeRevision  string        `json:"probe_revision,omitempty"`
+	ProbeResult    *ProbeAttempt `json:"probe_result,omitempty"`
 }
 
 func NewReceipt(c Command, state, detail string) Receipt {
@@ -330,7 +349,27 @@ func NewReceipt(c Command, state, detail string) Receipt {
 func (r Receipt) Match(c Command) bool {
 	return r.Version == Version && r.ID == c.ID && r.Node == c.Node && r.Epoch == c.Epoch && r.Fence == c.Fence && r.Fingerprint == c.Fingerprint() && r.Actor == c.Actor && r.Resource == c.Resource.Key()
 }
+
+// Equal compares the same typed receipt across serialization/replay.
+func (r Receipt) Equal(other Receipt) bool {
+	a, b := r.ProbeResult, other.ProbeResult
+	r.ProbeResult, other.ProbeResult = nil, nil
+	if r != other {
+		return false
+	}
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	left, le := json.Marshal(a)
+	right, re := json.Marshal(b)
+	return le == nil && re == nil && string(left) == string(right)
+}
+
 func (r Receipt) Validate() error {
+	if r.ProbeRevision != "" && !ValidDigest(r.ProbeRevision) {
+		return errors.New("invalid monitoring configuration revision")
+	}
+
 	if r.Observed != "" && r.Observed != "present" && r.Observed != "absent" {
 		return errors.New("invalid observation")
 	}
@@ -358,8 +397,25 @@ func (r Receipt) ValidateFor(c Command, source string) error {
 	if e := c.ValidateSource(source); e != nil {
 		return e
 	}
+	if r.ProbeRevision != "" && (c.Resource.Engine != "probe" || !ValidDigest(r.ProbeRevision)) {
+		return errors.New("invalid monitoring configuration revision")
+	}
+	if r.ProbeResult != nil {
+		if c.Action != "measure" || c.Resource.Probe == nil || r.State != "verified" || r.Observed != "" ||
+			r.ProbeRevision != c.PreviousProbeRevision || r.ProbeResult.ConfigurationRevision != r.ProbeRevision ||
+			r.ProbeResult.StartedAt.IsZero() || r.ProbeResult.ObservedAt.IsZero() ||
+			r.ProbeResult.Validate(c.Resource.Probe.Spec) != nil {
+			return errors.New("measurement receipt does not bind an exact completed probe attempt")
+		}
+	} else if c.Action == "measure" && r.State == "verified" {
+		return errors.New("completed measurement lacks typed result")
+	}
 	if r.State != "verified" {
 		return nil
+	}
+	if c.Resource.Engine == "probe" && slices.Contains([]string{"ensure", "adopt", "remove"}, c.Action) &&
+		r.ProbeRevision != c.Fingerprint() {
+		return errors.New("verified probe configuration requires the exact committed revision")
 	}
 	switch c.Action {
 	case "takeover", "release":
@@ -373,7 +429,7 @@ func (r Receipt) ValidateFor(c Command, source string) error {
 		if r.CurrentFence != c.Fence {
 			return errors.New("verified result has wrong fence")
 		}
-		if source == "remote" && r.LocalAuthority && c.Action != "inspect" {
+		if source == "remote" && r.LocalAuthority && c.Action != "inspect" && c.Action != "measure" {
 			return errors.New("remote mutation under local authority")
 		}
 	}
@@ -412,6 +468,8 @@ type JoinResult struct {
 	Version          int    `json:"version"`
 	Node             string `json:"node"`
 	Epoch            string `json:"epoch"`
+	ProbeControl     bool   `json:"probe_control,omitempty"`
+	ProbeCatalog     bool   `json:"probe_catalog,omitempty"`
 }
 
 // PollRequest reports the configured adapter set, not engine health,
@@ -423,10 +481,13 @@ type PollRequest struct {
 	Node               string   `json:"node"`
 	Epoch              string   `json:"epoch"`
 	ConfiguredAdapters []string `json:"configured_adapters"`
+	ProbeControl       bool     `json:"probe_control,omitempty"`
+	ProbeCatalog       bool     `json:"probe_catalog,omitempty"`
+	ProbeCatalogDigest string   `json:"probe_catalog_digest,omitempty"`
 }
 
 func (p PollRequest) Validate() error {
-	if p.Version != Version || !ValidID(p.Node) || !ValidID(p.Epoch) || p.ConfiguredAdapters == nil || !ValidWriterGeneration(p.WriterGeneration) {
+	if (p.ProbeCatalogDigest != "" && (!p.ProbeCatalog || !ValidDigest(p.ProbeCatalogDigest))) || p.Version != Version || !ValidID(p.Node) || !ValidID(p.Epoch) || p.ConfiguredAdapters == nil || !ValidWriterGeneration(p.WriterGeneration) {
 		return errors.New("invalid poll identity or missing adapter inventory")
 	}
 	seen := make(map[string]bool, len(p.ConfiguredAdapters))
@@ -452,11 +513,15 @@ type NodeInventory struct {
 }
 
 type PollResult struct {
-	WriterGeneration string    `json:"writer_generation,omitempty"`
-	Version          int       `json:"version"`
-	Epoch            string    `json:"epoch"`
-	Commands         []Command `json:"commands"`
-	TelemetryKinds   []string  `json:"telemetry_kinds,omitempty"`
+	WriterGeneration     string    `json:"writer_generation,omitempty"`
+	Version              int       `json:"version"`
+	Epoch                string    `json:"epoch"`
+	Commands             []Command `json:"commands"`
+	CancelMeasurements   []string  `json:"cancel_measurements,omitempty"`
+	ProbeCatalogSequence int64     `json:"probe_catalog_sequence,omitempty"`
+	ProbeCatalogDigest   string    `json:"probe_catalog_digest,omitempty"`
+	TelemetryKinds       []string  `json:"telemetry_kinds,omitempty"`
+	TelemetryFeatures    []string  `json:"telemetry_features,omitempty"`
 	// Optional advisory causal anchor from this authenticated Controller.
 	// It is neither a credential nor a prerequisite for telemetry.
 	SourceAnchor SourceAnchor `json:"source_anchor,omitempty"`

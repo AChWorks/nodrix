@@ -112,9 +112,59 @@ intervals and suitable concurrency (default one); the scheduler uses an
 oldest-due heap and never overlaps scheduled acquisitions of the same probe.
 It shares the existing collector, spool, authenticated publication, exact
 ACK, and retention. A slow probe does not block native management. Without
-the optional section, no such traffic is generated. Confirm the receiving
-Controller supports the advertised `probe` telemetry kind before enabling it;
-older receivers may reject a new record at the FIFO head.
+the optional section, no such traffic is generated.
+
+**Wire compatibility and ordinary Controller rollback.** The authenticated
+poll advertises `telemetry_kinds` and optional `telemetry_features`.
+`probe` alone establishes only kind-level support. The
+`probe_dependencies` feature advertises typed support for nonempty
+`spec.dependencies` and directed route dependencies, including a singular
+route dependency. Legacy singular STL/Backhaul definitions keep their wire
+identity. The extended canonical spec digest and full original observation
+must not be rewritten for an older receiver. These advertisements are
+advisory: actual admission and exact ACK remain authoritative; a missing
+hint does not disable local acquisition or prevent sending to a working peer.
+
+Upgrade the receiving Controller before relying on extended observations.
+Ordinary Controller downgrade after their activation is **not transparent**:
+the older probe decoder can reject the exact observation with HTTP 422,
+even though it advertises `probe`. Older typed retained readers (including
+Probe detail and consumers selecting that shape) may also fail on already
+retained observations; raw history and digest remain readable. Pausing
+future acquisitions does not remove already pending or retained shapes.
+No upgrade is forced and no incompatible evidence is transformed.
+
+After a valid extended observation receives HTTP 422 and the last
+authenticated poll lacks the feature, the Agent reports the missing
+shape capability, actual HTTP status/request ID, exact stream, sequence
+and digest, and keeps the existing durable in-flight snapshot. It is not
+a conflict latch; retries continue during normal management idle windows.
+The same FIFO stream cannot advance other observations behind that head
+until an exact ACK; independent management, local acquisition and other
+Agents continue. The existing configured buffer budget can still evict
+ordinary queued records during a prolonged interruption; cumulative
+`dropped` counts local capacity eviction (not proof of remote loss).
+The one prepared snapshot survives ordinary queue eviction and restart.
+No new quota, automatic discard, fabricated ACK or sequence change.
+
+Recovery: preserve the Controller database and the Agent journal/spool
+(including its pending snapshot). Inspect the Agent delivery warning and
+Controller request ID, node stream status/accepted frontier, and
+configured buffer accounting. If needed, stop only the affected Agent
+normally and use the existing offline `nodrix recovery node backup
+-config /absolute/agent.json -artifact /private/new-directory` before
+any deliberate state replacement; take a native Controller backup as
+appropriate. Restore a compatible Controller executable against the
+same authorized writer/database/epoch, not a stale database snapshot.
+Resume normal Agent synchronization and verify the exact pending
+sequence/digest in raw history, accepted frontier, and subsequent queue
+drain; confirm the typed reader is available. Use the existing explicit
+reconciliation path for a real identity conflict, not routine downgrade.
+Assess any actual capacity eviction; no recovery procedure can recreate
+unretained observations. If rollback must remain in place, plan for this
+known unsupported extended-shape boundary and loss risk; keep the data
+and use a compatible reader/receiver for recovery. Local scheduling
+controls and the existing buffer budget remain operator choices.
 
 Kinds: ICMP (system ping or optional absolute `ping_binary`), TCP connect,
 TLS with system trust and hostname verification, HTTP/HTTPS expected status
@@ -137,8 +187,15 @@ an observed interface or end-to-end route. A binding failure is not target evide
 resolved destination. HTTP paths are literal non-secret paths; never put
 credentials, tokens or private client config in a probe definition or label.
 Use the existing authorized operator config path to edit definitions. Invalid
-probe definitions identify the affected index, safe ID and validation cause;
-the existing optional telemetry section failure policy remains unchanged.
+probe definitions identify the affected index, safe ID and validation cause.
+Common collector settings remain a shared prerequisite. A malformed optional
+source disables only that source; invalid reachability-wide settings disable
+reachability, while independently valid probe definitions continue when
+another probe is malformed. All definitions with the same ambiguous ID are
+excluded; no arbitrary duplicate wins. The same validated definitions serve
+scheduled and local on-demand measurement. Startup diagnostics identify
+disabled sources/definitions without retaining invalid field values. An
+explicitly invalid STL selection does not enable STL sampling by default.
 
 Optional `service` and `path` object references have `id` and `revision`.
 An optional `dependency` binds the declared probe to a specific managed
@@ -156,8 +213,9 @@ configuration change, or single observation: verify actual service traffic.
 The list is a paged catalog of retained observations, not current Agent
 configuration inventory. Historical label/dependency indexes find scopes;
 the selected observation must still match, and no current verdict is derived
-from an ambiguous or stale selection. Page membership and individual
-selections are independent snapshots. Pruning removes both raw observations
+from an ambiguous or stale selection. Page membership, complete retained scope selection and exact selected
+bytes share one read-only repeatable-read snapshot. Pages remain
+independent across separate requests. Pruning removes both raw observations
 and their derived index projections. Read windows are advisory.
 
 ```sh
@@ -171,15 +229,102 @@ Controller routes: GET `/v1/monitoring/probes`, GET
 `/v1/nodes/{node}/probes/{id}`, POST `/v1/monitoring/diagnosis` (read-only,
 JSON `selection` with exact node/resource/source/operation_id/fence/epoch/
 writer_generation). The local Agent POST `/v1/probes/{id}/measure` requires
-the existing `inspect` grant for `probe:<id>`; it runs only a locally
-configured probe and returns direct evidence, not a retained publication.
-No remote target submission or new native effects are added.
+the existing `inspect` grant for `probe:<id>`; it runs the effective
+definition (including a paused schedule) and returns direct evidence, not
+a retained publication. GET `/v1/probes/{id}/definition` exposes effective,
+managed and local definitions, conflict/retirement state and exact revision
+under the same grant.
 
-Current slice does not implement external probe providers, central probe
-configuration/dispatch, service dependency discovery, dedicated path/MTU/
-throughput qualification, alert policy, actual automatic failover or
-PasarGuard integration. These build on the same native evidence and
-operation model, not a second monitoring/control service.
+Managed probe definitions use the existing owner operation workflow and
+Agent journal, not a separate scheduler or command queue. A verified
+configuration receipt is not evidence of measurement success. Example
+operation input for an enrolled node (use the intended reachable endpoint):
+
+```json
+{
+  "id": "probe-create-site-a",
+  "node": "NODE",
+  "action": "ensure",
+  "resource": {
+    "engine": "probe",
+    "instance": "site-a-to-b",
+    "probe": {
+      "spec": {"id": "site-a-to-b", "kind": "tcp", "layer": "endpoint", "address": "192.0.2.10", "port": 443},
+      "interval": "30s"
+    }
+  }
+}
+```
+
+Use the existing preview and submit commands. Updates use the exact
+`previous_probe_revision` from the current configuration receipt or
+authority record; set `paused` on the definition to suspend scheduling.
+Removal uses the exact previous definition and revision, retains a
+tombstone, and leaves observation history untouched. Adoption requires an
+exact local definition match; local authority uses the existing fences.
+If a local file changes after adoption, the Agent reports conflict rather
+than silently replacing the local definition. Scheduling requires valid
+local telemetry configuration. Local definition inspection:
+
+```sh
+nodrix ops -socket /run/nodrix-agent/api.sock -id site-a-to-b local-probe-definition
+nodrix ops -socket /run/nodrix-controller/api.sock -node NODE -resource probe:site-a-to-b authority
+```
+
+For an explicit central run, submit the same typed resource with action
+`measure` and the exact effective revision in `previous_probe_revision`.
+This read-only attempt can run against a paused or local-only definition;
+it does not mutate desired configuration or wait for a periodic schedule.
+The existing job receipt contains the typed `probe_result` and original
+configuration revision, including real outcome, timing and source evidence.
+A verified receipt means the attempt completed, not that the target was
+reachable. The ordinary jobs history retains these explicit results
+independently of periodic telemetry retention. Use the actual job ID to
+request cancellation via `nodrix ops -socket /run/nodrix-controller/api.sock -id ID cancel-measurement`.
+Cancellation is requested until a terminal Agent receipt arrives; an
+already completed result is not rewritten. Interrupted acquisitions
+remain uncertain and require a new explicit attempt. This is not a
+configuration mutation or a synthetic scheduled observation.
+
+**Monitoring → Reachability → Probe definitions** provides the structured
+owner form, exact-revision actions, latest central configuration and explicit
+measurement jobs, and links to retained observations. Reports distinguish
+local-only definitions, managed definitions, conflicts, retired definitions,
+unknown catalog and the independent desired/returned records. A report is
+advisory, not a live status or an authority grant. Its timestamp is the
+Controller receipt or unchanged-digest confirmation. The Agent publishes
+changed snapshots on optional authenticated poll opportunities independently
+of native management. Older or disconnected peers do not prevent local use.
+The Controller retains only the latest advisory snapshot, rejects out-of-order
+publication, and never changes authority or desired state based on it.
+Use the same read API through the owner CLI:
+
+```sh
+nodrix ops -socket /run/nodrix-controller/api.sock -node NODE probe-definitions
+nodrix ops -socket /run/nodrix-controller/api.sock -node NODE -id site-a-to-b probe-definition
+```
+
+A definition may declare service/path identity and revision, a legacy
+single native `dependency`, and any additional exact `dependencies` (STL,
+Backhaul and directed route resources). Component identities bind node,
+epoch, resource, fence and specification digest. The structured form uses
+the same typed contract. Duplicate or competing revisions for one
+component are invalid; missing and retired records do not block measuring
+an otherwise valid definition. Definition detail compares each declaration
+to current-fence management records in one snapshot; central verified
+mutations supersede earlier returned state at the same fence. Local
+authority and missing records remain unknown. The existing Backhaul
+monitoring consumer optionally accepts `RelatedProbes` (a paged ProbeQuery)
+and derives the selected service/path and native component scope from its
+actual typed intent. Selected retained observations can match all, some,
+or no declared components; a changed revision remains distinct from an
+older matching observation. This is declaration/record correlation only:
+no path traversal, runtime health, simultaneous acquisition or workload
+delivery is inferred.
+
+External probe providers, dedicated path/MTU/throughput qualification,
+alert policy, automatic failover and PasarGuard integration remain separate
+work.
 
 The same native owner socket supports structured CLI (JSON stdout, errors on
 stderr/nonzero exit, native typed JSON stdin for writes). Select the actual

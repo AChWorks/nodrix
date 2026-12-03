@@ -12,6 +12,12 @@ CREATE TABLE IF NOT EXISTS nodes (
 );
 -- NULL means inventory not reported yet. The same poll updates last_seen.
 ALTER TABLE nodes ADD COLUMN IF NOT EXISTS configured_adapters jsonb;
+-- Latest advisory definition snapshot; never a second authority store.
+ALTER TABLE nodes ADD COLUMN IF NOT EXISTS probe_catalog jsonb;
+ALTER TABLE nodes ADD COLUMN IF NOT EXISTS probe_catalog_digest text NOT NULL DEFAULT '';
+ALTER TABLE nodes ADD COLUMN IF NOT EXISTS probe_catalog_at timestamptz;
+ALTER TABLE nodes ADD COLUMN IF NOT EXISTS probe_catalog_poll bigint NOT NULL DEFAULT 0;
+ALTER TABLE nodes ADD COLUMN IF NOT EXISTS probe_catalog_seq bigint NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS resource_authority (
  node text NOT NULL REFERENCES nodes(id), resource text NOT NULL,
  fence bigint NOT NULL CHECK(fence>=0), local_authority boolean NOT NULL,
@@ -25,7 +31,10 @@ CREATE TABLE IF NOT EXISTS jobs (
  receipt jsonb, created_at timestamptz NOT NULL DEFAULT now(),
  finished_at timestamptz
 );
+-- Cancellation is intent, not proof of a canceled native measurement.
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS cancel_requested boolean NOT NULL DEFAULT false;
 CREATE INDEX IF NOT EXISTS jobs_pending ON jobs(node,resource,seq) WHERE state IN ('queued','dispatched');
+CREATE INDEX IF NOT EXISTS jobs_probe_resource_seq ON jobs(node,resource,seq DESC) WHERE resource LIKE 'probe:%';
 CREATE TABLE IF NOT EXISTS desired (
  node text NOT NULL REFERENCES nodes(id), resource text NOT NULL,
  spec jsonb NOT NULL, present boolean NOT NULL, verified_fence bigint NOT NULL, operation_id text NOT NULL REFERENCES jobs(id),

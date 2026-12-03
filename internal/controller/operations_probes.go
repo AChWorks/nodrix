@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"net/url"
 	"strconv"
 	"strings"
@@ -14,7 +15,7 @@ import (
 
 // The list is a paged retained catalog, not authoritative current Agent
 // configuration. Each row selects across the entire exact resource history
-// using the existing causal selection contract; row snapshots are independent.
+// using the existing causal selection contract in one page snapshot.
 type ProbeQuery struct {
 	Filters evidence.ProbeFilters
 	Node    string
@@ -81,6 +82,7 @@ type ProbeReport struct {
 	// can locate a scope; the selected observation still must match exactly.
 	Correlation string
 	FilterMatch string
+	Association *ProbeAssociationMatch `json:"association,omitempty"`
 }
 type ProbePage struct {
 	Epoch           string
@@ -104,33 +106,52 @@ func (s *Store) ReadProbe(ctx context.Context, node, id string, p DiscoveryPolic
 		return ProbeReport{}, errHistoryQuery
 	}
 	resource := protocol.TelemetryProbePrefix + id
-	out := ProbeReport{Node: node, Epoch: s.epoch, Resource: resource, ID: id}
 	selection, candidate, err := readRetainedSelection[evidence.ProbeEvidence](ctx, s, retainedScope{node, s.epoch, resource}, p.SourceMaxAge, p.ReceiptMaxAge)
 	if err != nil {
 		return ProbeReport{}, err
 	}
-	out.Selection = selection
+	return probeReport(retainedScope{node, s.epoch, resource}, selection, candidate), nil
+}
+
+func probeReport(scope retainedScope, selection RetainedSelection, candidate *SourceObservationAssessment) ProbeReport {
+	out := ProbeReport{Node: scope.Node, Epoch: scope.Epoch, Resource: scope.Resource, ID: strings.TrimPrefix(scope.Resource, protocol.TelemetryProbePrefix), Selection: selection}
 	if candidate != nil {
 		v := candidate.Observation.(evidence.ProbeEvidence)
 		out.Observation, out.Reference, out.Source, out.Receipt = &v, &candidate.Reference, &candidate.Source, &candidate.Receipt
 		out.Qualified = selection.State == "unique_retained" && selection.NodeEnrolled && !selection.NodeRevoked && candidate.Source.State == "recent" && candidate.Receipt.State == "recent"
 	}
 	out.Finding = evidence.InterpretProbe(out.Observation, out.Qualified)
-	return out, nil
+	return out
 }
 
 func (s *Store) ListProbes(ctx context.Context, q ProbeQuery) (ProbePage, error) {
 	return s.listProbes(ctx, q, nil)
 }
 func (s *Store) listProbes(ctx context.Context, q ProbeQuery, dep *evidence.ProbeDependency) (ProbePage, error) {
+	if dep == nil {
+		return s.listAssociatedProbes(ctx, q, nil)
+	}
+	return s.listAssociatedProbes(ctx, q, &ProbeAssociationScope{Dependencies: []protocol.ProbeDependency{*dep}})
+}
+
+func (s *Store) listAssociatedProbes(ctx context.Context, q ProbeQuery, association *ProbeAssociationScope) (ProbePage, error) {
 	parsed, err := ParseProbeQuery(q.Values().Encode())
 	if err != nil || q.Limit < 0 {
 		return ProbePage{}, errHistoryQuery
 	}
 	q = parsed
 	pos := probePosition{Epoch: s.epoch, Node: q.Node, ID: q.ID, Policy: q.Policy, Filters: q.Filters}
-	if dep != nil {
-		pos.Dependency = dep.Key()
+	var depKeys, scopeKeys []string
+	if association != nil {
+		if err := association.Validate(); err != nil {
+			return ProbePage{}, err
+		}
+		raw, _ := json.Marshal(association)
+		pos.Dependency = protocol.Digest(raw)
+		for _, d := range association.Dependencies {
+			depKeys = append(depKeys, d.Key())
+			scopeKeys = append(scopeKeys, d.ScopeKey())
+		}
 	}
 	if q.Cursor != "" {
 		var prior probePosition
@@ -157,38 +178,79 @@ func (s *Store) listProbes(ctx context.Context, q ProbeQuery, dep *evidence.Prob
 			return out, diagnostic.Wrap("probe.scope.node", err)
 		}
 	}
-	// The partial indexes match these scope predicates. Dependency lookup
-	// is advisory historical indexing; selection never filters on it.
-	resource := ""
+	// Scope discovery seeks the first matching entry of each distinct
+	// (node,resource), rather than deduplicating every historical sample.
+	// Exact predicates enable the existing partial scope/dependency
+	// indexes. Historical filters discover membership only; the selection
+	// below still verifies the full unfiltered history.
+	args := []any{s.epoch, pos.LastNode, pos.LastResource, q.Limit + 1}
+	where := "epoch=$1 AND resource LIKE 'probe:%'"
+	add := func(predicate string, value any) {
+		args = append(args, value)
+		where += " AND " + predicate + "$" + strconv.Itoa(len(args))
+	}
+	if q.Node != "" {
+		add("node=", q.Node)
+	}
 	if q.ID != "" {
-		resource = protocol.TelemetryProbePrefix + q.ID
+		add("resource=", protocol.TelemetryProbePrefix+q.ID)
 	}
-	statement := `SELECT DISTINCT node,resource FROM telemetry_observations
- WHERE epoch=$1 AND resource LIKE 'probe:%'
- AND ($2='' OR node=$2) AND ($3='' OR resource=$3)
- AND ($4='' OR probe_dependency_key=$4)
- AND (node,resource)>($5,$6)`
-	args := []any{s.epoch, q.Node, resource, pos.Dependency, pos.LastNode, pos.LastResource, q.Limit + 1}
 	if !q.Filters.Empty() {
-		statement += " AND probe_scope_keys IS NOT NULL AND probe_scope_keys @> $8::text[]"
-		args = append(args, q.Filters.Keys())
+		where += " AND probe_scope_keys IS NOT NULL"
+		add("probe_scope_keys @>", q.Filters.Keys())
 	}
-	statement += " ORDER BY node,resource LIMIT $7"
+	var extraCTE, primaryPredicate, primaryKeys string
+	if association != nil {
+		// Scope membership in the additional GIN projection is discovered
+		// once per page. ORDER BY/LIMIT on an empty additional key can
+		// otherwise select a resource-index scan of the entire remaining
+		// history for *each* recursive seek.
+		args = append(args, scopeKeys)
+		extraCTE = "extra_matches AS MATERIALIZED (SELECT DISTINCT node,resource FROM telemetry_observations WHERE " + where +
+			" AND (node,resource)>($2,$3) AND probe_scope_keys IS NOT NULL AND probe_scope_keys && $" + strconv.Itoa(len(args)) + "::text[]), "
+		if len(depKeys) == 1 {
+			args = append(args, depKeys[0])
+			primaryPredicate = " AND probe_dependency_key=" + "$" + strconv.Itoa(len(args))
+		} else {
+			args = append(args, depKeys)
+			primaryKeys = "unnest($" + strconv.Itoa(len(args)) + "::text[]) AS d(key)"
+			primaryPredicate = " AND probe_dependency_key=d.key"
+		}
+	}
+	seek := func(after string) string {
+		base := "SELECT node,resource FROM telemetry_observations WHERE " + where + " AND (node,resource)>" + after
+		tail := " ORDER BY node,resource LIMIT 1"
+		if association == nil {
+			return base + tail
+		}
+		primary := base + " AND probe_dependency_key IS NOT NULL" + primaryPredicate + tail
+		if primaryKeys != "" {
+			primary = "SELECT next.node,next.resource FROM " + primaryKeys + " CROSS JOIN LATERAL (" + primary + ") next" + tail
+		}
+		extra := "SELECT node,resource FROM extra_matches WHERE (node,resource)>" + after + tail
+		return "SELECT node,resource FROM ((" + primary + ") UNION ALL (" + extra + ")) candidates" + tail
+	}
+	statement := "WITH RECURSIVE " + extraCTE + `page(node,resource,ordinal) AS (
+ SELECT first.node,first.resource,1::bigint FROM (` + seek("($2,$3)") + `) first
+ UNION ALL
+ SELECT next.node,next.resource,page.ordinal+1 FROM page
+ CROSS JOIN LATERAL (` + seek("(page.node,page.resource)") + `) next WHERE page.ordinal<$4
+)
+SELECT node,resource FROM page ORDER BY ordinal`
 	rows, err := tx.Query(ctx, statement, args...)
 	if err != nil {
 		return out, diagnostic.Wrap("probe.scope.query", err)
 	}
 	defer rows.Close()
-	type key struct{ node, resource string }
-	keys := []key{}
+	keys := []retainedScope{}
 	for rows.Next() {
-		var k key
-		if err = rows.Scan(&k.node, &k.resource); err != nil {
+		k := retainedScope{Epoch: s.epoch}
+		if err = rows.Scan(&k.Node, &k.Resource); err != nil {
 			return out, diagnostic.Wrap("probe.scope.scan", err)
 		}
 		if int64(len(keys)) == q.Limit {
 			last := keys[len(keys)-1]
-			pos.LastNode, pos.LastResource = last.node, last.resource
+			pos.LastNode, pos.LastResource = last.Node, last.Resource
 			out.NextCursor, err = cursorEncode(pos)
 			if err != nil {
 				return out, err
@@ -201,14 +263,15 @@ func (s *Store) listProbes(ctx context.Context, q ProbeQuery, dep *evidence.Prob
 	if err = rows.Err(); err != nil {
 		return out, diagnostic.Wrap("probe.scope.iterate", err)
 	}
-	if err = tx.Commit(ctx); err != nil {
-		return out, diagnostic.Wrap("probe.scope.commit", err)
+	results, err := readRetainedSelections[evidence.ProbeEvidence](ctx, s, tx, at, keys, q.Policy.SourceMaxAge, q.Policy.ReceiptMaxAge)
+	if err != nil {
+		return ProbePage{}, err
 	}
-	for _, k := range keys {
-		v, err := s.ReadProbe(ctx, k.node, strings.TrimPrefix(k.resource, protocol.TelemetryProbePrefix), q.Policy)
-		if err != nil {
-			return ProbePage{}, err
-		}
+	if err = tx.Commit(ctx); err != nil {
+		return ProbePage{}, diagnostic.Wrap("probe.scope.commit", err)
+	}
+	for i, k := range keys {
+		v := probeReport(k, results[i].selection, results[i].candidate)
 		if !q.Filters.Empty() {
 			v.FilterMatch = "historical_unqualified"
 			if v.Observation != nil {
@@ -219,13 +282,13 @@ func (s *Store) listProbes(ctx context.Context, q ProbeQuery, dep *evidence.Prob
 				}
 			}
 		}
-		if dep != nil {
+		if association != nil {
 			v.Correlation = "unqualified"
 			if v.Observation != nil {
-				if v.Observation.Spec.Dependency != nil && *v.Observation.Spec.Dependency == *dep {
-					v.Correlation = "declared_exact"
-				} else {
-					v.Correlation = "different_revision"
+				m := association.Match(v.Observation.Spec)
+				v.Association = &m
+				v.Correlation = m.State
+				if m.State == "different_revision" {
 					v.Finding = evidence.ProbeFinding{Code: "probe_dependency_changed", NextCheck: "check_probe_dependency"}
 				}
 			}

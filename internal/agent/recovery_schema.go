@@ -96,3 +96,32 @@ func schemaFacts(ctx context.Context, q schemaFactQuery, query string, args ...a
 	}
 	return result, rows.Err()
 }
+
+// The monitoring metadata was introduced additively. Historical journals
+// without it remain restorable if they never contained a managed probe.
+// A present object must have the canonical structure, not merely its name.
+func journalOfflineDefinition(ctx context.Context, tx *sql.Tx, version int) (string, error) {
+	definition := schema
+	if version == 3 {
+		definition += writerBindingSchema
+	}
+	var kind string
+	err := tx.QueryRowContext(ctx, "SELECT type FROM sqlite_schema WHERE name='probe_config_state' COLLATE NOCASE").Scan(&kind)
+	if errors.Is(err, sql.ErrNoRows) {
+		var count int
+		if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM resources WHERE key>=? AND key<? AND (managed=1 OR spec IS NOT NULL)", "probe:", "probe;").Scan(&count); err != nil {
+			return "", err
+		}
+		if count != 0 {
+			return "", diagnostic.Known("agent.recovery.probe_metadata", "validation", errors.New("managed probe history lacks configuration metadata"))
+		}
+		return definition, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if kind != "table" {
+		return "", diagnostic.Known("agent.recovery.probe_metadata", "validation", errors.New("monitoring metadata object is not a table"))
+	}
+	return definition + probeSchema, nil
+}

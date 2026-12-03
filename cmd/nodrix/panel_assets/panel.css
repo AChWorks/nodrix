@@ -27,3 +27,5 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;max-width:
 @media(max-width:800px){.workspace-grid{grid-template-columns:1fr}.context-actions a{flex:1 1 auto}.compact-form{margin-block:.5rem}.topbar{flex-wrap:wrap;gap:.5rem}.top-actions{flex-wrap:wrap;justify-content:flex-end}fieldset{padding:.75rem}main{padding:1rem}}
 
 .language-form{display:flex;gap:.3rem;margin:0}.language-form button{min-height:36px;padding:.35rem .55rem}
+
+[data-probe-dependency-list]{display:grid;gap:.75rem;margin-block:.75rem}[data-probe-dependency-row]>button{margin-block-start:.7rem}

@@ -39,7 +39,7 @@ func (s *Store) PreviewOperation(ctx context.Context, c protocol.Command, actor 
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return c, diagnostic.Wrap("preview.authority", err)
 	}
-	if local && c.Action != "inspect" {
+	if local && c.Action != "inspect" && c.Action != "measure" {
 		return c, diagnostic.Known("preview.authority", "conflict", ErrConflict)
 	}
 	return c, nil

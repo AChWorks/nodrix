@@ -165,7 +165,7 @@ func (s *Store) Join(ctx context.Context, cert string, j protocol.Join) (protoco
 	if tag.RowsAffected() != 1 {
 		return protocol.JoinResult{}, diagnostic.Known("join.admit", "denied", ErrDenied)
 	}
-	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration}, nil
+	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true}, nil
 }
 func (s *Store) Authenticate(ctx context.Context, cert string) (string, error) {
 	var node string
@@ -256,7 +256,7 @@ func (s *Store) Enqueue(ctx context.Context, c protocol.Command, actor string) e
 	if e = tx.QueryRow(ctx, "SELECT fence,local_authority FROM resource_authority WHERE node=$1 AND resource=$2 FOR UPDATE", c.Node, c.Resource.Key()).Scan(&fence, &local); e != nil {
 		return diagnostic.Wrap("enqueue.lock_authority", e)
 	}
-	if c.Fence != fence || (local && c.Action != "inspect") {
+	if c.Fence != fence || (local && c.Action != "inspect" && c.Action != "measure") {
 		return diagnostic.Known("enqueue.verify_authority", "conflict", ErrConflict)
 	}
 	// Unique operation ID handles concurrent replay; no duplicate job.
@@ -275,7 +275,7 @@ func (s *Store) Enqueue(ctx context.Context, c protocol.Command, actor string) e
 	return diagnostic.Wrap("enqueue.commit", tx.Commit(ctx))
 }
 func (s *Store) Poll(ctx context.Context, node string, report protocol.PollRequest) (protocol.PollResult, error) {
-	result := protocol.PollResult{Version: protocol.Version, Epoch: s.epoch, WriterGeneration: s.writerGeneration, Commands: []protocol.Command{}, TelemetryKinds: protocol.TelemetryKinds()}
+	result := protocol.PollResult{Version: protocol.Version, Epoch: s.epoch, WriterGeneration: s.writerGeneration, Commands: []protocol.Command{}, TelemetryKinds: protocol.TelemetryKinds(), TelemetryFeatures: protocol.TelemetryFeatures()}
 	if report.Validate() != nil || report.Node != node || report.Epoch != s.epoch || report.WriterGeneration != s.writerGeneration {
 		return result, diagnostic.Known("poll.validate", "denied", ErrDenied)
 	}
@@ -297,19 +297,34 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 	if tag.RowsAffected() != 1 {
 		return result, diagnostic.Known("poll.admit", "denied", ErrDenied)
 	}
-	rows, e := tx.Query(ctx, `SELECT command FROM jobs WHERE id IN (
- SELECT DISTINCT ON(resource) id FROM jobs WHERE node=$1 AND state IN ('queued','dispatched') AND coalesce(command->>'writer_generation','')=$2 ORDER BY resource,seq
- ) ORDER BY seq`, node, s.writerGeneration)
+	if report.ProbeCatalog {
+		// Issue an ordered snapshot ticket without waiting for optional catalog
+		// acquisition. A small digest confirmation refreshes unchanged reports.
+		e = tx.QueryRow(ctx, `UPDATE nodes SET probe_catalog_poll=probe_catalog_poll+1,
+  probe_catalog_at=CASE WHEN probe_catalog_digest=$2 AND $2<>'' AND coalesce(probe_catalog->>'writer_generation','')=$3 THEN clock_timestamp() ELSE probe_catalog_at END,
+  probe_catalog_seq=CASE WHEN probe_catalog_digest=$2 AND $2<>'' AND coalesce(probe_catalog->>'writer_generation','')=$3 THEN probe_catalog_poll+1 ELSE probe_catalog_seq END
+  WHERE id=$1 RETURNING probe_catalog_poll,CASE WHEN probe_catalog_digest=$2 AND $2<>'' AND coalesce(probe_catalog->>'writer_generation','')=$3 THEN probe_catalog_digest ELSE '' END`, node, report.ProbeCatalogDigest, s.writerGeneration).Scan(&result.ProbeCatalogSequence, &result.ProbeCatalogDigest)
+		if e != nil {
+			return result, diagnostic.Wrap("poll.probe_catalog_ticket", e)
+		}
+	}
+	rows, e := tx.Query(ctx, `SELECT command,cancel_requested FROM jobs WHERE id IN (
+ SELECT DISTINCT ON(resource) id FROM jobs WHERE node=$1 AND state IN ('queued','dispatched') AND coalesce(command->>'writer_generation','')=$2 AND (resource NOT LIKE 'probe:%' OR $3) ORDER BY resource,seq
+ ) ORDER BY seq`, node, s.writerGeneration, report.ProbeControl)
 	if e != nil {
 		return result, diagnostic.Wrap("poll.read_commands", e)
 	}
 	for rows.Next() {
 		var c protocol.Command
-		if e = rows.Scan(&c); e != nil {
+		var canceled bool
+		if e = rows.Scan(&c, &canceled); e != nil {
 			rows.Close()
 			return result, diagnostic.Wrap("poll.decode_command", e)
 		}
 		result.Commands = append(result.Commands, c)
+		if canceled && c.Action == "measure" {
+			result.CancelMeasurements = append(result.CancelMeasurements, c.ID)
+		}
 	}
 	e = rows.Err()
 	rows.Close()
@@ -396,7 +411,7 @@ func (s *Store) AcceptReceipt(ctx context.Context, node string, r protocol.Recei
 		if e = json.Unmarshal(old, &previous); e != nil {
 			return diagnostic.Wrap("receipt.decode_previous", e)
 		}
-		if previous == r {
+		if previous.Equal(r) {
 			return diagnostic.Wrap("receipt.commit", tx.Commit(ctx))
 		}
 		// An explicitly reconciled uncertain result may become terminal; no
@@ -458,7 +473,7 @@ func (s *Store) AcceptLocal(ctx context.Context, node string, v protocol.LocalEv
 		if priorC.Fingerprint() != c.Fingerprint() {
 			return diagnostic.Known("local_evidence.fingerprint", "conflict", ErrConflict)
 		}
-		if priorR == r {
+		if priorR.Equal(r) {
 			return diagnostic.Wrap("local_evidence.commit", tx.Commit(ctx))
 		}
 		if !canAdvanceReceipt(priorR, r) {
@@ -493,15 +508,16 @@ func (s *Store) AcceptLocal(ctx context.Context, node string, v protocol.LocalEv
 }
 
 type Job struct {
-	Command protocol.Command  `json:"command"`
-	State   string            `json:"state"`
-	Receipt *protocol.Receipt `json:"receipt,omitempty"`
+	Command         protocol.Command  `json:"command"`
+	State           string            `json:"state"`
+	Receipt         *protocol.Receipt `json:"receipt,omitempty"`
+	CancelRequested bool              `json:"cancel_requested,omitempty"`
 }
 
 func (s *Store) Job(ctx context.Context, id string) (Job, error) {
 	var j Job
 	var b []byte
-	e := s.db.QueryRow(ctx, "SELECT command,state,receipt FROM jobs WHERE id=$1", id).Scan(&j.Command, &j.State, &b)
+	e := s.db.QueryRow(ctx, "SELECT command,state,receipt,cancel_requested FROM jobs WHERE id=$1", id).Scan(&j.Command, &j.State, &b, &j.CancelRequested)
 	if e != nil {
 		return j, diagnostic.Wrap("job.read", e)
 	}
@@ -516,8 +532,8 @@ func (s *Store) Authority(ctx context.Context, node, resource string) (map[strin
 	var local bool
 	var returned, desired []byte
 	e := s.db.QueryRow(ctx, `SELECT a.fence,a.local_authority,
- (SELECT jsonb_build_object('fence',r.fence,'spec',r.spec,'present',r.present,'operation_id',r.operation_id) FROM returned_state r WHERE r.node=a.node AND r.resource=a.resource),
- (SELECT jsonb_build_object('fence',d.verified_fence,'spec',d.spec,'present',d.present,'operation_id',d.operation_id) FROM desired d WHERE d.node=a.node AND d.resource=a.resource)
+ (SELECT jsonb_build_object('fence',r.fence,'spec',r.spec,'present',r.present,'operation_id',r.operation_id,'probe_revision',le.receipt->>'probe_revision') FROM returned_state r JOIN local_evidence le ON le.node=r.node AND le.id=r.operation_id WHERE r.node=a.node AND r.resource=a.resource),
+ (SELECT jsonb_build_object('fence',d.verified_fence,'spec',d.spec,'present',d.present,'operation_id',d.operation_id,'probe_revision',j.receipt->>'probe_revision') FROM desired d JOIN jobs j ON j.id=d.operation_id WHERE d.node=a.node AND d.resource=a.resource)
  FROM resource_authority a WHERE a.node=$1 AND a.resource=$2`, node, resource).Scan(&fence, &local, &returned, &desired)
 	if e != nil {
 		return nil, diagnostic.Wrap("authority.read_state", e)
@@ -531,15 +547,20 @@ func (s *Store) Authority(ctx context.Context, node, resource string) (map[strin
 			continue
 		}
 		var snapshot struct {
-			Fence     int64             `json:"fence"`
-			Spec      protocol.Resource `json:"spec"`
-			Present   bool              `json:"present"`
-			Operation string            `json:"operation_id"`
+			Fence         int64             `json:"fence"`
+			Spec          protocol.Resource `json:"spec"`
+			Present       bool              `json:"present"`
+			Operation     string            `json:"operation_id"`
+			ProbeRevision string            `json:"probe_revision"`
 		}
 		if e = json.Unmarshal(v.data, &snapshot); e != nil {
 			return nil, diagnostic.Wrap("authority.decode_state", e)
 		}
-		out[v.key] = map[string]any{"fence": snapshot.Fence, "spec": snapshot.Spec, "present": snapshot.Present, "operation_id": snapshot.Operation, "current_fence": snapshot.Fence == fence}
+		state := map[string]any{"fence": snapshot.Fence, "spec": snapshot.Spec, "present": snapshot.Present, "operation_id": snapshot.Operation, "current_fence": snapshot.Fence == fence}
+		if snapshot.ProbeRevision != "" {
+			state["probe_revision"] = snapshot.ProbeRevision
+		}
+		out[v.key] = state
 	}
 	return out, nil
 }

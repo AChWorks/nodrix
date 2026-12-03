@@ -43,3 +43,23 @@ for (const select of document.querySelectorAll("[data-selection-preview]")) {
   update();
 }
 (document.getElementById("panel-error") || document.getElementById("operation-notice") || document.getElementById("operation-preview"))?.focus({preventScroll:false});
+
+// Optional composed dependencies use the same structured fields. No
+// arbitrary count limit or hidden JSON representation in the form.
+for (const button of document.querySelectorAll("[data-add-probe-dependency]")) {
+  const fieldset = button.closest("fieldset");
+  const list = fieldset.querySelector("[data-probe-dependency-list]");
+  const template = fieldset.querySelector("[data-probe-dependency-template]");
+  button.addEventListener("click", () => {
+    const row = template.content.cloneNode(true);
+    const first = row.querySelector("input");
+    list.appendChild(row);
+    first?.focus();
+  });
+  list.addEventListener("click", event => {
+    const remove = event.target.closest("[data-remove-probe-dependency]");
+    if (!remove) return;
+    remove.closest("[data-probe-dependency-row]")?.remove();
+    button.focus();
+  });
+}
