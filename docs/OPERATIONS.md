@@ -389,3 +389,65 @@ The approved product direction and unresolved acceptance remain in
 [PROJECT-SPEC.md](PROJECT-SPEC.md), [ARCHITECTURE.md](ARCHITECTURE.md) and the
 authoritative development issue. The above describes implemented capabilities,
 not final product completion or distribution readiness.
+
+## Coordinated path qualification
+
+From **Connectivity → Path qualification**, select the two enrolled nodes,
+one or both directions, numeric sender/receiver IPs, optional source and
+receiver interfaces and endpoint-local managed resource keys. Preview
+resolves the selected resource fences and specification digests. Choose
+TCP or UDP, receiver port, duration, parallel streams, rate per stream,
+optional payload/block size, and an overall coordination window. Blank
+rate/payload uses the native default; rate zero explicitly requests the
+native unlimited mode. Offered-volume estimates are not measured bytes
+and exclude overhead. Review the exact scope and confirm the actual
+traffic. Reuse the run ID for an exact submission retry, not a new
+measurement. A new attempt needs a new run identity.
+
+The current coordinated executor uses installed iperf3 and ss, one-off
+foreground processes, numeric endpoint and optional device binding. It
+does not require STL, change routes/MTU, install native tools, or start
+permanent listeners. A selected dependency must match its local owned
+native intent before and after execution; these checks do not establish
+uninterrupted traversal. The receiver must first expose its owned
+listener and exact process token through the authenticated poll. The
+sender then uses the remaining window. Both directions can proceed
+independently within the existing measurement concurrency budget; the
+ordinary effect timeout is not the workload lifetime.
+
+Observe the child operations and retained receiver evidence in the run
+detail. Independently captured native reports must match session cookie,
+reciprocal stream tuples, selected workload and receiver process; a
+sender aggregate is not sufficient. A completed process is not a
+successful measurement until both reports correlate. Different directions
+can have different protocols/paths. Compare retained results only under
+comparable parameters and conditions. Source time is not clock-qualified
+freshness, receipt time is separate, and a finite test is neither current
+health nor peak capacity. The lightweight optional STL diagnosis is not
+throughput. Native STL throughput and translated application service
+endpoints still require their exact applicable correlation contracts;
+the generic executor is not qualified for endpoint translation.
+
+The existing owner socket also supports `nodrix ops -socket /absolute/socket
+path-runs`, `-id RUN path-run`, `-id RUN path-cancel` and
+`path-submit` (typed PathRun JSON on stdin; see the protocol definition).
+The Web preview/submit flow retains its exact signed intent; local owner
+API uses `GET/POST /v1/path-runs`, `GET /v1/path-runs/{id}` and
+`POST /v1/path-runs/{id}/cancel`. Cancellation is intent, not proof of
+termination. Wait for terminal child receipts and inspect cleanup.
+A disconnected Agent may finish an admitted bounded attempt locally.
+Reconnection can deliver the exact result without repeating traffic.
+Interrupted durable admissions become uncertain rather than being
+silently executed again. Do not delete pending jobs or rewrite receipts.
+
+For rollback, complete/cancel and synchronize outstanding workload
+operations on a compatible writer before planned downgrade when feasible.
+An older Controller may dispatch an unfamiliar queued child; the current
+Agent defers it and retains exact typed receipts until compatible
+contact returns. The dedicated disposable recovery fixture verifies that
+independent ordinary management continues, and compatible return
+correlates retained results. It does not authorize reactivation of a
+retired writer or prove every older Agent/Controller combination.
+Explicit scheduled heavy workloads and their configured cadence/budget
+lifecycle are not yet implemented. Do not treat the reachability
+scheduler as an automatic throughput scheduler.

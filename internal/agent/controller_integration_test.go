@@ -255,7 +255,7 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 	t.Log("real PostgreSQL + SQLite + mTLS: generation-bound one-use enrollment, evidence-backed receipt, uncertain-effect reconciliation, idempotent effect, stale queued effect rejected, authority reconciliation, revoked node denied")
 
 	t.Run("multi_node_fault_matrix", func(t *testing.T) {
-		testMultiNodeFaultMatrix(t, ctx, s, server.URL, pool, now, issue)
+		testMultiNodeFaultMatrix(t, ctx, s, server.URL, pool, now, issue, serverCert, caDER)
 	})
 	if legacy := os.Getenv("NODRIX_TEST_LEGACY_CONTROLLER"); legacy != "" {
 		t.Run("native_diagnosis_legacy_rollback", func(t *testing.T) {

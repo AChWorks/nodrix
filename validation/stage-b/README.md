@@ -592,3 +592,53 @@ native finite diagnostic probes. For the dedicated lab's direct
 JSON retained independently of the client. These opt-in tests do not
 qualify automatic distributed traffic generation, mixed-engine
 selection, automatic failover or production use.
+
+### Coordinated native workload qualification
+
+The existing `TestControllerAgentPostgresTLS` matrix has
+`coordinated_path_native` (set `NODRIX_TEST_NATIVE_PATH=1`) and an optional `coordinated_path_recovery`
+subtest. Use a fresh private PostgreSQL database whose name is
+`nodrix_stage_b_test` or starts with `nodrix_stage_b_test_`. The recovery
+fixture requires actual selected current/legacy Controller executables:
+`NODRIX_TEST_PATH_CONTROLLER`, `NODRIX_TEST_PATH_CONTROLLER_SHA256`,
+`NODRIX_TEST_PATH_LEGACY_CONTROLLER` and
+`NODRIX_TEST_PATH_LEGACY_CONTROLLER_SHA256`. Select a legacy commit
+predating coordinated workload support. Use native iperf3 and ss;
+the race fixture exercises actual process stop/restart, management
+partition, SQLite reopen, old Controller deferral, ordinary independent
+management, compatible return and exact lost-ACK replay. It also exercises
+occupied foreign listener ownership, unexpected-source report rejection
+and receiver expiry. The fixture does not restart the installed Agent
+process or modify the installed lab.
+
+For distinct-host component qualification build the engine test binary
+with `go test -trimpath -c -o /private/test/engine.test ./internal/engine`.
+On each already authorized private node run the opt-in
+`TestNativePathLabRole` with `NODRIX_TEST_PATH_ROLE_DIR` pointing to a
+new private role directory containing `command.json`: an object with
+`Command` (the exact protocol.Command/path task derived from a shared
+PathRun) and `ReceiverProcess` (empty for the receiver; the receiver's
+actual token for the sender). The receiver publishes its `ready` file
+only after native owned-socket observation, and each role writes
+`attempt.json` once. Start the selected receiver first; respect the
+selected window, verify process termination/listener absence and
+independently retain exact command, readiness and attempt bytes and
+their source host/artifact hashes. To correlate a direction, collect
+both roles into a private directory as `sender/{command,attempt}.json`
+and `receiver/{command,attempt}.json`, set
+`NODRIX_TEST_PATH_CORRELATION_DIR` to that directory, and run
+`TestNativePathLabCorrelation`. This exercises the actual NODRIX native
+executor and decoder on distinct hosts, not the installed end-to-end
+Controller/Agent deployment, and does not prove cryptographic
+data-plane authentication or synchronized cross-host timing.
+
+For owner UI acceptance, use the isolated operational workspace fixture
+with `NODRIX_OPS_BROWSER=1`. It additionally generates real UDP and TCP
+loopback reports through PathRunner and admits them through the disposable
+PostgreSQL Store. `path-browser.mjs` is the managed Playwright scenario for
+list/form/results/comparison, EN/FA, light/dark, desktop/tablet/mobile,
+preview/confirm/cancel and filtering. Run it against the emitted
+loopback URL, retain the actual browser observations and representative
+screenshots, then close the browser and signal the exact fixture marker.
+A successful fixture exit alone is not browser visual/interaction
+acceptance. No production or installed Controller state is touched.

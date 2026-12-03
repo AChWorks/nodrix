@@ -23,11 +23,11 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
-// Run the real selected legacy Controller executable on the same isolated
+// Run the real selected Controller executable on the same isolated
 // PostgreSQL fixture. Current Store reads observe the retained jobs; no
-// current remote handler is used while the legacy process is serving this
+// current remote handler is used while the selected process is serving this
 // node. All certificates and sockets belong exclusively to the test.
-func startDiagnosisLegacyController(t *testing.T, ctx context.Context, dsn, binary, digest string, serverCert tls.Certificate, caDER []byte) (string, func()) {
+func startFixtureController(t *testing.T, ctx context.Context, dsn, binary, digest string, serverCert tls.Certificate, caDER []byte) (string, func()) {
 	t.Helper()
 	if !filepath.IsAbs(binary) || !protocol.ValidDigest(digest) {
 		t.Fatal("explicit absolute legacy fixture executable and digest required")
@@ -124,7 +124,7 @@ func startDiagnosisLegacyController(t *testing.T, ctx context.Context, dsn, bina
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
-	t.Log("actual legacy Controller executable SHA256", digest)
+	t.Log("actual fixture Controller executable SHA256", digest)
 	return "https://" + address, stop
 }
 
@@ -231,7 +231,7 @@ func testNativeDiagnosisDowngrade(t *testing.T, ctx context.Context, s *controll
 	inspect1 := enqueue("rollback-inspect-a", "inspect", v1)
 	inspect2 := enqueue("rollback-inspect-b", "inspect", v2)
 	unrelated := enqueue("rollback-independent", "inspect", v3)
-	legacyURL, stopLegacy := startDiagnosisLegacyController(t, ctx, dsn, binary, digest, serverCert, caDER)
+	legacyURL, stopLegacy := startFixtureController(t, ctx, dsn, binary, digest, serverCert, caDER)
 	defer stopLegacy()
 	syncer.client.CloseIdleConnections()
 	syncer.c.URL = legacyURL

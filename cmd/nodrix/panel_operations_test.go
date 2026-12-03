@@ -783,6 +783,7 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	p.post("/operations/preview", url.Values{}, 403)
 	t.Log("NATIVE_OPERATIONAL_WORKSPACE_PASS real PostgreSQL, native owner API, Web preview/queue, exact replay/fence, typed synthetic receipts and telemetry, CLI")
 	if os.Getenv("NODRIX_OPS_BROWSER") == "1" {
+		populateBrowserPath(t, ctx, store, epoch, inv.WriterGeneration)
 		// Private loopback fixture only. Browser job controls the stop marker.
 		t.Logf("BROWSER_FIXTURE_READY url=%s marker=%s", p.server.URL, filepath.Join(root, "browser-done"))
 		for {
