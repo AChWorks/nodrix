@@ -402,6 +402,11 @@ func (s *Store) Remote(requestTimeout time.Duration) http.Handler {
 		}
 		var v protocol.Receipt
 		if e := localapi.Decode(r, &v); e != nil {
+			var envelope *http.MaxBytesError
+			if errors.As(e, &envelope) {
+				s.failure(w, r, http.StatusRequestEntityTooLarge, diagnostic.Wrap("receipt.decode", e), errors.New("receipt exceeds configured request envelope"), identityAttrs(n, "", "")...)
+				return
+			}
 			s.invalid(w, r, "receipt.decode", e, "invalid receipt", identityAttrs(n, "", "")...)
 			return
 		}

@@ -61,6 +61,7 @@ type controllerConfig struct {
 	RequestTimeout     duration        `json:"request_timeout"`
 	TelemetryRetention json.RawMessage `json:"telemetry_retention,omitempty"`
 	BackupSchedules    json.RawMessage `json:"backup_schedules,omitempty"`
+	PathSchedules      json.RawMessage `json:"path_schedules,omitempty"`
 	BackupDeliveries   json.RawMessage `json:"backup_deliveries,omitempty"`
 	BackupRetention    json.RawMessage `json:"backup_retention,omitempty"`
 }

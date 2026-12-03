@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"math/big"
 	"slices"
 	"strings"
 	"time"
@@ -84,6 +85,31 @@ func (r PathRun) Validate() error {
 		}
 	}
 	return nil
+}
+
+// OfferedBytes is the rounded-up nominal application payload implied by
+// a selected positive per-stream bitrate. Nil means unknown/unlimited.
+// It is an estimate, not actual wire traffic or a runtime limiter.
+func (d PathDirection) OfferedBytes() *big.Int {
+	if d.Bitrate == nil || *d.Bitrate == 0 {
+		return nil
+	}
+	n := new(big.Int).SetUint64(*d.Bitrate)
+	n.Mul(n, new(big.Int).SetUint64(uint64(d.Streams)))
+	n.Mul(n, new(big.Int).SetUint64(uint64(d.DurationSeconds)))
+	n.Add(n, big.NewInt(7))
+	return n.Quo(n, big.NewInt(8))
+}
+func (r PathRun) OfferedBytes() *big.Int {
+	n := new(big.Int)
+	for _, d := range r.Directions {
+		b := d.OfferedBytes()
+		if b == nil {
+			return nil
+		}
+		n.Add(n, b)
+	}
+	return n
 }
 func (r PathRun) Fingerprint() string { raw, _ := json.Marshal(r); return Digest(raw) }
 func PathOperationID(run, direction, role string) string {

@@ -608,8 +608,22 @@ the race fixture exercises actual process stop/restart, management
 partition, SQLite reopen, old Controller deferral, ordinary independent
 management, compatible return and exact lost-ACK replay. It also exercises
 occupied foreign listener ownership, unexpected-source report rejection
-and receiver expiry. The fixture does not restart the installed Agent
-process or modify the installed lab.
+and receiver expiry. A real small configured receipt envelope rejects
+independently captured native reports with HTTP 413; the Agent retains
+their exact bytes, completes independent management and replays them
+after return to a compatible envelope. The fixture does not restart
+the installed Agent process or modify the installed lab.
+
+The `coordinated_path_schedule` subtest uses the same fresh private
+PostgreSQL and mTLS fixture and native UDP (enable
+`NODRIX_TEST_NATIVE_PATH=1`). It verifies atomic concurrent admission,
+actual receiver correlation, cadence, pause/resume, nominal per-run
+and cumulative reservation, unknown historical reservations and
+independent manual operations. The operational workspace fixture also
+exercises the signed bilingual schedule review, invalid draft recovery,
+paused save, duplicate rejection, actual loaded configuration-generation
+worker activation, reserved status and pause versus independent cancel.
+These are not installed-fleet scheduling or browser visual acceptance.
 
 For distinct-host component qualification build the engine test binary
 with `go test -trimpath -c -o /private/test/engine.test ./internal/engine`.

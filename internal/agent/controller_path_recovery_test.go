@@ -26,13 +26,13 @@ func testCoordinatedPathRecoveryMTLS(t *testing.T, ctx context.Context, s *contr
 	defer a.sync.stopMeasurements()
 	defer b.sync.stopMeasurements()
 	dsn := os.Getenv("NODRIX_TEST_PG_DSN")
-	start := func(legacy bool) func() {
+	start := func(legacy bool, options ...fixtureControllerOptions) func() {
 		t.Helper()
 		key := "NODRIX_TEST_PATH_CONTROLLER"
 		if legacy {
 			key = "NODRIX_TEST_PATH_LEGACY_CONTROLLER"
 		}
-		url, stop := startFixtureController(t, ctx, dsn, os.Getenv(key), os.Getenv(key+"_SHA256"), serverCert, caDER)
+		url, stop := startFixtureController(t, ctx, dsn, os.Getenv(key), os.Getenv(key+"_SHA256"), serverCert, caDER, options...)
 		for _, n := range []*fixtureNode{a, b} {
 			n.sync.client.CloseIdleConnections()
 			n.sync.c.URL = url
@@ -191,6 +191,60 @@ func testCoordinatedPathRecoveryMTLS(t *testing.T, ctx context.Context, s *contr
 	if len(outbox(a)) != 0 || len(outbox(b)) != 0 || !reflect.DeepEqual(read(second.ID).Directions, v.Directions) {
 		t.Fatal("replay changed qualified history")
 	}
+	// Exercise the actual selected Controller request envelope using the
+	// independently captured native report, not a fabricated HTTP error.
+	large := run("path-recovery-envelope")
+	large.Directions[0].Port = pathFixturePort(t, "127.0.0.1")
+	enqueue(large)
+	prepare()
+	a.sync.measureWG.Wait()
+	b.sync.measureWG.Wait()
+	buffered := map[string]Evidence{}
+	for _, n := range []*fixtureNode{a, b} {
+		p := outbox(n)
+		if len(p) != 1 || p[0].Receipt.PathResult == nil || p[0].Receipt.PathResult.Outcome != "completed" {
+			t.Fatal("native report not retained", len(p))
+		}
+		buffered[n.id] = p[0]
+	}
+	// One byte below the smaller serialized report makes the real
+	// Controller reject both receipts while leaving ordinary poll and
+	// inspect requests well within this fixture's configured envelope.
+	limit := min(len(buffered[a.id].raw), len(buffered[b.id].raw)) - 1
+	if limit < 1024 {
+		t.Fatal("native fixture report unexpectedly small", limit)
+	}
+	stop()
+	stop = start(false, fixtureControllerOptions{RequestBytes: limit})
+	independent := a.command("path-recovery-envelope-inspect", "inspect", 0)
+	if err := s.Enqueue(ctx, independent, independent.Actor); err != nil {
+		t.Fatal(err)
+	}
+	cycle(a)
+	cycle(b)
+	cycle(a)
+	for _, n := range []*fixtureNode{a, b} {
+		p := outbox(n)
+		if len(p) != 1 || !bytes.Equal(p[0].raw, buffered[n.id].raw) {
+			t.Fatal("oversized exact receipt discarded or changed")
+		}
+	}
+	if job, err := s.Job(ctx, independent.ID); err != nil || job.State != "verified" {
+		t.Fatal("envelope failure blocked ordinary management", job, err)
+	}
+	if v := read(large.ID); v.State == "complete" {
+		t.Fatal("oversized receipt fabricated completion")
+	}
+	stop()
+	stop = start(false)
+	defer stop()
+	cycle(a)
+	cycle(b)
+	if v := read(large.ID); v.State != "complete" || v.Directions[0].Receiver == nil {
+		t.Fatal("compatible envelope did not recover exact reports", v.Directions)
+	}
+	t.Logf("COORDINATED_PATH_ENVELOPE_PASS configured=%d exact_sender=%d exact_receiver=%d retained, management independent, compatible replay", limit, len(buffered[a.id].raw), len(buffered[b.id].raw))
+
 	// Exercise real receiver failures without substituting a fabricated
 	// throughput result or letting a foreign listener become our receiver.
 	settle := func(r protocol.PathRun, receiverOutcome string) {

@@ -23,11 +23,16 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
+type fixtureControllerOptions struct {
+	RequestBytes  int
+	PathSchedules any
+}
+
 // Run the real selected Controller executable on the same isolated
 // PostgreSQL fixture. Current Store reads observe the retained jobs; no
 // current remote handler is used while the selected process is serving this
 // node. All certificates and sockets belong exclusively to the test.
-func startFixtureController(t *testing.T, ctx context.Context, dsn, binary, digest string, serverCert tls.Certificate, caDER []byte) (string, func()) {
+func startFixtureController(t *testing.T, ctx context.Context, dsn, binary, digest string, serverCert tls.Certificate, caDER []byte, options ...fixtureControllerOptions) (string, func()) {
 	t.Helper()
 	if !filepath.IsAbs(binary) || !protocol.ValidDigest(digest) {
 		t.Fatal("explicit absolute legacy fixture executable and digest required")
@@ -69,7 +74,16 @@ func startFixtureController(t *testing.T, ctx context.Context, dsn, binary, dige
 		t.Fatal(err)
 	}
 	socket := filepath.Join(dir, "controller.sock")
-	config, err := json.Marshal(map[string]any{"dsn": dsn, "epoch": "epoch-a", "socket": socket, "listen": address, "tls": map[string]string{"cert": certPath, "key": keyPath, "ca": caPath}, "local_owners": []int{os.Getuid()}, "request_bytes": 1048576, "request_timeout": "5s"})
+	configFields := map[string]any{"dsn": dsn, "epoch": "epoch-a", "socket": socket, "listen": address, "tls": map[string]string{"cert": certPath, "key": keyPath, "ca": caPath}, "local_owners": []int{os.Getuid()}, "request_bytes": 1048576, "request_timeout": "5s"}
+	if len(options) != 0 {
+		if options[0].RequestBytes > 0 {
+			configFields["request_bytes"] = options[0].RequestBytes
+		}
+		if options[0].PathSchedules != nil {
+			configFields["path_schedules"] = options[0].PathSchedules
+		}
+	}
+	config, err := json.Marshal(configFields)
 	if err != nil {
 		t.Fatal(err)
 	}

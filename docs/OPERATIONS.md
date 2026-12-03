@@ -448,6 +448,88 @@ contact returns. The dedicated disposable recovery fixture verifies that
 independent ordinary management continues, and compatible return
 correlates retained results. It does not authorize reactivation of a
 retired writer or prove every older Agent/Controller combination.
-Explicit scheduled heavy workloads and their configured cadence/budget
-lifecycle are not yet implemented. Do not treat the reachability
-scheduler as an automatic throughput scheduler.
+A native path receipt may exceed the Controller's configured request
+envelope. A current Controller returns HTTP 413 at receipt decode; a
+current Agent retains the exact receipt, reports the failure and
+continues independent management. Correct the configured envelope and
+allow exact synchronization; do not strip native evidence or repeat
+the test merely to obtain a smaller report. Older incompatible
+Controllers do not provide this recovery contract.
+
+### Opt-in scheduled path qualification
+
+From the signed workload review, save a **paused** schedule or explicitly
+activate recurring execution. In the path qualification history, inspect
+and edit its interval, optional budgets and activation state. The
+schedule retains the selected endpoint/dependency intent; a different
+workload requires a new reviewed schedule. Pause stops new admission
+but does not cancel an admitted run. Cancel that run separately if
+needed. A read-only or unavailable configuration does not offer writes.
+
+The Controller uses its existing configuration generation and durable
+path jobs: the first eligible run is admitted immediately on activation,
+then the next run becomes due after the configured interval from the
+last terminal child. Concurrent admission is serialized by schedule ID.
+Restart or configuration edit reconstructs history; there is no missed-run
+catch-up burst. A pending child or regressed clock is not treated as
+successful completion. An offline Agent can defer terminal evidence;
+inspect the run rather than silently creating another attempt.
+
+Optional per-run and lifetime budgets reserve nominal offered
+application bytes (positive explicit per-stream rate times streams
+times duration, divided by eight, rounded up separately for each
+direction). Blank means no selected budget; zero reserves no positive
+traffic. These are **not** wire-byte measurements, strict runtime
+transfer limits, overhead estimates or restrictions on manual runs.
+Each admitted attempt consumes its reservation, including cancellation,
+failure and uncertain outcome. Previously unknown/default/unlimited
+rates cannot be counted as zero when adding a total budget. A stable
+schedule ID retains its reservation history; changing its interval or
+budget does not reset it. The actual receiver reports remain the
+source for measured delivery.
+
+Local administration can configure the optional `path_schedules`
+section in the protected Controller configuration instead of the panel.
+For example, a paused private UDP template (illustrative addresses and
+node identities, not a deployed configuration):
+
+```json
+"path_schedules": [
+  {
+    "id": "private-pair-periodic",
+    "interval": "1h",
+    "paused": true,
+    "max_offered_bytes_per_run": 125000,
+    "total_offered_bytes": 1250000,
+    "run": {
+      "id": "",
+      "plan_id": "private-pair",
+      "revision": 1,
+      "window_seconds": 30,
+      "directions": [
+        {
+          "direction": "a_to_b",
+          "sender": {"node": "node-a", "address": "192.0.2.1"},
+          "receiver": {"node": "node-b", "address": "192.0.2.2"},
+          "port": 5201,
+          "protocol": "udp",
+          "duration_seconds": 1,
+          "streams": 1,
+          "bitrate": 1000000
+        }
+      ]
+    }
+  }
+]
+```
+
+Use actual enrolled nodes, available private endpoints and exact
+dependency scope. With no section, no scheduled workload is started.
+Restoring a Controller from an archive does not implicitly reactivate
+heavy schedules: configure them explicitly on the authorized new writer.
+For a planned downgrade to a strict older configuration decoder,
+pause and reconcile admitted runs, preserve the current configuration
+and durable evidence, and omit the unsupported `path_schedules` section
+from the older writer's configuration. Never reactivate a retired writer.
+This is separate from lightweight reachability scheduling, path ranking
+and automatic activation of a selected route.

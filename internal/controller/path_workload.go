@@ -27,6 +27,20 @@ func (s *Store) pathCommands(run protocol.PathRun, actor string) []protocol.Comm
 // Atomic admission of all node-scoped children. A run ID is immutable
 // across retries and recovery; no partial pair can be admitted by replay.
 func (s *Store) EnqueuePathRun(ctx context.Context, run protocol.PathRun, actor string) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if err = s.enqueuePathRunTx(ctx, tx, run, actor); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// Schedule admission and explicit submission share the same durable
+// membership transaction. Callers own commit/rollback.
+func (s *Store) enqueuePathRunTx(ctx context.Context, tx pgx.Tx, run protocol.PathRun, actor string) error {
 	if err := run.Validate(); err != nil {
 		return diagnostic.Known("path.run.validate", "validation", err)
 	}
@@ -38,12 +52,7 @@ func (s *Store) EnqueuePathRun(ctx context.Context, run protocol.PathRun, actor 
 		}
 		nodes[c.Node] = true
 	}
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "nodrix:path-run:"+run.ID); err != nil {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "nodrix:path-run:"+run.ID); err != nil {
 		return err
 	}
 	rows, err := tx.Query(ctx, "SELECT id,fingerprint FROM jobs WHERE command->>'action'='path_measure' AND command->'path_workload'->>'run_id'=$1", run.ID)
@@ -73,7 +82,7 @@ func (s *Store) EnqueuePathRun(ctx context.Context, run protocol.PathRun, actor 
 				return diagnostic.Known("path.run.replay", "conflict", ErrConflict)
 			}
 		}
-		return tx.Commit(ctx)
+		return nil
 	}
 	ordered := make([]string, 0, len(nodes))
 	for n := range nodes {
@@ -98,7 +107,7 @@ func (s *Store) EnqueuePathRun(ctx context.Context, run protocol.PathRun, actor 
 			return diagnostic.Known("path.run.identity", "conflict", ErrConflict)
 		}
 	}
-	return tx.Commit(ctx)
+	return nil
 }
 
 const pathWindowSQL = "(created_at + ((command->'path_workload'->>'window_seconds')::double precision * interval '1 second'))"

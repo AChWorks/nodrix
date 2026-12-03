@@ -83,6 +83,16 @@ func (p *panel) viewLanguage(w http.ResponseWriter, r *http.Request, s panelSess
 		p.fillPolicies(&v)
 		v.PolicyAttempt.SameRevision = v.Revision == v.PolicyAttempt.OriginalRevision
 	}
+	if p.backup != nil && v.Ops != nil {
+		if v.Page == "path_new" && v.Ops.PathPrepared != nil {
+			p.pathScheduleSettings(&v)
+		}
+		if v.Page == "path_runs" {
+			ctx, cancel := p.operationContext(r)
+			p.fillPathScheduleList(ctx, &v)
+			cancel()
+		}
+	}
 	if v.Error != "" {
 		v.ErrorGuidance = viewFailureGuidance(v)
 	}

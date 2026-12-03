@@ -124,6 +124,8 @@ func syncFailureAttrs(err error) []any {
 			class = "conflict"
 		case http.StatusUnprocessableEntity:
 			class = "not_admitted"
+		case http.StatusRequestEntityTooLarge:
+			class = "request_envelope"
 		}
 		a := []any{"stage", "controller.response", "method", httpErr.Method, "route", httpErr.Path, "status", int(httpErr.Status), "class", class, "cause", http.StatusText(int(httpErr.Status))}
 		if httpErr.RequestID != "" {
@@ -229,6 +231,15 @@ func (s *Syncer) flush(ctx context.Context) error {
 			payload = protocol.LocalEvidence{Command: v.Command, Receipt: v.Receipt}
 		}
 		if e = s.request(ctx, "POST", path, payload, nil); e != nil {
+			// A configured envelope can be smaller than a real native
+			// workload report. Preserve the entire receipt and continue
+			// independent management; do not strip or falsely acknowledge
+			// evidence. A compatible envelope may admit the exact replay.
+			if v.Command.Action == "path_measure" && errors.Is(e, httpStatus(http.StatusRequestEntityTooLarge)) {
+				attrs := []any{"node", s.j.node, "epoch", s.j.epoch, "operation", v.Command.ID, "run", v.Command.Path.RunID}
+				slog.WarnContext(ctx, "path receipt exceeds Controller request envelope; retained", append(attrs, syncFailureAttrs(e)...)...)
+				continue
+			}
 			if errors.Is(e, httpStatus(409)) {
 				attrs := []any{"node", s.j.node, "epoch", s.j.epoch, "operation", v.Command.ID, "resource", v.Command.Resource.Key()}
 				slog.ErrorContext(ctx, "receipt conflict retained", append(attrs, syncFailureAttrs(e)...)...)

@@ -37,6 +37,7 @@ func (p *panel) operationalPaths(w http.ResponseWriter, r *http.Request, s panel
 	v.Ops.ReadComplete = true
 	v.Ops.AsOf = x.AsOf
 	v.Ops.Next = nextBrowse(q, x.NextCursor)
+	p.fillPathScheduleList(ctx, &v)
 	p.render(w, r, v, 200)
 }
 
@@ -175,6 +176,7 @@ func (p *panel) operationalPathPreview(w http.ResponseWriter, r *http.Request, s
 	v.Ops.PathPrepared = &prepared
 	v.Ops.PreparedJSON = string(raw)
 	v.Ops.Signature = operationSignature(s.ViewKey, "path-run:"+string(raw))
+	p.pathScheduleSettings(&v)
 	p.render(w, r, v, 200)
 }
 
@@ -257,10 +259,10 @@ func (p *panel) operationalPathCancel(w http.ResponseWriter, r *http.Request, s 
 
 // Estimated application bytes, not wire cost or a traffic enforcement cap.
 func pathOfferedBytes(d protocol.PathDirection) string {
-	if d.Bitrate == nil || *d.Bitrate == 0 {
-		return ""
+	if n := d.OfferedBytes(); n != nil {
+		return n.String()
 	}
-	return strconv.FormatFloat(float64(*d.Bitrate)*float64(d.Streams)*float64(d.DurationSeconds)/8, 'g', 5, 64)
+	return ""
 }
 
 func (p *panel) operationalNativeDiagnosis(w http.ResponseWriter, r *http.Request, s panelSession) {

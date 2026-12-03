@@ -770,6 +770,97 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 		if diagnosticJob.Command.Action != "measure" || diagnosticJob.Command.Resource.Key() != link.Key() {
 			t.Fatal("native diagnosis scope")
 		}
+		// The approved schedule lifecycle is part of the same workspace.
+		// Create from the exact signed preview without executing a manual
+		// run. The actual Controller generation worker admits only after
+		// explicit activation; pause retains the immutable run history.
+		scheduleForm := p.get(pathBase+"/new?node="+node+"&lang=en", 200)
+		scheduleRunID := opsValue(t, scheduleForm, "run_id")
+		values.Set("run_id", scheduleRunID)
+		values.Set("plan_id", "panel-scheduled-fixture")
+		values.Set("mode", "forward")
+		preview, _ = p.post(pathBase+"/preview", values, 200)
+		preview = switchFixtureView(t, p, preview, "fa", 200)
+		requirePanelText(t, preview, "زمان‌بندی این آزمایش")
+		scheduleID := "schedule-" + scheduleRunID
+		scheduleValues := url.Values{
+			"prepared": {opsValue(t, preview, "prepared")}, "signature": {opsValue(t, preview, "signature")},
+			"schedule_revision": {opsValue(t, preview, "schedule_revision")}, "schedule_interval": {"1h"},
+			"schedule_max_bytes": {"250000"}, "schedule_total_bytes": {"250000"},
+		}
+		scheduleValues.Set("schedule_interval", "bad")
+		badSchedule, _ := p.post(pathBase+"/schedules", scheduleValues, 422)
+		requirePanelText(t, badSchedule, "positive path schedule interval required")
+		badSchedule = switchFixtureView(t, p, badSchedule, "en", 422)
+		if opsValue(t, badSchedule, "schedule_interval") != "bad" {
+			t.Fatal("schedule draft lost across language switch")
+		}
+		scheduleValues.Set("schedule_interval", "1h")
+		_, loc := p.post(pathBase+"/schedules", scheduleValues, 303)
+		if loc != pathBase {
+			t.Fatal("schedule redirect", loc)
+		}
+		g, _ := manager.snapshot()
+		if len(g.pathSchedules) != 1 || !g.pathSchedules[0].Paused || g.pathSchedules[0].Run.ID != "" {
+			t.Fatal("schedule not saved as paused", g.pathSchedules)
+		}
+		st, e := store.ReadPathScheduleStatus(ctx, g.pathSchedules[0])
+		must(e)
+		if st.State != "paused" || st.LastRunID != "" {
+			t.Fatal("paused schedule admitted traffic", st)
+		}
+		// Exact duplicate draft cannot create another configured schedule,
+		// even with the current configuration revision.
+		p.post(pathBase+"/schedules", scheduleValues, 422)
+		list := p.get(pathBase+"?q=panel-scheduled-fixture&lang=en", 200)
+		requirePanelText(t, list, scheduleID)
+		scheduleValues.Set("schedule_revision", opsValue(t, list, "schedule_revision"))
+		duplicate, _ := p.post(pathBase+"/schedules", scheduleValues, 422)
+		requirePanelText(t, duplicate, "This prepared schedule already exists.")
+		g, _ = manager.snapshot()
+		if len(g.pathSchedules) != 1 {
+			t.Fatal("duplicate schedule created", g.pathSchedules)
+		}
+		edit := url.Values{"schedule_revision": {opsValue(t, list, "schedule_revision")}, "schedule_interval": {"1h"}, "schedule_max_bytes": {"250000"}, "schedule_total_bytes": {"250000"}, "schedule_activate": {"yes"}}
+		p.post(pathBase+"/schedules/"+scheduleID+"/edit", edit, 303)
+		// Actual settings generation worker, not a direct Tick call.
+		until := time.Now().Add(5 * time.Second)
+		for {
+			g, _ = manager.snapshot()
+			st, e = store.ReadPathScheduleStatus(ctx, g.pathSchedules[0])
+			must(e)
+			if st.LastRunID != "" {
+				break
+			}
+			if time.Now().After(until) {
+				t.Fatal("active generation worker did not admit", st)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if st.State != "awaiting_terminal" || st.ReservedOfferedBytes != "250000" {
+			t.Fatal("schedule worker reservation", st)
+		}
+		admitted := st.LastRunID
+		list = p.get(pathBase+"?q=panel-scheduled-fixture&lang=fa", 200)
+		requirePanelText(t, list, admitted)
+		requirePanelText(t, list, "بایت تخمینی رزروشده")
+		edit.Set("schedule_revision", opsValue(t, list, "schedule_revision"))
+		edit.Del("schedule_activate")
+		p.post(pathBase+"/schedules/"+scheduleID+"/edit", edit, 303)
+		g, _ = manager.snapshot()
+		st, e = store.ReadPathScheduleStatus(ctx, g.pathSchedules[0])
+		must(e)
+		if st.State != "paused" || st.LastRunID != admitted || st.ReservedOfferedBytes != "250000" {
+			t.Fatal("pause lost admitted history", st)
+		}
+		// Pause stops new admission; existing run remains independently cancelable.
+		vv, e := store.PathRun(ctx, admitted)
+		must(e)
+		if !vv.CanCancel {
+			t.Fatal("pause silently canceled run")
+		}
+		p.post(pathBase+"/"+admitted+"/cancel", url.Values{}, 303)
+		t.Log("PATH_SCHEDULE_PANEL_PASS signed preview, exact scope, failed-input language continuity, paused save, duplicate rejection, real generation activation, reserved status, pause and independent cancel")
 		t.Log("NATIVE_PATH_WORKSPACE_PASS authenticated real PG preview, exact dependency, signed bilingual form, tamper rejection, replay, history, compare, cancel, native diagnosis")
 	}
 	// Web route authentication and CSRF are unchanged.

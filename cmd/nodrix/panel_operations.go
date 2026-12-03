@@ -22,6 +22,7 @@ import (
 
 type panelOperations struct {
 	PathRuns                                    []controller.PathRunSummary
+	PathSchedules                               []panelPathScheduleView
 	PathRun, PathCompare                        *controller.PathRunView
 	PathPrepared                                *controller.PreparedPathRun
 	ProbeDefinitions                            []controller.ProbeDefinitionRow
@@ -87,6 +88,8 @@ func (p *panel) operationalRoutes() {
 		{"GET /connectivity/path-qualification/new", p.operationalPathNew},
 		{"POST /connectivity/path-qualification/preview", p.operationalPathPreview},
 		{"POST /connectivity/path-qualification/submit", p.operationalPathSubmit},
+		{"POST /connectivity/path-qualification/schedules", p.operationalPathScheduleCreate},
+		{"POST /connectivity/path-qualification/schedules/{id}/edit", p.operationalPathScheduleEdit},
 		{"GET /connectivity/path-qualification/{id}", p.operationalPath},
 		{"POST /connectivity/path-qualification/{id}/cancel", p.operationalPathCancel},
 		{"GET /operations", p.operationalJobs},

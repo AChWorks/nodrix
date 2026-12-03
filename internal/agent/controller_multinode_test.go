@@ -398,6 +398,11 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 			testCoordinatedPathMTLS(t, ctx, s, newNode("path-node-a", "192.0.2.41", 12, true), newNode("path-node-b", "192.0.2.42", 13, true))
 		})
 	}
+	if os.Getenv("NODRIX_TEST_NATIVE_PATH") == "1" {
+		t.Run("coordinated_path_schedule", func(t *testing.T) {
+			testPathScheduleMTLS(t, ctx, s, newNode("path-schedule-a", "192.0.2.45", 16, true), newNode("path-schedule-b", "192.0.2.46", 17, true))
+		})
+	}
 	if os.Getenv("NODRIX_TEST_PATH_CONTROLLER") != "" && os.Getenv("NODRIX_TEST_PATH_LEGACY_CONTROLLER") != "" {
 		t.Run("coordinated_path_recovery", func(t *testing.T) {
 			testCoordinatedPathRecoveryMTLS(t, ctx, s, newNode("path-recovery-a", "192.0.2.43", 14, true), newNode("path-recovery-b", "192.0.2.44", 15, true), serverCert, caDER)
