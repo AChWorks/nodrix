@@ -15,12 +15,19 @@ type activeMeasurement struct {
 // Explicit jobs are admitted through the existing authenticated poll, not
 // another remote command channel. Their bounded native I/O never occupies
 // an ordinary management worker or delays the next poll.
-func (s *Syncer) dispatchMeasurement(ctx context.Context, c protocol.Command, canceled bool) {
+func (s *Syncer) dispatchMeasurement(ctx context.Context, c protocol.Command, canceled, compatible bool) {
 	s.measureMu.Lock()
 	if prior, ok := s.measurements[c.ID]; ok {
 		if prior.fingerprint == c.Fingerprint() && canceled {
 			prior.cancel()
 		}
+		s.measureMu.Unlock()
+		return
+	}
+	// Honor cancellation of an exact already admitted attempt above,
+	// but preserve an unsupported pending command without admission,
+	// execution, or a fabricated terminal acknowledgement.
+	if !compatible {
 		s.measureMu.Unlock()
 		return
 	}

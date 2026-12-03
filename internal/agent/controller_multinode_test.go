@@ -390,6 +390,9 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 	t.Run("node_resource_history", func(t *testing.T) { testNodeResourceHistory(t, ctx, s, b) })
 	t.Run("durable_incident_history", func(t *testing.T) { testDurableIncidentHistory(t, ctx, s, b) })
 	t.Run("source_health", func(t *testing.T) { testSourceHealth(t, ctx, s, b) })
+	t.Run("native_link_diagnosis", func(t *testing.T) {
+		testLinkDiagnosisMTLS(t, ctx, s, newNode("diagnosis-node", "192.0.2.33", 10, true))
+	})
 	t.Run("service_monitoring", func(t *testing.T) {
 		testBackhaulMonitoring(t, ctx, s, newNode("monitor-node-a", "192.0.2.31", 8, true), newNode("monitor-node-b", "192.0.2.32", 9, true))
 	})

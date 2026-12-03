@@ -13,6 +13,7 @@ import (
 type measurementTarget struct {
 	definition   ProbeSchedule
 	ping, origin string
+	nativeLink   bool
 }
 
 // A measurement is a read-only, exact-revision operation. It persists its
@@ -36,16 +37,26 @@ func (j *Journal) executeMeasurement(ctx context.Context, c protocol.Command, so
 	if a := j.sourceAnchor.Load(); a != nil {
 		anchor = *a
 	}
-	sample := captureProbe(ctx, j.node, j.epoch, target.definition.Spec, target.ping)
-	sample.ConfigurationRevision = r.ProbeRevision
-	sample.ConfigurationOrigin = target.origin
-	sample.SourceAnchor = anchor
-	r.Detail = "explicit measurement completed; inspect actual outcome"
-	attempt := sample.Attempt()
-	if _, err = evidence.TelemetrySampleIdentity(sample); err != nil {
-		r.State, r.Detail = "uncertain", "native measurement result invalid; no verified result"
+	if target.nativeLink {
+		attempt := j.captureLinkDiagnosis(ctx, c, anchor)
+		r.Detail = "explicit native link diagnosis completed: " + attempt.Outcome + " / " + attempt.Reason
+		if attempt.Validate(c.Resource) != nil {
+			r.State, r.Detail = "uncertain", "native diagnosis result invalid; no verified result"
+		} else {
+			r.State, r.LinkDiagnosis = "verified", &attempt
+		}
 	} else {
-		r.State, r.ProbeResult = "verified", &attempt
+		sample := captureProbe(ctx, j.node, j.epoch, target.definition.Spec, target.ping)
+		sample.ConfigurationRevision = r.ProbeRevision
+		sample.ConfigurationOrigin = target.origin
+		sample.SourceAnchor = anchor
+		r.Detail = "explicit measurement completed; inspect actual outcome"
+		attempt := sample.Attempt()
+		if _, err = evidence.TelemetrySampleIdentity(sample); err != nil {
+			r.State, r.Detail = "uncertain", "native measurement result invalid; no verified result"
+		} else {
+			r.State, r.ProbeResult = "verified", &attempt
+		}
 	}
 	if err = r.ValidateFor(c, source); err != nil {
 		return empty, err
@@ -101,6 +112,33 @@ func (j *Journal) admitMeasurement(ctx context.Context, c protocol.Command, sour
 	s, err := readState(ctx, tx, key)
 	if err != nil {
 		return empty, nil, err
+	}
+	// Native link diagnosis shares the same durable admission, replay,
+	// cancellation and terminal receipt path as configured probes. Do
+	// not use the probe configuration table for native resources.
+	if c.Resource.Engine == "stl" {
+		reject := func(detail string) (protocol.Receipt, *measurementTarget, error) {
+			r := receipt(c, s, "rejected", detail)
+			r, err := commitTerminal(ctx, tx, c, source, r)
+			return r, nil, err
+		}
+		switch {
+		case skip:
+			return reject("measurement canceled before admission; no network attempt")
+		case c.Fence != s.Fence:
+			return reject("stale resource fence")
+		case !s.Managed || !sameSpec(s.Spec, c.Resource):
+			return reject("selected managed link unavailable or changed")
+		case s.Pending.Valid:
+			return reject("selected managed link has unresolved effect")
+		}
+		if err = insertOperation(ctx, tx, c, source, "pending"); err != nil {
+			return empty, nil, err
+		}
+		if err = tx.Commit(); err != nil {
+			return empty, nil, err
+		}
+		return receipt(c, s, "uncertain", "native link diagnosis admitted"), &measurementTarget{nativeLink: true}, nil
 	}
 	m, err := readProbeConfigState(ctx, tx, key, s)
 	if err != nil {

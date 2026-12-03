@@ -14,10 +14,11 @@ import (
 // never a silently substituted desired/returned revision. Probe coverage
 // is paged and historical associations are explicitly qualified.
 type DoctorQuery struct {
-	Selection   InspectSelection `json:"selection"`
-	Policy      *DiscoveryPolicy `json:"policy,omitempty"`
-	ProbeCursor string           `json:"probe_cursor,omitempty"`
-	ProbeLimit  int64            `json:"probe_limit,omitempty"`
+	Selection            InspectSelection `json:"selection"`
+	Policy               *DiscoveryPolicy `json:"policy,omitempty"`
+	ProbeCursor          string           `json:"probe_cursor,omitempty"`
+	DiagnosisOperationID string           `json:"diagnosis_operation_id,omitempty"`
+	ProbeLimit           int64            `json:"probe_limit,omitempty"`
 }
 type DoctorStep struct {
 	Code      string `json:"code"`
@@ -34,6 +35,7 @@ type DoctorReport struct {
 	LocalState              string
 	Probes                  ProbePage
 	Findings                []DoctorStep
+	NativeDiagnosis         *LinkDiagnosisHistory `json:",omitempty"`
 }
 
 func (s *Store) ReadDoctor(ctx context.Context, q DoctorQuery) (DoctorReport, error) {
@@ -112,6 +114,13 @@ func (s *Store) ReadDoctor(ctx context.Context, q DoctorQuery) (DoctorReport, er
 	}
 	if len(out.Probes.Items) == 0 {
 		add("doctor_probe_coverage_unknown", "configure_exact_dependency_probe")
+	}
+	if q.DiagnosisOperationID != "" {
+		history, err := s.readLinkDiagnosisHistory(ctx, q.DiagnosisOperationID, e, p)
+		if err != nil {
+			return DoctorReport{}, err
+		}
+		out.NativeDiagnosis = &history
 	}
 	// Each probe is interpreted separately in its own scope. Do not
 	// aggregate a paged set into a global tunnel verdict or an effect.

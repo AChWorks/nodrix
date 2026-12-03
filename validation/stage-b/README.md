@@ -514,3 +514,81 @@ production service. Use `panel-management.sh` for affected native backup-policy
 and recovery regression checks; the existing live multipart qualification need
 not be repeated merely for caption formatting. Bind any installed-agent checks
 to the actual candidate, VM identities, receipt/native readback and cleanup.
+
+### Explicit native link diagnosis and independent receiver evidence
+
+Native STL diagnosis is an optional adapter capability, not a requirement
+for generic probes, Backhaul service evidence, or receiver-local TCP/UDP
+evidence. The existing asynchronous measure operation, cancellation,
+durable journal/receipts and Controller queue are reused. For STL, the
+selected exact managed resource and fence replace the probe configuration
+revision. The existing adapter runs the verified native diagnostic command
+between exact owned-interface observations; it does not change MTU or
+start a throughput workload. RTT variation, completed packet counts and
+sampled MTU are scoped observations, not one-way payload, current
+availability, or a failure verdict. Unknown/partial native sections and
+interruption stay distinct. The current Controller withholds native
+diagnosis commands from an older Agent before selecting the next
+resource operation. A current Agent defers both not-yet-admitted native
+diagnosis commands and typed receipts if the authenticated Controller
+does not advertise that capability; an admitted attempt may finish and
+its exact cancellation remains available. Local diagnosis does not
+require remote support.
+
+**Ordinary rollback boundary:** a legacy Controller using the same
+database may dispatch a previously queued/dispatched native diagnosis
+and keep selecting it ahead of later ordinary operations on that
+resource. A legacy Agent cannot admit the new command; the current
+Agent preserves it and any completed result without re-execution or
+fabricated acknowledgement. Independent resources, management contact
+and local diagnostics remain independent. Transparent same-resource
+queue progress on that legacy Controller is not supported while the
+diagnosis is outstanding. Prefer completing or canceling and
+synchronizing these jobs on a compatible Controller before a planned
+rollback; after an interrupted rollback, return to a compatible
+Controller with the same authorized writer/database and allow exact
+receipt synchronization and pending work to resume. Do not delete jobs,
+strip results, rewrite fingerprints or activate a retired writer. This
+is a compatibility boundary of the old queue implementation, not an
+additional product usage policy or a forced upgrade.
+
+Doctor's existing JSON query accepts an optional
+`diagnosis_operation_id` selecting one retained central measurement
+against the exact selected record. Receipt age is independent of source
+age (the latter remains unknown without a qualified receipt clock).
+This does not change the panel or select a latest result, and it never
+authorizes an effect. Direct directed receiver decoding can use explicit
+numeric endpoint and run identities without a planned STL route; proxy
+translation and path continuity require their own evidence.
+
+The normal suite includes native response projection, exact scope,
+cancel, interrupted journal reopen, concurrent resource retirement and
+engine-neutral IPv4/IPv6 receiver tests. The existing PostgreSQL/mTLS
+matrix also verifies new/old capability dispatch, receipt and scoped
+Doctor history. To qualify the reverse rollback boundary, set
+`NODRIX_TEST_LEGACY_CONTROLLER` to an independently built and verified
+absolute path of the legacy Controller executable and
+`NODRIX_TEST_LEGACY_CONTROLLER_SHA256` to its actual digest when running
+`TestControllerAgentPostgresTLS` on the documented fresh private DB.
+The optional subtest uses an actual legacy Controller process with the
+same disposable DB and ephemeral mTLS, current Agent Syncer/SQLite and
+a synthetic diagnostic adapter. It verifies the legacy queue boundary,
+unchanged operation identity, independent progress, compatible recovery
+and lost ACK replay. It does not start a deployed or retired writer.
+For native qualification on the existing authorized
+Issue #1 dedicated lab, build the Agent test binary with
+`go test -c ./internal/agent`, copy it to an isolated guest directory,
+and run `TestNativeLinkDiagnosisDurable` with
+`NODRIX_TEST_NATIVE_LINK_DIAGNOSIS=1`,
+`NODRIX_TEST_NATIVE_EVIDENCE_SPECS` (the exact existing private link
+resource JSON array), `NODRIX_TEST_STL_BINARY`, `NODRIX_TEST_STL_IP`,
+and `NODRIX_TEST_STL_DIGEST` independently verified for the guest.
+This test uses an isolated temporary journal and never ensures,
+adopts or removes the installed resources. It generates only the
+native finite diagnostic probes. For the dedicated lab's direct
+10.189.189.11 to 10.189.189.12 receiver, run
+`TestNativeDirectReceiverReport` with
+`NODRIX_TEST_DIRECT_RECEIVER_REPORT` pointing at the actual receiver
+JSON retained independently of the client. These opt-in tests do not
+qualify automatic distributed traffic generation, mixed-engine
+selection, automatic failover or production use.

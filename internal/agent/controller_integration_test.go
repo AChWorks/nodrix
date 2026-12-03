@@ -257,6 +257,11 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 	t.Run("multi_node_fault_matrix", func(t *testing.T) {
 		testMultiNodeFaultMatrix(t, ctx, s, server.URL, pool, now, issue)
 	})
+	if legacy := os.Getenv("NODRIX_TEST_LEGACY_CONTROLLER"); legacy != "" {
+		t.Run("native_diagnosis_legacy_rollback", func(t *testing.T) {
+			testNativeDiagnosisDowngrade(t, ctx, s, server.URL, dsn, legacy, os.Getenv("NODRIX_TEST_LEGACY_CONTROLLER_SHA256"), pool, issue(t, 11, x509.ExtKeyUsageClientAuth), serverCert, caDER)
+		})
+	}
 	if os.Getenv("NODRIX_TEST_RECOVERY_HISTORY_SOURCE_DSN") != "" {
 		t.Run("native_history_scope", func(t *testing.T) { testNativeBackupHistoryScope(t, ctx, serverCert, caDER) })
 	}
