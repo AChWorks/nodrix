@@ -1,0 +1,41 @@
+{{define "capabilities"}}
+<div class="page-head"><a href="/nodes/{{.Ops.Query.Node}}">{{t .Lang "fleet_nodes"}} · <bdi>{{.Ops.Query.Node}}</bdi></a><h1>{{t .Lang "capabilities"}}</h1><p>{{t .Lang "capability_notice"}}</p></div>
+<section class="card">
+<h2>{{t .Lang "capability_windows"}}</h2>
+<form method="get" action="/nodes/{{.Ops.Query.Node}}/capabilities" class="inline-form">
+{{template "ops_field" (dict "page" . "key" "source_age" "required" true "placeholder" "15m")}}
+{{template "ops_field" (dict "page" . "key" "receipt_age" "required" true "placeholder" "15m")}}
+{{template "ops_field" (dict "page" . "key" "contact_age" "required" true "placeholder" "2m")}}
+<button>{{t .Lang "show"}}</button></form>
+<p class="sub">{{t .Lang "capability_windows_help"}}</p>
+</section>
+{{with .Ops.Discovery}}
+<div class="workspace-grid">
+<section class="card"><h2>{{t $.Lang "capability_contact"}}</h2><strong>{{t $.Lang (printf "cap_state_%s" .Management.State)}}</strong>
+<dl><dt>{{t $.Lang "last_contact"}}</dt><dd>{{with .Management.LastContact}}<bdi>{{date .}}</bdi>{{else}}{{t $.Lang "unknown"}}{{end}}</dd>
+<dt>{{t $.Lang "as_of"}}</dt><dd><bdi>{{date .Management.EvaluatedAt}}</bdi></dd>
+<dt>{{t $.Lang "capability_reason"}}</dt><dd><bdi>{{.Management.Reason}}</bdi></dd></dl>
+</section>
+<section class="card"><h2>{{t $.Lang "capability_selection"}}</h2><strong>{{t $.Lang (printf "cap_state_%s" .Selection.State)}}</strong><dl><dt>{{t $.Lang "as_of"}}</dt><dd><bdi>{{date .Selection.SnapshotAt}}</bdi></dd><dt>{{t $.Lang "capability_count"}}</dt><dd><bdi>{{.Selection.RetainedCount}}</bdi></dd><dt>{{t $.Lang "capability_reason"}}</dt><dd><bdi>{{.Selection.Reason}}</bdi></dd></dl></section>
+{{with .Source}}<section class="card"><h2>{{t $.Lang "capability_source"}}</h2><strong>{{t $.Lang (printf "cap_state_%s" .State)}}</strong><dl><dt>{{t $.Lang "capability_age_bounds"}}</dt><dd><bdi>{{with .LowerAge}}{{.}}{{else}}—{{end}} / {{with .UpperAge}}{{.}}{{else}}—{{end}}</bdi></dd><dt>{{t $.Lang "capability_reason"}}</dt><dd><bdi>{{.Reason}}</bdi></dd></dl></section>{{end}}
+{{with .Receipt}}<section class="card"><h2>{{t $.Lang "capability_receipt"}}</h2><strong>{{t $.Lang (printf "cap_state_%s" .State)}}</strong><dl><dt>{{t $.Lang "received_at"}}</dt><dd><bdi>{{date .ReceivedAt}}</bdi></dd><dt>{{t $.Lang "capability_reason"}}</dt><dd><bdi>{{.Reason}}</bdi></dd></dl></section>{{end}}
+</div>
+{{with .Report}}
+<section class="card"><div class="section-head"><h2>{{t $.Lang "capability_report"}}</h2><span class="chip">{{t $.Lang (printf "cap_state_%s" .State)}}</span></div>
+<dl><dt>{{t $.Lang "observed_at"}}</dt><dd><bdi>{{date .ObservedAt}}</bdi></dd><dt>{{t $.Lang "reported_adapters"}}</dt><dd>{{range .Configured}}<span class="chip"><bdi>{{.}}</bdi></span> {{else}}{{t $.Lang "no_adapters"}}{{end}}</dd>{{if .FailureClass}}<dt>{{t $.Lang "capability_reason"}}</dt><dd><bdi>{{.FailureClass}}</bdi></dd>{{end}}</dl>
+{{range .Adapters}}<article class="record">
+<div class="section-head"><h3><bdi>{{.Adapter}}</bdi></h3><span class="chip">{{t $.Lang (printf "cap_state_%s" .Qualification)}}</span></div>
+{{with .Artifact}}<dl><dt>{{t $.Lang "capability_version"}}</dt><dd><bdi>{{if .Version}}{{.Version}}{{else}}{{t $.Lang "unknown"}}{{end}}</bdi></dd>
+<dt>{{t $.Lang "capability_artifact"}}</dt><dd><bdi>{{.Path}}</bdi></dd>
+<dt>{{t $.Lang "capability_digest"}}</dt><dd><bdi class="mono">{{if .VerifiedSHA256}}{{.VerifiedSHA256}}{{else}}{{t $.Lang "unknown"}}{{end}}</bdi></dd></dl>{{end}}
+<h4>{{t $.Lang "capability_checks"}}</h4>
+{{range .Checks}}<div class="summary-row"><span><bdi>{{.Name}}</bdi>{{if .Reason}}<small class="sub"><bdi>{{.Reason}}</bdi></small>{{end}}</span><strong>{{t $.Lang (printf "cap_state_%s" .State)}}</strong></div>{{else}}<p class="sub">{{t $.Lang "unknown"}}</p>{{end}}
+<details><summary>{{t $.Lang "capability_profiles"}} · <bdi>{{len .Profiles}}</bdi></summary>
+<p class="sub">{{t $.Lang "capability_profiles_help"}}</p>
+{{range .Profiles}}<div class="record"><h4><bdi>{{.Mode}} {{.Role}}</bdi></h4><dl><dt>{{t $.Lang "capability_layer"}}</dt><dd><bdi>{{.Layer}} / {{.AddressFamily}}</bdi></dd>{{if .PayloadDirection}}<dt>{{t $.Lang "capability_direction"}}</dt><dd><bdi>{{.PayloadDirection}}</bdi></dd>{{end}}{{if .Security}}<dt>{{t $.Lang "capability_security"}}</dt><dd><bdi>{{.Security}}</bdi></dd>{{end}}{{if .UDPCondition}}<dt>UDP</dt><dd><bdi>{{.UDPCondition}}</bdi></dd>{{end}}</dl>
+{{range .Parameters}}<div class="summary-row"><span><bdi>{{.Field}}</bdi><small class="sub"><bdi>{{.Type}} · {{.Scope}} {{.Unit}}</bdi></small></span><span><bdi>{{.Access}}</bdi> {{if .Optional}}{{t $.Lang "capability_optional"}}{{end}}</span></div>{{end}}</div>{{end}}
+</details></article>{{else}}<p>{{t $.Lang "capability_no_adapters_read"}}</p>{{end}}</section>
+{{else}}<section class="card"><p>{{t $.Lang "capability_no_selection"}}</p></section>{{end}}
+{{with .Reference}}<section class="card"><div class="section-head"><h2>{{t $.Lang "capability_provenance"}}</h2><a href="/monitoring?node={{$.Ops.Query.Node}}&amp;resource=node:capabilities">{{t $.Lang "monitoring"}}</a></div><dl><dt>{{t $.Lang "telemetry_streams"}}</dt><dd><bdi>{{.Stream}} · #{{.Sequence}}</bdi></dd><dt>SHA256</dt><dd><bdi class="mono">{{.PayloadSHA256}}</bdi></dd></dl></section>{{end}}
+{{else}}{{if .Error}}<p>{{t .Lang "read_unavailable"}}</p>{{end}}{{end}}
+{{end}}

@@ -168,6 +168,9 @@ func parseTelemetry(raw json.RawMessage) (*telemetryConfig, error) {
 	if tc.SampleDelay <= 0 || tc.SampleTimeout <= 0 || tc.BufferBytes <= 0 {
 		return nil, errors.New("positive sample_delay, sample_timeout and buffer_bytes required")
 	}
+	if _, err := tc.TelemetrySources.CapabilityInterval(); err != nil {
+		return nil, err
+	}
 	return &tc, nil
 }
 

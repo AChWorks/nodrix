@@ -18,6 +18,7 @@ import (
 
 type opsOptions struct {
 	socket, node, resource, engine, state, search, cursor, id, from, until, stream, basis string
+	sourceAge, receiptAge, contactAge                                                     string
 	limit                                                                                 int64
 	timeout                                                                               time.Duration
 }
@@ -74,6 +75,15 @@ func (o opsOptions) request(action string) (string, string, error) {
 			add("resource", o.resource)
 			return get("/v1/authority")
 		}
+	case "capabilities":
+		if required(o.node) {
+			add("source_age", o.sourceAge)
+			add("receipt_age", o.receiptAge)
+			add("contact_age", o.contactAge)
+			return get("/v1/nodes/" + node + "/capabilities")
+		}
+	case "local-capabilities":
+		return get("/v1/capabilities")
 	case "streams", "history", "capacity":
 		if required(o.node) {
 			add("cursor", o.cursor)
@@ -130,12 +140,15 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.StringVar(&o.until, "until", "", "RFC3339 exclusive end")
 	f.StringVar(&o.stream, "stream", "", "telemetry stream")
 	f.StringVar(&o.basis, "basis", "", "received or observed")
+	f.StringVar(&o.sourceAge, "source-age", "", "capability source freshness window (duration)")
+	f.StringVar(&o.receiptAge, "receipt-age", "", "capability receipt freshness window (duration)")
+	f.StringVar(&o.contactAge, "contact-age", "", "management contact freshness window (duration)")
 	f.Int64Var(&o.limit, "limit", 0, "page size (default: server choice)")
 	f.DurationVar(&o.timeout, "timeout", 0, "optional request deadline (0: caller cancellation)")
 	f.Usage = func() {
 		f.SetOutput(stderr)
 		defer f.SetOutput(io.Discard)
-		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: overview nodes node resources jobs job authority streams history capacity local-resource\nWrite JSON on stdin: register preview submit enqueue inspect local-operation\nRevoke selected node: revoke - use -node before action")
+		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: overview nodes node resources jobs job authority streams history capacity capabilities local-capabilities local-resource\nWrite JSON on stdin: register preview submit enqueue inspect local-operation\nRevoke selected node: revoke - use -node before action")
 		f.PrintDefaults()
 	}
 	if err := f.Parse(args); err != nil {

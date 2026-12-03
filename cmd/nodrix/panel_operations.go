@@ -21,6 +21,7 @@ import (
 )
 
 type panelOperations struct {
+	Discovery                                   *controller.NodeDiscovery
 	Overview                                    *controller.OperationalOverview
 	Nodes                                       []protocol.NodeInventory
 	Node                                        *protocol.NodeInventory
@@ -55,6 +56,7 @@ func (p *panel) operationalRoutes() {
 		{"GET /nodes/register", p.operationalRegisterPage},
 		{"POST /nodes/register", p.operationalRegister},
 		{"GET /nodes/{node}", p.operationalNode},
+		{"GET /nodes/{node}/capabilities", p.operationalCapabilities},
 		{"POST /nodes/{node}/revoke", p.operationalRevoke},
 		{"GET /connectivity", p.operationalResources},
 		{"POST /connectivity/inspect", p.operationalInspect},

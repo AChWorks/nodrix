@@ -83,11 +83,13 @@ func (p TelemetryPublication) Validate() error {
 // legacy STL payloads or duplicating the discriminator in stored metadata.
 // Node resources have a singleton advisory key scoped by node and epoch.
 const (
-	TelemetrySTL          = "stl"
-	TelemetryBackhaul     = "backhaul"
-	TelemetryRoute        = "route"
-	TelemetryNode         = "node"
-	TelemetryNodeResource = "node:resources"
+	TelemetrySTL                = "stl"
+	TelemetryBackhaul           = "backhaul"
+	TelemetryRoute              = "route"
+	TelemetryNode               = "node"
+	TelemetryNodeResource       = "node:resources"
+	TelemetryCapabilities       = "capabilities"
+	TelemetryCapabilityResource = "node:capabilities"
 )
 
 func TelemetryKind(resource string) string {
@@ -98,6 +100,8 @@ func TelemetryKind(resource string) string {
 		return TelemetryBackhaul
 	case strings.HasPrefix(resource, "route:") && ValidID(strings.TrimPrefix(resource, "route:")):
 		return TelemetryRoute
+	case resource == TelemetryCapabilityResource:
+		return TelemetryCapabilities
 	case resource == TelemetryNodeResource:
 		return TelemetryNode
 	default:
@@ -107,5 +111,5 @@ func TelemetryKind(resource string) string {
 
 // Implemented intake types, not an engine/host health or version claim.
 func TelemetryKinds() []string {
-	return []string{TelemetrySTL, TelemetryBackhaul, TelemetryNode, TelemetryRoute}
+	return []string{TelemetrySTL, TelemetryBackhaul, TelemetryNode, TelemetryRoute, TelemetryCapabilities}
 }

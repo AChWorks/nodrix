@@ -313,5 +313,84 @@ func testTypedTelemetryHistory(t *testing.T, ctx context.Context, s *controller.
 		t.Fatal("typed delivery/retention blocked management", err)
 	}
 	t.Run("runtime_selection", func(t *testing.T) { testRuntimeSelection(t, ctx, s, b, legacy, runtime) })
+
+	t.Run("capability_discovery", func(t *testing.T) {
+		if err := b.sync.scheduledCycle(ctx); err != nil {
+			t.Fatal(err)
+		}
+		capSp, err := OpenTelemetrySpool(ctx, filepath.Join(t.TempDir(), "cap-spool"), b.id, "epoch-a", 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer capSp.Close()
+		no := false
+		collector, err := NewTelemetryCollector(b.j, capSp, time.Millisecond, time.Second, TelemetrySources{STLLinks: &no, EngineCapabilities: &EngineCapabilitySelection{Interval: "1h"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pos, _, _, err := collector.step(ctx, "")
+		if err != nil || pos != protocol.TelemetryCapabilityResource {
+			t.Fatal(pos, err)
+		}
+		for collector.capabilityPending != nil {
+			if ctx.Err() != nil {
+				t.Fatal(ctx.Err())
+			}
+			time.Sleep(time.Millisecond)
+			_, _, _, err = collector.step(ctx, pos)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		pub, err := capSp.publication(ctx)
+		if err != nil || pub.Sequence != 1 {
+			t.Fatal("no discovery publication", err)
+		}
+		b.fault.loseTelemetry = true
+		var prev protocol.TelemetryPosition
+		if _, err = b.sync.publishTelemetry(ctx, capSp, prev); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatal("expected lost discovery ACK", err)
+		}
+		row := stored(pub)
+		got, err := s.ReadNodeDiscovery(ctx, b.id, controller.DefaultDiscoveryPolicy())
+		if err != nil || got.Report == nil || got.Selection.State != "unique_retained" || got.Source.State != "recent" || got.Receipt.State != "recent" || got.Reference.PayloadSHA256 != pub.PayloadSHA256 {
+			t.Fatalf("discovery %+v %v", got, err)
+		}
+		ack, err := b.sync.publishTelemetry(ctx, capSp, prev)
+		if err != nil || ack != pub.TelemetryPosition || !stored(pub).ReceivedAt.Equal(row.ReceivedAt) {
+			t.Fatal("retry changed committed observation", err)
+		}
+		// A new observation in the same serial lineage is selectable
+		// even if its wall timestamp regresses. An incomparable series
+		// without proof cannot be elevated to current by arrival order.
+		second := *got.Report
+		second.RuntimeOrder.Sequence++
+		second.ObservedAt = second.ObservedAt.Add(-time.Hour)
+		if _, _, err = capSp.Append(ctx, second); err != nil {
+			t.Fatal(err)
+		}
+		ack, err = b.sync.publishTelemetry(ctx, capSp, ack)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err = s.ReadNodeDiscovery(ctx, b.id, controller.DefaultDiscoveryPolicy())
+		if err != nil || got.Report == nil || got.Report.RuntimeOrder.Sequence != second.RuntimeOrder.Sequence || got.Selection.State != "unique_retained" {
+			t.Fatal("serial selection", got, err)
+		}
+		third := second
+		third.RuntimeOrder = protocol.RuntimeOrder{Series: "incomparable", Sequence: 1}
+		third.SourceAnchor = ""
+		if _, _, err = capSp.Append(ctx, third); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = b.sync.publishTelemetry(ctx, capSp, ack); err != nil {
+			t.Fatal(err)
+		}
+		got, err = s.ReadNodeDiscovery(ctx, b.id, controller.DefaultDiscoveryPolicy())
+		if err != nil || got.Report != nil || got.Selection.State != "ambiguous_retained" {
+			t.Fatal("incomparable report promoted", got, err)
+		}
+		t.Log("CAPABILITY_MTLS_PASS shared collector/spool, authenticated publication, lost ACK exact retry, serial and incomparable retained selection")
+	})
 	t.Log("mixed STL/Backhaul/native node telemetry: actual mTLS capability, exact FIFO ACK/restart, raw history filters/paging, scope and conflict rejection, unchanged native counter analytics, populated schema reopen, retention/frontier and management PASS")
 }

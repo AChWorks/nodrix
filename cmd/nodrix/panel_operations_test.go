@@ -20,6 +20,7 @@ import (
 
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/localapi"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -53,7 +54,7 @@ func TestOperationalTemplateStates(t *testing.T) {
 	n := protocol.NodeInventory{Node: "fixture-node", Enrolled: true, LastSeen: &now, ConfiguredAdapters: []string{"stl", "address"}}
 	c := protocol.Command{ID: "fixture-op", Node: n.Node, Action: "ensure", Resource: protocol.Resource{Engine: "address", Instance: "one", Address: &protocol.LogicalAddress{IP: "198.18.0.1"}}}
 	for _, lang := range []string{"en", "fa"} {
-		for _, page := range []string{"overview", "nodes", "node", "register", "connectivity", "monitoring", "operations", "job", "operation_new"} {
+		for _, page := range []string{"overview", "nodes", "node", "capabilities", "register", "connectivity", "monitoring", "operations", "job", "operation_new"} {
 			v := panelPage{Lang: lang, Dir: "ltr", Page: page, CSRF: "fixture-csrf", Ops: &panelOperations{ReadComplete: true, Form: map[string]string{"node": n.Node, "action": "ensure"}, Engine: "address", Node: &n}}
 			if lang == "fa" {
 				v.Dir = "rtl"
@@ -402,6 +403,47 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	_, e = store.AcceptTelemetry(ctx, node, protocol.TelemetryPublication{TelemetryPosition: protocol.TelemetryPosition{Version: protocol.Version, Node: node, Epoch: epoch, Stream: "fixture-stream", Sequence: 1, LastSequence: 1, PayloadSHA256: protocol.Digest(data)}, Observation: data})
 	must(e)
 	requirePanelText(t, p.get("/monitoring?node="+node+"&lang=en", 200), "30.0%")
+	capURL := "/nodes/" + node + "/capabilities"
+	requirePanelText(t, p.get(capURL+"?lang=en", 200), "No retained report")
+	requirePanelText(t, p.get("/nodes/fixture-node-b/capabilities?lang=en", 200), "No retained report")
+	// A real native address inventory observer plus the actual typed
+	// Controller admission and read path (not a fabricated readiness state).
+	ip, err := exec.LookPath("ip")
+	must(err)
+	anchor := poll().SourceAnchor
+	capStart := time.Now().UTC()
+	registry := engine.Registry{"address": engine.LogicalAddress{IP: ip}}
+	reports, err := registry.ObserveCapabilities(ctx)
+	must(err)
+	if len(reports) != 1 || len(reports[0].Checks) == 0 {
+		t.Fatal("missing native address discovery")
+	}
+	capReport := evidence.CapabilityEvidence{TelemetryIdentity: evidence.TelemetryIdentity{Node: node, Epoch: epoch, Resource: protocol.TelemetryCapabilityResource, StartedAt: capStart, ObservedAt: time.Now().UTC(), SourceAnchor: anchor, RuntimeOrder: protocol.RuntimeOrder{Series: "fixture-capability-series", Sequence: 1}}, Configured: registry.Configured(), Adapters: reports, State: "complete"}
+	for i := range capReport.Adapters {
+		for j := range capReport.Adapters[i].Checks {
+			capReport.Adapters[i].Checks[j].Detail = ""
+		}
+	}
+	capRaw, err := json.Marshal(capReport)
+	must(err)
+	capPublication := protocol.TelemetryPublication{TelemetryPosition: protocol.TelemetryPosition{Version: protocol.Version, Node: node, Epoch: epoch, Stream: "fixture-stream", Sequence: 2, LastSequence: 2, PayloadSHA256: protocol.Digest(capRaw)}, Observation: capRaw}
+	_, err = store.AcceptTelemetry(ctx, node, capPublication)
+	must(err)
+	discovery, err := store.ReadNodeDiscovery(ctx, node, controller.DefaultDiscoveryPolicy())
+	must(err)
+	if discovery.Selection.State != "unique_retained" || discovery.Report == nil || discovery.Source.State != "recent" || discovery.Receipt.State != "recent" || discovery.Management.State != "recent" || discovery.Reference.PayloadSHA256 != protocol.Digest(capRaw) {
+		t.Fatalf("unexpected discovery evidence %+v", discovery)
+	}
+	requirePanelText(t, p.get(capURL+"?lang=en", 200), "Unique among retained reports")
+	requirePanelText(t, p.get(capURL+"?lang=fa", 200), "قابلیت‌های موتور")
+	requirePanelText(t, p.get(capURL+"?lang=en&receipt_age=1ns", 200), "Stale")
+	invalidDiscovery := p.get(capURL+"?lang=en&source_age=bad", 422)
+	requirePanelText(t, invalidDiscovery, "read")
+	requirePanelText(t, switchFixtureView(t, p, invalidDiscovery, "fa", 422), "bad")
+	p.get(capURL+"?source_age=1m&source_age=2m", 422)
+	p.get("/nodes/fixture-node-missing/capabilities", 422)
+	t.Log("CAPABILITY_NATIVE_READ_PASS native address inventory, typed admission, exact reference, advisory windows, no evidence, bilingual validation")
+
 	requirePanelText(t, p.get("/operations?state=uncertain", 200), "fixture-uncertain")
 	p.get("/operations/fixture-rejected?lang=fa", 200)
 	// Unix owner API plus actual CLI transport; never remote admin.
@@ -420,6 +462,13 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	must(runOpsCommand(ctx, []string{"-socket", filepath.Join(root, "api.sock"), "overview"}, strings.NewReader(""), &cli, &cli))
 	if !bytes.Contains(cli.Bytes(), []byte("recent_jobs")) {
 		t.Fatal("CLI overview")
+	}
+	cli.Reset()
+	must(runOpsCommand(ctx, []string{"-socket", filepath.Join(root, "api.sock"), "-node", node, "-source-age", "1h", "capabilities"}, strings.NewReader(""), &cli, &cli))
+	var discovered controller.NodeDiscovery
+	must(json.Unmarshal(cli.Bytes(), &discovered))
+	if discovered.Report == nil || discovered.Policy.SourceMaxAge != time.Hour || discovered.Reference.PayloadSHA256 != protocol.Digest(capRaw) {
+		t.Fatal("CLI discovery diverged")
 	}
 	if bin := os.Getenv("NODRIX_OPS_BIN"); bin != "" {
 		deny, deniedListener, e := localapi.Listen(filepath.Join(root, "denied.sock"), store.Local(5*time.Second), func(uint32) bool { return false })
@@ -460,6 +509,16 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 		}
 		check(filepath.Join(root, "denied.sock"), "", "ops.api", "denied", "request_rejected", 403, "overview")
 		check(socket, "", "ops.api", "validation", "request_rejected", 400, "-state", "bogus", "jobs")
+		check(socket, "", "ops.api", "validation", "request_rejected", 400, "-node", node, "-source-age", "bad", "capabilities")
+		check(filepath.Join(root, "denied.sock"), "", "ops.api", "denied", "request_rejected", 403, "-node", node, "capabilities")
+		native, err := exec.CommandContext(ctx, bin, "ops", "-socket", socket, "-node", node, "capabilities").Output()
+		must(err)
+		var actual controller.NodeDiscovery
+		must(json.Unmarshal(native, &actual))
+		if actual.Reference == nil || actual.Reference.PayloadSHA256 != protocol.Digest(capRaw) {
+			t.Fatal("executable discovery lost exact identity")
+		}
+
 		check(socket, `{"id":"cli-invalid","node":"fixture-node-a","action":"ensure","resource":{"engine":"address","instance":"bad","address":{"ip":"fixture-secret"}}}`, "ops.api", "validation", "request_rejected", 422, "preview")
 		check(socket, raw, "ops.api", "conflict", "request_rejected", 409, "submit")
 		check(filepath.Join(root, "missing.sock"), "", "ops.transport", "", "read_failed", 0, "overview")

@@ -208,6 +208,9 @@ func panelText(lang, key string) string {
 	if !ok {
 		t, ok = panelOperationMessages[key]
 	}
+	if !ok {
+		t, ok = panelCapabilityMessages[key]
+	}
 	if ok {
 		if lang == "fa" {
 			return t[1]

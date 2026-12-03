@@ -28,6 +28,51 @@ states and historical evidence are not live reachability, a traffic-rate
 measurement, or a claim of complete native adapter capability. Dashboard counts
 are retained inventory and job states, not a live network-health score.
 
+## Engine discovery
+
+Open **Nodes → selected node → Engine capabilities** for recorded native
+adapter checks, observed artifact identities, implemented configuration
+profiles, and their exact observation reference. Management contact,
+source freshness, receipt freshness, and retained-history ordering are
+separate advisory assessments. A recently delivered report may describe
+an old acquisition. Incomparable history does not establish a latest
+report; a complete traversal is not a readiness verdict. Profiles describe
+adapter implementation, not qualified behavior on the selected host/peer.
+Neither discovery nor freshness changes operation admission or native
+ownership.
+
+Enable the optional Agent telemetry source by adding
+`"engine_capabilities": {"interval": "15m"}` inside the existing
+`telemetry` settings. Select an appropriate positive duration for the
+deployment; artifact hashing and native inspection cost depend on the
+installed engines. Discovery shares the existing SQLite spool, authenticated
+publication, exact ACK, PostgreSQL history, and retention. At most one
+discovery acquisition is outstanding per collector; its timeout is the
+existing sample timeout. Other collection and operation paths continue
+while a native read is pending. No new engine is installed or updated.
+Without this setting, existing collection behavior is unchanged. Confirm
+Controller advertisement of `capabilities` before enabling this source
+on remotely managed Agents; an older Controller may reject this new typed
+record at the FIFO head, as with other new telemetry kinds. No automatic
+discard or forced upgrade is performed. Local-only discovery is also
+available on the Agent socket, under the existing `inspect` grant for
+`node:capabilities`; root's existing local authority is unchanged.
+
+```sh
+nodrix ops -socket /run/nodrix-controller/api.sock -node NODE capabilities
+nodrix ops -socket /run/nodrix-controller/api.sock -node NODE -source-age 1h -receipt-age 30m -contact-age 5m capabilities
+nodrix ops -socket /run/nodrix-agent/api.sock local-capabilities
+```
+
+The Controller endpoint is `GET /v1/nodes/{node}/capabilities`; optional
+query fields `source_age`, `receipt_age`, `contact_age` accept positive Go
+durations. Default read windows are 15m, 15m and 2m respectively; they are
+not sampling requirements or thresholds for effect admission. Structured
+duration values in the response use Go's nanosecond representation. The
+Agent endpoint is `GET /v1/capabilities` on its existing local socket.
+Neither endpoint creates a job. Raw native check error details are not
+published; scoped check names, states and reason codes remain visible.
+
 The same native owner socket supports structured CLI (JSON stdout, errors on
 stderr/nonzero exit, native typed JSON stdin for writes). Select the actual
 service socket configured for the authorized local operator. Example:
@@ -65,8 +110,7 @@ not infer that the request was never admitted from a transport failure.
 The Controller's local API adds GET /v1/overview, /v1/nodes,
 /v1/resources, /v1/jobs, /v1/nodes/{node}/telemetry/capacity; and
 POST /v1/operations/preview, /v1/operations/submit,
-/v1/resources/inspect. All use existing Unix peer authorization. No new
-remote listener or Agent protocol extension is needed. Existing inventory,
+/v1/resources/inspect. All use existing Unix peer authorization. No new remote listener is needed. Discovery adds only an optional typed telemetry kind to the existing protocol and the local read endpoints above. Existing inventory,
 authority, job detail, telemetry history/stream, registration and revocation
 endpoints remain. Agent-local operations and resource queries use its own
 authorized socket. The CLI is not a remote connection broker.
@@ -84,9 +128,9 @@ view retains the original operation or diagnostic identity.
 
 | Surface | Native implemented scope | Not implied |
 | --- | --- | --- |
-| Controller / Agent | Typed STL GRE/IPIP, Backhaul TCP forwarding, logical IPv4, route bindings, enrollment, operation receipts, local grants, retained evidence | Full composed-service orchestration, arbitrary engine lifecycle, native capability publication, general provider management |
-| Web | Overview, node registration/details/revoke, scoped native resource/operation workflows, retained monitoring, existing recovery/storage/settings | End-to-end enrollment credential provisioning, live topology/health, high-level services/public endpoints, path optimization, charts/alert policies, DNS/CDN or delegated access management |
-| Structured CLI / local API | Native owner reads, typed preview/queue, exact record inspect, existing local Agent operations | General remote API/MCP or independent interactive TUI |
+| Controller / Agent | Typed STL GRE/IPIP, Backhaul TCP forwarding, logical IPv4, route bindings, enrollment, operation receipts, local grants, retained evidence and configured adapter discovery | Full composed-service orchestration, arbitrary engine lifecycle, general provider management |
+| Web | Overview, node registration/details/revoke, per-node discovery and contact evidence, scoped native resource/operation workflows, retained monitoring, existing recovery/storage/settings | End-to-end enrollment credential provisioning, live topology/health, high-level services/public endpoints, path optimization, charts/alert policies, DNS/CDN or delegated access management |
+| Structured CLI / local API | Native owner reads, typed preview/queue, exact record inspect, retained and local native discovery, existing local Agent operations | General remote API/MCP or independent interactive TUI |
 
 The approved product direction and unresolved acceptance remain in
 [PROJECT-SPEC.md](PROJECT-SPEC.md), [ARCHITECTURE.md](ARCHITECTURE.md) and the
