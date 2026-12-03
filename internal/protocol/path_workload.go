@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"math/big"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -25,6 +26,14 @@ type PathEndpoint struct {
 	Interface    string            `json:"interface,omitempty"`
 	Dependencies []ProbeDependency `json:"dependencies,omitempty"`
 }
+
+// PathService selects an explicit TCP application entry independently of
+// traffic direction. The other node owns the one-off backend listener.
+type PathService struct {
+	Entry         string `json:"entry"`
+	ConnectorRole string `json:"connector_role"`
+}
+
 type PathDirection struct {
 	Direction       string       `json:"direction"`
 	Sender          PathEndpoint `json:"sender"`
@@ -35,6 +44,7 @@ type PathDirection struct {
 	Streams         uint32       `json:"streams"`
 	Bitrate         *uint64      `json:"bitrate,omitempty"`
 	PayloadBytes    *uint32      `json:"payload_bytes,omitempty"`
+	Service         *PathService `json:"service,omitempty"`
 }
 
 func (e PathEndpoint) Validate() error {
@@ -53,14 +63,44 @@ func (e PathEndpoint) Validate() error {
 	}
 	return nil
 }
+func (d PathDirection) ListenerEndpoint() PathEndpoint {
+	if d.Service != nil && d.Service.ConnectorRole == "receiver" {
+		return d.Sender
+	}
+	return d.Receiver
+}
+func (d PathDirection) ListenerAddress() string {
+	ip, err := ParseProbeAddress(d.ListenerEndpoint().Address)
+	if err != nil {
+		return ""
+	}
+	return netip.AddrPortFrom(ip, d.Port).String()
+}
+
 func (d PathDirection) Validate(window uint32) error {
 	if !slices.Contains([]string{"a_to_b", "b_to_a"}, d.Direction) || d.Sender.Validate() != nil || d.Receiver.Validate() != nil || d.Sender.Node == d.Receiver.Node || d.Port == 0 {
 		return errors.New("invalid directed workload endpoints")
 	}
 	a, _ := ParseProbeAddress(d.Sender.Address)
 	b, _ := ParseProbeAddress(d.Receiver.Address)
-	if a.Is4() != b.Is4() {
-		return errors.New("path endpoint address families differ")
+	if d.Service == nil {
+		if a.Is4() != b.Is4() {
+			return errors.New("path endpoint address families differ")
+		}
+	} else {
+		entry, err := netip.ParseAddrPort(d.Service.Entry)
+		ip, ie := ParseProbeAddress(entry.Addr().String())
+		source := a
+		if d.Service.ConnectorRole == "receiver" {
+			source = b
+		}
+		if err != nil || ie != nil || entry.Port() == 0 || ip.Is4() != source.Is4() ||
+			!slices.Contains([]string{"sender", "receiver"}, d.Service.ConnectorRole) {
+			return errors.New("explicit numeric service entry and connection initiator required")
+		}
+		if d.Protocol != "tcp" {
+			return errors.New("translated application workload supports TCP; use a direct native path for UDP")
+		}
 	}
 	// iperf3's duration, parallel and block-length arguments are native
 	// signed integers. Do not invent narrower product-wide usage bounds.
@@ -128,6 +168,21 @@ type PathTask struct {
 	Role          string        `json:"role"`
 }
 
+func (t PathTask) Action() string {
+	if t.Direction.Service != nil {
+		return PathServiceAction
+	}
+	return PathDirectAction
+}
+
+// IsConnector distinguishes connection initiation from payload direction.
+func (t PathTask) IsConnector() bool {
+	role := "sender"
+	if t.Direction.Service != nil {
+		role = t.Direction.Service.ConnectorRole
+	}
+	return t.Role == role
+}
 func (t PathTask) Endpoint() PathEndpoint {
 	if t.Role == "receiver" {
 		return t.Direction.Receiver
@@ -154,8 +209,8 @@ func (t PathTask) Validate() error {
 	return t.Direction.Validate(t.WindowSeconds)
 }
 
-// A readiness observation is sent only while this exact receiver attempt
-// owns a foreground listener. RemainingMS is an advisory local window,
+// A readiness observation is sent only while this exact preparing attempt
+// owns its one-off listener. RemainingMS is an advisory local window,
 // not cross-node clock proof or a guarantee of subsequent reachability.
 type PathReady struct {
 	OperationID string `json:"operation_id"`
@@ -187,8 +242,7 @@ func (o *PathInterfaceObservation) Matches(e PathEndpoint) bool {
 	return o != nil && e.Interface != "" && o.Name == e.Interface && o.Index > 0 && o.MTU > 0 && !o.ObservedAt.IsZero()
 }
 
-// The only currently qualified coordinated native report format is raw
-// iperf3. Keep execution selection and local attachment observations
+// Keep execution selection and local attachment observations
 // alongside (not inside or substituted for) the independent raw report.
 type PathNativeContext struct {
 	Executor  string                    `json:"executor"`
@@ -228,23 +282,27 @@ type PathAttempt struct {
 }
 
 func (a PathAttempt) Validate(t PathTask) error {
-	if a.StartedAt.IsZero() || a.ObservedAt.IsZero() || !ValidID(a.Reason) || !slices.Contains([]string{"completed", "unqualified", "unavailable", "canceled", "timeout", "scope_changed"}, a.Outcome) || !slices.Contains([]string{"not_started", "reaped"}, a.Cleanup) {
+	cleanup := "reaped"
+	if t.Direction.Service != nil {
+		cleanup = "closed"
+	}
+	if a.StartedAt.IsZero() || a.ObservedAt.IsZero() || !ValidID(a.Reason) || !slices.Contains([]string{"completed", "unqualified", "unavailable", "canceled", "timeout", "scope_changed"}, a.Outcome) || !slices.Contains([]string{"not_started", cleanup}, a.Cleanup) {
 		return errors.New("invalid workload attempt")
 	}
-	if (a.Cleanup == "reaped") != ValidDigest(a.Process) || (a.Cleanup == "not_started" && a.Process != "") {
-		return errors.New("invalid owned process cleanup evidence")
+	if (a.Cleanup == cleanup) != ValidDigest(a.Process) || (a.Cleanup == "not_started" && a.Process != "") {
+		return errors.New("invalid owned workload cleanup evidence")
 	}
 	if len(a.Report) == 0 {
 		if a.ReportSHA256 != "" {
 			return errors.New("report digest without data")
 		}
-	} else if a.Cleanup != "reaped" || a.ReportSHA256 != Digest(a.Report) {
-		return errors.New("report does not bind reaped native process")
+	} else if a.Cleanup != cleanup || a.ReportSHA256 != Digest(a.Report) {
+		return errors.New("report does not bind completed owned workload lifetime")
 	}
-	if (t.Role == "receiver" && a.ReceiverProcess != "") || (a.ReceiverProcess != "" && !ValidDigest(a.ReceiverProcess)) {
+	if (!t.IsConnector() && a.ReceiverProcess != "") || (a.ReceiverProcess != "" && !ValidDigest(a.ReceiverProcess)) {
 		return errors.New("invalid peer receiver readiness identity")
 	}
-	if a.Outcome == "completed" && (len(a.Report) == 0 || a.Cleanup != "reaped" || (t.Role == "sender" && !ValidDigest(a.ReceiverProcess))) {
+	if a.Outcome == "completed" && (len(a.Report) == 0 || a.Cleanup != cleanup || (t.IsConnector() && !ValidDigest(a.ReceiverProcess))) {
 		return errors.New("completed workload missing exact native evidence")
 	}
 	return nil

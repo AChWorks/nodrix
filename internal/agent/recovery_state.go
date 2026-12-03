@@ -345,7 +345,7 @@ func validateOfflineJournal(ctx context.Context, tx *sql.Tx, version int, node, 
 	}
 	mutations := 0
 	for _, op := range ops {
-		if op.command.Action != "measure" && op.command.Action != "path_measure" {
+		if op.command.Action != "measure" && !op.command.IsPathWorkload() {
 			mutations++
 		}
 	}
@@ -353,7 +353,7 @@ func validateOfflineJournal(ctx context.Context, tx *sql.Tx, version int, node, 
 		return diagnostic.Known("agent.recovery.pending_references", "validation", errors.New("unresolved operation and resource reference counts differ"))
 	}
 	for _, op := range ops {
-		if op.command.Action == "path_measure" {
+		if op.command.IsPathWorkload() {
 			var refs int
 			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM resources WHERE pending=?", op.id).Scan(&refs); err != nil {
 				return err

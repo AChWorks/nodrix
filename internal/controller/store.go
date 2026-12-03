@@ -166,7 +166,7 @@ func (s *Store) Join(ctx context.Context, cert string, j protocol.Join) (protoco
 	if tag.RowsAffected() != 1 {
 		return protocol.JoinResult{}, diagnostic.Known("join.admit", "denied", ErrDenied)
 	}
-	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true}, nil
+	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true}, nil
 }
 func (s *Store) Authenticate(ctx context.Context, cert string) (string, error) {
 	var node string
@@ -223,7 +223,7 @@ func (s *Store) Enqueue(ctx context.Context, c protocol.Command, actor string) e
 	if e := c.Validate(); e != nil {
 		return diagnostic.Known("enqueue.validate", "validation", e)
 	}
-	if c.Action == "path_measure" {
+	if c.IsPathWorkload() {
 		return diagnostic.Known("enqueue.path_workload", "validation", errors.New("submit the complete coordinated path run"))
 	}
 	if c.Action == "takeover" || c.Action == "release" {
@@ -313,7 +313,7 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 		}
 	}
 	rows, e := tx.Query(ctx, `SELECT command,cancel_requested FROM jobs WHERE id IN (
- SELECT DISTINCT ON(resource) id FROM jobs WHERE node=$1 AND state IN ('queued','dispatched') AND command->>'action'<>'path_measure' AND coalesce(command->>'writer_generation','')=$2 AND (resource NOT LIKE 'probe:%' OR $3) AND (command->>'action'<>'measure' OR resource LIKE 'probe:%' OR $4) ORDER BY resource,seq
+ SELECT DISTINCT ON(resource) id FROM jobs WHERE node=$1 AND state IN ('queued','dispatched') AND command->>'action' NOT IN ('path_measure','path_service_measure') AND coalesce(command->>'writer_generation','')=$2 AND (resource NOT LIKE 'probe:%' OR $3) AND (command->>'action'<>'measure' OR resource LIKE 'probe:%' OR $4) ORDER BY resource,seq
  ) ORDER BY seq`, node, s.writerGeneration, report.ProbeControl, report.LinkDiagnosis)
 	if e != nil {
 		return result, diagnostic.Wrap("poll.read_commands", e)
@@ -424,12 +424,12 @@ func (s *Store) AcceptReceipt(ctx context.Context, node string, r protocol.Recei
 		}
 		// An explicitly reconciled uncertain result may become terminal; no
 		// arbitrary rewriting of a verified or rejected receipt is admitted.
-		if c.Action == "path_measure" || state != "uncertain" || !canAdvanceReceipt(previous, r) {
+		if c.IsPathWorkload() || state != "uncertain" || !canAdvanceReceipt(previous, r) {
 			return diagnostic.Known("receipt.conflicting_terminal", "conflict", ErrConflict)
 		}
 	}
-	if c.Action == "path_measure" && r.PathResult != nil && r.PathResult.Outcome == "completed" {
-		if c.Path.Role == "receiver" {
+	if c.IsPathWorkload() && r.PathResult != nil && r.PathResult.Outcome == "completed" {
+		if !c.Path.IsConnector() {
 			if readyProcess != "" && r.PathResult.Process != readyProcess {
 				return diagnostic.Known("receipt.path_process", "conflict", ErrConflict)
 			}
@@ -453,7 +453,7 @@ func (s *Store) AcceptReceipt(ctx context.Context, node string, r protocol.Recei
 	if _, e = tx.Exec(ctx, "UPDATE jobs SET state=$2,receipt=$3,finished_at=now() WHERE id=$1", r.ID, r.State, raw); e != nil {
 		return diagnostic.Wrap("receipt.update_job", e)
 	}
-	if c.Action == "path_measure" {
+	if c.IsPathWorkload() {
 		if _, e = tx.Exec(ctx, "UPDATE jobs SET path_ready_until=NULL WHERE id=$1", r.ID); e != nil {
 			return e
 		}

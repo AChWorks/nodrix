@@ -2,6 +2,7 @@ package evidence
 
 import (
 	"encoding/json"
+	"github.com/AChWorks/nodrix/internal/protocol"
 	"math"
 	"net/netip"
 	"os"
@@ -477,5 +478,31 @@ func TestReceiverParameterComparison(t *testing.T) {
 		if got := ReceiverParameterComparison(a, c); got != tc.want {
 			t.Fatalf("got %s want %s", got, tc.want)
 		}
+	}
+}
+
+func TestTranslatedReceiverParameterComparison(t *testing.T) {
+	a := ReceiverMeasurement{RunID: "first", ReportSHA256: protocol.Digest([]byte("first")), Direction: AtoB, Source: "192.0.2.1", Destination: "192.0.2.2",
+		Service:        &protocol.PathService{Entry: "192.0.2.10:5201", ConnectorRole: "receiver"},
+		ServiceProfile: &protocol.PathServiceProfile{DurationSeconds: 2, Streams: 1, BlockBytes: 1000, Bitrate: 1000000}, ServiceListener: "192.0.2.1:55211",
+		Workload: IPerfWorkload{Version: "paired-tcp/1"}}
+	b := a
+	b.RunID, b.ReportSHA256 = "second", protocol.Digest([]byte("second"))
+	if got := ReceiverParameterComparison(a, b); got != "matching_parameters" {
+		t.Fatal(got)
+	}
+	b.ServiceListener = "192.0.2.1:55212"
+	if got := ReceiverParameterComparison(a, b); got != "different_endpoints" {
+		t.Fatal(got)
+	}
+	b.ServiceListener = ""
+	if got := ReceiverParameterComparison(a, b); got != "unknown_parameters" {
+		t.Fatal(got)
+	}
+	b = a
+	b.RunID, b.ReportSHA256 = "second", protocol.Digest([]byte("second"))
+	b.Service = nil
+	if got := ReceiverParameterComparison(a, b); got != "different_parameters" {
+		t.Fatal(got)
 	}
 }

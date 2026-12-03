@@ -116,11 +116,11 @@ type pathRunner interface {
 
 func (j *Journal) executePath(ctx context.Context, c protocol.Command, runner pathRunner, d protocol.PathDispatch, ready func(string)) (protocol.Receipt, error) {
 	var empty protocol.Receipt
-	if c.Action != "path_measure" || c.Validate() != nil || c.Node != j.node || c.Epoch != j.epoch || c.WriterGeneration != j.writerGeneration {
+	if !c.IsPathWorkload() || c.Validate() != nil || c.Node != j.node || c.Epoch != j.epoch || c.WriterGeneration != j.writerGeneration {
 		return empty, errors.New("invalid coordinated workload command identity")
 	}
 	skip := !d.StartAllowed || ctx.Err() != nil
-	if c.Path.Role == "sender" {
+	if c.Path.IsConnector() {
 		deadline, ok := ctx.Deadline()
 		skip = skip || !ok || !protocol.ValidDigest(d.ReceiverProcess) || time.Until(deadline) < time.Duration(c.Path.Direction.DurationSeconds)*time.Second
 	}

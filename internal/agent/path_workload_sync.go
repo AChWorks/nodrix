@@ -43,7 +43,7 @@ func (s *Syncer) pathReadiness() []protocol.PathReady {
 	return out
 }
 func (s *Syncer) dispatchPath(ctx context.Context, c protocol.Command, d protocol.PathDispatch, pollStart time.Time, canceled, compatible bool) {
-	if c.Validate() != nil || c.Action != "path_measure" {
+	if c.Validate() != nil || !c.IsPathWorkload() {
 		return
 	}
 	s.measureMu.Lock()

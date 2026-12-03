@@ -116,10 +116,10 @@ func (s *Store) pathScheduleStatus(ctx context.Context, p PathSchedule, admit bo
 	var pending bool
 	if err = tx.QueryRow(ctx, `WITH latest AS (
  SELECT command->'path_workload'->>'run_id' AS id FROM jobs
- WHERE command->>'action'='path_measure' AND command->>'actor'=$1 ORDER BY seq DESC LIMIT 1
+ WHERE command->>'action' IN ('path_measure','path_service_measure') AND command->>'actor'=$1 ORDER BY seq DESC LIMIT 1
  ) SELECT coalesce((SELECT id FROM latest),''),min(j.created_at),max(j.finished_at),
  coalesce(bool_or(j.state IN ('queued','dispatched') AND coalesce(j.command->>'writer_generation','')=$2),false)
- FROM jobs j JOIN latest l ON j.command->>'action'='path_measure' AND j.command->'path_workload'->>'run_id'=l.id`, p.actor(), s.writerGeneration).Scan(&out.LastRunID, &lastCreated, &lastFinished, &pending); err != nil {
+ FROM jobs j JOIN latest l ON j.command->>'action' IN ('path_measure','path_service_measure') AND j.command->'path_workload'->>'run_id'=l.id`, p.actor(), s.writerGeneration).Scan(&out.LastRunID, &lastCreated, &lastFinished, &pending); err != nil {
 		return out, err
 	}
 	next := p.Run.OfferedBytes()
@@ -141,7 +141,7 @@ func (s *Store) pathScheduleStatus(ctx context.Context, p PathSchedule, admit bo
  * (command->'path_workload'->'direction'->>'duration_seconds')::numeric
  * (command->'path_workload'->'direction'->>'streams')::numeric)/8)),0)::text,
  coalesce(bool_or(coalesce((command->'path_workload'->'direction'->>'bitrate')::numeric,0)<=0),false)
- FROM jobs WHERE command->>'action'='path_measure' AND command->>'actor'=$1
+ FROM jobs WHERE command->>'action' IN ('path_measure','path_service_measure') AND command->>'actor'=$1
  AND command->'path_workload'->>'role'='sender'`, p.actor()).Scan(&reserved, &unknown); err != nil {
 			return out, err
 		}

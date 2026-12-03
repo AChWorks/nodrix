@@ -122,7 +122,7 @@ func (j *Journal) init(ctx context.Context) error {
 	}
 	for _, op := range pending {
 		c := op.command
-		if c.Action == "path_measure" {
+		if c.IsPathWorkload() {
 			if c.Validate() != nil || op.source != "remote" || c.Node != j.node || c.Epoch != j.epoch {
 				return errors.New("inconsistent interrupted workload admission")
 			}
@@ -429,7 +429,7 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		c.ValidateSource(source) != nil {
 		return empty, diagnostic.Known("journal.writer_generation", "conflict", errors.New("command belongs to a different writer generation"))
 	}
-	if c.Action == "path_measure" {
+	if c.IsPathWorkload() {
 		return empty, errors.New("coordinated workload requires authenticated run dispatch")
 	}
 	if c.Action == "measure" && !bootRestore {

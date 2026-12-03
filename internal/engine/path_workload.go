@@ -23,8 +23,9 @@ import (
 // It neither installs a listener service nor mutates routes/MTU. Optional
 // absolute binary overrides reuse compatible installed native tools.
 type PathRunner struct {
-	IPerf string `json:"iperf3,omitempty"`
-	SS    string `json:"ss,omitempty"`
+	IPerf    string `json:"iperf3,omitempty"`
+	SS       string `json:"ss,omitempty"`
+	services *serviceListeners
 }
 
 func pathBinary(selected, name string) (string, error) {
@@ -124,6 +125,9 @@ func observePathInterface(e protocol.PathEndpoint) *protocol.PathInterfaceObserv
 // would consume an iperf3 one-off receiver and is deliberately avoided.
 // The caller must provide the selected run's cancellation/deadline.
 func (r PathRunner) Run(ctx context.Context, t protocol.PathTask, receiverProcess string, ready func(string)) (out protocol.PathAttempt) {
+	if t.Direction.Service != nil {
+		return r.runService(ctx, t, receiverProcess, ready)
+	}
 	out = protocol.PathAttempt{StartedAt: time.Now().UTC(), Outcome: "unavailable", Reason: "native_workload_unavailable", Cleanup: "not_started", ReceiverProcess: receiverProcess}
 	defer func() { out.ObservedAt = time.Now().UTC() }()
 	if t.Validate() != nil || t.Role == "sender" && !protocol.ValidDigest(receiverProcess) || t.Role == "receiver" && receiverProcess != "" {

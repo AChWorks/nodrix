@@ -625,6 +625,25 @@ paused save, duplicate rejection, actual loaded configuration-generation
 worker activation, reserved status and pause versus independent cancel.
 These are not installed-fleet scheduling or browser visual acceptance.
 
+The `coordinated_path_service` subtest additionally uses an exact
+existing Backhaul executable selected by `NODRIX_TEST_PATH_BACKHAUL`
+and `NODRIX_TEST_PATH_BACKHAUL_SHA256`, with
+`NODRIX_TEST_NATIVE_PATH=1`. It starts disposable Backhaul processes
+on isolated loopback endpoints with private per-test credentials.
+It exercises translated TCP in both directions, distinct connection
+and payload roles, same-run shared backend listener, multiple streams,
+independent payload digest comparison, capability deferral, ordinary
+management, lost ACK replay, cancellation and scheduled admission.
+For the direct-only Controller compatibility case, also select an
+independently built prior direct-path-only executable via
+`NODRIX_TEST_PATH_DIRECT_CONTROLLER` and
+`NODRIX_TEST_PATH_DIRECT_CONTROLLER_SHA256`. The distinct service wire
+action prevents accidental direct workload dispatch and preserves exact
+receipts while ordinary management continues.
+Unit tests additionally cover stale identities, foreign bind ownership,
+sibling cancellation, larger-than-buffer payload blocks and incomplete
+frame evidence. This is not an installed two-host service upgrade.
+
 For actual separate Controller and Agent executable lifecycle acceptance
 on one disposable host, reuse `installed-process.py --path-only`.
 With an independently built clean pre-path baseline executable and
@@ -664,11 +683,12 @@ Controller/Agent deployment, and does not prove cryptographic
 data-plane authentication or synchronized cross-host timing.
 
 For owner UI acceptance, use the isolated operational workspace fixture
-with `NODRIX_OPS_BROWSER=1`. It additionally generates real UDP and TCP
+with `NODRIX_OPS_BROWSER=1`. It additionally generates real UDP, TCP and translated TCP relay
 loopback reports through PathRunner and admits them through the disposable
 PostgreSQL Store. `path-browser.mjs` is the managed Playwright scenario for
-list/form/results/comparison, EN/FA, light/dark, desktop/tablet/mobile,
-preview/confirm/cancel and filtering. Run it against the emitted
+list/form/direct results/translated results/comparison (60 combinations),
+EN/FA, light/dark, desktop/tablet/mobile,
+preview/confirm/cancel (direct and translated) and filtering. Run it against the emitted
 loopback URL, retain the actual browser observations and representative
 screenshots, then close the browser and signal the exact fixture marker.
 The scenario also exercises the signed schedule preview, paused save,

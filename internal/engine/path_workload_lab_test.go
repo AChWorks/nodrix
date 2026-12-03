@@ -51,7 +51,11 @@ func TestNativePathLabRole(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(c.Command.Path.WindowSeconds)*time.Second)
 	defer cancel()
-	a := (engine.PathRunner{}).Run(ctx, *c.Command.Path, c.ReceiverProcess, func(token string) { write("ready", []byte(token)) })
+	a := (engine.PathRunner{}).Run(ctx, *c.Command.Path, c.ReceiverProcess, func(token string) {
+		if token != "" {
+			write("ready", []byte(token))
+		}
+	})
 	raw, err = json.Marshal(a)
 	if err != nil {
 		t.Fatal(err)

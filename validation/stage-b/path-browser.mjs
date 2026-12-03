@@ -3,6 +3,7 @@
 export async function validatePathBrowser(page, base, capture = async () => {}) {
     const path = "/connectivity/path-qualification";
     const native = path + "/fixture-native-path-browser";
+    const service = path + "/fixture-service-path-browser";
     const matrix = [];
     page.setDefaultTimeout(5000);
     await page.goto(base + "/login");
@@ -12,14 +13,14 @@ export async function validatePathBrowser(page, base, capture = async () => {}) 
     await page.waitForURL(u => !u.pathname.endsWith("/login"));
     await page.goto(base + path + "?lang=en");
     const links = await page.locator('main table a[href^="' + path + '/"]').evaluateAll(els => els.map(e => e.getAttribute("href")));
-    const canceled = links.find(x => x !== native);
-    if (!canceled || !links.includes(native)) throw Error("missing completed or canceled fixture run");
+    const canceled = links.find(x => x !== native && x !== service);
+    if (!canceled || !links.includes(native) || !links.includes(service)) throw Error("missing completed or canceled fixture run");
     for (const lang of ["en","fa"]) for (const theme of ["light","dark"]) {
         await page.evaluate(t => localStorage.setItem("nodrix-theme",t),theme);
         await page.emulateMedia({colorScheme:theme});
         for (const [width,height] of [[1440,900],[768,1024],[390,844]]) {
             await page.setViewportSize({width,height});
-            for (const [name,route] of [["list",path],["new",path+"/new?node=fixture-node-a"],["native",native],["compare",native+"?compare="+encodeURIComponent(canceled.split("/").pop())]]) {
+            for (const [name,route] of [["list",path],["new",path+"/new?node=fixture-node-a"],["native",native],["service",service],["compare",native+"?compare="+encodeURIComponent(canceled.split("/").pop())]]) {
                 const u = new URL(route,base);
                 u.searchParams.set("lang",lang);
                 const response = await page.goto(u.toString());
@@ -33,25 +34,25 @@ export async function validatePathBrowser(page, base, capture = async () => {}) 
                     result:[...document.querySelectorAll("main .capacity-reading strong")].map(e=>e.textContent.trim()).filter(s=>/^[0-9.]+ bit\/s$/.test(s))
                 }));
                 if (response.status()!==200 || actual.scroll>width+1 || actual.dir!==(lang==="fa"?"rtl":"ltr") || actual.theme!==theme || (lang==="fa"&&!actual.font) || !actual.heading ||
-                    ((name==="native"||name==="compare") && (actual.result.length!==2||actual.result.some(s=>parseFloat(s)<=0)))) {
+                    ((name==="native"||name==="compare"||name==="service") && (actual.result.length!==(name==="service"?1:2)||actual.result.some(s=>parseFloat(s)<=0)))) {
                     throw Error(JSON.stringify({name,lang,theme,width,status:response.status(),actual}));
                 }
                 matrix.push({name,lang,theme,width,status:response.status(),actual});
-                if ((name==="native" || name==="list") && (width===1440 || width===390)) {
+                if ((name==="native" || name==="list" || name==="service") && (width===1440 || width===390)) {
                     await capture(page,`${name}-${lang}-${theme}-${width}`);
                 }
             }
         }
     }
     await page.setViewportSize({width:390,height:844});
-    async function preview(plan) {
+    async function preview(plan, translated = false) {
         await page.goto(base+path+"/new?node=fixture-node-a&lang=fa");
         const field = n => page.locator('main [name="'+n+'"]');
         const fill = (n,v) => field(n).fill(v);
         await fill("node_b","fixture-node-b");
         await fill("plan_id",plan);
         await field("mode").selectOption("forward");
-        await field("f_protocol").selectOption("udp");
+        await field("f_protocol").selectOption(translated?"tcp":"udp");
         await fill("f_sender_address","127.0.0.1");
         await fill("f_receiver_address","127.0.0.2");
         await fill("f_sender_interface","lo");
@@ -59,12 +60,23 @@ export async function validatePathBrowser(page, base, capture = async () => {}) 
         await fill("f_port","5201");
         await fill("f_duration","1");
         await fill("f_payload","1000");
+        if (translated) {
+            await field("f_service_entry").locator("xpath=ancestor::details[1]/summary").click();
+            await fill("f_service_entry","127.0.0.3:55211");
+            await field("f_connector_role").selectOption("receiver");
+        }
         const id = await field("run_id").inputValue();
         await page.locator('form[action="'+path+'/preview"] button').click();
         const manual=page.locator('form[action="'+path+'/submit"]');
         await manual.waitFor();
         const prepared=JSON.parse(await manual.locator('[name="prepared"]').inputValue());
         if (!JSON.stringify(prepared).includes(plan)) throw Error("preview intent missing");
+        if (translated) {
+            const d=prepared.intent.directions[0];
+            if (d.service?.entry!=="127.0.0.3:55211" || d.service?.connector_role!=="receiver" || d.port!==5201)
+                throw Error("translated service review identity missing");
+            if (!(await page.locator("main").innerText()).includes("127.0.0.1:5201")) throw Error("listener endpoint missing from review");
+        }
         return {id,manual};
     }
     const {id,manual}=await preview("browser-real-flow");
@@ -76,6 +88,17 @@ export async function validatePathBrowser(page, base, capture = async () => {}) 
     await page.locator('form[action="'+path+'/'+id+'/cancel"]').waitFor({state:"detached"});
     await page.goto(base+path+"?node=fixture-node-a&q=browser-real-flow&lang=en");
     if (!(await page.locator("main").innerText()).includes(id)) throw Error("filtered run missing");
+
+    const translated=await preview("browser-translated-flow",true);
+    await capture(page,"service-preview-fa-mobile");
+    await translated.manual.locator('[name="confirm"]').check();
+    await translated.manual.locator("button").click();
+    await page.waitForURL(u=>u.pathname===path+"/"+translated.id);
+    const reviewText=await page.locator("main").innerText();
+    if (!reviewText.includes("127.0.0.3:55211") || !reviewText.includes("127.0.0.1:5201")) throw Error("retained service scope missing");
+    const stopService=page.locator('form[action="'+path+'/'+translated.id+'/cancel"]');
+    await stopService.locator("button").click();
+    await stopService.waitFor({state:"detached"});
 
     // Schedule from a different exact reviewed draft, initially paused.
     // These are synthetic disposable owner records, not a production policy.
@@ -134,7 +157,8 @@ export async function validatePathBrowser(page, base, capture = async () => {}) 
     if (!(await nativeContext.innerText()).includes("iperf3")) throw Error("native provenance missing");
     await capture(page,"native-context-fa-mobile");
     return {matrix,createdRun:id,canceled:true,filter:true,nativeResults:true,
-            scheduleId,scheduledRun,schedulePaused:true,scheduleCanceled:true,nativeContext:true};
+            scheduleId,scheduledRun,schedulePaused:true,scheduleCanceled:true,nativeContext:true,
+            serviceResults:true,serviceCreatedRun:translated.id,serviceCanceled:true};
 }
 
 // Optional human-run entrypoint. It uses only the already-created private

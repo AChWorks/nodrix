@@ -14,6 +14,7 @@ type PathReport struct {
 	CookieSHA256 string
 	Connections  map[netip.AddrPort]netip.AddrPort
 	Receiver     *ReceiverMeasurement
+	Service      *protocol.PathServiceReport
 }
 
 // The exact receiver process and report are owned by the Agent executor.
@@ -23,6 +24,9 @@ func DecodePathReport(t protocol.PathTask, epoch string, a protocol.PathAttempt)
 	var out PathReport
 	if t.Validate() != nil || !protocol.ValidID(epoch) || a.Validate(t) != nil || a.Outcome != "completed" {
 		return out, errors.New("completed exact path attempt required")
+	}
+	if t.Direction.Service != nil {
+		return decodePathServiceReport(t, epoch, a)
 	}
 	var raw iperfReport
 	if json.Unmarshal(a.Report, &raw) != nil || raw.Error != "" || raw.Start.Cookie == "" {
@@ -84,8 +88,11 @@ func CorrelatePathReports(sender, receiver protocol.Command, sa, ra protocol.Pat
 	if sender.Validate() != nil || receiver.Validate() != nil || sender.Path == nil || receiver.Path == nil || sender.Path.Role != "sender" || receiver.Path.Role != "receiver" ||
 		sender.Epoch != receiver.Epoch || sender.WriterGeneration != receiver.WriterGeneration || sender.Actor != receiver.Actor || sender.Path.RunSHA256 != receiver.Path.RunSHA256 ||
 		sender.Path.RunID != receiver.Path.RunID || sender.Path.PlanID != receiver.Path.PlanID || sender.Path.Revision != receiver.Path.Revision || sender.Path.WindowSeconds != receiver.Path.WindowSeconds ||
-		!reflect.DeepEqual(sender.Path.Direction, receiver.Path.Direction) || sender.Path.PeerOperationID() != receiver.ID || sa.ReceiverProcess != ra.Process {
+		!reflect.DeepEqual(sender.Path.Direction, receiver.Path.Direction) || sender.Path.PeerOperationID() != receiver.ID {
 		return empty, errors.New("sender and receiver attempts do not match exact run")
+	}
+	if sender.Path.IsConnector() && sa.ReceiverProcess != ra.Process || receiver.Path.IsConnector() && ra.ReceiverProcess != sa.Process {
+		return empty, errors.New("connector does not match exact listener preparation")
 	}
 	s, err := DecodePathReport(*sender.Path, sender.Epoch, sa)
 	if err != nil {
@@ -94,6 +101,9 @@ func CorrelatePathReports(sender, receiver protocol.Command, sa, ra protocol.Pat
 	r, err := DecodePathReport(*receiver.Path, receiver.Epoch, ra)
 	if err != nil {
 		return empty, err
+	}
+	if sender.Path.Direction.Service != nil {
+		return correlatePathServiceReports(s, r)
 	}
 	if s.CookieSHA256 != r.CookieSHA256 || !reflect.DeepEqual(s.Connections, r.Connections) || r.Receiver == nil {
 		return empty, errors.New("native session or reciprocal connection identity differs")

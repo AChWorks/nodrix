@@ -44,6 +44,7 @@ type Syncer struct {
 	peerProbeCatalog               bool
 	peerLinkDiagnosis              bool
 	peerPathWorkload               bool
+	peerPathService                bool
 	catalogReady                   chan probeCatalogTicket
 	catalogTicket                  probeCatalogTicket
 	catalogProof                   atomic.Pointer[probeCatalogProof]
@@ -55,6 +56,8 @@ type Syncer struct {
 }
 
 func NewSyncer(j *Journal, c SyncConfig) (*Syncer, error) {
+	c.PathRunner = c.PathRunner.WithServiceListeners()
+
 	u, e := url.Parse(c.URL)
 	if e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" && u.Path != "/" || c.TLS == nil || c.TLS.InsecureSkipVerify {
 		return nil, errors.New("trusted HTTPS Controller URL required")
@@ -208,6 +211,7 @@ func (s *Syncer) session(ctx context.Context) error {
 	s.peerProbeCatalog = v.ProbeCatalog
 	s.peerLinkDiagnosis = v.LinkDiagnosis
 	s.peerPathWorkload = v.PathWorkload
+	s.peerPathService = v.PathWorkload && v.PathService
 	return nil
 }
 func (s *Syncer) flush(ctx context.Context) error {
@@ -220,7 +224,7 @@ func (s *Syncer) flush(ctx context.Context) error {
 		// An older strict peer cannot admit the new typed configuration
 		// receipts. Preserve them and continue independent native receipts.
 		if (v.Command.Resource.Engine == "probe" && !s.peerProbeControl) ||
-			(v.Command.Action == "measure" && v.Command.Resource.Engine == "stl" && !s.peerLinkDiagnosis) || (v.Command.Action == "path_measure" && !s.peerPathWorkload) {
+			(v.Command.Action == "measure" && v.Command.Resource.Engine == "stl" && !s.peerLinkDiagnosis) || (v.Command.IsPathWorkload() && (!s.peerPathWorkload || (v.Command.Action == protocol.PathServiceAction && !s.peerPathService))) {
 			deferred = true
 			continue
 		}
@@ -235,7 +239,7 @@ func (s *Syncer) flush(ctx context.Context) error {
 			// workload report. Preserve the entire receipt and continue
 			// independent management; do not strip or falsely acknowledge
 			// evidence. A compatible envelope may admit the exact replay.
-			if v.Command.Action == "path_measure" && errors.Is(e, httpStatus(http.StatusRequestEntityTooLarge)) {
+			if v.Command.IsPathWorkload() && errors.Is(e, httpStatus(http.StatusRequestEntityTooLarge)) {
 				attrs := []any{"node", s.j.node, "epoch", s.j.epoch, "operation", v.Command.ID, "run", v.Command.Path.RunID}
 				slog.WarnContext(ctx, "path receipt exceeds Controller request envelope; retained", append(attrs, syncFailureAttrs(e)...)...)
 				continue
@@ -273,6 +277,7 @@ func (s *Syncer) cycle(ctx context.Context) error {
 	report.ProbeCatalog = s.peerProbeCatalog && s.j.SupportsProbeControl()
 	report.LinkDiagnosis = s.peerLinkDiagnosis
 	report.PathWorkload = s.peerPathWorkload
+	report.PathService = s.peerPathService
 	if report.PathWorkload {
 		report.PathReady = s.pathReadiness()
 	}
@@ -301,8 +306,8 @@ func (s *Syncer) cycle(ctx context.Context) error {
 	}
 	deferredNative := false
 	for _, c := range p.Commands {
-		if c.Action == "path_measure" {
-			s.dispatchPath(ctx, c, p.PathDispatch[c.ID], pollStart, canceled[c.ID], s.peerPathWorkload)
+		if c.IsPathWorkload() {
+			s.dispatchPath(ctx, c, p.PathDispatch[c.ID], pollStart, canceled[c.ID], s.peerPathWorkload && (c.Action != protocol.PathServiceAction || s.peerPathService))
 			continue
 		}
 		if c.Action == "measure" {

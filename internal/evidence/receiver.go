@@ -86,6 +86,9 @@ type ReceiverMeasurement struct {
 	CapturedAt        time.Time
 	ReportSHA256      string
 	Workload          IPerfWorkload
+	Service           *protocol.PathService        `json:",omitempty"`
+	ServiceProfile    *protocol.PathServiceProfile `json:",omitempty"`
+	ServiceListener   string                       `json:",omitempty"`
 	Bytes             uint64
 	Seconds           float64
 	GoodputBPS        float64
@@ -278,6 +281,21 @@ func ReceiverParameterComparison(a, b ReceiverMeasurement) string {
 	}
 	if a.Direction != b.Direction || a.Sender != b.Sender || a.Receiver != b.Receiver || a.Source != b.Source || a.Destination != b.Destination {
 		return "different_endpoints"
+	}
+	if a.Service != nil || b.Service != nil {
+		if a.Service == nil || b.Service == nil || a.ServiceProfile == nil || b.ServiceProfile == nil {
+			return "different_parameters"
+		}
+		if a.ServiceListener == "" || b.ServiceListener == "" {
+			return "unknown_parameters"
+		}
+		if *a.Service != *b.Service || a.ServiceListener != b.ServiceListener {
+			return "different_endpoints"
+		}
+		if *a.ServiceProfile != *b.ServiceProfile || a.Workload.Version != b.Workload.Version {
+			return "different_parameters"
+		}
+		return "matching_parameters"
 	}
 	if !a.Workload.comparable() || !b.Workload.comparable() {
 		return "unknown_parameters"

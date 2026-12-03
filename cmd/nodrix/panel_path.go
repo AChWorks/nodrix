@@ -72,7 +72,7 @@ func (p *panel) operationalPathPreview(w http.ResponseWriter, r *http.Request, s
 	f := v.Ops.Form
 	fields := []string{"run_id", "plan_id", "revision", "window_seconds", "node_a", "node_b", "mode"}
 	for _, prefix := range []string{"f", "r"} {
-		for _, k := range []string{"sender_address", "receiver_address", "sender_interface", "receiver_interface", "sender_deps", "receiver_deps", "port", "protocol", "duration", "streams", "rate", "payload"} {
+		for _, k := range []string{"sender_address", "receiver_address", "sender_interface", "receiver_interface", "sender_deps", "receiver_deps", "port", "protocol", "duration", "streams", "rate", "payload", "service_entry", "connector_role"} {
 			fields = append(fields, prefix+"_"+k)
 		}
 	}
@@ -102,6 +102,9 @@ func (p *panel) operationalPathPreview(w http.ResponseWriter, r *http.Request, s
 	defer cancel()
 	makeDirection := func(prefix, direction, sender, receiver string) (protocol.PathDirection, error) {
 		d := protocol.PathDirection{Direction: direction, Protocol: f[prefix+"_protocol"]}
+		if f[prefix+"_service_entry"] != "" {
+			d.Service = &protocol.PathService{Entry: f[prefix+"_service_entry"], ConnectorRole: f[prefix+"_connector_role"]}
+		}
 		port, e := number(prefix+"_port", 16)
 		if e != nil {
 			return d, e
@@ -144,7 +147,10 @@ func (p *panel) operationalPathPreview(w http.ResponseWriter, r *http.Request, s
 				side.endpoint.Dependencies = append(side.endpoint.Dependencies, dep)
 			}
 		}
-		return d, d.Validate(run.WindowSeconds)
+		if err := d.Validate(run.WindowSeconds); err != nil {
+			return d, diagnostic.Known("path.direction.validate", "validation", err)
+		}
+		return d, nil
 	}
 	switch f["mode"] {
 	case "both", "forward", "reverse":

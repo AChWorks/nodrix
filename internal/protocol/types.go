@@ -292,12 +292,21 @@ type Command struct {
 	Path                  *PathTask `json:"path_workload,omitempty"`
 }
 
+// Distinct wire actions prevent a direct-only Controller from stripping
+// the optional translated service fields and dispatching different traffic.
+const PathDirectAction = "path_measure"
+const PathServiceAction = "path_service_measure"
+
+func (c Command) IsPathWorkload() bool {
+	return c.Action == PathDirectAction || c.Action == PathServiceAction
+}
+
 func (c Command) Validate() error {
 	if c.Version != Version || !ValidID(c.ID) || !ValidID(c.Node) || !ValidID(c.Epoch) || c.Fence < 0 || c.Actor == "" || !ValidWriterGeneration(c.WriterGeneration) {
 		return errors.New("invalid operation envelope")
 	}
-	if c.Action == "path_measure" {
-		if c.Path == nil || c.Path.Validate() != nil || c.ID != c.Path.OperationID() || c.Node != c.Path.Endpoint().Node || c.Fence != 0 || c.Resource != (Resource{}) || c.PreviousProbeRevision != "" {
+	if c.IsPathWorkload() {
+		if c.Path == nil || c.Path.Validate() != nil || c.Action != c.Path.Action() || c.ID != c.Path.OperationID() || c.Node != c.Path.Endpoint().Node || c.Fence != 0 || c.Resource != (Resource{}) || c.PreviousProbeRevision != "" {
 			return errors.New("invalid exact coordinated measurement command")
 		}
 		for _, d := range c.Path.Endpoint().Dependencies {
@@ -349,7 +358,7 @@ func (c Command) ValidateSource(source string) error {
 }
 
 func (c Command) Scope() string {
-	if c.Action == "path_measure" && c.Path != nil {
+	if c.IsPathWorkload() && c.Path != nil {
 		return c.Path.Scope()
 	}
 	return c.Resource.Key()
@@ -442,7 +451,7 @@ func (r Receipt) ValidateFor(c Command, source string) error {
 	if e := c.ValidateSource(source); e != nil {
 		return e
 	}
-	if c.Action == "path_measure" {
+	if c.IsPathWorkload() {
 		if c.Path == nil || c.Validate() != nil || source != "remote" || r.CurrentFence != 0 || r.LocalAuthority || r.Observed != "" || r.ProbeRevision != "" || r.ProbeResult != nil || r.LinkDiagnosis != nil {
 			return errors.New("invalid coordinated measurement receipt scope")
 		}
@@ -542,6 +551,7 @@ type JoinResult struct {
 	ProbeCatalog     bool   `json:"probe_catalog,omitempty"`
 	LinkDiagnosis    bool   `json:"link_diagnosis,omitempty"`
 	PathWorkload     bool   `json:"path_workload,omitempty"`
+	PathService      bool   `json:"path_service,omitempty"`
 }
 
 // PollRequest reports the configured adapter set, not engine health,
@@ -558,6 +568,7 @@ type PollRequest struct {
 	ProbeCatalogDigest string      `json:"probe_catalog_digest,omitempty"`
 	LinkDiagnosis      bool        `json:"link_diagnosis,omitempty"`
 	PathWorkload       bool        `json:"path_workload,omitempty"`
+	PathService        bool        `json:"path_service,omitempty"`
 	PathReady          []PathReady `json:"path_ready,omitempty"`
 }
 

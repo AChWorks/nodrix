@@ -35,11 +35,11 @@ func (s *Store) ListPathRuns(ctx context.Context, q BrowseQuery) (BrowsePage[Pat
 	defer tx.Rollback(ctx)
 	out.AsOf = at
 	rows, err := tx.Query(ctx, `SELECT j.seq,j.command,j.created_at,
- (SELECT count(*) FROM jobs k WHERE k.command->>'action'='path_measure' AND k.command->'path_workload'->>'run_id'=j.command->'path_workload'->>'run_id'),
- (SELECT count(*) FROM jobs k WHERE k.command->>'action'='path_measure' AND k.command->'path_workload'->>'run_id'=j.command->'path_workload'->>'run_id' AND k.state IN ('verified','rejected','uncertain')),
- (SELECT count(*) FROM jobs k WHERE k.command->>'action'='path_measure' AND k.command->'path_workload'->>'run_id'=j.command->'path_workload'->>'run_id' AND k.cancel_requested)
- FROM jobs j WHERE j.command->>'action'='path_measure' AND j.command->'path_workload'->>'role'='receiver'
- AND NOT EXISTS (SELECT 1 FROM jobs k WHERE k.command->>'action'='path_measure' AND k.command->'path_workload'->>'run_id'=j.command->'path_workload'->>'run_id' AND k.seq<j.seq)
+ (SELECT count(*) FROM jobs k WHERE k.command->>'action' IN ('path_measure','path_service_measure') AND k.command->'path_workload'->>'run_id'=j.command->'path_workload'->>'run_id'),
+ (SELECT count(*) FROM jobs k WHERE k.command->>'action' IN ('path_measure','path_service_measure') AND k.command->'path_workload'->>'run_id'=j.command->'path_workload'->>'run_id' AND k.state IN ('verified','rejected','uncertain')),
+ (SELECT count(*) FROM jobs k WHERE k.command->>'action' IN ('path_measure','path_service_measure') AND k.command->'path_workload'->>'run_id'=j.command->'path_workload'->>'run_id' AND k.cancel_requested)
+ FROM jobs j WHERE j.command->>'action' IN ('path_measure','path_service_measure') AND j.command->'path_workload'->>'role'='receiver'
+ AND NOT EXISTS (SELECT 1 FROM jobs k WHERE k.command->>'action' IN ('path_measure','path_service_measure') AND k.command->'path_workload'->>'run_id'=j.command->'path_workload'->>'run_id' AND k.seq<j.seq)
  AND ($1=0 OR j.seq<$1)
  AND ($2='' OR j.command->'path_workload'->'direction'->'sender'->>'node'=$2 OR j.command->'path_workload'->'direction'->'receiver'->>'node'=$2)
  AND ($3='' OR strpos(lower(j.command->'path_workload'->>'run_id'),lower($3))>0 OR strpos(lower(j.command->'path_workload'->>'plan_id'),lower($3))>0)

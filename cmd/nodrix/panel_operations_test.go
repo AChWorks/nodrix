@@ -861,6 +861,42 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 		}
 		p.post(pathBase+"/"+admitted+"/cancel", url.Values{}, 303)
 		t.Log("PATH_SCHEDULE_PANEL_PASS signed preview, exact scope, failed-input language continuity, paused save, duplicate rejection, real generation activation, reserved status, pause and independent cancel")
+		// Same reviewed endpoint workflow now preserves explicit entry and
+		// the independent connection initiator, including invalid draft.
+		form = p.get(pathBase+"/new?node="+node+"&lang=en", 200)
+		serviceID := opsValue(t, form, "run_id")
+		values.Set("run_id", serviceID)
+		values.Set("plan_id", "panel-translated-fixture")
+		values.Set("f_service_entry", "127.0.0.3:5202")
+		values.Set("f_connector_role", "receiver")
+		values.Set("f_protocol", "udp")
+		invalid, _ := p.post(pathBase+"/preview", values, 422)
+		requirePanelText(t, invalid, "translated application workload supports TCP")
+		invalid = switchFixtureView(t, p, invalid, "fa", 422)
+		if opsValue(t, invalid, "f_service_entry") != "127.0.0.3:5202" {
+			t.Fatal("service entry draft lost")
+		}
+		values.Set("f_protocol", "tcp")
+		preview, _ = p.post(pathBase+"/preview", values, 200)
+		must(json.Unmarshal([]byte(opsValue(t, preview, "prepared")), &pathPrepared))
+		sd := pathPrepared.Intent.Directions[0]
+		if sd.Service == nil || sd.Service.Entry != "127.0.0.3:5202" || sd.Service.ConnectorRole != "receiver" || sd.ListenerEndpoint().Node != node {
+			t.Fatal("translated preview scope", sd)
+		}
+		requirePanelText(t, preview, "127.0.0.3:5202")
+		requirePanelText(t, preview, "127.0.0.1:5201")
+		preview = switchFixtureView(t, p, preview, "en", 200)
+		requirePanelText(t, preview, "Connection initiator")
+		submit = url.Values{"prepared": {opsValue(t, preview, "prepared")}, "signature": {opsValue(t, preview, "signature")}, "confirm": {"yes"}}
+		p.post(pathBase+"/submit", submit, 303)
+		vv, e = store.PathRun(ctx, serviceID)
+		must(e)
+		if vv.Intent.Fingerprint() != pathPrepared.Intent.Fingerprint() {
+			t.Fatal("service signed intent changed")
+		}
+		p.post(pathBase+"/"+serviceID+"/cancel", url.Values{}, 303)
+		t.Log("PATH_SERVICE_PREVIEW_PASS exact bilingual service entry/connector/listener scope, invalid UDP draft, signed submit and cancel")
+
 		t.Log("NATIVE_PATH_WORKSPACE_PASS authenticated real PG preview, exact dependency, signed bilingual form, tamper rejection, replay, history, compare, cancel, native diagnosis")
 	}
 	// Web route authentication and CSRF are unchanged.
@@ -889,6 +925,17 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 			}
 		}
 		t.Log("PATH_NATIVE_CONTEXT_PANEL_PASS independently populated native parameter/MTU and comparison templates in EN/FA")
+		for _, lang := range []string{"en", "fa"} {
+			page := p.get("/connectivity/path-qualification/fixture-service-path-browser?lang="+lang, 200)
+			requirePanelText(t, page, "paired-tcp/1")
+			requirePanelText(t, page, panelText(lang, "path_service_entry"))
+			requirePanelText(t, page, panelText(lang, "path_connector_role"))
+			requirePanelText(t, page, panelText(lang, "translated_application"))
+			page = p.get("/connectivity/path-qualification/fixture-service-path-browser?compare=fixture-native-path-browser&lang="+lang, 200)
+			requirePanelText(t, page, panelText(lang, "different_parameters"))
+		}
+		t.Log("PATH_SERVICE_RESULT_PANEL_PASS actual translated application capture displayed and direct comparison not comparable in EN/FA")
+
 	}
 	if os.Getenv("NODRIX_OPS_BROWSER") == "1" {
 		// Private loopback fixture only. Browser job controls the stop marker.

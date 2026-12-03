@@ -396,7 +396,7 @@ From **Connectivity → Path qualification**, select the two enrolled nodes,
 one or both directions, numeric sender/receiver IPs, optional source and
 receiver interfaces and endpoint-local managed resource keys. Preview
 resolves the selected resource fences and specification digests. Choose
-TCP or UDP, receiver port, duration, parallel streams, rate per stream,
+TCP or UDP, listener port, duration, parallel streams, rate per stream,
 optional payload/block size, and an overall coordination window. Blank
 rate/payload uses the native default; rate zero explicitly requests the
 native unlimited mode. Offered-volume estimates are not measured bytes
@@ -404,7 +404,7 @@ and exclude overhead. Review the exact scope and confirm the actual
 traffic. Reuse the run ID for an exact submission retry, not a new
 measurement. A new attempt needs a new run identity.
 
-The current coordinated executor uses installed iperf3 and ss, one-off
+The direct coordinated executor uses installed iperf3 and ss, one-off
 foreground processes, numeric endpoint and optional device binding. It
 does not require STL, change routes/MTU, install native tools, or start
 permanent listeners. A selected dependency must match its local owned
@@ -414,6 +414,34 @@ listener and exact process token through the authenticated poll. The
 sender then uses the remaining window. Both directions can proceed
 independently within the existing measurement concurrency budget; the
 ordinary effect timeout is not the workload lifetime.
+
+For an existing translated TCP service, optionally specify a numeric
+entry IP:port and the connection initiator role for each direction. The
+selected listener port and the non-connector node IP identify the backend
+listener, not the translated entry. For reverse traffic the initiator
+can be the receiver. The typed direction JSON adds
+`"service":{"entry":"192.0.2.10:55211","connector_role":"receiver"}`
+(forward initiation uses `"sender"`). Without this object the direct
+executor remains unchanged. The service executor binds the connector's
+selected source address/interface, prepares a one-off owned TCP listener
+on the other node, and correlates independent payload bytes, SHA-256,
+receiver-local elapsed time, stream IDs and the exact listener token.
+Both directions of the same run can share the backend socket without
+sharing operation identity or cancellation. The final role releases it.
+This uses the existing service forwarding configuration; it does not
+create or alter a proxy or route. A missing service capability in the
+authenticated session defers its operations and retained receipts.
+The separate typed service action prevents older direct-only Controllers
+from interpreting a translated workload as direct traffic. Plan downgrades
+with the compatible writer and synchronized service receipts; an older
+Agent journal reader is not qualified for pending service operations.
+Service workloads currently implement TCP, with an unpaced default
+rate and 64 KiB default payload block; neither the block default nor
+the scheduling estimate is a traffic limit. A partially transferred
+stream is retained without qualifying a complete receiver result.
+Actual receiver bytes and time are distinct from offered estimates.
+These paired observations do not prove cryptographic data-plane
+authentication, uninterrupted routing, or generic UDP proxy behavior.
 
 Observe the child operations and retained receiver evidence in the run
 detail. Independently captured native reports must match session cookie,
@@ -440,9 +468,11 @@ including native defaults and the optional control-socket MSS. It
 distinguishes matching parameters from different endpoints/parameters,
 same capture and insufficient evidence. Matching reported parameters
 do not establish matching external conditions or a performance
-improvement. Native STL throughput and translated application service
-endpoints still require their exact applicable correlation contracts;
-the generic executor is not qualified for endpoint translation.
+improvement. A translated application result is not comparable to a
+direct iperf3 result merely because the logical endpoints match.
+Native STL throughput still requires an independently qualified raw
+session correlation contract; the generic native executor is used for
+direct measurements instead of duplicating traffic.
 
 The existing owner socket also supports `nodrix ops -socket /absolute/socket
 path-runs`, `-id RUN path-run`, `-id RUN path-cancel` and

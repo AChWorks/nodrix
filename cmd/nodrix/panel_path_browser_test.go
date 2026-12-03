@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"net"
 	"testing"
 	"time"
@@ -37,10 +39,58 @@ func populateBrowserPath(t *testing.T, ctx context.Context, store *controller.St
 		{Direction: "a_to_b", Sender: a, Receiver: b, Port: port(b.Address), Protocol: "udp", DurationSeconds: 1, Streams: 1, Bitrate: &rate, PayloadBytes: &payload},
 		{Direction: "b_to_a", Sender: b, Receiver: a, Port: port(a.Address), Protocol: "tcp", DurationSeconds: 1, Streams: 1, Bitrate: &rate},
 	}}
+	populatePathReports(t, ctx, store, epoch, generation, run)
+
+	// Actual separate entry/backend sockets for the populated service UI.
+	// The real Backhaul mTLS fixture separately validates the engine.
+	backendPort := port(b.Address)
+	relay, err := net.Listen("tcp4", "127.0.0.3:0")
+	must(err)
+	relayCtx, stopRelay := context.WithCancel(ctx)
+	relayDone := make(chan error, 1)
+	go func() {
+		c, err := relay.Accept()
+		if err != nil {
+			relayDone <- err
+			return
+		}
+		defer c.Close()
+		d, err := (&net.Dialer{}).DialContext(relayCtx, "tcp4", fmt.Sprintf("%s:%d", b.Address, backendPort))
+		if err != nil {
+			relayDone <- err
+			return
+		}
+		defer d.Close()
+		stop := context.AfterFunc(relayCtx, func() { _ = c.Close(); _ = d.Close() })
+		defer stop()
+		done := make(chan error, 1)
+		go func() { _, err := io.Copy(d, c); _ = d.(*net.TCPConn).CloseWrite(); done <- err }()
+		_, err = io.Copy(c, d)
+		_ = c.(*net.TCPConn).CloseWrite()
+		if other := <-done; err == nil {
+			err = other
+		}
+		relayDone <- err
+	}()
+	defer func() { stopRelay(); _ = relay.Close(); <-relayDone }()
+	run = protocol.PathRun{ID: "fixture-service-path-browser", PlanID: "panel-service-pair", Revision: 1, WindowSeconds: 30, Directions: []protocol.PathDirection{
+		{Direction: "b_to_a", Sender: b, Receiver: a, Port: backendPort, Protocol: "tcp", DurationSeconds: 1, Streams: 1, Bitrate: &rate, PayloadBytes: &payload, Service: &protocol.PathService{Entry: relay.Addr().String(), ConnectorRole: "receiver"}},
+	}}
+	populatePathReports(t, ctx, store, epoch, generation, run)
+}
+
+func populatePathReports(t *testing.T, ctx context.Context, store *controller.Store, epoch, generation string, run protocol.PathRun) {
+	t.Helper()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	must(store.EnqueuePathRun(ctx, run, "fixture-owner"))
 	poll := func(node string, ready ...protocol.PathReady) protocol.PollResult {
 		t.Helper()
-		v, err := store.Poll(ctx, node, protocol.PollRequest{Version: protocol.Version, Node: node, Epoch: epoch, WriterGeneration: generation, ConfiguredAdapters: []string{}, PathWorkload: true, PathReady: ready})
+		v, err := store.Poll(ctx, node, protocol.PollRequest{Version: protocol.Version, Node: node, Epoch: epoch, WriterGeneration: generation, ConfiguredAdapters: []string{}, PathWorkload: true, PathService: true, PathReady: ready})
 		must(err)
 		return v
 	}
@@ -60,14 +110,24 @@ func populateBrowserPath(t *testing.T, ctx context.Context, store *controller.St
 		return protocol.Command{}, protocol.PathDispatch{}
 	}
 	for _, d := range run.Directions {
-		receiver, rd := command(poll(d.Receiver.Node), d.Direction, "receiver")
+		listenerRole, connectorRole := "receiver", "sender"
+		listenerNode, connectorNode := d.Receiver.Node, d.Sender.Node
+		if d.Service != nil && d.Service.ConnectorRole == "receiver" {
+			listenerRole, connectorRole = "sender", "receiver"
+			listenerNode, connectorNode = d.Sender.Node, d.Receiver.Node
+		}
+		receiver, rd := command(poll(listenerNode), d.Direction, listenerRole)
 		op, cancel := context.WithTimeout(ctx, time.Duration(rd.RemainingMS)*time.Millisecond)
 		ready := make(chan string, 1)
 		done := make(chan struct{})
 		var rr protocol.PathAttempt
 		go func() {
 			defer close(done)
-			rr = (engine.PathRunner{}).Run(op, *receiver.Path, "", func(token string) { ready <- token })
+			rr = (engine.PathRunner{}).Run(op, *receiver.Path, "", func(token string) {
+				if token != "" {
+					ready <- token
+				}
+			})
 		}()
 		// Always wait for this owned foreground child, including failure.
 		defer func() { cancel(); <-done }()
@@ -80,8 +140,8 @@ func populateBrowserPath(t *testing.T, ctx context.Context, store *controller.St
 			t.Fatal("native browser receiver readiness unavailable")
 		}
 		deadline, _ := op.Deadline()
-		poll(d.Receiver.Node, protocol.PathReady{OperationID: receiver.ID, Fingerprint: receiver.Fingerprint(), Process: token, RemainingMS: time.Until(deadline).Milliseconds()})
-		sender, sd := command(poll(d.Sender.Node), d.Direction, "sender")
+		poll(listenerNode, protocol.PathReady{OperationID: receiver.ID, Fingerprint: receiver.Fingerprint(), Process: token, RemainingMS: time.Until(deadline).Milliseconds()})
+		sender, sd := command(poll(connectorNode), d.Direction, connectorRole)
 		if sd.ReceiverProcess != token {
 			t.Fatal("native browser receiver token mismatch")
 		}
@@ -104,13 +164,13 @@ func populateBrowserPath(t *testing.T, ctx context.Context, store *controller.St
 	}
 	v, err := store.PathRun(ctx, run.ID)
 	must(err)
-	if v.State != "complete" || len(v.Directions) != 2 || v.CanCancel {
+	if v.State != "complete" || len(v.Directions) != len(run.Directions) || v.CanCancel {
 		t.Fatalf("native browser run not complete: %+v", v)
 	}
 	for _, d := range v.Directions {
 		if d.Receiver == nil || d.Receiver.Bytes == 0 {
 			t.Fatal("no independently qualified receiver bytes")
 		}
-		t.Logf("BROWSER_NATIVE_RESULT direction=%s bytes=%d goodput=%f sha256=%s", d.Direction, d.Receiver.Bytes, d.Receiver.GoodputBPS, d.Receiver.ReportSHA256)
+		t.Logf("BROWSER_NATIVE_RESULT run=%s direction=%s bytes=%d goodput=%f sha256=%s", run.ID, d.Direction, d.Receiver.Bytes, d.Receiver.GoodputBPS, d.Receiver.ReportSHA256)
 	}
 }

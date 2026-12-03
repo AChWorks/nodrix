@@ -18,7 +18,7 @@ func (s *Store) pathCommands(run protocol.PathRun, actor string) []protocol.Comm
 	for _, d := range run.Directions {
 		for _, role := range []string{"receiver", "sender"} {
 			t := protocol.PathTask{RunID: run.ID, RunSHA256: run.Fingerprint(), PlanID: run.PlanID, Revision: run.Revision, WindowSeconds: run.WindowSeconds, Direction: d, Role: role}
-			out = append(out, protocol.Command{Version: protocol.Version, ID: t.OperationID(), Node: t.Endpoint().Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, Actor: actor, Action: "path_measure", Path: &t})
+			out = append(out, protocol.Command{Version: protocol.Version, ID: t.OperationID(), Node: t.Endpoint().Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, Actor: actor, Action: t.Action(), Path: &t})
 		}
 	}
 	return out
@@ -55,7 +55,7 @@ func (s *Store) enqueuePathRunTx(ctx context.Context, tx pgx.Tx, run protocol.Pa
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "nodrix:path-run:"+run.ID); err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, "SELECT id,fingerprint FROM jobs WHERE command->>'action'='path_measure' AND command->'path_workload'->>'run_id'=$1", run.ID)
+	rows, err := tx.Query(ctx, "SELECT id,fingerprint FROM jobs WHERE command->>'action' IN ('path_measure','path_service_measure') AND command->'path_workload'->>'run_id'=$1", run.ID)
 	if err != nil {
 		return err
 	}
@@ -116,9 +116,9 @@ const pathWindowSQL = "(created_at + ((command->'path_workload'->>'window_second
 // Retain the first process token to reject replacement of a previously
 // prepared operation. Invalid/stale optional progress cannot admit an effect
 // or block the ordinary management cycle.
-func (s *Store) updatePathReadiness(ctx context.Context, tx pgx.Tx, node string, ready []protocol.PathReady) error {
+func (s *Store) updatePathReadiness(ctx context.Context, tx pgx.Tx, node string, ready []protocol.PathReady, service bool) error {
 	if _, err := tx.Exec(ctx, `UPDATE jobs SET path_ready_until=NULL
- WHERE node=$1 AND command->>'action'='path_measure' AND coalesce(command->>'writer_generation','')=$2
+ WHERE node=$1 AND command->>'action' IN ('path_measure','path_service_measure') AND coalesce(command->>'writer_generation','')=$2
  AND state IN ('queued','dispatched') AND path_ready_until IS NOT NULL`, node, s.writerGeneration); err != nil {
 		return err
 	}
@@ -130,11 +130,12 @@ func (s *Store) updatePathReadiness(ctx context.Context, tx pgx.Tx, node string,
 		seen[r.OperationID] = true
 		if _, err := tx.Exec(ctx, `UPDATE jobs SET path_ready_process=$4,
  path_ready_until=LEAST(`+pathWindowSQL+`,clock_timestamp()+($5::double precision * interval '1 millisecond'))
- WHERE id=$1 AND node=$2 AND fingerprint=$3 AND command->>'action'='path_measure'
- AND command->'path_workload'->>'role'='receiver' AND coalesce(command->>'writer_generation','')=$6
+ WHERE id=$1 AND node=$2 AND fingerprint=$3 AND command->>'action' IN ('path_measure','path_service_measure')
+ AND command->'path_workload'->>'role'<>COALESCE(command->'path_workload'->'direction'->'service'->>'connector_role','sender') AND coalesce(command->>'writer_generation','')=$6
  AND state='dispatched' AND NOT cancel_requested
  AND (path_ready_process='' OR path_ready_process=$4)
- AND $5<=((command->'path_workload'->>'window_seconds')::bigint*1000)`, r.OperationID, node, r.Fingerprint, r.Process, r.RemainingMS, s.writerGeneration); err != nil {
+ AND ($7 OR command->>'action'='path_measure')
+ AND $5<=((command->'path_workload'->>'window_seconds')::bigint*1000)`, r.OperationID, node, r.Fingerprint, r.Process, r.RemainingMS, s.writerGeneration, service); err != nil {
 			return err
 		}
 	}
@@ -146,7 +147,7 @@ func (s *Store) pollPathJobs(ctx context.Context, tx pgx.Tx, node string, report
 	if !report.PathWorkload {
 		ready = nil
 	}
-	if err := s.updatePathReadiness(ctx, tx, node, ready); err != nil {
+	if err := s.updatePathReadiness(ctx, tx, node, ready, report.PathService); err != nil {
 		return err
 	}
 	if !report.PathWorkload {
@@ -154,7 +155,7 @@ func (s *Store) pollPathJobs(ctx context.Context, tx pgx.Tx, node string, report
 	}
 	// Expiry is cancellation intent, not proof of cleanup or failure.
 	if _, err := tx.Exec(ctx, `UPDATE jobs SET cancel_requested=true
- WHERE node=$1 AND command->>'action'='path_measure' AND state IN ('queued','dispatched')
+ WHERE node=$1 AND command->>'action' IN ('path_measure','path_service_measure') AND state IN ('queued','dispatched')
  AND coalesce(command->>'writer_generation','')=$2 AND NOT cancel_requested AND `+pathWindowSQL+`<=clock_timestamp()`, node, s.writerGeneration); err != nil {
 		return err
 	}
@@ -163,14 +164,15 @@ func (s *Store) pollPathJobs(ctx context.Context, tx pgx.Tx, node string, report
  COALESCE(r.path_ready_process,''),COALESCE(r.state,''),COALESCE(r.cancel_requested,false),
  COALESCE(GREATEST(0,FLOOR(EXTRACT(EPOCH FROM(r.path_ready_until-clock_timestamp()))*1000))::bigint,0)
  FROM jobs j LEFT JOIN jobs r ON
- j.command->'path_workload'->>'role'='sender' AND r.command->>'action'='path_measure'
+ j.command->'path_workload'->>'role'=COALESCE(j.command->'path_workload'->'direction'->'service'->>'connector_role','sender') AND r.command->>'action' IN ('path_measure','path_service_measure')
  AND r.command->'path_workload'->>'run_id'=j.command->'path_workload'->>'run_id'
  AND r.command->'path_workload'->>'run_sha256'=j.command->'path_workload'->>'run_sha256'
  AND r.command->'path_workload'->'direction'->>'direction'=j.command->'path_workload'->'direction'->>'direction'
- AND r.command->'path_workload'->>'role'='receiver'
+ AND r.command->'path_workload'->>'role'<>j.command->'path_workload'->>'role'
  AND coalesce(r.command->>'writer_generation','')=$2
- WHERE j.node=$1 AND j.command->>'action'='path_measure' AND j.state IN ('queued','dispatched')
- AND coalesce(j.command->>'writer_generation','')=$2 ORDER BY j.seq`, node, s.writerGeneration)
+ WHERE j.node=$1 AND j.command->>'action' IN ('path_measure','path_service_measure') AND j.state IN ('queued','dispatched')
+ AND coalesce(j.command->>'writer_generation','')=$2
+ AND ($3 OR j.command->>'action'='path_measure') ORDER BY j.seq`, node, s.writerGeneration, report.PathService)
 	if err != nil {
 		return err
 	}
@@ -187,10 +189,10 @@ func (s *Store) pollPathJobs(ctx context.Context, tx pgx.Tx, node string, report
 			return errors.New("retained coordinated workload identity invalid")
 		}
 		dispatch := protocol.PathDispatch{RemainingMS: remaining, StartAllowed: !canceled && remaining > 0}
-		if c.Path.Role == "sender" {
+		if c.Path.IsConnector() {
 			terminalPeer := peerState == "verified" || peerState == "rejected" || peerState == "uncertain"
 			if !canceled && remaining > 0 && !terminalPeer && !peerCanceled && (peerState != "dispatched" || peerRemaining <= 0 || !protocol.ValidDigest(process)) {
-				continue // leave pending until an actual receiver preparation
+				continue // leave pending until an actual listener preparation
 			}
 			dispatch.StartAllowed = dispatch.StartAllowed && peerState == "dispatched" && !peerCanceled && peerRemaining > 0 && protocol.ValidDigest(process)
 			if dispatch.StartAllowed {
@@ -236,7 +238,7 @@ func (s *Store) PathRun(ctx context.Context, id string) (PathRunView, error) {
 		return out, diagnostic.Known("path.run.read", "validation", errors.New("valid run ID required"))
 	}
 	rows, err := s.db.Query(ctx, `SELECT command,state,receipt,cancel_requested,created_at,finished_at,clock_timestamp()
- FROM jobs WHERE command->>'action'='path_measure' AND command->'path_workload'->>'run_id'=$1 ORDER BY seq`, id)
+ FROM jobs WHERE command->>'action' IN ('path_measure','path_service_measure') AND command->'path_workload'->>'run_id'=$1 ORDER BY seq`, id)
 	if err != nil {
 		return out, err
 	}
@@ -311,6 +313,9 @@ func (s *Store) PathRun(ctx context.Context, id string) (PathRunView, error) {
 				m, err := evidence.CorrelatePathReports(sender.Command, receiver.Command, *sender.Receipt.PathResult, *receiver.Receipt.PathResult)
 				if err == nil {
 					dr.State, dr.Reason, dr.Receiver = "observed", "correlated_native_receiver", &m
+					if d.Service != nil {
+						dr.Reason = "correlated_service_receiver"
+					}
 				}
 			}
 		} else if sender.CancelRequested || receiver.CancelRequested {
@@ -343,7 +348,7 @@ func (s *Store) CancelPathRun(ctx context.Context, id string) (PathRunView, erro
 			return out, diagnostic.Known("path.run.cancel", "conflict", ErrConflict)
 		}
 	}
-	_, err = s.db.Exec(ctx, `UPDATE jobs SET cancel_requested=true WHERE command->>'action'='path_measure' AND command->'path_workload'->>'run_id'=$1
+	_, err = s.db.Exec(ctx, `UPDATE jobs SET cancel_requested=true WHERE command->>'action' IN ('path_measure','path_service_measure') AND command->'path_workload'->>'run_id'=$1
  AND state IN ('queued','dispatched') AND coalesce(command->>'writer_generation','')=$2
  AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$2)`, id, s.writerGeneration)
 	if err != nil {
