@@ -330,12 +330,12 @@ func (p *panel) render(w http.ResponseWriter, r *http.Request, v panelPage, stat
 	_, _ = rendered.WriteTo(w)
 }
 func (p *panel) fail(w http.ResponseWriter, r *http.Request, v panelPage, stage string, err error) {
+	if errors.Is(err, controller.ErrBrowseQuery) {
+		err = diagnostic.Known("operations.query", "validation", controller.ErrBrowseQuery)
+	}
 	d := diagnostic.Describe(diagnostic.Wrap("panel."+stage, err))
 	v.Error = d.String()
 	v.FailureStage, v.FailureClass = d.Stage, d.Class
-	if errors.Is(err, controller.ErrBrowseQuery) {
-		v.FailureClass = "validation"
-	}
 	v.ErrorGuidance = viewFailureGuidance(v)
 
 	slog.Warn("panel operation failed", append([]any{"request_id", w.Header().Get(diagnostic.RequestIDHeader), "actor", "panel-owner:" + p.cfg.Owner}, d.Attrs()...)...)

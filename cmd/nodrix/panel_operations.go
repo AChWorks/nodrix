@@ -422,7 +422,7 @@ func (p *panel) operationalInspect(w http.ResponseWriter, r *http.Request, s pan
 	fence, err := strconv.ParseInt(r.PostForm.Get("fence"), 10, 64)
 	sel := controller.InspectSelection{ID: r.PostForm.Get("id"), Node: r.PostForm.Get("node"), Resource: r.PostForm.Get("resource"), Source: r.PostForm.Get("source"), OperationID: r.PostForm.Get("operation"), Fence: fence, Epoch: r.PostForm.Get("epoch"), WriterGeneration: r.PostForm.Get("writer_generation")}
 	v.Ops.InspectSelection = &sel
-	v.Ops.InspectRetry = err == nil && sel.Epoch != "" && sel.WriterGeneration != ""
+	v.Ops.InspectRetry = err == nil && sel.Epoch != "" && r.PostForm.Has("writer_generation")
 	if err == nil && !v.Ops.InspectRetry {
 		err = diagnostic.Known("operations.inspect.writer", "validation", errors.New("reload the selected resource and writer"))
 	}
@@ -534,7 +534,7 @@ func parseOperationForm(o *panelOperations, r *http.Request) (protocol.Command, 
 	case "stl":
 		key, e := number("key")
 		if e != nil {
-			return c, e
+			return c, diagnostic.WithDetail("operations.spec.key", "validation", "invalid GRE key", e)
 		}
 		c.Resource.Link = &protocol.Link{UnderlayLocal: f["underlay_local"], UnderlayPeer: f["underlay_peer"], Local: f["local"], Peer: f["peer"], Backend: f["backend"], Key: key}
 	case "backhaul":
@@ -544,7 +544,7 @@ func parseOperationForm(o *panelOperations, r *http.Request) (protocol.Command, 
 	case "route":
 		m, e := number("metric")
 		if e != nil {
-			return c, e
+			return c, diagnostic.WithDetail("operations.spec.metric", "validation", "invalid route metric", e)
 		}
 		c.Resource.Route = &protocol.RouteBinding{LinkID: f["link_id"], Source: f["source"], Destination: f["destination"], Metric: m}
 	default:

@@ -99,11 +99,11 @@ func viewFailureGuidance(v panelPage) string {
 		if v.Ops.SubmissionOutcome == "submission_rejected" {
 			key = "ops_guidance_rejected"
 		}
-	} else if strings.Contains(v.FailureStage, "preview") || v.Page == "register" || v.Page == "node" {
+	} else if v.FailureClass == "denied" || v.FailureClass == "conflict" {
+		key = "ops_guidance_authority"
+	} else if (strings.Contains(v.FailureStage, "preview") || v.Page == "register" || v.Page == "node") &&
+		(v.FailureClass == "validation" || v.FailureClass == "invalid_json" || v.FailureClass == "configuration") {
 		key = "ops_guidance_spec"
-		if v.FailureClass == "denied" || v.FailureClass == "conflict" {
-			key = "ops_guidance_authority"
-		}
 	} else if v.Page == "job" && v.FailureClass == "not_found" {
 		key = "ops_guidance_lookup"
 	} else if v.FailureClass == "validation" || v.FailureClass == "invalid_json" {
