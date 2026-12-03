@@ -873,8 +873,24 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	p.csrf = "bad"
 	p.post("/operations/preview", url.Values{}, 403)
 	t.Log("NATIVE_OPERATIONAL_WORKSPACE_PASS real PostgreSQL, native owner API, Web preview/queue, exact replay/fence, typed synthetic receipts and telemetry, CLI")
-	if os.Getenv("NODRIX_OPS_BROWSER") == "1" {
+	if os.Getenv("NODRIX_OPS_BROWSER") == "1" || os.Getenv("NODRIX_TEST_NATIVE_PATH") == "1" {
 		populateBrowserPath(t, ctx, store, epoch, inv.WriterGeneration)
+		// Actual raw reports exercise the populated templates, not only empty placeholders.
+		const nativePath = "/connectivity/path-qualification/fixture-native-path-browser"
+		for _, lang := range []string{"en", "fa"} {
+			for _, route := range []string{nativePath + "?lang=" + lang, nativePath + "?compare=fixture-native-path-browser&lang=" + lang} {
+				page := p.get(route, 200)
+				requirePanelText(t, page, panelText(lang, "path_observed_workload"))
+				requirePanelText(t, page, panelText(lang, "observed_at_boundaries"))
+				requirePanelText(t, page, "iperf3")
+				if strings.Contains(route, "compare=") {
+					requirePanelText(t, page, panelText(lang, "same_capture"))
+				}
+			}
+		}
+		t.Log("PATH_NATIVE_CONTEXT_PANEL_PASS independently populated native parameter/MTU and comparison templates in EN/FA")
+	}
+	if os.Getenv("NODRIX_OPS_BROWSER") == "1" {
 		// Private loopback fixture only. Browser job controls the stop marker.
 		t.Logf("BROWSER_FIXTURE_READY url=%s marker=%s", p.server.URL, filepath.Join(root, "browser-done"))
 		for {

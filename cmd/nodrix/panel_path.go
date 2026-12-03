@@ -10,6 +10,7 @@ import (
 
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
@@ -255,6 +256,39 @@ func (p *panel) operationalPathCancel(w http.ResponseWriter, r *http.Request, s 
 	}
 	v.Ops.PathRun = &x
 	p.redirect(w, r, pathPage+"/"+url.PathEscape(x.Intent.ID))
+}
+
+type pathComparisonRow struct {
+	Direction, State string
+}
+
+func pathComparisons(a, b *controller.PathRunView) []pathComparisonRow {
+	if a == nil || b == nil {
+		return nil
+	}
+	out := []pathComparisonRow{}
+	for _, direction := range []string{"a_to_b", "b_to_a"} {
+		var x, y *controller.PathDirectionResult
+		for i := range a.Directions {
+			if a.Directions[i].Direction == direction {
+				x = &a.Directions[i]
+			}
+		}
+		for i := range b.Directions {
+			if b.Directions[i].Direction == direction {
+				y = &b.Directions[i]
+			}
+		}
+		if x == nil && y == nil {
+			continue
+		}
+		state := "unknown_parameters"
+		if x != nil && y != nil && x.Receiver != nil && y.Receiver != nil {
+			state = evidence.ReceiverParameterComparison(*x.Receiver, *y.Receiver)
+		}
+		out = append(out, pathComparisonRow{direction, state})
+	}
+	return out
 }
 
 // Estimated application bytes, not wire cost or a traffic enforcement cap.

@@ -4,6 +4,7 @@ import (
 	"math"
 	"math/big"
 	"testing"
+	"time"
 )
 
 func TestPathOfferedBytes(t *testing.T) {
@@ -44,5 +45,44 @@ func TestPathOfferedBytes(t *testing.T) {
 	}
 	if (PathRun{Directions: []PathDirection{{Bitrate: &one}, {Bitrate: nil}}}).OfferedBytes() != nil {
 		t.Fatal("unknown direction became zero")
+	}
+}
+
+func TestPathInterfaceObservation(t *testing.T) {
+	now := time.Now()
+	e := PathEndpoint{Interface: "eth-fixture"}
+	v := PathInterfaceObservation{Name: e.Interface, Index: 5, MTU: 1476, ObservedAt: now}
+	after := v
+	after.ObservedAt = now.Add(time.Second)
+	n := &PathNativeContext{Executor: "iperf3", Before: &v, After: &after}
+	if n.InterfaceState(e) != "observed_at_boundaries" {
+		t.Fatal("matching boundary observations")
+	}
+	after.MTU = 1480
+	if n.InterfaceState(e) != "changed" {
+		t.Fatal("MTU changed")
+	}
+	after = v
+	after.Index++
+	if n.InterfaceState(e) != "changed" {
+		t.Fatal("interface identity changed")
+	}
+	after = v
+	after.ObservedAt = now.Add(-time.Second)
+	if n.InterfaceState(e) != "unknown" {
+		t.Fatal("regressed wall clock qualified")
+	}
+	after = v
+	after.Name = "other"
+	if n.InterfaceState(e) != "unknown" {
+		t.Fatal("foreign attachment qualified")
+	}
+	n.After = nil
+	if n.InterfaceState(e) != "unknown" {
+		t.Fatal("missing evidence qualified")
+	}
+	n = nil
+	if n.InterfaceState(e) != "unknown" || n.InterfaceState(PathEndpoint{}) != "not_selected" {
+		t.Fatal("legacy/blank selection")
 	}
 }

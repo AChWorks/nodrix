@@ -444,3 +444,38 @@ func TestNativeDirectReceiverReport(t *testing.T) {
 	}
 	t.Logf("DIRECT_RECEIVER_PASS protocol=%s bytes=%d seconds=%f goodput_bps=%f digest=%s", got.Workload.Protocol, got.Bytes, got.Seconds, got.GoodputBPS, got.ReportSHA256)
 }
+
+func TestReceiverParameterComparison(t *testing.T) {
+	p := pairFixture()
+	first := reportFixture(p, AtoB, "UDP", false)
+	second := reportFixture(p, AtoB, "UDP", false)
+	reportSum(second)["bytes"] = 1600000
+	a, err := p.DecodeIPerf3Receiver(AtoB, captureFixture(t, p, AtoB, "first", first))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := p.DecodeIPerf3Receiver(AtoB, captureFixture(t, p, AtoB, "second", second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.ComparisonContext = ""
+	if ReceiverParameterComparison(a, b) != "matching_parameters" || ComparableReceiverWorkload(a, b) {
+		t.Fatal("matched parameters mistaken for matched external conditions")
+	}
+	for _, tc := range []struct {
+		want string
+		edit func(*ReceiverMeasurement)
+	}{
+		{"same_capture", func(x *ReceiverMeasurement) { x.RunID = a.RunID }},
+		{"different_endpoints", func(x *ReceiverMeasurement) { x.Direction = BtoA }},
+		{"different_endpoints", func(x *ReceiverMeasurement) { x.Destination = "192.0.2.88" }},
+		{"unknown_parameters", func(x *ReceiverMeasurement) { x.Workload.BlockSize = nil }},
+		{"different_parameters", func(x *ReceiverMeasurement) { n := uint64(1400); x.Workload.BlockSize = &n }},
+	} {
+		c := b
+		tc.edit(&c)
+		if got := ReceiverParameterComparison(a, c); got != tc.want {
+			t.Fatalf("got %s want %s", got, tc.want)
+		}
+	}
+}

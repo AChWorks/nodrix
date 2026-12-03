@@ -424,7 +424,23 @@ can have different protocols/paths. Compare retained results only under
 comparable parameters and conditions. Source time is not clock-qualified
 freshness, receipt time is separate, and a finite test is neither current
 health nor peak capacity. The lightweight optional STL diagnosis is not
-throughput. Native STL throughput and translated application service
+throughput. Current native executor context records the selected raw-report executor,
+its selection reason, native exit status, and, when an explicit local
+interface is selected and observed, its before/after ifindex and MTU.
+These are advisory local boundary observations, not measured PMTU,
+data-stream MSS or proof of traversal. Missing or changed readings remain
+unknown/changed. When an exact STL dependency matches the selected
+attachment, the current STL numeric throughput projection still lacks the
+raw session correlation contract; the generic native raw executor is
+used without duplicate benchmark traffic. Do not assume that an
+unfamiliar installed version is qualified for raw correlation.
+
+The comparison view exposes independently reported native parameters,
+including native defaults and the optional control-socket MSS. It
+distinguishes matching parameters from different endpoints/parameters,
+same capture and insufficient evidence. Matching reported parameters
+do not establish matching external conditions or a performance
+improvement. Native STL throughput and translated application service
 endpoints still require their exact applicable correlation contracts;
 the generic executor is not qualified for endpoint translation.
 

@@ -121,6 +121,7 @@ type panel struct {
 func newPanelTemplate() (*template.Template, error) {
 	funcs := template.FuncMap{
 		"pathOfferedBytes": pathOfferedBytes,
+		"pathComparisons":  pathComparisons,
 		"dict": func(values ...any) map[string]any {
 			m := map[string]any{}
 			for i := 0; i+1 < len(values); i += 2 {

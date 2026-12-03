@@ -202,7 +202,7 @@ func (n *PathNativeContext) InterfaceState(e PathEndpoint) string {
 	if e.Interface == "" {
 		return "not_selected"
 	}
-	if n == nil || !n.Before.Matches(e) || !n.After.Matches(e) {
+	if n == nil || !n.Before.Matches(e) || !n.After.Matches(e) || n.Before.ObservedAt.After(n.After.ObservedAt) {
 		return "unknown"
 	}
 	if n.Before.Index != n.After.Index || n.Before.MTU != n.After.MTU {

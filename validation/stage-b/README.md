@@ -604,7 +604,7 @@ fixture requires actual selected current/legacy Controller executables:
 `NODRIX_TEST_PATH_LEGACY_CONTROLLER` and
 `NODRIX_TEST_PATH_LEGACY_CONTROLLER_SHA256`. Select a legacy commit
 predating coordinated workload support. Use native iperf3 and ss;
-the race fixture exercises actual process stop/restart, management
+the race fixture exercises actual Controller process stop/restart, management
 partition, SQLite reopen, old Controller deferral, ordinary independent
 management, compatible return and exact lost-ACK replay. It also exercises
 occupied foreign listener ownership, unexpected-source report rejection
@@ -624,6 +624,23 @@ exercises the signed bilingual schedule review, invalid draft recovery,
 paused save, duplicate rejection, actual loaded configuration-generation
 worker activation, reserved status and pause versus independent cancel.
 These are not installed-fleet scheduling or browser visual acceptance.
+
+For actual separate Controller and Agent executable lifecycle acceptance
+on one disposable host, reuse `installed-process.py --path-only`.
+With an independently built clean pre-path baseline executable and
+`--upgrade-from /absolute/baseline --baseline-sha256 SHA256`, the
+same private PostgreSQL/PKI/SQLite fixture uses a current Controller,
+one current Agent and one old Agent, then upgrades the old Agent.
+It observes native simultaneous TCP/UDP roles and ordinary management,
+actual Controller stop while workload processes run, exact local
+receipts and compatible replay after restarting both Agents, actual
+fixture Agent SIGKILL while an owned receiver listens, listener release,
+uncertain restart reconciliation and no repeat, and a native UDP
+size rejection without a fabricated throughput result. It captures
+native executor identity and local MTU observations in the receipts.
+This is not the installed two-guest service upgrade or a PMTU test.
+Use an unprivileged fixture worker with the existing Go, PostgreSQL,
+OpenSSL, iperf3 and ss prerequisites; no deployed service is touched.
 
 For distinct-host component qualification build the engine test binary
 with `go test -trimpath -c -o /private/test/engine.test ./internal/engine`.
@@ -654,5 +671,32 @@ list/form/results/comparison, EN/FA, light/dark, desktop/tablet/mobile,
 preview/confirm/cancel and filtering. Run it against the emitted
 loopback URL, retain the actual browser observations and representative
 screenshots, then close the browser and signal the exact fixture marker.
-A successful fixture exit alone is not browser visual/interaction
-acceptance. No production or installed Controller state is touched.
+The scenario also exercises the signed schedule preview, paused save,
+activation, pause and independent cancellation, and local native/MTU
+provenance. For human-run acceptance on a dedicated test host, use two
+terminals under the same unprivileged fixture account and exact checkout:
+
+```sh
+# Terminal 1: wait for BROWSER_FIXTURE_READY url=... marker=...
+NODRIX_OPS_BROWSER=1 bash validation/stage-b/operational-workspace.sh
+```
+
+```sh
+# Terminal 2: substitute the exact printed URL and marker, and select
+# a new output directory. Use the existing installed Playwright module.
+node validation/stage-b/path-browser.mjs 'http://127.0.0.1:PORT' \
+  '/tmp/nodrix-ops-XXXXXXXX/browser-done' '/absolute/new-evidence-dir'
+```
+
+If Playwright is not resolved from the checkout, set
+`NODRIX_PLAYWRIGHT_MODULE` to the absolute installed module directory.
+The local entrypoint uses the existing browser runtime; it does not
+install a browser or package. It closes the browser and signals the
+marker on completion/failure, retains result.json and screenshots when
+successful, and returns nonzero on browser failure. Keep the printed
+fixture and browser output. `NODRIX_TEST_NATIVE_PATH=1` with the same
+operational fixture (without the browser flag) verifies populated
+native evidence and comparison templates in EN/FA, not rendering in a
+real browser. A successful fixture exit alone is not browser
+visual/interaction acceptance. No production or installed Controller
+state is touched.
