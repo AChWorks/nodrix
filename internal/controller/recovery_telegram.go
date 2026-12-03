@@ -30,6 +30,8 @@ type TelegramBackupDestination struct {
 	ChatID                string
 	MessageThreadID       *int64
 	DirectMessagesTopicID *int64
+	MaxDocumentBytes      uint64 `json:"-"`
+	PartBytes             uint64 `json:"-"`
 }
 
 // The private attempt record retains the intended destination without a
@@ -184,7 +186,8 @@ func telegramReceiptMatches(d TelegramDestinationEvidence, a BackupArtifact, r *
 
 // sendTelegramBackup streams the actual opened, verified ordinary ZIP,
 // using standard multipart/sendDocument. No arbitrary application size
-// ceiling, buffering the file, automatic splitting, redirect or retry.
+// ceiling, buffering the file, redirect or retry. Multipart callers use
+// this same executor for each independently verified ZIP envelope.
 // The caller supplies the independently selected destination and has
 // already persisted the intent; after invocation a missing trustworthy
 // acknowledgement is uncertain, not proof that Telegram did not send.

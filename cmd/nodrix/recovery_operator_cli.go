@@ -25,6 +25,7 @@ const recoveryUsage = `NODRIX local recovery
   recovery node status  -artifact DIR [-client-cert PEM]
   recovery node prepare -config AGENT [-replacement AGENT] -controller-cert PEM -artifact DIR [-previous KEY] [-writer-generation KEY] [-controller-client-ca PEM] -confirm
   recovery node admit   -plan FILE -config CONTROLLER -artifact DIR -manifest-sha256 DIGEST -client-cert PEM [-registration FILE] -confirm
+  recovery merge   -archive NEW_ZIP -part ZIP [-part ZIP ...] [-archive-sha256 DIGEST]
   recovery backup  -config CONTROLLER -archive NEW_ZIP [-history-scope full_database|without_telemetry_history] [-references FILE]
 Options: -record PATH (default PLAN.restore), -scratch DIR (system default if omitted);
 plan: -daemon-uid UID, -psql PATH, -pg-restore PATH, -service NAME, -service-file PATH;
@@ -77,6 +78,9 @@ func runRecoveryCommand(ctx context.Context, args []string, in io.Reader, out, p
 	serviceFile := f.String("service-file", "", "native database service file")
 	scope := f.String("history-scope", "", "full_database or without_telemetry_history")
 	references := f.String("references", "", "optional private external reference declaration array")
+	var parts []string
+	f.Func("part", "selected local ZIP part (repeat for each part)", func(path string) error { parts = append(parts, path); return nil })
+	archiveDigest := f.String("archive-sha256", "", "optional independently known original archive SHA256")
 	if err := f.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -87,7 +91,20 @@ func runRecoveryCommand(ctx context.Context, args []string, in io.Reader, out, p
 		return operatorError("arguments", "unexpected recovery arguments; use recovery help")
 	}
 	rec := operatorRecordPath(*plan, *record)
+	if action != "merge" && (len(parts) != 0 || *archiveDigest != "") {
+		return operatorError("arguments", "part and archive-sha256 flags are for recovery merge")
+	}
 	switch action {
+	case "merge":
+		result, err := recovery.MergeParts(ctx, *archive, parts, recovery.ArchiveExpectation{SHA256: *archiveDigest})
+		if err != nil {
+			return err
+		}
+		return emitRecovery(out, struct {
+			State  string `json:"state"`
+			Bytes  uint64 `json:"bytes"`
+			SHA256 string `json:"sha256"`
+		}{"reassembled_verified", result.Bytes, result.SHA256})
 	case "plan":
 		var uid *uint32
 		if *daemon != "" {

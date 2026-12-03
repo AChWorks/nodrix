@@ -34,7 +34,7 @@ type TelegramBackupFile struct {
 }
 
 func TelegramFileFromDelivery(entry BackupDeliveryEntry) (TelegramBackupFile, error) {
-	if entry.State != DeliveryDelivered || entry.Intent == nil || entry.Completion == nil || entry.Completion.State != DeliveryDelivered ||
+	if entry.State != DeliveryDelivered || entry.Intent == nil || entry.Intent.Multipart != nil || entry.Completion == nil || entry.Completion.State != DeliveryDelivered ||
 		!validDeliveryIntent(*entry.Intent, entry.BackupID, entry.ID) ||
 		!validDeliveryCompletion(*entry.Completion, entry.ID, entry.Intent) {
 		return TelegramBackupFile{}, deliveryInvalid("a valid acknowledged delivery is required to derive the received file identity")

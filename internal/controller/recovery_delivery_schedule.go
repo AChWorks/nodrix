@@ -65,6 +65,9 @@ func (p BackupDeliveryPolicy) Selection() (BackupDeliverySelection, error) {
 	if p.ID == "" || p.ScheduleID == "" || p.Catalog == "" || p.CheckInterval <= 0 || p.RetryInterval < 0 || p.Timeout < 0 {
 		return BackupDeliverySelection{}, errors.New("backup delivery needs an ID, schedule, catalog, positive check interval and optional nonnegative retry interval and timeout")
 	}
+	if _, _, err := telegramMultipartSizes(p.Destination); err != nil {
+		return BackupDeliverySelection{}, err
+	}
 	_, destination, err := telegramRequestDestination(p.Destination)
 	if err != nil {
 		return BackupDeliverySelection{}, err
@@ -222,8 +225,21 @@ func sweepScheduledBackupDelivery(ctx context.Context, p BackupDeliveryPolicy, s
 			cancel()
 			continue
 		}
-		a, err := deliverCatalogBackup(attemptCtx, p.Catalog, b.ID, p.Destination, client,
-			&scheduledDeliveryAdmission{Selection: selection, ScheduleID: p.ScheduleID, Artifact: *b.Completion.Artifact})
+		admission := &scheduledDeliveryAdmission{Selection: selection, ScheduleID: p.ScheduleID, Artifact: *b.Completion.Artifact}
+		var a BackupDeliveryEntry
+		var resumeID string
+		for _, prior := range history.Attempts {
+			if prior.Intent != nil && prior.Intent.Multipart != nil && deliveryRelevant(prior, selection, *b.Completion.Artifact) &&
+				(prior.State == DeliveryNotStarted || prior.State == DeliveryRejected) {
+				resumeID = prior.ID
+				break
+			}
+		}
+		if resumeID != "" {
+			a, err = resumeMultipartBackupDelivery(attemptCtx, p.Catalog, b.ID, resumeID, p.Destination, client, admission)
+		} else {
+			a, err = deliverCatalogBackup(attemptCtx, p.Catalog, b.ID, p.Destination, client, admission)
+		}
 		cancel()
 		attrs := []any{"policy", p.ID, "backup_id", b.ID, "delivery_id", a.ID, "state", a.State}
 		if err != nil {

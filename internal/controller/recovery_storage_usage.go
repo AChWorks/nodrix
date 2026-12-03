@@ -65,6 +65,7 @@ const (
 	storageCatalogDirectory backupStorageDirectory = iota
 	storageBackupDirectory
 	storageDeliveryDirectory
+	storageMultipartPartDirectory
 	storageRetentionDirectory
 )
 
@@ -103,7 +104,14 @@ func backupStorageMember(dir backupStorageDirectory, name string) (backupStorage
 			return storageRecord, 0, true
 		}
 	case storageDeliveryDirectory:
+		if _, _, ok := parsePartAttemptName(name); ok {
+			return 0, storageMultipartPartDirectory, true
+		}
 		if name == deliveryIntentMember || name == deliverySelectionMember {
+			return storageRecord, 0, true
+		}
+	case storageMultipartPartDirectory:
+		if name == deliveryIntentMember {
 			return storageRecord, 0, true
 		}
 	case storageRetentionDirectory:
