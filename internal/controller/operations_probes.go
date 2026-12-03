@@ -199,14 +199,23 @@ func (s *Store) listAssociatedProbes(ctx context.Context, q ProbeQuery, associat
 		where += " AND probe_scope_keys IS NOT NULL"
 		add("probe_scope_keys @>", q.Filters.Keys())
 	}
-	var primary, additional string
+	var extraCTE, primaryPredicate, primaryKeys string
 	if association != nil {
-		// Seek separately through the legacy B-tree and the additional GIN
-		// keys. Do not make the common single-dependency catalog scan the
-		// entire history merely because a second branch has no matches.
-		args = append(args, depKeys, scopeKeys)
-		primary = " AND probe_dependency_key IS NOT NULL AND probe_dependency_key=ANY($" + strconv.Itoa(len(args)-1) + "::text[])"
-		additional = " AND probe_scope_keys IS NOT NULL AND probe_scope_keys && $" + strconv.Itoa(len(args)) + "::text[]"
+		// Scope membership in the additional GIN projection is discovered
+		// once per page. ORDER BY/LIMIT on an empty additional key can
+		// otherwise select a resource-index scan of the entire remaining
+		// history for *each* recursive seek.
+		args = append(args, scopeKeys)
+		extraCTE = "extra_matches AS MATERIALIZED (SELECT DISTINCT node,resource FROM telemetry_observations WHERE " + where +
+			" AND (node,resource)>($2,$3) AND probe_scope_keys IS NOT NULL AND probe_scope_keys && $" + strconv.Itoa(len(args)) + "::text[]), "
+		if len(depKeys) == 1 {
+			args = append(args, depKeys[0])
+			primaryPredicate = " AND probe_dependency_key=" + "$" + strconv.Itoa(len(args))
+		} else {
+			args = append(args, depKeys)
+			primaryKeys = "unnest($" + strconv.Itoa(len(args)) + "::text[]) AS d(key)"
+			primaryPredicate = " AND probe_dependency_key=d.key"
+		}
 	}
 	seek := func(after string) string {
 		base := "SELECT node,resource FROM telemetry_observations WHERE " + where + " AND (node,resource)>" + after
@@ -214,9 +223,14 @@ func (s *Store) listAssociatedProbes(ctx context.Context, q ProbeQuery, associat
 		if association == nil {
 			return base + tail
 		}
-		return "SELECT node,resource FROM ((" + base + primary + tail + ") UNION ALL (" + base + additional + tail + ")) candidates" + tail
+		primary := base + " AND probe_dependency_key IS NOT NULL" + primaryPredicate + tail
+		if primaryKeys != "" {
+			primary = "SELECT next.node,next.resource FROM " + primaryKeys + " CROSS JOIN LATERAL (" + primary + ") next" + tail
+		}
+		extra := "SELECT node,resource FROM extra_matches WHERE (node,resource)>" + after + tail
+		return "SELECT node,resource FROM ((" + primary + ") UNION ALL (" + extra + ")) candidates" + tail
 	}
-	statement := `WITH RECURSIVE page(node,resource,ordinal) AS (
+	statement := "WITH RECURSIVE " + extraCTE + `page(node,resource,ordinal) AS (
  SELECT first.node,first.resource,1::bigint FROM (` + seek("($2,$3)") + `) first
  UNION ALL
  SELECT next.node,next.resource,page.ordinal+1 FROM page
