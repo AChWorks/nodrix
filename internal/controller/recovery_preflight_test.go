@@ -39,6 +39,41 @@ func TestRestorePropertyObservation(t *testing.T) {
 	}
 }
 
+func TestRestoreLocaleProviderApplicability(t *testing.T) {
+	for _, tc := range []struct {
+		name, sourceProvider, targetProvider, sourceLocale, targetLocale, want string
+	}{
+		{"libc both absent", "c", "c", "", "", "not_applicable"},
+		{"legacy provider unknown", "", "c", "", "", "unknown"},
+		{"icu missing", "i", "i", "", "", "unknown"},
+		{"builtin missing", "b", "b", "", "", "unknown"},
+		{"different providers", "c", "i", "", "", "unknown"},
+		{"unexpected one-sided libc locale", "c", "c", "", "en-US", "unknown"},
+		{"different explicit locale", "i", "i", "en-US", "fr-FR", "different"},
+		{"equal explicit locale", "i", "i", "en-US", "en-US", "equal"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := compareRestoreProperties(
+				recovery.DatabaseProperties{LocaleProvider: tc.sourceProvider, Locale: tc.sourceLocale},
+				recovery.DatabaseProperties{LocaleProvider: tc.targetProvider, Locale: tc.targetLocale})
+			i := slices.IndexFunc(got, func(p RestoreProperty) bool { return p.Name == "locale" })
+			if i < 0 || got[i].State != tc.want {
+				t.Fatalf("incorrect locale observation: %+v; want %s", got, tc.want)
+			}
+		})
+	}
+	// A non-applicable provider locale never hides other property differences.
+	got := compareRestoreProperties(
+		recovery.DatabaseProperties{LocaleProvider: "c", Collation: "C", CType: "C"},
+		recovery.DatabaseProperties{LocaleProvider: "c", Collation: "en_US.UTF-8", CType: "en_US.UTF-8"})
+	for _, name := range []string{"collation", "ctype"} {
+		i := slices.IndexFunc(got, func(p RestoreProperty) bool { return p.Name == name })
+		if i < 0 || got[i].State != "different" {
+			t.Fatal("libc collation difference lost", name)
+		}
+	}
+}
+
 func TestRestorePreviewInspectsBeforeConnect(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "damaged.zip")
 	if err := os.WriteFile(path, []byte("not a recovery artifact"), 0600); err != nil {

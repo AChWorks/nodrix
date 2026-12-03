@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"net"
+	"os"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
@@ -301,6 +302,11 @@ func (r *recoveryReconciliation) deploymentFindings(in recoveryReconciliationInp
 	} else {
 		state, err := localapi.InspectSocketPath(in.Binding.Socket, *in.DaemonUID)
 		switch {
+		case errors.Is(err, os.ErrNotExist):
+			// InspectSocketPath reports an absent socket separately when its
+			// parent exists. A missing parent is a deployment preparation
+			// observation, not proof of incorrect socket permissions.
+			r.finding("unix_socket", "parent_absent", "Socket parent is absent; prepare it with the selected service manager or operator, then verify ownership and permissions before activation.", diagnostic.Wrap("recovery.reconcile.socket", err))
 		case err != nil:
 			r.finding("unix_socket", "failed", "Check the destination socket path, parent, ownership and permissions under the intended daemon identity.", diagnostic.Wrap("recovery.reconcile.socket", err))
 		case state == localapi.SocketForeign:
