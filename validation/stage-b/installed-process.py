@@ -781,8 +781,10 @@ OR s.retained_head_sha256 IS DISTINCT FROM o.payload_sha256"""))
                             return record.get("request_id")
                 rejected_id = wait("actual same-kind rejection diagnostic", lambda: diagnosed(agent_offset))
                 assert any(record.get("request_id") == rejected_id and record.get("status") == 422 and
-                           record.get("stage") == "telemetry.validate_observation" and
-                           record.get("route") == "POST /v1/telemetry"
+                           record.get("stage", "").split("/", 1)[0] == "telemetry.validate_observation" and
+                           record.get("route") == "POST /v1/telemetry" and
+                           record.get("node") == a and record.get("stream") == pending_stream and
+                           record.get("sequence") == head_seq
                            for record in log_after("controller", controller_offset))
                 pending_path = root / f"{a}.db.telemetry"
                 exact_pending = pending_publication(pending_path)
