@@ -12,6 +12,19 @@ non-interactive commands. The latter report a structured JSON result on stdout
 when an observation is available and actionable diagnostics on stderr.
 A nonzero exit is not evidence that a native or binding effect rolled back.
 
+## Practical recovery policy
+
+Choose an ordinary maintenance window when required. Manual protected archive
+transfer, destination preparation, configuration and service management are
+supported operator steps. No inter-host automation or automatic failover is
+required. Preserve writer isolation and native data integrity throughout the
+transition. A planned interruption is acceptable; prove recovered management
+and representative native service operation afterwards, rather than requiring
+continuous payload traffic or simultaneous handover of every Agent. An Agent
+that cannot be reached remains explicitly unresolved until independently
+reconciled. This does not replace independent outage-resilience/failover
+requirements.
+
 ## 1. Select and preserve the source
 
 - Select the actual source configuration and use a compatible initialized
@@ -76,7 +89,15 @@ Prepare an independently selected compatible PostgreSQL destination (normally a
 separate database/host for migration), native clients, actual database role and
 authentication, deployment configuration, protected certificate and key and
 trust roots. Review missing/changed roles, tablespaces, extensions, native
-credentials, provider and CA-signing dependencies where applicable. Use the same
+credentials, provider and CA-signing dependencies where applicable. A
+provider-specific locale reported as `not_applicable` for two observed libc
+databases is normal: compare their LC_COLLATE and LC_CTYPE instead
+([PostgreSQL catalog semantics](https://www.postgresql.org/docs/17/catalog-pg-database.html)).
+An absent socket parent (`parent_absent`) may be normal before first service
+start; prepare the actual daemon-owned directory through the service manager
+(e.g. the packaged systemd RuntimeDirectory) or an appropriate operator
+step. Verify ownership/permissions and the actual socket after preparation;
+do not ignore foreign or insecure paths. Use the same
 data epoch; select a fresh management writer key. Browser/dashboard certificates
 are independent. Do not derive destination credentials, listeners or paths
 from the archived configuration automatically.

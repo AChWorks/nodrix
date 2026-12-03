@@ -50,6 +50,65 @@ func TestRecoveryCatalogExtensionSchema(t *testing.T) {
 	recoveryFindingFor(t, r, "database_catalog", "observed")
 }
 
+func TestRecoveryCatalogPropertyApplicability(t *testing.T) {
+	for _, tc := range []struct{ state, want string }{
+		{"not_applicable", "observed"},
+		{"unknown", "reconciliation_required"},
+		{"different", "reconciliation_required"},
+	} {
+		t.Run(tc.state, func(t *testing.T) {
+			r := recoveryReconciliation{
+				Source:             recovery.Manifest{Snapshot: recovery.Snapshot{Dependencies: &recovery.DependencyInventory{Catalog: &recovery.DatabaseCatalog{}}}},
+				SourceCatalogState: "observed",
+				Target:             &controller.RestoreTarget{},
+				Properties:         []controller.RestoreProperty{{Name: "locale", State: tc.state}},
+			}
+			r.catalogFindings()
+			recoveryFindingFor(t, r, "database_catalog", tc.want)
+		})
+	}
+}
+
+func TestRecoverySocketParentPreparation(t *testing.T) {
+	dir := t.TempDir()
+	parent := filepath.Join(dir, "runtime")
+	socket := filepath.Join(parent, "api.sock")
+	uid := uint32(os.Geteuid())
+	in := recoveryReconciliationInput{
+		Binding:   &controllerRestoreBinding{Socket: socket},
+		DaemonUID: &uid,
+	}
+	var r recoveryReconciliation
+	r.deploymentFindings(in)
+	f := recoveryFindingFor(t, r, "unix_socket", "parent_absent")
+	if f.Stage != "recovery.reconcile.socket" || !strings.Contains(f.Action, "before activation") {
+		t.Fatal("missing parent diagnostic or preparation guidance", f)
+	}
+	if _, err := os.Lstat(parent); !os.IsNotExist(err) {
+		t.Fatal("preview modified missing directory", err)
+	}
+	if err := os.Mkdir(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	r.Findings = nil
+	r.deploymentFindings(in)
+	recoveryFindingFor(t, r, "unix_socket", "absent")
+	if err := os.Chmod(parent, 0777); err != nil {
+		t.Fatal(err)
+	}
+	r.Findings = nil
+	r.deploymentFindings(in)
+	recoveryFindingFor(t, r, "unix_socket", "failed")
+	if err := os.Chmod(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	other := uid + 1
+	in.DaemonUID = &other
+	r.Findings = nil
+	r.deploymentFindings(in)
+	recoveryFindingFor(t, r, "unix_socket", "failed")
+}
+
 func TestRecoveryClusterFindingPrivilegeEvidence(t *testing.T) {
 	no := false
 	owner := "fixture"

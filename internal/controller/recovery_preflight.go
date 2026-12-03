@@ -133,6 +133,12 @@ func compareRestoreProperties(source, target recovery.DatabaseProperties) []Rest
 	}
 	for i := range out {
 		switch {
+		// PostgreSQL stores no provider-specific locale for libc; LC_COLLATE
+		// and LC_CTYPE are observed separately. Do not turn an expected
+		// absence into missing compatibility evidence.
+		case out[i].Name == "locale" && source.LocaleProvider == "c" && target.LocaleProvider == "c" &&
+			out[i].Source == "" && out[i].Target == "":
+			out[i].State = "not_applicable"
 		case out[i].Source == "" || out[i].Target == "":
 			out[i].State = "unknown"
 		case out[i].Source == out[i].Target:
