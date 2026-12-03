@@ -1,6 +1,24 @@
 package main
 
 var panelProbeMessages = map[string][2]string{
+	"probe_composition":                       {"Native dependency records", "سوابق وابستگی‌های بومی"},
+	"probe_composition_exact_records":         {"All declared component revisions match present management records.", "نسخهٔ تمام اجزای اعلام‌شده با سوابق موجود مدیریتی مطابق است."},
+	"probe_composition_partial_records":       {"Only some declared component revisions match present records.", "فقط نسخهٔ بعضی اجزای اعلام‌شده با سوابق موجود مطابق است."},
+	"probe_composition_unresolved":            {"No declared component has an exact present record.", "هیچ جزء اعلام‌شده سابقهٔ موجود و دقیق ندارد."},
+	"probe_component_exact_present_record":    {"Exact present record", "سابقهٔ موجود و دقیق"},
+	"probe_component_not_recorded":            {"No management record", "فاقد سابقهٔ مدیریتی"},
+	"probe_component_different_epoch":         {"Different epoch", "Epoch متفاوت"},
+	"probe_component_node_unknown":            {"Unknown node", "نود ناشناخته"},
+	"probe_component_node_inactive":           {"Inactive node", "نود غیرفعال"},
+	"probe_component_different_fence":         {"Authority fence changed", "Fence مالکیت تغییر کرده"},
+	"probe_component_different_revision":      {"Revision changed", "نسخه تغییر کرده"},
+	"probe_component_recorded_absent":         {"Recorded absent", "طبق سابقه موجود نیست"},
+	"probe_component_local_authority_unknown": {"Local authority; current record unknown", "مالکیت محلی؛ سابقهٔ فعلی نامعلوم"},
+	"probe_add_dependency":                    {"Add component", "افزودن جزء وابستگی"},
+	"probe_remove_dependency":                 {"Remove component", "حذف جزء وابستگی"},
+	"probe_dependency_component":              {"Additional component", "جزء وابستگی دیگر"},
+	"probe_correlation_declared_partial":      {"Partial declared association", "ارتباط اعلام‌شدهٔ جزئی"},
+
 	"probe_node_inactive":           {"Node is not active for this writer", "نود برای Writer فعلی فعال نیست"},
 	"probe_definitions":             {"Probe definitions", "تعریف آزمون‌ها"},
 	"probe_definition":              {"Probe definition", "تعریف آزمون"},

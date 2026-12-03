@@ -25,6 +25,7 @@ type panelOperations struct {
 	ProbeDefinition                             *controller.ProbeDefinitionRow
 	ProbeActions                                []panelProbeAction
 	ProbeEditing                                bool
+	ProbeDependencyRows                         []map[string]string
 	ProbePage                                   *controller.ProbePage
 	Probe                                       *controller.ProbeReport
 	Doctor                                      *controller.DoctorReport

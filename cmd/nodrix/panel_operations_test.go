@@ -520,6 +520,9 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	ticket, err := store.Poll(ctx, node, protocol.PollRequest{Version: protocol.Version, Node: node, Epoch: epoch, WriterGeneration: inv.WriterGeneration, ConfiguredAdapters: []string{}, ProbeControl: true, ProbeCatalog: true})
 	must(err)
 	def := protocol.ProbeDefinition{Spec: protocol.NativeProbeSpec{ID: "panel-local-probe", Kind: "tcp", Layer: "endpoint", Address: "127.0.0.1", Port: 443}, Interval: "30s", Paused: true}
+	def.Spec.Dependency = &dep
+	missingDependency := protocol.ProbeDependency{Node: "fixture-node-missing", Epoch: epoch, Resource: "route:missing", Fence: 0, SpecSHA256: protocol.Digest([]byte("missing"))}
+	def.Spec.Dependencies = []protocol.ProbeDependency{missingDependency}
 	report := protocol.ProbeCatalog{Version: protocol.Version, Node: node, Epoch: epoch, WriterGeneration: inv.WriterGeneration, Known: true, Definitions: []protocol.ProbeConfiguration{{ID: def.Spec.ID, State: "local", Local: &def, Effective: &def}}}
 	_, err = store.AcceptProbeCatalog(ctx, node, protocol.ProbeCatalogPublication{PollSequence: ticket.ProbeCatalogSequence, Catalog: report})
 	must(err)
@@ -529,6 +532,14 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	requirePanelText(t, detail, "اجرای فوری")
 	requirePanelText(t, detail, "زمان‌بندی متوقف")
 	requirePanelText(t, detail, def.Digest())
+	composition, err := store.ReadProbeDefinition(ctx, node, def.Spec.ID)
+	must(err)
+	if composition.Composition == nil || composition.Composition.State != "partial_records" || len(composition.Composition.Components) != 2 || composition.Composition.Components[0].State != "exact_present_record" || composition.Composition.Components[1].State != "node_unknown" {
+		t.Fatal("composition records", composition.Composition)
+	}
+	requirePanelText(t, detail, "فقط نسخهٔ بعضی")
+	requirePanelText(t, detail, "fixture-node-missing")
+
 	var measure protocol.Command
 	must(json.Unmarshal([]byte(opsValue(t, detail, "prepared")), &measure))
 	if measure.Action != "measure" || measure.PreviousProbeRevision != def.Digest() {
@@ -549,19 +560,27 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	// Invalid input must remain editable in both locales.
 	createForm := p.get(probeDefinitionsPath+"/new?node="+node+"&lang=en", 200)
 	probeForm := url.Values{"draft_id": {opsValue(t, createForm, "draft_id")}, "node": {node}, "instance": {"panel-managed-probe"}, "probe_kind": {"tcp"}, "probe_layer": {"endpoint"}, "probe_address": {"127.0.0.1"}, "probe_port": {"invalid"}, "probe_interval": {"45s"}}
+	probeForm.Set("extra_dependency_node", missingDependency.Node)
+	probeForm.Set("extra_dependency_epoch", missingDependency.Epoch)
+	probeForm.Set("extra_dependency_resource", missingDependency.Resource)
+	probeForm.Set("extra_dependency_fence", "0")
+	probeForm.Set("extra_dependency_digest", missingDependency.SpecSHA256)
 	invalidForm, _ := p.post(probeDefinitionsPath+"/preview", probeForm, 422)
 	requirePanelText(t, invalidForm, "invalid")
-	requirePanelText(t, switchFixtureView(t, p, invalidForm, "fa", 422), "panel-managed-probe")
+	recoveredProbeForm := switchFixtureView(t, p, invalidForm, "fa", 422)
+	requirePanelText(t, recoveredProbeForm, "panel-managed-probe")
+	requirePanelText(t, recoveredProbeForm, missingDependency.SpecSHA256)
 	probeForm.Set("probe_port", "443")
 	preview, _ := p.post(probeDefinitionsPath+"/preview", probeForm, 200)
 	var create protocol.Command
 	must(json.Unmarshal([]byte(opsValue(t, preview, "prepared")), &create))
-	if create.Resource.Probe == nil || create.Resource.Probe.Interval != "45s" {
+	if create.Resource.Probe == nil || create.Resource.Probe.Interval != "45s" || len(create.Resource.Probe.Spec.Dependencies) != 1 || create.Resource.Probe.Spec.Dependencies[0] != missingDependency {
 		t.Fatal("structured probe form lost values")
 	}
 	_, loc = p.post("/operations/submit", url.Values{"prepared": {opsValue(t, preview, "prepared")}, "signature": {opsValue(t, preview, "signature")}, "confirm": {"yes"}}, 303)
 	requirePanelText(t, p.get(loc+"?lang=en", 200), "panel-managed-probe")
 	requirePanelText(t, p.get(probeDefinitionURL(node, "panel-managed-probe")+"?lang=en", 200), "Not in last report")
+	t.Log("NATIVE_PROBE_COMPOSITION_WORKSPACE_PASS exact and missing management records; structured additional dependency form and error recovery")
 	t.Log("NATIVE_PROBE_DEFINITION_WORKSPACE_PASS structured bilingual definition form, exact selected local-only revision, queued Run now, cancellation intent, failed-input language recovery and independent unknown/desired records")
 
 	requirePanelText(t, p.get("/operations?state=uncertain", 200), "fixture-uncertain")

@@ -2,7 +2,9 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
@@ -43,6 +45,7 @@ type BackhaulMonitoringQuery struct {
 	Links         []evidence.RuntimeExpectation
 	Path          *MonitoringPath
 	ExactPeer     *ExactPeerQuery
+	RelatedProbes *ProbeQuery
 }
 
 type MonitoredNode struct {
@@ -82,6 +85,7 @@ type BackhaulMonitoringReport struct {
 	Path                                              *MonitoredPath
 	Consistency, ContinuityState                      string
 	ExactPeer                                         *ExactPeerAssessment
+	RelatedProbes                                     *ProbePage
 }
 
 func (q BackhaulMonitoringQuery) validate(epoch string) (evidence.ServiceScope, error) {
@@ -330,6 +334,29 @@ func (s *Store) ReadBackhaulMonitoring(ctx context.Context, q BackhaulMonitoring
 			return out, diagnostic.Wrap("service_monitor.link_runtime", err)
 		}
 		out.Links = append(out.Links, r)
+	}
+	if q.RelatedProbes != nil {
+		composition := ProbeAssociationScope{
+			Service:      &protocol.ProbeObjectRef{ID: scope.ID, Revision: strconv.FormatUint(scope.Revision, 10)},
+			Dependencies: []protocol.ProbeDependency{evidence.DependencyFor(scope.Server), evidence.DependencyFor(scope.Client)},
+		}
+		for _, v := range q.Links {
+			composition.Dependencies = append(composition.Dependencies, evidence.DependencyFor(v))
+		}
+		if q.Path != nil {
+			composition.Path = &protocol.ProbeObjectRef{ID: q.Path.Pair.ID, Revision: strconv.FormatUint(q.Path.Pair.Revision, 10)}
+			for _, r := range []evidence.DirectedRouteIntent{q.Path.Pair.AtoB, q.Path.Pair.BtoA} {
+				raw, _ := json.Marshal(r.Resource)
+				composition.Dependencies = append(composition.Dependencies, protocol.ProbeDependency{Node: r.Node.Node, Epoch: r.Node.Epoch, Resource: r.Resource.Key(), Fence: r.Fence, SpecSHA256: protocol.Digest(raw)})
+			}
+		}
+		query := *q.RelatedProbes
+		query.Policy = DiscoveryPolicy{SourceMaxAge: q.SourceMaxAge, ReceiptMaxAge: q.ReceiptMaxAge, ContactMaxAge: q.ManagementMaxAge}
+		page, e := s.ReadAssociatedProbes(ctx, query, composition)
+		if e != nil {
+			return out, diagnostic.Wrap("service_monitor.related_probes", e)
+		}
+		out.RelatedProbes = &page
 	}
 	return out, ctx.Err()
 }

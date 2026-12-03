@@ -45,7 +45,7 @@ func (p *panel) prepareLanguageView(r *http.Request, v *panelPage, status int) {
 		// list readback (for inspection failures). Never embed raw telemetry,
 		// job receipts, policy configuration, or protected credentials.
 		ops = &panelOperations{
-			ProbeEditing: o.ProbeEditing, Form: o.Form, Engine: o.Engine, Resource: o.Resource, Node: o.Node,
+			ProbeEditing: o.ProbeEditing, ProbeDependencyRows: o.ProbeDependencyRows, Form: o.Form, Engine: o.Engine, Resource: o.Resource, Node: o.Node,
 			Prepared: o.Prepared, PreparedJSON: o.PreparedJSON, Signature: o.Signature, ResourceJSON: o.ResourceJSON,
 			DraftID: o.DraftID, SubmissionOutcome: o.SubmissionOutcome,
 			InspectSelection: o.InspectSelection, InspectRetry: o.InspectRetry,

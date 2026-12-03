@@ -150,8 +150,9 @@ func newPanelTemplate() (*template.Template, error) {
 		"probeProtocolFields": func() []string {
 			return []string{"probe_target_id", "probe_bind_address", "probe_interface", "probe_host", "probe_http_path", "probe_expected_status", "probe_dns_query"}
 		},
-		"probeSourceFields": func() []string { return []string{"source_group", "source_country", "source_network", "source_asn"} },
-		"probeTargetFields": func() []string { return []string{"target_group", "target_country", "target_network", "target_asn"} },
+		"probeSourceFields":     func() []string { return []string{"source_group", "source_country", "source_network", "source_asn"} },
+		"probeTargetFields":     func() []string { return []string{"target_group", "target_country", "target_network", "target_asn"} },
+		"extraDependencyFields": func() []string { return additionalDependencyFields },
 		"probeDependencyFields": func() []string {
 			return []string{"service_id", "service_revision", "path_id", "path_revision", "dependency_node", "dependency_epoch", "dependency_resource", "dependency_fence", "dependency_digest"}
 		},

@@ -22,7 +22,11 @@ func (s *Syncer) publishProbeCatalog(ctx context.Context, ticket probeCatalogTic
 		return nil
 	}
 	version := s.j.probeChange.Load()
-	if proof := s.catalogProof.Load(); proof != nil && proof.version == version && proof.digest == ticket.digest {
+	// A nonempty digest is an already committed confirmation for
+	// this ticket. If configuration changed after polling, the next
+	// unconfirmed ticket publishes the new snapshot instead of rewriting
+	// the confirmed sequence.
+	if ticket.digest != "" {
 		return nil
 	}
 	cfg := s.j.probeControl.Load()
@@ -41,7 +45,7 @@ func (s *Syncer) publishProbeCatalog(ctx context.Context, ticket probeCatalogTic
 		return err
 	}
 	digest := c.Digest()
-	if digest != ticket.digest {
+	{
 		var ack struct {
 			Digest string `json:"digest"`
 		}

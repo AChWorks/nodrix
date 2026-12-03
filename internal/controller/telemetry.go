@@ -48,7 +48,7 @@ func (s *Store) AcceptTelemetry(ctx context.Context, node string, p protocol.Tel
 			var sample evidence.ProbeEvidence
 			sample, shapeErr = evidence.DecodeProbeEvidence(p.Observation)
 			if shapeErr == nil {
-				probeScopeKeys = sample.Spec.Filters().Keys()
+				probeScopeKeys = sample.Spec.RetainedScopeKeys()
 				if sample.Spec.Dependency != nil {
 					probeDependencyKey = sample.Spec.Dependency.Key()
 				}

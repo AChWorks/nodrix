@@ -59,12 +59,24 @@ func testProbeCatalogMTLS(t *testing.T, ctx context.Context, s *controller.Store
 		t.Fatal(err)
 	}
 	old := protocol.ProbeCatalog{Version: protocol.Version, Node: b.id, Epoch: b.j.epoch, WriterGeneration: b.j.writerGeneration, Known: true, Definitions: defs}
+	// A newer unchanged-digest confirmation is itself an accepted
+	// snapshot. An in-flight, unconfirmed older ticket must not overwrite it.
+	pending, err := s.Poll(ctx, b.id, protocol.PollRequest{Version: protocol.Version, Node: b.id, Epoch: b.j.epoch, WriterGeneration: b.j.writerGeneration, ConfiguredAdapters: []string{}, ProbeCatalog: true})
+	if err != nil || pending.ProbeCatalogDigest != "" {
+		t.Fatal("unconfirmed ticket", pending, err)
+	}
 	same := cycle()
 	if same.digest != old.Digest() {
 		t.Fatal("digest not confirmed", same)
 	}
 	if err = b.sync.publishProbeCatalog(ctx, same); err != nil {
 		t.Fatal(err)
+	}
+	var lateAck any
+	late := old
+	late.Definitions = []protocol.ProbeConfiguration{}
+	if err = b.sync.request(ctx, "POST", "/v1/probe-catalog", protocol.ProbeCatalogPublication{PollSequence: pending.ProbeCatalogSequence, Catalog: late}, &lateAck); !errors.Is(err, httpStatus(409)) {
+		t.Fatal("older changed snapshot overwrote newer confirmation", err)
 	}
 	row, err = s.ReadProbeDefinition(ctx, b.id, def.Spec.ID)
 	if err != nil || row.ReportAt == nil {

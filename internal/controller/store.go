@@ -301,8 +301,9 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 		// Issue an ordered snapshot ticket without waiting for optional catalog
 		// acquisition. A small digest confirmation refreshes unchanged reports.
 		e = tx.QueryRow(ctx, `UPDATE nodes SET probe_catalog_poll=probe_catalog_poll+1,
-  probe_catalog_at=CASE WHEN probe_catalog_digest=$2 AND $2<>'' AND coalesce(probe_catalog->>'writer_generation','')=$3 THEN clock_timestamp() ELSE probe_catalog_at END
-  WHERE id=$1 RETURNING probe_catalog_poll,CASE WHEN coalesce(probe_catalog->>'writer_generation','')=$3 THEN probe_catalog_digest ELSE '' END`, node, report.ProbeCatalogDigest, s.writerGeneration).Scan(&result.ProbeCatalogSequence, &result.ProbeCatalogDigest)
+  probe_catalog_at=CASE WHEN probe_catalog_digest=$2 AND $2<>'' AND coalesce(probe_catalog->>'writer_generation','')=$3 THEN clock_timestamp() ELSE probe_catalog_at END,
+  probe_catalog_seq=CASE WHEN probe_catalog_digest=$2 AND $2<>'' AND coalesce(probe_catalog->>'writer_generation','')=$3 THEN probe_catalog_poll+1 ELSE probe_catalog_seq END
+  WHERE id=$1 RETURNING probe_catalog_poll,CASE WHEN probe_catalog_digest=$2 AND $2<>'' AND coalesce(probe_catalog->>'writer_generation','')=$3 THEN probe_catalog_digest ELSE '' END`, node, report.ProbeCatalogDigest, s.writerGeneration).Scan(&result.ProbeCatalogSequence, &result.ProbeCatalogDigest)
 		if e != nil {
 			return result, diagnostic.Wrap("poll.probe_catalog_ticket", e)
 		}

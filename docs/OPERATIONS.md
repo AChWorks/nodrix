@@ -254,10 +254,27 @@ nodrix ops -socket /run/nodrix-controller/api.sock -node NODE probe-definitions
 nodrix ops -socket /run/nodrix-controller/api.sock -node NODE -id site-a-to-b probe-definition
 ```
 
-Composed service/path dependency lifecycle, external probe providers,
-dedicated path/MTU/throughput qualification, alert policy, automatic failover
-and PasarGuard integration remain separate work. Declared references do not
-prove the realized data path.
+A definition may declare service/path identity and revision, a legacy
+single native `dependency`, and any additional exact `dependencies` (STL,
+Backhaul and directed route resources). Component identities bind node,
+epoch, resource, fence and specification digest. The structured form uses
+the same typed contract. Duplicate or competing revisions for one
+component are invalid; missing and retired records do not block measuring
+an otherwise valid definition. Definition detail compares each declaration
+to current-fence management records in one snapshot; central verified
+mutations supersede earlier returned state at the same fence. Local
+authority and missing records remain unknown. The existing Backhaul
+monitoring consumer optionally accepts `RelatedProbes` (a paged ProbeQuery)
+and derives the selected service/path and native component scope from its
+actual typed intent. Selected retained observations can match all, some,
+or no declared components; a changed revision remains distinct from an
+older matching observation. This is declaration/record correlation only:
+no path traversal, runtime health, simultaneous acquisition or workload
+delivery is inferred.
+
+External probe providers, dedicated path/MTU/throughput qualification,
+alert policy, automatic failover and PasarGuard integration remain separate
+work.
 
 The same native owner socket supports structured CLI (JSON stdout, errors on
 stderr/nonzero exit, native typed JSON stdin for writes). Select the actual

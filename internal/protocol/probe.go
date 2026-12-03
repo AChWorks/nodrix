@@ -42,28 +42,60 @@ func (d ProbeDependency) Key() string {
 	return Digest(raw)
 }
 
+// NativeDependencies preserves the legacy single binding and extends it
+// with independently exact components. The order is declarative, not a
+// measured traversal, and distinct components can belong to many nodes.
+func (p NativeProbeSpec) NativeDependencies() []ProbeDependency {
+	out := make([]ProbeDependency, 0, len(p.Dependencies)+1)
+	if p.Dependency != nil {
+		out = append(out, *p.Dependency)
+	}
+	return append(out, p.Dependencies...)
+}
+func (d ProbeDependency) Validate() error {
+	if !ValidID(d.Node) || !ValidID(d.Epoch) || d.Fence < 0 || !ValidDigest(d.SpecSHA256) ||
+		!slices.Contains([]string{TelemetrySTL, TelemetryBackhaul, TelemetryRoute}, TelemetryKind(d.Resource)) {
+		return errors.New("exact native resource dependency required")
+	}
+	return nil
+}
+func (d ProbeDependency) ScopeKey() string { return "dependency:" + d.Key() }
+func (p NativeProbeSpec) HasDependency(d ProbeDependency) bool {
+	return (p.Dependency != nil && *p.Dependency == d) || slices.Contains(p.Dependencies, d)
+}
+func (p NativeProbeSpec) RetainedScopeKeys() []string {
+	keys := p.Filters().Keys()
+	// The primary binding already has its own indexed column. Retain
+	// that layout and project only additional bindings into the GIN index.
+	for _, d := range p.Dependencies {
+		keys = append(keys, d.ScopeKey())
+	}
+	return keys
+}
+
 // NativeProbeSpec is an explicit measurement intent. Address is a numeric
 // endpoint; Host is the DNS question or optional HTTP Host/TLS identity,
 // never a second implicitly resolved destination. No credential-bearing
 // URL, response body or client secrets are part of this observation.
 type NativeProbeSpec struct {
-	ID             string           `json:"id"`
-	TargetID       string           `json:"target_id,omitempty"`
-	Kind           string           `json:"kind"`
-	Layer          string           `json:"layer"`
-	Address        string           `json:"address"`
-	Port           uint16           `json:"port,omitempty"`
-	BindAddress    string           `json:"bind_address,omitempty"`
-	Interface      string           `json:"interface,omitempty"`
-	Host           string           `json:"host,omitempty"`
-	Path           string           `json:"http_path,omitempty"`
-	ExpectedStatus int              `json:"expected_status,omitempty"`
-	DNSQuery       string           `json:"dns_query,omitempty"`
-	SourceLocation ProbeLocation    `json:"source_location"`
-	TargetLocation ProbeLocation    `json:"target_location"`
-	Service        *ProbeObjectRef  `json:"service,omitempty"`
-	PathRef        *ProbeObjectRef  `json:"path,omitempty"`
-	Dependency     *ProbeDependency `json:"dependency,omitempty"`
+	ID             string            `json:"id"`
+	TargetID       string            `json:"target_id,omitempty"`
+	Kind           string            `json:"kind"`
+	Layer          string            `json:"layer"`
+	Address        string            `json:"address"`
+	Port           uint16            `json:"port,omitempty"`
+	BindAddress    string            `json:"bind_address,omitempty"`
+	Interface      string            `json:"interface,omitempty"`
+	Host           string            `json:"host,omitempty"`
+	Path           string            `json:"http_path,omitempty"`
+	ExpectedStatus int               `json:"expected_status,omitempty"`
+	DNSQuery       string            `json:"dns_query,omitempty"`
+	SourceLocation ProbeLocation     `json:"source_location"`
+	TargetLocation ProbeLocation     `json:"target_location"`
+	Service        *ProbeObjectRef   `json:"service,omitempty"`
+	PathRef        *ProbeObjectRef   `json:"path,omitempty"`
+	Dependency     *ProbeDependency  `json:"dependency,omitempty"`
+	Dependencies   []ProbeDependency `json:"dependencies,omitempty"`
 }
 
 func ParseProbeAddress(s string) (netip.Addr, error) {
@@ -137,11 +169,16 @@ func (p NativeProbeSpec) Validate() error {
 			return errors.New("declared object identity and revision required")
 		}
 	}
-	if d := p.Dependency; d != nil {
-		if !ValidID(d.Node) || !ValidID(d.Epoch) || d.Fence < 0 || !ValidDigest(d.SpecSHA256) ||
-			!slices.Contains([]string{TelemetrySTL, TelemetryBackhaul}, TelemetryKind(d.Resource)) {
-			return errors.New("exact native resource dependency required")
+	seen := map[[3]string]bool{}
+	for _, d := range p.NativeDependencies() {
+		if err := d.Validate(); err != nil {
+			return err
 		}
+		key := [3]string{d.Node, d.Epoch, d.Resource}
+		if seen[key] {
+			return errors.New("duplicate or competing revisions for a native dependency")
+		}
+		seen[key] = true
 	}
 	return nil
 }
@@ -154,6 +191,7 @@ func (p NativeProbeSpec) Clone() NativeProbeSpec {
 	p.Service = copyProbeValue(p.Service)
 	p.PathRef = copyProbeValue(p.PathRef)
 	p.Dependency = copyProbeValue(p.Dependency)
+	p.Dependencies = slices.Clone(p.Dependencies)
 	return p
 }
 

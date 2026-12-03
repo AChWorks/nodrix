@@ -33,6 +33,7 @@ type ProbeDefinitionRow struct {
 	Returned          *ProbeIntent                 `json:"returned,omitempty"`
 	LatestConfig      *Job                         `json:"latest_config,omitempty"`
 	LatestMeasurement *Job                         `json:"latest_measurement,omitempty"`
+	Composition       *ProbeCompositionReport      `json:"composition,omitempty"`
 }
 
 func (v ProbeDefinitionRow) ReportState() string {
@@ -48,6 +49,22 @@ func (v ProbeDefinitionRow) ReportState() string {
 	return v.Actual.State
 }
 
+// A central verified mutation at the current fence supersedes the
+// earlier returned state. Never prefer a stale return over a newer
+// verified central configuration. Agent reports remain independent.
+func (v ProbeDefinitionRow) currentRecord() *ProbeIntent {
+	if v.LocalAuthority {
+		return nil
+	}
+	if v.Desired != nil && v.Desired.Fence == v.Fence {
+		return v.Desired
+	}
+	if v.Returned != nil && v.Returned.Fence == v.Fence {
+		return v.Returned
+	}
+	return nil
+}
+
 // The recorded configuration used by the owner form is always explicit.
 // Never promote an observation or queued job into an applied definition.
 func (v ProbeDefinitionRow) SelectedDefinition() *protocol.ProbeDefinition {
@@ -57,11 +74,8 @@ func (v ProbeDefinitionRow) SelectedDefinition() *protocol.ProbeDefinition {
 	if v.ReportKnown != nil && *v.ReportKnown {
 		return nil
 	}
-	if v.Returned != nil && v.Returned.Present && v.Returned.Fence == v.Fence {
-		return &v.Returned.Definition
-	}
-	if v.Desired != nil && v.Desired.Present && v.Desired.Fence == v.Fence {
-		return &v.Desired.Definition
+	if r := v.currentRecord(); r != nil && r.Present {
+		return &r.Definition
 	}
 	return nil
 }
@@ -72,11 +86,8 @@ func (v ProbeDefinitionRow) SelectedRevision() string {
 	if v.ReportKnown != nil && *v.ReportKnown {
 		return ""
 	}
-	if v.Returned != nil && v.Returned.Present && v.Returned.Fence == v.Fence {
-		return v.Returned.Revision
-	}
-	if v.Desired != nil && v.Desired.Present && v.Desired.Fence == v.Fence {
-		return v.Desired.Revision
+	if r := v.currentRecord(); r != nil && r.Present {
+		return r.Revision
 	}
 	return ""
 }
@@ -84,11 +95,8 @@ func (v ProbeDefinitionRow) PreviousRevision() string {
 	if v.Actual != nil {
 		return v.Actual.Revision
 	}
-	if v.Returned != nil && v.Returned.Fence == v.Fence {
-		return v.Returned.Revision
-	}
-	if v.Desired != nil && v.Desired.Fence == v.Fence {
-		return v.Desired.Revision
+	if r := v.currentRecord(); r != nil {
+		return r.Revision
 	}
 	return ""
 }
@@ -199,7 +207,7 @@ func (s *Store) ReadProbeDefinition(ctx context.Context, node, id string) (Probe
 	if !protocol.ValidID(node) || !protocol.ValidID(id) {
 		return ProbeDefinitionRow{}, ErrBrowseQuery
 	}
-	tx, _, err := beginBrowse(ctx, s)
+	tx, at, err := beginBrowse(ctx, s)
 	if err != nil {
 		return ProbeDefinitionRow{}, err
 	}
@@ -228,6 +236,13 @@ func (s *Store) ReadProbeDefinition(ctx context.Context, node, id string) (Probe
 		} else {
 			v.LatestConfig = &j
 		}
+	}
+	if selected := v.SelectedDefinition(); selected != nil {
+		composed, e := readProbeComposition(ctx, tx, at, s.epoch, s.writerGeneration, selected.Spec)
+		if e != nil {
+			return v, e
+		}
+		v.Composition = &composed
 	}
 	return v, nil
 }

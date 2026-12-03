@@ -112,6 +112,50 @@ func (p *panel) probeActions(v controller.ProbeDefinitionRow, s panelSession) []
 
 var probeDefinitionFields = []string{"node", "instance", "probe_kind", "probe_layer", "probe_address", "probe_port", "probe_interval", "probe_paused", "probe_target_id", "probe_bind_address", "probe_interface", "probe_host", "probe_http_path", "probe_expected_status", "probe_dns_query", "source_group", "source_country", "source_network", "source_asn", "target_group", "target_country", "target_network", "target_asn", "service_id", "service_revision", "path_id", "path_revision", "dependency_node", "dependency_epoch", "dependency_resource", "dependency_fence", "dependency_digest", "previous_revision", "probe_fence"}
 
+var additionalDependencyFields = []string{"dependency_node", "dependency_epoch", "dependency_resource", "dependency_fence", "dependency_digest"}
+
+func probeDependencyFormRow(d protocol.ProbeDependency) map[string]string {
+	return map[string]string{"dependency_node": d.Node, "dependency_epoch": d.Epoch, "dependency_resource": d.Resource, "dependency_fence": strconv.FormatInt(d.Fence, 10), "dependency_digest": d.SpecSHA256}
+}
+func parseAdditionalDependencies(o *panelOperations, r *http.Request) ([]protocol.ProbeDependency, error) {
+	count := len(r.PostForm["extra_dependency_node"])
+	o.ProbeDependencyRows = make([]map[string]string, count)
+	for i := range o.ProbeDependencyRows {
+		o.ProbeDependencyRows[i] = map[string]string{}
+	}
+	for _, k := range additionalDependencyFields {
+		values := r.PostForm["extra_"+k]
+		if len(values) != count {
+			return nil, errors.New("incomplete dependency rows")
+		}
+		for i, v := range values {
+			o.ProbeDependencyRows[i][k] = v
+		}
+	}
+	var deps []protocol.ProbeDependency
+	for i, f := range o.ProbeDependencyRows {
+		empty := true
+		for _, v := range f {
+			if v != "" {
+				empty = false
+			}
+		}
+		if empty {
+			continue
+		}
+		fence, e := strconv.ParseInt(f["dependency_fence"], 10, 64)
+		if e != nil {
+			return nil, fmt.Errorf("dependency %d: invalid fence", i+1)
+		}
+		d := protocol.ProbeDependency{Node: f["dependency_node"], Epoch: f["dependency_epoch"], Resource: f["dependency_resource"], Fence: fence, SpecSHA256: f["dependency_digest"]}
+		if e = d.Validate(); e != nil {
+			return nil, fmt.Errorf("dependency %d: %w", i+1, e)
+		}
+		deps = append(deps, d)
+	}
+	return deps, nil
+}
+
 func fillProbeDefinitionForm(o *panelOperations, row controller.ProbeDefinitionRow, d protocol.ProbeDefinition) {
 	f := o.Form
 	p := d.Spec
@@ -148,6 +192,9 @@ func fillProbeDefinitionForm(o *panelOperations, row controller.ProbeDefinitionR
 		x := p.Dependency
 		f["dependency_node"], f["dependency_epoch"], f["dependency_resource"], f["dependency_digest"] = x.Node, x.Epoch, x.Resource, x.SpecSHA256
 		f["dependency_fence"] = fmt.Sprint(x.Fence)
+	}
+	for _, d := range p.Dependencies {
+		o.ProbeDependencyRows = append(o.ProbeDependencyRows, probeDependencyFormRow(d))
 	}
 }
 
@@ -201,6 +248,10 @@ func parseProbeDefinitionForm(o *panelOperations, r *http.Request) (protocol.Com
 		return n, nil
 	}
 	c := protocol.Command{ID: o.DraftID, Node: f["node"], Action: "ensure", PreviousProbeRevision: f["previous_revision"]}
+	deps, depErr := parseAdditionalDependencies(o, r)
+	if depErr != nil {
+		return c, depErr
+	}
 	port, err := num("probe_port", 16)
 	if err != nil {
 		return c, err
@@ -233,6 +284,7 @@ func parseProbeDefinitionForm(o *panelOperations, r *http.Request) (protocol.Com
 		}
 		spec.Dependency = &protocol.ProbeDependency{Node: f["dependency_node"], Epoch: f["dependency_epoch"], Resource: f["dependency_resource"], Fence: fence, SpecSHA256: f["dependency_digest"]}
 	}
+	spec.Dependencies = deps
 	d := protocol.ProbeDefinition{Spec: spec, Interval: f["probe_interval"], Paused: f["probe_paused"] == "yes"}
 	c.Resource = protocol.Resource{Engine: "probe", Instance: spec.ID, Probe: &d}
 	return c, d.Validate()

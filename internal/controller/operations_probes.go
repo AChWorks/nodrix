@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"net/url"
 	"strconv"
 	"strings"
@@ -81,6 +82,7 @@ type ProbeReport struct {
 	// can locate a scope; the selected observation still must match exactly.
 	Correlation string
 	FilterMatch string
+	Association *ProbeAssociationMatch `json:"association,omitempty"`
 }
 type ProbePage struct {
 	Epoch           string
@@ -126,14 +128,30 @@ func (s *Store) ListProbes(ctx context.Context, q ProbeQuery) (ProbePage, error)
 	return s.listProbes(ctx, q, nil)
 }
 func (s *Store) listProbes(ctx context.Context, q ProbeQuery, dep *evidence.ProbeDependency) (ProbePage, error) {
+	if dep == nil {
+		return s.listAssociatedProbes(ctx, q, nil)
+	}
+	return s.listAssociatedProbes(ctx, q, &ProbeAssociationScope{Dependencies: []protocol.ProbeDependency{*dep}})
+}
+
+func (s *Store) listAssociatedProbes(ctx context.Context, q ProbeQuery, association *ProbeAssociationScope) (ProbePage, error) {
 	parsed, err := ParseProbeQuery(q.Values().Encode())
 	if err != nil || q.Limit < 0 {
 		return ProbePage{}, errHistoryQuery
 	}
 	q = parsed
 	pos := probePosition{Epoch: s.epoch, Node: q.Node, ID: q.ID, Policy: q.Policy, Filters: q.Filters}
-	if dep != nil {
-		pos.Dependency = dep.Key()
+	var depKeys, scopeKeys []string
+	if association != nil {
+		if err := association.Validate(); err != nil {
+			return ProbePage{}, err
+		}
+		raw, _ := json.Marshal(association)
+		pos.Dependency = protocol.Digest(raw)
+		for _, d := range association.Dependencies {
+			depKeys = append(depKeys, d.Key())
+			scopeKeys = append(scopeKeys, d.ScopeKey())
+		}
 	}
 	if q.Cursor != "" {
 		var prior probePosition
@@ -177,23 +195,32 @@ func (s *Store) listProbes(ctx context.Context, q ProbeQuery, dep *evidence.Prob
 	if q.ID != "" {
 		add("resource=", protocol.TelemetryProbePrefix+q.ID)
 	}
-	if pos.Dependency != "" {
-		add("probe_dependency_key=", pos.Dependency)
-	}
 	if !q.Filters.Empty() {
 		where += " AND probe_scope_keys IS NOT NULL"
 		add("probe_scope_keys @>", q.Filters.Keys())
 	}
+	var primary, additional string
+	if association != nil {
+		// Seek separately through the legacy B-tree and the additional GIN
+		// keys. Do not make the common single-dependency catalog scan the
+		// entire history merely because a second branch has no matches.
+		args = append(args, depKeys, scopeKeys)
+		primary = " AND probe_dependency_key IS NOT NULL AND probe_dependency_key=ANY($" + strconv.Itoa(len(args)-1) + "::text[])"
+		additional = " AND probe_scope_keys IS NOT NULL AND probe_scope_keys && $" + strconv.Itoa(len(args)) + "::text[]"
+	}
+	seek := func(after string) string {
+		base := "SELECT node,resource FROM telemetry_observations WHERE " + where + " AND (node,resource)>" + after
+		tail := " ORDER BY node,resource LIMIT 1"
+		if association == nil {
+			return base + tail
+		}
+		return "SELECT node,resource FROM ((" + base + primary + tail + ") UNION ALL (" + base + additional + tail + ")) candidates" + tail
+	}
 	statement := `WITH RECURSIVE page(node,resource,ordinal) AS (
- (SELECT node,resource,1::bigint FROM telemetry_observations
- WHERE ` + where + ` AND (node,resource)>($2,$3) ORDER BY node,resource LIMIT 1)
+ SELECT first.node,first.resource,1::bigint FROM (` + seek("($2,$3)") + `) first
  UNION ALL
  SELECT next.node,next.resource,page.ordinal+1 FROM page
- CROSS JOIN LATERAL (
- SELECT node,resource FROM telemetry_observations
- WHERE ` + where + ` AND (node,resource)>(page.node,page.resource)
- ORDER BY node,resource LIMIT 1
- ) next WHERE page.ordinal<$4
+ CROSS JOIN LATERAL (` + seek("(page.node,page.resource)") + `) next WHERE page.ordinal<$4
 )
 SELECT node,resource FROM page ORDER BY ordinal`
 	rows, err := tx.Query(ctx, statement, args...)
@@ -241,13 +268,13 @@ SELECT node,resource FROM page ORDER BY ordinal`
 				}
 			}
 		}
-		if dep != nil {
+		if association != nil {
 			v.Correlation = "unqualified"
 			if v.Observation != nil {
-				if v.Observation.Spec.Dependency != nil && *v.Observation.Spec.Dependency == *dep {
-					v.Correlation = "declared_exact"
-				} else {
-					v.Correlation = "different_revision"
+				m := association.Match(v.Observation.Spec)
+				v.Association = &m
+				v.Correlation = m.State
+				if m.State == "different_revision" {
 					v.Finding = evidence.ProbeFinding{Code: "probe_dependency_changed", NextCheck: "check_probe_dependency"}
 				}
 			}
