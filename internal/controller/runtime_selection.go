@@ -9,6 +9,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // RetainedSelection concerns only the retained snapshot for an exact
@@ -266,73 +267,158 @@ func readRuntimeSelection[T evidence.TelemetrySample](ctx context.Context, s *St
 	return out, ctx.Err()
 }
 
-// Both runtime and directed route consumers use the same complete-scope
-// snapshot, causal proof and exact publication read. No extra history index,
-// store or per-candidate revision filtering is introduced.
+// Runtime, route and probe consumers use the same complete-scope causal
+// selection. A page shares one repeatable-read snapshot instead of opening
+// a new transaction for each row. Raw identity and digest are still checked
+// for every retained position, and only selected observations are decoded.
+type retainedResult struct {
+	selection RetainedSelection
+	candidate *SourceObservationAssessment
+}
+
 func readRetainedSelection[T evidence.TelemetrySample](ctx context.Context, s *Store, e retainedScope, sourceMaxAge, receiptMaxAge time.Duration) (RetainedSelection, *SourceObservationAssessment, error) {
-	out := RetainedSelection{ContinuityState: "unmeasured"}
-	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	tx, at, err := beginBrowse(ctx, s)
 	if err != nil {
-		return RetainedSelection{}, nil, diagnostic.Wrap("runtime_selection.begin", err)
+		return RetainedSelection{}, nil, err
 	}
 	defer tx.Rollback(ctx)
-	if err = tx.QueryRow(ctx, "SELECT enrolled,revoked,clock_timestamp() FROM nodes WHERE id=$1", e.Node).Scan(&out.NodeEnrolled, &out.NodeRevoked, &out.SnapshotAt); err != nil {
-		return RetainedSelection{}, nil, diagnostic.Wrap("runtime_selection.read_node", err)
+	results, err := readRetainedSelections[T](ctx, s, tx, at, []retainedScope{e}, sourceMaxAge, receiptMaxAge)
+	if err != nil {
+		return RetainedSelection{}, nil, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return RetainedSelection{}, nil, diagnostic.Wrap("runtime_selection.commit_snapshot", err)
+	}
+	return results[0].selection, results[0].candidate, ctx.Err()
+}
+
+func readRetainedSelections[T evidence.TelemetrySample](ctx context.Context, s *Store, tx pgx.Tx, at time.Time, scopes []retainedScope, sourceMaxAge, receiptMaxAge time.Duration) ([]retainedResult, error) {
+	results := make([]retainedResult, len(scopes))
+	if len(scopes) == 0 {
+		return results, nil
+	}
+	nodes, resources := make([]string, len(scopes)), make([]string, len(scopes))
+	for i, e := range scopes {
+		if e.Epoch != s.epoch {
+			return nil, diagnostic.Known("runtime_selection.scope", "validation", errors.New("current epoch required"))
+		}
+		nodes[i], resources[i] = e.Node, e.Resource
+		results[i].selection = RetainedSelection{SnapshotAt: at, ContinuityState: "unmeasured"}
+	}
+	// The input ordinality binds all row projections to the requested
+	// scope. A missing node is an error just as in the single-scope read.
+	rows, err := tx.Query(ctx, `SELECT k.ord,n.enrolled,n.revoked FROM unnest($1::text[]) WITH ORDINALITY k(node,ord) LEFT JOIN nodes n ON n.id=k.node`, nodes)
+	if err != nil {
+		return nil, diagnostic.Wrap("runtime_selection.read_node", err)
+	}
+	var ord int64
+	var enrolled, revoked bool
+	for rows.Next() {
+		if err = rows.Scan(&ord, &enrolled, &revoked); err != nil {
+			rows.Close()
+			return nil, diagnostic.Wrap("runtime_selection.read_node", err)
+		}
+		results[ord-1].selection.NodeEnrolled, results[ord-1].selection.NodeRevoked = enrolled, revoked
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return nil, diagnostic.Wrap("runtime_selection.read_node", err)
 	}
 	var now int64
 	var clockOK bool
 	if s.sourceClock != nil {
 		now, clockOK = s.sourceClock.now()
 	}
-	rows, err := tx.Query(ctx, `SELECT stream,sequence,received_at,payload_sha256,COALESCE(receipt_clock,''),payload
-FROM telemetry_observations WHERE node=$1 AND epoch=$2 AND resource=$3`, e.Node, e.Epoch, e.Resource)
+	frontiers := make([]runtimeFrontier, len(scopes))
+	// Each requested scope uses the existing resource index. OFFSET 0
+	// preserves the parameterized range scan rather than a whole-history
+	// hash join. No sorting or buffering of large payloads is necessary.
+	rows, err = tx.Query(ctx, `SELECT k.ord,o.stream,o.sequence,o.received_at,o.payload_sha256,COALESCE(o.receipt_clock,''),o.payload
+FROM unnest($1::text[],$2::text[]) WITH ORDINALITY k(node,resource,ord)
+CROSS JOIN LATERAL (
+ SELECT stream,sequence,received_at,payload_sha256,receipt_clock,payload
+ FROM telemetry_observations WHERE node=k.node AND epoch=$3 AND resource=k.resource OFFSET 0
+) o`, nodes, resources, s.epoch)
 	if err != nil {
-		return RetainedSelection{}, nil, diagnostic.Wrap("runtime_selection.query", err)
+		return nil, diagnostic.Wrap("runtime_selection.query", err)
 	}
 	defer rows.Close()
-	var f runtimeFrontier
+	var ref CounterObservationRef
+	var receipt string
+	// DriverBytes is valid only until the next Rows.Next/Close. Decode and
+	// hash synchronously; the frontier retains only detached scalar refs.
+	var raw pgtype.DriverBytes
 	for rows.Next() {
 		if err = ctx.Err(); err != nil {
-			return RetainedSelection{}, nil, err
+			return nil, err
 		}
-		var ref CounterObservationRef
-		var receipt string
-		var raw []byte
-		if err = rows.Scan(&ref.Stream, &ref.Sequence, &ref.ReceivedAt, &ref.PayloadSHA256, &receipt, &raw); err != nil {
-			return RetainedSelection{}, nil, diagnostic.Wrap("runtime_selection.scan", err)
+		if err = rows.Scan(&ord, &ref.Stream, &ref.Sequence, &ref.ReceivedAt, &ref.PayloadSHA256, &receipt, &raw); err != nil {
+			return nil, diagnostic.Wrap("runtime_selection.scan", err)
 		}
-		id, err := evidence.DecodeRetainedIdentity(e.Node, e.Epoch, e.Resource, ref, raw)
-		if err != nil {
-			return RetainedSelection{}, nil, err
+		e := scopes[ord-1]
+		id, decodeErr := evidence.DecodeRetainedIdentity(e.Node, e.Epoch, e.Resource, ref, raw)
+		if decodeErr != nil {
+			return nil, decodeErr
 		}
-		f.add(s.runtimePositionAt(e, ref, id, receipt, now, clockOK))
+		frontiers[ord-1].add(s.runtimePositionAt(e, ref, id, receipt, now, clockOK))
 	}
 	rows.Close()
 	if err = rows.Err(); err != nil {
-		return RetainedSelection{}, nil, diagnostic.Wrap("runtime_selection.iterate", err)
+		return nil, diagnostic.Wrap("runtime_selection.iterate", err)
 	}
-	out.RetainedCount, out.UnorderedCount = f.retained, f.unordered
-	pos, state, reason := f.selectHead()
-	out.State, out.Reason = state, reason
-	if state != "unique_retained" && state != "partial_retained" {
-		if err = tx.Commit(ctx); err != nil {
-			return RetainedSelection{}, nil, diagnostic.Wrap("runtime_selection.commit_snapshot", err)
+	// Exact winners are small relative to the history. Batch their read,
+	// with the same scope and digest checks in this immutable snapshot.
+	var selected []int64
+	var streams []string
+	var sequences []int64
+	positions := make([]runtimePosition, len(scopes))
+	for i, f := range frontiers {
+		out := &results[i].selection
+		out.RetainedCount, out.UnorderedCount = f.retained, f.unordered
+		pos, state, reason := f.selectHead()
+		out.State, out.Reason = state, reason
+		if state == "unique_retained" || state == "partial_retained" {
+			positions[i] = pos
+			selected = append(selected, int64(i+1))
+			streams = append(streams, pos.ref.Stream)
+			sequences = append(sequences, pos.ref.Sequence)
 		}
-		return out, nil, ctx.Err()
 	}
-	var raw []byte
-	var receipt string
-	if err = tx.QueryRow(ctx, `SELECT payload,COALESCE(receipt_clock,'') FROM telemetry_observations
-WHERE node=$1 AND epoch=$2 AND resource=$3 AND stream=$4 AND sequence=$5`, e.Node, e.Epoch, e.Resource, pos.ref.Stream, pos.ref.Sequence).Scan(&raw, &receipt); err != nil {
-		return RetainedSelection{}, nil, diagnostic.Wrap("runtime_selection.read_selected", err)
+	if len(selected) == 0 {
+		return results, ctx.Err()
 	}
-	if err = tx.Commit(ctx); err != nil {
-		return RetainedSelection{}, nil, diagnostic.Wrap("runtime_selection.commit_snapshot", err)
-	}
-	q := SourceObservationQuery{Node: e.Node, Epoch: e.Epoch, Resource: e.Resource, Stream: pos.ref.Stream, Sequence: pos.ref.Sequence, PayloadSHA256: pos.ref.PayloadSHA256}
-	v, err := qualifySourceObservation[T](ctx, s, SourceObservationAssessment{Query: q, NodeEnrolled: out.NodeEnrolled, NodeRevoked: out.NodeRevoked}, pos.ref, raw, receipt, out.SnapshotAt, sourceMaxAge, receiptMaxAge)
+	rows, err = tx.Query(ctx, `SELECT k.ord,o.payload,COALESCE(o.receipt_clock,'')
+FROM unnest($1::bigint[],$2::text[],$3::bigint[]) k(ord,stream,sequence)
+JOIN telemetry_observations o ON o.node=($4::text[])[k.ord] AND o.epoch=$6
+AND o.resource=($5::text[])[k.ord] AND o.stream=k.stream AND o.sequence=k.sequence`, selected, streams, sequences, nodes, resources, s.epoch)
 	if err != nil {
-		return RetainedSelection{}, nil, err
+		return nil, diagnostic.Wrap("runtime_selection.read_selected", err)
 	}
-	return out, &v, ctx.Err()
+	defer rows.Close()
+	var decoded int
+	for rows.Next() {
+		if err = ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err = rows.Scan(&ord, &raw, &receipt); err != nil {
+			return nil, diagnostic.Wrap("runtime_selection.read_selected", err)
+		}
+		i := int(ord - 1)
+		e, pos, out := scopes[i], positions[i], results[i].selection
+		q := SourceObservationQuery{Node: e.Node, Epoch: e.Epoch, Resource: e.Resource, Stream: pos.ref.Stream, Sequence: pos.ref.Sequence, PayloadSHA256: pos.ref.PayloadSHA256}
+		v, err := qualifySourceObservation[T](ctx, s, SourceObservationAssessment{Query: q, NodeEnrolled: out.NodeEnrolled, NodeRevoked: out.NodeRevoked}, pos.ref, raw, receipt, out.SnapshotAt, sourceMaxAge, receiptMaxAge)
+		if err != nil {
+			return nil, err
+		}
+		results[i].candidate = &v
+		decoded++
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return nil, diagnostic.Wrap("runtime_selection.read_selected", err)
+	}
+	if decoded != len(selected) {
+		return nil, diagnostic.Known("runtime_selection.read_selected", "integrity", errors.New("selected publication missing from retained snapshot"))
+	}
+	return results, ctx.Err()
 }

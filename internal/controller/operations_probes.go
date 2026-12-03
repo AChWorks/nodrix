@@ -14,7 +14,7 @@ import (
 
 // The list is a paged retained catalog, not authoritative current Agent
 // configuration. Each row selects across the entire exact resource history
-// using the existing causal selection contract; row snapshots are independent.
+// using the existing causal selection contract in one page snapshot.
 type ProbeQuery struct {
 	Filters evidence.ProbeFilters
 	Node    string
@@ -104,19 +104,22 @@ func (s *Store) ReadProbe(ctx context.Context, node, id string, p DiscoveryPolic
 		return ProbeReport{}, errHistoryQuery
 	}
 	resource := protocol.TelemetryProbePrefix + id
-	out := ProbeReport{Node: node, Epoch: s.epoch, Resource: resource, ID: id}
 	selection, candidate, err := readRetainedSelection[evidence.ProbeEvidence](ctx, s, retainedScope{node, s.epoch, resource}, p.SourceMaxAge, p.ReceiptMaxAge)
 	if err != nil {
 		return ProbeReport{}, err
 	}
-	out.Selection = selection
+	return probeReport(retainedScope{node, s.epoch, resource}, selection, candidate), nil
+}
+
+func probeReport(scope retainedScope, selection RetainedSelection, candidate *SourceObservationAssessment) ProbeReport {
+	out := ProbeReport{Node: scope.Node, Epoch: scope.Epoch, Resource: scope.Resource, ID: strings.TrimPrefix(scope.Resource, protocol.TelemetryProbePrefix), Selection: selection}
 	if candidate != nil {
 		v := candidate.Observation.(evidence.ProbeEvidence)
 		out.Observation, out.Reference, out.Source, out.Receipt = &v, &candidate.Reference, &candidate.Source, &candidate.Receipt
 		out.Qualified = selection.State == "unique_retained" && selection.NodeEnrolled && !selection.NodeRevoked && candidate.Source.State == "recent" && candidate.Receipt.State == "recent"
 	}
 	out.Finding = evidence.InterpretProbe(out.Observation, out.Qualified)
-	return out, nil
+	return out
 }
 
 func (s *Store) ListProbes(ctx context.Context, q ProbeQuery) (ProbePage, error) {
@@ -179,16 +182,15 @@ func (s *Store) listProbes(ctx context.Context, q ProbeQuery, dep *evidence.Prob
 		return out, diagnostic.Wrap("probe.scope.query", err)
 	}
 	defer rows.Close()
-	type key struct{ node, resource string }
-	keys := []key{}
+	keys := []retainedScope{}
 	for rows.Next() {
-		var k key
-		if err = rows.Scan(&k.node, &k.resource); err != nil {
+		k := retainedScope{Epoch: s.epoch}
+		if err = rows.Scan(&k.Node, &k.Resource); err != nil {
 			return out, diagnostic.Wrap("probe.scope.scan", err)
 		}
 		if int64(len(keys)) == q.Limit {
 			last := keys[len(keys)-1]
-			pos.LastNode, pos.LastResource = last.node, last.resource
+			pos.LastNode, pos.LastResource = last.Node, last.Resource
 			out.NextCursor, err = cursorEncode(pos)
 			if err != nil {
 				return out, err
@@ -201,14 +203,15 @@ func (s *Store) listProbes(ctx context.Context, q ProbeQuery, dep *evidence.Prob
 	if err = rows.Err(); err != nil {
 		return out, diagnostic.Wrap("probe.scope.iterate", err)
 	}
-	if err = tx.Commit(ctx); err != nil {
-		return out, diagnostic.Wrap("probe.scope.commit", err)
+	results, err := readRetainedSelections[evidence.ProbeEvidence](ctx, s, tx, at, keys, q.Policy.SourceMaxAge, q.Policy.ReceiptMaxAge)
+	if err != nil {
+		return ProbePage{}, err
 	}
-	for _, k := range keys {
-		v, err := s.ReadProbe(ctx, k.node, strings.TrimPrefix(k.resource, protocol.TelemetryProbePrefix), q.Policy)
-		if err != nil {
-			return ProbePage{}, err
-		}
+	if err = tx.Commit(ctx); err != nil {
+		return ProbePage{}, diagnostic.Wrap("probe.scope.commit", err)
+	}
+	for i, k := range keys {
+		v := probeReport(k, results[i].selection, results[i].candidate)
 		if !q.Filters.Empty() {
 			v.FilterMatch = "historical_unqualified"
 			if v.Observation != nil {

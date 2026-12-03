@@ -163,8 +163,9 @@ configuration change, or single observation: verify actual service traffic.
 The list is a paged catalog of retained observations, not current Agent
 configuration inventory. Historical label/dependency indexes find scopes;
 the selected observation must still match, and no current verdict is derived
-from an ambiguous or stale selection. Page membership and individual
-selections are independent snapshots. Pruning removes both raw observations
+from an ambiguous or stale selection. Page membership, complete retained scope selection and exact selected
+bytes share one read-only repeatable-read snapshot. Pages remain
+independent across separate requests. Pruning removes both raw observations
 and their derived index projections. Read windows are advisory.
 
 ```sh
