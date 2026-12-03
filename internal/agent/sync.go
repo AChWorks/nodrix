@@ -37,17 +37,18 @@ type Syncer struct {
 	telemetryAllowed atomic.Bool
 	// Advisory peer capabilities from the authenticated poll. A missing
 	// advertisement is not a new admission rule or a version lock.
-	telemetryCapabilities      atomic.Pointer[telemetryPeerCapabilities]
-	peerProbeControl           bool
-	peerProbeCatalog           bool
-	peerLinkDiagnosis          bool
-	catalogReady               chan probeCatalogTicket
-	catalogTicket              probeCatalogTicket
-	catalogProof               atomic.Pointer[probeCatalogProof]
-	measurementReceiptDeferred bool
-	measureMu                  sync.Mutex
-	measureWG                  sync.WaitGroup
-	measurements               map[string]activeMeasurement
+	telemetryCapabilities          atomic.Pointer[telemetryPeerCapabilities]
+	peerProbeControl               bool
+	peerProbeCatalog               bool
+	peerLinkDiagnosis              bool
+	catalogReady                   chan probeCatalogTicket
+	catalogTicket                  probeCatalogTicket
+	catalogProof                   atomic.Pointer[probeCatalogProof]
+	measurementReceiptDeferred     bool
+	nativeDiagnosisCommandDeferred bool
+	measureMu                      sync.Mutex
+	measureWG                      sync.WaitGroup
+	measurements                   map[string]activeMeasurement
 }
 
 func NewSyncer(j *Journal, c SyncConfig) (*Syncer, error) {
@@ -278,9 +279,21 @@ func (s *Syncer) cycle(ctx context.Context) error {
 	for _, id := range p.CancelMeasurements {
 		canceled[id] = true
 	}
+	deferredNative := false
 	for _, c := range p.Commands {
 		if c.Action == "measure" {
-			s.dispatchMeasurement(ctx, c, canceled[c.ID])
+			// A legacy Controller may dispatch an already retained new
+			// measurement after an ordinary rollback. Do not launch it
+			// while the authenticated peer cannot accept its receipt.
+			// An admitted attempt may finish, or receive its exact cancel.
+			compatible := c.Resource.Engine != "stl" || s.peerLinkDiagnosis
+			if !compatible {
+				if !deferredNative && !s.nativeDiagnosisCommandDeferred {
+					slog.WarnContext(ctx, "native diagnosis command deferred; compatible Controller required for retained operation", "node", s.j.node, "operation", c.ID, "resource", c.Resource.Key())
+				}
+				deferredNative = true
+			}
+			s.dispatchMeasurement(ctx, c, canceled[c.ID], compatible)
 			continue
 		}
 		select {
@@ -303,6 +316,7 @@ func (s *Syncer) cycle(ctx context.Context) error {
 			slog.Info("local operation result", "operation", r.ID, "resource", r.Resource, "state", r.State, "detail", r.Detail)
 		}(c)
 	}
+	s.nativeDiagnosisCommandDeferred = deferredNative
 	wg.Wait()
 	return s.flush(ctx)
 }

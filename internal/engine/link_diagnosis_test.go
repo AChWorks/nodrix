@@ -30,6 +30,24 @@ func TestNativeLinkDiagnosisProjection(t *testing.T) {
 				{"invalid quality", func(s *stlResult, _ *NativeLinkReading) {
 					s.QualityDiagnosis = json.RawMessage(`{"status":"measured","packets_sent":5,"packets_received":6}`)
 				}, "partial", true, false},
+				{"confirmed without attempts", func(s *stlResult, _ *NativeLinkReading) {
+					s.MTUDiagnosis = json.RawMessage(`{"mode":"auto","choice":"probe_confirmed","selected_mtu":1472,"ceiling_mtu":1472,"effective_link_mtu":1472,"probe_attempts":0,"verified":true}`)
+				}, "partial", false, true},
+				{"ceiling inconsistent with device", func(s *stlResult, _ *NativeLinkReading) {
+					s.MTUDiagnosis = json.RawMessage(`{"mode":"auto","choice":"probe_confirmed","selected_mtu":1480,"ceiling_mtu":1480,"effective_link_mtu":1472,"probe_attempts":1,"verified":true}`)
+				}, "partial", false, true},
+				{"incomplete measured calls", func(s *stlResult, _ *NativeLinkReading) {
+					s.QualityDiagnosis = json.RawMessage(`{"status":"measured","probe_calls":5,"packets_sent":3,"packets_received":3,"packet_loss_pct":0,"reachable":true}`)
+				}, "partial", true, false},
+				{"contradictory percentiles", func(s *stlResult, _ *NativeLinkReading) {
+					s.QualityDiagnosis = json.RawMessage(`{"status":"measured","probe_calls":5,"packets_sent":5,"packets_received":5,"packet_loss_pct":0,"reachable":true,"min_rtt_ms":1,"max_rtt_ms":10,"p50_rtt_ms":8,"p95_rtt_ms":2}`)
+				}, "partial", true, false},
+				{"manual", func(s *stlResult, _ *NativeLinkReading) {
+					s.MTUDiagnosis = json.RawMessage(`{"mode":"manual","choice":"manual","selected_mtu":1400,"ceiling_mtu":1472,"probe_attempts":0,"verified":false}`)
+				}, "partial", true, true},
+				{"partial quality", func(s *stlResult, _ *NativeLinkReading) {
+					s.QualityDiagnosis = json.RawMessage(`{"status":"partial","probe_calls":5,"packets_sent":4,"packets_received":4,"packet_loss_pct":0,"reachable":true}`)
+				}, "partial", true, true},
 				{"fallback", func(s *stlResult, _ *NativeLinkReading) {
 					s.MTUDiagnosis = json.RawMessage(`{"mode":"auto","choice":"conservative_fallback","selected_mtu":1200,"ceiling_mtu":1472,"probe_attempts":3,"verified":false}`)
 				}, "partial", true, true},

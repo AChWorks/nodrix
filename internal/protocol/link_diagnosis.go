@@ -37,6 +37,14 @@ func (m LinkMTUDiagnosis) Validate() error {
 			return errors.New("invalid native MTU size")
 		}
 	}
+	// STL v1's ceiling accounts for positive encapsulation overhead and
+	// the observed device MTU, where supplied. A confirmed candidate
+	// necessarily records at least one actual probe; manual is unprobed.
+	if (m.Effective != nil && *m.Ceiling > *m.Effective) ||
+		(m.UnderlayCeiling != nil && *m.Ceiling >= *m.UnderlayCeiling) ||
+		(*m.Verified && *m.Attempts == 0) || (m.Mode == "manual" && *m.Attempts != 0) {
+		return errors.New("inconsistent native MTU ceiling or probe accounting")
+	}
 	return nil
 }
 
@@ -66,6 +74,12 @@ func (q LinkQualityDiagnosis) Validate() error {
 		(q.Status == "unavailable") != (*q.Sent == 0) || (q.Reason != "" && !ValidID(q.Reason)) {
 		return errors.New("invalid native quality sample")
 	}
+	// Completed attempts include real timeouts, but not failed or
+	// unsupported probe calls. Do not impose a particular sample count.
+	if (q.Status == "measured" && *q.Sent != *q.ProbeCalls) ||
+		(q.Status == "partial" && *q.Sent == *q.ProbeCalls) {
+		return errors.New("quality status differs from completed probe accounting")
+	}
 	if *q.Sent == 0 {
 		if q.LossPct != nil {
 			return errors.New("loss without completed attempts")
@@ -82,15 +96,17 @@ func (q LinkQualityDiagnosis) Validate() error {
 			return errors.New("invalid native RTT sample")
 		}
 	}
-	if q.MinRTTMS != nil && q.MaxRTTMS != nil {
-		if *q.MinRTTMS > *q.MaxRTTMS {
-			return errors.New("invalid RTT range")
+	if q.MinRTTMS != nil && q.MaxRTTMS != nil && *q.MinRTTMS > *q.MaxRTTMS {
+		return errors.New("invalid RTT range")
+	}
+	for _, p := range []*float64{q.AvgRTTMS, q.P50RTTMS, q.P95RTTMS} {
+		if p != nil && ((q.MinRTTMS != nil && *p < *q.MinRTTMS-1e-6) ||
+			(q.MaxRTTMS != nil && *p > *q.MaxRTTMS+1e-6)) {
+			return errors.New("RTT outside observed range")
 		}
-		for _, p := range []*float64{q.AvgRTTMS, q.P50RTTMS, q.P95RTTMS} {
-			if p != nil && (*p < *q.MinRTTMS-1e-6 || *p > *q.MaxRTTMS+1e-6) {
-				return errors.New("RTT outside observed range")
-			}
-		}
+	}
+	if q.P50RTTMS != nil && q.P95RTTMS != nil && *q.P50RTTMS > *q.P95RTTMS {
+		return errors.New("native RTT percentiles out of order")
 	}
 	if q.JitterMS != nil && *q.Received < 2 {
 		return errors.New("jitter without two replies")
