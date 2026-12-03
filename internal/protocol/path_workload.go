@@ -174,19 +174,57 @@ type PathDispatch struct {
 	ReceiverProcess string `json:"receiver_process,omitempty"`
 }
 
+// PathInterfaceObservation is a point-in-time local Linux interface
+// reading, not effective data-stream MSS, PMTU, or evidence of traversal.
+type PathInterfaceObservation struct {
+	Name       string    `json:"name"`
+	Index      int       `json:"ifindex"`
+	MTU        int       `json:"mtu_bytes"`
+	ObservedAt time.Time `json:"observed_at"`
+}
+
+func (o *PathInterfaceObservation) Matches(e PathEndpoint) bool {
+	return o != nil && e.Interface != "" && o.Name == e.Interface && o.Index > 0 && o.MTU > 0 && !o.ObservedAt.IsZero()
+}
+
+// The only currently qualified coordinated native report format is raw
+// iperf3. Keep execution selection and local attachment observations
+// alongside (not inside or substituted for) the independent raw report.
+type PathNativeContext struct {
+	Executor  string                    `json:"executor"`
+	Selection string                    `json:"selection,omitempty"`
+	ExitCode  *int                      `json:"exit_code,omitempty"`
+	Before    *PathInterfaceObservation `json:"interface_before,omitempty"`
+	After     *PathInterfaceObservation `json:"interface_after,omitempty"`
+}
+
+func (n *PathNativeContext) InterfaceState(e PathEndpoint) string {
+	if e.Interface == "" {
+		return "not_selected"
+	}
+	if n == nil || !n.Before.Matches(e) || !n.After.Matches(e) {
+		return "unknown"
+	}
+	if n.Before.Index != n.After.Index || n.Before.MTU != n.After.MTU {
+		return "changed"
+	}
+	return "observed_at_boundaries"
+}
+
 // Native report bytes retain exact provenance across JSONB serialization.
 // The cookie/endpoint and measured data are qualified by the shared
 // evidence decoder, not inferred from a sender's aggregate.
 type PathAttempt struct {
-	StartedAt       time.Time `json:"started_at"`
-	ObservedAt      time.Time `json:"observed_at"`
-	Outcome         string    `json:"outcome"`
-	Reason          string    `json:"reason"`
-	Process         string    `json:"process,omitempty"`
-	ReceiverProcess string    `json:"receiver_process,omitempty"`
-	Cleanup         string    `json:"cleanup"`
-	Report          []byte    `json:"report,omitempty"`
-	ReportSHA256    string    `json:"report_sha256,omitempty"`
+	StartedAt       time.Time          `json:"started_at"`
+	ObservedAt      time.Time          `json:"observed_at"`
+	Outcome         string             `json:"outcome"`
+	Reason          string             `json:"reason"`
+	Process         string             `json:"process,omitempty"`
+	ReceiverProcess string             `json:"receiver_process,omitempty"`
+	Cleanup         string             `json:"cleanup"`
+	Report          []byte             `json:"report,omitempty"`
+	ReportSHA256    string             `json:"report_sha256,omitempty"`
+	Native          *PathNativeContext `json:"native,omitempty"`
 }
 
 func (a PathAttempt) Validate(t PathTask) error {

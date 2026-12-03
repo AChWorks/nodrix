@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/engine"
@@ -57,32 +58,56 @@ func (j *Journal) admitPath(ctx context.Context, c protocol.Command, skip bool) 
 // No database transaction or dependency lock spans the traffic workload.
 // These boundary observations do not establish uninterrupted traversal.
 func (j *Journal) pathDependencyReason(ctx context.Context, t protocol.PathTask) string {
+	reason, _ := j.pathDependencySelection(ctx, t)
+	return reason
+}
+
+func (j *Journal) pathDependencySelection(ctx context.Context, t protocol.PathTask) (reason, selection string) {
+	selection = "generic_native"
 	for _, d := range t.Endpoint().Dependencies {
 		v, reason, err := j.managedObservationSpec(ctx, d.Resource, protocol.TelemetryKind(d.Resource))
 		if err != nil || reason != "" {
-			return "selected_dependency_unavailable"
+			return "selected_dependency_unavailable", selection
 		}
 		unlock, ok := j.tryReadOperation(v)
 		if !ok {
-			return "selected_dependency_effect_in_progress"
+			return "selected_dependency_effect_in_progress", selection
 		}
 		fence, digest, reason, err := j.managedObservationIntent(ctx, v, "selected_dependency_changed")
 		if err != nil || reason != "" || fence == nil || *fence != d.Fence || digest != d.SpecSHA256 {
 			unlock()
-			return "selected_dependency_changed"
+			return "selected_dependency_changed", selection
 		}
 		a, err := j.adapters.For(v)
 		if err != nil {
 			unlock()
-			return "selected_dependency_adapter_unavailable"
+			return "selected_dependency_adapter_unavailable", selection
 		}
 		observed, err := a.Inspect(ctx, v)
 		unlock()
 		if err != nil || !observed.Present || !observed.Exact {
-			return "selected_dependency_native_unqualified"
+			return "selected_dependency_native_unqualified", selection
+		}
+		// The verified STL adapter gives us exact local link and peer
+		// identity, but its current native throughput projection lacks raw
+		// session/stream provenance. The generic raw executor remains the
+		// applicable qualified format; no duplicate native traffic.
+		if v.Link != nil && observed.PassiveLink != nil {
+			local, le := netip.ParsePrefix(v.Link.Local)
+			peer, pe := netip.ParsePrefix(v.Link.Peer)
+			end := t.Endpoint()
+			other := t.Direction.Receiver
+			if t.Role == "receiver" {
+				other = t.Direction.Sender
+			}
+			src, se := protocol.ParseProbeAddress(end.Address)
+			dst, de := protocol.ParseProbeAddress(other.Address)
+			if le == nil && pe == nil && se == nil && de == nil && local.Addr() == src && peer.Addr() == dst && end.Interface == observed.PassiveLink.Interface {
+				selection = "stl_raw_contract_not_qualified"
+			}
 		}
 	}
-	return ""
+	return "", selection
 }
 
 type pathRunner interface {
@@ -106,7 +131,7 @@ func (j *Journal) executePath(ctx context.Context, c protocol.Command, runner pa
 	}
 	t := *c.Path
 	a := protocol.PathAttempt{StartedAt: time.Now().UTC(), Outcome: "scope_changed", Cleanup: "not_started", ReceiverProcess: d.ReceiverProcess}
-	if reason := j.pathDependencyReason(ctx, t); reason != "" {
+	if reason, selection := j.pathDependencySelection(ctx, t); reason != "" {
 		a.Reason = reason
 		a.ObservedAt = time.Now().UTC()
 	} else {
@@ -114,6 +139,9 @@ func (j *Journal) executePath(ctx context.Context, c protocol.Command, runner pa
 			runner = engine.PathRunner{}
 		}
 		a = runner.Run(ctx, t, d.ReceiverProcess, ready)
+		if a.Native != nil && a.Native.Executor == "iperf3" {
+			a.Native.Selection = selection
+		}
 		if ready != nil {
 			ready("")
 		}

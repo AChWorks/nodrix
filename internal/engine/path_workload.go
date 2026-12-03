@@ -107,6 +107,19 @@ func ownedPathListener(raw string, pid int, endpoint protocol.PathEndpoint, port
 	return found
 }
 
+// Observe only the requested local attachment. No route lookup, kernel
+// tuning or guessed path MTU. Missing evidence remains unknown.
+func observePathInterface(e protocol.PathEndpoint) *protocol.PathInterfaceObservation {
+	if e.Interface == "" {
+		return nil
+	}
+	i, err := net.InterfaceByName(e.Interface)
+	if err != nil || i.Index <= 0 || i.MTU <= 0 {
+		return nil
+	}
+	return &protocol.PathInterfaceObservation{Name: i.Name, Index: i.Index, MTU: i.MTU, ObservedAt: time.Now().UTC()}
+}
+
 // Ready only follows exact owned socket readback; probing the TCP port
 // would consume an iperf3 one-off receiver and is deliberately avoided.
 // The caller must provide the selected run's cancellation/deadline.
@@ -138,6 +151,8 @@ func (r PathRunner) Run(ctx context.Context, t protocol.PathTask, receiverProces
 			return
 		}
 	}
+	out.Native = &protocol.PathNativeContext{Executor: "iperf3", Selection: "generic_native", Before: observePathInterface(t.Endpoint())}
+	defer func() { out.Native.After = observePathInterface(t.Endpoint()) }()
 	var nonce [32]byte
 	if _, err = rand.Read(nonce[:]); err != nil {
 		out.Reason = "process_identity_unavailable"
@@ -206,6 +221,10 @@ func (r PathRunner) Run(ctx context.Context, t protocol.PathTask, receiverProces
 		waitErr = <-done
 	}
 	out.Cleanup = "reaped"
+	if cmd.ProcessState != nil {
+		n := cmd.ProcessState.ExitCode()
+		out.Native.ExitCode = &n
+	}
 	if raw.Len() != 0 {
 		out.Report = raw.Bytes()
 		out.ReportSHA256 = protocol.Digest(out.Report)
