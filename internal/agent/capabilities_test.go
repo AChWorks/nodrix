@@ -72,6 +72,7 @@ func TestCapabilityCollectorIndependentCadence(t *testing.T) {
 	}
 	// Other resource observations proceed while native discovery is pending.
 	pending := c.capabilityPending
+	deadline := c.capabilityContext.Done()
 	for range 6 {
 		next, _, _, err := c.step(ctx, after)
 		if err != nil || next == protocol.TelemetryCapabilityResource || c.capabilityPending != pending {
@@ -82,7 +83,7 @@ func TestCapabilityCollectorIndependentCadence(t *testing.T) {
 	// Make the deadline deterministic and prove the collector does not
 	// start a replacement merely because the operation timed out.
 	select {
-	case <-c.capabilityContext.Done():
+	case <-deadline:
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
