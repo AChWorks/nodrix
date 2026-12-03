@@ -106,6 +106,10 @@ func (o opsOptions) request(action string) (string, string, error) {
 			add("contact_age", o.contactAge)
 			return get("/v1/nodes/" + node + "/capabilities")
 		}
+	case "local-probe-definition":
+		if required(o.id) {
+			return get("/v1/probes/" + url.PathEscape(o.id) + "/definition")
+		}
 	case "local-probe":
 		if required(o.id) {
 			return http.MethodPost, "/v1/probes/" + url.PathEscape(o.id) + "/measure", nil
@@ -181,7 +185,7 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.Usage = func() {
 		f.SetOutput(stderr)
 		defer f.SetOutput(io.Discard)
-		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: overview nodes node resources jobs job authority streams history capacity capabilities probes probe local-capabilities local-resource\nWrite JSON on stdin: register preview submit enqueue inspect diagnosis local-operation\nActive local measurement: local-probe - use -id before action\nRevoke selected node: revoke - use -node before action")
+		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: overview nodes node resources jobs job authority streams history capacity capabilities probes probe local-capabilities local-resource local-probe-definition\nWrite JSON on stdin: register preview submit enqueue inspect diagnosis local-operation\nActive local measurement: local-probe - use -id before action\nRevoke selected node: revoke - use -node before action")
 		f.PrintDefaults()
 	}
 	if err := f.Parse(args); err != nil {

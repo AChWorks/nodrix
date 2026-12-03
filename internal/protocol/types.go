@@ -76,12 +76,13 @@ type RouteBinding struct {
 	Metric      *uint32 `json:"metric"`
 }
 type Resource struct {
-	Engine   string          `json:"engine"`
-	Instance string          `json:"instance"`
-	Link     *Link           `json:"link,omitempty"`
-	Backhaul *Backhaul       `json:"backhaul,omitempty"`
-	Route    *RouteBinding   `json:"route,omitempty"`
-	Address  *LogicalAddress `json:"address,omitempty"`
+	Engine   string           `json:"engine"`
+	Instance string           `json:"instance"`
+	Link     *Link            `json:"link,omitempty"`
+	Backhaul *Backhaul        `json:"backhaul,omitempty"`
+	Route    *RouteBinding    `json:"route,omitempty"`
+	Address  *LogicalAddress  `json:"address,omitempty"`
+	Probe    *ProbeDefinition `json:"probe,omitempty"`
 }
 
 func (r Resource) Key() string { return r.Engine + ":" + r.Instance }
@@ -89,7 +90,15 @@ func (r Resource) Validate() error {
 	if !ValidID(r.Instance) {
 		return errors.New("invalid instance identity")
 	}
+	if r.Engine != "probe" && r.Probe != nil {
+		return errors.New("probe definition belongs to a monitoring resource")
+	}
 	switch r.Engine {
+	case "probe":
+		if r.Probe == nil || r.Link != nil || r.Backhaul != nil || r.Route != nil || r.Address != nil || r.Probe.Spec.ID != r.Instance {
+			return errors.New("exact monitoring definition and resource identity required")
+		}
+		return r.Probe.Validate()
 	case "stl":
 		if !ValidSTLLinkID(r.Instance) || r.Link == nil || r.Backhaul != nil || r.Route != nil || r.Address != nil {
 			return errors.New("STL link identity or payload invalid")
@@ -270,15 +279,16 @@ func dialEndpoint(v string) bool {
 }
 
 type Command struct {
-	WriterGeneration string   `json:"writer_generation,omitempty"`
-	Version          int      `json:"version"`
-	ID               string   `json:"id"`
-	Node             string   `json:"node"`
-	Epoch            string   `json:"epoch"`
-	Fence            int64    `json:"fence"`
-	Actor            string   `json:"actor"`
-	Action           string   `json:"action"`
-	Resource         Resource `json:"resource"`
+	WriterGeneration      string   `json:"writer_generation,omitempty"`
+	Version               int      `json:"version"`
+	ID                    string   `json:"id"`
+	Node                  string   `json:"node"`
+	Epoch                 string   `json:"epoch"`
+	Fence                 int64    `json:"fence"`
+	Actor                 string   `json:"actor"`
+	Action                string   `json:"action"`
+	Resource              Resource `json:"resource"`
+	PreviousProbeRevision string   `json:"previous_probe_revision,omitempty"`
 }
 
 func (c Command) Validate() error {
@@ -289,6 +299,10 @@ func (c Command) Validate() error {
 	case "ensure", "adopt", "inspect", "remove", "takeover", "release", "reconcile":
 	default:
 		return errors.New("unknown typed operation")
+	}
+	if c.PreviousProbeRevision != "" && (c.Resource.Engine != "probe" || !ValidDigest(c.PreviousProbeRevision) ||
+		!slices.Contains([]string{"ensure", "adopt", "remove"}, c.Action)) {
+		return errors.New("previous probe revision applies to an exact monitoring configuration mutation")
 	}
 	return c.Resource.Validate()
 }
@@ -322,6 +336,7 @@ type Receipt struct {
 	State          string `json:"state"`
 	Detail         string `json:"detail"`
 	Observed       string `json:"observed,omitempty"`
+	ProbeRevision  string `json:"probe_revision,omitempty"`
 }
 
 func NewReceipt(c Command, state, detail string) Receipt {
@@ -331,6 +346,10 @@ func (r Receipt) Match(c Command) bool {
 	return r.Version == Version && r.ID == c.ID && r.Node == c.Node && r.Epoch == c.Epoch && r.Fence == c.Fence && r.Fingerprint == c.Fingerprint() && r.Actor == c.Actor && r.Resource == c.Resource.Key()
 }
 func (r Receipt) Validate() error {
+	if r.ProbeRevision != "" && !ValidDigest(r.ProbeRevision) {
+		return errors.New("invalid monitoring configuration revision")
+	}
+
 	if r.Observed != "" && r.Observed != "present" && r.Observed != "absent" {
 		return errors.New("invalid observation")
 	}
@@ -358,8 +377,15 @@ func (r Receipt) ValidateFor(c Command, source string) error {
 	if e := c.ValidateSource(source); e != nil {
 		return e
 	}
+	if r.ProbeRevision != "" && (c.Resource.Engine != "probe" || !ValidDigest(r.ProbeRevision)) {
+		return errors.New("invalid monitoring configuration revision")
+	}
 	if r.State != "verified" {
 		return nil
+	}
+	if c.Resource.Engine == "probe" && slices.Contains([]string{"ensure", "adopt", "remove"}, c.Action) &&
+		r.ProbeRevision != c.Fingerprint() {
+		return errors.New("verified probe configuration requires the exact committed revision")
 	}
 	switch c.Action {
 	case "takeover", "release":
@@ -412,6 +438,7 @@ type JoinResult struct {
 	Version          int    `json:"version"`
 	Node             string `json:"node"`
 	Epoch            string `json:"epoch"`
+	ProbeControl     bool   `json:"probe_control,omitempty"`
 }
 
 // PollRequest reports the configured adapter set, not engine health,
@@ -423,6 +450,7 @@ type PollRequest struct {
 	Node               string   `json:"node"`
 	Epoch              string   `json:"epoch"`
 	ConfiguredAdapters []string `json:"configured_adapters"`
+	ProbeControl       bool     `json:"probe_control,omitempty"`
 }
 
 func (p PollRequest) Validate() error {

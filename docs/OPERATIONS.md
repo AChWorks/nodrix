@@ -137,8 +137,15 @@ an observed interface or end-to-end route. A binding failure is not target evide
 resolved destination. HTTP paths are literal non-secret paths; never put
 credentials, tokens or private client config in a probe definition or label.
 Use the existing authorized operator config path to edit definitions. Invalid
-probe definitions identify the affected index, safe ID and validation cause;
-the existing optional telemetry section failure policy remains unchanged.
+probe definitions identify the affected index, safe ID and validation cause.
+Common collector settings remain a shared prerequisite. A malformed optional
+source disables only that source; invalid reachability-wide settings disable
+reachability, while independently valid probe definitions continue when
+another probe is malformed. All definitions with the same ambiguous ID are
+excluded; no arbitrary duplicate wins. The same validated definitions serve
+scheduled and local on-demand measurement. Startup diagnostics identify
+disabled sources/definitions without retaining invalid field values. An
+explicitly invalid STL selection does not enable STL sampling by default.
 
 Optional `service` and `path` object references have `id` and `revision`.
 An optional `dependency` binds the declared probe to a specific managed
@@ -171,15 +178,52 @@ Controller routes: GET `/v1/monitoring/probes`, GET
 `/v1/nodes/{node}/probes/{id}`, POST `/v1/monitoring/diagnosis` (read-only,
 JSON `selection` with exact node/resource/source/operation_id/fence/epoch/
 writer_generation). The local Agent POST `/v1/probes/{id}/measure` requires
-the existing `inspect` grant for `probe:<id>`; it runs only a locally
-configured probe and returns direct evidence, not a retained publication.
-No remote target submission or new native effects are added.
+the existing `inspect` grant for `probe:<id>`; it runs the effective
+definition (including a paused schedule) and returns direct evidence, not
+a retained publication. GET `/v1/probes/{id}/definition` exposes effective,
+managed and local definitions, conflict/retirement state and exact revision
+under the same grant.
 
-Current slice does not implement external probe providers, central probe
-configuration/dispatch, service dependency discovery, dedicated path/MTU/
-throughput qualification, alert policy, actual automatic failover or
-PasarGuard integration. These build on the same native evidence and
-operation model, not a second monitoring/control service.
+Managed probe definitions use the existing owner operation workflow and
+Agent journal, not a separate scheduler or command queue. A verified
+configuration receipt is not evidence of measurement success. Example
+operation input for an enrolled node (use the intended reachable endpoint):
+
+```json
+{
+  "id": "probe-create-site-a",
+  "node": "NODE",
+  "action": "ensure",
+  "resource": {
+    "engine": "probe",
+    "instance": "site-a-to-b",
+    "probe": {
+      "spec": {"id": "site-a-to-b", "kind": "tcp", "layer": "endpoint", "address": "192.0.2.10", "port": 443},
+      "interval": "30s"
+    }
+  }
+}
+```
+
+Use the existing preview and submit commands. Updates use the exact
+`previous_probe_revision` from the current configuration receipt or
+authority record; set `paused` on the definition to suspend scheduling.
+Removal uses the exact previous definition and revision, retains a
+tombstone, and leaves observation history untouched. Adoption requires an
+exact local definition match; local authority uses the existing fences.
+If a local file changes after adoption, the Agent reports conflict rather
+than silently replacing the local definition. Scheduling requires valid
+local telemetry configuration. Local definition inspection:
+
+```sh
+nodrix ops -socket /run/nodrix-agent/api.sock -id site-a-to-b local-probe-definition
+nodrix ops -socket /run/nodrix-controller/api.sock -node NODE -resource probe:site-a-to-b authority
+```
+
+Central run-now dispatch, the dedicated definition UI, composed service/path
+dependency lifecycle, retained query optimization, external probe providers,
+dedicated path/MTU/throughput qualification, alert policy, automatic failover
+and PasarGuard integration are not delivered by this configuration foundation.
 
 The same native owner socket supports structured CLI (JSON stdout, errors on
 stderr/nonzero exit, native typed JSON stdin for writes). Select the actual

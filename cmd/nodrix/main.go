@@ -81,9 +81,11 @@ type backhaulConfig struct {
 // Optional internal monitoring settings; omitted means no sampling.
 type telemetryConfig struct {
 	agent.TelemetrySources
-	SampleDelay   duration `json:"sample_delay"`
-	SampleTimeout duration `json:"sample_timeout"`
-	BufferBytes   int64    `json:"buffer_bytes"`
+	SampleDelay       duration               `json:"sample_delay"`
+	SampleTimeout     duration               `json:"sample_timeout"`
+	BufferBytes       int64                  `json:"buffer_bytes"`
+	SourceIssues      []telemetryConfigIssue `json:"-"`
+	ReachabilityKnown bool                   `json:"-"`
 }
 type agentConfig struct {
 	Node             string          `json:"node"`
@@ -161,19 +163,15 @@ func parseTelemetry(raw json.RawMessage) (*telemetryConfig, error) {
 	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return nil, nil
 	}
-	var tc telemetryConfig
-	if err := decodeConfig(bytes.NewReader(raw), &tc); err != nil {
+	var wire telemetryConfigWire
+	if err := decodeConfig(bytes.NewReader(raw), &wire); err != nil {
 		return nil, err
 	}
+	tc := telemetryConfig{SampleDelay: wire.SampleDelay, SampleTimeout: wire.SampleTimeout, BufferBytes: wire.BufferBytes}
 	if tc.SampleDelay <= 0 || tc.SampleTimeout <= 0 || tc.BufferBytes <= 0 {
 		return nil, errors.New("positive sample_delay, sample_timeout and buffer_bytes required")
 	}
-	if _, err := tc.TelemetrySources.CapabilityInterval(); err != nil {
-		return nil, err
-	}
-	if err := tc.Reachability.Validate(); err != nil {
-		return nil, err
-	}
+	decodeTelemetrySources(wire, &tc)
 	return &tc, nil
 }
 
@@ -475,8 +473,13 @@ func runAgent(ctx context.Context, path string) error {
 	}
 	var probes *agent.ReachabilitySelection
 	if tc, err := parseTelemetry(c.Telemetry); err != nil {
+		j.ConfigureProbeControl(nil, false, false)
 		slog.Warn("telemetry disabled; invalid optional configuration", "node", c.Node, "error", err.Error())
 	} else if tc != nil {
+		j.ConfigureProbeControl(tc.Reachability, tc.ReachabilityKnown, tc.ReachabilityKnown)
+		for _, issue := range tc.SourceIssues {
+			slog.Warn("optional telemetry configuration partially unavailable", "node", c.Node, "source", issue.Source, "reason", issue.Detail)
+		}
 		probes = tc.Reachability
 		monitor := func(ctx context.Context) { runTelemetry(ctx, j, c, *tc, telemetrySync) }
 		if syncWorker == nil {
@@ -491,6 +494,8 @@ func runAgent(ctx context.Context, path string) error {
 				wg.Wait()
 			}
 		}
+	} else {
+		j.ConfigureProbeControl(nil, true, false)
 	}
 	local, l, e := localapi.Listen(c.Socket, bound(j.Local(agent.Policy{File: c.GrantFile}, time.Duration(c.EffectTimeout), probes), c.RequestBytes), func(uint32) bool { return true })
 	if e != nil {

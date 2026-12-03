@@ -81,13 +81,35 @@ func (j *Journal) Local(policy Policy, effect time.Duration, configured *Reachab
 			return
 		}
 		spec, ok := probes.find(id)
+		var identity probeRunIdentity
+		var ping string
+		if probes != nil {
+			ping = probes.PingBinary
+		}
+		if cfg := j.probeControl.Load(); cfg != nil {
+			v, err := j.readProbeConfiguration(r.Context(), id)
+			if err != nil {
+				localapi.Error(w, 503, errors.New("probe definition read unavailable"))
+				return
+			}
+			ok = v.Effective != nil
+			if ok {
+				spec = v.Effective.Spec.Clone()
+				identity = v.runIdentity()
+			}
+			ping = ""
+			if cfg.selection != nil {
+				ping = cfg.selection.PingBinary
+			}
+		}
 		if !ok {
 			localapi.Error(w, 404, errors.New("probe definition unavailable"))
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), effect)
 		defer cancel()
-		report := captureProbe(ctx, j.node, j.epoch, spec, probes.PingBinary)
+		report := captureProbe(ctx, j.node, j.epoch, spec, ping)
+		report.ConfigurationRevision, report.ConfigurationOrigin = identity.revision, identity.origin
 		if err := report.ValidateReport(); err != nil {
 			localapi.Error(w, 422, errors.New("probe evidence invalid"))
 			return
@@ -95,6 +117,24 @@ func (j *Journal) Local(policy Policy, effect time.Duration, configured *Reachab
 		// Direct local result is not a scheduled publication or stored
 		// Controller observation; no effect receipt or desired state changes.
 		localapi.JSON(w, 200, report)
+	})
+	m.HandleFunc("GET /v1/probes/{id}/definition", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if !protocol.ValidID(id) || r.URL.RawQuery != "" {
+			localapi.Error(w, 400, errors.New("invalid probe selection"))
+			return
+		}
+		uid, ok := localapi.UID(r.Context())
+		if !ok || policy.Allows(uid, protocol.TelemetryProbePrefix+id, "inspect") != nil {
+			localapi.Error(w, 403, ErrLocalDenied)
+			return
+		}
+		v, err := j.readProbeConfiguration(r.Context(), id)
+		if err != nil {
+			localapi.Error(w, 503, errors.New("probe configuration read unavailable"))
+			return
+		}
+		localapi.JSON(w, 200, v)
 	})
 	m.HandleFunc("GET /v1/capabilities", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.RawQuery != "" {

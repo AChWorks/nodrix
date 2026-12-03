@@ -31,10 +31,11 @@ type BrowsePage[T any] struct {
 }
 
 type ResourceSnapshot struct {
-	Fence       int64      `json:"fence"`
-	Present     bool       `json:"present"`
-	OperationID string     `json:"operation_id"`
-	At          *time.Time `json:"at,omitempty"`
+	Fence         int64      `json:"fence"`
+	Present       bool       `json:"present"`
+	OperationID   string     `json:"operation_id"`
+	At            *time.Time `json:"at,omitempty"`
+	ProbeRevision string     `json:"probe_revision,omitempty"`
 }
 type ResourceInventory struct {
 	Node           string            `json:"node"`
@@ -212,11 +213,12 @@ func (s *Store) ListResources(ctx context.Context, q BrowseQuery) (BrowsePage[Re
 	defer tx.Rollback(ctx)
 	out.AsOf = at
 	rows, err := tx.Query(ctx, `SELECT a.node,a.resource,a.fence,a.local_authority,
-        CASE WHEN d.node IS NOT NULL THEN jsonb_build_object('fence',d.verified_fence,'present',d.present,'operation_id',d.operation_id,'at',j.finished_at) END,
-        CASE WHEN r.node IS NOT NULL THEN jsonb_build_object('fence',r.fence,'present',r.present,'operation_id',r.operation_id,'at',r.received_at) END
+        CASE WHEN d.node IS NOT NULL THEN jsonb_build_object('fence',d.verified_fence,'present',d.present,'operation_id',d.operation_id,'at',j.finished_at,'probe_revision',j.receipt->>'probe_revision') END,
+        CASE WHEN r.node IS NOT NULL THEN jsonb_build_object('fence',r.fence,'present',r.present,'operation_id',r.operation_id,'at',r.received_at,'probe_revision',le.receipt->>'probe_revision') END
         FROM resource_authority a LEFT JOIN desired d ON d.node=a.node AND d.resource=a.resource
         LEFT JOIN jobs j ON j.id=d.operation_id
         LEFT JOIN returned_state r ON r.node=a.node AND r.resource=a.resource
+        LEFT JOIN local_evidence le ON le.node=r.node AND le.id=r.operation_id
         WHERE (a.node,a.resource)>($1,$2) AND ($3='' OR a.node=$3)
         AND ($4='' OR split_part(a.resource,':',1)=$4)
         AND ($5='' OR strpos(lower(a.resource),lower($5))>0)

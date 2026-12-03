@@ -165,7 +165,7 @@ func (s *Store) Join(ctx context.Context, cert string, j protocol.Join) (protoco
 	if tag.RowsAffected() != 1 {
 		return protocol.JoinResult{}, diagnostic.Known("join.admit", "denied", ErrDenied)
 	}
-	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration}, nil
+	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true}, nil
 }
 func (s *Store) Authenticate(ctx context.Context, cert string) (string, error) {
 	var node string
@@ -298,8 +298,8 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 		return result, diagnostic.Known("poll.admit", "denied", ErrDenied)
 	}
 	rows, e := tx.Query(ctx, `SELECT command FROM jobs WHERE id IN (
- SELECT DISTINCT ON(resource) id FROM jobs WHERE node=$1 AND state IN ('queued','dispatched') AND coalesce(command->>'writer_generation','')=$2 ORDER BY resource,seq
- ) ORDER BY seq`, node, s.writerGeneration)
+ SELECT DISTINCT ON(resource) id FROM jobs WHERE node=$1 AND state IN ('queued','dispatched') AND coalesce(command->>'writer_generation','')=$2 AND (resource NOT LIKE 'probe:%' OR $3) ORDER BY resource,seq
+ ) ORDER BY seq`, node, s.writerGeneration, report.ProbeControl)
 	if e != nil {
 		return result, diagnostic.Wrap("poll.read_commands", e)
 	}
@@ -516,8 +516,8 @@ func (s *Store) Authority(ctx context.Context, node, resource string) (map[strin
 	var local bool
 	var returned, desired []byte
 	e := s.db.QueryRow(ctx, `SELECT a.fence,a.local_authority,
- (SELECT jsonb_build_object('fence',r.fence,'spec',r.spec,'present',r.present,'operation_id',r.operation_id) FROM returned_state r WHERE r.node=a.node AND r.resource=a.resource),
- (SELECT jsonb_build_object('fence',d.verified_fence,'spec',d.spec,'present',d.present,'operation_id',d.operation_id) FROM desired d WHERE d.node=a.node AND d.resource=a.resource)
+ (SELECT jsonb_build_object('fence',r.fence,'spec',r.spec,'present',r.present,'operation_id',r.operation_id,'probe_revision',le.receipt->>'probe_revision') FROM returned_state r JOIN local_evidence le ON le.node=r.node AND le.id=r.operation_id WHERE r.node=a.node AND r.resource=a.resource),
+ (SELECT jsonb_build_object('fence',d.verified_fence,'spec',d.spec,'present',d.present,'operation_id',d.operation_id,'probe_revision',j.receipt->>'probe_revision') FROM desired d JOIN jobs j ON j.id=d.operation_id WHERE d.node=a.node AND d.resource=a.resource)
  FROM resource_authority a WHERE a.node=$1 AND a.resource=$2`, node, resource).Scan(&fence, &local, &returned, &desired)
 	if e != nil {
 		return nil, diagnostic.Wrap("authority.read_state", e)
@@ -531,15 +531,20 @@ func (s *Store) Authority(ctx context.Context, node, resource string) (map[strin
 			continue
 		}
 		var snapshot struct {
-			Fence     int64             `json:"fence"`
-			Spec      protocol.Resource `json:"spec"`
-			Present   bool              `json:"present"`
-			Operation string            `json:"operation_id"`
+			Fence         int64             `json:"fence"`
+			Spec          protocol.Resource `json:"spec"`
+			Present       bool              `json:"present"`
+			Operation     string            `json:"operation_id"`
+			ProbeRevision string            `json:"probe_revision"`
 		}
 		if e = json.Unmarshal(v.data, &snapshot); e != nil {
 			return nil, diagnostic.Wrap("authority.decode_state", e)
 		}
-		out[v.key] = map[string]any{"fence": snapshot.Fence, "spec": snapshot.Spec, "present": snapshot.Present, "operation_id": snapshot.Operation, "current_fence": snapshot.Fence == fence}
+		state := map[string]any{"fence": snapshot.Fence, "spec": snapshot.Spec, "present": snapshot.Present, "operation_id": snapshot.Operation, "current_fence": snapshot.Fence == fence}
+		if snapshot.ProbeRevision != "" {
+			state["probe_revision"] = snapshot.ProbeRevision
+		}
+		out[v.key] = state
 	}
 	return out, nil
 }

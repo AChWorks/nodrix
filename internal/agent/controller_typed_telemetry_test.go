@@ -527,5 +527,8 @@ func testTypedTelemetryHistory(t *testing.T, ctx context.Context, s *controller.
 		}
 		t.Log("DIRECTIONAL_PROBE_MTLS_PASS native TCP, spool, authenticated publication, exact ACK retry, historical projection, freshness and incomparable ordering")
 	})
+	t.Run("managed_probe_configuration", func(t *testing.T) {
+		testManagedProbeConfigurationMTLS(t, ctx, s, b)
+	})
 	t.Log("mixed STL/Backhaul/native node telemetry: actual mTLS capability, exact FIFO ACK/restart, raw history filters/paging, scope and conflict rejection, unchanged native counter analytics, populated schema reopen, retention/frontier and management PASS")
 }

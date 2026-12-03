@@ -65,25 +65,27 @@ type nodeAcquisition struct {
 // owns only read-only native inputs, never the Journal or SQLite spool.
 // Run/step have one scheduler owner.
 type TelemetryCollector struct {
-	j                   *Journal
-	spool               *TelemetrySpool
-	delay               time.Duration
-	timeout             time.Duration
-	sources             TelemetrySources
-	observeNode         func(context.Context, string, string, []string) (evidence.NodeResourceEvidence, error)
-	nodePending         <-chan nodeAcquisition
-	nodeContext         context.Context
-	nodeSeries          string
-	nodeSequence        uint64
-	runtimeOrder        protocol.RuntimeOrder
-	stlEnabled          bool
-	probes              *probeScheduler
-	capabilityInterval  time.Duration
-	capabilityNext      time.Time
-	capabilityPending   <-chan capabilityAcquisition
-	capabilityContext   context.Context
-	capabilityOrder     protocol.RuntimeOrder
-	observeCapabilities func(context.Context, string, string, engine.Registry) (evidence.CapabilityEvidence, error)
+	j                                  *Journal
+	spool                              *TelemetrySpool
+	delay                              time.Duration
+	timeout                            time.Duration
+	sources                            TelemetrySources
+	observeNode                        func(context.Context, string, string, []string) (evidence.NodeResourceEvidence, error)
+	nodePending                        <-chan nodeAcquisition
+	nodeContext                        context.Context
+	nodeSeries                         string
+	nodeSequence                       uint64
+	runtimeOrder                       protocol.RuntimeOrder
+	stlEnabled                         bool
+	probes                             *probeScheduler
+	probeVersion                       uint64
+	probeRefreshOK, probeRefreshFailed bool
+	capabilityInterval                 time.Duration
+	capabilityNext                     time.Time
+	capabilityPending                  <-chan capabilityAcquisition
+	capabilityContext                  context.Context
+	capabilityOrder                    protocol.RuntimeOrder
+	observeCapabilities                func(context.Context, string, string, engine.Registry) (evidence.CapabilityEvidence, error)
 }
 
 func NewTelemetryCollector(j *Journal, spool *TelemetrySpool, delay, timeout time.Duration, sources TelemetrySources) (*TelemetryCollector, error) {
@@ -170,6 +172,7 @@ func (c *TelemetryCollector) step(ctx context.Context, after string) (next strin
 	if err = ctx.Err(); err != nil {
 		return after, stats, false, err
 	}
+	c.refreshProbes(ctx)
 	if c.nodePending != nil {
 		select {
 		case completed := <-c.nodePending:

@@ -37,7 +37,9 @@ type Syncer struct {
 	telemetryAllowed atomic.Bool
 	// Advisory peer capabilities from the authenticated poll. A missing
 	// advertisement is not a new admission rule or a version lock.
-	telemetryKinds atomic.Pointer[[]string]
+	telemetryKinds       atomic.Pointer[[]string]
+	peerProbeControl     bool
+	probeReceiptDeferred bool
 }
 
 func NewSyncer(j *Journal, c SyncConfig) (*Syncer, error) {
@@ -188,6 +190,7 @@ func (s *Syncer) session(ctx context.Context) error {
 	if v.Version != protocol.Version || v.Node != s.j.node || v.Epoch != s.j.epoch || v.WriterGeneration != s.j.writerGeneration {
 		return diagnostic.Known("controller.session.verify_identity", "identity_mismatch", errors.New("controller/node identity or protocol mismatch"))
 	}
+	s.peerProbeControl = v.ProbeControl
 	return nil
 }
 func (s *Syncer) flush(ctx context.Context) error {
@@ -195,7 +198,14 @@ func (s *Syncer) flush(ctx context.Context) error {
 	if e != nil {
 		return sqliteFailure("sync.read_outbox", e)
 	}
+	deferred := false
 	for _, v := range out {
+		// An older strict peer cannot admit the new typed configuration
+		// receipts. Preserve them and continue independent native receipts.
+		if v.Command.Resource.Engine == "probe" && !s.peerProbeControl {
+			deferred = true
+			continue
+		}
 		path := "/v1/receipt"
 		var payload any = v.Receipt
 		if v.Source == "local" {
@@ -214,6 +224,10 @@ func (s *Syncer) flush(ctx context.Context) error {
 			return sqliteFailure("sync.mark_receipt_sent", e)
 		}
 	}
+	if deferred && !s.probeReceiptDeferred {
+		slog.WarnContext(ctx, "monitoring configuration receipts retained; Controller does not advertise probe control", "node", s.j.node)
+	}
+	s.probeReceiptDeferred = deferred
 	return nil
 }
 func (s *Syncer) cycle(ctx context.Context) error {
@@ -226,7 +240,7 @@ func (s *Syncer) cycle(ctx context.Context) error {
 	var p protocol.PollResult
 	report := protocol.PollRequest{
 		Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch, WriterGeneration: s.j.writerGeneration,
-		ConfiguredAdapters: s.j.adapters.Configured(),
+		ConfiguredAdapters: s.j.adapters.Configured(), ProbeControl: s.peerProbeControl && s.j.SupportsProbeControl(),
 	}
 	if e := s.request(ctx, "POST", "/v1/poll", report, &p); e != nil {
 		return e

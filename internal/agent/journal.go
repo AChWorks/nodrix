@@ -32,7 +32,9 @@ type Journal struct {
 	adapters         engine.Registry
 	locksMu          sync.Mutex
 	locks            map[string]*held
-	counterSeries    sync.Map                              // sampled managed STL resource -> *linkCounterLineage
+	counterSeries    sync.Map // sampled managed STL resource -> *linkCounterLineage
+	probeControl     atomic.Pointer[probeControlConfig]
+	probeChange      atomic.Uint64
 	sourceAnchor     atomic.Pointer[protocol.SourceAnchor] // last authenticated poll, sampled before acquisition
 }
 type resourceState struct {
@@ -445,7 +447,7 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	if c.Fence != s.Fence {
 		return reject("stale resource fence")
 	}
-	if adapterErr != nil {
+	if adapterErr != nil && c.Resource.Engine != "probe" {
 		return reject(adapterErr.Error())
 	}
 	if source == "remote" && (c.Action == "takeover" || c.Action == "release" || (s.Local && c.Action != "inspect")) {
@@ -461,6 +463,9 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		}
 	} else if source == "local" && !s.Local && c.Action != "takeover" && c.Action != "inspect" && c.Action != "reconcile" {
 		return reject("explicit local takeover required before mutation")
+	}
+	if c.Resource.Engine == "probe" {
+		return j.executeProbeConfiguration(ctx, tx, c, source, s)
 	}
 	if c.Action == "takeover" {
 		if s.Local {
