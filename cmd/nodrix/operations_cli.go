@@ -20,6 +20,7 @@ type opsOptions struct {
 	socket, node, resource, engine, state, search, cursor, id, from, until, stream, basis string
 	sourceGroup, targetGroup, probeKind, sourceNetwork, targetNetwork                     string
 	sourceAge, receiptAge, contactAge                                                     string
+	policyID, policyRevision, incidentDomain, afterSequence                               string
 	limit                                                                                 int64
 	timeout                                                                               time.Duration
 }
@@ -88,7 +89,7 @@ func (o opsOptions) request(action string) (string, string, error) {
 		if required(o.node) && required(o.id) {
 			return get("/v1/nodes/" + node + "/probe-definitions/" + url.PathEscape(o.id))
 		}
-	case "probes", "probe":
+	case "probes", "probe", "probe-health":
 		add("source_age", o.sourceAge)
 		add("receipt_age", o.receiptAge)
 		add("contact_age", o.contactAge)
@@ -107,7 +108,11 @@ func (o opsOptions) request(action string) (string, string, error) {
 			return get("/v1/monitoring/probes")
 		}
 		if required(o.node) && required(o.id) {
-			return get("/v1/nodes/" + node + "/probes/" + url.PathEscape(o.id))
+			path := "/v1/nodes/" + node + "/probes/" + url.PathEscape(o.id)
+			if action == "probe-health" {
+				path += "/health"
+			}
+			return get(path)
 		}
 	case "path-runs":
 		list()
@@ -123,6 +128,25 @@ func (o opsOptions) request(action string) (string, string, error) {
 		if required(o.id) {
 			return http.MethodPost, "/v1/path-runs/" + url.PathEscape(o.id) + "/cancel", nil
 		}
+	case "incidents", "incident-transitions":
+		add("policy", o.policyID)
+		add("revision", o.policyRevision)
+		if o.limit > 0 {
+			q.Set("limit", fmt.Sprint(o.limit))
+		}
+		if action == "incidents" {
+			add("node", o.node)
+			add("resource", o.resource)
+			add("cursor", o.cursor)
+			return get("/v1/monitoring/incidents")
+		}
+		if required(o.policyID) && required(o.policyRevision) && required(o.incidentDomain) {
+			add("domain", o.incidentDomain)
+			add("after_sequence", o.afterSequence)
+			return get("/v1/monitoring/incident-transitions")
+		}
+	case "incident-reconcile":
+		return http.MethodPost, "/v1/monitoring/incidents/reconcile", nil
 	case "diagnosis":
 		return http.MethodPost, "/v1/monitoring/diagnosis", nil
 	case "capabilities":
@@ -206,12 +230,16 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.StringVar(&o.sourceAge, "source-age", "", "capability source freshness window (duration)")
 	f.StringVar(&o.receiptAge, "receipt-age", "", "capability receipt freshness window (duration)")
 	f.StringVar(&o.contactAge, "contact-age", "", "management contact freshness window (duration)")
+	f.StringVar(&o.policyID, "policy", "", "incident policy ID")
+	f.StringVar(&o.policyRevision, "revision", "", "incident policy revision")
+	f.StringVar(&o.incidentDomain, "domain", "", "incident native domain digest")
+	f.StringVar(&o.afterSequence, "after-sequence", "", "incident transition continuation sequence")
 	f.Int64Var(&o.limit, "limit", 0, "page size (default: server choice)")
 	f.DurationVar(&o.timeout, "timeout", 0, "optional request deadline (0: caller cancellation)")
 	f.Usage = func() {
 		f.SetOutput(stderr)
 		defer f.SetOutput(io.Discard)
-		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: overview nodes node resources jobs job authority streams history capacity capabilities probes probe probe-definitions probe-definition path-runs path-run local-capabilities local-resource local-probe-definition\nWrite JSON on stdin: register preview submit enqueue inspect diagnosis path-submit local-operation\nActive local measurement: local-probe - use -id before action\nCancel requested central measurement/run: cancel-measurement or path-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
+		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: overview nodes node resources jobs job authority streams history capacity capabilities probes probe probe-health incidents incident-transitions probe-definitions probe-definition path-runs path-run local-capabilities local-resource local-probe-definition\nWrite JSON on stdin: register preview submit enqueue inspect diagnosis incident-reconcile path-submit local-operation\nActive local measurement: local-probe - use -id before action\nCancel requested central measurement/run: cancel-measurement or path-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
 		f.PrintDefaults()
 	}
 	if err := f.Parse(args); err != nil {

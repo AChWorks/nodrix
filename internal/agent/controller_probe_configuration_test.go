@@ -119,6 +119,23 @@ func testManagedProbeConfigurationMTLS(t *testing.T, ctx context.Context, s *con
 		t.Fatal("actual managed probe publication", report, err)
 	}
 
+	readHealth := func() controller.ConfiguredProbeHealth {
+		t.Helper()
+		cycle()
+		if err := b.sync.publishProbeCatalog(ctx, b.sync.catalogTicket); err != nil {
+			t.Fatal(err)
+		}
+		v, err := s.ReadConfiguredProbeHealth(ctx, b.id, v.Instance, controller.DefaultDiscoveryPolicy())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	health := readHealth()
+	if health.ConfigurationState != "scheduled" || health.State != "response_observed" || health.RetainedProbe == nil || health.RetainedProbe.Reference.PayloadSHA256 != ack.PayloadSHA256 || health.Management.State != "recent" {
+		t.Fatal("exact configured native health", health)
+	}
+
 	// A local takeover while partitioned invalidates the delayed remote
 	// command. An explicit local return publishes the exact changed revision.
 	b.fault.offline = true
@@ -149,7 +166,19 @@ func testManagedProbeConfigurationMTLS(t *testing.T, ctx context.Context, s *con
 	if err != nil || len(page.Items) != 1 || page.Items[0].ReturnedState == nil || page.Items[0].ReturnedState.ProbeRevision != edit.ProbeRevision {
 		t.Fatal("management catalog lost returned revision", page, err)
 	}
-	remove := command("central-probe-retire", "remove", paused, returned.CurrentFence, edit.ProbeRevision)
+	if health := readHealth(); health.ConfigurationState != "paused" || health.State != "unknown" || health.RetainedProbe != nil {
+		t.Fatal("paused definition promoted retained success", health)
+	}
+	// Resuming the same native spec creates a different exact revision;
+	// its earlier successful measurement is historical only.
+	resume := command("central-probe-resume", "ensure", v, returned.CurrentFence, edit.ProbeRevision)
+	enqueue(resume)
+	cycle()
+	resumed := job(resume.ID, "verified")
+	if health := readHealth(); health.ConfigurationState != "scheduled" || health.State != "unknown" || health.Reason != "measurement_configuration_mismatch" {
+		t.Fatal("stale measurement promoted after resume", health)
+	}
+	remove := command("central-probe-retire", "remove", v, returned.CurrentFence, resumed.Receipt.ProbeRevision)
 	enqueue(remove)
 	cycle()
 	retired := job(remove.ID, "verified")
@@ -161,5 +190,9 @@ func testManagedProbeConfigurationMTLS(t *testing.T, ctx context.Context, s *con
 	if err != nil || after.Reference == nil || after.Reference.PayloadSHA256 != ack.PayloadSHA256 || after.Selection.RetainedCount != 1 {
 		t.Fatal("retirement erased or changed retained history", after, err)
 	}
+	if health := readHealth(); health.ConfigurationState != "not_configured" || health.State != "unknown" || health.RetainedProbe != nil {
+		t.Fatal("retired probe promoted history", health)
+	}
+	t.Log("CONFIGURED_PROBE_HEALTH_MTLS_PASS current exact native success, pause, same-spec changed revision, retirement and retained history")
 	t.Log("MANAGED_PROBE_MTLS_PASS capability negotiation, exact lost receipt replay after reopen, native typed publication, offline local authority, delayed remote rejection, retirement preserves history")
 }

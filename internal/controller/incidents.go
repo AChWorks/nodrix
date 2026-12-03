@@ -14,8 +14,9 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// These are internal Controller operations, not a public API, scheduler,
-// alert admission policy or authority to perform external effects.
+// Historical Controller operations, available through the owner-local
+// explicit reconciliation surface. Not a scheduler, alert admission
+// policy or authority to perform external effects.
 type IncidentPolicy struct {
 	ID, Revision string
 	Threshold    evidence.ThresholdPolicy
@@ -387,6 +388,16 @@ func (s *Store) commitIncidents(ctx context.Context, scope incidentScope, key, f
 	if err = requireDurableCommit(ctx, tx); err != nil {
 		return diagnostic.Wrap("incident.durable_commit", err)
 	}
+	// Historical decisions are durable Controller writes too. Preserve
+	// the current writer fence across the transaction without locking
+	// unrelated nodes or holding the lock while reading native history.
+	var writer string
+	if err = tx.QueryRow(ctx, "SELECT writer_generation FROM controller_identity WHERE singleton FOR SHARE").Scan(&writer); err != nil {
+		return diagnostic.Wrap("incident.writer", err)
+	}
+	if writer != s.writerGeneration {
+		return diagnostic.Known("incident.writer", "conflict", ErrConflict)
+	}
 	id, rev := scope.policy.ID, scope.policy.Revision
 	if !loaded.exists {
 		if _, err = tx.Exec(ctx, `INSERT INTO incident_policy_revisions(policy_id,revision,definition,fingerprint) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, id, rev, definition, fingerprint); err != nil {
@@ -443,7 +454,13 @@ func (s *Store) ReadIncidentTransitions(ctx context.Context, policyID, revision,
 	if !incidentText(policyID) || !incidentText(revision) || !protocol.ValidDigest(domainKey) || after < 0 || pageSize <= 0 {
 		return nil, diagnostic.Known("incident.validate_page", "validation", errors.New("valid scope, nonnegative cursor and positive page size required"))
 	}
-	rows, err := s.db.Query(ctx, `SELECT sequence,event FROM incident_transitions WHERE policy_id=$1 AND revision=$2 AND domain_key=$3 AND sequence>$4 ORDER BY sequence LIMIT $5`, policyID, revision, domainKey, after, pageSize)
+	return readIncidentTransitions(ctx, s.db, policyID, revision, domainKey, after, pageSize)
+}
+
+func readIncidentTransitions(ctx context.Context, q interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}, policyID, revision, domainKey string, after int64, pageSize int) ([]IncidentTransition, error) {
+	rows, err := q.Query(ctx, `SELECT sequence,event FROM incident_transitions WHERE policy_id=$1 AND revision=$2 AND domain_key=$3 AND sequence>$4 ORDER BY sequence LIMIT $5`, policyID, revision, domainKey, after, pageSize)
 	if err != nil {
 		return nil, diagnostic.Wrap("incident.query_transitions", err)
 	}

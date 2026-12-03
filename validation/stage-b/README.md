@@ -720,3 +720,16 @@ native evidence and comparison templates in EN/FA, not rendering in a
 real browser. A successful fixture exit alone is not browser
 visual/interaction acceptance. No production or installed Controller
 state is touched.
+
+### Configured probe health and historical incident operations
+
+`go test ./internal/controller ./cmd/nodrix` includes configuration
+qualification, malformed requests, and owner CLI routing tests.
+The disposable PostgreSQL/mTLS `TestControllerAgentPostgresTLS` suite
+exercises configured probe health using actual scheduled TCP evidence,
+pause/resume with the same measurement specification but new revision,
+retirement, and preserved historical evidence. Its durable incident
+history scenario additionally exercises owner-local domain listing,
+transition pagination and idempotent reconciliation after source pruning.
+These are owner-local operations; they do not establish notification,
+automatic repair or live path health acceptance.

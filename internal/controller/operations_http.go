@@ -9,6 +9,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/localapi"
 	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
 )
 
 func (s *Store) registerOperationalReads(m *http.ServeMux, timeout time.Duration) {
@@ -113,6 +114,51 @@ func (s *Store) registerOperationalReads(m *http.ServeMux, timeout time.Duration
 			result, err = s.ReadProbe(ctx, r.PathValue("node"), r.PathValue("id"), policy)
 		}
 		s.sendHistoryPage(w, r, result, err)
+	})
+	m.HandleFunc("GET /v1/nodes/{node}/probes/{id}/health", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		policy, err := ParseDiscoveryPolicy(r.URL.RawQuery)
+		var result ConfiguredProbeHealth
+		if err == nil {
+			result, err = s.ReadConfiguredProbeHealth(ctx, r.PathValue("node"), r.PathValue("id"), policy)
+		}
+		s.sendHistoryPage(w, r, result, err)
+	})
+	m.HandleFunc("GET /v1/monitoring/incidents", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		q, err := ParseIncidentBrowseQuery(r.URL.RawQuery)
+		var page BrowsePage[IncidentDomainReport]
+		if err == nil {
+			page, err = s.ListIncidentDomains(ctx, q)
+		}
+		s.sendHistoryPage(w, r, page, err)
+	})
+	m.HandleFunc("GET /v1/monitoring/incident-transitions", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		q, err := ParseIncidentTimelineQuery(r.URL.RawQuery)
+		var page IncidentTimeline
+		if err == nil {
+			page, err = s.ReadIncidentTimeline(ctx, q)
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			s.failure(w, r, http.StatusNotFound, err, errors.New("unknown incident scope"))
+			return
+		}
+		s.sendHistoryPage(w, r, page, err)
+	})
+	m.HandleFunc("POST /v1/monitoring/incidents/reconcile", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		var q IncidentEvaluationRequest
+		if err := localapi.Decode(r, &q); err != nil {
+			s.invalid(w, r, "incident.evaluate.decode", err, "invalid incident evaluation")
+			return
+		}
+		result, err := s.EvaluateIncident(ctx, q)
+		s.sendHistoryPage(w, r, incidentEvaluationResult(result), err)
 	})
 	m.HandleFunc("POST /v1/monitoring/diagnosis", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)

@@ -579,3 +579,47 @@ and durable evidence, and omit the unsupported `path_schedules` section
 from the older writer's configuration. Never reactivate a retired writer.
 This is separate from lightweight reachability scheduling, path ranking
 and automatic activation of a selected route.
+
+### Configured probe health and historical incident operations
+
+The owner-local API and CLI distinguish a configured probe from historical
+measurement evidence. Inspect an individual probe with:
+
+```sh
+nodrix ops -socket /run/nodrix/controller.sock -node NODE -id PROBE probe-health
+nodrix ops -socket /run/nodrix/controller.sock incidents
+nodrix ops -socket /run/nodrix/controller.sock -policy POLICY -revision REV -domain DIGEST incident-transitions
+nodrix ops -socket /run/nodrix/controller.sock incident-reconcile < evaluation.json
+```
+
+Use the actual configured owner socket path. Probe health qualifies
+management contact, catalog receipt freshness, effective configuration
+revision, authority and source/receipt freshness in one database snapshot.
+Only evidence from that exact effective origin, revision and specification
+can report an observed response or response issue. An unconfirmed response,
+paused or unreported configuration, stale evidence, authority conflict or
+acquisition failure is not a host, tunnel or service outage. Dependency
+composition and retained measurement are independent evidence fields.
+Freshness windows are caller-selectable using existing discovery options;
+no new probes or background collector are started by a read.
+
+Incident reconciliation is explicit historical evaluation, not live alert
+delivery. Supply `policy` (ID, Revision and Threshold), positive
+`receipt_max_age_ns` and either `link` with `link_metric`, or
+`node` with `node_metric`. Use the existing native counter range
+and metric (including boot and namespace identities), not an inferred
+wall-clock interval. Threshold durations and receipt age are nanoseconds;
+threshold values use the selected metric's units. Preserve the policy ID,
+revision, native origin and definition when extending an evaluation.
+Changing the definition requires a new revision. The current writer is
+checked at commit; no retired writer may advance the ledger.
+
+Browse immutable policy/domain records and use the returned
+`NextCursor` with `-cursor` and the same filters. Inspect the exact
+policy/revision/domain digest using `incident-transitions` and continue
+with `-after-sequence` from `NextAfterSequence`. A sequence is
+domain-local. Reconciliation returns newly committed transitions;
+recover a lost response from the durable timeline. Historical transitions
+remain available after raw observation pruning and are not delivery
+eligible. These operations do not authorize notification, route changes,
+automatic repair or failover.
