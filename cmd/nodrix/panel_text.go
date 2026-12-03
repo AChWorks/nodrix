@@ -3,6 +3,19 @@ package main
 // Complete localized interface messages. Native diagnostic codes and
 // independently observed identifiers remain their original values.
 var panelMessages = map[string][2]string{
+	"next_due":                   {"Next due from the last completed attempt (UTC)", "موعد بعدی بر اساس آخرین تلاش پایان‌یافته (UTC)"},
+	"remaining_completed":        {"Remaining completed archives", "تعداد پشتیبان‌های تکمیل‌شده باقی‌مانده"},
+	"confirm_cleanup":            {"Delete exactly the listed local archives; keep all operation records. Verify another usable copy if needed.", "فقط فایل‌های محلی فهرست‌شده حذف شوند و سوابق عملیات باقی بمانند. در صورت نیاز نسخه سالم دیگری را بررسی کنید."},
+	"apply_cleanup":              {"Apply confirmed cleanup", "اجرای پاک‌سازی تأییدشده"},
+	"cleanup_activity":           {"Cleanup activity", "سوابق پاک‌سازی"},
+	"removed":                    {"Removed", "حذف شد"},
+	"not_removed":                {"Not removed", "حذف نشد"},
+	"removal_uncertain":          {"Removal uncertain", "نتیجه حذف نامطمئن"},
+	"interrupted":                {"Interrupted", "متوقف‌شده"},
+	"incomplete_imports":         {"Incomplete or unverified imports", "واردکردن‌های ناقص یا تأییدنشده"},
+	"incomplete_import_help":     {"These private operation directories lack verified import metadata. Reconcile them locally before using or removing their files.", "این پوشه‌های خصوصی فاقد اطلاعات تأییدشده ورود فایل هستند. پیش از استفاده یا حذف، وضعیت آن‌ها را محلی بررسی کنید."},
+	"new_installation":           {"New Controller installation", "نصب کنترلر جدید"},
+	"new_installation_help":      {"For a new installation rather than restoration, prepare a compatible database and Controller configuration locally, then start the Controller with the selected panel configuration. No archive is needed.", "برای نصب جدید به جای بازیابی، پایگاه داده سازگار و تنظیمات کنترلر را محلی آماده کنید و سپس کنترلر را با تنظیمات پنل انتخاب‌شده راه‌اندازی کنید. نیازی به آرشیو نیست."},
 	"workspace":                  {"Management workspace", "فضای مدیریت"},
 	"backup_recovery":            {"Backup & Recovery", "پشتیبان‌گیری و بازیابی"},
 	"backups":                    {"Backups", "نسخه‌های پشتیبان"},

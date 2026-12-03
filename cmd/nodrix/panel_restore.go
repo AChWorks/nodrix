@@ -77,7 +77,7 @@ func (p *panel) readImport(id string) (panelImport, error) {
 func (p *panel) restoreHome(w http.ResponseWriter, r *http.Request, s panelSession) {
 	v := p.page(r, s, "restore")
 	var e error
-	v.Imports, e = p.listImports(r.Context())
+	v.Imports, v.IncompleteImports, e = p.listImports(r.Context())
 	if e != nil {
 		p.fail(w, r, v, "restore.list", e)
 		return
@@ -239,6 +239,7 @@ func (p *panel) importBackup(w http.ResponseWriter, r *http.Request, s panelSess
 	}
 	m := panelImport{ID: id, At: time.Now().UTC(), Bytes: result.Bytes, SHA256: result.SHA256, Manifest: result.Manifest}
 	if err = publishPanelJSON(filepath.Join(dir, "import.json"), m); err != nil {
+		slog.Warn("panel import record publication uncertain", "import_id", id)
 		p.fail(w, r, v, "restore.import_record", err)
 		return
 	}

@@ -468,5 +468,26 @@ func TestNativePanelManagement(t *testing.T) {
 	}
 	// Reopen read-only status; no blind reexecution of a completed restore.
 	_, _ = offline.post(planLoc+"/apply", url.Values{"action": {"apply"}, "confirm": {"yes"}}, 422)
+	// Test confirmed retention only against the fixture catalog, after
+	// independent recovery already proved the downloaded copy usable.
+	raw, _ = offline.post("/storage/preview", url.Values{"catalog": {catalog}, "count": {"0"}}, 200)
+	extract := func(name string) string {
+		re := regexp.MustCompile(`name="` + name + `" value="([^"]*)"`)
+		m := re.FindSubmatch(raw)
+		if len(m) != 2 {
+			t.Fatalf("missing %s", name)
+		}
+		return string(m[1])
+	}
+	digest := extract("digest")
+	_, _ = offline.post("/storage/apply", url.Values{"catalog": {catalog}, "count": {"0"}, "digest": {"incorrect"}, "confirm": {"yes"}}, 422)
+	_, _ = offline.post("/storage/apply", url.Values{"catalog": {catalog}, "count": {"0"}, "digest": {digest}, "confirm": {"yes"}}, 303)
+	raw = offline.get("/storage?catalog="+catalog, 200)
+	requirePanelText(t, raw, "Cleanup activity")
+	requirePanelText(t, raw, "Removed")
+	offline.get(u.Path+"/download?"+u.RawQuery, 422)
+	// The historic backup and delivery records survive archive cleanup.
+	raw = offline.get(loc, 200)
+	requirePanelText(t, raw, "Delivered")
 	t.Logf("PANEL_NATIVE_OK backup_bytes=%d restored_nodes=%d fixture_messages=%d", len(download), nodes, sent.Load())
 }

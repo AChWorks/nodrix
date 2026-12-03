@@ -1,9 +1,12 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -206,5 +209,78 @@ func (p *panel) retentionPreview(w http.ResponseWriter, r *http.Request, s panel
 		p.fail(w, r, v, "retention", err)
 		return
 	}
+	v.RetentionDigest = retentionDigest(res)
+	if !sel.OlderThan.IsZero() {
+		v.RetentionCutoff = sel.OlderThan.Format(time.RFC3339Nano)
+	}
+	if sel.MaxArtifacts != nil {
+		v.RetentionCount = strconv.Itoa(*sel.MaxArtifacts)
+	}
+	v.RetentionOperations, err = controller.ListBackupRetentions(r.Context(), path)
+	if err != nil {
+		p.fail(w, r, v, "retention.history", err)
+		return
+	}
 	p.render(w, r, v, http.StatusOK)
+}
+
+// Bind the accepted candidate generations and exact cutoff/count rather than
+// trusting a browser-supplied deletion list. The existing native executor
+// revalidates this fresh preview once more before unlinking any archive.
+func retentionDigest(p controller.BackupRetentionPreview) string {
+	p.Usage = controller.BackupArchiveUsage{}
+	raw, _ := json.Marshal(p)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+func (p *panel) retentionApply(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v := p.storagePage(r, s)
+	path, err := p.catalog(&v, r.PostForm.Get("catalog"))
+	if err != nil {
+		p.fail(w, r, v, "retention", err)
+		return
+	}
+	if r.PostForm.Get("confirm") != "yes" {
+		p.fail(w, r, v, "retention.confirm", panelError("retention.confirm", "Confirm the exact preview before deleting archives."))
+		return
+	}
+	sel := controller.BackupRetentionSelection{}
+	if value := r.PostForm.Get("cutoff"); value != "" {
+		sel.OlderThan, err = time.Parse(time.RFC3339Nano, value)
+		if err != nil {
+			p.fail(w, r, v, "retention", err)
+			return
+		}
+	}
+	if value := r.PostForm.Get("count"); value != "" {
+		n, e := strconv.Atoi(value)
+		if e != nil || n < 0 {
+			p.fail(w, r, v, "retention", panelError("retention.count", "Select a nonnegative maximum count."))
+			return
+		}
+		sel.MaxArtifacts = &n
+	}
+	preview, err := controller.PreviewBackupRetention(r.Context(), path, sel)
+	if err != nil {
+		p.fail(w, r, v, "retention", err)
+		return
+	}
+	if r.PostForm.Get("digest") != retentionDigest(preview) {
+		p.fail(w, r, v, "retention.conflict", panelError("retention.conflict", "The preview changed. Review a fresh preview and confirm again."))
+		return
+	}
+	op, err := controller.ExecuteBackupRetention(p.ctx, path, preview)
+	slog.Info("panel retention result", "actor", "panel-owner:"+p.cfg.Owner, "operation_id", op.ID, "state", op.State)
+	if err != nil {
+		if op.ID != "" {
+			v.RetentionOperations = []controller.BackupRetentionOperation{op}
+		}
+		p.fail(w, r, v, "retention", err)
+		return
+	}
+	p.redirect(w, r, "/storage?catalog="+url.QueryEscape(v.Catalog))
 }

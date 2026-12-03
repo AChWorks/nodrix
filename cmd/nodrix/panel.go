@@ -41,6 +41,7 @@ type panelCatalogChoice struct{ ID, Path string }
 type panelScheduleView struct {
 	ID, Catalog, Interval, Timeout, Scope string
 	Paused                                bool
+	NextDue                               time.Time
 }
 type panelDestinationView struct {
 	ID, Schedule, Chat, Server, Check, Retry, Timeout string
@@ -55,6 +56,10 @@ type panelRetentionView struct {
 }
 type panelPage struct {
 	CatalogPath                                            string
+	LanguageEN, LanguageFA                                 string
+	RetentionDigest, RetentionCutoff, RetentionCount       string
+	RetentionOperations                                    []controller.BackupRetentionOperation
+	IncompleteImports                                      []string
 	NewSchedule                                            panelScheduleView
 	NewDestination                                         panelDestinationView
 	NewRetention                                           panelRetentionView
@@ -180,6 +185,7 @@ func newPanel(ctx context.Context, c panelConfig, b *backupManager, target strin
 	p.mux.HandleFunc("POST /destinations", p.withOwner(p.saveDestination))
 	p.mux.HandleFunc("GET /storage", p.withOwner(p.storage))
 	p.mux.HandleFunc("POST /storage/preview", p.withOwner(p.retentionPreview))
+	p.mux.HandleFunc("POST /storage/apply", p.withOwner(p.retentionApply))
 	p.mux.HandleFunc("POST /retention", p.withOwner(p.saveRetention))
 	p.mux.HandleFunc("GET /settings", p.withOwner(p.settings))
 	p.mux.HandleFunc("GET /restore", p.withOwner(p.restoreHome))
@@ -247,8 +253,8 @@ func panelLang(r *http.Request) string {
 	if s := r.URL.Query().Get("lang"); s == "fa" || s == "en" {
 		return s
 	}
-	if c, e := r.Cookie("nodrix-lang"); e == nil && c.Value == "fa" {
-		return "fa"
+	if c, e := r.Cookie("nodrix-lang"); e == nil && (c.Value == "fa" || c.Value == "en") {
+		return c.Value
 	}
 	if strings.HasPrefix(strings.ToLower(r.Header.Get("Accept-Language")), "fa") {
 		return "fa"
@@ -261,7 +267,12 @@ func (p *panel) page(r *http.Request, s panelSession, name string) panelPage {
 	if lang == "fa" {
 		dir = "rtl"
 	}
-	return panelPage{Lang: lang, Dir: dir, Page: name, CSRF: s.CSRF, Owner: p.cfg.Owner, Offline: p.backup == nil, SelectedTarget: p.target}
+	q := r.URL.Query()
+	q.Set("lang", "en")
+	en := "?" + q.Encode()
+	q.Set("lang", "fa")
+	fa := "?" + q.Encode()
+	return panelPage{LanguageEN: en, LanguageFA: fa, Lang: lang, Dir: dir, Page: name, CSRF: s.CSRF, Owner: p.cfg.Owner, Offline: p.backup == nil, SelectedTarget: p.target}
 }
 func (p *panel) render(w http.ResponseWriter, r *http.Request, v panelPage, status int) {
 	if q := r.URL.Query().Get("lang"); q == "fa" || q == "en" {
@@ -666,7 +677,7 @@ func (p *panel) fillPolicies(v *panelPage) {
 		v.ConfigError = diagnostic.Describe(e).String()
 	}
 	for _, s := range g.schedules {
-		v.Schedules = append(v.Schedules, panelScheduleView{s.ID, s.Catalog, s.Interval.String(), optionalDuration(s.Timeout), string(s.HistoryScope), s.Paused})
+		v.Schedules = append(v.Schedules, panelScheduleView{ID: s.ID, Catalog: s.Catalog, Interval: s.Interval.String(), Timeout: optionalDuration(s.Timeout), Scope: string(s.HistoryScope), Paused: s.Paused})
 	}
 	for _, d := range g.deliveries {
 		sel, e := d.Selection()
@@ -693,6 +704,54 @@ func (p *panel) schedules(w http.ResponseWriter, r *http.Request, s panelSession
 	v := p.page(r, s, "schedules")
 	v.Catalogs = p.catalogs()
 	p.fillPolicies(&v)
+	if p.backup != nil && !v.Applying {
+		catalogs := map[string]controller.BackupCatalog{}
+		failed := map[string]bool{}
+		for i := range v.Schedules {
+			x := &v.Schedules[i]
+			if x.Paused {
+				continue
+			}
+			cat, ok := catalogs[x.Catalog]
+			if !ok && !failed[x.Catalog] {
+				var err error
+				cat, err = controller.ListBackupCatalog(r.Context(), x.Catalog)
+				if err != nil {
+					failed[x.Catalog] = true
+				} else {
+					catalogs[x.Catalog] = cat
+				}
+			}
+			if failed[x.Catalog] {
+				continue
+			}
+			var latest time.Time
+			var completed *controller.BackupEntry
+			uncertain := false
+			for _, e := range cat.Entries {
+				if e.ScheduleFailure != nil {
+					uncertain = true
+					break
+				}
+				if e.Schedule == nil || e.Schedule.ScheduleID != x.ID {
+					continue
+				}
+				at := e.Schedule.At
+				if e.Completion != nil && e.Completion.At.After(at) {
+					at = e.Completion.At
+				}
+				if at.After(latest) {
+					latest = at
+					candidate := e
+					completed = &candidate
+				}
+			}
+			if !uncertain && completed != nil && completed.Completion != nil {
+				interval, _ := time.ParseDuration(x.Interval)
+				x.NextDue = completed.Completion.At.Add(interval)
+			}
+		}
+	}
 	p.render(w, r, v, http.StatusOK)
 }
 func (p *panel) settings(w http.ResponseWriter, r *http.Request, s panelSession) {
@@ -717,12 +776,19 @@ func (p *panel) storagePage(r *http.Request, s panelSession) panelPage {
 }
 func (p *panel) storage(w http.ResponseWriter, r *http.Request, s panelSession) {
 	v := p.storagePage(r, s)
+	path, selectedErr := p.catalog(&v, r.URL.Query().Get("catalog"))
+	if selectedErr != nil {
+		p.fail(w, r, v, "storage", selectedErr)
+		return
+	}
 	var paths []string
 	for _, c := range v.Catalogs {
 		paths = append(paths, c.Path)
 	}
 	u, e := controller.InspectBackupStorage(r.Context(), paths)
 	v.BackupStorage = &u
+	v.RetentionOperations, selectedErr = controller.ListBackupRetentions(r.Context(), path)
+	e = errors.Join(e, selectedErr)
 	if p.backup != nil {
 		d, err := p.backup.store.InspectStorage(r.Context())
 		v.DatabaseStorage = &d
@@ -734,27 +800,30 @@ func (p *panel) storage(w http.ResponseWriter, r *http.Request, s panelSession) 
 	}
 	p.render(w, r, v, http.StatusOK)
 }
-func (p *panel) listImports(ctx context.Context) ([]panelImport, error) {
+func (p *panel) listImports(ctx context.Context) ([]panelImport, []string, error) {
 	files, err := os.ReadDir(p.cfg.State)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var out []panelImport
+	var incomplete []string
 	for _, f := range files {
 		id, ok := strings.CutPrefix(f.Name(), "restore-")
 		if !ok || !f.IsDir() || !diagnostic.ValidRequestID(id) {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		m, err := p.readImport(id)
 		if err == nil {
 			out = append(out, m)
+		} else {
+			incomplete = append(incomplete, id)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].At.After(out[j].At) })
-	return out, nil
+	return out, incomplete, nil
 }
 func (p *panel) restoreDir(id string) (string, error) {
 	if !diagnostic.ValidRequestID(id) {

@@ -70,7 +70,7 @@ configuration remains usable read-only in the dashboard. The dashboard
 updates the same native backup schedules, destinations and retention settings;
 policy edits check the current revision and drain admitted work rather than
 restarting the Controller. Pause stops new admissions, not already-admitted
-native work. Confirm enabled scheduled delivery or cleanup deliberately.
+native work. Confirm enabled scheduled delivery or cleanup deliberately. For manual cleanup, inspect the exact archive selection and remaining count, then confirm it. Changed file identities or selections require a fresh preview. Existing operation history remains available; removal is not a physical-space reclamation guarantee.
 
 On a prepared recovery destination, the panel can instead start independently:
 
