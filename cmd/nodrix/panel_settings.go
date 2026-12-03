@@ -98,34 +98,103 @@ func startBackupWorkers(ctx context.Context, store *controller.Store, g backupGe
 }
 
 type backupManager struct {
-	store    *controller.Store
-	path     string
-	mu       sync.RWMutex
-	current  backupGeneration
-	applying bool
-	updateMu sync.Mutex
-	ready    chan struct{}
-	ctx      context.Context
-	workers  backupWorkers
+	store        *controller.Store
+	path         string
+	mu           sync.RWMutex
+	current      backupGeneration
+	applying     bool
+	uncertain    bool
+	manual       sync.WaitGroup
+	changed      chan struct{}
+	publish      func(string, []byte, []byte) error
+	startWorkers func(context.Context, *controller.Store, backupGeneration) backupWorkers
+	updateMu     sync.Mutex
+	ready        chan struct{}
+	ctx          context.Context
+	workers      backupWorkers
 }
 
 func newBackupManager(r *controllerRuntime, path string) *backupManager {
-	return &backupManager{store: r.store, path: path, current: backupGenerationFor(r.config, r.material), ready: make(chan struct{})}
+	return &backupManager{store: r.store, path: path, current: backupGenerationFor(r.config, r.material), ready: make(chan struct{}), changed: make(chan struct{}), publish: replacePanelSettings, startWorkers: startBackupWorkers}
 }
 func (m *backupManager) snapshot() (backupGeneration, bool) {
+	g, applying, _ := m.generationState()
+	return g, applying
+}
+func (m *backupManager) generationState() (backupGeneration, bool, bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return m.current, m.applying
+	return m.current, m.applying, m.uncertain
 }
 func (m *backupManager) run(ctx context.Context) {
 	m.ctx = ctx
-	m.workers = startBackupWorkers(ctx, m.store, m.current)
+	m.workers = m.startWorkers(ctx, m.store, m.current)
 	close(m.ready)
 	<-ctx.Done()
 	m.updateMu.Lock()
 	defer m.updateMu.Unlock()
+	m.mu.Lock()
+	m.applying = true
 	m.workers.stop()
+	m.mu.Unlock()
 	<-m.workers.done
+	m.manual.Wait()
+}
+
+// Admission and generation replacement share one boundary. Ordinary updates
+// wait for admitted work and allow new requests to wait for the next
+// generation. Uncertain publication requires local reconciliation instead.
+func (m *backupManager) admit(ctx context.Context, revision string) (backupGeneration, func(), error) {
+	select {
+	case <-ctx.Done():
+		return backupGeneration{}, nil, ctx.Err()
+	case <-m.ready:
+	}
+	for {
+		m.mu.Lock()
+		if m.ctx.Err() != nil {
+			m.mu.Unlock()
+			return backupGeneration{}, nil, m.ctx.Err()
+		}
+		if m.uncertain {
+			m.mu.Unlock()
+			return backupGeneration{}, nil, panelError("settings.uncertain", "Configuration publication is uncertain. Reconcile the local configuration before admitting new backup or delivery work.")
+		}
+		if !m.applying {
+			g := m.current
+			if revision != g.revision {
+				m.mu.Unlock()
+				return backupGeneration{}, nil, panelError("settings.conflict", "Settings changed. Reload the current values before saving.")
+			}
+			m.manual.Add(1)
+			m.mu.Unlock()
+			return g, m.manual.Done, nil
+		}
+		changed := m.changed
+		m.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return backupGeneration{}, nil, ctx.Err()
+		case <-m.ctx.Done():
+			return backupGeneration{}, nil, m.ctx.Err()
+		case <-changed:
+		}
+	}
+}
+
+func (m *backupManager) finishGeneration(g backupGeneration, uncertain bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.uncertain = uncertain
+	if !uncertain {
+		m.current = g
+		if m.ctx.Err() == nil {
+			m.workers = m.startWorkers(m.ctx, m.store, g)
+		}
+	}
+	m.applying = uncertain
+	close(m.changed)
+	m.changed = make(chan struct{})
 }
 
 // Only an explicitly selected, service-owned config is editable. Never
@@ -211,6 +280,12 @@ func (m *backupManager) apply(ctx context.Context, revision string, edit func(ma
 		return m.ctx.Err()
 	}
 	old, _ := m.snapshot()
+	m.mu.RLock()
+	uncertain := m.uncertain
+	m.mu.RUnlock()
+	if uncertain {
+		return panelError("settings.uncertain", "Configuration publication is uncertain. Reconcile the local configuration before admitting new backup or delivery work.")
+	}
 	if revision != old.revision {
 		return panelError("settings.conflict", "Settings changed. Reload the current values before saving.")
 	}
@@ -236,31 +311,29 @@ func (m *backupManager) apply(ctx context.Context, revision string, edit func(ma
 	if len(next.failures) != 0 {
 		return panelError("settings.validate", next.failures[0])
 	}
-	if err = replacePanelSettings(m.path, old.material.Config, raw); err != nil {
-		// A rename may have completed before a directory sync failed. Do
-		// not start another generation or replay an ambiguous config write.
-		if observed, readErr := readConfigBytes(m.path); readErr == nil && bytes.Equal(observed, raw) {
-			m.mu.Lock()
-			m.applying = true
-			m.mu.Unlock()
-			m.workers.stop()
-			<-m.workers.done
-			return diagnostic.WithDetail("panel.settings.publication", "outcome_unknown", "New bytes are visible but durable publication was not verified. Reconcile the configuration locally before restarting workers.", err)
-		}
-		return err
-	}
+	// Close manual and scheduled admission before changing the file.
+	// Already-admitted operations finish with their original generation.
 	m.mu.Lock()
 	m.applying = true
-	m.mu.Unlock()
-	// Stop admission, finish current native effects, then start the new
-	// generation. Existing receipts and cadence are reconstructed natively.
 	m.workers.stop()
-	<-m.workers.done
-	m.mu.Lock()
-	m.current = next
-	m.applying = false
 	m.mu.Unlock()
-	m.workers = startBackupWorkers(m.ctx, m.store, next)
+	<-m.workers.done
+	m.manual.Wait()
+	if m.ctx.Err() != nil {
+		m.finishGeneration(old, false)
+		return m.ctx.Err()
+	}
+	if err = m.publish(m.path, old.material.Config, raw); err != nil {
+		// Only proven unchanged bytes justify resuming the old generation.
+		observed, readErr := readConfigBytes(m.path)
+		if readErr == nil && bytes.Equal(observed, old.material.Config) {
+			m.finishGeneration(old, false)
+			return err
+		}
+		m.finishGeneration(old, true)
+		return diagnostic.WithDetail("panel.settings.publication", "outcome_unknown", "Configuration publication or its identity could not be verified. Reconcile the configuration locally before restarting workers.", err)
+	}
+	m.finishGeneration(next, false)
 	return m.ctx.Err()
 }
 

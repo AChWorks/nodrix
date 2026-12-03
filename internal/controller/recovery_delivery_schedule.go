@@ -233,7 +233,7 @@ func sweepScheduledBackupDeliveryUntil(ctx, stop context.Context, p BackupDelive
 			cancel()
 			break
 		}
-		admission := &scheduledDeliveryAdmission{Selection: selection, ScheduleID: p.ScheduleID, Artifact: *b.Completion.Artifact}
+		admission := &configuredDeliveryAdmission{Selection: selection, ScheduleID: p.ScheduleID, Artifact: *b.Completion.Artifact}
 		var a BackupDeliveryEntry
 		var resumeID string
 		for _, prior := range history.Attempts {

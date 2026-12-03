@@ -18,7 +18,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
@@ -464,9 +463,9 @@ func verifyArchive(ctx context.Context, path string, stage *os.Root, stageMember
 	if err := ctx.Err(); err != nil {
 		return Manifest{}, Material{}, diagnostic.Wrap("recovery.inspect", err)
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, err := OpenArchiveInput(path)
 	if err != nil {
-		return Manifest{}, Material{}, diagnostic.Wrap("recovery.open_archive", err)
+		return Manifest{}, Material{}, err
 	}
 	defer f.Close()
 	return verifyOpenedArchive(ctx, f, stage, stageMembers...)

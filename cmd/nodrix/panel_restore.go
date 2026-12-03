@@ -215,7 +215,7 @@ func (p *panel) importBackup(w http.ResponseWriter, r *http.Request, s panelSess
 				err = panelError("restore.path", "Select one complete native ZIP.")
 				break
 			}
-			f, e := openConfig(paths[0])
+			f, e := recovery.OpenArchiveInput(paths[0])
 			if e != nil {
 				err = e
 				break

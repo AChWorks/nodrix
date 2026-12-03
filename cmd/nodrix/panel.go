@@ -45,6 +45,7 @@ type panelScheduleView struct {
 }
 type panelDestinationView struct {
 	ID, Schedule, Chat, Server, Check, Retry, Timeout string
+	Evidence                                          controller.TelegramDestinationEvidence
 	PartBytes, MaxBytes                               uint64
 	Thread, Topic                                     *int64
 	Paused                                            bool
@@ -76,6 +77,8 @@ type panelPage struct {
 	Retention                                              []panelRetentionView
 	Revision                                               string
 	Applying                                               bool
+	Uncertain                                              bool
+	ErrorGuidance                                          string
 	SettingsErrors                                         []string
 	ConfigWritable                                         bool
 	ConfigError                                            string
@@ -109,11 +112,7 @@ type panel struct {
 	secure     bool
 }
 
-func newPanel(ctx context.Context, c panelConfig, b *backupManager, target string) (http.Handler, error) {
-	life, err := c.lifetime()
-	if err != nil {
-		return nil, err
-	}
+func newPanelTemplate() (*template.Template, error) {
 	funcs := template.FuncMap{
 		"dict": func(values ...any) map[string]any {
 			m := map[string]any{}
@@ -123,21 +122,24 @@ func newPanel(ctx context.Context, c panelConfig, b *backupManager, target strin
 			return m
 		},
 
-		"t":      panelText,
-		"status": panelStatus,
-		"bytes":  panelBytes,
+		"t":                panelText,
+		"status":           panelStatus,
+		"destinationLabel": panelDestinationLabel,
+		"deliveryLabel":    panelDeliveryLabel,
+		"bytes":            panelBytes,
 		"date": func(t time.Time) string {
 			if t.IsZero() {
 				return "—"
 			}
 			return t.UTC().Format("2006-01-02 15:04:05 UTC")
 		},
-		"scope": func(lang, scope string) string {
-			if scope == string(recovery.WithoutTelemetryHistory) {
-				return panelText(lang, "compact")
-			}
-			return panelText(lang, "full")
-		},
+		"scope":          panelHistoryScope,
+		"reportSections": panelReportSections,
+		"backupFailures": panelBackupFailures,
+		"stateGuide":     panelStateGuidance,
+		"failureGuide":   panelFailureGuidance,
+		"findingAction":  panelFindingAction,
+
 		"partCount": func(a controller.BackupDeliveryEntry) uint64 {
 			if a.Intent == nil || a.Intent.Multipart == nil {
 				return 0
@@ -145,7 +147,15 @@ func newPanel(ctx context.Context, c panelConfig, b *backupManager, target strin
 			return a.Intent.Multipart.Set.Count()
 		},
 	}
-	t, err := template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html")
+	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html")
+}
+
+func newPanel(ctx context.Context, c panelConfig, b *backupManager, target string) (http.Handler, error) {
+	life, err := c.lifetime()
+	if err != nil {
+		return nil, err
+	}
+	t, err := newPanelTemplate()
 	if err != nil {
 		return nil, diagnostic.Wrap("panel.template", err)
 	}
@@ -294,6 +304,7 @@ func (p *panel) render(w http.ResponseWriter, r *http.Request, v panelPage, stat
 func (p *panel) fail(w http.ResponseWriter, r *http.Request, v panelPage, stage string, err error) {
 	d := diagnostic.Describe(diagnostic.Wrap("panel."+stage, err))
 	v.Error = d.String()
+	v.ErrorGuidance = panelFailureGuidance(v.Lang, d.Stage, d.Class)
 	slog.Warn("panel operation failed", append([]any{"request_id", w.Header().Get(diagnostic.RequestIDHeader), "actor", "panel-owner:" + p.cfg.Owner}, d.Attrs()...)...)
 	p.render(w, r, v, http.StatusUnprocessableEntity)
 }
@@ -431,6 +442,22 @@ func (p *panel) logout(w http.ResponseWriter, r *http.Request, s panelSession) {
 	p.redirect(w, r, "/login")
 }
 
+func (p *panel) catalogInGeneration(path string, g backupGeneration) bool {
+	if path == p.cfg.Catalog {
+		return true
+	}
+	for _, s := range g.schedules {
+		if s.Catalog == path {
+			return true
+		}
+	}
+	for _, s := range g.retention {
+		if s.Catalog == path {
+			return true
+		}
+	}
+	return false
+}
 func (p *panel) catalogs() []panelCatalogChoice {
 	paths := []string{p.cfg.Catalog}
 	if p.backup != nil {
@@ -516,7 +543,17 @@ func (p *panel) createBackup(w http.ResponseWriter, r *http.Request, s panelSess
 		p.fail(w, r, v, "create", panelError("controller", "Start the selected Controller to create a live backup."))
 		return
 	}
-	g, _ := p.backup.snapshot()
+	g, release, err := p.backup.admit(r.Context(), r.PostForm.Get("revision"))
+	if err != nil {
+		p.fillPolicies(&v)
+		p.fail(w, r, v, "create", err)
+		return
+	}
+	defer release()
+	if !p.catalogInGeneration(path, g) {
+		p.fail(w, r, v, "create", panelError("catalog", "Select an existing configured backup catalog."))
+		return
+	}
 	scope := recovery.BackupHistoryScope(r.PostForm.Get("scope"))
 	if !scope.Valid() {
 		p.fail(w, r, v, "create", panelError("scope", "Select Full or Compact history."))
@@ -635,16 +672,26 @@ func (p *panel) deliver(w http.ResponseWriter, r *http.Request, s panelSession) 
 		http.NotFound(w, r)
 		return
 	}
-	g, _ := p.backup.snapshot()
+	g, release, err := p.backup.admit(r.Context(), r.PostForm.Get("revision"))
+	if err != nil {
+		p.fillPolicies(&v)
+		p.fail(w, r, v, "delivery", err)
+		return
+	}
+	defer release()
+	if !p.catalogInGeneration(path, g) {
+		p.fail(w, r, v, "delivery", panelError("catalog", "Select an existing configured backup catalog."))
+		return
+	}
 	for _, d := range g.deliveries {
 		if d.ID != r.PostForm.Get("destination") || d.Catalog != path {
 			continue
 		}
 		var a controller.BackupDeliveryEntry
 		if prior := r.PostForm.Get("resume"); prior != "" {
-			a, err = controller.ResumeMultipartBackupDelivery(p.ctx, path, id, prior, d.Destination, nil)
+			a, err = controller.ResumeSelectedMultipartBackupDelivery(p.ctx, path, id, prior, d, nil)
 		} else {
-			a, err = controller.DeliverCatalogBackup(p.ctx, path, id, d.Destination, nil)
+			a, err = controller.DeliverSelectedCatalogBackup(p.ctx, path, id, d, nil)
 		}
 		slog.Info("panel delivery result", "actor", "panel-owner:"+p.cfg.Owner, "backup_id", id, "delivery_id", a.ID, "state", a.State)
 		if err != nil {
@@ -667,12 +714,13 @@ func (p *panel) fillPolicies(v *panelPage) {
 	if p.backup == nil {
 		return
 	}
-	g, applying := p.backup.snapshot()
+	g, applying, uncertain := p.backup.generationState()
 	v.Revision = g.revision
 	v.Applying = applying
+	v.Uncertain = uncertain
 	v.SettingsErrors = g.failures
 	if e := panelConfigWritable(p.backup.path); e == nil {
-		v.ConfigWritable = true
+		v.ConfigWritable = !uncertain
 	} else {
 		v.ConfigError = diagnostic.Describe(e).String()
 	}
@@ -684,7 +732,7 @@ func (p *panel) fillPolicies(v *panelPage) {
 		if e != nil {
 			continue
 		}
-		v.Destinations = append(v.Destinations, panelDestinationView{ID: d.ID, Schedule: d.ScheduleID, Chat: sel.Destination.ChatID, Server: sel.Destination.Server, Check: d.CheckInterval.String(), Retry: optionalDuration(d.RetryInterval), Timeout: optionalDuration(d.Timeout), PartBytes: d.Destination.PartBytes, MaxBytes: d.Destination.MaxDocumentBytes, Thread: d.Destination.MessageThreadID, Topic: d.Destination.DirectMessagesTopicID, Paused: d.Paused})
+		v.Destinations = append(v.Destinations, panelDestinationView{ID: d.ID, Evidence: sel.Destination, Schedule: d.ScheduleID, Chat: sel.Destination.ChatID, Server: sel.Destination.Server, Check: d.CheckInterval.String(), Retry: optionalDuration(d.RetryInterval), Timeout: optionalDuration(d.Timeout), PartBytes: d.Destination.PartBytes, MaxBytes: d.Destination.MaxDocumentBytes, Thread: d.Destination.MessageThreadID, Topic: d.Destination.DirectMessagesTopicID, Paused: d.Paused})
 	}
 	for _, x := range g.retention {
 		age := ""
@@ -693,6 +741,31 @@ func (p *panel) fillPolicies(v *panelPage) {
 		}
 		v.Retention = append(v.Retention, panelRetentionView{x.ID, x.Catalog, x.SweepInterval.String(), optionalDuration(x.Timeout), age, x.MaxArtifacts, x.Paused})
 	}
+}
+func isolatePanelValue(v string) string { return "\u2068" + v + "\u2069" }
+func panelDestinationLabel(lang string, d controller.TelegramDestinationEvidence, id string) string {
+	value := func(x *int64, absent string) string {
+		if x == nil {
+			return panelText(lang, absent)
+		}
+		return fmt.Sprint(*x)
+	}
+	return fmt.Sprintf("%s · %s: %s · %s: %s · %s: %s · %s: %s · %s: %s",
+		isolatePanelValue(d.Server), panelText(lang, "bot_id"), isolatePanelValue(value(d.BotID, "unknown")), panelText(lang, "chat"), isolatePanelValue(d.ChatID),
+		panelText(lang, "thread_id"), isolatePanelValue(value(d.MessageThreadID, "not_selected")), panelText(lang, "topic_id"), isolatePanelValue(value(d.DirectMessagesTopicID, "not_selected")), panelText(lang, "destination_generation"), isolatePanelValue(id))
+}
+func panelDeliveryLabel(lang string, e controller.BackupDeliveryEntry) string {
+	if e.Intent == nil {
+		if e.Selection != nil {
+			return panelDestinationLabel(lang, e.Selection.Destination, e.Selection.ID)
+		}
+		return panelText(lang, "unknown")
+	}
+	id := panelText(lang, "unknown")
+	if e.Selection != nil {
+		id = e.Selection.ID
+	}
+	return panelDestinationLabel(lang, e.Intent.Destination, id)
 }
 func optionalDuration(d time.Duration) string {
 	if d == 0 {

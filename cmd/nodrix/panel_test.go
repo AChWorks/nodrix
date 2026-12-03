@@ -5,7 +5,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"github.com/AChWorks/nodrix/internal/controller"
 	"io"
 	"mime/multipart"
 	"net"
@@ -17,6 +19,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -374,7 +377,7 @@ func TestNativePanelManagement(t *testing.T) {
 	p.get("/storage", 200)
 	sum := sha256.Sum256([]byte(c.Catalog))
 	catalog := hex.EncodeToString(sum[:])
-	_, loc := p.post("/backups/create", url.Values{"catalog": {catalog}, "scope": {"full_database"}}, 303)
+	_, loc := p.post("/backups/create", url.Values{"catalog": {catalog}, "revision": {g.revision}, "scope": {"full_database"}}, 303)
 	raw := p.get(loc+"&lang=en", 200)
 	requirePanelText(t, raw, "Verify &amp; download")
 	u, e := url.Parse(loc)
@@ -399,8 +402,69 @@ func TestNativePanelManagement(t *testing.T) {
 	if e != nil || !bytes.Equal(material.Config, actual) {
 		t.Fatal("snapshot config generation differs from saved config")
 	}
+	// Generate a genuine failed scheduled pg_dump attempt through the
+	// native worker. Its diagnostic must survive a fresh session.
+	g, _ = manager.snapshot()
+	if e = manager.apply(ctx, g.revision, func(fields map[string]json.RawMessage) error {
+		return updatePolicyRow(fields, "backup_schedules", "", func(row map[string]json.RawMessage) error {
+			setPolicy(row, "catalog", c.Catalog)
+			setPolicy(row, "interval", "24h")
+			setPolicy(row, "native", map[string]string{"executable": filepath.Join(root, "intentionally-missing-pg-dump")})
+			return nil
+		})
+	}); e != nil {
+		t.Fatal(diagnostic.Describe(e))
+	}
+	g, _ = manager.snapshot()
+	badSchedule := g.schedules[len(g.schedules)-1].ID
+	var failed controller.BackupEntry
+	for failed.ID == "" {
+		entries, err := controller.ListBackupCatalog(ctx, c.Catalog)
+		if err != nil {
+			t.Fatal(diagnostic.Describe(err))
+		}
+		for _, entry := range entries.Entries {
+			if entry.Schedule != nil && entry.Schedule.ScheduleID == badSchedule && entry.Completion != nil {
+				failed = entry
+				break
+			}
+		}
+		if failed.ID != "" {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("failed backup did not complete")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	if failed.State != controller.BackupFailed || failed.Completion.Failure == nil {
+		t.Fatal("expected recorded native failure")
+	}
+	if e = manager.apply(ctx, g.revision, func(fields map[string]json.RawMessage) error {
+		return updatePolicyRow(fields, "backup_schedules", badSchedule, func(row map[string]json.RawMessage) error { setPolicy(row, "paused", true); return nil })
+	}); e != nil {
+		t.Fatal(diagnostic.Describe(e))
+	}
+	reopened := openPanelTestClient(t, ctx, c, manager, "")
+	reopened.login()
+	for _, lang := range []string{"en", "fa"} {
+		failureHTML := reopened.get("/backups/"+failed.ID+"?catalog="+catalog+"&lang="+lang, 200)
+		requirePanelText(t, failureHTML, failed.Completion.Failure.Stage)
+		requirePanelText(t, failureHTML, failed.Completion.Failure.Class)
+		requirePanelText(t, failureHTML, panelText(lang, "execution_failure"))
+		if bytes.Contains(failureHTML, []byte("intentionally-missing-pg-dump")) {
+			t.Fatal("native executable path in safe failure detail")
+		}
+	}
 	// Explicitly select a local synthetic provider, never Telegram.
 	var sent atomic.Int64
+	var bot123, bot456 atomic.Int64
+	held := make(chan struct{})
+	releaseProvider := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseSend := func() { releaseOnce.Do(func() { close(releaseProvider) }) }
+	var blockProvider atomic.Bool
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		m, e := r.MultipartReader()
 		if e != nil {
@@ -424,20 +488,161 @@ func TestNativePanelManagement(t *testing.T) {
 			part.Close()
 		}
 		messageID := sent.Add(1)
+		if strings.Contains(r.URL.Path, "bot123:") {
+			bot123.Add(1)
+			if blockProvider.CompareAndSwap(true, false) {
+				close(held)
+				select {
+				case <-releaseProvider:
+				case <-ctx.Done():
+					return
+				}
+			}
+		} else if strings.Contains(r.URL.Path, "bot456:") {
+			bot456.Add(1)
+		} else {
+			t.Error("wrong fixture route")
+		}
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintf(w, `{"ok":true,"result":{"message_id":%d,"chat":{"id":12345},"document":{"file_id":"synthetic-file","file_unique_id":"synthetic-unique","file_size":%d}}}`, messageID, size)
 	}))
 	defer provider.Close()
+	defer releaseSend()
 	g, _ = manager.snapshot()
 	_, _ = p.post("/destinations", url.Values{"revision": {g.revision}, "schedule": {g.schedules[0].ID}, "chat": {"12345"}, "token": {"123:synthetic-test-token"}, "base_url": {provider.URL}, "check": {"1h"}, "paused": {"yes"}}, 303)
 	g, _ = manager.snapshot()
 	if sent.Load() != 0 || len(g.deliveries) != 1 {
 		t.Fatal("inspection/configuration sent unexpectedly")
 	}
-	_, _ = p.post(u.Path+"/deliver", url.Values{"catalog": {catalog}, "destination": {g.deliveries[0].ID}, "confirm": {"yes"}}, 303)
-	if sent.Load() != 1 {
-		t.Fatal("explicit fixture delivery did not send exactly once", sent.Load())
+	firstID := g.deliveries[0].ID
+	_, _ = p.post("/destinations", url.Values{"revision": {g.revision}, "schedule": {g.schedules[0].ID}, "chat": {"12345"}, "token": {"456:synthetic-second-token"}, "base_url": {provider.URL}, "check": {"1h"}, "paused": {"yes"}, "thread": {"7"}}, 303)
+	g, _ = manager.snapshot()
+	secondID := g.deliveries[1].ID
+	raw = p.get(loc, 200)
+	for _, value := range []string{firstID, secondID, "123", "456", "12345", "7"} {
+		requirePanelText(t, raw, value)
 	}
+	_, _ = p.post(u.Path+"/deliver", url.Values{"catalog": {catalog}, "revision": {g.revision}, "destination": {secondID}, "confirm": {"yes"}}, 303)
+	if sent.Load() != 1 || bot123.Load() != 0 || bot456.Load() != 1 {
+		t.Fatal("wrong selected fixture destination")
+	}
+	history, err := controller.ListBackupDeliveries(ctx, c.Catalog, strings.TrimPrefix(u.Path, "/backups/"))
+	if err != nil || len(history.Attempts) != 1 || history.Attempts[0].Selection == nil || history.Attempts[0].Selection.ID != secondID {
+		t.Fatal("configured manual acknowledgement not attributed")
+	}
+	previous := g.revision
+	_, _ = p.post("/destinations", url.Values{"revision": {previous}, "id": {secondID}, "schedule": {g.schedules[0].ID}, "chat": {"12345"}, "token": {"456:rotated-fixture-token"}, "check": {"1h"}, "paused": {"yes"}, "thread": {"7"}}, 303)
+	g, _ = manager.snapshot()
+	if g.deliveries[1].ID == secondID {
+		t.Fatal("credential replacement retained old generation")
+	}
+	_, _ = p.post(u.Path+"/deliver", url.Values{"catalog": {catalog}, "revision": {previous}, "destination": {secondID}, "confirm": {"yes"}}, 422)
+	if sent.Load() != 1 {
+		t.Fatal("stale confirmation sent")
+	}
+	raw = p.get(loc, 200)
+	requirePanelText(t, raw, secondID)
+	requirePanelText(t, raw, g.deliveries[1].ID)
+
+	// Activate a native scheduled backup and its first private fixture
+	// destination; stop its new admissions while its send is held in flight.
+	blockProvider.Store(true)
+	activeSchedule := g.schedules[0].ID
+	if e = manager.apply(ctx, g.revision, func(fields map[string]json.RawMessage) error {
+		if err := updatePolicyRow(fields, "backup_schedules", activeSchedule, func(row map[string]json.RawMessage) error { setPolicy(row, "paused", false); return nil }); err != nil {
+			return err
+		}
+		return updatePolicyRow(fields, "backup_deliveries", firstID, func(row map[string]json.RawMessage) error {
+			setPolicy(row, "paused", false)
+			setPolicy(row, "check_interval", "20ms")
+			return nil
+		})
+	}); e != nil {
+		t.Fatal(diagnostic.Describe(e))
+	}
+	select {
+	case <-held:
+	case <-ctx.Done():
+		t.Fatal("scheduled provider was not reached")
+	}
+	g, _ = manager.snapshot()
+	oldGeneration := g.revision
+	newID := diagnostic.NewRequestID()
+	updated := make(chan error, 1)
+	go func() {
+		updated <- manager.apply(ctx, oldGeneration, func(fields map[string]json.RawMessage) error {
+			if err := updatePolicyRow(fields, "backup_schedules", activeSchedule, func(row map[string]json.RawMessage) error { setPolicy(row, "paused", true); return nil }); err != nil {
+				return err
+			}
+			return updatePolicyRow(fields, "backup_deliveries", firstID, func(row map[string]json.RawMessage) error {
+				var telegram map[string]json.RawMessage
+				if err := json.Unmarshal(row["telegram"], &telegram); err != nil {
+					return err
+				}
+				setPolicy(telegram, "bot_token", "123:rotated-native-fixture-token")
+				setPolicy(row, "telegram", telegram)
+				setPolicy(row, "id", newID)
+				setPolicy(row, "paused", true)
+				return nil
+			})
+		})
+	}()
+	for {
+		_, applying, _ := manager.generationState()
+		if applying {
+			break
+		}
+		select {
+		case err := <-updated:
+			t.Fatalf("update returned before drain: %v", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	observed, err := os.ReadFile(sourcePath)
+	if err != nil || !bytes.Equal(observed, g.material.Config) {
+		t.Fatal("new config published during active native provider send")
+	}
+	pending := make(chan error, 1)
+	go func() {
+		_, finish, err := manager.admit(ctx, oldGeneration)
+		if finish != nil {
+			finish()
+		}
+		pending <- err
+	}()
+	select {
+	case <-pending:
+		t.Fatal("manual admission completed during drain")
+	case <-time.After(20 * time.Millisecond):
+	}
+	releaseSend()
+	if e = <-updated; e != nil {
+		t.Fatal(diagnostic.Describe(e))
+	}
+	if e = <-pending; e == nil {
+		t.Fatal("stale manual admission after native drain")
+	}
+	entries, err := controller.ListBackupCatalog(ctx, c.Catalog)
+	if err != nil {
+		t.Fatal(diagnostic.Describe(err))
+	}
+	var scheduled int
+	for _, entry := range entries.Entries {
+		if entry.Schedule == nil || entry.Schedule.ScheduleID != activeSchedule {
+			continue
+		}
+		scheduled++
+		h, err := controller.ListBackupDeliveries(ctx, c.Catalog, entry.ID)
+		if err != nil || len(h.Attempts) != 1 || h.Attempts[0].State != controller.DeliveryDelivered || h.Attempts[0].Selection == nil || h.Attempts[0].Selection.ID != firstID {
+			t.Fatal("admitted old-generation native receipt was not retained")
+		}
+	}
+	if scheduled != 1 || bot123.Load() != 1 || bot456.Load() != 1 {
+		t.Fatal("duplicate native work or lost delivery", scheduled, bot123.Load(), bot456.Load())
+	}
+	t.Log("NATIVE_GENERATION_DRAIN_AND_RECEIPT_PASS")
 	raw = p.get(loc, 200)
 	if bytes.Contains(raw, []byte("synthetic-test-token")) {
 		t.Fatal("token rendered")

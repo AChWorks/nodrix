@@ -201,7 +201,11 @@ var panelMessages = map[string][2]string{
 }
 
 func panelText(lang, key string) string {
-	if t, ok := panelMessages[key]; ok {
+	t, ok := panelMessages[key]
+	if !ok {
+		t, ok = panelEvidenceMessages[key]
+	}
+	if ok {
 		if lang == "fa" {
 			return t[1]
 		}

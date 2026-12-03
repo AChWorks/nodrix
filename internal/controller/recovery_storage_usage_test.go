@@ -42,7 +42,7 @@ func TestBackupStorageInventory(t *testing.T) {
 		t.Fatal(err)
 	}
 	artifactBytes.Store(b.Completion.Artifact.Bytes)
-	delivered, err := deliverCatalogBackup(ctx, dir, b.ID, d, server.Client(), &scheduledDeliveryAdmission{Selection: sel, ScheduleID: p.ScheduleID, Artifact: *b.Completion.Artifact})
+	delivered, err := deliverCatalogBackup(ctx, dir, b.ID, d, server.Client(), &configuredDeliveryAdmission{Selection: sel, ScheduleID: p.ScheduleID, Artifact: *b.Completion.Artifact})
 	if err != nil || delivered.State != DeliveryDelivered {
 		t.Fatal("fixture delivery", err, delivered.State)
 	}

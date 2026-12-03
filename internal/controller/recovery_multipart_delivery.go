@@ -352,7 +352,21 @@ func runMultipartDelivery(ctx context.Context, j *recoveryOperationJournal, e Ba
 func ResumeMultipartBackupDelivery(ctx context.Context, catalog, backupID, deliveryID string, d TelegramBackupDestination, client *http.Client) (BackupDeliveryEntry, error) {
 	return resumeMultipartBackupDelivery(ctx, catalog, backupID, deliveryID, d, client, nil)
 }
-func resumeMultipartBackupDelivery(ctx context.Context, catalog, backupID, deliveryID string, d TelegramBackupDestination, client *http.Client, admitted *scheduledDeliveryAdmission) (BackupDeliveryEntry, error) {
+
+// ResumeSelectedMultipartBackupDelivery preserves explicit generation
+// attribution. Legacy unattributed attempts still use native destination
+// evidence; independently chosen CLI resume remains available.
+func ResumeSelectedMultipartBackupDelivery(ctx context.Context, catalog, backupID, deliveryID string, p BackupDeliveryPolicy, client *http.Client) (BackupDeliveryEntry, error) {
+	selection, err := p.Selection()
+	if err != nil {
+		return BackupDeliveryEntry{}, err
+	}
+	if p.Catalog != catalog {
+		return BackupDeliveryEntry{}, deliveryInvalid("selected delivery catalog differs")
+	}
+	return resumeMultipartBackupDelivery(ctx, catalog, backupID, deliveryID, p.Destination, client, &configuredDeliveryAdmission{Selection: selection})
+}
+func resumeMultipartBackupDelivery(ctx context.Context, catalog, backupID, deliveryID string, d TelegramBackupDestination, client *http.Client, admitted *configuredDeliveryAdmission) (BackupDeliveryEntry, error) {
 	if catalog == "" || !diagnostic.ValidRequestID(deliveryID) {
 		return BackupDeliveryEntry{}, deliveryInvalid("select a catalog and multipart delivery ID")
 	}
@@ -403,7 +417,11 @@ func resumeMultipartBackupDelivery(ctx context.Context, catalog, backupID, deliv
 		return e, deliveryInvalid("selected destination or document capability differs from the multipart delivery")
 	}
 	if admitted != nil {
-		if !deliveryRelevant(e, admitted.Selection, admitted.Artifact) || e.Intent.Artifact != admitted.Artifact {
+		if admitted.ScheduleID == "" {
+			if e.Selection != nil && !sameBackupDeliverySelection(*e.Selection, admitted.Selection) {
+				return e, deliveryInvalid("configured destination generation differs from the saved multipart selection")
+			}
+		} else if !deliveryRelevant(e, admitted.Selection, admitted.Artifact) || e.Intent.Artifact != admitted.Artifact {
 			return e, deliveryInvalid("scheduled multipart selection changed")
 		}
 	}
@@ -418,7 +436,7 @@ func resumeMultipartBackupDelivery(ctx context.Context, catalog, backupID, deliv
 		return e, err
 	}
 	defer source.Close()
-	if a != e.Intent.Artifact || (admitted != nil && !scheduledDeliveryMatches(entry, admitted.ScheduleID, admitted.Selection)) {
+	if a != e.Intent.Artifact || (admitted != nil && admitted.ScheduleID != "" && !scheduledDeliveryMatches(entry, admitted.ScheduleID, admitted.Selection)) {
 		return e, deliveryInvalid("selected backup or schedule differs")
 	}
 	plan, err := recovery.PlanParts(ctx, source, a.Bytes, a.SHA256, e.Intent.Multipart.Set.MaxPartBytes())

@@ -34,3 +34,11 @@ addEventListener("pageshow", event => {
     form.querySelector(".working-msg")?.remove();
   }
 });
+
+for (const select of document.querySelectorAll("[data-selection-preview]")) {
+  const preview = document.getElementById(select.dataset.selectionPreview);
+  if (!preview) continue;
+  const update = () => { preview.textContent = select.value ? (select.selectedOptions[0]?.textContent || "") : ""; };
+  select.addEventListener("change", update);
+  update();
+}
