@@ -586,10 +586,10 @@ The owner-local API and CLI distinguish a configured probe from historical
 measurement evidence. Inspect an individual probe with:
 
 ```sh
-nodrix ops -socket /run/nodrix/controller.sock -node NODE -id PROBE probe-health
-nodrix ops -socket /run/nodrix/controller.sock incidents
-nodrix ops -socket /run/nodrix/controller.sock -policy POLICY -revision REV -domain DIGEST incident-transitions
-nodrix ops -socket /run/nodrix/controller.sock incident-reconcile < evaluation.json
+nodrix ops -socket /run/nodrix-controller/api.sock -node NODE -id PROBE probe-health
+nodrix ops -socket /run/nodrix-controller/api.sock incidents
+nodrix ops -socket /run/nodrix-controller/api.sock -policy POLICY -revision REV -domain DIGEST incident-transitions
+nodrix ops -socket /run/nodrix-controller/api.sock incident-reconcile < evaluation.json
 ```
 
 Use the actual configured owner socket path. Probe health qualifies

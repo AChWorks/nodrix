@@ -354,6 +354,29 @@ WHEN (NEW.policy_id='durable-fixture' AND NEW.revision='r1') EXECUTE FUNCTION fi
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &evaluated) != nil || evaluated.DomainKey != key || len(evaluated.Transitions) != 0 || evaluated.Checkpoint.EventSequence != 4 {
 		t.Fatal("incident reconcile API replay", w.Code, w.Body.String())
 	}
+	// A fixture-only generation change simulates retirement between
+	// evaluation and persistence without touching any installed writer.
+	func() {
+		var writer string
+		if err := db.QueryRow(ctx, "SELECT writer_generation FROM controller_identity WHERE singleton").Scan(&writer); err != nil {
+			t.Fatal(err)
+		}
+		exec("UPDATE controller_identity SET writer_generation=$1 WHERE singleton", protocol.Digest([]byte("fixture-replacement-writer")))
+		defer exec("UPDATE controller_identity SET writer_generation=$1 WHERE singleton", writer)
+		retiredPolicy := p
+		retiredPolicy.ID = "retired-writer-fixture"
+		if _, err := reopened.ReconcileLinkIncidents(ctx, retiredPolicy, q, metric, time.Minute); !errors.Is(err, controller.ErrConflict) {
+			t.Fatal("retired writer reconciled incident", err)
+		}
+		var count int
+		if err := db.QueryRow(ctx, "SELECT count(*) FROM incident_policy_revisions WHERE policy_id=$1", retiredPolicy.ID).Scan(&count); err != nil || count != 0 {
+			t.Fatal("retired writer persisted revision", count, err)
+		}
+		if got := read(0, 10); len(got) != 4 {
+			t.Fatal("retired writer changed retained history", got)
+		}
+	}()
+	t.Log("INCIDENT_RETIRED_WRITER_PASS no new revision, retained timeline preserved")
 	t.Log("INCIDENT_OWNER_API_PASS historical exact scope, transition pagination, pruning, replay without delivery")
 	exec("DROP TRIGGER fixture_incident_durable ON incident_transitions; DROP FUNCTION fixture_incident_durable()")
 	t.Log("durable incidents: real mTLS intake, retained proof, restart, revision identity, replay, retention, atomic rollback, synchronous commit, competing checkpoints, independent management, ambiguity and recovery PASS")
