@@ -122,6 +122,16 @@ func (j *Journal) init(ctx context.Context) error {
 	}
 	for _, op := range pending {
 		c := op.command
+		if c.Action == "path_measure" {
+			if c.Validate() != nil || op.source != "remote" || c.Node != j.node || c.Epoch != j.epoch {
+				return errors.New("inconsistent interrupted workload admission")
+			}
+			r := protocol.NewReceipt(c, "uncertain", "workload interrupted; native cleanup or result not independently verified; use a new explicit run")
+			if e = updateReceipt(ctx, tx, op.source, r); e != nil {
+				return e
+			}
+			continue
+		}
 		if c.Action == "measure" {
 			// An interrupted read-only attempt must not be replayed or
 			// create a pending native mutation/reconcile requirement.
@@ -418,6 +428,9 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	if (source == "remote" && c.WriterGeneration != j.writerGeneration) ||
 		c.ValidateSource(source) != nil {
 		return empty, diagnostic.Known("journal.writer_generation", "conflict", errors.New("command belongs to a different writer generation"))
+	}
+	if c.Action == "path_measure" {
+		return empty, errors.New("coordinated workload requires authenticated run dispatch")
 	}
 	if c.Action == "measure" && !bootRestore {
 		return j.executeMeasurement(ctx, c, source, authorize, false)

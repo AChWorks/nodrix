@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
@@ -26,6 +27,7 @@ type SyncConfig struct {
 	RequestTimeout, PollInterval, EffectTimeout time.Duration
 	Parallelism                                 int
 	TLS                                         *tls.Config
+	PathRunner                                  engine.PathRunner
 }
 type Syncer struct {
 	j      *Journal
@@ -41,6 +43,7 @@ type Syncer struct {
 	peerProbeControl               bool
 	peerProbeCatalog               bool
 	peerLinkDiagnosis              bool
+	peerPathWorkload               bool
 	catalogReady                   chan probeCatalogTicket
 	catalogTicket                  probeCatalogTicket
 	catalogProof                   atomic.Pointer[probeCatalogProof]
@@ -202,6 +205,7 @@ func (s *Syncer) session(ctx context.Context) error {
 	s.peerProbeControl = v.ProbeControl
 	s.peerProbeCatalog = v.ProbeCatalog
 	s.peerLinkDiagnosis = v.LinkDiagnosis
+	s.peerPathWorkload = v.PathWorkload
 	return nil
 }
 func (s *Syncer) flush(ctx context.Context) error {
@@ -214,7 +218,7 @@ func (s *Syncer) flush(ctx context.Context) error {
 		// An older strict peer cannot admit the new typed configuration
 		// receipts. Preserve them and continue independent native receipts.
 		if (v.Command.Resource.Engine == "probe" && !s.peerProbeControl) ||
-			(v.Command.Action == "measure" && v.Command.Resource.Engine == "stl" && !s.peerLinkDiagnosis) {
+			(v.Command.Action == "measure" && v.Command.Resource.Engine == "stl" && !s.peerLinkDiagnosis) || (v.Command.Action == "path_measure" && !s.peerPathWorkload) {
 			deferred = true
 			continue
 		}
@@ -257,9 +261,14 @@ func (s *Syncer) cycle(ctx context.Context) error {
 	}
 	report.ProbeCatalog = s.peerProbeCatalog && s.j.SupportsProbeControl()
 	report.LinkDiagnosis = s.peerLinkDiagnosis
+	report.PathWorkload = s.peerPathWorkload
+	if report.PathWorkload {
+		report.PathReady = s.pathReadiness()
+	}
 	if proof := s.catalogProof.Load(); report.ProbeCatalog && proof != nil && proof.version == s.j.probeChange.Load() {
 		report.ProbeCatalogDigest = proof.digest
 	}
+	pollStart := time.Now()
 	if e := s.request(ctx, "POST", "/v1/poll", report, &p); e != nil {
 		return e
 	}
@@ -281,6 +290,10 @@ func (s *Syncer) cycle(ctx context.Context) error {
 	}
 	deferredNative := false
 	for _, c := range p.Commands {
+		if c.Action == "path_measure" {
+			s.dispatchPath(ctx, c, p.PathDispatch[c.ID], pollStart, canceled[c.ID], s.peerPathWorkload)
+			continue
+		}
 		if c.Action == "measure" {
 			// A legacy Controller may dispatch an already retained new
 			// measurement after an ordinary rollback. Do not launch it

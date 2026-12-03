@@ -97,6 +97,8 @@ type ReceiverMeasurement struct {
 type iperfConnection struct {
 	LocalHost  string `json:"local_host"`
 	RemoteHost string `json:"remote_host"`
+	LocalPort  uint16 `json:"local_port"`
+	RemotePort uint16 `json:"remote_port"`
 }
 type iperfSummary struct {
 	Sender      *bool    `json:"sender"`
@@ -110,6 +112,7 @@ type iperfReport struct {
 	Error string `json:"error"`
 	Start struct {
 		Version            string        `json:"version"`
+		Cookie             string        `json:"cookie"`
 		Workload           IPerfWorkload `json:"test_start"`
 		AcceptedConnection *struct {
 			Host string `json:"host"`
@@ -124,6 +127,7 @@ type iperfReport struct {
 	} `json:"start"`
 	End struct {
 		Received *iperfSummary `json:"sum_received"`
+		Sent     *iperfSummary `json:"sum_sent"`
 	} `json:"end"`
 }
 

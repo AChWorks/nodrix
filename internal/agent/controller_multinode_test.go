@@ -393,6 +393,11 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 	t.Run("native_link_diagnosis", func(t *testing.T) {
 		testLinkDiagnosisMTLS(t, ctx, s, newNode("diagnosis-node", "192.0.2.33", 10, true))
 	})
+	if os.Getenv("NODRIX_TEST_NATIVE_PATH") == "1" {
+		t.Run("coordinated_path_native", func(t *testing.T) {
+			testCoordinatedPathMTLS(t, ctx, s, newNode("path-node-a", "192.0.2.41", 12, true), newNode("path-node-b", "192.0.2.42", 13, true))
+		})
+	}
 	t.Run("service_monitoring", func(t *testing.T) {
 		testBackhaulMonitoring(t, ctx, s, newNode("monitor-node-a", "192.0.2.31", 8, true), newNode("monitor-node-b", "192.0.2.32", 9, true))
 	})

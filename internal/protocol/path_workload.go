@@ -1,0 +1,187 @@
+package protocol
+
+import (
+	"encoding/json"
+	"errors"
+	"math"
+	"slices"
+	"strings"
+	"time"
+)
+
+// PathRun is an explicit operator-selected workload. WindowSeconds is the
+// entire coordination window, not a product-imposed throughput limit.
+type PathRun struct {
+	ID            string          `json:"id"`
+	PlanID        string          `json:"plan_id"`
+	Revision      uint64          `json:"revision"`
+	WindowSeconds uint32          `json:"window_seconds"`
+	Directions    []PathDirection `json:"directions"`
+}
+type PathEndpoint struct {
+	Node         string            `json:"node"`
+	Address      string            `json:"address"`
+	Interface    string            `json:"interface,omitempty"`
+	Dependencies []ProbeDependency `json:"dependencies,omitempty"`
+}
+type PathDirection struct {
+	Direction       string       `json:"direction"`
+	Sender          PathEndpoint `json:"sender"`
+	Receiver        PathEndpoint `json:"receiver"`
+	Port            uint16       `json:"port"`
+	Protocol        string       `json:"protocol"`
+	DurationSeconds uint32       `json:"duration_seconds"`
+	Streams         uint32       `json:"streams"`
+	Bitrate         *uint64      `json:"bitrate,omitempty"`
+	PayloadBytes    *uint32      `json:"payload_bytes,omitempty"`
+}
+
+func (e PathEndpoint) Validate() error {
+	if !ValidID(e.Node) || strings.ContainsAny(e.Interface, "\x00\n\r") {
+		return errors.New("invalid path endpoint identity")
+	}
+	if _, err := ParseProbeAddress(e.Address); err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for _, d := range e.Dependencies {
+		if d.Validate() != nil || d.Node != e.Node || seen[d.Resource] {
+			return errors.New("invalid or duplicate endpoint-local dependency")
+		}
+		seen[d.Resource] = true
+	}
+	return nil
+}
+func (d PathDirection) Validate(window uint32) error {
+	if !slices.Contains([]string{"a_to_b", "b_to_a"}, d.Direction) || d.Sender.Validate() != nil || d.Receiver.Validate() != nil || d.Sender.Node == d.Receiver.Node || d.Port == 0 {
+		return errors.New("invalid directed workload endpoints")
+	}
+	a, _ := ParseProbeAddress(d.Sender.Address)
+	b, _ := ParseProbeAddress(d.Receiver.Address)
+	if a.Is4() != b.Is4() {
+		return errors.New("path endpoint address families differ")
+	}
+	// iperf3's duration, parallel and block-length arguments are native
+	// signed integers. Do not invent narrower product-wide usage bounds.
+	if !slices.Contains([]string{"tcp", "udp"}, d.Protocol) || d.DurationSeconds == 0 || d.DurationSeconds > math.MaxInt32 || d.DurationSeconds > window || d.Streams == 0 || d.Streams > math.MaxInt32 || (d.PayloadBytes != nil && (*d.PayloadBytes == 0 || *d.PayloadBytes > math.MaxInt32)) {
+		return errors.New("invalid native workload or insufficient selected execution window")
+	}
+	return nil
+}
+func (r PathRun) Validate() error {
+	if !ValidID(r.ID) || !ValidID(r.PlanID) || r.WindowSeconds == 0 || len(r.Directions) == 0 || len(r.Directions) > 2 {
+		return errors.New("explicit path run identity, window and directed pair required")
+	}
+	for _, d := range r.Directions {
+		if err := d.Validate(r.WindowSeconds); err != nil {
+			return err
+		}
+	}
+	if len(r.Directions) == 2 {
+		a, b := r.Directions[0], r.Directions[1]
+		if a.Direction == b.Direction || a.Sender.Node != b.Receiver.Node || a.Receiver.Node != b.Sender.Node {
+			return errors.New("directions must identify the reciprocal selected node pair")
+		}
+	}
+	return nil
+}
+func (r PathRun) Fingerprint() string { raw, _ := json.Marshal(r); return Digest(raw) }
+func PathOperationID(run, direction, role string) string {
+	return "path-" + Digest([]byte(run+":"+direction+":"+role))
+}
+
+// Each node-scoped child has a stable immutable identity and a separate
+// job scope; it is not a managed resource and creates no authority row.
+type PathTask struct {
+	RunID         string        `json:"run_id"`
+	RunSHA256     string        `json:"run_sha256"`
+	PlanID        string        `json:"plan_id"`
+	Revision      uint64        `json:"revision"`
+	WindowSeconds uint32        `json:"window_seconds"`
+	Direction     PathDirection `json:"direction"`
+	Role          string        `json:"role"`
+}
+
+func (t PathTask) Endpoint() PathEndpoint {
+	if t.Role == "receiver" {
+		return t.Direction.Receiver
+	}
+	return t.Direction.Sender
+}
+func (t PathTask) OperationID() string {
+	return PathOperationID(t.RunID, t.Direction.Direction, t.Role)
+}
+func (t PathTask) PeerOperationID() string {
+	role := "receiver"
+	if t.Role == "receiver" {
+		role = "sender"
+	}
+	return PathOperationID(t.RunID, t.Direction.Direction, role)
+}
+func (t PathTask) Scope() string {
+	return "path-run:" + t.RunID + ":" + t.Direction.Direction + ":" + t.Role
+}
+func (t PathTask) Validate() error {
+	if !ValidID(t.RunID) || !ValidID(t.PlanID) || !ValidDigest(t.RunSHA256) || !slices.Contains([]string{"sender", "receiver"}, t.Role) {
+		return errors.New("invalid workload task identity")
+	}
+	return t.Direction.Validate(t.WindowSeconds)
+}
+
+// A readiness observation is sent only while this exact receiver attempt
+// owns a foreground listener. RemainingMS is an advisory local window,
+// not cross-node clock proof or a guarantee of subsequent reachability.
+type PathReady struct {
+	OperationID string `json:"operation_id"`
+	Fingerprint string `json:"fingerprint"`
+	Process     string `json:"process"`
+	RemainingMS int64  `json:"remaining_ms"`
+}
+
+func (r PathReady) Validate() bool {
+	return ValidID(r.OperationID) && ValidDigest(r.Fingerprint) && ValidDigest(r.Process) && r.RemainingMS > 0
+}
+
+type PathDispatch struct {
+	RemainingMS     int64  `json:"remaining_ms"`
+	StartAllowed    bool   `json:"start_allowed"`
+	ReceiverProcess string `json:"receiver_process,omitempty"`
+}
+
+// Native report bytes retain exact provenance across JSONB serialization.
+// The cookie/endpoint and measured data are qualified by the shared
+// evidence decoder, not inferred from a sender's aggregate.
+type PathAttempt struct {
+	StartedAt       time.Time `json:"started_at"`
+	ObservedAt      time.Time `json:"observed_at"`
+	Outcome         string    `json:"outcome"`
+	Reason          string    `json:"reason"`
+	Process         string    `json:"process,omitempty"`
+	ReceiverProcess string    `json:"receiver_process,omitempty"`
+	Cleanup         string    `json:"cleanup"`
+	Report          []byte    `json:"report,omitempty"`
+	ReportSHA256    string    `json:"report_sha256,omitempty"`
+}
+
+func (a PathAttempt) Validate(t PathTask) error {
+	if a.StartedAt.IsZero() || a.ObservedAt.IsZero() || !ValidID(a.Reason) || !slices.Contains([]string{"completed", "unqualified", "unavailable", "canceled", "timeout", "scope_changed"}, a.Outcome) || !slices.Contains([]string{"not_started", "reaped"}, a.Cleanup) {
+		return errors.New("invalid workload attempt")
+	}
+	if (a.Cleanup == "reaped") != ValidDigest(a.Process) || (a.Cleanup == "not_started" && a.Process != "") {
+		return errors.New("invalid owned process cleanup evidence")
+	}
+	if len(a.Report) == 0 {
+		if a.ReportSHA256 != "" {
+			return errors.New("report digest without data")
+		}
+	} else if a.Cleanup != "reaped" || a.ReportSHA256 != Digest(a.Report) {
+		return errors.New("report does not bind reaped native process")
+	}
+	if (t.Role == "receiver" && a.ReceiverProcess != "") || (a.ReceiverProcess != "" && !ValidDigest(a.ReceiverProcess)) {
+		return errors.New("invalid peer receiver readiness identity")
+	}
+	if a.Outcome == "completed" && (len(a.Report) == 0 || a.Cleanup != "reaped" || (t.Role == "sender" && !ValidDigest(a.ReceiverProcess))) {
+		return errors.New("completed workload missing exact native evidence")
+	}
+	return nil
+}
