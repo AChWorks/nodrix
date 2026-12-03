@@ -15,6 +15,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -333,6 +335,133 @@ func TestNativeProbeICMPAndCancellation(t *testing.T) {
 	}
 }
 
+func TestNativeICMPBindingContract(t *testing.T) {
+	ping, err := exec.LookPath("ping")
+	required := os.Getenv("NODRIX_REQUIRE_NATIVE_PING") == "1"
+	if err != nil {
+		if required {
+			t.Fatal(err)
+		}
+		t.Skip("native ping unavailable")
+	}
+	iface, err := net.InterfaceByName("lo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, address, source, device string }{
+		{"ipv4_interface", "127.0.0.1", "", "lo"},
+		{"ipv4_source", "127.0.0.1", "127.0.0.1", ""},
+		{"ipv4_combined", "127.0.0.1", "127.0.0.1", "lo"},
+		{"ipv6_interface", "::1", "", "lo"},
+		{"ipv6_source", "::1", "0:0:0:0:0:0:0:1", ""},
+		{"ipv6_combined", "::1", "::1", "lo"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := evidence.NativeProbeSpec{ID: "bound-icmp", Kind: "icmp", Layer: "reachability", Address: tc.address, BindAddress: tc.source, Interface: tc.device}
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			v := captureProbe(ctx, "node-a", "epoch-a", p, ping)
+			if v.ValidateReport() != nil || v.LocalEndpoint != "" {
+				t.Fatal("invalid ICMP report", v)
+			}
+			if required {
+				requireProbeOutcome(t, v, "success")
+			} else if v.Outcome != "success" && v.Outcome != "unavailable" {
+				t.Fatal(v)
+			}
+			t.Log("native configured ICMP:", v.Outcome, v.Stage, v.Reason)
+		})
+	}
+	p := evidence.NativeProbeSpec{ID: "bound-icmp", Kind: "icmp", Layer: "reachability", Address: "127.0.0.1"}
+	// IP-looking interface token previously allowed ping to reinterpret it.
+	for _, name := range []string{"127.0.0.1", "no-probe-iface"} {
+		p.Interface = name
+		v := measure(t, p, time.Second)
+		if v.Outcome != "unavailable" || v.Stage != "binding" || v.Reason != "icmp_interface_unavailable" {
+			t.Fatal("interface silently substituted", v)
+		}
+	}
+	p.Interface = "lo"
+	p.BindAddress = "192.0.2.254"
+	v := measure(t, p, time.Second)
+	if v.Outcome != "unavailable" || v.Stage != "binding" {
+		t.Fatal("unavailable source misclassified", v)
+	}
+	p.Address = "fe80::1%lo"
+	p.BindAddress = "fe80::2%" + strconv.Itoa(iface.Index)
+	args, target, reason := icmpBinding(p)
+	if reason != "" || target != "fe80::1%lo" || strings.Join(args, " ") != "-I lo -I fe80::2" {
+		t.Fatal("scoped binding aliases", args, target, reason)
+	}
+	p.BindAddress = "fe80::2%no-probe-iface"
+	if _, _, reason = icmpBinding(p); reason != "icmp_scope_unavailable" {
+		t.Fatal(reason)
+	}
+	p.BindAddress = "fe80::2"
+	for _, other := range mustInterfaces(t) {
+		if other.Index != iface.Index {
+			p.Address = "fe80::1%" + other.Name
+			if _, _, reason = icmpBinding(p); reason != "icmp_scope_conflict" {
+				t.Fatal("scope override", reason)
+			}
+			break
+		}
+	}
+	// Verify alias normalization only when actual observed interface matches.
+	raw := &net.TCPAddr{IP: net.ParseIP("fe80::2"), Port: 1234, Zone: "lo"}
+	if got := observedProbeEndpoint(raw, "fe80::2%"+strconv.Itoa(iface.Index)); got != "[fe80::2%"+strconv.Itoa(iface.Index)+"]:1234" {
+		t.Fatal(got)
+	}
+	if got := observedProbeEndpoint(raw, "fe80::2%no-probe-iface"); got != raw.String() {
+		t.Fatal("unverified scope normalized", got)
+	}
+
+	// Local synthetic executable fixtures exercise the exact invocation
+	// contract without host permission changes or external traffic.
+	root := t.TempDir()
+	custom := filepath.Join(root, "custom-ping")
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(custom, []byte("#!/bin/sh\n"+body), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.Address, p.BindAddress, p.Interface = "127.0.0.1", "", "lo"
+	run := func() evidence.ProbeEvidence {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		return captureProbe(ctx, "node-a", "epoch-a", p, custom)
+	}
+	write("exit 0\n")
+	v = run()
+	if v.Outcome != "unavailable" || v.Reason != "icmp_binding_tool_unqualified" {
+		t.Fatal("unsupported executable claimed binding", v)
+	}
+	p.Interface = ""
+	requireProbeOutcome(t, run(), "success") // preserve custom unbound behavior
+	p.Interface = "lo"
+	write("if [ \"$1\" = -V ]; then printf 'ping from iputils fixture\n'; exit 0; fi\nprintf 'SO_BINDTODEVICE: Operation not permitted\n' >&2\nexit 2\n")
+	v = run()
+	if v.Outcome != "unavailable" || v.Stage != "binding" || v.Reason != "icmp_native_binding_failed" {
+		t.Fatal(v)
+	}
+	if err = os.Remove(custom); err != nil {
+		t.Fatal(err)
+	}
+	v = run()
+	if v.Outcome != "unavailable" || v.Stage != "binding" {
+		t.Fatal(v)
+	}
+}
+func mustInterfaces(t *testing.T) []net.Interface {
+	t.Helper()
+	v, err := net.Interfaces()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
 func TestReachabilitySchedulerAndSpool(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -441,5 +570,65 @@ func TestReachabilityNativePublication(t *testing.T) {
 	requireProbeOutcome(t, report, "success")
 	if report.SourceAnchor != anchor || !report.RuntimeOrder.Valid() || c.probes.due("", time.Now()) != "" {
 		t.Fatal("cadence/provenance", report)
+	}
+}
+
+// Executed only in the explicitly prepared private user/network namespace.
+// No assumptions about the host's address inventory or route configuration.
+func TestNativeProbeIsolatedIPv6Scope(t *testing.T) {
+	if os.Getenv("NODRIX_ISOLATED_PROBE_SCOPE") != "1" {
+		t.Skip("private scoped IPv6 fixture required")
+	}
+	iface, err := net.InterfaceByName("lo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := evidence.NativeProbeSpec{ID: "scope-fixture", Kind: "icmp", Layer: "underlay", Address: "fe80::1%lo", BindAddress: "fe80::1%" + strconv.Itoa(iface.Index), Interface: "lo"}
+	requireProbeOutcome(t, measure(t, p, time.Second), "success")
+	l, err := net.Listen("tcp6", "[fe80::1%lo]:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	p.Kind = "tcp"
+	p.Port = netip.MustParseAddrPort(l.Addr().String()).Port()
+	report := measure(t, p, time.Second)
+	requireProbeOutcome(t, report, "success")
+	if netip.MustParseAddrPort(report.LocalEndpoint).Addr().Zone() != strconv.Itoa(iface.Index) {
+		t.Fatal("actual scoped source alias not preserved", report)
+	}
+	t.Log("NATIVE_SCOPED_IPV6_PASS actual ICMP and TCP, explicit source/index alias and interface")
+}
+
+func TestNativeProbeIsolatedAmbiguousInterface(t *testing.T) {
+	if os.Getenv("NODRIX_ISOLATED_PROBE_AMBIGUOUS") != "1" {
+		t.Skip("private numeric interface fixture required")
+	}
+	if _, err := net.InterfaceByName("127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	p := evidence.NativeProbeSpec{ID: "ambiguous-fixture", Kind: "icmp", Layer: "underlay", Address: "127.0.0.1", Interface: "127.0.0.1"}
+	report := measure(t, p, time.Second)
+	if report.Outcome != "unavailable" || report.Stage != "binding" || report.Reason != "icmp_interface_ambiguous" {
+		t.Fatal("numeric interface substituted for source", report)
+	}
+	t.Log("NATIVE_AMBIGUOUS_INTERFACE_PASS existing numeric device cannot be passed as an IP argument")
+}
+
+func TestReachabilityValidationDiagnostics(t *testing.T) {
+	p := evidence.NativeProbeSpec{ID: "valid-probe", Kind: "tcp", Layer: "endpoint", Address: "127.0.0.1", Port: 80}
+	cfg := &ReachabilitySelection{Probes: []ProbeSchedule{{Spec: p, Interval: "private-value"}}}
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "reachability.probes[0] (valid-probe).interval") || strings.Contains(err.Error(), "private-value") {
+		t.Fatal("unsafe or imprecise interval diagnostic", err)
+	}
+	cfg.Probes[0].Interval = "1s"
+	cfg.Probes[0].Spec.Address = "invalid-private-input"
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "valid-probe).spec: unicast numeric probe address required") || strings.Contains(err.Error(), "invalid-private-input") {
+		t.Fatal("unsafe or imprecise spec diagnostic", err)
+	}
+	cfg.Probes[0].Spec = p
+	cfg.Probes = append(cfg.Probes, cfg.Probes[0])
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "probes[1] (valid-probe).spec.id: duplicate") {
+		t.Fatal(err)
 	}
 }

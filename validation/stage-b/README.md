@@ -21,6 +21,24 @@ The default suite exercises typed envelopes and journal/fence/claims/uncertain-e
 - For `TestBackhaulReleaseLoopback`, set `NODRIX_TEST_BACKHAUL_BINARY` to an absolute path to a verified upstream artifact. Run `go test -v -count=1 -run '^TestBackhaulReleaseLoopback$' ./internal/engine`. The test uses unprivileged local processes, the production config renderer, installed `ss` for actual listener readback, and loopback-only synthetic TCP/UDP traffic. Its numeric and hostname subtests use the same verified executable.
 - For `TestBackhaulNativeSystemdLifecycle`, only on the explicitly authorized dedicated VM with the recorded scope marker, installed verified Backhaul, separate service account and packaged systemd template: run `NODRIX_TEST_NATIVE_SYSTEMD=1 go test -v -count=1 -run '^TestBackhaulNativeSystemdLifecycle$' ./internal/engine` as root **inside the guest**. It creates unique, temporary loopback-only fixture instances and cleans its owned artifacts. This is not a general-purpose installer or permission to run on another host.
 
+### Native directional probes and Agent local measurement
+
+Run `bash validation/stage-b/probe-local.sh` on a non-production Linux host
+with the Go toolchain, iputils, iproute2 and unprivileged user/network
+namespaces. It exercises native protocol loopback measurements, typed source
+consistency, actual Unix peer/CLI authorization (including a mapped-root
+private user namespace), cancellation and unchanged local state. The
+link-local IPv6 and ambiguous interface fixtures use disposable network
+namespaces only. No host-root grant, host interface change or external target
+is required. The actual PostgreSQL/mTLS matrix independently verifies typed
+source consistency at spool and Controller intake, including exact retry.
+Run the operational workspace fixture for the Controller views and execute
+`validation/stage-b/doctor-browser.mjs` in a managed browser against its
+private loopback URL. Retain the complete matrix and representative image
+bytes in accessible candidate-bound evidence, then close the browser and
+signal the fixture's exact completion marker. These tests are not an
+installed delegated-account, live geographic/VRF, or fleet capacity proof.
+
 ### Management dashboard and destination-local recovery (Stage C)
 
 Run `go test -count=1 -run '^TestPanel' ./cmd/nodrix` for the HTTP session,

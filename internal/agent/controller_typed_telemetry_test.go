@@ -404,6 +404,7 @@ func testTypedTelemetryHistory(t *testing.T, ctx context.Context, s *controller.
 		defer listener.Close()
 		spec := probeSpec("tcp", listener.Addr())
 		spec.ID = "fixture-direction"
+		spec.BindAddress = "127.0.0.1"
 		spec.SourceLocation = evidence.ProbeLocation{Group: "fixture-a", Network: "fixture-isp-a", ASN: 64512}
 		spec.TargetLocation = evidence.ProbeLocation{Group: "fixture-b"}
 		dep := evidence.DependencyFor(linkExpect)
@@ -450,6 +451,39 @@ func testTypedTelemetryHistory(t *testing.T, ctx context.Context, s *controller.
 		got, err := s.ReadProbe(ctx, b.id, spec.ID, policy)
 		if err != nil || !got.Qualified || got.Observation == nil || got.Observation.Outcome != "success" || got.Reference.PayloadSHA256 != pub.PayloadSHA256 {
 			t.Fatal("native selected probe", got, err)
+		}
+		// A matching authenticated producer and digest do not make
+		// contradictory source evidence admissible. Check both the
+		// native SQLite boundary and actual mTLS intake independently.
+		for _, endpoint := range []string{"127.0.0.2:4567", "[::1]:4567"} {
+			bad := *got.Observation
+			bad.LocalEndpoint = endpoint
+			before, e := probeSp.Stats(ctx)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if _, _, e = probeSp.Append(ctx, bad); e == nil {
+				t.Fatal("contradictory source queued")
+			}
+			after, e := probeSp.Stats(ctx)
+			if e != nil || !reflect.DeepEqual(before, after) {
+				t.Fatal("invalid sample changed spool", e)
+			}
+			rejected := pub
+			rejected.Sequence, rejected.LastSequence = 2, 2
+			rejected.Observation, e = json.Marshal(bad)
+			if e != nil {
+				t.Fatal(e)
+			}
+			rejected.PayloadSHA256 = protocol.Digest(rejected.Observation)
+			var ignored protocol.TelemetryPosition
+			if e = b.sync.request(ctx, "POST", "/v1/telemetry", rejected, &ignored); !errors.Is(e, httpStatus(422)) {
+				t.Fatal("contradictory source admitted", e)
+			}
+			still, e := s.ReadProbe(ctx, b.id, spec.ID, policy)
+			if e != nil || !still.Qualified || still.Reference.PayloadSHA256 != pub.PayloadSHA256 || still.Selection.RetainedCount != 1 {
+				t.Fatal("invalid report altered selected evidence", still, e)
+			}
 		}
 		q := controller.ProbeQuery{Node: b.id, Filters: evidence.ProbeFilters{SourceGroup: "fixture-a", SourceNetwork: "fixture-isp-a", Kind: "tcp"}, Policy: policy}
 		page, err := s.ListProbes(ctx, q)

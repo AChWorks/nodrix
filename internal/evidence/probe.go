@@ -189,8 +189,28 @@ func (v ProbeEvidence) ValidateReport() error {
 		return errors.New("invalid probe evidence identity or outcome")
 	}
 	if v.LocalEndpoint != "" {
-		if _, err := netip.ParseAddrPort(v.LocalEndpoint); err != nil || v.Spec.Kind == "icmp" {
+		endpoint, err := netip.ParseAddrPort(v.LocalEndpoint)
+		if err != nil || v.Spec.Kind == "icmp" || endpoint.Port() == 0 {
 			return errors.New("invalid observed local socket identity")
+		}
+		local, err := probeAddress(endpoint.Addr().String())
+		target := netip.MustParseAddr(v.Spec.Address)
+		if err != nil || local.Is4() != target.Is4() {
+			return errors.New("observed local socket address family differs from target")
+		}
+		if v.Spec.BindAddress != "" {
+			bound := netip.MustParseAddr(v.Spec.BindAddress)
+			if local.WithZone("") != bound.WithZone("") {
+				return errors.New("observed local socket differs from requested source address")
+			}
+			// A link-local source scope is part of its identity. The Agent
+			// normalizes verified name/index aliases in this observed
+			// endpoint to the requested representation. Do not try to
+			// resolve a remote node's interface names on the Controller.
+			// Linux may omit irrelevant scope IDs for global addresses.
+			if bound.IsLinkLocalUnicast() && bound.Zone() != "" && local.Zone() != bound.Zone() {
+				return errors.New("observed local socket differs from requested source scope")
+			}
 		}
 	}
 	isTCP := slices.Contains([]string{"tcp", "tls", "http", "https", "dns"}, v.Spec.Kind)

@@ -4,11 +4,13 @@ import (
 	"container/heap"
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/evidence"
+	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
 // Optional native reachability collection. These are local operator-owned
@@ -28,14 +30,27 @@ func (r *ReachabilitySelection) Validate() error {
 	if r == nil {
 		return nil
 	}
-	if r.Parallelism < 0 || (r.PingBinary != "" && !filepath.IsAbs(r.PingBinary)) {
-		return errors.New("invalid reachability parallelism or ping executable path")
+	if r.Parallelism < 0 {
+		return errors.New("reachability.parallelism must be nonnegative")
+	}
+	if r.PingBinary != "" && !filepath.IsAbs(r.PingBinary) {
+		return errors.New("reachability.ping_binary must be absolute")
 	}
 	ids := map[string]bool{}
-	for _, p := range r.Probes {
+	for i, p := range r.Probes {
+		scope := fmt.Sprintf("reachability.probes[%d]", i)
+		if protocol.ValidID(p.Spec.ID) {
+			scope += " (" + p.Spec.ID + ")"
+		}
 		interval, err := time.ParseDuration(p.Interval)
-		if err != nil || interval <= 0 || p.Spec.Validate() != nil || ids[p.Spec.ID] {
-			return errors.New("invalid or duplicate reachability probe definition")
+		if err != nil || interval <= 0 {
+			return fmt.Errorf("%s.interval: positive duration required", scope)
+		}
+		if err := p.Spec.Validate(); err != nil {
+			return fmt.Errorf("%s.spec: %w", scope, err)
+		}
+		if ids[p.Spec.ID] {
+			return fmt.Errorf("%s.spec.id: duplicate probe identity", scope)
 		}
 		ids[p.Spec.ID] = true
 	}

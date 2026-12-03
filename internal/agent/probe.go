@@ -88,7 +88,9 @@ func captureProbe(ctx context.Context, node, epoch string, p evidence.NativeProb
 		if err != nil {
 			return nil, err
 		}
-		out.LocalEndpoint = conn.LocalAddr().String()
+		// Normalize equivalent IPv6 scope aliases only after the actual
+		// observed interface resolves to the requested interface.
+		out.LocalEndpoint = observedProbeEndpoint(conn.LocalAddr(), p.BindAddress)
 		if strings.HasPrefix(network, "tcp") {
 			out.Connected = true
 		}
@@ -250,8 +252,88 @@ func probeFailure(out *evidence.ProbeEvidence, ctx context.Context, err error) {
 	}
 }
 
+// Resolve a scope using the same local name-or-index convention as net.
+// Scope labels are node-local, not Controller-local.
+func probeScopeInterface(zone string) (*net.Interface, error) {
+	if iface, err := net.InterfaceByName(zone); err == nil {
+		return iface, nil
+	}
+	if index, err := strconv.Atoi(zone); err == nil && index > 0 {
+		return net.InterfaceByIndex(index)
+	}
+	return nil, errProbeBinding
+}
+
+func observedProbeEndpoint(addr net.Addr, requested string) string {
+	raw := addr.String()
+	local, err := netip.ParseAddrPort(raw)
+	bound, bindErr := netip.ParseAddr(requested)
+	if err != nil || bindErr != nil || !bound.IsLinkLocalUnicast() || bound.Zone() == "" || local.Addr().Zone() == "" || local.Addr().Zone() == bound.Zone() {
+		return raw
+	}
+	actual, err := probeScopeInterface(local.Addr().Zone())
+	want, wantErr := probeScopeInterface(bound.Zone())
+	if err == nil && wantErr == nil && actual.Index == want.Index {
+		return netip.AddrPortFrom(local.Addr().WithZone(bound.Zone()), local.Port()).String()
+	}
+	return raw
+}
+
+// iputils -I is polymorphic (address, device or VRF). Resolve every
+// requested device/scope in the native namespace and never pass a token
+// that iputils could interpret as an address in the device position.
+// A scoped source must not silently override an explicitly selected device.
+func icmpBinding(p evidence.NativeProbeSpec) (args []string, target string, reason string) {
+	a := netip.MustParseAddr(p.Address)
+	var device *net.Interface
+	if p.Interface != "" {
+		iface, err := net.InterfaceByName(p.Interface)
+		if err != nil {
+			return nil, "", "icmp_interface_unavailable"
+		}
+		device = iface
+	}
+	var source netip.Addr
+	if p.BindAddress != "" {
+		source = netip.MustParseAddr(p.BindAddress)
+	}
+	for _, address := range []netip.Addr{a, source} {
+		if address.Zone() == "" {
+			continue
+		}
+		iface, err := probeScopeInterface(address.Zone())
+		if err != nil {
+			return nil, "", "icmp_scope_unavailable"
+		}
+		if device != nil && device.Index != iface.Index {
+			return nil, "", "icmp_scope_conflict"
+		}
+		device = iface
+	}
+	if device != nil {
+		// Even an actual device with an address-shaped name cannot be
+		// expressed unambiguously in the iputils -I interface position.
+		if _, err := netip.ParseAddr(device.Name); err == nil || strings.Contains(device.Name, ":") {
+			return nil, "", "icmp_interface_ambiguous"
+		}
+		args = append(args, "-I", device.Name)
+		if a.Zone() != "" {
+			a = a.WithZone(device.Name)
+		}
+	}
+	if source.IsValid() {
+		args = append(args, "-I", source.WithZone("").String())
+	}
+	return args, a.String(), ""
+}
+
 func runICMP(ctx context.Context, out *evidence.ProbeEvidence, ping string) {
 	p := out.Spec
+	binding, target, reason := icmpBinding(p)
+	if reason != "" {
+		out.Stage, out.Reason = "binding", reason
+		return
+	}
 	if ping == "" {
 		var err error
 		ping, err = exec.LookPath("ping")
@@ -260,28 +342,52 @@ func runICMP(ctx context.Context, out *evidence.ProbeEvidence, ping string) {
 			return
 		}
 	}
-	a := netip.MustParseAddr(p.Address)
+	bound := len(binding) != 0
+	if bound {
+		// Bound success depends on iputils' documented -I contract:
+		// separate device/VRF and strict source address, native failure on
+		// inability to bind. Do not assume other ping implementations share it.
+		// A configured custom path remains supported when it implements this
+		// contract; unbound probes retain their original executable behavior.
+		cmd := exec.CommandContext(ctx, ping, "-V")
+		cmd.Env = append(os.Environ(), "LC_ALL=C")
+		var version pingDiagnostic
+		cmd.Stdout = &version
+		if deadline, ok := ctx.Deadline(); ok {
+			cmd.WaitDelay = max(time.Until(deadline), time.Nanosecond)
+		}
+		err := cmd.Run()
+		if ctx.Err() != nil {
+			probeFailure(out, ctx, ctx.Err())
+			return
+		}
+		if err != nil || !strings.HasPrefix(string(version.prefix[:version.n]), "ping from iputils ") {
+			out.Stage, out.Reason = "binding", "icmp_binding_tool_unqualified"
+			return
+		}
+	}
+	a := netip.MustParseAddr(target)
 	family := "-6"
 	if a.Is4() {
 		family = "-4"
 	}
 	args := []string{family, "-n", "-c", "1"}
 	if deadline, ok := ctx.Deadline(); ok {
-		// iputils accepts fractional seconds; keep the context as the outer
-		// independent cancellation bound, without a hardcoded test timeout.
 		seconds := max(time.Until(deadline).Seconds(), 0.001)
 		args = append(args, "-W", fmt.Sprintf("%.3f", seconds))
 	}
-	if p.Interface != "" {
-		args = append(args, "-I", p.Interface)
-	}
-	if p.BindAddress != "" {
-		args = append(args, "-I", p.BindAddress)
-	}
-	args = append(args, "--", a.String())
+	args = append(args, binding...)
+	args = append(args, "--", target)
 	out.Stage = "echo"
 	cmd := exec.CommandContext(ctx, ping, args...)
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	// Keep only a bounded, process-local classification of native stderr,
+	// never persist raw diagnostic output.
+	var stderr pingDiagnostic
+	cmd.Stderr = &stderr
+	if deadline, ok := ctx.Deadline(); ok {
+		cmd.WaitDelay = max(time.Until(deadline), time.Nanosecond)
+	}
 	err := cmd.Run()
 	if err == nil {
 		probeSuccess(out)
@@ -291,12 +397,38 @@ func runICMP(ctx context.Context, out *evidence.ProbeEvidence, ping string) {
 		probeFailure(out, ctx, err)
 		return
 	}
+	if bound && stderr.bindingFailure() {
+		out.Stage, out.Reason = "binding", "icmp_native_binding_failed"
+		return
+	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 1 {
 		out.Outcome, out.Reason = "no_reply", "icmp_no_reply"
 		return
 	}
+	if bound {
+		// Exit 2 or execution failure is not a qualifying measurement.
+		// Do not infer a remote failure from unavailable binding/tool.
+		out.Stage, out.Reason = "binding", "icmp_bound_attempt_unavailable"
+		return
+	}
 	out.Outcome, out.Reason = "unavailable", "icmp_native_error"
+}
+
+// A short diagnostic prefix is enough for iputils' known native failures;
+// the child can continue writing without an unbounded buffer.
+type pingDiagnostic struct {
+	prefix [512]byte
+	n      int
+}
+
+func (d *pingDiagnostic) Write(p []byte) (int, error) {
+	d.n += copy(d.prefix[d.n:], p)
+	return len(p), nil
+}
+func (d *pingDiagnostic) bindingFailure() bool {
+	s := strings.ToLower(string(d.prefix[:d.n]))
+	return strings.Contains(s, "bind") || strings.Contains(s, "unknown iface") || strings.Contains(s, "ipv6_pktinfo") || strings.Contains(s, "cannot assign requested address")
 }
 
 // Explicit DNS query to the configured resolver, not /etc/hosts or the

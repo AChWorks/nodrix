@@ -121,11 +121,24 @@ TLS with system trust and hostname verification, HTTP/HTTPS expected status
 (default 2xx; no redirects, body retention or environment proxy), UDP echo
 (requires matching nonce responder), DNS (explicit resolver, A/AAAA question,
 matching reply, TCP fallback on truncation). Address is numeric; optional
-`bind_address` and `interface` constrain the source. A binding failure is
-not target evidence. Host is a DNS question or HTTP/TLS identity, not a new
+`bind_address` and `interface` constrain the source. ICMP resolves a
+requested device/VRF and IPv6 scopes on the Agent before invocation.
+Bound ICMP requires a ping executable with the iputils binding contract
+(recognized with its version report); an ambiguous device token, missing
+device, conflicting scope or unsupported binding tool is reported as
+unavailable, never as a successful unbound measurement. A custom executable
+path remains supported, including unbound probes. No ping implementation
+is installed or upgraded automatically. The exact combined device/source
+contract is tested with the installed iputils version. For socket probes,
+observed local address family and any requested source address must match;
+IPv6 address equality is canonical, and scoped link-local alias normalization
+requires the actual Agent-side interface identity. This does not establish
+an observed interface or end-to-end route. A binding failure is not target evidence. Host is a DNS question or HTTP/TLS identity, not a new
 resolved destination. HTTP paths are literal non-secret paths; never put
 credentials, tokens or private client config in a probe definition or label.
-Use the existing authorized operator config path to edit definitions.
+Use the existing authorized operator config path to edit definitions. Invalid
+probe definitions identify the affected index, safe ID and validation cause;
+the existing optional telemetry section failure policy remains unchanged.
 
 Optional `service` and `path` object references have `id` and `revision`.
 An optional `dependency` binds the declared probe to a specific managed
