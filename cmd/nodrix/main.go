@@ -303,6 +303,10 @@ func serve(ctx context.Context, servers []running, worker func(context.Context))
 	return first
 }
 func runController(ctx context.Context, path string) error {
+	return runControllerWithPanel(ctx, path, "")
+}
+
+func runControllerWithPanel(ctx context.Context, path, panelPath string) error {
 	runtime, e := openControllerRuntime(ctx, path)
 	if e != nil {
 		return e
@@ -328,33 +332,39 @@ func runController(ctx context.Context, path string) error {
 	} else if retention != nil {
 		workers = append(workers, func(ctx context.Context) { s.RunTelemetryRetention(ctx, *retention) })
 	}
-	schedules, err := parseBackupSchedules(c.BackupSchedules)
-	if err != nil {
-		slog.Warn("backup schedules disabled", "epoch", c.Epoch, "error", err.Error())
-	} else {
-		deliveries, err := parseBackupDeliveryPolicies(c.BackupDeliveries, schedules)
+	manager := newBackupManager(runtime, path)
+	workers = append(workers, manager.run)
+	if panelPath != "" {
+		panelCtx, cancelPanel := context.WithCancel(ctx)
+		defer cancelPanel()
+		p, err := loadPanelConfig(panelPath)
+		if err == nil {
+			err = panelPrivateDir(p.State, false)
+		}
+		if err == nil {
+			err = panelCatalogDir(p.Catalog, false)
+		}
+		var h http.Handler
+		if err == nil {
+			h, err = newPanel(panelCtx, p, manager, "")
+		}
+		var listener net.Listener
+		if err == nil {
+			listener, err = panelListener(p)
+		}
 		if err != nil {
-			slog.Warn("backup delivery policies disabled", "epoch", c.Epoch, "error", err.Error())
-		}
-		for _, policy := range deliveries {
-			selection, _ := policy.Selection() // validated by the parser
-			for i := range schedules {
-				if schedules[i].ID == policy.ScheduleID {
-					schedules[i].Deliveries = append(schedules[i].Deliveries, selection)
+			slog.Error("optional panel unavailable", diagnostic.Describe(err).Attrs()...)
+		} else {
+			defer listener.Close()
+			workers = append(workers, func(ctx context.Context) {
+				stopPanel := context.AfterFunc(ctx, cancelPanel)
+				defer stopPanel()
+				defer cancelPanel()
+				slog.Info("panel ready", "address", p.Listen)
+				if err := serve(ctx, []running{{panelHTTPServer(h), listener}}, nil); err != nil {
+					slog.Error("panel stopped", diagnostic.Describe(err).Attrs()...)
 				}
-			}
-			workers = append(workers, func(ctx context.Context) { controller.RunBackupDeliveryPolicy(ctx, policy, nil) })
-		}
-		for _, schedule := range schedules {
-			workers = append(workers, func(ctx context.Context) { s.RunBackupSchedule(ctx, schedule, runtime.material) })
-		}
-	}
-	policies, err := parseBackupRetention(c.BackupRetention)
-	if err != nil {
-		slog.Warn("backup retention disabled", "epoch", c.Epoch, "error", err.Error())
-	} else {
-		for _, policy := range policies {
-			workers = append(workers, func(ctx context.Context) { controller.RunBackupRetention(ctx, policy) })
+			})
 		}
 	}
 	var worker func(context.Context)
@@ -529,6 +539,15 @@ func main() {
 	// permissive umask for state, WAL or generated files.
 	syscall.Umask(0077)
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+	if len(os.Args) >= 2 && os.Args[1] == "panel" {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		if err := panelCommand(ctx, os.Args[2:], os.Stdin, os.Stdout); err != nil {
+			slog.Error("panel stopped", diagnostic.Describe(err).Attrs()...)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) >= 2 && os.Args[1] == "recovery" {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
@@ -539,11 +558,12 @@ func main() {
 		return
 	}
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: nodrix controller|agent|restore-network -config /absolute/path | nodrix recovery")
+		fmt.Fprintln(os.Stderr, "usage: nodrix controller|agent|restore-network -config /absolute/path | nodrix recovery | nodrix panel")
 		os.Exit(2)
 	}
 	f := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
 	path := f.String("config", "", "service configuration file")
+	panelPath := f.String("panel-config", "", "optional local dashboard configuration (Controller only)")
 	if e := f.Parse(os.Args[2:]); e != nil || f.NArg() != 0 || *path == "" {
 		os.Exit(2)
 	}
@@ -552,7 +572,7 @@ func main() {
 	var e error
 	switch os.Args[1] {
 	case "controller":
-		e = runController(ctx, *path)
+		e = runControllerWithPanel(ctx, *path, *panelPath)
 	case "agent":
 		e = runAgent(ctx, *path)
 	case "restore-network":

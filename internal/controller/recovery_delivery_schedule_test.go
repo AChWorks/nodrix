@@ -245,7 +245,7 @@ func TestConfiguredDeliveryAdmissionChangedPlan(t *testing.T) {
 	}
 	wrong := *b.Completion.Artifact
 	wrong.SHA256 = strings.Repeat("a", 64)
-	a, err := deliverCatalogBackup(ctx, dir, b.ID, d, server.Client(), &scheduledDeliveryAdmission{Selection: s, ScheduleID: p.ScheduleID, Artifact: wrong})
+	a, err := deliverCatalogBackup(ctx, dir, b.ID, d, server.Client(), &configuredDeliveryAdmission{Selection: s, ScheduleID: p.ScheduleID, Artifact: wrong})
 	if err == nil || a.State != DeliveryNotStarted || a.Selection == nil || calls.Load() != 0 {
 		t.Fatal("changed generation sent", err)
 	}

@@ -12,6 +12,89 @@ non-interactive commands. The latter report a structured JSON result on stdout
 when an observation is available and actionable diagnostics on stderr.
 A nonzero exit is not evidence that a native or binding effect rolled back.
 
+## Optional management panel
+
+The first management dashboard shares the native recovery operations below.
+It is optional, not a new recovery dependency. On the selected Linux host,
+run the following commands as the intended unprivileged Controller/panel
+service account, with a private, writable state parent (the packaged
+Controller unit provides `/var/lib/nodrix-controller`). Select your existing
+catalog or a new private catalog; do not overwrite an existing installation.
+
+```sh
+PANEL=/var/lib/nodrix-controller/panel.json
+nodrix panel init -config "$PANEL" \
+  -state /var/lib/nodrix-controller/panel-state \
+  -catalog /var/lib/nodrix-controller/backups
+nodrix panel check -config "$PANEL"
+```
+
+Keep the generated owner password private; it is printed only during local
+provisioning. Alternatively use `-password-file` with a protected local file.
+The default listener is `127.0.0.1:7788`; use a local browser or an
+operator-controlled SSH port forward. For remote browser access, configure an
+existing trusted HTTPS ingress that preserves the selected Host and sets
+`X-Forwarded-Proto: https`, or supply a compatible existing certificate and
+private key. For example, a same-host ingress can use:
+
+```sh
+nodrix panel configure -config "$PANEL" \
+  -public-url https://panel.example.com
+```
+
+The hostname is illustrative. A remote ingress requires its actual trusted
+source CIDRs (`-trusted-ingress`). For direct HTTPS choose a compatible
+listener and `-cert`/`-key`. Optional direct automatic certificate
+management uses `-acme-domain`, `-public-url https://YOUR_DOMAIN` and
+`-accept-acme-terms`, with the domain reachable through public port 443
+(TLS-ALPN-01), a persistent private cache and the actual deployment's bind
+permissions. It does not install a proxy, change DNS, or require ACME for
+local/offline use. `panel check` tests local configuration, selected TLS
+material and binding, not external issuance or DNS. Choose a different
+`-listen` if the port is occupied. A changed endpoint is saved locally and
+takes effect after an explicit restart; preserve the previous config and
+access path. `nodrix panel password -config "$PANEL"` provisions a replacement
+password, applied on restart. Agent credentials, TLS and listener are
+independent.
+
+For ordinary live management, append `-panel-config "$PANEL"` to the
+Controller's existing command. With systemd, use a local reviewed service
+override for the selected configuration and the optional panel argument;
+do not replace an existing service blindly. Browser policy edits require the
+Controller config and its parent to be explicitly owned and writable by the
+service account, with private file permissions. For example, a deliberately
+provisioned `/var/lib/nodrix-controller/controller.json` can be selected
+instead of an administrator-managed `/etc/nodrix/controller.json`; preserve
+all existing configuration and trusted file references. A root-managed
+configuration remains usable read-only in the dashboard. The dashboard
+updates the same native backup schedules, destinations and retention settings;
+policy edits check the current revision and drain admitted work rather than
+restarting the Controller. Pause stops new admissions, not already-admitted
+native work. Confirm enabled scheduled delivery or cleanup deliberately. For manual cleanup, inspect the exact archive selection and remaining count, then confirm it. Changed file identities or selections require a fresh preview. Existing operation history remains available; removal is not a physical-space reclamation guarantee.
+
+On a prepared recovery destination, the panel can instead start independently:
+
+```sh
+nodrix panel recovery -config "$PANEL" \
+  -controller-config "$DESTINATION_CONFIG"
+```
+
+The destination configuration is optional at launch and can be selected later.
+Sign in as the locally provisioned owner. Choose a complete ZIP, all
+independently downloaded ZIP parts, or explicit server-local paths. The
+verified assembled ZIP is saved under private panel state. Review the native
+plan, verify actual dependency/old-writer isolation and rollback preparation,
+confirm Apply, then inspect the recorded result or explicitly resume and
+admit individually reconciled Agents. A running same-source-epoch Controller
+is not a replacement for isolating the old writer: use the independent
+destination-local panel. Do not treat a lost browser response as a failed
+operation or automatically repeat it. Inspect the durable catalog/plan record
+first. Downloaded backups, import state, plan records and local configs can
+contain protected recovery material; transfer and retain them privately.
+Native CLI remains available for all existing local recovery commands.
+This first slice is not an automated host installer, general delegated-user
+management, a proof of public certificate issuance, or a release qualification.
+
 ## Practical recovery policy
 
 Choose an ordinary maintenance window when required. Manual protected archive

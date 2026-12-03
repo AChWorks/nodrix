@@ -329,3 +329,102 @@ func TestMultipartPreservesObservedReceiptOnRecordFailure(t *testing.T) {
 		t.Fatal("invalid result was replayed", err)
 	}
 }
+
+// Configured manual delivery has the same durable destination identity
+// as scheduler admission, without requiring a scheduled backup.
+func TestConfiguredManualMultipartGeneration(t *testing.T) {
+	ctx := context.Background()
+	catalog := t.TempDir()
+	b, err := createCatalogBackup(ctx, catalog, catalogFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	var routes []string
+	var mu sync.Mutex
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		route := strings.Split(r.URL.Path, ":")[0]
+		routes = append(routes, route)
+		reader, e := r.MultipartReader()
+		if e != nil {
+			t.Error(e)
+			w.WriteHeader(400)
+			return
+		}
+		var name string
+		var size int64
+		for {
+			part, e := reader.NextPart()
+			if e == io.EOF {
+				break
+			}
+			if e != nil {
+				t.Error(e)
+				w.WriteHeader(400)
+				return
+			}
+			n, _ := io.Copy(io.Discard, part)
+			if part.FormName() == "document" {
+				name = part.FileName()
+				size = n
+			}
+			part.Close()
+		}
+		names = append(names, name)
+		if len(names) == 2 {
+			w.WriteHeader(429)
+			io.WriteString(w, `{"ok":false,"error_code":429,"parameters":{"retry_after":0}}`)
+			return
+		}
+		fmt.Fprintf(w, `{"ok":true,"result":{"message_id":%d,"chat":{"id":-100123},"document":{"file_id":"fixture-file-%d","file_unique_id":"fixture-unique-%d","file_size":%d}}}`, len(names), len(names), len(names), size)
+	}))
+	defer server.Close()
+	p := BackupDeliveryPolicy{ID: "manual-v1", ScheduleID: "paused-fixture", Catalog: catalog, CheckInterval: time.Hour, Paused: true, Destination: TelegramBackupDestination{BaseURL: server.URL, BotToken: "123:fixture-only", ChatID: "-100123", MaxDocumentBytes: 450_000, PartBytes: 450_000}}
+	first, err := DeliverSelectedCatalogBackup(ctx, catalog, b.ID, p, server.Client())
+	if err == nil || first.State != DeliveryRejected || first.DeliveredParts != 1 || first.Selection == nil || first.Selection.ID != p.ID {
+		t.Fatal("partial configured manual delivery not attributed", err)
+	}
+	changed := p
+	changed.ID = "manual-v2"
+	changed.Destination.BotToken = "123:rotated-fixture"
+	if _, err = ResumeSelectedMultipartBackupDelivery(ctx, catalog, b.ID, first.ID, changed, server.Client()); err == nil {
+		t.Fatal("changed destination generation accepted")
+	}
+	other := p
+	other.ID = "other-bot"
+	other.Destination.BotToken = "456:other-fixture"
+	if _, err = ResumeSelectedMultipartBackupDelivery(ctx, catalog, b.ID, first.ID, other, server.Client()); err == nil {
+		t.Fatal("different bot accepted")
+	}
+	mu.Lock()
+	calls := len(names)
+	mu.Unlock()
+	if calls != 2 {
+		t.Fatal("conflicting destination emitted a request")
+	}
+	final, err := ResumeSelectedMultipartBackupDelivery(ctx, catalog, b.ID, first.ID, p, server.Client())
+	if err != nil || final.State != DeliveryDelivered || final.DeliveredParts != final.Intent.Multipart.Set.Count() || final.Selection == nil || final.Selection.ID != p.ID {
+		t.Fatal("original manual generation not resumed", err)
+	}
+	history, err := ListBackupDeliveries(ctx, catalog, b.ID)
+	if err != nil || len(history.Attempts) != 1 || history.Attempts[0].ID != first.ID {
+		t.Fatal("resume created another logical attempt", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(names) < 3 || names[1] != names[2] || names[0] == names[1] {
+		t.Fatal("wrong multipart replay")
+	}
+	for _, route := range routes {
+		if route != "/bot123" {
+			t.Fatal("incorrect fixture bot route")
+		}
+	}
+	for _, name := range names[1:] {
+		if name == names[0] {
+			t.Fatal("acknowledged first part replayed")
+		}
+	}
+}

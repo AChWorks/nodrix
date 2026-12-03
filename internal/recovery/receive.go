@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"syscall"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -64,4 +65,24 @@ func ReceiveArchive(ctx context.Context, destination string, source io.Reader, e
 		}
 		return result, nil
 	})
+}
+
+// OpenArchiveInput opens an explicitly selected regular local backup. Its
+// authority is the process's OS access, not ownership of executable config.
+// The caller must verify or stage the opened bytes and close the descriptor.
+func OpenArchiveInput(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, diagnostic.Wrap("recovery.open_archive", err)
+	}
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, diagnostic.Wrap("recovery.stat_archive", err)
+	}
+	if !info.Mode().IsRegular() {
+		f.Close()
+		return nil, invalid("archive", "recovery artifact must be a regular file")
+	}
+	return f, nil
 }

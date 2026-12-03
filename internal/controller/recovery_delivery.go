@@ -14,8 +14,9 @@ import (
 )
 
 const (
-	deliveryPrefix          = "delivery-"
-	deliveryIntentMember    = "intent.json"
+	deliveryPrefix       = "delivery-"
+	deliveryIntentMember = "intent.json"
+	// Existing journal member now also binds explicitly configured manual sends.
 	deliverySelectionMember = "schedule-delivery.json"
 	DeliveryPreparing       = "preparing"
 	DeliveryNotStarted      = "not_started"
@@ -85,13 +86,28 @@ func DeliverCatalogBackup(ctx context.Context, catalog, backupID string, d Teleg
 	return deliverCatalogBackup(ctx, catalog, backupID, d, client, nil)
 }
 
-type scheduledDeliveryAdmission struct {
+// DeliverSelectedCatalogBackup retains the explicit configured generation in
+// the native attempt journal without requiring a scheduled backup.
+func DeliverSelectedCatalogBackup(ctx context.Context, catalog, backupID string, p BackupDeliveryPolicy, client *http.Client) (BackupDeliveryEntry, error) {
+	selection, err := p.Selection()
+	if err != nil {
+		return BackupDeliveryEntry{}, err
+	}
+	if p.Catalog != catalog {
+		return BackupDeliveryEntry{}, deliveryInvalid("selected delivery catalog differs")
+	}
+	return deliverCatalogBackup(ctx, catalog, backupID, p.Destination, client, &configuredDeliveryAdmission{Selection: selection})
+}
+
+// An empty ScheduleID represents a deliberate configured manual selection.
+// Scheduled admissions additionally bind the exact artifact and schedule.
+type configuredDeliveryAdmission struct {
 	Selection  BackupDeliverySelection
 	ScheduleID string
 	Artifact   BackupArtifact
 }
 
-func deliverCatalogBackup(ctx context.Context, catalog, backupID string, d TelegramBackupDestination, client *http.Client, admitted *scheduledDeliveryAdmission) (BackupDeliveryEntry, error) {
+func deliverCatalogBackup(ctx context.Context, catalog, backupID string, d TelegramBackupDestination, client *http.Client, admitted *configuredDeliveryAdmission) (BackupDeliveryEntry, error) {
 	if catalog == "" {
 		return BackupDeliveryEntry{}, backupInvalid("path", "explicit backup catalog directory required")
 	}
@@ -133,9 +149,9 @@ func deliverCatalogBackup(ctx context.Context, catalog, backupID string, d Teleg
 			return err
 		}
 		defer f.Close()
-		if admitted != nil && (!scheduledDeliveryMatches(source, admitted.ScheduleID, admitted.Selection) ||
-			artifact != admitted.Artifact || !sameTelegramDestination(destination, admitted.Selection.Destination)) {
-			return deliveryInvalid("scheduled delivery selection or artifact changed before admission")
+		if admitted != nil && (!sameTelegramDestination(destination, admitted.Selection.Destination) ||
+			(admitted.ScheduleID != "" && (!scheduledDeliveryMatches(source, admitted.ScheduleID, admitted.Selection) || artifact != admitted.Artifact))) {
+			return deliveryInvalid("configured delivery selection or scheduled artifact changed before admission")
 		}
 		intent := BackupDeliveryIntent{ID: id, BackupID: backupID, At: time.Now().UTC(), Artifact: artifact, Destination: destination}
 		upload, partBytes, err := telegramMultipartSizes(d)
@@ -249,7 +265,7 @@ func readBackupDelivery(root *os.Root, backupID, id string) (e BackupDeliveryEnt
 	} else if selected {
 		if !validDeliverySelections([]BackupDeliverySelection{selection}) ||
 			(e.Intent != nil && !sameTelegramDestination(selection.Destination, e.Intent.Destination)) {
-			e.SelectionFailure = backupFailure(deliveryInvalid("invalid scheduled delivery selection"))
+			e.SelectionFailure = backupFailure(deliveryInvalid("invalid configured delivery selection"))
 		} else {
 			e.Selection = &selection
 		}

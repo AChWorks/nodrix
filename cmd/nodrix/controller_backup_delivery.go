@@ -16,6 +16,7 @@ func parseBackupDeliveryPolicies(raw json.RawMessage, schedules []controller.Bac
 		return nil, nil
 	}
 	var configs []struct {
+		Paused        bool     `json:"paused,omitempty"`
 		ID            string   `json:"id"`
 		ScheduleID    string   `json:"schedule_id"`
 		CheckInterval duration `json:"check_interval"`
@@ -44,7 +45,7 @@ func parseBackupDeliveryPolicies(raw json.RawMessage, schedules []controller.Bac
 		if ids[c.ID] {
 			return nil, errors.New("backup delivery policy IDs must identify distinct configured destinations")
 		}
-		p := controller.BackupDeliveryPolicy{ID: c.ID, ScheduleID: c.ScheduleID, Catalog: catalogs[c.ScheduleID],
+		p := controller.BackupDeliveryPolicy{Paused: c.Paused, ID: c.ID, ScheduleID: c.ScheduleID, Catalog: catalogs[c.ScheduleID],
 			CheckInterval: time.Duration(c.CheckInterval), RetryInterval: time.Duration(c.RetryInterval), Timeout: time.Duration(c.Timeout),
 			Destination: controller.TelegramBackupDestination{
 				BaseURL: c.Telegram.BaseURL, BotToken: c.Telegram.BotToken, ChatID: c.Telegram.ChatID,

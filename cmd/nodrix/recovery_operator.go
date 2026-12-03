@@ -38,6 +38,12 @@ func operatorError(stage, detail string) error {
 }
 
 func emitRecovery(w io.Writer, value any) error {
+	// Consumers in the same process may receive the typed native result
+	// directly. CLI output remains the existing JSON encoding.
+	if receiver, ok := w.(interface{ receiveRecoveryResult(any) error }); ok {
+		return receiver.receiveRecoveryResult(value)
+	}
+
 	encoder := json.NewEncoder(w)
 	encoder.SetIndent("", "  ")
 	return diagnostic.Wrap("recovery.operator.output", encoder.Encode(value))
