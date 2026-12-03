@@ -54,7 +54,7 @@ func TestOperationalTemplateStates(t *testing.T) {
 	n := protocol.NodeInventory{Node: "fixture-node", Enrolled: true, LastSeen: &now, ConfiguredAdapters: []string{"stl", "address"}}
 	c := protocol.Command{ID: "fixture-op", Node: n.Node, Action: "ensure", Resource: protocol.Resource{Engine: "address", Instance: "one", Address: &protocol.LogicalAddress{IP: "198.18.0.1"}}}
 	for _, lang := range []string{"en", "fa"} {
-		for _, page := range []string{"overview", "nodes", "node", "capabilities", "register", "connectivity", "monitoring", "operations", "job", "operation_new"} {
+		for _, page := range []string{"overview", "nodes", "node", "capabilities", "register", "connectivity", "monitoring", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new"} {
 			v := panelPage{Lang: lang, Dir: "ltr", Page: page, CSRF: "fixture-csrf", Ops: &panelOperations{ReadComplete: true, Form: map[string]string{"node": n.Node, "action": "ensure"}, Engine: "address", Node: &n}}
 			if lang == "fa" {
 				v.Dir = "rtl"
@@ -443,6 +443,77 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	p.get(capURL+"?source_age=1m&source_age=2m", 422)
 	p.get("/nodes/fixture-node-missing/capabilities", 422)
 	t.Log("CAPABILITY_NATIVE_READ_PASS native address inventory, typed admission, exact reference, advisory windows, no evidence, bilingual validation")
+	// Synthetic declared regions and native state; actual PostgreSQL
+	// admission, exact record resolution and operator views.
+	link := protocol.Resource{Engine: "stl", Instance: "lnk_11111111111111111111111111111111", Link: &protocol.Link{Backend: "gre", UnderlayLocal: "192.0.2.1", UnderlayPeer: "192.0.2.2", Local: "198.18.10.1/30", Peer: "198.18.10.2/30"}}
+	const doctorOp = "fixture-doctor-link"
+	must(store.Enqueue(ctx, protocol.Command{ID: doctorOp, Node: node, Resource: link, Action: "ensure", Fence: 0}, "fixture-owner"))
+	sent = poll()
+	if len(sent.Commands) != 1 || sent.Commands[0].ID != doctorOp {
+		t.Fatal("doctor fixture dispatch")
+	}
+	rr := protocol.NewReceipt(sent.Commands[0], "verified", "synthetic native effect")
+	rr.Observed = "present"
+	must(store.AcceptReceipt(ctx, node, rr))
+	anchor = poll().SourceAnchor
+	linkRaw, err := json.Marshal(link)
+	must(err)
+	dep := evidence.ProbeDependency{Node: node, Epoch: epoch, Resource: link.Key(), Fence: 0, SpecSHA256: protocol.Digest(linkRaw)}
+	doctorTime := time.Now().UTC()
+	nativeReport := evidence.ManagedLinkEvidence{Node: node, Epoch: epoch, Resource: link.Key(), Fence: opsPtr(int64(0)), SpecSHA256: dep.SpecSHA256, LocalState: "absent", PeerState: "unmeasured", SourceAnchor: anchor, RuntimeOrder: protocol.RuntimeOrder{Series: "fixture-doctor-native", Sequence: 1}, StartedAt: doctorTime, ObservedAt: doctorTime}
+	admitDoctor := func(seq int64, v any) {
+		t.Helper()
+		raw, err := json.Marshal(v)
+		must(err)
+		_, err = store.AcceptTelemetry(ctx, node, protocol.TelemetryPublication{TelemetryPosition: protocol.TelemetryPosition{Version: protocol.Version, Node: node, Epoch: epoch, Stream: "fixture-doctor-stream", Sequence: seq, LastSequence: seq, PayloadSHA256: protocol.Digest(raw)}, Observation: raw})
+		must(err)
+	}
+	admitDoctor(1, nativeReport)
+	probe := evidence.NativeProbeSpec{ID: "fixture-ir-foreign", Kind: "tcp", Layer: "overlay", Address: "192.0.2.21", Port: 443, SourceLocation: evidence.ProbeLocation{Group: "fixture-region-a"}, TargetLocation: evidence.ProbeLocation{Group: "fixture-region-b"}, Dependency: &dep}
+	obs := evidence.ProbeEvidence{TelemetryIdentity: evidence.TelemetryIdentity{Node: node, Epoch: epoch, Resource: probe.Resource(), StartedAt: doctorTime, ObservedAt: doctorTime, SourceAnchor: anchor, RuntimeOrder: protocol.RuntimeOrder{Series: "fixture-doctor-probe", Sequence: 1}}, Spec: probe, SpecSHA256: probe.Revision(), Outcome: "success", Stage: "connect", Reason: "observed_response", Connected: true, LocalEndpoint: "192.0.2.1:40000"}
+	admitDoctor(2, obs)
+	rev := obs
+	rev.Spec = probe.Clone()
+	rev.Spec.ID = "fixture-foreign-ir"
+	rev.Spec.SourceLocation.Group, rev.Spec.TargetLocation.Group = probe.TargetLocation.Group, probe.SourceLocation.Group
+	rev.Resource, rev.SpecSHA256 = rev.Spec.Resource(), rev.Spec.Revision()
+	rev.Outcome, rev.Reason, rev.Connected, rev.LocalEndpoint = "refused", "connection_refused", false, ""
+	admitDoctor(3, rev)
+	dq := controller.DoctorQuery{Selection: controller.InspectSelection{Node: node, Resource: link.Key(), Source: "central", OperationID: doctorOp, Fence: 0, Epoch: epoch, WriterGeneration: inv.WriterGeneration}}
+	doctor, err := store.ReadDoctor(ctx, dq)
+	must(err)
+	if doctor.Runtime == nil || doctor.Runtime.SelectedRecentLocalState != "local_not_ready" || len(doctor.Probes.Items) != 2 || doctor.Probes.Items[0].Correlation != "declared_exact" {
+		t.Fatal("doctor correlation", doctor)
+	}
+	pageQ := controller.ProbeQuery{Node: node, Limit: 1}
+	probePage, err := store.ListProbes(ctx, pageQ)
+	must(err)
+	if len(probePage.Items) != 1 || probePage.NextCursor == "" {
+		t.Fatal("probe pagination", probePage)
+	}
+	pageQ.Cursor = probePage.NextCursor
+	probePage, err = store.ListProbes(ctx, pageQ)
+	must(err)
+	if len(probePage.Items) != 1 || probePage.NextCursor != "" {
+		t.Fatal("probe next page", probePage)
+	}
+	pageQ.Filters.SourceGroup = "fixture-region-a"
+	if _, err = store.ListProbes(ctx, pageQ); err == nil {
+		t.Fatal("cross-filter cursor accepted")
+	}
+	requirePanelText(t, p.get("/monitoring/reachability?lang=en", 200), "fixture-ir-foreign")
+	requirePanelText(t, p.get("/monitoring/reachability?source_group=fixture-region-b&lang=en", 200), "fixture-foreign-ir")
+	requirePanelText(t, p.get("/monitoring/reachability/"+node+"/fixture-ir-foreign?lang=fa", 200), "fixture-ir-foreign")
+	invalidProbe := p.get("/monitoring/reachability?source_age=bad&lang=en", 422)
+	requirePanelText(t, switchFixtureView(t, p, invalidProbe, "fa", 422), "bad")
+	docValues := url.Values{"node": {node}, "resource": {link.Key()}, "source": {"central"}, "operation": {doctorOp}, "fence": {"0"}, "epoch": {epoch}, "writer_generation": {inv.WriterGeneration}}
+	docURL := "/connectivity/diagnosis?" + docValues.Encode()
+	requirePanelText(t, p.get(docURL+"&lang=en", 200), "A required local component was observed not ready.")
+	requirePanelText(t, p.get(docURL+"&lang=en", 200), "Exact declared dependency")
+	requirePanelText(t, p.get(docURL+"&lang=fa", 200), "عیب‌یابی و بازیابی")
+	docValues.Set("writer_generation", "stale-writer")
+	p.get("/connectivity/diagnosis?"+docValues.Encode(), 422)
+	t.Log("NATIVE_DIRECTIONAL_DOCTOR_PASS actual typed intake, exact native record, dependency correlation, scoped cursor and bilingual Web; synthetic directional labels and native state")
 
 	requirePanelText(t, p.get("/operations?state=uncertain", 200), "fixture-uncertain")
 	p.get("/operations/fixture-rejected?lang=fa", 200)
@@ -518,6 +589,27 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 		if actual.Reference == nil || actual.Reference.PayloadSHA256 != protocol.Digest(capRaw) {
 			t.Fatal("executable discovery lost exact identity")
 		}
+
+		native, err = exec.CommandContext(ctx, bin, "ops", "-socket", socket, "-node", node, "-id", "fixture-ir-foreign", "probe").Output()
+		must(err)
+		var probeRead controller.ProbeReport
+		must(json.Unmarshal(native, &probeRead))
+		if !probeRead.Qualified || probeRead.Observation == nil || probeRead.Observation.SpecSHA256 != probe.Revision() {
+			t.Fatal("CLI probe identity", probeRead)
+		}
+		doctorJSON, err := json.Marshal(dq)
+		must(err)
+		doctorCmd := exec.CommandContext(ctx, bin, "ops", "-socket", socket, "diagnosis")
+		doctorCmd.Stdin = bytes.NewReader(doctorJSON)
+		native, err = doctorCmd.Output()
+		must(err)
+		var cliDoctor controller.DoctorReport
+		must(json.Unmarshal(native, &cliDoctor))
+		if cliDoctor.Expectation.SpecSHA256 != dep.SpecSHA256 || len(cliDoctor.Probes.Items) != 2 {
+			t.Fatal("CLI doctor identity", cliDoctor)
+		}
+		check(filepath.Join(root, "denied.sock"), "", "ops.api", "denied", "request_rejected", 403, "probes")
+		check(socket, "", "ops.api", "validation", "request_rejected", 400, "-source-age", "bad", "probes")
 
 		check(socket, `{"id":"cli-invalid","node":"fixture-node-a","action":"ensure","resource":{"engine":"address","instance":"bad","address":{"ip":"fixture-secret"}}}`, "ops.api", "validation", "request_rejected", 422, "preview")
 		check(socket, raw, "ops.api", "conflict", "request_rejected", 409, "submit")

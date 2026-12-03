@@ -31,6 +31,7 @@ func (ManagedBackhaulEvidence) telemetrySample() {}
 func (NodeResourceEvidence) telemetrySample()    {}
 func (ManagedRouteEvidence) telemetrySample()    {}
 func (CapabilityEvidence) telemetrySample()      {}
+func (ProbeEvidence) telemetrySample()           {}
 
 // sampleIdentity projects typed source scope without imposing new read-time admission policy.
 func sampleIdentity(sample TelemetrySample) (TelemetryIdentity, string) {
@@ -46,6 +47,9 @@ func sampleIdentity(sample TelemetrySample) (TelemetryIdentity, string) {
 	case ManagedRouteEvidence:
 		id = TelemetryIdentity{Node: v.Node, Epoch: v.Epoch, Resource: v.Resource, StartedAt: v.StartedAt, ObservedAt: v.ObservedAt, SourceAnchor: v.SourceAnchor, RuntimeOrder: v.RuntimeOrder}
 		kind = protocol.TelemetryRoute
+	case ProbeEvidence:
+		id = v.TelemetryIdentity
+		kind = protocol.TelemetryProbe
 	case CapabilityEvidence:
 		id = v.TelemetryIdentity
 		kind = protocol.TelemetryCapabilities
@@ -70,6 +74,9 @@ func WithRuntimeCapture(sample TelemetrySample, anchor protocol.SourceAnchor, or
 		v.SourceAnchor, v.RuntimeOrder = anchor, order
 		return v
 	case ManagedRouteEvidence:
+		v.SourceAnchor, v.RuntimeOrder = anchor, order
+		return v
+	case ProbeEvidence:
 		v.SourceAnchor, v.RuntimeOrder = anchor, order
 		return v
 	case CapabilityEvidence:
@@ -119,6 +126,8 @@ func validateSampleShape(sample TelemetrySample) error {
 		if v.PeerState != "unmeasured" {
 			return errors.New("invalid local route evidence scope")
 		}
+	case ProbeEvidence:
+		return v.ValidateReport()
 	case CapabilityEvidence:
 		return v.ValidateReport()
 	case NodeResourceEvidence:
@@ -155,6 +164,9 @@ func (id TelemetryIdentity) ValidatePayload(raw []byte) error {
 			return err
 		}
 		return validateSampleShape(v)
+	case protocol.TelemetryProbe:
+		_, err := DecodeProbeEvidence(raw)
+		return err
 	case protocol.TelemetryCapabilities:
 		var v CapabilityEvidence
 		if err := json.Unmarshal(raw, &v); err != nil {

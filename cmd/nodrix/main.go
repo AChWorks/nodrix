@@ -171,6 +171,9 @@ func parseTelemetry(raw json.RawMessage) (*telemetryConfig, error) {
 	if _, err := tc.TelemetrySources.CapabilityInterval(); err != nil {
 		return nil, err
 	}
+	if err := tc.Reachability.Validate(); err != nil {
+		return nil, err
+	}
 	return &tc, nil
 }
 
@@ -470,9 +473,11 @@ func runAgent(ctx context.Context, path string) error {
 			slog.Warn("controller TLS configuration unavailable; local authority remains active", "reason", tlsErr.Error())
 		}
 	}
+	var probes *agent.ReachabilitySelection
 	if tc, err := parseTelemetry(c.Telemetry); err != nil {
 		slog.Warn("telemetry disabled; invalid optional configuration", "node", c.Node, "error", err.Error())
 	} else if tc != nil {
+		probes = tc.Reachability
 		monitor := func(ctx context.Context) { runTelemetry(ctx, j, c, *tc, telemetrySync) }
 		if syncWorker == nil {
 			syncWorker = monitor
@@ -487,7 +492,7 @@ func runAgent(ctx context.Context, path string) error {
 			}
 		}
 	}
-	local, l, e := localapi.Listen(c.Socket, bound(j.Local(agent.Policy{File: c.GrantFile}, time.Duration(c.EffectTimeout)), c.RequestBytes), func(uint32) bool { return true })
+	local, l, e := localapi.Listen(c.Socket, bound(j.Local(agent.Policy{File: c.GrantFile}, time.Duration(c.EffectTimeout), probes), c.RequestBytes), func(uint32) bool { return true })
 	if e != nil {
 		return e
 	}

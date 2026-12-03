@@ -73,6 +73,101 @@ Agent endpoint is `GET /v1/capabilities` on its existing local socket.
 Neither endpoint creates a job. Raw native check error details are not
 published; scoped check names, states and reason codes remain visible.
 
+## Directional reachability and contextual diagnosis
+
+**Monitoring → Reachability** lists retained probe scopes by initiating node,
+target and protocol. Location/network/ASN labels are configured assertions,
+not inferred geographic location. A test in each initiation direction is a
+separate definition; an echo or TCP connection requires a response and does
+not prove independent one-way traffic. No reply is not proof of a down node.
+Contact, local runtime requirements, probe outcome, and freshness are
+separate. Probe elapsed time includes the entire attempt; it is not wire RTT.
+
+Add optional definitions inside Agent `telemetry.reachability`, for example
+(the addresses/labels below are illustrative; use only authorized destinations):
+
+```json
+{
+  "parallelism": 2,
+  "probes": [
+    {
+      "interval": "30s",
+      "spec": {
+        "id": "site-a-to-b",
+        "kind": "tcp",
+        "layer": "underlay",
+        "target_id": "site-b",
+        "address": "192.0.2.20",
+        "port": 443,
+        "source_location": {"group": "region-a"},
+        "target_location": {"group": "region-b"}
+      }
+    }
+  ]
+}
+```
+
+The existing sample timeout bounds each scheduled attempt. Configure positive
+intervals and suitable concurrency (default one); the scheduler uses an
+oldest-due heap and never overlaps scheduled acquisitions of the same probe.
+It shares the existing collector, spool, authenticated publication, exact
+ACK, and retention. A slow probe does not block native management. Without
+the optional section, no such traffic is generated. Confirm the receiving
+Controller supports the advertised `probe` telemetry kind before enabling it;
+older receivers may reject a new record at the FIFO head.
+
+Kinds: ICMP (system ping or optional absolute `ping_binary`), TCP connect,
+TLS with system trust and hostname verification, HTTP/HTTPS expected status
+(default 2xx; no redirects, body retention or environment proxy), UDP echo
+(requires matching nonce responder), DNS (explicit resolver, A/AAAA question,
+matching reply, TCP fallback on truncation). Address is numeric; optional
+`bind_address` and `interface` constrain the source. A binding failure is
+not target evidence. Host is a DNS question or HTTP/TLS identity, not a new
+resolved destination. HTTP paths are literal non-secret paths; never put
+credentials, tokens or private client config in a probe definition or label.
+Use the existing authorized operator config path to edit definitions.
+
+Optional `service` and `path` object references have `id` and `revision`.
+An optional `dependency` binds the declared probe to a specific managed
+resource revision using `node`, `epoch`, `resource`, `fence` and
+`spec_sha256` from the selected native record. These are declarations;
+neither the binding nor a success proves the complete traffic route. The
+contextual **Connectivity → Diagnosis & recovery** page resolves the exact
+desired/returned record and links retained dependent observations. It
+qualifies both source and receipt freshness, shows native component
+requirements and suggests next checks. It does not perform automatic repair.
+Native inspection and a new operation draft reuse the existing operator
+workflow and fences. No successful repair is inferred from an inspection,
+configuration change, or single observation: verify actual service traffic.
+
+The list is a paged catalog of retained observations, not current Agent
+configuration inventory. Historical label/dependency indexes find scopes;
+the selected observation must still match, and no current verdict is derived
+from an ambiguous or stale selection. Page membership and individual
+selections are independent snapshots. Pruning removes both raw observations
+and their derived index projections. Read windows are advisory.
+
+```sh
+nodrix ops -socket /run/nodrix-controller/api.sock -source-group region-a -target-group region-b -probe-kind tcp probes
+nodrix ops -socket /run/nodrix-controller/api.sock -node NODE -id site-a-to-b probe
+nodrix ops -socket /run/nodrix-controller/api.sock diagnosis < selected-record.json
+nodrix ops -socket /run/nodrix-agent/api.sock -id site-a-to-b local-probe
+```
+
+Controller routes: GET `/v1/monitoring/probes`, GET
+`/v1/nodes/{node}/probes/{id}`, POST `/v1/monitoring/diagnosis` (read-only,
+JSON `selection` with exact node/resource/source/operation_id/fence/epoch/
+writer_generation). The local Agent POST `/v1/probes/{id}/measure` requires
+the existing `inspect` grant for `probe:<id>`; it runs only a locally
+configured probe and returns direct evidence, not a retained publication.
+No remote target submission or new native effects are added.
+
+Current slice does not implement external probe providers, central probe
+configuration/dispatch, service dependency discovery, dedicated path/MTU/
+throughput qualification, alert policy, actual automatic failover or
+PasarGuard integration. These build on the same native evidence and
+operation model, not a second monitoring/control service.
+
 The same native owner socket supports structured CLI (JSON stdout, errors on
 stderr/nonzero exit, native typed JSON stdin for writes). Select the actual
 service socket configured for the authorized local operator. Example:

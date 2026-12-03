@@ -90,6 +90,8 @@ const (
 	TelemetryNodeResource       = "node:resources"
 	TelemetryCapabilities       = "capabilities"
 	TelemetryCapabilityResource = "node:capabilities"
+	TelemetryProbe              = "probe"
+	TelemetryProbePrefix        = "probe:"
 )
 
 func TelemetryKind(resource string) string {
@@ -100,6 +102,8 @@ func TelemetryKind(resource string) string {
 		return TelemetryBackhaul
 	case strings.HasPrefix(resource, "route:") && ValidID(strings.TrimPrefix(resource, "route:")):
 		return TelemetryRoute
+	case strings.HasPrefix(resource, TelemetryProbePrefix) && ValidID(strings.TrimPrefix(resource, TelemetryProbePrefix)):
+		return TelemetryProbe
 	case resource == TelemetryCapabilityResource:
 		return TelemetryCapabilities
 	case resource == TelemetryNodeResource:
@@ -111,5 +115,5 @@ func TelemetryKind(resource string) string {
 
 // Implemented intake types, not an engine/host health or version claim.
 func TelemetryKinds() []string {
-	return []string{TelemetrySTL, TelemetryBackhaul, TelemetryNode, TelemetryRoute, TelemetryCapabilities}
+	return []string{TelemetrySTL, TelemetryBackhaul, TelemetryNode, TelemetryRoute, TelemetryCapabilities, TelemetryProbe}
 }

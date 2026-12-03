@@ -21,6 +21,9 @@ import (
 )
 
 type panelOperations struct {
+	ProbePage                                   *controller.ProbePage
+	Probe                                       *controller.ProbeReport
+	Doctor                                      *controller.DoctorReport
 	Discovery                                   *controller.NodeDiscovery
 	Overview                                    *controller.OperationalOverview
 	Nodes                                       []protocol.NodeInventory
@@ -61,6 +64,9 @@ func (p *panel) operationalRoutes() {
 		{"GET /connectivity", p.operationalResources},
 		{"POST /connectivity/inspect", p.operationalInspect},
 		{"GET /monitoring", p.operationalMonitoring},
+		{"GET /monitoring/reachability", p.operationalProbes},
+		{"GET /monitoring/reachability/{node}/{id}", p.operationalProbe},
+		{"GET /connectivity/diagnosis", p.operationalDoctor},
 		{"GET /operations", p.operationalJobs},
 		{"GET /operations/new", p.operationalDraft},
 		{"POST /operations/preview", p.operationalPreview},

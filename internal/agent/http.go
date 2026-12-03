@@ -66,8 +66,36 @@ func (p Policy) Allows(uid uint32, resource, action string) error {
 	}
 	return ErrLocalDenied
 }
-func (j *Journal) Local(policy Policy, effect time.Duration) http.Handler {
+func (j *Journal) Local(policy Policy, effect time.Duration, configured *ReachabilitySelection) http.Handler {
+	probes := configured.clone()
 	m := http.NewServeMux()
+	m.HandleFunc("POST /v1/probes/{id}/measure", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if !protocol.ValidID(id) || r.URL.RawQuery != "" {
+			localapi.Error(w, 400, errors.New("invalid probe selection"))
+			return
+		}
+		uid, ok := localapi.UID(r.Context())
+		if !ok || policy.Allows(uid, protocol.TelemetryProbePrefix+id, "inspect") != nil {
+			localapi.Error(w, 403, ErrLocalDenied)
+			return
+		}
+		spec, ok := probes.find(id)
+		if !ok {
+			localapi.Error(w, 404, errors.New("probe definition unavailable"))
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), effect)
+		defer cancel()
+		report := captureProbe(ctx, j.node, j.epoch, spec, probes.PingBinary)
+		if err := report.ValidateReport(); err != nil {
+			localapi.Error(w, 422, errors.New("probe evidence invalid"))
+			return
+		}
+		// Direct local result is not a scheduled publication or stored
+		// Controller observation; no effect receipt or desired state changes.
+		localapi.JSON(w, 200, report)
+	})
 	m.HandleFunc("GET /v1/capabilities", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.RawQuery != "" {
 			localapi.Error(w, 400, errors.New("invalid capability query"))

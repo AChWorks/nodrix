@@ -155,6 +155,8 @@ func cloneSample[T TelemetrySample](v T) T {
 		return any(cloneNodeSample(x)).(T)
 	case CapabilityEvidence:
 		return any(cloneCapabilitySample(x)).(T)
+	case ProbeEvidence:
+		return any(cloneProbeSample(x)).(T)
 	default:
 		panic("unreachable retained observation type")
 	}

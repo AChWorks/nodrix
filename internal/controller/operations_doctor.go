@@ -1,0 +1,123 @@
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/evidence"
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+// Read-only scoped diagnosis. The operator selects an existing record,
+// never a silently substituted desired/returned revision. Probe coverage
+// is paged and historical associations are explicitly qualified.
+type DoctorQuery struct {
+	Selection   InspectSelection `json:"selection"`
+	Policy      *DiscoveryPolicy `json:"policy,omitempty"`
+	ProbeCursor string           `json:"probe_cursor,omitempty"`
+	ProbeLimit  int64            `json:"probe_limit,omitempty"`
+}
+type DoctorStep struct {
+	Code      string `json:"code"`
+	NextCheck string `json:"next_check"`
+}
+type DoctorReport struct {
+	Selection               InspectSelection
+	RecordFence             int64
+	Present, LocalAuthority bool
+	Expectation             evidence.RuntimeExpectation
+	Policy                  DiscoveryPolicy
+	Management              evidence.ManagementHealth
+	Runtime                 *RuntimeSelection
+	LocalState              string
+	Probes                  ProbePage
+	Findings                []DoctorStep
+}
+
+func (s *Store) ReadDoctor(ctx context.Context, q DoctorQuery) (DoctorReport, error) {
+	var out DoctorReport
+	if q.Selection.Epoch == "" || q.Selection.Epoch != s.epoch || q.Selection.WriterGeneration != s.writerGeneration {
+		return out, diagnostic.Known("doctor.selection", "conflict", ErrConflict)
+	}
+	p := DefaultDiscoveryPolicy()
+	if q.Policy != nil {
+		p = *q.Policy
+	}
+	if !validDiscoveryPolicy(p) {
+		return out, diagnostic.Known("doctor.policy", "validation", errHistoryQuery)
+	}
+	sel := q.Selection
+	sel.ID = "" // selected record is read-only; no action identity is created
+	if k := protocol.TelemetryKind(sel.Resource); k != protocol.TelemetrySTL && k != protocol.TelemetryBackhaul {
+		return out, diagnostic.Known("doctor.selection", "validation", errors.New("select a supported native link or Backhaul record"))
+	}
+	record, err := s.readInspectionRecord(ctx, sel)
+	if err != nil {
+		return out, err
+	}
+	raw, err := json.Marshal(record.Spec)
+	if err != nil {
+		return out, err
+	}
+	e := evidence.RuntimeExpectation{Node: sel.Node, Epoch: sel.Epoch, Resource: sel.Resource, Fence: record.RecordedFence, SpecSHA256: protocol.Digest(raw)}
+	if b := record.Spec.Backhaul; b != nil {
+		e.BackhaulRole, e.RequireUDP = b.Role, b.UDP
+	}
+	if err = e.Validate(); err != nil {
+		return out, diagnostic.Known("doctor.expectation", "integrity", err)
+	}
+	management, err := s.ReadManagementHealth(ctx, sel.Node, p.ContactMaxAge)
+	if err != nil {
+		return out, err
+	}
+	out = DoctorReport{Selection: sel, RecordFence: record.RecordedFence, Present: record.Present, LocalAuthority: record.LocalAuthority, Expectation: e, Policy: p, Management: management, LocalState: "unknown", Findings: []DoctorStep{}}
+	add := func(code, next string) { out.Findings = append(out.Findings, DoctorStep{code, next}) }
+	if management.State != "recent" {
+		add("doctor_contact_unqualified", "check_management_separately")
+	}
+	if record.RecordedFence != sel.Fence {
+		add("doctor_historical_record", "reconcile_selected_revision")
+	}
+	if !record.Present {
+		add("doctor_record_absent", "review_desired_presence")
+	} else {
+		runtime, err := s.ReadRuntimeSelection(ctx, e, p.SourceMaxAge, p.ReceiptMaxAge)
+		if err != nil {
+			return DoctorReport{}, err
+		}
+		out.Runtime = &runtime
+		// Do not confuse unique local requirements with a usable service.
+		// For a recommendation, also require fresh receipt (separate from
+		// the source-age proof), and the selected record's current fence.
+		if runtime.Candidate == nil || runtime.Candidate.Receipt.State != "recent" || runtime.SelectionStateUnqualified() || record.RecordedFence != sel.Fence {
+			add("doctor_runtime_unqualified", "inspect_exact_native_record")
+		} else {
+			out.LocalState = runtime.SelectedRecentLocalState
+			switch out.LocalState {
+			case "local_ready":
+				add("doctor_local_observed", "verify_independent_payload")
+			case "local_not_ready":
+				add("doctor_local_fault", "inspect_failed_native_component")
+			default:
+				add("doctor_runtime_unqualified", "inspect_exact_native_record")
+			}
+		}
+	}
+	dependency := evidence.DependencyFor(e)
+	out.Probes, err = s.listProbes(ctx, ProbeQuery{Cursor: q.ProbeCursor, Limit: q.ProbeLimit, Policy: p}, &dependency)
+	if err != nil {
+		return DoctorReport{}, err
+	}
+	if len(out.Probes.Items) == 0 {
+		add("doctor_probe_coverage_unknown", "configure_exact_dependency_probe")
+	}
+	// Each probe is interpreted separately in its own scope. Do not
+	// aggregate a paged set into a global tunnel verdict or an effect.
+	add("doctor_verification_required", "verify_service_after_change")
+	return out, ctx.Err()
+}
+func (r RuntimeSelection) SelectionStateUnqualified() bool {
+	return r.State != "unique_retained" || !r.NodeEnrolled || r.NodeRevoked
+}

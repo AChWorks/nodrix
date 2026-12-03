@@ -19,8 +19,8 @@
 <span class="nav-caption">{{t .Lang "workspace"}}</span>
 {{if not .Offline}}<a href="/overview" {{if eq .Page "overview"}}aria-current="page"{{end}}><span aria-hidden="true">▦</span>{{t .Lang "overview"}}</a>
 <a href="/nodes" {{if or (eq .Page "nodes") (eq .Page "node") (eq .Page "capabilities") (eq .Page "register")}}aria-current="page"{{end}}><span aria-hidden="true">▣</span>{{t .Lang "fleet_nodes"}}</a>
-<a href="/connectivity" {{if eq .Page "connectivity"}}aria-current="page"{{end}}><span aria-hidden="true">⇄</span>{{t .Lang "connectivity"}}</a>
-<a href="/monitoring" {{if eq .Page "monitoring"}}aria-current="page"{{end}}><span aria-hidden="true">◈</span>{{t .Lang "monitoring"}}</a>
+<a href="/connectivity" {{if or (eq .Page "connectivity") (eq .Page "diagnosis")}}aria-current="page"{{end}}><span aria-hidden="true">⇄</span>{{t .Lang "connectivity"}}</a>
+<a href="/monitoring" {{if or (eq .Page "monitoring") (eq .Page "reachability") (eq .Page "probe_detail")}}aria-current="page"{{end}}><span aria-hidden="true">◈</span>{{t .Lang "monitoring"}}</a>
 <a href="/operations" {{if or (eq .Page "operations") (eq .Page "job") (eq .Page "operation_new")}}aria-current="page"{{end}}><span aria-hidden="true">≡</span>{{t .Lang "operations"}}</a>{{end}}
 <a href="{{if .Offline}}/restore{{else}}/backups{{end}}" {{if or (eq .Page "backups") (eq .Page "backup") (eq .Page "schedules") (eq .Page "restore") (eq .Page "import") (eq .Page "plan")}}aria-current="page"{{end}}><span aria-hidden="true">▤</span>{{t .Lang "backup_recovery"}}</a>
 <a href="/storage" {{if eq .Page "storage"}}aria-current="page"{{end}}><span aria-hidden="true">▱</span>{{t .Lang "storage"}}</a>

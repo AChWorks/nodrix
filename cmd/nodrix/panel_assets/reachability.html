@@ -1,0 +1,78 @@
+{{define "probe_location"}}
+{{with .location}}<bdi dir="auto">{{if .Group}}{{.Group}}{{else}}{{t $.lang "unknown"}}{{end}}</bdi>
+{{if or .Country .Network .ASN}}<small class="sub"><bdi dir="auto">{{.Country}} {{.Network}}{{if .ASN}} AS{{.ASN}}{{end}}</bdi></small>{{end}}{{else}}{{t .lang "unknown"}}{{end}}
+{{end}}
+{{define "probe_windows"}}
+{{template "ops_field" (dict "page" . "key" "source_age" "required" true "placeholder" "15m")}}
+{{template "ops_field" (dict "page" . "key" "receipt_age" "required" true "placeholder" "15m")}}
+{{end}}
+{{define "probe_rows"}}
+{{if .rows}}<div class="table-wrap"><table><thead><tr><th>{{t .page.Lang "probe_origin"}}</th><th>{{t .page.Lang "probe_destination"}}</th><th>{{t .page.Lang "probe_test"}}</th><th>{{t .page.Lang "probe_observed_outcome"}}</th><th>{{t .page.Lang "probe_evidence"}}</th><th>{{t .page.Lang "details"}}</th></tr></thead><tbody>
+{{range .rows}}<tr>
+<td data-label="{{t $.page.Lang "probe_origin"}}"><a href="/nodes/{{.Node}}"><bdi>{{.Node}}</bdi></a>{{with .Observation}}{{template "probe_location" (dict "location" .Spec.SourceLocation "lang" $.page.Lang)}}{{end}}</td>
+<td data-label="{{t $.page.Lang "probe_destination"}}">{{with .Observation}}<bdi>{{.Spec.Address}}{{if .Spec.Port}} · {{.Spec.Port}}{{end}}</bdi>{{template "probe_location" (dict "location" .Spec.TargetLocation "lang" $.page.Lang)}}{{else}}{{t $.page.Lang "unknown"}}{{end}}</td>
+<td data-label="{{t $.page.Lang "probe_test"}}"><bdi>{{.ID}}</bdi>{{with .Observation}}<small class="sub"><bdi>{{.Spec.Kind}}</bdi> · {{t $.page.Lang (printf "probe_layer_%s" .Spec.Layer)}}</small>{{end}}</td>
+<td data-label="{{t $.page.Lang "probe_observed_outcome"}}">{{with .Observation}}<strong>{{t $.page.Lang (printf "probe_outcome_%s" .Outcome)}}</strong><small class="sub"><bdi>{{elapsed .ElapsedNS}}</bdi> · <bdi>{{.Stage}}</bdi></small>{{else}}{{t $.page.Lang "unknown"}}{{end}}</td>
+<td data-label="{{t $.page.Lang "probe_evidence"}}"><strong>{{if .Qualified}}{{t $.page.Lang "probe_qualified"}}{{else}}{{t $.page.Lang "probe_unqualified"}}{{end}}</strong><small class="sub">{{t $.page.Lang (printf "cap_state_%s" .Selection.State)}}</small>{{with .Source}}<small class="sub">{{t $.page.Lang "capability_source"}}: {{t $.page.Lang (printf "cap_state_%s" .State)}}</small>{{end}}{{with .Receipt}}<small class="sub">{{t $.page.Lang "capability_receipt"}}: {{t $.page.Lang (printf "cap_state_%s" .State)}}</small>{{end}}
+{{if .FilterMatch}}<small class="sub">{{t $.page.Lang (printf "probe_filter_%s" .FilterMatch)}}</small>{{end}}{{if .Correlation}}<small class="sub">{{t $.page.Lang (printf "probe_correlation_%s" .Correlation)}}</small>{{end}}</td>
+<td data-label="{{t $.page.Lang "details"}}"><a class="button" href="/monitoring/reachability/{{.Node}}/{{.ID}}?source_age={{index $.page.Ops.Form "source_age"}}&amp;receipt_age={{index $.page.Ops.Form "receipt_age"}}">{{t $.page.Lang "details"}}</a>{{if .Correlation}}<small class="sub">{{t $.page.Lang .Finding.Code}} · {{t $.page.Lang .Finding.NextCheck}}</small>{{end}}</td>
+</tr>{{end}}
+</tbody></table></div>{{else}}<p class="empty">{{t .page.Lang "probe_no_retained"}}</p>{{end}}
+{{end}}
+{{define "reachability"}}
+<div class="page-head"><a href="/monitoring">{{t .Lang "monitoring"}}</a><h1>{{t .Lang "reachability"}}</h1><p>{{t .Lang "probe_notice"}}</p></div>
+<section class="card"><form method="get" action="/monitoring/reachability" class="fields">
+<div class="inline-form">{{template "ops_field" (dict "page" . "key" "node")}}{{template "ops_field" (dict "page" . "key" "id")}}{{template "ops_field" (dict "page" . "key" "source_group")}}{{template "ops_field" (dict "page" . "key" "target_group")}}</div>
+<details><summary>{{t .Lang "probe_more_filters"}}</summary><div class="inline-form">{{template "ops_field" (dict "page" . "key" "source_network")}}{{template "ops_field" (dict "page" . "key" "target_network")}}{{template "ops_field" (dict "page" . "key" "kind")}}{{template "probe_windows" .}}</div></details>
+<button type="submit">{{t .Lang "show"}}</button></form><p class="sub">{{t .Lang "probe_filter_notice"}}</p></section>
+{{with .Ops.ProbePage}}<section class="card table-card"><div class="section-head"><h2>{{t $.Lang "probe_directions"}}</h2><small class="sub">{{t $.Lang "as_of"}} <bdi>{{date .ScopeSnapshotAt}}</bdi></small></div>{{template "probe_rows" (dict "rows" .Items "page" $)}}{{template "ops_pagination" $}}</section>{{else}}{{if .Error}}<p class="empty">{{t .Lang "read_unavailable"}}</p>{{end}}{{end}}
+{{end}}
+{{define "probe_detail"}}
+<div class="page-head"><a href="/monitoring/reachability?node={{index .Ops.Form "node"}}">{{t .Lang "reachability"}}</a><h1><bdi>{{index .Ops.Form "id"}}</bdi></h1><p><bdi>{{index .Ops.Form "node"}}</bdi> · {{t .Lang "probe_notice"}}</p></div>
+<section class="card"><form method="get" action="/monitoring/reachability/{{index .Ops.Form "node"}}/{{index .Ops.Form "id"}}" class="inline-form">{{template "probe_windows" .}}<button>{{t .Lang "show"}}</button></form></section>
+{{with .Ops.Probe}}
+<section class="card"><h2>{{t $.Lang "probe_evidence"}}</h2><p><strong>{{if .Qualified}}{{t $.Lang "probe_qualified"}}{{else}}{{t $.Lang "probe_unqualified"}}{{end}}</strong> · {{t $.Lang (printf "cap_state_%s" .Selection.State)}}</p><dl>
+<dt>{{t $.Lang "capability_count"}}</dt><dd><bdi>{{.Selection.RetainedCount}}</bdi></dd><dt>{{t $.Lang "as_of"}}</dt><dd><bdi>{{date .Selection.SnapshotAt}}</bdi></dd>
+{{with .Source}}<dt>{{t $.Lang "capability_source"}}</dt><dd>{{t $.Lang (printf "cap_state_%s" .State)}} · <bdi>{{.Reason}}</bdi></dd>{{end}}
+{{with .Receipt}}<dt>{{t $.Lang "capability_receipt"}}</dt><dd>{{t $.Lang (printf "cap_state_%s" .State)}} · <bdi>{{date .ReceivedAt}}</bdi></dd>{{end}}</dl></section>
+{{with .Observation}}<section class="card"><h2>{{t $.Lang "probe_observed_outcome"}}</h2><strong>{{t $.Lang (printf "probe_outcome_%s" .Outcome)}}</strong><dl>
+<dt>{{t $.Lang "probe_origin"}}</dt><dd><bdi>{{.Node}}</bdi> · {{template "probe_location" (dict "location" .Spec.SourceLocation "lang" $.Lang)}}</dd>
+<dt>{{t $.Lang "probe_destination"}}</dt><dd><bdi>{{.Spec.Address}} {{if .Spec.Port}}· {{.Spec.Port}}{{end}}</bdi> · {{template "probe_location" (dict "location" .Spec.TargetLocation "lang" $.Lang)}}</dd>
+<dt>{{t $.Lang "probe_test"}}</dt><dd><bdi>{{.Spec.Kind}}</bdi> · {{t $.Lang (printf "probe_layer_%s" .Spec.Layer)}}</dd>
+<dt>{{t $.Lang "capability_reason"}}</dt><dd><bdi>{{.Stage}} / {{.Reason}}</bdi></dd>
+<dt>{{t $.Lang "probe_elapsed"}}</dt><dd><bdi>{{elapsed .ElapsedNS}}</bdi></dd>
+<dt>{{t $.Lang "observed_at"}}</dt><dd><bdi>{{date .ObservedAt}}</bdi></dd>
+{{if .Spec.BindAddress}}<dt>{{t $.Lang "probe_bind_address"}}</dt><dd><bdi>{{.Spec.BindAddress}}</bdi></dd>{{end}}
+{{if .Spec.Interface}}<dt>{{t $.Lang "probe_interface"}}</dt><dd><bdi>{{.Spec.Interface}}</bdi></dd>{{end}}
+{{if .LocalEndpoint}}<dt>{{t $.Lang "probe_local_endpoint"}}</dt><dd><bdi>{{.LocalEndpoint}}</bdi></dd>{{end}}
+{{if .Connected}}<dt>TCP</dt><dd>{{t $.Lang "probe_tcp_established"}}</dd>{{end}}
+{{if .HTTPStatus}}<dt>HTTP</dt><dd><bdi>{{.HTTPStatus}}</bdi></dd>{{end}}
+{{if .DNSRCode}}<dt>DNS RCODE</dt><dd><bdi>{{.DNSRCode}}</bdi> · {{t $.Lang "probe_dns_answers"}} <bdi>{{.DNSAnswers}}</bdi></dd>{{end}}
+{{if .Spec.Host}}<dt>{{t $.Lang "probe_host"}}</dt><dd><bdi>{{.Spec.Host}}</bdi></dd>{{end}}
+{{if .Spec.Path}}<dt>{{t $.Lang "probe_http_path"}}</dt><dd><bdi>{{.Spec.Path}}</bdi></dd>{{end}}
+</dl></section><section class="card"><h2>{{t $.Lang "probe_dependency"}}</h2><p class="sub">{{t $.Lang "probe_dependency_notice"}}</p><dl><dt>{{t $.Lang "probe_revision"}}</dt><dd class="mono"><bdi>{{.SpecSHA256}}</bdi></dd>
+{{with .Spec.Service}}<dt>{{t $.Lang "probe_service"}}</dt><dd><bdi>{{.ID}} · {{.Revision}}</bdi></dd>{{end}}
+{{with .Spec.PathRef}}<dt>{{t $.Lang "probe_path"}}</dt><dd><bdi>{{.ID}} · {{.Revision}}</bdi></dd>{{end}}
+{{with .Spec.Dependency}}<dt>{{t $.Lang "resource"}}</dt><dd><a href="/connectivity?node={{.Node}}&amp;q={{.Resource}}"><bdi>{{.Node}} / {{.Resource}}</bdi></a> · <bdi>{{.Fence}}</bdi><small class="sub mono"><bdi>{{.SpecSHA256}}</bdi></small></dd>{{end}}</dl></section>{{end}}
+<section class="card"><h2>{{t $.Lang "probe_interpretation"}}</h2><p><strong>{{t $.Lang .Finding.Code}}</strong></p><p>{{t $.Lang .Finding.NextCheck}}</p>
+{{with .Reference}}<dl><dt>{{t $.Lang "capability_provenance"}}</dt><dd><bdi>{{.Stream}} · #{{.Sequence}}</bdi><small class="sub mono"><bdi>{{.PayloadSHA256}}</bdi></small></dd></dl>{{end}}<a class="button" href="/monitoring?node={{.Node}}&amp;resource={{.Resource}}">{{t $.Lang "observation_history"}}</a></section>
+{{else}}{{if .Error}}<p class="empty">{{t .Lang "read_unavailable"}}</p>{{end}}{{end}}
+{{end}}
+{{define "diagnosis"}}
+<div class="page-head"><a href="/connectivity?node={{index .Ops.Form "node"}}">{{t .Lang "connectivity"}}</a><h1>{{t .Lang "diagnosis"}}</h1><p><bdi>{{index .Ops.Form "node"}} / {{index .Ops.Form "resource"}}</bdi></p><p>{{t .Lang "doctor_notice"}}</p></div>
+<section class="card"><form method="get" action="/connectivity/diagnosis" class="inline-form">
+{{range $key := (doctorFields)}}<input type="hidden" name="{{$key}}" value="{{index $.Ops.Form $key}}">{{end}}
+{{template "probe_windows" .}}{{template "ops_field" (dict "page" . "key" "contact_age" "required" true "placeholder" "2m")}}<button>{{t .Lang "show"}}</button></form></section>
+{{with .Ops.Doctor}}
+<div class="workspace-grid">
+<section class="card"><h2>{{t $.Lang "doctor_selected_record"}}</h2><dl><dt>{{t $.Lang "operation_id"}}</dt><dd><bdi>{{.Selection.OperationID}}</bdi></dd><dt>{{t $.Lang "doctor_record_source"}}</dt><dd>{{if eq .Selection.Source "central"}}{{t $.Lang "central_desired"}}{{else}}{{t $.Lang "returned_state"}}{{end}}</dd><dt>{{t $.Lang "fence"}}</dt><dd><bdi>{{.RecordFence}} / {{.Selection.Fence}}</bdi></dd><dt>{{t $.Lang "state"}}</dt><dd>{{if .Present}}{{t $.Lang "present"}}{{else}}{{t $.Lang "absent"}}{{end}}</dd><dt>{{t $.Lang "authority"}}</dt><dd>{{if .LocalAuthority}}{{t $.Lang "local_authority"}}{{else}}{{t $.Lang "central_authority"}}{{end}}</dd><dt>{{t $.Lang "probe_revision"}}</dt><dd class="mono"><bdi>{{.Expectation.SpecSHA256}}</bdi></dd></dl></section>
+<section class="card"><h2>{{t $.Lang "capability_contact"}}</h2><strong>{{t $.Lang (printf "cap_state_%s" .Management.State)}}</strong><dl><dt>{{t $.Lang "last_contact"}}</dt><dd>{{with .Management.LastContact}}<bdi>{{date .}}</bdi>{{else}}{{t $.Lang "unknown"}}{{end}}</dd><dt>{{t $.Lang "capability_reason"}}</dt><dd><bdi>{{.Management.Reason}}</bdi></dd></dl></section>
+</div>
+<section class="card"><h2>{{t $.Lang "doctor_native_runtime"}}</h2>{{with .Runtime}}<strong>{{t $.Lang (printf "doctor_state_%s" $.Ops.Doctor.LocalState)}}</strong><p class="sub">{{t $.Lang (printf "cap_state_%s" .State)}} · <bdi>{{.SelectedRecentLocalReason}}</bdi></p>{{with .Candidate}}<p class="sub">{{t $.Lang "capability_source"}}: {{t $.Lang (printf "cap_state_%s" .Source.State)}} · {{t $.Lang "capability_receipt"}}: {{t $.Lang (printf "cap_state_%s" .Receipt.State)}}</p>{{range .Local.Components}}<div class="summary-row"><span><bdi>{{.Name}}</bdi><small class="sub"><bdi>{{.Observed}} · {{.Reason}}</bdi></small></span><strong>{{t $.Lang (printf "doctor_component_%s" .State)}}</strong></div>{{end}}<small class="sub"><bdi>{{.Reference.Stream}} · #{{.Reference.Sequence}} · {{.Reference.PayloadSHA256}}</bdi></small>{{end}}{{else}}<p>{{t $.Lang "unknown"}}</p>{{end}}</section>
+<section class="card table-card"><h2>{{t $.Lang "doctor_linked_probes"}}</h2><p class="sub">{{t $.Lang "doctor_linked_notice"}}</p>{{template "probe_rows" (dict "rows" .Probes.Items "page" $)}}{{template "ops_pagination" $}}</section>
+<section class="card"><h2>{{t $.Lang "doctor_recovery_plan"}}</h2><p>{{t $.Lang "doctor_plan_notice"}}</p>{{range .Findings}}<div class="record"><strong>{{t $.Lang .Code}}</strong><p>{{t $.Lang .NextCheck}}</p></div>{{end}}
+<form method="post" action="/connectivity/inspect" class="compact-form"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{opID}}"><input type="hidden" name="node" value="{{.Selection.Node}}"><input type="hidden" name="resource" value="{{.Selection.Resource}}"><input type="hidden" name="source" value="{{.Selection.Source}}"><input type="hidden" name="operation" value="{{.Selection.OperationID}}"><input type="hidden" name="fence" value="{{.Selection.Fence}}"><input type="hidden" name="epoch" value="{{.Selection.Epoch}}"><input type="hidden" name="writer_generation" value="{{.Selection.WriterGeneration}}"><button>{{t $.Lang "inspect"}}</button></form>
+{{if eq .Selection.Source "central"}}<a class="button" href="/operations/new?job={{.Selection.OperationID}}">{{t $.Lang "edit_from_record"}}</a>{{end}}
+</section>
+{{else}}{{if .Error}}<p class="empty">{{t .Lang "read_unavailable"}}</p>{{end}}{{end}}
+{{end}}

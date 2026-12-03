@@ -94,6 +94,37 @@ func (s *Store) registerOperationalReads(m *http.ServeMux, timeout time.Duration
 		}
 		s.sendHistoryPage(w, r, result, err)
 	})
+	m.HandleFunc("GET /v1/monitoring/probes", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		q, err := ParseProbeQuery(r.URL.RawQuery)
+		var result ProbePage
+		if err == nil {
+			result, err = s.ListProbes(ctx, q)
+		}
+		s.sendHistoryPage(w, r, result, err)
+	})
+	m.HandleFunc("GET /v1/nodes/{node}/probes/{id}", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		policy, err := ParseDiscoveryPolicy(r.URL.RawQuery)
+		var result ProbeReport
+		if err == nil {
+			result, err = s.ReadProbe(ctx, r.PathValue("node"), r.PathValue("id"), policy)
+		}
+		s.sendHistoryPage(w, r, result, err)
+	})
+	m.HandleFunc("POST /v1/monitoring/diagnosis", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		var q DoctorQuery
+		if err := localapi.Decode(r, &q); err != nil {
+			s.invalid(w, r, "doctor.decode", err, "invalid diagnosis selection")
+			return
+		}
+		result, err := s.ReadDoctor(ctx, q)
+		s.sendHistoryPage(w, r, result, err)
+	})
 	m.HandleFunc("GET /v1/overview", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
