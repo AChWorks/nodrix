@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Opt-in, unprivileged process acceptance. All endpoints and data are disposable."""
+import argparse
 import base64
 import concurrent.futures
 from contextlib import closing
@@ -184,7 +185,7 @@ def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
-def fixture(life):
+def fixture(life, upgrade_from=None, baseline_sha256=None):
     root = life.root
 
     def checked_run(*args, **kw):
@@ -197,7 +198,35 @@ def fixture(life):
         return wait_for(description, fn, seconds, check=life.check)
 
     binary = root / "nodrix"
+    baseline = binary
+    if upgrade_from is not None:
+        # Copy the selected, previously verified artifact into our private
+        # fixture. Never launch or change a mutable installed executable.
+        baseline = root / "baseline-nodrix"
+        shutil.copyfile(upgrade_from, baseline)
+        baseline.chmod(0o700)
+        with baseline.open("rb") as f:
+            digest = hashlib.file_digest(f, "sha256").hexdigest()
+        if digest != baseline_sha256:
+            raise RuntimeError("selected baseline executable digest mismatch")
     checked_run("go", "build", "-o", str(binary), "./cmd/nodrix")
+    if upgrade_from is not None:
+        revisions = []
+        for label, artifact in (("baseline", baseline), ("current", binary)):
+            info = checked_run("go", "version", "-m", str(artifact)).decode()
+            metadata = dict(line.strip().split("\t", 1)[1].split("=", 1)
+                            for line in info.splitlines()
+                            if line.strip().startswith("build\t") and "=" in line)
+            if not metadata.get("vcs.revision") or metadata.get("vcs.modified") != "false":
+                raise RuntimeError(label + " executable lacks clean VCS identity")
+            with artifact.open("rb") as f:
+                actual_digest = hashlib.file_digest(f, "sha256").hexdigest()
+            revisions.append(metadata["vcs.revision"])
+            print("MIXED_VERSION_BINARY", label, json.dumps({
+                "revision": metadata["vcs.revision"], "sha256": actual_digest,
+            }), flush=True)
+        if revisions[0] == revisions[1]:
+            raise RuntimeError("mixed-version fixture requires distinct baseline and current revisions")
     pg = Path(checked_run("pg_config", "--bindir").decode().strip())
     data = root / "pg"
     pg_socket = root / "pgsock"
@@ -260,8 +289,8 @@ def fixture(life):
         def config(name, value):
             (root / f"{name}.json").write_text(json.dumps(value))
 
-        def start(name, mode):
-            life.start(name, [str(binary), mode, "-config", str(root / f"{name}.json")])
+        def start(name, mode, executable=baseline):
+            life.start(name, [str(executable), mode, "-config", str(root / f"{name}.json")])
 
         stop = life.stop
 
@@ -368,6 +397,200 @@ def fixture(life):
         assert remote_get(NODES[0], "/v1/session", 200)["node"] == NODES[0]
         remote_get(None, "/v1/session", None)
         remote_get(NODES[0], f"/v1/nodes/{NODES[0]}/telemetry/history", 404)
+
+        def confirm_delivery(node, snapshot, prior):
+            stream, _, dropped, queued = snapshot
+            assert dropped == 0
+            def delivered():
+                rows = history(node, stream=stream)
+                got = {r["sequence"]: r["payload_sha256"] for r in rows}
+                if all(got.get(seq) == digest for seq, digest in queued.items()):
+                    return rows
+            recovered = wait("exact pending delivery " + node, delivered)
+            def reported():
+                streams = request(controller_socket, f"/v1/nodes/{node}/telemetry/streams")["streams"]
+                return next((s for s in streams if s["stream"] == stream
+                             and s["accepted_sequence"] >= max(queued, default=0)), None)
+            match = wait("stream status " + node, reported)
+            validate_rows(node, recovered)
+            original = {(r["stream"], r["sequence"]): r for r in prior}
+            after = {(r["stream"], r["sequence"]): r for r in recovered}
+            assert all(after.get(k) == v for k, v in original.items())
+            assert match["dropped"] == 0
+            def acknowledged():
+                path = root / f"{node}.db.telemetry"
+                with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+                    db.execute("BEGIN")
+                    identity, drops = db.execute(
+                        "SELECT stream,dropped FROM telemetry_identity").fetchone()
+                    assert identity == stream and drops == 0
+                    remaining = {seq for (seq,) in db.execute("SELECT seq FROM telemetry_outbox")}
+                    for (raw,) in db.execute("SELECT publication FROM telemetry_delivery"):
+                        publication = json.loads(raw)
+                        assert publication["stream"] == stream
+                        remaining.add(publication["sequence"])
+                    return not remaining.intersection(queued)
+            wait("exact pending acknowledgement " + node, acknowledged)
+            return recovered, match
+
+        def pending(node):
+            def queued():
+                state = spool(node)
+                return state if len(state[3]) >= 5 else None
+            return wait("offline spool " + node, queued)
+
+        def qualify_mixed_version():
+            # Same ordinary epoch only. This is not reactivation of a
+            # retired recovered writer; no selected writer transition.
+            def db_query(command):
+                return checked_run(*admin, "-d", "nodrix_process_fixture", "-At", "-c",
+                                   command).decode().strip()
+
+            def schema():
+                return db_query("""SELECT epoch,schema_version,
+EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public'
+AND table_name='controller_identity' AND column_name='writer_generation')
+FROM public.controller_identity WHERE singleton""")
+
+            def inconsistent_heads():
+                return int(db_query("""SELECT count(*) FROM telemetry_streams s
+JOIN telemetry_observations o ON o.node=s.node AND o.epoch=s.epoch
+AND o.stream=s.stream AND o.sequence=s.accepted_sequence
+WHERE s.retained_head_sequence IS DISTINCT FROM o.sequence
+OR s.retained_head_sha256 IS DISTINCT FROM o.payload_sha256"""))
+
+            def compact_backup(name, expect_conflict=False):
+                archive = root / (name + ".zip")
+                args = [str(binary), "recovery", "backup", "-config", str(root / "controller.json"),
+                        "-archive", str(archive), "-history-scope", "without_telemetry_history"]
+                if not expect_conflict:
+                    checked_run(*args)
+                    checked_run(str(binary), "recovery", "plan", "-archive", str(archive))
+                    return
+                # The old writer did not know the newer proof metadata.
+                # Preserve the existing full-backup alternative; do not
+                # silently manufacture independent proof or rewrite data.
+                failed = subprocess.run(args, capture_output=True, timeout=90)
+                assert failed.returncode != 0 and not archive.exists()
+                diagnostics = [json.loads(line) for line in failed.stderr.decode().splitlines()]
+                assert any("recovery.history.head_proof" in d.get("stage", "")
+                           and d.get("class") == "conflict"
+                           and "use a full backup" in d.get("cause", "") for d in diagnostics)
+
+            initial_schema = schema()
+            assert initial_schema.startswith(EPOCH + "|1|")
+            before = {node: history(node) for node in NODES}
+            for node in NODES:
+                validate_rows(node, before[node])
+            # Use the new CLI on an actual old running Controller without
+            # forcing a source migration. Keep the exact rollback archive
+            # inside the private fixture until teardown.
+            archive = root / "pre-upgrade.zip"
+            old_controller = procs["controller"].pid
+            result = json.loads(checked_run(str(binary), "recovery", "backup",
+                "-config", str(root / "controller.json"), "-archive", str(archive)))
+            assert result["snapshot"]["epoch"] == EPOCH and result["snapshot"]["schema_version"] == 1
+            checked_run(str(binary), "recovery", "plan", "-archive", str(archive))
+            assert schema() == initial_schema and procs["controller"].pid == old_controller
+            print("MIXED_VERSION_PREUPGRADE_BACKUP", json.dumps({
+                "schema": initial_schema, "archive_bytes": archive.stat().st_size,
+                "old_runtime_unchanged": True,
+            }), flush=True)
+
+            stop("controller")
+            offline = {node: pending(node) for node in NODES}
+            # Keep one exact old Agent process running across upgrade;
+            # hold the other stopped to verify independent delayed return.
+            a, b = NODES
+            a_pid = procs[a].pid
+            stop(b)
+            offline[b] = spool(b)
+            start("controller", "controller", binary)
+            wait("upgraded Controller ready", lambda: controller_socket.exists())
+            wait("ordinary schema migration", lambda: schema() == EPOCH + "|1|t")
+            assert procs[a].pid == a_pid and procs[a].poll() is None
+            after_a, _ = confirm_delivery(a, offline[a], before[a])
+            assert not procs.get(b)
+            old_b = {(r["stream"], r["sequence"]): r for r in history(b)}
+            assert all(old_b.get((r["stream"], r["sequence"])) == r for r in before[b])
+            assert max(offline[b][3]) > max(sequence for _, sequence in old_b)
+            start(b, "agent", baseline)
+            after_b, _ = confirm_delivery(b, offline[b], before[b])
+            assert remote_get(a, "/v1/session", 200)["epoch"] == EPOCH
+            assert remote_get(b, "/v1/session", 200)["epoch"] == EPOCH
+            print("MIXED_VERSION_OLD_AGENTS_PASS", json.dumps({
+                "continuous_old_agent_pid": a_pid, "delayed_old_agent_pid": procs[b].pid,
+                "pending_delivered": {n: len(offline[n][3]) for n in NODES},
+                "retained_rows": {a: len(after_a), b: len(after_b)},
+                "same_epoch": True,
+            }), flush=True)
+
+            # Roll back just the ordinary Controller binary while both
+            # Agents are still old. Leave additive database state intact.
+            # Never test this as a recovered-writer rollback.
+            before = {node: history(node) for node in NODES}
+            pids = {node: procs[node].pid for node in NODES}
+            stop("controller")
+            offline = {node: pending(node) for node in NODES}
+            start("controller", "controller", baseline)
+            wait("ordinary rollback Controller ready", lambda: controller_socket.exists())
+            for node in NODES:
+                confirm_delivery(node, offline[node], before[node])
+                assert procs[node].pid == pids[node]
+            assert schema() == EPOCH + "|1|t"
+            print("MIXED_VERSION_ORDINARY_ROLLBACK_PASS", flush=True)
+
+            # No writes while observing the legacy writer's proof state.
+            # Old binaries may not maintain later compact-history metadata.
+            before = {node: history(node) for node in NODES}
+            stop("controller")
+            stale = inconsistent_heads()
+            compact_backup("after-rollback-compact", expect_conflict=stale > 0)
+            archive = root / "after-rollback-full.zip"
+            checked_run(str(binary), "recovery", "backup", "-config",
+                        str(root / "controller.json"), "-archive", str(archive))
+            checked_run(str(binary), "recovery", "plan", "-archive", str(archive))
+            assert inconsistent_heads() == stale
+            print("MIXED_VERSION_ROLLBACK_BACKUP_PASS", json.dumps({
+                "inconsistent_retained_heads": stale,
+                "compact_conflict": stale > 0, "full_backup_verified": True,
+            }), flush=True)
+
+            # Re-upgrade Controller, then replace each Agent separately.
+            offline = {node: pending(node) for node in NODES}
+            start("controller", "controller", binary)
+            wait("re-upgraded Controller ready", lambda: controller_socket.exists())
+            for node in NODES:
+                confirm_delivery(node, offline[node], before[node])
+            wait("fresh independent head evidence", lambda: inconsistent_heads() == 0)
+            compact_backup("after-reupgrade-compact")
+            print("MIXED_VERSION_COMPACT_RECONCILIATION_PASS", flush=True)
+            for node, sibling in ((a, b), (b, a)):
+                prior = history(node)
+                sibling_seen = inventory(sibling)["last_seen"]
+                sibling_pid = procs[sibling].pid
+                stop(node)
+                snapshot = spool(node)
+                start(node, "agent", binary)
+                confirm_delivery(node, snapshot, prior)
+                wait("new Agent native publication " + node, lambda:
+                     any(row["sequence"] > snapshot[1] for row in history(node, stream=snapshot[0])))
+                wait("independent sibling management " + sibling, lambda:
+                     inventory(sibling)["last_seen"] > sibling_seen)
+                assert procs[sibling].pid == sibling_pid and procs[sibling].poll() is None
+                assert spool(node)[0] == snapshot[0] and spool(node)[2] == 0
+                assert remote_get(node, "/v1/session", 200)["epoch"] == EPOCH
+                print("MIXED_VERSION_AGENT_UPGRADE_PASS", node, flush=True)
+            assert schema() == EPOCH + "|1|t"
+            for node in NODES:
+                validate_rows(node, history(node))
+                stop(node)
+            stop("controller")
+            print("MIXED_VERSION_ACCEPTANCE_PASS", flush=True)
+
+        if upgrade_from is not None:
+            qualify_mixed_version()
+            return
 
         def proc_sample():
             result = {}
@@ -488,43 +711,13 @@ def fixture(life):
         delayed_rows = {}
         for node in NODES:
             stream, last, dropped, queued = offline[node]
-            def delivered():
-                rows = history(node, stream=stream)
-                got = {r["sequence"]: r["payload_sha256"] for r in rows}
-                if all(got.get(seq) == digest for seq, digest in queued.items()):
-                    return rows
-            recovered = wait("exact offline delivery " + node, delivered)
-            def reported():
-                streams = request(controller_socket, f"/v1/nodes/{node}/telemetry/streams")["streams"]
-                return next((s for s in streams if s["stream"] == stream
-                             and s["accepted_sequence"] >= max(queued)), None)
-            match = wait("stream status " + node, reported)
-            assert validate_rows(node, recovered) == len(recovered)
+            recovered, match = confirm_delivery(node, offline[node], before[node])
             original = {(r["stream"], r["sequence"]): r for r in before[node]}
-            after = {(r["stream"], r["sequence"]): r for r in recovered}
-            assert all(after.get(k) == v for k, v in original.items())
-            assert match["accepted_sequence"] >= max(queued) and match["dropped"] == 0
             # These exact publications were queued while the Controller
             # was stopped. A nonempty captured anchor predates the new
             # Controller process; the original receipt is admitted there.
             delayed_rows[node] = next(r for r in recovered if r["sequence"] in queued
                                       and json.loads(base64.b64decode(r["payload_base64"])).get("source_anchor"))
-
-            def acknowledged():
-                path = root / f"{node}.db.telemetry"
-                with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
-                    db.execute("BEGIN")
-                    identity, drops = db.execute(
-                        "SELECT stream,dropped FROM telemetry_identity").fetchone()
-                    assert identity == stream and drops == 0
-                    remaining = {seq for (seq,) in db.execute("SELECT seq FROM telemetry_outbox")}
-                    for (raw,) in db.execute("SELECT publication FROM telemetry_delivery"):
-                        publication = json.loads(raw)
-                        assert publication["stream"] == stream
-                        remaining.add(publication["sequence"])
-                    return not remaining.intersection(queued)
-
-            wait("exact offline acknowledgement " + node, acknowledged)
 
             def acquisition_series(rows):
                 return {json.loads(base64.b64decode(r["payload_base64"]))["counter_series"]
@@ -579,6 +772,18 @@ def main():
         raise RuntimeError("fixture requires Python assertions enabled")
     if os.geteuid() == 0:
         raise RuntimeError("run as an unprivileged worker, not root")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--upgrade-from", type=Path,
+                        help="previously verified baseline executable for ordinary mixed-version process qualification")
+    parser.add_argument("--baseline-sha256", help="independently verified SHA256 of the selected baseline")
+    args = parser.parse_args()
+    if (args.upgrade_from is None) != (args.baseline_sha256 is None):
+        parser.error("--upgrade-from and --baseline-sha256 must be supplied together")
+    if args.upgrade_from is not None:
+        if (not args.upgrade_from.is_absolute() or not args.upgrade_from.is_file()
+                or len(args.baseline_sha256) != 64
+                or any(c not in "0123456789abcdef" for c in args.baseline_sha256)):
+            parser.error("select an absolute regular baseline executable and its lowercase SHA256")
     life = Lifetime(None)
     signal.signal(signal.SIGTERM, life.interrupt)
     signal.signal(signal.SIGINT, life.interrupt)
@@ -586,15 +791,19 @@ def main():
     try:
         print(f"FIXTURE_ROOT {life.root}", flush=True)
         life.check()
-        fixture(life)
+        fixture(life, args.upgrade_from, args.baseline_sha256)
     except FixtureInterrupted as exc:
         print(str(exc), file=sys.stderr, flush=True)
     finally:
         life.close()
     if life.interrupted is not None:
         return 128 + life.interrupted
-    print("PASS: actual Controller/Agent processes; private PG + SQLite + mTLS; "
-          "native history, offline spool and exact recovery", flush=True)
+    if args.upgrade_from is None:
+        print("PASS: actual Controller/Agent processes; private PG + SQLite + mTLS; "
+              "native history, offline spool and exact recovery", flush=True)
+    else:
+        print("PASS: mixed-version ordinary Controller/Agent process upgrade and rollback; "
+              "private PG + SQLite + mTLS; exact pending delivery and preserved history", flush=True)
     print("FIXTURE_COMPLETE", flush=True)
     return 0
 
