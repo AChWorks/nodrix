@@ -10,6 +10,12 @@ Inspect a selected record or use a recorded specification as a new draft.
 Creating a draft or checking its typed specification does not alter the host.
 Queueing is not successful execution: inspect the resulting Job and Agent
 receipt. An uncertain receipt needs reconciliation rather than blind replay.
+A Web draft retains its operation identity through preview, and a failed
+submission retains the exact prepared command and its operation ID. Look up
+that ID and, if necessary, retry the same request. A rejected current request
+does not establish that an earlier submission was never admitted. Start an
+explicit new draft only when a genuinely new operation is intended. Inspection
+retries retain the selected record and observed authority and writer.
 Native local authority takeover/release stays on the Agent's authorized local
 interface. Registration requires an independently provisioned certificate and
 join digest; revocation does not uninstall the Agent or tear down native links.
@@ -39,13 +45,22 @@ nodrix ops -socket /run/nodrix-controller/api.sock submit < prepared.json
 ```
 
 Use the returned next_cursor with the same filter and writer. List reads are
-repeatable-read snapshots per request, not a transaction across pages. Preview
+repeatable-read snapshots per request, not a transaction across pages. Malformed
+or ambiguous filters are rejected; an unavailable or incomplete list is not
+a successful empty result. Preview
 does not reserve an authority fence or test network effects; review the exact
 typed command before submission. The queue rechecks writer, node, authority,
 and immutable operation identity. A prepared CLI request uses the same local
 UID identity on submission. See `internal/protocol/types.go` for typed
 resource and operation schema. Existing native direct enqueue remains
 available; Web review is not an added API-wide approval requirement.
+
+CLI failures retain a safe JSON error response on stdout when available,
+and report structured diagnostics on stderr with a nonzero exit status.
+The diagnostic distinguishes request rejection, read/request failure and
+unknown submission outcome, with HTTP status and request ID when available.
+For an unknown submission outcome reconcile the original operation ID; do
+not infer that the request was never admitted from a transport failure.
 
 The Controller's local API adds GET /v1/overview, /v1/nodes,
 /v1/resources, /v1/jobs, /v1/nodes/{node}/telemetry/capacity; and
@@ -61,7 +76,9 @@ SIL Open Font License notice is bundled beside the asset. Language and theme
 are local preferences. Save feedback identifies the actually saved policy or
 queued operation; retained safe draft values and current revision are distinct
 on a conflict. The token and custom Telegram API URL are never echoed in an
-error draft.
+error draft. Switching language on a prepared review or failed form preserves
+the safe view context without replaying the underlying write. The resulting
+view retains the original operation or diagnostic identity.
 
 ## Actual coverage boundary
 
