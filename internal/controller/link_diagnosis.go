@@ -77,3 +77,19 @@ func (s *Store) readLinkDiagnosisHistory(ctx context.Context, id string, e evide
 	out.Attempt = r.LinkDiagnosis
 	return out, nil
 }
+
+// Queue lightweight native diagnosis against exactly the selected current
+// STL record. Generic path tests do not depend on this optional capability.
+func (s *Store) QueueLinkDiagnosis(ctx context.Context, sel InspectSelection, actor string) error {
+	if !protocol.ValidID(sel.ID) || sel.Epoch != s.epoch || sel.WriterGeneration != s.writerGeneration {
+		return diagnostic.Known("doctor.diagnosis.selection", "validation", errors.New("exact current diagnosis selection required"))
+	}
+	record, err := s.readInspectionRecord(ctx, sel)
+	if err != nil {
+		return err
+	}
+	if !record.Present || record.RecordedFence != sel.Fence || record.Spec.Engine != "stl" {
+		return diagnostic.Known("doctor.diagnosis.scope", "conflict", ErrConflict)
+	}
+	return s.Enqueue(ctx, protocol.Command{ID: sel.ID, Node: sel.Node, Action: "measure", Fence: sel.Fence, Resource: record.Spec}, actor)
+}

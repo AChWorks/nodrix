@@ -22,7 +22,10 @@ import (
 // PathRunner owns only the one foreground native measurement process.
 // It neither installs a listener service nor mutates routes/MTU. Optional
 // absolute binary overrides reuse compatible installed native tools.
-type PathRunner struct{ IPerf, SS string }
+type PathRunner struct {
+	IPerf string `json:"iperf3,omitempty"`
+	SS    string `json:"ss,omitempty"`
+}
 
 func pathBinary(selected, name string) (string, error) {
 	if selected != "" {

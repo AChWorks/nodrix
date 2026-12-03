@@ -1,0 +1,298 @@
+package main
+
+import (
+	"crypto/hmac"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+const pathPage = "/connectivity/path-qualification"
+
+func (p *panel) operationalPaths(w http.ResponseWriter, r *http.Request, s panelSession) {
+	v, ok := p.livePage(w, r, s, "path_runs")
+	if !ok {
+		return
+	}
+	q, err := opQuery(r, "path_runs")
+	v.Ops.Query = q
+	if err != nil {
+		p.fail(w, r, v, "path.list", err)
+		return
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	x, err := p.backup.store.ListPathRuns(ctx, q)
+	if err != nil {
+		p.fail(w, r, v, "path.list", err)
+		return
+	}
+	v.Ops.PathRuns = x.Items
+	v.Ops.ReadComplete = true
+	v.Ops.AsOf = x.AsOf
+	v.Ops.Next = nextBrowse(q, x.NextCursor)
+	p.render(w, r, v, 200)
+}
+
+func (p *panel) operationalPathNew(w http.ResponseWriter, r *http.Request, s panelSession) {
+	v, ok := p.livePage(w, r, s, "path_new")
+	if !ok {
+		return
+	}
+	id := diagnostic.NewRequestID()
+	f := v.Ops.Form
+	f["run_id"], f["plan_id"], f["revision"], f["window_seconds"], f["node_a"], f["mode"] = id, id, "1", "30", r.URL.Query().Get("node"), "both"
+	for _, d := range []string{"f", "r"} {
+		f[d+"_port"] = "5201"
+		f[d+"_protocol"] = "tcp"
+		f[d+"_duration"] = "5"
+		f[d+"_streams"] = "1"
+		f[d+"_rate"] = "1000000"
+	}
+	f["f_sender_deps"] = r.URL.Query().Get("resource")
+	p.render(w, r, v, 200)
+}
+
+func (p *panel) operationalPathPreview(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v, ok := p.livePage(w, r, s, "path_new")
+	if !ok {
+		return
+	}
+	f := v.Ops.Form
+	fields := []string{"run_id", "plan_id", "revision", "window_seconds", "node_a", "node_b", "mode"}
+	for _, prefix := range []string{"f", "r"} {
+		for _, k := range []string{"sender_address", "receiver_address", "sender_interface", "receiver_interface", "sender_deps", "receiver_deps", "port", "protocol", "duration", "streams", "rate", "payload"} {
+			fields = append(fields, prefix+"_"+k)
+		}
+	}
+	for _, k := range fields {
+		f[k] = strings.TrimSpace(r.PostForm.Get(k))
+	}
+	fail := func(err error) { p.fail(w, r, v, "path.preview", err) }
+	number := func(k string, bits int) (uint64, error) {
+		n, e := strconv.ParseUint(f[k], 10, bits)
+		if e != nil {
+			return 0, panelError("path."+k, "Invalid numeric field: "+k)
+		}
+		return n, nil
+	}
+	revision, err := number("revision", 64)
+	if err != nil {
+		fail(err)
+		return
+	}
+	window, err := number("window_seconds", 32)
+	if err != nil {
+		fail(err)
+		return
+	}
+	run := protocol.PathRun{ID: f["run_id"], PlanID: f["plan_id"], Revision: revision, WindowSeconds: uint32(window)}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	makeDirection := func(prefix, direction, sender, receiver string) (protocol.PathDirection, error) {
+		d := protocol.PathDirection{Direction: direction, Protocol: f[prefix+"_protocol"]}
+		port, e := number(prefix+"_port", 16)
+		if e != nil {
+			return d, e
+		}
+		seconds, e := number(prefix+"_duration", 32)
+		if e != nil {
+			return d, e
+		}
+		streams, e := number(prefix+"_streams", 32)
+		if e != nil {
+			return d, e
+		}
+		d.Port, d.DurationSeconds, d.Streams = uint16(port), uint32(seconds), uint32(streams)
+		if f[prefix+"_rate"] != "" {
+			n, e := number(prefix+"_rate", 64)
+			if e != nil {
+				return d, e
+			}
+			d.Bitrate = &n
+		}
+		if f[prefix+"_payload"] != "" {
+			n, e := number(prefix+"_payload", 32)
+			if e != nil {
+				return d, e
+			}
+			b := uint32(n)
+			d.PayloadBytes = &b
+		}
+		for _, side := range []struct {
+			name, node string
+			endpoint   *protocol.PathEndpoint
+		}{{"sender", sender, &d.Sender}, {"receiver", receiver, &d.Receiver}} {
+			base := prefix + "_" + side.name + "_"
+			*side.endpoint = protocol.PathEndpoint{Node: side.node, Address: f[base+"address"], Interface: f[base+"interface"]}
+			for _, key := range strings.Fields(f[base+"deps"]) {
+				dep, e := p.backup.store.ResolvePathDependency(ctx, side.node, key)
+				if e != nil {
+					return d, e
+				}
+				side.endpoint.Dependencies = append(side.endpoint.Dependencies, dep)
+			}
+		}
+		return d, d.Validate(run.WindowSeconds)
+	}
+	switch f["mode"] {
+	case "both", "forward", "reverse":
+	default:
+		fail(panelError("path.mode", "Select one or both directions."))
+		return
+	}
+	if f["mode"] != "reverse" {
+		d, e := makeDirection("f", "a_to_b", f["node_a"], f["node_b"])
+		if e != nil {
+			fail(e)
+			return
+		}
+		run.Directions = append(run.Directions, d)
+	}
+	if f["mode"] != "forward" {
+		d, e := makeDirection("r", "b_to_a", f["node_b"], f["node_a"])
+		if e != nil {
+			fail(e)
+			return
+		}
+		run.Directions = append(run.Directions, d)
+	}
+	prepared, err := p.backup.store.PreviewPathRun(ctx, run, "panel-owner:"+p.cfg.Owner)
+	if err != nil {
+		fail(err)
+		return
+	}
+	raw, _ := json.Marshal(prepared)
+	v.Ops.PathPrepared = &prepared
+	v.Ops.PreparedJSON = string(raw)
+	v.Ops.Signature = operationSignature(s.ViewKey, "path-run:"+string(raw))
+	p.render(w, r, v, 200)
+}
+
+func (p *panel) operationalPathSubmit(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v, ok := p.livePage(w, r, s, "path_new")
+	if !ok {
+		return
+	}
+	raw, sig := r.PostForm.Get("prepared"), r.PostForm.Get("signature")
+	var c controller.PreparedPathRun
+	if !hmac.Equal([]byte(operationSignature(s.ViewKey, "path-run:"+raw)), []byte(sig)) || json.Unmarshal([]byte(raw), &c) != nil {
+		p.fail(w, r, v, "path.submit", panelError("preview.signature", "Review the path run again."))
+		return
+	}
+	v.Ops.PathPrepared = &c
+	v.Ops.PreparedJSON, v.Ops.Signature = raw, sig
+	if r.PostForm.Get("confirm") != "yes" {
+		p.fail(w, r, v, "path.submit", panelError("preview.confirm", "Confirm the exact selected workload."))
+		return
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	if err := p.backup.store.SubmitPreparedPathRun(ctx, c, "panel-owner:"+p.cfg.Owner); err != nil {
+		v.Ops.SubmissionOutcome = submissionOutcome(err)
+		p.fail(w, r, v, "path.submit", err)
+		return
+	}
+	p.redirect(w, r, pathPage+"/"+url.PathEscape(c.Intent.ID))
+}
+
+func (p *panel) operationalPath(w http.ResponseWriter, r *http.Request, s panelSession) {
+	v, ok := p.livePage(w, r, s, "path_detail")
+	if !ok {
+		return
+	}
+	v.Ops.DraftID = r.PathValue("id")
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	x, err := p.backup.store.PathRun(ctx, v.Ops.DraftID)
+	if err != nil {
+		p.fail(w, r, v, "path.read", err)
+		return
+	}
+	v.Ops.PathRun = &x
+	v.Ops.AsOf = x.AsOf
+	if id := r.URL.Query().Get("compare"); id != "" {
+		v.Ops.Form["compare"] = id
+		y, e := p.backup.store.PathRun(ctx, id)
+		if e != nil {
+			p.fail(w, r, v, "path.compare", e)
+			return
+		}
+		v.Ops.PathCompare = &y
+	}
+	p.render(w, r, v, 200)
+}
+
+func (p *panel) operationalPathCancel(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v, ok := p.livePage(w, r, s, "path_detail")
+	if !ok {
+		return
+	}
+	v.Ops.DraftID = r.PathValue("id")
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	x, err := p.backup.store.CancelPathRun(ctx, v.Ops.DraftID)
+	if err != nil {
+		p.fail(w, r, v, "path.cancel", err)
+		return
+	}
+	v.Ops.PathRun = &x
+	p.redirect(w, r, pathPage+"/"+url.PathEscape(x.Intent.ID))
+}
+
+// Estimated application bytes, not wire cost or a traffic enforcement cap.
+func pathOfferedBytes(d protocol.PathDirection) string {
+	if d.Bitrate == nil || *d.Bitrate == 0 {
+		return ""
+	}
+	return strconv.FormatFloat(float64(*d.Bitrate)*float64(d.Streams)*float64(d.DurationSeconds)/8, 'g', 5, 64)
+}
+
+func (p *panel) operationalNativeDiagnosis(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v, ok := p.livePage(w, r, s, "diagnosis")
+	if !ok {
+		return
+	}
+	q := url.Values{}
+	for _, k := range append(append([]string{}, doctorIdentityFields...), probePolicyFields...) {
+		v.Ops.Form[k] = r.PostForm.Get(k)
+		if v.Ops.Form[k] != "" || k == "writer_generation" {
+			q.Set(k, v.Ops.Form[k])
+		}
+	}
+	f := v.Ops.Form
+	fence, err := strconv.ParseInt(f["fence"], 10, 64)
+	if err != nil {
+		p.fail(w, r, v, "doctor.native", panelError("fence", "Invalid selected fence."))
+		return
+	}
+	id := r.PostForm.Get("id")
+	sel := controller.InspectSelection{ID: id, Node: f["node"], Resource: f["resource"], Source: f["source"], OperationID: f["operation"], Fence: fence, Epoch: f["epoch"], WriterGeneration: f["writer_generation"]}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	q.Set("diagnosis_operation_id", id)
+	v.Ops.Form["diagnosis_operation_id"] = id
+	if err = p.backup.store.QueueLinkDiagnosis(ctx, sel, "panel-owner:"+p.cfg.Owner); err != nil {
+		p.fail(w, r, v, "doctor.native", err)
+		return
+	}
+	p.redirect(w, r, "/connectivity/diagnosis?"+q.Encode())
+}

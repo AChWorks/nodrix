@@ -133,11 +133,15 @@ func (s *Store) updatePathReadiness(ctx context.Context, tx pgx.Tx, node string,
 }
 
 func (s *Store) pollPathJobs(ctx context.Context, tx pgx.Tx, node string, report protocol.PollRequest, result *protocol.PollResult) error {
+	ready := report.PathReady
+	if !report.PathWorkload {
+		ready = nil
+	}
+	if err := s.updatePathReadiness(ctx, tx, node, ready); err != nil {
+		return err
+	}
 	if !report.PathWorkload {
 		return nil
-	}
-	if err := s.updatePathReadiness(ctx, tx, node, report.PathReady); err != nil {
-		return err
 	}
 	// Expiry is cancellation intent, not proof of cleanup or failure.
 	if _, err := tx.Exec(ctx, `UPDATE jobs SET cancel_requested=true
@@ -212,6 +216,7 @@ type PathRunView struct {
 	CreatedAt  time.Time             `json:"created_at"`
 	AsOf       time.Time             `json:"as_of"`
 	State      string                `json:"state"`
+	CanCancel  bool                  `json:"can_cancel"`
 	Children   []PathRunChild        `json:"children"`
 	Directions []PathDirectionResult `json:"directions"`
 }
@@ -243,9 +248,12 @@ func (s *Store) PathRun(ctx context.Context, id string) (PathRunView, error) {
 			if err = json.Unmarshal(raw, c.Receipt); err != nil {
 				return out, err
 			}
-			if c.Receipt.ValidateFor(c.Command, "remote") != nil {
+			if c.Receipt.ValidateFor(c.Command, "remote") != nil || c.Receipt.State != c.State {
 				return out, errors.New("invalid retained path receipt")
 			}
+		}
+		if len(raw) == 0 && c.State != "queued" && c.State != "dispatched" {
+			return out, errors.New("missing terminal path receipt")
 		}
 		t := c.Command.Path
 		if len(out.Children) == 0 {
@@ -274,6 +282,16 @@ func (s *Store) PathRun(ctx context.Context, id string) (PathRunView, error) {
 		}
 	}
 	out.State = "complete"
+	current := true
+	for _, c := range out.Children {
+		if c.Command.Epoch != s.epoch || c.Command.WriterGeneration != s.writerGeneration {
+			current = false
+		}
+		if c.Receipt == nil && !c.CancelRequested {
+			out.CanCancel = true
+		}
+	}
+	out.CanCancel = out.CanCancel && current
 	for _, d := range out.Intent.Directions {
 		sender := children[protocol.PathOperationID(id, d.Direction, "sender")]
 		receiver := children[protocol.PathOperationID(id, d.Direction, "receiver")]

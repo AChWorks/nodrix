@@ -16,6 +16,9 @@ func (s *Store) PreviewOperation(ctx context.Context, c protocol.Command, actor 
 	if err := c.Validate(); err != nil {
 		return c, diagnostic.Known("preview.validate", "validation", err)
 	}
+	if c.Action == "path_measure" {
+		return c, diagnostic.Known("preview.path_workload", "validation", errors.New("preview the complete coordinated path run"))
+	}
 	if c.Action == "takeover" || c.Action == "release" {
 		return c, diagnostic.Known("preview.action", "validation", errors.New("local authority operation requires local peer"))
 	}

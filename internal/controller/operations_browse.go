@@ -80,7 +80,7 @@ func ParseBrowseQuery(kind, raw string) (BrowseQuery, error) {
 	names := []string{"cursor", "limit", "q"}
 	switch kind {
 	case "nodes":
-	case "probe_definitions":
+	case "probe_definitions", "path_runs":
 		names = append(names, "node")
 	case "resources":
 		names = append(names, "node", "engine")
@@ -131,7 +131,7 @@ func (s *Store) browsePosition(kind string, q BrowseQuery) (browsePosition, int6
 		// Cursor is bound to the query and writer; it conveys no authority.
 		key := c
 		key.LastNode, key.LastResource, key.LastSequence = "", "", 0
-		if key != p || (kind == "jobs" && c.LastSequence <= 0) || (kind != "jobs" && !protocol.ValidID(c.LastNode)) ||
+		if key != p || ((kind == "jobs" || kind == "path_runs") && c.LastSequence <= 0) || (kind != "jobs" && kind != "path_runs" && !protocol.ValidID(c.LastNode)) ||
 			((kind == "resources" || kind == "probe_definitions") && c.LastResource == "") {
 			return p, 0, ErrBrowseQuery
 		}

@@ -54,7 +54,7 @@ func TestOperationalTemplateStates(t *testing.T) {
 	n := protocol.NodeInventory{Node: "fixture-node", Enrolled: true, LastSeen: &now, ConfiguredAdapters: []string{"stl", "address"}}
 	c := protocol.Command{ID: "fixture-op", Node: n.Node, Action: "ensure", Resource: protocol.Resource{Engine: "address", Instance: "one", Address: &protocol.LogicalAddress{IP: "198.18.0.1"}}}
 	for _, lang := range []string{"en", "fa"} {
-		for _, page := range []string{"overview", "nodes", "node", "capabilities", "register", "connectivity", "monitoring", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new"} {
+		for _, page := range []string{"overview", "nodes", "node", "capabilities", "register", "connectivity", "monitoring", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "path_runs", "path_new", "path_detail"} {
 			v := panelPage{Lang: lang, Dir: "ltr", Page: page, CSRF: "fixture-csrf", Ops: &panelOperations{ReadComplete: true, Form: map[string]string{"node": n.Node, "action": "ensure"}, Engine: "address", Node: &n}}
 			if lang == "fa" {
 				v.Dir = "rtl"
@@ -693,6 +693,84 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 		check(filepath.Join(root, "missing.sock"), "", "ops.transport", "", "read_failed", 0, "overview")
 		check(filepath.Join(root, "missing.sock"), raw, "ops.transport", "", "submission_unknown", 0, "submit")
 		t.Log("CLI_EXECUTABLE_FAILURE_PASS authorization, validation, malformed query, conflict, correlation, transport and uncertain submit")
+	}
+	// Explicit workload submission uses the same authenticated owner
+	// workflow; no native network process is launched by the panel.
+	{
+		const pathBase = "/connectivity/path-qualification"
+		form := p.get(pathBase+"/new?node="+node+"&resource="+url.QueryEscape(link.Key())+"&lang=en", 200)
+		runID := opsValue(t, form, "run_id")
+		values := url.Values{
+			"run_id": {runID}, "plan_id": {"panel-fixture-pair"}, "revision": {"1"}, "window_seconds": {"30"},
+			"node_a": {node}, "node_b": {"fixture-node-b"}, "mode": {"both"},
+			"f_sender_address": {"127.0.0.1"}, "f_receiver_address": {"127.0.0.2"}, "f_sender_deps": {link.Key()}, "f_port": {"5201"}, "f_protocol": {"udp"}, "f_duration": {"2"}, "f_streams": {"1"}, "f_rate": {"1000000"}, "f_payload": {"1000"},
+			"r_sender_address": {"127.0.0.2"}, "r_receiver_address": {"127.0.0.1"}, "r_port": {"5201"}, "r_protocol": {"tcp"}, "r_duration": {"3"}, "r_streams": {"2"}, "r_rate": {"0"},
+		}
+		preview, _ := p.post(pathBase+"/preview", values, 200)
+		var pathPrepared controller.PreparedPathRun
+		must(json.Unmarshal([]byte(opsValue(t, preview, "prepared")), &pathPrepared))
+		if len(pathPrepared.Intent.Directions) != 2 || pathPrepared.Intent.Directions[0].Sender.Dependencies[0].SpecSHA256 != dep.SpecSHA256 {
+			t.Fatal("path preview lost exact dependency")
+		}
+		preview = switchFixtureView(t, p, preview, "fa", 200)
+		requirePanelText(t, preview, "شروع آزمایش")
+		submit := url.Values{"prepared": {opsValue(t, preview, "prepared")}, "signature": {opsValue(t, preview, "signature")}, "confirm": {"yes"}}
+		bad := url.Values{"prepared": {submit.Get("prepared") + " "}, "signature": {submit.Get("signature")}, "confirm": {"yes"}}
+		p.post(pathBase+"/submit", bad, 422)
+		_, pathLoc := p.post(pathBase+"/submit", submit, 303)
+		if pathLoc != pathBase+"/"+runID {
+			t.Fatal("unexpected path redirect", pathLoc)
+		}
+		p.post(pathBase+"/submit", submit, 303)
+		view, err := store.PathRun(ctx, runID)
+		must(err)
+		if len(view.Children) != 4 || !view.CanCancel {
+			t.Fatal("path preview replay", view.State)
+		}
+		requirePanelText(t, p.get(pathBase+"?node="+node+"&lang=en", 200), runID)
+		requirePanelText(t, p.get(pathBase+"/"+runID+"?lang=fa", 200), "درخواست لغو آزمایش")
+		_, jobLoc, _ := p.request("GET", "/operations/"+view.Children[0].Command.ID, "", nil, 303)
+		if jobLoc != pathLoc {
+			t.Fatal("child job did not link to parent run", jobLoc)
+		}
+		p.post(pathBase+"/"+runID+"/cancel", url.Values{}, 303)
+		view, err = store.PathRun(ctx, runID)
+		must(err)
+		if view.CanCancel || view.State == "complete" {
+			t.Fatal("cancel intent shown as completed")
+		}
+		for _, child := range view.Children {
+			if !child.CancelRequested {
+				t.Fatal("missing child cancellation")
+			}
+		}
+		requirePanelText(t, p.get(pathBase+"/"+runID+"?compare="+runID+"&lang=en", 200), "Compare retained runs")
+		cli.Reset()
+		must(runOpsCommand(ctx, []string{"-socket", filepath.Join(root, "api.sock"), "-id", runID, "path-run"}, strings.NewReader(""), &cli, &cli))
+		var cliRun controller.PathRunView
+		must(json.Unmarshal(cli.Bytes(), &cliRun))
+		if cliRun.Intent.Fingerprint() != view.Intent.Fingerprint() || len(cliRun.Children) != 4 {
+			t.Fatal("CLI path identity")
+		}
+		cli.Reset()
+		must(runOpsCommand(ctx, []string{"-socket", filepath.Join(root, "api.sock"), "-node", node, "path-runs"}, strings.NewReader(""), &cli, &cli))
+		var cliRuns controller.BrowsePage[controller.PathRunSummary]
+		must(json.Unmarshal(cli.Bytes(), &cliRuns))
+		if len(cliRuns.Items) != 1 || cliRuns.Items[0].ID != runID {
+			t.Fatal("CLI path history")
+		}
+
+		// Native STL diagnosis is optional and distinct from throughput.
+		docValues.Set("writer_generation", inv.WriterGeneration)
+		docValues.Set("id", "panel-native-diagnosis-fixture")
+		_, pathLoc = p.post("/connectivity/diagnosis/run-native", docValues, 303)
+		requirePanelText(t, p.get(pathLoc+"&lang=en", 200), "panel-native-diagnosis-fixture")
+		diagnosticJob, err := store.Job(ctx, "panel-native-diagnosis-fixture")
+		must(err)
+		if diagnosticJob.Command.Action != "measure" || diagnosticJob.Command.Resource.Key() != link.Key() {
+			t.Fatal("native diagnosis scope")
+		}
+		t.Log("NATIVE_PATH_WORKSPACE_PASS authenticated real PG preview, exact dependency, signed bilingual form, tamper rejection, replay, history, compare, cancel, native diagnosis")
 	}
 	// Web route authentication and CSRF are unchanged.
 	anon, e := http.Get(p.server.URL + "/overview")

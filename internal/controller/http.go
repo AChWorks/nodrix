@@ -154,6 +154,21 @@ func (s *Store) Local(requestTimeout time.Duration) http.Handler {
 		}
 		localapi.JSON(w, 200, v)
 	})
+	m.HandleFunc("GET /v1/path-runs", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		defer cancel()
+		q, err := ParseBrowseQuery("path_runs", r.URL.RawQuery)
+		if err != nil {
+			s.sendError(w, r, err)
+			return
+		}
+		page, err := s.ListPathRuns(ctx, q)
+		if err != nil {
+			s.sendError(w, r, err)
+			return
+		}
+		localapi.JSON(w, 200, page)
+	})
 	m.HandleFunc("POST /v1/path-runs", func(w http.ResponseWriter, r *http.Request) {
 		var run protocol.PathRun
 		if err := localapi.Decode(r, &run); err != nil {
