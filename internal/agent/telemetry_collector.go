@@ -29,6 +29,7 @@ type EngineCapabilitySelection struct {
 	Interval string `json:"interval"`
 }
 type TelemetrySources struct {
+	Reachability       *ReachabilitySelection     `json:"reachability,omitempty"`
 	EngineCapabilities *EngineCapabilitySelection `json:"engine_capabilities,omitempty"`
 	STLLinks           *bool                      `json:"stl_links,omitempty"`
 	BackhaulRuntime    bool                       `json:"backhaul_runtime,omitempty"`
@@ -76,6 +77,7 @@ type TelemetryCollector struct {
 	nodeSequence        uint64
 	runtimeOrder        protocol.RuntimeOrder
 	stlEnabled          bool
+	probes              *probeScheduler
 	capabilityInterval  time.Duration
 	capabilityNext      time.Time
 	capabilityPending   <-chan capabilityAcquisition
@@ -92,11 +94,14 @@ func NewTelemetryCollector(j *Journal, spool *TelemetrySpool, delay, timeout tim
 	if err != nil {
 		return nil, err
 	}
+	if err := sources.Reachability.Validate(); err != nil {
+		return nil, err
+	}
 	// The acquisition goroutine only receives immutable owned paths.
 	if sources.NodeResources != nil {
 		sources.NodeResources = &NodeResourceSelection{FilesystemPaths: slices.Clone(sources.NodeResources.FilesystemPaths)}
 	}
-	return &TelemetryCollector{j: j, spool: spool, delay: delay, timeout: timeout, sources: sources, observeNode: observeNativeNodeResources, stlEnabled: sources.STLLinks == nil || *sources.STLLinks, capabilityInterval: interval, observeCapabilities: captureCapabilities}, nil
+	return &TelemetryCollector{j: j, spool: spool, delay: delay, timeout: timeout, sources: sources, observeNode: observeNativeNodeResources, stlEnabled: sources.STLLinks == nil || *sources.STLLinks, capabilityInterval: interval, observeCapabilities: captureCapabilities, probes: newProbeScheduler(sources.Reachability)}, nil
 }
 
 func (j *Journal) nextManagedTelemetryKey(ctx context.Context, after, lower, upper string) (string, error) {
@@ -124,6 +129,9 @@ func (c *TelemetryCollector) nextKey(ctx context.Context, after string) (string,
 		}
 		if c.sources.NodeResources != nil && c.nodePending == nil && after < protocol.TelemetryNodeResource {
 			return protocol.TelemetryNodeResource, nil
+		}
+		if key := c.probes.due(after, time.Now()); key != "" {
+			return key, nil
 		}
 		if c.sources.RouteSelection && after < "route;" {
 			key, err := c.j.nextManagedTelemetryKey(ctx, after, "route:", "route;")
@@ -203,6 +211,18 @@ func (c *TelemetryCollector) step(ctx context.Context, after string) (next strin
 			}
 		}
 	}
+	if c.probes != nil {
+		select {
+		case completed := <-c.probes.results:
+			c.probes.complete(completed)
+			stats, lost, err = c.appendObservation(ctx, completed.key, completed.sample, nil)
+			return after, stats, lost, err
+		default:
+			for _, key := range c.probes.pendingDeadlineKeys() {
+				slog.WarnContext(ctx, "native probe deadline elapsed; awaiting actual result", "node", c.j.node, "resource", key)
+			}
+		}
+	}
 	readCtx, cancel := context.WithTimeout(ctx, c.timeout)
 	key, err := c.nextKey(readCtx, after)
 	if err != nil || key == "" {
@@ -210,6 +230,11 @@ func (c *TelemetryCollector) step(ctx context.Context, after string) (next strin
 		// Node evidence is independent of the management journal. A
 		// failed managed-key lookup must not starve it; still report the
 		// actual lookup failure and retry that cursor on later steps.
+		if err != nil && ctx.Err() == nil {
+			if key := c.probes.due("", time.Now()); key != "" {
+				c.startProbe(ctx, key)
+			}
+		}
 		if err != nil && c.capabilityDue() && ctx.Err() == nil {
 			c.startCapabilities(ctx)
 		}
@@ -217,6 +242,11 @@ func (c *TelemetryCollector) step(ctx context.Context, after string) (next strin
 			c.startNode(ctx)
 		}
 		return after, stats, false, sqliteFailure("telemetry.select_resource", err)
+	}
+	if protocol.TelemetryKind(key) == protocol.TelemetryProbe {
+		cancel()
+		c.startProbe(ctx, key)
+		return key, stats, false, nil
 	}
 	if key == protocol.TelemetryCapabilityResource {
 		cancel()

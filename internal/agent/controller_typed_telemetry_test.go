@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -391,6 +392,140 @@ func testTypedTelemetryHistory(t *testing.T, ctx context.Context, s *controller.
 			t.Fatal("incomparable report promoted", got, err)
 		}
 		t.Log("CAPABILITY_MTLS_PASS shared collector/spool, authenticated publication, lost ACK exact retry, serial and incomparable retained selection")
+	})
+	t.Run("directional_probes", func(t *testing.T) {
+		if err := b.sync.scheduledCycle(ctx); err != nil {
+			t.Fatal(err)
+		}
+		listener, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer listener.Close()
+		spec := probeSpec("tcp", listener.Addr())
+		spec.ID = "fixture-direction"
+		spec.BindAddress = "127.0.0.1"
+		spec.SourceLocation = evidence.ProbeLocation{Group: "fixture-a", Network: "fixture-isp-a", ASN: 64512}
+		spec.TargetLocation = evidence.ProbeLocation{Group: "fixture-b"}
+		dep := evidence.DependencyFor(linkExpect)
+		spec.Dependency = &dep
+		probeSp, err := OpenTelemetrySpool(ctx, filepath.Join(t.TempDir(), "probe-spool"), b.id, "epoch-a", 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer probeSp.Close()
+		no := false
+		c, err := NewTelemetryCollector(b.j, probeSp, time.Millisecond, time.Second, TelemetrySources{STLLinks: &no, Reachability: &ReachabilitySelection{Probes: []ProbeSchedule{{Spec: spec, Interval: "1h"}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pos, _, _, err := c.step(ctx, "")
+		if err != nil || pos != spec.Resource() {
+			t.Fatal(pos, err)
+		}
+		for len(c.probes.active) > 0 {
+			if ctx.Err() != nil {
+				t.Fatal(ctx.Err())
+			}
+			time.Sleep(time.Millisecond)
+			_, _, _, err = c.step(ctx, pos)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		pub, err := probeSp.publication(ctx)
+		if err != nil || pub.Sequence != 1 {
+			t.Fatal(pub.Sequence, err)
+		}
+		b.fault.loseTelemetry = true
+		var prev protocol.TelemetryPosition
+		if _, err = b.sync.publishTelemetry(ctx, probeSp, prev); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatal("lost probe ACK", err)
+		}
+		first := stored(pub)
+		ack, err := b.sync.publishTelemetry(ctx, probeSp, prev)
+		if err != nil || ack != pub.TelemetryPosition || !stored(pub).ReceivedAt.Equal(first.ReceivedAt) {
+			t.Fatal("exact probe retry", err)
+		}
+		policy := controller.DefaultDiscoveryPolicy()
+		got, err := s.ReadProbe(ctx, b.id, spec.ID, policy)
+		if err != nil || !got.Qualified || got.Observation == nil || got.Observation.Outcome != "success" || got.Reference.PayloadSHA256 != pub.PayloadSHA256 {
+			t.Fatal("native selected probe", got, err)
+		}
+		// A matching authenticated producer and digest do not make
+		// contradictory source evidence admissible. Check both the
+		// native SQLite boundary and actual mTLS intake independently.
+		for _, endpoint := range []string{"127.0.0.2:4567", "[::1]:4567"} {
+			bad := *got.Observation
+			bad.LocalEndpoint = endpoint
+			before, e := probeSp.Stats(ctx)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if _, _, e = probeSp.Append(ctx, bad); e == nil {
+				t.Fatal("contradictory source queued")
+			}
+			after, e := probeSp.Stats(ctx)
+			if e != nil || !reflect.DeepEqual(before, after) {
+				t.Fatal("invalid sample changed spool", e)
+			}
+			rejected := pub
+			rejected.Sequence, rejected.LastSequence = 2, 2
+			rejected.Observation, e = json.Marshal(bad)
+			if e != nil {
+				t.Fatal(e)
+			}
+			rejected.PayloadSHA256 = protocol.Digest(rejected.Observation)
+			var ignored protocol.TelemetryPosition
+			if e = b.sync.request(ctx, "POST", "/v1/telemetry", rejected, &ignored); !errors.Is(e, httpStatus(422)) {
+				t.Fatal("contradictory source admitted", e)
+			}
+			still, e := s.ReadProbe(ctx, b.id, spec.ID, policy)
+			if e != nil || !still.Qualified || still.Reference.PayloadSHA256 != pub.PayloadSHA256 || still.Selection.RetainedCount != 1 {
+				t.Fatal("invalid report altered selected evidence", still, e)
+			}
+		}
+		q := controller.ProbeQuery{Node: b.id, Filters: evidence.ProbeFilters{SourceGroup: "fixture-a", SourceNetwork: "fixture-isp-a", Kind: "tcp"}, Policy: policy}
+		page, err := s.ListProbes(ctx, q)
+		if err != nil || len(page.Items) != 1 || page.Items[0].FilterMatch != "selected_match" {
+			t.Fatal("probe filter", page, err)
+		}
+		second := *got.Observation
+		second.Spec = second.Spec.Clone()
+		second.Spec.SourceLocation.Group = "fixture-new"
+		second.Spec.Dependency.Fence++
+		second.SpecSHA256 = second.Spec.Revision()
+		second.RuntimeOrder.Sequence++
+		if _, _, err = probeSp.Append(ctx, second); err != nil {
+			t.Fatal(err)
+		}
+		ack, err = b.sync.publishTelemetry(ctx, probeSp, ack)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, err = s.ListProbes(ctx, q)
+		if err != nil || len(page.Items) != 1 || page.Items[0].FilterMatch != "historical_only" || page.Items[0].Observation.SpecSHA256 != second.SpecSHA256 {
+			t.Fatal("historical label promoted", page, err)
+		}
+		policy.ReceiptMaxAge = time.Nanosecond
+		got, err = s.ReadProbe(ctx, b.id, spec.ID, policy)
+		if err != nil || got.Qualified || got.Observation == nil || got.Observation.Outcome != "success" {
+			t.Fatal("stale probe promoted", got, err)
+		}
+		third := second
+		third.RuntimeOrder = protocol.RuntimeOrder{Series: "incomparable", Sequence: 1}
+		third.SourceAnchor = ""
+		if _, _, err = probeSp.Append(ctx, third); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = b.sync.publishTelemetry(ctx, probeSp, ack); err != nil {
+			t.Fatal(err)
+		}
+		got, err = s.ReadProbe(ctx, b.id, spec.ID, controller.DefaultDiscoveryPolicy())
+		if err != nil || got.Qualified || got.Observation != nil || got.Selection.State != "ambiguous_retained" {
+			t.Fatal("incomparable probe promoted", got, err)
+		}
+		t.Log("DIRECTIONAL_PROBE_MTLS_PASS native TCP, spool, authenticated publication, exact ACK retry, historical projection, freshness and incomparable ordering")
 	})
 	t.Log("mixed STL/Backhaul/native node telemetry: actual mTLS capability, exact FIFO ACK/restart, raw history filters/paging, scope and conflict rejection, unchanged native counter analytics, populated schema reopen, retention/frontier and management PASS")
 }

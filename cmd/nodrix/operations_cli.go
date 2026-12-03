@@ -18,6 +18,7 @@ import (
 
 type opsOptions struct {
 	socket, node, resource, engine, state, search, cursor, id, from, until, stream, basis string
+	sourceGroup, targetGroup, probeKind, sourceNetwork, targetNetwork                     string
 	sourceAge, receiptAge, contactAge                                                     string
 	limit                                                                                 int64
 	timeout                                                                               time.Duration
@@ -75,12 +76,39 @@ func (o opsOptions) request(action string) (string, string, error) {
 			add("resource", o.resource)
 			return get("/v1/authority")
 		}
+	case "probes", "probe":
+		add("source_age", o.sourceAge)
+		add("receipt_age", o.receiptAge)
+		add("contact_age", o.contactAge)
+		if action == "probes" {
+			add("source_group", o.sourceGroup)
+			add("target_group", o.targetGroup)
+			add("kind", o.probeKind)
+			add("source_network", o.sourceNetwork)
+			add("target_network", o.targetNetwork)
+			add("node", o.node)
+			add("id", o.id)
+			add("cursor", o.cursor)
+			if o.limit > 0 {
+				q.Set("limit", fmt.Sprint(o.limit))
+			}
+			return get("/v1/monitoring/probes")
+		}
+		if required(o.node) && required(o.id) {
+			return get("/v1/nodes/" + node + "/probes/" + url.PathEscape(o.id))
+		}
+	case "diagnosis":
+		return http.MethodPost, "/v1/monitoring/diagnosis", nil
 	case "capabilities":
 		if required(o.node) {
 			add("source_age", o.sourceAge)
 			add("receipt_age", o.receiptAge)
 			add("contact_age", o.contactAge)
 			return get("/v1/nodes/" + node + "/capabilities")
+		}
+	case "local-probe":
+		if required(o.id) {
+			return http.MethodPost, "/v1/probes/" + url.PathEscape(o.id) + "/measure", nil
 		}
 	case "local-capabilities":
 		return get("/v1/capabilities")
@@ -140,6 +168,11 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.StringVar(&o.until, "until", "", "RFC3339 exclusive end")
 	f.StringVar(&o.stream, "stream", "", "telemetry stream")
 	f.StringVar(&o.basis, "basis", "", "received or observed")
+	f.StringVar(&o.sourceGroup, "source-group", "", "retained source group")
+	f.StringVar(&o.targetGroup, "target-group", "", "retained target group")
+	f.StringVar(&o.probeKind, "probe-kind", "", "retained probe protocol")
+	f.StringVar(&o.sourceNetwork, "source-network", "", "retained source network")
+	f.StringVar(&o.targetNetwork, "target-network", "", "retained target network")
 	f.StringVar(&o.sourceAge, "source-age", "", "capability source freshness window (duration)")
 	f.StringVar(&o.receiptAge, "receipt-age", "", "capability receipt freshness window (duration)")
 	f.StringVar(&o.contactAge, "contact-age", "", "management contact freshness window (duration)")
@@ -148,7 +181,7 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.Usage = func() {
 		f.SetOutput(stderr)
 		defer f.SetOutput(io.Discard)
-		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: overview nodes node resources jobs job authority streams history capacity capabilities local-capabilities local-resource\nWrite JSON on stdin: register preview submit enqueue inspect local-operation\nRevoke selected node: revoke - use -node before action")
+		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: overview nodes node resources jobs job authority streams history capacity capabilities probes probe local-capabilities local-resource\nWrite JSON on stdin: register preview submit enqueue inspect diagnosis local-operation\nActive local measurement: local-probe - use -id before action\nRevoke selected node: revoke - use -node before action")
 		f.PrintDefaults()
 	}
 	if err := f.Parse(args); err != nil {
@@ -167,7 +200,7 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 		return diagnostic.Known("ops.arguments", "validation", err)
 	}
 	var body io.Reader
-	if method == http.MethodPost && action != "revoke" {
+	if method == http.MethodPost && action != "revoke" && action != "local-probe" {
 		// Validate framing before contacting the local service. Native typed
 		// validation, authority, receipt and peer UID checks remain server-side.
 		dec := json.NewDecoder(in)
@@ -199,7 +232,7 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	mutating := method == http.MethodPost && action != "preview"
+	mutating := method == http.MethodPost && action != "preview" && action != "local-probe" && action != "diagnosis"
 	resp, err := client.Do(req)
 	if err != nil {
 		return newOpsFailure("ops.transport", err, 0, "", mutating, "")

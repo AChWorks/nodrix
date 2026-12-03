@@ -34,6 +34,8 @@ func (s *Store) AcceptTelemetry(ctx context.Context, node string, p protocol.Tel
 		return empty, diagnostic.Known("telemetry.validate_publication", "validation", err)
 	}
 	var observation evidence.TelemetryIdentity
+	var probeDependencyKey string
+	var probeScopeKeys []string
 	if p.Sequence != 0 {
 		if err := json.Unmarshal(p.Observation, &observation); err != nil {
 			return empty, diagnostic.WithDetail("telemetry.decode_observation", "validation", "invalid typed telemetry observation", err)
@@ -41,7 +43,20 @@ func (s *Store) AcceptTelemetry(ctx context.Context, node string, p protocol.Tel
 		if observation.Node != node || observation.Epoch != s.epoch {
 			return empty, diagnostic.Known("telemetry.validate_observation_scope", "denied", ErrDenied)
 		}
-		if err := observation.ValidatePayload(p.Observation); err != nil {
+		var shapeErr error
+		if protocol.TelemetryKind(observation.Resource) == protocol.TelemetryProbe {
+			var sample evidence.ProbeEvidence
+			sample, shapeErr = evidence.DecodeProbeEvidence(p.Observation)
+			if shapeErr == nil {
+				probeScopeKeys = sample.Spec.Filters().Keys()
+				if sample.Spec.Dependency != nil {
+					probeDependencyKey = sample.Spec.Dependency.Key()
+				}
+			}
+		} else {
+			shapeErr = observation.ValidatePayload(p.Observation)
+		}
+		if err := shapeErr; err != nil {
 			return empty, diagnostic.WithDetail("telemetry.validate_observation", "validation", "invalid typed telemetry observation; inspect resource kind and acquisition fields", err)
 		}
 		// Do not use the stricter rate-qualification predicate here.
@@ -104,9 +119,9 @@ WHERE node=$1 AND epoch=$2 AND stream=$3 AND sequence=$4`, node, p.Epoch, p.Stre
 			// Stamp only first admission. A replay must never refresh
 			// the source-age bound, even after an uncertain ACK.
 			receiptClock := s.sourceClock.stamp(receiptClockScope(node, p.Epoch, observation.Resource, p.Stream, p.Sequence, p.PayloadSHA256)...)
-			if _, err = tx.Exec(ctx, `INSERT INTO telemetry_observations(node,epoch,stream,sequence,resource,started_at,observed_at,payload,payload_sha256,receipt_clock)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,''))`, node, p.Epoch, p.Stream, p.Sequence, observation.Resource,
-				observation.StartedAt, observation.ObservedAt, []byte(p.Observation), p.PayloadSHA256, receiptClock); err != nil {
+			if _, err = tx.Exec(ctx, `INSERT INTO telemetry_observations(node,epoch,stream,sequence,resource,started_at,observed_at,payload,payload_sha256,receipt_clock,probe_dependency_key,probe_scope_keys)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,''),NULLIF($11,''),$12)`, node, p.Epoch, p.Stream, p.Sequence, observation.Resource,
+				observation.StartedAt, observation.ObservedAt, []byte(p.Observation), p.PayloadSHA256, receiptClock, probeDependencyKey, probeScopeKeys); err != nil {
 				return empty, diagnostic.Wrap("telemetry.insert_observation", err)
 			}
 			accepted = p.Sequence

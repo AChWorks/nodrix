@@ -69,6 +69,13 @@ CREATE TABLE IF NOT EXISTS telemetry_observations (
 -- First acceptance elapsed-clock proof; old rows remain readable.
 ALTER TABLE telemetry_observations ADD COLUMN IF NOT EXISTS receipt_clock text;
 CREATE INDEX IF NOT EXISTS telemetry_resource_time ON telemetry_observations(node,epoch,resource,observed_at);
+-- Derived lookup projection only; retained bytes and their exact digest
+-- remain authoritative. Ordinary pruning removes the index entries too.
+ALTER TABLE telemetry_observations ADD COLUMN IF NOT EXISTS probe_dependency_key text;
+ALTER TABLE telemetry_observations ADD COLUMN IF NOT EXISTS probe_scope_keys text[];
+CREATE INDEX IF NOT EXISTS telemetry_probe_scope ON telemetry_observations(epoch,node,resource) WHERE resource LIKE 'probe:%';
+CREATE INDEX IF NOT EXISTS telemetry_probe_dependency ON telemetry_observations(epoch,probe_dependency_key,node,resource) WHERE probe_dependency_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS telemetry_probe_labels ON telemetry_observations USING gin(probe_scope_keys) WHERE probe_scope_keys IS NOT NULL;
 
 -- Additive history maintenance metadata. Do not prune stream identities:
 -- the accepted frontier remains authoritative even with no retained rows.

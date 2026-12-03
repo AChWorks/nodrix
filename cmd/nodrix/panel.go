@@ -143,6 +143,8 @@ func newPanelTemplate() (*template.Template, error) {
 		"capacity":         capacityValue,
 		"engine":           panelEngine,
 		"opID":             diagnostic.NewRequestID,
+		"elapsed":          func(ns int64) string { return time.Duration(ns).String() },
+		"doctorFields":     func() []string { return doctorIdentityFields },
 		"t":                panelText,
 		"status":           panelStatus,
 		"destinationLabel": panelDestinationLabel,
@@ -168,7 +170,7 @@ func newPanelTemplate() (*template.Template, error) {
 			return a.Intent.Multipart.Set.Count()
 		},
 	}
-	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/operations.html", "panel_assets/capabilities.html")
+	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/operations.html", "panel_assets/capabilities.html", "panel_assets/reachability.html")
 }
 
 func newPanel(ctx context.Context, c panelConfig, b *backupManager, target string) (http.Handler, error) {
