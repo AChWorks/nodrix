@@ -74,6 +74,52 @@ requirements.
   journal and optional spool bytes. It is not a complete host/engine backup.
   Do not restore a stale copy as an active writer after subsequent effects.
 
+### Backup files received from Telegram
+
+Telegram is optional off-host storage, not a restore interface. The default
+selected upload size is 45,000,000 bytes for each complete document. Smaller
+native ZIPs are sent unchanged; larger backups are sent as numbered ordinary
+ZIP envelopes containing portions of the same verified original archive.
+The native backup itself is unchanged and remains local. The configured
+`telegram.max_document_bytes` may select a different compatible document
+size and `telegram.part_bytes` an optional smaller multipart envelope size.
+The [public Bot API](https://core.telegram.org/bots/api#senddocument) currently
+supports uploads up to 50 MB; choose a compatible custom route if its actual
+capacity differs. These are transport choices, not an archive-size cap.
+No Local Bot API is required.
+
+If delivery is interrupted, the same logical operation retains independently
+acknowledged parts, known rejections and uncertain sends. The existing
+configured positive retry interval resumes known unfinished parts (including
+definitive 429 failures after retry-after), without replaying acknowledged
+parts. Other definitive failures may be explicitly resumed; reconcile an
+uncertain remote effect before a deliberate new send. An acknowledgement
+is not proof of future availability. Retention is independently configured.
+
+To recover, download the ordinary ZIP or all part ZIPs with your Telegram
+client or another trusted transfer, and copy them to private storage on the
+selected destination. A single ordinary ZIP goes directly to the existing
+plan command below. For a multipart set, choose a new output file and pass
+each downloaded ZIP independently (order and names do not matter):
+
+```sh
+nodrix recovery merge -archive "$NEW_BACKUP" \
+  -part "$PART_A" -part "$PART_B" -part "$PART_C"
+```
+
+Repeat `-part` for each selected file. An optional
+`-archive-sha256 DIGEST` checks independently retained original-archive
+identity. All parts describe the set, numeric position and payload digest;
+no external manifest, original catalog, Telegram access or bot token is
+required. Identical duplicates are recognized; missing, conflicting or
+corrupt parts cannot publish a partial native archive. A successful merge
+reports the exact reconstructed bytes and SHA-256 and verifies the ordinary
+native recovery archive before private no-replace publication. It does not
+restore or activate anything. Independently establish provenance; an embedded
+digest is not a signature. The parts and reconstructed ZIP contain sensitive
+plaintext, so protect them as backup material. Continue with the same
+`recovery plan` and `recovery apply` commands below.
+
 ## 2. Inspect and plan on the destination
 
 An offline inspection needs only the backup. It remains available for a

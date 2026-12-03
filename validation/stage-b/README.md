@@ -55,6 +55,29 @@ The optional private Controller configuration accepts an example (not a default 
 
 Optional delivery configuration example (illustrative, not a default or recommendation): `"backup_deliveries": [{"id":"telegram-destination-v1","schedule_id":"local","check_interval":"1m","retry_interval":"10m","timeout":"30m","telegram":{"bot_token":"123:example-placeholder","chat_id":"-100123"}}]`. Keep the configuration and resulting ordinary ZIP private; both may contain credentials. Optional `base_url`, `message_thread_id` and `direct_messages_topic_id` select the provider route/topic. An absent/null/empty delivery section means no automatic sends; invalid settings disable delivery orchestration without disabling local schedules. Use a fresh destination ID when changing the selected route. Plans bind only newly admitted scheduled backups; old or manually created archives can still be sent explicitly. Positive retry intervals opt into retries of known not-started and definitive API 429 attempts, never before the provider's retry-after. Ambiguous effects and other rejections need explicit reconciliation or resend. Catalog evidence retains separate plan and attempt attribution failures without masking valid backup or acknowledgement records. Local archive retention is independent. No minimum copy count, default deletion, encryption, or NODRIX file-size cap.
 
+Multipart transport uses the existing native catalog and Telegram executor.
+Default document and part size is 45,000,000 bytes. The optional
+`telegram.max_document_bytes` and `telegram.part_bytes` settings select a
+compatible document/part size; a standard upload above the selected document
+size automatically splits. No total backup-size or part-count quota is
+introduced. `recovery merge -archive NEW_ZIP -part ZIP [-part ZIP ...]`
+accepts operator-downloaded parts offline; `-archive-sha256 DIGEST` is
+optional independent identity evidence. Parts are ordinary Store ZIPs, each
+with set identity, range index and digest. The existing native verifier and
+private atomic publisher reconstruct the original ZIP, not a new restore
+format. The focused tests cover ordering, identical duplicates, missing/mixed/
+corrupt parts, expected digest, no-replace publication, cancellation, changed
+source, receipt-bound partial delivery, scheduled 429 resume, uncertain
+effects, contradictory acknowledgements and storage attribution. Run
+`bash validation/stage-b/multipart-recovery.sh` for the separate opt-in
+native PostgreSQL fixture: two isolated private socket-only clusters,
+24,000 synthetic 4 KiB payloads, actual native catalog backup above 90 MB,
+real local HTTP sendDocument fixture, three or more default-sized documents,
+provider disconnected and source archive absent during CLI merge, exact
+native restore and row-digest verification. The fixture owns its private
+clusters and cleans them after stopping. It does not use live Telegram,
+installed lab data, Agent ingestion or production resources.
+
 The internal `RetrieveTelegramBackup` consumer uses an independently configured source and selected file ID (or `TelegramFileFromDelivery` with a valid acknowledgement and exact receipt). It uses getFile and verified streaming publication to an explicitly selected private output, or an independently selected local copy when the Local Bot API returns an absolute path. No redirects, credential-bearing diagnostic text or archive-selected routing. A size/digest mismatch, invalid archive or existing output does not publish over an existing file; without expected digest the result is structural/observed identity only. See the [Bot API getFile contract](https://core.telegram.org/bots/api#getfile) and [Local Bot API capabilities](https://core.telegram.org/bots/api#using-a-local-bot-api-server) for current provider limits; a successful upload may exceed the public retrieval limit. Independently downloaded ordinary ZIPs remain usable. Default Go tests use loopback fixtures for selection, rate-limit retry, invalid/uncertain records, remote download failure, private publication and restore rebinding. The native recovery fixture includes configured schedule delivery with restart and receipt-bound retrieval followed by the existing native restore; it makes no live Telegram calls. This is software/fixture acceptance, not installed or production recovery qualification.
 
 `InspectBackupCatalog` combines metadata-only catalog usage and cross-backup delivery history, including last dated attempt and valid acknowledgement even when the local archive is missing, and explicit partial delivery evidence. `PreviewBackupRetention` reports only selection candidates, using explicit exclusive completion cutoff and/or maximum count (newest completed candidates first; zero is an explicit selection). Omitted criteria select nothing; either criterion may select an older candidate. It reports bytes of managed regular archive members, missing/unobserved members and other observed archives separately. A size-matching completed archive is not proven intact by this preview. No archive, journal, delivery record, unrelated file or database row is changed; logical bytes are not guaranteed reclaimed blocks. Both calls are internal management primitives; preview alone never authorizes deletion.

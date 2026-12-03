@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/recovery"
 )
 
 const (
@@ -30,6 +31,7 @@ type BackupDeliveryIntent struct {
 	At          time.Time                   `json:"at"`
 	Artifact    BackupArtifact              `json:"artifact"`
 	Destination TelegramDestinationEvidence `json:"destination"`
+	Multipart   *recovery.PartPlan          `json:"multipart,omitempty"`
 }
 type BackupDeliveryCompletion struct {
 	ID         string                   `json:"id"`
@@ -51,9 +53,13 @@ type BackupDeliveryEntry struct {
 	RecordFailure    *BackupFailure            `json:"record_failure,omitempty"`
 	Selection        *BackupDeliverySelection  `json:"selection,omitempty"`
 	SelectionFailure *BackupFailure            `json:"selection_failure,omitempty"`
+	Parts            []MultipartPartDelivery   `json:"parts,omitempty"`
+	DeliveredParts   uint64                    `json:"delivered_parts,omitempty"`
 	// Immediate executor evidence only if record publication failed.
 	// An acknowledged remote send may otherwise be unrecoverable.
 	ObservedCompletion *BackupDeliveryCompletion `json:"observed_completion,omitempty"`
+	// Immediate per-part result if publication failed; never a durable receipt.
+	ObservedPart *MultipartPartDelivery `json:"observed_part,omitempty"`
 }
 type BackupDeliveries struct {
 	Attempts        []BackupDeliveryEntry `json:"attempts"`
@@ -67,10 +73,12 @@ func deliveryInvalid(message string) error {
 // DeliverCatalogBackup is an explicit attempt to deliver an independently
 // selected catalog artifact to an independently configured Telegram bot/chat.
 // It records intent before remote effect, verifies the exact opened ZIP,
-// streams it unchanged, and records the actual receipt or uncertainty.
+// streams it unchanged when it fits the selected document size, or sends
+// verified ZIP parts, and records each actual receipt or uncertainty.
 // It never retries, deletes or changes the local backup. A deliberate retry
 // is another attempt with fresh independently supplied configuration;
 // an uncertain prior attempt may already have delivered a document.
+// ResumeMultipartBackupDelivery continues a known incomplete multipart set.
 // Other recovery operations do not imply delivery; the separately
 // configured schedule worker uses the same internal executor.
 func DeliverCatalogBackup(ctx context.Context, catalog, backupID string, d TelegramBackupDestination, client *http.Client) (BackupDeliveryEntry, error) {
@@ -113,6 +121,8 @@ func deliverCatalogBackup(ctx context.Context, catalog, backupID string, d Teleg
 		}
 	}
 	result := telegramDeliveryResult{State: DeliveryNotStarted}
+	multipartStarted := false
+	var multipartObservation multipartExecutionObservation
 	executionErr := func() error {
 		endpoint, destination, err := telegramRequestDestination(d)
 		if err != nil {
@@ -128,12 +138,37 @@ func deliverCatalogBackup(ctx context.Context, catalog, backupID string, d Teleg
 			return deliveryInvalid("scheduled delivery selection or artifact changed before admission")
 		}
 		intent := BackupDeliveryIntent{ID: id, BackupID: backupID, At: time.Now().UTC(), Artifact: artifact, Destination: destination}
+		upload, partBytes, err := telegramMultipartSizes(d)
+		if err != nil {
+			return err
+		}
+		if artifact.Bytes > upload {
+			lock, err := lockMultipart(backup)
+			if err != nil {
+				return err
+			}
+			defer lock.Close()
+			plan, err := recovery.PlanParts(ctx, f, artifact.Bytes, artifact.SHA256, partBytes)
+			if err != nil {
+				return err
+			}
+			intent.Multipart = &plan
+			multipartStarted = true
+			if err := j.publish(deliveryIntentMember, intent); err != nil {
+				return err
+			}
+			multipartObservation, err = runMultipartDelivery(ctx, j, readBackupDelivery(j.root, backupID, id), f, endpoint, client)
+			return err
+		}
 		if err := j.publish(deliveryIntentMember, intent); err != nil {
 			return err
 		}
 		result, err = sendTelegramBackup(ctx, client, endpoint, destination, f, artifact, "nodrix-"+backupID+".zip")
 		return err
 	}()
+	if multipartStarted {
+		return multipartObservation.apply(readBackupDelivery(j.root, backupID, id)), executionErr
+	}
 	completion := BackupDeliveryCompletion{ID: id, At: time.Now().UTC(), State: result.State, HTTPStatus: result.HTTPStatus,
 		ErrorCode: result.ErrorCode, RetryAfter: result.RetryAfter, Receipt: result.Receipt, Failure: backupFailure(executionErr)}
 	recordErr := j.publish(recoveryOperationResult, completion)
@@ -149,10 +184,10 @@ func deliverCatalogBackup(ctx context.Context, catalog, backupID string, d Teleg
 
 func validDeliveryIntent(i BackupDeliveryIntent, backupID, id string) bool {
 	return i.ID == id && i.BackupID == backupID && !i.At.IsZero() && validBackupArtifact(&i.Artifact) &&
-		i.Destination.Server != "" && i.Destination.ChatID != ""
+		i.Destination.Server != "" && i.Destination.ChatID != "" && (i.Multipart == nil || validMultipartIntent(&i))
 }
 func validDeliveryCompletion(c BackupDeliveryCompletion, id string, i *BackupDeliveryIntent) bool {
-	if c.ID != id || c.At.IsZero() || (c.Failure != nil && c.Failure.Class == "") || (c.RetryAfter != nil && *c.RetryAfter < 0) {
+	if (i != nil && i.Multipart != nil) || c.ID != id || c.At.IsZero() || (c.Failure != nil && c.Failure.Class == "") || (c.RetryAfter != nil && *c.RetryAfter < 0) {
 		return false
 	}
 	switch c.State {
@@ -221,6 +256,9 @@ func readBackupDelivery(root *os.Root, backupID, id string) (e BackupDeliveryEnt
 	}
 	if completionErr != nil {
 		return invalid(completionErr)
+	}
+	if e.Intent != nil && e.Intent.Multipart != nil {
+		return readMultipartDelivery(root, e, complete)
 	}
 	if !complete {
 		return e

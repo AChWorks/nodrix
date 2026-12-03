@@ -24,6 +24,8 @@ func parseBackupDeliveryPolicies(raw json.RawMessage, schedules []controller.Bac
 		Telegram      struct {
 			BaseURL               string `json:"base_url,omitempty"`
 			BotToken              string `json:"bot_token"`
+			MaxDocumentBytes      uint64 `json:"max_document_bytes,omitempty"`
+			PartBytes             uint64 `json:"part_bytes,omitempty"`
 			ChatID                string `json:"chat_id"`
 			MessageThreadID       *int64 `json:"message_thread_id,omitempty"`
 			DirectMessagesTopicID *int64 `json:"direct_messages_topic_id,omitempty"`
@@ -46,6 +48,7 @@ func parseBackupDeliveryPolicies(raw json.RawMessage, schedules []controller.Bac
 			CheckInterval: time.Duration(c.CheckInterval), RetryInterval: time.Duration(c.RetryInterval), Timeout: time.Duration(c.Timeout),
 			Destination: controller.TelegramBackupDestination{
 				BaseURL: c.Telegram.BaseURL, BotToken: c.Telegram.BotToken, ChatID: c.Telegram.ChatID,
+				MaxDocumentBytes: c.Telegram.MaxDocumentBytes, PartBytes: c.Telegram.PartBytes,
 				MessageThreadID: c.Telegram.MessageThreadID, DirectMessagesTopicID: c.Telegram.DirectMessagesTopicID,
 			}}
 		if _, err := p.Selection(); err != nil {
