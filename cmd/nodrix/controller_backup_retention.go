@@ -16,6 +16,7 @@ func parseBackupRetention(raw json.RawMessage) ([]controller.BackupRetentionPoli
 		return nil, nil
 	}
 	var configs []struct {
+		Paused        bool      `json:"paused,omitempty"`
 		ID            string    `json:"id"`
 		Catalog       string    `json:"catalog"`
 		SweepInterval duration  `json:"sweep_interval"`
@@ -29,7 +30,7 @@ func parseBackupRetention(raw json.RawMessage) ([]controller.BackupRetentionPoli
 	out := make([]controller.BackupRetentionPolicy, 0, len(configs))
 	ids := make(map[string]bool, len(configs))
 	for _, c := range configs {
-		p := controller.BackupRetentionPolicy{ID: c.ID, Catalog: c.Catalog, SweepInterval: time.Duration(c.SweepInterval), Timeout: time.Duration(c.Timeout), MaxArtifacts: c.MaxArtifacts}
+		p := controller.BackupRetentionPolicy{Paused: c.Paused, ID: c.ID, Catalog: c.Catalog, SweepInterval: time.Duration(c.SweepInterval), Timeout: time.Duration(c.Timeout), MaxArtifacts: c.MaxArtifacts}
 		if c.MaxAge != nil {
 			age := time.Duration(*c.MaxAge)
 			p.MaxAge = &age

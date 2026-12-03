@@ -59,6 +59,7 @@ type BackupDeliveryPolicy struct {
 	ID, ScheduleID, Catalog               string
 	Destination                           TelegramBackupDestination `json:"-"`
 	CheckInterval, RetryInterval, Timeout time.Duration
+	Paused                                bool
 }
 
 func (p BackupDeliveryPolicy) Selection() (BackupDeliverySelection, error) {
@@ -172,6 +173,9 @@ func scheduledDeliveryDue(attempts []BackupDeliveryEntry, selection BackupDelive
 // protected catalog and independent caller remain responsible for exclusive
 // orchestration across processes and explicit simultaneous manual sends.
 func sweepScheduledBackupDelivery(ctx context.Context, p BackupDeliveryPolicy, selection BackupDeliverySelection, client *http.Client) error {
+	return sweepScheduledBackupDeliveryUntil(ctx, ctx, p, selection, client)
+}
+func sweepScheduledBackupDeliveryUntil(ctx, stop context.Context, p BackupDeliveryPolicy, selection BackupDeliverySelection, client *http.Client) error {
 	catalog, err := ListBackupCatalog(ctx, p.Catalog)
 	if err != nil {
 		return err
@@ -202,7 +206,7 @@ func sweepScheduledBackupDelivery(ctx context.Context, p BackupDeliveryPolicy, s
 	}
 	// The catalog orders newest first. Deliver older pending selections
 	// first; no fixed cap or repeated catch-up for unselected old backups.
-	for i := len(candidates) - 1; i >= 0 && ctx.Err() == nil; i-- {
+	for i := len(candidates) - 1; i >= 0 && ctx.Err() == nil && stop.Err() == nil; i-- {
 		b := candidates[i]
 		attemptCtx := ctx
 		cancel := func() {}
@@ -224,6 +228,10 @@ func sweepScheduledBackupDelivery(ctx context.Context, p BackupDeliveryPolicy, s
 		if !due {
 			cancel()
 			continue
+		}
+		if stop.Err() != nil {
+			cancel()
+			break
 		}
 		admission := &scheduledDeliveryAdmission{Selection: selection, ScheduleID: p.ScheduleID, Artifact: *b.Completion.Artifact}
 		var a BackupDeliveryEntry
@@ -258,16 +266,22 @@ func sweepScheduledBackupDelivery(ctx context.Context, p BackupDeliveryPolicy, s
 }
 
 func RunBackupDeliveryPolicy(ctx context.Context, p BackupDeliveryPolicy, client *http.Client) {
+	RunBackupDeliveryPolicyUntil(ctx, ctx, p, client)
+}
+func RunBackupDeliveryPolicyUntil(ctx, stop context.Context, p BackupDeliveryPolicy, client *http.Client) {
+	if p.Paused {
+		return
+	}
 	selection, err := p.Selection()
 	if err != nil {
 		slog.WarnContext(ctx, "backup delivery policy disabled", "error", err.Error())
 		return
 	}
-	for ctx.Err() == nil {
-		if err := sweepScheduledBackupDelivery(ctx, p, selection, client); err != nil && ctx.Err() == nil {
+	for ctx.Err() == nil && stop.Err() == nil {
+		if err := sweepScheduledBackupDeliveryUntil(ctx, stop, p, selection, client); err != nil && ctx.Err() == nil {
 			slog.WarnContext(ctx, "backup delivery sweep failed", append([]any{"policy", p.ID}, diagnostic.Describe(err).Attrs()...)...)
 		}
-		if !backupScheduleWait(ctx, p.CheckInterval) {
+		if !backupScheduleWait(stop, p.CheckInterval) {
 			return
 		}
 	}

@@ -1,0 +1,472 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/AChWorks/nodrix/internal/recovery"
+	"github.com/alexedwards/argon2id"
+	"github.com/jackc/pgx/v5"
+)
+
+const panelTestPassword = "synthetic-panel-test-password-only"
+
+func panelTestConfig(t *testing.T, root string) panelConfig {
+	t.Helper()
+	hash, e := argon2id.CreateHash(panelTestPassword, argon2id.DefaultParams)
+	if e != nil {
+		t.Fatal(e)
+	}
+	c := panelConfig{Listen: "127.0.0.1:7788", State: filepath.Join(root, "state"), Catalog: filepath.Join(root, "catalog"), Owner: "fixture-owner", PasswordHash: hash}
+	if e = panelPrivateDir(c.State, true); e != nil {
+		t.Fatal(e)
+	}
+	if e = panelCatalogDir(c.Catalog, true); e != nil {
+		t.Fatal(e)
+	}
+	return c
+}
+
+type panelTestClient struct {
+	t      *testing.T
+	server *httptest.Server
+	client *http.Client
+	csrf   string
+}
+
+func openPanelTestClient(t *testing.T, ctx context.Context, c panelConfig, b *backupManager, target string) *panelTestClient {
+	t.Helper()
+	h, e := newPanel(ctx, c, b, target)
+	if e != nil {
+		t.Fatal(e)
+	}
+	server := httptest.NewServer(h)
+	t.Cleanup(server.Close)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	client := server.Client()
+	client.Jar = jar
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	p := &panelTestClient{t: t, server: server, client: client}
+	return p
+}
+func (p *panelTestClient) request(method, path, ct string, body io.Reader, want int) ([]byte, string, http.Header) {
+	p.t.Helper()
+	req, e := http.NewRequest(method, p.server.URL+path, body)
+	if e != nil {
+		p.t.Fatal(e)
+	}
+	if ct != "" {
+		req.Header.Set("Content-Type", ct)
+	}
+	resp, e := p.client.Do(req)
+	if e != nil {
+		p.t.Fatal(e)
+	}
+	defer resp.Body.Close()
+	raw, e := io.ReadAll(resp.Body)
+	if e != nil {
+		p.t.Fatal(e)
+	}
+	if resp.StatusCode != want {
+		// Test data is synthetic; don't dump HTML which might contain a
+		// session confirmation or protected configuration.
+		p.t.Fatalf("%s %s: got %d want %d", method, path, resp.StatusCode, want)
+	}
+	return raw, resp.Header.Get("Location"), resp.Header
+}
+func (p *panelTestClient) get(path string, want int) []byte {
+	raw, _, _ := p.request("GET", path, "", nil, want)
+	return raw
+}
+func (p *panelTestClient) post(path string, values url.Values, want int) ([]byte, string) {
+	if values == nil {
+		values = url.Values{}
+	}
+	values.Set("csrf", p.csrf)
+	raw, loc, _ := p.request("POST", path, "application/x-www-form-urlencoded", strings.NewReader(values.Encode()), want)
+	return raw, loc
+}
+func (p *panelTestClient) login() {
+	p.t.Helper()
+	_, loc := p.post("/login", url.Values{"owner": {"fixture-owner"}, "password": {panelTestPassword}}, 303)
+	if loc != "/" {
+		p.t.Fatal("login redirect", loc)
+	}
+	raw := p.get("/restore", 200)
+	m := regexp.MustCompile(`name="csrf" value="([^"]+)"`).FindSubmatch(raw)
+	if len(m) != 2 {
+		p.t.Fatal("missing CSRF")
+	}
+	p.csrf = string(m[1])
+}
+func (p *panelTestClient) upload(paths []string, kind string, want int) ([]byte, string) {
+	p.t.Helper()
+	var b bytes.Buffer
+	m := multipart.NewWriter(&b)
+	_ = m.WriteField("csrf", p.csrf)
+	_ = m.WriteField("kind", kind)
+	for _, path := range paths {
+		part, e := m.CreateFormFile("files", filepath.Base(path))
+		if e != nil {
+			p.t.Fatal(e)
+		}
+		f, e := os.Open(path)
+		if e != nil {
+			p.t.Fatal(e)
+		}
+		_, e = io.Copy(part, f)
+		f.Close()
+		if e != nil {
+			p.t.Fatal(e)
+		}
+	}
+	if e := m.Close(); e != nil {
+		p.t.Fatal(e)
+	}
+	raw, loc, _ := p.request("POST", "/restore/import", m.FormDataContentType(), &b, want)
+	return raw, loc
+}
+func requirePanelText(t *testing.T, raw []byte, text string) {
+	t.Helper()
+	if !bytes.Contains(raw, []byte(text)) {
+		t.Fatalf("missing rendered text %q", text)
+	}
+}
+func TestPanelSessionAndOfflineImport(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	c := panelTestConfig(t, root)
+	p := openPanelTestClient(t, ctx, c, nil, "")
+	p.get("/backups", 303)
+	_, _ = p.post("/restore/import", url.Values{"paths": {"/not-a-real-path"}}, 401)
+	raw := p.get("/login?lang=fa", 200)
+	requirePanelText(t, raw, `lang="fa" dir="rtl"`)
+	requirePanelText(t, raw, "ورود")
+	if bytes.Contains(raw, []byte(c.PasswordHash)) {
+		t.Fatal("password hash rendered")
+	}
+	_, _ = p.post("/login", url.Values{"owner": {"fixture-owner"}, "password": {"wrong"}}, 401)
+	p.login()
+	for _, path := range []string{"/backups", "/restore", "/storage", "/settings"} {
+		raw := p.get(path+"?lang=en", 200)
+		requirePanelText(t, raw, `</html>`)
+		if bytes.Contains(raw, []byte(c.PasswordHash)) {
+			t.Fatal("password hash rendered")
+		}
+		raw = p.get(path+"?lang=fa", 200)
+		requirePanelText(t, raw, `lang="fa" dir="rtl"`)
+	}
+	// Denied CSRF and cross-origin requests must not create import state.
+	bad := url.Values{"csrf": {"wrong"}, "kind": {"ordinary"}, "paths": {"/nonexistent"}}
+	p.request("POST", "/restore/import", "application/x-www-form-urlencoded", strings.NewReader(bad.Encode()), 403)
+	req, _ := http.NewRequest("POST", p.server.URL+"/logout", strings.NewReader("csrf="+p.csrf))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", "https://unrelated.invalid")
+	resp, e := p.client.Do(req)
+	if e != nil {
+		t.Fatal(e)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 403 {
+		t.Fatal("cross-origin action accepted")
+	}
+	archive := writeReconciliationFixture(t, root, recoveryRuntimeMaterial(t, root, "reconciliation-fixture", "synthetic-private-connection"))
+	badFile := filepath.Join(root, "invalid.zip")
+	if e := os.WriteFile(badFile, []byte("bad ZIP"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	p.upload([]string{badFile}, "ordinary", 422)
+	_, loc := p.upload([]string{archive}, "ordinary", 303)
+	if !strings.HasPrefix(loc, "/restore/") {
+		t.Fatal("import locator", loc)
+	}
+	raw = p.get(loc+"?lang=en", 200)
+	requirePanelText(t, raw, "Imported archive")
+	if bytes.Contains(raw, []byte("synthetic-private-connection")) {
+		t.Fatal("source credentials rendered")
+	}
+	original, e := os.ReadFile(archive)
+	if e != nil {
+		t.Fatal(e)
+	}
+	id := strings.TrimPrefix(loc, "/restore/")
+	stored, e := os.ReadFile(filepath.Join(c.State, "restore-"+id, "archive.zip"))
+	if e != nil || !bytes.Equal(stored, original) {
+		t.Fatal("imported bytes mismatch")
+	}
+	// Real ZIP envelopes, reorder and duplicate, plus missing part.
+	f, e := os.Open(archive)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer f.Close()
+	sum := sha256.Sum256(original)
+	// This deliberately small synthetic route exercises UI import; the
+	// accepted real >50 MB native fixture is not repeated.
+	max := uint64(1600)
+	plan, e := recovery.PlanParts(ctx, f, uint64(len(original)), hex.EncodeToString(sum[:]), max)
+	if e != nil {
+		t.Fatal(diagnostic.Describe(e))
+	}
+	var parts []string
+	for i := uint64(0); i < plan.Set.Count(); i++ {
+		path := filepath.Join(root, fmt.Sprintf("part-%d.zip", i))
+		out, e := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if e != nil {
+			t.Fatal(e)
+		}
+		_, e = recovery.WritePart(ctx, f, out, plan, i)
+		out.Close()
+		if e != nil {
+			t.Fatal(diagnostic.Describe(e))
+		}
+		parts = append(parts, path)
+	}
+	if len(parts) < 2 {
+		t.Fatal("fixture should exercise multiple parts")
+	}
+	p.upload(parts[:len(parts)-1], "multipart", 422)
+	for i, j := 0, len(parts)-1; i < j; i, j = i+1, j-1 {
+		parts[i], parts[j] = parts[j], parts[i]
+	}
+	_, loc = p.upload(append(parts, parts[0]), "multipart", 303)
+	id = strings.TrimPrefix(loc, "/restore/")
+	stored, e = os.ReadFile(filepath.Join(c.State, "restore-"+id, "archive.zip"))
+	if e != nil || !bytes.Equal(stored, original) {
+		t.Fatal("multipart reconstructed bytes mismatch")
+	}
+	_, _ = p.post("/logout", nil, 303)
+	p.get("/restore", 303)
+}
+
+func TestPanelEndpointAndSettingsConflict(t *testing.T) {
+	root := t.TempDir()
+	c := panelTestConfig(t, root)
+	l, e := net.Listen("tcp", "127.0.0.1:0")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer l.Close()
+	c.Listen = l.Addr().String()
+	if other, e := panelListener(c); e == nil {
+		other.Close()
+		t.Fatal("port collision accepted")
+	}
+	path := filepath.Join(root, "controller.json")
+	old := []byte("old\n")
+	next := []byte("new\n")
+	if e := os.WriteFile(path, old, 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e := replacePanelSettings(path, []byte("different"), next); e == nil {
+		t.Fatal("stale config replaced")
+	}
+	if e := replacePanelSettings(path, old, next); e != nil {
+		t.Fatal(e)
+	}
+	b, e := os.ReadFile(path)
+	if e != nil || !bytes.Equal(b, next) {
+		t.Fatal("configuration replacement mismatch")
+	}
+	c.PublicURL = "https://panel.example.invalid"
+	c.Listen = "0.0.0.0:7788"
+	if e = c.validate(); e == nil {
+		t.Fatal("unprotected remote ingress accepted")
+	}
+	c.TrustedIngress = []string{"192.0.2.0/24"}
+	if e = c.validate(); e != nil {
+		t.Fatal(diagnostic.Describe(e))
+	}
+	h, e := newPanel(context.Background(), c, nil, "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	req := httptest.NewRequest("GET", "https://panel.example.invalid/login", nil)
+	req.TLS = nil
+	req.RemoteAddr = "198.51.100.10:1234"
+	req.Header.Set("X-Forwarded-Proto", "https")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != 400 {
+		t.Fatal("untrusted ingress accepted", w.Code)
+	}
+	req.RemoteAddr = "192.0.2.10:1234"
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != 200 {
+		t.Fatal("trusted ingress failed", w.Code)
+	}
+}
+
+// Dedicated two-cluster native HTTP acceptance. No real provider or installed
+// lab VM is involved; the fixture's synthetic rows are not live telemetry.
+func TestNativePanelManagement(t *testing.T) {
+	root := os.Getenv("NODRIX_PANEL_FIXTURE")
+	if root == "" {
+		t.Skip("requires validation/stage-b/panel-management.sh")
+	}
+	if !filepath.IsAbs(root) || !strings.HasPrefix(filepath.Base(root), "nodrix-panel-") {
+		t.Fatal("select private panel fixture")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	dsn := func(side string) string {
+		q := url.Values{"host": {filepath.Join(root, side, "sock")}, "sslmode": {"disable"}}
+		return "postgresql://fixture_app@/nodrix_panel_" + side + "?" + q.Encode()
+	}
+	const epoch = "panel-fixture"
+	for _, side := range []string{"source", "target"} {
+		dir := filepath.Join(root, side+"-config")
+		if e := os.Mkdir(dir, 0700); e != nil {
+			t.Fatal(e)
+		}
+		installRecoveryRuntimeMaterial(t, dir, recoveryRuntimeMaterial(t, dir, epoch, dsn(side)))
+	}
+	sourcePath := filepath.Join(root, "source-config", "controller.json")
+	targetPath := filepath.Join(root, "target-config", "controller.json")
+	r, e := openControllerRuntime(ctx, sourcePath)
+	if e != nil {
+		t.Fatal(diagnostic.Describe(e))
+	}
+	defer r.store.Close()
+	if e = r.store.Register(ctx, protocol.NodeRegistration{Node: "fixture-node", CertificateSHA256: strings.Repeat("a", 64), JoinSHA256: strings.Repeat("b", 64), ExpiresAt: time.Now().Add(time.Hour).Format(time.RFC3339)}); e != nil {
+		t.Fatal(diagnostic.Describe(e))
+	}
+	c := panelTestConfig(t, root)
+	manager := newBackupManager(r, sourcePath)
+	runCtx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); manager.run(runCtx) }()
+	defer func() { stop(); <-done }()
+	<-manager.ready
+	p := openPanelTestClient(t, ctx, c, manager, "")
+	p.login()
+	g, _ := manager.snapshot()
+	_, _ = p.post("/schedules", url.Values{"revision": {g.revision}, "catalog_path": {c.Catalog}, "interval": {"24h"}, "scope": {"full_database"}, "paused": {"yes"}}, 303)
+	g, _ = manager.snapshot()
+	if len(g.schedules) != 1 || !g.schedules[0].Paused {
+		t.Fatal("schedule effective state not applied")
+	}
+	_, _ = p.post("/schedules", url.Values{"revision": {"stale"}, "catalog_path": {c.Catalog}, "interval": {"1h"}}, 422)
+	p.get("/schedules?lang=fa", 200)
+	p.get("/storage", 200)
+	sum := sha256.Sum256([]byte(c.Catalog))
+	catalog := hex.EncodeToString(sum[:])
+	_, loc := p.post("/backups/create", url.Values{"catalog": {catalog}, "scope": {"full_database"}}, 303)
+	raw := p.get(loc+"&lang=en", 200)
+	requirePanelText(t, raw, "Verify &amp; download")
+	u, e := url.Parse(loc)
+	if e != nil {
+		t.Fatal(e)
+	}
+	download, _, headers := p.request("GET", u.Path+"/download?"+u.RawQuery, "", nil, 200)
+	if headers.Get("Content-Type") != "application/zip" {
+		t.Fatal("download content type")
+	}
+	backupPath := filepath.Join(root, "downloaded.zip")
+	if e = os.WriteFile(backupPath, download, 0600); e != nil {
+		t.Fatal(e)
+	}
+	// Verify saved effective configuration is what the native archive
+	// captured, including the just-applied paused schedule.
+	_, material, e := recovery.InspectMaterial(ctx, backupPath)
+	if e != nil {
+		t.Fatal(diagnostic.Describe(e))
+	}
+	actual, e := os.ReadFile(sourcePath)
+	if e != nil || !bytes.Equal(material.Config, actual) {
+		t.Fatal("snapshot config generation differs from saved config")
+	}
+	// Explicitly select a local synthetic provider, never Telegram.
+	var sent atomic.Int64
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		m, e := r.MultipartReader()
+		if e != nil {
+			w.WriteHeader(400)
+			return
+		}
+		var size int64
+		for {
+			part, e := m.NextPart()
+			if e == io.EOF {
+				break
+			}
+			if e != nil {
+				w.WriteHeader(400)
+				return
+			}
+			n, _ := io.Copy(io.Discard, part)
+			if part.FormName() == "document" {
+				size = n
+			}
+			part.Close()
+		}
+		messageID := sent.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"ok":true,"result":{"message_id":%d,"chat":{"id":12345},"document":{"file_id":"synthetic-file","file_unique_id":"synthetic-unique","file_size":%d}}}`, messageID, size)
+	}))
+	defer provider.Close()
+	g, _ = manager.snapshot()
+	_, _ = p.post("/destinations", url.Values{"revision": {g.revision}, "schedule": {g.schedules[0].ID}, "chat": {"12345"}, "token": {"123:synthetic-test-token"}, "base_url": {provider.URL}, "check": {"1h"}, "paused": {"yes"}}, 303)
+	g, _ = manager.snapshot()
+	if sent.Load() != 0 || len(g.deliveries) != 1 {
+		t.Fatal("inspection/configuration sent unexpectedly")
+	}
+	_, _ = p.post(u.Path+"/deliver", url.Values{"catalog": {catalog}, "destination": {g.deliveries[0].ID}, "confirm": {"yes"}}, 303)
+	if sent.Load() != 1 {
+		t.Fatal("explicit fixture delivery did not send exactly once", sent.Load())
+	}
+	raw = p.get(loc, 200)
+	if bytes.Contains(raw, []byte("synthetic-test-token")) {
+		t.Fatal("token rendered")
+	}
+	stop()
+	<-done
+	// Close the original Store. The destination panel does not open the
+	// original DB or use Telegram to import/restore the downloaded ZIP.
+	r.store.Close()
+	offline := openPanelTestClient(t, ctx, c, nil, targetPath)
+	offline.login()
+	_, importLoc := offline.upload([]string{backupPath}, "ordinary", 303)
+	_, planLoc := offline.post(importLoc+"/plan", url.Values{"target": {targetPath}}, 303)
+	raw = offline.get(planLoc+"?lang=fa", 200)
+	requirePanelText(t, raw, "بازبینی برنامه بازیابی")
+	_, _ = offline.post(planLoc+"/apply", url.Values{"action": {"apply"}, "confirm": {"yes"}}, 303)
+	raw = offline.get(planLoc+"?lang=en", 200)
+	requirePanelText(t, raw, "Restored identity verified")
+	requirePanelText(t, raw, "Prepared")
+	db, e := pgx.Connect(ctx, dsn("target"))
+	if e != nil {
+		t.Fatal(diagnostic.Describe(e))
+	}
+	defer db.Close(context.Background())
+	var nodes int
+	if e = db.QueryRow(ctx, "SELECT count(*) FROM public.nodes WHERE id='fixture-node'").Scan(&nodes); e != nil || nodes != 1 {
+		t.Fatal("restored native rows", nodes, diagnostic.Describe(e))
+	}
+	// Reopen read-only status; no blind reexecution of a completed restore.
+	_, _ = offline.post(planLoc+"/apply", url.Values{"action": {"apply"}, "confirm": {"yes"}}, 422)
+	t.Logf("PANEL_NATIVE_OK backup_bytes=%d restored_nodes=%d fixture_messages=%d", len(download), nodes, sent.Load())
+}

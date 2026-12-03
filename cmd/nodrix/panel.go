@@ -1,0 +1,773 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"embed"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"html/template"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/recovery"
+	"github.com/alexedwards/argon2id"
+)
+
+//go:embed panel_assets/*
+var panelAssets embed.FS
+
+type panelSession struct {
+	CSRF    string
+	Expires time.Time
+}
+
+type panelCatalogChoice struct{ ID, Path string }
+
+type panelScheduleView struct {
+	ID, Catalog, Interval, Timeout, Scope string
+	Paused                                bool
+}
+type panelDestinationView struct {
+	ID, Schedule, Chat, Server, Check, Retry, Timeout string
+	PartBytes, MaxBytes                               uint64
+	Thread, Topic                                     *int64
+	Paused                                            bool
+}
+type panelRetentionView struct {
+	ID, Catalog, Interval, Timeout, Age string
+	Count                               *int
+	Paused                              bool
+}
+type panelPage struct {
+	CatalogPath                                            string
+	NewSchedule                                            panelScheduleView
+	NewDestination                                         panelDestinationView
+	NewRetention                                           panelRetentionView
+	Lang, Dir, Page, CSRF, Owner, Notice, Error, RequestID string
+	Offline                                                bool
+	Catalogs                                               []panelCatalogChoice
+	Catalog                                                string
+	CatalogObserved                                        bool
+	Overview                                               controller.BackupCatalogOverview
+	Backup                                                 *controller.BackupEntry
+	Deliveries                                             []controller.BackupDeliveryEntry
+	Schedules                                              []panelScheduleView
+	Destinations                                           []panelDestinationView
+	Retention                                              []panelRetentionView
+	Revision                                               string
+	Applying                                               bool
+	SettingsErrors                                         []string
+	ConfigWritable                                         bool
+	ConfigError                                            string
+	DatabaseStorage                                        *controller.ControllerStorageUsage
+	BackupStorage                                          *controller.BackupStorageUsage
+	RetentionPreview                                       *controller.BackupRetentionPreview
+	Imports                                                []panelImport
+	Import                                                 *panelImport
+	Plans                                                  []panelPlanSummary
+	Plan                                                   *operatorRecoveryPlan
+	PlanID, TargetConfig                                   string
+	Report                                                 *recoveryReconciliation
+	RecordPresent                                          bool
+	Restore                                                *controller.RestoreOperation
+	Writer                                                 *controller.RecoveryWriterStatus
+	Endpoint, Listen, TLSMode                              string
+	SelectedTarget                                         string
+}
+
+type panel struct {
+	loginSlots chan struct{}
+	ctx        context.Context
+	cfg        panelConfig
+	backup     *backupManager
+	target     string
+	template   *template.Template
+	mux        *http.ServeMux
+	mu         sync.Mutex
+	sessions   map[[32]byte]panelSession
+	lifetime   time.Duration
+	secure     bool
+}
+
+func newPanel(ctx context.Context, c panelConfig, b *backupManager, target string) (http.Handler, error) {
+	life, err := c.lifetime()
+	if err != nil {
+		return nil, err
+	}
+	funcs := template.FuncMap{
+		"dict": func(values ...any) map[string]any {
+			m := map[string]any{}
+			for i := 0; i+1 < len(values); i += 2 {
+				m[values[i].(string)] = values[i+1]
+			}
+			return m
+		},
+
+		"t":      panelText,
+		"status": panelStatus,
+		"bytes":  panelBytes,
+		"date": func(t time.Time) string {
+			if t.IsZero() {
+				return "—"
+			}
+			return t.UTC().Format("2006-01-02 15:04:05 UTC")
+		},
+		"scope": func(lang, scope string) string {
+			if scope == string(recovery.WithoutTelemetryHistory) {
+				return panelText(lang, "compact")
+			}
+			return panelText(lang, "full")
+		},
+		"partCount": func(a controller.BackupDeliveryEntry) uint64 {
+			if a.Intent == nil || a.Intent.Multipart == nil {
+				return 0
+			}
+			return a.Intent.Multipart.Set.Count()
+		},
+	}
+	t, err := template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html")
+	if err != nil {
+		return nil, diagnostic.Wrap("panel.template", err)
+	}
+	p := &panel{ctx: ctx, cfg: c, backup: b, target: target, template: t, mux: http.NewServeMux(), sessions: make(map[[32]byte]panelSession), lifetime: life, secure: c.Cert != "" || c.ACMEDomain != ""}
+	workers := c.LoginWorkers
+	if workers == 0 {
+		workers = 2
+	}
+	p.loginSlots = make(chan struct{}, workers)
+	origin, _ := c.origin()
+	directTLS := c.Cert != "" || c.ACMEDomain != ""
+	var trusted []*net.IPNet
+	for _, raw := range c.TrustedIngress {
+		_, network, e := net.ParseCIDR(raw)
+		if e != nil {
+			return nil, panelError("ingress", "Invalid trusted ingress network.")
+		}
+		trusted = append(trusted, network)
+	}
+
+	if origin != nil && origin.Scheme == "https" {
+		p.secure = true
+	}
+	p.mux.HandleFunc("GET /{$}", p.home)
+	p.mux.HandleFunc("GET /login", p.loginPage)
+	p.mux.HandleFunc("POST /login", p.login)
+	p.mux.HandleFunc("POST /logout", p.withOwner(p.logout))
+	p.mux.HandleFunc("GET /assets/panel.css", p.asset("panel.css", "text/css; charset=utf-8"))
+	p.mux.HandleFunc("GET /assets/panel.js", p.asset("panel.js", "text/javascript; charset=utf-8"))
+	p.mux.HandleFunc("GET /backups", p.withOwner(p.backups))
+	p.mux.HandleFunc("POST /backups/create", p.withOwner(p.createBackup))
+	p.mux.HandleFunc("GET /backups/{id}", p.withOwner(p.backupDetail))
+	p.mux.HandleFunc("GET /backups/{id}/download", p.withOwner(p.download))
+	p.mux.HandleFunc("POST /backups/{id}/deliver", p.withOwner(p.deliver))
+	p.mux.HandleFunc("GET /schedules", p.withOwner(p.schedules))
+	p.mux.HandleFunc("POST /schedules", p.withOwner(p.saveSchedule))
+	p.mux.HandleFunc("POST /destinations", p.withOwner(p.saveDestination))
+	p.mux.HandleFunc("GET /storage", p.withOwner(p.storage))
+	p.mux.HandleFunc("POST /storage/preview", p.withOwner(p.retentionPreview))
+	p.mux.HandleFunc("POST /retention", p.withOwner(p.saveRetention))
+	p.mux.HandleFunc("GET /settings", p.withOwner(p.settings))
+	p.mux.HandleFunc("GET /restore", p.withOwner(p.restoreHome))
+	p.mux.HandleFunc("POST /restore/import", p.withOwner(p.importBackup))
+	p.mux.HandleFunc("GET /restore/{id}", p.withOwner(p.restoreImport))
+	p.mux.HandleFunc("POST /restore/{id}/plan", p.withOwner(p.planRestore))
+	p.mux.HandleFunc("GET /restore/{id}/plans/{plan}", p.withOwner(p.restorePlan))
+	p.mux.HandleFunc("POST /restore/{id}/plans/{plan}/apply", p.withOwner(p.applyRestore))
+	p.mux.HandleFunc("POST /restore/{id}/plans/{plan}/admit", p.withOwner(p.admitNode))
+	cross := http.NewCrossOriginProtection()
+	if origin != nil {
+		if err := cross.AddTrustedOrigin(origin.Scheme + "://" + origin.Host); err != nil {
+			return nil, diagnostic.Wrap("panel.origin", err)
+		}
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
+		w.Header().Set(diagnostic.RequestIDHeader, diagnostic.NewRequestID())
+		if origin != nil && !strings.EqualFold(r.Host, origin.Host) {
+			// Ingress must preserve the explicitly selected public Host.
+			// Do not trust arbitrary forwarded Host/Proto headers.
+			http.Error(w, "Panel endpoint host does not match the selected origin.", http.StatusBadRequest)
+			return
+		}
+		if p.secure && r.TLS == nil {
+			host, _, _ := net.SplitHostPort(r.RemoteAddr)
+			ip := net.ParseIP(host)
+			authorized := ip != nil && ip.IsLoopback()
+			for _, network := range trusted {
+				if network.Contains(ip) {
+					authorized = true
+				}
+			}
+			if directTLS || !authorized || !strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+				http.Error(w, "Use the configured HTTPS endpoint or trusted HTTPS ingress.", http.StatusBadRequest)
+				return
+			}
+		}
+		if err := cross.Check(r); err != nil {
+			http.Error(w, "Cross-origin request rejected.", http.StatusForbidden)
+			return
+		}
+		p.mux.ServeHTTP(w, r)
+	}), nil
+}
+
+func panelBytes(n uint64) string {
+	if n < 1000 {
+		return fmt.Sprintf("%d B", n)
+	}
+	v := float64(n)
+	for _, unit := range []string{"kB", "MB", "GB", "TB", "PB", "EB"} {
+		v /= 1000
+		if v < 1000 || unit == "EB" {
+			return fmt.Sprintf("%.2f %s", v, unit)
+		}
+	}
+	return fmt.Sprint(n)
+}
+func panelLang(r *http.Request) string {
+	if s := r.URL.Query().Get("lang"); s == "fa" || s == "en" {
+		return s
+	}
+	if c, e := r.Cookie("nodrix-lang"); e == nil && c.Value == "fa" {
+		return "fa"
+	}
+	if strings.HasPrefix(strings.ToLower(r.Header.Get("Accept-Language")), "fa") {
+		return "fa"
+	}
+	return "en"
+}
+func (p *panel) page(r *http.Request, s panelSession, name string) panelPage {
+	lang := panelLang(r)
+	dir := "ltr"
+	if lang == "fa" {
+		dir = "rtl"
+	}
+	return panelPage{Lang: lang, Dir: dir, Page: name, CSRF: s.CSRF, Owner: p.cfg.Owner, Offline: p.backup == nil, SelectedTarget: p.target}
+}
+func (p *panel) render(w http.ResponseWriter, r *http.Request, v panelPage, status int) {
+	if q := r.URL.Query().Get("lang"); q == "fa" || q == "en" {
+		http.SetCookie(w, &http.Cookie{Name: "nodrix-lang", Value: q, Path: "/", SameSite: http.SameSiteLaxMode, Secure: p.secure})
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if v.RequestID == "" {
+		v.RequestID = w.Header().Get(diagnostic.RequestIDHeader)
+	}
+	var rendered bytes.Buffer
+	if err := p.template.ExecuteTemplate(&rendered, "panel.html", v); err != nil {
+		slog.Error("panel render failed", diagnostic.Describe(err).Attrs()...)
+		http.Error(w, "Panel rendering failed; inspect the request reference.", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(status)
+	_, _ = rendered.WriteTo(w)
+}
+func (p *panel) fail(w http.ResponseWriter, r *http.Request, v panelPage, stage string, err error) {
+	d := diagnostic.Describe(diagnostic.Wrap("panel."+stage, err))
+	v.Error = d.String()
+	slog.Warn("panel operation failed", append([]any{"request_id", w.Header().Get(diagnostic.RequestIDHeader), "actor", "panel-owner:" + p.cfg.Owner}, d.Attrs()...)...)
+	p.render(w, r, v, http.StatusUnprocessableEntity)
+}
+func (p *panel) redirect(w http.ResponseWriter, r *http.Request, path string) {
+	http.Redirect(w, r, path, http.StatusSeeOther)
+}
+func (p *panel) home(w http.ResponseWriter, r *http.Request) {
+	if _, ok := p.session(r); !ok {
+		p.redirect(w, r, "/login")
+		return
+	}
+	if p.backup == nil {
+		p.redirect(w, r, "/restore")
+		return
+	}
+	p.redirect(w, r, "/backups")
+}
+func (p *panel) asset(name, typ string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		b, err := panelAssets.ReadFile("panel_assets/" + name)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", typ)
+		w.Write(b)
+	}
+}
+func (p *panel) loginPage(w http.ResponseWriter, r *http.Request) {
+	if _, ok := p.session(r); ok {
+		p.redirect(w, r, "/")
+		return
+	}
+	p.render(w, r, p.page(r, panelSession{}, "login"), http.StatusOK)
+}
+func (p *panel) session(r *http.Request) (panelSession, bool) {
+	c, e := r.Cookie("nodrix-session")
+	if e != nil {
+		return panelSession{}, false
+	}
+	k := sha256.Sum256([]byte(c.Value))
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	s, ok := p.sessions[k]
+	if ok && !time.Now().Before(s.Expires) {
+		delete(p.sessions, k)
+		return panelSession{}, false
+	}
+	return s, ok
+}
+func (p *panel) login(w http.ResponseWriter, r *http.Request) {
+	v := p.page(r, panelSession{}, "login")
+	if err := r.ParseForm(); err != nil {
+		p.fail(w, r, v, "login", err)
+		return
+	}
+	// Evaluate the password even for an incorrect username. The stored
+	// hash comes only from the protected local installation configuration.
+	// Queue expensive password checks within an operator-configurable
+	// resource budget; no per-user login count or fixed denial threshold.
+	select {
+	case p.loginSlots <- struct{}{}:
+	case <-r.Context().Done():
+		return
+	}
+	defer func() { <-p.loginSlots }()
+	match, err := argon2id.ComparePasswordAndHash(r.PostForm.Get("password"), p.cfg.PasswordHash)
+	if err != nil {
+		p.fail(w, r, v, "login", err)
+		return
+	}
+	if !match || subtle.ConstantTimeCompare([]byte(r.PostForm.Get("owner")), []byte(p.cfg.Owner)) != 1 {
+		v.Error = panelText(v.Lang, "invalid_login")
+		p.render(w, r, v, http.StatusUnauthorized)
+		return
+	}
+	token := panelToken()
+	s := panelSession{CSRF: panelToken(), Expires: time.Now().Add(p.lifetime)}
+	p.mu.Lock()
+	now := time.Now()
+	for k, old := range p.sessions {
+		if !now.Before(old.Expires) {
+			delete(p.sessions, k)
+		}
+	}
+	if c, e := r.Cookie("nodrix-session"); e == nil {
+		delete(p.sessions, sha256.Sum256([]byte(c.Value)))
+	}
+	p.sessions[sha256.Sum256([]byte(token))] = s
+	p.mu.Unlock()
+	http.SetCookie(w, &http.Cookie{Name: "nodrix-session", Value: token, Path: "/", HttpOnly: true, Secure: p.secure, SameSite: http.SameSiteStrictMode})
+	p.redirect(w, r, "/")
+}
+
+type ownerHandler func(http.ResponseWriter, *http.Request, panelSession)
+
+func (p *panel) withOwner(h ownerHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s, ok := p.session(r)
+		if !ok {
+			if r.Method == "GET" {
+				p.redirect(w, r, "/login")
+			} else {
+				http.Error(w, "Owner session expired; sign in and review the action before retrying.", http.StatusUnauthorized)
+			}
+			return
+		}
+		h(w, r, s)
+	}
+}
+func panelCSRF(w http.ResponseWriter, r *http.Request, s panelSession, value string) bool {
+	if s.CSRF == "" || subtle.ConstantTimeCompare([]byte(s.CSRF), []byte(value)) != 1 {
+		http.Error(w, "Invalid or expired action confirmation. Reload the page.", http.StatusForbidden)
+		return false
+	}
+	return true
+}
+func panelForm(w http.ResponseWriter, r *http.Request, s panelSession) bool {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid form.", http.StatusBadRequest)
+		return false
+	}
+	return panelCSRF(w, r, s, r.PostForm.Get("csrf"))
+}
+func (p *panel) logout(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	if c, e := r.Cookie("nodrix-session"); e == nil {
+		p.mu.Lock()
+		delete(p.sessions, sha256.Sum256([]byte(c.Value)))
+		p.mu.Unlock()
+	}
+	http.SetCookie(w, &http.Cookie{Name: "nodrix-session", Value: "", Path: "/", HttpOnly: true, Secure: p.secure, MaxAge: -1, SameSite: http.SameSiteStrictMode})
+	p.redirect(w, r, "/login")
+}
+
+func (p *panel) catalogs() []panelCatalogChoice {
+	paths := []string{p.cfg.Catalog}
+	if p.backup != nil {
+		g, _ := p.backup.snapshot()
+		for _, s := range g.schedules {
+			paths = append(paths, s.Catalog)
+		}
+		for _, s := range g.retention {
+			paths = append(paths, s.Catalog)
+		}
+	}
+	seen := map[string]bool{}
+	out := []panelCatalogChoice{}
+	for _, path := range paths {
+		if seen[path] {
+			continue
+		}
+		seen[path] = true
+		sum := sha256.Sum256([]byte(path))
+		out = append(out, panelCatalogChoice{ID: hex.EncodeToString(sum[:]), Path: path})
+	}
+	return out
+}
+func (p *panel) catalog(v *panelPage, key string) (string, error) {
+	v.Catalogs = p.catalogs()
+	if key == "" && len(v.Catalogs) > 0 {
+		key = v.Catalogs[0].ID
+	}
+	for _, c := range v.Catalogs {
+		if c.ID == key {
+			v.Catalog = key
+			v.CatalogPath = c.Path
+			return c.Path, nil
+		}
+	}
+	return "", panelError("catalog", "Select an existing configured backup catalog.")
+}
+func (p *panel) backupPage(r *http.Request, s panelSession, name, key string) (panelPage, string, error) {
+	v := p.page(r, s, name)
+	path, err := p.catalog(&v, key)
+	if p.backup != nil {
+		p.fillPolicies(&v)
+	}
+	return v, path, err
+}
+func (p *panel) backups(w http.ResponseWriter, r *http.Request, s panelSession) {
+	v, path, err := p.backupPage(r, s, "backups", r.URL.Query().Get("catalog"))
+	if err != nil {
+		p.fail(w, r, v, "catalog", err)
+		return
+	}
+	v.Overview, err = controller.InspectBackupCatalog(r.Context(), path)
+	if err != nil {
+		p.fail(w, r, v, "catalog", err)
+		return
+	}
+	v.CatalogObserved = true
+	if q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q"))); q != "" {
+		var filtered []controller.BackupEntry
+		for _, e := range v.Overview.Catalog.Entries {
+			hay := e.ID + " " + e.State + " " + e.ArtifactState
+			if e.Completion != nil && e.Completion.Artifact != nil {
+				hay += " " + e.Completion.Artifact.DatabaseScope + " " + e.Completion.At.Format(time.RFC3339)
+			}
+			if strings.Contains(strings.ToLower(hay), q) {
+				filtered = append(filtered, e)
+			}
+		}
+		v.Overview.Catalog.Entries = filtered
+	}
+	p.render(w, r, v, http.StatusOK)
+}
+func (p *panel) createBackup(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v, path, err := p.backupPage(r, s, "backups", r.PostForm.Get("catalog"))
+	if err != nil {
+		p.fail(w, r, v, "create", err)
+		return
+	}
+	if p.backup == nil {
+		p.fail(w, r, v, "create", panelError("controller", "Start the selected Controller to create a live backup."))
+		return
+	}
+	g, _ := p.backup.snapshot()
+	scope := recovery.BackupHistoryScope(r.PostForm.Get("scope"))
+	if !scope.Valid() {
+		p.fail(w, r, v, "create", panelError("scope", "Select Full or Compact history."))
+		return
+	}
+	opt := controller.BackupOptions{HistoryScope: scope}
+	material := g.material
+	// A selected schedule supplies its actual native database profile and
+	// external references. No inferred executable or credential is added.
+	if selected := r.PostForm.Get("schedule"); selected != "" {
+		found := false
+		for _, x := range g.schedules {
+			if x.ID == selected && x.Catalog == path {
+				found = true
+				opt.Native = x.Native
+				material.References = x.References
+				break
+			}
+		}
+		if !found {
+			p.fail(w, r, v, "create", panelError("schedule", "Select an existing native profile for this catalog."))
+			return
+		}
+	}
+	entry, err := p.backup.store.CreateCatalogBackup(p.ctx, path, material, opt)
+	slog.Info("panel backup result", "actor", "panel-owner:"+p.cfg.Owner, "backup_id", entry.ID, "state", entry.State)
+	if err != nil {
+		v.Backup = &entry
+		v.Page = "backup"
+		p.fail(w, r, v, "create", err)
+		return
+	}
+	p.redirect(w, r, "/backups/"+entry.ID+"?catalog="+url.QueryEscape(v.Catalog))
+}
+func (p *panel) backupDetail(w http.ResponseWriter, r *http.Request, s panelSession) {
+	v, path, err := p.backupPage(r, s, "backup", r.URL.Query().Get("catalog"))
+	if err != nil {
+		p.fail(w, r, v, "detail", err)
+		return
+	}
+	id := r.PathValue("id")
+	if !diagnostic.ValidRequestID(id) {
+		http.NotFound(w, r)
+		return
+	}
+	c, err := controller.ListBackupCatalog(r.Context(), path)
+	if err != nil {
+		p.fail(w, r, v, "detail", err)
+		return
+	}
+	for _, e := range c.Entries {
+		if e.ID == id {
+			v.Backup = &e
+			break
+		}
+	}
+	if v.Backup == nil {
+		http.NotFound(w, r)
+		return
+	}
+	d, err := controller.ListBackupDeliveries(r.Context(), path, id)
+	if err != nil {
+		p.fail(w, r, v, "delivery_history", err)
+		return
+	}
+	v.Deliveries = d.Attempts
+	var destinations []panelDestinationView
+	for _, d := range v.Destinations {
+		for _, s := range v.Schedules {
+			if d.Schedule == s.ID && s.Catalog == path {
+				destinations = append(destinations, d)
+				break
+			}
+		}
+	}
+	v.Destinations = destinations
+	p.render(w, r, v, http.StatusOK)
+}
+func (p *panel) download(w http.ResponseWriter, r *http.Request, s panelSession) {
+	v, path, err := p.backupPage(r, s, "backup", r.URL.Query().Get("catalog"))
+	if err != nil {
+		p.fail(w, r, v, "download", err)
+		return
+	}
+	id := r.PathValue("id")
+	if !diagnostic.ValidRequestID(id) {
+		http.NotFound(w, r)
+		return
+	}
+	f, _, a, err := controller.OpenCatalogBackup(r.Context(), path, id)
+	if err != nil {
+		p.fail(w, r, v, "download", err)
+		return
+	}
+	defer f.Close()
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", "attachment; filename=\"nodrix-"+id+".zip\"")
+	w.Header().Set("ETag", "\""+a.SHA256+"\"")
+	http.ServeContent(w, r, "nodrix-"+id+".zip", a.SnapshotAt, f)
+}
+func (p *panel) deliver(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v, path, err := p.backupPage(r, s, "backup", r.PostForm.Get("catalog"))
+	if err != nil {
+		p.fail(w, r, v, "delivery", err)
+		return
+	}
+	if p.backup == nil || r.PostForm.Get("confirm") != "yes" {
+		p.fail(w, r, v, "delivery", panelError("delivery", "Explicitly confirm the selected private destination and file."))
+		return
+	}
+	id := r.PathValue("id")
+	if !diagnostic.ValidRequestID(id) {
+		http.NotFound(w, r)
+		return
+	}
+	g, _ := p.backup.snapshot()
+	for _, d := range g.deliveries {
+		if d.ID != r.PostForm.Get("destination") || d.Catalog != path {
+			continue
+		}
+		var a controller.BackupDeliveryEntry
+		if prior := r.PostForm.Get("resume"); prior != "" {
+			a, err = controller.ResumeMultipartBackupDelivery(p.ctx, path, id, prior, d.Destination, nil)
+		} else {
+			a, err = controller.DeliverCatalogBackup(p.ctx, path, id, d.Destination, nil)
+		}
+		slog.Info("panel delivery result", "actor", "panel-owner:"+p.cfg.Owner, "backup_id", id, "delivery_id", a.ID, "state", a.State)
+		if err != nil {
+			v.Deliveries = []controller.BackupDeliveryEntry{a}
+			p.fail(w, r, v, "delivery", err)
+			return
+		}
+		p.redirect(w, r, "/backups/"+id+"?catalog="+url.QueryEscape(v.Catalog))
+		return
+	}
+	p.fail(w, r, v, "delivery", panelError("destination", "Select an existing destination for this catalog."))
+}
+func (p *panel) fillPolicies(v *panelPage) {
+	v.Schedules, v.Destinations, v.Retention = nil, nil, nil
+	v.ConfigWritable, v.ConfigError = false, ""
+	v.NewSchedule = panelScheduleView{Catalog: p.cfg.Catalog, Scope: string(recovery.FullDatabase)}
+	v.NewDestination = panelDestinationView{Paused: true}
+	v.NewRetention = panelRetentionView{Catalog: p.cfg.Catalog, Paused: true}
+
+	if p.backup == nil {
+		return
+	}
+	g, applying := p.backup.snapshot()
+	v.Revision = g.revision
+	v.Applying = applying
+	v.SettingsErrors = g.failures
+	if e := panelConfigWritable(p.backup.path); e == nil {
+		v.ConfigWritable = true
+	} else {
+		v.ConfigError = diagnostic.Describe(e).String()
+	}
+	for _, s := range g.schedules {
+		v.Schedules = append(v.Schedules, panelScheduleView{s.ID, s.Catalog, s.Interval.String(), optionalDuration(s.Timeout), string(s.HistoryScope), s.Paused})
+	}
+	for _, d := range g.deliveries {
+		sel, e := d.Selection()
+		if e != nil {
+			continue
+		}
+		v.Destinations = append(v.Destinations, panelDestinationView{ID: d.ID, Schedule: d.ScheduleID, Chat: sel.Destination.ChatID, Server: sel.Destination.Server, Check: d.CheckInterval.String(), Retry: optionalDuration(d.RetryInterval), Timeout: optionalDuration(d.Timeout), PartBytes: d.Destination.PartBytes, MaxBytes: d.Destination.MaxDocumentBytes, Thread: d.Destination.MessageThreadID, Topic: d.Destination.DirectMessagesTopicID, Paused: d.Paused})
+	}
+	for _, x := range g.retention {
+		age := ""
+		if x.MaxAge != nil {
+			age = x.MaxAge.String()
+		}
+		v.Retention = append(v.Retention, panelRetentionView{x.ID, x.Catalog, x.SweepInterval.String(), optionalDuration(x.Timeout), age, x.MaxArtifacts, x.Paused})
+	}
+}
+func optionalDuration(d time.Duration) string {
+	if d == 0 {
+		return ""
+	}
+	return d.String()
+}
+func (p *panel) schedules(w http.ResponseWriter, r *http.Request, s panelSession) {
+	v := p.page(r, s, "schedules")
+	v.Catalogs = p.catalogs()
+	p.fillPolicies(&v)
+	p.render(w, r, v, http.StatusOK)
+}
+func (p *panel) settings(w http.ResponseWriter, r *http.Request, s panelSession) {
+	v := p.page(r, s, "settings")
+	v.Listen = p.cfg.Listen
+	v.Endpoint = p.cfg.PublicURL
+	v.TLSMode = "local_http"
+	if p.cfg.Cert != "" {
+		v.TLSMode = "existing_certificate"
+	} else if p.cfg.ACMEDomain != "" {
+		v.TLSMode = "automatic_tls"
+	} else if p.secure {
+		v.TLSMode = "https_ingress"
+	}
+	p.render(w, r, v, http.StatusOK)
+}
+func (p *panel) storagePage(r *http.Request, s panelSession) panelPage {
+	v := p.page(r, s, "storage")
+	v.Catalogs = p.catalogs()
+	p.fillPolicies(&v)
+	return v
+}
+func (p *panel) storage(w http.ResponseWriter, r *http.Request, s panelSession) {
+	v := p.storagePage(r, s)
+	var paths []string
+	for _, c := range v.Catalogs {
+		paths = append(paths, c.Path)
+	}
+	u, e := controller.InspectBackupStorage(r.Context(), paths)
+	v.BackupStorage = &u
+	if p.backup != nil {
+		d, err := p.backup.store.InspectStorage(r.Context())
+		v.DatabaseStorage = &d
+		e = errors.Join(e, err)
+	}
+	if e != nil {
+		p.fail(w, r, v, "storage", e)
+		return
+	}
+	p.render(w, r, v, http.StatusOK)
+}
+func (p *panel) listImports(ctx context.Context) ([]panelImport, error) {
+	files, err := os.ReadDir(p.cfg.State)
+	if err != nil {
+		return nil, err
+	}
+	var out []panelImport
+	for _, f := range files {
+		id, ok := strings.CutPrefix(f.Name(), "restore-")
+		if !ok || !f.IsDir() || !diagnostic.ValidRequestID(id) {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		m, err := p.readImport(id)
+		if err == nil {
+			out = append(out, m)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].At.After(out[j].At) })
+	return out, nil
+}
+func (p *panel) restoreDir(id string) (string, error) {
+	if !diagnostic.ValidRequestID(id) {
+		return "", panelError("restore.id", "Invalid recovery operation identifier.")
+	}
+	dir := filepath.Join(p.cfg.State, "restore-"+id)
+	if err := panelPrivateDir(dir, false); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+func closePanelFile(f io.Closer) {
+	if f != nil {
+		_ = f.Close()
+	}
+}

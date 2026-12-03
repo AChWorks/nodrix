@@ -30,6 +30,7 @@ type BackupSchedule struct {
 	Native            NativeDumpProfile
 	HistoryScope      recovery.BackupHistoryScope
 	References        []recovery.ExternalReference
+	Paused            bool
 	Deliveries        []BackupDeliverySelection
 }
 
@@ -99,27 +100,39 @@ func backupScheduleWait(ctx context.Context, delay time.Duration) bool {
 // configured schedule; schedules in independently managed processes are
 // not a distributed singleton. A new invocation always has a new ID.
 func (s *Store) RunBackupSchedule(ctx context.Context, p BackupSchedule, material recovery.Material) {
+	s.RunBackupScheduleUntil(ctx, ctx, p, material)
+}
+
+// stop ends admission and waits without canceling an already admitted native
+// attempt. ctx remains the service lifetime and cancels actual work on shutdown.
+func (s *Store) RunBackupScheduleUntil(ctx, stop context.Context, p BackupSchedule, material recovery.Material) {
 	material.References = p.References
-	runBackupSchedule(ctx, p, func(ctx context.Context) (BackupEntry, error) {
+	runBackupScheduleUntil(ctx, stop, p, func(ctx context.Context) (BackupEntry, error) {
 		return s.createScheduledCatalogBackup(ctx, p.Catalog, p.ID, material, BackupOptions{Native: p.Native, HistoryScope: p.HistoryScope}, p.Deliveries...)
 	})
 }
 
 func runBackupSchedule(ctx context.Context, p BackupSchedule, create func(context.Context) (BackupEntry, error)) {
+	runBackupScheduleUntil(ctx, ctx, p, create)
+}
+func runBackupScheduleUntil(ctx, stop context.Context, p BackupSchedule, create func(context.Context) (BackupEntry, error)) {
+	if p.Paused {
+		return
+	}
 	if err := p.Validate(); err != nil {
 		slog.Warn("backup schedule disabled", "error", err.Error())
 		return
 	}
 	// Recover once, retrying unavailable catalog reads at the operator's
 	// interval. Ordinary successive attempts need no catalog rescan.
-	for ctx.Err() == nil {
+	for ctx.Err() == nil && stop.Err() == nil {
 		catalog, err := ListBackupCatalog(ctx, p.Catalog)
 		if ctx.Err() != nil {
 			return
 		}
 		if err != nil {
 			slog.WarnContext(ctx, "backup schedule catalog unavailable", append([]any{"schedule", p.ID}, diagnostic.Describe(err).Attrs()...)...)
-			if !backupScheduleWait(ctx, p.Interval) {
+			if !backupScheduleWait(stop, p.Interval) {
 				return
 			}
 			continue
@@ -137,12 +150,12 @@ func runBackupSchedule(ctx context.Context, p BackupSchedule, create func(contex
 		if regressed {
 			slog.WarnContext(ctx, "backup schedule clock regressed", "schedule", p.ID)
 		}
-		if !backupScheduleWait(ctx, delay) {
+		if !backupScheduleWait(stop, delay) {
 			return
 		}
 		break
 	}
-	for ctx.Err() == nil {
+	for ctx.Err() == nil && stop.Err() == nil {
 		attemptCtx := ctx
 		cancel := func() {}
 		if p.Timeout > 0 {
@@ -156,7 +169,7 @@ func runBackupSchedule(ctx context.Context, p BackupSchedule, create func(contex
 		} else {
 			slog.InfoContext(ctx, "scheduled backup attempt completed", attrs...)
 		}
-		if !backupScheduleWait(ctx, p.Interval) {
+		if !backupScheduleWait(stop, p.Interval) {
 			return
 		}
 	}

@@ -21,6 +21,21 @@ The default suite exercises typed envelopes and journal/fence/claims/uncertain-e
 - For `TestBackhaulReleaseLoopback`, set `NODRIX_TEST_BACKHAUL_BINARY` to an absolute path to a verified upstream artifact. Run `go test -v -count=1 -run '^TestBackhaulReleaseLoopback$' ./internal/engine`. The test uses unprivileged local processes, the production config renderer, installed `ss` for actual listener readback, and loopback-only synthetic TCP/UDP traffic. Its numeric and hostname subtests use the same verified executable.
 - For `TestBackhaulNativeSystemdLifecycle`, only on the explicitly authorized dedicated VM with the recorded scope marker, installed verified Backhaul, separate service account and packaged systemd template: run `NODRIX_TEST_NATIVE_SYSTEMD=1 go test -v -count=1 -run '^TestBackhaulNativeSystemdLifecycle$' ./internal/engine` as root **inside the guest**. It creates unique, temporary loopback-only fixture instances and cleans its owned artifacts. This is not a general-purpose installer or permission to run on another host.
 
+### Management dashboard and destination-local recovery (Stage C)
+
+Run `go test -count=1 -run '^TestPanel' ./cmd/nodrix` for the HTTP session,
+origin/CSRF, localization, local endpoint/config conflict and synthetic ZIP
+import checks. Run `bash validation/stage-b/panel-management.sh` on an
+unprivileged non-production host with native PostgreSQL tools. It provisions
+two new private Unix-socket-only clusters and synthetic recovery material,
+exercises the management HTTP handlers with a real native catalog backup,
+verified download, persisted paused schedule/destination, explicit local
+HTTP provider acknowledgement and destination-local native restore, then
+stops its owned clusters and removes the temporary fixture. This is neither
+live Telegram delivery nor installed-system or public HTTPS qualification.
+Browser rendering and responsive interaction evidence is recorded separately
+for the exact candidate.
+
 ### Actual management process acceptance (Stage C)
 
 From the repository root, run `python3 validation/stage-b/installed-process.py` as an unprivileged user on a non-production Linux host. It requires the repository Go toolchain, Python 3 (standard library, assertions enabled), PostgreSQL server/client tools discoverable via `pg_config --bindir`, OpenSSL with Ed25519 support, and readable native procfs. No privileged operation, engine installation, existing database, production credential or public listener is needed. The fixture builds the actual `nodrix` executable, uses a new private temporary PostgreSQL cluster (Unix socket only, non-superuser application role), and starts the Controller and two distinct Agent processes with private journals, test-only certificates and a loopback management listener. The foreground PostgreSQL server and NODRIX processes are exact children of the fixture. SIGTERM/SIGINT request cooperative cancellation at work boundaries; cleanup stops/reaps owned children, verifies PostgreSQL exit and private-cluster status before removing temporary state, and reports a nonzero exit with `FIXTURE_RETAINED <path>` if shutdown or cleanup cannot be confirmed. Keep that private directory (including logs and test-only credentials) until its exact process/cluster identities and shutdown are reconciled; never delete a possibly live database directory. In-flight commands have bounded waits; SIGKILL, host power loss, or an external supervisor that forcibly stops all descendants cannot guarantee cleanup. Run `python3 validation/stage-b/test-installed-process-lifecycle.py` for the opt-in actual supervisor-only SIGTERM test and uncertain PostgreSQL shutdown/status retention checks. The latter use a private cluster with a fault-injected status result and a deterministic shutdown-wait fault without a daemon.

@@ -18,6 +18,7 @@ type BackupRetentionPolicy struct {
 	SweepInterval, Timeout time.Duration
 	MaxAge                 *time.Duration
 	MaxArtifacts           *int
+	Paused                 bool
 }
 
 func (p BackupRetentionPolicy) Validate() error {
@@ -56,11 +57,17 @@ func sweepBackupRetention(ctx context.Context, p BackupRetentionPolicy) (BackupR
 // A restart evaluates current files against the configured policy, never
 // replays a prior cleanup intent. Failures do not prevent management.
 func RunBackupRetention(ctx context.Context, p BackupRetentionPolicy) {
+	RunBackupRetentionUntil(ctx, ctx, p)
+}
+func RunBackupRetentionUntil(ctx, stop context.Context, p BackupRetentionPolicy) {
+	if p.Paused {
+		return
+	}
 	if err := p.Validate(); err != nil {
 		slog.Warn("backup retention disabled", "error", err.Error())
 		return
 	}
-	for ctx.Err() == nil {
+	for ctx.Err() == nil && stop.Err() == nil {
 		sweepCtx := ctx
 		cancel := func() {}
 		if p.Timeout > 0 {
@@ -74,7 +81,7 @@ func RunBackupRetention(ctx context.Context, p BackupRetentionPolicy) {
 		} else if op.ID != "" {
 			slog.InfoContext(ctx, "backup retention completed", attrs...)
 		}
-		if !backupScheduleWait(ctx, p.SweepInterval) {
+		if !backupScheduleWait(stop, p.SweepInterval) {
 			return
 		}
 	}

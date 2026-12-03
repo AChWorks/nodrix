@@ -1,0 +1,210 @@
+package main
+
+import (
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+)
+
+func (p *panel) editPolicy(w http.ResponseWriter, r *http.Request, s panelSession, section, page string, change func(map[string]json.RawMessage) error) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v := p.page(r, s, page)
+	v.Catalogs = p.catalogs()
+	p.fillPolicies(&v)
+	if p.backup == nil {
+		p.fail(w, r, v, "settings", panelError("settings", "Start the selected Controller for active policy management."))
+		return
+	}
+	err := p.backup.apply(p.ctx, r.PostForm.Get("revision"), func(fields map[string]json.RawMessage) error {
+		return updatePolicyRow(fields, section, r.PostForm.Get("id"), change)
+	})
+	if err != nil {
+		p.fillPolicies(&v)
+		p.fail(w, r, v, "settings", err)
+		return
+	}
+	slogPolicy(p.cfg.Owner, section, r.PostForm.Get("id"))
+	p.redirect(w, r, "/"+page)
+}
+func slogPolicy(owner, section, id string) {
+	// Only identifiers and the policy category are logged; no form/raw config.
+	slog.Info("panel policy applied", "actor", "panel-owner:"+owner, "section", section, "policy_id", id)
+}
+func (p *panel) saveSchedule(w http.ResponseWriter, r *http.Request, s panelSession) {
+	p.editPolicy(w, r, s, "backup_schedules", "schedules", func(row map[string]json.RawMessage) error {
+		catalog := r.PostForm.Get("catalog_path")
+		if !filepath.IsAbs(catalog) {
+			return panelError("catalog", "Select an absolute catalog path.")
+		}
+		if err := panelCatalogDir(catalog, false); err != nil {
+			return err
+		}
+		setPolicy(row, "catalog", catalog)
+		setPolicy(row, "interval", r.PostForm.Get("interval"))
+		setPolicy(row, "history_scope", r.PostForm.Get("scope"))
+		setPolicy(row, "paused", r.PostForm.Get("paused") == "yes")
+		setOptionalText(row, "timeout", r.PostForm.Get("timeout"))
+		return nil
+	})
+}
+func setOptionalText(row map[string]json.RawMessage, key, val string) {
+	if val == "" {
+		delete(row, key)
+	} else {
+		setPolicy(row, key, val)
+	}
+}
+func setOptionalUint(row map[string]json.RawMessage, key, val string) error {
+	if val == "" {
+		delete(row, key)
+		return nil
+	}
+	n, err := strconv.ParseUint(val, 10, 64)
+	if err != nil {
+		return panelError("settings.number", "Select a valid nonnegative integer.")
+	}
+	setPolicy(row, key, n)
+	return nil
+}
+func setOptionalInt(row map[string]json.RawMessage, key, val string) error {
+	if val == "" {
+		delete(row, key)
+		return nil
+	}
+	n, err := strconv.ParseInt(val, 10, 64)
+	if err != nil {
+		return panelError("settings.number", "Select a valid integer.")
+	}
+	setPolicy(row, key, n)
+	return nil
+}
+func (p *panel) saveDestination(w http.ResponseWriter, r *http.Request, s panelSession) {
+	p.editPolicy(w, r, s, "backup_deliveries", "schedules", func(row map[string]json.RawMessage) error {
+		oldTelegram := row["telegram"]
+		var oldSchedule string
+		_ = json.Unmarshal(row["schedule_id"], &oldSchedule)
+		t := map[string]json.RawMessage{}
+		if len(oldTelegram) != 0 {
+			if err := json.Unmarshal(oldTelegram, &t); err != nil {
+				return diagnostic.Wrap("panel.settings.telegram", err)
+			}
+		}
+		// An empty password field preserves the previous token. A blank
+		// route also preserves the old route unless explicitly reset.
+		if x := r.PostForm.Get("token"); x != "" {
+			setPolicy(t, "bot_token", x)
+		}
+		if r.PostForm.Get("official_api") == "yes" {
+			delete(t, "base_url")
+		} else if x := r.PostForm.Get("base_url"); x != "" {
+			setPolicy(t, "base_url", x)
+		}
+		setPolicy(t, "chat_id", r.PostForm.Get("chat"))
+		if err := setOptionalInt(t, "message_thread_id", r.PostForm.Get("thread")); err != nil {
+			return err
+		}
+		if err := setOptionalInt(t, "direct_messages_topic_id", r.PostForm.Get("topic")); err != nil {
+			return err
+		}
+		if err := setOptionalUint(t, "part_bytes", r.PostForm.Get("part_bytes")); err != nil {
+			return err
+		}
+		if err := setOptionalUint(t, "max_document_bytes", r.PostForm.Get("max_bytes")); err != nil {
+			return err
+		}
+		schedule := r.PostForm.Get("schedule")
+		setPolicy(row, "schedule_id", schedule)
+		setPolicy(row, "check_interval", r.PostForm.Get("check"))
+		setOptionalText(row, "retry_interval", r.PostForm.Get("retry"))
+		setOptionalText(row, "timeout", r.PostForm.Get("timeout"))
+		setPolicy(row, "paused", r.PostForm.Get("paused") == "yes")
+		var old map[string]json.RawMessage
+		_ = json.Unmarshal(oldTelegram, &old)
+		// Transport credentials and destination identity are selected
+		// independently of historic receipts. Changes must not reuse an
+		// old generation even if its redacted evidence is identical.
+		changed := oldSchedule != schedule
+		for _, key := range []string{"base_url", "bot_token", "chat_id", "message_thread_id", "direct_messages_topic_id"} {
+			if string(old[key]) != string(t[key]) {
+				changed = true
+			}
+		}
+		if len(oldTelegram) != 0 && changed {
+			setPolicy(row, "id", diagnostic.NewRequestID())
+		}
+		setPolicy(row, "telegram", t)
+		// Saving an enabled scheduled delivery is a deliberate choice to
+		// send future selected artifacts; inspection never sends a file.
+		if r.PostForm.Get("paused") != "yes" && r.PostForm.Get("confirm") != "yes" {
+			return panelError("delivery.confirm", "Confirm scheduled delivery to the selected private destination, or save it paused.")
+		}
+		return nil
+	})
+}
+func (p *panel) saveRetention(w http.ResponseWriter, r *http.Request, s panelSession) {
+	p.editPolicy(w, r, s, "backup_retention", "storage", func(row map[string]json.RawMessage) error {
+		catalog := r.PostForm.Get("catalog_path")
+		if !filepath.IsAbs(catalog) {
+			return panelError("catalog", "Select an absolute catalog path.")
+		}
+		if err := panelCatalogDir(catalog, false); err != nil {
+			return err
+		}
+		setPolicy(row, "catalog", catalog)
+		setPolicy(row, "sweep_interval", r.PostForm.Get("interval"))
+		setOptionalText(row, "timeout", r.PostForm.Get("timeout"))
+		setOptionalText(row, "max_age", r.PostForm.Get("age"))
+		if err := setOptionalInt(row, "max_artifacts", r.PostForm.Get("count")); err != nil {
+			return err
+		}
+		setPolicy(row, "paused", r.PostForm.Get("paused") == "yes")
+		if r.PostForm.Get("paused") != "yes" && r.PostForm.Get("confirm") != "yes" {
+			return panelError("retention.confirm", "Confirm the selected recurring cleanup policy, or save it paused.")
+		}
+		return nil
+	})
+}
+func (p *panel) retentionPreview(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v := p.storagePage(r, s)
+	path, err := p.catalog(&v, r.PostForm.Get("catalog"))
+	if err != nil {
+		p.fail(w, r, v, "retention", err)
+		return
+	}
+	sel := controller.BackupRetentionSelection{}
+	if value := strings.TrimSpace(r.PostForm.Get("age")); value != "" {
+		d, err := time.ParseDuration(value)
+		if err != nil || d < 0 {
+			p.fail(w, r, v, "retention", panelError("retention.age", "Select a nonnegative age such as 168h."))
+			return
+		}
+		sel.OlderThan = time.Now().UTC().Add(-d)
+	}
+	if value := strings.TrimSpace(r.PostForm.Get("count")); value != "" {
+		count, err := strconv.Atoi(value)
+		if err != nil || count < 0 {
+			p.fail(w, r, v, "retention", panelError("retention.count", "Select a nonnegative maximum count."))
+			return
+		}
+		sel.MaxArtifacts = &count
+	}
+	res, err := controller.PreviewBackupRetention(r.Context(), path, sel)
+	v.RetentionPreview = &res
+	if err != nil {
+		p.fail(w, r, v, "retention", err)
+		return
+	}
+	p.render(w, r, v, http.StatusOK)
+}
