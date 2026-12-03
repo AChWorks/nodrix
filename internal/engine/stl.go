@@ -21,14 +21,19 @@ type stlLink struct {
 	Peer                       string `json:"peer_address"`
 }
 type stlResult struct {
-	Schema    int       `json:"schema_version"`
-	Links     []stlLink `json:"links"`
-	Link      stlLink   `json:"link"`
-	Verified  bool      `json:"interface_verified"`
-	Changed   bool      `json:"changed"`
-	Removed   bool      `json:"removed"`
-	ID        string    `json:"link_id"`
-	Operation string    `json:"operation"`
+	ReportSHA256     string          `json:"-"`
+	Backend          string          `json:"backend"`
+	DiagnosticState  json.RawMessage `json:"state"`
+	MTUDiagnosis     json.RawMessage `json:"mtu"`
+	QualityDiagnosis json.RawMessage `json:"quality"`
+	Schema           int             `json:"schema_version"`
+	Links            []stlLink       `json:"links"`
+	Link             stlLink         `json:"link"`
+	Verified         bool            `json:"interface_verified"`
+	Changed          bool            `json:"changed"`
+	Removed          bool            `json:"removed"`
+	ID               string          `json:"link_id"`
+	Operation        string          `json:"operation"`
 	// STL status supplies native identity, not trustworthy counter availability.
 	// Legacy producers can serialize missing kernel counters as zeros.
 	Gre   stlNativeStatus `json:"gre_state"`
@@ -51,6 +56,7 @@ func (s STL) call(ctx context.Context, input []byte, args ...string) (stlResult,
 	cmd.Stdin = bytes.NewReader(input)
 	out, e := cmd.Output()
 	decode := json.Unmarshal(out, &r)
+	r.ReportSHA256 = protocol.Digest(out)
 	if e != nil {
 		// STL promises redacted machine error fields. Keep stage/code; don't
 		// include raw stderr or arbitrary receiver handoff/credential content.

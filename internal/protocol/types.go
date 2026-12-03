@@ -304,8 +304,18 @@ func (c Command) Validate() error {
 		!slices.Contains([]string{"ensure", "adopt", "remove", "measure"}, c.Action)) {
 		return errors.New("previous probe revision applies to an exact monitoring configuration mutation")
 	}
-	if c.Action == "measure" && (c.Resource.Engine != "probe" || !ValidDigest(c.PreviousProbeRevision)) {
-		return errors.New("measurement requires an exact effective probe revision")
+	if c.Action == "measure" {
+		switch c.Resource.Engine {
+		case "probe":
+			if !ValidDigest(c.PreviousProbeRevision) {
+				return errors.New("measurement requires an exact effective probe revision")
+			}
+		case "stl":
+			// The selected managed specification and authority fence bind
+			// the native link diagnosis; no probe definition is required.
+		default:
+			return errors.New("native measurement capability not implemented for selected resource; use an applicable probe")
+		}
 	}
 	return c.Resource.Validate()
 }
@@ -326,21 +336,22 @@ func (c Command) ValidateSource(source string) error {
 func (c Command) Fingerprint() string { b, _ := json.Marshal(c); return Digest(b) }
 
 type Receipt struct {
-	Version        int           `json:"version"`
-	ID             string        `json:"id"`
-	Node           string        `json:"node"`
-	Epoch          string        `json:"epoch"`
-	Fence          int64         `json:"fence"`
-	CurrentFence   int64         `json:"current_fence"`
-	LocalAuthority bool          `json:"local_authority"`
-	Fingerprint    string        `json:"fingerprint"`
-	Actor          string        `json:"actor"`
-	Resource       string        `json:"resource"`
-	State          string        `json:"state"`
-	Detail         string        `json:"detail"`
-	Observed       string        `json:"observed,omitempty"`
-	ProbeRevision  string        `json:"probe_revision,omitempty"`
-	ProbeResult    *ProbeAttempt `json:"probe_result,omitempty"`
+	Version        int                   `json:"version"`
+	ID             string                `json:"id"`
+	Node           string                `json:"node"`
+	Epoch          string                `json:"epoch"`
+	Fence          int64                 `json:"fence"`
+	CurrentFence   int64                 `json:"current_fence"`
+	LocalAuthority bool                  `json:"local_authority"`
+	Fingerprint    string                `json:"fingerprint"`
+	Actor          string                `json:"actor"`
+	Resource       string                `json:"resource"`
+	State          string                `json:"state"`
+	Detail         string                `json:"detail"`
+	Observed       string                `json:"observed,omitempty"`
+	ProbeRevision  string                `json:"probe_revision,omitempty"`
+	ProbeResult    *ProbeAttempt         `json:"probe_result,omitempty"`
+	LinkDiagnosis  *LinkDiagnosisAttempt `json:"link_diagnosis,omitempty"`
 }
 
 func NewReceipt(c Command, state, detail string) Receipt {
@@ -353,15 +364,23 @@ func (r Receipt) Match(c Command) bool {
 // Equal compares the same typed receipt across serialization/replay.
 func (r Receipt) Equal(other Receipt) bool {
 	a, b := r.ProbeResult, other.ProbeResult
+	x, y := r.LinkDiagnosis, other.LinkDiagnosis
 	r.ProbeResult, other.ProbeResult = nil, nil
+	r.LinkDiagnosis, other.LinkDiagnosis = nil, nil
 	if r != other {
 		return false
 	}
-	if a == nil || b == nil {
-		return a == nil && b == nil
+	if a == nil && b == nil && x == nil && y == nil {
+		return true
 	}
-	left, le := json.Marshal(a)
-	right, re := json.Marshal(b)
+	left, le := json.Marshal(struct {
+		Probe *ProbeAttempt
+		Link  *LinkDiagnosisAttempt
+	}{a, x})
+	right, re := json.Marshal(struct {
+		Probe *ProbeAttempt
+		Link  *LinkDiagnosisAttempt
+	}{b, y})
 	return le == nil && re == nil && string(left) == string(right)
 }
 
@@ -407,7 +426,16 @@ func (r Receipt) ValidateFor(c Command, source string) error {
 			r.ProbeResult.Validate(c.Resource.Probe.Spec) != nil {
 			return errors.New("measurement receipt does not bind an exact completed probe attempt")
 		}
-	} else if c.Action == "measure" && r.State == "verified" {
+	} else if c.Action == "measure" && c.Resource.Engine == "probe" && r.State == "verified" {
+		return errors.New("completed measurement lacks typed probe result")
+	}
+	if r.LinkDiagnosis != nil {
+		if c.Action != "measure" || c.Resource.Engine != "stl" || r.State != "verified" || r.Observed != "" ||
+			r.ProbeResult != nil || r.ProbeRevision != "" || r.LinkDiagnosis.Validate(c.Resource) != nil {
+			return errors.New("measurement receipt does not bind an exact native link diagnosis")
+		}
+	}
+	if c.Action == "measure" && r.State == "verified" && r.ProbeResult == nil && r.LinkDiagnosis == nil {
 		return errors.New("completed measurement lacks typed result")
 	}
 	if r.State != "verified" {
@@ -470,6 +498,7 @@ type JoinResult struct {
 	Epoch            string `json:"epoch"`
 	ProbeControl     bool   `json:"probe_control,omitempty"`
 	ProbeCatalog     bool   `json:"probe_catalog,omitempty"`
+	LinkDiagnosis    bool   `json:"link_diagnosis,omitempty"`
 }
 
 // PollRequest reports the configured adapter set, not engine health,
@@ -484,6 +513,7 @@ type PollRequest struct {
 	ProbeControl       bool     `json:"probe_control,omitempty"`
 	ProbeCatalog       bool     `json:"probe_catalog,omitempty"`
 	ProbeCatalogDigest string   `json:"probe_catalog_digest,omitempty"`
+	LinkDiagnosis      bool     `json:"link_diagnosis,omitempty"`
 }
 
 func (p PollRequest) Validate() error {

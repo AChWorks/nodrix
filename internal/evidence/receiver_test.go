@@ -3,6 +3,7 @@ package evidence
 import (
 	"encoding/json"
 	"math"
+	"net/netip"
 	"os"
 	"reflect"
 	"testing"
@@ -395,4 +396,51 @@ func TestRetainedIPerf3Receiver(t *testing.T) {
 		t.Fatal("sender-side report accepted as local receiver")
 	}
 	t.Logf("sender-only report rejected: %v", err)
+}
+
+func TestDirectedReceiverIndependentOfSTL(t *testing.T) {
+	for _, ends := range [][2]string{{"10.189.189.11", "10.189.189.12"}, {"2001:db8::1", "2001:db8::2"}} {
+		p := pairFixture()
+		report := reportFixture(p, AtoB, "UDP", false)
+		reportStart(report)["connected"] = []map[string]any{{"local_host": ends[1], "remote_host": ends[0]}}
+		reportStart(report)["accepted_connection"] = map[string]any{"host": ends[0]}
+		cap := captureFixture(t, p, AtoB, "direct", report)
+		i := DirectedReceiverIntent{PlanID: "direct-no-link", Revision: 1, Direction: AtoB, Sender: p.AtoB.Node, Receiver: p.BtoA.Node, Source: netip.MustParseAddr(ends[0]), Destination: netip.MustParseAddr(ends[1]), RunID: cap.RunID}
+		got, err := i.DecodeIPerf3Receiver(cap)
+		if err != nil || got.Source != ends[0] || got.Destination != ends[1] || got.GoodputBPS != 4000000 {
+			t.Fatalf("direct receiver %+v %v", got, err)
+		}
+		changed := i
+		changed.RunID = "other"
+		if _, err = changed.DecodeIPerf3Receiver(cap); err == nil {
+			t.Fatal("foreign run accepted")
+		}
+		changed = i
+		changed.Source, changed.Destination = i.Destination, i.Source
+		if _, err = changed.DecodeIPerf3Receiver(cap); err == nil {
+			t.Fatal("foreign socket accepted")
+		}
+		cap.Node = i.Sender
+		if _, err = i.DecodeIPerf3Receiver(cap); err == nil {
+			t.Fatal("sender capture accepted")
+		}
+	}
+}
+
+func TestNativeDirectReceiverReport(t *testing.T) {
+	path := os.Getenv("NODRIX_TEST_DIRECT_RECEIVER_REPORT")
+	if path == "" {
+		t.Skip("requires captured receiver report from authorized private lab")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := pairFixture()
+	i := DirectedReceiverIntent{PlanID: "private-underlay", Revision: 1, Direction: AtoB, Sender: p.AtoB.Node, Receiver: p.BtoA.Node, Source: netip.MustParseAddr("10.189.189.11"), Destination: netip.MustParseAddr("10.189.189.12"), RunID: "private-direct"}
+	got, err := i.DecodeIPerf3Receiver(ReceiverCapture{Node: i.Receiver, RunID: i.RunID, ComparisonContext: "private-underlay", Raw: raw})
+	if err != nil || got.Bytes == 0 || got.GoodputBPS <= 0 {
+		t.Fatalf("native direct receiver %+v %v", got, err)
+	}
+	t.Logf("DIRECT_RECEIVER_PASS protocol=%s bytes=%d seconds=%f goodput_bps=%f digest=%s", got.Workload.Protocol, got.Bytes, got.Seconds, got.GoodputBPS, got.ReportSHA256)
 }

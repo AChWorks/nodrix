@@ -37,16 +37,17 @@ type Syncer struct {
 	telemetryAllowed atomic.Bool
 	// Advisory peer capabilities from the authenticated poll. A missing
 	// advertisement is not a new admission rule or a version lock.
-	telemetryCapabilities atomic.Pointer[telemetryPeerCapabilities]
-	peerProbeControl      bool
-	peerProbeCatalog      bool
-	catalogReady          chan probeCatalogTicket
-	catalogTicket         probeCatalogTicket
-	catalogProof          atomic.Pointer[probeCatalogProof]
-	probeReceiptDeferred  bool
-	measureMu             sync.Mutex
-	measureWG             sync.WaitGroup
-	measurements          map[string]activeMeasurement
+	telemetryCapabilities      atomic.Pointer[telemetryPeerCapabilities]
+	peerProbeControl           bool
+	peerProbeCatalog           bool
+	peerLinkDiagnosis          bool
+	catalogReady               chan probeCatalogTicket
+	catalogTicket              probeCatalogTicket
+	catalogProof               atomic.Pointer[probeCatalogProof]
+	measurementReceiptDeferred bool
+	measureMu                  sync.Mutex
+	measureWG                  sync.WaitGroup
+	measurements               map[string]activeMeasurement
 }
 
 func NewSyncer(j *Journal, c SyncConfig) (*Syncer, error) {
@@ -199,6 +200,7 @@ func (s *Syncer) session(ctx context.Context) error {
 	}
 	s.peerProbeControl = v.ProbeControl
 	s.peerProbeCatalog = v.ProbeCatalog
+	s.peerLinkDiagnosis = v.LinkDiagnosis
 	return nil
 }
 func (s *Syncer) flush(ctx context.Context) error {
@@ -210,7 +212,8 @@ func (s *Syncer) flush(ctx context.Context) error {
 	for _, v := range out {
 		// An older strict peer cannot admit the new typed configuration
 		// receipts. Preserve them and continue independent native receipts.
-		if v.Command.Resource.Engine == "probe" && !s.peerProbeControl {
+		if (v.Command.Resource.Engine == "probe" && !s.peerProbeControl) ||
+			(v.Command.Action == "measure" && v.Command.Resource.Engine == "stl" && !s.peerLinkDiagnosis) {
 			deferred = true
 			continue
 		}
@@ -232,10 +235,10 @@ func (s *Syncer) flush(ctx context.Context) error {
 			return sqliteFailure("sync.mark_receipt_sent", e)
 		}
 	}
-	if deferred && !s.probeReceiptDeferred {
-		slog.WarnContext(ctx, "monitoring configuration receipts retained; Controller does not advertise probe control", "node", s.j.node)
+	if deferred && !s.measurementReceiptDeferred {
+		slog.WarnContext(ctx, "measurement or monitoring receipts retained; Controller does not advertise the corresponding capability", "node", s.j.node)
 	}
-	s.probeReceiptDeferred = deferred
+	s.measurementReceiptDeferred = deferred
 	return nil
 }
 func (s *Syncer) cycle(ctx context.Context) error {
@@ -252,6 +255,7 @@ func (s *Syncer) cycle(ctx context.Context) error {
 		ConfiguredAdapters: s.j.adapters.Configured(), ProbeControl: s.peerProbeControl && s.j.SupportsProbeControl(),
 	}
 	report.ProbeCatalog = s.peerProbeCatalog && s.j.SupportsProbeControl()
+	report.LinkDiagnosis = s.peerLinkDiagnosis
 	if proof := s.catalogProof.Load(); report.ProbeCatalog && proof != nil && proof.version == s.j.probeChange.Load() {
 		report.ProbeCatalogDigest = proof.digest
 	}

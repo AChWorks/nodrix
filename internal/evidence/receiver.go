@@ -140,20 +140,45 @@ func reportedMSS(raw json.RawMessage) (*uint64, bool) {
 	return value, false
 }
 
+// DirectedReceiverIntent identifies a single directed, numeric end-to-end
+// workload independently of the engine or existence of a managed route.
+// The plan identity is context, not evidence of traversal. For a proxy
+// which changes the observed socket endpoints, use the paired service
+// receipt contract instead of claiming the original client address was
+// seen by the backend. The trusted executor owns the run correlation.
+type DirectedReceiverIntent struct {
+	PlanID              string
+	Revision            uint64
+	Direction           Direction
+	Sender, Receiver    NodeRef
+	Source, Destination netip.Addr
+	RunID               string
+}
+
+func (i DirectedReceiverIntent) Validate() error {
+	if !protocol.ValidID(i.PlanID) || !protocol.ValidID(i.RunID) ||
+		(i.Direction != AtoB && i.Direction != BtoA) ||
+		!i.Sender.valid() || !i.Receiver.valid() || i.Sender.Node == i.Receiver.Node {
+		return errors.New("valid directed receiver identity and run required")
+	}
+	source, se := protocol.ParseProbeAddress(i.Source.String())
+	destination, de := protocol.ParseProbeAddress(i.Destination.String())
+	if se != nil || de != nil || source.Is4() != destination.Is4() {
+		return errors.New("matching numeric receiver endpoint families required")
+	}
+	return nil
+}
+
 // DecodeIPerf3Receiver projects a completed one-way TCP/UDP report from
 // the actual receiving process (forward server or reverse client).
 // Sender-side sum_received alone is not local receiver provenance.
 // No traffic is generated or authorized by this decoder.
-func (p NativeL3Pair) DecodeIPerf3Receiver(direction Direction, capture ReceiverCapture) (ReceiverMeasurement, error) {
-	if err := p.Validate(); err != nil {
+func (i DirectedReceiverIntent) DecodeIPerf3Receiver(capture ReceiverCapture) (ReceiverMeasurement, error) {
+	if err := i.Validate(); err != nil {
 		return ReceiverMeasurement{}, err
 	}
-	send, receive, err := p.directions(direction)
-	if err != nil {
-		return ReceiverMeasurement{}, err
-	}
-	if capture.Node != receive.Node || !protocol.ValidID(capture.RunID) {
-		return ReceiverMeasurement{}, errors.New("receiver capture identity does not match directed pair")
+	if capture.Node != i.Receiver || capture.RunID != i.RunID {
+		return ReceiverMeasurement{}, errors.New("receiver capture identity does not match directed run")
 	}
 	var report iperfReport
 	if json.Unmarshal(capture.Raw, &report) != nil || report.Error != "" {
@@ -181,8 +206,7 @@ func (p NativeL3Pair) DecodeIPerf3Receiver(direction Direction, capture Receiver
 		(*w.Reverse == 1 && (start.ConnectingTo == nil || start.ConnectingTo.Host == "" || start.AcceptedConnection != nil)) {
 		return ReceiverMeasurement{}, errors.New("report is not from the local receiving process")
 	}
-	source, _ := netip.ParseAddr(send.Resource.Route.Source)
-	destination, _ := netip.ParseAddr(send.Resource.Route.Destination)
+	source, destination := i.Source, i.Destination
 	if uint64(len(start.Connected)) != *w.Streams {
 		return ReceiverMeasurement{}, errors.New("receiver connection inventory incomplete")
 	}
@@ -209,8 +233,8 @@ func (p NativeL3Pair) DecodeIPerf3Receiver(direction Direction, capture Receiver
 		return ReceiverMeasurement{}, errors.New("invalid receiver measurement")
 	}
 	out := ReceiverMeasurement{
-		RunID: capture.RunID, PlannedPair: p.ID, PairRevision: p.Revision, Direction: direction,
-		Sender: send.Node, Receiver: receive.Node, Source: source.String(), Destination: destination.String(),
+		RunID: capture.RunID, PlannedPair: i.PlanID, PairRevision: i.Revision, Direction: i.Direction,
+		Sender: i.Sender, Receiver: i.Receiver, Source: source.String(), Destination: destination.String(),
 		ComparisonContext: capture.ComparisonContext, CapturedAt: capture.CapturedAt,
 		ReportSHA256: protocol.Digest(capture.Raw), Workload: w, Bytes: *sum.Bytes,
 		Seconds: *sum.Seconds, GoodputBPS: rate,
@@ -219,6 +243,23 @@ func (p NativeL3Pair) DecodeIPerf3Receiver(direction Direction, capture Receiver
 		out.Packets, out.LostPackets, out.JitterMS = sum.Packets, sum.LostPackets, sum.JitterMS
 	}
 	return out, nil
+}
+
+// NativeL3Pair retains its exact route-intent validation, then delegates
+// receiver-local decoding to the same engine-neutral directed contract.
+func (p NativeL3Pair) DecodeIPerf3Receiver(direction Direction, capture ReceiverCapture) (ReceiverMeasurement, error) {
+	if err := p.Validate(); err != nil {
+		return ReceiverMeasurement{}, err
+	}
+	send, receive, err := p.directions(direction)
+	if err != nil {
+		return ReceiverMeasurement{}, err
+	}
+	source, _ := netip.ParseAddr(send.Resource.Route.Source)
+	destination, _ := netip.ParseAddr(send.Resource.Route.Destination)
+	intent := DirectedReceiverIntent{PlanID: p.ID, Revision: p.Revision, Direction: direction,
+		Sender: send.Node, Receiver: receive.Node, Source: source, Destination: destination, RunID: capture.RunID}
+	return intent.DecodeIPerf3Receiver(capture)
 }
 
 // ComparableReceiverWorkload only establishes matched reported workload and

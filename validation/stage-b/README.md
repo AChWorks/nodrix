@@ -514,3 +514,51 @@ production service. Use `panel-management.sh` for affected native backup-policy
 and recovery regression checks; the existing live multipart qualification need
 not be repeated merely for caption formatting. Bind any installed-agent checks
 to the actual candidate, VM identities, receipt/native readback and cleanup.
+
+### Explicit native link diagnosis and independent receiver evidence
+
+Native STL diagnosis is an optional adapter capability, not a requirement
+for generic probes, Backhaul service evidence, or receiver-local TCP/UDP
+evidence. The existing asynchronous measure operation, cancellation,
+durable journal/receipts and Controller queue are reused. For STL, the
+selected exact managed resource and fence replace the probe configuration
+revision. The existing adapter runs the verified native diagnostic command
+between exact owned-interface observations; it does not change MTU or
+start a throughput workload. RTT variation, completed packet counts and
+sampled MTU are scoped observations, not one-way payload, current
+availability, or a failure verdict. Unknown/partial native sections and
+interruption stay distinct. An older Agent does not receive the new
+measurement command; an older Controller does not receive its typed
+receipt until support is negotiated. Ordinary effects and generic probes
+do not depend on native diagnosis support.
+
+Doctor's existing JSON query accepts an optional
+`diagnosis_operation_id` selecting one retained central measurement
+against the exact selected record. Receipt age is independent of source
+age (the latter remains unknown without a qualified receipt clock).
+This does not change the panel or select a latest result, and it never
+authorizes an effect. Direct directed receiver decoding can use explicit
+numeric endpoint and run identities without a planned STL route; proxy
+translation and path continuity require their own evidence.
+
+The normal suite includes native response projection, exact scope,
+cancel, interrupted journal reopen, concurrent resource retirement and
+engine-neutral IPv4/IPv6 receiver tests. The existing PostgreSQL/mTLS
+matrix also verifies new/old capability dispatch, receipt and scoped
+Doctor history. For native qualification on the existing authorized
+Issue #1 dedicated lab, build the Agent test binary with
+`go test -c ./internal/agent`, copy it to an isolated guest directory,
+and run `TestNativeLinkDiagnosisDurable` with
+`NODRIX_TEST_NATIVE_LINK_DIAGNOSIS=1`,
+`NODRIX_TEST_NATIVE_EVIDENCE_SPECS` (the exact existing private link
+resource JSON array), `NODRIX_TEST_STL_BINARY`, `NODRIX_TEST_STL_IP`,
+and `NODRIX_TEST_STL_DIGEST` independently verified for the guest.
+This test uses an isolated temporary journal and never ensures,
+adopts or removes the installed resources. It generates only the
+native finite diagnostic probes. For the dedicated lab's direct
+10.189.189.11 to 10.189.189.12 receiver, run
+`TestNativeDirectReceiverReport` with
+`NODRIX_TEST_DIRECT_RECEIVER_REPORT` pointing at the actual receiver
+JSON retained independently of the client. These opt-in tests do not
+qualify automatic distributed traffic generation, mixed-engine
+selection, automatic failover or production use.
