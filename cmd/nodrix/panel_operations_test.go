@@ -233,7 +233,7 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 		must(e)
 		must(store.SubmitPrepared(ctx, prepared, "fixture-owner"))
 	}
-	for _, state := range []string{"rejected", "uncertain", "verified"} {
+	for _, state := range []string{"verified", "rejected", "uncertain"} {
 		sent = poll()
 		if len(sent.Commands) != 1 {
 			t.Fatal("dispatch order")
