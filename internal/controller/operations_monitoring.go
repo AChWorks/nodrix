@@ -10,17 +10,21 @@ import (
 )
 
 type CapacityObservation struct {
-	Stream                              string
-	Sequence                            int64
-	ObservedAt, ReceivedAt              time.Time
-	MemoryState, CPUState, NetworkState string
-	Capacity                            evidence.NodeCapacitySnapshot
-	Filesystems                         []string
+	Stream       string                        `json:"stream"`
+	Sequence     int64                         `json:"sequence"`
+	ObservedAt   time.Time                     `json:"observed_at"`
+	ReceivedAt   time.Time                     `json:"received_at"`
+	MemoryState  string                        `json:"memory_state"`
+	CPUState     string                        `json:"cpu_state"`
+	NetworkState string                        `json:"network_state"`
+	Capacity     evidence.NodeCapacitySnapshot `json:"capacity"`
+	Filesystems  []string                      `json:"filesystems"`
 }
 type CapacityPage struct {
-	Node, Epoch  string
-	Observations []CapacityObservation
-	NextCursor   string
+	Node         string                `json:"node"`
+	Epoch        string                `json:"epoch"`
+	Observations []CapacityObservation `json:"observations"`
+	NextCursor   string                `json:"next_cursor,omitempty"`
 }
 
 // ListCapacityObservations uses the same retained-history verification and
@@ -42,7 +46,7 @@ func (s *Store) ListCapacityObservations(ctx context.Context, node, raw string) 
 		if e != nil {
 			return CapacityPage{}, e
 		}
-		v := CapacityObservation{Stream: row.Stream, Sequence: row.Sequence, ObservedAt: sample.ObservedAt, ReceivedAt: row.ReceivedAt, MemoryState: sample.Memory.State, CPUState: sample.CPU.State, NetworkState: sample.Network.State, Capacity: evidence.DeriveNodeCapacity(sample)}
+		v := CapacityObservation{Stream: row.Stream, Sequence: row.Sequence, ObservedAt: sample.ObservedAt, ReceivedAt: row.ReceivedAt, MemoryState: sample.Memory.State, CPUState: sample.CPU.State, NetworkState: sample.Network.State, Capacity: evidence.DeriveNodeCapacity(sample), Filesystems: []string{}}
 		for _, fs := range sample.Filesystems {
 			path := fs.Path
 			if path == "" {

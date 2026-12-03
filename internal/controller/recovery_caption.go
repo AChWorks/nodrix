@@ -20,6 +20,17 @@ func backupCaption(i BackupDeliveryIntent, part uint64) string {
 	if !diagnostic.ValidRequestID(id) {
 		id = "unknown"
 	}
+	size := fmt.Sprintf("%d B", a.Bytes)
+	if a.Bytes >= 1000 {
+		value := float64(a.Bytes)
+		for _, unit := range []string{"kB", "MB", "GB", "TB", "PB", "EB"} {
+			value /= 1000
+			if value < 1000 || unit == "EB" {
+				size = fmt.Sprintf("%.2f %s (%d B)", value, unit, a.Bytes)
+				break
+			}
+		}
+	}
 	var scope string
 	var lines []string
 	if i.CaptionLanguage == "fa" {
@@ -31,7 +42,7 @@ func backupCaption(i BackupDeliveryIntent, part uint64) string {
 		default:
 			scope = "محدوده ناشناخته"
 		}
-		lines = []string{"پشتیبان NODRIX", "زمان نسخه: " + date, "محتوا: " + scope, fmt.Sprintf("حجم کل فایل: %d B", a.Bytes), "شناسه: " + id}
+		lines = []string{"پشتیبان NODRIX", "زمان نسخه: \u2066" + date + "\u2069", "محتوا: " + scope, "حجم کل فایل: \u2066" + size + "\u2069", "شناسه: \u2066" + id + "\u2069"}
 		if i.Multipart != nil {
 			lines = append(lines, fmt.Sprintf("بخش %d از %d", part+1, i.Multipart.Set.Count()))
 		}
@@ -44,7 +55,7 @@ func backupCaption(i BackupDeliveryIntent, part uint64) string {
 		default:
 			scope = "Unrecognized archive scope"
 		}
-		lines = []string{"NODRIX backup", "Snapshot: " + date, "Scope: " + scope, fmt.Sprintf("Total archive: %d B", a.Bytes), "ID: " + id}
+		lines = []string{"NODRIX backup", "Snapshot: " + date, "Scope: " + scope, "Total archive: " + size, "ID: " + id}
 		if i.Multipart != nil {
 			lines = append(lines, fmt.Sprintf("Part %d of %d", part+1, i.Multipart.Set.Count()))
 		}

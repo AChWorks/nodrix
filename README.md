@@ -11,6 +11,7 @@ The architecture design is accepted and closed; bounded Stage A proving consumer
 - [Project specification](docs/PROJECT-SPEC.md) — canonical product intent, requirements and acceptance.
 - [Architecture](docs/ARCHITECTURE.md) — accepted component boundaries, design contracts and execution/validation sequence.
 - [Stage A validation](validation/stage-a/README.md) — reproducible decision experiments, not product runtime.
+- [Operational management](docs/OPERATIONS.md) — native Web/CLI/API workflow and actual capability boundaries.
 - [Local recovery and migration](docs/RECOVERY.md) — experimental operator workflow and recovery boundaries.
 - [Stage B validation](validation/stage-b/README.md) — reproducible runtime checks, evidence and unresolved acceptance.
 - [Issues](https://github.com/AChWorks/nodrix/issues) — current work, evidence, architecture decisions and acceptance.

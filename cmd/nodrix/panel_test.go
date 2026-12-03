@@ -372,7 +372,17 @@ func TestNativePanelManagement(t *testing.T) {
 	if len(g.schedules) != 1 || !g.schedules[0].Paused {
 		t.Fatal("schedule effective state not applied")
 	}
-	_, _ = p.post("/schedules", url.Values{"revision": {"stale"}, "catalog_path": {c.Catalog}, "interval": {"1h"}}, 422)
+	savedID := g.schedules[0].ID
+	savedNotice := p.get("/schedules?lang=en", 200)
+	requirePanelText(t, savedNotice, "Settings saved and applied.")
+	requirePanelText(t, savedNotice, savedID)
+	invalid, _ := p.post("/schedules", url.Values{"revision": {g.revision}, "id": {savedID}, "catalog_path": {c.Catalog}, "interval": {"invalid-interval"}, "scope": {"full_database"}, "paused": {"yes"}}, 422)
+	requirePanelText(t, invalid, "Unapplied settings")
+	requirePanelText(t, invalid, `name="interval" value="invalid-interval"`)
+	stale, _ := p.post("/schedules", url.Values{"revision": {"stale"}, "id": {savedID}, "catalog_path": {c.Catalog}, "interval": {"1h"}}, 422)
+	requirePanelText(t, stale, "The saved revision changed.")
+	requirePanelText(t, stale, `name="interval" value="24h0m0s"`)
+	requirePanelText(t, stale, "<bdi>1h</bdi>")
 	p.get("/schedules?lang=fa", 200)
 	p.get("/storage", 200)
 	sum := sha256.Sum256([]byte(c.Catalog))

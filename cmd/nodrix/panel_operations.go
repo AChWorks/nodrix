@@ -32,6 +32,7 @@ type panelOperations struct {
 	Query                                       controller.BrowseQuery
 	AsOf                                        time.Time
 	Next, CapacityNext, HistoryNext, StreamNext string
+	InspectSelection                            *controller.InspectSelection
 	Engine, Resource                            string
 	Form                                        map[string]string
 	Prepared                                    *protocol.Command
@@ -355,14 +356,19 @@ func (p *panel) operationalInspect(w http.ResponseWriter, r *http.Request, s pan
 		return
 	}
 	fence, err := strconv.ParseInt(r.PostForm.Get("fence"), 10, 64)
-	if err != nil {
-		p.fail(w, r, v, "inspect", err)
-		return
-	}
 	sel := controller.InspectSelection{ID: r.PostForm.Get("id"), Node: r.PostForm.Get("node"), Resource: r.PostForm.Get("resource"), Source: r.PostForm.Get("source"), OperationID: r.PostForm.Get("operation"), Fence: fence}
+	v.Ops.InspectSelection = &sel
+	v.Ops.Query = controller.BrowseQuery{Node: sel.Node, Search: sel.Resource, Limit: 25}
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
-	if err = p.backup.store.QueueResourceInspection(ctx, sel, "panel-owner:"+p.cfg.Owner); err != nil {
+	if err == nil {
+		err = p.backup.store.QueueResourceInspection(ctx, sel, "panel-owner:"+p.cfg.Owner)
+	}
+	if err != nil {
+		if x, readErr := p.backup.store.ListResources(ctx, v.Ops.Query); readErr == nil {
+			v.Ops.Resources, v.Ops.AsOf = x.Items, x.AsOf
+			v.Ops.Next = nextBrowse(v.Ops.Query, x.NextCursor)
+		}
 		p.fail(w, r, v, "inspect", err)
 		return
 	}
@@ -574,6 +580,10 @@ func (p *panel) takeFlash(r *http.Request, v *panelPage) {
 	defer p.mu.Unlock()
 	s, ok := p.sessions[h]
 	if !ok || s.NoticePage != v.Page || !s.Expires.After(time.Now()) {
+		return
+	}
+	if (v.Page == "job" && (v.Ops == nil || v.Ops.Job == nil || v.Ops.Job.Command.ID != s.NoticeID)) ||
+		(v.Page == "node" && (v.Ops == nil || v.Ops.Node == nil || v.Ops.Node.Node != s.NoticeID)) {
 		return
 	}
 	v.Notice, v.NoticeID = panelText(v.Lang, s.NoticeKey), s.NoticeID

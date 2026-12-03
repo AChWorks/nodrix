@@ -59,6 +59,7 @@ type panelRetentionView struct {
 }
 type panelPage struct {
 	Ops                                                    *panelOperations
+	PolicyAttempt                                          *panelPolicyAttempt
 	NoticeID                                               string
 	CatalogPath                                            string
 	LanguageEN, LanguageFA                                 string
@@ -126,6 +127,8 @@ func newPanelTemplate() (*template.Template, error) {
 			return m
 		},
 
+		"policyField":      panelPolicyField,
+		"policyOpen":       panelPolicyOpen,
 		"engines":          func() []string { return []string{"stl", "backhaul", "address", "route"} },
 		"jobStates":        func() []string { return []string{"queued", "dispatched", "verified", "rejected", "uncertain"} },
 		"opActions":        func() []string { return []string{"ensure", "inspect", "adopt", "remove", "reconcile"} },

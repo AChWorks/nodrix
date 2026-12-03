@@ -16,6 +16,62 @@ import (
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 )
 
+// Preserve the attempted non-secret fields independently of saved state.
+// If the configuration revision changed, show the attempted values separately
+// rather than applying a stale draft over the newly loaded saved record.
+type panelPolicyAttempt struct {
+	Section, ID  string
+	Fields       map[string]string
+	SameRevision bool
+}
+
+func policyAttempt(r *http.Request, section string, current string) *panelPolicyAttempt {
+	fields := map[string][]string{
+		"backup_schedules":  {"catalog_path", "interval", "scope", "paused", "timeout"},
+		"backup_deliveries": {"schedule", "chat", "caption_language", "thread", "topic", "check", "retry", "timeout", "part_bytes", "max_bytes", "official_api", "paused"},
+		"backup_retention":  {"catalog_path", "interval", "timeout", "age", "count", "paused"},
+	}
+	a := &panelPolicyAttempt{Section: section, ID: r.PostForm.Get("id"), Fields: map[string]string{}, SameRevision: current == r.PostForm.Get("revision")}
+	for _, k := range fields[section] {
+		a.Fields[k] = r.PostForm.Get(k)
+	}
+	return a
+}
+
+func panelPolicyOpen(page panelPage, section, id string) bool {
+	a := page.PolicyAttempt
+	return a != nil && a.Section == section && a.ID == id
+}
+
+func panelPolicyField(page panelPage, section, id, field string, original any) string {
+	if a := page.PolicyAttempt; a != nil && a.SameRevision && a.Section == section && a.ID == id {
+		if v, ok := a.Fields[field]; ok {
+			return v
+		}
+	}
+	switch v := original.(type) {
+	case string:
+		return v
+	case bool:
+		if v {
+			return "yes"
+		}
+	case uint64:
+		if v != 0 {
+			return strconv.FormatUint(v, 10)
+		}
+	case *int:
+		if v != nil {
+			return strconv.Itoa(*v)
+		}
+	case *int64:
+		if v != nil {
+			return strconv.FormatInt(*v, 10)
+		}
+	}
+	return ""
+}
+
 func (p *panel) editPolicy(w http.ResponseWriter, r *http.Request, s panelSession, section, page string, change func(map[string]json.RawMessage) error) {
 	if !panelForm(w, r, s) {
 		return
@@ -38,6 +94,7 @@ func (p *panel) editPolicy(w http.ResponseWriter, r *http.Request, s panelSessio
 	})
 	if err != nil {
 		p.fillPolicies(&v)
+		v.PolicyAttempt = policyAttempt(r, section, v.Revision)
 		p.fail(w, r, v, "settings", err)
 		return
 	}
