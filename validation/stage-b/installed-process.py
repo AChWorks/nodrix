@@ -9,7 +9,6 @@ import hashlib
 import http.client
 import json
 import os
-import re
 from pathlib import Path
 import secrets
 import shutil
@@ -749,7 +748,12 @@ OR s.retained_head_sha256 IS DISTINCT FROM o.payload_sha256"""))
                                 if v["stream"] == pending_stream)
 
                 def log_after(name, offset):
-                    return (root / f"{name}.log").read_bytes()[offset:].decode(errors="replace")
+                    for line in (root / f"{name}.log").read_bytes()[offset:].splitlines():
+                        try:
+                            yield json.loads(line)
+                        except (ValueError, UnicodeError):
+                            # An append can still be in progress.
+                            continue
 
                 stop("controller")
                 pending_stream, head_seq, head_raw, successor, queued_rows = wait(
@@ -769,23 +773,23 @@ OR s.retained_head_sha256 IS DISTINCT FROM o.payload_sha256"""))
                 assert retained in history(a, resource="probe:"+probe_id)
 
                 def diagnosed(offset):
-                    for line in log_after(a, offset).splitlines():
-                        if ("advertised probe=true, did not advertise probe_dependencies" in line
-                                and f"sequence {head_seq}:" in line and head_sha in line
-                                and "exact FIFO snapshot retained" in line and "status=422" in line):
-                            match = re.search(r"request_id=([0-9a-f]{32})", line)
-                            if match:
-                                return match.group(1)
+                    for record in log_after(a, offset):
+                        message = record.get("error", "")
+                        if ("advertised probe=true, did not advertise probe_dependencies" in message
+                                and f"sequence {head_seq}:" in message and head_sha in message
+                                and "exact FIFO snapshot retained" in message and record.get("status") == 422):
+                            return record.get("request_id")
                 rejected_id = wait("actual same-kind rejection diagnostic", lambda: diagnosed(agent_offset))
-                assert any(rejected_id in line and "status=422" in line and
-                           "stage=telemetry.validate_observation" in line and "/v1/telemetry" in line
-                           for line in log_after("controller", controller_offset).splitlines())
+                assert any(record.get("request_id") == rejected_id and record.get("status") == 422 and
+                           record.get("stage") == "telemetry.validate_observation" and
+                           record.get("route") == "POST /v1/telemetry"
+                           for record in log_after("controller", controller_offset))
                 pending_path = root / f"{a}.db.telemetry"
                 exact_pending = pending_publication(pending_path)
                 assert exact_pending
-                pending = json.loads(exact_pending)
-                assert pending["stream"] == pending_stream and pending["sequence"] == head_seq
-                assert pending["payload_sha256"] == head_sha and pending["observation"] == json.loads(head_raw)
+                pending_value = json.loads(exact_pending)
+                assert pending_value["stream"] == pending_stream and pending_value["sequence"] == head_seq
+                assert pending_value["payload_sha256"] == head_sha and pending_value["observation"] == json.loads(head_raw)
                 blocked_frontier = frontier()
                 assert blocked_frontier["accepted_sequence"] == head_seq-1 and blocked_frontier["dropped"] == 0
                 old_sibling_seen = inventory(b)["last_seen"]
