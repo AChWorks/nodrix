@@ -37,6 +37,7 @@ func identityAttrs(node, resource, operation string) []any {
 func (s *Store) failure(w http.ResponseWriter, r *http.Request, status int, cause, response error, attrs ...any) {
 	id := diagnostic.NewRequestID()
 	w.Header().Set(diagnostic.RequestIDHeader, id)
+	w.Header().Set(diagnostic.FailureClassHeader, diagnostic.Describe(cause).Class)
 	fields := []any{"component", "controller", "epoch", s.epoch, "request_id", id, "route", r.Pattern, "status", status}
 	fields = append(fields, attrs...)
 	fields = append(fields, diagnostic.Describe(cause).Attrs()...)
@@ -96,6 +97,7 @@ func (s *Store) sendHistoryPage(w http.ResponseWriter, r *http.Request, page any
 
 func (s *Store) Local(requestTimeout time.Duration) http.Handler {
 	m := http.NewServeMux()
+	s.registerOperationalReads(m, requestTimeout)
 	m.HandleFunc("POST /v1/nodes/register", func(w http.ResponseWriter, r *http.Request) {
 		var v protocol.NodeRegistration
 		if e := localapi.Decode(r, &v); e != nil {

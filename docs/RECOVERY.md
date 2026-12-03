@@ -179,6 +179,17 @@ parts. Other definitive failures may be explicitly resumed; reconcile an
 uncertain remote effect before a deliberate new send. An acknowledgement
 is not proof of future availability. Retention is independently configured.
 
+Each ordinary or multipart Telegram document carries a concise plain-text
+caption: NODRIX, original snapshot timestamp (UTC), full or no-raw-telemetry
+scope, total original archive size (human-readable plus exact bytes), backup
+ID and multipart position/count where applicable. Select `caption_language`
+(`en` or `fa`) on each Telegram destination, in configuration or the
+management panel; omitted/legacy settings use English. New destination drafts
+in the panel default to its current language. The original delivery intent
+retains the caption language, including retries and multipart continuation;
+no new message, parse mode, secret, raw path or credentials are used. The
+panel's bundled Vazirmatn font does not affect Telegram client rendering.
+
 To recover, download the ordinary ZIP or all part ZIPs with your Telegram
 client or another trusted transfer, and copy them to private storage on the
 selected destination. A single ordinary ZIP goes directly to the existing

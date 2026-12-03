@@ -1,0 +1,206 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+type opsOptions struct {
+	socket, node, resource, engine, state, search, cursor, id, from, until, stream, basis string
+	limit                                                                                 int64
+	timeout                                                                               time.Duration
+}
+
+func (o opsOptions) request(action string) (string, string, error) {
+	q := url.Values{}
+	add := func(k, v string) {
+		if v != "" {
+			q.Set(k, v)
+		}
+	}
+	get := func(path string) (string, string, error) {
+		if len(q) > 0 {
+			path += "?" + q.Encode()
+		}
+		return http.MethodGet, path, nil
+	}
+	list := func() {
+		add("q", o.search)
+		add("cursor", o.cursor)
+		if o.limit > 0 {
+			q.Set("limit", fmt.Sprint(o.limit))
+		}
+	}
+	node := url.PathEscape(o.node)
+	required := func(v string) bool { return v != "" }
+	switch action {
+	case "overview":
+		return get("/v1/overview")
+	case "nodes":
+		list()
+		return get("/v1/nodes")
+	case "node":
+		if required(o.node) {
+			return get("/v1/nodes/" + node + "/inventory")
+		}
+	case "resources":
+		list()
+		add("node", o.node)
+		add("engine", o.engine)
+		return get("/v1/resources")
+	case "jobs":
+		list()
+		add("node", o.node)
+		add("state", o.state)
+		return get("/v1/jobs")
+	case "job":
+		if required(o.id) {
+			return get("/v1/jobs/" + url.PathEscape(o.id))
+		}
+	case "authority":
+		if required(o.node) && required(o.resource) {
+			add("node", o.node)
+			add("resource", o.resource)
+			return get("/v1/authority")
+		}
+	case "streams", "history", "capacity":
+		if required(o.node) {
+			add("cursor", o.cursor)
+			if o.limit > 0 {
+				q.Set("limit", fmt.Sprint(o.limit))
+			}
+			if action != "streams" {
+				add("from", o.from)
+				add("until", o.until)
+			}
+			if action == "history" {
+				add("resource", o.resource)
+				add("stream", o.stream)
+				add("basis", o.basis)
+			}
+			return get("/v1/nodes/" + node + "/telemetry/" + action)
+		}
+	case "register":
+		return http.MethodPost, "/v1/nodes/register", nil
+	case "revoke":
+		if required(o.node) {
+			return http.MethodPost, "/v1/nodes/" + node + "/revoke", nil
+		}
+	case "preview", "submit":
+		return http.MethodPost, "/v1/operations/" + action, nil
+	case "enqueue":
+		return http.MethodPost, "/v1/jobs", nil
+	case "inspect":
+		return http.MethodPost, "/v1/resources/inspect", nil
+	case "local-operation":
+		return http.MethodPost, "/v1/operations", nil
+	case "local-resource":
+		if required(o.resource) {
+			add("key", o.resource)
+			return get("/v1/resources")
+		}
+	}
+	return "", "", errors.New("unknown operation or required identity missing; see nodrix ops -help")
+}
+
+func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer) error {
+	f := flag.NewFlagSet("ops", flag.ContinueOnError)
+	f.SetOutput(io.Discard)
+	var o opsOptions
+	f.StringVar(&o.socket, "socket", "", "absolute Controller or Agent owner socket")
+	f.StringVar(&o.node, "node", "", "node ID")
+	f.StringVar(&o.resource, "resource", "", "exact resource key")
+	f.StringVar(&o.engine, "engine", "", "native engine")
+	f.StringVar(&o.state, "state", "", "job state")
+	f.StringVar(&o.search, "q", "", "identity search")
+	f.StringVar(&o.cursor, "cursor", "", "continuation cursor")
+	f.StringVar(&o.id, "id", "", "operation ID")
+	f.StringVar(&o.from, "from", "", "RFC3339 inclusive start")
+	f.StringVar(&o.until, "until", "", "RFC3339 exclusive end")
+	f.StringVar(&o.stream, "stream", "", "telemetry stream")
+	f.StringVar(&o.basis, "basis", "", "received or observed")
+	f.Int64Var(&o.limit, "limit", 0, "page size (default: server choice)")
+	f.DurationVar(&o.timeout, "timeout", 0, "optional request deadline (0: caller cancellation)")
+	f.Usage = func() {
+		f.SetOutput(stderr)
+		defer f.SetOutput(io.Discard)
+		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: overview nodes node resources jobs job authority streams history capacity local-resource\nWrite JSON on stdin: register preview submit enqueue inspect local-operation\nRevoke selected node: revoke - use -node before action")
+		f.PrintDefaults()
+	}
+	if err := f.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return diagnostic.WithDetail("ops.arguments", "validation", "invalid CLI arguments; see nodrix ops -help", err)
+	}
+	if f.NArg() != 1 || !filepath.IsAbs(o.socket) || o.limit < 0 || o.timeout < 0 {
+		f.Usage()
+		return diagnostic.Known("ops.arguments", "validation", errors.New("select an absolute socket, valid options and one action"))
+	}
+	action := f.Arg(0)
+	method, path, err := o.request(action)
+	if err != nil {
+		return diagnostic.Known("ops.arguments", "validation", err)
+	}
+	var body io.Reader
+	if method == http.MethodPost && action != "revoke" {
+		// Validate framing before contacting the local service. Native typed
+		// validation, authority, receipt and peer UID checks remain server-side.
+		dec := json.NewDecoder(in)
+		var raw json.RawMessage
+		if err = dec.Decode(&raw); err != nil {
+			return diagnostic.WithDetail("ops.stdin", "validation", "read one valid JSON operation from stdin", err)
+		}
+		var extra any
+		if err = dec.Decode(&extra); !errors.Is(err, io.EOF) {
+			return diagnostic.Known("ops.stdin", "validation", errors.New("expected one JSON document"))
+		}
+		body = strings.NewReader(string(raw))
+	}
+	if o.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, o.timeout)
+		defer cancel()
+	}
+	transport := &http.Transport{DialContext: func(c context.Context, _, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(c, "unix", o.socket)
+	}}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	req, err := http.NewRequestWithContext(ctx, method, "http://nodrix"+path, body)
+	if err != nil {
+		return err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	mutating := method == http.MethodPost && action != "preview"
+	resp, err := client.Do(req)
+	if err != nil {
+		return newOpsFailure("ops.transport", err, 0, "", mutating, "")
+	}
+	defer resp.Body.Close()
+	requestID := resp.Header.Get(diagnostic.RequestIDHeader)
+	if !diagnostic.ValidRequestID(requestID) {
+		requestID = ""
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return readOpsFailure(resp, out, requestID, mutating, action)
+	}
+	if _, err = io.Copy(out, resp.Body); err != nil {
+		return newOpsFailure("ops.response_read", err, resp.StatusCode, requestID, mutating, "")
+	}
+	return nil
+}

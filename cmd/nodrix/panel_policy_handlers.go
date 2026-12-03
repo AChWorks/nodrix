@@ -16,6 +16,62 @@ import (
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 )
 
+// Preserve the attempted non-secret fields independently of saved state.
+// If the configuration revision changed, show the attempted values separately
+// rather than applying a stale draft over the newly loaded saved record.
+type panelPolicyAttempt struct {
+	Section, ID, OriginalRevision string
+	Fields                        map[string]string
+	SameRevision                  bool
+}
+
+func policyAttempt(r *http.Request, section string, current string) *panelPolicyAttempt {
+	fields := map[string][]string{
+		"backup_schedules":  {"catalog_path", "interval", "scope", "paused", "timeout"},
+		"backup_deliveries": {"schedule", "chat", "caption_language", "thread", "topic", "check", "retry", "timeout", "part_bytes", "max_bytes", "official_api", "paused"},
+		"backup_retention":  {"catalog_path", "interval", "timeout", "age", "count", "paused"},
+	}
+	a := &panelPolicyAttempt{Section: section, ID: r.PostForm.Get("id"), OriginalRevision: r.PostForm.Get("revision"), Fields: map[string]string{}, SameRevision: current == r.PostForm.Get("revision")}
+	for _, k := range fields[section] {
+		a.Fields[k] = r.PostForm.Get(k)
+	}
+	return a
+}
+
+func panelPolicyOpen(page panelPage, section, id string) bool {
+	a := page.PolicyAttempt
+	return a != nil && a.Section == section && a.ID == id
+}
+
+func panelPolicyField(page panelPage, section, id, field string, original any) string {
+	if a := page.PolicyAttempt; a != nil && a.SameRevision && a.Section == section && a.ID == id {
+		if v, ok := a.Fields[field]; ok {
+			return v
+		}
+	}
+	switch v := original.(type) {
+	case string:
+		return v
+	case bool:
+		if v {
+			return "yes"
+		}
+	case uint64:
+		if v != 0 {
+			return strconv.FormatUint(v, 10)
+		}
+	case *int:
+		if v != nil {
+			return strconv.Itoa(*v)
+		}
+	case *int64:
+		if v != nil {
+			return strconv.FormatInt(*v, 10)
+		}
+	}
+	return ""
+}
+
 func (p *panel) editPolicy(w http.ResponseWriter, r *http.Request, s panelSession, section, page string, change func(map[string]json.RawMessage) error) {
 	if !panelForm(w, r, s) {
 		return
@@ -27,15 +83,23 @@ func (p *panel) editPolicy(w http.ResponseWriter, r *http.Request, s panelSessio
 		p.fail(w, r, v, "settings", panelError("settings", "Start the selected Controller for active policy management."))
 		return
 	}
+	var savedID string
 	err := p.backup.apply(p.ctx, r.PostForm.Get("revision"), func(fields map[string]json.RawMessage) error {
-		return updatePolicyRow(fields, section, r.PostForm.Get("id"), change)
+		return updatePolicyRow(fields, section, r.PostForm.Get("id"), func(row map[string]json.RawMessage) error {
+			if err := change(row); err != nil {
+				return err
+			}
+			return json.Unmarshal(row["id"], &savedID)
+		})
 	})
 	if err != nil {
 		p.fillPolicies(&v)
+		v.PolicyAttempt = policyAttempt(r, section, v.Revision)
 		p.fail(w, r, v, "settings", err)
 		return
 	}
-	slogPolicy(p.cfg.Owner, section, r.PostForm.Get("id"))
+	slogPolicy(p.cfg.Owner, section, savedID)
+	p.flash(r, page, "policy_saved", savedID)
 	p.redirect(w, r, "/"+page)
 }
 func slogPolicy(owner, section, id string) {
@@ -112,6 +176,9 @@ func (p *panel) saveDestination(w http.ResponseWriter, r *http.Request, s panelS
 			setPolicy(t, "base_url", x)
 		}
 		setPolicy(t, "chat_id", r.PostForm.Get("chat"))
+		if r.PostForm.Has("caption_language") {
+			setOptionalText(t, "caption_language", r.PostForm.Get("caption_language"))
+		}
 		if err := setOptionalInt(t, "message_thread_id", r.PostForm.Get("thread")); err != nil {
 			return err
 		}

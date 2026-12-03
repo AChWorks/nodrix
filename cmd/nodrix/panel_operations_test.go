@@ -1,0 +1,493 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"html"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/evidence"
+	"github.com/AChWorks/nodrix/internal/localapi"
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+func opsValue(t *testing.T, b []byte, name string) string {
+	t.Helper()
+	m := regexp.MustCompile(`name="` + regexp.QuoteMeta(name) + `" value="([^"]*)"`).FindSubmatch(b)
+	if len(m) != 2 {
+		t.Fatalf("missing %s", name)
+	}
+	return html.UnescapeString(string(m[1]))
+}
+func switchFixtureView(t *testing.T, p *panelTestClient, body []byte, lang string, status int) []byte {
+	t.Helper()
+	data := url.Values{"view_state": {opsValue(t, body, "view_state")}, "view_signature": {opsValue(t, body, "view_signature")}}
+	next, _ := p.post("/view-language?lang="+lang, data, status)
+	return next
+}
+func opsPtr[T any](v T) *T { return &v }
+func opsReading[T any](v T) evidence.ResourceReading[T] {
+	return evidence.ResourceReading[T]{State: "observed", Value: &v}
+}
+
+func TestOperationalTemplateStates(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	n := protocol.NodeInventory{Node: "fixture-node", Enrolled: true, LastSeen: &now, ConfiguredAdapters: []string{"stl", "address"}}
+	c := protocol.Command{ID: "fixture-op", Node: n.Node, Action: "ensure", Resource: protocol.Resource{Engine: "address", Instance: "one", Address: &protocol.LogicalAddress{IP: "198.18.0.1"}}}
+	for _, lang := range []string{"en", "fa"} {
+		for _, page := range []string{"overview", "nodes", "node", "register", "connectivity", "monitoring", "operations", "job", "operation_new"} {
+			v := panelPage{Lang: lang, Dir: "ltr", Page: page, CSRF: "fixture-csrf", Ops: &panelOperations{ReadComplete: true, Form: map[string]string{"node": n.Node, "action": "ensure"}, Engine: "address", Node: &n}}
+			if lang == "fa" {
+				v.Dir = "rtl"
+			}
+			o := v.Ops
+			o.Overview = &controller.OperationalOverview{AsOf: now, Nodes: []controller.OperationalCount{{State: "enrolled", Count: 1}}, Resources: []controller.OperationalCount{{State: "route", Count: 2}}, Jobs: []controller.OperationalCount{{State: "uncertain", Count: 3}}}
+			o.Nodes = []protocol.NodeInventory{n}
+			o.Resources = []controller.ResourceInventory{{Node: n.Node, Resource: "address:one", CentralDesired: &controller.ResourceSnapshot{Present: true, OperationID: c.ID, At: &now}, ReturnedState: &controller.ResourceSnapshot{Present: false, Fence: 1, OperationID: "returned-op", At: &now}}}
+			o.Jobs = []controller.OperationSummary{{ID: c.ID, Node: n.Node, Resource: "address:one", Action: "ensure", State: "uncertain", CreatedAt: now}}
+			o.Job = &controller.Job{Command: c, State: "rejected", Receipt: &protocol.Receipt{State: "rejected", Detail: "synthetic failure"}}
+			o.Prepared = &c
+			o.Capacity = []controller.CapacityObservation{{ObservedAt: now, ReceivedAt: now, Filesystems: []string{"/fixture"}, Capacity: evidence.NodeCapacitySnapshot{MemoryUnavailable: evidence.CapacityUsage{State: "observed", UsedFraction: opsPtr(.3), UsedBytes: opsPtr(uint64(30)), TotalBytes: opsPtr(uint64(100))}, SwapUsed: evidence.CapacityUsage{State: "unknown", Reason: "unavailable"}, Filesystems: []evidence.NodeFilesystemUsage{{Used: evidence.CapacityUsage{State: "unknown", Reason: "unavailable"}}}}}}
+			o.Streams = []controller.TelemetryStreamState{{Stream: "fixture-stream", AcceptedSequence: 2, LastSequence: 3, ReportedAt: now}}
+			var b bytes.Buffer
+			if err = tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
+				t.Fatalf("%s %s: %v", lang, page, err)
+			}
+			if page == "monitoring" {
+				requirePanelText(t, b.Bytes(), "/fixture")
+				requirePanelText(t, b.Bytes(), "30.0%")
+			}
+			if page == "connectivity" {
+				requirePanelText(t, b.Bytes(), "returned-op")
+			}
+			if page == "job" {
+				requirePanelText(t, b.Bytes(), "synthetic failure")
+			}
+		}
+	}
+}
+
+func TestNativeOperationalWorkspace(t *testing.T) {
+	root := os.Getenv("NODRIX_OPS_FIXTURE")
+	if root == "" {
+		t.Skip("requires validation/stage-b/operational-workspace.sh")
+	}
+	if !filepath.IsAbs(root) || !strings.HasPrefix(filepath.Base(root), "nodrix-ops-") {
+		t.Fatal("select private operational fixture")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
+	defer cancel()
+	q := url.Values{"host": {filepath.Join(root, "sock")}, "sslmode": {"disable"}}
+	dsn := "postgresql://fixture_app@/nodrix_ops?" + q.Encode()
+	dir := filepath.Join(root, "config")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	epoch := "ops-fixture"
+	path := installRecoveryRuntimeMaterial(t, dir, recoveryRuntimeMaterial(t, dir, epoch, dsn))
+	r, err := openControllerRuntime(ctx, path)
+	if err != nil {
+		t.Fatal(diagnostic.Describe(err))
+	}
+	defer r.store.Close()
+	store := r.store
+	must := func(e error) {
+		t.Helper()
+		if e != nil {
+			t.Fatal(diagnostic.Describe(e))
+		}
+	}
+	const node = "fixture-node-a"
+	secret := strings.Repeat("fixture-secret-", 4)
+	for i, name := range []string{node, "fixture-node-b", "fixture-node-revoked", "fixture-node-pending"} {
+		cert := protocol.Digest([]byte(name))
+		must(store.Register(ctx, protocol.NodeRegistration{Node: name, CertificateSHA256: cert, JoinSHA256: protocol.Digest([]byte(secret)), ExpiresAt: time.Now().Add(time.Hour).Format(time.RFC3339)}))
+		n, e := store.Inventory(ctx, name)
+		must(e)
+		if i < 3 {
+			_, e = store.Join(ctx, cert, protocol.Join{Version: protocol.Version, Node: name, Epoch: epoch, WriterGeneration: n.WriterGeneration, Secret: secret})
+			must(e)
+		}
+		if i == 2 {
+			must(store.Revoke(ctx, name))
+		}
+	}
+	inv, e := store.Inventory(ctx, node)
+	must(e)
+	poll := func() protocol.PollResult {
+		v, e := store.Poll(ctx, node, protocol.PollRequest{Version: protocol.Version, Node: node, Epoch: epoch, WriterGeneration: inv.WriterGeneration, ConfiguredAdapters: []string{"stl", "backhaul", "address", "route"}})
+		must(e)
+		return v
+	}
+	poll()
+	n, e := store.ListNodes(ctx, controller.BrowseQuery{Limit: 2})
+	must(e)
+	if len(n.Items) != 2 || n.NextCursor == "" || n.Items[0].Node != node || len(n.Items[0].ConfiguredAdapters) != 4 {
+		t.Fatal("node listing or pagination")
+	}
+	n2, e := store.ListNodes(ctx, controller.BrowseQuery{Limit: 2, Cursor: n.NextCursor})
+	must(e)
+	if len(n2.Items) != 2 || n2.NextCursor != "" {
+		t.Fatal("node next page")
+	}
+	if _, e = store.ListNodes(ctx, controller.BrowseQuery{Search: "other", Cursor: n.NextCursor}); e == nil {
+		t.Fatal("cross-query cursor accepted")
+	}
+	c := panelTestConfig(t, root)
+	manager := newBackupManager(r, path)
+	mctx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); manager.run(mctx) }()
+	defer func() { stop(); <-done }()
+	<-manager.ready
+	var interrupt, cancelRequest, cancelRead atomic.Bool
+	p := openPanelTestClient(t, ctx, c, manager, "", func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/operations/submit" && interrupt.Swap(false) {
+				// Real native commit through the actual owner handler,
+				// then lose the HTTP response on the fixture connection.
+				recorded := httptest.NewRecorder()
+				next.ServeHTTP(recorded, r)
+				if recorded.Code != 303 {
+					t.Error("expected committed redirect")
+				}
+				conn, _, e := w.(http.Hijacker).Hijack()
+				if e != nil {
+					t.Error(e)
+					return
+				}
+				conn.Close()
+				return
+			}
+			if (r.URL.Path == "/operations/submit" && cancelRequest.Swap(false)) ||
+				(r.URL.Path == "/nodes" && cancelRead.Swap(false)) {
+				child, cancel := context.WithCancel(r.Context())
+				cancel()
+				r = r.WithContext(child)
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	p.login()
+	requirePanelText(t, p.get("/overview", 200), "Recent operations")
+	requirePanelText(t, p.get("/nodes?lang=en", 200), node)
+	p.get("/nodes/"+node+"?lang=fa", 200)
+	p.get("/nodes?lang=en", 200)
+	for _, path := range []string{"/nodes?q=%zz", "/nodes?q=&q=duplicate", "/nodes?engine=", "/nodes?limit=0", "/nodes?node=unused", "/nodes?cursor=" + url.QueryEscape(n.NextCursor) + "&q=other", "/monitoring?node=" + node + "&resource=%zz"} {
+		failed := p.get(path, 422)
+		requirePanelText(t, failed, "Read unavailable")
+		if bytes.Contains(failed, []byte("No matching records.")) {
+			t.Fatal("failed read rendered absence")
+		}
+	}
+	failed := p.get("/nodes?q=%zz&lang=en", 422)
+	requirePanelText(t, failed, "q=%zz")
+	localized := switchFixtureView(t, p, failed, "fa", 422)
+	requirePanelText(t, localized, "q=%zz")
+	requirePanelText(t, localized, `lang="fa" dir="rtl"`)
+	p.get("/nodes?lang=en", 200)
+	empty := p.get("/nodes?q=does-not-exist", 200)
+	requirePanelText(t, empty, "No matching records.")
+	cancelRead.Store(true)
+	failed = p.get("/nodes?q=fixture", 422)
+	requirePanelText(t, failed, "Read unavailable")
+	if bytes.Contains(failed, []byte("No matching records.")) {
+		t.Fatal("unavailable query rendered absence")
+	}
+	rejected, _ := p.post("/operations/preview", url.Values{"node": {node}, "engine": {"address"}, "action": {"ensure"}, "ip": {"invalid-address"}, "draft_id": {"invalid-draft"}}, 422)
+	requirePanelText(t, rejected, "Correct the operation or node fields")
+	rejected = switchFixtureView(t, p, rejected, "fa", 422)
+	requirePanelText(t, rejected, `lang="fa" dir="rtl"`)
+	requirePanelText(t, rejected, `name="ip" value="invalid-address"`)
+	if opsValue(t, rejected, "draft_id") != "invalid-draft" {
+		t.Fatal("draft ID changed")
+	}
+	p.get("/nodes?lang=en", 200)
+	// Real preview and queue via the owner Web UI, duplicate submit uses same identity.
+	draft := p.get("/operations/new?node="+node+"&engine=address", 200)
+	draftID := opsValue(t, draft, "draft_id")
+	form := url.Values{"node": {node}, "engine": {"address"}, "action": {"ensure"}, "instance": {"fixture-address"}, "ip": {"198.18.0.20"}, "draft_id": {draftID}}
+	body, _ := p.post("/operations/preview", form, 200)
+	same, _ := p.post("/operations/preview", form, 200)
+	if opsValue(t, same, "prepared") != opsValue(t, body, "prepared") {
+		t.Fatal("same draft changed prepared identity")
+	}
+	localized = switchFixtureView(t, p, body, "fa", 200)
+	requirePanelText(t, localized, `lang="fa" dir="rtl"`)
+	if opsValue(t, localized, "prepared") != opsValue(t, body, "prepared") {
+		t.Fatal("locale changed prepared identity")
+	}
+	body = switchFixtureView(t, p, localized, "en", 200)
+	raw, sig := opsValue(t, body, "prepared"), opsValue(t, body, "signature")
+	var op protocol.Command
+	must(json.Unmarshal([]byte(raw), &op))
+	_, _ = p.post("/operations/submit", url.Values{"prepared": {raw + " "}, "signature": {sig}, "confirm": {"yes"}}, 422)
+	params := url.Values{"prepared": {raw}, "signature": {sig}, "confirm": {"yes"}}
+	cancelRequest.Store(true)
+	uncertain, _ := p.post("/operations/submit", params, 422)
+	requirePanelText(t, uncertain, "Submission outcome unknown")
+	requirePanelText(t, uncertain, op.ID)
+	if opsValue(t, uncertain, "prepared") != raw || opsValue(t, uncertain, "signature") != sig {
+		t.Fatal("uncertain submission lost exact prepared request")
+	}
+	if bytes.Contains(uncertain, []byte(`action="/operations/preview"`)) {
+		t.Fatal("uncertain submit offered incidental re-preparation")
+	}
+	localized = switchFixtureView(t, p, uncertain, "fa", 422)
+	requirePanelText(t, localized, op.ID)
+	if opsValue(t, localized, "prepared") != raw {
+		t.Fatal("uncertain locale lost request")
+	}
+	// Simulate actual HTTP response interruption after the native job
+	// has committed. Resubmit the identical prepared request.
+	interrupt.Store(true)
+	params.Set("csrf", p.csrf)
+	req, e := http.NewRequest("POST", p.server.URL+"/operations/submit", strings.NewReader(params.Encode()))
+	must(e)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, e := p.client.Do(req)
+	if e == nil {
+		resp.Body.Close()
+		t.Fatal("expected lost HTTP response")
+	}
+	committed, e := store.Job(ctx, op.ID)
+	must(e)
+	if committed.Command.Fingerprint() != op.Fingerprint() {
+		t.Fatal("committed request changed")
+	}
+	p.get("/operations/"+op.ID+"?lang=en", 200)
+	_, loc := p.post("/operations/submit", params, 303)
+	if loc != "/operations/"+op.ID {
+		t.Fatal("unexpected queue identity")
+	}
+	requirePanelText(t, p.get(loc+"?lang=en", 200), "Operation queued")
+	if bytes.Contains(p.get(loc, 200), []byte("Operation queued; wait")) {
+		t.Fatal("notice repeated")
+	}
+	p.post("/operations/submit", params, 303)
+	jobs, e := store.ListJobs(ctx, controller.BrowseQuery{Node: node})
+	must(e)
+	if len(jobs.Items) != 1 || jobs.Items[0].State != "queued" {
+		t.Fatal("duplicate or wrong queue state")
+	}
+	// Explicit synthetic Agent-side receipts through the real Store protocol:
+	// these test UI/management evidence transitions, not native network effects.
+	sent := poll()
+	if len(sent.Commands) != 1 {
+		t.Fatal("not dispatched")
+	}
+	rec := protocol.NewReceipt(sent.Commands[0], "verified", "synthetic fixture verified")
+	rec.Observed = "present"
+	must(store.AcceptReceipt(ctx, node, rec))
+	a, e := store.ListResources(ctx, controller.BrowseQuery{Node: node, Engine: "address"})
+	must(e)
+	if len(a.Items) != 1 || a.Items[0].CentralDesired == nil || !a.Items[0].CentralDesired.Present || a.Items[0].ReturnedState != nil {
+		t.Fatal("resource inventory semantics")
+	}
+	requirePanelText(t, p.get("/connectivity?node="+node+"&engine=address", 200), "address:fixture-address")
+	// Prepare a different explicit draft before the authority changes.
+	fresh := p.get("/operations/new?node="+node+"&engine=address", 200)
+	freshID := opsValue(t, fresh, "draft_id")
+	if freshID == op.ID {
+		t.Fatal("deliberate new draft reused ID")
+	}
+	form.Set("draft_id", freshID)
+	stalePreview, _ := p.post("/operations/preview", form, 200)
+	staleRaw, staleSig := opsValue(t, stalePreview, "prepared"), opsValue(t, stalePreview, "signature")
+	// Return local authority independently of the historic desired state.
+	for i, action := range []string{"takeover", "release"} {
+		cmd := protocol.Command{Version: protocol.Version, ID: fmt.Sprintf("local-fixture-%d", i), Node: node, Epoch: epoch, Actor: "fixture-local", Action: action, Fence: int64(i), Resource: op.Resource}
+		receipt := protocol.NewReceipt(cmd, "verified", "synthetic local handover")
+		receipt.CurrentFence = int64(i + 1)
+		receipt.LocalAuthority = i == 0
+		receipt.Observed = "present"
+		must(store.AcceptLocal(ctx, node, protocol.LocalEvidence{Command: cmd, Receipt: receipt}))
+	}
+	a, e = store.ListResources(ctx, controller.BrowseQuery{Node: node})
+	must(e)
+	if a.Items[0].Fence != 2 || a.Items[0].ReturnedState == nil || a.Items[0].CentralDesired.Fence != 0 {
+		t.Fatal("returned state overwrote intent")
+	}
+	if e = store.SubmitPrepared(ctx, op, "panel-owner:"+c.Owner); e == nil {
+		// Replaying already queued exact fingerprint is idempotent even after
+		// authority changes; it must not enqueue a second operation.
+		jobs, e = store.ListJobs(ctx, controller.BrowseQuery{Node: node})
+		must(e)
+		if len(jobs.Items) != 1 {
+			t.Fatal("stale replay requeued")
+		}
+	}
+	staleBody, _ := p.post("/operations/submit", url.Values{"prepared": {staleRaw}, "signature": {staleSig}, "confirm": {"yes"}}, 422)
+	requirePanelText(t, staleBody, "This request was rejected")
+	requirePanelText(t, staleBody, freshID)
+	staleBody = switchFixtureView(t, p, staleBody, "fa", 422)
+	if opsValue(t, staleBody, "prepared") != staleRaw {
+		t.Fatal("stale locale lost identity")
+	}
+	requirePanelText(t, staleBody, "نسخه")
+	p.get("/operations/"+freshID+"?lang=en", 422)
+	wrongWriter := op
+	wrongWriter.ID = "stale-writer-fixture"
+	wrongWriter.WriterGeneration = "previous-writer"
+	if e = store.SubmitPrepared(ctx, wrongWriter, "panel-owner:"+c.Owner); e == nil {
+		t.Fatal("stale writer admitted")
+	}
+	bad := op
+	bad.ID = "stale-fence-fixture"
+	if e = store.SubmitPrepared(ctx, bad, "panel-owner:"+c.Owner); e == nil {
+		t.Fatal("stale new operation admitted")
+	}
+	s := controller.InspectSelection{ID: "inspect-fixture", Node: node, Resource: op.Resource.Key(), Source: "returned", OperationID: "local-fixture-1", Fence: 2}
+	must(store.QueueResourceInspection(ctx, s, "fixture-owner"))
+	s.ID = "stale-inspect"
+	s.Fence = 0
+	inspectBody, _ := p.post("/connectivity/inspect", url.Values{"id": {s.ID}, "node": {node}, "resource": {s.Resource}, "source": {s.Source}, "operation": {s.OperationID}, "fence": {"0"}, "epoch": {epoch}, "writer_generation": {inv.WriterGeneration}}, 422)
+	requirePanelText(t, inspectBody, s.ID)
+	requirePanelText(t, inspectBody, "Retry exact request")
+	inspectBody = switchFixtureView(t, p, inspectBody, "fa", 422)
+	requirePanelText(t, inspectBody, s.ID)
+	p.get("/operations/"+s.ID+"?lang=en", 422)
+	staleWriterSelection := s
+	staleWriterSelection.Fence = 2
+	staleWriterSelection.Epoch = epoch
+	staleWriterSelection.WriterGeneration = "previous-writer"
+	if e = store.QueueResourceInspection(ctx, staleWriterSelection, "fixture-owner"); e == nil {
+		t.Fatal("stale inspection writer admitted")
+	}
+	if e = store.QueueResourceInspection(ctx, s, "fixture-owner"); e == nil {
+		t.Fatal("stale selection accepted")
+	}
+	for _, state := range []string{"rejected", "uncertain"} {
+		cmd := op
+		cmd.ID = "fixture-" + state
+		cmd.Action = "inspect"
+		prepared, e := store.PreviewOperation(ctx, cmd, "fixture-owner")
+		must(e)
+		must(store.SubmitPrepared(ctx, prepared, "fixture-owner"))
+	}
+	for _, state := range []string{"verified", "rejected", "uncertain"} {
+		sent = poll()
+		if len(sent.Commands) != 1 {
+			t.Fatal("dispatch order")
+		}
+		receipt := protocol.NewReceipt(sent.Commands[0], state, "synthetic "+state)
+		if state == "verified" {
+			receipt.Observed = "present"
+		}
+		must(store.AcceptReceipt(ctx, node, receipt))
+	}
+	// Real typed publication admission, not direct database insertion.
+	now := time.Now().UTC()
+	sample := evidence.NodeResourceEvidence{Node: node, Epoch: epoch, Resource: protocol.TelemetryNodeResource, StartedAt: now.Add(-time.Second), ObservedAt: now, BootID: opsReading("fixture-boot"), MountNamespace: opsReading("mnt:[1]"), NetworkNamespace: opsReading("net:[2]"), TimeNamespace: opsReading("time:[3]"), Memory: opsReading(evidence.NodeMemoryReading{Source: "linux_proc_meminfo", Total: opsPtr(uint64(100_000_000)), Available: opsPtr(uint64(70_000_000))}), CPU: evidence.ResourceReading[evidence.NodeCPUReading]{State: "unknown", Reason: "synthetic_no_cpu"}, Network: evidence.ResourceReading[evidence.NodeNetworkReading]{State: "unknown", Reason: "synthetic_no_network"}, Filesystems: []evidence.NodeFilesystemObservation{}}
+	data, e := json.Marshal(sample)
+	must(e)
+	_, e = store.AcceptTelemetry(ctx, node, protocol.TelemetryPublication{TelemetryPosition: protocol.TelemetryPosition{Version: protocol.Version, Node: node, Epoch: epoch, Stream: "fixture-stream", Sequence: 1, LastSequence: 1, PayloadSHA256: protocol.Digest(data)}, Observation: data})
+	must(e)
+	requirePanelText(t, p.get("/monitoring?node="+node+"&lang=en", 200), "30.0%")
+	requirePanelText(t, p.get("/operations?state=uncertain", 200), "fixture-uncertain")
+	p.get("/operations/fixture-rejected?lang=fa", 200)
+	// Unix owner API plus actual CLI transport; never remote admin.
+	api, listener, e := localapi.Listen(filepath.Join(root, "api.sock"), store.Local(5*time.Second), func(uid uint32) bool { return uid == uint32(os.Getuid()) })
+	must(e)
+	go api.Serve(listener)
+	defer api.Close()
+	var cli bytes.Buffer
+	must(runOpsCommand(ctx, []string{"-socket", filepath.Join(root, "api.sock"), "-node", node, "-limit", "1", "jobs"}, strings.NewReader(""), &cli, &cli))
+	var page controller.BrowsePage[controller.OperationSummary]
+	must(json.Unmarshal(cli.Bytes(), &page))
+	if len(page.Items) != 1 || page.NextCursor == "" {
+		t.Fatal("CLI did not use paged API")
+	}
+	cli.Reset()
+	must(runOpsCommand(ctx, []string{"-socket", filepath.Join(root, "api.sock"), "overview"}, strings.NewReader(""), &cli, &cli))
+	if !bytes.Contains(cli.Bytes(), []byte("recent_jobs")) {
+		t.Fatal("CLI overview")
+	}
+	if bin := os.Getenv("NODRIX_OPS_BIN"); bin != "" {
+		deny, deniedListener, e := localapi.Listen(filepath.Join(root, "denied.sock"), store.Local(5*time.Second), func(uint32) bool { return false })
+		must(e)
+		go deny.Serve(deniedListener)
+		defer deny.Close()
+		socket := filepath.Join(root, "api.sock")
+		check := func(sock, input, stage, class, outcome string, status int, args ...string) {
+			t.Helper()
+			cmd := exec.CommandContext(ctx, bin, append([]string{"ops", "-socket", sock}, args...)...)
+			cmd.Stdin = strings.NewReader(input)
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			err := cmd.Run()
+			if err == nil {
+				t.Fatal("CLI failure returned success")
+			}
+			var log map[string]any
+			lines := strings.Split(strings.TrimSpace(stderr.String()), "\n")
+			if e := json.Unmarshal([]byte(lines[len(lines)-1]), &log); e != nil {
+				t.Fatal("missing structured CLI diagnostic", e)
+			}
+			if log["stage"] != stage || (class != "" && log["class"] != class) || log["outcome"] != outcome {
+				t.Fatalf("wrong CLI diagnostic: %v", log)
+			}
+			if status > 0 {
+				if log["http_status"] != float64(status) || !diagnostic.ValidRequestID(fmt.Sprint(log["request_id"])) {
+					t.Fatal("missing status/correlation")
+				}
+				var result map[string]string
+				if e := json.Unmarshal(stdout.Bytes(), &result); e != nil || result["error"] == "" {
+					t.Fatal("missing safe stdout error")
+				}
+			}
+			if strings.Contains(stdout.String()+stderr.String(), "fixture-secret") {
+				t.Fatal("secret exposed")
+			}
+		}
+		check(filepath.Join(root, "denied.sock"), "", "ops.api", "denied", "request_rejected", 403, "overview")
+		check(socket, "", "ops.api", "validation", "request_rejected", 400, "-state", "bogus", "jobs")
+		check(socket, `{"id":"cli-invalid","node":"fixture-node-a","action":"ensure","resource":{"engine":"address","instance":"bad","address":{"ip":"fixture-secret"}}}`, "ops.api", "validation", "request_rejected", 422, "preview")
+		check(socket, raw, "ops.api", "conflict", "request_rejected", 409, "submit")
+		check(filepath.Join(root, "missing.sock"), "", "ops.transport", "", "read_failed", 0, "overview")
+		check(filepath.Join(root, "missing.sock"), raw, "ops.transport", "", "submission_unknown", 0, "submit")
+		t.Log("CLI_EXECUTABLE_FAILURE_PASS authorization, validation, malformed query, conflict, correlation, transport and uncertain submit")
+	}
+	// Web route authentication and CSRF are unchanged.
+	anon, e := http.Get(p.server.URL + "/overview")
+	must(e)
+	anon.Body.Close()
+	if anon.Request.URL.Path != "/login" {
+		t.Fatal("unauthenticated overview")
+	}
+	p.csrf = "bad"
+	p.post("/operations/preview", url.Values{}, 403)
+	t.Log("NATIVE_OPERATIONAL_WORKSPACE_PASS real PostgreSQL, native owner API, Web preview/queue, exact replay/fence, typed synthetic receipts and telemetry, CLI")
+	if os.Getenv("NODRIX_OPS_BROWSER") == "1" {
+		// Private loopback fixture only. Browser job controls the stop marker.
+		t.Logf("BROWSER_FIXTURE_READY url=%s marker=%s", p.server.URL, filepath.Join(root, "browser-done"))
+		for {
+			if _, e := os.Stat(filepath.Join(root, "browser-done")); e == nil {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatal("browser qualification did not finish")
+			case <-time.After(200 * time.Millisecond):
+			}
+		}
+	}
+}

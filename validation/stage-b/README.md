@@ -476,3 +476,23 @@ The default unit tests exercise ownership, numeric/mapped endpoints, partial and
 The route telemetry tests include actual scheduler key traversal, skipped/pending/failed acquisition, exact spool identity and authenticated PostgreSQL/mTLS publication/ACK, raw history and retained-reference monitoring, source age independent from route facts, missing/foreign/wrong revision and digest, and legacy inline observations. Synthetic adapter tests are not installed native FIB qualification.
 
 The retained-head tests reuse the authenticated route fixture and shared runtime proof: newer partial and mismatched revisions, delayed arrival and wall order, exact retries, incomparable and causally ordered series, missing receipt proof, stale source, Controller restart, revocation, corrupted unselected history and cancellation. Selection adds no scheduler, database schema or effect path; selecting a retained head on demand can scan the full resource history, so use explicit selection only for needed directions and qualify large histories/concurrent reads separately.
+
+
+## Operational workspace qualification
+
+Run `bash validation/stage-b/operational-workspace.sh` with the existing Go and
+PostgreSQL tools as an ordinary test account. The script creates and removes
+its own private Unix-socket PostgreSQL cluster, and runs the real Controller
+Store, owner HTTP/Unix APIs, embedded templates and CLI. It tests inventory,
+pagination, exact preview/submit and replay, authority fencing, independent
+desired/returned state, native telemetry admission, session and CSRF, and
+readback of synthetic verified/rejected/uncertain Agent receipts. Synthetic
+receipts do not prove native network effects. For a disposable real Chromium
+session, set `NODRIX_OPS_BROWSER=1`; the test prints the loopback URL and its
+private completion-marker path, and exits after the marker. Use the fixture
+credentials defined in the test, exercise the accepted UI flows, then close the
+browser and signal that exact marker. The fixture is not an installed lab or
+production service. Use `panel-management.sh` for affected native backup-policy
+and recovery regression checks; the existing live multipart qualification need
+not be repeated merely for caption formatting. Bind any installed-agent checks
+to the actual candidate, VM identities, receipt/native readback and cleanup.

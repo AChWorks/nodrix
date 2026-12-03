@@ -32,6 +32,7 @@ type TelegramBackupDestination struct {
 	DirectMessagesTopicID *int64
 	MaxDocumentBytes      uint64 `json:"-"`
 	PartBytes             uint64 `json:"-"`
+	CaptionLanguage       string `json:"-"`
 }
 
 // The private attempt record retains the intended destination without a
@@ -85,6 +86,9 @@ func telegramRequestBase(base, token string) (*url.URL, *int64, error) {
 }
 
 func telegramRequestDestination(d TelegramBackupDestination) (string, TelegramDestinationEvidence, error) {
+	if !validCaptionLanguage(d.CaptionLanguage) {
+		return "", TelegramDestinationEvidence{}, telegramFailure("caption_language", "configuration", "Select en or fa for backup captions.", errors.New("invalid caption language"))
+	}
 	u, botID, err := telegramRequestBase(d.BaseURL, d.BotToken)
 	if err != nil {
 		return "", TelegramDestinationEvidence{}, err
@@ -191,7 +195,7 @@ func telegramReceiptMatches(d TelegramDestinationEvidence, a BackupArtifact, r *
 // The caller supplies the independently selected destination and has
 // already persisted the intent; after invocation a missing trustworthy
 // acknowledgement is uncertain, not proof that Telegram did not send.
-func sendTelegramBackup(ctx context.Context, client *http.Client, endpoint string, d TelegramDestinationEvidence, file *os.File, artifact BackupArtifact, filename string) (r telegramDeliveryResult, err error) {
+func sendTelegramBackup(ctx context.Context, client *http.Client, endpoint string, d TelegramDestinationEvidence, file *os.File, artifact BackupArtifact, filename, caption string) (r telegramDeliveryResult, err error) {
 	r.State = DeliveryNotStarted
 	var framing bytes.Buffer
 	w := multipart.NewWriter(&framing)
@@ -207,6 +211,12 @@ func sendTelegramBackup(ctx context.Context, client *http.Client, endpoint strin
 		if err := w.WriteField("direct_messages_topic_id", strconv.FormatInt(*d.DirectMessagesTopicID, 10)); err != nil {
 			return r, diagnostic.Wrap("recovery.telegram.form", err)
 		}
+	}
+	if !validBackupCaption(caption) {
+		return r, telegramFailure("caption", "validation", "Invalid document caption.", errors.New("invalid caption"))
+	}
+	if err := w.WriteField("caption", caption); err != nil {
+		return r, diagnostic.Wrap("recovery.telegram.form", err)
 	}
 	if _, err := w.CreateFormFile("document", filename); err != nil {
 		return r, diagnostic.Wrap("recovery.telegram.form", err)

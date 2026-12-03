@@ -202,7 +202,7 @@ func readMultipartPart(root *os.Root, outer *BackupDeliveryIntent, index, attemp
 		original.Bytes = a.Bytes
 		original.SHA256 = a.SHA256
 		if record.DeliveryID != outer.ID || record.Attempt != attempt || record.Part != outer.Multipart.Identity(index) || !validDeliveryIntent(intent, outer.BackupID, start.ID) || intent.Multipart != nil ||
-			!sameTelegramDestination(intent.Destination, outer.Destination) || a != original ||
+			!sameTelegramDestination(intent.Destination, outer.Destination) || intent.CaptionLanguage != outer.CaptionLanguage || a != original ||
 			a.Bytes < outer.Multipart.Set.Length(index) || a.Bytes > outer.Multipart.Set.MaxPartBytes() {
 			return p, deliveryInvalid("invalid part admission")
 		}
@@ -308,12 +308,12 @@ func runMultipartDelivery(ctx context.Context, j *recoveryOperationJournal, e Ba
 				a.Bytes = *part.Bytes
 				a.SHA256 = part.SHA256
 				partArtifact = &a
-				intent := BackupDeliveryIntent{ID: id, BackupID: e.BackupID, At: time.Now().UTC(), Artifact: a, Destination: e.Intent.Destination}
+				intent := BackupDeliveryIntent{ID: id, BackupID: e.BackupID, At: time.Now().UTC(), Artifact: a, Destination: e.Intent.Destination, CaptionLanguage: e.Intent.CaptionLanguage}
 				if err = pj.publish(deliveryIntentMember, multipartPartIntent{DeliveryID: e.ID, Attempt: attempt, Delivery: intent, Part: plan.Identity(index)}); err != nil {
 					return err
 				}
 				name := fmt.Sprintf("nodrix-%s-%s-part-%03d-of-%03d.zip", e.BackupID, plan.Set.SHA256[:12], index+1, plan.Set.Count())
-				res, err = sendTelegramBackup(ctx, client, endpoint, e.Intent.Destination, tmp, a, name)
+				res, err = sendTelegramBackup(ctx, client, endpoint, e.Intent.Destination, tmp, a, name, backupCaption(*e.Intent, index))
 				if err == nil && res.State == DeliveryDelivered {
 					r := res.Receipt
 					key := [2]int64{r.ChatID, r.MessageID}
