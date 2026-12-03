@@ -27,15 +27,22 @@ func (p *panel) editPolicy(w http.ResponseWriter, r *http.Request, s panelSessio
 		p.fail(w, r, v, "settings", panelError("settings", "Start the selected Controller for active policy management."))
 		return
 	}
+	var savedID string
 	err := p.backup.apply(p.ctx, r.PostForm.Get("revision"), func(fields map[string]json.RawMessage) error {
-		return updatePolicyRow(fields, section, r.PostForm.Get("id"), change)
+		return updatePolicyRow(fields, section, r.PostForm.Get("id"), func(row map[string]json.RawMessage) error {
+			if err := change(row); err != nil {
+				return err
+			}
+			return json.Unmarshal(row["id"], &savedID)
+		})
 	})
 	if err != nil {
 		p.fillPolicies(&v)
 		p.fail(w, r, v, "settings", err)
 		return
 	}
-	slogPolicy(p.cfg.Owner, section, r.PostForm.Get("id"))
+	slogPolicy(p.cfg.Owner, section, savedID)
+	p.flash(r, page, "policy_saved", savedID)
 	p.redirect(w, r, "/"+page)
 }
 func slogPolicy(owner, section, id string) {
@@ -112,6 +119,9 @@ func (p *panel) saveDestination(w http.ResponseWriter, r *http.Request, s panelS
 			setPolicy(t, "base_url", x)
 		}
 		setPolicy(t, "chat_id", r.PostForm.Get("chat"))
+		if r.PostForm.Has("caption_language") {
+			setOptionalText(t, "caption_language", r.PostForm.Get("caption_language"))
+		}
 		if err := setOptionalInt(t, "message_thread_id", r.PostForm.Get("thread")); err != nil {
 			return err
 		}

@@ -44,7 +44,7 @@ func TestMultipartScheduledResumeAndOfflineMerge(t *testing.T) {
 	catalog := t.TempDir()
 	download := t.TempDir()
 	var mu sync.Mutex
-	var filenames, accepted []string
+	var filenames, accepted, captions []string
 	var rejected bool
 	var policy BackupDeliveryPolicy
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -56,7 +56,7 @@ func TestMultipartScheduledResumeAndOfflineMerge(t *testing.T) {
 			w.WriteHeader(400)
 			return
 		}
-		var path, name string
+		var path, name, caption string
 		var size int64
 		for {
 			part, err := m.NextPart()
@@ -82,6 +82,13 @@ func TestMultipartScheduledResumeAndOfflineMerge(t *testing.T) {
 					return
 				}
 			}
+			if part.FormName() == "caption" {
+				raw, e := io.ReadAll(part)
+				if e != nil {
+					t.Error(e)
+				}
+				caption = string(raw)
+			}
 			part.Close()
 		}
 		if path == "" {
@@ -89,6 +96,7 @@ func TestMultipartScheduledResumeAndOfflineMerge(t *testing.T) {
 			return
 		}
 		filenames = append(filenames, name)
+		captions = append(captions, caption)
 		if len(accepted) == 1 && !rejected {
 			rejected = true
 			os.Remove(path)
@@ -102,7 +110,7 @@ func TestMultipartScheduledResumeAndOfflineMerge(t *testing.T) {
 	}))
 	defer server.Close()
 	policy = BackupDeliveryPolicy{ID: "multipart-v1", ScheduleID: "nightly", Catalog: catalog, CheckInterval: time.Second, RetryInterval: time.Nanosecond,
-		Destination: TelegramBackupDestination{BaseURL: server.URL, BotToken: "123:fixture-only", ChatID: "-100123", MaxDocumentBytes: 450_000, PartBytes: 450_000}}
+		Destination: TelegramBackupDestination{BaseURL: server.URL, BotToken: "123:fixture-only", ChatID: "-100123", MaxDocumentBytes: 450_000, PartBytes: 450_000, CaptionLanguage: "fa"}}
 	selection, err := policy.Selection()
 	if err != nil {
 		t.Fatal(err)
@@ -128,6 +136,7 @@ func TestMultipartScheduledResumeAndOfflineMerge(t *testing.T) {
 	}
 	// A new sweep reads the saved logical delivery and resumes the rejected
 	// part; it must not start a new logical delivery or replay part one.
+	policy.Destination.CaptionLanguage = "en" // existing attempt retains its original locale
 	if err = sweepScheduledBackupDelivery(ctx, policy, selection, server.Client()); err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +157,19 @@ func TestMultipartScheduledResumeAndOfflineMerge(t *testing.T) {
 	mu.Lock()
 	names := append([]string{}, filenames...)
 	paths := append([]string{}, accepted...)
+	texts := append([]string{}, captions...)
 	mu.Unlock()
+	if len(texts) != len(names) || len(texts) < 3 || texts[1] != texts[2] {
+		t.Fatal("multipart captions not stable across resume")
+	}
+	for i, caption := range texts {
+		if !strings.Contains(caption, "پشتیبان NODRIX") || !strings.Contains(caption, backup.ID) || !strings.Contains(caption, fmt.Sprint(a.Bytes)) || !strings.Contains(caption, a.SnapshotAt.UTC().Format("2006-01-02 15:04:05 UTC")) || !validBackupCaption(caption) {
+			t.Fatalf("bad multipart caption %d", i)
+		}
+	}
+	if !strings.Contains(texts[0], "بخش 1 از") || !strings.Contains(texts[1], "بخش 2 از") {
+		t.Fatal("part order missing")
+	}
 	if len(names) != len(paths)+1 || names[1] != names[2] || names[0] == names[1] {
 		t.Fatal("successful part repeated or rejected part skipped", names)
 	}

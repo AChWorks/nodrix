@@ -27,12 +27,13 @@ const (
 )
 
 type BackupDeliveryIntent struct {
-	ID          string                      `json:"id"`
-	BackupID    string                      `json:"backup_id"`
-	At          time.Time                   `json:"at"`
-	Artifact    BackupArtifact              `json:"artifact"`
-	Destination TelegramDestinationEvidence `json:"destination"`
-	Multipart   *recovery.PartPlan          `json:"multipart,omitempty"`
+	ID              string                      `json:"id"`
+	BackupID        string                      `json:"backup_id"`
+	At              time.Time                   `json:"at"`
+	Artifact        BackupArtifact              `json:"artifact"`
+	Destination     TelegramDestinationEvidence `json:"destination"`
+	CaptionLanguage string                      `json:"caption_language,omitempty"`
+	Multipart       *recovery.PartPlan          `json:"multipart,omitempty"`
 }
 type BackupDeliveryCompletion struct {
 	ID         string                   `json:"id"`
@@ -153,7 +154,7 @@ func deliverCatalogBackup(ctx context.Context, catalog, backupID string, d Teleg
 			(admitted.ScheduleID != "" && (!scheduledDeliveryMatches(source, admitted.ScheduleID, admitted.Selection) || artifact != admitted.Artifact))) {
 			return deliveryInvalid("configured delivery selection or scheduled artifact changed before admission")
 		}
-		intent := BackupDeliveryIntent{ID: id, BackupID: backupID, At: time.Now().UTC(), Artifact: artifact, Destination: destination}
+		intent := BackupDeliveryIntent{ID: id, BackupID: backupID, At: time.Now().UTC(), Artifact: artifact, Destination: destination, CaptionLanguage: d.CaptionLanguage}
 		upload, partBytes, err := telegramMultipartSizes(d)
 		if err != nil {
 			return err
@@ -179,7 +180,7 @@ func deliverCatalogBackup(ctx context.Context, catalog, backupID string, d Teleg
 		if err := j.publish(deliveryIntentMember, intent); err != nil {
 			return err
 		}
-		result, err = sendTelegramBackup(ctx, client, endpoint, destination, f, artifact, "nodrix-"+backupID+".zip")
+		result, err = sendTelegramBackup(ctx, client, endpoint, destination, f, artifact, "nodrix-"+backupID+".zip", backupCaption(intent, 0))
 		return err
 	}()
 	if multipartStarted {
@@ -200,7 +201,7 @@ func deliverCatalogBackup(ctx context.Context, catalog, backupID string, d Teleg
 
 func validDeliveryIntent(i BackupDeliveryIntent, backupID, id string) bool {
 	return i.ID == id && i.BackupID == backupID && !i.At.IsZero() && validBackupArtifact(&i.Artifact) &&
-		i.Destination.Server != "" && i.Destination.ChatID != "" && (i.Multipart == nil || validMultipartIntent(&i))
+		validCaptionLanguage(i.CaptionLanguage) && i.Destination.Server != "" && i.Destination.ChatID != "" && (i.Multipart == nil || validMultipartIntent(&i))
 }
 func validDeliveryCompletion(c BackupDeliveryCompletion, id string, i *BackupDeliveryIntent) bool {
 	if (i != nil && i.Multipart != nil) || c.ID != id || c.At.IsZero() || (c.Failure != nil && c.Failure.Class == "") || (c.RetryAfter != nil && *c.RetryAfter < 0) {

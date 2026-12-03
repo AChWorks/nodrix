@@ -42,3 +42,4 @@ for (const select of document.querySelectorAll("[data-selection-preview]")) {
   select.addEventListener("change", update);
   update();
 }
+document.getElementById("operation-notice")?.focus({preventScroll:false});

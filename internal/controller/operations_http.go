@@ -1,0 +1,97 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/localapi"
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+func (s *Store) registerOperationalReads(m *http.ServeMux, timeout time.Duration) {
+	for _, x := range []struct {
+		path, kind string
+		read       func(context.Context, BrowseQuery) (any, error)
+	}{
+		{"/v1/nodes", "nodes", func(ctx context.Context, q BrowseQuery) (any, error) { return s.ListNodes(ctx, q) }},
+		{"/v1/resources", "resources", func(ctx context.Context, q BrowseQuery) (any, error) { return s.ListResources(ctx, q) }},
+		{"/v1/jobs", "jobs", func(ctx context.Context, q BrowseQuery) (any, error) { return s.ListJobs(ctx, q) }},
+	} {
+		m.HandleFunc("GET "+x.path, func(w http.ResponseWriter, r *http.Request) {
+			ctx, cancel := context.WithTimeout(r.Context(), timeout)
+			defer cancel()
+			q, err := ParseBrowseQuery(x.kind, r.URL.RawQuery)
+			if err == nil {
+				var page any
+				page, err = x.read(ctx, q)
+				if err == nil {
+					localapi.JSON(w, http.StatusOK, page)
+					return
+				}
+			}
+			if errors.Is(err, ErrBrowseQuery) {
+				s.failure(w, r, http.StatusBadRequest, diagnostic.Known("operations.query", "validation", err), ErrBrowseQuery)
+				return
+			}
+			s.sendError(w, r, err)
+		})
+	}
+	for _, action := range []string{"preview", "submit"} {
+		m.HandleFunc("POST /v1/operations/"+action, func(w http.ResponseWriter, r *http.Request) {
+			ctx, cancel := context.WithTimeout(r.Context(), timeout)
+			defer cancel()
+			var c protocol.Command
+			if err := localapi.Decode(r, &c); err != nil {
+				s.invalid(w, r, "operations.decode", err, "invalid operation JSON")
+				return
+			}
+			if action == "preview" {
+				prepared, err := s.PreviewOperation(ctx, c, localapi.Actor(r.Context()))
+				if err != nil {
+					s.sendError(w, r, err, identityAttrs(c.Node, c.Resource.Key(), c.ID)...)
+					return
+				}
+				localapi.JSON(w, http.StatusOK, prepared)
+				return
+			}
+			if err := s.SubmitPrepared(ctx, c, localapi.Actor(r.Context())); err != nil {
+				s.sendError(w, r, err, identityAttrs(c.Node, c.Resource.Key(), c.ID)...)
+				return
+			}
+			localapi.JSON(w, http.StatusAccepted, map[string]string{"id": c.ID})
+		})
+	}
+	m.HandleFunc("POST /v1/resources/inspect", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		var v InspectSelection
+		if err := localapi.Decode(r, &v); err != nil {
+			s.invalid(w, r, "operations.inspect.decode", err, "invalid inspection selection")
+			return
+		}
+		if err := s.QueueResourceInspection(ctx, v, localapi.Actor(r.Context())); err != nil {
+			s.sendError(w, r, err, identityAttrs(v.Node, v.Resource, v.ID)...)
+			return
+		}
+		localapi.JSON(w, http.StatusAccepted, map[string]string{"id": v.ID})
+	})
+	m.HandleFunc("GET /v1/nodes/{node}/telemetry/capacity", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		page, err := s.ListCapacityObservations(ctx, r.PathValue("node"), r.URL.RawQuery)
+		s.sendHistoryPage(w, r, page, err)
+	})
+	m.HandleFunc("GET /v1/overview", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		v, err := s.ReadOperationalOverview(ctx)
+		if err != nil {
+			s.sendError(w, r, err)
+			return
+		}
+		localapi.JSON(w, http.StatusOK, v)
+	})
+}

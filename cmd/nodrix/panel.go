@@ -24,6 +24,7 @@ import (
 
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/AChWorks/nodrix/internal/recovery"
 	"github.com/alexedwards/argon2id"
 )
@@ -32,8 +33,9 @@ import (
 var panelAssets embed.FS
 
 type panelSession struct {
-	CSRF    string
-	Expires time.Time
+	CSRF                            string
+	Expires                         time.Time
+	NoticePage, NoticeKey, NoticeID string
 }
 
 type panelCatalogChoice struct{ ID, Path string }
@@ -44,11 +46,11 @@ type panelScheduleView struct {
 	NextDue                               time.Time
 }
 type panelDestinationView struct {
-	ID, Schedule, Chat, Server, Check, Retry, Timeout string
-	Evidence                                          controller.TelegramDestinationEvidence
-	PartBytes, MaxBytes                               uint64
-	Thread, Topic                                     *int64
-	Paused                                            bool
+	ID, Schedule, Chat, Server, Check, Retry, Timeout, CaptionLanguage string
+	Evidence                                                           controller.TelegramDestinationEvidence
+	PartBytes, MaxBytes                                                uint64
+	Thread, Topic                                                      *int64
+	Paused                                                             bool
 }
 type panelRetentionView struct {
 	ID, Catalog, Interval, Timeout, Age string
@@ -56,6 +58,8 @@ type panelRetentionView struct {
 	Paused                              bool
 }
 type panelPage struct {
+	Ops                                                    *panelOperations
+	NoticeID                                               string
 	CatalogPath                                            string
 	LanguageEN, LanguageFA                                 string
 	RetentionDigest, RetentionCutoff, RetentionCount       string
@@ -122,6 +126,19 @@ func newPanelTemplate() (*template.Template, error) {
 			return m
 		},
 
+		"engines":          func() []string { return []string{"stl", "backhaul", "address", "route"} },
+		"jobStates":        func() []string { return []string{"queued", "dispatched", "verified", "rejected", "uncertain"} },
+		"opActions":        func() []string { return []string{"ensure", "inspect", "adopt", "remove", "reconcile"} },
+		"telemetryKind":    protocol.TelemetryKind,
+		"stlBackends":      protocol.NativeSTLBackends,
+		"payloadText":      func(b []byte) string { return string(b) },
+		"hasAdapterReport": func(s []string) bool { return s != nil },
+		"engineName":       func(lang, kind string) string { return panelText(lang, "engine_"+kind) },
+		"nodeState":        panelNodeState,
+		"percent":          panelPercent,
+		"capacity":         capacityValue,
+		"engine":           panelEngine,
+		"opID":             diagnostic.NewRequestID,
 		"t":                panelText,
 		"status":           panelStatus,
 		"destinationLabel": panelDestinationLabel,
@@ -147,7 +164,7 @@ func newPanelTemplate() (*template.Template, error) {
 			return a.Intent.Multipart.Set.Count()
 		},
 	}
-	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html")
+	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/operations.html")
 }
 
 func newPanel(ctx context.Context, c panelConfig, b *backupManager, target string) (http.Handler, error) {
@@ -179,6 +196,8 @@ func newPanel(ctx context.Context, c panelConfig, b *backupManager, target strin
 	if origin != nil && origin.Scheme == "https" {
 		p.secure = true
 	}
+	p.operationalRoutes()
+	p.mux.HandleFunc("GET /assets/Vazirmatn.woff2", p.asset("Vazirmatn.woff2", "font/woff2"))
 	p.mux.HandleFunc("GET /{$}", p.home)
 	p.mux.HandleFunc("GET /login", p.loginPage)
 	p.mux.HandleFunc("POST /login", p.login)
@@ -285,6 +304,9 @@ func (p *panel) page(r *http.Request, s panelSession, name string) panelPage {
 	return panelPage{LanguageEN: en, LanguageFA: fa, Lang: lang, Dir: dir, Page: name, CSRF: s.CSRF, Owner: p.cfg.Owner, Offline: p.backup == nil, SelectedTarget: p.target}
 }
 func (p *panel) render(w http.ResponseWriter, r *http.Request, v panelPage, status int) {
+	if status == http.StatusOK && r.Method == "GET" {
+		p.takeFlash(r, &v)
+	}
 	if q := r.URL.Query().Get("lang"); q == "fa" || q == "en" {
 		http.SetCookie(w, &http.Cookie{Name: "nodrix-lang", Value: q, Path: "/", SameSite: http.SameSiteLaxMode, Secure: p.secure})
 	}
@@ -320,7 +342,7 @@ func (p *panel) home(w http.ResponseWriter, r *http.Request) {
 		p.redirect(w, r, "/restore")
 		return
 	}
-	p.redirect(w, r, "/backups")
+	p.redirect(w, r, "/overview")
 }
 func (p *panel) asset(name, typ string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -708,7 +730,7 @@ func (p *panel) fillPolicies(v *panelPage) {
 	v.Schedules, v.Destinations, v.Retention = nil, nil, nil
 	v.ConfigWritable, v.ConfigError = false, ""
 	v.NewSchedule = panelScheduleView{Catalog: p.cfg.Catalog, Scope: string(recovery.FullDatabase)}
-	v.NewDestination = panelDestinationView{Paused: true}
+	v.NewDestination = panelDestinationView{Paused: true, CaptionLanguage: v.Lang}
 	v.NewRetention = panelRetentionView{Catalog: p.cfg.Catalog, Paused: true}
 
 	if p.backup == nil {
@@ -732,7 +754,7 @@ func (p *panel) fillPolicies(v *panelPage) {
 		if e != nil {
 			continue
 		}
-		v.Destinations = append(v.Destinations, panelDestinationView{ID: d.ID, Evidence: sel.Destination, Schedule: d.ScheduleID, Chat: sel.Destination.ChatID, Server: sel.Destination.Server, Check: d.CheckInterval.String(), Retry: optionalDuration(d.RetryInterval), Timeout: optionalDuration(d.Timeout), PartBytes: d.Destination.PartBytes, MaxBytes: d.Destination.MaxDocumentBytes, Thread: d.Destination.MessageThreadID, Topic: d.Destination.DirectMessagesTopicID, Paused: d.Paused})
+		v.Destinations = append(v.Destinations, panelDestinationView{ID: d.ID, CaptionLanguage: d.Destination.CaptionLanguage, Evidence: sel.Destination, Schedule: d.ScheduleID, Chat: sel.Destination.ChatID, Server: sel.Destination.Server, Check: d.CheckInterval.String(), Retry: optionalDuration(d.RetryInterval), Timeout: optionalDuration(d.Timeout), PartBytes: d.Destination.PartBytes, MaxBytes: d.Destination.MaxDocumentBytes, Thread: d.Destination.MessageThreadID, Topic: d.Destination.DirectMessagesTopicID, Paused: d.Paused})
 	}
 	for _, x := range g.retention {
 		age := ""

@@ -1,0 +1,55 @@
+package controller
+
+import (
+	"context"
+	"errors"
+
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
+)
+
+// PreviewOperation is a read-only preparation against the current writer and
+// authority. It is not a reservation or a native network preflight.
+func (s *Store) PreviewOperation(ctx context.Context, c protocol.Command, actor string) (protocol.Command, error) {
+	c.Actor, c.Epoch, c.WriterGeneration, c.Version = actor, s.epoch, s.writerGeneration, protocol.Version
+	if err := c.Validate(); err != nil {
+		return c, diagnostic.Known("preview.validate", "validation", err)
+	}
+	if c.Action == "takeover" || c.Action == "release" {
+		return c, diagnostic.Known("preview.action", "validation", errors.New("local authority operation requires local peer"))
+	}
+	tx, _, err := beginBrowse(ctx, s)
+	if err != nil {
+		return c, err
+	}
+	defer tx.Rollback(ctx)
+	var enrolled, revoked bool
+	var writer string
+	err = tx.QueryRow(ctx, "SELECT enrolled,revoked,writer_generation FROM nodes WHERE id=$1", c.Node).Scan(&enrolled, &revoked, &writer)
+	if err != nil {
+		return c, diagnostic.Wrap("preview.node", err)
+	}
+	if !enrolled || revoked || writer != s.writerGeneration {
+		return c, diagnostic.Known("preview.node", "conflict", ErrConflict)
+	}
+	var local bool
+	c.Fence = 0
+	err = tx.QueryRow(ctx, "SELECT fence,local_authority FROM resource_authority WHERE node=$1 AND resource=$2", c.Node, c.Resource.Key()).Scan(&c.Fence, &local)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return c, diagnostic.Wrap("preview.authority", err)
+	}
+	if local && c.Action != "inspect" {
+		return c, diagnostic.Known("preview.authority", "conflict", ErrConflict)
+	}
+	return c, nil
+}
+
+// SubmitPrepared uses the same queue/fence/fingerprint checks as Enqueue,
+// while preserving the writer/epoch explicitly selected during preparation.
+func (s *Store) SubmitPrepared(ctx context.Context, c protocol.Command, actor string) error {
+	if c.Epoch != s.epoch || c.WriterGeneration != s.writerGeneration || c.Actor != actor || c.Version != protocol.Version {
+		return diagnostic.Known("submit.preview_changed", "conflict", ErrConflict)
+	}
+	return s.Enqueue(ctx, c, actor)
+}

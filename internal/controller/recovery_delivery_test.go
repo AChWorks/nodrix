@@ -54,6 +54,9 @@ func telegramFixtureRead(r *http.Request, wantID string, wantBytes uint64, wantH
 			fields[part.FormName()] = string(raw)
 		}
 	}
+	if !strings.Contains(fields["caption"], "NODRIX") || !strings.Contains(fields["caption"], wantID) || !strings.Contains(fields["caption"], fmt.Sprint(wantBytes)) || fields["parse_mode"] != "" || !validBackupCaption(fields["caption"]) {
+		return errors.New("missing or invalid plain-text backup caption")
+	}
 	if documents != 1 || fields["chat_id"] != chat || fields["message_thread_id"] != thread {
 		return errors.New("wrong selected Telegram destination or document count")
 	}

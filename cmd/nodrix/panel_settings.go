@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
@@ -98,24 +99,25 @@ func startBackupWorkers(ctx context.Context, store *controller.Store, g backupGe
 }
 
 type backupManager struct {
-	store        *controller.Store
-	path         string
-	mu           sync.RWMutex
-	current      backupGeneration
-	applying     bool
-	uncertain    bool
-	manual       sync.WaitGroup
-	changed      chan struct{}
-	publish      func(string, []byte, []byte) error
-	startWorkers func(context.Context, *controller.Store, backupGeneration) backupWorkers
-	updateMu     sync.Mutex
-	ready        chan struct{}
-	ctx          context.Context
-	workers      backupWorkers
+	store          *controller.Store
+	requestTimeout time.Duration
+	path           string
+	mu             sync.RWMutex
+	current        backupGeneration
+	applying       bool
+	uncertain      bool
+	manual         sync.WaitGroup
+	changed        chan struct{}
+	publish        func(string, []byte, []byte) error
+	startWorkers   func(context.Context, *controller.Store, backupGeneration) backupWorkers
+	updateMu       sync.Mutex
+	ready          chan struct{}
+	ctx            context.Context
+	workers        backupWorkers
 }
 
 func newBackupManager(r *controllerRuntime, path string) *backupManager {
-	return &backupManager{store: r.store, path: path, current: backupGenerationFor(r.config, r.material), ready: make(chan struct{}), changed: make(chan struct{}), publish: replacePanelSettings, startWorkers: startBackupWorkers}
+	return &backupManager{store: r.store, requestTimeout: time.Duration(r.config.RequestTimeout), path: path, current: backupGenerationFor(r.config, r.material), ready: make(chan struct{}), changed: make(chan struct{}), publish: replacePanelSettings, startWorkers: startBackupWorkers}
 }
 func (m *backupManager) snapshot() (backupGeneration, bool) {
 	g, applying, _ := m.generationState()
