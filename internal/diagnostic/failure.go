@@ -202,6 +202,8 @@ func Describe(err error) Details {
 		d.Class, d.Cause = "invalid_json", fmt.Sprintf("invalid JSON at byte %d", syntax.Offset)
 	case errors.As(err, &mismatch):
 		d.Class, d.Cause = "invalid_json", fmt.Sprintf("unexpected JSON value type at byte %d", mismatch.Offset)
+	case errors.Is(err, io.ErrShortWrite):
+		d.Class, d.Cause = "incomplete_io", "short write"
 	case errors.Is(err, io.ErrUnexpectedEOF):
 		d.Class, d.Cause = "incomplete_io", "unexpected end of input"
 	case errors.Is(err, io.EOF):

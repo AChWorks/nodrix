@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -458,17 +459,36 @@ func runNativeDump(ctx context.Context, conn *pgx.Conn, database, user, role, sn
 	if pass != nil {
 		cmd.ExtraFiles = []*os.File{pass}
 	}
+	return runNativeDumpCommand(ctx, cmd, w)
+}
+
+// os/exec can return the child's nonzero exit instead of the error from
+// copying stdout. A failed archive write may itself cause pg_dump to exit
+// (for example SIGPIPE). Keep the observed output failure as the primary
+// diagnostic, not a misleading native connection or privilege failure.
+func runNativeDumpCommand(ctx context.Context, cmd *exec.Cmd, w io.Writer) error {
 	output := &customDumpWriter{destination: w}
 	cmd.Stdout = output
 	stderr := new(dumpDiagnostic)
 	cmd.Stderr = stderr
-	if err = cmd.Run(); err != nil {
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		exit.Stderr = stderr.buffer.Bytes()
+	}
+	if output.failure != nil {
+		// Retain the native termination as secondary causal evidence, when
+		// present, without using its raw stderr as the public diagnostic.
+		return diagnostic.Wrap("recovery.pg_dump_output", errors.Join(output.failure, err))
+	}
+	if err != nil {
 		if ctx.Err() != nil {
 			return diagnostic.Wrap("recovery.pg_dump", ctx.Err())
 		}
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
-			exit.Stderr = stderr.buffer.Bytes()
+		if exit != nil {
+			if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+				return diagnostic.WithDetail("recovery.pg_dump", "native_tool", fmt.Sprintf("pg_dump terminated by signal %s; inspect native process and host diagnostics", status.Signal()), exit)
+			}
 			return diagnostic.WithDetail("recovery.pg_dump", "native_tool", fmt.Sprintf("pg_dump exited with status %d; verify native connection, privileges and tool compatibility", exit.ExitCode()), exit)
 		}
 		return diagnostic.Wrap("recovery.pg_dump", err)
@@ -485,15 +505,25 @@ func runNativeDump(ctx context.Context, conn *pgx.Conn, database, user, role, sn
 type customDumpWriter struct {
 	destination io.Writer
 	header      int
+	failure     error // first observed output error, read after cmd.Run returns
 }
 
 func (w *customDumpWriter) Write(p []byte) (int, error) {
+	if w.failure != nil {
+		return 0, w.failure
+	}
 	const magic = "PGDMP"
 	n := min(len(p), len(magic)-w.header)
 	if string(p[:n]) != magic[w.header:w.header+n] {
-		return 0, diagnostic.Known("recovery.pg_dump_format", "native_tool", errors.New("native dump did not return a PostgreSQL custom archive"))
+		w.failure = diagnostic.Known("recovery.pg_dump_format", "native_tool", errors.New("native dump did not return a PostgreSQL custom archive"))
+		return 0, w.failure
 	}
 	written, err := w.destination.Write(p)
 	w.header += min(written, n)
-	return written, err
+	if err != nil {
+		w.failure = err
+	} else if written != len(p) {
+		w.failure = diagnostic.Wrap("recovery.native_archive_write", io.ErrShortWrite)
+	}
+	return written, w.failure
 }
