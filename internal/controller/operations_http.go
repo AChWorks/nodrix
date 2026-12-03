@@ -84,6 +84,16 @@ func (s *Store) registerOperationalReads(m *http.ServeMux, timeout time.Duration
 		page, err := s.ListCapacityObservations(ctx, r.PathValue("node"), r.URL.RawQuery)
 		s.sendHistoryPage(w, r, page, err)
 	})
+	m.HandleFunc("GET /v1/nodes/{node}/capabilities", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		policy, err := ParseDiscoveryPolicy(r.URL.RawQuery)
+		var result NodeDiscovery
+		if err == nil {
+			result, err = s.ReadNodeDiscovery(ctx, r.PathValue("node"), policy)
+		}
+		s.sendHistoryPage(w, r, result, err)
+	})
 	m.HandleFunc("GET /v1/overview", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()

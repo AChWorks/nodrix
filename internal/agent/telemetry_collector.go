@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
@@ -20,11 +21,35 @@ import (
 type NodeResourceSelection struct {
 	FilesystemPaths []string `json:"filesystem_paths,omitempty"`
 }
+
+// Capability discovery can hash installed artifacts and invoke supported
+// read-only machine commands. Its cadence is independent of the ordinary
+// resource sample delay and is explicitly operator-selected.
+type EngineCapabilitySelection struct {
+	Interval string `json:"interval"`
+}
 type TelemetrySources struct {
-	STLLinks        *bool                  `json:"stl_links,omitempty"`
-	BackhaulRuntime bool                   `json:"backhaul_runtime,omitempty"`
-	RouteSelection  bool                   `json:"route_selection,omitempty"`
-	NodeResources   *NodeResourceSelection `json:"node_resources,omitempty"`
+	EngineCapabilities *EngineCapabilitySelection `json:"engine_capabilities,omitempty"`
+	STLLinks           *bool                      `json:"stl_links,omitempty"`
+	BackhaulRuntime    bool                       `json:"backhaul_runtime,omitempty"`
+	RouteSelection     bool                       `json:"route_selection,omitempty"`
+	NodeResources      *NodeResourceSelection     `json:"node_resources,omitempty"`
+}
+
+func (s TelemetrySources) CapabilityInterval() (time.Duration, error) {
+	if s.EngineCapabilities == nil {
+		return 0, nil
+	}
+	interval, err := time.ParseDuration(s.EngineCapabilities.Interval)
+	if err != nil || interval <= 0 {
+		return 0, errors.New("positive engine_capabilities.interval duration required")
+	}
+	return interval, nil
+}
+
+type capabilityAcquisition struct {
+	sample evidence.CapabilityEvidence
+	err    error
 }
 
 type nodeAcquisition struct {
@@ -39,29 +64,39 @@ type nodeAcquisition struct {
 // owns only read-only native inputs, never the Journal or SQLite spool.
 // Run/step have one scheduler owner.
 type TelemetryCollector struct {
-	j            *Journal
-	spool        *TelemetrySpool
-	delay        time.Duration
-	timeout      time.Duration
-	sources      TelemetrySources
-	observeNode  func(context.Context, string, string, []string) (evidence.NodeResourceEvidence, error)
-	nodePending  <-chan nodeAcquisition
-	nodeContext  context.Context
-	nodeSeries   string
-	nodeSequence uint64
-	runtimeOrder protocol.RuntimeOrder
-	stlEnabled   bool
+	j                   *Journal
+	spool               *TelemetrySpool
+	delay               time.Duration
+	timeout             time.Duration
+	sources             TelemetrySources
+	observeNode         func(context.Context, string, string, []string) (evidence.NodeResourceEvidence, error)
+	nodePending         <-chan nodeAcquisition
+	nodeContext         context.Context
+	nodeSeries          string
+	nodeSequence        uint64
+	runtimeOrder        protocol.RuntimeOrder
+	stlEnabled          bool
+	capabilityInterval  time.Duration
+	capabilityNext      time.Time
+	capabilityPending   <-chan capabilityAcquisition
+	capabilityContext   context.Context
+	capabilityOrder     protocol.RuntimeOrder
+	observeCapabilities func(context.Context, string, string, engine.Registry) (evidence.CapabilityEvidence, error)
 }
 
 func NewTelemetryCollector(j *Journal, spool *TelemetrySpool, delay, timeout time.Duration, sources TelemetrySources) (*TelemetryCollector, error) {
 	if j == nil || spool == nil || spool.node != j.node || spool.epoch != j.epoch || delay <= 0 || timeout <= 0 {
 		return nil, errors.New("matching telemetry spool and positive sample delay and timeout required")
 	}
+	interval, err := sources.CapabilityInterval()
+	if err != nil {
+		return nil, err
+	}
 	// The acquisition goroutine only receives immutable owned paths.
 	if sources.NodeResources != nil {
 		sources.NodeResources = &NodeResourceSelection{FilesystemPaths: slices.Clone(sources.NodeResources.FilesystemPaths)}
 	}
-	return &TelemetryCollector{j: j, spool: spool, delay: delay, timeout: timeout, sources: sources, observeNode: observeNativeNodeResources, stlEnabled: sources.STLLinks == nil || *sources.STLLinks}, nil
+	return &TelemetryCollector{j: j, spool: spool, delay: delay, timeout: timeout, sources: sources, observeNode: observeNativeNodeResources, stlEnabled: sources.STLLinks == nil || *sources.STLLinks, capabilityInterval: interval, observeCapabilities: captureCapabilities}, nil
 }
 
 func (j *Journal) nextManagedTelemetryKey(ctx context.Context, after, lower, upper string) (string, error) {
@@ -73,9 +108,9 @@ func (j *Journal) nextManagedTelemetryKey(ctx context.Context, after, lower, upp
 	return key, err
 }
 
-// Backhaul keys, the node singleton, route keys and STL keys occupy disjoint sorted
+// Backhaul keys, node singletons, route keys and STL keys occupy disjoint sorted
 // ranges. Each selection uses indexed queries, not a fleet-sized queue.
-// A pending node acquisition is temporarily skipped, not duplicated.
+// A pending node or capability acquisition is temporarily skipped, not duplicated.
 func (c *TelemetryCollector) nextKey(ctx context.Context, after string) (string, error) {
 	pick := func(after string) (string, error) {
 		if c.sources.BackhaulRuntime && after < "backhaul;" {
@@ -83,6 +118,9 @@ func (c *TelemetryCollector) nextKey(ctx context.Context, after string) (string,
 			if err != nil || key != "" {
 				return key, err
 			}
+		}
+		if c.capabilityDue() && after < protocol.TelemetryCapabilityResource {
+			return protocol.TelemetryCapabilityResource, nil
 		}
 		if c.sources.NodeResources != nil && c.nodePending == nil && after < protocol.TelemetryNodeResource {
 			return protocol.TelemetryNodeResource, nil
@@ -151,6 +189,20 @@ func (c *TelemetryCollector) step(ctx context.Context, after string) (next strin
 			}
 		}
 	}
+	if c.capabilityPending != nil {
+		select {
+		case done := <-c.capabilityPending:
+			c.capabilityPending, c.capabilityContext = nil, nil
+			c.capabilityNext = time.Now().Add(c.capabilityInterval)
+			stats, lost, err = c.appendObservation(ctx, protocol.TelemetryCapabilityResource, done.sample, done.err)
+			return after, stats, lost, err
+		default:
+			if c.capabilityContext != nil && errors.Is(c.capabilityContext.Err(), context.DeadlineExceeded) {
+				slog.WarnContext(ctx, "capability discovery deadline elapsed; awaiting native result", "node", c.j.node)
+				c.capabilityContext = nil
+			}
+		}
+	}
 	readCtx, cancel := context.WithTimeout(ctx, c.timeout)
 	key, err := c.nextKey(readCtx, after)
 	if err != nil || key == "" {
@@ -158,10 +210,18 @@ func (c *TelemetryCollector) step(ctx context.Context, after string) (next strin
 		// Node evidence is independent of the management journal. A
 		// failed managed-key lookup must not starve it; still report the
 		// actual lookup failure and retry that cursor on later steps.
+		if err != nil && c.capabilityDue() && ctx.Err() == nil {
+			c.startCapabilities(ctx)
+		}
 		if err != nil && c.sources.NodeResources != nil && c.nodePending == nil && ctx.Err() == nil {
 			c.startNode(ctx)
 		}
 		return after, stats, false, sqliteFailure("telemetry.select_resource", err)
+	}
+	if key == protocol.TelemetryCapabilityResource {
+		cancel()
+		c.startCapabilities(ctx)
+		return key, stats, false, nil
 	}
 	if key == protocol.TelemetryNodeResource {
 		cancel()
@@ -262,4 +322,31 @@ func (c *TelemetryCollector) Run(ctx context.Context) {
 		case <-timer.C:
 		}
 	}
+}
+
+// No additional recurring worker or queue. One optional outstanding read
+// per capability traversal; an expired deadline never launches a duplicate
+// native read. Like node acquisition, it owns no Journal or spool.
+func (c *TelemetryCollector) capabilityDue() bool {
+	return c.capabilityInterval > 0 && c.capabilityPending == nil && !time.Now().Before(c.capabilityNext)
+}
+func (c *TelemetryCollector) startCapabilities(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	readCtx, cancel := context.WithTimeout(ctx, c.timeout)
+	result := make(chan capabilityAcquisition, 1)
+	c.capabilityPending, c.capabilityContext = result, readCtx
+	if c.capabilityOrder.Series == "" || c.capabilityOrder.Sequence == ^uint64(0) {
+		c.capabilityOrder = protocol.RuntimeOrder{Series: rand.Text()}
+	}
+	c.capabilityOrder.Sequence++
+	anchor, order := c.sourceAnchor(), c.capabilityOrder
+	observe, node, epoch, registry := c.observeCapabilities, c.j.node, c.j.epoch, c.j.adapters
+	go func() {
+		defer cancel()
+		sample, err := observe(readCtx, node, epoch, registry)
+		sample.SourceAnchor, sample.RuntimeOrder = anchor, order
+		result <- capabilityAcquisition{sample, err}
+	}()
 }

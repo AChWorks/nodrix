@@ -68,6 +68,26 @@ func (p Policy) Allows(uid uint32, resource, action string) error {
 }
 func (j *Journal) Local(policy Policy, effect time.Duration) http.Handler {
 	m := http.NewServeMux()
+	m.HandleFunc("GET /v1/capabilities", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RawQuery != "" {
+			localapi.Error(w, 400, errors.New("invalid capability query"))
+			return
+		}
+		uid, ok := localapi.UID(r.Context())
+		if !ok || policy.Allows(uid, protocol.TelemetryCapabilityResource, "inspect") != nil {
+			localapi.Error(w, 403, ErrLocalDenied)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), effect)
+		defer cancel()
+		report, _ := j.ObserveCapabilities(ctx)
+		if err := report.ValidateReport(); err != nil {
+			localapi.Error(w, 422, errors.New("capability read incomplete"))
+			return
+		}
+		// Partial traversal is explicit evidence, not a successful full report.
+		localapi.JSON(w, 200, report)
+	})
 	m.HandleFunc("POST /v1/operations", func(w http.ResponseWriter, r *http.Request) {
 		var c protocol.Command
 		if e := localapi.Decode(r, &c); e != nil {
