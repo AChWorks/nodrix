@@ -246,7 +246,20 @@ func sweepScheduledBackupDeliveryUntil(ctx, stop context.Context, p BackupDelive
 		if resumeID != "" {
 			a, err = resumeMultipartBackupDelivery(attemptCtx, p.Catalog, b.ID, resumeID, p.Destination, client, admission)
 		} else {
-			a, err = deliverCatalogBackup(attemptCtx, p.Catalog, b.ID, p.Destination, client, admission)
+			destination := p.Destination
+			// History is newest first. Retain the first durable relevant
+			// ordinary intent, including the legacy empty (English) locale.
+			// A not-started attempt without an intent selected no caption.
+			for i := len(history.Attempts) - 1; i >= 0; i-- {
+				prior := history.Attempts[i]
+				if prior.Intent != nil && prior.Intent.Multipart == nil &&
+					deliveryRelevant(prior, selection, *b.Completion.Artifact) &&
+					deliveryIntentMatches(prior, selection, *b.Completion.Artifact) {
+					destination.CaptionLanguage = prior.Intent.CaptionLanguage
+					break
+				}
+			}
+			a, err = deliverCatalogBackup(attemptCtx, p.Catalog, b.ID, destination, client, admission)
 		}
 		cancel()
 		attrs := []any{"policy", p.ID, "backup_id", b.ID, "delivery_id", a.ID, "state", a.State}

@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -92,6 +94,14 @@ func JSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 func Error(w http.ResponseWriter, status int, err error) {
+	// Controller errors already carry a correlated diagnostic; give local
+	// peer denials and Agent-local errors the same reference without
+	// logging potentially sensitive caller input.
+	if w.Header().Get(diagnostic.RequestIDHeader) == "" {
+		id := diagnostic.NewRequestID()
+		w.Header().Set(diagnostic.RequestIDHeader, id)
+		slog.Warn("local API request failed", "request_id", id, "status", status)
+	}
 	JSON(w, status, map[string]string{"error": err.Error()})
 }
 

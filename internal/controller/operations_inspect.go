@@ -13,15 +13,23 @@ import (
 // InspectSelection identifies an exact displayed state record, not a
 // new desired resource or a claim of its current presence.
 type InspectSelection struct {
-	ID          string `json:"id"`
-	Node        string `json:"node"`
-	Resource    string `json:"resource"`
-	Source      string `json:"source"`
-	OperationID string `json:"operation_id"`
-	Fence       int64  `json:"fence"`
+	ID               string `json:"id"`
+	Node             string `json:"node"`
+	Resource         string `json:"resource"`
+	Source           string `json:"source"`
+	OperationID      string `json:"operation_id"`
+	Fence            int64  `json:"fence"`
+	Epoch            string `json:"epoch,omitempty"`
+	WriterGeneration string `json:"writer_generation,omitempty"`
 }
 
 func (s *Store) QueueResourceInspection(ctx context.Context, sel InspectSelection, actor string) error {
+	// Web selections carry the observed writer/epoch. The existing
+	// structured native API may still select the current generation
+	// directly by omitting both fields.
+	if (sel.Epoch != "" || sel.WriterGeneration != "") && (sel.Epoch != s.epoch || sel.WriterGeneration != s.writerGeneration) {
+		return diagnostic.Known("operations.inspect.writer_changed", "conflict", ErrConflict)
+	}
 	engine, instance, ok := strings.Cut(sel.Resource, ":")
 	if !ok || !protocol.ValidID(engine) || !protocol.ValidID(instance) ||
 		!protocol.ValidID(sel.ID) || !protocol.ValidID(sel.Node) || !protocol.ValidID(sel.OperationID) || sel.Fence < 0 {

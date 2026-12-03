@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,6 +33,12 @@ func opsValue(t *testing.T, b []byte, name string) string {
 	}
 	return html.UnescapeString(string(m[1]))
 }
+func switchFixtureView(t *testing.T, p *panelTestClient, body []byte, lang string, status int) []byte {
+	t.Helper()
+	data := url.Values{"view_state": {opsValue(t, body, "view_state")}, "view_signature": {opsValue(t, body, "view_signature")}}
+	next, _ := p.post("/view-language?lang="+lang, data, status)
+	return next
+}
 func opsPtr[T any](v T) *T { return &v }
 func opsReading[T any](v T) evidence.ResourceReading[T] {
 	return evidence.ResourceReading[T]{State: "observed", Value: &v}
@@ -45,7 +54,7 @@ func TestOperationalTemplateStates(t *testing.T) {
 	c := protocol.Command{ID: "fixture-op", Node: n.Node, Action: "ensure", Resource: protocol.Resource{Engine: "address", Instance: "one", Address: &protocol.LogicalAddress{IP: "198.18.0.1"}}}
 	for _, lang := range []string{"en", "fa"} {
 		for _, page := range []string{"overview", "nodes", "node", "register", "connectivity", "monitoring", "operations", "job", "operation_new"} {
-			v := panelPage{Lang: lang, Dir: "ltr", Page: page, CSRF: "fixture-csrf", Ops: &panelOperations{Form: map[string]string{"node": n.Node, "action": "ensure"}, Engine: "address", Node: &n}}
+			v := panelPage{Lang: lang, Dir: "ltr", Page: page, CSRF: "fixture-csrf", Ops: &panelOperations{ReadComplete: true, Form: map[string]string{"node": n.Node, "action": "ensure"}, Engine: "address", Node: &n}}
 			if lang == "fa" {
 				v.Dir = "rtl"
 			}
@@ -149,18 +158,122 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	go func() { defer close(done); manager.run(mctx) }()
 	defer func() { stop(); <-done }()
 	<-manager.ready
-	p := openPanelTestClient(t, ctx, c, manager, "")
+	var interrupt, cancelRequest, cancelRead atomic.Bool
+	p := openPanelTestClient(t, ctx, c, manager, "", func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/operations/submit" && interrupt.Swap(false) {
+				// Real native commit through the actual owner handler,
+				// then lose the HTTP response on the fixture connection.
+				recorded := httptest.NewRecorder()
+				next.ServeHTTP(recorded, r)
+				if recorded.Code != 303 {
+					t.Error("expected committed redirect")
+				}
+				conn, _, e := w.(http.Hijacker).Hijack()
+				if e != nil {
+					t.Error(e)
+					return
+				}
+				conn.Close()
+				return
+			}
+			if (r.URL.Path == "/operations/submit" && cancelRequest.Swap(false)) ||
+				(r.URL.Path == "/nodes" && cancelRead.Swap(false)) {
+				child, cancel := context.WithCancel(r.Context())
+				cancel()
+				r = r.WithContext(child)
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
 	p.login()
 	requirePanelText(t, p.get("/overview", 200), "Recent operations")
 	requirePanelText(t, p.get("/nodes?lang=en", 200), node)
 	p.get("/nodes/"+node+"?lang=fa", 200)
+	p.get("/nodes?lang=en", 200)
+	for _, path := range []string{"/nodes?q=%zz", "/nodes?q=&q=duplicate", "/nodes?engine=", "/nodes?limit=0", "/nodes?node=unused", "/nodes?cursor=" + url.QueryEscape(n.NextCursor) + "&q=other", "/monitoring?node=" + node + "&resource=%zz"} {
+		failed := p.get(path, 422)
+		requirePanelText(t, failed, "Read unavailable")
+		if bytes.Contains(failed, []byte("No matching records.")) {
+			t.Fatal("failed read rendered absence")
+		}
+	}
+	failed := p.get("/nodes?q=%zz&lang=en", 422)
+	requirePanelText(t, failed, "q=%zz")
+	localized := switchFixtureView(t, p, failed, "fa", 422)
+	requirePanelText(t, localized, "q=%zz")
+	requirePanelText(t, localized, `lang="fa" dir="rtl"`)
+	p.get("/nodes?lang=en", 200)
+	empty := p.get("/nodes?q=does-not-exist", 200)
+	requirePanelText(t, empty, "No matching records.")
+	cancelRead.Store(true)
+	failed = p.get("/nodes?q=fixture", 422)
+	requirePanelText(t, failed, "Read unavailable")
+	if bytes.Contains(failed, []byte("No matching records.")) {
+		t.Fatal("unavailable query rendered absence")
+	}
+	rejected, _ := p.post("/operations/preview", url.Values{"node": {node}, "engine": {"address"}, "action": {"ensure"}, "ip": {"invalid-address"}, "draft_id": {"invalid-draft"}}, 422)
+	requirePanelText(t, rejected, "Correct the operation or node fields")
+	rejected = switchFixtureView(t, p, rejected, "fa", 422)
+	requirePanelText(t, rejected, `lang="fa" dir="rtl"`)
+	requirePanelText(t, rejected, `name="ip" value="invalid-address"`)
+	if opsValue(t, rejected, "draft_id") != "invalid-draft" {
+		t.Fatal("draft ID changed")
+	}
+	p.get("/nodes?lang=en", 200)
 	// Real preview and queue via the owner Web UI, duplicate submit uses same identity.
-	body, _ := p.post("/operations/preview", url.Values{"node": {node}, "engine": {"address"}, "action": {"ensure"}, "instance": {"fixture-address"}, "ip": {"198.18.0.20"}}, 200)
+	draft := p.get("/operations/new?node="+node+"&engine=address", 200)
+	draftID := opsValue(t, draft, "draft_id")
+	form := url.Values{"node": {node}, "engine": {"address"}, "action": {"ensure"}, "instance": {"fixture-address"}, "ip": {"198.18.0.20"}, "draft_id": {draftID}}
+	body, _ := p.post("/operations/preview", form, 200)
+	same, _ := p.post("/operations/preview", form, 200)
+	if opsValue(t, same, "prepared") != opsValue(t, body, "prepared") {
+		t.Fatal("same draft changed prepared identity")
+	}
+	localized = switchFixtureView(t, p, body, "fa", 200)
+	requirePanelText(t, localized, `lang="fa" dir="rtl"`)
+	if opsValue(t, localized, "prepared") != opsValue(t, body, "prepared") {
+		t.Fatal("locale changed prepared identity")
+	}
+	body = switchFixtureView(t, p, localized, "en", 200)
 	raw, sig := opsValue(t, body, "prepared"), opsValue(t, body, "signature")
 	var op protocol.Command
 	must(json.Unmarshal([]byte(raw), &op))
 	_, _ = p.post("/operations/submit", url.Values{"prepared": {raw + " "}, "signature": {sig}, "confirm": {"yes"}}, 422)
 	params := url.Values{"prepared": {raw}, "signature": {sig}, "confirm": {"yes"}}
+	cancelRequest.Store(true)
+	uncertain, _ := p.post("/operations/submit", params, 422)
+	requirePanelText(t, uncertain, "Submission outcome unknown")
+	requirePanelText(t, uncertain, op.ID)
+	if opsValue(t, uncertain, "prepared") != raw || opsValue(t, uncertain, "signature") != sig {
+		t.Fatal("uncertain submission lost exact prepared request")
+	}
+	if bytes.Contains(uncertain, []byte(`action="/operations/preview"`)) {
+		t.Fatal("uncertain submit offered incidental re-preparation")
+	}
+	localized = switchFixtureView(t, p, uncertain, "fa", 422)
+	requirePanelText(t, localized, op.ID)
+	if opsValue(t, localized, "prepared") != raw {
+		t.Fatal("uncertain locale lost request")
+	}
+	// Simulate actual HTTP response interruption after the native job
+	// has committed. Resubmit the identical prepared request.
+	interrupt.Store(true)
+	params.Set("csrf", p.csrf)
+	req, e := http.NewRequest("POST", p.server.URL+"/operations/submit", strings.NewReader(params.Encode()))
+	must(e)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, e := p.client.Do(req)
+	if e == nil {
+		resp.Body.Close()
+		t.Fatal("expected lost HTTP response")
+	}
+	committed, e := store.Job(ctx, op.ID)
+	must(e)
+	if committed.Command.Fingerprint() != op.Fingerprint() {
+		t.Fatal("committed request changed")
+	}
+	p.get("/operations/"+op.ID+"?lang=en", 200)
 	_, loc := p.post("/operations/submit", params, 303)
 	if loc != "/operations/"+op.ID {
 		t.Fatal("unexpected queue identity")
@@ -190,6 +303,15 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 		t.Fatal("resource inventory semantics")
 	}
 	requirePanelText(t, p.get("/connectivity?node="+node+"&engine=address", 200), "address:fixture-address")
+	// Prepare a different explicit draft before the authority changes.
+	fresh := p.get("/operations/new?node="+node+"&engine=address", 200)
+	freshID := opsValue(t, fresh, "draft_id")
+	if freshID == op.ID {
+		t.Fatal("deliberate new draft reused ID")
+	}
+	form.Set("draft_id", freshID)
+	stalePreview, _ := p.post("/operations/preview", form, 200)
+	staleRaw, staleSig := opsValue(t, stalePreview, "prepared"), opsValue(t, stalePreview, "signature")
 	// Return local authority independently of the historic desired state.
 	for i, action := range []string{"takeover", "release"} {
 		cmd := protocol.Command{Version: protocol.Version, ID: fmt.Sprintf("local-fixture-%d", i), Node: node, Epoch: epoch, Actor: "fixture-local", Action: action, Fence: int64(i), Resource: op.Resource}
@@ -213,6 +335,21 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 			t.Fatal("stale replay requeued")
 		}
 	}
+	staleBody, _ := p.post("/operations/submit", url.Values{"prepared": {staleRaw}, "signature": {staleSig}, "confirm": {"yes"}}, 422)
+	requirePanelText(t, staleBody, "This request was rejected")
+	requirePanelText(t, staleBody, freshID)
+	staleBody = switchFixtureView(t, p, staleBody, "fa", 422)
+	if opsValue(t, staleBody, "prepared") != staleRaw {
+		t.Fatal("stale locale lost identity")
+	}
+	requirePanelText(t, staleBody, "نسخه")
+	p.get("/operations/"+freshID+"?lang=en", 422)
+	wrongWriter := op
+	wrongWriter.ID = "stale-writer-fixture"
+	wrongWriter.WriterGeneration = "previous-writer"
+	if e = store.SubmitPrepared(ctx, wrongWriter, "panel-owner:"+c.Owner); e == nil {
+		t.Fatal("stale writer admitted")
+	}
 	bad := op
 	bad.ID = "stale-fence-fixture"
 	if e = store.SubmitPrepared(ctx, bad, "panel-owner:"+c.Owner); e == nil {
@@ -222,6 +359,19 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	must(store.QueueResourceInspection(ctx, s, "fixture-owner"))
 	s.ID = "stale-inspect"
 	s.Fence = 0
+	inspectBody, _ := p.post("/connectivity/inspect", url.Values{"id": {s.ID}, "node": {node}, "resource": {s.Resource}, "source": {s.Source}, "operation": {s.OperationID}, "fence": {"0"}, "epoch": {epoch}, "writer_generation": {inv.WriterGeneration}}, 422)
+	requirePanelText(t, inspectBody, s.ID)
+	requirePanelText(t, inspectBody, "Retry exact request")
+	inspectBody = switchFixtureView(t, p, inspectBody, "fa", 422)
+	requirePanelText(t, inspectBody, s.ID)
+	p.get("/operations/"+s.ID+"?lang=en", 422)
+	staleWriterSelection := s
+	staleWriterSelection.Fence = 2
+	staleWriterSelection.Epoch = epoch
+	staleWriterSelection.WriterGeneration = "previous-writer"
+	if e = store.QueueResourceInspection(ctx, staleWriterSelection, "fixture-owner"); e == nil {
+		t.Fatal("stale inspection writer admitted")
+	}
 	if e = store.QueueResourceInspection(ctx, s, "fixture-owner"); e == nil {
 		t.Fatal("stale selection accepted")
 	}
@@ -270,6 +420,51 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	must(runOpsCommand(ctx, []string{"-socket", filepath.Join(root, "api.sock"), "overview"}, strings.NewReader(""), &cli, &cli))
 	if !bytes.Contains(cli.Bytes(), []byte("recent_jobs")) {
 		t.Fatal("CLI overview")
+	}
+	if bin := os.Getenv("NODRIX_OPS_BIN"); bin != "" {
+		deny, deniedListener, e := localapi.Listen(filepath.Join(root, "denied.sock"), store.Local(5*time.Second), func(uint32) bool { return false })
+		must(e)
+		go deny.Serve(deniedListener)
+		defer deny.Close()
+		socket := filepath.Join(root, "api.sock")
+		check := func(sock, input, stage, class, outcome string, status int, args ...string) {
+			t.Helper()
+			cmd := exec.CommandContext(ctx, bin, append([]string{"ops", "-socket", sock}, args...)...)
+			cmd.Stdin = strings.NewReader(input)
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			err := cmd.Run()
+			if err == nil {
+				t.Fatal("CLI failure returned success")
+			}
+			var log map[string]any
+			lines := strings.Split(strings.TrimSpace(stderr.String()), "\n")
+			if e := json.Unmarshal([]byte(lines[len(lines)-1]), &log); e != nil {
+				t.Fatal("missing structured CLI diagnostic", e)
+			}
+			if log["stage"] != stage || (class != "" && log["class"] != class) || log["outcome"] != outcome {
+				t.Fatalf("wrong CLI diagnostic: %v", log)
+			}
+			if status > 0 {
+				if log["http_status"] != float64(status) || !diagnostic.ValidRequestID(fmt.Sprint(log["request_id"])) {
+					t.Fatal("missing status/correlation")
+				}
+				var result map[string]string
+				if e := json.Unmarshal(stdout.Bytes(), &result); e != nil || result["error"] == "" {
+					t.Fatal("missing safe stdout error")
+				}
+			}
+			if strings.Contains(stdout.String()+stderr.String(), "fixture-secret") {
+				t.Fatal("secret exposed")
+			}
+		}
+		check(filepath.Join(root, "denied.sock"), "", "ops.api", "denied", "request_rejected", 403, "overview")
+		check(socket, "", "ops.api", "validation", "request_rejected", 400, "-state", "bogus", "jobs")
+		check(socket, `{"id":"cli-invalid","node":"fixture-node-a","action":"ensure","resource":{"engine":"address","instance":"bad","address":{"ip":"fixture-secret"}}}`, "ops.api", "validation", "request_rejected", 422, "preview")
+		check(socket, raw, "ops.api", "conflict", "request_rejected", 409, "submit")
+		check(filepath.Join(root, "missing.sock"), "", "ops.transport", "", "read_failed", 0, "overview")
+		check(filepath.Join(root, "missing.sock"), raw, "ops.transport", "", "submission_unknown", 0, "submit")
+		t.Log("CLI_EXECUTABLE_FAILURE_PASS authorization, validation, malformed query, conflict, correlation, transport and uncertain submit")
 	}
 	// Web route authentication and CSRF are unchanged.
 	anon, e := http.Get(p.server.URL + "/overview")

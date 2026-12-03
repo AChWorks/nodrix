@@ -1,0 +1,113 @@
+package main
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"strings"
+)
+
+// The language-only POST carries an authenticated, session-bound rendering
+// context, not an operation request. It performs no mutation. Avoid putting
+// prepared specifications or failed input in URL history, and retain only
+// data already intended for the authenticated operator's view. The signing
+// key is server-side and disappears with the existing session.
+type languageView struct {
+	Page, Error, Stage, Class, RequestID string
+	Status                               int
+	Ops                                  *panelOperations
+	Policy                               *panelPolicyAttempt
+}
+
+func viewSignature(key, raw string) string {
+	h := hmac.New(sha256.New, []byte(key))
+	h.Write([]byte("nodrix/language-view/v1\x00" + raw))
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func (p *panel) prepareLanguageView(r *http.Request, v *panelPage, status int) {
+	if v.Ops == nil && v.PolicyAttempt == nil {
+		return
+	}
+	if r.Method != "POST" && v.Error == "" {
+		return
+	}
+	session, ok := p.session(r)
+	if !ok || session.ViewKey == "" {
+		return
+	}
+	var ops *panelOperations
+	if o := v.Ops; o != nil {
+		// Only retain the small view context needed for the affected form,
+		// the exact signed prepared operation, selected inspection and safe
+		// list readback (for inspection failures). Never embed raw telemetry,
+		// job receipts, policy configuration, or protected credentials.
+		ops = &panelOperations{
+			Form: o.Form, Engine: o.Engine, Resource: o.Resource, Node: o.Node,
+			Prepared: o.Prepared, PreparedJSON: o.PreparedJSON, Signature: o.Signature, ResourceJSON: o.ResourceJSON,
+			DraftID: o.DraftID, SubmissionOutcome: o.SubmissionOutcome,
+			InspectSelection: o.InspectSelection, InspectRetry: o.InspectRetry,
+			Query: o.Query, QueryAttempt: o.QueryAttempt,
+		}
+		if o.InspectSelection != nil {
+			ops.ReadComplete, ops.Resources, ops.AsOf, ops.Next = o.ReadComplete, o.Resources, o.AsOf, o.Next
+			ops.Epoch, ops.WriterGeneration = o.Epoch, o.WriterGeneration
+		}
+	}
+	raw, err := json.Marshal(languageView{Page: v.Page, Error: v.Error, Stage: v.FailureStage, Class: v.FailureClass, RequestID: v.RequestID, Status: status, Ops: ops, Policy: v.PolicyAttempt})
+	if err != nil {
+		return
+	}
+	v.ViewState = string(raw)
+	v.ViewSignature = viewSignature(session.ViewKey, v.ViewState)
+}
+
+func (p *panel) viewLanguage(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	raw := r.PostForm.Get("view_state")
+	var view languageView
+	if s.ViewKey == "" || !hmac.Equal([]byte(viewSignature(s.ViewKey, raw)), []byte(r.PostForm.Get("view_signature"))) ||
+		json.Unmarshal([]byte(raw), &view) != nil || (view.Status != 200 && view.Status != 422) {
+		http.Error(w, "View expired or invalid. Open the selected workspace again.", http.StatusBadRequest)
+		return
+	}
+	v := p.page(r, s, view.Page)
+	v.Ops, v.PolicyAttempt = view.Ops, view.Policy
+	v.Error, v.FailureStage, v.FailureClass, v.RequestID = view.Error, view.Stage, view.Class, view.RequestID
+	if v.PolicyAttempt != nil {
+		v.Catalogs = p.catalogs()
+		p.fillPolicies(&v)
+		v.PolicyAttempt.SameRevision = v.Revision == v.PolicyAttempt.OriginalRevision
+	}
+	if v.Error != "" {
+		v.ErrorGuidance = viewFailureGuidance(v)
+	}
+	p.render(w, r, v, view.Status)
+}
+
+func viewFailureGuidance(v panelPage) string {
+	if v.Ops == nil {
+		return panelFailureGuidance(v.Lang, v.FailureStage, v.FailureClass)
+	}
+	key := "ops_guidance_read"
+	if v.Ops.SubmissionOutcome != "" {
+		key = "ops_guidance_submission"
+		if v.Ops.SubmissionOutcome == "submission_rejected" {
+			key = "ops_guidance_rejected"
+		}
+	} else if strings.Contains(v.FailureStage, "preview") || v.Page == "register" || v.Page == "node" {
+		key = "ops_guidance_spec"
+		if v.FailureClass == "denied" || v.FailureClass == "conflict" {
+			key = "ops_guidance_authority"
+		}
+	} else if v.Page == "job" && v.FailureClass == "not_found" {
+		key = "ops_guidance_lookup"
+	} else if v.FailureClass == "validation" || v.FailureClass == "invalid_json" {
+		key = "ops_guidance_query"
+	}
+	return panelText(v.Lang, key)
+}

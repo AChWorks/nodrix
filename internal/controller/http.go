@@ -37,6 +37,7 @@ func identityAttrs(node, resource, operation string) []any {
 func (s *Store) failure(w http.ResponseWriter, r *http.Request, status int, cause, response error, attrs ...any) {
 	id := diagnostic.NewRequestID()
 	w.Header().Set(diagnostic.RequestIDHeader, id)
+	w.Header().Set(diagnostic.FailureClassHeader, diagnostic.Describe(cause).Class)
 	fields := []any{"component", "controller", "epoch", s.epoch, "request_id", id, "route", r.Pattern, "status", status}
 	fields = append(fields, attrs...)
 	fields = append(fields, diagnostic.Describe(cause).Attrs()...)

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -33,6 +34,11 @@ type panelOperations struct {
 	AsOf                                        time.Time
 	Next, CapacityNext, HistoryNext, StreamNext string
 	InspectSelection                            *controller.InspectSelection
+	InspectRetry                                bool
+	SubmissionOutcome, DraftID                  string
+	Epoch, WriterGeneration                     string
+	QueryAttempt                                string
+	ReadComplete                                bool
 	Engine, Resource                            string
 	Form                                        map[string]string
 	Prepared                                    *protocol.Command
@@ -73,16 +79,39 @@ func (p *panel) livePage(w http.ResponseWriter, r *http.Request, s panelSession,
 	return v, true
 }
 func opQuery(r *http.Request, kind string) (controller.BrowseQuery, error) {
-	values := r.URL.Query()
-	for k := range values {
-		if k == "lang" || values.Get(k) == "" {
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	// Retain decoded attempted filters even on error. Only normalize the
+	// singleton empty optional fields emitted by the HTML search forms.
+	attempted := controller.BrowseQuery{Node: values.Get("node"), Engine: values.Get("engine"), State: values.Get("state"), Search: values.Get("q"), Cursor: values.Get("cursor")}
+	if err != nil {
+		return attempted, controller.ErrBrowseQuery
+	}
+	if langs, ok := values["lang"]; ok {
+		if len(langs) != 1 || (langs[0] != "en" && langs[0] != "fa") {
+			return attempted, controller.ErrBrowseQuery
+		}
+		values.Del("lang")
+	}
+	allowedEmpty := map[string]bool{"q": true}
+	if kind == "resources" {
+		allowedEmpty["node"], allowedEmpty["engine"] = true, true
+	}
+	if kind == "jobs" {
+		allowedEmpty["node"], allowedEmpty["state"] = true, true
+	}
+	for k, v := range values {
+		if allowedEmpty[k] && len(v) == 1 && v[0] == "" {
 			values.Del(k)
 		}
 	}
 	if !values.Has("limit") {
 		values.Set("limit", "25")
 	}
-	return controller.ParseBrowseQuery(kind, values.Encode())
+	q, err := controller.ParseBrowseQuery(kind, values.Encode())
+	if err != nil {
+		return attempted, err
+	}
+	return q, nil
 }
 func nextBrowse(q controller.BrowseQuery, cursor string) string {
 	if cursor == "" {
@@ -110,6 +139,7 @@ func (p *panel) operationalOverview(w http.ResponseWriter, r *http.Request, s pa
 		p.fail(w, r, v, "overview", err)
 		return
 	}
+	v.Ops.ReadComplete = true
 	v.Ops.Overview = &x
 	v.Ops.Jobs = x.RecentJobs
 	v.Ops.AsOf = x.AsOf
@@ -121,6 +151,8 @@ func (p *panel) operationalNodes(w http.ResponseWriter, r *http.Request, s panel
 		return
 	}
 	q, err := opQuery(r, "nodes")
+	v.Ops.Query = q
+	v.Ops.QueryAttempt = attemptedBrowseFilters(r.URL.RawQuery)
 	if err != nil {
 		p.fail(w, r, v, "nodes", err)
 		return
@@ -133,6 +165,7 @@ func (p *panel) operationalNodes(w http.ResponseWriter, r *http.Request, s panel
 		return
 	}
 	v.Ops.Query = q
+	v.Ops.ReadComplete = true
 	v.Ops.Nodes = x.Items
 	v.Ops.AsOf = x.AsOf
 	v.Ops.Next = nextBrowse(q, x.NextCursor)
@@ -159,6 +192,8 @@ func (p *panel) operationalResources(w http.ResponseWriter, r *http.Request, s p
 		return
 	}
 	q, err := opQuery(r, "resources")
+	v.Ops.Query = q
+	v.Ops.QueryAttempt = attemptedBrowseFilters(r.URL.RawQuery)
 	if err != nil {
 		p.fail(w, r, v, "connectivity", err)
 		return
@@ -171,7 +206,9 @@ func (p *panel) operationalResources(w http.ResponseWriter, r *http.Request, s p
 		return
 	}
 	v.Ops.Query = q
+	v.Ops.ReadComplete = true
 	v.Ops.Resources = x.Items
+	v.Ops.Epoch, v.Ops.WriterGeneration = x.Epoch, x.WriterGeneration
 	v.Ops.AsOf = x.AsOf
 	v.Ops.Next = nextBrowse(q, x.NextCursor)
 	p.render(w, r, v, 200)
@@ -182,6 +219,8 @@ func (p *panel) operationalJobs(w http.ResponseWriter, r *http.Request, s panelS
 		return
 	}
 	q, err := opQuery(r, "jobs")
+	v.Ops.Query = q
+	v.Ops.QueryAttempt = attemptedBrowseFilters(r.URL.RawQuery)
 	if err != nil {
 		p.fail(w, r, v, "operations", err)
 		return
@@ -194,6 +233,7 @@ func (p *panel) operationalJobs(w http.ResponseWriter, r *http.Request, s panelS
 		return
 	}
 	v.Ops.Query = q
+	v.Ops.ReadComplete = true
 	v.Ops.Jobs = x.Items
 	v.Ops.AsOf = x.AsOf
 	v.Ops.Next = nextBrowse(q, x.NextCursor)
@@ -206,7 +246,8 @@ func (p *panel) operationalJob(w http.ResponseWriter, r *http.Request, s panelSe
 	}
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
-	j, err := p.backup.store.Job(ctx, r.PathValue("id"))
+	v.Ops.DraftID = r.PathValue("id")
+	j, err := p.backup.store.Job(ctx, v.Ops.DraftID)
 	if err != nil {
 		p.fail(w, r, v, "job", err)
 		return
@@ -221,10 +262,32 @@ func (p *panel) operationalMonitoring(w http.ResponseWriter, r *http.Request, s 
 	if !ok {
 		return
 	}
-	node := r.URL.Query().Get("node")
-	resource := r.URL.Query().Get("resource")
+	values, queryErr := url.ParseQuery(r.URL.RawQuery)
+	node, resource := values.Get("node"), values.Get("resource")
 	v.Ops.Query.Node = node
 	v.Ops.Resource = resource
+	for k, v := range values {
+		switch k {
+		case "lang":
+			if len(v) != 1 || (v[0] != "fa" && v[0] != "en") {
+				queryErr = controller.ErrBrowseQuery
+			}
+		case "node", "resource":
+			if len(v) != 1 {
+				queryErr = controller.ErrBrowseQuery
+			}
+		case "streams_cursor", "capacity_cursor", "history_cursor":
+			if len(v) != 1 || v[0] == "" {
+				queryErr = controller.ErrBrowseQuery
+			}
+		default:
+			queryErr = controller.ErrBrowseQuery
+		}
+	}
+	if queryErr != nil {
+		p.fail(w, r, v, "monitoring.query", controller.ErrBrowseQuery)
+		return
+	}
 	if node == "" {
 		p.render(w, r, v, 200)
 		return
@@ -253,7 +316,7 @@ func (p *panel) operationalMonitoring(w http.ResponseWriter, r *http.Request, s 
 		return "?" + q.Encode()
 	}
 	q := url.Values{"limit": {"25"}}
-	if cursor := r.URL.Query().Get("streams_cursor"); cursor != "" {
+	if cursor := values.Get("streams_cursor"); cursor != "" {
 		q.Set("cursor", cursor)
 	}
 	streams, err := p.backup.store.ListTelemetryStreams(ctx, node, q.Encode())
@@ -264,7 +327,7 @@ func (p *panel) operationalMonitoring(w http.ResponseWriter, r *http.Request, s 
 	v.Ops.Streams = streams.Streams
 	v.Ops.StreamNext = next("streams_cursor", streams.NextCursor)
 	q.Del("cursor")
-	if cursor := r.URL.Query().Get("capacity_cursor"); cursor != "" {
+	if cursor := values.Get("capacity_cursor"); cursor != "" {
 		q.Set("cursor", cursor)
 	}
 	capacity, err := p.backup.store.ListCapacityObservations(ctx, node, q.Encode())
@@ -278,7 +341,7 @@ func (p *panel) operationalMonitoring(w http.ResponseWriter, r *http.Request, s 
 	if resource != "" {
 		q.Set("resource", resource)
 	}
-	if cursor := r.URL.Query().Get("history_cursor"); cursor != "" {
+	if cursor := values.Get("history_cursor"); cursor != "" {
 		q.Set("cursor", cursor)
 	}
 	history, err := p.backup.store.ListTelemetryHistory(ctx, node, q)
@@ -286,6 +349,7 @@ func (p *panel) operationalMonitoring(w http.ResponseWriter, r *http.Request, s 
 		p.fail(w, r, v, "monitoring.history", err)
 		return
 	}
+	v.Ops.ReadComplete = true
 	v.Ops.History = history.Observations
 	v.Ops.HistoryNext = next("history_cursor", history.NextCursor)
 	p.render(w, r, v, 200)
@@ -356,8 +420,15 @@ func (p *panel) operationalInspect(w http.ResponseWriter, r *http.Request, s pan
 		return
 	}
 	fence, err := strconv.ParseInt(r.PostForm.Get("fence"), 10, 64)
-	sel := controller.InspectSelection{ID: r.PostForm.Get("id"), Node: r.PostForm.Get("node"), Resource: r.PostForm.Get("resource"), Source: r.PostForm.Get("source"), OperationID: r.PostForm.Get("operation"), Fence: fence}
+	sel := controller.InspectSelection{ID: r.PostForm.Get("id"), Node: r.PostForm.Get("node"), Resource: r.PostForm.Get("resource"), Source: r.PostForm.Get("source"), OperationID: r.PostForm.Get("operation"), Fence: fence, Epoch: r.PostForm.Get("epoch"), WriterGeneration: r.PostForm.Get("writer_generation")}
 	v.Ops.InspectSelection = &sel
+	v.Ops.InspectRetry = err == nil && sel.Epoch != "" && sel.WriterGeneration != ""
+	if err == nil && !v.Ops.InspectRetry {
+		err = diagnostic.Known("operations.inspect.writer", "validation", errors.New("reload the selected resource and writer"))
+	}
+	if err != nil && diagnostic.Describe(err).Class != "validation" {
+		err = diagnostic.WithDetail("operations.inspect.fence", "validation", "invalid authority fence", err)
+	}
 	v.Ops.Query = controller.BrowseQuery{Node: sel.Node, Search: sel.Resource, Limit: 25}
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
@@ -366,9 +437,12 @@ func (p *panel) operationalInspect(w http.ResponseWriter, r *http.Request, s pan
 	}
 	if err != nil {
 		if x, readErr := p.backup.store.ListResources(ctx, v.Ops.Query); readErr == nil {
+			v.Ops.ReadComplete = true
 			v.Ops.Resources, v.Ops.AsOf = x.Items, x.AsOf
+			v.Ops.Epoch, v.Ops.WriterGeneration = x.Epoch, x.WriterGeneration
 			v.Ops.Next = nextBrowse(v.Ops.Query, x.NextCursor)
 		}
+		v.Ops.SubmissionOutcome = submissionOutcome(err)
 		p.fail(w, r, v, "inspect", err)
 		return
 	}
@@ -381,6 +455,7 @@ func (p *panel) operationalDraft(w http.ResponseWriter, r *http.Request, s panel
 	if !ok {
 		return
 	}
+	v.Ops.DraftID = diagnostic.NewRequestID()
 	v.Ops.Engine = r.URL.Query().Get("engine")
 	v.Ops.Form["node"] = r.URL.Query().Get("node")
 	v.Ops.Form["action"] = "ensure"
@@ -434,12 +509,16 @@ func parseOperationForm(o *panelOperations, r *http.Request) (protocol.Command, 
 	}
 	f := o.Form
 	o.Engine = r.PostForm.Get("engine")
-	c := protocol.Command{ID: diagnostic.NewRequestID(), Node: f["node"], Action: f["action"], Resource: protocol.Resource{Engine: o.Engine, Instance: f["instance"]}}
+	o.DraftID = r.PostForm.Get("draft_id")
+	if o.DraftID == "" {
+		o.DraftID = diagnostic.NewRequestID()
+	}
+	c := protocol.Command{ID: o.DraftID, Node: f["node"], Action: f["action"], Resource: protocol.Resource{Engine: o.Engine, Instance: f["instance"]}}
 	if c.Resource.Instance == "" {
 		if o.Engine == "stl" {
-			c.Resource.Instance = "lnk_" + diagnostic.NewRequestID()
+			c.Resource.Instance = "lnk_" + o.DraftID
 		} else {
-			c.Resource.Instance = diagnostic.NewRequestID()
+			c.Resource.Instance = o.DraftID
 		}
 		f["instance"] = c.Resource.Instance
 	}
@@ -473,11 +552,36 @@ func parseOperationForm(o *panelOperations, r *http.Request) (protocol.Command, 
 	}
 	return c, nil
 }
-func operationSignature(csrf, raw string) string {
-	h := hmac.New(sha256.New, []byte(csrf))
+func operationSignature(key, raw string) string {
+	h := hmac.New(sha256.New, []byte(key))
 	h.Write([]byte("nodrix/operation-preview/v1\x00" + raw))
 	return hex.EncodeToString(h.Sum(nil))
 }
+func setPrepared(o *panelOperations, c protocol.Command, raw, signature string) {
+	fillOperationForm(o, c)
+	o.DraftID = c.ID
+	spec, _ := json.MarshalIndent(c.Resource, "", "  ")
+	o.Prepared = &c
+	o.PreparedJSON = raw
+	o.Signature = signature
+	o.ResourceJSON = string(spec)
+}
+
+// A rejection of this request does not establish absence of an earlier
+// admitted request. Unclassified storage/transport/commit errors are
+// conservatively uncertain; no automatic new operation is constructed.
+func submissionOutcome(err error) string {
+	if errors.Is(err, controller.ErrConflict) || errors.Is(err, controller.ErrDenied) {
+		return "submission_rejected"
+	}
+	switch diagnostic.Describe(err).Class {
+	case "validation", "invalid_json", "conflict", "denied":
+		return "submission_rejected"
+	default:
+		return "submission_uncertain"
+	}
+}
+
 func (p *panel) operationalPreview(w http.ResponseWriter, r *http.Request, s panelSession) {
 	if !panelForm(w, r, s) {
 		return
@@ -497,11 +601,7 @@ func (p *panel) operationalPreview(w http.ResponseWriter, r *http.Request, s pan
 		return
 	}
 	raw, _ := json.Marshal(c)
-	spec, _ := json.MarshalIndent(c.Resource, "", "  ")
-	v.Ops.Prepared = &c
-	v.Ops.PreparedJSON = string(raw)
-	v.Ops.Signature = operationSignature(s.CSRF, string(raw))
-	v.Ops.ResourceJSON = string(spec)
+	setPrepared(v.Ops, c, string(raw), operationSignature(s.ViewKey, string(raw)))
 	p.render(w, r, v, 200)
 }
 func (p *panel) operationalSubmit(w http.ResponseWriter, r *http.Request, s panelSession) {
@@ -513,20 +613,45 @@ func (p *panel) operationalSubmit(w http.ResponseWriter, r *http.Request, s pane
 		return
 	}
 	raw := r.PostForm.Get("prepared")
+	sig := r.PostForm.Get("signature")
 	var c protocol.Command
-	if !hmac.Equal([]byte(operationSignature(s.CSRF, raw)), []byte(r.PostForm.Get("signature"))) || json.Unmarshal([]byte(raw), &c) != nil || r.PostForm.Get("confirm") != "yes" {
-		p.fail(w, r, v, "operation.submit", panelError("preview", "Review the operation again before submitting."))
+	if !hmac.Equal([]byte(operationSignature(s.ViewKey, raw)), []byte(sig)) || json.Unmarshal([]byte(raw), &c) != nil {
+		p.fail(w, r, v, "operation.submit", diagnostic.Known("preview.signature", "validation", errors.New("review the operation again before submitting")))
 		return
 	}
-	fillOperationForm(v.Ops, c)
+	setPrepared(v.Ops, c, raw, sig)
+	if r.PostForm.Get("confirm") != "yes" {
+		v.Ops.SubmissionOutcome = "submission_rejected"
+		p.fail(w, r, v, "operation.submit", diagnostic.Known("preview.confirm", "validation", errors.New("confirm the exact prepared operation")))
+		return
+	}
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
 	if err := p.backup.store.SubmitPrepared(ctx, c, "panel-owner:"+p.cfg.Owner); err != nil {
+		v.Ops.SubmissionOutcome = submissionOutcome(err)
 		p.fail(w, r, v, "operation.submit", err)
 		return
 	}
 	p.flash(r, "job", "operation_queued", c.ID)
 	p.redirect(w, r, "/operations/"+url.PathEscape(c.ID))
+}
+
+// Echo only attempted known filter fields, not arbitrary unknown query
+// parameters; even malformed encoding remains visible as escaped text.
+func attemptedBrowseFilters(raw string) string {
+	var fields []string
+	for _, field := range strings.Split(raw, "&") {
+		key, _, _ := strings.Cut(field, "=")
+		decoded, err := url.QueryUnescape(key)
+		if err != nil {
+			continue
+		}
+		switch decoded {
+		case "q", "node", "engine", "state", "limit", "cursor":
+			fields = append(fields, field)
+		}
+	}
+	return strings.Join(fields, " & ")
 }
 
 func panelNodeState(n protocol.NodeInventory) string {

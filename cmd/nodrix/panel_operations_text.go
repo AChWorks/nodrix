@@ -1,6 +1,20 @@
 package main
 
 var panelOperationMessages = map[string][2]string{
+	"read_unavailable":         {"Read unavailable; no complete result was observed.", "خواندن اطلاعات ناموفق بود؛ نتیجه کامل مشاهده نشده است."},
+	"attempted_filters":        {"Attempted filters", "فیلترهای واردشده"},
+	"submission_rejected":      {"This request was rejected. Check the exact ID for any earlier admission before starting another operation.", "این درخواست رد شد. پیش از شروع عملیات دیگر، شناسه دقیق را برای ثبت احتمالی درخواست پیشین بررسی کنید."},
+	"submission_uncertain":     {"Submission outcome unknown. The job may already exist. Check its ID or retry the exact request; do not assume it failed.", "نتیجه ثبت نامشخص است؛ ممکن است عملیات ثبت شده باشد. شناسه آن را بررسی کنید یا دقیقاً همان درخواست را تکرار کنید."},
+	"lookup_operation":         {"Look up exact operation", "بررسی شناسه دقیق عملیات"},
+	"retry_exact":              {"Retry exact request", "تلاش مجدد با همان درخواست"},
+	"deliberate_new":           {"Start a different operation", "شروع عملیات جدید و مستقل"},
+	"ops_guidance_submission":  {"Reconcile the exact operation ID and receipt before creating a new request. An exact retry keeps the original identity.", "پیش از ایجاد درخواست جدید، شناسه و رسید دقیق عملیات را بررسی کنید. تلاش مجدد دقیق، همان شناسه را حفظ می‌کند."},
+	"ops_guidance_rejected":    {"Review the selected node, writer, authority and operation specification. Check the exact ID before starting another operation.", "نود، نسل کنترلر، مالکیت و مشخصات عملیات را بررسی کنید. پیش از عملیات جدید، شناسه دقیق را بررسی کنید."},
+	"ops_guidance_spec":        {"Correct the operation or node fields and review again; the preview does not run a native operation.", "فیلدهای عملیات یا نود را اصلاح و دوباره بررسی کنید؛ پیش‌نمایش عملیات بومی اجرا نمی‌کند."},
+	"ops_guidance_authority":   {"Refresh the node and resource authority records; use the current writer and fence.", "سوابق نود و مالکیت منبع را تازه‌سازی کنید و از نسل کنترلر و نسخه مالکیت فعلی استفاده کنید."},
+	"ops_guidance_lookup":      {"No job was found by this read. A previously interrupted submission may still need reconciliation; check again or retry its exact signed request.", "در این خواندن، عملیات پیدا نشد. ثبت قطع‌شده پیشین ممکن است هنوز نیازمند بررسی باشد؛ دوباره بررسی کنید یا همان درخواست امضاشده را تکرار کنید."},
+	"ops_guidance_query":       {"Correct the attempted filters or use a new page from the same workspace; the failed read does not establish absence.", "فیلترهای واردشده را اصلاح کنید یا از همین بخش صفحه تازه باز کنید؛ خواندن ناموفق نبودن منابع را ثابت نمی‌کند."},
+	"ops_guidance_read":        {"Check Controller availability and the recorded diagnostic reference, then refresh the selected scope.", "دسترسی کنترلر و شناسه خطای ثبت‌شده را بررسی و محدوده انتخاب‌شده را دوباره بارگذاری کنید."},
 	"policy_attempt":           {"Unapplied settings", "تنظیمات اعمال‌نشده"},
 	"policy_attempt_retained":  {"Your non-secret entries are retained in the selected form. Correct the problem and review before saving again.", "ورودی‌های غیرمحرمانه در فرم انتخاب‌شده حفظ شده‌اند؛ مشکل را برطرف و دوباره بررسی و ذخیره کنید."},
 	"policy_attempt_stale":     {"The saved revision changed. Review the current settings and the attempted values below; the stale draft was not applied to the new revision.", "نسخه ذخیره‌شده تغییر کرده است؛ تنظیمات فعلی و مقادیر واردشده زیر را بررسی کنید. پیش‌نویس قدیمی روی نسخه جدید اعمال نشده است."},

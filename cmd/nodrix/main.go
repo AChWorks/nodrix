@@ -543,7 +543,7 @@ func main() {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
 		if err := runOpsCommand(ctx, os.Args[2:], os.Stdin, os.Stdout, os.Stderr); err != nil {
-			slog.Error("operations command stopped", diagnostic.Describe(err).Attrs()...)
+			slog.Error("operations command stopped", opsFailureAttrs(err)...)
 			os.Exit(1)
 		}
 		return

@@ -27,7 +27,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/recovery"
 )
 
-func catalogFixture(t *testing.T) func(context.Context, string) (recovery.ArchiveReceipt, error) {
+func catalogFixture(t *testing.T, compact ...bool) func(context.Context, string) (recovery.ArchiveReceipt, error) {
 	t.Helper()
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -51,6 +51,10 @@ func catalogFixture(t *testing.T) func(context.Context, string) (recovery.Archiv
 			Connection:         recovery.DatabaseConnection{Network: "unix", Endpoint: "/private-fixture-endpoint/.s.PGSQL.5432", Login: "fixture", EffectiveRole: "fixture", SourceSSLPolicy: "disable"},
 			CatalogUnavailable: &recovery.InventoryFailure{Class: "database_authorization", SQLState: "42501"},
 		}}
+		if len(compact) > 0 && compact[0] {
+			rows := int64(7)
+			s.OmittedTelemetryObservations = &rows
+		}
 		return recovery.CreateWithReceipt(ctx, path, s, m, func(_ context.Context, w io.Writer) error {
 			chunk := bytes.Repeat([]byte("fixture-native-bytes"), 4096)
 			for range 16 {

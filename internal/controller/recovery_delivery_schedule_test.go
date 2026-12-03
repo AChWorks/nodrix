@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -24,15 +25,18 @@ func TestConfiguredBackupDeliverySweep(t *testing.T) {
 	var mode atomic.Int32
 	var selected BackupEntry
 	var current atomic.Pointer[BackupEntry]
+	var caption atomic.Pointer[string]
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		b := current.Load()
 		a := b.Completion.Artifact
-		if err := telegramFixtureRead(r, b.ID, a.Bytes, a.SHA256, "-100123", ""); err != nil {
+		var text string
+		if err := telegramFixtureRead(r, b.ID, a.Bytes, a.SHA256, "-100123", "", &text); err != nil {
 			t.Error(err)
 			w.WriteHeader(400)
 			return
 		}
+		caption.Store(&text)
 		switch mode.Load() {
 		case 0:
 			w.WriteHeader(429)
@@ -49,7 +53,7 @@ func TestConfiguredBackupDeliverySweep(t *testing.T) {
 	}))
 	defer server.Close()
 	p := BackupDeliveryPolicy{ID: "telegram-v1", ScheduleID: "nightly", Catalog: dir, CheckInterval: time.Millisecond, RetryInterval: time.Millisecond,
-		Destination: TelegramBackupDestination{BaseURL: server.URL, BotToken: "123:fixture-secret-token", ChatID: "-100123"}}
+		Destination: TelegramBackupDestination{BaseURL: server.URL, BotToken: "123:fixture-secret-token", ChatID: "-100123", CaptionLanguage: "fa"}}
 	selection, err := p.Selection()
 	if err != nil {
 		t.Fatal(err)
@@ -102,6 +106,17 @@ func TestConfiguredBackupDeliverySweep(t *testing.T) {
 		h.Attempts[0].Completion.RetryAfter == nil || *h.Attempts[0].Completion.RetryAfter != 1 {
 		t.Fatal("rate limited receipt not durable")
 	}
+	firstCaption := *caption.Load()
+	artifact := selected.Completion.Artifact
+	for _, part := range []string{"پشتیبان NODRIX", "کامل؛ همراه با تاریخچه خام پایش", selected.ID, fmt.Sprint(artifact.Bytes), artifact.SnapshotAt.UTC().Format("2006-01-02 15:04:05 UTC")} {
+		if !strings.Contains(firstCaption, part) {
+			t.Fatalf("missing Persian full metadata %q", part)
+		}
+	}
+	if h.Attempts[0].Intent.CaptionLanguage != "fa" {
+		t.Fatal("first intent locale")
+	}
+	p.Destination.CaptionLanguage = "en"
 	mode.Store(1)
 	sweep(p)
 	if calls.Load() != 1 {
@@ -112,6 +127,9 @@ func TestConfiguredBackupDeliverySweep(t *testing.T) {
 	}
 	sweep(p)
 	h = attempts(selected)
+	if *caption.Load() != firstCaption || h.Attempts[0].Intent.CaptionLanguage != "fa" || h.Attempts[0].Intent.Artifact != *artifact {
+		t.Fatal("ordinary automatic retry changed immutable caption/archive")
+	}
 	if calls.Load() != 2 || len(h.Attempts) != 2 || h.LastDeliveredID == "" {
 		t.Fatal("definitive rejection not retried")
 	}
@@ -148,11 +166,25 @@ func TestConfiguredBackupDeliverySweep(t *testing.T) {
 	// Unknown outcome and a definitive non-rate-limited provider rejection
 	// are not automatically replayed. Explicit resend remains supported.
 	mode.Store(2)
-	selected = makeBackup(p.ScheduleID, selection)
+	// New compact backup adopts the changed language. No remote effects
+	// are implied beyond this local provider fixture.
+	selected, err = createCatalogBackupForSchedule(ctx, dir, p.ScheduleID, catalogFixture(t, true), selection)
+	if err != nil {
+		t.Fatal(err)
+	}
 	next := selected
 	current.Store(&next)
 	sweep(p)
 	sweep(p)
+	compactArtifact := selected.Completion.Artifact
+	for _, part := range []string{"NODRIX backup", "Database without raw telemetry history", selected.ID, fmt.Sprint(compactArtifact.Bytes), compactArtifact.SnapshotAt.UTC().Format("2006-01-02 15:04:05 UTC")} {
+		if !strings.Contains(*caption.Load(), part) {
+			t.Fatalf("new compact locale metadata %q", part)
+		}
+	}
+	if attempts(selected).Attempts[0].Intent.CaptionLanguage != "en" {
+		t.Fatal("new backup did not use current language")
+	}
 	if calls.Load() != 3 || attempts(selected).Attempts[0].State != DeliveryOutcomeUnknown {
 		t.Fatal("uncertain send replayed")
 	}
@@ -171,6 +203,32 @@ func TestConfiguredBackupDeliverySweep(t *testing.T) {
 	sweep(changed)
 	if calls.Load() != 4 {
 		t.Fatal("changed destination sent old backup")
+	}
+	// An older intent has no caption_language. Its effective locale is
+	// English, not whatever language was selected after the rejection.
+	p.Destination.CaptionLanguage = ""
+	selected = makeBackup(p.ScheduleID, selection)
+	legacy := selected
+	current.Store(&legacy)
+	mode.Store(0)
+	sweep(p)
+	h = attempts(selected)
+	if len(h.Attempts) != 1 || h.Attempts[0].Intent.CaptionLanguage != "" {
+		t.Fatal("legacy locale intent")
+	}
+	legacyCaption := *caption.Load()
+	if !strings.Contains(legacyCaption, "NODRIX backup") {
+		t.Fatal("legacy default not English")
+	}
+	p.Destination.CaptionLanguage = "fa"
+	mode.Store(1)
+	if d := time.Until(h.Attempts[0].Completion.At.Add(time.Second)); d > 0 {
+		time.Sleep(d)
+	}
+	sweep(p)
+	h = attempts(selected)
+	if calls.Load() != 6 || len(h.Attempts) != 2 || h.LastDeliveredID == "" || *caption.Load() != legacyCaption || h.Attempts[0].Intent.CaptionLanguage != "" {
+		t.Fatal("legacy ordinary retry changed locale")
 	}
 }
 

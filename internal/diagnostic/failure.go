@@ -23,6 +23,7 @@ import (
 )
 
 const RequestIDHeader = "X-Request-ID"
+const FailureClassHeader = "X-Nodrix-Failure-Class"
 
 // Correlation ID format is 128 random bits encoded as lowercase hex.
 // This is an identifier format, not a product/fleet/request limit.

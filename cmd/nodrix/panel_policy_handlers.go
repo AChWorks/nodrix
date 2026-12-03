@@ -20,9 +20,9 @@ import (
 // If the configuration revision changed, show the attempted values separately
 // rather than applying a stale draft over the newly loaded saved record.
 type panelPolicyAttempt struct {
-	Section, ID  string
-	Fields       map[string]string
-	SameRevision bool
+	Section, ID, OriginalRevision string
+	Fields                        map[string]string
+	SameRevision                  bool
 }
 
 func policyAttempt(r *http.Request, section string, current string) *panelPolicyAttempt {
@@ -31,7 +31,7 @@ func policyAttempt(r *http.Request, section string, current string) *panelPolicy
 		"backup_deliveries": {"schedule", "chat", "caption_language", "thread", "topic", "check", "retry", "timeout", "part_bytes", "max_bytes", "official_api", "paused"},
 		"backup_retention":  {"catalog_path", "interval", "timeout", "age", "count", "paused"},
 	}
-	a := &panelPolicyAttempt{Section: section, ID: r.PostForm.Get("id"), Fields: map[string]string{}, SameRevision: current == r.PostForm.Get("revision")}
+	a := &panelPolicyAttempt{Section: section, ID: r.PostForm.Get("id"), OriginalRevision: r.PostForm.Get("revision"), Fields: map[string]string{}, SameRevision: current == r.PostForm.Get("revision")}
 	for _, k := range fields[section] {
 		a.Fields[k] = r.PostForm.Get(k)
 	}

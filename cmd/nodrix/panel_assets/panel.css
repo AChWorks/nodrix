@@ -25,3 +25,5 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;max-width:
 .preview-card{border-inline-start:3px solid var(--accent)}
 @media(min-width:1000px){.fields{max-width:min(100%,1120px)}.layout{grid-template-columns:240px minmax(0,1fr)}}
 @media(max-width:800px){.workspace-grid{grid-template-columns:1fr}.context-actions a{flex:1 1 auto}.compact-form{margin-block:.5rem}.topbar{flex-wrap:wrap;gap:.5rem}.top-actions{flex-wrap:wrap;justify-content:flex-end}fieldset{padding:.75rem}main{padding:1rem}}
+
+.language-form{display:flex;gap:.3rem;margin:0}.language-form button{min-height:36px;padding:.35rem .55rem}

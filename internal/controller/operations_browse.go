@@ -23,10 +23,11 @@ type BrowseQuery struct {
 }
 
 type BrowsePage[T any] struct {
-	Epoch      string    `json:"epoch"`
-	AsOf       time.Time `json:"as_of"`
-	Items      []T       `json:"items"`
-	NextCursor string    `json:"next_cursor,omitempty"`
+	Epoch            string    `json:"epoch"`
+	WriterGeneration string    `json:"writer_generation"`
+	AsOf             time.Time `json:"as_of"`
+	Items            []T       `json:"items"`
+	NextCursor       string    `json:"next_cursor,omitempty"`
 }
 
 type ResourceSnapshot struct {
@@ -150,7 +151,7 @@ func beginBrowse(ctx context.Context, s *Store) (pgx.Tx, time.Time, error) {
 }
 
 func (s *Store) ListNodes(ctx context.Context, q BrowseQuery) (BrowsePage[protocol.NodeInventory], error) {
-	out := BrowsePage[protocol.NodeInventory]{Epoch: s.epoch, Items: []protocol.NodeInventory{}}
+	out := BrowsePage[protocol.NodeInventory]{Epoch: s.epoch, WriterGeneration: s.writerGeneration, Items: []protocol.NodeInventory{}}
 	p, limit, err := s.browsePosition("nodes", q)
 	if err != nil {
 		return out, err
@@ -199,7 +200,7 @@ func (s *Store) ListNodes(ctx context.Context, q BrowseQuery) (BrowsePage[protoc
 }
 
 func (s *Store) ListResources(ctx context.Context, q BrowseQuery) (BrowsePage[ResourceInventory], error) {
-	out := BrowsePage[ResourceInventory]{Epoch: s.epoch, Items: []ResourceInventory{}}
+	out := BrowsePage[ResourceInventory]{Epoch: s.epoch, WriterGeneration: s.writerGeneration, Items: []ResourceInventory{}}
 	p, limit, err := s.browsePosition("resources", q)
 	if err != nil {
 		return out, err
@@ -248,7 +249,7 @@ func (s *Store) ListResources(ctx context.Context, q BrowseQuery) (BrowsePage[Re
 }
 
 func (s *Store) ListJobs(ctx context.Context, q BrowseQuery) (BrowsePage[OperationSummary], error) {
-	out := BrowsePage[OperationSummary]{Epoch: s.epoch, Items: []OperationSummary{}}
+	out := BrowsePage[OperationSummary]{Epoch: s.epoch, WriterGeneration: s.writerGeneration, Items: []OperationSummary{}}
 	p, limit, err := s.browsePosition("jobs", q)
 	if err != nil {
 		return out, err
@@ -278,21 +279,33 @@ func (s *Store) readOperationalJobs(ctx context.Context, tx pgx.Tx, q BrowseQuer
 	if err != nil {
 		return out, 0, diagnostic.Wrap("operations.jobs.query", err)
 	}
+	return readOperationalJobRows(rows, limit)
+}
+
+// Close (including draining a lookahead result) before checking terminal
+// errors. Do not return a successful page or cursor on incomplete I/O.
+func readOperationalJobRows(rows pgx.Rows, limit int64) ([]OperationSummary, int64, error) {
 	defer rows.Close()
-	var last int64
+	out := []OperationSummary{}
+	var last, next int64
 	for rows.Next() {
 		var j OperationSummary
 		var seq int64
-		if err = rows.Scan(&seq, &j.ID, &j.Node, &j.Resource, &j.Action, &j.State, &j.CurrentWriter, &j.CreatedAt, &j.FinishedAt, &j.Observed); err != nil {
-			return out, 0, diagnostic.Wrap("operations.jobs.decode", err)
+		if err := rows.Scan(&seq, &j.ID, &j.Node, &j.Resource, &j.Action, &j.State, &j.CurrentWriter, &j.CreatedAt, &j.FinishedAt, &j.Observed); err != nil {
+			return nil, 0, diagnostic.Wrap("operations.jobs.decode", err)
 		}
 		if int64(len(out)) == limit {
-			return out, last, nil
+			next = last
+			break
 		}
 		last = seq
 		out = append(out, j)
 	}
-	return out, 0, diagnostic.Wrap("operations.jobs.iterate", rows.Err())
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, 0, diagnostic.Wrap("operations.jobs.iterate", err)
+	}
+	return out, next, nil
 }
 func (s *Store) ReadOperationalOverview(ctx context.Context) (OperationalOverview, error) {
 	out := OperationalOverview{Epoch: s.epoch}

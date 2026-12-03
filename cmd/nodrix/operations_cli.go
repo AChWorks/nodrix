@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"io"
 	"net"
 	"net/http"
@@ -115,7 +116,7 @@ func (o opsOptions) request(action string) (string, string, error) {
 
 func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer) error {
 	f := flag.NewFlagSet("ops", flag.ContinueOnError)
-	f.SetOutput(stderr)
+	f.SetOutput(io.Discard)
 	var o opsOptions
 	f.StringVar(&o.socket, "socket", "", "absolute Controller or Agent owner socket")
 	f.StringVar(&o.node, "node", "", "node ID")
@@ -132,6 +133,8 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.Int64Var(&o.limit, "limit", 0, "page size (default: server choice)")
 	f.DurationVar(&o.timeout, "timeout", 0, "optional request deadline (0: caller cancellation)")
 	f.Usage = func() {
+		f.SetOutput(stderr)
+		defer f.SetOutput(io.Discard)
 		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: overview nodes node resources jobs job authority streams history capacity local-resource\nWrite JSON on stdin: register preview submit enqueue inspect local-operation\nRevoke selected node: revoke - use -node before action")
 		f.PrintDefaults()
 	}
@@ -139,16 +142,16 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
-		return err
+		return diagnostic.WithDetail("ops.arguments", "validation", "invalid CLI arguments; see nodrix ops -help", err)
 	}
 	if f.NArg() != 1 || !filepath.IsAbs(o.socket) || o.limit < 0 || o.timeout < 0 {
 		f.Usage()
-		return errors.New("select an absolute socket, valid options and one action")
+		return diagnostic.Known("ops.arguments", "validation", errors.New("select an absolute socket, valid options and one action"))
 	}
 	action := f.Arg(0)
 	method, path, err := o.request(action)
 	if err != nil {
-		return err
+		return diagnostic.Known("ops.arguments", "validation", err)
 	}
 	var body io.Reader
 	if method == http.MethodPost && action != "revoke" {
@@ -157,11 +160,11 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 		dec := json.NewDecoder(in)
 		var raw json.RawMessage
 		if err = dec.Decode(&raw); err != nil {
-			return fmt.Errorf("read operation JSON: %w", err)
+			return diagnostic.WithDetail("ops.stdin", "validation", "read one valid JSON operation from stdin", err)
 		}
 		var extra any
 		if err = dec.Decode(&extra); !errors.Is(err, io.EOF) {
-			return errors.New("expected one JSON document")
+			return diagnostic.Known("ops.stdin", "validation", errors.New("expected one JSON document"))
 		}
 		body = strings.NewReader(string(raw))
 	}
@@ -183,16 +186,21 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	mutating := method == http.MethodPost && action != "preview"
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("local API transport: %w", err)
+		return newOpsFailure("ops.transport", err, 0, "", mutating, "")
 	}
 	defer resp.Body.Close()
-	if _, err = io.Copy(out, resp.Body); err != nil {
-		return fmt.Errorf("local API response interrupted: %w", err)
+	requestID := resp.Header.Get(diagnostic.RequestIDHeader)
+	if !diagnostic.ValidRequestID(requestID) {
+		requestID = ""
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("local API HTTP %d; response on stdout", resp.StatusCode)
+		return readOpsFailure(resp, out, requestID, mutating, action)
+	}
+	if _, err = io.Copy(out, resp.Body); err != nil {
+		return newOpsFailure("ops.response_read", err, resp.StatusCode, requestID, mutating, "")
 	}
 	return nil
 }

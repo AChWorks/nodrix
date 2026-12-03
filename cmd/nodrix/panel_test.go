@@ -56,11 +56,14 @@ type panelTestClient struct {
 	csrf   string
 }
 
-func openPanelTestClient(t *testing.T, ctx context.Context, c panelConfig, b *backupManager, target string) *panelTestClient {
+func openPanelTestClient(t *testing.T, ctx context.Context, c panelConfig, b *backupManager, target string, intercept ...func(http.Handler) http.Handler) *panelTestClient {
 	t.Helper()
 	h, e := newPanel(ctx, c, b, target)
 	if e != nil {
 		t.Fatal(e)
+	}
+	for _, wrap := range intercept {
+		h = wrap(h)
 	}
 	server := httptest.NewServer(h)
 	t.Cleanup(server.Close)
@@ -379,6 +382,11 @@ func TestNativePanelManagement(t *testing.T) {
 	invalid, _ := p.post("/schedules", url.Values{"revision": {g.revision}, "id": {savedID}, "catalog_path": {c.Catalog}, "interval": {"invalid-interval"}, "scope": {"full_database"}, "paused": {"yes"}}, 422)
 	requirePanelText(t, invalid, "Unapplied settings")
 	requirePanelText(t, invalid, `name="interval" value="invalid-interval"`)
+	localized := switchFixtureView(t, p, invalid, "fa", 422)
+	requirePanelText(t, localized, `lang="fa" dir="rtl"`)
+	requirePanelText(t, localized, `name="interval" value="invalid-interval"`)
+	invalid = switchFixtureView(t, p, localized, "en", 422)
+	requirePanelText(t, invalid, "Unapplied settings")
 	stale, _ := p.post("/schedules", url.Values{"revision": {"stale"}, "id": {savedID}, "catalog_path": {c.Catalog}, "interval": {"1h"}}, 422)
 	requirePanelText(t, stale, "The saved revision changed.")
 	requirePanelText(t, stale, `name="interval" value="24h0m0s"`)

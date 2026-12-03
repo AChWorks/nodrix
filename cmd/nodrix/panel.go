@@ -33,7 +33,7 @@ import (
 var panelAssets embed.FS
 
 type panelSession struct {
-	CSRF                            string
+	CSRF, ViewKey                   string
 	Expires                         time.Time
 	NoticePage, NoticeKey, NoticeID string
 }
@@ -61,6 +61,7 @@ type panelPage struct {
 	Ops                                                    *panelOperations
 	PolicyAttempt                                          *panelPolicyAttempt
 	NoticeID                                               string
+	ViewState, ViewSignature, FailureStage, FailureClass   string
 	CatalogPath                                            string
 	LanguageEN, LanguageFA                                 string
 	RetentionDigest, RetentionCutoff, RetentionCount       string
@@ -200,6 +201,7 @@ func newPanel(ctx context.Context, c panelConfig, b *backupManager, target strin
 		p.secure = true
 	}
 	p.operationalRoutes()
+	p.mux.HandleFunc("POST /view-language", p.withOwner(p.viewLanguage))
 	p.mux.HandleFunc("GET /assets/Vazirmatn.woff2", p.asset("Vazirmatn.woff2", "font/woff2"))
 	p.mux.HandleFunc("GET /{$}", p.home)
 	p.mux.HandleFunc("GET /login", p.loginPage)
@@ -317,6 +319,7 @@ func (p *panel) render(w http.ResponseWriter, r *http.Request, v panelPage, stat
 	if v.RequestID == "" {
 		v.RequestID = w.Header().Get(diagnostic.RequestIDHeader)
 	}
+	p.prepareLanguageView(r, &v, status)
 	var rendered bytes.Buffer
 	if err := p.template.ExecuteTemplate(&rendered, "panel.html", v); err != nil {
 		slog.Error("panel render failed", diagnostic.Describe(err).Attrs()...)
@@ -329,7 +332,12 @@ func (p *panel) render(w http.ResponseWriter, r *http.Request, v panelPage, stat
 func (p *panel) fail(w http.ResponseWriter, r *http.Request, v panelPage, stage string, err error) {
 	d := diagnostic.Describe(diagnostic.Wrap("panel."+stage, err))
 	v.Error = d.String()
-	v.ErrorGuidance = panelFailureGuidance(v.Lang, d.Stage, d.Class)
+	v.FailureStage, v.FailureClass = d.Stage, d.Class
+	if errors.Is(err, controller.ErrBrowseQuery) {
+		v.FailureClass = "validation"
+	}
+	v.ErrorGuidance = viewFailureGuidance(v)
+
 	slog.Warn("panel operation failed", append([]any{"request_id", w.Header().Get(diagnostic.RequestIDHeader), "actor", "panel-owner:" + p.cfg.Owner}, d.Attrs()...)...)
 	p.render(w, r, v, http.StatusUnprocessableEntity)
 }
@@ -407,7 +415,7 @@ func (p *panel) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token := panelToken()
-	s := panelSession{CSRF: panelToken(), Expires: time.Now().Add(p.lifetime)}
+	s := panelSession{CSRF: panelToken(), ViewKey: panelToken(), Expires: time.Now().Add(p.lifetime)}
 	p.mu.Lock()
 	now := time.Now()
 	for k, old := range p.sessions {

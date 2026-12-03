@@ -19,4 +19,5 @@ mkdir -m 700 "$root/sock"
 "$pg_bin/pg_ctl" -D "$root/data" -l "$root/postgres.log" -o "-c listen_addresses='' -k $root/sock" -w start
 "$pg_bin/psql" -X -v ON_ERROR_STOP=1 -h "$root/sock" -U fixture_admin postgres -c 'CREATE ROLE fixture_app LOGIN'
 "$pg_bin/createdb" -h "$root/sock" -U fixture_admin -O fixture_app nodrix_ops
-NODRIX_OPS_FIXTURE="$root" go test -v ./cmd/nodrix -run '^TestNativeOperationalWorkspace$' -count=1 -timeout=9m
+go build -trimpath -o "$root/nodrix" ./cmd/nodrix
+NODRIX_OPS_BIN="$root/nodrix" NODRIX_OPS_FIXTURE="$root" go test -v ./cmd/nodrix -run '^TestNativeOperationalWorkspace$' -count=1 -timeout=9m
