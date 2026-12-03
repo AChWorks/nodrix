@@ -40,6 +40,9 @@ type Syncer struct {
 	telemetryKinds       atomic.Pointer[[]string]
 	peerProbeControl     bool
 	probeReceiptDeferred bool
+	measureMu            sync.Mutex
+	measureWG            sync.WaitGroup
+	measurements         map[string]activeMeasurement
 }
 
 func NewSyncer(j *Journal, c SyncConfig) (*Syncer, error) {
@@ -254,7 +257,15 @@ func (s *Syncer) cycle(ctx context.Context) error {
 	s.j.sourceAnchor.Store(&p.SourceAnchor)
 	sem := make(chan struct{}, s.c.Parallelism)
 	var wg sync.WaitGroup
+	canceled := make(map[string]bool, len(p.CancelMeasurements))
+	for _, id := range p.CancelMeasurements {
+		canceled[id] = true
+	}
 	for _, c := range p.Commands {
+		if c.Action == "measure" {
+			s.dispatchMeasurement(ctx, c, canceled[c.ID])
+			continue
+		}
 		select {
 		case sem <- struct{}{}:
 		case <-ctx.Done():
@@ -298,6 +309,7 @@ func (s *Syncer) scheduledCycle(ctx context.Context) error {
 }
 
 func (s *Syncer) Run(ctx context.Context) {
+	defer s.stopMeasurements()
 	defer s.client.CloseIdleConnections()
 	defer s.telemetryAllowed.Store(false)
 	for {

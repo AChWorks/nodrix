@@ -3,8 +3,6 @@ package evidence
 import (
 	"encoding/json"
 	"errors"
-	"net/netip"
-	"slices"
 
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
@@ -42,61 +40,21 @@ type ProbeEvidence struct {
 	DNSAnswers            int             `json:"dns_answers,omitempty"`
 }
 
+// Attempt is the common measurement value; scheduled publication adds
+// the telemetry scope and serial acquisition order.
+func (v ProbeEvidence) Attempt() protocol.ProbeAttempt {
+	return protocol.ProbeAttempt{
+		StartedAt: v.StartedAt, ObservedAt: v.ObservedAt, SourceAnchor: v.SourceAnchor,
+		SpecSHA256: v.SpecSHA256, ConfigurationRevision: v.ConfigurationRevision, ConfigurationOrigin: v.ConfigurationOrigin,
+		Outcome: v.Outcome, Stage: v.Stage, Reason: v.Reason, ElapsedNS: v.ElapsedNS, LocalEndpoint: v.LocalEndpoint,
+		Connected: v.Connected, HTTPStatus: v.HTTPStatus, DNSRCode: copyValue(v.DNSRCode), DNSAnswers: v.DNSAnswers,
+	}
+}
 func (v ProbeEvidence) ValidateReport() error {
-	if (v.ConfigurationRevision != "" || v.ConfigurationOrigin != "") &&
-		(!protocol.ValidDigest(v.ConfigurationRevision) || (v.ConfigurationOrigin != "local" && v.ConfigurationOrigin != "managed")) {
-		return errors.New("invalid probe configuration provenance")
+	if v.Resource != v.Spec.Resource() {
+		return errors.New("invalid probe evidence scope")
 	}
-
-	if v.Spec.Validate() != nil || v.Resource != v.Spec.Resource() || v.SpecSHA256 != v.Spec.Revision() ||
-		v.ElapsedNS < 0 || !slices.Contains([]string{"success", "no_reply", "timeout", "refused", "unexpected_response", "unavailable", "canceled"}, v.Outcome) ||
-		!slices.Contains([]string{"prepare", "binding", "connect", "echo", "tls", "http", "dns"}, v.Stage) || !protocol.ValidID(v.Reason) {
-		return errors.New("invalid probe evidence identity or outcome")
-	}
-	if v.LocalEndpoint != "" {
-		endpoint, err := netip.ParseAddrPort(v.LocalEndpoint)
-		if err != nil || v.Spec.Kind == "icmp" || endpoint.Port() == 0 {
-			return errors.New("invalid observed local socket identity")
-		}
-		local, err := protocol.ParseProbeAddress(endpoint.Addr().String())
-		target := netip.MustParseAddr(v.Spec.Address)
-		if err != nil || local.Is4() != target.Is4() {
-			return errors.New("observed local socket address family differs from target")
-		}
-		if v.Spec.BindAddress != "" {
-			bound := netip.MustParseAddr(v.Spec.BindAddress)
-			if local.WithZone("") != bound.WithZone("") {
-				return errors.New("observed local socket differs from requested source address")
-			}
-			// A link-local source scope is part of its identity. The Agent
-			// normalizes verified name/index aliases in this observed
-			// endpoint to the requested representation. Do not try to
-			// resolve a remote node's interface names on the Controller.
-			// Linux may omit irrelevant scope IDs for global addresses.
-			if bound.IsLinkLocalUnicast() && bound.Zone() != "" && local.Zone() != bound.Zone() {
-				return errors.New("observed local socket differs from requested source scope")
-			}
-		}
-	}
-	isTCP := slices.Contains([]string{"tcp", "tls", "http", "https", "dns"}, v.Spec.Kind)
-	if v.Connected && (!isTCP || v.LocalEndpoint == "") {
-		return errors.New("inapplicable TCP evidence")
-	}
-	if v.HTTPStatus != 0 && (!(v.Spec.Kind == "http" || v.Spec.Kind == "https") || !v.Connected || v.Stage != "http" || v.HTTPStatus < 100 || v.HTTPStatus > 599) {
-		return errors.New("invalid HTTP response evidence")
-	}
-	if v.DNSAnswers < 0 || (v.DNSAnswers != 0 && v.DNSRCode == nil) || (v.DNSRCode != nil && (v.Spec.Kind != "dns" || v.Stage != "dns")) {
-		return errors.New("invalid DNS response evidence")
-	}
-	if v.Outcome == "success" {
-		stage := map[string]string{"tcp": "connect", "icmp": "echo", "udp_echo": "echo", "tls": "tls", "http": "http", "https": "http", "dns": "dns"}[v.Spec.Kind]
-		if stage != v.Stage || v.Reason != "observed_response" || (v.Spec.Kind != "icmp" && v.LocalEndpoint == "") || (isTCP && v.Spec.Kind != "dns" && !v.Connected) ||
-			((v.Spec.Kind == "http" || v.Spec.Kind == "https") && !v.Spec.ExpectedHTTPStatus(v.HTTPStatus)) ||
-			(v.Spec.Kind == "dns" && (v.DNSRCode == nil || *v.DNSRCode != 0 || v.DNSAnswers == 0)) {
-			return errors.New("success lacks protocol-specific evidence")
-		}
-	}
-	return nil
+	return v.Attempt().Validate(v.Spec)
 }
 
 func cloneProbeSample(v ProbeEvidence) ProbeEvidence {

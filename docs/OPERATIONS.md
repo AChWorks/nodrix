@@ -221,7 +221,22 @@ nodrix ops -socket /run/nodrix-agent/api.sock -id site-a-to-b local-probe-defini
 nodrix ops -socket /run/nodrix-controller/api.sock -node NODE -resource probe:site-a-to-b authority
 ```
 
-Central run-now dispatch, the dedicated definition UI, composed service/path
+For an explicit central run, submit the same typed resource with action
+`measure` and the exact effective revision in `previous_probe_revision`.
+This read-only attempt can run against a paused or local-only definition;
+it does not mutate desired configuration or wait for a periodic schedule.
+The existing job receipt contains the typed `probe_result` and original
+configuration revision, including real outcome, timing and source evidence.
+A verified receipt means the attempt completed, not that the target was
+reachable. The ordinary jobs history retains these explicit results
+independently of periodic telemetry retention. Use the actual job ID to
+request cancellation via `nodrix ops -socket /run/nodrix-controller/api.sock -id ID cancel-measurement`.
+Cancellation is requested until a terminal Agent receipt arrives; an
+already completed result is not rewritten. Interrupted acquisitions
+remain uncertain and require a new explicit attempt. This is not a
+configuration mutation or a synthetic scheduled observation.
+
+The dedicated definition UI, composed service/path
 dependency lifecycle, retained query optimization, external probe providers,
 dedicated path/MTU/throughput qualification, alert policy, automatic failover
 and PasarGuard integration are not delivered by this configuration foundation.

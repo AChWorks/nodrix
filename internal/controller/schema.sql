@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS jobs (
  receipt jsonb, created_at timestamptz NOT NULL DEFAULT now(),
  finished_at timestamptz
 );
+-- Cancellation is intent, not proof of a canceled native measurement.
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS cancel_requested boolean NOT NULL DEFAULT false;
 CREATE INDEX IF NOT EXISTS jobs_pending ON jobs(node,resource,seq) WHERE state IN ('queued','dispatched');
 CREATE TABLE IF NOT EXISTS desired (
  node text NOT NULL REFERENCES nodes(id), resource text NOT NULL,

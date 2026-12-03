@@ -19,13 +19,3 @@ CREATE INDEX IF NOT EXISTS operations_outbox ON operations(seq) WHERE sent=0 AND
 CREATE TABLE IF NOT EXISTS claims (
  key text PRIMARY KEY, resource text NOT NULL REFERENCES resources(key)
 );
-
-
--- Monitoring configuration uses the existing resources, authority fences
--- and operation receipts. This metadata identifies the last committed
--- configuration revision and the exact local file definition adopted.
-CREATE TABLE IF NOT EXISTS probe_config_state (
- resource text PRIMARY KEY REFERENCES resources(key),
- revision text NOT NULL,
- adopted_local text NOT NULL DEFAULT ''
-);

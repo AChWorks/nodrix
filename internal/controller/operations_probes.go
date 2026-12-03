@@ -160,23 +160,42 @@ func (s *Store) listProbes(ctx context.Context, q ProbeQuery, dep *evidence.Prob
 			return out, diagnostic.Wrap("probe.scope.node", err)
 		}
 	}
-	// The partial indexes match these scope predicates. Dependency lookup
-	// is advisory historical indexing; selection never filters on it.
-	resource := ""
+	// Scope discovery seeks the first matching entry of each distinct
+	// (node,resource), rather than deduplicating every historical sample.
+	// Exact predicates enable the existing partial scope/dependency
+	// indexes. Historical filters discover membership only; the selection
+	// below still verifies the full unfiltered history.
+	args := []any{s.epoch, pos.LastNode, pos.LastResource, q.Limit + 1}
+	where := "epoch=$1 AND resource LIKE 'probe:%'"
+	add := func(predicate string, value any) {
+		args = append(args, value)
+		where += " AND " + predicate + "$" + strconv.Itoa(len(args))
+	}
+	if q.Node != "" {
+		add("node=", q.Node)
+	}
 	if q.ID != "" {
-		resource = protocol.TelemetryProbePrefix + q.ID
+		add("resource=", protocol.TelemetryProbePrefix+q.ID)
 	}
-	statement := `SELECT DISTINCT node,resource FROM telemetry_observations
- WHERE epoch=$1 AND resource LIKE 'probe:%'
- AND ($2='' OR node=$2) AND ($3='' OR resource=$3)
- AND ($4='' OR probe_dependency_key=$4)
- AND (node,resource)>($5,$6)`
-	args := []any{s.epoch, q.Node, resource, pos.Dependency, pos.LastNode, pos.LastResource, q.Limit + 1}
+	if pos.Dependency != "" {
+		add("probe_dependency_key=", pos.Dependency)
+	}
 	if !q.Filters.Empty() {
-		statement += " AND probe_scope_keys IS NOT NULL AND probe_scope_keys @> $8::text[]"
-		args = append(args, q.Filters.Keys())
+		where += " AND probe_scope_keys IS NOT NULL"
+		add("probe_scope_keys @>", q.Filters.Keys())
 	}
-	statement += " ORDER BY node,resource LIMIT $7"
+	statement := `WITH RECURSIVE page(node,resource,ordinal) AS (
+ (SELECT node,resource,1::bigint FROM telemetry_observations
+ WHERE ` + where + ` AND (node,resource)>($2,$3) ORDER BY node,resource LIMIT 1)
+ UNION ALL
+ SELECT next.node,next.resource,page.ordinal+1 FROM page
+ CROSS JOIN LATERAL (
+ SELECT node,resource FROM telemetry_observations
+ WHERE ` + where + ` AND (node,resource)>(page.node,page.resource)
+ ORDER BY node,resource LIMIT 1
+ ) next WHERE page.ordinal<$4
+)
+SELECT node,resource FROM page ORDER BY ordinal`
 	rows, err := tx.Query(ctx, statement, args...)
 	if err != nil {
 		return out, diagnostic.Wrap("probe.scope.query", err)

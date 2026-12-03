@@ -141,6 +141,16 @@ func (s *Store) Local(requestTimeout time.Duration) http.Handler {
 		}
 		localapi.JSON(w, 202, map[string]string{"id": c.ID})
 	})
+	m.HandleFunc("POST /v1/jobs/{id}/cancel-measurement", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		defer cancel()
+		job, err := s.CancelMeasurement(ctx, r.PathValue("id"))
+		if err != nil {
+			s.sendError(w, r, err, identityAttrs("", "", r.PathValue("id"))...)
+			return
+		}
+		localapi.JSON(w, 200, job)
+	})
 	m.HandleFunc("GET /v1/jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
 		j, e := s.Job(r.Context(), r.PathValue("id"))
 		if e != nil {

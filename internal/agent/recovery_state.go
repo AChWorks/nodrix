@@ -294,9 +294,9 @@ func inspectOfflineSQLite(ctx context.Context, path, member, node, epoch string)
 	var definition string
 	switch member {
 	case recovery.AgentJournalMember:
-		definition = schema // V1/V2 have the same table layout, different keys.
-		if version == 3 {
-			definition += writerBindingSchema
+		definition, err = journalOfflineDefinition(ctx, tx, version)
+		if err != nil {
+			return 0, err
 		}
 	case recovery.AgentTelemetryMember:
 		definition = telemetrySchemaV1
@@ -339,10 +339,24 @@ func validateOfflineJournal(ctx context.Context, tx *sql.Tx, version int, node, 
 	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM resources WHERE pending IS NOT NULL").Scan(&refs); err != nil {
 		return sqliteFailure("agent.recovery.pending_references", err)
 	}
-	if refs != len(ops) {
+	mutations := 0
+	for _, op := range ops {
+		if op.command.Action != "measure" {
+			mutations++
+		}
+	}
+	if refs != mutations {
 		return diagnostic.Known("agent.recovery.pending_references", "validation", errors.New("unresolved operation and resource reference counts differ"))
 	}
 	for _, op := range ops {
+		if op.command.Action == "measure" {
+			state, err := readState(ctx, tx, op.command.Resource.Key())
+			if err != nil || op.command.Validate() != nil || op.command.ValidateSource(op.source) != nil ||
+				op.command.Node != node || op.command.Epoch != epoch || state.Pending.String == op.id {
+				return diagnostic.Known("agent.recovery.pending_measurement", "validation", errors.New("inconsistent saved measurement admission"))
+			}
+			continue
+		}
 		state, err := unresolvedResourceState(ctx, tx, op, version)
 		if err != nil {
 			return sqliteFailure("agent.recovery.pending_resource", err)

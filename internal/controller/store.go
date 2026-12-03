@@ -256,7 +256,7 @@ func (s *Store) Enqueue(ctx context.Context, c protocol.Command, actor string) e
 	if e = tx.QueryRow(ctx, "SELECT fence,local_authority FROM resource_authority WHERE node=$1 AND resource=$2 FOR UPDATE", c.Node, c.Resource.Key()).Scan(&fence, &local); e != nil {
 		return diagnostic.Wrap("enqueue.lock_authority", e)
 	}
-	if c.Fence != fence || (local && c.Action != "inspect") {
+	if c.Fence != fence || (local && c.Action != "inspect" && c.Action != "measure") {
 		return diagnostic.Known("enqueue.verify_authority", "conflict", ErrConflict)
 	}
 	// Unique operation ID handles concurrent replay; no duplicate job.
@@ -297,7 +297,7 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 	if tag.RowsAffected() != 1 {
 		return result, diagnostic.Known("poll.admit", "denied", ErrDenied)
 	}
-	rows, e := tx.Query(ctx, `SELECT command FROM jobs WHERE id IN (
+	rows, e := tx.Query(ctx, `SELECT command,cancel_requested FROM jobs WHERE id IN (
  SELECT DISTINCT ON(resource) id FROM jobs WHERE node=$1 AND state IN ('queued','dispatched') AND coalesce(command->>'writer_generation','')=$2 AND (resource NOT LIKE 'probe:%' OR $3) ORDER BY resource,seq
  ) ORDER BY seq`, node, s.writerGeneration, report.ProbeControl)
 	if e != nil {
@@ -305,11 +305,15 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 	}
 	for rows.Next() {
 		var c protocol.Command
-		if e = rows.Scan(&c); e != nil {
+		var canceled bool
+		if e = rows.Scan(&c, &canceled); e != nil {
 			rows.Close()
 			return result, diagnostic.Wrap("poll.decode_command", e)
 		}
 		result.Commands = append(result.Commands, c)
+		if canceled && c.Action == "measure" {
+			result.CancelMeasurements = append(result.CancelMeasurements, c.ID)
+		}
 	}
 	e = rows.Err()
 	rows.Close()
@@ -396,7 +400,7 @@ func (s *Store) AcceptReceipt(ctx context.Context, node string, r protocol.Recei
 		if e = json.Unmarshal(old, &previous); e != nil {
 			return diagnostic.Wrap("receipt.decode_previous", e)
 		}
-		if previous == r {
+		if previous.Equal(r) {
 			return diagnostic.Wrap("receipt.commit", tx.Commit(ctx))
 		}
 		// An explicitly reconciled uncertain result may become terminal; no
@@ -458,7 +462,7 @@ func (s *Store) AcceptLocal(ctx context.Context, node string, v protocol.LocalEv
 		if priorC.Fingerprint() != c.Fingerprint() {
 			return diagnostic.Known("local_evidence.fingerprint", "conflict", ErrConflict)
 		}
-		if priorR == r {
+		if priorR.Equal(r) {
 			return diagnostic.Wrap("local_evidence.commit", tx.Commit(ctx))
 		}
 		if !canAdvanceReceipt(priorR, r) {
@@ -493,15 +497,16 @@ func (s *Store) AcceptLocal(ctx context.Context, node string, v protocol.LocalEv
 }
 
 type Job struct {
-	Command protocol.Command  `json:"command"`
-	State   string            `json:"state"`
-	Receipt *protocol.Receipt `json:"receipt,omitempty"`
+	Command         protocol.Command  `json:"command"`
+	State           string            `json:"state"`
+	Receipt         *protocol.Receipt `json:"receipt,omitempty"`
+	CancelRequested bool              `json:"cancel_requested,omitempty"`
 }
 
 func (s *Store) Job(ctx context.Context, id string) (Job, error) {
 	var j Job
 	var b []byte
-	e := s.db.QueryRow(ctx, "SELECT command,state,receipt FROM jobs WHERE id=$1", id).Scan(&j.Command, &j.State, &b)
+	e := s.db.QueryRow(ctx, "SELECT command,state,receipt,cancel_requested FROM jobs WHERE id=$1", id).Scan(&j.Command, &j.State, &b, &j.CancelRequested)
 	if e != nil {
 		return j, diagnostic.Wrap("job.read", e)
 	}

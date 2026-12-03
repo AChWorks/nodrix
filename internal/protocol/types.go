@@ -296,13 +296,16 @@ func (c Command) Validate() error {
 		return errors.New("invalid operation envelope")
 	}
 	switch c.Action {
-	case "ensure", "adopt", "inspect", "remove", "takeover", "release", "reconcile":
+	case "ensure", "adopt", "inspect", "remove", "takeover", "release", "reconcile", "measure":
 	default:
 		return errors.New("unknown typed operation")
 	}
 	if c.PreviousProbeRevision != "" && (c.Resource.Engine != "probe" || !ValidDigest(c.PreviousProbeRevision) ||
-		!slices.Contains([]string{"ensure", "adopt", "remove"}, c.Action)) {
+		!slices.Contains([]string{"ensure", "adopt", "remove", "measure"}, c.Action)) {
 		return errors.New("previous probe revision applies to an exact monitoring configuration mutation")
+	}
+	if c.Action == "measure" && (c.Resource.Engine != "probe" || !ValidDigest(c.PreviousProbeRevision)) {
+		return errors.New("measurement requires an exact effective probe revision")
 	}
 	return c.Resource.Validate()
 }
@@ -323,20 +326,21 @@ func (c Command) ValidateSource(source string) error {
 func (c Command) Fingerprint() string { b, _ := json.Marshal(c); return Digest(b) }
 
 type Receipt struct {
-	Version        int    `json:"version"`
-	ID             string `json:"id"`
-	Node           string `json:"node"`
-	Epoch          string `json:"epoch"`
-	Fence          int64  `json:"fence"`
-	CurrentFence   int64  `json:"current_fence"`
-	LocalAuthority bool   `json:"local_authority"`
-	Fingerprint    string `json:"fingerprint"`
-	Actor          string `json:"actor"`
-	Resource       string `json:"resource"`
-	State          string `json:"state"`
-	Detail         string `json:"detail"`
-	Observed       string `json:"observed,omitempty"`
-	ProbeRevision  string `json:"probe_revision,omitempty"`
+	Version        int           `json:"version"`
+	ID             string        `json:"id"`
+	Node           string        `json:"node"`
+	Epoch          string        `json:"epoch"`
+	Fence          int64         `json:"fence"`
+	CurrentFence   int64         `json:"current_fence"`
+	LocalAuthority bool          `json:"local_authority"`
+	Fingerprint    string        `json:"fingerprint"`
+	Actor          string        `json:"actor"`
+	Resource       string        `json:"resource"`
+	State          string        `json:"state"`
+	Detail         string        `json:"detail"`
+	Observed       string        `json:"observed,omitempty"`
+	ProbeRevision  string        `json:"probe_revision,omitempty"`
+	ProbeResult    *ProbeAttempt `json:"probe_result,omitempty"`
 }
 
 func NewReceipt(c Command, state, detail string) Receipt {
@@ -345,6 +349,22 @@ func NewReceipt(c Command, state, detail string) Receipt {
 func (r Receipt) Match(c Command) bool {
 	return r.Version == Version && r.ID == c.ID && r.Node == c.Node && r.Epoch == c.Epoch && r.Fence == c.Fence && r.Fingerprint == c.Fingerprint() && r.Actor == c.Actor && r.Resource == c.Resource.Key()
 }
+
+// Equal compares the same typed receipt across serialization/replay.
+func (r Receipt) Equal(other Receipt) bool {
+	a, b := r.ProbeResult, other.ProbeResult
+	r.ProbeResult, other.ProbeResult = nil, nil
+	if r != other {
+		return false
+	}
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	left, le := json.Marshal(a)
+	right, re := json.Marshal(b)
+	return le == nil && re == nil && string(left) == string(right)
+}
+
 func (r Receipt) Validate() error {
 	if r.ProbeRevision != "" && !ValidDigest(r.ProbeRevision) {
 		return errors.New("invalid monitoring configuration revision")
@@ -380,6 +400,16 @@ func (r Receipt) ValidateFor(c Command, source string) error {
 	if r.ProbeRevision != "" && (c.Resource.Engine != "probe" || !ValidDigest(r.ProbeRevision)) {
 		return errors.New("invalid monitoring configuration revision")
 	}
+	if r.ProbeResult != nil {
+		if c.Action != "measure" || c.Resource.Probe == nil || r.State != "verified" || r.Observed != "" ||
+			r.ProbeRevision != c.PreviousProbeRevision || r.ProbeResult.ConfigurationRevision != r.ProbeRevision ||
+			r.ProbeResult.StartedAt.IsZero() || r.ProbeResult.ObservedAt.IsZero() ||
+			r.ProbeResult.Validate(c.Resource.Probe.Spec) != nil {
+			return errors.New("measurement receipt does not bind an exact completed probe attempt")
+		}
+	} else if c.Action == "measure" && r.State == "verified" {
+		return errors.New("completed measurement lacks typed result")
+	}
 	if r.State != "verified" {
 		return nil
 	}
@@ -399,7 +429,7 @@ func (r Receipt) ValidateFor(c Command, source string) error {
 		if r.CurrentFence != c.Fence {
 			return errors.New("verified result has wrong fence")
 		}
-		if source == "remote" && r.LocalAuthority && c.Action != "inspect" {
+		if source == "remote" && r.LocalAuthority && c.Action != "inspect" && c.Action != "measure" {
 			return errors.New("remote mutation under local authority")
 		}
 	}
@@ -480,11 +510,12 @@ type NodeInventory struct {
 }
 
 type PollResult struct {
-	WriterGeneration string    `json:"writer_generation,omitempty"`
-	Version          int       `json:"version"`
-	Epoch            string    `json:"epoch"`
-	Commands         []Command `json:"commands"`
-	TelemetryKinds   []string  `json:"telemetry_kinds,omitempty"`
+	WriterGeneration   string    `json:"writer_generation,omitempty"`
+	Version            int       `json:"version"`
+	Epoch              string    `json:"epoch"`
+	Commands           []Command `json:"commands"`
+	CancelMeasurements []string  `json:"cancel_measurements,omitempty"`
+	TelemetryKinds     []string  `json:"telemetry_kinds,omitempty"`
 	// Optional advisory causal anchor from this authenticated Controller.
 	// It is neither a credential nor a prerequisite for telemetry.
 	SourceAnchor SourceAnchor `json:"source_anchor,omitempty"`
