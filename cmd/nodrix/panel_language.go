@@ -45,7 +45,7 @@ func (p *panel) prepareLanguageView(r *http.Request, v *panelPage, status int) {
 		// list readback (for inspection failures). Never embed raw telemetry,
 		// job receipts, policy configuration, or protected credentials.
 		ops = &panelOperations{
-			Form: o.Form, Engine: o.Engine, Resource: o.Resource, Node: o.Node,
+			ProbeEditing: o.ProbeEditing, Form: o.Form, Engine: o.Engine, Resource: o.Resource, Node: o.Node,
 			Prepared: o.Prepared, PreparedJSON: o.PreparedJSON, Signature: o.Signature, ResourceJSON: o.ResourceJSON,
 			DraftID: o.DraftID, SubmissionOutcome: o.SubmissionOutcome,
 			InspectSelection: o.InspectSelection, InspectRetry: o.InspectRetry,
@@ -101,7 +101,7 @@ func viewFailureGuidance(v panelPage) string {
 		}
 	} else if v.FailureClass == "denied" || v.FailureClass == "conflict" {
 		key = "ops_guidance_authority"
-	} else if (strings.Contains(v.FailureStage, "preview") || v.Page == "register" || v.Page == "node") &&
+	} else if (strings.Contains(v.FailureStage, "preview") || v.Page == "register" || v.Page == "node" || v.Page == "probe_definition_form") &&
 		(v.FailureClass == "validation" || v.FailureClass == "invalid_json" || v.FailureClass == "configuration") {
 		key = "ops_guidance_spec"
 	} else if v.Page == "job" && v.FailureClass == "not_found" {

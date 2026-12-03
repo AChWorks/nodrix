@@ -236,10 +236,28 @@ already completed result is not rewritten. Interrupted acquisitions
 remain uncertain and require a new explicit attempt. This is not a
 configuration mutation or a synthetic scheduled observation.
 
-The dedicated definition UI, composed service/path
-dependency lifecycle, retained query optimization, external probe providers,
+**Monitoring → Reachability → Probe definitions** provides the structured
+owner form, exact-revision actions, latest central configuration and explicit
+measurement jobs, and links to retained observations. Reports distinguish
+local-only definitions, managed definitions, conflicts, retired definitions,
+unknown catalog and the independent desired/returned records. A report is
+advisory, not a live status or an authority grant. Its timestamp is the
+Controller receipt or unchanged-digest confirmation. The Agent publishes
+changed snapshots on optional authenticated poll opportunities independently
+of native management. Older or disconnected peers do not prevent local use.
+The Controller retains only the latest advisory snapshot, rejects out-of-order
+publication, and never changes authority or desired state based on it.
+Use the same read API through the owner CLI:
+
+```sh
+nodrix ops -socket /run/nodrix-controller/api.sock -node NODE probe-definitions
+nodrix ops -socket /run/nodrix-controller/api.sock -node NODE -id site-a-to-b probe-definition
+```
+
+Composed service/path dependency lifecycle, external probe providers,
 dedicated path/MTU/throughput qualification, alert policy, automatic failover
-and PasarGuard integration are not delivered by this configuration foundation.
+and PasarGuard integration remain separate work. Declared references do not
+prove the realized data path.
 
 The same native owner socket supports structured CLI (JSON stdout, errors on
 stderr/nonzero exit, native typed JSON stdin for writes). Select the actual

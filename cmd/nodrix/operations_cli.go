@@ -80,6 +80,14 @@ func (o opsOptions) request(action string) (string, string, error) {
 			add("resource", o.resource)
 			return get("/v1/authority")
 		}
+	case "probe-definitions":
+		list()
+		add("node", o.node)
+		return get("/v1/monitoring/probe-definitions")
+	case "probe-definition":
+		if required(o.node) && required(o.id) {
+			return get("/v1/nodes/" + node + "/probe-definitions/" + url.PathEscape(o.id))
+		}
 	case "probes", "probe":
 		add("source_age", o.sourceAge)
 		add("receipt_age", o.receiptAge)
@@ -189,7 +197,7 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.Usage = func() {
 		f.SetOutput(stderr)
 		defer f.SetOutput(io.Discard)
-		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: overview nodes node resources jobs job authority streams history capacity capabilities probes probe local-capabilities local-resource local-probe-definition\nWrite JSON on stdin: register preview submit enqueue inspect diagnosis local-operation\nActive local measurement: local-probe - use -id before action\nCancel requested central measurement: cancel-measurement - use -id before action\nRevoke selected node: revoke - use -node before action")
+		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: overview nodes node resources jobs job authority streams history capacity capabilities probes probe probe-definitions probe-definition local-capabilities local-resource local-probe-definition\nWrite JSON on stdin: register preview submit enqueue inspect diagnosis local-operation\nActive local measurement: local-probe - use -id before action\nCancel requested central measurement: cancel-measurement - use -id before action\nRevoke selected node: revoke - use -node before action")
 		f.PrintDefaults()
 	}
 	if err := f.Parse(args); err != nil {

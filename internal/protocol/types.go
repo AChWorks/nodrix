@@ -469,6 +469,7 @@ type JoinResult struct {
 	Node             string `json:"node"`
 	Epoch            string `json:"epoch"`
 	ProbeControl     bool   `json:"probe_control,omitempty"`
+	ProbeCatalog     bool   `json:"probe_catalog,omitempty"`
 }
 
 // PollRequest reports the configured adapter set, not engine health,
@@ -481,10 +482,12 @@ type PollRequest struct {
 	Epoch              string   `json:"epoch"`
 	ConfiguredAdapters []string `json:"configured_adapters"`
 	ProbeControl       bool     `json:"probe_control,omitempty"`
+	ProbeCatalog       bool     `json:"probe_catalog,omitempty"`
+	ProbeCatalogDigest string   `json:"probe_catalog_digest,omitempty"`
 }
 
 func (p PollRequest) Validate() error {
-	if p.Version != Version || !ValidID(p.Node) || !ValidID(p.Epoch) || p.ConfiguredAdapters == nil || !ValidWriterGeneration(p.WriterGeneration) {
+	if (p.ProbeCatalogDigest != "" && (!p.ProbeCatalog || !ValidDigest(p.ProbeCatalogDigest))) || p.Version != Version || !ValidID(p.Node) || !ValidID(p.Epoch) || p.ConfiguredAdapters == nil || !ValidWriterGeneration(p.WriterGeneration) {
 		return errors.New("invalid poll identity or missing adapter inventory")
 	}
 	seen := make(map[string]bool, len(p.ConfiguredAdapters))
@@ -510,12 +513,14 @@ type NodeInventory struct {
 }
 
 type PollResult struct {
-	WriterGeneration   string    `json:"writer_generation,omitempty"`
-	Version            int       `json:"version"`
-	Epoch              string    `json:"epoch"`
-	Commands           []Command `json:"commands"`
-	CancelMeasurements []string  `json:"cancel_measurements,omitempty"`
-	TelemetryKinds     []string  `json:"telemetry_kinds,omitempty"`
+	WriterGeneration     string    `json:"writer_generation,omitempty"`
+	Version              int       `json:"version"`
+	Epoch                string    `json:"epoch"`
+	Commands             []Command `json:"commands"`
+	CancelMeasurements   []string  `json:"cancel_measurements,omitempty"`
+	ProbeCatalogSequence int64     `json:"probe_catalog_sequence,omitempty"`
+	ProbeCatalogDigest   string    `json:"probe_catalog_digest,omitempty"`
+	TelemetryKinds       []string  `json:"telemetry_kinds,omitempty"`
 	// Optional advisory causal anchor from this authenticated Controller.
 	// It is neither a credential nor a prerequisite for telemetry.
 	SourceAnchor SourceAnchor `json:"source_anchor,omitempty"`

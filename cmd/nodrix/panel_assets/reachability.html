@@ -15,12 +15,12 @@
 <td data-label="{{t $.page.Lang "probe_observed_outcome"}}">{{with .Observation}}<strong>{{t $.page.Lang (printf "probe_outcome_%s" .Outcome)}}</strong><small class="sub"><bdi>{{elapsed .ElapsedNS}}</bdi> · <bdi>{{.Stage}}</bdi></small>{{else}}{{t $.page.Lang "unknown"}}{{end}}</td>
 <td data-label="{{t $.page.Lang "probe_evidence"}}"><strong>{{if .Qualified}}{{t $.page.Lang "probe_qualified"}}{{else}}{{t $.page.Lang "probe_unqualified"}}{{end}}</strong><small class="sub">{{t $.page.Lang (printf "cap_state_%s" .Selection.State)}}</small>{{with .Source}}<small class="sub">{{t $.page.Lang "capability_source"}}: {{t $.page.Lang (printf "cap_state_%s" .State)}}</small>{{end}}{{with .Receipt}}<small class="sub">{{t $.page.Lang "capability_receipt"}}: {{t $.page.Lang (printf "cap_state_%s" .State)}}</small>{{end}}
 {{if .FilterMatch}}<small class="sub">{{t $.page.Lang (printf "probe_filter_%s" .FilterMatch)}}</small>{{end}}{{if .Correlation}}<small class="sub">{{t $.page.Lang (printf "probe_correlation_%s" .Correlation)}}</small>{{end}}</td>
-<td data-label="{{t $.page.Lang "details"}}"><a class="button" href="/monitoring/reachability/{{.Node}}/{{.ID}}?source_age={{index $.page.Ops.Form "source_age"}}&amp;receipt_age={{index $.page.Ops.Form "receipt_age"}}">{{t $.page.Lang "details"}}</a>{{if .Correlation}}<small class="sub">{{t $.page.Lang .Finding.Code}} · {{t $.page.Lang .Finding.NextCheck}}</small>{{end}}</td>
+<td data-label="{{t $.page.Lang "details"}}"><a class="button" href="/monitoring/reachability/{{.Node}}/{{.ID}}?source_age={{index $.page.Ops.Form "source_age"}}&amp;receipt_age={{index $.page.Ops.Form "receipt_age"}}">{{t $.page.Lang "details"}}</a> <a class="button" href="/monitoring/reachability/definitions/{{.Node}}/{{.ID}}">{{t $.page.Lang "probe_definition"}}</a>{{if .Correlation}}<small class="sub">{{t $.page.Lang .Finding.Code}} · {{t $.page.Lang .Finding.NextCheck}}</small>{{end}}</td>
 </tr>{{end}}
 </tbody></table></div>{{else}}<p class="empty">{{t .page.Lang "probe_no_retained"}}</p>{{end}}
 {{end}}
 {{define "reachability"}}
-<div class="page-head"><a href="/monitoring">{{t .Lang "monitoring"}}</a><h1>{{t .Lang "reachability"}}</h1><p>{{t .Lang "probe_notice"}}</p></div>
+<div class="page-head"><a href="/monitoring">{{t .Lang "monitoring"}}</a><h1>{{t .Lang "reachability"}}</h1><p>{{t .Lang "probe_notice"}}</p></div>{{template "probe_tabs" .}}
 <section class="card"><form method="get" action="/monitoring/reachability" class="fields">
 <div class="inline-form">{{template "ops_field" (dict "page" . "key" "node")}}{{template "ops_field" (dict "page" . "key" "id")}}{{template "ops_field" (dict "page" . "key" "source_group")}}{{template "ops_field" (dict "page" . "key" "target_group")}}</div>
 <details><summary>{{t .Lang "probe_more_filters"}}</summary><div class="inline-form">{{template "ops_field" (dict "page" . "key" "source_network")}}{{template "ops_field" (dict "page" . "key" "target_network")}}{{template "ops_field" (dict "page" . "key" "kind")}}{{template "probe_windows" .}}</div></details>
@@ -29,7 +29,7 @@
 {{end}}
 {{define "probe_detail"}}
 <div class="page-head"><a href="/monitoring/reachability?node={{index .Ops.Form "node"}}">{{t .Lang "reachability"}}</a><h1><bdi>{{index .Ops.Form "id"}}</bdi></h1><p><bdi>{{index .Ops.Form "node"}}</bdi> · {{t .Lang "probe_notice"}}</p></div>
-<section class="card"><form method="get" action="/monitoring/reachability/{{index .Ops.Form "node"}}/{{index .Ops.Form "id"}}" class="inline-form">{{template "probe_windows" .}}<button>{{t .Lang "show"}}</button></form></section>
+<nav class="context-actions"><a class="button" href="/monitoring/reachability/definitions/{{index .Ops.Form "node"}}/{{index .Ops.Form "id"}}">{{t .Lang "probe_definition"}}</a></nav><section class="card"><form method="get" action="/monitoring/reachability/{{index .Ops.Form "node"}}/{{index .Ops.Form "id"}}" class="inline-form">{{template "probe_windows" .}}<button>{{t .Lang "show"}}</button></form></section>
 {{with .Ops.Probe}}
 <section class="card"><h2>{{t $.Lang "probe_evidence"}}</h2><p><strong>{{if .Qualified}}{{t $.Lang "probe_qualified"}}{{else}}{{t $.Lang "probe_unqualified"}}{{end}}</strong> · {{t $.Lang (printf "cap_state_%s" .Selection.State)}}</p><dl>
 <dt>{{t $.Lang "capability_count"}}</dt><dd><bdi>{{.Selection.RetainedCount}}</bdi></dd><dt>{{t $.Lang "as_of"}}</dt><dd><bdi>{{date .Selection.SnapshotAt}}</bdi></dd>

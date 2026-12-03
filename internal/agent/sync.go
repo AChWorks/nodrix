@@ -39,6 +39,10 @@ type Syncer struct {
 	// advertisement is not a new admission rule or a version lock.
 	telemetryKinds       atomic.Pointer[[]string]
 	peerProbeControl     bool
+	peerProbeCatalog     bool
+	catalogReady         chan probeCatalogTicket
+	catalogTicket        probeCatalogTicket
+	catalogProof         atomic.Pointer[probeCatalogProof]
 	probeReceiptDeferred bool
 	measureMu            sync.Mutex
 	measureWG            sync.WaitGroup
@@ -73,7 +77,7 @@ func NewSyncer(j *Journal, c SyncConfig) (*Syncer, error) {
 			return nil
 		}
 	}
-	return &Syncer{j: j, c: c, client: &http.Client{Transport: tr, Timeout: c.RequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, telemetryReady: make(chan struct{})}, nil
+	return &Syncer{j: j, c: c, client: &http.Client{Transport: tr, Timeout: c.RequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, telemetryReady: make(chan struct{}), catalogReady: make(chan probeCatalogTicket, 1)}, nil
 }
 
 type httpStatus int
@@ -194,6 +198,7 @@ func (s *Syncer) session(ctx context.Context) error {
 		return diagnostic.Known("controller.session.verify_identity", "identity_mismatch", errors.New("controller/node identity or protocol mismatch"))
 	}
 	s.peerProbeControl = v.ProbeControl
+	s.peerProbeCatalog = v.ProbeCatalog
 	return nil
 }
 func (s *Syncer) flush(ctx context.Context) error {
@@ -234,6 +239,7 @@ func (s *Syncer) flush(ctx context.Context) error {
 	return nil
 }
 func (s *Syncer) cycle(ctx context.Context) error {
+	s.catalogTicket = probeCatalogTicket{}
 	if e := s.session(ctx); e != nil {
 		return e
 	}
@@ -245,6 +251,10 @@ func (s *Syncer) cycle(ctx context.Context) error {
 		Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch, WriterGeneration: s.j.writerGeneration,
 		ConfiguredAdapters: s.j.adapters.Configured(), ProbeControl: s.peerProbeControl && s.j.SupportsProbeControl(),
 	}
+	report.ProbeCatalog = s.peerProbeCatalog && s.j.SupportsProbeControl()
+	if proof := s.catalogProof.Load(); report.ProbeCatalog && proof != nil && proof.version == s.j.probeChange.Load() {
+		report.ProbeCatalogDigest = proof.digest
+	}
 	if e := s.request(ctx, "POST", "/v1/poll", report, &p); e != nil {
 		return e
 	}
@@ -252,6 +262,9 @@ func (s *Syncer) cycle(ctx context.Context) error {
 		return diagnostic.Known("controller.poll.verify_identity", "identity_mismatch", errors.New("controller poll identity mismatch"))
 	}
 	s.telemetryKinds.Store(&p.TelemetryKinds)
+	if report.ProbeCatalog && p.ProbeCatalogSequence > 0 {
+		s.catalogTicket = probeCatalogTicket{p.ProbeCatalogSequence, p.ProbeCatalogDigest}
+	}
 	// An older peer may omit the anchor. Never attach a new poll to an
 	// already acquired or durably buffered observation.
 	s.j.sourceAnchor.Store(&p.SourceAnchor)
@@ -301,6 +314,17 @@ func (s *Syncer) scheduledCycle(ctx context.Context) error {
 		return err
 	}
 	s.telemetryAllowed.Store(true)
+	if s.catalogTicket.sequence > 0 {
+		// Coalesce opportunities; management must never wait for publication.
+		select {
+		case <-s.catalogReady:
+		default:
+		}
+		select {
+		case s.catalogReady <- s.catalogTicket:
+		default:
+		}
+	}
 	select {
 	case s.telemetryReady <- struct{}{}:
 	default:
@@ -312,6 +336,10 @@ func (s *Syncer) Run(ctx context.Context) {
 	defer s.stopMeasurements()
 	defer s.client.CloseIdleConnections()
 	defer s.telemetryAllowed.Store(false)
+	catalogCtx, stopCatalog := context.WithCancel(ctx)
+	catalogDone := make(chan struct{})
+	go func() { defer close(catalogDone); s.runProbeCatalog(catalogCtx) }()
+	defer func() { stopCatalog(); <-catalogDone }()
 	for {
 		if err := s.scheduledCycle(ctx); err != nil && ctx.Err() == nil {
 			attrs := []any{"node", s.j.node, "epoch", s.j.epoch, "error", err.Error()}

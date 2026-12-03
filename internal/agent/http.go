@@ -95,7 +95,7 @@ func (j *Journal) Local(policy Policy, effect time.Duration, configured *Reachab
 			ok = v.Effective != nil
 			if ok {
 				spec = v.Effective.Spec.Clone()
-				identity = v.runIdentity()
+				identity = probeConfigurationIdentity(v)
 			}
 			ping = ""
 			if cfg.selection != nil {

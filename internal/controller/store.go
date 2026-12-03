@@ -165,7 +165,7 @@ func (s *Store) Join(ctx context.Context, cert string, j protocol.Join) (protoco
 	if tag.RowsAffected() != 1 {
 		return protocol.JoinResult{}, diagnostic.Known("join.admit", "denied", ErrDenied)
 	}
-	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true}, nil
+	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true}, nil
 }
 func (s *Store) Authenticate(ctx context.Context, cert string) (string, error) {
 	var node string
@@ -296,6 +296,16 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 	}
 	if tag.RowsAffected() != 1 {
 		return result, diagnostic.Known("poll.admit", "denied", ErrDenied)
+	}
+	if report.ProbeCatalog {
+		// Issue an ordered snapshot ticket without waiting for optional catalog
+		// acquisition. A small digest confirmation refreshes unchanged reports.
+		e = tx.QueryRow(ctx, `UPDATE nodes SET probe_catalog_poll=probe_catalog_poll+1,
+  probe_catalog_at=CASE WHEN probe_catalog_digest=$2 AND $2<>'' AND coalesce(probe_catalog->>'writer_generation','')=$3 THEN clock_timestamp() ELSE probe_catalog_at END
+  WHERE id=$1 RETURNING probe_catalog_poll,CASE WHEN coalesce(probe_catalog->>'writer_generation','')=$3 THEN probe_catalog_digest ELSE '' END`, node, report.ProbeCatalogDigest, s.writerGeneration).Scan(&result.ProbeCatalogSequence, &result.ProbeCatalogDigest)
+		if e != nil {
+			return result, diagnostic.Wrap("poll.probe_catalog_ticket", e)
+		}
 	}
 	rows, e := tx.Query(ctx, `SELECT command,cancel_requested FROM jobs WHERE id IN (
  SELECT DISTINCT ON(resource) id FROM jobs WHERE node=$1 AND state IN ('queued','dispatched') AND coalesce(command->>'writer_generation','')=$2 AND (resource NOT LIKE 'probe:%' OR $3) ORDER BY resource,seq

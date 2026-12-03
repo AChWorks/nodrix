@@ -21,6 +21,10 @@ import (
 )
 
 type panelOperations struct {
+	ProbeDefinitions                            []controller.ProbeDefinitionRow
+	ProbeDefinition                             *controller.ProbeDefinitionRow
+	ProbeActions                                []panelProbeAction
+	ProbeEditing                                bool
 	ProbePage                                   *controller.ProbePage
 	Probe                                       *controller.ProbeReport
 	Doctor                                      *controller.DoctorReport
@@ -65,6 +69,13 @@ func (p *panel) operationalRoutes() {
 		{"POST /connectivity/inspect", p.operationalInspect},
 		{"GET /monitoring", p.operationalMonitoring},
 		{"GET /monitoring/reachability", p.operationalProbes},
+		{"GET /monitoring/reachability/definitions", p.operationalProbeDefinitions},
+		{"GET /monitoring/reachability/definitions/new", p.operationalProbeDefinitionForm},
+		{"GET /monitoring/reachability/definitions/{node}/{id}", p.operationalProbeDefinition},
+		{"GET /monitoring/reachability/definitions/{node}/{id}/edit", p.operationalProbeDefinitionForm},
+		{"POST /monitoring/reachability/definitions/preview", p.operationalProbeDefinitionPreview},
+		{"POST /monitoring/reachability/definitions/{node}/{id}/action", p.operationalProbeDefinitionAction},
+		{"POST /operations/{id}/cancel-measurement", p.operationalCancelMeasurement},
 		{"GET /monitoring/reachability/{node}/{id}", p.operationalProbe},
 		{"GET /connectivity/diagnosis", p.operationalDoctor},
 		{"GET /operations", p.operationalJobs},
@@ -106,6 +117,9 @@ func opQuery(r *http.Request, kind string) (controller.BrowseQuery, error) {
 	}
 	if kind == "jobs" {
 		allowedEmpty["node"], allowedEmpty["state"] = true, true
+	}
+	if kind == "probe_definitions" {
+		allowedEmpty["node"] = true
 	}
 	for k, v := range values {
 		if allowedEmpty[k] && len(v) == 1 && v[0] == "" {
@@ -475,6 +489,10 @@ func (p *panel) operationalDraft(w http.ResponseWriter, r *http.Request, s panel
 		j, err := p.backup.store.Job(ctx, job)
 		if err != nil {
 			p.fail(w, r, v, "operation.draft", err)
+			return
+		}
+		if j.Command.Resource.Engine == "probe" {
+			p.redirect(w, r, probeDefinitionURL(j.Command.Node, j.Command.Resource.Instance))
 			return
 		}
 		fillOperationForm(v.Ops, j.Command)

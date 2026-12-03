@@ -145,6 +145,16 @@ func newPanelTemplate() (*template.Template, error) {
 		"opID":             diagnostic.NewRequestID,
 		"elapsed":          func(ns int64) string { return time.Duration(ns).String() },
 		"doctorFields":     func() []string { return doctorIdentityFields },
+		"probeKinds":       func() []string { return []string{"icmp", "tcp", "udp_echo", "tls", "http", "https", "dns"} },
+		"probeLayers":      func() []string { return []string{"reachability", "underlay", "overlay", "endpoint", "application"} },
+		"probeProtocolFields": func() []string {
+			return []string{"probe_target_id", "probe_bind_address", "probe_interface", "probe_host", "probe_http_path", "probe_expected_status", "probe_dns_query"}
+		},
+		"probeSourceFields": func() []string { return []string{"source_group", "source_country", "source_network", "source_asn"} },
+		"probeTargetFields": func() []string { return []string{"target_group", "target_country", "target_network", "target_asn"} },
+		"probeDependencyFields": func() []string {
+			return []string{"service_id", "service_revision", "path_id", "path_revision", "dependency_node", "dependency_epoch", "dependency_resource", "dependency_fence", "dependency_digest"}
+		},
 		"t":                panelText,
 		"status":           panelStatus,
 		"destinationLabel": panelDestinationLabel,
@@ -170,7 +180,7 @@ func newPanelTemplate() (*template.Template, error) {
 			return a.Intent.Multipart.Set.Count()
 		},
 	}
-	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/operations.html", "panel_assets/capabilities.html", "panel_assets/reachability.html")
+	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/operations.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html")
 }
 
 func newPanel(ctx context.Context, c panelConfig, b *backupManager, target string) (http.Handler, error) {

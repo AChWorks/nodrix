@@ -533,5 +533,6 @@ func testTypedTelemetryHistory(t *testing.T, ctx context.Context, s *controller.
 	t.Run("explicit_probe_measurement", func(t *testing.T) {
 		testExplicitMeasurementMTLS(t, ctx, s, b)
 	})
+	t.Run("probe_definition_catalog", func(t *testing.T) { testProbeCatalogMTLS(t, ctx, s, b) })
 	t.Log("mixed STL/Backhaul/native node telemetry: actual mTLS capability, exact FIFO ACK/restart, raw history filters/paging, scope and conflict rejection, unchanged native counter analytics, populated schema reopen, retention/frontier and management PASS")
 }

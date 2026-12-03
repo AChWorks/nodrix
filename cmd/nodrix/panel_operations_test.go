@@ -514,6 +514,55 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	docValues.Set("writer_generation", "stale-writer")
 	p.get("/connectivity/diagnosis?"+docValues.Encode(), 422)
 	t.Log("NATIVE_DIRECTIONAL_DOCTOR_PASS actual typed intake, exact native record, dependency correlation, scoped cursor and bilingual Web; synthetic directional labels and native state")
+	// Definitions are actual Controller/Agent report records, not inferred
+	// from retained observations. This fixture uses synthetic applied
+	// configuration, while agent integration qualifies native mTLS.
+	ticket, err := store.Poll(ctx, node, protocol.PollRequest{Version: protocol.Version, Node: node, Epoch: epoch, WriterGeneration: inv.WriterGeneration, ConfiguredAdapters: []string{}, ProbeControl: true, ProbeCatalog: true})
+	must(err)
+	def := protocol.ProbeDefinition{Spec: protocol.NativeProbeSpec{ID: "panel-local-probe", Kind: "tcp", Layer: "endpoint", Address: "127.0.0.1", Port: 443}, Interval: "30s", Paused: true}
+	report := protocol.ProbeCatalog{Version: protocol.Version, Node: node, Epoch: epoch, WriterGeneration: inv.WriterGeneration, Known: true, Definitions: []protocol.ProbeConfiguration{{ID: def.Spec.ID, State: "local", Local: &def, Effective: &def}}}
+	_, err = store.AcceptProbeCatalog(ctx, node, protocol.ProbeCatalogPublication{PollSequence: ticket.ProbeCatalogSequence, Catalog: report})
+	must(err)
+	definitionPath := probeDefinitionURL(node, def.Spec.ID)
+	requirePanelText(t, p.get(probeDefinitionsPath+"?node="+node+"&lang=en", 200), def.Spec.ID)
+	detail := p.get(definitionPath+"?lang=fa", 200)
+	requirePanelText(t, detail, "اجرای فوری")
+	requirePanelText(t, detail, "زمان‌بندی متوقف")
+	requirePanelText(t, detail, def.Digest())
+	var measure protocol.Command
+	must(json.Unmarshal([]byte(opsValue(t, detail, "prepared")), &measure))
+	if measure.Action != "measure" || measure.PreviousProbeRevision != def.Digest() {
+		t.Fatal("wrong selected measure", measure)
+	}
+	_, loc = p.post(definitionPath+"/action", url.Values{"prepared": {opsValue(t, detail, "prepared")}, "signature": {opsValue(t, detail, "signature")}}, 303)
+	if loc != "/operations/"+measure.ID {
+		t.Fatal("measurement redirect", loc)
+	}
+	j, err := store.Job(ctx, measure.ID)
+	must(err)
+	if j.State != "queued" || j.Command.PreviousProbeRevision != def.Digest() {
+		t.Fatal("not queued", j)
+	}
+	requirePanelText(t, p.get(loc+"?lang=en", 200), "Request cancellation")
+	_, loc = p.post(loc+"/cancel-measurement", nil, 303)
+	requirePanelText(t, p.get(loc+"?lang=fa", 200), "درخواست لغو ثبت شد")
+	// Invalid input must remain editable in both locales.
+	createForm := p.get(probeDefinitionsPath+"/new?node="+node+"&lang=en", 200)
+	probeForm := url.Values{"draft_id": {opsValue(t, createForm, "draft_id")}, "node": {node}, "instance": {"panel-managed-probe"}, "probe_kind": {"tcp"}, "probe_layer": {"endpoint"}, "probe_address": {"127.0.0.1"}, "probe_port": {"invalid"}, "probe_interval": {"45s"}}
+	invalidForm, _ := p.post(probeDefinitionsPath+"/preview", probeForm, 422)
+	requirePanelText(t, invalidForm, "invalid")
+	requirePanelText(t, switchFixtureView(t, p, invalidForm, "fa", 422), "panel-managed-probe")
+	probeForm.Set("probe_port", "443")
+	preview, _ := p.post(probeDefinitionsPath+"/preview", probeForm, 200)
+	var create protocol.Command
+	must(json.Unmarshal([]byte(opsValue(t, preview, "prepared")), &create))
+	if create.Resource.Probe == nil || create.Resource.Probe.Interval != "45s" {
+		t.Fatal("structured probe form lost values")
+	}
+	_, loc = p.post("/operations/submit", url.Values{"prepared": {opsValue(t, preview, "prepared")}, "signature": {opsValue(t, preview, "signature")}, "confirm": {"yes"}}, 303)
+	requirePanelText(t, p.get(loc+"?lang=en", 200), "panel-managed-probe")
+	requirePanelText(t, p.get(probeDefinitionURL(node, "panel-managed-probe")+"?lang=en", 200), "Not in last report")
+	t.Log("NATIVE_PROBE_DEFINITION_WORKSPACE_PASS structured bilingual definition form, exact selected local-only revision, queued Run now, cancellation intent, failed-input language recovery and independent unknown/desired records")
 
 	requirePanelText(t, p.get("/operations?state=uncertain", 200), "fixture-uncertain")
 	p.get("/operations/fixture-rejected?lang=fa", 200)

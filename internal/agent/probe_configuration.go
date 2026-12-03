@@ -123,7 +123,9 @@ func (j *Journal) executeProbeConfiguration(ctx context.Context, tx *sql.Tx, c p
 		}
 		s.Fence++
 		s.Local = true
-		return finish("verified", "local monitoring configuration authority admitted", "", m.revision)
+		r, err := finish("verified", "local monitoring configuration authority admitted", "", m.revision)
+		j.probeChange.Add(1)
+		return r, err
 	case "inspect":
 		if foreign {
 			if !valid || local.Digest() != c.Resource.Probe.Digest() {
@@ -157,7 +159,9 @@ func (j *Journal) executeProbeConfiguration(ctx context.Context, tx *sql.Tx, c p
 		if s.Managed {
 			observed = "present"
 		}
-		return finish("verified", "returned monitoring configuration authority", observed, m.revision)
+		r, err := finish("verified", "returned monitoring configuration authority", observed, m.revision)
+		j.probeChange.Add(1)
+		return r, err
 	case "reconcile":
 		return reject("transactional monitoring configuration has no unresolved external effect")
 	case "ensure", "adopt", "remove":
@@ -204,17 +208,7 @@ func (j *Journal) executeProbeConfiguration(ctx context.Context, tx *sql.Tx, c p
 // latter retains local authority; no two definitions run under one ID.
 // ScheduledCollection describes eligible configured scheduling, not a
 // health verdict or proof that the collector is currently running.
-type ProbeConfiguration struct {
-	ID                  string         `json:"id"`
-	Revision            string         `json:"revision,omitempty"`
-	Fence               int64          `json:"fence"`
-	LocalAuthority      bool           `json:"local_authority"`
-	State               string         `json:"state"`
-	ScheduledCollection bool           `json:"scheduled_collection"`
-	Managed             *ProbeSchedule `json:"managed,omitempty"`
-	Local               *ProbeSchedule `json:"local,omitempty"`
-	Effective           *ProbeSchedule `json:"effective,omitempty"`
-}
+type ProbeConfiguration = protocol.ProbeConfiguration
 
 func projectProbeConfiguration(cfg *probeControlConfig, id string, s resourceState, m probeConfigState) (ProbeConfiguration, error) {
 	out := ProbeConfiguration{ID: id, Revision: m.revision, Fence: s.Fence, LocalAuthority: s.Local, State: "absent"}
@@ -261,14 +255,8 @@ func projectProbeConfiguration(cfg *probeControlConfig, id string, s resourceSta
 	return out, nil
 }
 
-func (v ProbeConfiguration) runIdentity() probeRunIdentity {
-	if v.Effective == nil {
-		return probeRunIdentity{}
-	}
-	if v.State == "managed" {
-		return probeRunIdentity{v.Revision, "managed"}
-	}
-	return probeRunIdentity{v.Effective.Digest(), "local"}
+func probeConfigurationIdentity(v ProbeConfiguration) probeRunIdentity {
+	return probeRunIdentity{v.EffectiveRevision(), v.EffectiveOrigin()}
 }
 
 func (j *Journal) readProbeConfiguration(ctx context.Context, id string) (ProbeConfiguration, error) {
@@ -296,20 +284,16 @@ func (j *Journal) readProbeConfiguration(ctx context.Context, id string) (ProbeC
 	return out, tx.Commit()
 }
 
-func (j *Journal) effectiveProbeSelection(ctx context.Context) (*ReachabilitySelection, error) {
-	cfg := j.probeControl.Load()
-	if cfg == nil || !cfg.known || !cfg.sampling {
-		return nil, nil
-	}
-	out := &ReachabilitySelection{}
-	if cfg.selection != nil {
-		out.PingBinary, out.Parallelism = cfg.selection.PingBinary, cfg.selection.Parallelism
-	}
-	defs := make(map[string]ProbeSchedule, len(cfg.local))
-	out.identities = make(map[string]probeRunIdentity, len(cfg.local))
-	for id, p := range cfg.local {
-		defs[id] = p.Clone()
-		out.identities[p.Spec.Resource()] = probeRunIdentity{p.Digest(), "local"}
+func (j *Journal) listProbeConfigurations(ctx context.Context, cfg *probeControlConfig) ([]ProbeConfiguration, error) {
+	defs := make(map[string]ProbeConfiguration)
+	if cfg != nil {
+		for id := range cfg.reserved {
+			v, err := projectProbeConfiguration(cfg, id, resourceState{}, probeConfigState{})
+			if err != nil {
+				return nil, err
+			}
+			defs[id] = v
+		}
 	}
 	rows, err := j.db.QueryContext(ctx, `SELECT r.key,r.fence,r.local_authority,r.managed,r.spec,coalesce(m.revision,''),coalesce(m.adopted_local,'')
 FROM resources r LEFT JOIN probe_config_state m ON m.resource=r.key WHERE r.key>=? AND r.key<?`, protocol.TelemetryProbePrefix, "probe;")
@@ -319,29 +303,48 @@ FROM resources r LEFT JOIN probe_config_state m ON m.resource=r.key WHERE r.key>
 	defer rows.Close()
 	for rows.Next() {
 		var key string
-		var s resourceState
-		var m probeConfigState
-		if err = rows.Scan(&key, &s.Fence, &s.Local, &s.Managed, &s.Spec, &m.revision, &m.adopted); err != nil {
+		var state resourceState
+		var meta probeConfigState
+		if err = rows.Scan(&key, &state.Fence, &state.Local, &state.Managed, &state.Spec, &meta.revision, &meta.adopted); err != nil {
 			return nil, err
 		}
 		id := strings.TrimPrefix(key, protocol.TelemetryProbePrefix)
-		v, e := projectProbeConfiguration(cfg, id, s, m)
+		v, e := projectProbeConfiguration(cfg, id, state, meta)
 		if e != nil {
 			return nil, fmt.Errorf("probe %s: %w", id, e)
 		}
-		delete(defs, id)
-		delete(out.identities, key)
-		if v.Effective != nil {
-			defs[id] = v.Effective.Clone()
-			out.identities[key] = v.runIdentity()
-		}
+		defs[id] = v
 	}
 	if err = rows.Err(); err != nil {
 		return nil, err
 	}
-	for _, p := range defs {
-		out.Probes = append(out.Probes, p)
+	out := make([]ProbeConfiguration, 0, len(defs))
+	for _, v := range defs {
+		out = append(out, v)
 	}
-	sort.Slice(out.Probes, func(i, j int) bool { return out.Probes[i].Spec.ID < out.Probes[j].Spec.ID })
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
+func (j *Journal) effectiveProbeSelection(ctx context.Context) (*ReachabilitySelection, error) {
+	cfg := j.probeControl.Load()
+	if cfg == nil || !cfg.known || !cfg.sampling {
+		return nil, nil
+	}
+	out := &ReachabilitySelection{}
+	if cfg.selection != nil {
+		out.PingBinary, out.Parallelism = cfg.selection.PingBinary, cfg.selection.Parallelism
+	}
+	defs, err := j.listProbeConfigurations(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	out.identities = make(map[string]probeRunIdentity, len(defs))
+	for _, v := range defs {
+		if v.Effective != nil {
+			out.Probes = append(out.Probes, v.Effective.Clone())
+			out.identities[v.Effective.Spec.Resource()] = probeConfigurationIdentity(v)
+		}
+	}
 	return out, out.Validate()
 }

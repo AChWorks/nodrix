@@ -123,7 +123,7 @@ func (j *Journal) admitMeasurement(ctx context.Context, c protocol.Command, sour
 	if err != nil {
 		return empty, nil, err
 	}
-	id := v.runIdentity()
+	id := probeConfigurationIdentity(v)
 	if v.Effective == nil || id.revision != c.PreviousProbeRevision || v.Effective.Digest() != c.Resource.Probe.Digest() {
 		return reject("selected effective probe revision unavailable or changed")
 	}
