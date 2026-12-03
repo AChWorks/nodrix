@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
@@ -328,6 +329,9 @@ func validateOfflineJournal(ctx context.Context, tx *sql.Tx, version int, node, 
 	if _, err := readWriterBinding(ctx, tx, version); err != nil {
 		return err
 	}
+	if err := validateOfflineProbeConfigurations(ctx, tx); err != nil {
+		return err
+	}
 	ops, err := readUnresolvedOperations(ctx, tx, true)
 	if err != nil {
 		return sqliteFailure("agent.recovery.unresolved_operations", err)
@@ -366,6 +370,47 @@ func validateOfflineJournal(ctx context.Context, tx *sql.Tx, version int, node, 
 		}
 	}
 	return nil
+}
+
+// Inspect only the new monitoring metadata and its matching native
+// resources, using the same typed projection as runtime. Historical
+// journals with no probe metadata retain their existing recovery path.
+func validateOfflineProbeConfigurations(ctx context.Context, tx *sql.Tx) error {
+	var exists bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='probe_config_state' AND type='table')").Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		return nil
+	}
+	var foreign int
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM probe_config_state WHERE resource<? OR resource>=?", "probe:", "probe;").Scan(&foreign); err != nil {
+		return err
+	}
+	if foreign != 0 {
+		return diagnostic.Known("agent.recovery.probe_metadata", "validation", errors.New("monitoring metadata refers to non-probe resource"))
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT r.key,r.fence,r.local_authority,r.managed,r.spec,r.pending,coalesce(m.revision,''),coalesce(m.adopted_local,'')
+ FROM resources r LEFT JOIN probe_config_state m ON m.resource=r.key WHERE r.key>=? AND r.key<?`, "probe:", "probe;")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key string
+		var state resourceState
+		var meta probeConfigState
+		if err = rows.Scan(&key, &state.Fence, &state.Local, &state.Managed, &state.Spec, &state.Pending, &meta.revision, &meta.adopted); err != nil {
+			return err
+		}
+		if !protocol.ValidID(strings.TrimPrefix(key, "probe:")) {
+			return diagnostic.Known("agent.recovery.probe_metadata", "validation", errors.New("invalid saved probe identity"))
+		}
+		if _, err = projectProbeConfiguration(nil, strings.TrimPrefix(key, "probe:"), state, meta); err != nil {
+			return diagnostic.Wrap("agent.recovery.probe_metadata", err)
+		}
+	}
+	return rows.Err()
 }
 
 func validateOfflineTelemetry(ctx context.Context, tx *sql.Tx, version int, node, epoch string) error {

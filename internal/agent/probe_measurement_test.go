@@ -9,6 +9,7 @@ import (
 
 	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/AChWorks/nodrix/internal/recovery"
 )
 
 func TestExplicitMeasurementExactRevisionAndRecovery(t *testing.T) {
@@ -106,20 +107,30 @@ func TestExplicitMeasurementExactRevisionAndRecovery(t *testing.T) {
 	// Offline backup verifies that independent pending reads do not
 	// masquerade as unresolved native mutations.
 	dest := filepath.Join(t.TempDir(), "backup")
-	if _, err = BackupOfflineState(ctx, path, "node-a", "epoch-a", dest); err != nil {
+	manifest, err := BackupOfflineState(ctx, path, "node-a", "epoch-a", dest)
+	if err != nil {
 		t.Fatal("backup pending measurement", err)
 	}
-	j, err = Open(ctx, path, "node-a", "epoch-a", engine.Registry{})
+	staged := filepath.Join(t.TempDir(), "restored")
+	if err = StageOfflineState(ctx, dest, staged, manifest); err != nil {
+		t.Fatal("stage monitoring backup", err)
+	}
+	j, err = Open(ctx, filepath.Join(staged, recovery.AgentJournalMember), "node-a", "epoch-a", engine.Registry{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	j.ConfigureProbeControl(nil, true, false)
+	restored := probeReceipt(t, j, c, "remote", "verified")
+	if !restored.Equal(r) {
+		t.Fatal("restored completed typed receipt changed", restored, r)
+	}
+	requireConfiguration(t, j, v.Instance, "managed", latest.ProbeRevision, false)
 	lost := probeReceipt(t, j, interrupted, "remote", "uncertain")
 	if lost.ProbeResult != nil {
 		t.Fatal("interrupted result invented", lost)
 	}
 	probeReceipt(t, j, probeCommand("explicit-after-restart", "measure", v, 0, latest.ProbeRevision), "remote", "verified")
-	t.Log("EXPLICIT_MEASUREMENT_PASS exact completed/canceled/rejected/uncertain results, paused and offline execution, concurrent config mutation, replay, backup and reopen")
+	t.Log("EXPLICIT_MEASUREMENT_PASS exact completed/canceled/rejected/uncertain results, paused and offline execution, concurrent config mutation, replay, backup, independent staged restore and reopen")
 }
 
 func TestPreMonitoringJournalBackup(t *testing.T) {
@@ -146,4 +157,24 @@ func TestPreMonitoringJournalBackup(t *testing.T) {
 	v := probeResource("new-probe", 80)
 	probeReceipt(t, j, probeCommand("new-managed", "ensure", v, 0, ""), "remote", "verified")
 	t.Log("PRE_MONITORING_BACKUP_PASS prior journal without additive metadata, native backup and startup migration")
+}
+
+func TestMonitoringBackupRejectsInconsistentMetadata(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "journal.db")
+	j, err := Open(ctx, path, "node-a", "epoch-a", engine.Registry{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.ConfigureProbeControl(nil, true, true)
+	v := probeResource("corrupt-metadata", 80)
+	probeReceipt(t, j, probeCommand("create", "ensure", v, 0, ""), "remote", "verified")
+	if _, err = j.db.ExecContext(ctx, "DELETE FROM probe_config_state WHERE resource=?", v.Key()); err != nil {
+		j.Close()
+		t.Fatal(err)
+	}
+	j.Close()
+	if _, err = BackupOfflineState(ctx, path, "node-a", "epoch-a", filepath.Join(t.TempDir(), "invalid")); err == nil {
+		t.Fatal("missing exact monitoring metadata accepted as a verified backup")
+	}
 }

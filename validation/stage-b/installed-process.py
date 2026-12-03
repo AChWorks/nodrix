@@ -22,6 +22,7 @@ import subprocess
 import tempfile
 import time
 from urllib.parse import urlencode
+import zipfile
 
 NODES = ("process-a", "process-b")
 EPOCH = "process-fixture"
@@ -565,6 +566,51 @@ OR s.retained_head_sha256 IS DISTINCT FROM o.payload_sha256"""))
             wait("fresh independent head evidence", lambda: inconsistent_heads() == 0)
             compact_backup("after-reupgrade-compact")
             print("MIXED_VERSION_COMPACT_RECONCILIATION_PASS", flush=True)
+            # Queue a new monitoring definition while this Agent is still
+            # the old actual executable. Negotiation must keep it queued
+            # without preventing normal contact/native telemetry.
+            probe_id = "installed-managed"
+            managed = {"spec": {"id": probe_id, "kind": "tcp", "layer": "endpoint",
+                                "address": "127.0.0.1", "port": 1,
+                                "dependencies": [{"node": a, "epoch": EPOCH,
+                                    "resource": "route:fixture-unrecorded", "fence": 0,
+                                    "spec_sha256": sha(b"fixture-unrecorded")}]},
+                       "interval": "200ms", "paused": True}
+
+            def probe_job(job_id):
+                return request(controller_socket, "/v1/jobs/" + job_id)
+
+            def enqueue_probe(job_id, action, definition, revision=""):
+                command = {"id": job_id, "node": a, "action": action, "fence": 0,
+                           "resource": {"engine": "probe", "instance": probe_id, "probe": definition}}
+                if revision:
+                    command["previous_probe_revision"] = revision
+                assert request(controller_socket, "/v1/jobs", "POST", command, 202)["id"] == job_id
+
+            def terminal_probe(job_id, state="verified"):
+                def observed():
+                    job = probe_job(job_id)
+                    if job["state"] in ("verified", "rejected", "uncertain"):
+                        assert job["state"] == state, (job_id, job)
+                        return job
+                return wait("probe terminal receipt " + job_id, observed)
+
+            def definition(probe=probe_id):
+                return request(controller_socket, f"/v1/nodes/{a}/probe-definitions/{probe}")
+
+            def applied(revision):
+                def observed():
+                    row = definition()
+                    actual = row.get("actual")
+                    if actual and actual.get("revision") == revision:
+                        return actual
+                return wait("exact applied definition " + revision, observed)
+
+            enqueue_probe("installed-probe-setup", "ensure", managed)
+            seen = inventory(a)["last_seen"]
+            wait("old Agent continues management", lambda: inventory(a)["last_seen"] > seen)
+            assert probe_job("installed-probe-setup")["state"] == "queued"
+            print("MIXED_VERSION_PROBE_CAPABILITY_PASS old Agent remains usable; new command queued", flush=True)
             for node, sibling in ((a, b), (b, a)):
                 prior = history(node)
                 sibling_seen = inventory(sibling)["last_seen"]
@@ -584,6 +630,118 @@ OR s.retained_head_sha256 IS DISTINCT FROM o.payload_sha256"""))
             assert schema() == EPOCH + "|1|t"
             for node in NODES:
                 validate_rows(node, history(node))
+            setup = terminal_probe("installed-probe-setup")
+            revision = setup["receipt"]["probe_revision"]
+            assert applied(revision)["effective"]["paused"]
+            # Real loopback native TCP target, no provider or host network
+            # mutation. Test a paused definition with explicit Run now,
+            # then actual periodic collection and retirement.
+            with socket.socket() as listener:
+                listener.bind(("127.0.0.1", 0))
+                listener.listen()
+                listener.settimeout(3)
+                managed["spec"]["port"] = listener.getsockname()[1]
+                enqueue_probe("installed-probe-edit", "ensure", managed, revision)
+                revision = terminal_probe("installed-probe-edit")["receipt"]["probe_revision"]
+                assert applied(revision)["effective"]["paused"]
+                enqueue_probe("installed-probe-run", "measure", managed, revision)
+                result = terminal_probe("installed-probe-run")["receipt"]
+                with listener.accept()[0]:
+                    pass
+                assert result["probe_result"]["outcome"] == "success"
+                assert result["probe_result"]["configuration_revision"] == revision
+                assert result["probe_revision"] == revision
+                # Pause remains the setting after Run now. Stop the
+                # Agent, record cancellation and verify native backup.
+                assert applied(revision)["effective"]["paused"]
+                stop(a)
+                node_archive = root / "monitoring-node-snapshot"
+                checked_run(str(binary), "recovery", "node", "backup", "-config",
+                            str(root / f"{a}.json"), "-artifact", str(node_archive))
+                enqueue_probe("installed-probe-cancel", "measure", managed, revision)
+                cancellation = request(controller_socket, "/v1/jobs/installed-probe-cancel/cancel-measurement", "POST")
+                assert cancellation["state"] == "queued" and cancellation["cancel_requested"]
+                # A valid local file definition and an invalid sibling
+                # exercise optional-source isolation in actual startup.
+                cfg = json.loads((root / f"{a}.json").read_text())
+                local = {"spec": {"id": "installed-local", "kind": "tcp", "layer": "endpoint",
+                                   "address": "127.0.0.1", "port": managed["spec"]["port"]},
+                         "interval": "1m", "paused": True}
+                invalid = json.loads(json.dumps(local))
+                invalid["spec"]["id"], invalid["spec"]["port"] = "installed-invalid", 0
+                cfg["telemetry"]["reachability"] = {"probes": [local, invalid]}
+                config(a, cfg)
+                start(a, "agent", binary)
+                canceled = terminal_probe("installed-probe-cancel", "rejected")
+                assert canceled["cancel_requested"] and not canceled["receipt"].get("probe_result")
+                wait("local-only definition", lambda: definition("installed-local").get("actual", {}).get("state") == "local")
+                wait("invalid sibling declaration", lambda: definition("installed-invalid").get("actual", {}).get("state") == "conflict")
+                assert applied(revision)["effective"]["paused"]
+                before_native = len(history(a))
+                wait("healthy source after optional config failure", lambda: len(history(a)) > before_native)
+                # Old Controller with current Agents and persisted
+                # monitoring configuration. No pending new operations
+                # and no scheduled new-format probe publications yet.
+                stop("controller")
+                start("controller", "controller", baseline)
+                wait("old controller with current agents", lambda: controller_socket.exists())
+                seen = inventory(a)["last_seen"]
+                wait("current Agent polls old Controller", lambda: inventory(a)["last_seen"] > seen)
+                assert not remote_get(a, "/v1/session", 200).get("probe_control")
+                assert procs[a].poll() is None and procs[b].poll() is None
+                stop("controller")
+                start("controller", "controller", binary)
+                wait("current controller restored", lambda: controller_socket.exists())
+                assert applied(revision)["effective"]["paused"]
+                print("MIXED_VERSION_MANAGED_PROBE_PASS installed exact receipt, paused Run now, restart, cancel, optional isolation, current Agent with old Controller and reupgrade", flush=True)
+                managed["paused"] = False
+                enqueue_probe("installed-probe-resume", "ensure", managed, revision)
+                revision = terminal_probe("installed-probe-resume")["receipt"]["probe_revision"]
+                def measured():
+                    for row in history(a, resource="probe:"+probe_id):
+                        v = json.loads(base64.b64decode(row["payload_base64"]))
+                        if v.get("configuration_revision") == revision:
+                            assert v["outcome"] == "success" and v["spec"]["dependencies"] == managed["spec"]["dependencies"]
+                            return row
+                retained = wait("native scheduled composed observation", measured)
+                managed["paused"] = True
+                enqueue_probe("installed-probe-pause", "ensure", managed, revision)
+                revision = terminal_probe("installed-probe-pause")["receipt"]["probe_revision"]
+                assert applied(revision)["effective"]["paused"]
+                enqueue_probe("installed-probe-retire", "remove", managed, revision)
+                revision = terminal_probe("installed-probe-retire")["receipt"]["probe_revision"]
+                assert applied(revision)["state"] == "retired"
+                assert any(row["payload_sha256"] == retained["payload_sha256"] for row in history(a, resource="probe:"+probe_id))
+                # Native full and compact archives must preserve the
+                # managed configuration, typed terminal result and cancel
+                # intent. Restore into independent disposable databases;
+                # do not activate another Controller from the copy.
+                for mode in ("full_database", "without_telemetry_history"):
+                    suffix = "full" if mode == "full_database" else "compact"
+                    archive = root / ("monitoring-" + suffix + ".zip")
+                    checked_run(str(binary), "recovery", "backup", "-config", str(root / "controller.json"),
+                                "-archive", str(archive), "-history-scope", mode)
+                    checked_run(str(binary), "recovery", "plan", "-archive", str(archive))
+                    dbname = "nodrix_process_restore_" + suffix
+                    checked_run(*admin, "-c", f"CREATE DATABASE {dbname} OWNER fixture_app")
+                    payload = root / ("monitoring-" + suffix + ".dump")
+                    with zipfile.ZipFile(archive) as z, z.open("database.dump") as src, payload.open("wb") as dest:
+                        shutil.copyfileobj(src, dest)
+                    checked_run(str(pg / "pg_restore"), "-h", str(pg_socket), "-U", "fixture_app",
+                                "-d", dbname, "--exit-on-error", "--single-transaction", str(payload))
+                    def restored(sql):
+                        return checked_run(*admin, "-d", dbname, "-At", "-c", sql).decode().strip()
+                    assert json.loads(restored("SELECT receipt::text FROM jobs WHERE id='installed-probe-run'")) == result
+                    assert restored("SELECT cancel_requested FROM jobs WHERE id='installed-probe-cancel'") == "t"
+                    assert restored("SELECT present FROM desired WHERE node='process-a' AND resource='probe:installed-managed'") == "f"
+                    report = json.loads(restored("SELECT probe_catalog::text FROM nodes WHERE id='process-a'"))
+                    assert any(d["id"] == probe_id and d.get("revision") == revision and d["state"] == "retired" for d in report["definitions"])
+                    count = int(restored("SELECT count(*) FROM telemetry_observations WHERE resource='probe:installed-managed'"))
+                    assert (count > 0) == (mode == "full_database")
+                    if count:
+                        assert restored("SELECT count(*) FROM telemetry_observations WHERE payload_sha256='" + retained["payload_sha256"] + "'") == "1"
+                    print("INSTALLED_MONITORING_RESTORE_PASS", suffix, json.dumps({"retained_probe_rows": count, "typed_receipt": True, "retired_definition": True, "cancel_intent": True}), flush=True)
+            for node in NODES:
                 stop(node)
             stop("controller")
             print("MIXED_VERSION_ACCEPTANCE_PASS", flush=True)
