@@ -28,6 +28,14 @@ A nonzero exit is not evidence that a native or binding effect rolled back.
   The destination uses the existing native schema and writer preparation
   contracts. Older sources without the independent compact-history proof
   fields should use a full backup, which does not require those fields.
+  An ordinary same-epoch Controller rollback to a compatible older binary
+  may leave newer compact-history proof fields out of date when that older
+  binary accepts telemetry. If a compact backup reports inconsistent head
+  proof, use a full backup; it preserves the actual source state. On
+  re-upgrade, subsequent accepted observations renew proof for their own
+  streams. An idle or unavailable stream may still need reconciliation.
+  Do not rewrite proof metadata to silence the diagnostic. This is not
+  permission to reactivate a retired writer or a stale restored database.
   The optional
   `-history-scope without_telemetry_history` deliberately omits raw telemetry
   history, not required management state or delivery frontiers. Native

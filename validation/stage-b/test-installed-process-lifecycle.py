@@ -32,6 +32,25 @@ def read_log(log):
 
 
 class LifecycleTests(unittest.TestCase):
+    def test_baseline_digest_mismatch_before_execution(self):
+        with tempfile.TemporaryDirectory(prefix="nodrix-baseline-input-") as selected:
+            artifact = Path(selected) / "baseline"
+            original = b"selected fixture artifact"
+            artifact.write_bytes(original)
+            root = Path(tempfile.mkdtemp(prefix="nodrix-process-digest-", dir="/tmp"))
+            life = fixture.Lifetime(root)
+            try:
+                with patch.object(fixture, "run", side_effect=AssertionError("unexpected execution")) as run:
+                    with self.assertRaisesRegex(RuntimeError, "baseline executable digest mismatch"):
+                        fixture.fixture(life, artifact, fixture.sha(b"different artifact"))
+                    run.assert_not_called()
+                self.assertEqual(life.children, {})
+                self.assertIsNone(life.postgres)
+                self.assertEqual(artifact.read_bytes(), original)
+            finally:
+                life.close()
+            self.assertFalse(root.exists())
+
     def test_supervisor_sigterm(self):
         # Send a signal to the supervisor only, not the process group or an
         # external service manager. It must own shutdown of its actual children.
