@@ -603,9 +603,18 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 		doctorCmd.Stdin = bytes.NewReader(doctorJSON)
 		native, err = doctorCmd.Output()
 		must(err)
-		var cliDoctor controller.DoctorReport
+		// The CLI emits the native JSON contract; its polymorphic runtime
+		// observation is intentionally not decoded into a Go interface.
+		var cliDoctor struct {
+			Expectation evidence.RuntimeExpectation
+			Probes      controller.ProbePage
+			LocalState  string
+			Runtime     struct {
+				Candidate struct{ Observation evidence.ManagedLinkEvidence }
+			}
+		}
 		must(json.Unmarshal(native, &cliDoctor))
-		if cliDoctor.Expectation.SpecSHA256 != dep.SpecSHA256 || len(cliDoctor.Probes.Items) != 2 {
+		if cliDoctor.Expectation.SpecSHA256 != dep.SpecSHA256 || len(cliDoctor.Probes.Items) != 2 || cliDoctor.LocalState != "local_not_ready" || cliDoctor.Runtime.Candidate.Observation.Resource != link.Key() {
 			t.Fatal("CLI doctor identity", cliDoctor)
 		}
 		check(filepath.Join(root, "denied.sock"), "", "ops.api", "denied", "request_rejected", 403, "probes")
