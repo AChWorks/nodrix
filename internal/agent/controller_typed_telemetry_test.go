@@ -30,8 +30,8 @@ func testTypedTelemetryHistory(t *testing.T, ctx context.Context, s *controller.
 	if err := b.sync.scheduledCycle(ctx); err != nil {
 		t.Fatal(err)
 	}
-	advertised := b.sync.telemetryKinds.Load()
-	if advertised == nil || !slices.Equal(*advertised, protocol.TelemetryKinds()) {
+	advertised := b.sync.telemetryCapabilities.Load()
+	if advertised == nil || !slices.Equal(advertised.kinds, protocol.TelemetryKinds()) || !slices.Equal(advertised.features, protocol.TelemetryFeatures()) {
 		t.Fatal("actual poll capability missing", advertised)
 	}
 	j, linkSpec, bh, _ := typedTelemetryJournal(t, b.id)

@@ -182,6 +182,14 @@ func (p NativeProbeSpec) Validate() error {
 	}
 	return nil
 }
+
+// A legacy probe decoder understands only a singular STL/Backhaul
+// dependency. Additional bindings change the canonical digest; a
+// singular directed route is also outside its validation contract.
+func (p NativeProbeSpec) UsesExtendedDependencies() bool {
+	return len(p.Dependencies) > 0 || (p.Dependency != nil && TelemetryKind(p.Dependency.Resource) == TelemetryRoute)
+}
+
 func (p NativeProbeSpec) Resource() string { return TelemetryProbePrefix + p.ID }
 func (p NativeProbeSpec) Revision() string {
 	raw, _ := json.Marshal(p)

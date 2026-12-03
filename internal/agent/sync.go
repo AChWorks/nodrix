@@ -37,16 +37,16 @@ type Syncer struct {
 	telemetryAllowed atomic.Bool
 	// Advisory peer capabilities from the authenticated poll. A missing
 	// advertisement is not a new admission rule or a version lock.
-	telemetryKinds       atomic.Pointer[[]string]
-	peerProbeControl     bool
-	peerProbeCatalog     bool
-	catalogReady         chan probeCatalogTicket
-	catalogTicket        probeCatalogTicket
-	catalogProof         atomic.Pointer[probeCatalogProof]
-	probeReceiptDeferred bool
-	measureMu            sync.Mutex
-	measureWG            sync.WaitGroup
-	measurements         map[string]activeMeasurement
+	telemetryCapabilities atomic.Pointer[telemetryPeerCapabilities]
+	peerProbeControl      bool
+	peerProbeCatalog      bool
+	catalogReady          chan probeCatalogTicket
+	catalogTicket         probeCatalogTicket
+	catalogProof          atomic.Pointer[probeCatalogProof]
+	probeReceiptDeferred  bool
+	measureMu             sync.Mutex
+	measureWG             sync.WaitGroup
+	measurements          map[string]activeMeasurement
 }
 
 func NewSyncer(j *Journal, c SyncConfig) (*Syncer, error) {
@@ -261,7 +261,7 @@ func (s *Syncer) cycle(ctx context.Context) error {
 	if p.Version != protocol.Version || p.Epoch != s.j.epoch || p.WriterGeneration != s.j.writerGeneration {
 		return diagnostic.Known("controller.poll.verify_identity", "identity_mismatch", errors.New("controller poll identity mismatch"))
 	}
-	s.telemetryKinds.Store(&p.TelemetryKinds)
+	s.telemetryCapabilities.Store(&telemetryPeerCapabilities{p.TelemetryKinds, p.TelemetryFeatures})
 	if report.ProbeCatalog && p.ProbeCatalogSequence > 0 {
 		s.catalogTicket = probeCatalogTicket{p.ProbeCatalogSequence, p.ProbeCatalogDigest}
 	}

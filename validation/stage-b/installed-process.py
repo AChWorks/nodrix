@@ -9,6 +9,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import shutil
@@ -374,13 +375,14 @@ def fixture(life, upgrade_from=None, baseline_sha256=None):
             assert sequences == list(range(1, sequences[-1] + 1)), "unexpected retained sequence gap"
             return len(identities)
 
-        def remote_get(node, route, expected):
+        def remote_get(node, route, expected, method="GET", body=None):
             context = ssl.create_default_context(cafile=str(ca))
             if node:
                 context.load_cert_chain(certs[node]["cert"], certs[node]["key"])
             conn = http.client.HTTPSConnection("127.0.0.1", port, timeout=2, context=context)
             try:
-                conn.request("GET", route)
+                conn.request(method, route, body=None if body is None else json.dumps(body),
+                             headers={"Content-Type": "application/json"})
                 res = conn.getresponse()
                 raw = res.read()
                 if expected is None:
@@ -704,6 +706,150 @@ OR s.retained_head_sha256 IS DISTINCT FROM o.payload_sha256"""))
                             assert v["outcome"] == "success" and v["spec"]["dependencies"] == managed["spec"]["dependencies"]
                             return row
                 retained = wait("native scheduled composed observation", measured)
+
+                # Exercise the ordinary Controller downgrade AFTER the
+                # extended shape is already retained and another exact
+                # composed observation has been queued while disconnected.
+                # No test-only queue mutation or digest rewriting.
+                def advertised(node):
+                    version = remote_get(node, "/v1/session", 200)["version"]
+                    return remote_get(node, "/v1/poll", 200, method="POST", body={
+                        "version": version, "node": node, "epoch": EPOCH, "configured_adapters": []})
+
+                current = advertised(b)
+                assert "probe" in current["telemetry_kinds"]
+                assert "probe_dependencies" in current["telemetry_features"]
+
+                def queued_composed():
+                    path = root / f"{a}.db.telemetry"
+                    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+                        db.execute("BEGIN")
+                        stream, last, dropped = db.execute(
+                            "SELECT stream,last_sequence,dropped FROM telemetry_identity").fetchone()
+                        rows = dict(db.execute("SELECT seq,payload FROM telemetry_outbox ORDER BY seq"))
+                        assert dropped == 0
+                        for seq, raw in rows.items():
+                            v = json.loads(raw)
+                            if v["resource"] != "probe:"+probe_id or not v["spec"].get("dependencies"):
+                                continue
+                            later = next(((n, data) for n, data in rows.items()
+                                          if n > seq and json.loads(data)["resource"] == "node:resources"), None)
+                            if later:
+                                return stream, seq, raw, later, rows
+
+                def pending_publication(path):
+                    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+                        row = db.execute("SELECT publication,conflicted_at FROM telemetry_delivery").fetchone()
+                        if row:
+                            assert row[1] is None, "compatibility rejection became conflict latch"
+                            return row[0]
+
+                def frontier():
+                    return next(v for v in request(controller_socket, f"/v1/nodes/{a}/telemetry/streams")["streams"]
+                                if v["stream"] == pending_stream)
+
+                def log_after(name, offset):
+                    return (root / f"{name}.log").read_bytes()[offset:].decode(errors="replace")
+
+                stop("controller")
+                pending_stream, head_seq, head_raw, successor, queued_rows = wait(
+                    "offline composed head and compatible successor", queued_composed)
+                successor_seq, successor_raw = successor
+                head_sha = sha(head_raw)
+                agent_offset = (root / f"{a}.log").stat().st_size
+                controller_offset = (root / "controller.log").stat().st_size
+                start("controller", "controller", baseline)
+                wait("old controller ready with extended history", lambda: controller_socket.exists())
+                old = advertised(b)
+                assert "probe" in old["telemetry_kinds"] and "probe_dependencies" not in old.get("telemetry_features", [])
+                # The earlier retained extended observation remains
+                # byte-for-byte available via raw history; the old typed
+                # reader cannot decode it and must not report success.
+                request(controller_socket, f"/v1/nodes/{a}/probes/{probe_id}", expected=422)
+                assert retained in history(a, resource="probe:"+probe_id)
+
+                def diagnosed(offset):
+                    for line in log_after(a, offset).splitlines():
+                        if ("advertised probe=true, did not advertise probe_dependencies" in line
+                                and f"sequence {head_seq}:" in line and head_sha in line
+                                and "exact FIFO snapshot retained" in line and "status=422" in line):
+                            match = re.search(r"request_id=([0-9a-f]{32})", line)
+                            if match:
+                                return match.group(1)
+                rejected_id = wait("actual same-kind rejection diagnostic", lambda: diagnosed(agent_offset))
+                assert any(rejected_id in line and "status=422" in line and
+                           "stage=telemetry.validate_observation" in line and "/v1/telemetry" in line
+                           for line in log_after("controller", controller_offset).splitlines())
+                pending_path = root / f"{a}.db.telemetry"
+                exact_pending = pending_publication(pending_path)
+                assert exact_pending
+                pending = json.loads(exact_pending)
+                assert pending["stream"] == pending_stream and pending["sequence"] == head_seq
+                assert pending["payload_sha256"] == head_sha and pending["observation"] == json.loads(head_raw)
+                blocked_frontier = frontier()
+                assert blocked_frontier["accepted_sequence"] == head_seq-1 and blocked_frontier["dropped"] == 0
+                old_sibling_seen = inventory(b)["last_seen"]
+                sibling_before = len(history(b))
+                seen = inventory(a)["last_seen"]
+                wait("blocked node management continuity", lambda: inventory(a)["last_seen"] > seen)
+                wait("sibling management and telemetry continuity", lambda:
+                     inventory(b)["last_seen"] > old_sibling_seen and len(history(b)) > sibling_before)
+                assert frontier() == blocked_frontier and pending_publication(pending_path) == exact_pending
+                assert any(seq == successor_seq and digest == sha(successor_raw)
+                           for seq, digest in spool(a)[3].items())
+                assert not any(r["sequence"] == successor_seq for r in history(a, stream=pending_stream))
+
+                # Preserve the exact prepared attempt through Agent
+                # restart and the existing offline backup mechanism.
+                stop(a)
+                archived = root / "rollback-pending-node"
+                checked_run(str(binary), "recovery", "node", "backup", "-config",
+                            str(root / f"{a}.json"), "-artifact", str(archived))
+                assert pending_publication(archived / "journal.db.telemetry") == exact_pending
+                restart_offset = (root / f"{a}.log").stat().st_size
+                start(a, "agent", binary)
+                wait("same durable rejection after restart", lambda: diagnosed(restart_offset))
+                assert pending_publication(pending_path) == exact_pending
+                assert frontier() == blocked_frontier and spool(a)[2] == 0
+                print("MIXED_VERSION_EXTENDED_PROBE_REJECTION_PASS", json.dumps({
+                    "stream": pending_stream, "sequence": head_seq, "sha256": head_sha,
+                    "compatible_successor": successor_seq, "accepted_frontier": blocked_frontier["accepted_sequence"],
+                    "old_advertised_probe": True, "old_advertised_feature": False,
+                    "status": 422, "request_id": rejected_id, "old_typed_read_status": 422,
+                    "raw_retained_unchanged": True, "management_and_sibling": True,
+                    "backup_and_restart_exact_pending": True}), flush=True)
+
+                stop("controller")
+                start("controller", "controller", binary)
+                wait("compatible controller returns", lambda: controller_socket.exists())
+                def all_exact():
+                    got = {r["sequence"]: r for resource in ("probe:"+probe_id, "node:resources")
+                           for r in history(a, stream=pending_stream, resource=resource)}
+                    for seq, raw in queued_rows.items():
+                        r = got.get(seq)
+                        if not r:
+                            return False
+                        assert r["payload_sha256"] == sha(raw) and base64.b64decode(r["payload_base64"]) == raw
+                    return True
+                wait("exact mixed FIFO drain", all_exact)
+                def acknowledged():
+                    with closing(sqlite3.connect(pending_path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+                        db.execute("BEGIN")
+                        rows = {seq for (seq,) in db.execute("SELECT seq FROM telemetry_outbox")}
+                        for (raw,) in db.execute("SELECT publication FROM telemetry_delivery"):
+                            rows.add(json.loads(raw)["sequence"])
+                        return not rows.intersection(queued_rows)
+                wait("exact local ACK cleanup", acknowledged)
+                assert frontier()["accepted_sequence"] >= max(queued_rows) and frontier()["dropped"] == 0
+                assert spool(a)[0] == pending_stream and spool(a)[2] == 0
+                assert retained in history(a, resource="probe:"+probe_id)
+                request(controller_socket, f"/v1/nodes/{a}/probes/{probe_id}")
+                print("MIXED_VERSION_EXTENDED_PROBE_RECOVERY_PASS", json.dumps({
+                    "stream": pending_stream, "sequence": head_seq, "sha256": head_sha,
+                    "exact_queued_rows": len(queued_rows), "compatible_successor": successor_seq,
+                    "accepted_frontier": frontier()["accepted_sequence"], "dropped": 0,
+                    "retained_first_receipt_unchanged": True, "typed_reader_recovered": True}), flush=True)
+
                 managed["paused"] = True
                 enqueue_probe("installed-probe-pause", "ensure", managed, revision)
                 revision = terminal_probe("installed-probe-pause")["receipt"]["probe_revision"]

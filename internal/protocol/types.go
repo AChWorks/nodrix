@@ -521,6 +521,7 @@ type PollResult struct {
 	ProbeCatalogSequence int64     `json:"probe_catalog_sequence,omitempty"`
 	ProbeCatalogDigest   string    `json:"probe_catalog_digest,omitempty"`
 	TelemetryKinds       []string  `json:"telemetry_kinds,omitempty"`
+	TelemetryFeatures    []string  `json:"telemetry_features,omitempty"`
 	// Optional advisory causal anchor from this authenticated Controller.
 	// It is neither a credential nor a prerequisite for telemetry.
 	SourceAnchor SourceAnchor `json:"source_anchor,omitempty"`

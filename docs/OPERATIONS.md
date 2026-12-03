@@ -112,9 +112,59 @@ intervals and suitable concurrency (default one); the scheduler uses an
 oldest-due heap and never overlaps scheduled acquisitions of the same probe.
 It shares the existing collector, spool, authenticated publication, exact
 ACK, and retention. A slow probe does not block native management. Without
-the optional section, no such traffic is generated. Confirm the receiving
-Controller supports the advertised `probe` telemetry kind before enabling it;
-older receivers may reject a new record at the FIFO head.
+the optional section, no such traffic is generated.
+
+**Wire compatibility and ordinary Controller rollback.** The authenticated
+poll advertises `telemetry_kinds` and optional `telemetry_features`.
+`probe` alone establishes only kind-level support. The
+`probe_dependencies` feature advertises typed support for nonempty
+`spec.dependencies` and directed route dependencies, including a singular
+route dependency. Legacy singular STL/Backhaul definitions keep their wire
+identity. The extended canonical spec digest and full original observation
+must not be rewritten for an older receiver. These advertisements are
+advisory: actual admission and exact ACK remain authoritative; a missing
+hint does not disable local acquisition or prevent sending to a working peer.
+
+Upgrade the receiving Controller before relying on extended observations.
+Ordinary Controller downgrade after their activation is **not transparent**:
+the older probe decoder can reject the exact observation with HTTP 422,
+even though it advertises `probe`. Older typed retained readers (including
+Probe detail and consumers selecting that shape) may also fail on already
+retained observations; raw history and digest remain readable. Pausing
+future acquisitions does not remove already pending or retained shapes.
+No upgrade is forced and no incompatible evidence is transformed.
+
+After a valid extended observation receives HTTP 422 and the last
+authenticated poll lacks the feature, the Agent reports the missing
+shape capability, actual HTTP status/request ID, exact stream, sequence
+and digest, and keeps the existing durable in-flight snapshot. It is not
+a conflict latch; retries continue during normal management idle windows.
+The same FIFO stream cannot advance other observations behind that head
+until an exact ACK; independent management, local acquisition and other
+Agents continue. The existing configured buffer budget can still evict
+ordinary queued records during a prolonged interruption; cumulative
+`dropped` counts local capacity eviction (not proof of remote loss).
+The one prepared snapshot survives ordinary queue eviction and restart.
+No new quota, automatic discard, fabricated ACK or sequence change.
+
+Recovery: preserve the Controller database and the Agent journal/spool
+(including its pending snapshot). Inspect the Agent delivery warning and
+Controller request ID, node stream status/accepted frontier, and
+configured buffer accounting. If needed, stop only the affected Agent
+normally and use the existing offline `nodrix recovery node backup
+-config /absolute/agent.json -artifact /private/new-directory` before
+any deliberate state replacement; take a native Controller backup as
+appropriate. Restore a compatible Controller executable against the
+same authorized writer/database/epoch, not a stale database snapshot.
+Resume normal Agent synchronization and verify the exact pending
+sequence/digest in raw history, accepted frontier, and subsequent queue
+drain; confirm the typed reader is available. Use the existing explicit
+reconciliation path for a real identity conflict, not routine downgrade.
+Assess any actual capacity eviction; no recovery procedure can recreate
+unretained observations. If rollback must remain in place, plan for this
+known unsupported extended-shape boundary and loss risk; keep the data
+and use a compatible reader/receiver for recovery. Local scheduling
+controls and the existing buffer budget remain operator choices.
 
 Kinds: ICMP (system ping or optional absolute `ping_binary`), TCP connect,
 TLS with system trust and hostname verification, HTTP/HTTPS expected status

@@ -117,3 +117,13 @@ func TelemetryKind(resource string) string {
 func TelemetryKinds() []string {
 	return []string{TelemetrySTL, TelemetryBackhaul, TelemetryNode, TelemetryRoute, TelemetryCapabilities, TelemetryProbe}
 }
+
+// Telemetry features refine kind-level intake capability. They are
+// advisory advertisements, not new envelope versions or admission gates.
+// probe_dependencies covers the additional dependency array and directed
+// route dependencies (including a singular route dependency).
+const TelemetryFeatureProbeDependencies = "probe_dependencies"
+
+func TelemetryFeatures() []string {
+	return []string{TelemetryFeatureProbeDependencies}
+}
