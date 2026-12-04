@@ -29,6 +29,8 @@ var ErrConflict = errors.New("operation identity or resource authority conflict"
 
 type Store struct {
 	db               *pgxpool.Pool
+	alertDB          *pgxpool.Pool
+	alertSlots       chan struct{}
 	epoch            string
 	writerGeneration string
 	sourceClock      *sourceClock
@@ -59,6 +61,22 @@ func OpenWithWriterKey(ctx context.Context, dsn, epoch, key string) (*Store, err
 		return nil, diagnostic.Wrap("controller.database.migrate", e)
 	}
 	s.sourceClock = s.openSourceClock(ctx)
+	// Provider IO holds a transaction to fence external effects. Budget
+	// these invocations against actual pool capacity, leaving management
+	// headroom even when all notification workers are busy. A single-
+	// connection management pool needs a separate lazy connection for
+	// provider IO; failure to acquire it leaves delivery unclaimed.
+	s.alertDB = p
+	s.alertSlots = make(chan struct{}, max(1, int(cfg.MaxConns)-1))
+	if cfg.MaxConns == 1 {
+		delivery := cfg.Copy()
+		delivery.MinConns, delivery.MinIdleConns = 0, 0
+		s.alertDB, e = pgxpool.NewWithConfig(ctx, delivery)
+		if e != nil {
+			p.Close()
+			return nil, diagnostic.Wrap("controller.database.open_alert_pool", e)
+		}
+	}
 	return s, nil
 }
 
@@ -68,7 +86,12 @@ func SupportsControllerSchema(version int) bool {
 	return version == 1 || version == 2
 }
 
-func (s *Store) Close() { s.db.Close() }
+func (s *Store) Close() {
+	if s.alertDB != nil && s.alertDB != s.db {
+		s.alertDB.Close()
+	}
+	s.db.Close()
+}
 func (s *Store) migrate(ctx context.Context, key string) error {
 	tx, e := s.db.Begin(ctx)
 	if e != nil {

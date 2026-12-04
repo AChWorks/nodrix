@@ -11,6 +11,7 @@ import (
 
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
@@ -236,9 +237,18 @@ func testDurableRecoveryExecutionMTLS(t *testing.T, ctx context.Context, s *cont
 	if reply := poll(a, nil, false); len(reply.Commands) != 0 {
 		t.Fatal("legacy received recovery plan", reply.Commands)
 	}
-	for _, n := range nodes {
-		cycle(n)
+	// The real authenticated poll returns a valid recovery-bound route
+	// prepare; inject semantically malformed siblings only in this test's
+	// response wrapper. A separate ordinary command must also progress.
+	independent := a.command("durable-malformed-independent", "ensure", 0)
+	must(s.Enqueue(ctx, independent, "fixture-owner"))
+	testMalformedNegotiatedRoutePoll(t, ctx, a, true)
+	independentJob, e := s.Job(ctx, independent.ID)
+	must(e)
+	if independentJob.State != "verified" {
+		t.Fatal("valid independent command did not progress", independentJob.State)
 	}
+	cycle(b)
 	other := req
 	other.Policy.ID = "durable-other-policy"
 	other.Plan.ID = "durable-overlapping-scope"
@@ -299,6 +309,83 @@ func testDurableRecoveryExecutionMTLS(t *testing.T, ctx context.Context, s *cont
 	if _, e = reopened.CompleteRecoveryRoute(ctx, p.ID, plan.ID, []string{guardRun.ID}); !errors.Is(e, controller.ErrConflict) {
 		t.Fatal("pre-effect payload advanced active binding", e)
 	}
+	// A competing managed slot can take FIB precedence while explicitly
+	// bound payload on the old guard still succeeds. Neither queued nor
+	// completed competing effects may be ignored by completion.
+	competitor := fixtureBinding("durable-competitor", "lnk_33333333333333333333333333333333", 50)
+	competitor.Route.Source, competitor.Route.Destination = plan.Directions[0].Primary.Route.Source, plan.Directions[0].Primary.Route.Destination
+	competing := cmd("durable-competing-slot", "ensure", competitor, 0)
+	competing.Node = a.id
+	must(s.Enqueue(ctx, competing, "fixture-owner"))
+	if _, e = reopened.CompleteRecoveryRoute(ctx, p.ID, plan.ID, []string{guardRun.ID}); !errors.Is(e, controller.ErrConflict) || diagnostic.Describe(e).Stage != "recovery.completion.competing_effect_unresolved" {
+		t.Fatal("queued competing effect did not invalidate completion", e)
+	}
+	// A distinct destination remains operable during unresolved recovery.
+	independentRoute := fixtureBinding("durable-independent-route", "lnk_33333333333333333333333333333333", 50)
+	independentRoute.Route.Source, independentRoute.Route.Destination = competitor.Route.Source, "192.0.2.99"
+	independentCommand := cmd("durable-independent-destination", "ensure", independentRoute, 0)
+	independentCommand.Node = a.id
+	must(s.Enqueue(ctx, independentCommand, "fixture-owner"))
+	cycle(a)
+	for _, c := range []protocol.Command{competing, independentCommand} {
+		j, err := s.Job(ctx, c.ID)
+		must(err)
+		if j.State != "verified" {
+			t.Fatal("fixture route operation did not progress", c.ID, j.State)
+		}
+	}
+	stale := guardRun
+	stale.ID = "durable-guard-competing-payload"
+	measure(stale)
+	if _, e = reopened.CompleteRecoveryRoute(ctx, p.ID, plan.ID, []string{stale.ID}); !errors.Is(e, controller.ErrConflict) || diagnostic.Describe(e).Stage != "recovery.completion.selection_recheck_required" {
+		t.Fatal("positive bound payload ignored superseding FIB effect", e)
+	}
+	var seq int64
+	publishSelection := func(state string) {
+		t.Helper()
+		cycle(a) // exact authenticated source anchor after checkpoint
+		anchor := a.j.sourceAnchor.Load()
+		if anchor == nil || *anchor == "" {
+			t.Fatal("missing native observation source anchor")
+		}
+		resource := plan.Directions[0].Standby
+		metric := resource.Route.Metric
+		fence := plan.Directions[0].StandbyFence
+		raw, err := json.Marshal(resource)
+		must(err)
+		now := time.Now().UTC()
+		device := "ipip-fixture"
+		if state != "selected" {
+			device = "competing-fixture"
+		}
+		sample := evidence.ManagedRouteEvidence{Node: a.id, Epoch: a.j.epoch, Resource: resource.Key(), Route: resource.Route, Fence: &fence, SpecSHA256: protocol.Digest(raw), SourceAnchor: *anchor, RuntimeOrder: protocol.RuntimeOrder{Series: "durable-native-selection", Sequence: uint64(seq + 1)}, StartedAt: now, ObservedAt: now, PeerState: "unmeasured",
+			Reading: &engine.NativeRouteEvidence{SlotState: "verified", ExpectedDevice: "ipip-fixture", Selection: &engine.RouteSelection{Source: resource.Route.Source, Destination: resource.Route.Destination, UID: 0, Context: engine.LocalIPv4FIBContext, State: state, Device: device, Table: "254", Metric: metric}}}
+		raw, err = json.Marshal(sample)
+		must(err)
+		seq++
+		pub := protocol.TelemetryPublication{TelemetryPosition: protocol.TelemetryPosition{Version: protocol.Version, Node: a.id, Epoch: a.j.epoch, Stream: "durable-native-selection", Sequence: seq, LastSequence: seq, PayloadSHA256: protocol.Digest(raw)}, Observation: raw}
+		var ack protocol.TelemetryPosition
+		must(a.sync.request(ctx, "POST", "/v1/telemetry", pub, &ack))
+		if ack != pub.TelemetryPosition {
+			t.Fatal("native selection publication not acknowledged")
+		}
+	}
+	publishSelection("different")
+	if _, e = reopened.CompleteRecoveryRoute(ctx, p.ID, plan.ID, []string{stale.ID}); !errors.Is(e, controller.ErrConflict) || diagnostic.Describe(e).Stage != "recovery.completion.selection_unqualified" {
+		t.Fatal("conflicting current selection accepted", e)
+	}
+	// Manual reconciliation remains available. A second managed change
+	// invalidates the checkpoint; neither old FIB nor old run can be reused.
+	competing.ID, competing.Action = "durable-remove-competing-slot", "remove"
+	must(s.Enqueue(ctx, competing, "fixture-owner"))
+	cycle(a)
+	if _, e = reopened.CompleteRecoveryRoute(ctx, p.ID, plan.ID, []string{stale.ID}); !errors.Is(e, controller.ErrConflict) || diagnostic.Describe(e).Stage != "recovery.completion.selection_recheck_required" {
+		t.Fatal("changed effect history retained old checkpoint", e)
+	}
+	publishSelection("selected")
+	if _, e = reopened.CompleteRecoveryRoute(ctx, p.ID, plan.ID, []string{stale.ID}); !errors.Is(e, controller.ErrConflict) || diagnostic.Describe(e).Stage != "recovery.completion.payload_precedes_selection_checkpoint" {
+		t.Fatal("old payload reused after fresh selection", e)
+	}
 	post := guardRun
 	post.ID = "durable-guard-after"
 	measure(post)
@@ -313,8 +400,8 @@ func testDurableRecoveryExecutionMTLS(t *testing.T, ctx context.Context, s *cont
 	}
 	v, e = reopened.CompleteRecoveryRoute(ctx, p.ID, plan.ID, []string{post.ID})
 	must(e)
-	if v.State != "payload_verified" || v.Completion == nil || v.Completion.SelectedID != "guard" {
-		t.Fatal(v.State)
+	if v.State != "payload_verified" || v.Completion == nil || v.Completion.SelectedID != "guard" || len(v.Completion.SelectionProofs) != 1 {
+		t.Fatal(v.State, v.Completion)
 	}
 	v, e = s.CompleteRecoveryRoute(ctx, p.ID, plan.ID, []string{post.ID})
 	must(e)
@@ -324,5 +411,5 @@ func testDurableRecoveryExecutionMTLS(t *testing.T, ctx context.Context, s *cont
 	if _, e = s.PrepareRecoveryRoute(ctx, second); !errors.Is(e, controller.ErrConflict) {
 		t.Fatal("old active binding reused", e)
 	}
-	t.Log("DURABLE_RECOVERY_ROUTE_MTLS_PASS exact decision/preparation, negotiated legacy deferral, atomic effects, lost ACK/reopen, pending peer, stale payload rejection and committed binding; synthetic adapter/observations")
+	t.Log("DURABLE_RECOVERY_ROUTE_MTLS_PASS exact decision/preparation, negotiated legacy deferral, atomic effects, lost ACK/reopen, pending peer, stale payload rejection, competing destination pending/resolved, causal native selection and fresh payload reconciliation, committed binding; synthetic adapter/observations")
 }

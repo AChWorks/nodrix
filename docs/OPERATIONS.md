@@ -1221,7 +1221,12 @@ For example:
 Suppressed obligations are retained with status and not automatically
 replayed. Deferred obligations wait until the applicable window ends;
 overlapping suppression takes precedence and the latest active
-deferral end is used. Dispatch rechecks current routing and windows.
+deferral end is used. Dispatch rechecks current routing and windows at
+the actual invocation boundary using the database clock, after acquiring
+the invocation connection, recipient lock and committed evidence. If a
+window starts after durable claim but before invocation, the attempt
+records `not_started` and the obligation is suppressed or deferred
+accordingly, without an external call.
 A channel's `paused` flag stops automatic sending without dropping
 new selected obligations; disabling the section stops new admissions
 and automatic delivery. Removing a matching route holds affected
@@ -1237,6 +1242,15 @@ sequence is recorded as the admission watermark. No existing
 historical interval or sampled decision is scanned for replay, and
 manual `probe-health-evaluate` never queues a notification. This
 is scoped probe response evidence, not a global target-down verdict.
+Notification invocation capacity is derived from the actual Controller
+connection pool: provider IO retains a fenced transaction, while at
+least one shared connection remains available to management. A
+single-connection management pool uses a separate lazy delivery
+connection; inability to acquire delivery capacity leaves obligations
+unclaimed. Busy recipients do not hold connections waiting for another
+provider invocation. These are runtime resource budgets, not limits on
+configured channels, recipients or delivery history.
+
 The independent outbox and per-attempt ledger are necessary external
 effect records; they do not duplicate raw measurements. Full and
 compact native backups retain them. Restore staging clears archived

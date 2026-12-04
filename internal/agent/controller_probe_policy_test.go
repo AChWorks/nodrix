@@ -3,6 +3,8 @@ package agent
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"net"
@@ -23,7 +25,7 @@ import (
 // A real Agent scheduler, real HTTP response, durable SQLite spool and
 // authenticated PostgreSQL intake. The policy worker consumes the same
 // evidence without running probes itself.
-func testSampledProbePolicyMTLS(t *testing.T, ctx context.Context, s *controller.Store, b *fixtureNode) {
+func testSampledProbePolicyMTLS(t *testing.T, ctx context.Context, s *controller.Store, b *fixtureNode, cert tls.Certificate, pool *x509.CertPool) {
 	t.Helper()
 	var status atomic.Int64
 	var calls atomic.Int64
@@ -268,6 +270,7 @@ func testSampledProbePolicyMTLS(t *testing.T, ctx context.Context, s *controller
 		t.Fatal("stopped worker advanced", v)
 	}
 	testAlertingMTLS(t, ctx, s, reopened, p, collect)
+	testAlertInvocationIsolation(t, ctx, b, p, collect, cert, pool)
 	// Scoped raw pruning must preserve sampled decision history.
 	db, err := pgx.Connect(ctx, os.Getenv("NODRIX_TEST_PG_DSN"))
 	if err != nil {

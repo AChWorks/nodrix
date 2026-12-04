@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -29,6 +30,7 @@ type fixtureFaultTransport struct {
 	base                                http.RoundTripper
 	offline, loseReceipt, loseTelemetry bool
 	lost                                int
+	pollTransform                       func(*protocol.PollResult)
 }
 
 func (f *fixtureFaultTransport) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -36,6 +38,21 @@ func (f *fixtureFaultTransport) RoundTrip(r *http.Request) (*http.Response, erro
 		return nil, errors.New("fixture management partition")
 	}
 	resp, err := f.base.RoundTrip(r)
+	if err == nil && f.pollTransform != nil && r.Method == http.MethodPost && r.URL.Path == "/v1/poll" && resp.StatusCode == http.StatusOK {
+		var result protocol.PollResult
+		decodeErr := json.NewDecoder(resp.Body).Decode(&result)
+		resp.Body.Close()
+		if decodeErr != nil {
+			return nil, decodeErr
+		}
+		f.pollTransform(&result)
+		raw, encodeErr := json.Marshal(result)
+		if encodeErr != nil {
+			return nil, encodeErr
+		}
+		resp.Body = io.NopCloser(bytes.NewReader(raw))
+		resp.ContentLength = int64(len(raw))
+	}
 	if err == nil && (f.loseReceipt && r.URL.Path == "/v1/receipt" || f.loseTelemetry && r.URL.Path == "/v1/telemetry") && r.Method == http.MethodPost && resp.StatusCode == http.StatusOK {
 		_, readErr := io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
@@ -429,7 +446,7 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 		testConfiguredProbeHealthSet(t, ctx, s, newNode("health-node-a", "192.0.2.51", 20, true), newNode("health-node-b", "192.0.2.52", 21, true))
 	})
 	t.Run("sampled_probe_health_policy", func(t *testing.T) {
-		testSampledProbePolicyMTLS(t, ctx, s, newNode("sampled-health-node", "192.0.2.53", 22, true))
+		testSampledProbePolicyMTLS(t, ctx, s, newNode("sampled-health-node", "192.0.2.53", 22, true), serverCert, pool)
 	})
 	t.Run("service_monitoring", func(t *testing.T) {
 		testBackhaulMonitoring(t, ctx, s, newNode("monitor-node-a", "192.0.2.31", 8, true), newNode("monitor-node-b", "192.0.2.32", 9, true))

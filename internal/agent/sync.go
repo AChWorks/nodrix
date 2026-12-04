@@ -338,6 +338,13 @@ func (s *Syncer) cycle(ctx context.Context) error {
 	}
 	deferredNative, deferredRepair, deferredRoute := false, false, false
 	for _, c := range p.Commands {
+		// Decode success is not semantic validation. Reject malformed
+		// negotiated route commands before reading their typed fields;
+		// the journal must never receive an invalid effect or receipt.
+		if c.IsRouteTransition() && c.Validate() != nil {
+			slog.WarnContext(ctx, "invalid remote route command", "node", s.j.node, "operation", c.ID)
+			continue
+		}
 		if c.IsRouteTransition() && (!s.peerRouteTransition || c.RouteTransition.RecoverySHA256 != "" && !s.peerRouteRecovery) {
 			if !deferredRoute && !s.routeTransitionDeferred {
 				slog.WarnContext(ctx, "route transition deferred; compatible Controller required", "node", s.j.node, "operation", c.ID)

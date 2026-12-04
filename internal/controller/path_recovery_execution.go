@@ -40,10 +40,11 @@ type recoveryRouteSubmission struct {
 	Decision          recoveryDecisionReference
 }
 type recoveryRouteCompletion struct {
-	SelectedID     string
-	RunIDs         []string
-	EvidenceSHA256 string
-	VerifiedAt     time.Time
+	SelectedID      string
+	RunIDs          []string
+	EvidenceSHA256  string
+	VerifiedAt      time.Time
+	SelectionProofs []recoverySelectionProof `json:",omitempty"`
 }
 type RecoveryRouteAttempt struct {
 	Anchor     recoveryRouteAnchor
@@ -242,7 +243,11 @@ func (s *Store) verifyRecoveryPreparedPayload(ctx context.Context, tx pgx.Tx, p 
 	return nil
 }
 func (s *Store) recoveryRouteTx(ctx context.Context, scope string) (pgx.Tx, time.Time, error) {
-	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	return s.recoveryRouteTxWithIsolation(ctx, scope, pgx.Serializable)
+}
+
+func (s *Store) recoveryRouteTxWithIsolation(ctx context.Context, scope string, isolation pgx.TxIsoLevel) (pgx.Tx, time.Time, error) {
+	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: isolation})
 	if err != nil {
 		return nil, time.Time{}, err
 	}
@@ -480,7 +485,10 @@ func (s *Store) CompleteRecoveryRoute(ctx context.Context, scope, planID string,
 	if !protocol.ValidID(scope) {
 		return RecoveryRouteAttempt{}, routePlanConflict("recovery.scope")
 	}
-	tx, at, err := s.recoveryRouteTx(ctx, scope)
+	// Lock the existing node writers before taking the current effect
+	// snapshot. A serializable snapshot taken before a contended row
+	// lock can miss an admission which committed while we waited.
+	tx, at, err := s.recoveryRouteTxWithIsolation(ctx, scope, pgx.ReadCommitted)
 	if err != nil {
 		return RecoveryRouteAttempt{}, err
 	}
@@ -504,6 +512,46 @@ func (s *Store) CompleteRecoveryRoute(ctx context.Context, scope, planID string,
 	selected := recoveryCandidate(p, v.Anchor.Decision.Selected.ID)
 	if selected == nil {
 		return v, routePlanConflict("recovery.completion.candidate")
+	}
+	// The selected workload endpoints own all of their dependencies.
+	// Serialize only this short verification/commit with existing managed
+	// node admission/receipt transactions, not the manual effects themselves.
+	locked := map[string]bool{}
+	for _, d := range selected.Path.Expected.Directions {
+		locked[d.Sender.Node], locked[d.Receiver.Node] = true, true
+	}
+	var nodes []string
+	for node := range locked {
+		nodes = append(nodes, node)
+	}
+	slices.Sort(nodes)
+	for _, node := range nodes {
+		if err = s.lockActiveNode(ctx, tx, node); err != nil {
+			return v, err
+		}
+	}
+	v, err = s.readRecoveryRouteAttempt(ctx, tx, scope)
+	if err != nil {
+		return v, err
+	}
+	if v.Route.State != "local_selection_verified" || v.Route.EffectResolution != "resolved" {
+		return v, routePlanConflict("recovery.completion.payload")
+	}
+	if err = tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&at); err != nil {
+		return v, err
+	}
+	selection, err := s.recoverySelectionBoundary(ctx, tx, at, v)
+	if err != nil {
+		return v, err
+	}
+	if selection.checkpointChanged {
+		// A known superseding effect is not resolved merely by another
+		// bound payload. Commit only the no-effect evidence checkpoint.
+		// Fresh native observation and a new selected run may now qualify.
+		if err = tx.Commit(ctx); err != nil {
+			return v, err
+		}
+		return v, routePlanConflict("recovery.completion.selection_recheck_required")
 	}
 	expected := selected.Path.Expected
 	expected.Directions = slices.Clone(expected.Directions)
@@ -537,6 +585,9 @@ func (s *Store) CompleteRecoveryRoute(ctx context.Context, scope, planID string,
 			return v, routePlanConflict("recovery.completion.payload")
 		}
 		run := *verified.Verification
+		if err = selection.checkRun(ctx, tx, run); err != nil {
+			return v, err
+		}
 		for _, j := range v.Route.Effects {
 			c, t := j.Command, j.Command.RouteTransition
 			for _, d := range expected.Directions {
@@ -555,7 +606,13 @@ func (s *Store) CompleteRecoveryRoute(ctx context.Context, scope, planID string,
 	if result.Candidates[0].State != "payload_qualified" {
 		return v, routePlanConflict("recovery.completion.quality")
 	}
-	complete := recoveryRouteCompletion{SelectedID: selected.Path.ID, RunIDs: slices.Clone(runIDs), EvidenceSHA256: recoveryDigest(result), VerifiedAt: at}
+	complete := recoveryRouteCompletion{SelectedID: selected.Path.ID, RunIDs: slices.Clone(runIDs), EvidenceSHA256: recoveryDigest(result), VerifiedAt: at, SelectionProofs: selection.proofs}
+	if len(selection.proofs) != 0 {
+		complete.EvidenceSHA256 = recoveryDigest(struct {
+			PayloadSHA256 string
+			Selection     []recoverySelectionProof
+		}{complete.EvidenceSHA256, selection.proofs})
+	}
 	raw, _ := json.Marshal(complete)
 	tag, err := tx.Exec(ctx, "UPDATE jobs SET recovery_completion=$2 WHERE id=$1 AND recovery_completion IS NULL", v.Route.Preparation[0].Command.ID, raw)
 	if err != nil {

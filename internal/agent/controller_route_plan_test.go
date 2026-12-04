@@ -99,9 +99,8 @@ func testRoutePlanMTLS(t *testing.T, ctx context.Context, s *controller.Store, a
 		if len(v.Effects) != 0 || v.PreparationSHA256 != "" {
 			t.Fatal("preparation admitted effects")
 		}
-		for _, n := range nodes {
-			cycle(n)
-		}
+		testMalformedNegotiatedRoutePoll(t, ctx, a, false)
+		cycle(b)
 		return read(id, "prepared")
 	}
 	p := controller.RoutePlan{ID: "route-pair-partial", Directions: directions}

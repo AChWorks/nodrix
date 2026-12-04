@@ -38,6 +38,9 @@ ALTER TABLE jobs ADD COLUMN IF NOT EXISTS cancel_requested boolean NOT NULL DEFA
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS recovery_attempt jsonb;
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS recovery_submission jsonb;
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS recovery_completion jsonb;
+-- A read-only requalification checkpoint, only after known competing
+-- managed route effects supersede the original native selection proof.
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS recovery_selection jsonb;
 CREATE INDEX IF NOT EXISTS jobs_recovery_scope ON jobs ((recovery_attempt->>'ScopeID'),seq DESC) WHERE recovery_attempt IS NOT NULL;
 CREATE INDEX IF NOT EXISTS jobs_recovery_plan ON jobs ((recovery_attempt->>'PlanID')) WHERE recovery_attempt IS NOT NULL;
 CREATE INDEX IF NOT EXISTS jobs_pending ON jobs(node,resource,seq) WHERE state IN ('queued','dispatched');

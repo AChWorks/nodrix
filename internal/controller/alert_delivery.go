@@ -10,6 +10,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type AlertDelivery struct {
@@ -221,14 +222,23 @@ type claimedAlert struct {
 
 // Commit an attempt intent before doing any provider IO. Concurrent
 // workers skip locked rows; never automatically reclaim a sending row.
-func (s *Store) claimAlert(ctx context.Context, r AlertRouting, d AlertDestination, targetID string) (v AlertDelivery, claim *claimedAlert, err error) {
-	tx, err := s.db.Begin(ctx)
+func (s *Store) claimAlert(ctx context.Context, conn *pgxpool.Conn, r AlertRouting, d AlertDestination, targetID string) (v AlertDelivery, claim *claimedAlert, err error) {
+	tx, err := conn.Begin(ctx)
 	if err != nil {
 		return v, nil, diagnostic.Wrap("alert.claim.begin", err)
 	}
 	defer tx.Rollback(ctx)
 	if err = s.alertWriter(ctx, tx); err != nil {
 		return v, nil, err
+	}
+	// Do not spend an invocation slot waiting behind another recipient
+	// attempt, or commit an intent that is already known to be blocked.
+	var available bool
+	if err = tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock(hashtextextended('nodrix-alert:'||$1,0))", d.Key).Scan(&available); err != nil {
+		return v, nil, diagnostic.Wrap("alert.claim.destination_lock", err)
+	}
+	if !available {
+		return v, nil, nil
 	}
 	var at time.Time
 	if err = tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&at); err != nil {
@@ -283,13 +293,13 @@ ORDER BY next_at,id FOR UPDATE SKIP LOCKED LIMIT 1`, s.writerGeneration, r.Activ
 // invocation is active. A deliberate manual reconciliation cannot race a
 // running attempt; if it wins before invocation, the token check prevents
 // the old worker from sending. The prior committed intent survives crash.
-func (s *Store) sendClaimedAlert(ctx context.Context, c claimedAlert, channel AlertChannel, backoff AlertBackoff, completionTimeout time.Duration) (v AlertDelivery, err error) {
+func (s *Store) sendClaimedAlert(ctx context.Context, conn *pgxpool.Conn, r AlertRouting, c claimedAlert, channel AlertChannel, backoff AlertBackoff, completionTimeout time.Duration) (v AlertDelivery, err error) {
 	v = c.Delivery
 	// A canceled generation can still record that invocation did not
 	// start, within the existing completion budget.
 	setup, stopSetup := context.WithTimeout(context.WithoutCancel(ctx), completionTimeout)
 	defer stopSetup()
-	tx, err := s.db.Begin(setup)
+	tx, err := conn.Begin(setup)
 	if err != nil {
 		return v, diagnostic.Wrap("alert.send.begin", err)
 	}
@@ -300,14 +310,15 @@ func (s *Store) sendClaimedAlert(ctx context.Context, c claimedAlert, channel Al
 	// Serialize invocations to the same configured recipient, even
 	// across Store processes. A prior explicit provider delay can have
 	// been recorded after this row's durable claim.
-	if _, err = tx.Exec(setup, "SELECT pg_advisory_xact_lock(hashtextextended('nodrix-alert:'||$1,0))", v.DestinationKey); err != nil {
+	var available bool
+	if err = tx.QueryRow(setup, "SELECT pg_try_advisory_xact_lock(hashtextextended('nodrix-alert:'||$1,0))", v.DestinationKey).Scan(&available); err != nil {
 		return v, diagnostic.Wrap("alert.send.destination_lock", err)
 	}
 	actual, err := scanAlertDelivery(tx.QueryRow(setup, "SELECT "+alertFields+" FROM alert_deliveries WHERE id=$1 FOR UPDATE", v.ID))
 	if err != nil {
 		return v, err
 	}
-	if actual.State != AlertSending || actual.Attempts != v.Attempts || actual.WriterGeneration != s.writerGeneration || actual.Activation != v.Activation || actual.DestinationKey != channel.Destination().Key || actual.Channel != channel.Destination().ID {
+	if actual.State != AlertSending || actual.Attempts != v.Attempts || actual.WriterGeneration != s.writerGeneration || actual.Activation != v.Activation || actual.Activation != r.Activation || actual.DestinationKey != channel.Destination().Key || actual.Channel != channel.Destination().ID {
 		return actual, diagnostic.Known("alert.send.intent", "conflict", ErrConflict)
 	}
 	var token string
@@ -338,14 +349,28 @@ WHERE t.policy_id=$1 AND t.revision=$2 AND t.domain_key=$3 AND t.sequence=$4`, m
 			return actual, diagnostic.Known("alert.send.ledger", "integrity", errors.New("notification differs from committed sampled transition"))
 		}
 	}
+	// Recheck using the database clock after all potentially blocking
+	// acquisition and ledger checks. A committed intent is not permission
+	// to invoke during a newly active maintenance window.
 	var providerGate *time.Time
-	if err = tx.QueryRow(setup, "SELECT max(provider_retry_until) FROM alert_deliveries WHERE destination_key=$1 AND provider_retry_until>clock_timestamp()", v.DestinationKey).Scan(&providerGate); err != nil {
+	var invocationAt time.Time
+	if err = tx.QueryRow(setup, "SELECT max(provider_retry_until),clock_timestamp() FROM alert_deliveries WHERE destination_key=$1 AND provider_retry_until>clock_timestamp()", v.DestinationKey).Scan(&providerGate, &invocationAt); err != nil {
 		return v, diagnostic.Wrap("alert.send.provider_delay", err)
 	}
+	disposition, deferredUntil := r.window(actual.Channel, actual.Message, invocationAt)
+	reason := alertWindowReason(disposition)
+	if !r.matches(actual.Channel, actual.Message) {
+		disposition, reason = AlertHeld, "routing_selection_changed"
+	}
 	result := AlertSendResult{State: DeliveryNotStarted, Stage: "canceled_before_invocation", Retryable: true}
-	if providerGate != nil {
+	switch {
+	case disposition != AlertQueued:
+		result.Stage, result.Retryable = reason, disposition == AlertRetryWait
+	case !available:
+		result.Stage = "recipient_busy_before_invocation"
+	case providerGate != nil:
 		result.Stage = "provider_delay_observed_before_invocation"
-	} else if ctx.Err() == nil {
+	case ctx.Err() == nil:
 		result = channel.Send(ctx, actual.Message)
 	}
 	if !validAlertResult(result) {
@@ -361,7 +386,17 @@ WHERE t.policy_id=$1 AND t.revision=$2 AND t.domain_key=$3 AND t.sequence=$4`, m
 		return v, diagnostic.Wrap("alert.send.completion_clock", err)
 	}
 	next, state := at, result.State
-	if result.Retryable && (state == DeliveryNotStarted || state == DeliveryRejected) {
+	if disposition != AlertQueued {
+		state = disposition
+		if disposition == AlertRetryWait {
+			if deferredUntil.After(next) {
+				next = deferredUntil
+			}
+			if providerGate != nil && providerGate.After(next) {
+				next = *providerGate
+			}
+		}
+	} else if result.Retryable && (state == DeliveryNotStarted || state == DeliveryRejected) {
 		state = AlertRetryWait
 		next = at.Add(backoff.delay(v.Attempts, result.RetryAfterSeconds))
 		if providerGate != nil && providerGate.After(next) {
@@ -435,11 +470,24 @@ func (s *Store) runAlertDeliveryOnce(ctx context.Context, r AlertRouting, channe
 	if !ok || d != selected {
 		return AlertDelivery{}, diagnostic.Known("alert.channel.selection", "conflict", ErrConflict)
 	}
-	v, c, err := s.claimAlert(ctx, r, d, targetID)
+	// Reserve capacity and acquire the actual connection before claiming
+	// anything. Both short claim and fenced send reuse this connection.
+	select {
+	case s.alertSlots <- struct{}{}:
+		defer func() { <-s.alertSlots }()
+	case <-ctx.Done():
+		return AlertDelivery{}, diagnostic.Wrap("alert.capacity.wait", ctx.Err())
+	}
+	conn, err := s.alertDB.Acquire(ctx)
+	if err != nil {
+		return AlertDelivery{}, diagnostic.Wrap("alert.capacity.acquire", err)
+	}
+	defer conn.Release()
+	v, c, err := s.claimAlert(ctx, conn, r, d, targetID)
 	if err != nil || c == nil {
 		return v, err
 	}
-	return s.sendClaimedAlert(ctx, *c, channel, backoff, completionTimeout)
+	return s.sendClaimedAlert(ctx, conn, r, *c, channel, backoff, completionTimeout)
 }
 
 // Explicit operator reconciliation of uncertainty, never an automatic
