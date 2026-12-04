@@ -41,7 +41,7 @@ func TestPathAdmissionRecovery(t *testing.T) {
 	prior := out[0].Receipt
 	child, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	got, err := j.executePath(child, c, nil, protocol.PathDispatch{StartAllowed: true}, func(string) { t.Error("replayed receiver") })
+	got, err := j.executePath(child, c, nil, protocol.PathDispatch{StartAllowed: true}, func(string) { t.Error("replayed receiver") }, false)
 	if err != nil || !got.Equal(prior) {
 		t.Fatal("replay changed interruption", err)
 	}
