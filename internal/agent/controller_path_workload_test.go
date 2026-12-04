@@ -1,11 +1,15 @@
 package agent
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"testing"
 	"time"
@@ -151,6 +155,87 @@ func testCoordinatedPathMTLS(t *testing.T, ctx context.Context, s *controller.St
 	if again := read(run.ID); !reflect.DeepEqual(again.Directions, v.Directions) {
 		t.Fatal("repeat changed exact receiver evidence")
 	}
+	// Rank actual independently captured retained reports; repeat the
+	// exact selected workload and measure another loopback address pair.
+	// This proves orchestration and comparison, not distinct WAN routes.
+	measure := func(next protocol.PathRun) {
+		t.Helper()
+		if err := s.EnqueuePathRun(ctx, next, "fixture-owner"); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(12 * time.Second)
+		for {
+			cycle(a)
+			cycle(b)
+			v := read(next.ID)
+			if v.State == "complete" {
+				return
+			}
+			if v.State == "partial" || time.Now().After(deadline) {
+				t.Fatalf("ranking fixture run %s: %+v", next.ID, v.Directions)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	repeat := run
+	repeat.ID = "coordinated-ranking-repeat"
+	measure(repeat)
+	alt := run
+	alt.ID = "coordinated-ranking-alternative"
+	alt.PlanID = "alternate-loopback-endpoints"
+	alt.Directions = append([]protocol.PathDirection(nil), run.Directions...)
+	alt.Directions[0].Sender.Address = "127.0.0.4"
+	alt.Directions[0].Receiver.Address = "127.0.0.3"
+	alt.Directions[1].Sender.Address = "127.0.0.3"
+	alt.Directions[1].Receiver.Address = "127.0.0.4"
+	measure(alt)
+	rankQuery := controller.PathRankingQuery{ReferenceRunID: run.ID, ComparisonContext: "controlled sequential loopback workload fixture", Candidates: []controller.PathRankingSelection{
+		{ID: "baseline", RunIDs: []string{run.ID, repeat.ID}},
+		{ID: "alternative", RunIDs: []string{alt.ID}},
+		{ID: "unavailable", RunIDs: []string{"nonexistent-rank-fixture-run"}},
+	}}
+	rank, err := s.RankPaths(ctx, rankQuery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rank.State != "advisory_frontier" || len(rank.Candidates) != 3 || rank.Candidates[0].State != "qualified" || rank.Candidates[1].State != "qualified" || rank.Candidates[2].ParetoFront != nil {
+		t.Fatalf("actual path ranking not qualified: %+v", rank)
+	}
+	for _, d := range rank.Candidates[0].Directions {
+		if d.QualifiedSamples != 2 || d.Metrics["goodput_median_bps"] <= 0 {
+			t.Fatal(d)
+		}
+	}
+	for _, d := range rank.Candidates[1].Samples[0].Directions {
+		if d.Comparison != "matching_workload_distinct_path_endpoints" {
+			t.Fatal(d)
+		}
+	}
+	payload, err := json.Marshal(rankQuery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/v1/path-rank", bytes.NewReader(payload))
+	resp := httptest.NewRecorder()
+	s.Local(5*time.Second).ServeHTTP(resp, req)
+	var apiRank, expectedAPI controller.PathRankingResult
+	encoded, err := json.Marshal(rank)
+	if err != nil || json.Unmarshal(encoded, &expectedAPI) != nil {
+		t.Fatal("encode expected rank", err)
+	}
+	if resp.Code != http.StatusOK || json.Unmarshal(resp.Body.Bytes(), &apiRank) != nil || apiRank.State != rank.State || !reflect.DeepEqual(apiRank.Candidates, expectedAPI.Candidates) {
+		t.Fatalf("read-only rank owner API: status=%d body=%s", resp.Code, resp.Body.String())
+	}
+	if !reflect.DeepEqual(read(run.ID).Directions, v.Directions) {
+		t.Fatal("ranking altered retained evidence")
+	}
+	for _, n := range []*fixtureNode{a, b} {
+		if out, e := n.j.Outbox(ctx); e != nil || len(out) != 0 {
+			t.Fatal("ranking launched or left an operation", e, len(out))
+		}
+	}
+	t.Logf("PATH_RANK_NATIVE_MTLS_PASS baseline=%s repeats=%d alternate=%s missing=%s; both native directions, exact retained independent measurements, no traffic or new jobs from ranking", rank.Candidates[0].State, len(rank.Candidates[0].Samples), rank.Candidates[1].State, rank.Candidates[2].Samples[0].State)
+
 	// Cancel a run before admission. No child process may start.
 	pre := run
 	pre.ID = "path-cancel-before"
@@ -210,5 +295,14 @@ func testCoordinatedPathMTLS(t *testing.T, ctx context.Context, s *controller.St
 		t.Fatal("receiver listener remained", err)
 	}
 	l.Close()
+	// Revocation changes current retained scope, not old measurements.
+	if err = s.Revoke(ctx, b.id); err != nil {
+		t.Fatal(err)
+	}
+	revoked, err := s.RankPaths(ctx, rankQuery)
+	if err != nil || revoked.Candidates[0].ParetoFront != nil || revoked.Candidates[0].Samples[0].Scope != "node_not_current" || revoked.Candidates[0].Samples[0].Directions[0].Receiver == nil {
+		t.Fatal("revoked scope ranked or erased evidence", revoked, err)
+	}
+	t.Log("PATH_RANK_REVOKED_SCOPE_PASS")
 	t.Log("COORDINATED_PATH_MTLS_NATIVE_PASS reciprocal UDP/TCP, one concurrency slot, exact readiness, actual independent reports, lost ACK, cancellation and management continuity")
 }

@@ -502,6 +502,82 @@ allow exact synchronization; do not strip native evidence or repeat
 the test merely to obtain a smaller report. Older incompatible
 Controllers do not provide this recovery contract.
 
+### Assisted ranking of selected retained path runs
+
+Use the existing owner-local socket, with a JSON comparison request on
+stdin: `nodrix ops -socket /absolute/socket path-rank < ranking.json`
+(`POST /v1/path-rank`). This is a read-only analysis, not a discovery scan,
+benchmark, configuration proposal or activation. Example (illustrative
+run IDs; select actual retained IDs):
+
+```json
+{
+  "reference_run_id": "current-run-1",
+  "comparison_context": "same controlled workload and external conditions",
+  "candidates": [
+    {"id": "current", "run_ids": ["current-run-1", "current-run-2"]},
+    {"id": "alternative", "run_ids": ["alternative-run-1", "alternative-run-2"]}
+  ],
+  "objectives": [
+    {"direction": "a_to_b", "metric": "goodput_median_bps"},
+    {"direction": "b_to_a", "metric": "goodput_min_bps"}
+  ],
+  "constraints": [
+    {"direction": "b_to_a", "metric": "goodput_min_bps", "minimum": 1000000}
+  ],
+  "receipt_max_age_seconds": 3600,
+  "minimum_samples": 2
+}
+```
+
+The caller selects the reference and candidate repetitions; no fixed
+sample count, receipt-age window or throughput threshold is imposed.
+Each repeat group must describe the same exact selected plan revision,
+direction membership, endpoint/entry/listener, dependency identity and
+workload; the run ID and coordination window are not path identity.
+A changed boundary attachment (ifindex/MTU/name) between selected repeats
+does not qualify as one comparable attachment. Repeated report identity
+does not increase the sample count. Missing runs, partial receipts,
+revoked/retired writer scope, changed exact dependencies, unknown native
+parameters, missing selected-interface observations and differing
+directions are explicit non-ranked states, not zero capacity or failed
+links. All retained receiver readings remain available.
+
+One read-only repeatable-read snapshot reuses the existing path-run
+correlation and retained exact dependency selection. Current retained
+management identity is distinct from current native liveness or route
+authority; no selected managed dependency is a supported direct-path
+case. Receipt ages use both Controller terminal-receipt timestamps;
+they are not authenticated source ages. A common comparison context is
+an operator assertion, not observed matching external conditions.
+Different direct path IPs can be compared for the same directed logical
+node pair and address family with matching observed workload parameters;
+the differing IPs remain explicit. Translated service comparisons also
+require matching selected service entry, initiator, backend listener and
+actual paired-workload profile. A finite test does not certify sustained
+capacity, independent failure domains or synchronized opposite payload
+windows.
+
+Available objective/constraint metrics: `goodput_median_bps` and
+`goodput_min_bps` (maximize); `goodput_spread_bps` (max minus min for
+at least two qualified runs, minimize), `udp_loss_median_percent` and
+`udp_jitter_median_ms` (minimize; only when every selected qualified
+UDP report contains the relevant receiver-local metric). Missing data
+cannot satisfy a constraint or become zero. Constraints and receipt-age
+selection affect advisory comparison only, not workload admission.
+Default objectives, when omitted, are median receiver goodput in each
+reference direction. No fixed weighting or arbitrary tie breaker:
+non-dominated candidates form a Pareto frontier, and equal/trade-off
+candidates remain visible. Each direction has its own advisory frontier;
+the pair frontier uses only complete same-run pairs and never combines
+individually winning directions from different runs. Inspect the exact
+sample IDs, state, report digests, scope, metrics and reasons before
+selecting a candidate. Partial summaries are not ranked. Latency,
+cost/efficiency and broader stability need comparable evidence from the
+appropriate existing observation sources; they are not inferred from
+throughput. No change to Web interactions, no automatic repair, route
+selection or failover follows from this result.
+
 ### Opt-in scheduled path qualification
 
 From the signed workload review, save a **paused** schedule or explicitly

@@ -760,6 +760,23 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 			t.Fatal("CLI path history")
 		}
 
+		// The same owner-local CLI/API exposes ranking without creating
+		// or mutating a run. A pending/cancelled baseline cannot rank.
+		rankInput, err := json.Marshal(controller.PathRankingQuery{ReferenceRunID: runID, ComparisonContext: "private workspace fixture", Candidates: []controller.PathRankingSelection{{ID: "current", RunIDs: []string{runID}}}})
+		must(err)
+		cli.Reset()
+		must(runOpsCommand(ctx, []string{"-socket", filepath.Join(root, "api.sock"), "path-rank"}, strings.NewReader(string(rankInput)), &cli, &cli))
+		var rank controller.PathRankingResult
+		must(json.Unmarshal(cli.Bytes(), &rank))
+		if rank.ReferenceRunID != runID || rank.State != "no_qualified_candidates" || len(rank.Candidates) != 1 || rank.Candidates[0].ParetoFront != nil {
+			t.Fatal("CLI ranking pending run", rank)
+		}
+		afterRank, err := store.PathRun(ctx, runID)
+		must(err)
+		if afterRank.Intent.Fingerprint() != view.Intent.Fingerprint() || len(afterRank.Children) != len(view.Children) {
+			t.Fatal("ranking mutated the selected run")
+		}
+		t.Log("PATH_RANK_OWNER_CLI_PASS")
 		// Native STL diagnosis is optional and distinct from throughput.
 		docValues.Set("writer_generation", inv.WriterGeneration)
 		docValues.Set("id", "panel-native-diagnosis-fixture")

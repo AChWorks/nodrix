@@ -122,6 +122,8 @@ func (o opsOptions) request(action string) (string, string, error) {
 		if required(o.id) {
 			return get("/v1/path-runs/" + url.PathEscape(o.id))
 		}
+	case "path-rank":
+		return http.MethodPost, "/v1/path-rank", nil
 	case "path-submit":
 		return http.MethodPost, "/v1/path-runs", nil
 	case "path-cancel":
@@ -273,7 +275,7 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.Usage = func() {
 		f.SetOutput(stderr)
 		defer f.SetOutput(io.Discard)
-		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: overview nodes node resources jobs job authority streams history capacity capabilities probes probe probe-health incidents incident-transitions alert-configuration alert-deliveries alert-delivery probe-definitions probe-definition path-runs path-run local-capabilities local-resource local-probe-definition\nJSON on stdin: register preview submit enqueue inspect diagnosis probe-health-set probe-health-evaluate incident-reconcile alert-test alert-resolve path-submit local-operation\nActive local measurement: local-probe - use -id before action\nCancel requested central measurement/run: cancel-measurement or path-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
+		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: overview nodes node resources jobs job authority streams history capacity capabilities probes probe probe-health incidents incident-transitions alert-configuration alert-deliveries alert-delivery probe-definitions probe-definition path-runs path-run local-capabilities local-resource local-probe-definition\nJSON on stdin: register preview submit enqueue inspect diagnosis probe-health-set probe-health-evaluate incident-reconcile alert-test alert-resolve path-submit path-rank local-operation\nActive local measurement: local-probe - use -id before action\nCancel requested central measurement/run: cancel-measurement or path-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
 		f.PrintDefaults()
 	}
 	if err := f.Parse(args); err != nil {

@@ -155,6 +155,25 @@ func (s *Store) Local(requestTimeout time.Duration, alerts ...AlertLocalOperatio
 		}
 		localapi.JSON(w, 200, v)
 	})
+	m.HandleFunc("POST /v1/path-rank", func(w http.ResponseWriter, r *http.Request) {
+		var q PathRankingQuery
+		if err := localapi.Decode(r, &q); err != nil {
+			s.invalid(w, r, "path.rank.decode", err, "invalid path ranking JSON")
+			return
+		}
+		if err := q.Validate(); err != nil {
+			s.invalid(w, r, "path.rank.validate", diagnostic.Known("path.rank.validate", "validation", err), err.Error())
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		defer cancel()
+		result, err := s.RankPaths(ctx, q)
+		if err != nil {
+			s.sendError(w, r, err)
+			return
+		}
+		localapi.JSON(w, http.StatusOK, result)
+	})
 	m.HandleFunc("GET /v1/path-runs", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
 		defer cancel()
