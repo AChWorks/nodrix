@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
@@ -177,20 +178,44 @@ func testCoordinatedPathMTLS(t *testing.T, ctx context.Context, s *controller.St
 			time.Sleep(10 * time.Millisecond)
 		}
 	}
-	repeat := run
+	// Preserve the mixed TCP/UDP capture even when the actual TCP
+	// receiver does not expose sufficient native workload/MSS parameters.
+	mixed, err := s.RankPaths(ctx, controller.PathRankingQuery{ReferenceRunID: run.ID, ComparisonContext: "controlled mixed workload", Candidates: []controller.PathRankingSelection{{ID: "mixed", RunIDs: []string{run.ID}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, d := range v.Directions {
+		sample := mixed.Candidates[0].Samples[0].Directions[i]
+		if !evidence.ReceiverRankingParametersKnown(*d.Receiver) {
+			if sample.State != "unknown_parameters" || sample.Receiver == nil || mixed.Candidates[0].ParetoFront != nil {
+				t.Fatal("missing actual native parameters must not become ranked evidence", sample)
+			}
+			t.Logf("PATH_RANK_NATIVE_UNKNOWN_PRESERVED direction=%s protocol=%s control_socket_mss_reported=%t configured_mss_reported=%t", d.Direction, d.Receiver.Workload.Protocol, d.Receiver.Workload.TCPMSSDefault != nil, d.Receiver.Workload.TCPMSS != nil)
+		}
+	}
+	// Use two actual UDP directions for the comparable pair acceptance
+	// without weakening TCP evidence requirements or inventing metadata.
+	baseline := run
+	baseline.ID = "coordinated-ranking-baseline"
+	baseline.PlanID = "direct-udp-pair"
+	baseline.Directions = append([]protocol.PathDirection(nil), run.Directions...)
+	baseline.Directions[1].Protocol = "udp"
+	baseline.Directions[1].PayloadBytes = &block
+	measure(baseline)
+	repeat := baseline
 	repeat.ID = "coordinated-ranking-repeat"
 	measure(repeat)
-	alt := run
+	alt := baseline
 	alt.ID = "coordinated-ranking-alternative"
 	alt.PlanID = "alternate-loopback-endpoints"
-	alt.Directions = append([]protocol.PathDirection(nil), run.Directions...)
+	alt.Directions = append([]protocol.PathDirection(nil), baseline.Directions...)
 	alt.Directions[0].Sender.Address = "127.0.0.4"
 	alt.Directions[0].Receiver.Address = "127.0.0.3"
 	alt.Directions[1].Sender.Address = "127.0.0.3"
 	alt.Directions[1].Receiver.Address = "127.0.0.4"
 	measure(alt)
-	rankQuery := controller.PathRankingQuery{ReferenceRunID: run.ID, ComparisonContext: "controlled sequential loopback workload fixture", Candidates: []controller.PathRankingSelection{
-		{ID: "baseline", RunIDs: []string{run.ID, repeat.ID}},
+	rankQuery := controller.PathRankingQuery{ReferenceRunID: baseline.ID, ComparisonContext: "controlled sequential loopback workload fixture", Candidates: []controller.PathRankingSelection{
+		{ID: "baseline", RunIDs: []string{baseline.ID, repeat.ID}},
 		{ID: "alternative", RunIDs: []string{alt.ID}},
 		{ID: "unavailable", RunIDs: []string{"nonexistent-rank-fixture-run"}},
 	}}
@@ -199,7 +224,8 @@ func testCoordinatedPathMTLS(t *testing.T, ctx context.Context, s *controller.St
 		t.Fatal(err)
 	}
 	if rank.State != "advisory_frontier" || len(rank.Candidates) != 3 || rank.Candidates[0].State != "qualified" || rank.Candidates[1].State != "qualified" || rank.Candidates[2].ParetoFront != nil {
-		t.Fatalf("actual path ranking not qualified: %+v", rank)
+		raw, _ := json.Marshal(rank)
+		t.Fatalf("actual path ranking not qualified: %s", raw)
 	}
 	for _, d := range rank.Candidates[0].Directions {
 		if d.QualifiedSamples != 2 || d.Metrics["goodput_median_bps"] <= 0 {
