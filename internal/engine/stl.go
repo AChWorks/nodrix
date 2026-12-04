@@ -17,6 +17,8 @@ import (
 type STL struct{ Binary, IP, Digest string }
 type stlLink struct {
 	ID, Backend, Encapsulation string
+	ThroughputRevision         string `json:"throughput_revision,omitempty"`
+	ThroughputInterface        string `json:"throughput_interface,omitempty"`
 	Local                      string `json:"local_address"`
 	Peer                       string `json:"peer_address"`
 }
@@ -180,6 +182,9 @@ func nativeLinkObservation(status stlResult, k *kernelLink, v protocol.Resource,
 	o := Observation{Present: true, Exact: exact, Owned: exact, Detail: "STL native local state inspected; peer traffic not measured"}
 	if exact {
 		o.PassiveLink = passiveNativeLink(status, *k, digest)
+		if o.PassiveLink != nil && status.Link.ThroughputInterface == o.PassiveLink.Interface && protocol.ValidSTLThroughputRevision(status.Link.ThroughputRevision) {
+			o.ThroughputRevision = status.Link.ThroughputRevision
+		}
 	}
 	return o
 }

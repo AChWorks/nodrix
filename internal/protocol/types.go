@@ -582,19 +582,20 @@ type Join struct {
 	Secret           string `json:"secret"`
 }
 type JoinResult struct {
-	WriterGeneration  string `json:"writer_generation,omitempty"`
-	Version           int    `json:"version"`
-	Node              string `json:"node"`
-	Epoch             string `json:"epoch"`
-	ProbeControl      bool   `json:"probe_control,omitempty"`
-	ProbeCatalog      bool   `json:"probe_catalog,omitempty"`
-	LinkDiagnosis     bool   `json:"link_diagnosis,omitempty"`
-	PathWorkload      bool   `json:"path_workload,omitempty"`
-	PathService       bool   `json:"path_service,omitempty"`
-	NativeRepair      bool   `json:"native_repair,omitempty"`
-	RouteTransition   bool   `json:"route_transition,omitempty"`
-	RouteCancellation bool   `json:"route_cancellation,omitempty"`
-	RouteRecovery     bool   `json:"route_recovery,omitempty"`
+	WriterGeneration    string `json:"writer_generation,omitempty"`
+	Version             int    `json:"version"`
+	Node                string `json:"node"`
+	Epoch               string `json:"epoch"`
+	ProbeControl        bool   `json:"probe_control,omitempty"`
+	ProbeCatalog        bool   `json:"probe_catalog,omitempty"`
+	LinkDiagnosis       bool   `json:"link_diagnosis,omitempty"`
+	PathWorkload        bool   `json:"path_workload,omitempty"`
+	PathService         bool   `json:"path_service,omitempty"`
+	NativeRepair        bool   `json:"native_repair,omitempty"`
+	RouteTransition     bool   `json:"route_transition,omitempty"`
+	RouteCancellation   bool   `json:"route_cancellation,omitempty"`
+	RouteRecovery       bool   `json:"route_recovery,omitempty"`
+	PathSTLNativeReport bool   `json:"path_stl_native_report,omitempty"`
 }
 
 // PollRequest reports the configured adapter set, not engine health,

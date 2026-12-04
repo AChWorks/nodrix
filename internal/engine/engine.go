@@ -19,6 +19,8 @@ type Observation struct {
 	// PassiveLink is optional, local read-only evidence from the same
 	// verified native inspection. It is not used to admit host effects.
 	PassiveLink *NativeLinkReading
+	// Opaque provider selection obtained from the same exact inspection.
+	ThroughputRevision string
 }
 
 // Inspect must distinguish observed absence, exact state, foreign/drifted

@@ -86,6 +86,7 @@ var panelPathMessages = map[string][2]string{
 	"path_executor":                  {"Executor", "ابزار اجرا"},
 	"path_executor_selection":        {"Selection reason", "دلیل انتخاب ابزار"},
 	"path_native_exit":               {"Native exit code", "کد خروج ابزار بومی"},
+	"stl_exact_dispatch_unqualified": {"Selected STL link; exact native dispatch not qualified", "لینک STL انتخاب‌شده؛ اجرای بومی با دامنهٔ دقیق تأیید نشده است"},
 	"generic_native":                 {"Generic native raw-report executor", "ابزار بومی عمومی با گزارش خام"},
 	"stl_raw_contract_not_qualified": {"Selected STL link; native raw-report correlation not qualified", "لینک STL انتخاب‌شده؛ تطبیق گزارش خام بومی STL تأیید نشده است"},
 	"path_local_interface":           {"Selected local interface", "Interface محلی انتخاب‌شده"},

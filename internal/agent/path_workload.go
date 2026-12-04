@@ -58,40 +58,39 @@ func (j *Journal) admitPath(ctx context.Context, c protocol.Command, skip bool) 
 // No database transaction or dependency lock spans the traffic workload.
 // These boundary observations do not establish uninterrupted traversal.
 func (j *Journal) pathDependencyReason(ctx context.Context, t protocol.PathTask) string {
-	reason, _ := j.pathDependencySelection(ctx, t)
+	reason, _, _ := j.pathDependencySelection(ctx, t, false)
 	return reason
 }
 
-func (j *Journal) pathDependencySelection(ctx context.Context, t protocol.PathTask) (reason, selection string) {
+func (j *Journal) pathDependencySelection(ctx context.Context, t protocol.PathTask, allowSTL bool) (reason, selection string, native *engine.STLPathSender) {
 	selection = "generic_native"
 	for _, d := range t.Endpoint().Dependencies {
 		v, reason, err := j.managedObservationSpec(ctx, d.Resource, protocol.TelemetryKind(d.Resource))
 		if err != nil || reason != "" {
-			return "selected_dependency_unavailable", selection
+			return "selected_dependency_unavailable", selection, nil
 		}
 		unlock, ok := j.tryReadOperation(v)
 		if !ok {
-			return "selected_dependency_effect_in_progress", selection
+			return "selected_dependency_effect_in_progress", selection, nil
 		}
 		fence, digest, reason, err := j.managedObservationIntent(ctx, v, "selected_dependency_changed", nil)
 		if err != nil || reason != "" || fence == nil || *fence != d.Fence || digest != d.SpecSHA256 {
 			unlock()
-			return "selected_dependency_changed", selection
+			return "selected_dependency_changed", selection, nil
 		}
 		a, err := j.adapters.For(v)
 		if err != nil {
 			unlock()
-			return "selected_dependency_adapter_unavailable", selection
+			return "selected_dependency_adapter_unavailable", selection, nil
 		}
 		observed, err := a.Inspect(ctx, v)
 		unlock()
 		if err != nil || !observed.Present || !observed.Exact {
-			return "selected_dependency_native_unqualified", selection
+			return "selected_dependency_native_unqualified", selection, nil
 		}
-		// The verified STL adapter gives us exact local link and peer
-		// identity, but its current native throughput projection lacks raw
-		// session/stream provenance. The generic raw executor remains the
-		// applicable qualified format; no duplicate native traffic.
+		// Use only an independently exact managed link and provider selection.
+		// Capability discovery is non-traffic; the provider rechecks this
+		// immutable token and attachment before its own preflight.
 		if v.Link != nil && observed.PassiveLink != nil {
 			local, le := netip.ParsePrefix(v.Link.Local)
 			peer, pe := netip.ParsePrefix(v.Link.Peer)
@@ -103,18 +102,23 @@ func (j *Journal) pathDependencySelection(ctx context.Context, t protocol.PathTa
 			src, se := protocol.ParseProbeAddress(end.Address)
 			dst, de := protocol.ParseProbeAddress(other.Address)
 			if le == nil && pe == nil && se == nil && de == nil && local.Addr() == src && peer.Addr() == dst && end.Interface == observed.PassiveLink.Interface {
-				selection = "stl_raw_contract_not_qualified"
+				selection = "stl_exact_dispatch_unqualified"
+				if allowSTL && t.Role == "sender" && len(t.Endpoint().Dependencies) == 1 && t.Direction.Service == nil {
+					if adapter, ok := a.(engine.STL); ok {
+						native = adapter.SelectPathSender(ctx, t, observed)
+					}
+				}
 			}
 		}
 	}
-	return "", selection
+	return "", selection, native
 }
 
 type pathRunner interface {
 	Run(context.Context, protocol.PathTask, string, func(string)) protocol.PathAttempt
 }
 
-func (j *Journal) executePath(ctx context.Context, c protocol.Command, runner pathRunner, d protocol.PathDispatch, ready func(string)) (protocol.Receipt, error) {
+func (j *Journal) executePath(ctx context.Context, c protocol.Command, runner pathRunner, d protocol.PathDispatch, ready func(string), allowSTL bool) (protocol.Receipt, error) {
 	var empty protocol.Receipt
 	if !c.IsPathWorkload() || c.Validate() != nil || c.Node != j.node || c.Epoch != j.epoch || c.WriterGeneration != j.writerGeneration {
 		return empty, errors.New("invalid coordinated workload command identity")
@@ -131,14 +135,23 @@ func (j *Journal) executePath(ctx context.Context, c protocol.Command, runner pa
 	}
 	t := *c.Path
 	a := protocol.PathAttempt{StartedAt: time.Now().UTC(), Outcome: "scope_changed", Cleanup: "not_started", ReceiverProcess: d.ReceiverProcess}
-	if reason, selection := j.pathDependencySelection(ctx, t); reason != "" {
+	// Preserve explicit iperf3 overrides and custom test runners.
+	if runner != nil {
+		r, ok := runner.(engine.PathRunner)
+		allowSTL = allowSTL && ok && r.IPerf == ""
+	}
+	if reason, selection, native := j.pathDependencySelection(ctx, t, allowSTL); reason != "" {
 		a.Reason = reason
 		a.ObservedAt = time.Now().UTC()
 	} else {
 		if runner == nil {
 			runner = engine.PathRunner{}
 		}
-		a = runner.Run(ctx, t, d.ReceiverProcess, ready)
+		if native != nil {
+			a = native.Run(ctx, t, d.ReceiverProcess, ready)
+		} else {
+			a = runner.Run(ctx, t, d.ReceiverProcess, ready)
+		}
 		if a.Native != nil && a.Native.Executor == "iperf3" {
 			a.Native.Selection = selection
 		}

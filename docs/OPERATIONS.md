@@ -428,6 +428,25 @@ on the other node, and correlates independent payload bytes, SHA-256,
 receiver-local elapsed time, stream IDs and the exact listener token.
 Both directions of the same run can share the backend socket without
 sharing operation identity or cancellation. The final role releases it.
+Before a header claims an exact, still-unclaimed stream identity, its
+temporary socket/reader is accounted separately from admitted payload
+streams. Outstanding live identities bound each listener's pending
+population; a shared Agent budget also uses sampled process descriptor
+headroom, retaining spare capacity for other operations. When capacity
+is contested, the least recently progressing unclassified connection
+can be closed and joined to admit another candidate; a slow legitimate
+header can be affected before its identity is established. There is no
+shorter unconditional handshake deadline, extra workload stream/rate/
+duration ceiling, or automatic payload retry. If descriptor observation
+is unavailable, the transient working set follows the current Go
+execution-worker count. Scope cancellation/expiry shrinks eligibility
+and promptly retires excess unclassified sockets; admitted streams
+are never evicted by the pending budget. Temporary Accept errors retry
+with cancellable backoff. The Agent log summarizes evictions, scope
+retirements, rejected headers, capacity refusals and temporary Accept
+errors by run/backend without logging listener tokens. Descriptor
+headroom is sampled, not a reservation or a guarantee against unrelated
+resource pressure or unbounded authorized payload demand.
 This uses the existing service forwarding configuration; it does not
 create or alter a proxy or route. A missing service capability in the
 authenticated session defers its operations and retained receipts.
@@ -457,11 +476,31 @@ its selection reason, native exit status, and, when an explicit local
 interface is selected and observed, its before/after ifindex and MTU.
 These are advisory local boundary observations, not measured PMTU,
 data-stream MSS or proof of traversal. Missing or changed readings remain
-unknown/changed. When an exact STL dependency matches the selected
-attachment, the current STL numeric throughput projection still lacks the
-raw session correlation contract; the generic native raw executor is
-used without duplicate benchmark traffic. Do not assume that an
-unfamiliar installed version is qualified for raw correlation.
+unknown/changed. When an exact selected managed STL link matches the sender's numeric
+endpoints and local interface, the Agent may use the provider's native
+throughput command. Discover the installed machine contract through
+`link throughput-capabilities --json`, not a version allowlist. The
+supported contract was introduced in STL v0.1.40. It must advertise
+attempt/evidence schemas, local-role verification, exact Link revision,
+interface index and the selected workload options. The configured pinned
+artifact and the authenticated Controller receipt-format capability must
+also qualify. The receiver remains an independently owned native iperf3
+one-off process. Pass the revision and ifindex from exact owned Link
+inspection to the provider; its lease revalidates them before active
+diagnostics and payload. Retain the provider's requested/admitted
+identity, attempt, local-role evidence and attachment boundaries.
+Correlate the actual session digest and every reciprocal stream tuple
+with the independent receiver report; do not use sender estimates.
+An older/unsupported provider or a workload outside its advertised
+capabilities keeps the generic exact numeric/device-bound executor
+eligible before any native invocation. Preserve an explicit iperf3
+binary override. No implicit retry or second benchmark after a native
+invocation, including a rejected or interrupted attempt. STL remains
+optional; no Link, route or MTU mutation or extra NODRIX lock across
+traffic. The local wrapper's reaping does not prove descendant cleanup;
+the separate provider attempt records direct native-child cleanup.
+Abrupt loss or partial evidence remains unknown/unqualified, never
+permission to repeat traffic.
 
 The comparison view exposes independently reported native parameters,
 including native defaults and the optional control-socket MSS. It
@@ -470,9 +509,11 @@ same capture and insufficient evidence. Matching reported parameters
 do not establish matching external conditions or a performance
 improvement. A translated application result is not comparable to a
 direct iperf3 result merely because the logical endpoints match.
-Native STL throughput still requires an independently qualified raw
-session correlation contract; the generic native executor is used for
-direct measurements instead of duplicating traffic.
+Native dispatch has been qualified with the official v0.1.40 artifact
+on isolated existing two-guest GRE links (independent TCP and UDP
+receivers and exact Journal replay). This is separate from installed
+Controller-to-Agent activation, actual native cancellation and older
+Controller return acceptance; see the current PR #66 evidence.
 
 The existing owner socket also supports `nodrix ops -socket /absolute/socket
 path-runs`, `-id RUN path-run`, `-id RUN path-cancel` and

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -175,6 +176,49 @@ func testCoordinatedServiceMTLS(t *testing.T, ctx context.Context, s *controller
 	if len(strings.Split(strings.TrimSpace(string(listeners)), "\n")) != 1 || !strings.Contains(strings.ReplaceAll(string(listeners), "%lo", ""), fmt.Sprintf("127.0.0.2:%d", port)) {
 		t.Fatal("one shared backend listener required", string(listeners))
 	}
+	// Three incomplete local fixture headers occupy exactly the selected
+	// three unclaimed backend stream identities. No resource exhaustion
+	// or host-limit change: verify management on the affected Agent, then
+	// actual Backhaul connectors displace only the unclassified sockets.
+	var pending []net.Conn
+	openPending := func() net.Conn {
+		t.Helper()
+		conn, err := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.2:%d", port), time.Second)
+		must(err)
+		t.Cleanup(func() { conn.Close() })
+		_, err = conn.Write([]byte("{"))
+		must(err)
+		return conn
+	}
+	closedPending := func(conn net.Conn) {
+		t.Helper()
+		must(conn.SetReadDeadline(time.Now().Add(3 * time.Second)))
+		var one [1]byte
+		n, err := conn.Read(one[:])
+		if n != 0 || err == nil {
+			t.Fatal("incomplete connection retained or admitted", n, err)
+		}
+		if e, ok := err.(net.Error); ok && e.Timeout() {
+			t.Fatal("incomplete connection was not reclaimed", err)
+		}
+		conn.Close()
+	}
+	for range 3 {
+		pending = append(pending, openPending())
+	}
+	wait("three actual incomplete backend connections", func() bool {
+		raw, err := exec.CommandContext(ctx, "ss", "-H", "-nt", "state", "established", "sport", "=", fmt.Sprintf(":%d", port)).Output()
+		return err == nil && len(strings.Split(strings.TrimSpace(string(raw)), "\n")) == 3
+	})
+	backendInspect := b.command("service-pending-backend-inspect", "inspect", 0)
+	must(s.Enqueue(ctx, backendInspect, backendInspect.Actor))
+	cycle(b)
+	backendJob, err := s.Job(ctx, backendInspect.ID)
+	must(err)
+	if backendJob.State != "verified" || len(b.sync.pathReadiness()) != 2 {
+		t.Fatal("backend management or directional readiness blocked by pending headers", backendJob.State)
+	}
+	t.Log("COORDINATED_SERVICE_PENDING_MANAGEMENT_PASS same backend Agent, both directional readiness records retained")
 	wait("both connectors admitted", func() bool {
 		cycle(b)
 		cycle(a)
@@ -182,6 +226,10 @@ func testCoordinatedServiceMTLS(t *testing.T, ctx context.Context, s *controller
 		defer a.sync.measureMu.Unlock()
 		return len(a.sync.measurements) == 2
 	})
+	for _, conn := range pending {
+		closedPending(conn)
+	}
+	t.Log("COORDINATED_SERVICE_PRESSURE_RECLAIM_PASS three bounded incomplete fixture sockets closed; actual Backhaul connectors admitted")
 	c := a.command("service-independent-inspect", "inspect", 0)
 	must(s.Enqueue(ctx, c, c.Actor))
 	cycle(a)
@@ -325,12 +373,14 @@ func testCoordinatedServiceMTLS(t *testing.T, ctx context.Context, s *controller
 	must(s.EnqueuePathRun(ctx, stopped, "fixture-owner"))
 	cycle(b)
 	wait("reverse listener prepared", func() bool { return len(b.sync.pathReadiness()) == 1 })
+	cancelPending := openPending()
 	_, err = s.CancelPathRun(ctx, stopped.ID)
 	must(err)
 	cycle(b)
 	cycle(a)
 	a.sync.measureWG.Wait()
 	b.sync.measureWG.Wait()
+	closedPending(cancelPending)
 	cycle(a)
 	cycle(b)
 	for _, ch := range read(stopped.ID).Children {

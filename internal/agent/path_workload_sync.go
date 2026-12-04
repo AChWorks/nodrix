@@ -82,6 +82,7 @@ func (s *Syncer) dispatchPath(ctx context.Context, c protocol.Command, d protoco
 	s.measurements[c.ID] = activeMeasurement{fingerprint: c.Fingerprint(), cancel: cancel, runID: c.Path.RunID, deadline: deadline}
 	s.measureWG.Add(1)
 	s.measureMu.Unlock()
+	allowSTL := s.peerPathSTLNativeReport
 	go func() {
 		defer s.measureWG.Done()
 		defer cancel()
@@ -95,7 +96,7 @@ func (s *Syncer) dispatchPath(ctx context.Context, c protocol.Command, d protoco
 				s.measurements[c.ID] = a
 			}
 		}
-		r, err := s.j.executePath(op, c, s.c.PathRunner, d, ready)
+		r, err := s.j.executePath(op, c, s.c.PathRunner, d, ready, allowSTL)
 		if err != nil {
 			slog.Error("coordinated workload journal failure", "operation", c.ID, "run", c.Path.RunID, "error", err.Error())
 			return

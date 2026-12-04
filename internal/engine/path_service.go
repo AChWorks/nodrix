@@ -319,16 +319,11 @@ func (r PathRunner) runService(ctx context.Context, t protocol.PathTask, peer st
 		if ready != nil {
 			ready(token)
 		}
-		seen := map[uint32]bool{}
 	accept:
-		for uint32(len(seen)) < t.Direction.Streams {
+		for accepted := uint32(0); accepted < t.Direction.Streams; {
 			select {
 			case incoming := <-scope.incoming:
-				if seen[incoming.header.Index] {
-					_ = incoming.conn.Close()
-					continue
-				}
-				seen[incoming.header.Index] = true
+				accepted++
 				launch(incoming.conn, incoming.reader, incoming.header)
 			case <-op.Done():
 				break accept

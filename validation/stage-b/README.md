@@ -640,9 +640,19 @@ independently built prior direct-path-only executable via
 `NODRIX_TEST_PATH_DIRECT_CONTROLLER_SHA256`. The distinct service wire
 action prevents accidental direct workload dispatch and preserves exact
 receipts while ordinary management continues.
-Unit tests additionally cover stale identities, foreign bind ownership,
-sibling cancellation, larger-than-buffer payload blocks and incomplete
-frame evidence. This is not an installed two-host service upgrade.
+The same integration includes a small, bounded incomplete-header
+fixture on the actual backend listener, authenticated independent
+management on that Agent before connector admission, reclamation for
+the selected legitimate Backhaul streams, and cancellation of an
+incomplete connection. Unit tests additionally cover stale and
+duplicate identities (including pending handoff), foreign bind ownership,
+normal selected parallelism, scope shrink and sibling continuity,
+fragmented headers without pressure, expiry, shared descriptor-pressure
+observations, injected temporary Accept error recovery, active payload
+plus pending-header cancellation, buffered handoff, larger-than-buffer
+blocks and incomplete frame evidence. These use small local fixtures,
+not host exhaustion or altered host limits. This is not an installed
+two-host service upgrade or a general load/capacity qualification.
 
 For actual separate Controller and Agent executable lifecycle acceptance
 on one disposable host, reuse `installed-process.py --path-only`.

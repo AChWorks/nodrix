@@ -178,3 +178,69 @@ func TestServicePartialFrameRetained(t *testing.T) {
 		t.Fatal("partial bytes qualified as complete")
 	}
 }
+
+func TestServiceAdmissionCancelActivePayload(t *testing.T) {
+	run, foreign := serviceFixture(t)
+	_ = foreign.Close()
+	run.Directions = run.Directions[:1]
+	run.Directions[0].Streams = 2
+	ctx, stop := context.WithTimeout(context.Background(), 8*time.Second)
+	defer stop()
+	op, cancel := context.WithCancel(ctx)
+	defer cancel()
+	task := serviceTask(run, 0, "receiver")
+	role := prepareService(t, op, engine.PathRunner{}, task)
+	active, err := net.Dial("tcp4", task.Direction.Service.Entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer active.Close()
+	_ = active.SetDeadline(time.Now().Add(3 * time.Second))
+	header := task.ServiceHeader(role.token, 0)
+	if err := json.NewEncoder(active).Encode(header); err != nil {
+		t.Fatal(err)
+	}
+	var ack protocol.PathServiceHeader
+	if err := json.NewDecoder(bufio.NewReader(active)).Decode(&ack); err != nil || ack != header {
+		t.Fatal("active exact stream not admitted", err)
+	}
+	// One stream is actively awaiting its payload, the other has not
+	// supplied a complete header. Neither may retain a socket after cancel.
+	pending, err := net.Dial("tcp4", task.Direction.Service.Entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pending.Close()
+	if _, err = pending.Write([]byte("{")); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	got := awaitService(t, ctx, role)
+	if got.Outcome != "canceled" || got.Cleanup != "closed" {
+		t.Fatal("canceled active service not cleaned", got)
+	}
+	var report protocol.PathServiceReport
+	if err := json.Unmarshal(got.Report, &report); err != nil || len(report.Streams) != 1 || report.Streams[0].Failure != "service_payload_receive_failed" || report.Streams[0].PartialLocalBytes == nil {
+		t.Fatal("admitted incomplete stream not retained", err, report)
+	}
+	if err := got.Validate(task); err != nil {
+		t.Fatal("invalid canceled receipt", err)
+	}
+	if _, err := evidence.DecodePathReport(task, "fixture", got); err == nil {
+		t.Fatal("canceled payload qualified")
+	}
+	for _, conn := range []net.Conn{active, pending} {
+		_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+		var one [1]byte
+		if n, err := conn.Read(one[:]); n != 0 || err == nil {
+			t.Fatal("canceled service socket retained", n, err)
+		} else if e, ok := err.(net.Error); ok && e.Timeout() {
+			t.Fatal("canceled service socket did not close", err)
+		}
+	}
+	l, err := net.Listen("tcp4", task.Direction.Service.Entry)
+	if err != nil {
+		t.Fatal("listener retained after cancellation", err)
+	}
+	_ = l.Close()
+}

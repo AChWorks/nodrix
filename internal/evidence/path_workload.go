@@ -15,6 +15,7 @@ type PathReport struct {
 	Connections  map[netip.AddrPort]netip.AddrPort
 	Receiver     *ReceiverMeasurement
 	Service      *protocol.PathServiceReport
+	STLWorkload  *stlReportedWorkload
 }
 
 // The exact receiver process and report are owned by the Agent executor.
@@ -27,6 +28,9 @@ func DecodePathReport(t protocol.PathTask, epoch string, a protocol.PathAttempt)
 	}
 	if t.Direction.Service != nil {
 		return decodePathServiceReport(t, epoch, a)
+	}
+	if a.Native != nil && a.Native.Executor == protocol.PathSTLExecutor {
+		return decodeSTLPathSender(t, a)
 	}
 	var raw iperfReport
 	if json.Unmarshal(a.Report, &raw) != nil || raw.Error != "" || raw.Start.Cookie == "" {
@@ -107,6 +111,9 @@ func CorrelatePathReports(sender, receiver protocol.Command, sa, ra protocol.Pat
 	}
 	if s.CookieSHA256 != r.CookieSHA256 || !reflect.DeepEqual(s.Connections, r.Connections) || r.Receiver == nil {
 		return empty, errors.New("native session or reciprocal connection identity differs")
+	}
+	if !stlReceiverWorkloadMatches(s.STLWorkload, r.Receiver.Workload) {
+		return empty, errors.New("STL native reported settings differ from independent receiver workload")
 	}
 	return *r.Receiver, nil
 }
