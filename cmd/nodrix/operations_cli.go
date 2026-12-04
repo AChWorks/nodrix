@@ -17,11 +17,13 @@ import (
 )
 
 type opsOptions struct {
-	socket, node, resource, engine, state, search, cursor, id, from, until, stream, basis string
-	sourceGroup, targetGroup, probeKind, sourceNetwork, targetNetwork                     string
-	sourceAge, receiptAge, contactAge                                                     string
-	limit                                                                                 int64
-	timeout                                                                               time.Duration
+	runID                                                                                      string
+	socket, node, resource, engine, state, search, cursor, id, from, until, stream, basis      string
+	sourceGroup, targetGroup, probeKind, sourceNetwork, targetNetwork                          string
+	sourceAge, receiptAge, contactAge                                                          string
+	policyID, policyRevision, incidentDomain, afterSequence, channel, afterAttempt, incidentID string
+	limit                                                                                      int64
+	timeout                                                                                    time.Duration
 }
 
 func (o opsOptions) request(action string) (string, string, error) {
@@ -88,7 +90,7 @@ func (o opsOptions) request(action string) (string, string, error) {
 		if required(o.node) && required(o.id) {
 			return get("/v1/nodes/" + node + "/probe-definitions/" + url.PathEscape(o.id))
 		}
-	case "probes", "probe":
+	case "probes", "probe", "probe-health":
 		add("source_age", o.sourceAge)
 		add("receipt_age", o.receiptAge)
 		add("contact_age", o.contactAge)
@@ -107,7 +109,11 @@ func (o opsOptions) request(action string) (string, string, error) {
 			return get("/v1/monitoring/probes")
 		}
 		if required(o.node) && required(o.id) {
-			return get("/v1/nodes/" + node + "/probes/" + url.PathEscape(o.id))
+			path := "/v1/nodes/" + node + "/probes/" + url.PathEscape(o.id)
+			if action == "probe-health" {
+				path += "/health"
+			}
+			return get(path)
 		}
 	case "path-runs":
 		list()
@@ -117,12 +123,77 @@ func (o opsOptions) request(action string) (string, string, error) {
 		if required(o.id) {
 			return get("/v1/path-runs/" + url.PathEscape(o.id))
 		}
+	case "route-plan":
+		if required(o.id) {
+			add("run_id", o.runID)
+			return get("/v1/route-plans/" + url.PathEscape(o.id))
+		}
+	case "route-plan-prepare":
+		return http.MethodPost, "/v1/route-plans", nil
+	case "route-plan-cancel":
+		if required(o.id) {
+			return http.MethodPost, "/v1/route-plans/" + url.PathEscape(o.id) + "/cancel", nil
+		}
+	case "route-plan-submit":
+		return http.MethodPost, "/v1/route-plans/submit", nil
+	case "path-rank":
+		return http.MethodPost, "/v1/path-rank", nil
 	case "path-submit":
 		return http.MethodPost, "/v1/path-runs", nil
 	case "path-cancel":
 		if required(o.id) {
 			return http.MethodPost, "/v1/path-runs/" + url.PathEscape(o.id) + "/cancel", nil
 		}
+	case "incidents", "incident-transitions":
+		add("policy", o.policyID)
+		add("revision", o.policyRevision)
+		if o.limit > 0 {
+			q.Set("limit", fmt.Sprint(o.limit))
+		}
+		if action == "incidents" {
+			add("node", o.node)
+			add("resource", o.resource)
+			add("cursor", o.cursor)
+			return get("/v1/monitoring/incidents")
+		}
+		if required(o.policyID) && required(o.policyRevision) && required(o.incidentDomain) {
+			add("domain", o.incidentDomain)
+			add("after_sequence", o.afterSequence)
+			return get("/v1/monitoring/incident-transitions")
+		}
+	case "alert-configuration":
+		return get("/v1/monitoring/alert-configuration")
+	case "alert-deliveries":
+		add("channel", o.channel)
+		add("incident", o.incidentID)
+		add("policy", o.policyID)
+		add("revision", o.policyRevision)
+		add("state", o.state)
+		add("cursor", o.cursor)
+		if o.limit > 0 {
+			q.Set("limit", fmt.Sprint(o.limit))
+		}
+		return get("/v1/monitoring/alert-deliveries")
+	case "alert-delivery":
+		if required(o.id) {
+			add("after_attempt", o.afterAttempt)
+			if o.limit > 0 {
+				q.Set("limit", fmt.Sprint(o.limit))
+			}
+			return get("/v1/monitoring/alert-deliveries/" + url.PathEscape(o.id))
+		}
+	case "alert-resolve":
+		if required(o.id) {
+			return http.MethodPost, "/v1/monitoring/alert-deliveries/" + url.PathEscape(o.id) + "/resolve", nil
+		}
+	case "alert-test":
+		return http.MethodPost, "/v1/monitoring/alert-test", nil
+	case "probe-health-set":
+		return http.MethodPost, "/v1/monitoring/probe-health-set", nil
+	case "probe-health-evaluate":
+		return http.MethodPost, "/v1/monitoring/probe-health/evaluate", nil
+	case "incident-reconcile":
+		return http.MethodPost, "/v1/monitoring/incidents/reconcile", nil
 	case "diagnosis":
 		return http.MethodPost, "/v1/monitoring/diagnosis", nil
 	case "capabilities":
@@ -194,6 +265,7 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.StringVar(&o.search, "q", "", "identity search")
 	f.StringVar(&o.cursor, "cursor", "", "continuation cursor")
 	f.StringVar(&o.id, "id", "", "operation ID")
+	f.StringVar(&o.runID, "run-id", "", "optional exact route plan verification workload ID")
 	f.StringVar(&o.from, "from", "", "RFC3339 inclusive start")
 	f.StringVar(&o.until, "until", "", "RFC3339 exclusive end")
 	f.StringVar(&o.stream, "stream", "", "telemetry stream")
@@ -206,12 +278,19 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.StringVar(&o.sourceAge, "source-age", "", "capability source freshness window (duration)")
 	f.StringVar(&o.receiptAge, "receipt-age", "", "capability receipt freshness window (duration)")
 	f.StringVar(&o.contactAge, "contact-age", "", "management contact freshness window (duration)")
+	f.StringVar(&o.policyID, "policy", "", "incident policy ID")
+	f.StringVar(&o.policyRevision, "revision", "", "incident policy revision")
+	f.StringVar(&o.incidentDomain, "domain", "", "incident native domain digest")
+	f.StringVar(&o.afterSequence, "after-sequence", "", "incident transition continuation sequence")
+	f.StringVar(&o.channel, "channel", "", "notification channel ID")
+	f.StringVar(&o.afterAttempt, "after-attempt", "", "notification attempt continuation sequence")
+	f.StringVar(&o.incidentID, "incident", "", "notification incident ID")
 	f.Int64Var(&o.limit, "limit", 0, "page size (default: server choice)")
 	f.DurationVar(&o.timeout, "timeout", 0, "optional request deadline (0: caller cancellation)")
 	f.Usage = func() {
 		f.SetOutput(stderr)
 		defer f.SetOutput(io.Discard)
-		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: overview nodes node resources jobs job authority streams history capacity capabilities probes probe probe-definitions probe-definition path-runs path-run local-capabilities local-resource local-probe-definition\nWrite JSON on stdin: register preview submit enqueue inspect diagnosis path-submit local-operation\nActive local measurement: local-probe - use -id before action\nCancel requested central measurement/run: cancel-measurement or path-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
+		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: overview nodes node resources jobs job authority streams history capacity capabilities probes probe probe-health incidents incident-transitions alert-configuration alert-deliveries alert-delivery probe-definitions probe-definition path-runs path-run route-plan local-capabilities local-resource local-probe-definition\nJSON on stdin: register preview submit enqueue inspect diagnosis probe-health-set probe-health-evaluate incident-reconcile alert-test alert-resolve path-submit path-rank route-plan-prepare route-plan-submit local-operation\nActive local measurement: local-probe - use -id before action\nCancel requested central measurement/run: cancel-measurement, path-cancel or route-plan-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
 		f.PrintDefaults()
 	}
 	if err := f.Parse(args); err != nil {
@@ -230,7 +309,7 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 		return diagnostic.Known("ops.arguments", "validation", err)
 	}
 	var body io.Reader
-	if method == http.MethodPost && action != "revoke" && action != "local-probe" && action != "cancel-measurement" && action != "path-cancel" {
+	if method == http.MethodPost && action != "revoke" && action != "local-probe" && action != "cancel-measurement" && action != "path-cancel" && action != "route-plan-cancel" {
 		// Validate framing before contacting the local service. Native typed
 		// validation, authority, receipt and peer UID checks remain server-side.
 		dec := json.NewDecoder(in)
@@ -262,7 +341,7 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	mutating := method == http.MethodPost && action != "preview" && action != "local-probe" && action != "diagnosis"
+	mutating := method == http.MethodPost && action != "preview" && action != "local-probe" && action != "diagnosis" && action != "probe-health-set"
 	resp, err := client.Do(req)
 	if err != nil {
 		return newOpsFailure("ops.transport", err, 0, "", mutating, "")

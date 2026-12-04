@@ -33,6 +33,16 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 -- Cancellation is intent, not proof of a canceled native measurement.
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS cancel_requested boolean NOT NULL DEFAULT false;
+-- Recovery policy provenance is retained on the first immutable route-plan
+-- preparation job. The existing jobs remain the only effect queue.
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS recovery_attempt jsonb;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS recovery_submission jsonb;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS recovery_completion jsonb;
+-- A read-only requalification checkpoint, only after known competing
+-- managed route effects supersede the original native selection proof.
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS recovery_selection jsonb;
+CREATE INDEX IF NOT EXISTS jobs_recovery_scope ON jobs ((recovery_attempt->>'ScopeID'),seq DESC) WHERE recovery_attempt IS NOT NULL;
+CREATE INDEX IF NOT EXISTS jobs_recovery_plan ON jobs ((recovery_attempt->>'PlanID')) WHERE recovery_attempt IS NOT NULL;
 CREATE INDEX IF NOT EXISTS jobs_pending ON jobs(node,resource,seq) WHERE state IN ('queued','dispatched');
 CREATE INDEX IF NOT EXISTS jobs_probe_resource_seq ON jobs(node,resource,seq DESC) WHERE resource LIKE 'probe:%';
 CREATE TABLE IF NOT EXISTS desired (
@@ -143,3 +153,37 @@ ALTER TABLE jobs ADD COLUMN IF NOT EXISTS path_ready_process text NOT NULL DEFAU
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS path_ready_until timestamptz;
 CREATE INDEX IF NOT EXISTS jobs_path_run ON jobs ((command->'path_workload'->>'run_id'),seq) WHERE command->>'action' IN ('path_measure','path_service_measure');
 CREATE INDEX IF NOT EXISTS jobs_path_schedule ON jobs ((command->>'actor'),seq DESC) WHERE command->>'action' IN ('path_measure','path_service_measure');
+
+-- Notification admission is an independent external-effect obligation,
+-- not a second incident/measurement history. New selected transitions
+-- and their outbox rows commit together; test rows have no incident FK.
+CREATE TABLE IF NOT EXISTS alert_deliveries (
+ id text PRIMARY KEY, activation text NOT NULL, channel text NOT NULL,
+ destination_key text NOT NULL, writer_generation text NOT NULL,
+ policy_id text, revision text, domain_key text, sequence bigint,
+ message jsonb NOT NULL, state text NOT NULL, reason text NOT NULL DEFAULT '',
+ last_resolution jsonb, provider_retry_until timestamptz,
+ attempts bigint NOT NULL DEFAULT 0 CHECK(attempts>=0),
+ next_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ FOREIGN KEY(policy_id,revision,domain_key,sequence)
+  REFERENCES incident_transitions(policy_id,revision,domain_key,sequence) MATCH FULL,
+ CHECK(state IN ('queued','retry_wait','sending','delivered','rejected','outcome_unknown','suppressed','held','dismissed'))
+);
+CREATE INDEX IF NOT EXISTS alert_due ON alert_deliveries(writer_generation,activation,channel,destination_key,next_at,id)
+ WHERE state IN ('queued','retry_wait');
+CREATE INDEX IF NOT EXISTS alert_browse ON alert_deliveries(created_at DESC,id DESC);
+CREATE INDEX IF NOT EXISTS alert_incident ON alert_deliveries((message->>'Incident'),created_at DESC,id DESC);
+CREATE INDEX IF NOT EXISTS alert_provider_retry ON alert_deliveries(destination_key,provider_retry_until) WHERE provider_retry_until IS NOT NULL;
+CREATE TABLE IF NOT EXISTS alert_delivery_attempts (
+ delivery_id text NOT NULL REFERENCES alert_deliveries(id), attempt bigint NOT NULL CHECK(attempt>0),
+ token text NOT NULL, started_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ finished_at timestamptz, result jsonb,
+ PRIMARY KEY(delivery_id,attempt)
+);
+
+-- Group identity lives in immutable native transition jobs. No parallel queue.
+CREATE INDEX IF NOT EXISTS jobs_route_transition_plan ON jobs ((command->'route_transition'->>'plan_id'),seq)
+ WHERE command->>'action' IN ('route_prepare','route_switch');
+CREATE INDEX IF NOT EXISTS jobs_route_effect_scope ON jobs(node,(command->'resource'->'route'->>'destination'))
+ WHERE resource LIKE 'route:%' AND command->>'action' IN ('ensure','adopt','remove','route_switch');

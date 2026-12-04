@@ -19,7 +19,7 @@ func (j *Journal) checkLinkDiagnosisScope(ctx context.Context, c protocol.Comman
 		return "effect_in_progress", nil
 	}
 	defer unlock()
-	fence, _, reason, err := j.managedObservationIntent(ctx, c.Resource, "stale_link_intent")
+	fence, _, reason, err := j.managedObservationIntent(ctx, c.Resource, "stale_link_intent", nil)
 	if err != nil || reason != "" {
 		return reason, err
 	}

@@ -72,7 +72,7 @@ func (j *Journal) RestoreNetwork(ctx context.Context, effectTimeout time.Duratio
 			Fence: item.fence, Actor: bootRecoveryActor, Action: "ensure", Resource: item.spec,
 		}
 		effect, cancel := context.WithTimeout(ctx, effectTimeout)
-		r, executeErr := j.execute(effect, c, "local", nil, true)
+		r, executeErr := j.execute(effect, c, "local", nil, true, false)
 		cancel()
 		if executeErr != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", item.key, executeErr))

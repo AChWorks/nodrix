@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -29,6 +30,7 @@ type fixtureFaultTransport struct {
 	base                                http.RoundTripper
 	offline, loseReceipt, loseTelemetry bool
 	lost                                int
+	pollTransform                       func(*protocol.PollResult)
 }
 
 func (f *fixtureFaultTransport) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -36,6 +38,21 @@ func (f *fixtureFaultTransport) RoundTrip(r *http.Request) (*http.Response, erro
 		return nil, errors.New("fixture management partition")
 	}
 	resp, err := f.base.RoundTrip(r)
+	if err == nil && f.pollTransform != nil && r.Method == http.MethodPost && r.URL.Path == "/v1/poll" && resp.StatusCode == http.StatusOK {
+		var result protocol.PollResult
+		decodeErr := json.NewDecoder(resp.Body).Decode(&result)
+		resp.Body.Close()
+		if decodeErr != nil {
+			return nil, decodeErr
+		}
+		f.pollTransform(&result)
+		raw, encodeErr := json.Marshal(result)
+		if encodeErr != nil {
+			return nil, encodeErr
+		}
+		resp.Body = io.NopCloser(bytes.NewReader(raw))
+		resp.ContentLength = int64(len(raw))
+	}
 	if err == nil && (f.loseReceipt && r.URL.Path == "/v1/receipt" || f.loseTelemetry && r.URL.Path == "/v1/telemetry") && r.Method == http.MethodPost && resp.StatusCode == http.StatusOK {
 		_, readErr := io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
@@ -349,7 +366,7 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 		// Reconstruct the pre-telemetry schema without copying SQL or
 		// touching populated management tables. All dropped tables are
 		// empty in this explicitly disposable test database.
-		if _, err = conn.Exec(ctx, "DROP TABLE incident_transitions,incident_domains,incident_policy_revisions,telemetry_observations,telemetry_streams"); err != nil {
+		if _, err = conn.Exec(ctx, "DROP TABLE alert_delivery_attempts,alert_deliveries,incident_transitions,incident_domains,incident_policy_revisions,telemetry_observations,telemetry_streams"); err != nil {
 			t.Fatal(err)
 		}
 		upgrade, err := controller.Open(ctx, dsn, "epoch-a")
@@ -369,6 +386,9 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 		}
 		if err = conn.QueryRow(ctx, "SELECT count(*) FROM incident_domains").Scan(&count); err != nil || count != 0 {
 			t.Fatal("upgrade did not create incident schema", count, err)
+		}
+		if err = conn.QueryRow(ctx, "SELECT count(*) FROM alert_deliveries").Scan(&count); err != nil || count != 0 {
+			t.Fatal("upgrade did not create notification schema", count, err)
 		}
 		t.Log("populated pre-telemetry schema upgrade preserves enrollment and management receipts")
 	})
@@ -390,6 +410,15 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 	t.Run("node_resource_history", func(t *testing.T) { testNodeResourceHistory(t, ctx, s, b) })
 	t.Run("durable_incident_history", func(t *testing.T) { testDurableIncidentHistory(t, ctx, s, b) })
 	t.Run("source_health", func(t *testing.T) { testSourceHealth(t, ctx, s, b) })
+	t.Run("native_repair", func(t *testing.T) {
+		testRepairMTLS(t, ctx, s, newNode("repair-node", "192.0.2.54", 23, true))
+	})
+	t.Run("native_route_transition", func(t *testing.T) {
+		testRoutePlanMTLS(t, ctx, s, newNode("route-plan-a", "192.0.2.55", 24, true), newNode("route-plan-b", "192.0.2.56", 25, true))
+	})
+	t.Run("durable_recovery_route", func(t *testing.T) {
+		testDurableRecoveryExecutionMTLS(t, ctx, s, newNode("durable-route-a", "192.0.2.71", 26, true), newNode("durable-route-b", "192.0.2.72", 27, true))
+	})
 	t.Run("native_link_diagnosis", func(t *testing.T) {
 		testLinkDiagnosisMTLS(t, ctx, s, newNode("diagnosis-node", "192.0.2.33", 10, true))
 	})
@@ -413,6 +442,12 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 			testCoordinatedServiceMTLS(t, ctx, s, newNode("path-service-a", "192.0.2.47", 18, true), newNode("path-service-b", "192.0.2.48", 19, true), serverCert, caDER)
 		})
 	}
+	t.Run("configured_probe_health_set", func(t *testing.T) {
+		testConfiguredProbeHealthSet(t, ctx, s, newNode("health-node-a", "192.0.2.51", 20, true), newNode("health-node-b", "192.0.2.52", 21, true))
+	})
+	t.Run("sampled_probe_health_policy", func(t *testing.T) {
+		testSampledProbePolicyMTLS(t, ctx, s, newNode("sampled-health-node", "192.0.2.53", 22, true), serverCert, pool)
+	})
 	t.Run("service_monitoring", func(t *testing.T) {
 		testBackhaulMonitoring(t, ctx, s, newNode("monitor-node-a", "192.0.2.31", 8, true), newNode("monitor-node-b", "192.0.2.32", 9, true))
 	})

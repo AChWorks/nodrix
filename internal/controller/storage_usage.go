@@ -61,6 +61,8 @@ func controllerStorageRelations() []ControllerRelationStorage {
 		{Table: "incident_policy_revisions", Category: storageOperational},
 		{Table: "incident_domains", Category: storageOperational},
 		{Table: "incident_transitions", Category: storageHistory},
+		{Table: "alert_deliveries", Category: storageOperational},
+		{Table: "alert_delivery_attempts", Category: storageHistory},
 	}
 }
 

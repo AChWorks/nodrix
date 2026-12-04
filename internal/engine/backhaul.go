@@ -597,12 +597,52 @@ func (b Backhaul) Ensure(ctx context.Context, v protocol.Resource) error {
 			return e
 		}
 	}
-	if _, e = b.control(ctx, "enable", "--now", unit); e != nil {
+	return b.startOwned(ctx, v, unit)
+}
+
+// Repair starts only the exact existing owned configuration when its unit
+// is actually stopped. An already exact service needs no native effect;
+// absent or changed configuration, active-but-partial service, listeners
+// and transitional state require their own diagnosis. Never publish files.
+func (b Backhaul) Repair(ctx context.Context, v protocol.Resource) error {
+	if v.Validate() != nil || v.Backhaul == nil || b.ObserveInterval <= 0 {
+		return NoEffect(errors.New("valid Backhaul intent and positive observation interval required"))
+	}
+	o, r, err := b.readback(ctx, v, syncDir)
+	if err != nil {
+		return NoEffect(err)
+	}
+	if err = backhaulRepairCondition(o, r); err != nil {
+		return NoEffect(err)
+	}
+	if o.Exact {
+		return nil
+	}
+	_, unit := b.instance(v)
+	return b.startOwned(ctx, v, unit)
+}
+
+func backhaulRepairCondition(o Observation, r BackhaulRuntimeReading) error {
+	if !o.Present || !o.Owned || r.ConfigurationState != "verified" {
+		return errors.New("repair requires existing exact owned Backhaul configuration")
+	}
+	if o.Exact {
+		return nil
+	}
+	if (r.UnitActiveState != "inactive" && r.UnitActiveState != "failed") ||
+		r.MainPID == nil || *r.MainPID != 0 || r.ProcessState != "no_main_pid" {
+		return errors.New("Backhaul is not in a qualified stopped state; inspect current process and listeners")
+	}
+	return nil
+}
+
+func (b Backhaul) startOwned(ctx context.Context, v protocol.Resource, unit string) error {
+	if _, e := b.control(ctx, "enable", "--now", unit); e != nil {
 		return e
 	}
 	interval := b.ObserveInterval
 	for {
-		o, e = b.Inspect(ctx, v)
+		o, e := b.Inspect(ctx, v)
 		if e == nil && o.Present && o.Exact {
 			return nil
 		}

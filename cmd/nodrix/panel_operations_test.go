@@ -485,6 +485,21 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	if doctor.Runtime == nil || doctor.Runtime.SelectedRecentLocalState != "local_not_ready" || len(doctor.Probes.Items) != 2 || doctor.Probes.Items[0].Correlation != "declared_exact" {
 		t.Fatal("doctor correlation", doctor)
 	}
+	if doctor.RecoveryPlan.State != "review_owned_native_ensure" || doctor.RecoveryPlan.Admission != "not_attempted" {
+		t.Fatal("doctor recovery planning", doctor.RecoveryPlan)
+	}
+	var ensureReview bool
+	for _, step := range doctor.RecoveryPlan.Steps {
+		if step.ExistingOperation == "ensure" && step.Observation != nil && step.Observation.PayloadSHA256 == doctor.Runtime.Candidate.Reference.PayloadSHA256 {
+			ensureReview = true
+		}
+		if step.Scope == "selected_probe" {
+			t.Fatal("historical association promoted to configured probe", step)
+		}
+	}
+	if !ensureReview {
+		t.Fatal("missing exact owned ensure candidate", doctor.RecoveryPlan)
+	}
 	pageQ := controller.ProbeQuery{Node: node, Limit: 1}
 	probePage, err := store.ListProbes(ctx, pageQ)
 	must(err)
@@ -674,17 +689,19 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 		// The CLI emits the native JSON contract; its polymorphic runtime
 		// observation is intentionally not decoded into a Go interface.
 		var cliDoctor struct {
-			Expectation evidence.RuntimeExpectation
-			Probes      controller.ProbePage
-			LocalState  string
-			Runtime     struct {
+			Expectation  evidence.RuntimeExpectation
+			Probes       controller.ProbePage
+			LocalState   string
+			RecoveryPlan controller.DoctorRecoveryPlan
+			Runtime      struct {
 				Candidate struct{ Observation evidence.ManagedLinkEvidence }
 			}
 		}
 		must(json.Unmarshal(native, &cliDoctor))
-		if cliDoctor.Expectation.SpecSHA256 != dep.SpecSHA256 || len(cliDoctor.Probes.Items) != 2 || cliDoctor.LocalState != "local_not_ready" || cliDoctor.Runtime.Candidate.Observation.Resource != link.Key() {
+		if cliDoctor.Expectation.SpecSHA256 != dep.SpecSHA256 || len(cliDoctor.Probes.Items) != 2 || cliDoctor.LocalState != "local_not_ready" || cliDoctor.RecoveryPlan.State != doctor.RecoveryPlan.State || cliDoctor.RecoveryPlan.Admission != "not_attempted" || cliDoctor.Runtime.Candidate.Observation.Resource != link.Key() {
 			t.Fatal("CLI doctor identity", cliDoctor)
 		}
+		t.Log("DOCTOR_RECOVERY_OWNER_CLI_PASS")
 		check(filepath.Join(root, "denied.sock"), "", "ops.api", "denied", "request_rejected", 403, "probes")
 		check(socket, "", "ops.api", "validation", "request_rejected", 400, "-source-age", "bad", "probes")
 
@@ -760,6 +777,24 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 			t.Fatal("CLI path history")
 		}
 
+		// The same owner-local CLI/API exposes ranking without creating
+		// or mutating a run. A pending/cancelled baseline cannot rank.
+		rankInput, err := json.Marshal(controller.PathRankingQuery{ReferenceRunID: runID, ComparisonContext: "private workspace fixture", Review: &controller.PathSelectionQuery{ActiveID: "current", PrimaryID: "current"}, Candidates: []controller.PathRankingSelection{{ID: "current", RunIDs: []string{runID}}}})
+		must(err)
+		cli.Reset()
+		must(runOpsCommand(ctx, []string{"-socket", filepath.Join(root, "api.sock"), "path-rank"}, strings.NewReader(string(rankInput)), &cli, &cli))
+		var rank controller.PathRankingResult
+		must(json.Unmarshal(cli.Bytes(), &rank))
+		if rank.ReferenceRunID != runID || rank.State != "no_qualified_candidates" || len(rank.Candidates) != 1 || rank.Candidates[0].ParetoFront != nil || rank.Review == nil || rank.Review.State != "active_evidence_unqualified" || rank.Review.PrimaryReview != "primary_is_declared_active" || len(rank.Review.RecheckCandidates) != 0 {
+			t.Fatal("CLI ranking pending run", rank)
+		}
+		afterRank, err := store.PathRun(ctx, runID)
+		must(err)
+		if afterRank.Intent.Fingerprint() != view.Intent.Fingerprint() || len(afterRank.Children) != len(view.Children) {
+			t.Fatal("ranking mutated the selected run")
+		}
+		t.Log("PATH_RANK_OWNER_CLI_PASS")
+		t.Log("PATH_SELECTION_OWNER_CLI_PASS")
 		// Native STL diagnosis is optional and distinct from throughput.
 		docValues.Set("writer_generation", inv.WriterGeneration)
 		docValues.Set("id", "panel-native-diagnosis-fixture")
@@ -936,6 +971,176 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 		}
 		t.Log("PATH_SERVICE_RESULT_PANEL_PASS actual translated application capture displayed and direct comparison not comparable in EN/FA")
 
+	}
+	if bin := os.Getenv("NODRIX_OPS_BIN"); bin != "" {
+		// Exact executable preview/submit/replay against a real owner
+		// socket. Synthetic Agent receipts test management admission
+		// only; the native Backhaul effects have their own fixture.
+		const repairNode = "fixture-repair-owner"
+		cert := protocol.Digest([]byte(repairNode))
+		must(store.Register(ctx, protocol.NodeRegistration{Node: repairNode, CertificateSHA256: cert, JoinSHA256: protocol.Digest([]byte(secret)), ExpiresAt: time.Now().Add(time.Hour).Format(time.RFC3339)}))
+		registered, err := store.Inventory(ctx, repairNode)
+		must(err)
+		_, err = store.Join(ctx, cert, protocol.Join{Version: protocol.Version, Node: repairNode, Epoch: epoch, WriterGeneration: registered.WriterGeneration, Secret: secret})
+		must(err)
+		resource := protocol.Resource{Engine: "backhaul", Instance: "cli-repair-fixture", Backhaul: &protocol.Backhaul{Role: "client", Transport: "tcp", Tunnel: "127.0.0.1:19001", Credential: "fixture"}}
+		must(store.Enqueue(ctx, protocol.Command{Version: protocol.Version, ID: "cli-repair-create", Node: repairNode, Epoch: epoch, WriterGeneration: registered.WriterGeneration, Action: "ensure", Resource: resource}, "fixture-owner"))
+		repairPoll := func() protocol.PollResult {
+			got, err := store.Poll(ctx, repairNode, protocol.PollRequest{Version: protocol.Version, Node: repairNode, Epoch: epoch, WriterGeneration: registered.WriterGeneration, NativeRepair: true, ConfiguredAdapters: []string{"backhaul"}})
+			must(err)
+			return got
+		}
+		got := repairPoll()
+		if len(got.Commands) != 1 || got.Commands[0].ID != "cli-repair-create" {
+			t.Fatal("initial desired not dispatched", got)
+		}
+		receipt := protocol.NewReceipt(got.Commands[0], "verified", "synthetic fixture desired")
+		receipt.Observed = "present"
+		must(store.AcceptReceipt(ctx, repairNode, receipt))
+		revision := protocol.Digest([]byte("synthetic-managed-repair-revision"))
+		input, err := json.Marshal(protocol.Command{ID: "cli-repair-exact", Node: repairNode, Action: "repair", Resource: resource, RepairRevision: revision})
+		must(err)
+		run := func(action string, input []byte) []byte {
+			t.Helper()
+			command := exec.CommandContext(ctx, bin, "ops", "-socket", filepath.Join(root, "api.sock"), action)
+			command.Stdin = bytes.NewReader(input)
+			var stderr bytes.Buffer
+			command.Stderr = &stderr
+			output, err := command.Output()
+			if err != nil {
+				t.Fatal(action, err, stderr.String())
+			}
+			return output
+		}
+		prepared := run("preview", input)
+		var exact protocol.Command
+		must(json.Unmarshal(prepared, &exact))
+		if exact.RepairRevision != revision || exact.Action != "repair" || exact.Resource.Key() != resource.Key() || exact.Fence != 0 || exact.WriterGeneration != registered.WriterGeneration {
+			t.Fatal("CLI repair preview lost exact identity", exact)
+		}
+		run("submit", prepared)
+		run("submit", prepared)
+		got = repairPoll()
+		if len(got.Commands) != 1 || got.Commands[0].Fingerprint() != exact.Fingerprint() {
+			t.Fatal("CLI repair queue replay diverged", got)
+		}
+		receipt = protocol.NewReceipt(got.Commands[0], "verified", "synthetic fixture repair")
+		receipt.Observed = "present"
+		must(store.AcceptReceipt(ctx, repairNode, receipt))
+		retained, err := store.Job(ctx, exact.ID)
+		must(err)
+		if retained.State != "verified" || retained.Receipt == nil || !retained.Receipt.Equal(receipt) {
+			t.Fatal("repair receipt not retained", retained)
+		}
+		items, err := store.ListResources(ctx, controller.BrowseQuery{Node: repairNode})
+		must(err)
+		if len(items.Items) != 1 || items.Items[0].CentralDesired == nil || items.Items[0].CentralDesired.OperationID != "cli-repair-create" {
+			t.Fatal("repair changed desired intent", items)
+		}
+		t.Log("REPAIR_OWNER_CLI_PASS real PostgreSQL owner socket, executable exact preview/submit/replay, synthetic receipt and unchanged desired")
+
+		// Reuse the real owner socket and enrolled fixture node. Native
+		// effects are qualified separately on the dedicated two-VM lab.
+		pm, gm := uint32(20), uint32(100)
+		primary := protocol.Resource{Engine: "route", Instance: "cli-primary", Route: &protocol.RouteBinding{LinkID: "lnk_11111111111111111111111111111111", Source: "192.0.2.1", Destination: "192.0.2.2", Metric: &pm}}
+		guard := protocol.Resource{Engine: "route", Instance: "cli-standby", Route: &protocol.RouteBinding{LinkID: "lnk_22222222222222222222222222222222", Source: "192.0.2.1", Destination: "192.0.2.2", Metric: &gm}}
+		pollRoute := func() protocol.PollResult {
+			got, err := store.Poll(ctx, repairNode, protocol.PollRequest{Version: protocol.Version, Node: repairNode, Epoch: epoch, WriterGeneration: registered.WriterGeneration, RouteTransition: true, ConfiguredAdapters: []string{"route"}})
+			must(err)
+			return got
+		}
+		for i, v := range []protocol.Resource{primary, guard} {
+			must(store.Enqueue(ctx, protocol.Command{Version: protocol.Version, ID: fmt.Sprintf("cli-route-ensure-%d", i), Node: repairNode, Epoch: epoch, WriterGeneration: registered.WriterGeneration, Action: "ensure", Resource: v}, "fixture-owner"))
+		}
+		got = pollRoute()
+		if len(got.Commands) != 2 {
+			t.Fatal("route setup", got)
+		}
+		for _, c := range got.Commands {
+			r := protocol.NewReceipt(c, "verified", "synthetic route fixture")
+			r.Observed = "present"
+			must(store.AcceptReceipt(ctx, repairNode, r))
+		}
+		plan := controller.RoutePlan{ID: "cli-route-plan", Directions: []controller.RoutePlanDirection{{Node: repairNode, PeerNode: "peer-fixture", Primary: primary, Standby: guard, Mode: "withdraw"}}}
+		input, err = json.Marshal(plan)
+		must(err)
+		run("route-plan-prepare", input)
+		run("route-plan-prepare", input)
+		got = pollRoute()
+		if len(got.Commands) != 1 || got.Commands[0].Action != protocol.RoutePrepareAction {
+			t.Fatal("CLI preparation mutated or duplicated", got)
+		}
+		c := got.Commands[0]
+		r := protocol.NewReceipt(c, "verified", "synthetic exact FIB preparation")
+		r.Observed = "present"
+		r.RouteTransition = &protocol.RouteTransitionResult{TargetRevision: protocol.Digest([]byte("primary")), GuardRevision: protocol.Digest([]byte("guard")), Selected: "target", SelectedDevice: "gre0"}
+		must(store.AcceptReceipt(ctx, repairNode, r))
+		readPlan := func() controller.RoutePlanView {
+			t.Helper()
+			b, err := exec.CommandContext(ctx, bin, "ops", "-socket", filepath.Join(root, "api.sock"), "-id", plan.ID, "route-plan").Output()
+			must(err)
+			var v controller.RoutePlanView
+			must(json.Unmarshal(b, &v))
+			return v
+		}
+		v := readPlan()
+		if v.State != "prepared" || !protocol.ValidDigest(v.PreparationSHA256) || len(v.Effects) != 0 {
+			t.Fatal("CLI preparation result", v)
+		}
+		input, err = json.Marshal(controller.RoutePlanSubmission{ID: plan.ID, PreparationSHA256: v.PreparationSHA256})
+		must(err)
+		run("route-plan-submit", input)
+		run("route-plan-submit", input)
+		got = pollRoute()
+		if len(got.Commands) != 1 || got.Commands[0].Action != protocol.RouteSwitchAction || !protocol.MatchRoutePreparation(got.Commands[0], c, r, "remote") {
+			t.Fatal("CLI exact switch admission", got)
+		}
+		effect := got.Commands[0]
+		result := protocol.NewReceipt(effect, "verified", "synthetic FIB readback")
+		result.Observed = "absent"
+		result.RouteTransition = &protocol.RouteTransitionResult{TargetRevision: effect.RouteTransition.TargetRevision, GuardRevision: effect.RouteTransition.GuardRevision, Selected: "guard", SelectedDevice: "ipip0"}
+		must(store.AcceptReceipt(ctx, repairNode, result))
+		v = readPlan()
+		if v.State != "local_selection_verified" || v.IntentState != "current_effects_match" || v.PayloadState != "unmeasured" || len(v.Effects) != 1 {
+			t.Fatal("CLI conflated effect and payload", v)
+		}
+		// Cancel the fresh restore preparation before effect admission.
+		plan.ID = "cli-route-canceled"
+		plan.Directions[0].Mode = "restore"
+		input, err = json.Marshal(plan)
+		must(err)
+		run("route-plan-prepare", input)
+		got = pollRoute()
+		if len(got.Commands) != 1 || got.Commands[0].Action != protocol.RoutePrepareAction {
+			t.Fatal("cancel fixture preparation not dispatched", got)
+		}
+		c = got.Commands[0]
+		r = protocol.NewReceipt(c, "verified", "synthetic restore preparation")
+		r.Observed = "absent"
+		r.RouteTransition = &protocol.RouteTransitionResult{TargetRevision: protocol.Digest([]byte("retired")), GuardRevision: protocol.Digest([]byte("guard")), Selected: "guard", SelectedDevice: "ipip0"}
+		must(store.AcceptReceipt(ctx, repairNode, r))
+		v = readPlan()
+		reviewed := v.PreparationSHA256
+		for i := 0; i < 2; i++ {
+			b, err := exec.CommandContext(ctx, bin, "ops", "-socket", filepath.Join(root, "api.sock"), "-id", plan.ID, "route-plan-cancel").Output()
+			must(err)
+			must(json.Unmarshal(b, &v))
+			if !v.CancellationRequested || v.PreparationSHA256 != reviewed || v.EffectResolution != "not_admitted" {
+				t.Fatal("CLI cancel lost exact reviewed identity", v)
+			}
+		}
+		input, err = json.Marshal(controller.RoutePlanSubmission{ID: plan.ID, PreparationSHA256: reviewed})
+		must(err)
+		canceledSubmit := exec.CommandContext(ctx, bin, "ops", "-socket", filepath.Join(root, "api.sock"), "route-plan-submit")
+		canceledSubmit.Stdin = bytes.NewReader(input)
+		if output, err := canceledSubmit.CombinedOutput(); err == nil {
+			t.Fatal("CLI submitted canceled plan", string(output))
+		}
+		if len(pollRoute().Commands) != 0 {
+			t.Fatal("canceled review admitted effects")
+		}
+		t.Log("ROUTE_PLAN_CANCEL_OWNER_CLI_PASS actual owner socket, idempotent cancellation before effect, unchanged review identity and no dispatch")
+		t.Log("ROUTE_PLAN_OWNER_CLI_PASS actual owner socket, preparation/read/submit/replay, synthetic effect receipts and separate payload state")
 	}
 	if os.Getenv("NODRIX_OPS_BROWSER") == "1" {
 		// Private loopback fixture only. Browser job controls the stop marker.

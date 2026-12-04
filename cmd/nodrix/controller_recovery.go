@@ -97,6 +97,10 @@ func prepareControllerRestoreConfig(original []byte, directory string, binding c
 	// Restoring a writer does not implicitly resume archived heavy traffic.
 	// The operator can explicitly configure path schedules on the new writer.
 	c.PathSchedules = nil
+	// Notification destinations and activation are deployment-local.
+	// A native restore retains delivery evidence, not permission to
+	// transmit to archived recipients or read archived credential paths.
+	c.Alerting = nil
 	if binding.TLS == nil {
 		c.TLS.Cert = filepath.Join(directory, recovery.CertMember)
 		c.TLS.Key = filepath.Join(directory, recovery.KeyMember)

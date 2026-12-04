@@ -51,19 +51,21 @@ func (d *duration) UnmarshalJSON(b []byte) error {
 }
 
 type controllerConfig struct {
-	DSN                string          `json:"dsn"`
-	Epoch              string          `json:"epoch"`
-	Socket             string          `json:"socket"`
-	Listen             string          `json:"listen"`
-	TLS                tlsFiles        `json:"tls"`
-	LocalOwners        []uint32        `json:"local_owners"`
-	RequestBytes       int64           `json:"request_bytes"`
-	RequestTimeout     duration        `json:"request_timeout"`
-	TelemetryRetention json.RawMessage `json:"telemetry_retention,omitempty"`
-	BackupSchedules    json.RawMessage `json:"backup_schedules,omitempty"`
-	PathSchedules      json.RawMessage `json:"path_schedules,omitempty"`
-	BackupDeliveries   json.RawMessage `json:"backup_deliveries,omitempty"`
-	BackupRetention    json.RawMessage `json:"backup_retention,omitempty"`
+	DSN                 string          `json:"dsn"`
+	Epoch               string          `json:"epoch"`
+	Socket              string          `json:"socket"`
+	Listen              string          `json:"listen"`
+	TLS                 tlsFiles        `json:"tls"`
+	LocalOwners         []uint32        `json:"local_owners"`
+	RequestBytes        int64           `json:"request_bytes"`
+	RequestTimeout      duration        `json:"request_timeout"`
+	TelemetryRetention  json.RawMessage `json:"telemetry_retention,omitempty"`
+	BackupSchedules     json.RawMessage `json:"backup_schedules,omitempty"`
+	PathSchedules       json.RawMessage `json:"path_schedules,omitempty"`
+	ProbeHealthPolicies json.RawMessage `json:"probe_health_policies,omitempty"`
+	Alerting            json.RawMessage `json:"alerting,omitempty"`
+	BackupDeliveries    json.RawMessage `json:"backup_deliveries,omitempty"`
+	BackupRetention     json.RawMessage `json:"backup_retention,omitempty"`
 }
 type backhaulConfig struct {
 	Binary          string   `json:"binary"`
@@ -319,7 +321,8 @@ func runControllerWithPanel(ctx context.Context, path, panelPath string) error {
 	}
 	defer runtime.store.Close()
 	c, t, s := runtime.config, runtime.tls, runtime.store
-	admin, l, e := localapi.Listen(c.Socket, bound(s.Local(time.Duration(c.RequestTimeout)), c.RequestBytes), ownerFunc(c.LocalOwners))
+	manager := newBackupManager(runtime, path)
+	admin, l, e := localapi.Listen(c.Socket, bound(s.Local(time.Duration(c.RequestTimeout), controller.AlertLocalOperations{Configuration: manager.alertConfiguration, Test: manager.testAlert}), c.RequestBytes), ownerFunc(c.LocalOwners))
 	if e != nil {
 		return e
 	}
@@ -338,7 +341,6 @@ func runControllerWithPanel(ctx context.Context, path, panelPath string) error {
 	} else if retention != nil {
 		workers = append(workers, func(ctx context.Context) { s.RunTelemetryRetention(ctx, *retention) })
 	}
-	manager := newBackupManager(runtime, path)
 	workers = append(workers, manager.run)
 	if panelPath != "" {
 		panelCtx, cancelPanel := context.WithCancel(ctx)

@@ -730,3 +730,73 @@ native evidence and comparison templates in EN/FA, not rendering in a
 real browser. A successful fixture exit alone is not browser
 visual/interaction acceptance. No production or installed Controller
 state is touched.
+
+### Configured probe health and historical incident operations
+
+`go test ./internal/controller ./cmd/nodrix` includes configuration
+qualification, malformed requests, and owner CLI routing tests.
+The disposable PostgreSQL/mTLS `TestControllerAgentPostgresTLS` suite
+exercises configured probe health using actual scheduled TCP evidence,
+pause/resume with the same measurement specification but new revision,
+retirement, and preserved historical evidence. Its durable incident
+history scenario additionally exercises owner-local domain listing,
+transition pagination and idempotent reconciliation after source pruning.
+The configured health set scenario uses two authenticated fixture Agents
+and actual source-bound HTTP (200 versus 503) plus native TCP success.
+It verifies protocol/layer separation, same-node counting, exact
+revision/declared scope, unresolved native dependencies, paused/missing/
+revoked observers, one evaluation snapshot/elapsed instant and skipping
+unrelated measurement history. The native link diagnosis scenario
+exercises the same selected set on two actual scheduled TCP probes
+sharing one exact native dependency record, an unrelated successful
+probe and optional historical pagination. The native resource effect
+adapter in that diagnosis fixture is synthetic; neither scenario proves
+WAN/ISP coverage or physical path independence.
+These are owner-local operations; they do not establish notification,
+automatic repair or live path health acceptance.
+
+
+### Sampled probe policy confirmation
+
+`go test ./internal/controller ./cmd/nodrix` covers explicit rule
+validation, distinct-observation confirmation, conservative elapsed
+bounds, gaps and incarnation/domain changes, unknown and recovery,
+typed compact proof integrity, CLI/API routing, and optional configured
+worker generation/restore decoding. The disposable PostgreSQL/mTLS
+`sampled_probe_health_policy` scenario uses the actual local Agent
+scheduler, SQLite spool and real HTTP 503/200 responses. It exercises
+baseline, repeated reads without writes, shared policy snapshots,
+wrong revision exclusion, two concurrent Controller Store instances,
+current-writer fencing, unknown observer, exact recovery and sequence
+pagination, recurring worker start/stop with no extra network traffic,
+and durable decisions after scoped raw pruning. It does not establish
+full installed worker fleet performance, geographic reachability,
+uninterrupted health, or live notification/repair authority.
+
+### Alert routing and delivery acceptance
+
+The native controller unit suite exercises exact matching, maintenance
+suppression/deferral, retry arithmetic, real loopback Bot API responses
+(accepted, 429, rejected, contradictory, redirect and lost response),
+and SMTP via actual plain relay, TLS and STARTTLS with selected trust
+and authentication, temporary/permanent DATA rejection and lost final
+acknowledgement. The PostgreSQL/mTLS sampled-policy scenario verifies
+only new configured transitions are admitted, atomic rollback on
+outbox failure, exact route dedup, test isolation, persisted provider
+delay, concurrent claims, uncertain explicit retry, post-acceptance
+completion failure, attempt pagination, suppression/deferral,
+activation/writer isolation and no credential in status. All providers
+are local fixtures; no real Telegram or mail recipient is contacted.
+
+`TestConfiguredAlertOwnerWorkflow` uses an explicitly selected empty
+private Unix-socket `nodrix_stage_b_test_alert_config` database via
+`NODRIX_TEST_ALERT_CONFIG_DSN`: real existing generation lifecycle,
+disabled/paused automatic processing, targeted owner-local test, stable
+replay, redacted configuration discovery and enabled fixture worker
+dispatch. The native storage test includes both alert relations.
+`recovery-bundle.py --source socket --history-only` exercises full and
+compact native archive/restore with representative real admitted
+delivered and queued notification records and exact attempt evidence.
+Configuration tests verify that staged restoration removes archived
+alerting configuration. These checks do not establish real external
+delivery, installed fleet throughput, or Web/MCP acceptance.

@@ -282,6 +282,49 @@ func ReceiverParameterComparison(a, b ReceiverMeasurement) string {
 	if a.Direction != b.Direction || a.Sender != b.Sender || a.Receiver != b.Receiver || a.Source != b.Source || a.Destination != b.Destination {
 		return "different_endpoints"
 	}
+	return receiverWorkloadParameterComparison(a, b)
+}
+
+// ReceiverPathRankingComparison is narrower than a general equivalence
+// claim. It compares observed workload settings for the same directed
+// logical node pair. Direct alternatives may use different numeric path
+// addresses of the same family; the caller must explicitly assert the
+// non-path comparison context and retain the differing endpoints.
+func ReceiverRankingParametersKnown(m ReceiverMeasurement) bool {
+	if m.Service != nil {
+		return m.ServiceProfile != nil && m.ServiceListener != "" && m.Workload.Version != ""
+	}
+	return m.Workload.comparable()
+}
+
+func ReceiverPathRankingComparison(a, b ReceiverMeasurement) string {
+	if a.RunID == "" || b.RunID == "" || a.ReportSHA256 == "" || b.ReportSHA256 == "" {
+		return "unknown_parameters"
+	}
+	if a.RunID == b.RunID || a.ReportSHA256 == b.ReportSHA256 {
+		return "same_capture"
+	}
+	if a.Direction != b.Direction || a.Sender != b.Sender || a.Receiver != b.Receiver {
+		return "different_endpoints"
+	}
+	as, ase := protocol.ParseProbeAddress(a.Source)
+	ad, ade := protocol.ParseProbeAddress(a.Destination)
+	bs, bse := protocol.ParseProbeAddress(b.Source)
+	bd, bde := protocol.ParseProbeAddress(b.Destination)
+	if ase != nil || ade != nil || bse != nil || bde != nil || as.Is4() != bs.Is4() || ad.Is4() != bd.Is4() {
+		return "different_endpoints"
+	}
+	if (a.Service != nil || b.Service != nil) && (a.Source != b.Source || a.Destination != b.Destination) {
+		return "different_endpoints"
+	}
+	state := receiverWorkloadParameterComparison(a, b)
+	if state == "matching_parameters" && (a.Source != b.Source || a.Destination != b.Destination) {
+		return "matching_workload_distinct_path_endpoints"
+	}
+	return state
+}
+
+func receiverWorkloadParameterComparison(a, b ReceiverMeasurement) string {
 	if a.Service != nil || b.Service != nil {
 		if a.Service == nil || b.Service == nil || a.ServiceProfile == nil || b.ServiceProfile == nil {
 			return "different_parameters"

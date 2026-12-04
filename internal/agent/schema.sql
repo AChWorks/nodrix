@@ -19,3 +19,11 @@ CREATE INDEX IF NOT EXISTS operations_outbox ON operations(seq) WHERE sent=0 AND
 CREATE TABLE IF NOT EXISTS claims (
  key text PRIMARY KEY, resource text NOT NULL REFERENCES resources(key)
 );
+
+-- Reuse verified native operation history as the ownership revision.
+-- No second authority table or per-sample history scan.
+CREATE INDEX IF NOT EXISTS operations_ownership_revision ON operations(
+ (json_extract(CAST(command AS TEXT),'$.resource.engine') || ':' || json_extract(CAST(command AS TEXT),'$.resource.instance')), seq DESC)
+ WHERE state='verified' AND json_valid(CAST(command AS TEXT))
+ AND json_extract(CAST(command AS TEXT),'$.action') IN ('ensure','adopt','remove','takeover','release','reconcile','route_switch');
+DROP INDEX IF EXISTS operations_repair_revision;

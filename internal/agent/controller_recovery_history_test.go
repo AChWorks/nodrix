@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -213,6 +215,30 @@ func testNativeBackupHistoryScope(t *testing.T, ctx context.Context, cert tls.Ce
 	execSource("INSERT INTO incident_policy_revisions VALUES('fixture','v1','{}','fixture')")
 	execSource(`INSERT INTO incident_domains VALUES('fixture','v1','fixture-domain','{}',1,1,convert_to('{"ActiveID":"fixture-active","ActiveState":"opened","EventSequence":1}','UTF8'))`)
 	execSource(`INSERT INTO incident_transitions VALUES('fixture','v1','fixture-domain',1,convert_to('{"IncidentID":"fixture-active","State":"opened"}','UTF8'))`)
+	// Real admitted notification/test delivery state is required data,
+	// not disposable raw telemetry. Exercise ordinary and compact native
+	// recovery with both delivered and outstanding obligations.
+	alertProvider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"ok":true,"result":{"message_id":7,"chat":{"id":-42}}}`)
+	}))
+	defer alertProvider.Close()
+	tokenPath := filepath.Join(dir, "fixture-alert-token")
+	if err = os.WriteFile(tokenPath, []byte("42:fixture-recovery-alert-secret"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	channel, err := controller.NewTelegramAlertChannel("fixture-alert", controller.TelegramAlertConfig{BaseURL: alertProvider.URL, BotID: 42, TokenFile: tokenPath, ChatID: "-42"}, alertProvider.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	routing := controller.AlertRouting{Activation: "fixture-source", Destinations: []controller.AlertDestination{channel.Destination()}}
+	delivered, err := s.RunAlertTestOnce(ctx, routing, channel, controller.AlertBackoff{Initial: time.Second, Maximum: time.Minute}, time.Second, "fixture-delivered")
+	if err != nil || delivered.State != controller.DeliveryDelivered {
+		t.Fatal("fixture alert delivery", delivered.State, err)
+	}
+	queued, err := s.EnqueueAlertTest(ctx, routing, channel.Destination().ID, "fixture-queued")
+	if err != nil || queued.State != controller.AlertQueued {
+		t.Fatal("fixture alert admission", queued.State, err)
+	}
 	// A damaged retained head proof must not silently omit the required
 	// retry evidence. Full backup remains supported without that check.
 	execSource("UPDATE telemetry_streams SET retained_head_sha256=NULL WHERE stream=$1", pending.Stream)
@@ -344,6 +370,16 @@ func testNativeBackupHistoryScope(t *testing.T, ctx context.Context, cert tls.Ce
 		t.Fatal("reopen restored Store", err)
 	}
 	defer restored.Close()
+	for _, expected := range []controller.AlertDelivery{delivered, queued} {
+		v, err := restored.ReadAlertDelivery(ctx, expected.ID, 0, 10)
+		if err != nil || v.Delivery.State != expected.State || v.Delivery.Attempts != expected.Attempts {
+			t.Fatal("restored notification obligation", v.Delivery.State, err)
+		}
+		if expected.State == controller.DeliveryDelivered && (len(v.Attempts) != 1 || v.Attempts[0].Result == nil || v.Attempts[0].Result.ReceiptID != "7") {
+			t.Fatal("restored notification receipt")
+		}
+	}
+	t.Log("ALERT_NATIVE_RECOVERY_PASS full and compact native archive retain exact notification obligations and attempts")
 	// Re-export actual compact-restored state. A LEFT JOIN must inspect
 	// independent proof even when no raw head remains. Null/null is
 	// legitimate for pruned or status-only streams; a proof on an empty

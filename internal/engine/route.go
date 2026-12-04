@@ -85,13 +85,9 @@ func hostDestination(s string) (netip.Addr, bool) {
 // Advisory selection needs metric availability before comparing slot identity.
 // Effect inspection retains its existing native decoder/admission semantics.
 func (r RouteBinding) slot(ctx context.Context, b *protocol.RouteBinding, observeSelection bool) (*routeRow, bool, error) {
-	out, err := r.ip(ctx, "-j", "-d", "-N", "-4", "route", "show", "table", "main", "exact", b.Destination+"/32")
+	rows, err := r.routeInventory(ctx, b)
 	if err != nil {
 		return nil, false, err
-	}
-	var rows []json.RawMessage
-	if err = json.Unmarshal(out, &rows); err != nil || rows == nil {
-		return nil, false, errors.New("invalid native route inventory")
 	}
 	var found *routeRow
 	exactShape := true
@@ -127,6 +123,18 @@ func (r RouteBinding) slot(ctx context.Context, b *protocol.RouteBinding, observ
 		exactShape = directRouteShape(fields, row.Flags, false)
 	}
 	return found, exactShape, nil
+}
+
+func (r RouteBinding) routeInventory(ctx context.Context, b *protocol.RouteBinding) ([]json.RawMessage, error) {
+	out, err := r.ip(ctx, "-j", "-d", "-N", "-4", "route", "show", "table", "main", "exact", b.Destination+"/32")
+	if err != nil {
+		return nil, err
+	}
+	var rows []json.RawMessage
+	if err = json.Unmarshal(out, &rows); err != nil || rows == nil {
+		return nil, errors.New("invalid native route inventory")
+	}
+	return rows, nil
 }
 
 // Only the native direct route shape is qualified. FIB match additionally

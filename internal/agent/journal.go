@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -292,6 +293,9 @@ func operationLockRequests(v protocol.Resource) map[string]bool {
 	requests := map[string]bool{v.Key(): true}
 	if v.Route != nil {
 		requests["stl:"+v.Route.LinkID] = false
+		// Independent metric slots share this lock; a coordinated FIB
+		// transition takes it exclusively.
+		requests["route-destination:"+v.Route.Destination] = false
 		// Coordinate destination use with logical address allocation.
 		requests[engine.LocalAddressClaim(v.Route.Destination)] = false
 	}
@@ -411,13 +415,13 @@ func sameSpec(raw []byte, v protocol.Resource) bool {
 	return string(a) == string(b)
 }
 func (j *Journal) Execute(ctx context.Context, c protocol.Command, source string, authorize func(protocol.Command) error) (protocol.Receipt, error) {
-	return j.execute(ctx, c, source, authorize, false)
+	return j.execute(ctx, c, source, authorize, false, false)
 }
 
 // Boot restoration is an internal, explicitly enabled local policy. It can
 // repair the exact verified managed network specification at its current
 // fence without taking over central authority. No API caller can set it.
-func (j *Journal) execute(ctx context.Context, c protocol.Command, source string, authorize func(protocol.Command) error, bootRestore bool) (protocol.Receipt, error) {
+func (j *Journal) execute(ctx context.Context, c protocol.Command, source string, authorize func(protocol.Command) error, bootRestore, cancelRoute bool) (protocol.Receipt, error) {
 	var empty protocol.Receipt
 	if c.Node != j.node || c.Epoch != j.epoch || c.Validate() != nil || (source != "local" && source != "remote") {
 		return empty, errors.New("invalid or foreign command envelope")
@@ -435,12 +439,20 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	if c.Action == "measure" && !bootRestore {
 		return j.executeMeasurement(ctx, c, source, authorize, false)
 	}
+	if cancelRoute && source == "remote" && c.IsRouteTransition() {
+		ctx = context.WithoutCancel(ctx)
+	}
 	a, adapterErr := j.adapters.For(c.Resource)
-	unlock := j.lockOperation(c.Resource)
+	unlock := j.lockCommand(c)
 	defer unlock()
 	if authorize != nil {
 		if e := authorize(c); e != nil {
 			return empty, e
+		}
+		if c.IsRouteTransition() {
+			if e := authorize(routeGuardInspection(c)); e != nil {
+				return empty, e
+			}
 		}
 	}
 	tx, e := j.db.BeginTx(ctx, nil)
@@ -477,13 +489,16 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	reject := func(detail string) (protocol.Receipt, error) {
 		return terminal(ctx, tx, c, source, s, "rejected", detail)
 	}
+	if cancelRoute && source == "remote" && c.IsRouteTransition() {
+		return reject("route transition canceled before local admission; no native effect attempted")
+	}
 	if c.Fence != s.Fence {
 		return reject("stale resource fence")
 	}
 	if adapterErr != nil && c.Resource.Engine != "probe" {
 		return reject(adapterErr.Error())
 	}
-	if source == "remote" && (c.Action == "takeover" || c.Action == "release" || (s.Local && c.Action != "inspect")) {
+	if source == "remote" && (c.Action == "takeover" || c.Action == "release" || (s.Local && !c.ReadOnlyOperation())) {
 		return reject("resource under local authority or local-only operation")
 	}
 	if s.Pending.Valid && c.Action != "inspect" && c.Action != "reconcile" {
@@ -494,8 +509,46 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 			!recoverableNetworkResource(c.Resource) || !s.Managed || !sameSpec(s.Spec, c.Resource) {
 			return reject("boot restoration requires the exact verified owned network resource")
 		}
-	} else if source == "local" && !s.Local && c.Action != "takeover" && c.Action != "inspect" && c.Action != "reconcile" {
+	} else if source == "local" && !s.Local && c.Action != "takeover" && !c.ReadOnlyOperation() && c.Action != "reconcile" {
 		return reject("explicit local takeover required before mutation")
+	}
+	var transition engine.RouteTransitionObserver
+	var transitionResult protocol.RouteTransitionResult
+	if c.IsRouteTransition() {
+		var supported bool
+		transition, supported = a.(engine.RouteTransitionObserver)
+		if !supported {
+			return reject("native adapter has no qualified route transition capability")
+		}
+		var reason string
+		transitionResult, reason, e = j.routeTransitionRevisions(ctx, tx, c, s, source)
+		if e != nil {
+			return empty, e
+		}
+		if reason != "" {
+			return reject(reason)
+		}
+		if c.Action == protocol.RoutePrepareAction {
+			return j.prepareRouteTransition(ctx, tx, c, source, s, transition, transitionResult, authorize)
+		}
+	}
+	var repair engine.RepairAdapter
+	if c.Action == "repair" {
+		var supported bool
+		repair, supported = a.(engine.RepairAdapter)
+		if !supported {
+			return reject("native adapter has no qualified repair capability")
+		}
+		if !s.Managed || !sameSpec(s.Spec, c.Resource) {
+			return reject("repair requires exact existing managed intent")
+		}
+		revision, err := j.repairRevision(ctx, tx, c.Resource.Key(), s)
+		if err != nil {
+			return empty, err
+		}
+		if revision == "" || revision != c.RepairRevision {
+			return reject("managed repair revision changed; inspect current intent")
+		}
 	}
 	if c.Resource.Engine == "probe" {
 		return j.executeProbeConfiguration(ctx, tx, c, source, s)
@@ -547,7 +600,7 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 			return empty, e
 		}
 	}
-	if c.Action == "ensure" || c.Action == "adopt" || c.Action == "remove" {
+	if c.Action == "ensure" || c.Action == "adopt" || c.Action == "remove" || c.Action == "repair" {
 		conflict, err := checkAddressDependencies(ctx, tx, c)
 		if err != nil {
 			return empty, err
@@ -578,6 +631,9 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		if e := authorize(c); e != nil {
 			return reject("local grant no longer permits operation")
 		}
+		if c.IsRouteTransition() && authorize(routeGuardInspection(c)) != nil {
+			return reject("local grant no longer permits standby inspection")
+		}
 	}
 	if observeErr != nil {
 		return reject("local observation unavailable: " + observeErr.Error())
@@ -606,19 +662,22 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		r.Observed = observed(o)
 		return commitTerminal(ctx, tx, c, source, r)
 	}
-	if !o.Exact && !(o.Present && o.Owned && s.Managed && (c.Action == "ensure" || c.Action == "remove")) {
+	if c.Action == "repair" && (!s.Managed || !o.Present || !o.Owned) {
+		return reject("repair requires independently observed existing native ownership")
+	}
+	if !o.Exact && !(o.Present && o.Owned && s.Managed && (c.Action == "ensure" || c.Action == "remove" || c.Action == "repair")) {
 		return reject("resource identity or absence not independently verified; reconcile before mutation")
 	}
 	if c.Action == "adopt" && (!o.Present || !o.Exact) {
 		return reject("adoption requires exact independently observed effect")
 	}
-	if c.Action == "ensure" && o.Present && !s.Managed {
+	if c.CreatesResource() && o.Present && !s.Managed {
 		return reject("present resource is unowned by NODRIX; explicitly adopt before mutation")
 	}
 	// Reserve additional engine-specific resources before admitting any host
 	// effect. Claims survive uncertain results and are freed only on verified
 	// absence. STL independently validates native kernel claims.
-	if c.Action != "remove" {
+	if !c.RemovesResource() {
 		claims := a.Claims(c.Resource)
 		for _, claim := range claims {
 			conflict, err := overlappingBindClaim(ctx, tx, claim, c.Resource.Key())
@@ -671,6 +730,38 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		if !o.Present || !o.Exact {
 			e = a.Ensure(ctx, c.Resource)
 		}
+	case "repair":
+		e = repair.Repair(ctx, c.Resource)
+	case protocol.RouteSwitchAction:
+		// The durable pending intent is now recorded. Recheck native
+		// selection immediately before the exact existing slot effect.
+		present, selected, device, err := transition.CheckRouteTransition(ctx, c.Resource, *c.RouteTransition)
+		if err == nil && c.RouteTransition.RecoverySHA256 != "" {
+			observer, ok := transition.(engine.RouteAttachmentObserver)
+			if !ok {
+				err = errors.New("native recovery attachment capability unavailable")
+			} else {
+				target, guard, observeErr := observer.ObserveRouteAttachments(ctx, c.Resource, *c.RouteTransition)
+				if observeErr != nil {
+					err = observeErr
+				} else if !protocol.SameRouteAttachment(guard, transitionResult.GuardAttachment) || (present || c.RouteTransition.Mode == "restore" || transitionResult.TargetAttachment != nil && target != nil) && !protocol.SameRouteAttachment(target, transitionResult.TargetAttachment) || selected == "guard" && (guard == nil || guard.Name != device) || selected == "target" && (target == nil || target.Name != device) {
+					err = errors.New("native recovery attachment changed after exact preparation")
+				}
+			}
+			// Preparation provenance is already retained in its own receipt.
+			transitionResult.TargetAttachment, transitionResult.GuardAttachment = nil, nil
+		}
+		if err != nil {
+			e = engine.NoEffect(err)
+			break
+		}
+		if c.RemovesResource() {
+			if present {
+				e = a.Remove(ctx, c.Resource)
+			}
+		} else {
+			e = a.Ensure(ctx, c.Resource)
+		}
 	case "remove":
 		if o.Present {
 			e = a.Remove(ctx, c.Resource)
@@ -690,8 +781,22 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		result, detail = "uncertain", "engine effect did not complete: "+e.Error()
 	} else if readErr != nil {
 		result, detail = "uncertain", "readback unavailable: "+readErr.Error()
-	} else if !post.Exact || (c.Action == "remove" && post.Present) || (c.Action != "remove" && !post.Present) {
+	} else if !post.Exact || ((c.Action == "repair" || c.Action == protocol.RouteSwitchAction && !c.RemovesResource()) && !post.Owned) || (c.RemovesResource() && post.Present) || (!c.RemovesResource() && !post.Present) {
 		result, detail = "uncertain", "actual state not confirmed: "+post.Detail
+	}
+	if c.Action == protocol.RouteSwitchAction && result == "verified" {
+		device, err := transition.VerifyRouteTransition(ctx, c.Resource, *c.RouteTransition)
+		want := "target"
+		if c.RemovesResource() {
+			want = "guard"
+		}
+		if err != nil || device == "" || strings.ContainsAny(device, "\x00\r\n") {
+			transitionResult.Selected, transitionResult.SelectedDevice = "unverified", ""
+			detail = "local route effect verified; expected FIB selection unqualified; verify current route and payload before committing service selection"
+		} else {
+			transitionResult.Selected, transitionResult.SelectedDevice = want, device
+			detail = "local route effect and scoped FIB selection verified; independent payload verification required"
+		}
 	}
 	// If an HTTP client disconnects/cancels, still persist outcome using
 	// the daemon-owned database. A hard crash is reconciled during startup.
@@ -704,6 +809,9 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	r := receipt(c, s, result, detail)
 	if result == "verified" {
 		r.Observed = observed(post)
+		if c.Action == protocol.RouteSwitchAction {
+			r.RouteTransition = &transitionResult
+		}
 		if e = finishResource(done, tx, c, true); e != nil {
 			return empty, e
 		}
@@ -733,7 +841,7 @@ func finishResource(ctx context.Context, tx *sql.Tx, c protocol.Command, verifie
 		if e != nil {
 			return e
 		}
-		managed := c.Action != "remove"
+		managed := !c.RemovesResource()
 		if _, e = tx.ExecContext(ctx, "UPDATE resources SET managed=?,spec=?,pending=NULL WHERE key=?", managed, raw, key); e != nil {
 			return e
 		}
@@ -792,7 +900,7 @@ func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command,
 	// exact native effect after an interrupted first add could be a concurrent
 	// identical native writer. Preserve the effect, but do not infer
 	// ownership from its attributes. Explicit adoption resolves this.
-	if (old.Resource.Engine == "route" || old.Resource.Engine == "address") && old.Action == "ensure" && !s.Managed && o.Present {
+	if (old.Resource.Engine == "route" || old.Resource.Engine == "address") && old.CreatesResource() && !s.Managed && o.Present {
 		if e = finishResource(ctx, tx, old, false); e != nil {
 			return protocol.Receipt{}, e
 		}
@@ -825,7 +933,7 @@ func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command,
 		}
 		return terminal(ctx, tx, c, source, s, "verified", "owned partial state established; prior operation did not succeed")
 	}
-	success := (o.Present && old.Action != "remove") || (!o.Present && old.Action == "remove")
+	success := (o.Present && !old.RemovesResource()) || (!o.Present && old.RemovesResource())
 	result := "verified"
 	detail := "explicit readback reconciled previously uncertain local effect"
 	if success {
@@ -904,6 +1012,17 @@ func (j *Journal) Status(ctx context.Context, key string) (map[string]any, error
 			return nil, e
 		}
 		out["spec"] = spec
+		if a, err := j.adapters.For(spec); err == nil {
+			if _, ok := a.(engine.RepairAdapter); ok {
+				revision, err := j.repairRevision(ctx, tx, key, s)
+				if err != nil {
+					return nil, err
+				}
+				if revision != "" {
+					out["repair_revision"] = revision
+				}
+			}
+		}
 	}
 	if s.Pending.Valid {
 		var raw []byte

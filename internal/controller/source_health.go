@@ -69,6 +69,18 @@ WHERE o.node=$1 AND o.epoch=$2 AND o.stream=$3 AND o.sequence=$4 AND o.resource=
 }
 
 func qualifySourceObservation[T evidence.TelemetrySample](ctx context.Context, s *Store, out SourceObservationAssessment, ref CounterObservationRef, raw []byte, receiptClock string, dbNow time.Time, sourceMaxAge, receiptMaxAge time.Duration) (SourceObservationAssessment, error) {
+	var now int64
+	var clockOK bool
+	if s.sourceClock != nil {
+		now, clockOK = s.sourceClock.now()
+	}
+	return qualifySourceObservationAt[T](ctx, s, out, ref, raw, receiptClock, dbNow, sourceMaxAge, receiptMaxAge, now, clockOK)
+}
+
+// The retained-selection reader captures one elapsed-clock evaluation
+// instant before traversing history. Every selected candidate is
+// qualified against that same instant, not its position in the read loop.
+func qualifySourceObservationAt[T evidence.TelemetrySample](ctx context.Context, s *Store, out SourceObservationAssessment, ref CounterObservationRef, raw []byte, receiptClock string, dbNow time.Time, sourceMaxAge, receiptMaxAge time.Duration, now int64, clockOK bool) (SourceObservationAssessment, error) {
 	q := out.Query
 	if ref.PayloadSHA256 != q.PayloadSHA256 {
 		return SourceObservationAssessment{}, diagnostic.Known("source_health.verify_publication", "integrity", errors.New("exact observation digest mismatch"))
@@ -82,11 +94,6 @@ func qualifySourceObservation[T evidence.TelemetrySample](ctx context.Context, s
 		return SourceObservationAssessment{}, err
 	}
 	before, after := s.sourceClockBounds(q, id.SourceAnchor, receiptClock)
-	var now int64
-	var clockOK bool
-	if s.sourceClock != nil {
-		now, clockOK = s.sourceClock.now()
-	}
 	out.Source, err = evidence.AssessSourceFreshness(now, clockOK, before, after, sourceMaxAge)
 	if err != nil {
 		return SourceObservationAssessment{}, err

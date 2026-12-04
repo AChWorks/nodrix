@@ -232,12 +232,22 @@ type PathRunView struct {
 	Directions []PathDirectionResult `json:"directions"`
 }
 
+type pathRunReader interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
 func (s *Store) PathRun(ctx context.Context, id string) (PathRunView, error) {
+	return s.readPathRun(ctx, s.db, id)
+}
+
+// Reuse the exact retained membership and correlation projection inside
+// a read-only snapshot when comparing multiple explicitly selected runs.
+func (s *Store) readPathRun(ctx context.Context, reader pathRunReader, id string) (PathRunView, error) {
 	out := PathRunView{}
 	if !protocol.ValidID(id) {
 		return out, diagnostic.Known("path.run.read", "validation", errors.New("valid run ID required"))
 	}
-	rows, err := s.db.Query(ctx, `SELECT command,state,receipt,cancel_requested,created_at,finished_at,clock_timestamp()
+	rows, err := reader.Query(ctx, `SELECT command,state,receipt,cancel_requested,created_at,finished_at,clock_timestamp()
  FROM jobs WHERE command->>'action' IN ('path_measure','path_service_measure') AND command->'path_workload'->>'run_id'=$1 ORDER BY seq`, id)
 	if err != nil {
 		return out, err

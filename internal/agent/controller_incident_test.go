@@ -1,9 +1,12 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"testing"
 	"time"
@@ -318,6 +321,63 @@ WHEN (NEW.policy_id='durable-fixture' AND NEW.revision='r1') EXECUTE FUNCTION fi
 	if v := read(3, 10); len(v) != 1 || v[0].State != "unresolved" {
 		t.Fatal("unresolved ledger", v)
 	}
+	// Exercise the actual owner-local consumer after native history pruning,
+	// multiple transitions and concurrent durable reconciliation.
+	handler := reopened.Local(time.Second * 5)
+	call := func(method, path string, body any) *httptest.ResponseRecorder {
+		t.Helper()
+		raw, _ := json.Marshal(body)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(method, path, bytes.NewReader(raw)))
+		return w
+	}
+	browse := url.Values{"node": {b.id}, "resource": {q.Resource}, "policy": {p.ID}, "limit": {"1"}}
+	w := call("GET", "/v1/monitoring/incidents?"+browse.Encode(), nil)
+	var domains controller.BrowsePage[controller.IncidentDomainReport]
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &domains) != nil || len(domains.Items) != 1 || domains.Items[0].DomainKey != key || domains.Items[0].Checkpoint.EventSequence != 4 || domains.Items[0].DeliveryEligible || domains.Items[0].EvidenceMode != "historical" {
+		t.Fatal("incident browse", w.Code, w.Body.String())
+	}
+	params := url.Values{"policy": {p.ID}, "revision": {p.Revision}, "domain": {key}, "limit": {"2"}}
+	w = call("GET", "/v1/monitoring/incident-transitions?"+params.Encode(), nil)
+	var page controller.IncidentTimeline
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &page) != nil || len(page.Events) != 2 || page.Events[0].Sequence != 1 || page.Events[1].Sequence != 2 || page.NextAfterSequence == nil || *page.NextAfterSequence != 2 {
+		t.Fatal("incident page", w.Code, w.Body.String())
+	}
+	params.Set("after_sequence", "2")
+	w = call("GET", "/v1/monitoring/incident-transitions?"+params.Encode(), nil)
+	page = controller.IncidentTimeline{}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &page) != nil || len(page.Events) != 2 || page.Events[0].Sequence != 3 || page.Events[1].Sequence != 4 || page.NextAfterSequence != nil {
+		t.Fatal("incident continuation", w.Code, w.Body.String())
+	}
+	w = call("POST", "/v1/monitoring/incidents/reconcile", controller.IncidentEvaluationRequest{Policy: p, Link: &q, LinkMetric: &metric, ReceiptMaxAge: time.Minute})
+	var evaluated controller.IncidentEvaluationResult
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &evaluated) != nil || evaluated.DomainKey != key || len(evaluated.Transitions) != 0 || evaluated.Checkpoint.EventSequence != 4 {
+		t.Fatal("incident reconcile API replay", w.Code, w.Body.String())
+	}
+	// A fixture-only generation change simulates retirement between
+	// evaluation and persistence without touching any installed writer.
+	func() {
+		var writer string
+		if err := db.QueryRow(ctx, "SELECT writer_generation FROM controller_identity WHERE singleton").Scan(&writer); err != nil {
+			t.Fatal(err)
+		}
+		exec("UPDATE controller_identity SET writer_generation=$1 WHERE singleton", protocol.Digest([]byte("fixture-replacement-writer")))
+		defer exec("UPDATE controller_identity SET writer_generation=$1 WHERE singleton", writer)
+		retiredPolicy := p
+		retiredPolicy.ID = "retired-writer-fixture"
+		if _, err := reopened.ReconcileLinkIncidents(ctx, retiredPolicy, q, metric, time.Minute); !errors.Is(err, controller.ErrConflict) {
+			t.Fatal("retired writer reconciled incident", err)
+		}
+		var count int
+		if err := db.QueryRow(ctx, "SELECT count(*) FROM incident_policy_revisions WHERE policy_id=$1", retiredPolicy.ID).Scan(&count); err != nil || count != 0 {
+			t.Fatal("retired writer persisted revision", count, err)
+		}
+		if got := read(0, 10); len(got) != 4 {
+			t.Fatal("retired writer changed retained history", got)
+		}
+	}()
+	t.Log("INCIDENT_RETIRED_WRITER_PASS no new revision, retained timeline preserved")
+	t.Log("INCIDENT_OWNER_API_PASS historical exact scope, transition pagination, pruning, replay without delivery")
 	exec("DROP TRIGGER fixture_incident_durable ON incident_transitions; DROP FUNCTION fixture_incident_durable()")
 	t.Log("durable incidents: real mTLS intake, retained proof, restart, revision identity, replay, retention, atomic rollback, synchronous commit, competing checkpoints, independent management, ambiguity and recovery PASS")
 

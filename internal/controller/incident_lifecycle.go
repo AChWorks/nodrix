@@ -72,8 +72,8 @@ func (r IncidentRun) same(other IncidentRun) bool {
 		r.Last.Same(other.Last) && r.Intervals == other.Intervals && r.ChainSHA256 == other.ChainSHA256
 }
 
-// IncidentTransition is historical, explicitly NOT eligible for live
-// delivery. Its sequence is allocated under the per-domain checkpoint
+// IncidentTransition records historical interval or sampled observation
+// decisions, neither eligible for live delivery. Its sequence is allocated under the per-domain checkpoint
 // lock and committed atomically with state, not a global commit cursor.
 // Opened/resolved carry the exact confirmation proof.
 type IncidentTransition struct {
@@ -84,6 +84,8 @@ type IncidentTransition struct {
 	Run                       *IncidentRun               `json:",omitempty"`
 	Edge                      *evidence.IncidentEdge     `json:",omitempty"`
 	Previous                  *evidence.IncidentEndpoint `json:",omitempty"`
+	Probe                     *ProbeHealthRun            `json:",omitempty"`
+	ProbePrevious             *ProbeHealthEndpoint       `json:",omitempty"`
 }
 
 type IncidentCheckpoint struct {
@@ -92,6 +94,7 @@ type IncidentCheckpoint struct {
 	Pending               *IncidentRun `json:",omitempty"`
 	ActiveID, ActiveState string
 	EventSequence         int64
+	Probe                 *ProbeHealthCheckpoint `json:",omitempty"`
 }
 
 type incidentEvidenceView interface {

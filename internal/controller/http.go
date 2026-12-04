@@ -95,9 +95,10 @@ func (s *Store) sendHistoryPage(w http.ResponseWriter, r *http.Request, page any
 	}
 }
 
-func (s *Store) Local(requestTimeout time.Duration) http.Handler {
+func (s *Store) Local(requestTimeout time.Duration, alerts ...AlertLocalOperations) http.Handler {
 	m := http.NewServeMux()
 	s.registerOperationalReads(m, requestTimeout)
+	s.registerAlertOperations(m, requestTimeout, alerts)
 	m.HandleFunc("POST /v1/nodes/register", func(w http.ResponseWriter, r *http.Request) {
 		var v protocol.NodeRegistration
 		if e := localapi.Decode(r, &v); e != nil {
@@ -153,6 +154,25 @@ func (s *Store) Local(requestTimeout time.Duration) http.Handler {
 			return
 		}
 		localapi.JSON(w, 200, v)
+	})
+	m.HandleFunc("POST /v1/path-rank", func(w http.ResponseWriter, r *http.Request) {
+		var q PathRankingQuery
+		if err := localapi.Decode(r, &q); err != nil {
+			s.invalid(w, r, "path.rank.decode", err, "invalid path ranking JSON")
+			return
+		}
+		if err := q.Validate(); err != nil {
+			s.invalid(w, r, "path.rank.validate", diagnostic.Known("path.rank.validate", "validation", err), err.Error())
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		defer cancel()
+		result, err := s.RankPaths(ctx, q)
+		if err != nil {
+			s.sendError(w, r, err)
+			return
+		}
+		localapi.JSON(w, http.StatusOK, result)
 	})
 	m.HandleFunc("GET /v1/path-runs", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
@@ -321,7 +341,7 @@ func (s *Store) Remote(requestTimeout time.Duration) http.Handler {
 	})
 	m.HandleFunc("GET /v1/session", func(w http.ResponseWriter, r *http.Request) {
 		if n, ok := auth(w, r); ok {
-			localapi.JSON(w, 200, protocol.JoinResult{Version: protocol.Version, Node: n, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true})
+			localapi.JSON(w, 200, protocol.JoinResult{Version: protocol.Version, Node: n, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true, NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true})
 		}
 	})
 	m.HandleFunc("POST /v1/poll", func(w http.ResponseWriter, r *http.Request) {

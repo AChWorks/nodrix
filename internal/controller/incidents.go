@@ -14,8 +14,9 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// These are internal Controller operations, not a public API, scheduler,
-// alert admission policy or authority to perform external effects.
+// Historical Controller operations, available through the owner-local
+// explicit reconciliation surface. Not a scheduler, alert admission
+// policy or authority to perform external effects.
 type IncidentPolicy struct {
 	ID, Revision string
 	Threshold    evidence.ThresholdPolicy
@@ -26,9 +27,11 @@ type incidentDefinition struct {
 	Interface                  []byte // preserve exact native name, including non-UTF-8
 	Counter                    evidence.CounterMetric
 	Threshold                  evidence.ThresholdPolicy
+	ProbeHealth                *ProbeHealthRule `json:",omitempty"`
 }
 type incidentDomain struct {
 	Boot, Mount, Time, Network []byte
+	Mode                       string `json:",omitempty"`
 }
 type incidentScope struct {
 	policy        IncidentPolicy
@@ -295,6 +298,12 @@ func (s *Store) prepareIncident(ctx context.Context, scope incidentScope) (incid
 	if err := scope.policy.Threshold.Validate(); err != nil {
 		return incidentPlan{}, diagnostic.Known("incident.validate_threshold", "validation", err)
 	}
+	return s.prepareIncidentIdentity(ctx, scope)
+}
+
+// Historical interval evaluation and sampled probe policies share the
+// immutable revision, optimistic checkpoint and durable writer boundary.
+func (s *Store) prepareIncidentIdentity(ctx context.Context, scope incidentScope) (incidentPlan, error) {
 	definition, err := json.Marshal(scope.definition)
 	if err != nil {
 		return incidentPlan{}, diagnostic.Wrap("incident.encode_definition", err)
@@ -374,7 +383,7 @@ func assessIncidentReceipt(out IncidentReconciliation, maxAge time.Duration) (In
 	return out, nil
 }
 
-func (s *Store) commitIncidents(ctx context.Context, scope incidentScope, key, fingerprint string, definition, domain []byte, loaded incidentLoad, advanced incidentAdvance) error {
+func (s *Store) commitIncidents(ctx context.Context, scope incidentScope, key, fingerprint string, definition, domain []byte, loaded incidentLoad, advanced incidentAdvance, alerts ...alertAdmission) error {
 	raw, err := json.Marshal(advanced.Checkpoint)
 	if err != nil {
 		return diagnostic.Wrap("incident.encode_checkpoint", err)
@@ -386,6 +395,16 @@ func (s *Store) commitIncidents(ctx context.Context, scope incidentScope, key, f
 	defer tx.Rollback(ctx)
 	if err = requireDurableCommit(ctx, tx); err != nil {
 		return diagnostic.Wrap("incident.durable_commit", err)
+	}
+	// Historical decisions are durable Controller writes too. Preserve
+	// the current writer fence across the transaction without locking
+	// unrelated nodes or holding the lock while reading native history.
+	var writer string
+	if err = tx.QueryRow(ctx, "SELECT writer_generation FROM controller_identity WHERE singleton FOR SHARE").Scan(&writer); err != nil {
+		return diagnostic.Wrap("incident.writer", err)
+	}
+	if writer != s.writerGeneration {
+		return diagnostic.Known("incident.writer", "conflict", ErrConflict)
 	}
 	id, rev := scope.policy.ID, scope.policy.Revision
 	if !loaded.exists {
@@ -429,6 +448,11 @@ func (s *Store) commitIncidents(ctx context.Context, scope incidentScope, key, f
 			return diagnostic.Known("incident.verify_transition_count", "integrity", errors.New("incident transition count mismatch"))
 		}
 	}
+	// Only configured sampled evaluation can supply new effect admission.
+	// Transition foreign keys and checkpoint are in this same transaction.
+	if err = s.insertAlerts(ctx, tx, alerts); err != nil {
+		return err
+	}
 	if _, err = tx.Exec(ctx, `UPDATE incident_domains SET version=version+1,checkpoint=$4 WHERE policy_id=$1 AND revision=$2 AND domain_key=$3`, id, rev, key, raw); err != nil {
 		return diagnostic.Wrap("incident.write_checkpoint", err)
 	}
@@ -436,14 +460,20 @@ func (s *Store) commitIncidents(ctx context.Context, scope incidentScope, key, f
 }
 
 // ReadIncidentTransitions uses a per-domain commit-ordered cursor. It
-// exposes historical transition records internally; it does not queue
+// exposes transition records with their evidence mode; it does not queue
 // notifications. Page size is a caller-selected read budget, not a
 // retention, history or product limit.
 func (s *Store) ReadIncidentTransitions(ctx context.Context, policyID, revision, domainKey string, after int64, pageSize int) ([]IncidentTransition, error) {
 	if !incidentText(policyID) || !incidentText(revision) || !protocol.ValidDigest(domainKey) || after < 0 || pageSize <= 0 {
 		return nil, diagnostic.Known("incident.validate_page", "validation", errors.New("valid scope, nonnegative cursor and positive page size required"))
 	}
-	rows, err := s.db.Query(ctx, `SELECT sequence,event FROM incident_transitions WHERE policy_id=$1 AND revision=$2 AND domain_key=$3 AND sequence>$4 ORDER BY sequence LIMIT $5`, policyID, revision, domainKey, after, pageSize)
+	return readIncidentTransitions(ctx, s.db, policyID, revision, domainKey, after, pageSize)
+}
+
+func readIncidentTransitions(ctx context.Context, q interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}, policyID, revision, domainKey string, after int64, pageSize int) ([]IncidentTransition, error) {
+	rows, err := q.Query(ctx, `SELECT sequence,event FROM incident_transitions WHERE policy_id=$1 AND revision=$2 AND domain_key=$3 AND sequence>$4 ORDER BY sequence LIMIT $5`, policyID, revision, domainKey, after, pageSize)
 	if err != nil {
 		return nil, diagnostic.Wrap("incident.query_transitions", err)
 	}

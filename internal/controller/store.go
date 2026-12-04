@@ -29,6 +29,8 @@ var ErrConflict = errors.New("operation identity or resource authority conflict"
 
 type Store struct {
 	db               *pgxpool.Pool
+	alertDB          *pgxpool.Pool
+	alertSlots       chan struct{}
 	epoch            string
 	writerGeneration string
 	sourceClock      *sourceClock
@@ -59,6 +61,22 @@ func OpenWithWriterKey(ctx context.Context, dsn, epoch, key string) (*Store, err
 		return nil, diagnostic.Wrap("controller.database.migrate", e)
 	}
 	s.sourceClock = s.openSourceClock(ctx)
+	// Provider IO holds a transaction to fence external effects. Budget
+	// these invocations against actual pool capacity, leaving management
+	// headroom even when all notification workers are busy. A single-
+	// connection management pool needs a separate lazy connection for
+	// provider IO; failure to acquire it leaves delivery unclaimed.
+	s.alertDB = p
+	s.alertSlots = make(chan struct{}, max(1, int(cfg.MaxConns)-1))
+	if cfg.MaxConns == 1 {
+		delivery := cfg.Copy()
+		delivery.MinConns, delivery.MinIdleConns = 0, 0
+		s.alertDB, e = pgxpool.NewWithConfig(ctx, delivery)
+		if e != nil {
+			p.Close()
+			return nil, diagnostic.Wrap("controller.database.open_alert_pool", e)
+		}
+	}
 	return s, nil
 }
 
@@ -68,7 +86,12 @@ func SupportsControllerSchema(version int) bool {
 	return version == 1 || version == 2
 }
 
-func (s *Store) Close() { s.db.Close() }
+func (s *Store) Close() {
+	if s.alertDB != nil && s.alertDB != s.db {
+		s.alertDB.Close()
+	}
+	s.db.Close()
+}
 func (s *Store) migrate(ctx context.Context, key string) error {
 	tx, e := s.db.Begin(ctx)
 	if e != nil {
@@ -166,7 +189,7 @@ func (s *Store) Join(ctx context.Context, cert string, j protocol.Join) (protoco
 	if tag.RowsAffected() != 1 {
 		return protocol.JoinResult{}, diagnostic.Known("join.admit", "denied", ErrDenied)
 	}
-	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true}, nil
+	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true, NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true}, nil
 }
 func (s *Store) Authenticate(ctx context.Context, cert string) (string, error) {
 	var node string
@@ -226,6 +249,9 @@ func (s *Store) Enqueue(ctx context.Context, c protocol.Command, actor string) e
 	if c.IsPathWorkload() {
 		return diagnostic.Known("enqueue.path_workload", "validation", errors.New("submit the complete coordinated path run"))
 	}
+	if c.RouteTransition != nil && c.RouteTransition.PlanID != "" {
+		return diagnostic.Known("route.plan.submit", "validation", errors.New("submit the complete selected route transition plan"))
+	}
 	if c.Action == "takeover" || c.Action == "release" {
 		return diagnostic.Known("enqueue.validate_action", "validation", errors.New("local authority operation requires local peer"))
 	}
@@ -241,13 +267,21 @@ func (s *Store) Enqueue(ctx context.Context, c protocol.Command, actor string) e
 	if e = s.lockActiveNode(ctx, tx, c.Node); e != nil {
 		return diagnostic.Wrap("enqueue.lock_node", e)
 	}
+	if e = s.enqueueCommandTx(ctx, tx, c, raw); e != nil {
+		return e
+	}
+	return diagnostic.Wrap("enqueue.commit", tx.Commit(ctx))
+}
+
+func (s *Store) enqueueCommandTx(ctx context.Context, tx pgx.Tx, c protocol.Command, raw []byte) error {
+	var e error
 	var existing string
 	e = tx.QueryRow(ctx, "SELECT fingerprint FROM jobs WHERE id=$1", c.ID).Scan(&existing)
 	if e == nil {
 		if existing != c.Fingerprint() {
 			return diagnostic.Known("enqueue.existing_fingerprint", "conflict", ErrConflict)
 		}
-		return diagnostic.Wrap("enqueue.commit", tx.Commit(ctx))
+		return nil
 	}
 	if !errors.Is(e, pgx.ErrNoRows) {
 		return diagnostic.Wrap("enqueue.read_existing_job", e)
@@ -260,8 +294,23 @@ func (s *Store) Enqueue(ctx context.Context, c protocol.Command, actor string) e
 	if e = tx.QueryRow(ctx, "SELECT fence,local_authority FROM resource_authority WHERE node=$1 AND resource=$2 FOR UPDATE", c.Node, c.Resource.Key()).Scan(&fence, &local); e != nil {
 		return diagnostic.Wrap("enqueue.lock_authority", e)
 	}
-	if c.Fence != fence || (local && c.Action != "inspect" && c.Action != "measure") {
+	if c.Fence != fence || (local && !c.ReadOnlyOperation()) {
 		return diagnostic.Known("enqueue.verify_authority", "conflict", ErrConflict)
+	}
+	if c.Action == "repair" {
+		if e = checkRepairIntent(ctx, tx, c); e != nil {
+			return e
+		}
+	}
+	if c.Resource.Route != nil && !c.ReadOnlyOperation() && c.Action != "reconcile" {
+		if e = checkCompetingRouteEffects(ctx, tx, c); e != nil {
+			return e
+		}
+	}
+	if c.IsRouteTransition() {
+		if e = checkRouteTransitionIntent(ctx, tx, c); e != nil {
+			return e
+		}
 	}
 	// Unique operation ID handles concurrent replay; no duplicate job.
 	tag, e := tx.Exec(ctx, "INSERT INTO jobs(id,node,resource,command,fingerprint,state) VALUES($1,$2,$3,$4,$5,'queued') ON CONFLICT(id) DO NOTHING", c.ID, c.Node, c.Resource.Key(), raw, c.Fingerprint())
@@ -276,7 +325,7 @@ func (s *Store) Enqueue(ctx context.Context, c protocol.Command, actor string) e
 			return diagnostic.Known("enqueue.replay_fingerprint", "conflict", ErrConflict)
 		}
 	}
-	return diagnostic.Wrap("enqueue.commit", tx.Commit(ctx))
+	return nil
 }
 func (s *Store) Poll(ctx context.Context, node string, report protocol.PollRequest) (protocol.PollResult, error) {
 	result := protocol.PollResult{Version: protocol.Version, Epoch: s.epoch, WriterGeneration: s.writerGeneration, Commands: []protocol.Command{}, TelemetryKinds: protocol.TelemetryKinds(), TelemetryFeatures: protocol.TelemetryFeatures()}
@@ -313,8 +362,8 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 		}
 	}
 	rows, e := tx.Query(ctx, `SELECT command,cancel_requested FROM jobs WHERE id IN (
- SELECT DISTINCT ON(resource) id FROM jobs WHERE node=$1 AND state IN ('queued','dispatched') AND command->>'action' NOT IN ('path_measure','path_service_measure') AND coalesce(command->>'writer_generation','')=$2 AND (resource NOT LIKE 'probe:%' OR $3) AND (command->>'action'<>'measure' OR resource LIKE 'probe:%' OR $4) ORDER BY resource,seq
- ) ORDER BY seq`, node, s.writerGeneration, report.ProbeControl, report.LinkDiagnosis)
+ SELECT DISTINCT ON(resource) id FROM jobs WHERE node=$1 AND state IN ('queued','dispatched') AND command->>'action' NOT IN ('path_measure','path_service_measure') AND coalesce(command->>'writer_generation','')=$2 AND (resource NOT LIKE 'probe:%' OR $3) AND (command->>'action'<>'measure' OR resource LIKE 'probe:%' OR $4) AND (command->>'action'<>'repair' OR $5) AND (command->>'action' NOT IN ('route_prepare','route_switch') OR $6) AND (coalesce(command->'route_transition'->>'recovery_sha256','')='' OR $8) ORDER BY resource,seq
+ ) AND (NOT cancel_requested OR command->>'action'<>'route_switch' OR $7) ORDER BY seq`, node, s.writerGeneration, report.ProbeControl, report.LinkDiagnosis, report.NativeRepair, report.RouteTransition, report.RouteCancellation, report.RouteRecovery)
 	if e != nil {
 		return result, diagnostic.Wrap("poll.read_commands", e)
 	}
@@ -328,6 +377,9 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 		result.Commands = append(result.Commands, c)
 		if canceled && c.Action == "measure" {
 			result.CancelMeasurements = append(result.CancelMeasurements, c.ID)
+		}
+		if canceled && c.IsRouteTransition() && report.RouteCancellation {
+			result.CancelRouteTransitions = append(result.CancelRouteTransitions, c.ID)
 		}
 	}
 	e = rows.Err()
@@ -462,7 +514,7 @@ func (s *Store) AcceptReceipt(ctx context.Context, node string, r protocol.Recei
 	if e = updateFence(ctx, tx, r); e != nil {
 		return diagnostic.Wrap("receipt.update_authority", e)
 	}
-	if c.WriterGeneration == s.writerGeneration && r.State == "verified" && r.CurrentFence == c.Fence && !r.LocalAuthority && (c.Action == "ensure" || c.Action == "adopt" || c.Action == "remove") {
+	if c.WriterGeneration == s.writerGeneration && r.State == "verified" && r.CurrentFence == c.Fence && !r.LocalAuthority && c.UpdatesDesiredResource() {
 		spec, e := json.Marshal(c.Resource)
 		if e != nil {
 			return diagnostic.Wrap("receipt.marshal_spec", e)
@@ -470,7 +522,7 @@ func (s *Store) AcceptReceipt(ctx context.Context, node string, r protocol.Recei
 		// Keep newer verified intent if a delayed receipt arrives out of order.
 		_, e = tx.Exec(ctx, `INSERT INTO desired(node,resource,spec,present,operation_id,verified_fence) VALUES($1,$2,$3,$4,$5,$6)
   ON CONFLICT(node,resource) DO UPDATE SET spec=excluded.spec,present=excluded.present,operation_id=excluded.operation_id,verified_fence=excluded.verified_fence
-  WHERE (SELECT seq FROM jobs WHERE id=desired.operation_id)<(SELECT seq FROM jobs WHERE id=excluded.operation_id)`, node, c.Resource.Key(), spec, c.Action != "remove", c.ID, r.CurrentFence)
+  WHERE (SELECT seq FROM jobs WHERE id=desired.operation_id)<(SELECT seq FROM jobs WHERE id=excluded.operation_id)`, node, c.Resource.Key(), spec, !c.RemovesResource(), c.ID, r.CurrentFence)
 		if e != nil {
 			return diagnostic.Wrap("receipt.update_desired", e)
 		}

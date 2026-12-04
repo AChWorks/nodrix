@@ -274,6 +274,7 @@ func readRuntimeSelection[T evidence.TelemetrySample](ctx context.Context, s *St
 type retainedResult struct {
 	selection RetainedSelection
 	candidate *SourceObservationAssessment
+	position  *runtimePosition
 }
 
 func readRetainedSelection[T evidence.TelemetrySample](ctx context.Context, s *Store, e retainedScope, sourceMaxAge, receiptMaxAge time.Duration) (RetainedSelection, *SourceObservationAssessment, error) {
@@ -406,11 +407,12 @@ AND o.resource=($5::text[])[k.ord] AND o.stream=k.stream AND o.sequence=k.sequen
 		i := int(ord - 1)
 		e, pos, out := scopes[i], positions[i], results[i].selection
 		q := SourceObservationQuery{Node: e.Node, Epoch: e.Epoch, Resource: e.Resource, Stream: pos.ref.Stream, Sequence: pos.ref.Sequence, PayloadSHA256: pos.ref.PayloadSHA256}
-		v, err := qualifySourceObservation[T](ctx, s, SourceObservationAssessment{Query: q, NodeEnrolled: out.NodeEnrolled, NodeRevoked: out.NodeRevoked}, pos.ref, raw, receipt, out.SnapshotAt, sourceMaxAge, receiptMaxAge)
+		v, err := qualifySourceObservationAt[T](ctx, s, SourceObservationAssessment{Query: q, NodeEnrolled: out.NodeEnrolled, NodeRevoked: out.NodeRevoked}, pos.ref, raw, receipt, out.SnapshotAt, sourceMaxAge, receiptMaxAge, now, clockOK)
 		if err != nil {
 			return nil, err
 		}
 		results[i].candidate = &v
+		results[i].position = &positions[i]
 		decoded++
 	}
 	rows.Close()

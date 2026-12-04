@@ -28,7 +28,7 @@ func (j *Journal) ObserveManagedBackhaul(ctx context.Context, v protocol.Resourc
 		return out, nil
 	}
 	defer unlock()
-	out.Fence, out.SpecSHA256, out.Reason, err = j.managedObservationIntent(ctx, v, "stale_backhaul_intent")
+	out.Fence, out.SpecSHA256, out.Reason, err = j.managedObservationIntent(ctx, v, "stale_backhaul_intent", &out.RepairRevision)
 	if err != nil || out.Reason != "" {
 		return out, err
 	}
@@ -36,6 +36,9 @@ func (j *Journal) ObserveManagedBackhaul(ctx context.Context, v protocol.Resourc
 	if err != nil {
 		out.Reason = "adapter_unavailable"
 		return out, diagnostic.Wrap("observation.backhaul.adapter", err)
+	}
+	if _, ok := a.(engine.RepairAdapter); !ok {
+		out.RepairRevision = ""
 	}
 	observer, ok := a.(engine.BackhaulRuntimeObserver)
 	if !ok {

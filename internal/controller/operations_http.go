@@ -9,9 +9,65 @@ import (
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/localapi"
 	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
 )
 
 func (s *Store) registerOperationalReads(m *http.ServeMux, timeout time.Duration) {
+	m.HandleFunc("POST /v1/route-plans", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		var p RoutePlan
+		if err := localapi.Decode(r, &p); err != nil {
+			s.invalid(w, r, "route.plan.decode", err, "invalid route plan")
+			return
+		}
+		if err := s.PrepareRoutePlan(ctx, p, localapi.Actor(r.Context())); err != nil {
+			s.sendError(w, r, err)
+			return
+		}
+		localapi.JSON(w, http.StatusAccepted, map[string]string{"id": p.ID})
+	})
+	m.HandleFunc("GET /v1/route-plans/{id}", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		q := r.URL.Query()
+		if len(q) > 1 || len(q) == 1 && (len(q["run_id"]) != 1 || !protocol.ValidID(q.Get("run_id"))) {
+			s.invalid(w, r, "route.plan.query", errors.New("select an exact optional run_id"), "invalid route plan query")
+			return
+		}
+		v, err := s.ReadRoutePlan(ctx, r.PathValue("id"), q.Get("run_id"))
+		if err != nil {
+			s.sendError(w, r, err)
+			return
+		}
+		localapi.JSON(w, http.StatusOK, v)
+	})
+	m.HandleFunc("POST /v1/route-plans/submit", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		var in RoutePlanSubmission
+		if err := localapi.Decode(r, &in); err != nil {
+			s.invalid(w, r, "route.plan.submit.decode", err, "invalid route plan submission")
+			return
+		}
+		if err := s.SubmitRoutePlan(ctx, in, localapi.Actor(r.Context())); err != nil {
+			s.sendError(w, r, err)
+			return
+		}
+		localapi.JSON(w, http.StatusAccepted, map[string]string{"id": in.ID})
+	})
+
+	m.HandleFunc("POST /v1/route-plans/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		v, err := s.CancelRoutePlan(ctx, r.PathValue("id"), localapi.Actor(r.Context()))
+		if err != nil {
+			s.sendError(w, r, err)
+			return
+		}
+		localapi.JSON(w, http.StatusOK, v)
+	})
+
 	for _, x := range []struct {
 		path, kind string
 		read       func(context.Context, BrowseQuery) (any, error)
@@ -113,6 +169,73 @@ func (s *Store) registerOperationalReads(m *http.ServeMux, timeout time.Duration
 			result, err = s.ReadProbe(ctx, r.PathValue("node"), r.PathValue("id"), policy)
 		}
 		s.sendHistoryPage(w, r, result, err)
+	})
+	m.HandleFunc("GET /v1/nodes/{node}/probes/{id}/health", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		policy, err := ParseDiscoveryPolicy(r.URL.RawQuery)
+		var result ConfiguredProbeHealth
+		if err == nil {
+			result, err = s.ReadConfiguredProbeHealth(ctx, r.PathValue("node"), r.PathValue("id"), policy)
+		}
+		s.sendHistoryPage(w, r, result, err)
+	})
+	m.HandleFunc("POST /v1/monitoring/probe-health-set", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		var q ProbeHealthSetQuery
+		if err := localapi.Decode(r, &q); err != nil {
+			s.invalid(w, r, "probe_health_set.decode", err, "invalid selected probe health query")
+			return
+		}
+		result, err := s.ReadProbeHealthSet(ctx, q)
+		s.sendHistoryPage(w, r, result, err)
+	})
+	m.HandleFunc("GET /v1/monitoring/incidents", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		q, err := ParseIncidentBrowseQuery(r.URL.RawQuery)
+		var page BrowsePage[IncidentDomainReport]
+		if err == nil {
+			page, err = s.ListIncidentDomains(ctx, q)
+		}
+		s.sendHistoryPage(w, r, page, err)
+	})
+	m.HandleFunc("GET /v1/monitoring/incident-transitions", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		q, err := ParseIncidentTimelineQuery(r.URL.RawQuery)
+		var page IncidentTimeline
+		if err == nil {
+			page, err = s.ReadIncidentTimeline(ctx, q)
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			s.failure(w, r, http.StatusNotFound, err, errors.New("unknown incident scope"))
+			return
+		}
+		s.sendHistoryPage(w, r, page, err)
+	})
+	m.HandleFunc("POST /v1/monitoring/probe-health/evaluate", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		var p ProbeHealthPolicy
+		if err := localapi.Decode(r, &p); err != nil {
+			s.invalid(w, r, "probe_policy.decode", err, "invalid sampled health policy")
+			return
+		}
+		result, err := s.EvaluateProbeHealthPolicy(ctx, p)
+		s.sendHistoryPage(w, r, result, err)
+	})
+	m.HandleFunc("POST /v1/monitoring/incidents/reconcile", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		var q IncidentEvaluationRequest
+		if err := localapi.Decode(r, &q); err != nil {
+			s.invalid(w, r, "incident.evaluate.decode", err, "invalid incident evaluation")
+			return
+		}
+		result, err := s.EvaluateIncident(ctx, q)
+		s.sendHistoryPage(w, r, incidentEvaluationResult(result), err)
 	})
 	m.HandleFunc("POST /v1/monitoring/diagnosis", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)

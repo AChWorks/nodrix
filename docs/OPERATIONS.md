@@ -543,6 +543,115 @@ allow exact synchronization; do not strip native evidence or repeat
 the test merely to obtain a smaller report. Older incompatible
 Controllers do not provide this recovery contract.
 
+### Assisted ranking of selected retained path runs
+
+Use the existing owner-local socket, with a JSON comparison request on
+stdin: `nodrix ops -socket /absolute/socket path-rank < ranking.json`
+(`POST /v1/path-rank`). This is a read-only analysis, not a discovery scan,
+benchmark, configuration proposal or activation. Example (illustrative
+run IDs; select actual retained IDs):
+
+```json
+{
+  "reference_run_id": "current-run-1",
+  "comparison_context": "same controlled workload and external conditions",
+  "candidates": [
+    {"id": "current", "run_ids": ["current-run-1", "current-run-2"]},
+    {"id": "alternative", "run_ids": ["alternative-run-1", "alternative-run-2"]}
+  ],
+  "objectives": [
+    {"direction": "a_to_b", "metric": "goodput_median_bps"},
+    {"direction": "b_to_a", "metric": "goodput_min_bps"}
+  ],
+  "constraints": [
+    {"direction": "b_to_a", "metric": "goodput_min_bps", "minimum": 1000000}
+  ],
+  "receipt_max_age_seconds": 3600,
+  "minimum_samples": 2
+}
+```
+
+The caller selects the reference and candidate repetitions; no fixed
+sample count, receipt-age window or throughput threshold is imposed.
+Each repeat group must describe the same exact selected plan revision,
+direction membership, endpoint/entry/listener, dependency identity and
+workload; the run ID and coordination window are not path identity.
+A changed boundary attachment (ifindex/MTU/name) between selected repeats
+does not qualify as one comparable attachment. Repeated report identity
+does not increase the sample count. Missing runs, partial receipts,
+revoked/retired writer scope, changed exact dependencies, unknown native
+parameters, missing selected-interface observations and differing
+directions are explicit non-ranked states, not zero capacity or failed
+links. All retained receiver readings remain available.
+
+One read-only repeatable-read snapshot reuses the existing path-run
+correlation and retained exact dependency selection. Current retained
+management identity is distinct from current native liveness or route
+authority; no selected managed dependency is a supported direct-path
+case. Receipt ages use both Controller terminal-receipt timestamps;
+they are not authenticated source ages. A common comparison context is
+an operator assertion, not observed matching external conditions.
+Different direct path IPs can be compared for the same directed logical
+node pair and address family with matching observed workload parameters;
+the differing IPs remain explicit. Translated service comparisons also
+require matching selected service entry, initiator, backend listener and
+actual paired-workload profile. A finite test does not certify sustained
+capacity, independent failure domains or synchronized opposite payload
+windows.
+
+Available objective/constraint metrics: `goodput_median_bps` and
+`goodput_min_bps` (maximize); `goodput_spread_bps` (max minus min for
+at least two qualified runs, minimize), `udp_loss_median_percent` and
+`udp_jitter_median_ms` (minimize; only when every selected qualified
+UDP report contains the relevant receiver-local metric). Missing data
+cannot satisfy a constraint or become zero. Constraints and receipt-age
+selection affect advisory comparison only, not workload admission.
+Default objectives, when omitted, are median receiver goodput in each
+reference direction. No fixed weighting or arbitrary tie breaker:
+non-dominated candidates form a Pareto frontier, and equal/trade-off
+candidates remain visible. Each direction has its own advisory frontier;
+the pair frontier uses only complete same-run pairs and never combines
+individually winning directions from different runs. Inspect the exact
+sample IDs, state, report digests, scope, metrics and reasons before
+selecting a candidate. Partial summaries are not ranked. Latency,
+cost/efficiency and broader stability need comparable evidence from the
+appropriate existing observation sources; they are not inferred from
+throughput. No change to Web interactions, no automatic repair, route
+selection or failover follows from this result.
+
+### Assisted active/primary and alternative review
+
+The same `path-rank` request optionally accepts
+`"selection_review": {"active_id": "current", "primary_id": "alternative"}`.
+Both IDs must name groups in the request; they may be equal. These are
+operator-declared roles, not observed active FIB state or a durable
+policy. The reference run is separate: when a selected active run is
+unqualified, an explicitly selected comparable reference may still
+qualify alternative groups. No implicit baseline replacement.
+
+The nested `selection_review` reports complete retained pair versus
+directional-only evidence, each candidate's objective comparison with
+the active group (dominates, dominated, tradeoff, equal or unknown),
+declared attachment relationships per direction, shared node/resource
+dependencies (including the same resource at a different revision),
+and alternatives for independent requalification. Identical declared
+attachments are not distinct standbys merely because plan IDs,
+throughput values or resource revisions differ. Missing or inconsistent
+selected intent stays unknown. A differing attachment or an empty
+shared-dependency list is not proof of independent failure domains.
+Both directions must be qualified from complete retained pairs for a
+pair-level alternative review; this does not restrict directional
+ranking or manual path use.
+
+Primary recheck guidance distinguishes an unqualified primary, a
+declared active primary, equality/dominance, tradeoffs and a dominated
+primary. A slower otherwise qualified alternative may still be useful
+during failure; no fixed failover threshold or tie breaker is added.
+Recheck active, primary and alternatives independently, including
+shared dependencies and actual application transfer. The result does
+not provision a standby, switch a route, assert a present outage,
+authorize an effect or execute automatic failover/failback.
+
 ### Opt-in scheduled path qualification
 
 From the signed workload review, save a **paused** schedule or explicitly
@@ -620,3 +729,604 @@ and durable evidence, and omit the unsupported `path_schedules` section
 from the older writer's configuration. Never reactivate a retired writer.
 This is separate from lightweight reachability scheduling, path ranking
 and automatic activation of a selected route.
+
+### Explicit native repair (existing owned Backhaul)
+
+Use the existing owner operation workflow; no second executor or
+automatic restart worker. The current implementation qualifies an
+existing exact owned Backhaul configuration whose unit is stopped
+(inactive/failed with no main PID). An already exact resource is a
+verified no-op. Missing/foreign configuration, an active but incomplete
+process, an unresolved native effect or an unsupported adapter is not
+a reason to recreate, restart or adopt. Ordinary `ensure`, including
+intentional new creation, remains unchanged.
+
+The selected native observation or authorized Agent resource status
+contains optional `repair_revision` when that adapter supports repair
+and the exact managed local incarnation is available. It is derived
+from the existing indexed verified ownership-operation history, current
+writer, node/epoch, resource specification and authority fence. This
+is not a secret, lease, permission or current liveness proof. A removed
+and recreated same-spec resource, takeover/return or reconciliation
+requires the corresponding current revision; successful repair itself
+does not replace the desired ownership intent. A missing token from
+an older Agent is not interpreted as a failed resource.
+
+Doctor's `RecoveryPlan` can suggest reviewing `repair` with the exact
+revision and qualified observation; it never enqueues it. Select the
+current managed resource, fence and revision explicitly, then use the
+existing owner CLI/API preview and submit, for example (illustrative
+IDs/digest; use the actual selected records):
+
+```json
+{
+  "id": "repair-existing-service",
+  "node": "selected-node",
+  "action": "repair",
+  "fence": 0,
+  "repair_revision": "ACTUAL_MANAGED_REVISION_SHA256",
+  "resource": {
+    "engine": "backhaul",
+    "instance": "selected-instance",
+    "backhaul": {
+      "role": "client",
+      "transport": "tcp",
+      "tunnel": "127.0.0.1:19001",
+      "credential": "existing-reference"
+    }
+  }
+}
+```
+
+`nodrix ops -socket /absolute/socket preview < repair.json > prepared.json`,
+review the exact result, then explicitly
+`nodrix ops -socket /absolute/socket submit < prepared.json`.
+Controller preview and queue admission check the current verified
+present intent and selected fence; current central desired state
+supersedes the earlier returned record at that fence (including
+removal). Agent admission checks the same local owned specification,
+incarnation, authority, pending effects, dependencies and existing
+claims under the native operation lock. The adapter rechecks native
+ownership and current stopped condition before starting the existing
+unit. The Controller does not rewrite desired state on repair receipt.
+Local authorized operations use the same command with Agent identity
+and current local authority/grant via the existing local socket;
+ordinary manual local operations remain supported.
+
+The additive authenticated `native_repair` capability prevents sending
+the action to an older Agent. A capable Agent retains new receipts and
+defers repair commands while an older Controller cannot accept them;
+other management continues. Exact operation replay returns the same
+durable receipt. An uncertain native result retains the pending effect
+and claims for explicit existing reconciliation/readback, not automatic
+retry. Verify independent application/peer and directional payload after
+a verified local repair; a local receipt does not prove remote health
+or established-session preservation. No automatic policy, new UI,
+STL repair implementation, or standby/route change is enabled here.
+
+### Explicit guarded route transition and failback
+
+The native route transition currently consumes two independently managed
+IPv4 host-route slots to the same logical destination, with distinct
+verified native STL links. Stage the primary and standby through ordinary
+authorized route operations. Additional higher-metric alternatives may
+remain configured. Independently qualify the candidate attachment and
+peer/payload using the existing path/probe workflow before selecting a
+plan; historical ranking and local route presence do not prove live health.
+The plan is an explicit operator decision, not an automatic policy.
+
+Use a new plan ID with one selected direction or a reciprocal pair. Each
+direction specifies its node, peer, exact primary/standby resource specs
+and current authority fences, and mode. For example (illustrative IDs,
+replace with current retained identities):
+
+```json
+{
+  "id": "service-path-change-1",
+  "directions": [{
+    "node": "node-a", "peer_node": "node-b", "fence": 0,
+    "standby_fence": 0, "mode": "withdraw",
+    "primary": {"engine": "route", "instance": "primary",
+      "route": {"link_id": "lnk_11111111111111111111111111111111",
+        "source": "192.0.2.1", "destination": "192.0.2.2", "metric": 20}},
+    "standby": {"engine": "route", "instance": "standby",
+      "route": {"link_id": "lnk_22222222222222222222222222222222",
+        "source": "192.0.2.1", "destination": "192.0.2.2", "metric": 100}}
+  }]
+}
+```
+
+```sh
+nodrix ops -socket /absolute/socket route-plan-prepare < plan.json
+nodrix ops -socket /absolute/socket -id service-path-change-1 route-plan
+# Review both local preparation receipts and independent path evidence.
+# submission.json contains id and the returned preparation_sha256.
+nodrix ops -socket /absolute/socket route-plan-submit < submission.json
+nodrix ops -socket /absolute/socket -id service-path-change-1 route-plan
+nodrix ops -socket /absolute/socket -id service-path-change-1 -run-id RUN route-plan
+```
+
+The complete preparation or effect group is admitted atomically in the
+existing Controller jobs, but execution across nodes is not atomic.
+Preparation makes no native change. Both route ownership incarnations,
+known managed link/source dependencies, authority, claims, pending
+effects and native FIB selection are rechecked under the scoped Agent
+lock. Other ordinary route slots share that destination lock; independent
+destinations remain concurrent. External dependencies are still allowed,
+with native identity readback rather than journal ownership evidence.
+Native withdraw removes only the exact preferred slot, retaining standby
+and unrelated routes. Restore requires a new exact reviewed plan and the
+retired specification; it does not blindly recreate an occupied slot.
+Old plans cannot silently resurrect retired primary routes on boot.
+The additive route_transition capability defers unsupported dispatch
+and receipt delivery during mixed-version management.
+
+Inspect each child on `partial_or_failed` or `switching` and its separate
+`effect_resolution`: `not_admitted`, `pending`, `uncertain`,
+`pending_and_uncertain` or `resolved`. A coordinated effect group owns
+its member destination scopes until every admitted child has a verified
+or rejected receipt. A competing route mutation, including a fresh
+rollback, cannot race an outstanding peer. Unrelated destinations and
+read-only preparation remain available. Reconcile uncertain native
+effects through existing reconciliation and explicitly cancel work that
+must no longer be attempted:
+
+```sh
+nodrix ops -socket /absolute/socket -id service-path-change-1 route-plan-cancel
+```
+
+Cancellation durably retires the selected review and requests cancellation
+of still-dispatchable children. It never manufactures a terminal receipt,
+reverts an applied effect or interrupts already admitted native mutation.
+A prior poll may already have delivered the command: an admitted result
+wins, and an uncertain result still requires exact reconciliation. The
+Agent records a rejected receipt only if its exact journal identity was
+not previously admitted; replay after restart cannot launch that retired
+command. A peer lacking the negotiated `route_cancellation` capability
+will not receive a canceled switch; it can finish earlier read-only
+preparation and independent work. A partition does not release scope
+ownership. Controller rollback to a version without this cancellation
+contract is not qualified while canceled effects are outstanding. Once
+all admitted children are resolved, prepare a fresh explicit
+single-direction rollback or reciprocal failback (mode restore) against
+verified current state. Reconciliation may verify native effect without
+qualifying FIB selection. Never assume that resubmitting an earlier plan
+retries its effect or that both peers changed. Local selection, current
+retained intent and payload_state are separate. An optional exact post-effect
+path-run ID qualifies only correlated positive receiver payload with matching
+direction, endpoints, selected route dependency and observed sender
+interface boundaries; missing or stale evidence remains unqualified.
+It is historical measurement, not a continuous liveness/flow guarantee.
+FIB is the observed local source/UID context. External kernel writers
+are outside the journal lock. A verified local route does not establish
+peer reachability or physical failure independence.
+
+No autonomous health-triggered switching, automatic rollback/failback,
+production activation, general multipath policy or Web/MCP parity is
+introduced by this explicit native workflow. Backhaul and non-STL service
+recovery remain independently usable; this route adapter is not a
+mandatory dependency for other NODRIX operations.
+
+### Configured probe health and historical incident operations
+
+The owner-local API and CLI distinguish a configured probe from historical
+measurement evidence. Inspect an individual probe with:
+
+```sh
+nodrix ops -socket /run/nodrix-controller/api.sock -node NODE -id PROBE probe-health
+nodrix ops -socket /run/nodrix-controller/api.sock probe-health-set < selected-probes.json
+nodrix ops -socket /run/nodrix-controller/api.sock probe-health-evaluate < health-policy.json
+nodrix ops -socket /run/nodrix-controller/api.sock incidents
+nodrix ops -socket /run/nodrix-controller/api.sock -policy POLICY -revision REV -domain DIGEST incident-transitions
+nodrix ops -socket /run/nodrix-controller/api.sock incident-reconcile < evaluation.json
+```
+
+Use the actual configured owner socket path. Probe health qualifies
+management contact, catalog receipt freshness, effective configuration
+revision, authority and source/receipt freshness in one database snapshot.
+Only evidence from that exact effective origin, revision and specification
+can report an observed response or response issue. An unconfirmed response,
+paused or unreported configuration, stale evidence, authority conflict or
+acquisition failure is not a host, tunnel or service outage. Dependency
+composition and retained measurement are independent evidence fields.
+Freshness windows are caller-selectable using existing discovery options;
+no new probes or background collector are started by a read.
+
+The selected-set read (POST `/v1/monitoring/probe-health-set`, read-only)
+accepts `selections`: an array of objects with `node`, `id`, `origin`
+(`local` or `managed`) and the exact effective `revision` from the
+reported configuration. Optional `service` and `path` select declared
+object IDs/revisions; optional `dependencies` selects exact native
+node/epoch/resource/fence/specification records. For direct endpoints
+no native dependency is required. Optional `policy` uses the existing
+positive discovery age windows in nanoseconds. The request does not
+discover or scan all targets, execute tests, alter a configuration or
+admit effects.
+
+All selected definitions, management contact, dependency records and
+eligible raw evidence share one database snapshot and one retained-source
+elapsed-clock evaluation instant. The reader batches exact scopes and
+deduplicates native dependency reads. It does not scan retained history
+for a changed or unrelated selection. Missing, paused, unqualified and
+changed configurations remain explicit unknown members. The separate
+retained observation can still show a successful test when its declared
+dependency records no longer qualify the selected scope.
+
+Groups compare the same declared target, test protocol, layer,
+endpoint, expected response, service/path revision and target labels.
+Each member retains its own source address/interface, source labels,
+exact dependency records and measurement reference. The coverage counts
+describe only the selected members; distinct Agent node identities are
+not proven independent physical failure domains. Mixed observations,
+response issues, unconfirmed responses and unknown evidence stay
+separate; neither a complete selected group nor matching dependency
+records prove live traversal or continuous service availability.
+Group member indices address the returned ordered Members array.
+The nested findings provide protocol- and evidence-specific next checks.
+
+The existing read-only `diagnosis` request can optionally include
+`probe_health_selections` with the same exact selection objects. The
+Doctor scopes them to the native dependency derived from its selected
+resource record. The result includes `CurrentProbeHealth` and
+`ProbeReadMode=selected_configured_health`; supply the existing
+`probe_limit` or `probe_cursor` explicitly to also read historical
+association coverage (`both`). With no selected configurations the
+historical behavior is unchanged. The Doctor's runtime, management,
+native diagnosis and selected-probe reads preserve independent snapshot
+boundaries; the nested configured-health set is coherent within itself.
+The additive `RecoveryPlan` is an assisted, read-only cause-specific
+plan. Its steps carry references to the exact qualified local observation
+or selected configured probe where applicable. Management loss,
+historical/absent selected records, recorded local authority,
+unqualified runtime, missing STL interface, administrative/operational
+state, Backhaul configuration/process/listener issues, and scoped
+DNS/TLS/application/response evidence remain separate. Native absent
+STL cases can suggest reviewing the existing owned `ensure` operation.
+Exact-config stopped Backhaul with a valid current managed revision
+can suggest reviewing the new explicit `repair` operation above; older
+observations preserve the earlier advisory ensure check. Both require
+actual native inspection and authority, ownership, claims, revision
+and unresolved-effect checks. A present
+but down STL interface may already pass the current exact readback;
+ordinary ensure is not a universal repair. Conflicting or missing
+listeners are not reasons to restart blindly. Local authority or
+unqualified management contact does not suggest a remote effect.
+Only explicitly selected qualified configured probes contribute
+response-specific steps; historical association pages do not become
+active recovery evidence. Mixed responses and local faults require
+scope/acquisition/traversal reconciliation, not a tunnel-wide verdict.
+Post-change verification separates local components from peer,
+application and both selected payload directions. The plan is not an
+operation preview, reservation or authorization; admission is always
+`not_attempted`. No change to the existing Web interaction or operation
+queue, no automatic repair or route switch.
+
+Incident reconciliation is explicit historical evaluation, not live alert
+delivery. Supply `policy` (ID, Revision and Threshold), positive
+`receipt_max_age_ns` and either `link` with `link_metric`, or
+`node` with `node_metric`. Use the existing native counter range
+and metric (including boot and namespace identities), not an inferred
+wall-clock interval. Threshold durations and receipt age are nanoseconds;
+threshold values use the selected metric's units. Preserve the policy ID,
+revision, native origin and definition when extending an evaluation.
+Changing the definition requires a new revision. The current writer is
+checked at commit; no retired writer may advance the ledger.
+
+Browse immutable policy/domain records and use the returned
+`NextCursor` with `-cursor` and the same filters. Inspect the exact
+policy/revision/domain digest using `incident-transitions` and continue
+with `-after-sequence` from `NextAfterSequence`. A sequence is
+domain-local. Reconciliation returns newly committed transitions;
+recover a lost response from the durable timeline. Historical transitions
+remain available after raw observation pruning and are not delivery
+eligible. These operations do not authorize notification, route changes,
+automatic repair or failover.
+
+
+### Recurring sampled probe health evaluation
+
+The same Controller generation can evaluate explicitly configured
+`probe_health_policies` without starting new network measurements. An
+omitted section starts no evaluator. Each entry contains a `policy`,
+an evaluation `interval` (Go duration string), and optional `paused`.
+For example, the following is a **configuration template**, not an
+existing node or a required default. Replace the selected identity and
+revision with an actual current reported configuration.
+
+```json
+{
+  "probe_health_policies": [
+    {
+      "interval": "10s",
+      "paused": false,
+      "policy": {
+        "id": "endpoint-check",
+        "revision": "v1",
+        "rule": {
+          "selection": {
+            "node": "NODE",
+            "id": "PROBE",
+            "origin": "managed",
+            "revision": "REPLACE_WITH_EFFECTIVE_CONFIGURATION_DIGEST"
+          },
+          "freshness": {
+            "SourceMaxAge": 60000000000,
+            "ReceiptMaxAge": 60000000000,
+            "ContactMaxAge": 60000000000
+          },
+          "include_unconfirmed": false,
+          "open_samples": 2,
+          "recovery_samples": 3,
+          "open_for_ns": 5000000000,
+          "recovery_for_ns": 5000000000,
+          "max_gap_ns": 30000000000,
+          "severity": "warning"
+        }
+      }
+    }
+  ]
+}
+```
+
+All age and confirmation duration fields in the rule are nanoseconds.
+Choose the policy and evaluation cadence for the actual probe cadence,
+poll/source-clock bound, receipt delay and operational needs. Zero
+confirmation duration selects distinct-observation count alone; a
+positive duration additionally requires a proven lower bound between
+the first and last sampled acquisitions. Max gap is a confirmation
+policy on the proven upper acquisition separation, not a usage cap.
+Explicit `include_unconfirmed` includes no-reply/timeout observations
+as scoped response conditions; otherwise they are unknown. No observer
+loss, invalid acquisition or missing dependency is interpreted as a
+destination failure.
+
+The first qualified head seeds a baseline without counting an existing
+observation. Later distinct, strictly ordered evaluated heads can
+confirm a sampled condition or its recovery. Re-reading the same
+publication cannot advance confirmation, even after time passes or
+after observer recovery. Unknown evidence clears pending confirmation
+and marks an active incident unresolved once, without resolving it.
+A verified recovery is required to resolve that incident. A changed
+collector incarnation or unqualified inter-sample gap breaks the
+confirmation run; a changed writer/clock domain seeds a fresh baseline.
+A same-domain Controller process restart preserves the checkpoint.
+These are sampled evaluations, not proof of consecutive *all* probe
+attempts or uninterrupted service health between observations. A probe
+may run more often than the evaluator reads a retained head.
+
+For an explicit evaluation, supply the same policy object (without
+the schedule wrapper) to the owner-local API
+`POST /v1/monitoring/probe-health/evaluate` or the CLI command above.
+This commits decisions, not network or notification effects. Policy
+identity/revision and rule are immutable; use a new revision for changed
+confirmation/freshness/selection rules. Pausing the schedule or changing
+its evaluation interval does not alter that rule. A paused evaluator
+does not automatically resolve incidents; the last committed checkpoint
+is not a present-health lease.
+
+The existing incident policy/domain/checkpoint/transition ledger records
+sampled decisions with `EvidenceMode=sampled_probe_health` separately
+from historical interval decisions. The incident ledger itself remains non-delivery-eligible. A separately
+activated alerting configuration may atomically admit a new notification
+obligation alongside a newly committed sampled transition; it never
+replays a retained decision. See notification operations below.
+The existing incident list and timeline support both modes, including
+durable sequence pagination after a lost evaluation response. Compact
+confirmation proofs identify the first/last exact publication and
+ordered sample-chain digest; they do not duplicate raw history or
+reconstruct pruned intermediate payloads. The checkpoint's
+`ChangedAt` and `LastObservationAt` describe committed changes, not
+every attempted evaluation; evaluate or read qualified current evidence
+for current state. A storage/read failure is logged with its stage and
+does not manufacture a decision.
+
+Workers with the same cadence share the existing configuration-generation
+lifecycle. Equal freshness policies batch selected scope reads and
+deduplicate multiple policies on one exact probe; each policy commits
+independently using the existing optimistic checkpoint and writer fence.
+An unchanged checkpoint is not rewritten. Configuration replacement
+stops the prior workers before starting the new generation. Restored
+sampled policy configuration is retained (it causes no new traffic or
+delivery), while a changed writer/clock invalidates prior pending
+confirmation. Existing raw retained head selection remains proportional
+to retained history; fleet-scale recurring load and WAN acceptance
+remain to be measured. No new persistence table or collector is needed for evaluation itself.
+
+### Optional alerting and delivery operations
+
+Alerting is separate from acquisition and incident evaluation. The
+optional Controller `alerting` section is disabled unless explicitly
+enabled. The following is a **configuration template**, not a live
+destination or required default. Credentials remain independently
+provisioned local files readable by the Controller service; protect
+them with the deployment's filesystem ownership/permissions. Their
+contents are not copied into the notification ledger, API, logs or
+Controller configuration backup. The configured paths are deployment
+configuration and are not included in the safe configuration report.
+
+```json
+{
+  "alerting": {
+    "enabled": false,
+    "activation": "operator-selected-generation",
+    "channels": [
+      {
+        "id": "telegram-ops",
+        "interval": "5s",
+        "retry_initial": "10s",
+        "retry_maximum": "10m",
+        "telegram": {
+          "bot_id": 123456,
+          "token_file": "/etc/nodrix/credentials/telegram-token",
+          "chat_id": "-1001234567890"
+        }
+      },
+      {
+        "id": "mail-ops",
+        "interval": "5s",
+        "retry_initial": "10s",
+        "retry_maximum": "10m",
+        "smtp": {
+          "address": "smtp.example.test:587",
+          "tls_mode": "starttls",
+          "from": "nodrix@example.test",
+          "to": "operator@example.test",
+          "username": "nodrix@example.test",
+          "password_file": "/etc/nodrix/credentials/smtp-password"
+        }
+      }
+    ],
+    "routes": [
+      {
+        "channel": "telegram-ops",
+        "match": {
+          "policy": "endpoint-check",
+          "revision": "v1",
+          "severity": "warning",
+          "events": ["open", "resolved"]
+        }
+      },
+      {
+        "channel": "mail-ops",
+        "match": {
+          "severity": "critical",
+          "events": ["open", "unresolved", "reconfirmed", "resolved"]
+        }
+      }
+    ],
+    "silences": []
+  }
+}
+```
+
+Select actual current policies, routes, credentials and recipients
+independently. Route match fields (`policy`, `revision`, `node`,
+`resource`, `severity`) are optional exact selectors; routes explicitly
+select the event types. Multiple matching routes for the same named
+channel and exact event/recipient produce one obligation. Incident ID
+and sequence preserve correlation across open/reconfirmation/unknown/
+recovery events; messages are not silently collapsed across incidents.
+Separately configured channel identities are independent. No implicit
+severity threshold or delivery fanout is selected.
+
+Maintenance/silence entries contain optional `channel`, optional
+`match` with the same selectors, inclusive `from` and exclusive
+`until` (RFC3339), and explicit `mode` of `suppress` or `defer`.
+For example:
+
+```json
+{"channel":"telegram-ops","match":{"node":"node-a"},"from":"2027-01-01T00:00:00Z","until":"2027-01-01T01:00:00Z","mode":"defer"}
+```
+
+Suppressed obligations are retained with status and not automatically
+replayed. Deferred obligations wait until the applicable window ends;
+overlapping suppression takes precedence and the latest active
+deferral end is used. Dispatch rechecks current routing and windows at
+the actual invocation boundary using the database clock, after acquiring
+the invocation connection, recipient lock and committed evidence. If a
+window starts after durable claim but before invocation, the attempt
+records `not_started` and the obligation is suppressed or deferred
+accordingly, without an external call.
+A channel's `paused` flag stops automatic sending without dropping
+new selected obligations; disabling the section stops new admissions
+and automatic delivery. Removing a matching route holds affected
+pending obligations. An explicit retry can re-evaluate a changed
+maintenance window or held route; provider-requested delay remains
+honored. Select an activation ID deliberately: retaining the same ID
+and exact destination identity resumes eligible pending obligations;
+a new ID or changed destination does not silently claim old obligations.
+
+Only the configured sampled-policy worker can atomically admit a new
+effect with the incident transaction. The prior committed event
+sequence is recorded as the admission watermark. No existing
+historical interval or sampled decision is scanned for replay, and
+manual `probe-health-evaluate` never queues a notification. This
+is scoped probe response evidence, not a global target-down verdict.
+Notification invocation capacity is derived from the actual Controller
+connection pool: provider IO retains a fenced transaction, while at
+least one shared connection remains available to management. A
+single-connection management pool uses a separate lazy delivery
+connection; inability to acquire delivery capacity leaves obligations
+unclaimed. Busy recipients do not hold connections waiting for another
+provider invocation. Reconciliation uses nonblocking acquisition of the
+exact delivery row: a busy attempt returns an explicit retryable conflict
+(HTTP 409), without taking the reserved management connection hostage.
+Inspect the current attempt before retrying reconciliation; a completed
+provider result remains authoritative. These are runtime resource budgets,
+not limits on configured channels, recipients or delivery history.
+
+The independent outbox and per-attempt ledger are necessary external
+effect records; they do not duplicate raw measurements. Full and
+compact native backups retain them. Restore staging clears archived
+alerting configuration; destination credentials and activation must
+be selected independently, and prior-writer obligations cannot be
+claimed by a different writer. Reopening a Store preserves the ledger,
+not external authority.
+
+The Telegram adapter uses the existing Bot API base and redirect
+handling, `sendMessage`, optional `base_url`, `message_thread_id` and
+`direct_messages_topic_id`. A token file must identify the selected
+bot. Numeric chat or username response and any returned topic must not
+contradict the selection. SMTP supports explicit `starttls`, implicit
+`tls`, or an explicitly selected trusted `plain` relay. Optional
+`server_name`, `ca_file` and `hello_name` support existing trusted
+infrastructure. TLS validates the certificate; SMTP PLAIN
+authentication uses the standard library's transport checks. Each
+SMTP channel selects one envelope recipient; configure other channels
+for independent recipients. Relay acceptance is not mailbox delivery.
+Messages include stable correlation identifiers and SMTP Message-ID;
+neither provider guarantees exactly-once external delivery.
+
+Use the existing owner socket:
+
+```sh
+nodrix ops -socket /run/nodrix-controller/api.sock alert-configuration
+nodrix ops -socket /run/nodrix-controller/api.sock alert-test < test-selection.json
+nodrix ops -socket /run/nodrix-controller/api.sock -channel telegram-ops alert-deliveries
+nodrix ops -socket /run/nodrix-controller/api.sock -incident INCIDENT_ID alert-deliveries
+nodrix ops -socket /run/nodrix-controller/api.sock -id DELIVERY_ID alert-delivery
+nodrix ops -socket /run/nodrix-controller/api.sock -id DELIVERY_ID alert-resolve < resolution.json
+```
+
+The test selection contains `id` (stable request identity),
+`activation`, `channel` and the exact `destination_key` returned by
+configuration discovery. It is an explicit selected send; it can test
+a disabled/paused configuration without dispatching unrelated queued
+messages. Reusing the same test ID/activation/destination returns the
+existing record; it does not create another accepted send. Choose a
+new test ID only for a deliberately new test. No external credentials
+or recipient can be supplied in the test request.
+
+API paths are under `/v1/monitoring/`: GET `alert-configuration`,
+POST `alert-test`, GET `alert-deliveries` and
+`alert-deliveries/{id}`, POST `alert-deliveries/{id}/resolve`.
+Listing supports channel/policy/revision/incident/state and keyset
+cursor; attempt detail supports `limit`, `after_attempt` and
+`NextAfterAttempt`. The returned current-writer observation is not
+proof that a channel is still configured.
+
+An attempt intent is durably recorded before the provider call.
+The exact row/attempt token, current-writer fence and recipient
+serialization protect competing workers. Explicit transient
+rejections use configured exponential retry, with a destination
+gate respecting provider RetryAfter. Missing or contradictory
+acknowledgements are `outcome_unknown`; an unfinished `sending`
+record may be active or may survive an interruption. Neither is
+automatically retried. Inspect the provider and attempt history
+first. An explicit resolution uses `action` (`retry` or `dismiss`),
+`expected_attempt` and `reason`; a deliberate retry of uncertainty
+also requires `acknowledge_possible_duplicate: true`. Dismissal
+does not fabricate delivery. Already accepted results are not
+automatically sent again. Attempt records contain safe stage,
+provider code, delay and receipt ID, not raw provider descriptions,
+credential contents or credential-bearing URLs.
+
+No Web/MCP interaction change is introduced by these owner-local
+operations. Installed configuration, real external recipient
+qualification and fleet-scale performance require separate
+acceptance; cross-incident digest/aggregation policy remains a
+separate presentation/delivery decision.
+
+### Recovery-bound native plans (internal development contract)
+
+The recovery consumer uses the existing route preparation/switch jobs and independent path workloads. It retains the selected policy/evidence and preparation digest atomically with the plan admission, requires negotiated native attachment provenance, and commits a new active selection only after fresh post-effect receiver evidence. It is not a live automatic-policy configuration or a new operator command. A pending/uncertain plan must be reconciled through the existing exact native effect receipts; cancellation remains intent rather than proof of no effect. The manual route plan workflow above is unchanged.

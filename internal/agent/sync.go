@@ -45,6 +45,12 @@ type Syncer struct {
 	peerLinkDiagnosis              bool
 	peerPathWorkload               bool
 	peerPathService                bool
+	peerNativeRepair               bool
+	peerRouteTransition            bool
+	peerRouteCancellation          bool
+	peerRouteRecovery              bool
+	repairCommandDeferred          bool
+	routeTransitionDeferred        bool
 	peerPathSTLNativeReport        bool
 	catalogReady                   chan probeCatalogTicket
 	catalogTicket                  probeCatalogTicket
@@ -213,6 +219,10 @@ func (s *Syncer) session(ctx context.Context) error {
 	s.peerLinkDiagnosis = v.LinkDiagnosis
 	s.peerPathWorkload = v.PathWorkload
 	s.peerPathService = v.PathWorkload && v.PathService
+	s.peerNativeRepair = v.NativeRepair
+	s.peerRouteTransition = v.RouteTransition
+	s.peerRouteCancellation = v.RouteTransition && v.RouteCancellation
+	s.peerRouteRecovery = v.RouteTransition && v.RouteCancellation && v.RouteRecovery
 	s.peerPathSTLNativeReport = v.PathWorkload && v.PathSTLNativeReport
 	return nil
 }
@@ -238,7 +248,7 @@ func (s *Syncer) flush(ctx context.Context) error {
 	for _, v := range out {
 		// An older strict peer cannot admit the new typed configuration
 		// receipts. Preserve them and continue independent native receipts.
-		if (v.Command.Resource.Engine == "probe" && !s.peerProbeControl) ||
+		if (v.Command.IsRouteTransition() && (!s.peerRouteTransition || v.Command.RouteTransition.RecoverySHA256 != "" && !s.peerRouteRecovery)) || (v.Command.Action == "repair" && !s.peerNativeRepair) || (v.Command.Resource.Engine == "probe" && !s.peerProbeControl) ||
 			(v.Command.Action == "measure" && v.Command.Resource.Engine == "stl" && !s.peerLinkDiagnosis) || !s.acceptsPathReceipt(v) {
 			deferred = true
 			continue
@@ -271,7 +281,7 @@ func (s *Syncer) flush(ctx context.Context) error {
 		}
 	}
 	if deferred && !s.measurementReceiptDeferred {
-		slog.WarnContext(ctx, "measurement or monitoring receipts retained; Controller does not advertise the corresponding capability", "node", s.j.node)
+		slog.WarnContext(ctx, "typed operation receipts retained; Controller does not advertise the corresponding capability", "node", s.j.node)
 	}
 	s.measurementReceiptDeferred = deferred
 	return nil
@@ -293,6 +303,10 @@ func (s *Syncer) cycle(ctx context.Context) error {
 	report.LinkDiagnosis = s.peerLinkDiagnosis
 	report.PathWorkload = s.peerPathWorkload
 	report.PathService = s.peerPathService
+	report.NativeRepair = s.peerNativeRepair
+	report.RouteTransition = s.peerRouteTransition
+	report.RouteCancellation = s.peerRouteCancellation
+	report.RouteRecovery = s.peerRouteRecovery
 	if report.PathWorkload {
 		report.PathReady = s.pathReadiness()
 	}
@@ -319,8 +333,32 @@ func (s *Syncer) cycle(ctx context.Context) error {
 	for _, id := range p.CancelMeasurements {
 		canceled[id] = true
 	}
-	deferredNative := false
+	for _, id := range p.CancelRouteTransitions {
+		canceled[id] = true
+	}
+	deferredNative, deferredRepair, deferredRoute := false, false, false
 	for _, c := range p.Commands {
+		// Decode success is not semantic validation. Reject malformed
+		// negotiated route commands before reading their typed fields;
+		// the journal must never receive an invalid effect or receipt.
+		if c.IsRouteTransition() && c.Validate() != nil {
+			slog.WarnContext(ctx, "invalid remote route command", "node", s.j.node, "operation", c.ID)
+			continue
+		}
+		if c.IsRouteTransition() && (!s.peerRouteTransition || c.RouteTransition.RecoverySHA256 != "" && !s.peerRouteRecovery) {
+			if !deferredRoute && !s.routeTransitionDeferred {
+				slog.WarnContext(ctx, "route transition deferred; compatible Controller required", "node", s.j.node, "operation", c.ID)
+			}
+			deferredRoute = true
+			continue
+		}
+		if c.Action == "repair" && !s.peerNativeRepair {
+			if !deferredRepair && !s.repairCommandDeferred {
+				slog.WarnContext(ctx, "repair deferred; compatible Controller required for retained operation", "node", s.j.node, "operation", c.ID, "resource", c.Resource.Key())
+			}
+			deferredRepair = true
+			continue
+		}
 		if c.IsPathWorkload() {
 			s.dispatchPath(ctx, c, p.PathDispatch[c.ID], pollStart, canceled[c.ID], s.peerPathWorkload && (c.Action != protocol.PathServiceAction || s.peerPathService))
 			continue
@@ -352,7 +390,7 @@ func (s *Syncer) cycle(ctx context.Context) error {
 			defer func() { <-sem }()
 			op, cancel := context.WithTimeout(ctx, s.c.EffectTimeout)
 			defer cancel()
-			r, e := s.j.Execute(op, c, "remote", nil)
+			r, e := s.j.execute(op, c, "remote", nil, false, c.IsRouteTransition() && canceled[c.ID])
 			if e != nil {
 				slog.Error("remote operation journal failure", "operation", c.ID, "resource", c.Resource.Key(), "error", e.Error())
 				return
@@ -361,6 +399,8 @@ func (s *Syncer) cycle(ctx context.Context) error {
 		}(c)
 	}
 	s.nativeDiagnosisCommandDeferred = deferredNative
+	s.repairCommandDeferred = deferredRepair
+	s.routeTransitionDeferred = deferredRoute
 	wg.Wait()
 	return s.flush(ctx)
 }

@@ -121,6 +121,15 @@ func testPathScheduleMTLS(t *testing.T, ctx context.Context, s *controller.Store
 		t.Fatal("scheduled native workload did not qualify", v.Directions)
 	}
 	t.Logf("SCHEDULE_NATIVE_RESULT run=%s bytes=%d goodput=%f digest=%s", id, v.Directions[0].Receiver.Bytes, v.Directions[0].Receiver.GoodputBPS, v.Directions[0].Receiver.ReportSHA256)
+	// The recovery reader consumes the actual schedule-owned retained run,
+	// without starting a second schedule or treating payload as health.
+	selection := controller.RecoveryPolicy{ID: "scheduled-recovery", Revision: "1", Service: protocol.ProbeObjectRef{ID: "fixture-service", Revision: "1"}, ActiveID: "candidate", PrimaryID: "candidate", MaxAge: time.Minute, MinimumSamples: 1, Candidates: []controller.RecoveryPolicyCandidate{{Path: controller.RecoveryPathSelection{ID: "candidate", Expected: p.Run}, ScheduleID: p.ID, Health: []controller.RecoveryHealthBinding{{Direction: "a_to_b", Policy: controller.ProbeHealthPolicy{ID: "schedule-recovery-health", Revision: "1", Rule: controller.ProbeHealthRule{Selection: controller.ProbeHealthSelection{Node: a.id, ID: "missing-fixture-probe", Origin: "local", Revision: protocol.Digest([]byte("absent"))}, Freshness: controller.DefaultDiscoveryPolicy(), OpenSamples: 2, RecoverySamples: 2, MaxGap: time.Minute, Severity: "warning"}}}}}}}
+	decision, e := s.EvaluateRecoveryPolicy(ctx, selection)
+	if e != nil || decision.State != "unqualified" || len(decision.Candidates) != 1 || decision.Candidates[0].Payload.State != "payload_qualified" || decision.Candidates[0].Payload.Evidence.Samples[0].RunID != id {
+		t.Fatal("schedule-owned recovery evidence", decision, e)
+	}
+	t.Log("RECOVERY_POLICY_SCHEDULE_EVIDENCE_PASS exact schedule-owned retained run without effect or borrowed health")
+
 	if st := tick(p, "waiting"); st.NextDue == nil {
 		t.Fatal("missing fixed-delay due")
 	}

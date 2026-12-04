@@ -14,28 +14,32 @@ import (
 // never a silently substituted desired/returned revision. Probe coverage
 // is paged and historical associations are explicitly qualified.
 type DoctorQuery struct {
-	Selection            InspectSelection `json:"selection"`
-	Policy               *DiscoveryPolicy `json:"policy,omitempty"`
-	ProbeCursor          string           `json:"probe_cursor,omitempty"`
-	DiagnosisOperationID string           `json:"diagnosis_operation_id,omitempty"`
-	ProbeLimit           int64            `json:"probe_limit,omitempty"`
+	Selection             InspectSelection       `json:"selection"`
+	Policy                *DiscoveryPolicy       `json:"policy,omitempty"`
+	ProbeCursor           string                 `json:"probe_cursor,omitempty"`
+	DiagnosisOperationID  string                 `json:"diagnosis_operation_id,omitempty"`
+	ProbeLimit            int64                  `json:"probe_limit,omitempty"`
+	ProbeHealthSelections []ProbeHealthSelection `json:"probe_health_selections,omitempty"`
 }
 type DoctorStep struct {
 	Code      string `json:"code"`
 	NextCheck string `json:"next_check"`
 }
 type DoctorReport struct {
-	Selection               InspectSelection
-	RecordFence             int64
-	Present, LocalAuthority bool
-	Expectation             evidence.RuntimeExpectation
-	Policy                  DiscoveryPolicy
-	Management              evidence.ManagementHealth
-	Runtime                 *RuntimeSelection
-	LocalState              string
-	Probes                  ProbePage
-	Findings                []DoctorStep
-	NativeDiagnosis         *LinkDiagnosisHistory `json:",omitempty"`
+	Selection                  InspectSelection
+	RecordFence                int64
+	Present, LocalAuthority    bool
+	Expectation                evidence.RuntimeExpectation
+	Policy                     DiscoveryPolicy
+	Management                 evidence.ManagementHealth
+	Runtime                    *RuntimeSelection
+	LocalState                 string
+	Probes                     ProbePage
+	CurrentProbeHealth         *ProbeHealthSetReport `json:",omitempty"`
+	ProbeReadMode, Consistency string
+	Findings                   []DoctorStep
+	NativeDiagnosis            *LinkDiagnosisHistory `json:",omitempty"`
+	RecoveryPlan               DoctorRecoveryPlan
 }
 
 func (s *Store) ReadDoctor(ctx context.Context, q DoctorQuery) (DoctorReport, error) {
@@ -108,12 +112,36 @@ func (s *Store) ReadDoctor(ctx context.Context, q DoctorQuery) (DoctorReport, er
 		}
 	}
 	dependency := evidence.DependencyFor(e)
-	out.Probes, err = s.listProbes(ctx, ProbeQuery{Cursor: q.ProbeCursor, Limit: q.ProbeLimit, Policy: p}, &dependency)
-	if err != nil {
-		return DoctorReport{}, err
+	out.Consistency = "independent_reads"
+	out.ProbeReadMode = "retained_history"
+	// An explicit current configured selection replaces the default
+	// historical discovery read unless pagination is also requested.
+	// The nested report has its own coherent snapshot; do not imply
+	// simultaneous observations with the preceding native runtime read.
+	if len(q.ProbeHealthSelections) != 0 {
+		health, err := s.ReadProbeHealthSet(ctx, ProbeHealthSetQuery{Selections: q.ProbeHealthSelections, Dependencies: []protocol.ProbeDependency{dependency}, Policy: &p})
+		if err != nil {
+			return DoctorReport{}, err
+		}
+		out.CurrentProbeHealth = &health
+		out.ProbeReadMode = "selected_configured_health"
+		if health.Coverage != "complete_selected_observations" {
+			add("doctor_current_probe_coverage_unqualified", "check_selected_probe_evidence")
+		}
 	}
-	if len(out.Probes.Items) == 0 {
-		add("doctor_probe_coverage_unknown", "configure_exact_dependency_probe")
+	if out.CurrentProbeHealth == nil || q.ProbeCursor != "" || q.ProbeLimit != 0 {
+		out.Probes, err = s.listProbes(ctx, ProbeQuery{Cursor: q.ProbeCursor, Limit: q.ProbeLimit, Policy: p}, &dependency)
+		if err != nil {
+			return DoctorReport{}, err
+		}
+		if out.CurrentProbeHealth != nil {
+			out.ProbeReadMode = "both"
+		}
+		if len(out.Probes.Items) == 0 {
+			add("doctor_probe_coverage_unknown", "configure_exact_dependency_probe")
+		}
+	} else {
+		out.Probes = ProbePage{Epoch: s.epoch, Items: []ProbeReport{}}
 	}
 	if q.DiagnosisOperationID != "" {
 		history, err := s.readLinkDiagnosisHistory(ctx, q.DiagnosisOperationID, e, p)
@@ -125,6 +153,7 @@ func (s *Store) ReadDoctor(ctx context.Context, q DoctorQuery) (DoctorReport, er
 	// Each probe is interpreted separately in its own scope. Do not
 	// aggregate a paged set into a global tunnel verdict or an effect.
 	add("doctor_verification_required", "verify_service_after_change")
+	out.RecoveryPlan = planDoctorRecovery(out)
 	return out, ctx.Err()
 }
 func (r RuntimeSelection) SelectionStateUnqualified() bool {

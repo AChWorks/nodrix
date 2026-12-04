@@ -19,6 +19,9 @@ func (s *Store) PreviewOperation(ctx context.Context, c protocol.Command, actor 
 	if c.IsPathWorkload() {
 		return c, diagnostic.Known("preview.path_workload", "validation", errors.New("preview the complete coordinated path run"))
 	}
+	if c.RouteTransition != nil && c.RouteTransition.PlanID != "" {
+		return c, diagnostic.Known("route.plan.preview", "validation", errors.New("prepare the complete selected route transition plan"))
+	}
 	if c.Action == "takeover" || c.Action == "release" {
 		return c, diagnostic.Known("preview.action", "validation", errors.New("local authority operation requires local peer"))
 	}
@@ -37,13 +40,27 @@ func (s *Store) PreviewOperation(ctx context.Context, c protocol.Command, actor 
 		return c, diagnostic.Known("preview.node", "conflict", ErrConflict)
 	}
 	var local bool
+	selectedFence := c.Fence
 	c.Fence = 0
 	err = tx.QueryRow(ctx, "SELECT fence,local_authority FROM resource_authority WHERE node=$1 AND resource=$2", c.Node, c.Resource.Key()).Scan(&c.Fence, &local)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return c, diagnostic.Wrap("preview.authority", err)
 	}
-	if local && c.Action != "inspect" && c.Action != "measure" {
+	if local && !c.ReadOnlyOperation() {
 		return c, diagnostic.Known("preview.authority", "conflict", ErrConflict)
+	}
+	if c.Action == "repair" || c.IsRouteTransition() {
+		if selectedFence != c.Fence {
+			return c, diagnostic.Known("operation.preview.fence_changed", "conflict", ErrConflict)
+		}
+		if c.IsRouteTransition() {
+			err = checkRouteTransitionIntent(ctx, tx, c)
+		} else {
+			err = checkRepairIntent(ctx, tx, c)
+		}
+		if err != nil {
+			return c, err
+		}
 	}
 	return c, nil
 }

@@ -126,7 +126,15 @@ func (s *Store) SubmitPreparedPathRun(ctx context.Context, p PreparedPathRun, ac
 // Resolve a selected current retained resource into the existing exact
 // dependency contract. This is a preview, not native observation. When
 // the two current records conflict, do not silently pick a revision.
+type pathDependencyReader interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
 func (s *Store) ResolvePathDependency(ctx context.Context, node, key string) (protocol.ProbeDependency, error) {
+	return s.resolvePathDependency(ctx, s.db, node, key)
+}
+
+func (s *Store) resolvePathDependency(ctx context.Context, reader pathDependencyReader, node, key string) (protocol.ProbeDependency, error) {
 	var out protocol.ProbeDependency
 	if !protocol.ValidID(node) || protocol.TelemetryKind(key) == "" {
 		return out, diagnostic.Known("path.dependency.select", "validation", errors.New("valid selected native dependency required"))
@@ -135,7 +143,7 @@ func (s *Store) ResolvePathDependency(ctx context.Context, node, key string) (pr
 	var central, returned []byte
 	var cf, rf *int64
 	var cp, rp *bool
-	err := s.db.QueryRow(ctx, `SELECT a.fence,d.spec,d.verified_fence,d.present,r.spec,r.fence,r.present FROM resource_authority a
+	err := reader.QueryRow(ctx, `SELECT a.fence,d.spec,d.verified_fence,d.present,r.spec,r.fence,r.present FROM resource_authority a
  LEFT JOIN desired d ON d.node=a.node AND d.resource=a.resource
  LEFT JOIN returned_state r ON r.node=a.node AND r.resource=a.resource
  WHERE a.node=$1 AND a.resource=$2`, node, key).Scan(&fence, &central, &cf, &cp, &returned, &rf, &rp)
@@ -155,6 +163,9 @@ func (s *Store) ResolvePathDependency(ctx context.Context, node, key string) (pr
 		}
 		b, _ := json.Marshal(v)
 		return protocol.Digest(b)
+	}
+	if cf != nil && *cf == fence && cp != nil && !*cp {
+		return out, diagnostic.Known("path.dependency.not_current", "conflict", ErrConflict)
 	}
 	a, b := digest(central, cf, cp), digest(returned, rf, rp)
 	if a != "" && b != "" && a != b {
