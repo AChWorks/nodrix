@@ -9,6 +9,12 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
+const repairRevisionSQL = `SELECT seq,source,fingerprint FROM operations
+ WHERE state='verified' AND json_valid(CAST(command AS TEXT))
+ AND json_extract(CAST(command AS TEXT),'$.action') IN ('ensure','adopt','remove','takeover','release','reconcile')
+ AND (json_extract(CAST(command AS TEXT),'$.resource.engine') || ':' || json_extract(CAST(command AS TEXT),'$.resource.instance'))=?
+ ORDER BY seq DESC LIMIT 1`
+
 // Derive the revision from the last verified ownership-affecting operation
 // in the existing journal. Reconciliation of partial effects is included;
 // measurements, rejected attempts and successful repairs do not create a
@@ -19,11 +25,7 @@ func (j *Journal) repairRevision(ctx context.Context, tx *sql.Tx, key string, s 
 	}
 	var seq int64
 	var source, fp string
-	err := tx.QueryRowContext(ctx, `SELECT seq,source,fingerprint FROM operations
- WHERE state='verified' AND json_valid(CAST(command AS TEXT))
- AND json_extract(CAST(command AS TEXT),'$.action') IN ('ensure','adopt','remove','takeover','release','reconcile')
- AND (json_extract(CAST(command AS TEXT),'$.resource.engine') || ':' || json_extract(CAST(command AS TEXT),'$.resource.instance'))=?
- ORDER BY seq DESC LIMIT 1`, key).Scan(&seq, &source, &fp)
+	err := tx.QueryRowContext(ctx, repairRevisionSQL, key).Scan(&seq, &source, &fp)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}

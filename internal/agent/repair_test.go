@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -157,4 +158,72 @@ func TestRepairJournalExactOwnershipLifecycle(t *testing.T) {
 		t.Fatal("local repair not executed")
 	}
 	t.Log("REPAIR_JOURNAL_LIFECYCLE_PASS exact ownership, same-spec recreation, replay, uncertain readback and local authority")
+}
+
+// Exercise the exact production lookup on a previously populated journal
+// that has not yet acquired the additive index. No timing threshold is a
+// product limit; check the actual SQLite access path, not wall-clock noise.
+func TestRepairRevisionIndexedExistingJournal(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "journal.db")
+	a := &repairFixture{}
+	open := func() *Journal {
+		t.Helper()
+		j, err := Open(ctx, path, "node-a", "epoch-a", engine.Registry{"backhaul": a})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j
+	}
+	j := open()
+	defer func() { j.Close() }()
+	v := repairSpec()
+	execute(t, j, cmd("create", "ensure", v, 0), "remote", "verified")
+	revision := repairToken(t, ctx, j, v)
+	// Simulate an earlier compatible journal, preserving the actual
+	// ownership row and history while removing only the new index.
+	if _, err := j.db.ExecContext(ctx, "DROP INDEX operations_repair_revision"); err != nil {
+		t.Fatal(err)
+	}
+	other := v
+	other.Instance = "other-resource"
+	c := cmd("other-history", "ensure", other, 0)
+	raw, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Synthetic unrelated history for query-planner coverage, not
+	// executed native effects or a fleet capacity claim.
+	if _, err = j.db.ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<4096)
+ INSERT INTO operations(id,source,fingerprint,command,state,sent)
+ SELECT 'remote:other-'||i,'remote',?,json_set(CAST(? AS TEXT),'$.id','other-'||i),'verified',1 FROM n`, c.Fingerprint(), raw); err != nil {
+		t.Fatal(err)
+	}
+	j.Close()
+	j = open()
+	if got := repairToken(t, ctx, j, v); got != revision {
+		t.Fatal("index upgrade changed existing incarnation", got, revision)
+	}
+	rows, err := j.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+repairRevisionSQL, v.Key())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err = rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if err = rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(plan, "; ")
+	if !strings.Contains(joined, "SEARCH operations USING INDEX operations_repair_revision") || strings.Contains(joined, "USE TEMP B-TREE") {
+		t.Fatal("repair lookup no longer uses scoped index", joined)
+	}
+	t.Logf("REPAIR_INDEX_EXISTING_JOURNAL_PASS unrelated_rows=4096 plan=%s", joined)
 }

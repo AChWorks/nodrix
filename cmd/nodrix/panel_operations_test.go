@@ -972,6 +972,73 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 		t.Log("PATH_SERVICE_RESULT_PANEL_PASS actual translated application capture displayed and direct comparison not comparable in EN/FA")
 
 	}
+	if bin := os.Getenv("NODRIX_OPS_BIN"); bin != "" {
+		// Exact executable preview/submit/replay against a real owner
+		// socket. Synthetic Agent receipts test management admission
+		// only; the native Backhaul effects have their own fixture.
+		const repairNode = "fixture-repair-owner"
+		cert := protocol.Digest([]byte(repairNode))
+		must(store.Register(ctx, protocol.NodeRegistration{Node: repairNode, CertificateSHA256: cert, JoinSHA256: protocol.Digest([]byte(secret)), ExpiresAt: time.Now().Add(time.Hour).Format(time.RFC3339)}))
+		registered, err := store.Inventory(ctx, repairNode)
+		must(err)
+		_, err = store.Join(ctx, cert, protocol.Join{Version: protocol.Version, Node: repairNode, Epoch: epoch, WriterGeneration: registered.WriterGeneration, Secret: secret})
+		must(err)
+		resource := protocol.Resource{Engine: "backhaul", Instance: "cli-repair-fixture", Backhaul: &protocol.Backhaul{Role: "client", Transport: "tcp", Tunnel: "127.0.0.1:19001", Credential: "fixture"}}
+		must(store.Enqueue(ctx, protocol.Command{Version: protocol.Version, ID: "cli-repair-create", Node: repairNode, Epoch: epoch, WriterGeneration: registered.WriterGeneration, Action: "ensure", Resource: resource}, "fixture-owner"))
+		repairPoll := func() protocol.PollResult {
+			got, err := store.Poll(ctx, repairNode, protocol.PollRequest{Version: protocol.Version, Node: repairNode, Epoch: epoch, WriterGeneration: registered.WriterGeneration, NativeRepair: true, ConfiguredAdapters: []string{"backhaul"}})
+			must(err)
+			return got
+		}
+		got := repairPoll()
+		if len(got.Commands) != 1 || got.Commands[0].ID != "cli-repair-create" {
+			t.Fatal("initial desired not dispatched", got)
+		}
+		receipt := protocol.NewReceipt(got.Commands[0], "verified", "synthetic fixture desired")
+		receipt.Observed = "present"
+		must(store.AcceptReceipt(ctx, repairNode, receipt))
+		revision := protocol.Digest([]byte("synthetic-managed-repair-revision"))
+		input, err := json.Marshal(protocol.Command{ID: "cli-repair-exact", Node: repairNode, Action: "repair", Resource: resource, RepairRevision: revision})
+		must(err)
+		run := func(action string, input []byte) []byte {
+			t.Helper()
+			command := exec.CommandContext(ctx, bin, "ops", "-socket", filepath.Join(root, "api.sock"), action)
+			command.Stdin = bytes.NewReader(input)
+			var stderr bytes.Buffer
+			command.Stderr = &stderr
+			output, err := command.Output()
+			if err != nil {
+				t.Fatal(action, err, stderr.String())
+			}
+			return output
+		}
+		prepared := run("preview", input)
+		var exact protocol.Command
+		must(json.Unmarshal(prepared, &exact))
+		if exact.RepairRevision != revision || exact.Action != "repair" || exact.Resource.Key() != resource.Key() || exact.Fence != 0 || exact.WriterGeneration != registered.WriterGeneration {
+			t.Fatal("CLI repair preview lost exact identity", exact)
+		}
+		run("submit", prepared)
+		run("submit", prepared)
+		got = repairPoll()
+		if len(got.Commands) != 1 || got.Commands[0].Fingerprint() != exact.Fingerprint() {
+			t.Fatal("CLI repair queue replay diverged", got)
+		}
+		receipt = protocol.NewReceipt(got.Commands[0], "verified", "synthetic fixture repair")
+		receipt.Observed = "present"
+		must(store.AcceptReceipt(ctx, repairNode, receipt))
+		retained, err := store.Job(ctx, exact.ID)
+		must(err)
+		if retained.State != "verified" || retained.Receipt == nil || !retained.Receipt.Equal(receipt) {
+			t.Fatal("repair receipt not retained", retained)
+		}
+		items, err := store.ListResources(ctx, controller.BrowseQuery{Node: repairNode})
+		must(err)
+		if len(items.Items) != 1 || items.Items[0].CentralDesired == nil || items.Items[0].CentralDesired.OperationID != "cli-repair-create" {
+			t.Fatal("repair changed desired intent", items)
+		}
+		t.Log("REPAIR_OWNER_CLI_PASS real PostgreSQL owner socket, executable exact preview/submit/replay, synthetic receipt and unchanged desired")
+	}
 	if os.Getenv("NODRIX_OPS_BROWSER") == "1" {
 		// Private loopback fixture only. Browser job controls the stop marker.
 		t.Logf("BROWSER_FIXTURE_READY url=%s marker=%s", p.server.URL, filepath.Join(root, "browser-done"))
