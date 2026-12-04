@@ -15,21 +15,21 @@ import (
 )
 
 type AlertBrowseQuery struct {
-	Channel, Policy, Revision, State, Cursor string
-	Limit                                    int64
+	Channel, Policy, Revision, State, Incident, Cursor string
+	Limit                                              int64
 }
 
 func (q AlertBrowseQuery) valid() bool {
 	return (q.Channel == "" || incidentText(q.Channel)) && (q.Policy == "" || incidentText(q.Policy)) &&
-		(q.Revision == "" || incidentText(q.Revision)) && (q.State == "" || validAlertDeliveryState(q.State)) && q.Limit > 0 && q.Limit < math.MaxInt64
+		(q.Revision == "" || incidentText(q.Revision)) && (q.State == "" || validAlertDeliveryState(q.State)) && (q.Incident == "" || protocol.ValidDigest(q.Incident)) && q.Limit > 0 && q.Limit < math.MaxInt64
 }
 func ParseAlertBrowseQuery(raw string) (AlertBrowseQuery, error) {
-	v, err := historyValues(raw, "channel", "policy", "revision", "state", "cursor", "limit")
+	v, err := historyValues(raw, "channel", "policy", "revision", "state", "incident", "cursor", "limit")
 	if err != nil {
 		return AlertBrowseQuery{}, err
 	}
 	limit, err := historyLimit(v)
-	q := AlertBrowseQuery{Channel: v.Get("channel"), Policy: v.Get("policy"), Revision: v.Get("revision"), State: v.Get("state"), Cursor: v.Get("cursor"), Limit: limit}
+	q := AlertBrowseQuery{Channel: v.Get("channel"), Policy: v.Get("policy"), Revision: v.Get("revision"), State: v.Get("state"), Incident: v.Get("incident"), Cursor: v.Get("cursor"), Limit: limit}
 	if err != nil || !q.valid() {
 		return q, errHistoryQuery
 	}
@@ -37,8 +37,8 @@ func ParseAlertBrowseQuery(raw string) (AlertBrowseQuery, error) {
 }
 
 type alertBrowsePosition struct {
-	Epoch, Channel, Policy, Revision, State, LastID string
-	LastAt                                          time.Time
+	Epoch, Channel, Policy, Revision, State, Incident, LastID string
+	LastAt                                                    time.Time
 }
 
 func (s *Store) ListAlertDeliveries(ctx context.Context, q AlertBrowseQuery) (BrowsePage[AlertDelivery], error) {
@@ -46,7 +46,7 @@ func (s *Store) ListAlertDeliveries(ctx context.Context, q AlertBrowseQuery) (Br
 	if !q.valid() {
 		return out, errHistoryQuery
 	}
-	pos := alertBrowsePosition{Epoch: s.epoch, Channel: q.Channel, Policy: q.Policy, Revision: q.Revision, State: q.State}
+	pos := alertBrowsePosition{Epoch: s.epoch, Channel: q.Channel, Policy: q.Policy, Revision: q.Revision, State: q.State, Incident: q.Incident}
 	if q.Cursor != "" {
 		var old alertBrowsePosition
 		if cursorDecode(q.Cursor, &old) != nil || !protocol.ValidDigest(old.LastID) || old.LastAt.IsZero() {
@@ -68,8 +68,8 @@ func (s *Store) ListAlertDeliveries(ctx context.Context, q AlertBrowseQuery) (Br
 	out.AsOf = at
 	rows, err := tx.Query(ctx, "SELECT "+alertFields+` FROM alert_deliveries
 WHERE message->>'Epoch'=$1 AND ($2='' OR channel=$2) AND ($3='' OR policy_id=$3) AND ($4='' OR revision=$4)
-AND ($5='' OR state=$5) AND ($6='' OR (created_at,id)<($7,$6))
-ORDER BY created_at DESC,id DESC LIMIT $8`, s.epoch, q.Channel, q.Policy, q.Revision, q.State, pos.LastID, pos.LastAt, q.Limit+1)
+AND ($5='' OR state=$5) AND ($6='' OR (created_at,id)<($7,$6)) AND ($8='' OR message->>'Incident'=$8)
+ORDER BY created_at DESC,id DESC LIMIT $9`, s.epoch, q.Channel, q.Policy, q.Revision, q.State, pos.LastID, pos.LastAt, q.Incident, q.Limit+1)
 	if err != nil {
 		return out, diagnostic.Wrap("alert.list", err)
 	}
@@ -138,9 +138,17 @@ func (s *Store) ReadAlertDelivery(ctx context.Context, id string, after, limit i
 			return out, diagnostic.Wrap("alert.attempts.decode", err)
 		}
 		if v.Attempt != after+int64(len(out.Attempts))+1 || v.Attempt > out.Delivery.Attempts || v.StartedAt.IsZero() || (v.Result == nil) != (v.FinishedAt == nil) ||
-			(v.Result != nil && (!validAlertResult(*v.Result) || v.FinishedAt.Before(v.StartedAt))) ||
+			(v.Result != nil && !validAlertResult(*v.Result)) ||
 			(v.Result == nil && (v.Attempt != out.Delivery.Attempts || out.Delivery.State != AlertSending)) {
 			return out, diagnostic.Known("alert.attempts.integrity", "integrity", errors.New("invalid durable notification attempt"))
+		}
+		if v.Attempt == out.Delivery.Attempts && v.Result != nil {
+			state := out.Delivery.State
+			if state == AlertSending || (state == DeliveryDelivered && v.Result.State != DeliveryDelivered) ||
+				(state == DeliveryOutcomeUnknown && v.Result.State != DeliveryOutcomeUnknown) ||
+				(state == DeliveryRejected && ((v.Result.State != DeliveryRejected && v.Result.State != DeliveryNotStarted) || v.Result.Retryable)) {
+				return out, diagnostic.Known("alert.attempts.terminal_state", "integrity", errors.New("delivery state differs from latest attempt evidence"))
+			}
 		}
 		if int64(len(out.Attempts)) == limit {
 			last := out.Attempts[len(out.Attempts)-1].Attempt

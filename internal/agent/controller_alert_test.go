@@ -253,6 +253,40 @@ func testAlertingMTLS(t *testing.T, ctx context.Context, s, reopened *controller
 	if delivered != 1 || calls.Load() != before+1 || !strings.Contains(<-received, "resolved") {
 		t.Fatal("duplicate or missing recovery delivery", delivered, calls.Load()-before)
 	}
+	// Concurrent explicit test requests to the same recipient must
+	// serialize the provider effect and recheck the first 429's delay,
+	// even if both intents were claimed before the provider replied.
+	mode.Store("rate")
+	before = calls.Load()
+	testResults := make(chan attemptResult, 2)
+	for _, requestID := range []string{"fixture-rate-a", "fixture-rate-b"} {
+		go func(id string) {
+			v, e := s.RunAlertTestOnce(ctx, r, primary, backoff, 2*time.Second, id)
+			testResults <- attemptResult{v, e}
+		}(requestID)
+	}
+	var delayed []controller.AlertDelivery
+	var gate time.Time
+	for i := 0; i < 2; i++ {
+		result := <-testResults
+		if result.err != nil || result.v.ID == "" || (result.v.State != controller.AlertRetryWait && result.v.State != controller.AlertQueued) {
+			t.Fatal("concurrent provider delay", result.v, result.err)
+		}
+		delayed = append(delayed, result.v)
+		if result.v.ProviderRetryUntil != nil && result.v.ProviderRetryUntil.After(gate) {
+			gate = *result.v.ProviderRetryUntil
+		}
+	}
+	if gate.IsZero() || calls.Load() != before+1 || !strings.Contains(<-received, "notification test") {
+		t.Fatal("concurrent provider delay ignored", calls.Load()-before)
+	}
+	time.Sleep(max(0, time.Until(gate)) + 30*time.Millisecond)
+	mode.Store("ok")
+	for _, v := range delayed {
+		if sent := runTest(v.Message.TestRequest); sent.State != controller.DeliveryDelivered || !strings.Contains(<-received, "notification test") {
+			t.Fatal("concurrent delayed test recovery", sent)
+		}
+	}
 	// Inject a write failure only in the disposable fixture. The sequence
 	// is nontransactional proof that the failed outbox insert actually ran.
 	execSQL(`CREATE SEQUENCE fixture_alert_admission_attempt;
@@ -380,6 +414,15 @@ CREATE TRIGGER fixture_alert_completion_fail BEFORE UPDATE ON alert_delivery_att
 	second, err := s.ListAlertDeliveries(ctx, controller.AlertBrowseQuery{Policy: p.ID, Limit: 2, Cursor: first.NextCursor})
 	if err != nil || len(second.Items) != 2 || second.NextCursor != "" || second.Items[0].ID == first.Items[1].ID {
 		t.Fatal("alert list continuation", second, err)
+	}
+	grouped, err := s.ListAlertDeliveries(ctx, controller.AlertBrowseQuery{Incident: opening.Message.Incident, Limit: 20})
+	if err != nil || len(grouped.Items) != 3 {
+		t.Fatal("incident delivery grouping", grouped, err)
+	}
+	for _, v := range grouped.Items {
+		if v.Message.Incident != opening.Message.Incident {
+			t.Fatal("unrelated incident grouped")
+		}
 	}
 	// Changing activation or recipient cannot claim old pending rows.
 	oldPending, err := s.EnqueueAlertTest(ctx, r, "primary", "fixture-old-activation")

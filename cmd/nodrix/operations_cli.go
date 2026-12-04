@@ -17,12 +17,12 @@ import (
 )
 
 type opsOptions struct {
-	socket, node, resource, engine, state, search, cursor, id, from, until, stream, basis string
-	sourceGroup, targetGroup, probeKind, sourceNetwork, targetNetwork                     string
-	sourceAge, receiptAge, contactAge                                                     string
-	policyID, policyRevision, incidentDomain, afterSequence, channel, afterAttempt        string
-	limit                                                                                 int64
-	timeout                                                                               time.Duration
+	socket, node, resource, engine, state, search, cursor, id, from, until, stream, basis      string
+	sourceGroup, targetGroup, probeKind, sourceNetwork, targetNetwork                          string
+	sourceAge, receiptAge, contactAge                                                          string
+	policyID, policyRevision, incidentDomain, afterSequence, channel, afterAttempt, incidentID string
+	limit                                                                                      int64
+	timeout                                                                                    time.Duration
 }
 
 func (o opsOptions) request(action string) (string, string, error) {
@@ -149,6 +149,7 @@ func (o opsOptions) request(action string) (string, string, error) {
 		return get("/v1/monitoring/alert-configuration")
 	case "alert-deliveries":
 		add("channel", o.channel)
+		add("incident", o.incidentID)
 		add("policy", o.policyID)
 		add("revision", o.policyRevision)
 		add("state", o.state)
@@ -266,6 +267,7 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.StringVar(&o.afterSequence, "after-sequence", "", "incident transition continuation sequence")
 	f.StringVar(&o.channel, "channel", "", "notification channel ID")
 	f.StringVar(&o.afterAttempt, "after-attempt", "", "notification attempt continuation sequence")
+	f.StringVar(&o.incidentID, "incident", "", "notification incident ID")
 	f.Int64Var(&o.limit, "limit", 0, "page size (default: server choice)")
 	f.DurationVar(&o.timeout, "timeout", 0, "optional request deadline (0: caller cancellation)")
 	f.Usage = func() {

@@ -754,7 +754,10 @@ is not a present-health lease.
 
 The existing incident policy/domain/checkpoint/transition ledger records
 sampled decisions with `EvidenceMode=sampled_probe_health` separately
-from historical interval decisions. Both remain non-delivery-eligible.
+from historical interval decisions. The incident ledger itself remains non-delivery-eligible. A separately
+activated alerting configuration may atomically admit a new notification
+obligation alongside a newly committed sampled transition; it never
+replays a retained decision. See notification operations below.
 The existing incident list and timeline support both modes, including
 durable sequence pagination after a lost evaluation response. Compact
 confirmation proofs identify the first/last exact publication and
@@ -775,4 +778,181 @@ sampled policy configuration is retained (it causes no new traffic or
 delivery), while a changed writer/clock invalidates prior pending
 confirmation. Existing raw retained head selection remains proportional
 to retained history; fleet-scale recurring load and WAN acceptance
-remain to be measured. No new persistence table or collector is needed.
+remain to be measured. No new persistence table or collector is needed for evaluation itself.
+
+### Optional alerting and delivery operations
+
+Alerting is separate from acquisition and incident evaluation. The
+optional Controller `alerting` section is disabled unless explicitly
+enabled. The following is a **configuration template**, not a live
+destination or required default. Credentials remain independently
+provisioned local files readable by the Controller service; protect
+them with the deployment's filesystem ownership/permissions. Their
+contents are not copied into the notification ledger, API, logs or
+Controller configuration backup. The configured paths are deployment
+configuration and are not included in the safe configuration report.
+
+```json
+{
+  "alerting": {
+    "enabled": false,
+    "activation": "operator-selected-generation",
+    "channels": [
+      {
+        "id": "telegram-ops",
+        "interval": "5s",
+        "retry_initial": "10s",
+        "retry_maximum": "10m",
+        "telegram": {
+          "bot_id": 123456,
+          "token_file": "/etc/nodrix/credentials/telegram-token",
+          "chat_id": "-1001234567890"
+        }
+      },
+      {
+        "id": "mail-ops",
+        "interval": "5s",
+        "retry_initial": "10s",
+        "retry_maximum": "10m",
+        "smtp": {
+          "address": "smtp.example.test:587",
+          "tls_mode": "starttls",
+          "from": "nodrix@example.test",
+          "to": "operator@example.test",
+          "username": "nodrix@example.test",
+          "password_file": "/etc/nodrix/credentials/smtp-password"
+        }
+      }
+    ],
+    "routes": [
+      {
+        "channel": "telegram-ops",
+        "match": {
+          "policy": "endpoint-check",
+          "revision": "v1",
+          "severity": "warning",
+          "events": ["open", "resolved"]
+        }
+      },
+      {
+        "channel": "mail-ops",
+        "match": {
+          "severity": "critical",
+          "events": ["open", "unresolved", "reconfirmed", "resolved"]
+        }
+      }
+    ],
+    "silences": []
+  }
+}
+```
+
+Select actual current policies, routes, credentials and recipients
+independently. Route match fields (`policy`, `revision`, `node`,
+`resource`, `severity`) are optional exact selectors; routes explicitly
+select the event types. Multiple matching routes for the same named
+channel and exact event/recipient produce one obligation. Incident ID
+and sequence preserve correlation across open/reconfirmation/unknown/
+recovery events; messages are not silently collapsed across incidents.
+Separately configured channel identities are independent. No implicit
+severity threshold or delivery fanout is selected.
+
+Maintenance/silence entries contain optional `channel`, optional
+`match` with the same selectors, inclusive `from` and exclusive
+`until` (RFC3339), and explicit `mode` of `suppress` or `defer`.
+For example:
+
+```json
+{"channel":"telegram-ops","match":{"node":"node-a"},"from":"2027-01-01T00:00:00Z","until":"2027-01-01T01:00:00Z","mode":"defer"}
+```
+
+Suppressed obligations are retained with status and not automatically
+replayed. Deferred obligations wait until the applicable window ends;
+overlapping suppression takes precedence and the latest active
+deferral end is used. Dispatch rechecks current routing and windows.
+A channel's `paused` flag stops automatic sending without dropping
+new selected obligations; disabling the section stops new admissions
+and automatic delivery. Removing a matching route holds affected
+pending obligations. An explicit retry can re-evaluate a changed
+maintenance window or held route; provider-requested delay remains
+honored. Select an activation ID deliberately: retaining the same ID
+and exact destination identity resumes eligible pending obligations;
+a new ID or changed destination does not silently claim old obligations.
+
+Only the configured sampled-policy worker can atomically admit a new
+effect with the incident transaction. The prior committed event
+sequence is recorded as the admission watermark. No existing
+historical interval or sampled decision is scanned for replay, and
+manual `probe-health-evaluate` never queues a notification. This
+is scoped probe response evidence, not a global target-down verdict.
+The independent outbox and per-attempt ledger are necessary external
+effect records; they do not duplicate raw measurements. Full and
+compact native backups retain them. Restore staging clears archived
+alerting configuration; destination credentials and activation must
+be selected independently, and prior-writer obligations cannot be
+claimed by a different writer. Reopening a Store preserves the ledger,
+not external authority.
+
+The Telegram adapter uses the existing Bot API base and redirect
+handling, `sendMessage`, optional `base_url`, `message_thread_id` and
+`direct_messages_topic_id`. A token file must identify the selected
+bot. Numeric chat or username response and any returned topic must not
+contradict the selection. SMTP supports explicit `starttls`, implicit
+`tls`, or an explicitly selected trusted `plain` relay. Optional
+`server_name`, `ca_file` and `hello_name` support existing trusted
+infrastructure. TLS validates the certificate; SMTP PLAIN
+authentication uses the standard library's transport checks. Each
+SMTP channel selects one envelope recipient; configure other channels
+for independent recipients. Relay acceptance is not mailbox delivery.
+Messages include stable correlation identifiers and SMTP Message-ID;
+neither provider guarantees exactly-once external delivery.
+
+Use the existing owner socket:
+
+```sh
+nodrix ops -socket /run/nodrix-controller/api.sock alert-configuration
+nodrix ops -socket /run/nodrix-controller/api.sock alert-test < test-selection.json
+nodrix ops -socket /run/nodrix-controller/api.sock -channel telegram-ops alert-deliveries
+nodrix ops -socket /run/nodrix-controller/api.sock -incident INCIDENT_ID alert-deliveries
+nodrix ops -socket /run/nodrix-controller/api.sock -id DELIVERY_ID alert-delivery
+nodrix ops -socket /run/nodrix-controller/api.sock -id DELIVERY_ID alert-resolve < resolution.json
+```
+
+The test selection contains `id` (stable request identity),
+`activation`, `channel` and the exact `destination_key` returned by
+configuration discovery. It is an explicit selected send; it can test
+a disabled/paused configuration without dispatching unrelated queued
+messages. Reusing the same test ID/activation/destination returns the
+existing record; it does not create another accepted send. Choose a
+new test ID only for a deliberately new test. No external credentials
+or recipient can be supplied in the test request.
+
+API paths are under `/v1/monitoring/`: GET `alert-configuration`,
+POST `alert-test`, GET `alert-deliveries` and
+`alert-deliveries/{id}`, POST `alert-deliveries/{id}/resolve`.
+Listing supports channel/policy/revision/incident/state and keyset
+cursor; attempt detail supports `limit`, `after_attempt` and
+`NextAfterAttempt`. The returned current-writer observation is not
+proof that a channel is still configured.
+
+An attempt intent is durably recorded before the provider call.
+The exact row/attempt token, current-writer fence and recipient
+serialization protect competing workers. Explicit transient
+rejections use configured exponential retry, with a destination
+gate respecting provider RetryAfter. Missing or contradictory
+acknowledgements are `outcome_unknown`; an unfinished `sending`
+record may be active or may survive an interruption. Neither is
+automatically retried. Inspect the provider and attempt history
+first. An explicit resolution uses `action` (`retry` or `dismiss`),
+`expected_attempt` and `reason`; a deliberate retry of uncertainty
+also requires `acknowledge_possible_duplicate: true`. Dismissal
+does not fabricate delivery. Already accepted results are not
+automatically sent again. Attempt records contain safe stage,
+provider code, delay and receipt ID, not raw provider descriptions,
+credential contents or credential-bearing URLs.
+
+No Web/MCP interaction change is introduced by these owner-local
+operations. Installed configuration, real external recipient
+qualification and fleet-scale performance require separate
+acceptance; cross-incident digest/aggregation policy remains a
+separate presentation/delivery decision.

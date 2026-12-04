@@ -150,6 +150,9 @@ func scanAlertDelivery(row interface{ Scan(...any) error }) (AlertDelivery, erro
 		v.CreatedAt.IsZero() || v.UpdatedAt.IsZero() || v.NextAt.IsZero() || v.Message.ObservedAt.IsZero() {
 		return v, diagnostic.Known("alert.read_identity", "integrity", errors.New("invalid durable alert identity"))
 	}
+	if v.Attempts == 0 && (v.State == AlertSending || v.State == DeliveryDelivered || v.State == DeliveryRejected || v.State == DeliveryOutcomeUnknown) {
+		return v, diagnostic.Known("alert.read_attempt_state", "integrity", errors.New("effect state has no durable attempt"))
+	}
 	if v.Message.Event == "test" {
 		if v.Message.Policy != "" || v.Message.Sequence != 0 || v.Message.AdmittedAfterSequence != 0 || !incidentText(v.Message.TestRequest) || v.ID != alertDigest(struct{ Epoch, Writer, Activation, Channel, Destination, Request string }{v.Message.Epoch, v.WriterGeneration, v.Activation, v.Channel, v.DestinationKey, v.Message.TestRequest}) || policy != nil || revision != nil || domain != nil || sequence != nil {
 			return v, diagnostic.Known("alert.read_test", "integrity", errors.New("test alert has incident identity"))
@@ -282,15 +285,25 @@ ORDER BY next_at,id FOR UPDATE SKIP LOCKED LIMIT 1`, s.writerGeneration, r.Activ
 // the old worker from sending. The prior committed intent survives crash.
 func (s *Store) sendClaimedAlert(ctx context.Context, c claimedAlert, channel AlertChannel, backoff AlertBackoff, completionTimeout time.Duration) (v AlertDelivery, err error) {
 	v = c.Delivery
-	tx, err := s.db.Begin(ctx)
+	// A canceled generation can still record that invocation did not
+	// start, within the existing completion budget.
+	setup, stopSetup := context.WithTimeout(context.WithoutCancel(ctx), completionTimeout)
+	defer stopSetup()
+	tx, err := s.db.Begin(setup)
 	if err != nil {
 		return v, diagnostic.Wrap("alert.send.begin", err)
 	}
-	defer tx.Rollback(ctx)
-	if err = s.alertWriter(ctx, tx); err != nil {
+	defer tx.Rollback(setup)
+	if err = s.alertWriter(setup, tx); err != nil {
 		return v, err
 	}
-	actual, err := scanAlertDelivery(tx.QueryRow(ctx, "SELECT "+alertFields+" FROM alert_deliveries WHERE id=$1 FOR UPDATE", v.ID))
+	// Serialize invocations to the same configured recipient, even
+	// across Store processes. A prior explicit provider delay can have
+	// been recorded after this row's durable claim.
+	if _, err = tx.Exec(setup, "SELECT pg_advisory_xact_lock(hashtextextended('nodrix-alert:'||$1,0))", v.DestinationKey); err != nil {
+		return v, diagnostic.Wrap("alert.send.destination_lock", err)
+	}
+	actual, err := scanAlertDelivery(tx.QueryRow(setup, "SELECT "+alertFields+" FROM alert_deliveries WHERE id=$1 FOR UPDATE", v.ID))
 	if err != nil {
 		return v, err
 	}
@@ -299,7 +312,7 @@ func (s *Store) sendClaimedAlert(ctx context.Context, c claimedAlert, channel Al
 	}
 	var token string
 	var unfinished bool
-	if err = tx.QueryRow(ctx, "SELECT token,finished_at IS NULL FROM alert_delivery_attempts WHERE delivery_id=$1 AND attempt=$2", v.ID, v.Attempts).Scan(&token, &unfinished); err != nil {
+	if err = tx.QueryRow(setup, "SELECT token,finished_at IS NULL FROM alert_delivery_attempts WHERE delivery_id=$1 AND attempt=$2", v.ID, v.Attempts).Scan(&token, &unfinished); err != nil {
 		return v, err
 	}
 	if token != c.Token || !unfinished {
@@ -310,7 +323,7 @@ func (s *Store) sendClaimedAlert(ctx context.Context, c claimedAlert, channel Al
 		var event IncidentTransition
 		var eventRaw []byte
 		m := actual.Message
-		err = tx.QueryRow(ctx, `SELECT p.definition,t.event FROM incident_transitions t JOIN incident_policy_revisions p USING(policy_id,revision)
+		err = tx.QueryRow(setup, `SELECT p.definition,t.event FROM incident_transitions t JOIN incident_policy_revisions p USING(policy_id,revision)
 WHERE t.policy_id=$1 AND t.revision=$2 AND t.domain_key=$3 AND t.sequence=$4`, m.Policy, m.Revision, m.Domain, m.Sequence).Scan(&definition, &eventRaw)
 		if err != nil {
 			return actual, diagnostic.Wrap("alert.send.ledger", err)
@@ -325,8 +338,14 @@ WHERE t.policy_id=$1 AND t.revision=$2 AND t.domain_key=$3 AND t.sequence=$4`, m
 			return actual, diagnostic.Known("alert.send.ledger", "integrity", errors.New("notification differs from committed sampled transition"))
 		}
 	}
+	var providerGate *time.Time
+	if err = tx.QueryRow(setup, "SELECT max(provider_retry_until) FROM alert_deliveries WHERE destination_key=$1 AND provider_retry_until>clock_timestamp()", v.DestinationKey).Scan(&providerGate); err != nil {
+		return v, diagnostic.Wrap("alert.send.provider_delay", err)
+	}
 	result := AlertSendResult{State: DeliveryNotStarted, Stage: "canceled_before_invocation", Retryable: true}
-	if ctx.Err() == nil {
+	if providerGate != nil {
+		result.Stage = "provider_delay_observed_before_invocation"
+	} else if ctx.Err() == nil {
 		result = channel.Send(ctx, actual.Message)
 	}
 	if !validAlertResult(result) {
@@ -345,6 +364,9 @@ WHERE t.policy_id=$1 AND t.revision=$2 AND t.domain_key=$3 AND t.sequence=$4`, m
 	if result.Retryable && (state == DeliveryNotStarted || state == DeliveryRejected) {
 		state = AlertRetryWait
 		next = at.Add(backoff.delay(v.Attempts, result.RetryAfterSeconds))
+		if providerGate != nil && providerGate.After(next) {
+			next = *providerGate
+		}
 	} else if state == DeliveryNotStarted {
 		state = DeliveryRejected
 	}
@@ -471,8 +493,10 @@ func (s *Store) ResolveAlertDelivery(ctx context.Context, id string, q AlertReso
 	next, state := q.At, AlertQueued
 	if q.Action == "dismiss" {
 		state = AlertDismissed
-	} else if v.State == AlertRetryWait && v.NextAt.After(next) {
-		state, next = AlertRetryWait, v.NextAt
+	} else if v.ProviderRetryUntil != nil && v.ProviderRetryUntil.After(next) {
+		// Operator retry may accelerate local backoff or an edited
+		// maintenance window, but does not disregard provider pacing.
+		state, next = AlertRetryWait, *v.ProviderRetryUntil
 	}
 	if _, err = tx.Exec(ctx, "UPDATE alert_deliveries SET state=$2,reason=$3,next_at=$4,updated_at=$5,last_resolution=$6 WHERE id=$1", id, state, "operator_"+q.Action, next, q.At, q); err != nil {
 		return v, err

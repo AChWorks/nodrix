@@ -762,3 +762,31 @@ pagination, recurring worker start/stop with no extra network traffic,
 and durable decisions after scoped raw pruning. It does not establish
 full installed worker fleet performance, geographic reachability,
 uninterrupted health, or live notification/repair authority.
+
+### Alert routing and delivery acceptance
+
+The native controller unit suite exercises exact matching, maintenance
+suppression/deferral, retry arithmetic, real loopback Bot API responses
+(accepted, 429, rejected, contradictory, redirect and lost response),
+and SMTP via actual plain relay, TLS and STARTTLS with selected trust
+and authentication, temporary/permanent DATA rejection and lost final
+acknowledgement. The PostgreSQL/mTLS sampled-policy scenario verifies
+only new configured transitions are admitted, atomic rollback on
+outbox failure, exact route dedup, test isolation, persisted provider
+delay, concurrent claims, uncertain explicit retry, post-acceptance
+completion failure, attempt pagination, suppression/deferral,
+activation/writer isolation and no credential in status. All providers
+are local fixtures; no real Telegram or mail recipient is contacted.
+
+`TestConfiguredAlertOwnerWorkflow` uses an explicitly selected empty
+private Unix-socket `nodrix_stage_b_test_alert_config` database via
+`NODRIX_TEST_ALERT_CONFIG_DSN`: real existing generation lifecycle,
+disabled/paused automatic processing, targeted owner-local test, stable
+replay, redacted configuration discovery and enabled fixture worker
+dispatch. The native storage test includes both alert relations.
+`recovery-bundle.py --source socket --history-only` exercises full and
+compact native archive/restore with representative real admitted
+delivered and queued notification records and exact attempt evidence.
+Configuration tests verify that staged restoration removes archived
+alerting configuration. These checks do not establish real external
+delivery, installed fleet throughput, or Web/MCP acceptance.

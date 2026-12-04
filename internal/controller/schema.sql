@@ -163,6 +163,7 @@ CREATE TABLE IF NOT EXISTS alert_deliveries (
 CREATE INDEX IF NOT EXISTS alert_due ON alert_deliveries(writer_generation,activation,channel,destination_key,next_at,id)
  WHERE state IN ('queued','retry_wait');
 CREATE INDEX IF NOT EXISTS alert_browse ON alert_deliveries(created_at DESC,id DESC);
+CREATE INDEX IF NOT EXISTS alert_incident ON alert_deliveries((message->>'Incident'),created_at DESC,id DESC);
 CREATE INDEX IF NOT EXISTS alert_provider_retry ON alert_deliveries(destination_key,provider_retry_until) WHERE provider_retry_until IS NOT NULL;
 CREATE TABLE IF NOT EXISTS alert_delivery_attempts (
  delivery_id text NOT NULL REFERENCES alert_deliveries(id), attempt bigint NOT NULL CHECK(attempt>0),
