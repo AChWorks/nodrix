@@ -383,7 +383,7 @@ func assessIncidentReceipt(out IncidentReconciliation, maxAge time.Duration) (In
 	return out, nil
 }
 
-func (s *Store) commitIncidents(ctx context.Context, scope incidentScope, key, fingerprint string, definition, domain []byte, loaded incidentLoad, advanced incidentAdvance) error {
+func (s *Store) commitIncidents(ctx context.Context, scope incidentScope, key, fingerprint string, definition, domain []byte, loaded incidentLoad, advanced incidentAdvance, alerts ...alertAdmission) error {
 	raw, err := json.Marshal(advanced.Checkpoint)
 	if err != nil {
 		return diagnostic.Wrap("incident.encode_checkpoint", err)
@@ -447,6 +447,11 @@ func (s *Store) commitIncidents(ctx context.Context, scope incidentScope, key, f
 		if count != int64(len(advanced.Transitions)) {
 			return diagnostic.Known("incident.verify_transition_count", "integrity", errors.New("incident transition count mismatch"))
 		}
+	}
+	// Only configured sampled evaluation can supply new effect admission.
+	// Transition foreign keys and checkpoint are in this same transaction.
+	if err = s.insertAlerts(ctx, tx, alerts); err != nil {
+		return err
 	}
 	if _, err = tx.Exec(ctx, `UPDATE incident_domains SET version=version+1,checkpoint=$4 WHERE policy_id=$1 AND revision=$2 AND domain_key=$3`, id, rev, key, raw); err != nil {
 		return diagnostic.Wrap("incident.write_checkpoint", err)

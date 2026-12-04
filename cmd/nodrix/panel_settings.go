@@ -30,6 +30,7 @@ type backupGeneration struct {
 	schedules           []controller.BackupSchedule
 	pathSchedules       []controller.PathSchedule
 	probeHealthPolicies []probeHealthScheduleConfig
+	alerts              *configuredAlerts
 	deliveries          []controller.BackupDeliveryPolicy
 	retention           []controller.BackupRetentionPolicy
 	failures            []string
@@ -69,6 +70,10 @@ func backupGenerationFor(c controllerConfig, material recovery.Material) backupG
 	if err != nil {
 		g.failures = append(g.failures, "probe_health_policies: "+err.Error())
 	}
+	g.alerts, err = parseAlertConfiguration(c.Alerting)
+	if err != nil {
+		g.failures = append(g.failures, "alerting: "+err.Error())
+	}
 	g.retention, err = parseBackupRetention(c.BackupRetention)
 	if err != nil {
 		g.failures = append(g.failures, "backup_retention: "+err.Error())
@@ -107,9 +112,20 @@ func startBackupWorkers(ctx context.Context, store *controller.Store, g backupGe
 			healthGroups[p.Interval] = append(healthGroups[p.Interval], p.Policy)
 		}
 	}
+	var routing *controller.AlertRouting
+	if g.alerts != nil && g.alerts.enabled {
+		routing = &g.alerts.routing
+		for _, c := range g.alerts.channels {
+			if !c.paused {
+				launch(func() {
+					store.RunAlertChannelUntil(ctx, stop, *routing, c.channel, c.interval, time.Duration(g.config.RequestTimeout), c.backoff)
+				})
+			}
+		}
+	}
 	for interval, policies := range healthGroups {
 		launch(func() {
-			store.RunProbeHealthPoliciesUntil(ctx, stop, policies, interval, time.Duration(g.config.RequestTimeout))
+			store.RunProbeHealthPoliciesWithAlertsUntil(ctx, stop, policies, interval, time.Duration(g.config.RequestTimeout), routing)
 		})
 	}
 	for _, p := range g.deliveries {

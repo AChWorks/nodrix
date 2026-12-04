@@ -63,6 +63,7 @@ type controllerConfig struct {
 	BackupSchedules     json.RawMessage `json:"backup_schedules,omitempty"`
 	PathSchedules       json.RawMessage `json:"path_schedules,omitempty"`
 	ProbeHealthPolicies json.RawMessage `json:"probe_health_policies,omitempty"`
+	Alerting            json.RawMessage `json:"alerting,omitempty"`
 	BackupDeliveries    json.RawMessage `json:"backup_deliveries,omitempty"`
 	BackupRetention     json.RawMessage `json:"backup_retention,omitempty"`
 }
@@ -320,7 +321,8 @@ func runControllerWithPanel(ctx context.Context, path, panelPath string) error {
 	}
 	defer runtime.store.Close()
 	c, t, s := runtime.config, runtime.tls, runtime.store
-	admin, l, e := localapi.Listen(c.Socket, bound(s.Local(time.Duration(c.RequestTimeout)), c.RequestBytes), ownerFunc(c.LocalOwners))
+	manager := newBackupManager(runtime, path)
+	admin, l, e := localapi.Listen(c.Socket, bound(s.Local(time.Duration(c.RequestTimeout), controller.AlertLocalOperations{Configuration: manager.alertConfiguration, Test: manager.testAlert}), c.RequestBytes), ownerFunc(c.LocalOwners))
 	if e != nil {
 		return e
 	}
@@ -339,7 +341,6 @@ func runControllerWithPanel(ctx context.Context, path, panelPath string) error {
 	} else if retention != nil {
 		workers = append(workers, func(ctx context.Context) { s.RunTelemetryRetention(ctx, *retention) })
 	}
-	manager := newBackupManager(runtime, path)
 	workers = append(workers, manager.run)
 	if panelPath != "" {
 		panelCtx, cancelPanel := context.WithCancel(ctx)

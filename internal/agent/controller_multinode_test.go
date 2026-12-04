@@ -349,7 +349,7 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 		// Reconstruct the pre-telemetry schema without copying SQL or
 		// touching populated management tables. All dropped tables are
 		// empty in this explicitly disposable test database.
-		if _, err = conn.Exec(ctx, "DROP TABLE incident_transitions,incident_domains,incident_policy_revisions,telemetry_observations,telemetry_streams"); err != nil {
+		if _, err = conn.Exec(ctx, "DROP TABLE alert_delivery_attempts,alert_deliveries,incident_transitions,incident_domains,incident_policy_revisions,telemetry_observations,telemetry_streams"); err != nil {
 			t.Fatal(err)
 		}
 		upgrade, err := controller.Open(ctx, dsn, "epoch-a")
@@ -369,6 +369,9 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 		}
 		if err = conn.QueryRow(ctx, "SELECT count(*) FROM incident_domains").Scan(&count); err != nil || count != 0 {
 			t.Fatal("upgrade did not create incident schema", count, err)
+		}
+		if err = conn.QueryRow(ctx, "SELECT count(*) FROM alert_deliveries").Scan(&count); err != nil || count != 0 {
+			t.Fatal("upgrade did not create notification schema", count, err)
 		}
 		t.Log("populated pre-telemetry schema upgrade preserves enrollment and management receipts")
 	})

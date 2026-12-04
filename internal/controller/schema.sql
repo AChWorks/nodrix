@@ -143,3 +143,30 @@ ALTER TABLE jobs ADD COLUMN IF NOT EXISTS path_ready_process text NOT NULL DEFAU
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS path_ready_until timestamptz;
 CREATE INDEX IF NOT EXISTS jobs_path_run ON jobs ((command->'path_workload'->>'run_id'),seq) WHERE command->>'action' IN ('path_measure','path_service_measure');
 CREATE INDEX IF NOT EXISTS jobs_path_schedule ON jobs ((command->>'actor'),seq DESC) WHERE command->>'action' IN ('path_measure','path_service_measure');
+
+-- Notification admission is an independent external-effect obligation,
+-- not a second incident/measurement history. New selected transitions
+-- and their outbox rows commit together; test rows have no incident FK.
+CREATE TABLE IF NOT EXISTS alert_deliveries (
+ id text PRIMARY KEY, activation text NOT NULL, channel text NOT NULL,
+ destination_key text NOT NULL, writer_generation text NOT NULL,
+ policy_id text, revision text, domain_key text, sequence bigint,
+ message jsonb NOT NULL, state text NOT NULL, reason text NOT NULL DEFAULT '',
+ last_resolution jsonb, provider_retry_until timestamptz,
+ attempts bigint NOT NULL DEFAULT 0 CHECK(attempts>=0),
+ next_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ FOREIGN KEY(policy_id,revision,domain_key,sequence)
+  REFERENCES incident_transitions(policy_id,revision,domain_key,sequence) MATCH FULL,
+ CHECK(state IN ('queued','retry_wait','sending','delivered','rejected','outcome_unknown','suppressed','held','dismissed'))
+);
+CREATE INDEX IF NOT EXISTS alert_due ON alert_deliveries(writer_generation,activation,channel,destination_key,next_at,id)
+ WHERE state IN ('queued','retry_wait');
+CREATE INDEX IF NOT EXISTS alert_browse ON alert_deliveries(created_at DESC,id DESC);
+CREATE INDEX IF NOT EXISTS alert_provider_retry ON alert_deliveries(destination_key,provider_retry_until) WHERE provider_retry_until IS NOT NULL;
+CREATE TABLE IF NOT EXISTS alert_delivery_attempts (
+ delivery_id text NOT NULL REFERENCES alert_deliveries(id), attempt bigint NOT NULL CHECK(attempt>0),
+ token text NOT NULL, started_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ finished_at timestamptz, result jsonb,
+ PRIMARY KEY(delivery_id,attempt)
+);

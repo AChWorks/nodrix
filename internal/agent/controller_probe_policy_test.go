@@ -267,6 +267,7 @@ func testSampledProbePolicyMTLS(t *testing.T, ctx context.Context, s *controller
 	if v := read(s, workerPolicy.ID, 0, 10); v.Domain.Version != active.Version || len(v.Events) != 1 {
 		t.Fatal("stopped worker advanced", v)
 	}
+	testAlertingMTLS(t, ctx, s, reopened, p, collect)
 	// Scoped raw pruning must preserve sampled decision history.
 	db, err := pgx.Connect(ctx, os.Getenv("NODRIX_TEST_PG_DSN"))
 	if err != nil {

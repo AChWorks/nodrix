@@ -20,7 +20,7 @@ type opsOptions struct {
 	socket, node, resource, engine, state, search, cursor, id, from, until, stream, basis string
 	sourceGroup, targetGroup, probeKind, sourceNetwork, targetNetwork                     string
 	sourceAge, receiptAge, contactAge                                                     string
-	policyID, policyRevision, incidentDomain, afterSequence                               string
+	policyID, policyRevision, incidentDomain, afterSequence, channel, afterAttempt        string
 	limit                                                                                 int64
 	timeout                                                                               time.Duration
 }
@@ -145,6 +145,32 @@ func (o opsOptions) request(action string) (string, string, error) {
 			add("after_sequence", o.afterSequence)
 			return get("/v1/monitoring/incident-transitions")
 		}
+	case "alert-configuration":
+		return get("/v1/monitoring/alert-configuration")
+	case "alert-deliveries":
+		add("channel", o.channel)
+		add("policy", o.policyID)
+		add("revision", o.policyRevision)
+		add("state", o.state)
+		add("cursor", o.cursor)
+		if o.limit > 0 {
+			q.Set("limit", fmt.Sprint(o.limit))
+		}
+		return get("/v1/monitoring/alert-deliveries")
+	case "alert-delivery":
+		if required(o.id) {
+			add("after_attempt", o.afterAttempt)
+			if o.limit > 0 {
+				q.Set("limit", fmt.Sprint(o.limit))
+			}
+			return get("/v1/monitoring/alert-deliveries/" + url.PathEscape(o.id))
+		}
+	case "alert-resolve":
+		if required(o.id) {
+			return http.MethodPost, "/v1/monitoring/alert-deliveries/" + url.PathEscape(o.id) + "/resolve", nil
+		}
+	case "alert-test":
+		return http.MethodPost, "/v1/monitoring/alert-test", nil
 	case "probe-health-set":
 		return http.MethodPost, "/v1/monitoring/probe-health-set", nil
 	case "probe-health-evaluate":
@@ -238,12 +264,14 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.StringVar(&o.policyRevision, "revision", "", "incident policy revision")
 	f.StringVar(&o.incidentDomain, "domain", "", "incident native domain digest")
 	f.StringVar(&o.afterSequence, "after-sequence", "", "incident transition continuation sequence")
+	f.StringVar(&o.channel, "channel", "", "notification channel ID")
+	f.StringVar(&o.afterAttempt, "after-attempt", "", "notification attempt continuation sequence")
 	f.Int64Var(&o.limit, "limit", 0, "page size (default: server choice)")
 	f.DurationVar(&o.timeout, "timeout", 0, "optional request deadline (0: caller cancellation)")
 	f.Usage = func() {
 		f.SetOutput(stderr)
 		defer f.SetOutput(io.Discard)
-		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: overview nodes node resources jobs job authority streams history capacity capabilities probes probe probe-health incidents incident-transitions probe-definitions probe-definition path-runs path-run local-capabilities local-resource local-probe-definition\nJSON on stdin: register preview submit enqueue inspect diagnosis probe-health-set probe-health-evaluate incident-reconcile path-submit local-operation\nActive local measurement: local-probe - use -id before action\nCancel requested central measurement/run: cancel-measurement or path-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
+		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: overview nodes node resources jobs job authority streams history capacity capabilities probes probe probe-health incidents incident-transitions alert-configuration alert-deliveries alert-delivery probe-definitions probe-definition path-runs path-run local-capabilities local-resource local-probe-definition\nJSON on stdin: register preview submit enqueue inspect diagnosis probe-health-set probe-health-evaluate incident-reconcile alert-test alert-resolve path-submit local-operation\nActive local measurement: local-probe - use -id before action\nCancel requested central measurement/run: cancel-measurement or path-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
 		f.PrintDefaults()
 	}
 	if err := f.Parse(args); err != nil {

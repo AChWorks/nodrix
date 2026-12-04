@@ -429,6 +429,11 @@ func (s *Store) EvaluateProbeHealthPolicy(ctx context.Context, p ProbeHealthPoli
 }
 
 func (s *Store) EvaluateProbeHealthPolicies(ctx context.Context, policies []ProbeHealthPolicy) []ProbeHealthPolicyResult {
+	return s.evaluateProbeHealthPolicies(ctx, policies, nil)
+}
+
+func (s *Store) evaluateProbeHealthPolicies(ctx context.Context, policies []ProbeHealthPolicy, routing *AlertRouting) []ProbeHealthPolicyResult {
+
 	out := make([]ProbeHealthPolicyResult, len(policies))
 	plans := make([]incidentPlan, len(policies))
 	groups := map[DiscoveryPolicy][]int{}
@@ -457,12 +462,12 @@ func (s *Store) EvaluateProbeHealthPolicies(ctx context.Context, policies []Prob
 					out[i].Err = e
 					continue
 				}
-				out[i].Evaluation, out[i].Err = s.finishProbeHealth(ctx, policies[i], plans[i], one[0], snapshot)
+				out[i].Evaluation, out[i].Err = s.finishProbeHealth(ctx, policies[i], plans[i], one[0], snapshot, routing)
 			}
 			continue
 		}
 		for j, i := range indices {
-			out[i].Evaluation, out[i].Err = s.finishProbeHealth(ctx, policies[i], plans[i], members[j], at)
+			out[i].Evaluation, out[i].Err = s.finishProbeHealth(ctx, policies[i], plans[i], members[j], at, routing)
 		}
 	}
 	return out
@@ -511,7 +516,7 @@ func (s *Store) readProbePolicyMembers(ctx context.Context, policies []ProbeHeal
 	return members, at, ctx.Err()
 }
 
-func (s *Store) finishProbeHealth(ctx context.Context, p ProbeHealthPolicy, plan incidentPlan, m ProbeHealthMember, at time.Time) (ProbeHealthEvaluation, error) {
+func (s *Store) finishProbeHealth(ctx context.Context, p ProbeHealthPolicy, plan incidentPlan, m ProbeHealthMember, at time.Time, routing *AlertRouting) (ProbeHealthEvaluation, error) {
 	rule := p.Rule
 	clock := s.probeHealthClockDomain()
 	var endpoint *ProbeHealthEndpoint
@@ -543,7 +548,14 @@ func (s *Store) finishProbeHealth(ctx context.Context, p ProbeHealthPolicy, plan
 		}
 		return out, ctx.Err()
 	}
-	if err = s.commitIncidents(ctx, plan.scope, plan.key, plan.fingerprint, plan.definition, plan.domain, plan.loaded, advanced); err != nil {
+	var alerts []alertAdmission
+	if routing != nil {
+		alerts, err = routing.admissions(s.epoch, plan.key, p, plan.loaded.checkpoint.EventSequence, advanced.Transitions)
+		if err != nil {
+			return ProbeHealthEvaluation{}, err
+		}
+	}
+	if err = s.commitIncidents(ctx, plan.scope, plan.key, plan.fingerprint, plan.definition, plan.domain, plan.loaded, advanced, alerts...); err != nil {
 		return ProbeHealthEvaluation{}, err
 	}
 	out.Advanced = true

@@ -95,9 +95,10 @@ func (s *Store) sendHistoryPage(w http.ResponseWriter, r *http.Request, page any
 	}
 }
 
-func (s *Store) Local(requestTimeout time.Duration) http.Handler {
+func (s *Store) Local(requestTimeout time.Duration, alerts ...AlertLocalOperations) http.Handler {
 	m := http.NewServeMux()
 	s.registerOperationalReads(m, requestTimeout)
+	s.registerAlertOperations(m, requestTimeout, alerts)
 	m.HandleFunc("POST /v1/nodes/register", func(w http.ResponseWriter, r *http.Request) {
 		var v protocol.NodeRegistration
 		if e := localapi.Decode(r, &v); e != nil {
