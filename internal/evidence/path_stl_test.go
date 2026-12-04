@@ -104,7 +104,7 @@ func TestSTLReleasedReceiverProjection(t *testing.T) {
 	first := n.Streams[0]
 	src, dst := first.Remote.Addr(), first.Local.Addr()
 	w := n.Workload
-	d := protocol.PathDirection{Direction: "a_to_b", Sender: protocol.PathEndpoint{Node: "a", Address: src.String()}, Receiver: protocol.PathEndpoint{Node: "b", Address: dst.String()}, Port: first.Local.Port(), Protocol: w.Protocol, DurationSeconds: w.Seconds, Streams: uint16(w.Parallel), Bitrate: w.TargetBitrate}
+	d := protocol.PathDirection{Direction: "a_to_b", Sender: protocol.PathEndpoint{Node: "a", Address: src.String()}, Receiver: protocol.PathEndpoint{Node: "b", Address: dst.String()}, Port: first.Local.Port(), Protocol: w.Protocol, DurationSeconds: w.Seconds, Streams: uint32(w.Parallel), Bitrate: w.TargetBitrate}
 	if w.BlockBytes != nil {
 		b := uint32(*w.BlockBytes)
 		d.PayloadBytes = &b
