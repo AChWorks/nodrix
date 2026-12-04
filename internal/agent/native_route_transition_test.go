@@ -134,9 +134,27 @@ func TestNativeRouteTransitionGuest(t *testing.T) {
 	case "withdraw", "restore":
 		c := command(phase+"-prepare", protocol.RoutePrepareAction, p)
 		c.RouteTransition = &protocol.RouteTransition{Mode: phase, Guard: g}
+		recoveryBound := os.Getenv("NODRIX_TEST_ROUTE_RECOVERY_BINDING") == "1"
+		if recoveryBound {
+			peer := os.Getenv("NODRIX_TEST_ROUTE_RECOVERY_PEER")
+			if !protocol.ValidID(peer) || peer == host {
+				t.Fatal("exact dedicated recovery peer required")
+			}
+			c.RouteTransition.PlanID = "native-recovery-" + phase
+			c.RouteTransition.PlanSHA256 = protocol.Digest([]byte("isolated-native-plan-" + phase))
+			c.RouteTransition.RecoverySHA256 = protocol.Digest([]byte("isolated-native-recovery-" + phase))
+			c.RouteTransition.PeerNode = peer
+		}
 		r := do(c, "verified")
 		if r.RouteTransition == nil {
 			t.Fatal("preparation lacks native evidence")
+		}
+		if recoveryBound {
+			x := r.RouteTransition
+			if x.TargetAttachment == nil || x.GuardAttachment == nil || x.TargetAttachment.Name == x.GuardAttachment.Name || x.TargetAttachment.Index == x.GuardAttachment.Index {
+				t.Fatal("independent native attachment unavailable", x)
+			}
+			t.Logf("NATIVE_RECOVERY_ATTACHMENT_PASS target=%s/%d/%d guard=%s/%d/%d", x.TargetAttachment.Name, x.TargetAttachment.Index, x.TargetAttachment.MTU, x.GuardAttachment.Name, x.GuardAttachment.Index, x.GuardAttachment.MTU)
 		}
 		effect := switchFromPreparation(phase+"-effect", c, r)
 		r = do(effect, "verified")
