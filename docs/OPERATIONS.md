@@ -763,6 +763,83 @@ a verified local repair; a local receipt does not prove remote health
 or established-session preservation. No automatic policy, new UI,
 STL repair implementation, or standby/route change is enabled here.
 
+### Explicit guarded route transition and failback
+
+The native route transition currently consumes two independently managed
+IPv4 host-route slots to the same logical destination, with distinct
+verified native STL links. Stage the primary and standby through ordinary
+authorized route operations. Additional higher-metric alternatives may
+remain configured. Independently qualify the candidate attachment and
+peer/payload using the existing path/probe workflow before selecting a
+plan; historical ranking and local route presence do not prove live health.
+The plan is an explicit operator decision, not an automatic policy.
+
+Use a new plan ID with one selected direction or a reciprocal pair. Each
+direction specifies its node, peer, exact primary/standby resource specs
+and current authority fences, and mode. For example (illustrative IDs,
+replace with current retained identities):
+
+```json
+{
+  "id": "service-path-change-1",
+  "directions": [{
+    "node": "node-a", "peer_node": "node-b", "fence": 0,
+    "standby_fence": 0, "mode": "withdraw",
+    "primary": {"engine": "route", "instance": "primary",
+      "route": {"link_id": "lnk_11111111111111111111111111111111",
+        "source": "192.0.2.1", "destination": "192.0.2.2", "metric": 20}},
+    "standby": {"engine": "route", "instance": "standby",
+      "route": {"link_id": "lnk_22222222222222222222222222222222",
+        "source": "192.0.2.1", "destination": "192.0.2.2", "metric": 100}}
+  }]
+}
+```
+
+```sh
+nodrix ops -socket /absolute/socket route-plan-prepare < plan.json
+nodrix ops -socket /absolute/socket -id service-path-change-1 route-plan
+# Review both local preparation receipts and independent path evidence.
+# submission.json contains id and the returned preparation_sha256.
+nodrix ops -socket /absolute/socket route-plan-submit < submission.json
+nodrix ops -socket /absolute/socket -id service-path-change-1 route-plan
+nodrix ops -socket /absolute/socket -id service-path-change-1 -run-id RUN route-plan
+```
+
+The complete preparation or effect group is admitted atomically in the
+existing Controller jobs, but execution across nodes is not atomic.
+Preparation makes no native change. Both route ownership incarnations,
+known managed link/source dependencies, authority, claims, pending
+effects and native FIB selection are rechecked under the scoped Agent
+lock. Other ordinary route slots share that destination lock; independent
+destinations remain concurrent. External dependencies are still allowed,
+with native identity readback rather than journal ownership evidence.
+Native withdraw removes only the exact preferred slot, retaining standby
+and unrelated routes. Restore requires a new exact reviewed plan and the
+retired specification; it does not blindly recreate an occupied slot.
+Old plans cannot silently resurrect retired primary routes on boot.
+The additive route_transition capability defers unsupported dispatch
+and receipt delivery during mixed-version management.
+
+Inspect each child on partial_or_failed, reconcile uncertain native
+effects through existing reconciliation, then prepare a new explicit
+single-direction rollback or reciprocal failback (mode restore) for the
+verified current state. Never assume that resubmitting an earlier plan
+retries its effect or that both peers changed. Local selection, current
+retained intent and payload_state are separate. An optional exact post-effect
+path-run ID qualifies only correlated positive receiver payload with matching
+direction, endpoints, selected route dependency and observed sender
+interface boundaries; missing or stale evidence remains unqualified.
+It is historical measurement, not a continuous liveness/flow guarantee.
+FIB is the observed local source/UID context. External kernel writers
+are outside the journal lock. A verified local route does not establish
+peer reachability or physical failure independence.
+
+No autonomous health-triggered switching, automatic rollback/failback,
+production activation, general multipath policy or Web/MCP parity is
+introduced by this explicit native workflow. Backhaul and non-STL service
+recovery remain independently usable; this route adapter is not a
+mandatory dependency for other NODRIX operations.
+
 ### Configured probe health and historical incident operations
 
 The owner-local API and CLI distinguish a configured probe from historical

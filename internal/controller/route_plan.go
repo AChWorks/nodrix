@@ -339,11 +339,23 @@ func (s *Store) ReadRoutePlan(ctx context.Context, id, runID string) (RoutePlanV
 	if scope != "current_retained_dependencies_match" {
 		return v, nil
 	}
+	if routePlanPayloadMatches(v, run) {
+		v.PayloadState = "selected_direction_payload_observed"
+	}
+	return v, nil
+}
+
+// Apply only after the retained run and current effect identities have
+// been independently validated in the same snapshot.
+func routePlanPayloadMatches(v RoutePlanView, run PathRunView) bool {
+	if len(v.Effects) == 0 {
+		return false
+	}
 	for _, j := range v.Effects {
 		c := j.Command
 		t := c.RouteTransition
-		if j.FinishedAt == nil || run.CreatedAt.Before(*j.FinishedAt) {
-			return v, nil
+		if j.FinishedAt == nil || j.Receipt == nil || j.Receipt.RouteTransition == nil || t == nil || run.CreatedAt.Before(*j.FinishedAt) {
+			return false
 		}
 		selected := c.Resource
 		fence := c.Fence
@@ -360,7 +372,7 @@ func (s *Store) ReadRoutePlan(ctx context.Context, id, runID string) (RoutePlanV
 			}
 			attached := false
 			for _, child := range run.Children {
-				if child.Command.Path.Role == "sender" && child.Command.Path.Direction.Direction == d.Direction && child.Receipt != nil && child.Receipt.PathResult != nil && child.Receipt.PathResult.Native.InterfaceState(d.Sender) == "observed_at_boundaries" {
+				if child.Command.Path != nil && child.Command.Path.Role == "sender" && child.Command.Path.Direction.Direction == d.Direction && child.Receipt != nil && child.Receipt.PathResult != nil && child.Receipt.PathResult.Native.InterfaceState(d.Sender) == "observed_at_boundaries" {
 					attached = true
 					break
 				}
@@ -375,9 +387,8 @@ func (s *Store) ReadRoutePlan(ctx context.Context, id, runID string) (RoutePlanV
 			}
 		}
 		if !matched {
-			return v, nil
+			return false
 		}
 	}
-	v.PayloadState = "selected_direction_payload_observed"
-	return v, nil
+	return true
 }

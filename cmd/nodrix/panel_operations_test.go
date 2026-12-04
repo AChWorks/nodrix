@@ -1038,6 +1038,73 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 			t.Fatal("repair changed desired intent", items)
 		}
 		t.Log("REPAIR_OWNER_CLI_PASS real PostgreSQL owner socket, executable exact preview/submit/replay, synthetic receipt and unchanged desired")
+
+		// Reuse the real owner socket and enrolled fixture node. Native
+		// effects are qualified separately on the dedicated two-VM lab.
+		pm, gm := uint32(20), uint32(100)
+		primary := protocol.Resource{Engine: "route", Instance: "cli-primary", Route: &protocol.RouteBinding{LinkID: "lnk_11111111111111111111111111111111", Source: "192.0.2.1", Destination: "192.0.2.2", Metric: &pm}}
+		guard := protocol.Resource{Engine: "route", Instance: "cli-standby", Route: &protocol.RouteBinding{LinkID: "lnk_22222222222222222222222222222222", Source: "192.0.2.1", Destination: "192.0.2.2", Metric: &gm}}
+		pollRoute := func() protocol.PollResult {
+			got, err := store.Poll(ctx, repairNode, protocol.PollRequest{Version: protocol.Version, Node: repairNode, Epoch: epoch, WriterGeneration: registered.WriterGeneration, RouteTransition: true, ConfiguredAdapters: []string{"route"}})
+			must(err)
+			return got
+		}
+		for i, v := range []protocol.Resource{primary, guard} {
+			must(store.Enqueue(ctx, protocol.Command{Version: protocol.Version, ID: fmt.Sprintf("cli-route-ensure-%d", i), Node: repairNode, Epoch: epoch, WriterGeneration: registered.WriterGeneration, Action: "ensure", Resource: v}, "fixture-owner"))
+		}
+		got = pollRoute()
+		if len(got.Commands) != 2 {
+			t.Fatal("route setup", got)
+		}
+		for _, c := range got.Commands {
+			r := protocol.NewReceipt(c, "verified", "synthetic route fixture")
+			r.Observed = "present"
+			must(store.AcceptReceipt(ctx, repairNode, r))
+		}
+		plan := controller.RoutePlan{ID: "cli-route-plan", Directions: []controller.RoutePlanDirection{{Node: repairNode, PeerNode: "peer-fixture", Primary: primary, Standby: guard, Mode: "withdraw"}}}
+		input, err = json.Marshal(plan)
+		must(err)
+		run("route-plan-prepare", input)
+		run("route-plan-prepare", input)
+		got = pollRoute()
+		if len(got.Commands) != 1 || got.Commands[0].Action != protocol.RoutePrepareAction {
+			t.Fatal("CLI preparation mutated or duplicated", got)
+		}
+		c := got.Commands[0]
+		r := protocol.NewReceipt(c, "verified", "synthetic exact FIB preparation")
+		r.Observed = "present"
+		r.RouteTransition = &protocol.RouteTransitionResult{TargetRevision: protocol.Digest([]byte("primary")), GuardRevision: protocol.Digest([]byte("guard")), Selected: "target", SelectedDevice: "gre0"}
+		must(store.AcceptReceipt(ctx, repairNode, r))
+		readPlan := func() controller.RoutePlanView {
+			t.Helper()
+			b, err := exec.CommandContext(ctx, bin, "ops", "-socket", filepath.Join(root, "api.sock"), "-id", plan.ID, "route-plan").Output()
+			must(err)
+			var v controller.RoutePlanView
+			must(json.Unmarshal(b, &v))
+			return v
+		}
+		v := readPlan()
+		if v.State != "prepared" || !protocol.ValidDigest(v.PreparationSHA256) || len(v.Effects) != 0 {
+			t.Fatal("CLI preparation result", v)
+		}
+		input, err = json.Marshal(controller.RoutePlanSubmission{ID: plan.ID, PreparationSHA256: v.PreparationSHA256})
+		must(err)
+		run("route-plan-submit", input)
+		run("route-plan-submit", input)
+		got = pollRoute()
+		if len(got.Commands) != 1 || got.Commands[0].Action != protocol.RouteSwitchAction || !protocol.MatchRoutePreparation(got.Commands[0], c, r, "remote") {
+			t.Fatal("CLI exact switch admission", got)
+		}
+		effect := got.Commands[0]
+		result := protocol.NewReceipt(effect, "verified", "synthetic FIB readback")
+		result.Observed = "absent"
+		result.RouteTransition = &protocol.RouteTransitionResult{TargetRevision: effect.RouteTransition.TargetRevision, GuardRevision: effect.RouteTransition.GuardRevision, Selected: "guard", SelectedDevice: "ipip0"}
+		must(store.AcceptReceipt(ctx, repairNode, result))
+		v = readPlan()
+		if v.State != "local_selection_verified" || v.IntentState != "current_effects_match" || v.PayloadState != "unmeasured" || len(v.Effects) != 1 {
+			t.Fatal("CLI conflated effect and payload", v)
+		}
+		t.Log("ROUTE_PLAN_OWNER_CLI_PASS actual owner socket, preparation/read/submit/replay, synthetic effect receipts and separate payload state")
 	}
 	if os.Getenv("NODRIX_OPS_BROWSER") == "1" {
 		// Private loopback fixture only. Browser job controls the stop marker.
