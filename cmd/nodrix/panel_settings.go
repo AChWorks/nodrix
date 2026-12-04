@@ -25,14 +25,15 @@ import (
 // effective configuration/material generation. The optional panel does not
 // run a second scheduler, open another writer or maintain a policy database.
 type backupGeneration struct {
-	config        controllerConfig
-	material      recovery.Material
-	schedules     []controller.BackupSchedule
-	pathSchedules []controller.PathSchedule
-	deliveries    []controller.BackupDeliveryPolicy
-	retention     []controller.BackupRetentionPolicy
-	failures      []string
-	revision      string
+	config              controllerConfig
+	material            recovery.Material
+	schedules           []controller.BackupSchedule
+	pathSchedules       []controller.PathSchedule
+	probeHealthPolicies []probeHealthScheduleConfig
+	deliveries          []controller.BackupDeliveryPolicy
+	retention           []controller.BackupRetentionPolicy
+	failures            []string
+	revision            string
 }
 
 func backupGenerationFor(c controllerConfig, material recovery.Material) backupGeneration {
@@ -64,6 +65,10 @@ func backupGenerationFor(c controllerConfig, material recovery.Material) backupG
 	if err != nil {
 		g.failures = append(g.failures, "path_schedules: "+err.Error())
 	}
+	g.probeHealthPolicies, err = parseProbeHealthPolicies(c.ProbeHealthPolicies)
+	if err != nil {
+		g.failures = append(g.failures, "probe_health_policies: "+err.Error())
+	}
 	g.retention, err = parseBackupRetention(c.BackupRetention)
 	if err != nil {
 		g.failures = append(g.failures, "backup_retention: "+err.Error())
@@ -93,6 +98,19 @@ func startBackupWorkers(ctx context.Context, store *controller.Store, g backupGe
 		if !p.Paused {
 			launch(func() { store.RunPathScheduleUntil(ctx, stop, p, time.Duration(g.config.RequestTimeout)) })
 		}
+	}
+	// Same configured cadence shares the existing generation worker
+	// and batches evidence by freshness and exact selection.
+	healthGroups := map[time.Duration][]controller.ProbeHealthPolicy{}
+	for _, p := range g.probeHealthPolicies {
+		if !p.Paused {
+			healthGroups[p.Interval] = append(healthGroups[p.Interval], p.Policy)
+		}
+	}
+	for interval, policies := range healthGroups {
+		launch(func() {
+			store.RunProbeHealthPoliciesUntil(ctx, stop, policies, interval, time.Duration(g.config.RequestTimeout))
+		})
 	}
 	for _, p := range g.deliveries {
 		if !p.Paused {

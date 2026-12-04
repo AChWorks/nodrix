@@ -84,6 +84,8 @@ type IncidentTransition struct {
 	Run                       *IncidentRun               `json:",omitempty"`
 	Edge                      *evidence.IncidentEdge     `json:",omitempty"`
 	Previous                  *evidence.IncidentEndpoint `json:",omitempty"`
+	Probe                     *ProbeHealthRun            `json:",omitempty"`
+	ProbePrevious             *ProbeHealthEndpoint       `json:",omitempty"`
 }
 
 type IncidentCheckpoint struct {
@@ -92,6 +94,7 @@ type IncidentCheckpoint struct {
 	Pending               *IncidentRun `json:",omitempty"`
 	ActiveID, ActiveState string
 	EventSequence         int64
+	Probe                 *ProbeHealthCheckpoint `json:",omitempty"`
 }
 
 type incidentEvidenceView interface {

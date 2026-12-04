@@ -112,6 +112,14 @@ func scanIncidentDomain(row interface{ Scan(...any) error }) (IncidentDomainRepo
 		return out, diagnostic.Known("incident.read_identity", "integrity", errors.New("retained incident scope digest mismatch"))
 	}
 	out.EvidenceMode = "historical"
+	if out.Definition.ProbeHealth != nil {
+		if out.NativeScope.Mode != probeHealthEvidenceMode || out.Checkpoint.Probe == nil || out.Definition.ProbeHealth.Validate() != nil {
+			return out, diagnostic.Known("incident.read_probe_identity", "integrity", errors.New("invalid sampled health domain"))
+		}
+		out.EvidenceMode = probeHealthEvidenceMode
+	} else if out.NativeScope.Mode != "" || out.Checkpoint.Probe != nil {
+		return out, diagnostic.Known("incident.read_mode", "integrity", errors.New("invalid historical incident domain"))
+	}
 	return out, nil
 }
 
@@ -248,8 +256,8 @@ func (s *Store) ReadIncidentTimeline(ctx context.Context, q IncidentTimelineQuer
 		// Sequence is the durable per-domain cursor; never infer global
 		// commit order or silently skip a missing retained transition.
 		expected := q.AfterSequence + int64(i) + 1
-		if v.Sequence != expected || v.Sequence > out.Domain.Checkpoint.EventSequence || v.EvidenceMode != "historical" {
-			return out, diagnostic.Known("incident.timeline.order", "integrity", errors.New("invalid historical incident transition sequence or evidence mode"))
+		if v.Sequence != expected || v.Sequence > out.Domain.Checkpoint.EventSequence || v.EvidenceMode != out.Domain.EvidenceMode {
+			return out, diagnostic.Known("incident.timeline.order", "integrity", errors.New("invalid incident transition sequence or evidence mode"))
 		}
 		if int64(i) == q.Limit {
 			last := out.Events[len(out.Events)-1].Sequence

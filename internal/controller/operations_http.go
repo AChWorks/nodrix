@@ -160,6 +160,17 @@ func (s *Store) registerOperationalReads(m *http.ServeMux, timeout time.Duration
 		}
 		s.sendHistoryPage(w, r, page, err)
 	})
+	m.HandleFunc("POST /v1/monitoring/probe-health/evaluate", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		var p ProbeHealthPolicy
+		if err := localapi.Decode(r, &p); err != nil {
+			s.invalid(w, r, "probe_policy.decode", err, "invalid sampled health policy")
+			return
+		}
+		result, err := s.EvaluateProbeHealthPolicy(ctx, p)
+		s.sendHistoryPage(w, r, result, err)
+	})
 	m.HandleFunc("POST /v1/monitoring/incidents/reconcile", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()

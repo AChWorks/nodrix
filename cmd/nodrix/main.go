@@ -51,19 +51,20 @@ func (d *duration) UnmarshalJSON(b []byte) error {
 }
 
 type controllerConfig struct {
-	DSN                string          `json:"dsn"`
-	Epoch              string          `json:"epoch"`
-	Socket             string          `json:"socket"`
-	Listen             string          `json:"listen"`
-	TLS                tlsFiles        `json:"tls"`
-	LocalOwners        []uint32        `json:"local_owners"`
-	RequestBytes       int64           `json:"request_bytes"`
-	RequestTimeout     duration        `json:"request_timeout"`
-	TelemetryRetention json.RawMessage `json:"telemetry_retention,omitempty"`
-	BackupSchedules    json.RawMessage `json:"backup_schedules,omitempty"`
-	PathSchedules      json.RawMessage `json:"path_schedules,omitempty"`
-	BackupDeliveries   json.RawMessage `json:"backup_deliveries,omitempty"`
-	BackupRetention    json.RawMessage `json:"backup_retention,omitempty"`
+	DSN                 string          `json:"dsn"`
+	Epoch               string          `json:"epoch"`
+	Socket              string          `json:"socket"`
+	Listen              string          `json:"listen"`
+	TLS                 tlsFiles        `json:"tls"`
+	LocalOwners         []uint32        `json:"local_owners"`
+	RequestBytes        int64           `json:"request_bytes"`
+	RequestTimeout      duration        `json:"request_timeout"`
+	TelemetryRetention  json.RawMessage `json:"telemetry_retention,omitempty"`
+	BackupSchedules     json.RawMessage `json:"backup_schedules,omitempty"`
+	PathSchedules       json.RawMessage `json:"path_schedules,omitempty"`
+	ProbeHealthPolicies json.RawMessage `json:"probe_health_policies,omitempty"`
+	BackupDeliveries    json.RawMessage `json:"backup_deliveries,omitempty"`
+	BackupRetention     json.RawMessage `json:"backup_retention,omitempty"`
 }
 type backhaulConfig struct {
 	Binary          string   `json:"binary"`

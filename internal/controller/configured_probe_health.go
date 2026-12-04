@@ -26,6 +26,7 @@ type ConfiguredProbeHealth struct {
 	Composition                             *ProbeCompositionReport      `json:",omitempty"`
 	RetainedProbe                           *ProbeReport                 `json:",omitempty"`
 	State, Reason                           string
+	position                                *runtimePosition
 }
 
 // A single read and selected-set reads share exactly the same qualification
@@ -176,6 +177,7 @@ func (s *Store) readConfiguredProbeHealth(ctx context.Context, tx pgx.Tx, at tim
 		v.Composition = &composition
 		probe := probeReport(scopes[n], selected[n].selection, selected[n].candidate)
 		v.RetainedProbe = &probe
+		v.position = selected[n].position
 		v.State, v.Reason = classifyConfiguredProbe(v.Configuration, probe)
 	}
 	return out, ctx.Err()

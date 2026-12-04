@@ -274,6 +274,7 @@ func readRuntimeSelection[T evidence.TelemetrySample](ctx context.Context, s *St
 type retainedResult struct {
 	selection RetainedSelection
 	candidate *SourceObservationAssessment
+	position  *runtimePosition
 }
 
 func readRetainedSelection[T evidence.TelemetrySample](ctx context.Context, s *Store, e retainedScope, sourceMaxAge, receiptMaxAge time.Duration) (RetainedSelection, *SourceObservationAssessment, error) {
@@ -411,6 +412,7 @@ AND o.resource=($5::text[])[k.ord] AND o.stream=k.stream AND o.sequence=k.sequen
 			return nil, err
 		}
 		results[i].candidate = &v
+		results[i].position = &positions[i]
 		decoded++
 	}
 	rows.Close()

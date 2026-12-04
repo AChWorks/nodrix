@@ -27,9 +27,11 @@ type incidentDefinition struct {
 	Interface                  []byte // preserve exact native name, including non-UTF-8
 	Counter                    evidence.CounterMetric
 	Threshold                  evidence.ThresholdPolicy
+	ProbeHealth                *ProbeHealthRule `json:",omitempty"`
 }
 type incidentDomain struct {
 	Boot, Mount, Time, Network []byte
+	Mode                       string `json:",omitempty"`
 }
 type incidentScope struct {
 	policy        IncidentPolicy
@@ -296,6 +298,12 @@ func (s *Store) prepareIncident(ctx context.Context, scope incidentScope) (incid
 	if err := scope.policy.Threshold.Validate(); err != nil {
 		return incidentPlan{}, diagnostic.Known("incident.validate_threshold", "validation", err)
 	}
+	return s.prepareIncidentIdentity(ctx, scope)
+}
+
+// Historical interval evaluation and sampled probe policies share the
+// immutable revision, optimistic checkpoint and durable writer boundary.
+func (s *Store) prepareIncidentIdentity(ctx context.Context, scope incidentScope) (incidentPlan, error) {
 	definition, err := json.Marshal(scope.definition)
 	if err != nil {
 		return incidentPlan{}, diagnostic.Wrap("incident.encode_definition", err)
