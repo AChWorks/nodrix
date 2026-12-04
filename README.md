@@ -4,20 +4,21 @@
 
 NODRIX is intended to unify Linux node, tunnel, private link, service, path selection, monitoring, recovery and DNS/CDN management for human and AI operators. Independent engines carry traffic; a coherent management layer coordinates them.
 
-The architecture design is accepted and closed; bounded Stage A proving consumers inform the initial implementation baseline. Stage B has an experimental Controller and node-local Agent implementation under scoped validation; acceptance remains incomplete and no supported production runtime or release is claimed. Exact implementation dependencies and support profiles remain evidence-led. The Owner selected GNU AGPL v3.0 for NODRIX; formal license publication and third-party distribution compliance remain to be finalized before software distribution.
+The architecture baseline is accepted and implementation is under scoped qualification. The [five-release roadmap](docs/ROADMAP.md) defines cumulative stable operator outcomes; the current target is R1 Network Manager, not the entire future portfolio. Existing Controller/Agent, native engine, monitoring and recovery slices remain experimental until their applicable installed/release gates pass. No supported production runtime or release is claimed. Owner selected GNU AGPL v3.0; formal license publication and third-party distribution compliance remain required before software distribution.
 
 ## Project map
 
 - [Project specification](docs/PROJECT-SPEC.md) — canonical product intent, requirements and acceptance.
-- [Architecture](docs/ARCHITECTURE.md) — accepted component boundaries, design contracts and execution/validation sequence.
+- [Stable release roadmap](docs/ROADMAP.md) — five cumulative releases, scope, dependencies and stable acceptance.
+- [Architecture](docs/ARCHITECTURE.md) — accepted component boundaries, extensibility and validation contracts.
 - [Stage A validation](validation/stage-a/README.md) — reproducible decision experiments, not product runtime.
 - [Operational management](docs/OPERATIONS.md) — native Web/CLI/API workflow and actual capability boundaries.
 - [Local recovery and migration](docs/RECOVERY.md) — experimental operator workflow and recovery boundaries.
 - [Stage B validation](validation/stage-b/README.md) — reproducible runtime checks, evidence and unresolved acceptance.
-- [Issues](https://github.com/AChWorks/nodrix/issues) — current work, evidence, architecture decisions and acceptance.
+- [Program #1](https://github.com/AChWorks/nodrix/issues/1) and [milestones](https://github.com/AChWorks/nodrix/milestones) — current work, decisions and acceptance; [Issues](https://github.com/AChWorks/nodrix/issues) own execution, PRs own exact evidence.
 - [AChWorks descriptor](achworks.yaml) — discovery metadata.
 - [Koinon](https://github.com/AChWorks/koinon) — relevant ecosystem engineering contracts and project intake.
 
-Start with the specification, architecture and active Issue. Follow the recorded authorization and validation sequence; architecture acceptance does not itself authorize production effects or implementation outside the approved scope. Keep code/behavior changes subject to independent review, respect repository mutation scope and obtain Owner approval for user-visible UX and consequential decisions. Related repositories are read-only unless expressly authorized.
+Start with the roadmap, specification, architecture and active release work from Program #1. Follow the recorded authorization and validation gates; architecture acceptance does not itself authorize production effects or implementation outside the approved scope. Keep code/behavior changes subject to independent review, respect repository mutation scope and obtain Owner approval for user-visible UX and consequential decisions. Related repositories are read-only unless expressly authorized.
 
 Installation instructions will follow a validated implementation. No production deployment or release exists yet.
