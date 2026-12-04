@@ -428,6 +428,25 @@ on the other node, and correlates independent payload bytes, SHA-256,
 receiver-local elapsed time, stream IDs and the exact listener token.
 Both directions of the same run can share the backend socket without
 sharing operation identity or cancellation. The final role releases it.
+Before a header claims an exact, still-unclaimed stream identity, its
+temporary socket/reader is accounted separately from admitted payload
+streams. Outstanding live identities bound each listener's pending
+population; a shared Agent budget also uses sampled process descriptor
+headroom, retaining spare capacity for other operations. When capacity
+is contested, the least recently progressing unclassified connection
+can be closed and joined to admit another candidate; a slow legitimate
+header can be affected before its identity is established. There is no
+shorter unconditional handshake deadline, extra workload stream/rate/
+duration ceiling, or automatic payload retry. If descriptor observation
+is unavailable, the transient working set follows the current Go
+execution-worker count. Scope cancellation/expiry shrinks eligibility
+and promptly retires excess unclassified sockets; admitted streams
+are never evicted by the pending budget. Temporary Accept errors retry
+with cancellable backoff. The Agent log summarizes evictions, scope
+retirements, rejected headers, capacity refusals and temporary Accept
+errors by run/backend without logging listener tokens. Descriptor
+headroom is sampled, not a reservation or a guarantee against unrelated
+resource pressure or unbounded authorized payload demand.
 This uses the existing service forwarding configuration; it does not
 create or alter a proxy or route. A missing service capability in the
 authenticated session defers its operations and retained receipts.
