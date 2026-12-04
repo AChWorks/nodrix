@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
@@ -238,6 +239,12 @@ func testDurableRecoveryExecutionMTLS(t *testing.T, ctx context.Context, s *cont
 	for _, n := range nodes {
 		cycle(n)
 	}
+	other := req
+	other.Policy.ID = "durable-other-policy"
+	other.Plan.ID = "durable-overlapping-scope"
+	if _, e = reopened.PrepareRecoveryRoute(ctx, other); !errors.Is(e, controller.ErrConflict) || diagnostic.Describe(e).Stage != "recovery.scope.overlapping_attempt" {
+		t.Fatal("overlapping automatic decision scope admitted", e)
+	}
 	v, e = reopened.ReadRecoveryRouteAttempt(ctx, p.ID)
 	must(e)
 	if v.State != "prepared" {
@@ -272,7 +279,7 @@ func testDurableRecoveryExecutionMTLS(t *testing.T, ctx context.Context, s *cont
 	if _, e = reopened.PrepareRecoveryRoute(ctx, second); !errors.Is(e, controller.ErrConflict) {
 		t.Fatal("competing scope admitted during peer partition", e)
 	}
-	if _, e = s.CompleteRecoveryRoute(ctx, p, plan.ID, []string{guardRun.ID}); !errors.Is(e, controller.ErrConflict) {
+	if _, e = s.CompleteRecoveryRoute(ctx, p.ID, plan.ID, []string{guardRun.ID}); !errors.Is(e, controller.ErrConflict) {
 		t.Fatal("partial effect committed active binding", e)
 	}
 	cycle(b)
@@ -281,23 +288,35 @@ func testDurableRecoveryExecutionMTLS(t *testing.T, ctx context.Context, s *cont
 	if v.Route.EffectResolution != "resolved" || v.Completion != nil || v.State != "awaiting_effect_resolution_and_payload" {
 		t.Fatal(v.State, v.Route.EffectResolution)
 	}
+	if _, e = reopened.PrepareRecoveryRoute(ctx, other); !errors.Is(e, controller.ErrConflict) || diagnostic.Describe(e).Stage != "recovery.scope.overlapping_attempt" {
+		t.Fatal("local effect released automatic decision ownership before payload", e)
+	}
 	for _, f := range fixtures {
 		if f.removes != 1 {
 			t.Fatal("wrong number of native fixture effects", f.removes)
 		}
 	}
-	if _, e = reopened.CompleteRecoveryRoute(ctx, p, plan.ID, []string{guardRun.ID}); !errors.Is(e, controller.ErrConflict) {
+	if _, e = reopened.CompleteRecoveryRoute(ctx, p.ID, plan.ID, []string{guardRun.ID}); !errors.Is(e, controller.ErrConflict) {
 		t.Fatal("pre-effect payload advanced active binding", e)
 	}
 	post := guardRun
 	post.ID = "durable-guard-after"
 	measure(post)
-	v, e = reopened.CompleteRecoveryRoute(ctx, p, plan.ID, []string{post.ID})
+	// Completion does not depend on the current configuration generation.
+	// Change the caller's current policy; exact old intent is read from the
+	// durable attempt. This is verification, not fresh admission authority.
+	newConfig := p
+	newConfig.Paused = true
+	newConfig.Revision = "2"
+	if _, e = reopened.SubmitRecoveryRoute(ctx, newConfig, plan.ID); !errors.Is(e, controller.ErrConflict) {
+		t.Fatal("changed revision re-admitted effect", e)
+	}
+	v, e = reopened.CompleteRecoveryRoute(ctx, p.ID, plan.ID, []string{post.ID})
 	must(e)
 	if v.State != "payload_verified" || v.Completion == nil || v.Completion.SelectedID != "guard" {
 		t.Fatal(v.State)
 	}
-	v, e = s.CompleteRecoveryRoute(ctx, p, plan.ID, []string{post.ID})
+	v, e = s.CompleteRecoveryRoute(ctx, p.ID, plan.ID, []string{post.ID})
 	must(e)
 	if v.Completion.SelectedID != "guard" {
 		t.Fatal("completion replay")

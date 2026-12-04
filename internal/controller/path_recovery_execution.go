@@ -32,6 +32,7 @@ type recoveryDecisionReference struct {
 type recoveryRouteAnchor struct {
 	ScopeID, PolicyRevision, Epoch, WriterGeneration, PlanID, PlanSHA256 string
 	Service                                                              protocol.ProbeObjectRef
+	Policy                                                               RecoveryPolicy // exact configuration used to finish admitted effects after reconfiguration
 	Decision                                                             recoveryDecisionReference
 }
 type recoveryRouteSubmission struct {
@@ -270,7 +271,7 @@ func (s *Store) readRecoveryRouteAttempt(ctx context.Context, tx pgx.Tx, scope s
 	if err != nil {
 		return v, err
 	}
-	if json.Unmarshal(a, &v.Anchor) != nil || v.Anchor.ScopeID != scope || !protocol.ValidID(v.Anchor.PlanID) {
+	if json.Unmarshal(a, &v.Anchor) != nil || v.Anchor.ScopeID != scope || !protocol.ValidID(v.Anchor.PlanID) || v.Anchor.Policy.validate() != nil || v.Anchor.Policy.ID != scope || v.Anchor.Policy.Revision != v.Anchor.PolicyRevision || v.Anchor.Policy.Service != v.Anchor.Service || recoveryDigest(v.Anchor.Policy) != v.Anchor.Decision.PolicySHA256 || v.Anchor.Policy.ActiveID != v.Anchor.Decision.Active.ID {
 		return v, errors.New("invalid retained recovery decision anchor")
 	}
 	v.Route, err = s.readRoutePlan(ctx, tx, v.Anchor.PlanID)
@@ -326,6 +327,30 @@ func (s *Store) ReadRecoveryRouteAttempt(ctx context.Context, scope string) (Rec
 // Admission of the read-only native preparation and the selected decision
 // is atomic. A lost response is recovered by reading the same scope/plan.
 // New attempts cannot discard an unfinished admitted effect.
+// Only automatic recovery consumers contend for decision ownership beyond
+// local effect resolution. Explicit manual operations remain available for
+// operator reconciliation. The native destination, not a policy label,
+// defines the overlap. An unrelated path or a retired unsubmitted plan
+// cannot block another scope. Serializable admission and existing sorted
+// node writer locks prevent concurrent conflicting automatic preparations.
+func (s *Store) checkRecoveryScopeOverlap(ctx context.Context, tx pgx.Tx, scope string, plan RoutePlan) error {
+	for _, d := range plan.Directions {
+		var other string
+		err := tx.QueryRow(ctx, `SELECT a.recovery_attempt->>'ScopeID' FROM jobs j JOIN jobs a ON a.recovery_attempt->>'PlanID'=j.command->'route_transition'->>'plan_id'
+ WHERE j.node=$1 AND j.command->>'action' IN ('route_prepare','route_switch') AND j.command->>'action'='route_prepare' AND j.command->'resource'->'route'->>'destination'=$2 AND coalesce(j.command->>'writer_generation','')=$3
+ AND a.recovery_attempt IS NOT NULL AND a.recovery_completion IS NULL AND a.recovery_attempt->>'ScopeID'<>$4
+ AND (NOT a.cancel_requested OR a.recovery_submission IS NOT NULL) LIMIT 1`, d.Node, d.Primary.Route.Destination, s.writerGeneration, scope).Scan(&other)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		return routePlanConflict("recovery.scope.overlapping_attempt")
+	}
+	return nil
+}
+
 func (s *Store) PrepareRecoveryRoute(ctx context.Context, in RecoveryRouteRequest) (RecoveryRouteAttempt, error) {
 	p := in.Policy
 	if err := p.validate(); err != nil {
@@ -361,6 +386,9 @@ func (s *Store) PrepareRecoveryRoute(ctx context.Context, in RecoveryRouteReques
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return previous, err
 	}
+	if err = s.checkRecoveryScopeOverlap(ctx, tx, p.ID, plan); err != nil {
+		return previous, err
+	}
 	decision, err := s.evaluateRecoveryPolicyTx(ctx, tx, at, p)
 	if err != nil {
 		return previous, err
@@ -368,7 +396,7 @@ func (s *Store) PrepareRecoveryRoute(ctx context.Context, in RecoveryRouteReques
 	if err = bindRecoveryPlan(p, decision, plan); err != nil {
 		return previous, err
 	}
-	anchor := recoveryRouteAnchor{ScopeID: p.ID, PolicyRevision: p.Revision, Epoch: s.epoch, WriterGeneration: s.writerGeneration, PlanID: plan.ID, PlanSHA256: plan.digest(), Service: p.Service, Decision: decisionReference(decision)}
+	anchor := recoveryRouteAnchor{ScopeID: p.ID, PolicyRevision: p.Revision, Epoch: s.epoch, WriterGeneration: s.writerGeneration, PlanID: plan.ID, PlanSHA256: plan.digest(), Service: p.Service, Policy: p, Decision: decisionReference(decision)}
 	plan.RecoverySHA256 = recoveryDigest(anchor)
 	if err = s.prepareRoutePlanTx(ctx, tx, plan, "recovery:"+p.ID); err != nil {
 		return previous, err
@@ -423,6 +451,9 @@ func (s *Store) SubmitRecoveryRoute(ctx context.Context, p RecoveryPolicy, planI
 	if err = s.verifyRecoveryPreparedPayload(ctx, tx, p, decision, v.Route); err != nil {
 		return v, err
 	}
+	if err = s.checkRecoveryScopeOverlap(ctx, tx, p.ID, v.Route.Plan); err != nil {
+		return v, err
+	}
 	if err = s.submitRoutePlanTx(ctx, tx, RoutePlanSubmission{ID: planID, PreparationSHA256: v.Route.PreparationSHA256}, "recovery:"+p.ID, v.Route.Plan.RecoverySHA256); err != nil {
 		return v, err
 	}
@@ -445,20 +476,20 @@ func (s *Store) SubmitRecoveryRoute(ctx context.Context, p RecoveryPolicy, planI
 // Only independently correlated, fresh post-effect payload can advance
 // the durable active binding. Verified local effects without that evidence
 // remain unresolved at the service-selection level.
-func (s *Store) CompleteRecoveryRoute(ctx context.Context, p RecoveryPolicy, planID string, runIDs []string) (RecoveryRouteAttempt, error) {
-	if err := p.validate(); err != nil {
-		return RecoveryRouteAttempt{}, err
+func (s *Store) CompleteRecoveryRoute(ctx context.Context, scope, planID string, runIDs []string) (RecoveryRouteAttempt, error) {
+	if !protocol.ValidID(scope) {
+		return RecoveryRouteAttempt{}, routePlanConflict("recovery.scope")
 	}
-	tx, at, err := s.recoveryRouteTx(ctx, p.ID)
+	tx, at, err := s.recoveryRouteTx(ctx, scope)
 	if err != nil {
 		return RecoveryRouteAttempt{}, err
 	}
 	defer tx.Rollback(ctx)
-	v, err := s.readRecoveryRouteAttempt(ctx, tx, p.ID)
+	v, err := s.readRecoveryRouteAttempt(ctx, tx, scope)
 	if err != nil {
 		return v, err
 	}
-	if v.Anchor.PlanID != planID || v.Anchor.Decision.PolicySHA256 != recoveryDigest(p) || v.Route.WriterState != "current" || v.Submission == nil {
+	if v.Anchor.PlanID != planID || v.Route.WriterState != "current" || v.Submission == nil {
 		return v, routePlanConflict("recovery.completion.identity")
 	}
 	if v.Completion != nil {
@@ -467,6 +498,9 @@ func (s *Store) CompleteRecoveryRoute(ctx context.Context, p RecoveryPolicy, pla
 		}
 		return v, tx.Commit(ctx)
 	}
+	// Finish already admitted effects against the retained configuration,
+	// never grant a new effect from an archived configuration.
+	p := v.Anchor.Policy
 	selected := recoveryCandidate(p, v.Anchor.Decision.Selected.ID)
 	if selected == nil {
 		return v, routePlanConflict("recovery.completion.candidate")
@@ -530,7 +564,7 @@ func (s *Store) CompleteRecoveryRoute(ctx context.Context, p RecoveryPolicy, pla
 	if tag.RowsAffected() != 1 {
 		return v, routePlanConflict("recovery.completion.commit")
 	}
-	v, err = s.readRecoveryRouteAttempt(ctx, tx, p.ID)
+	v, err = s.readRecoveryRouteAttempt(ctx, tx, scope)
 	if err != nil {
 		return v, err
 	}
