@@ -245,6 +245,27 @@ func testCoordinatedPathMTLS(t *testing.T, ctx context.Context, s *controller.St
 			t.Fatal(d)
 		}
 	}
+	// Use the same actual independently captured UDP reports while the
+	// selected primary has no retained sample. Advisory ranking still
+	// requires a comparable reference; recovery evidence must not.
+	missing := baseline
+	missing.PlanID = "missing-primary-scope"
+	recoveryQuery := controller.RecoveryPathEvidenceQuery{MaxAge: time.Minute, MinimumSamples: 1, Candidates: []controller.RecoveryPathSelection{
+		{ID: "primary", Expected: missing, RunIDs: []string{"missing-primary-run"}},
+		{ID: "active", Expected: baseline, RunIDs: []string{baseline.ID, repeat.ID}},
+		{ID: "standby", Expected: alt, RunIDs: []string{alt.ID}},
+	}}
+	recovery, err := s.AssessRecoveryPaths(ctx, recoveryQuery)
+	if err != nil || len(recovery.Candidates) != 3 || recovery.Candidates[0].Reason != "run_not_found" || recovery.Candidates[1].State != "payload_qualified" || recovery.Candidates[2].State != "payload_qualified" {
+		t.Fatalf("independent recovery receiver evidence: %+v %v", recovery, err)
+	}
+	recoveryQuery.Candidates[1].Expected.Revision++
+	recovery, err = s.AssessRecoveryPaths(ctx, recoveryQuery)
+	if err != nil || recovery.Candidates[1].Reason != "selected_scope_changed" || recovery.Candidates[2].State != "payload_qualified" {
+		t.Fatal("changed active scope affected standby", recovery, err)
+	}
+	recoveryQuery.Candidates[1].Expected.Revision--
+	t.Log("RECOVERY_INDEPENDENT_NATIVE_PAYLOAD_PASS missing primary, exact scope and independently correlated native alternatives")
 	payload, err := json.Marshal(rankQuery)
 	if err != nil {
 		t.Fatal(err)
@@ -340,6 +361,10 @@ func testCoordinatedPathMTLS(t *testing.T, ctx context.Context, s *controller.St
 	}
 	if revoked.Review == nil || len(revoked.Review.RecheckCandidates) != 0 || revoked.Review.State != "active_evidence_unqualified" {
 		t.Fatal("revoked scope suggested alternative", revoked.Review)
+	}
+	recovery, err = s.AssessRecoveryPaths(ctx, recoveryQuery)
+	if err != nil || recovery.Candidates[1].State != "unqualified" || recovery.Candidates[2].State != "unqualified" || recovery.Candidates[2].Evidence.Samples[0].Scope != "node_not_current" {
+		t.Fatal("recovery used revoked retained scope", recovery, err)
 	}
 	t.Log("PATH_RANK_REVOKED_SCOPE_PASS")
 	t.Log("COORDINATED_PATH_MTLS_NATIVE_PASS reciprocal UDP/TCP, one concurrency slot, exact readiness, actual independent reports, lost ACK, cancellation and management continuity")

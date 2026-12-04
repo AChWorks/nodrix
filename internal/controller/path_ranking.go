@@ -275,26 +275,36 @@ func (s *Store) RankPaths(ctx context.Context, q PathRankingQuery) (PathRankingR
 		return PathRankingResult{}, err
 	}
 	defer tx.Rollback(ctx)
+	reads, err := s.readRankingRuns(ctx, tx, q.Candidates)
+	if err != nil {
+		return PathRankingResult{}, err
+	}
+	return rankRetainedPaths(q, reads, at, s.epoch, s.writerGeneration), nil
+}
+
+// All consumers share exact retained run/dependency verification and a
+// single read snapshot. The comparison baseline remains consumer-specific.
+func (s *Store) readRankingRuns(ctx context.Context, tx pgx.Tx, groups []PathRankingSelection) (map[string]pathRankingRead, error) {
 	reads := map[string]pathRankingRead{}
 	nodes := map[string]bool{}
 	deps := map[protocol.ProbeDependency]bool{}
-	for _, group := range q.Candidates {
+	for _, group := range groups {
 		for _, id := range group.RunIDs {
 			v, err := s.readPathRun(ctx, tx, id)
 			if errors.Is(err, pgx.ErrNoRows) {
 				continue
 			}
 			if err != nil {
-				return PathRankingResult{}, err
+				return nil, err
 			}
 			scope, err := s.pathRankingRetainedScope(ctx, tx, v, nodes, deps)
 			if err != nil {
-				return PathRankingResult{}, err
+				return nil, err
 			}
 			reads[id] = pathRankingRead{v, scope}
 		}
 	}
-	return rankRetainedPaths(q, reads, at, s.epoch, s.writerGeneration), nil
+	return reads, nil
 }
 
 func rankDirectionNames(v PathRunView) []string {
@@ -333,6 +343,13 @@ func rankObservationState(o PathRankingObservation, scope string, at time.Time, 
 }
 
 func rankRetainedPaths(q PathRankingQuery, reads map[string]pathRankingRead, at time.Time, epoch, writer string) PathRankingResult {
+	return rankRetainedPathSamples(q, reads, at, epoch, writer, false)
+}
+
+// Recovery independently checks positive retained samples within one exact
+// selected scope; it does not assert matching external conditions between
+// different paths. Keep the normal comparative ranking contract unchanged.
+func rankRetainedPathSamples(q PathRankingQuery, reads map[string]pathRankingRead, at time.Time, epoch, writer string, withinRecoveryScope bool) PathRankingResult {
 	out := PathRankingResult{AsOf: at, Epoch: epoch, WriterGeneration: writer, ReferenceRunID: q.ReferenceRunID, ComparisonContext: q.ComparisonContext, Objectives: slices.Clone(q.Objectives), Constraints: q.Constraints, ReceiptMaxAgeSeconds: q.ReceiptMaxAgeSeconds, MinimumSamples: q.MinimumSamples, State: "reference_unavailable", Candidates: []PathRankingCandidate{}, Limitations: []string{
 		"comparison_context_is_operator_asserted_not_measured_external_conditions",
 		"receipt_age_is_not_source_freshness_or_current_liveness",
@@ -406,7 +423,7 @@ func rankRetainedPaths(q PathRankingQuery, reads map[string]pathRankingRead, at 
 						o.State = "reference_direction_unqualified"
 					case s.State != "retained":
 						o.State = "different_direction_membership"
-					case strings.TrimSpace(q.ComparisonContext) == "":
+					case !withinRecoveryScope && strings.TrimSpace(q.ComparisonContext) == "":
 						o.State = "comparison_context_unasserted"
 					default:
 						if id == q.ReferenceRunID {
