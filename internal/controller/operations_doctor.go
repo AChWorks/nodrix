@@ -39,6 +39,7 @@ type DoctorReport struct {
 	ProbeReadMode, Consistency string
 	Findings                   []DoctorStep
 	NativeDiagnosis            *LinkDiagnosisHistory `json:",omitempty"`
+	RecoveryPlan               DoctorRecoveryPlan
 }
 
 func (s *Store) ReadDoctor(ctx context.Context, q DoctorQuery) (DoctorReport, error) {
@@ -152,6 +153,7 @@ func (s *Store) ReadDoctor(ctx context.Context, q DoctorQuery) (DoctorReport, er
 	// Each probe is interpreted separately in its own scope. Do not
 	// aggregate a paged set into a global tunnel verdict or an effect.
 	add("doctor_verification_required", "verify_service_after_change")
+	out.RecoveryPlan = planDoctorRecovery(out)
 	return out, ctx.Err()
 }
 func (r RuntimeSelection) SelectionStateUnqualified() bool {

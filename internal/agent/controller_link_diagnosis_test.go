@@ -131,6 +131,22 @@ func testLinkDiagnosisMTLS(t *testing.T, ctx context.Context, s *controller.Stor
 			t.Fatal("doctor exact current association", m)
 		}
 	}
+	var selectedResponses int
+	for _, step := range report.RecoveryPlan.Steps {
+		if step.Scope == "selected_probe" {
+			if step.Code != "probe_observed_response" || step.Observation == nil || step.Observation.PayloadSHA256 != acks[step.ProbeID].PayloadSHA256 {
+				t.Fatal("recovery plan lost qualified source or promoted unrelated probe", step)
+			}
+			selectedResponses++
+		}
+		if step.ExistingOperation != "" {
+			t.Fatal("service response should not admit or suggest native effect without local fault", step)
+		}
+	}
+	if selectedResponses != 2 || report.RecoveryPlan.Admission != "not_attempted" {
+		t.Fatal("recovery plan coverage", report.RecoveryPlan)
+	}
+	t.Log("DOCTOR_RECOVERY_SELECTED_PROBES_MTLS_PASS exact qualified scope, independent responses, no effect")
 	q.ProbeLimit = 1
 	report, err = s.ReadDoctor(ctx, q)
 	if err != nil || report.ProbeReadMode != "both" || report.CurrentProbeHealth == nil || len(report.Probes.Items) != 1 || report.Probes.NextCursor == "" {

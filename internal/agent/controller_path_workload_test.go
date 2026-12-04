@@ -214,7 +214,7 @@ func testCoordinatedPathMTLS(t *testing.T, ctx context.Context, s *controller.St
 	alt.Directions[1].Sender.Address = "127.0.0.3"
 	alt.Directions[1].Receiver.Address = "127.0.0.4"
 	measure(alt)
-	rankQuery := controller.PathRankingQuery{ReferenceRunID: baseline.ID, ComparisonContext: "controlled sequential loopback workload fixture", Candidates: []controller.PathRankingSelection{
+	rankQuery := controller.PathRankingQuery{ReferenceRunID: baseline.ID, Review: &controller.PathSelectionQuery{ActiveID: "alternative", PrimaryID: "baseline"}, ComparisonContext: "controlled sequential loopback workload fixture", Candidates: []controller.PathRankingSelection{
 		{ID: "baseline", RunIDs: []string{baseline.ID, repeat.ID}},
 		{ID: "alternative", RunIDs: []string{alt.ID}},
 		{ID: "unavailable", RunIDs: []string{"nonexistent-rank-fixture-run"}},
@@ -226,6 +226,14 @@ func testCoordinatedPathMTLS(t *testing.T, ctx context.Context, s *controller.St
 	if rank.State != "advisory_frontier" || len(rank.Candidates) != 3 || rank.Candidates[0].State != "qualified" || rank.Candidates[1].State != "qualified" || rank.Candidates[2].ParetoFront != nil {
 		raw, _ := json.Marshal(rank)
 		t.Fatalf("actual path ranking not qualified: %s", raw)
+	}
+	if rank.Review == nil || rank.Review.State != "compare_active_and_recheck_alternatives" ||
+		rank.Review.Candidates[0].RelationToActive != "different_declared_attachments" ||
+		rank.Review.Candidates[0].PairEvidence != "qualified_retained_pair" ||
+		!reflect.DeepEqual(rank.Review.RecheckCandidates, []string{"baseline"}) ||
+		!reflect.DeepEqual(rank.Review.Candidates[0].SharedNodes, []string{a.id, b.id}) ||
+		rank.Review.Candidates[2].RelationToActive != "unknown" {
+		t.Fatal("native active/primary review", rank.Review)
 	}
 	for _, d := range rank.Candidates[0].Directions {
 		if d.QualifiedSamples != 2 || d.Metrics["goodput_median_bps"] <= 0 {
@@ -249,7 +257,7 @@ func testCoordinatedPathMTLS(t *testing.T, ctx context.Context, s *controller.St
 	if err != nil || json.Unmarshal(encoded, &expectedAPI) != nil {
 		t.Fatal("encode expected rank", err)
 	}
-	if resp.Code != http.StatusOK || json.Unmarshal(resp.Body.Bytes(), &apiRank) != nil || apiRank.State != rank.State || !reflect.DeepEqual(apiRank.Candidates, expectedAPI.Candidates) {
+	if resp.Code != http.StatusOK || json.Unmarshal(resp.Body.Bytes(), &apiRank) != nil || apiRank.State != rank.State || !reflect.DeepEqual(apiRank.Candidates, expectedAPI.Candidates) || !reflect.DeepEqual(apiRank.Review, expectedAPI.Review) {
 		t.Fatalf("read-only rank owner API: status=%d body=%s", resp.Code, resp.Body.String())
 	}
 	if !reflect.DeepEqual(read(run.ID).Directions, v.Directions) {
@@ -260,6 +268,7 @@ func testCoordinatedPathMTLS(t *testing.T, ctx context.Context, s *controller.St
 			t.Fatal("ranking launched or left an operation", e, len(out))
 		}
 	}
+	t.Log("PATH_SELECTION_NATIVE_MTLS_PASS explicit active/primary, shared nodes, alternate attachments, missing candidate, no new effects")
 	t.Logf("PATH_RANK_NATIVE_MTLS_PASS baseline=%s repeats=%d alternate=%s missing=%s; both native directions, exact retained independent measurements, no traffic or new jobs from ranking", rank.Candidates[0].State, len(rank.Candidates[0].Samples), rank.Candidates[1].State, rank.Candidates[2].Samples[0].State)
 
 	// Cancel a run before admission. No child process may start.
@@ -328,6 +337,9 @@ func testCoordinatedPathMTLS(t *testing.T, ctx context.Context, s *controller.St
 	revoked, err := s.RankPaths(ctx, rankQuery)
 	if err != nil || revoked.Candidates[0].ParetoFront != nil || revoked.Candidates[0].Samples[0].Scope != "node_not_current" || revoked.Candidates[0].Samples[0].Directions[0].Receiver == nil {
 		t.Fatal("revoked scope ranked or erased evidence", revoked, err)
+	}
+	if revoked.Review == nil || len(revoked.Review.RecheckCandidates) != 0 || revoked.Review.State != "active_evidence_unqualified" {
+		t.Fatal("revoked scope suggested alternative", revoked.Review)
 	}
 	t.Log("PATH_RANK_REVOKED_SCOPE_PASS")
 	t.Log("COORDINATED_PATH_MTLS_NATIVE_PASS reciprocal UDP/TCP, one concurrency slot, exact readiness, actual independent reports, lost ACK, cancellation and management continuity")

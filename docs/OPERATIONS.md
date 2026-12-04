@@ -578,6 +578,39 @@ appropriate existing observation sources; they are not inferred from
 throughput. No change to Web interactions, no automatic repair, route
 selection or failover follows from this result.
 
+### Assisted active/primary and alternative review
+
+The same `path-rank` request optionally accepts
+`"selection_review": {"active_id": "current", "primary_id": "alternative"}`.
+Both IDs must name groups in the request; they may be equal. These are
+operator-declared roles, not observed active FIB state or a durable
+policy. The reference run is separate: when a selected active run is
+unqualified, an explicitly selected comparable reference may still
+qualify alternative groups. No implicit baseline replacement.
+
+The nested `selection_review` reports complete retained pair versus
+directional-only evidence, each candidate's objective comparison with
+the active group (dominates, dominated, tradeoff, equal or unknown),
+declared attachment relationships per direction, shared node/resource
+dependencies (including the same resource at a different revision),
+and alternatives for independent requalification. Identical declared
+attachments are not distinct standbys merely because plan IDs,
+throughput values or resource revisions differ. Missing or inconsistent
+selected intent stays unknown. A differing attachment or an empty
+shared-dependency list is not proof of independent failure domains.
+Both directions must be qualified from complete retained pairs for a
+pair-level alternative review; this does not restrict directional
+ranking or manual path use.
+
+Primary recheck guidance distinguishes an unqualified primary, a
+declared active primary, equality/dominance, tradeoffs and a dominated
+primary. A slower otherwise qualified alternative may still be useful
+during failure; no fixed failover threshold or tie breaker is added.
+Recheck active, primary and alternatives independently, including
+shared dependencies and actual application transfer. The result does
+not provision a standby, switch a route, assert a present outage,
+authorize an effect or execute automatic failover/failback.
+
 ### Opt-in scheduled path qualification
 
 From the signed workload review, save a **paused** schedule or explicitly
@@ -723,7 +756,29 @@ association coverage (`both`). With no selected configurations the
 historical behavior is unchanged. The Doctor's runtime, management,
 native diagnosis and selected-probe reads preserve independent snapshot
 boundaries; the nested configured-health set is coherent within itself.
-No action/repair plan is admitted by this diagnostic report.
+The additive `RecoveryPlan` is an assisted, read-only cause-specific
+plan. Its steps carry references to the exact qualified local observation
+or selected configured probe where applicable. Management loss,
+historical/absent selected records, recorded local authority,
+unqualified runtime, missing STL interface, administrative/operational
+state, Backhaul configuration/process/listener issues, and scoped
+DNS/TLS/application/response evidence remain separate. Native absent
+STL and exact-config stopped Backhaul cases can suggest reviewing the
+existing owned `ensure` operation after native inspection and authority,
+ownership, claims, revision and unresolved-effect checks. A present
+but down STL interface may already pass the current exact readback;
+ordinary ensure is not a universal repair. Conflicting or missing
+listeners are not reasons to restart blindly. Local authority or
+unqualified management contact does not suggest a remote effect.
+Only explicitly selected qualified configured probes contribute
+response-specific steps; historical association pages do not become
+active recovery evidence. Mixed responses and local faults require
+scope/acquisition/traversal reconciliation, not a tunnel-wide verdict.
+Post-change verification separates local components from peer,
+application and both selected payload directions. The plan is not an
+operation preview, reservation or authorization; admission is always
+`not_attempted`. No change to the existing Web interaction or operation
+queue, no automatic repair or route switch.
 
 Incident reconciliation is explicit historical evaluation, not live alert
 delivery. Supply `policy` (ID, Revision and Threshold), positive

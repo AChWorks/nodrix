@@ -24,6 +24,7 @@ type PathRankingQuery struct {
 	Constraints          []PathRankingConstraint `json:"constraints,omitempty"`
 	ReceiptMaxAgeSeconds *float64                `json:"receipt_max_age_seconds,omitempty"`
 	MinimumSamples       uint                    `json:"minimum_samples,omitempty"`
+	Review               *PathSelectionQuery     `json:"selection_review,omitempty"`
 }
 
 type PathRankingSelection struct {
@@ -96,6 +97,7 @@ type PathRankingResult struct {
 	State                string                  `json:"state"`
 	Candidates           []PathRankingCandidate  `json:"candidates"`
 	Limitations          []string                `json:"limitations"`
+	Review               *PathSelectionReview    `json:"selection_review,omitempty"`
 }
 
 func rankFinite(n float64) bool { return n >= 0 && !math.IsInf(n, 0) && !math.IsNaN(n) }
@@ -121,6 +123,9 @@ func (q PathRankingQuery) Validate() error {
 			}
 			runs[id] = true
 		}
+	}
+	if q.Review != nil && (!ids[q.Review.ActiveID] || !ids[q.Review.PrimaryID]) {
+		return errors.New("selection review requires an explicitly selected active and primary candidate")
 	}
 	if !runs[q.ReferenceRunID] {
 		return errors.New("reference run must belong to a selected candidate")
@@ -535,6 +540,10 @@ func rankRetainedPaths(q PathRankingQuery, reads map[string]pathRankingRead, at 
 		}
 		c.ParetoFront = &front
 		out.State = "advisory_frontier"
+	}
+	if q.Review != nil {
+		review := reviewPathSelection(*q.Review, out)
+		out.Review = &review
 	}
 	return out
 }
