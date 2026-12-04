@@ -29,7 +29,7 @@ func TestSTLPathOfficialGuest(t *testing.T) {
 		t.Fatal("exact lab guest required")
 	}
 	dir := os.Getenv("NODRIX_TEST_STL_GUEST_DIR")
-	if filepath.Dir(dir) != "/var/tmp" || !strings.HasPrefix(filepath.Base(dir), "nodrix-stl140-") {
+	if filepath.Dir(dir) != "/var/lib/nodrix" || !strings.HasPrefix(filepath.Base(dir), "nodrix-stl140-") {
 		t.Fatal("private lab fixture required")
 	}
 	st, err := os.Lstat(dir)
