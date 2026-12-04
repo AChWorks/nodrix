@@ -57,6 +57,17 @@ func (s *Store) registerOperationalReads(m *http.ServeMux, timeout time.Duration
 		localapi.JSON(w, http.StatusAccepted, map[string]string{"id": in.ID})
 	})
 
+	m.HandleFunc("POST /v1/route-plans/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		v, err := s.CancelRoutePlan(ctx, r.PathValue("id"), localapi.Actor(r.Context()))
+		if err != nil {
+			s.sendError(w, r, err)
+			return
+		}
+		localapi.JSON(w, http.StatusOK, v)
+	})
+
 	for _, x := range []struct {
 		path, kind string
 		read       func(context.Context, BrowseQuery) (any, error)

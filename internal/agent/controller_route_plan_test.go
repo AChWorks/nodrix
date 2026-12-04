@@ -217,5 +217,122 @@ func testRoutePlanMTLS(t *testing.T, ctx context.Context, s *controller.Store, a
 	if old.IntentState != "changed_or_unverified" {
 		t.Fatal("old selection was promoted to current intent")
 	}
+	// Two independently reviewed plans for the same scope can race. The
+	// existing node writer transaction must admit exactly one group.
+	first := prepare("route-pair-cancel-first", directions)
+	second := prepare("route-pair-cancel-second", directions)
+	type result struct {
+		v   controller.RoutePlanView
+		err error
+	}
+	results := make(chan result, 2)
+	for _, v := range []controller.RoutePlanView{first, second} {
+		go func(v controller.RoutePlanView) {
+			results <- result{v, s.SubmitRoutePlan(ctx, controller.RoutePlanSubmission{ID: v.Plan.ID, PreparationSHA256: v.PreparationSHA256}, actors)}
+		}(v)
+	}
+	x, y := <-results, <-results
+	if x.err != nil {
+		x, y = y, x
+	}
+	if x.err != nil || !errors.Is(y.err, controller.ErrConflict) {
+		t.Fatal("competing group admitted or wrong failure", x.err, y.err)
+	}
+	// Cancellation before submission retires even a previously verified review.
+	canceledPrep, err := s.CancelRoutePlan(ctx, y.v.Plan.ID, actors)
+	must(err)
+	if !canceledPrep.CancellationRequested || canceledPrep.PreparationSHA256 != y.v.PreparationSHA256 || canceledPrep.EffectResolution != "not_admitted" {
+		t.Fatal("cancel preparation lost review identity", canceledPrep.State, canceledPrep.EffectResolution)
+	}
+	if err = s.SubmitRoutePlan(ctx, controller.RoutePlanSubmission{ID: y.v.Plan.ID, PreparationSHA256: y.v.PreparationSHA256}, actors); !errors.Is(err, controller.ErrConflict) {
+		t.Fatal("canceled plan accepted", err)
+	}
+	// A loses the native acknowledgement *after* actual fixture removal.
+	// B's poll is committed but its reply is lost; no no-effect inference.
+	adapters[0].failRemove = true
+	cycle(a)
+	adapters[0].failRemove = false
+	v = read(x.v.Plan.ID, "partial_or_failed")
+	if v.EffectResolution != "pending_and_uncertain" || v.Effects[0].State != "uncertain" || v.Effects[1].State != "queued" {
+		t.Fatal("unresolved peer state conflated", v.EffectResolution)
+	}
+	poll := protocol.PollRequest{Version: protocol.Version, Node: b.id, Epoch: b.j.epoch, WriterGeneration: b.j.writerGeneration, ConfiguredAdapters: []string{"route"}, RouteTransition: true, RouteCancellation: true}
+	delivered, err := s.Poll(ctx, b.id, poll)
+	must(err)
+	if len(delivered.Commands) != 1 || delivered.Commands[0].ID != v.Effects[1].Command.ID {
+		t.Fatal("expected exact B command in lost reply")
+	}
+	v = read(x.v.Plan.ID, "partial_or_failed")
+	if v.Effects[1].State != "dispatched" {
+		t.Fatal("lost poll was not retained")
+	}
+	// The scope remains owned even on the non-uncertain peer. Reconciliation
+	// is not a competing change and remains available.
+	competing := cmd("blocked-guard-change", "remove", directions[1].Standby, directions[1].StandbyFence)
+	competing.Node = b.id
+	if err = s.Enqueue(ctx, competing, actors); !errors.Is(err, controller.ErrConflict) {
+		t.Fatal("competing route mutation admitted", err)
+	}
+	if _, err = s.CancelRoutePlan(ctx, x.v.Plan.ID, "wrong-actor"); !errors.Is(err, controller.ErrConflict) {
+		t.Fatal("foreign actor canceled plan", err)
+	}
+	v, err = s.CancelRoutePlan(ctx, x.v.Plan.ID, actors)
+	must(err)
+	if !v.CancellationRequested || v.EffectResolution != "pending_and_uncertain" || !v.Effects[1].CancelRequested {
+		t.Fatal("cancellation fabricated completion", v.EffectResolution)
+	}
+	// Old capable-of-switch but incapable-of-cancel Agent cannot receive a
+	// still-dispatchable canceled switch; ordinary independent jobs proceed.
+	poll.RouteCancellation = false
+	other := fixtureBinding("unrelated-scope", "lnk_33333333333333333333333333333333", 50)
+	other.Route.Source = "192.0.2.56"
+	other.Route.Destination = "192.0.2.57"
+	independent := cmd("independent-destination", "ensure", other, 0)
+	independent.Node = b.id
+	must(s.Enqueue(ctx, independent, actors))
+	delivered, err = s.Poll(ctx, b.id, poll)
+	must(err)
+	if len(delivered.Commands) != 1 || delivered.Commands[0].ID != independent.ID {
+		t.Fatal("legacy cancel deferral blocks unrelated operation or dispatches canceled effect")
+	}
+	// Disconnect/reopen both journals. Exact cancellation must be durable,
+	// and an already admitted uncertain native outcome cannot be canceled away.
+	a.reopen(t, ctx)
+	b.reopen(t, ctx)
+	cycle(b)
+	v = read(x.v.Plan.ID, "partial_or_failed")
+	if v.EffectResolution != "uncertain" || v.Effects[1].State != "rejected" || !adapters[1].state[directions[1].Primary.Key()] || !adapters[1].state[other.Key()] {
+		t.Fatal("cancellation performed native effect or blocked independent scope", v.EffectResolution)
+	}
+	// Replaying a delayed old poll cannot launch the canceled child.
+	prior, err := b.j.Execute(ctx, v.Effects[1].Command, "remote", nil)
+	must(err)
+	if prior.State != "rejected" || !prior.Equal(*v.Effects[1].Receipt) || !adapters[1].state[directions[1].Primary.Key()] {
+		t.Fatal("delayed canceled command replay mutated state")
+	}
+	if err = s.Enqueue(ctx, competing, actors); !errors.Is(err, controller.ErrConflict) {
+		t.Fatal("uncertain peer did not retain effect ownership", err)
+	}
+	reconcile := cmd("coordinated-exact-reconcile", "reconcile", directions[0].Primary, directions[0].Fence)
+	reconcile.Node = a.id
+	must(s.Enqueue(ctx, reconcile, actors))
+	cycle(a)
+	v = read(x.v.Plan.ID, "partial_or_failed")
+	if v.EffectResolution != "resolved" || v.Effects[0].State != "verified" || v.Effects[0].Receipt.RouteTransition != nil {
+		t.Fatal("reconciliation invented FIB or failed to retire ownership", v.EffectResolution)
+	}
+	// The reviewed canceled competing plan must remain retired after release.
+	if err = s.SubmitRoutePlan(ctx, controller.RoutePlanSubmission{ID: y.v.Plan.ID, PreparationSHA256: y.v.PreparationSHA256}, actors); !errors.Is(err, controller.ErrConflict) {
+		t.Fatal("canceled preparation resurrected", err)
+	}
+	// Fresh explicit rollback after exact outcome recovery.
+	v = prepare("route-pair-cancel-recovered", []controller.RoutePlanDirection{restore})
+	submit(v)
+	cycle(a)
+	v = read(v.Plan.ID, "local_selection_verified")
+	if v.EffectResolution != "resolved" || !adapters[0].state[directions[0].Primary.Key()] || !adapters[1].state[directions[1].Primary.Key()] {
+		t.Fatal("safe resumption/failback failed")
+	}
+	t.Log("ROUTE_PLAN_EFFECT_RECOVERY_PASS concurrent admission, partition/lost poll, exact cancellation, old-peer deferral, replay after reopen, uncertainty retention, independent route and explicit recovery")
 	t.Log("ROUTE_PLAN_PG_MTLS_PASS atomic preparation/effect admission, legacy deferral, lost ACK, partial peer failure, explicit single-direction rollback and reciprocal failback")
 }

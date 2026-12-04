@@ -68,16 +68,18 @@ type RoutePlanChild struct {
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 }
 type RoutePlanView struct {
-	IntentState       string           `json:"current_retained_intent"`
-	Limitations       []string         `json:"limitations"`
-	Plan              RoutePlan        `json:"plan"`
-	Preparation       []RoutePlanChild `json:"preparation"`
-	Effects           []RoutePlanChild `json:"effects"`
-	PreparationSHA256 string           `json:"preparation_sha256,omitempty"`
-	State             string           `json:"state"`
-	WriterState       string           `json:"writer_state"`
-	PayloadState      string           `json:"payload_state"`
-	Verification      *PathRunView     `json:"verification,omitempty"`
+	IntentState           string           `json:"current_retained_intent"`
+	Limitations           []string         `json:"limitations"`
+	Plan                  RoutePlan        `json:"plan"`
+	Preparation           []RoutePlanChild `json:"preparation"`
+	Effects               []RoutePlanChild `json:"effects"`
+	PreparationSHA256     string           `json:"preparation_sha256,omitempty"`
+	State                 string           `json:"state"`
+	WriterState           string           `json:"writer_state"`
+	PayloadState          string           `json:"payload_state"`
+	Verification          *PathRunView     `json:"verification,omitempty"`
+	CancellationRequested bool             `json:"cancellation_requested"`
+	EffectResolution      string           `json:"effect_resolution"`
 }
 type RoutePlanSubmission struct {
 	ID                string `json:"id"`
@@ -126,7 +128,7 @@ func (s *Store) PrepareRoutePlan(ctx context.Context, p RoutePlan, actor string)
 // Read both phases from one snapshot. Group identity and membership are
 // derived from immutable child commands, never inferred from job counts.
 func (s *Store) readRoutePlan(ctx context.Context, tx pgx.Tx, id string) (RoutePlanView, error) {
-	out := RoutePlanView{Plan: RoutePlan{ID: id}, State: "preparing", WriterState: "current", PayloadState: "unmeasured", IntentState: "not_checked", Limitations: []string{"native FIB evidence is scoped to the observed local source/UID, not current liveness or arbitrary flows", "payload verification is a selected historical workload, not uninterrupted traversal, independent failure domains or session survival", "admission is atomic in Controller; effects across nodes are not atomic; explicitly reconcile partial or unknown outcomes"}, Preparation: []RoutePlanChild{}, Effects: []RoutePlanChild{}}
+	out := RoutePlanView{Plan: RoutePlan{ID: id}, State: "preparing", WriterState: "current", PayloadState: "unmeasured", EffectResolution: "not_admitted", IntentState: "not_checked", Limitations: []string{"native FIB evidence is scoped to the observed local source/UID, not current liveness or arbitrary flows", "payload verification is a selected historical workload, not uninterrupted traversal, independent failure domains or session survival", "admission is atomic in Controller; effects across nodes are not atomic; explicitly reconcile partial or unknown outcomes"}, Preparation: []RoutePlanChild{}, Effects: []RoutePlanChild{}}
 	if !protocol.ValidID(id) {
 		return out, diagnostic.Known("route.plan.read", "validation", errors.New("valid route plan ID required"))
 	}
@@ -185,6 +187,7 @@ func (s *Store) readRoutePlan(ctx context.Context, tx pgx.Tx, id string) (RouteP
 	prepFailed := false
 	for i, j := range out.Preparation {
 		c := j.Command
+		out.CancellationRequested = out.CancellationRequested || j.CancelRequested
 		if i == 0 {
 			actor, epoch, writer = c.Actor, c.Epoch, c.WriterGeneration
 		}
@@ -198,7 +201,11 @@ func (s *Store) readRoutePlan(ctx context.Context, tx pgx.Tx, id string) (RouteP
 		out.State = "preparation_failed"
 	}
 	if prepared {
-		raw, _ := json.Marshal(out.Preparation)
+		immutable := slices.Clone(out.Preparation)
+		for i := range immutable {
+			immutable[i].CancelRequested = false
+		}
+		raw, _ := json.Marshal(immutable)
 		out.PreparationSHA256 = protocol.Digest(raw)
 		out.State = "prepared"
 	}
@@ -208,7 +215,7 @@ func (s *Store) readRoutePlan(ctx context.Context, tx pgx.Tx, id string) (RouteP
 	if !prepared || len(out.Effects) != len(out.Preparation) {
 		return out, errors.New("incomplete coordinated effect admission")
 	}
-	all, local, failed := true, true, false
+	all, local, failed, pending, uncertain := true, true, false, false, false
 	for i, j := range out.Effects {
 		p := out.Preparation[i]
 		if !protocol.MatchRoutePreparation(j.Command, p.Command, *p.Receipt, "remote") {
@@ -217,8 +224,20 @@ func (s *Store) readRoutePlan(ctx context.Context, tx pgx.Tx, id string) (RouteP
 		all = all && j.State == "verified"
 		local = local && j.State == "verified" && j.Receipt != nil && j.Receipt.RouteTransition != nil && j.Receipt.RouteTransition.Selected != "unverified"
 		failed = failed || j.State == "rejected" || j.State == "uncertain"
+		pending = pending || j.State == "queued" || j.State == "dispatched"
+		uncertain = uncertain || j.State == "uncertain"
 	}
 	out.State = "switching"
+	switch {
+	case pending && uncertain:
+		out.EffectResolution = "pending_and_uncertain"
+	case pending:
+		out.EffectResolution = "pending"
+	case uncertain:
+		out.EffectResolution = "uncertain"
+	default:
+		out.EffectResolution = "resolved"
+	}
 	if failed {
 		out.State = "partial_or_failed"
 	}
@@ -253,6 +272,14 @@ func (s *Store) SubmitRoutePlan(ctx context.Context, in RoutePlanSubmission, act
 	if len(v.Effects) > 0 {
 		return tx.Commit(ctx)
 	}
+	if v.CancellationRequested {
+		return routePlanConflict("route.plan.canceled")
+	}
+	for _, p := range v.Preparation {
+		if err = s.lockActiveNode(ctx, tx, p.Command.Node); err != nil {
+			return err
+		}
+	}
 	for _, p := range v.Preparation {
 		c := p.Command
 		t := *c.RouteTransition
@@ -265,15 +292,58 @@ func (s *Store) SubmitRoutePlan(ctx context.Context, in RoutePlanSubmission, act
 		if c.Validate() != nil {
 			return routePlanConflict("route.plan.effect")
 		}
-		if err = s.lockActiveNode(ctx, tx, c.Node); err != nil {
-			return err
-		}
 		raw, _ := json.Marshal(c)
 		if err = s.enqueueCommandTx(ctx, tx, c, raw); err != nil {
 			return err
 		}
 	}
 	return tx.Commit(ctx)
+}
+
+// CancelRoutePlan records intent, never a fabricated receipt. A prior
+// admitted effect can still complete; its exact receipt and any uncertain
+// native outcome remain authoritative. Cancellation retires preparation
+// even if it already finished, so it cannot authorize a later submission.
+func (s *Store) CancelRoutePlan(ctx context.Context, id, actor string) (RoutePlanView, error) {
+	if !protocol.ValidID(id) {
+		return RoutePlanView{}, diagnostic.Known("route.plan.cancel", "validation", errors.New("valid route plan ID required"))
+	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return RoutePlanView{}, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "nodrix:route-plan:"+id); err != nil {
+		return RoutePlanView{}, err
+	}
+	v, err := s.readRoutePlan(ctx, tx, id)
+	if err != nil {
+		return v, err
+	}
+	if v.WriterState != "current" || v.Preparation[0].Command.Actor != actor {
+		return v, routePlanConflict("route.plan.cancel.identity")
+	}
+	if len(v.Effects) > 0 && v.EffectResolution == "resolved" {
+		return v, tx.Commit(ctx)
+	}
+	// Lock existing active writer identity, not the remote node: an unavailable
+	// peer does not prevent recording cancellation. Poll may already have
+	// delivered a command, so no state is advanced here.
+	var current bool
+	if err = tx.QueryRow(ctx, "SELECT writer_generation=$1 FROM controller_identity WHERE singleton FOR SHARE", s.writerGeneration).Scan(&current); err != nil {
+		return v, err
+	}
+	if !current {
+		return v, routePlanConflict("route.plan.cancel.writer")
+	}
+	_, err = tx.Exec(ctx, `UPDATE jobs SET cancel_requested=true WHERE command->'route_transition'->>'plan_id'=$1 AND coalesce(command->>'writer_generation','')=$2 AND (command->>'action'='route_prepare' OR (command->>'action'='route_switch' AND state IN ('queued','dispatched')))`, id, s.writerGeneration)
+	if err != nil {
+		return v, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return v, err
+	}
+	return s.ReadRoutePlan(ctx, id, "")
 }
 
 func (s *Store) ReadRoutePlan(ctx context.Context, id, runID string) (RoutePlanView, error) {

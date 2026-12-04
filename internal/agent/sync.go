@@ -47,6 +47,7 @@ type Syncer struct {
 	peerPathService                bool
 	peerNativeRepair               bool
 	peerRouteTransition            bool
+	peerRouteCancellation          bool
 	repairCommandDeferred          bool
 	routeTransitionDeferred        bool
 	catalogReady                   chan probeCatalogTicket
@@ -218,6 +219,7 @@ func (s *Syncer) session(ctx context.Context) error {
 	s.peerPathService = v.PathWorkload && v.PathService
 	s.peerNativeRepair = v.NativeRepair
 	s.peerRouteTransition = v.RouteTransition
+	s.peerRouteCancellation = v.RouteTransition && v.RouteCancellation
 	return nil
 }
 func (s *Syncer) flush(ctx context.Context) error {
@@ -286,6 +288,7 @@ func (s *Syncer) cycle(ctx context.Context) error {
 	report.PathService = s.peerPathService
 	report.NativeRepair = s.peerNativeRepair
 	report.RouteTransition = s.peerRouteTransition
+	report.RouteCancellation = s.peerRouteCancellation
 	if report.PathWorkload {
 		report.PathReady = s.pathReadiness()
 	}
@@ -310,6 +313,9 @@ func (s *Syncer) cycle(ctx context.Context) error {
 	var wg sync.WaitGroup
 	canceled := make(map[string]bool, len(p.CancelMeasurements))
 	for _, id := range p.CancelMeasurements {
+		canceled[id] = true
+	}
+	for _, id := range p.CancelRouteTransitions {
 		canceled[id] = true
 	}
 	deferredNative, deferredRepair, deferredRoute := false, false, false
@@ -359,7 +365,7 @@ func (s *Syncer) cycle(ctx context.Context) error {
 			defer func() { <-sem }()
 			op, cancel := context.WithTimeout(ctx, s.c.EffectTimeout)
 			defer cancel()
-			r, e := s.j.Execute(op, c, "remote", nil)
+			r, e := s.j.execute(op, c, "remote", nil, false, c.IsRouteTransition() && canceled[c.ID])
 			if e != nil {
 				slog.Error("remote operation journal failure", "operation", c.ID, "resource", c.Resource.Key(), "error", e.Error())
 				return

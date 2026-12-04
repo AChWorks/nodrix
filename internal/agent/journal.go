@@ -415,13 +415,13 @@ func sameSpec(raw []byte, v protocol.Resource) bool {
 	return string(a) == string(b)
 }
 func (j *Journal) Execute(ctx context.Context, c protocol.Command, source string, authorize func(protocol.Command) error) (protocol.Receipt, error) {
-	return j.execute(ctx, c, source, authorize, false)
+	return j.execute(ctx, c, source, authorize, false, false)
 }
 
 // Boot restoration is an internal, explicitly enabled local policy. It can
 // repair the exact verified managed network specification at its current
 // fence without taking over central authority. No API caller can set it.
-func (j *Journal) execute(ctx context.Context, c protocol.Command, source string, authorize func(protocol.Command) error, bootRestore bool) (protocol.Receipt, error) {
+func (j *Journal) execute(ctx context.Context, c protocol.Command, source string, authorize func(protocol.Command) error, bootRestore, cancelRoute bool) (protocol.Receipt, error) {
 	var empty protocol.Receipt
 	if c.Node != j.node || c.Epoch != j.epoch || c.Validate() != nil || (source != "local" && source != "remote") {
 		return empty, errors.New("invalid or foreign command envelope")
@@ -438,6 +438,9 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	}
 	if c.Action == "measure" && !bootRestore {
 		return j.executeMeasurement(ctx, c, source, authorize, false)
+	}
+	if cancelRoute && source == "remote" && c.IsRouteTransition() {
+		ctx = context.WithoutCancel(ctx)
 	}
 	a, adapterErr := j.adapters.For(c.Resource)
 	unlock := j.lockCommand(c)
@@ -485,6 +488,9 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	}
 	reject := func(detail string) (protocol.Receipt, error) {
 		return terminal(ctx, tx, c, source, s, "rejected", detail)
+	}
+	if cancelRoute && source == "remote" && c.IsRouteTransition() {
+		return reject("route transition canceled before local admission; no native effect attempted")
 	}
 	if c.Fence != s.Fence {
 		return reject("stale resource fence")

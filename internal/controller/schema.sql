@@ -175,3 +175,5 @@ CREATE TABLE IF NOT EXISTS alert_delivery_attempts (
 -- Group identity lives in immutable native transition jobs. No parallel queue.
 CREATE INDEX IF NOT EXISTS jobs_route_transition_plan ON jobs ((command->'route_transition'->>'plan_id'),seq)
  WHERE command->>'action' IN ('route_prepare','route_switch');
+CREATE INDEX IF NOT EXISTS jobs_route_effect_scope ON jobs(node,(command->'resource'->'route'->>'destination'))
+ WHERE resource LIKE 'route:%' AND command->>'action' IN ('ensure','adopt','remove','route_switch');

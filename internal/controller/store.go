@@ -166,7 +166,7 @@ func (s *Store) Join(ctx context.Context, cert string, j protocol.Join) (protoco
 	if tag.RowsAffected() != 1 {
 		return protocol.JoinResult{}, diagnostic.Known("join.admit", "denied", ErrDenied)
 	}
-	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, NativeRepair: true, RouteTransition: true}, nil
+	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, NativeRepair: true, RouteTransition: true, RouteCancellation: true}, nil
 }
 func (s *Store) Authenticate(ctx context.Context, cert string) (string, error) {
 	var node string
@@ -279,6 +279,11 @@ func (s *Store) enqueueCommandTx(ctx context.Context, tx pgx.Tx, c protocol.Comm
 			return e
 		}
 	}
+	if c.Resource.Route != nil && !c.ReadOnlyOperation() && c.Action != "reconcile" {
+		if e = checkCompetingRouteEffects(ctx, tx, c); e != nil {
+			return e
+		}
+	}
 	if c.IsRouteTransition() {
 		if e = checkRouteTransitionIntent(ctx, tx, c); e != nil {
 			return e
@@ -335,7 +340,7 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 	}
 	rows, e := tx.Query(ctx, `SELECT command,cancel_requested FROM jobs WHERE id IN (
  SELECT DISTINCT ON(resource) id FROM jobs WHERE node=$1 AND state IN ('queued','dispatched') AND command->>'action' NOT IN ('path_measure','path_service_measure') AND coalesce(command->>'writer_generation','')=$2 AND (resource NOT LIKE 'probe:%' OR $3) AND (command->>'action'<>'measure' OR resource LIKE 'probe:%' OR $4) AND (command->>'action'<>'repair' OR $5) AND (command->>'action' NOT IN ('route_prepare','route_switch') OR $6) ORDER BY resource,seq
- ) ORDER BY seq`, node, s.writerGeneration, report.ProbeControl, report.LinkDiagnosis, report.NativeRepair, report.RouteTransition)
+ ) AND (NOT cancel_requested OR command->>'action'<>'route_switch' OR $7) ORDER BY seq`, node, s.writerGeneration, report.ProbeControl, report.LinkDiagnosis, report.NativeRepair, report.RouteTransition, report.RouteCancellation)
 	if e != nil {
 		return result, diagnostic.Wrap("poll.read_commands", e)
 	}
@@ -349,6 +354,9 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 		result.Commands = append(result.Commands, c)
 		if canceled && c.Action == "measure" {
 			result.CancelMeasurements = append(result.CancelMeasurements, c.ID)
+		}
+		if canceled && c.IsRouteTransition() && report.RouteCancellation {
+			result.CancelRouteTransitions = append(result.CancelRouteTransitions, c.ID)
 		}
 	}
 	e = rows.Err()

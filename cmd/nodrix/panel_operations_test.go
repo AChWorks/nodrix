@@ -1104,6 +1104,42 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 		if v.State != "local_selection_verified" || v.IntentState != "current_effects_match" || v.PayloadState != "unmeasured" || len(v.Effects) != 1 {
 			t.Fatal("CLI conflated effect and payload", v)
 		}
+		// Cancel the fresh restore preparation before effect admission.
+		plan.ID = "cli-route-canceled"
+		plan.Directions[0].Mode = "restore"
+		input, err = json.Marshal(plan)
+		must(err)
+		run("route-plan-prepare", input)
+		got = pollRoute()
+		if len(got.Commands) != 1 || got.Commands[0].Action != protocol.RoutePrepareAction {
+			t.Fatal("cancel fixture preparation not dispatched", got)
+		}
+		c = got.Commands[0]
+		r = protocol.NewReceipt(c, "verified", "synthetic restore preparation")
+		r.Observed = "absent"
+		r.RouteTransition = &protocol.RouteTransitionResult{TargetRevision: protocol.Digest([]byte("retired")), GuardRevision: protocol.Digest([]byte("guard")), Selected: "guard", SelectedDevice: "ipip0"}
+		must(store.AcceptReceipt(ctx, repairNode, r))
+		v = readPlan()
+		reviewed := v.PreparationSHA256
+		for i := 0; i < 2; i++ {
+			b, err := exec.CommandContext(ctx, bin, "ops", "-socket", filepath.Join(root, "api.sock"), "-id", plan.ID, "route-plan-cancel").Output()
+			must(err)
+			must(json.Unmarshal(b, &v))
+			if !v.CancellationRequested || v.PreparationSHA256 != reviewed || v.EffectResolution != "not_admitted" {
+				t.Fatal("CLI cancel lost exact reviewed identity", v)
+			}
+		}
+		input, err = json.Marshal(controller.RoutePlanSubmission{ID: plan.ID, PreparationSHA256: reviewed})
+		must(err)
+		canceledSubmit := exec.CommandContext(ctx, bin, "ops", "-socket", filepath.Join(root, "api.sock"), "route-plan-submit")
+		canceledSubmit.Stdin = bytes.NewReader(input)
+		if output, err := canceledSubmit.CombinedOutput(); err == nil {
+			t.Fatal("CLI submitted canceled plan", string(output))
+		}
+		if len(pollRoute().Commands) != 0 {
+			t.Fatal("canceled review admitted effects")
+		}
+		t.Log("ROUTE_PLAN_CANCEL_OWNER_CLI_PASS actual owner socket, idempotent cancellation before effect, unchanged review identity and no dispatch")
 		t.Log("ROUTE_PLAN_OWNER_CLI_PASS actual owner socket, preparation/read/submit/replay, synthetic effect receipts and separate payload state")
 	}
 	if os.Getenv("NODRIX_OPS_BROWSER") == "1" {

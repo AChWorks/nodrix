@@ -202,6 +202,17 @@ Stage new path effects without retiring the working pair. Verify each end, the p
 
 Separate service identity/public endpoint from transport and internal path. Keep client config unchanged where possible, including cold/warm standby, per-flow steering/drain and compatible load balancing. Established-session survival requires real transport/socket/peer state and bidirectional reachability; a dead engine/process/node does not automatically migrate sessions. DNS/LB and movable public address require actual provider capability; caches/TTL and reconnect remain separate from route switch. Do not claim instant DNS or general TCP/UDP CDN support.
 
+The coordinated native route transition retains effect ownership through
+existing Controller jobs, grouped by immutable plan ID and overlapping
+node/destination and route slot identity. Under existing node writer locks,
+atomic group admission checks outstanding peer effects even after the local
+child finishes. Queued, dispatched and uncertain outcomes retain ownership;
+read-only preparation, explicit reconciliation and independent scopes remain
+available. Cancellation uses durable job intent and a negotiated poll
+capability, with exact Agent journal replay/no-admission rejection rather
+than a new queue or coordinator. No timeout substitutes for actual receipt
+or writer isolation; see the [operator contract](OPERATIONS.md).
+
 One decision owner per selection scope: native inner reconnect/failover groups stay engine-owned; NODRIX observes and escalates cross-link/engine/node/service decisions without competing repair loops. Manual and assisted default; explicit bounded automatic policies configurable by authorized operators with pin/maintenance, evidence freshness, hysteresis/cooldown/backoff, verification/failback and drain. No automatic unapproved topology/credential changes. All eligible paths fail: retain last safe state where appropriate, report actual degraded/down/unknown cause and actionable recovery rather than insecure silent fallback or endless restart. An explicitly authorized compatible alternative route/security profile may be chosen within policy or by a new operator plan; reachability failure alone does not authorize a weaker profile. Separate node/control, engine, link/carrier, destination, ingress and provider faults and common failure domains.
 
 ## 6. Evidence, discovery and policy

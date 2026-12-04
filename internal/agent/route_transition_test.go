@@ -212,3 +212,44 @@ func TestRouteTransitionManagedDependencyRevision(t *testing.T) {
 		t.Fatal("stale dependency removed primary")
 	}
 }
+
+func TestRouteCancellationPreservesJournalOutcome(t *testing.T) {
+	ctx := context.Background()
+	a := &routeTransitionFixture{routeFixtureEngine: routeFixtureEngine{state: map[string]bool{}}}
+	p := fixtureBinding("cancel-primary", "lnk_11111111111111111111111111111111", 20)
+	g := fixtureBinding("cancel-guard", "lnk_22222222222222222222222222222222", 100)
+	path := filepath.Join(t.TempDir(), "journal.db")
+	open := func() *Journal {
+		j, err := Open(ctx, path, "node-a", "epoch-a", engine.Registry{"route": a})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j
+	}
+	j := open()
+	defer func() { j.Close() }()
+	execute(t, j, cmd("cancel-create-primary", "ensure", p, 0), "remote", "verified")
+	execute(t, j, cmd("cancel-create-guard", "ensure", g, 0), "remote", "verified")
+	prepare := fixtureRouteTransition("cancel-prepare", "withdraw", p, g)
+	r := execute(t, j, prepare, "remote", "verified")
+	canceled := switchFromPreparation("cancel-switch", prepare, r)
+	receipt, err := j.execute(ctx, canceled, "remote", nil, false, true)
+	if err != nil || receipt.State != "rejected" || !a.state[p.Key()] || a.removes != 0 || receipt.ValidateFor(canceled, "remote") != nil {
+		t.Fatal(receipt, err)
+	}
+	j.Close()
+	j = open()
+	again := execute(t, j, canceled, "remote", "rejected")
+	if !again.Equal(receipt) || a.removes != 0 {
+		t.Fatal("canceled command resurrected")
+	}
+	active := switchFromPreparation("already-admitted", prepare, r)
+	a.failRemove = true
+	uncertain := execute(t, j, active, "remote", "uncertain")
+	j.Close()
+	j = open()
+	again, err = j.execute(ctx, active, "remote", nil, false, true)
+	if err != nil || !again.Equal(uncertain) || a.removes != 1 {
+		t.Fatal("cancel rewrote admitted outcome", again, err)
+	}
+}

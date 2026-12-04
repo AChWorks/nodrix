@@ -820,10 +820,36 @@ Old plans cannot silently resurrect retired primary routes on boot.
 The additive route_transition capability defers unsupported dispatch
 and receipt delivery during mixed-version management.
 
-Inspect each child on partial_or_failed, reconcile uncertain native
-effects through existing reconciliation, then prepare a new explicit
-single-direction rollback or reciprocal failback (mode restore) for the
-verified current state. Never assume that resubmitting an earlier plan
+Inspect each child on `partial_or_failed` or `switching` and its separate
+`effect_resolution`: `not_admitted`, `pending`, `uncertain`,
+`pending_and_uncertain` or `resolved`. A coordinated effect group owns
+its member destination scopes until every admitted child has a verified
+or rejected receipt. A competing route mutation, including a fresh
+rollback, cannot race an outstanding peer. Unrelated destinations and
+read-only preparation remain available. Reconcile uncertain native
+effects through existing reconciliation and explicitly cancel work that
+must no longer be attempted:
+
+```sh
+nodrix ops -socket /absolute/socket -id service-path-change-1 route-plan-cancel
+```
+
+Cancellation durably retires the selected review and requests cancellation
+of still-dispatchable children. It never manufactures a terminal receipt,
+reverts an applied effect or interrupts already admitted native mutation.
+A prior poll may already have delivered the command: an admitted result
+wins, and an uncertain result still requires exact reconciliation. The
+Agent records a rejected receipt only if its exact journal identity was
+not previously admitted; replay after restart cannot launch that retired
+command. A peer lacking the negotiated `route_cancellation` capability
+will not receive a canceled switch; it can finish earlier read-only
+preparation and independent work. A partition does not release scope
+ownership. Controller rollback to a version without this cancellation
+contract is not qualified while canceled effects are outstanding. Once
+all admitted children are resolved, prepare a fresh explicit
+single-direction rollback or reciprocal failback (mode restore) against
+verified current state. Reconciliation may verify native effect without
+qualifying FIB selection. Never assume that resubmitting an earlier plan
 retries its effect or that both peers changed. Local selection, current
 retained intent and payload_state are separate. An optional exact post-effect
 path-run ID qualifies only correlated positive receiver payload with matching

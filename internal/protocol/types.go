@@ -582,17 +582,18 @@ type Join struct {
 	Secret           string `json:"secret"`
 }
 type JoinResult struct {
-	WriterGeneration string `json:"writer_generation,omitempty"`
-	Version          int    `json:"version"`
-	Node             string `json:"node"`
-	Epoch            string `json:"epoch"`
-	ProbeControl     bool   `json:"probe_control,omitempty"`
-	ProbeCatalog     bool   `json:"probe_catalog,omitempty"`
-	LinkDiagnosis    bool   `json:"link_diagnosis,omitempty"`
-	PathWorkload     bool   `json:"path_workload,omitempty"`
-	PathService      bool   `json:"path_service,omitempty"`
-	NativeRepair     bool   `json:"native_repair,omitempty"`
-	RouteTransition  bool   `json:"route_transition,omitempty"`
+	WriterGeneration  string `json:"writer_generation,omitempty"`
+	Version           int    `json:"version"`
+	Node              string `json:"node"`
+	Epoch             string `json:"epoch"`
+	ProbeControl      bool   `json:"probe_control,omitempty"`
+	ProbeCatalog      bool   `json:"probe_catalog,omitempty"`
+	LinkDiagnosis     bool   `json:"link_diagnosis,omitempty"`
+	PathWorkload      bool   `json:"path_workload,omitempty"`
+	PathService       bool   `json:"path_service,omitempty"`
+	NativeRepair      bool   `json:"native_repair,omitempty"`
+	RouteTransition   bool   `json:"route_transition,omitempty"`
+	RouteCancellation bool   `json:"route_cancellation,omitempty"`
 }
 
 // PollRequest reports the configured adapter set, not engine health,
@@ -612,6 +613,7 @@ type PollRequest struct {
 	PathService        bool        `json:"path_service,omitempty"`
 	NativeRepair       bool        `json:"native_repair,omitempty"`
 	RouteTransition    bool        `json:"route_transition,omitempty"`
+	RouteCancellation  bool        `json:"route_cancellation,omitempty"`
 	PathReady          []PathReady `json:"path_ready,omitempty"`
 }
 
@@ -642,16 +644,17 @@ type NodeInventory struct {
 }
 
 type PollResult struct {
-	WriterGeneration     string                  `json:"writer_generation,omitempty"`
-	Version              int                     `json:"version"`
-	Epoch                string                  `json:"epoch"`
-	Commands             []Command               `json:"commands"`
-	CancelMeasurements   []string                `json:"cancel_measurements,omitempty"`
-	PathDispatch         map[string]PathDispatch `json:"path_dispatch,omitempty"`
-	ProbeCatalogSequence int64                   `json:"probe_catalog_sequence,omitempty"`
-	ProbeCatalogDigest   string                  `json:"probe_catalog_digest,omitempty"`
-	TelemetryKinds       []string                `json:"telemetry_kinds,omitempty"`
-	TelemetryFeatures    []string                `json:"telemetry_features,omitempty"`
+	WriterGeneration       string                  `json:"writer_generation,omitempty"`
+	Version                int                     `json:"version"`
+	Epoch                  string                  `json:"epoch"`
+	Commands               []Command               `json:"commands"`
+	CancelMeasurements     []string                `json:"cancel_measurements,omitempty"`
+	CancelRouteTransitions []string                `json:"cancel_route_transitions,omitempty"`
+	PathDispatch           map[string]PathDispatch `json:"path_dispatch,omitempty"`
+	ProbeCatalogSequence   int64                   `json:"probe_catalog_sequence,omitempty"`
+	ProbeCatalogDigest     string                  `json:"probe_catalog_digest,omitempty"`
+	TelemetryKinds         []string                `json:"telemetry_kinds,omitempty"`
+	TelemetryFeatures      []string                `json:"telemetry_features,omitempty"`
 	// Optional advisory causal anchor from this authenticated Controller.
 	// It is neither a credential nor a prerequisite for telemetry.
 	SourceAnchor SourceAnchor `json:"source_anchor,omitempty"`
