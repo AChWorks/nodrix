@@ -279,21 +279,45 @@ func dialEndpoint(v string) bool {
 }
 
 type Command struct {
-	WriterGeneration      string   `json:"writer_generation,omitempty"`
-	Version               int      `json:"version"`
-	ID                    string   `json:"id"`
-	Node                  string   `json:"node"`
-	Epoch                 string   `json:"epoch"`
-	Fence                 int64    `json:"fence"`
-	Actor                 string   `json:"actor"`
-	Action                string   `json:"action"`
-	Resource              Resource `json:"resource"`
-	PreviousProbeRevision string   `json:"previous_probe_revision,omitempty"`
+	WriterGeneration      string    `json:"writer_generation,omitempty"`
+	Version               int       `json:"version"`
+	ID                    string    `json:"id"`
+	Node                  string    `json:"node"`
+	Epoch                 string    `json:"epoch"`
+	Fence                 int64     `json:"fence"`
+	Actor                 string    `json:"actor"`
+	Action                string    `json:"action"`
+	Resource              Resource  `json:"resource"`
+	PreviousProbeRevision string    `json:"previous_probe_revision,omitempty"`
+	Path                  *PathTask `json:"path_workload,omitempty"`
+}
+
+// Distinct wire actions prevent a direct-only Controller from stripping
+// the optional translated service fields and dispatching different traffic.
+const PathDirectAction = "path_measure"
+const PathServiceAction = "path_service_measure"
+
+func (c Command) IsPathWorkload() bool {
+	return c.Action == PathDirectAction || c.Action == PathServiceAction
 }
 
 func (c Command) Validate() error {
 	if c.Version != Version || !ValidID(c.ID) || !ValidID(c.Node) || !ValidID(c.Epoch) || c.Fence < 0 || c.Actor == "" || !ValidWriterGeneration(c.WriterGeneration) {
 		return errors.New("invalid operation envelope")
+	}
+	if c.IsPathWorkload() {
+		if c.Path == nil || c.Path.Validate() != nil || c.Action != c.Path.Action() || c.ID != c.Path.OperationID() || c.Node != c.Path.Endpoint().Node || c.Fence != 0 || c.Resource != (Resource{}) || c.PreviousProbeRevision != "" {
+			return errors.New("invalid exact coordinated measurement command")
+		}
+		for _, d := range c.Path.Endpoint().Dependencies {
+			if d.Epoch != c.Epoch {
+				return errors.New("path dependency epoch mismatch")
+			}
+		}
+		return nil
+	}
+	if c.Path != nil {
+		return errors.New("path workload requires its typed action")
 	}
 	switch c.Action {
 	case "ensure", "adopt", "inspect", "remove", "takeover", "release", "reconcile", "measure":
@@ -333,6 +357,12 @@ func (c Command) ValidateSource(source string) error {
 	return nil
 }
 
+func (c Command) Scope() string {
+	if c.IsPathWorkload() && c.Path != nil {
+		return c.Path.Scope()
+	}
+	return c.Resource.Key()
+}
 func (c Command) Fingerprint() string { b, _ := json.Marshal(c); return Digest(b) }
 
 type Receipt struct {
@@ -352,35 +382,40 @@ type Receipt struct {
 	ProbeRevision  string                `json:"probe_revision,omitempty"`
 	ProbeResult    *ProbeAttempt         `json:"probe_result,omitempty"`
 	LinkDiagnosis  *LinkDiagnosisAttempt `json:"link_diagnosis,omitempty"`
+	PathResult     *PathAttempt          `json:"path_result,omitempty"`
 }
 
 func NewReceipt(c Command, state, detail string) Receipt {
-	return Receipt{Version: Version, ID: c.ID, Node: c.Node, Epoch: c.Epoch, Fence: c.Fence, CurrentFence: c.Fence, Fingerprint: c.Fingerprint(), Actor: c.Actor, Resource: c.Resource.Key(), State: state, Detail: detail}
+	return Receipt{Version: Version, ID: c.ID, Node: c.Node, Epoch: c.Epoch, Fence: c.Fence, CurrentFence: c.Fence, Fingerprint: c.Fingerprint(), Actor: c.Actor, Resource: c.Scope(), State: state, Detail: detail}
 }
 func (r Receipt) Match(c Command) bool {
-	return r.Version == Version && r.ID == c.ID && r.Node == c.Node && r.Epoch == c.Epoch && r.Fence == c.Fence && r.Fingerprint == c.Fingerprint() && r.Actor == c.Actor && r.Resource == c.Resource.Key()
+	return r.Version == Version && r.ID == c.ID && r.Node == c.Node && r.Epoch == c.Epoch && r.Fence == c.Fence && r.Fingerprint == c.Fingerprint() && r.Actor == c.Actor && r.Resource == c.Scope()
 }
 
 // Equal compares the same typed receipt across serialization/replay.
 func (r Receipt) Equal(other Receipt) bool {
 	a, b := r.ProbeResult, other.ProbeResult
 	x, y := r.LinkDiagnosis, other.LinkDiagnosis
+	p, q := r.PathResult, other.PathResult
+	r.PathResult, other.PathResult = nil, nil
 	r.ProbeResult, other.ProbeResult = nil, nil
 	r.LinkDiagnosis, other.LinkDiagnosis = nil, nil
 	if r != other {
 		return false
 	}
-	if a == nil && b == nil && x == nil && y == nil {
+	if a == nil && b == nil && x == nil && y == nil && p == nil && q == nil {
 		return true
 	}
 	left, le := json.Marshal(struct {
 		Probe *ProbeAttempt
 		Link  *LinkDiagnosisAttempt
-	}{a, x})
+		Path  *PathAttempt
+	}{a, x, p})
 	right, re := json.Marshal(struct {
 		Probe *ProbeAttempt
 		Link  *LinkDiagnosisAttempt
-	}{b, y})
+		Path  *PathAttempt
+	}{b, y, q})
 	return le == nil && re == nil && string(left) == string(right)
 }
 
@@ -415,6 +450,22 @@ func (r Receipt) ValidateFor(c Command, source string) error {
 	}
 	if e := c.ValidateSource(source); e != nil {
 		return e
+	}
+	if c.IsPathWorkload() {
+		if c.Path == nil || c.Validate() != nil || source != "remote" || r.CurrentFence != 0 || r.LocalAuthority || r.Observed != "" || r.ProbeRevision != "" || r.ProbeResult != nil || r.LinkDiagnosis != nil {
+			return errors.New("invalid coordinated measurement receipt scope")
+		}
+		if r.PathResult != nil {
+			if r.State != "verified" || r.PathResult.Validate(*c.Path) != nil {
+				return errors.New("invalid typed workload result")
+			}
+		} else if r.State == "verified" {
+			return errors.New("completed workload lacks attempt evidence")
+		}
+		return nil
+	}
+	if r.PathResult != nil {
+		return errors.New("unexpected workload receipt")
 	}
 	if r.ProbeRevision != "" && (c.Resource.Engine != "probe" || !ValidDigest(r.ProbeRevision)) {
 		return errors.New("invalid monitoring configuration revision")
@@ -492,28 +543,34 @@ type Join struct {
 	Secret           string `json:"secret"`
 }
 type JoinResult struct {
-	WriterGeneration string `json:"writer_generation,omitempty"`
-	Version          int    `json:"version"`
-	Node             string `json:"node"`
-	Epoch            string `json:"epoch"`
-	ProbeControl     bool   `json:"probe_control,omitempty"`
-	ProbeCatalog     bool   `json:"probe_catalog,omitempty"`
-	LinkDiagnosis    bool   `json:"link_diagnosis,omitempty"`
+	WriterGeneration    string `json:"writer_generation,omitempty"`
+	Version             int    `json:"version"`
+	Node                string `json:"node"`
+	Epoch               string `json:"epoch"`
+	ProbeControl        bool   `json:"probe_control,omitempty"`
+	ProbeCatalog        bool   `json:"probe_catalog,omitempty"`
+	LinkDiagnosis       bool   `json:"link_diagnosis,omitempty"`
+	PathWorkload        bool   `json:"path_workload,omitempty"`
+	PathService         bool   `json:"path_service,omitempty"`
+	PathSTLNativeReport bool   `json:"path_stl_native_report,omitempty"`
 }
 
 // PollRequest reports the configured adapter set, not engine health,
 // installed-version qualification, authorization or a compatibility promise.
 // An empty array is valid for a management-only node.
 type PollRequest struct {
-	WriterGeneration   string   `json:"writer_generation,omitempty"`
-	Version            int      `json:"version"`
-	Node               string   `json:"node"`
-	Epoch              string   `json:"epoch"`
-	ConfiguredAdapters []string `json:"configured_adapters"`
-	ProbeControl       bool     `json:"probe_control,omitempty"`
-	ProbeCatalog       bool     `json:"probe_catalog,omitempty"`
-	ProbeCatalogDigest string   `json:"probe_catalog_digest,omitempty"`
-	LinkDiagnosis      bool     `json:"link_diagnosis,omitempty"`
+	WriterGeneration   string      `json:"writer_generation,omitempty"`
+	Version            int         `json:"version"`
+	Node               string      `json:"node"`
+	Epoch              string      `json:"epoch"`
+	ConfiguredAdapters []string    `json:"configured_adapters"`
+	ProbeControl       bool        `json:"probe_control,omitempty"`
+	ProbeCatalog       bool        `json:"probe_catalog,omitempty"`
+	ProbeCatalogDigest string      `json:"probe_catalog_digest,omitempty"`
+	LinkDiagnosis      bool        `json:"link_diagnosis,omitempty"`
+	PathWorkload       bool        `json:"path_workload,omitempty"`
+	PathService        bool        `json:"path_service,omitempty"`
+	PathReady          []PathReady `json:"path_ready,omitempty"`
 }
 
 func (p PollRequest) Validate() error {
@@ -543,15 +600,16 @@ type NodeInventory struct {
 }
 
 type PollResult struct {
-	WriterGeneration     string    `json:"writer_generation,omitempty"`
-	Version              int       `json:"version"`
-	Epoch                string    `json:"epoch"`
-	Commands             []Command `json:"commands"`
-	CancelMeasurements   []string  `json:"cancel_measurements,omitempty"`
-	ProbeCatalogSequence int64     `json:"probe_catalog_sequence,omitempty"`
-	ProbeCatalogDigest   string    `json:"probe_catalog_digest,omitempty"`
-	TelemetryKinds       []string  `json:"telemetry_kinds,omitempty"`
-	TelemetryFeatures    []string  `json:"telemetry_features,omitempty"`
+	WriterGeneration     string                  `json:"writer_generation,omitempty"`
+	Version              int                     `json:"version"`
+	Epoch                string                  `json:"epoch"`
+	Commands             []Command               `json:"commands"`
+	CancelMeasurements   []string                `json:"cancel_measurements,omitempty"`
+	PathDispatch         map[string]PathDispatch `json:"path_dispatch,omitempty"`
+	ProbeCatalogSequence int64                   `json:"probe_catalog_sequence,omitempty"`
+	ProbeCatalogDigest   string                  `json:"probe_catalog_digest,omitempty"`
+	TelemetryKinds       []string                `json:"telemetry_kinds,omitempty"`
+	TelemetryFeatures    []string                `json:"telemetry_features,omitempty"`
 	// Optional advisory causal anchor from this authenticated Controller.
 	// It is neither a credential nor a prerequisite for telemetry.
 	SourceAnchor SourceAnchor `json:"source_anchor,omitempty"`

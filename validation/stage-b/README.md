@@ -592,3 +592,141 @@ native finite diagnostic probes. For the dedicated lab's direct
 JSON retained independently of the client. These opt-in tests do not
 qualify automatic distributed traffic generation, mixed-engine
 selection, automatic failover or production use.
+
+### Coordinated native workload qualification
+
+The existing `TestControllerAgentPostgresTLS` matrix has
+`coordinated_path_native` (set `NODRIX_TEST_NATIVE_PATH=1`) and an optional `coordinated_path_recovery`
+subtest. Use a fresh private PostgreSQL database whose name is
+`nodrix_stage_b_test` or starts with `nodrix_stage_b_test_`. The recovery
+fixture requires actual selected current/legacy Controller executables:
+`NODRIX_TEST_PATH_CONTROLLER`, `NODRIX_TEST_PATH_CONTROLLER_SHA256`,
+`NODRIX_TEST_PATH_LEGACY_CONTROLLER` and
+`NODRIX_TEST_PATH_LEGACY_CONTROLLER_SHA256`. Select a legacy commit
+predating coordinated workload support. Use native iperf3 and ss;
+the race fixture exercises actual Controller process stop/restart, management
+partition, SQLite reopen, old Controller deferral, ordinary independent
+management, compatible return and exact lost-ACK replay. It also exercises
+occupied foreign listener ownership, unexpected-source report rejection
+and receiver expiry. A real small configured receipt envelope rejects
+independently captured native reports with HTTP 413; the Agent retains
+their exact bytes, completes independent management and replays them
+after return to a compatible envelope. The fixture does not restart
+the installed Agent process or modify the installed lab.
+
+The `coordinated_path_schedule` subtest uses the same fresh private
+PostgreSQL and mTLS fixture and native UDP (enable
+`NODRIX_TEST_NATIVE_PATH=1`). It verifies atomic concurrent admission,
+actual receiver correlation, cadence, pause/resume, nominal per-run
+and cumulative reservation, unknown historical reservations and
+independent manual operations. The operational workspace fixture also
+exercises the signed bilingual schedule review, invalid draft recovery,
+paused save, duplicate rejection, actual loaded configuration-generation
+worker activation, reserved status and pause versus independent cancel.
+These are not installed-fleet scheduling or browser visual acceptance.
+
+The `coordinated_path_service` subtest additionally uses an exact
+existing Backhaul executable selected by `NODRIX_TEST_PATH_BACKHAUL`
+and `NODRIX_TEST_PATH_BACKHAUL_SHA256`, with
+`NODRIX_TEST_NATIVE_PATH=1`. It starts disposable Backhaul processes
+on isolated loopback endpoints with private per-test credentials.
+It exercises translated TCP in both directions, distinct connection
+and payload roles, same-run shared backend listener, multiple streams,
+independent payload digest comparison, capability deferral, ordinary
+management, lost ACK replay, cancellation and scheduled admission.
+For the direct-only Controller compatibility case, also select an
+independently built prior direct-path-only executable via
+`NODRIX_TEST_PATH_DIRECT_CONTROLLER` and
+`NODRIX_TEST_PATH_DIRECT_CONTROLLER_SHA256`. The distinct service wire
+action prevents accidental direct workload dispatch and preserves exact
+receipts while ordinary management continues.
+The same integration includes a small, bounded incomplete-header
+fixture on the actual backend listener, authenticated independent
+management on that Agent before connector admission, reclamation for
+the selected legitimate Backhaul streams, and cancellation of an
+incomplete connection. Unit tests additionally cover stale and
+duplicate identities (including pending handoff), foreign bind ownership,
+normal selected parallelism, scope shrink and sibling continuity,
+fragmented headers without pressure, expiry, shared descriptor-pressure
+observations, injected temporary Accept error recovery, active payload
+plus pending-header cancellation, buffered handoff, larger-than-buffer
+blocks and incomplete frame evidence. These use small local fixtures,
+not host exhaustion or altered host limits. This is not an installed
+two-host service upgrade or a general load/capacity qualification.
+
+For actual separate Controller and Agent executable lifecycle acceptance
+on one disposable host, reuse `installed-process.py --path-only`.
+With an independently built clean pre-path baseline executable and
+`--upgrade-from /absolute/baseline --baseline-sha256 SHA256`, the
+same private PostgreSQL/PKI/SQLite fixture uses a current Controller,
+one current Agent and one old Agent, then upgrades the old Agent.
+It observes native simultaneous TCP/UDP roles and ordinary management,
+actual Controller stop while workload processes run, exact local
+receipts and compatible replay after restarting both Agents, actual
+fixture Agent SIGKILL while an owned receiver listens, listener release,
+uncertain restart reconciliation and no repeat, and a native UDP
+size rejection without a fabricated throughput result. It captures
+native executor identity and local MTU observations in the receipts.
+This is not the installed two-guest service upgrade or a PMTU test.
+Use an unprivileged fixture worker with the existing Go, PostgreSQL,
+OpenSSL, iperf3 and ss prerequisites; no deployed service is touched.
+
+For distinct-host component qualification build the engine test binary
+with `go test -trimpath -c -o /private/test/engine.test ./internal/engine`.
+On each already authorized private node run the opt-in
+`TestNativePathLabRole` with `NODRIX_TEST_PATH_ROLE_DIR` pointing to a
+new private role directory containing `command.json`: an object with
+`Command` (the exact protocol.Command/path task derived from a shared
+PathRun) and `ReceiverProcess` (empty for the receiver; the receiver's
+actual token for the sender). The receiver publishes its `ready` file
+only after native owned-socket observation, and each role writes
+`attempt.json` once. Start the selected receiver first; respect the
+selected window, verify process termination/listener absence and
+independently retain exact command, readiness and attempt bytes and
+their source host/artifact hashes. To correlate a direction, collect
+both roles into a private directory as `sender/{command,attempt}.json`
+and `receiver/{command,attempt}.json`, set
+`NODRIX_TEST_PATH_CORRELATION_DIR` to that directory, and run
+`TestNativePathLabCorrelation`. This exercises the actual NODRIX native
+executor and decoder on distinct hosts, not the installed end-to-end
+Controller/Agent deployment, and does not prove cryptographic
+data-plane authentication or synchronized cross-host timing.
+
+For owner UI acceptance, use the isolated operational workspace fixture
+with `NODRIX_OPS_BROWSER=1`. It additionally generates real UDP, TCP and translated TCP relay
+loopback reports through PathRunner and admits them through the disposable
+PostgreSQL Store. `path-browser.mjs` is the managed Playwright scenario for
+list/form/direct results/translated results/comparison (60 combinations),
+EN/FA, light/dark, desktop/tablet/mobile,
+preview/confirm/cancel (direct and translated) and filtering. Run it against the emitted
+loopback URL, retain the actual browser observations and representative
+screenshots, then close the browser and signal the exact fixture marker.
+The scenario also exercises the signed schedule preview, paused save,
+activation, pause and independent cancellation, and local native/MTU
+provenance. For human-run acceptance on a dedicated test host, use two
+terminals under the same unprivileged fixture account and exact checkout:
+
+```sh
+# Terminal 1: wait for BROWSER_FIXTURE_READY url=... marker=...
+NODRIX_OPS_BROWSER=1 bash validation/stage-b/operational-workspace.sh
+```
+
+```sh
+# Terminal 2: substitute the exact printed URL and marker, and select
+# a new output directory. Use the existing installed Playwright module.
+node validation/stage-b/path-browser.mjs 'http://127.0.0.1:PORT' \
+  '/tmp/nodrix-ops-XXXXXXXX/browser-done' '/absolute/new-evidence-dir'
+```
+
+If Playwright is not resolved from the checkout, set
+`NODRIX_PLAYWRIGHT_MODULE` to the absolute installed module directory.
+The local entrypoint uses the existing browser runtime; it does not
+install a browser or package. It closes the browser and signals the
+marker on completion/failure, retains result.json and screenshots when
+successful, and returns nonzero on browser failure. Keep the printed
+fixture and browser output. `NODRIX_TEST_NATIVE_PATH=1` with the same
+operational fixture (without the browser flag) verifies populated
+native evidence and comparison templates in EN/FA, not rendering in a
+real browser. A successful fixture exit alone is not browser
+visual/interaction acceptance. No production or installed Controller
+state is touched.

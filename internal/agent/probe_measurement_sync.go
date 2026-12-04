@@ -3,13 +3,16 @@ package agent
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
 type activeMeasurement struct {
-	fingerprint string
-	cancel      context.CancelFunc
+	fingerprint         string
+	cancel              context.CancelFunc
+	runID, readyProcess string
+	deadline            time.Time
 }
 
 // Explicit jobs are admitted through the existing authenticated poll, not
@@ -31,7 +34,7 @@ func (s *Syncer) dispatchMeasurement(ctx context.Context, c protocol.Command, ca
 		s.measureMu.Unlock()
 		return
 	}
-	if !canceled && len(s.measurements) >= s.c.Parallelism {
+	if !canceled && !s.measurementSlotAvailable("") {
 		s.measureMu.Unlock()
 		return // remains a durable dispatched job; next poll may admit it
 	}
@@ -39,7 +42,7 @@ func (s *Syncer) dispatchMeasurement(ctx context.Context, c protocol.Command, ca
 		s.measurements = map[string]activeMeasurement{}
 	}
 	op, cancel := context.WithTimeout(ctx, s.c.EffectTimeout)
-	s.measurements[c.ID] = activeMeasurement{c.Fingerprint(), cancel}
+	s.measurements[c.ID] = activeMeasurement{fingerprint: c.Fingerprint(), cancel: cancel}
 	s.measureWG.Add(1)
 	s.measureMu.Unlock()
 	go func() {

@@ -88,24 +88,8 @@ func (e *pairEndpoint) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-type pairReceipt struct {
-	Type      string `json:"type"`
-	Run       string `json:"run"`
-	Direction string `json:"direction"`
-	Bytes     uint64 `json:"bytes"`
-	SHA256    string `json:"sha256"`
-	Elapsed   int64  `json:"elapsed_ns"`
-}
-type pairStream struct {
-	Event     string          `json:"event"`
-	Run       string          `json:"run"`
-	Direction string          `json:"direction"`
-	Role      string          `json:"local_role"`
-	Start     *int64          `json:"local_start_ns"`
-	End       *int64          `json:"local_end_ns"`
-	Receiver  pairReceipt     `json:"receiver"`
-	Progress  json.RawMessage `json:"receiver_progress"`
-}
+type pairReceipt = protocol.PairedPayloadReceipt
+type pairStream = protocol.PairedStreamCapture
 type pairReport struct {
 	Event    string       `json:"event"`
 	Error    string       `json:"error"`
@@ -117,11 +101,7 @@ type pairReport struct {
 }
 
 func validStream(s pairStream, run, direction, role string, count uint64) bool {
-	r := s.Receiver
-	return s.Run == run && s.Direction == direction && s.Role == role &&
-		s.Start != nil && s.End != nil && *s.Start >= 0 && *s.End > *s.Start && r.Type == "receiver" && r.Run == run &&
-		r.Direction == direction && r.Bytes == count && r.Elapsed > 0 && protocol.ValidDigest(r.SHA256) &&
-		(role != "receiver" || r.Elapsed == *s.End-*s.Start)
+	return s.Valid(run, direction, role, count)
 }
 func streamOverlap(a, b pairStream) int64 { return min(*a.End, *b.End) - max(*a.Start, *b.Start) }
 

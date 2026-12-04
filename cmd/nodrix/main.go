@@ -61,6 +61,7 @@ type controllerConfig struct {
 	RequestTimeout     duration        `json:"request_timeout"`
 	TelemetryRetention json.RawMessage `json:"telemetry_retention,omitempty"`
 	BackupSchedules    json.RawMessage `json:"backup_schedules,omitempty"`
+	PathSchedules      json.RawMessage `json:"path_schedules,omitempty"`
 	BackupDeliveries   json.RawMessage `json:"backup_deliveries,omitempty"`
 	BackupRetention    json.RawMessage `json:"backup_retention,omitempty"`
 }
@@ -88,24 +89,25 @@ type telemetryConfig struct {
 	ReachabilityKnown bool                   `json:"-"`
 }
 type agentConfig struct {
-	Node             string          `json:"node"`
-	Epoch            string          `json:"epoch"`
-	Journal          string          `json:"journal"`
-	Socket           string          `json:"socket"`
-	ControllerURL    string          `json:"controller_url"`
-	TLS              tlsFiles        `json:"tls"`
-	JoinFile         string          `json:"join_file"`
-	GrantFile        string          `json:"grant_file"`
-	RequestBytes     int64           `json:"request_bytes"`
-	RequestTimeout   duration        `json:"request_timeout"`
-	PollInterval     duration        `json:"poll_interval"`
-	EffectTimeout    duration        `json:"effect_timeout"`
-	Parallelism      int             `json:"parallelism"`
-	STL              *engine.STL     `json:"stl"`
-	RouteBindings    bool            `json:"route_bindings"`
-	LogicalAddressIP string          `json:"logical_address_ip"`
-	Backhaul         *backhaulConfig `json:"backhaul"`
-	Telemetry        json.RawMessage `json:"telemetry,omitempty"`
+	Node             string             `json:"node"`
+	Epoch            string             `json:"epoch"`
+	Journal          string             `json:"journal"`
+	Socket           string             `json:"socket"`
+	ControllerURL    string             `json:"controller_url"`
+	TLS              tlsFiles           `json:"tls"`
+	JoinFile         string             `json:"join_file"`
+	GrantFile        string             `json:"grant_file"`
+	RequestBytes     int64              `json:"request_bytes"`
+	RequestTimeout   duration           `json:"request_timeout"`
+	PollInterval     duration           `json:"poll_interval"`
+	EffectTimeout    duration           `json:"effect_timeout"`
+	Parallelism      int                `json:"parallelism"`
+	STL              *engine.STL        `json:"stl"`
+	RouteBindings    bool               `json:"route_bindings"`
+	LogicalAddressIP string             `json:"logical_address_ip"`
+	Backhaul         *backhaulConfig    `json:"backhaul"`
+	PathWorkload     *engine.PathRunner `json:"path_workload,omitempty"`
+	Telemetry        json.RawMessage    `json:"telemetry,omitempty"`
 }
 
 func openConfig(path string) (*os.File, error) {
@@ -460,7 +462,11 @@ func runAgent(ctx context.Context, path string) error {
 	} else {
 		t, tlsErr := tlsConfig(c.TLS, false)
 		if tlsErr == nil {
-			syncer, syncErr := agent.NewSyncer(j, agent.SyncConfig{URL: c.ControllerURL, JoinFile: c.JoinFile, TLS: t, RequestTimeout: time.Duration(c.RequestTimeout), PollInterval: time.Duration(c.PollInterval), EffectTimeout: time.Duration(c.EffectTimeout), Parallelism: c.Parallelism})
+			pathRunner := engine.PathRunner{}
+			if c.PathWorkload != nil {
+				pathRunner = *c.PathWorkload
+			}
+			syncer, syncErr := agent.NewSyncer(j, agent.SyncConfig{PathRunner: pathRunner, URL: c.ControllerURL, JoinFile: c.JoinFile, TLS: t, RequestTimeout: time.Duration(c.RequestTimeout), PollInterval: time.Duration(c.PollInterval), EffectTimeout: time.Duration(c.EffectTimeout), Parallelism: c.Parallelism})
 			if syncErr == nil {
 				syncWorker = syncer.Run
 				telemetrySync = syncer

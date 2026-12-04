@@ -94,6 +94,9 @@ func prepareControllerRestoreConfig(original []byte, directory string, binding c
 	c.BackupSchedules = binding.BackupSchedules
 	c.BackupDeliveries = binding.BackupDeliveries
 	c.BackupRetention = binding.BackupRetention
+	// Restoring a writer does not implicitly resume archived heavy traffic.
+	// The operator can explicitly configure path schedules on the new writer.
+	c.PathSchedules = nil
 	if binding.TLS == nil {
 		c.TLS.Cert = filepath.Join(directory, recovery.CertMember)
 		c.TLS.Key = filepath.Join(directory, recovery.KeyMember)

@@ -2,6 +2,7 @@ package evidence
 
 import (
 	"encoding/json"
+	"github.com/AChWorks/nodrix/internal/protocol"
 	"math"
 	"net/netip"
 	"os"
@@ -443,4 +444,65 @@ func TestNativeDirectReceiverReport(t *testing.T) {
 		t.Fatalf("native direct receiver %+v %v", got, err)
 	}
 	t.Logf("DIRECT_RECEIVER_PASS protocol=%s bytes=%d seconds=%f goodput_bps=%f digest=%s", got.Workload.Protocol, got.Bytes, got.Seconds, got.GoodputBPS, got.ReportSHA256)
+}
+
+func TestReceiverParameterComparison(t *testing.T) {
+	p := pairFixture()
+	first := reportFixture(p, AtoB, "UDP", false)
+	second := reportFixture(p, AtoB, "UDP", false)
+	reportSum(second)["bytes"] = 1600000
+	a, err := p.DecodeIPerf3Receiver(AtoB, captureFixture(t, p, AtoB, "first", first))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := p.DecodeIPerf3Receiver(AtoB, captureFixture(t, p, AtoB, "second", second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.ComparisonContext = ""
+	if ReceiverParameterComparison(a, b) != "matching_parameters" || ComparableReceiverWorkload(a, b) {
+		t.Fatal("matched parameters mistaken for matched external conditions")
+	}
+	for _, tc := range []struct {
+		want string
+		edit func(*ReceiverMeasurement)
+	}{
+		{"same_capture", func(x *ReceiverMeasurement) { x.RunID = a.RunID }},
+		{"different_endpoints", func(x *ReceiverMeasurement) { x.Direction = BtoA }},
+		{"different_endpoints", func(x *ReceiverMeasurement) { x.Destination = "192.0.2.88" }},
+		{"unknown_parameters", func(x *ReceiverMeasurement) { x.Workload.BlockSize = nil }},
+		{"different_parameters", func(x *ReceiverMeasurement) { n := uint64(1400); x.Workload.BlockSize = &n }},
+	} {
+		c := b
+		tc.edit(&c)
+		if got := ReceiverParameterComparison(a, c); got != tc.want {
+			t.Fatalf("got %s want %s", got, tc.want)
+		}
+	}
+}
+
+func TestTranslatedReceiverParameterComparison(t *testing.T) {
+	a := ReceiverMeasurement{RunID: "first", ReportSHA256: protocol.Digest([]byte("first")), Direction: AtoB, Source: "192.0.2.1", Destination: "192.0.2.2",
+		Service:        &protocol.PathService{Entry: "192.0.2.10:5201", ConnectorRole: "receiver"},
+		ServiceProfile: &protocol.PathServiceProfile{DurationSeconds: 2, Streams: 1, BlockBytes: 1000, Bitrate: 1000000}, ServiceListener: "192.0.2.1:55211",
+		Workload: IPerfWorkload{Version: "paired-tcp/1"}}
+	b := a
+	b.RunID, b.ReportSHA256 = "second", protocol.Digest([]byte("second"))
+	if got := ReceiverParameterComparison(a, b); got != "matching_parameters" {
+		t.Fatal(got)
+	}
+	b.ServiceListener = "192.0.2.1:55212"
+	if got := ReceiverParameterComparison(a, b); got != "different_endpoints" {
+		t.Fatal(got)
+	}
+	b.ServiceListener = ""
+	if got := ReceiverParameterComparison(a, b); got != "unknown_parameters" {
+		t.Fatal(got)
+	}
+	b = a
+	b.RunID, b.ReportSHA256 = "second", protocol.Digest([]byte("second"))
+	b.Service = nil
+	if got := ReceiverParameterComparison(a, b); got != "different_parameters" {
+		t.Fatal(got)
+	}
 }

@@ -389,3 +389,234 @@ The approved product direction and unresolved acceptance remain in
 [PROJECT-SPEC.md](PROJECT-SPEC.md), [ARCHITECTURE.md](ARCHITECTURE.md) and the
 authoritative development issue. The above describes implemented capabilities,
 not final product completion or distribution readiness.
+
+## Coordinated path qualification
+
+From **Connectivity → Path qualification**, select the two enrolled nodes,
+one or both directions, numeric sender/receiver IPs, optional source and
+receiver interfaces and endpoint-local managed resource keys. Preview
+resolves the selected resource fences and specification digests. Choose
+TCP or UDP, listener port, duration, parallel streams, rate per stream,
+optional payload/block size, and an overall coordination window. Blank
+rate/payload uses the native default; rate zero explicitly requests the
+native unlimited mode. Offered-volume estimates are not measured bytes
+and exclude overhead. Review the exact scope and confirm the actual
+traffic. Reuse the run ID for an exact submission retry, not a new
+measurement. A new attempt needs a new run identity.
+
+The direct coordinated executor uses installed iperf3 and ss, one-off
+foreground processes, numeric endpoint and optional device binding. It
+does not require STL, change routes/MTU, install native tools, or start
+permanent listeners. A selected dependency must match its local owned
+native intent before and after execution; these checks do not establish
+uninterrupted traversal. The receiver must first expose its owned
+listener and exact process token through the authenticated poll. The
+sender then uses the remaining window. Both directions can proceed
+independently within the existing measurement concurrency budget; the
+ordinary effect timeout is not the workload lifetime.
+
+For an existing translated TCP service, optionally specify a numeric
+entry IP:port and the connection initiator role for each direction. The
+selected listener port and the non-connector node IP identify the backend
+listener, not the translated entry. For reverse traffic the initiator
+can be the receiver. The typed direction JSON adds
+`"service":{"entry":"192.0.2.10:55211","connector_role":"receiver"}`
+(forward initiation uses `"sender"`). Without this object the direct
+executor remains unchanged. The service executor binds the connector's
+selected source address/interface, prepares a one-off owned TCP listener
+on the other node, and correlates independent payload bytes, SHA-256,
+receiver-local elapsed time, stream IDs and the exact listener token.
+Both directions of the same run can share the backend socket without
+sharing operation identity or cancellation. The final role releases it.
+Before a header claims an exact, still-unclaimed stream identity, its
+temporary socket/reader is accounted separately from admitted payload
+streams. Outstanding live identities bound each listener's pending
+population; a shared Agent budget also uses sampled process descriptor
+headroom, retaining spare capacity for other operations. When capacity
+is contested, the least recently progressing unclassified connection
+can be closed and joined to admit another candidate; a slow legitimate
+header can be affected before its identity is established. There is no
+shorter unconditional handshake deadline, extra workload stream/rate/
+duration ceiling, or automatic payload retry. If descriptor observation
+is unavailable, the transient working set follows the current Go
+execution-worker count. Scope cancellation/expiry shrinks eligibility
+and promptly retires excess unclassified sockets; admitted streams
+are never evicted by the pending budget. Temporary Accept errors retry
+with cancellable backoff. The Agent log summarizes evictions, scope
+retirements, rejected headers, capacity refusals and temporary Accept
+errors by run/backend without logging listener tokens. Descriptor
+headroom is sampled, not a reservation or a guarantee against unrelated
+resource pressure or unbounded authorized payload demand.
+This uses the existing service forwarding configuration; it does not
+create or alter a proxy or route. A missing service capability in the
+authenticated session defers its operations and retained receipts.
+The separate typed service action prevents older direct-only Controllers
+from interpreting a translated workload as direct traffic. Plan downgrades
+with the compatible writer and synchronized service receipts; an older
+Agent journal reader is not qualified for pending service operations.
+Service workloads currently implement TCP, with an unpaced default
+rate and 64 KiB default payload block; neither the block default nor
+the scheduling estimate is a traffic limit. A partially transferred
+stream is retained without qualifying a complete receiver result.
+Actual receiver bytes and time are distinct from offered estimates.
+These paired observations do not prove cryptographic data-plane
+authentication, uninterrupted routing, or generic UDP proxy behavior.
+
+Observe the child operations and retained receiver evidence in the run
+detail. Independently captured native reports must match session cookie,
+reciprocal stream tuples, selected workload and receiver process; a
+sender aggregate is not sufficient. A completed process is not a
+successful measurement until both reports correlate. Different directions
+can have different protocols/paths. Compare retained results only under
+comparable parameters and conditions. Source time is not clock-qualified
+freshness, receipt time is separate, and a finite test is neither current
+health nor peak capacity. The lightweight optional STL diagnosis is not
+throughput. Current native executor context records the selected raw-report executor,
+its selection reason, native exit status, and, when an explicit local
+interface is selected and observed, its before/after ifindex and MTU.
+These are advisory local boundary observations, not measured PMTU,
+data-stream MSS or proof of traversal. Missing or changed readings remain
+unknown/changed. When an exact selected managed STL link matches the sender's numeric
+endpoints and local interface, the Agent may use the provider's native
+throughput command. Discover the installed machine contract through
+`link throughput-capabilities --json`, not a version allowlist. The
+supported contract was introduced in STL v0.1.40. It must advertise
+attempt/evidence schemas, local-role verification, exact Link revision,
+interface index and the selected workload options. The configured pinned
+artifact and the authenticated Controller receipt-format capability must
+also qualify. The receiver remains an independently owned native iperf3
+one-off process. Pass the revision and ifindex from exact owned Link
+inspection to the provider; its lease revalidates them before active
+diagnostics and payload. Retain the provider's requested/admitted
+identity, attempt, local-role evidence and attachment boundaries.
+Correlate the actual session digest and every reciprocal stream tuple
+with the independent receiver report; do not use sender estimates.
+An older/unsupported provider or a workload outside its advertised
+capabilities keeps the generic exact numeric/device-bound executor
+eligible before any native invocation. Preserve an explicit iperf3
+binary override. No implicit retry or second benchmark after a native
+invocation, including a rejected or interrupted attempt. STL remains
+optional; no Link, route or MTU mutation or extra NODRIX lock across
+traffic. The local wrapper's reaping does not prove descendant cleanup;
+the separate provider attempt records direct native-child cleanup.
+Abrupt loss or partial evidence remains unknown/unqualified, never
+permission to repeat traffic.
+
+The comparison view exposes independently reported native parameters,
+including native defaults and the optional control-socket MSS. It
+distinguishes matching parameters from different endpoints/parameters,
+same capture and insufficient evidence. Matching reported parameters
+do not establish matching external conditions or a performance
+improvement. A translated application result is not comparable to a
+direct iperf3 result merely because the logical endpoints match.
+Native dispatch has been qualified with the official v0.1.40 artifact
+on isolated existing two-guest GRE links (independent TCP and UDP
+receivers and exact Journal replay). This is separate from installed
+Controller-to-Agent activation, actual native cancellation and older
+Controller return acceptance; see the current PR #66 evidence.
+
+The existing owner socket also supports `nodrix ops -socket /absolute/socket
+path-runs`, `-id RUN path-run`, `-id RUN path-cancel` and
+`path-submit` (typed PathRun JSON on stdin; see the protocol definition).
+The Web preview/submit flow retains its exact signed intent; local owner
+API uses `GET/POST /v1/path-runs`, `GET /v1/path-runs/{id}` and
+`POST /v1/path-runs/{id}/cancel`. Cancellation is intent, not proof of
+termination. Wait for terminal child receipts and inspect cleanup.
+A disconnected Agent may finish an admitted bounded attempt locally.
+Reconnection can deliver the exact result without repeating traffic.
+Interrupted durable admissions become uncertain rather than being
+silently executed again. Do not delete pending jobs or rewrite receipts.
+
+For rollback, complete/cancel and synchronize outstanding workload
+operations on a compatible writer before planned downgrade when feasible.
+An older Controller may dispatch an unfamiliar queued child; the current
+Agent defers it and retains exact typed receipts until compatible
+contact returns. The dedicated disposable recovery fixture verifies that
+independent ordinary management continues, and compatible return
+correlates retained results. It does not authorize reactivation of a
+retired writer or prove every older Agent/Controller combination.
+A native path receipt may exceed the Controller's configured request
+envelope. A current Controller returns HTTP 413 at receipt decode; a
+current Agent retains the exact receipt, reports the failure and
+continues independent management. Correct the configured envelope and
+allow exact synchronization; do not strip native evidence or repeat
+the test merely to obtain a smaller report. Older incompatible
+Controllers do not provide this recovery contract.
+
+### Opt-in scheduled path qualification
+
+From the signed workload review, save a **paused** schedule or explicitly
+activate recurring execution. In the path qualification history, inspect
+and edit its interval, optional budgets and activation state. The
+schedule retains the selected endpoint/dependency intent; a different
+workload requires a new reviewed schedule. Pause stops new admission
+but does not cancel an admitted run. Cancel that run separately if
+needed. A read-only or unavailable configuration does not offer writes.
+
+The Controller uses its existing configuration generation and durable
+path jobs: the first eligible run is admitted immediately on activation,
+then the next run becomes due after the configured interval from the
+last terminal child. Concurrent admission is serialized by schedule ID.
+Restart or configuration edit reconstructs history; there is no missed-run
+catch-up burst. A pending child or regressed clock is not treated as
+successful completion. An offline Agent can defer terminal evidence;
+inspect the run rather than silently creating another attempt.
+
+Optional per-run and lifetime budgets reserve nominal offered
+application bytes (positive explicit per-stream rate times streams
+times duration, divided by eight, rounded up separately for each
+direction). Blank means no selected budget; zero reserves no positive
+traffic. These are **not** wire-byte measurements, strict runtime
+transfer limits, overhead estimates or restrictions on manual runs.
+Each admitted attempt consumes its reservation, including cancellation,
+failure and uncertain outcome. Previously unknown/default/unlimited
+rates cannot be counted as zero when adding a total budget. A stable
+schedule ID retains its reservation history; changing its interval or
+budget does not reset it. The actual receiver reports remain the
+source for measured delivery.
+
+Local administration can configure the optional `path_schedules`
+section in the protected Controller configuration instead of the panel.
+For example, a paused private UDP template (illustrative addresses and
+node identities, not a deployed configuration):
+
+```json
+"path_schedules": [
+  {
+    "id": "private-pair-periodic",
+    "interval": "1h",
+    "paused": true,
+    "max_offered_bytes_per_run": 125000,
+    "total_offered_bytes": 1250000,
+    "run": {
+      "id": "",
+      "plan_id": "private-pair",
+      "revision": 1,
+      "window_seconds": 30,
+      "directions": [
+        {
+          "direction": "a_to_b",
+          "sender": {"node": "node-a", "address": "192.0.2.1"},
+          "receiver": {"node": "node-b", "address": "192.0.2.2"},
+          "port": 5201,
+          "protocol": "udp",
+          "duration_seconds": 1,
+          "streams": 1,
+          "bitrate": 1000000
+        }
+      ]
+    }
+  }
+]
+```
+
+Use actual enrolled nodes, available private endpoints and exact
+dependency scope. With no section, no scheduled workload is started.
+Restoring a Controller from an archive does not implicitly reactivate
+heavy schedules: configure them explicitly on the authorized new writer.
+For a planned downgrade to a strict older configuration decoder,
+pause and reconcile admitted runs, preserve the current configuration
+and durable evidence, and omit the unsupported `path_schedules` section
+from the older writer's configuration. Never reactivate a retired writer.
+This is separate from lightweight reachability scheduling, path ranking
+and automatic activation of a selected route.

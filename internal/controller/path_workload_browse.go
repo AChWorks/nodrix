@@ -1,0 +1,174 @@
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
+)
+
+type PathRunSummary struct {
+	ID, PlanID                          string
+	Revision                            uint64
+	CreatedAt                           time.Time
+	Sender, Receiver                    string
+	Children, Finished, CancelRequested int64
+}
+
+// Page one immutable anchor per run (the earliest receiver job), then
+// count only that run's indexed child records. Job terminal counts are
+// progress, not a receiver-qualified throughput result.
+func (s *Store) ListPathRuns(ctx context.Context, q BrowseQuery) (BrowsePage[PathRunSummary], error) {
+	out := BrowsePage[PathRunSummary]{Epoch: s.epoch, WriterGeneration: s.writerGeneration, Items: []PathRunSummary{}}
+	p, limit, err := s.browsePosition("path_runs", q)
+	if err != nil {
+		return out, err
+	}
+	tx, at, err := beginBrowse(ctx, s)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback(ctx)
+	out.AsOf = at
+	rows, err := tx.Query(ctx, `SELECT j.seq,j.command,j.created_at,
+ (SELECT count(*) FROM jobs k WHERE k.command->>'action' IN ('path_measure','path_service_measure') AND k.command->'path_workload'->>'run_id'=j.command->'path_workload'->>'run_id'),
+ (SELECT count(*) FROM jobs k WHERE k.command->>'action' IN ('path_measure','path_service_measure') AND k.command->'path_workload'->>'run_id'=j.command->'path_workload'->>'run_id' AND k.state IN ('verified','rejected','uncertain')),
+ (SELECT count(*) FROM jobs k WHERE k.command->>'action' IN ('path_measure','path_service_measure') AND k.command->'path_workload'->>'run_id'=j.command->'path_workload'->>'run_id' AND k.cancel_requested)
+ FROM jobs j WHERE j.command->>'action' IN ('path_measure','path_service_measure') AND j.command->'path_workload'->>'role'='receiver'
+ AND NOT EXISTS (SELECT 1 FROM jobs k WHERE k.command->>'action' IN ('path_measure','path_service_measure') AND k.command->'path_workload'->>'run_id'=j.command->'path_workload'->>'run_id' AND k.seq<j.seq)
+ AND ($1=0 OR j.seq<$1)
+ AND ($2='' OR j.command->'path_workload'->'direction'->'sender'->>'node'=$2 OR j.command->'path_workload'->'direction'->'receiver'->>'node'=$2)
+ AND ($3='' OR strpos(lower(j.command->'path_workload'->>'run_id'),lower($3))>0 OR strpos(lower(j.command->'path_workload'->>'plan_id'),lower($3))>0)
+ ORDER BY j.seq DESC LIMIT $4`, p.LastSequence, q.Node, q.Search, limit+1)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	var last int64
+	for rows.Next() {
+		var seq int64
+		var c protocol.Command
+		var row PathRunSummary
+		if err = rows.Scan(&seq, &c, &row.CreatedAt, &row.Children, &row.Finished, &row.CancelRequested); err != nil {
+			return out, err
+		}
+		if int64(len(out.Items)) == limit {
+			p.LastSequence = last
+			out.NextCursor, err = cursorEncode(p)
+			if err != nil {
+				return out, err
+			}
+			break
+		}
+		if c.Validate() != nil || c.Path == nil {
+			return out, errors.New("invalid retained path anchor")
+		}
+		t := c.Path
+		row.ID, row.PlanID, row.Revision, row.Sender, row.Receiver = t.RunID, t.PlanID, t.Revision, t.Direction.Sender.Node, t.Direction.Receiver.Node
+		out.Items = append(out.Items, row)
+		last = seq
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+type PreparedPathRun struct {
+	Intent           protocol.PathRun `json:"intent"`
+	Epoch            string           `json:"epoch"`
+	WriterGeneration string           `json:"writer_generation,omitempty"`
+	Actor            string           `json:"actor"`
+}
+
+func (s *Store) PreviewPathRun(ctx context.Context, r protocol.PathRun, actor string) (PreparedPathRun, error) {
+	out := PreparedPathRun{Intent: r, Epoch: s.epoch, WriterGeneration: s.writerGeneration, Actor: actor}
+	if err := r.Validate(); err != nil {
+		return out, diagnostic.Known("path.preview", "validation", err)
+	}
+	tx, _, err := beginBrowse(ctx, s)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback(ctx)
+	seen := map[string]bool{}
+	for _, c := range s.pathCommands(r, actor) {
+		if err := c.Validate(); err != nil {
+			return out, diagnostic.Known("path.preview.command", "validation", err)
+		}
+		if seen[c.Node] {
+			continue
+		}
+		seen[c.Node] = true
+		var active bool
+		err = tx.QueryRow(ctx, `SELECT enrolled AND NOT revoked AND writer_generation=$2 AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$2) FROM nodes WHERE id=$1`, c.Node, s.writerGeneration).Scan(&active)
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && !active {
+			return out, diagnostic.Known("path.preview.node", "conflict", ErrConflict)
+		}
+		if err != nil {
+			return out, err
+		}
+	}
+	return out, nil
+}
+func (s *Store) SubmitPreparedPathRun(ctx context.Context, p PreparedPathRun, actor string) error {
+	if p.Actor != actor || p.Epoch != s.epoch || p.WriterGeneration != s.writerGeneration {
+		return diagnostic.Known("path.preview.changed", "conflict", ErrConflict)
+	}
+	return s.EnqueuePathRun(ctx, p.Intent, actor)
+}
+
+// Resolve a selected current retained resource into the existing exact
+// dependency contract. This is a preview, not native observation. When
+// the two current records conflict, do not silently pick a revision.
+func (s *Store) ResolvePathDependency(ctx context.Context, node, key string) (protocol.ProbeDependency, error) {
+	var out protocol.ProbeDependency
+	if !protocol.ValidID(node) || protocol.TelemetryKind(key) == "" {
+		return out, diagnostic.Known("path.dependency.select", "validation", errors.New("valid selected native dependency required"))
+	}
+	var fence int64
+	var central, returned []byte
+	var cf, rf *int64
+	var cp, rp *bool
+	err := s.db.QueryRow(ctx, `SELECT a.fence,d.spec,d.verified_fence,d.present,r.spec,r.fence,r.present FROM resource_authority a
+ LEFT JOIN desired d ON d.node=a.node AND d.resource=a.resource
+ LEFT JOIN returned_state r ON r.node=a.node AND r.resource=a.resource
+ WHERE a.node=$1 AND a.resource=$2`, node, key).Scan(&fence, &central, &cf, &cp, &returned, &rf, &rp)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return out, diagnostic.Known("path.dependency.missing", "conflict", ErrConflict)
+	}
+	if err != nil {
+		return out, err
+	}
+	digest := func(raw []byte, f *int64, p *bool) string {
+		if f == nil || *f != fence || p == nil || !*p {
+			return ""
+		}
+		var v protocol.Resource
+		if json.Unmarshal(raw, &v) != nil || v.Validate() != nil || v.Key() != key {
+			return ""
+		}
+		b, _ := json.Marshal(v)
+		return protocol.Digest(b)
+	}
+	a, b := digest(central, cf, cp), digest(returned, rf, rp)
+	if a != "" && b != "" && a != b {
+		return out, diagnostic.Known("path.dependency.ambiguous", "conflict", ErrConflict)
+	}
+	if a == "" {
+		a = b
+	}
+	if a == "" {
+		return out, diagnostic.Known("path.dependency.not_current", "conflict", ErrConflict)
+	}
+	out = protocol.ProbeDependency{Node: node, Epoch: s.epoch, Resource: key, Fence: fence, SpecSHA256: a}
+	if err = out.Validate(); err != nil {
+		return out, diagnostic.Known("path.dependency.validate", "validation", err)
+	}
+	return out, nil
+}

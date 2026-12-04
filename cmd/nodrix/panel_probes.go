@@ -114,7 +114,7 @@ func (p *panel) operationalDoctor(w http.ResponseWriter, r *http.Request, s pane
 	if !ok {
 		return
 	}
-	fields := append(append([]string{}, doctorIdentityFields...), probePolicyFields...)
+	fields := append(append(append([]string{}, doctorIdentityFields...), probePolicyFields...), "diagnosis_operation_id")
 	values, err := probePageQuery(r, v.Ops, fields, nil)
 	if err != nil {
 		p.fail(w, r, v, "doctor.query", err)
@@ -139,13 +139,19 @@ func (p *panel) operationalDoctor(w http.ResponseWriter, r *http.Request, s pane
 		return
 	}
 	values.Del("probe_cursor")
+	if a, exists := values["diagnosis_operation_id"]; exists && len(a) != 1 {
+		p.fail(w, r, v, "doctor.query", controller.ErrBrowseQuery)
+		return
+	}
+	diagnosisID := values.Get("diagnosis_operation_id")
+	values.Del("diagnosis_operation_id")
 	policy, err := controller.ParseDiscoveryPolicy(values.Encode())
 	if err != nil {
 		p.fail(w, r, v, "doctor.query", controller.ErrBrowseQuery)
 		return
 	}
 	setProbePolicy(f, policy)
-	q := controller.DoctorQuery{Selection: controller.InspectSelection{Node: f["node"], Resource: f["resource"], Source: f["source"], OperationID: f["operation"], Fence: fence, Epoch: f["epoch"], WriterGeneration: f["writer_generation"]}, Policy: &policy, ProbeCursor: cursor, ProbeLimit: 25}
+	q := controller.DoctorQuery{Selection: controller.InspectSelection{Node: f["node"], Resource: f["resource"], Source: f["source"], OperationID: f["operation"], Fence: fence, Epoch: f["epoch"], WriterGeneration: f["writer_generation"]}, Policy: &policy, ProbeCursor: cursor, ProbeLimit: 25, DiagnosisOperationID: diagnosisID}
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
 	report, err := p.backup.store.ReadDoctor(ctx, q)

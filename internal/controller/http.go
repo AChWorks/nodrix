@@ -154,6 +154,55 @@ func (s *Store) Local(requestTimeout time.Duration) http.Handler {
 		}
 		localapi.JSON(w, 200, v)
 	})
+	m.HandleFunc("GET /v1/path-runs", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		defer cancel()
+		q, err := ParseBrowseQuery("path_runs", r.URL.RawQuery)
+		if err != nil {
+			s.sendError(w, r, err)
+			return
+		}
+		page, err := s.ListPathRuns(ctx, q)
+		if err != nil {
+			s.sendError(w, r, err)
+			return
+		}
+		localapi.JSON(w, 200, page)
+	})
+	m.HandleFunc("POST /v1/path-runs", func(w http.ResponseWriter, r *http.Request) {
+		var run protocol.PathRun
+		if err := localapi.Decode(r, &run); err != nil {
+			s.invalid(w, r, "path.run.decode", err, "invalid path run JSON")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		defer cancel()
+		if err := s.EnqueuePathRun(ctx, run, localapi.Actor(r.Context())); err != nil {
+			s.sendError(w, r, err)
+			return
+		}
+		localapi.JSON(w, 202, map[string]string{"id": run.ID})
+	})
+	m.HandleFunc("GET /v1/path-runs/{id}", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		defer cancel()
+		run, err := s.PathRun(ctx, r.PathValue("id"))
+		if err != nil {
+			s.sendError(w, r, err)
+			return
+		}
+		localapi.JSON(w, 200, run)
+	})
+	m.HandleFunc("POST /v1/path-runs/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		defer cancel()
+		run, err := s.CancelPathRun(ctx, r.PathValue("id"))
+		if err != nil {
+			s.sendError(w, r, err)
+			return
+		}
+		localapi.JSON(w, 200, run)
+	})
 	m.HandleFunc("POST /v1/jobs", func(w http.ResponseWriter, r *http.Request) {
 		var c protocol.Command
 		if e := localapi.Decode(r, &c); e != nil {
@@ -272,7 +321,7 @@ func (s *Store) Remote(requestTimeout time.Duration) http.Handler {
 	})
 	m.HandleFunc("GET /v1/session", func(w http.ResponseWriter, r *http.Request) {
 		if n, ok := auth(w, r); ok {
-			localapi.JSON(w, 200, protocol.JoinResult{Version: protocol.Version, Node: n, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true})
+			localapi.JSON(w, 200, protocol.JoinResult{Version: protocol.Version, Node: n, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true})
 		}
 	})
 	m.HandleFunc("POST /v1/poll", func(w http.ResponseWriter, r *http.Request) {
@@ -353,6 +402,11 @@ func (s *Store) Remote(requestTimeout time.Duration) http.Handler {
 		}
 		var v protocol.Receipt
 		if e := localapi.Decode(r, &v); e != nil {
+			var envelope *http.MaxBytesError
+			if errors.As(e, &envelope) {
+				s.failure(w, r, http.StatusRequestEntityTooLarge, diagnostic.Wrap("receipt.decode", e), errors.New("receipt exceeds configured request envelope"), identityAttrs(n, "", "")...)
+				return
+			}
 			s.invalid(w, r, "receipt.decode", e, "invalid receipt", identityAttrs(n, "", "")...)
 			return
 		}

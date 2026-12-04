@@ -86,6 +86,9 @@ type ReceiverMeasurement struct {
 	CapturedAt        time.Time
 	ReportSHA256      string
 	Workload          IPerfWorkload
+	Service           *protocol.PathService        `json:",omitempty"`
+	ServiceProfile    *protocol.PathServiceProfile `json:",omitempty"`
+	ServiceListener   string                       `json:",omitempty"`
 	Bytes             uint64
 	Seconds           float64
 	GoodputBPS        float64
@@ -97,6 +100,8 @@ type ReceiverMeasurement struct {
 type iperfConnection struct {
 	LocalHost  string `json:"local_host"`
 	RemoteHost string `json:"remote_host"`
+	LocalPort  uint16 `json:"local_port"`
+	RemotePort uint16 `json:"remote_port"`
 }
 type iperfSummary struct {
 	Sender      *bool    `json:"sender"`
@@ -110,6 +115,7 @@ type iperfReport struct {
 	Error string `json:"error"`
 	Start struct {
 		Version            string        `json:"version"`
+		Cookie             string        `json:"cookie"`
 		Workload           IPerfWorkload `json:"test_start"`
 		AcceptedConnection *struct {
 			Host string `json:"host"`
@@ -124,6 +130,7 @@ type iperfReport struct {
 	} `json:"start"`
 	End struct {
 		Received *iperfSummary `json:"sum_received"`
+		Sent     *iperfSummary `json:"sum_sent"`
 	} `json:"end"`
 }
 
@@ -262,15 +269,46 @@ func (p NativeL3Pair) DecodeIPerf3Receiver(direction Direction, capture Receiver
 	return intent.DecodeIPerf3Receiver(capture)
 }
 
-// ComparableReceiverWorkload only establishes matched reported workload and
-// caller-supplied comparison conditions in the same logical direction.
-// It is not a ranking, proof that a planned route carried the test, or a
-// guarantee of simultaneous pair behavior. Different plan revisions can
-// be compared without treating them as identical resource revisions.
+// ReceiverParameterComparison reports only whether independently
+// captured native parameters and logical endpoints match. It does not
+// establish matched external conditions or recommend a better path.
+func ReceiverParameterComparison(a, b ReceiverMeasurement) string {
+	if a.RunID == "" || b.RunID == "" || a.ReportSHA256 == "" || b.ReportSHA256 == "" {
+		return "unknown_parameters"
+	}
+	if a.RunID == b.RunID || a.ReportSHA256 == b.ReportSHA256 {
+		return "same_capture"
+	}
+	if a.Direction != b.Direction || a.Sender != b.Sender || a.Receiver != b.Receiver || a.Source != b.Source || a.Destination != b.Destination {
+		return "different_endpoints"
+	}
+	if a.Service != nil || b.Service != nil {
+		if a.Service == nil || b.Service == nil || a.ServiceProfile == nil || b.ServiceProfile == nil {
+			return "different_parameters"
+		}
+		if a.ServiceListener == "" || b.ServiceListener == "" {
+			return "unknown_parameters"
+		}
+		if *a.Service != *b.Service || a.ServiceListener != b.ServiceListener {
+			return "different_endpoints"
+		}
+		if *a.ServiceProfile != *b.ServiceProfile || a.Workload.Version != b.Workload.Version {
+			return "different_parameters"
+		}
+		return "matching_parameters"
+	}
+	if !a.Workload.comparable() || !b.Workload.comparable() {
+		return "unknown_parameters"
+	}
+	if !reflect.DeepEqual(a.Workload, b.Workload) {
+		return "different_parameters"
+	}
+	return "matching_parameters"
+}
+
+// ComparableReceiverWorkload additionally requires caller-supplied
+// matching non-path conditions. Different plan revisions can be
+// compared without treating them as identical resource revisions.
 func ComparableReceiverWorkload(a, b ReceiverMeasurement) bool {
-	return a.RunID != "" && b.RunID != "" && a.RunID != b.RunID &&
-		a.ReportSHA256 != "" && b.ReportSHA256 != "" && a.ReportSHA256 != b.ReportSHA256 &&
-		a.Sender == b.Sender && a.Receiver == b.Receiver && a.Source == b.Source && a.Destination == b.Destination &&
-		a.ComparisonContext != "" && a.ComparisonContext == b.ComparisonContext &&
-		a.Workload.comparable() && b.Workload.comparable() && reflect.DeepEqual(a.Workload, b.Workload)
+	return ReceiverParameterComparison(a, b) == "matching_parameters" && a.ComparisonContext != "" && a.ComparisonContext == b.ComparisonContext
 }

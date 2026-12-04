@@ -46,7 +46,7 @@ func (p *panel) prepareLanguageView(r *http.Request, v *panelPage, status int) {
 		// job receipts, policy configuration, or protected credentials.
 		ops = &panelOperations{
 			ProbeEditing: o.ProbeEditing, ProbeDependencyRows: o.ProbeDependencyRows, Form: o.Form, Engine: o.Engine, Resource: o.Resource, Node: o.Node,
-			Prepared: o.Prepared, PreparedJSON: o.PreparedJSON, Signature: o.Signature, ResourceJSON: o.ResourceJSON,
+			Prepared: o.Prepared, PathPrepared: o.PathPrepared, PreparedJSON: o.PreparedJSON, Signature: o.Signature, ResourceJSON: o.ResourceJSON,
 			DraftID: o.DraftID, SubmissionOutcome: o.SubmissionOutcome,
 			InspectSelection: o.InspectSelection, InspectRetry: o.InspectRetry,
 			Query: o.Query, QueryAttempt: o.QueryAttempt,
@@ -82,6 +82,16 @@ func (p *panel) viewLanguage(w http.ResponseWriter, r *http.Request, s panelSess
 		v.Catalogs = p.catalogs()
 		p.fillPolicies(&v)
 		v.PolicyAttempt.SameRevision = v.Revision == v.PolicyAttempt.OriginalRevision
+	}
+	if p.backup != nil && v.Ops != nil {
+		if v.Page == "path_new" && v.Ops.PathPrepared != nil {
+			p.pathScheduleSettings(&v)
+		}
+		if v.Page == "path_runs" {
+			ctx, cancel := p.operationContext(r)
+			p.fillPathScheduleList(ctx, &v)
+			cancel()
+		}
 	}
 	if v.Error != "" {
 		v.ErrorGuidance = viewFailureGuidance(v)

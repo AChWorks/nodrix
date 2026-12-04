@@ -21,6 +21,10 @@ import (
 )
 
 type panelOperations struct {
+	PathRuns                                    []controller.PathRunSummary
+	PathSchedules                               []panelPathScheduleView
+	PathRun, PathCompare                        *controller.PathRunView
+	PathPrepared                                *controller.PreparedPathRun
 	ProbeDefinitions                            []controller.ProbeDefinitionRow
 	ProbeDefinition                             *controller.ProbeDefinitionRow
 	ProbeActions                                []panelProbeAction
@@ -79,6 +83,15 @@ func (p *panel) operationalRoutes() {
 		{"POST /operations/{id}/cancel-measurement", p.operationalCancelMeasurement},
 		{"GET /monitoring/reachability/{node}/{id}", p.operationalProbe},
 		{"GET /connectivity/diagnosis", p.operationalDoctor},
+		{"POST /connectivity/diagnosis/run-native", p.operationalNativeDiagnosis},
+		{"GET /connectivity/path-qualification", p.operationalPaths},
+		{"GET /connectivity/path-qualification/new", p.operationalPathNew},
+		{"POST /connectivity/path-qualification/preview", p.operationalPathPreview},
+		{"POST /connectivity/path-qualification/submit", p.operationalPathSubmit},
+		{"POST /connectivity/path-qualification/schedules", p.operationalPathScheduleCreate},
+		{"POST /connectivity/path-qualification/schedules/{id}/edit", p.operationalPathScheduleEdit},
+		{"GET /connectivity/path-qualification/{id}", p.operationalPath},
+		{"POST /connectivity/path-qualification/{id}/cancel", p.operationalPathCancel},
 		{"GET /operations", p.operationalJobs},
 		{"GET /operations/new", p.operationalDraft},
 		{"POST /operations/preview", p.operationalPreview},
@@ -119,7 +132,7 @@ func opQuery(r *http.Request, kind string) (controller.BrowseQuery, error) {
 	if kind == "jobs" {
 		allowedEmpty["node"], allowedEmpty["state"] = true, true
 	}
-	if kind == "probe_definitions" {
+	if kind == "probe_definitions" || kind == "path_runs" {
 		allowedEmpty["node"] = true
 	}
 	for k, v := range values {
@@ -273,6 +286,10 @@ func (p *panel) operationalJob(w http.ResponseWriter, r *http.Request, s panelSe
 	j, err := p.backup.store.Job(ctx, v.Ops.DraftID)
 	if err != nil {
 		p.fail(w, r, v, "job", err)
+		return
+	}
+	if j.Command.Path != nil {
+		p.redirect(w, r, pathPage+"/"+url.PathEscape(j.Command.Path.RunID))
 		return
 	}
 	v.Ops.Job = &j

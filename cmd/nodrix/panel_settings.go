@@ -20,18 +20,19 @@ import (
 	"github.com/AChWorks/nodrix/internal/recovery"
 )
 
-// The existing Controller configuration is the single authority for backup
-// policies. Each worker set and on-demand snapshot uses the same immutable
+// The existing Controller configuration is the single authority for
+// configured worker policies. Each worker set and on-demand snapshot uses the same immutable
 // effective configuration/material generation. The optional panel does not
 // run a second scheduler, open another writer or maintain a policy database.
 type backupGeneration struct {
-	config     controllerConfig
-	material   recovery.Material
-	schedules  []controller.BackupSchedule
-	deliveries []controller.BackupDeliveryPolicy
-	retention  []controller.BackupRetentionPolicy
-	failures   []string
-	revision   string
+	config        controllerConfig
+	material      recovery.Material
+	schedules     []controller.BackupSchedule
+	pathSchedules []controller.PathSchedule
+	deliveries    []controller.BackupDeliveryPolicy
+	retention     []controller.BackupRetentionPolicy
+	failures      []string
+	revision      string
 }
 
 func backupGenerationFor(c controllerConfig, material recovery.Material) backupGeneration {
@@ -59,6 +60,10 @@ func backupGenerationFor(c controllerConfig, material recovery.Material) backupG
 			}
 		}
 	}
+	g.pathSchedules, err = parsePathSchedules(c.PathSchedules)
+	if err != nil {
+		g.failures = append(g.failures, "path_schedules: "+err.Error())
+	}
 	g.retention, err = parseBackupRetention(c.BackupRetention)
 	if err != nil {
 		g.failures = append(g.failures, "backup_retention: "+err.Error())
@@ -75,13 +80,18 @@ func startBackupWorkers(ctx context.Context, store *controller.Store, g backupGe
 	stop, cancel := context.WithCancel(ctx)
 	w := backupWorkers{stop: cancel, done: make(chan struct{})}
 	for _, failure := range g.failures {
-		slog.Warn("optional backup configuration unavailable", "detail", failure)
+		slog.Warn("optional Controller worker configuration unavailable", "detail", failure)
 	}
 	var wg sync.WaitGroup
 	launch := func(run func()) { wg.Add(1); go func() { defer wg.Done(); run() }() }
 	for _, p := range g.schedules {
 		if !p.Paused {
 			launch(func() { store.RunBackupScheduleUntil(ctx, stop, p, g.material) })
+		}
+	}
+	for _, p := range g.pathSchedules {
+		if !p.Paused {
+			launch(func() { store.RunPathScheduleUntil(ctx, stop, p, time.Duration(g.config.RequestTimeout)) })
 		}
 	}
 	for _, p := range g.deliveries {

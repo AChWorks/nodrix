@@ -186,7 +186,7 @@ def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
-def fixture(life, upgrade_from=None, baseline_sha256=None):
+def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False):
     root = life.root
 
     def checked_run(*args, **kw):
@@ -322,7 +322,7 @@ def fixture(life, upgrade_from=None, baseline_sha256=None):
                 return stream, last, dropped, {seq: sha(raw) for seq, raw in rows}
 
         config("controller", controller_config)
-        start("controller", "controller")
+        start("controller", "controller", binary if path_only else baseline)
         wait("Controller socket", lambda: controller_socket.exists())
         for node in NODES:
             join = secrets.token_urlsafe(32)
@@ -346,7 +346,7 @@ def fixture(life, upgrade_from=None, baseline_sha256=None):
                           "telemetry": {"sample_delay": "100ms", "sample_timeout": "1s",
                                         "buffer_bytes": 16777216, "stl_links": False,
                                         "node_resources": {"filesystem_paths": [str(root)]}}})
-            start(node, "agent")
+            start(node, "agent", binary if path_only and node == NODES[0] else baseline)
         for node in NODES:
             def ready():
                 inv = inventory(node)
@@ -355,6 +355,11 @@ def fixture(life, upgrade_from=None, baseline_sha256=None):
             wait("native history " + node, lambda: len(history(node)) >= 5)
 
         life.ready_record()
+
+        if path_only:
+            qualify_path_processes(life, binary, baseline, controller_socket, config, start, stop,
+                                   inventory, wait, controller_config)
+            return
 
         def validate_rows(node, rows):
             identities = set()
@@ -1077,6 +1082,253 @@ OR s.retained_head_sha256 IS DISTINCT FROM o.payload_sha256"""))
         raise
 
 
+def qualify_path_processes(life, binary, baseline, controller_socket, config, start, stop,
+                           inventory, wait, controller_config):
+    """Actual binary process acceptance, using the existing private PG/PKI fixture.
+
+    This does not replace or restart any installed lab service. Only fixture
+    children and loopback sockets are affected; use no shared DB or credentials.
+    """
+    for name in ("iperf3", "ss"):
+        if shutil.which(name) is None:
+            raise RuntimeError(f"native fixture requires existing {name}")
+    root = life.root
+    a, b = NODES
+    used_ports = set()
+
+    def fresh_port(address):
+        while True:
+            with socket.socket() as sock:
+                sock.bind((address, 0))
+                port = sock.getsockname()[1]
+            if port not in used_ports:
+                used_ports.add(port)
+                return port
+
+    def direction(sender, receiver, name, protocol="udp", seconds=2, payload=1000, streams=1):
+        addr = {a:"127.0.0.1", b:"127.0.0.2"}
+        result = {"direction": name,
+                  "sender": {"node":sender, "address":addr[sender], "interface":"lo"},
+                  "receiver": {"node":receiver, "address":addr[receiver], "interface":"lo"},
+                  "port":fresh_port(addr[receiver]),"protocol":protocol,
+                  "duration_seconds":seconds,"streams":streams,"bitrate":1000000}
+        if payload is not None:
+            result["payload_bytes"] = payload
+        return result
+
+    def workload(name, *directions, window=35):
+        return {"id":name,"plan_id":"process-path","revision":1,
+                "window_seconds":window,"directions":list(directions)}
+
+    def submit(spec):
+        out=request(controller_socket,"/v1/path-runs","POST",spec,202)
+        assert out["id"] == spec["id"]
+
+    def read(spec):
+        return request(controller_socket,"/v1/path-runs/"+spec["id"])
+
+    def op_id(spec,d,role):
+        return "path-"+sha((spec["id"]+":"+d["direction"]+":"+role).encode())
+
+    def local(node, spec, d, role):
+        path=root/f"{node}.db"
+        with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=1)) as db:
+            row=db.execute("SELECT state,receipt,sent FROM operations WHERE id=?",
+                           ("remote:"+op_id(spec,d,role),)).fetchone()
+            return row
+
+    def native_children(node, d):
+        # Inspect only descendants of the fixture process. Pdeathsig is
+        # established by the actual Agent runner, not the test supervisor.
+        p=life.children[node]
+        if p.poll() is not None:
+            raise RuntimeError(f"{node} fixture Agent unexpectedly exited")
+        children=set()
+        for task in Path(f"/proc/{p.pid}/task").iterdir():
+            try:
+                children.update(int(n) for n in (task/"children").read_text().split())
+            except FileNotFoundError:
+                pass
+        result=[]
+        for pid in children:
+            try:
+                args=Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+                if Path(os.fsdecode(args[0])).name=="iperf3" and b"-p" in args:
+                    if args[args.index(b"-p")+1] == str(d["port"]).encode():
+                        identity=Path(f"/proc/{pid}/stat").read_text().rsplit(")",1)[1].split()[19]
+                        result.append((pid,identity))
+            except (FileNotFoundError, ProcessLookupError, IndexError):
+                pass
+        return result
+
+    def listener_absent(d):
+        # A connect would consume one-off receiver state; query only
+        # the native listener table, not an active test connection.
+        return not run("ss","-H","-lnt","sport","=",":"+str(d["port"])).strip()
+
+    def terminal(spec):
+        def done():
+            v=read(spec)
+            return v if all(c["state"] in ("verified","rejected","uncertain") for c in v["children"]) else None
+        return wait("terminal "+spec["id"],done,45)
+
+    def verify_complete(spec,result):
+        assert result["state"]=="complete", result["directions"]
+        reports={}
+        for child in result["children"]:
+            command=child["command"]
+            task=command["path_workload"]
+            receipt=child["receipt"]["path_result"]
+            raw=base64.b64decode(receipt["report"],validate=True)
+            assert receipt["outcome"]=="completed" and receipt["cleanup"]=="reaped"
+            assert sha(raw)==receipt["report_sha256"]
+            native=receipt["native"]
+            assert native["executor"]=="iperf3"
+            before,after=native["interface_before"],native["interface_after"]
+            assert before["name"]==after["name"]=="lo" and before["ifindex"]==after["ifindex"]
+            assert before["mtu_bytes"]==after["mtu_bytes"]>0
+            reports[(task["direction"]["direction"],task["role"])]=receipt
+        result_summary=[]
+        for selected, got in zip(spec["directions"],result["directions"]):
+            name=selected["direction"]
+            recv=got["receiver"]
+            assert got["state"]=="observed" and recv["Bytes"]>0 and recv["GoodputBPS"]>0
+            receiver=reports[(name,"receiver")]
+            sender=reports[(name,"sender")]
+            assert receiver["process"]==sender["receiver_process"]
+            assert recv["ReportSHA256"]==receiver["report_sha256"]
+            assert listener_absent(selected)
+            result_summary.append({"direction":name,"bytes":recv["Bytes"],"goodput_bps":recv["GoodputBPS"],
+                                   "report_sha256":recv["ReportSHA256"],
+                                   "local_mtu":receiver["native"]["interface_after"]["mtu_bytes"]})
+        print("PATH_PROCESS_RESULT",spec["id"],json.dumps(result_summary),flush=True)
+
+    # A previous actual Agent binary without path capability must still
+    # poll normally. Neither child may execute against an unready old peer.
+    old=workload("process-path-old-agent",direction(a,b,"a_to_b"))
+    submit(old)
+    if baseline != binary:
+        seen=inventory(b)["last_seen"]
+        wait("old Agent independent contact",lambda: inventory(b)["last_seen"]>seen)
+        v=read(old)
+        assert all(c["state"]=="queued" for c in v["children"]),v
+        assert local(b,old,old["directions"][0],"receiver") is None
+        assert local(a,old,old["directions"][0],"sender") is None
+        prior_pid=life.children[b].pid
+        stop(b)
+        start(b,"agent",binary)
+        assert life.children[b].pid!=prior_pid
+        print("PATH_OLD_AGENT_DEFERRED_PASS",flush=True)
+    verify_complete(old,terminal(old))
+
+    # Real independent bidirectional native processes. Overlap is measured
+    # here only within one Linux host clock, not across unsynchronized nodes.
+    pair=workload("process-path-reciprocal",
+                  direction(a,b,"a_to_b",seconds=3,payload=1400),
+                  direction(b,a,"b_to_a",protocol="tcp",seconds=3,payload=None,streams=2))
+    submit(pair)
+    def all_roles_running():
+        return all(native_children(d[role]["node"],d) for d in pair["directions"] for role in ("sender","receiver"))
+    wait("actual four concurrent native roles",all_roles_running)
+    seen={node:inventory(node)["last_seen"] for node in NODES}
+    wait("independent management under workload",lambda: all(inventory(n)["last_seen"]>seen[n] for n in NODES))
+    verify_complete(pair,terminal(pair))
+
+    # Actual Controller stop while both Agent-owned workload processes
+    # exist. Retain and compare the exact durable local receipts, including
+    # raw native bytes. No replayed traffic is needed after restart.
+    offline=workload("process-path-offline",direction(a,b,"a_to_b",seconds=5))
+    d=offline["directions"][0]
+    submit(offline)
+    wait("actual native pair started",lambda:native_children(a,d) and native_children(b,d))
+    old_controller=life.children["controller"].pid
+    stop("controller")
+    def buffered(node,role):
+        row=local(node,offline,d,role)
+        return row if row and row[0]=="verified" and row[1] and row[2]==0 else None
+    before={node:wait("offline native receipt "+node,lambda:buffered(node,role),30)
+            for node,role in ((a,"sender"),(b,"receiver"))}
+    for node in NODES:
+        assert json.loads(before[node][1])["path_result"]["outcome"]=="completed"
+        stop(node)
+        start(node,"agent",binary)
+    start("controller","controller",binary)
+    assert life.children["controller"].pid!=old_controller
+    wait("current fixture Controller",lambda:controller_socket.exists())
+    recovered=terminal(offline)
+    verify_complete(offline,recovered)
+    for child in recovered["children"]:
+        node=child["command"]["node"]
+        assert child["receipt"]==json.loads(before[node][1])
+        role=child["command"]["path_workload"]["role"]
+        row=wait("exact native receipt acknowledged",lambda: local(node,offline,d,role) if (local(node,offline,d,role) or ("",None,0))[2]==1 else None)
+        assert row[1]==before[node][1]
+    submit(offline)
+    assert read(offline)["children"]==recovered["children"]
+    print("PATH_PROCESS_PARTITION_RESTART_PASS exact offline native receipts and replay",flush=True)
+
+    # Prepare a receiver while the sender is intentionally offline. Kill
+    # only the exact fixture Agent process. The actual native receiver
+    # must relinquish its listener; startup reconciles the pending
+    # operation as uncertain, never silently runs it a second time.
+    stop(a)
+    interrupted=workload("process-path-receiver-crash",direction(a,b,"a_to_b",protocol="tcp",payload=None))
+    d=interrupted["directions"][0]
+    submit(interrupted)
+    children=wait("owned native listener",lambda:native_children(b,d) if not listener_absent(d) else None)
+    assert len(children)==1
+    assert local(b,interrupted,d,"receiver")[0]=="pending"
+    proc=life.children[b]
+    pid=proc.pid
+    proc.kill()
+    assert proc.wait(timeout=15)==-signal.SIGKILL
+    del life.children[b]
+    wait("owned receiver listener released",lambda:listener_absent(d))
+    child_pid,child_identity=children[0]
+    def child_gone():
+        try:
+            fields=Path(f"/proc/{child_pid}/stat").read_text().rsplit(")",1)[1].split()
+            return fields[19]!=child_identity or fields[0]=="Z"
+        except FileNotFoundError:
+            return True
+    wait("owned native child no longer running",child_gone)
+    start(b,"agent",binary)
+    assert life.children[b].pid!=pid
+    def uncertain():
+        c=next(c for c in read(interrupted)["children"] if c["command"]["node"]==b)
+        return c if c["state"]=="uncertain" else None
+    uncertain_child=wait("interrupted receiver reconciled",uncertain)
+    assert not uncertain_child["receipt"].get("path_result")
+    start(a,"agent",binary)
+    interrupted_result=terminal(interrupted)
+    assert interrupted_result["state"]=="partial"
+    assert not interrupted_result["directions"][0].get("receiver")
+    assert listener_absent(d)
+    assert next(c for c in interrupted_result["children"] if c["command"]["node"]==a)["state"]=="rejected"
+    print("PATH_PROCESS_AGENT_CRASH_PASS",json.dumps({"agent_pid":pid,"receiver_pid":child_pid,"listener_released":True,"no_repeat":True}),flush=True)
+
+    # Exercise the native tool's intrinsic UDP datagram boundary. The
+    # workload contract permits the request; an unsupported size is a
+    # native failure, not a product-imposed cap or a successful result.
+    too_large=workload("process-path-native-size",direction(a,b,"a_to_b",payload=65508))
+    d=too_large["directions"][0]
+    submit(too_large)
+    def sender_terminal():
+        c=next(c for c in read(too_large)["children"] if c["command"]["node"]==a)
+        return c if c.get("receipt") else None
+    failure=wait("native oversized datagram rejected",sender_terminal)
+    assert failure["receipt"]["path_result"]["outcome"]!="completed",failure
+    request(controller_socket,"/v1/path-runs/"+too_large["id"]+"/cancel","POST")
+    v=terminal(too_large)
+    assert v["state"]=="partial" and not v["directions"][0].get("receiver")
+    assert listener_absent(d)
+    print("PATH_PROCESS_NATIVE_SIZE_PASS native unsupported UDP payload retained without a fabricated result",flush=True)
+    for node in NODES:
+        stop(node)
+    stop("controller")
+    print("PATH_PROCESS_ACCEPTANCE_PASS",flush=True)
+
+
 def main():
     if not __debug__:
         raise RuntimeError("fixture requires Python assertions enabled")
@@ -1086,6 +1338,7 @@ def main():
     parser.add_argument("--upgrade-from", type=Path,
                         help="previously verified baseline executable for ordinary mixed-version process qualification")
     parser.add_argument("--baseline-sha256", help="independently verified SHA256 of the selected baseline")
+    parser.add_argument("--path-only",action="store_true",help="qualify actual coordinated native workload processes in the private fixture")
     args = parser.parse_args()
     if (args.upgrade_from is None) != (args.baseline_sha256 is None):
         parser.error("--upgrade-from and --baseline-sha256 must be supplied together")
@@ -1101,14 +1354,16 @@ def main():
     try:
         print(f"FIXTURE_ROOT {life.root}", flush=True)
         life.check()
-        fixture(life, args.upgrade_from, args.baseline_sha256)
+        fixture(life, args.upgrade_from, args.baseline_sha256,args.path_only)
     except FixtureInterrupted as exc:
         print(str(exc), file=sys.stderr, flush=True)
     finally:
         life.close()
     if life.interrupted is not None:
         return 128 + life.interrupted
-    if args.upgrade_from is None:
+    if args.path_only:
+        print("PASS: actual coordinated path Controller/Agent process acceptance; private PG + SQLite + mTLS + native iperf3",flush=True)
+    elif args.upgrade_from is None:
         print("PASS: actual Controller/Agent processes; private PG + SQLite + mTLS; "
               "native history, offline spool and exact recovery", flush=True)
     else:

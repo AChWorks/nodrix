@@ -135,3 +135,11 @@ CREATE TABLE IF NOT EXISTS incident_transitions (
  PRIMARY KEY(policy_id,revision,domain_key,sequence),
  FOREIGN KEY(policy_id,revision,domain_key) REFERENCES incident_domains(policy_id,revision,domain_key)
 );
+
+-- A coordinated workload reuses the durable jobs table. Only the current
+-- advisory receiver preparation is stored separately from terminal receipts.
+-- The run membership and immutable intent remain in its typed commands.
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS path_ready_process text NOT NULL DEFAULT '';
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS path_ready_until timestamptz;
+CREATE INDEX IF NOT EXISTS jobs_path_run ON jobs ((command->'path_workload'->>'run_id'),seq) WHERE command->>'action' IN ('path_measure','path_service_measure');
+CREATE INDEX IF NOT EXISTS jobs_path_schedule ON jobs ((command->>'actor'),seq DESC) WHERE command->>'action' IN ('path_measure','path_service_measure');
