@@ -42,7 +42,11 @@ func (q RecoveryPathEvidenceQuery) validate() error {
 	ids, runs, scopes := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, c := range q.Candidates {
 		scope := pathRankingScope(c.Expected)
-		if !protocol.ValidID(c.ID) || ids[c.ID] || c.Expected.Validate() != nil || scopes[scope] {
+		expected := c.Expected
+		if expected.ID == "" {
+			expected.ID = "recovery-template"
+		}
+		if !protocol.ValidID(c.ID) || ids[c.ID] || expected.Validate() != nil || scopes[scope] {
 			return errors.New("select distinct valid candidate identities and exact workload scopes")
 		}
 		ids[c.ID], scopes[scope] = true, true
@@ -54,7 +58,7 @@ func (q RecoveryPathEvidenceQuery) validate() error {
 		}
 		// Reuse metric constraint validation, including when no runs have yet
 		// been retained. Unknown evidence is not invalid configuration.
-		check := PathRankingQuery{ReferenceRunID: c.Expected.ID, Candidates: []PathRankingSelection{{ID: c.ID, RunIDs: []string{c.Expected.ID}}}, Constraints: q.Constraints}
+		check := PathRankingQuery{ReferenceRunID: expected.ID, Candidates: []PathRankingSelection{{ID: c.ID, RunIDs: []string{expected.ID}}}, Constraints: q.Constraints}
 		if err := check.Validate(); err != nil {
 			return err
 		}

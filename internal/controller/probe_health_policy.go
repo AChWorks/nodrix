@@ -67,6 +67,10 @@ type ProbeHealthEndpoint struct {
 func (e ProbeHealthEndpoint) same(other ProbeHealthEndpoint) bool {
 	return evidence.SamePublication(e.Reference, other.Reference)
 }
+func sameProbeHealthEndpoint(a, b ProbeHealthEndpoint) bool {
+	return a.same(b) && a.Order == b.Order && a.ClockDomain == b.ClockDomain && a.WriterGeneration == b.WriterGeneration && a.BeforeNS == b.BeforeNS && a.AfterNS == b.AfterNS && a.State == b.State
+}
+
 func (e ProbeHealthEndpoint) valid() bool {
 	return protocol.ValidID(e.Reference.Stream) && e.Reference.Sequence > 0 && protocol.ValidDigest(e.Reference.PayloadSHA256) && !e.Reference.ReceivedAt.IsZero() && protocol.ValidDigest(e.ClockDomain) && protocol.ValidWriterGeneration(e.WriterGeneration) && e.BeforeNS >= 0 && e.AfterNS >= e.BeforeNS && (e.State == "response_observed" || e.State == "response_issue_observed" || e.State == "response_unconfirmed")
 }
@@ -165,8 +169,11 @@ type ProbeHealthCheckpoint struct {
 	BaselineEstablished           bool
 	Last                          *ProbeHealthEndpoint `json:",omitempty"`
 	Pending                       *ProbeHealthRun      `json:",omitempty"`
-	State, Reason                 string
-	ChangedAt, LastObservationAt  time.Time
+	// CurrentRun preserves independent positive/negative confirmation even
+	// without an open incident. Old checkpoints may omit it; no backfill.
+	CurrentRun                   *ProbeHealthRun `json:",omitempty"`
+	State, Reason                string
+	ChangedAt, LastObservationAt time.Time
 }
 
 // Reject corrupted durable state before it can contribute confirmation.
@@ -190,6 +197,11 @@ func validProbeHealthCheckpoint(c IncidentCheckpoint, rule ProbeHealthRule, allo
 	if v.Last != nil && (!v.Last.valid() || v.Last.ClockDomain != v.ClockDomain ||
 		v.Last.WriterGeneration != v.WriterGeneration || v.LastObservationAt.IsZero()) {
 		return false
+	}
+	if r := v.CurrentRun; r != nil {
+		if v.State == "unknown" || v.State == "awaiting_observation" || v.Last == nil || !r.valid(rule) || !sameProbeHealthEndpoint(r.Last, *v.Last) {
+			return false
+		}
 	}
 	switch v.State {
 	case "unknown", "awaiting_observation":
@@ -307,6 +319,7 @@ func advanceProbeHealth(c IncidentCheckpoint, rule ProbeHealthRule, member Probe
 			reason = "observation_unqualified"
 		}
 		v.Pending = nil
+		v.CurrentRun = nil
 		set("unknown", reason)
 		if c.ActiveID != "" && c.ActiveState != "unresolved" {
 			emit("unresolved", reason, nil)
@@ -327,6 +340,7 @@ func advanceProbeHealth(c IncidentCheckpoint, rule ProbeHealthRule, member Probe
 		v.WriterGeneration, v.ClockDomain = writer, clock
 		v.BaselineEstablished = false
 		v.Pending = nil
+		v.CurrentRun = nil
 		v.Last = nil
 		v.LastObservationAt = time.Time{}
 	}
@@ -377,6 +391,9 @@ func advanceProbeHealth(c IncidentCheckpoint, rule ProbeHealthRule, member Probe
 		unknown(member.Reason)
 		return finish()
 	}
+	// Use the same sampled ordering, clock bounds and max-gap semantics
+	// as incident confirmation, without depending on incident lifecycle.
+	v.CurrentRun = extendProbeHealthRun(v.CurrentRun, *e, condition, rule.MaxGap)
 	if condition == "response" && c.ActiveID == "" {
 		v.Pending = nil
 		set("response_observed", "qualified_response")
@@ -516,14 +533,20 @@ func (s *Store) readProbePolicyMembers(ctx context.Context, policies []ProbeHeal
 	return members, at, ctx.Err()
 }
 
+// The policy reader and writer use exactly the same retained endpoint
+// projection. An unknown observation never supplies a confirmation anchor.
+func probeHealthMemberEndpoint(m ProbeHealthMember, writer, clock string) *ProbeHealthEndpoint {
+	if m.State == "unknown" || m.Health.position == nil {
+		return nil
+	}
+	pos := m.Health.position
+	return &ProbeHealthEndpoint{Reference: pos.ref, Order: pos.order, ClockDomain: clock, WriterGeneration: writer, BeforeNS: pos.before, AfterNS: pos.after, State: m.State}
+}
+
 func (s *Store) finishProbeHealth(ctx context.Context, p ProbeHealthPolicy, plan incidentPlan, m ProbeHealthMember, at time.Time, routing *AlertRouting) (ProbeHealthEvaluation, error) {
 	rule := p.Rule
 	clock := s.probeHealthClockDomain()
-	var endpoint *ProbeHealthEndpoint
-	if m.State != "unknown" && m.Health.position != nil {
-		pos := m.Health.position
-		endpoint = &ProbeHealthEndpoint{Reference: pos.ref, Order: pos.order, ClockDomain: clock, WriterGeneration: s.writerGeneration, BeforeNS: pos.before, AfterNS: pos.after, State: m.State}
-	}
+	endpoint := probeHealthMemberEndpoint(m, s.writerGeneration, clock)
 	advanced, err := advanceProbeHealth(plan.loaded.checkpoint, rule, m, endpoint, at, s.writerGeneration, clock, func(run ProbeHealthRun) string {
 		raw, _ := json.Marshal(struct{ Policy, Revision, Domain, Chain string }{p.ID, p.Revision, plan.key, run.ChainSHA256})
 		return protocol.Digest(raw)

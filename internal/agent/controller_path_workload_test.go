@@ -266,6 +266,7 @@ func testCoordinatedPathMTLS(t *testing.T, ctx context.Context, s *controller.St
 	}
 	recoveryQuery.Candidates[1].Expected.Revision--
 	t.Log("RECOVERY_INDEPENDENT_NATIVE_PAYLOAD_PASS missing primary, exact scope and independently correlated native alternatives")
+	testRecoveryPolicyNative(t, ctx, s, a, b, baseline, repeat, alt)
 	payload, err := json.Marshal(rankQuery)
 	if err != nil {
 		t.Fatal(err)
