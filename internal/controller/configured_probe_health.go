@@ -3,13 +3,12 @@ package controller
 import (
 	"context"
 	"errors"
-
-	"github.com/jackc/pgx/v5"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
 )
 
 // ConfiguredProbeHealth assesses an exact configured probe, not a host,
@@ -43,7 +42,7 @@ func (s *Store) ReadConfiguredProbeHealth(ctx context.Context, node, id string, 
 		return ConfiguredProbeHealth{}, err
 	}
 	defer tx.Rollback(ctx)
-	values, err := s.readConfiguredProbeHealth(ctx, tx, at, []configuredProbeKey{{node, id}}, p)
+	values, err := s.readConfiguredProbeHealth(ctx, tx, at, []configuredProbeKey{{node, id}}, p, nil)
 	if err != nil {
 		return ConfiguredProbeHealth{}, err
 	}
@@ -60,7 +59,7 @@ func (s *Store) ReadConfiguredProbeHealth(ctx context.Context, node, id string, 
 // All selected definitions, contact timestamps, dependencies and retained
 // candidates are read within the caller's single repeatable-read snapshot.
 // Never substitute a missing or ambiguous scope with an older success.
-func (s *Store) readConfiguredProbeHealth(ctx context.Context, tx pgx.Tx, at time.Time, keys []configuredProbeKey, p DiscoveryPolicy) ([]ConfiguredProbeHealth, error) {
+func (s *Store) readConfiguredProbeHealth(ctx context.Context, tx pgx.Tx, at time.Time, keys []configuredProbeKey, p DiscoveryPolicy, matchesSelection func(int, *protocol.ProbeConfiguration) bool) ([]ConfiguredProbeHealth, error) {
 	out := make([]ConfiguredProbeHealth, len(keys))
 	if len(keys) == 0 {
 		return out, nil
@@ -143,6 +142,12 @@ func (s *Store) readConfiguredProbeHealth(ctx context.Context, tx pgx.Tx, at tim
 		// Preserve missing/paused/unqualified source rows without scanning
 		// historical data which cannot qualify under that configuration.
 		if report.ConfigurationState != "scheduled" {
+			continue
+		}
+		// A changed selection must not trigger history reads for a different
+		// configuration or unrelated declared service/native scope.
+		if matchesSelection != nil && !matchesSelection(i, v.Actual) {
+			out[i].Reason = "measurement_not_selected"
 			continue
 		}
 		eligible = append(eligible, i)

@@ -2,9 +2,11 @@ package agent
 
 import (
 	"context"
+	"net"
 	"testing"
 
 	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
@@ -95,5 +97,45 @@ func testLinkDiagnosisMTLS(t *testing.T, ctx context.Context, s *controller.Stor
 	if got := job(canceled.ID, "rejected"); got.Receipt == nil || got.Receipt.LinkDiagnosis != nil || a.calls != 1 {
 		t.Fatal("cancellation generated traffic", got)
 	}
+	// A real scheduled TCP observation is associated only with the
+	// exact selected native dependency record. Matching endpoint alone
+	// is insufficient; a successful unrelated observation stays out.
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	port := uint16(listener.Addr().(*net.TCPAddr).Port)
+	first := probeResource("doctor-related-a", port).Probe.Clone()
+	second := probeResource("doctor-related-b", port).Probe.Clone()
+	unrelated := probeResource("doctor-unrelated", port).Probe.Clone()
+	dep := evidence.DependencyFor(report.Expectation)
+	first.Spec.Dependency = &dep
+	second.Spec.Dependency = &dep
+	acks := measureConfiguredProbeFixture(t, ctx, b, []ProbeSchedule{first, second, unrelated}, 3)
+	q.DiagnosisOperationID = measure.ID
+	for _, d := range []protocol.ProbeDefinition{first, second, unrelated} {
+		q.ProbeHealthSelections = append(q.ProbeHealthSelections, controller.ProbeHealthSelection{Node: b.id, ID: d.Spec.ID, Origin: "local", Revision: d.Digest()})
+	}
+	report, err = s.ReadDoctor(ctx, q)
+	if err != nil || report.ProbeReadMode != "selected_configured_health" || report.Consistency != "independent_reads" || report.CurrentProbeHealth == nil || len(report.Probes.Items) != 0 {
+		t.Fatal("selected doctor", err, report.ProbeReadMode)
+	}
+	health := report.CurrentProbeHealth
+	if health.Counts.ResponseObserved != 2 || health.Counts.Unknown != 1 || len(health.Groups) != 1 || health.Groups[0].SelectedNodes != 1 || health.Members[2].Reason != "selected_dependency_not_declared" || health.Members[2].Health.RetainedProbe != nil || report.NativeDiagnosis == nil || report.NativeDiagnosis.State != "verified" {
+		t.Fatal("doctor probe coverage", health.Counts, health.Groups)
+	}
+	for i := 0; i < 2; i++ {
+		m := health.Members[i]
+		if m.Health.Composition.State != "exact_records" || m.Health.RetainedProbe.Reference.PayloadSHA256 != acks[m.Selection.ID].PayloadSHA256 {
+			t.Fatal("doctor exact current association", m)
+		}
+	}
+	q.ProbeLimit = 1
+	report, err = s.ReadDoctor(ctx, q)
+	if err != nil || report.ProbeReadMode != "both" || report.CurrentProbeHealth == nil || len(report.Probes.Items) != 1 || report.Probes.NextCursor == "" {
+		t.Fatal("doctor explicit history alongside selected health", report.ProbeReadMode, err)
+	}
+	t.Log("DOCTOR_CONFIGURED_PROBE_HEALTH_PASS exact shared native dependency, independent TCP observations, no unrelated evidence promotion, explicit historical pagination")
 	t.Log("NATIVE_LINK_DIAGNOSIS_MTLS_PASS typed historical diagnosis, legacy dispatch, scope, cancellation, unchanged desired")
 }

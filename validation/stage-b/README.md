@@ -731,5 +731,16 @@ pause/resume with the same measurement specification but new revision,
 retirement, and preserved historical evidence. Its durable incident
 history scenario additionally exercises owner-local domain listing,
 transition pagination and idempotent reconciliation after source pruning.
+The configured health set scenario uses two authenticated fixture Agents
+and actual source-bound HTTP (200 versus 503) plus native TCP success.
+It verifies protocol/layer separation, same-node counting, exact
+revision/declared scope, unresolved native dependencies, paused/missing/
+revoked observers, one evaluation snapshot/elapsed instant and skipping
+unrelated measurement history. The native link diagnosis scenario
+exercises the same selected set on two actual scheduled TCP probes
+sharing one exact native dependency record, an unrelated successful
+probe and optional historical pagination. The native resource effect
+adapter in that diagnosis fixture is synthetic; neither scenario proves
+WAN/ISP coverage or physical path independence.
 These are owner-local operations; they do not establish notification,
 automatic repair or live path health acceptance.

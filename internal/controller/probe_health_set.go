@@ -20,10 +20,11 @@ type ProbeHealthSelection struct {
 }
 
 type ProbeHealthSetQuery struct {
-	Selections []ProbeHealthSelection   `json:"selections"`
-	Service    *protocol.ProbeObjectRef `json:"service,omitempty"`
-	Path       *protocol.ProbeObjectRef `json:"path,omitempty"`
-	Policy     *DiscoveryPolicy         `json:"policy,omitempty"`
+	Selections   []ProbeHealthSelection     `json:"selections"`
+	Service      *protocol.ProbeObjectRef   `json:"service,omitempty"`
+	Path         *protocol.ProbeObjectRef   `json:"path,omitempty"`
+	Dependencies []protocol.ProbeDependency `json:"dependencies,omitempty"`
+	Policy       *DiscoveryPolicy           `json:"policy,omitempty"`
 }
 
 func (q ProbeHealthSetQuery) validate() (DiscoveryPolicy, error) {
@@ -36,6 +37,12 @@ func (q ProbeHealthSetQuery) validate() (DiscoveryPolicy, error) {
 	}
 	for _, ref := range []*protocol.ProbeObjectRef{q.Service, q.Path} {
 		if ref != nil && (!protocol.ValidID(ref.ID) || ref.Revision == "") {
+			return p, errHistoryQuery
+		}
+	}
+	if len(q.Dependencies) != 0 {
+		scope := ProbeAssociationScope{Service: q.Service, Path: q.Path, Dependencies: q.Dependencies}
+		if err := scope.Validate(); err != nil {
 			return p, errHistoryQuery
 		}
 	}
@@ -140,6 +147,7 @@ type ProbeHealthSetReport struct {
 	AsOf                    time.Time
 	Policy                  DiscoveryPolicy
 	Service, Path           *protocol.ProbeObjectRef
+	Dependencies            []protocol.ProbeDependency `json:",omitempty"`
 	Members                 []ProbeHealthMember
 	Groups                  []ProbeHealthGroup
 	Counts                  ProbeHealthCounts
@@ -155,24 +163,49 @@ func sameSelectedRef(want, actual *protocol.ProbeObjectRef) bool {
 	return want == nil || (actual != nil && *want == *actual)
 }
 
-func assessProbeHealthMember(q ProbeHealthSetQuery, sel ProbeHealthSelection, h ConfiguredProbeHealth) ProbeHealthMember {
-	out := ProbeHealthMember{Selection: sel, Health: h, ScopeState: "unqualified", State: "unknown", Reason: h.Reason, Finding: evidence.ProbeFinding{Code: "probe_evidence_unqualified", NextCheck: "obtain_recent_observation"}}
-	c := h.Configuration
+// Scope is matched before reading retained history. The declared native
+// components may include more than the selected dependency; the eventual
+// composition assessment still qualifies every declared component.
+func (q ProbeHealthSetQuery) matchConfiguration(sel ProbeHealthSelection, c *protocol.ProbeConfiguration) (string, string) {
 	if c == nil || c.Effective == nil {
-		out.Finding = evidence.ProbeFinding{Code: "probe_configuration_unavailable", NextCheck: "check_reported_configuration"}
-		return out
+		return "unqualified", "configuration_unavailable"
 	}
 	if c.EffectiveRevision() != sel.Revision || c.EffectiveOrigin() != sel.Origin {
-		out.ScopeState, out.Reason = "different_configuration", "selected_configuration_changed"
-		out.Finding = evidence.ProbeFinding{Code: "probe_configuration_changed", NextCheck: "reconcile_selected_revision"}
-		return out
+		return "different_configuration", "selected_configuration_changed"
 	}
 	spec := c.Effective.Spec
 	if !sameSelectedRef(q.Service, spec.Service) || !sameSelectedRef(q.Path, spec.PathRef) {
-		out.ScopeState, out.Reason = "different_declared_scope", "selected_service_or_path_changed"
+		return "different_declared_scope", "selected_service_or_path_changed"
+	}
+	for _, d := range q.Dependencies {
+		if !spec.HasDependency(d) {
+			return "different_declared_scope", "selected_dependency_not_declared"
+		}
+	}
+	return "declared_exact", ""
+}
+
+func assessProbeHealthMember(q ProbeHealthSetQuery, sel ProbeHealthSelection, h ConfiguredProbeHealth) ProbeHealthMember {
+	out := ProbeHealthMember{Selection: sel, Health: h, State: "unknown", Reason: h.Reason, Finding: evidence.ProbeFinding{Code: "probe_evidence_unqualified", NextCheck: "obtain_recent_observation"}}
+	state, reason := q.matchConfiguration(sel, h.Configuration)
+	out.ScopeState = state
+	switch state {
+	case "unqualified":
+		out.Finding = evidence.ProbeFinding{Code: "probe_configuration_unavailable", NextCheck: "check_reported_configuration"}
+		if h.Management.State != "recent" {
+			out.Finding = evidence.ProbeFinding{Code: "probe_contact_unqualified", NextCheck: "check_management_separately"}
+		}
+		return out
+	case "different_configuration":
+		out.Reason = reason
+		out.Finding = evidence.ProbeFinding{Code: "probe_configuration_changed", NextCheck: "reconcile_selected_revision"}
+		return out
+	case "different_declared_scope":
+		out.Reason = reason
 		out.Finding = evidence.ProbeFinding{Code: "probe_scope_changed", NextCheck: "reconcile_selected_scope"}
 		return out
 	}
+	spec := h.Configuration.Effective.Spec
 	target := probeTestTarget(spec)
 	out.ScopeState, out.Target = "declared_exact", &target
 	if h.ConfigurationState != "scheduled" {
@@ -255,12 +288,17 @@ func summarizeProbeHealthSet(ctx context.Context, out *ProbeHealthSetReport, q P
 // ReadProbeHealthSet consumes existing scheduled evidence, not new
 // traffic. No persisted health vote, external delivery or effect admission.
 func (s *Store) ReadProbeHealthSet(ctx context.Context, q ProbeHealthSetQuery) (ProbeHealthSetReport, error) {
-	out := ProbeHealthSetReport{Epoch: s.epoch, WriterGeneration: s.writerGeneration, Service: q.Service, Path: q.Path, Members: []ProbeHealthMember{}, Groups: []ProbeHealthGroup{}, EvidenceMode: "retained_recent_observations", ContinuityState: "unmeasured"}
+	out := ProbeHealthSetReport{Epoch: s.epoch, WriterGeneration: s.writerGeneration, Service: q.Service, Path: q.Path, Dependencies: q.Dependencies, Members: []ProbeHealthMember{}, Groups: []ProbeHealthGroup{}, EvidenceMode: "retained_recent_observations", ContinuityState: "unmeasured"}
 	p, err := q.validate()
 	if err != nil {
 		return out, err
 	}
 	out.Policy = p
+	for _, d := range q.Dependencies {
+		if d.Epoch != s.epoch {
+			return out, diagnostic.Known("probe_health_set.dependency_epoch", "conflict", ErrConflict)
+		}
+	}
 	tx, at, err := beginBrowse(ctx, s)
 	if err != nil {
 		return out, err
@@ -271,7 +309,10 @@ func (s *Store) ReadProbeHealthSet(ctx context.Context, q ProbeHealthSetQuery) (
 	for i, v := range q.Selections {
 		keys[i] = configuredProbeKey{v.Node, v.ID}
 	}
-	values, err := s.readConfiguredProbeHealth(ctx, tx, at, keys, p)
+	values, err := s.readConfiguredProbeHealth(ctx, tx, at, keys, p, func(i int, c *protocol.ProbeConfiguration) bool {
+		state, _ := q.matchConfiguration(q.Selections[i], c)
+		return state == "declared_exact"
+	})
 	if err != nil {
 		return out, err
 	}

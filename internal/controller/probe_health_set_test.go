@@ -2,9 +2,10 @@ package controller
 
 import (
 	"context"
-	"github.com/AChWorks/nodrix/internal/protocol"
 	"testing"
 	"time"
+
+	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
 func TestProbeHealthSetQueryValidation(t *testing.T) {

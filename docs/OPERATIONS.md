@@ -587,6 +587,7 @@ measurement evidence. Inspect an individual probe with:
 
 ```sh
 nodrix ops -socket /run/nodrix-controller/api.sock -node NODE -id PROBE probe-health
+nodrix ops -socket /run/nodrix-controller/api.sock probe-health-set < selected-probes.json
 nodrix ops -socket /run/nodrix-controller/api.sock incidents
 nodrix ops -socket /run/nodrix-controller/api.sock -policy POLICY -revision REV -domain DIGEST incident-transitions
 nodrix ops -socket /run/nodrix-controller/api.sock incident-reconcile < evaluation.json
@@ -602,6 +603,50 @@ acquisition failure is not a host, tunnel or service outage. Dependency
 composition and retained measurement are independent evidence fields.
 Freshness windows are caller-selectable using existing discovery options;
 no new probes or background collector are started by a read.
+
+The selected-set read (POST `/v1/monitoring/probe-health-set`, read-only)
+accepts `selections`: an array of objects with `node`, `id`, `origin`
+(`local` or `managed`) and the exact effective `revision` from the
+reported configuration. Optional `service` and `path` select declared
+object IDs/revisions; optional `dependencies` selects exact native
+node/epoch/resource/fence/specification records. For direct endpoints
+no native dependency is required. Optional `policy` uses the existing
+positive discovery age windows in nanoseconds. The request does not
+discover or scan all targets, execute tests, alter a configuration or
+admit effects.
+
+All selected definitions, management contact, dependency records and
+eligible raw evidence share one database snapshot and one retained-source
+elapsed-clock evaluation instant. The reader batches exact scopes and
+deduplicates native dependency reads. It does not scan retained history
+for a changed or unrelated selection. Missing, paused, unqualified and
+changed configurations remain explicit unknown members. The separate
+retained observation can still show a successful test when its declared
+dependency records no longer qualify the selected scope.
+
+Groups compare the same declared target, test protocol, layer,
+endpoint, expected response, service/path revision and target labels.
+Each member retains its own source address/interface, source labels,
+exact dependency records and measurement reference. The coverage counts
+describe only the selected members; distinct Agent node identities are
+not proven independent physical failure domains. Mixed observations,
+response issues, unconfirmed responses and unknown evidence stay
+separate; neither a complete selected group nor matching dependency
+records prove live traversal or continuous service availability.
+Group member indices address the returned ordered Members array.
+The nested findings provide protocol- and evidence-specific next checks.
+
+The existing read-only `diagnosis` request can optionally include
+`probe_health_selections` with the same exact selection objects. The
+Doctor scopes them to the native dependency derived from its selected
+resource record. The result includes `CurrentProbeHealth` and
+`ProbeReadMode=selected_configured_health`; supply the existing
+`probe_limit` or `probe_cursor` explicitly to also read historical
+association coverage (`both`). With no selected configurations the
+historical behavior is unchanged. The Doctor's runtime, management,
+native diagnosis and selected-probe reads preserve independent snapshot
+boundaries; the nested configured-health set is coherent within itself.
+No action/repair plan is admitted by this diagnostic report.
 
 Incident reconciliation is explicit historical evaluation, not live alert
 delivery. Supply `policy` (ID, Revision and Threshold), positive

@@ -70,71 +70,13 @@ func testConfiguredProbeHealthSet(t *testing.T, ctx context.Context, s *controll
 	sel := func(n *fixtureNode, d protocol.ProbeDefinition) controller.ProbeHealthSelection {
 		return controller.ProbeHealthSelection{Node: n.id, ID: d.Spec.ID, Origin: "local", Revision: d.Digest()}
 	}
-	catalog := func(n *fixtureNode) {
-		t.Helper()
-		if err := n.sync.scheduledCycle(ctx); err != nil {
-			t.Fatal(err)
-		}
-		if err := n.sync.publishProbeCatalog(ctx, n.sync.catalogTicket); err != nil {
-			t.Fatal(err)
-		}
-	}
-	measure := func(n *fixtureNode, defs []ProbeSchedule, want int) map[string]protocol.TelemetryPosition {
-		t.Helper()
-		n.j.ConfigureProbeControl(&ReachabilitySelection{Probes: defs}, true, true)
-		catalog(n)
-		sp, err := OpenTelemetrySpool(ctx, filepath.Join(t.TempDir(), "health-spool"), n.id, n.j.epoch, 1<<20)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer sp.Close()
-		no := false
-		c, err := NewTelemetryCollector(n.j, sp, time.Millisecond, time.Second, TelemetrySources{STLLinks: &no})
-		if err != nil {
-			t.Fatal(err)
-		}
-		got := map[string]protocol.TelemetryPosition{}
-		var after string
-		var prev protocol.TelemetryPosition
-		budget, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		for len(got) < want {
-			after, _, _, err = c.step(budget, after)
-			if err != nil {
-				t.Fatal(err)
-			}
-			p, err := sp.publication(budget)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if p.Sequence > 0 {
-				var sample evidence.ProbeEvidence
-				if err = json.Unmarshal(p.Observation, &sample); err != nil {
-					t.Fatal(err)
-				}
-				if _, duplicate := got[sample.Spec.ID]; duplicate {
-					t.Fatal("repeated scheduled acquisition", sample.Spec.ID)
-				}
-				prev, err = n.sync.publishTelemetry(budget, sp, prev)
-				if err != nil {
-					t.Fatal(err)
-				}
-				got[sample.Spec.ID] = prev
-			}
-			if budget.Err() != nil {
-				t.Fatal(budget.Err())
-			}
-			time.Sleep(time.Millisecond)
-		}
-		return got
-	}
-	acksA := measure(a, []ProbeSchedule{httpA, missing, paused, sameNode, otherService, stale}, 5)
-	acksB := measure(b, []ProbeSchedule{httpB, tcpB}, 2)
+	acksA := measureConfiguredProbeFixture(t, ctx, a, []ProbeSchedule{httpA, missing, paused, sameNode, otherService, stale}, 5)
+	acksB := measureConfiguredProbeFixture(t, ctx, b, []ProbeSchedule{httpB, tcpB}, 2)
 	// Select the old configuration, after a same-spec schedule change.
 	changed := stale.Clone()
 	changed.Interval = "2h"
 	a.j.ConfigureProbeControl(&ReachabilitySelection{Probes: []ProbeSchedule{httpA, missing, paused, sameNode, otherService, changed}}, true, true)
-	catalog(a)
+	publishFixtureProbeCatalog(t, ctx, a)
 	q := controller.ProbeHealthSetQuery{Service: &service, Selections: []controller.ProbeHealthSelection{
 		sel(a, httpA), sel(b, httpB), sel(b, tcpB), sel(a, missing), sel(a, paused), sel(a, sameNode), sel(a, otherService), sel(a, stale),
 		{Node: "missing-fixture-node", ID: "app", Origin: "local", Revision: httpA.Digest()},
@@ -180,6 +122,27 @@ func testConfiguredProbeHealthSet(t *testing.T, ctx context.Context, s *controll
 			t.Fatal("unknown reason", i, got.Members[i])
 		}
 	}
+	// Both native acquisitions used the same authenticated poll anchor.
+	// The shared elapsed evaluation instant must produce the same age
+	// bound; iteration order cannot move a member across a threshold.
+	firstAge := got.Members[0].Health.RetainedProbe.Source.UpperAge
+	secondAge := got.Members[5].Health.RetainedProbe.Source.UpperAge
+	if firstAge == nil || secondAge == nil || *firstAge != *secondAge {
+		t.Fatal("different source evaluation instants", firstAge, secondAge)
+	}
+	for _, i := range []int{6, 7} {
+		if got.Members[i].Health.RetainedProbe != nil {
+			t.Fatal("unrelated configuration selected history", i)
+		}
+	}
+	// A native resource filter is exact and does not use a similar
+	// service label as proof of the selected dependency.
+	scoped := q
+	scoped.Dependencies = []protocol.ProbeDependency{missingDep}
+	vScoped := read(scoped)
+	if len(vScoped.Groups) != 1 || vScoped.Counts.Unknown != 9 || vScoped.Members[0].Reason != "selected_dependency_not_declared" || vScoped.Members[0].Health.RetainedProbe != nil || vScoped.Members[3].ScopeState != "declared_exact" || vScoped.Members[3].Reason != "dependency_records_unqualified" {
+		t.Fatal("native dependency scope", vScoped.Counts, vScoped.Groups)
+	}
 	// Distinct selected identity, same existing node but no catalog row.
 	q.Selections = append(q.Selections, controller.ProbeHealthSelection{Node: a.id, ID: "never-reported", Origin: "local", Revision: httpA.Digest()})
 	if v := read(q); v.Members[9].Reason != "probe_not_in_reported_catalog" || v.Counts.Unknown != 6 {
@@ -195,4 +158,64 @@ func testConfiguredProbeHealthSet(t *testing.T, ctx context.Context, s *controll
 		t.Fatal("revoked observer promoted", v.Counts, v.Members[1])
 	}
 	t.Log("PROBE_HEALTH_SET_MTLS_PASS actual source-bound HTTP 200/503, separate TCP success, selected scope/revision, unknown dependency, duplicate-source accounting, pause/absence/revocation and coherent snapshot")
+}
+
+func publishFixtureProbeCatalog(t *testing.T, ctx context.Context, n *fixtureNode) {
+	t.Helper()
+	if err := n.sync.scheduledCycle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.sync.publishProbeCatalog(ctx, n.sync.catalogTicket); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func measureConfiguredProbeFixture(t *testing.T, ctx context.Context, n *fixtureNode, defs []ProbeSchedule, want int) map[string]protocol.TelemetryPosition {
+	t.Helper()
+	n.j.ConfigureProbeControl(&ReachabilitySelection{Probes: defs}, true, true)
+	publishFixtureProbeCatalog(t, ctx, n)
+	sp, err := OpenTelemetrySpool(ctx, filepath.Join(t.TempDir(), "health-spool"), n.id, n.j.epoch, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sp.Close()
+	no := false
+	c, err := NewTelemetryCollector(n.j, sp, time.Millisecond, time.Second, TelemetrySources{STLLinks: &no})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]protocol.TelemetryPosition{}
+	var after string
+	var prev protocol.TelemetryPosition
+	budget, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	for len(got) < want {
+		after, _, _, err = c.step(budget, after)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := sp.publication(budget)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Sequence > 0 {
+			var sample evidence.ProbeEvidence
+			if err = json.Unmarshal(p.Observation, &sample); err != nil {
+				t.Fatal(err)
+			}
+			if _, duplicate := got[sample.Spec.ID]; duplicate {
+				t.Fatal("repeated scheduled acquisition", sample.Spec.ID)
+			}
+			prev, err = n.sync.publishTelemetry(budget, sp, prev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got[sample.Spec.ID] = prev
+		}
+		if budget.Err() != nil {
+			t.Fatal(budget.Err())
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return got
 }

@@ -238,6 +238,10 @@ func composeProbe(at time.Time, spec protocol.NativeProbeSpec, records map[proto
 		if !ok {
 			return out, diagnostic.Known("probe.composition.component", "integrity", errors.New("missing exact component record"))
 		}
+		if record.CurrentFence != nil {
+			fence := *record.CurrentFence
+			record.CurrentFence = &fence
+		}
 		out.Components = append(out.Components, record)
 		if record.State == "exact_present_record" {
 			exact++
