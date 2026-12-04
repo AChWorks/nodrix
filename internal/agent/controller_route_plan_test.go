@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"testing"
 
 	"github.com/AChWorks/nodrix/internal/controller"
@@ -154,6 +155,28 @@ func testRoutePlanMTLS(t *testing.T, ctx context.Context, s *controller.Store, a
 	}
 	a.reopen(t, ctx)
 	cycle(a)
+	// A's local effect is verified, but B still owns a dispatchable
+	// peer intent. Reopen the actual Controller Store and prepare an
+	// otherwise valid rollback on A alone; admission must remain blocked.
+	earlyRestore := directions[0]
+	earlyRestore.Mode = "restore"
+	early := controller.RoutePlan{ID: "route-pair-premature-rollback", Directions: []controller.RoutePlanDirection{earlyRestore}}
+	must(s.PrepareRoutePlan(ctx, early, actors))
+	cycle(a)
+	reviewedEarly := read(early.ID, "prepared")
+	reopened, err := controller.Open(ctx, os.Getenv("NODRIX_TEST_PG_DSN"), a.j.epoch)
+	must(err)
+	defer reopened.Close()
+	if err = reopened.SubmitRoutePlan(ctx, controller.RoutePlanSubmission{ID: early.ID, PreparationSHA256: reviewedEarly.PreparationSHA256}, actors); !errors.Is(err, controller.ErrConflict) {
+		t.Fatal("verified local child released unresolved peer ownership after Store reopen", err)
+	}
+	still := read(early.ID, "prepared")
+	if len(still.Effects) != 0 || adapters[0].state[directions[0].Primary.Key()] || !adapters[1].state[directions[1].Primary.Key()] {
+		t.Fatal("premature rollback changed route or admitted effects")
+	}
+	_, err = reopened.CancelRoutePlan(ctx, early.ID, actors)
+	must(err)
+	t.Log("ROUTE_PLAN_VERIFIED_CHILD_PEER_OWNERSHIP_PASS exact single-direction rollback rejected after Controller Store reopen")
 	adapters[1].foreignGuard = true
 	cycle(b)
 	v = read(p.ID, "partial_or_failed")
