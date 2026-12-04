@@ -2,12 +2,18 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/evidence"
+	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // This checkpoint is private to the existing recovery attempt. It is not
@@ -36,36 +42,115 @@ func (v RecoveryRouteAttempt) selectionClockScope(history string, frontier int64
 	return []string{"nodrix-recovery-selection-v1", v.Anchor.Epoch, v.Anchor.WriterGeneration, v.Anchor.ScopeID, v.Anchor.PlanID, history, strconv.FormatInt(frontier, 10)}
 }
 
-// The existing node writer locks cover remote admission/receipt and local
-// evidence intake. Consider later admissions even before they have a receipt,
-// plus earlier admissions whose resolution overlaps the original selection.
-// Include the exact target/guard identities as in route effect ownership.
-func competingRecoveryRouteHistory(ctx context.Context, tx pgx.Tx, effect RoutePlanChild) (remote, local json.RawMessage, unresolved bool, err error) {
+// A submission-time baseline of exact, scoped operation/receipt content.
+// No per-effect event log or new mutable generation counter is needed:
+// remote admission/receipt and local receipt changes already have durable
+// identities and are serialized by the node writer locks. The digest
+// format is versioned so a changed representation cannot silently qualify
+// the old native selection. Retain only the small baseline and the IDs
+// of already-known local uncertainty, not a second copy of history.
+const recoveryEffectHistoryVersion = 1
+
+type recoveryEffectHistory struct {
+	EffectID       string
+	Version        int
+	SHA256         string
+	LocalUncertain []string `json:",omitempty"`
+}
+
+// An absent baseline is a legacy submission, not evidence of no change.
+// The caller must require fresh selection and payload for every effect.
+func validRecoveryEffectHistory(h []recoveryEffectHistory, effects []RoutePlanChild) bool {
+	if h == nil {
+		return true
+	}
+	if len(h) != len(effects) {
+		return false
+	}
+	for i, v := range h {
+		if v.EffectID != effects[i].Command.ID || v.Version != recoveryEffectHistoryVersion || !protocol.ValidDigest(v.SHA256) || !slices.IsSorted(v.LocalUncertain) {
+			return false
+		}
+		for j, id := range v.LocalUncertain {
+			if !protocol.ValidID(id) || j > 0 && v.LocalUncertain[j-1] == id {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// Include all known matching history, not just records with a later
+// transaction timestamp. Immutable command identities and the current
+// receipt content distinguish newly admitted work and advanced outcomes
+// even if PostgreSQL time regresses or is tied. Previously admitted
+// unresolved remote jobs remain capable of effects. Previously known
+// local uncertainty is historical at the switch boundary; newly known
+// uncertain local outcomes must first be reconciled.
+func readRecoveryEffectHistory(ctx context.Context, tx pgx.Tx, effect RoutePlanChild) (h recoveryEffectHistory, pendingRemote bool, err error) {
 	c, t := effect.Command, effect.Command.RouteTransition
-	var pendingRemote, pendingLocal bool
-	err = tx.QueryRow(ctx, `WITH original AS (SELECT seq,created_at FROM jobs WHERE id=$1)
-SELECT coalesce(jsonb_agg(jsonb_build_array(j.id,j.seq,j.state,j.fingerprint,j.finished_at) ORDER BY j.seq),'[]'::jsonb),
- coalesce(bool_or(j.state IN ('queued','dispatched','uncertain')),false)
-FROM jobs j CROSS JOIN original o WHERE j.node=$2 AND j.id<>$1 AND j.resource LIKE 'route:%'
+	h.EffectID, h.Version = c.ID, recoveryEffectHistoryVersion
+	// Hash the ordered rows incrementally: do not aggregate or retain
+	// an unbounded history JSON array in PostgreSQL or Controller memory.
+	sum := sha256.New()
+	add := func(raw []byte) {
+		var size [8]byte
+		binary.BigEndian.PutUint64(size[:], uint64(len(raw)))
+		sum.Write(size[:])
+		sum.Write(raw)
+	}
+	add([]byte("nodrix-recovery-effect-history-v1"))
+	add([]byte("remote"))
+	rows, err := tx.Query(ctx, `SELECT jsonb_build_array(j.id,j.seq,j.state,j.fingerprint,j.receipt),j.state IN ('queued','dispatched','uncertain')
+FROM jobs j WHERE j.node=$2 AND j.id<>$1 AND j.resource LIKE 'route:%'
  AND (j.command->'resource'->'route'->>'destination'=$3 OR j.resource IN ($4,$5) OR 'route:'||(j.command->'route_transition'->'guard'->>'instance') IN ($4,$5))
  AND coalesce(j.command->>'writer_generation','')=$6 AND j.command->>'epoch'=$7
- AND j.command->>'action' IN ('ensure','adopt','remove','route_switch','repair','reconcile')
- AND (j.seq>o.seq OR j.finished_at>=o.created_at OR j.state IN ('queued','dispatched','uncertain'))`,
-		c.ID, c.Node, c.Resource.Route.Destination, c.Resource.Key(), t.Guard.Key(), c.WriterGeneration, c.Epoch).Scan(&remote, &pendingRemote)
+ AND j.command->>'action' IN ('ensure','adopt','remove','route_switch','repair','reconcile') ORDER BY j.seq`,
+		c.ID, c.Node, c.Resource.Route.Destination, c.Resource.Key(), t.Guard.Key(), c.WriterGeneration, c.Epoch)
 	if err != nil {
-		return
+		return h, false, err
 	}
-	// Local receipt publication can arrive after an offline effect. Do not
-	// claim it executed at receipt time; it invalidates older selection
-	// evidence when newly known in the managed destination scope.
-	err = tx.QueryRow(ctx, `WITH original AS (SELECT created_at FROM jobs WHERE id=$1)
-SELECT coalesce(jsonb_agg(jsonb_build_array(l.id,l.command,l.receipt,l.received_at) ORDER BY l.id),'[]'::jsonb),
- coalesce(bool_or(l.receipt->>'state'='uncertain'),false)
-FROM local_evidence l CROSS JOIN original o WHERE l.node=$2 AND l.command->'resource'->>'engine'='route'
- AND (l.command->'resource'->'route'->>'destination'=$3 OR l.receipt->>'resource' IN ($4,$5) OR 'route:'||(l.command->'route_transition'->'guard'->>'instance') IN ($4,$5))
- AND l.command->>'epoch'=$6 AND l.command->>'action' NOT IN ('inspect','measure','route_prepare')
- AND l.received_at>=o.created_at`, c.ID, c.Node, c.Resource.Route.Destination, c.Resource.Key(), t.Guard.Key(), c.Epoch).Scan(&local, &pendingLocal)
-	return remote, local, pendingRemote || pendingLocal, err
+	defer rows.Close()
+	var raw pgtype.DriverBytes
+	for rows.Next() {
+		var pending bool
+		if err = rows.Scan(&raw, &pending); err != nil {
+			return h, false, err
+		}
+		add(raw)
+		pendingRemote = pendingRemote || pending
+	}
+	if err = rows.Err(); err != nil {
+		return h, false, err
+	}
+	rows.Close()
+	add([]byte("local"))
+	rows, err = tx.Query(ctx, `SELECT jsonb_build_array(l.id,l.command,l.receipt),l.id,l.receipt->>'state'='uncertain'
+FROM local_evidence l WHERE l.node=$1 AND l.command->'resource'->>'engine'='route'
+ AND (l.command->'resource'->'route'->>'destination'=$2 OR l.receipt->>'resource' IN ($3,$4) OR 'route:'||(l.command->'route_transition'->'guard'->>'instance') IN ($3,$4))
+ AND l.command->>'epoch'=$5 AND l.command->>'action' NOT IN ('inspect','measure','route_prepare') ORDER BY l.id COLLATE "C"`,
+		c.Node, c.Resource.Route.Destination, c.Resource.Key(), t.Guard.Key(), c.Epoch)
+	if err != nil {
+		return h, false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var uncertain bool
+		if err = rows.Scan(&raw, &id, &uncertain); err != nil {
+			return h, false, err
+		}
+		add(raw)
+		if uncertain {
+			h.LocalUncertain = append(h.LocalUncertain, id)
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return h, false, err
+	}
+	rows.Close()
+	h.SHA256 = hex.EncodeToString(sum.Sum(nil))
+	return
 }
 
 // The caller holds the same sorted node writer locks used by managed route
@@ -73,22 +158,27 @@ FROM local_evidence l CROSS JOIN original o WHERE l.node=$2 AND l.command->'reso
 // its existing fast path, without requiring extra telemetry.
 func (s *Store) recoverySelectionBoundary(ctx context.Context, tx pgx.Tx, at time.Time, v RecoveryRouteAttempt) (recoverySelectionResult, error) {
 	var out recoverySelectionResult
-	type change struct {
-		EffectID      string
-		Remote, Local json.RawMessage
-	}
-	var changes []change
+	var changes []recoveryEffectHistory
 	var affected []RoutePlanChild
-	for _, effect := range v.Route.Effects {
-		remote, local, unresolved, err := competingRecoveryRouteHistory(ctx, tx, effect)
+	for i, effect := range v.Route.Effects {
+		current, pendingRemote, err := readRecoveryEffectHistory(ctx, tx, effect)
 		if err != nil {
 			return out, err
 		}
-		if unresolved {
+		var baseline recoveryEffectHistory
+		if v.Submission.EffectHistory != nil {
+			baseline = v.Submission.EffectHistory[i]
+		}
+		if pendingRemote {
 			return out, routePlanConflict("recovery.completion.competing_effect_unresolved")
 		}
-		if string(remote) != "[]" || string(local) != "[]" {
-			changes = append(changes, change{effect.Command.ID, remote, local})
+		for _, id := range current.LocalUncertain {
+			if !slices.Contains(baseline.LocalUncertain, id) {
+				return out, routePlanConflict("recovery.completion.competing_effect_unresolved")
+			}
+		}
+		if baseline.SHA256 != current.SHA256 || baseline.Version != current.Version {
+			changes = append(changes, current)
 			affected = append(affected, effect)
 		}
 	}

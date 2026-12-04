@@ -1248,8 +1248,12 @@ least one shared connection remains available to management. A
 single-connection management pool uses a separate lazy delivery
 connection; inability to acquire delivery capacity leaves obligations
 unclaimed. Busy recipients do not hold connections waiting for another
-provider invocation. These are runtime resource budgets, not limits on
-configured channels, recipients or delivery history.
+provider invocation. Reconciliation uses nonblocking acquisition of the
+exact delivery row: a busy attempt returns an explicit retryable conflict
+(HTTP 409), without taking the reserved management connection hostage.
+Inspect the current attempt before retrying reconciliation; a completed
+provider result remains authoritative. These are runtime resource budgets,
+not limits on configured channels, recipients or delivery history.
 
 The independent outbox and per-attempt ledger are necessary external
 effect records; they do not duplicate raw measurements. Full and

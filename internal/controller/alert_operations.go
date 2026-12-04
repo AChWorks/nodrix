@@ -235,6 +235,10 @@ func (s *Store) registerAlertOperations(m *http.ServeMux, timeout time.Duration,
 			return
 		}
 		result, err := s.ResolveAlertDelivery(ctx, r.PathValue("id"), q)
+		if errors.Is(err, errAlertDeliveryBusy) {
+			s.failure(w, r, http.StatusConflict, err, errAlertDeliveryBusy)
+			return
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			s.failure(w, r, http.StatusNotFound, err, errors.New("unknown alert delivery"))
 			return

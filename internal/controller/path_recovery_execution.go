@@ -38,6 +38,8 @@ type recoveryRouteAnchor struct {
 type recoveryRouteSubmission struct {
 	PreparationSHA256 string
 	Decision          recoveryDecisionReference
+	// Nil only for submissions from before causal history baselines.
+	EffectHistory []recoveryEffectHistory `json:",omitempty"`
 }
 type recoveryRouteCompletion struct {
 	SelectedID      string
@@ -297,6 +299,9 @@ func (s *Store) readRecoveryRouteAttempt(ctx context.Context, tx pgx.Tx, scope s
 	if (v.Submission != nil) != (len(v.Route.Effects) > 0) {
 		return v, errors.New("recovery submission and admitted effects disagree")
 	}
+	if v.Submission != nil && !validRecoveryEffectHistory(v.Submission.EffectHistory, v.Route.Effects) {
+		return v, errors.New("invalid retained recovery effect history baseline")
+	}
 	if len(c) > 0 {
 		v.Completion = &recoveryRouteCompletion{}
 		if json.Unmarshal(c, v.Completion) != nil || v.Submission == nil || v.Completion.SelectedID != v.Anchor.Decision.Selected.ID || !protocol.ValidDigest(v.Completion.EvidenceSHA256) || len(v.Completion.RunIDs) == 0 || v.Completion.VerifiedAt.IsZero() {
@@ -462,7 +467,26 @@ func (s *Store) SubmitRecoveryRoute(ctx context.Context, p RecoveryPolicy, planI
 	if err = s.submitRoutePlanTx(ctx, tx, RoutePlanSubmission{ID: planID, PreparationSHA256: v.Route.PreparationSHA256}, "recovery:"+p.ID, v.Route.Plan.RecoverySHA256); err != nil {
 		return v, err
 	}
+	// The existing submission transaction holds the sorted node
+	// writer locks and includes the exact newly admitted effects.
+	// Take the history baseline before releasing those locks. Even
+	// an earlier snapshot conservatively treats later-known changes
+	// as superseding evidence; no wall-clock ordering is assumed.
+	admitted, err := s.readRoutePlan(ctx, tx, planID)
+	if err != nil {
+		return v, err
+	}
 	sub := recoveryRouteSubmission{PreparationSHA256: v.Route.PreparationSHA256, Decision: decisionReference(decision)}
+	for _, effect := range admitted.Effects {
+		history, _, e := readRecoveryEffectHistory(ctx, tx, effect)
+		if e != nil {
+			return v, e
+		}
+		sub.EffectHistory = append(sub.EffectHistory, history)
+	}
+	if len(sub.EffectHistory) == 0 {
+		return v, routePlanConflict("recovery.submission.effect_history")
+	}
 	raw, _ := json.Marshal(sub)
 	tag, err := tx.Exec(ctx, "UPDATE jobs SET recovery_submission=$2 WHERE id=$1 AND recovery_submission IS NULL", v.Route.Preparation[0].Command.ID, raw)
 	if err != nil {

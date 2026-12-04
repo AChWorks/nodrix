@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -20,30 +21,40 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// The fixture has four actual connections, three deliberately blocked
-// provider calls and no live external destinations. Management uses the
-// very same Store and authenticated Agent, not the larger fixture pool.
+// The same real Store serves management and delivery. Exercise both
+// the normal shared pool budget and the single-connection fallback.
 func testAlertInvocationIsolation(t *testing.T, ctx context.Context, b *fixtureNode, p controller.ProbeHealthPolicy, collect func(int) protocol.TelemetryPosition, cert tls.Certificate, pool *x509.CertPool) {
 	t.Helper()
+	for _, size := range []int32{4, 1} {
+		t.Run(fmt.Sprintf("alert_pool_%d", size), func(t *testing.T) {
+			testAlertInvocationPool(t, ctx, b, p, collect, cert, pool, size)
+		})
+	}
+}
+
+func testAlertInvocationPool(t *testing.T, ctx context.Context, b *fixtureNode, p controller.ProbeHealthPolicy, collect func(int) protocol.TelemetryPosition, cert tls.Certificate, pool *x509.CertPool, size int32) {
+	t.Helper()
 	dsn := os.Getenv("NODRIX_TEST_PG_DSN")
-	limitedDSN := dsn + " pool_max_conns=4"
+	capacity := strconv.Itoa(int(size))
+	limitedDSN := dsn + " pool_max_conns=" + capacity
 	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
 		u, e := url.Parse(dsn)
 		if e != nil {
 			t.Fatal(e)
 		}
 		q := u.Query()
-		q.Set("pool_max_conns", "4")
+		q.Set("pool_max_conns", capacity)
 		u.RawQuery = q.Encode()
 		limitedDSN = u.String()
 	}
 	cfg, e := pgxpool.ParseConfig(limitedDSN)
-	if e != nil || cfg.MaxConns != 4 {
+	if e != nil || cfg.MaxConns != size {
 		t.Fatal("fixture pool capacity", e)
 	}
 	s, e := controller.Open(ctx, limitedDSN, b.j.epoch)
@@ -111,11 +122,11 @@ func testAlertInvocationIsolation(t *testing.T, ctx context.Context, b *fixtureN
 	fast := makeChannel("fast", -304)
 	muted := makeChannel("window-muted", -305)
 	deferred := makeChannel("window-deferred", -306)
-	p.ID = "notification-isolation"
+	p.ID = "notification-isolation-" + capacity
 	p.Rule.OpenSamples, p.Rule.RecoverySamples = 1, 1
 	p.Rule.OpenFor, p.Rule.RecoveryFor = 0, 0
 	match := controller.AlertMatch{Policy: p.ID, Revision: p.Revision, Events: []string{"resolved"}}
-	r := controller.AlertRouting{Activation: "fixture-isolation", Routes: []controller.AlertRoute{{Channel: muted.Destination().ID, Match: match}, {Channel: deferred.Destination().ID, Match: match}}}
+	r := controller.AlertRouting{Activation: "fixture-isolation-" + capacity, Routes: []controller.AlertRoute{{Channel: muted.Destination().ID, Match: match}, {Channel: deferred.Destination().ID, Match: match}}}
 	for _, c := range append(append([]controller.AlertChannel{}, slow...), fast, muted, deferred) {
 		r.Destinations = append(r.Destinations, c.Destination())
 	}
@@ -157,33 +168,68 @@ func testAlertInvocationIsolation(t *testing.T, ctx context.Context, b *fixtureN
 			t.Fatal("slow provider did not start", want)
 		}
 	}
+	active, e := s.EnqueueAlertTest(ctx, r, slow[0].Destination().ID, "slow-first")
+	if e != nil {
+		t.Fatal(e)
+	}
 	a := launch(slow[0], "slow-first", 25*time.Second)
 	waitEntered(-301)
-	bb := launch(slow[1], "slow-second", 25*time.Second)
-	waitEntered(-302)
-	// Contenders for the same recipient must not consume the last
-	// delivery slot for the duration of the first provider call.
-	busy := make([]<-chan outcome, 4)
-	for i := range busy {
-		busy[i] = launch(slow[0], fmt.Sprintf("busy-%d", i), 3*time.Second)
-	}
-	independent := launch(fast, "independent", 3*time.Second)
-	for _, ch := range busy {
-		v := await(ch)
-		if v.err != nil || v.v.State != controller.AlertQueued || v.v.Attempts != 0 {
-			t.Fatal("same-recipient contention", v)
+	running := []<-chan outcome{a}
+	wantCalls := int64(1)
+	if size == 4 {
+		bb := launch(slow[1], "slow-second", 25*time.Second)
+		waitEntered(-302)
+		// Contenders for the same recipient must not consume the last
+		// delivery slot for the duration of the first provider call.
+		busy := make([]<-chan outcome, 4)
+		for i := range busy {
+			busy[i] = launch(slow[0], fmt.Sprintf("busy-%d", i), 3*time.Second)
 		}
+		independent := launch(fast, "independent", 3*time.Second)
+		for _, ch := range busy {
+			v := await(ch)
+			if v.err != nil || v.v.State != controller.AlertQueued || v.v.Attempts != 0 {
+				t.Fatal("same-recipient contention", v)
+			}
+		}
+		if v := await(independent); v.err != nil || v.v.State != controller.DeliveryDelivered {
+			t.Fatal("independent recipient blocked", v)
+		}
+		cc := launch(slow[2], "slow-third", 25*time.Second)
+		waitEntered(-303)
+		running = append(running, bb, cc)
+		wantCalls = 4
 	}
-	if v := await(independent); v.err != nil || v.v.State != controller.DeliveryDelivered {
-		t.Fatal("independent recipient blocked", v)
+	// Reconciliation is an ordinary owner operation using the same
+	// management pool. The provider still holds the selected row; a
+	// NOWAIT conflict must preserve both management capacity and intent.
+	resolution := controller.AlertResolution{Action: "dismiss", ExpectedAttempt: 1, Reason: "fixture active attempt inspection"}
+	resolveCtx, stopResolve := context.WithTimeout(ctx, time.Second)
+	_, busyErr := s.ResolveAlertDelivery(resolveCtx, active.ID, resolution)
+	stopResolve()
+	if !errors.Is(busyErr, controller.ErrConflict) || diagnostic.Describe(busyErr).Stage != "alert.resolve.busy" {
+		t.Fatal("active attempt did not return precise busy conflict", busyErr)
 	}
-	cc := launch(slow[2], "slow-third", 25*time.Second)
-	waitEntered(-303)
+	rawResolution, e := json.Marshal(resolution)
+	if e != nil {
+		t.Fatal(e)
+	}
+	resolved := make(chan int, 4)
+	for range cap(resolved) {
+		wg.Go(func() {
+			w := httptest.NewRecorder()
+			s.Local(time.Second).ServeHTTP(w, httptest.NewRequest("POST", "/v1/monitoring/alert-deliveries/"+active.ID+"/resolve", bytes.NewReader(rawResolution)))
+			if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "retry reconciliation") {
+				t.Errorf("active reconciliation HTTP diagnostic: %d %s", w.Code, w.Body.String())
+			}
+			resolved <- w.Code
+		})
+	}
 	canceled := launch(fast, "capacity-canceled", 150*time.Millisecond)
 	// All invocation slots are occupied. Authenticated poll, command
 	// receipt, owner read, measurement intake and incident evaluation
 	// must still complete on the remaining management connection.
-	c := b.command("notification-pool-management", "ensure", 0)
+	c := b.command("notification-pool-management-"+capacity, "ensure", 0)
 	if e = s.Enqueue(ctx, c, "fixture-owner"); e != nil {
 		t.Fatal(e)
 	}
@@ -206,15 +252,29 @@ func testAlertInvocationIsolation(t *testing.T, ctx context.Context, b *fixtureN
 	if v, e := s.EvaluateProbeHealthPolicy(ctx, p); e != nil || len(v.Transitions) != 1 || v.Transitions[0].Event.State != "open" {
 		t.Fatal("measurement/incident progress", v.Transitions, e)
 	}
+	for range cap(resolved) {
+		select {
+		case code := <-resolved:
+			if code != http.StatusConflict {
+				t.Fatal("reconciliation blocked or changed active attempt", code)
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	detail, e := s.ReadAlertDelivery(ctx, active.ID, 0, 10)
+	if e != nil || detail.Delivery.State != controller.AlertSending || detail.Delivery.LastResolution != nil || len(detail.Attempts) != 1 || detail.Attempts[0].Result != nil {
+		t.Fatal("busy reconciliation modified durable intent", detail, e)
+	}
 	if v := await(canceled); !errors.Is(v.err, context.DeadlineExceeded) {
 		t.Fatal("capacity cancellation", v.err)
 	}
 	v, e := s.EnqueueAlertTest(ctx, r, fast.Destination().ID, "capacity-canceled")
-	if e != nil || v.Attempts != 0 || v.State != controller.AlertQueued || calls.Load() != 4 {
+	if e != nil || v.Attempts != 0 || v.State != controller.AlertQueued || calls.Load() != wantCalls {
 		t.Fatal("canceled capacity wait admitted invocation", v, e, calls.Load())
 	}
 	unblock()
-	for _, ch := range []<-chan outcome{a, bb, cc} {
+	for _, ch := range running {
 		v := await(ch)
 		if v.err != nil || v.v.State != controller.DeliveryDelivered {
 			t.Fatal("slow completion", v)
@@ -222,6 +282,53 @@ func testAlertInvocationIsolation(t *testing.T, ctx context.Context, b *fixtureN
 	}
 	if v := test(fast, "capacity-canceled", 3*time.Second); v.err != nil || v.v.State != controller.DeliveryDelivered || v.v.Attempts != 1 {
 		t.Fatal("capacity did not recover", v)
+	}
+	detail, e = s.ReadAlertDelivery(ctx, active.ID, 0, 10)
+	if e != nil || detail.Delivery.State != controller.DeliveryDelivered || detail.Delivery.LastResolution != nil || len(detail.Attempts) != 1 || detail.Attempts[0].Result == nil || detail.Attempts[0].Result.State != controller.DeliveryDelivered {
+		t.Fatal("active provider result was not authoritative", detail, e)
+	}
+	if _, e = s.ResolveAlertDelivery(ctx, active.ID, resolution); !errors.Is(e, controller.ErrConflict) {
+		t.Fatal("stale reconciliation overwrote completed delivery", e)
+	}
+	// Actual provider acceptance followed by failure of the result
+	// transaction leaves a genuinely unfinished durable attempt. A
+	// released row must remain explicitly reconcilable on either pool.
+	interrupted, e := s.EnqueueAlertTest(ctx, r, fast.Destination().ID, "capacity-interrupted")
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, e = db.Exec(ctx, fmt.Sprintf(`CREATE FUNCTION fixture_isolation_completion_fail() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN IF NEW.delivery_id='%s' THEN RAISE EXCEPTION 'fixture completion failure'; END IF; RETURN NEW; END $$;
+CREATE TRIGGER fixture_isolation_completion_fail BEFORE UPDATE ON alert_delivery_attempts FOR EACH ROW EXECUTE FUNCTION fixture_isolation_completion_fail()`, interrupted.ID))
+	if e != nil {
+		t.Fatal(e)
+	}
+	priorCalls := calls.Load()
+	failed := test(fast, "capacity-interrupted", 3*time.Second)
+	if failed.err == nil || calls.Load() != priorCalls+1 {
+		t.Fatal("fixture did not interrupt durable completion after provider acceptance", failed)
+	}
+	if _, e = db.Exec(ctx, "DROP TRIGGER fixture_isolation_completion_fail ON alert_delivery_attempts; DROP FUNCTION fixture_isolation_completion_fail()"); e != nil {
+		t.Fatal(e)
+	}
+	detail, e = s.ReadAlertDelivery(ctx, interrupted.ID, 0, 10)
+	if e != nil || detail.Delivery.State != controller.AlertSending || len(detail.Attempts) != 1 || detail.Attempts[0].Result != nil {
+		t.Fatal("interrupted attempt lost durable intent", detail, e)
+	}
+	if again := test(fast, "capacity-interrupted", 3*time.Second); again.err != nil || again.v.State != controller.AlertSending || calls.Load() != priorCalls+1 {
+		t.Fatal("unfinished attempt automatically replayed", again)
+	}
+	v, e = s.ResolveAlertDelivery(ctx, interrupted.ID, resolution)
+	if e != nil || v.State != controller.AlertDismissed {
+		t.Fatal("released interrupted attempt not reconcilable", v, e)
+	}
+	detail, e = s.ReadAlertDelivery(ctx, interrupted.ID, 0, 10)
+	if e != nil || len(detail.Attempts) != 1 || detail.Attempts[0].Result == nil || detail.Attempts[0].Result.State != controller.DeliveryOutcomeUnknown {
+		t.Fatal("interrupted attempt outcome invented", detail, e)
+	}
+	t.Log("ALERT_RECONCILIATION_ISOLATION_PASS", "pool", size, "active row conflicts, authenticated management/measurement/incident progress, authoritative provider result and interrupted reconciliation")
+	if size == 1 {
+		return
 	}
 	t.Log("ALERT_POOL_ISOLATION_PASS actual pool=4, three slow invocations, busy recipient, independent recipient, authenticated management/measurement/incident progress and canceled admission")
 

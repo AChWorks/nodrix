@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -31,6 +32,9 @@ func testDurableRecoveryExecutionMTLS(t *testing.T, ctx context.Context, s *cont
 	cycle := func(n *fixtureNode) { t.Helper(); must(n.sync.cycle(ctx)) }
 	nodes := []*fixtureNode{a, b}
 	byID := map[string]*fixtureNode{a.id: a, b.id: b}
+	db, err := pgx.Connect(ctx, os.Getenv("NODRIX_TEST_PG_DSN"))
+	must(err)
+	defer db.Close(ctx)
 	fixtures := []*recoveryAttachmentFixture{}
 	service := protocol.ProbeObjectRef{ID: "durable-fixture-service", Revision: "1"}
 	p := controller.RecoveryPolicy{ID: "durable-fixture-policy", Revision: "1", Service: service, PrimaryID: "primary", ActiveID: "primary", MaxAge: time.Minute, MinimumSamples: 1}
@@ -268,9 +272,32 @@ func testDurableRecoveryExecutionMTLS(t *testing.T, ctx context.Context, s *cont
 	if _, e = s.SubmitRecoveryRoute(ctx, changed, plan.ID); !errors.Is(e, controller.ErrConflict) {
 		t.Fatal("changed policy accepted", e)
 	}
+	// An already-known, earlier uncertain local effect on an independent
+	// higher-metric slot is part of the submission baseline. A later
+	// advancement of this exact receipt (not a new ID) must be detected
+	// even if its retained timestamp is regressed.
+	early := fixtureBinding("durable-early-local", "lnk_44444444444444444444444444444444", 200)
+	early.Route.Source, early.Route.Destination = plan.Directions[0].Primary.Route.Source, plan.Directions[0].Primary.Route.Destination
+	localCommand := func(id, action string, resource protocol.Resource, fence int64) protocol.Command {
+		c := cmd(id, action, resource, fence)
+		c.Node = a.id
+		return c
+	}
+	execute(t, a.j, localCommand("durable-early-local-takeover", "takeover", early, 0), "local", "verified")
+	earlyEnsure := localCommand("durable-early-local-ensure", "ensure", early, 1)
+	fixtures[0].fail = true
+	execute(t, a.j, earlyEnsure, "local", "uncertain")
+	fixtures[0].fail = false
+	cycle(a)
+	var earlyState string
+	must(db.QueryRow(ctx, "SELECT receipt->>'state' FROM local_evidence WHERE node=$1 AND id=$2", a.id, earlyEnsure.ID).Scan(&earlyState))
+	if earlyState != "uncertain" {
+		t.Fatal("missing earlier uncertain local evidence", earlyState)
+	}
+
 	v, e = reopened.SubmitRecoveryRoute(ctx, p, plan.ID)
 	must(e)
-	if v.Submission == nil || len(v.Route.Effects) != 2 {
+	if v.Submission == nil || len(v.Route.Effects) != 2 || len(v.Submission.EffectHistory) != 2 || !slices.Contains(v.Submission.EffectHistory[0].LocalUncertain, earlyEnsure.ID) {
 		t.Fatal("atomic effect admission", v.State)
 	}
 	v, e = s.SubmitRecoveryRoute(ctx, p, plan.ID)
@@ -306,9 +333,132 @@ func testDurableRecoveryExecutionMTLS(t *testing.T, ctx context.Context, s *cont
 			t.Fatal("wrong number of native fixture effects", f.removes)
 		}
 	}
-	if _, e = reopened.CompleteRecoveryRoute(ctx, p.ID, plan.ID, []string{guardRun.ID}); !errors.Is(e, controller.ErrConflict) {
-		t.Fatal("pre-effect payload advanced active binding", e)
+	if _, e = reopened.CompleteRecoveryRoute(ctx, p.ID, plan.ID, []string{guardRun.ID}); !errors.Is(e, controller.ErrConflict) || diagnostic.Describe(e).Stage != "recovery.completion.payload" {
+		t.Fatal("unchanged history did not use ordinary payload qualification", e)
 	}
+	switchID := v.Route.Effects[0].Command.ID
+	regressLocalReceipt := func(id string) {
+		t.Helper()
+		// Simulate nonmonotonic database wall timestamps without changing
+		// the host clock or the admitted command/receipt content.
+		var regressed bool
+		must(db.QueryRow(ctx, `UPDATE local_evidence SET received_at=(SELECT created_at FROM jobs WHERE id=$1)-interval '1 day'
+WHERE node=$2 AND id=$3 RETURNING received_at<(SELECT created_at FROM jobs WHERE id=$1)`, switchID, a.id, id).Scan(&regressed))
+		if !regressed {
+			t.Fatal("fixture did not regress receipt timestamp", id)
+		}
+	}
+	assertStale := func(runID, stage string) {
+		t.Helper()
+		observed, err := reopened.CompleteRecoveryRoute(ctx, p.ID, plan.ID, []string{runID})
+		if !errors.Is(err, controller.ErrConflict) || diagnostic.Describe(err).Stage != stage || observed.Completion != nil {
+			t.Fatal("recovery qualification boundary", runID, stage, observed.State, err)
+		}
+	}
+	earlyReconcile := localCommand("durable-early-local-reconcile", "reconcile", early, 1)
+	execute(t, a.j, earlyReconcile, "local", "verified")
+	// Publish ONLY the advanced original receipt first. The distinct
+	// reconcile receipt stays in the SQLite outbox until after this
+	// assertion, so a newly inserted ID cannot mask a missed advancement.
+	outbox, e := a.j.Outbox(ctx)
+	must(e)
+	advanced := false
+	for _, row := range outbox {
+		if row.Command.ID != earlyEnsure.ID {
+			continue
+		}
+		if row.Source != "local" || row.Receipt.State != "rejected" || row.Command.Fingerprint() != earlyEnsure.Fingerprint() {
+			t.Fatal("unexpected original receipt advancement", row.Receipt.State)
+		}
+		must(a.sync.request(ctx, "POST", "/v1/local-evidence", protocol.LocalEvidence{Command: row.Command, Receipt: row.Receipt}, nil))
+		must(a.j.MarkSent(ctx, row))
+		advanced = true
+	}
+	if !advanced {
+		t.Fatal("original receipt did not advance in SQLite")
+	}
+	regressLocalReceipt(earlyEnsure.ID)
+	must(db.QueryRow(ctx, "SELECT receipt->>'state' FROM local_evidence WHERE node=$1 AND id=$2", a.id, earlyEnsure.ID).Scan(&earlyState))
+	var separateReceipt bool
+	must(db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM local_evidence WHERE node=$1 AND id=$2)", a.id, earlyReconcile.ID).Scan(&separateReceipt))
+	if earlyState != "rejected" || separateReceipt {
+		t.Fatal("fixture failed to isolate an advanced receipt", earlyState, separateReceipt)
+	}
+	advancedRun := guardRun
+	advancedRun.ID = "durable-advanced-local-payload"
+	measure(advancedRun)
+	assertStale(advancedRun.ID, "recovery.completion.selection_recheck_required")
+	cycle(a)
+	regressLocalReceipt(earlyReconcile.ID)
+	assertStale(advancedRun.ID, "recovery.completion.selection_recheck_required")
+	t.Log("RECOVERY_ADVANCED_LOCAL_RECEIPT_CAUSAL_PASS earlier identity, accepted terminal advancement, regressed timestamp, positive bound payload, no new receipt ID at first check")
+	var seq int64
+	publishSelection := func(state string) {
+		t.Helper()
+		cycle(a) // exact authenticated source anchor after checkpoint
+		anchor := a.j.sourceAnchor.Load()
+		if anchor == nil || *anchor == "" {
+			t.Fatal("missing native observation source anchor")
+		}
+		resource := plan.Directions[0].Standby
+		metric := resource.Route.Metric
+		fence := plan.Directions[0].StandbyFence
+		raw, err := json.Marshal(resource)
+		must(err)
+		now := time.Now().UTC()
+		device := "ipip-fixture"
+		if state != "selected" {
+			device = "competing-fixture"
+		}
+		sample := evidence.ManagedRouteEvidence{Node: a.id, Epoch: a.j.epoch, Resource: resource.Key(), Route: resource.Route, Fence: &fence, SpecSHA256: protocol.Digest(raw), SourceAnchor: *anchor, RuntimeOrder: protocol.RuntimeOrder{Series: "durable-native-selection", Sequence: uint64(seq + 1)}, StartedAt: now, ObservedAt: now, PeerState: "unmeasured",
+			Reading: &engine.NativeRouteEvidence{SlotState: "verified", ExpectedDevice: "ipip-fixture", Selection: &engine.RouteSelection{Source: resource.Route.Source, Destination: resource.Route.Destination, UID: 0, Context: engine.LocalIPv4FIBContext, State: state, Device: device, Table: "254", Metric: metric}}}
+		raw, err = json.Marshal(sample)
+		must(err)
+		seq++
+		pub := protocol.TelemetryPublication{TelemetryPosition: protocol.TelemetryPosition{Version: protocol.Version, Node: a.id, Epoch: a.j.epoch, Stream: "durable-native-selection", Sequence: seq, LastSequence: seq, PayloadSHA256: protocol.Digest(raw)}, Observation: raw}
+		var ack protocol.TelemetryPosition
+		must(a.sync.request(ctx, "POST", "/v1/telemetry", pub, &ack))
+		if ack != pub.TelemetryPosition {
+			t.Fatal("native selection publication not acknowledged")
+		}
+	}
+	publishSelection("selected")
+	priorLocal := guardRun
+	priorLocal.ID = "durable-before-local-competitor"
+	measure(priorLocal)
+	// A new managed local competitor on another slot now takes the
+	// destination's FIB precedence; both new local receipts have older
+	// wall timestamps than the original switch. Bound workload can
+	// still succeed on the old guard, so the history trigger matters.
+	localCompetitor := fixtureBinding("durable-local-competitor", "lnk_55555555555555555555555555555555", 50)
+	localCompetitor.Route.Source, localCompetitor.Route.Destination = early.Route.Source, early.Route.Destination
+	take := localCommand("durable-local-competitor-takeover", "takeover", localCompetitor, 0)
+	ensure := localCommand("durable-local-competitor-ensure", "ensure", localCompetitor, 1)
+	execute(t, a.j, take, "local", "verified")
+	execute(t, a.j, ensure, "local", "verified")
+	cycle(a)
+	regressLocalReceipt(take.ID)
+	regressLocalReceipt(ensure.ID)
+	localRun := guardRun
+	localRun.ID = "durable-local-competitor-payload"
+	measure(localRun)
+	qualified, err := s.ReadRoutePlan(ctx, plan.ID, localRun.ID)
+	must(err)
+	if qualified.PayloadState != "selected_direction_payload_observed" {
+		t.Fatal("fixture lacks positive interface-bound payload", qualified.PayloadState)
+	}
+	assertStale(localRun.ID, "recovery.completion.selection_recheck_required")
+	publishSelection("different")
+	assertStale(localRun.ID, "recovery.completion.selection_unqualified")
+	remove := localCommand("durable-local-competitor-remove", "remove", localCompetitor, 1)
+	execute(t, a.j, remove, "local", "verified")
+	cycle(a)
+	regressLocalReceipt(remove.ID)
+	assertStale(localRun.ID, "recovery.completion.selection_recheck_required")
+	publishSelection("selected")
+	assertStale(priorLocal.ID, "recovery.completion.payload_precedes_selection_checkpoint")
+	t.Log("RECOVERY_LOCAL_EFFECT_CLOCK_REGRESSION_PASS authenticated later local route mutation, regressed timestamps, positive bound payload, conflicting FIB, manual removal and fresh selection boundary")
+
 	// A competing managed slot can take FIB precedence while explicitly
 	// bound payload on the old guard still succeeds. Neither queued nor
 	// completed competing effects may be ignored by completion.
@@ -340,36 +490,7 @@ func testDurableRecoveryExecutionMTLS(t *testing.T, ctx context.Context, s *cont
 	if _, e = reopened.CompleteRecoveryRoute(ctx, p.ID, plan.ID, []string{stale.ID}); !errors.Is(e, controller.ErrConflict) || diagnostic.Describe(e).Stage != "recovery.completion.selection_recheck_required" {
 		t.Fatal("positive bound payload ignored superseding FIB effect", e)
 	}
-	var seq int64
-	publishSelection := func(state string) {
-		t.Helper()
-		cycle(a) // exact authenticated source anchor after checkpoint
-		anchor := a.j.sourceAnchor.Load()
-		if anchor == nil || *anchor == "" {
-			t.Fatal("missing native observation source anchor")
-		}
-		resource := plan.Directions[0].Standby
-		metric := resource.Route.Metric
-		fence := plan.Directions[0].StandbyFence
-		raw, err := json.Marshal(resource)
-		must(err)
-		now := time.Now().UTC()
-		device := "ipip-fixture"
-		if state != "selected" {
-			device = "competing-fixture"
-		}
-		sample := evidence.ManagedRouteEvidence{Node: a.id, Epoch: a.j.epoch, Resource: resource.Key(), Route: resource.Route, Fence: &fence, SpecSHA256: protocol.Digest(raw), SourceAnchor: *anchor, RuntimeOrder: protocol.RuntimeOrder{Series: "durable-native-selection", Sequence: uint64(seq + 1)}, StartedAt: now, ObservedAt: now, PeerState: "unmeasured",
-			Reading: &engine.NativeRouteEvidence{SlotState: "verified", ExpectedDevice: "ipip-fixture", Selection: &engine.RouteSelection{Source: resource.Route.Source, Destination: resource.Route.Destination, UID: 0, Context: engine.LocalIPv4FIBContext, State: state, Device: device, Table: "254", Metric: metric}}}
-		raw, err = json.Marshal(sample)
-		must(err)
-		seq++
-		pub := protocol.TelemetryPublication{TelemetryPosition: protocol.TelemetryPosition{Version: protocol.Version, Node: a.id, Epoch: a.j.epoch, Stream: "durable-native-selection", Sequence: seq, LastSequence: seq, PayloadSHA256: protocol.Digest(raw)}, Observation: raw}
-		var ack protocol.TelemetryPosition
-		must(a.sync.request(ctx, "POST", "/v1/telemetry", pub, &ack))
-		if ack != pub.TelemetryPosition {
-			t.Fatal("native selection publication not acknowledged")
-		}
-	}
+
 	publishSelection("different")
 	if _, e = reopened.CompleteRecoveryRoute(ctx, p.ID, plan.ID, []string{stale.ID}); !errors.Is(e, controller.ErrConflict) || diagnostic.Describe(e).Stage != "recovery.completion.selection_unqualified" {
 		t.Fatal("conflicting current selection accepted", e)

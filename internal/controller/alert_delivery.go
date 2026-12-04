@@ -10,6 +10,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -502,6 +503,8 @@ type AlertResolution struct {
 	At                           time.Time `json:"at,omitempty"`
 }
 
+var errAlertDeliveryBusy = errors.New("alert delivery is busy; inspect and retry reconciliation after the active transaction finishes")
+
 func (s *Store) ResolveAlertDelivery(ctx context.Context, id string, q AlertResolution) (v AlertDelivery, err error) {
 	if !protocol.ValidDigest(id) || q.ExpectedAttempt < 0 || !incidentText(q.Reason) || !q.At.IsZero() || (q.Action != "retry" && q.Action != "dismiss") {
 		return v, errHistoryQuery
@@ -514,9 +517,16 @@ func (s *Store) ResolveAlertDelivery(ctx context.Context, id string, q AlertReso
 	if err = s.alertWriter(ctx, tx); err != nil {
 		return v, err
 	}
-	v, err = scanAlertDelivery(tx.QueryRow(ctx, "SELECT "+alertFields+" FROM alert_deliveries WHERE id=$1 FOR UPDATE", id))
+	// A provider invocation may hold this exact row for its entire
+	// external IO. Never consume the management pool waiting for it.
+	// Once acquired, retain all existing attempt and writer checks.
+	v, err = scanAlertDelivery(tx.QueryRow(ctx, "SELECT "+alertFields+" FROM alert_deliveries WHERE id=$1 FOR UPDATE NOWAIT", id))
 	if err != nil {
-		return v, err
+		var pg *pgconn.PgError
+		if errors.As(err, &pg) && pg.Code == "55P03" {
+			return v, diagnostic.WithDetail("alert.resolve.busy", "conflict", errAlertDeliveryBusy.Error(), errors.Join(ErrConflict, errAlertDeliveryBusy, err))
+		}
+		return v, diagnostic.Wrap("alert.resolve.lock_delivery", err)
 	}
 	if v.WriterGeneration != s.writerGeneration || v.Message.Epoch != s.epoch || v.Attempts != q.ExpectedAttempt || v.State == DeliveryDelivered || v.State == AlertDismissed {
 		return v, diagnostic.Known("alert.resolve.identity", "conflict", ErrConflict)
