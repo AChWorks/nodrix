@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -292,8 +293,9 @@ func operationLockRequests(v protocol.Resource) map[string]bool {
 	requests := map[string]bool{v.Key(): true}
 	if v.Route != nil {
 		requests["stl:"+v.Route.LinkID] = false
-		// Distinct metric slots share a native FIB selection boundary.
-		requests["route-destination:"+v.Route.Destination] = true
+		// Independent metric slots share this lock; a coordinated FIB
+		// transition takes it exclusively.
+		requests["route-destination:"+v.Route.Destination] = false
 		// Coordinate destination use with logical address allocation.
 		requests[engine.LocalAddressClaim(v.Route.Destination)] = false
 	}
@@ -767,7 +769,7 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		if c.RemovesResource() {
 			want = "guard"
 		}
-		if err != nil || device == "" {
+		if err != nil || device == "" || strings.ContainsAny(device, "\x00\r\n") {
 			transitionResult.Selected, transitionResult.SelectedDevice = "unverified", ""
 			detail = "local route effect verified; expected FIB selection unqualified; verify current route and payload before committing service selection"
 		} else {

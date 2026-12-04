@@ -160,3 +160,55 @@ func TestRouteTransitionJournalLifecycle(t *testing.T) {
 	}
 	t.Log("ROUTE_TRANSITION_JOURNAL_PASS stale guard, native recheck, replay, boot retirement, uncertain reconciliation, explicit failback")
 }
+
+func TestRouteTransitionLocksOnlySelectionBoundary(t *testing.T) {
+	j := &Journal{locks: map[string]*held{}}
+	p := fixtureBinding("primary", "lnk_11111111111111111111111111111111", 20)
+	g := fixtureBinding("guard", "lnk_22222222222222222222222222222222", 100)
+	alt := fixtureBinding("alternate", "lnk_33333333333333333333333333333333", 200)
+	other := fixtureBinding("other", alt.Route.LinkID, 200)
+	other.Route.Destination = "192.0.2.3"
+	unlock := j.lockCommand(fixtureRouteTransition("prep", "withdraw", p, g))
+	defer unlock()
+	j.locksMu.Lock()
+	h := j.locks["route-destination:"+p.Route.Destination]
+	j.locksMu.Unlock()
+	if h == nil || h.mu.TryRLock() {
+		t.Fatal("transition did not exclusively lock selected destination")
+	}
+	if release, ok := j.tryReadOperation(alt); ok {
+		release()
+		t.Fatal("competing slot admitted during selection")
+	}
+	if release, ok := j.tryReadOperation(other); ok {
+		release()
+	} else {
+		t.Fatal("unrelated destination blocked")
+	}
+}
+
+func TestRouteTransitionManagedDependencyRevision(t *testing.T) {
+	ctx := context.Background()
+	a := &routeTransitionFixture{routeFixtureEngine: routeFixtureEngine{state: map[string]bool{}}}
+	addr := &addressFixtureEngine{routeFixtureEngine{state: map[string]bool{}}}
+	j, err := Open(ctx, filepath.Join(t.TempDir(), "journal.db"), "node-a", "epoch-a", engine.Registry{"route": a, "address": addr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	p := fixtureBinding("primary", "lnk_11111111111111111111111111111111", 20)
+	g := fixtureBinding("guard", "lnk_22222222222222222222222222222222", 100)
+	source := protocol.Resource{Engine: "address", Instance: "source", Address: &protocol.LogicalAddress{IP: p.Route.Source}}
+	execute(t, j, cmd("address-create", "ensure", source, 0), "remote", "verified")
+	execute(t, j, cmd("primary-create", "ensure", p, 0), "remote", "verified")
+	execute(t, j, cmd("guard-create", "ensure", g, 0), "remote", "verified")
+	prep := fixtureRouteTransition("prep", "withdraw", p, g)
+	r := execute(t, j, prep, "remote", "verified")
+	// A fresh ownership-affecting ensure changes the recorded dependency
+	// incarnation even if its desired specification is unchanged.
+	execute(t, j, cmd("address-confirm", "ensure", source, 0), "remote", "verified")
+	execute(t, j, switchFromPreparation("stale", prep, r), "remote", "rejected")
+	if !a.state[p.Key()] || a.removes != 0 {
+		t.Fatal("stale dependency removed primary")
+	}
+}

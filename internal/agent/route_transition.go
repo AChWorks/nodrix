@@ -23,6 +23,7 @@ func (j *Journal) lockCommand(c protocol.Command) func() {
 			requests[key] = false
 		}
 	}
+	requests["route-destination:"+c.Resource.Route.Destination] = true
 	keys := orderedResourceKeys(requests)
 	unlocks := make([]func(), 0, len(keys))
 	for _, key := range keys {
@@ -91,11 +92,11 @@ func (j *Journal) routeTransitionRevisions(ctx context.Context, tx *sql.Tx, c pr
 			}
 		}
 	}
-	result.TargetRevision, err = j.ownershipRevision(ctx, tx, c.Resource.Key(), s)
+	result.TargetRevision, err = j.routeOwnershipRevision(ctx, tx, c.Resource, s)
 	if err != nil {
 		return result, "", err
 	}
-	result.GuardRevision, err = j.ownershipRevision(ctx, tx, t.Guard.Key(), g)
+	result.GuardRevision, err = j.routeOwnershipRevision(ctx, tx, t.Guard, g)
 	if err != nil {
 		return result, "", err
 	}
@@ -121,6 +122,57 @@ func (j *Journal) routeTransitionRevisions(ctx context.Context, tx *sql.Tx, c pr
 		}
 	}
 	return result, "", nil
+}
+
+// Bind the exact local ownership incarnation of the route and any known
+// managed dependencies. Externally provided dependencies remain allowed;
+// their current native attachment is checked by the adapter at execution.
+func (j *Journal) routeOwnershipRevision(ctx context.Context, tx *sql.Tx, v protocol.Resource, s resourceState) (string, error) {
+	own, err := j.ownershipRevision(ctx, tx, v.Key(), s)
+	if err != nil || own == "" {
+		return own, err
+	}
+	var addressOwner string
+	err = tx.QueryRowContext(ctx, "SELECT resource FROM claims WHERE key=?", engine.LocalAddressClaim(v.Route.Source)).Scan(&addressOwner)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	dependency := func(key string) (string, error) {
+		if key == "" {
+			return "external", nil
+		}
+		dep, e := readState(ctx, tx, key)
+		if errors.Is(e, sql.ErrNoRows) {
+			return "external:" + key, nil
+		}
+		if e != nil {
+			return "", e
+		}
+		revision, e := j.ownershipRevision(ctx, tx, key, dep)
+		if e != nil {
+			return "", e
+		}
+		if revision == "" {
+			if dep.Managed || dep.Pending.Valid {
+				return "", errors.New("managed route dependency identity unqualified")
+			}
+			return "external:" + key, nil
+		}
+		return revision, nil
+	}
+	link, err := dependency("stl:" + v.Route.LinkID)
+	if err != nil {
+		return "", err
+	}
+	address, err := dependency(addressOwner)
+	if err != nil {
+		return "", err
+	}
+	raw, err := json.Marshal([3]string{own, link, address})
+	if err != nil {
+		return "", err
+	}
+	return protocol.Digest(raw), nil
 }
 
 func (j *Journal) prepareRouteTransition(ctx context.Context, tx *sql.Tx, c protocol.Command, source string, s resourceState, a engine.RouteTransitionObserver, result protocol.RouteTransitionResult, authorize func(protocol.Command) error) (protocol.Receipt, error) {
