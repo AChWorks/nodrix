@@ -210,6 +210,21 @@ Generate eligible candidates lazily from topology and actual capabilities; prune
 
 Measure actual application reachability, receiver-verified directional goodput, RTT/jitter/loss, resource use/cost and stability, not process or ping alone. Store context (path/version/direction/MTU/workload/sample/time), freshness/confidence and comparison baseline; distinguish unknown/untested/stale from failed. Prefer comparable repeat measurements, alternating order where meaningful. Configurable constrained objectives (balanced, throughput, stability, latency, efficiency, custom), prioritize feasible alternatives and independent failure domains, explain tradeoffs and confidence. Ranking is not activation; automatic selection stays deterministic within admitted policy, not AI dependent.
 
+For an exact managed STL sender, reuse the pinned provider's discovered
+throughput machine contract (v0.1.40 introduced revision/ifindex
+admission). The immutable provider revision and attachment selection
+come from existing local dependency inspection, and STL revalidates
+them under its own lease before traffic. Keep the independent receiver
+and existing durable workload admission, cancellation, correlation and
+receipt-format negotiation. Match requested and reported workload,
+local-role proof, provider lifecycle and native attachment boundaries;
+only independent receiver capture supplies receiver metrics. Choose
+the unchanged generic executor before invocation when native capability
+does not fit; do not repeat traffic on native errors or unknown outcome.
+Do not add another provider lock, process queue, mandatory STL dependency
+or arbitrary product workload bounds. Separate wrapper cleanup from
+provider-child cleanup and retained report evidence.
+
 For adaptive selection, generate feasible directed candidates lazily using capability and dependency pruning; rank directional measurements with context, then evaluate compatible pairs under the service objective, including simultaneous workloads and shared failure domains. Never assume the two individually fastest candidates form the best pair. Keep a baseline/current pair, qualified alternatives per direction and evidence for why a pair was selected or excluded. Reuse lightweight health observations, upstream parameter discovery and measured search refinement; expensive benchmarks use explicit adjustable budgets and cancellation, not a Cartesian product of all possible engine settings. Treat ranking, activation, verification and recovery as distinct state transitions.
 
 Implementation order: (1) finish reliable resource/operation ownership and exact adapter effects; (2) expose qualified capability/parameter contracts and directional observations through existing adapters; (3) qualify manual directed L3 path pairs using existing logical addresses/routes, starting with two actual supported links, compare symmetric versus asymmetric payload and failure recovery; (4) expand compatible adapters, parameter/role profiles and comparable measurements, then assisted planning/ranking; (5) enable explicitly authorized automatic pair selection, per-direction recovery and re-evaluation only after staged transition/rollback and dependency qualification. Use asymmetric cases and session-oriented compositions in Stage C/D acceptance; implementation may progress independently of unavailable host qualification, but report gaps. No new engine, Foundation promotion, mandatory data-plane proxy or UI change is implied.
