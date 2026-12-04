@@ -26,12 +26,13 @@ type RoutePlanDirection struct {
 	Mode         string            `json:"mode"`
 }
 type RoutePlan struct {
-	ID         string               `json:"id"`
-	Directions []RoutePlanDirection `json:"directions"`
+	ID             string               `json:"id"`
+	RecoverySHA256 string               `json:"recovery_sha256,omitempty"`
+	Directions     []RoutePlanDirection `json:"directions"`
 }
 
 func (p RoutePlan) normalized() (RoutePlan, error) {
-	if !protocol.ValidID(p.ID) || len(p.Directions) == 0 || len(p.Directions) > 2 {
+	if !protocol.ValidID(p.ID) || (p.RecoverySHA256 != "" && !protocol.ValidDigest(p.RecoverySHA256)) || len(p.Directions) == 0 || len(p.Directions) > 2 {
 		return p, errors.New("select one direction or a reciprocal native pair")
 	}
 	p.Directions = slices.Clone(p.Directions)
@@ -57,7 +58,7 @@ func routePlanOperationID(id, node, action string) string {
 func (s *Store) routePlanCommands(p RoutePlan, actor string) []protocol.Command {
 	var out []protocol.Command
 	for _, d := range p.Directions {
-		t := protocol.RouteTransition{Mode: d.Mode, Guard: d.Standby, GuardFence: d.StandbyFence, PlanID: p.ID, PlanSHA256: p.digest(), PeerNode: d.PeerNode}
+		t := protocol.RouteTransition{Mode: d.Mode, Guard: d.Standby, GuardFence: d.StandbyFence, PlanID: p.ID, PlanSHA256: p.digest(), RecoverySHA256: p.RecoverySHA256, PeerNode: d.PeerNode}
 		out = append(out, protocol.Command{Version: protocol.Version, ID: routePlanOperationID(p.ID, d.Node, protocol.RoutePrepareAction), Node: d.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, Actor: actor, Fence: d.Fence, Resource: d.Primary, Action: protocol.RoutePrepareAction, RouteTransition: &t})
 	}
 	return out
@@ -88,6 +89,9 @@ type RoutePlanSubmission struct {
 
 func routePlanConflict(stage string) error { return diagnostic.Known(stage, "conflict", ErrConflict) }
 func (s *Store) PrepareRoutePlan(ctx context.Context, p RoutePlan, actor string) error {
+	if p.RecoverySHA256 != "" {
+		return routePlanConflict("route.plan.recovery_requires_policy")
+	}
 	p, err := p.normalized()
 	if err != nil {
 		return diagnostic.Known("route.plan.validate", "validation", err)
@@ -97,7 +101,13 @@ func (s *Store) PrepareRoutePlan(ctx context.Context, p RoutePlan, actor string)
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "nodrix:route-plan:"+p.ID); err != nil {
+	if err = s.prepareRoutePlanTx(ctx, tx, p, actor); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+func (s *Store) prepareRoutePlanTx(ctx context.Context, tx pgx.Tx, p RoutePlan, actor string) error {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "nodrix:route-plan:"+p.ID); err != nil {
 		return err
 	}
 	old, err := s.readRoutePlan(ctx, tx, p.ID)
@@ -105,7 +115,7 @@ func (s *Store) PrepareRoutePlan(ctx context.Context, p RoutePlan, actor string)
 		if old.Plan.digest() != p.digest() || old.WriterState != "current" || old.Preparation[0].Command.Actor != actor {
 			return routePlanConflict("route.plan.replay")
 		}
-		return tx.Commit(ctx)
+		return nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return err
@@ -122,7 +132,7 @@ func (s *Store) PrepareRoutePlan(ctx context.Context, p RoutePlan, actor string)
 			return err
 		}
 	}
-	return tx.Commit(ctx)
+	return nil
 }
 
 // Read both phases from one snapshot. Group identity and membership are
@@ -160,6 +170,11 @@ func (s *Store) readRoutePlan(ctx context.Context, tx pgx.Tx, id string) (RouteP
 		}
 		if c.Action == protocol.RoutePrepareAction {
 			t := c.RouteTransition
+			if len(out.Preparation) == 0 {
+				out.Plan.RecoverySHA256 = t.RecoverySHA256
+			} else if out.Plan.RecoverySHA256 != t.RecoverySHA256 {
+				return out, errors.New("retained recovery decision identity differs across peers")
+			}
 			out.Plan.Directions = append(out.Plan.Directions, RoutePlanDirection{Node: c.Node, PeerNode: t.PeerNode, Fence: c.Fence, Primary: c.Resource, Standby: t.Guard, StandbyFence: t.GuardFence, Mode: t.Mode})
 			out.Preparation = append(out.Preparation, j)
 		} else {
@@ -259,18 +274,24 @@ func (s *Store) SubmitRoutePlan(ctx context.Context, in RoutePlanSubmission, act
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "nodrix:route-plan:"+in.ID); err != nil {
+	if err = s.submitRoutePlanTx(ctx, tx, in, actor, ""); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+func (s *Store) submitRoutePlanTx(ctx context.Context, tx pgx.Tx, in RoutePlanSubmission, actor, recoverySHA string) error {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "nodrix:route-plan:"+in.ID); err != nil {
 		return err
 	}
 	v, err := s.readRoutePlan(ctx, tx, in.ID)
 	if err != nil {
 		return err
 	}
-	if v.WriterState != "current" || v.Preparation[0].Command.Actor != actor || v.PreparationSHA256 != in.PreparationSHA256 {
+	if v.Plan.RecoverySHA256 != recoverySHA || v.WriterState != "current" || v.Preparation[0].Command.Actor != actor || v.PreparationSHA256 != in.PreparationSHA256 {
 		return routePlanConflict("route.plan.review_changed")
 	}
 	if len(v.Effects) > 0 {
-		return tx.Commit(ctx)
+		return nil
 	}
 	if v.CancellationRequested {
 		return routePlanConflict("route.plan.canceled")
@@ -297,7 +318,7 @@ func (s *Store) SubmitRoutePlan(ctx context.Context, in RoutePlanSubmission, act
 			return err
 		}
 	}
-	return tx.Commit(ctx)
+	return nil
 }
 
 // CancelRoutePlan records intent, never a fabricated receipt. A prior
@@ -352,6 +373,9 @@ func (s *Store) ReadRoutePlan(ctx context.Context, id, runID string) (RoutePlanV
 		return RoutePlanView{}, err
 	}
 	defer tx.Rollback(ctx)
+	return s.readRoutePlanVerification(ctx, tx, id, runID)
+}
+func (s *Store) readRoutePlanVerification(ctx context.Context, tx pgx.Tx, id, runID string) (RoutePlanView, error) {
 	v, err := s.readRoutePlan(ctx, tx, id)
 	if err != nil {
 		return v, err

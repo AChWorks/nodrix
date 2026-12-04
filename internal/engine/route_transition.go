@@ -17,6 +17,43 @@ type RouteTransitionObserver interface {
 	VerifyRouteTransition(context.Context, protocol.Resource, protocol.RouteTransition) (string, error)
 }
 
+// Optional additional provenance for explicitly bound recovery decisions.
+// Manual route transitions retain the existing adapter contract. Resolve
+// the native link identity through the adapter, then observe the kernel
+// attachment using the same projection as independent path workloads.
+type RouteAttachmentObserver interface {
+	ObserveRouteAttachments(context.Context, protocol.Resource, protocol.RouteTransition) (target, guard *protocol.PathInterfaceObservation, err error)
+}
+
+func (r RouteBinding) ObserveRouteAttachments(ctx context.Context, target protocol.Resource, t protocol.RouteTransition) (*protocol.PathInterfaceObservation, *protocol.PathInterfaceObservation, error) {
+	if err := t.Validate(target, protocol.RoutePrepareAction); err != nil {
+		// Switch carries the exact preparation token and ownership revisions.
+		if err = t.Validate(target, protocol.RouteSwitchAction); err != nil {
+			return nil, nil, err
+		}
+	}
+	guardName, err := r.link(ctx, t.Guard.Route.LinkID)
+	if err != nil {
+		return nil, nil, err
+	}
+	guard := observePathInterface(protocol.PathEndpoint{Interface: guardName})
+	if guard == nil {
+		return nil, nil, errors.New("native guard attachment unavailable")
+	}
+	targetName, err := r.link(ctx, target.Route.LinkID)
+	if err != nil {
+		if t.Mode == "withdraw" {
+			return nil, guard, nil
+		}
+		return nil, nil, err
+	}
+	primary := observePathInterface(protocol.PathEndpoint{Interface: targetName})
+	if primary == nil && t.Mode == "restore" {
+		return nil, nil, errors.New("native target attachment unavailable")
+	}
+	return primary, guard, nil
+}
+
 func (r RouteBinding) CheckRouteTransition(ctx context.Context, target protocol.Resource, t protocol.RouteTransition) (bool, string, string, error) {
 	g, row, err := r.inspectRoute(ctx, t.Guard, true)
 	if err != nil {

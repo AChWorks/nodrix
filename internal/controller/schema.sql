@@ -33,6 +33,12 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 -- Cancellation is intent, not proof of a canceled native measurement.
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS cancel_requested boolean NOT NULL DEFAULT false;
+-- Recovery policy provenance is retained on the first immutable route-plan
+-- preparation job. The existing jobs remain the only effect queue.
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS recovery_attempt jsonb;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS recovery_submission jsonb;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS recovery_completion jsonb;
+CREATE INDEX IF NOT EXISTS jobs_recovery_scope ON jobs ((recovery_attempt->>'ScopeID'),seq DESC) WHERE recovery_attempt IS NOT NULL;
 CREATE INDEX IF NOT EXISTS jobs_pending ON jobs(node,resource,seq) WHERE state IN ('queued','dispatched');
 CREATE INDEX IF NOT EXISTS jobs_probe_resource_seq ON jobs(node,resource,seq DESC) WHERE resource LIKE 'probe:%';
 CREATE TABLE IF NOT EXISTS desired (

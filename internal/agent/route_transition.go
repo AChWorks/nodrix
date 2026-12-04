@@ -120,6 +120,10 @@ func (j *Journal) routeTransitionRevisions(ctx context.Context, tx *sql.Tx, c pr
 		if json.Unmarshal(raw, &p) != nil || json.Unmarshal(receiptRaw, &receipt) != nil || !protocol.MatchRoutePreparation(c, p, receipt, source) {
 			return result, "route preparation does not match selected transition", nil
 		}
+		if t.RecoverySHA256 != "" {
+			result.TargetAttachment = receipt.RouteTransition.TargetAttachment
+			result.GuardAttachment = receipt.RouteTransition.GuardAttachment
+		}
 	}
 	return result, "", nil
 }
@@ -181,6 +185,14 @@ func (j *Journal) prepareRouteTransition(ctx context.Context, tx *sql.Tx, c prot
 		return empty, err
 	}
 	present, selected, device, err := a.CheckRouteTransition(ctx, c.Resource, *c.RouteTransition)
+	if err == nil && c.RouteTransition.RecoverySHA256 != "" {
+		observer, ok := a.(engine.RouteAttachmentObserver)
+		if !ok {
+			err = errors.New("native recovery attachment capability unavailable")
+		} else {
+			result.TargetAttachment, result.GuardAttachment, err = observer.ObserveRouteAttachments(ctx, c.Resource, *c.RouteTransition)
+		}
+	}
 	tx, e := j.db.BeginTx(context.WithoutCancel(ctx), nil)
 	if e != nil {
 		return empty, e

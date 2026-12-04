@@ -48,6 +48,7 @@ type Syncer struct {
 	peerNativeRepair               bool
 	peerRouteTransition            bool
 	peerRouteCancellation          bool
+	peerRouteRecovery              bool
 	repairCommandDeferred          bool
 	routeTransitionDeferred        bool
 	catalogReady                   chan probeCatalogTicket
@@ -220,6 +221,7 @@ func (s *Syncer) session(ctx context.Context) error {
 	s.peerNativeRepair = v.NativeRepair
 	s.peerRouteTransition = v.RouteTransition
 	s.peerRouteCancellation = v.RouteTransition && v.RouteCancellation
+	s.peerRouteRecovery = v.RouteTransition && v.RouteCancellation && v.RouteRecovery
 	return nil
 }
 func (s *Syncer) flush(ctx context.Context) error {
@@ -231,7 +233,7 @@ func (s *Syncer) flush(ctx context.Context) error {
 	for _, v := range out {
 		// An older strict peer cannot admit the new typed configuration
 		// receipts. Preserve them and continue independent native receipts.
-		if (v.Command.IsRouteTransition() && !s.peerRouteTransition) || (v.Command.Action == "repair" && !s.peerNativeRepair) || (v.Command.Resource.Engine == "probe" && !s.peerProbeControl) ||
+		if (v.Command.IsRouteTransition() && (!s.peerRouteTransition || v.Command.RouteTransition.RecoverySHA256 != "" && !s.peerRouteRecovery)) || (v.Command.Action == "repair" && !s.peerNativeRepair) || (v.Command.Resource.Engine == "probe" && !s.peerProbeControl) ||
 			(v.Command.Action == "measure" && v.Command.Resource.Engine == "stl" && !s.peerLinkDiagnosis) || (v.Command.IsPathWorkload() && (!s.peerPathWorkload || (v.Command.Action == protocol.PathServiceAction && !s.peerPathService))) {
 			deferred = true
 			continue
@@ -289,6 +291,7 @@ func (s *Syncer) cycle(ctx context.Context) error {
 	report.NativeRepair = s.peerNativeRepair
 	report.RouteTransition = s.peerRouteTransition
 	report.RouteCancellation = s.peerRouteCancellation
+	report.RouteRecovery = s.peerRouteRecovery
 	if report.PathWorkload {
 		report.PathReady = s.pathReadiness()
 	}
@@ -320,7 +323,7 @@ func (s *Syncer) cycle(ctx context.Context) error {
 	}
 	deferredNative, deferredRepair, deferredRoute := false, false, false
 	for _, c := range p.Commands {
-		if c.IsRouteTransition() && !s.peerRouteTransition {
+		if c.IsRouteTransition() && (!s.peerRouteTransition || c.RouteTransition.RecoverySHA256 != "" && !s.peerRouteRecovery) {
 			if !deferredRoute && !s.routeTransitionDeferred {
 				slog.WarnContext(ctx, "route transition deferred; compatible Controller required", "node", s.j.node, "operation", c.ID)
 			}

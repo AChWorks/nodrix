@@ -1,0 +1,309 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/evidence"
+	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
+)
+
+// Deliberately synthetic route adapter, probe observations and UDP reports.
+// Exercise real PostgreSQL, SQLite, authenticated poll/receipt and the exact
+// production qualification/admission path, NOT physical interface or WAN proof.
+func testDurableRecoveryExecutionMTLS(t *testing.T, ctx context.Context, s *controller.Store, a, b *fixtureNode) {
+	t.Helper()
+	must := func(e error) {
+		t.Helper()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	cycle := func(n *fixtureNode) { t.Helper(); must(n.sync.cycle(ctx)) }
+	nodes := []*fixtureNode{a, b}
+	byID := map[string]*fixtureNode{a.id: a, b.id: b}
+	fixtures := []*recoveryAttachmentFixture{}
+	service := protocol.ProbeObjectRef{ID: "durable-fixture-service", Revision: "1"}
+	p := controller.RecoveryPolicy{ID: "durable-fixture-policy", Revision: "1", Service: service, PrimaryID: "primary", ActiveID: "primary", MaxAge: time.Minute, MinimumSamples: 1}
+	plan := controller.RoutePlan{ID: "durable-recovery-plan"}
+	primaryRun := protocol.PathRun{PlanID: "durable-primary", Revision: 1, WindowSeconds: 20}
+	guardRun := protocol.PathRun{ID: "durable-guard-before", PlanID: "durable-guard", Revision: 1, WindowSeconds: 20}
+	rate, block := uint64(1000000), uint32(1200)
+	defs := map[string][]ProbeSchedule{}
+	policies := map[string]controller.ProbeHealthPolicy{}
+	for i, n := range nodes {
+		f := &recoveryAttachmentFixture{routeTransitionFixture: routeTransitionFixture{routeFixtureEngine: routeFixtureEngine{state: map[string]bool{}}}, primaryIndex: 10, guardIndex: 11}
+		fixtures = append(fixtures, f)
+		n.registry["route"] = f
+		n.reopen(t, ctx)
+		primary := fixtureBinding("primary", "lnk_11111111111111111111111111111111", 20)
+		guard := fixtureBinding("guard", "lnk_22222222222222222222222222222222", 100)
+		source, dest := "192.0.2.71", "192.0.2.72"
+		direction := "a_to_b"
+		if i == 1 {
+			source, dest = dest, source
+			direction = "b_to_a"
+		}
+		for _, r := range []protocol.Resource{primary, guard} {
+			r.Route.Source, r.Route.Destination = source, dest
+			c := cmd("durable-"+n.id+"-"+r.Instance, "ensure", r, 0)
+			c.Node = n.id
+			must(s.Enqueue(ctx, c, "fixture-owner"))
+			cycle(n)
+			j, e := s.Job(ctx, c.ID)
+			must(e)
+			if j.State != "verified" {
+				t.Fatal(j.State)
+			}
+		}
+		plan.Directions = append(plan.Directions, controller.RoutePlanDirection{Node: n.id, PeerNode: nodes[1-i].id, Primary: primary, Standby: guard, Mode: "withdraw"})
+		for _, v := range []struct {
+			run           *protocol.PathRun
+			r             protocol.Resource
+			label, device string
+		}{{&primaryRun, primary, "primary", "gre-fixture"}, {&guardRun, guard, "guard", "ipip-fixture"}} {
+			dep, e := s.ResolvePathDependency(ctx, n.id, v.r.Key())
+			must(e)
+			d := protocol.PathDirection{Direction: direction, Sender: protocol.PathEndpoint{Node: n.id, Address: source, Interface: v.device, Dependencies: []protocol.ProbeDependency{dep}}, Receiver: protocol.PathEndpoint{Node: nodes[1-i].id, Address: dest}, Port: uint16(55001 + i), Protocol: "udp", DurationSeconds: 2, Streams: 1, Bitrate: &rate, PayloadBytes: &block}
+			v.run.Directions = append(v.run.Directions, d)
+			id := "durable-" + v.label + "-" + direction
+			ref := protocol.ProbeObjectRef{ID: v.run.PlanID, Revision: "1"}
+			def := protocol.ProbeDefinition{Spec: protocol.NativeProbeSpec{ID: id, Kind: "http", Layer: "application", Address: dest, BindAddress: source, Interface: v.device, Port: 443, Path: "/", ExpectedStatus: 200, Service: &service, PathRef: &ref, Dependencies: []protocol.ProbeDependency{dep}}, Interval: "1h"}
+			defs[n.id] = append(defs[n.id], def)
+			policies[id] = controller.ProbeHealthPolicy{ID: id, Revision: "1", Rule: controller.ProbeHealthRule{Selection: controller.ProbeHealthSelection{Node: n.id, ID: id, Origin: "local", Revision: def.Digest()}, Freshness: controller.DefaultDiscoveryPolicy(), OpenSamples: 2, RecoverySamples: 2, MaxGap: time.Minute, Severity: "warning"}}
+		}
+	}
+	for _, v := range []struct {
+		id  string
+		run protocol.PathRun
+		ids []string
+	}{{"primary", primaryRun, nil}, {"guard", guardRun, []string{guardRun.ID}}} {
+		c := controller.RecoveryPolicyCandidate{Path: controller.RecoveryPathSelection{ID: v.id, Expected: v.run, RunIDs: v.ids}}
+		for _, d := range v.run.Directions {
+			c.Health = append(c.Health, controller.RecoveryHealthBinding{Direction: d.Direction, Policy: policies["durable-"+v.id+"-"+d.Direction]})
+		}
+		p.Candidates = append(p.Candidates, c)
+	}
+	for _, n := range nodes {
+		n.j.ConfigureProbeControl(&ReachabilitySelection{Probes: defs[n.id]}, true, true)
+		publishFixtureProbeCatalog(t, ctx, n)
+	}
+	// Native acquisition is synthetic here; publication identity, clock
+	// anchors, exact configuration, authenticated intake and confirmations are real.
+	for _, n := range nodes {
+		var seq int64
+		for sample := uint64(1); sample <= 3; sample++ {
+			for _, def := range defs[n.id] {
+				publishFixtureProbeCatalog(t, ctx, n)
+				anchor := n.j.sourceAnchor.Load()
+				if anchor == nil {
+					t.Fatal("missing fixture clock anchor")
+				}
+				now := time.Now().UTC()
+				v := evidence.ProbeEvidence{TelemetryIdentity: evidence.TelemetryIdentity{Node: n.id, Epoch: n.j.epoch, Resource: def.Spec.Resource(), StartedAt: now, ObservedAt: now, SourceAnchor: *anchor, RuntimeOrder: protocol.RuntimeOrder{Series: "durable-" + def.Spec.ID, Sequence: sample}}, Spec: def.Spec, SpecSHA256: def.Spec.Revision(), ConfigurationRevision: def.Digest(), ConfigurationOrigin: "local", Outcome: "success", Stage: "http", Reason: "observed_response", Connected: true, LocalEndpoint: def.Spec.BindAddress + ":40000", HTTPStatus: 200}
+				if def.Spec.Interface == "gre-fixture" {
+					v.Outcome = "unexpected_response"
+					v.Reason = "unexpected_http_status"
+					v.HTTPStatus = 503
+				}
+				raw, e := json.Marshal(v)
+				must(e)
+				seq++
+				pub := protocol.TelemetryPublication{TelemetryPosition: protocol.TelemetryPosition{Version: protocol.Version, Node: n.id, Epoch: n.j.epoch, Stream: "durable-fixture-probes", Sequence: seq, LastSequence: seq, PayloadSHA256: protocol.Digest(raw)}, Observation: raw}
+				var ack protocol.TelemetryPosition
+				must(n.sync.request(ctx, "POST", "/v1/telemetry", pub, &ack))
+				if ack != pub.TelemetryPosition {
+					t.Fatal("publication mismatch")
+				}
+				ev, e := s.EvaluateProbeHealthPolicy(ctx, policies[def.Spec.ID])
+				must(e)
+				if ev.Member.State == "unknown" {
+					t.Fatal("fixture health unknown", ev.Member.Reason)
+				}
+			}
+		}
+	}
+	// Synthetic UDP captures pass the actual report decoder and correlate
+	// separate sender/receiver receipts through the authenticated protocol.
+	// No packet or synthetic measurement leaves this test environment.
+	poll := func(n *fixtureNode, ready []protocol.PathReady, recovery bool) protocol.PollResult {
+		t.Helper()
+		q := protocol.PollRequest{Version: protocol.Version, Node: n.id, Epoch: n.j.epoch, WriterGeneration: n.j.writerGeneration, ConfiguredAdapters: []string{"route", "address"}, RouteTransition: true, RouteCancellation: true, RouteRecovery: recovery, PathWorkload: true, PathReady: ready}
+		var result protocol.PollResult
+		must(n.sync.request(ctx, "POST", "/v1/poll", q, &result))
+		return result
+	}
+	measure := func(run protocol.PathRun) {
+		t.Helper()
+		must(s.EnqueuePathRun(ctx, run, "fixture-owner"))
+		read, e := s.PathRun(ctx, run.ID)
+		must(e)
+		children := map[string]protocol.Command{}
+		for _, j := range read.Children {
+			children[j.Command.ID] = j.Command
+		}
+		for _, n := range nodes {
+			poll(n, nil, true)
+		}
+		ready := map[string][]protocol.PathReady{}
+		for _, c := range children {
+			if c.Path.Role == "receiver" {
+				ready[c.Node] = append(ready[c.Node], protocol.PathReady{OperationID: c.ID, Fingerprint: c.Fingerprint(), Process: protocol.Digest([]byte(c.ID)), RemainingMS: 10000})
+			}
+		}
+		for _, n := range nodes {
+			poll(n, ready[n.id], true)
+		}
+		for _, n := range nodes {
+			poll(n, ready[n.id], true)
+		}
+		// Receiver receipts may close readiness; sender checks the retained token.
+		for _, d := range run.Directions {
+			for _, role := range []string{"sender", "receiver"} {
+				c := children[protocol.PathOperationID(run.ID, d.Direction, role)]
+				if c.ID == "" {
+					t.Fatal("missing child")
+				}
+				local, remote, lp, rp := d.Sender.Address, d.Receiver.Address, uint16(48001), d.Port
+				if role == "receiver" {
+					local, remote, lp, rp = remote, local, rp, lp
+				}
+				start := map[string]any{"version": "iperf 3.18", "cookie": run.ID + ":" + d.Direction, "sock_bufsize": 0, "connected": []any{map[string]any{"local_host": local, "remote_host": remote, "local_port": lp, "remote_port": rp}}, "test_start": map[string]any{"protocol": "UDP", "num_streams": 1, "blksize": 1200, "omit": 0, "duration": 2, "bytes": 0, "blocks": 0, "reverse": 0, "bidir": 0, "target_bitrate": 1000000, "fqrate": 0, "tos": 0}}
+				if role == "receiver" {
+					start["accepted_connection"] = map[string]any{"host": remote}
+				} else {
+					start["connecting_to"] = map[string]any{"host": remote}
+				}
+				raw, e := json.Marshal(map[string]any{"start": start, "end": map[string]any{"sum_sent": map[string]any{"sender": true, "bytes": 240000, "seconds": 2}, "sum_received": map[string]any{"sender": false, "bytes": 240000, "seconds": 2, "packets": 200, "lost_packets": 0, "jitter_ms": 0.2}}})
+				must(e)
+				now := time.Now().UTC()
+				attempt := protocol.PathAttempt{StartedAt: now, ObservedAt: now, Outcome: "completed", Reason: "fixture_report", Cleanup: "reaped", Process: protocol.Digest([]byte(c.ID)), Report: raw, ReportSHA256: protocol.Digest(raw)}
+				if role == "sender" {
+					attempt.ReceiverProcess = protocol.Digest([]byte(c.Path.PeerOperationID()))
+					att := protocol.PathInterfaceObservation{Name: d.Sender.Interface, Index: 11, MTU: 1400, ObservedAt: now}
+					attempt.Native = &protocol.PathNativeContext{Before: &att, After: &att}
+				}
+				receipt := protocol.NewReceipt(c, "verified", "synthetic integration fixture")
+				receipt.PathResult = &attempt
+				must(byID[c.Node].sync.request(ctx, "POST", "/v1/receipt", receipt, nil))
+			}
+		}
+		read, e = s.PathRun(ctx, run.ID)
+		must(e)
+		if read.State != "complete" {
+			t.Fatal("synthetic correlated report not retained", read.Directions)
+		}
+	}
+	measure(guardRun)
+	decision, e := s.EvaluateRecoveryPolicy(ctx, p)
+	must(e)
+	if decision.State != "candidate_selected_for_review" || decision.SelectedID != "guard" {
+		t.Fatalf("fixture decision: %+v", decision)
+	}
+	invalid := plan
+	invalid.ID = "durable-wrong-binding"
+	invalid.Directions = append([]controller.RoutePlanDirection(nil), plan.Directions...)
+	invalid.Directions[0].StandbyFence++
+	if _, e = s.PrepareRecoveryRoute(ctx, controller.RecoveryRouteRequest{Policy: p, Plan: invalid}); !errors.Is(e, controller.ErrConflict) {
+		t.Fatal("wrong binding accepted", e)
+	}
+	if _, e = s.ReadRecoveryRouteAttempt(ctx, p.ID); !errors.Is(e, pgx.ErrNoRows) {
+		t.Fatal("invalid decision left durable attempt", e)
+	}
+	req := controller.RecoveryRouteRequest{Policy: p, Plan: plan}
+	v, e := s.PrepareRecoveryRoute(ctx, req)
+	must(e)
+	if v.State != "preparing" || v.Submission != nil || len(v.Route.Effects) != 0 {
+		t.Fatal(v.State)
+	}
+	reopened, e := controller.Open(ctx, os.Getenv("NODRIX_TEST_PG_DSN"), a.j.epoch)
+	must(e)
+	defer reopened.Close()
+	v, e = reopened.PrepareRecoveryRoute(ctx, req)
+	must(e)
+	if v.Anchor.PlanID != plan.ID {
+		t.Fatal("lost preparation replay", v.State)
+	}
+	// Legacy peer retains ordinary management but receives no recovery-bound command.
+	if reply := poll(a, nil, false); len(reply.Commands) != 0 {
+		t.Fatal("legacy received recovery plan", reply.Commands)
+	}
+	for _, n := range nodes {
+		cycle(n)
+	}
+	v, e = reopened.ReadRecoveryRouteAttempt(ctx, p.ID)
+	must(e)
+	if v.State != "prepared" {
+		t.Fatal(v.State)
+	}
+	if e = s.SubmitRoutePlan(ctx, controller.RoutePlanSubmission{ID: plan.ID, PreparationSHA256: v.Route.PreparationSHA256}, "recovery:"+p.ID); !errors.Is(e, controller.ErrConflict) {
+		t.Fatal("ordinary plan bypassed decision binding", e)
+	}
+	changed := p
+	changed.Paused = true
+	if _, e = s.SubmitRecoveryRoute(ctx, changed, plan.ID); !errors.Is(e, controller.ErrConflict) {
+		t.Fatal("changed policy accepted", e)
+	}
+	v, e = reopened.SubmitRecoveryRoute(ctx, p, plan.ID)
+	must(e)
+	if v.Submission == nil || len(v.Route.Effects) != 2 {
+		t.Fatal("atomic effect admission", v.State)
+	}
+	v, e = s.SubmitRecoveryRoute(ctx, p, plan.ID)
+	must(e)
+	if len(v.Route.Effects) != 2 {
+		t.Fatal("duplicate effects")
+	}
+	a.fault.loseReceipt = true
+	if e = a.sync.cycle(ctx); !errors.Is(e, io.ErrUnexpectedEOF) {
+		t.Fatal("lost effect acknowledgment", e)
+	}
+	a.reopen(t, ctx)
+	cycle(a)
+	second := req
+	second.Plan.ID = "durable-competing-plan"
+	if _, e = reopened.PrepareRecoveryRoute(ctx, second); !errors.Is(e, controller.ErrConflict) {
+		t.Fatal("competing scope admitted during peer partition", e)
+	}
+	if _, e = s.CompleteRecoveryRoute(ctx, p, plan.ID, []string{guardRun.ID}); !errors.Is(e, controller.ErrConflict) {
+		t.Fatal("partial effect committed active binding", e)
+	}
+	cycle(b)
+	v, e = s.ReadRecoveryRouteAttempt(ctx, p.ID)
+	must(e)
+	if v.Route.EffectResolution != "resolved" || v.Completion != nil || v.State != "awaiting_effect_resolution_and_payload" {
+		t.Fatal(v.State, v.Route.EffectResolution)
+	}
+	for _, f := range fixtures {
+		if f.removes != 1 {
+			t.Fatal("wrong number of native fixture effects", f.removes)
+		}
+	}
+	if _, e = reopened.CompleteRecoveryRoute(ctx, p, plan.ID, []string{guardRun.ID}); !errors.Is(e, controller.ErrConflict) {
+		t.Fatal("pre-effect payload advanced active binding", e)
+	}
+	post := guardRun
+	post.ID = "durable-guard-after"
+	measure(post)
+	v, e = reopened.CompleteRecoveryRoute(ctx, p, plan.ID, []string{post.ID})
+	must(e)
+	if v.State != "payload_verified" || v.Completion == nil || v.Completion.SelectedID != "guard" {
+		t.Fatal(v.State)
+	}
+	v, e = s.CompleteRecoveryRoute(ctx, p, plan.ID, []string{post.ID})
+	must(e)
+	if v.Completion.SelectedID != "guard" {
+		t.Fatal("completion replay")
+	}
+	if _, e = s.PrepareRecoveryRoute(ctx, second); !errors.Is(e, controller.ErrConflict) {
+		t.Fatal("old active binding reused", e)
+	}
+	t.Log("DURABLE_RECOVERY_ROUTE_MTLS_PASS exact decision/preparation, negotiated legacy deferral, atomic effects, lost ACK/reopen, pending peer, stale payload rejection and committed binding; synthetic adapter/observations")
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -251,5 +252,73 @@ func TestRouteCancellationPreservesJournalOutcome(t *testing.T) {
 	again, err = j.execute(ctx, active, "remote", nil, false, true)
 	if err != nil || !again.Equal(uncertain) || a.removes != 1 {
 		t.Fatal("cancel rewrote admitted outcome", again, err)
+	}
+}
+
+// Controlled native adapter seam for exact attachment and restart tests.
+// No kernel interfaces are created or reported as real by this fixture.
+type recoveryAttachmentFixture struct {
+	routeTransitionFixture
+	primaryIndex, guardIndex int
+}
+
+func (a *recoveryAttachmentFixture) ObserveRouteAttachments(_ context.Context, _ protocol.Resource, _ protocol.RouteTransition) (*protocol.PathInterfaceObservation, *protocol.PathInterfaceObservation, error) {
+	now := time.Now().UTC()
+	return &protocol.PathInterfaceObservation{Name: "gre-fixture", Index: a.primaryIndex, MTU: 1400, ObservedAt: now}, &protocol.PathInterfaceObservation{Name: "ipip-fixture", Index: a.guardIndex, MTU: 1400, ObservedAt: now}, nil
+}
+func (a *recoveryAttachmentFixture) CheckRouteTransition(ctx context.Context, v protocol.Resource, tr protocol.RouteTransition) (bool, string, string, error) {
+	present, selected, _, err := a.routeTransitionFixture.CheckRouteTransition(ctx, v, tr)
+	device := "ipip-fixture"
+	if selected == "target" {
+		device = "gre-fixture"
+	}
+	return present, selected, device, err
+}
+func (a *recoveryAttachmentFixture) VerifyRouteTransition(ctx context.Context, v protocol.Resource, tr protocol.RouteTransition) (string, error) {
+	_, err := a.routeTransitionFixture.VerifyRouteTransition(ctx, v, tr)
+	device := "ipip-fixture"
+	if tr.Mode == "restore" {
+		device = "gre-fixture"
+	}
+	return device, err
+}
+func TestRecoveryRouteAttachmentRecheckedBeforeEffect(t *testing.T) {
+	ctx := context.Background()
+	a := &recoveryAttachmentFixture{routeTransitionFixture: routeTransitionFixture{routeFixtureEngine: routeFixtureEngine{state: map[string]bool{}}}, primaryIndex: 10, guardIndex: 11}
+	p := fixtureBinding("primary", "lnk_11111111111111111111111111111111", 20)
+	g := fixtureBinding("standby", "lnk_22222222222222222222222222222222", 100)
+	j, err := Open(ctx, filepath.Join(t.TempDir(), "journal.db"), "node-a", "epoch-a", engine.Registry{"route": a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	execute(t, j, cmd("initial-primary", "ensure", p, 0), "remote", "verified")
+	execute(t, j, cmd("initial-guard", "ensure", g, 0), "remote", "verified")
+	c := fixtureRouteTransition("recovery-prepare", "withdraw", p, g)
+	c.RouteTransition.PlanID = "bound-plan"
+	c.RouteTransition.PlanSHA256 = protocol.Digest([]byte("plan"))
+	c.RouteTransition.PeerNode = "node-b"
+	c.RouteTransition.RecoverySHA256 = protocol.Digest([]byte("decision"))
+	r := execute(t, j, c, "remote", "verified")
+	if r.RouteTransition == nil || r.RouteTransition.GuardAttachment == nil || r.RouteTransition.GuardAttachment.Index != 11 {
+		t.Fatal(r)
+	}
+	a.guardIndex = 12
+	switchC := switchFromPreparation("recovery-stale-effect", c, r)
+	execute(t, j, switchC, "remote", "rejected")
+	if a.removes != 0 || !a.state[p.Key()] {
+		t.Fatal("attachment drift crossed effect boundary")
+	}
+	a.guardIndex = 11
+	c.ID = "recovery-fresh-prepare"
+	r = execute(t, j, c, "remote", "verified")
+	switchC = switchFromPreparation("recovery-exact-effect", c, r)
+	r = execute(t, j, switchC, "remote", "verified")
+	if a.removes != 1 || a.state[p.Key()] || r.RouteTransition.SelectedDevice != "ipip-fixture" {
+		t.Fatal(r, a.removes)
+	}
+	execute(t, j, switchC, "remote", "verified")
+	if a.removes != 1 {
+		t.Fatal("replay repeated effect")
 	}
 }

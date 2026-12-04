@@ -1267,3 +1267,7 @@ operations. Installed configuration, real external recipient
 qualification and fleet-scale performance require separate
 acceptance; cross-incident digest/aggregation policy remains a
 separate presentation/delivery decision.
+
+### Recovery-bound native plans (internal development contract)
+
+The recovery consumer uses the existing route preparation/switch jobs and independent path workloads. It retains the selected policy/evidence and preparation digest atomically with the plan admission, requires negotiated native attachment provenance, and commits a new active selection only after fresh post-effect receiver evidence. It is not a live automatic-policy configuration or a new operator command. A pending/uncertain plan must be reconciled through the existing exact native effect receipts; cancellation remains intent rather than proof of no effect. The manual route plan workflow above is unchanged.

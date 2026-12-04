@@ -20,6 +20,7 @@ type RouteTransition struct {
 	PreparationID  string   `json:"preparation_id,omitempty"`
 	TargetRevision string   `json:"target_revision,omitempty"`
 	GuardRevision  string   `json:"guard_revision,omitempty"`
+	RecoverySHA256 string   `json:"recovery_sha256,omitempty"`
 }
 
 const RoutePrepareAction = "route_prepare"
@@ -52,6 +53,9 @@ func (t RouteTransition) Validate(target Resource, action string) error {
 	if (t.PlanID != "" || t.PlanSHA256 != "") && (!ValidID(t.PlanID) || !ValidDigest(t.PlanSHA256) || !ValidID(t.PeerNode)) {
 		return errors.New("invalid coordinated route plan identity")
 	}
+	if t.RecoverySHA256 != "" && (t.PlanID == "" || !ValidDigest(t.RecoverySHA256)) {
+		return errors.New("recovery transition requires exact coordinated decision identity")
+	}
 	if t.PlanID == "" && t.PeerNode != "" {
 		return errors.New("peer identity belongs to coordinated plan")
 	}
@@ -75,10 +79,12 @@ func (t RouteTransition) Validate(target Resource, action string) error {
 
 // Preparation and local FIB readback are not peer or payload evidence.
 type RouteTransitionResult struct {
-	TargetRevision string `json:"target_revision"`
-	GuardRevision  string `json:"guard_revision"`
-	Selected       string `json:"selected"`
-	SelectedDevice string `json:"selected_device,omitempty"` // target, guard, or unverified
+	TargetRevision   string                    `json:"target_revision"`
+	GuardRevision    string                    `json:"guard_revision"`
+	Selected         string                    `json:"selected"`
+	SelectedDevice   string                    `json:"selected_device,omitempty"` // target, guard, or unverified
+	TargetAttachment *PathInterfaceObservation `json:"target_attachment,omitempty"`
+	GuardAttachment  *PathInterfaceObservation `json:"guard_attachment,omitempty"`
 }
 
 func (r RouteTransitionResult) ValidateFor(c Command, observed string) error {
@@ -88,6 +94,20 @@ func (r RouteTransitionResult) ValidateFor(c Command, observed string) error {
 	t := c.RouteTransition
 	if r.Selected == "unverified" && r.SelectedDevice != "" || r.Selected != "unverified" && (r.SelectedDevice == "" || strings.ContainsAny(r.SelectedDevice, "\x00\r\n")) {
 		return errors.New("invalid selected interface evidence")
+	}
+	if t.RecoverySHA256 != "" && c.Action == RoutePrepareAction {
+		if !validRouteAttachment(r.GuardAttachment) || (t.Mode == "restore" || observed == "present" || r.Selected == "target") && !validRouteAttachment(r.TargetAttachment) || (r.TargetAttachment != nil && (!validRouteAttachment(r.TargetAttachment) || r.TargetAttachment.Name == r.GuardAttachment.Name || r.TargetAttachment.Index == r.GuardAttachment.Index)) {
+			return errors.New("recovery preparation lacks exact distinct native attachments")
+		}
+		selected := r.GuardAttachment
+		if r.Selected == "target" {
+			selected = r.TargetAttachment
+		}
+		if selected == nil || selected.Name != r.SelectedDevice {
+			return errors.New("native attachment and FIB selection differ")
+		}
+	} else if r.TargetAttachment != nil || r.GuardAttachment != nil {
+		return errors.New("unexpected recovery attachment evidence")
 	}
 	if c.Action == RoutePrepareAction {
 		if t.Mode == "withdraw" && ((observed == "present" && (r.Selected == "target" || r.Selected == "guard")) || (observed == "absent" && r.Selected == "guard")) {
@@ -108,6 +128,15 @@ func (r RouteTransitionResult) ValidateFor(c Command, observed string) error {
 	return errors.New("invalid switch effect or FIB evidence")
 }
 
+func validRouteAttachment(o *PathInterfaceObservation) bool {
+	return o != nil && o.Name != "" && !strings.ContainsAny(o.Name, "\x00\r\n") && o.Index > 0 && o.MTU > 0 && !o.ObservedAt.IsZero()
+}
+
+// Compare kernel attachment identity, not independent wall-clock timestamps.
+func SameRouteAttachment(a, b *PathInterfaceObservation) bool {
+	return validRouteAttachment(a) && validRouteAttachment(b) && a.Name == b.Name && a.Index == b.Index && a.MTU == b.MTU
+}
+
 // Both central admission and local execution bind to the immutable
 // source-qualified preparation. A token is not an authorization grant.
 func MatchRoutePreparation(c, prepared Command, r Receipt, source string) bool {
@@ -115,7 +144,7 @@ func MatchRoutePreparation(c, prepared Command, r Receipt, source string) bool {
 		return false
 	}
 	t, p := c.RouteTransition, prepared.RouteTransition
-	if c.ID == prepared.ID || t.PreparationID != prepared.ID || c.Node != prepared.Node || c.Epoch != prepared.Epoch || c.WriterGeneration != prepared.WriterGeneration || c.Actor != prepared.Actor || c.Fence != prepared.Fence || t.Mode != p.Mode || t.PlanID != p.PlanID || t.PlanSHA256 != p.PlanSHA256 || t.PeerNode != p.PeerNode || t.GuardFence != p.GuardFence || t.TargetRevision != r.RouteTransition.TargetRevision || t.GuardRevision != r.RouteTransition.GuardRevision {
+	if c.ID == prepared.ID || t.PreparationID != prepared.ID || c.Node != prepared.Node || c.Epoch != prepared.Epoch || c.WriterGeneration != prepared.WriterGeneration || c.Actor != prepared.Actor || c.Fence != prepared.Fence || t.Mode != p.Mode || t.RecoverySHA256 != p.RecoverySHA256 || t.PlanID != p.PlanID || t.PlanSHA256 != p.PlanSHA256 || t.PeerNode != p.PeerNode || t.GuardFence != p.GuardFence || t.TargetRevision != r.RouteTransition.TargetRevision || t.GuardRevision != r.RouteTransition.GuardRevision {
 		return false
 	}
 	a, _ := json.Marshal(c.Resource)

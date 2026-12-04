@@ -450,6 +450,9 @@ func (s *Store) EvaluateRecoveryPolicy(ctx context.Context, p RecoveryPolicy) (R
 		return RecoveryDecision{}, err
 	}
 	defer tx.Rollback(ctx)
+	return s.evaluateRecoveryPolicyTx(ctx, tx, at, p)
+}
+func (s *Store) evaluateRecoveryPolicyTx(ctx context.Context, tx pgx.Tx, at time.Time, p RecoveryPolicy) (RecoveryDecision, error) {
 	raw, err := json.Marshal(p)
 	if err != nil {
 		return RecoveryDecision{}, err

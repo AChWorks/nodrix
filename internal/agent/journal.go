@@ -735,7 +735,22 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	case protocol.RouteSwitchAction:
 		// The durable pending intent is now recorded. Recheck native
 		// selection immediately before the exact existing slot effect.
-		present, _, _, err := transition.CheckRouteTransition(ctx, c.Resource, *c.RouteTransition)
+		present, selected, device, err := transition.CheckRouteTransition(ctx, c.Resource, *c.RouteTransition)
+		if err == nil && c.RouteTransition.RecoverySHA256 != "" {
+			observer, ok := transition.(engine.RouteAttachmentObserver)
+			if !ok {
+				err = errors.New("native recovery attachment capability unavailable")
+			} else {
+				target, guard, observeErr := observer.ObserveRouteAttachments(ctx, c.Resource, *c.RouteTransition)
+				if observeErr != nil {
+					err = observeErr
+				} else if !protocol.SameRouteAttachment(guard, transitionResult.GuardAttachment) || (present || c.RouteTransition.Mode == "restore" || transitionResult.TargetAttachment != nil && target != nil) && !protocol.SameRouteAttachment(target, transitionResult.TargetAttachment) || selected == "guard" && (guard == nil || guard.Name != device) || selected == "target" && (target == nil || target.Name != device) {
+					err = errors.New("native recovery attachment changed after exact preparation")
+				}
+			}
+			// Preparation provenance is already retained in its own receipt.
+			transitionResult.TargetAttachment, transitionResult.GuardAttachment = nil, nil
+		}
 		if err != nil {
 			e = engine.NoEffect(err)
 			break

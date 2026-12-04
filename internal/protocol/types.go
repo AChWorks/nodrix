@@ -594,6 +594,7 @@ type JoinResult struct {
 	NativeRepair      bool   `json:"native_repair,omitempty"`
 	RouteTransition   bool   `json:"route_transition,omitempty"`
 	RouteCancellation bool   `json:"route_cancellation,omitempty"`
+	RouteRecovery     bool   `json:"route_recovery,omitempty"`
 }
 
 // PollRequest reports the configured adapter set, not engine health,
@@ -614,6 +615,7 @@ type PollRequest struct {
 	NativeRepair       bool        `json:"native_repair,omitempty"`
 	RouteTransition    bool        `json:"route_transition,omitempty"`
 	RouteCancellation  bool        `json:"route_cancellation,omitempty"`
+	RouteRecovery      bool        `json:"route_recovery,omitempty"`
 	PathReady          []PathReady `json:"path_ready,omitempty"`
 }
 
