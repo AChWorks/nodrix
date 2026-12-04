@@ -234,3 +234,56 @@ func TestLegacyRouteAttachmentProjectionPreservesWire(t *testing.T) {
 		t.Fatal("legacy receipt or dependency identity changed")
 	}
 }
+
+func TestTypedRouteAttachmentWireIdentity(t *testing.T) {
+	metric := uint32(20)
+	legacy := Resource{Engine: "route", Instance: "route-a", Route: &RouteBinding{LinkID: "lnk_11111111111111111111111111111111", Source: "192.0.2.1", Destination: "192.0.2.2", Metric: &metric}}
+	typed := legacy
+	binding := *legacy.Route
+	ref := binding.Attachment()
+	binding.LinkID = ""
+	binding.AttachmentRef = &ref
+	typed.Route = &binding
+	if typed.Validate() != nil || !typed.UsesTypedAttachment() || legacy.UsesTypedAttachment() || typed.Route.Attachment() != legacy.Route.Attachment() {
+		t.Fatal("attachment projection mismatch")
+	}
+	raw, err := json.Marshal(typed)
+	const want = `{"engine":"route","instance":"route-a","route":{"attachment":{"engine":"stl","instance":"lnk_11111111111111111111111111111111"},"source":"192.0.2.1","destination":"192.0.2.2","metric":20}}`
+	if err != nil || string(raw) != want {
+		t.Fatal(string(raw), err)
+	}
+	var roundTrip Resource
+	if err = json.Unmarshal(raw, &roundTrip); err != nil || roundTrip.Validate() != nil || roundTrip.Route.Attachment() != ref {
+		t.Fatal(roundTrip, err)
+	}
+	c := Command{Version: Version, ID: "route-op", Node: "node", Epoch: "epoch", Actor: "fixture", Action: "ensure", Resource: legacy}
+	legacyReceipt := NewReceipt(c, "verified", "fixture")
+	c.Resource = typed
+	if legacyReceipt.Match(c) || !c.UsesTypedAttachment() {
+		t.Fatal("distinct wire identities conflated")
+	}
+	for _, invalid := range []RouteBinding{
+		{LinkID: legacy.Route.LinkID, AttachmentRef: &ref, Source: binding.Source, Destination: binding.Destination, Metric: &metric},
+		{Source: binding.Source, Destination: binding.Destination, Metric: &metric},
+		{AttachmentRef: &AttachmentRef{Engine: "stl", Instance: "eth0"}, Source: binding.Source, Destination: binding.Destination, Metric: &metric},
+		{AttachmentRef: &AttachmentRef{Engine: "route", Instance: "route-a"}, Source: binding.Source, Destination: binding.Destination, Metric: &metric},
+		{AttachmentRef: &AttachmentRef{Engine: "../engine", Instance: "peer"}, Source: binding.Source, Destination: binding.Destination, Metric: &metric},
+	} {
+		v := typed
+		v.Route = &invalid
+		if v.Validate() == nil {
+			t.Fatalf("invalid attachment admitted: %+v", invalid)
+		}
+	}
+	// A future provider identity is syntactically valid; only a verified
+	// local adapter can resolve it to a native attachment.
+	binding.AttachmentRef = &AttachmentRef{Engine: "wireguard", Instance: "peer-a"}
+	if typed.Validate() != nil {
+		t.Fatal("generic attachment syntax coupled to STL")
+	}
+	c.Resource = legacy
+	c.RouteTransition = &RouteTransition{Guard: typed}
+	if !c.UsesTypedAttachment() {
+		t.Fatal("typed guard was not negotiated")
+	}
+}

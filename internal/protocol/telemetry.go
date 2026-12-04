@@ -59,7 +59,8 @@ type TelemetryPosition struct {
 
 type TelemetryPublication struct {
 	TelemetryPosition
-	Observation json.RawMessage `json:"observation,omitempty"`
+	Observation          json.RawMessage `json:"observation,omitempty"`
+	TypedRouteAttachment bool            `json:"typed_route_attachment,omitempty"`
 }
 
 func (p TelemetryPublication) Validate() error {
@@ -68,7 +69,7 @@ func (p TelemetryPublication) Validate() error {
 		return errors.New("invalid telemetry publication identity or accounting")
 	}
 	if p.Sequence == 0 {
-		if len(p.Observation) != 0 || p.PayloadSHA256 != "" {
+		if len(p.Observation) != 0 || p.PayloadSHA256 != "" || p.TypedRouteAttachment {
 			return errors.New("status-only telemetry cannot contain an observation")
 		}
 		return nil
@@ -76,7 +77,21 @@ func (p TelemetryPublication) Validate() error {
 	if !json.Valid(p.Observation) || !ValidDigest(p.PayloadSHA256) || Digest(p.Observation) != p.PayloadSHA256 {
 		return errors.New("invalid telemetry observation or digest")
 	}
+	if p.TypedRouteAttachment != UsesTypedRouteObservation(p.Observation) {
+		return errors.New("typed route telemetry envelope does not match observation")
+	}
 	return nil
+}
+
+// UsesTypedRouteObservation only projects the feature from the raw
+// observation. It never changes the bytes, stream or digest.
+func UsesTypedRouteObservation(raw json.RawMessage) bool {
+	var v struct {
+		Resource string        `json:"resource"`
+		Route    *RouteBinding `json:"route"`
+	}
+	return json.Unmarshal(raw, &v) == nil && TelemetryKind(v.Resource) == TelemetryRoute &&
+		v.Route != nil && v.Route.AttachmentRef != nil
 }
 
 // The resource namespace identifies the observation kind without rewriting
@@ -123,7 +138,8 @@ func TelemetryKinds() []string {
 // probe_dependencies covers the additional dependency array and directed
 // route dependencies (including a singular route dependency).
 const TelemetryFeatureProbeDependencies = "probe_dependencies"
+const TelemetryFeatureTypedRouteAttachment = "typed_route_attachment"
 
 func TelemetryFeatures() []string {
-	return []string{TelemetryFeatureProbeDependencies}
+	return []string{TelemetryFeatureProbeDependencies, TelemetryFeatureTypedRouteAttachment}
 }

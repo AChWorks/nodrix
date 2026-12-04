@@ -64,6 +64,29 @@ func pendingAddressDependency(ctx context.Context, tx *sql.Tx, ip string) (bool,
 	return pending.Valid, err
 }
 
+// Include managed and unresolved route intents using either exact wire
+// representation. Match the provider AND instance, not a bare LinkID.
+// Do not rewrite historical JSON or infer ownership from native readback.
+func routeAttachmentDependent(ctx context.Context, tx *sql.Tx, v protocol.Resource) (string, error) {
+	var dependent string
+	err := tx.QueryRowContext(ctx, `WITH refs AS (
+		SELECT key, json_extract(CAST(spec AS TEXT),'$.route') AS route
+		FROM resources WHERE managed=1 AND key LIKE 'route:%'
+		UNION ALL
+		SELECT r.key,json_extract(CAST(o.command AS TEXT),'$.resource.route')
+		FROM resources r JOIN operations o ON o.id=r.pending
+		WHERE r.key LIKE 'route:%'
+	)
+	SELECT key FROM refs WHERE key<>? AND (
+		(json_extract(route,'$.attachment.engine')=? AND json_extract(route,'$.attachment.instance')=?) OR
+		(?='stl' AND json_extract(route,'$.link_id')=?)
+	) LIMIT 1`, v.Key(), v.Engine, v.Instance, v.Engine, v.Instance).Scan(&dependent)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return dependent, err
+}
+
 // Inspect current and unresolved specifications, not a possibly stale kernel
 // snapshot, when removing an allocated address or admitting overlapping
 // allocations. No additional state store or per-dependency lifecycle.

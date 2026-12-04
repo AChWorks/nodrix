@@ -25,10 +25,11 @@ func (n NodeRef) valid() bool {
 // PeerLinkID is the intended receiving attachment on the other node, if
 // known. It is not inferred from local LinkID equality or a selected FIB.
 type DirectedRouteIntent struct {
-	Node       NodeRef
-	Resource   protocol.Resource
-	Fence      int64
-	PeerLinkID string
+	Node           NodeRef
+	Resource       protocol.Resource
+	Fence          int64
+	PeerLinkID     string
+	PeerAttachment *protocol.AttachmentRef `json:",omitempty"`
 }
 
 // NativeL3Pair is a bounded initial consumer of the existing native route
@@ -50,7 +51,8 @@ const (
 
 func (d DirectedRouteIntent) Validate() error {
 	if !d.Node.valid() || d.Fence < 0 || d.Resource.Engine != "route" || d.Resource.Validate() != nil ||
-		(d.PeerLinkID != "" && !protocol.ValidSTLLinkID(d.PeerLinkID)) {
+		(d.PeerLinkID != "" && !protocol.ValidSTLLinkID(d.PeerLinkID)) ||
+		(d.PeerAttachment != nil && (d.PeerLinkID != "" || !d.PeerAttachment.Valid())) {
 		return errors.New("invalid native directed route intent")
 	}
 	return nil
@@ -98,14 +100,21 @@ func (p NativeL3Pair) directions(d Direction) (send, receive DirectedRouteIntent
 	}
 }
 
+func (d DirectedRouteIntent) peerAttachment() protocol.AttachmentRef {
+	if d.PeerAttachment != nil {
+		return *d.PeerAttachment
+	}
+	return protocol.AttachmentRef{Engine: "stl", Instance: d.PeerLinkID}
+}
+
 func (p NativeL3Pair) topologyIntent() string {
 	a, b := p.AtoB, p.BtoA
-	if a.PeerLinkID == "" || b.PeerLinkID == "" {
+	if !a.peerAttachment().Valid() || !b.peerAttachment().Valid() {
 		return "unknown"
 	}
 	// Same edge traversed in reverse requires both node-local attachment
 	// references to match, not globally equal link IDs.
-	if a.Resource.Route.LinkID == b.PeerLinkID && b.Resource.Route.LinkID == a.PeerLinkID {
+	if a.Resource.Route.Attachment() == b.peerAttachment() && b.Resource.Route.Attachment() == a.peerAttachment() {
 		return "symmetric"
 	}
 	return "asymmetric"
@@ -159,13 +168,19 @@ func assessDirection(want DirectedRouteIntent, got *ManagedRouteEvidence) Direct
 	if got.Node != want.Node.Node || got.Epoch != want.Node.Epoch ||
 		got.Resource != want.Resource.Key() || got.Fence == nil || *got.Fence != want.Fence ||
 		got.Route == nil || got.Route.Metric == nil || got.Route.Source != route.Source ||
-		got.Route.Destination != route.Destination || got.Route.Attachment() != route.Attachment() || *got.Route.Metric != *route.Metric {
+		got.Route.Destination != route.Destination || !got.Route.ValidAttachment() ||
+		got.Route.Attachment() != route.Attachment() || got.Route.LinkID != route.LinkID ||
+		*got.Route.Metric != *route.Metric {
 		out.Reason = "observation_identity_unverified"
 		return out
 	}
 	// New native publications carry the exact managed Resource digest.
 	// Previously supported external observations can omit it, but cannot
 	// substitute a conflicting digest for the typed route/fence.
+	if want.Resource.UsesTypedAttachment() && !protocol.ValidDigest(got.SpecSHA256) {
+		out.Reason = "observation_specification_digest_unverified"
+		return out
+	}
 	if got.SpecSHA256 != "" {
 		raw, err := json.Marshal(want.Resource)
 		if err != nil || got.SpecSHA256 != protocol.Digest(raw) {

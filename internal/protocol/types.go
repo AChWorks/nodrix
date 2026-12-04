@@ -70,26 +70,53 @@ type LogicalAddress struct {
 // The source may be NODRIX-managed or externally provisioned. The route
 // adapter does not change it. Independent metrics allow staged alternatives.
 type RouteBinding struct {
-	LinkID      string  `json:"link_id"`
-	Source      string  `json:"source"`
-	Destination string  `json:"destination"`
-	Metric      *uint32 `json:"metric"`
+	LinkID        string         `json:"link_id,omitempty"`
+	AttachmentRef *AttachmentRef `json:"attachment,omitempty"`
+	Source        string         `json:"source"`
+	Destination   string         `json:"destination"`
+	Metric        *uint32        `json:"metric"`
 }
 
-// AttachmentRef is the internal identity of a node-local engine resource
-// used by a native route. It is not a new wire field or a native device
-// name. Existing route JSON and command/receipt fingerprints stay exact.
+// AttachmentRef identifies a node-local engine resource, not a kernel
+// device name or a grant of ownership. The configured provider must verify
+// the native attachment independently.
 type AttachmentRef struct {
-	Engine, Instance string
+	Engine   string `json:"engine"`
+	Instance string `json:"instance"`
 }
 
 func (a AttachmentRef) Key() string { return a.Engine + ":" + a.Instance }
 
-// Attachment projects the existing validated STL-only wire representation
-// onto the shared resource identity used by dependency and native readback.
-// New wire representations require a separately reviewed contract.
+func (a AttachmentRef) Valid() bool {
+	return ValidID(a.Engine) && ValidID(a.Instance) &&
+		(a.Engine != "stl" || ValidSTLLinkID(a.Instance))
+}
+
+// Attachment projects either wire representation onto the same resource
+// identity. This projection must never replace stored specs/fingerprints.
 func (r RouteBinding) Attachment() AttachmentRef {
+	if r.AttachmentRef != nil {
+		return *r.AttachmentRef
+	}
 	return AttachmentRef{Engine: "stl", Instance: r.LinkID}
+}
+
+func (r RouteBinding) ValidAttachment() bool {
+	if r.AttachmentRef != nil {
+		return r.LinkID == "" && r.AttachmentRef.Valid()
+	}
+	return ValidSTLLinkID(r.LinkID)
+}
+
+func (r Resource) UsesTypedAttachment() bool {
+	return r.Route != nil && r.Route.AttachmentRef != nil
+}
+
+// Include the guard: it is an independent exact managed specification
+// even when the target uses the historical representation.
+func (c Command) UsesTypedAttachment() bool {
+	return c.Resource.UsesTypedAttachment() ||
+		(c.RouteTransition != nil && c.RouteTransition.Guard.UsesTypedAttachment())
 }
 
 type Resource struct {
@@ -177,8 +204,8 @@ func (r Resource) Validate() error {
 			return errors.New("logical address requires unicast IPv4")
 		}
 	case "route":
-		if r.Route == nil || r.Route.Metric == nil || r.Link != nil || r.Backhaul != nil || r.Address != nil || !ValidSTLLinkID(r.Route.LinkID) {
-			return errors.New("native STL route binding payload required")
+		if r.Route == nil || r.Route.Metric == nil || r.Link != nil || r.Backhaul != nil || r.Address != nil || !r.Route.ValidAttachment() || r.Route.Attachment().Key() == r.Key() {
+			return errors.New("native route requires exactly one valid, non-self attachment identity")
 		}
 		a, e := netip.ParseAddr(r.Route.Source)
 		b, f := netip.ParseAddr(r.Route.Destination)
@@ -599,42 +626,44 @@ type Join struct {
 	Secret           string `json:"secret"`
 }
 type JoinResult struct {
-	WriterGeneration    string `json:"writer_generation,omitempty"`
-	Version             int    `json:"version"`
-	Node                string `json:"node"`
-	Epoch               string `json:"epoch"`
-	ProbeControl        bool   `json:"probe_control,omitempty"`
-	ProbeCatalog        bool   `json:"probe_catalog,omitempty"`
-	LinkDiagnosis       bool   `json:"link_diagnosis,omitempty"`
-	PathWorkload        bool   `json:"path_workload,omitempty"`
-	PathService         bool   `json:"path_service,omitempty"`
-	NativeRepair        bool   `json:"native_repair,omitempty"`
-	RouteTransition     bool   `json:"route_transition,omitempty"`
-	RouteCancellation   bool   `json:"route_cancellation,omitempty"`
-	RouteRecovery       bool   `json:"route_recovery,omitempty"`
-	PathSTLNativeReport bool   `json:"path_stl_native_report,omitempty"`
+	WriterGeneration     string `json:"writer_generation,omitempty"`
+	Version              int    `json:"version"`
+	Node                 string `json:"node"`
+	Epoch                string `json:"epoch"`
+	ProbeControl         bool   `json:"probe_control,omitempty"`
+	ProbeCatalog         bool   `json:"probe_catalog,omitempty"`
+	LinkDiagnosis        bool   `json:"link_diagnosis,omitempty"`
+	PathWorkload         bool   `json:"path_workload,omitempty"`
+	PathService          bool   `json:"path_service,omitempty"`
+	NativeRepair         bool   `json:"native_repair,omitempty"`
+	RouteTransition      bool   `json:"route_transition,omitempty"`
+	RouteCancellation    bool   `json:"route_cancellation,omitempty"`
+	RouteRecovery        bool   `json:"route_recovery,omitempty"`
+	TypedRouteAttachment bool   `json:"typed_route_attachment,omitempty"`
+	PathSTLNativeReport  bool   `json:"path_stl_native_report,omitempty"`
 }
 
 // PollRequest reports the configured adapter set, not engine health,
 // installed-version qualification, authorization or a compatibility promise.
 // An empty array is valid for a management-only node.
 type PollRequest struct {
-	WriterGeneration   string      `json:"writer_generation,omitempty"`
-	Version            int         `json:"version"`
-	Node               string      `json:"node"`
-	Epoch              string      `json:"epoch"`
-	ConfiguredAdapters []string    `json:"configured_adapters"`
-	ProbeControl       bool        `json:"probe_control,omitempty"`
-	ProbeCatalog       bool        `json:"probe_catalog,omitempty"`
-	ProbeCatalogDigest string      `json:"probe_catalog_digest,omitempty"`
-	LinkDiagnosis      bool        `json:"link_diagnosis,omitempty"`
-	PathWorkload       bool        `json:"path_workload,omitempty"`
-	PathService        bool        `json:"path_service,omitempty"`
-	NativeRepair       bool        `json:"native_repair,omitempty"`
-	RouteTransition    bool        `json:"route_transition,omitempty"`
-	RouteCancellation  bool        `json:"route_cancellation,omitempty"`
-	RouteRecovery      bool        `json:"route_recovery,omitempty"`
-	PathReady          []PathReady `json:"path_ready,omitempty"`
+	WriterGeneration     string      `json:"writer_generation,omitempty"`
+	Version              int         `json:"version"`
+	Node                 string      `json:"node"`
+	Epoch                string      `json:"epoch"`
+	ConfiguredAdapters   []string    `json:"configured_adapters"`
+	ProbeControl         bool        `json:"probe_control,omitempty"`
+	ProbeCatalog         bool        `json:"probe_catalog,omitempty"`
+	ProbeCatalogDigest   string      `json:"probe_catalog_digest,omitempty"`
+	LinkDiagnosis        bool        `json:"link_diagnosis,omitempty"`
+	PathWorkload         bool        `json:"path_workload,omitempty"`
+	PathService          bool        `json:"path_service,omitempty"`
+	NativeRepair         bool        `json:"native_repair,omitempty"`
+	RouteTransition      bool        `json:"route_transition,omitempty"`
+	RouteCancellation    bool        `json:"route_cancellation,omitempty"`
+	RouteRecovery        bool        `json:"route_recovery,omitempty"`
+	TypedRouteAttachment bool        `json:"typed_route_attachment,omitempty"`
+	PathReady            []PathReady `json:"path_ready,omitempty"`
 }
 
 func (p PollRequest) Validate() error {

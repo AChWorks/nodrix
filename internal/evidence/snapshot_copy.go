@@ -76,6 +76,7 @@ func cloneRouteSample(v ManagedRouteEvidence) ManagedRouteEvidence {
 	v.Route = copyValue(v.Route)
 	if v.Route != nil {
 		v.Route.Metric = copyValue(v.Route.Metric)
+		v.Route.AttachmentRef = copyValue(v.Route.AttachmentRef)
 	}
 	v.Reading = copyValue(v.Reading)
 	if v.Reading != nil {

@@ -189,7 +189,7 @@ func (s *Store) Join(ctx context.Context, cert string, j protocol.Join) (protoco
 	if tag.RowsAffected() != 1 {
 		return protocol.JoinResult{}, diagnostic.Known("join.admit", "denied", ErrDenied)
 	}
-	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true, NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true}, nil
+	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true, NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true, TypedRouteAttachment: true}, nil
 }
 func (s *Store) Authenticate(ctx context.Context, cert string) (string, error) {
 	var node string
@@ -362,8 +362,12 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 		}
 	}
 	rows, e := tx.Query(ctx, `SELECT command,cancel_requested FROM jobs WHERE id IN (
- SELECT DISTINCT ON(resource) id FROM jobs WHERE node=$1 AND state IN ('queued','dispatched') AND command->>'action' NOT IN ('path_measure','path_service_measure') AND coalesce(command->>'writer_generation','')=$2 AND (resource NOT LIKE 'probe:%' OR $3) AND (command->>'action'<>'measure' OR resource LIKE 'probe:%' OR $4) AND (command->>'action'<>'repair' OR $5) AND (command->>'action' NOT IN ('route_prepare','route_switch') OR $6) AND (coalesce(command->'route_transition'->>'recovery_sha256','')='' OR $8) ORDER BY resource,seq
- ) AND (NOT cancel_requested OR command->>'action'<>'route_switch' OR $7) ORDER BY seq`, node, s.writerGeneration, report.ProbeControl, report.LinkDiagnosis, report.NativeRepair, report.RouteTransition, report.RouteCancellation, report.RouteRecovery)
+ SELECT DISTINCT ON(resource) j.id FROM jobs j WHERE node=$1 AND state IN ('queued','dispatched') AND command->>'action' NOT IN ('path_measure','path_service_measure') AND coalesce(command->>'writer_generation','')=$2 AND (resource NOT LIKE 'probe:%' OR $3) AND (command->>'action'<>'measure' OR resource LIKE 'probe:%' OR $4) AND (command->>'action'<>'repair' OR $5) AND (command->>'action' NOT IN ('route_prepare','route_switch') OR $6) AND (coalesce(command->'route_transition'->>'recovery_sha256','')='' OR $8)
+ AND ($9 OR NOT EXISTS (SELECT 1 FROM jobs earlier WHERE earlier.node=j.node AND earlier.resource=j.resource AND earlier.seq<j.seq
+   AND earlier.state IN ('queued','dispatched') AND coalesce(earlier.command->>'writer_generation','')=$2
+   AND (earlier.command#>'{resource,route,attachment}' IS NOT NULL OR earlier.command#>'{route_transition,guard,route,attachment}' IS NOT NULL)))
+ ORDER BY resource,seq
+ ) AND (NOT cancel_requested OR command->>'action'<>'route_switch' OR $7) ORDER BY seq`, node, s.writerGeneration, report.ProbeControl, report.LinkDiagnosis, report.NativeRepair, report.RouteTransition, report.RouteCancellation, report.RouteRecovery, report.TypedRouteAttachment)
 	if e != nil {
 		return result, diagnostic.Wrap("poll.read_commands", e)
 	}
@@ -373,6 +377,11 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 		if e = rows.Scan(&c, &canceled); e != nil {
 			rows.Close()
 			return result, diagnostic.Wrap("poll.decode_command", e)
+		}
+		// Filter after selecting the head of each resource queue: an
+		// incompatible typed command must not be overtaken on that resource.
+		if c.UsesTypedAttachment() && !report.TypedRouteAttachment {
+			continue
 		}
 		result.Commands = append(result.Commands, c)
 		if canceled && c.Action == "measure" {

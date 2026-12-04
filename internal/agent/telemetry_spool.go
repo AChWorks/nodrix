@@ -317,6 +317,7 @@ WHERE i.singleton=1`).Scan(&p.Stream, &p.LastSequence, &p.Dropped, &p.Sequence, 
 	if p.Sequence > 0 {
 		p.Observation = payload
 		p.PayloadSHA256 = protocol.Digest(payload)
+		p.TypedRouteAttachment = protocol.UsesTypedRouteObservation(payload)
 	}
 	return
 }

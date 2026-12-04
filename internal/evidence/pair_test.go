@@ -1,6 +1,7 @@
 package evidence
 
 import (
+	"encoding/json"
 	"net"
 	"testing"
 	"time"
@@ -185,5 +186,33 @@ func TestBackhaulControlDirectionAndBinding(t *testing.T) {
 	c.Node.Epoch = "old"
 	if _, err := p.BackhaulControl(l, c); err == nil {
 		t.Fatal("stale control identity accepted")
+	}
+}
+
+func TestTypedAsymmetricPairEvidence(t *testing.T) {
+	p := pairFixture()
+	// A sends over STL, B sends over a separate provider. Peer attachment
+	// references describe the receiving interface, not the reverse path.
+	p.BtoA.Resource.Route.LinkID = ""
+	p.BtoA.Resource.Route.AttachmentRef = &protocol.AttachmentRef{Engine: "wireguard", Instance: "b-wg"}
+	p.BtoA.PeerLinkID = ""
+	p.BtoA.PeerAttachment = &protocol.AttachmentRef{Engine: "wireguard", Instance: "a-wg"}
+	a, b := routeSample(p.AtoB), routeSample(p.BtoA)
+	raw, _ := json.Marshal(p.BtoA.Resource)
+	b.SpecSHA256 = protocol.Digest(raw)
+	got, err := p.AssessRoutes(a, b)
+	if err != nil || got.TopologyIntent != "asymmetric" || got.AtoB.State != "selected" || got.BtoA.State != "selected" || got.PayloadState != "unmeasured" || got.ControlState != "unmeasured" {
+		t.Fatal(got, err)
+	}
+	b.SpecSHA256 = ""
+	got, err = p.AssessRoutes(a, b)
+	if err != nil || got.BtoA.State != "unknown" || got.AtoB.State != "selected" {
+		t.Fatal("typed evidence without exact digest qualified", got, err)
+	}
+	b.SpecSHA256 = protocol.Digest(raw)
+	b.Route.AttachmentRef = &protocol.AttachmentRef{Engine: "wireguard", Instance: "other"}
+	got, err = p.AssessRoutes(a, b)
+	if err != nil || got.BtoA.State != "unknown" || got.AtoB.State != "selected" {
+		t.Fatal("foreign attachment qualified", got, err)
 	}
 }

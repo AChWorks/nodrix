@@ -582,22 +582,16 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 			return empty, err
 		}
 		if pending {
-			return reject("STL dependency has unresolved effect; reconcile it before route admission")
+			return reject("attachment dependency has unresolved effect; reconcile it before route admission")
 		}
 	}
-	if c.Resource.Engine == "stl" && c.Action == "remove" {
-		var dependent string
-		e = tx.QueryRowContext(ctx, `SELECT r.key FROM resources r
-			LEFT JOIN operations o ON o.id=r.pending
-			WHERE r.key LIKE 'route:%' AND (
-				(r.managed=1 AND json_extract(CAST(r.spec AS TEXT),'$.route.link_id')=?) OR
-				(r.pending IS NOT NULL AND json_extract(CAST(o.command AS TEXT),'$.resource.route.link_id')=?)
-			) LIMIT 1`, c.Resource.Instance, c.Resource.Instance).Scan(&dependent)
-		if e == nil {
-			return reject("dependent managed or unresolved route: " + dependent)
+	if c.Action == "remove" {
+		dependent, err := routeAttachmentDependent(ctx, tx, c.Resource)
+		if err != nil {
+			return empty, err
 		}
-		if !errors.Is(e, sql.ErrNoRows) {
-			return empty, e
+		if dependent != "" {
+			return reject("dependent managed or unresolved route: " + dependent)
 		}
 	}
 	if c.Action == "ensure" || c.Action == "adopt" || c.Action == "remove" || c.Action == "repair" {

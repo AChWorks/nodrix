@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
@@ -143,5 +144,91 @@ func TestExtendedProbeCompatibilityRetainsExactAttempt(t *testing.T) {
 	spec.Dependencies = []protocol.ProbeDependency{}
 	if spec.UsesExtendedDependencies() {
 		t.Fatal("legacy singular dependency misclassified")
+	}
+}
+
+func TestTypedRouteTelemetryRetainsExactAttempt(t *testing.T) {
+	ctx := context.Background()
+	j, err := Open(ctx, filepath.Join(t.TempDir(), "journal"), "node-a", "epoch-a", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	v := fixtureBinding("typed", "lnk_11111111111111111111111111111111", 20)
+	ref := v.Route.Attachment()
+	v.Route.LinkID = ""
+	v.Route.AttachmentRef = &ref
+	start := time.Now().UTC()
+	raw, _ := json.Marshal(v)
+	sample := evidence.ManagedRouteEvidence{Node: "node-a", Epoch: "epoch-a", Resource: v.Key(), Route: v.Route, SpecSHA256: protocol.Digest(raw), StartedAt: start, ObservedAt: start, PeerState: "unmeasured"}
+	legacy := fixtureObservation()
+	a, _ := json.Marshal(sample)
+	b, _ := json.Marshal(legacy)
+	path := filepath.Join(t.TempDir(), "spool")
+	budget := int64(max(len(a), len(b)))
+	sp := openSpool(t, path, budget)
+	defer func() { sp.Close() }()
+	if _, lost, e := sp.Append(ctx, sample); e != nil || lost {
+		t.Fatal(lost, e)
+	}
+	initial, err := sp.publication(ctx)
+	if err != nil || !initial.TypedRouteAttachment || initial.Validate() != nil {
+		t.Fatal(initial, err)
+	}
+	var calls atomic.Int32
+	var compatible atomic.Bool
+	syncer := telemetryFixtureSyncer(t, j, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if !compatible.Load() {
+			// The old endpoint's strict decoder does not know the marker.
+			var old struct {
+				protocol.TelemetryPosition
+				Observation json.RawMessage `json:"observation,omitempty"`
+			}
+			d := json.NewDecoder(r.Body)
+			d.DisallowUnknownFields()
+			if d.Decode(&old) == nil {
+				t.Error("old decoder accepted typed publication")
+			}
+			http.Error(w, "legacy peer", 400)
+			return
+		}
+		var p protocol.TelemetryPublication
+		if json.NewDecoder(r.Body).Decode(&p) != nil || p.Validate() != nil {
+			http.Error(w, "bad publication", 400)
+			return
+		}
+		if p.Sequence == 1 && !reflect.DeepEqual(p, initial) {
+			t.Error("publication changed during retry")
+		}
+		json.NewEncoder(w).Encode(p.TelemetryPosition)
+	}))
+	syncer.telemetryCapabilities.Store(&telemetryPeerCapabilities{kinds: protocol.TelemetryKinds()})
+	var prev protocol.TelemetryPosition
+	if got, e := syncer.publishTelemetry(ctx, sp, prev); e == nil || got != prev || calls.Load() != 0 {
+		t.Fatal("unsupported publication sent", got, e)
+	}
+	// Version changes after the last authenticated capability poll.
+	syncer.telemetryCapabilities.Store(&telemetryPeerCapabilities{kinds: protocol.TelemetryKinds(), features: protocol.TelemetryFeatures()})
+	if got, e := syncer.publishTelemetry(ctx, sp, prev); !errors.Is(e, httpStatus(400)) || got != prev || calls.Load() != 1 {
+		t.Fatal("stale advertisement not handled", got, e)
+	}
+	if _, lost, e := sp.Append(ctx, legacy); e != nil || !lost {
+		t.Fatal("fixture did not evict queue head", lost, e)
+	}
+	sp.Close()
+	sp = openSpool(t, path, budget)
+	p, conflict, exists, err := readDelivery(ctx, sp.db)
+	if err != nil || conflict || !exists || !reflect.DeepEqual(p, initial) {
+		t.Fatal("exact attempt not preserved", p, err)
+	}
+	compatible.Store(true)
+	ack, err := syncer.publishTelemetry(ctx, sp, prev)
+	if err != nil || ack != initial.TelemetryPosition {
+		t.Fatal("typed retry failed", ack, err)
+	}
+	next, err := syncer.publishTelemetry(ctx, sp, ack)
+	if err != nil || next.Sequence != 2 || next.Dropped != 1 || next.PayloadSHA256 != protocol.Digest(b) {
+		t.Fatal("legacy sibling did not resume", next, err)
 	}
 }

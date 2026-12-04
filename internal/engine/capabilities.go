@@ -313,7 +313,7 @@ func (r RouteBinding) observeCapabilities(ctx context.Context) AdapterCapability
 			}
 		}
 	}
-	return AdapterCapability{Profiles: []ModeProfile{{Mode: "native_host_route", Layer: "l3", PayloadDirection: "local_to_destination", AddressFamily: "ipv4", Dependency: "stl", Parameters: []Parameter{
-		configParameter("route.link_id", "stl_link_id", "route"), configParameter("route.source", "ipv4_address", "route"), configParameter("route.destination", "ipv4_address", "route"), configParameter("route.metric", "uint32", "route"),
+	return AdapterCapability{Profiles: []ModeProfile{{Mode: "native_host_route", Layer: "l3", PayloadDirection: "local_to_destination", AddressFamily: "ipv4", Dependency: "verified_l3_attachment", Parameters: []Parameter{
+		Parameter{Field: "route.link_id", Type: "stl_link_id", Scope: "route", Access: "configure", Optional: true}, Parameter{Field: "route.attachment", Type: "engine_resource_reference", Scope: "route", Access: "configure", Optional: true}, configParameter("route.source", "ipv4_address", "route"), configParameter("route.destination", "ipv4_address", "route"), configParameter("route.metric", "uint32", "route"),
 	}}}, Checks: []CapabilityCheck{observedCheck(ctx, "native_route_inventory", err)}, Qualification: "needs_validation"}
 }
