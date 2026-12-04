@@ -59,7 +59,7 @@ func (j *Journal) routeTransitionRevisions(ctx context.Context, tx *sql.Tx, c pr
 	// Check both endpoint/dependency scopes and retained claims before
 	// native inspection. Restore must not adopt an occupied target slot.
 	for _, v := range []protocol.Resource{c.Resource, t.Guard} {
-		pending, err := pendingLinkDependency(ctx, tx, v.Route.LinkID)
+		pending, err := pendingResourceDependency(ctx, tx, v.Route.Attachment().Key())
 		if err != nil {
 			return result, "", err
 		}
@@ -164,7 +164,7 @@ func (j *Journal) routeOwnershipRevision(ctx context.Context, tx *sql.Tx, v prot
 		}
 		return revision, nil
 	}
-	link, err := dependency("stl:" + v.Route.LinkID)
+	link, err := dependency(v.Route.Attachment().Key())
 	if err != nil {
 		return "", err
 	}

@@ -60,7 +60,8 @@ func TestNativeRouteTransitionGuest(t *testing.T) {
 		t.Fatal("distinct verified native links required")
 	}
 	addr := protocol.Resource{Engine: "address", Instance: "transition-address", Address: &protocol.LogicalAddress{IP: source}}
-	adapter := engine.RouteBinding{STL: engine.STL{Binary: "/usr/local/bin/stl", IP: "/usr/sbin/ip", Digest: digest}}
+	stl := engine.STL{Binary: "/usr/local/bin/stl", IP: "/usr/sbin/ip", Digest: digest}
+	adapter := engine.NewRouteBinding(stl.IP, engine.Registry{"stl": stl})
 	address := engine.LogicalAddress{IP: "/usr/sbin/ip"}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()

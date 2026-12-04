@@ -148,7 +148,7 @@ func bindRecoveryPlan(p RecoveryPolicy, d RecoveryDecision, plan RoutePlan) erro
 			// the selected path before restoration; never invent it from FIB.
 			link := false
 			for _, dep := range next.Sender.Dependencies {
-				if dep.Node == v.Node && dep.Epoch == d.Epoch && dep.Resource == "stl:"+v.Primary.Route.LinkID {
+				if dep.Node == v.Node && dep.Epoch == d.Epoch && dep.Resource == v.Primary.Route.Attachment().Key() {
 					link = true
 				}
 			}

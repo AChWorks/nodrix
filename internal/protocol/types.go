@@ -75,6 +75,23 @@ type RouteBinding struct {
 	Destination string  `json:"destination"`
 	Metric      *uint32 `json:"metric"`
 }
+
+// AttachmentRef is the internal identity of a node-local engine resource
+// used by a native route. It is not a new wire field or a native device
+// name. Existing route JSON and command/receipt fingerprints stay exact.
+type AttachmentRef struct {
+	Engine, Instance string
+}
+
+func (a AttachmentRef) Key() string { return a.Engine + ":" + a.Instance }
+
+// Attachment projects the existing validated STL-only wire representation
+// onto the shared resource identity used by dependency and native readback.
+// New wire representations require a separately reviewed contract.
+func (r RouteBinding) Attachment() AttachmentRef {
+	return AttachmentRef{Engine: "stl", Instance: r.LinkID}
+}
+
 type Resource struct {
 	Engine   string           `json:"engine"`
 	Instance string           `json:"instance"`

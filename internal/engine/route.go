@@ -12,51 +12,32 @@ import (
 
 // RouteBinding owns only a single explicit main-table host route. It never
 // replaces an entry, changes an address, installs a default route, or modifies
-// STL-owned link state. The Journal supplies durable ownership and claims.
+// attachment-provider-owned link state. The Journal supplies durable ownership and claims.
 type RouteBinding struct {
-	STL STL
-	// Narrow seams for deterministic parser/effect tests without host changes.
-	runIP    func(context.Context, ...string) ([]byte, error)
-	findLink func(context.Context, string) (string, error)
+	ipPath            string
+	resolveAttachment func(context.Context, protocol.AttachmentRef) (string, error)
+	// Narrow seam for deterministic parser/effect tests without host changes.
+	runIP func(context.Context, ...string) ([]byte, error)
+}
+
+// NewRouteBinding uses the existing adapter registry for provider-specific
+// attachment readback, separately from the native route executable.
+func NewRouteBinding(ip string, registry Registry) RouteBinding {
+	return RouteBinding{ipPath: ip, resolveAttachment: registry.ResolveRouteAttachment}
 }
 
 func (r RouteBinding) ip(ctx context.Context, args ...string) ([]byte, error) {
 	if r.runIP != nil {
 		return r.runIP(ctx, args...)
 	}
-	return nativeIP(ctx, r.STL.IP, args...)
+	return nativeIP(ctx, r.ipPath, args...)
 }
 
-func (r RouteBinding) link(ctx context.Context, id string) (string, error) {
-	if r.findLink != nil {
-		return r.findLink(ctx, id)
+func (r RouteBinding) attachment(ctx context.Context, b *protocol.RouteBinding) (string, error) {
+	if r.resolveAttachment == nil {
+		return "", errors.New("native route attachment resolver not configured")
 	}
-	status, err := r.STL.call(ctx, nil, "link", "status", id)
-	if err != nil {
-		return "", err
-	}
-	if !status.Verified || status.Link.ID != id || status.Link.Encapsulation != "native" ||
-		(status.Link.Backend != "gre" && status.Link.Backend != "ipip") {
-		return "", errors.New("STL dependency is not a verified native link")
-	}
-	links, err := r.STL.kernel(ctx, false)
-	if err != nil {
-		return "", err
-	}
-	name := ""
-	for _, l := range links {
-		if l.Alias != "stl:"+id {
-			continue
-		}
-		if name != "" || l.Name == "" || l.Info.Kind != status.Link.Backend {
-			return "", errors.New("ambiguous or mismatched STL interface identity")
-		}
-		name = l.Name
-	}
-	if name == "" {
-		return "", errors.New("STL interface dependency absent")
-	}
-	return name, nil
+	return r.resolveAttachment(ctx, b.Attachment())
 }
 
 type routeRow struct {
@@ -201,7 +182,7 @@ func (r RouteBinding) inspectRoute(ctx context.Context, v protocol.Resource, obs
 	if !shape || row.Type != "1" || row.Protocol != "4" || row.Scope != "253" || row.Source != b.Source {
 		return Observation{Present: true, Detail: "occupied route slot has different or unsupported attributes"}, nil, nil
 	}
-	dev, err := r.link(ctx, b.LinkID)
+	dev, err := r.attachment(ctx, b)
 	if err != nil {
 		return Observation{}, nil, err
 	}
@@ -237,7 +218,7 @@ func (r RouteBinding) Ensure(ctx context.Context, v protocol.Resource) error {
 		// A route that appeared after admission must not be silently adopted.
 		return NoEffect(ErrForeign)
 	}
-	dev, err := r.link(ctx, v.Route.LinkID)
+	dev, err := r.attachment(ctx, v.Route)
 	if err != nil {
 		return NoEffect(err)
 	}
@@ -264,7 +245,7 @@ func (r RouteBinding) Remove(ctx context.Context, v protocol.Resource) error {
 	if !o.Owned {
 		return NoEffect(ErrForeign)
 	}
-	dev, err := r.link(ctx, v.Route.LinkID)
+	dev, err := r.attachment(ctx, v.Route)
 	if err != nil {
 		return NoEffect(err)
 	}

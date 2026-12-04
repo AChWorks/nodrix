@@ -283,7 +283,7 @@ func TestInstalledAdapterCapabilities(t *testing.T) {
 	defer cancel()
 	s := STL{Binary: os.Getenv("NODRIX_TEST_STL_BINARY"), IP: os.Getenv("NODRIX_TEST_STL_IP"), Digest: os.Getenv("NODRIX_TEST_STL_DIGEST")}
 	b := Backhaul{Binary: os.Getenv("NODRIX_TEST_BACKHAUL_BINARY"), Digest: os.Getenv("NODRIX_TEST_BACKHAUL_DIGEST"), Template: os.Getenv("NODRIX_TEST_BACKHAUL_TEMPLATE"), TemplateDigest: os.Getenv("NODRIX_TEST_BACKHAUL_TEMPLATE_DIGEST")}
-	reg := Registry{"stl": s, "backhaul": b, "address": LogicalAddress{IP: s.IP}, "route": RouteBinding{STL: s}}
+	reg := Registry{"stl": s, "backhaul": b, "address": LogicalAddress{IP: s.IP}, "route": NewRouteBinding(s.IP, Registry{"stl": s})}
 	out, err := reg.ObserveCapabilities(ctx)
 	if err != nil || len(out) != 4 {
 		t.Fatalf("installed reports %+v err=%v", out, err)

@@ -77,8 +77,8 @@ func TestDirectionalRouteSelection(t *testing.T) {
 						tc.lookupChange(lookup)
 					}
 					lookups := 0
-					r := RouteBinding{findLink: func(_ context.Context, id string) (string, error) {
-						if id != b.LinkID {
+					r := RouteBinding{resolveAttachment: func(_ context.Context, ref protocol.AttachmentRef) (string, error) {
+						if ref != b.Attachment() {
 							t.Fatal("wrong link identity")
 						}
 						if tc.linkError {
@@ -199,7 +199,7 @@ func TestRouteSlotMetricAvailability(t *testing.T) {
 			lookups, inventories := 0, 0
 			var mutations [][]string
 			r := RouteBinding{
-				findLink: func(context.Context, string) (string, error) { return "stltest", nil },
+				resolveAttachment: func(context.Context, protocol.AttachmentRef) (string, error) { return "stltest", nil },
 				runIP: func(_ context.Context, args ...string) ([]byte, error) {
 					switch {
 					case reflect.DeepEqual(args, []string{"-j", "-d", "-N", "-4", "route", "show", "table", "main", "exact", b.Destination + "/32"}):
@@ -286,7 +286,8 @@ func TestNativeDirectedRouteEvidence(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	r := RouteBinding{STL: STL{Binary: os.Getenv("NODRIX_TEST_STL_BINARY"), IP: os.Getenv("NODRIX_TEST_STL_IP"), Digest: os.Getenv("NODRIX_TEST_STL_DIGEST")}}
+	stl := STL{Binary: os.Getenv("NODRIX_TEST_STL_BINARY"), IP: os.Getenv("NODRIX_TEST_STL_IP"), Digest: os.Getenv("NODRIX_TEST_STL_DIGEST")}
+	r := NewRouteBinding(stl.IP, Registry{"stl": stl})
 	for _, spec := range specs {
 		got, err := r.ObserveRouteSelection(ctx, spec.Resource)
 		if err != nil || got.SlotState != spec.Slot {

@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"encoding/json"
 	"net/netip"
 	"testing"
 )
@@ -210,5 +211,26 @@ func TestLocalEvidenceWriterGeneration(t *testing.T) {
 		if err := r.ValidateFor(bound, "remote"); err != nil {
 			t.Error("historical remote generation rejected", state, err)
 		}
+	}
+}
+
+func TestLegacyRouteAttachmentProjectionPreservesWire(t *testing.T) {
+	metric := uint32(0)
+	v := Resource{Engine: "route", Instance: "route-a", Route: &RouteBinding{LinkID: "lnk_11111111111111111111111111111111", Source: "192.0.2.1", Destination: "192.0.2.2", Metric: &metric}}
+	const want = `{"engine":"route","instance":"route-a","route":{"link_id":"lnk_11111111111111111111111111111111","source":"192.0.2.1","destination":"192.0.2.2","metric":0}}`
+	raw, err := json.Marshal(v)
+	if err != nil || string(raw) != want || v.Route.Attachment().Key() != "stl:"+v.Route.LinkID {
+		t.Fatal("legacy wire, resource key or attachment projection changed", string(raw), err)
+	}
+	var historical Resource
+	if err = json.Unmarshal([]byte(want), &historical); err != nil || historical.Validate() != nil {
+		t.Fatal("historical route rejected", err)
+	}
+	c := Command{Version: Version, ID: "route-op", Node: "node", Epoch: "epoch", Actor: "fixture-owner", Resource: historical, Action: "ensure"}
+	receipt := NewReceipt(c, "verified", "fixture route")
+	receipt.Observed = "present"
+	c.Resource = v
+	if receipt.ValidateFor(c, "remote") != nil || !receipt.Match(c) || v.Route.Attachment() != historical.Route.Attachment() {
+		t.Fatal("legacy receipt or dependency identity changed")
 	}
 }

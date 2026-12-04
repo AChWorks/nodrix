@@ -47,7 +47,7 @@ func (t RouteTransition) Validate(target Resource, action string) error {
 		return errors.New("exact distinct native route bindings and guard fence required")
 	}
 	a, b := target.Route, t.Guard.Route
-	if a.Source != b.Source || a.Destination != b.Destination || a.LinkID == b.LinkID || *a.Metric >= *b.Metric {
+	if a.Source != b.Source || a.Destination != b.Destination || a.Attachment() == b.Attachment() || *a.Metric >= *b.Metric {
 		return errors.New("native transition requires the same logical direction and distinct links with preferred and standby metric slots")
 	}
 	if (t.PlanID != "" || t.PlanSHA256 != "") && (!ValidID(t.PlanID) || !ValidDigest(t.PlanSHA256) || !ValidID(t.PeerNode)) {

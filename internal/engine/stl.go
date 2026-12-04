@@ -266,3 +266,38 @@ func (s STL) Remove(ctx context.Context, v protocol.Resource) error {
 // STL owns its own native kernel claims; its canonical locked engine
 // rejects overlapping address/interface/backend resources.
 func (s STL) Claims(v protocol.Resource) []string { return nil }
+
+// ResolveRouteAttachment verifies the existing native GRE/IPIP STL
+// attachment using the same exact upstream status and kernel identity.
+// FOU, WireGuard and other modes are not implied by this internal seam.
+func (s STL) ResolveRouteAttachment(ctx context.Context, id string) (string, error) {
+	if !protocol.ValidSTLLinkID(id) {
+		return "", errors.New("invalid STL attachment identity")
+	}
+	status, err := s.call(ctx, nil, "link", "status", id)
+	if err != nil {
+		return "", err
+	}
+	if !status.Verified || status.Link.ID != id || status.Link.Encapsulation != "native" ||
+		(status.Link.Backend != "gre" && status.Link.Backend != "ipip") {
+		return "", errors.New("STL dependency is not a verified native link")
+	}
+	links, err := s.kernel(ctx, false)
+	if err != nil {
+		return "", err
+	}
+	name := ""
+	for _, l := range links {
+		if l.Alias != "stl:"+id {
+			continue
+		}
+		if name != "" || l.Name == "" || l.Info.Kind != status.Link.Backend {
+			return "", errors.New("ambiguous or mismatched STL interface identity")
+		}
+		name = l.Name
+	}
+	if name == "" {
+		return "", errors.New("STL interface dependency absent")
+	}
+	return name, nil
+}

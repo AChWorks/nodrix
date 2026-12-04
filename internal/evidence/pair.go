@@ -159,7 +159,7 @@ func assessDirection(want DirectedRouteIntent, got *ManagedRouteEvidence) Direct
 	if got.Node != want.Node.Node || got.Epoch != want.Node.Epoch ||
 		got.Resource != want.Resource.Key() || got.Fence == nil || *got.Fence != want.Fence ||
 		got.Route == nil || got.Route.Metric == nil || got.Route.Source != route.Source ||
-		got.Route.Destination != route.Destination || got.Route.LinkID != route.LinkID || *got.Route.Metric != *route.Metric {
+		got.Route.Destination != route.Destination || got.Route.Attachment() != route.Attachment() || *got.Route.Metric != *route.Metric {
 		out.Reason = "observation_identity_unverified"
 		return out
 	}

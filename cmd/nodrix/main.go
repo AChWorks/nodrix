@@ -397,7 +397,7 @@ func agentRegistry(c agentConfig) (engine.Registry, error) {
 		if c.STL == nil {
 			return nil, errors.New("native route bindings require a configured STL adapter")
 		}
-		registry["route"] = engine.RouteBinding{STL: *c.STL}
+		registry["route"] = engine.NewRouteBinding(c.STL.IP, registry)
 	}
 	if c.LogicalAddressIP != "" {
 		if !filepath.IsAbs(c.LogicalAddressIP) {

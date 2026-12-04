@@ -292,7 +292,7 @@ func (j *Journal) tryReadResource(key string) (func(), bool) {
 func operationLockRequests(v protocol.Resource) map[string]bool {
 	requests := map[string]bool{v.Key(): true}
 	if v.Route != nil {
-		requests["stl:"+v.Route.LinkID] = false
+		requests[v.Route.Attachment().Key()] = false
 		// Independent metric slots share this lock; a coordinated FIB
 		// transition takes it exclusively.
 		requests["route-destination:"+v.Route.Destination] = false
@@ -577,7 +577,7 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		return reject("resource is not NODRIX-owned; explicit adopt required")
 	}
 	if c.Resource.Route != nil && (c.Action == "ensure" || c.Action == "adopt") {
-		pending, err := pendingLinkDependency(ctx, tx, c.Resource.Route.LinkID)
+		pending, err := pendingResourceDependency(ctx, tx, c.Resource.Route.Attachment().Key())
 		if err != nil {
 			return empty, err
 		}

@@ -46,9 +46,9 @@ func allocatedAddress(v protocol.Resource) string {
 	return ""
 }
 
-func pendingLinkDependency(ctx context.Context, tx *sql.Tx, id string) (bool, error) {
+func pendingResourceDependency(ctx context.Context, tx *sql.Tx, key string) (bool, error) {
 	var pending sql.NullString
-	err := tx.QueryRowContext(ctx, "SELECT pending FROM resources WHERE key=?", "stl:"+id).Scan(&pending)
+	err := tx.QueryRowContext(ctx, "SELECT pending FROM resources WHERE key=?", key).Scan(&pending)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
