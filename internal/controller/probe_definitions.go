@@ -139,6 +139,9 @@ WITH catalog AS MATERIALIZED (
  SELECT node,resource FROM keys WHERE ($3='' OR resource=$3) AND (node,resource)>($4,$5) AND ($6='' OR strpos(lower(resource),lower($6))>0)
  ORDER BY node,resource LIMIT $7
 )
+` + probeDefinitionProjection
+
+const probeDefinitionProjection = `
 SELECT k.node,substr(k.resource,7),n.enrolled AND NOT n.revoked AND n.writer_generation=$2,
  coalesce(a.fence,0),coalesce(a.local_authority,false),c.at,c.known,r.actual,
  CASE WHEN d.node IS NOT NULL THEN jsonb_build_object('definition',d.spec->'probe','present',d.present,'fence',d.verified_fence,'revision',coalesce(j.receipt->>'probe_revision',''),'operation_id',d.operation_id) END,
@@ -154,7 +157,26 @@ LEFT JOIN local_evidence le ON le.node=k.node AND le.id=ret.operation_id
 ORDER BY k.node,k.resource`
 
 func readProbeDefinitionRows(ctx context.Context, tx pgx.Tx, node, writer, exact, afterNode, afterResource, search string, limit int64) ([]ProbeDefinitionRow, error) {
-	rows, err := tx.Query(ctx, probeDefinitionRowsSQL, node, writer, exact, afterNode, afterResource, search, limit)
+	return queryProbeDefinitionRows(ctx, tx, probeDefinitionRowsSQL, node, writer, exact, afterNode, afterResource, search, limit)
+}
+
+// Explicit selected identities, including never-reported definitions on
+// known nodes. Missing nodes are represented by the health consumer.
+const selectedProbeDefinitionRowsSQL = `
+WITH page AS MATERIALIZED (
+ SELECT node,resource FROM unnest($1::text[],$3::text[]) k(node,resource)
+), catalog AS MATERIALIZED (
+ SELECT n.id AS node,n.probe_catalog_at AS at,(n.probe_catalog->>'known')::boolean AS known,n.probe_catalog->'definitions' AS defs
+ FROM nodes n WHERE n.id=ANY($1::text[]) AND n.writer_generation=$2 AND n.probe_catalog IS NOT NULL AND coalesce(n.probe_catalog->>'writer_generation','')=$2
+), reported AS MATERIALIZED (
+ SELECT c.node,'probe:'||(d->>'id') AS resource,d AS actual
+ FROM catalog c CROSS JOIN LATERAL jsonb_array_elements(c.defs) d
+ JOIN page k ON k.node=c.node AND k.resource='probe:'||(d->>'id')
+)
+` + probeDefinitionProjection
+
+func queryProbeDefinitionRows(ctx context.Context, tx pgx.Tx, statement string, args ...any) ([]ProbeDefinitionRow, error) {
+	rows, err := tx.Query(ctx, statement, args...)
 	if err != nil {
 		return nil, err
 	}

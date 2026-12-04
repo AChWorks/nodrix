@@ -3,6 +3,8 @@ package controller
 import (
 	"context"
 	"errors"
+
+	"github.com/jackc/pgx/v5"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
@@ -27,6 +29,11 @@ type ConfiguredProbeHealth struct {
 	State, Reason                           string
 }
 
+// A single read and selected-set reads share exactly the same qualification
+// and retained-evidence path. The set may preserve a missing node as an
+// unknown source; the existing single-node API retains its validation error.
+type configuredProbeKey struct{ Node, ID string }
+
 func (s *Store) ReadConfiguredProbeHealth(ctx context.Context, node, id string, p DiscoveryPolicy) (ConfiguredProbeHealth, error) {
 	if !protocol.ValidID(node) || !protocol.ValidID(id) || !validDiscoveryPolicy(p) {
 		return ConfiguredProbeHealth{}, errHistoryQuery
@@ -36,62 +43,135 @@ func (s *Store) ReadConfiguredProbeHealth(ctx context.Context, node, id string, 
 		return ConfiguredProbeHealth{}, err
 	}
 	defer tx.Rollback(ctx)
-	resource := protocol.TelemetryProbePrefix + id
-	rows, err := readProbeDefinitionRows(ctx, tx, node, s.writerGeneration, resource, "", "", "", 1)
+	values, err := s.readConfiguredProbeHealth(ctx, tx, at, []configuredProbeKey{{node, id}}, p)
 	if err != nil {
-		return ConfiguredProbeHealth{}, diagnostic.Wrap("probe_health.definition", err)
+		return ConfiguredProbeHealth{}, err
 	}
-	if len(rows) != 1 {
-		return ConfiguredProbeHealth{}, diagnostic.Known("probe_health.node", "validation", errHistoryQuery)
-	}
-	v := rows[0]
-	out := ConfiguredProbeHealth{Node: node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ID: id, AsOf: at, Policy: p, Configuration: v.Actual}
-	inv := protocol.NodeInventory{Node: node}
-	var currentWriter bool
-	if err = tx.QueryRow(ctx, "SELECT enrolled,revoked,CASE WHEN contact_generation=$2 AND writer_generation=$2 THEN last_seen END,EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$2) FROM nodes WHERE id=$1", node, s.writerGeneration).Scan(&inv.Enrolled, &inv.Revoked, &inv.LastSeen, &currentWriter); err != nil {
-		return out, diagnostic.Wrap("probe_health.contact", err)
-	}
-	out.Management, err = evidence.AssessManagementContact(inv, s.epoch, at, p.ContactMaxAge)
-	if err != nil {
-		return out, err
-	}
-	var reported time.Time
-	if v.ReportAt != nil {
-		reported = *v.ReportAt
-	}
-	out.CatalogReceipt, err = evidence.AssessReceiptFreshness(reported, at, p.ReceiptMaxAge)
-	if err != nil {
-		return out, err
-	}
-	if v.Actual != nil && v.Actual.Validate() != nil {
-		return out, diagnostic.Known("probe_health.definition", "integrity", errors.New("invalid retained probe configuration"))
-	}
-	out.ConfigurationState, out.ConfigurationReason = configuredProbeState(v, out.Management.State, out.CatalogReceipt.State)
-	if !currentWriter {
-		out.ConfigurationState, out.ConfigurationReason = "unknown", "controller_writer_changed"
-	}
-	out.State, out.Reason = "unknown", out.ConfigurationReason
-	// No need to traverse historical measurements for an absent, paused,
-	// conflicting or unqualified configuration. The existing retained
-	// history endpoint remains available independently.
-	if out.ConfigurationState == "scheduled" {
-		scope := retainedScope{node, s.epoch, resource}
-		def := v.Actual.Effective
-		composition, e := readProbeComposition(ctx, tx, at, s.epoch, s.writerGeneration, def.Spec)
-		if e != nil {
-			return out, e
-		}
-		out.Composition = &composition
-		selected, e := readRetainedSelections[evidence.ProbeEvidence](ctx, s, tx, at, []retainedScope{scope}, p.SourceMaxAge, p.ReceiptMaxAge)
-		if e != nil {
-			return out, e
-		}
-		probe := probeReport(scope, selected[0].selection, selected[0].candidate)
-		out.RetainedProbe = &probe
-		out.State, out.Reason = classifyConfiguredProbe(v.Actual, probe)
+	out := values[0]
+	if out.ConfigurationReason == "node_unknown" {
+		return out, errHistoryQuery
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return out, diagnostic.Wrap("probe_health.snapshot", err)
+	}
+	return out, ctx.Err()
+}
+
+// All selected definitions, contact timestamps, dependencies and retained
+// candidates are read within the caller's single repeatable-read snapshot.
+// Never substitute a missing or ambiguous scope with an older success.
+func (s *Store) readConfiguredProbeHealth(ctx context.Context, tx pgx.Tx, at time.Time, keys []configuredProbeKey, p DiscoveryPolicy) ([]ConfiguredProbeHealth, error) {
+	out := make([]ConfiguredProbeHealth, len(keys))
+	if len(keys) == 0 {
+		return out, nil
+	}
+	nodes, resources := make([]string, len(keys)), make([]string, len(keys))
+	for i, k := range keys {
+		nodes[i], resources[i] = k.Node, protocol.TelemetryProbePrefix+k.ID
+	}
+	var currentWriter bool
+	if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$1)", s.writerGeneration).Scan(&currentWriter); err != nil {
+		return nil, diagnostic.Wrap("probe_health.writer", err)
+	}
+	rows, err := queryProbeDefinitionRows(ctx, tx, selectedProbeDefinitionRowsSQL, nodes, s.writerGeneration, resources)
+	if err != nil {
+		return nil, diagnostic.Wrap("probe_health.definition", err)
+	}
+	definitions := make(map[configuredProbeKey]ProbeDefinitionRow, len(rows))
+	for _, v := range rows {
+		k := configuredProbeKey{v.Node, v.ID}
+		if _, exists := definitions[k]; exists {
+			return nil, diagnostic.Known("probe_health.definition_duplicate", "integrity", errors.New("duplicate retained definition"))
+		}
+		definitions[k] = v
+	}
+	contacts, err := tx.Query(ctx, "SELECT id,enrolled,revoked,CASE WHEN contact_generation=$2 AND writer_generation=$2 THEN last_seen END FROM nodes WHERE id=ANY($1::text[])", nodes, s.writerGeneration)
+	if err != nil {
+		return nil, diagnostic.Wrap("probe_health.contact", err)
+	}
+	management := map[string]evidence.ManagementHealth{}
+	for contacts.Next() {
+		var inv protocol.NodeInventory
+		if err = contacts.Scan(&inv.Node, &inv.Enrolled, &inv.Revoked, &inv.LastSeen); err != nil {
+			contacts.Close()
+			return nil, diagnostic.Wrap("probe_health.contact", err)
+		}
+		v, e := evidence.AssessManagementContact(inv, s.epoch, at, p.ContactMaxAge)
+		if e != nil {
+			contacts.Close()
+			return nil, e
+		}
+		management[inv.Node] = v
+	}
+	contacts.Close()
+	if err = contacts.Err(); err != nil {
+		return nil, diagnostic.Wrap("probe_health.contact", err)
+	}
+	var scopes []retainedScope
+	var eligible []int
+	var deps []protocol.ProbeDependency
+	seenDeps := map[protocol.ProbeDependency]bool{}
+	for i, k := range keys {
+		v, exists := definitions[k]
+		m, known := management[k.Node]
+		report := ConfiguredProbeHealth{Node: k.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ID: k.ID, AsOf: at, Policy: p, Management: m, Configuration: v.Actual}
+		if !known {
+			report.Management = evidence.ManagementHealth{Node: k.Node, Epoch: s.epoch, EvaluatedAt: at, MaxAge: p.ContactMaxAge, State: "unknown", Reason: "node_unknown"}
+		}
+		var reported time.Time
+		if v.ReportAt != nil {
+			reported = *v.ReportAt
+		}
+		report.CatalogReceipt, err = evidence.AssessReceiptFreshness(reported, at, p.ReceiptMaxAge)
+		if err != nil {
+			return nil, err
+		}
+		if known != exists {
+			return nil, diagnostic.Known("probe_health.scope", "integrity", errors.New("inconsistent definition and contact scope"))
+		}
+		if v.Actual != nil && (v.Actual.ID != k.ID || v.Actual.Validate() != nil) {
+			return nil, diagnostic.Known("probe_health.definition", "integrity", errors.New("invalid retained probe configuration"))
+		}
+		report.ConfigurationState, report.ConfigurationReason = configuredProbeState(v, report.Management.State, report.CatalogReceipt.State)
+		if !known {
+			report.ConfigurationState, report.ConfigurationReason = "unknown", "node_unknown"
+		} else if !currentWriter {
+			report.ConfigurationState, report.ConfigurationReason = "unknown", "controller_writer_changed"
+		}
+		report.State, report.Reason = "unknown", report.ConfigurationReason
+		out[i] = report
+		// Preserve missing/paused/unqualified source rows without scanning
+		// historical data which cannot qualify under that configuration.
+		if report.ConfigurationState != "scheduled" {
+			continue
+		}
+		eligible = append(eligible, i)
+		scopes = append(scopes, retainedScope{k.Node, s.epoch, resources[i]})
+		for _, d := range v.Actual.Effective.Spec.NativeDependencies() {
+			if !seenDeps[d] {
+				seenDeps[d] = true
+				deps = append(deps, d)
+			}
+		}
+	}
+	components, err := readProbeComponents(ctx, tx, s.epoch, s.writerGeneration, deps)
+	if err != nil {
+		return nil, err
+	}
+	selected, err := readRetainedSelections[evidence.ProbeEvidence](ctx, s, tx, at, scopes, p.SourceMaxAge, p.ReceiptMaxAge)
+	if err != nil {
+		return nil, err
+	}
+	for n, i := range eligible {
+		v := &out[i]
+		composition, e := composeProbe(at, v.Configuration.Effective.Spec, components)
+		if e != nil {
+			return nil, e
+		}
+		v.Composition = &composition
+		probe := probeReport(scopes[n], selected[n].selection, selected[n].candidate)
+		v.RetainedProbe = &probe
+		v.State, v.Reason = classifyConfiguredProbe(v.Configuration, probe)
 	}
 	return out, ctx.Err()
 }

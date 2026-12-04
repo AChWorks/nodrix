@@ -99,6 +99,7 @@ func TestMonitoringOwnerAPIValidation(t *testing.T) {
 		status             int
 	}{
 		{"/v1/nodes/a/probes/b/health?source_age=0s", "GET", "", 400},
+		{"/v1/monitoring/probe-health-set", "POST", "{}", 400},
 		{"/v1/monitoring/incidents?limit=0", "GET", "", 400},
 		{"/v1/monitoring/incidents?node=a&node=b", "GET", "", 400},
 		{"/v1/monitoring/incident-transitions?policy=x&revision=r&domain=bad", "GET", "", 400},

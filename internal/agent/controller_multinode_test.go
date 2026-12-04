@@ -413,6 +413,9 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 			testCoordinatedServiceMTLS(t, ctx, s, newNode("path-service-a", "192.0.2.47", 18, true), newNode("path-service-b", "192.0.2.48", 19, true), serverCert, caDER)
 		})
 	}
+	t.Run("configured_probe_health_set", func(t *testing.T) {
+		testConfiguredProbeHealthSet(t, ctx, s, newNode("health-node-a", "192.0.2.51", 20, true), newNode("health-node-b", "192.0.2.52", 21, true))
+	})
 	t.Run("service_monitoring", func(t *testing.T) {
 		testBackhaulMonitoring(t, ctx, s, newNode("monitor-node-a", "192.0.2.31", 8, true), newNode("monitor-node-b", "192.0.2.32", 9, true))
 	})

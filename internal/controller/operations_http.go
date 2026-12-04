@@ -125,6 +125,17 @@ func (s *Store) registerOperationalReads(m *http.ServeMux, timeout time.Duration
 		}
 		s.sendHistoryPage(w, r, result, err)
 	})
+	m.HandleFunc("POST /v1/monitoring/probe-health-set", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		var q ProbeHealthSetQuery
+		if err := localapi.Decode(r, &q); err != nil {
+			s.invalid(w, r, "probe_health_set.decode", err, "invalid selected probe health query")
+			return
+		}
+		result, err := s.ReadProbeHealthSet(ctx, q)
+		s.sendHistoryPage(w, r, result, err)
+	})
 	m.HandleFunc("GET /v1/monitoring/incidents", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()

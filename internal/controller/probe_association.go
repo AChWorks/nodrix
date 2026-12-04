@@ -106,11 +106,20 @@ type ProbeCompositionReport struct {
 }
 
 func readProbeComposition(ctx context.Context, tx pgx.Tx, at time.Time, epoch, writer string, spec protocol.NativeProbeSpec) (ProbeCompositionReport, error) {
-	out := ProbeCompositionReport{AsOf: at, State: "not_declared", Components: []ProbeComponentRecord{}, Service: spec.Service, Path: spec.PathRef}
 	if err := spec.Validate(); err != nil {
-		return out, err
+		return ProbeCompositionReport{}, err
 	}
-	deps := spec.NativeDependencies()
+	records, err := readProbeComponents(ctx, tx, epoch, writer, spec.NativeDependencies())
+	if err != nil {
+		return ProbeCompositionReport{}, err
+	}
+	return composeProbe(at, spec, records)
+}
+
+// A batch shares exact dependency observations without re-reading the
+// same authority record for every configured probe.
+func readProbeComponents(ctx context.Context, tx pgx.Tx, epoch, writer string, deps []protocol.ProbeDependency) (map[protocol.ProbeDependency]ProbeComponentRecord, error) {
+	out := make(map[protocol.ProbeDependency]ProbeComponentRecord, len(deps))
 	if len(deps) == 0 {
 		return out, nil
 	}
@@ -137,7 +146,6 @@ func readProbeComposition(ctx context.Context, tx pgx.Tx, at time.Time, epoch, w
 		Present   bool              `json:"present"`
 		Operation string            `json:"operation"`
 	}
-	exact := 0
 	for rows.Next() {
 		var ord int64
 		var exists, enrolled, revoked bool
@@ -146,6 +154,9 @@ func readProbeComposition(ctx context.Context, tx pgx.Tx, at time.Time, epoch, w
 		var v ProbeComponentRecord
 		if err = rows.Scan(&ord, &exists, &enrolled, &revoked, &generation, &v.CurrentFence, &v.LocalAuthority, &central, &returned); err != nil {
 			return out, diagnostic.Wrap("probe.composition.scan", err)
+		}
+		if ord <= 0 || ord > int64(len(deps)) {
+			return out, diagnostic.Known("probe.composition.ordinal", "integrity", errors.New("invalid component ordinal"))
 		}
 		d := deps[ord-1]
 		v.Dependency = d
@@ -202,16 +213,35 @@ func readProbeComposition(ctx context.Context, tx pgx.Tx, at time.Time, epoch, w
 				v.State = "recorded_absent"
 			default:
 				v.State = "exact_present_record"
-				exact++
 			}
 		}
-		out.Components = append(out.Components, v)
+		out[d] = v
 	}
 	if err = rows.Err(); err != nil {
 		return out, diagnostic.Wrap("probe.composition.iterate", err)
 	}
-	if len(out.Components) != len(deps) {
+	if len(out) != len(deps) {
 		return out, diagnostic.Known("probe.composition.count", "integrity", errors.New("missing composition component"))
+	}
+	return out, nil
+}
+
+func composeProbe(at time.Time, spec protocol.NativeProbeSpec, records map[protocol.ProbeDependency]ProbeComponentRecord) (ProbeCompositionReport, error) {
+	out := ProbeCompositionReport{AsOf: at, State: "not_declared", Components: []ProbeComponentRecord{}, Service: spec.Service, Path: spec.PathRef}
+	deps := spec.NativeDependencies()
+	if len(deps) == 0 {
+		return out, nil
+	}
+	exact := 0
+	for _, d := range deps {
+		record, ok := records[d]
+		if !ok {
+			return out, diagnostic.Known("probe.composition.component", "integrity", errors.New("missing exact component record"))
+		}
+		out.Components = append(out.Components, record)
+		if record.State == "exact_present_record" {
+			exact++
+		}
 	}
 	out.State = "unresolved"
 	if exact == len(deps) {

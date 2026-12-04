@@ -14,6 +14,7 @@ func TestMonitoringOperationsRequests(t *testing.T) {
 		{"probe-health", opsOptions{node: "node-a", id: "probe-a", sourceAge: "30s"}, http.MethodGet, "/v1/nodes/node-a/probes/probe-a/health?source_age=30s"},
 		{"incidents", opsOptions{node: "node-a", policyID: "policy-a", limit: 2, cursor: "next"}, http.MethodGet, "/v1/monitoring/incidents?cursor=next&limit=2&node=node-a&policy=policy-a"},
 		{"incident-transitions", opsOptions{policyID: "policy-a", policyRevision: "r1", incidentDomain: "digest", afterSequence: "2"}, http.MethodGet, "/v1/monitoring/incident-transitions?after_sequence=2&domain=digest&policy=policy-a&revision=r1"},
+		{"probe-health-set", opsOptions{}, http.MethodPost, "/v1/monitoring/probe-health-set"},
 		{"incident-reconcile", opsOptions{}, http.MethodPost, "/v1/monitoring/incidents/reconcile"},
 	} {
 		t.Run(tc.action, func(t *testing.T) {

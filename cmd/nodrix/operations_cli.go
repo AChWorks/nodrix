@@ -145,6 +145,8 @@ func (o opsOptions) request(action string) (string, string, error) {
 			add("after_sequence", o.afterSequence)
 			return get("/v1/monitoring/incident-transitions")
 		}
+	case "probe-health-set":
+		return http.MethodPost, "/v1/monitoring/probe-health-set", nil
 	case "incident-reconcile":
 		return http.MethodPost, "/v1/monitoring/incidents/reconcile", nil
 	case "diagnosis":
@@ -239,7 +241,7 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.Usage = func() {
 		f.SetOutput(stderr)
 		defer f.SetOutput(io.Discard)
-		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: overview nodes node resources jobs job authority streams history capacity capabilities probes probe probe-health incidents incident-transitions probe-definitions probe-definition path-runs path-run local-capabilities local-resource local-probe-definition\nWrite JSON on stdin: register preview submit enqueue inspect diagnosis incident-reconcile path-submit local-operation\nActive local measurement: local-probe - use -id before action\nCancel requested central measurement/run: cancel-measurement or path-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
+		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: overview nodes node resources jobs job authority streams history capacity capabilities probes probe probe-health incidents incident-transitions probe-definitions probe-definition path-runs path-run local-capabilities local-resource local-probe-definition\nJSON on stdin: register preview submit enqueue inspect diagnosis probe-health-set incident-reconcile path-submit local-operation\nActive local measurement: local-probe - use -id before action\nCancel requested central measurement/run: cancel-measurement or path-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
 		f.PrintDefaults()
 	}
 	if err := f.Parse(args); err != nil {
