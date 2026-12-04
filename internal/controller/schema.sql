@@ -171,3 +171,7 @@ CREATE TABLE IF NOT EXISTS alert_delivery_attempts (
  finished_at timestamptz, result jsonb,
  PRIMARY KEY(delivery_id,attempt)
 );
+
+-- Group identity lives in immutable native transition jobs. No parallel queue.
+CREATE INDEX IF NOT EXISTS jobs_route_transition_plan ON jobs ((command->'route_transition'->>'plan_id'),seq)
+ WHERE command->>'action' IN ('route_prepare','route_switch');

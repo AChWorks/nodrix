@@ -182,7 +182,7 @@ func TestRepairRevisionIndexedExistingJournal(t *testing.T) {
 	revision := repairToken(t, ctx, j, v)
 	// Simulate an earlier compatible journal, preserving the actual
 	// ownership row and history while removing only the new index.
-	if _, err := j.db.ExecContext(ctx, "DROP INDEX operations_repair_revision"); err != nil {
+	if _, err := j.db.ExecContext(ctx, "DROP INDEX operations_ownership_revision"); err != nil {
 		t.Fatal(err)
 	}
 	other := v
@@ -222,7 +222,7 @@ func TestRepairRevisionIndexedExistingJournal(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := strings.Join(plan, "; ")
-	if !strings.Contains(joined, "SEARCH operations USING INDEX operations_repair_revision") || strings.Contains(joined, "USE TEMP B-TREE") {
+	if !strings.Contains(joined, "SEARCH operations USING INDEX operations_ownership_revision") || strings.Contains(joined, "USE TEMP B-TREE") {
 		t.Fatal("repair lookup no longer uses scoped index", joined)
 	}
 	t.Logf("REPAIR_INDEX_EXISTING_JOURNAL_PASS unrelated_rows=4096 plan=%s", joined)

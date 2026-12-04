@@ -11,7 +11,7 @@ import (
 
 const repairRevisionSQL = `SELECT seq,source,fingerprint FROM operations
  WHERE state='verified' AND json_valid(CAST(command AS TEXT))
- AND json_extract(CAST(command AS TEXT),'$.action') IN ('ensure','adopt','remove','takeover','release','reconcile')
+ AND json_extract(CAST(command AS TEXT),'$.action') IN ('ensure','adopt','remove','takeover','release','reconcile','route_switch')
  AND (json_extract(CAST(command AS TEXT),'$.resource.engine') || ':' || json_extract(CAST(command AS TEXT),'$.resource.instance'))=?
  ORDER BY seq DESC LIMIT 1`
 
@@ -20,7 +20,15 @@ const repairRevisionSQL = `SELECT seq,source,fingerprint FROM operations
 // measurements, rejected attempts and successful repairs do not create a
 // new ownership incarnation. A same-spec remove/recreate cannot reuse it.
 func (j *Journal) repairRevision(ctx context.Context, tx *sql.Tx, key string, s resourceState) (string, error) {
-	if !s.Managed || s.Pending.Valid {
+	if !s.Managed {
+		return "", nil
+	}
+	return j.ownershipRevision(ctx, tx, key, s)
+}
+
+// Retired route specifications have an equally meaningful incarnation.
+func (j *Journal) ownershipRevision(ctx context.Context, tx *sql.Tx, key string, s resourceState) (string, error) {
+	if len(s.Spec) == 0 || s.Pending.Valid {
 		return "", nil
 	}
 	var seq int64
@@ -30,7 +38,7 @@ func (j *Journal) repairRevision(ctx context.Context, tx *sql.Tx, key string, s 
 		return "", nil
 	}
 	if err != nil {
-		return "", sqliteFailure("repair.revision", err)
+		return "", sqliteFailure("ownership.revision", err)
 	}
 	if seq <= 0 || !protocol.ValidDigest(fp) || (source != "local" && source != "remote") {
 		return "", errors.New("invalid retained ownership operation identity")

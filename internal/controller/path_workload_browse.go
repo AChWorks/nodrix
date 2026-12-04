@@ -164,6 +164,9 @@ func (s *Store) resolvePathDependency(ctx context.Context, reader pathDependency
 		b, _ := json.Marshal(v)
 		return protocol.Digest(b)
 	}
+	if cf != nil && *cf == fence && cp != nil && !*cp {
+		return out, diagnostic.Known("path.dependency.not_current", "conflict", ErrConflict)
+	}
 	a, b := digest(central, cf, cp), digest(returned, rf, rp)
 	if a != "" && b != "" && a != b {
 		return out, diagnostic.Known("path.dependency.ambiguous", "conflict", ErrConflict)

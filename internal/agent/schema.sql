@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS claims (
 
 -- Reuse verified native operation history as the ownership revision.
 -- No second authority table or per-sample history scan.
-CREATE INDEX IF NOT EXISTS operations_repair_revision ON operations(
+CREATE INDEX IF NOT EXISTS operations_ownership_revision ON operations(
  (json_extract(CAST(command AS TEXT),'$.resource.engine') || ':' || json_extract(CAST(command AS TEXT),'$.resource.instance')), seq DESC)
  WHERE state='verified' AND json_valid(CAST(command AS TEXT))
- AND json_extract(CAST(command AS TEXT),'$.action') IN ('ensure','adopt','remove','takeover','release','reconcile');
+ AND json_extract(CAST(command AS TEXT),'$.action') IN ('ensure','adopt','remove','takeover','release','reconcile','route_switch');
+DROP INDEX IF EXISTS operations_repair_revision;

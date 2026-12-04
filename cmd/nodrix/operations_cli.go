@@ -17,6 +17,7 @@ import (
 )
 
 type opsOptions struct {
+	runID                                                                                      string
 	socket, node, resource, engine, state, search, cursor, id, from, until, stream, basis      string
 	sourceGroup, targetGroup, probeKind, sourceNetwork, targetNetwork                          string
 	sourceAge, receiptAge, contactAge                                                          string
@@ -122,6 +123,15 @@ func (o opsOptions) request(action string) (string, string, error) {
 		if required(o.id) {
 			return get("/v1/path-runs/" + url.PathEscape(o.id))
 		}
+	case "route-plan":
+		if required(o.id) {
+			add("run_id", o.runID)
+			return get("/v1/route-plans/" + url.PathEscape(o.id))
+		}
+	case "route-plan-prepare":
+		return http.MethodPost, "/v1/route-plans", nil
+	case "route-plan-submit":
+		return http.MethodPost, "/v1/route-plans/submit", nil
 	case "path-rank":
 		return http.MethodPost, "/v1/path-rank", nil
 	case "path-submit":
@@ -251,6 +261,7 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.StringVar(&o.search, "q", "", "identity search")
 	f.StringVar(&o.cursor, "cursor", "", "continuation cursor")
 	f.StringVar(&o.id, "id", "", "operation ID")
+	f.StringVar(&o.runID, "run-id", "", "optional exact route plan verification workload ID")
 	f.StringVar(&o.from, "from", "", "RFC3339 inclusive start")
 	f.StringVar(&o.until, "until", "", "RFC3339 exclusive end")
 	f.StringVar(&o.stream, "stream", "", "telemetry stream")
@@ -275,7 +286,7 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.Usage = func() {
 		f.SetOutput(stderr)
 		defer f.SetOutput(io.Discard)
-		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: overview nodes node resources jobs job authority streams history capacity capabilities probes probe probe-health incidents incident-transitions alert-configuration alert-deliveries alert-delivery probe-definitions probe-definition path-runs path-run local-capabilities local-resource local-probe-definition\nJSON on stdin: register preview submit enqueue inspect diagnosis probe-health-set probe-health-evaluate incident-reconcile alert-test alert-resolve path-submit path-rank local-operation\nActive local measurement: local-probe - use -id before action\nCancel requested central measurement/run: cancel-measurement or path-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
+		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: overview nodes node resources jobs job authority streams history capacity capabilities probes probe probe-health incidents incident-transitions alert-configuration alert-deliveries alert-delivery probe-definitions probe-definition path-runs path-run route-plan local-capabilities local-resource local-probe-definition\nJSON on stdin: register preview submit enqueue inspect diagnosis probe-health-set probe-health-evaluate incident-reconcile alert-test alert-resolve path-submit path-rank route-plan-prepare route-plan-submit local-operation\nActive local measurement: local-probe - use -id before action\nCancel requested central measurement/run: cancel-measurement or path-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
 		f.PrintDefaults()
 	}
 	if err := f.Parse(args); err != nil {

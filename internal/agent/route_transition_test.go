@@ -1,0 +1,162 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"testing"
+
+	"github.com/AChWorks/nodrix/internal/engine"
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+type routeTransitionFixture struct {
+	routeFixtureEngine
+	removes                              int
+	failRemove, failVerify, foreignGuard bool
+}
+
+func (a *routeTransitionFixture) Remove(ctx context.Context, v protocol.Resource) error {
+	a.removes++
+	err := a.routeFixtureEngine.Remove(ctx, v)
+	if a.failRemove {
+		return errors.New("injected lost native removal acknowledgement")
+	}
+	return err
+}
+func (a *routeTransitionFixture) CheckRouteTransition(_ context.Context, v protocol.Resource, t protocol.RouteTransition) (bool, string, string, error) {
+	if a.foreignGuard || !a.state[t.Guard.Key()] || t.Mode == "restore" && a.state[v.Key()] {
+		return false, "", "", errors.New("guard or target not qualified")
+	}
+	if a.state[v.Key()] {
+		return true, "target", "lo", nil
+	}
+	return false, "guard", "lo", nil
+}
+func (a *routeTransitionFixture) VerifyRouteTransition(_ context.Context, v protocol.Resource, t protocol.RouteTransition) (string, error) {
+	if a.failVerify || !a.state[t.Guard.Key()] || a.state[v.Key()] != (t.Mode == "restore") {
+		return "", errors.New("FIB unqualified")
+	}
+	return "lo", nil
+}
+func fixtureRouteTransition(id, mode string, p, g protocol.Resource) protocol.Command {
+	c := cmd(id, protocol.RoutePrepareAction, p, 0)
+	c.RouteTransition = &protocol.RouteTransition{Mode: mode, Guard: g}
+	return c
+}
+func switchFromPreparation(id string, c protocol.Command, r protocol.Receipt) protocol.Command {
+	t := *c.RouteTransition
+	t.PreparationID = c.ID
+	t.TargetRevision = r.RouteTransition.TargetRevision
+	t.GuardRevision = r.RouteTransition.GuardRevision
+	c.ID = id
+	c.Action = protocol.RouteSwitchAction
+	c.RouteTransition = &t
+	return c
+}
+func TestRouteTransitionJournalLifecycle(t *testing.T) {
+	ctx := context.Background()
+	a := &routeTransitionFixture{routeFixtureEngine: routeFixtureEngine{state: map[string]bool{}}}
+	p := fixtureBinding("primary", "lnk_11111111111111111111111111111111", 20)
+	g := fixtureBinding("guard", "lnk_22222222222222222222222222222222", 100)
+	path := filepath.Join(t.TempDir(), "journal.db")
+	open := func() *Journal {
+		t.Helper()
+		j, e := Open(ctx, path, "node-a", "epoch-a", engine.Registry{"route": a})
+		if e != nil {
+			t.Fatal(e)
+		}
+		return j
+	}
+	j := open()
+	defer func() { j.Close() }()
+	execute(t, j, cmd("primary-create", "ensure", p, 0), "remote", "verified")
+	prep := fixtureRouteTransition("missing-guard", "withdraw", p, g)
+	execute(t, j, prep, "remote", "rejected")
+	execute(t, j, cmd("guard-create", "ensure", g, 0), "remote", "verified")
+	prepare := func(id, mode string) (protocol.Command, protocol.Receipt) {
+		c := fixtureRouteTransition(id, mode, p, g)
+		r := execute(t, j, c, "remote", "verified")
+		if r.ValidateFor(c, "remote") != nil || r.RouteTransition == nil {
+			t.Fatal(r)
+		}
+		return c, r
+	}
+	prep, r := prepare("initial-prepare", "withdraw")
+	// Same-spec replacement of the standby invalidates the previously
+	// prepared action, even though authority fence and spec are unchanged.
+	execute(t, j, cmd("guard-remove", "remove", g, 0), "remote", "verified")
+	execute(t, j, cmd("guard-recreate", "ensure", g, 0), "remote", "verified")
+	stale := switchFromPreparation("stale-switch", prep, r)
+	execute(t, j, stale, "remote", "rejected")
+	if !a.state[p.Key()] || a.removes != 1 {
+		t.Fatal("stale switch removed primary")
+	}
+	prep, r = prepare("current-prepare", "withdraw")
+	c := switchFromPreparation("foreign-guard", prep, r)
+	a.foreignGuard = true
+	execute(t, j, c, "remote", "rejected")
+	a.foreignGuard = false
+	c = switchFromPreparation("withdraw", prep, r)
+	r = execute(t, j, c, "remote", "verified")
+	if r.Observed != "absent" || r.RouteTransition == nil || r.RouteTransition.Selected != "guard" || r.ValidateFor(c, "remote") != nil || a.state[p.Key()] || !a.state[g.Key()] {
+		t.Fatal("withdrawal", r)
+	}
+	if again := execute(t, j, c, "remote", "verified"); !again.Equal(r) || a.removes != 2 {
+		t.Fatal("effect replayed")
+	}
+	if err := j.RestoreNetwork(ctx, 0, nil); err == nil {
+		t.Fatal("invalid boot budget")
+	}
+	// Reopen and boot restoration must preserve retirement.
+	j.Close()
+	j = open()
+	if err := j.RestoreNetwork(ctx, 1000000000, nil); err != nil {
+		t.Fatal(err)
+	}
+	if a.state[p.Key()] || !a.state[g.Key()] {
+		t.Fatal("boot restoration resurrected retired primary")
+	}
+	prep, r = prepare("restore-prepare", "restore")
+	c = switchFromPreparation("restore", prep, r)
+	a.failVerify = true
+	r = execute(t, j, c, "remote", "verified")
+	if r.RouteTransition == nil || r.RouteTransition.Selected != "unverified" || r.Observed != "present" || r.ValidateFor(c, "remote") != nil {
+		t.Fatal("effect/selection conflated", r)
+	}
+	a.failVerify = false
+	prep, r = prepare("lost-prepare", "withdraw")
+	c = switchFromPreparation("lost", prep, r)
+	a.failRemove = true
+	execute(t, j, c, "remote", "uncertain")
+	if a.state[p.Key()] || !a.state[g.Key()] {
+		t.Fatal("fixture did not inject uncertain removal")
+	}
+	j.Close()
+	j = open()
+	execute(t, j, c, "remote", "uncertain")
+	execute(t, j, cmd("reconcile", "reconcile", p, 0), "local", "verified")
+	r = execute(t, j, c, "remote", "verified")
+	if r.Observed != "absent" || r.RouteTransition != nil || r.ValidateFor(c, "remote") != nil {
+		t.Fatal("reconciliation invented FIB evidence", r)
+	}
+	prep, r = prepare("final-restore-prepare", "restore")
+	c = switchFromPreparation("final-restore", prep, r)
+	r = execute(t, j, c, "remote", "verified")
+	if r.RouteTransition == nil || r.RouteTransition.Selected != "target" || !a.state[p.Key()] || !a.state[g.Key()] {
+		t.Fatal("failback", r)
+	}
+	// Local grant for the target alone does not authorize reading another
+	// resource through a transition preparation.
+	local := fixtureRouteTransition("local-guard-denied", "withdraw", p, g)
+	_, err := j.Execute(ctx, local, "local", func(c protocol.Command) error {
+		if c.Resource.Key() == g.Key() {
+			return ErrLocalDenied
+		}
+		return nil
+	})
+	if !errors.Is(err, ErrLocalDenied) {
+		t.Fatal("guard scope not checked", err)
+	}
+	t.Log("ROUTE_TRANSITION_JOURNAL_PASS stale guard, native recheck, replay, boot retirement, uncertain reconciliation, explicit failback")
+}

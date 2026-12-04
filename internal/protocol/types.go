@@ -279,18 +279,19 @@ func dialEndpoint(v string) bool {
 }
 
 type Command struct {
-	WriterGeneration      string    `json:"writer_generation,omitempty"`
-	Version               int       `json:"version"`
-	ID                    string    `json:"id"`
-	Node                  string    `json:"node"`
-	Epoch                 string    `json:"epoch"`
-	Fence                 int64     `json:"fence"`
-	Actor                 string    `json:"actor"`
-	Action                string    `json:"action"`
-	Resource              Resource  `json:"resource"`
-	PreviousProbeRevision string    `json:"previous_probe_revision,omitempty"`
-	RepairRevision        string    `json:"repair_revision,omitempty"`
-	Path                  *PathTask `json:"path_workload,omitempty"`
+	WriterGeneration      string           `json:"writer_generation,omitempty"`
+	Version               int              `json:"version"`
+	ID                    string           `json:"id"`
+	Node                  string           `json:"node"`
+	Epoch                 string           `json:"epoch"`
+	Fence                 int64            `json:"fence"`
+	Actor                 string           `json:"actor"`
+	Action                string           `json:"action"`
+	Resource              Resource         `json:"resource"`
+	PreviousProbeRevision string           `json:"previous_probe_revision,omitempty"`
+	RepairRevision        string           `json:"repair_revision,omitempty"`
+	Path                  *PathTask        `json:"path_workload,omitempty"`
+	RouteTransition       *RouteTransition `json:"route_transition,omitempty"`
 }
 
 // Distinct wire actions prevent a direct-only Controller from stripping
@@ -307,7 +308,7 @@ func (c Command) Validate() error {
 		return errors.New("invalid operation envelope")
 	}
 	if c.IsPathWorkload() {
-		if c.Path == nil || c.Path.Validate() != nil || c.Action != c.Path.Action() || c.ID != c.Path.OperationID() || c.Node != c.Path.Endpoint().Node || c.Fence != 0 || c.Resource != (Resource{}) || c.PreviousProbeRevision != "" || c.RepairRevision != "" {
+		if c.Path == nil || c.Path.Validate() != nil || c.Action != c.Path.Action() || c.ID != c.Path.OperationID() || c.Node != c.Path.Endpoint().Node || c.Fence != 0 || c.Resource != (Resource{}) || c.PreviousProbeRevision != "" || c.RepairRevision != "" || c.RouteTransition != nil {
 			return errors.New("invalid exact coordinated measurement command")
 		}
 		for _, d := range c.Path.Endpoint().Dependencies {
@@ -321,9 +322,19 @@ func (c Command) Validate() error {
 		return errors.New("path workload requires its typed action")
 	}
 	switch c.Action {
-	case "ensure", "adopt", "inspect", "remove", "takeover", "release", "reconcile", "measure", "repair":
+	case "ensure", "adopt", "inspect", "remove", "takeover", "release", "reconcile", "measure", "repair", RoutePrepareAction, RouteSwitchAction:
 	default:
 		return errors.New("unknown typed operation")
+	}
+	if c.IsRouteTransition() {
+		if c.RouteTransition == nil {
+			return errors.New("typed route transition required")
+		}
+		if err := c.RouteTransition.Validate(c.Resource, c.Action); err != nil {
+			return err
+		}
+	} else if c.RouteTransition != nil {
+		return errors.New("unexpected route transition")
 	}
 	if c.Action == "repair" {
 		if !ValidDigest(c.RepairRevision) || c.Resource.Engine == "probe" {
@@ -374,23 +385,24 @@ func (c Command) Scope() string {
 func (c Command) Fingerprint() string { b, _ := json.Marshal(c); return Digest(b) }
 
 type Receipt struct {
-	Version        int                   `json:"version"`
-	ID             string                `json:"id"`
-	Node           string                `json:"node"`
-	Epoch          string                `json:"epoch"`
-	Fence          int64                 `json:"fence"`
-	CurrentFence   int64                 `json:"current_fence"`
-	LocalAuthority bool                  `json:"local_authority"`
-	Fingerprint    string                `json:"fingerprint"`
-	Actor          string                `json:"actor"`
-	Resource       string                `json:"resource"`
-	State          string                `json:"state"`
-	Detail         string                `json:"detail"`
-	Observed       string                `json:"observed,omitempty"`
-	ProbeRevision  string                `json:"probe_revision,omitempty"`
-	ProbeResult    *ProbeAttempt         `json:"probe_result,omitempty"`
-	LinkDiagnosis  *LinkDiagnosisAttempt `json:"link_diagnosis,omitempty"`
-	PathResult     *PathAttempt          `json:"path_result,omitempty"`
+	Version         int                    `json:"version"`
+	ID              string                 `json:"id"`
+	Node            string                 `json:"node"`
+	Epoch           string                 `json:"epoch"`
+	Fence           int64                  `json:"fence"`
+	CurrentFence    int64                  `json:"current_fence"`
+	LocalAuthority  bool                   `json:"local_authority"`
+	Fingerprint     string                 `json:"fingerprint"`
+	Actor           string                 `json:"actor"`
+	Resource        string                 `json:"resource"`
+	State           string                 `json:"state"`
+	Detail          string                 `json:"detail"`
+	Observed        string                 `json:"observed,omitempty"`
+	ProbeRevision   string                 `json:"probe_revision,omitempty"`
+	ProbeResult     *ProbeAttempt          `json:"probe_result,omitempty"`
+	LinkDiagnosis   *LinkDiagnosisAttempt  `json:"link_diagnosis,omitempty"`
+	PathResult      *PathAttempt           `json:"path_result,omitempty"`
+	RouteTransition *RouteTransitionResult `json:"route_transition,omitempty"`
 }
 
 func NewReceipt(c Command, state, detail string) Receipt {
@@ -405,25 +417,29 @@ func (r Receipt) Equal(other Receipt) bool {
 	a, b := r.ProbeResult, other.ProbeResult
 	x, y := r.LinkDiagnosis, other.LinkDiagnosis
 	p, q := r.PathResult, other.PathResult
+	u, v := r.RouteTransition, other.RouteTransition
+	r.RouteTransition, other.RouteTransition = nil, nil
 	r.PathResult, other.PathResult = nil, nil
 	r.ProbeResult, other.ProbeResult = nil, nil
 	r.LinkDiagnosis, other.LinkDiagnosis = nil, nil
 	if r != other {
 		return false
 	}
-	if a == nil && b == nil && x == nil && y == nil && p == nil && q == nil {
+	if a == nil && b == nil && x == nil && y == nil && p == nil && q == nil && u == nil && v == nil {
 		return true
 	}
 	left, le := json.Marshal(struct {
 		Probe *ProbeAttempt
 		Link  *LinkDiagnosisAttempt
 		Path  *PathAttempt
-	}{a, x, p})
+		Route *RouteTransitionResult
+	}{a, x, p, u})
 	right, re := json.Marshal(struct {
 		Probe *ProbeAttempt
 		Link  *LinkDiagnosisAttempt
 		Path  *PathAttempt
-	}{b, y, q})
+		Route *RouteTransitionResult
+	}{b, y, q, v})
 	return le == nil && re == nil && string(left) == string(right)
 }
 
@@ -458,6 +474,13 @@ func (r Receipt) ValidateFor(c Command, source string) error {
 	}
 	if e := c.ValidateSource(source); e != nil {
 		return e
+	}
+	if r.RouteTransition != nil {
+		if r.State != "verified" || r.RouteTransition.ValidateFor(c, r.Observed) != nil {
+			return errors.New("invalid typed route transition evidence")
+		}
+	} else if c.Action == RoutePrepareAction && r.State == "verified" {
+		return errors.New("verified preparation requires typed native evidence")
 	}
 	if c.IsPathWorkload() {
 		if c.Path == nil || c.Validate() != nil || source != "remote" || r.CurrentFence != 0 || r.LocalAuthority || r.Observed != "" || r.ProbeRevision != "" || r.ProbeResult != nil || r.LinkDiagnosis != nil {
@@ -516,7 +539,7 @@ func (r Receipt) ValidateFor(c Command, source string) error {
 		if r.CurrentFence != c.Fence {
 			return errors.New("verified result has wrong fence")
 		}
-		if source == "remote" && r.LocalAuthority && c.Action != "inspect" && c.Action != "measure" {
+		if source == "remote" && r.LocalAuthority && !c.ReadOnlyOperation() {
 			return errors.New("remote mutation under local authority")
 		}
 	}
@@ -525,6 +548,10 @@ func (r Receipt) ValidateFor(c Command, source string) error {
 	// structured observations can still be uploaded as historical evidence;
 	// it does not establish central desired state.
 	switch c.Action {
+	case RouteSwitchAction:
+		if c.RouteTransition == nil || (c.RemovesResource() && r.Observed != "absent") || (!c.RemovesResource() && r.Observed != "present") {
+			return errors.New("verified transition requires exact local effect readback")
+		}
 	case "repair":
 		if r.Observed != "present" {
 			return errors.New("verified repair requires exact present observation")
@@ -565,6 +592,7 @@ type JoinResult struct {
 	PathWorkload     bool   `json:"path_workload,omitempty"`
 	PathService      bool   `json:"path_service,omitempty"`
 	NativeRepair     bool   `json:"native_repair,omitempty"`
+	RouteTransition  bool   `json:"route_transition,omitempty"`
 }
 
 // PollRequest reports the configured adapter set, not engine health,
@@ -583,6 +611,7 @@ type PollRequest struct {
 	PathWorkload       bool        `json:"path_workload,omitempty"`
 	PathService        bool        `json:"path_service,omitempty"`
 	NativeRepair       bool        `json:"native_repair,omitempty"`
+	RouteTransition    bool        `json:"route_transition,omitempty"`
 	PathReady          []PathReady `json:"path_ready,omitempty"`
 }
 

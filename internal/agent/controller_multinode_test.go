@@ -396,6 +396,9 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 	t.Run("native_repair", func(t *testing.T) {
 		testRepairMTLS(t, ctx, s, newNode("repair-node", "192.0.2.54", 23, true))
 	})
+	t.Run("native_route_transition", func(t *testing.T) {
+		testRoutePlanMTLS(t, ctx, s, newNode("route-plan-a", "192.0.2.55", 24, true), newNode("route-plan-b", "192.0.2.56", 25, true))
+	})
 	t.Run("native_link_diagnosis", func(t *testing.T) {
 		testLinkDiagnosisMTLS(t, ctx, s, newNode("diagnosis-node", "192.0.2.33", 10, true))
 	})

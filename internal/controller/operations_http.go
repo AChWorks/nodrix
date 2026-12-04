@@ -13,6 +13,50 @@ import (
 )
 
 func (s *Store) registerOperationalReads(m *http.ServeMux, timeout time.Duration) {
+	m.HandleFunc("POST /v1/route-plans", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		var p RoutePlan
+		if err := localapi.Decode(r, &p); err != nil {
+			s.invalid(w, r, "route.plan.decode", err, "invalid route plan")
+			return
+		}
+		if err := s.PrepareRoutePlan(ctx, p, localapi.Actor(r.Context())); err != nil {
+			s.sendError(w, r, err)
+			return
+		}
+		localapi.JSON(w, http.StatusAccepted, map[string]string{"id": p.ID})
+	})
+	m.HandleFunc("GET /v1/route-plans/{id}", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		q := r.URL.Query()
+		if len(q) > 1 || len(q) == 1 && (len(q["run_id"]) != 1 || !protocol.ValidID(q.Get("run_id"))) {
+			s.invalid(w, r, "route.plan.query", errors.New("select an exact optional run_id"), "invalid route plan query")
+			return
+		}
+		v, err := s.ReadRoutePlan(ctx, r.PathValue("id"), q.Get("run_id"))
+		if err != nil {
+			s.sendError(w, r, err)
+			return
+		}
+		localapi.JSON(w, http.StatusOK, v)
+	})
+	m.HandleFunc("POST /v1/route-plans/submit", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		var in RoutePlanSubmission
+		if err := localapi.Decode(r, &in); err != nil {
+			s.invalid(w, r, "route.plan.submit.decode", err, "invalid route plan submission")
+			return
+		}
+		if err := s.SubmitRoutePlan(ctx, in, localapi.Actor(r.Context())); err != nil {
+			s.sendError(w, r, err)
+			return
+		}
+		localapi.JSON(w, http.StatusAccepted, map[string]string{"id": in.ID})
+	})
+
 	for _, x := range []struct {
 		path, kind string
 		read       func(context.Context, BrowseQuery) (any, error)
