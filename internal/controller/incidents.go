@@ -455,7 +455,7 @@ func (s *Store) commitIncidents(ctx context.Context, scope incidentScope, key, f
 }
 
 // ReadIncidentTransitions uses a per-domain commit-ordered cursor. It
-// exposes historical transition records internally; it does not queue
+// exposes transition records with their evidence mode; it does not queue
 // notifications. Page size is a caller-selected read budget, not a
 // retention, history or product limit.
 func (s *Store) ReadIncidentTransitions(ctx context.Context, policyID, revision, domainKey string, after int64, pageSize int) ([]IncidentTransition, error) {

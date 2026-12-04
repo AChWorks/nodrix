@@ -40,8 +40,9 @@ func (s *Store) EvaluateIncident(ctx context.Context, q IncidentEvaluationReques
 }
 
 // This immutable record describes the original decision, not currently
-// configured policy or current service health. Retention may have removed
-// its original observations; do not silently replay them as live alerts.
+// configured policy or current service health. Historical and sampled
+// records retain distinct evidence modes. Raw retention may have removed
+// the original observations; never replay these decisions as live alerts.
 type IncidentDomainReport struct {
 	PolicyID, Revision, DomainKey, Fingerprint string
 	Definition                                 incidentDefinition
@@ -113,7 +114,12 @@ func scanIncidentDomain(row interface{ Scan(...any) error }) (IncidentDomainRepo
 	}
 	out.EvidenceMode = "historical"
 	if out.Definition.ProbeHealth != nil {
-		if out.NativeScope.Mode != probeHealthEvidenceMode || out.Checkpoint.Probe == nil || out.Definition.ProbeHealth.Validate() != nil {
+		rule := *out.Definition.ProbeHealth
+		if out.NativeScope.Mode != probeHealthEvidenceMode || out.OriginNS != 0 ||
+			out.Definition.Node != rule.Selection.Node ||
+			out.Definition.Resource != protocol.TelemetryProbePrefix+rule.Selection.ID ||
+			!protocol.ValidID(out.Definition.Epoch) || rule.Validate() != nil ||
+			!validProbeHealthCheckpoint(out.Checkpoint, rule, false) {
 			return out, diagnostic.Known("incident.read_probe_identity", "integrity", errors.New("invalid sampled health domain"))
 		}
 		out.EvidenceMode = probeHealthEvidenceMode
@@ -258,6 +264,12 @@ func (s *Store) ReadIncidentTimeline(ctx context.Context, q IncidentTimelineQuer
 		expected := q.AfterSequence + int64(i) + 1
 		if v.Sequence != expected || v.Sequence > out.Domain.Checkpoint.EventSequence || v.EvidenceMode != out.Domain.EvidenceMode {
 			return out, diagnostic.Known("incident.timeline.order", "integrity", errors.New("invalid incident transition sequence or evidence mode"))
+		}
+		if out.Domain.Definition.ProbeHealth == nil && (v.Probe != nil || v.ProbePrevious != nil) {
+			return out, diagnostic.Known("incident.timeline.mode", "integrity", errors.New("sampled proof in historical interval event"))
+		}
+		if out.Domain.Definition.ProbeHealth != nil && !validSampledTransition(v, *out.Domain.Definition.ProbeHealth) {
+			return out, diagnostic.Known("incident.timeline.sampled_proof", "integrity", errors.New("invalid sampled health transition proof"))
 		}
 		if int64(i) == q.Limit {
 			last := out.Events[len(out.Events)-1].Sequence

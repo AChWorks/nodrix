@@ -588,6 +588,7 @@ measurement evidence. Inspect an individual probe with:
 ```sh
 nodrix ops -socket /run/nodrix-controller/api.sock -node NODE -id PROBE probe-health
 nodrix ops -socket /run/nodrix-controller/api.sock probe-health-set < selected-probes.json
+nodrix ops -socket /run/nodrix-controller/api.sock probe-health-evaluate < health-policy.json
 nodrix ops -socket /run/nodrix-controller/api.sock incidents
 nodrix ops -socket /run/nodrix-controller/api.sock -policy POLICY -revision REV -domain DIGEST incident-transitions
 nodrix ops -socket /run/nodrix-controller/api.sock incident-reconcile < evaluation.json
@@ -668,3 +669,110 @@ recover a lost response from the durable timeline. Historical transitions
 remain available after raw observation pruning and are not delivery
 eligible. These operations do not authorize notification, route changes,
 automatic repair or failover.
+
+
+### Recurring sampled probe health evaluation
+
+The same Controller generation can evaluate explicitly configured
+`probe_health_policies` without starting new network measurements. An
+omitted section starts no evaluator. Each entry contains a `policy`,
+an evaluation `interval` (Go duration string), and optional `paused`.
+For example, the following is a **configuration template**, not an
+existing node or a required default. Replace the selected identity and
+revision with an actual current reported configuration.
+
+```json
+{
+  "probe_health_policies": [
+    {
+      "interval": "10s",
+      "paused": false,
+      "policy": {
+        "id": "endpoint-check",
+        "revision": "v1",
+        "rule": {
+          "selection": {
+            "node": "NODE",
+            "id": "PROBE",
+            "origin": "managed",
+            "revision": "REPLACE_WITH_EFFECTIVE_CONFIGURATION_DIGEST"
+          },
+          "freshness": {
+            "SourceMaxAge": 60000000000,
+            "ReceiptMaxAge": 60000000000,
+            "ContactMaxAge": 60000000000
+          },
+          "include_unconfirmed": false,
+          "open_samples": 2,
+          "recovery_samples": 3,
+          "open_for_ns": 5000000000,
+          "recovery_for_ns": 5000000000,
+          "max_gap_ns": 30000000000,
+          "severity": "warning"
+        }
+      }
+    }
+  ]
+}
+```
+
+All age and confirmation duration fields in the rule are nanoseconds.
+Choose the policy and evaluation cadence for the actual probe cadence,
+poll/source-clock bound, receipt delay and operational needs. Zero
+confirmation duration selects distinct-observation count alone; a
+positive duration additionally requires a proven lower bound between
+the first and last sampled acquisitions. Max gap is a confirmation
+policy on the proven upper acquisition separation, not a usage cap.
+Explicit `include_unconfirmed` includes no-reply/timeout observations
+as scoped response conditions; otherwise they are unknown. No observer
+loss, invalid acquisition or missing dependency is interpreted as a
+destination failure.
+
+The first qualified head seeds a baseline without counting an existing
+observation. Later distinct, strictly ordered evaluated heads can
+confirm a sampled condition or its recovery. Re-reading the same
+publication cannot advance confirmation, even after time passes or
+after observer recovery. Unknown evidence clears pending confirmation
+and marks an active incident unresolved once, without resolving it.
+A verified recovery is required to resolve that incident. A changed
+collector incarnation or unqualified inter-sample gap breaks the
+confirmation run; a changed writer/clock domain seeds a fresh baseline.
+A same-domain Controller process restart preserves the checkpoint.
+These are sampled evaluations, not proof of consecutive *all* probe
+attempts or uninterrupted service health between observations. A probe
+may run more often than the evaluator reads a retained head.
+
+For an explicit evaluation, supply the same policy object (without
+the schedule wrapper) to the owner-local API
+`POST /v1/monitoring/probe-health/evaluate` or the CLI command above.
+This commits decisions, not network or notification effects. Policy
+identity/revision and rule are immutable; use a new revision for changed
+confirmation/freshness/selection rules. Pausing the schedule or changing
+its evaluation interval does not alter that rule. A paused evaluator
+does not automatically resolve incidents; the last committed checkpoint
+is not a present-health lease.
+
+The existing incident policy/domain/checkpoint/transition ledger records
+sampled decisions with `EvidenceMode=sampled_probe_health` separately
+from historical interval decisions. Both remain non-delivery-eligible.
+The existing incident list and timeline support both modes, including
+durable sequence pagination after a lost evaluation response. Compact
+confirmation proofs identify the first/last exact publication and
+ordered sample-chain digest; they do not duplicate raw history or
+reconstruct pruned intermediate payloads. The checkpoint's
+`ChangedAt` and `LastObservationAt` describe committed changes, not
+every attempted evaluation; evaluate or read qualified current evidence
+for current state. A storage/read failure is logged with its stage and
+does not manufacture a decision.
+
+Workers with the same cadence share the existing configuration-generation
+lifecycle. Equal freshness policies batch selected scope reads and
+deduplicate multiple policies on one exact probe; each policy commits
+independently using the existing optimistic checkpoint and writer fence.
+An unchanged checkpoint is not rewritten. Configuration replacement
+stops the prior workers before starting the new generation. Restored
+sampled policy configuration is retained (it causes no new traffic or
+delivery), while a changed writer/clock invalidates prior pending
+confirmation. Existing raw retained head selection remains proportional
+to retained history; fleet-scale recurring load and WAN acceptance
+remain to be measured. No new persistence table or collector is needed.

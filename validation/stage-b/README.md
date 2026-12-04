@@ -744,3 +744,21 @@ adapter in that diagnosis fixture is synthetic; neither scenario proves
 WAN/ISP coverage or physical path independence.
 These are owner-local operations; they do not establish notification,
 automatic repair or live path health acceptance.
+
+
+### Sampled probe policy confirmation
+
+`go test ./internal/controller ./cmd/nodrix` covers explicit rule
+validation, distinct-observation confirmation, conservative elapsed
+bounds, gaps and incarnation/domain changes, unknown and recovery,
+typed compact proof integrity, CLI/API routing, and optional configured
+worker generation/restore decoding. The disposable PostgreSQL/mTLS
+`sampled_probe_health_policy` scenario uses the actual local Agent
+scheduler, SQLite spool and real HTTP 503/200 responses. It exercises
+baseline, repeated reads without writes, shared policy snapshots,
+wrong revision exclusion, two concurrent Controller Store instances,
+current-writer fencing, unknown observer, exact recovery and sequence
+pagination, recurring worker start/stop with no extra network traffic,
+and durable decisions after scoped raw pruning. It does not establish
+full installed worker fleet performance, geographic reachability,
+uninterrupted health, or live notification/repair authority.

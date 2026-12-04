@@ -124,6 +124,33 @@ func extendProbeHealthRun(r *ProbeHealthRun, e ProbeHealthEndpoint, condition st
 	r.Samples++
 	return r
 }
+func (r *ProbeHealthRun) valid(rule ProbeHealthRule) bool {
+	if r == nil || r.Samples <= 0 || !protocol.ValidDigest(r.ChainSHA256) ||
+		!r.First.valid() || !r.Last.valid() ||
+		r.First.ClockDomain != r.Last.ClockDomain || r.First.WriterGeneration != r.Last.WriterGeneration {
+		return false
+	}
+	matches := func(e ProbeHealthEndpoint) bool {
+		switch r.Condition {
+		case "response":
+			return e.State == "response_observed"
+		case "issue":
+			return e.State == "response_issue_observed" || (rule.IncludeUnconfirmed && e.State == "response_unconfirmed")
+		default:
+			return false
+		}
+	}
+	if !matches(r.First) || !matches(r.Last) {
+		return false
+	}
+	if r.Samples == 1 {
+		return r.First.same(r.Last) && r.First.Order == r.Last.Order && r.First.BeforeNS == r.Last.BeforeNS && r.First.AfterNS == r.Last.AfterNS && r.First.State == r.Last.State
+	}
+	return r.First.Order.Valid() && r.Last.Order.Valid() &&
+		r.First.Order.Series == r.Last.Order.Series && r.Last.relation(r.First) == "newer" &&
+		r.Last.Order.Sequence-r.First.Order.Sequence >= uint64(r.Samples-1)
+}
+
 func (r *ProbeHealthRun) confirms(samples int64, duration time.Duration) bool {
 	if r == nil || r.Samples < samples {
 		return false
@@ -141,6 +168,84 @@ type ProbeHealthCheckpoint struct {
 	State, Reason                 string
 	ChangedAt, LastObservationAt  time.Time
 }
+
+// Reject corrupted durable state before it can contribute confirmation.
+// Existing historical checkpoint encoding and qualification are unchanged.
+func validProbeHealthCheckpoint(c IncidentCheckpoint, rule ProbeHealthRule, allowEmpty bool) bool {
+	if c.Last != nil || c.Pending != nil || c.AnchorLost || c.EventSequence < 0 ||
+		(c.ActiveID == "" && c.ActiveState != "") ||
+		(c.ActiveID != "" && (!protocol.ValidDigest(c.ActiveID) || c.EventSequence == 0 ||
+			(c.ActiveState != "open" && c.ActiveState != "unresolved"))) {
+		return false
+	}
+	v := c.Probe
+	if v == nil {
+		return allowEmpty && c.ActiveID == "" && c.EventSequence == 0
+	}
+	if !protocol.ValidWriterGeneration(v.WriterGeneration) ||
+		(v.ClockDomain != "" && !protocol.ValidDigest(v.ClockDomain)) ||
+		v.BaselineEstablished != (v.Last != nil) || v.ChangedAt.IsZero() || v.Reason == "" {
+		return false
+	}
+	if v.Last != nil && (!v.Last.valid() || v.Last.ClockDomain != v.ClockDomain ||
+		v.Last.WriterGeneration != v.WriterGeneration || v.LastObservationAt.IsZero()) {
+		return false
+	}
+	switch v.State {
+	case "unknown", "awaiting_observation":
+		if (v.State == "awaiting_observation" && !v.BaselineEstablished) || (c.ActiveID != "" && c.ActiveState != "unresolved") {
+			return false
+		}
+	case "response_observed":
+		if c.ActiveID != "" || v.Last == nil || v.Last.State != "response_observed" {
+			return false
+		}
+	case "condition_confirmed":
+		if c.ActiveState != "open" || v.Last == nil || (v.Last.State != "response_issue_observed" && !(rule.IncludeUnconfirmed && v.Last.State == "response_unconfirmed")) {
+			return false
+		}
+	case "confirmation_pending", "recovery_pending":
+		if v.Pending == nil {
+			return false
+		}
+	default:
+		return false
+	}
+	if v.Pending == nil {
+		return v.State != "confirmation_pending" && v.State != "recovery_pending"
+	}
+	if v.Last == nil || !v.Pending.valid(rule) || !v.Pending.Last.same(*v.Last) ||
+		v.Pending.Last.Order != v.Last.Order || v.Pending.Last.BeforeNS != v.Last.BeforeNS ||
+		v.Pending.Last.AfterNS != v.Last.AfterNS || v.Pending.Last.State != v.Last.State {
+		return false
+	}
+	if v.Pending.Condition == "response" {
+		return v.State == "recovery_pending" && c.ActiveID != "" &&
+			!v.Pending.confirms(rule.RecoverySamples, rule.RecoveryFor)
+	}
+	return v.State == "confirmation_pending" && (c.ActiveID == "" || c.ActiveState == "unresolved") &&
+		!v.Pending.confirms(rule.OpenSamples, rule.OpenFor)
+}
+
+func validSampledTransition(v IncidentTransition, rule ProbeHealthRule) bool {
+	if v.EvidenceMode != probeHealthEvidenceMode || !protocol.ValidDigest(v.IncidentID) ||
+		v.SnapshotAt.IsZero() || v.Reason == "" || v.Run != nil || v.Edge != nil || v.Previous != nil {
+		return false
+	}
+	switch v.State {
+	case "open":
+		return v.ProbePrevious == nil && v.Probe.valid(rule) && v.Probe.Condition == "issue" &&
+			v.Probe.confirms(rule.OpenSamples, rule.OpenFor)
+	case "resolved":
+		return v.ProbePrevious == nil && v.Probe.valid(rule) && v.Probe.Condition == "response" &&
+			v.Probe.confirms(rule.RecoverySamples, rule.RecoveryFor)
+	case "unresolved":
+		return v.Probe == nil && (v.ProbePrevious == nil || v.ProbePrevious.valid())
+	default:
+		return false
+	}
+}
+
 type ProbeHealthEvaluation struct {
 	DomainKey        string
 	SnapshotAt       time.Time
@@ -179,8 +284,8 @@ func advanceProbeHealth(c IncidentCheckpoint, rule ProbeHealthRule, member Probe
 	if c.Probe != nil {
 		v = *c.Probe
 	}
-	if c.Last != nil || c.Pending != nil || c.AnchorLost || c.EventSequence < 0 || (c.ActiveID == "" && c.ActiveState != "") || (c.ActiveID != "" && (!protocol.ValidDigest(c.ActiveID) || (c.ActiveState != "open" && c.ActiveState != "unresolved"))) {
-		return out, diagnostic.Known("probe_policy.checkpoint", "integrity", errors.New("historical checkpoint in sampled domain"))
+	if !validProbeHealthCheckpoint(c, rule, true) {
+		return out, diagnostic.Known("probe_policy.checkpoint", "integrity", errors.New("invalid sampled health checkpoint"))
 	}
 	set := func(state, reason string) {
 		if v.State != state || v.Reason != reason {
@@ -198,13 +303,23 @@ func advanceProbeHealth(c IncidentCheckpoint, rule ProbeHealthRule, member Probe
 		c.ActiveState = state
 	}
 	unknown := func(reason string) {
+		if reason == "" {
+			reason = "observation_unqualified"
+		}
 		v.Pending = nil
 		set("unknown", reason)
 		if c.ActiveID != "" && c.ActiveState != "unresolved" {
 			emit("unresolved", reason, nil)
 		}
 	}
-	finish := func() (incidentAdvance, error) { c.Probe = &v; out.Checkpoint = c; return out, nil }
+	finish := func() (incidentAdvance, error) {
+		c.Probe = &v
+		if !validProbeHealthCheckpoint(c, rule, false) {
+			return incidentAdvance{}, diagnostic.Known("probe_policy.advance_checkpoint", "integrity", errors.New("invalid advanced sampled checkpoint"))
+		}
+		out.Checkpoint = c
+		return out, nil
+	}
 	if c.Probe == nil || v.WriterGeneration != writer || v.ClockDomain != clock {
 		if c.Probe != nil {
 			unknown("evaluation_domain_changed")

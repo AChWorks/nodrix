@@ -54,6 +54,30 @@ func TestSampledProbeHealthConfirmation(t *testing.T) {
 	if len(ev) != 1 || ev[0].State != "open" || ev[0].Probe.Samples != 2 || c.EventSequence != 1 || c.ActiveID == "" {
 		t.Fatal(c, ev)
 	}
+	// Compact proof is typed and bound to the selected rule. A corrupted
+	// count, mode, endpoint or state must not be promoted on read/reopen.
+	if !validSampledTransition(ev[0], rule) || !validProbeHealthCheckpoint(c, rule, false) {
+		t.Fatal("committed proof not readable")
+	}
+	bad := ev[0]
+	run := *bad.Probe
+	run.Samples = 100
+	bad.Probe = &run
+	if validSampledTransition(bad, rule) {
+		t.Fatal("impossible sample count accepted")
+	}
+	bad = ev[0]
+	bad.EvidenceMode = "historical"
+	if validSampledTransition(bad, rule) {
+		t.Fatal("wrong evidence mode accepted")
+	}
+	broken := c
+	checkpoint := *broken.Probe
+	checkpoint.Last = nil
+	broken.Probe = &checkpoint
+	if validProbeHealthCheckpoint(broken, rule, false) {
+		t.Fatal("broken baseline accepted")
+	}
 	id := c.ActiveID
 	// Missing source is not failure/recovery. Replaying the old head
 	// after it returns cannot reconfirm the incident.
