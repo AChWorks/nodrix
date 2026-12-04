@@ -45,6 +45,8 @@ type Syncer struct {
 	peerLinkDiagnosis              bool
 	peerPathWorkload               bool
 	peerPathService                bool
+	peerNativeRepair               bool
+	repairCommandDeferred          bool
 	catalogReady                   chan probeCatalogTicket
 	catalogTicket                  probeCatalogTicket
 	catalogProof                   atomic.Pointer[probeCatalogProof]
@@ -212,6 +214,7 @@ func (s *Syncer) session(ctx context.Context) error {
 	s.peerLinkDiagnosis = v.LinkDiagnosis
 	s.peerPathWorkload = v.PathWorkload
 	s.peerPathService = v.PathWorkload && v.PathService
+	s.peerNativeRepair = v.NativeRepair
 	return nil
 }
 func (s *Syncer) flush(ctx context.Context) error {
@@ -223,7 +226,7 @@ func (s *Syncer) flush(ctx context.Context) error {
 	for _, v := range out {
 		// An older strict peer cannot admit the new typed configuration
 		// receipts. Preserve them and continue independent native receipts.
-		if (v.Command.Resource.Engine == "probe" && !s.peerProbeControl) ||
+		if (v.Command.Action == "repair" && !s.peerNativeRepair) || (v.Command.Resource.Engine == "probe" && !s.peerProbeControl) ||
 			(v.Command.Action == "measure" && v.Command.Resource.Engine == "stl" && !s.peerLinkDiagnosis) || (v.Command.IsPathWorkload() && (!s.peerPathWorkload || (v.Command.Action == protocol.PathServiceAction && !s.peerPathService))) {
 			deferred = true
 			continue
@@ -256,7 +259,7 @@ func (s *Syncer) flush(ctx context.Context) error {
 		}
 	}
 	if deferred && !s.measurementReceiptDeferred {
-		slog.WarnContext(ctx, "measurement or monitoring receipts retained; Controller does not advertise the corresponding capability", "node", s.j.node)
+		slog.WarnContext(ctx, "typed operation receipts retained; Controller does not advertise the corresponding capability", "node", s.j.node)
 	}
 	s.measurementReceiptDeferred = deferred
 	return nil
@@ -278,6 +281,7 @@ func (s *Syncer) cycle(ctx context.Context) error {
 	report.LinkDiagnosis = s.peerLinkDiagnosis
 	report.PathWorkload = s.peerPathWorkload
 	report.PathService = s.peerPathService
+	report.NativeRepair = s.peerNativeRepair
 	if report.PathWorkload {
 		report.PathReady = s.pathReadiness()
 	}
@@ -304,8 +308,15 @@ func (s *Syncer) cycle(ctx context.Context) error {
 	for _, id := range p.CancelMeasurements {
 		canceled[id] = true
 	}
-	deferredNative := false
+	deferredNative, deferredRepair := false, false
 	for _, c := range p.Commands {
+		if c.Action == "repair" && !s.peerNativeRepair {
+			if !deferredRepair && !s.repairCommandDeferred {
+				slog.WarnContext(ctx, "repair deferred; compatible Controller required for retained operation", "node", s.j.node, "operation", c.ID, "resource", c.Resource.Key())
+			}
+			deferredRepair = true
+			continue
+		}
 		if c.IsPathWorkload() {
 			s.dispatchPath(ctx, c, p.PathDispatch[c.ID], pollStart, canceled[c.ID], s.peerPathWorkload && (c.Action != protocol.PathServiceAction || s.peerPathService))
 			continue
@@ -346,6 +357,7 @@ func (s *Syncer) cycle(ctx context.Context) error {
 		}(c)
 	}
 	s.nativeDiagnosisCommandDeferred = deferredNative
+	s.repairCommandDeferred = deferredRepair
 	wg.Wait()
 	return s.flush(ctx)
 }

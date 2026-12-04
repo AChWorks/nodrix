@@ -497,6 +497,24 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	} else if source == "local" && !s.Local && c.Action != "takeover" && c.Action != "inspect" && c.Action != "reconcile" {
 		return reject("explicit local takeover required before mutation")
 	}
+	var repair engine.RepairAdapter
+	if c.Action == "repair" {
+		var supported bool
+		repair, supported = a.(engine.RepairAdapter)
+		if !supported {
+			return reject("native adapter has no qualified repair capability")
+		}
+		if !s.Managed || !sameSpec(s.Spec, c.Resource) {
+			return reject("repair requires exact existing managed intent")
+		}
+		revision, err := j.repairRevision(ctx, tx, c.Resource.Key(), s)
+		if err != nil {
+			return empty, err
+		}
+		if revision == "" || revision != c.RepairRevision {
+			return reject("managed repair revision changed; inspect current intent")
+		}
+	}
 	if c.Resource.Engine == "probe" {
 		return j.executeProbeConfiguration(ctx, tx, c, source, s)
 	}
@@ -547,7 +565,7 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 			return empty, e
 		}
 	}
-	if c.Action == "ensure" || c.Action == "adopt" || c.Action == "remove" {
+	if c.Action == "ensure" || c.Action == "adopt" || c.Action == "remove" || c.Action == "repair" {
 		conflict, err := checkAddressDependencies(ctx, tx, c)
 		if err != nil {
 			return empty, err
@@ -606,7 +624,10 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		r.Observed = observed(o)
 		return commitTerminal(ctx, tx, c, source, r)
 	}
-	if !o.Exact && !(o.Present && o.Owned && s.Managed && (c.Action == "ensure" || c.Action == "remove")) {
+	if c.Action == "repair" && (!s.Managed || !o.Present || !o.Owned) {
+		return reject("repair requires independently observed existing native ownership")
+	}
+	if !o.Exact && !(o.Present && o.Owned && s.Managed && (c.Action == "ensure" || c.Action == "remove" || c.Action == "repair")) {
 		return reject("resource identity or absence not independently verified; reconcile before mutation")
 	}
 	if c.Action == "adopt" && (!o.Present || !o.Exact) {
@@ -671,6 +692,8 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		if !o.Present || !o.Exact {
 			e = a.Ensure(ctx, c.Resource)
 		}
+	case "repair":
+		e = repair.Repair(ctx, c.Resource)
 	case "remove":
 		if o.Present {
 			e = a.Remove(ctx, c.Resource)
@@ -690,7 +713,7 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		result, detail = "uncertain", "engine effect did not complete: "+e.Error()
 	} else if readErr != nil {
 		result, detail = "uncertain", "readback unavailable: "+readErr.Error()
-	} else if !post.Exact || (c.Action == "remove" && post.Present) || (c.Action != "remove" && !post.Present) {
+	} else if !post.Exact || (c.Action == "repair" && !post.Owned) || (c.Action == "remove" && post.Present) || (c.Action != "remove" && !post.Present) {
 		result, detail = "uncertain", "actual state not confirmed: "+post.Detail
 	}
 	// If an HTTP client disconnects/cancels, still persist outcome using
@@ -904,6 +927,17 @@ func (j *Journal) Status(ctx context.Context, key string) (map[string]any, error
 			return nil, e
 		}
 		out["spec"] = spec
+		if a, err := j.adapters.For(spec); err == nil {
+			if _, ok := a.(engine.RepairAdapter); ok {
+				revision, err := j.repairRevision(ctx, tx, key, s)
+				if err != nil {
+					return nil, err
+				}
+				if revision != "" {
+					out["repair_revision"] = revision
+				}
+			}
+		}
 	}
 	if s.Pending.Valid {
 		var raw []byte

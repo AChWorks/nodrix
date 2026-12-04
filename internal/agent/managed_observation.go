@@ -14,7 +14,7 @@ import (
 // Read the exact current managed intent and its unresolved dependencies
 // in one transaction, then release it before doing any native I/O.
 // No new claim, receipt, lock family or persistent state is introduced.
-func (j *Journal) managedObservationIntent(ctx context.Context, v protocol.Resource, staleReason string) (*int64, string, string, error) {
+func (j *Journal) managedObservationIntent(ctx context.Context, v protocol.Resource, staleReason string, revision *string) (*int64, string, string, error) {
 	tx, err := j.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, "", "journal_unavailable", sqliteFailure("observation.intent.begin", err)
@@ -56,6 +56,12 @@ func (j *Journal) managedObservationIntent(ctx context.Context, v protocol.Resou
 		}
 		if pending {
 			return fence, digest, "pending_dependency", nil
+		}
+	}
+	if revision != nil {
+		*revision, err = j.repairRevision(ctx, tx, v.Key(), s)
+		if err != nil {
+			return fence, digest, "journal_unavailable", err
 		}
 	}
 	if err = tx.Commit(); err != nil {

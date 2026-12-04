@@ -29,6 +29,14 @@ type Adapter interface {
 	Remove(context.Context, protocol.Resource) error
 	Claims(protocol.Resource) []string
 }
+
+// Optional cause-specific repair of an existing, independently owned
+// native resource. It must never create a missing configuration or blindly
+// restart an active service. Adapters own the current native precondition.
+type RepairAdapter interface {
+	Repair(context.Context, protocol.Resource) error
+}
+
 type Registry map[string]Adapter
 
 // Configured returns a deterministic snapshot of the actual registry.

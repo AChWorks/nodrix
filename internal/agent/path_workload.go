@@ -73,7 +73,7 @@ func (j *Journal) pathDependencySelection(ctx context.Context, t protocol.PathTa
 		if !ok {
 			return "selected_dependency_effect_in_progress", selection
 		}
-		fence, digest, reason, err := j.managedObservationIntent(ctx, v, "selected_dependency_changed")
+		fence, digest, reason, err := j.managedObservationIntent(ctx, v, "selected_dependency_changed", nil)
 		if err != nil || reason != "" || fence == nil || *fence != d.Fence || digest != d.SpecSHA256 {
 			unlock()
 			return "selected_dependency_changed", selection

@@ -689,6 +689,80 @@ from the older writer's configuration. Never reactivate a retired writer.
 This is separate from lightweight reachability scheduling, path ranking
 and automatic activation of a selected route.
 
+### Explicit native repair (existing owned Backhaul)
+
+Use the existing owner operation workflow; no second executor or
+automatic restart worker. The current implementation qualifies an
+existing exact owned Backhaul configuration whose unit is stopped
+(inactive/failed with no main PID). An already exact resource is a
+verified no-op. Missing/foreign configuration, an active but incomplete
+process, an unresolved native effect or an unsupported adapter is not
+a reason to recreate, restart or adopt. Ordinary `ensure`, including
+intentional new creation, remains unchanged.
+
+The selected native observation or authorized Agent resource status
+contains optional `repair_revision` when that adapter supports repair
+and the exact managed local incarnation is available. It is derived
+from the existing indexed verified ownership-operation history, current
+writer, node/epoch, resource specification and authority fence. This
+is not a secret, lease, permission or current liveness proof. A removed
+and recreated same-spec resource, takeover/return or reconciliation
+requires the corresponding current revision; successful repair itself
+does not replace the desired ownership intent. A missing token from
+an older Agent is not interpreted as a failed resource.
+
+Doctor's `RecoveryPlan` can suggest reviewing `repair` with the exact
+revision and qualified observation; it never enqueues it. Select the
+current managed resource, fence and revision explicitly, then use the
+existing owner CLI/API preview and submit, for example (illustrative
+IDs/digest; use the actual selected records):
+
+```json
+{
+  "id": "repair-existing-service",
+  "node": "selected-node",
+  "action": "repair",
+  "fence": 0,
+  "repair_revision": "ACTUAL_MANAGED_REVISION_SHA256",
+  "resource": {
+    "engine": "backhaul",
+    "instance": "selected-instance",
+    "backhaul": {
+      "role": "client",
+      "transport": "tcp",
+      "tunnel": "127.0.0.1:19001",
+      "credential": "existing-reference"
+    }
+  }
+}
+```
+
+`nodrix ops -socket /absolute/socket preview < repair.json > prepared.json`,
+review the exact result, then explicitly
+`nodrix ops -socket /absolute/socket submit < prepared.json`.
+Controller preview and queue admission check the current verified
+present intent and selected fence; current central desired state
+supersedes the earlier returned record at that fence (including
+removal). Agent admission checks the same local owned specification,
+incarnation, authority, pending effects, dependencies and existing
+claims under the native operation lock. The adapter rechecks native
+ownership and current stopped condition before starting the existing
+unit. The Controller does not rewrite desired state on repair receipt.
+Local authorized operations use the same command with Agent identity
+and current local authority/grant via the existing local socket;
+ordinary manual local operations remain supported.
+
+The additive authenticated `native_repair` capability prevents sending
+the action to an older Agent. A capable Agent retains new receipts and
+defers repair commands while an older Controller cannot accept them;
+other management continues. Exact operation replay returns the same
+durable receipt. An uncertain native result retains the pending effect
+and claims for explicit existing reconciliation/readback, not automatic
+retry. Verify independent application/peer and directional payload after
+a verified local repair; a local receipt does not prove remote health
+or established-session preservation. No automatic policy, new UI,
+STL repair implementation, or standby/route change is enabled here.
+
 ### Configured probe health and historical incident operations
 
 The owner-local API and CLI distinguish a configured probe from historical
@@ -763,9 +837,12 @@ historical/absent selected records, recorded local authority,
 unqualified runtime, missing STL interface, administrative/operational
 state, Backhaul configuration/process/listener issues, and scoped
 DNS/TLS/application/response evidence remain separate. Native absent
-STL and exact-config stopped Backhaul cases can suggest reviewing the
-existing owned `ensure` operation after native inspection and authority,
-ownership, claims, revision and unresolved-effect checks. A present
+STL cases can suggest reviewing the existing owned `ensure` operation.
+Exact-config stopped Backhaul with a valid current managed revision
+can suggest reviewing the new explicit `repair` operation above; older
+observations preserve the earlier advisory ensure check. Both require
+actual native inspection and authority, ownership, claims, revision
+and unresolved-effect checks. A present
 but down STL interface may already pass the current exact readback;
 ordinary ensure is not a universal repair. Conflicting or missing
 listeners are not reasons to restart blindly. Local authority or

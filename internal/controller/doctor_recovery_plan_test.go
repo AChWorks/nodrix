@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/AChWorks/nodrix/internal/evidence"
+	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
 func doctorPlanFixture(resource, state string, components ...evidence.RuntimeComponent) DoctorReport {
@@ -60,6 +61,11 @@ func TestDoctorRecoveryPlanCauseSpecificNativeEvidence(t *testing.T) {
 	p = planDoctorRecovery(r)
 	if p.State != "review_owned_native_ensure" || !planHas(p, "owned_ensure_candidate", "ensure") {
 		t.Fatal(p)
+	}
+	r.Runtime.Candidate.Observation = evidence.ManagedBackhaulEvidence{RepairRevision: protocol.Digest([]byte("exact-owned-revision"))}
+	p = planDoctorRecovery(r)
+	if p.State != "review_owned_native_repair" || !planHas(p, "owned_repair_candidate", "repair") || planHas(p, "owned_ensure_candidate", "ensure") {
+		t.Fatal("capable native repair not selected", p)
 	}
 	r.Runtime.Candidate.Local.Components = []evidence.RuntimeComponent{{Name: "entry_tcp", State: "unsatisfied", Observed: "conflict"}}
 	p = planDoctorRecovery(r)

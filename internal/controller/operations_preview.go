@@ -37,6 +37,7 @@ func (s *Store) PreviewOperation(ctx context.Context, c protocol.Command, actor 
 		return c, diagnostic.Known("preview.node", "conflict", ErrConflict)
 	}
 	var local bool
+	selectedFence := c.Fence
 	c.Fence = 0
 	err = tx.QueryRow(ctx, "SELECT fence,local_authority FROM resource_authority WHERE node=$1 AND resource=$2", c.Node, c.Resource.Key()).Scan(&c.Fence, &local)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -44,6 +45,14 @@ func (s *Store) PreviewOperation(ctx context.Context, c protocol.Command, actor 
 	}
 	if local && c.Action != "inspect" && c.Action != "measure" {
 		return c, diagnostic.Known("preview.authority", "conflict", ErrConflict)
+	}
+	if c.Action == "repair" {
+		if selectedFence != c.Fence {
+			return c, diagnostic.Known("repair.preview.fence_changed", "conflict", ErrConflict)
+		}
+		if err = checkRepairIntent(ctx, tx, c); err != nil {
+			return c, err
+		}
 	}
 	return c, nil
 }

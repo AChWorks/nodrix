@@ -289,6 +289,7 @@ type Command struct {
 	Action                string    `json:"action"`
 	Resource              Resource  `json:"resource"`
 	PreviousProbeRevision string    `json:"previous_probe_revision,omitempty"`
+	RepairRevision        string    `json:"repair_revision,omitempty"`
 	Path                  *PathTask `json:"path_workload,omitempty"`
 }
 
@@ -306,7 +307,7 @@ func (c Command) Validate() error {
 		return errors.New("invalid operation envelope")
 	}
 	if c.IsPathWorkload() {
-		if c.Path == nil || c.Path.Validate() != nil || c.Action != c.Path.Action() || c.ID != c.Path.OperationID() || c.Node != c.Path.Endpoint().Node || c.Fence != 0 || c.Resource != (Resource{}) || c.PreviousProbeRevision != "" {
+		if c.Path == nil || c.Path.Validate() != nil || c.Action != c.Path.Action() || c.ID != c.Path.OperationID() || c.Node != c.Path.Endpoint().Node || c.Fence != 0 || c.Resource != (Resource{}) || c.PreviousProbeRevision != "" || c.RepairRevision != "" {
 			return errors.New("invalid exact coordinated measurement command")
 		}
 		for _, d := range c.Path.Endpoint().Dependencies {
@@ -320,9 +321,16 @@ func (c Command) Validate() error {
 		return errors.New("path workload requires its typed action")
 	}
 	switch c.Action {
-	case "ensure", "adopt", "inspect", "remove", "takeover", "release", "reconcile", "measure":
+	case "ensure", "adopt", "inspect", "remove", "takeover", "release", "reconcile", "measure", "repair":
 	default:
 		return errors.New("unknown typed operation")
+	}
+	if c.Action == "repair" {
+		if !ValidDigest(c.RepairRevision) || c.Resource.Engine == "probe" {
+			return errors.New("repair requires the exact managed native revision")
+		}
+	} else if c.RepairRevision != "" {
+		return errors.New("repair revision applies only to repair")
 	}
 	if c.PreviousProbeRevision != "" && (c.Resource.Engine != "probe" || !ValidDigest(c.PreviousProbeRevision) ||
 		!slices.Contains([]string{"ensure", "adopt", "remove", "measure"}, c.Action)) {
@@ -517,6 +525,10 @@ func (r Receipt) ValidateFor(c Command, source string) error {
 	// structured observations can still be uploaded as historical evidence;
 	// it does not establish central desired state.
 	switch c.Action {
+	case "repair":
+		if r.Observed != "present" {
+			return errors.New("verified repair requires exact present observation")
+		}
 	case "ensure", "adopt":
 		if r.Observed != "present" && (source == "remote" || r.Observed != "") {
 			return errors.New("verified creation requires exact present observation")
@@ -552,6 +564,7 @@ type JoinResult struct {
 	LinkDiagnosis    bool   `json:"link_diagnosis,omitempty"`
 	PathWorkload     bool   `json:"path_workload,omitempty"`
 	PathService      bool   `json:"path_service,omitempty"`
+	NativeRepair     bool   `json:"native_repair,omitempty"`
 }
 
 // PollRequest reports the configured adapter set, not engine health,
@@ -569,6 +582,7 @@ type PollRequest struct {
 	LinkDiagnosis      bool        `json:"link_diagnosis,omitempty"`
 	PathWorkload       bool        `json:"path_workload,omitempty"`
 	PathService        bool        `json:"path_service,omitempty"`
+	NativeRepair       bool        `json:"native_repair,omitempty"`
 	PathReady          []PathReady `json:"path_ready,omitempty"`
 }
 

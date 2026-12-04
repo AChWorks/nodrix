@@ -32,7 +32,7 @@ func (j *Journal) ObserveManagedRoute(ctx context.Context, v protocol.Resource) 
 		return out, nil
 	}
 	defer unlock()
-	out.Fence, out.SpecSHA256, out.Reason, err = j.managedObservationIntent(ctx, v, "stale_route_intent")
+	out.Fence, out.SpecSHA256, out.Reason, err = j.managedObservationIntent(ctx, v, "stale_route_intent", nil)
 	if err != nil || out.Reason != "" {
 		return out, err
 	}

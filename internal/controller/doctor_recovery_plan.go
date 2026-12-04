@@ -19,6 +19,7 @@ type DoctorRecoveryStep struct {
 	ProbeID           string                 `json:"probe_id,omitempty"`
 	ProbeLayer        string                 `json:"probe_layer,omitempty"`
 	ExistingOperation string                 `json:"existing_operation_to_review,omitempty"`
+	RepairRevision    string                 `json:"repair_revision,omitempty"`
 }
 type DoctorRecoveryPlan struct {
 	Mode         string               `json:"mode"`
@@ -63,7 +64,7 @@ func planDoctorRecovery(r DoctorReport) DoctorRecoveryPlan {
 	}
 	qualified := scopeCurrent && r.Present && r.Runtime != nil && !r.Runtime.SelectionStateUnqualified() &&
 		r.Runtime.Candidate != nil && r.Runtime.Candidate.Source.State == "recent" && r.Runtime.Candidate.Receipt.State == "recent"
-	var localFault, reviewEnsure bool
+	var localFault, reviewEnsure, exactRepair bool
 	if scopeCurrent && r.Present {
 		if !qualified || r.LocalState == "unknown" {
 			add("native", "local_evidence_unqualified", "inspect_exact_native_resource")
@@ -90,6 +91,15 @@ func planDoctorRecovery(r DoctorReport) DoctorRecoveryPlan {
 				} else {
 					step.NextCheck = "confirm_exact_owned_revision_under_available_local_authority"
 				}
+				if native, ok := c.Observation.(evidence.ManagedBackhaulEvidence); ok && protocol.ValidDigest(native.RepairRevision) {
+					step.Code = "owned_repair_candidate"
+					exactRepair = true
+					step.RepairRevision = native.RepairRevision
+					step.NextCheck = "review_current_owned_native_repair"
+					if !r.LocalAuthority && r.Management.State == "recent" {
+						step.ExistingOperation = "repair"
+					}
+				}
 				p.Steps = append(p.Steps, step)
 			}
 			if r.LocalState == "local_ready" {
@@ -101,6 +111,8 @@ func planDoctorRecovery(r DoctorReport) DoctorRecoveryPlan {
 			p.State = "review_local_authority"
 		case r.Management.State != "recent":
 			p.State = "management_unqualified"
+		case exactRepair:
+			p.State = "review_owned_native_repair"
 		case reviewEnsure:
 			p.State = "review_owned_native_ensure"
 		case localFault:
