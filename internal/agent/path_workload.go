@@ -88,10 +88,11 @@ func (j *Journal) pathDependencySelection(ctx context.Context, t protocol.PathTa
 		if err != nil || !observed.Present || !observed.Exact {
 			return "selected_dependency_native_unqualified", selection
 		}
-		// The verified STL adapter gives us exact local link and peer
-		// identity, but its current native throughput projection lacks raw
-		// session/stream provenance. The generic raw executor remains the
-		// applicable qualified format; no duplicate native traffic.
+		// STL v0.1.39 exposes independent session evidence, but its
+		// native invocation selects a mutable saved Link ID rather than
+		// asserting this immutable endpoint intent under its Link lease.
+		// Keep the exact numeric/device-bound workload eligible; do not
+		// issue a second benchmark or silently retarget it.
 		if v.Link != nil && observed.PassiveLink != nil {
 			local, le := netip.ParsePrefix(v.Link.Local)
 			peer, pe := netip.ParsePrefix(v.Link.Peer)
@@ -103,7 +104,7 @@ func (j *Journal) pathDependencySelection(ctx context.Context, t protocol.PathTa
 			src, se := protocol.ParseProbeAddress(end.Address)
 			dst, de := protocol.ParseProbeAddress(other.Address)
 			if le == nil && pe == nil && se == nil && de == nil && local.Addr() == src && peer.Addr() == dst && end.Interface == observed.PassiveLink.Interface {
-				selection = "stl_raw_contract_not_qualified"
+				selection = "stl_exact_dispatch_unqualified"
 			}
 		}
 	}

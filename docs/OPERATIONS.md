@@ -457,11 +457,21 @@ its selection reason, native exit status, and, when an explicit local
 interface is selected and observed, its before/after ifindex and MTU.
 These are advisory local boundary observations, not measured PMTU,
 data-stream MSS or proof of traversal. Missing or changed readings remain
-unknown/changed. When an exact STL dependency matches the selected
-attachment, the current STL numeric throughput projection still lacks the
-raw session correlation contract; the generic native raw executor is
-used without duplicate benchmark traffic. Do not assume that an
-unfamiliar installed version is qualified for raw correlation.
+unknown/changed. When an exact STL dependency matches the selected attachment, the
+generic native raw executor remains eligible without duplicate traffic.
+STL v0.1.39 publishes versioned independent native session/stream
+evidence. The prepared receiver-correlation consumer accepts that
+distinct report format only with the exact run, Link ID, workload,
+artifact provenance and independently obtained local receiver report.
+The authenticated session advertises receipt-format support, not
+permission or readiness to invoke a native producer. Native dispatch is
+not enabled: the current CLI confirms only a mutable Link ID; it does
+not accept the caller's expected endpoint identity under the provider's
+Link lease before its preflight/traffic. A successful post-check would
+not prevent an unintended destination during concurrent reconfiguration.
+Do not install or require STL, hold a NODRIX mutation lock across the
+workload, or retry a native workload implicitly. The existing explicit
+numeric source/receiver and device-bound executor is unchanged.
 
 The comparison view exposes independently reported native parameters,
 including native defaults and the optional control-socket MSS. It
@@ -470,9 +480,11 @@ same capture and insufficient evidence. Matching reported parameters
 do not establish matching external conditions or a performance
 improvement. A translated application result is not comparable to a
 direct iperf3 result merely because the logical endpoints match.
-Native STL throughput still requires an independently qualified raw
-session correlation contract; the generic native executor is used for
-direct measurements instead of duplicating traffic.
+A future native-dispatch implementation must qualify the provider's
+pre-effect endpoint binding, exact artifact, independent report
+correlation, cancellation/cleanup and compatible receipt recovery.
+The current consumer preparation alone does not establish installed
+native dispatch acceptance.
 
 The existing owner socket also supports `nodrix ops -socket /absolute/socket
 path-runs`, `-id RUN path-run`, `-id RUN path-cancel` and

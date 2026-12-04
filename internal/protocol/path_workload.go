@@ -244,12 +244,15 @@ func (o *PathInterfaceObservation) Matches(e PathEndpoint) bool {
 
 // Keep execution selection and local attachment observations
 // alongside (not inside or substituted for) the independent raw report.
+const PathSTLExecutor = "stl_throughput_v1"
+
 type PathNativeContext struct {
-	Executor  string                    `json:"executor"`
-	Selection string                    `json:"selection,omitempty"`
-	ExitCode  *int                      `json:"exit_code,omitempty"`
-	Before    *PathInterfaceObservation `json:"interface_before,omitempty"`
-	After     *PathInterfaceObservation `json:"interface_after,omitempty"`
+	Executor       string                    `json:"executor"`
+	ArtifactSHA256 string                    `json:"artifact_sha256,omitempty"`
+	Selection      string                    `json:"selection,omitempty"`
+	ExitCode       *int                      `json:"exit_code,omitempty"`
+	Before         *PathInterfaceObservation `json:"interface_before,omitempty"`
+	After          *PathInterfaceObservation `json:"interface_after,omitempty"`
 }
 
 func (n *PathNativeContext) InterfaceState(e PathEndpoint) string {

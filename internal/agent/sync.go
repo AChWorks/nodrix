@@ -45,6 +45,7 @@ type Syncer struct {
 	peerLinkDiagnosis              bool
 	peerPathWorkload               bool
 	peerPathService                bool
+	peerPathSTLNativeReport        bool
 	catalogReady                   chan probeCatalogTicket
 	catalogTicket                  probeCatalogTicket
 	catalogProof                   atomic.Pointer[probeCatalogProof]
@@ -212,8 +213,22 @@ func (s *Syncer) session(ctx context.Context) error {
 	s.peerLinkDiagnosis = v.LinkDiagnosis
 	s.peerPathWorkload = v.PathWorkload
 	s.peerPathService = v.PathWorkload && v.PathService
+	s.peerPathSTLNativeReport = v.PathWorkload && v.PathSTLNativeReport
 	return nil
 }
+
+// Report-format negotiation does not authorize native execution.
+func (s *Syncer) acceptsPathReceipt(v Evidence) bool {
+	if !v.Command.IsPathWorkload() {
+		return true
+	}
+	if !s.peerPathWorkload || (v.Command.Action == protocol.PathServiceAction && !s.peerPathService) {
+		return false
+	}
+	p := v.Receipt.PathResult
+	return p == nil || p.Native == nil || p.Native.Executor != protocol.PathSTLExecutor || s.peerPathSTLNativeReport
+}
+
 func (s *Syncer) flush(ctx context.Context) error {
 	out, e := s.j.Outbox(ctx)
 	if e != nil {
@@ -224,7 +239,7 @@ func (s *Syncer) flush(ctx context.Context) error {
 		// An older strict peer cannot admit the new typed configuration
 		// receipts. Preserve them and continue independent native receipts.
 		if (v.Command.Resource.Engine == "probe" && !s.peerProbeControl) ||
-			(v.Command.Action == "measure" && v.Command.Resource.Engine == "stl" && !s.peerLinkDiagnosis) || (v.Command.IsPathWorkload() && (!s.peerPathWorkload || (v.Command.Action == protocol.PathServiceAction && !s.peerPathService))) {
+			(v.Command.Action == "measure" && v.Command.Resource.Engine == "stl" && !s.peerLinkDiagnosis) || !s.acceptsPathReceipt(v) {
 			deferred = true
 			continue
 		}
