@@ -160,7 +160,12 @@ func TestNativeSharedAddressLab(t *testing.T) {
 		}
 	case "remove-first":
 		verified(f.Provider, true)
-		verified(f.Services[0], true)
+		// The selected peer may already be disconnected. Native ownership,
+		// not current listener readiness, is the removal precondition.
+		target, err := registry[f.Services[0].Engine].Inspect(ctx, f.Services[0])
+		if err != nil || !target.Present || !target.Owned {
+			t.Fatal("removal target not owned", target, err)
+		}
 		verified(f.Services[1], true)
 		do("remove-first", "remove", f.Services[0], 1, "verified")
 		verified(f.Services[0], false)
@@ -170,7 +175,11 @@ func TestNativeSharedAddressLab(t *testing.T) {
 		}
 	case "remove-rest":
 		verified(f.Services[0], false)
-		verified(f.Services[1], true)
+		// The last peer can also be removed first on the other guest.
+		target, err := registry[f.Services[1].Engine].Inspect(ctx, f.Services[1])
+		if err != nil || !target.Present || !target.Owned {
+			t.Fatal("removal target not owned", target, err)
+		}
 		do("remove-rest", "remove", f.Services[1], 1, "verified")
 		verified(f.Services[1], false)
 		do("remove-provider", "remove", f.Provider, 1, "verified")
