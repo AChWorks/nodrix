@@ -13,6 +13,7 @@ if [[ ${1:-} != --private ]]; then
     trap 'rm -rf -- "$root"' EXIT
     export CGO_ENABLED=0
     go build -o "$root/worker" validation/stage-b/stl-wireguard-native.go
+    go build -o "$root/nodrix" ./cmd/nodrix
     # Optional composed-service acceptance reuses the same verified links,
     # route changes and namespace ownership. Explicit published artifacts
     # are selected independently of the installed host.
@@ -62,6 +63,8 @@ for side in a b; do
     chmod 700 "$target/fixture" "$target/var/lib/simple-tun-link"
     chmod 1777 "$target/tmp"
     cp -- "$root/worker" "$target/fixture/worker"
+    cp -- "$root/nodrix" "$target/fixture/nodrix"
+    printf '{"node":"fixture-%s","epoch":"fixture-epoch","journal":"/fixture/journal.db","socket":"/fixture/agent.sock","request_bytes":1048576,"effect_timeout":"20s","stl":{"Binary":"/usr/local/bin/stl","IP":"/usr/sbin/ip","Digest":"%s"},"route_bindings":true,"logical_address_ip":"/usr/sbin/ip"}\n' "$side" "$digest" > "$target/fixture/agent.json"
     cp -- "$stl" "$target/usr/local/bin/stl"
     chmod 555 "$target/usr/local/bin/stl"
     printf '%s  %s\n' "$digest" "$target/usr/local/bin/stl" | sha256sum -c -
@@ -156,6 +159,8 @@ for id in lnk_11111111111111111111111111111111 lnk_22222222222222222222222222222
     install -m 600 "$root/a/fixture/$id.handoff" "$root/b/fixture/$id.handoff"
 done
 worker b -phase import
+worker a -phase adopt-local
+worker b -phase adopt-local
 worker a -phase adopt
 worker b -phase adopt
 if [[ ${NODRIX_TEST_COMPOSED_SERVICES:-} == 1 ]]; then

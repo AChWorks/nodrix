@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/agent"
@@ -50,7 +51,11 @@ func (l lab) peer() string {
 }
 func (l lab) path(name string) string { return filepath.Join(fixture, name) }
 func (l lab) execute(id, action string, v protocol.Resource, expected string) error {
-	c := protocol.Command{Version: protocol.Version, ID: id, Node: "fixture-" + l.side, Epoch: "fixture-epoch", Actor: "fixture", Action: action, Resource: v}
+	fence := int64(0)
+	if v.Engine == "stl" && v.Instance == defaultID {
+		fence = 2
+	}
+	c := protocol.Command{Version: protocol.Version, ID: id, Node: "fixture-" + l.side, Epoch: "fixture-epoch", Actor: "fixture", Action: action, Resource: v, Fence: fence}
 	receipt, err := l.j.Execute(l.ctx, c, "remote", nil)
 	if err != nil {
 		return err
@@ -93,6 +98,27 @@ func (l lab) save(v protocol.Resource) error {
 	return os.WriteFile(l.path(v.Instance+".json"), raw, 0600)
 }
 
+// Exercise the shipped CLI rather than calling the provider helpers only.
+// All inputs/outputs are selected local fixture files; raw handoff bytes
+// are never decoded or emitted by the test worker.
+func (l lab) localWG(action string, out any, args ...string) error {
+	argv := append([]string{"wireguard-local", "-config", l.path("agent.json"), "-action", action}, args...)
+	raw, err := exec.CommandContext(l.ctx, l.path("nodrix"), argv...).Output()
+	if err != nil {
+		return fmt.Errorf("local WireGuard %s: %w", action, err)
+	}
+	if out != nil {
+		return json.Unmarshal(raw, out)
+	}
+	return nil
+}
+func (l lab) writeJSON(name string, v any) error {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(l.path(name), raw, 0600)
+}
 func (l lab) create() error {
 	if l.side != "a" {
 		return errors.New("creator scope differs")
@@ -107,36 +133,39 @@ func (l lab) create() error {
 			c.LocalRoutedPrefixes, c.PeerRoutedPrefixes = nil, nil
 			schema = 3
 		}
-		path := l.path(id + ".handoff")
-		v, err := l.stl.CreateWireGuard(l.ctx, c, path)
-		if err != nil {
+		path, request, review := l.path(id+".handoff"), id+".request.json", id+".review.json"
+		if err := l.writeJSON(request, c); err != nil {
 			return err
 		}
-		p, err := l.stl.PreviewWireGuard(l.ctx, path)
-		if err != nil {
+		var v, again protocol.Resource
+		if err := l.localWG("create", &v, "-request", l.path(request), "-handoff", path); err != nil {
+			return err
+		}
+		var p engine.WireGuardPreview
+		if err := l.localWG("preview", &p, "-handoff", path); err != nil {
 			return err
 		}
 		if p.PairingSchema != schema || p.Resource.Link.Local != c.Peer || p.Resource.Link.WireGuard.ListenPort != c.PeerPort ||
 			p.Resource.Link.WireGuard.PeerKeepalive != c.LocalKeepalive || v.Link.WireGuard.ProviderIncarnation == "" {
 			return errors.New("actual protected sender/recipient public identity differs")
 		}
-		// A lost sender acknowledgement must be recovered using the same
-		// original handoff, not a second key-generation operation.
-		again, err := l.stl.ResumeWireGuard(l.ctx, path, p)
-		if err != nil || !samePublicResource(v, again) {
+		if err := l.writeJSON(review, p); err != nil {
+			return err
+		}
+		if err := l.localWG("resume", &again, "-handoff", path, "-review", l.path(review)); err != nil || !samePublicResource(v, again) {
 			return errors.Join(err, errors.New("sender exact resume changed public identity"))
 		}
 		other := l.path(id + ".duplicate")
-		if _, err = l.stl.CreateWireGuard(l.ctx, c, other); err == nil {
+		if err := l.localWG("create", nil, "-request", l.path(request), "-handoff", other); err == nil {
 			return errors.New("duplicate creation accepted")
 		}
-		if _, err = os.Lstat(other); !errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Lstat(other); !errors.Is(err, os.ErrNotExist) {
 			return errors.New("duplicate creator published material")
 		}
-		if err = l.save(v); err != nil {
+		if err := l.save(v); err != nil {
 			return err
 		}
-		fmt.Printf("WG_PROTECTED_CREATE_RESUME_PASS pairing=%d\n", schema)
+		fmt.Printf("WG_LOCAL_CLI_CREATE_RESUME_PASS pairing=%d\n", schema)
 	}
 	return nil
 }
@@ -146,32 +175,127 @@ func (l lab) recipient() error {
 		return errors.New("recipient scope differs")
 	}
 	for _, id := range []string{routedID, defaultID} {
-		path := l.path(id + ".handoff")
-		p, err := l.stl.PreviewWireGuard(l.ctx, path)
-		if err != nil {
+		path, review := l.path(id+".handoff"), id+".review.json"
+		var p engine.WireGuardPreview
+		if err := l.localWG("preview", &p, "-handoff", path); err != nil {
 			return err
 		}
 		bad := p
 		bad.Confirmation = protocol.Digest([]byte("different review"))
-		if _, err = l.stl.ImportWireGuard(l.ctx, path, bad); err == nil {
+		if err := l.writeJSON(review, bad); err != nil {
+			return err
+		}
+		if err := l.localWG("import", nil, "-handoff", path, "-review", l.path(review)); err == nil {
 			return errors.New("changed confirmation admitted")
 		}
-		v, err := l.stl.ImportWireGuard(l.ctx, path, p)
-		if err != nil {
+		if err := l.writeJSON(review, p); err != nil {
 			return err
 		}
-		again, err := l.stl.ImportWireGuard(l.ctx, path, p)
-		if err != nil || !samePublicResource(v, again) {
+		var v, again protocol.Resource
+		if err := l.localWG("import", &v, "-handoff", path, "-review", l.path(review)); err != nil {
+			return err
+		}
+		if err := l.localWG("import", &again, "-handoff", path, "-review", l.path(review)); err != nil || !samePublicResource(v, again) {
 			return errors.Join(err, errors.New("exact recipient replay changed public identity"))
 		}
-		if err = l.save(v); err != nil {
+		if err := l.save(v); err != nil {
 			return err
 		}
-		fmt.Printf("WG_PROTECTED_IMPORT_REPLAY_PASS pairing=%d\n", p.PairingSchema)
+		fmt.Printf("WG_LOCAL_CLI_IMPORT_REPLAY_PASS pairing=%d\n", p.PairingSchema)
 	}
 	return nil
 }
 
+// One pair traverses the actual installed-program local Agent socket
+// workflow. The other retains the independent central adoption test.
+// No worker opens the live daemon's SQLite journal.
+func (l lab) adoptLocal() (err error) {
+	var actual protocol.Resource
+	if err = l.localWG("observe", &actual, "-link", defaultID); err != nil {
+		return err
+	}
+	expected, err := l.saved(defaultID)
+	if err != nil || !samePublicResource(actual, expected) {
+		return errors.Join(err, errors.New("local observe differs from protected pairing"))
+	}
+	log, err := os.OpenFile(l.path("local-agent.log"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	defer log.Close()
+	daemon := exec.CommandContext(l.ctx, l.path("nodrix"), "agent", "-config", l.path("agent.json"))
+	daemon.Stdout, daemon.Stderr = log, log
+	if err = daemon.Start(); err != nil {
+		return err
+	}
+	defer func() {
+		signalErr := daemon.Process.Signal(syscall.SIGTERM)
+		err = errors.Join(err, signalErr, daemon.Wait())
+	}()
+	socket := l.path("agent.sock")
+	for {
+		conn, e := net.DialTimeout("unix", socket, time.Second)
+		if e == nil {
+			conn.Close()
+			break
+		}
+		select {
+		case <-l.ctx.Done():
+			return l.ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	call := func(action, id string, fence int64, out any) error {
+		return l.localWG(action, out, "-resource", l.path(defaultID+".json"), "-operation", id, "-fence", strconv.FormatInt(fence, 10))
+	}
+	// A mis-selected config pointing to a different Agent identity on
+	// the same socket must be rejected before even creating a journal row.
+	rawConfig, err := os.ReadFile(l.path("agent.json"))
+	if err != nil {
+		return err
+	}
+	var wrong map[string]any
+	if err = json.Unmarshal(rawConfig, &wrong); err != nil {
+		return err
+	}
+	wrong["node"] = "wrong-fixture-node"
+	if err = l.writeJSON("wrong-agent.json", wrong); err != nil {
+		return err
+	}
+	wrongCommand := exec.CommandContext(l.ctx, l.path("nodrix"), "wireguard-local", "-config", l.path("wrong-agent.json"), "-action", "takeover", "-resource", l.path(defaultID+".json"), "-operation", "wrong-node", "-fence", "0")
+	if err = wrongCommand.Run(); err == nil {
+		return errors.New("wrong selected Agent identity admitted")
+	}
+	// Existing initial fence must still be zero for the right selection.
+	if err = call("adopt", "local-no-takeover", 0, nil); err == nil {
+		return errors.New("CLI adoption bypassed existing local takeover")
+	}
+	var takeover, adopt, replay, release protocol.Receipt
+	if err = call("takeover", "local-takeover", 0, &takeover); err != nil || takeover.CurrentFence != 1 || !takeover.LocalAuthority {
+		return errors.Join(err, errors.New("takeover receipt differs"))
+	}
+	if err = call("adopt", "local-adopt", 1, &adopt); err != nil || adopt.Observed != "present" || !adopt.LocalAuthority {
+		return errors.Join(err, errors.New("adopt receipt differs"))
+	}
+	if err = call("adopt", "local-adopt", 1, &replay); err != nil || !adopt.Equal(replay) {
+		return errors.Join(err, errors.New("local exact receipt replay differs"))
+	}
+	if err = call("release", "local-release", 1, &release); err != nil || release.CurrentFence != 2 || release.LocalAuthority || release.Observed != "present" {
+		return errors.Join(err, errors.New("release receipt differs"))
+	}
+	raw, err := exec.CommandContext(l.ctx, l.path("nodrix"), "ops", "-socket", socket, "-resource", "stl:"+defaultID, "local-resource").Output()
+	var state struct {
+		Fence   int64
+		Local   bool `json:"local_authority"`
+		Managed bool
+		Spec    protocol.Resource
+	}
+	if err != nil || json.Unmarshal(raw, &state) != nil || state.Fence != 2 || state.Local || !state.Managed || !samePublicResource(state.Spec, actual) {
+		return errors.Join(err, errors.New("actual local Journal ownership readback differs"))
+	}
+	fmt.Printf("WG_LOCAL_CLI_ADOPTION_RELEASE_PASS side=%s\n", l.side)
+	return nil
+}
 func (l lab) address() protocol.Resource {
 	return protocol.Resource{Engine: "address", Instance: "logical", Address: &protocol.LogicalAddress{IP: l.local()}}
 }
@@ -198,13 +322,21 @@ func (l lab) adopt() error {
 		if err != nil {
 			return err
 		}
-		// The local protected lifecycle is not a grant of central
-		// ownership. Only the existing explicit Journal adoption admits it.
-		if err = l.execute("unowned-"+id, "ensure", v, "rejected"); err != nil {
-			return err
-		}
-		if err = l.execute("adopt-"+id, "adopt", v, "verified"); err != nil {
-			return err
+		// Routed pair exercises central adoption; the parallel default
+		// pair has passed the actual local socket and returned its fence.
+		if id == routedID {
+			if err = l.execute("unowned-"+id, "ensure", v, "rejected"); err != nil {
+				return err
+			}
+			if err = l.execute("adopt-"+id, "adopt", v, "verified"); err != nil {
+				return err
+			}
+		} else {
+			stale := protocol.Command{Version: protocol.Version, ID: "stale-central-default", Node: "fixture-" + l.side, Epoch: "fixture-epoch", Actor: "fixture", Action: "ensure", Resource: v, Fence: 0}
+			receipt, e := l.j.Execute(l.ctx, stale, "remote", nil)
+			if e != nil || receipt.State != "rejected" || receipt.CurrentFence != 2 || !receipt.Match(stale) {
+				return errors.Join(e, errors.New("local release failed to invalidate old central fence"))
+			}
 		}
 		if err = l.execute("inspect-"+id, "inspect", v, "verified"); err != nil {
 			return err
@@ -498,6 +630,8 @@ func run() error {
 		return l.create()
 	case "import":
 		return l.recipient()
+	case "adopt-local":
+		return l.adoptLocal()
 	case "counters":
 		return l.counters()
 	case "verify-fib":

@@ -156,37 +156,49 @@ func (j *Journal) Local(policy Policy, effect time.Duration, configured *Reachab
 		// Partial traversal is explicit evidence, not a successful full report.
 		localapi.JSON(w, 200, report)
 	})
-	m.HandleFunc("POST /v1/operations", func(w http.ResponseWriter, r *http.Request) {
-		var c protocol.Command
-		if e := localapi.Decode(r, &c); e != nil {
-			localapi.Error(w, 400, errors.New("invalid operation JSON"))
-			return
-		}
-		uid, ok := localapi.UID(r.Context())
-		if !ok {
-			localapi.Error(w, 403, ErrLocalDenied)
-			return
-		}
-		c.Version, c.Node, c.Epoch, c.Actor = protocol.Version, j.node, j.epoch, localapi.Actor(r.Context())
-		c.WriterGeneration = ""
-		auth := func(c protocol.Command) error { return policy.Allows(uid, c.Resource.Key(), c.Action) }
-		if e := auth(c); e != nil {
-			localapi.Error(w, 403, e)
-			return
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), effect)
-		defer cancel()
-		receipt, e := j.Execute(ctx, c, "local", auth)
-		if e != nil {
-			if errors.Is(e, ErrLocalDenied) {
-				localapi.Error(w, 403, e)
-			} else {
-				localapi.Error(w, 409, errors.New("operation not admitted; inspect journal identity/claims"))
+	operation := func(selected bool) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			var c protocol.Command
+			if e := localapi.Decode(r, &c); e != nil {
+				localapi.Error(w, 400, errors.New("invalid operation JSON"))
+				return
 			}
-			return
+			uid, ok := localapi.UID(r.Context())
+			if !ok {
+				localapi.Error(w, 403, ErrLocalDenied)
+				return
+			}
+			expectedNode, expectedEpoch := c.Node, c.Epoch
+			c.Version, c.Node, c.Epoch, c.Actor = protocol.Version, j.node, j.epoch, localapi.Actor(r.Context())
+			c.WriterGeneration = ""
+			auth := func(c protocol.Command) error { return policy.Allows(uid, c.Resource.Key(), c.Action) }
+			if e := auth(c); e != nil {
+				localapi.Error(w, 403, e)
+				return
+			}
+			// New exact-selection consumers may bind the chosen local
+			// socket to a node/epoch before any durable operation. Keep
+			// the original socket-authoritative endpoint unchanged.
+			if selected && (expectedNode != j.node || expectedEpoch != j.epoch) {
+				localapi.Error(w, 409, errors.New("selected Agent identity differs; no operation admitted"))
+				return
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), effect)
+			defer cancel()
+			receipt, e := j.Execute(ctx, c, "local", auth)
+			if e != nil {
+				if errors.Is(e, ErrLocalDenied) {
+					localapi.Error(w, 403, e)
+				} else {
+					localapi.Error(w, 409, errors.New("operation not admitted; inspect journal identity/claims"))
+				}
+				return
+			}
+			localapi.JSON(w, 200, receipt)
 		}
-		localapi.JSON(w, 200, receipt)
-	})
+	}
+	m.HandleFunc("POST /v1/operations", operation(false))
+	m.HandleFunc("POST /v1/operations/selected", operation(true))
 	m.HandleFunc("GET /v1/resources", func(w http.ResponseWriter, r *http.Request) {
 		key := r.URL.Query().Get("key")
 		if !strings.Contains(key, ":") {

@@ -328,9 +328,15 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 		ctx, cancel = context.WithTimeout(ctx, o.timeout)
 		defer cancel()
 	}
+	return runOpsRequest(ctx, o.socket, action, method, path, body, out)
+}
+
+// Shared selected local socket transport and structured response
+// handling; no alternate executor or authorization path.
+func runOpsRequest(ctx context.Context, socket, action, method, path string, body io.Reader, out io.Writer) error {
 	transport := &http.Transport{DialContext: func(c context.Context, _, _ string) (net.Conn, error) {
 		var d net.Dialer
-		return d.DialContext(c, "unix", o.socket)
+		return d.DialContext(c, "unix", socket)
 	}}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}

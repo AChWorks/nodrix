@@ -439,8 +439,98 @@ route/dependency preflight. Route creation verifies that the selected
 WireGuard peer's actual AllowedIPs include the destination; route ownership
 and cleanup are separate from destination admission.
 
-The protected pairing helpers are internal, not yet an exposed operator
-workflow. Installed service and independent-node acceptance remain open.
+### Protected operator-local WireGuard pairing and adoption
+
+Use the existing selected Agent configuration (including its verified STL
+artifact) on each node. Run native pairing as the local operator with the
+OS permissions already needed by the provider. The Agent does not need
+to be connected to the Controller for this workflow. Do not send protected
+handoff bytes, preview confirmation, private configuration or credentials
+to central jobs, logs, telemetry, or an untrusted transfer service.
+
+For example, the following **illustrative** public creator request uses
+documentation addresses and a caller-selected unused stable Link ID.
+Choose actual endpoints, UDP ports and optional routed prefixes for the
+selected peers; omit the routed prefixes for ordinary native v3 pairing.
+
+```json
+{
+  "link_id": "lnk_11111111111111111111111111111111",
+  "underlay_local": "192.0.2.1",
+  "underlay_peer": "192.0.2.2",
+  "local": "10.31.0.1/30",
+  "peer": "10.31.0.2/30",
+  "listen_port": 51911,
+  "peer_port": 51912,
+  "peer_keepalive": 17
+}
+```
+
+Keep the local request, public readback and private handoff in
+operator-selected protected directories. Example commands use absolute
+paths; create the parent directories with suitable local permissions first.
+Avoid overwriting a prior review or result (for shell redirection, select
+new files with `umask 077` and `set -C`).
+
+```sh
+nodrix wireguard-local -config /etc/nodrix/agent.json -action create -request /private/creator.json -handoff /private/link.offer > /private/sender-public.json
+nodrix wireguard-local -config /etc/nodrix/agent.json -action preview -handoff /private/link.offer > /private/review.json
+```
+
+A create success is verified native public identity, not Journal adoption
+or peer traffic. If creation is interrupted or its reply is lost, retain
+the original offer and selected Link ID; review the original file and use
+`-action resume -handoff /private/link.offer -review /private/review.json`
+with the sender's config. Do not retry new creation with a new offer.
+Transfer the original protected offer using the operator's independently
+authorized private transfer path, retain the original for reconciliation,
+and restrict the recipient copy to its local operator. On the recipient:
+
+```sh
+nodrix wireguard-local -config /etc/nodrix/agent.json -action preview -handoff /private/link.offer > /private/recipient-review.json
+# Review the actual recipient-oriented public addresses, public keys,
+# ports and routing before importing the exact reviewed offer.
+nodrix wireguard-local -config /etc/nodrix/agent.json -action import -handoff /private/link.offer -review /private/recipient-review.json > /private/recipient-public.json
+```
+
+The selected review must match the original bytes and native preview.
+Exact import/resume does not regenerate credentials. Neither the offer
+nor its confirmation is accepted as a managed Resource. To adopt a
+previously created/imported or compatible existing native link, obtain
+its exact public readback with `-action observe -link LINK_ID`; this
+does not change native state or establish bilateral reachability.
+
+For local adoption, run the Agent with the selected configuration; the
+existing owner socket, peer UID grants and Journal apply. Use the existing
+`nodrix ops -socket ... -resource stl:LINK_ID local-resource` to inspect
+authority, fence, owned intent and pending operation. A fresh resource
+uses fence zero. With central authority, explicitly take over first if
+local adoption is intended; if already local, use the current fence.
+For a fresh resource, for example:
+
+```sh
+nodrix wireguard-local -config /etc/nodrix/agent.json -action takeover -resource /private/sender-public.json -operation wg-takeover-1 -fence 0
+nodrix wireguard-local -config /etc/nodrix/agent.json -action adopt -resource /private/sender-public.json -operation wg-adopt-1 -fence 1
+# Only when the operator intends to return central authority:
+nodrix wireguard-local -config /etc/nodrix/agent.json -action release -resource /private/sender-public.json -operation wg-release-1 -fence 1
+```
+
+Use each actual local endpoint's retained public resource, distinct
+operation ID and current fence; check the receipt (including new
+`current_fence`) after every step. No implicit takeover or release.
+The exact selected-node socket route reuses the existing operation
+handler and rejects a mismatched node/epoch before Journal admission;
+ordinary `ops local-operation` remains unchanged. An older Agent
+without that route can still use existing explicit local operations
+with the public resource; no forced upgrade for unrelated operations.
+A lost operation reply can be reconciled using the same retained public
+JSON, operation ID, fence and actor (or the existing Journal recovery
+workflow for an unresolved effect). An exact recorded receipt is
+historical evidence. Local authority return synchronizes through the
+existing reconciliation channel; central adoption can also use the
+ordinary authorized typed Controller operation and exact public resource.
+
+Installed service and independent-node acceptance remain open.
 Never read private STL State, regenerate a lost handoff, change AllowedIPs
 behind STL or infer peer reachability from saved intent. The existing
 independent engine and logical-address ownership model remains authoritative.

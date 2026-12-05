@@ -606,6 +606,15 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) >= 2 && os.Args[1] == "wireguard-local" {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		if err := runWireGuardLocal(ctx, os.Args[2:], os.Stdout, os.Stderr); err != nil {
+			slog.Error("local WireGuard operation stopped", diagnostic.Describe(err).Attrs()...)
+			os.Exit(1)
+		}
+		return
+	}
 	// Internal structured local lifecycle; the public interactive
 	// presentation will consume the same exact native contracts.
 	if len(os.Args) >= 2 && os.Args[1] == "deployment-local" {
@@ -639,7 +648,7 @@ func main() {
 		return
 	}
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: nodrix controller|agent|restore-network -config /absolute/path | nodrix recovery | nodrix panel | nodrix ops -help")
+		fmt.Fprintln(os.Stderr, "usage: nodrix controller|agent|restore-network -config /absolute/path | nodrix recovery | nodrix panel | nodrix ops -help | nodrix wireguard-local -help")
 		os.Exit(2)
 	}
 	f := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
