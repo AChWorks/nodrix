@@ -4,7 +4,7 @@
 
 NODRIX is intended to unify Linux node, tunnel, private link, service, path selection, monitoring, recovery and DNS/CDN management for human and AI operators. Independent engines carry traffic; a coherent management layer coordinates them.
 
-The architecture baseline is accepted and implementation is under scoped qualification. The [five-release roadmap](docs/ROADMAP.md) defines cumulative stable operator outcomes; the current target is R1 Network Manager, not the entire future portfolio. Existing Controller/Agent, native engine, monitoring and recovery slices remain experimental until their applicable installed/release gates pass. No supported production runtime or release is claimed. Owner selected GNU AGPL v3.0; formal license publication and third-party distribution compliance remain required before software distribution.
+The architecture baseline is accepted and implementation is under scoped qualification. The [five-release roadmap](docs/ROADMAP.md) defines cumulative stable operator outcomes; the current target is R1 Network Manager, not the entire future portfolio. Existing Controller/Agent, native engine, monitoring and recovery slices remain experimental until their applicable installed/release gates pass. No supported production runtime or release is claimed.
 
 ## Project map
 
@@ -22,3 +22,7 @@ The architecture baseline is accepted and implementation is under scoped qualifi
 Start with the roadmap, specification, architecture and active release work from Program #1. Follow the recorded authorization and validation gates; architecture acceptance does not itself authorize production effects or implementation outside the approved scope. Keep code/behavior changes subject to independent review, respect repository mutation scope and obtain Owner approval for user-visible UX and consequential decisions. Related repositories are read-only unless expressly authorized.
 
 Installation instructions will follow a validated implementation. No production deployment or release exists yet.
+
+## License
+
+NODRIX-owned software is licensed under the [GNU Affero General Public License, version 3 only](LICENSE) (SPDX: `AGPL-3.0-only`). Third-party components retain their respective licenses. Distribution notices, corresponding-source obligations and independently acquired engine distribution rights remain part of the release gate in the [roadmap](docs/ROADMAP.md#7-common-stable-release-gate-every-release).
