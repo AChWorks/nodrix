@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -89,22 +88,10 @@ func (b Backhaul) unit(ctx context.Context, unit, dir string) (map[string]string
 }
 func (b Backhaul) files(v protocol.Resource, dir string) (bool, error) {
 	m, err := readNativeInstance(backhaulIdentity(v, b.Digest), dir, 0, backhaulFileLayout)
-	if err != nil || m == nil {
-		return false, err
-	}
-	// Preserve Backhaul's existing credential-reference matching semantics.
-	_, expected, err := b.expected(v)
-	if err != nil {
-		return false, err
-	}
-	actual, err := json.Marshal(m)
-	if err != nil {
-		return false, err
-	}
-	if !bytes.Equal(actual, expected) {
-		return false, ErrForeign
-	}
-	return true, nil
+	// The exact root-owned marker binds the admitted public intent and
+	// immutable native configuration bytes, including the embedded token.
+	// Credential provisioning is not a continuing ownership dependency.
+	return m != nil && err == nil, err
 }
 func (b Backhaul) pidOwns(pid int, dir string) error {
 	return b.nativeUnit().pidOwns(pid, dir)
@@ -413,13 +400,14 @@ func (b Backhaul) remove(ctx context.Context, v protocol.Resource, remove, syncD
 		return e
 	}
 	if removing == nil {
-		if ok, e := b.files(v, dir); e != nil || !ok {
-			if e != nil {
-				return e
-			}
+		m, e := readNativeInstance(backhaulIdentity(v, b.Digest), dir, 0, backhaulFileLayout)
+		if e != nil {
+			return e
+		}
+		if m == nil {
 			return ErrForeign
 		}
-		_, mark, e := b.expected(v)
+		mark, e := json.Marshal(m)
 		if e != nil {
 			return e
 		}

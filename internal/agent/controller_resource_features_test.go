@@ -5,8 +5,6 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/base64"
-	"github.com/AChWorks/nodrix/internal/engine"
-	"github.com/AChWorks/nodrix/internal/evidence"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,6 +12,8 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/engine"
+	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
@@ -206,6 +206,63 @@ func testFRPNegotiation(t *testing.T, ctx context.Context, s *controller.Store, 
 	if err != nil || selection.SelectedRecentLocalState != "local_ready" {
 		t.Fatal("FRP runtime selection", selection, err)
 	}
+	// Probe compatibility is distinct from the managed FRP command codec.
+	// Test both singular and composed dependency forms. Both queued commands
+	// are ordinary probe operations, so incompatible heads must not be
+	// overtaken and a different resource must remain dispatchable.
+	n.j.ConfigureProbeControl(nil, true, false)
+	report.ProbeControl = true
+	for _, form := range []string{"singular", "additional"} {
+		plain := probeResource("frp-probe-"+form, 7000)
+		extended := plain
+		def := plain.Probe.Clone()
+		dependency := protocol.ProbeDependency{Node: n.id, Epoch: n.j.epoch, Resource: v.Key(), Fence: *sample.Fence, SpecSHA256: sample.SpecSHA256}
+		if form == "singular" {
+			def.Spec.Dependency = &dependency
+		} else {
+			def.Spec.Dependencies = []protocol.ProbeDependency{dependency}
+		}
+		extended.Probe = &def
+		head := enqueue("frp-probe-head-"+form, "ensure", extended)
+		next := enqueue("frp-probe-next-"+form, "inspect", plain)
+		other := enqueue("frp-probe-sibling-"+form, "inspect", n.spec)
+		result, err := s.Poll(ctx, n.id, report)
+		if err != nil || len(result.Commands) != 1 || result.Commands[0].ID != other.ID {
+			t.Fatal("FRP probe queue ordering or independent progress", form, result, err)
+		}
+		for _, c := range []protocol.Command{head, next} {
+			job, e := s.Job(ctx, c.ID)
+			if e != nil || job.State != "queued" || job.Command.Fingerprint() != c.Fingerprint() {
+				t.Fatal("deferred probe changed", form, job, e)
+			}
+		}
+		for _, c := range []protocol.Command{head, next, other} {
+			if err = n.sync.cycle(ctx); err != nil {
+				t.Fatal(err)
+			}
+			job, e := s.Job(ctx, c.ID)
+			if e != nil || job.State != "verified" || job.Receipt == nil || !job.Receipt.Match(c) {
+				t.Fatal("compatible FRP probe receipt", form, job, e)
+			}
+		}
+	}
+	// Exact FRP-dependent catalog publication via current authenticated
+	// endpoint; don't strip a dependency or infer a service mapping.
+	catalogTicket, err := s.Poll(ctx, n.id, protocol.PollRequest{Version: protocol.Version, Node: n.id, Epoch: n.j.epoch, WriterGeneration: n.j.writerGeneration, ConfiguredAdapters: []string{"frp", "address"}, ProbeCatalog: true, ProbeControl: true, ResourceFeatures: protocol.ResourceFeatures()})
+	if err != nil || catalogTicket.ProbeCatalogSequence <= 0 {
+		t.Fatal("FRP catalog ticket", err)
+	}
+	if err = n.sync.publishProbeCatalog(ctx, probeCatalogTicket{sequence: catalogTicket.ProbeCatalogSequence}); err != nil {
+		t.Fatal(err)
+	}
+	for _, form := range []string{"singular", "additional"} {
+		row, err := s.ReadProbeDefinition(ctx, n.id, "frp-probe-"+form)
+		if err != nil || row.Actual == nil || row.Actual.Effective == nil || !row.Actual.Effective.Spec.UsesFRPDependencies() {
+			t.Fatal("FRP catalog lost exact dependency", form, err)
+		}
+	}
+	t.Log("FRP_DEPENDENT_PROBE_NEGOTIATION_PASS both dependency forms, exact current catalog, independent queue progress")
+
 }
 
 func (a *frpFixtureAdapter) ObserveFRPRuntime(_ context.Context, v protocol.Resource) (engine.FRPRuntimeReading, error) {

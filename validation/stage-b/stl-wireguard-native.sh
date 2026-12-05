@@ -13,6 +13,19 @@ if [[ ${1:-} != --private ]]; then
     trap 'rm -rf -- "$root"' EXIT
     export CGO_ENABLED=0
     go build -o "$root/worker" validation/stage-b/stl-wireguard-native.go
+    # Optional composed-service acceptance reuses the same verified links,
+    # route changes and namespace ownership. Explicit published artifacts
+    # are selected independently of the installed host.
+    if [[ ${NODRIX_TEST_COMPOSED_SERVICES:-} == 1 ]]; then
+        for role in FRPS FRPC BACKHAUL; do
+            path_var=NODRIX_TEST_${role}_BINARY
+            sha_var=NODRIX_TEST_${role}_SHA256
+            test -x "${!path_var}"
+            [[ ${!sha_var} =~ ^[0-9a-f]{64}$ ]]
+            printf '%s  %s\n' "${!sha_var}" "${!path_var}" | sha256sum -c -
+        done
+        go test -c -o "$root/services.test" ./internal/engine
+    fi
     owner=$(basename "$root")
     hostns=$(readlink /proc/self/ns/net)
     # The private PID namespace owns all descendants. It is torn down
@@ -52,6 +65,19 @@ for side in a b; do
     cp -- "$stl" "$target/usr/local/bin/stl"
     chmod 555 "$target/usr/local/bin/stl"
     printf '%s  %s\n' "$digest" "$target/usr/local/bin/stl" | sha256sum -c -
+    if [[ ${NODRIX_TEST_COMPOSED_SERVICES:-} == 1 ]]; then
+        cp -- "$root/services.test" "$target/fixture/services.test"
+        role=FRPS
+        name=frps
+        [[ $side == a ]] || { role=FRPC; name=frpc; }
+        path_var=NODRIX_TEST_${role}_BINARY
+        sha_var=NODRIX_TEST_${role}_SHA256
+        cp -- "${!path_var}" "$target/usr/local/bin/$name"
+        cp -- "$NODRIX_TEST_BACKHAUL_BINARY" "$target/usr/local/bin/backhaul"
+        chmod 555 "$target/usr/local/bin/$name" "$target/usr/local/bin/backhaul"
+        printf '%s  %s\n' "${!sha_var}" "$target/usr/local/bin/$name" | sha256sum -c -
+        printf '%s  %s\n' "$NODRIX_TEST_BACKHAUL_SHA256" "$target/usr/local/bin/backhaul" | sha256sum -c -
+    fi
     copy_tool "$wg" /usr/bin/wg "$target"
     for name in ip ss iptables ip6tables modprobe ping sysctl; do
         path=$(command -v "$name")
@@ -107,6 +133,22 @@ worker() {
     NODRIX_WG_FIXTURE_OWNER="$owner" NODRIX_WG_FIXTURE_NETNS="${netns[$side]}" \
         nsenter -t "${pid[$side]}" -n chroot "$root/$side" /fixture/worker -side "$side" -sha256 "$digest" "$@"
 }
+composed() {
+    local side=$1 phase=$2
+    NODRIX_WG_FIXTURE_OWNER="$owner" NODRIX_WG_FIXTURE_NETNS="${netns[$side]}" \
+        NODRIX_COMPOSED_SIDE="$side" NODRIX_COMPOSED_PHASE="$phase" \
+        nsenter -t "${pid[$side]}" -n chroot "$root/$side" /fixture/services.test -test.run '^TestComposedNativeNode$' -test.v -test.timeout 6m
+}
+wait_service_marker() {
+    local side=$1 marker=$2 process=$3
+    for attempt in {1..200}; do
+        [[ ! -f $root/$side/fixture/$marker ]] || return 0
+        kill -0 "$process"
+        sleep .1
+    done
+    echo "fixture service marker not observed: $side/$marker" >&2
+    return 1
+}
 worker a -phase create
 # Deliberate operator-local transfer between only these disposable roots.
 # Never print, parse, centralize or expose the original protected bytes.
@@ -116,6 +158,19 @@ done
 worker b -phase import
 worker a -phase adopt
 worker b -phase adopt
+if [[ ${NODRIX_TEST_COMPOSED_SERVICES:-} == 1 ]]; then
+    composed a prepare
+    mkdir -m 700 "$root/b/fixture/credentials"
+    for name in composed-token composed-certificate backhaul-token; do
+        install -m 600 "$root/a/fixture/credentials/$name" "$root/b/fixture/credentials/$name"
+    done
+    composed a serve &
+    service_a=$!
+    wait_service_marker a services-ready "$service_a"
+    composed b serve &
+    service_b=$!
+    wait_service_marker b services-ready "$service_b"
+fi
 traffic() {
     local a=$1 b=$2 label=$3 p
     worker a -phase verify-fib -select "$a"
@@ -134,6 +189,10 @@ traffic() {
     wait "$p"
     worker a -phase counters > "$root/a-after.json"
     worker b -phase counters > "$root/b-after.json"
+    counter_delta "$a" "$b" "WG_DIRECTIONAL_TCP_UDP_PASS $label"
+}
+counter_delta() {
+    local a=$1 b=$2 label=$3
     python3 - "$root" "$a" "$b" "$label" <<'PY'
 import json, pathlib, sys
 root, af, bf, label = pathlib.Path(sys.argv[1]), *sys.argv[2:]
@@ -145,16 +204,44 @@ def delta(side, name, field):
 v={"a_tx":delta("a",af,"TX"), "b_rx":delta("b",af,"RX"),
    "b_tx":delta("b",bf,"TX"), "a_rx":delta("a",bf,"RX")}
 assert all(n>0 for n in v.values()), v
-print("WG_DIRECTIONAL_TCP_UDP_PASS", label, json.dumps(v), flush=True)
+print(label, json.dumps(v), flush=True)
 PY
 }
+service_traffic() {
+    [[ ${NODRIX_TEST_COMPOSED_SERVICES:-} == 1 ]] || return 0
+    local a=$1 b=$2 label=$3
+    worker a -phase verify-fib -select "$a"
+    worker b -phase verify-fib -select "$b"
+    worker a -phase counters > "$root/a-before.json"
+    worker b -phase counters > "$root/b-before.json"
+    composed a probe
+    worker a -phase counters > "$root/a-after.json"
+    worker b -phase counters > "$root/b-after.json"
+    counter_delta "$a" "$b" "COMPOSED_DIRECTIONAL_COUNTERS_PASS $label"
+}
+service_traffic wg wg symmetric
 traffic wg wg symmetric
 worker a -phase route -select gre -label a-gre
+service_traffic gre wg gre-forward-wg-reverse
 traffic gre wg gre-forward-wg-reverse
 worker a -phase route -select wg -label a-wg
 worker b -phase route -select gre -label b-gre
+service_traffic wg gre wg-forward-gre-reverse
 traffic wg gre wg-forward-gre-reverse
 worker b -phase route -select wg -label b-wg
+if [[ ${NODRIX_TEST_COMPOSED_SERVICES:-} == 1 ]]; then
+    touch "$root/b/fixture/frp-stop"
+    wait_service_marker b frp-stopped "$service_b"
+    composed a frp-absent
+    touch "$root/b/fixture/frp-resume"
+    wait_service_marker b frp-resumed "$service_b"
+    service_traffic wg wg reconnect
+    touch "$root/b/fixture/services-stop"
+    wait "$service_b"
+    touch "$root/a/fixture/services-stop"
+    wait "$service_a"
+    echo COMPOSED_SERVICES_COMPLETE
+fi
 worker a -phase repair
 traffic wg wg repaired
 worker a -phase cleanup
