@@ -206,6 +206,31 @@ mode upgrades existing installed lab services. Keep the printed private
 fixture locator on failure and reconcile actual units and PostgreSQL
 status before disposing of state.
 
+**Selected existing Agent migration and actual reboot.** The dedicated-guest
+`native-reboot-migration.py` fixture has two explicit phases. `prepare` creates
+a private, noncanonical existing local-only Agent binary/unit/config/journal,
+admits a real owned loopback address, adopts the exact running fragment and
+binary without restarting it, performs a selected administrator stop and native
+offline backup, removes only the admitted stopped fragment, and installs the
+same version through the stable selector. It checks retained history, exact
+replay, original configuration/binary and real local payload, then enables the
+selected Agent and optional network restore service. Between phases reboot
+only the exact authorized guest; `verify` requires a changed kernel boot ID,
+actual selected process, independently observed boot restore success, a new
+verified boot receipt with unchanged fence/spec and preserved original receipts,
+and new receiver-confirmed local payload. It then retires the fixture-owned
+address and units, retaining the private evidence for reconciliation.
+
+Use the same exact arguments for both phases: `--expected-host`,
+`--candidate`, `--candidate-sha256`, `--root` (new private
+`/opt/nodrix-r1-reboot-migration-...`), `--address` (independently selected
+unused private IPv4), `--preserve-service`, and
+`NODRIX_TEST_NATIVE_SYSTEMD=1`. A failed phase retains its selected resource
+locator; do not repeat preparation or reboot blindly. This qualifies an
+explicit same-version Agent migration and local address boot recovery, not
+arbitrary third-party unit rewrites, Controller migration, cross-node routing,
+or surviving TCP sessions through a reboot.
+
 The product-local preparation primitives use exact caller-selected lengths and
 SHA256 identities and the existing private atomic no-replace directory
 publisher used by Recovery. Source paths are explicitly selected independently
