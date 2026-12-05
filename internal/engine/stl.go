@@ -84,10 +84,11 @@ type kernelLink struct {
 	Info      struct {
 		Kind string `json:"info_kind"`
 		Data struct {
-			Local  string `json:"local"`
-			Remote string `json:"remote"`
-			IKey   string `json:"ikey"`
-			OKey   string `json:"okey"`
+			Local  string                     `json:"local"`
+			Remote string                     `json:"remote"`
+			IKey   string                     `json:"ikey"`
+			OKey   string                     `json:"okey"`
+			Encap  *kernelTunnelEncapsulation `json:"encap"`
 		} `json:"info_data"`
 	} `json:"linkinfo"`
 }
@@ -157,18 +158,37 @@ func (s STL) Inspect(ctx context.Context, v protocol.Resource) (Observation, err
 	if e != nil {
 		return Observation{}, e
 	}
-	return nativeLinkObservation(status, k, v, s.Digest), nil
+	o := nativeLinkObservation(status, k, v, s.Digest)
+	if v.Link.Backend == protocol.STLModeGREFou && o.Exact {
+		// Upstream status proves the interface, not the live receive mapping.
+		present, conflict, err := verifyFOUReceiver(ctx, s.ip, v.Link.UnderlayLocal, v.Link.UnderlayPeer, v.Link.UDPPort)
+		if err != nil {
+			return Observation{}, err
+		}
+		if !present || conflict {
+			o.Exact, o.PassiveLink, o.ThroughputRevision = false, nil, ""
+			o.Owned = !conflict // exact interface; never claim a foreign receiver
+			o.Detail = "STL GRE/FOU interface verified, receive mapping absent or differs"
+		}
+	}
+	return o, nil
 }
 
 // Keep the existing effect identity predicates independent of optional
 // telemetry. Both the receipt and passive evidence use this same readback.
 func nativeLinkObservation(status stlResult, k *kernelLink, v protocol.Resource, digest string) Observation {
 	l := v.Link
-	exact := k != nil && status.Verified && status.Link.ID == v.Instance && status.Link.Backend == l.Backend && status.Link.Encapsulation == "native" && status.Link.Local == l.Local && status.Link.Peer == l.Peer
+	backend, encapsulation := l.STLNativeMode()
+	exact := k != nil && status.Verified && status.Link.ID == v.Instance && status.Link.Backend == backend && status.Link.Encapsulation == encapsulation && status.Link.Local == l.Local && status.Link.Peer == l.Peer
 	if exact {
 		d := k.Info.Data
-		exact = k.Info.Kind == l.Backend && d.Local == l.UnderlayLocal && d.Remote == l.UnderlayPeer
-		if l.Backend == "gre" {
+		exact = k.Info.Kind == backend && d.Local == l.UnderlayLocal && d.Remote == l.UnderlayPeer
+		if encapsulation == "fou" {
+			exact = exact && exactFOUEncapsulation(d.Encap, l.UDPPort) && passiveNativeLink(status, *k, digest) != nil
+		} else {
+			exact = exact && d.Encap == nil
+		}
+		if backend == "gre" {
 			if l.Key == nil {
 				exact = exact && d.IKey == "" && d.OKey == ""
 			} else {
@@ -190,9 +210,19 @@ func nativeLinkObservation(status stlResult, k *kernelLink, v protocol.Resource,
 }
 func (s STL) Ensure(ctx context.Context, v protocol.Resource) error {
 	l := v.Link
-	link := map[string]any{"id": v.Instance, "backend": l.Backend, "encapsulation": "native", "underlay": map[string]string{"local": l.UnderlayLocal, "peer": l.UnderlayPeer}, "addresses": map[string]string{"local": l.Local, "peer": l.Peer}}
-	if l.Backend == "gre" && l.Key != nil {
-		link["gre"] = map[string]any{"key_enabled": true, "key": *l.Key}
+	backend, encapsulation := l.STLNativeMode()
+	link := map[string]any{"id": v.Instance, "backend": backend, "encapsulation": encapsulation, "underlay": map[string]string{"local": l.UnderlayLocal, "peer": l.UnderlayPeer}, "addresses": map[string]string{"local": l.Local, "peer": l.Peer}}
+	if backend == "gre" {
+		gre := map[string]any{}
+		if l.Key != nil {
+			gre["key_enabled"], gre["key"] = true, *l.Key
+		}
+		if encapsulation == "fou" {
+			gre["udp_port"] = l.UDPPort
+		}
+		if len(gre) != 0 {
+			link["gre"] = gre
+		}
 	}
 	raw, e := json.Marshal(map[string]any{"schema_version": 1, "link": link})
 	if e != nil {
@@ -265,11 +295,21 @@ func (s STL) Remove(ctx context.Context, v protocol.Resource) error {
 
 // STL owns its own native kernel claims; its canonical locked engine
 // rejects overlapping address/interface/backend resources.
-func (s STL) Claims(v protocol.Resource) []string { return nil }
+func (s STL) Claims(v protocol.Resource) []string {
+	if v.Link != nil && v.Link.Backend == protocol.STLModeGREFou {
+		if local, err := netip.ParseAddr(v.Link.UnderlayLocal); err == nil && local.Is4() && v.Link.UDPPort != 0 {
+			return []string{bindClaim("udp", netip.AddrPortFrom(local, v.Link.UDPPort).String())}
+		}
+	}
+	return nil
+}
 
-// ResolveRouteAttachment verifies the existing native GRE/IPIP STL
-// attachment using the same exact upstream status and kernel identity.
-// FOU, WireGuard and other modes are not implied by this internal seam.
+func (s STL) ip(ctx context.Context, args ...string) ([]byte, error) {
+	return nativeIP(ctx, s.IP, args...)
+}
+
+// ResolveRouteAttachment verifies the selected supported native STL
+// attachment; FOU additionally requires exact live receiver readback.
 func (s STL) ResolveRouteAttachment(ctx context.Context, id string) (string, error) {
 	if !protocol.ValidSTLLinkID(id) {
 		return "", errors.New("invalid STL attachment identity")
@@ -278,8 +318,9 @@ func (s STL) ResolveRouteAttachment(ctx context.Context, id string) (string, err
 	if err != nil {
 		return "", err
 	}
-	if !status.Verified || status.Link.ID != id || status.Link.Encapsulation != "native" ||
-		(status.Link.Backend != "gre" && status.Link.Backend != "ipip") {
+	fou := status.Link.Backend == "gre" && status.Link.Encapsulation == "fou"
+	if !status.Verified || status.Link.ID != id || (!fou && (status.Link.Encapsulation != "native" ||
+		(status.Link.Backend != "gre" && status.Link.Backend != "ipip"))) {
 		return "", errors.New("STL dependency is not a verified native link")
 	}
 	links, err := s.kernel(ctx, false)
@@ -293,6 +334,21 @@ func (s STL) ResolveRouteAttachment(ctx context.Context, id string) (string, err
 		}
 		if name != "" || l.Name == "" || l.Info.Kind != status.Link.Backend {
 			return "", errors.New("ambiguous or mismatched STL interface identity")
+		}
+		if fou {
+			port, ok := observedFOUPort(l.Info.Data.Encap)
+			if !ok || passiveNativeLink(status, l, s.Digest) == nil {
+				return "", errors.New("STL FOU attachment interface identity unavailable")
+			}
+			present, conflict, err := verifyFOUReceiver(ctx, s.ip, l.Info.Data.Local, l.Info.Data.Remote, port)
+			if err != nil {
+				return "", err
+			}
+			if !present || conflict {
+				return "", errors.New("STL FOU attachment receive mapping not verified")
+			}
+		} else if l.Info.Data.Encap != nil {
+			return "", errors.New("native STL attachment encapsulation differs")
 		}
 		name = l.Name
 	}

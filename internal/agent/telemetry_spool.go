@@ -269,7 +269,7 @@ func (s *TelemetrySpool) Append(ctx context.Context, sample evidence.TelemetrySa
 		if err = trimTelemetry(ctx, tx, &stats, s.maxBytes-size); err != nil {
 			return stats, false, err
 		}
-		if route, ok := sample.(evidence.ManagedRouteEvidence); ok && route.Route != nil && route.Route.AttachmentRef != nil {
+		if sampleRequiresExtendedStorage(sample) {
 			if err = requireTypedTelemetry(ctx, tx); err != nil {
 				return stats, false, err
 			}
@@ -322,7 +322,7 @@ WHERE i.singleton=1`).Scan(&p.Stream, &p.LastSequence, &p.Dropped, &p.Sequence, 
 	if p.Sequence > 0 {
 		p.Observation = payload
 		p.PayloadSHA256 = protocol.Digest(payload)
-		p.TypedRouteAttachment = protocol.UsesTypedRouteObservation(payload)
+		p.TypedRouteAttachment, p.ResourceFeature = protocol.ObservationCompatibility(payload)
 	}
 	return
 }
@@ -363,4 +363,14 @@ func (s *TelemetrySpool) ack(ctx context.Context, tx *sql.Tx, stream string, seq
 		return sqliteFailure("telemetry.ack.update_accounting", err)
 	}
 	return nil
+}
+
+func sampleRequiresExtendedStorage(sample evidence.TelemetrySample) bool {
+	switch v := sample.(type) {
+	case evidence.ManagedRouteEvidence:
+		return v.Route != nil && v.Route.AttachmentRef != nil
+	case evidence.ManagedLinkEvidence:
+		return v.Backend == protocol.STLModeGREFou
+	}
+	return false
 }

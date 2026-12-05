@@ -313,9 +313,9 @@ activate the retired writer concurrently.
 
 Before a deliberate Agent upgrade, retain the known-good executable/config and a
 verified native offline state artifact when the selected upgrade changes persistent
-formats. Upgrading the executable alone does not activate the typed-route SQLite
+formats. Upgrading the executable alone does not activate the extended-resource SQLite
 compatibility boundary; see [Architecture §7](ARCHITECTURE.md#7-installation-version-negotiation-and-supply-chain).
-Once the new typed format is durably used, pre-feature binaries cannot open the
+Once a new typed format (typed route attachment or GRE/FOU resource/observation) is durably used, pre-feature binaries cannot open the
 affected journal (schema 4/5) or spool (schema 3). A legacy-only, otherwise compatible
 journal/spool remains readable. The spool is optional: a spool-only incompatibility
 does not prohibit compatible local or remote management. Independent native services

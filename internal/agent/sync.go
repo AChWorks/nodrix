@@ -50,6 +50,7 @@ type Syncer struct {
 	peerRouteCancellation          bool
 	peerRouteRecovery              bool
 	peerTypedRouteAttachment       bool
+	peerResourceFeatures           []string
 	typedRouteCommandDeferred      bool
 	repairCommandDeferred          bool
 	routeTransitionDeferred        bool
@@ -226,6 +227,7 @@ func (s *Syncer) session(ctx context.Context) error {
 	s.peerRouteCancellation = v.RouteTransition && v.RouteCancellation
 	s.peerRouteRecovery = v.RouteTransition && v.RouteCancellation && v.RouteRecovery
 	s.peerTypedRouteAttachment = v.TypedRouteAttachment
+	s.peerResourceFeatures = protocol.SharedResourceFeatures(v.ResourceFeatures)
 	s.peerPathSTLNativeReport = v.PathWorkload && v.PathSTLNativeReport
 	return nil
 }
@@ -251,7 +253,7 @@ func (s *Syncer) flush(ctx context.Context) error {
 	for _, v := range out {
 		// An older strict peer cannot admit the new typed configuration
 		// receipts. Preserve them and continue independent native receipts.
-		if (v.Command.UsesTypedAttachment() && !s.peerTypedRouteAttachment) || (v.Command.IsRouteTransition() && (!s.peerRouteTransition || v.Command.RouteTransition.RecoverySHA256 != "" && !s.peerRouteRecovery)) || (v.Command.Action == "repair" && !s.peerNativeRepair) || (v.Command.Resource.Engine == "probe" && !s.peerProbeControl) ||
+		if (v.Command.UsesTypedAttachment() && !s.peerTypedRouteAttachment) || !v.Command.ResourceFeatureSupported(s.peerResourceFeatures) || (v.Command.IsRouteTransition() && (!s.peerRouteTransition || v.Command.RouteTransition.RecoverySHA256 != "" && !s.peerRouteRecovery)) || (v.Command.Action == "repair" && !s.peerNativeRepair) || (v.Command.Resource.Engine == "probe" && !s.peerProbeControl) ||
 			(v.Command.Action == "measure" && v.Command.Resource.Engine == "stl" && !s.peerLinkDiagnosis) || !s.acceptsPathReceipt(v) {
 			deferred = true
 			continue
@@ -263,9 +265,9 @@ func (s *Syncer) flush(ctx context.Context) error {
 			payload = protocol.LocalEvidence{Command: v.Command, Receipt: v.Receipt}
 		}
 		if e = s.request(ctx, "POST", path, payload, nil); e != nil {
-			if v.Command.UsesTypedAttachment() && (errors.Is(e, httpStatus(400)) || errors.Is(e, httpStatus(422))) {
+			if v.Command.RequiresExtendedStorage() && (errors.Is(e, httpStatus(400)) || errors.Is(e, httpStatus(422))) {
 				deferred = true
-				slog.WarnContext(ctx, "typed route receipt rejected; retained", append([]any{"operation", v.Command.ID, "resource", v.Command.Resource.Key()}, syncFailureAttrs(e)...)...)
+				slog.WarnContext(ctx, "extended resource receipt rejected; retained", append([]any{"operation", v.Command.ID, "resource", v.Command.Resource.Key()}, syncFailureAttrs(e)...)...)
 				continue
 			}
 			// A configured envelope can be smaller than a real native
@@ -316,6 +318,7 @@ func (s *Syncer) cycle(ctx context.Context) error {
 	report.RouteCancellation = s.peerRouteCancellation
 	report.RouteRecovery = s.peerRouteRecovery
 	report.TypedRouteAttachment = s.peerTypedRouteAttachment
+	report.ResourceFeatures = s.peerResourceFeatures
 	if report.PathWorkload {
 		report.PathReady = s.pathReadiness()
 	}
@@ -347,9 +350,9 @@ func (s *Syncer) cycle(ctx context.Context) error {
 	}
 	deferredNative, deferredRepair, deferredRoute, deferredTypedRoute := false, false, false, false
 	for _, c := range p.Commands {
-		if c.UsesTypedAttachment() && !s.peerTypedRouteAttachment {
+		if (c.UsesTypedAttachment() && !s.peerTypedRouteAttachment) || !c.ResourceFeatureSupported(s.peerResourceFeatures) {
 			if !deferredTypedRoute && !s.typedRouteCommandDeferred {
-				slog.WarnContext(ctx, "typed route command deferred; compatible Controller required", "node", s.j.node, "operation", c.ID)
+				slog.WarnContext(ctx, "extended resource command deferred; compatible Controller required", "node", s.j.node, "operation", c.ID)
 			}
 			deferredTypedRoute = true
 			continue

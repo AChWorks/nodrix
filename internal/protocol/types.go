@@ -34,7 +34,7 @@ func ValidDigest(s string) bool {
 
 // NativeSTLBackends describes the implemented native link modes, not the
 // capabilities of an arbitrary installed STL executable or kernel.
-func NativeSTLBackends() []string { return []string{"gre", "ipip"} }
+func NativeSTLBackends() []string { return []string{"gre", "ipip", STLModeGREFou} }
 
 const (
 	BackhaulTCP    = "tcp"
@@ -49,6 +49,7 @@ type Link struct {
 	Peer          string  `json:"peer"`
 	Backend       string  `json:"backend"`
 	Key           *uint32 `json:"key,omitempty"`
+	UDPPort       uint16  `json:"udp_port,omitempty"`
 }
 type Backhaul struct {
 	Role       string `json:"role"`
@@ -153,6 +154,9 @@ func (r Resource) Validate() error {
 		}
 		if l.Backend == "ipip" && l.Key != nil {
 			return errors.New("GRE key not applicable to IPIP")
+		}
+		if (l.Backend == STLModeGREFou) != (l.UDPPort != 0) {
+			return errors.New("GRE/FOU requires a nonzero UDP port; native GRE/IPIP do not use one")
 		}
 		a, e := netip.ParseAddr(l.UnderlayLocal)
 		b, f := netip.ParseAddr(l.UnderlayPeer)
@@ -626,21 +630,22 @@ type Join struct {
 	Secret           string `json:"secret"`
 }
 type JoinResult struct {
-	WriterGeneration     string `json:"writer_generation,omitempty"`
-	Version              int    `json:"version"`
-	Node                 string `json:"node"`
-	Epoch                string `json:"epoch"`
-	ProbeControl         bool   `json:"probe_control,omitempty"`
-	ProbeCatalog         bool   `json:"probe_catalog,omitempty"`
-	LinkDiagnosis        bool   `json:"link_diagnosis,omitempty"`
-	PathWorkload         bool   `json:"path_workload,omitempty"`
-	PathService          bool   `json:"path_service,omitempty"`
-	NativeRepair         bool   `json:"native_repair,omitempty"`
-	RouteTransition      bool   `json:"route_transition,omitempty"`
-	RouteCancellation    bool   `json:"route_cancellation,omitempty"`
-	RouteRecovery        bool   `json:"route_recovery,omitempty"`
-	TypedRouteAttachment bool   `json:"typed_route_attachment,omitempty"`
-	PathSTLNativeReport  bool   `json:"path_stl_native_report,omitempty"`
+	WriterGeneration     string   `json:"writer_generation,omitempty"`
+	Version              int      `json:"version"`
+	Node                 string   `json:"node"`
+	Epoch                string   `json:"epoch"`
+	ProbeControl         bool     `json:"probe_control,omitempty"`
+	ProbeCatalog         bool     `json:"probe_catalog,omitempty"`
+	LinkDiagnosis        bool     `json:"link_diagnosis,omitempty"`
+	PathWorkload         bool     `json:"path_workload,omitempty"`
+	PathService          bool     `json:"path_service,omitempty"`
+	NativeRepair         bool     `json:"native_repair,omitempty"`
+	RouteTransition      bool     `json:"route_transition,omitempty"`
+	RouteCancellation    bool     `json:"route_cancellation,omitempty"`
+	RouteRecovery        bool     `json:"route_recovery,omitempty"`
+	TypedRouteAttachment bool     `json:"typed_route_attachment,omitempty"`
+	ResourceFeatures     []string `json:"resource_features,omitempty"`
+	PathSTLNativeReport  bool     `json:"path_stl_native_report,omitempty"`
 }
 
 // PollRequest reports the configured adapter set, not engine health,
@@ -663,6 +668,7 @@ type PollRequest struct {
 	RouteCancellation    bool        `json:"route_cancellation,omitempty"`
 	RouteRecovery        bool        `json:"route_recovery,omitempty"`
 	TypedRouteAttachment bool        `json:"typed_route_attachment,omitempty"`
+	ResourceFeatures     []string    `json:"resource_features,omitempty"`
 	PathReady            []PathReady `json:"path_ready,omitempty"`
 }
 

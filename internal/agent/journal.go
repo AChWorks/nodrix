@@ -371,7 +371,7 @@ func insertOperation(ctx context.Context, tx *sql.Tx, c protocol.Command, source
 	if e != nil {
 		return e
 	}
-	if c.UsesTypedAttachment() {
+	if c.RequiresExtendedStorage() {
 		if e = requireTypedJournal(ctx, tx); e != nil {
 			return e
 		}

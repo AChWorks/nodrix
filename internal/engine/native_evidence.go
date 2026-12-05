@@ -113,7 +113,7 @@ func kernelCounters(raw json.RawMessage) (ingress, egress DirectionCounters) {
 // interface name, index and native mode. All counters and MTU come from
 // the same native inventory row, not the lossy status counter fields.
 func passiveNativeLink(status stlResult, k kernelLink, digest string) *NativeLinkReading {
-	if !status.Verified || status.Link.Encapsulation != "native" {
+	if !status.Verified || (status.Link.Encapsulation != "native" && !(status.Link.Backend == "gre" && status.Link.Encapsulation == "fou")) {
 		return nil
 	}
 	var d stlNativeStatus
@@ -127,7 +127,7 @@ func passiveNativeLink(status stlResult, k kernelLink, digest string) *NativeLin
 	}
 	var encap string
 	index, nativeIndex := positiveInt(k.Index), positiveInt(d.IfIndex)
-	if json.Unmarshal(d.Encapsulation, &encap) != nil || encap != "native" ||
+	if json.Unmarshal(d.Encapsulation, &encap) != nil || encap != status.Link.Encapsulation ||
 		k.Info.Kind != status.Link.Backend || k.Name == "" || index == nil ||
 		nativeIndex == nil || d.Interface != k.Name || *nativeIndex != *index {
 		return nil

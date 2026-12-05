@@ -81,6 +81,9 @@ func (s *Syncer) publishTelemetry(ctx context.Context, spool *TelemetrySpool, pr
 	if p.TypedRouteAttachment && (peer == nil || !slices.Contains(peer.features, protocol.TelemetryFeatureTypedRouteAttachment)) {
 		return previous, publicationFailure(p.TelemetryPosition, fmt.Errorf("typed route telemetry retained; Controller did not advertise %s (sha256=%s); restore compatible Controller to drain exact FIFO snapshot", protocol.TelemetryFeatureTypedRouteAttachment, p.PayloadSHA256))
 	}
+	if p.ResourceFeature != "" && (peer == nil || !slices.Contains(peer.features, p.ResourceFeature)) {
+		return previous, publicationFailure(p.TelemetryPosition, fmt.Errorf("resource telemetry retained; Controller did not advertise %s (sha256=%s); restore compatible Controller to drain exact FIFO snapshot", p.ResourceFeature, p.PayloadSHA256))
+	}
 	var ack protocol.TelemetryPosition
 	err = s.requestAdmitted(ctx, "POST", "/v1/telemetry", p, &ack, s.telemetryAllowed.Load)
 	if errors.Is(err, httpStatus(409)) {
@@ -98,11 +101,11 @@ func (s *Syncer) publishTelemetry(ctx context.Context, spool *TelemetrySpool, pr
 	// Incompatible-shape rejection keeps the existing durable attempt
 	// even if later collection evicts its ordinary queue record.
 	err, retain := diagnoseTelemetryRejection(p, peer, err)
-	if p.TypedRouteAttachment && (errors.Is(err, httpStatus(400)) || errors.Is(err, httpStatus(422))) {
+	if p.RequiresExtendedStorage() && (errors.Is(err, httpStatus(400)) || errors.Is(err, httpStatus(422))) {
 		// A peer can change after polling. A strict legacy decoder
 		// rejects the feature marker rather than ACKing a lossy projection.
 		retain = true
-		err = fmt.Errorf("typed route telemetry rejected; exact snapshot retained (sha256=%s): %w", p.PayloadSHA256, err)
+		err = fmt.Errorf("extended resource telemetry rejected; exact snapshot retained (sha256=%s): %w", p.PayloadSHA256, err)
 	}
 	if err == nil && ack != p.TelemetryPosition {
 		err = errors.New("controller telemetry acknowledgment identity mismatch")

@@ -110,13 +110,17 @@ func stlProfiles() []ModeProfile {
 			configParameter("link.local", "ipv4_prefix", "link_end"),
 			configParameter("link.peer", "ipv4_prefix", "link_end"),
 		}
-		if backend == "gre" {
+		if backend == "gre" || backend == protocol.STLModeGREFou {
 			key := configParameter("link.key", "uint32", "link_end")
 			key.Optional = true
 			params = append(params, key)
 		}
+		if backend == protocol.STLModeGREFou {
+			params = append(params, configParameter("link.udp_port", "uint16", "link_end"))
+		}
 		params = append(params, Parameter{Field: "mtu_bytes", Type: "positive_integer", Scope: "link_end", Access: "observe", Unit: "bytes", Optional: true})
-		out = append(out, ModeProfile{Mode: backend, Layer: "l3", Encapsulation: "native", PayloadDirection: "local_peer_both", Role: "peer", Initiation: "none", Control: "none", AddressFamily: "ipv4", Payload: []string{"ipv4"}, Security: "native_no_authentication_or_encryption", Parameters: params})
+		_, encapsulation := (protocol.Link{Backend: backend}).STLNativeMode()
+		out = append(out, ModeProfile{Mode: backend, Layer: "l3", Encapsulation: encapsulation, PayloadDirection: "local_peer_both", Role: "peer", Initiation: "none", Control: "none", AddressFamily: "ipv4", Payload: []string{"ipv4"}, Security: "native_no_authentication_or_encryption", Parameters: params})
 	}
 	return out
 }

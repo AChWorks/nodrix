@@ -61,6 +61,7 @@ type TelemetryPublication struct {
 	TelemetryPosition
 	Observation          json.RawMessage `json:"observation,omitempty"`
 	TypedRouteAttachment bool            `json:"typed_route_attachment,omitempty"`
+	ResourceFeature      string          `json:"resource_feature,omitempty"`
 }
 
 func (p TelemetryPublication) Validate() error {
@@ -69,7 +70,7 @@ func (p TelemetryPublication) Validate() error {
 		return errors.New("invalid telemetry publication identity or accounting")
 	}
 	if p.Sequence == 0 {
-		if len(p.Observation) != 0 || p.PayloadSHA256 != "" || p.TypedRouteAttachment {
+		if len(p.Observation) != 0 || p.PayloadSHA256 != "" || p.TypedRouteAttachment || p.ResourceFeature != "" {
 			return errors.New("status-only telemetry cannot contain an observation")
 		}
 		return nil
@@ -77,21 +78,38 @@ func (p TelemetryPublication) Validate() error {
 	if !json.Valid(p.Observation) || !ValidDigest(p.PayloadSHA256) || Digest(p.Observation) != p.PayloadSHA256 {
 		return errors.New("invalid telemetry observation or digest")
 	}
-	if p.TypedRouteAttachment != UsesTypedRouteObservation(p.Observation) {
+	typedRoute, resourceFeature := ObservationCompatibility(p.Observation)
+	if p.TypedRouteAttachment != typedRoute {
 		return errors.New("typed route telemetry envelope does not match observation")
+	}
+	if p.ResourceFeature != resourceFeature {
+		return errors.New("resource telemetry feature does not match observation")
 	}
 	return nil
 }
 
-// UsesTypedRouteObservation only projects the feature from the raw
-// observation. It never changes the bytes, stream or digest.
-func UsesTypedRouteObservation(raw json.RawMessage) bool {
+// ObservationCompatibility projects only the discriminating fields in one
+// decode. It never changes raw bytes, stream identity or payload digest.
+func ObservationCompatibility(raw json.RawMessage) (typedRoute bool, resourceFeature string) {
 	var v struct {
-		Resource string        `json:"resource"`
-		Route    *RouteBinding `json:"route"`
+		Resource string `json:"resource"`
+		Backend  string `json:"backend"`
+		Route    struct {
+			Attachment *AttachmentRef `json:"attachment"`
+		} `json:"route"`
 	}
-	return json.Unmarshal(raw, &v) == nil && TelemetryKind(v.Resource) == TelemetryRoute &&
-		v.Route != nil && v.Route.AttachmentRef != nil
+	if json.Unmarshal(raw, &v) != nil {
+		return false, ""
+	}
+	switch TelemetryKind(v.Resource) {
+	case TelemetryRoute:
+		typedRoute = v.Route.Attachment != nil
+	case TelemetrySTL:
+		if v.Backend == STLModeGREFou {
+			resourceFeature = ResourceFeatureGREFou
+		}
+	}
+	return
 }
 
 // The resource namespace identifies the observation kind without rewriting
@@ -140,6 +158,10 @@ func TelemetryKinds() []string {
 const TelemetryFeatureProbeDependencies = "probe_dependencies"
 const TelemetryFeatureTypedRouteAttachment = "typed_route_attachment"
 
+func (p TelemetryPublication) RequiresExtendedStorage() bool {
+	return p.TypedRouteAttachment || p.ResourceFeature != ""
+}
+
 func TelemetryFeatures() []string {
-	return []string{TelemetryFeatureProbeDependencies, TelemetryFeatureTypedRouteAttachment}
+	return append([]string{TelemetryFeatureProbeDependencies, TelemetryFeatureTypedRouteAttachment}, ResourceFeatures()...)
 }

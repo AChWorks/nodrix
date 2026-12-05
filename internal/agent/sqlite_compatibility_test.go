@@ -318,3 +318,45 @@ func TestTypedSQLiteTelemetryCompatibility(t *testing.T) {
 	}
 	assertSQLiteVersion(t, s.db, telemetryTyped)
 }
+
+func TestGREFouSQLiteCompatibility(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "journal.db")
+	a := &fakeEngine{state: map[string]bool{}}
+	j := open(t, path, a)
+	l, _ := recoveryResources()
+	l.Link.Backend, l.Link.UDPPort = protocol.STLModeGREFou, 55347
+	c := cmd("fou-ensure", "ensure", l, 0)
+	execute(t, j, c, "remote", "verified")
+	assertSQLiteVersion(t, j.db, journalTyped)
+	j.Close()
+	legacySQLiteReader(t, path, "journal", "unsupported journal schema")
+	j = open(t, path, a)
+	if r, err := j.Execute(ctx, c, "remote", nil); err != nil || !r.Match(c) || r.State != "verified" || a.count != 1 {
+		j.Close()
+		t.Fatal(r, err)
+	}
+	j.Close()
+	sample := fixtureObservation()
+	sample.Backend = protocol.STLModeGREFou
+	raw, _ := json.Marshal(sample)
+	s := openSpool(t, path, 1<<20)
+	if _, lost, err := s.Append(ctx, sample); err != nil || lost {
+		s.Close()
+		t.Fatal(lost, err)
+	}
+	p, _, _, err := s.prepareDelivery(ctx, protocol.TelemetryPosition{})
+	if err != nil || p.ResourceFeature != protocol.ResourceFeatureGREFou || p.PayloadSHA256 != protocol.Digest(raw) {
+		s.Close()
+		t.Fatal(p, err)
+	}
+	assertSQLiteVersion(t, s.db, telemetryTyped)
+	s.Close()
+	legacySQLiteReader(t, path, "telemetry", "unsupported telemetry schema")
+	s = openSpool(t, path, 1<<20)
+	defer s.Close()
+	got, _, exists, err := readDelivery(ctx, s.db)
+	if err != nil || !exists || !reflect.DeepEqual(got, p) {
+		t.Fatal(got, err)
+	}
+}
