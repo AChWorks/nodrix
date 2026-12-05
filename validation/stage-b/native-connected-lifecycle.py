@@ -190,12 +190,129 @@ def certificates(root, names, controller_owner):
     return result
 
 
+def remote_update(lifecycle, app, config, backup, target_path, target, ctl_socket,
+                  node, inventory, before, preserved, payload):
+    """Use the actual authenticated Controller request and native worker only."""
+    old = lifecycle.new
+    arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(os.uname().machine)
+    require(arch is not None, "fixture requires an independently built native target")
+    require(target != old and before["artifact"] == old, "wrong remote-update predecessor")
+    unit = app["binding"]["Unit"]
+    prior_pid = int(native_state(unit)["MainPID"])
+    require(prior_pid == before["pid"], "pre-update authenticated PID mismatch")
+    release = "fixture-remote-target"
+    profile = {
+        "store": lifecycle.store, "binding": app["binding"], "owned_unit": app["unit"],
+        "preparation": {"backup_directory": str(backup), "readiness_timeout": 20_000_000_000},
+        "sources": {"fixture": {"release": {"component": "nodrix", "version": release,
+                    "os": "linux", "arch": arch, "identity": target},
+                    "sources": [{"Kind": "local", "Locator": target_path}]}}}
+    companion = Path(str(config) + ".remote-update.json")
+    require(not companion.exists(), "fixture companion already exists")
+    write_private(companion, profile)
+    selection = {"id": "installed-remote-update", "node": node, "release": release,
+                 "os": "linux", "arch": arch, "artifact": target, "source": "fixture"}
+    selected = lifecycle.root/"remote-selection.json"
+    write_private(selected, selection)
+    def submit():
+        result = subprocess.run([lifecycle.candidate, "ops", "-socket", str(ctl_socket), "agent-update"],
+                                input=json.dumps(selection), text=True, capture_output=True, timeout=15)
+        require(result.returncode == 0, "Controller update selection failed: " + result.stderr)
+        return json.loads(result.stdout)
+    def status():
+        return json.loads(run(lifecycle.candidate, "ops", "-socket", str(ctl_socket),
+                              "-id", selection["id"], "agent-update-status", timeout=15))
+    submitted = submit()
+    operation = submitted["native_operation"]
+    worker = "nodrix-deployment-" + sha(json.dumps([lifecycle.store, operation],
+                                        separators=(",", ":")).encode()) + ".service"
+    print("NATIVE_REMOTE_UPDATE_SUBMITTED", selection["id"], operation, worker, flush=True)
+    def terminal():
+        current = status()
+        require(current["state"] not in ("rejected", "resolved_locally_unverified", "retired_writer"),
+                "unexpected terminal remote update: " + json.dumps(current))
+        return current if current["state"] == "verified" else None
+    # Check the independently supervised payload path while the request is
+    # in progress, without stopping or restarting the Agent from this fixture.
+    deadline = time.monotonic() + 120
+    during, failed, agent_down = 0, 0, 0
+    terminal_status = None
+    while time.monotonic() < deadline:
+        preserved()
+        down = native_state(unit)["MainPID"] == "0"
+        if payload():
+            during += 1
+            if down and native_state(unit)["MainPID"] == "0":
+                agent_down += 1
+        else:
+            failed += 1
+        terminal_status = terminal()
+        if terminal_status:
+            break
+        time.sleep(.1)
+    require(terminal_status is not None and during > 0 and failed == 0,
+            f"remote update or sampled data plane failed: success={during}, failures={failed}")
+    write_private(lifecycle.root/"remote-status.json", terminal_status)
+    record = json.loads(run(lifecycle.candidate, "deployment-worker", "-store", lifecycle.store,
+                            "-status", operation))
+    verified = record["verified_process"]
+    live_pid = int(native_state(unit)["MainPID"])
+    proc = Path("/proc")/str(live_pid)
+    ticks = (proc/"stat").read_text().rsplit(")", 1)[1].split()[19]
+    runtime = {"artifact": identity(proc/"exe"), "os": "linux", "arch": arch,
+               "pid": live_pid, "boot_id": Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
+               "start_ticks": ticks}
+    require(live_pid != prior_pid and runtime["artifact"] == target and
+            terminal_status["report"]["activated"] == terminal_status["reconnect"] == runtime and
+            terminal_status["reconnect_kind"] == "activation_incarnation" and
+            record["phase"] == "verified" and verified["pid"] == live_pid and
+            verified["boot_id"] == runtime["boot_id"] and verified["start_ticks"] == ticks and
+            {k:verified["file"][k] for k in ("sha256","bytes")} == target and record["previous_process"]["pid"] == prior_pid,
+            "durable activation, authenticated reconnect and live process disagree")
+    require(record["stop_requested"] and record["restart_requested"], "missing native transition evidence")
+    saved = record["backup"]
+    saved_path = Path(saved["path"])
+    manifest_raw = (saved_path/"agent-state.json").read_bytes().removesuffix(b"\n")
+    require(saved["kind"] == "agent_state" and saved_path.parent == backup and
+            {"sha256":sha(manifest_raw),"bytes":len(manifest_raw)} == saved["identity"], "unverified native backup")
+    manifest = json.loads(manifest_raw)
+    require(manifest["node"] == node and manifest["epoch"] == terminal_status["request"]["epoch"],
+            "wrong native backup identity")
+    for member in manifest["components"]:
+        require(member["name"] in ("journal.db", "journal.db.telemetry") and
+                identity(saved_path/member["name"]) == {"sha256":member["sha256"], "bytes":member["bytes"]},
+                "native backup component differs")
+    wait("remote worker terminal", lambda: native_state(worker)["ActiveState"] == "inactive"
+         and native_state(worker)["MainPID"] == "0")
+    require(Path(lifecycle.store, "agent/nodrix").resolve() ==
+            Path(lifecycle.store, "versions", target["sha256"], "nodrix").resolve(),
+            "wrong selected artifact")
+    wait("authenticated live runtime", lambda: (inventory().get("last_runtime") or {}).get("identity") == runtime)
+    plan = Path(lifecycle.store, "." + worker.removesuffix(".service"), "plan.json")
+    record_path = Path(lifecycle.store, ".nodrix-activation-" + sha(operation.encode()) + ".json")
+    retained = (identity(plan), identity(record_path))
+    require(submit() == terminal_status and status() == terminal_status, "exact request replay changed receipt")
+    time.sleep(.6)
+    require(int(native_state(unit)["MainPID"]) == live_pid and
+            retained == (identity(plan), identity(record_path)), "replay changed the activation")
+    require(len(list(backup.iterdir())) == 1, "unexpected extra backup")
+    preserved()
+    wait("payload after Remote Update", payload)
+    print("NATIVE_CONTROLLER_REMOTE_UPDATE_PASS", json.dumps({"status": terminal_status,
+          "backup": saved["identity"], "worker": worker, "payload_checks": during, "payload_failures": failed, "agent_down_payload_checks": agent_down,
+          "native_record": retained[1], "plan": retained[0]}), flush=True)
+    return live_pid
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     for key in ("candidate","candidate-sha256","baseline","baseline-sha256","backhaul","backhaul-sha256",
                 "preserve-service","expected-host"):
         parser.add_argument("--"+key,required=True)
+    parser.add_argument("--remote-target")
+    parser.add_argument("--remote-target-sha256")
     args=parser.parse_args()
+    require(bool(args.remote_target) == bool(args.remote_target_sha256), "select exact remote target bytes")
     require(os.environ.get("NODRIX_TEST_NATIVE_SYSTEMD")=="1" and os.geteuid()==0 and
             socket.gethostname()==args.expected_host,
             "explicitly selected authorized dedicated guest required")
@@ -203,6 +320,10 @@ def main():
     baseline,old=selected_artifact(args.baseline,args.baseline_sha256)
     backhaul,engine_id=selected_artifact(args.backhaul,args.backhaul_sha256)
     require(old!=new,"distinct baseline/candidate required")
+    remote = selected_artifact(args.remote_target,args.remote_target_sha256) if args.remote_target else None
+    if remote:
+        require(remote[1] != new and remote[1] != old, "distinct Remote Update target required")
+    starting = new if remote else old
     preserved=native_state(args.preserve_service)
     require(preserved["ActiveState"]=="active" and int(preserved["MainPID"])>0,"existing service unavailable")
     root=Path(tempfile.mkdtemp(prefix="nodrix-r1-connected-",dir="/opt"))
@@ -294,7 +415,7 @@ WantedBy=multi-user.target
 """)
     print("NATIVE_ENGINE_TEMPLATE_INSTALLED",template_name,flush=True)
     controller=lifecycle.app("controller",controller_owner,ctl_config)
-    controller_pid=lifecycle.activation(controller,"controller-start",old)
+    controller_pid=lifecycle.activation(controller,"controller-start",starting)
     lifecycle.adopt_active(controller,controller_pid)
     join=secrets.token_urlsafe(32)
     join_path=agent_root/"join"
@@ -314,18 +435,19 @@ WantedBy=multi-user.target
                   "engine_uid":engine_owner.pw_uid,"engine_gid":engine_owner.pw_gid,"observe_interval":"100ms"}},
                   root_owner)
     agent=lifecycle.app("agent",root_owner,agent_config)
-    agent_pid=lifecycle.activation(agent,"agent-start",old)
+    agent_pid=lifecycle.activation(agent,"agent-start",starting)
     lifecycle.adopt_active(agent,agent_pid)
     def inventory():
         return request(ctl_socket,"/v1/nodes/"+node+"/inventory")
     enrolled=wait("authenticated enrollment",lambda: (i if (i:=inventory())["enrolled"] and i["last_seen"]
                    and "backhaul" in (i.get("configured_adapters") or []) else None))
     print("NATIVE_AUTHENTICATED_ENROLLMENT_PASS",json.dumps(enrolled),flush=True)
-    previous_seen=enrolled["last_seen"]
-    agent_pid=lifecycle.activation(agent,"agent-update",new,old,agent_backup,True,True)
-    require(int(native_state(controller["binding"]["Unit"])["MainPID"])==controller_pid,"Agent upgrade restarted Controller")
-    wait("Agent authenticated reconnect",lambda: (i if (i:=inventory())["enrolled"] and i["last_seen"]!=previous_seen else None))
-    print("NATIVE_AGENT_RECONNECT_PASS",flush=True)
+    if not remote:
+        previous_seen=enrolled["last_seen"]
+        agent_pid=lifecycle.activation(agent,"agent-update",new,old,agent_backup,True,True)
+        require(int(native_state(controller["binding"]["Unit"])["MainPID"])==controller_pid,"Agent upgrade restarted Controller")
+        wait("Agent authenticated reconnect",lambda: (i if (i:=inventory())["enrolled"] and i["last_seen"]!=previous_seen else None))
+        print("NATIVE_AGENT_RECONNECT_PASS",flush=True)
     resources=[
         {"engine":"backhaul","instance":"connected-server","backhaul":{"role":"server","transport":"tcp",
          "tunnel":f"127.0.0.1:{tunnel_port}","entry":f"127.0.0.1:{entry_port}","backend":backend_addr,"credential":"fixture"}},
@@ -360,31 +482,42 @@ WantedBy=multi-user.target
         except OSError:
             return False
     wait("native Backhaul payload",payload)
-    lifecycle.local("unit-remove",{"unit":template},ok=False)
-    lifecycle.local("unit-detach",{"unit":template})
-    adopted=lifecycle.local("unit-adopt",{"unit":template})
-    require(adopted["ownership"]["generation"]!=template_status["ownership"]["generation"],"template re-adoption retained old authority")
-    require([native_state(name)["MainPID"] for name in instances]==engine_pids,"template adoption restarted engine")
-    print("NATIVE_ENGINE_ADOPT_AND_PAYLOAD_PASS",engine_pids,flush=True)
-    old_seen=inventory()["last_seen"]
-    controller_pid=lifecycle.activation(controller,"controller-update",new,old,ctl_backup,False,True)
-    wait("Controller authenticated reconnect",lambda: (i if (i:=inventory())["last_seen"]!=old_seen else None))
-    require(int(native_state(agent["binding"]["Unit"])["MainPID"])==agent_pid,"Controller update restarted Agent")
-    require([native_state(name)["MainPID"] for name in instances]==engine_pids,"Controller update restarted independent engine")
-    require([request(ctl_socket,"/v1/jobs/engine-create-"+str(i)) for i in range(2)]==receipts,"original remote receipts changed")
-    wait("payload after Controller upgrade",payload)
-    print("NATIVE_CONTROLLER_ONLINE_BACKUP_UPDATE_PASS",flush=True)
-    # Stop/start the selected Agent at the same immutable version while
-    # the independently supervised engine continues to carry payload.
-    lifecycle.local("unit-stop",{"unit":agent["unit"],"binding":agent["binding"]})
-    wait("payload during Agent downtime",payload)
-    require([native_state(name)["MainPID"] for name in instances]==engine_pids,"Agent stop changed independent engine")
-    old_seen=inventory()["last_seen"]
-    agent_pid=lifecycle.activation(agent,"agent-resume",new,new)
-    wait("Agent resume and authenticated contact",lambda: (i if (i:=inventory())["last_seen"]!=old_seen else None))
-    require([native_state(name)["MainPID"] for name in instances]==engine_pids,"Agent resume changed independent engine")
-    wait("payload after Agent resume",payload)
-    print("NATIVE_INDEPENDENT_DATA_PLANE_PASS",flush=True)
+    if remote:
+        before = wait("predecessor authenticated runtime", lambda: (inventory().get("last_runtime") or {}).get("identity"))
+        def preserved_independent():
+            require(native_state(args.preserve_service)==preserved, "original Agent changed")
+            require(int(native_state(controller["binding"]["Unit"])["MainPID"])==controller_pid, "Controller changed")
+            require([native_state(name)["MainPID"] for name in instances]==engine_pids, "independent engine changed")
+        agent_pid=remote_update(lifecycle,agent,agent_config,agent_backup,*remote,ctl_socket,node,
+                                inventory,before,preserved_independent,payload)
+        require([request(ctl_socket,"/v1/jobs/engine-create-"+str(i)) for i in range(2)]==receipts,
+                "original remote receipts changed")
+    else:
+        lifecycle.local("unit-remove",{"unit":template},ok=False)
+        lifecycle.local("unit-detach",{"unit":template})
+        adopted=lifecycle.local("unit-adopt",{"unit":template})
+        require(adopted["ownership"]["generation"]!=template_status["ownership"]["generation"],"template re-adoption retained old authority")
+        require([native_state(name)["MainPID"] for name in instances]==engine_pids,"template adoption restarted engine")
+        print("NATIVE_ENGINE_ADOPT_AND_PAYLOAD_PASS",engine_pids,flush=True)
+        old_seen=inventory()["last_seen"]
+        controller_pid=lifecycle.activation(controller,"controller-update",new,old,ctl_backup,False,True)
+        wait("Controller authenticated reconnect",lambda: (i if (i:=inventory())["last_seen"]!=old_seen else None))
+        require(int(native_state(agent["binding"]["Unit"])["MainPID"])==agent_pid,"Controller update restarted Agent")
+        require([native_state(name)["MainPID"] for name in instances]==engine_pids,"Controller update restarted independent engine")
+        require([request(ctl_socket,"/v1/jobs/engine-create-"+str(i)) for i in range(2)]==receipts,"original remote receipts changed")
+        wait("payload after Controller upgrade",payload)
+        print("NATIVE_CONTROLLER_ONLINE_BACKUP_UPDATE_PASS",flush=True)
+        # Stop/start the selected Agent at the same immutable version while
+        # the independently supervised engine continues to carry payload.
+        lifecycle.local("unit-stop",{"unit":agent["unit"],"binding":agent["binding"]})
+        wait("payload during Agent downtime",payload)
+        require([native_state(name)["MainPID"] for name in instances]==engine_pids,"Agent stop changed independent engine")
+        old_seen=inventory()["last_seen"]
+        agent_pid=lifecycle.activation(agent,"agent-resume",new,new)
+        wait("Agent resume and authenticated contact",lambda: (i if (i:=inventory())["last_seen"]!=old_seen else None))
+        require([native_state(name)["MainPID"] for name in instances]==engine_pids,"Agent resume changed independent engine")
+        wait("payload after Agent resume",payload)
+        print("NATIVE_INDEPENDENT_DATA_PLANE_PASS",flush=True)
     for i in (1,0):
         job("engine-remove-"+str(i),"remove",resources[i])
     removed=lifecycle.local("unit-remove",{"unit":template})
@@ -400,7 +533,7 @@ WantedBy=multi-user.target
     for name in [agent["binding"]["Unit"],controller["binding"]["Unit"],*instances]:
         state=native_state(name)
         require(state["MainPID"]=="0" and state["ActiveState"]=="inactive","fixture service remains active: "+name)
-    print("NATIVE_CONNECTED_LIFECYCLE_PASS",root,flush=True)
+    print("NATIVE_REMOTE_UPDATE_FIXTURE_PASS" if remote else "NATIVE_CONNECTED_LIFECYCLE_PASS",root,flush=True)
 
 
 if __name__=="__main__":

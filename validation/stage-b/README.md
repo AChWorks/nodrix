@@ -183,11 +183,28 @@ NODRIX_TEST_NATIVE_SYSTEMD=1 python3 -B validation/stage-b/native-connected-life
   --preserve-service nodrix-agent.service
 ```
 
-This qualifies local-admin-scheduled updates with actual authenticated
-reconnect, not Controller-initiated self-update admission or remote
-physical-node traffic. It never upgrades existing installed lab services.
-Keep the printed private fixture locator on failure and reconcile actual
-units and PostgreSQL status before disposing of state.
+The default mode qualifies local-admin-scheduled updates with actual
+authenticated reconnect, not Controller-initiated self-update admission.
+For the distinct Remote Update acceptance, append the following options
+to the same invocation (the candidate must support Remote Update and the
+target must be a separately verified distinct compatible build):
+
+```sh
+  --remote-target "$REMOTE_TARGET_NODRIX" --remote-target-sha256 "$REMOTE_TARGET_SHA256"
+```
+
+This mode starts both private roles with the candidate and uses a locally
+selected exact release/source companion and only the Controller owner
+operation to initiate the Agent update. It compares durable native
+activation and backup, authenticated exact reconnect, actual kernel
+executable/process identity and immutable request replay; it checks
+independent engine/Controller PIDs and reports receiver-qualified sample
+counts and any failures during the transition. This is sampled loopback
+evidence, not a continuous availability or physical-node traffic claim.
+It does not repeat the locally scheduled application updates. Neither
+mode upgrades existing installed lab services. Keep the printed private
+fixture locator on failure and reconcile actual units and PostgreSQL
+status before disposing of state.
 
 The product-local preparation primitives use exact caller-selected lengths and
 SHA256 identities and the existing private atomic no-replace directory
