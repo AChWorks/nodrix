@@ -80,6 +80,8 @@ func (s *Store) ReadRuntimeHealthHistory(ctx context.Context, e evidence.Runtime
 		return readRuntimeHealth(ctx, s, e, maxReceiptAge, evidence.AssessSTLLocalRuntime)
 	case protocol.TelemetryBackhaul:
 		return readRuntimeHealth(ctx, s, e, maxReceiptAge, evidence.AssessBackhaulLocalRuntime)
+	case protocol.TelemetryFRP:
+		return readRuntimeHealth(ctx, s, e, maxReceiptAge, evidence.AssessFRPLocalRuntime)
 	default:
 		return RuntimeHealthHistory{}, diagnostic.Known("runtime_health.validate_kind", "validation", errors.New("unsupported local runtime observation kind"))
 	}

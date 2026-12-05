@@ -128,6 +128,7 @@ type Resource struct {
 	Route    *RouteBinding    `json:"route,omitempty"`
 	Address  *LogicalAddress  `json:"address,omitempty"`
 	Probe    *ProbeDefinition `json:"probe,omitempty"`
+	FRP      *FRP             `json:"frp,omitempty"`
 }
 
 func (r Resource) Key() string { return r.Engine + ":" + r.Instance }
@@ -138,7 +139,15 @@ func (r Resource) Validate() error {
 	if r.Engine != "probe" && r.Probe != nil {
 		return errors.New("probe definition belongs to a monitoring resource")
 	}
+	if r.Engine != "frp" && r.FRP != nil {
+		return errors.New("FRP payload belongs to an FRP resource")
+	}
 	switch r.Engine {
+	case "frp":
+		if r.FRP == nil || r.Link != nil || r.Backhaul != nil || r.Route != nil || r.Address != nil {
+			return errors.New("exact FRP endpoint payload required")
+		}
+		return r.FRP.Validate()
 	case "probe":
 		if r.Probe == nil || r.Link != nil || r.Backhaul != nil || r.Route != nil || r.Address != nil || r.Probe.Spec.ID != r.Instance {
 			return errors.New("exact monitoring definition and resource identity required")
@@ -222,7 +231,7 @@ func (r Resource) Validate() error {
 	return nil
 }
 
-// ParseBindEndpoint represents the Backhaul native TCP/UDP bind profile.
+// ParseBindEndpoint represents a native TCP/UDP bind profile.
 // Its upstream calls use the generic "tcp"/"udp" network, not a guaranteed
 // family-exclusive socket. All unspecified forms therefore mean a wildcard
 // claim, potentially covering both families. Actual family availability is
@@ -245,7 +254,7 @@ func ParseBindEndpoint(v string) (netip.AddrPort, error) {
 	}
 	a = a.Unmap()
 	if a.IsMulticast() {
-		return netip.AddrPort{}, errors.New("multicast bind is not a Backhaul TCP listener")
+		return netip.AddrPort{}, errors.New("multicast bind is not a managed TCP/UDP listener")
 	}
 	if a.IsUnspecified() {
 		a = netip.IPv6Unspecified()

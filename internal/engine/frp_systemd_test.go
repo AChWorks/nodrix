@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -17,7 +16,7 @@ import (
 
 // Exact installed native instance lifecycle in an explicitly selected
 // dedicated lab guest, using fixture-only pinned role templates/artifacts.
-// This exercises the private supervisor, not an exposed FRP Resource or
+// This exercises the typed FRP adapter and its native supervisor, not
 // Controller/Journal registration policy. No production unit is changed.
 func TestFRPNativeSystemdLifecycle(t *testing.T) {
 	host := os.Getenv("NODRIX_TEST_FRP_NATIVE_HOST")
@@ -91,11 +90,14 @@ func TestFRPNativeSystemdLifecycle(t *testing.T) {
 		t.Helper()
 		source, clientRefs := frpFixtureMaterial(t, credentials, label)
 		n := frpFixtureNetwork(t)
-		srv, cli := n.configs(reserved)
-		create := func(name string, d frpNativeDefinition, u nativeUnit) frpNativeInstance {
-			raw, err := json.Marshal(d)
-			must(err)
-			i, err := newFRPNativeInstance("frp:"+name, protocol.Digest(raw), root, credentials, "/usr/bin/ss", u, 50*time.Millisecond, d)
+		prefix := "native-" + protocol.Digest([]byte(rand.Text()))[:20] + "-" + label
+		srv, cli := n.resources(prefix, source, clientRefs, reserved, false)
+		create := func(v protocol.Resource) frpNativeInstance {
+			roleRuntime := func(u nativeUnit) *FRPRoleRuntime {
+				return &FRPRoleRuntime{Binary: u.Binary, Digest: u.Digest, Root: root, Credentials: credentials, Systemctl: u.Systemctl, SS: "/usr/bin/ss", Template: u.Template, TemplateDigest: u.TemplateDigest, EngineUID: uid, EngineGID: gid, ObserveInterval: 50 * time.Millisecond}
+			}
+			adapter := FRP{Server: roleRuntime(serverUnit), Client: roleRuntime(clientUnit)}
+			i, err := adapter.instance(v)
 			must(err)
 			inspect(i, false, true)
 			t.Cleanup(func() {
@@ -112,8 +114,7 @@ func TestFRPNativeSystemdLifecycle(t *testing.T) {
 			})
 			return i
 		}
-		prefix := "native-" + protocol.Digest([]byte(rand.Text()))[:20] + "-" + label
-		return pair{create(prefix+"-server", frpNativeDefinition{Server: &srv, Materials: source}, serverUnit), create(prefix+"-client", frpNativeDefinition{Client: &cli, Materials: clientRefs}, clientUnit), n, source}
+		return pair{create(srv), create(cli), n, source}
 	}
 	a, b := makePair("a", false), makePair("b", true)
 	payload := make([]byte, 64*1024)

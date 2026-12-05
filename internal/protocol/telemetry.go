@@ -3,6 +3,7 @@ package protocol
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 )
 
@@ -92,9 +93,14 @@ func (p TelemetryPublication) Validate() error {
 // decode. It never changes raw bytes, stream identity or payload digest.
 func ObservationCompatibility(raw json.RawMessage) (typedRoute bool, resourceFeature string) {
 	var v struct {
-		Resource string `json:"resource"`
-		Backend  string `json:"backend"`
-		Route    struct {
+		Resource   string   `json:"resource"`
+		Backend    string   `json:"backend"`
+		Configured []string `json:"configured_adapters"`
+		Spec       struct {
+			Dependency   *ProbeDependency  `json:"dependency"`
+			Dependencies []ProbeDependency `json:"dependencies"`
+		} `json:"spec"`
+		Route struct {
 			Attachment *AttachmentRef `json:"attachment"`
 		} `json:"route"`
 	}
@@ -104,6 +110,16 @@ func ObservationCompatibility(raw json.RawMessage) (typedRoute bool, resourceFea
 	switch TelemetryKind(v.Resource) {
 	case TelemetryRoute:
 		typedRoute = v.Route.Attachment != nil
+	case TelemetryFRP:
+		resourceFeature = ResourceFeatureFRP
+	case TelemetryProbe:
+		if (NativeProbeSpec{Dependency: v.Spec.Dependency, Dependencies: v.Spec.Dependencies}).UsesFRPDependencies() {
+			resourceFeature = ResourceFeatureFRP
+		}
+	case TelemetryCapabilities:
+		if slices.Contains(v.Configured, "frp") {
+			resourceFeature = ResourceFeatureFRP
+		}
 	case TelemetrySTL:
 		if v.Backend == STLModeGREFou {
 			resourceFeature = ResourceFeatureGREFou
@@ -118,6 +134,7 @@ func ObservationCompatibility(raw json.RawMessage) (typedRoute bool, resourceFea
 const (
 	TelemetrySTL                = "stl"
 	TelemetryBackhaul           = "backhaul"
+	TelemetryFRP                = "frp"
 	TelemetryRoute              = "route"
 	TelemetryNode               = "node"
 	TelemetryNodeResource       = "node:resources"
@@ -133,6 +150,8 @@ func TelemetryKind(resource string) string {
 		return TelemetrySTL
 	case strings.HasPrefix(resource, "backhaul:") && ValidID(strings.TrimPrefix(resource, "backhaul:")):
 		return TelemetryBackhaul
+	case strings.HasPrefix(resource, "frp:") && ValidID(strings.TrimPrefix(resource, "frp:")):
+		return TelemetryFRP
 	case strings.HasPrefix(resource, "route:") && ValidID(strings.TrimPrefix(resource, "route:")):
 		return TelemetryRoute
 	case strings.HasPrefix(resource, TelemetryProbePrefix) && ValidID(strings.TrimPrefix(resource, TelemetryProbePrefix)):
@@ -148,7 +167,7 @@ func TelemetryKind(resource string) string {
 
 // Implemented intake types, not an engine/host health or version claim.
 func TelemetryKinds() []string {
-	return []string{TelemetrySTL, TelemetryBackhaul, TelemetryNode, TelemetryRoute, TelemetryCapabilities, TelemetryProbe}
+	return []string{TelemetrySTL, TelemetryBackhaul, TelemetryFRP, TelemetryNode, TelemetryRoute, TelemetryCapabilities, TelemetryProbe}
 }
 
 // Telemetry features refine kind-level intake capability. They are

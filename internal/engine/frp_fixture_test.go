@@ -16,6 +16,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
 const frpFixtureServerName = "frp.test.invalid"
@@ -115,17 +117,18 @@ func frpFixtureNetwork(t *testing.T) frpLoopbackEndpoints {
 	release := func() { once.Do(func() { _ = control.Close(); _ = entry.Close(); _ = udpEntry.Close() }) }
 	return frpLoopbackEndpoints{netip.MustParseAddrPort(control.Addr().String()), netip.MustParseAddrPort(entry.Addr().String()), netip.MustParseAddrPort(backend.Addr().String()), release}
 }
-func (e frpLoopbackEndpoints) configs(reserved bool) (frpServerConfig, frpClientConfig) {
-	srv := frpServerConfig{BindAddr: e.control.Addr().String(), BindPort: e.control.Port(), ProxyBindAddr: e.entry.Addr().String(),
-		Transport: frpServerTransport{TLS: frpServerTLS{Force: true}}}
+func (e frpLoopbackEndpoints) resources(prefix string, serverRefs, clientRefs frpMaterialRefs, reserved, dynamic bool) (protocol.Resource, protocol.Resource) {
+	server := protocol.Resource{Engine: "frp", Instance: prefix + "-server", FRP: &protocol.FRP{Credential: serverRefs.Token, Server: &protocol.FRPServer{
+		Control: e.control.String(), ProxyBind: e.entry.Addr().String(), ForceTLS: true, TLS: protocol.FRPMaterial{Certificate: serverRefs.Certificate, Key: serverRefs.Key}}}}
 	if reserved {
-		srv.AllowPorts = []frpPortRange{{Single: e.entry.Port()}}
+		server.FRP.Server.AllowPorts = []protocol.FRPPortRange{{Start: e.entry.Port(), End: e.entry.Port()}}
 	}
-	cli := frpClientConfig{ServerAddr: e.control.Addr().String(), ServerPort: e.control.Port(),
-		Transport: frpClientTransport{Protocol: "tcp", ConnectServerLocalIP: "127.0.0.3", TLS: frpClientTLS{Enable: true, ServerName: frpFixtureServerName}},
-		Proxies: []frpProxyConfig{
-			{Name: "fixture-{{fixtureLiteral}}", Type: "tcp", LocalIP: e.backend.Addr().String(), LocalPort: e.backend.Port(), RemotePort: e.entry.Port()},
-			{Name: "fixture-udp", Type: "udp", LocalIP: e.backend.Addr().String(), LocalPort: e.backend.Port(), RemotePort: e.entry.Port()},
-		}}
-	return srv, cli
+	port := e.entry.Port()
+	if dynamic {
+		port = 0
+	}
+	client := protocol.Resource{Engine: "frp", Instance: prefix + "-client", FRP: &protocol.FRP{Credential: clientRefs.Token, Client: &protocol.FRPClient{
+		Server: e.control.String(), Source: "127.0.0.3", EnableTLS: true, ServerName: frpFixtureServerName, TLS: protocol.FRPMaterial{TrustedCA: clientRefs.TrustedCA},
+		Proxies: []protocol.FRPProxy{{Name: "fixture-{{fixtureLiteral}}", Protocol: "tcp", Backend: e.backend.String(), RemotePort: port}, {Name: "fixture-udp", Protocol: "udp", Backend: e.backend.String(), RemotePort: port}}}}}
+	return server, client
 }

@@ -39,6 +39,8 @@ func (s *Store) ReadSourceObservation(ctx context.Context, q SourceObservationQu
 	switch protocol.TelemetryKind(q.Resource) {
 	case protocol.TelemetrySTL:
 		return readSourceObservation[evidence.ManagedLinkEvidence](ctx, s, q, sourceMaxAge, receiptMaxAge)
+	case protocol.TelemetryFRP:
+		return readSourceObservation[evidence.ManagedFRPEvidence](ctx, s, q, sourceMaxAge, receiptMaxAge)
 	case protocol.TelemetryBackhaul:
 		return readSourceObservation[evidence.ManagedBackhaulEvidence](ctx, s, q, sourceMaxAge, receiptMaxAge)
 	case protocol.TelemetryRoute:
@@ -146,6 +148,8 @@ func assessRuntimeObservation(v SourceObservationAssessment, e evidence.RuntimeE
 		out.Local, err = evidence.AssessSTLLocalRuntime(sample, e)
 	case evidence.ManagedBackhaulEvidence:
 		out.Local, err = evidence.AssessBackhaulLocalRuntime(sample, e)
+	case evidence.ManagedFRPEvidence:
+		out.Local, err = evidence.AssessFRPLocalRuntime(sample, e)
 	}
 	if err != nil {
 		return RuntimeObservationHealth{}, err

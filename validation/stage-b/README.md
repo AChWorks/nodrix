@@ -836,7 +836,7 @@ go test -race ./internal/engine -run '^TestFRPReleaseLoopback$' -count=3 -v
 
 The fixture creates only disposable protected credentials, certificates and
 loopback processes. It uses the shared native owned-instance publication and
-removal transaction with role-specific FRP configuration and material
+removal transaction with typed FRP Resource projection, role-specific configuration and material
 snapshots. The original credential references are removed before starting the
 native processes; verified snapshots remain usable for reconnect and exact
 retirement. It checks native configuration validation, literal JSON data across FRP's native template
@@ -844,7 +844,8 @@ pre-parser (including the rejected raw-JSON counterexample), authenticated TLS
 identity, rejected token and name, distinct control and proxy binds, explicit
 client source, executable/configuration/process identity, exact TCP and UDP
 receiver bytes, and release/reacquisition of both proxy listeners with the
-control listener preserved. Unknown/conflicting socket snapshots during
+control listener preserved. It also verifies remotePort=0 allocation inside
+an explicit reservation and exact receiver bytes. Unknown/conflicting socket snapshots during
 transitions do not establish ownership or success. The default FRP protected
 file tests exercise before/after interruption at every deletion boundary,
 wrong ownership/digest/permission, unexpected files and nonregular paths,
@@ -856,9 +857,11 @@ Its local server activation requires the verified control socket; client
 activation is local process evidence only. Neither is a remote proxy or
 service-payload receipt. Separate client-driven proxy registrations and
 native optional port ranges do not by themselves identify a managed service
-or establish remote registration authorization. The managed Resource/claims,
-public contracts and Controller/Journal integration are not activated by
-this component.
+or establish remote registration authorization. Typed FRP Resource, compact claims, exact shared-address dependency checks,
+local telemetry and Controller negotiation use the existing shared paths.
+The opt-in PostgreSQL/mTLS matrix exercises the new codec, dispatch/receipt
+compatibility and telemetry retention/readback using fixture adapters;
+it is not evidence of actual systemd or inter-node forwarding.
 
 For the opt-in TestFRPNativeSystemdLifecycle, select only the explicitly
 authorized dedicated guest with its existing scope marker. Provision
@@ -878,7 +881,7 @@ credential references are removed, and scoped native removal preserving the
 other pair. Stop and verify absence of owned fixture units/instance files
 before retiring the test templates/binaries. The loopback fixture alone is
 not this systemd qualification; neither test establishes inter-node
-composition, a public FRP authorization policy or installed NODRIX acceptance.
+composition, remote registration ownership or installed NODRIX acceptance.
 Exact artifact identities, results and remaining acceptance are maintained in
 [Issue #69](https://github.com/AChWorks/nodrix/issues/69).
 

@@ -41,10 +41,52 @@ func ParseBindClaim(claim string) (network string, endpoint netip.AddrPort, ok b
 	return network, endpoint, err == nil
 }
 
+// Range reservations are compact claims in the existing journal, not one
+// row per port. The legacy point key remains byte-for-byte unchanged.
+func bindRangeClaim(network, endpoint string, end uint16) string {
+	point := bindClaim(network, endpoint)
+	_, a, ok := ParseBindClaim(point)
+	if !ok || end < a.Port() {
+		return ""
+	}
+	if end == a.Port() {
+		return point
+	}
+	return network + "-range:" + a.String() + "-" + strconv.Itoa(int(end))
+}
+
+type BindInterval struct {
+	Network    string
+	Address    netip.Addr
+	Start, End uint16
+}
+
+func ParseBindInterval(claim string) (BindInterval, bool) {
+	if n, a, ok := ParseBindClaim(claim); ok {
+		return BindInterval{n, a.Addr(), a.Port(), a.Port()}, true
+	}
+	n, tail, ok := strings.Cut(claim, ":")
+	if !ok || (n != "tcp-range" && n != "udp-range") {
+		return BindInterval{}, false
+	}
+	network := strings.TrimSuffix(n, "-range")
+	i := strings.LastIndexByte(tail, '-')
+	if i < 0 {
+		return BindInterval{}, false
+	}
+	endpoint, err := protocol.ParseBindEndpoint(tail[:i])
+	end, e := strconv.ParseUint(tail[i+1:], 10, 16)
+	if err != nil || e != nil || uint16(end) <= endpoint.Port() {
+		return BindInterval{}, false
+	}
+	return BindInterval{network, endpoint.Addr(), endpoint.Port(), uint16(end)}, true
+}
+
 func BindClaimsOverlap(a, b string) bool {
-	an, x, aok := ParseBindClaim(a)
-	bn, y, bok := ParseBindClaim(b)
-	return aok && bok && an == bn && protocol.BindEndpointsOverlap(x, y)
+	x, ok := ParseBindInterval(a)
+	y, valid := ParseBindInterval(b)
+	return ok && valid && x.Network == y.Network && x.Start <= y.End && y.Start <= x.End &&
+		(x.Address.IsUnspecified() || y.Address.IsUnspecified() || x.Address == y.Address)
 }
 
 // ss represents an IPv6 dual-stack wildcard as *:port. Strip a kernel

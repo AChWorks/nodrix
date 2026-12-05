@@ -61,14 +61,20 @@ type ArtifactEvidence struct {
 	VersionSource    string `json:"version_source,omitempty"`
 }
 
+type RoleArtifactEvidence struct {
+	Role     string           `json:"role"`
+	Artifact ArtifactEvidence `json:"artifact"`
+}
+
 type AdapterCapability struct {
-	Adapter       string            `json:"adapter"`
-	StartedAt     time.Time         `json:"started_at"`
-	ObservedAt    time.Time         `json:"observed_at"`
-	Profiles      []ModeProfile     `json:"implemented_profiles"`
-	Artifact      *ArtifactEvidence `json:"artifact,omitempty"`
-	Checks        []CapabilityCheck `json:"checks"`
-	Qualification string            `json:"operational_qualification"`
+	Adapter       string                 `json:"adapter"`
+	StartedAt     time.Time              `json:"started_at"`
+	ObservedAt    time.Time              `json:"observed_at"`
+	Profiles      []ModeProfile          `json:"implemented_profiles"`
+	Artifact      *ArtifactEvidence      `json:"artifact,omitempty"`
+	RoleArtifacts []RoleArtifactEvidence `json:"role_artifacts,omitempty"`
+	Checks        []CapabilityCheck      `json:"checks"`
+	Qualification string                 `json:"operational_qualification"`
 }
 
 type capabilityObserver interface {

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"math"
 	"os"
+	"slices"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/evidence"
@@ -367,6 +368,12 @@ func (s *TelemetrySpool) ack(ctx context.Context, tx *sql.Tx, stream string, seq
 
 func sampleRequiresExtendedStorage(sample evidence.TelemetrySample) bool {
 	switch v := sample.(type) {
+	case evidence.ManagedFRPEvidence:
+		return true
+	case evidence.ProbeEvidence:
+		return v.Spec.UsesFRPDependencies()
+	case evidence.CapabilityEvidence:
+		return slices.Contains(v.Configured, "frp")
 	case evidence.ManagedRouteEvidence:
 		return v.Route != nil && v.Route.AttachmentRef != nil
 	case evidence.ManagedLinkEvidence:

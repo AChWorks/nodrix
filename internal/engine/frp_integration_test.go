@@ -66,7 +66,8 @@ func TestFRPReleaseLoopback(t *testing.T) {
 	serverRefs, clientRefs := frpFixtureMaterial(t, credentials, "fixture")
 	endpoints := frpFixtureNetwork(t)
 	ctl, ent := endpoints.control, endpoints.entry
-	srv, cli := endpoints.configs(true)
+	serverSpec, clientSpec := endpoints.resources("fixture", serverRefs, clientRefs, true, false)
+	var cli frpClientConfig
 	var err error
 	config := func(name, bin string, raw []byte, err error) string {
 		t.Helper()
@@ -85,18 +86,22 @@ func TestFRPReleaseLoopback(t *testing.T) {
 		dir      string
 		config   []byte
 	}
-	publish := func(name, bin, digest string, d frpNativeDefinition) publishedRole {
+	publish := func(name, bin, digest string, v protocol.Resource) publishedRole {
 		t.Helper()
 		dir := filepath.Join(root, name)
+		d, err := frpDefinition(v)
+		if err != nil {
+			t.Fatal(err)
+		}
 		raw, refs, err := d.render(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
-		spec, err := json.Marshal(d)
+		spec, err := json.Marshal(v)
 		if err != nil {
 			t.Fatal(err)
 		}
-		identity := nativeInstanceIdentity{Resource: "frp:" + name, Spec: protocol.Digest(spec), Binary: digest}
+		identity := nativeInstanceIdentity{Resource: v.Key(), Spec: protocol.Digest(spec), Binary: digest}
 		layout := frpLayout(refs, uint32(os.Getegid()))
 		if err := publishFRPFiles(identity, raw, refs, credentials, dir, os.Geteuid(), os.Getegid(), os.Getegid()); err != nil {
 			t.Fatal(err)
@@ -109,8 +114,8 @@ func TestFRPReleaseLoopback(t *testing.T) {
 		}
 		return publishedRole{identity, layout, dir, raw}
 	}
-	serverFiles := publish("server", serverBin, os.Getenv("NODRIX_TEST_FRPS_SHA256"), frpNativeDefinition{Server: &srv, Materials: serverRefs})
-	clientFiles := publish("client", clientBin, os.Getenv("NODRIX_TEST_FRPC_SHA256"), frpNativeDefinition{Client: &cli, Materials: clientRefs})
+	serverFiles := publish("server", serverBin, os.Getenv("NODRIX_TEST_FRPS_SHA256"), serverSpec)
+	clientFiles := publish("client", clientBin, os.Getenv("NODRIX_TEST_FRPC_SHA256"), clientSpec)
 	serverConfig, clientConfig := filepath.Join(serverFiles.dir, "config.json"), filepath.Join(clientFiles.dir, "config.json")
 	// Original provisioner references are removed: actual startup, reconnect
 	// and retirement must operate on exact independently owned snapshots.
@@ -283,6 +288,36 @@ func TestFRPReleaseLoopback(t *testing.T) {
 	waitListeners(allClaims, nil)
 	verifyNativeForwardingEcho(t, ctx, "FRP reconnect", "4", ent.String(), payload)
 	stopReconnected()
+	waitListeners(controlClaims, proxyClaims)
+	// Exercise native allocation (remotePort=0) within the explicit single-port reservation.
+	dynamic := cli
+	dynamic.Proxies = append([]frpProxyConfig(nil), cli.Proxies...)
+	for i := range dynamic.Proxies {
+		dynamic.Proxies[i].RemotePort = 0
+	}
+	raw, err = renderFRPClient(dynamic)
+	dynamicPath := config("dynamic-client", clientBin, raw, err)
+	_, stopDynamic := start("frpc-dynamic", clientBin, dynamicPath)
+	defer stopDynamic()
+	waitListeners(allClaims, nil)
+	socketsRaw, err := exec.CommandContext(ctx, ss, "-H", "-lntup").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sockets := readFRPSockets(string(socketsRaw), controlClaims[0], server.Process.Pid, (FRP{}).Claims(serverSpec)[1:], true)
+	for _, key := range proxyClaims {
+		found := false
+		for _, observed := range sockets.Observed {
+			if observed.Bind == key && observed.Reserved {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("allocated proxy socket not independently observed in reservation", key, sockets)
+		}
+	}
+	verifyNativeForwardingEcho(t, ctx, "FRP dynamic allocation", "4", ent.String(), payload)
+	stopDynamic()
 	waitListeners(controlClaims, proxyClaims)
 	stopServer()
 	for _, f := range []publishedRole{clientFiles, serverFiles} {

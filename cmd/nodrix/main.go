@@ -67,7 +67,7 @@ type controllerConfig struct {
 	BackupDeliveries    json.RawMessage `json:"backup_deliveries,omitempty"`
 	BackupRetention     json.RawMessage `json:"backup_retention,omitempty"`
 }
-type backhaulConfig struct {
+type nativeServiceConfig struct {
 	Binary          string   `json:"binary"`
 	Digest          string   `json:"digest"`
 	Root            string   `json:"root"`
@@ -90,26 +90,32 @@ type telemetryConfig struct {
 	SourceIssues      []telemetryConfigIssue `json:"-"`
 	ReachabilityKnown bool                   `json:"-"`
 }
+type frpConfig struct {
+	Server *nativeServiceConfig `json:"server,omitempty"`
+	Client *nativeServiceConfig `json:"client,omitempty"`
+}
+
 type agentConfig struct {
-	Node             string             `json:"node"`
-	Epoch            string             `json:"epoch"`
-	Journal          string             `json:"journal"`
-	Socket           string             `json:"socket"`
-	ControllerURL    string             `json:"controller_url"`
-	TLS              tlsFiles           `json:"tls"`
-	JoinFile         string             `json:"join_file"`
-	GrantFile        string             `json:"grant_file"`
-	RequestBytes     int64              `json:"request_bytes"`
-	RequestTimeout   duration           `json:"request_timeout"`
-	PollInterval     duration           `json:"poll_interval"`
-	EffectTimeout    duration           `json:"effect_timeout"`
-	Parallelism      int                `json:"parallelism"`
-	STL              *engine.STL        `json:"stl"`
-	RouteBindings    bool               `json:"route_bindings"`
-	LogicalAddressIP string             `json:"logical_address_ip"`
-	Backhaul         *backhaulConfig    `json:"backhaul"`
-	PathWorkload     *engine.PathRunner `json:"path_workload,omitempty"`
-	Telemetry        json.RawMessage    `json:"telemetry,omitempty"`
+	Node             string               `json:"node"`
+	Epoch            string               `json:"epoch"`
+	Journal          string               `json:"journal"`
+	Socket           string               `json:"socket"`
+	ControllerURL    string               `json:"controller_url"`
+	TLS              tlsFiles             `json:"tls"`
+	JoinFile         string               `json:"join_file"`
+	GrantFile        string               `json:"grant_file"`
+	RequestBytes     int64                `json:"request_bytes"`
+	RequestTimeout   duration             `json:"request_timeout"`
+	PollInterval     duration             `json:"poll_interval"`
+	EffectTimeout    duration             `json:"effect_timeout"`
+	Parallelism      int                  `json:"parallelism"`
+	STL              *engine.STL          `json:"stl"`
+	RouteBindings    bool                 `json:"route_bindings"`
+	LogicalAddressIP string               `json:"logical_address_ip"`
+	Backhaul         *nativeServiceConfig `json:"backhaul"`
+	FRP              *frpConfig           `json:"frp,omitempty"`
+	PathWorkload     *engine.PathRunner   `json:"path_workload,omitempty"`
+	Telemetry        json.RawMessage      `json:"telemetry,omitempty"`
 }
 
 func openConfig(path string) (*os.File, error) {
@@ -407,6 +413,17 @@ func agentRegistry(c agentConfig) (engine.Registry, error) {
 	}
 	if b := c.Backhaul; b != nil {
 		registry["backhaul"] = engine.Backhaul{Binary: b.Binary, Digest: b.Digest, Root: b.Root, Credentials: b.Credentials, Systemctl: b.Systemctl, SS: b.SS, Template: b.Template, TemplateDigest: b.TemplateDigest, EngineUID: b.EngineUID, EngineGID: b.EngineGID, ObserveInterval: time.Duration(b.ObserveInterval)}
+	}
+	if f := c.FRP; f != nil {
+		role := func(b *nativeServiceConfig) *engine.FRPRoleRuntime {
+			if b == nil {
+				return nil
+			}
+			return &engine.FRPRoleRuntime{Binary: b.Binary, Digest: b.Digest, Root: b.Root, Credentials: b.Credentials, Systemctl: b.Systemctl, SS: b.SS, Template: b.Template, TemplateDigest: b.TemplateDigest, EngineUID: b.EngineUID, EngineGID: b.EngineGID, ObserveInterval: time.Duration(b.ObserveInterval)}
+		}
+		if f.Server != nil || f.Client != nil {
+			registry["frp"] = engine.FRP{Server: role(f.Server), Client: role(f.Client)}
+		}
 	}
 	// A new or management-only node can enroll and synchronize before
 	// any engine is installed. Unsupported effects remain adapter errors.

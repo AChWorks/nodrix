@@ -33,6 +33,7 @@ type TelemetrySources struct {
 	EngineCapabilities *EngineCapabilitySelection `json:"engine_capabilities,omitempty"`
 	STLLinks           *bool                      `json:"stl_links,omitempty"`
 	BackhaulRuntime    bool                       `json:"backhaul_runtime,omitempty"`
+	FRPRuntime         bool                       `json:"frp_runtime,omitempty"`
 	RouteSelection     bool                       `json:"route_selection,omitempty"`
 	NodeResources      *NodeResourceSelection     `json:"node_resources,omitempty"`
 }
@@ -122,6 +123,12 @@ func (c *TelemetryCollector) nextKey(ctx context.Context, after string) (string,
 	pick := func(after string) (string, error) {
 		if c.sources.BackhaulRuntime && after < "backhaul;" {
 			key, err := c.j.nextManagedTelemetryKey(ctx, after, "backhaul:", "backhaul;")
+			if err != nil || key != "" {
+				return key, err
+			}
+		}
+		if c.sources.FRPRuntime && after < "frp;" {
+			key, err := c.j.nextManagedTelemetryKey(ctx, after, "frp:", "frp;")
 			if err != nil || key != "" {
 				return key, err
 			}
@@ -270,6 +277,8 @@ func (c *TelemetryCollector) step(ctx context.Context, after string) (next strin
 		sample, observeErr = c.j.ObserveManagedLink(readCtx, key)
 	case protocol.TelemetryBackhaul:
 		sample, observeErr = c.j.observeManagedBackhaulKey(readCtx, key)
+	case protocol.TelemetryFRP:
+		sample, observeErr = c.j.observeManagedFRPKey(readCtx, key)
 	case protocol.TelemetryRoute:
 		sample, observeErr = c.j.observeManagedRouteKey(readCtx, key)
 	default:

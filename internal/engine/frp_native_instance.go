@@ -18,7 +18,7 @@ import (
 // Private, role-specific native supervisor. Its scope is the exact local
 // process/configuration and control listener. It does not declare remote
 // proxy admission or ownership, associate proxies with managed services,
-// advertise a public FRP Resource, or impose a new registration policy.
+// or impose a new registration policy.
 type frpNativeInstance struct {
 	identity                                                   nativeInstanceIdentity
 	layout                                                     nativeFileLayout
@@ -27,9 +27,10 @@ type frpNativeInstance struct {
 	service                                                    nativeUnit
 	role, dir, unit, credentials, ss, control, controlEndpoint string
 	interval                                                   time.Duration
+	reservations                                               []string
 }
 
-// The future adapter selects a role-specific pinned artifact/template and
+// The adapter selects a role-specific pinned artifact/template and
 // supplies the exact canonical Resource key and spec digest. The private
 // native identity is role-scoped; public role transitions remain Journal
 // operations, not implicit native replacement.
@@ -62,6 +63,7 @@ func newFRPNativeInstance(key, spec, root, credentials, ss string, service nativ
 		// Only the configured control socket is required for local server
 		// activation. Proxy listeners are independently registered by clients.
 		endpoint := net.JoinHostPort(d.Server.BindAddr, strconv.Itoa(int(d.Server.BindPort)))
+		i.reservations = frpReservationClaims(*d.Server)
 		i.controlEndpoint = endpoint
 		i.control = bindClaim("tcp", endpoint)
 		if i.control == "" {
@@ -76,73 +78,109 @@ type frpLocalState struct {
 	pid      int
 	marker   *nativeInstanceMarker
 	removing bool
+	reading  FRPRuntimeReading
 }
 
 func frpControlReady(raw, claim string, pid int) (bool, string) {
-	ev := ListenerEvidence{State: "absent"}
-	complete, conflict := readOwnedListeners(raw, map[string]*ListenerEvidence{claim: &ev}, pid)
-	if !complete || conflict != "" || ev.State != "verified" {
-		return false, "FRP control listener absent, conflicting or unverified"
-	}
-	return true, "FRP control listener verified; remote proxy registration and payload not measured"
+	r := readFRPSockets(raw, claim, pid, nil, false)
+	return frpSocketReadiness(r)
 }
 
 func (i frpNativeInstance) inspect(ctx context.Context) (Observation, frpLocalState, error) {
-	var s frpLocalState
-	p, err := i.service.unit(ctx, i.unit, i.dir)
-	if err != nil {
+	return i.readback(ctx, false)
+}
+
+// Advisory absence is visible only and never an admission receipt; effect
+// readback separately confirms durable absence using the same exact state.
+func (i frpNativeInstance) readback(ctx context.Context, advisory bool) (Observation, frpLocalState, error) {
+	s := frpLocalState{reading: FRPRuntimeReading{Role: i.role, ConfigurationState: "unknown", ProcessState: "unknown"}}
+	fail := func(stage string, err error) (Observation, frpLocalState, error) {
+		s.reading.Reason = stage
 		return Observation{}, s, err
 	}
+	p, err := i.service.unit(ctx, i.unit, i.dir)
+	if err != nil {
+		return fail("unit_identity_unverified", err)
+	}
 	s.unit = p
+	s.reading.UnitActiveState, s.reading.UnitFileState = p["ActiveState"], p["UnitFileState"]
 	proof, err := readNativeRemoval(i.identity, i.dir, 0, i.layout)
 	if err != nil {
-		return Observation{}, s, err
+		return fail("removal_state_unverified", err)
 	}
 	s.pid, err = strconv.Atoi(p["MainPID"])
 	if err != nil || s.pid < 0 {
-		return Observation{}, s, errors.New("FRP main process identity unavailable")
+		return fail("main_pid_unavailable", errors.New("FRP main process identity unavailable"))
 	}
-	// No active or stopping process can be attributed by a unit name alone.
+	s.reading.MainPID = &s.pid
+	if s.pid == 0 {
+		s.reading.ProcessState = "no_main_pid"
+	}
 	verifyProcess := func() error {
 		if s.pid > 0 {
-			return i.service.pidOwns(s.pid, i.dir)
+			if err := i.service.pidOwns(s.pid, i.dir); err != nil {
+				return err
+			}
+			s.reading.ProcessState = "verified"
 		}
 		return nil
 	}
 	if proof != nil {
 		s.removing = true
+		s.reading.ConfigurationState = "removing"
 		if err = verifyProcess(); err != nil {
-			return Observation{}, s, err
+			return fail("process_identity_unverified", err)
 		}
 		return Observation{Present: true, Owned: true, Detail: "owned FRP removal incomplete; explicit remove required"}, s, nil
 	}
 	s.marker, err = inspectFRPFiles(i.identity, i.config, i.dir, 0, i.layout)
 	if err != nil {
-		return Observation{}, s, err
+		return fail("configuration_unverified", err)
 	}
 	if s.marker == nil {
+		s.reading.ConfigurationState = "absent"
 		if !nativeUnitStopped(p) {
 			return Observation{Present: true, Detail: "FRP unit exists without exact owned configuration"}, s, nil
 		}
-		if err = confirmNativeAbsence(i.dir, 0, syncDir); err != nil {
-			return Observation{}, s, err
+		if advisory {
+			err = checkNativeVisibleAbsence(i.dir, 0)
+		} else {
+			err = confirmNativeAbsence(i.dir, 0, syncDir)
+		}
+		if err != nil {
+			s.reading.ConfigurationState = "unknown"
+			return fail("configuration_absence_unverified", err)
+		}
+		if advisory {
+			return Observation{}, s, nil
 		}
 		return Observation{Exact: true, Detail: "FRP instance and removal proof durably absent"}, s, nil
 	}
+	s.reading.ConfigurationState = "verified"
 	if err = verifyProcess(); err != nil {
-		return Observation{}, s, err
+		return fail("process_identity_unverified", err)
 	}
-	if p["ActiveState"] != "active" || p["UnitFileState"] != "enabled" || s.pid == 0 {
+	ready := p["ActiveState"] == "active" && p["UnitFileState"] == "enabled" && s.pid > 0
+	if i.role == "server" && s.pid > 0 && (ready || advisory) {
+		raw, err := exec.CommandContext(ctx, i.ss, "-H", "-lntup").Output()
+		if err != nil {
+			return fail("listener_inventory_unavailable", errors.New("FRP local socket inventory unavailable"))
+		}
+		reading := readFRPSockets(string(raw), i.control, s.pid, i.reservations, advisory)
+		// Recheck the exact process after obtaining its socket inventory.
+		if err = i.service.pidOwns(s.pid, i.dir); err != nil {
+			s.reading.ProcessState = "unknown"
+			return fail("process_identity_changed", err)
+		}
+		s.reading.Sockets = &reading
+	}
+	if !ready {
 		return Observation{Present: true, Owned: true, Detail: "FRP configuration verified; service not active/enabled"}, s, nil
 	}
 	if i.role == "client" {
 		return Observation{Present: true, Owned: true, Exact: true, Detail: "FRP client process verified; peer authentication, proxy registration and payload not measured"}, s, nil
 	}
-	raw, err := exec.CommandContext(ctx, i.ss, "-H", "-lntup").Output()
-	if err != nil {
-		return Observation{}, s, errors.New("FRP local socket inventory unavailable")
-	}
-	exact, detail := frpControlReady(string(raw), i.control, s.pid)
+	exact, detail := frpSocketReadiness(*s.reading.Sockets)
 	return Observation{Present: true, Owned: true, Exact: exact, Detail: detail}, s, nil
 }
 

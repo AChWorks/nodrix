@@ -30,6 +30,30 @@ func localAddressUses(v protocol.Resource) []string {
 			}
 		}
 		return out
+	case v.FRP != nil:
+		var addresses []string
+		appendAddress := func(host string) {
+			a, err := netip.ParseAddr(host)
+			if err == nil && a.Zone() == "" {
+				a = a.Unmap()
+				if a.Is4() && !a.IsUnspecified() && !slices.Contains(addresses, a.String()) {
+					addresses = append(addresses, a.String())
+				}
+			}
+		}
+		if server := v.FRP.Server; server != nil {
+			host, _ := protocol.SplitFRPEndpoint(server.Control)
+			appendAddress(host)
+			appendAddress(server.EffectiveProxyBind())
+		} else if client := v.FRP.Client; client != nil {
+			appendAddress(client.Source)
+			for _, proxy := range client.Proxies {
+				host, _ := protocol.SplitFRPEndpoint(proxy.Backend)
+				appendAddress(host)
+			}
+		}
+		return addresses
+
 	}
 	return nil
 }
@@ -258,23 +282,36 @@ func closesAddressCycle(ip string, dependencies []string, providers map[string][
 // transaction as reservation. Retain the existing claims for uncertain
 // effects and absent-but-managed instances; kernel preflight is additional.
 func overlappingBindClaim(ctx context.Context, tx *sql.Tx, claim, resource string) (string, error) {
-	network, endpoint, ok := engine.ParseBindClaim(claim)
+	interval, ok := engine.ParseBindInterval(claim)
 	if !ok {
 		return "", nil
 	}
-	if !endpoint.Addr().IsUnspecified() {
-		// Specific binds only need an indexed wildcard lookup here; the
-		// normal exact-key reservation immediately below handles aliases.
-		wildcard := network + ":" + netip.AddrPortFrom(netip.IPv6Unspecified(), endpoint.Port()).String()
+	// Preserve indexed legacy point lookup. Only explicitly configured
+	// intervals require the compact same-transport range scan.
+	if interval.Start == interval.End && !interval.Address.IsUnspecified() {
+		wildcard := interval.Network + ":" + netip.AddrPortFrom(netip.IPv6Unspecified(), interval.Start).String()
 		var key string
 		err := tx.QueryRowContext(ctx, "SELECT key FROM claims WHERE key=? AND resource<>?", wildcard, resource).Scan(&key)
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", nil
+		if err == nil {
+			return key, nil
 		}
-		return key, err
+		if !errors.Is(err, sql.ErrNoRows) {
+			return "", err
+		}
 	}
-	pattern := network + ":%:" + strconv.Itoa(int(endpoint.Port()))
-	rows, err := tx.QueryContext(ctx, "SELECT key FROM claims WHERE key LIKE ? AND resource<>?", pattern, resource)
+	// Same-transport point/range namespaces use an indexed prefix range.
+	// A concrete point skips other concrete points (exact key checked by
+	// the caller); wildcard and interval compare every relevant point.
+	rangePattern := interval.Network + "-range:*"
+	pointPattern := interval.Network + ":*"
+	if interval.Start == interval.End {
+		if !interval.Address.IsUnspecified() {
+			pointPattern = ""
+		} else {
+			pointPattern = interval.Network + ":*:" + strconv.Itoa(int(interval.Start))
+		}
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT key FROM claims WHERE (key GLOB ? OR key GLOB ?) AND resource<>?", pointPattern, rangePattern, resource)
 	if err != nil {
 		return "", err
 	}

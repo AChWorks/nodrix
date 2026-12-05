@@ -73,6 +73,68 @@ Agent endpoint is `GET /v1/capabilities` on its existing local socket.
 Neither endpoint creates a job. Raw native check error details are not
 published; scoped check names, states and reason codes remain visible.
 
+## FRP managed native endpoints (R1 development contract)
+
+FRP uses the existing Agent registry, operation journal, controller queue and
+repair revision. It is independent of STL and Backhaul. The structured
+resource has engine `frp`, a unique instance ID and exactly one of
+`frp.server` or `frp.client`. Examples (illustrative addresses and local
+credential references, not default or provisioned values):
+
+```json
+{"engine":"frp","instance":"edge-server","frp":{"credential":"edge-token","server":{"control":"192.0.2.10:7000","proxy_bind":"192.0.2.10","force_tls":true,"tls":{"certificate":"edge-cert","key":"edge-key"},"allow_ports":[{"start":8000,"end":8100}]}}}
+```
+
+```json
+{"engine":"frp","instance":"edge-client","frp":{"credential":"edge-token","client":{"server":"192.0.2.10:7000","enable_tls":true,"server_name":"edge.example","tls":{"trusted_ca":"edge-ca"},"proxies":[{"name":"app","protocol":"tcp","backend":"127.0.0.1:8080","remote_port":8001}]}}}
+```
+
+Server `allow_ports` is optional; an omitted or empty list preserves native
+FRP registration policy. Explicit ranges are compact local TCP and UDP
+reservations against conflicting managed claims; they do not create sockets,
+guarantee remote registration or exclude unmanaged native clients. Client
+`remote_port:0` requests native dynamic allocation; client intent is not a
+server-side reservation. Observed server sockets identify that process's
+local listeners, not a named remote proxy, authenticated remote peer or
+verified application path. `proxy_bind` inherits the control address when
+omitted. Source binding is optional. Client login failure defaults to native
+retry (`login_fail_exit:false`); it can be explicitly changed. TLS
+configuration is explicit; TLS without an appropriate trusted CA or system
+trust does not establish the selected remote identity. No new proxy admission
+service or mandatory range policy is introduced.
+
+The Agent's optional `frp.server` and `frp.client` configuration sections
+each accept the existing native-service runtime fields: absolute binary,
+root, credentials, systemctl, template, optional client SS path (required
+for server); executable and template SHA256, service UID/GID and positive
+observe_interval. They can be configured separately. Role-specific templates
+are supplied under packaging/systemd, with distinct role accounts and roots.
+A local administrator provisions the accounts, trusted executable/template
+and protected credential material; these templates do not perform
+installation. Token, certificate/key and CA fields reference local material
+IDs. Published protected snapshots survive removal of original material
+references; different intended material requires explicit retirement and
+replacement, not an implicit update. The same-role owned process and
+configuration are verified by exact digest/identity; repair or removal
+does not operate on foreign artifacts. Recover ownership or reconcile
+orphaned instances before reusing a lost-journal resource ID across roles.
+
+Enable `"frp_runtime":true` in the existing telemetry configuration for
+advisory local runtime collection. FRP server readiness requires its
+verified control listener; client readiness is local process only.
+Both peer and service health remain unmeasured. Use independently executed
+TCP/UDP evidence with exact dependency references to assess a path. Role
+artifact discovery and FRP runtime/probe observations negotiate
+`frp_native_v1`. The existing data-dependent SQLite compatibility boundary
+also protects these new typed records: incompatible old readers refuse
+only after an incompatible durable record has been stored. The old
+Controller cannot dispatch unsupported effects through a new Agent or
+acknowledge an unsupported extended telemetry record. Retained attempts
+are not silently discarded or downgraded. Structured operations use the
+existing queue, authorization, inspection and reconciliation contracts.
+The FRP Web form and native inter-node/installed release acceptance remain
+separate R1 gates.
+
 ## Directional reachability and contextual diagnosis
 
 **Monitoring → Reachability** lists retained probe scopes by initiating node,

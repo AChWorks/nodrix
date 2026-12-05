@@ -150,6 +150,8 @@ func cloneSample[T TelemetrySample](v T) T {
 		return any(cloneLinkSample(x)).(T)
 	case ManagedBackhaulEvidence:
 		return any(cloneBackhaulSample(x)).(T)
+	case ManagedFRPEvidence:
+		return any(cloneFRPSample(x)).(T)
 	case ManagedRouteEvidence:
 		return any(cloneRouteSample(x)).(T)
 	case NodeResourceEvidence:
@@ -265,5 +267,19 @@ func cloneNodeHistory(v NodeResourceHistory) NodeResourceHistory {
 		}
 		return x
 	})
+	return v
+}
+
+func cloneFRPSample(v ManagedFRPEvidence) ManagedFRPEvidence {
+	v.Fence = copyValue(v.Fence)
+	v.Failure = copyDetails(v.Failure)
+	v.Reading = copyValue(v.Reading)
+	if r := v.Reading; r != nil {
+		r.MainPID = copyValue(r.MainPID)
+		r.Sockets = copyValue(r.Sockets)
+		if r.Sockets != nil {
+			r.Sockets.Observed = slices.Clone(r.Sockets.Observed)
+		}
+	}
 	return v
 }

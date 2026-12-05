@@ -16,6 +16,7 @@ type RuntimeExpectation struct {
 	Fence                 int64
 	SpecSHA256            string
 	BackhaulRole          string
+	FRPRole               string `json:",omitempty"`
 	RequireUDP            bool
 }
 
@@ -25,13 +26,18 @@ func (e RuntimeExpectation) Validate() error {
 	}
 	switch protocol.TelemetryKind(e.Resource) {
 	case protocol.TelemetrySTL:
-		if e.BackhaulRole == "" && !e.RequireUDP {
+		if e.BackhaulRole == "" && e.FRPRole == "" && !e.RequireUDP {
 			return nil
 		}
 	case protocol.TelemetryBackhaul:
-		if e.BackhaulRole == protocol.BackhaulServer || e.BackhaulRole == protocol.BackhaulClient && !e.RequireUDP {
+		if e.FRPRole == "" && (e.BackhaulRole == protocol.BackhaulServer || e.BackhaulRole == protocol.BackhaulClient && !e.RequireUDP) {
 			return nil
 		}
+	case protocol.TelemetryFRP:
+		if e.BackhaulRole == "" && !e.RequireUDP && (e.FRPRole == "server" || e.FRPRole == "client") {
+			return nil
+		}
+
 	}
 	return errors.New("runtime expectation does not match the selected resource kind")
 }
@@ -182,17 +188,7 @@ func AssessBackhaulLocalRuntime(s ManagedBackhaulEvidence, e RuntimeExpectation)
 		out.Reason = s.Reason
 		return out, nil
 	}
-	config := runtimeComponent("configuration", r.ConfigurationState, []string{"verified"}, []string{"absent"})
-	unit := runtimeComponent("unit_active", r.UnitActiveState, []string{"active"}, []string{"inactive", "failed"})
-	process := runtimeComponent("process", r.ProcessState, nil, nil)
-	if r.MainPID != nil {
-		if *r.MainPID > 0 && r.ProcessState == "verified" {
-			process = runtimeComponent("process", r.ProcessState, []string{"verified"}, nil)
-		}
-		if *r.MainPID == 0 && r.ProcessState == "no_main_pid" {
-			process = runtimeComponent("process", r.ProcessState, nil, []string{"no_main_pid"})
-		}
-	}
+	config, unit, process := assessNativeService(r.ConfigurationState, r.UnitActiveState, r.ProcessState, r.MainPID)
 	out.Components = append(out.Components, config, unit, process)
 	for _, name := range []string{"control_listener", "entry_tcp", "entry_udp"} {
 		if e.BackhaulRole == protocol.BackhaulClient {
@@ -273,4 +269,21 @@ func AssessReceiptFreshness(received, now time.Time, maxAge time.Duration) (Rece
 		out.Reason = "receipt_within_freshness_policy"
 	}
 	return out, nil
+}
+
+// Common local service components; engine-specific listener and peer
+// semantics remain with the selected runtime evidence.
+func assessNativeService(configuration, active, state string, pid *int) (RuntimeComponent, RuntimeComponent, RuntimeComponent) {
+	config := runtimeComponent("configuration", configuration, []string{"verified"}, []string{"absent"})
+	unit := runtimeComponent("unit_active", active, []string{"active"}, []string{"inactive", "failed"})
+	process := runtimeComponent("process", state, nil, nil)
+	if pid != nil {
+		if *pid > 0 && state == "verified" {
+			process = runtimeComponent("process", state, []string{"verified"}, nil)
+		}
+		if *pid == 0 && state == "no_main_pid" {
+			process = runtimeComponent("process", state, nil, []string{"no_main_pid"})
+		}
+	}
+	return config, unit, process
 }

@@ -91,10 +91,10 @@ func planDoctorRecovery(r DoctorReport) DoctorRecoveryPlan {
 				} else {
 					step.NextCheck = "confirm_exact_owned_revision_under_available_local_authority"
 				}
-				if native, ok := c.Observation.(evidence.ManagedBackhaulEvidence); ok && protocol.ValidDigest(native.RepairRevision) {
+				if revision := nativeRepairRevision(c.Observation); protocol.ValidDigest(revision) {
 					step.Code = "owned_repair_candidate"
 					exactRepair = true
-					step.RepairRevision = native.RepairRevision
+					step.RepairRevision = revision
 					step.NextCheck = "review_current_owned_native_repair"
 					if !r.LocalAuthority && r.Management.State == "recent" {
 						step.ExistingOperation = "repair"
@@ -200,10 +200,20 @@ func doctorOwnedEnsureCandidate(e evidence.RuntimeExpectation, c *RuntimeObserva
 	switch protocol.TelemetryKind(e.Resource) {
 	case protocol.TelemetrySTL:
 		return component("interface_presence", "unsatisfied", "absent")
-	case protocol.TelemetryBackhaul:
+	case protocol.TelemetryBackhaul, protocol.TelemetryFRP:
 		return component("configuration", "satisfied", "verified") &&
 			(component("unit_active", "unsatisfied", "inactive") || component("unit_active", "unsatisfied", "failed")) &&
 			component("process", "unsatisfied", "no_main_pid")
 	}
 	return false
+}
+
+func nativeRepairRevision(sample evidence.TelemetrySample) string {
+	switch v := sample.(type) {
+	case evidence.ManagedBackhaulEvidence:
+		return v.RepairRevision
+	case evidence.ManagedFRPEvidence:
+		return v.RepairRevision
+	}
+	return ""
 }

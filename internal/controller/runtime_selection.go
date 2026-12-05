@@ -241,6 +241,8 @@ func (s *Store) ReadRuntimeSelection(ctx context.Context, e evidence.RuntimeExpe
 	switch protocol.TelemetryKind(e.Resource) {
 	case protocol.TelemetrySTL:
 		return readRuntimeSelection[evidence.ManagedLinkEvidence](ctx, s, e, sourceMaxAge, receiptMaxAge)
+	case protocol.TelemetryFRP:
+		return readRuntimeSelection[evidence.ManagedFRPEvidence](ctx, s, e, sourceMaxAge, receiptMaxAge)
 	default:
 		return readRuntimeSelection[evidence.ManagedBackhaulEvidence](ctx, s, e, sourceMaxAge, receiptMaxAge)
 	}

@@ -56,8 +56,8 @@ func (s *Store) ReadDoctor(ctx context.Context, q DoctorQuery) (DoctorReport, er
 	}
 	sel := q.Selection
 	sel.ID = "" // selected record is read-only; no action identity is created
-	if k := protocol.TelemetryKind(sel.Resource); k != protocol.TelemetrySTL && k != protocol.TelemetryBackhaul {
-		return out, diagnostic.Known("doctor.selection", "validation", errors.New("select a supported native link or Backhaul record"))
+	if k := protocol.TelemetryKind(sel.Resource); k != protocol.TelemetrySTL && k != protocol.TelemetryBackhaul && k != protocol.TelemetryFRP {
+		return out, diagnostic.Known("doctor.selection", "validation", errors.New("select a supported native link or forwarding engine record"))
 	}
 	record, err := s.readInspectionRecord(ctx, sel)
 	if err != nil {
@@ -70,6 +70,13 @@ func (s *Store) ReadDoctor(ctx context.Context, q DoctorQuery) (DoctorReport, er
 	e := evidence.RuntimeExpectation{Node: sel.Node, Epoch: sel.Epoch, Resource: sel.Resource, Fence: record.RecordedFence, SpecSHA256: protocol.Digest(raw)}
 	if b := record.Spec.Backhaul; b != nil {
 		e.BackhaulRole, e.RequireUDP = b.Role, b.UDP
+	}
+	if f := record.Spec.FRP; f != nil {
+		if f.Server != nil {
+			e.FRPRole = "server"
+		} else {
+			e.FRPRole = "client"
+		}
 	}
 	if err = e.Validate(); err != nil {
 		return out, diagnostic.Known("doctor.expectation", "integrity", err)
