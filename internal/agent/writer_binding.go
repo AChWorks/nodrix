@@ -33,7 +33,7 @@ func writerBindingConflict(detail string) error {
 }
 
 func readWriterBinding(ctx context.Context, tx *sql.Tx, version int) (out WriterBinding, err error) {
-	if version < 3 {
+	if !journalSchemaBound(version) {
 		// A declared old journal cannot quietly discard a newer
 		// binding table. This is schema consistency, not a new policy.
 		var exists bool
@@ -126,7 +126,7 @@ func bindLockedWriterGeneration(ctx context.Context, path, node, epoch, previous
 	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return out, sqliteFailure("agent.writer_binding.version", err)
 	}
-	if version != 1 && version != 2 && version != 3 {
+	if !journalSchemaSupported(version) {
 		return out, writerBindingConflict("unsupported selected journal schema")
 	}
 	definition, err := journalOfflineDefinition(ctx, tx, version)
@@ -149,13 +149,17 @@ func bindLockedWriterGeneration(ctx context.Context, path, node, epoch, previous
 	if current.Generation != previous {
 		return out, writerBindingConflict("selected predecessor differs from durable writer binding")
 	}
-	if version < 3 {
+	if !journalSchemaBound(version) {
 		if version == 1 {
 			if err := migrateJournalKeys(ctx, tx); err != nil {
 				return out, sqliteFailure("agent.writer_binding.migrate_keys", err)
 			}
 		}
-		if _, err := tx.ExecContext(ctx, writerBindingSchema+"PRAGMA user_version=3;"); err != nil {
+		statement := writerBindingSchema + "PRAGMA user_version=3;"
+		if version == journalTyped {
+			statement = writerBindingSchema + "PRAGMA user_version=5;"
+		}
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return out, sqliteFailure("agent.writer_binding.create", err)
 		}
 	}

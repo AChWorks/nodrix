@@ -80,8 +80,8 @@ func (j *Journal) init(ctx context.Context) error {
 	if e = tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); e != nil {
 		return e
 	}
-	if version != 0 && version != 1 && version != 2 && version != 3 {
-		return errors.New("unsupported journal schema; explicit migration required")
+	if version != 0 && !journalSchemaSupported(version) {
+		return unsupportedSQLiteSchema("journal.schema", version)
 	}
 	if version == 0 {
 		var count int
@@ -100,7 +100,7 @@ func (j *Journal) init(ctx context.Context) error {
 			return e
 		}
 	}
-	if version < 3 {
+	if version == 0 || version == 1 {
 		if _, e = tx.ExecContext(ctx, "PRAGMA user_version=2"); e != nil {
 			return e
 		}
@@ -370,6 +370,11 @@ func insertOperation(ctx context.Context, tx *sql.Tx, c protocol.Command, source
 	b, e := json.Marshal(c)
 	if e != nil {
 		return e
+	}
+	if c.UsesTypedAttachment() {
+		if e = requireTypedJournal(ctx, tx); e != nil {
+			return e
+		}
 	}
 	_, e = tx.ExecContext(ctx, "INSERT INTO operations(id,source,fingerprint,command,state) VALUES(?,?,?,?,?)", operationKey(source, c.ID), source, c.Fingerprint(), b, state)
 	return e

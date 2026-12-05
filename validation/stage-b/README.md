@@ -68,6 +68,26 @@ python3 -B validation/stage-b/installed-process.py --upgrade-from "$BASELINE_NOD
 
 The fixture copies the selected baseline into its private directory, checks the digest before any execution and records distinct clean Go build revisions and hashes for both executables. It starts the actual old Controller and Agents, uses the current local CLI to capture and inspect a full pre-upgrade backup without migrating the source, then replaces only the Controller while one old Agent keeps collecting and the other returns later. It verifies exact queued bytes, original first receipts, acknowledgement and stream identity on both nodes. It also exercises a same-epoch ordinary Controller-only rollback while the Agents remain old, verifies the full backup alternative if the old writer does not maintain newer compact-history head proof metadata (no source repair inferred), then re-upgrades the Controller and verifies new admissions and compact backup. Finally it upgrades each Agent independently while its sibling continues management. The selected baseline must support the fixture's native telemetry/management contract; a failure is evidence to inspect, not a claim of universal backward compatibility. The rollback experiment does not authorize returning to a retired recovered writer or replacing an active Controller database with an older snapshot. No installed unit, existing database, real engine or dedicated VM is modified.
 
+**Typed-route Agent persisted-state downgrade regression.** Run
+`go test -count=1 -run '^TestTypedSQLite' ./internal/agent` for the transactional
+marker, interrupted pending admission, exact restart receipt, independent writer
+binding/handover, oversized or rolled-back telemetry writes, and native
+backup/staging/delivery snapshot checks. To qualify actual pre-feature readers,
+use a disposable detached worktree of the selected clean baseline (e.g.
+`ebdc46011c4ab3915175ca015af617cfa159fad3`), copy
+`validation/stage-b/sqlite-reader.go` into the same relative path, and build it
+explicitly there (`go build -trimpath -o /absolute/private/reader validation/stage-b/sqlite-reader.go`).
+Record that exact baseline and reader SHA-256. Run the same regression with
+`NODRIX_TEST_LEGACY_SQLITE_READER=/absolute/private/reader` and
+`NODRIX_TEST_LEGACY_SQLITE_READER_SHA256=<verified digest>`. The helper calls
+the old source's native Journal/OpenTelemetrySpool, never an emulated decoder.
+The fixtures use disposable SQLite and a synthetic effect marker, not installed
+nodes. An old reader must accept otherwise compatible legacy-only state and
+refuse new typed pending/queue/delivery state without changing the persisted
+application evidence. Compatible backup/staging and reopen preserve the exact
+fingerprint and delivery bytes. This is a local persisted-state boundary, not
+a fleet-wide lockstep upgrade or new engine qualification.
+
 This is real process-level management acceptance, not installed inter-VM engine, service, data-plane or directed-path qualification. Both Agents see the same host resources, and the fixture does not install systemd units, prove independent failure domains, exercise native tunnel effects, or certify protected production enrollment. The remaining dedicated-VM acceptance stays open in Issue #1.
 
 A node configured without a Controller URL intentionally runs in local-only mode; no fictitious remote endpoint or TLS files are needed. The same durable node/epoch identity, operation authorization and journal/fences govern local effects. This does not establish remote trust or enroll the node. A Controller URL with failed trust initialization remains a distinguishable remote-unavailable condition.

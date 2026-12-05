@@ -102,7 +102,7 @@ func schemaFacts(ctx context.Context, q schemaFactQuery, query string, args ...a
 // A present object must have the canonical structure, not merely its name.
 func journalOfflineDefinition(ctx context.Context, tx *sql.Tx, version int) (string, error) {
 	definition := schema
-	if version == 3 {
+	if journalSchemaBound(version) {
 		definition += writerBindingSchema
 	}
 	var kind string
