@@ -222,6 +222,7 @@ func (s VersionStore) BindApplicationPreparation(ctx context.Context, runtime Ac
 	}
 	if selection.BackupDirectory != "" {
 		runtime.PrepareState = a.capture
+		runtime.VerifyPreparedState = a.verifyPreparedState
 	}
 	runtime.Ready = a.ready
 	return runtime, nil
@@ -302,20 +303,7 @@ func (a applicationPreparation) capture(ctx context.Context, p ActivationRequest
 		if !reflect.DeepEqual(m, actual) {
 			return StatePreparation{}, applicationError("capture", "integrity", "published Agent manifest differs from target capture")
 		}
-		for _, member := range m.Components {
-			id, err := hashPreparedFile(ctx, filepath.Join(dest, member.Name))
-			if err != nil {
-				return StatePreparation{}, err
-			}
-			if uint64(id.Bytes) != member.Bytes || id.SHA256 != member.SHA256 {
-				return StatePreparation{}, applicationError("capture", "integrity", "published Agent snapshot member differs from manifest")
-			}
-		}
-		canonical, err := json.Marshal(actual)
-		if err != nil {
-			return StatePreparation{}, err
-		}
-		id, err := artifact.Hash(ctx, bytes.NewReader(canonical))
+		id, err := hashAgentPreparation(ctx, dest, actual)
 		if err != nil {
 			return StatePreparation{}, err
 		}
@@ -381,6 +369,61 @@ func (a applicationPreparation) capture(ctx context.Context, p ActivationRequest
 		return StatePreparation{}, err
 	}
 	return prepared, nil
+}
+
+// Reuse the original native manifest/member verification; no new backup
+// or copy is needed simply because a worker stopped before restart intent.
+func hashAgentPreparation(ctx context.Context, dir string, m recovery.AgentStateManifest) (artifact.Identity, error) {
+	if err := recovery.ValidateAgentStateManifest(m); err != nil {
+		return artifact.Identity{}, err
+	}
+	for _, member := range m.Components {
+		id, err := hashPreparedFile(ctx, filepath.Join(dir, member.Name))
+		if err != nil {
+			return artifact.Identity{}, err
+		}
+		if uint64(id.Bytes) != member.Bytes || id.SHA256 != member.SHA256 {
+			return artifact.Identity{}, applicationError("backup", "integrity", "published Agent snapshot member differs from manifest")
+		}
+	}
+	canonical, err := json.Marshal(m)
+	if err != nil {
+		return artifact.Identity{}, err
+	}
+	return artifact.Hash(ctx, bytes.NewReader(canonical))
+}
+
+func (a applicationPreparation) verifyPreparedState(ctx context.Context, selected StatePreparation) error {
+	if err := a.checkBackupDirectory(); err != nil {
+		return err
+	}
+	if !selected.valid() || filepath.Dir(selected.Path) != a.selection.BackupDirectory {
+		return applicationError("backup", "conflict", "retained preparation differs from selected backup storage")
+	}
+	var actual artifact.Identity
+	var err error
+	switch {
+	case a.role == AgentRole && selected.Kind == "agent_state":
+		m, e := recovery.ReadAgentStateManifest(ctx, selected.Path)
+		if e != nil {
+			return e
+		}
+		if m.Node != a.config.Node || m.Epoch != a.config.Epoch {
+			return applicationError("backup", "conflict", "retained Agent snapshot identity differs")
+		}
+		actual, err = hashAgentPreparation(ctx, selected.Path, m)
+	case a.role == ControllerRole && selected.Kind == "controller_archive":
+		actual, err = hashPreparedFile(ctx, selected.Path)
+	default:
+		return applicationError("backup", "conflict", "retained preparation kind differs from selected application")
+	}
+	if err != nil {
+		return err
+	}
+	if actual != selected.Identity {
+		return applicationError("backup", "integrity", "retained native preparation bytes changed")
+	}
+	return ctx.Err()
 }
 
 func hashPreparedFile(ctx context.Context, path string) (artifact.Identity, error) {

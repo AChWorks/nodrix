@@ -40,6 +40,7 @@ type DiskEvidence struct {
 type ProcessEvidence struct {
 	PID        int           `json:"pid"`
 	StartTicks string        `json:"start_ticks,omitempty"`
+	BootID     string        `json:"boot_id,omitempty"`
 	Executable string        `json:"executable,omitempty"`
 	State      string        `json:"state"`
 	File       *FileEvidence `json:"file,omitempty"`
@@ -143,6 +144,11 @@ func observeProcess(ctx context.Context, pid int) ProcessEvidence {
 	if err := ctx.Err(); err != nil {
 		return fail(err)
 	}
+	boot, err := nativeproc.BootID()
+	if err != nil {
+		return fail(err)
+	}
+	out.BootID = boot
 	start, err := nativeproc.Start(pid)
 	if err != nil {
 		return fail(err)

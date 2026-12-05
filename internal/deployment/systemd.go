@@ -378,7 +378,11 @@ func (s systemdService) effect(ctx context.Context, action string, expected *Pro
 		if err != nil {
 			return diagnostic.Wrap("deployment.systemd_restart_process", err)
 		}
-		if start != expected.StartTicks {
+		boot, err := nativeproc.BootID()
+		if err != nil {
+			return diagnostic.Wrap("deployment.systemd_restart_boot", err)
+		}
+		if start != expected.StartTicks || boot != expected.BootID {
 			return activationError("systemd_restart", "conflict", "process incarnation changed after restart preparation")
 		}
 	}

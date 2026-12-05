@@ -90,8 +90,29 @@ replay, explicit recovery/compatible rollback, and sibling availability.
 They also verify exact systemd command construction and native structured
 ExecStart responses through a fixture manager, including drift, ambiguity,
 pending jobs, accounts and process-incarnation evidence. Live procfs
-invocation/credential checks are not mocked. These are not actual installed
-systemd restarts or NODRIX-specific self-update/reconnect qualification.
+invocation/credential checks are not mocked. The prepared-state replay
+tests cover interruption before/after selector publication, stopped
+predecessor and retained backup revalidation, changed process/boot,
+already-running target and observation-only restart-intent replay.
+The private worker tests verify exact immutable worker selection,
+durable plan publication, changed plan/binding rejection, manager job
+identity and uncertain submission. An optional test uses a real existing
+unprivileged systemd user manager to run a disposable worker with literal
+argv (including spaces and dollar characters), exact plan digest and
+an independent service cgroup, then observes its transient unit
+collection. On a non-production host with an existing authorized user
+manager:
+
+```sh
+XDG_RUNTIME_DIR="/run/user/$(id -u)" NODRIX_TEST_NATIVE_USER_WORKER=1 \
+    go test -v -count=1 -run '^TestWorkerNativeUserManager$' ./internal/deployment
+```
+
+The optional test selects only the current unprivileged manager and
+fixture-owned binary/plan, never changes an installed Agent or invokes
+activation. It qualifies native manager transport and detached execution,
+not privileged installed systemd restarts or the full self-update/reconnect
+workflow. Keep actual installed-service acceptance separate.
 
 The product-local preparation primitives use exact caller-selected lengths and
 SHA256 identities and the existing private atomic no-replace directory

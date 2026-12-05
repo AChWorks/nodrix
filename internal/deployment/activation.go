@@ -70,9 +70,11 @@ type ActivationRuntime struct {
 	// state. On recovery before publication it may capture fresh material
 	// but must never overwrite or trust an old unverified backup.
 	PrepareState func(context.Context, ActivationRequest, Observation) (StatePreparation, error)
-	Stop         func(context.Context, *ProcessEvidence) error
-	Restart      func(context.Context, *ProcessEvidence) error
-	Ready        func(context.Context, int) error
+	// Recheck retained native preparation before resuming a not-yet-requested restart.
+	VerifyPreparedState func(context.Context, StatePreparation) error
+	Stop                func(context.Context, *ProcessEvidence) error
+	Restart             func(context.Context, *ProcessEvidence) error
+	Ready               func(context.Context, int) error
 }
 
 type ActivationRecord struct {
@@ -262,7 +264,7 @@ func inspectActivationProcess(ctx context.Context, path string, runtime Activati
 	if err != nil {
 		return o, err
 	}
-	if pid > 0 && (o.Running == nil || o.Running.State != "observed" || o.Running.File == nil || o.Running.StartTicks == "") {
+	if pid > 0 && (o.Running == nil || o.Running.State != "observed" || o.Running.File == nil || o.Running.StartTicks == "" || o.Running.BootID == "") {
 		return o, activationError("process", "unknown", "exact main process identity unavailable")
 	}
 	again, err := runtime.MainPID(ctx)
@@ -279,7 +281,7 @@ func sameActivationProcess(a, b *ProcessEvidence) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
 	}
-	return a.PID == b.PID && a.StartTicks == b.StartTicks && a.File != nil && b.File != nil && *a.File == *b.File
+	return a.PID == b.PID && a.StartTicks == b.StartTicks && a.BootID != "" && a.BootID == b.BootID && a.File != nil && b.File != nil && *a.File == *b.File
 }
 
 func exactActivated(o Observation, target artifact.Identity) bool {
@@ -324,8 +326,11 @@ func (s VersionStore) Activate(ctx context.Context, p ActivationRequest, runtime
 		if record.Phase == "verified" {
 			return record, nil
 		}
-		if record.Phase == "preparing" {
+		switch record.Phase {
+		case "preparing":
 			return s.prepareActivationState(ctx, root, name, record, executable, runtime)
+		case "prepared":
+			return s.resumePreparedActivation(ctx, root, name, record, executable, runtime)
 		}
 		return s.finishActivation(ctx, root, name, record, executable, runtime)
 	}
@@ -398,7 +403,7 @@ func (s VersionStore) Activate(ctx context.Context, p ActivationRequest, runtime
 		}
 		return out, nil
 	}
-	return s.applyPreparedActivation(ctx, root, name, record, executable, before.Running, runtime)
+	return s.applyPreparedActivation(ctx, root, name, record, executable, p.Previous.SHA256, before.Running, runtime)
 }
 
 // Reconciliation of preparation never repeats a possibly invoked Stop.
@@ -458,12 +463,67 @@ func (s VersionStore) prepareActivationState(ctx context.Context, root *os.Root,
 	if err = writeActivation(ctx, root, name, record, false); err != nil {
 		return record, err
 	}
-	return s.applyPreparedActivation(ctx, root, name, record, executable, after.Running, runtime)
+	return s.applyPreparedActivation(ctx, root, name, record, executable, p.Previous.SHA256, after.Running, runtime)
 }
 
-func (s VersionStore) applyPreparedActivation(ctx context.Context, root *os.Root, name string, record ActivationRecord, executable string, expected *ProcessEvidence, runtime ActivationRuntime) (ActivationRecord, error) {
+// A durable prepared record has not yet published any restart intent.
+// Resume only the selected predecessor/target and unchanged process. Once
+// restart intent exists, the separate finish path remains observation-only.
+func (s VersionStore) resumePreparedActivation(ctx context.Context, root *os.Root, name string, record ActivationRecord, executable string, runtime ActivationRuntime) (ActivationRecord, error) {
 	p := record.Request
-	selection, err := s.selectLocked(ctx, root, p.Role, p.Previous.SHA256, p.Target)
+	selected, err := readSelection(root, p.Role)
+	if err != nil {
+		return record, err
+	}
+	if selected != p.Previous.SHA256 && selected != p.Target.SHA256 {
+		return record, activationError("reconcile", "conflict", "selection changed outside the prepared activation")
+	}
+	if err = inspectVersion(ctx, root, p.Target); err != nil {
+		return record, err
+	}
+	before, err := inspectActivationProcess(ctx, executable, runtime)
+	if err != nil {
+		return record, err
+	}
+	if selected == p.Target.SHA256 && exactActivated(before, p.Target) {
+		return s.finishActivation(ctx, root, name, record, executable, runtime)
+	}
+	expected := record.PreviousProcess
+	if p.Quiesce {
+		expected = nil
+	}
+	if !sameActivationProcess(expected, before.Running) {
+		return record, activationError("reconcile", "conflict", "prepared predecessor process changed; inspect before further effects")
+	}
+	if runtime.Preflight == nil || runtime.Restart == nil {
+		return record, activationError("request", "validation", "selected local preparation and activation functions required")
+	}
+	if validVersion(p.Previous) {
+		if err = inspectVersion(ctx, root, p.Previous); err != nil {
+			return record, err
+		}
+	}
+	if err = runtime.Preflight(ctx, p, before); err != nil {
+		return record, diagnostic.Wrap("deployment.activation_preflight", err)
+	}
+	if record.Backup != nil && runtime.VerifyPreparedState != nil {
+		if err = runtime.VerifyPreparedState(ctx, *record.Backup); err != nil {
+			return record, diagnostic.Wrap("deployment.activation_prepared_backup", err)
+		}
+	}
+	after, err := inspectActivationProcess(ctx, executable, runtime)
+	if err != nil {
+		return record, err
+	}
+	if !sameActivationProcess(before.Running, after.Running) {
+		return record, activationError("reconcile", "conflict", "service changed during prepared replay")
+	}
+	return s.applyPreparedActivation(ctx, root, name, record, executable, selected, after.Running, runtime)
+}
+
+func (s VersionStore) applyPreparedActivation(ctx context.Context, root *os.Root, name string, record ActivationRecord, executable, selected string, expected *ProcessEvidence, runtime ActivationRuntime) (ActivationRecord, error) {
+	p := record.Request
+	selection, err := s.selectLocked(ctx, root, p.Role, selected, p.Target)
 	if err != nil || !selection.Durable {
 		return record, errors.Join(err, activationError("selection", "unknown", "durable target selection not established"))
 	}

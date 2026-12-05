@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/AChWorks/nodrix/internal/recovery"
 )
 
 func TestApplicationPeerReadinessAndAuthorization(t *testing.T) {
@@ -115,5 +116,54 @@ func TestApplicationConfigGenerationAndPreparedDirectory(t *testing.T) {
 	}
 	if _, err = f.store.BindApplicationPreparation(f.ctx, r, ApplicationPreparation{BackupDirectory: foreign}); err == nil {
 		t.Fatal("foreign-writable recovery directory accepted")
+	}
+}
+
+func TestApplicationRechecksRetainedNativePreparation(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	a := applicationPreparation{role: ControllerRole, uid: uint32(os.Getuid()), selection: ApplicationPreparation{BackupDirectory: dir}}
+	path := filepath.Join(dir, "controller.zip")
+	file(t, path, []byte("retained fixture archive"))
+	id, err := hashPreparedFile(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := StatePreparation{Kind: "controller_archive", Path: path, Identity: id}
+	if err = a.verifyPreparedState(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	file(t, path, []byte("different archive bytes"))
+	if err = a.verifyPreparedState(ctx, s); err == nil {
+		t.Fatal("changed archive accepted")
+	}
+	a.role = AgentRole
+	a.config.Node = "node-a"
+	a.config.Epoch = "epoch-a"
+	path = filepath.Join(dir, "agent")
+	if err = os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	journal := []byte("selected journal bytes")
+	member := filepath.Join(path, recovery.AgentJournalMember)
+	file(t, member, journal)
+	identity := versionBytes(journal)
+	m := recovery.AgentStateManifest{Version: 1, Node: a.config.Node, Epoch: a.config.Epoch, StartedAt: time.Now().UTC(), FinishedAt: time.Now().UTC(), Components: []recovery.AgentStateComponent{{Component: recovery.Component{Name: recovery.AgentJournalMember, Bytes: uint64(identity.Bytes), SHA256: identity.SHA256}, SchemaVersion: 2}}}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file(t, filepath.Join(path, recovery.AgentStateManifestMember), raw)
+	id, err = hashAgentPreparation(ctx, path, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = StatePreparation{Kind: "agent_state", Path: path, Identity: id}
+	if err = a.verifyPreparedState(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	file(t, member, []byte("different journal bytes"))
+	if err = a.verifyPreparedState(ctx, s); err == nil {
+		t.Fatal("changed journal member accepted")
 	}
 }

@@ -1,14 +1,19 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"io"
+	"os"
+	"path/filepath"
 
 	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/deployment"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
 // Private native one-shot input. A trusted local owner selects the existing
@@ -24,27 +29,107 @@ type localDeploymentPlan struct {
 	ExpectedRunning artifact.Identity                 `json:"expected_running,omitzero"`
 	Preparation     deployment.ApplicationPreparation `json:"preparation"`
 	Quiesce         bool                              `json:"quiesce,omitempty"`
+	ExpectedRequest *deployment.ActivationRequest     `json:"expected_request,omitempty"`
 }
 
-func executeLocalDeployment(ctx context.Context, p localDeploymentPlan) (deployment.ActivationRecord, error) {
+func bindLocalDeployment(ctx context.Context, p localDeploymentPlan) (deployment.VersionStore, deployment.ActivationRuntime, deployment.ActivationRequest, error) {
 	store, err := deployment.OpenVersionStore(ctx, p.Store)
 	if err != nil {
-		return deployment.ActivationRecord{}, err
+		return store, deployment.ActivationRuntime{}, deployment.ActivationRequest{}, err
 	}
 	runtime, err := store.BindSystemdRuntime(p.Binding, nil, nil)
 	if err != nil {
-		return deployment.ActivationRecord{}, err
+		return store, runtime, deployment.ActivationRequest{}, err
 	}
 	runtime, err = store.BindApplicationPreparation(ctx, runtime, p.Preparation)
 	if err != nil {
-		return deployment.ActivationRecord{}, err
+		return store, runtime, deployment.ActivationRequest{}, err
 	}
 	request := deployment.ActivationRequest{
 		ID: p.Operation, Role: p.Binding.Role, Service: runtime.Service,
 		Previous: p.Previous, Target: p.Target, ExpectedRunning: p.ExpectedRunning,
 		Preparation: runtime.Preparation, Quiesce: p.Quiesce,
 	}
+	if p.ExpectedRequest != nil && *p.ExpectedRequest != request {
+		return store, runtime, request, diagnostic.Known("deployment.worker.binding", "conflict", errors.New("scheduled activation binding changed; inspect the selected service and configuration"))
+	}
+	return store, runtime, request, nil
+}
+
+func executeLocalDeployment(ctx context.Context, p localDeploymentPlan) (deployment.ActivationRecord, error) {
+	store, runtime, request, err := bindLocalDeployment(ctx, p)
+	if err != nil {
+		return deployment.ActivationRecord{}, err
+	}
 	return store.Activate(ctx, request, runtime)
+}
+
+// Prepare the exact native binding at scheduling time, without performing
+// the activation. The independently started worker recomputes it and must
+// match the protected scheduled request before any native effect.
+func scheduleLocalDeployment(ctx context.Context, p localDeploymentPlan, worker artifact.Identity, out io.Writer) error {
+	store, _, request, err := bindLocalDeployment(ctx, p)
+	if err != nil {
+		return err
+	}
+	if record, e := store.ActivationStatus(ctx, p.Operation); e == nil {
+		if record.Request != request {
+			return diagnostic.Known("deployment.worker.operation", "conflict", errors.New("operation belongs to a different activation"))
+		}
+		if record.Phase == "verified" {
+			return emitRecovery(out, record)
+		}
+	} else if !errors.Is(e, os.ErrNotExist) {
+		return e
+	}
+	if _, err = store.VerifiedExecutable(ctx, p.Target); err != nil {
+		return err
+	}
+	p.ExpectedRequest = &request
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	submitted, err := store.ScheduleWorker(ctx, p.Operation, worker, raw, p.Binding.Busctl)
+	if submitted.Unit != "" {
+		return errors.Join(err, emitRecovery(out, submitted))
+	}
+	return err
+}
+
+func readLocalDeploymentPlan(path, digest string) (p localDeploymentPlan, err error) {
+	if digest == "" {
+		err = readSelectedConfig(path, &p)
+		return
+	}
+	// Scheduled native argv binds the exact bytes of the local snapshot.
+	// Decode that same opened file, not a second lookup of mutable input.
+	if !protocol.ValidDigest(digest) {
+		return p, errors.New("exact scheduled plan digest required")
+	}
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return p, err
+	}
+	f, err := openConfig(absolute)
+	if err != nil {
+		return p, err
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(f)
+	if err != nil {
+		return p, err
+	}
+	if protocol.Digest(raw) != digest {
+		return p, diagnostic.Known("deployment.worker.plan", "integrity", errors.New("scheduled deployment plan differs from admitted bytes"))
+	}
+	if err = decodeConfig(bytes.NewReader(raw), &p); err != nil {
+		return p, err
+	}
+	if p.ExpectedRequest == nil {
+		return p, errors.New("scheduled deployment plan lacks its admitted request")
+	}
+	return p, nil
 }
 
 func runDeploymentWorker(ctx context.Context, args []string, out io.Writer) error {
@@ -53,10 +138,14 @@ func runDeploymentWorker(ctx context.Context, args []string, out io.Writer) erro
 	plan := f.String("plan", "", "")
 	storePath := f.String("store", "", "")
 	status := f.String("status", "", "")
+	schedule := f.Bool("schedule", false, "")
+	workerSHA := f.String("worker-sha256", "", "")
+	workerBytes := f.Int64("worker-bytes", 0, "")
+	planSHA := f.String("plan-sha256", "", "")
 	if err := f.Parse(args); err != nil || f.NArg() != 0 {
 		return diagnostic.Known("deployment.worker.arguments", "validation", errors.New("select one local plan or a store and operation identity"))
 	}
-	if *status != "" && *storePath != "" && *plan == "" {
+	if *status != "" && *storePath != "" && *plan == "" && !*schedule && *workerSHA == "" && *workerBytes == 0 && *planSHA == "" {
 		store, err := deployment.OpenVersionStore(ctx, *storePath)
 		if err != nil {
 			return err
@@ -70,9 +159,16 @@ func runDeploymentWorker(ctx context.Context, args []string, out io.Writer) erro
 	if *plan == "" || *status != "" || *storePath != "" {
 		return diagnostic.Known("deployment.worker.arguments", "validation", errors.New("select one protected local deployment plan"))
 	}
-	var p localDeploymentPlan
-	if err := readSelectedConfig(*plan, &p); err != nil {
+	if (*schedule && (*planSHA != "" || !protocol.ValidDigest(*workerSHA) || *workerBytes <= 0)) ||
+		(!*schedule && (*workerSHA != "" || *workerBytes != 0)) {
+		return diagnostic.Known("deployment.worker.arguments", "validation", errors.New("select the exact installed worker for scheduling, or the admitted plan for execution"))
+	}
+	p, err := readLocalDeploymentPlan(*plan, *planSHA)
+	if err != nil {
 		return err
+	}
+	if *schedule {
+		return scheduleLocalDeployment(ctx, p, artifact.Identity{SHA256: *workerSHA, Bytes: *workerBytes}, out)
 	}
 	record, err := executeLocalDeployment(ctx, p)
 	if record.Request.ID != "" {

@@ -36,3 +36,17 @@ func parseStart(raw string) (string, error) {
 	}
 	return f[19], nil
 }
+
+// BootID scopes process start ticks to the actual running kernel boot.
+// A historical PID/tick pair is not a process incarnation across reboot.
+func BootID() (string, error) {
+	raw, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return "", err
+	}
+	id := strings.TrimSpace(string(raw))
+	if id == "" {
+		return "", errors.New("kernel boot identity unavailable")
+	}
+	return id, nil
+}

@@ -464,3 +464,143 @@ func TestActivationUnknownStopDoesNotCaptureOrRepeat(t *testing.T) {
 		f.selected(t, AgentRole, f.old)
 	}
 }
+
+// Reopen the durable record at the exact crash boundary before either the
+// selector or native restart intent is published. Once intent is durable,
+// existing tests cover observing rather than repeating an uncertain effect.
+func TestActivationPreparedReplayBeforeRestart(t *testing.T) {
+	for _, switched := range []bool{false, true} {
+		t.Run(map[bool]string{false: "before_selection", true: "after_selection"}[switched], func(t *testing.T) {
+			f := newActivationFixture(t)
+			p := f.request("prepared-interruption")
+			old, err := inspectActivationProcess(f.ctx, f.runtime.Executable, f.runtime)
+			if err != nil {
+				t.Fatal(err)
+			}
+			root, err := f.store.open(f.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			record := ActivationRecord{Request: p, Phase: "prepared", PreparedAt: time.Now().UTC(), PreviousProcess: old.Running}
+			err = writeActivation(f.ctx, root, activationName(p), record, true)
+			root.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if switched {
+				if _, err = f.store.Select(f.ctx, AgentRole, f.old.SHA256, f.target); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reopened, err := OpenVersionStore(f.ctx, f.store.directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := reopened.Activate(f.ctx, p, f.runtime)
+			if err != nil || got.Phase != "verified" || f.restarts != 1 {
+				t.Fatalf("prepared replay: phase=%s restarts=%d err=%v", got.Phase, f.restarts, err)
+			}
+			f.selected(t, AgentRole, f.target)
+			again, err := reopened.Activate(f.ctx, p, f.runtime)
+			if err != nil || !reflect.DeepEqual(got, again) || f.restarts != 1 {
+				t.Fatal("repeated restart", err)
+			}
+		})
+	}
+}
+
+func TestActivationPreparedReplayChecksProcessAndRetainedBackup(t *testing.T) {
+	for _, mode := range []string{"changed_boot", "changed_process", "changed_backup", "stopped_with_backup", "already_running_target"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newActivationFixture(t)
+			p := f.request("prepared-" + mode)
+			before, err := inspectActivationProcess(f.ctx, f.runtime.Executable, f.runtime)
+			if err != nil {
+				t.Fatal(err)
+			}
+			record := ActivationRecord{Request: p, Phase: "prepared", PreparedAt: time.Now().UTC(), PreviousProcess: before.Running}
+			checks := 0
+			switch mode {
+			case "changed_boot":
+				record.PreviousProcess.BootID = "other-boot"
+			case "changed_process":
+				f.agent.stop()
+				if err = f.agent.start(f.ctx, f.runtime.Executable); err != nil {
+					t.Fatal(err)
+				}
+				if err = f.agent.ready(f.ctx, f.agent.cmd.Process.Pid); err != nil {
+					t.Fatal(err)
+				}
+			case "changed_backup", "stopped_with_backup":
+				p.Quiesce = true
+				p.Preparation = versionBytes([]byte("bound-native-backup")).SHA256
+				f.runtime.Preparation = p.Preparation
+				record.Request = p
+				record.StopRequested = true
+				record.Backup = &StatePreparation{Kind: "fixture-state", Path: filepath.Join(f.store.directory, "backup"), Identity: versionBytes([]byte("retained"))}
+				f.agent.stop()
+				f.runtime.Preflight = func(context.Context, ActivationRequest, Observation) error { return nil }
+				f.runtime.VerifyPreparedState = func(_ context.Context, b StatePreparation) error {
+					checks++
+					if b != *record.Backup {
+						t.Fatal("changed retained selection")
+					}
+					if mode == "changed_backup" {
+						return errors.New("retained backup changed")
+					}
+					return nil
+				}
+				f.runtime.Restart = func(ctx context.Context, expected *ProcessEvidence) error {
+					f.restarts++
+					if expected != nil {
+						t.Fatal("expected stopped predecessor")
+					}
+					if err := f.agent.start(ctx, f.runtime.Executable); err != nil {
+						return err
+					}
+					return f.agent.ready(ctx, f.agent.cmd.Process.Pid)
+				}
+			case "already_running_target":
+				if _, err = f.store.Select(f.ctx, AgentRole, f.old.SHA256, f.target); err != nil {
+					t.Fatal(err)
+				}
+				f.agent.stop()
+				if err = f.agent.start(f.ctx, f.runtime.Executable); err != nil {
+					t.Fatal(err)
+				}
+				if err = f.agent.ready(f.ctx, f.agent.cmd.Process.Pid); err != nil {
+					t.Fatal(err)
+				}
+			}
+			root, err := f.store.open(f.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = writeActivation(f.ctx, root, activationName(p), record, true)
+			root.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := f.store.Activate(f.ctx, p, f.runtime)
+			switch mode {
+			case "stopped_with_backup", "already_running_target":
+				want := 0
+				if mode == "stopped_with_backup" {
+					want = 1
+				}
+				if err != nil || got.Phase != "verified" || f.restarts != want || checks != want {
+					t.Fatal(got.Phase, err, f.restarts, checks)
+				}
+				f.selected(t, AgentRole, f.target)
+			default:
+				if err == nil || got.Phase != "prepared" || f.restarts != 0 {
+					t.Fatal(got.Phase, err, f.restarts)
+				}
+				if mode == "changed_backup" && checks != 1 {
+					t.Fatal("missing backup verification")
+				}
+				f.selected(t, AgentRole, f.old)
+			}
+		})
+	}
+}

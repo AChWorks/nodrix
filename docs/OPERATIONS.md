@@ -163,7 +163,13 @@ receipt requires the selected immutable executable to be the actual
 running executable, positive application-specific readiness and a
 consistent process incarnation after readiness. It is historical evidence,
 not a substitute for current health. Replaying an uncertain operation
-observes and reconciles it without blindly repeating a restart. An explicit
+observes and reconciles it without blindly repeating a restart. A durable
+`prepared` record without restart intent can continue from either the
+admitted predecessor selector or its already-published target, provided
+the expected process (or explicitly stopped state), configuration and
+retained native backup still verify. Process start ticks are scoped to
+the kernel boot; historical records remain readable, but a live
+predecessor without boot identity cannot establish the same incarnation. An explicit
 new operation may select the observed running predecessor separately from
 the on-disk selector, or restore a compatible known-good selector; no
 restart is needed if the selected target is already the verified ready
@@ -186,8 +192,21 @@ delivery, which can be delayed by a partition. No default success callback,
 new local grant, or automatic rollback is supplied. The private one-shot
 deployment worker consumes a protected locally selected plan, emits the
 durable result (including unresolved outcomes), and supports independent
-historical operation lookup. Scheduling the worker outside an updating
-Agent's service and qualifying installed self-update remain subsequent work.
+historical operation lookup. For an explicitly selected local update plan,
+the private scheduling consumer publishes the exact protected plan and
+worker identity before submitting a separately named transient one-shot
+service to the existing native systemd manager. The worker executable is
+the verified immutable version-store member, not a mutable role selector.
+The native request retains the local invoking account, literal argv and
+exact plan digest; the worker rechecks the selected application/config
+binding before effects. Manager admission and its job ID are not an
+activation receipt. The existing activation record owns progress and
+reconciliation; a lost submission response requires observation of the
+exact unit and operation. A repeat selection reuses the exact plan rather
+than replacing it. No remote command admission, new grant, shell,
+automatic restart loop, or environment secret transfer is introduced.
+Actual privileged installed self-update and Controller reconnect remain
+separate acceptance requirements.
 
 The concrete systemd adapter binds an explicitly admitted canonical
 existing unit to the exact effective unit bytes (including drop-ins),
@@ -211,7 +230,7 @@ contract, not yet an operator installer or public update interface. Follow the
 No product signing-key enrollment or expiry gate is required. Published
 release/source configuration and installed restricted-origin acquisition,
 actual installed service-manager activation, installed application-specific
-preflight/reconnect, interrupted self-update, recovery, and independent
+preflight/reconnect, privileged installed self-update, recovery, and independent
 Controller/Agent/engine lifecycle still need qualification.
 See the
 [artifact lifecycle process fixture](../validation/stage-b/README.md).
