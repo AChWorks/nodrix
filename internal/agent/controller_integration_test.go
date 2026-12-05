@@ -308,6 +308,9 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 	t.Run("alternate_management_paths", func(t *testing.T) {
 		testAlternateManagementPaths(t, ctx, s, pool, serverCert, issue(t, 101, x509.ExtKeyUsageClientAuth))
 	})
+	t.Run("remote_update", func(t *testing.T) {
+		testRemoteUpdatePostgresTLS(t, ctx, s, server.URL, pool, issue(t, 121, x509.ExtKeyUsageClientAuth), issue(t, 122, x509.ExtKeyUsageClientAuth))
+	})
 	t.Run("multi_node_fault_matrix", func(t *testing.T) {
 		testMultiNodeFaultMatrix(t, ctx, s, server.URL, pool, now, issue, serverCert, caDER)
 	})

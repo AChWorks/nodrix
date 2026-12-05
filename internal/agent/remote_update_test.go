@@ -1,0 +1,211 @@
+package agent
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/artifact"
+	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+func updateSelection(id, node string) protocol.AgentUpdateSelection {
+	return protocol.AgentUpdateSelection{ID: id, Node: node, Release: "fixture-v2", OS: "linux", Arch: "amd64", Artifact: artifact.Identity{Bytes: 123, SHA256: protocol.Digest([]byte("fixture-v2"))}, Source: "fixture"}
+}
+
+func TestRemoteUpdateAdmissionRestart(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "journal.db")
+	reopen := func() *Journal {
+		j, err := Open(ctx, path, "node-a", "epoch-a", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j
+	}
+	req := protocol.AgentUpdateRequest{AgentUpdateSelection: updateSelection("update-a", "node-a"), Version: protocol.Version, Epoch: "epoch-a", Actor: "fixture"}
+	store := filepath.Join(dir, "original")
+	digest := protocol.Digest([]byte("plan"))
+	j := reopen()
+	first, err := j.AdmitUpdate(ctx, req, store, digest)
+	if err != nil || !first {
+		t.Fatal(first, err)
+	}
+	rejected := req
+	rejected.ID = "rejected"
+	if err = j.RejectUpdate(ctx, rejected, "source_unavailable"); err != nil {
+		t.Fatal(err)
+	}
+	j.Close()
+	j = reopen()
+	defer j.Close()
+	if first, err = j.AdmitUpdate(ctx, req, store, digest); err != nil || first {
+		t.Fatal(first, err)
+	}
+	if a, found, err := j.UpdateAdmission(ctx, req); err != nil || !found || a.Store != store || a.PlanSHA256 != digest {
+		t.Fatal(a, found, err)
+	}
+	if _, err = j.AdmitUpdate(ctx, req, filepath.Join(dir, "other"), digest); err == nil {
+		t.Fatal("changed store accepted")
+	}
+	changed := req
+	changed.Source = "other"
+	if _, _, err = j.UpdateAdmission(ctx, changed); err == nil {
+		t.Fatal("changed request accepted")
+	}
+	changed = req
+	changed.Epoch = "other"
+	if _, err = j.AdmitUpdate(ctx, changed, store, digest); err == nil {
+		t.Fatal("foreign epoch accepted")
+	}
+	if a, found, err := j.UpdateAdmission(ctx, rejected); err != nil || !found || a.Failure != "source_unavailable" {
+		t.Fatal(a, found, err)
+	}
+	if _, err = j.AdmitUpdate(ctx, rejected, store, digest); err == nil {
+		t.Fatal("rejected request became executable")
+	}
+}
+
+func testRemoteUpdatePostgresTLS(t *testing.T, ctx context.Context, s *controller.Store, url string, pool *x509.CertPool, certA, certB tls.Certificate) {
+	newNode := func(node string, cert tls.Certificate) *Syncer {
+		dir := t.TempDir()
+		join := "fixture-" + node
+		reg := protocol.NodeRegistration{Node: node, CertificateSHA256: protocol.Digest(cert.Certificate[0]), JoinSHA256: protocol.Digest([]byte(join)), ExpiresAt: time.Now().Add(time.Hour).Format(time.RFC3339)}
+		if err := s.Register(ctx, reg); err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(dir, "join")
+		if err := os.WriteFile(file, []byte(join), 0600); err != nil {
+			t.Fatal(err)
+		}
+		j, err := Open(ctx, filepath.Join(dir, "journal.db"), node, "epoch-a", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(j.Close)
+		c, err := NewSyncer(j, SyncConfig{URL: url, JoinFile: file, RequestTimeout: 5 * time.Second, PollInterval: time.Millisecond, EffectTimeout: 5 * time.Second, Parallelism: 1, TLS: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool, Certificates: []tls.Certificate{cert}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(c.client.CloseIdleConnections)
+		if err = c.session(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	a, b := newNode("update-a", certA), newNode("update-b", certB)
+	sel := updateSelection("remote-update-first", a.j.node)
+	st, err := s.EnqueueAgentUpdate(ctx, sel, "fixture")
+	if err != nil || st.State != "queued" {
+		t.Fatal(st, err)
+	}
+	req := st.Request
+	if replay, e := s.EnqueueAgentUpdate(ctx, sel, "fixture"); e != nil || replay.Request != req {
+		t.Fatal(replay, e)
+	}
+	changed := sel
+	changed.Source = "other"
+	if _, e := s.EnqueueAgentUpdate(ctx, changed, "fixture"); !errors.Is(e, controller.ErrConflict) {
+		t.Fatal(e)
+	}
+	second := sel
+	second.ID = "remote-update-second"
+	if _, err = s.EnqueueAgentUpdate(ctx, second, "fixture"); err != nil {
+		t.Fatal(err)
+	}
+	other := updateSelection("remote-update-other", b.j.node)
+	if _, err = s.EnqueueAgentUpdate(ctx, other, "fixture"); err != nil {
+		t.Fatal(err)
+	}
+	poll := func(c *Syncer, capable bool) *protocol.AgentUpdateRequest {
+		t.Helper()
+		var r protocol.PollResult
+		if err := c.request(ctx, "POST", "/v1/poll", protocol.PollRequest{Version: protocol.Version, Node: c.j.node, Epoch: "epoch-a", ConfiguredAdapters: []string{}, AgentUpdate: capable}, &r); err != nil {
+			t.Fatal(err)
+		}
+		return r.AgentUpdate
+	}
+	exchange := func(c *Syncer, report protocol.AgentUpdateReport, runtime *protocol.AgentRuntimeIdentity) error {
+		return c.request(ctx, "POST", "/v1/agent-updates/exchange", protocol.AgentUpdateExchange{Version: protocol.Version, Node: c.j.node, Epoch: "epoch-a", Report: &report, Runtime: runtime}, nil)
+	}
+	report := protocol.AgentUpdateReport{Operation: sel.ID, Fingerprint: req.Fingerprint(), Phase: protocol.UpdateUnconfirmed}
+	if err = exchange(a, report, nil); err == nil {
+		t.Fatal("undispatched report accepted")
+	}
+	if got := poll(a, false); got != nil {
+		t.Fatal("legacy poll got update", got)
+	}
+	if got := poll(a, true); got == nil || *got != req {
+		t.Fatal(got)
+	}
+	if got := poll(a, true); got == nil || *got != req {
+		t.Fatal("lost dispatch reply", got)
+	}
+	if got := poll(b, true); got == nil || got.ID != other.ID {
+		t.Fatal("sibling blocked", got)
+	}
+	if err = exchange(b, report, nil); err == nil {
+		t.Fatal("foreign node report accepted")
+	}
+	forged := report
+	forged.Fingerprint = protocol.Digest([]byte("foreign"))
+	if err = exchange(a, forged, nil); err == nil {
+		t.Fatal("forged request accepted")
+	}
+	if err = exchange(a, report, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := poll(a, true); got == nil || *got != req {
+		t.Fatal("pending operation overtaken", got)
+	}
+	runtime := protocol.AgentRuntimeIdentity{Artifact: sel.Artifact, OS: sel.OS, Arch: sel.Arch, PID: 100, BootID: "fixture-boot", StartTicks: "123"}
+	report.Phase = protocol.UpdateActivated
+	report.Activated = &runtime
+	wrong := runtime
+	wrong.Artifact.SHA256 = protocol.Digest([]byte("different"))
+	if err = exchange(a, report, &wrong); err != nil {
+		t.Fatal(err)
+	}
+	status := func(id, state string) controller.AgentUpdateStatus {
+		t.Helper()
+		got, e := s.AgentUpdate(ctx, id)
+		if e != nil || got.State != state {
+			t.Fatal(got, e, "want", state)
+		}
+		return got
+	}
+	status(sel.ID, "activated_waiting_reconnect")
+	next := runtime
+	next.PID = 101
+	next.StartTicks = "124"
+	if err = exchange(a, report, &next); err != nil {
+		t.Fatal(err)
+	}
+	done := status(sel.ID, "verified")
+	if done.ReconnectKind != "subsequent_incarnation" || done.Reconnect == nil || *done.Reconnect != next {
+		t.Fatal(done)
+	}
+	if err = exchange(a, report, &runtime); err != nil {
+		t.Fatal("lost terminal reply", err)
+	}
+	if got := status(sel.ID, "verified"); got.ReconnectKind != done.ReconnectKind || *got.Reconnect != next {
+		t.Fatal("terminal result rewritten", got)
+	}
+	if got := poll(a, true); got == nil || got.ID != second.ID {
+		t.Fatal("next request blocked", got)
+	}
+	if err = s.Revoke(ctx, a.j.node); err != nil {
+		t.Fatal(err)
+	}
+	if err = exchange(a, report, &runtime); err == nil {
+		t.Fatal("revoked node report accepted")
+	}
+	t.Log("REMOTE_UPDATE_POSTGRES_MTLS_PASS: negotiated dispatch, exact replay/conflict, node isolation, pending ordering, activation and matching reconnect, immutable terminal evidence, revocation")
+}

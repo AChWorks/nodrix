@@ -105,6 +105,18 @@ func journalOfflineDefinition(ctx context.Context, tx *sql.Tx, version int) (str
 	if journalSchemaBound(version) {
 		definition += writerBindingSchema
 	}
+	// An older journal can legitimately lack the optional remote-update
+	// metadata. A present object must have the canonical structure.
+	var updateKind string
+	updateErr := tx.QueryRowContext(ctx, "SELECT type FROM sqlite_schema WHERE name='agent_update_admissions' COLLATE NOCASE").Scan(&updateKind)
+	if updateErr == nil {
+		if updateKind != "table" {
+			return "", diagnostic.Known("agent.recovery.update_metadata", "validation", errors.New("remote update metadata object is not a table"))
+		}
+		definition += updateSchema
+	} else if !errors.Is(updateErr, sql.ErrNoRows) {
+		return "", updateErr
+	}
 	var kind string
 	err := tx.QueryRowContext(ctx, "SELECT type FROM sqlite_schema WHERE name='probe_config_state' COLLATE NOCASE").Scan(&kind)
 	if errors.Is(err, sql.ErrNoRows) {

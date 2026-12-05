@@ -27,6 +27,7 @@ type SyncConfig struct {
 	URL, JoinFile                               string
 	AlternateAddresses                          []string
 	ObserveRuntime                              func(context.Context) (protocol.AgentRuntimeIdentity, error)
+	HandleUpdate                                func(context.Context, protocol.AgentUpdateRequest, protocol.AgentRuntimeIdentity) (protocol.AgentUpdateReport, error)
 	RequestTimeout, PollInterval, EffectTimeout time.Duration
 	Parallelism                                 int
 	TLS                                         *tls.Config
@@ -49,6 +50,8 @@ type Syncer struct {
 	// advertisement is not a new admission rule or a version lock.
 	telemetryCapabilities          atomic.Pointer[telemetryPeerCapabilities]
 	peerAgentRuntime               bool
+	peerAgentUpdate                bool
+	updateReady                    chan agentUpdateTicket
 	runtimeIdentity                *protocol.AgentRuntimeIdentity
 	runtimeFailure                 string
 	peerProbeControl               bool
@@ -110,7 +113,7 @@ func NewSyncer(j *Journal, c SyncConfig) (*Syncer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Syncer{j: j, c: c, client: managementClient(tr, c.RequestTimeout), alternateClients: alternates, telemetryReady: make(chan struct{}), catalogReady: make(chan probeCatalogTicket, 1)}, nil
+	return &Syncer{j: j, c: c, client: managementClient(tr, c.RequestTimeout), alternateClients: alternates, telemetryReady: make(chan struct{}), catalogReady: make(chan probeCatalogTicket, 1), updateReady: make(chan agentUpdateTicket)}, nil
 }
 
 type httpStatus int
@@ -247,6 +250,7 @@ func (s *Syncer) session(ctx context.Context) error {
 	}
 
 	s.peerAgentRuntime = v.AgentRuntime
+	s.peerAgentUpdate = v.AgentUpdate
 	s.peerProbeControl = v.ProbeControl
 	s.peerProbeCatalog = v.ProbeCatalog
 	s.peerLinkDiagnosis = v.LinkDiagnosis
@@ -347,6 +351,7 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 		ConfiguredAdapters: s.j.adapters.Configured(), ProbeControl: s.peerProbeControl && s.j.SupportsProbeControl(),
 	}
 	report.Runtime = s.runtimeReport(ctx)
+	report.AgentUpdate = s.peerAgentUpdate && s.c.HandleUpdate != nil && report.Runtime != nil
 	report.ProbeCatalog = s.peerProbeCatalog && s.j.SupportsProbeControl()
 	report.LinkDiagnosis = s.peerLinkDiagnosis
 	report.PathWorkload = s.peerPathWorkload
@@ -461,7 +466,23 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 	s.routeTransitionDeferred = deferredRoute
 	s.typedRouteCommandDeferred = deferredTypedRoute
 	wg.Wait()
-	return s.flush(ctx)
+	if err := s.flush(ctx); err != nil {
+		return err
+	}
+	// The existing authenticated poll carries the exact pending head.
+	// No separate idle network poll; slow acquisition does not block
+	// ordinary management or telemetry. Never queue stale opportunities.
+	if report.AgentUpdate && p.AgentUpdate != nil {
+		if err := s.j.checkUpdateRequest(*p.AgentUpdate); err != nil {
+			slog.WarnContext(ctx, "invalid Agent update scope", "node", s.j.node)
+		} else {
+			select {
+			case s.updateReady <- agentUpdateTicket{*p.AgentUpdate, report.Runtime.Identity, int(s.activeRoute.Load())}:
+			default:
+			}
+		}
+	}
+	return nil
 }
 
 // scheduledCycle closes network admission before starting management
@@ -501,6 +522,12 @@ func (s *Syncer) Run(ctx context.Context) {
 	catalogDone := make(chan struct{})
 	go func() { defer close(catalogDone); s.runProbeCatalog(catalogCtx) }()
 	defer func() { stopCatalog(); <-catalogDone }()
+	if s.c.HandleUpdate != nil {
+		updateCtx, stopUpdate := context.WithCancel(ctx)
+		updateDone := make(chan struct{})
+		go func() { defer close(updateDone); s.runAgentUpdates(updateCtx) }()
+		defer func() { stopUpdate(); <-updateDone }()
+	}
 	for {
 		if err := s.scheduledCycle(ctx); err != nil && ctx.Err() == nil {
 			attrs := []any{"node", s.j.node, "epoch", s.j.epoch, "error", err.Error()}

@@ -99,6 +99,36 @@ func (s *Store) Local(requestTimeout time.Duration, alerts ...AlertLocalOperatio
 	m := http.NewServeMux()
 	s.registerOperationalReads(m, requestTimeout)
 	s.registerAlertOperations(m, requestTimeout, alerts)
+	m.HandleFunc("POST /v1/agent-updates", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		defer cancel()
+		var v protocol.AgentUpdateSelection
+		if err := localapi.Decode(r, &v); err != nil {
+			s.invalid(w, r, "agent_update.decode", err, "invalid Agent update selection")
+			return
+		}
+		out, err := s.EnqueueAgentUpdate(ctx, v, localapi.Actor(ctx))
+		if err != nil {
+			s.sendError(w, r, err, identityAttrs(v.Node, "", v.ID)...)
+			return
+		}
+		localapi.JSON(w, 200, out)
+	})
+	m.HandleFunc("GET /v1/agent-updates/{id}", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		defer cancel()
+		id := r.PathValue("id")
+		v, err := s.AgentUpdate(ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			s.failure(w, r, 404, err, errors.New("unknown Agent update"), identityAttrs("", "", id)...)
+			return
+		}
+		if err != nil {
+			s.sendError(w, r, err, identityAttrs("", "", id)...)
+			return
+		}
+		localapi.JSON(w, 200, v)
+	})
 	m.HandleFunc("POST /v1/nodes/register", func(w http.ResponseWriter, r *http.Request) {
 		var v protocol.NodeRegistration
 		if e := localapi.Decode(r, &v); e != nil {
@@ -341,8 +371,28 @@ func (s *Store) Remote(requestTimeout time.Duration) http.Handler {
 	})
 	m.HandleFunc("GET /v1/session", func(w http.ResponseWriter, r *http.Request) {
 		if n, ok := auth(w, r); ok {
-			localapi.JSON(w, 200, protocol.JoinResult{Version: protocol.Version, Node: n, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true, NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true, TypedRouteAttachment: true, ResourceFeatures: protocol.ResourceFeatures(), AgentRuntime: true})
+			localapi.JSON(w, 200, protocol.JoinResult{Version: protocol.Version, Node: n, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true, NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true, TypedRouteAttachment: true, ResourceFeatures: protocol.ResourceFeatures(), AgentRuntime: true, AgentUpdate: true})
 		}
+	})
+	m.HandleFunc("POST /v1/agent-updates/exchange", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		defer cancel()
+		r = r.WithContext(ctx)
+		n, ok := auth(w, r)
+		if !ok {
+			return
+		}
+		var v protocol.AgentUpdateExchange
+		if err := localapi.Decode(r, &v); err != nil {
+			s.invalid(w, r, "agent_update.exchange_decode", err, "invalid Agent update exchange", identityAttrs(n, "", "")...)
+			return
+		}
+		out, err := s.ExchangeAgentUpdate(ctx, n, v)
+		if err != nil {
+			s.sendError(w, r, err, identityAttrs(n, "", "")...)
+			return
+		}
+		localapi.JSON(w, 200, out)
 	})
 	m.HandleFunc("POST /v1/poll", func(w http.ResponseWriter, r *http.Request) {
 		n, ok := auth(w, r)

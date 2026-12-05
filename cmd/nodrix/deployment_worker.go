@@ -21,16 +21,17 @@ import (
 // execution boundary, not a public installer, a remote effect endpoint,
 // a new grant model or the final operator UX.
 type localDeploymentPlan struct {
-	Store           string                            `json:"store"`
-	Operation       string                            `json:"operation"`
-	Binding         deployment.SystemdBinding         `json:"binding"`
-	Previous        artifact.Identity                 `json:"previous"`
-	Target          artifact.Identity                 `json:"target"`
-	ExpectedRunning artifact.Identity                 `json:"expected_running,omitzero"`
-	Preparation     deployment.ApplicationPreparation `json:"preparation"`
-	Quiesce         bool                              `json:"quiesce,omitempty"`
-	ExpectedRequest *deployment.ActivationRequest     `json:"expected_request,omitempty"`
-	OwnedUnit       *deployment.NativeUnitPlan        `json:"owned_unit,omitempty"`
+	Store               string                            `json:"store"`
+	Operation           string                            `json:"operation"`
+	Binding             deployment.SystemdBinding         `json:"binding"`
+	Previous            artifact.Identity                 `json:"previous"`
+	Target              artifact.Identity                 `json:"target"`
+	ExpectedRunning     artifact.Identity                 `json:"expected_running,omitzero"`
+	Preparation         deployment.ApplicationPreparation `json:"preparation"`
+	Quiesce             bool                              `json:"quiesce,omitempty"`
+	ExpectedRequest     *deployment.ActivationRequest     `json:"expected_request,omitempty"`
+	OwnedUnit           *deployment.NativeUnitPlan        `json:"owned_unit,omitempty"`
+	RemoteRequestSHA256 string                            `json:"remote_request_sha256,omitempty"`
 }
 
 func bindLocalDeployment(ctx context.Context, p localDeploymentPlan) (deployment.VersionStore, deployment.ActivationRuntime, deployment.ActivationRequest, error) {

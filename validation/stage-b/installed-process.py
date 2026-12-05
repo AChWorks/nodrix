@@ -218,7 +218,7 @@ def artifact_origin(payload, available):
             worker.join()
 
 
-def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, artifact_lifecycle=False, incompatible_rollback_only=False, enrollment_only=False):
+def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, artifact_lifecycle=False, incompatible_rollback_only=False, enrollment_only=False, remote_update_only=False):
     root = life.root
 
     def checked_run(*args, **kw):
@@ -504,7 +504,19 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
         def config(name, value):
             (root / f"{name}.json").write_text(json.dumps(value))
 
+        remote = None
+        if remote_update_only:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("remote_update_fixture",
+                Path(__file__).with_name("remote-update-fixture.py"))
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            remote = module.RemoteFixture(life, binary, NODES[0], checked_run)
+
         def start(name, mode, executable=baseline):
+            if remote is not None and name == NODES[0]:
+                remote.start_agent()
+                return
             if artifact_lifecycle:
                 expected = artifact_digests[executable]
                 executable = select_role(name, executable)
@@ -621,6 +633,61 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
                 return inv["enrolled"] and inv["last_seen"] and inv["configured_adapters"] == []
             wait("enrollment " + node, ready)
             wait("native history " + node, lambda: len(history(node)) >= 5)
+
+        if remote_update_only:
+            node, sibling = NODES
+            prior = life.children[node].pid
+            peer_pid = life.children[sibling].pid
+            before = inventory(sibling)["last_seen"]
+            arch = remote.profile["sources"]["accepted"]["release"]["arch"]
+            selection = {"id": "private-update", "node": node, "release": "fixture-v2",
+                         "os": "linux", "arch": arch, "artifact": remote.new, "source": "accepted"}
+            def submit(v):
+                return json.loads(checked_run(str(binary), "ops", "-socket", str(controller_socket),
+                                              "agent-update", input=json.dumps(v).encode()))
+            def status(v):
+                return json.loads(checked_run(str(binary), "ops", "-socket", str(controller_socket),
+                                              "-id", v, "agent-update-status"))
+            with remote.serve():
+                rejected = dict(selection, id="private-rejected", source="unaccepted")
+                submit(rejected)
+                wait("unaccepted local source rejected", lambda: status(rejected["id"])["state"] == "rejected")
+                assert remote.submissions == 0
+                submit(selection)
+                submit(selection)
+                wait("independent native fixture worker submitted", lambda: remote.submissions == 1, seconds=30)
+                worker = life.children["remote-update-worker"]
+                wait("fixture worker exited", lambda: worker.poll() is not None, seconds=45)
+                if remote.errors:
+                    raise RuntimeError(str(remote.errors))
+                assert remote.calls == ["stop", "restart"], (remote.calls, (root/"remote-update-worker.log").read_text())
+                assert life.children[node].pid != prior and life.children[sibling].pid == peer_pid
+                assert remote.selector.resolve() == remote.store / "versions" / remote.new["sha256"] / "nodrix"
+                def observed():
+                    r = inventory(node).get("last_runtime")
+                    return r and r["identity"]["artifact"] == remote.new
+                wait("actual target reconnect", observed)
+                # The private unprivileged fixture has no root-owned local
+                # inspect grant: running new bytes alone MUST NOT verify.
+                wait("unverified restart retained", lambda: status(selection["id"])["state"] == "restart_requested")
+                assert worker.returncode != 0
+                assert len(list(remote.backups.iterdir())) == 1
+                remote.companion.unlink()
+                stop(node)
+                start(node, "agent")
+                wait("restarted target runtime", observed)
+                time.sleep(.5)
+                assert status(selection["id"])["state"] == "restart_requested"
+                assert remote.submissions == 1 and remote.calls == ["stop", "restart"]
+                wait("sibling contact continued", lambda: inventory(sibling)["last_seen"] > before)
+                print("REMOTE_UPDATE_PROCESS_PASS", json.dumps({"previous": remote.old,
+                    "target": remote.new, "submissions": remote.submissions, "native_fixture_actions": remote.calls,
+                    "local_readiness": "denied", "controller_state": status(selection["id"])["state"],
+                    "sibling_pid_unchanged": True, "native_systemd": False}), flush=True)
+            stop(node)
+            stop(sibling)
+            stop("controller")
+            return
 
         if enrollment_only:
             node, sibling = NODES
@@ -1825,7 +1892,10 @@ def main():
                         help="qualify refusal of the actual pre-typed-state baseline and explicit known-good recovery")
     parser.add_argument("--enrollment-only", action="store_true",
                         help="qualify existing local-only Agent and fresh sibling manual enrollment, exact registration retry and offline replay")
+    parser.add_argument("--remote-update-only", action="store_true", help="qualify authenticated update, real independent worker and fixture-manager restart")
     args = parser.parse_args()
+    if args.remote_update_only and (args.upgrade_from is not None or args.path_only or args.artifact_lifecycle or args.enrollment_only):
+        parser.error("--remote-update-only is an independent current-candidate process qualification")
     if args.enrollment_only and (args.upgrade_from is not None or args.path_only or args.artifact_lifecycle or args.incompatible_rollback_only):
         parser.error("--enrollment-only is an independent current-candidate process qualification")
     if args.incompatible_rollback_only and not args.artifact_lifecycle:
@@ -1846,14 +1916,16 @@ def main():
     try:
         print(f"FIXTURE_ROOT {life.root}", flush=True)
         life.check()
-        fixture(life, args.upgrade_from, args.baseline_sha256,args.path_only,args.artifact_lifecycle,args.incompatible_rollback_only,args.enrollment_only)
+        fixture(life, args.upgrade_from, args.baseline_sha256,args.path_only,args.artifact_lifecycle,args.incompatible_rollback_only,args.enrollment_only,args.remote_update_only)
     except FixtureInterrupted as exc:
         print(str(exc), file=sys.stderr, flush=True)
     finally:
         life.close()
     if life.interrupted is not None:
         return 128 + life.interrupted
-    if args.enrollment_only:
+    if args.remote_update_only:
+        print("PASS: actual authenticated remote update and independent fixture-manager activation; denied readiness remains unverified")
+    elif args.enrollment_only:
         print("PASS: actual existing Agent manual enrollment and exact offline replay")
     elif args.incompatible_rollback_only:
         print("PASS: incompatible rollback refused, explicit compatible process recovery")

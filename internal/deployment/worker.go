@@ -57,28 +57,41 @@ func (s VersionStore) ScheduleWorker(ctx context.Context, operation string, work
 	return s.scheduleWorker(ctx, operation, worker, plan, client, nativeSystemdCommand)
 }
 
-func (s VersionStore) scheduleWorker(ctx context.Context, operation string, worker artifact.Identity, plan []byte, client string, run func(context.Context, string, ...string) ([]byte, error)) (WorkerSubmission, error) {
+// PrepareWorkerPlan publishes and verifies the exact private plan without
+// asking the service manager to run anything. The Agent binds that intent
+// to its existing journal before remote scheduling.
+func (s VersionStore) PrepareWorkerPlan(ctx context.Context, operation string, worker artifact.Identity, plan []byte) (WorkerSubmission, error) {
+	out, _, err := s.prepareWorkerPlan(ctx, operation, worker, plan)
+	return out, err
+}
+
+func (s VersionStore) prepareWorkerPlan(ctx context.Context, operation string, worker artifact.Identity, plan []byte) (WorkerSubmission, artifact.Identity, error) {
 	if !protocol.ValidID(operation) || !validVersion(worker) || len(plan) == 0 {
-		return WorkerSubmission{}, activationError("worker", "validation", "exact local operation, worker and plan required")
+		return WorkerSubmission{}, artifact.Identity{}, activationError("worker", "validation", "exact local operation, worker and plan required")
 	}
-	executable, err := s.VerifiedExecutable(ctx, worker)
-	if err != nil {
-		return WorkerSubmission{}, err
+	if _, err := s.VerifiedExecutable(ctx, worker); err != nil {
+		return WorkerSubmission{}, artifact.Identity{}, err
 	}
 	identity, err := artifact.Hash(ctx, bytes.NewReader(plan))
 	if err != nil {
-		return WorkerSubmission{}, err
+		return WorkerSubmission{}, artifact.Identity{}, err
 	}
 	unit := workerUnit(s.directory, operation)
 	dir := filepath.Join(s.directory, "."+strings.TrimSuffix(unit, ".service"))
 	out := WorkerSubmission{Operation: operation, Unit: unit, Plan: filepath.Join(dir, workerPlanFile), Worker: worker, State: "not_submitted"}
 	selection := workerPlanIdentity{Operation: operation, Worker: worker, Plan: identity}
-	if err = s.publishWorkerPlan(ctx, dir, selection, plan); err != nil {
+	_, err = s.publishWorkerPlan(ctx, dir, selection, plan)
+	return out, identity, err
+}
+
+func (s VersionStore) scheduleWorker(ctx context.Context, operation string, worker artifact.Identity, plan []byte, client string, run func(context.Context, string, ...string) ([]byte, error)) (WorkerSubmission, error) {
+	out, identity, err := s.prepareWorkerPlan(ctx, operation, worker, plan)
+	if err != nil {
 		return out, err
 	}
 	// Verify the worker again after plan publication. The protected
 	// immutable path is independent of every mutable role selector.
-	executable, err = s.VerifiedExecutable(ctx, worker)
+	executable, err := s.VerifiedExecutable(ctx, worker)
 	if err != nil {
 		return out, err
 	}
@@ -90,7 +103,7 @@ func (s VersionStore) scheduleWorker(ctx context.Context, operation string, work
 	// "fail" never replaces a pre-existing unit/job. The same operation
 	// always has the same name; retries after collection still use the
 	// original private plan and activation's own idempotence boundary.
-	raw, err := run(ctx, client, workerBusArgs(unit, executable, out.Plan, identity.SHA256, uint32(os.Geteuid()), uint32(os.Getegid()))...)
+	raw, err := run(ctx, client, workerBusArgs(out.Unit, executable, out.Plan, identity.SHA256, uint32(os.Geteuid()), uint32(os.Getegid()))...)
 	if err != nil {
 		return out, diagnostic.WithDetail("deployment.worker_submit", "unknown", "native worker admission unconfirmed; inspect the selected unit and activation operation before retrying", err)
 	}
@@ -133,10 +146,27 @@ func workerBusArgs(unit, executable, plan, digest string, uid, gid uint32) []str
 	}
 }
 
-func (s VersionStore) publishWorkerPlan(ctx context.Context, dir string, selection workerPlanIdentity, plan []byte) error {
-	_, err := os.Lstat(dir)
+// WorkerPlan reads the exact existing protected submission intent, never
+// the manager state. It contains local material and must stay local.
+func (s VersionStore) WorkerPlan(ctx context.Context, operation string) (artifact.Identity, []byte, error) {
+	if !protocol.ValidID(operation) {
+		return artifact.Identity{}, nil, activationError("worker_plan", "validation", "exact operation required")
+	}
+	dir := filepath.Join(s.directory, "."+strings.TrimSuffix(workerUnit(s.directory, operation), ".service"))
+	retained, raw, err := readWorkerPlan(ctx, dir)
+	if err != nil {
+		return artifact.Identity{}, nil, err
+	}
+	if retained.Operation != operation {
+		return artifact.Identity{}, nil, activationError("worker_plan", "conflict", "operation identity differs")
+	}
+	return retained.Worker, raw, nil
+}
+
+func (s VersionStore) publishWorkerPlan(ctx context.Context, dir string, selection workerPlanIdentity, plan []byte) (created bool, err error) {
+	_, err = os.Lstat(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		_, err = privatefs.Publish(ctx, dir, "deployment.worker_plan", ".nodrix-worker-", func(root *os.Root, _ string) error {
+		created, err = privatefs.Publish(ctx, dir, "deployment.worker_plan", ".nodrix-worker-", func(root *os.Root, _ string) error {
 			if err := privatefs.WriteFile(root, workerPlanFile, 0600, func(w io.Writer) error {
 				_, err := w.Write(plan)
 				return err
@@ -151,22 +181,48 @@ func (s VersionStore) publishWorkerPlan(ctx context.Context, dir string, selecti
 	// A concurrent exact publication may have won. Verify its contents;
 	// publication uncertainty otherwise requires explicit reconciliation.
 	if err != nil && !errors.Is(err, os.ErrExist) {
-		return err
+		return created, err
 	}
-	if err = trustedInstallDirectory(dir); err != nil {
-		return err
+	retained, raw, err := readWorkerPlan(ctx, dir)
+	if err != nil {
+		return created, err
+	}
+	if retained != selection || !bytes.Equal(raw, plan) {
+		return created, activationError("worker_plan", "conflict", "operation already has a different selected worker or plan")
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return err
+		return created, err
+	}
+	defer root.Close()
+	if err = privatefs.SyncDirectory(root, "."); err != nil {
+		return created, err
+	}
+	// Recover a possibly uncertain publication of this exact plan before
+	// asking the native manager to start a worker.
+	store, err := s.open(ctx)
+	if err != nil {
+		return created, err
+	}
+	defer store.Close()
+	return created, privatefs.SyncDirectory(store, ".")
+}
+
+func readWorkerPlan(ctx context.Context, dir string) (retained workerPlanIdentity, plan []byte, err error) {
+	if err = trustedInstallDirectory(dir); err != nil {
+		return retained, nil, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return retained, nil, err
 	}
 	defer root.Close()
 	st, err := root.Lstat(".")
 	if err != nil {
-		return err
+		return retained, nil, err
 	}
 	if !safeStoreEntry(st, true) || st.Mode().Perm() != 0700 {
-		return activationError("worker_plan", "integrity", "foreign worker plan directory")
+		return retained, nil, activationError("worker_plan", "integrity", "foreign worker plan directory")
 	}
 	read := func(name string) ([]byte, error) {
 		f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
@@ -193,31 +249,25 @@ func (s VersionStore) publishWorkerPlan(ctx context.Context, dir string, selecti
 	}
 	raw, err := read(workerIdentityFile)
 	if err != nil {
-		return err
+		return retained, nil, err
 	}
-	var retained workerPlanIdentity
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
 	var extra json.RawMessage
-	if d.Decode(&retained) != nil || d.Decode(&extra) != io.EOF || retained != selection {
-		return activationError("worker_plan", "conflict", "operation already has a different selected worker or plan")
+	if d.Decode(&retained) != nil || d.Decode(&extra) != io.EOF || !protocol.ValidID(retained.Operation) ||
+		!validVersion(retained.Worker) || !validVersion(retained.Plan) {
+		return retained, nil, activationError("worker_plan", "integrity", "invalid retained worker plan identity")
 	}
-	raw, err = read(workerPlanFile)
+	plan, err = read(workerPlanFile)
 	if err != nil {
-		return err
+		return retained, nil, err
 	}
-	if !bytes.Equal(raw, plan) {
-		return activationError("worker_plan", "integrity", "retained worker plan differs")
-	}
-	if err = privatefs.SyncDirectory(root, "."); err != nil {
-		return err
-	}
-	// Recover a possibly uncertain publication of this exact plan before
-	// asking the native manager to start a worker.
-	store, err := s.open(ctx)
+	identity, err := artifact.Hash(ctx, bytes.NewReader(plan))
 	if err != nil {
-		return err
+		return retained, nil, err
 	}
-	defer store.Close()
-	return privatefs.SyncDirectory(store, ".")
+	if identity != retained.Plan {
+		return retained, nil, activationError("worker_plan", "integrity", "retained worker plan differs")
+	}
+	return retained, plan, nil
 }

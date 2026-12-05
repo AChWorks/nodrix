@@ -1147,3 +1147,22 @@ connected to the handshake peer. Compare direct and proxied tests, source-port
 stability, native RTT, and clock-offset evidence. This is not a throughput,
 loss-rate SLA, or a claim that all connected UDP applications are supported.
 Historical Backhaul evidence and unresolved qualifications belong in Issue #69.
+
+
+### Single-node Remote Update (private process qualification)
+
+Run `python3 -B validation/stage-b/installed-process.py --remote-update-only`
+on the unprivileged isolated fixture worker. This uses real PostgreSQL,
+SQLite, mTLS, Controller, Agent, source acquisition, immutable versions and
+an independently launched deployment-worker. A private manager shim controls
+only the supervisor's two selected child process identities (Agent and
+worker), never installed systemd services. It deliberately loses the worker
+submission reply, performs one stop/restart and checks the retained backup,
+new authenticated artifact, stable operation admission across another Agent
+restart and changed companion, and unchanged sibling process. The fixture
+does not grant root-owned local inspect authority: activation readiness
+remains denied and must not be falsely verified. Separate actual PostgreSQL
+mTLS integration covers matching activation/reconnect evidence, immutable
+terminal replay, negotiation, conflicts, node isolation and revocation.
+Installed native positive readiness and real two-machine acceptance remain
+separate.

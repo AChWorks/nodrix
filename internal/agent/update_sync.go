@@ -1,0 +1,54 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+type agentUpdateTicket struct {
+	Request protocol.AgentUpdateRequest
+	Runtime protocol.AgentRuntimeIdentity
+	Route   int
+}
+
+func (s *Syncer) syncAgentUpdate(ctx context.Context, ticket agentUpdateTicket) error {
+	req := ticket.Request
+	if err := s.j.checkUpdateRequest(req); err != nil {
+		return err
+	}
+	report, err := s.c.HandleUpdate(ctx, req, ticket.Runtime)
+	if err != nil {
+		return err
+	}
+	if err = report.ValidateFor(req); err != nil {
+		return err
+	}
+	var reply protocol.AgentUpdateReply
+	x := protocol.AgentUpdateExchange{Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch,
+		WriterGeneration: s.j.writerGeneration, Runtime: &ticket.Runtime, Report: &report}
+	if err = s.requestVia(ctx, s.managementClientAt(ticket.Route), "POST", "/v1/agent-updates/exchange", x, &reply, nil); err != nil {
+		return err
+	}
+	if reply.Version != protocol.Version || reply.Node != s.j.node || reply.Epoch != s.j.epoch || reply.WriterGeneration != s.j.writerGeneration {
+		return errors.New("Agent update response identity differs")
+	}
+	return nil
+}
+
+func (s *Syncer) runAgentUpdates(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case ticket := <-s.updateReady:
+			if err := s.syncAgentUpdate(ctx, ticket); err != nil && ctx.Err() == nil {
+				// Safe error projection, no local source locators or plan.
+				slog.WarnContext(ctx, "Agent update reconciliation unavailable", append([]any{"node", s.j.node, "operation", ticket.Request.ID}, diagnostic.Describe(err).Attrs()...)...)
+			}
+		}
+	}
+}

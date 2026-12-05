@@ -660,6 +660,7 @@ type JoinResult struct {
 	TypedRouteAttachment bool     `json:"typed_route_attachment,omitempty"`
 	ResourceFeatures     []string `json:"resource_features,omitempty"`
 	AgentRuntime         bool     `json:"agent_runtime,omitempty"`
+	AgentUpdate          bool     `json:"agent_update,omitempty"`
 	PathSTLNativeReport  bool     `json:"path_stl_native_report,omitempty"`
 }
 
@@ -685,6 +686,7 @@ type PollRequest struct {
 	TypedRouteAttachment bool                `json:"typed_route_attachment,omitempty"`
 	ResourceFeatures     []string            `json:"resource_features,omitempty"`
 	Runtime              *AgentRuntimeReport `json:"agent_runtime,omitempty"`
+	AgentUpdate          bool                `json:"agent_update,omitempty"`
 	PathReady            []PathReady         `json:"path_ready,omitempty"`
 }
 
@@ -719,6 +721,7 @@ type PollResult struct {
 	WriterGeneration       string                  `json:"writer_generation,omitempty"`
 	Version                int                     `json:"version"`
 	Epoch                  string                  `json:"epoch"`
+	AgentUpdate            *AgentUpdateRequest     `json:"agent_update,omitempty"`
 	Commands               []Command               `json:"commands"`
 	CancelMeasurements     []string                `json:"cancel_measurements,omitempty"`
 	CancelRouteTransitions []string                `json:"cancel_route_transitions,omitempty"`

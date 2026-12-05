@@ -190,3 +190,18 @@ CREATE INDEX IF NOT EXISTS jobs_route_transition_plan ON jobs ((command->'route_
  WHERE command->>'action' IN ('route_prepare','route_switch');
 CREATE INDEX IF NOT EXISTS jobs_route_effect_scope ON jobs(node,(command->'resource'->'route'->>'destination'))
  WHERE resource LIKE 'route:%' AND command->>'action' IN ('ensure','adopt','remove','route_switch');
+
+-- One explicit Agent deployment transition at a time per node/current writer.
+-- This is separate from native resource claims and ordinary effect receipts:
+-- the selected service may stop before it can send an ordinary receipt.
+CREATE TABLE IF NOT EXISTS agent_updates (
+ seq bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
+ id text PRIMARY KEY, node text NOT NULL REFERENCES nodes(id),
+ writer_generation text NOT NULL, request jsonb NOT NULL,
+ fingerprint text NOT NULL,
+ dispatched_at timestamptz, finished_at timestamptz,
+ report jsonb, reconnect jsonb, reconnect_kind text,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS agent_updates_pending ON agent_updates(node,writer_generation,seq)
+ WHERE finished_at IS NULL;

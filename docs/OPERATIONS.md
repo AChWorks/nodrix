@@ -90,6 +90,79 @@ credential. Verify enrollment before disposing of the used secret according
 to the local credential-management procedure. Preserve the original journal
 and queued publications across disconnected operation and reconnection.
 
+## Explicit single-node Remote Update
+
+The Controller owner selects one operation ID, enrolled node, release, platform,
+exact accepted artifact identity (byte count and SHA-256), and a locally named
+source. The Agent admits only its own explicitly selected native service; the
+Controller cannot supply commands, executable paths, unit names, URLs, credentials,
+configuration, backup paths or worker plans. The existing local S2 and independent
+deployment-worker paths perform acquisition, preparation, backup and activation.
+
+The Agent's trusted local owner configures a protected regular companion file
+at the absolute active Agent configuration path plus `.remote-update.json`.
+This does not change the strict Agent configuration schema, and legacy Agents
+can continue to use their original configuration. The companion uses these
+existing local deployment input types:
+
+- `store`: absolute existing VersionStore with the verified selected Agent.
+- `binding`: exact SystemdBinding (Role=agent, Unit, Config, EffectiveUnit,
+  UID, GID, optional Systemctl/Busctl and Arguments). The actual running
+  invocation, main process, account, configuration and selected executable
+  must agree. Use the locally admitted unit and observed effective-unit identity,
+  not a remotely discovered service.
+- `preparation`: ApplicationPreparation, including protected
+  `backup_directory` for changes of executable and optional readiness budget.
+- `owned_unit`: optional existing NativeUnitPlan binding adopted/owned unit
+  identity and ownership generation.
+- `sources`: map of local names to either an exact `release` (ReleaseExecutable)
+  and ordered `sources` (ArtifactSource Kind/Locator), or a `release_install`
+  (ReleaseInstallPlan) using accepted metadata and acquisition sources. Optional
+  `source_timeout` uses the ordinary duration syntax. The exact release identity
+  must match the request. In a reusable metadata profile, a final literal
+  `/{version}` selects a single escaped tag segment; fixed metadata locators
+  are also supported. Metadata must agree with the independently selected
+  executable identity before any acquisition. Preserve the locally chosen
+  source order and existing verified-byte reuse.
+
+Submit a JSON selection on stdin to the existing Controller owner socket:
+
+```sh
+nodrix ops -socket /absolute/controller.sock agent-update < selection.json
+nodrix ops -socket /absolute/controller.sock -id selected-operation agent-update-status
+```
+
+The JSON fields are `id`, `node`, `release`, `os`, `arch`, `artifact`
+(with `bytes` and `sha256`), and `source` (a local name). Keep the same
+operation ID and exact selection when retrying admission; do not use a new
+ID to retry an unresolved effect. The Controller binds actor, epoch and
+writer generation. A pending head is not overtaken on the same node;
+other nodes and ordinary management remain independent. Older Agents
+without negotiated support do not receive update requests. No companion or
+an unavailable local source results in explicit pre-effect rejection, not
+automatic installation or privilege expansion.
+
+A protected local worker plan and durable Agent journal admission precede
+native worker submission. Lost acknowledgement, Agent restart, or a
+changed companion does not repeat admission or redirect the original plan.
+The status distinguishes queued, dispatched, rejected, submission_unconfirmed,
+preparing, prepared, restart_requested, activated_waiting_reconnect and
+verified; a pending operation from a retired writer is historical. Only a
+verified durable local activation receipt plus authenticated matching running
+artifact evidence completes the operation; process incarnation is recorded
+separately. Merely reconnecting or running the target bytes is not success.
+Same-version verification does not require a backup or forced restart.
+
+An uncertain native invocation requires local reconciliation: inspect the
+original protected store, exact plan, deployment-worker status, actual unit
+and selected executable; use the existing explicit local deployment-worker
+recovery or manual/SSH/offline recovery as appropriate. Do not resubmit
+blindly. The old compatible runtime may not advertise this feature after
+rollback; the pending update is not thereby verified. This increment does
+not yet expose explicit owner closure of an irrecoverably unresolved remote
+operation or a Web operator workflow. Native installed-service qualification
+is separate from the private process fixture.
+
 ## Alternate authenticated management paths
 
 An Agent uses the existing canonical `controller_url` and TLS

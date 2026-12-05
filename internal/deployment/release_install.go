@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 )
 
@@ -25,6 +26,8 @@ type ReleaseInstallPlan struct {
 	Channel         string               `json:"channel"`
 	MetadataSources []ArtifactSource     `json:"metadata_sources"`
 	Sources         []ReleaseAssetSource `json:"sources"`
+	// Optional independently selected identity; compare accepted metadata before acquiring.
+	ExpectedIdentity artifact.Identity `json:"expected_identity,omitzero"`
 }
 
 type ReleaseInstallResult struct {
@@ -47,6 +50,9 @@ func (s VersionStore) ResolveAndInstallRelease(ctx context.Context, p ReleaseIns
 		(p.Channel != "stable" && p.Channel != "preview") {
 		return out, releaseInstallError("validation", "select an exact release/component/platform/asset and stable or preview channel")
 	}
+	if p.ExpectedIdentity != (artifact.Identity{}) && !validVersion(p.ExpectedIdentity) {
+		return out, releaseInstallError("validation", "invalid expected executable identity")
+	}
 	for _, source := range p.Sources {
 		if source.Advertised && (source.Locator != "" || (source.Kind != OfficialSource && source.Kind != MirrorSource)) {
 			return out, releaseInstallError("validation", "advertised acquisition requires an explicitly selected remote source kind and no competing locator")
@@ -65,6 +71,12 @@ func (s VersionStore) ResolveAndInstallRelease(ctx context.Context, p ReleaseIns
 			a.State, a.Failure, a.Stage = "failed", "conflict", "deployment.release_channel"
 			out.MetadataAttempts = append(out.MetadataAttempts, a)
 			return out, releaseInstallError("conflict", "resolved release channel differs from selected channel")
+		}
+		if e == nil && p.ExpectedIdentity != (artifact.Identity{}) && resolved.Release.Identity != p.ExpectedIdentity {
+			a := resolved.Metadata
+			a.State, a.Failure, a.Stage = "failed", "conflict", "deployment.release_identity"
+			out.MetadataAttempts = append(out.MetadataAttempts, a)
+			return out, releaseInstallError("conflict", "accepted release metadata differs from selected executable identity")
 		}
 		out.MetadataAttempts = append(out.MetadataAttempts, resolved.Metadata)
 		if e != nil {
