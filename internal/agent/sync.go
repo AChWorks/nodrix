@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -356,10 +357,11 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 	report.RouteRecovery = s.peerRouteRecovery
 	report.TypedRouteAttachment = s.peerTypedRouteAttachment
 	report.ResourceFeatures = s.peerResourceFeatures
+	supportsFRP := slices.Contains(report.ResourceFeatures, protocol.ResourceFeatureFRP)
 	if report.PathWorkload {
 		report.PathReady = s.pathReadiness()
 	}
-	if proof := s.catalogProof.Load(); report.ProbeCatalog && proof != nil && proof.version == s.j.probeChange.Load() {
+	if proof := s.catalogProof.Load(); report.ProbeCatalog && proof != nil && proof.version == s.j.probeChange.Load() && (!proof.usesFRP || supportsFRP) {
 		report.ProbeCatalogDigest = proof.digest
 	}
 	pollStart := time.Now()
@@ -371,7 +373,7 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 	}
 	s.telemetryCapabilities.Store(&telemetryPeerCapabilities{p.TelemetryKinds, p.TelemetryFeatures})
 	if report.ProbeCatalog && p.ProbeCatalogSequence > 0 {
-		s.catalogTicket = probeCatalogTicket{p.ProbeCatalogSequence, p.ProbeCatalogDigest}
+		s.catalogTicket = probeCatalogTicket{sequence: p.ProbeCatalogSequence, digest: p.ProbeCatalogDigest, supportsFRP: supportsFRP}
 	}
 	// An older peer may omit the anchor. Never attach a new poll to an
 	// already acquired or durably buffered observation.

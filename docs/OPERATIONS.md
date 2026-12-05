@@ -835,6 +835,13 @@ advisory, not a live status or an authority grant. Its timestamp is the
 Controller receipt or unchanged-digest confirmation. The Agent publishes
 changed snapshots on optional authenticated poll opportunities independently
 of native management. Older or disconnected peers do not prevent local use.
+An exact catalog containing FRP dependencies (managed, local or effective)
+requires the negotiated FRP resource codec for publication and unchanged-
+digest confirmation. A legacy peer cannot refresh the retained report:
+the Agent preserves its full local snapshot, defers the incompatible
+publication, and resumes exact publication or confirmation after a compatible
+session. Independent management continues. Compatible-only catalogs keep
+their ordinary publication and confirmation behavior.
 The Controller retains only the latest advisory snapshot, rejects out-of-order
 publication, and never changes authority or desired state based on it.
 Use the same read API through the owner CLI:

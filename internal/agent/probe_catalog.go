@@ -9,12 +9,14 @@ import (
 )
 
 type probeCatalogTicket struct {
-	sequence int64
-	digest   string
+	sequence    int64
+	digest      string
+	supportsFRP bool
 }
 type probeCatalogProof struct {
 	version uint64
 	digest  string
+	usesFRP bool
 }
 
 func (s *Syncer) publishProbeCatalog(ctx context.Context, ticket probeCatalogTicket) error {
@@ -44,6 +46,12 @@ func (s *Syncer) publishProbeCatalog(ctx context.Context, ticket probeCatalogTic
 	if err = c.Validate(); err != nil {
 		return err
 	}
+	usesFRP := c.UsesFRPDependencies()
+	if usesFRP && !ticket.supportsFRP {
+		// Preserve the complete local catalog. An older peer cannot
+		// interpret it, and a partial publication would erase evidence.
+		return errors.New("Controller lacks FRP probe catalog codec; exact local snapshot retained, last accepted report not refreshed")
+	}
 	digest := c.Digest()
 	{
 		var ack struct {
@@ -56,7 +64,7 @@ func (s *Syncer) publishProbeCatalog(ctx context.Context, ticket probeCatalogTic
 			return errors.New("probe catalog acknowledgement mismatch")
 		}
 	}
-	s.catalogProof.Store(&probeCatalogProof{version, digest})
+	s.catalogProof.Store(&probeCatalogProof{version: version, digest: digest, usesFRP: usesFRP})
 	return nil
 }
 

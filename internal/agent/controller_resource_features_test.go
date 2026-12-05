@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/base64"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -259,7 +260,7 @@ func testFRPNegotiation(t *testing.T, ctx context.Context, s *controller.Store, 
 	if err != nil || catalogTicket.ProbeCatalogSequence <= 0 {
 		t.Fatal("FRP catalog ticket", err)
 	}
-	if err = n.sync.publishProbeCatalog(ctx, probeCatalogTicket{sequence: catalogTicket.ProbeCatalogSequence}); err != nil {
+	if err = n.sync.publishProbeCatalog(ctx, probeCatalogTicket{sequence: catalogTicket.ProbeCatalogSequence, supportsFRP: true}); err != nil {
 		t.Fatal(err)
 	}
 	for _, form := range []string{"singular", "additional"} {
@@ -267,6 +268,72 @@ func testFRPNegotiation(t *testing.T, ctx context.Context, s *controller.Store, 
 		if err != nil || row.Actual == nil || row.Actual.Effective == nil || !row.Actual.Effective.Spec.UsesFRPDependencies() {
 			t.Fatal("FRP catalog lost exact dependency", form, err)
 		}
+	}
+	if binary := os.Getenv("NODRIX_TEST_TYPED_ROUTE_LEGACY_CONTROLLER"); binary != "" {
+		before, err := s.ReadProbeDefinition(ctx, n.id, "frp-probe-singular")
+		if err != nil || before.ReportAt == nil || before.Actual == nil || before.Actual.Effective == nil {
+			t.Fatal("missing retained catalog", err)
+		}
+		proof := n.sync.catalogProof.Load()
+		if proof == nil || proof.digest == "" || !proof.usesFRP {
+			t.Fatal("missing exact catalog proof")
+		}
+		url, stop := startFixtureController(t, ctx, os.Getenv("NODRIX_TEST_PG_DSN"), binary, os.Getenv("NODRIX_TEST_TYPED_ROUTE_LEGACY_CONTROLLER_SHA256"), serverCert, caDER)
+		current := n.sync.c.URL
+		n.sync.c.URL = url
+		defer func() { n.sync.c.URL = current; stop() }()
+		sibling := enqueue("frp-catalog-independent-legacy", "inspect", n.spec)
+		if err = n.sync.cycle(ctx); err != nil {
+			t.Fatal("legacy independent management", err)
+		}
+		old, err := s.ReadProbeDefinition(ctx, n.id, "frp-probe-singular")
+		if err != nil || old.ReportAt == nil || old.Actual == nil || old.Actual.Effective == nil {
+			t.Fatal("missing legacy retained catalog", err)
+		}
+		if !old.ReportAt.Equal(*before.ReportAt) || n.sync.catalogTicket.digest != "" {
+			t.Fatalf("FRP_CATALOG_LEGACY_FALSE_FRESHNESS before=%s after=%s confirmed=%t", before.ReportAt.UTC(), old.ReportAt.UTC(), n.sync.catalogTicket.digest != "")
+		}
+		if err = n.sync.publishProbeCatalog(ctx, n.sync.catalogTicket); err == nil {
+			t.Fatal("unsupported whole catalog publication not distinguished")
+		}
+		// A capability change after the ticket was issued must not turn a
+		// full FRP snapshot into a successful legacy acknowledgement.
+		cfg := n.j.probeControl.Load()
+		defs, err := n.j.listProbeConfigurations(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		catalog := protocol.ProbeCatalog{Version: protocol.Version, Node: n.id, Epoch: n.j.epoch, WriterGeneration: n.j.writerGeneration, Known: cfg.known, Sampling: cfg.sampling, Definitions: defs}
+		if catalog.Digest() != proof.digest {
+			t.Fatal("retained catalog changed before legacy codec check")
+		}
+		var ack struct {
+			Digest string `json:"digest"`
+		}
+		if err = n.sync.request(ctx, "POST", "/v1/probe-catalog", protocol.ProbeCatalogPublication{PollSequence: n.sync.catalogTicket.sequence, Catalog: catalog}, &ack); !errors.Is(err, httpStatus(403)) {
+			t.Fatal("legacy Controller accepted incompatible full catalog", err, ack)
+		}
+		row, err := s.ReadProbeDefinition(ctx, n.id, "frp-probe-singular")
+		if err != nil || row.ReportAt == nil || !row.ReportAt.Equal(*before.ReportAt) || row.Actual == nil || !reflect.DeepEqual(row.Actual, before.Actual) {
+			t.Fatal("unsupported snapshot modified", err)
+		}
+		job, err := s.Job(ctx, sibling.ID)
+		if err != nil || job.State != "verified" || job.Receipt == nil || !job.Receipt.Match(sibling) {
+			t.Fatal("optional catalog blocked independent operation", job, err)
+		}
+		n.sync.c.URL = current
+		stop()
+		if err = n.sync.cycle(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if n.sync.catalogTicket.digest != proof.digest {
+			t.Fatal("compatible Controller did not confirm retained exact catalog")
+		}
+		returned, err := s.ReadProbeDefinition(ctx, n.id, "frp-probe-singular")
+		if err != nil || returned.ReportAt == nil || !returned.ReportAt.After(*before.ReportAt) || !reflect.DeepEqual(returned.Actual, before.Actual) {
+			t.Fatal("compatible catalog recovery", err)
+		}
+		t.Log("FRP_CATALOG_LEGACY_COMPATIBILITY_PASS exact catalog retained without false freshness, independent management, compatible confirmation restored")
 	}
 	t.Log("FRP_DEPENDENT_PROBE_NEGOTIATION_PASS both dependency forms, exact current catalog, independent queue progress")
 }

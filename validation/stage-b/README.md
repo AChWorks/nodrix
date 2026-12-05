@@ -253,11 +253,13 @@ bash validation/stage-b/stl-wireguard-native.sh   /absolute/verified/stl VERIFIE
 
 This Linux fixture requires user, mount, PID and network namespaces,
 iproute2, native WireGuard/GRE support, iptables, the normal selected
-tools and Go. It builds a temporary worker from the candidate, uses
+tools and Go. It builds a temporary worker and the actual NODRIX CLI/Agent from the candidate, uses
 two private roots and isolated network namespaces, and does not install
 or change a host provider, service, package or interface. It exercises
-the production protected pairing helpers (v3/v5), exact replay, Journal
-adoption and ownership, destination-aware routes, bidirectional TCP/UDP
+the shipped local CLI (protected v3/v5 create, preview, import and resume),
+exact replay, actual local Agent socket takeover/adopt/release with exact
+node and epoch selection, stale central fence rejection, and independent
+Journal adoption and ownership, destination-aware routes, bidirectional TCP/UDP
 payloads over symmetric and asymmetric GRE/WireGuard paths with selected
 FIB and interface counters, managed Ensure recovery without new keys,
 and scoped cleanup preserving an independent default WireGuard link.
@@ -288,7 +290,11 @@ continuity, source-selected routes, interface counter changes and exact
 snapshot cleanup. Native processes are direct fixture children, not
 installed systemd services; the real installed role-specific acceptance
 remains separate. The full PostgreSQL/mTLS matrix tests singular and
-additional FRP-dependent probe queue ordering and exact current catalog;
+additional FRP-dependent probe queue ordering and exact current catalog.
+With the actual selected pre-feature Controller binary, it verifies that an
+incompatible retained catalog cannot gain freshness through digest
+confirmation or full publication, that independent management still
+completes, and that returning to a compatible peer resumes confirmation;
 `TestFRPOnlyCollectorUsesExistingSpool` tests independent collector
 selection, typed persisted evidence and unchanged effects.
 

@@ -107,6 +107,21 @@ func (c ProbeCatalog) Validate() error {
 	}
 	return nil
 }
+
+// UsesFRPDependencies identifies the codec needed for the entire exact
+// snapshot, including inactive or unavailable managed definitions. A
+// digest confirmation must negotiate the same capability as publication.
+func (c ProbeCatalog) UsesFRPDependencies() bool {
+	for _, v := range c.Definitions {
+		for _, d := range []*ProbeDefinition{v.Managed, v.Local, v.Effective} {
+			if d != nil && d.Spec.UsesFRPDependencies() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (c ProbeCatalog) Digest() string { raw, _ := json.Marshal(c); return Digest(raw) }
 
 type ProbeCatalogPublication struct {
