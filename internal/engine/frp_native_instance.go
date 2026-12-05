@@ -56,7 +56,7 @@ func newFRPNativeInstance(key, spec, root, credentials, ss string, service nativ
 	i := frpNativeInstance{
 		identity: nativeInstanceIdentity{Resource: key, Spec: spec, Binary: service.Digest},
 		layout:   frpLayout(refs, uint32(service.EngineGID)), config: raw, refs: refs,
-		service: service, role: role, dir: dir, unit: "nodrix-frp-" + role + "@" + name + ".service",
+		service: service, role: role, dir: dir, unit: templateInstance(service.Template, "nodrix-frp-"+role, name),
 		credentials: credentials, ss: ss, interval: interval,
 	}
 	if role == "server" {

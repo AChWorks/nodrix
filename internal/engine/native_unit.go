@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/nativeproc"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
@@ -18,12 +19,12 @@ import (
 // The caller supplies its pinned template and exact role-specific executable;
 // this helper does not grant ownership or choose a service to operate.
 type nativeUnit struct {
-	Binary, Digest, Systemctl, Template, TemplateDigest, ConfigName string
-	EngineUID, EngineGID                                            int
+	Binary, Digest, Systemctl, Busctl, Template, TemplateDigest, ConfigName string
+	EngineUID, EngineGID                                                    int
 }
 
 func (b nativeUnit) control(ctx context.Context, args ...string) (string, error) {
-	out, e := exec.CommandContext(ctx, b.Systemctl, args...).Output()
+	out, e := nativeproc.SystemdCommand(ctx, b.Systemctl, args...)
 	if e != nil {
 		return "", fmt.Errorf("systemctl %s: %w", args[0], e)
 	}
@@ -53,9 +54,30 @@ func (b nativeUnit) unit(ctx context.Context, unit, dir string) (map[string]stri
 	if e != nil {
 		return nil, e
 	}
-	if props["LoadState"] != "loaded" || props["FragmentPath"] != b.Template || props["DropInPaths"] != "" || !strings.Contains(props["ExecStart"], "path="+b.Binary+" ; argv[]="+b.Binary+" -c "+filepath.Join(dir, b.ConfigName)+" ;") {
+	if props["Id"] != unit || props["LoadState"] != "loaded" || props["FragmentPath"] != b.Template || props["DropInPaths"] != "" {
 		return nil, errors.New("effective native unit identity not qualified")
 	}
+	if props["Job"] != "" || props["NeedDaemonReload"] != "no" {
+		return nil, errors.New("native manager transition or reload unresolved")
+	}
+	// Compare actual structured argv, not a substring of systemctl's
+	// ambiguous human rendering. Reuse the native client already used by
+	// application deployment (part of the selected systemd installation).
+	var err error
+	bus := b.Busctl
+	if bus == "" {
+		bus, err = exec.LookPath("busctl")
+		if err != nil {
+			return nil, err
+		}
+	} else if !filepath.IsAbs(bus) {
+		return nil, errors.New("explicit native bus client path must be absolute")
+	}
+
+	if err = nativeproc.VerifySystemdExecStart(ctx, nativeproc.SystemdCommand, bus, unit, []string{b.Binary, "-c", filepath.Join(dir, b.ConfigName)}); err != nil {
+		return nil, err
+	}
+
 	if b.EngineUID <= 0 || b.EngineGID <= 0 {
 		return nil, errors.New("separate unprivileged engine user/group required")
 	}
@@ -69,6 +91,17 @@ func (b nativeUnit) unit(ctx context.Context, unit, dir string) (map[string]stri
 	}
 	if (props["User"] != u.Username && props["User"] != u.Uid) || (props["Group"] != g.Name && props["Group"] != g.Gid) {
 		return nil, errors.New("effective native service user/group changed")
+	}
+	// Recheck manager identity after obtaining the structured invocation,
+	// before treating it as effect/readback evidence.
+	again, err := b.properties(ctx, unit)
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range props {
+		if again[k] != v {
+			return nil, errors.New("native unit state changed during observation")
+		}
 	}
 	return props, nil
 }
@@ -129,17 +162,24 @@ func (b nativeUnit) stop(ctx context.Context, unit, dir string) error {
 	return nil
 }
 
+const nativeUnitProperties = "Id,LoadState,ActiveState,UnitFileState,FragmentPath,DropInPaths,MainPID,User,Group,Job,NeedDaemonReload"
+
 func (b nativeUnit) properties(ctx context.Context, unit string) (map[string]string, error) {
-	out, e := b.control(ctx, "show", unit, "--no-pager", "--property=LoadState,ActiveState,UnitFileState,FragmentPath,DropInPaths,MainPID,ExecStart,User,Group")
-	if e != nil {
-		return nil, e
+	out, err := b.control(ctx, "--system", "--no-pager", "--full", "show", "--property="+nativeUnitProperties, "--", unit)
+	if err != nil {
+		return nil, err
 	}
-	props := map[string]string{}
-	for _, line := range strings.Split(out, "\n") {
-		k, v, ok := strings.Cut(line, "=")
-		if ok {
-			props[k] = v
-		}
+	return nativeproc.SystemdProperties([]byte(out), nativeUnitProperties)
+}
+
+// Instance names follow the explicitly selected template. Canonical
+// historical template names still resolve to exactly the same unit names.
+// Pure filesystem-only callers without a template retain the old derived
+// name; actual unit operations still require a verified configured template.
+func templateInstance(template, fallback, id string) string {
+	name := filepath.Base(template)
+	if prefix, ok := strings.CutSuffix(name, "@.service"); ok && prefix != "" {
+		return prefix + "@" + id + ".service"
 	}
-	return props, nil
+	return fallback + "@" + id + ".service"
 }

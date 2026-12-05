@@ -143,6 +143,32 @@ activation. It qualifies native manager transport and detached execution,
 not privileged installed systemd restarts or the full self-update/reconnect
 workflow. Keep actual installed-service acceptance separate.
 
+The separate connected native lifecycle fixture combines real systemd
+Controller and Agent roles, a new private peer-authenticated PostgreSQL
+cluster, the installed compatible Backhaul artifact and a new task-owned
+engine template. It exercises the normal certificate-bound registration
+and authenticated remote job flow, independently scheduled application
+updates, nonroot Controller online backup, retained receipts and live
+engine payload through a Controller update and Agent stop/resume. It
+adopts/removes only fixture-owned native units and checks final database
+shutdown. Run only as root inside the exact authorized guest with the
+selected hostname and independently verified artifact digests:
+
+```sh
+NODRIX_TEST_NATIVE_SYSTEMD=1 python3 -B validation/stage-b/native-connected-lifecycle.py \
+  --expected-host "$AUTHORIZED_GUEST_HOSTNAME" \
+  --candidate "$CANDIDATE_NODRIX" --candidate-sha256 "$CANDIDATE_SHA256" \
+  --baseline "$BASELINE_NODRIX" --baseline-sha256 "$BASELINE_SHA256" \
+  --backhaul "$INSTALLED_BACKHAUL" --backhaul-sha256 "$BACKHAUL_SHA256" \
+  --preserve-service nodrix-agent.service
+```
+
+This qualifies local-admin-scheduled updates with actual authenticated
+reconnect, not Controller-initiated self-update admission or remote
+physical-node traffic. It never upgrades existing installed lab services.
+Keep the printed private fixture locator on failure and reconcile actual
+units and PostgreSQL status before disposing of state.
+
 The product-local preparation primitives use exact caller-selected lengths and
 SHA256 identities and the existing private atomic no-replace directory
 publisher used by Recovery. Source paths are explicitly selected independently

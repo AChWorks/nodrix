@@ -17,14 +17,14 @@ import (
 )
 
 type Backhaul struct {
-	Binary, Digest, Root, Credentials, Systemctl, SS, Template, TemplateDigest string
-	EngineUID, EngineGID                                                       int
-	ObserveInterval                                                            time.Duration
+	Binary, Digest, Root, Credentials, Systemctl, Busctl, SS, Template, TemplateDigest string
+	EngineUID, EngineGID                                                               int
+	ObserveInterval                                                                    time.Duration
 }
 
 func (b Backhaul) instance(v protocol.Resource) (string, string) {
 	id := protocol.Digest([]byte(v.Key()))
-	return filepath.Join(b.Root, id), "nodrix-backhaul@" + id + ".service"
+	return filepath.Join(b.Root, id), templateInstance(b.Template, "nodrix-backhaul", id)
 }
 func (b Backhaul) config(v protocol.Resource) ([]byte, error) {
 	if e := ownedDir(b.Credentials); e != nil {
@@ -74,7 +74,7 @@ func (b Backhaul) expected(v protocol.Resource) ([]byte, []byte, error) {
 	return data, mark, e
 }
 func (b Backhaul) nativeUnit() nativeUnit {
-	return nativeUnit{Binary: b.Binary, Digest: b.Digest, Systemctl: b.Systemctl, Template: b.Template, TemplateDigest: b.TemplateDigest, ConfigName: "config.toml", EngineUID: b.EngineUID, EngineGID: b.EngineGID}
+	return nativeUnit{Binary: b.Binary, Digest: b.Digest, Systemctl: b.Systemctl, Busctl: b.Busctl, Template: b.Template, TemplateDigest: b.TemplateDigest, ConfigName: "config.toml", EngineUID: b.EngineUID, EngineGID: b.EngineGID}
 }
 
 func (b Backhaul) control(ctx context.Context, args ...string) (string, error) {

@@ -275,6 +275,15 @@ required configuration, account, database and prerequisites independently.
   material, version artifacts, accounts, packages, drop-ins and sibling
   services. A newly visible unmanaged fallback is reported, not removed.
   Engine instance operations continue through the existing native adapters.
+  Native Backhaul and FRP instance names follow the explicitly selected
+  template basename, retaining the canonical historical names unchanged.
+  Their ownership readback shares structured systemd ExecStart verification
+  with application deployment; an optional configured `busctl` path
+  selects the existing compatible native client (otherwise PATH).
+  Pending manager jobs, stale loaded definitions and ambiguous invocation
+  evidence remain unresolved, not verified ownership. No package
+  installation or forced engine replacement is implied.
+
 
 These machine actions are not a new remote effect endpoint or final
 public installer/UI. No mandatory private signing key, forced upgrade,

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"flag"
 	"io"
-	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
@@ -66,11 +65,7 @@ func exactServiceName(name string) bool {
 }
 
 func nativeSystemdCommand(ctx context.Context, path string, args ...string) ([]byte, error) {
-	c := exec.CommandContext(ctx, path, args...)
-	// Machine properties and cat identity must not depend on an interactive
-	// pager or terminal color settings.
-	c.Env = append(os.Environ(), "SYSTEMD_COLORS=0", "SYSTEMD_PAGER=cat", "LC_ALL=C")
-	return c.Output()
+	return nativeproc.SystemdCommand(ctx, path, args...)
 }
 
 func (s systemdService) control(ctx context.Context, args ...string) ([]byte, error) {
@@ -159,60 +154,12 @@ func (b SystemdBinding) invocation() ([]string, error) {
 
 const managerService = "org.freedesktop.systemd1"
 
-type busValue struct {
-	Type string            `json:"type"`
-	Data []json.RawMessage `json:"data"`
-}
-
-func decodeBusValue(raw []byte) (busValue, error) {
-	var v busValue
-	if err := json.Unmarshal(raw, &v); err != nil {
-		return v, diagnostic.Wrap("deployment.systemd_bus_decode", err)
-	}
-	return v, nil
+func decodeBusValue(raw []byte) (nativeproc.SystemdValue, error) {
+	return nativeproc.DecodeSystemdValue(raw)
 }
 
 func (s systemdService) verifyExecStart(ctx context.Context) error {
-	// Inactive units may be garbage-collected after a successful show.
-	// LoadUnit obtains the selected existing object's identity without
-	// starting it; GetUnit alone can fail for a perfectly valid stopped unit.
-	raw, err := s.run(ctx, s.binding.Busctl, "--system", "--json=short", "call", managerService,
-		"/org/freedesktop/systemd1", managerService+".Manager", "LoadUnit", "s", s.binding.Unit)
-	if err != nil {
-		return diagnostic.Wrap("deployment.systemd_unit_object", err)
-	}
-	v, err := decodeBusValue(raw)
-	if err != nil {
-		return err
-	}
-	var object string
-	if v.Type != "o" || len(v.Data) != 1 || json.Unmarshal(v.Data[0], &object) != nil ||
-		!strings.HasPrefix(object, "/org/freedesktop/systemd1/unit/") {
-		return activationError("systemd_exec", "unknown", "native unit object identity unavailable")
-	}
-	raw, err = s.run(ctx, s.binding.Busctl, "--system", "--json=short", "get-property", managerService,
-		object, managerService+".Service", "ExecStart")
-	if err != nil {
-		return diagnostic.Wrap("deployment.systemd_exec_start", err)
-	}
-	v, err = decodeBusValue(raw)
-	if err != nil {
-		return err
-	}
-	var fields []json.RawMessage
-	var path string
-	var argv []string
-	var ignored bool
-	// The first fields are the executable path, complete argv and
-	// ignore-failure flag. Remaining manager statistics are not identity.
-	if !strings.HasPrefix(v.Type, "a(sasb") || len(v.Data) != 1 ||
-		json.Unmarshal(v.Data[0], &fields) != nil || len(fields) < 3 ||
-		json.Unmarshal(fields[0], &path) != nil || json.Unmarshal(fields[1], &argv) != nil ||
-		string(fields[2]) != "false" || json.Unmarshal(fields[2], &ignored) != nil ||
-		ignored || path != s.argv[0] || !slices.Equal(argv, s.argv) {
-		return activationError("systemd_exec", "conflict", "effective native service invocation differs from selected role")
-	}
-	return nil
+	return nativeproc.VerifySystemdExecStart(ctx, s.run, s.binding.Busctl, s.binding.Unit, s.argv)
 }
 
 const serviceProperties = "Id,LoadState,ActiveState,SubState,MainPID,Job,NeedDaemonReload,User,Group"

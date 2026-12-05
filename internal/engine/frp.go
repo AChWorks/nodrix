@@ -15,9 +15,9 @@ import (
 // Roles can be installed, qualified and selected independently. An omitted
 // role is unconfigured, not a reason to disable the other role.
 type FRPRoleRuntime struct {
-	Binary, Digest, Root, Credentials, Systemctl, SS, Template, TemplateDigest string
-	EngineUID, EngineGID                                                       int
-	ObserveInterval                                                            time.Duration
+	Binary, Digest, Root, Credentials, Systemctl, Busctl, SS, Template, TemplateDigest string
+	EngineUID, EngineGID                                                               int
+	ObserveInterval                                                                    time.Duration
 }
 
 type FRP struct {
@@ -25,7 +25,7 @@ type FRP struct {
 }
 
 func (b FRPRoleRuntime) unit() nativeUnit {
-	return nativeUnit{Binary: b.Binary, Digest: b.Digest, Systemctl: b.Systemctl, Template: b.Template, TemplateDigest: b.TemplateDigest, ConfigName: "config.json", EngineUID: b.EngineUID, EngineGID: b.EngineGID}
+	return nativeUnit{Binary: b.Binary, Digest: b.Digest, Systemctl: b.Systemctl, Busctl: b.Busctl, Template: b.Template, TemplateDigest: b.TemplateDigest, ConfigName: "config.json", EngineUID: b.EngineUID, EngineGID: b.EngineGID}
 }
 
 func frpDefinition(v protocol.Resource) (frpNativeDefinition, error) {

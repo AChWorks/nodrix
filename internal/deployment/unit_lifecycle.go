@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/nativeproc"
 )
 
 // NativeUnitPlan selects one fragment in the actual system unit search
@@ -58,23 +59,8 @@ func (m unitLifecycle) unit() string { return filepath.Base(m.plan.Fragment.Path
 const lifecycleProperties = "Id,LoadState,ActiveState,MainPID,Job,NeedDaemonReload,FragmentPath,UnitFileState,DropInPaths"
 
 func parseNativeProperties(raw []byte, required string) (map[string]string, error) {
-	out := map[string]string{}
-	for _, line := range strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n") {
-		k, v, ok := strings.Cut(line, "=")
-		if !ok || k == "" {
-			return nil, unitError("manager", "unknown", "native property response incomplete")
-		}
-		if _, exists := out[k]; exists {
-			return nil, unitError("manager", "unknown", "ambiguous native property response")
-		}
-		out[k] = v
-	}
-	for _, k := range strings.Split(required, ",") {
-		if _, ok := out[k]; !ok {
-			return nil, unitError("manager", "unknown", "required native property unavailable")
-		}
-	}
-	return out, nil
+	p, err := nativeproc.SystemdProperties(raw, required)
+	return p, diagnostic.Wrap("deployment.unit_manager", err)
 }
 
 func (m unitLifecycle) instance(ctx context.Context, name string) (NativeUnitStatus, error) {
