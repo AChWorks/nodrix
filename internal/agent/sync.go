@@ -51,6 +51,7 @@ type Syncer struct {
 	telemetryCapabilities          atomic.Pointer[telemetryPeerCapabilities]
 	peerAgentRuntime               bool
 	peerAgentUpdate                bool
+	peerAgentUpdateResolution      bool
 	updateReady                    chan agentUpdateTicket
 	runtimeIdentity                *protocol.AgentRuntimeIdentity
 	runtimeFailure                 string
@@ -251,6 +252,7 @@ func (s *Syncer) session(ctx context.Context) error {
 
 	s.peerAgentRuntime = v.AgentRuntime
 	s.peerAgentUpdate = v.AgentUpdate
+	s.peerAgentUpdateResolution = v.AgentUpdate && v.AgentUpdateResolution
 	s.peerProbeControl = v.ProbeControl
 	s.peerProbeCatalog = v.ProbeCatalog
 	s.peerLinkDiagnosis = v.LinkDiagnosis
@@ -477,7 +479,7 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 			slog.WarnContext(ctx, "invalid Agent update scope", "node", s.j.node)
 		} else {
 			select {
-			case s.updateReady <- agentUpdateTicket{*p.AgentUpdate, report.Runtime.Identity, int(s.activeRoute.Load())}:
+			case s.updateReady <- agentUpdateTicket{Request: *p.AgentUpdate, Runtime: report.Runtime.Identity, Route: int(s.activeRoute.Load()), ResolutionSupported: s.peerAgentUpdateResolution}:
 			default:
 			}
 		}

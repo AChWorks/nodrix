@@ -13,6 +13,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/agent"
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/AChWorks/nodrix/internal/recovery"
 )
 
@@ -23,6 +24,7 @@ const recoveryUsage = `NODRIX local recovery
   recovery resume  -plan FILE -config CONTROLLER -confirm [-accept-reconciled]
   recovery node backup  -config AGENT -artifact NEW_DIR
   recovery node status  -artifact DIR [-client-cert PEM]
+  recovery node resolve-update -config AGENT -request REQUEST_JSON [-note TEXT] -confirm
   recovery node prepare -config AGENT [-replacement AGENT] -controller-cert PEM -artifact DIR [-previous KEY] [-writer-generation KEY] [-controller-client-ca PEM] -confirm
   recovery node admit   -plan FILE -config CONTROLLER -artifact DIR -manifest-sha256 DIGEST -client-cert PEM [-registration FILE] -confirm
   recovery merge   -archive NEW_ZIP -part ZIP [-part ZIP ...] [-archive-sha256 DIGEST]
@@ -46,7 +48,7 @@ func runRecoveryCommand(ctx context.Context, args []string, in io.Reader, out, p
 	args = args[1:]
 	if action == "node" {
 		if len(args) == 0 {
-			return operatorError("action", "select node backup, status, prepare or admit")
+			return operatorError("action", "select node backup, status, prepare, admit or resolve-update")
 		}
 		action += " " + args[0]
 		args = args[1:]
@@ -70,6 +72,8 @@ func runRecoveryCommand(ctx context.Context, args []string, in io.Reader, out, p
 	digest := f.String("manifest-sha256", "", "independently accepted canonical manifest digest")
 	registration := f.String("registration", "", "optional explicit registration record")
 	confirm := f.Bool("confirm", false, "confirm selected operation and reconciled prerequisites")
+	request := f.String("request", "", "exact retained Agent update request JSON")
+	note := f.String("note", "", "optional non-sensitive local reconciliation note")
 	reconciled := f.Bool("accept-reconciled", false, "explicitly accept independently verified uncertain native restore outcome")
 	psql := f.String("psql", "", "native psql executable")
 	restore := f.String("pg-restore", "", "native pg_restore executable")
@@ -130,6 +134,23 @@ func runRecoveryCommand(ctx context.Context, args []string, in io.Reader, out, p
 			return err
 		}
 		return emitRecovery(out, m)
+	case "node resolve-update":
+		if !*confirm {
+			return operatorError("confirm", "stop the selected Agent, independently reconcile its exact native worker and service state, then confirm local update resolution")
+		}
+		var selected agentConfig
+		if err := readSelectedConfig(*configPath, &selected); err != nil {
+			return err
+		}
+		var req protocol.AgentUpdateRequest
+		if err := readSelectedConfig(*request, &req); err != nil {
+			return err
+		}
+		resolved, err := agent.ResolveOfflineUpdate(ctx, selected.Journal, selected.Node, selected.Epoch, req, *note)
+		if err != nil {
+			return err
+		}
+		return emitRecovery(out, resolved)
 	case "node status":
 		return inspectOperatorNodeArtifact(ctx, *artifact, *clientCert, out)
 	case "node prepare":

@@ -626,7 +626,7 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
                               controller_url=f"https://127.0.0.1:{port}",
                               tls=certs[node], join_file=str(join_path),
                               request_timeout="2s", poll_interval="100ms", parallelism=1))
-            start(node, "agent", binary if path_only and node == NODES[0] else baseline)
+            start(node, "agent", binary if remote_update_only or (path_only and node == NODES[0]) else baseline)
         for node in NODES:
             def ready():
                 inv = inventory(node)
@@ -680,9 +680,100 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
                 assert status(selection["id"])["state"] == "restart_requested"
                 assert remote.submissions == 1 and remote.calls == ["stop", "restart"]
                 wait("sibling contact continued", lambda: inventory(sibling)["last_seen"] > before)
+                # Record the operator's exact local decision only after
+                # the fixture owns a terminal worker and reconciled state.
+                pending = status(selection["id"])
+                original_report = pending["report"]
+                selected_request = root / "update-request.json"
+                selected_request.write_text(json.dumps(pending["request"]))
+                command = [str(binary), "recovery", "node", "resolve-update",
+                           "-config", str(root / f"{node}.json"), "-request", str(selected_request),
+                           "-note", "fixture worker terminal; native target retained"]
+                refused = subprocess.run(command + ["-confirm"], capture_output=True, timeout=10)
+                assert refused.returncode != 0, "active Agent journal allowed offline closure"
+                successor = dict(selection, id="private-update-successor", source="unaccepted")
+                submit(successor)
+                time.sleep(.4)
+                assert status(successor["id"])["state"] == "queued"
+                native = pending["native_operation"]
+                record = remote.store / (".nodrix-activation-" + sha(native.encode()) + ".json")
+                record_digest = digest_file(record)
+                plan_digest = digest_file(remote.plan_path)
+                stop(node)
+                stop("controller")
+                unconfirmed = subprocess.run(command, capture_output=True, timeout=10)
+                assert unconfirmed.returncode != 0
+                resolution = json.loads(checked_run(*command, "-confirm"))
+                assert resolution == json.loads(checked_run(*command, "-confirm"))
+                assert resolution["operation"] == selection["id"]
+                assert digest_file(record) == record_digest and digest_file(remote.plan_path) == plan_digest
+                if upgrade_from is not None:
+                    # Actual prior resolution-unaware Controller and Agent
+                    # keep normal management working on the same populated
+                    # PG and SQLite state. Never substitute mock negotiation.
+                    start("controller", "controller", baseline)
+                    wait("prior Controller socket", lambda: controller_socket.exists())
+                    contact = inventory(node)["last_seen"]
+                    start(node, "agent")
+                    wait("current Agent on prior Controller", lambda: observed() and inventory(node)["last_seen"] > contact)
+                    time.sleep(.5)
+                    assert status(selection["id"])["state"] == "restart_requested"
+                    assert status(successor["id"])["state"] == "queued"
+                    stop(node)
+                    # Explicit private compatible process rollback; no
+                    # installed unit/selector change. Old Agent sees the
+                    # original admission and must not launch a new worker.
+                    life.start(node, [str(baseline), "agent", "-config", str(root / f"{node}.json")])
+                    old_digest = digest_file(baseline)
+                    def old_runtime():
+                        r=inventory(node).get("last_runtime")
+                        return r and r["identity"]["artifact"]["sha256"] == old_digest
+                    wait("prior Agent runtime on populated journal", old_runtime)
+                    time.sleep(.5)
+                    assert status(selection["id"])["state"] == "restart_requested"
+                    assert remote.submissions == 1 and remote.calls == ["stop", "restart"]
+                    stop(node)
+                    stop("controller")
+                    print("REMOTE_UPDATE_MIXED_PEER_PASS old Controller/new Agent and old Agent retained durable admission; no replay or unsupported closure", flush=True)
+                start("controller", "controller", binary)
+                wait("current Controller socket", lambda: controller_socket.exists())
+                start(node, "agent")
+                def locally_resolved():
+                    result=status(selection["id"])
+                    return result if result["state"] == "resolved_locally_unverified" else None
+                closed=wait("authenticated local resolution", locally_resolved)
+                assert closed["report"] == original_report
+                assert closed["resolution"] == resolution
+                assert not closed.get("reconnect")
+                wait("successor dispatched without native effect", lambda: status(successor["id"])["state"] == "rejected")
+                assert remote.submissions == 1 and remote.calls == ["stop", "restart"]
+                assert digest_file(record) == record_digest and digest_file(remote.plan_path) == plan_digest
+                assert life.children[sibling].pid == peer_pid
+                if upgrade_from is not None:
+                    # Roll back the Controller reader once more after the
+                    # new terminal metadata is populated. Ordinary
+                    # management remains compatible and a completed row
+                    # is not dispatched; return to the new reader for
+                    # the exact local resolution representation.
+                    stop("controller")
+                    start("controller","controller",baseline)
+                    wait("prior Controller on populated closure schema",lambda: controller_socket.exists())
+                    contact=inventory(node)["last_seen"]
+                    wait("ordinary management after reader rollback",lambda: inventory(node)["last_seen"]>contact)
+                    assert status(successor["id"])["state"]=="rejected"
+                    assert remote.submissions==1
+                    stop("controller")
+                    start("controller","controller",binary)
+                    wait("current Controller reader restored",lambda: controller_socket.exists())
+                    assert status(selection["id"])==closed
+                    print("REMOTE_UPDATE_READER_ROLLBACK_PASS retained resolution and ordinary management across prior Controller",flush=True)
+                print("REMOTE_UPDATE_LOCAL_RESOLUTION_PASS",json.dumps({"state":closed["state"],
+                     "original_native_phase":closed["report"]["phase"],
+                     "next":status(successor["id"])["state"],"native_effect_count":remote.submissions,
+                     "mixed_peer":upgrade_from is not None,"retained_plan_and_receipt":True}),flush=True)
                 print("REMOTE_UPDATE_PROCESS_PASS", json.dumps({"previous": remote.old,
                     "target": remote.new, "submissions": remote.submissions, "native_fixture_actions": remote.calls,
-                    "local_readiness": "denied", "controller_state": status(selection["id"])["state"],
+                    "local_readiness": "denied", "controller_state": closed["state"],
                     "sibling_pid_unchanged": True, "native_systemd": False}), flush=True)
             stop(node)
             stop(sibling)
@@ -1894,8 +1985,8 @@ def main():
                         help="qualify existing local-only Agent and fresh sibling manual enrollment, exact registration retry and offline replay")
     parser.add_argument("--remote-update-only", action="store_true", help="qualify authenticated update, real independent worker and fixture-manager restart")
     args = parser.parse_args()
-    if args.remote_update_only and (args.upgrade_from is not None or args.path_only or args.artifact_lifecycle or args.enrollment_only):
-        parser.error("--remote-update-only is an independent current-candidate process qualification")
+    if args.remote_update_only and (args.path_only or args.artifact_lifecycle or args.enrollment_only):
+        parser.error("--remote-update-only is separate from path, artifact and enrollment fixtures")
     if args.enrollment_only and (args.upgrade_from is not None or args.path_only or args.artifact_lifecycle or args.incompatible_rollback_only):
         parser.error("--enrollment-only is an independent current-candidate process qualification")
     if args.incompatible_rollback_only and not args.artifact_lifecycle:
@@ -1924,7 +2015,7 @@ def main():
     if life.interrupted is not None:
         return 128 + life.interrupted
     if args.remote_update_only:
-        print("PASS: actual authenticated remote update and independent fixture-manager activation; denied readiness remains unverified")
+        print("PASS: actual authenticated update, independent fixture-manager activation and offline local resolution; denied readiness remains unverified")
     elif args.enrollment_only:
         print("PASS: actual existing Agent manual enrollment and exact offline replay")
     elif args.incompatible_rollback_only:

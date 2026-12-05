@@ -3,6 +3,7 @@ package protocol
 import (
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/AChWorks/nodrix/internal/artifact"
 )
@@ -98,13 +99,37 @@ func (r AgentUpdateReport) ValidateFor(req AgentUpdateRequest) error {
 	return nil
 }
 
+// AgentUpdateResolution records the explicitly reconciled local owner's
+// decision, not a native activation receipt or a current health assertion.
+// Never use it to promote an unresolved update to verified.
+type AgentUpdateResolution struct {
+	Operation   string    `json:"operation"`
+	Fingerprint string    `json:"fingerprint"`
+	Actor       string    `json:"actor"`
+	ResolvedAt  time.Time `json:"resolved_at"`
+	Note        string    `json:"note,omitempty"`
+}
+
+func (r AgentUpdateResolution) ValidateFor(req AgentUpdateRequest) error {
+	if r.Operation != req.ID || r.Fingerprint != req.Fingerprint() || r.Actor == "" || r.ResolvedAt.IsZero() {
+		return errors.New("exact local update resolution identity required")
+	}
+	return nil
+}
+
+func (r AgentUpdateResolution) Equal(other AgentUpdateResolution) bool {
+	return r.Operation == other.Operation && r.Fingerprint == other.Fingerprint &&
+		r.Actor == other.Actor && r.ResolvedAt.Equal(other.ResolvedAt) && r.Note == other.Note
+}
+
 type AgentUpdateExchange struct {
-	Version          int                   `json:"version"`
-	Node             string                `json:"node"`
-	Epoch            string                `json:"epoch"`
-	WriterGeneration string                `json:"writer_generation,omitempty"`
-	Runtime          *AgentRuntimeIdentity `json:"runtime,omitempty"`
-	Report           *AgentUpdateReport    `json:"report,omitempty"`
+	Version          int                    `json:"version"`
+	Node             string                 `json:"node"`
+	Epoch            string                 `json:"epoch"`
+	WriterGeneration string                 `json:"writer_generation,omitempty"`
+	Runtime          *AgentRuntimeIdentity  `json:"runtime,omitempty"`
+	Report           *AgentUpdateReport     `json:"report,omitempty"`
+	Resolution       *AgentUpdateResolution `json:"resolution,omitempty"`
 }
 
 type AgentUpdateReply struct {
@@ -117,6 +142,8 @@ type AgentUpdateReply struct {
 func (x AgentUpdateExchange) Validate() error {
 	if x.Version != Version || !ValidID(x.Node) || !ValidID(x.Epoch) || !ValidWriterGeneration(x.WriterGeneration) ||
 		(x.Runtime != nil && x.Runtime.Validate() != nil) ||
+		(x.Report == nil) == (x.Resolution == nil) ||
+		(x.Resolution != nil && (!ValidID(x.Resolution.Operation) || !ValidDigest(x.Resolution.Fingerprint))) ||
 		(x.Report != nil && (!ValidID(x.Report.Operation) || !ValidDigest(x.Report.Fingerprint))) {
 		return errors.New("invalid Agent update exchange")
 	}

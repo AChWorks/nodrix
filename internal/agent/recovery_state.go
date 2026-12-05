@@ -105,6 +105,45 @@ func backupOfflineState(ctx context.Context, journalPath, node, epoch, destinati
 	})
 }
 
+// A local offline mutation already owns the normal journal lock and has
+// established that the selected source exists. Never run runtime startup
+// migration or change the journal mode just to open the source.
+func openExistingOfflineJournal(path string) (*sql.DB, error) {
+	u := url.URL{Scheme: "file", Path: path}
+	q := u.Query()
+	q.Set("mode", "rw")
+	q.Add("_pragma", "busy_timeout(5000)")
+	q.Add("_pragma", "synchronous(FULL)")
+	q.Add("_pragma", "foreign_keys(ON)")
+	u.RawQuery = q.Encode()
+	db, err := sql.Open("sqlite", u.String())
+	if err == nil {
+		db.SetMaxOpenConns(1)
+	}
+	return db, err
+}
+
+func validateSelectedOfflineJournal(ctx context.Context, tx *sql.Tx, node, epoch string) (version int, binding WriterBinding, err error) {
+	if err = tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return version, binding, sqliteFailure("agent.recovery.journal_version", err)
+	}
+	if !journalSchemaSupported(version) {
+		return version, binding, diagnostic.Known("agent.recovery.journal_version", "validation", errors.New("unsupported selected journal schema"))
+	}
+	definition, err := journalOfflineDefinition(ctx, tx, version)
+	if err != nil {
+		return version, binding, err
+	}
+	if err = validateOfflineStructure(ctx, tx, definition); err != nil {
+		return version, binding, err
+	}
+	if err = validateOfflineJournal(ctx, tx, version, node, epoch); err != nil {
+		return version, binding, err
+	}
+	binding, err = readWriterBinding(ctx, tx, version)
+	return version, binding, err
+}
+
 func offlineLockFailure(stage string, err error) error {
 	if errors.Is(err, syscall.EWOULDBLOCK) {
 		return diagnostic.WithDetail(stage, "conflict", "selected Agent SQLite lock is still owned by another executor; stop the selected writer before offline capture", err)

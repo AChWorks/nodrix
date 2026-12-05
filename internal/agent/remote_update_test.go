@@ -198,14 +198,79 @@ func testRemoteUpdatePostgresTLS(t *testing.T, ctx context.Context, s *controlle
 	if got := status(sel.ID, "verified"); got.ReconnectKind != done.ReconnectKind || *got.Reconnect != next {
 		t.Fatal("terminal result rewritten", got)
 	}
-	if got := poll(a, true); got == nil || got.ID != second.ID {
-		t.Fatal("next request blocked", got)
+	secondReq := poll(a, true)
+	if secondReq == nil || secondReq.ID != second.ID {
+		t.Fatal("next request blocked", secondReq)
 	}
+	third := sel
+	third.ID = "remote-update-third"
+	thirdStatus, err := s.EnqueueAgentUpdate(ctx, third, "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondReport := protocol.AgentUpdateReport{Operation: secondReq.ID, Fingerprint: secondReq.Fingerprint(), Phase: protocol.UpdateRestartRequested}
+	if err = exchange(a, secondReport, &runtime); err != nil {
+		t.Fatal(err)
+	}
+	resolve := func(c *Syncer, r protocol.AgentUpdateResolution) error {
+		return c.request(ctx, "POST", "/v1/agent-updates/exchange", protocol.AgentUpdateExchange{Version: protocol.Version, Node: c.j.node, Epoch: c.j.epoch, Resolution: &r}, nil)
+	}
+	resolution := protocol.AgentUpdateResolution{Operation: secondReq.ID, Fingerprint: secondReq.Fingerprint(), Actor: "local-uid:994", ResolvedAt: time.Now().UTC(), Note: "fixture reconciliation"}
+	forgedResolution := resolution
+	forgedResolution.Operation = third.ID
+	forgedResolution.Fingerprint = thirdStatus.Request.Fingerprint()
+	if err = resolve(a, forgedResolution); err == nil {
+		t.Fatal("undispatched closure accepted")
+	}
+	if err = resolve(b, resolution); err == nil {
+		t.Fatal("foreign node closure accepted")
+	}
+	forgedResolution = resolution
+	forgedResolution.Fingerprint = protocol.Digest([]byte("other"))
+	if err = resolve(a, forgedResolution); err == nil {
+		t.Fatal("foreign request closure accepted")
+	}
+	forgedResolution = resolution
+	forgedResolution.Operation = req.ID
+	forgedResolution.Fingerprint = req.Fingerprint()
+	if err = resolve(a, forgedResolution); err == nil {
+		t.Fatal("verified result rewritten by closure")
+	}
+	if err = resolve(a, resolution); err != nil {
+		t.Fatal(err)
+	}
+	closed := status(second.ID, "resolved_locally_unverified")
+	if closed.Resolution == nil || !closed.Resolution.Equal(resolution) || closed.Reconnect != nil ||
+		closed.Report == nil || closed.Report.Phase != protocol.UpdateRestartRequested {
+		t.Fatal(closed)
+	}
+	if err = resolve(a, resolution); err != nil {
+		t.Fatal("closure ACK replay", err)
+	}
+	forgedResolution = resolution
+	forgedResolution.Note = "changed"
+	if err = resolve(a, forgedResolution); err == nil {
+		t.Fatal("terminal closure rewritten")
+	}
+	late := secondReport
+	late.Phase = protocol.UpdateActivated
+	late.Activated = &runtime
+	if err = exchange(a, late, &runtime); err == nil {
+		t.Fatal("late activation replaced local resolution")
+	}
+	if got := poll(a, true); got == nil || got.ID != third.ID {
+		t.Fatal("resolved head blocks successor", got)
+	}
+	status(second.ID, "resolved_locally_unverified")
 	if err = s.Revoke(ctx, a.j.node); err != nil {
 		t.Fatal(err)
 	}
 	if err = exchange(a, report, &runtime); err == nil {
 		t.Fatal("revoked node report accepted")
 	}
+	if err = resolve(a, resolution); err == nil {
+		t.Fatal("revoked node closure accepted")
+	}
+	t.Log("REMOTE_UPDATE_LOCAL_RESOLUTION_MTLS_PASS exact authenticated closure, prior report retained, terminal immutable, successor dispatched, revoked/foreign/undispatched rejected")
 	t.Log("REMOTE_UPDATE_POSTGRES_MTLS_PASS: negotiated dispatch, exact replay/conflict, node isolation, pending ordering, activation and matching reconnect, immutable terminal evidence, revocation")
 }

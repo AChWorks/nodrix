@@ -10,9 +10,10 @@ import (
 )
 
 type agentUpdateTicket struct {
-	Request protocol.AgentUpdateRequest
-	Runtime protocol.AgentRuntimeIdentity
-	Route   int
+	Request             protocol.AgentUpdateRequest
+	Runtime             protocol.AgentRuntimeIdentity
+	Route               int
+	ResolutionSupported bool
 }
 
 func (s *Syncer) syncAgentUpdate(ctx context.Context, ticket agentUpdateTicket) error {
@@ -20,16 +21,31 @@ func (s *Syncer) syncAgentUpdate(ctx context.Context, ticket agentUpdateTicket) 
 	if err := s.j.checkUpdateRequest(req); err != nil {
 		return err
 	}
-	report, err := s.c.HandleUpdate(ctx, req, ticket.Runtime)
+	var reply protocol.AgentUpdateReply
+	x := protocol.AgentUpdateExchange{Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch,
+		WriterGeneration: s.j.writerGeneration, Runtime: &ticket.Runtime}
+	resolution, found, err := s.j.UpdateResolution(ctx, req)
 	if err != nil {
 		return err
 	}
-	if err = report.ValidateFor(req); err != nil {
-		return err
+	if found {
+		// Never reinterpret local closure as a rejection, activation or a
+		// new attempt. An older Controller can continue ordinary management;
+		// delivery awaits its negotiated support for this resolution type.
+		if !ticket.ResolutionSupported {
+			return nil
+		}
+		x.Resolution = &resolution
+	} else {
+		report, err := s.c.HandleUpdate(ctx, req, ticket.Runtime)
+		if err != nil {
+			return err
+		}
+		if err = report.ValidateFor(req); err != nil {
+			return err
+		}
+		x.Report = &report
 	}
-	var reply protocol.AgentUpdateReply
-	x := protocol.AgentUpdateExchange{Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch,
-		WriterGeneration: s.j.writerGeneration, Runtime: &ticket.Runtime, Report: &report}
 	if err = s.requestVia(ctx, s.managementClientAt(ticket.Route), "POST", "/v1/agent-updates/exchange", x, &reply, nil); err != nil {
 		return err
 	}

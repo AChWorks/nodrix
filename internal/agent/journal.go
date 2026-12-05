@@ -27,6 +27,9 @@ var probeSchema string
 //go:embed update_schema.sql
 var updateSchema string
 
+//go:embed update_resolution_schema.sql
+var updateResolutionSchema string
+
 type held struct {
 	mu   sync.RWMutex
 	refs int
@@ -95,7 +98,7 @@ func (j *Journal) init(ctx context.Context) error {
 			return errors.New("unowned existing database schema")
 		}
 	}
-	if _, e = tx.ExecContext(ctx, schema+probeSchema+updateSchema); e != nil {
+	if _, e = tx.ExecContext(ctx, schema+probeSchema+updateSchema+updateResolutionSchema); e != nil {
 		return e
 	}
 	if version == 1 {

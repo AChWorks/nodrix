@@ -155,14 +155,55 @@ Same-version verification does not require a backup or forced restart.
 
 An uncertain native invocation requires local reconciliation: inspect the
 original protected store, exact plan, deployment-worker status (use the
-returned `native_operation`), actual unit
-and selected executable; use the existing explicit local deployment-worker
-recovery or manual/SSH/offline recovery as appropriate. Do not resubmit
-blindly. The old compatible runtime may not advertise this feature after
-rollback; the pending update is not thereby verified. This increment does
-not yet expose explicit owner closure of an irrecoverably unresolved remote
-operation or a Web operator workflow. Native installed-service qualification
-is separate from the private process fixture.
+returned `native_operation`), actual unit, selected executable and state.
+Use the existing explicit local deployment-worker recovery or manual/SSH/
+offline recovery as appropriate. Do not blindly resubmit.
+
+If a native transition has been independently reconciled but cannot obtain
+its verified activation/reconnect receipt, an explicit **local** owner can
+retire the exact pending update without representing it as success:
+
+1. Read `agent-update-status` on the Controller and retain the exact
+   `request` object as a protected JSON file on the selected Agent. Keep
+   the `native_operation` and original local plan/store for inspection.
+2. Independently reconcile the actual worker and service: verify that the
+   selected worker has exited, has no pending native manager job or future
+   invocation, and that the native effects/backup and retained executable/
+   state have been resolved. Do not run any outstanding worker plan again
+   after choosing to retire the operation. Stop the selected Agent normally;
+   this is an explicit maintenance action by the local owner.
+3. As the owner of the configured Agent journal, run:
+
+```sh
+nodrix recovery node resolve-update -config /absolute/agent.json -request /absolute/request.json -confirm
+```
+
+An optional `-note` records a non-sensitive local reconciliation note. The
+command requires the existing exclusive Agent journal lock, validates the
+selected identity/writer and exact admission, and does not start/stop any
+service, modify the native plan/receipt, or verify that the owner's manual
+reconciliation was correct. The same local decision is observable on retry;
+a changed decision does not replace the original. If a dispatched request
+never reached the Agent, its exact tombstone prevents future automatic
+admission. Keep the actual journal and native recovery material; do not
+restore an older admission snapshot over an unresolved or retired operation.
+
+Restart the locally selected compatible Agent. It publishes its durable
+local resolution through the authenticated node channel when the Controller
+negotiates support. The Controller retains the original native report and
+marks the operation `resolved_locally_unverified`, allowing subsequent
+explicit selections without inventing a successful activation. Neither
+remote closure without this local decision nor automatic skip/retry is
+provided. Previously verified results remain immutable. Resolution-aware
+Agents defer this report to older Controllers, and earlier update-capable
+Agents retain the original admission/tombstone rather than scheduling again.
+An older Controller can continue ordinary management but cannot interpret
+the new terminal resolution status; use a compatible reader to inspect it.
+A pre-update-capability Agent does not consume new requests. An actually
+retired writer remains historical and is not a new authority.
+
+This is structured local recovery, not a new Web operator workflow. Native
+installed-service qualification is separate from the private process fixture.
 
 ## Alternate authenticated management paths
 

@@ -1164,5 +1164,14 @@ does not grant root-owned local inspect authority: activation readiness
 remains denied and must not be falsely verified. Separate actual PostgreSQL
 mTLS integration covers matching activation/reconnect evidence, immutable
 terminal replay, negotiation, conflicts, node isolation and revocation.
+After the worker exits, the fixture proves local resolution refuses an active
+journal and missing confirmation, records/replays the exact decision offline,
+preserves the original worker plan/activation record, and dispatches the next
+request only after authenticated local resolution. Both native status and the
+Controller's resolution remain explicitly unverified. With
+`--upgrade-from /absolute/previous-update-capable-binary --baseline-sha256 DIGEST`
+use a clean previous revision that supports initial Remote Update but not
+resolution (e.g. fe397df); actual mixed Controller/Agent processes reuse
+populated PostgreSQL/SQLite and defer closure without re-execution.
 Installed native positive readiness and real two-machine acceptance remain
 separate.

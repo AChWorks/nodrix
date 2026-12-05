@@ -205,3 +205,6 @@ CREATE TABLE IF NOT EXISTS agent_updates (
 );
 CREATE INDEX IF NOT EXISTS agent_updates_pending ON agent_updates(node,writer_generation,seq)
  WHERE finished_at IS NULL;
+
+-- Preserve the last native report separately from explicit local resolution.
+ALTER TABLE agent_updates ADD COLUMN IF NOT EXISTS resolution jsonb;

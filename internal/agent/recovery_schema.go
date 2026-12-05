@@ -117,6 +117,17 @@ func journalOfflineDefinition(ctx context.Context, tx *sql.Tx, version int) (str
 	} else if !errors.Is(updateErr, sql.ErrNoRows) {
 		return "", updateErr
 	}
+	// Optional additive resolution metadata requires its parent admission.
+	var resolutionKind string
+	resolutionErr := tx.QueryRowContext(ctx, "SELECT type FROM sqlite_schema WHERE name='agent_update_resolutions' COLLATE NOCASE").Scan(&resolutionKind)
+	if resolutionErr == nil {
+		if resolutionKind != "table" || updateErr != nil {
+			return "", diagnostic.Known("agent.recovery.update_resolution", "validation", errors.New("remote update resolution lacks its canonical admission metadata"))
+		}
+		definition += updateResolutionSchema
+	} else if !errors.Is(resolutionErr, sql.ErrNoRows) {
+		return "", resolutionErr
+	}
 	var kind string
 	err := tx.QueryRowContext(ctx, "SELECT type FROM sqlite_schema WHERE name='probe_config_state' COLLATE NOCASE").Scan(&kind)
 	if errors.Is(err, sql.ErrNoRows) {

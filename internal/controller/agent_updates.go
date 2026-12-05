@@ -12,22 +12,23 @@ import (
 )
 
 type AgentUpdateStatus struct {
-	Request         protocol.AgentUpdateRequest    `json:"request"`
-	NativeOperation string                         `json:"native_operation"`
-	State           string                         `json:"state"`
-	CreatedAt       time.Time                      `json:"created_at"`
-	DispatchedAt    *time.Time                     `json:"dispatched_at,omitempty"`
-	FinishedAt      *time.Time                     `json:"finished_at,omitempty"`
-	Report          *protocol.AgentUpdateReport    `json:"report,omitempty"`
-	Reconnect       *protocol.AgentRuntimeIdentity `json:"reconnect,omitempty"`
-	ReconnectKind   string                         `json:"reconnect_kind,omitempty"`
+	Request         protocol.AgentUpdateRequest     `json:"request"`
+	NativeOperation string                          `json:"native_operation"`
+	State           string                          `json:"state"`
+	CreatedAt       time.Time                       `json:"created_at"`
+	DispatchedAt    *time.Time                      `json:"dispatched_at,omitempty"`
+	FinishedAt      *time.Time                      `json:"finished_at,omitempty"`
+	Report          *protocol.AgentUpdateReport     `json:"report,omitempty"`
+	Reconnect       *protocol.AgentRuntimeIdentity  `json:"reconnect,omitempty"`
+	ReconnectKind   string                          `json:"reconnect_kind,omitempty"`
+	Resolution      *protocol.AgentUpdateResolution `json:"resolution,omitempty"`
 }
 
-const agentUpdateColumns = "id,node,writer_generation,fingerprint,request,created_at,dispatched_at,finished_at,report,reconnect,coalesce(reconnect_kind,'')"
+const agentUpdateColumns = "id,node,writer_generation,fingerprint,request,created_at,dispatched_at,finished_at,report,reconnect,coalesce(reconnect_kind,''),resolution"
 
 func scanAgentUpdate(row pgx.Row) (out AgentUpdateStatus, err error) {
 	var id, node, generation, fingerprint string
-	if err = row.Scan(&id, &node, &generation, &fingerprint, &out.Request, &out.CreatedAt, &out.DispatchedAt, &out.FinishedAt, &out.Report, &out.Reconnect, &out.ReconnectKind); err != nil {
+	if err = row.Scan(&id, &node, &generation, &fingerprint, &out.Request, &out.CreatedAt, &out.DispatchedAt, &out.FinishedAt, &out.Report, &out.Reconnect, &out.ReconnectKind, &out.Resolution); err != nil {
 		return out, err
 	}
 	if out.Request.Validate() != nil || out.Request.ID != id || out.Request.Node != node || out.Request.WriterGeneration != generation || out.Request.Fingerprint() != fingerprint || (out.Report != nil && out.Report.ValidateFor(out.Request) != nil) {
@@ -43,6 +44,14 @@ func scanAgentUpdate(row pgx.Row) (out AgentUpdateStatus, err error) {
 		if out.State == protocol.UpdateActivated {
 			out.State = "activated_waiting_reconnect"
 		}
+	}
+	if out.Resolution != nil {
+		if out.Resolution.ValidateFor(out.Request) != nil || out.FinishedAt == nil || out.DispatchedAt == nil ||
+			out.Reconnect != nil || out.ReconnectKind != "" {
+			return out, diagnostic.Known("agent_update.read", "integrity", errors.New("invalid local resolution evidence"))
+		}
+		out.State = "resolved_locally_unverified"
+		return out, nil
 	}
 	if out.FinishedAt != nil {
 		switch {
@@ -107,7 +116,7 @@ func (s *Store) EnqueueAgentUpdate(ctx context.Context, selection protocol.Agent
 // Receipt admission is independent of ordinary resource operations.
 func (s *Store) ExchangeAgentUpdate(ctx context.Context, node string, x protocol.AgentUpdateExchange) (protocol.AgentUpdateReply, error) {
 	out := protocol.AgentUpdateReply{Version: protocol.Version, Node: node, Epoch: s.epoch, WriterGeneration: s.writerGeneration}
-	if x.Validate() != nil || x.Report == nil || x.Node != node || x.Epoch != s.epoch || x.WriterGeneration != s.writerGeneration {
+	if x.Validate() != nil || x.Node != node || x.Epoch != s.epoch || x.WriterGeneration != s.writerGeneration {
 		return out, diagnostic.Known("agent_update.exchange_identity", "denied", ErrDenied)
 	}
 	tx, err := s.db.Begin(ctx)
@@ -122,14 +131,39 @@ func (s *Store) ExchangeAgentUpdate(ctx context.Context, node string, x protocol
 		return out, err
 	}
 	{
-		saved, e := scanAgentUpdate(tx.QueryRow(ctx, "SELECT "+agentUpdateColumns+" FROM agent_updates WHERE id=$1 AND node=$2 AND writer_generation=$3 FOR UPDATE", x.Report.Operation, node, s.writerGeneration))
+		operation := ""
+		if x.Report != nil {
+			operation = x.Report.Operation
+		} else {
+			operation = x.Resolution.Operation
+		}
+		saved, e := scanAgentUpdate(tx.QueryRow(ctx, "SELECT "+agentUpdateColumns+" FROM agent_updates WHERE id=$1 AND node=$2 AND writer_generation=$3 FOR UPDATE", operation, node, s.writerGeneration))
 		if errors.Is(e, pgx.ErrNoRows) {
 			return out, diagnostic.Known("agent_update.report_scope", "denied", ErrDenied)
 		}
 		if e != nil {
 			return out, e
 		}
-		if e = x.Report.ValidateFor(saved.Request); e != nil || saved.DispatchedAt == nil || saved.Request.Epoch != s.epoch {
+		if saved.DispatchedAt == nil || saved.Request.Epoch != s.epoch {
+			return out, diagnostic.Known("agent_update.report_identity", "conflict", ErrConflict)
+		}
+		if x.Resolution != nil {
+			if e = x.Resolution.ValidateFor(saved.Request); e != nil {
+				return out, diagnostic.Known("agent_update.resolution_identity", "conflict", ErrConflict)
+			}
+			if saved.FinishedAt != nil {
+				if saved.Resolution == nil || !saved.Resolution.Equal(*x.Resolution) {
+					return out, diagnostic.Known("agent_update.terminal_resolution", "conflict", ErrConflict)
+				}
+			} else {
+				raw, _ := json.Marshal(x.Resolution)
+				if _, e = tx.Exec(ctx, "UPDATE agent_updates SET resolution=$2,finished_at=now() WHERE id=$1", saved.Request.ID, raw); e != nil {
+					return out, diagnostic.Wrap("agent_update.accept_resolution", e)
+				}
+			}
+			return out, diagnostic.Wrap("agent_update.resolution_commit", tx.Commit(ctx))
+		}
+		if e = x.Report.ValidateFor(saved.Request); e != nil {
 			return out, diagnostic.Known("agent_update.report_identity", "conflict", ErrConflict)
 		}
 		if saved.FinishedAt != nil {
