@@ -11,9 +11,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
+	"time"
 
 	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/deployment"
@@ -33,6 +36,8 @@ func run(ctx context.Context, args []string) error {
 	pid := flags.Int("pid", 0, "selected fixture main PID")
 	storePath := flags.String("store", "", "explicit fixture version store")
 	role := flags.String("role", "", "selected application role")
+	official := flags.String("official", "", "selected fixture official origin")
+	mirror := flags.String("mirror", "", "selected fixture mirror origin")
 	expected := flags.String("expected", "", "exact previous selector digest (empty for absent)")
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
 		return errors.New("invalid fixture arguments")
@@ -51,7 +56,7 @@ func run(ctx context.Context, args []string) error {
 	case "store-create":
 		_, err := deployment.CreateVersionStore(ctx, *storePath)
 		return err
-	case "store-install", "store-select", "store-selected":
+	case "store-install", "store-acquire", "store-select", "store-selected":
 		store, err := deployment.OpenVersionStore(ctx, *storePath)
 		if err != nil {
 			return err
@@ -61,6 +66,22 @@ func run(ctx context.Context, args []string) error {
 		switch args[0] {
 		case "store-install":
 			out, err := store.Install(ctx, v, *path)
+			if err != nil {
+				return err
+			}
+			return enc.Encode(out)
+		case "store-acquire":
+			var sources []deployment.ArtifactSource
+			if *official != "" {
+				sources = append(sources, deployment.ArtifactSource{Kind: deployment.OfficialSource, Locator: *official})
+			}
+			if *mirror != "" {
+				sources = append(sources, deployment.ArtifactSource{Kind: deployment.MirrorSource, Locator: *mirror})
+			}
+			if *path != "" {
+				sources = append(sources, deployment.ArtifactSource{Kind: deployment.LocalSource, Locator: *path})
+			}
+			out, err := store.InstallRelease(ctx, deployment.ReleaseExecutable{Component: "nodrix", Version: *version, OS: runtime.GOOS, Arch: runtime.GOARCH, Identity: v}, sources, &http.Client{Timeout: 20 * time.Second})
 			if err != nil {
 				return err
 			}

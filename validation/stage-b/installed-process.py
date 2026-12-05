@@ -3,10 +3,11 @@
 import argparse
 import base64
 import concurrent.futures
-from contextlib import closing
+from contextlib import closing, contextmanager
 import datetime as dt
 import hashlib
 import http.client
+import http.server
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,7 @@ import statistics
 import sys
 import subprocess
 import tempfile
+import threading
 import time
 from urllib.parse import urlencode
 import zipfile
@@ -186,6 +188,36 @@ def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
+
+@contextmanager
+def artifact_origin(payload, available):
+    """Owned private HTTP source. No DNS, external Internet or host changes."""
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.server.calls += 1
+            if not available or self.path != "/selected":
+                self.send_error(451)
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", str(payload.stat().st_size))
+            self.end_headers()
+            with payload.open("rb") as f:
+                shutil.copyfileobj(f, self.wfile)
+
+        def log_message(self, *_args):
+            pass
+
+    with http.server.HTTPServer(("127.0.0.1", 0), Handler) as server:
+        server.calls = 0
+        worker = threading.Thread(target=server.serve_forever)
+        worker.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}/selected", server
+        finally:
+            server.shutdown()
+            worker.join()
+
+
 def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, artifact_lifecycle=False):
     root = life.root
 
@@ -283,22 +315,41 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
         host_a, host_b = root / "host-a-versions", root / "host-b-versions"
         role_stores = {"controller": (host_a, "controller"),
                        NODES[0]: (host_a, "agent"), NODES[1]: (host_b, "agent")}
-        for host in (host_a, host_b):
-            checked_run(str(artifact_tool), "store-create", "-store", str(host))
-            for selected in (baseline, binary):
-                expected = artifact_digests[selected]
-                args = ("-store", str(host), "-sha256", expected,
-                        "-bytes", str(selected.stat().st_size))
-                installed = json.loads(checked_run(str(artifact_tool), "store-install",
-                    "-path", str(selected), *args))
-                assert installed["published"] and installed["durable"] and not installed["reused"]
-                actual = Path(installed["path"])
-                assert digest_file(actual) == expected and actual.stat().st_mode & 0o777 == 0o555
-                role_artifacts[host, expected] = actual
-                reuse = json.loads(checked_run(str(artifact_tool), "store-install",
-                    "-path", str(root / "absent-original-source"), *args))
-                assert reuse["reused"] and reuse["durable"] and reuse["path"] == installed["path"]
-            assert len(list((host / "versions").iterdir())) == 2
+        with artifact_origin(binary, False) as (official, blocked), \
+             artifact_origin(binary, True) as (mirror, reachable):
+            for host in (host_a, host_b):
+                checked_run(str(artifact_tool), "store-create", "-store", str(host))
+                for selected in (baseline, binary):
+                    expected = artifact_digests[selected]
+                    args = ("-store", str(host), "-sha256", expected,
+                            "-bytes", str(selected.stat().st_size), "-version",
+                            "selected-baseline" if selected == baseline else "current-fixture")
+                    # Existing baseline acquired locally. Actual new executable
+                    # arrives via a reachable mirror on A, or explicit local
+                    # fallback on B. Both encounter the blocked origin.
+                    if selected == baseline:
+                        sources = ("-path", str(selected))
+                        want = [("local", "verified_bytes")]
+                    elif host == host_a:
+                        sources = ("-official", official, "-mirror", mirror)
+                        want = [("official", "failed"), ("mirror", "verified_bytes")]
+                    else:
+                        sources = ("-official", official, "-mirror", official, "-path", str(selected))
+                        want = [("official", "failed"), ("mirror", "failed"), ("local", "verified_bytes")]
+                    acquired = json.loads(checked_run(str(artifact_tool), "store-acquire",
+                        *sources, *args))
+                    installed = acquired["installed"]
+                    assert [(a["kind"], a["state"]) for a in acquired["attempts"]] == want, acquired
+                    assert installed["published"] and installed["durable"] and not installed["reused"]
+                    actual = Path(installed["path"])
+                    assert digest_file(actual) == expected and actual.stat().st_mode & 0o777 == 0o555
+                    role_artifacts[host, expected] = actual
+                    reuse = json.loads(checked_run(str(artifact_tool), "store-acquire", *args))
+                    assert reuse["installed"]["reused"] and reuse["installed"]["durable"]
+                    assert reuse["installed"]["path"] == installed["path"] and not reuse.get("attempts")
+                assert len(list((host / "versions").iterdir())) == 2
+            assert blocked.calls == 3 and reachable.calls == 1, (blocked.calls, reachable.calls)
+        print("ARTIFACT_S2_ACQUISITION_PASS actual candidate mirror and local fallback; blocked origin; no sources needed for verified reuse", flush=True)
         print("ARTIFACT_ROLE_STORE_PASS exact versions reused without original source; no duplicate host-local binaries", flush=True)
 
         def select_role(name, target):
