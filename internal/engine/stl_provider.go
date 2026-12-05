@@ -2,12 +2,10 @@ package engine
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os/exec"
 	"slices"
-	"strings"
 
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
@@ -82,15 +80,8 @@ type stlProviderIdentity struct {
 	Revision    string `json:"revision,omitempty"`
 }
 
-func validSTLProviderToken(token, prefix string) bool {
-	if len(token) != len(prefix)+32 || !strings.HasPrefix(token, prefix) {
-		return false
-	}
-	raw, err := hex.DecodeString(token[len(prefix):])
-	return err == nil && hex.EncodeToString(raw) == token[len(prefix):]
-}
 func (i stlProviderIdentity) valid() bool {
-	return i == (stlProviderIdentity{}) || (validSTLProviderToken(i.Incarnation, "i1:") && validSTLProviderToken(i.Revision, "r1:"))
+	return i == (stlProviderIdentity{}) || (protocol.ValidSTLProviderToken(i.Incarnation, "i1:") && protocol.ValidSTLProviderToken(i.Revision, "r1:"))
 }
 
 // Only selected nonsecret public intent fields. Unknown additive fields
@@ -109,8 +100,8 @@ type stlSavedLink struct {
 		PeerPublicKey       string   `json:"peer_public_key"`
 		ListenPort          uint16   `json:"listen_port"`
 		PeerPort            uint16   `json:"peer_port"`
-		LocalKeepalive      uint16   `json:"local_keepalive"`
-		PeerKeepalive       uint16   `json:"peer_keepalive"`
+		LocalKeepalive      *uint16  `json:"local_keepalive"`
+		PeerKeepalive       *uint16  `json:"peer_keepalive"`
 		LocalRoutedPrefixes []string `json:"local_routed_prefixes"`
 		PeerRoutedPrefixes  []string `json:"peer_routed_prefixes"`
 		ExpectedAllowedIPs  []string `json:"expected_allowed_ips"`
@@ -219,13 +210,13 @@ func (p STLSavedPrecondition) args(c stlProviderCapabilities, operation, id stri
 	}
 	var args []string
 	if p.ExpectedIncarnation != "" {
-		if !validSTLProviderToken(p.ExpectedIncarnation, "i1:") {
+		if !protocol.ValidSTLProviderToken(p.ExpectedIncarnation, "i1:") {
 			return nil, errors.New("invalid selected STL incarnation")
 		}
 		args = append(args, "--expected-incarnation", p.ExpectedIncarnation)
 	}
 	if p.ExpectedRevision != "" {
-		if !validSTLProviderToken(p.ExpectedRevision, "r1:") {
+		if !protocol.ValidSTLProviderToken(p.ExpectedRevision, "r1:") {
 			return nil, errors.New("invalid selected STL revision")
 		}
 		args = append(args, "--expected-revision", p.ExpectedRevision)

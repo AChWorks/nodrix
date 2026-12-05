@@ -377,7 +377,7 @@ func sampleRequiresExtendedStorage(sample evidence.TelemetrySample) bool {
 	case evidence.ManagedRouteEvidence:
 		return v.Route != nil && v.Route.AttachmentRef != nil
 	case evidence.ManagedLinkEvidence:
-		return v.Backend == protocol.STLModeGREFou
+		return protocol.STLResourceFeature(v.Backend) != ""
 	}
 	return false
 }

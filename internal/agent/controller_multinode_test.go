@@ -419,6 +419,9 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 	t.Run("gre_fou_resource_negotiation", func(t *testing.T) {
 		testGREFouNegotiation(t, ctx, s, newNode("gre-fou-node", "192.0.2.85", 29, true), serverCert, caDER)
 	})
+	t.Run("wireguard_resource_negotiation", func(t *testing.T) {
+		testSTLWireGuardNegotiation(t, ctx, s, newNode("wg-node", "192.0.2.87", 31, true))
+	})
 	t.Run("frp_resource_negotiation", func(t *testing.T) {
 		testFRPNegotiation(t, ctx, s, newNode("frp-node", "192.0.2.86", 30, true), serverCert, caDER)
 	})

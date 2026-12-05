@@ -14,8 +14,9 @@ import (
 // replaces an entry, changes an address, installs a default route, or modifies
 // attachment-provider-owned link state. The Journal supplies durable ownership and claims.
 type RouteBinding struct {
-	ipPath            string
-	resolveAttachment func(context.Context, protocol.AttachmentRef) (string, error)
+	ipPath             string
+	resolveAttachment  func(context.Context, protocol.AttachmentRef) (string, error)
+	resolveDestination func(context.Context, protocol.AttachmentRef, string) (string, error)
 	// Narrow seam for deterministic parser/effect tests without host changes.
 	runIP func(context.Context, ...string) ([]byte, error)
 }
@@ -23,7 +24,7 @@ type RouteBinding struct {
 // NewRouteBinding uses the existing adapter registry for provider-specific
 // attachment readback, separately from the native route executable.
 func NewRouteBinding(ip string, registry Registry) RouteBinding {
-	return RouteBinding{ipPath: ip, resolveAttachment: registry.ResolveRouteAttachment}
+	return RouteBinding{ipPath: ip, resolveAttachment: registry.ResolveRouteAttachment, resolveDestination: registry.ResolveRouteDestination}
 }
 
 func (r RouteBinding) ip(ctx context.Context, args ...string) ([]byte, error) {
@@ -218,7 +219,12 @@ func (r RouteBinding) Ensure(ctx context.Context, v protocol.Resource) error {
 		// A route that appeared after admission must not be silently adopted.
 		return NoEffect(ErrForeign)
 	}
-	dev, err := r.attachment(ctx, v.Route)
+	var dev string
+	if r.resolveDestination != nil {
+		dev, err = r.resolveDestination(ctx, v.Route.Attachment(), v.Route.Destination)
+	} else {
+		dev, err = r.attachment(ctx, v.Route)
+	}
 	if err != nil {
 		return NoEffect(err)
 	}

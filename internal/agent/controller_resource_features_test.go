@@ -1,8 +1,10 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"os"
@@ -209,4 +211,76 @@ func testFRPNegotiation(t *testing.T, ctx context.Context, s *controller.Store, 
 func (a *frpFixtureAdapter) ObserveFRPRuntime(_ context.Context, v protocol.Resource) (engine.FRPRuntimeReading, error) {
 	pid := 123
 	return engine.FRPRuntimeReading{Role: "server", UnitActiveState: "active", UnitFileState: "enabled", ConfigurationState: "verified", MainPID: &pid, ProcessState: "verified", Sockets: &engine.FRPSocketReading{Complete: true, Control: engine.ListenerEvidence{State: "verified", OwnedMatch: true}}}, nil
+}
+
+func testSTLWireGuardNegotiation(t *testing.T, ctx context.Context, s *controller.Store, n *fixtureNode) {
+	t.Helper()
+	a := &fakeEngine{state: map[string]bool{}}
+	n.registry["stl"] = a
+	n.reopen(t, ctx)
+	legacy, _ := recoveryResources()
+	v := legacy
+	link := *legacy.Link
+	link.Backend = protocol.STLModeWireGuard
+	link.Key = nil
+	link.UDPPort = 0
+	link.WireGuard = &protocol.WireGuardLink{
+		LocalPublicKey: base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32)),
+		PeerPublicKey:  base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{2}, 32)),
+		ListenPort:     51911, PeerPort: 51912, PeerRoutedPrefixes: []string{"10.231.100.2/32"},
+	}
+	v.Link = &link
+	enqueue := func(id, action string, r protocol.Resource) protocol.Command {
+		t.Helper()
+		c := cmd(id, action, r, 0)
+		c.Node = n.id
+		if err := s.Enqueue(ctx, c, c.Actor); err != nil {
+			t.Fatal(err)
+		}
+		job, err := s.Job(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return job.Command
+	}
+	first := enqueue("wg-head", "ensure", v)
+	second := enqueue("wg-next", "inspect", v)
+	sibling := enqueue("wg-sibling", "ensure", n.spec)
+	// A peer that understands all previous R1 resource codecs but not
+	// native WG must not receive the extended command or overtake it.
+	report := protocol.PollRequest{Version: protocol.Version, Node: n.id, Epoch: "epoch-a", ConfiguredAdapters: []string{"stl", "address"},
+		TypedRouteAttachment: true, ResourceFeatures: []string{protocol.ResourceFeatureGREFou, protocol.ResourceFeatureFRP}}
+	p, err := s.Poll(ctx, n.id, report)
+	if err != nil || len(p.Commands) != 1 || p.Commands[0].ID != sibling.ID {
+		t.Fatal("WG feature deferral", p, err)
+	}
+	for _, c := range []protocol.Command{first, second} {
+		job, e := s.Job(ctx, c.ID)
+		if e != nil || job.State != "queued" || job.Command.Fingerprint() != c.Fingerprint() {
+			t.Fatal("deferred WG command changed", job, e)
+		}
+	}
+	for _, c := range []protocol.Command{first, second, sibling} {
+		if err = n.sync.cycle(ctx); err != nil {
+			t.Fatal(err)
+		}
+		job, e := s.Job(ctx, c.ID)
+		if e != nil || job.State != "verified" || job.Receipt == nil || !job.Receipt.Match(c) {
+			t.Fatal("compatible peer did not preserve exact WG receipt", job, e)
+		}
+	}
+	assertSQLiteVersion(t, n.j.db, journalTyped)
+	measure := enqueue("wg-measure-block", "measure", v)
+	successor := enqueue("wg-inspect-block", "inspect", legacy)
+	sibling = enqueue("wg-independent-inspect", "inspect", n.spec)
+	p, err = s.Poll(ctx, n.id, report)
+	if err != nil || len(p.Commands) != 1 || p.Commands[0].ID != sibling.ID {
+		t.Fatal("unsupported earlier WG measurement overtaken", p, err)
+	}
+	for _, c := range []protocol.Command{measure, successor} {
+		job, e := s.Job(ctx, c.ID)
+		if e != nil || job.State != "queued" {
+			t.Fatal("WG resource queue changed", job, e)
+		}
+	}
 }

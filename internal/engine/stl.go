@@ -25,23 +25,25 @@ type stlLink struct {
 	Peer                       string              `json:"peer_address"`
 }
 type stlResult struct {
-	MachineDecoded         bool            `json:"-"`
-	Outcome                string          `json:"outcome"`
-	ReconciliationRequired bool            `json:"reconciliation_required"`
-	PartialResult          json.RawMessage `json:"partial_result"`
-	ReportSHA256           string          `json:"-"`
-	Backend                string          `json:"backend"`
-	DiagnosticState        json.RawMessage `json:"state"`
-	MTUDiagnosis           json.RawMessage `json:"mtu"`
-	QualityDiagnosis       json.RawMessage `json:"quality"`
-	Schema                 int             `json:"schema_version"`
-	Links                  []stlLink       `json:"links"`
-	Link                   stlLink         `json:"link"`
-	Verified               bool            `json:"interface_verified"`
-	Changed                bool            `json:"changed"`
-	Removed                bool            `json:"removed"`
-	ID                     string          `json:"link_id"`
-	Operation              string          `json:"operation"`
+	SavedConsistency       string             `json:"saved_observation_consistency,omitempty"`
+	WireGuard              stlWireGuardStatus `json:"wireguard_state"`
+	MachineDecoded         bool               `json:"-"`
+	Outcome                string             `json:"outcome"`
+	ReconciliationRequired bool               `json:"reconciliation_required"`
+	PartialResult          json.RawMessage    `json:"partial_result"`
+	ReportSHA256           string             `json:"-"`
+	Backend                string             `json:"backend"`
+	DiagnosticState        json.RawMessage    `json:"state"`
+	MTUDiagnosis           json.RawMessage    `json:"mtu"`
+	QualityDiagnosis       json.RawMessage    `json:"quality"`
+	Schema                 int                `json:"schema_version"`
+	Links                  []stlLink          `json:"links"`
+	Link                   stlLink            `json:"link"`
+	Verified               bool               `json:"interface_verified"`
+	Changed                bool               `json:"changed"`
+	Removed                bool               `json:"removed"`
+	ID                     string             `json:"link_id"`
+	Operation              string             `json:"operation"`
 	// STL status supplies native identity, not trustworthy counter availability.
 	// Legacy producers can serialize missing kernel counters as zeros.
 	Gre   stlNativeStatus `json:"gre_state"`
@@ -133,6 +135,12 @@ func (s STL) kernel(ctx context.Context, withStats bool) ([]kernelLink, error) {
 	}, withStats)
 }
 func (s STL) Inspect(ctx context.Context, v protocol.Resource) (Observation, error) {
+	if v.Engine != "stl" || v.Validate() != nil {
+		return Observation{}, errors.New("valid native STL resource required")
+	}
+	if v.Link.Backend == protocol.STLModeWireGuard {
+		return s.inspectWireGuard(ctx, v)
+	}
 	list, e := s.call(ctx, nil, "link", "list")
 	if e != nil {
 		return Observation{}, e
@@ -148,14 +156,9 @@ func (s STL) Inspect(ctx context.Context, v protocol.Resource) (Observation, err
 	if e != nil {
 		return Observation{}, e
 	}
-	var k *kernelLink
-	for i := range rows {
-		if rows[i].Alias == "stl:"+v.Instance {
-			if k != nil {
-				return Observation{}, errors.New("duplicate STL kernel identity")
-			}
-			k = &rows[i]
-		}
+	k, e := selectedSTLKernel(rows, v.Instance)
+	if e != nil {
+		return Observation{}, e
 	}
 	if !found {
 		if k != nil {
@@ -224,9 +227,39 @@ func (s STL) Ensure(ctx context.Context, v protocol.Resource) error {
 // EnsureSelected uses an explicitly selected optional provider guard.
 // Existing Adapter.Ensure remains compatible with legacy producers.
 func (s STL) EnsureSelected(ctx context.Context, v protocol.Resource, p *STLSavedPrecondition) error {
+	if v.Engine != "stl" || v.Validate() != nil {
+		return NoEffect(errors.New("valid native STL resource required"))
+	}
+	if v.Link.Backend == protocol.STLModeWireGuard {
+		if p != nil {
+			return s.ensureWireGuardSelected(ctx, v, p)
+		}
+		return s.ensureWireGuard(ctx, v)
+	}
+	raw, e := marshalPlainSTLEnsure(v)
+	if e != nil {
+		return e
+	}
+	r, e := s.callSelected(ctx, raw, v.Instance, "ensure", p, "link", "ensure", "--stdin")
+	if e != nil {
+		return e
+	}
+	if r.ID != v.Instance || r.Operation != "link_ensure" || r.Removed {
+		return errors.New("unexpected STL ensure receipt")
+	}
+	return nil
+}
+
+// Ordinary native public spec encoding must never accidentally encode a
+// protected WireGuard link as an uncredentialed Ensure request.
+func marshalPlainSTLEnsure(v protocol.Resource) ([]byte, error) {
+	if v.Link == nil || v.Link.Backend == protocol.STLModeWireGuard {
+		return nil, errors.New("plain STL Ensure requires a non-WireGuard link")
+	}
 	l := v.Link
 	backend, encapsulation := l.STLNativeMode()
-	link := map[string]any{"id": v.Instance, "backend": backend, "encapsulation": encapsulation, "underlay": map[string]string{"local": l.UnderlayLocal, "peer": l.UnderlayPeer}, "addresses": map[string]string{"local": l.Local, "peer": l.Peer}}
+	link := map[string]any{"id": v.Instance, "backend": backend, "encapsulation": encapsulation,
+		"underlay": map[string]string{"local": l.UnderlayLocal, "peer": l.UnderlayPeer}, "addresses": map[string]string{"local": l.Local, "peer": l.Peer}}
 	if backend == "gre" {
 		gre := map[string]any{}
 		if l.Key != nil {
@@ -239,18 +272,16 @@ func (s STL) EnsureSelected(ctx context.Context, v protocol.Resource, p *STLSave
 			link["gre"] = gre
 		}
 	}
-	raw, e := json.Marshal(map[string]any{"schema_version": 1, "link": link})
-	if e != nil {
-		return e
+	return json.Marshal(map[string]any{"schema_version": 1, "link": link})
+}
+
+// Native WireGuard repair uses the provider's exact saved intent and
+// original credentials. Plain Ensure behavior is unchanged.
+func (s STL) Repair(ctx context.Context, v protocol.Resource) error {
+	if v.Engine != "stl" || v.Validate() != nil || v.Link.Backend != protocol.STLModeWireGuard {
+		return NoEffect(errors.New("selected STL mode has no qualified native repair adapter"))
 	}
-	r, e := s.callSelected(ctx, raw, v.Instance, "ensure", p, "link", "ensure", "--stdin")
-	if e != nil {
-		return e
-	}
-	if r.ID != v.Instance || r.Operation != "link_ensure" || r.Removed {
-		return errors.New("unexpected STL ensure receipt")
-	}
-	return nil
+	return s.ensureWireGuard(ctx, v)
 }
 
 // preflightRoutes refuses a link deletion which would implicitly delete an
@@ -278,6 +309,20 @@ func (s STL) Remove(ctx context.Context, v protocol.Resource) error {
 
 // RemoveSelected retains all existing local route/dependency preflight.
 func (s STL) RemoveSelected(ctx context.Context, v protocol.Resource, p *STLSavedPrecondition) error {
+	if v.Engine != "stl" || v.Validate() != nil {
+		return NoEffect(errors.New("valid native STL resource required"))
+	}
+	if v.Link.Backend == protocol.STLModeWireGuard {
+		current, err := s.wireGuardMutationSelection(ctx, v)
+		if err != nil {
+			return NoEffect(err)
+		}
+		if p == nil {
+			p = current
+		} else if current != nil && !sameSelectedWireGuardGuard(*p, *current) {
+			return NoEffect(ErrForeign)
+		}
+	}
 	links, e := s.kernel(ctx, false)
 	if e != nil {
 		return NoEffect(e)
@@ -316,6 +361,14 @@ func (s STL) RemoveSelected(ctx context.Context, v protocol.Resource, p *STLSave
 // STL owns its own native kernel claims; its canonical locked engine
 // rejects overlapping address/interface/backend resources.
 func (s STL) Claims(v protocol.Resource) []string {
+	if v.Link != nil && v.Link.Backend == protocol.STLModeWireGuard && v.Link.WireGuard != nil {
+		// Native WireGuard listens on a UDP port, not a socket bound to
+		// the selected underlay address. Reflect its actual wildcard
+		// claim; STL separately owns native resource admission.
+		if port := v.Link.WireGuard.ListenPort; port != 0 {
+			return []string{bindClaim("udp", netip.AddrPortFrom(netip.IPv4Unspecified(), port).String())}
+		}
+	}
 	if v.Link != nil && v.Link.Backend == protocol.STLModeGREFou {
 		if local, err := netip.ParseAddr(v.Link.UnderlayLocal); err == nil && local.Is4() && v.Link.UDPPort != 0 {
 			return []string{bindClaim("udp", netip.AddrPortFrom(local, v.Link.UDPPort).String())}
@@ -331,12 +384,19 @@ func (s STL) ip(ctx context.Context, args ...string) ([]byte, error) {
 // ResolveRouteAttachment verifies the selected supported native STL
 // attachment; FOU additionally requires exact live receiver readback.
 func (s STL) ResolveRouteAttachment(ctx context.Context, id string) (string, error) {
+	return s.ResolveRouteDestination(ctx, id, "")
+}
+
+func (s STL) ResolveRouteDestination(ctx context.Context, id, destination string) (string, error) {
 	if !protocol.ValidSTLLinkID(id) {
 		return "", errors.New("invalid STL attachment identity")
 	}
 	status, err := s.call(ctx, nil, "link", "status", id)
 	if err != nil {
 		return "", err
+	}
+	if status.Link.Backend == "wireguard" && status.Link.Encapsulation == "udp" {
+		return s.resolveWireGuardAttachment(ctx, id, destination, status)
 	}
 	fou := status.Link.Backend == "gre" && status.Link.Encapsulation == "fou"
 	if !status.Verified || status.Link.ID != id || (!fou && (status.Link.Encapsulation != "native" ||

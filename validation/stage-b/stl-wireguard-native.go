@@ -1,0 +1,525 @@
+// Command stl-wireguard-native is a disposable, mapped-root-only acceptance
+// worker. All provider state and effects belong to two private fixture roots
+// and network namespaces created by stl-wireguard-native.sh.
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/agent"
+	"github.com/AChWorks/nodrix/internal/engine"
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+const routedID = "lnk_11111111111111111111111111111111"
+const defaultID = "lnk_22222222222222222222222222222222"
+const greID = "lnk_33333333333333333333333333333333"
+const fixture = "/fixture"
+
+type lab struct {
+	ctx  context.Context
+	side string
+	stl  engine.STL
+	j    *agent.Journal
+}
+
+func (l lab) local() string {
+	if l.side == "a" {
+		return "10.231.100.1"
+	}
+	return "10.231.100.2"
+}
+func (l lab) peer() string {
+	if l.side == "a" {
+		return "10.231.100.2"
+	}
+	return "10.231.100.1"
+}
+func (l lab) path(name string) string { return filepath.Join(fixture, name) }
+func (l lab) execute(id, action string, v protocol.Resource, expected string) error {
+	c := protocol.Command{Version: protocol.Version, ID: id, Node: "fixture-" + l.side, Epoch: "fixture-epoch", Actor: "fixture", Action: action, Resource: v}
+	receipt, err := l.j.Execute(l.ctx, c, "remote", nil)
+	if err != nil {
+		return err
+	}
+	if receipt.State != expected || !receipt.Match(c) {
+		return fmt.Errorf("fixture %s %s outcome %s, expected %s (%s)", action, id, receipt.State, expected, receipt.Detail)
+	}
+	replayed, err := l.j.Execute(l.ctx, c, "remote", nil)
+	if err != nil || !receipt.Equal(replayed) {
+		return errors.New("exact journal receipt replay differs")
+	}
+	return nil
+}
+func (l lab) saved(id string) (protocol.Resource, error) {
+	raw, err := os.ReadFile(l.path(id + ".json"))
+	if err != nil {
+		return protocol.Resource{}, err
+	}
+	var v protocol.Resource
+	if json.Unmarshal(raw, &v) != nil || v.Validate() != nil || v.Instance != id {
+		return v, errors.New("invalid fixture public resource")
+	}
+	return v, nil
+}
+func (l lab) save(v protocol.Resource) error {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(l.path(v.Instance+".json"), raw, 0600)
+}
+
+func (l lab) create() error {
+	if l.side != "a" {
+		return errors.New("creator scope differs")
+	}
+	for _, id := range []string{routedID, defaultID} {
+		c := engine.WireGuardCreate{LinkID: id, UnderlayLocal: "192.0.2.1", UnderlayPeer: "192.0.2.2",
+			Local: "10.231.41.1/30", Peer: "10.231.41.2/30", ListenPort: 51911, PeerPort: 51912,
+			LocalKeepalive: 0, PeerKeepalive: 17, LocalRoutedPrefixes: []string{l.local() + "/32"}, PeerRoutedPrefixes: []string{l.peer() + "/32"}}
+		schema := 5
+		if id == defaultID {
+			c.Local, c.Peer, c.ListenPort, c.PeerPort = "10.231.42.1/30", "10.231.42.2/30", 51921, 51922
+			c.LocalRoutedPrefixes, c.PeerRoutedPrefixes = nil, nil
+			schema = 3
+		}
+		path := l.path(id + ".handoff")
+		v, err := l.stl.CreateWireGuard(l.ctx, c, path)
+		if err != nil {
+			return err
+		}
+		p, err := l.stl.PreviewWireGuard(l.ctx, path)
+		if err != nil {
+			return err
+		}
+		if p.PairingSchema != schema || p.Resource.Link.Local != c.Peer || p.Resource.Link.WireGuard.ListenPort != c.PeerPort ||
+			p.Resource.Link.WireGuard.PeerKeepalive != c.LocalKeepalive || v.Link.WireGuard.ProviderIncarnation == "" {
+			return errors.New("actual protected sender/recipient public identity differs")
+		}
+		// A lost sender acknowledgement must be recovered using the same
+		// original handoff, not a second key-generation operation.
+		again, err := l.stl.ResumeWireGuard(l.ctx, path, p)
+		if err != nil || !reflect.DeepEqual(v, again) {
+			return errors.Join(err, errors.New("sender exact resume changed public identity"))
+		}
+		other := l.path(id + ".duplicate")
+		if _, err = l.stl.CreateWireGuard(l.ctx, c, other); err == nil {
+			return errors.New("duplicate creation accepted")
+		}
+		if _, err = os.Lstat(other); !errors.Is(err, os.ErrNotExist) {
+			return errors.New("duplicate creator published material")
+		}
+		if err = l.save(v); err != nil {
+			return err
+		}
+		fmt.Printf("WG_PROTECTED_CREATE_RESUME_PASS pairing=%d\n", schema)
+	}
+	return nil
+}
+
+func (l lab) recipient() error {
+	if l.side != "b" {
+		return errors.New("recipient scope differs")
+	}
+	for _, id := range []string{routedID, defaultID} {
+		path := l.path(id + ".handoff")
+		p, err := l.stl.PreviewWireGuard(l.ctx, path)
+		if err != nil {
+			return err
+		}
+		bad := p
+		bad.Confirmation = protocol.Digest([]byte("different review"))
+		if _, err = l.stl.ImportWireGuard(l.ctx, path, bad); err == nil {
+			return errors.New("changed confirmation admitted")
+		}
+		v, err := l.stl.ImportWireGuard(l.ctx, path, p)
+		if err != nil {
+			return err
+		}
+		again, err := l.stl.ImportWireGuard(l.ctx, path, p)
+		if err != nil || !reflect.DeepEqual(v, again) {
+			return errors.Join(err, errors.New("exact recipient replay changed public identity"))
+		}
+		if err = l.save(v); err != nil {
+			return err
+		}
+		fmt.Printf("WG_PROTECTED_IMPORT_REPLAY_PASS pairing=%d\n", p.PairingSchema)
+	}
+	return nil
+}
+
+func (l lab) address() protocol.Resource {
+	return protocol.Resource{Engine: "address", Instance: "logical", Address: &protocol.LogicalAddress{IP: l.local()}}
+}
+func (l lab) route(which string) protocol.Resource {
+	id, metric := routedID, uint32(100)
+	if which == "gre" {
+		id, metric = greID, 200
+	}
+	return protocol.Resource{Engine: "route", Instance: "route-" + which, Route: &protocol.RouteBinding{
+		AttachmentRef: &protocol.AttachmentRef{Engine: "stl", Instance: id}, Source: l.local(), Destination: l.peer(), Metric: &metric}}
+}
+func (l lab) gre() protocol.Resource {
+	link := &protocol.Link{Backend: "gre", UnderlayLocal: "192.0.2.1", UnderlayPeer: "192.0.2.2", Local: "10.231.43.1/30", Peer: "10.231.43.2/30"}
+	if l.side == "b" {
+		link.UnderlayLocal, link.UnderlayPeer = link.UnderlayPeer, link.UnderlayLocal
+		link.Local, link.Peer = link.Peer, link.Local
+	}
+	return protocol.Resource{Engine: "stl", Instance: greID, Link: link}
+}
+
+func (l lab) adopt() error {
+	for _, id := range []string{routedID, defaultID} {
+		v, err := l.saved(id)
+		if err != nil {
+			return err
+		}
+		// The local protected lifecycle is not a grant of central
+		// ownership. Only the existing explicit Journal adoption admits it.
+		if err = l.execute("unowned-"+id, "ensure", v, "rejected"); err != nil {
+			return err
+		}
+		if err = l.execute("adopt-"+id, "adopt", v, "verified"); err != nil {
+			return err
+		}
+		if err = l.execute("inspect-"+id, "inspect", v, "verified"); err != nil {
+			return err
+		}
+		if err = l.execute("ensure-"+id, "ensure", v, "verified"); err != nil {
+			return err
+		}
+	}
+	if err := l.execute("create-gre", "ensure", l.gre(), "verified"); err != nil {
+		return err
+	}
+	if err := l.execute("create-address", "ensure", l.address(), "verified"); err != nil {
+		return err
+	}
+	if err := l.execute("create-route-gre", "ensure", l.route("gre"), "verified"); err != nil {
+		return err
+	}
+	if err := l.execute("create-route-wg", "ensure", l.route("wg"), "verified"); err != nil {
+		return err
+	}
+	// A selected destination outside the actual AllowedIPs cannot be
+	// qualified by the existence of a WireGuard device alone.
+	bad := l.route("wg")
+	bad.Instance = "wrong-destination"
+	bad.Route.Destination = "10.231.100.3"
+	if err := l.execute("unroutable-wg", "ensure", bad, "rejected"); err != nil {
+		return err
+	}
+	// Existing logical dependencies prevent tearing down a provider
+	// before its own routes. No host-side forced cascade.
+	v, err := l.saved(routedID)
+	if err != nil {
+		return err
+	}
+	if err = l.execute("dependent-denial", "remove", v, "rejected"); err != nil {
+		return err
+	}
+	fmt.Println("WG_JOURNAL_ADOPTION_AND_ROUTE_PASS")
+	return nil
+}
+
+func (l lab) selectRoute(which, tag string) error {
+	v := l.route("wg")
+	action := "ensure"
+	if which == "gre" {
+		action = "remove"
+	}
+	return l.execute("select-"+tag, action, v, "verified")
+}
+
+func (l lab) selected(which string) error {
+	id := routedID
+	if which == "gre" {
+		id = greID
+	}
+	device, err := l.stl.ResolveRouteAttachment(l.ctx, id)
+	if err != nil {
+		return err
+	}
+	raw, err := exec.CommandContext(l.ctx, "/usr/sbin/ip", "-j", "-4", "route", "get", l.peer(), "from", l.local()).Output()
+	if err != nil {
+		return err
+	}
+	var rows []struct {
+		Dev string `json:"dev"`
+	}
+	if json.Unmarshal(raw, &rows) != nil || len(rows) != 1 || rows[0].Dev != device {
+		return errors.New("actual source-bound FIB selection differs")
+	}
+	fmt.Printf("WG_NATIVE_FIB_PASS side=%s selected=%s\n", l.side, which)
+	return nil
+}
+
+func (l lab) counters() error {
+	type counters struct{ RX, TX uint64 }
+	out := map[string]counters{}
+	for _, id := range []string{routedID, greID, defaultID} {
+		var v protocol.Resource
+		var err error
+		if id == greID {
+			v = l.gre()
+		} else {
+			v, err = l.saved(id)
+		}
+		if err != nil {
+			return err
+		}
+		o, err := l.stl.Inspect(l.ctx, v)
+		if err != nil {
+			return err
+		}
+		if !o.Exact || o.PassiveLink == nil || o.PassiveLink.Ingress.Bytes == nil || o.PassiveLink.Egress.Bytes == nil {
+			return errors.New("actual native counter evidence unavailable")
+		}
+		out[id] = counters{*o.PassiveLink.Ingress.Bytes, *o.PassiveLink.Egress.Bytes}
+	}
+	return json.NewEncoder(os.Stdout).Encode(out)
+}
+
+func (l lab) repair() error {
+	v, err := l.saved(routedID)
+	if err != nil {
+		return err
+	}
+	// Routes are removed before the intentionally simulated loss.
+	// Only this fixture's exact positively identified interface is affected.
+	if err = l.execute("repair-route-remove", "remove", l.route("wg"), "verified"); err != nil {
+		return err
+	}
+	o, err := l.stl.Inspect(l.ctx, v)
+	if err != nil || !o.Exact || o.PassiveLink == nil {
+		return errors.Join(err, errors.New("selected fixture device absent"))
+	}
+	if err = exec.CommandContext(l.ctx, "/usr/sbin/ip", "link", "del", "dev", o.PassiveLink.Interface).Run(); err != nil {
+		return err
+	}
+	// Reuse the existing managed Ensure path: original provider State
+	// and key are used; no second protected creation is permitted.
+	if err = l.execute("repair-managed", "ensure", v, "verified"); err != nil {
+		return err
+	}
+	after, err := l.stl.ReadWireGuardResource(l.ctx, routedID)
+	if err != nil || !reflect.DeepEqual(v, after) {
+		return errors.Join(err, errors.New("repaired public identity differs"))
+	}
+	if err = l.execute("repair-route-restore", "ensure", l.route("wg"), "verified"); err != nil {
+		return err
+	}
+	fmt.Println("WG_NATIVE_MANAGED_REPAIR_PASS")
+	return nil
+}
+
+func (l lab) cleanup() error {
+	for _, which := range []string{"wg", "gre"} {
+		if err := l.execute("cleanup-route-"+which, "remove", l.route(which), "verified"); err != nil {
+			return err
+		}
+	}
+	if err := l.execute("cleanup-address", "remove", l.address(), "verified"); err != nil {
+		return err
+	}
+	v, err := l.saved(routedID)
+	if err != nil {
+		return err
+	}
+	if err = l.execute("cleanup-routed", "remove", v, "verified"); err != nil {
+		return err
+	}
+	parallel, err := l.saved(defaultID)
+	if err != nil {
+		return err
+	}
+	current, err := l.stl.ReadWireGuardResource(l.ctx, defaultID)
+	if err != nil || !reflect.DeepEqual(parallel, current) {
+		return errors.Join(err, errors.New("parallel default WireGuard changed"))
+	}
+	fmt.Println("WG_PARALLEL_DEFAULT_PRESERVED")
+	if err = l.execute("cleanup-default", "remove", parallel, "verified"); err != nil {
+		return err
+	}
+	if err = l.execute("cleanup-gre", "remove", l.gre(), "verified"); err != nil {
+		return err
+	}
+	for _, v := range []protocol.Resource{v, parallel, l.gre()} {
+		o, err := l.stl.Inspect(l.ctx, v)
+		if err != nil || o.Present || !o.Exact {
+			return errors.Join(err, errors.New("scoped provider absence not verified"))
+		}
+	}
+	fmt.Println("WG_SCOPED_CLEANUP_PASS")
+	return nil
+}
+
+// Real application payloads: receiver independently compares request bytes,
+// sends distinct response bytes, and sender compares the exact response.
+// Two sockets deliberately use source/destination logical addresses.
+func (l lab) traffic(receiver bool, label string) error {
+	request := bytes.Repeat([]byte("nodrix-fixture-request-"), 48)
+	response := bytes.Repeat([]byte("nodrix-fixture-reply-"), 37)
+	deadline := time.Now().Add(20 * time.Second)
+	if receiver {
+		tcp, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.ParseIP(l.local()), Port: 38080})
+		if err != nil {
+			return err
+		}
+		defer tcp.Close()
+		udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(l.local()), Port: 38081})
+		if err != nil {
+			return err
+		}
+		defer udp.Close()
+		tcp.SetDeadline(deadline)
+		udp.SetDeadline(deadline)
+		if err = os.WriteFile(l.path("ready-"+label), []byte("ready\n"), 0600); err != nil {
+			return err
+		}
+		c, err := tcp.AcceptTCP()
+		if err != nil {
+			return err
+		}
+		defer c.Close()
+		c.SetDeadline(deadline)
+		if c.RemoteAddr().(*net.TCPAddr).IP.String() != l.peer() {
+			return errors.New("unexpected TCP source")
+		}
+		got := make([]byte, len(request))
+		if _, err = io.ReadFull(c, got); err != nil || !bytes.Equal(got, request) {
+			return errors.Join(err, errors.New("TCP request differs"))
+		}
+		if _, err = c.Write(response); err != nil {
+			return err
+		}
+		buf := make([]byte, 2048)
+		n, addr, err := udp.ReadFromUDP(buf)
+		if err != nil || addr.IP.String() != l.peer() || !bytes.Equal(buf[:n], request) {
+			return errors.Join(err, errors.New("UDP request differs"))
+		}
+		if _, err = udp.WriteToUDP(response, addr); err != nil {
+			return err
+		}
+		fmt.Printf("WG_APPLICATION_RECEIVER_PASS side=%s\n", l.side)
+		return nil
+	}
+	d := net.Dialer{Deadline: deadline, LocalAddr: &net.TCPAddr{IP: net.ParseIP(l.local())}}
+	c, err := d.DialContext(l.ctx, "tcp4", net.JoinHostPort(l.peer(), "38080"))
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	c.SetDeadline(deadline)
+	if _, err = c.Write(request); err != nil {
+		return err
+	}
+	got := make([]byte, len(response))
+	if _, err = io.ReadFull(c, got); err != nil || !bytes.Equal(got, response) {
+		return errors.Join(err, errors.New("TCP response differs"))
+	}
+	d.LocalAddr = &net.UDPAddr{IP: net.ParseIP(l.local())}
+	u, err := d.DialContext(l.ctx, "udp4", net.JoinHostPort(l.peer(), "38081"))
+	if err != nil {
+		return err
+	}
+	defer u.Close()
+	u.SetDeadline(deadline)
+	if _, err = u.Write(request); err != nil {
+		return err
+	}
+	buf := make([]byte, 2048)
+	n, err := u.Read(buf)
+	if err != nil || !bytes.Equal(buf[:n], response) {
+		return errors.Join(err, errors.New("UDP response differs"))
+	}
+	fmt.Printf("WG_APPLICATION_SENDER_PASS side=%s\n", l.side)
+	return nil
+}
+
+func run() error {
+	phase := flag.String("phase", "", "")
+	side := flag.String("side", "", "")
+	digest := flag.String("sha256", "", "")
+	which := flag.String("select", "", "")
+	label := flag.String("label", "", "")
+	flag.Parse()
+	// Refuse actual host-root execution. The shell fixture passes the
+	// verified, distinct namespace inode and an owned private root marker.
+	if os.Geteuid() != 0 || (*side != "a" && *side != "b") || !protocol.ValidDigest(*digest) {
+		return errors.New("private mapped-root fixture required")
+	}
+	raw, err := os.ReadFile("/proc/self/uid_map")
+	if err != nil {
+		return err
+	}
+	fields := strings.Fields(string(raw))
+	if len(fields) != 3 || fields[0] != "0" || fields[1] == "0" || fields[2] != "1" {
+		return errors.New("not a single unprivileged mapped-root namespace")
+	}
+	ns, err := os.Readlink("/proc/self/ns/net")
+	if err != nil || ns != os.Getenv("NODRIX_WG_FIXTURE_NETNS") {
+		return errors.New("selected private network namespace differs")
+	}
+	marker, err := os.ReadFile(filepath.Join(fixture, "owner"))
+	if err != nil || strings.TrimSpace(string(marker)) != os.Getenv("NODRIX_WG_FIXTURE_OWNER") || len(strings.TrimSpace(string(marker))) == 0 {
+		return errors.New("private fixture root identity differs")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	s := engine.STL{Binary: "/usr/local/bin/stl", IP: "/usr/sbin/ip", Digest: *digest}
+	l := lab{ctx: ctx, side: *side, stl: s}
+	switch *phase {
+	case "create":
+		return l.create()
+	case "import":
+		return l.recipient()
+	case "counters":
+		return l.counters()
+	case "verify-fib":
+		return l.selected(*which)
+	case "receive", "send":
+		return l.traffic(*phase == "receive", *label)
+	}
+	reg := engine.Registry{"stl": s, "address": engine.LogicalAddress{IP: s.IP}}
+	reg["route"] = engine.NewRouteBinding(s.IP, reg)
+	j, err := agent.Open(ctx, filepath.Join(fixture, "journal.db"), "fixture-"+*side, "fixture-epoch", reg)
+	if err != nil {
+		return err
+	}
+	defer j.Close()
+	l.j = j
+	switch *phase {
+	case "adopt":
+		return l.adopt()
+	case "route":
+		return l.selectRoute(*which, *label)
+	case "repair":
+		return l.repair()
+	case "cleanup":
+		return l.cleanup()
+	default:
+		return errors.New("unknown fixture phase " + strconv.Quote(*phase))
+	}
+}
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}

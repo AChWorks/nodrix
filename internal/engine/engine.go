@@ -47,6 +47,13 @@ type RouteAttachmentResolver interface {
 	ResolveRouteAttachment(context.Context, string) (string, error)
 }
 
+// Optional provider-specific destination resolution for native route
+// creation. This is separate from verifying an existing attachment for
+// ownership/readback/removal, and does not claim reachability.
+type RouteDestinationResolver interface {
+	ResolveRouteDestination(context.Context, string, string) (string, error)
+}
+
 type Registry map[string]Adapter
 
 // Configured returns a deterministic snapshot of the actual registry.
@@ -86,6 +93,20 @@ func (r Registry) ResolveRouteAttachment(ctx context.Context, ref protocol.Attac
 		return "", errors.New("native route attachment identity unavailable")
 	}
 	return name, nil
+}
+
+func (r Registry) ResolveRouteDestination(ctx context.Context, ref protocol.AttachmentRef, destination string) (string, error) {
+	if a, ok := r[ref.Engine].(RouteDestinationResolver); ok && a != nil {
+		name, err := a.ResolveRouteDestination(ctx, ref.Instance, destination)
+		if err != nil {
+			return "", err
+		}
+		if name == "" {
+			return "", errors.New("native route attachment identity unavailable")
+		}
+		return name, nil
+	}
+	return r.ResolveRouteAttachment(ctx, ref)
 }
 
 var ErrForeign = errors.New("foreign or changed resource; explicit reconciliation required")

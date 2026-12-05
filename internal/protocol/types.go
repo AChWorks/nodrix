@@ -32,8 +32,9 @@ func ValidDigest(s string) bool {
 	return e == nil && len(b) == sha256.Size && strings.ToLower(s) == s
 }
 
-// NativeSTLBackends describes the implemented native link modes, not the
-// capabilities of an arbitrary installed STL executable or kernel.
+// NativeSTLBackends describes the ordinary public Ensure modes supported
+// by the existing plain-link form. Protected WireGuard setup has its own
+// native lifecycle; do not offer it through that incomplete form.
 func NativeSTLBackends() []string { return []string{"gre", "ipip", STLModeGREFou} }
 
 const (
@@ -43,13 +44,14 @@ const (
 )
 
 type Link struct {
-	UnderlayLocal string  `json:"underlay_local"`
-	UnderlayPeer  string  `json:"underlay_peer"`
-	Local         string  `json:"local"`
-	Peer          string  `json:"peer"`
-	Backend       string  `json:"backend"`
-	Key           *uint32 `json:"key,omitempty"`
-	UDPPort       uint16  `json:"udp_port,omitempty"`
+	UnderlayLocal string         `json:"underlay_local"`
+	UnderlayPeer  string         `json:"underlay_peer"`
+	Local         string         `json:"local"`
+	Peer          string         `json:"peer"`
+	Backend       string         `json:"backend"`
+	Key           *uint32        `json:"key,omitempty"`
+	UDPPort       uint16         `json:"udp_port,omitempty"`
+	WireGuard     *WireGuardLink `json:"wireguard,omitempty"`
 }
 type Backhaul struct {
 	Role       string `json:"role"`
@@ -158,8 +160,18 @@ func (r Resource) Validate() error {
 			return errors.New("STL link identity or payload invalid")
 		}
 		l := r.Link
-		if !slices.Contains(NativeSTLBackends(), l.Backend) {
+		if l.Backend != STLModeWireGuard && !slices.Contains(NativeSTLBackends(), l.Backend) {
 			return errors.New("native STL adapter does not implement this backend")
+		}
+		if l.Backend == STLModeWireGuard {
+			if l.WireGuard == nil || l.Key != nil {
+				return errors.New("native WireGuard requires its public peer configuration, not GRE options")
+			}
+			if err := l.WireGuard.Validate(); err != nil {
+				return err
+			}
+		} else if l.WireGuard != nil {
+			return errors.New("WireGuard configuration belongs to native WireGuard")
 		}
 		if l.Backend == "ipip" && l.Key != nil {
 			return errors.New("GRE key not applicable to IPIP")
@@ -167,15 +179,8 @@ func (r Resource) Validate() error {
 		if (l.Backend == STLModeGREFou) != (l.UDPPort != 0) {
 			return errors.New("GRE/FOU requires a nonzero UDP port; native GRE/IPIP do not use one")
 		}
-		a, e := netip.ParseAddr(l.UnderlayLocal)
-		b, f := netip.ParseAddr(l.UnderlayPeer)
-		c, g := netip.ParsePrefix(l.Local)
-		d, h := netip.ParsePrefix(l.Peer)
-		if e != nil || f != nil || g != nil || h != nil || !a.Is4() || !b.Is4() || !c.Addr().Is4() || !d.Addr().Is4() || a == b || c.Addr() == d.Addr() {
-			return errors.New("invalid native IPv4 endpoint pair")
-		}
-		if a.IsUnspecified() || b.IsUnspecified() || a.IsMulticast() || b.IsMulticast() {
-			return errors.New("invalid unicast underlay")
+		if err := ValidateSTLIPv4Endpoints(l.UnderlayLocal, l.UnderlayPeer, l.Local, l.Peer); err != nil {
+			return err
 		}
 	case "backhaul":
 		if r.Backhaul == nil || r.Link != nil || r.Route != nil || r.Address != nil {

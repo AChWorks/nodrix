@@ -121,9 +121,7 @@ func ObservationCompatibility(raw json.RawMessage) (typedRoute bool, resourceFea
 			resourceFeature = ResourceFeatureFRP
 		}
 	case TelemetrySTL:
-		if v.Backend == STLModeGREFou {
-			resourceFeature = ResourceFeatureGREFou
-		}
+		resourceFeature = STLResourceFeature(v.Backend)
 	}
 	return
 }

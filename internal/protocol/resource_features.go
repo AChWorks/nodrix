@@ -9,7 +9,9 @@ const ResourceFeatureGREFou = "stl_gre_fou"
 
 // The codec features are independent of installed adapter readiness or
 // authorization. Advertise only understood shapes; echo the intersection.
-func ResourceFeatures() []string { return []string{ResourceFeatureGREFou, ResourceFeatureFRP} }
+func ResourceFeatures() []string {
+	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard}
+}
 
 func SharedResourceFeatures(peer []string) []string {
 	var out []string
@@ -25,10 +27,21 @@ func (r Resource) RequiredResourceFeature() string {
 	if r.Engine == "frp" || r.Engine == "probe" && r.Probe != nil && r.Probe.Spec.UsesFRPDependencies() {
 		return ResourceFeatureFRP
 	}
-	if r.Engine == "stl" && r.Link != nil && r.Link.Backend == STLModeGREFou {
-		return ResourceFeatureGREFou
+	if r.Engine == "stl" && r.Link != nil {
+		return STLResourceFeature(r.Link.Backend)
 	}
 	return ""
+}
+
+func STLResourceFeature(backend string) string {
+	switch backend {
+	case STLModeGREFou:
+		return ResourceFeatureGREFou
+	case STLModeWireGuard:
+		return ResourceFeatureSTLWireGuard
+	default:
+		return ""
+	}
 }
 
 func (c Command) RequiredResourceFeature() string {
@@ -50,6 +63,9 @@ func (c Command) RequiresExtendedStorage() bool {
 func (l Link) STLNativeMode() (backend, encapsulation string) {
 	if l.Backend == STLModeGREFou {
 		return "gre", "fou"
+	}
+	if l.Backend == STLModeWireGuard {
+		return "wireguard", "udp"
 	}
 	return l.Backend, "native"
 }
