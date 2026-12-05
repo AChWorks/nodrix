@@ -25,7 +25,7 @@ func localAddressUses(v protocol.Resource) []string {
 	case v.Backhaul != nil && v.Backhaul.Role == "server":
 		var out []string
 		for _, endpoint := range []string{v.Backhaul.Tunnel, v.Backhaul.Entry} {
-			if a, err := protocol.ParseBindEndpoint(endpoint); err == nil && a.Addr().Is4() {
+			if a, err := protocol.ParseBindEndpoint(endpoint); err == nil && a.Addr().Is4() && !a.Addr().IsUnspecified() {
 				out = append(out, a.Addr().String())
 			}
 		}
@@ -55,13 +55,61 @@ func pendingResourceDependency(ctx context.Context, tx *sql.Tx, key string) (boo
 	return pending.Valid, err
 }
 
-func pendingAddressDependency(ctx context.Context, tx *sql.Tx, ip string) (bool, error) {
-	var pending sql.NullString
-	err := tx.QueryRowContext(ctx, "SELECT r.pending FROM claims c JOIN resources r ON r.key=c.resource WHERE c.key=?", engine.LocalAddressClaim(ip)).Scan(&pending)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+// The existing address claim index covers logical /32 allocations. STL
+// independently owns its native address claims, so its journal has no
+// LocalAddressClaim row. Project the exact current AND pending STL intents
+// alongside the indexed claims without rewriting historical commands or
+// introducing a second allocation registry.
+type addressOwner struct {
+	key     string
+	pending bool
+}
+
+func localAddressOwners(ctx context.Context, tx *sql.Tx, ip string) ([]addressOwner, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT key,max(pending) FROM (
+        SELECT r.key,r.pending IS NOT NULL AS pending
+        FROM claims c JOIN resources r ON r.key=c.resource WHERE c.key=?
+        UNION ALL
+        SELECT r.key,r.pending IS NOT NULL
+        FROM resources r WHERE r.key GLOB 'stl:*' AND r.managed=1
+          AND json_extract(CAST(r.spec AS TEXT),'$.link.local') LIKE ?
+        UNION ALL
+        SELECT r.key,1
+        FROM resources r JOIN operations o ON o.id=r.pending
+        WHERE r.pending IS NOT NULL AND r.key GLOB 'stl:*'
+          AND json_extract(CAST(o.command AS TEXT),'$.resource.link.local') LIKE ?
+    ) GROUP BY key ORDER BY key`, engine.LocalAddressClaim(ip), ip+"/%", ip+"/%")
+	if err != nil {
+		return nil, err
 	}
-	return pending.Valid, err
+	defer rows.Close()
+	var owners []addressOwner
+	for rows.Next() {
+		var owner addressOwner
+		if err = rows.Scan(&owner.key, &owner.pending); err != nil {
+			return nil, err
+		}
+		owners = append(owners, owner)
+	}
+	return owners, rows.Err()
+}
+
+// Passive observations only need unresolved dependencies, not an inventory
+// of every healthy allocated address. Avoid decoding all managed links on
+// each sample; the additive nonunique index covers only pending resources.
+func pendingAddressDependency(ctx context.Context, tx *sql.Tx, ip string) (bool, error) {
+	var pending bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+        SELECT 1 FROM claims c JOIN resources r ON r.key=c.resource
+        WHERE c.key=? AND r.pending IS NOT NULL
+        UNION ALL
+        SELECT 1 FROM resources r JOIN operations o ON o.id=r.pending
+        WHERE r.pending IS NOT NULL AND r.key GLOB 'stl:*' AND (
+            (r.managed=1 AND json_extract(CAST(r.spec AS TEXT),'$.link.local') LIKE ?)
+            OR json_extract(CAST(o.command AS TEXT),'$.resource.link.local') LIKE ?
+        )
+    )`, engine.LocalAddressClaim(ip), ip+"/%", ip+"/%").Scan(&pending)
+	return pending, err
 }
 
 // Include managed and unresolved route intents using either exact wire
@@ -95,13 +143,12 @@ func checkAddressDependencies(ctx context.Context, tx *sql.Tx, c protocol.Comman
 	ip := allocatedAddress(v)
 	if c.Action != "remove" {
 		if v.Route != nil {
-			var owner string
-			err := tx.QueryRowContext(ctx, "SELECT resource FROM claims WHERE key=?", engine.LocalAddressClaim(v.Route.Destination)).Scan(&owner)
-			if err == nil {
-				return "route destination is a managed or unresolved local address: " + owner, nil
-			}
-			if !errors.Is(err, sql.ErrNoRows) {
+			owners, err := localAddressOwners(ctx, tx, v.Route.Destination)
+			if err != nil {
 				return "", err
+			}
+			if len(owners) != 0 {
+				return "route destination is a managed or unresolved local address: " + owners[0].key, nil
 			}
 		}
 		for _, dep := range localAddressUses(v) {
@@ -117,11 +164,25 @@ func checkAddressDependencies(ctx context.Context, tx *sql.Tx, c protocol.Comman
 	if ip == "" {
 		return "", nil
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT r.key,r.managed,r.spec,o.command FROM resources r LEFT JOIN operations o ON o.id=r.pending WHERE r.key<>? AND (r.managed=1 OR r.pending IS NOT NULL) AND (?='remove' OR r.key LIKE 'address:%' OR (?='address' AND (r.key LIKE 'stl:%' OR r.key LIKE 'route:%')))", v.Key(), c.Action, v.Engine)
+	// Only allocation and removal need the complete related intent set;
+	// ordinary consumers use the targeted lookup above. Include retained
+	// pending first allocations and old managed revisions with new effects.
+	// The same address read/write locks cover all participating operations.
+	rows, err := tx.QueryContext(ctx, `SELECT r.key,r.managed,r.spec,o.command
+        FROM resources r LEFT JOIN operations o ON o.id=r.pending
+        WHERE r.key<>? AND (r.managed=1 OR r.pending IS NOT NULL)
+          AND (?='remove' OR r.key GLOB 'address:*' OR r.key GLOB 'stl:*' OR r.key GLOB 'route:*')`, v.Key(), c.Action)
 	if err != nil {
 		return "", err
 	}
 	defer rows.Close()
+	// Only allocating links can introduce an address-dependency cycle.
+	// Build the existing provider adjacency once, then traverse only the
+	// new link's reachable dependencies. External addresses are leaves.
+	var providers map[string][]string
+	if c.Action != "remove" && v.Link != nil {
+		providers = make(map[string][]string)
+	}
 	for rows.Next() {
 		var key string
 		var managed bool
@@ -145,20 +206,52 @@ func checkAddressDependencies(ctx context.Context, tx *sql.Tx, c protocol.Comman
 			candidates = append(candidates, inFlight.Resource)
 		}
 		for _, other := range candidates {
-			// STL continues to own its native STL-to-STL allocation
-			// contract; prevent cross-adapter aliasing of a logical /32.
-			if allocatedAddress(other) == ip && (v.Address != nil || other.Address != nil) {
+			otherIP := allocatedAddress(other)
+			// Actual native providers reserve unique local addresses.
+			// Keep distinct consumers sharing the same provider legal.
+			if otherIP == ip {
 				return "local address allocation already owned or unresolved: " + key, nil
 			}
-			if c.Action != "remove" && v.Address != nil && other.Route != nil && other.Route.Destination == ip {
-				return "logical address conflicts with managed or unresolved route destination: " + key, nil
+			if c.Action != "remove" && other.Route != nil && other.Route.Destination == ip {
+				return "local address conflicts with managed or unresolved route destination: " + key, nil
 			}
 			if c.Action == "remove" && slices.Contains(localAddressUses(other), ip) {
 				return "dependent managed or unresolved resource: " + key, nil
 			}
+			if providers != nil && otherIP != "" {
+				providers[otherIP] = append(providers[otherIP], localAddressUses(other)...)
+			}
 		}
 	}
-	return "", rows.Err()
+	if err = rows.Err(); err != nil {
+		return "", err
+	}
+	if providers != nil && closesAddressCycle(ip, localAddressUses(v), providers) {
+		return "local address dependency cycle: " + ip, nil
+	}
+	return "", nil
+}
+
+// Iterative traversal has no recursion depth assumption. Only a path back
+// to the prospective allocation is a newly introduced cycle. Shared roots
+// or a preexisting unrelated unresolved graph do not block sibling work.
+func closesAddressCycle(ip string, dependencies []string, providers map[string][]string) bool {
+	todo := append([]string(nil), dependencies...)
+	seen := map[string]bool{}
+	for len(todo) > 0 {
+		last := len(todo) - 1
+		dep := todo[last]
+		todo = todo[:last]
+		if dep == ip {
+			return true
+		}
+		if seen[dep] {
+			continue
+		}
+		seen[dep] = true
+		todo = append(todo, providers[dep]...)
+	}
+	return false
 }
 
 // Check overlapping specific/wildcard bind claims within the same SQLite

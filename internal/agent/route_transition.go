@@ -137,9 +137,15 @@ func (j *Journal) routeOwnershipRevision(ctx context.Context, tx *sql.Tx, v prot
 		return own, err
 	}
 	var addressOwner string
-	err = tx.QueryRowContext(ctx, "SELECT resource FROM claims WHERE key=?", engine.LocalAddressClaim(v.Route.Source)).Scan(&addressOwner)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	owners, err := localAddressOwners(ctx, tx, v.Route.Source)
+	if err != nil {
 		return "", err
+	}
+	if len(owners) > 1 {
+		return "", errors.New("ambiguous managed route source allocation")
+	}
+	if len(owners) == 1 {
+		addressOwner = owners[0].key
 	}
 	dependency := func(key string) (string, error) {
 		if key == "" {

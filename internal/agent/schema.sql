@@ -8,6 +8,8 @@ CREATE TABLE IF NOT EXISTS resources (
 );
 -- Keyset monitoring must not scan retired resource tombstones.
 CREATE INDEX IF NOT EXISTS resources_managed_keys ON resources(key) WHERE managed=1;
+-- Only unresolved resources participate in the hot dependency check.
+CREATE INDEX IF NOT EXISTS resources_pending_keys ON resources(key) WHERE pending IS NOT NULL;
 -- id is the internal source-qualified key; command and receipt retain wire IDs.
 CREATE TABLE IF NOT EXISTS operations (
  seq integer PRIMARY KEY AUTOINCREMENT, id text NOT NULL UNIQUE,
