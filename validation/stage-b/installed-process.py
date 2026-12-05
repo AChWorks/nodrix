@@ -274,6 +274,56 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
             }), flush=True)
         if revisions[0] == revisions[1]:
             raise RuntimeError("mixed-version fixture requires distinct baseline and current revisions")
+    # Controller and Agent A share a host-local immutable artifact store;
+    # Agent B has an independent store. All role pointers are separate.
+    role_stores = {}
+    role_selected = {}
+    role_artifacts = {}
+    if artifact_lifecycle:
+        host_a, host_b = root / "host-a-versions", root / "host-b-versions"
+        role_stores = {"controller": (host_a, "controller"),
+                       NODES[0]: (host_a, "agent"), NODES[1]: (host_b, "agent")}
+        for host in (host_a, host_b):
+            checked_run(str(artifact_tool), "store-create", "-store", str(host))
+            for selected in (baseline, binary):
+                expected = artifact_digests[selected]
+                args = ("-store", str(host), "-sha256", expected,
+                        "-bytes", str(selected.stat().st_size))
+                installed = json.loads(checked_run(str(artifact_tool), "store-install",
+                    "-path", str(selected), *args))
+                assert installed["published"] and installed["durable"] and not installed["reused"]
+                actual = Path(installed["path"])
+                assert digest_file(actual) == expected and actual.stat().st_mode & 0o777 == 0o555
+                role_artifacts[host, expected] = actual
+                reuse = json.loads(checked_run(str(artifact_tool), "store-install",
+                    "-path", str(root / "absent-original-source"), *args))
+                assert reuse["reused"] and reuse["durable"] and reuse["path"] == installed["path"]
+            assert len(list((host / "versions").iterdir())) == 2
+        print("ARTIFACT_ROLE_STORE_PASS exact versions reused without original source; no duplicate host-local binaries", flush=True)
+
+        def select_role(name, target):
+            host, role = role_stores[name]
+            expected = artifact_digests[target]
+            previous = role_selected.get(name, "")
+            selected = json.loads(checked_run(str(artifact_tool), "store-select",
+                "-store", str(host), "-role", role, "-expected", previous,
+                "-sha256", expected, "-bytes", str(target.stat().st_size)))
+            assert selected.get("previous", "") == previous
+            assert selected["selected"] == expected and selected["durable"]
+            assert selected["changed"] == (previous != expected)
+            executable = Path(selected["executable"])
+            assert executable == host / role / "nodrix"
+            assert executable.resolve() == role_artifacts[host, expected]
+            role_selected[name] = expected
+            # Reobserve all sibling role pointers and exact artifact paths.
+            for other, digest in role_selected.items():
+                other_host, other_role = role_stores[other]
+                actual = json.loads(checked_run(str(artifact_tool), "store-selected",
+                    "-store", str(other_host), "-role", other_role))
+                assert actual == digest
+                assert (other_host / other_role / "nodrix").resolve() == role_artifacts[other_host, digest]
+            return executable
+
     pg = Path(checked_run("pg_config", "--bindir").decode().strip())
     data = root / "pg"
     pg_socket = root / "pgsock"
@@ -337,10 +387,11 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
             (root / f"{name}.json").write_text(json.dumps(value))
 
         def start(name, mode, executable=baseline):
-            life.start(name, [str(executable), mode, "-config", str(root / f"{name}.json")])
             if artifact_lifecycle:
                 expected = artifact_digests[executable]
-
+                executable = select_role(name, executable)
+            life.start(name, [str(executable), mode, "-config", str(root / f"{name}.json")])
+            if artifact_lifecycle:
                 def running_identity():
                     assert life.children[name].poll() is None, "selected process exited"
                     observed = json.loads(checked_run(str(artifact_tool), "observe",
@@ -357,6 +408,7 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
                     "pid": observed["running"]["pid"],
                     "start_ticks": observed["running"]["start_ticks"],
                     "sha256": expected,
+                    "selected_path": str(executable),
                 }), flush=True)
 
         stop = life.stop
@@ -419,6 +471,29 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
                 return inv["enrolled"] and inv["last_seen"] and inv["configured_adapters"] == []
             wait("enrollment " + node, ready)
             wait("native history " + node, lambda: len(history(node)) >= 5)
+
+        if artifact_lifecycle:
+            # Native parser verification of disposable unit copies only.
+            # No systemctl start/install/reload or real host unit mutation.
+            units = root / "units"
+            units.mkdir()
+            names = ("nodrix-controller.service", "nodrix-agent.service",
+                     "nodrix-network-restore.service")
+            host_a = role_stores["controller"][0]
+            for name in names:
+                template = (Path("packaging/systemd") / name).read_text()
+                role = "controller" if name == names[0] else "agent"
+                original = f"/usr/local/libexec/nodrix/{role}/nodrix"
+                assert original in template
+                rendered = template.replace("/usr/local/libexec/nodrix", str(host_a))
+                assert str(host_a / role / "nodrix") in rendered
+                (units / name).write_text(rendered)
+            checked_run("systemd-analyze", "verify", "--man=no",
+                        *(str(units / name) for name in names))
+            print("ARTIFACT_SYSTEMD_TEMPLATE_VERIFY_PASS Controller and Agent select independent paths; boot restore shares Agent selector", flush=True)
+            # Both current role selections on host A intentionally share
+            # the exact baseline inode, but can move separately later.
+            assert os.path.samefile(host_a / "agent" / "nodrix", host_a / "controller" / "nodrix")
 
         life.ready_record()
 
@@ -513,9 +588,9 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
             return wait("offline spool " + node, queued)
 
         if artifact_lifecycle:
-            # This is an exact process-level lifecycle, not systemd
-            # installation or an activation transaction. Keep independent
-            # selected binary paths; never overwrite the active artifact.
+            # Exact stable-role selection and process-level lifecycle.
+            # Native systemd unit parsing was qualified separately; this
+            # is not installation/activation on a running service manager.
             def switch_controller(target, label):
                 before = {node: history(node) for node in NODES}
                 pids = {node: procs[node].pid for node in NODES}
@@ -567,6 +642,13 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
             switch_agent(a, b, baseline, "compatible-rollback")
             switch_agent(a, b, binary, "reupgrade")
             switch_agent(b, a, binary, "upgrade", backup=True)
+            for name, (host, role) in role_stores.items():
+                assert role_selected[name] == artifact_digests[binary]
+                assert (host / role / "nodrix").resolve() == role_artifacts[host, artifact_digests[binary]]
+                assert len(list((host / "versions").iterdir())) == 2
+                for selected in (baseline, binary):
+                    digest = artifact_digests[selected]
+                    assert digest_file(role_artifacts[host, digest]) == digest
             for node in NODES:
                 validate_rows(node, history(node))
                 stop(node)

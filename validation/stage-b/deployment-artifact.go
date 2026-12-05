@@ -22,7 +22,7 @@ import (
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errors.New("select stage, inspect or observe")
+		return errors.New("select artifact preparation, observation or version-store operation")
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	path := flags.String("path", "", "selected source or installed executable path")
@@ -31,6 +31,9 @@ func run(ctx context.Context, args []string) error {
 	size := flags.Int64("bytes", -1, "selected expected byte length")
 	version := flags.String("version", "", "selected fixture build identity")
 	pid := flags.Int("pid", 0, "selected fixture main PID")
+	storePath := flags.String("store", "", "explicit fixture version store")
+	role := flags.String("role", "", "selected application role")
+	expected := flags.String("expected", "", "exact previous selector digest (empty for absent)")
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
 		return errors.New("invalid fixture arguments")
 	}
@@ -45,6 +48,36 @@ func run(ctx context.Context, args []string) error {
 		return enc.Encode(out)
 	case "inspect":
 		return deployment.InspectStage(ctx, *stage, s)
+	case "store-create":
+		_, err := deployment.CreateVersionStore(ctx, *storePath)
+		return err
+	case "store-install", "store-select", "store-selected":
+		store, err := deployment.OpenVersionStore(ctx, *storePath)
+		if err != nil {
+			return err
+		}
+		v := artifact.Identity{Bytes: *size, SHA256: *digest}
+		r := deployment.Role(*role)
+		switch args[0] {
+		case "store-install":
+			out, err := store.Install(ctx, v, *path)
+			if err != nil {
+				return err
+			}
+			return enc.Encode(out)
+		case "store-select":
+			out, err := store.Select(ctx, r, *expected, v)
+			if err != nil {
+				return err
+			}
+			return enc.Encode(out)
+		default:
+			out, err := store.Selected(ctx, r)
+			if err != nil {
+				return err
+			}
+			return enc.Encode(out)
+		}
 	case "observe":
 		var p *int
 		if *pid != 0 {

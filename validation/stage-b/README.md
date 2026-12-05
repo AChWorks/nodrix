@@ -89,9 +89,15 @@ python3 -B validation/stage-b/installed-process.py --artifact-lifecycle \
 
 The fixture verifies rejection of a same-length altered executable before
 publication, exact private candidate and known-good baseline preparation and
-reinspection, clean distinct Go VCS identities, real running executable
-digest/PID/start-time evidence, independent ordinary Controller switch and
-rollback, and one Agent at a time upgrade/compatible rollback/re-upgrade.
+reinspection, clean distinct Go VCS identities, immutable host-local version
+store publication/reuse without the original source, stable independent
+Controller and Agent role selectors, real running executable digest/PID/start
+time evidence, independent ordinary Controller switch and rollback, and one
+Agent at a time upgrade/compatible rollback/re-upgrade. The fixture exercises
+two stores, with a co-located Agent and Controller sharing verified executable
+bytes without sharing selection. The actual packaged unit templates are
+parsed by the installed systemd-analyze verifier using disposable fixture paths;
+the boot restoration template shares the Agent selector.
 It uses the existing pre-upgrade Controller and stopped-Agent backup
 operations, real PostgreSQL/SQLite/mTLS, preserved telemetry identity and exact
 pending delivery, and checks that the other processes and management remain
@@ -99,7 +105,7 @@ active. The fixture only changes its disposable private processes; no host
 unit, installed artifact, real engine, signing key or public installer is
 changed. It does not qualify rollback after an incompatible persisted shape,
 which retains its existing data-dependent guard, nor claim signed release,
-automated self-update, systemd installation or independent physical nodes.
+automated self-update, installed systemd activation or independent physical nodes.
 Exact candidate/environment evidence belongs to active R1 execution.
 
 **Typed-route Agent persisted-state downgrade regression.** Run

@@ -96,8 +96,28 @@ process arguments, environment or credentials. A new version on disk is not
 evidence that the running service has changed. A version string or different
 inode alone is not proof that an existing dependency is incompatible.
 
-This is an internal R1 preparation contract, not yet an operator installer or
-public update interface. The selected signed/attested release trust policy,
+An explicitly created, protected local version store holds only nonsecret
+verified NODRIX executables. The version directory is keyed by the exact
+SHA256, never overwritten in place, and can be reused by more than one role.
+The packaged systemd units select independent stable paths:
+
+- Controller: `/usr/local/libexec/nodrix/controller/nodrix`
+- Agent and its optional boot network restoration: `/usr/local/libexec/nodrix/agent/nodrix`
+
+The default store location is a packaging choice, not a requirement for an
+operator-selected compatible installation. Local CLI selection can be
+independent as well. The store is separate from configuration, credentials,
+journals and engine artifacts. Changing a role selection uses an atomic
+compare-and-switch against an explicitly observed predecessor; an unexpected
+entry or modified candidate is not replaced. A previous compatible artifact
+remains available for explicit rollback. Selecting a version is not proof of
+activation, successful process restart, reconnect, or compatible state.
+A trusted administrator must coordinate concurrent out-of-band store edits
+with this local operation. No garbage collection or forced upgrade is implied.
+Existing installed units are not automatically adopted or migrated.
+
+This is an internal R1 preparation/selection contract, not yet an operator
+installer or public update interface. The selected signed/attested release trust policy,
 offline provenance/expiry/rollback behavior, host-level activation and
 recovery, and independent Controller/Agent/engine lifecycle remain subject to
 their existing acceptance and approval gates. See the
