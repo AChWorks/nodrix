@@ -206,6 +206,37 @@ mode upgrades existing installed lab services. Keep the printed private
 fixture locator on failure and reconcile actual units and PostgreSQL
 status before disposing of state.
 
+**Actual two-VM composed native artifacts and receiver proof.**
+`native-composed-nodes.py host` selects the exact two authorized Incus lab
+guests, existing private IPIP addresses/interface, a new fixture label, and
+an independently verified input bundle. The bundle contains the current
+candidate, exact current and older FRP server/client artifacts, the selected
+Backhaul artifact, this script and its three existing fixture helpers; the
+caller supplies the SHA256 of its complete SHA256SUMS. The host stages only
+the appropriate role binaries and synthetic fixture materials to each guest.
+It uses a separately supervised local Agent/journal, the existing
+deployment-local store and typed local API, independent pinned templates,
+and a private loopback TCP/UDP receiver on guest B. No package install,
+baseline application modification or link/route/RPF change.
+
+Two FRP pairs use different exact releases in the same Agent configuration;
+two Backhaul pairs use the same compatible binary through separately selected
+templates. All use distinct ports on the existing shared private overlay.
+After initial actual receiver matches, explicitly retire the canary pair,
+select the compatible other version locally, resume the fixture Agent and
+ensure the same resource, then explicitly return to the original version.
+Original journal receipts, unrelated engine PIDs, default artifact choices,
+the baseline native FIB/RPF and original lab services must remain unchanged.
+Correlate each successful random TCP/UDP sample with independent receiver
+hash evidence on B; do not equate a listener or successful native activation
+with proxy registration or payload. This is planned retirement/re-admission
+with retained fixture provisioning materials, not in-place protected snapshot
+migration or proof of uninterrupted sessions, general dynamic FRP registration
+association, geographically independent hosts or capacity. On success, remove
+only the selected owned test resources/units and retain the private evidence.
+On failure reconcile the exact printed guest roots, native units and host log
+before retrying. Never run the guest-only phase outside the scoped lab.
+
 **Selected existing Agent migration and actual reboot.** The dedicated-guest
 `native-reboot-migration.py` fixture has two explicit phases. `prepare` creates
 a private, noncanonical existing local-only Agent binary/unit/config/journal,
