@@ -75,8 +75,11 @@ The internal S2 source acquisition boundary is exercised by
 simulate blocked international acquisition, reachable configured mirror,
 wrong digest, truncated and overlong bodies, redirect, local-file fallback,
 verified store reuse without an origin, cancellation, foreign destination and
-independent known-good selectors. No external source, actual release
-metadata, host network changes, package installation or service activation
+independent known-good selectors. The release metadata resolver also tests
+the GitHub REST metadata shape from an accepted local file and a real local
+TLS origin, exact tag/asset selection, published digest/length, channel
+evidence and invalid/ambiguous selections. Neither external live release
+metadata, host network changes, package installation nor service activation
 is required or claimed by these tests.
 
 The product-local preparation primitives use exact caller-selected lengths and
@@ -102,8 +105,10 @@ python3 -B validation/stage-b/installed-process.py --artifact-lifecycle \
 
 The fixture verifies rejection of a same-length altered executable before
 publication, exact private candidate and known-good baseline preparation and
-reinspection, clean distinct Go VCS identities, immutable host-local version
-store publication/reuse without the original source, stable independent
+reinspection, clean distinct Go VCS identities, resolution from selected
+fixture release metadata, blocked-origin/mirror and local artifact fallback,
+immutable host-local version store publication/reuse without the original
+source, stable independent
 Controller and Agent role selectors, real running executable digest/PID/start
 time evidence, independent ordinary Controller switch and rollback, and one
 Agent at a time upgrade/compatible rollback/re-upgrade. The fixture exercises
