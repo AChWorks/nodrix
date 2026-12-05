@@ -34,7 +34,7 @@ def load(name, file):
 
 common=load("connected_fixture", "native-connected-lifecycle.py")
 run, identity, require, native_state = common.run, common.identity, common.require, common.native_state
-request, wait, sha = common.request, common.wait, common.sha
+wait, sha = common.wait, common.sha
 write_private, Lifecycle = common.write_private, common.NativeLifecycle
 NAMES=("frp-stable","frp-canary","bh-stable","bh-selected")
 TAGS={name: i+1 for i,name in enumerate(NAMES)}
@@ -44,6 +44,23 @@ FILES=("nodrix","frps","frpc","frps-0711","frpc-0711","backhaul",
 SCOPE="AChWorks/nodrix#1"
 ORIGINAL=("nodrix-agent.service",)
 FRP_NAME="native-composed.test.invalid"
+
+def request(path,route,method="GET",body=None,expected=200):
+    # The shared installed-process helper defaults to two seconds. Engine
+    # retirement can outlast that; let the configured 25s effect deadline
+    # produce its durable receipt instead of canceling the server request.
+    conn=common.process_fixture.UnixHTTP(path)
+    conn.timeout=35
+    try:
+        conn.request(method,route,body=None if body is None else json.dumps(body),
+                     headers={"Content-Type":"application/json"})
+        res=conn.getresponse()
+        raw=res.read()
+        require(res.status==expected,f"{method} {route}: HTTP {res.status}, expected {expected}")
+        return json.loads(raw)
+    finally:
+        conn.close()
+
 
 def require_label(label):
     require(re.fullmatch(r"nodrix-r1-composed-[a-z0-9]+",label) is not None,"select fixture name")
@@ -290,6 +307,45 @@ UMask=0077
                 require(not status(name)["managed"],"removed instance remains managed")
             print("TYPED_RECEIPT",json.dumps(receipt),flush=True)
         return {name:live(name) for name in names} if args.action=="ensure" else {"retired":names}
+    if args.action=="resume-retire":
+        # Explicit operator-selected continuation after a failed final
+        # retirement. Never blindly resubmit an uncertain mutation.
+        for name in args.names.split(","):
+            require(name in NAMES,"select fixture resource")
+            current=status(name)
+            require(current["fence"]==1 and current["local_authority"],"fixture authority changed")
+            pending=current.get("pending")
+            if pending:
+                cmd=current.get("pending_command",{})
+                require(pending=="final-"+name and current.get("pending_source")=="local"
+                        and cmd.get("id")==pending and cmd.get("action")=="remove"
+                        and cmd.get("resource")==s["resources"][name]
+                        and cmd.get("node")==cfg["node"] and cmd.get("epoch")==cfg["epoch"]
+                        and cmd.get("fence")==1 and cmd.get("actor")=="local-uid:0",
+                        "unexpected pending operation; retain fixture")
+                receipt=operation(name,"reconcile","reconcile-final-"+name)
+                require(receipt["state"]=="verified","exact pending readback unresolved")
+                print("TYPED_RECONCILIATION",json.dumps(receipt),flush=True)
+                current=status(name)
+                require(not current["pending"],"pending outcome remains unresolved")
+            if current["managed"]:
+                id="resume-final-"+name
+                receipt=operation(name,"remove",id)
+                require(receipt["state"]=="verified" and receipt.get("observed")=="absent"
+                        and receipt["current_fence"]==1,"explicit resumed removal not verified")
+                require(operation(name,"remove",id)==receipt,"exact resumed removal replay changed")
+                print("TYPED_RECEIPT",json.dumps(receipt),flush=True)
+            else:
+                # A completed removal must be backed by the retained
+                # final-stage receipt, not merely an empty managed flag.
+                matches=[r for r in history()
+                         if r["command"].get("id") in ("final-"+name,"resume-final-"+name)
+                         and r["command"].get("action")=="remove" and r["state"]=="verified"
+                         and r["receipt"] and r["receipt"].get("observed")=="absent"]
+                require(matches,"no exact completed final-stage removal")
+            current=status(name)
+            require(not current["managed"] and not current["pending"],"fixture retirement unresolved")
+        return {"retired":args.names.split(",")}
     if args.action=="select":
         name="frp-canary"
         require(not status(name)["managed"] and not status(name)["pending"],"selected resource still owned or unresolved")
@@ -471,7 +527,7 @@ def main():
     for flag in ("bundle","manifest-sha256","label","a","a-uuid","a-ip","b","b-uuid","b-ip","dev"):
         h.add_argument("--"+flag,required=True)
     g=sub.add_parser("guest")
-    g.add_argument("action",choices=("ports","network","setup","ensure","retire","select","live","probe","receiver-logs","cleanup"))
+    g.add_argument("action",choices=("ports","network","setup","ensure","retire","resume-retire","select","live","probe","receiver-logs","cleanup"))
     for flag in ("label","side","host","ip","peer","dev"):
         g.add_argument("--"+flag,required=True)
     g.add_argument("--step",default="")
