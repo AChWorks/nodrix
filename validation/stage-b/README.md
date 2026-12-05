@@ -1262,6 +1262,22 @@ authority, explicit reconciliation, exact prepared submission and
 retirement. A feature-shaped authenticated poll is not a running old
 Agent binary. This matrix does not substitute for native service tests.
 
+The independent `--migration-only` mode of `installed-process.py`
+consumes the exact clean pre-migration executable selected through the
+existing baseline/digest options. The private real Controller, two Agent
+processes, PostgreSQL, SQLite and mTLS fixture first proves ordinary
+compatibility before any migration record, then submits both engine
+migration heads and their same-resource successors. Exact independent
+probe-inspect receipts and continuing authenticated old-Agent contact
+must not dispatch the new jobs. After an explicit isolated process
+upgrade, the actual current Agent durably rejects the intentionally
+unconfigured fixture engines, preserving exact command/receipt bytes and
+independent old sibling progress. Reopening the resulting incompatible
+Journal with the previous executable must fail without changing the
+selected Journal bytes; compatible restart must preserve all receipts.
+This proves actual process/codec/storage compatibility, not native
+migration success; the latter has separate installed qualification.
+
 TestBackhaulInstalledJournalVersionMigration uses the same private
 Journal and installed adapter in a specifically authorized lab guest.
 Provide the exact NODRIX_TEST_BACKHAUL_MIGRATION_HOST, ROOT (the dedicated

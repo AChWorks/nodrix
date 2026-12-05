@@ -218,7 +218,7 @@ def artifact_origin(payload, available):
             worker.join()
 
 
-def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, artifact_lifecycle=False, incompatible_rollback_only=False, enrollment_only=False, remote_update_only=False):
+def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, artifact_lifecycle=False, incompatible_rollback_only=False, enrollment_only=False, remote_update_only=False, migration_only=False):
     root = life.root
 
     def checked_run(*args, **kw):
@@ -596,7 +596,7 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
             }), flush=True)
 
         config("controller", controller_config)
-        start("controller", "controller", binary if path_only else baseline)
+        start("controller", "controller", binary if path_only or migration_only else baseline)
         wait("Controller socket", lambda: controller_socket.exists())
         for node in NODES:
             join = secrets.token_urlsafe(32)
@@ -861,6 +861,11 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
             assert os.path.samefile(host_a / "agent" / "nodrix", host_a / "controller" / "nodrix")
 
         life.ready_record()
+
+        if migration_only:
+            qualify_native_migration_processes(life, binary, baseline, controller_socket,
+                                               start, stop, inventory, wait)
+            return
 
         if path_only:
             qualify_path_processes(life, binary, baseline, controller_socket, config, start, stop,
@@ -1721,6 +1726,166 @@ OR s.retained_head_sha256 IS DISTINCT FROM o.payload_sha256"""))
         raise
 
 
+def qualify_native_migration_processes(life, binary, baseline, controller_socket, start, stop,
+                                       inventory, wait):
+    """Actual predecessor Agent negotiation and data-dependent Journal refusal.
+
+    All jobs refer to disposable private resources. No native adapter is
+    configured here: rejection after the compatible Agent receives the
+    exact migration is intentional. Real effects are qualified separately.
+    """
+    root = life.root
+    a, b = NODES
+
+    def digest(path):
+        with path.open("rb") as f:
+            return hashlib.file_digest(f, "sha256").hexdigest()
+
+    def observed(node, executable):
+        expected = digest(executable)
+        process = life.children[node]
+        def ready():
+            assert process.poll() is None, (node, process.returncode)
+            report = inventory(node).get("last_runtime")
+            identity = report and report["identity"]
+            if identity and identity["pid"] == process.pid:
+                assert identity["artifact"]["sha256"] == expected
+                assert digest(Path(f"/proc/{process.pid}/exe")) == expected
+                return identity
+        return wait("exact actual Agent identity " + node, ready)
+
+    def job(id):
+        return request(controller_socket, "/v1/jobs/" + id)
+
+    def enqueue(id, node, action, resource, migration=None):
+        c = {"id": id, "node": node, "action": action, "fence": 0, "resource": resource}
+        if migration is not None:
+            c["engine_migration"] = migration
+        assert request(controller_socket, "/v1/jobs", "POST", c, 202)["id"] == id
+        return job(id)["command"]
+
+    def terminal(id, expected):
+        def done():
+            result = job(id)
+            if result["state"] in ("verified", "rejected", "uncertain"):
+                assert result["state"] == expected, result
+                return result
+        return wait("exact terminal " + id, done)
+
+    def local(node, id):
+        with closing(sqlite3.connect((root / f"{node}.db").as_uri()+"?mode=ro",
+                                     uri=True, timeout=1)) as db:
+            return db.execute("SELECT command,state,receipt,sent FROM operations WHERE id=?",
+                              ("remote:" + id,)).fetchone()
+
+    def probe(node, id):
+        definition = {"engine": "probe", "instance": id, "probe": {
+            "spec": {"id": id, "kind": "tcp", "layer": "endpoint",
+                     "address": "127.0.0.1", "port": 1},
+            "interval": "200ms", "paused": True}}
+        enqueue(id, node, "inspect", definition)
+        got = terminal(id, "verified")
+        assert got["receipt"]["observed"] == "absent", got
+        return got
+
+    old_a, old_b = observed(a, baseline), observed(b, baseline)
+    # A newer binary may create additive metadata, but opening it alone
+    # must not make a journal incompatible with the preceding reader.
+    stop(a)
+    start(a, "agent", binary)
+    observed(a, binary)
+    before = probe(a, "migration-before-record")
+    stop(a)
+    start(a, "agent", baseline)
+    old_a = observed(a, baseline)
+    assert job("migration-before-record") == before
+    print("NATIVE_MIGRATION_PRE_RECORD_ROLLBACK_PASS", flush=True)
+
+    specs = [
+        {"engine": "frp", "instance": "migration-frp", "frp": {
+            "credential": "fixture-unused", "server": {
+                "control": "127.0.0.1:39722", "force_tls": False, "tls": {}}}},
+        {"engine": "backhaul", "instance": "migration-backhaul", "backhaul": {
+            "role": "server", "transport": "tcp", "tunnel": "127.0.0.1:39721",
+            "entry": "127.0.0.1:39723", "backend": "127.0.0.1:39724",
+            "credential": "fixture-unused", "udp": True}},
+    ]
+    exact = {}
+    for v in specs:
+        prefix = v["instance"]
+        selected = {"from": sha((prefix+":old").encode()), "to": sha((prefix+":new").encode()),
+                    "revision": sha((prefix+":unavailable-owned-revision").encode())}
+        exact[prefix] = enqueue(prefix, a, "engine_migrate", v, selected)
+        exact[prefix+"-successor"] = enqueue(prefix+"-successor", a, "inspect", v)
+    # Wait for independent exact verified operations on both real old
+    # processes AFTER submission, rather than rely on a timer/synthetic poll.
+    old_contact = {n: inventory(n)["last_seen"] for n in NODES}
+    probe(a, "migration-independent-old-a")
+    probe(b, "migration-independent-old-b")
+    wait("old processes continue authenticated contact",
+         lambda: all(inventory(n)["last_seen"] > old_contact[n] for n in NODES))
+    for id, cmd in exact.items():
+        j = job(id)
+        assert j["state"] == "queued" and j["command"] == cmd and not j.get("receipt"), j
+        assert local(a, id) is None
+    assert observed(a, baseline)["pid"] == old_a["pid"]
+    assert observed(b, baseline)["pid"] == old_b["pid"]
+    print("NATIVE_MIGRATION_OLD_AGENT_QUEUE_PASS both engine heads and successors retained", flush=True)
+
+    # Upgrade A alone. The absent adapter must produce an exact rejection
+    # rather than an effect or silently altered command; the independent
+    # old sibling continues on its previous binary.
+    stop(a)
+    start(a, "agent", binary)
+    selected = observed(a, binary)
+    saved = {}
+    for id, cmd in exact.items():
+        result = terminal(id, "rejected")
+        assert result["command"] == cmd and result["receipt"]["id"] == id
+        assert result["receipt"]["detail"] == "adapter " + cmd["resource"]["engine"] + " not configured", result
+        def accepted():
+            row = local(a, id)
+            return row if row and row[3] == 1 else None
+        row = wait("durable exact receipt " + id, accepted)
+        assert json.loads(row[0]) == cmd and row[1] == "rejected"
+        assert json.loads(row[2]) == result["receipt"]
+        saved[id] = (result, row)
+    probe(b, "migration-independent-old-b-after-upgrade")
+    assert observed(b, baseline)["pid"] == old_b["pid"]
+    print("NATIVE_MIGRATION_CURRENT_AGENT_EXACT_REJECTION_PASS", flush=True)
+
+    # Closed fixture journal: inspect immutable main bytes, not a new WAL
+    # reader. A predecessor must refuse the actual incompatible schema.
+    stop(a)
+    journal = root / f"{a}.db"
+    assert not Path(str(journal)+"-wal").exists(), "closed Journal still has WAL"
+    with closing(sqlite3.connect(journal.as_uri()+"?mode=ro&immutable=1",uri=True)) as db:
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        assert version in (6,7), version
+        assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        assert db.execute("SELECT count(*) FROM native_engine_selections").fetchone()[0] == 0
+    journal_hash = digest(journal)
+    rejected = subprocess.run([str(baseline),"agent","-config",str(root/f"{a}.json")],
+                              capture_output=True,timeout=15)
+    assert rejected.returncode != 0, "incompatible old Agent started"
+    assert f"unsupported SQLite schema {version}".encode() in rejected.stderr+rejected.stdout, (
+        rejected.stderr+rejected.stdout).decode(errors="replace")[-2000:]
+    assert digest(journal) == journal_hash, "old reader changed selected Journal"
+    assert not Path(str(journal)+"-wal").exists() or Path(str(journal)+"-wal").stat().st_size == 0
+    print("NATIVE_MIGRATION_OLD_AGENT_STORAGE_REFUSAL_PASS", version, journal_hash, flush=True)
+    start(a, "agent", binary)
+    recovered = observed(a,binary)
+    assert recovered["pid"] != selected["pid"]
+    probe(a, "migration-compatible-recovered")
+    for id, (result,row) in saved.items():
+        assert job(id) == result and local(a,id) == row
+    assert observed(b,baseline)["pid"] == old_b["pid"]
+    for n in NODES:
+        stop(n)
+    stop("controller")
+    print("NATIVE_MIGRATION_ACTUAL_PREDECESSOR_PROCESS_PASS",flush=True)
+
+
 def qualify_path_processes(life, binary, baseline, controller_socket, config, start, stop,
                            inventory, wait, controller_config):
     """Actual binary process acceptance, using the existing private PG/PKI fixture.
@@ -1984,7 +2149,11 @@ def main():
     parser.add_argument("--enrollment-only", action="store_true",
                         help="qualify existing local-only Agent and fresh sibling manual enrollment, exact registration retry and offline replay")
     parser.add_argument("--remote-update-only", action="store_true", help="qualify authenticated update, real independent worker and fixture-manager restart")
+    parser.add_argument("--migration-only", action="store_true",
+                        help="qualify actual predecessor Agent migration negotiation and Journal compatibility")
     args = parser.parse_args()
+    if args.migration_only and (args.upgrade_from is None or args.path_only or args.artifact_lifecycle or args.enrollment_only or args.remote_update_only or args.incompatible_rollback_only):
+        parser.error("--migration-only needs an exact baseline and is a separate process qualification")
     if args.remote_update_only and (args.path_only or args.artifact_lifecycle or args.enrollment_only):
         parser.error("--remote-update-only is separate from path, artifact and enrollment fixtures")
     if args.enrollment_only and (args.upgrade_from is not None or args.path_only or args.artifact_lifecycle or args.incompatible_rollback_only):
@@ -2007,14 +2176,16 @@ def main():
     try:
         print(f"FIXTURE_ROOT {life.root}", flush=True)
         life.check()
-        fixture(life, args.upgrade_from, args.baseline_sha256,args.path_only,args.artifact_lifecycle,args.incompatible_rollback_only,args.enrollment_only,args.remote_update_only)
+        fixture(life, args.upgrade_from, args.baseline_sha256,args.path_only,args.artifact_lifecycle,args.incompatible_rollback_only,args.enrollment_only,args.remote_update_only,args.migration_only)
     except FixtureInterrupted as exc:
         print(str(exc), file=sys.stderr, flush=True)
     finally:
         life.close()
     if life.interrupted is not None:
         return 128 + life.interrupted
-    if args.remote_update_only:
+    if args.migration_only:
+        print("PASS: actual predecessor Agent deferral and compatible Journal recovery")
+    elif args.remote_update_only:
         print("PASS: actual authenticated update, independent fixture-manager activation and offline local resolution; denied readiness remains unverified")
     elif args.enrollment_only:
         print("PASS: actual existing Agent manual enrollment and exact offline replay")
