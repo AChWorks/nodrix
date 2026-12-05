@@ -162,6 +162,15 @@ func TestApplicationRechecksRetainedNativePreparation(t *testing.T) {
 	if err = a.verifyPreparedState(ctx, s); err != nil {
 		t.Fatal(err)
 	}
+	for _, extra := range []string{member + "-wal", filepath.Join(path, recovery.AgentTelemetryMember)} {
+		file(t, extra, []byte("unexpected native member"))
+		if err = a.verifyPreparedState(ctx, s); err == nil {
+			t.Fatal("invalid retained SQLite layout accepted")
+		}
+		if err = os.Remove(extra); err != nil {
+			t.Fatal(err)
+		}
+	}
 	file(t, member, []byte("different journal bytes"))
 	if err = a.verifyPreparedState(ctx, s); err == nil {
 		t.Fatal("changed journal member accepted")

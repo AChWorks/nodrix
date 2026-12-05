@@ -153,7 +153,14 @@ func main(){
 			t.Fatal("unexpected scope")
 		}
 		args[0] = "--user"
-		return nativeSystemdCommand(ctx, path, args...)
+		raw, err := nativeSystemdCommand(ctx, path, args...)
+		// Test-only native diagnostics: all inputs are disposable and
+		// contain no credentials. Production keeps the redacted error.
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			t.Logf("native fixture manager diagnostic: %s", strings.TrimSpace(string(exit.Stderr)))
+		}
+		return raw, err
 	}
 	got, err := s.scheduleWorker(ctx, op, worker, plan, client, run)
 	if err != nil || got.State != "submitted" {

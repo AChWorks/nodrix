@@ -119,7 +119,7 @@ func (s VersionStore) scheduleWorker(ctx context.Context, operation string, work
 func workerBusArgs(unit, executable, plan, digest string, uid, gid uint32) []string {
 	literal := func(s string) string { return strings.ReplaceAll(s, "$", "$$") }
 	return []string{
-		"--system", "--json=short", "--allow-interactive-authorization=no",
+		"--system", "--json=short", "--allow-interactive-authorization=no", "--",
 		"call", managerService, "/org/freedesktop/systemd1", managerService + ".Manager", "StartTransientUnit",
 		"ssa(sv)a(sa(sv))", unit, "fail", "7",
 		"Description", "s", "NODRIX local deployment worker",

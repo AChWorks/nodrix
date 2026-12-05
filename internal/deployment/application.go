@@ -374,7 +374,7 @@ func (a applicationPreparation) capture(ctx context.Context, p ActivationRequest
 // Reuse the original native manifest/member verification; no new backup
 // or copy is needed simply because a worker stopped before restart intent.
 func hashAgentPreparation(ctx context.Context, dir string, m recovery.AgentStateManifest) (artifact.Identity, error) {
-	if err := recovery.ValidateAgentStateManifest(m); err != nil {
+	if err := recovery.CheckAgentStateSnapshotLayout(ctx, dir, m); err != nil {
 		return artifact.Identity{}, err
 	}
 	for _, member := range m.Components {
