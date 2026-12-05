@@ -69,6 +69,16 @@ python3 -B validation/stage-b/installed-process.py --upgrade-from "$BASELINE_NOD
 The fixture copies the selected baseline into its private directory, checks the digest before any execution and records distinct clean Go build revisions and hashes for both executables. It starts the actual old Controller and Agents, uses the current local CLI to capture and inspect a full pre-upgrade backup without migrating the source, then replaces only the Controller while one old Agent keeps collecting and the other returns later. It verifies exact queued bytes, original first receipts, acknowledgement and stream identity on both nodes. It also exercises a same-epoch ordinary Controller-only rollback while the Agents remain old, verifies the full backup alternative if the old writer does not maintain newer compact-history head proof metadata (no source repair inferred), then re-upgrades the Controller and verifies new admissions and compact backup. Finally it upgrades each Agent independently while its sibling continues management. The selected baseline must support the fixture's native telemetry/management contract; a failure is evidence to inspect, not a claim of universal backward compatibility. The rollback experiment does not authorize returning to a retired recovered writer or replacing an active Controller database with an older snapshot. No installed unit, existing database, real engine or dedicated VM is modified.
 
 **Verified artifact preparation and independent process lifecycle (R1).**
+
+The internal S2 source acquisition boundary is exercised by
+`go test -race -count=1 ./internal/deployment`. Real local HTTP/TLS origins
+simulate blocked international acquisition, reachable configured mirror,
+wrong digest, truncated and overlong bodies, redirect, local-file fallback,
+verified store reuse without an origin, cancellation, foreign destination and
+independent known-good selectors. No external source, actual release
+metadata, host network changes, package installation or service activation
+is required or claimed by these tests.
+
 The product-local preparation primitives use exact caller-selected lengths and
 SHA256 identities and the existing private atomic no-replace directory
 publisher used by Recovery. Source paths are explicitly selected independently

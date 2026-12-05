@@ -103,47 +103,95 @@ func Stage(ctx context.Context, destination string, s Selection, sources map[str
 	}
 	return Staged{Selection: s, Directory: destination, Published: true, Durable: err == nil}, err
 }
+
+// sourceFailure marks a failure attributable to the selected input rather
+// than the destination. It is used only to decide whether another already
+// accepted source can be tried; it does not loosen byte verification.
+type sourceFailure struct{ error }
+
+func (e sourceFailure) Unwrap() error { return e.error }
+
+func sourceOnly(err error) bool {
+	if err == nil {
+		return false
+	}
+	switch e := err.(type) {
+	case sourceFailure:
+		return true
+	case interface{ Unwrap() []error }:
+		children := e.Unwrap()
+		if len(children) == 0 {
+			return false
+		}
+		for _, child := range children {
+			if !sourceOnly(child) {
+				return false
+			}
+		}
+		return true
+	default:
+		return sourceOnly(errors.Unwrap(err))
+	}
+}
+
+type selectedReader struct{ io.Reader }
+
+func (r selectedReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		err = sourceFailure{diagnostic.Wrap("deployment.read_source", err)}
+	}
+	return n, err
+}
+
 func stageMember(ctx context.Context, root *os.Root, m Member, path string) error {
 	source, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return diagnostic.Wrap("deployment.open_source", err)
+		return sourceFailure{diagnostic.Wrap("deployment.open_source", err)}
 	}
 	defer source.Close()
 	st, err := source.Stat()
 	if err != nil {
-		return diagnostic.Wrap("deployment.source_metadata", err)
+		return sourceFailure{diagnostic.Wrap("deployment.source_metadata", err)}
 	}
 	if !st.Mode().IsRegular() || st.Size() != m.Bytes {
-		return diagnostic.Known("deployment.source_metadata", "integrity", errors.New("selected source is not a regular file of the expected length"))
+		return sourceFailure{diagnostic.Known("deployment.source_metadata", "integrity", errors.New("selected source is not a regular file of the expected length"))}
 	}
+	return stageVerifiedMember(ctx, root, m, source)
+}
+
+// Both local and remote acquisition stream through this exact no-overwrite
+// verification boundary. An authenticated length bounds only the selected
+// object's bytes, not the permitted size of any other artifact.
+func stageVerifiedMember(ctx context.Context, root *os.Root, m Member, input io.Reader) error {
+	source := selectedReader{input}
 	mode := os.FileMode(0600)
 	if m.Executable {
 		mode = 0700
 	}
-	err = privatefs.WriteFile(root, m.Name, mode, func(w io.Writer) error {
-		// Read exactly the authenticated length, then independently detect any
-		// trailing byte. No overlength source can consume arbitrary scratch.
+	err := privatefs.WriteFile(root, m.Name, mode, func(w io.Writer) error {
 		observed, err := artifact.Copy(ctx, w, io.LimitReader(source, m.Bytes))
 		if err != nil {
 			return err
 		}
 		if observed != m.Identity {
-			return diagnostic.Known("deployment.verify_member", "integrity", errors.New("selected member length or digest differs"))
+			return sourceFailure{diagnostic.Known("deployment.verify_member", "integrity", errors.New("selected member length or digest differs"))}
 		}
 		var extra [1]byte
-		n, err := source.Read(extra[:])
-		if err != nil && !errors.Is(err, io.EOF) {
-			return diagnostic.Wrap("deployment.read_source_end", err)
+		// ReadFull tolerates a Reader's transient zero-byte read.
+		n, err := io.ReadFull(source, extra[:])
+		if n != 0 {
+			return sourceFailure{diagnostic.Known("deployment.verify_member", "integrity", errors.New("selected source contains trailing bytes"))}
 		}
-		if n != 0 || !errors.Is(err, io.EOF) {
-			return diagnostic.WithDetail("deployment.verify_member", "integrity", "selected source changed or contains trailing bytes", errors.New("source not exhausted at selected length"))
+		if !errors.Is(err, io.EOF) {
+			return diagnostic.Wrap("deployment.read_source_end", err)
 		}
 		return ctx.Err()
 	})
 	if err != nil {
 		return diagnostic.Wrap("deployment.stage_member", err)
 	}
-	st, err = root.Lstat(m.Name)
+	st, err := root.Lstat(m.Name)
 	if err != nil {
 		return diagnostic.Wrap("deployment.stage_metadata", err)
 	}

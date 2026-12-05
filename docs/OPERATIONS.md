@@ -116,12 +116,29 @@ A trusted administrator must coordinate concurrent out-of-band store edits
 with this local operation. No garbage collection or forced upgrade is implied.
 Existing installed units are not automatically adopted or migrated.
 
-This is an internal R1 preparation/selection contract, not yet an operator
-installer or public update interface. Follow the
+The internal release acquisition path uses a caller-selected exact release,
+component, platform, expected length and SHA256 from accepted metadata or
+independently selected local evidence. It reuses verified existing store
+bytes before opening any source. Otherwise it tries the accepted official,
+mirror and local sources in the selected order. It streams directly through
+the same private verification and no-replace publication transaction; a
+source failure or wrong/truncated/overlong payload may fall back to another
+accepted source, while cancellation, destination failure and uncertain
+publication require reconciliation rather than another blind attempt.
+The result records source position, kind, observed HTTP origin/status and
+safe failure stage/class, without URLs containing credentials, paths or query
+parameters. The HTTP transport inherits the caller's proxy, TLS trust,
+redirect and timeout policy. The selected release identity is not a claim of
+publisher authentication, freshness or platform compatibility. Acquisition
+does not select, activate or execute the binary.
+
+This is an internal R1 preparation/acquisition/selection contract, not yet
+an operator installer or public update interface. Follow the
 [S2 distribution and prerequisite reuse contract](ARCHITECTURE.md#7-installation-version-negotiation-and-supply-chain).
-No product signing-key enrollment or expiry gate is required. Official,
-mirror/local acquisition with international origins unavailable but other Internet sources usable, host-level activation and recovery, and
-independent Controller/Agent/engine lifecycle still need installed acceptance.
+No product signing-key enrollment or expiry gate is required. Actual accepted
+release metadata resolution, installed restricted-origin acquisition,
+host-level activation and recovery, and independent Controller/Agent/engine
+lifecycle still need qualification.
 See the
 [artifact lifecycle process fixture](../validation/stage-b/README.md).
 

@@ -300,6 +300,14 @@ func (s VersionStore) Install(ctx context.Context, v artifact.Identity, source s
 	if !validVersion(v) || !filepath.IsAbs(source) {
 		return out, errors.New("exact executable identity and absolute source path required")
 	}
+	return s.install(ctx, v, func(stage *os.Root, m Member) error {
+		return stageMember(ctx, stage, m, source)
+	})
+}
+
+// Keep reuse, immutable publication and uncertain-publication handling in
+// one implementation for local preparation and release acquisition.
+func (s VersionStore) install(ctx context.Context, v artifact.Identity, prepare func(*os.Root, Member) error) (out InstalledVersion, err error) {
 	root, err := s.open(ctx)
 	if err != nil {
 		return out, err
@@ -323,7 +331,7 @@ func (s VersionStore) Install(ctx context.Context, v artifact.Identity, source s
 		return out, err
 	}
 	published, err := privatefs.Publish(ctx, filepath.Dir(path), "deployment.install", ".nodrix-version-", func(stage *os.Root, _ string) error {
-		if err := stageMember(ctx, stage, Member{Name: executableMember, Identity: v, Executable: true}, source); err != nil {
+		if err := prepare(stage, Member{Name: executableMember, Identity: v, Executable: true}); err != nil {
 			return err
 		}
 		// Only this verified nonsecret executable becomes readable/executable
