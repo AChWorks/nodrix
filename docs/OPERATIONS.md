@@ -154,7 +154,8 @@ separately. Merely reconnecting or running the target bytes is not success.
 Same-version verification does not require a backup or forced restart.
 
 An uncertain native invocation requires local reconciliation: inspect the
-original protected store, exact plan, deployment-worker status, actual unit
+original protected store, exact plan, deployment-worker status (use the
+returned `native_operation`), actual unit
 and selected executable; use the existing explicit local deployment-worker
 recovery or manual/SSH/offline recovery as appropriate. Do not resubmit
 blindly. The old compatible runtime may not advertise this feature after

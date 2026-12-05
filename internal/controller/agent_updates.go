@@ -12,14 +12,15 @@ import (
 )
 
 type AgentUpdateStatus struct {
-	Request       protocol.AgentUpdateRequest    `json:"request"`
-	State         string                         `json:"state"`
-	CreatedAt     time.Time                      `json:"created_at"`
-	DispatchedAt  *time.Time                     `json:"dispatched_at,omitempty"`
-	FinishedAt    *time.Time                     `json:"finished_at,omitempty"`
-	Report        *protocol.AgentUpdateReport    `json:"report,omitempty"`
-	Reconnect     *protocol.AgentRuntimeIdentity `json:"reconnect,omitempty"`
-	ReconnectKind string                         `json:"reconnect_kind,omitempty"`
+	Request         protocol.AgentUpdateRequest    `json:"request"`
+	NativeOperation string                         `json:"native_operation"`
+	State           string                         `json:"state"`
+	CreatedAt       time.Time                      `json:"created_at"`
+	DispatchedAt    *time.Time                     `json:"dispatched_at,omitempty"`
+	FinishedAt      *time.Time                     `json:"finished_at,omitempty"`
+	Report          *protocol.AgentUpdateReport    `json:"report,omitempty"`
+	Reconnect       *protocol.AgentRuntimeIdentity `json:"reconnect,omitempty"`
+	ReconnectKind   string                         `json:"reconnect_kind,omitempty"`
 }
 
 const agentUpdateColumns = "id,node,writer_generation,fingerprint,request,created_at,dispatched_at,finished_at,report,reconnect,coalesce(reconnect_kind,'')"
@@ -32,6 +33,7 @@ func scanAgentUpdate(row pgx.Row) (out AgentUpdateStatus, err error) {
 	if out.Request.Validate() != nil || out.Request.ID != id || out.Request.Node != node || out.Request.WriterGeneration != generation || out.Request.Fingerprint() != fingerprint || (out.Report != nil && out.Report.ValidateFor(out.Request) != nil) {
 		return out, diagnostic.Known("agent_update.read", "integrity", errors.New("invalid retained Agent update evidence"))
 	}
+	out.NativeOperation = out.Request.NativeOperation()
 	out.State = "queued"
 	if out.DispatchedAt != nil {
 		out.State = "dispatched"

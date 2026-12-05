@@ -93,6 +93,15 @@ func TestResolveAndInstallReleaseNoImplicitAssetContact(t *testing.T) {
 	local := filepath.Join(dir, "local")
 	file(t, local, payload)
 	p := ReleaseInstallPlan{Request: ReleaseRequest{"component", "tag", "linux", "amd64", "asset"}, Channel: "preview", MetadataSources: []ArtifactSource{{LocalSource, metadata}}, Sources: []ReleaseAssetSource{{ArtifactSource: ArtifactSource{LocalSource, local}}}}
+	p.ExpectedIdentity = versionBytes([]byte("independently selected different bytes"))
+	p.Sources = []ReleaseAssetSource{{ArtifactSource: ArtifactSource{Kind: MirrorSource}, Advertised: true}}
+	conflict, err := s.ResolveAndInstallRelease(ctx, p, nil)
+	if err == nil || conflict.Acquisition != nil || conflict.Resolution != nil || contacted.Load() != 0 ||
+		len(conflict.MetadataAttempts) != 1 || conflict.MetadataAttempts[0].Failure != "conflict" {
+		t.Fatal("conflicting accepted metadata contacted asset or acquired bytes", conflict, err)
+	}
+	p.ExpectedIdentity = expected
+	p.Sources = []ReleaseAssetSource{{ArtifactSource: ArtifactSource{LocalSource, local}}}
 	out, err := s.ResolveAndInstallRelease(ctx, p, nil)
 	if err != nil || out.Acquisition == nil || !out.Acquisition.Installed.Durable || contacted.Load() != 0 {
 		t.Fatal(out, err)

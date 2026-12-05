@@ -76,7 +76,7 @@ func TestRemoteUpdateAdmissionRestart(t *testing.T) {
 func testRemoteUpdatePostgresTLS(t *testing.T, ctx context.Context, s *controller.Store, url string, pool *x509.CertPool, certA, certB tls.Certificate) {
 	newNode := func(node string, cert tls.Certificate) *Syncer {
 		dir := t.TempDir()
-		join := "fixture-" + node
+		join := "nodrix-remote-update-integration-fixture-" + node
 		reg := protocol.NodeRegistration{Node: node, CertificateSHA256: protocol.Digest(cert.Certificate[0]), JoinSHA256: protocol.Digest([]byte(join)), ExpiresAt: time.Now().Add(time.Hour).Format(time.RFC3339)}
 		if err := s.Register(ctx, reg); err != nil {
 			t.Fatal(err)
@@ -103,7 +103,7 @@ func testRemoteUpdatePostgresTLS(t *testing.T, ctx context.Context, s *controlle
 	a, b := newNode("update-a", certA), newNode("update-b", certB)
 	sel := updateSelection("remote-update-first", a.j.node)
 	st, err := s.EnqueueAgentUpdate(ctx, sel, "fixture")
-	if err != nil || st.State != "queued" {
+	if err != nil || st.State != "queued" || st.NativeOperation != st.Request.NativeOperation() {
 		t.Fatal(st, err)
 	}
 	req := st.Request
