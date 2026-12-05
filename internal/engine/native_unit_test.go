@@ -25,3 +25,26 @@ func TestSelectedNativeTemplateInstance(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestNativeOwnershipBindsNoncanonicalUnit(t *testing.T) {
+	v := protocol.Resource{Engine: "backhaul", Instance: "selected"}
+	b := Backhaul{Root: "/selected/root", Digest: protocol.Digest([]byte("binary")), Template: "/etc/systemd/system/nodrix-backhaul@.service"}
+	canonical := b.identity(v)
+	if canonical.Unit != "" {
+		t.Fatal("canonical legacy ownership changed")
+	}
+	old := canonical.marker([]byte("config"), nil)
+	b.Template = "/etc/systemd/system/independent@.service"
+	selected := b.identity(v)
+	if selected.Unit == "" || selected.matches(old) {
+		t.Fatal("legacy ownership rebound to independent unit")
+	}
+	marker := selected.marker([]byte("config"), nil)
+	if canonical.matches(marker) || !selected.matches(marker) {
+		t.Fatal("incorrect selected ownership")
+	}
+	b.Template = "/etc/systemd/system/other@.service"
+	if b.identity(v).matches(marker) {
+		t.Fatal("independent instance silently rebound")
+	}
+}

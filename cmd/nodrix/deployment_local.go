@@ -5,8 +5,10 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/deployment"
@@ -18,16 +20,20 @@ import (
 // protected config and OS service identities. It does not accept
 // Controller/Agent network requests or arbitrary native commands.
 type localLifecyclePlan struct {
-	Store          string                        `json:"store"`
-	Unit           *deployment.NativeUnitPlan    `json:"unit,omitempty"`
-	UnitSource     string                        `json:"unit_source,omitempty"`
-	Binding        *deployment.SystemdBinding    `json:"binding,omitempty"`
-	Artifact       artifact.Identity             `json:"artifact,omitzero"`
-	Source         string                        `json:"source,omitempty"`
-	Release        *deployment.ReleaseExecutable `json:"release,omitempty"`
-	Sources        []deployment.ArtifactSource   `json:"sources,omitempty"`
-	ReleaseRequest *deployment.ReleaseRequest    `json:"release_request,omitempty"`
-	Metadata       *deployment.ArtifactSource    `json:"metadata,omitempty"`
+	Store          string                         `json:"store"`
+	Unit           *deployment.NativeUnitPlan     `json:"unit,omitempty"`
+	UnitSource     string                         `json:"unit_source,omitempty"`
+	Binding        *deployment.SystemdBinding     `json:"binding,omitempty"`
+	Artifact       artifact.Identity              `json:"artifact,omitzero"`
+	Source         string                         `json:"source,omitempty"`
+	Release        *deployment.ReleaseExecutable  `json:"release,omitempty"`
+	Sources        []deployment.ArtifactSource    `json:"sources,omitempty"`
+	ReleaseRequest *deployment.ReleaseRequest     `json:"release_request,omitempty"`
+	Metadata       *deployment.ArtifactSource     `json:"metadata,omitempty"`
+	ReleaseInstall *deployment.ReleaseInstallPlan `json:"release_install,omitempty"`
+	// Optional operator-selected per-source request budget, including
+	// download time; zero retains the native HTTP client defaults.
+	SourceTimeout duration `json:"source_timeout,omitempty"`
 }
 
 func lifecycleArgument(detail string) error {
@@ -65,6 +71,14 @@ func runLocalLifecycle(ctx context.Context, args []string, out io.Writer) error 
 		return err
 	}
 	emit := func(v any, err error) error { return errors.Join(err, emitRecovery(out, v)) }
+	if p.SourceTimeout < 0 {
+		return lifecycleArgument("source timeout must be nonnegative")
+	}
+	var client *http.Client
+	if p.SourceTimeout > 0 {
+		client = &http.Client{Timeout: time.Duration(p.SourceTimeout)}
+	}
+
 	switch *action {
 	case "artifact-observe":
 		observed, e := deployment.Observe(ctx, p.Source, nil)
@@ -78,13 +92,19 @@ func runLocalLifecycle(ctx context.Context, args []string, out io.Writer) error 
 		if p.ReleaseRequest == nil || p.Metadata == nil {
 			return lifecycleArgument("select exact release request and accepted metadata source")
 		}
-		resolved, e := deployment.ResolveGitHubRelease(ctx, *p.ReleaseRequest, *p.Metadata, nil)
+		resolved, e := deployment.ResolveGitHubRelease(ctx, *p.ReleaseRequest, *p.Metadata, client)
 		return emit(resolved, e)
+	case "release-install":
+		if p.ReleaseInstall == nil {
+			return lifecycleArgument("select exact release installation plan")
+		}
+		result, e := store.ResolveAndInstallRelease(ctx, *p.ReleaseInstall, client)
+		return emit(result, e)
 	case "release-acquire":
 		if p.Release == nil {
 			return lifecycleArgument("select exact release artifact and accepted sources")
 		}
-		installed, e := store.InstallRelease(ctx, *p.Release, p.Sources, nil)
+		installed, e := store.InstallRelease(ctx, *p.Release, p.Sources, client)
 		return emit(installed, e)
 	}
 	if p.Unit == nil {

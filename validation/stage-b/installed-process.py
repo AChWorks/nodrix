@@ -315,42 +315,51 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
         host_a, host_b = root / "host-a-versions", root / "host-b-versions"
         role_stores = {"controller": (host_a, "controller"),
                        NODES[0]: (host_a, "agent"), NODES[1]: (host_b, "agent")}
+        # Use the actual local deployment command for the complete S2
+        # installation workflow, rather than a validation-only consumer.
+        plan_path = root / "release-install.json"
+        platform_os, platform_arch = checked_run("go", "env", "GOOS", "GOARCH").decode().split()
+        def local_install(host, action, **selection):
+            plan_path.write_text(json.dumps({"store": str(host), **selection}))
+            return json.loads(checked_run(str(binary), "deployment-local",
+                                          "-plan", str(plan_path), "-action", action))
         with artifact_origin(binary, False) as (official, blocked), \
              artifact_origin(binary, True) as (mirror, reachable):
             for host in (host_a, host_b):
-                checked_run(str(artifact_tool), "store-create", "-store", str(host))
+                local_install(host, "store-init")
                 for selected in (baseline, binary):
                     expected = artifact_digests[selected]
-                    args = ("-store", str(host), "-sha256", expected,
-                            "-bytes", str(selected.stat().st_size), "-version",
-                            "selected-baseline" if selected == baseline else "current-fixture")
-                    # Existing baseline acquired locally. Actual new executable
-                    # arrives via a reachable mirror on A, or explicit local
-                    # fallback on B. Both encounter the blocked origin.
-                    if selected == baseline:
-                        sources = ("-path", str(selected))
-                        want = [("local", "verified_bytes")]
-                    elif host == host_a:
-                        sources = ("-official", official, "-mirror", mirror)
-                        want = [("official", "failed"), ("mirror", "verified_bytes")]
-                    else:
-                        sources = ("-official", official, "-mirror", official, "-path", str(selected))
-                        want = [("official", "failed"), ("mirror", "failed"), ("local", "verified_bytes")]
-                    # The selected fixture release metadata is generated from
-                    # the independently built/digested executable, not from
-                    # a mirror's returned bytes. Resolve without passing a
-                    # manually copied checksum to the acquisition operation.
-                    version = args[-1]
+                    version = "selected-baseline" if selected == baseline else "current-fixture"
                     metadata = root / f"{host.name}-{version}.json"
                     metadata.write_text(json.dumps({
                         "tag_name": version, "draft": False, "prerelease": True,
                         "assets": [{"name": "fixture-nodrix", "state": "uploaded",
                                     "size": selected.stat().st_size,
-                                    "digest": "sha256:" + expected}],
+                                    "digest": "sha256:" + expected,
+                                    "browser_download_url": official}],
                     }))
-                    acquired = json.loads(checked_run(str(artifact_tool), "store-acquire",
-                        *sources, "-store", str(host), "-version", version,
-                        "-metadata", str(metadata), "-asset", "fixture-nodrix"))
+                    meta_sources = [{"Kind": "local", "Locator": str(metadata)}]
+                    if selected == baseline:
+                        sources = [{"Kind": "local", "Locator": str(selected)}]
+                        want = [("local", "verified_bytes")]
+                    else:
+                        meta_sources.insert(0, {"Kind": "official", "Locator": official})
+                        sources = [{"Kind": "official", "advertised": True}]
+                        if host == host_a:
+                            sources.append({"Kind": "mirror", "Locator": mirror})
+                            want = [("official", "failed"), ("mirror", "verified_bytes")]
+                        else:
+                            sources.extend([{"Kind": "mirror", "Locator": official},
+                                            {"Kind": "local", "Locator": str(selected)}])
+                            want = [("official", "failed"), ("mirror", "failed"), ("local", "verified_bytes")]
+                    result = local_install(host, "release-install", source_timeout="30s", release_install={
+                        "request": {"Component": "nodrix", "Version": version,
+                                    "OS": platform_os, "Arch": platform_arch, "Asset": "fixture-nodrix"},
+                        "channel": "preview", "metadata_sources": meta_sources, "sources": sources,
+                    })
+                    if selected == binary:
+                        assert [a["state"] for a in result["metadata_attempts"]] == ["failed", "resolved_metadata"]
+                    acquired = result["acquisition"]
                     assert acquired["release"]["identity"]["sha256"] == expected
                     assert acquired["release"]["identity"]["bytes"] == selected.stat().st_size
                     installed = acquired["installed"]
@@ -359,12 +368,14 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
                     actual = Path(installed["path"])
                     assert digest_file(actual) == expected and actual.stat().st_mode & 0o777 == 0o555
                     role_artifacts[host, expected] = actual
-                    reuse = json.loads(checked_run(str(artifact_tool), "store-acquire", *args))
+                    # The earlier exact accepted resolution is sufficient
+                    # for reuse; no origin/metadata freshness is asserted.
+                    reuse = local_install(host, "release-acquire", release=acquired["release"])
                     assert reuse["installed"]["reused"] and reuse["installed"]["durable"]
                     assert reuse["installed"]["path"] == installed["path"] and not reuse.get("attempts")
                 assert len(list((host / "versions").iterdir())) == 2
-            assert blocked.calls == 3 and reachable.calls == 1, (blocked.calls, reachable.calls)
-        print("ARTIFACT_S2_ACQUISITION_PASS accepted release metadata resolution; actual candidate mirror and local fallback; blocked origin; no sources needed for verified reuse", flush=True)
+            assert blocked.calls == 5 and reachable.calls == 1, (blocked.calls, reachable.calls)
+        print("ARTIFACT_S2_ACQUISITION_PASS actual deployment-local metadata/asset fallback; actual candidate mirror and local fallback; blocked origin; no sources needed for verified reuse", flush=True)
         print("ARTIFACT_ROLE_STORE_PASS exact versions reused without original source; no duplicate host-local binaries", flush=True)
 
         def select_role(name, target):

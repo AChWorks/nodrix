@@ -183,3 +183,12 @@ func templateInstance(template, fallback, id string) string {
 	}
 	return fallback + "@" + id + ".service"
 }
+
+// Persist a noncanonical template instance as part of its local ownership.
+// Moving an existing resource to a different unit is not implicit adoption.
+func noncanonicalUnit(unit, canonical string) string {
+	if unit == canonical {
+		return ""
+	}
+	return unit
+}

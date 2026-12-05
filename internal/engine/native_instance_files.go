@@ -62,13 +62,16 @@ type nativeInstanceMarker struct {
 	Binary    string
 	Config    string
 	Materials map[string]string `json:",omitempty"`
+	// Only independently selected noncanonical unit names need an explicit
+	// binding. Canonical historical markers retain their exact bytes.
+	Unit string `json:",omitempty"`
 }
 type backhaulMarker = nativeInstanceMarker
 
-type nativeInstanceIdentity struct{ Resource, Spec, Binary string }
+type nativeInstanceIdentity struct{ Resource, Spec, Binary, Unit string }
 
 func (i nativeInstanceIdentity) marker(config []byte, materials map[string][]byte) nativeInstanceMarker {
-	m := nativeInstanceMarker{Resource: i.Resource, Spec: i.Spec, Binary: i.Binary, Config: protocol.Digest(config)}
+	m := nativeInstanceMarker{Resource: i.Resource, Spec: i.Spec, Binary: i.Binary, Config: protocol.Digest(config), Unit: i.Unit}
 	if len(materials) > 0 {
 		m.Materials = make(map[string]string, len(materials))
 		for name, data := range materials {
@@ -78,7 +81,7 @@ func (i nativeInstanceIdentity) marker(config []byte, materials map[string][]byt
 	return m
 }
 func (i nativeInstanceIdentity) matches(m nativeInstanceMarker) bool {
-	return m.Resource == i.Resource && m.Spec == i.Spec && m.Binary == i.Binary && protocol.ValidDigest(m.Config)
+	return m.Resource == i.Resource && m.Spec == i.Spec && m.Binary == i.Binary && m.Unit == i.Unit && protocol.ValidDigest(m.Config)
 }
 
 // The caller chooses the exact known file layout; a private on-disk marker

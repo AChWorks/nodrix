@@ -258,3 +258,21 @@ func TestFRPControlReady(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeInstanceAndRemovalRejectChangedUnit(t *testing.T) {
+	f := makeFRPFileFixture(t)
+	changed := f.identity
+	changed.Unit = "independent@fixture.service"
+	if _, err := readNativeInstance(changed, f.dir, f.uid, f.layout); !errors.Is(err, ErrForeign) {
+		t.Fatal("changed unit adopted an existing instance", err)
+	}
+	if err := beginFRPRemoval(f.marker, f.dir, f.uid, f.layout); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readNativeRemoval(changed, f.dir, f.uid, f.layout); !errors.Is(err, ErrForeign) {
+		t.Fatal("changed unit adopted removal proof", err)
+	}
+	if err := finishFRPRemoval(f.identity, f.dir, f.uid, f.layout); err != nil {
+		t.Fatal(err)
+	}
+}

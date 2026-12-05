@@ -243,8 +243,19 @@ required configuration, account, database and prerequisites independently.
   independently verified `artifact` identity into immutable storage
   without altering its original installation. `release-resolve` selects
   `release_request` and accepted `metadata`; `release-acquire` uses
-  `release` and ordered accepted `sources`. Existing verified bytes
-  are reused even when the original source is unavailable.
+  `release` and ordered accepted `sources`. The combined
+  `release-install` action takes `release_install.request`, an explicit
+  `channel` (stable or preview), ordered `metadata_sources` and
+  `sources`. It resolves the selected digest without manually copying
+  a checksum and independently verifies the binary. Each source has its
+  existing Kind/Locator fields; a selected remote asset source can use
+  `advertised: true` instead of a locator to consume the resolved
+  metadata's asset URL. The metadata URL is never implicitly contacted.
+  Optional top-level `source_timeout` is the operator-selected duration
+  for each HTTP request (zero/omitted uses the existing client defaults).
+  Retain the accepted exact resolution for offline `release-acquire`
+  reuse without requiring metadata freshness or any reachable origin.
+  Source attempts and observed channel are reported separately.
 - `unit-install` publishes the selected `unit_source` without replacing
   an existing file. The protected ownership record retains exact bytes
   before publication. A failed manager reload is not success; repeating

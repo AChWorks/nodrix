@@ -69,8 +69,7 @@ func (b Backhaul) expected(v protocol.Resource) ([]byte, []byte, error) {
 	if e != nil {
 		return nil, nil, e
 	}
-	spec, _ := json.Marshal(v)
-	mark, e := json.Marshal(backhaulMarker{Resource: v.Key(), Spec: protocol.Digest(spec), Binary: b.Digest, Config: protocol.Digest(data)})
+	mark, e := json.Marshal(b.identity(v).marker(data, nil))
 	return data, mark, e
 }
 func (b Backhaul) nativeUnit() nativeUnit {
@@ -87,7 +86,7 @@ func (b Backhaul) unit(ctx context.Context, unit, dir string) (map[string]string
 	return b.nativeUnit().unit(ctx, unit, dir)
 }
 func (b Backhaul) files(v protocol.Resource, dir string) (bool, error) {
-	m, err := readNativeInstance(backhaulIdentity(v, b.Digest), dir, 0, backhaulFileLayout)
+	m, err := readNativeInstance(b.identity(v), dir, 0, backhaulFileLayout)
 	// The exact root-owned marker binds the admitted public intent and
 	// immutable native configuration bytes, including the embedded token.
 	// Credential provisioning is not a continuing ownership dependency.
@@ -400,7 +399,7 @@ func (b Backhaul) remove(ctx context.Context, v protocol.Resource, remove, syncD
 		return e
 	}
 	if removing == nil {
-		m, e := readNativeInstance(backhaulIdentity(v, b.Digest), dir, 0, backhaulFileLayout)
+		m, e := readNativeInstance(b.identity(v), dir, 0, backhaulFileLayout)
 		if e != nil {
 			return e
 		}
@@ -415,5 +414,5 @@ func (b Backhaul) remove(ctx context.Context, v protocol.Resource, remove, syncD
 			return e
 		}
 	}
-	return finishBackhaulRemoval(v, dir, b.Digest, 0, remove, syncDirectory)
+	return finishNativeRemoval(b.identity(v), dir, 0, backhaulFileLayout, remove, syncDirectory)
 }

@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/deployment"
@@ -68,5 +72,55 @@ func TestLocalLifecycleReusesVerifiedArtifact(t *testing.T) {
 	}
 	if err := runLocalLifecycle(ctx, []string{"-plan", plan, "-action", "store-init"}, &bytes.Buffer{}); err == nil {
 		t.Fatal("unknown plan field was accepted")
+	}
+}
+
+func TestLocalLifecycleReleaseInstallTimeoutFallback(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	store := filepath.Join(dir, "store")
+	if _, err := deployment.CreateVersionStore(ctx, store); err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte("exact local release")
+	id := artifact.Identity{Bytes: int64(len(payload)), SHA256: protocol.Digest(payload)}
+	source := filepath.Join(dir, "binary")
+	if err := os.WriteFile(source, payload, 0700); err != nil {
+		t.Fatal(err)
+	}
+	metadata := filepath.Join(dir, "metadata.json")
+	raw := fmt.Sprintf(`{"tag_name":"tag","draft":false,"prerelease":false,"assets":[{"name":"asset","state":"uploaded","size":%d,"digest":"sha256:%s"}]}`, id.Bytes, id.SHA256)
+	if err := os.WriteFile(metadata, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	stalled := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(2 * time.Second):
+			w.WriteHeader(http.StatusGatewayTimeout)
+		}
+	}))
+	defer stalled.Close()
+	plan := filepath.Join(dir, "plan.json")
+	data, err := json.Marshal(map[string]any{"store": store, "source_timeout": "50ms", "release_install": deployment.ReleaseInstallPlan{
+		Request: deployment.ReleaseRequest{Component: "nodrix", Version: "tag", OS: "linux", Arch: "amd64", Asset: "asset"}, Channel: "stable",
+		MetadataSources: []deployment.ArtifactSource{{Kind: deployment.OfficialSource, Locator: stalled.URL}, {Kind: deployment.LocalSource, Locator: metadata}},
+		Sources:         []deployment.ReleaseAssetSource{{ArtifactSource: deployment.ArtifactSource{Kind: deployment.LocalSource, Locator: source}}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(plan, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err = runLocalLifecycle(ctx, []string{"-plan", plan, "-action", "release-install"}, &out); err != nil {
+		t.Fatal(out.String(), err)
+	}
+	var result deployment.ReleaseInstallResult
+	if err = json.Unmarshal(out.Bytes(), &result); err != nil || result.Acquisition == nil || !result.Acquisition.Installed.Durable ||
+		result.Acquisition.Installed.Identity != id || len(result.MetadataAttempts) != 2 || result.MetadataAttempts[0].State != "failed" ||
+		result.MetadataAttempts[1].State != "resolved_metadata" {
+		t.Fatal(out.String(), err)
 	}
 }
