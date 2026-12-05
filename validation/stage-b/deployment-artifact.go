@@ -1,0 +1,69 @@
+//go:build ignore
+
+// Opt-in private process fixture helper. Not a public deployment command
+// or an authorization/trust implementation. Use the production preparation
+// and observation code on explicitly selected fixture paths and PIDs.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/AChWorks/nodrix/internal/artifact"
+	"github.com/AChWorks/nodrix/internal/deployment"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+)
+
+func run(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return errors.New("select stage, inspect or observe")
+	}
+	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	path := flags.String("path", "", "selected source or installed executable path")
+	stage := flags.String("stage", "", "explicit stage directory")
+	digest := flags.String("sha256", "", "independently selected expected digest")
+	size := flags.Int64("bytes", -1, "selected expected byte length")
+	version := flags.String("version", "", "selected fixture build identity")
+	pid := flags.Int("pid", 0, "selected fixture main PID")
+	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
+		return errors.New("invalid fixture arguments")
+	}
+	enc := json.NewEncoder(os.Stdout)
+	s := deployment.Selection{Component: "nodrix", Version: *version, Members: []deployment.Member{{Name: "nodrix", Identity: artifact.Identity{Bytes: *size, SHA256: *digest}, Executable: true}}}
+	switch args[0] {
+	case "stage":
+		out, err := deployment.Stage(ctx, *stage, s, map[string]string{"nodrix": *path})
+		if err != nil {
+			return err
+		}
+		return enc.Encode(out)
+	case "inspect":
+		return deployment.InspectStage(ctx, *stage, s)
+	case "observe":
+		var p *int
+		if *pid != 0 {
+			p = pid
+		}
+		out, err := deployment.Observe(ctx, *path, p)
+		if err != nil {
+			return err
+		}
+		return enc.Encode(out)
+	default:
+		return errors.New("unknown fixture operation")
+	}
+}
+func main() {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	if err := run(ctx, os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, diagnostic.Describe(err).String())
+		os.Exit(1)
+	}
+}

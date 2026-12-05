@@ -4,13 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"net/netip"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/AChWorks/nodrix/internal/nativeproc"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
@@ -113,23 +112,7 @@ func readBackhaulPeers(raw string, v protocol.Resource, pid int) BackhaulPeerRea
 // The kernel start time brackets the passive socket inventory against PID
 // reuse. This is an observation boundary, not remote attestation.
 func peerProcessStart(pid int) (string, error) {
-	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
-	if err != nil {
-		return "", err
-	}
-	// comm can contain spaces and parentheses; the remaining fields cannot.
-	i := strings.LastIndexByte(string(raw), ')')
-	if i < 0 {
-		return "", nil
-	}
-	f := strings.Fields(string(raw[i+1:]))
-	if len(f) <= 19 {
-		return "", nil
-	}
-	if _, err = strconv.ParseUint(f[19], 10, 64); err != nil {
-		return "", err
-	}
-	return f[19], nil
+	return nativeproc.Start(pid)
 }
 
 func (b Backhaul) observePeers(ctx context.Context, v protocol.Resource, pid int) BackhaulPeerReading {

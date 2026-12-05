@@ -186,7 +186,7 @@ def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
-def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False):
+def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, artifact_lifecycle=False):
     root = life.root
 
     def checked_run(*args, **kw):
@@ -198,19 +198,65 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False):
     def wait(description, fn, seconds=25):
         return wait_for(description, fn, seconds, check=life.check)
 
-    binary = root / "nodrix"
-    baseline = binary
-    if upgrade_from is not None:
-        # Copy the selected, previously verified artifact into our private
-        # fixture. Never launch or change a mutable installed executable.
-        baseline = root / "baseline-nodrix"
-        shutil.copyfile(upgrade_from, baseline)
-        baseline.chmod(0o700)
-        with baseline.open("rb") as f:
-            digest = hashlib.file_digest(f, "sha256").hexdigest()
-        if digest != baseline_sha256:
-            raise RuntimeError("selected baseline executable digest mismatch")
-    checked_run("go", "build", "-o", str(binary), "./cmd/nodrix")
+    artifact_tool = None
+    artifact_digests = {}
+
+    def digest_file(path):
+        with path.open("rb") as f:
+            return hashlib.file_digest(f, "sha256").hexdigest()
+
+    if artifact_lifecycle:
+        artifact_tool = root / "deployment-artifact"
+        checked_run("go", "build", "-o", str(artifact_tool),
+                    "validation/stage-b/deployment-artifact.go")
+        candidate = root / "candidate-build"
+        checked_run("go", "build", "-o", str(candidate), "./cmd/nodrix")
+        candidate_digest = digest_file(candidate)
+
+        def stage(source, destination, expected, version):
+            args = ("-stage", str(destination), "-sha256", expected,
+                    "-bytes", str(source.stat().st_size), "-version", version)
+            result = json.loads(checked_run(str(artifact_tool), "stage", "-path", str(source), *args))
+            assert result["published"] and result["durable"]
+            checked_run(str(artifact_tool), "inspect", *args)
+            staged = destination / "nodrix"
+            assert digest_file(staged) == expected
+            artifact_digests[staged] = expected
+            return staged
+
+        # A selected digest is independent of the transported bytes.
+        # Reproduce a same-length modified candidate; never execute it.
+        bad = root / "modified-candidate"
+        shutil.copyfile(candidate, bad)
+        with bad.open("r+b") as f:
+            first = f.read(1)
+            f.seek(0)
+            f.write(bytes([first[0] ^ 1]))
+        invalid = root / "invalid-stage"
+        failed = subprocess.run([str(artifact_tool), "stage", "-path", str(bad),
+            "-stage", str(invalid), "-sha256", candidate_digest,
+            "-bytes", str(candidate.stat().st_size), "-version", "current-fixture"],
+            capture_output=True, timeout=30)
+        assert failed.returncode != 0 and not invalid.exists()
+        bad.unlink()
+        baseline = stage(upgrade_from, root / "baseline-stage", baseline_sha256, "selected-baseline")
+        binary = stage(candidate, root / "current-stage", candidate_digest, "current-fixture")
+        candidate.unlink()
+        print("ARTIFACT_PRIVATE_STAGE_PASS altered source rejected; exact independent candidate and rollback bytes retained", flush=True)
+    else:
+        binary = root / "nodrix"
+        baseline = binary
+        if upgrade_from is not None:
+            # Copy the selected, previously verified artifact into our private
+            # fixture. Never launch or change a mutable installed executable.
+            baseline = root / "baseline-nodrix"
+            shutil.copyfile(upgrade_from, baseline)
+            baseline.chmod(0o700)
+            with baseline.open("rb") as f:
+                digest = hashlib.file_digest(f, "sha256").hexdigest()
+            if digest != baseline_sha256:
+                raise RuntimeError("selected baseline executable digest mismatch")
+        checked_run("go", "build", "-o", str(binary), "./cmd/nodrix")
     if upgrade_from is not None:
         revisions = []
         for label, artifact in (("baseline", baseline), ("current", binary)):
@@ -292,6 +338,26 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False):
 
         def start(name, mode, executable=baseline):
             life.start(name, [str(executable), mode, "-config", str(root / f"{name}.json")])
+            if artifact_lifecycle:
+                expected = artifact_digests[executable]
+
+                def running_identity():
+                    assert life.children[name].poll() is None, "selected process exited"
+                    observed = json.loads(checked_run(str(artifact_tool), "observe",
+                        "-path", str(executable), "-pid", str(life.children[name].pid)))
+                    if observed["disk"]["state"] != "observed" or observed["running"]["state"] != "observed":
+                        return None
+                    assert observed["relation"] == "same_file", observed
+                    assert observed["disk"]["file"]["sha256"] == expected
+                    assert observed["running"]["file"]["sha256"] == expected
+                    return observed
+
+                observed = wait("exact running artifact " + name, running_identity)
+                print("ARTIFACT_RUNNING_IDENTITY", name, json.dumps({
+                    "pid": observed["running"]["pid"],
+                    "start_ticks": observed["running"]["start_ticks"],
+                    "sha256": expected,
+                }), flush=True)
 
         stop = life.stop
 
@@ -445,6 +511,68 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False):
                 state = spool(node)
                 return state if len(state[3]) >= 5 else None
             return wait("offline spool " + node, queued)
+
+        if artifact_lifecycle:
+            # This is an exact process-level lifecycle, not systemd
+            # installation or an activation transaction. Keep independent
+            # selected binary paths; never overwrite the active artifact.
+            def switch_controller(target, label):
+                before = {node: history(node) for node in NODES}
+                pids = {node: procs[node].pid for node in NODES}
+                stop("controller")
+                offline = {node: pending(node) for node in NODES}
+                start("controller", "controller", target)
+                wait("Controller socket after " + label, lambda: controller_socket.exists())
+                for node in NODES:
+                    confirm_delivery(node, offline[node], before[node])
+                    assert procs[node].pid == pids[node] and procs[node].poll() is None
+                    assert remote_get(node, "/v1/session", 200)["epoch"] == EPOCH
+                print("ARTIFACT_CONTROLLER_SWITCH_PASS", label, flush=True)
+
+            archive = root / "pre-upgrade.zip"
+            result = json.loads(checked_run(str(binary), "recovery", "backup",
+                "-config", str(root / "controller.json"), "-archive", str(archive)))
+            assert result["snapshot"]["epoch"] == EPOCH
+            checked_run(str(binary), "recovery", "plan", "-archive", str(archive))
+            switch_controller(binary, "upgrade")
+            switch_controller(baseline, "rollback")
+            switch_controller(binary, "reupgrade")
+
+            a, b = NODES
+            def switch_agent(node, sibling, target, label, backup=False):
+                before = history(node)
+                other_pid, controller_pid = procs[sibling].pid, procs["controller"].pid
+                seen = inventory(sibling)["last_seen"]
+                stop(node)
+                if backup:
+                    artifact = root / (node + "-preupgrade")
+                    checked_run(str(binary), "recovery", "node", "backup", "-config",
+                                str(root / f"{node}.json"), "-artifact", str(artifact))
+                    assert (artifact / "agent-state.json").is_file()
+                saved = spool(node)
+                start(node, "agent", target)
+                confirm_delivery(node, saved, before)
+                wait("new Agent native sample " + node, lambda:
+                     any(row["sequence"] > saved[1] for row in history(node, stream=saved[0])))
+                wait("sibling management " + sibling, lambda: inventory(sibling)["last_seen"] > seen)
+                assert procs[sibling].pid == other_pid and procs[sibling].poll() is None
+                assert procs["controller"].pid == controller_pid and procs["controller"].poll() is None
+                assert remote_get(node, "/v1/session", 200)["epoch"] == EPOCH
+                assert spool(node)[0] == saved[0] and spool(node)[2] == 0
+                print("ARTIFACT_AGENT_SWITCH_PASS", node, label, flush=True)
+
+            switch_agent(a, b, binary, "upgrade", backup=True)
+            # No new incompatible persisted shapes activated in this
+            # fixture. The data-dependent downgrade guards remain intact.
+            switch_agent(a, b, baseline, "compatible-rollback")
+            switch_agent(a, b, binary, "reupgrade")
+            switch_agent(b, a, binary, "upgrade", backup=True)
+            for node in NODES:
+                validate_rows(node, history(node))
+                stop(node)
+            stop("controller")
+            print("ARTIFACT_LIFECYCLE_ACCEPTANCE_PASS", flush=True)
+            return
 
         def qualify_mixed_version():
             # Same ordinary epoch only. This is not reactivation of a
@@ -1339,6 +1467,7 @@ def main():
                         help="previously verified baseline executable for ordinary mixed-version process qualification")
     parser.add_argument("--baseline-sha256", help="independently verified SHA256 of the selected baseline")
     parser.add_argument("--path-only",action="store_true",help="qualify actual coordinated native workload processes in the private fixture")
+    parser.add_argument("--artifact-lifecycle", action="store_true", help="qualify private artifact staging and independent compatible process update/rollback")
     args = parser.parse_args()
     if (args.upgrade_from is None) != (args.baseline_sha256 is None):
         parser.error("--upgrade-from and --baseline-sha256 must be supplied together")
@@ -1347,6 +1476,8 @@ def main():
                 or len(args.baseline_sha256) != 64
                 or any(c not in "0123456789abcdef" for c in args.baseline_sha256)):
             parser.error("select an absolute regular baseline executable and its lowercase SHA256")
+    if args.artifact_lifecycle and (args.upgrade_from is None or args.path_only):
+        parser.error("--artifact-lifecycle needs an exact baseline and is separate from --path-only")
     life = Lifetime(None)
     signal.signal(signal.SIGTERM, life.interrupt)
     signal.signal(signal.SIGINT, life.interrupt)
@@ -1354,14 +1485,16 @@ def main():
     try:
         print(f"FIXTURE_ROOT {life.root}", flush=True)
         life.check()
-        fixture(life, args.upgrade_from, args.baseline_sha256,args.path_only)
+        fixture(life, args.upgrade_from, args.baseline_sha256,args.path_only,args.artifact_lifecycle)
     except FixtureInterrupted as exc:
         print(str(exc), file=sys.stderr, flush=True)
     finally:
         life.close()
     if life.interrupted is not None:
         return 128 + life.interrupted
-    if args.path_only:
+    if args.artifact_lifecycle:
+        print("PASS: verified private artifact preparation and actual independently selected Controller/Agent process upgrade and compatible rollback", flush=True)
+    elif args.path_only:
         print("PASS: actual coordinated path Controller/Agent process acceptance; private PG + SQLite + mTLS + native iperf3",flush=True)
     elif args.upgrade_from is None:
         print("PASS: actual Controller/Agent processes; private PG + SQLite + mTLS; "

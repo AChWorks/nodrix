@@ -73,6 +73,36 @@ Agent endpoint is `GET /v1/capabilities` on its existing local socket.
 Neither endpoint creates a job. Raw native check error details are not
 published; scoped check names, states and reason codes remain visible.
 
+## Local deployment preparation (R1 development contract)
+
+The internal deployment preparation layer separates the selected component
+and version, exact artifact bytes, installation path, actual running process
+and application health. Preparation consumes independently selected expected
+lengths/digests; it streams files into a private directory and publishes only
+the complete verified selection without replacing existing paths. The same
+durable directory publication and byte-verification primitives are reused by
+Recovery and native engine verification. Reinspection verifies the exact
+private inventory and bytes. Preparation is not activation, trusted provenance
+or a new authorization mechanism. An interrupted publication with uncertain
+parent durability needs reinspection rather than blind replacement.
+
+Passive executable observation distinguishes missing and unresolved paths,
+actual file identity/permissions/ELF header metadata, and the separately
+selected running process's kernel start identity and executable bytes (including
+an unlinked executable). These are sequential observations, not service
+ownership, full host compatibility or current application health. The
+implementation does not execute an unverified artifact or inspect arbitrary
+process arguments, environment or credentials. A new version on disk is not
+evidence that the running service has changed. A version string or different
+inode alone is not proof that an existing dependency is incompatible.
+
+This is an internal R1 preparation contract, not yet an operator installer or
+public update interface. The selected signed/attested release trust policy,
+offline provenance/expiry/rollback behavior, host-level activation and
+recovery, and independent Controller/Agent/engine lifecycle remain subject to
+their existing acceptance and approval gates. See the
+[artifact lifecycle process fixture](../validation/stage-b/README.md).
+
 ## FRP managed native endpoints (R1 development contract)
 
 FRP uses the existing Agent registry, operation journal, controller queue and
