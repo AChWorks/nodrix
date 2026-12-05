@@ -189,3 +189,16 @@ func TestBindSystemdRoleAndAcceptedUnitIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestSystemdPreservesExistingControllerPanelInvocation(t *testing.T) {
+	f := newActivationFixture(t)
+	b := SystemdBinding{Role: ControllerRole, Unit: "selected-controller.service", Config: "/selected/controller config.json", EffectiveUnit: f.old, UID: uint32(os.Getuid()), GID: uint32(os.Getgid()), Systemctl: "/selected/systemctl", Busctl: "/selected/busctl", Arguments: []string{"controller", "--panel-config=/selected/panel config.json", "--config", "/selected/controller config.json"}}
+	r, err := f.store.BindSystemdRuntime(b, nil, nil)
+	if err != nil || r.Config != b.Config || r.Role != ControllerRole {
+		t.Fatal(r, err)
+	}
+	b.Arguments = []string{"controller", "--config", "/different"}
+	if _, err = f.store.BindSystemdRuntime(b, nil, nil); err == nil {
+		t.Fatal("different selected config admitted")
+	}
+}

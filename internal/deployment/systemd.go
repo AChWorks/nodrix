@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
+	"io"
 	"os"
 	"os/exec"
 	"os/user"
@@ -33,6 +35,10 @@ type SystemdBinding struct {
 	GID           uint32
 	Systemctl     string
 	Busctl        string
+	// Optional exact native invocation arguments (without argv[0]).
+	// Preserve existing supported controller panel configuration and flag
+	// ordering; no rewriting a compatible installed service.
+	Arguments []string
 }
 
 type systemdService struct {
@@ -99,7 +105,7 @@ func ObserveSystemdUnitIdentity(ctx context.Context, systemctl, unit string) (ar
 // authority, state compatibility, backup and reconnect semantics.
 func (s VersionStore) BindSystemdRuntime(b SystemdBinding, preflight func(context.Context, ActivationRequest, Observation) error, ready func(context.Context, int) error) (ActivationRuntime, error) {
 	if (b.Role != AgentRole && b.Role != ControllerRole) || !exactServiceName(b.Unit) ||
-		!filepath.IsAbs(b.Config) || !validVersion(b.EffectiveUnit) || ready == nil {
+		!filepath.IsAbs(b.Config) || !validVersion(b.EffectiveUnit) {
 		return ActivationRuntime{}, errors.New("exact selected role, unit, configuration and effective unit identity required")
 	}
 	path, err := s.Executable(b.Role)
@@ -116,15 +122,39 @@ func (s VersionStore) BindSystemdRuntime(b SystemdBinding, preflight func(contex
 	if err != nil {
 		return ActivationRuntime{}, diagnostic.Wrap("deployment.systemd_bus_client", err)
 	}
-	unit := systemdService{binding: b, argv: []string{path, string(b.Role), "-config", b.Config}, run: nativeSystemdCommand}
+	args, err := b.invocation()
+	if err != nil {
+		return ActivationRuntime{}, err
+	}
+	unit := systemdService{binding: b, argv: append([]string{path}, args...), run: nativeSystemdCommand}
 	identity, _ := json.Marshal(struct {
 		Role                     Role
 		Unit, Config, Executable string
 		EffectiveUnit            artifact.Identity
 		UID, GID                 uint32
-	}{b.Role, b.Unit, b.Config, path, b.EffectiveUnit, b.UID, b.GID})
-	return ActivationRuntime{Service: protocol.Digest(identity), Role: b.Role, Executable: path,
-		MainPID: unit.mainPID, Preflight: preflight, Restart: unit.restart, Ready: ready}, nil
+		Arguments                []string
+	}{b.Role, b.Unit, b.Config, path, b.EffectiveUnit, b.UID, b.GID, args})
+	return ActivationRuntime{Service: protocol.Digest(identity), Role: b.Role, Executable: path, Config: b.Config, UID: b.UID, GID: b.GID,
+		MainPID: unit.mainPID, Preflight: preflight, Restart: unit.restart, Stop: unit.stop, Ready: ready}, nil
+}
+
+func (b SystemdBinding) invocation() ([]string, error) {
+	if len(b.Arguments) == 0 {
+		return []string{string(b.Role), "-config", b.Config}, nil
+	}
+	args := slices.Clone(b.Arguments)
+	if args[0] != string(b.Role) {
+		return nil, errors.New("native invocation role differs from selected role")
+	}
+	f := flag.NewFlagSet("selected service", flag.ContinueOnError)
+	f.SetOutput(io.Discard)
+	config := f.String("config", "", "")
+	panel := f.String("panel-config", "", "")
+	if err := f.Parse(args[1:]); err != nil || f.NArg() != 0 || *config != b.Config ||
+		(*panel != "" && (b.Role != ControllerRole || !filepath.IsAbs(*panel))) {
+		return nil, errors.New("native invocation differs from selected application configuration")
+	}
+	return args, nil
 }
 
 const managerService = "org.freedesktop.systemd1"
@@ -318,6 +348,17 @@ func (s systemdService) mainPID(ctx context.Context) (int, error) {
 }
 
 func (s systemdService) restart(ctx context.Context, expected *ProcessEvidence) error {
+	return s.effect(ctx, "restart", expected)
+}
+
+func (s systemdService) stop(ctx context.Context, expected *ProcessEvidence) error {
+	if expected == nil {
+		return activationError("systemd_stop", "validation", "observed running service required")
+	}
+	return s.effect(ctx, "stop", expected)
+}
+
+func (s systemdService) effect(ctx context.Context, action string, expected *ProcessEvidence) error {
 	// Recheck both the selected unit and the expected process incarnation
 	// immediately before the native effect. The systemd call itself is not
 	// an atomic compare-and-restart; external service managers must coordinate.
@@ -341,6 +382,6 @@ func (s systemdService) restart(ctx context.Context, expected *ProcessEvidence) 
 			return activationError("systemd_restart", "conflict", "process incarnation changed after restart preparation")
 		}
 	}
-	_, err = s.control(ctx, "restart", "--", s.binding.Unit)
-	return diagnostic.Wrap("deployment.systemd_restart", err)
+	_, err = s.control(ctx, action, "--", s.binding.Unit)
+	return diagnostic.Wrap("deployment.systemd_"+action, err)
 }

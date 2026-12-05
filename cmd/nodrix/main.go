@@ -595,6 +595,18 @@ func main() {
 		}
 		return
 	}
+	// Internal local one-shot execution. A separately managed worker can
+	// survive the selected Agent's exit; never run an Agent self-update
+	// in the same terminating service cgroup.
+	if len(os.Args) >= 2 && os.Args[1] == "deployment-worker" {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		if err := runDeploymentWorker(ctx, os.Args[2:], os.Stdout); err != nil {
+			slog.Error("deployment worker stopped", diagnostic.Describe(err).Attrs()...)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) >= 2 && os.Args[1] == "recovery" {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()

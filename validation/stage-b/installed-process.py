@@ -654,14 +654,64 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
             return wait("offline spool " + node, queued)
 
         if artifact_lifecycle:
-            # Exact stable-role selection and process-level lifecycle.
-            # Native systemd unit parsing was qualified separately; this
-            # is not installation/activation on a running service manager.
+            # The fixture supervisor owns foreground children only. Use
+            # the product's real preparation/activation/receipt code for
+            # every role switch without mutating host service units.
+            activation_backups = root / "activation-backups"
+            activation_backups.mkdir(mode=0o700)
+
+            def activate_role(name, target, label):
+                host, role = role_stores[name]
+                previous = role_selected[name]
+                expected = artifact_digests[target]
+                old = role_artifacts[host, previous]
+                operation = name + "-" + label
+                args = ["store-application-cycle", "-store", str(host),
+                        "-role", role, "-config", str(root / f"{name}.json"),
+                        "-backup-directory", str(activation_backups), "-operation", operation,
+                        "-expected", previous, "-expected-bytes", str(old.stat().st_size),
+                        "-sha256", expected, "-bytes", str(target.stat().st_size)]
+                if role == "agent":
+                    # This deliberately unprivileged test lacks a root-owned
+                    # local inspect grant. Reconnect is verified separately
+                    # via the authenticated Controller, never fake local ready.
+                    args.append("-expect-local-denial")
+                try:
+                    result = json.loads(checked_run(str(artifact_tool), *args))
+                except subprocess.CalledProcessError as exc:
+                    raise RuntimeError(f"application cycle {operation} failed: exit={exc.returncode}; " +
+                                       exc.stderr.decode(errors="replace")) from None
+                receipt = result["record"]
+                assert receipt["request"]["id"] == operation
+                assert receipt["request"]["target"]["sha256"] == expected
+                assert receipt["backup"]["identity"]["sha256"]
+                assert Path(receipt["backup"]["path"]).exists()
+                assert result["actual"]["running"]["file"]["sha256"] == expected
+                assert result["restarts"] == 1
+                assert result["local_readiness"] == ("denied" if role == "agent" else "verified")
+                assert receipt["phase"] == ("restart_requested" if role == "agent" else "verified")
+                assert result["stops"] == (1 if role == "agent" else 0)
+                # Exercise the product's actual independent worker status
+                # entry point after the fixture's activation worker exits.
+                durable = json.loads(checked_run(str(binary), "deployment-worker",
+                    "-store", str(host), "-status", operation))
+                assert durable == receipt
+                role_selected[name] = expected
+                print("ARTIFACT_APPLICATION_ACTIVATION", name, label, json.dumps({
+                    "phase": receipt["phase"], "local_readiness": result["local_readiness"],
+                    "backup_kind": receipt["backup"]["kind"],
+                    "backup_sha256": receipt["backup"]["identity"]["sha256"],
+                    "target": expected, "native_stops": result["stops"],
+                    "native_restarts": result["restarts"],
+                    "actual_pid": result["actual"]["running"]["pid"],
+                }), flush=True)
+
             def switch_controller(target, label):
                 before = {node: history(node) for node in NODES}
                 pids = {node: procs[node].pid for node in NODES}
                 stop("controller")
                 offline = {node: pending(node) for node in NODES}
+                activate_role("controller", target, label)
                 start("controller", "controller", target)
                 wait("Controller socket after " + label, lambda: controller_socket.exists())
                 for node in NODES:
@@ -670,27 +720,18 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
                     assert remote_get(node, "/v1/session", 200)["epoch"] == EPOCH
                 print("ARTIFACT_CONTROLLER_SWITCH_PASS", label, flush=True)
 
-            archive = root / "pre-upgrade.zip"
-            result = json.loads(checked_run(str(binary), "recovery", "backup",
-                "-config", str(root / "controller.json"), "-archive", str(archive)))
-            assert result["snapshot"]["epoch"] == EPOCH
-            checked_run(str(binary), "recovery", "plan", "-archive", str(archive))
             switch_controller(binary, "upgrade")
             switch_controller(baseline, "rollback")
             switch_controller(binary, "reupgrade")
 
             a, b = NODES
-            def switch_agent(node, sibling, target, label, backup=False):
+            def switch_agent(node, sibling, target, label):
                 before = history(node)
                 other_pid, controller_pid = procs[sibling].pid, procs["controller"].pid
                 seen = inventory(sibling)["last_seen"]
                 stop(node)
-                if backup:
-                    artifact = root / (node + "-preupgrade")
-                    checked_run(str(binary), "recovery", "node", "backup", "-config",
-                                str(root / f"{node}.json"), "-artifact", str(artifact))
-                    assert (artifact / "agent-state.json").is_file()
                 saved = spool(node)
+                activate_role(node, target, label)
                 start(node, "agent", target)
                 confirm_delivery(node, saved, before)
                 wait("new Agent native sample " + node, lambda:
@@ -702,12 +743,12 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
                 assert spool(node)[0] == saved[0] and spool(node)[2] == 0
                 print("ARTIFACT_AGENT_SWITCH_PASS", node, label, flush=True)
 
-            switch_agent(a, b, binary, "upgrade", backup=True)
+            switch_agent(a, b, binary, "upgrade")
             # No new incompatible persisted shapes activated in this
             # fixture. The data-dependent downgrade guards remain intact.
             switch_agent(a, b, baseline, "compatible-rollback")
             switch_agent(a, b, binary, "reupgrade")
-            switch_agent(b, a, binary, "upgrade", backup=True)
+            switch_agent(b, a, binary, "upgrade")
             for name, (host, role) in role_stores.items():
                 assert role_selected[name] == artifact_digests[binary]
                 assert (host / role / "nodrix").resolve() == role_artifacts[host, artifact_digests[binary]]

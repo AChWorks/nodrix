@@ -369,3 +369,98 @@ func TestActivationRuntimeScopeMismatch(t *testing.T) {
 		t.Fatal("foreign selector runtime accepted", err)
 	}
 }
+
+// Use the actual process ownership/selection lock and a deliberately failed
+// state capture before any selector change. Recovery must not repeat Stop.
+func TestActivationOfflineCaptureReplayAndDurableBackup(t *testing.T) {
+	f := newActivationFixture(t)
+	p := f.request("offline-capture")
+	p.Preparation = versionBytes([]byte("selected config and backup")).SHA256
+	p.Quiesce = true
+	f.runtime.Preparation = p.Preparation
+	f.runtime.Preflight = func(context.Context, ActivationRequest, Observation) error { return nil }
+	stops, captures := 0, 0
+	previousPID, siblingPID := f.agent.cmd.Process.Pid, f.controller.cmd.Process.Pid
+	f.runtime.Stop = func(ctx context.Context, expected *ProcessEvidence) error {
+		stops++
+		record := f.record(t, p)
+		if record.Phase != "preparing" || !record.StopRequested || record.Backup != nil ||
+			expected == nil || expected.PID != previousPID {
+			t.Fatal("stop without durable exact intent", record, expected)
+		}
+		f.selected(t, AgentRole, f.old)
+		f.agent.stop()
+		return errors.New("lost successful stop reply")
+	}
+	backup := StatePreparation{Kind: "fixture-state", Path: filepath.Join(f.store.directory, "backup"), Identity: versionBytes([]byte("actual backup evidence"))}
+	f.runtime.PrepareState = func(ctx context.Context, _ ActivationRequest, o Observation) (StatePreparation, error) {
+		captures++
+		if o.Running != nil || f.agent.cmd != nil {
+			t.Fatal("offline capture on running service")
+		}
+		f.selected(t, AgentRole, f.old)
+		if captures == 1 {
+			return StatePreparation{}, errors.New("native snapshot failed")
+		}
+		return backup, nil
+	}
+	f.runtime.Restart = func(ctx context.Context, expected *ProcessEvidence) error {
+		f.restarts++
+		record := f.record(t, p)
+		if expected != nil || record.Phase != "restart_requested" || record.Backup == nil ||
+			*record.Backup != backup || !record.StopRequested {
+			t.Fatal("restart before durable preparation", record, expected)
+		}
+		f.selected(t, AgentRole, f.target)
+		if err := f.agent.start(ctx, f.runtime.Executable); err != nil {
+			return err
+		}
+		return f.agent.ready(ctx, f.agent.cmd.Process.Pid)
+	}
+	pending, err := f.store.Activate(f.ctx, p, f.runtime)
+	if err == nil || pending.Phase != "preparing" || stops != 1 || captures != 1 || f.restarts != 0 {
+		t.Fatal(pending, err, stops, captures, f.restarts)
+	}
+	f.selected(t, AgentRole, f.old)
+	reopened, err := OpenVersionStore(f.ctx, f.store.directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err := reopened.ActivationStatus(f.ctx, p.ID)
+	if err != nil || status.Phase != "preparing" || !status.StopRequested {
+		t.Fatal(status, err)
+	}
+	got, err := reopened.Activate(f.ctx, p, f.runtime)
+	if err != nil || got.Phase != "verified" || got.Backup == nil || *got.Backup != backup ||
+		stops != 1 || captures != 2 || f.restarts != 1 {
+		t.Fatal(got, err, stops, captures, f.restarts)
+	}
+	if f.controller.cmd.Process.Pid != siblingPID || f.controller.ready(f.ctx, siblingPID) != nil {
+		t.Fatal("sibling interrupted")
+	}
+	replay, err := reopened.Activate(f.ctx, p, f.runtime)
+	if err != nil || !reflect.DeepEqual(got, replay) || stops != 1 || captures != 2 || f.restarts != 1 {
+		t.Fatal(replay, err)
+	}
+}
+
+func TestActivationUnknownStopDoesNotCaptureOrRepeat(t *testing.T) {
+	f := newActivationFixture(t)
+	p := f.request("unknown-stop")
+	p.Preparation = versionBytes([]byte("selection")).SHA256
+	p.Quiesce = true
+	f.runtime.Preparation = p.Preparation
+	stops, captures := 0, 0
+	f.runtime.Stop = func(context.Context, *ProcessEvidence) error { stops++; return errors.New("uncertain stop") }
+	f.runtime.PrepareState = func(context.Context, ActivationRequest, Observation) (StatePreparation, error) {
+		captures++
+		return StatePreparation{}, nil
+	}
+	for range 2 {
+		got, err := f.store.Activate(f.ctx, p, f.runtime)
+		if err == nil || got.Phase != "preparing" || !got.StopRequested || stops != 1 || captures != 0 || f.restarts != 0 {
+			t.Fatal(got, err, stops, captures)
+		}
+		f.selected(t, AgentRole, f.old)
+	}
+}

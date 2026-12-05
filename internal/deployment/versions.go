@@ -217,6 +217,20 @@ func (s VersionStore) Executable(r Role) (string, error) {
 	return filepath.Join(s.directory, string(r), executableMember), nil
 }
 
+// VerifiedExecutable rechecks the selected immutable bytes before a trusted
+// local consumer executes the candidate, independently of the role selector.
+func (s VersionStore) VerifiedExecutable(ctx context.Context, v artifact.Identity) (string, error) {
+	root, err := s.open(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	if err = inspectVersion(ctx, root, v); err != nil {
+		return "", err
+	}
+	return s.versionPath(v.SHA256), nil
+}
+
 func inspectVersion(ctx context.Context, root *os.Root, v artifact.Identity) error {
 	if err := ctx.Err(); err != nil {
 		return err

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -28,6 +29,11 @@ type ActivationRequest struct {
 	// Optional independently selected running identity when the previous
 	// selector and live process differ after an interrupted activation.
 	ExpectedRunning artifact.Identity `json:"expected_running,omitzero"`
+	// Preparation binds the caller-selected protected application/configuration
+	// and backup policy. Quiesce requests a native offline capture, not a
+	// product-wide requirement to stop every service for an upgrade.
+	Preparation string `json:"preparation,omitempty"`
+	Quiesce     bool   `json:"quiesce,omitempty"`
 }
 
 // ActivationRuntime is the narrow local service boundary. Its implementation
@@ -38,14 +44,35 @@ type ActivationRequest struct {
 // requesting the native effect. Ready verifies the selected application's
 // actual readiness (not merely that the service manager reports active).
 // No callbacks come from remote command payloads.
+// StatePreparation identifies retained recovery material independently of
+// an executable. The application supplies the verified native identity
+// (archive bytes or canonical manifest), not a claim of universal rollback.
+type StatePreparation struct {
+	Kind     string            `json:"kind"`
+	Path     string            `json:"path"`
+	Identity artifact.Identity `json:"identity"`
+}
+
+func (s StatePreparation) valid() bool {
+	return s.Kind != "" && filepath.IsAbs(s.Path) && validVersion(s.Identity)
+}
+
 type ActivationRuntime struct {
-	Service    string
-	Role       Role
-	Executable string
-	MainPID    func(context.Context) (int, error)
-	Preflight  func(context.Context, ActivationRequest, Observation) error
-	Restart    func(context.Context, *ProcessEvidence) error
-	Ready      func(context.Context, int) error
+	Service     string
+	Role        Role
+	Executable  string
+	Config      string
+	UID, GID    uint32
+	MainPID     func(context.Context) (int, error)
+	Preflight   func(context.Context, ActivationRequest, Observation) error
+	Preparation string
+	// PrepareState captures and validates independently selected native
+	// state. On recovery before publication it may capture fresh material
+	// but must never overwrite or trust an old unverified backup.
+	PrepareState func(context.Context, ActivationRequest, Observation) (StatePreparation, error)
+	Stop         func(context.Context, *ProcessEvidence) error
+	Restart      func(context.Context, *ProcessEvidence) error
+	Ready        func(context.Context, int) error
 }
 
 type ActivationRecord struct {
@@ -53,6 +80,8 @@ type ActivationRecord struct {
 	Phase            string            `json:"phase"`
 	PreparedAt       time.Time         `json:"prepared_at"`
 	RestartRequested bool              `json:"restart_requested"`
+	StopRequested    bool              `json:"stop_requested,omitempty"`
+	Backup           *StatePreparation `json:"backup,omitempty"`
 	PreviousProcess  *ProcessEvidence  `json:"previous_process,omitempty"`
 	VerifiedProcess  *ProcessEvidence  `json:"verified_process,omitempty"`
 	VerifiedAt       *time.Time        `json:"verified_at,omitempty"`
@@ -65,6 +94,8 @@ func activationError(stage, class, detail string) error {
 func (p ActivationRequest) validate(runtime ActivationRuntime) error {
 	if !protocol.ValidID(p.ID) || (p.Role != AgentRole && p.Role != ControllerRole) ||
 		p.Service == "" || p.Service != runtime.Service || p.Role != runtime.Role ||
+		p.Preparation != runtime.Preparation || (p.Preparation != "" && !protocol.ValidDigest(p.Preparation)) ||
+		(p.Quiesce && p.Preparation == "") ||
 		(p.ExpectedRunning != (artifact.Identity{}) && !validVersion(p.ExpectedRunning)) ||
 		(p.Previous != (artifact.Identity{}) && !validVersion(p.Previous)) || !validVersion(p.Target) ||
 		runtime.MainPID == nil || runtime.Ready == nil {
@@ -107,7 +138,18 @@ func readActivation(root *os.Root, name string) (ActivationRecord, error) {
 	if !sameObservation(st, now) || out.PreparedAt.IsZero() {
 		return ActivationRecord{}, activationError("record", "integrity", "activation record changed or incomplete")
 	}
+	if out.StopRequested && (!out.Request.Quiesce || out.PreviousProcess == nil) {
+		return ActivationRecord{}, activationError("record", "integrity", "inconsistent stop intent")
+	}
+	if out.Backup != nil && (!out.Backup.valid() || out.Request.Preparation == "") {
+		return ActivationRecord{}, activationError("record", "integrity", "invalid preparation evidence")
+	}
 	switch out.Phase {
+	case "preparing":
+		if out.Request.Preparation == "" || out.Backup != nil || out.RestartRequested ||
+			out.VerifiedProcess != nil || out.VerifiedAt != nil {
+			return ActivationRecord{}, activationError("record", "integrity", "inconsistent preparation intent")
+		}
 	case "prepared":
 		if out.RestartRequested || out.VerifiedProcess != nil || out.VerifiedAt != nil {
 			return ActivationRecord{}, activationError("record", "integrity", "inconsistent prepared activation")
@@ -125,7 +167,31 @@ func readActivation(root *os.Root, name string) (ActivationRecord, error) {
 	default:
 		return ActivationRecord{}, activationError("record", "integrity", "unknown activation record phase")
 	}
+	if out.Phase != "preparing" && out.Request.Preparation != "" && out.Backup == nil {
+		return ActivationRecord{}, activationError("record", "integrity", "prepared operation lacks native backup evidence")
+	}
 	return out, nil
+}
+
+// ActivationStatus reads a historical or pending local operation without
+// consulting, starting or stopping its service. A receipt is not live health.
+func (s VersionStore) ActivationStatus(ctx context.Context, id string) (ActivationRecord, error) {
+	if !protocol.ValidID(id) {
+		return ActivationRecord{}, activationError("status", "validation", "exact operation ID required")
+	}
+	root, err := s.open(ctx)
+	if err != nil {
+		return ActivationRecord{}, err
+	}
+	defer root.Close()
+	record, err := readActivation(root, activationName(ActivationRequest{ID: id}))
+	if err != nil {
+		return ActivationRecord{}, err
+	}
+	if record.Request.ID != id {
+		return ActivationRecord{}, activationError("status", "conflict", "operation identity differs")
+	}
+	return record, ctx.Err()
 }
 
 // Each new phase is published atomically and durably before the next effect.
@@ -258,13 +324,17 @@ func (s VersionStore) Activate(ctx context.Context, p ActivationRequest, runtime
 		if record.Phase == "verified" {
 			return record, nil
 		}
+		if record.Phase == "preparing" {
+			return s.prepareActivationState(ctx, root, name, record, executable, runtime)
+		}
 		return s.finishActivation(ctx, root, name, record, executable, runtime)
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return ActivationRecord{}, diagnostic.Wrap("deployment.activation_read", err)
 	}
-	if runtime.Preflight == nil || runtime.Restart == nil {
-		return ActivationRecord{}, activationError("request", "validation", "local preflight and service activation functions required")
+	if runtime.Preflight == nil || runtime.Restart == nil ||
+		(p.Preparation != "" && runtime.PrepareState == nil) || (p.Quiesce && runtime.Stop == nil) {
+		return ActivationRecord{}, activationError("request", "validation", "selected local preparation and service activation functions required")
 	}
 	selected, err := readSelection(root, p.Role)
 	if err != nil {
@@ -308,9 +378,91 @@ func (s VersionStore) Activate(ctx context.Context, p ActivationRequest, runtime
 	}
 
 	record = ActivationRecord{Request: p, Phase: "prepared", PreparedAt: time.Now().UTC(), PreviousProcess: before.Running}
+	if p.Preparation != "" {
+		record.Phase = "preparing"
+		record.StopRequested = p.Quiesce && before.Running != nil
+	}
 	if err = writeActivation(ctx, root, name, record, true); err != nil {
 		return record, err
 	}
+	if record.Phase == "preparing" {
+		var stopErr error
+		if record.StopRequested {
+			// Persist the intent before requesting a stop. A lost reply can
+			// be reconciled from a positively observed stopped service.
+			stopErr = runtime.Stop(ctx, before.Running)
+		}
+		out, err := s.prepareActivationState(ctx, root, name, record, executable, runtime)
+		if err != nil {
+			return out, errors.Join(diagnostic.Wrap("deployment.activation_stop", stopErr), err)
+		}
+		return out, nil
+	}
+	return s.applyPreparedActivation(ctx, root, name, record, executable, before.Running, runtime)
+}
+
+// Reconciliation of preparation never repeats a possibly invoked Stop.
+// A verified stopped Agent can safely capture fresh state again before
+// selection; an online capture requires the same predecessor incarnation.
+func (s VersionStore) prepareActivationState(ctx context.Context, root *os.Root, name string, record ActivationRecord, executable string, runtime ActivationRuntime) (ActivationRecord, error) {
+	p := record.Request
+	if runtime.PrepareState == nil || runtime.Preflight == nil || runtime.Restart == nil {
+		return record, activationError("preparation", "validation", "selected preparation consumer unavailable")
+	}
+	selected, err := readSelection(root, p.Role)
+	if err != nil {
+		return record, err
+	}
+	if selected != p.Previous.SHA256 {
+		return record, activationError("preparation", "conflict", "predecessor selection changed before native state capture")
+	}
+	if validVersion(p.Previous) {
+		if err = inspectVersion(ctx, root, p.Previous); err != nil {
+			return record, err
+		}
+	}
+	if err = inspectVersion(ctx, root, p.Target); err != nil {
+		return record, err
+	}
+	before, err := inspectActivationProcess(ctx, executable, runtime)
+	if err != nil {
+		return record, err
+	}
+	if p.Quiesce {
+		if before.Running != nil {
+			return record, activationError("preparation", "unknown", "selected service not observed stopped; do not repeat an uncertain stop")
+		}
+	} else if !sameActivationProcess(before.Running, record.PreviousProcess) {
+		return record, activationError("preparation", "conflict", "online predecessor changed before state capture")
+	}
+	// Revalidate the selected configuration after any interruption/stop,
+	// before invoking the state consumer.
+	if err = runtime.Preflight(ctx, p, before); err != nil {
+		return record, diagnostic.Wrap("deployment.activation_preflight", err)
+	}
+	backup, err := runtime.PrepareState(ctx, p, before)
+	if err != nil {
+		return record, diagnostic.Wrap("deployment.activation_prepare_state", err)
+	}
+	if !backup.valid() {
+		return record, activationError("preparation", "integrity", "native preparation evidence incomplete")
+	}
+	after, err := inspectActivationProcess(ctx, executable, runtime)
+	if err != nil {
+		return record, err
+	}
+	if !sameActivationProcess(before.Running, after.Running) {
+		return record, activationError("preparation", "conflict", "service changed during native state capture")
+	}
+	record.Phase, record.Backup, record.PreparedAt = "prepared", &backup, time.Now().UTC()
+	if err = writeActivation(ctx, root, name, record, false); err != nil {
+		return record, err
+	}
+	return s.applyPreparedActivation(ctx, root, name, record, executable, after.Running, runtime)
+}
+
+func (s VersionStore) applyPreparedActivation(ctx context.Context, root *os.Root, name string, record ActivationRecord, executable string, expected *ProcessEvidence, runtime ActivationRuntime) (ActivationRecord, error) {
+	p := record.Request
 	selection, err := s.selectLocked(ctx, root, p.Role, p.Previous.SHA256, p.Target)
 	if err != nil || !selection.Durable {
 		return record, errors.Join(err, activationError("selection", "unknown", "durable target selection not established"))
@@ -322,7 +474,7 @@ func (s VersionStore) Activate(ctx context.Context, p ActivationRequest, runtime
 	if exactActivated(after, p.Target) {
 		return s.finishActivation(ctx, root, name, record, executable, runtime)
 	}
-	if !sameActivationProcess(before.Running, after.Running) {
+	if !sameActivationProcess(expected, after.Running) {
 		return record, activationError("restart", "conflict", "main process changed before native activation")
 	}
 	record.Phase, record.RestartRequested = "restart_requested", true

@@ -127,10 +127,18 @@ two stores, with a co-located Agent and Controller sharing verified executable
 bytes without sharing selection. The actual packaged unit templates are
 parsed by the installed systemd-analyze verifier using disposable fixture paths;
 the boot restoration template shares the Agent selector.
-It uses the existing pre-upgrade Controller and stopped-Agent backup
-operations, real PostgreSQL/SQLite/mTLS, preserved telemetry identity and exact
-pending delivery, and checks that the other processes and management remain
-active. The fixture only changes its disposable private processes; no host
+For each switch a private foreground-process supervisor invokes the real
+native application preparation/activation, including the target executable's
+Recovery reader, durable capture and restart receipts, and independent worker
+status/replay. The Controller's authenticated local readiness is positively
+verified. The deliberately unprivileged Agent has no local inspect grant:
+its readiness remains denied rather than being promoted to verified. The
+fixture then independently exercises real Controller reconnect and exact
+delivery with the newly selected Agent. Foreground-process ownership transfer
+entails stopping and starting only fixture-owned children; this is not the
+installed systemd worker scheduling path. Real PostgreSQL/SQLite/mTLS,
+preserved telemetry identity and exact pending delivery are checked while
+sibling processes and their management remain active. The fixture only changes its disposable private processes; no host
 unit, installed artifact, real engine or public installer is
 changed. It does not qualify rollback after an incompatible persisted shape,
 which retains its existing data-dependent guard, nor claim complete release verification,

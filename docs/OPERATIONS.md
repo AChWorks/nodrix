@@ -149,9 +149,12 @@ is not freshness, trust enrollment or installed compatibility.
 
 Local activation now binds one operation identity to an independently
 admitted Controller or Agent service, its exact selected predecessor and
-verified target artifact. The caller must prepare compatible application
-state and rollback evidence, without changing service state or the
-selector during preparation. The role lock covers selection, activation
+verified target artifact. The caller selects compatible application state and rollback evidence.
+When native recovery is selected, the operation durably records preparation
+intent before taking a snapshot or requesting an explicitly selected offline
+stop. It observes that the selected process stopped before offline capture,
+never repeats an uncertain stop blindly, and retains the previous selector
+until the selected state preparation succeeds. The role lock covers selection, activation
 and reconciliation; a different role can continue independently. The
 protected operation record is published before selection and restart intent
 is durable before a native restart may be requested. A restart-intent
@@ -164,8 +167,27 @@ observes and reconciles it without blindly repeating a restart. An explicit
 new operation may select the observed running predecessor separately from
 the on-disk selector, or restore a compatible known-good selector; no
 restart is needed if the selected target is already the verified ready
-process. State compatibility and readiness remain application-specific;
-no default success callback or automatic rollback is supplied.
+process. The native application consumer binds the selected configuration identity and
+backup destination to the operation. It executes the independently verified
+target's existing Recovery commands, not a second snapshot format: Controller
+native PostgreSQL snapshot and archive inspection, or stopped-Agent SQLite
+snapshot and member verification. A compatible target reader must actually
+accept the captured state. A successful snapshot does not guarantee compatibility
+of future writes or automatically restore it after failure. An offline capture
+failure can leave the selected service stopped with its prior selector intact;
+inspect the durable operation and explicitly recover or retry as appropriate.
+The preparation and activation paths do not delete previous recovery material.
+
+Readiness uses the existing role-local management interface with the selected
+node/epoch and actual Unix socket peer PID/UID/GID. A denied request remains
+denied; optional partial engine availability is not a failed Agent startup.
+Local readiness is distinct from authenticated Controller reconnect and
+delivery, which can be delayed by a partition. No default success callback,
+new local grant, or automatic rollback is supplied. The private one-shot
+deployment worker consumes a protected locally selected plan, emits the
+durable result (including unresolved outcomes), and supports independent
+historical operation lookup. Scheduling the worker outside an updating
+Agent's service and qualifying installed self-update remain subsequent work.
 
 The concrete systemd adapter binds an explicitly admitted canonical
 existing unit to the exact effective unit bytes (including drop-ins),
@@ -175,7 +197,8 @@ to compare the complete effective ExecStart argv, not ambiguous rendered
 arguments; process argv and real/effective UID/GID are compared privately
 using the shared native process verifier. Unknown state, changed unit,
 pending manager operation or changed process incarnation must be
-reconciled before requesting the selected restart. No installation,
+reconciled before requesting the selected stop or restart. Optional supported Controller
+configuration arguments are preserved and verified exactly. No installation,
 enablement, daemon reload or implicit adoption occurs. A systemd restart
 is not an atomic compare-and-restart: trusted administrators and other
 service managers must coordinate out-of-band changes. Native client paths
@@ -187,7 +210,7 @@ contract, not yet an operator installer or public update interface. Follow the
 [S2 distribution and prerequisite reuse contract](ARCHITECTURE.md#7-installation-version-negotiation-and-supply-chain).
 No product signing-key enrollment or expiry gate is required. Published
 release/source configuration and installed restricted-origin acquisition,
-actual installed service-manager activation, application-specific
+actual installed service-manager activation, installed application-specific
 preflight/reconnect, interrupted self-update, recovery, and independent
 Controller/Agent/engine lifecycle still need qualification.
 See the
