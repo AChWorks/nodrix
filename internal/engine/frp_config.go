@@ -1,6 +1,9 @@
 package engine
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+)
 
 // These role-specific projections are the native FRP configuration codec,
 // not a new wire Resource or an authorization policy. Keep the public
@@ -92,9 +95,22 @@ type frpClientConfig struct {
 }
 
 func renderFRPServer(c frpServerConfig) ([]byte, error) {
-	return json.Marshal(c)
+	return marshalFRPLiteral(c)
 }
 
 func renderFRPClient(c frpClientConfig) ([]byte, error) {
-	return json.Marshal(c)
+	return marshalFRPLiteral(c)
+}
+
+// FRP applies Go text/template to raw JSON before JSON decoding. Managed
+// values are data, never template source. A consecutive opening brace can
+// only occur inside a string in valid compact JSON; unicode escapes preserve
+// the exact value after native decoding without exposing a template opener.
+// See fatedier/frp v0.72.0 pkg/config/load.go LoadFileContentWithTemplate.
+func marshalFRPLiteral(v any) ([]byte, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	return bytes.ReplaceAll(raw, []byte("{{"), []byte("\\u007b\\u007b")), nil
 }

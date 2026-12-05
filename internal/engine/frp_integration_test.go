@@ -3,15 +3,8 @@ package engine
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/x509"
-	"crypto/x509/pkix"
-	"encoding/hex"
-	"encoding/pem"
-	"io"
-	"math/big"
-	"net"
+	"encoding/json"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -21,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
 // Qualify exact upstream binaries, native JSON, trust and separate
@@ -56,6 +51,10 @@ func TestFRPReleaseLoopback(t *testing.T) {
 		t.Logf("FRP artifact %s sha256=%s version=%s", filepath.Base(a.path), a.digest, strings.TrimSpace(string(version)))
 	}
 	root := t.TempDir()
+	credentials := filepath.Join(root, "credentials")
+	if err := os.Mkdir(credentials, 0700); err != nil {
+		t.Fatal(err)
+	}
 	write := func(name string, data []byte) string {
 		t.Helper()
 		path := filepath.Join(root, name)
@@ -64,97 +63,11 @@ func TestFRPReleaseLoopback(t *testing.T) {
 		}
 		return path
 	}
-	token := make([]byte, 32)
-	if _, err := rand.Read(token); err != nil {
-		t.Fatal(err)
-	}
-	auth := frpFileAuth(write("token", []byte(hex.EncodeToString(token))))
-	_, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pub := private.Public()
-	now := time.Now()
-	cert := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "frp.test.invalid"},
-		NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour),
-		DNSNames: []string{"frp.test.invalid"}, KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
-		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, IsCA: true, BasicConstraintsValid: true}
-	der, err := x509.CreateCertificate(rand.Reader, cert, cert, pub, private)
-	if err != nil {
-		t.Fatal(err)
-	}
-	key, err := x509.MarshalPKCS8PrivateKey(private)
-	if err != nil {
-		t.Fatal(err)
-	}
-	certFile := write("server.crt", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
-	keyFile := write("server.key", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}))
-	// Listen only on IPv4 loopback, including independent source and proxy
-	// address. Holding the chosen ports until launch minimizes test races.
-	backend, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer backend.Close()
-	udpBackend, err := net.ListenPacket("udp4", backend.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer udpBackend.Close()
-	go func() {
-		for {
-			c, err := backend.Accept()
-			if err != nil {
-				return
-			}
-			go func(c net.Conn) {
-				defer c.Close()
-				_ = c.SetDeadline(time.Now().Add(5 * time.Second))
-				_, _ = io.Copy(c, c)
-			}(c)
-		}
-	}()
-	go func() {
-		b := make([]byte, 65535)
-		for {
-			n, addr, err := udpBackend.ReadFrom(b)
-			if err != nil {
-				return
-			}
-			_, _ = udpBackend.WriteTo(b[:n], addr)
-		}
-	}()
-	control, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer control.Close()
-	entry, err := net.Listen("tcp4", "127.0.0.2:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer entry.Close()
-	udpEntry, err := net.ListenPacket("udp4", entry.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer udpEntry.Close()
-	ctl := netip.MustParseAddrPort(control.Addr().String())
-	ent := netip.MustParseAddrPort(entry.Addr().String())
-	dst := netip.MustParseAddrPort(backend.Addr().String())
-	srv := frpServerConfig{BindAddr: ctl.Addr().String(), BindPort: ctl.Port(), ProxyBindAddr: ent.Addr().String(),
-		Auth: auth, Transport: frpServerTransport{TLS: frpServerTLS{Force: true,
-			frpTLSFiles: frpTLSFiles{CertFile: certFile, KeyFile: keyFile}}},
-		// Explicit test selection, not a global policy. TCP and UDP may
-		// use the same allowed port number with independent socket claims.
-		AllowPorts: []frpPortRange{{Single: ent.Port()}}}
-	cli := frpClientConfig{ServerAddr: ctl.Addr().String(), ServerPort: ctl.Port(), Auth: auth,
-		Transport: frpClientTransport{Protocol: "tcp", ConnectServerLocalIP: "127.0.0.3",
-			TLS: frpClientTLS{Enable: true, ServerName: "frp.test.invalid", frpTLSFiles: frpTLSFiles{TrustedCAFile: certFile}}},
-		Proxies: []frpProxyConfig{
-			{Name: "fixture-tcp", Type: "tcp", LocalIP: dst.Addr().String(), LocalPort: dst.Port(), RemotePort: ent.Port()},
-			{Name: "fixture-udp", Type: "udp", LocalIP: dst.Addr().String(), LocalPort: dst.Port(), RemotePort: ent.Port()},
-		}}
+	serverRefs, clientRefs := frpFixtureMaterial(t, credentials, "fixture")
+	endpoints := frpFixtureNetwork(t)
+	ctl, ent := endpoints.control, endpoints.entry
+	srv, cli := endpoints.configs(true)
+	var err error
 	config := func(name, bin string, raw []byte, err error) string {
 		t.Helper()
 		if err != nil {
@@ -166,13 +79,66 @@ func TestFRPReleaseLoopback(t *testing.T) {
 		}
 		return path
 	}
-	raw, err := renderFRPServer(srv)
-	serverConfig := config("server", serverBin, raw, err)
-	raw, err = renderFRPClient(cli)
-	clientConfig := config("client", clientBin, raw, err)
-	_ = control.Close()
-	_ = entry.Close()
-	_ = udpEntry.Close()
+	type publishedRole struct {
+		identity nativeInstanceIdentity
+		layout   nativeFileLayout
+		dir      string
+		config   []byte
+	}
+	publish := func(name, bin, digest string, d frpNativeDefinition) publishedRole {
+		t.Helper()
+		dir := filepath.Join(root, name)
+		raw, refs, err := d.render(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec, err := json.Marshal(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		identity := nativeInstanceIdentity{Resource: "frp:" + name, Spec: protocol.Digest(spec), Binary: digest}
+		layout := frpLayout(refs, uint32(os.Getegid()))
+		if err := publishFRPFiles(identity, raw, refs, credentials, dir, os.Geteuid(), os.Getegid(), os.Getegid()); err != nil {
+			t.Fatal(err)
+		}
+		if m, err := inspectFRPFiles(identity, raw, dir, uint32(os.Geteuid()), layout); err != nil || m == nil {
+			t.Fatal("native protected publication not verified", err)
+		}
+		if err := exec.CommandContext(ctx, bin, "verify", "-c", filepath.Join(dir, "config.json")).Run(); err != nil {
+			t.Fatal("native verify of published snapshot", err)
+		}
+		return publishedRole{identity, layout, dir, raw}
+	}
+	serverFiles := publish("server", serverBin, os.Getenv("NODRIX_TEST_FRPS_SHA256"), frpNativeDefinition{Server: &srv, Materials: serverRefs})
+	clientFiles := publish("client", clientBin, os.Getenv("NODRIX_TEST_FRPC_SHA256"), frpNativeDefinition{Client: &cli, Materials: clientRefs})
+	serverConfig, clientConfig := filepath.Join(serverFiles.dir, "config.json"), filepath.Join(clientFiles.dir, "config.json")
+	// Original provisioner references are removed: actual startup, reconnect
+	// and retirement must operate on exact independently owned snapshots.
+	for _, name := range []string{serverRefs.Token, serverRefs.Certificate, serverRefs.Key} {
+		if err := os.Remove(filepath.Join(credentials, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Negative native authentication tests use the exact published client
+	// configuration and alter only their selected test value.
+	if err := json.Unmarshal(clientFiles.config, &cli); err != nil {
+		t.Fatal(err)
+	}
+	// A valid literal proxy name is deliberately hostile to Go template
+	// parsing. Prove the native pre-parser rejects raw JSON while the
+	// managed JSON projection already passed actual native verification.
+	unescaped, err := json.Marshal(cli)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unescapedPath := write("unescaped-fixture.json", unescaped)
+	rawTemplateErr, err := exec.CommandContext(ctx, clientBin, "verify", "-c", unescapedPath).CombinedOutput()
+	if err == nil || !bytes.Contains(rawTemplateErr, []byte("fixtureLiteral")) || ctx.Err() != nil {
+		t.Fatal("expected native template interpretation of unescaped JSON was not demonstrated", err)
+	}
+	t.Log("native raw-JSON template interpretation reproduced; literal managed encoding verified")
+	var raw []byte
+	endpoints.release()
 	start := func(name, bin, path string) (*exec.Cmd, func()) {
 		t.Helper()
 		f, e := os.OpenFile(filepath.Join(root, name+".log"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
@@ -319,4 +285,20 @@ func TestFRPReleaseLoopback(t *testing.T) {
 	stopReconnected()
 	waitListeners(controlClaims, proxyClaims)
 	stopServer()
+	for _, f := range []publishedRole{clientFiles, serverFiles} {
+		m, err := inspectFRPFiles(f.identity, f.config, f.dir, uint32(os.Geteuid()), f.layout)
+		if err != nil || m == nil {
+			t.Fatal("owned stopped snapshot unavailable", err)
+		}
+		if err = beginFRPRemoval(*m, f.dir, uint32(os.Geteuid()), f.layout); err != nil {
+			t.Fatal(err)
+		}
+		if err = finishFRPRemoval(f.identity, f.dir, uint32(os.Geteuid()), f.layout); err != nil {
+			t.Fatal(err)
+		}
+		if err = confirmNativeAbsence(f.dir, uint32(os.Geteuid()), syncDir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Log("published protected material snapshots survived original reference removal and exact retirement")
 }

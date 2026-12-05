@@ -54,3 +54,15 @@ func TestFRPNativeRoleConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestFRPNativeLiteralData(t *testing.T) {
+	c := frpClientConfig{ServerAddr: "example.invalid", ServerPort: 9000, Proxies: []frpProxyConfig{{Name: "literal-{{.Envs.FIXTURE}}-{{{", Type: "tcp", LocalIP: "127.0.0.1", LocalPort: 8000, RemotePort: 9001}}}
+	raw, err := renderFRPClient(c)
+	if err != nil || strings.Contains(string(raw), "{{") {
+		t.Fatal("native template opener retained", err)
+	}
+	var decoded frpClientConfig
+	if err = json.Unmarshal(raw, &decoded); err != nil || decoded.Proxies[0].Name != c.Proxies[0].Name {
+		t.Fatal("literal value changed", err)
+	}
+}
