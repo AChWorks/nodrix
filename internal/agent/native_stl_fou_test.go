@@ -125,6 +125,25 @@ func TestNativeGREFouLab(t *testing.T) {
 		do("address-dependent", "remove", address, 1, "rejected")
 		assertSQLiteVersion(t, j.db, journalTyped)
 		verified()
+	case "reconcile-absent":
+		o, e := stl.Inspect(ctx, c.Link)
+		if e != nil || o.Present || !o.Exact {
+			t.Fatal("cannot reconcile uncertain fixture to absent state", o, e)
+		}
+		do("link-reconcile-absent", "reconcile", c.Link, 1, "verified")
+		state, e := j.Status(ctx, c.Link.Key())
+		if e != nil || state["managed"] != false || state["pending"] != "" {
+			t.Fatal("fixture reconciliation not terminal", state, e)
+		}
+		out, e := j.Outbox(ctx)
+		if e != nil {
+			t.Fatal(e)
+		}
+		for _, v := range out {
+			if v.Command.ID == "stl-ensure" && v.Receipt.State != "rejected" {
+				t.Fatal("prior effect not reconciled", v.Receipt)
+			}
+		}
 	case "inspect":
 		verified()
 	case "repair":
