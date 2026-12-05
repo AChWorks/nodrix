@@ -46,6 +46,11 @@ func frpDefinition(v protocol.Resource) (frpNativeDefinition, error) {
 		material(s.TLS)
 		host, port := protocol.SplitFRPEndpoint(s.Control)
 		c := frpServerConfig{BindAddr: host, BindPort: port, ProxyBindAddr: s.EffectiveProxyBind(), Transport: frpServerTransport{TLS: frpServerTLS{Force: s.ForceTLS}}}
+		if s.Registration != nil {
+			h, p := protocol.SplitFRPEndpoint(s.Registration.Bind)
+			c.WebServer = &frpWebServerConfig{Addr: h, Port: p}
+			d.RegistrationCredential = s.Registration.Credential
+		}
 		for _, r := range s.AllowPorts {
 			if r.Start == r.End {
 				c.AllowPorts = append(c.AllowPorts, frpPortRange{Single: r.Start})
@@ -64,7 +69,7 @@ func frpDefinition(v protocol.Resource) (frpNativeDefinition, error) {
 		if c.LoginFailExit != nil {
 			failExit = *c.LoginFailExit
 		}
-		native := frpClientConfig{ServerAddr: host, ServerPort: port, LoginFailExit: &failExit,
+		native := frpClientConfig{ServerAddr: host, ServerPort: port, LoginFailExit: &failExit, ClientID: c.ClientID, User: c.User,
 			Transport: frpClientTransport{Protocol: "tcp", ConnectServerLocalIP: c.Source,
 				TLS: frpClientTLS{Enable: c.EnableTLS, ServerName: c.ServerName, UseSystemCA: c.UseSystemCA}},
 			Proxies: make([]frpProxyConfig, 0, len(c.Proxies))}
@@ -150,7 +155,11 @@ func (b FRP) Claims(v protocol.Resource) []string {
 		return nil
 	}
 	s := d.Server
-	return append([]string{bindClaim("tcp", net.JoinHostPort(s.BindAddr, strconv.Itoa(int(s.BindPort))))}, frpReservationClaims(*s)...)
+	claims := []string{bindClaim("tcp", net.JoinHostPort(s.BindAddr, strconv.Itoa(int(s.BindPort))))}
+	if s.WebServer != nil {
+		claims = append(claims, bindClaim("tcp", net.JoinHostPort(s.WebServer.Addr, strconv.Itoa(int(s.WebServer.Port)))))
+	}
+	return append(claims, frpReservationClaims(*s)...)
 }
 
 func frpReservationClaims(s frpServerConfig) []string {

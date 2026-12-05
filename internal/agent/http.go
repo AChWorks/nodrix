@@ -169,7 +169,11 @@ func (j *Journal) Local(policy Policy, effect time.Duration, configured *Reachab
 				return
 			}
 			expectedNode, expectedEpoch := c.Node, c.Epoch
-			c.Version, c.Node, c.Epoch, c.Actor = protocol.Version, j.node, j.epoch, localapi.Actor(r.Context())
+			if c.Version == protocol.CommandFRPRegistrationVersion && c.WireVersion() != c.Version {
+				localapi.Error(w, 400, errors.New("incomplete versioned resource command"))
+				return
+			}
+			c.Version, c.Node, c.Epoch, c.Actor = c.WireVersion(), j.node, j.epoch, localapi.Actor(r.Context())
 			c.WriterGeneration = ""
 			auth := func(c protocol.Command) error { return policy.Allows(uid, c.Resource.Key(), c.Action) }
 			if e := auth(c); e != nil {

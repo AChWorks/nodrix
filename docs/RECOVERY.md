@@ -315,8 +315,7 @@ Before a deliberate Agent upgrade, retain the known-good executable/config and a
 verified native offline state artifact when the selected upgrade changes persistent
 formats. Upgrading the executable alone does not activate the extended-resource SQLite
 compatibility boundary; see [Architecture §7](ARCHITECTURE.md#7-installation-version-negotiation-and-supply-chain).
-Once a new typed format (typed route attachment or GRE/FOU resource/observation) is durably used, pre-feature binaries cannot open the
-affected journal (schema 4/5) or spool (schema 3). A legacy-only, otherwise compatible
+Once a new typed format is durably used, readers that do not understand that format cannot open the affected journal or spool. The journal uses schema 4/5 for extended resource commands, 6/7 for native migration, and 8/9 for versioned FRP Registration commands; the spool uses schema 3 for extended resource observations and 4 for FRP Registration observations. Each newer schema preserves the earlier capabilities. A legacy-only, otherwise compatible
 journal/spool remains readable. The spool is optional: a spool-only incompatibility
 does not prohibit compatible local or remote management. Independent native services
 are not stopped or removed by either compatibility check.

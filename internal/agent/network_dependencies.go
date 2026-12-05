@@ -45,6 +45,10 @@ func localAddressUses(v protocol.Resource) []string {
 			host, _ := protocol.SplitFRPEndpoint(server.Control)
 			appendAddress(host)
 			appendAddress(server.EffectiveProxyBind())
+			if server.Registration != nil {
+				h, _ := protocol.SplitFRPEndpoint(server.Registration.Bind)
+				appendAddress(h)
+			}
 		} else if client := v.FRP.Client; client != nil {
 			appendAddress(client.Source)
 			for _, proxy := range client.Proxies {

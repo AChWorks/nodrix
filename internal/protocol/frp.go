@@ -9,6 +9,7 @@ import (
 )
 
 const ResourceFeatureFRP = "frp_native_v1"
+const ResourceFeatureFRPRegistration = "frp_registration_v1"
 
 // FRP is an independent native forwarding endpoint. A server owns its
 // control bind and any explicitly selected numeric reservation. A client
@@ -31,11 +32,35 @@ type FRPPortRange struct {
 }
 
 type FRPServer struct {
-	Control    string         `json:"control"`
-	ProxyBind  string         `json:"proxy_bind,omitempty"`
-	AllowPorts []FRPPortRange `json:"allow_ports,omitempty"`
-	ForceTLS   bool           `json:"force_tls"`
-	TLS        FRPMaterial    `json:"tls"`
+	Control      string                 `json:"control"`
+	ProxyBind    string                 `json:"proxy_bind,omitempty"`
+	AllowPorts   []FRPPortRange         `json:"allow_ports,omitempty"`
+	ForceTLS     bool                   `json:"force_tls"`
+	TLS          FRPMaterial            `json:"tls"`
+	Registration *FRPRegistrationConfig `json:"registration,omitempty"`
+}
+
+// Explicitly selected instance-local native admin listener. The credential
+// is a protected local material reference, never a password or remote URL.
+type FRPRegistrationConfig struct {
+	Bind       string `json:"bind"`
+	Credential string `json:"credential"`
+}
+
+func (r FRPRegistrationConfig) Validate(control string) error {
+	bind, err := ParseBindEndpoint(r.Bind)
+	if err != nil || !bind.Addr().IsLoopback() || !ValidID(r.Credential) {
+		return errors.New("FRP registration observation requires an explicit loopback bind and local credential reference")
+	}
+	c, err := ParseBindEndpoint(control)
+	if err != nil || BindEndpointsOverlap(c, bind) {
+		return errors.New("FRP registration and control listener overlap")
+	}
+	return nil
+}
+
+func (f FRP) UsesRegistrationOptions() bool {
+	return f.Server != nil && f.Server.Registration != nil || f.Client != nil && (f.Client.ClientID != "" || f.Client.User != "")
 }
 
 type FRPClient struct {
@@ -47,6 +72,8 @@ type FRPClient struct {
 	UseSystemCA   bool        `json:"use_system_ca,omitempty"`
 	LoginFailExit *bool       `json:"login_fail_exit,omitempty"`
 	Proxies       []FRPProxy  `json:"proxies"`
+	ClientID      string      `json:"client_id,omitempty"`
+	User          string      `json:"user,omitempty"`
 }
 
 type FRPProxy struct {
@@ -88,6 +115,11 @@ func (f FRP) Validate() error {
 				return errors.New("invalid FRP numeric port range")
 			}
 		}
+		if s.Registration != nil {
+			if err := s.Registration.Validate(s.Control); err != nil {
+				return err
+			}
+		}
 		return s.TLS.validate()
 	}
 	c := f.Client
@@ -102,6 +134,9 @@ func (f FRP) Validate() error {
 	}
 	if err := c.TLS.validate(); err != nil {
 		return err
+	}
+	if !utf8.ValidString(c.User) || !utf8.ValidString(c.ClientID) {
+		return errors.New("invalid FRP native client identity")
 	}
 	if !utf8.ValidString(c.ServerName) {
 		return errors.New("invalid FRP TLS server name")

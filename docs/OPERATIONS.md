@@ -876,6 +876,39 @@ Controller cannot dispatch unsupported effects through a new Agent or
 acknowledge an unsupported extended telemetry record. Retained attempts
 are not silently discarded or downgraded. Structured operations use the
 existing queue, authorization, inspection and reconciliation contracts.
+Optional registration observation is an extension of the same managed
+server Resource, not a separate service or a proxy ownership registry.
+A selected server may specify
+`"registration":{"bind":"127.0.0.1:7500","credential":"edge-admin"}`.
+The bind is explicitly selected, numeric and loopback-only; the example
+port is not a default. The local reference names a private JSON material
+file containing `user` and `password`. FRP requires these native admin
+authentication fields in its protected instance configuration. They are
+materialized only in the protected local snapshot; they are not carried
+in commands, observations or diagnostics. The native admin interface is
+not a NODRIX API or read-only native account; do not publish it externally.
+The selected local TCP bind uses the existing claims. Clients may optionally
+set `client_id` and `user`; omitted fields preserve native behavior.
+
+The existing FRP runtime collector verifies the exact owned process,
+configuration snapshot and established local TCP socket before sending
+authentication to the selected native registry. Its paginated observations
+retain only typed identity/session, name/protocol, phase and actual port
+fields; detect observed churn as incomplete, never infer an atomic remote
+snapshot. An explicitly selected server and client revision plus proxy name
+can be assessed against the exact observation as matched, historical,
+ambiguous, not observed or unavailable. A match is advisory correlation:
+not remote ownership, authentication of the intended client, an admission
+policy or payload/path health. Existing observation history and freshness
+qualification remain independent of this comparison.
+
+Registration configuration and explicit native identity fields negotiate
+`frp_registration_v1` in addition to `frp_native_v1`. Commands carrying
+these fields use command encoding version 2; ordinary commands and the
+session/receipt envelope retain version 1. A lossy old decoder cannot
+execute a projected version-1 intent. Exact incompatible attempts are
+retained; see the existing data-dependent rollback boundaries.
+
 The FRP Web form and native inter-node/installed release acceptance remain
 separate R1 gates.
 

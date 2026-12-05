@@ -83,7 +83,11 @@ func (s *TelemetrySpool) prepareDelivery(ctx context.Context, previous protocol.
 	if err != nil {
 		return p, false, false, diagnostic.Wrap("telemetry.encode_delivery", err)
 	}
-	if p.RequiresExtendedStorage() {
+	if p.ResourceFeature == protocol.ResourceFeatureFRPRegistration {
+		if err = requireRegistrationTelemetry(ctx, tx); err != nil {
+			return p, false, false, err
+		}
+	} else if p.RequiresExtendedStorage() {
 		if err = requireTypedTelemetry(ctx, tx); err != nil {
 			return p, false, false, err
 		}

@@ -125,7 +125,7 @@ func (s *TelemetrySpool) init(ctx context.Context) error {
 		if _, err = tx.ExecContext(ctx, "INSERT INTO telemetry_identity VALUES(1,?,?,?,0,0,0)", s.node, s.epoch, rand.Text()); err != nil {
 			return err
 		}
-	case 1, 2, telemetryTyped:
+	case 1, 2, telemetryTyped, telemetryRegistration:
 	default:
 		return unsupportedSQLiteSchema("telemetry.schema", version)
 	}
@@ -270,7 +270,11 @@ func (s *TelemetrySpool) Append(ctx context.Context, sample evidence.TelemetrySa
 		if err = trimTelemetry(ctx, tx, &stats, s.maxBytes-size); err != nil {
 			return stats, false, err
 		}
-		if sampleRequiresExtendedStorage(sample) {
+		if v, ok := sample.(evidence.ManagedFRPEvidence); ok && v.Reading != nil && v.Reading.Registration != nil {
+			if err = requireRegistrationTelemetry(ctx, tx); err != nil {
+				return stats, false, err
+			}
+		} else if sampleRequiresExtendedStorage(sample) {
 			if err = requireTypedTelemetry(ctx, tx); err != nil {
 				return stats, false, err
 			}

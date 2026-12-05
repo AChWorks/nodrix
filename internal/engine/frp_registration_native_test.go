@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -19,89 +20,6 @@ import (
 
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
-
-// These are fixture-only projections of the upstream v2 read API, not a
-// product telemetry contract. Never retain complete native admin responses
-// (which may contain arbitrary metadata) or imply ownership from an ID.
-type registrationFixtureClient struct {
-	Key      string
-	User     string
-	ClientID string
-	RunID    string
-	Online   bool
-}
-type registrationFixtureProxy struct {
-	Name     string
-	User     string
-	ClientID string
-	Spec     struct {
-		Type     string
-		TCP, UDP *struct{ RemotePort *uint16 }
-	}
-	Status struct {
-		State string `json:"phase"`
-	}
-}
-
-func (p registrationFixtureProxy) port() *uint16 {
-	switch p.Spec.Type {
-	case "tcp":
-		if p.Spec.TCP != nil {
-			return p.Spec.TCP.RemotePort
-		}
-	case "udp":
-		if p.Spec.UDP != nil {
-			return p.Spec.UDP.RemotePort
-		}
-	}
-	return nil
-}
-
-type registrationFixturePage[T any] struct {
-	Page, PageSize, Total int
-	Items                 []T
-}
-
-func registrationFixturePages[T any](ctx context.Context, httpClient *http.Client, endpoint, password, route string) ([]T, error) {
-	// Exercise upstream pagination instead of assuming all records fit in one
-	// response. The test's only expected entries are its two private clients
-	// and four proxies; this bound is fixture-specific, not product policy.
-	var result []T
-	total := -1
-	for page := 1; page <= 5; page++ {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+route+fmt.Sprintf("?page=%d&pageSize=1", page), nil)
-		if err != nil {
-			return nil, err
-		}
-		req.SetBasicAuth("fixture-observer", password)
-		resp, err := httpClient.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		var env struct {
-			Code int
-			Data registrationFixturePage[T]
-		}
-		err = json.NewDecoder(resp.Body).Decode(&env)
-		resp.Body.Close()
-		if err != nil || resp.StatusCode != 200 || env.Code != 200 {
-			return nil, fmt.Errorf("registration response status %d code %d decode=%t", resp.StatusCode, env.Code, err == nil)
-		}
-		d := env.Data
-		if d.Page != page || d.PageSize != 1 || d.Total < 0 || d.Total > 4 || len(d.Items) > 1 || (total >= 0 && total != d.Total) {
-			return nil, fmt.Errorf("registration fixture page changed during observation")
-		}
-		total = d.Total
-		result = append(result, d.Items...)
-		if len(result) == total {
-			return result, nil
-		}
-		if len(d.Items) == 0 {
-			return nil, fmt.Errorf("registration fixture incomplete page")
-		}
-	}
-	return nil, fmt.Errorf("registration fixture expected entries not fully observed")
-}
 
 func TestFRPNativeRegistrationEvidence(t *testing.T) {
 	for _, release := range []string{"OLD", "NEW"} {
@@ -141,7 +59,7 @@ func TestFRPNativeRegistrationEvidence(t *testing.T) {
 			}
 			defer admin.Close()
 			adminPort := admin.Addr().(*net.TCPAddr).Port
-			endpoint := "http://" + admin.Addr().String()
+			endpoint := admin.Addr().String()
 			password := rand.Text()
 			hc := &http.Client{Timeout: time.Second, Transport: &http.Transport{Proxy: nil}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 			defer hc.CloseIdleConnections()
@@ -177,22 +95,46 @@ func TestFRPNativeRegistrationEvidence(t *testing.T) {
 				t.Cleanup(stop)
 				return c, stop
 			}
-			s := frpServerConfig{BindAddr: a.control.Addr().String(), BindPort: a.control.Port(), ProxyBindAddr: a.entry.Addr().String(),
-				Auth:       frpFileAuth(filepath.Join(root, sr.Token)),
-				Transport:  frpServerTransport{TLS: frpServerTLS{Force: true, frpTLSFiles: frpTLSFiles{CertFile: filepath.Join(root, sr.Certificate), KeyFile: filepath.Join(root, sr.Key)}}},
-				AllowPorts: []frpPortRange{{Single: a.entry.Port()}, {Single: b.entry.Port()}}}
-			serverPath := write("server", server, struct {
-				frpServerConfig
-				WebServer struct {
-					Addr           string
-					Port           int
-					User, Password string
-				} `json:"webServer"`
-			}{s, struct {
-				Addr           string
-				Port           int
-				User, Password string
-			}{"127.0.0.1", adminPort, "fixture-observer", password}})
+			v := protocol.Resource{Engine: "frp", Instance: "registration-server", FRP: &protocol.FRP{Credential: sr.Token, Server: &protocol.FRPServer{
+				Control: a.control.String(), ProxyBind: a.entry.Addr().String(), ForceTLS: true,
+				TLS:          protocol.FRPMaterial{Certificate: sr.Certificate, Key: sr.Key},
+				AllowPorts:   []protocol.FRPPortRange{{Start: a.entry.Port(), End: a.entry.Port()}, {Start: b.entry.Port(), End: b.entry.Port()}},
+				Registration: &protocol.FRPRegistrationConfig{Bind: endpoint, Credential: "registration-admin"},
+			}}}
+			d, err := frpDefinition(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Join(root, "owned-server")
+			raw, refs, err := d.render(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			intent, _ := json.Marshal(v)
+			identity := nativeInstanceIdentity{Resource: v.Key(), Spec: protocol.Digest(intent), Binary: os.Getenv(prefix + "FRPS_SHA256"), Unit: "fixture"}
+			credential, _ := json.Marshal(frpWebCredentials{"fixture-observer", password})
+			if err = os.WriteFile(filepath.Join(root, "registration-admin"), credential, 0600); err != nil {
+				t.Fatal(err)
+			}
+			layout := frpLayout(refs, uint32(os.Getegid()))
+			if err = publishFRPFiles(identity, raw, refs, root, dir, os.Geteuid(), os.Getegid(), os.Getegid()); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.Remove(filepath.Join(root, "registration-admin")); err != nil {
+				t.Fatal(err)
+			}
+			m, err := inspectFRPFiles(identity, raw, dir, uint32(os.Geteuid()), layout)
+			if err != nil || m == nil {
+				t.Fatal("published instance not verified", err)
+			}
+			cfg, err := readFRPRegistrationConfig(*m, raw, dir, uint32(os.Geteuid()), layout)
+			if err != nil || cfg.Password != password {
+				t.Fatal("protected snapshot not available", err)
+			}
+			serverPath := filepath.Join(dir, "config.json")
+			if err = exec.CommandContext(ctx, server, "verify", "-c", serverPath).Run(); err != nil {
+				t.Fatal("native managed server configuration verification", err)
+			}
 			clientPath := func(label, id, user string, ep frpLoopbackEndpoints, dynamic bool) string {
 				remote := ep.entry.Port()
 				if dynamic {
@@ -202,11 +144,8 @@ func TestFRPNativeRegistrationEvidence(t *testing.T) {
 					Transport: frpClientTransport{Protocol: "tcp", TLS: frpClientTLS{Enable: true, ServerName: frpFixtureServerName, frpTLSFiles: frpTLSFiles{TrustedCAFile: filepath.Join(root, cr.TrustedCA)}}},
 					Proxies: []frpProxyConfig{{Name: label + "-tcp", Type: "tcp", LocalIP: ep.backend.Addr().String(), LocalPort: ep.backend.Port(), RemotePort: remote},
 						{Name: label + "-udp", Type: "udp", LocalIP: ep.backend.Addr().String(), LocalPort: ep.backend.Port(), RemotePort: remote}}}
-				return write(label, client, struct {
-					frpClientConfig
-					ClientID string `json:"clientID,omitempty"`
-					User     string `json:"user,omitempty"`
-				}{c, id, user})
+				c.ClientID, c.User = id, user
+				return write(label, client, c)
 			}
 			fixed := clientPath("fixed", "fixture-fixed-id", "", a, false)
 			dynamic := clientPath("dynamic", "", "fixture-user", b, true)
@@ -236,7 +175,7 @@ func TestFRPNativeRegistrationEvidence(t *testing.T) {
 				t.Fatalf("fixture did not converge: %s; last projected observation: %s", label, lastObservation)
 			}
 			wait("admin authentication", func() bool {
-				r, e := hc.Get(endpoint + "/api/v2/proxies")
+				r, e := hc.Get("http://" + endpoint + "/api/v2/proxies")
 				if e != nil {
 					return false
 				}
@@ -244,30 +183,43 @@ func TestFRPNativeRegistrationEvidence(t *testing.T) {
 				r.Body.Close()
 				return r.StatusCode == http.StatusUnauthorized
 			})
-			read := func() ([]registrationFixtureClient, []registrationFixtureProxy, error) {
-				cl, e := registrationFixturePages[registrationFixtureClient](ctx, hc, endpoint, password, "/api/v2/clients")
+			ss, e := exec.LookPath("ss")
+			if e != nil {
+				t.Fatal(e)
+			}
+			processStart, e := peerProcessStart(sp.Process.Pid)
+			if e != nil {
+				t.Fatal(e)
+			}
+			processIdentity := func() bool {
+				start, e := peerProcessStart(sp.Process.Pid)
+				return e == nil && start == processStart && verifyNativeProcess(sp.Process.Pid, server, serverPath, os.Getuid(), os.Getgid()) == nil
+			}
+			read := func() ([]FRPRegisteredClient, []FRPRegisteredProxy, error) {
+				acq, cancel := context.WithTimeout(ctx, 3*time.Second)
+				defer cancel()
+				raw, e := exec.CommandContext(acq, ss, "-H", "-lntup").Output()
 				if e != nil {
-					lastObservation = "clients: " + e.Error()
 					return nil, nil, e
 				}
-				px, e := registrationFixturePages[registrationFixtureProxy](ctx, hc, endpoint, password, "/api/v2/proxies")
-				if e != nil {
-					lastObservation = "proxies: " + e.Error()
-				} else {
-					raw, _ := json.Marshal(struct {
-						Clients []registrationFixtureClient
-						Proxies []registrationFixtureProxy
-					}{cl, px})
-					lastObservation = string(raw)
+				listener := ListenerEvidence{State: "absent"}
+				readOwnedListeners(string(raw), map[string]*ListenerEvidence{bindClaim("tcp", endpoint): &listener}, sp.Process.Pid)
+				httpClient := frpRegistrationHTTP(acq, endpoint, ss, sp.Process.Pid, processIdentity)
+				defer httpClient.CloseIdleConnections()
+				reg := captureFRPRegistration(acq, httpClient, endpoint, frpWebCredentials{cfg.User, cfg.Password}, listener)
+				detail, _ := json.Marshal(reg)
+				lastObservation = string(detail)
+				if reg.State != "observed" || reg.Validate() != nil {
+					return nil, nil, errors.New(reg.Reason)
 				}
-				return cl, px, e
+				return reg.Clients, reg.Proxies, nil
 			}
 			wait("empty authenticated registry", func() bool { c, p, e := read(); return e == nil && len(c) == 0 && len(p) == 0 })
 			_, stopA := start("fixed-process", client, fixed)
 			defer stopA()
 			var firstRun, dynamicRun, dynamicID string
-			verify := func(cl []registrationFixtureClient, px []registrationFixtureProxy, label, user, id string, port uint16, online bool) (string, bool) {
-				var row registrationFixtureClient
+			verify := func(cl []FRPRegisteredClient, px []FRPRegisteredProxy, label, user, id string, port uint16, online bool) (string, bool) {
+				var row FRPRegisteredClient
 				found := 0
 				for _, v := range cl {
 					if v.User == user && (id == "" || v.ClientID == id) && v.Online == online {
@@ -286,13 +238,13 @@ func TestFRPNativeRegistrationEvidence(t *testing.T) {
 						continue
 					}
 					if online {
-						if p.Status.State != "online" || p.port() == nil || *p.port() != port {
+						if p.Phase != "online" || p.RemotePort == nil || *p.RemotePort != port {
 							return "", false
 						}
-					} else if p.Status.State != "offline" || p.port() != nil {
+					} else if p.Phase != "offline" || p.RemotePort != nil {
 						return "", false
 					}
-					names = append(names, p.Name+":"+p.Spec.Type)
+					names = append(names, p.Name+":"+p.Protocol)
 				}
 				sort.Strings(names)
 				base := label
@@ -335,10 +287,6 @@ func TestFRPNativeRegistrationEvidence(t *testing.T) {
 				dynamicRun = dr
 				return dynamicID != ""
 			})
-			ss, e := exec.LookPath("ss")
-			if e != nil {
-				t.Fatal(e)
-			}
 			checkSockets := func(fixedOnline bool) {
 				t.Helper()
 				wait("independently owned server sockets", func() bool {

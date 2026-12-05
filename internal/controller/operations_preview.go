@@ -12,7 +12,10 @@ import (
 // PreviewOperation is a read-only preparation against the current writer and
 // authority. It is not a reservation or a native network preflight.
 func (s *Store) PreviewOperation(ctx context.Context, c protocol.Command, actor string) (protocol.Command, error) {
-	c.Actor, c.Epoch, c.WriterGeneration, c.Version = actor, s.epoch, s.writerGeneration, protocol.Version
+	if c.Version == protocol.CommandFRPRegistrationVersion && c.WireVersion() != c.Version {
+		return c, diagnostic.Known("preview.codec", "validation", errors.New("incomplete versioned resource command"))
+	}
+	c.Actor, c.Epoch, c.WriterGeneration, c.Version = actor, s.epoch, s.writerGeneration, c.WireVersion()
 	if err := c.Validate(); err != nil {
 		return c, diagnostic.Known("preview.validate", "validation", err)
 	}
@@ -71,7 +74,7 @@ func (s *Store) PreviewOperation(ctx context.Context, c protocol.Command, actor 
 // SubmitPrepared uses the same queue/fence/fingerprint checks as Enqueue,
 // while preserving the writer/epoch explicitly selected during preparation.
 func (s *Store) SubmitPrepared(ctx context.Context, c protocol.Command, actor string) error {
-	if c.Epoch != s.epoch || c.WriterGeneration != s.writerGeneration || c.Actor != actor || c.Version != protocol.Version {
+	if c.Epoch != s.epoch || c.WriterGeneration != s.writerGeneration || c.Actor != actor || c.Version != c.WireVersion() {
 		return diagnostic.Known("submit.preview_changed", "conflict", ErrConflict)
 	}
 	return s.Enqueue(ctx, c, actor)

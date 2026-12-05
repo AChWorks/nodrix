@@ -372,6 +372,9 @@ func validateOfflineJournal(ctx context.Context, tx *sql.Tx, version int, node, 
 	if err := validateNativeMigrationState(ctx, tx, version); err != nil {
 		return err
 	}
+	if err := validateVersionedCommandStorage(ctx, tx, version); err != nil {
+		return err
+	}
 	if err := validateOfflineProbeConfigurations(ctx, tx); err != nil {
 		return err
 	}

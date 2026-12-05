@@ -280,6 +280,14 @@ func cloneFRPSample(v ManagedFRPEvidence) ManagedFRPEvidence {
 		if r.Sockets != nil {
 			r.Sockets.Observed = slices.Clone(r.Sockets.Observed)
 		}
+		r.Registration = copyValue(r.Registration)
+		if reg := r.Registration; reg != nil {
+			reg.Clients = slices.Clone(reg.Clients)
+			reg.Proxies = slices.Clone(reg.Proxies)
+			for i := range reg.Proxies {
+				reg.Proxies[i].RemotePort = copyValue(reg.Proxies[i].RemotePort)
+			}
+		}
 	}
 	return v
 }

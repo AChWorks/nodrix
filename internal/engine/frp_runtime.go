@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 
@@ -23,20 +24,21 @@ type FRPSocketReading struct {
 	Observed []FRPObservedListener `json:"observed_listeners,omitempty"`
 }
 type FRPRuntimeReading struct {
-	Role               string            `json:"role"`
-	UnitActiveState    string            `json:"unit_active_state,omitempty"`
-	UnitFileState      string            `json:"unit_file_state,omitempty"`
-	ConfigurationState string            `json:"configuration_state"`
-	MainPID            *int              `json:"main_pid,omitempty"`
-	ProcessState       string            `json:"process_state"`
-	Sockets            *FRPSocketReading `json:"sockets,omitempty"`
-	Reason             string            `json:"reason,omitempty"`
+	Role               string                  `json:"role"`
+	UnitActiveState    string                  `json:"unit_active_state,omitempty"`
+	UnitFileState      string                  `json:"unit_file_state,omitempty"`
+	ConfigurationState string                  `json:"configuration_state"`
+	MainPID            *int                    `json:"main_pid,omitempty"`
+	ProcessState       string                  `json:"process_state"`
+	Sockets            *FRPSocketReading       `json:"sockets,omitempty"`
+	Reason             string                  `json:"reason,omitempty"`
+	Registration       *FRPRegistrationReading `json:"registration,omitempty"`
 }
 type FRPRuntimeObserver interface {
 	ObserveFRPRuntime(context.Context, protocol.Resource) (FRPRuntimeReading, error)
 }
 
-func readFRPSockets(raw, control string, pid int, reservations []string, inventory bool) FRPSocketReading {
+func readFRPSockets(raw, control string, pid int, reservations []string, inventory bool, excluded ...string) FRPSocketReading {
 	r := FRPSocketReading{Control: ListenerEvidence{State: "absent"}}
 	r.Complete, _ = readOwnedListeners(raw, map[string]*ListenerEvidence{control: &r.Control}, pid)
 	if !inventory {
@@ -61,7 +63,7 @@ func readFRPSockets(raw, control string, pid int, reservations []string, invento
 			continue
 		}
 		key, scoped := observedBind(fields[0], fields[4])
-		if key == "" || key == control && !scoped {
+		if key == "" || (key == control || slices.Contains(excluded, key)) && !scoped {
 			continue
 		}
 		id := key
@@ -106,6 +108,10 @@ func (b FRP) ObserveFRPRuntime(ctx context.Context, v protocol.Resource) (FRPRun
 		return FRPRuntimeReading{}, err
 	}
 	_, s, err := i.readback(ctx, true)
+	if i.registrationEndpoint != "" {
+		r := i.observeRegistration(ctx, s)
+		s.reading.Registration = &r
+	}
 	if err != nil && ctx.Err() != nil && !errors.Is(err, ctx.Err()) {
 		err = errors.Join(ctx.Err(), err)
 	}
@@ -121,10 +127,10 @@ func frpProfiles(role string) ModeProfile {
 	}
 	if role == "server" {
 		p.Initiation = "listen"
-		p.Parameters = append(p.Parameters, configParameter("frp.server.control", "bind_endpoint", "instance"), opt("frp.server.proxy_bind", "numeric_address"), opt("frp.server.allow_ports", "port_ranges"), configParameter("frp.server.force_tls", "boolean", "instance"), opt("frp.server.tls", "local_material_references"))
+		p.Parameters = append(p.Parameters, configParameter("frp.server.control", "bind_endpoint", "instance"), opt("frp.server.proxy_bind", "numeric_address"), opt("frp.server.allow_ports", "port_ranges"), configParameter("frp.server.force_tls", "boolean", "instance"), opt("frp.server.tls", "local_material_references"), opt("frp.server.registration", "local_registration_observer"))
 	} else {
 		p.Initiation = "dial"
-		p.Parameters = append(p.Parameters, configParameter("frp.client.server", "dial_endpoint", "instance"), opt("frp.client.source", "numeric_address"), configParameter("frp.client.enable_tls", "boolean", "instance"), opt("frp.client.tls", "local_material_references"), opt("frp.client.server_name", "tls_server_name"), opt("frp.client.use_system_ca", "boolean"), opt("frp.client.login_fail_exit", "boolean"), configParameter("frp.client.proxies", "proxy_definitions", "instance"))
+		p.Parameters = append(p.Parameters, configParameter("frp.client.server", "dial_endpoint", "instance"), opt("frp.client.source", "numeric_address"), configParameter("frp.client.enable_tls", "boolean", "instance"), opt("frp.client.tls", "local_material_references"), opt("frp.client.server_name", "tls_server_name"), opt("frp.client.use_system_ca", "boolean"), opt("frp.client.login_fail_exit", "boolean"), configParameter("frp.client.proxies", "proxy_definitions", "instance"), opt("frp.client.client_id", "native_identity"), opt("frp.client.user", "native_identity"))
 	}
 	return p
 }

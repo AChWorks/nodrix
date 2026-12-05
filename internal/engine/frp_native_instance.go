@@ -26,6 +26,7 @@ type frpNativeInstance struct {
 	refs                                                       map[string]string
 	service                                                    nativeUnit
 	role, dir, unit, credentials, ss, control, controlEndpoint string
+	registrationEndpoint, registrationClaim                    string
 	interval                                                   time.Duration
 	reservations                                               []string
 }
@@ -67,6 +68,10 @@ func newFRPNativeInstance(key, spec, root, credentials, ss string, service nativ
 		i.reservations = frpReservationClaims(*d.Server)
 		i.controlEndpoint = endpoint
 		i.control = bindClaim("tcp", endpoint)
+		if w := d.Server.WebServer; w != nil {
+			i.registrationEndpoint = net.JoinHostPort(w.Addr, strconv.Itoa(int(w.Port)))
+			i.registrationClaim = bindClaim("tcp", i.registrationEndpoint)
+		}
 		if i.control == "" {
 			return frpNativeInstance{}, errors.New("FRP native server control bind is invalid")
 		}
@@ -75,11 +80,13 @@ func newFRPNativeInstance(key, spec, root, credentials, ss string, service nativ
 }
 
 type frpLocalState struct {
-	unit     map[string]string
-	pid      int
-	marker   *nativeInstanceMarker
-	removing bool
-	reading  FRPRuntimeReading
+	unit                 map[string]string
+	pid                  int
+	marker               *nativeInstanceMarker
+	removing             bool
+	reading              FRPRuntimeReading
+	registrationListener ListenerEvidence
+	registrationStart    string
 }
 
 func frpControlReady(raw, claim string, pid int) (bool, string) {
@@ -163,15 +170,27 @@ func (i frpNativeInstance) readback(ctx context.Context, advisory bool) (Observa
 	}
 	ready := p["ActiveState"] == "active" && p["UnitFileState"] == "enabled" && s.pid > 0
 	if i.role == "server" && s.pid > 0 && (ready || advisory) {
+		if i.registrationClaim != "" && advisory {
+			s.registrationStart, _ = peerProcessStart(s.pid)
+		}
 		raw, err := exec.CommandContext(ctx, i.ss, "-H", "-lntup").Output()
 		if err != nil {
 			return fail("listener_inventory_unavailable", errors.New("FRP local socket inventory unavailable"))
 		}
-		reading := readFRPSockets(string(raw), i.control, s.pid, i.reservations, advisory)
+		reading := readFRPSockets(string(raw), i.control, s.pid, i.reservations, advisory, i.registrationClaim)
+		if i.registrationClaim != "" && advisory {
+			s.registrationListener = ListenerEvidence{State: "absent"}
+			readOwnedListeners(string(raw), map[string]*ListenerEvidence{i.registrationClaim: &s.registrationListener}, s.pid)
+		}
 		// Recheck the exact process after obtaining its socket inventory.
 		if err = i.service.pidOwns(s.pid, i.dir); err != nil {
 			s.reading.ProcessState = "unknown"
 			return fail("process_identity_changed", err)
+		}
+		if s.registrationStart != "" {
+			if end, e := peerProcessStart(s.pid); e != nil || end != s.registrationStart {
+				s.registrationStart = ""
+			}
 		}
 		s.reading.Sockets = &reading
 	}
@@ -238,6 +257,15 @@ func (i frpNativeInstance) ensure(ctx context.Context) error {
 		}
 		if err = l.Close(); err != nil {
 			return NoEffect(err)
+		}
+		if i.registrationEndpoint != "" {
+			admin, e := net.Listen("tcp", i.registrationEndpoint)
+			if e != nil {
+				return NoEffect(errors.New("FRP registration listener unavailable"))
+			}
+			if e = admin.Close(); e != nil {
+				return NoEffect(e)
+			}
 		}
 	}
 	files, err := frpInstanceFiles(i.identity, i.config, i.refs, i.credentials, 0)

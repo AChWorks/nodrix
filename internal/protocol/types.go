@@ -367,7 +367,7 @@ func (c Command) IsPathWorkload() bool {
 }
 
 func (c Command) Validate() error {
-	if c.Version != Version || !ValidID(c.ID) || !ValidID(c.Node) || !ValidID(c.Epoch) || c.Fence < 0 || c.Actor == "" || !ValidWriterGeneration(c.WriterGeneration) {
+	if c.Version != c.WireVersion() || !ValidID(c.ID) || !ValidID(c.Node) || !ValidID(c.Epoch) || c.Fence < 0 || c.Actor == "" || !ValidWriterGeneration(c.WriterGeneration) {
 		return errors.New("invalid operation envelope")
 	}
 	if c.IsPathWorkload() {

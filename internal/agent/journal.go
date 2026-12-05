@@ -132,6 +132,9 @@ func (j *Journal) init(ctx context.Context) error {
 	if e = validateNativeMigrationState(ctx, tx, version); e != nil {
 		return e
 	}
+	if e = validateVersionedCommandStorage(ctx, tx, version); e != nil {
+		return e
+	}
 	pending, e := readUnresolvedOperations(ctx, tx, false)
 	if e != nil {
 		return e
@@ -385,6 +388,11 @@ func insertOperation(ctx context.Context, tx *sql.Tx, c protocol.Command, source
 	b, e := json.Marshal(c)
 	if e != nil {
 		return e
+	}
+	if c.Version == protocol.CommandFRPRegistrationVersion {
+		if e = requireVersionedCommandJournal(ctx, tx); e != nil {
+			return e
+		}
 	}
 	if c.Action == protocol.EngineMigrateAction {
 		if e = requireNativeMigrationJournal(ctx, tx); e != nil {

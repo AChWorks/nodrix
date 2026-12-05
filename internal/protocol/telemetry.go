@@ -103,6 +103,9 @@ func ObservationCompatibility(raw json.RawMessage) (typedRoute bool, resourceFea
 		Route struct {
 			Attachment *AttachmentRef `json:"attachment"`
 		} `json:"route"`
+		Reading struct {
+			Registration json.RawMessage `json:"registration"`
+		} `json:"reading"`
 	}
 	if json.Unmarshal(raw, &v) != nil {
 		return false, ""
@@ -112,6 +115,9 @@ func ObservationCompatibility(raw json.RawMessage) (typedRoute bool, resourceFea
 		typedRoute = v.Route.Attachment != nil
 	case TelemetryFRP:
 		resourceFeature = ResourceFeatureFRP
+		if len(v.Reading.Registration) > 0 && string(v.Reading.Registration) != "null" {
+			resourceFeature = ResourceFeatureFRPRegistration
+		}
 	case TelemetryProbe:
 		if (NativeProbeSpec{Dependency: v.Spec.Dependency, Dependencies: v.Spec.Dependencies}).UsesFRPDependencies() {
 			resourceFeature = ResourceFeatureFRP

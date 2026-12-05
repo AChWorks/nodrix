@@ -8,8 +8,8 @@ import (
 // These role-specific projections are the native FRP configuration codec,
 // not a new wire Resource or an authorization policy. Keep the public
 // management model separate from installed engine/version-specific fields.
-// FRP resolves the protected file references locally; the codec never reads
-// or serializes their contents.
+// FRP resolves protected token/TLS references locally. The native admin
+// credential is materialized only into the protected instance snapshot.
 type frpTokenFile struct {
 	Path string `json:"path"`
 }
@@ -69,12 +69,23 @@ type frpPortRange struct {
 // remote registration authorization). This is a native option, not a
 // substitute for NODRIX's ownership, admission or observed listener claims.
 type frpServerConfig struct {
-	BindAddr      string             `json:"bindAddr"`
-	BindPort      uint16             `json:"bindPort"`
-	ProxyBindAddr string             `json:"proxyBindAddr"`
-	Auth          frpAuth            `json:"auth"`
-	Transport     frpServerTransport `json:"transport"`
-	AllowPorts    []frpPortRange     `json:"allowPorts,omitempty"`
+	BindAddr      string              `json:"bindAddr"`
+	BindPort      uint16              `json:"bindPort"`
+	ProxyBindAddr string              `json:"proxyBindAddr"`
+	Auth          frpAuth             `json:"auth"`
+	Transport     frpServerTransport  `json:"transport"`
+	AllowPorts    []frpPortRange      `json:"allowPorts,omitempty"`
+	WebServer     *frpWebServerConfig `json:"webServer,omitempty"`
+}
+
+// Native FRP accepts literal admin credentials in its protected config,
+// not a password-file option. Only the private materialization path fills
+// these fields; public resource JSON and rendered intent remain nonsecret.
+type frpWebServerConfig struct {
+	Addr     string `json:"addr"`
+	Port     uint16 `json:"port"`
+	User     string `json:"user,omitempty"`
+	Password string `json:"password,omitempty"`
 }
 
 type frpProxyConfig struct {
@@ -92,6 +103,8 @@ type frpClientConfig struct {
 	Transport     frpClientTransport `json:"transport"`
 	LoginFailExit *bool              `json:"loginFailExit,omitempty"`
 	Proxies       []frpProxyConfig   `json:"proxies"`
+	ClientID      string             `json:"clientID,omitempty"`
+	User          string             `json:"user,omitempty"`
 }
 
 func renderFRPServer(c frpServerConfig) ([]byte, error) {

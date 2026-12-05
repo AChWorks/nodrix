@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
@@ -19,10 +21,15 @@ type frpMaterialRefs struct {
 	Token, Certificate, Key, TrustedCA string
 }
 type frpNativeDefinition struct {
-	Server    *frpServerConfig
-	Client    *frpClientConfig
-	Materials frpMaterialRefs
+	Server                 *frpServerConfig
+	Client                 *frpClientConfig
+	Materials              frpMaterialRefs
+	RegistrationCredential string
 }
+
+// A reference consumed into native config rather than copied into a second
+// file. Never a path on the published instance layout.
+const frpRegistrationCredentialRef = "web_credentials"
 
 func (d frpNativeDefinition) role() (string, error) {
 	if (d.Server == nil) == (d.Client == nil) {
@@ -35,8 +42,9 @@ func (d frpNativeDefinition) role() (string, error) {
 }
 
 // Render only typed, nonsecret native configuration. Credentials are
-// individually snapshotted into the protected instance, never interpolated
-// into configuration, resource JSON or diagnostic output.
+// individually snapshotted into the protected instance. Only native FRP's
+// required admin authentication fields are filled in the private publication
+// step; the public projection and diagnostics never contain credentials.
 func (d frpNativeDefinition) render(dir string) ([]byte, map[string]string, error) {
 	role, err := d.role()
 	if err != nil {
@@ -62,6 +70,14 @@ func (d frpNativeDefinition) render(dir string) ([]byte, map[string]string, erro
 	if d.Materials.TrustedCA != "" {
 		refs["ca.crt"] = d.Materials.TrustedCA
 		tls.TrustedCAFile = filepath.Join(dir, "ca.crt")
+	}
+	if d.RegistrationCredential != "" {
+		if d.Server == nil || d.Server.WebServer == nil || d.Server.WebServer.User != "" || d.Server.WebServer.Password != "" {
+			return nil, nil, errors.New("FRP registration credentials require an explicit native listener")
+		}
+		refs[frpRegistrationCredentialRef] = d.RegistrationCredential
+	} else if d.Server != nil && d.Server.WebServer != nil {
+		return nil, nil, errors.New("FRP native registration listener requires protected credentials")
 	}
 	for _, ref := range refs {
 		if !protocol.ValidID(ref) {
@@ -93,7 +109,9 @@ func (d frpNativeDefinition) render(dir string) ([]byte, map[string]string, erro
 func frpLayout(refs map[string]string, group uint32) nativeFileLayout {
 	names := make([]string, 0, len(refs))
 	for name := range refs {
-		names = append(names, name)
+		if name != frpRegistrationCredentialRef {
+			names = append(names, name)
+		}
 	}
 	sort.Strings(names)
 	return nativeFileLayout{Config: "config.json", Materials: names, Group: &group}
@@ -113,16 +131,23 @@ func frpInstanceFiles(identity nativeInstanceIdentity, config []byte, refs map[s
 			return nil, errors.New("invalid local FRP material reference")
 		}
 		switch name {
-		case "token", "tls.key", "tls.crt", "ca.crt":
+		case "token", "tls.key", "tls.crt", "ca.crt", frpRegistrationCredentialRef:
 		default:
 			return nil, errors.New("unexpected FRP material type")
 		}
-		b, err := regularOwnedBy(filepath.Join(credentials, ref), name == "token" || name == "tls.key", uid)
+		b, err := regularOwnedBy(filepath.Join(credentials, ref), name == "token" || name == "tls.key" || name == frpRegistrationCredentialRef, uid)
 		if err != nil {
 			return nil, errors.New("local FRP material unavailable or untrusted")
 		}
 		if len(bytes.TrimSpace(b)) == 0 {
 			return nil, errors.New("empty local FRP material")
+		}
+		if name == frpRegistrationCredentialRef {
+			config, err = materializeFRPRegistration(config, b)
+			if err != nil {
+				return nil, err
+			}
+			continue
 		}
 		material[name] = b
 	}
@@ -145,10 +170,71 @@ func inspectFRPFiles(identity nativeInstanceIdentity, config []byte, dir string,
 	if err != nil || m == nil {
 		return m, err
 	}
-	if m.Config != protocol.Digest(config) {
+	var expected struct {
+		WebServer *frpWebServerConfig `json:"webServer"`
+	}
+	if json.Unmarshal(config, &expected) != nil {
+		return nil, ErrForeign
+	}
+	if expected.WebServer != nil {
+		if _, err := readFRPRegistrationConfig(*m, config, dir, uid, layout); err != nil {
+			return nil, err
+		}
+	} else if m.Config != protocol.Digest(config) {
 		return nil, ErrForeign
 	}
 	return m, nil
+}
+
+type frpWebCredentials struct {
+	User     string `json:"user"`
+	Password string `json:"password"`
+}
+
+func (c frpWebCredentials) valid() bool {
+	return c.User != "" && c.Password != "" && !strings.Contains(c.User, ":") && utf8.ValidString(c.User) && utf8.ValidString(c.Password)
+}
+
+func materializeFRPRegistration(raw, credentials []byte) ([]byte, error) {
+	var cfg frpServerConfig
+	var c frpWebCredentials
+	if json.Unmarshal(raw, &cfg) != nil || cfg.WebServer == nil || cfg.WebServer.User != "" || cfg.WebServer.Password != "" ||
+		json.Unmarshal(credentials, &c) != nil || !c.valid() {
+		return nil, errors.New("invalid protected FRP registration material")
+	}
+	cfg.WebServer.User, cfg.WebServer.Password = c.User, c.Password
+	return renderFRPServer(cfg)
+}
+
+// The original provisioner material may be gone. Verify the native config
+// against the exact owned snapshot digest AND the canonical nonsecret
+// resource projection. Never use a supplied credential to inspect old state.
+func readFRPRegistrationConfig(m nativeInstanceMarker, expected []byte, dir string, uid uint32, layout nativeFileLayout) (frpWebServerConfig, error) {
+	var empty frpWebServerConfig
+	raw, err := readNativeOwnedFile(filepath.Join(dir, layout.Config), false, uid, layout.Group)
+	if err != nil || protocol.Digest(raw) != m.Config {
+		return empty, ErrForeign
+	}
+	var cfg frpServerConfig
+	if json.Unmarshal(raw, &cfg) != nil || cfg.WebServer == nil {
+		return empty, ErrForeign
+	}
+	actual := *cfg.WebServer
+	if !(frpWebCredentials{actual.User, actual.Password}).valid() {
+		return empty, ErrForeign
+	}
+	// Exact native bytes are independently bound by the marker; ensure no
+	// additional unknown configuration survives canonical comparison.
+	canonical, err := renderFRPServer(cfg)
+	if err != nil || !bytes.Equal(canonical, raw) {
+		return empty, ErrForeign
+	}
+	cfg.WebServer.User, cfg.WebServer.Password = "", ""
+	projection, err := renderFRPServer(cfg)
+	if err != nil || !bytes.Equal(projection, expected) {
+		return empty, ErrForeign
+	}
+	return actual, nil
 }
 
 // Test and production publication use the same protected snapshot and

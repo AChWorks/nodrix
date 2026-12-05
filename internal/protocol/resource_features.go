@@ -10,7 +10,7 @@ const ResourceFeatureGREFou = "stl_gre_fou"
 // The codec features are independent of installed adapter readiness or
 // authorization. Advertise only understood shapes; echo the intersection.
 func ResourceFeatures() []string {
-	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration}
+	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration}
 }
 
 func SharedResourceFeatures(peer []string) []string {
@@ -51,10 +51,25 @@ func (c Command) RequiredResourceFeature() string {
 	return c.Resource.RequiredResourceFeature()
 }
 
+// The session protocol and ordinary command encoding are unchanged. Version
+// 2 is an explicit discriminator for the FRP registration effect shape: a
+// predecessor which drops optional native fields cannot execute a projected
+// v1 operation, even after an actual Controller rollback.
+const CommandFRPRegistrationVersion = 2
+
+func (c Command) WireVersion() int {
+	if c.Resource.FRP != nil && c.Resource.FRP.UsesRegistrationOptions() {
+		return CommandFRPRegistrationVersion
+	}
+	return Version
+}
+
 func (c Command) ResourceFeatureSupported(features []string) bool {
 	f := c.RequiredResourceFeature()
 	base := c.Resource.RequiredResourceFeature()
-	return (f == "" || slices.Contains(features, f)) && (base == "" || slices.Contains(features, base))
+	extended := c.Version == CommandFRPRegistrationVersion || c.WireVersion() == CommandFRPRegistrationVersion
+	return (f == "" || slices.Contains(features, f)) && (base == "" || slices.Contains(features, base)) &&
+		(!extended || c.Version == c.WireVersion() && slices.Contains(features, ResourceFeatureFRPRegistration))
 }
 
 // This development package shares the same activation boundary for
