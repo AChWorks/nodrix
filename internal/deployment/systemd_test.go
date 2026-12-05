@@ -87,7 +87,7 @@ func (f *systemdFixture) run(ctx context.Context, path string, args ...string) (
 		}
 		switch args[2] {
 		case "call":
-			match("--system", "--json=short", "call", managerService, "/org/freedesktop/systemd1", managerService+".Manager", "GetUnit", "s", f.unit.binding.Unit)
+			match("--system", "--json=short", "call", managerService, "/org/freedesktop/systemd1", managerService+".Manager", "LoadUnit", "s", f.unit.binding.Unit)
 			return json.Marshal(map[string]any{"type": "o", "data": []string{object}})
 		case "get-property":
 			match("--system", "--json=short", "get-property", managerService, object, managerService+".Service", "ExecStart")

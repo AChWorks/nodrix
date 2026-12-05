@@ -30,6 +30,7 @@ type localDeploymentPlan struct {
 	Preparation     deployment.ApplicationPreparation `json:"preparation"`
 	Quiesce         bool                              `json:"quiesce,omitempty"`
 	ExpectedRequest *deployment.ActivationRequest     `json:"expected_request,omitempty"`
+	OwnedUnit       *deployment.NativeUnitPlan        `json:"owned_unit,omitempty"`
 }
 
 func bindLocalDeployment(ctx context.Context, p localDeploymentPlan) (deployment.VersionStore, deployment.ActivationRuntime, deployment.ActivationRequest, error) {
@@ -37,10 +38,55 @@ func bindLocalDeployment(ctx context.Context, p localDeploymentPlan) (deployment
 	if err != nil {
 		return store, deployment.ActivationRuntime{}, deployment.ActivationRequest{}, err
 	}
+	var generation string
+	if p.OwnedUnit != nil {
+		if p.OwnedUnit.Fragment.Role != p.Binding.Role || filepath.Base(p.OwnedUnit.Fragment.Path) != p.Binding.Unit {
+			return store, deployment.ActivationRuntime{}, deployment.ActivationRequest{}, diagnostic.Known("deployment.worker.owned_unit", "conflict", errors.New("owned fragment does not match selected application role and unit"))
+		}
+		if p.Binding.Systemctl != "" && p.OwnedUnit.Systemctl != "" && p.Binding.Systemctl != p.OwnedUnit.Systemctl {
+			return store, deployment.ActivationRuntime{}, deployment.ActivationRequest{}, diagnostic.Known("deployment.worker.owned_unit", "conflict", errors.New("native manager selection differs"))
+		}
+		if p.OwnedUnit.Systemctl != "" {
+			p.Binding.Systemctl = p.OwnedUnit.Systemctl
+		} else {
+			p.OwnedUnit.Systemctl = p.Binding.Systemctl
+		}
+		status, e := store.InspectSystemdUnit(ctx, *p.OwnedUnit)
+		if e != nil {
+			return store, deployment.ActivationRuntime{}, deployment.ActivationRequest{}, e
+		}
+		generation = status.Ownership.Generation
+	}
 	runtime, err := store.BindSystemdRuntime(p.Binding, nil, nil)
 	if err != nil {
 		return store, runtime, deployment.ActivationRequest{}, err
 	}
+	if p.OwnedUnit != nil {
+		// The activation role lock also covers native ownership lifecycle.
+		// Recheck the selected ownership for every live manager observation
+		// rather than relying on the earlier scheduling-time observation.
+		original := runtime.MainPID
+		runtime.MainPID = func(ctx context.Context) (int, error) {
+			status, err := store.InspectSystemdUnit(ctx, *p.OwnedUnit)
+			if err != nil {
+				return 0, err
+			}
+			if status.Ownership.Generation != generation {
+				return 0, diagnostic.Known("deployment.worker.owned_unit", "conflict", errors.New("native ownership incarnation changed"))
+			}
+			return original(ctx)
+		}
+		selected, err := json.Marshal(struct {
+			Service    string
+			Fragment   deployment.UnitFragment
+			Generation string
+		}{runtime.Service, p.OwnedUnit.Fragment, generation})
+		if err != nil {
+			return store, runtime, deployment.ActivationRequest{}, err
+		}
+		runtime.Service = protocol.Digest(selected)
+	}
+
 	runtime, err = store.BindApplicationPreparation(ctx, runtime, p.Preparation)
 	if err != nil {
 		return store, runtime, deployment.ActivationRequest{}, err

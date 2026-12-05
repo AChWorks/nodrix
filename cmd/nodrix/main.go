@@ -595,6 +595,17 @@ func main() {
 		}
 		return
 	}
+	// Internal structured local lifecycle; the public interactive
+	// presentation will consume the same exact native contracts.
+	if len(os.Args) >= 2 && os.Args[1] == "deployment-local" {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		if err := runLocalLifecycle(ctx, os.Args[2:], os.Stdout); err != nil {
+			slog.Error("local deployment stopped", diagnostic.Describe(err).Attrs()...)
+			os.Exit(1)
+		}
+		return
+	}
 	// Internal local one-shot execution. A separately managed worker can
 	// survive the selected Agent's exit; never run an Agent self-update
 	// in the same terminating service cgroup.

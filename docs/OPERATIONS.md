@@ -217,22 +217,73 @@ arguments; process argv and real/effective UID/GID are compared privately
 using the shared native process verifier. Unknown state, changed unit,
 pending manager operation or changed process incarnation must be
 reconciled before requesting the selected stop or restart. Optional supported Controller
-configuration arguments are preserved and verified exactly. No installation,
-enablement, daemon reload or implicit adoption occurs. A systemd restart
+configuration arguments are preserved and verified exactly. The activation
+adapter itself does not install, enable, reload or implicitly adopt a unit.
+A systemd restart
 is not an atomic compare-and-restart: trusted administrators and other
 service managers must coordinate out-of-band changes. Native client paths
 can be selected or discovered; no fixed package version or automatic
 dependency installation is introduced.
 
-This is an internal R1 preparation/acquisition/selection/activation
-contract, not yet an operator installer or public update interface. Follow the
+### Local native unit lifecycle (private machine contract)
+
+The trusted local administrator can use the internal
+`nodrix deployment-local -plan PATH -action ACTION` consumer with a
+protected JSON plan. It reuses the existing version store and S2
+acquisition rather than requiring another package or update service.
+The plan selects an absolute `store` and, for native unit operations,
+`unit.fragment` with the exact absolute `path`, `identity` (SHA256 and
+bytes), and application `role` (`controller` or `agent`; omitted for
+independent engine templates). Optional `unit.systemctl` selects an
+existing compatible native client. The administrator prepares the actual
+required configuration, account, database and prerequisites independently.
+
+- `store-init` creates or verifies the selected store.
+  `artifact-observe` inspects `source`; `artifact-adopt` copies the
+  independently verified `artifact` identity into immutable storage
+  without altering its original installation. `release-resolve` selects
+  `release_request` and accepted `metadata`; `release-acquire` uses
+  `release` and ordered accepted `sources`. Existing verified bytes
+  are reused even when the original source is unavailable.
+- `unit-install` publishes the selected `unit_source` without replacing
+  an existing file. The protected ownership record retains exact bytes
+  before publication. A failed manager reload is not success; repeating
+  the selection reconciles the exact owned fragment without requiring its
+  original source. `unit-adopt` explicitly admits a matching existing
+  effective fragment without rewriting, restarting or enabling it.
+  Adoption of a file does not qualify its executable or running process.
+  `unit-status` observes ownership and native manager state;
+  `unit-effective-identity` observes the effective unit digest for an
+  independently selected binding.
+- `unit-enable`, `unit-disable` and `unit-stop` use the selected
+  application's existing `binding` (exact role, unit, configuration,
+  effective unit identity, UID/GID and optional native invocation/client
+  paths). They coordinate with activation under the existing role lock.
+  First start, update, compatible rollback and readiness remain the
+  existing `deployment-worker` operations. Set its `owned_unit` to the
+  selected unit plan to bind that operation to the current ownership
+  generation; a detached and newly adopted unit does not revive an old
+  scheduled request. An explicit migration to the stable selector remains
+  separate from admitting an existing fragment.
+- `unit-detach` relinquishes ownership without stopping or changing the
+  unit. `unit-remove` removes only the exact owned stopped/non-enabled
+  fragment after native readback. A shared template's actual active or
+  enabled instances must be reconciled independently; foreign instances
+  are not removed. Removal intent is durable before file deletion. A lost
+  reload/readback retains the pending removal rather than reinstalling
+  the fragment. Removal preserves configuration, databases, recovery
+  material, version artifacts, accounts, packages, drop-ins and sibling
+  services. A newly visible unmanaged fallback is reported, not removed.
+  Engine instance operations continue through the existing native adapters.
+
+These machine actions are not a new remote effect endpoint or final
+public installer/UI. No mandatory private signing key, forced upgrade,
+additional package or automatic account setup is introduced. Follow the
 [S2 distribution and prerequisite reuse contract](ARCHITECTURE.md#7-installation-version-negotiation-and-supply-chain).
-No product signing-key enrollment or expiry gate is required. Published
-release/source configuration and installed restricted-origin acquisition,
-actual installed service-manager activation, installed application-specific
-preflight/reconnect, privileged installed self-update, recovery, and independent
-Controller/Agent/engine lifecycle still need qualification.
-See the
+Published release/source configuration, actual installed restricted-origin
+acquisition, installed application-specific preflight/reconnect, privileged
+self-update/recovery, migration of noncanonical existing applications and
+independent engine artifact update still need qualification. See the
 [artifact lifecycle process fixture](../validation/stage-b/README.md).
 
 ## STL public provider integration (R1 development contract)

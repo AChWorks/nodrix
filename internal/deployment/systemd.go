@@ -173,8 +173,11 @@ func decodeBusValue(raw []byte) (busValue, error) {
 }
 
 func (s systemdService) verifyExecStart(ctx context.Context) error {
+	// Inactive units may be garbage-collected after a successful show.
+	// LoadUnit obtains the selected existing object's identity without
+	// starting it; GetUnit alone can fail for a perfectly valid stopped unit.
 	raw, err := s.run(ctx, s.binding.Busctl, "--system", "--json=short", "call", managerService,
-		"/org/freedesktop/systemd1", managerService+".Manager", "GetUnit", "s", s.binding.Unit)
+		"/org/freedesktop/systemd1", managerService+".Manager", "LoadUnit", "s", s.binding.Unit)
 	if err != nil {
 		return diagnostic.Wrap("deployment.systemd_unit_object", err)
 	}
@@ -219,23 +222,7 @@ func (s systemdService) properties(ctx context.Context) (map[string]string, erro
 	if err != nil {
 		return nil, diagnostic.Wrap("deployment.systemd_show", err)
 	}
-	out := map[string]string{}
-	for _, line := range strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n") {
-		k, v, ok := strings.Cut(line, "=")
-		if !ok || k == "" {
-			return nil, activationError("systemd_show", "unknown", "native service property response incomplete")
-		}
-		if _, duplicate := out[k]; duplicate {
-			return nil, activationError("systemd_show", "unknown", "ambiguous native service property response")
-		}
-		out[k] = v
-	}
-	for _, k := range strings.Split(serviceProperties, ",") {
-		if _, ok := out[k]; !ok {
-			return nil, activationError("systemd_show", "unknown", "required native service property unavailable")
-		}
-	}
-	return out, nil
+	return parseNativeProperties(raw, serviceProperties)
 }
 
 func numericID(s string) (uint32, error) {

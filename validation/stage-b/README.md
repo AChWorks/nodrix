@@ -94,6 +94,35 @@ invocation/credential checks are not mocked. The prepared-state replay
 tests cover interruption before/after selector publication, stopped
 predecessor and retained backup revalidation, changed process/boot,
 already-running target and observation-only restart-intent replay.
+The native unit lifecycle tests use real private filesystem transactions
+and a fixture manager to verify no-replace install, explicit adoption,
+ownership generation and detach, interrupted publication/reload/removal,
+exact stopped/non-enabled checks, actual template consumer selection,
+foreign fragment preservation, role-lock contention and source-independent
+recovery. `TestLocalLifecycleReusesVerifiedArtifact` also exercises the
+private JSON command through store initialization, artifact adoption and
+release reuse, and rejects unselected operations and unknown input fields.
+These do not qualify installed systemd execution by themselves.
+For a separate authorized root systemd qualification **inside the
+dedicated test guest only**, run the explicit native lifecycle fixture
+with two verified distinct compatible Linux builds:
+
+```sh
+NODRIX_TEST_NATIVE_SYSTEMD=1 python3 -B validation/stage-b/native-unit-lifecycle.py \
+    --candidate "$CANDIDATE_NODRIX" --candidate-sha256 "$CANDIDATE_SHA256" \
+    --baseline "$BASELINE_NODRIX" --baseline-sha256 "$BASELINE_SHA256" \
+    --preserve-service nodrix-agent.service
+```
+
+The fixture provisions only a newly named local-only Agent/unit and
+private store under /opt, checks exact artifact and sibling process
+identity, first start, enablement, detach/re-adoption without restart,
+independent native worker update with preserved backup, and selected
+unit removal without deleting the journal. It prints the private
+fixture locator; retain that state and any failed unit/worker evidence
+until an exact readback proves the fixture has stopped. This is not
+installed Controller, real engine, remote enrollment/reconnect or
+reboot acceptance.
 The private worker tests verify exact immutable worker selection,
 durable plan publication, changed plan/binding rejection, manager job
 identity and uncertain submission. An optional test uses a real existing
