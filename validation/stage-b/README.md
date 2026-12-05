@@ -152,6 +152,21 @@ denial. Neither mode claims complete release verification, automated
 self-update, installed systemd activation or independent physical nodes.
 Exact candidate/environment evidence belongs to active R1 execution.
 
+**Published STL provider read contract.** Run the focused engine tests for
+exact mode/schema discovery, selected public intent and optional guarded
+ensure/remove argument/no-effect evidence. For actual released-artifact
+read qualification, independently verify the selected published executable
+and set `NODRIX_TEST_STL_PROVIDER_BINARY` and
+`NODRIX_TEST_STL_PROVIDER_DIGEST` (SHA256). Optionally select a verified
+pre-contract artifact with `NODRIX_TEST_STL_LEGACY_PROVIDER_BINARY` and
+`NODRIX_TEST_STL_LEGACY_PROVIDER_DIGEST`. Run
+`go test -v -count=1 -run '^TestReleasedSTLProviderCapabilities$' ./internal/engine`.
+The private fixture invokes static capabilities only, without State/native
+effects. It does not relax production root-owned artifact verification,
+prove installed pairing/ownership, or qualify actual routed traffic. An
+old provider's unavailable capability response remains unknown, not a new
+minimum-version gate. Retain exact release and qualification evidence in R1.
+
 **Typed-route Agent persisted-state downgrade regression.** Run
 `go test -count=1 -run '^TestTypedSQLite' ./internal/agent` for the transactional
 marker, interrupted pending admission, exact restart receipt, independent writer

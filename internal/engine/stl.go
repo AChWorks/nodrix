@@ -17,32 +17,40 @@ import (
 type STL struct{ Binary, IP, Digest string }
 type stlLink struct {
 	ID, Backend, Encapsulation string
-	ThroughputRevision         string `json:"throughput_revision,omitempty"`
-	ThroughputInterface        string `json:"throughput_interface,omitempty"`
-	Local                      string `json:"local_address"`
-	Peer                       string `json:"peer_address"`
+	ProviderIdentity           stlProviderIdentity `json:"provider_identity,omitempty"`
+	DesiredLifecycle           string              `json:"desired_lifecycle,omitempty"`
+	ThroughputRevision         string              `json:"throughput_revision,omitempty"`
+	ThroughputInterface        string              `json:"throughput_interface,omitempty"`
+	Local                      string              `json:"local_address"`
+	Peer                       string              `json:"peer_address"`
 }
 type stlResult struct {
-	ReportSHA256     string          `json:"-"`
-	Backend          string          `json:"backend"`
-	DiagnosticState  json.RawMessage `json:"state"`
-	MTUDiagnosis     json.RawMessage `json:"mtu"`
-	QualityDiagnosis json.RawMessage `json:"quality"`
-	Schema           int             `json:"schema_version"`
-	Links            []stlLink       `json:"links"`
-	Link             stlLink         `json:"link"`
-	Verified         bool            `json:"interface_verified"`
-	Changed          bool            `json:"changed"`
-	Removed          bool            `json:"removed"`
-	ID               string          `json:"link_id"`
-	Operation        string          `json:"operation"`
+	MachineDecoded         bool            `json:"-"`
+	Outcome                string          `json:"outcome"`
+	ReconciliationRequired bool            `json:"reconciliation_required"`
+	PartialResult          json.RawMessage `json:"partial_result"`
+	ReportSHA256           string          `json:"-"`
+	Backend                string          `json:"backend"`
+	DiagnosticState        json.RawMessage `json:"state"`
+	MTUDiagnosis           json.RawMessage `json:"mtu"`
+	QualityDiagnosis       json.RawMessage `json:"quality"`
+	Schema                 int             `json:"schema_version"`
+	Links                  []stlLink       `json:"links"`
+	Link                   stlLink         `json:"link"`
+	Verified               bool            `json:"interface_verified"`
+	Changed                bool            `json:"changed"`
+	Removed                bool            `json:"removed"`
+	ID                     string          `json:"link_id"`
+	Operation              string          `json:"operation"`
 	// STL status supplies native identity, not trustworthy counter availability.
 	// Legacy producers can serialize missing kernel counters as zeros.
 	Gre   stlNativeStatus `json:"gre_state"`
 	IPIP  stlNativeStatus `json:"ipip_state"`
 	Error struct {
-		Code   string `json:"code"`
-		Reason string `json:"reason_code"`
+		Code     string                `json:"code"`
+		Reason   string                `json:"reason_code"`
+		ObjectID string                `json:"object_id"`
+		Evidence *stlOperationEvidence `json:"evidence"`
 	} `json:"error"`
 }
 
@@ -58,6 +66,7 @@ func (s STL) call(ctx context.Context, input []byte, args ...string) (stlResult,
 	cmd.Stdin = bytes.NewReader(input)
 	out, e := cmd.Output()
 	decode := json.Unmarshal(out, &r)
+	r.MachineDecoded = decode == nil
 	r.ReportSHA256 = protocol.Digest(out)
 	if e != nil {
 		// STL promises redacted machine error fields. Keep stage/code; don't
@@ -209,6 +218,12 @@ func nativeLinkObservation(status stlResult, k *kernelLink, v protocol.Resource,
 	return o
 }
 func (s STL) Ensure(ctx context.Context, v protocol.Resource) error {
+	return s.EnsureSelected(ctx, v, nil)
+}
+
+// EnsureSelected uses an explicitly selected optional provider guard.
+// Existing Adapter.Ensure remains compatible with legacy producers.
+func (s STL) EnsureSelected(ctx context.Context, v protocol.Resource, p *STLSavedPrecondition) error {
 	l := v.Link
 	backend, encapsulation := l.STLNativeMode()
 	link := map[string]any{"id": v.Instance, "backend": backend, "encapsulation": encapsulation, "underlay": map[string]string{"local": l.UnderlayLocal, "peer": l.UnderlayPeer}, "addresses": map[string]string{"local": l.Local, "peer": l.Peer}}
@@ -228,7 +243,7 @@ func (s STL) Ensure(ctx context.Context, v protocol.Resource) error {
 	if e != nil {
 		return e
 	}
-	r, e := s.call(ctx, raw, "link", "ensure", "--stdin")
+	r, e := s.callSelected(ctx, raw, v.Instance, "ensure", p, "link", "ensure", "--stdin")
 	if e != nil {
 		return e
 	}
@@ -258,6 +273,11 @@ func preflightRoutes(raw []byte) error {
 }
 
 func (s STL) Remove(ctx context.Context, v protocol.Resource) error {
+	return s.RemoveSelected(ctx, v, nil)
+}
+
+// RemoveSelected retains all existing local route/dependency preflight.
+func (s STL) RemoveSelected(ctx context.Context, v protocol.Resource, p *STLSavedPrecondition) error {
 	links, e := s.kernel(ctx, false)
 	if e != nil {
 		return NoEffect(e)
@@ -283,7 +303,7 @@ func (s STL) Remove(ctx context.Context, v protocol.Resource) error {
 			}
 		}
 	}
-	r, e := s.call(ctx, nil, "link", "remove", v.Instance, "--confirm", v.Instance)
+	r, e := s.callSelected(ctx, nil, v.Instance, "remove", p, "link", "remove", v.Instance, "--confirm", v.Instance)
 	if e != nil {
 		return e
 	}

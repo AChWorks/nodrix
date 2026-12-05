@@ -263,6 +263,18 @@ func (s STL) observeCapabilities(ctx context.Context) AdapterCapability {
 			err = errors.New("missing STL link list")
 		}
 		report.Checks = append(report.Checks, observedCheck(ctx, "stl_machine_list", err))
+		// Optional public provider discovery; legacy machine-list/engine
+		// operation remains available even if this contract is unknown.
+		provider, err := s.providerCapabilities(ctx)
+		report.Checks = append(report.Checks, observedCheck(ctx, "stl_provider_contract", err))
+		if err == nil {
+			state := "not_advertised"
+			if provider.routedWireGuard() {
+				state = "advertised"
+			}
+			report.Checks = append(report.Checks, CapabilityCheck{Name: "stl_provider_routed_wireguard", State: "observed", Reason: state})
+		}
+
 	} else {
 		reason := "artifact_unverified"
 		if ctx.Err() != nil {

@@ -297,6 +297,11 @@ func TestInstalledAdapterCapabilities(t *testing.T) {
 	}
 	for _, v := range out {
 		for _, c := range v.Checks {
+			if c.Name == "stl_provider_contract" && os.Getenv("NODRIX_TEST_STL_PROVIDER_CONTRACT") != "1" {
+				// Old compatible installations may not advertise the new
+				// optional contract; do not force an upgrade.
+				continue
+			}
 			if c.State != "observed" {
 				t.Fatalf("%s check %+v", v.Adapter, c)
 			}

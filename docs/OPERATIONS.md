@@ -216,6 +216,36 @@ Controller/Agent/engine lifecycle still need qualification.
 See the
 [artifact lifecycle process fixture](../validation/stage-b/README.md).
 
+## STL public provider integration (R1 development contract)
+
+The [released STL provider contract](https://github.com/ach1992/simple-tun-link/blob/v0.1.41/docs/CLI.md#versioned-external-provider-contract)
+is available from Stable v0.1.41; this is feature availability, not a
+mandatory fleet upgrade. Discover the selected verified executable's static
+capabilities and exact supported mode/schema. A failed/unknown optional
+discovery does not invalidate the existing compatible GRE/IPIP/FOU path.
+The capability report distinguishes an advertised native routed WireGuard
+creator v3 / Quick Link v5 from implemented NODRIX modes and operational
+readiness. Saved intent is decoded from the selected public JSON response,
+including committed/pending/retained/absent evidence and nonsecret provider
+incarnation/revision; it is not a live interface observation or authority.
+
+The existing native ensure/remove adapter has an optional explicitly
+selected provider precondition; an omitted guard keeps the ordinary legacy
+operation. A selected guard is never silently dropped if not advertised.
+Only exact scoped typed preflight conflict evidence with no host mutation,
+State commit, credential provision or partial result is classified as no
+effect. It still requires caller reconciliation before a new operation.
+This internal boundary is not yet wired to central managed operation
+selection or a public UI. Native WireGuard protected creation/import/resume,
+exact current saved/native adoption, routed prefix/FIB qualification and
+installed bidirectional/asymmetric traffic remain R1 acceptance. Never
+read private STL State, regenerate a lost handoff, change AllowedIPs behind
+STL or infer peer reachability from saved intent. The existing independent
+engine and logical-address ownership model remains authoritative.
+Use the [upstream compatibility contract](https://github.com/ach1992/simple-tun-link/blob/v0.1.41/docs/INSTALL.md#current-state-compatibility-and-rollback):
+compatible v11 reads are not a mutation; once successful publication writes
+State v12, do not strip State fields or use incompatible old readers.
+
 ## FRP managed native endpoints (R1 development contract)
 
 FRP uses the existing Agent registry, operation journal, controller queue and
