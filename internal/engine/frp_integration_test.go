@@ -264,22 +264,47 @@ func TestFRPReleaseLoopback(t *testing.T) {
 	verifyNativeForwardingEcho(t, ctx, "FRP reconnect", "4", ent.String(), payload)
 	stopReconnected()
 	waitListeners(controlClaims, proxyClaims)
-	// The same trusted certificate but a wrong name must fail before
-	// proxy registration, despite possession of the correct token.
-	wrong := cli
-	wrong.Transport.TLS.ServerName = "wrong.test.invalid"
+	// Bracket the invalid-name attempt with the exact same native config
+	// and correct name, holding the server, token and login behavior fixed.
+	// Some FRP releases obscure TLS errors as a mux session shutdown;
+	// distinguish that diagnostic from an explicit x509 error and require
+	// successful payload controls on either side (never accept exit alone).
 	exit := true
-	wrong.LoginFailExit = &exit
+	control := cli
+	control.LoginFailExit = &exit
+	raw, err = renderFRPClient(control)
+	controlPath := config("tls-control", clientBin, raw, err)
+	checkControl := func(name string) {
+		t.Helper()
+		_, stop := start(name, clientBin, controlPath)
+		defer stop()
+		waitListeners(allClaims, nil)
+		verifyNativeForwardingEcho(t, ctx, "FRP TLS control", "4", ent.String(), payload)
+		stop()
+		waitListeners(controlClaims, proxyClaims)
+	}
+	checkControl("tls-control-before")
+	wrong := control
+	wrong.Transport.TLS.ServerName = "wrong.test.invalid"
 	raw, err = renderFRPClient(wrong)
 	wrongPath := config("wrong-name", clientBin, raw, err)
-	// Native error text is checked locally, never printed.
-	wrongCmd := exec.CommandContext(ctx, clientBin, "-c", wrongPath)
-	out, e = wrongCmd.CombinedOutput()
-	if e == nil || !bytes.Contains(out, []byte("x509:")) || ctx.Err() != nil {
-		t.Fatalf("wrong TLS identity did not produce a certificate verification failure: %v; refused=%t reset=%t EOF=%t timeout=%t", e, bytes.Contains(out, []byte("connection refused")), bytes.Contains(out, []byte("connection reset")), bytes.Contains(out, []byte("EOF")), bytes.Contains(out, []byte("timeout")))
+	for attempt := 0; attempt < 2; attempt++ {
+		// Native error text is checked locally, never printed.
+		wrongCmd := exec.CommandContext(ctx, clientBin, "-c", wrongPath)
+		out, e = wrongCmd.CombinedOutput()
+		explicit := bytes.Contains(out, []byte("x509:"))
+		muxShutdown := bytes.Contains(out, []byte("login to the server failed: session shutdown."))
+		if e == nil || (!explicit && !muxShutdown) || ctx.Err() != nil {
+			t.Fatalf("wrong TLS identity not rejected with expected native diagnostic: %v; refused=%t reset=%t EOF=%t timeout=%t", e, bytes.Contains(out, []byte("connection refused")), bytes.Contains(out, []byte("connection reset")), bytes.Contains(out, []byte("EOF")), bytes.Contains(out, []byte("timeout")))
+		}
+		waitListeners(controlClaims, proxyClaims)
+		checkControl("tls-control-after-" + strconv.Itoa(attempt))
+		if explicit {
+			t.Log("wrong TLS identity rejected with explicit x509 diagnostic and successful control")
+		} else {
+			t.Log("wrong TLS identity rejected in controlled native comparison; mux masks certificate-specific diagnostic")
+		}
 	}
-	t.Log("wrong TLS identity rejected by native client")
-	waitListeners(controlClaims, proxyClaims)
 	wrong = cli
 	wrong.Auth = frpFileAuth(write("wrong-token", []byte("not-the-fixture-token")))
 	wrong.LoginFailExit = &exit
