@@ -28,6 +28,44 @@ states and historical evidence are not live reachability, a traffic-rate
 measurement, or a claim of complete native adapter capability. Dashboard counts
 are retained inventory and job states, not a live network-health score.
 
+## Alternate authenticated management paths
+
+An Agent uses the existing canonical `controller_url` and TLS
+configuration. Optionally set `controller_alternate_addresses` to an
+ordered list of reachable TCP `host:port` destinations (IPv6 uses
+brackets). For example, a node with its usual direct path and two
+operator-provisioned transparent TLS forwarding paths can select:
+
+```json
+{
+  "controller_url": "https://controller.example.invalid:7443",
+  "controller_alternate_addresses": ["relay-a.example.invalid:17443", "[2001:db8::20]:17443"]
+}
+```
+
+These are transport locators for the same logical Controller, **not**
+additional Controllers or trusted TLS terminators. Keep the original
+HTTPS authority, server name (including an explicitly configured
+`tls.server_name`), CA/client certificate and selected writer key
+unchanged. A relay forwards TCP/TLS end to end; NODRIX does not provision
+it, send it plaintext credentials, change host routing or require any
+relay product. Omit the list for existing direct-only behavior.
+
+When a transport attempt fails, the next read-only session query may use
+an alternate. Each route uses the existing request budget and independent
+connection pool. Successful sessions must still match the node, epoch,
+protocol and writer generation. An authenticated HTTP denial or mismatched
+session is not bypassed by trying another route. A working path stays
+selected while it works; restart with the desired configuration for
+explicit reselection. Path index zero is primary; higher indices are the
+configured list in order. If a join, poll or receipt response is lost, no
+cross-route inline replay is performed; the next authenticated management
+cycle reconciles the existing enrollment, durable jobs and outbox. A total
+partition leaves local authority and the data plane independent. This is
+transport failover, not Controller replacement or automatic path ranking.
+An older Agent that lacks this configuration field requires its compatible
+configuration for an explicit rollback; no existing node needs to upgrade.
+
 ## Engine discovery
 
 Open **Nodes → selected node → Engine capabilities** for recorded native

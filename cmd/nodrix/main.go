@@ -97,26 +97,27 @@ type frpConfig struct {
 }
 
 type agentConfig struct {
-	Node             string               `json:"node"`
-	Epoch            string               `json:"epoch"`
-	Journal          string               `json:"journal"`
-	Socket           string               `json:"socket"`
-	ControllerURL    string               `json:"controller_url"`
-	TLS              tlsFiles             `json:"tls"`
-	JoinFile         string               `json:"join_file"`
-	GrantFile        string               `json:"grant_file"`
-	RequestBytes     int64                `json:"request_bytes"`
-	RequestTimeout   duration             `json:"request_timeout"`
-	PollInterval     duration             `json:"poll_interval"`
-	EffectTimeout    duration             `json:"effect_timeout"`
-	Parallelism      int                  `json:"parallelism"`
-	STL              *engine.STL          `json:"stl"`
-	RouteBindings    bool                 `json:"route_bindings"`
-	LogicalAddressIP string               `json:"logical_address_ip"`
-	Backhaul         *nativeServiceConfig `json:"backhaul"`
-	FRP              *frpConfig           `json:"frp,omitempty"`
-	PathWorkload     *engine.PathRunner   `json:"path_workload,omitempty"`
-	Telemetry        json.RawMessage      `json:"telemetry,omitempty"`
+	Node                         string               `json:"node"`
+	Epoch                        string               `json:"epoch"`
+	Journal                      string               `json:"journal"`
+	Socket                       string               `json:"socket"`
+	ControllerURL                string               `json:"controller_url"`
+	ControllerAlternateAddresses []string             `json:"controller_alternate_addresses,omitempty"`
+	TLS                          tlsFiles             `json:"tls"`
+	JoinFile                     string               `json:"join_file"`
+	GrantFile                    string               `json:"grant_file"`
+	RequestBytes                 int64                `json:"request_bytes"`
+	RequestTimeout               duration             `json:"request_timeout"`
+	PollInterval                 duration             `json:"poll_interval"`
+	EffectTimeout                duration             `json:"effect_timeout"`
+	Parallelism                  int                  `json:"parallelism"`
+	STL                          *engine.STL          `json:"stl"`
+	RouteBindings                bool                 `json:"route_bindings"`
+	LogicalAddressIP             string               `json:"logical_address_ip"`
+	Backhaul                     *nativeServiceConfig `json:"backhaul"`
+	FRP                          *frpConfig           `json:"frp,omitempty"`
+	PathWorkload                 *engine.PathRunner   `json:"path_workload,omitempty"`
+	Telemetry                    json.RawMessage      `json:"telemetry,omitempty"`
 }
 
 func openConfig(path string) (*os.File, error) {
@@ -495,7 +496,7 @@ func runAgent(ctx context.Context, path string) error {
 			if c.PathWorkload != nil {
 				pathRunner = *c.PathWorkload
 			}
-			syncer, syncErr := agent.NewSyncer(j, agent.SyncConfig{PathRunner: pathRunner, URL: c.ControllerURL, JoinFile: c.JoinFile, TLS: t, RequestTimeout: time.Duration(c.RequestTimeout), PollInterval: time.Duration(c.PollInterval), EffectTimeout: time.Duration(c.EffectTimeout), Parallelism: c.Parallelism})
+			syncer, syncErr := agent.NewSyncer(j, agent.SyncConfig{PathRunner: pathRunner, URL: c.ControllerURL, AlternateAddresses: c.ControllerAlternateAddresses, JoinFile: c.JoinFile, TLS: t, RequestTimeout: time.Duration(c.RequestTimeout), PollInterval: time.Duration(c.PollInterval), EffectTimeout: time.Duration(c.EffectTimeout), Parallelism: c.Parallelism})
 			if syncErr == nil {
 				syncWorker = syncer.Run
 				telemetrySync = syncer

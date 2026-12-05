@@ -254,6 +254,9 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 
 	t.Log("real PostgreSQL + SQLite + mTLS: generation-bound one-use enrollment, evidence-backed receipt, uncertain-effect reconciliation, idempotent effect, stale queued effect rejected, authority reconciliation, revoked node denied")
 
+	t.Run("alternate_management_paths", func(t *testing.T) {
+		testAlternateManagementPaths(t, ctx, s, pool, serverCert, issue(t, 101, x509.ExtKeyUsageClientAuth))
+	})
 	t.Run("multi_node_fault_matrix", func(t *testing.T) {
 		testMultiNodeFaultMatrix(t, ctx, s, server.URL, pool, now, issue, serverCert, caDER)
 	})

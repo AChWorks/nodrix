@@ -24,15 +24,21 @@ import (
 
 type SyncConfig struct {
 	URL, JoinFile                               string
+	AlternateAddresses                          []string
 	RequestTimeout, PollInterval, EffectTimeout time.Duration
 	Parallelism                                 int
 	TLS                                         *tls.Config
 	PathRunner                                  engine.PathRunner
 }
 type Syncer struct {
-	j      *Journal
-	c      SyncConfig
-	client *http.Client
+	j                *Journal
+	c                SyncConfig
+	client           *http.Client
+	alternateClients []*http.Client
+	// Only the management cycle writes preferredRoute. Concurrent optional
+	// requests snapshot the authenticated route and never select a route.
+	preferredRoute int
+	activeRoute    atomic.Int64
 	// An unbuffered opportunity is offered only after a successful
 	// management cycle; absent/busy telemetry never delays the cycle.
 	telemetryReady   chan struct{}
@@ -95,7 +101,11 @@ func NewSyncer(j *Journal, c SyncConfig) (*Syncer, error) {
 			return nil
 		}
 	}
-	return &Syncer{j: j, c: c, client: &http.Client{Transport: tr, Timeout: c.RequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, telemetryReady: make(chan struct{}), catalogReady: make(chan probeCatalogTicket, 1)}, nil
+	alternates, err := alternateManagementClients(tr, c.AlternateAddresses, c.RequestTimeout)
+	if err != nil {
+		return nil, err
+	}
+	return &Syncer{j: j, c: c, client: managementClient(tr, c.RequestTimeout), alternateClients: alternates, telemetryReady: make(chan struct{}), catalogReady: make(chan probeCatalogTicket, 1)}, nil
 }
 
 type httpStatus int
@@ -157,6 +167,10 @@ func (s *Syncer) request(ctx context.Context, method, path string, in, out any) 
 // across HTTP or makes management wait. An admitted request may finish
 // independently when the next management cycle starts.
 func (s *Syncer) requestAdmitted(ctx context.Context, method, path string, in, out any, admit func() bool) error {
+	return s.requestVia(ctx, s.managementClientAt(int(s.activeRoute.Load())), method, path, in, out, admit)
+}
+
+func (s *Syncer) requestVia(ctx context.Context, client *http.Client, method, path string, in, out any, admit func() bool) error {
 	var body io.Reader
 	if in != nil {
 		b, e := json.Marshal(in)
@@ -178,11 +192,11 @@ func (s *Syncer) requestAdmitted(ctx context.Context, method, path string, in, o
 	if admit != nil && !admit() {
 		return errTelemetryPaused
 	}
-	resp, e := s.client.Do(req)
+	resp, e := client.Do(req)
 	if e != nil {
 		// A verified HTTPS Controller URL carries no credentials/query.
 		// Preserve the transport cause and identify the operation path.
-		return diagnostic.Wrap("controller."+method+" "+path+".transport", e)
+		return &managementTransportFailure{diagnostic.Wrap("controller."+method+" "+path+".transport", e)}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -193,30 +207,40 @@ func (s *Syncer) requestAdmitted(ctx context.Context, method, path string, in, o
 		return &controllerHTTPError{Method: method, Path: path, Status: httpStatus(resp.StatusCode), RequestID: id}
 	}
 	if out != nil {
-		return diagnostic.Wrap("controller."+method+" "+path+".decode_response", json.NewDecoder(resp.Body).Decode(out))
+		err := json.NewDecoder(resp.Body).Decode(out)
+		if interruptedResponse(err) {
+			return &managementTransportFailure{diagnostic.Wrap("controller."+method+" "+path+".decode_response", err)}
+		}
+		return diagnostic.Wrap("controller."+method+" "+path+".decode_response", err)
 	}
 	_, e = io.Copy(io.Discard, resp.Body)
-	return diagnostic.Wrap("controller."+method+" "+path+".read_response", e)
-}
-func (s *Syncer) session(ctx context.Context) error {
-	var v protocol.JoinResult
-	e := s.request(ctx, "GET", "/v1/session", nil, &v)
-	if errors.Is(e, httpStatus(403)) && s.c.JoinFile != "" {
-		secret, e2 := os.ReadFile(s.c.JoinFile)
-		if e2 != nil {
-			return diagnostic.Wrap("controller.join.read_credential", e2)
-		}
-		e = s.request(ctx, "POST", "/v1/join", protocol.Join{Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch, WriterGeneration: s.j.writerGeneration, Secret: strings.TrimSpace(string(secret))}, &v)
-		if e != nil {
-			return e
-		}
-	}
 	if e != nil {
-		return e
+		return &managementTransportFailure{diagnostic.Wrap("controller."+method+" "+path+".read_response", e)}
 	}
+	return nil
+}
+func (s *Syncer) joinVia(ctx context.Context, client *http.Client, v *protocol.JoinResult) error {
+	secret, err := os.ReadFile(s.c.JoinFile)
+	if err != nil {
+		return diagnostic.Wrap("controller.join.read_credential", err)
+	}
+	return s.requestVia(ctx, client, "POST", "/v1/join", protocol.Join{Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch, WriterGeneration: s.j.writerGeneration, Secret: strings.TrimSpace(string(secret))}, v, nil)
+}
+func (s *Syncer) verifySession(v protocol.JoinResult) error {
 	if v.Version != protocol.Version || v.Node != s.j.node || v.Epoch != s.j.epoch || v.WriterGeneration != s.j.writerGeneration {
 		return diagnostic.Known("controller.session.verify_identity", "identity_mismatch", errors.New("controller/node identity or protocol mismatch"))
 	}
+	return nil
+}
+func (s *Syncer) reportManagementPath(ctx context.Context, index int) {
+	slog.InfoContext(ctx, "authenticated management path selected", "node", s.j.node, "path_index", index, "primary", index == 0)
+}
+func (s *Syncer) session(ctx context.Context) error {
+	v, e := s.managementSession(ctx)
+	if e != nil {
+		return e
+	}
+
 	s.peerProbeControl = v.ProbeControl
 	s.peerProbeCatalog = v.ProbeCatalog
 	s.peerLinkDiagnosis = v.LinkDiagnosis
@@ -296,11 +320,18 @@ func (s *Syncer) flush(ctx context.Context) error {
 	s.measurementReceiptDeferred = deferred
 	return nil
 }
-func (s *Syncer) cycle(ctx context.Context) error {
+func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 	s.catalogTicket = probeCatalogTicket{}
 	if e := s.session(ctx); e != nil {
 		return e
 	}
+	// On an interrupted write or poll, select a candidate at the next
+	// authenticated session. Do not replay within this failed cycle.
+	defer func() {
+		if managementPathFailure(resultErr) && s.routeCount() > 1 && ctx.Err() == nil {
+			s.preferredRoute = (int(s.activeRoute.Load()) + 1) % s.routeCount()
+		}
+	}()
 	if e := s.flush(ctx); e != nil {
 		return e
 	}
@@ -456,7 +487,7 @@ func (s *Syncer) scheduledCycle(ctx context.Context) error {
 
 func (s *Syncer) Run(ctx context.Context) {
 	defer s.stopMeasurements()
-	defer s.client.CloseIdleConnections()
+	defer s.closeManagementClients()
 	defer s.telemetryAllowed.Store(false)
 	catalogCtx, stopCatalog := context.WithCancel(ctx)
 	catalogDone := make(chan struct{})
