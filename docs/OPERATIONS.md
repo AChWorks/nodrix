@@ -120,7 +120,7 @@ This is an internal R1 preparation/selection contract, not yet an operator
 installer or public update interface. Follow the
 [S2 distribution and prerequisite reuse contract](ARCHITECTURE.md#7-installation-version-negotiation-and-supply-chain).
 No product signing-key enrollment or expiry gate is required. Official,
-mirror/offline acquisition, host-level activation and recovery, and
+mirror/local acquisition with international origins unavailable but other Internet sources usable, host-level activation and recovery, and
 independent Controller/Agent/engine lifecycle still need installed acceptance.
 See the
 [artifact lifecycle process fixture](../validation/stage-b/README.md).

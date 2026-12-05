@@ -77,8 +77,10 @@ and supporting members; publication does not install or activate them. An
 unprivileged acquisition can be verified again into a new privately owned
 stage before a privileged consumer uses it. A digest from the same mutable
 source does not establish provenance. Follow the selected S2 release
-verification contract; official, mirror and offline installer acceptance
-remain separate from this byte-verification fixture.
+verification contract; installer acceptance under restricted international/origin
+reachability (reachable accepted mirror or package source, and local artifact
+fallback) remains separate from this byte-verification fixture. A complete
+air-gap dependency bundle is not a required acceptance scenario.
 
 Exercise the actual preparation and running-executable observer with a
 previously verified distinct clean NODRIX build:
