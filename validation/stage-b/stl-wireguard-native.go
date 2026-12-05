@@ -15,7 +15,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -65,6 +64,16 @@ func (l lab) execute(id, action string, v protocol.Resource, expected string) er
 	}
 	return nil
 }
+
+// Compare the persisted public protocol representation, including the
+// selected incarnation. JSON omitempty makes nil and empty prefix slices
+// equivalent for default v3 pairing; native readback remains mandatory.
+func samePublicResource(a, b protocol.Resource) bool {
+	x, xe := json.Marshal(a)
+	y, ye := json.Marshal(b)
+	return xe == nil && ye == nil && bytes.Equal(x, y)
+}
+
 func (l lab) saved(id string) (protocol.Resource, error) {
 	raw, err := os.ReadFile(l.path(id + ".json"))
 	if err != nil {
@@ -114,7 +123,7 @@ func (l lab) create() error {
 		// A lost sender acknowledgement must be recovered using the same
 		// original handoff, not a second key-generation operation.
 		again, err := l.stl.ResumeWireGuard(l.ctx, path, p)
-		if err != nil || !reflect.DeepEqual(v, again) {
+		if err != nil || !samePublicResource(v, again) {
 			return errors.Join(err, errors.New("sender exact resume changed public identity"))
 		}
 		other := l.path(id + ".duplicate")
@@ -152,7 +161,7 @@ func (l lab) recipient() error {
 			return err
 		}
 		again, err := l.stl.ImportWireGuard(l.ctx, path, p)
-		if err != nil || !reflect.DeepEqual(v, again) {
+		if err != nil || !samePublicResource(v, again) {
 			return errors.Join(err, errors.New("exact recipient replay changed public identity"))
 		}
 		if err = l.save(v); err != nil {
@@ -318,7 +327,7 @@ func (l lab) repair() error {
 		return err
 	}
 	after, err := l.stl.ReadWireGuardResource(l.ctx, routedID)
-	if err != nil || !reflect.DeepEqual(v, after) {
+	if err != nil || !samePublicResource(v, after) {
 		return errors.Join(err, errors.New("repaired public identity differs"))
 	}
 	if err = l.execute("repair-route-restore", "ensure", l.route("wg"), "verified"); err != nil {
@@ -349,7 +358,7 @@ func (l lab) cleanup() error {
 		return err
 	}
 	current, err := l.stl.ReadWireGuardResource(l.ctx, defaultID)
-	if err != nil || !reflect.DeepEqual(parallel, current) {
+	if err != nil || !samePublicResource(parallel, current) {
 		return errors.Join(err, errors.New("parallel default WireGuard changed"))
 	}
 	fmt.Println("WG_PARALLEL_DEFAULT_PRESERVED")

@@ -167,6 +167,31 @@ prove installed pairing/ownership, or qualify actual routed traffic. An
 old provider's unavailable capability response remains unknown, not a new
 minimum-version gate. Retain exact release and qualification evidence in R1.
 
+**Native WireGuard and directed L3 qualification.** With a verified released
+STL artifact advertising the protected provider contract, and a usable
+selected `wg` executable, run as an unprivileged user:
+
+```bash
+bash validation/stage-b/stl-wireguard-native.sh   /absolute/verified/stl VERIFIED_SHA256 /absolute/wg
+```
+
+This Linux fixture requires user, mount, PID and network namespaces,
+iproute2, native WireGuard/GRE support, iptables, the normal selected
+tools and Go. It builds a temporary worker from the candidate, uses
+two private roots and isolated network namespaces, and does not install
+or change a host provider, service, package or interface. It exercises
+the production protected pairing helpers (v3/v5), exact replay, Journal
+adoption and ownership, destination-aware routes, bidirectional TCP/UDP
+payloads over symmetric and asymmetric GRE/WireGuard paths with selected
+FIB and interface counters, managed Ensure recovery without new keys,
+and scoped cleanup preserving an independent default WireGuard link.
+Only fixture-local private handoffs are transferred. Do not interpret
+namespace-local evidence as physical-node, WAN, installed-systemd,
+or end-to-end Controller/Agent service qualification. The separate
+PostgreSQL/mTLS matrix exercises actual negotiated queue behavior with
+synthetic native effects. Record exact candidate, artifact and job
+evidence in R1.
+
 **Typed-route Agent persisted-state downgrade regression.** Run
 `go test -count=1 -run '^TestTypedSQLite' ./internal/agent` for the transactional
 marker, interrupted pending admission, exact restart receipt, independent writer

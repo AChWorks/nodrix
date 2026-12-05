@@ -235,13 +235,23 @@ operation. A selected guard is never silently dropped if not advertised.
 Only exact scoped typed preflight conflict evidence with no host mutation,
 State commit, credential provision or partial result is classified as no
 effect. It still requires caller reconciliation before a new operation.
-This internal boundary is not yet wired to central managed operation
-selection or a public UI. Native WireGuard protected creation/import/resume,
-exact current saved/native adoption, routed prefix/FIB qualification and
-installed bidirectional/asymmetric traffic remain R1 acceptance. Never
-read private STL State, regenerate a lost handoff, change AllowedIPs behind
-STL or infer peer reachability from saved intent. The existing independent
-engine and logical-address ownership model remains authoritative.
+Native WireGuard is represented by a distinct public resource shape and
+negotiated codec feature. Protected local creator, preview, import and
+resume helpers select the advertised default v3 or routed v5 contract,
+retain the original private handoff and verify the resulting public
+identity. They do not grant central ownership: the existing Journal
+adoption operation must explicitly adopt the exact live resource. Normal
+managed Ensure uses the provider's guarded repair of the existing saved
+identity, not new key creation. Scoped Remove preserves the existing
+route/dependency preflight. Route creation verifies that the selected
+WireGuard peer's actual AllowedIPs include the destination; route ownership
+and cleanup are separate from destination admission.
+
+The protected pairing helpers are internal, not yet an exposed operator
+workflow. Installed service and independent-node acceptance remain open.
+Never read private STL State, regenerate a lost handoff, change AllowedIPs
+behind STL or infer peer reachability from saved intent. The existing
+independent engine and logical-address ownership model remains authoritative.
 Use the [upstream compatibility contract](https://github.com/ach1992/simple-tun-link/blob/v0.1.41/docs/INSTALL.md#current-state-compatibility-and-rollback):
 compatible v11 reads are not a mutation; once successful publication writes
 State v12, do not strip State fields or use incompatible old readers.

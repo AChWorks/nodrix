@@ -275,15 +275,6 @@ func marshalPlainSTLEnsure(v protocol.Resource) ([]byte, error) {
 	return json.Marshal(map[string]any{"schema_version": 1, "link": link})
 }
 
-// Native WireGuard repair uses the provider's exact saved intent and
-// original credentials. Plain Ensure behavior is unchanged.
-func (s STL) Repair(ctx context.Context, v protocol.Resource) error {
-	if v.Engine != "stl" || v.Validate() != nil || v.Link.Backend != protocol.STLModeWireGuard {
-		return NoEffect(errors.New("selected STL mode has no qualified native repair adapter"))
-	}
-	return s.ensureWireGuard(ctx, v)
-}
-
 // preflightRoutes refuses a link deletion which would implicitly delete an
 // explicitly installed route outside the link's ordinary kernel address routes.
 // The Journal separately fences managed and unresolved route dependencies.
