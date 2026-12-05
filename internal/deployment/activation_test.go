@@ -1,0 +1,371 @@
+package deployment
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/artifact"
+)
+
+type activationChild struct {
+	cmd *exec.Cmd
+	in  io.WriteCloser
+	out io.ReadCloser
+}
+
+func (c *activationChild) start(ctx context.Context, path string) error {
+	c.cmd = exec.CommandContext(ctx, path)
+	var err error
+	if c.in, err = c.cmd.StdinPipe(); err != nil {
+		return err
+	}
+	if c.out, err = c.cmd.StdoutPipe(); err != nil {
+		c.in.Close()
+		return err
+	}
+	if err = c.cmd.Start(); err != nil {
+		c.in.Close()
+		c.out.Close()
+		c.cmd = nil
+	}
+	return err
+}
+
+func (c *activationChild) stop() {
+	if c.cmd != nil {
+		c.in.Close()
+		_ = c.cmd.Process.Kill()
+		_ = c.cmd.Wait()
+		c.cmd = nil
+	}
+}
+
+func (c *activationChild) pid(context.Context) (int, error) {
+	if c.cmd == nil {
+		return 0, nil
+	}
+	return c.cmd.Process.Pid, nil
+}
+
+// Real receiver acknowledgement: not merely checking that PID exists.
+func (c *activationChild) ready(_ context.Context, pid int) error {
+	if c.cmd == nil || c.cmd.Process.Pid != pid {
+		return errors.New("fixture process identity changed")
+	}
+	const message = "activation-ready\n"
+	if _, err := io.WriteString(c.in, message); err != nil {
+		return err
+	}
+	b := make([]byte, len(message))
+	if _, err := io.ReadFull(c.out, b); err != nil {
+		return err
+	}
+	if string(b) != message {
+		return errors.New("fixture receiver did not acknowledge")
+	}
+	return nil
+}
+
+type activationFixture struct {
+	ctx                  context.Context
+	store                VersionStore
+	old, target          artifact.Identity
+	agent, controller    activationChild
+	runtime              ActivationRuntime
+	preflights, restarts int
+}
+
+func newActivationFixture(t *testing.T) *activationFixture {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	t.Cleanup(cancel)
+	dir := t.TempDir()
+	store, err := CreateVersionStore(ctx, filepath.Join(dir, "store"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat, err := exec.LookPath("cat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(cat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := versionBytes(raw)
+	// Two exact distinct ELF identities; a trailing fixture marker is
+	// ignored by the Linux ELF loader. Both have the real echo behavior.
+	marked := append(append([]byte(nil), raw...), []byte("nodrix-fixture-version-2")...)
+	target := versionBytes(marked)
+	path := filepath.Join(dir, "selected")
+	file(t, path, marked)
+	for _, selected := range []struct {
+		id   artifact.Identity
+		path string
+	}{{old, cat}, {target, path}} {
+		if _, err = store.Install(ctx, selected.id, selected.path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := &activationFixture{ctx: ctx, store: store, old: old, target: target}
+	t.Cleanup(f.agent.stop)
+	t.Cleanup(f.controller.stop)
+	for _, selected := range []struct {
+		role  Role
+		child *activationChild
+	}{{AgentRole, &f.agent}, {ControllerRole, &f.controller}} {
+		out, err := store.Select(ctx, selected.role, "", old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = selected.child.start(ctx, out.Executable); err != nil {
+			t.Fatal(err)
+		}
+		if err = selected.child.ready(ctx, selected.child.cmd.Process.Pid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	executable, err := store.Executable(AgentRole)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.runtime = ActivationRuntime{
+		Service: "fixture-agent", Role: AgentRole, Executable: executable,
+		MainPID: f.agent.pid,
+		Preflight: func(_ context.Context, p ActivationRequest, o Observation) error {
+			f.preflights++
+			if o.Running == nil || o.Running.File == nil || p.Service != "fixture-agent" {
+				return errors.New("fixture state observation unavailable")
+			}
+			return nil
+		},
+		Restart: func(ctx context.Context, expected *ProcessEvidence) error {
+			f.restarts++
+			if expected == nil || f.agent.cmd == nil || expected.PID != f.agent.cmd.Process.Pid {
+				return errors.New("fixture predecessor changed")
+			}
+			f.agent.stop()
+			p, err := store.Executable(AgentRole)
+			if err != nil {
+				return err
+			}
+			if err = f.agent.start(ctx, p); err != nil {
+				return err
+			}
+			// Wait for actual child execution, rather than assuming procfs
+			// is complete immediately after Start returns.
+			return f.agent.ready(ctx, f.agent.cmd.Process.Pid)
+		},
+		Ready: f.agent.ready,
+	}
+	return f
+}
+
+func (f *activationFixture) request(id string) ActivationRequest {
+	return ActivationRequest{ID: id, Role: AgentRole, Service: f.runtime.Service, Previous: f.old, Target: f.target}
+}
+
+func (f *activationFixture) record(t *testing.T, p ActivationRequest) ActivationRecord {
+	t.Helper()
+	root, err := f.store.open(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	record, err := readActivation(root, activationName(p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return record
+}
+
+func (f *activationFixture) selected(t *testing.T, role Role, want artifact.Identity) {
+	t.Helper()
+	if got, err := f.store.Selected(f.ctx, role); err != nil || got != want.SHA256 {
+		t.Fatal(role, got, err)
+	}
+}
+
+func TestActivationDurableIntentAndActualRuntime(t *testing.T) {
+	f := newActivationFixture(t)
+	p := f.request("upgrade")
+	oldPID, siblingPID := f.agent.cmd.Process.Pid, f.controller.cmd.Process.Pid
+	restart := f.runtime.Restart
+	f.runtime.Restart = func(ctx context.Context, expected *ProcessEvidence) error {
+		record := f.record(t, p)
+		if record.Phase != "restart_requested" || !record.RestartRequested || record.PreviousProcess.PID != oldPID {
+			t.Fatal("native effect before durable intent", record)
+		}
+		f.selected(t, AgentRole, f.target)
+		// The actual role lock is held through the native effect, not just
+		// the pointer switch. The unrelated Controller remains available.
+		if _, err := f.store.Select(ctx, AgentRole, f.target.SHA256, f.old); err == nil {
+			t.Fatal("concurrent same-role selector escaped activation lock")
+		}
+		if _, err := f.store.Select(ctx, ControllerRole, f.old.SHA256, f.old); err != nil {
+			t.Fatal("independent Controller blocked", err)
+		}
+		if err := restart(ctx, expected); err != nil {
+			return err
+		}
+		return errors.New("simulated lost successful service-manager reply")
+	}
+	got, err := f.store.Activate(f.ctx, p, f.runtime)
+	if err != nil || got.Phase != "verified" || !got.RestartRequested ||
+		got.VerifiedProcess == nil || got.VerifiedProcess.PID == oldPID ||
+		got.VerifiedProcess.File.Identity != f.target || f.preflights != 1 || f.restarts != 1 {
+		t.Fatal(got, err, f.preflights, f.restarts)
+	}
+	f.selected(t, ControllerRole, f.old)
+	if f.controller.cmd.Process.Pid != siblingPID || f.controller.ready(f.ctx, siblingPID) != nil {
+		t.Fatal("sibling interrupted")
+	}
+	// Reopen store as an independent operation handler would after restart.
+	reopened, err := OpenVersionStore(f.ctx, f.store.directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.runtime.Preflight = nil
+	f.runtime.Restart = nil
+	replayed, err := reopened.Activate(f.ctx, p, f.runtime)
+	if err != nil || !reflect.DeepEqual(replayed, got) || f.restarts != 1 {
+		t.Fatal("historical receipt not recovered", replayed, err)
+	}
+	conflict := p
+	conflict.Target = f.old
+	if _, err = reopened.Activate(f.ctx, conflict, f.runtime); err == nil {
+		t.Fatal("same operation ID admitted another request")
+	}
+}
+
+func TestActivationReadinessFailureReconcilesWithoutRestart(t *testing.T) {
+	f := newActivationFixture(t)
+	p := f.request("reconcile")
+	f.runtime.Ready = func(context.Context, int) error { return errors.New("application not ready") }
+	pending, err := f.store.Activate(f.ctx, p, f.runtime)
+	if err == nil || pending.Phase != "restart_requested" || f.restarts != 1 {
+		t.Fatal(pending, err, f.restarts)
+	}
+	f.selected(t, AgentRole, f.target)
+	pid := f.agent.cmd.Process.Pid
+	reopened, err := OpenVersionStore(f.ctx, f.store.directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.runtime.Ready, f.runtime.Preflight, f.runtime.Restart = f.agent.ready, nil, nil
+	got, err := reopened.Activate(f.ctx, p, f.runtime)
+	if err != nil || got.Phase != "verified" || got.VerifiedProcess.PID != pid ||
+		f.restarts != 1 || f.preflights != 1 {
+		t.Fatal(got, err, f.restarts)
+	}
+}
+
+func TestActivationFailedEffectExplicitCompatibleRollback(t *testing.T) {
+	f := newActivationFixture(t)
+	p := f.request("failed")
+	oldPID := f.agent.cmd.Process.Pid
+	f.runtime.Restart = func(context.Context, *ProcessEvidence) error {
+		f.restarts++
+		return errors.New("service manager failed before restart")
+	}
+	pending, err := f.store.Activate(f.ctx, p, f.runtime)
+	if err == nil || pending.Phase != "restart_requested" || !pending.RestartRequested || f.restarts != 1 {
+		t.Fatal(pending, err)
+	}
+	f.selected(t, AgentRole, f.target)
+	// Repeated calls preserve uncertainty, even though the old service is
+	// alive and an explicit compatible rollback is still possible.
+	if replay, err := f.store.Activate(f.ctx, p, f.runtime); err == nil || replay.Phase != "restart_requested" || f.restarts != 1 {
+		t.Fatal("uncertain restart replayed", replay, err)
+	}
+	rollback := ActivationRequest{ID: "rollback", Role: AgentRole, Service: p.Service, Previous: f.target, Target: f.old}
+	got, err := f.store.Activate(f.ctx, rollback, f.runtime)
+	if err != nil || got.Phase != "verified" || got.RestartRequested ||
+		got.VerifiedProcess.PID != oldPID || f.restarts != 1 {
+		t.Fatal("compatible already-running rollback unnecessarily restarted", got, err)
+	}
+	f.selected(t, AgentRole, f.old)
+	f.selected(t, ControllerRole, f.old)
+	if f.record(t, p).Phase != "restart_requested" {
+		t.Fatal("previous uncertain operation receipt rewritten")
+	}
+}
+
+func TestActivationPreflightAndForeignRecordFailWithoutEffect(t *testing.T) {
+	f := newActivationFixture(t)
+	p := f.request("denied")
+	f.runtime.Preflight = func(context.Context, ActivationRequest, Observation) error {
+		return errors.New("state compatibility not admitted")
+	}
+	if _, err := f.store.Activate(f.ctx, p, f.runtime); err == nil || f.restarts != 0 {
+		t.Fatal("preflight failure did not prevent effect", err)
+	}
+	f.selected(t, AgentRole, f.old)
+	name := filepath.Join(f.store.directory, activationName(p))
+	if _, err := os.Lstat(name); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("failed preflight fabricated a durable intent", err)
+	}
+	file(t, name, []byte("corrupt"))
+	if _, err := f.store.Activate(f.ctx, p, f.runtime); err == nil || f.restarts != 0 {
+		t.Fatal("foreign record accepted", err)
+	}
+	raw, err := os.ReadFile(name)
+	if err != nil || string(raw) != "corrupt" {
+		t.Fatal("foreign record overwritten", err)
+	}
+	entries, err := os.ReadDir(f.store.directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".partial") {
+			t.Fatal("private partial retained", entry.Name())
+		}
+	}
+}
+
+func TestActivationExplicitRetryAfterUnknownEffect(t *testing.T) {
+	f := newActivationFixture(t)
+	p := f.request("unknown-effect")
+	restart := f.runtime.Restart
+	f.runtime.Restart = func(context.Context, *ProcessEvidence) error {
+		f.restarts++
+		return errors.New("unknown native outcome")
+	}
+	if r, err := f.store.Activate(f.ctx, p, f.runtime); err == nil || r.Phase != "restart_requested" {
+		t.Fatal(r, err)
+	}
+	f.selected(t, AgentRole, f.target)
+	f.runtime.Restart = restart
+	// Explicit recovery selects the observed running predecessor separately
+	// from the already durable on-disk selector. No blind retry of p.
+	retry := ActivationRequest{ID: "explicit-recovery", Role: AgentRole, Service: p.Service, Previous: f.target, Target: f.target, ExpectedRunning: f.old}
+	if r, err := f.store.Activate(f.ctx, retry, f.runtime); err != nil || r.Phase != "verified" || !r.RestartRequested || f.restarts != 2 {
+		t.Fatal(r, err, f.restarts)
+	}
+	if f.record(t, p).Phase != "restart_requested" {
+		t.Fatal("unknown prior receipt was rewritten")
+	}
+}
+
+func TestActivationRuntimeScopeMismatch(t *testing.T) {
+	f := newActivationFixture(t)
+	p := f.request("wrong-service")
+	f.runtime.Role = ControllerRole
+	if _, err := f.store.Activate(f.ctx, p, f.runtime); err == nil {
+		t.Fatal("foreign role runtime accepted")
+	}
+	f.runtime.Role = AgentRole
+	f.runtime.Executable, _ = f.store.Executable(ControllerRole)
+	if _, err := f.store.Activate(f.ctx, p, f.runtime); err == nil || f.restarts != 0 || f.preflights != 0 {
+		t.Fatal("foreign selector runtime accepted", err)
+	}
+}

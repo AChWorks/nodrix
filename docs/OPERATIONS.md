@@ -73,7 +73,7 @@ Agent endpoint is `GET /v1/capabilities` on its existing local socket.
 Neither endpoint creates a job. Raw native check error details are not
 published; scoped check names, states and reason codes remain visible.
 
-## Local deployment preparation (R1 development contract)
+## Local deployment preparation and activation (R1 development contract)
 
 The internal deployment preparation layer separates the selected component
 and version, exact artifact bytes, installation path, actual running process
@@ -96,8 +96,8 @@ process arguments, environment or credentials. A new version on disk is not
 evidence that the running service has changed. A version string or different
 inode alone is not proof that an existing dependency is incompatible.
 
-An explicitly created, protected local version store holds only nonsecret
-verified NODRIX executables. The version directory is keyed by the exact
+An explicitly created, protected local version store holds nonsecret
+verified NODRIX executables and protected local activation receipts. The version directory is keyed by the exact
 SHA256, never overwritten in place, and can be reused by more than one role.
 The packaged systemd units select independent stable paths:
 
@@ -108,7 +108,8 @@ The default store location is a packaging choice, not a requirement for an
 operator-selected compatible installation. Local CLI selection can be
 independent as well. The store is separate from configuration, credentials,
 journals and engine artifacts. Changing a role selection uses an atomic
-compare-and-switch against an explicitly observed predecessor; an unexpected
+compare-and-switch against an explicitly observed predecessor, under the
+cooperative lock for that role; an unexpected
 entry or modified candidate is not replaced. A previous compatible artifact
 remains available for explicit rollback. Selecting a version is not proof of
 activation, successful process restart, reconnect, or compatible state.
@@ -146,13 +147,49 @@ The advertised download URL is not automatically contacted or logged;
 the caller selects accepted artifact sources separately. Metadata selection
 is not freshness, trust enrollment or installed compatibility.
 
-This is an internal R1 preparation/acquisition/selection contract, not yet
-an operator installer or public update interface. Follow the
+Local activation now binds one operation identity to an independently
+admitted Controller or Agent service, its exact selected predecessor and
+verified target artifact. The caller must prepare compatible application
+state and rollback evidence, without changing service state or the
+selector during preparation. The role lock covers selection, activation
+and reconciliation; a different role can continue independently. The
+protected operation record is published before selection and restart intent
+is durable before a native restart may be requested. A restart-intent
+record does not establish that the manager received the request. A verified
+receipt requires the selected immutable executable to be the actual
+running executable, positive application-specific readiness and a
+consistent process incarnation after readiness. It is historical evidence,
+not a substitute for current health. Replaying an uncertain operation
+observes and reconciles it without blindly repeating a restart. An explicit
+new operation may select the observed running predecessor separately from
+the on-disk selector, or restore a compatible known-good selector; no
+restart is needed if the selected target is already the verified ready
+process. State compatibility and readiness remain application-specific;
+no default success callback or automatic rollback is supplied.
+
+The concrete systemd adapter binds an explicitly admitted canonical
+existing unit to the exact effective unit bytes (including drop-ins),
+stable role executable, selected configuration path and actual service
+account. It uses available native systemctl and structured busctl evidence
+to compare the complete effective ExecStart argv, not ambiguous rendered
+arguments; process argv and real/effective UID/GID are compared privately
+using the shared native process verifier. Unknown state, changed unit,
+pending manager operation or changed process incarnation must be
+reconciled before requesting the selected restart. No installation,
+enablement, daemon reload or implicit adoption occurs. A systemd restart
+is not an atomic compare-and-restart: trusted administrators and other
+service managers must coordinate out-of-band changes. Native client paths
+can be selected or discovered; no fixed package version or automatic
+dependency installation is introduced.
+
+This is an internal R1 preparation/acquisition/selection/activation
+contract, not yet an operator installer or public update interface. Follow the
 [S2 distribution and prerequisite reuse contract](ARCHITECTURE.md#7-installation-version-negotiation-and-supply-chain).
 No product signing-key enrollment or expiry gate is required. Published
 release/source configuration and installed restricted-origin acquisition,
-host-level activation and recovery, and independent Controller/Agent/engine
-lifecycle still need qualification.
+actual installed service-manager activation, application-specific
+preflight/reconnect, interrupted self-update, recovery, and independent
+Controller/Agent/engine lifecycle still need qualification.
 See the
 [artifact lifecycle process fixture](../validation/stage-b/README.md).
 

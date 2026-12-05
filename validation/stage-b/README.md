@@ -82,6 +82,17 @@ evidence and invalid/ambiguous selections. Neither external live release
 metadata, host network changes, package installation nor service activation
 is required or claimed by these tests.
 
+The same deployment tests exercise durable independent role activation
+with real private echo processes and receiver acknowledgement, verified
+old and new immutable executable identities, intent before effect, lost
+manager response, failed application readiness and observation-only
+replay, explicit recovery/compatible rollback, and sibling availability.
+They also verify exact systemd command construction and native structured
+ExecStart responses through a fixture manager, including drift, ambiguity,
+pending jobs, accounts and process-incarnation evidence. Live procfs
+invocation/credential checks are not mocked. These are not actual installed
+systemd restarts or NODRIX-specific self-update/reconnect qualification.
+
 The product-local preparation primitives use exact caller-selected lengths and
 SHA256 identities and the existing private atomic no-replace directory
 publisher used by Recovery. Source paths are explicitly selected independently

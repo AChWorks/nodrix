@@ -425,7 +425,7 @@ func (s VersionStore) Selected(ctx context.Context, r Role) (string, error) {
 }
 
 // Select performs a caller-selected, optimistic compare-and-switch under a
-// local cooperative directory lock. Empty expected means no previous
+// local cooperative role lock. Empty expected means no previous
 // selection. It cannot grant upgrade authority or bypass state compatibility
 // checks. Only the role symlink changes; the previous bytes remain usable
 // for explicitly admitted rollback. No service is started or stopped.
@@ -440,14 +440,53 @@ func (s VersionStore) Select(ctx context.Context, r Role, expected string, v art
 		return out, err
 	}
 	defer root.Close()
+	lock, err := lockRole(root, r)
+	if err != nil {
+		return out, err
+	}
+	defer lock.Close()
+	return s.selectLocked(ctx, root, r, expected, v)
+}
+
+// Keep independent roles independent during a potentially lengthy native
+// restart. All cooperating selector writers use this same role lock.
+func lockRole(root *os.Root, r Role) (*os.File, error) {
+	name := ".nodrix-" + string(r) + ".lock"
+	f, err := root.OpenFile(name, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+	if err != nil {
+		return nil, diagnostic.Wrap("deployment.selection_lock", err)
+	}
+	fail := func(err error) (*os.File, error) {
+		f.Close()
+		return nil, diagnostic.Wrap("deployment.selection_lock", err)
+	}
+	st, err := f.Stat()
+	if err != nil {
+		return fail(err)
+	}
+	if !safeStoreEntry(st, false) || st.Mode().Perm() != 0600 || st.Sys().(*syscall.Stat_t).Nlink != 1 {
+		return fail(installError("selection_lock", "foreign role lock file"))
+	}
+	if err = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return fail(err)
+	}
+	again, err := root.Lstat(name)
+	if err != nil {
+		return fail(err)
+	}
+	if !sameObservation(st, again) {
+		return fail(installError("selection_lock", "role lock changed during acquisition"))
+	}
+	return f, nil
+}
+
+// Caller owns the role lock and the opened protected store.
+func (s VersionStore) selectLocked(ctx context.Context, root *os.Root, r Role, expected string, v artifact.Identity) (out VersionSelection, err error) {
 	d, err := root.Open(".")
 	if err != nil {
 		return out, err
 	}
 	defer d.Close()
-	if err = unix.Flock(int(d.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		return out, diagnostic.Wrap("deployment.selection_lock", err)
-	}
 	current, err := readSelection(root, r)
 	if err != nil {
 		return out, err

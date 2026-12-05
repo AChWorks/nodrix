@@ -13,7 +13,6 @@ import (
 
 	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/protocol"
-	"golang.org/x/sys/unix"
 )
 
 func versionBytes(b []byte) artifact.Identity {
@@ -222,17 +221,18 @@ func TestVersionStoreConcurrentInstallAndStaleSelection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lock, err := root.Open(".")
+	lock, err := lockRole(root, AgentRole)
 	if err != nil {
 		root.Close()
 		t.Fatal(err)
 	}
-	if err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+	_, lockedErr := store.Select(ctx, AgentRole, "", v)
+	// Independent Controller selection must not wait for an Agent restart.
+	if _, err = store.Select(ctx, ControllerRole, "", v); err != nil {
 		lock.Close()
 		root.Close()
-		t.Fatal(err)
+		t.Fatal("unrelated role blocked", err)
 	}
-	_, lockedErr := store.Select(ctx, AgentRole, "", v)
 	lock.Close()
 	root.Close()
 	if !errors.Is(lockedErr, syscall.EWOULDBLOCK) {
