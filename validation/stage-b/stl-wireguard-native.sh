@@ -63,7 +63,7 @@ for side in a b; do
     for modules in /usr/lib/*/xtables; do
         [[ -d $modules ]] || continue
         mkdir -p "$target$(dirname "$modules")"
-        cp -aL -- "$modules" "$target$modules"
+        cp -RL --preserve=mode,timestamps -- "$modules" "$target$modules"
     done
     printf 'root:x:0:0:root:/root:/bin/sh\n' > "$target/etc/passwd"
     printf 'root:x:0:\n' > "$target/etc/group"
