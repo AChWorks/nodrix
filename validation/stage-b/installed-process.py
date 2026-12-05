@@ -793,6 +793,29 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
                 assert procs["controller"].pid == controller_pid and procs["controller"].poll() is None
                 assert remote_get(node, "/v1/session", 200)["epoch"] == EPOCH
                 assert spool(node)[0] == saved[0] and spool(node)[2] == 0
+                if target == binary:
+                    def runtime_report():
+                        inv = inventory(node)
+                        report = inv.get("last_runtime")
+                        if not report:
+                            return None
+                        ident = report["identity"]
+                        pid = procs[node].pid
+                        if ident["pid"] != pid:
+                            return None
+                        exe = Path(f"/proc/{pid}/exe")
+                        ticks = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+                        assert ident["artifact"] == {"sha256": digest_file(exe), "bytes": exe.stat().st_size}
+                        assert ident["artifact"]["sha256"] == artifact_digests[target]
+                        assert ident["start_ticks"] == ticks and ident["boot_id"] == Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+                        assert report["received_at"] == inv["last_seen"] and report["management_path"] == 0
+                        return report
+                    print("ARTIFACT_AUTHENTICATED_RUNTIME_PASS", node, label,
+                          json.dumps(wait("actual authenticated runtime " + node, runtime_report)), flush=True)
+                else:
+                    wait("legacy Agent contact without runtime evidence " + node,
+                         lambda: not inventory(node).get("last_runtime"))
+                    print("ARTIFACT_LEGACY_RUNTIME_UNKNOWN_PASS", node, label, flush=True)
                 print("ARTIFACT_AGENT_SWITCH_PASS", node, label, flush=True)
 
             switch_agent(a, b, binary, "upgrade")

@@ -659,6 +659,7 @@ type JoinResult struct {
 	RouteRecovery        bool     `json:"route_recovery,omitempty"`
 	TypedRouteAttachment bool     `json:"typed_route_attachment,omitempty"`
 	ResourceFeatures     []string `json:"resource_features,omitempty"`
+	AgentRuntime         bool     `json:"agent_runtime,omitempty"`
 	PathSTLNativeReport  bool     `json:"path_stl_native_report,omitempty"`
 }
 
@@ -666,24 +667,25 @@ type JoinResult struct {
 // installed-version qualification, authorization or a compatibility promise.
 // An empty array is valid for a management-only node.
 type PollRequest struct {
-	WriterGeneration     string      `json:"writer_generation,omitempty"`
-	Version              int         `json:"version"`
-	Node                 string      `json:"node"`
-	Epoch                string      `json:"epoch"`
-	ConfiguredAdapters   []string    `json:"configured_adapters"`
-	ProbeControl         bool        `json:"probe_control,omitempty"`
-	ProbeCatalog         bool        `json:"probe_catalog,omitempty"`
-	ProbeCatalogDigest   string      `json:"probe_catalog_digest,omitempty"`
-	LinkDiagnosis        bool        `json:"link_diagnosis,omitempty"`
-	PathWorkload         bool        `json:"path_workload,omitempty"`
-	PathService          bool        `json:"path_service,omitempty"`
-	NativeRepair         bool        `json:"native_repair,omitempty"`
-	RouteTransition      bool        `json:"route_transition,omitempty"`
-	RouteCancellation    bool        `json:"route_cancellation,omitempty"`
-	RouteRecovery        bool        `json:"route_recovery,omitempty"`
-	TypedRouteAttachment bool        `json:"typed_route_attachment,omitempty"`
-	ResourceFeatures     []string    `json:"resource_features,omitempty"`
-	PathReady            []PathReady `json:"path_ready,omitempty"`
+	WriterGeneration     string              `json:"writer_generation,omitempty"`
+	Version              int                 `json:"version"`
+	Node                 string              `json:"node"`
+	Epoch                string              `json:"epoch"`
+	ConfiguredAdapters   []string            `json:"configured_adapters"`
+	ProbeControl         bool                `json:"probe_control,omitempty"`
+	ProbeCatalog         bool                `json:"probe_catalog,omitempty"`
+	ProbeCatalogDigest   string              `json:"probe_catalog_digest,omitempty"`
+	LinkDiagnosis        bool                `json:"link_diagnosis,omitempty"`
+	PathWorkload         bool                `json:"path_workload,omitempty"`
+	PathService          bool                `json:"path_service,omitempty"`
+	NativeRepair         bool                `json:"native_repair,omitempty"`
+	RouteTransition      bool                `json:"route_transition,omitempty"`
+	RouteCancellation    bool                `json:"route_cancellation,omitempty"`
+	RouteRecovery        bool                `json:"route_recovery,omitempty"`
+	TypedRouteAttachment bool                `json:"typed_route_attachment,omitempty"`
+	ResourceFeatures     []string            `json:"resource_features,omitempty"`
+	Runtime              *AgentRuntimeReport `json:"agent_runtime,omitempty"`
+	PathReady            []PathReady         `json:"path_ready,omitempty"`
 }
 
 func (p PollRequest) Validate() error {
@@ -703,13 +705,14 @@ func (p PollRequest) Validate() error {
 // NodeInventory distinguishes never reported (null) from a reported empty
 // adapter set. LastSeen is Controller time, not proof of current reachability.
 type NodeInventory struct {
-	WriterGeneration           string     `json:"writer_generation,omitempty"`
-	ControllerWriterGeneration string     `json:"controller_writer_generation,omitempty"`
-	Node                       string     `json:"node"`
-	Enrolled                   bool       `json:"enrolled"`
-	Revoked                    bool       `json:"revoked"`
-	LastSeen                   *time.Time `json:"last_seen"`
-	ConfiguredAdapters         []string   `json:"configured_adapters"`
+	WriterGeneration           string                   `json:"writer_generation,omitempty"`
+	ControllerWriterGeneration string                   `json:"controller_writer_generation,omitempty"`
+	Node                       string                   `json:"node"`
+	Enrolled                   bool                     `json:"enrolled"`
+	Revoked                    bool                     `json:"revoked"`
+	LastSeen                   *time.Time               `json:"last_seen"`
+	LastRuntime                *AgentRuntimeObservation `json:"last_runtime,omitempty"`
+	ConfiguredAdapters         []string                 `json:"configured_adapters"`
 }
 
 type PollResult struct {

@@ -1,0 +1,35 @@
+package agent
+
+import (
+	"context"
+	"log/slog"
+
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+// Only the management cycle reads/caches this process-local evidence.
+// Hash the actual executable once, not on every poll. A failed optional
+// observation remains unknown and ordinary management is independent.
+func (s *Syncer) runtimeReport(ctx context.Context) *protocol.AgentRuntimeReport {
+	if !s.peerAgentRuntime || s.c.ObserveRuntime == nil {
+		return nil
+	}
+	if s.runtimeIdentity == nil {
+		v, err := s.c.ObserveRuntime(ctx)
+		if err == nil {
+			err = v.Validate()
+		}
+		if err != nil {
+			key := diagnostic.Describe(err).String()
+			if s.runtimeFailure != key && ctx.Err() == nil {
+				slog.WarnContext(ctx, "Agent runtime evidence unavailable; management independent", append([]any{"node", s.j.node}, diagnostic.Describe(err).Attrs()...)...)
+				s.runtimeFailure = key
+			}
+			return nil
+		}
+		s.runtimeIdentity = &v
+		s.runtimeFailure = ""
+	}
+	return &protocol.AgentRuntimeReport{Identity: *s.runtimeIdentity, ManagementPath: int(s.activeRoute.Load())}
+}

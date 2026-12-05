@@ -63,6 +63,23 @@ cross-route inline replay is performed; the next authenticated management
 cycle reconciles the existing enrollment, durable jobs and outbox. A total
 partition leaves local authority and the data plane independent. This is
 transport failover, not Controller replacement or automatic path ranking.
+
+Compatible Agents and Controllers additionally negotiate an optional
+`agent_runtime` poll report. The Agent observes its actual kernel-selected
+executable, byte length/SHA256, OS/architecture and boot/PID/start-tick
+identity once per process and reports the selected management path index.
+The Controller stores that report with the authenticated contact and
+exposes `last_runtime` in existing node inventory/list reads only when
+the reported writer and contact match. A legacy Agent, missing evidence,
+revoked node or later legacy contact cannot be treated as a fresh report.
+No file paths, argv, environment, credentials or private relay address
+are reported. This is advisory evidence of an observed incarnation, not
+attestation, an update receipt, a health assertion, or authorization to
+restart anything. Readiness for a requested upgrade still needs its exact
+durable operation, native activation and post-activation reconnect.
+Hashing is skipped for older peers and an unavailable observation never
+blocks ordinary management.
+
 An older Agent that lacks this configuration field requires its compatible
 configuration for an explicit rollback; no existing node needs to upgrade.
 

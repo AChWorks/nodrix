@@ -138,6 +138,17 @@ func observeDisk(ctx context.Context, path string) DiskEvidence {
 	out.State, out.File = "observed", &info
 	return out
 }
+
+// ObserveRunningProcess reads the kernel-selected executable directly.
+// It avoids hashing a separate disk path when only process evidence is
+// needed. A partial observation is explicitly unknown.
+func ObserveRunningProcess(ctx context.Context, pid int) ProcessEvidence {
+	if pid <= 0 {
+		return ProcessEvidence{PID: pid, State: "unknown", Reason: "invalid_process_selection"}
+	}
+	return observeProcess(ctx, pid)
+}
+
 func observeProcess(ctx context.Context, pid int) ProcessEvidence {
 	out := ProcessEvidence{PID: pid, State: "unknown"}
 	fail := func(err error) ProcessEvidence { out.Reason = diagnostic.Describe(err).Class; return out }

@@ -25,6 +25,7 @@ import (
 type SyncConfig struct {
 	URL, JoinFile                               string
 	AlternateAddresses                          []string
+	ObserveRuntime                              func(context.Context) (protocol.AgentRuntimeIdentity, error)
 	RequestTimeout, PollInterval, EffectTimeout time.Duration
 	Parallelism                                 int
 	TLS                                         *tls.Config
@@ -46,6 +47,9 @@ type Syncer struct {
 	// Advisory peer capabilities from the authenticated poll. A missing
 	// advertisement is not a new admission rule or a version lock.
 	telemetryCapabilities          atomic.Pointer[telemetryPeerCapabilities]
+	peerAgentRuntime               bool
+	runtimeIdentity                *protocol.AgentRuntimeIdentity
+	runtimeFailure                 string
 	peerProbeControl               bool
 	peerProbeCatalog               bool
 	peerLinkDiagnosis              bool
@@ -241,6 +245,7 @@ func (s *Syncer) session(ctx context.Context) error {
 		return e
 	}
 
+	s.peerAgentRuntime = v.AgentRuntime
 	s.peerProbeControl = v.ProbeControl
 	s.peerProbeCatalog = v.ProbeCatalog
 	s.peerLinkDiagnosis = v.LinkDiagnosis
@@ -340,6 +345,7 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 		Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch, WriterGeneration: s.j.writerGeneration,
 		ConfiguredAdapters: s.j.adapters.Configured(), ProbeControl: s.peerProbeControl && s.j.SupportsProbeControl(),
 	}
+	report.Runtime = s.runtimeReport(ctx)
 	report.ProbeCatalog = s.peerProbeCatalog && s.j.SupportsProbeControl()
 	report.LinkDiagnosis = s.peerLinkDiagnosis
 	report.PathWorkload = s.peerPathWorkload

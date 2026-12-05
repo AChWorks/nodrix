@@ -12,6 +12,9 @@ CREATE TABLE IF NOT EXISTS nodes (
 );
 -- NULL means inventory not reported yet. The same poll updates last_seen.
 ALTER TABLE nodes ADD COLUMN IF NOT EXISTS configured_adapters jsonb;
+-- Optional historical Agent executable observation, admitted with poll.
+-- Older Controllers ignore the additive column; it never controls jobs.
+ALTER TABLE nodes ADD COLUMN IF NOT EXISTS agent_runtime jsonb;
 -- Latest advisory definition snapshot; never a second authority store.
 ALTER TABLE nodes ADD COLUMN IF NOT EXISTS probe_catalog jsonb;
 ALTER TABLE nodes ADD COLUMN IF NOT EXISTS probe_catalog_digest text NOT NULL DEFAULT '';

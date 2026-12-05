@@ -167,7 +167,7 @@ func (s *Store) ListNodes(ctx context.Context, q BrowseQuery) (BrowsePage[protoc
 	out.AsOf = at
 	rows, err := tx.Query(ctx, `SELECT id,enrolled,revoked,
        CASE WHEN contact_generation=$1 AND writer_generation=$1 THEN last_seen END,
-       CASE WHEN contact_generation=$1 AND writer_generation=$1 THEN configured_adapters END,writer_generation
+       CASE WHEN contact_generation=$1 AND writer_generation=$1 THEN configured_adapters END,writer_generation,agent_runtime
        FROM nodes WHERE id>$2 AND ($3='' OR strpos(lower(id),lower($3))>0) ORDER BY id LIMIT $4`, s.writerGeneration, p.LastNode, q.Search, limit+1)
 	if err != nil {
 		return out, diagnostic.Wrap("operations.nodes.query", err)
@@ -175,9 +175,9 @@ func (s *Store) ListNodes(ctx context.Context, q BrowseQuery) (BrowsePage[protoc
 	defer rows.Close()
 	for rows.Next() {
 		var n protocol.NodeInventory
-		var raw []byte
+		var raw, runtimeRaw []byte
 		n.ControllerWriterGeneration = s.writerGeneration
-		if err = rows.Scan(&n.Node, &n.Enrolled, &n.Revoked, &n.LastSeen, &raw, &n.WriterGeneration); err != nil {
+		if err = rows.Scan(&n.Node, &n.Enrolled, &n.Revoked, &n.LastSeen, &raw, &n.WriterGeneration, &runtimeRaw); err != nil {
 			return out, diagnostic.Wrap("operations.nodes.decode", err)
 		}
 		if raw != nil {
@@ -185,6 +185,7 @@ func (s *Store) ListNodes(ctx context.Context, q BrowseQuery) (BrowsePage[protoc
 				return out, diagnostic.Wrap("operations.nodes.adapters", err)
 			}
 		}
+		n.LastRuntime = decodeAgentRuntime(n, runtimeRaw)
 		if int64(len(out.Items)) == limit {
 			p.LastNode = out.Items[len(out.Items)-1].Node
 			out.NextCursor, err = cursorEncode(p)

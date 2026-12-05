@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -252,7 +253,8 @@ func testAlternateManagementPaths(t *testing.T, ctx context.Context, store *cont
 	defer server.Close()
 	primary = newTestManagementRelay(t, server.Listener.Addr().String())
 	alternate := newTestManagementRelay(t, server.Listener.Addr().String())
-	s, err := NewSyncer(j, SyncConfig{URL: "https://" + primary.address(), AlternateAddresses: []string{alternate.address()}, JoinFile: joinFile,
+	runtime := protocol.AgentRuntimeIdentity{Artifact: artifact.Identity{Bytes: 42, SHA256: protocol.Digest([]byte("fixture artifact"))}, OS: "linux", Arch: "amd64", PID: 5, BootID: "fixture-boot", StartTicks: "1"}
+	s, err := NewSyncer(j, SyncConfig{URL: "https://" + primary.address(), AlternateAddresses: []string{alternate.address()}, JoinFile: joinFile, ObserveRuntime: func(context.Context) (protocol.AgentRuntimeIdentity, error) { return runtime, nil },
 		TLS:            &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool, Certificates: []tls.Certificate{clientCert}},
 		RequestTimeout: 2 * time.Second, PollInterval: time.Millisecond, EffectTimeout: 5 * time.Second, Parallelism: 2})
 	if err != nil {
@@ -293,12 +295,21 @@ func testAlternateManagementPaths(t *testing.T, ctx context.Context, store *cont
 	if s.activeRoute.Load() != 1 || joined.Load() != 1 {
 		t.Fatal("enrollment not recovered through authenticated session")
 	}
+	checkRuntime := func(path int) {
+		t.Helper()
+		inv, err := store.Inventory(ctx, node)
+		if err != nil || inv.LastRuntime == nil || inv.LastRuntime.Identity != runtime || inv.LastRuntime.ManagementPath != path || inv.LastSeen == nil || !inv.LastRuntime.ReceivedAt.Equal(*inv.LastSeen) {
+			t.Fatal(inv, err)
+		}
+	}
+	checkRuntime(1)
 	primary.set(true)
 	alternate.set(false)
 	cycle()
 	if s.activeRoute.Load() != 0 {
 		t.Fatal("primary not selected after alternate loss")
 	}
+	checkRuntime(0)
 	alternate.set(true)
 	c := command("alternate-ensure", "ensure", 0)
 	enqueue(c)
@@ -320,6 +331,7 @@ func testAlternateManagementPaths(t *testing.T, ctx context.Context, store *cont
 	if out, err := j.Outbox(ctx); err != nil || len(out) != 0 {
 		t.Fatal("exact receipt not reconciled", out, err)
 	}
+	checkRuntime(1)
 	stale := command("alternate-stale", "remove", 0)
 	enqueue(stale)
 	alternate.set(false)
@@ -339,6 +351,17 @@ func testAlternateManagementPaths(t *testing.T, ctx context.Context, store *cont
 	if err != nil || !inv.Enrolled || inv.LastSeen == nil {
 		t.Fatal(inv, err)
 	}
+	checkRuntime(0)
+	// A legacy peer omits the field; never preserve it as current runtime.
+	if _, err = store.Poll(ctx, node, protocol.PollRequest{Version: protocol.Version, Node: node, Epoch: "epoch-a", ConfiguredAdapters: []string{"stl"}}); err != nil {
+		t.Fatal(err)
+	}
+	inv, err = store.Inventory(ctx, node)
+	if err != nil || inv.LastRuntime != nil {
+		t.Fatal("legacy poll refreshed newer runtime evidence", inv, err)
+	}
+	cycle()
+	checkRuntime(0)
 	// The relay does not change enrollment/revocation policy.
 	if err = store.Revoke(ctx, node); err != nil {
 		t.Fatal(err)

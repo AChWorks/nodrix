@@ -189,7 +189,7 @@ func (s *Store) Join(ctx context.Context, cert string, j protocol.Join) (protoco
 	if tag.RowsAffected() != 1 {
 		return protocol.JoinResult{}, diagnostic.Known("join.admit", "denied", ErrDenied)
 	}
-	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true, NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true, TypedRouteAttachment: true, ResourceFeatures: protocol.ResourceFeatures()}, nil
+	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true, NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true, TypedRouteAttachment: true, ResourceFeatures: protocol.ResourceFeatures(), AgentRuntime: true}, nil
 }
 func (s *Store) Authenticate(ctx context.Context, cert string) (string, error) {
 	var node string
@@ -343,7 +343,11 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 		return result, diagnostic.Wrap("poll.begin", e)
 	}
 	defer tx.Rollback(ctx)
-	tag, e := tx.Exec(ctx, "UPDATE nodes SET last_seen=now(),configured_adapters=$2,contact_generation=$3 WHERE id=$1 AND enrolled AND NOT revoked AND writer_generation=$3 AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$3)", node, raw, s.writerGeneration)
+	// Bind advisory evidence to this authenticated contact in the same
+	// statement. A compatible old Agent can omit it; a malformed optional
+	// report is not a reason to block independent ordinary management.
+	runtimeRaw := encodeAgentRuntime(report.Runtime)
+	tag, e := tx.Exec(ctx, "UPDATE nodes SET last_seen=now(),configured_adapters=$2,contact_generation=$3,agent_runtime=CASE WHEN $4::jsonb IS NULL THEN NULL ELSE jsonb_build_object('report',$4::jsonb,'received_at',now(),'writer_generation',$3) END WHERE id=$1 AND enrolled AND NOT revoked AND writer_generation=$3 AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$3)", node, raw, s.writerGeneration, runtimeRaw)
 	if e != nil {
 		return result, diagnostic.Wrap("poll.update_contact", e)
 	}
@@ -418,15 +422,18 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 // policy. A missing/stale report must not block authorized operations.
 func (s *Store) Inventory(ctx context.Context, node string) (protocol.NodeInventory, error) {
 	out := protocol.NodeInventory{Node: node, ControllerWriterGeneration: s.writerGeneration}
-	var raw []byte
-	e := s.db.QueryRow(ctx, "SELECT enrolled,revoked,CASE WHEN contact_generation=$2 AND writer_generation=$2 THEN last_seen END,CASE WHEN contact_generation=$2 AND writer_generation=$2 THEN configured_adapters END,writer_generation FROM nodes WHERE id=$1", node, s.writerGeneration).Scan(&out.Enrolled, &out.Revoked, &out.LastSeen, &raw, &out.WriterGeneration)
+	var raw, runtimeRaw []byte
+	e := s.db.QueryRow(ctx, "SELECT enrolled,revoked,CASE WHEN contact_generation=$2 AND writer_generation=$2 THEN last_seen END,CASE WHEN contact_generation=$2 AND writer_generation=$2 THEN configured_adapters END,writer_generation,agent_runtime FROM nodes WHERE id=$1", node, s.writerGeneration).Scan(&out.Enrolled, &out.Revoked, &out.LastSeen, &raw, &out.WriterGeneration, &runtimeRaw)
 	if e != nil {
 		return out, diagnostic.Wrap("inventory.read_node", e)
 	}
 	if raw != nil {
-		e = json.Unmarshal(raw, &out.ConfiguredAdapters)
+		if e = json.Unmarshal(raw, &out.ConfiguredAdapters); e != nil {
+			return out, diagnostic.Wrap("inventory.decode_adapters", e)
+		}
 	}
-	return out, diagnostic.Wrap("inventory.decode_adapters", e)
+	out.LastRuntime = decodeAgentRuntime(out, runtimeRaw)
+	return out, nil
 }
 
 func updateFence(ctx context.Context, tx pgx.Tx, r protocol.Receipt) error {
