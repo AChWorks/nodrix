@@ -241,7 +241,14 @@ func testFRPNegotiation(t *testing.T, ctx context.Context, s *controller.Store, 
 				t.Fatal(err)
 			}
 			job, e := s.Job(ctx, c.ID)
-			if e != nil || job.State != "verified" || job.Receipt == nil || !job.Receipt.Match(c) {
+			want := "verified"
+			if c.ID == next.ID {
+				// The earlier extended definition now owns this identity.
+				// The old, different definition must not be silently accepted.
+				want = "rejected"
+			}
+			if e != nil || job.State != want || job.Receipt == nil || !job.Receipt.Match(c) ||
+				want == "rejected" && job.Receipt.Detail != "persisted configuration differs from selected definition" {
 				t.Fatal("compatible FRP probe receipt", form, job, e)
 			}
 		}
@@ -262,7 +269,6 @@ func testFRPNegotiation(t *testing.T, ctx context.Context, s *controller.Store, 
 		}
 	}
 	t.Log("FRP_DEPENDENT_PROBE_NEGOTIATION_PASS both dependency forms, exact current catalog, independent queue progress")
-
 }
 
 func (a *frpFixtureAdapter) ObserveFRPRuntime(_ context.Context, v protocol.Resource) (engine.FRPRuntimeReading, error) {

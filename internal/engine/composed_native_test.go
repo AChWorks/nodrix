@@ -302,7 +302,7 @@ func TestComposedNativeNode(t *testing.T) {
 	bh := Backhaul{Binary: bhBin, Digest: bhDigest, Root: composedRoot, Credentials: credentials, EngineGID: 0}
 	bhDir, _ := bh.instance(b)
 	frpDir := filepath.Join(composedRoot, "frp")
-	if phase == "probe" || phase == "frp-absent" {
+	if phase == "probe" || phase == "frp-absent" || phase == "backhaul-client-stopped" {
 		if side != "a" {
 			t.Fatal("wrong service entry node")
 		}
@@ -322,7 +322,12 @@ func TestComposedNativeNode(t *testing.T) {
 		var endpoints map[string]string
 		composedWait(probeCtx, t, func() bool {
 			fr, br := composedInventory(t, probeCtx, pids.FRP, pids.Backhaul)
-			if ok, _ := frpSocketReadiness(fr); !ok || !br.Complete || br.EntryTCP.State != "verified" || br.EntryUDP.State != "verified" {
+			if ok, _ := frpSocketReadiness(fr); !ok || !br.Complete || br.Control.State != "verified" {
+				return false
+			}
+			// Backhaul may retain its owned entry listeners during loss
+			// of the sole client. Do not infer peer availability from them.
+			if phase != "backhaul-client-stopped" && (br.EntryTCP.State != "verified" || br.EntryUDP.State != "verified") {
 				return false
 			}
 			endpoints = map[string]string{}
@@ -339,15 +344,20 @@ func TestComposedNativeNode(t *testing.T) {
 			return len(endpoints) == 2 && endpoints["tcp"] != "" && endpoints["udp"] != ""
 		}, "owned native service listener evidence differs")
 		for _, n := range []string{"tcp", "udp"} {
-			composedExchange(t, probeCtx, n, composedBackhaulEntry, 0x42)
-			if phase == "probe" {
+			if phase != "backhaul-client-stopped" {
+				composedExchange(t, probeCtx, n, composedBackhaulEntry, 0x42)
+			}
+			if phase != "frp-absent" {
 				composedExchange(t, probeCtx, n, endpoints[n], 0x19)
 			}
 		}
-		if phase == "probe" {
+		switch phase {
+		case "probe":
 			t.Log("COMPOSED_FRP_DYNAMIC_AND_BACKHAUL_PAYLOAD_PASS verified unreserved TCP/UDP sockets, distinct receiver transformations")
-		} else {
+		case "frp-absent":
 			t.Log("COMPOSED_FRP_DISCONNECTED_BACKHAUL_UNAFFECTED_PASS")
+		case "backhaul-client-stopped":
+			t.Log("COMPOSED_BACKHAUL_DISCONNECTED_FRP_UNAFFECTED_PASS")
 		}
 		return
 	}
@@ -394,7 +404,7 @@ func TestComposedNativeNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	composedMark(t, "services-ready")
-	restarted := false
+	restarted, backhaulRestarted := false, false
 	for ctx.Err() == nil && !composedExists("services-stop") {
 		bhp.verify(t)
 		fp.verify(t)
@@ -408,6 +418,17 @@ func TestComposedNativeNode(t *testing.T) {
 			fp = composedStart(t, ctx, frpBin, frpConfig, "frp-resumed.log")
 			restarted = true
 			composedMark(t, "frp-resumed")
+		}
+		if side == "b" && restarted && !backhaulRestarted && composedExists("backhaul-stop") {
+			bhp.stop()
+			composedMark(t, "backhaul-stopped")
+			composedWait(ctx, t, func() bool { return composedExists("backhaul-resume") }, "explicit Backhaul fixture resume not received")
+			if ok, err := bh.files(b, bhDir); err != nil || !ok {
+				t.Fatal("original Backhaul snapshot unavailable for recovery", err)
+			}
+			bhp = composedStart(t, ctx, bhBin, filepath.Join(bhDir, "config.toml"), "backhaul-resumed.log")
+			backhaulRestarted = true
+			composedMark(t, "backhaul-resumed")
 		}
 		time.Sleep(100 * time.Millisecond)
 	}

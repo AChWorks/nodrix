@@ -256,6 +256,19 @@ Use the [upstream compatibility contract](https://github.com/ach1992/simple-tun-
 compatible v11 reads are not a mutation; once successful publication writes
 State v12, do not strip State fields or use incompatible old readers.
 
+### Existing native Backhaul credential snapshot
+
+Once a Backhaul instance is published, its root-owned marker binds the
+exact admitted public spec, selected executable digest and native
+configuration bytes. The instance's embedded credential is the existing
+protected snapshot; inspection, managed repair and scoped retirement no
+longer require re-reading its provisioning file. Changing or retiring the
+provisioning file does not silently rotate a running/stopped instance's
+credential. Intentional new configuration requires the existing explicit
+lifecycle and provisioned material. This does not adopt foreign or
+modified configuration, weaken the native process identity check or
+establish remote authentication/payload readiness.
+
 ## FRP managed native endpoints (R1 development contract)
 
 FRP uses the existing Agent registry, operation journal, controller queue and

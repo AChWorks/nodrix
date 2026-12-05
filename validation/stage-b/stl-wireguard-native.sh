@@ -235,7 +235,13 @@ if [[ ${NODRIX_TEST_COMPOSED_SERVICES:-} == 1 ]]; then
     composed a frp-absent
     touch "$root/b/fixture/frp-resume"
     wait_service_marker b frp-resumed "$service_b"
-    service_traffic wg wg reconnect
+    service_traffic wg wg frp-reconnect
+    touch "$root/b/fixture/backhaul-stop"
+    wait_service_marker b backhaul-stopped "$service_b"
+    composed a backhaul-client-stopped
+    touch "$root/b/fixture/backhaul-resume"
+    wait_service_marker b backhaul-resumed "$service_b"
+    service_traffic wg wg backhaul-reconnect
     touch "$root/b/fixture/services-stop"
     wait "$service_b"
     touch "$root/a/fixture/services-stop"

@@ -192,6 +192,30 @@ PostgreSQL/mTLS matrix exercises actual negotiated queue behavior with
 synthetic native effects. Record exact candidate, artifact and job
 evidence in R1.
 
+**Composed native FRP and Backhaul.** The same two-node fixture supports
+the opt-in `NODRIX_TEST_COMPOSED_SERVICES=1` with independently verified
+`NODRIX_TEST_FRPS_BINARY` / `NODRIX_TEST_FRPS_SHA256`,
+`NODRIX_TEST_FRPC_BINARY` / `NODRIX_TEST_FRPC_SHA256`, and
+`NODRIX_TEST_BACKHAUL_BINARY` / `NODRIX_TEST_BACKHAUL_SHA256`.
+Use the native WireGuard invocation above with those environment inputs.
+It composes real selected role-specific release executables with the
+existing Journal-owned logical addresses and directed GRE/WireGuard
+routes. Both forwarding engines share the logical server address with
+independent control/entry sockets. FRP uses explicit native TLS identity
+and unreserved dynamic TCP/UDP proxy allocation; only verified process
+sockets enter the inventory. Distinct private receiver transformations
+prove application association in this controlled fixture, not general
+automatic remote registration discovery. It exercises original
+provisioner reference retirement, continued exact snapshot readback,
+independent stopped-client reconnect for each engine, sibling payload
+continuity, source-selected routes, interface counter changes and exact
+snapshot cleanup. Native processes are direct fixture children, not
+installed systemd services; the real installed role-specific acceptance
+remains separate. The full PostgreSQL/mTLS matrix tests singular and
+additional FRP-dependent probe queue ordering and exact current catalog;
+`TestFRPOnlyCollectorUsesExistingSpool` tests independent collector
+selection, typed persisted evidence and unchanged effects.
+
 **Typed-route Agent persisted-state downgrade regression.** Run
 `go test -count=1 -run '^TestTypedSQLite' ./internal/agent` for the transactional
 marker, interrupted pending admission, exact restart receipt, independent writer
