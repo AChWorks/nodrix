@@ -820,3 +820,40 @@ delivered and queued notification records and exact attempt evidence.
 Configuration tests verify that staged restoration removes archived
 alerting configuration. These checks do not establish real external
 delivery, installed fleet throughput, or Web/MCP acceptance.
+
+### Native FRP release prequalification (R1)
+
+`TestFRPReleaseLoopback` is an opt-in unprivileged Linux fixture for exact
+upstream `frps` and `frpc` artifacts. Obtain the release from its authoritative
+source and verify the archive against the published checksum before extracting.
+Pass absolute executable paths and independently verified executable SHA256
+values through `NODRIX_TEST_FRPS_BINARY`, `NODRIX_TEST_FRPC_BINARY`,
+`NODRIX_TEST_FRPS_SHA256`, and `NODRIX_TEST_FRPC_SHA256`. Run:
+
+```sh
+go test -race ./internal/engine -run '^TestFRPReleaseLoopback$' -count=3 -v
+```
+
+The fixture creates only disposable protected credentials, certificates and
+loopback processes. It checks native configuration validation, authenticated TLS
+identity, rejected token and name, distinct control and proxy binds, explicit
+client source, executable/configuration/process identity, exact TCP and UDP
+receiver bytes, and release/reacquisition of both proxy listeners with the
+control listener preserved. Unknown/conflicting socket snapshots during
+transitions do not establish ownership or success. It does not qualify
+systemd, the Journal, the Controller, cross-node composition, or an FRP
+authorization policy. Exact artifact identities, results, and remaining
+acceptance are maintained in [Issue #69](https://github.com/AChWorks/nodrix/issues/69).
+
+### UDP forwarding peer stability diagnostic
+
+`udp-peer-stability.py receiver <backend-port>` runs at the loopback backend;
+`udp-peer-stability.py sender <entry-port>` runs at the forwarding entry.
+Use a dedicated authorized fixture, a new port, and start the receiver first.
+It sends one handshake response, then counts 209 synthetic 1200-byte sequence
+datagrams by observed backend source. It preserves the distinction between
+delivery to an unconnected receiver and delivery compatible with a UDP socket
+connected to the handshake peer. Compare direct and proxied tests, source-port
+stability, native RTT, and clock-offset evidence. This is not a throughput,
+loss-rate SLA, or a claim that all connected UDP applications are supported.
+Historical Backhaul evidence and unresolved qualifications belong in Issue #69.

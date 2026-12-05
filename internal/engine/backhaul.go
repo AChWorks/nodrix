@@ -7,12 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/netip"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -199,105 +197,8 @@ func (b Backhaul) files(v protocol.Resource, dir string) (bool, error) {
 	return true, nil
 }
 func (b Backhaul) pidOwns(pid int, dir string) error {
-	if pid <= 0 {
-		return errors.New("missing main process")
-	}
-	proc := filepath.Join("/proc", strconv.Itoa(pid))
-	exe, e := os.Readlink(filepath.Join(proc, "exe"))
-	if e != nil {
-		return e
-	}
-	if exe != b.Binary {
-		return ErrForeign
-	}
-	cmd, e := os.ReadFile(filepath.Join(proc, "cmdline"))
-	if e != nil {
-		return e
-	}
-	want := []byte(b.Binary + "\x00-c\x00" + filepath.Join(dir, "config.toml") + "\x00")
-	if !bytes.Equal(cmd, want) {
-		return ErrForeign
-	}
-	status, e := os.ReadFile(filepath.Join(proc, "status"))
-	if e != nil {
-		return e
-	}
-	var uidOK, gidOK bool
-	for _, line := range strings.Split(string(status), "\n") {
-		if strings.HasPrefix(line, "Uid:") {
-			f := strings.Fields(line)
-			if len(f) != 5 || f[1] != strconv.Itoa(b.EngineUID) || f[2] != f[1] {
-				return ErrForeign
-			}
-			uidOK = true
-		}
-		if strings.HasPrefix(line, "Gid:") {
-			f := strings.Fields(line)
-			if len(f) != 5 || f[1] != strconv.Itoa(b.EngineGID) || f[2] != f[1] {
-				return ErrForeign
-			}
-			gidOK = true
-		}
-	}
-	if !uidOK || !gidOK {
-		return errors.New("cannot verify engine uid/gid")
-	}
-	return nil
+	return verifyNativeProcess(pid, b.Binary, filepath.Join(dir, "config.toml"), b.EngineUID, b.EngineGID)
 }
-
-// Canonical bind claims preserve existing specific-IP keys and unify all
-// unspecified bind spellings. A wildcard reserves the whole protocol/port,
-// because native Backhaul can use a dual-stack listener.
-func bindClaim(network, endpoint string) string {
-	a, err := protocol.ParseBindEndpoint(endpoint)
-	if err != nil {
-		return "" // only used after Resource.Validate
-	}
-	return network + ":" + a.String()
-}
-
-// ParseBindClaim identifies only the canonical TCP/UDP claim family,
-// keeping database lookup policy in the journal rather than the adapter.
-func ParseBindClaim(claim string) (network string, endpoint netip.AddrPort, ok bool) {
-	network, raw, ok := strings.Cut(claim, ":")
-	if !ok || network != "tcp" && network != "udp" {
-		return "", netip.AddrPort{}, false
-	}
-	endpoint, err := protocol.ParseBindEndpoint(raw)
-	return network, endpoint, err == nil
-}
-
-func BindClaimsOverlap(a, b string) bool {
-	an, x, aok := ParseBindClaim(a)
-	bn, y, bok := ParseBindClaim(b)
-	return aok && bok && an == bn && protocol.BindEndpointsOverlap(x, y)
-}
-
-// ss represents an IPv6 dual-stack wildcard as *:port. Strip a kernel
-// interface qualifier for conservative overlap detection of foreign binds;
-// the typed adapter does not itself request interface-scoped sockets.
-func observedBind(network, endpoint string) (claim string, scoped bool) {
-	// iproute2 prints interface scope outside brackets for IPv6, e.g.
-	// [::]%eth0:9000, unlike net.SplitHostPort's [::%eth0]:9000 syntax.
-	if i := strings.Index(endpoint, "]%"); i >= 0 {
-		if j := strings.LastIndexByte(endpoint, ':'); j > i+2 {
-			endpoint, scoped = endpoint[:i+1]+endpoint[j:], true
-		}
-	}
-	host, port, err := net.SplitHostPort(endpoint)
-	if err != nil {
-		return "", false
-	}
-	if h, _, ok := strings.Cut(host, "%"); ok {
-		host, scoped = h, true
-	}
-	if host == "*" {
-		host = "::"
-	}
-	return bindClaim(network, net.JoinHostPort(host, port)), scoped
-}
-
-var listenerPID = regexp.MustCompile(`pid=([0-9]+),`)
 
 // The effect readback and the advisory runtime reader share the same
 // inspection, including ownership checks and the native socket parser.
