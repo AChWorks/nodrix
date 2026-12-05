@@ -28,6 +28,68 @@ states and historical evidence are not live reachability, a traffic-rate
 measurement, or a claim of complete native adapter capability. Dashboard counts
 are retained inventory and job states, not a live network-health score.
 
+## Manual enrollment of a new or existing local-only Agent
+
+Select the intended node identity and Controller epoch, an independently
+provisioned client certificate trusted by that Controller, and the trusted
+Controller TLS material. Keep the client private key on the Agent. For an
+existing local-only Agent, preserve its actual node, epoch, journal, native
+configuration and telemetry spool; do not create a new journal to enroll it.
+This procedure is for an ordinary same-epoch, unbound writer. A recovered
+writer requires the independent binding and admission procedure in
+[Recovery](RECOVERY.md#4-migrate-each-agent-independently).
+
+Prepare the one-use join credential in a private file on the intended Agent
+(or transfer it through an independently trusted private channel). For
+example, for a newly selected, unused absolute path:
+
+```sh
+(umask 077; set -C; openssl rand -hex 32 > "$JOIN_FILE")
+openssl x509 -in "$CLIENT_CERT" -outform DER | sha256sum
+tr -d '\n' < "$JOIN_FILE" | sha256sum
+```
+
+The hashes are the certificate and trimmed secret digests, respectively.
+The example creates a single hex line; for another credential format use
+the exact whitespace-trimmed value read by the Agent. Only the digests,
+node ID and the selected future RFC3339 expiration are needed for the
+registration. Prepare the exact JSON document (the following is a shape
+with placeholders, not live values):
+
+```json
+{
+  "node": "selected-node",
+  "certificate_sha256": "CERTIFICATE_SHA256",
+  "join_sha256": "JOIN_SHA256",
+  "expires_at": "SELECTED_FUTURE_RFC3339_TIME"
+}
+```
+
+On the Controller, using its existing authorized owner socket:
+
+```sh
+nodrix ops -socket "$CONTROLLER_SOCKET" register < "$REGISTRATION"
+nodrix ops -socket "$CONTROLLER_SOCKET" -node "$NODE" node
+```
+
+Registration is not authenticated contact. If the response is lost,
+resubmit the identical registration while its chosen expiry is valid.
+The Controller preserves the existing row even if the node has since
+enrolled; a different identity, digest, expiry or revoked record is a
+conflict, not implicit renewal, replacement or reactivation.
+
+Select the Agent's actual configuration with its existing local settings
+and the intended `controller_url`, `tls` certificate/key/CA, `join_file`,
+request timeout, poll interval and parallelism. Start a new Agent or
+restart only the selected existing Agent using its ordinary service
+manager. Read the same Controller inventory to distinguish registration
+from enrollment and authenticated contact. Verify independent native
+effects and traffic separately. An enrolled Agent reconnects through its
+certificate; the join credential is one-use, not a permanent session
+credential. Verify enrollment before disposing of the used secret according
+to the local credential-management procedure. Preserve the original journal
+and queued publications across disconnected operation and reconnection.
+
 ## Alternate authenticated management paths
 
 An Agent uses the existing canonical `controller_url` and TLS

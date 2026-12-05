@@ -60,6 +60,26 @@ From the repository root, run `python3 validation/stage-b/installed-process.py` 
 
 It qualifies certificate-bound enrollment, authenticated local history and remote access boundaries, native node-resource acquisition, paginated exact payload/digest/identity evidence, management progress under paced concurrent inventory/history reads, Controller interruption, continued Agent collection, one Agent restart during the interruption, and exact pending-payload replay with unchanged first receipts, zero reported drops and distinct acquisition series after restart. It also verifies that each captured pre-reconnect publication leaves both the Agent outbox and its prepared-delivery slot, without requiring the active spool to empty. The fixture prints pre-interruption and post-recovery request latency distributions, process CPU time and end-of-phase RSS for the Controller and Agents. These are measurements of the stated short, co-located workload, not fleet capacity, database resource utilization, outage SLOs or fixed product limits. Exact candidate/environment results belong to the PR.
 
+For focused manual/existing/offline enrollment qualification:
+
+```sh
+python3 -B validation/stage-b/installed-process.py --enrollment-only
+```
+
+The current-candidate fixture first starts a local-only Agent before the
+Controller exists, retains actual native observations, and stops only that
+Agent. It registers each selected certificate through the real structured
+CLI and owner socket, including exact repeated submissions, and starts
+management with the original node/epoch/journal. It verifies the original
+offline publications byte-for-byte by SHA-256, original stream and sequence,
+their removal from both the outbox and prepared-delivery slot, and
+authenticated reconnect without the used join file while the independent
+fresh sibling continues contact. The PostgreSQL/mTLS integration regression
+also covers concurrent exact registration, conflicting identity/digest/expiry,
+enrolled replay without changing contact and revoked replay denial.
+This is process-level acceptance, not installed systemd, SSH bootstrap,
+dedicated-node data-plane or production enrollment qualification.
+
 For an ordinary same-epoch mixed-version process qualification, reuse this fixture with a previously verified baseline Linux executable and its independently established digest:
 
 ```sh

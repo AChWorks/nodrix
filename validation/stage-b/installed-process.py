@@ -218,7 +218,7 @@ def artifact_origin(payload, available):
             worker.join()
 
 
-def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, artifact_lifecycle=False, incompatible_rollback_only=False):
+def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, artifact_lifecycle=False, incompatible_rollback_only=False, enrollment_only=False):
     root = life.root
 
     def checked_run(*args, **kw):
@@ -557,6 +557,32 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
                 rows = db.execute("SELECT seq,payload FROM telemetry_outbox ORDER BY seq").fetchall()
                 return stream, last, dropped, {seq: sha(raw) for seq, raw in rows}
 
+        # Prepare the existing Agent with a private journal and actual
+        # offline acquisition before a Controller process is even present.
+        # Keep the same exact node/epoch/journal when management is selected.
+        def local_config(node):
+            return {"node": node, "epoch": EPOCH,
+                              "journal": str(root / f"{node}.db"),
+                              "socket": str(root / f"{node}.sock"),
+                              "request_bytes": 1048576, "effect_timeout": "2s",
+                              "telemetry": {"sample_delay": "100ms", "sample_timeout": "1s",
+                                            "buffer_bytes": 16777216, "stl_links": False,
+                                            "node_resources": {"filesystem_paths": [str(root)]}}}
+        offline_spool = None
+        if enrollment_only:
+            node = NODES[0]
+            config(node, local_config(node))
+            start(node, "agent", binary)
+            wait("existing local-only Agent socket", lambda: (root / f"{node}.sock").exists())
+            wait("existing Agent offline samples", lambda: len(spool(node)[3]) >= 5)
+            stop(node)
+            offline_spool = spool(node)
+            assert offline_spool[1] >= 5 and offline_spool[2] == 0 and offline_spool[3]
+            print("ENROLLMENT_OFFLINE_JOURNAL_READY", json.dumps({
+                "stream": offline_spool[0], "last_sequence": offline_spool[1],
+                "retained": len(offline_spool[3]), "drops": offline_spool[2],
+            }), flush=True)
+
         config("controller", controller_config)
         start("controller", "controller", binary if path_only else baseline)
         wait("Controller socket", lambda: controller_socket.exists())
@@ -570,18 +596,24 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
                             "join_sha256": sha(join.encode()),
                             "expires_at": (dt.datetime.now(dt.timezone.utc) +
                                            dt.timedelta(minutes=20)).isoformat()}
-            wait("register " + node, lambda: request(controller_socket,
-                     "/v1/nodes/register", "POST", registration, 201))
-            config(node, {"node": node, "epoch": EPOCH,
-                          "journal": str(root / f"{node}.db"),
-                          "socket": str(root / f"{node}.sock"),
-                          "controller_url": f"https://127.0.0.1:{port}",
-                          "tls": certs[node], "join_file": str(join_path),
-                          "request_bytes": 1048576, "request_timeout": "2s",
-                          "poll_interval": "100ms", "effect_timeout": "2s", "parallelism": 1,
-                          "telemetry": {"sample_delay": "100ms", "sample_timeout": "1s",
-                                        "buffer_bytes": 16777216, "stl_links": False,
-                                        "node_resources": {"filesystem_paths": [str(root)]}}})
+            if enrollment_only:
+                # Actual structured CLI over the existing authorized
+                # owner socket, including exact registration retry.
+                raw = json.dumps(registration).encode()
+                for _ in range(2):
+                    admitted = json.loads(checked_run(str(binary), "ops", "-socket",
+                        str(controller_socket), "register", input=raw))
+                    assert admitted["node"] == node
+                pending = inventory(node)
+                assert not pending["enrolled"] and not pending["revoked"]
+                assert pending["last_seen"] is None
+            else:
+                wait("register " + node, lambda: request(controller_socket,
+                         "/v1/nodes/register", "POST", registration, 201))
+            config(node, dict(local_config(node),
+                              controller_url=f"https://127.0.0.1:{port}",
+                              tls=certs[node], join_file=str(join_path),
+                              request_timeout="2s", poll_interval="100ms", parallelism=1))
             start(node, "agent", binary if path_only and node == NODES[0] else baseline)
         for node in NODES:
             def ready():
@@ -589,6 +621,63 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
                 return inv["enrolled"] and inv["last_seen"] and inv["configured_adapters"] == []
             wait("enrollment " + node, ready)
             wait("native history " + node, lambda: len(history(node)) >= 5)
+
+        if enrollment_only:
+            node, sibling = NODES
+            # Verify original offline bytes independently from received
+            # history, not merely a live contact or successful join.
+            stream, last, dropped, pending = offline_spool
+
+            def original_history():
+                rows = history(node)
+                by_seq = {row["sequence"]: row for row in rows if row["stream"] == stream}
+                if not all(seq in by_seq for seq in pending):
+                    return None
+                for seq, digest in pending.items():
+                    row = by_seq[seq]
+                    assert sha(base64.b64decode(row["payload_base64"], validate=True)) == digest
+                    assert row["payload_sha256"] == digest
+                return by_seq
+
+            wait("exact original offline publications", original_history)
+            current = spool(node)
+            assert current[0] == stream and current[1] >= last and current[2] == dropped
+            def acknowledged():
+                path = root / f"{node}.db.telemetry"
+                with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+                    db.execute("BEGIN")
+                    identity, drops = db.execute(
+                        "SELECT stream,dropped FROM telemetry_identity").fetchone()
+                    assert identity == stream and drops == dropped
+                    remaining = {seq for (seq,) in db.execute("SELECT seq FROM telemetry_outbox")}
+                    for (raw,) in db.execute("SELECT publication FROM telemetry_delivery"):
+                        publication = json.loads(raw)
+                        assert publication["stream"] == stream
+                        remaining.add(publication["sequence"])
+                    return not remaining.intersection(pending)
+
+            wait("offline payloads acknowledged", acknowledged)
+            before = inventory(node)
+            sibling_before = inventory(sibling)["last_seen"]
+            assert before["last_seen"] and sibling_before
+            # Existing enrolled identity reconnects with its private
+            # certificate alone; the test-only one-use file is removed.
+            stop(node)
+            (root / f"{node}.join").unlink()
+            start(node, "agent", binary)
+            wait("existing enrolled node reconnects without join file",
+                 lambda: inventory(node)["last_seen"] > before["last_seen"])
+            wait("independent sibling remains active",
+                 lambda: inventory(sibling)["last_seen"] > sibling_before)
+            wait("original offline evidence after reconnect", original_history)
+            assert spool(node)[0] == stream
+            print("ENROLLMENT_EXISTING_AGENT_PASS actual local-only journal, exact offline history,"
+                  " structured registration replay, authenticated reconnect without join file,"
+                  " independent fresh sibling", flush=True)
+            for name in NODES:
+                stop(name)
+            stop("controller")
+            return
 
         if artifact_lifecycle:
             # Native parser verification of disposable unit copies only.
@@ -1734,7 +1823,11 @@ def main():
     parser.add_argument("--artifact-lifecycle", action="store_true", help="qualify private artifact staging and independent compatible process update/rollback")
     parser.add_argument("--incompatible-rollback-only", action="store_true",
                         help="qualify refusal of the actual pre-typed-state baseline and explicit known-good recovery")
+    parser.add_argument("--enrollment-only", action="store_true",
+                        help="qualify existing local-only Agent and fresh sibling manual enrollment, exact registration retry and offline replay")
     args = parser.parse_args()
+    if args.enrollment_only and (args.upgrade_from is not None or args.path_only or args.artifact_lifecycle or args.incompatible_rollback_only):
+        parser.error("--enrollment-only is an independent current-candidate process qualification")
     if args.incompatible_rollback_only and not args.artifact_lifecycle:
         parser.error("--incompatible-rollback-only requires --artifact-lifecycle")
     if (args.upgrade_from is None) != (args.baseline_sha256 is None):
@@ -1753,14 +1846,16 @@ def main():
     try:
         print(f"FIXTURE_ROOT {life.root}", flush=True)
         life.check()
-        fixture(life, args.upgrade_from, args.baseline_sha256,args.path_only,args.artifact_lifecycle,args.incompatible_rollback_only)
+        fixture(life, args.upgrade_from, args.baseline_sha256,args.path_only,args.artifact_lifecycle,args.incompatible_rollback_only,args.enrollment_only)
     except FixtureInterrupted as exc:
         print(str(exc), file=sys.stderr, flush=True)
     finally:
         life.close()
     if life.interrupted is not None:
         return 128 + life.interrupted
-    if args.incompatible_rollback_only:
+    if args.enrollment_only:
+        print("PASS: actual existing Agent manual enrollment and exact offline replay")
+    elif args.incompatible_rollback_only:
         print("PASS: incompatible rollback refused, explicit compatible process recovery")
     elif args.artifact_lifecycle:
         print("PASS: verified private artifact preparation and actual independently selected Controller/Agent process upgrade and compatible rollback", flush=True)

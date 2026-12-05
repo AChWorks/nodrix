@@ -172,11 +172,36 @@ func (s *Store) Register(ctx context.Context, r protocol.NodeRegistration) error
 	if e != nil {
 		return e
 	}
-	tag, e := s.db.Exec(ctx, "INSERT INTO nodes(id,certificate,join_digest,join_expires,writer_generation) SELECT $1,$2,$3,$4,$5 FROM controller_identity WHERE singleton AND writer_generation=$5", r.Node, r.CertificateSHA256, r.JoinSHA256, expiry, s.writerGeneration)
-	if e == nil && tag.RowsAffected() != 1 {
+	// Never update an existing registration. A lost response can be
+	// reconciled by the exact same admission, including after enrollment,
+	// without renewing the credential, changing contact or reviving a node.
+	tag, e := s.db.Exec(ctx, `INSERT INTO nodes(id,certificate,join_digest,join_expires,writer_generation)
+ SELECT $1,$2,$3,$4,$5 FROM controller_identity WHERE singleton AND writer_generation=$5
+ ON CONFLICT DO NOTHING`, r.Node, r.CertificateSHA256, r.JoinSHA256, expiry, s.writerGeneration)
+	if e != nil {
+		return diagnostic.Wrap("register.insert_node", e)
+	}
+	if tag.RowsAffected() == 1 {
+		return nil
+	}
+	// Use a new statement snapshot: a concurrent conflicting INSERT may
+	// have committed after the first statement's snapshot was acquired.
+	// Both the active writer and the complete immutable request must match.
+	var active, exact bool
+	e = s.db.QueryRow(ctx, `SELECT
+ EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$5),
+ EXISTS(SELECT 1 FROM nodes WHERE id=$1 AND certificate=$2 AND join_digest=$3 AND join_expires=$4
+ AND writer_generation=$5 AND NOT revoked)`, r.Node, r.CertificateSHA256, r.JoinSHA256, expiry, s.writerGeneration).Scan(&active, &exact)
+	if e != nil {
+		return diagnostic.Wrap("register.read_existing", e)
+	}
+	if !active {
 		return diagnostic.Known("register.writer_generation", "denied", ErrDenied)
 	}
-	return diagnostic.Wrap("register.insert_node", e)
+	if !exact {
+		return diagnostic.Known("register.identity_conflict", "conflict", ErrConflict)
+	}
+	return nil
 }
 func (s *Store) Join(ctx context.Context, cert string, j protocol.Join) (protocol.JoinResult, error) {
 	if j.Version != protocol.Version || j.Epoch != s.epoch || j.WriterGeneration != s.writerGeneration || !protocol.ValidID(j.Node) || len(j.Secret) < 32 {

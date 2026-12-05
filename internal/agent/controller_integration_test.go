@@ -7,12 +7,15 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"errors"
 	"math/big"
 	"net"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -94,6 +97,36 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 	if err = s.Register(ctx, reg); err != nil {
 		t.Fatal(err)
 	}
+	// Registration response loss must be recoverable by repeating the
+	// identical admission, without a second identity or renewed credential.
+	if err = s.Register(ctx, reg); err != nil {
+		t.Fatalf("exact pending registration replay failed: %v", err)
+	}
+	for _, changed := range []protocol.NodeRegistration{
+		{Node: reg.Node, CertificateSHA256: protocol.Digest([]byte("other-cert")), JoinSHA256: reg.JoinSHA256, ExpiresAt: reg.ExpiresAt},
+		{Node: reg.Node, CertificateSHA256: reg.CertificateSHA256, JoinSHA256: protocol.Digest([]byte("other-join")), ExpiresAt: reg.ExpiresAt},
+		{Node: reg.Node, CertificateSHA256: reg.CertificateSHA256, JoinSHA256: reg.JoinSHA256, ExpiresAt: now.Add(2 * time.Hour).Format(time.RFC3339)},
+		{Node: "registration-conflicting-node", CertificateSHA256: reg.CertificateSHA256, JoinSHA256: reg.JoinSHA256, ExpiresAt: reg.ExpiresAt},
+	} {
+		if err = s.Register(ctx, changed); !errors.Is(err, controller.ErrConflict) {
+			t.Fatalf("conflicting registration was not classified: %v", err)
+		}
+	}
+	// Concurrent identical submissions must converge on one immutable row;
+	// one successful insert does not make the competing reply ambiguous.
+	parallel := protocol.NodeRegistration{Node: "registration-parallel", CertificateSHA256: protocol.Digest([]byte("parallel-cert")), JoinSHA256: protocol.Digest([]byte("parallel-join")), ExpiresAt: reg.ExpiresAt}
+	var wg sync.WaitGroup
+	results := make(chan error, 8)
+	for range cap(results) {
+		wg.Go(func() { results <- s.Register(ctx, parallel) })
+	}
+	wg.Wait()
+	close(results)
+	for err := range results {
+		if err != nil {
+			t.Fatal("concurrent exact registration", err)
+		}
+	}
 	dir := t.TempDir()
 	joinFile := filepath.Join(dir, "fixture")
 	if err = os.WriteFile(joinFile, []byte(join), 0600); err != nil {
@@ -115,6 +148,17 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 	}
 	if err = syncer.session(ctx); err != nil {
 		t.Fatal(err)
+	}
+	beforeRegistrationReplay, err := s.Inventory(ctx, reg.Node)
+	if err != nil || !beforeRegistrationReplay.Enrolled || beforeRegistrationReplay.Revoked {
+		t.Fatal("unexpected enrolled inventory", err)
+	}
+	if err = s.Register(ctx, reg); err != nil {
+		t.Fatal("exact enrolled registration replay", err)
+	}
+	afterRegistrationReplay, err := s.Inventory(ctx, reg.Node)
+	if err != nil || !reflect.DeepEqual(beforeRegistrationReplay, afterRegistrationReplay) {
+		t.Fatal("registration replay changed enrolled identity/contact", err)
 	}
 	if _, err = s.Join(ctx, reg.CertificateSHA256, protocol.Join{Version: protocol.Version, Node: "node-a", Epoch: "epoch-a", Secret: join}); err == nil {
 		t.Fatal("enrollment replay admitted")
@@ -238,6 +282,13 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 	if err = s.Revoke(ctx, "node-a"); err != nil {
 		t.Fatal(err)
 	}
+	if err = s.Register(ctx, reg); !errors.Is(err, controller.ErrConflict) {
+		t.Fatal("revoked registration replay must not reactivate", err)
+	}
+	if inv, err := s.Inventory(ctx, reg.Node); err != nil || !inv.Revoked || !inv.Enrolled {
+		t.Fatal("registration replay changed revoked state", err)
+	}
+	t.Log("REGISTRATION_EXACT_REPLAY_PASS pending/enrolled, concurrent duplicate, changed node/certificate/digest/expiry conflict, no re-enrollment or revoked resurrection")
 	if err = syncer.session(ctx); err == nil {
 		t.Fatal("revoked node authenticated")
 	}
