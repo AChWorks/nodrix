@@ -1208,6 +1208,31 @@ composition, remote registration ownership or installed NODRIX acceptance.
 Exact artifact identities, results and remaining acceptance are maintained in
 [Issue #69](https://github.com/AChWorks/nodrix/issues/69).
 
+### Native FRP registration evidence (read-only prequalification)
+
+`TestFRPNativeRegistrationEvidence` uses exact independently verified OLD
+and NEW release server/client artifacts from the FRP migration fixture
+(`NODRIX_TEST_OLD_FRPS_BINARY`, `NODRIX_TEST_OLD_FRPC_BINARY`,
+`NODRIX_TEST_OLD_FRPS_SHA256`, `NODRIX_TEST_OLD_FRPC_SHA256`, and
+the equivalent NEW variables). It creates a disposable loopback-only
+authenticated native dashboard and two independent client processes;
+no existing service or production dashboard is configured. The fixture
+reads paginated v2 clients/proxies through authenticated GET only, checks
+the exact observed logical identity and native prefixed proxy names,
+fixed and assigned dynamic TCP/UDP ports, independently verifies the
+server process and socket ownership, and checks receiver bytes. It
+distinguishes historical offline rows (no active remotePort or runID)
+from active registrations and checks reconnect with explicit clientID
+and a new runID, preserving the other client. Without explicit clientID
+the observed fallback is runID. These are native API observations, not
+per-client authorization, managed ownership, an atomic registry snapshot,
+or an activated NODRIX telemetry contract. The synthetic fixture page
+and time bounds are not product limitations. Run:
+
+```sh
+go test -race ./internal/engine -run '^TestFRPNativeRegistrationEvidence$' -count=3 -v
+```
+
 ### UDP forwarding peer stability diagnostic
 
 `udp-peer-stability.py receiver <backend-port>` runs at the loopback backend;
