@@ -31,6 +31,7 @@ type localLifecyclePlan struct {
 	ReleaseRequest *deployment.ReleaseRequest     `json:"release_request,omitempty"`
 	Metadata       *deployment.ArtifactSource     `json:"metadata,omitempty"`
 	ReleaseInstall *deployment.ReleaseInstallPlan `json:"release_install,omitempty"`
+	Activation     *localDeploymentPlan           `json:"activation,omitempty"`
 	// Optional operator-selected per-source request budget, including
 	// download time; zero retains the native HTTP client defaults.
 	SourceTimeout duration `json:"source_timeout,omitempty"`
@@ -99,6 +100,9 @@ func runLocalLifecycle(ctx context.Context, args []string, out io.Writer) error 
 			return lifecycleArgument("select exact release installation plan")
 		}
 		result, e := store.ResolveAndInstallRelease(ctx, *p.ReleaseInstall, client)
+		return emit(result, e)
+	case "update-prepare":
+		result, e := prepareLocalUpdate(ctx, store, p, client)
 		return emit(result, e)
 	case "release-acquire":
 		if p.Release == nil {

@@ -604,3 +604,42 @@ func TestActivationPreparedReplayChecksProcessAndRetainedBackup(t *testing.T) {
 		})
 	}
 }
+
+func TestActivationPreviewNoEffectsAndRetainedRecord(t *testing.T) {
+	f := newActivationFixture(t)
+	p := f.request("preview")
+	oldPID, siblingPID := f.agent.cmd.Process.Pid, f.controller.cmd.Process.Pid
+	preview, err := f.store.PreviewActivation(f.ctx, p, f.runtime)
+	if err != nil || preview.State != "preflight_passed" || preview.Observation == nil ||
+		preview.Observation.Running == nil || preview.Observation.Running.PID != oldPID ||
+		preview.Record != nil || f.preflights != 1 || f.restarts != 0 {
+		t.Fatal(preview, err)
+	}
+	if _, err = f.store.ActivationStatus(f.ctx, p.ID); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("preview admitted operation", err)
+	}
+	f.selected(t, AgentRole, f.old)
+	f.selected(t, ControllerRole, f.old)
+	if f.agent.ready(f.ctx, oldPID) != nil || f.controller.ready(f.ctx, siblingPID) != nil {
+		t.Fatal("preview interrupted service")
+	}
+	wrong := p
+	wrong.Previous = f.target
+	if got, err := f.store.PreviewActivation(f.ctx, wrong, f.runtime); err == nil || got.State != "unqualified" {
+		t.Fatal(got, err)
+	}
+	rec, err := f.store.Activate(f.ctx, p, f.runtime)
+	if err != nil || rec.Phase != "verified" || f.restarts != 1 {
+		t.Fatal(rec, err)
+	}
+	f.runtime.Preflight = nil
+	f.runtime.Restart = nil
+	replay, err := f.store.PreviewActivation(f.ctx, p, f.runtime)
+	if err != nil || replay.State != "recorded" || replay.Observation != nil ||
+		replay.Record == nil || !reflect.DeepEqual(*replay.Record, rec) || f.restarts != 1 {
+		t.Fatal(replay, err)
+	}
+	if _, err := f.store.PreviewActivation(f.ctx, wrong, f.runtime); err == nil {
+		t.Fatal("conflicting operation replay accepted")
+	}
+}

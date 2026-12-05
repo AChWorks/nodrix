@@ -337,49 +337,9 @@ func (s VersionStore) Activate(ctx context.Context, p ActivationRequest, runtime
 	if !errors.Is(err, os.ErrNotExist) {
 		return ActivationRecord{}, diagnostic.Wrap("deployment.activation_read", err)
 	}
-	if runtime.Preflight == nil || runtime.Restart == nil ||
-		(p.Preparation != "" && runtime.PrepareState == nil) || (p.Quiesce && runtime.Stop == nil) {
-		return ActivationRecord{}, activationError("request", "validation", "selected local preparation and service activation functions required")
-	}
-	selected, err := readSelection(root, p.Role)
+	before, err := s.initialActivationObservation(ctx, root, p, runtime, executable)
 	if err != nil {
 		return ActivationRecord{}, err
-	}
-	if selected != p.Previous.SHA256 {
-		return ActivationRecord{}, activationError("predecessor", "conflict", "selected predecessor changed")
-	}
-	if p.Previous != (artifact.Identity{}) {
-		if err = inspectVersion(ctx, root, p.Previous); err != nil {
-			return ActivationRecord{}, err
-		}
-	}
-	if err = inspectVersion(ctx, root, p.Target); err != nil {
-		return ActivationRecord{}, err
-	}
-	before, err := inspectActivationProcess(ctx, executable, runtime)
-	if err != nil {
-		return ActivationRecord{}, err
-	}
-	if p.ExpectedRunning != (artifact.Identity{}) {
-		if before.Running == nil || before.Running.File.Identity != p.ExpectedRunning {
-			return ActivationRecord{}, activationError("predecessor", "conflict", "running executable differs from explicitly selected recovery identity")
-		}
-		if err = inspectVersion(ctx, root, p.ExpectedRunning); err != nil {
-			return ActivationRecord{}, err
-		}
-	} else if before.Running != nil && (selected == "" ||
-		(before.Running.File.Identity != p.Previous && before.Running.File.Identity != p.Target)) {
-		return ActivationRecord{}, activationError("predecessor", "conflict", "running executable does not match the selected predecessor or target")
-	}
-	if err = runtime.Preflight(ctx, p, before); err != nil {
-		return ActivationRecord{}, diagnostic.Wrap("deployment.activation_preflight", err)
-	}
-	afterPreflight, err := inspectActivationProcess(ctx, executable, runtime)
-	if err != nil {
-		return ActivationRecord{}, err
-	}
-	if !sameActivationProcess(before.Running, afterPreflight.Running) {
-		return ActivationRecord{}, activationError("preflight", "conflict", "main process changed during preparation")
 	}
 
 	record = ActivationRecord{Request: p, Phase: "prepared", PreparedAt: time.Now().UTC(), PreviousProcess: before.Running}
@@ -404,6 +364,106 @@ func (s VersionStore) Activate(ctx context.Context, p ActivationRequest, runtime
 		return out, nil
 	}
 	return s.applyPreparedActivation(ctx, root, name, record, executable, p.Previous.SHA256, before.Running, runtime)
+}
+
+// ActivationPreview distinguishes a new read-only preflight from a retained
+// operation. Neither is admission to execute; preparation, native effects,
+// and readiness are still evaluated by Activate under the role lock.
+type ActivationPreview struct {
+	Request     ActivationRequest `json:"request"`
+	State       string            `json:"state"`
+	Observation *Observation      `json:"observation,omitempty"`
+	Record      *ActivationRecord `json:"record,omitempty"`
+}
+
+func (s VersionStore) PreviewActivation(ctx context.Context, p ActivationRequest, runtime ActivationRuntime) (ActivationPreview, error) {
+	out := ActivationPreview{Request: p, State: "unqualified"}
+	if err := p.validate(runtime); err != nil {
+		return out, err
+	}
+	root, err := s.open(ctx)
+	if err != nil {
+		return out, err
+	}
+	defer root.Close()
+	lock, err := lockRole(root, p.Role)
+	if err != nil {
+		return out, err
+	}
+	defer lock.Close()
+	executable, _ := s.Executable(p.Role)
+	if runtime.Executable != executable {
+		return out, activationError("request", "validation", "service binding differs from selected role executable")
+	}
+	record, err := readActivation(root, activationName(p))
+	if err == nil {
+		if record.Request != p {
+			return out, activationError("replay", "conflict", "operation identity belongs to a different activation")
+		}
+		out.State, out.Record = "recorded", &record
+		return out, ctx.Err()
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return out, diagnostic.Wrap("deployment.activation_read", err)
+	}
+	o, err := s.initialActivationObservation(ctx, root, p, runtime, executable)
+	if err != nil {
+		return out, err
+	}
+	out.State, out.Observation = "preflight_passed", &o
+	return out, nil
+}
+
+// Share the exact initial admission checks between preview and activation.
+// The caller holds the role lock. No record, selection, stop, backup,
+// restart or readiness effect is performed here.
+func (s VersionStore) initialActivationObservation(ctx context.Context, root *os.Root, p ActivationRequest, runtime ActivationRuntime, executable string) (Observation, error) {
+	if runtime.Preflight == nil || runtime.Restart == nil ||
+		(p.Preparation != "" && runtime.PrepareState == nil) || (p.Quiesce && runtime.Stop == nil) {
+		return Observation{}, activationError("request", "validation", "selected local preparation and service activation functions required")
+	}
+	selected, err := readSelection(root, p.Role)
+	if err != nil {
+		return Observation{}, err
+	}
+	if selected != p.Previous.SHA256 {
+		return Observation{}, activationError("predecessor", "conflict", "selected predecessor changed")
+	}
+	if p.Previous != (artifact.Identity{}) {
+		if err = inspectVersion(ctx, root, p.Previous); err != nil {
+			return Observation{}, err
+		}
+	}
+	if err = inspectVersion(ctx, root, p.Target); err != nil {
+		return Observation{}, err
+	}
+	before, err := inspectActivationProcess(ctx, executable, runtime)
+	if err != nil {
+		return Observation{}, err
+	}
+	if p.ExpectedRunning != (artifact.Identity{}) {
+		if before.Running == nil || before.Running.File.Identity != p.ExpectedRunning {
+			return Observation{}, activationError("predecessor", "conflict", "running executable differs from explicitly selected recovery identity")
+		}
+		if err = inspectVersion(ctx, root, p.ExpectedRunning); err != nil {
+			return Observation{}, err
+		}
+	} else if before.Running != nil && (selected == "" ||
+		(before.Running.File.Identity != p.Previous && before.Running.File.Identity != p.Target)) {
+		return Observation{}, activationError("predecessor", "conflict", "running executable does not match the selected predecessor or target")
+	}
+	if err = runtime.Preflight(ctx, p, before); err != nil {
+		return Observation{}, diagnostic.Wrap("deployment.activation_preflight", err)
+	}
+	afterPreflight, err := inspectActivationProcess(ctx, executable, runtime)
+	if err != nil {
+		return Observation{}, err
+	}
+	if !sameActivationProcess(before.Running, afterPreflight.Running) {
+		return Observation{}, activationError("preflight", "conflict", "main process changed during preparation")
+	}
+
+	return before, ctx.Err()
 }
 
 // Reconciliation of preparation never repeats a possibly invoked Stop.

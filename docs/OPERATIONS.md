@@ -311,6 +311,26 @@ required configuration, account, database and prerequisites independently.
   Retain the accepted exact resolution for offline `release-acquire`
   reuse without requiring metadata freshness or any reachable origin.
   Source attempts and observed channel are reported separately.
+- `update-prepare` combines the same selected `release` and `sources`
+  (retained exact selection), or `release_install` (metadata resolution),
+  with an `activation` object using the existing protected deployment
+  worker plan fields. Its `store` inherits the outer store if omitted;
+  its optional explicit target must match the acquired identity. It binds
+  the selected local native unit/configuration before and after acquisition,
+  verifies immutable bytes, and runs the same initial role-locked
+  preflight as activation. The output `plan` contains the exact target
+  and `expected_request`, so a later explicitly selected worker need not
+  copy the target digest or rediscover the application binding. A recorded
+  operation is returned as historical evidence, not a new preflight.
+  Preparation does not create an activation record, snapshot state,
+  change any selector, stop/restart a service or schedule a worker.
+  It may retain the acquired artifact even if preflight fails. The
+  actual activation must still revalidate the plan, native state and
+  target-reader compatibility, prepare the selected backup and verify
+  local readiness. A prepared plan is not authority, a promise of
+  successful activation or a remotely admitted update. Retain it through
+  the existing protected local file/worker contract; do not substitute
+  a changed metadata selection for its exact retained target.
 - `unit-install` publishes the selected `unit_source` without replacing
   an existing file. The protected ownership record retains exact bytes
   before publication. A failed manager reload is not success; repeating
