@@ -190,13 +190,18 @@ restore an older admission snapshot over an unresolved or retired operation.
 
 Restart the locally selected compatible Agent. It publishes its durable
 local resolution through the authenticated node channel when the Controller
-negotiates support. The Controller retains the original native report and
+negotiates support, even if running-artifact observation is unavailable.
+A resolution-only poll cannot invoke the native update handler. The
+Controller retains the original native report and
 marks the operation `resolved_locally_unverified`, allowing subsequent
 explicit selections without inventing a successful activation. Neither
 remote closure without this local decision nor automatic skip/retry is
 provided. Previously verified results remain immutable. Resolution-aware
 Agents defer this report to older Controllers, and earlier update-capable
 Agents retain the original admission/tombstone rather than scheduling again.
+An earlier update-capable Agent may report a no-admission tombstone as a
+pre-effect rejection, not the new detailed resolution; the local record
+remains available and a rejection is not verified activation.
 An older Controller can continue ordinary management but cannot interpret
 the new terminal resolution status; use a compatible reader to inspect it.
 A pre-update-capability Agent does not consume new requests. An actually

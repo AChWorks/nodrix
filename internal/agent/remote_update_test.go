@@ -74,6 +74,7 @@ func TestRemoteUpdateAdmissionRestart(t *testing.T) {
 }
 
 func testRemoteUpdatePostgresTLS(t *testing.T, ctx context.Context, s *controller.Store, url string, pool *x509.CertPool, certA, certB tls.Certificate) {
+	journalPaths := map[string]string{}
 	newNode := func(node string, cert tls.Certificate) *Syncer {
 		dir := t.TempDir()
 		join := "nodrix-remote-update-integration-fixture-" + node
@@ -85,7 +86,8 @@ func testRemoteUpdatePostgresTLS(t *testing.T, ctx context.Context, s *controlle
 		if err := os.WriteFile(file, []byte(join), 0600); err != nil {
 			t.Fatal(err)
 		}
-		j, err := Open(ctx, filepath.Join(dir, "journal.db"), node, "epoch-a", nil)
+		journalPaths[node] = filepath.Join(dir, "journal.db")
+		j, err := Open(ctx, journalPaths[node], node, "epoch-a", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -262,6 +264,54 @@ func testRemoteUpdatePostgresTLS(t *testing.T, ctx context.Context, s *controlle
 		t.Fatal("resolved head blocks successor", got)
 	}
 	status(second.ID, "resolved_locally_unverified")
+	// Exercise actual negotiation, poll and exchange when runtime observation
+	// is unavailable. A resolution-only opportunity must not invoke the
+	// native handler for an unresolved request.
+	calls := 0
+	a.c.HandleUpdate = func(context.Context, protocol.AgentUpdateRequest, protocol.AgentRuntimeIdentity) (protocol.AgentUpdateReport, error) {
+		calls++
+		return protocol.AgentUpdateReport{}, errors.New("unexpected native handler invocation")
+	}
+	a.updateReady = make(chan agentUpdateTicket, 1)
+	pendingTicket := func() agentUpdateTicket {
+		t.Helper()
+		if err := a.cycle(ctx); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case ticket := <-a.updateReady:
+			if ticket.Request != thirdStatus.Request || ticket.Runtime != nil || !ticket.ResolutionSupported {
+				t.Fatal(ticket)
+			}
+			return ticket
+		default:
+			t.Fatal("resolution-only poll did not offer pending operation")
+			return agentUpdateTicket{}
+		}
+	}
+	if err := a.syncAgentUpdate(ctx, pendingTicket()); err != nil || calls != 0 {
+		t.Fatal("resolution-only poll admitted native effect", calls, err)
+	}
+	status(third.ID, "dispatched")
+	node, epoch := a.j.node, a.j.epoch
+	a.j.Close()
+	recorded, err := ResolveOfflineUpdate(ctx, journalPaths[node], node, epoch, thirdStatus.Request, "fixture: no native admission")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(ctx, journalPaths[node], node, epoch, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(reopened.Close)
+	a.j = reopened
+	if err := a.syncAgentUpdate(ctx, pendingTicket()); err != nil || calls != 0 {
+		t.Fatal("local resolution delivery failed without runtime", calls, err)
+	}
+	if got := status(third.ID, "resolved_locally_unverified"); got.Resolution == nil || !got.Resolution.Equal(recorded) || got.Report != nil || got.Reconnect != nil {
+		t.Fatal(got)
+	}
+	t.Log("REMOTE_UPDATE_RUNTIME_UNAVAILABLE_RESOLUTION_PASS: actual negotiated poll/exchange without runtime; no native handler invocation")
 	if err = s.Revoke(ctx, a.j.node); err != nil {
 		t.Fatal(err)
 	}

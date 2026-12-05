@@ -11,7 +11,7 @@ import (
 
 type agentUpdateTicket struct {
 	Request             protocol.AgentUpdateRequest
-	Runtime             protocol.AgentRuntimeIdentity
+	Runtime             *protocol.AgentRuntimeIdentity
 	Route               int
 	ResolutionSupported bool
 }
@@ -23,7 +23,7 @@ func (s *Syncer) syncAgentUpdate(ctx context.Context, ticket agentUpdateTicket) 
 	}
 	var reply protocol.AgentUpdateReply
 	x := protocol.AgentUpdateExchange{Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch,
-		WriterGeneration: s.j.writerGeneration, Runtime: &ticket.Runtime}
+		WriterGeneration: s.j.writerGeneration, Runtime: ticket.Runtime}
 	resolution, found, err := s.j.UpdateResolution(ctx, req)
 	if err != nil {
 		return err
@@ -37,7 +37,12 @@ func (s *Syncer) syncAgentUpdate(ctx context.Context, ticket agentUpdateTicket) 
 		}
 		x.Resolution = &resolution
 	} else {
-		report, err := s.c.HandleUpdate(ctx, req, ticket.Runtime)
+		// Resolution-only polling never admits a new native effect when
+		// evidence of the running Agent is unavailable.
+		if ticket.Runtime == nil || ticket.Runtime.Validate() != nil {
+			return nil
+		}
+		report, err := s.c.HandleUpdate(ctx, req, *ticket.Runtime)
 		if err != nil {
 			return err
 		}

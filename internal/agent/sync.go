@@ -354,6 +354,7 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 	}
 	report.Runtime = s.runtimeReport(ctx)
 	report.AgentUpdate = s.peerAgentUpdate && s.c.HandleUpdate != nil && report.Runtime != nil
+	report.AgentUpdateResolution = s.peerAgentUpdateResolution && s.c.HandleUpdate != nil && report.Runtime == nil
 	report.ProbeCatalog = s.peerProbeCatalog && s.j.SupportsProbeControl()
 	report.LinkDiagnosis = s.peerLinkDiagnosis
 	report.PathWorkload = s.peerPathWorkload
@@ -474,12 +475,16 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 	// The existing authenticated poll carries the exact pending head.
 	// No separate idle network poll; slow acquisition does not block
 	// ordinary management or telemetry. Never queue stale opportunities.
-	if report.AgentUpdate && p.AgentUpdate != nil {
+	if (report.AgentUpdate || report.AgentUpdateResolution) && p.AgentUpdate != nil {
 		if err := s.j.checkUpdateRequest(*p.AgentUpdate); err != nil {
 			slog.WarnContext(ctx, "invalid Agent update scope", "node", s.j.node)
 		} else {
+			var runtime *protocol.AgentRuntimeIdentity
+			if report.Runtime != nil {
+				runtime = &report.Runtime.Identity
+			}
 			select {
-			case s.updateReady <- agentUpdateTicket{Request: *p.AgentUpdate, Runtime: report.Runtime.Identity, Route: int(s.activeRoute.Load()), ResolutionSupported: s.peerAgentUpdateResolution}:
+			case s.updateReady <- agentUpdateTicket{Request: *p.AgentUpdate, Runtime: runtime, Route: int(s.activeRoute.Load()), ResolutionSupported: s.peerAgentUpdateResolution}:
 			default:
 			}
 		}

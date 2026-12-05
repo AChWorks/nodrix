@@ -688,7 +688,9 @@ type PollRequest struct {
 	ResourceFeatures     []string            `json:"resource_features,omitempty"`
 	Runtime              *AgentRuntimeReport `json:"agent_runtime,omitempty"`
 	AgentUpdate          bool                `json:"agent_update,omitempty"`
-	PathReady            []PathReady         `json:"path_ready,omitempty"`
+	// An Agent can reconcile a durable local resolution without runtime evidence.
+	AgentUpdateResolution bool        `json:"agent_update_resolution,omitempty"`
+	PathReady             []PathReady `json:"path_ready,omitempty"`
 }
 
 func (p PollRequest) Validate() error {

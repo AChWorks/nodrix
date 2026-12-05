@@ -379,7 +379,7 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 	if tag.RowsAffected() != 1 {
 		return result, diagnostic.Known("poll.admit", "denied", ErrDenied)
 	}
-	if report.AgentUpdate {
+	if report.AgentUpdate || report.AgentUpdateResolution {
 		result.AgentUpdate, e = s.pollAgentUpdate(ctx, tx, node)
 		if e != nil {
 			return result, e
