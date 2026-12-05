@@ -24,12 +24,12 @@ func TestNativeGREFouLab(t *testing.T) {
 	if phase == "" {
 		t.Skip("select explicit dedicated guest fixture")
 	}
-	scope, err := os.ReadFile("/root/nodrix-stage-b/SCOPE")
-	if os.Geteuid() != 0 || err != nil || strings.TrimSpace(string(scope)) != "NODRIX Issue 1 Stage B task-owned guest" {
+	scope, err := os.ReadFile("/root/nodrix-lab/SCOPE")
+	if os.Geteuid() != 0 || err != nil || strings.TrimSpace(string(scope)) != "AChWorks/nodrix#1 dedicated lab" {
 		t.Fatal("dedicated guest scope required")
 	}
 	dir := os.Getenv("NODRIX_TEST_FOU_STATE")
-	if filepath.Dir(dir) != "/root/nodrix-stage-b" || !strings.HasPrefix(filepath.Base(dir), "r1-fou-") {
+	if filepath.Dir(dir) != "/root/nodrix-lab" || !strings.HasPrefix(filepath.Base(dir), "r1-fou-") {
 		t.Fatal("explicit dedicated fixture state required")
 	}
 	var c struct {
