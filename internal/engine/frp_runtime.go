@@ -151,6 +151,7 @@ func (b FRP) observeCapabilities(ctx context.Context) AdapterCapability {
 		} else {
 			report.Checks = append(report.Checks, notObserved(entry.role+"_unit_template", "context_ended"))
 		}
+		report.Checks = append(report.Checks, observeInstanceSelections(ctx, entry.role+"_", r.Instances, r.unit(), "frp_version_flag", []string{"--version"})...)
 	}
 	return report
 }

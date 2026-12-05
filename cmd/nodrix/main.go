@@ -68,18 +68,19 @@ type controllerConfig struct {
 	BackupRetention     json.RawMessage `json:"backup_retention,omitempty"`
 }
 type nativeServiceConfig struct {
-	Binary          string   `json:"binary"`
-	Digest          string   `json:"digest"`
-	Root            string   `json:"root"`
-	Credentials     string   `json:"credentials"`
-	Systemctl       string   `json:"systemctl"`
-	Busctl          string   `json:"busctl,omitempty"`
-	SS              string   `json:"ss"`
-	Template        string   `json:"template"`
-	TemplateDigest  string   `json:"template_digest"`
-	EngineUID       int      `json:"engine_uid"`
-	EngineGID       int      `json:"engine_gid"`
-	ObserveInterval duration `json:"observe_interval"`
+	Binary          string                                    `json:"binary"`
+	Digest          string                                    `json:"digest"`
+	Root            string                                    `json:"root"`
+	Credentials     string                                    `json:"credentials"`
+	Systemctl       string                                    `json:"systemctl"`
+	Busctl          string                                    `json:"busctl,omitempty"`
+	SS              string                                    `json:"ss"`
+	Template        string                                    `json:"template"`
+	TemplateDigest  string                                    `json:"template_digest"`
+	EngineUID       int                                       `json:"engine_uid"`
+	EngineGID       int                                       `json:"engine_gid"`
+	ObserveInterval duration                                  `json:"observe_interval"`
+	Instances       map[string]engine.NativeArtifactSelection `json:"instances,omitempty"`
 }
 
 // Optional internal monitoring settings; omitted means no sampling.
@@ -408,14 +409,14 @@ func agentRegistry(c agentConfig) (engine.Registry, error) {
 		registry["address"] = engine.LogicalAddress{IP: c.LogicalAddressIP}
 	}
 	if b := c.Backhaul; b != nil {
-		registry["backhaul"] = engine.Backhaul{Binary: b.Binary, Digest: b.Digest, Root: b.Root, Credentials: b.Credentials, Systemctl: b.Systemctl, Busctl: b.Busctl, SS: b.SS, Template: b.Template, TemplateDigest: b.TemplateDigest, EngineUID: b.EngineUID, EngineGID: b.EngineGID, ObserveInterval: time.Duration(b.ObserveInterval)}
+		registry["backhaul"] = engine.Backhaul{Binary: b.Binary, Digest: b.Digest, Root: b.Root, Credentials: b.Credentials, Systemctl: b.Systemctl, Busctl: b.Busctl, SS: b.SS, Template: b.Template, TemplateDigest: b.TemplateDigest, EngineUID: b.EngineUID, EngineGID: b.EngineGID, ObserveInterval: time.Duration(b.ObserveInterval), Instances: b.Instances}
 	}
 	if f := c.FRP; f != nil {
 		role := func(b *nativeServiceConfig) *engine.FRPRoleRuntime {
 			if b == nil {
 				return nil
 			}
-			return &engine.FRPRoleRuntime{Binary: b.Binary, Digest: b.Digest, Root: b.Root, Credentials: b.Credentials, Systemctl: b.Systemctl, Busctl: b.Busctl, SS: b.SS, Template: b.Template, TemplateDigest: b.TemplateDigest, EngineUID: b.EngineUID, EngineGID: b.EngineGID, ObserveInterval: time.Duration(b.ObserveInterval)}
+			return &engine.FRPRoleRuntime{Binary: b.Binary, Digest: b.Digest, Root: b.Root, Credentials: b.Credentials, Systemctl: b.Systemctl, Busctl: b.Busctl, SS: b.SS, Template: b.Template, TemplateDigest: b.TemplateDigest, EngineUID: b.EngineUID, EngineGID: b.EngineGID, ObserveInterval: time.Duration(b.ObserveInterval), Instances: b.Instances}
 		}
 		if f.Server != nil || f.Client != nil {
 			registry["frp"] = engine.FRP{Server: role(f.Server), Client: role(f.Client)}

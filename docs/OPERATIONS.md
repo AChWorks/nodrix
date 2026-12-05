@@ -553,6 +553,54 @@ required configuration, account, database and prerequisites independently.
   installation or forced engine replacement is implied.
 
 
+**Independent native engine artifact selection.** The protected local Agent
+configuration retains its current Backhaul default and independent FRP
+server/client defaults. Each of these profiles may also contain an optional
+`instances` object keyed by the exact Resource instance ID. Each selected
+entry supplies the same existing local artifact and template fields:
+`binary`, `digest`, `template`, `template_digest`. For example (illustrative
+paths, IDs and digest placeholders, not install defaults):
+
+```json
+{
+  "instances": {
+    "selected-instance": {
+      "binary": "/operator/verified/versions/frps",
+      "digest": "<verified executable SHA256>",
+      "template": "/etc/systemd/system/selected-frps@.service",
+      "template_digest": "<verified template SHA256>"
+    }
+  }
+}
+```
+
+The selected binary/template are used by ensure, inspect, repair, remove
+and runtime observation; sibling/default instances retain their existing
+selection. All share the role's original state root, credential root,
+native clients and service account. Changing only a selector is not
+adoption, migration or permission to replace an existing snapshot:
+existing ownership still binds the exact resource, spec, binary digest and
+native unit. An invalid selected tuple is diagnosed for that instance,
+not silently replaced by the default. Existing configurations without
+`instances` retain their behavior and historical ownership/receipt bytes.
+The capability report's existing artifact fields describe the defaults;
+additional scoped checks identify selected instance artifact/template
+observations, with identical selections reused during one traversal.
+They do not attest to running versions or peer health. Older Agent
+configuration readers may not understand the optional field; retain
+the previous compatible configuration for a selected rollback.
+
+For a planned compatible version change using the existing typed
+lifecycle, independently stage both versions and templates, retain the
+original configuration and needed material, retire only the selected
+owned instance, choose the replacement locally, reload the Agent
+configuration, and ensure the same admitted resource again. Verify the
+actual running executable, receipt and independent payload; sibling
+engine units remain separately supervised. This is an explicit
+interruption/re-admission path when original material is available,
+not an in-place snapshot migration, automatic replacement, or remote
+artifact update contract.
+
 These machine actions are not a new remote effect endpoint or final
 public installer/UI. No mandatory private signing key, forced upgrade,
 additional package or automatic account setup is introduced. Follow the

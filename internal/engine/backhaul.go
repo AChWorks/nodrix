@@ -20,6 +20,20 @@ type Backhaul struct {
 	Binary, Digest, Root, Credentials, Systemctl, Busctl, SS, Template, TemplateDigest string
 	EngineUID, EngineGID                                                               int
 	ObserveInterval                                                                    time.Duration
+	Instances                                                                          map[string]NativeArtifactSelection
+}
+
+// Resolve once at the public effect/readback boundary. Do not allow
+// an instance-specific choice to change its state root or local authority.
+func (b Backhaul) selected(v protocol.Resource) (Backhaul, error) {
+	if s, ok := b.Instances[v.Instance]; ok {
+		if err := s.validate(); err != nil {
+			return b, err
+		}
+		b.Binary, b.Digest, b.Template, b.TemplateDigest = s.Binary, s.Digest, s.Template, s.TemplateDigest
+	}
+	b.Instances = nil
+	return b, nil
 }
 
 func (b Backhaul) instance(v protocol.Resource) (string, string) {
@@ -117,6 +131,11 @@ func (b Backhaul) listeners(ctx context.Context, v protocol.Resource, pid int) (
 }
 
 func (b Backhaul) Inspect(ctx context.Context, v protocol.Resource) (Observation, error) {
+	selected, err := b.selected(v)
+	if err != nil {
+		return Observation{}, err
+	}
+	b = selected
 	return b.inspect(ctx, v, syncDir)
 }
 
@@ -132,6 +151,11 @@ func (b Backhaul) inspect(ctx context.Context, v protocol.Resource, syncDirector
 // receipt. It does not fsync the absence boundary, start/stop processes,
 // probe a peer, or read socket state from a different ownership check.
 func (b Backhaul) ObserveBackhaulRuntime(ctx context.Context, v protocol.Resource) (BackhaulRuntimeReading, error) {
+	selected, err := b.selected(v)
+	if err != nil {
+		return BackhaulRuntimeReading{}, err
+	}
+	b = selected
 	if v.Engine != "backhaul" || v.Validate() != nil {
 		return BackhaulRuntimeReading{}, errors.New("valid Backhaul resource required")
 	}
@@ -303,6 +327,11 @@ func (b Backhaul) publish(v protocol.Resource, dir string) error {
 	return publishNativeInstance(dir, 0, 0, b.EngineGID, map[string][]byte{"config.toml": conf, "owner.json": mark})
 }
 func (b Backhaul) Ensure(ctx context.Context, v protocol.Resource) error {
+	selected, err := b.selected(v)
+	if err != nil {
+		return NoEffect(err)
+	}
+	b = selected
 	if b.ObserveInterval <= 0 {
 		return NoEffect(errors.New("positive observation interval required"))
 	}
@@ -341,6 +370,11 @@ func (b Backhaul) Ensure(ctx context.Context, v protocol.Resource) error {
 // absent or changed configuration, active-but-partial service, listeners
 // and transitional state require their own diagnosis. Never publish files.
 func (b Backhaul) Repair(ctx context.Context, v protocol.Resource) error {
+	selected, err := b.selected(v)
+	if err != nil {
+		return NoEffect(err)
+	}
+	b = selected
 	if v.Validate() != nil || v.Backhaul == nil || b.ObserveInterval <= 0 {
 		return NoEffect(errors.New("valid Backhaul intent and positive observation interval required"))
 	}
@@ -376,6 +410,11 @@ func (b Backhaul) startOwned(ctx context.Context, v protocol.Resource, unit stri
 	return b.nativeUnit().start(ctx, unit, b.ObserveInterval, func(ctx context.Context) (Observation, error) { return b.Inspect(ctx, v) })
 }
 func (b Backhaul) Remove(ctx context.Context, v protocol.Resource) error {
+	selected, err := b.selected(v)
+	if err != nil {
+		return NoEffect(err)
+	}
+	b = selected
 	return b.remove(ctx, v, os.Remove, syncDir)
 }
 

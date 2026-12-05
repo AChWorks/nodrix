@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
@@ -105,6 +106,24 @@ func TestRegistryOnlyRequiresActualDependencies(t *testing.T) {
 	}
 	if _, err = r.ResolveRouteAttachment(context.Background(), protocol.AttachmentRef{Engine: "stl", Instance: "missing"}); err == nil {
 		t.Fatal("route discovery must not invent an absent provider or attachment")
+	}
+}
+
+func TestRegistryNativeInstanceSelections(t *testing.T) {
+	raw := `{"backhaul":{"binary":"/default","instances":{"chosen":{"binary":"/selected","digest":"digest","template":"/selected@.service","template_digest":"template"}}},"frp":{"server":{"binary":"/server","instances":{"chosen":{"binary":"/frps","digest":"server","template":"/frps@.service","template_digest":"template"}}},"client":{"binary":"/client"}}}`
+	var c agentConfig
+	if err := decodeConfig(strings.NewReader(raw), &c); err != nil {
+		t.Fatal(err)
+	}
+	r, err := agentRegistry(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bh := r["backhaul"].(engine.Backhaul)
+	frp := r["frp"].(engine.FRP)
+	if bh.Binary != "/default" || bh.Instances["chosen"].Binary != "/selected" ||
+		frp.Server.Instances["chosen"].Binary != "/frps" || frp.Client.Binary != "/client" || frp.Client.Instances != nil {
+		t.Fatal("selected native deployment config not preserved")
 	}
 }
 

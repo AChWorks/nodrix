@@ -18,6 +18,7 @@ type FRPRoleRuntime struct {
 	Binary, Digest, Root, Credentials, Systemctl, Busctl, SS, Template, TemplateDigest string
 	EngineUID, EngineGID                                                               int
 	ObserveInterval                                                                    time.Duration
+	Instances                                                                          map[string]NativeArtifactSelection
 }
 
 type FRP struct {
@@ -87,7 +88,14 @@ func (b FRP) instance(v protocol.Resource) (frpNativeInstance, error) {
 	if runtime == nil {
 		return frpNativeInstance{}, errors.New("selected FRP role is not configured")
 	}
-	for _, p := range []string{runtime.Binary, runtime.Root, runtime.Credentials, runtime.Systemctl, runtime.Template} {
+	selected := runtime.unit()
+	if s, ok := runtime.Instances[v.Instance]; ok {
+		if err := s.validate(); err != nil {
+			return frpNativeInstance{}, err
+		}
+		selected = s.apply(selected)
+	}
+	for _, p := range []string{selected.Binary, runtime.Root, runtime.Credentials, runtime.Systemctl, selected.Template} {
 		if !filepath.IsAbs(p) {
 			return frpNativeInstance{}, errors.New("FRP role requires absolute configured local paths")
 		}
@@ -99,7 +107,7 @@ func (b FRP) instance(v protocol.Resource) (frpNativeInstance, error) {
 	if err != nil {
 		return frpNativeInstance{}, err
 	}
-	return newFRPNativeInstance(v.Key(), protocol.Digest(raw), runtime.Root, runtime.Credentials, runtime.SS, runtime.unit(), runtime.ObserveInterval, d)
+	return newFRPNativeInstance(v.Key(), protocol.Digest(raw), runtime.Root, runtime.Credentials, runtime.SS, selected, runtime.ObserveInterval, d)
 }
 
 func (b FRP) Inspect(ctx context.Context, v protocol.Resource) (Observation, error) {

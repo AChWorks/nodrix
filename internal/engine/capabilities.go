@@ -309,6 +309,7 @@ func (b Backhaul) observeCapabilities(ctx context.Context) AdapterCapability {
 	} else {
 		checks = append(checks, notObserved("configured_unit_template", "context_ended"))
 	}
+	checks = append(checks, observeInstanceSelections(ctx, "", b.Instances, b.nativeUnit(), "backhaul_version_flag", []string{"-v"})...)
 	return AdapterCapability{Profiles: backhaulProfiles(), Artifact: a, Checks: checks, Qualification: "needs_validation"}
 }
 
