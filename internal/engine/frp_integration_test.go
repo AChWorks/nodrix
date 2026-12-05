@@ -143,6 +143,8 @@ func TestFRPReleaseLoopback(t *testing.T) {
 	}
 	t.Log("native raw-JSON template interpretation reproduced; literal managed encoding verified")
 	var raw []byte
+	var out []byte
+	var e error
 	endpoints.release()
 	start := func(name, bin, path string) (*exec.Cmd, func()) {
 		t.Helper()
@@ -202,33 +204,6 @@ func TestFRPReleaseLoopback(t *testing.T) {
 	proxyClaims := []string{bindClaim("tcp", ent.String()), bindClaim("udp", ent.String())}
 	allClaims := append(append([]string(nil), controlClaims...), proxyClaims...)
 	waitListeners(controlClaims, proxyClaims)
-	// The same trusted certificate but a wrong name must fail before
-	// proxy registration, despite possession of the correct token.
-	wrong := cli
-	wrong.Transport.TLS.ServerName = "wrong.test.invalid"
-	exit := true
-	wrong.LoginFailExit = &exit
-	raw, err = renderFRPClient(wrong)
-	wrongPath := config("wrong-name", clientBin, raw, err)
-	// Native error text is checked locally, never printed.
-	wrongCmd := exec.CommandContext(ctx, clientBin, "-c", wrongPath)
-	out, e := wrongCmd.CombinedOutput()
-	if e == nil || !bytes.Contains(out, []byte("x509:")) || ctx.Err() != nil {
-		t.Fatal("wrong TLS identity did not produce a certificate verification failure", e)
-	}
-	t.Log("wrong TLS identity rejected by native client")
-	waitListeners(controlClaims, proxyClaims)
-	wrong = cli
-	wrong.Auth = frpFileAuth(write("wrong-token", []byte("not-the-fixture-token")))
-	wrong.LoginFailExit = &exit
-	raw, err = renderFRPClient(wrong)
-	wrongTokenPath := config("wrong-token-client", clientBin, raw, err)
-	out, e = exec.CommandContext(ctx, clientBin, "-c", wrongTokenPath).CombinedOutput()
-	if e == nil || !bytes.Contains(out, []byte("token in login doesn't match token from configuration")) || ctx.Err() != nil {
-		t.Fatal("incorrect token did not produce a native authentication failure", e)
-	}
-	waitListeners(controlClaims, proxyClaims)
-	t.Log("wrong token rejected without proxy registration")
 	client, stopClient := start("frpc", clientBin, clientConfig)
 	defer stopClient()
 	waitListeners(allClaims, nil)
@@ -275,7 +250,7 @@ func TestFRPReleaseLoopback(t *testing.T) {
 		if e := verifyNativeProcess(proc.pid, proc.foreign, proc.config, os.Getuid(), os.Getgid()); e == nil {
 			t.Fatal("foreign native binary accepted")
 		}
-		if e := verifyNativeProcess(proc.pid, proc.bin, wrongPath, os.Getuid(), os.Getgid()); e == nil {
+		if e := verifyNativeProcess(proc.pid, proc.bin, unescapedPath, os.Getuid(), os.Getgid()); e == nil {
 			t.Fatal("foreign native configuration accepted")
 		}
 	}
@@ -289,6 +264,33 @@ func TestFRPReleaseLoopback(t *testing.T) {
 	verifyNativeForwardingEcho(t, ctx, "FRP reconnect", "4", ent.String(), payload)
 	stopReconnected()
 	waitListeners(controlClaims, proxyClaims)
+	// The same trusted certificate but a wrong name must fail before
+	// proxy registration, despite possession of the correct token.
+	wrong := cli
+	wrong.Transport.TLS.ServerName = "wrong.test.invalid"
+	exit := true
+	wrong.LoginFailExit = &exit
+	raw, err = renderFRPClient(wrong)
+	wrongPath := config("wrong-name", clientBin, raw, err)
+	// Native error text is checked locally, never printed.
+	wrongCmd := exec.CommandContext(ctx, clientBin, "-c", wrongPath)
+	out, e = wrongCmd.CombinedOutput()
+	if e == nil || !bytes.Contains(out, []byte("x509:")) || ctx.Err() != nil {
+		t.Fatalf("wrong TLS identity did not produce a certificate verification failure: %v; refused=%t reset=%t EOF=%t timeout=%t", e, bytes.Contains(out, []byte("connection refused")), bytes.Contains(out, []byte("connection reset")), bytes.Contains(out, []byte("EOF")), bytes.Contains(out, []byte("timeout")))
+	}
+	t.Log("wrong TLS identity rejected by native client")
+	waitListeners(controlClaims, proxyClaims)
+	wrong = cli
+	wrong.Auth = frpFileAuth(write("wrong-token", []byte("not-the-fixture-token")))
+	wrong.LoginFailExit = &exit
+	raw, err = renderFRPClient(wrong)
+	wrongTokenPath := config("wrong-token-client", clientBin, raw, err)
+	out, e = exec.CommandContext(ctx, clientBin, "-c", wrongTokenPath).CombinedOutput()
+	if e == nil || !bytes.Contains(out, []byte("token in login doesn't match token from configuration")) || ctx.Err() != nil {
+		t.Fatal("incorrect token did not produce a native authentication failure", e)
+	}
+	waitListeners(controlClaims, proxyClaims)
+	t.Log("wrong token rejected without proxy registration")
 	// Exercise native allocation (remotePort=0) within the explicit single-port reservation.
 	dynamic := cli
 	dynamic.Proxies = append([]frpProxyConfig(nil), cli.Proxies...)
