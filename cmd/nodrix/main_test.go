@@ -25,7 +25,7 @@ import (
 )
 
 func TestManagementOnlyAgentStarts(t *testing.T) {
-	for _, name := range []string{"disabled", "enabled", "retry"} {
+	for _, name := range []string{"disabled", "enabled", "retry", "independent-route"} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			socket := filepath.Join(dir, "s")
@@ -35,6 +35,9 @@ func TestManagementOnlyAgentStarts(t *testing.T) {
 			conf := map[string]any{
 				"node": "management-only", "epoch": "test-epoch", "journal": journal,
 				"socket": socket, "request_bytes": 65536, "effect_timeout": "1s",
+			}
+			if name == "independent-route" {
+				conf["route_bindings"] = true
 			}
 			if name != "disabled" {
 				conf["telemetry"] = map[string]any{"sample_delay": "20ms", "sample_timeout": "1s", "buffer_bytes": 4096}
@@ -92,8 +95,16 @@ func TestRegistryOnlyRequiresActualDependencies(t *testing.T) {
 	if err != nil || len(r.Configured()) != 1 || r.Configured()[0] != "address" {
 		t.Fatal("operator-selected executable path was not retained", r, err)
 	}
-	if _, err = agentRegistry(agentConfig{RouteBindings: true}); err == nil {
-		t.Fatal("route adapter has a real STL dependency")
+	r, err = agentRegistry(agentConfig{RouteBindings: true})
+	if err != nil || !reflect.DeepEqual(r.Configured(), []string{"route"}) {
+		t.Fatal("route registration must not require STL", r, err)
+	}
+	r, err = agentRegistry(agentConfig{RouteBindings: true, LogicalAddressIP: "/opt/installed/bin/ip"})
+	if err != nil || !reflect.DeepEqual(r.Configured(), []string{"address", "route"}) {
+		t.Fatal("route must reuse the selected independent native address client", r, err)
+	}
+	if _, err = r.ResolveRouteAttachment(context.Background(), protocol.AttachmentRef{Engine: "stl", Instance: "missing"}); err == nil {
+		t.Fatal("route discovery must not invent an absent provider or attachment")
 	}
 }
 

@@ -399,12 +399,6 @@ func agentRegistry(c agentConfig) (engine.Registry, error) {
 	if c.STL != nil {
 		registry["stl"] = *c.STL
 	}
-	if c.RouteBindings {
-		if c.STL == nil {
-			return nil, errors.New("native route bindings require a configured STL adapter")
-		}
-		registry["route"] = engine.NewRouteBinding(c.STL.IP, registry)
-	}
 	if c.LogicalAddressIP != "" {
 		if !filepath.IsAbs(c.LogicalAddressIP) {
 			return nil, errors.New("logical address adapter requires an absolute ip executable path")
@@ -424,6 +418,21 @@ func agentRegistry(c agentConfig) (engine.Registry, error) {
 		if f.Server != nil || f.Client != nil {
 			registry["frp"] = engine.FRP{Server: role(f.Server), Client: role(f.Client)}
 		}
+	}
+	if c.RouteBindings {
+		// Preserve the existing explicit native ip selection when present.
+		// Independent routes use the selected local address client or the
+		// installed native ip on PATH. Actual attachment resolution belongs
+		// to its configured provider; a missing tool/provider is capability
+		// or effect evidence, not a reason to disable local management.
+		ip := c.LogicalAddressIP
+		if c.STL != nil && c.STL.IP != "" {
+			ip = c.STL.IP
+		}
+		if ip == "" {
+			ip = "ip"
+		}
+		registry["route"] = engine.NewRouteBinding(ip, registry)
 	}
 	// A new or management-only node can enroll and synchronize before
 	// any engine is installed. Unsupported effects remain adapter errors.
