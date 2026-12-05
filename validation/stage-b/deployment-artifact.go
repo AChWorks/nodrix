@@ -18,12 +18,15 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/agent"
 	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/deployment"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
 func run(ctx context.Context, args []string) error {
@@ -48,6 +51,7 @@ func run(ctx context.Context, args []string) error {
 	configuration := flags.String("config", "", "selected fixture application configuration")
 	backupDirectory := flags.String("backup-directory", "", "selected private fixture recovery directory")
 	operation := flags.String("operation", "", "selected fixture activation identity")
+	incompatible := flags.Bool("expect-incompatible-rollback", false, "private local-only typed-state downgrade fixture")
 	localDenial := flags.Bool("expect-local-denial", false, "unprivileged Agent fixture has no local inspect grant")
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
 		return errors.New("invalid fixture arguments")
@@ -76,7 +80,7 @@ func run(ctx context.Context, args []string) error {
 		switch args[0] {
 		case "store-application-cycle":
 			out, err := ownedApplicationCycle(ctx, store, r, *configuration, *backupDirectory, *operation,
-				artifact.Identity{SHA256: *expected, Bytes: *expectedBytes}, v, *localDenial)
+				artifact.Identity{SHA256: *expected, Bytes: *expectedBytes}, v, *localDenial, *incompatible)
 			if err != nil {
 				return err
 			}
@@ -206,7 +210,7 @@ type applicationCycleResult struct {
 	Restarts       int                         `json:"restarts"`
 }
 
-func ownedApplicationCycle(ctx context.Context, store deployment.VersionStore, role deployment.Role, config, backupDirectory, operation string, previous, target artifact.Identity, expectDenial bool) (result applicationCycleResult, err error) {
+func ownedApplicationCycle(ctx context.Context, store deployment.VersionStore, role deployment.Role, config, backupDirectory, operation string, previous, target artifact.Identity, expectDenial, incompatible bool) (result applicationCycleResult, err error) {
 	if (role != deployment.ControllerRole && role != deployment.AgentRole) || !filepath.IsAbs(config) ||
 		!filepath.IsAbs(backupDirectory) || (expectDenial && role != deployment.AgentRole) {
 		return result, errors.New("select exact private fixture role and configuration")
@@ -273,6 +277,63 @@ func ownedApplicationCycle(ctx context.Context, store deployment.VersionStore, r
 	if err != nil {
 		return result, err
 	}
+	var typedCommand protocol.Command
+	var typedReceipt protocol.Receipt
+	var journal string
+	if incompatible {
+		if !expectDenial || role != deployment.AgentRole || previous == target {
+			return result, errors.New("invalid incompatible rollback fixture selection")
+		}
+		var c struct {
+			Node          string `json:"node"`
+			Epoch         string `json:"epoch"`
+			Journal       string `json:"journal"`
+			ControllerURL string `json:"controller_url"`
+		}
+		raw, e := os.ReadFile(config)
+		if e != nil {
+			return result, e
+		}
+		if e = json.Unmarshal(raw, &c); e != nil {
+			return result, e
+		}
+		if c.ControllerURL != "" || filepath.Dir(c.Journal) != filepath.Dir(config) {
+			return result, errors.New("expected isolated local-only fixture journal")
+		}
+		if _, e = os.Lstat(c.Journal); !errors.Is(e, os.ErrNotExist) {
+			return result, errors.New("fixture journal must be new")
+		}
+		journal = c.Journal
+		j, e := agent.Open(ctx, journal, c.Node, c.Epoch, nil)
+		if e != nil {
+			return result, e
+		}
+		metric := uint32(20)
+		typedCommand = protocol.Command{Version: protocol.Version, ID: "typed-rejected", Node: c.Node, Epoch: c.Epoch, Actor: "private-fixture", Action: "inspect",
+			Resource: protocol.Resource{Engine: "route", Instance: "typed-local", Route: &protocol.RouteBinding{
+				AttachmentRef: &protocol.AttachmentRef{Engine: "stl", Instance: "lnk_11111111111111111111111111111111"},
+				Source:        "192.0.2.1", Destination: "192.0.2.2", Metric: &metric}}}
+		typedReceipt, e = j.Execute(ctx, typedCommand, "local", nil)
+		j.Close()
+		if e != nil || typedReceipt.State != "rejected" || !typedReceipt.Match(typedCommand) {
+			return result, errors.Join(e, errors.New("actual typed journal receipt not persisted"))
+		}
+		// Establish the exact baseline's refusal of real persisted state,
+		// independently of the activation consumer and without starting it.
+		old, e := store.VerifiedExecutable(ctx, target)
+		if e != nil {
+			return result, e
+		}
+		probe := filepath.Join(backupDirectory, "incompatible-probe")
+		out, e := exec.CommandContext(ctx, old, "recovery", "node", "backup", "-config", config, "-artifact", probe).CombinedOutput()
+		var exit *exec.ExitError
+		if !errors.As(e, &exit) || !strings.Contains(string(out), "unsupported journal schema") {
+			return result, errors.New("actual selected baseline did not report incompatible journal schema")
+		}
+		if _, e := os.Lstat(probe); !errors.Is(e, os.ErrNotExist) {
+			return result, errors.New("incompatible baseline published a backup")
+		}
+	}
 	if err = start(ctx); err != nil {
 		return result, err
 	}
@@ -280,6 +341,53 @@ func ownedApplicationCycle(ctx context.Context, store deployment.VersionStore, r
 		Preparation: bound.Preparation, Quiesce: role == deployment.AgentRole}
 	record, activateErr := store.Activate(ctx, p, bound)
 	result.Record = record
+	if incompatible {
+		if activateErr == nil || record.Phase != "preparing" || !record.StopRequested || record.Backup != nil || record.RestartRequested || result.Stops != 1 || result.Restarts != 0 {
+			return result, errors.New("incompatible rollback did not preserve stopped predecessor before selection")
+		}
+		replayed, e := store.Activate(ctx, p, bound)
+		if e == nil || !reflect.DeepEqual(replayed, record) || result.Stops != 1 || result.Restarts != 0 {
+			return result, errors.New("incompatible rollback replay repeated a native effect")
+		}
+		selected, e := store.Selected(ctx, role)
+		if e != nil || selected != previous.SHA256 {
+			return result, errors.Join(e, errors.New("incompatible rollback changed predecessor selector"))
+		}
+		// Explicitly select a new same-version recovery operation. A
+		// denied local readiness is still not promoted to verified.
+		resume, e := store.BindApplicationPreparation(ctx, runtime, deployment.ApplicationPreparation{ReadinessTimeout: 10 * time.Second})
+		if e != nil {
+			return result, e
+		}
+		bound = resume
+		r := deployment.ActivationRequest{ID: operation + "-resume", Role: role, Service: resume.Service, Previous: previous, Target: previous, Preparation: resume.Preparation}
+		resumed, e := store.Activate(ctx, r, resume)
+		if !errors.Is(e, deployment.ErrLocalReadinessDenied) || resumed.Phase != "restart_requested" || result.Stops != 1 || result.Restarts != 1 {
+			return result, errors.Join(e, errors.New("explicit predecessor start did not preserve local grant boundary"))
+		}
+		pid, e := a.pid(ctx)
+		if e != nil || pid <= 0 {
+			return result, errors.Join(e, errors.New("known-good process absent"))
+		}
+		result.Actual, e = deployment.Observe(ctx, executable, &pid)
+		if e != nil || result.Actual.Relation != "same_file" || result.Actual.Running == nil || result.Actual.Running.File == nil || result.Actual.Running.File.Identity != previous {
+			return result, errors.Join(e, errors.New("known-good process identity unavailable"))
+		}
+		if e = a.stop(ctx, nil); e != nil {
+			return result, e
+		}
+		j, e := agent.Open(ctx, journal, typedCommand.Node, typedCommand.Epoch, nil)
+		if e != nil {
+			return result, e
+		}
+		got, e := j.Execute(ctx, typedCommand, "local", nil)
+		j.Close()
+		if e != nil || !reflect.DeepEqual(got, typedReceipt) {
+			return result, errors.Join(e, errors.New("persisted typed receipt changed after refusal and recovery"))
+		}
+		result.LocalReadiness = "denied"
+		return result, nil
+	}
 	if expectDenial {
 		if !errors.Is(activateErr, deployment.ErrLocalReadinessDenied) || record.Phase != "restart_requested" {
 			return result, errors.Join(activateErr, errors.New("fixture must retain denied local readiness, not claim verified"))

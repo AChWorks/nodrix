@@ -218,7 +218,7 @@ def artifact_origin(payload, available):
             worker.join()
 
 
-def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, artifact_lifecycle=False):
+def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, artifact_lifecycle=False, incompatible_rollback_only=False):
     root = life.root
 
     def checked_run(*args, **kw):
@@ -389,6 +389,47 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
                 assert actual == digest
                 assert (other_host / other_role / "nodrix").resolve() == role_artifacts[other_host, digest]
             return executable
+
+        if incompatible_rollback_only:
+            host, role = role_stores[NODES[0]]
+            select_role(NODES[0], binary)
+            configuration = root / "typed-local.json"
+            backups = root / "typed-backups"
+            backups.mkdir(mode=0o700)
+            configuration.write_text(json.dumps({
+                "node": "typed-local", "epoch": EPOCH,
+                "journal": str(root / "typed-local.db"),
+                "socket": str(root / "typed-local.sock"),
+                "request_bytes": 1048576, "effect_timeout": "2s",
+            }))
+            operation = "incompatible-rollback"
+            try:
+                result = json.loads(checked_run(str(artifact_tool), "store-application-cycle",
+                    "-store", str(host), "-role", role, "-config", str(configuration),
+                    "-backup-directory", str(backups), "-operation", operation,
+                    "-expected", artifact_digests[binary], "-expected-bytes", str(binary.stat().st_size),
+                    "-sha256", artifact_digests[baseline], "-bytes", str(baseline.stat().st_size),
+                    "-expect-local-denial", "-expect-incompatible-rollback"))
+            except subprocess.CalledProcessError as exc:
+                raise RuntimeError("incompatible rollback cycle failed: " +
+                                   exc.stderr.decode(errors="replace")) from None
+            record = result["record"]
+            assert record["phase"] == "preparing" and record["stop_requested"]
+            assert not record["restart_requested"] and not record.get("backup")
+            assert result["stops"] == 1 and result["restarts"] == 1
+            assert result["actual"]["running"]["file"]["sha256"] == artifact_digests[binary]
+            assert result["local_readiness"] == "denied"
+            selected = json.loads(checked_run(str(artifact_tool), "store-selected", "-store", str(host), "-role", role))
+            assert selected == artifact_digests[binary]
+            durable = json.loads(checked_run(str(binary), "deployment-worker", "-store", str(host), "-status", operation))
+            assert durable == record
+            resumed = json.loads(checked_run(str(binary), "deployment-worker", "-store", str(host), "-status", operation+"-resume"))
+            assert resumed["phase"] == "restart_requested"
+            assert resumed["request"]["target"]["sha256"] == artifact_digests[binary]
+            print("ARTIFACT_INCOMPATIBLE_ROLLBACK_PASS actual legacy recovery reader refused typed journal; "
+                  "selector and exact receipt preserved, no repeated stop or incompatible start; "
+                  "explicit known-good resume, local grant denial retained", flush=True)
+            return
 
     pg = Path(checked_run("pg_config", "--bindir").decode().strip())
     data = root / "pg"
@@ -1657,7 +1698,11 @@ def main():
     parser.add_argument("--baseline-sha256", help="independently verified SHA256 of the selected baseline")
     parser.add_argument("--path-only",action="store_true",help="qualify actual coordinated native workload processes in the private fixture")
     parser.add_argument("--artifact-lifecycle", action="store_true", help="qualify private artifact staging and independent compatible process update/rollback")
+    parser.add_argument("--incompatible-rollback-only", action="store_true",
+                        help="qualify refusal of the actual pre-typed-state baseline and explicit known-good recovery")
     args = parser.parse_args()
+    if args.incompatible_rollback_only and not args.artifact_lifecycle:
+        parser.error("--incompatible-rollback-only requires --artifact-lifecycle")
     if (args.upgrade_from is None) != (args.baseline_sha256 is None):
         parser.error("--upgrade-from and --baseline-sha256 must be supplied together")
     if args.upgrade_from is not None:
@@ -1674,14 +1719,16 @@ def main():
     try:
         print(f"FIXTURE_ROOT {life.root}", flush=True)
         life.check()
-        fixture(life, args.upgrade_from, args.baseline_sha256,args.path_only,args.artifact_lifecycle)
+        fixture(life, args.upgrade_from, args.baseline_sha256,args.path_only,args.artifact_lifecycle,args.incompatible_rollback_only)
     except FixtureInterrupted as exc:
         print(str(exc), file=sys.stderr, flush=True)
     finally:
         life.close()
     if life.interrupted is not None:
         return 128 + life.interrupted
-    if args.artifact_lifecycle:
+    if args.incompatible_rollback_only:
+        print("PASS: incompatible rollback refused, explicit compatible process recovery")
+    elif args.artifact_lifecycle:
         print("PASS: verified private artifact preparation and actual independently selected Controller/Agent process upgrade and compatible rollback", flush=True)
     elif args.path_only:
         print("PASS: actual coordinated path Controller/Agent process acceptance; private PG + SQLite + mTLS + native iperf3",flush=True)

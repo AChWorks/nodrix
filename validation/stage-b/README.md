@@ -140,9 +140,16 @@ installed systemd worker scheduling path. Real PostgreSQL/SQLite/mTLS,
 preserved telemetry identity and exact pending delivery are checked while
 sibling processes and their management remain active. The fixture only changes its disposable private processes; no host
 unit, installed artifact, real engine or public installer is
-changed. It does not qualify rollback after an incompatible persisted shape,
-which retains its existing data-dependent guard, nor claim complete release verification,
-automated self-update, installed systemd activation or independent physical nodes.
+changed. The compatible lifecycle does not activate an incompatible persisted shape.
+To exercise the real incompatible downgrade separately, use the same command
+with `--incompatible-rollback-only` and a verified pre-typed-state baseline.
+It creates an independent local-only Agent journal with an actual rejected
+typed-route receipt (no native route effect), verifies the older target's
+native Recovery schema refusal, checks no selector change or target start,
+replays without repeating the stop, and explicitly resumes the compatible
+predecessor while preserving the original typed receipt and local grant
+denial. Neither mode claims complete release verification, automated
+self-update, installed systemd activation or independent physical nodes.
 Exact candidate/environment evidence belongs to active R1 execution.
 
 **Typed-route Agent persisted-state downgrade regression.** Run
