@@ -336,8 +336,23 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
                     else:
                         sources = ("-official", official, "-mirror", official, "-path", str(selected))
                         want = [("official", "failed"), ("mirror", "failed"), ("local", "verified_bytes")]
+                    # The selected fixture release metadata is generated from
+                    # the independently built/digested executable, not from
+                    # a mirror's returned bytes. Resolve without passing a
+                    # manually copied checksum to the acquisition operation.
+                    version = args[-1]
+                    metadata = root / f"{host.name}-{version}.json"
+                    metadata.write_text(json.dumps({
+                        "tag_name": version, "draft": False, "prerelease": True,
+                        "assets": [{"name": "fixture-nodrix", "state": "uploaded",
+                                    "size": selected.stat().st_size,
+                                    "digest": "sha256:" + expected}],
+                    }))
                     acquired = json.loads(checked_run(str(artifact_tool), "store-acquire",
-                        *sources, *args))
+                        *sources, "-store", str(host), "-version", version,
+                        "-metadata", str(metadata), "-asset", "fixture-nodrix"))
+                    assert acquired["release"]["identity"]["sha256"] == expected
+                    assert acquired["release"]["identity"]["bytes"] == selected.stat().st_size
                     installed = acquired["installed"]
                     assert [(a["kind"], a["state"]) for a in acquired["attempts"]] == want, acquired
                     assert installed["published"] and installed["durable"] and not installed["reused"]
@@ -349,7 +364,7 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
                     assert reuse["installed"]["path"] == installed["path"] and not reuse.get("attempts")
                 assert len(list((host / "versions").iterdir())) == 2
             assert blocked.calls == 3 and reachable.calls == 1, (blocked.calls, reachable.calls)
-        print("ARTIFACT_S2_ACQUISITION_PASS actual candidate mirror and local fallback; blocked origin; no sources needed for verified reuse", flush=True)
+        print("ARTIFACT_S2_ACQUISITION_PASS accepted release metadata resolution; actual candidate mirror and local fallback; blocked origin; no sources needed for verified reuse", flush=True)
         print("ARTIFACT_ROLE_STORE_PASS exact versions reused without original source; no duplicate host-local binaries", flush=True)
 
         def select_role(name, target):

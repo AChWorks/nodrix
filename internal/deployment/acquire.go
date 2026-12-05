@@ -112,28 +112,11 @@ func acquireMember(ctx context.Context, stage *os.Root, m Member, source Artifac
 		}
 		return stageMember(ctx, stage, m, source.Locator)
 	case OfficialSource, MirrorSource:
-		u, err := url.Parse(source.Locator)
-		if err != nil || u == nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
-			return sourceFailure{diagnostic.Known("deployment.remote_source", "validation", errors.New("explicit HTTP or HTTPS source URL required"))}
-		}
-		a.Origin = u.Scheme + "://" + u.Host
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, source.Locator, nil)
+		resp, err := openRemoteSource(ctx, source, client, a, "")
 		if err != nil {
-			return sourceFailure{diagnostic.Wrap("deployment.acquire_request", err)}
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			return sourceFailure{diagnostic.Wrap("deployment.acquire_response", err)}
+			return err
 		}
 		defer resp.Body.Close()
-		if resp.Request != nil && resp.Request.URL != nil {
-			u := resp.Request.URL
-			a.Origin = u.Scheme + "://" + u.Host
-		}
-		a.StatusCode = resp.StatusCode
-		if resp.StatusCode != http.StatusOK {
-			return sourceFailure{diagnostic.Known("deployment.acquire_response", "source_http", fmt.Errorf("source returned HTTP status %d", resp.StatusCode))}
-		}
 		if resp.ContentLength >= 0 && resp.ContentLength != m.Bytes {
 			return sourceFailure{diagnostic.Known("deployment.acquire_length", "integrity", errors.New("source response length differs from selected executable"))}
 		}
@@ -143,4 +126,38 @@ func acquireMember(ctx context.Context, stage *os.Root, m Member, source Artifac
 		a.Kind = ""
 		return sourceFailure{diagnostic.Known("deployment.acquire_source", "validation", errors.New("unrecognized acquisition source kind"))}
 	}
+}
+
+// Share the selected source transport and redacted diagnostics between
+// executable acquisition and release metadata resolution.
+func openRemoteSource(ctx context.Context, source ArtifactSource, client *http.Client, a *AcquisitionAttempt, accept string) (*http.Response, error) {
+	u, err := url.Parse(source.Locator)
+	if err != nil || u == nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return nil, sourceFailure{diagnostic.Known("deployment.remote_source", "validation", errors.New("explicit HTTP or HTTPS source URL required"))}
+	}
+	a.Origin = u.Scheme + "://" + u.Host
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, source.Locator, nil)
+	if err != nil {
+		return nil, sourceFailure{diagnostic.Wrap("deployment.acquire_request", err)}
+	}
+	if accept != "" {
+		req.Header.Set("Accept", accept)
+	}
+	if client == nil {
+		client = http.DefaultClient
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, sourceFailure{diagnostic.Wrap("deployment.acquire_response", err)}
+	}
+	if resp.Request != nil && resp.Request.URL != nil {
+		u := resp.Request.URL
+		a.Origin = u.Scheme + "://" + u.Host
+	}
+	a.StatusCode = resp.StatusCode
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		return nil, sourceFailure{diagnostic.Known("deployment.acquire_response", "source_http", fmt.Errorf("source returned HTTP status %d", resp.StatusCode))}
+	}
+	return resp, nil
 }

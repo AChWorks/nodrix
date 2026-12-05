@@ -132,11 +132,25 @@ redirect and timeout policy. The selected release identity is not a claim of
 publisher authentication, freshness or platform compatibility. Acquisition
 does not select, activate or execute the binary.
 
+For accepted release-by-tag metadata in the
+[GitHub REST release format](https://docs.github.com/en/rest/releases/releases#get-a-release-by-tag-name),
+the internal resolver selects an exact tag and caller-selected asset name,
+maps its published SHA256 and byte length to the selected component/platform,
+and reports release/asset IDs when present and stable, preview, draft or
+unknown channel evidence. It works with an explicitly accepted HTTP(S)
+metadata source or retained local copy, including a compatible mirror.
+A selected asset without usable digest/length does not become a verified
+selection; explicit independently selected S2 digest evidence remains
+available. No release channel is inferred from the tag string alone.
+The advertised download URL is not automatically contacted or logged;
+the caller selects accepted artifact sources separately. Metadata selection
+is not freshness, trust enrollment or installed compatibility.
+
 This is an internal R1 preparation/acquisition/selection contract, not yet
 an operator installer or public update interface. Follow the
 [S2 distribution and prerequisite reuse contract](ARCHITECTURE.md#7-installation-version-negotiation-and-supply-chain).
-No product signing-key enrollment or expiry gate is required. Actual accepted
-release metadata resolution, installed restricted-origin acquisition,
+No product signing-key enrollment or expiry gate is required. Published
+release/source configuration and installed restricted-origin acquisition,
 host-level activation and recovery, and independent Controller/Agent/engine
 lifecycle still need qualification.
 See the

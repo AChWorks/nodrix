@@ -38,6 +38,8 @@ func run(ctx context.Context, args []string) error {
 	role := flags.String("role", "", "selected application role")
 	official := flags.String("official", "", "selected fixture official origin")
 	mirror := flags.String("mirror", "", "selected fixture mirror origin")
+	metadata := flags.String("metadata", "", "accepted local release metadata fixture")
+	assetName := flags.String("asset", "", "selected release asset name")
 	expected := flags.String("expected", "", "exact previous selector digest (empty for absent)")
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
 		return errors.New("invalid fixture arguments")
@@ -81,7 +83,16 @@ func run(ctx context.Context, args []string) error {
 			if *path != "" {
 				sources = append(sources, deployment.ArtifactSource{Kind: deployment.LocalSource, Locator: *path})
 			}
-			out, err := store.InstallRelease(ctx, deployment.ReleaseExecutable{Component: "nodrix", Version: *version, OS: runtime.GOOS, Arch: runtime.GOARCH, Identity: v}, sources, &http.Client{Timeout: 20 * time.Second})
+			client := &http.Client{Timeout: 20 * time.Second}
+			release := deployment.ReleaseExecutable{Component: "nodrix", Version: *version, OS: runtime.GOOS, Arch: runtime.GOARCH, Identity: v}
+			if *metadata != "" {
+				resolved, err := deployment.ResolveGitHubRelease(ctx, deployment.ReleaseRequest{Component: release.Component, Version: release.Version, OS: release.OS, Arch: release.Arch, Asset: *assetName}, deployment.ArtifactSource{Kind: deployment.LocalSource, Locator: *metadata}, client)
+				if err != nil {
+					return err
+				}
+				release = resolved.Release
+			}
+			out, err := store.InstallRelease(ctx, release, sources, client)
 			if err != nil {
 				return err
 			}
