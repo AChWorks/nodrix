@@ -306,6 +306,33 @@ self-update/recovery, migration of noncanonical existing applications and
 independent engine artifact update still need qualification. See the
 [artifact lifecycle process fixture](../validation/stage-b/README.md).
 
+
+### Private release-candidate preparation
+
+From an exact clean source checkout, developers can prepare the selected
+platform artifact with the existing Go toolchain and Python standard library:
+
+```sh
+python3 packaging/build-release.py --version <intended-tag> --channel preview --output /absolute/new/candidate-dir
+(cd /absolute/new/candidate-dir && sha256sum -c SHA256SUMS)
+```
+
+This prepares a raw executable for S2, an exact Git source archive,
+binary build information, a CycloneDX module-level SBOM, and the license
+and notice files found at the linked package/module source roots (including
+Go and the embedded Vazirmatn font). The actual linked module identities
+are checked against Go build information, not inferred from all entries in
+`go.sum`. The intended channel is not a claim of release publication,
+supported platform qualification, signature, or final legal compliance.
+An incomplete output is marked `INCOMPLETE`; use a new directory for a
+fresh attempt. The manifest's `release` object can be used with the
+existing `release-acquire` action after the exact digest is independently
+accepted. No remote metadata or upload status is fabricated. Publish only
+after independent review, applicable corresponding-source and dependency
+license review, and Owner release authorization. Native engine binaries
+are not redistributed by this preparation tool; their own acquisition and
+distribution rights remain independently qualified.
+
 ## STL public provider integration (R1 development contract)
 
 The [released STL provider contract](https://github.com/ach1992/simple-tun-link/blob/v0.1.41/docs/CLI.md#versioned-external-provider-contract)
