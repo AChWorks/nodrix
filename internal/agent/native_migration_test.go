@@ -115,7 +115,12 @@ func (a migrationFixture) Repair(ctx context.Context, v protocol.Resource) error
 func (a migrationFixture) Remove(_ context.Context, v protocol.Resource) error {
 	return os.Remove(a.path(v))
 }
-func (a migrationFixture) Claims(v protocol.Resource) []string { return (engine.Backhaul{}).Claims(v) }
+func (a migrationFixture) Claims(v protocol.Resource) []string {
+	if v.Engine == "frp" {
+		return (engine.FRP{}).Claims(v)
+	}
+	return (engine.Backhaul{}).Claims(v)
+}
 
 func (a migrationFixture) PrepareNativeMigration(ctx context.Context, v protocol.Resource, target engine.NativeArtifactSelection) (engine.NativeMigrationPlan, error) {
 	a.control.prepared++

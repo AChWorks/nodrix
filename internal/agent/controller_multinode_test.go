@@ -425,6 +425,9 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 	t.Run("frp_resource_negotiation", func(t *testing.T) {
 		testFRPNegotiation(t, ctx, s, newNode("frp-node", "192.0.2.86", 30, true), serverCert, caDER)
 	})
+	t.Run("native_engine_migration_negotiation", func(t *testing.T) {
+		testNativeEngineMigrationMTLS(t, ctx, s, newNode("engine-migration-node", "192.0.2.88", 32, true), serverCert, caDER)
+	})
 	t.Run("native_route_transition", func(t *testing.T) {
 		testRoutePlanMTLS(t, ctx, s, newNode("route-plan-a", "192.0.2.55", 24, true), newNode("route-plan-b", "192.0.2.56", 25, true))
 	})

@@ -1248,3 +1248,37 @@ resolution (e.g. fe397df); actual mixed Controller/Agent processes reuse
 populated PostgreSQL/SQLite and defer closure without re-execution.
 Installed native positive readiness and real two-machine acceptance remain
 separate.
+
+### Native Engine migration qualification
+
+The PostgreSQL/mTLS matrix includes FRP and Backhaul migration with
+fixture native effects, an earlier Agent's advertised feature set, and
+an optional actual previous Controller binary independently built from
+a pre-migration revision (NODRIX_TEST_PRE_MIGRATION_CONTROLLER and its
+NODRIX_TEST_PRE_MIGRATION_CONTROLLER_SHA256). It verifies same-resource
+queue ordering, independent progress, exact Preview fence, committed
+receipt loss/reopen, deferred incompatible commands and receipts, local
+authority, explicit reconciliation, exact prepared submission and
+retirement. A feature-shaped authenticated poll is not a running old
+Agent binary. This matrix does not substitute for native service tests.
+
+TestBackhaulInstalledJournalVersionMigration uses the same private
+Journal and installed adapter in a specifically authorized lab guest.
+Provide the exact NODRIX_TEST_BACKHAUL_MIGRATION_HOST, ROOT (the dedicated
+instances directory), USER (unprivileged service account), and OLD/NEW
+BINARY, SHA256, TEMPLATE and TEMPLATE_SHA256 fields with the same prefix.
+Both binaries and native templates must be independently verified and
+distinct. The prepare phase creates two independent loopback TCP/UDP
+pairs, retires the provisioner credentials, migrates client then server,
+reopens and verifies receipts and unchanged sibling service identities.
+The protected native snapshots, exact Journal and private phase record
+persist across reboot. The phase record contains the boot identity,
+public specifications, selection IDs and exact receipts, not credentials.
+The after-reboot phase requires a different actual boot ID and verifies
+boot-selected native units and independent TCP/UDP payload before replay
+or ensure. It then reverses the server and client separately and retires
+both pairs, verifying absence. The harness does not reboot the guest or
+perform unconditional cleanup on failures. Only the scoped test assets
+should be retired after successful verification and evidence capture.
+Exact installed qualification and unresolved approval/acceptance are
+recorded in Issue #69, not inferred from compilation or prepare success.

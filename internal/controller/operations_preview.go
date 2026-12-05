@@ -49,10 +49,13 @@ func (s *Store) PreviewOperation(ctx context.Context, c protocol.Command, actor 
 	if local && !c.ReadOnlyOperation() {
 		return c, diagnostic.Known("preview.authority", "conflict", ErrConflict)
 	}
+	// An exact native migration, repair or coordinated route selection
+	// belongs to the selected authority incarnation. Unlike an ordinary
+	// preview, it cannot be silently rebound to a newly observed fence.
+	if (c.Action == "repair" || c.Action == protocol.EngineMigrateAction || c.IsRouteTransition()) && selectedFence != c.Fence {
+		return c, diagnostic.Known("operation.preview.fence_changed", "conflict", ErrConflict)
+	}
 	if c.Action == "repair" || c.IsRouteTransition() {
-		if selectedFence != c.Fence {
-			return c, diagnostic.Known("operation.preview.fence_changed", "conflict", ErrConflict)
-		}
 		if c.IsRouteTransition() {
 			err = checkRouteTransitionIntent(ctx, tx, c)
 		} else {

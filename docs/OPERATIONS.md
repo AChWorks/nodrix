@@ -606,7 +606,12 @@ Submit an ordinary authorized typed operation for the exact existing
 resource, current fence and writer generation with
 `action: "engine_migrate"` and
 `engine_migration: {"from":"<selected ID>","to":"<configured target ID>","revision":"<repair_revision from Status>"}`.
-The Agent negotiates the native migration resource feature. It verifies
+The Controller Preview preserves the explicitly selected fence; a changed
+fence requires fresh operator selection rather than silent rebinding. For an
+incompatible Agent the Controller keeps the migration and its same-resource
+successors queued while independent resources can progress. A newer Agent defers an
+unsupported migration from an older Controller and retains migration
+receipts/local evidence until a compatible Controller is observed. It verifies
 the exact retained snapshot, source and target service bindings and
 claims before recording the private preparation with the pending
 operation. The native effect changes only the selected service and
