@@ -76,8 +76,9 @@ of release metadata. The same stage can hold separately verified executables
 and supporting members; publication does not install or activate them. An
 unprivileged acquisition can be verified again into a new privately owned
 stage before a privileged consumer uses it. A digest from the same mutable
-source does not establish provenance. Signature/trust enrollment and
-freshness/rollback policy remain separately gated.
+source does not establish provenance. Follow the selected S2 release
+verification contract; official, mirror and offline installer acceptance
+remain separate from this byte-verification fixture.
 
 Exercise the actual preparation and running-executable observer with a
 previously verified distinct clean NODRIX build:
@@ -102,9 +103,9 @@ It uses the existing pre-upgrade Controller and stopped-Agent backup
 operations, real PostgreSQL/SQLite/mTLS, preserved telemetry identity and exact
 pending delivery, and checks that the other processes and management remain
 active. The fixture only changes its disposable private processes; no host
-unit, installed artifact, real engine, signing key or public installer is
+unit, installed artifact, real engine or public installer is
 changed. It does not qualify rollback after an incompatible persisted shape,
-which retains its existing data-dependent guard, nor claim signed release,
+which retains its existing data-dependent guard, nor claim complete release verification,
 automated self-update, installed systemd activation or independent physical nodes.
 Exact candidate/environment evidence belongs to active R1 execution.
 

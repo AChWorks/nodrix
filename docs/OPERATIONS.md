@@ -117,10 +117,12 @@ with this local operation. No garbage collection or forced upgrade is implied.
 Existing installed units are not automatically adopted or migrated.
 
 This is an internal R1 preparation/selection contract, not yet an operator
-installer or public update interface. The selected signed/attested release trust policy,
-offline provenance/expiry/rollback behavior, host-level activation and
-recovery, and independent Controller/Agent/engine lifecycle remain subject to
-their existing acceptance and approval gates. See the
+installer or public update interface. Follow the
+[S2 distribution and prerequisite reuse contract](ARCHITECTURE.md#7-installation-version-negotiation-and-supply-chain).
+No product signing-key enrollment or expiry gate is required. Official,
+mirror/offline acquisition, host-level activation and recovery, and
+independent Controller/Agent/engine lifecycle still need installed acceptance.
+See the
 [artifact lifecycle process fixture](../validation/stage-b/README.md).
 
 ## FRP managed native endpoints (R1 development contract)

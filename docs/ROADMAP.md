@@ -72,7 +72,7 @@ Implement only the reusable contracts exercised by real R1 workflows and represe
 3. Integrity, auth/authorization and least privilege, actual ownership/claims/fences/replay protection, scoped cleanup and safe secret handling. Useful structured errors/logs (time, severity, component/stage, cause, request/operation/node/resource correlation) with targeted redaction and proportionate retention.
 4. End-to-end efficiency measured for affected workflows (panel/API, Agent/Controller, DB/I/O/CPU/RAM, management bandwidth, real engine payload/latency/loss/resource cost). Set scenario-specific budgets before tests; no invented universal SLA or arbitrary product caps.
 5. Relevant reproducible checks, independent review of code/behavior with exact candidate evidence, authorized integration and installed operator acceptance. Preserve diagnostic evidence, disclose unqualified cases, no blanket re-testing unrelated accepted work. No external/prod effects without scope.
-6. Verified distributable artifacts, license AGPL-3.0 exact grant/notices/SBOM/third-party distribution compliance, verified origin/signing/trust/mirror/offline, installation/update/recovery guidance. Owner release authorization and verification of actual publication. A stable release is not authorization for production deployment.
+6. Verified distributable artifacts, license AGPL-3.0 exact grant/notices/SBOM/third-party distribution compliance, verified origin and integrity under the selected S2 official/mirror/offline distribution contract, installation/update/recovery guidance. Owner release authorization and verification of actual publication. A stable release is not authorization for production deployment.
 
 ## 8. Work selection and change control
 
