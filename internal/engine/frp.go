@@ -19,6 +19,7 @@ type FRPRoleRuntime struct {
 	EngineUID, EngineGID                                                               int
 	ObserveInterval                                                                    time.Duration
 	Instances                                                                          map[string]NativeArtifactSelection
+	MigrationTargets                                                                   []NativeArtifactSelection
 }
 
 type FRP struct {

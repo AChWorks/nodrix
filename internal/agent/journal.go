@@ -30,6 +30,9 @@ var updateSchema string
 //go:embed update_resolution_schema.sql
 var updateResolutionSchema string
 
+//go:embed native_migration_schema.sql
+var nativeMigrationSchema string
+
 type held struct {
 	mu   sync.RWMutex
 	refs int
@@ -98,7 +101,10 @@ func (j *Journal) init(ctx context.Context) error {
 			return errors.New("unowned existing database schema")
 		}
 	}
-	if _, e = tx.ExecContext(ctx, schema+probeSchema+updateSchema+updateResolutionSchema); e != nil {
+	if _, e = nativeMigrationNamespace(ctx, tx, version); e != nil {
+		return e
+	}
+	if _, e = tx.ExecContext(ctx, schema+probeSchema+updateSchema+updateResolutionSchema+nativeMigrationSchema); e != nil {
 		return e
 	}
 	if version == 1 {
@@ -123,6 +129,9 @@ func (j *Journal) init(ctx context.Context) error {
 		return e
 	}
 	j.writerGeneration = binding.Generation
+	if e = validateNativeMigrationState(ctx, tx, version); e != nil {
+		return e
+	}
 	pending, e := readUnresolvedOperations(ctx, tx, false)
 	if e != nil {
 		return e
@@ -377,7 +386,11 @@ func insertOperation(ctx context.Context, tx *sql.Tx, c protocol.Command, source
 	if e != nil {
 		return e
 	}
-	if c.RequiresExtendedStorage() {
+	if c.Action == protocol.EngineMigrateAction {
+		if e = requireNativeMigrationJournal(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.RequiresExtendedStorage() {
 		if e = requireTypedJournal(ctx, tx); e != nil {
 			return e
 		}
@@ -453,9 +466,9 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	if cancelRoute && source == "remote" && c.IsRouteTransition() {
 		ctx = context.WithoutCancel(ctx)
 	}
-	a, adapterErr := j.adapters.For(c.Resource)
 	unlock := j.lockCommand(c)
 	defer unlock()
+	a, adapterErr := j.adapterFor(ctx, c.Resource)
 	if authorize != nil {
 		if e := authorize(c); e != nil {
 			return empty, e
@@ -574,6 +587,9 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		s.Fence++
 		s.Local = true
 		return terminal(ctx, tx, c, source, s, "verified", "local authority admitted; prior remote fence invalid")
+	}
+	if c.Action == protocol.EngineMigrateAction {
+		return j.executeNativeMigration(ctx, tx, c, source, s, a, authorize)
 	}
 	if c.Action == "reconcile" {
 		if !s.Pending.Valid {
@@ -851,6 +867,9 @@ func finishResource(ctx context.Context, tx *sql.Tx, c protocol.Command, verifie
 			return e
 		}
 		if !managed {
+			if _, e = tx.ExecContext(ctx, "DELETE FROM native_engine_selections WHERE resource=?", key); e != nil {
+				return e
+			}
 			_, e = tx.ExecContext(ctx, "DELETE FROM claims WHERE resource=?", key)
 			return e
 		}
@@ -880,6 +899,9 @@ func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command,
 	}
 	if old.Resource.Key() != c.Resource.Key() || !sameSpec(mustJSON(old.Resource), c.Resource) {
 		return terminal(ctx, tx, c, source, s, "rejected", "reconcile must reference exact pending desired effect")
+	}
+	if old.Action == protocol.EngineMigrateAction {
+		return j.reconcileNativeMigration(ctx, tx, c, source, s, old, oldSource, authorize)
 	}
 	if e := tx.Commit(); e != nil {
 		return protocol.Receipt{}, e
@@ -1018,6 +1040,11 @@ func (j *Journal) Status(ctx context.Context, key string) (map[string]any, error
 		}
 		out["spec"] = spec
 		if a, err := j.adapters.For(spec); err == nil {
+			if native, ok := a.(engine.NativeVersionAdapter); ok && s.Managed {
+				if err := j.nativeSelectionStatus(ctx, tx, s, spec, native, out); err != nil {
+					return nil, err
+				}
+			}
 			if _, ok := a.(engine.RepairAdapter); ok {
 				revision, err := j.repairRevision(ctx, tx, key, s)
 				if err != nil {

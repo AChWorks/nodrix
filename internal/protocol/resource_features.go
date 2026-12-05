@@ -10,7 +10,7 @@ const ResourceFeatureGREFou = "stl_gre_fou"
 // The codec features are independent of installed adapter readiness or
 // authorization. Advertise only understood shapes; echo the intersection.
 func ResourceFeatures() []string {
-	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard}
+	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration}
 }
 
 func SharedResourceFeatures(peer []string) []string {
@@ -45,12 +45,16 @@ func STLResourceFeature(backend string) string {
 }
 
 func (c Command) RequiredResourceFeature() string {
+	if c.Action == EngineMigrateAction {
+		return ResourceFeatureEngineMigration
+	}
 	return c.Resource.RequiredResourceFeature()
 }
 
 func (c Command) ResourceFeatureSupported(features []string) bool {
 	f := c.RequiredResourceFeature()
-	return f == "" || slices.Contains(features, f)
+	base := c.Resource.RequiredResourceFeature()
+	return (f == "" || slices.Contains(features, f)) && (base == "" || slices.Contains(features, base))
 }
 
 // This development package shares the same activation boundary for

@@ -32,7 +32,7 @@ func (j *Journal) ObserveManagedFRP(ctx context.Context, v protocol.Resource) (o
 	if err != nil || out.Reason != "" {
 		return out, err
 	}
-	a, err := j.adapters.For(v)
+	a, err := j.adapterFor(ctx, v)
 	if err != nil {
 		out.Reason = "adapter_unavailable"
 		return out, diagnostic.Wrap("observation.frp.adapter", err)

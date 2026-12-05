@@ -13,17 +13,19 @@ import (
 // Existing legacy-only databases retain V2 or V3. These markers are
 // monotonic within a database incarnation, not software version gates.
 const (
-	journalTyped      = 4
-	journalTypedBound = 5
-	telemetryTyped    = 3
+	journalTyped                = 4
+	journalTypedBound           = 5
+	journalNativeMigration      = 6
+	journalNativeMigrationBound = 7
+	telemetryTyped              = 3
 )
 
 func journalSchemaSupported(v int) bool {
-	return v >= 1 && v <= journalTypedBound
+	return v >= 1 && v <= journalNativeMigrationBound
 }
 
 func journalSchemaBound(v int) bool {
-	return v == 3 || v == journalTypedBound
+	return v == 3 || v == journalTypedBound || v == journalNativeMigrationBound
 }
 
 func telemetrySchemaSupported(v int) bool {
@@ -47,13 +49,37 @@ func requireTypedJournal(ctx context.Context, tx *sql.Tx) error {
 		statement = "PRAGMA user_version=4"
 	case 3:
 		statement = "PRAGMA user_version=5"
-	case journalTyped, journalTypedBound:
+	case journalTyped, journalTypedBound, journalNativeMigration, journalNativeMigrationBound:
 		return nil
 	default:
 		return unsupportedSQLiteSchema("journal.typed_schema", v)
 	}
 	_, err := tx.ExecContext(ctx, statement)
 	return sqliteFailure("journal.typed_schema.activate", err)
+}
+
+func journalSchemaNativeMigration(v int) bool {
+	return v == journalNativeMigration || v == journalNativeMigrationBound
+}
+
+func requireNativeMigrationJournal(ctx context.Context, tx *sql.Tx) error {
+	var v int
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
+		return sqliteFailure("journal.native_migration_schema.read", err)
+	}
+	var statement string
+	switch v {
+	case 2, journalTyped:
+		statement = "PRAGMA user_version=6"
+	case 3, journalTypedBound:
+		statement = "PRAGMA user_version=7"
+	case journalNativeMigration, journalNativeMigrationBound:
+		return nil
+	default:
+		return unsupportedSQLiteSchema("journal.native_migration_schema", v)
+	}
+	_, err := tx.ExecContext(ctx, statement)
+	return sqliteFailure("journal.native_migration_schema.activate", err)
 }
 
 func requireTypedTelemetry(ctx context.Context, tx *sql.Tx) error {

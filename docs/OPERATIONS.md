@@ -590,16 +590,47 @@ They do not attest to running versions or peer health. Older Agent
 configuration readers may not understand the optional field; retain
 the previous compatible configuration for a selected rollback.
 
-For a planned compatible version change using the existing typed
-lifecycle, independently stage both versions and templates, retain the
-original configuration and needed material, retire only the selected
-owned instance, choose the replacement locally, reload the Agent
-configuration, and ensure the same admitted resource again. Verify the
-actual running executable, receipt and independent payload; sibling
-engine units remain separately supervised. This is an explicit
-interruption/re-admission path when original material is available,
-not an in-place snapshot migration, automatic replacement, or remote
-artifact update contract.
+For snapshot-preserving migration, independently stage and verify the
+source and target executable/template pairs for the same native role.
+Configure additional eligible local tuples in the optional
+`migration_targets` array using the same four fields as an instance
+selection; retain any source tuple needed for a future explicit reverse
+migration. This is local artifact admission, not remote downloading or
+a permission grant. A managed resource's existing Status reports
+`engine_selection.selected`, `origin`, `configured_choices` (opaque
+selection ID, executable and template digests), and pending migration
+identities when applicable. Configuration candidates are not proof of
+installed readiness or running versions.
+
+Submit an ordinary authorized typed operation for the exact existing
+resource, current fence and writer generation with
+`action: "engine_migrate"` and
+`engine_migration: {"from":"<selected ID>","to":"<configured target ID>","revision":"<repair_revision from Status>"}`.
+The Agent negotiates the native migration resource feature. It verifies
+the exact retained snapshot, source and target service bindings and
+claims before recording the private preparation with the pending
+operation. The native effect changes only the selected service and
+snapshot ownership identity. It preserves retained configuration and
+credential material; the original provisioner inputs are not required.
+On verified completion the Journal persists the effective selection and
+receipt atomically; subsequent ensure/inspect/repair/remove and runtime
+observations use that selection rather than the static default, including
+after reopening. Verified retirement clears the effective selection.
+
+An interrupted operation is not automatically replayed or rolled back.
+Use ordinary explicit `reconcile` on the same resource to verify the
+retained source/target binding and the other stopped unit. Unknown
+evidence leaves the operation pending; exactly identified partial state
+can be explicitly repaired. A reverse migration is a new authorized
+operation with the current revision and the inverse locally admitted
+tuple. Verify the actual process and independent payload separately.
+The Journal retains legacy schema versions until a new migration command
+is durably recorded, then advances to V6 (unbound) or V7 (writer-bound).
+Incompatible old readers must preserve the database and use a compatible
+Agent or explicit verified recovery; do not lower the schema version or
+discard migration records. When no protected snapshot is available, the
+separate explicit retirement/re-admission path still requires original
+material and independently selected replacement configuration.
 
 These machine actions are not a new remote effect endpoint or final
 public installer/UI. No mandatory private signing key, forced upgrade,
@@ -608,7 +639,7 @@ additional package or automatic account setup is introduced. Follow the
 Published release/source configuration, actual installed restricted-origin
 acquisition, installed application-specific preflight/reconnect, privileged
 self-update/recovery, migration of noncanonical existing applications and
-independent engine artifact update still need qualification. See the
+remaining independent engine qualification (including distinct-release Backhaul) still need qualification. See the
 [artifact lifecycle process fixture](../validation/stage-b/README.md).
 
 

@@ -102,6 +102,13 @@ func schemaFacts(ctx context.Context, q schemaFactQuery, query string, args ...a
 // A present object must have the canonical structure, not merely its name.
 func journalOfflineDefinition(ctx context.Context, tx *sql.Tx, version int) (string, error) {
 	definition := schema
+	present, err := nativeMigrationNamespace(ctx, tx, version)
+	if err != nil {
+		return "", err
+	}
+	if present {
+		definition += nativeMigrationSchema
+	}
 	if journalSchemaBound(version) {
 		definition += writerBindingSchema
 	}
@@ -129,7 +136,7 @@ func journalOfflineDefinition(ctx context.Context, tx *sql.Tx, version int) (str
 		return "", resolutionErr
 	}
 	var kind string
-	err := tx.QueryRowContext(ctx, "SELECT type FROM sqlite_schema WHERE name='probe_config_state' COLLATE NOCASE").Scan(&kind)
+	err = tx.QueryRowContext(ctx, "SELECT type FROM sqlite_schema WHERE name='probe_config_state' COLLATE NOCASE").Scan(&kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		var count int
 		if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM resources WHERE key>=? AND key<? AND (managed=1 OR spec IS NOT NULL)", "probe:", "probe;").Scan(&count); err != nil {

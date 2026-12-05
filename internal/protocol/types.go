@@ -354,6 +354,7 @@ type Command struct {
 	RepairRevision        string           `json:"repair_revision,omitempty"`
 	Path                  *PathTask        `json:"path_workload,omitempty"`
 	RouteTransition       *RouteTransition `json:"route_transition,omitempty"`
+	EngineMigration       *EngineMigration `json:"engine_migration,omitempty"`
 }
 
 // Distinct wire actions prevent a direct-only Controller from stripping
@@ -370,7 +371,7 @@ func (c Command) Validate() error {
 		return errors.New("invalid operation envelope")
 	}
 	if c.IsPathWorkload() {
-		if c.Path == nil || c.Path.Validate() != nil || c.Action != c.Path.Action() || c.ID != c.Path.OperationID() || c.Node != c.Path.Endpoint().Node || c.Fence != 0 || c.Resource != (Resource{}) || c.PreviousProbeRevision != "" || c.RepairRevision != "" || c.RouteTransition != nil {
+		if c.Path == nil || c.Path.Validate() != nil || c.Action != c.Path.Action() || c.ID != c.Path.OperationID() || c.Node != c.Path.Endpoint().Node || c.Fence != 0 || c.Resource != (Resource{}) || c.PreviousProbeRevision != "" || c.RepairRevision != "" || c.RouteTransition != nil || c.EngineMigration != nil {
 			return errors.New("invalid exact coordinated measurement command")
 		}
 		for _, d := range c.Path.Endpoint().Dependencies {
@@ -384,9 +385,16 @@ func (c Command) Validate() error {
 		return errors.New("path workload requires its typed action")
 	}
 	switch c.Action {
-	case "ensure", "adopt", "inspect", "remove", "takeover", "release", "reconcile", "measure", "repair", RoutePrepareAction, RouteSwitchAction:
+	case "ensure", "adopt", "inspect", "remove", "takeover", "release", "reconcile", "measure", "repair", RoutePrepareAction, RouteSwitchAction, EngineMigrateAction:
 	default:
 		return errors.New("unknown typed operation")
+	}
+	if c.Action == EngineMigrateAction {
+		if c.EngineMigration == nil || c.EngineMigration.Validate(c.Resource) != nil {
+			return errors.New("exact native engine migration selection required")
+		}
+	} else if c.EngineMigration != nil {
+		return errors.New("unexpected native engine migration selection")
 	}
 	if c.IsRouteTransition() {
 		if c.RouteTransition == nil {
@@ -614,9 +622,9 @@ func (r Receipt) ValidateFor(c Command, source string) error {
 		if c.RouteTransition == nil || (c.RemovesResource() && r.Observed != "absent") || (!c.RemovesResource() && r.Observed != "present") {
 			return errors.New("verified transition requires exact local effect readback")
 		}
-	case "repair":
+	case "repair", EngineMigrateAction:
 		if r.Observed != "present" {
-			return errors.New("verified repair requires exact present observation")
+			return errors.New("verified native effect requires exact present observation")
 		}
 	case "ensure", "adopt":
 		if r.Observed != "present" && (source == "remote" || r.Observed != "") {

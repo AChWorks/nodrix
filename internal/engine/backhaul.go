@@ -21,6 +21,7 @@ type Backhaul struct {
 	EngineUID, EngineGID                                                               int
 	ObserveInterval                                                                    time.Duration
 	Instances                                                                          map[string]NativeArtifactSelection
+	MigrationTargets                                                                   []NativeArtifactSelection
 }
 
 // Resolve once at the public effect/readback boundary. Do not allow

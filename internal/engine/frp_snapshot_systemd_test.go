@@ -17,7 +17,8 @@ import (
 
 // Installed qualification is opt-in and uses only explicitly staged fixture
 // binaries/templates. A failed run retains its exact fixture for readback.
-func TestFRPInstalledSnapshotVersionMigration(t *testing.T) {
+func FRPInstalledMigrationAdaptersForTest(t *testing.T, ctx context.Context) (base, candidate FRP, root, credentials string) {
+	t.Helper()
 	host := os.Getenv("NODRIX_TEST_FRP_MIGRATION_HOST")
 	if host == "" {
 		t.Skip("requires dedicated selected systemd lab guest and two release templates")
@@ -27,7 +28,7 @@ func TestFRPInstalledSnapshotVersionMigration(t *testing.T) {
 	if err != nil || host != actual || os.Geteuid() != 0 || scopeErr != nil || strings.TrimSpace(string(scope)) != "AChWorks/nodrix#1 dedicated lab" {
 		t.Fatal("exact root lab guest identity required")
 	}
-	root := os.Getenv("NODRIX_TEST_FRP_MIGRATION_ROOT")
+	root = os.Getenv("NODRIX_TEST_FRP_MIGRATION_ROOT")
 	if !filepath.IsAbs(root) {
 		t.Fatal("exact fixture instance root required")
 	}
@@ -46,8 +47,6 @@ func TestFRPInstalledSnapshotVersionMigration(t *testing.T) {
 	if err != nil || gid <= 0 {
 		t.Fatal("unprivileged service GID required", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
-	defer cancel()
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -71,14 +70,32 @@ func TestFRPInstalledSnapshotVersionMigration(t *testing.T) {
 	if oldS.Digest == newS.Digest || oldC.Digest == newC.Digest || oldS.Template == newS.Template || oldC.Template == newC.Template {
 		t.Fatal("independently staged distinct release binaries and templates required")
 	}
-	credentials := filepath.Join(filepath.Dir(root), "credentials")
-	must(os.Mkdir(credentials, 0700))
+	credentials = filepath.Join(filepath.Dir(root), "credentials")
 	runtime := func(s NativeArtifactSelection) *FRPRoleRuntime {
 		return &FRPRoleRuntime{Binary: s.Binary, Digest: s.Digest, Template: s.Template, TemplateDigest: s.TemplateDigest, Root: root,
 			Credentials: credentials, Systemctl: "/usr/bin/systemctl", SS: "/usr/bin/ss", EngineUID: uid, EngineGID: gid, ObserveInterval: 50 * time.Millisecond}
 	}
-	base := FRP{Server: runtime(oldS), Client: runtime(oldC)}
-	candidate := FRP{Server: runtime(newS), Client: runtime(newC)}
+	base = FRP{Server: runtime(oldS), Client: runtime(oldC)}
+	candidate = FRP{Server: runtime(newS), Client: runtime(newC)}
+	base.Server.MigrationTargets = []NativeArtifactSelection{newS}
+	base.Client.MigrationTargets = []NativeArtifactSelection{newC}
+	return
+}
+
+func TestFRPInstalledSnapshotVersionMigration(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
+	defer cancel()
+	base, candidate, root, credentials := FRPInstalledMigrationAdaptersForTest(t, ctx)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.Mkdir(credentials, 0700))
+	oldS := NativeArtifactSelection{Binary: base.Server.Binary, Digest: base.Server.Digest, Template: base.Server.Template, TemplateDigest: base.Server.TemplateDigest}
+	oldC := NativeArtifactSelection{Binary: base.Client.Binary, Digest: base.Client.Digest, Template: base.Client.Template, TemplateDigest: base.Client.TemplateDigest}
+	newS, newC := base.Server.MigrationTargets[0], base.Client.MigrationTargets[0]
 	inspect := func(a FRP, v protocol.Resource, present, exact bool) frpLocalState {
 		t.Helper()
 		i, e := a.instance(v)
@@ -172,4 +189,43 @@ func TestFRPInstalledSnapshotVersionMigration(t *testing.T) {
 		t.Fatal("fixture instance root not empty after verified retirement")
 	}
 	t.Log("FRP_INSTALLED_SNAPSHOT_RETIRED_PASS")
+}
+
+// The public test-only pair uses the same TLS, protected references and
+// independent TCP/UDP receivers as the direct native qualification.
+func FRPMigrationPairForTest(t *testing.T, credentials, label string) (server, client protocol.Resource, release func(), retireInputs func() error, echo func(context.Context, string)) {
+	t.Helper()
+	sr, cr := frpFixtureMaterial(t, credentials, label)
+	n := frpFixtureNetwork(t)
+	server, client = n.resources("journal-"+protocol.Digest([]byte(rand.Text()))[:16]+"-"+label, sr, cr, true, false)
+	return server, client, n.release, func() error {
+			for _, ref := range []string{sr.Token, sr.Certificate, sr.Key} {
+				if err := os.Remove(filepath.Join(credentials, ref)); err != nil {
+					return err
+				}
+			}
+			return nil
+		}, func(ctx context.Context, label string) {
+			t.Helper()
+			ready, stop := context.WithTimeout(ctx, 25*time.Second)
+			defer stop()
+			payload := make([]byte, 64*1024)
+			if _, err := rand.Read(payload); err != nil {
+				t.Fatal(err)
+			}
+			verifyNativeForwardingEcho(t, ready, label, "4", n.entry.String(), payload)
+		}
+}
+
+func FRPMigrationPIDForTest(t *testing.T, ctx context.Context, a FRP, v protocol.Resource) int {
+	t.Helper()
+	i, err := a.instance(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, s, err := i.inspect(ctx)
+	if err != nil || !o.Present || !o.Exact || !o.Owned || s.pid <= 0 {
+		t.Fatal("exact installed fixture not active", o, err)
+	}
+	return s.pid
 }

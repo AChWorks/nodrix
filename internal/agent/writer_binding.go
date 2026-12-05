@@ -131,6 +131,9 @@ func bindLockedWriterGeneration(ctx context.Context, path, node, epoch, previous
 		if version == journalTyped {
 			statement = writerBindingSchema + "PRAGMA user_version=5;"
 		}
+		if version == journalNativeMigration {
+			statement = writerBindingSchema + "PRAGMA user_version=7;"
+		}
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return out, sqliteFailure("agent.writer_binding.create", err)
 		}

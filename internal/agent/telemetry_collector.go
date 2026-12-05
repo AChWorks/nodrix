@@ -384,7 +384,15 @@ func (c *TelemetryCollector) startCapabilities(ctx context.Context) {
 	}
 	c.capabilityOrder.Sequence++
 	anchor, order := c.sourceAnchor(), c.capabilityOrder
-	observe, node, epoch, registry := c.observeCapabilities, c.j.node, c.j.epoch, c.j.adapters
+	observe, node, epoch := c.observeCapabilities, c.j.node, c.j.epoch
+	registry, selectionErr := c.j.capabilityRegistry(readCtx)
+	if selectionErr != nil {
+		sample := capabilitySelectionFailure(node, epoch, c.j.adapters, selectionErr)
+		sample.SourceAnchor, sample.RuntimeOrder = anchor, order
+		result <- capabilityAcquisition{sample, selectionErr}
+		cancel()
+		return
+	}
 	go func() {
 		defer cancel()
 		sample, err := observe(readCtx, node, epoch, registry)

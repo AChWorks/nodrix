@@ -78,7 +78,7 @@ func (j *Journal) pathDependencySelection(ctx context.Context, t protocol.PathTa
 			unlock()
 			return "selected_dependency_changed", selection, nil
 		}
-		a, err := j.adapters.For(v)
+		a, err := j.adapterFor(ctx, v)
 		if err != nil {
 			unlock()
 			return "selected_dependency_adapter_unavailable", selection, nil
