@@ -144,10 +144,20 @@ def main():
                 (cwd / "go.sum").read_bytes() == original_sum,
                 "offline rebuild changed committed module declarations")
         actual = json.loads(subprocess.check_output([go, "version", "-m", "-json", rebuilt], text=True))
+        # Go can derive Main.Version from the original Git checkout. A
+        # source archive deliberately lacks VCS metadata, so compare the
+        # program/module path and dependencies, not that derived version.
         require(actual["GoVersion"] == info["GoVersion"] and actual["Path"] == info["Path"] and
-                actual["Main"] == info["Main"] and actual.get("Deps", []) == info.get("Deps", []),
-                "offline rebuilt dependency or program identity differs")
-        # The archive has no .git, so VCS stamping is intentionally absent.
+                actual["Main"]["Path"] == info["Main"]["Path"],
+                "offline rebuilt program identity differs")
+        require(actual.get("Deps", []) == info.get("Deps", []),
+                "offline rebuilt dependency identity differs")
+        rebuilt_settings = {s["Key"]: s["Value"] for s in actual["Settings"]}
+        require(all(rebuilt_settings.get(k) == v for k, v in settings.items()
+                    if k != "vcs" and not k.startswith("vcs.")),
+                "offline rebuilt build settings differ")
+        print("SOURCE_BUILD_VERSION", "candidate=" + info["Main"]["Version"],
+              "archive=" + actual["Main"]["Version"], flush=True)
         # This proves source build closure, not bit-for-bit reproducibility.
         print("OFFLINE_RELEASE_SOURCE_REBUILD_PASS", "modules=" + str(len(covered)),
               "linked=" + str(len(linked)), "graph_metadata=" + str(len(metadata)), "rebuilt_sha256=" + identity(rebuilt)["sha256"],
