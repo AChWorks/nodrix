@@ -34,8 +34,8 @@ Run `nodrix` from an interactive terminal, or explicitly select
 `nodrix tui` or `nodrix install`. For example:
 
 ```sh
-nodrix tui -role controller -socket /run/nodrix/controller.sock
-nodrix tui -role agent -socket /run/nodrix/agent.sock -lang fa
+nodrix tui -role controller -socket /run/nodrix-controller/api.sock
+nodrix tui -role agent -socket /run/nodrix-agent/api.sock -lang fa
 nodrix install -lang en
 ```
 
@@ -69,8 +69,46 @@ different daemon user or its systemd sandbox. A published identity
 template is not a ready Agent; prepare Node-local CSR/key/join material
 and finalize with the selected issued certificate using the existing
 identity workflow. Creation and finalization are also available in the
-installation menu. The built-in optional issuer remains the typed local
-signing command described below.
+installation menu. The built-in optional issuer is available through the local guide and
+the typed local signing command described below.
+
+For a new Controller, the optional Trust preparation guide creates
+independent serving and client issuing authorities and the selected
+serving identity in a new private directory. The structured equivalent is
+`nodrix deployment-local -plan /absolute/private/trust-plan.json -action controller-trust-prepare`.
+Select `directory`, explicit DNS/IP `names`, `authority_not_after` and
+`serving_not_after` (RFC3339). Existing/external trust remains supported.
+The output identifies the serving TLS files, public server CA, client CA
+and issuer-key paths and digests, not private key contents. Review these
+before selecting the corresponding TLS configuration. Transfer only the
+appropriate public trust anchors to the opposite side. Keep issuer
+private keys separately protected under the operator's chosen custody
+and recovery arrangements; initial private staging is not OS-account
+isolation. This does not replace configured trust, activate services,
+automatically distribute certificates, or guarantee installed rotation.
+
+For a genuinely missing selected executable, the native package guide
+first reports existing and alternative executable observations. On APT
+hosts it resolves exact selected package names/versions against the
+configured native metadata, or accepts independently verified local
+`.deb` archives. The structured actions are `native-package-preview`
+and `native-package-apply` via `deployment-local -plan`. Select
+`role`, `config` (absolute prepared runtime config), the observed
+`component`, and `packages` (exact names, optionally architecture and
+version) and/or `archives` (absolute `path` and `identity` with
+`bytes` and `sha256`). Retain the reviewed `preview_sha256` as the
+plan's `expected_preview` before apply. The selected local administrator
+must run preparation and apply under the selected account. The native
+manager retains repository verification, dependency calculation, package
+database locks, and its own interaction; the simulation is advisory,
+not a transactional reservation. The guide checks drift before invoking
+the native manager and independently observes the selected executable
+afterward. It never elevates privileges, forces yes, changes sources,
+refreshes metadata, or retries a failed transaction automatically.
+An unconfirmed result requires reconciliation. Unknown observation
+does not establish missing prerequisites. Other package systems remain
+administrator-managed; independently verified executables can use the
+existing release-acquisition contract.
 
 Create a first-install plan from the independently accepted executable
 digest, or the exact accepted release/source selection, reviewed unit
@@ -96,20 +134,34 @@ mapping and native validation. Review the exact prepared command and
 optionally save its protected JSON before separately confirming queue
 submission; queue admission is not proof of native execution. Agent
 guided operations bind the explicitly selected node and epoch to the
-existing local selected-operation route. Advanced exact typed operations
-(including protected wireguard, diagnosis/repair and path workflows where
-supported by the native CLI) use selected input documents. Read actual
-status, receipts and native discovery rather than infer effects.
+existing local selected-operation route. The path qualification guide selects directions, endpoint-local
+dependencies, workload parameters and optional translated service entry;
+the Controller resolves exact retained dependency identities. It shares
+the Web draft compiler and Store prepare/submit contracts. The owner CLI
+offers `path-dependency`, `path-preview`, and
+`path-submit-prepared`; the existing direct typed path submission remains
+available. Retain the exact prepared path JSON and confirm separately.
+The probe guide uses the Web definition compiler, supports selected
+measurement protocols, intervals, optional location/object/native
+dependencies and explicitly selected previous revision and current fence.
+The local Agent WireGuard guide consumes protected paths and public
+creator/review/resource JSON through the existing native pairing and
+authority commands. It never forwards a private handoff centrally.
+Other advanced operations, including diagnosis/repair and transition
+plans, remain available through exact selected typed documents. The
+header reports the last observed local API request outcome, not a
+continuously monitored connection. Read actual status, receipts and
+native discovery rather than infer effects.
 Logs use the selected native service's journal; ordinary recovery uses
 the same local recovery commands and prerequisites.
 
 This is an administrator-assisted workflow, not a standalone unattended
 installer or installed-system qualification. A configuration publication
-and observed prerequisites are not service readiness. Prepare missing
-native OS packages, existing account/grants, writable runtime paths and
-trust through the selected local administrator; do not replace a
-compatible installed dependency. The current guide does not perform
-native OS-package acquisition or generate new Controller trust. Review
+and observed prerequisites are not service readiness. Prepare existing account/grants, writable runtime paths and selected
+trust under the local administrator. Use the APT preparation guide where
+applicable, or the native package manager on other distributions; do not
+replace a compatible installed dependency. Actual privileged package
+application and installed readiness still require field acceptance. Review
 the eventual selected service account's installation preview separately.
 Delegated API/MCP activation remains the independently selected Controller
 configuration.
@@ -2019,7 +2071,7 @@ listener, not proof of readiness or an automatic activation control.
 | --- | --- | --- |
 | Controller / Agent | Typed STL GRE/IPIP/GRE-FOU and protected native WireGuard, Backhaul TCP transport and FRP forwarding (TCP/UDP where qualified), logical IPv4 and engine-neutral route bindings, directed manual path and probe operations, enrollment, exact receipts, local authority, retained evidence and adapter discovery | Universal engine/environment or traffic support, automatic composed-service orchestration, arbitrary engine/provider management |
 | Web | Overview, profile-based Add node, prepared-bundle onboarding, node registration/details/revoke, per-node discovery and contact evidence, scoped native resource/operation workflows including FRP and GRE/FOU, contextual FRP registration diagnosis, manual path qualification and schedules, retained monitoring and recovery/storage/settings, owner-local delegated Client lifecycle | Installed end-to-end onboarding qualification, implicit OS account/grant provisioning, protected WireGuard pairing through Web, live topology/health, automatic path optimization, complete alert/chart policy presentation, DNS/CDN or general human-account delegation |
-| Interactive CLI / TUI | Local role selection, EN/FA menus, guided private initial configuration, Node identity, local/release first-install and retained-worker preparation/confirmation, native lifecycle and enrollment preparation, guided native resource operations, existing typed workflows, delegated-client preparation/admission, logs/recovery | Automatic missing native OS-package provisioning, Controller trust generation, all advanced workflows as forms, installed visual/operational acceptance, complete Web settings |
+| Interactive CLI / TUI | Local role selection, EN/FA menus, guided private initial configuration, Node identity, local/release first-install and retained-worker preparation/confirmation, native lifecycle and enrollment preparation, guided native resource operations, optional Controller trust generation, explicit APT preview/apply and reuse, guided path/probe definitions, local WireGuard selected-document workflow, delegated-client preparation/admission, logs/recovery | Unattended host provisioning, other native package-manager integration, all advanced workflows as forms, installed visual/operational acceptance, complete Web settings |
 | Structured CLI / local API | Native owner reads, typed preview/queue and exact record inspect, retained/local native discovery and diagnosis, FRP correlation, protected operator-local WireGuard pairing/adoption, selected deployment preparation and typed single-node remote update, existing local Agent operations, owner-local delegated client management | Arbitrary remote local-owner access |
 | HTTPS API / MCP | Optional separate TLS listener, current client credentials and scoped grants, shared typed operations/catalog, revocation and rotation, scoped Recovery metadata | Arbitrary shell/files, archive download or local-owner delegation |
 

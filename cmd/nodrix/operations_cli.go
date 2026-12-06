@@ -153,6 +153,16 @@ func (o opsOptions) request(action string) (string, string, error) {
 		return http.MethodPost, "/v1/path-rank", nil
 	case "path-submit":
 		return http.MethodPost, "/v1/path-runs", nil
+	case "path-preview":
+		return http.MethodPost, "/v1/path-runs/preview", nil
+	case "path-submit-prepared":
+		return http.MethodPost, "/v1/path-runs/submit", nil
+	case "path-dependency":
+		if required(o.node) && required(o.resource) {
+			add("node", o.node)
+			add("resource", o.resource)
+			return get("/v1/path-dependency")
+		}
 	case "path-cancel":
 		if required(o.id) {
 			return http.MethodPost, "/v1/path-runs/" + url.PathEscape(o.id) + "/cancel", nil
@@ -311,7 +321,7 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.Usage = func() {
 		f.SetOutput(stderr)
 		defer f.SetOutput(io.Discard)
-		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: access-list access-client agent-update-status overview nodes node resources jobs job authority streams history capacity capabilities probes probe probe-health incidents incident-transitions alert-configuration alert-deliveries alert-delivery probe-definitions probe-definition path-runs path-run route-plan local-capabilities local-resource local-probe-definition\nJSON on stdin: access-save access-revoke agent-update register preview submit enqueue inspect diagnosis frp-registration probe-health-set probe-health-evaluate incident-reconcile alert-test alert-resolve path-submit path-rank route-plan-prepare route-plan-submit local-operation\nActive local measurement: local-probe - use -id before action\nCancel requested central measurement/run: cancel-measurement, path-cancel or route-plan-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
+		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: access-list access-client agent-update-status overview nodes node resources jobs job authority streams history capacity capabilities probes probe probe-health incidents incident-transitions alert-configuration alert-deliveries alert-delivery probe-definitions probe-definition path-runs path-run path-dependency route-plan local-capabilities local-resource local-probe-definition\nJSON on stdin: access-save access-revoke agent-update register preview submit enqueue inspect diagnosis frp-registration probe-health-set probe-health-evaluate incident-reconcile alert-test alert-resolve path-submit path-preview path-submit-prepared path-rank route-plan-prepare route-plan-submit local-operation\nActive local measurement: local-probe - use -id before action\nCancel requested central measurement/run: cancel-measurement, path-cancel or route-plan-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
 		f.PrintDefaults()
 	}
 	if err := f.Parse(args); err != nil {
@@ -374,7 +384,7 @@ func runOpsRequest(ctx context.Context, socket, action, method, path string, bod
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	mutating := method == http.MethodPost && action != "preview" && action != "local-probe" && action != "diagnosis" && action != "frp-registration" && action != "probe-health-set" && action != "path-rank"
+	mutating := method == http.MethodPost && action != "preview" && action != "local-probe" && action != "diagnosis" && action != "frp-registration" && action != "probe-health-set" && action != "path-rank" && action != "path-preview"
 	resp, err := client.Do(req)
 	if err != nil {
 		return newOpsFailure("ops.transport", err, 0, "", mutating, "")

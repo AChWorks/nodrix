@@ -234,6 +234,48 @@ func (s *Store) Local(requestTimeout time.Duration, alerts ...AlertLocalOperatio
 		}
 		localapi.JSON(w, 202, map[string]string{"id": run.ID})
 	})
+	// Reuse the same owner-authorized typed preview/submit and native
+	// dependency resolution already used by Web and delegated access.
+	m.HandleFunc("GET /v1/path-dependency", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		defer cancel()
+		q := r.URL.Query()
+		d, err := s.ResolvePathDependency(ctx, q.Get("node"), q.Get("resource"))
+		if err != nil {
+			s.sendError(w, r, err)
+			return
+		}
+		localapi.JSON(w, 200, d)
+	})
+	m.HandleFunc("POST /v1/path-runs/preview", func(w http.ResponseWriter, r *http.Request) {
+		var run protocol.PathRun
+		if err := localapi.Decode(r, &run); err != nil {
+			s.invalid(w, r, "path.preview.decode", err, "invalid path run JSON")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		defer cancel()
+		out, err := s.PreviewPathRun(ctx, run, localapi.Actor(ctx))
+		if err != nil {
+			s.sendError(w, r, err)
+			return
+		}
+		localapi.JSON(w, 200, out)
+	})
+	m.HandleFunc("POST /v1/path-runs/submit", func(w http.ResponseWriter, r *http.Request) {
+		var prepared PreparedPathRun
+		if err := localapi.Decode(r, &prepared); err != nil {
+			s.invalid(w, r, "path.submit.decode", err, "invalid prepared path JSON")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		defer cancel()
+		if err := s.SubmitPreparedPathRun(ctx, prepared, localapi.Actor(ctx)); err != nil {
+			s.sendError(w, r, err)
+			return
+		}
+		localapi.JSON(w, 202, map[string]string{"id": prepared.Intent.ID})
+	})
 	m.HandleFunc("GET /v1/path-runs/{id}", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
 		defer cancel()

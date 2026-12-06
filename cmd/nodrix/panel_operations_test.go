@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -933,6 +934,51 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 		p.post(pathBase+"/"+serviceID+"/cancel", url.Values{}, 303)
 		t.Log("PATH_SERVICE_PREVIEW_PASS exact bilingual service entry/connector/listener scope, invalid UDP draft, signed submit and cancel")
 
+		// Exercise the new owner-local prepared-path flow using the
+		// same real store, socket credentials and exact dependency.
+		ownerSocket := filepath.Join(root, "api.sock")
+		cli.Reset()
+		must(runOpsCommand(ctx, []string{"-socket", ownerSocket, "-node", node, "-resource", link.Key(), "path-dependency"}, strings.NewReader(""), &cli, &cli))
+		var localDependency protocol.ProbeDependency
+		must(json.Unmarshal(cli.Bytes(), &localDependency))
+		if localDependency.Node != node || localDependency.Resource != link.Key() || localDependency.SpecSHA256 != dep.SpecSHA256 {
+			t.Fatal("owner path dependency mismatch")
+		}
+		localIntent := pathPrepared.Intent
+		localIntent.ID = "owner-prepared-path-fixture"
+		intentRaw, err := json.Marshal(localIntent)
+		must(err)
+		cli.Reset()
+		must(runOpsCommand(ctx, []string{"-socket", ownerSocket, "path-preview"}, bytes.NewReader(intentRaw), &cli, &cli))
+		exact := bytes.Clone(cli.Bytes())
+		var localPrepared controller.PreparedPathRun
+		must(json.Unmarshal(exact, &localPrepared))
+		if localPrepared.Intent.Fingerprint() != localIntent.Fingerprint() || localPrepared.Actor != "local-uid:"+strconv.Itoa(os.Geteuid()) {
+			t.Fatal("owner path preview scope")
+		}
+		if _, err = store.PathRun(ctx, localIntent.ID); err == nil {
+			t.Fatal("preview admitted a run")
+		}
+		localPrepared.Actor = "panel-owner:unrelated"
+		wrong, err := json.Marshal(localPrepared)
+		must(err)
+		cli.Reset()
+		if err = runOpsCommand(ctx, []string{"-socket", ownerSocket, "path-submit-prepared"}, bytes.NewReader(wrong), &cli, &cli); err == nil {
+			t.Fatal("wrong actor accepted")
+		}
+		if _, err = store.PathRun(ctx, localIntent.ID); err == nil {
+			t.Fatal("wrong actor admitted run")
+		}
+		for i := 0; i < 2; i++ {
+			cli.Reset()
+			must(runOpsCommand(ctx, []string{"-socket", ownerSocket, "path-submit-prepared"}, bytes.NewReader(exact), &cli, &cli))
+		}
+		ownerView, err := store.PathRun(ctx, localIntent.ID)
+		must(err)
+		if ownerView.Intent.Fingerprint() != localIntent.Fingerprint() || len(ownerView.Children) != 4 {
+			t.Fatal("owner exact replay mismatch")
+		}
+		t.Log("OWNER_PATH_PREPARED_PASS real PG and Unix peer; exact dependency, read-only preview, wrong actor rejected, idempotent submit")
 		t.Log("NATIVE_PATH_WORKSPACE_PASS authenticated real PG preview, exact dependency, signed bilingual form, tamper rejection, replay, history, compare, cancel, native diagnosis")
 	}
 	testFRPOperatorWorkspace(t, ctx, store, p, epoch, inv.WriterGeneration, filepath.Join(root, "api.sock"), os.Getenv("NODRIX_OPS_BIN"))

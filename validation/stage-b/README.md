@@ -1522,3 +1522,28 @@ recorded in Issue #69, not inferred from compilation or prepare success.
 `go test -race ./internal/deployment -run TestSSH` exercises the actual Go SSH protocol on private loopback fixtures (password, passphrase-protected private key, jump, independent pin verification before authentication, fixed typed lifecycle requests, native failure/lost response/cancellation, and no raw stderr propagation), opaque credentials and authenticated encryption. For the actual private PostgreSQL and exact executable composition, run `bash validation/stage-b/ssh-bootstrap.sh EXACT_NODRIX_BINARY SHA256` from the repository root as the ordinary test account. Requires the existing native PostgreSQL tools; creates only an invocation-owned Unix-socket database cluster with separate source/restore/flow databases and private loopback SSH fixtures. Checks real credential revision CAS/replacement/removal, active writer, separate key and tamper/wrong-key behavior, Store reopening, native dump/restore, and the private composed SSH first-install consumer using actual SSH-authenticated exact candidate stage/preview/prepare/replay, independent saved/one-shot peer selection, shared configuration and Controller epoch binding, exact retained worker digest readback and typed submission, node-local registration and native PostgreSQL admission/reconciliation (including expiry and revocation). The native manager acknowledges only the fixture's selected typed submission; no installed activation is inferred. Synthetic process receipts and authenticated-poll Store inputs exercise runtime evidence matching, not native process or real mTLS acceptance. The service manager remains the existing private fixture; no host account, installed systemd service, package, sudoers, public listener or guest changes. Exact private SFTP stage publication, inventory and byte readback, reuse/conflict handling, and separate credential-key recovery from a native product ZIP are covered by the corresponding private qualification. No real credentials are used. The private fixture is not proof of installed systemd scheduling or installed Agent activation.
 
 The opt-in `ssh-installed.go` validation helper (excluded from the product build) composes the production typed transport, stage verification, preview/prepare/enrollment, retained worker observation and native submission/status operations against an independently selected protected fixture manifest. It provisions neither access nor accounts, packages, TLS material or services outside those selected typed operations. Installed evidence requires an explicitly authorized disposable fixture on an existing native target: observed private SSH scope and pin, exact binary, distinct unit/database/journal paths, native effective service credentials and process digest, durable worker completion, ordinary enrollment and reconnect without initial join material, continued Agent contact after SSH retirement, and owned-unit retirement with state preserved. The selected-account probe must work even when the bootstrap executable is private to the existing root caller; do not widen its permissions for the daemon account. Record actual native observations and fixture disposition in Issue #69; do not infer other elevation mechanisms, public operator workflow, or real Internet-origin failure from this bounded acceptance.
+
+
+### Installer trust, native package preparation and advanced console qualification
+
+The default race suite covers generated independent Controller serving
+and client authorities, actual mutual TLS and Node CSR issuance, wrong
+client/server trust rejection, replay and private publication integrity.
+Native package tests exercise exact APT selection, local archive byte
+identity, reuse, alternatives, changed preview and unconfirmed/single
+native apply using a synthetic package manager. To qualify native APT
+metadata, simulation and download-only acquisition on an authorized
+APT test host, set `NODRIX_TEST_APT_PACKAGE` to an explicitly selected
+available package and run
+`go test -race -v ./cmd/nodrix -run '^TestNativeAPTSelectedPackage$' -count=1`.
+This does not install the package. Compare native package database
+identity before/after. Privileged native package effects and the actual
+service-account readiness check remain separate field acceptance.
+
+Console unit tests cover exact path/probe preview, confirmation, retained
+bytes and cancellation, wrong actor/changed path rejection, protected
+local WireGuard cancellation and role menus. The operational workspace
+fixture exercises owner-local path dependency/prepare/submit against
+real PostgreSQL and Unix peer authorization, wrong actor rejection,
+preview without admission and exact replay. Native packet effects and
+installed terminal rendering are not established by these tests.

@@ -117,14 +117,14 @@ var additionalDependencyFields = []string{"dependency_node", "dependency_epoch",
 func probeDependencyFormRow(d protocol.ProbeDependency) map[string]string {
 	return map[string]string{"dependency_node": d.Node, "dependency_epoch": d.Epoch, "dependency_resource": d.Resource, "dependency_fence": strconv.FormatInt(d.Fence, 10), "dependency_digest": d.SpecSHA256}
 }
-func parseAdditionalDependencies(o *panelOperations, r *http.Request) ([]protocol.ProbeDependency, error) {
-	count := len(r.PostForm["extra_dependency_node"])
+func parseAdditionalDependencies(o *panelOperations, values url.Values) ([]protocol.ProbeDependency, error) {
+	count := len(values["extra_dependency_node"])
 	o.ProbeDependencyRows = make([]map[string]string, count)
 	for i := range o.ProbeDependencyRows {
 		o.ProbeDependencyRows[i] = map[string]string{}
 	}
 	for _, k := range additionalDependencyFields {
-		values := r.PostForm["extra_"+k]
+		values := values["extra_"+k]
 		if len(values) != count {
 			return nil, errors.New("incomplete dependency rows")
 		}
@@ -228,11 +228,14 @@ func (p *panel) operationalProbeDefinitionForm(w http.ResponseWriter, r *http.Re
 }
 
 func parseProbeDefinitionForm(o *panelOperations, r *http.Request) (protocol.Command, error) {
+	return parseNativeProbeDefinitionForm(o, r.PostForm)
+}
+func parseNativeProbeDefinitionForm(o *panelOperations, values url.Values) (protocol.Command, error) {
 	for _, k := range probeDefinitionFields {
-		o.Form[k] = r.PostForm.Get(k)
+		o.Form[k] = values.Get(k)
 	}
-	o.ProbeEditing = r.PostForm.Get("editing") == "yes"
-	o.DraftID = r.PostForm.Get("draft_id")
+	o.ProbeEditing = values.Get("editing") == "yes"
+	o.DraftID = values.Get("draft_id")
 	if o.DraftID == "" {
 		o.DraftID = diagnostic.NewRequestID()
 	}
@@ -248,7 +251,7 @@ func parseProbeDefinitionForm(o *panelOperations, r *http.Request) (protocol.Com
 		return n, nil
 	}
 	c := protocol.Command{ID: o.DraftID, Node: f["node"], Action: "ensure", PreviousProbeRevision: f["previous_revision"]}
-	deps, depErr := parseAdditionalDependencies(o, r)
+	deps, depErr := parseAdditionalDependencies(o, values)
 	if depErr != nil {
 		return c, depErr
 	}

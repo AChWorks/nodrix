@@ -30,6 +30,7 @@ type operatorConsole struct {
 	out                io.Writer
 	lang, role, socket string
 	full, color        bool
+	lastLocalResponse  string
 }
 
 var errConsoleBack = errors.New("return to menu")
@@ -77,6 +78,14 @@ func (c *operatorConsole) heading(en, fa string) {
 	}
 	if c.socket != "" {
 		fmt.Fprintln(c.out, c.tr("Local socket:", "سوکت محلی:"), strconv.Quote(c.socket))
+		state := c.tr("not observed", "هنوز بررسی نشده")
+		switch c.lastLocalResponse {
+		case "received":
+			state = c.tr("last request succeeded", "آخرین درخواست موفق بود")
+		case "failed":
+			state = c.tr("last request failed", "آخرین درخواست ناموفق بود")
+		}
+		fmt.Fprintln(c.out, c.tr("Local API:", "API محلی:"), state)
 	}
 	fmt.Fprintln(c.out, strings.Repeat("-", 32))
 }
@@ -173,6 +182,13 @@ func (c *operatorConsole) show(v any) error {
 	return emitRecovery(c.out, v)
 }
 
+func (c *operatorConsole) noteLocalResponse(err error) {
+	c.lastLocalResponse = "received"
+	if err != nil {
+		c.lastLocalResponse = "failed"
+	}
+}
+
 func (c *operatorConsole) result(raw []byte, err error) {
 	if len(raw) != 0 {
 		var pretty bytes.Buffer
@@ -254,6 +270,8 @@ func consoleActions(role string) []consoleAction {
 		{action: "streams", en: "Telemetry streams", fa: "جریان‌های تله‌متری", fields: []consoleField{fieldNode, fieldCursor, fieldLimit}},
 		{action: "history", en: "Telemetry history", fa: "تاریخچه تله‌متری", fields: []consoleField{fieldNode, fieldCursor, fieldLimit}},
 		{action: "probes", en: "Retained probe observations", fa: "مشاهدات ثبت‌شده Probe", fields: []consoleField{fieldNodeOptional, fieldCursor, fieldLimit}},
+		{action: "probe-definition", en: "Exact probe definition", fa: "تعریف دقیق Probe", fields: []consoleField{fieldNode, fieldID}},
+		{action: "probe-health", en: "Selected probe health", fa: "سلامت Probe انتخاب‌شده", fields: []consoleField{fieldNode, fieldID}},
 		{action: "probe-definitions", en: "Probe definitions", fa: "تعریف Probeها", fields: []consoleField{fieldNodeOptional, fieldCursor, fieldLimit}},
 		{action: "incidents", en: "Incidents", fa: "رخدادها", fields: []consoleField{fieldNodeOptional, fieldCursor, fieldLimit}},
 		{action: "alert-configuration", en: "Notification configuration", fa: "تنظیمات اعلان"},
@@ -262,6 +280,7 @@ func consoleActions(role string) []consoleAction {
 		{action: "path-run", en: "Exact path result", fa: "نتیجه دقیق مسیر", fields: []consoleField{fieldID}},
 		{action: "path-rank", en: "Compare retained path evidence", fa: "مقایسه شواهد مسیرها", body: true},
 		{action: "path-submit", en: "Queue typed path qualification", fa: "درخواست ارزیابی مسیر", body: true, confirm: true},
+		{action: "path-submit-prepared", en: "Submit retained prepared path", fa: "ارسال مسیر آماده‌شده ذخیره‌شده", body: true, confirm: true},
 		{action: "path-cancel", en: "Cancel selected path run", fa: "لغو اجرای مسیر", fields: []consoleField{fieldID}, confirm: true},
 		{action: "route-plan", en: "Route transition plan status", fa: "وضعیت برنامه تغییر مسیر", fields: []consoleField{fieldID}},
 		{action: "route-plan-prepare", en: "Prepare typed route transition", fa: "آماده‌سازی تغییر مسیر", body: true, confirm: true},
@@ -295,6 +314,7 @@ func (c *operatorConsole) chooseSocket() error {
 			}
 			if filepath.IsAbs(sock) {
 				c.role, c.socket = role, sock
+				c.lastLocalResponse = ""
 				return nil
 			}
 			c.line("Use an absolute socket path.", "مسیر مطلق سوکت را وارد کنید.")
@@ -348,6 +368,10 @@ func (c *operatorConsole) ops(a consoleAction) error {
 }
 
 func (c *operatorConsole) dispatch(a consoleAction, args []string, raw []byte) error {
+	return c.dispatchChecked(a, args, raw, nil)
+}
+
+func (c *operatorConsole) dispatchChecked(a consoleAction, args []string, raw []byte, check func(protocol.Command) error) error {
 	if a.confirm {
 		fmt.Fprintln(c.out, "action:", a.action)
 		for _, v := range args[2:] {
@@ -359,6 +383,7 @@ func (c *operatorConsole) dispatch(a consoleAction, args []string, raw []byte) e
 	}
 	var result, messages bytes.Buffer
 	err := runOpsCommand(c.ctx, append(args, a.action), bytes.NewReader(raw), &result, &messages)
+	c.noteLocalResponse(err)
 	c.result(result.Bytes(), err)
 	if err != nil || !a.prepare {
 		return nil
@@ -373,7 +398,26 @@ func (c *operatorConsole) dispatch(a consoleAction, args []string, raw []byte) e
 	if err = command.Validate(); err != nil {
 		return diagnostic.Wrap("console.preview", err)
 	}
+	if check != nil {
+		if err = check(command); err != nil {
+			return err
+		}
+	}
 	prepared := append([]byte(nil), result.Bytes()...)
+	if err = c.retainPrepared(prepared, "command.json"); err != nil {
+		return err
+	}
+	if err = c.confirm("Submit this exact prepared operation?", "همین عملیات آماده‌شده ارسال شود؟"); err != nil {
+		return err
+	}
+	result.Reset()
+	err = runOpsCommand(c.ctx, append(args, "submit"), bytes.NewReader(prepared), &result, &messages)
+	c.noteLocalResponse(err)
+	c.result(result.Bytes(), err)
+	return nil
+}
+
+func (c *operatorConsole) retainPrepared(prepared []byte, member string) error {
 	destination, err := c.ask("Optional new private directory to retain exact prepared command", "پوشه خصوصی جدید اختیاری برای ذخیره عملیات دقیق آماده‌شده", "")
 	if err != nil {
 		return err
@@ -383,21 +427,15 @@ func (c *operatorConsole) dispatch(a consoleAction, args []string, raw []byte) e
 			return consoleInstallError("select an absolute private command directory")
 		}
 		published, e := privatefs.Publish(c.ctx, destination, "console.prepared", ".nodrix-prepared-", func(root *os.Root, _ string) error {
-			return privatefs.WriteFile(root, "command.json", 0600, func(w io.Writer) error { _, e := w.Write(prepared); return e })
+			return privatefs.WriteFile(root, member, 0600, func(w io.Writer) error { _, e := w.Write(prepared); return e })
 		})
 		if published {
-			fmt.Fprintln(c.out, "prepared:", strconv.Quote(filepath.Join(destination, "command.json")))
+			fmt.Fprintln(c.out, "prepared:", strconv.Quote(filepath.Join(destination, member)))
 		}
 		if e != nil {
 			return e
 		}
 	}
-	if err = c.confirm("Submit this exact prepared operation?", "همین عملیات آماده‌شده ارسال شود؟"); err != nil {
-		return err
-	}
-	result.Reset()
-	err = runOpsCommand(c.ctx, append(args, "submit"), bytes.NewReader(prepared), &result, &messages)
-	c.result(result.Bytes(), err)
 	return nil
 }
 
@@ -523,7 +561,7 @@ func consoleGroups(role string) []consoleGroup {
 	if role == "agent" {
 		return []consoleGroup{
 			{"Local status and resources", "وضعیت و منابع محلی", []string{"local-capabilities", "local-resource"}},
-			{"Local operations and authority", "عملیات و اختیار محلی", []string{"guided-resource", "local-operation"}},
+			{"Local operations and authority", "عملیات و اختیار محلی", []string{"guided-resource", "local-operation", "guided-wireguard"}},
 			{"Monitoring and probes", "مانیتورینگ و Probe", []string{"local-probe-definition", "local-probe"}},
 		}
 	}
@@ -531,9 +569,9 @@ func consoleGroups(role string) []consoleGroup {
 		{"Overview and nodes", "نمای کلی و نودها", []string{"overview", "nodes", "node", "capabilities", "guided-registration", "register", "revoke"}},
 		{"Engines, tunnels and services", "انجین‌ها، تانل‌ها و سرویس‌ها", []string{"resources", "authority", "guided-resource", "preview", "submit", "inspect"}},
 		{"Operations and jobs", "عملیات و کارها", []string{"jobs", "job", "cancel-measurement", "agent-update", "agent-update-status"}},
-		{"Monitoring and Doctor", "مانیتورینگ و عیب‌یابی", []string{"diagnosis", "frp-registration", "capacity", "streams", "history", "probes", "probe-definitions", "incidents", "alert-configuration", "alert-deliveries"}},
+		{"Monitoring and Doctor", "مانیتورینگ و عیب‌یابی", []string{"diagnosis", "frp-registration", "capacity", "streams", "history", "probes", "probe-definitions", "incidents", "alert-configuration", "alert-deliveries", "guided-probe", "probe-definition", "probe-health"}},
 		{"Delegated API / MCP access", "دسترسی واگذارشده API / MCP", []string{"access-list", "access-client", "guided-access", "access-save", "access-revoke"}},
-		{"Paths and transitions", "مسیرها و تغییر مسیر", []string{"path-runs", "path-run", "path-rank", "path-submit", "path-cancel", "route-plan", "route-plan-prepare", "route-plan-submit", "route-plan-cancel"}},
+		{"Paths and transitions", "مسیرها و تغییر مسیر", []string{"path-runs", "path-run", "path-rank", "path-submit", "path-cancel", "route-plan", "route-plan-prepare", "route-plan-submit", "route-plan-cancel", "guided-path", "path-submit-prepared"}},
 	}
 }
 
@@ -583,6 +621,12 @@ func (c *operatorConsole) actionMenu(g consoleGroup, actions map[string]consoleA
 				a = consoleAction{en: "Guided resource operation", fa: "عملیات راهنمای منابع"}
 			} else if id == "guided-access" {
 				a = consoleAction{en: "Prepare client issue / rotation / edit / revoke", fa: "آماده‌سازی صدور، چرخش، ویرایش یا لغو Client"}
+			} else if id == "guided-path" {
+				a = consoleAction{en: "Guided path qualification", fa: "ارزیابی مسیر راهنمایی‌شده"}
+			} else if id == "guided-probe" {
+				a = consoleAction{en: "Prepare native probe definition", fa: "آماده‌سازی تعریف Probe بومی"}
+			} else if id == "guided-wireguard" {
+				a = consoleAction{en: "Protected local WireGuard workflow", fa: "عملیات محلی محافظت‌شده WireGuard"}
 			} else if id == "guided-registration" {
 				a = consoleAction{en: "Guided node registration (digests)", fa: "ثبت راهنمای نود (Digestها)"}
 			}
@@ -611,6 +655,12 @@ func (c *operatorConsole) actionMenu(g consoleGroup, actions map[string]consoleA
 			err = c.guidedResource()
 		} else if id == "guided-access" {
 			err = c.guidedAccess()
+		} else if id == "guided-path" {
+			err = c.guidedPath()
+		} else if id == "guided-probe" {
+			err = c.guidedProbe()
+		} else if id == "guided-wireguard" {
+			err = c.guidedWireGuard()
 		} else if id == "guided-registration" {
 			err = c.guidedRegistration()
 		} else {

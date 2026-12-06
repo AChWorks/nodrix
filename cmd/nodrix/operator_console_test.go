@@ -26,6 +26,10 @@ func TestOperatorMenusCoverOnlyExistingRoutes(t *testing.T) {
 		if role == "controller" {
 			actions["guided-registration"] = true
 			actions["guided-access"] = true
+			actions["guided-path"] = true
+			actions["guided-probe"] = true
+		} else {
+			actions["guided-wireguard"] = true
 		}
 		for _, a := range consoleActions(role) {
 			actions[a.action] = true

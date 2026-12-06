@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/hmac"
 	"encoding/json"
 	"net/http"
@@ -80,6 +81,29 @@ func (p *panel) operationalPathPreview(w http.ResponseWriter, r *http.Request, s
 		f[k] = strings.TrimSpace(r.PostForm.Get(k))
 	}
 	fail := func(err error) { p.fail(w, r, v, "path.preview", err) }
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	run, err := parseNativePathForm(ctx, f, p.backup.store.ResolvePathDependency)
+	if err != nil {
+		fail(err)
+		return
+	}
+	prepared, err := p.backup.store.PreviewPathRun(ctx, run, "panel-owner:"+p.cfg.Owner)
+	if err != nil {
+		fail(err)
+		return
+	}
+	raw, _ := json.Marshal(prepared)
+	v.Ops.PathPrepared = &prepared
+	v.Ops.PreparedJSON = string(raw)
+	v.Ops.Signature = operationSignature(s.ViewKey, "path-run:"+string(raw))
+	p.pathScheduleSettings(&v)
+	p.render(w, r, v, 200)
+}
+
+// The Web and local guide compile the same selected path draft, then
+// each native owner surface prepares and submits through the Store.
+func parseNativePathForm(ctx context.Context, f map[string]string, resolve func(context.Context, string, string) (protocol.ProbeDependency, error)) (protocol.PathRun, error) {
 	number := func(k string, bits int) (uint64, error) {
 		n, e := strconv.ParseUint(f[k], 10, bits)
 		if e != nil {
@@ -89,17 +113,13 @@ func (p *panel) operationalPathPreview(w http.ResponseWriter, r *http.Request, s
 	}
 	revision, err := number("revision", 64)
 	if err != nil {
-		fail(err)
-		return
+		return protocol.PathRun{}, err
 	}
 	window, err := number("window_seconds", 32)
 	if err != nil {
-		fail(err)
-		return
+		return protocol.PathRun{}, err
 	}
 	run := protocol.PathRun{ID: f["run_id"], PlanID: f["plan_id"], Revision: revision, WindowSeconds: uint32(window)}
-	ctx, cancel := p.operationContext(r)
-	defer cancel()
 	makeDirection := func(prefix, direction, sender, receiver string) (protocol.PathDirection, error) {
 		d := protocol.PathDirection{Direction: direction, Protocol: f[prefix+"_protocol"]}
 		if f[prefix+"_service_entry"] != "" {
@@ -140,7 +160,7 @@ func (p *panel) operationalPathPreview(w http.ResponseWriter, r *http.Request, s
 			base := prefix + "_" + side.name + "_"
 			*side.endpoint = protocol.PathEndpoint{Node: side.node, Address: f[base+"address"], Interface: f[base+"interface"]}
 			for _, key := range strings.Fields(f[base+"deps"]) {
-				dep, e := p.backup.store.ResolvePathDependency(ctx, side.node, key)
+				dep, e := resolve(ctx, side.node, key)
 				if e != nil {
 					return d, e
 				}
@@ -155,36 +175,23 @@ func (p *panel) operationalPathPreview(w http.ResponseWriter, r *http.Request, s
 	switch f["mode"] {
 	case "both", "forward", "reverse":
 	default:
-		fail(panelError("path.mode", "Select one or both directions."))
-		return
+		return run, panelError("path.mode", "Select one or both directions.")
 	}
 	if f["mode"] != "reverse" {
 		d, e := makeDirection("f", "a_to_b", f["node_a"], f["node_b"])
 		if e != nil {
-			fail(e)
-			return
+			return run, e
 		}
 		run.Directions = append(run.Directions, d)
 	}
 	if f["mode"] != "forward" {
 		d, e := makeDirection("r", "b_to_a", f["node_b"], f["node_a"])
 		if e != nil {
-			fail(e)
-			return
+			return run, e
 		}
 		run.Directions = append(run.Directions, d)
 	}
-	prepared, err := p.backup.store.PreviewPathRun(ctx, run, "panel-owner:"+p.cfg.Owner)
-	if err != nil {
-		fail(err)
-		return
-	}
-	raw, _ := json.Marshal(prepared)
-	v.Ops.PathPrepared = &prepared
-	v.Ops.PreparedJSON = string(raw)
-	v.Ops.Signature = operationSignature(s.ViewKey, "path-run:"+string(raw))
-	p.pathScheduleSettings(&v)
-	p.render(w, r, v, 200)
+	return run, nil
 }
 
 func (p *panel) operationalPathSubmit(w http.ResponseWriter, r *http.Request, s panelSession) {
