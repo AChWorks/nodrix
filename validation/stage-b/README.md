@@ -39,6 +39,18 @@ bytes in accessible candidate-bound evidence, then close the browser and
 signal the fixture's exact completion marker. These tests are not an
 installed delegated-account, live geographic/VRF, or fleet capacity proof.
 
+### Local operator console
+
+Run `go test -race -count=1 -run '^TestOperator' ./cmd/nodrix` for menu
+routing, EN/FA input, exact preview/submission and selected local Agent
+identity, private preparation/cancellation and prompt cancellation.
+Run `python3 validation/stage-b/operator-console.py /absolute/path/to/nodrix`
+against the selected actual binary for PTY and line-mode entry behavior,
+including narrow terminal, dumb terminal, Persian digits and no-color.
+These tests use private fixtures or no service connections. Terminal
+font/bidi appearance and real installed privileged lifecycle effects remain
+separate acceptance.
+
 ### Management dashboard and destination-local recovery (Stage C)
 
 Run `go test -count=1 -run '^TestPanel' ./cmd/nodrix` for the HTTP session,

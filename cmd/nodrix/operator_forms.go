@@ -1,0 +1,375 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+func (c *operatorConsole) choice(en, fa string, options []string, fallback string) (string, error) {
+	for {
+		v, err := c.required(en+" ("+strings.Join(options, " / ")+")", fa+" ("+strings.Join(options, " / ")+")", fallback)
+		if err != nil {
+			return "", err
+		}
+		if slices.Contains(options, v) {
+			return v, nil
+		}
+		c.line("Choose a displayed value.", "یکی از مقادیر نمایش داده‌شده را انتخاب کنید.")
+	}
+}
+
+func (c *operatorConsole) formFields(values url.Values, fields ...consoleField) error {
+	for _, f := range fields {
+		var v string
+		var err error
+		if f.required {
+			v, err = c.required(f.en, f.fa, values.Get(f.key))
+		} else {
+			v, err = c.ask(f.en, f.fa, values.Get(f.key))
+		}
+		if err != nil {
+			return err
+		}
+		values.Set(f.key, v)
+	}
+	return nil
+}
+
+func (c *operatorConsole) guidedResource() error {
+	v := url.Values{}
+	eng, err := c.choice("Native resource kind", "نوع منبع بومی", []string{"stl", "backhaul", "frp", "address", "route"}, "")
+	if err != nil {
+		return err
+	}
+	v.Set("engine", eng)
+	options := []string{"ensure", "adopt", "inspect", "remove", "reconcile"}
+	if c.role == "agent" {
+		options = append(options, "takeover", "release")
+	}
+	action, err := c.choice("Resource action", "عملیات منبع", options, "ensure")
+	if err != nil {
+		return err
+	}
+	v.Set("action", action)
+	// A local socket is still the authority for local requests. The
+	// Controller requires the exact intended enrolled node.
+	if c.role == "controller" {
+		if err = c.formFields(v, fieldNode); err != nil {
+			return err
+		}
+	}
+	id := diagnostic.NewRequestID()
+	instance := id
+	if eng == "stl" {
+		instance = "lnk_" + id
+	}
+	if action != "ensure" {
+		instance = ""
+	}
+	instance, err = c.required("Exact resource instance ID", "شناسه دقیق منبع", instance)
+	if err != nil {
+		return err
+	}
+	v.Set("instance", instance)
+	v.Set("draft_id", id)
+	// All input mapping is shared with the Web form. The local API and
+	// native engine remain responsible for validation and authorization.
+	switch eng {
+	case "stl":
+		backend, err := c.choice("STL backend", "Backend تانل STL", protocol.NativeSTLBackends(), "gre")
+		if err != nil {
+			return err
+		}
+		v.Set("backend", backend)
+		if err = c.formFields(v,
+			consoleField{"underlay_local", "Local underlay IPv4", "IPv4 بستر محلی", true},
+			consoleField{"underlay_peer", "Peer underlay IPv4", "IPv4 بستر مقابل", true},
+			consoleField{"local", "Local tunnel CIDR", "CIDR تانل محلی", true},
+			consoleField{"peer", "Peer tunnel IPv4", "IPv4 تانل مقابل", true}); err != nil {
+			return err
+		}
+		if backend != "ipip" {
+			if err = c.formFields(v, consoleField{"key", "Optional GRE key", "کلید اختیاری GRE", false}); err != nil {
+				return err
+			}
+		}
+		if backend == protocol.STLModeGREFou {
+			if err = c.formFields(v, consoleField{"udp_port", "UDP port", "پورت UDP", true}); err != nil {
+				return err
+			}
+		}
+	case "backhaul":
+		role, err := c.choice("Backhaul role", "نقش Backhaul", []string{"server", "client"}, "")
+		if err != nil {
+			return err
+		}
+		v.Set("role", role)
+		v.Set("transport", "tcp")
+		if err = c.formFields(v, consoleField{"tunnel", "Tunnel endpoint host:port", "آدرس و پورت تانل", true}, consoleField{"credential", "Local credential reference (not secret)", "مرجع محلی Credential (نه مقدار محرمانه)", true}); err != nil {
+			return err
+		}
+		if role == "server" {
+			if err = c.formFields(v, consoleField{"entry", "Entry bind host:port", "آدرس و پورت ورودی", true}, consoleField{"backend_endpoint", "Backend endpoint host:port", "آدرس و پورت Backend", true}); err != nil {
+				return err
+			}
+			udp, err := c.choice("UDP forwarding", "ارسال UDP", []string{"yes", "no"}, "no")
+			if err != nil {
+				return err
+			}
+			v.Set("udp", udp)
+		}
+	case "frp":
+		if err = c.frpForm(v); err != nil {
+			return err
+		}
+	case "address":
+		if err = c.formFields(v, consoleField{"ip", "Logical IPv4", "IPv4 منطقی", true}); err != nil {
+			return err
+		}
+	case "route":
+		attachment, e := c.choice("Attachment identity", "هویت اتصال", []string{"stl-link", "typed"}, "stl-link")
+		if e != nil {
+			return e
+		}
+		if attachment == "typed" {
+			if err = c.formFields(v, consoleField{"attachment_engine", "Attachment engine", "انجین اتصال", true}, consoleField{"attachment_instance", "Attachment instance ID", "شناسه اتصال", true}); err != nil {
+				return err
+			}
+		} else if err = c.formFields(v, consoleField{"link_id", "Exact STL link ID", "شناسه دقیق لینک STL", true}); err != nil {
+			return err
+		}
+		if err = c.formFields(v, consoleField{"source", "Source IPv4", "IPv4 مبدا", true}, consoleField{"destination", "Destination IPv4", "IPv4 مقصد", true}, consoleField{"metric", "Route metric", "Metric مسیر", true}); err != nil {
+			return err
+		}
+	}
+	// The existing form parser and protocol validate the same resource
+	// payload. Advanced exact repair/transition and protected WireGuard
+	// use their existing typed workflows.
+	command, err := parseNativeOperationForm(&panelOperations{Form: map[string]string{}}, v)
+	if err != nil {
+		return err
+	}
+	if eng == "route" && v.Get("attachment_engine") != "" {
+		command.Resource.Route.AttachmentRef = &protocol.AttachmentRef{Engine: v.Get("attachment_engine"), Instance: v.Get("attachment_instance")}
+	}
+	if err = command.Resource.Validate(); err != nil {
+		return diagnostic.Known("console.resource", "validation", err)
+	}
+	raw, err := json.Marshal(command)
+	if err != nil {
+		return err
+	}
+	if c.role == "controller" {
+		if err = c.show(command); err != nil {
+			return err
+		}
+	}
+	args := []string{"-socket", c.socket}
+	if c.role == "agent" {
+		// Local authorization is still the kernel peer and Agent grants.
+		// The existing selected route additionally binds the intended
+		// node/epoch without requiring a separate capability-read grant.
+		command.Node, err = c.required("Expected local Agent node ID", "شناسه مورد انتظار Agent محلی", "")
+		if err != nil {
+			return err
+		}
+		command.Epoch, err = c.required("Expected local Agent epoch", "Epoch مورد انتظار Agent محلی", "")
+		if err != nil {
+			return err
+		}
+		if !protocol.ValidID(command.Node) || !protocol.ValidID(command.Epoch) {
+			return consoleInstallError("select valid node and epoch")
+		}
+		if err = c.show(command); err != nil {
+			return err
+		}
+		raw, err = json.Marshal(command)
+		if err != nil {
+			return err
+		}
+		if err = c.confirm("Request the exact local operation on this node and epoch?", "عملیات دقیق محلی روی این نود و Epoch درخواست شود؟"); err != nil {
+			return err
+		}
+		var result bytes.Buffer
+		err = runOpsRequest(c.ctx, c.socket, "local-operation", http.MethodPost, "/v1/operations/selected", bytes.NewReader(raw), &result)
+		c.result(result.Bytes(), err)
+		return nil
+	}
+	return c.dispatch(consoleAction{action: "preview", prepare: true}, args, raw)
+}
+
+func (c *operatorConsole) frpForm(v url.Values) error {
+	role, err := c.choice("FRP endpoint role", "نقش Endpoint در FRP", []string{"server", "client"}, "")
+	if err != nil {
+		return err
+	}
+	v.Set("role", role)
+	if err = c.formFields(v, consoleField{"credential", "Local credential reference (not secret)", "مرجع محلی Credential (نه مقدار محرمانه)", true}); err != nil {
+		return err
+	}
+	if role == "server" {
+		if err = c.formFields(v, consoleField{"frp_control", "Control bind host:port", "آدرس و پورت کنترل", true}, consoleField{"frp_proxy_bind", "Proxy bind address (optional)", "آدرس Bind پروکسی (اختیاری)", false}, consoleField{"frp_registration_bind", "Registration bind (optional)", "آدرس ثبت FRP (اختیاری)", false}, consoleField{"frp_registration_credential", "Registration credential reference (optional)", "مرجع Credential ثبت (اختیاری)", false}); err != nil {
+			return err
+		}
+		tls, e := c.choice("Force TLS", "الزام TLS", []string{"yes", "no"}, "no")
+		if e != nil {
+			return e
+		}
+		v.Set("frp_force_tls", tls)
+		for {
+			more, e := c.choice("Add explicit proxy port range", "افزودن بازه پورت پروکسی", []string{"yes", "no"}, "no")
+			if e != nil {
+				return e
+			}
+			if more == "no" {
+				break
+			}
+			row := url.Values{}
+			if e = c.formFields(row, consoleField{"frp_port_start", "First port", "پورت ابتدا", true}, consoleField{"frp_port_end", "Last port", "پورت انتها", true}); e != nil {
+				return e
+			}
+			for _, k := range frpPortFields {
+				v.Add(k, row.Get(k))
+			}
+		}
+	} else {
+		if err = c.formFields(v, consoleField{"frp_server", "FRP server host:port", "آدرس و پورت FRP Server", true}, consoleField{"frp_source", "Source bind (optional)", "آدرس مبدا (اختیاری)", false}, consoleField{"frp_client_id", "Client ID (optional)", "شناسه Client (اختیاری)", false}, consoleField{"frp_user", "User prefix (optional)", "پیشوند کاربر (اختیاری)", false}, consoleField{"frp_server_name", "TLS server name (optional)", "نام TLS سرور (اختیاری)", false}); err != nil {
+			return err
+		}
+		for _, f := range []consoleField{{"frp_enable_tls", "Enable TLS", "فعال‌سازی TLS", false}, {"frp_system_ca", "Use system trust", "استفاده از CA سیستم", false}} {
+			answer, e := c.choice(f.en, f.fa, []string{"yes", "no"}, "no")
+			if e != nil {
+				return e
+			}
+			v.Set(f.key, answer)
+		}
+		for {
+			more, e := c.choice("Add proxy", "افزودن پروکسی", []string{"yes", "no"}, "no")
+			if e != nil {
+				return e
+			}
+			if more == "no" {
+				break
+			}
+			row := url.Values{}
+			if e = c.formFields(row, consoleField{"frp_proxy_name", "Proxy name", "نام پروکسی", true}, consoleField{"frp_proxy_protocol", "Protocol tcp/udp", "پروتکل tcp/udp", true}, consoleField{"frp_proxy_backend", "Backend host:port", "آدرس و پورت Backend", true}, consoleField{"frp_proxy_port", "Remote port (0 for selected dynamic allocation)", "پورت مقصد (0 برای تخصیص پویا)", true}); e != nil {
+				return e
+			}
+			for _, k := range frpProxyFields {
+				v.Add(k, row.Get(k))
+			}
+		}
+		if len(v["frp_proxy_name"]) == 0 {
+			v.Set("frp_proxies_empty", "yes")
+		}
+	}
+	return c.formFields(v, consoleField{"frp_certificate", "Local certificate reference (optional)", "مرجع گواهی محلی (اختیاری)", false}, consoleField{"frp_key", "Local key reference (optional)", "مرجع کلید محلی (اختیاری)", false}, consoleField{"frp_trusted_ca", "Local CA reference (optional)", "مرجع CA محلی (اختیاری)", false})
+}
+
+// Localized presentation of existing recovery CLI. The separate structured
+// recovery command retains its original contract.
+func (c *operatorConsole) recoveryMenu() error {
+	items := recoveryMenuActions()
+	for {
+		c.heading("Backup and recovery", "پشتیبان‌گیری و بازیابی")
+		for i, e := range items {
+			fmt.Fprintf(c.out, "%d. %s\n", i+1, c.tr(e.en, e.fa))
+		}
+		c.line("0. Back", "0. بازگشت")
+		v, err := c.ask("Select (/back)", "انتخاب (/back)", "")
+		if err != nil {
+			return err
+		}
+		if n, e := consoleNumber(v); e == nil && n == 0 {
+			return nil
+		}
+		n, e := consoleNumber(v)
+		if e != nil || n < 1 || n > len(items) {
+			c.line("Unknown selection.", "انتخاب نامعتبر است.")
+			if c.full {
+				if _, e = c.ask("Enter to continue", "برای ادامه Enter بزنید", ""); e != nil {
+					return e
+				}
+			}
+			continue
+		}
+		x := items[n-1]
+		args := slices.Clone(x.args)
+		for _, f := range x.fields {
+			var val string
+			val, err = c.ask(f, "ورودی "+f, "")
+			if err != nil {
+				break
+			}
+			if val != "" {
+				args = append(args, "-"+f, val)
+			}
+		}
+		if err == nil && x.confirm {
+			err = c.confirm("Confirm exact selection, prerequisites, isolation and recovery choices?", "انتخاب دقیق، پیش‌نیازها، جداسازی و شرایط بازیابی تأیید می‌شود؟")
+			if err == nil {
+				args = append(args, "-confirm")
+			}
+			if err == nil && x.args[0] == "resume" {
+				var ans string
+				ans, err = c.ask("If completion is uncertain, independently verified termination and restored data? (yes/no)", "اگر نتیجه نامشخص است، پایان عملیات و داده بازیابی‌شده مستقلاً بررسی شده است؟ (yes/no)", "no")
+				if err == nil && ans == "yes" {
+					args = append(args, "-accept-reconciled")
+				}
+			}
+		}
+		if err == nil {
+			err = runRecoveryCommand(c.ctx, args, c.in, c.out, c.out)
+		}
+		if errors.Is(err, io.EOF) || c.ctx.Err() != nil {
+			return err
+		}
+		if errors.Is(err, errConsoleBack) {
+			continue
+		}
+		if err != nil {
+			c.result(nil, err)
+		}
+		if _, err = c.ask("Enter to return", "برای بازگشت Enter بزنید", ""); err != nil && !errors.Is(err, errConsoleBack) {
+			return err
+		}
+	}
+}
+
+func (c *operatorConsole) guidedRegistration() error {
+	v := url.Values{}
+	if err := c.formFields(v, fieldNode); err != nil {
+		return err
+	}
+	cert, err := c.digest("Client certificate DER SHA-256", "SHA-256 گواهی Client DER")
+	if err != nil {
+		return err
+	}
+	join, err := c.digest("Trimmed join credential SHA-256 (not secret)", "SHA-256 مقدار Join (نه خود مقدار محرمانه)")
+	if err != nil {
+		return err
+	}
+	expiry, err := c.required("Selected future RFC3339 expiration", "زمان انقضای انتخابی RFC3339", "")
+	if err != nil {
+		return err
+	}
+	reg := protocol.NodeRegistration{Node: v.Get("node"), CertificateSHA256: cert, JoinSHA256: join, ExpiresAt: expiry}
+	if err = c.show(reg); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(reg)
+	if err != nil {
+		return err
+	}
+	return c.dispatch(consoleAction{action: "register", confirm: true}, []string{"-socket", c.socket}, raw)
+}

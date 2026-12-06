@@ -564,12 +564,16 @@ func fillOperationForm(o *panelOperations, c protocol.Command) {
 	}
 }
 func parseOperationForm(o *panelOperations, r *http.Request) (protocol.Command, error) {
+	return parseNativeOperationForm(o, r.PostForm)
+}
+
+func parseNativeOperationForm(o *panelOperations, values url.Values) (protocol.Command, error) {
 	for _, k := range []string{"node", "instance", "action", "underlay_local", "underlay_peer", "local", "peer", "backend", "key", "udp_port", "role", "transport", "tunnel", "entry", "backend_endpoint", "credential", "udp", "ip", "link_id", "source", "destination", "metric"} {
-		o.Form[k] = r.PostForm.Get(k)
+		o.Form[k] = values.Get(k)
 	}
 	f := o.Form
-	o.Engine = r.PostForm.Get("engine")
-	o.DraftID = r.PostForm.Get("draft_id")
+	o.Engine = values.Get("engine")
+	o.DraftID = values.Get("draft_id")
 	if o.DraftID == "" {
 		o.DraftID = diagnostic.NewRequestID()
 	}
@@ -607,7 +611,7 @@ func parseOperationForm(o *panelOperations, r *http.Request) (protocol.Command, 
 	case "backhaul":
 		c.Resource.Backhaul = &protocol.Backhaul{Role: f["role"], Transport: f["transport"], Tunnel: f["tunnel"], Entry: f["entry"], Backend: f["backend_endpoint"], Credential: f["credential"], UDP: f["udp"] == "yes"}
 	case "frp":
-		spec, err := parseFRPOperationForm(o, r.PostForm)
+		spec, err := parseFRPOperationForm(o, values)
 		if err != nil {
 			return c, err
 		}

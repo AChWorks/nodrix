@@ -1,0 +1,649 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime/debug"
+	"strconv"
+	"strings"
+
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/privatefs"
+	"github.com/AChWorks/nodrix/internal/protocol"
+	"golang.org/x/sys/unix"
+)
+
+// The console is a local presentation of the existing typed consumers.
+// The selected socket's real peer credentials remain authoritative.
+type operatorConsole struct {
+	ctx                context.Context
+	in                 *bufio.Reader
+	out                io.Writer
+	lang, role, socket string
+	full, color        bool
+}
+
+var errConsoleBack = errors.New("return to menu")
+
+func isTerminal(f *os.File) bool {
+	_, err := unix.IoctlGetTermios(int(f.Fd()), unix.TCGETS)
+	return err == nil
+}
+
+func operatorTerminal() bool {
+	return isTerminal(os.Stdin) && isTerminal(os.Stdout)
+}
+
+func (c *operatorConsole) tr(en, fa string) string {
+	if c.lang == "fa" {
+		return fa
+	}
+	return en
+}
+
+func (c *operatorConsole) line(en, fa string) {
+	fmt.Fprintln(c.out, c.tr(en, fa))
+}
+
+func (c *operatorConsole) heading(en, fa string) {
+	if c.full {
+		fmt.Fprint(c.out, "\x1b[2J\x1b[H")
+	}
+	title := "NODRIX"
+	if c.color {
+		title = "\x1b[1;36mNODRIX\x1b[0m"
+	}
+	fmt.Fprintln(c.out, title+"  |  "+c.tr(en, fa))
+	if info, ok := debug.ReadBuildInfo(); ok {
+		version := info.Main.Version
+		for _, setting := range info.Settings {
+			if setting.Key == "vcs.revision" {
+				version = setting.Value
+			}
+		}
+		fmt.Fprintln(c.out, c.tr("Build:", "نسخه:"), version)
+	}
+	if c.role != "" {
+		fmt.Fprintln(c.out, c.tr("Role:", "نقش:"), c.role)
+	}
+	if c.socket != "" {
+		fmt.Fprintln(c.out, c.tr("Local socket:", "سوکت محلی:"), strconv.Quote(c.socket))
+	}
+	fmt.Fprintln(c.out, strings.Repeat("-", 32))
+}
+
+// One read at a time. Context cancellation ends this console, rather than
+// leaving a second prompt consuming the same terminal. EOF without a
+// choice is a clean exit; a complete last line is still a valid choice.
+func (c *operatorConsole) ask(en, fa, fallback string) (string, error) {
+	if err := c.ctx.Err(); err != nil {
+		return "", err
+	}
+	fmt.Fprint(c.out, c.tr(en, fa))
+	if fallback != "" {
+		fmt.Fprintf(c.out, " [%s]", strconv.Quote(fallback))
+	}
+	fmt.Fprint(c.out, ": ")
+	type result struct {
+		value string
+		err   error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		v, err := c.in.ReadString('\n')
+		if errors.Is(err, io.EOF) && len(v) != 0 {
+			err = nil
+		}
+		ch <- result{strings.TrimSpace(v), err}
+	}()
+	select {
+	case <-c.ctx.Done():
+		return "", c.ctx.Err()
+	case r := <-ch:
+		if err := c.ctx.Err(); err != nil {
+			return "", err
+		}
+		if r.err != nil {
+			return "", r.err
+		}
+		if r.value == "/back" {
+			return "", errConsoleBack
+		}
+		if r.value == "" {
+			return fallback, nil
+		}
+		return r.value, nil
+	}
+}
+
+func (c *operatorConsole) required(en, fa, fallback string) (string, error) {
+	for {
+		v, err := c.ask(en, fa, fallback)
+		if err != nil {
+			return "", err
+		}
+		if v != "" {
+			return v, nil
+		}
+		c.line("A value is required; /back returns to the menu.", "مقدار لازم است؛ برای بازگشت /back را وارد کنید.")
+	}
+}
+
+func (c *operatorConsole) confirm(en, fa string) error {
+	for {
+		v, err := c.ask(en+" (yes/no)", fa+" (بله/خیر یا yes/no)", "no")
+		if err != nil {
+			return err
+		}
+		switch strings.ToLower(v) {
+		case "yes", "بله":
+			return c.ctx.Err()
+		case "no", "خیر":
+			c.line("Canceled; no new action requested.", "لغو شد؛ عملیات جدیدی درخواست نشد.")
+			return errConsoleBack
+		default:
+			c.line("Choose yes or no.", "بله یا خیر را انتخاب کنید.")
+		}
+	}
+}
+
+func consoleNumber(v string) (int, error) {
+	v = strings.Map(func(r rune) rune {
+		if r >= '۰' && r <= '۹' {
+			return '0' + r - '۰'
+		}
+		if r >= '٠' && r <= '٩' {
+			return '0' + r - '٠'
+		}
+		return r
+	}, v)
+	return strconv.Atoi(v)
+}
+
+func (c *operatorConsole) show(v any) error {
+	return emitRecovery(c.out, v)
+}
+
+func (c *operatorConsole) result(raw []byte, err error) {
+	if len(raw) != 0 {
+		var pretty bytes.Buffer
+		if json.Indent(&pretty, raw, "", "  ") == nil {
+			fmt.Fprintln(c.out, pretty.String())
+		} else {
+			// Incomplete/unexpected output must not send control sequences
+			// to the terminal or be mistaken for a complete JSON result.
+			fmt.Fprintln(c.out, strconv.QuoteToGraphic(string(raw)))
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(c.out, c.tr("Operation did not complete:", "عملیات کامل نشد:"), diagnostic.Describe(err).String())
+		var failure *opsFailure
+		if errors.As(err, &failure) {
+			fmt.Fprintln(c.out, "outcome:", failure.outcome)
+			if failure.requestID != "" {
+				fmt.Fprintln(c.out, "request_id:", failure.requestID)
+			}
+			if failure.outcome == "submission_unknown" {
+				c.line("Inspect the retained operation ID before retrying.", "پیش از تلاش مجدد، شناسه عملیات ثبت‌شده را بررسی کنید.")
+			}
+		}
+	} else {
+		c.line("Response received. Inspect actual state; admission is not execution.", "پاسخ دریافت شد. وضعیت واقعی را بررسی کنید؛ پذیرش درخواست به معنی اجرا نیست.")
+	}
+}
+
+type consoleField struct {
+	key, en, fa string
+	required    bool
+}
+type consoleAction struct {
+	action, en, fa         string
+	fields                 []consoleField
+	body, confirm, prepare bool
+}
+
+var (
+	fieldNode         = consoleField{"node", "Node ID", "شناسه Node", true}
+	fieldNodeOptional = consoleField{"node", "Node ID (optional)", "شناسه Node (اختیاری)", false}
+	fieldID           = consoleField{"id", "Exact record ID", "شناسه دقیق رکورد", true}
+	fieldResource     = consoleField{"resource", "Exact resource key", "کلید دقیق منبع", true}
+	fieldSearch       = consoleField{"q", "Search (optional)", "جستجو (اختیاری)", false}
+	fieldCursor       = consoleField{"cursor", "Continuation cursor (optional)", "نشانگر ادامه (اختیاری)", false}
+	fieldLimit        = consoleField{"limit", "Page size (optional)", "اندازه صفحه (اختیاری)", false}
+)
+
+func consoleActions(role string) []consoleAction {
+	if role == "agent" {
+		return []consoleAction{
+			{action: "local-capabilities", en: "Local capabilities / status", fa: "قابلیت‌ها و وضعیت محلی"},
+			{action: "local-resource", en: "Inspect local engine / tunnel / resource", fa: "مشاهده انجین، تانل یا منبع محلی", fields: []consoleField{fieldResource}},
+			{action: "local-probe-definition", en: "Inspect configured probe", fa: "مشاهده Probe پیکربندی‌شده", fields: []consoleField{fieldID}},
+			{action: "local-probe", en: "Run configured probe", fa: "اجرای Probe پیکربندی‌شده", fields: []consoleField{fieldID}, confirm: true},
+			{action: "local-operation", en: "Apply typed local operation / authority / repair", fa: "عملیات محلی، اختیار یا تعمیر", body: true, confirm: true},
+		}
+	}
+	return []consoleAction{
+		{action: "overview", en: "Overview", fa: "نمای کلی"},
+		{action: "nodes", en: "Nodes", fa: "نودها", fields: []consoleField{fieldSearch, fieldCursor, fieldLimit}},
+		{action: "node", en: "Node inventory / management contact", fa: "موجودی نود و ارتباط مدیریتی", fields: []consoleField{fieldNode}},
+		{action: "capabilities", en: "Node engine capabilities", fa: "قابلیت انجین‌های نود", fields: []consoleField{fieldNode}},
+		{action: "resources", en: "Engines / tunnels / service resources", fa: "انجین‌ها، تانل‌ها و منابع سرویس", fields: []consoleField{fieldNodeOptional, fieldSearch, fieldCursor, fieldLimit}},
+		{action: "authority", en: "Resource authority", fa: "اختیار منبع", fields: []consoleField{fieldNode, fieldResource}},
+		{action: "jobs", en: "Operations / jobs", fa: "عملیات و کارها", fields: []consoleField{fieldNodeOptional, fieldSearch, fieldCursor, fieldLimit}},
+		{action: "job", en: "Exact job / receipt", fa: "کار و رسید دقیق", fields: []consoleField{fieldID}},
+		{action: "cancel-measurement", en: "Cancel selected measurement", fa: "لغو اندازه‌گیری انتخابی", fields: []consoleField{fieldID}, confirm: true},
+		{action: "preview", en: "Preview typed operation and optionally submit", fa: "پیش‌نمایش و ارسال اختیاری عملیات", body: true, prepare: true},
+		{action: "submit", en: "Reconcile and submit exact prepared operation", fa: "ارسال دقیق عملیات آماده‌شده", body: true, confirm: true},
+		{action: "inspect", en: "Queue selected resource inspection", fa: "درخواست بازرسی منبع", body: true, confirm: true},
+		{action: "diagnosis", en: "Tunnel Doctor / contextual diagnosis", fa: "عیب‌یابی تانل", body: true},
+		{action: "frp-registration", en: "FRP registration evidence", fa: "شواهد ثبت FRP", body: true},
+		{action: "capacity", en: "Node capacity / CPU / RAM", fa: "ظرفیت، پردازنده و حافظه نود", fields: []consoleField{fieldNode, fieldCursor, fieldLimit}},
+		{action: "streams", en: "Telemetry streams", fa: "جریان‌های تله‌متری", fields: []consoleField{fieldNode, fieldCursor, fieldLimit}},
+		{action: "history", en: "Telemetry history", fa: "تاریخچه تله‌متری", fields: []consoleField{fieldNode, fieldCursor, fieldLimit}},
+		{action: "probes", en: "Retained probe observations", fa: "مشاهدات ثبت‌شده Probe", fields: []consoleField{fieldNodeOptional, fieldCursor, fieldLimit}},
+		{action: "probe-definitions", en: "Probe definitions", fa: "تعریف Probeها", fields: []consoleField{fieldNodeOptional, fieldCursor, fieldLimit}},
+		{action: "incidents", en: "Incidents", fa: "رخدادها", fields: []consoleField{fieldNodeOptional, fieldCursor, fieldLimit}},
+		{action: "alert-configuration", en: "Notification configuration", fa: "تنظیمات اعلان"},
+		{action: "alert-deliveries", en: "Notification deliveries", fa: "ارسال اعلان‌ها", fields: []consoleField{fieldCursor, fieldLimit}},
+		{action: "path-runs", en: "Path qualification history", fa: "تاریخچه ارزیابی مسیر", fields: []consoleField{fieldNodeOptional, fieldSearch, fieldCursor, fieldLimit}},
+		{action: "path-run", en: "Exact path result", fa: "نتیجه دقیق مسیر", fields: []consoleField{fieldID}},
+		{action: "path-rank", en: "Compare retained path evidence", fa: "مقایسه شواهد مسیرها", body: true},
+		{action: "path-submit", en: "Queue typed path qualification", fa: "درخواست ارزیابی مسیر", body: true, confirm: true},
+		{action: "path-cancel", en: "Cancel selected path run", fa: "لغو اجرای مسیر", fields: []consoleField{fieldID}, confirm: true},
+		{action: "route-plan", en: "Route transition plan status", fa: "وضعیت برنامه تغییر مسیر", fields: []consoleField{fieldID}},
+		{action: "route-plan-prepare", en: "Prepare typed route transition", fa: "آماده‌سازی تغییر مسیر", body: true, confirm: true},
+		{action: "route-plan-submit", en: "Submit exact route transition", fa: "ارسال تغییر مسیر دقیق", body: true, confirm: true},
+		{action: "route-plan-cancel", en: "Cancel selected route plan", fa: "لغو برنامه مسیر", fields: []consoleField{fieldID}, confirm: true},
+		{action: "register", en: "Register prepared node identity", fa: "ثبت هویت آماده‌شده نود", body: true, confirm: true},
+		{action: "revoke", en: "Revoke selected node enrollment", fa: "لغو ثبت نود انتخابی", fields: []consoleField{fieldNode}, confirm: true},
+		{action: "agent-update", en: "Queue typed Agent update", fa: "درخواست به‌روزرسانی Agent", body: true, confirm: true},
+		{action: "agent-update-status", en: "Agent update status", fa: "وضعیت به‌روزرسانی Agent", fields: []consoleField{fieldID}},
+	}
+}
+
+func (c *operatorConsole) chooseSocket() error {
+	for {
+		role, err := c.required("Role: controller or agent", "نقش: controller یا agent", c.role)
+		if err != nil {
+			return err
+		}
+		if role != "controller" && role != "agent" {
+			c.line("Choose controller or agent.", "controller یا agent را انتخاب کنید.")
+			continue
+		}
+		def := "/run/nodrix-" + role + "/api.sock"
+		if role == c.role && c.socket != "" {
+			def = c.socket
+		}
+		for {
+			sock, err := c.required("Selected local Unix socket", "سوکت یونیکس محلی", def)
+			if err != nil {
+				return err
+			}
+			if filepath.IsAbs(sock) {
+				c.role, c.socket = role, sock
+				return nil
+			}
+			c.line("Use an absolute socket path.", "مسیر مطلق سوکت را وارد کنید.")
+		}
+	}
+}
+
+func consoleReadDocument(path string) ([]byte, error) {
+	f, err := openConfig(path)
+	if err != nil {
+		return nil, diagnostic.Wrap("console.input", err)
+	}
+	defer f.Close()
+	var raw json.RawMessage
+	if err = decodeConfig(f, &raw); err != nil {
+		return nil, diagnostic.Wrap("console.input", err)
+	}
+	return raw, nil
+}
+
+func (c *operatorConsole) ops(a consoleAction) error {
+	args := []string{"-socket", c.socket}
+	for _, field := range a.fields {
+		var v string
+		var err error
+		if field.required {
+			v, err = c.required(field.en, field.fa, "")
+		} else {
+			v, err = c.ask(field.en, field.fa, "")
+		}
+		if err != nil {
+			return err
+		}
+		if v != "" {
+			args = append(args, "-"+field.key, v)
+		}
+	}
+	var raw []byte
+	if a.body {
+		path, err := c.required("Protected typed JSON document path", "مسیر سند JSON ساخت‌یافته و محافظت‌شده", "")
+		if err != nil {
+			return err
+		}
+		raw, err = consoleReadDocument(path)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(c.out, "SHA256:", protocol.Digest(raw))
+	}
+	return c.dispatch(a, args, raw)
+}
+
+func (c *operatorConsole) dispatch(a consoleAction, args []string, raw []byte) error {
+	if a.confirm {
+		fmt.Fprintln(c.out, "action:", a.action)
+		for _, v := range args[2:] {
+			fmt.Fprintln(c.out, strconv.Quote(v))
+		}
+		if err := c.confirm("Request this selected operation?", "عملیات انتخاب‌شده درخواست شود؟"); err != nil {
+			return err
+		}
+	}
+	var result, messages bytes.Buffer
+	err := runOpsCommand(c.ctx, append(args, a.action), bytes.NewReader(raw), &result, &messages)
+	c.result(result.Bytes(), err)
+	if err != nil || !a.prepare {
+		return nil
+	}
+	// Send only the exact successful server-prepared command, never the
+	// original draft or a new generated operation identity. Reject a
+	// malformed/truncated success response before asking for submission.
+	var command protocol.Command
+	if err = decodeConfig(bytes.NewReader(result.Bytes()), &command); err != nil {
+		return diagnostic.Wrap("console.preview", err)
+	}
+	if err = command.Validate(); err != nil {
+		return diagnostic.Wrap("console.preview", err)
+	}
+	prepared := append([]byte(nil), result.Bytes()...)
+	destination, err := c.ask("Optional new private directory to retain exact prepared command", "پوشه خصوصی جدید اختیاری برای ذخیره عملیات دقیق آماده‌شده", "")
+	if err != nil {
+		return err
+	}
+	if destination != "" {
+		if !filepath.IsAbs(destination) {
+			return consoleInstallError("select an absolute private command directory")
+		}
+		published, e := privatefs.Publish(c.ctx, destination, "console.prepared", ".nodrix-prepared-", func(root *os.Root, _ string) error {
+			return privatefs.WriteFile(root, "command.json", 0600, func(w io.Writer) error { _, e := w.Write(prepared); return e })
+		})
+		if published {
+			fmt.Fprintln(c.out, "prepared:", strconv.Quote(filepath.Join(destination, "command.json")))
+		}
+		if e != nil {
+			return e
+		}
+	}
+	if err = c.confirm("Submit this exact prepared operation?", "همین عملیات آماده‌شده ارسال شود؟"); err != nil {
+		return err
+	}
+	result.Reset()
+	err = runOpsCommand(c.ctx, append(args, "submit"), bytes.NewReader(prepared), &result, &messages)
+	c.result(result.Bytes(), err)
+	return nil
+}
+
+func (c *operatorConsole) logs() error {
+	fallback := ""
+	if c.role != "" {
+		fallback = "nodrix-" + c.role + ".service"
+	}
+	unit, err := c.required("Exact installed systemd unit", "نام دقیق سرویس نصب‌شده systemd", fallback)
+	if err != nil {
+		return err
+	}
+	if filepath.Base(unit) != unit || strings.ContainsAny(unit, "*?[\r\n\t\x00") {
+		return diagnostic.Known("console.logs", "validation", errors.New("select one exact service unit"))
+	}
+	since, err := c.ask("Since (journalctl date/duration, optional)", "از زمان (اختیاری، قالب journalctl)", "")
+	if err != nil {
+		return err
+	}
+	args := []string{"--unit=" + unit, "--no-pager", "--output=short-iso-precise"}
+	if since != "" {
+		args = append(args, "--since="+since)
+	}
+	// Native read-only access; no shell or privilege elevation. The native
+	// client enforces its own permissions and existing journal policy.
+	cmd := exec.CommandContext(c.ctx, "journalctl", args...)
+	cmd.Stdout = c.out
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err = cmd.Run(); err != nil {
+		return diagnostic.Wrap("console.journalctl", err)
+	}
+	return nil
+}
+
+func (c *operatorConsole) menu(installOnly bool) error {
+	for {
+		if err := c.ctx.Err(); err != nil {
+			return err
+		}
+		if installOnly {
+			return c.installMenu()
+		}
+		c.heading("Operator console", "کنسول مدیریت")
+		c.line("1. Installation & setup", "1. نصب و راه‌اندازی")
+		c.line("2. Select Controller / Agent socket", "2. انتخاب سوکت Controller یا Agent")
+		c.line("3. Operations and monitoring", "3. عملیات و مانیتورینگ")
+		c.line("4. Native service logs", "4. لاگ سرویس‌های بومی")
+		c.line("5. Backup and recovery", "5. پشتیبان‌گیری و بازیابی")
+		c.line("6. Language (EN / FA)", "6. زبان (EN / FA)")
+		c.line("0. Exit", "0. خروج")
+		choice, err := c.ask("Select (/back to return)", "انتخاب (/back برای بازگشت)", "")
+		if n, e := consoleNumber(choice); e == nil {
+			choice = strconv.Itoa(n)
+		}
+		if errors.Is(err, io.EOF) || errors.Is(err, errConsoleBack) || choice == "0" && err == nil {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		switch choice {
+		case "1":
+			err = c.installMenu()
+		case "2":
+			err = c.chooseSocket()
+		case "3":
+			if c.socket == "" {
+				err = c.chooseSocket()
+			}
+			if err == nil {
+				err = c.operationsMenu()
+			}
+		case "4":
+			err = c.logs()
+		case "5":
+			err = c.recoveryMenu()
+		case "6":
+			var lang string
+			lang, err = c.ask("Language: en / fa", "زبان: en / fa", c.lang)
+			if err == nil {
+				if lang == "en" || lang == "fa" {
+					c.lang = lang
+				} else {
+					c.line("Unknown language.", "زبان نامعتبر است.")
+				}
+			}
+		default:
+			c.line("Unknown selection; choose a displayed action.", "انتخاب نامعتبر است؛ یکی از گزینه‌ها را انتخاب کنید.")
+			if c.full {
+				if _, e := c.ask("Enter to continue", "برای ادامه Enter بزنید", ""); e != nil {
+					return e
+				}
+			}
+			continue
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if c.ctx.Err() != nil {
+			return c.ctx.Err()
+		}
+		if err != nil && !errors.Is(err, errConsoleBack) {
+			c.result(nil, err)
+		}
+		if choice == "4" || err != nil && !errors.Is(err, errConsoleBack) {
+			if _, e := c.ask("Enter to return", "برای بازگشت Enter بزنید", ""); e != nil && !errors.Is(e, errConsoleBack) {
+				if errors.Is(e, io.EOF) {
+					return nil
+				}
+				return e
+			}
+		}
+	}
+}
+
+type consoleGroup struct {
+	en, fa  string
+	actions []string
+}
+
+func consoleGroups(role string) []consoleGroup {
+	if role == "agent" {
+		return []consoleGroup{
+			{"Local status and resources", "وضعیت و منابع محلی", []string{"local-capabilities", "local-resource"}},
+			{"Local operations and authority", "عملیات و اختیار محلی", []string{"guided-resource", "local-operation"}},
+			{"Monitoring and probes", "مانیتورینگ و Probe", []string{"local-probe-definition", "local-probe"}},
+		}
+	}
+	return []consoleGroup{
+		{"Overview and nodes", "نمای کلی و نودها", []string{"overview", "nodes", "node", "capabilities", "guided-registration", "register", "revoke"}},
+		{"Engines, tunnels and services", "انجین‌ها، تانل‌ها و سرویس‌ها", []string{"resources", "authority", "guided-resource", "preview", "submit", "inspect"}},
+		{"Operations and jobs", "عملیات و کارها", []string{"jobs", "job", "cancel-measurement", "agent-update", "agent-update-status"}},
+		{"Monitoring and Doctor", "مانیتورینگ و عیب‌یابی", []string{"diagnosis", "frp-registration", "capacity", "streams", "history", "probes", "probe-definitions", "incidents", "alert-configuration", "alert-deliveries"}},
+		{"Paths and transitions", "مسیرها و تغییر مسیر", []string{"path-runs", "path-run", "path-rank", "path-submit", "path-cancel", "route-plan", "route-plan-prepare", "route-plan-submit", "route-plan-cancel"}},
+	}
+}
+
+func (c *operatorConsole) operationsMenu() error {
+	actions := map[string]consoleAction{}
+	for _, a := range consoleActions(c.role) {
+		actions[a.action] = a
+	}
+	groups := consoleGroups(c.role)
+	for {
+		c.heading("Operations and monitoring", "عملیات و مانیتورینگ")
+		for i, g := range groups {
+			fmt.Fprintf(c.out, "%d. %s\n", i+1, c.tr(g.en, g.fa))
+		}
+		c.line("0. Back", "0. بازگشت")
+		v, err := c.ask("Select", "انتخاب", "")
+		if err != nil {
+			return err
+		}
+		if n, e := consoleNumber(v); e == nil && n == 0 {
+			return nil
+		}
+		n, e := consoleNumber(v)
+		if e != nil || n < 1 || n > len(groups) {
+			c.line("Unknown selection.", "انتخاب نامعتبر است.")
+			if c.full {
+				if _, e = c.ask("Enter to continue", "برای ادامه Enter بزنید", ""); e != nil {
+					return e
+				}
+			}
+			continue
+		}
+		g := groups[n-1]
+		err = c.actionMenu(g, actions)
+		if err != nil && !errors.Is(err, errConsoleBack) {
+			return err
+		}
+	}
+}
+
+func (c *operatorConsole) actionMenu(g consoleGroup, actions map[string]consoleAction) error {
+	for {
+		c.heading(g.en, g.fa)
+		for i, id := range g.actions {
+			a := actions[id]
+			if id == "guided-resource" {
+				a = consoleAction{en: "Guided resource operation", fa: "عملیات راهنمای منابع"}
+			} else if id == "guided-registration" {
+				a = consoleAction{en: "Guided node registration (digests)", fa: "ثبت راهنمای نود (Digestها)"}
+			}
+			fmt.Fprintf(c.out, "%d. %s\n", i+1, c.tr(a.en, a.fa))
+		}
+		c.line("0. Back", "0. بازگشت")
+		v, err := c.ask("Select (/back)", "انتخاب (/back)", "")
+		if err != nil {
+			return err
+		}
+		if n, e := consoleNumber(v); e == nil && n == 0 {
+			return nil
+		}
+		n, e := consoleNumber(v)
+		if e != nil || n < 1 || n > len(g.actions) {
+			c.line("Unknown selection.", "انتخاب نامعتبر است.")
+			if c.full {
+				if _, e = c.ask("Enter to continue", "برای ادامه Enter بزنید", ""); e != nil {
+					return e
+				}
+			}
+			continue
+		}
+		id := g.actions[n-1]
+		if id == "guided-resource" {
+			err = c.guidedResource()
+		} else if id == "guided-registration" {
+			err = c.guidedRegistration()
+		} else {
+			err = c.ops(actions[id])
+		}
+		if errors.Is(err, io.EOF) || c.ctx.Err() != nil {
+			return err
+		}
+		if err != nil && !errors.Is(err, errConsoleBack) {
+			c.result(nil, err)
+		}
+		if errors.Is(err, errConsoleBack) {
+			continue
+		}
+		if _, err = c.ask("Enter to return (/back)", "برای بازگشت Enter بزنید (/back)", ""); err != nil && !errors.Is(err, errConsoleBack) {
+			return err
+		}
+	}
+}
+
+func runOperatorConsole(ctx context.Context, args []string, in io.Reader, out io.Writer, interactive, installOnly bool) error {
+	f := flag.NewFlagSet("tui", flag.ContinueOnError)
+	f.SetOutput(out)
+	lang := f.String("lang", "en", "en or fa")
+	role := f.String("role", "", "controller or agent")
+	socket := f.String("socket", "", "selected absolute local Unix socket")
+	plain := f.Bool("plain", false, "line-mode without screen clearing")
+	noColor := f.Bool("no-color", false, "disable color")
+	if err := f.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return diagnostic.Wrap("console.arguments", err)
+	}
+	if f.NArg() != 0 || (*lang != "en" && *lang != "fa") || (*role != "" && *role != "controller" && *role != "agent") || (*socket != "" && (!filepath.IsAbs(*socket) || *role == "")) {
+		return diagnostic.Known("console.arguments", "validation", errors.New("select valid language, role and absolute socket"))
+	}
+	full := interactive && !*plain && os.Getenv("TERM") != "dumb"
+	c := operatorConsole{ctx: ctx, in: bufio.NewReader(in), out: out, lang: *lang, role: *role, socket: *socket, full: full, color: full && !*noColor && os.Getenv("NO_COLOR") == ""}
+	err := c.menu(installOnly)
+	if errors.Is(err, io.EOF) || errors.Is(err, errConsoleBack) {
+		return nil
+	}
+	return err
+}

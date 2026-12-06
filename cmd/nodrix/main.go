@@ -585,6 +585,21 @@ func main() {
 	// permissive umask for state, WAL or generated files.
 	syscall.Umask(0077)
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+	if (len(os.Args) == 1 && operatorTerminal()) || (len(os.Args) >= 2 && (os.Args[1] == "tui" || os.Args[1] == "install")) {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		var args []string
+		installOnly := false
+		if len(os.Args) >= 2 {
+			args = os.Args[2:]
+			installOnly = os.Args[1] == "install"
+		}
+		if err := runOperatorConsole(ctx, args, os.Stdin, os.Stdout, operatorTerminal(), installOnly); err != nil {
+			slog.Error("operator console stopped", diagnostic.Describe(err).Attrs()...)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) >= 2 && os.Args[1] == "ops" {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
@@ -652,7 +667,7 @@ func main() {
 		return
 	}
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: nodrix controller|agent|restore-network -config /absolute/path | nodrix recovery | nodrix panel | nodrix ops -help | nodrix wireguard-local -help")
+		fmt.Fprintln(os.Stderr, "usage: nodrix controller|agent|restore-network -config /absolute/path | nodrix tui | nodrix install | nodrix recovery | nodrix panel | nodrix ops -help | nodrix wireguard-local -help")
 		os.Exit(2)
 	}
 	f := flag.NewFlagSet(os.Args[1], flag.ExitOnError)

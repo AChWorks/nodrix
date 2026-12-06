@@ -113,7 +113,11 @@ func runLocalLifecycle(ctx context.Context, args []string, out io.Writer) error 
 	if err := readSelectedConfig(*plan, &p); err != nil {
 		return err
 	}
-	if *action == "enrollment-prepare" {
+	return runLocalLifecyclePlan(ctx, p, *action, out)
+}
+
+func runLocalLifecyclePlan(ctx context.Context, p localLifecyclePlan, action string, out io.Writer) error {
+	if action == "enrollment-prepare" {
 		registration, err := prepareLocalEnrollment(ctx, p)
 		if err != nil {
 			return err
@@ -123,7 +127,7 @@ func runLocalLifecycle(ctx context.Context, args []string, out io.Writer) error 
 	if !filepath.IsAbs(p.Store) {
 		return lifecycleArgument("select an absolute version store path")
 	}
-	if *action == "store-init" {
+	if action == "store-init" {
 		_, created, err := openOrCreateLocalStore(ctx, p.Store)
 		if err != nil {
 			return err
@@ -139,16 +143,16 @@ func runLocalLifecycle(ctx context.Context, args []string, out io.Writer) error 
 		client = &http.Client{Timeout: time.Duration(p.SourceTimeout)}
 	}
 
-	switch *action {
+	switch action {
 	case "install-preview", "install-prepare":
-		result, e := prepareLocalInstallation(ctx, p, client, *action == "install-preview")
+		result, e := prepareLocalInstallation(ctx, p, client, action == "install-preview")
 		return emit(result, e)
 	}
 	store, err := deployment.OpenVersionStore(ctx, p.Store)
 	if err != nil {
 		return err
 	}
-	switch *action {
+	switch action {
 	case "artifact-observe":
 		observed, e := deployment.Observe(ctx, p.Source, nil)
 		return emit(observed, e)
@@ -182,16 +186,16 @@ func runLocalLifecycle(ctx context.Context, args []string, out io.Writer) error 
 	if p.Unit == nil {
 		return lifecycleArgument("select one native unit fragment")
 	}
-	switch *action {
+	switch action {
 	case "unit-install", "unit-adopt":
 		var raw []byte
-		if *action == "unit-install" {
+		if action == "unit-install" {
 			raw, err = readLocalUnitSource(p.UnitSource)
 			if err != nil {
 				return err
 			}
 		}
-		status, e := store.InstallSystemdUnit(ctx, *p.Unit, raw, *action == "unit-adopt")
+		status, e := store.InstallSystemdUnit(ctx, *p.Unit, raw, action == "unit-adopt")
 		return emit(status, e)
 	case "unit-status":
 		status, e := store.InspectSystemdUnit(ctx, *p.Unit)
@@ -211,7 +215,7 @@ func runLocalLifecycle(ctx context.Context, args []string, out io.Writer) error 
 		if p.Binding == nil {
 			return lifecycleArgument("select exact application service binding")
 		}
-		status, e := store.ManageSystemdApplication(ctx, *p.Unit, *p.Binding, (*action)[5:])
+		status, e := store.ManageSystemdApplication(ctx, *p.Unit, *p.Binding, action[5:])
 		return emit(status, e)
 	default:
 		return lifecycleArgument("unknown local deployment lifecycle action")

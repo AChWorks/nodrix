@@ -181,6 +181,28 @@ func runRecoveryCommand(ctx context.Context, args []string, in io.Reader, out, p
 	}
 }
 
+type recoveryMenuAction struct {
+	en, fa       string
+	args, fields []string
+	confirm      bool
+}
+
+// The two interactive presentations share exact structured command
+// selections, fields and effect-confirmation semantics.
+func recoveryMenuActions() []recoveryMenuAction {
+	return []recoveryMenuAction{
+		{"Plan", "برنامه بازیابی", []string{"plan"}, []string{"archive", "config", "plan", "agent-config"}, false},
+		{"Apply", "اجرای بازیابی", []string{"apply"}, []string{"archive", "config", "plan"}, true},
+		{"Status", "وضعیت بازیابی", []string{"status"}, []string{"plan", "config"}, false},
+		{"Prepare node", "آماده‌سازی نود", []string{"node", "prepare"}, []string{"config", "replacement", "controller-cert", "artifact", "previous", "writer-generation", "controller-client-ca"}, true},
+		{"Admit node", "پذیرش نود", []string{"node", "admit"}, []string{"plan", "config", "artifact", "manifest-sha256", "client-cert", "registration"}, true},
+		{"Resume", "ادامه بازیابی", []string{"resume"}, []string{"plan", "config"}, true},
+		{"Backup Controller", "پشتیبان‌گیری Controller", []string{"backup"}, []string{"config", "archive", "history-scope", "references"}, false},
+		{"Backup node", "پشتیبان‌گیری نود", []string{"node", "backup"}, []string{"config", "artifact"}, false},
+		{"Node artifact status", "وضعیت فایل بازیابی نود", []string{"node", "status"}, []string{"artifact", "client-cert"}, false},
+	}
+}
+
 // Interactive mode is a thin consumer of the same non-interactive
 // operations. It does not have another execution path or store secrets.
 func guidedRecovery(ctx context.Context, in io.Reader, out, prompts io.Writer) error {
@@ -228,32 +250,17 @@ func guidedRecovery(ctx context.Context, in io.Reader, out, prompts io.Writer) e
 		if err != nil {
 			return err
 		}
-		var args, fields []string
-		switch choice {
-		case "0":
+		if choice == "0" {
 			return nil
-		case "1":
-			args, fields = []string{"plan"}, []string{"archive", "config", "plan", "agent-config"}
-		case "2":
-			args, fields = []string{"apply"}, []string{"archive", "config", "plan"}
-		case "3":
-			args, fields = []string{"status"}, []string{"plan", "config"}
-		case "4":
-			args, fields = []string{"node", "prepare"}, []string{"config", "replacement", "controller-cert", "artifact", "previous", "writer-generation", "controller-client-ca"}
-		case "5":
-			args, fields = []string{"node", "admit"}, []string{"plan", "config", "artifact", "manifest-sha256", "client-cert", "registration"}
-		case "6":
-			args, fields = []string{"resume"}, []string{"plan", "config"}
-		case "7":
-			args, fields = []string{"backup"}, []string{"config", "archive", "history-scope", "references"}
-		case "8":
-			args, fields = []string{"node", "backup"}, []string{"config", "artifact"}
-		case "9":
-			args, fields = []string{"node", "status"}, []string{"artifact", "client-cert"}
-		default:
+		}
+		actions := recoveryMenuActions()
+		n, e := strconv.Atoi(choice)
+		if e != nil || n < 1 || n > len(actions) {
 			fmt.Fprintln(prompts, "Unknown selection; choose an action.")
 			continue
 		}
+		selected := actions[n-1]
+		args, fields := selected.args, selected.fields
 		for _, field := range fields {
 			value, err := ask(field)
 			if err != nil {
@@ -263,7 +270,7 @@ func guidedRecovery(ctx context.Context, in io.Reader, out, prompts io.Writer) e
 				args = append(args, "-"+field, value)
 			}
 		}
-		if choice == "2" || choice == "4" || choice == "5" || choice == "6" {
+		if selected.confirm {
 			answer, err := ask("Confirm selected operation, applicable dependencies, isolation and recovery choices (yes/no)")
 			if err != nil {
 				return err
@@ -273,7 +280,7 @@ func guidedRecovery(ctx context.Context, in io.Reader, out, prompts io.Writer) e
 				continue
 			}
 			args = append(args, "-confirm")
-			if choice == "6" {
+			if selected.args[0] == "resume" {
 				answer, err := ask("If native completion is uncertain, have you independently verified termination and actual restored data (yes/no)")
 				if err != nil {
 					return err

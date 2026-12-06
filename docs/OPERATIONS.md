@@ -28,12 +28,70 @@ states and historical evidence are not live reachability, a traffic-rate
 measurement, or a claim of complete native adapter capability. Dashboard counts
 are retained inventory and job states, not a live network-health score.
 
+## Local interactive console
+
+Run `nodrix` from an interactive terminal, or explicitly select
+`nodrix tui` or `nodrix install`. For example:
+
+```sh
+nodrix tui -role controller -socket /run/nodrix/controller.sock
+nodrix tui -role agent -socket /run/nodrix/agent.sock -lang fa
+nodrix install -lang en
+```
+
+Select the actual configured socket if it differs from the example.
+`-plain` disables screen clearing, `-no-color` or `NO_COLOR` disables color;
+a dumb terminal or piped explicit console uses line mode. The interface
+offers EN/FA menus, numeric selection (including Persian digits),
+`/back`, explicit confirmation and EOF exit. Native terminal font/shaping
+and bidirectional display depend on the terminal emulator. Noninteractive
+structured CLI commands and JSON output are unchanged.
+
+**Installation & setup** composes the existing local lifecycle operations.
+Create a first-install plan from the independently accepted executable
+digest, reviewed unit source (or exact existing unit), existing execution
+account/group and prepared protected application configuration. Save the
+plan in a new private directory. Alternatively use a protected structured
+plan from the walkthrough below, including an accepted release/source
+selection. Preview is observation only. Explicit preparation acquires or
+reuses the selected bytes and prepares ownership and the immutable worker
+plan; it does not schedule activation. Inspect the retained worker and
+confirm submission separately. Reconcile the actual durable operation
+status after uncertain submission, rather than creating a new operation.
+The native service actions accept a protected exact lifecycle plan or
+the prepared activation plan containing its owned unit and binding.
+Update/compatible rollback preparation, ordinary registration digest
+preparation and recovery remain the existing typed consumers.
+
+**Operations and monitoring** uses the actual selected Unix socket and
+its existing peer authorization, never an inferred owner UID. The
+Controller guide prepares supported STL GRE/IPIP/GRE-FOU, Backhaul, FRP,
+logical address and route operations through the existing Web form
+mapping and native validation. Review the exact prepared command and
+optionally save its protected JSON before separately confirming queue
+submission; queue admission is not proof of native execution. Agent
+guided operations bind the explicitly selected node and epoch to the
+existing local selected-operation route. Advanced exact typed operations
+(including protected wireguard, diagnosis/repair and path workflows where
+supported by the native CLI) use selected input documents. Read actual
+status, receipts and native discovery rather than infer effects.
+Logs use the selected native service's journal; ordinary recovery uses
+the same local recovery commands and prerequisites.
+
+This is a first interactive implementation of the administrator-assisted
+workflow, not a standalone unattended installer or an installed-system
+qualification. Prepare OS prerequisites, account/grants, trust and
+configuration independently; interactive acquisition of missing native
+prerequisites and more complete initial configuration guidance remain
+unfinished. General remote/delegated API and MCP are not enabled by this
+console.
+
 ## Private evaluation: installation walkthrough
 
 Use an exact, independently accepted Preview binary and matching source/unit
 templates from [candidate preparation](#private-release-candidate-preparation).
-This is the existing administrator-assisted machine workflow, not the final
-interactive installer. It does not assume an empty host or authorize a new
+This describes the administrator-assisted machine workflow also consumed
+by the local interactive console, not a complete unattended installer. It does not assume an empty host or authorize a new
 account, package, trust root, network listener or service replacement.
 
 1. Select a Controller host first, then each Agent host independently. Retain
@@ -1806,7 +1864,8 @@ permission or installed-host claim is introduced by this guidance.
 | --- | --- | --- |
 | Controller / Agent | Typed STL GRE/IPIP/GRE-FOU and protected native WireGuard, Backhaul TCP transport and FRP forwarding (TCP/UDP where qualified), logical IPv4 and engine-neutral route bindings, directed manual path and probe operations, enrollment, exact receipts, local authority, retained evidence and adapter discovery | Universal engine/environment or traffic support, automatic composed-service orchestration, arbitrary engine/provider management |
 | Web | Overview, profile-based Add node, prepared-bundle onboarding, node registration/details/revoke, per-node discovery and contact evidence, scoped native resource/operation workflows including FRP and GRE/FOU, contextual FRP registration diagnosis, manual path qualification and schedules, retained monitoring and recovery/storage/settings | Installed end-to-end onboarding qualification, implicit OS account/grant provisioning, protected WireGuard pairing through Web, live topology/health, automatic path optimization, complete alert/chart policy presentation, DNS/CDN or delegated access management |
-| Structured CLI / local API | Native owner reads, typed preview/queue and exact record inspect, retained/local native discovery and diagnosis, FRP correlation, protected operator-local WireGuard pairing/adoption, selected deployment preparation and typed single-node remote update, existing local Agent operations | General remote API/MCP or a complete interactive installer/TUI |
+| Interactive CLI / TUI | Local role selection, EN/FA menus, guided first-install and retained-worker preparation/confirmation, native lifecycle and enrollment preparation, guided native resource operations, existing typed workflows, logs/recovery | Full initial prerequisite/configuration provisioning, all advanced workflows as forms, installed visual/operational acceptance, remote/delegated access |
+| Structured CLI / local API | Native owner reads, typed preview/queue and exact record inspect, retained/local native discovery and diagnosis, FRP correlation, protected operator-local WireGuard pairing/adoption, selected deployment preparation and typed single-node remote update, existing local Agent operations | General remote API/MCP |
 
 The approved product direction and unresolved acceptance remain in
 [PROJECT-SPEC.md](PROJECT-SPEC.md), [ARCHITECTURE.md](ARCHITECTURE.md) and the
