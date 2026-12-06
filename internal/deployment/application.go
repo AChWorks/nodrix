@@ -61,33 +61,44 @@ func applicationError(stage, class, detail string) error {
 
 // The same trust boundary as the application config loader, but an
 // independently selected daemon owner can differ from the local worker.
-func readApplicationConfig(ctx context.Context, path string, uid uint32) (applicationConfig, artifact.Identity, error) {
-	var c applicationConfig
+// ReadApplicationConfiguration observes exact protected application bytes for
+// internal local consumers. Callers must keep the bytes private; only the
+// identity and sanitized observations may appear in deployment output.
+func ReadApplicationConfiguration(ctx context.Context, path string, uid uint32) ([]byte, artifact.Identity, error) {
 	if !filepath.IsAbs(path) {
-		return c, artifact.Identity{}, applicationError("config", "validation", "select an absolute application configuration path")
+		return nil, artifact.Identity{}, applicationError("config", "validation", "select an absolute application configuration path")
 	}
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return c, artifact.Identity{}, diagnostic.Wrap("deployment.application_config_open", err)
+		return nil, artifact.Identity{}, diagnostic.Wrap("deployment.application_config_open", err)
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return c, artifact.Identity{}, err
+		return nil, artifact.Identity{}, err
 	}
 	owner, ok := st.Sys().(*syscall.Stat_t)
 	if !st.Mode().IsRegular() || !ok || (owner.Uid != 0 && owner.Uid != uid) || st.Mode().Perm()&0022 != 0 {
-		return c, artifact.Identity{}, applicationError("config", "integrity", "selected application configuration is not a protected file owned by its daemon or root")
+		return nil, artifact.Identity{}, applicationError("config", "integrity", "selected application configuration is not a protected file owned by its daemon or root")
 	}
 	raw, err := io.ReadAll(f)
 	if err != nil {
-		return c, artifact.Identity{}, err
+		return nil, artifact.Identity{}, err
 	}
 	now, err := os.Lstat(path)
 	if err != nil || !sameObservation(st, now) {
-		return c, artifact.Identity{}, applicationError("config", "conflict", "application configuration changed during observation")
+		return nil, artifact.Identity{}, applicationError("config", "conflict", "application configuration changed during observation")
 	}
 	id, err := artifact.Hash(ctx, bytes.NewReader(raw))
+	if err != nil {
+		return nil, artifact.Identity{}, err
+	}
+	return raw, id, nil
+}
+
+func readApplicationConfig(ctx context.Context, path string, uid uint32) (applicationConfig, artifact.Identity, error) {
+	var c applicationConfig
+	raw, id, err := ReadApplicationConfiguration(ctx, path, uid)
 	if err != nil {
 		return c, artifact.Identity{}, err
 	}
@@ -236,34 +247,44 @@ func (s VersionStore) BindApplicationPreparation(ctx context.Context, runtime Ac
 // or environment to reconstruct secrets from another process.
 func (a applicationPreparation) nativeRecovery(ctx context.Context, executable string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, executable, append([]string{"recovery"}, args...)...)
-	if uint32(os.Geteuid()) != a.uid || uint32(os.Getegid()) != a.gid {
-		account, err := user.LookupId(strconv.FormatUint(uint64(a.uid), 10))
-		if err != nil {
-			return nil, diagnostic.Wrap("deployment.application_recovery_account", err)
-		}
-		groupIDs, err := account.GroupIds()
-		if err != nil {
-			return nil, diagnostic.Wrap("deployment.application_recovery_groups", err)
-		}
-		groups := make([]uint32, 0, len(groupIDs))
-		for _, g := range groupIDs {
-			n, err := strconv.ParseUint(g, 10, 32)
-			if err != nil {
-				return nil, diagnostic.Wrap("deployment.application_recovery_groups", err)
-			}
-			groups = append(groups, uint32(n))
-		}
-		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: a.uid, Gid: a.gid, Groups: groups}}
-		// Avoid transferring the worker's unrelated environment or home
-		// to a different account. Native DB service configuration remains
-		// independently selected; preserve PG* and locale/native PATH.
-		cmd.Env = recoveryChildEnvironment(os.Environ(), account)
+	if err := BindApplicationCommandAccount(cmd, a.uid, a.gid); err != nil {
+		return nil, err
 	}
 	raw, err := cmd.Output()
 	if err != nil {
 		return nil, diagnostic.Wrap("deployment.application_target_recovery", err)
 	}
 	return raw, nil
+}
+
+// BindApplicationCommandAccount reuses the existing native recovery account
+// selection for an explicitly selected local application command. It changes
+// no OS account, permission or service, and cannot grant the caller privilege.
+// Callers own the command's typed scope and must handle unavailable execution.
+func BindApplicationCommandAccount(cmd *exec.Cmd, uid, gid uint32) error {
+	if uint32(os.Geteuid()) != uid || uint32(os.Getegid()) != gid {
+		account, err := user.LookupId(strconv.FormatUint(uint64(uid), 10))
+		if err != nil {
+			return diagnostic.Wrap("deployment.application_recovery_account", err)
+		}
+		groupIDs, err := account.GroupIds()
+		if err != nil {
+			return diagnostic.Wrap("deployment.application_recovery_groups", err)
+		}
+		groups := make([]uint32, 0, len(groupIDs))
+		for _, g := range groupIDs {
+			n, err := strconv.ParseUint(g, 10, 32)
+			if err != nil {
+				return diagnostic.Wrap("deployment.application_recovery_groups", err)
+			}
+			groups = append(groups, uint32(n))
+		}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uid, Gid: gid, Groups: groups}}
+		// Reuse the existing selected-account environment; do not expose
+		// the installer's other environment or home.
+		cmd.Env = recoveryChildEnvironment(os.Environ(), account)
+	}
+	return nil
 }
 
 func (a applicationPreparation) capture(ctx context.Context, p ActivationRequest, o Observation) (StatePreparation, error) {

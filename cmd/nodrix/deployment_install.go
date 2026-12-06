@@ -20,6 +20,7 @@ import (
 // service, grant, registration, or a second durable executor.
 type localInstallationPreparation struct {
 	Inspection    deployment.InstallationInspection `json:"inspection"`
+	Prerequisites *installationPrerequisites        `json:"prerequisites,omitempty"`
 	LocalArtifact *deployment.Observation           `json:"local_artifact,omitempty"`
 	Installed     *deployment.InstalledVersion      `json:"installed,omitempty"`
 	Unit          *deployment.NativeUnitStatus      `json:"unit,omitempty"`
@@ -150,6 +151,14 @@ func prepareLocalInstallation(ctx context.Context, input localLifecyclePlan, cli
 	}
 	before, err := inspect(target)
 	out.Inspection = before
+	// Report independent prerequisites even when the selected native
+	// manager is unavailable. Discovery remains advisory and uses no
+	// new package installation, account creation or service authority.
+	prerequisites := inspectInstallationPrerequisites(ctx, p)
+	out.Prerequisites = &prerequisites
+	if before.Configuration != (artifact.Identity{}) && prerequisites.Configuration != before.Configuration {
+		return out, lifecycleArgument("selected configuration changed during prerequisite discovery; inspect again")
+	}
 	if err != nil {
 		return out, err
 	}

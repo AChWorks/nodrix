@@ -1,0 +1,418 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"os/user"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/artifact"
+	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/deployment"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/engine"
+)
+
+// These are observations for the existing private local installation plan,
+// never prerequisites that disable otherwise valid local/optional features.
+// "present" means discovered, not qualified for the eventual service user.
+type installationComponent struct {
+	Name     string `json:"name"`
+	State    string `json:"state"`
+	Path     string `json:"path,omitempty"`
+	Action   string `json:"action"`
+	Reason   string `json:"reason,omitempty"`
+	SQLState string `json:"sql_state,omitempty"`
+	Version  string `json:"version,omitempty"`
+}
+
+type installationComponents struct {
+	Checks []installationComponent `json:"checks"`
+}
+
+type installationPrerequisites struct {
+	installationComponents
+	Configuration artifact.Identity                     `json:"configuration_identity,omitzero"`
+	UID           uint32                                `json:"uid"`
+	GID           uint32                                `json:"gid"`
+	ObservedUID   uint32                                `json:"observed_uid"`
+	ObservedGID   uint32                                `json:"observed_gid"`
+	Application   *installationApplicationPrerequisites `json:"application,omitempty"`
+}
+
+// A separately observed service account is not a claim to reproduce the
+// effective systemd sandbox, service environment or running process.
+type installationApplicationPrerequisites struct {
+	installationComponents
+	Configuration artifact.Identity                `json:"configuration_identity"`
+	UID           uint32                           `json:"uid"`
+	GID           uint32                           `json:"gid"`
+	Database      *controller.InstallationDatabase `json:"database,omitempty"`
+	Adapters      []engine.AdapterCapability       `json:"configured_adapters,omitempty"`
+}
+
+type installationProbeRequest struct {
+	Role          deployment.Role
+	Config        string
+	Configuration artifact.Identity
+	UID, GID      uint32
+	PGDump        string
+}
+
+func component(name, state, path, reason string) installationComponent {
+	action := "review"
+	switch state {
+	case "present", "observed":
+		action = "reuse_candidate"
+	case "missing":
+		action = "locate_or_prepare_selected_component"
+	case "not_applicable":
+		action = "none"
+	case "not_initialized":
+		action = "initialize_via_selected_application"
+	}
+	return installationComponent{Name: name, State: state, Path: path, Action: action, Reason: reason}
+}
+
+func componentError(name, path string, err error) installationComponent {
+	var unknownUser user.UnknownUserIdError
+	var unknownGroup user.UnknownGroupIdError
+	switch {
+	case errors.Is(err, os.ErrNotExist), errors.Is(err, exec.ErrNotFound), errors.As(err, &unknownUser), errors.As(err, &unknownGroup):
+		return component(name, "missing", path, "not_found_at_selected_location")
+	case errors.Is(err, os.ErrPermission):
+		return component(name, "unknown", path, "permission_denied")
+	default:
+		// Neither connection strings nor raw native output belong in
+		// the installation report. Use the existing diagnostic class.
+		return component(name, "unknown", path, diagnostic.Describe(err).Class)
+	}
+}
+
+func (r *installationComponents) account(prefix string, uid, gid uint32) {
+	if _, err := user.LookupId(strconv.FormatUint(uint64(uid), 10)); err != nil {
+		r.Checks = append(r.Checks, componentError(prefix+"_user", "", err))
+	} else {
+		r.Checks = append(r.Checks, component(prefix+"_user", "present", "", ""))
+	}
+	if _, err := user.LookupGroupId(strconv.FormatUint(uint64(gid), 10)); err != nil {
+		r.Checks = append(r.Checks, componentError(prefix+"_group", "", err))
+	} else {
+		r.Checks = append(r.Checks, component(prefix+"_group", "present", "", ""))
+	}
+}
+
+func (r *installationComponents) executable(name, selected, fallback string) {
+	path := selected
+	if path == "" {
+		path = fallback
+	}
+	if path == "" {
+		r.Checks = append(r.Checks, component(name, "unknown", "", "no_selected_path"))
+		return
+	}
+	actual, err := exec.LookPath(path)
+	if err != nil {
+		r.Checks = append(r.Checks, componentError(name, selected, err))
+	} else {
+		r.Checks = append(r.Checks, component(name, "present", actual, "executable_discovered"))
+	}
+}
+
+// Observe the actual selected native PostgreSQL client's version, including
+// wrapper availability. Its presence or version string alone is not proof
+// that a native backup/restore can be performed against a particular server.
+func (r *installationComponents) postgresClient(ctx context.Context, name, selected string) {
+	r.executable(name, selected, name)
+	check := &r.Checks[len(r.Checks)-1]
+	if check.State != "present" {
+		return
+	}
+	raw, err := exec.CommandContext(ctx, check.Path, "--version").Output()
+	if err != nil {
+		*check = component(name, "unknown", check.Path, diagnostic.Describe(err).Class)
+		return
+	}
+	prefix := name + " (PostgreSQL) "
+	rest, ok := strings.CutPrefix(strings.TrimSpace(string(raw)), prefix)
+	fields := strings.Fields(rest)
+	if !ok || len(fields) == 0 || fields[0][0] < '0' || fields[0][0] > '9' ||
+		strings.ContainsFunc(fields[0], func(c rune) bool {
+			return !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c == '.')
+		}) {
+		*check = component(name, "unknown", check.Path, "unrecognized_native_version_response")
+		return
+	}
+	*check = component(name, "observed", check.Path, "native_client_version_observed")
+	check.Version = fields[0]
+}
+
+func (r *installationComponents) file(name, path string) {
+	if path == "" {
+		r.Checks = append(r.Checks, component(name, "unknown", "", "no_selected_path"))
+		return
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		r.Checks = append(r.Checks, componentError(name, path, err))
+	} else if !st.Mode().IsRegular() {
+		r.Checks = append(r.Checks, component(name, "unknown", path, "not_regular"))
+	} else {
+		r.Checks = append(r.Checks, component(name, "present", path, "file_discovered"))
+	}
+}
+
+func (r *installationComponents) service(prefix string, c *nativeServiceConfig) {
+	if c == nil {
+		return
+	}
+	r.executable(prefix+"_binary", c.Binary, "")
+	r.executable(prefix+"_systemctl", c.Systemctl, "")
+	r.executable(prefix+"_busctl", c.Busctl, "busctl")
+	r.executable(prefix+"_ss", c.SS, "")
+	r.file(prefix+"_template", c.Template)
+	if c.EngineUID > 0 && c.EngineGID > 0 {
+		r.account(prefix, uint32(c.EngineUID), uint32(c.EngineGID))
+	} else {
+		r.Checks = append(r.Checks, component(prefix+"_account", "unknown", "", "existing_native_unprivileged_account_not_selected"))
+	}
+	keys := make([]string, 0, len(c.Instances))
+	for k := range c.Instances {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		v := c.Instances[k]
+		r.executable(prefix+"_instance_"+k+"_binary", v.Binary, "")
+		r.file(prefix+"_instance_"+k+"_template", v.Template)
+	}
+}
+
+func (r *installationComponents) journal(path string) {
+	r.file("journal", path)
+	check := &r.Checks[len(r.Checks)-1]
+	if check.State == "missing" {
+		*check = component("journal", "not_initialized", path, "first_activation_can_initialize_selected_journal")
+	}
+}
+
+func (r *installationComponents) tls(c tlsFiles, server bool) {
+	first := len(r.Checks)
+	r.file("certificate", c.Cert)
+	r.file("private_key", c.Key)
+	r.file("ca", c.CA)
+	for i := first; i < len(r.Checks); i++ {
+		if r.Checks[i].State != "present" {
+			r.Checks = append(r.Checks, component("tls_material", "unknown", "", "selected_regular_inputs_not_observed"))
+			return
+		}
+	}
+	if _, err := loadTLS(c, server); err != nil {
+		r.Checks = append(r.Checks, component("tls_material", "unknown", "", diagnostic.Describe(err).Class))
+	} else {
+		r.Checks = append(r.Checks, component("tls_material", "observed", "", "selected_pair_and_ca_loaded"))
+	}
+}
+
+func inspectInstallationPrerequisites(ctx context.Context, p localDeploymentPlan) installationPrerequisites {
+	b := p.Binding
+	r := installationPrerequisites{UID: b.UID, GID: b.GID, ObservedUID: uint32(os.Geteuid()), ObservedGID: uint32(os.Getegid()), installationComponents: installationComponents{Checks: []installationComponent{}}}
+	r.account("service", b.UID, b.GID)
+	r.executable("systemctl", b.Systemctl, "systemctl")
+	r.executable("busctl", b.Busctl, "busctl")
+	_, id, err := deployment.ReadApplicationConfiguration(ctx, b.Config, b.UID)
+	if err != nil {
+		r.Checks = append(r.Checks, componentError("configuration", b.Config, err))
+		return r
+	}
+	r.Configuration = id
+	req := installationProbeRequest{Role: b.Role, Config: b.Config, Configuration: id, UID: b.UID, GID: b.GID, PGDump: p.Preparation.PGDump}
+	var observed installationApplicationPrerequisites
+	if r.UID == r.ObservedUID && r.GID == r.ObservedGID {
+		observed, err = inspectInstallationApplication(ctx, req)
+	} else {
+		// The private child uses the existing selected service-account
+		// handling. It receives no credentials and reads the exact
+		// configuration itself, so inaccessible configuration is not
+		// silently supplied by the installer. No fallback as another user.
+		observed, err = inspectInstallationAsAccount(ctx, req)
+	}
+	if err != nil {
+		r.Checks = append(r.Checks, component("service_context", "unknown", "", diagnostic.Describe(err).Class))
+		return r
+	}
+	r.Application = &observed
+	r.Checks = append(r.Checks, component("service_context", "observed", "", "selected_account_not_systemd_sandbox"))
+	return r
+}
+
+func inspectInstallationAsAccount(ctx context.Context, req installationProbeRequest) (out installationApplicationPrerequisites, err error) {
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return out, err
+	}
+	// Same binary, fixed read-only action. The existing selected-account
+	// execution helper does not grant permission or start any service.
+	// Linux /proc/self/exe binds the running executable, not a
+	// replaceable path obtained from argv or os.Executable.
+	cmd := exec.CommandContext(ctx, "/proc/self/exe", "deployment-local", "-prerequisite-probe")
+	cmd.Stdin = bytes.NewReader(raw)
+	if err = deployment.BindApplicationCommandAccount(cmd, req.UID, req.GID); err != nil {
+		return out, err
+	}
+	raw, err = cmd.Output()
+	if err != nil {
+		return out, diagnostic.Wrap("deployment.install_account_observation", err)
+	}
+	if err = decodeConfig(bytes.NewReader(raw), &out); err != nil {
+		return out, err
+	}
+	if out.Configuration != req.Configuration || out.UID != req.UID || out.GID != req.GID {
+		return out, lifecycleArgument("prerequisite probe did not observe the selected account and configuration")
+	}
+	return out, nil
+}
+
+// Private same-binary read-only helper, not an independent installer or
+// effect executor. It cannot choose privileges or accept remote commands.
+func runInstallationPrerequisiteProbe(ctx context.Context, in io.Reader, out io.Writer) error {
+	var req installationProbeRequest
+	if err := decodeConfig(in, &req); err != nil {
+		return err
+	}
+	v, err := inspectInstallationApplication(ctx, req)
+	if err != nil {
+		return err
+	}
+	return emitRecovery(out, v)
+}
+
+func inspectInstallationApplication(ctx context.Context, req installationProbeRequest) (r installationApplicationPrerequisites, err error) {
+	r = installationApplicationPrerequisites{UID: uint32(os.Geteuid()), GID: uint32(os.Getegid()), installationComponents: installationComponents{Checks: []installationComponent{}}}
+	if r.UID != req.UID || r.GID != req.GID {
+		return r, lifecycleArgument("prerequisite observation requires selected service account")
+	}
+	raw, id, err := deployment.ReadApplicationConfiguration(ctx, req.Config, req.UID)
+	if err != nil {
+		return r, err
+	}
+	if id != req.Configuration {
+		return r, lifecycleArgument("selected configuration changed during prerequisite observation")
+	}
+	r.Configuration = id
+	switch req.Role {
+	case deployment.ControllerRole:
+		c, err := decodeControllerRuntimeConfig(raw)
+		if err != nil {
+			r.Checks = append(r.Checks, componentError("configuration", req.Config, err))
+			return r, nil
+		}
+		r.Checks = append(r.Checks, component("configuration", "observed", req.Config, "decoded"))
+		r.tls(c.TLS, true)
+		// Reuse the selected application's request budget, not a new
+		// installation timeout or an assumed native server version.
+		// Observe each independent recovery client using the same
+		// existing configured budget; client absence does not block a
+		// selected database connection or the application.
+		for _, tool := range []struct{ name, path string }{{"pg_dump", req.PGDump}, {"pg_restore", ""}} {
+			clientCtx, cancelClient := context.WithTimeout(ctx, time.Duration(c.RequestTimeout))
+			r.postgresClient(clientCtx, tool.name, tool.path)
+			cancelClient()
+		}
+		probe, cancel := context.WithTimeout(ctx, time.Duration(c.RequestTimeout))
+		defer cancel()
+		db, err := controller.ObserveInstallationDatabase(probe, c.DSN, c.Epoch)
+		if err != nil {
+			d := diagnostic.Describe(err)
+			check := component("postgresql", "unknown", "", d.Class)
+			check.SQLState = d.SQLState
+			r.Checks = append(r.Checks, check)
+		} else {
+			r.Database = &db
+			state := "unknown"
+			if db.State == "matching_identity" || db.State == "no_non_system_relations_observed" {
+				state = "observed"
+			}
+			check := component("postgresql", state, "", db.State)
+			if db.State == "no_non_system_relations_observed" {
+				check.Action = "review_then_initialize_via_selected_application"
+			}
+			r.Checks = append(r.Checks, check)
+		}
+	case deployment.AgentRole:
+		var c agentConfig
+		if err := decodeConfig(bytes.NewReader(raw), &c); err != nil {
+			r.Checks = append(r.Checks, componentError("configuration", req.Config, err))
+			return r, nil
+		}
+		r.Checks = append(r.Checks, component("configuration", "observed", req.Config, "decoded"))
+		// The journal is intentionally not opened: even a SQLite read
+		// can need WAL/shm activity. Absence is valid for first install.
+		r.journal(c.Journal)
+		if c.ControllerURL != "" {
+			r.tls(c.TLS, false)
+			// The join file is only needed when enrollment has not yet
+			// completed; do not infer re-enrollment or a missing package.
+			r.file("join_file", c.JoinFile)
+			if v := &r.Checks[len(r.Checks)-1]; v.State == "missing" {
+				*v = component("join_file", "unknown", c.JoinFile, "needed_only_for_pending_enrollment")
+			}
+		}
+		if c.STL != nil {
+			r.executable("stl_binary", c.STL.Binary, "")
+			r.executable("stl_ip", c.STL.IP, "")
+		}
+		if c.LogicalAddressIP != "" {
+			r.executable("address_ip", c.LogicalAddressIP, "")
+		}
+		if c.RouteBindings {
+			ip := c.LogicalAddressIP
+			if c.STL != nil && c.STL.IP != "" {
+				ip = c.STL.IP
+			}
+			r.executable("route_ip", ip, "ip")
+		}
+		r.service("backhaul", c.Backhaul)
+		if c.FRP != nil {
+			r.service("frp_server", c.FRP.Server)
+			r.service("frp_client", c.FRP.Client)
+		}
+		if c.PathWorkload != nil {
+			r.executable("path_iperf3", c.PathWorkload.IPerf, "iperf3")
+			r.executable("path_ss", c.PathWorkload.SS, "ss")
+		}
+		registry, err := agentRegistry(c)
+		if err != nil {
+			r.Checks = append(r.Checks, componentError("configured_adapters", "", err))
+			return r, nil
+		}
+		if c.EffectTimeout <= 0 {
+			r.Checks = append(r.Checks, component("configured_adapters", "unknown", "", "effect_budget_not_observed"))
+			return r, nil
+		}
+		probe, cancel := context.WithTimeout(ctx, time.Duration(c.EffectTimeout))
+		defer cancel()
+		r.Adapters, err = registry.ObserveCapabilities(probe)
+		for i := range r.Adapters {
+			for j := range r.Adapters[i].Checks {
+				r.Adapters[i].Checks[j].Detail = ""
+			}
+		}
+		if err != nil {
+			r.Checks = append(r.Checks, componentError("configured_adapters", "", err))
+		} else {
+			r.Checks = append(r.Checks, component("configured_adapters", "observed", "", "configured_only"))
+		}
+	default:
+		return r, lifecycleArgument("select one application role")
+	}
+	return r, nil
+}

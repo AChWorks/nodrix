@@ -490,7 +490,27 @@ required configuration, account, database and prerequisites independently.
   ownership or locks, and without contacting download sources. A selected
   existing local executable is observed, not implicitly trusted. An
   unresolved metadata identity, unqualified configuration or missing
-  prerequisite is not verified compatibility. Preparation acquires/reuses
+  prerequisite is not verified compatibility. The private
+  `prerequisites` result separately reports the actual selected OS account
+  and native clients, then the exact configuration under the selected
+  application account (using the existing local account binding if it
+  differs from the installer). It checks only configured Agent adapters
+  through the existing native capability observers, selected executable
+  and template paths, and selected TLS material where applicable. It
+  observes an existing journal without opening or initializing it. A
+  local-only Agent requires no Controller or engine. For a Controller it
+  reuses the configured request budget, actual selected database connection,
+  read-only recovery catalog snapshot and native client version queries;
+  it does not open the migrating Store. Matching database identity or no
+  observed non-system relations is advisory, not writer readiness or an
+  emptiness/ownership guarantee. Candidate reusable, missing at the
+  selected location, uninitialized, and unknown are distinct; unavailable
+  permissions, a mismatched identity, or failed discovery do not imply
+  that a package must be installed. No prerequisite, credential or
+  account is created, replaced or upgraded by discovery; no DSN,
+  certificate/key bytes or raw native output is emitted. The account
+  probe does not reproduce the effective systemd sandbox or environment;
+  installed readiness remains separately verified. Preparation acquires/reuses
   only the selected exact artifact, reobserves configuration and native
   occupancy, and installs or explicitly adopts only the selected fragment.
   Reuse verified retained bytes and existing ownership generation; a
