@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Prepare private release-candidate evidence; never publish or install."""
 import argparse
+import base64
 import hashlib
 import io
 import json
@@ -85,6 +86,17 @@ def collect_notices(out, deps, packages, goroot):
     return entries
 
 
+def proxy_escape(value):
+    return "".join("!" + c.lower() if "A" <= c <= "Z" else c for c in value)
+
+
+def go_mod_hash(path):
+    # Go's dirhash.Hash1 for the single member named go.mod.
+    raw_hash = hashlib.sha256(path.read_bytes()).hexdigest()
+    return "h1:" + base64.b64encode(hashlib.sha256(
+        (raw_hash + "  go.mod\n").encode()).digest()).decode()
+
+
 def collect_module_source(out, deps, modcache):
     """Retain exact public Go module archives, not the developer's cache.
 
@@ -98,6 +110,7 @@ def collect_module_source(out, deps, modcache):
     source_root = (modcache / "cache" / "download").resolve()
     modules = list(json_stream(run("go", "mod", "download", "-json")))
     inventory = []
+    graph_metadata = []
     seen = set()
     with tarfile.open(out / "module-source.tar.gz", "w:gz") as tar:
         for m in sorted(modules, key=lambda m: (m["Path"], m["Version"])):
@@ -132,13 +145,39 @@ def collect_module_source(out, deps, modcache):
         sources = {(m["path"], m["version"]): m["sum"] for m in inventory}
         if not all(sources.get((path, m["Version"])) == m.get("Sum") for path, m in deps.items()):
             raise RuntimeError("linked module source coverage incomplete")
-        raw = (json.dumps({"schema": 1, "modules": inventory}, indent=2) + "\n").encode()
+        # Graph verification can require older dependency go.mod files even
+        # though their source ZIPs are not selected for the build. Include
+        # only the committed checksum-bound metadata, not their source ZIPs.
+        for (path, mod_version), digest in sorted(sums.items()):
+            if not mod_version.endswith("/go.mod"):
+                continue
+            version = mod_version.removesuffix("/go.mod")
+            if (path, version) in seen:
+                continue
+            relative = Path(proxy_escape(path)) / "@v" / (proxy_escape(version) + ".mod")
+            selected = source_root / relative
+            if (selected.is_symlink() or not selected.is_file() or
+                    not selected.resolve().is_relative_to(source_root) or
+                    go_mod_hash(selected) != digest):
+                raise RuntimeError("unavailable checksum-bound graph metadata: " + path + "@" + version)
+            member = "proxy/" + relative.as_posix()
+            expected = identity(selected)
+            ti = tarfile.TarInfo(member)
+            ti.size = expected["bytes"]
+            ti.mode = 0o644
+            with selected.open("rb") as f:
+                tar.addfile(ti, f)
+            graph_metadata.append({"path": path, "version": version,
+                                   "go_mod_sum": digest, "file": member,
+                                   "identity": expected})
+        raw = (json.dumps({"schema": 2, "modules": inventory, "graph_metadata": graph_metadata}, indent=2) + "\n").encode()
         ti = tarfile.TarInfo("module-source.json")
         ti.size = len(raw)
         ti.mode = 0o644
         tar.addfile(ti, io.BytesIO(raw))
-    return {"artifact": "module-source.tar.gz", "format": "go-file-proxy-v1",
-            "modules": len(inventory), "linked_modules": len(deps)}
+    return {"artifact": "module-source.tar.gz", "format": "go-file-proxy-v2",
+            "modules": len(inventory), "linked_modules": len(deps),
+            "graph_metadata": len(graph_metadata)}
 
 
 def main():

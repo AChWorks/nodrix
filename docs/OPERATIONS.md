@@ -1289,7 +1289,8 @@ Vazirmatn font). The linked module identities are checked against Go
 build information, not inferred from all entries in `go.sum`.
 `module-source.tar.gz` contains the exact public module proxy responses
 (`.info`, `.mod`, `.zip`) selected by Go, with an inventory of versions,
-committed module checksums and member hashes. It excludes unrelated
+committed module checksums and member hashes, plus the checksum-bound
+`go.mod` metadata needed for dependency-graph verification. It excludes unrelated
 module caches, credentials and the Go toolchain. The selected module
 sources are separate from the executable used for native installation.
 

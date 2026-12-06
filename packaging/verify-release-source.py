@@ -6,6 +6,7 @@ or publication. The selected compatible Go toolchain and native compiler
 (if used by the original build) are prerequisites, not bundled artifacts.
 """
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -62,7 +63,7 @@ def main():
         require(PurePosixPath(name).name == name and identity(root / name) == expected,
                 "candidate member identity mismatch: " + name)
     source = manifest["module_source"]
-    require(source["format"] == "go-file-proxy-v1" and
+    require(source["format"] == "go-file-proxy-v2" and
             source["artifact"] == "module-source.tar.gz", "unsupported module source evidence")
     info = read_json(root / "build-info.json")
     binary = root / manifest["asset"]
@@ -79,7 +80,8 @@ def main():
         unpack(root / "source.tar.gz", work)
         archive = unpack(root / source["artifact"], work / "modules")
         inventory = read_json(work / "modules" / "module-source.json")
-        require(inventory["schema"] == 1 and len(inventory["modules"]) == source["modules"],
+        require(inventory["schema"] == 2 and len(inventory["modules"]) == source["modules"] and
+                len(inventory["graph_metadata"]) == source["graph_metadata"],
                 "module source inventory mismatch")
         sums = {(path, version): digest for path, version, digest in
                 (line.split() for line in (work / "nodrix" / "go.sum").read_text().splitlines())}
@@ -98,6 +100,23 @@ def main():
                 require(name in archive and name.startswith("proxy/") and name not in files and
                         identity(work / "modules" / name) == expected, "module proxy member differs")
                 files.add(name)
+        metadata = set(covered)
+        for mod in inventory["graph_metadata"]:
+            key = mod["path"], mod["version"]
+            name = mod["file"]
+            require(key not in metadata and sums.get((key[0], key[1] + "/go.mod")) == mod["go_mod_sum"],
+                    "graph metadata checksum differs from committed source")
+            require(name in archive and name.startswith("proxy/") and name not in files and
+                    name.endswith(".mod") and identity(work / "modules" / name) == mod["identity"],
+                    "graph metadata member differs")
+            raw_hash = hashlib.sha256((work / "modules" / name).read_bytes()).hexdigest()
+            digest = "h1:" + base64.b64encode(hashlib.sha256(
+                (raw_hash + "  go.mod\n").encode()).digest()).decode()
+            require(digest == mod["go_mod_sum"], "graph metadata Go checksum differs")
+            metadata.add(key)
+            files.add(name)
+        require(metadata == {(p, v.removesuffix("/go.mod")) for p, v in sums if v.endswith("/go.mod")},
+                "incomplete committed graph metadata")
         require(files == archive, "unlisted module source content")
         linked = {(m["Path"], m["Version"]): m["Sum"] for m in info.get("Deps", [])}
         require(len(linked) == source["linked_modules"] and
@@ -117,6 +136,7 @@ def main():
                 env[key] = settings[key]
         rebuilt = work / "rebuilt"
         cwd = work / "nodrix"
+        subprocess.check_call([go, "mod", "verify"], cwd=cwd, env=env)
         subprocess.check_call([go, "build", "-mod=readonly", "-trimpath", "-buildvcs=false",
                                "-o", rebuilt, "./cmd/nodrix"], cwd=cwd, env=env)
         subprocess.check_call([go, "mod", "verify"], cwd=cwd, env=env)
@@ -127,7 +147,7 @@ def main():
         # The archive has no .git, so VCS stamping is intentionally absent.
         # This proves source build closure, not bit-for-bit reproducibility.
         print("OFFLINE_RELEASE_SOURCE_REBUILD_PASS", "modules=" + str(len(covered)),
-              "linked=" + str(len(linked)), "rebuilt_sha256=" + identity(rebuilt)["sha256"],
+              "linked=" + str(len(linked)), "graph_metadata=" + str(len(metadata)), "rebuilt_sha256=" + identity(rebuilt)["sha256"],
               flush=True)
 
 
