@@ -115,8 +115,6 @@ def main():
             require(digest == mod["go_mod_sum"], "graph metadata Go checksum differs")
             metadata.add(key)
             files.add(name)
-        require(metadata == {(p, v.removesuffix("/go.mod")) for p, v in sums if v.endswith("/go.mod")},
-                "incomplete committed graph metadata")
         require(files == archive, "unlisted module source content")
         linked = {(m["Path"], m["Version"]): m["Sum"] for m in info.get("Deps", [])}
         require(len(linked) == source["linked_modules"] and
@@ -136,10 +134,15 @@ def main():
                 env[key] = settings[key]
         rebuilt = work / "rebuilt"
         cwd = work / "nodrix"
+        original_mod = (cwd / "go.mod").read_bytes()
+        original_sum = (cwd / "go.sum").read_bytes()
         subprocess.check_call([go, "mod", "verify"], cwd=cwd, env=env)
         subprocess.check_call([go, "build", "-mod=readonly", "-trimpath", "-buildvcs=false",
                                "-o", rebuilt, "./cmd/nodrix"], cwd=cwd, env=env)
         subprocess.check_call([go, "mod", "verify"], cwd=cwd, env=env)
+        require((cwd / "go.mod").read_bytes() == original_mod and
+                (cwd / "go.sum").read_bytes() == original_sum,
+                "offline rebuild changed committed module declarations")
         actual = json.loads(subprocess.check_output([go, "version", "-m", "-json", rebuilt], text=True))
         require(actual["GoVersion"] == info["GoVersion"] and actual["Path"] == info["Path"] and
                 actual["Main"] == info["Main"] and actual.get("Deps", []) == info.get("Deps", []),

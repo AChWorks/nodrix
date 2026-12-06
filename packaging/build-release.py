@@ -109,6 +109,8 @@ def collect_module_source(out, deps, modcache):
             (line.split() for line in Path("go.sum").read_text().splitlines())}
     source_root = (modcache / "cache" / "download").resolve()
     modules = list(json_stream(run("go", "mod", "download", "-json")))
+    # Populate the verification graph even on a fresh developer cache.
+    subprocess.check_call(["go", "mod", "verify"])
     inventory = []
     graph_metadata = []
     seen = set()
@@ -147,7 +149,8 @@ def collect_module_source(out, deps, modcache):
             raise RuntimeError("linked module source coverage incomplete")
         # Graph verification can require older dependency go.mod files even
         # though their source ZIPs are not selected for the build. Include
-        # only the committed checksum-bound metadata, not their source ZIPs.
+        # the available committed checksum-bound metadata, not their
+        # source ZIPs. The fresh-cache verifier establishes closure.
         for (path, mod_version), digest in sorted(sums.items()):
             if not mod_version.endswith("/go.mod"):
                 continue
@@ -156,6 +159,10 @@ def collect_module_source(out, deps, modcache):
                 continue
             relative = Path(proxy_escape(path)) / "@v" / (proxy_escape(version) + ".mod")
             selected = source_root / relative
+            # go.sum may retain versions whose metadata is not needed
+            # for this graph. Do not require unrelated cache history.
+            if not selected.exists():
+                continue
             if (selected.is_symlink() or not selected.is_file() or
                     not selected.resolve().is_relative_to(source_root) or
                     go_mod_hash(selected) != digest):
