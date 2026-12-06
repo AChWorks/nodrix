@@ -43,6 +43,12 @@ type DoctorReport struct {
 }
 
 func (s *Store) ReadDoctor(ctx context.Context, q DoctorQuery) (DoctorReport, error) {
+	return s.readDoctor(ctx, q, nil)
+}
+
+// A delegated historical receipt selection must use the same retained
+// command as the native history reader, not a second lookup.
+func (s *Store) readDoctor(ctx context.Context, q DoctorQuery, allowHistory func(protocol.Command) bool) (DoctorReport, error) {
 	var out DoctorReport
 	if q.Selection.Epoch == "" || q.Selection.Epoch != s.epoch || q.Selection.WriterGeneration != s.writerGeneration {
 		return out, diagnostic.Known("doctor.selection", "conflict", ErrConflict)
@@ -151,7 +157,7 @@ func (s *Store) ReadDoctor(ctx context.Context, q DoctorQuery) (DoctorReport, er
 		out.Probes = ProbePage{Epoch: s.epoch, Items: []ProbeReport{}}
 	}
 	if q.DiagnosisOperationID != "" {
-		history, err := s.readLinkDiagnosisHistory(ctx, q.DiagnosisOperationID, e, p)
+		history, err := s.readLinkDiagnosisHistory(ctx, q.DiagnosisOperationID, e, p, allowHistory)
 		if err != nil {
 			return DoctorReport{}, err
 		}

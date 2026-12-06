@@ -222,6 +222,7 @@ func TestNativeDelegatedAccess(t *testing.T) {
 		{"operation_preview", "node-a", "address:delegated", "ensure"}, {"operation_submit", "node-a", "address:delegated", "ensure"},
 		{"operation_preview", "node-a", "route:route-a", "ensure"},
 		{"path_submit", "node-a", "*", ""},
+		{"diagnosis", "node-a", "stl:lnk_11111111111111111111111111111111", ""},
 		{"recovery_catalogs", "*", recoveryCatalogResource(ca), ""},
 		{"recovery_catalog", "*", recoveryCatalogResource(ca), ""},
 		{"recovery_backup", "*", recoveryCatalogResource(ca), ""},
@@ -361,6 +362,44 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	if j.Command.Actor != "api-client:client-a" || j.Command.Fingerprint() != prepared.Fingerprint() {
 		t.Fatal("typed submission changed actor or identity")
 	}
+	// Doctor may read only historical operations within the caller's
+	// existing diagnosis scope. A foreign ID and absent ID are identical;
+	// preserve exact authorized history and native owner diagnostics.
+	link := protocol.Resource{Engine: "stl", Instance: "lnk_11111111111111111111111111111111", Link: &protocol.Link{
+		Backend: "gre", UnderlayLocal: "192.0.2.1", UnderlayPeer: "192.0.2.2", Local: "10.0.0.1/30", Peer: "10.0.0.2/30",
+	}}
+	must(s.Enqueue(ctx, protocol.Command{ID: "doctor-setup", Node: "node-a", Resource: link, Action: "ensure"}, "fixture-owner"))
+	poll, err := s.Poll(ctx, "node-a", protocol.PollRequest{Version: protocol.Version, Node: "node-a", Epoch: s.epoch, WriterGeneration: s.writerGeneration, ConfiguredAdapters: []string{"stl", "address"}})
+	must(err)
+	var setup protocol.Command
+	for _, c := range poll.Commands {
+		if c.ID == "doctor-setup" {
+			setup = c
+		}
+	}
+	if setup.ID == "" {
+		t.Fatal("missing synthetic setup command")
+	}
+	receipt := protocol.NewReceipt(setup, "verified", "fixture readback")
+	receipt.Observed = "present"
+	must(s.AcceptReceipt(ctx, "node-a", receipt))
+	must(s.Enqueue(ctx, protocol.Command{ID: "doctor-measure", Node: "node-a", Resource: link, Action: "measure"}, "fixture-owner"))
+	doctor := DoctorQuery{Selection: InspectSelection{Node: "node-a", Resource: link.Key(), Source: "central", OperationID: setup.ID, Fence: setup.Fence, Epoch: s.epoch, WriterGeneration: s.writerGeneration}}
+	history := func(token, id, state string) {
+		t.Helper()
+		q := doctor
+		q.DiagnosisOperationID = id
+		var report DoctorReport
+		must(json.Unmarshal(call(token, "diagnosis", q, 200), &report))
+		if report.NativeDiagnosis == nil || report.NativeDiagnosis.State != state || report.NativeDiagnosis.Attempt != nil {
+			t.Fatalf("diagnosis history scope: wanted %s, got %+v", state, report.NativeDiagnosis)
+		}
+	}
+	history(tokenA, "doctor-measure", "queued")
+	history(tokenA, "doctor-setup", "scope_unqualified")
+	history(tokenA, "node-b-two", "not_retained")
+	history(tokenA, "missing-doctor-history", "not_retained")
+	history(tokenB, "node-b-two", "scope_unqualified")
 	// Actual SDK client over TLS, including discovery and structured result.
 	mcpClient := mcp.NewClient(&mcp.Implementation{Name: "fixture-client", Version: "1"}, nil)
 	mc := &http.Client{Transport: accessTestTransport{client.Transport, tokenA}}
@@ -387,6 +426,15 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	if !result.IsError {
 		t.Fatal("MCP did not apply scope")
 	}
+	doctor.DiagnosisOperationID = "node-b-two"
+	result, err = session.CallTool(ctx, &mcp.CallToolParams{Name: "diagnosis", Arguments: doctor})
+	must(err)
+	structured, err = json.Marshal(result.StructuredContent)
+	must(err)
+	if result.IsError || !bytes.Contains(structured, []byte(`"State":"not_retained"`)) {
+		t.Fatal("MCP foreign diagnosis history disclosed", string(structured))
+	}
+	t.Log("DELEGATED_DOCTOR_HISTORY_PASS exact authorized history, owner mismatch, absent/foreign indistinguishable and MCP parity")
 	result, err = session.CallTool(ctx, &mcp.CallToolParams{Name: "recovery_backup", Arguments: recoverySelection{Catalog: ca, ID: first.ID}})
 	must(err)
 	if result.IsError {

@@ -24,7 +24,7 @@ type LinkDiagnosisHistory struct {
 	Source          evidence.SourceFreshness
 }
 
-func (s *Store) readLinkDiagnosisHistory(ctx context.Context, id string, e evidence.RuntimeExpectation, policy DiscoveryPolicy) (LinkDiagnosisHistory, error) {
+func (s *Store) readLinkDiagnosisHistory(ctx context.Context, id string, e evidence.RuntimeExpectation, policy DiscoveryPolicy, allowHistory func(protocol.Command) bool) (LinkDiagnosisHistory, error) {
 	out := LinkDiagnosisHistory{OperationID: id, State: "not_retained", Source: evidence.SourceFreshness{State: "unknown", Reason: "source_receipt_clock_unverified", MaxAge: policy.SourceMaxAge}}
 	if !protocol.ValidID(id) {
 		return out, diagnostic.Known("doctor.measurement_id", "validation", errors.New("valid diagnosis operation identity required"))
@@ -45,6 +45,12 @@ func (s *Store) readLinkDiagnosisHistory(ctx context.Context, id string, e evide
 	}
 	if err != nil {
 		return out, diagnostic.Wrap("doctor.measurement_read", err)
+	}
+	// An operation ID supplied to Doctor is a historical selection,
+	// not permission to distinguish foreign retained jobs from absence.
+	// Preserve ordinary owner history and authorized mismatch diagnostics.
+	if allowHistory != nil && !allowHistory(command) {
+		return out, nil
 	}
 	spec, err := json.Marshal(command.Resource)
 	if err != nil {

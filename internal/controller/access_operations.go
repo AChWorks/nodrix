@@ -469,7 +469,9 @@ func (s *Store) accessOperations(source AccessCatalogSource) (accessRegistry, er
 				return DoctorReport{}, e
 			}
 		}
-		r, e := s.ReadDoctor(ctx, v)
+		r, e := s.readDoctor(ctx, v, func(c protocol.Command) bool {
+			return p.command("diagnosis", c, false) == nil
+		})
 		if e != nil {
 			return DoctorReport{}, e
 		}

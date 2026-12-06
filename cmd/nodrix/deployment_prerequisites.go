@@ -207,6 +207,27 @@ func (r *installationComponents) service(prefix string, c *nativeServiceConfig) 
 		r.executable(prefix+"_instance_"+k+"_binary", v.Binary, "")
 		r.file(prefix+"_instance_"+k+"_template", v.Template)
 	}
+	// Migration choices use the existing opaque selection identity and
+	// remain optional. Observe configured artifacts, not a running instance.
+	seen := make(map[string]bool)
+	invalid := false
+	for _, v := range c.MigrationTargets {
+		id := v.ID()
+		if id == "" {
+			invalid = true
+			continue
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		name := prefix + "_migration_" + id
+		r.executable(name+"_binary", v.Binary, "")
+		r.file(name+"_template", v.Template)
+	}
+	if invalid {
+		r.Checks = append(r.Checks, component(prefix+"_migration_selection", "unknown", "", "invalid_native_artifact_selection"))
+	}
 }
 
 func (r *installationComponents) journal(path string) {
@@ -232,6 +253,28 @@ func (r *installationComponents) tls(c tlsFiles, server bool) {
 		r.Checks = append(r.Checks, component("tls_material", "unknown", "", diagnostic.Describe(err).Class))
 	} else {
 		r.Checks = append(r.Checks, component("tls_material", "observed", "", "selected_pair_and_ca_loaded"))
+	}
+}
+
+// The optional delegated machine listener has its own TLS pair, not the
+// Agent mTLS trust root. Observe only an enabled selection and never bind.
+func (r *installationComponents) remoteAccess(c *remoteAccessConfig) {
+	if c == nil || !c.Enabled {
+		return
+	}
+	first := len(r.Checks)
+	r.file("remote_access_certificate", c.Cert)
+	r.file("remote_access_private_key", c.Key)
+	for i := first; i < len(r.Checks); i++ {
+		if r.Checks[i].State != "present" {
+			r.Checks = append(r.Checks, component("remote_access_tls_material", "unknown", "", "selected_regular_inputs_not_observed"))
+			return
+		}
+	}
+	if _, err := loadRemoteAccessTLS(*c); err != nil {
+		r.Checks = append(r.Checks, component("remote_access_tls_material", "unknown", "", diagnostic.Describe(err).Class))
+	} else {
+		r.Checks = append(r.Checks, component("remote_access_tls_material", "observed", "", "selected_pair_loaded"))
 	}
 }
 
@@ -380,6 +423,7 @@ func inspectInstallationApplication(ctx context.Context, req installationProbeRe
 		}
 		r.Checks = append(r.Checks, component("configuration", "observed", req.Config, "decoded"))
 		r.tls(c.TLS, true)
+		r.remoteAccess(c.RemoteAccess)
 		// Reuse the selected application's request budget, not a new
 		// installation timeout or an assumed native server version.
 		// Observe each independent recovery client using the same

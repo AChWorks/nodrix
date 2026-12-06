@@ -15,6 +15,8 @@ import (
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/deployment"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/engine"
+	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -445,5 +447,112 @@ func TestInstallationAccountProbeCannotElevate(t *testing.T) {
 	err := runInstallationAccountPrerequisiteProbe(context.Background(), bytes.NewReader([]byte(`{"UID":0,"GID":0}`)), &out)
 	if !errors.Is(err, os.ErrPermission) || out.Len() != 0 {
 		t.Fatal("unprivileged child selected an elevated account", err)
+	}
+}
+
+// The optional machine listener is a different TLS identity from Agent
+// management. Its material must be observed without opening a listener.
+func TestInstallationPrerequisiteRemoteAccessTLS(t *testing.T) {
+	f := newInstallFixture(t)
+	ctx := context.Background()
+	trust, err := prepareControllerTrust(ctx, trustFixturePlan(filepath.Join(f.dir, "machine-trust")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := remoteAccessConfig{Enabled: true, Listen: "127.0.0.1:0", Cert: trust.TLS.Cert, Key: trust.TLS.Key}
+	missing := good
+	missing.Key = filepath.Join(f.dir, "missing-machine-key")
+	mismatch := good
+	mismatch.Key = trust.ClientIssuerKey
+	relative := good
+	relative.Cert = "not-absolute.pem"
+	disabled := good
+	disabled.Enabled = false
+	disabled.Key = missing.Key
+	for _, tc := range []struct {
+		name   string
+		access *remoteAccessConfig
+		state  string
+	}{
+		{"omitted", nil, ""},
+		{"disabled", &disabled, ""},
+		{"valid", &good, "observed"},
+		{"missing", &missing, "unknown"},
+		{"mismatch", &mismatch, "unknown"},
+		{"invalid_selection", &relative, "unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := json.Marshal(map[string]any{
+				"dsn":   "postgres://user@127.0.0.1:not-a-port/db",
+				"epoch": "fixture-epoch", "socket": filepath.Join(f.dir, "controller.sock"),
+				"request_bytes": 100000, "request_timeout": "1s",
+				"tls": trust.TLS, "remote_access": tc.access,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.write(f.config, raw, 0600)
+			got, err := inspectInstallationApplication(ctx, installationProbeRequest{Role: deployment.ControllerRole, Config: f.config, Configuration: installIdentity(raw), UID: uint32(os.Geteuid()), GID: uint32(os.Getegid())})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if findInstallCheck(t, got.Checks, "tls_material").State != "observed" {
+				t.Fatal("independent management trust affected", got.Checks)
+			}
+			if tc.state == "" {
+				for _, check := range got.Checks {
+					if strings.HasPrefix(check.Name, "remote_access_") {
+						t.Fatal("disabled or absent optional listener imposed a prerequisite", check)
+					}
+				}
+				return
+			}
+			check := findInstallCheck(t, got.Checks, "remote_access_tls_material")
+			if check.State != tc.state {
+				t.Fatal(check)
+			}
+			if tc.name == "missing" && findInstallCheck(t, got.Checks, "remote_access_private_key").State != "missing" {
+				t.Fatal("missing key lost")
+			}
+		})
+	}
+}
+
+// Optional migration choices remain optional, but their exact executable
+// and template are discoverable like default and per-instance selections.
+func TestInstallationPrerequisiteNativeMigrationTargets(t *testing.T) {
+	f := newInstallFixture(t)
+	path, err := exec.LookPath("sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := filepath.Join(f.dir, "native-target.service")
+	f.write(template, []byte("synthetic template"), 0600)
+	digest := protocol.Digest([]byte("fixture"))
+	present := engine.NativeArtifactSelection{Binary: path, Digest: digest, Template: template, TemplateDigest: digest}
+	missing := present
+	missing.Binary = filepath.Join(f.dir, "missing-native-binary")
+	missing.Template = filepath.Join(f.dir, "missing-native-template")
+	var r installationComponents
+	r.service("backhaul", &nativeServiceConfig{MigrationTargets: []engine.NativeArtifactSelection{present, missing, present}})
+	for _, tc := range []struct {
+		target engine.NativeArtifactSelection
+		state  string
+	}{{present, "present"}, {missing, "missing"}} {
+		prefix := "backhaul_migration_" + tc.target.ID()
+		b := findInstallCheck(t, r.Checks, prefix+"_binary")
+		u := findInstallCheck(t, r.Checks, prefix+"_template")
+		if b.State != tc.state || u.State != tc.state || b.ExecutableLookup != tc.target.Binary {
+			t.Fatal("migration prerequisite observation differs", b, u)
+		}
+		count := 0
+		for _, c := range r.Checks {
+			if c.Name == b.Name {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatal("duplicated selection", count)
+		}
 	}
 }

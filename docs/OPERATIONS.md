@@ -1013,7 +1013,11 @@ required configuration, account, database and prerequisites independently.
   application account (using the existing local account binding if it
   differs from the installer). It checks only configured Agent adapters
   through the existing native capability observers, selected executable
-  and template paths, and selected TLS material where applicable. When
+  and template paths (including configured native migration choices), and
+  selected TLS material where applicable. An enabled delegated HTTPS
+  listener's certificate/key pair is observed independently of management
+  mTLS; neither loading a pair nor discovering a migration target proves
+  listener readiness, client trust, artifact compatibility or running state. When
   the native dpkg database can be queried, selected resolved executable
   paths can carry advisory package name/version/architecture/status.
   Ownership is a database listing, not executable integrity, compatible
@@ -2042,7 +2046,10 @@ typed operation preview/submit/inspection, path preview/submission/status/
 ranking, route transitions, node enrollment and remote Agent update,
 incident/delivery metadata and Controller storage inspection. Global list
 operations require grants over the scope they return; selected exact reads
-perform narrower checks. The authoritative operation names and schema are
+perform narrower checks. Doctor's optional historical operation selection
+returns no retained history for an ID outside the client's diagnosis scope,
+just as for an absent ID; authorized records retain native mismatch evidence.
+The authoritative operation names and schema are
 the live catalog. Recovery metadata operations `recovery_catalogs`,
 `recovery_catalog` and `recovery_backup` use the currently configured
 backup catalog selections; grants use `backup_catalog:<catalog-id>` as

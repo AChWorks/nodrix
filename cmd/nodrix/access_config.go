@@ -23,13 +23,23 @@ type remoteAccessConfig struct {
 	Key     string `json:"key"`
 }
 
-func openRemoteAccess(c remoteAccessConfig, s *controller.Store, timeout time.Duration, requestBytes int64, source controller.AccessCatalogSource) (running, error) {
+// The read-only installer and the native listener share the selected
+// TLS material validation; loading the pair is not a bind or client trust proof.
+func loadRemoteAccessTLS(c remoteAccessConfig) (tls.Certificate, error) {
 	if !c.Enabled || c.Listen == "" || !filepath.IsAbs(c.Cert) || !filepath.IsAbs(c.Key) {
-		return running{}, diagnostic.Known("access.listener", "configuration", errors.New("select an enabled HTTPS address and absolute certificate/key paths"))
+		return tls.Certificate{}, diagnostic.Known("access.listener", "configuration", errors.New("select an enabled HTTPS address and absolute certificate/key paths"))
 	}
 	pair, err := tls.LoadX509KeyPair(c.Cert, c.Key)
 	if err != nil {
-		return running{}, diagnostic.Wrap("access.tls", err)
+		return tls.Certificate{}, diagnostic.Wrap("access.tls", err)
+	}
+	return pair, nil
+}
+
+func openRemoteAccess(c remoteAccessConfig, s *controller.Store, timeout time.Duration, requestBytes int64, source controller.AccessCatalogSource) (running, error) {
+	pair, err := loadRemoteAccessTLS(c)
+	if err != nil {
+		return running{}, err
 	}
 	h, err := s.AccessHTTP(timeout, requestBytes, source)
 	if err != nil {
