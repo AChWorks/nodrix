@@ -2,6 +2,7 @@
 """Prepare private release-candidate evidence; never publish or install."""
 import argparse
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -84,6 +85,62 @@ def collect_notices(out, deps, packages, goroot):
     return entries
 
 
+def collect_module_source(out, deps, modcache):
+    """Retain exact public Go module archives, not the developer's cache.
+
+    The regular Go file-proxy layout can populate an empty module cache.
+    Include the selected module graph's direct requirements as resolved by
+    Go, without downloading or copying unrelated cached modules, credentials,
+    sumdb state, VCS checkouts or the toolchain.
+    """
+    sums = {(path, version): digest for path, version, digest in
+            (line.split() for line in Path("go.sum").read_text().splitlines())}
+    source_root = (modcache / "cache" / "download").resolve()
+    modules = list(json_stream(run("go", "mod", "download", "-json")))
+    inventory = []
+    seen = set()
+    with tarfile.open(out / "module-source.tar.gz", "w:gz") as tar:
+        for m in sorted(modules, key=lambda m: (m["Path"], m["Version"])):
+            path, version = m["Path"], m["Version"]
+            key = (path, version)
+            if (m.get("Error") or m.get("Replace") or key in seen or
+                    not m.get("Sum") or not m.get("GoModSum") or
+                    sums.get(key) != m["Sum"] or
+                    sums.get((path, version + "/go.mod")) != m["GoModSum"]):
+                raise RuntimeError("module source does not bind committed sums: " + path)
+            seen.add(key)
+            files = {}
+            for field, suffix in (("Info", ".info"), ("GoMod", ".mod"), ("Zip", ".zip")):
+                selected = Path(m[field])
+                if (selected.is_symlink() or not selected.is_file() or
+                        not selected.resolve().is_relative_to(source_root) or
+                        selected.name != version + suffix or selected.parent.name != "@v"):
+                    raise RuntimeError("invalid Go module source locator: " + path)
+                member = "proxy/" + selected.resolve().relative_to(source_root).as_posix()
+                if not member.startswith("proxy/") or member in files:
+                    raise RuntimeError("invalid module source identity")
+                files[member] = identity(selected)
+                # Normalize metadata; the payload is the selected Go
+                # proxy response, not any mutable owner-specific metadata.
+                ti = tarfile.TarInfo(member)
+                ti.size = files[member]["bytes"]
+                ti.mode = 0o644
+                with selected.open("rb") as f:
+                    tar.addfile(ti, f)
+            inventory.append({"path": path, "version": version, "sum": m["Sum"],
+                              "go_mod_sum": m["GoModSum"], "files": files})
+        sources = {(m["path"], m["version"]): m["sum"] for m in inventory}
+        if not all(sources.get((path, m["Version"])) == m.get("Sum") for path, m in deps.items()):
+            raise RuntimeError("linked module source coverage incomplete")
+        raw = (json.dumps({"schema": 1, "modules": inventory}, indent=2) + "\n").encode()
+        ti = tarfile.TarInfo("module-source.json")
+        ti.size = len(raw)
+        ti.mode = 0o644
+        tar.addfile(ti, io.BytesIO(raw))
+    return {"artifact": "module-source.tar.gz", "format": "go-file-proxy-v1",
+            "modules": len(inventory), "linked_modules": len(deps)}
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--version", required=True, help="intended release tag, not a published release")
@@ -99,7 +156,7 @@ def main():
     tree = run("git", "rev-parse", "HEAD^{tree}").strip()
     if run("git", "status", "--porcelain"):
         p.error("build evidence requires an exact clean checkout")
-    env = json.loads(run("go", "env", "-json", "GOOS", "GOARCH", "GOROOT"))
+    env = json.loads(run("go", "env", "-json", "GOOS", "GOARCH", "GOROOT", "GOMODCACHE"))
     out.mkdir(mode=0o700)
     pending = out / "INCOMPLETE"
     pending.touch()
@@ -121,6 +178,7 @@ def main():
     if listed != {(m["Path"], m["Version"]) for m in deps.values()}:
         raise RuntimeError("linked module inventory differs from selected package graph")
     notices = collect_notices(out, deps, packages, Path(env["GOROOT"]))
+    module_source = collect_module_source(out, deps, Path(env["GOMODCACHE"]))
     raw = identity(binary)
     components = []
     for name, m in sorted(deps.items()):
@@ -150,7 +208,8 @@ def main():
         "release": {"component": "nodrix", "version": a.version, "os": env["GOOS"], "arch": env["GOARCH"],
                     "identity": raw},
         "artifacts": {f.name: identity(f) for f in sorted(out.iterdir()) if f != pending},
-        "license_evidence": "linked module notices collected; distribution and corresponding-source review pending"})
+        "module_source": module_source,
+        "license_evidence": "linked module notices and exact module source collected; distribution and corresponding-source review pending"})
     (out / "SHA256SUMS").write_text("".join(
         identity(f)["sha256"] + "  " + f.name + "\n" for f in sorted(out.iterdir()) if f != pending),
         encoding="utf-8")

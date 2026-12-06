@@ -1282,11 +1282,33 @@ python3 packaging/build-release.py --version <intended-tag> --channel preview --
 ```
 
 This prepares a raw executable for S2, an exact Git source archive,
-binary build information, a CycloneDX module-level SBOM, and the license
-and notice files found at the linked package/module source roots (including
-Go and the embedded Vazirmatn font). The actual linked module identities
-are checked against Go build information, not inferred from all entries in
-`go.sum`. The intended channel is not a claim of release publication,
+binary build information, a CycloneDX module-level SBOM, the selected
+Go module source archives, and the license and notice files found at the
+linked package/module source roots (including Go and the embedded
+Vazirmatn font). The linked module identities are checked against Go
+build information, not inferred from all entries in `go.sum`.
+`module-source.tar.gz` contains the exact public module proxy responses
+(`.info`, `.mod`, `.zip`) selected by Go, with an inventory of versions,
+committed module checksums and member hashes. It excludes unrelated
+module caches, credentials and the Go toolchain. The selected module
+sources are separate from the executable used for native installation.
+
+To verify the private candidate and demonstrate a source-only rebuild
+without fetching modules, use an already installed matching Go version:
+
+```sh
+python3 packaging/verify-release-source.py /absolute/new/candidate-dir --go "$(go env GOROOT)/bin/go"
+```
+
+The verifier uses a temporary empty module and build cache and only the
+packaged local file proxy, with committed `go.sum` checksums. It checks
+the rebuilt program/module identity, not binary equality (the Git archive
+has no VCS metadata). The compatible toolchain and compiler/system
+dependencies remain separate. This is build-input evidence, not an
+assertion that a complete air-gap runtime installer or legally sufficient
+corresponding-source distribution has been qualified.
+
+The intended channel is not a claim of release publication,
 supported platform qualification, signature, or final legal compliance.
 An incomplete output is marked `INCOMPLETE`; use a new directory for a
 fresh attempt. The manifest's `release` object can be used with the
