@@ -47,7 +47,17 @@ func prepareLocalUpdate(ctx context.Context, store deployment.VersionStore, inpu
 		acquired, err = store.InstallRelease(ctx, *input.Release, input.Sources, client)
 		out.Acquisition = &acquired
 	} else {
-		r, e := store.ResolveAndInstallRelease(ctx, *input.ReleaseInstall, client)
+		// The activation's explicit target is already an accepted identity.
+		// Bind it to metadata resolution before any asset acquisition, just
+		// as the direct release path does. Never mutate the caller's profile.
+		selection := *input.ReleaseInstall
+		if p.Target != (artifact.Identity{}) {
+			if selection.ExpectedIdentity != (artifact.Identity{}) && selection.ExpectedIdentity != p.Target {
+				return out, lifecycleArgument("activation target differs from selected metadata identity")
+			}
+			selection.ExpectedIdentity = p.Target
+		}
+		r, e := store.ResolveAndInstallRelease(ctx, selection, client)
 		out.Release = &r
 		err = e
 		if r.Acquisition != nil {

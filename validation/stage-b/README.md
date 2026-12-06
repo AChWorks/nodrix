@@ -90,6 +90,17 @@ The fixture copies the selected baseline into its private directory, checks the 
 
 **Verified artifact preparation and independent process lifecycle (R1).**
 
+For acceptance of the actual prepared release bytes instead of a new
+fixture build, use the existing process fixture with the independently
+accepted SHA256 and exact clean checkout from `packaging/build-release.py`.
+The fixture copies and verifies the selected candidate before executing
+it, and checks its clean embedded VCS revision against the checkout.
+For example, combine `--candidate-from "$CANDIDATE_NODRIX"
+--candidate-sha256 "$CANDIDATE_SHA256"` with the applicable process
+acceptance flags below. The package is still a private unpublished
+candidate; this does not establish public origin access or installed
+systemd qualification.
+
 The internal S2 source acquisition boundary is exercised by
 `go test -race -count=1 ./internal/deployment`. Real local HTTP/TLS origins
 simulate blocked international acquisition, reachable configured mirror,

@@ -218,7 +218,7 @@ def artifact_origin(payload, available):
             worker.join()
 
 
-def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, artifact_lifecycle=False, incompatible_rollback_only=False, enrollment_only=False, remote_update_only=False, migration_only=False):
+def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, artifact_lifecycle=False, incompatible_rollback_only=False, enrollment_only=False, remote_update_only=False, migration_only=False, candidate_from=None, candidate_sha256=None):
     root = life.root
 
     def checked_run(*args, **kw):
@@ -237,12 +237,32 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
         with path.open("rb") as f:
             return hashlib.file_digest(f, "sha256").hexdigest()
 
+    def prepare_candidate(destination):
+        if candidate_from is None:
+            checked_run("go", "build", "-o", str(destination), "./cmd/nodrix")
+            return
+        # The test must execute the exact selected packaged bytes, not a
+        # new build or the mutable source path. Check before any execution.
+        shutil.copyfile(candidate_from, destination)
+        destination.chmod(0o700)
+        actual = digest_file(destination)
+        if actual != candidate_sha256:
+            raise RuntimeError("selected candidate executable digest mismatch")
+        revision = checked_run("git", "rev-parse", "HEAD").decode().strip()
+        if checked_run("git", "status", "--porcelain"):
+            raise RuntimeError("packaged candidate qualification requires its clean fixture checkout")
+        info = checked_run("go", "version", "-m", "-json", str(destination))
+        metadata = {s["Key"]: s["Value"] for s in json.loads(info)["Settings"]}
+        if metadata.get("vcs.revision") != revision or metadata.get("vcs.modified") != "false":
+            raise RuntimeError("selected candidate executable differs from clean fixture revision")
+        print("PACKAGED_CANDIDATE_VERIFIED", revision, actual, destination.stat().st_size, flush=True)
+
     if artifact_lifecycle:
         artifact_tool = root / "deployment-artifact"
         checked_run("go", "build", "-o", str(artifact_tool),
                     "validation/stage-b/deployment-artifact.go")
         candidate = root / "candidate-build"
-        checked_run("go", "build", "-o", str(candidate), "./cmd/nodrix")
+        prepare_candidate(candidate)
         candidate_digest = digest_file(candidate)
 
         def stage(source, destination, expected, version):
@@ -288,7 +308,7 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
                 digest = hashlib.file_digest(f, "sha256").hexdigest()
             if digest != baseline_sha256:
                 raise RuntimeError("selected baseline executable digest mismatch")
-        checked_run("go", "build", "-o", str(binary), "./cmd/nodrix")
+        prepare_candidate(binary)
     if upgrade_from is not None:
         revisions = []
         for label, artifact in (("baseline", baseline), ("current", binary)):
@@ -2142,6 +2162,9 @@ def main():
     parser.add_argument("--upgrade-from", type=Path,
                         help="previously verified baseline executable for ordinary mixed-version process qualification")
     parser.add_argument("--baseline-sha256", help="independently verified SHA256 of the selected baseline")
+    parser.add_argument("--candidate-from", type=Path,
+                        help="selected packaged executable built from the fixture's exact source revision")
+    parser.add_argument("--candidate-sha256", help="independently verified SHA256 of the selected candidate")
     parser.add_argument("--path-only",action="store_true",help="qualify actual coordinated native workload processes in the private fixture")
     parser.add_argument("--artifact-lifecycle", action="store_true", help="qualify private artifact staging and independent compatible process update/rollback")
     parser.add_argument("--incompatible-rollback-only", action="store_true",
@@ -2167,6 +2190,13 @@ def main():
                 or len(args.baseline_sha256) != 64
                 or any(c not in "0123456789abcdef" for c in args.baseline_sha256)):
             parser.error("select an absolute regular baseline executable and its lowercase SHA256")
+    if (args.candidate_from is None) != (args.candidate_sha256 is None):
+        parser.error("--candidate-from and --candidate-sha256 must be supplied together")
+    if args.candidate_from is not None and (
+            not args.candidate_from.is_absolute() or not args.candidate_from.is_file()
+            or len(args.candidate_sha256) != 64
+            or any(c not in "0123456789abcdef" for c in args.candidate_sha256)):
+        parser.error("select an absolute regular candidate executable and its lowercase SHA256")
     if args.artifact_lifecycle and (args.upgrade_from is None or args.path_only):
         parser.error("--artifact-lifecycle needs an exact baseline and is separate from --path-only")
     life = Lifetime(None)
@@ -2176,7 +2206,7 @@ def main():
     try:
         print(f"FIXTURE_ROOT {life.root}", flush=True)
         life.check()
-        fixture(life, args.upgrade_from, args.baseline_sha256,args.path_only,args.artifact_lifecycle,args.incompatible_rollback_only,args.enrollment_only,args.remote_update_only,args.migration_only)
+        fixture(life, args.upgrade_from, args.baseline_sha256,args.path_only,args.artifact_lifecycle,args.incompatible_rollback_only,args.enrollment_only,args.remote_update_only,args.migration_only, candidate_from=args.candidate_from, candidate_sha256=args.candidate_sha256)
     except FixtureInterrupted as exc:
         print(str(exc), file=sys.stderr, flush=True)
     finally:

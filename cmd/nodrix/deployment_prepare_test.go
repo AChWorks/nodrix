@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/AChWorks/nodrix/internal/artifact"
@@ -130,6 +133,44 @@ esac
 	if _, err := store.ActivationStatus(ctx, "prepare"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("preview admitted operation", err)
 	}
+	// A locally selected activation target must bind the metadata identity
+	// before any artifact source is contacted or a different version cached.
+	other := []byte("different verified release payload")
+	otherID := artifact.Identity{Bytes: int64(len(other)), SHA256: protocol.Digest(other)}
+	var metadataCalls, assetCalls atomic.Int32
+	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/metadata":
+			metadataCalls.Add(1)
+			fmt.Fprintf(w, `{"tag_name":"tag","draft":false,"prerelease":false,"assets":[{"name":"asset","state":"uploaded","size":%d,"digest":"sha256:%s","browser_download_url":%q}]}`, otherID.Bytes, otherID.SHA256, "https://invalid.example/not-selected")
+		case "/asset":
+			assetCalls.Add(1)
+			_, _ = w.Write(other)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mirror.Close()
+	conflict := p
+	conflict.Activation = first.Plan
+	selection := *p.ReleaseInstall
+	selection.MetadataSources = []deployment.ArtifactSource{{Kind: deployment.MirrorSource, Locator: mirror.URL + "/metadata"}}
+	selection.Sources = []deployment.ReleaseAssetSource{{ArtifactSource: deployment.ArtifactSource{Kind: deployment.MirrorSource, Locator: mirror.URL + "/asset"}}}
+	conflict.ReleaseInstall = &selection
+	got, err := run(conflict)
+	if err == nil || got.Plan != nil || metadataCalls.Load() != 1 || assetCalls.Load() != 0 ||
+		got.Release == nil || got.Release.Acquisition != nil || len(got.Release.MetadataAttempts) != 1 || got.Release.MetadataAttempts[0].Failure != "conflict" {
+		t.Fatalf("mismatched target must not acquire another artifact: metadata=%d asset=%d err=%v result=%+v", metadataCalls.Load(), assetCalls.Load(), err, got)
+	}
+	if _, err := store.VerifiedExecutable(ctx, otherID); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unselected artifact cached or unexpected read failure: %v", err)
+	}
+	selection.ExpectedIdentity = otherID
+	got, err = run(conflict)
+	if err == nil || got.Plan != nil || metadataCalls.Load() != 1 || assetCalls.Load() != 0 {
+		t.Fatal("two conflicting explicit identities must fail before contacting sources", got, err)
+	}
+	// The original plan must remain reusable without the source bytes.
 	if err := os.Remove(source); err != nil {
 		t.Fatal(err)
 	}

@@ -51,6 +51,53 @@ class LifecycleTests(unittest.TestCase):
                 life.close()
             self.assertFalse(root.exists())
 
+    def test_candidate_digest_mismatch_before_execution(self):
+        with tempfile.TemporaryDirectory(prefix="nodrix-candidate-input-") as selected:
+            artifact = Path(selected) / "candidate"
+            original = b"selected fixture candidate"
+            artifact.write_bytes(original)
+            root = Path(tempfile.mkdtemp(prefix="nodrix-process-candidate-", dir="/tmp"))
+            life = fixture.Lifetime(root)
+            try:
+                with patch.object(fixture, "run", side_effect=AssertionError("unexpected execution")) as run:
+                    with self.assertRaisesRegex(RuntimeError, "candidate executable digest mismatch"):
+                        fixture.fixture(life, candidate_from=artifact, candidate_sha256=fixture.sha(b"different"))
+                    run.assert_not_called()
+                self.assertEqual(life.children, {})
+                self.assertIsNone(life.postgres)
+                self.assertEqual(artifact.read_bytes(), original)
+            finally:
+                life.close()
+            self.assertFalse(root.exists())
+
+    def test_candidate_revision_mismatch_before_execution(self):
+        with tempfile.TemporaryDirectory(prefix="nodrix-candidate-input-") as selected:
+            artifact = Path(selected) / "candidate"
+            artifact.write_bytes(b"selected candidate fixture bytes")
+            root = Path(tempfile.mkdtemp(prefix="nodrix-process-candidate-", dir="/tmp"))
+            life = fixture.Lifetime(root)
+            try:
+                def metadata_only(*args, **kwargs):
+                    if args == ("git", "rev-parse", "HEAD"):
+                        return b"expected-revision"
+                    if args == ("git", "status", "--porcelain"):
+                        return b""
+                    if args == ("go", "version", "-m", "-json", str(root / "nodrix")):
+                        return json.dumps({"Settings": [
+                            {"Key": "vcs.revision", "Value": "other-revision"},
+                            {"Key": "vcs.modified", "Value": "false"},
+                        ]}).encode()
+                    raise AssertionError(f"unexpected execution: {args}")
+                with patch.object(fixture, "run", side_effect=metadata_only):
+                    with self.assertRaisesRegex(RuntimeError, "differs from clean fixture revision"):
+                        fixture.fixture(life, candidate_from=artifact,
+                                        candidate_sha256=fixture.sha(artifact.read_bytes()))
+                self.assertEqual(life.children, {})
+                self.assertIsNone(life.postgres)
+            finally:
+                life.close()
+            self.assertFalse(root.exists())
+
     def test_supervisor_sigterm(self):
         # Send a signal to the supervisor only, not the process group or an
         # external service manager. It must own shutdown of its actual children.
