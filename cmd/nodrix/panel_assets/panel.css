@@ -30,4 +30,4 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;max-width:
 
 [data-probe-dependency-list]{display:grid;gap:.75rem;margin-block:.75rem}[data-probe-dependency-row]>button{margin-block-start:.7rem}
 
-[data-operation-when][hidden]{display:none!important}.frp-fields{grid-column:1/-1;min-width:0}.frp-fields fieldset{margin-block:.65rem}.frp-fields .check{align-self:center}.frp-fields [data-repeat-list]>fieldset{margin-block:.6rem}
+[data-operation-when][hidden],[data-auth-when][hidden]{display:none!important}.frp-fields{grid-column:1/-1;min-width:0}.frp-fields fieldset{margin-block:.65rem}.frp-fields .check{align-self:center}.frp-fields [data-repeat-list]>fieldset{margin-block:.6rem}

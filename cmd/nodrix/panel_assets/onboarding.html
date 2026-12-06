@@ -10,11 +10,11 @@
 <label>{{t .lang "onboarding_auth_mode"}}<select name="{{.prefix}}_mode">
 <option value="password">{{t .lang "password"}}</option><option value="key">{{t .lang "onboarding_private_key"}}</option>{{if and .keyConfigured .choices}}<option value="saved">{{t .lang "onboarding_saved"}}</option>{{end}}
 </select></label>
-<fieldset data-onboarding-when="{{.prefix}}_mode:password"><label>{{t .lang "password"}}<input type="password" name="{{.prefix}}_password" autocomplete="new-password" data-required-when-active></label></fieldset>
-<fieldset data-onboarding-when="{{.prefix}}_mode:key"><label>{{t .lang "onboarding_private_key"}}<textarea rows="4" name="{{.prefix}}_key" dir="ltr" spellcheck="false" autocomplete="off" data-required-when-active></textarea></label>
+<fieldset data-auth-when="{{.prefix}}_mode:password"><label>{{t .lang "password"}}<input type="password" name="{{.prefix}}_password" autocomplete="new-password" data-required-when-active></label></fieldset>
+<fieldset data-auth-when="{{.prefix}}_mode:key"><label>{{t .lang "onboarding_private_key"}}<textarea rows="4" name="{{.prefix}}_key" dir="ltr" spellcheck="false" autocomplete="off" data-required-when-active></textarea></label>
 <label>{{t .lang "onboarding_passphrase"}}<input type="password" name="{{.prefix}}_passphrase" autocomplete="new-password"></label></fieldset>
-{{if and .keyConfigured .choices}}<fieldset data-onboarding-when="{{.prefix}}_mode:saved"><label>{{t .lang "onboarding_saved"}}<select name="{{.prefix}}_saved" data-required-when-active><option value="">—</option>{{range .choices}}<option value="{{.ID}}:{{.Revision}}">{{.ID}}</option>{{end}}</select></label></fieldset>{{end}}
-{{if .keyConfigured}}<fieldset data-onboarding-when="{{.prefix}}_mode:password,key"><legend>{{t .lang "onboarding_optional_save"}}</legend><p class="sub">{{t .lang "onboarding_save_help"}}</p>
+{{if and .keyConfigured .choices}}<fieldset data-auth-when="{{.prefix}}_mode:saved"><label>{{t .lang "onboarding_saved"}}<select name="{{.prefix}}_saved" data-required-when-active><option value="">—</option>{{range .choices}}<option value="{{.ID}}:{{.Revision}}">{{.ID}}</option>{{end}}</select></label></fieldset>{{end}}
+{{if .keyConfigured}}<fieldset data-auth-when="{{.prefix}}_mode:password,key"><legend>{{t .lang "onboarding_optional_save"}}</legend><p class="sub">{{t .lang "onboarding_save_help"}}</p>
 <label>{{t .lang "onboarding_save_id"}}<input name="{{.prefix}}_save_id" dir="ltr" autocomplete="off"></label>
 {{if .choices}}<label>{{t .lang "onboarding_replace"}}<select name="{{.prefix}}_replace"><option value="">—</option>{{range .choices}}<option value="{{.ID}}:{{.Revision}}">{{.ID}}</option>{{end}}</select></label>{{end}}</fieldset>{{end}}
 </fieldset>

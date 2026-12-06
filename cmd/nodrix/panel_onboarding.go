@@ -131,7 +131,7 @@ func onboardingPreview(v *localInstallationPreparation) *onboardingPreviewView {
 		for _, check := range checks {
 			name := safeOnboardingState(check.Name,
 				"service_user", "service_group", "service_account", "systemctl", "busctl", "configuration", "service_context",
-				"tls_material", "journal", "join_file", "stl_binary", "stl_ip", "address_ip", "route_ip", "configured_adapters",
+				"tls_material", "certificate", "private_key", "ca", "journal", "join_file", "stl_binary", "stl_ip", "address_ip", "route_ip", "configured_adapters",
 				"path_iperf3", "path_ss", "backhaul_binary", "backhaul_systemctl", "backhaul_busctl", "backhaul_ss", "backhaul_template",
 				"backhaul_user", "backhaul_group", "backhaul_account", "frp_server_binary", "frp_server_systemctl", "frp_server_busctl",
 				"frp_server_ss", "frp_server_template", "frp_server_user", "frp_server_group", "frp_server_account",

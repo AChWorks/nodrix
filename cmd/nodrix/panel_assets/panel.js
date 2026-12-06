@@ -86,8 +86,8 @@ for (const section of document.querySelectorAll("[data-operation-when]")) {
 
 // The two SSH peers have independent auth choices. Disable inactive
 // secret fields rather than merely hiding them, so they are not sent.
-for (const section of document.querySelectorAll("[data-onboarding-when]")) {
-  const [name, values] = section.dataset.onboardingWhen.split(":");
+for (const section of document.querySelectorAll("[data-auth-when]")) {
+  const [name, values] = section.dataset.authWhen.split(":");
   const select = section.closest("form")?.elements.namedItem(name);
   if (!select) continue;
   const update = () => {

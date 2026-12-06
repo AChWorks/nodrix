@@ -77,6 +77,11 @@ func TestOnboardingTemplateStates(t *testing.T) {
 			} else {
 				requirePanelText(t, out.Bytes(), "name=\"manifest\"")
 				requirePanelText(t, out.Bytes(), "name=\"jump_mode\"")
+				for _, peer := range []string{"target", "jump"} {
+					for _, mode := range []string{"password", "key", "saved", "password,key"} {
+						requirePanelText(t, out.Bytes(), "data-auth-when=\""+peer+"_mode:"+mode+"\"")
+					}
+				}
 			}
 		}
 	}
