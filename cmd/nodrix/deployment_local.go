@@ -64,6 +64,17 @@ func runLocalLifecycle(ctx context.Context, args []string, out io.Writer) error 
 		return lifecycleArgument("select one protected local lifecycle plan and action")
 	}
 	switch *action {
+	case "configuration-prepare":
+		var selection localConfigurationPlan
+		if err := readSelectedConfig(*plan, &selection); err != nil {
+			return err
+		}
+		raw, err := readIdentityPrivate(selection.Source)
+		if err != nil {
+			return err
+		}
+		result, err := prepareLocalConfiguration(ctx, selection.Role, selection.Mode, raw, selection.Directory)
+		return errors.Join(err, emitRecovery(out, result))
 	case "node-identity-prepare":
 		var selection localNodeIdentityPlan
 		if err := readSelectedConfig(*plan, &selection); err != nil {

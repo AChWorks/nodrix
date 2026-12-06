@@ -959,6 +959,29 @@ and recovery regression checks; the existing live multipart qualification need
 not be repeated merely for caption formatting. Bind any installed-agent checks
 to the actual candidate, VM identities, receipt/native readback and cleanup.
 
+### Machine access and prepared runtime configuration
+
+The operational workspace script also exercises owner Web Client issue/edit/
+rotation/revocation, signed exact preview, CSRF/tamper and bilingual secret-free
+view, scope-filtered Recovery metadata via HTTP/MCP, existing Client
+authorization/rotation and actual HTTPS with verified CA. The same isolated
+runtime fixture publishes a protected Controller configuration and observes
+the empty PostgreSQL database read-only before starting the selected binary;
+it separately prepares and starts a local-only Agent with its private SQLite
+journal and Unix socket. These checks do not create OS accounts, activate
+systemd units, or qualify a physical network path. Configuration unit tests
+also cover cancellation, no replacement, malformed selections, private
+publication, Node identity template and EN/FA guided local-only preparation.
+
+`NODRIX_ACCESS_BROWSER=1 go test -count=1 -v ./cmd/nodrix -run '^TestAccessBrowserFixture$'`
+serves only the actual embedded access templates, stylesheet, JS and font
+on a disposable loopback endpoint. Use `validateAccessBrowser(page, base)`
+in `access-browser.mjs` with isolated Chromium, then close the browser and
+signal the exact printed private completion marker. This synthetic fixture
+checks both languages/themes, three widths, six states, grant repeat rows
+and focus, explicit confirmation and no submitted bearer field. No POST,
+real credentials or Controller store is provided.
+
 ### Add node presentation fixture
 
 `NODRIX_ONBOARDING_BROWSER=1 go test -count=1 -v ./cmd/nodrix -run '^TestOnboardingBrowserFixture$'`

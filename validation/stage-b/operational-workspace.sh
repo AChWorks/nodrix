@@ -27,6 +27,6 @@ fi
 NODRIX_TEST_ACCESS_DSN="postgresql://fixture_app@/nodrix_stage_b_test_access?host=$root/sock&sslmode=disable" go test -race -v ./internal/controller -run '^TestNativeDelegatedAccess$' -count=1 -timeout=5m
 
 "$pg_bin/createdb" -h "$root/sock" -U fixture_admin -O fixture_app nodrix_access_runtime
-NODRIX_OPS_BIN="$root/nodrix" NODRIX_OPS_FIXTURE="$root" go test -race -v ./cmd/nodrix -run '^TestNativeAccessRuntime$' -count=1 -timeout=2m
+NODRIX_OPS_BIN="$root/nodrix" NODRIX_OPS_FIXTURE="$root" go test -race -v ./cmd/nodrix -run '^TestNative(AccessRuntime|PreparedAgentRuntime)$' -count=1 -timeout=2m
 "$pg_bin/createdb" -h "$root/sock" -U fixture_admin -O fixture_app nodrix_stage_b_test_recovery_source
 NODRIX_TEST_STORAGE_DSN="postgresql://fixture_app@/nodrix_stage_b_test_recovery_source?host=$root/sock&sslmode=disable" go test -race -v ./internal/controller -run '^TestNativeControllerStorageInspection$' -count=1 -timeout=2m

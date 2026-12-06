@@ -1,0 +1,43 @@
+// Actual embedded presentation fixture; no login, database, secret or POST.
+export async function validateAccessBrowser(page, base) {
+    page.setDefaultTimeout(5000);
+    const states=["list","empty","detail","issue","language","revoke"];
+    const errors=[];
+    page.on("pageerror",error=>errors.push(String(error)));
+    const matrix=[];
+    for (const lang of ["en","fa"]) for (const theme of ["light","dark"]) {
+        await page.goto(base+"?lang="+lang+"&state=list");
+        await page.evaluate(t=>localStorage.setItem("nodrix-theme",t),theme);
+        await page.emulateMedia({colorScheme:theme});
+        for(const [width,height] of [[1440,900],[768,1024],[390,844]]) {
+            await page.setViewportSize({width,height});
+            for(const state of states) {
+                const response=await page.goto(base+"?lang="+lang+"&state="+state);
+                await page.locator("main").waitFor();
+                await page.evaluate(()=>document.fonts.ready);
+                const actual=await page.evaluate(()=>({dir:document.documentElement.dir,scroll:document.documentElement.scrollWidth,theme:document.documentElement.dataset.theme,font:document.fonts.check("14px Vazirmatn")}));
+                if(response.status()!==200||actual.scroll>width+1||actual.dir!==(lang==="fa"?"rtl":"ltr")||actual.theme!==theme||(lang==="fa"&&!actual.font))
+                    throw Error(JSON.stringify({state,lang,theme,width,actual,status:response.status()}));
+                const bearer=page.locator("#access-credential");
+                if(await bearer.count()!==(state==="issue"?1:0))throw Error("unexpected credential visibility");
+                if(state==="issue"&&await bearer.evaluate(e=>e.hasAttribute("name")||!e.readOnly))throw Error("credential is a submitted field or editable");
+                if(state==="issue"||state==="language"||state==="revoke") {
+                    if(await page.locator('input[name=confirm][required]').count()!==1)throw Error("explicit confirmation absent");
+                }
+                matrix.push({state,lang,theme,width,scroll:actual.scroll});
+            }
+        }
+    }
+    await page.setViewportSize({width:390,height:844});
+    await page.goto(base+"?lang=fa&state=detail");
+    const rows=page.locator("[data-repeat-row]");
+    const initial=await rows.count();
+    await page.locator("[data-repeat-add]").click();
+    if(await rows.count()!==initial+1||!await rows.last().locator("input").first().evaluate(e=>document.activeElement===e))throw Error("add row / focus failed");
+    await rows.last().locator("[data-repeat-remove]").click();
+    if(await rows.count()!==initial||!await page.locator("[data-repeat-add]").evaluate(e=>document.activeElement===e))throw Error("remove row / focus failed");
+    if(errors.length)throw Error(JSON.stringify(errors));
+    await page.setViewportSize({width:1024,height:720});
+    await page.goto(base+"?lang=fa&state=detail");
+    return {matrixCount:matrix.length,noOverflow:matrix.every(v=>v.scroll<=v.width+1),repeatRows:true,explicitConfirmation:true,secretNotSubmitted:true,errors};
+}

@@ -61,7 +61,16 @@ func TestNativeAccessRuntime(t *testing.T) {
 	}
 	raw["remote_access"] = remoteAccessConfig{Enabled: true, Listen: "127.0.0.1:0", Cert: filepath.Join(dir, "cert.pem"), Key: filepath.Join(dir, "key.pem")}
 	m.Config, _ = json.Marshal(raw)
-	configPath := installRecoveryRuntimeMaterial(t, dir, m)
+	sourcePath := installRecoveryRuntimeMaterial(t, dir, m)
+	prepared, err := prepareLocalConfiguration(ctx, "controller", "controller", m.Config, filepath.Join(dir, "prepared-config"))
+	if err != nil || prepared.Prerequisites == nil || prepared.Prerequisites.Database == nil || prepared.Prerequisites.Database.State != "no_non_system_relations_observed" {
+		t.Fatal("private configuration preparation and read-only database observation failed", err)
+	}
+	configPath := prepared.Path
+	if configPath == sourcePath {
+		t.Fatal("preparation overwrote source")
+	}
+	t.Log("PREPARED_CONTROLLER_CONFIG_PASS actual PostgreSQL read-only empty database observation and private configuration publication")
 	logPath := filepath.Join(dir, "runtime.log")
 	log, err := os.OpenFile(logPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {

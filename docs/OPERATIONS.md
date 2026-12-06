@@ -48,12 +48,37 @@ and bidirectional display depend on the terminal emulator. Noninteractive
 structured CLI commands and JSON output are unchanged.
 
 **Installation & setup** composes the existing local lifecycle operations.
+Prepare new Controller or Agent configuration using the guide. Controller
+selects an epoch, existing database connection (a protected DSN text file,
+or runtime environment), listen/socket settings, TLS files, and explicitly
+selected local owner UIDs. Agent selects local-only, existing enrolled
+identity, or a template for a new Node-local identity; local-only does not
+need TLS/join material. Select the journal and socket, existing local
+grant file where applicable, runtime budgets, and optional adapter
+settings. The guide discovers a selected native ip candidate before asking
+for its path; protected additional native JSON sections can describe other
+adapters, monitoring and alternate endpoints without overriding the
+guided fields. The structured equivalent is
+`nodrix deployment-local -plan /absolute/private/config-plan.json -action configuration-prepare`
+with `role`, `mode` (`controller`, `local-only`, `enrolled` or
+`identity-template`), `source` (protected complete runtime JSON), and
+`directory` (new absolute private destination). The resulting file is
+published without replacement and exact identity is read back.
+Prerequisites are observed as the actual preparation account, not as a
+different daemon user or its systemd sandbox. A published identity
+template is not a ready Agent; prepare Node-local CSR/key/join material
+and finalize with the selected issued certificate using the existing
+identity workflow. Creation and finalization are also available in the
+installation menu. The built-in optional issuer remains the typed local
+signing command described below.
+
 Create a first-install plan from the independently accepted executable
-digest, reviewed unit source (or exact existing unit), existing execution
-account/group and prepared protected application configuration. Save the
-plan in a new private directory. Alternatively use a protected structured
-plan from the walkthrough below, including an accepted release/source
-selection. Preview is observation only. Explicit preparation acquires or
+digest, or the exact accepted release/source selection, reviewed unit
+source (or exact existing unit), existing execution account/group and
+prepared protected application configuration. The release guide reads a
+protected JSON selection with either `release` and `sources`, or
+`release_install` using the existing structured schema below. No source
+locator or DSN is echoed. Save the plan in a new private directory. Preview is observation only. Explicit preparation acquires or
 reuses the selected bytes and prepares ownership and the immutable worker
 plan; it does not schedule activation. Inspect the retained worker and
 confirm submission separately. Reconcile the actual durable operation
@@ -78,13 +103,16 @@ status, receipts and native discovery rather than infer effects.
 Logs use the selected native service's journal; ordinary recovery uses
 the same local recovery commands and prerequisites.
 
-This is a first interactive implementation of the administrator-assisted
-workflow, not a standalone unattended installer or an installed-system
-qualification. Prepare OS prerequisites, account/grants, trust and
-configuration independently; interactive acquisition of missing native
-prerequisites and more complete initial configuration guidance remain
-unfinished. General remote/delegated API and MCP are not enabled by this
-console.
+This is an administrator-assisted workflow, not a standalone unattended
+installer or installed-system qualification. A configuration publication
+and observed prerequisites are not service readiness. Prepare missing
+native OS packages, existing account/grants, writable runtime paths and
+trust through the selected local administrator; do not replace a
+compatible installed dependency. The current guide does not perform
+native OS-package acquisition or generate new Controller trust. Review
+the eventual selected service account's installation preview separately.
+Delegated API/MCP activation remains the independently selected Controller
+configuration.
 
 ## Private evaluation: installation walkthrough
 
@@ -1963,19 +1991,37 @@ ranking, route transitions, node enrollment and remote Agent update,
 incident/delivery metadata and Controller storage inspection. Global list
 operations require grants over the scope they return; selected exact reads
 perform narrower checks. The authoritative operation names and schema are
-the live catalog. Web client management and remote recovery catalog
-metadata are not yet implemented. Installed public listener, field and
-independent review acceptance remain separate.
+the live catalog. Recovery metadata operations `recovery_catalogs`,
+`recovery_catalog` and `recovery_backup` use the currently configured
+backup catalog selections; grants use `backup_catalog:<catalog-id>` as
+the resource and the Controller node wildcard. Discovery returns opaque
+catalog IDs, browsing selects a catalog and optional page limit/cursor,
+and detail selects the exact backup ID. Archive state and retained
+operation/delivery metadata are separate; arbitrary local paths, archive
+contents, credential material and provider destinations are not exposed.
+Installed public listener, field and independent review acceptance remain
+separate.
+
+In the live owner Web interface, open **Settings → API / MCP access**.
+Use the grant rows and optional expiration to prepare the exact issue,
+edit, rotation or revocation; inspect the revision and confirm. Save a
+new credential privately **before** applying the change. It is shown only
+in the initial issue/rotation preview, not included in submitted fields
+or the language-switch view, and never available from later metadata.
+If it was lost before submission, cancel and prepare another credential.
+For an uncertain submission, inspect the retained Client/revision before
+retrying; do not blindly issue again. The page reports the configured
+listener, not proof of readiness or an automatic activation control.
 
 ## Actual coverage boundary
 
 | Surface | Native implemented scope | Not implied |
 | --- | --- | --- |
 | Controller / Agent | Typed STL GRE/IPIP/GRE-FOU and protected native WireGuard, Backhaul TCP transport and FRP forwarding (TCP/UDP where qualified), logical IPv4 and engine-neutral route bindings, directed manual path and probe operations, enrollment, exact receipts, local authority, retained evidence and adapter discovery | Universal engine/environment or traffic support, automatic composed-service orchestration, arbitrary engine/provider management |
-| Web | Overview, profile-based Add node, prepared-bundle onboarding, node registration/details/revoke, per-node discovery and contact evidence, scoped native resource/operation workflows including FRP and GRE/FOU, contextual FRP registration diagnosis, manual path qualification and schedules, retained monitoring and recovery/storage/settings | Installed end-to-end onboarding qualification, implicit OS account/grant provisioning, protected WireGuard pairing through Web, live topology/health, automatic path optimization, complete alert/chart policy presentation, DNS/CDN or delegated access management |
-| Interactive CLI / TUI | Local role selection, EN/FA menus, guided first-install and retained-worker preparation/confirmation, native lifecycle and enrollment preparation, guided native resource operations, existing typed workflows, delegated-client preparation/admission, logs/recovery | Full initial prerequisite/configuration provisioning, all advanced workflows as forms, installed visual/operational acceptance, complete Web settings |
+| Web | Overview, profile-based Add node, prepared-bundle onboarding, node registration/details/revoke, per-node discovery and contact evidence, scoped native resource/operation workflows including FRP and GRE/FOU, contextual FRP registration diagnosis, manual path qualification and schedules, retained monitoring and recovery/storage/settings, owner-local delegated Client lifecycle | Installed end-to-end onboarding qualification, implicit OS account/grant provisioning, protected WireGuard pairing through Web, live topology/health, automatic path optimization, complete alert/chart policy presentation, DNS/CDN or general human-account delegation |
+| Interactive CLI / TUI | Local role selection, EN/FA menus, guided private initial configuration, Node identity, local/release first-install and retained-worker preparation/confirmation, native lifecycle and enrollment preparation, guided native resource operations, existing typed workflows, delegated-client preparation/admission, logs/recovery | Automatic missing native OS-package provisioning, Controller trust generation, all advanced workflows as forms, installed visual/operational acceptance, complete Web settings |
 | Structured CLI / local API | Native owner reads, typed preview/queue and exact record inspect, retained/local native discovery and diagnosis, FRP correlation, protected operator-local WireGuard pairing/adoption, selected deployment preparation and typed single-node remote update, existing local Agent operations, owner-local delegated client management | Arbitrary remote local-owner access |
-| HTTPS API / MCP | Optional separate TLS listener, current client credentials and scoped grants, shared typed operations/catalog, revocation and rotation | Full Web client management, remote recovery metadata, arbitrary shell/files or local-owner delegation |
+| HTTPS API / MCP | Optional separate TLS listener, current client credentials and scoped grants, shared typed operations/catalog, revocation and rotation, scoped Recovery metadata | Arbitrary shell/files, archive download or local-owner delegation |
 
 The approved product direction and unresolved acceptance remain in
 [PROJECT-SPEC.md](PROJECT-SPEC.md), [ARCHITECTURE.md](ARCHITECTURE.md) and the

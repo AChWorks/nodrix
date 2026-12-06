@@ -68,6 +68,10 @@ func (c *operatorConsole) installRole() (deployment.Role, error) {
 // The selected config/unit are not generated or installed implicitly.
 // Existing account lookup is not creation, elevation or permission change.
 func (c *operatorConsole) createInstallPlan() error {
+	return c.createInstallPlanFrom(false)
+}
+
+func (c *operatorConsole) createInstallPlanFrom(release bool) error {
 	role, err := c.installRole()
 	if err != nil {
 		return err
@@ -141,20 +145,45 @@ func (c *operatorConsole) createInstallPlan() error {
 	if err != nil {
 		return diagnostic.Wrap("console.install.gid", err)
 	}
-	source, err := c.absPath("Independently accepted local executable", "فایل اجرایی محلی تأییدشده", "")
-	if err != nil {
-		return err
-	}
-	expected, err := c.digest("Accepted executable SHA-256", "SHA-256 تأییدشده فایل اجرایی")
-	if err != nil {
-		return err
-	}
-	obs, err := deployment.Observe(c.ctx, source, nil)
-	if err != nil {
-		return err
-	}
-	if obs.Disk.File == nil || obs.Disk.File.Identity.SHA256 != expected {
-		return consoleInstallError("selected executable does not match independently accepted SHA-256")
+	var selected localLifecyclePlan
+	if release {
+		path, err := c.absPath("Protected exact release selection and acquisition sources", "فایل خصوصی انتخاب دقیق نسخه و منابع دریافت", "")
+		if err != nil {
+			return err
+		}
+		var source struct {
+			Release        *deployment.ReleaseExecutable  `json:"release,omitempty"`
+			Sources        []deployment.ArtifactSource    `json:"sources,omitempty"`
+			ReleaseInstall *deployment.ReleaseInstallPlan `json:"release_install,omitempty"`
+		}
+		raw, err := readIdentityPrivate(path)
+		if err != nil {
+			return err
+		}
+		if err = decodeConfig(bytes.NewReader(raw), &source); err != nil {
+			return consoleInstallError("review protected release selection")
+		}
+		if (source.Release == nil) == (source.ReleaseInstall == nil) {
+			return consoleInstallError("select exactly one release acquisition method")
+		}
+		selected.Release, selected.Sources, selected.ReleaseInstall = source.Release, source.Sources, source.ReleaseInstall
+	} else {
+		source, err := c.absPath("Independently accepted local executable", "فایل اجرایی محلی تأییدشده", "")
+		if err != nil {
+			return err
+		}
+		expected, err := c.digest("Accepted executable SHA-256", "SHA-256 تأییدشده فایل اجرایی")
+		if err != nil {
+			return err
+		}
+		obs, err := deployment.Observe(c.ctx, source, nil)
+		if err != nil {
+			return err
+		}
+		if obs.Disk.File == nil || obs.Disk.File.Identity.SHA256 != expected {
+			return consoleInstallError("selected executable does not match independently accepted SHA-256")
+		}
+		selected.Artifact, selected.Source = obs.Disk.File.Identity, source
 	}
 	operation, err := c.required("New or retained exact operation ID", "شناسه دقیق عملیات جدید یا ثبت‌شده", diagnostic.NewRequestID())
 	if err != nil {
@@ -165,7 +194,7 @@ func (c *operatorConsole) createInstallPlan() error {
 	}
 	p := localLifecyclePlan{
 		Store: store, Unit: &deployment.NativeUnitPlan{Fragment: deployment.UnitFragment{Role: role, Path: unitPath, Identity: unitIdentity}},
-		UnitSource: unitSource, AdoptUnit: adopt == "yes", Artifact: obs.Disk.File.Identity, Source: source,
+		UnitSource: unitSource, AdoptUnit: adopt == "yes", Artifact: selected.Artifact, Source: selected.Source, Release: selected.Release, Sources: selected.Sources, ReleaseInstall: selected.ReleaseInstall,
 		Activation:       &localDeploymentPlan{Operation: operation, Binding: deployment.SystemdBinding{Role: role, Unit: filepath.Base(unitPath), Config: conf, UID: uint32(uid), GID: uint32(gid)}},
 		RetainWorkerPlan: true,
 	}
@@ -404,6 +433,10 @@ func (c *operatorConsole) installMenu() error {
 		{"Stop selected application unit", "توقف سرویس انتخاب‌شده", "unit-stop", true},
 		{"Detach exact owned unit", "قطع مالکیت سرویس انتخاب‌شده", "unit-detach", true},
 		{"Remove exact stopped owned unit", "حذف سرویس متوقف‌شده تحت مالکیت", "unit-remove", true},
+		{"Prepare new Controller / Agent configuration", "آماده‌سازی پیکربندی جدید Controller یا Agent", "configuration", false},
+		{"Create first-install plan (accepted release / mirrors)", "ساخت برنامه نصب اولیه (نسخه و Mirrorهای تأییدشده)", "create-release", false},
+		{"Prepare Node-local identity and CSR", "آماده‌سازی هویت محلی نود و CSR", "identity-prepare", false},
+		{"Finalize Node identity with issued certificate", "تکمیل هویت نود با گواهی صادرشده", "identity-finalize", false},
 	}
 	for {
 		c.heading("Installation & setup", "نصب و راه‌اندازی")
@@ -430,6 +463,14 @@ func (c *operatorConsole) installMenu() error {
 		switch a.action {
 		case "create":
 			err = c.createInstallPlan()
+		case "create-release":
+			err = c.createInstallPlanFrom(true)
+		case "configuration":
+			err = c.createConfiguration()
+		case "identity-prepare":
+			err = c.prepareIdentity()
+		case "identity-finalize":
+			err = c.finalizeIdentity()
 		case "install":
 			err = c.installPlan()
 		case "update":
