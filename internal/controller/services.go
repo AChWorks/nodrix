@@ -1,0 +1,415 @@
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
+)
+
+// An endpoint ID is stable within its service. Its locator is logical
+// intent, independent of a physical listener, carrier or provider.
+type ServiceEndpoint struct {
+	ID       string `json:"id"`
+	Address  string `json:"address"`
+	Protocol string `json:"protocol"`
+	Port     uint16 `json:"port,omitempty"`
+}
+
+// One selected native record may be shared by several endpoints. An
+// empty endpoint set denotes a service-wide dependency.
+type ServiceBindingSelection struct {
+	Selection InspectSelection `json:"selection"`
+	Endpoints []string         `json:"endpoints"`
+}
+
+type ServiceChange struct {
+	CatalogEdit
+	ID         string                    `json:"id"`
+	Name       string                    `json:"name"`
+	Retired    bool                      `json:"retired"`
+	Endpoints  []ServiceEndpoint         `json:"endpoints"`
+	Bindings   []ServiceBindingSelection `json:"bindings"`
+	PathRunIDs []string                  `json:"path_run_ids"`
+}
+
+type ServiceBinding struct {
+	ServiceBindingSelection
+	RecordedFence  int64  `json:"recorded_fence"`
+	SpecSHA256     string `json:"spec_sha256"`
+	Present        bool   `json:"recorded_present"`
+	LocalAuthority bool   `json:"recorded_local_authority"`
+	// Scope is derived from the exact native selection, not caller input.
+	Dependencies []accessPair `json:"dependencies"`
+}
+type ServicePathEvidence struct {
+	RunID        string       `json:"run_id"`
+	PlanID       string       `json:"plan_id"`
+	Revision     uint64       `json:"revision"`
+	IntentSHA256 string       `json:"intent_sha256"`
+	Dependencies []accessPair `json:"dependencies"`
+}
+type ServiceDocument struct {
+	Name      string                `json:"name"`
+	Retired   bool                  `json:"retired"`
+	Endpoints []ServiceEndpoint     `json:"endpoints"`
+	Bindings  []ServiceBinding      `json:"bindings"`
+	Paths     []ServicePathEvidence `json:"paths"`
+}
+type ServiceRecord struct {
+	ID               string `json:"id"`
+	Revision         int64  `json:"revision"`
+	WriterGeneration string `json:"writer_generation"`
+	ServiceDocument
+	UpdatedAt    time.Time `json:"updated_at"`
+	UpdatedBy    string    `json:"updated_by"`
+	scope        []accessPair
+	changeDigest string
+}
+type ServiceBindingState struct {
+	Node     string `json:"node"`
+	Resource string `json:"resource"`
+	State    string `json:"state"`
+}
+type ServiceSelection struct {
+	ID       string `json:"id"`
+	Revision int64  `json:"revision,omitempty"`
+}
+type ServiceView struct {
+	Record                     ServiceRecord         `json:"record"`
+	ControllerWriterGeneration string                `json:"controller_writer_generation"`
+	CurrentRevision            int64                 `json:"current_revision"`
+	Bindings                   []ServiceBindingState `json:"binding_states"`
+}
+
+func normalizeServiceChange(v ServiceChange) (ServiceChange, error) {
+	if !v.CatalogEdit.valid() || !protocol.ValidID(v.ID) || strings.TrimSpace(v.Name) == "" || strings.ContainsRune(v.Name, 0) ||
+		v.Endpoints == nil || v.Bindings == nil || v.PathRunIDs == nil {
+		return v, catalogInvalid("service")
+	}
+	ids := map[string]bool{}
+	for _, e := range v.Endpoints {
+		if !protocol.ValidID(e.ID) || ids[e.ID] || strings.TrimSpace(e.Address) == "" || strings.ContainsRune(e.Address, 0) || !protocol.ValidID(e.Protocol) ||
+			((e.Protocol == "tcp" || e.Protocol == "udp") && e.Port == 0) {
+			return v, catalogInvalid("service")
+		}
+		ids[e.ID] = true
+	}
+	seen := map[accessPair]bool{}
+	v.Bindings = append([]ServiceBindingSelection{}, v.Bindings...)
+	for i, b := range v.Bindings {
+		sel := b.Selection
+		key := accessPair{sel.Node, sel.Resource}
+		if sel.ID != "" || !protocol.ValidID(sel.Node) || !accessResource(sel.Resource) || !protocol.ValidID(sel.OperationID) || sel.Fence < 0 ||
+			(sel.Source != "central" && sel.Source != "returned") || b.Endpoints == nil || seen[key] {
+			return v, catalogInvalid("service")
+		}
+		seen[key] = true
+		b.Endpoints = append([]string{}, b.Endpoints...)
+		for _, id := range b.Endpoints {
+			if !ids[id] {
+				return v, catalogInvalid("service")
+			}
+		}
+		slices.Sort(b.Endpoints)
+		b.Endpoints = slices.Compact(b.Endpoints)
+		v.Bindings[i] = b
+	}
+	paths := map[string]bool{}
+	for _, id := range v.PathRunIDs {
+		if !protocol.ValidID(id) || paths[id] {
+			return v, catalogInvalid("service")
+		}
+		paths[id] = true
+	}
+	return v, nil
+}
+
+func serviceScope(id string, d ServiceDocument) []accessPair {
+	out := []accessPair{{"*", "service:" + id}}
+	for _, b := range d.Bindings {
+		out = append(out, b.Dependencies...)
+	}
+	for _, p := range d.Paths {
+		out = append(out, p.Dependencies...)
+	}
+	slices.SortFunc(out, func(a, b accessPair) int {
+		if c := strings.Compare(a.Node, b.Node); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Resource, b.Resource)
+	})
+	return slices.Compact(out)
+}
+func scanService(row pgx.Row) (out ServiceRecord, err error) {
+	var raw, scope []byte
+	err = row.Scan(&out.ID, &out.Revision, &out.WriterGeneration, &raw, &scope, &out.changeDigest, &out.UpdatedBy, &out.UpdatedAt)
+	if err != nil {
+		return out, err
+	}
+	if json.Unmarshal(raw, &out.ServiceDocument) != nil || json.Unmarshal(scope, &out.scope) != nil ||
+		!protocol.ValidID(out.ID) || out.Revision <= 0 || !protocol.ValidWriterGeneration(out.WriterGeneration) || !protocol.ValidDigest(out.changeDigest) ||
+		!slices.Equal(out.scope, serviceScope(out.ID, out.ServiceDocument)) {
+		return ServiceRecord{}, diagnostic.Known("service.read", "integrity", errors.New("invalid retained service revision or scope"))
+	}
+	return out, nil
+}
+
+const serviceColumns = "r.service,r.revision,r.writer_generation,r.document,r.scope,r.change_sha256,r.actor,r.created_at"
+
+func (s *Store) readService(ctx context.Context, q rowReader, id string, revision int64) (ServiceRecord, error) {
+	return scanService(q.QueryRow(ctx, "SELECT "+serviceColumns+" FROM services s JOIN service_revisions r ON r.service=s.id AND r.revision=CASE WHEN $2=0 THEN s.revision ELSE $2 END WHERE s.id=$1", id, revision))
+}
+
+// Authorization is the existing exact scope predicate. A native record's
+// scope is captured from the same selection read; no second fetch to
+// authorize a potentially different generation.
+type serviceAuthorize func([]accessPair) error
+
+func serviceAllowed(allow serviceAuthorize, pairs []accessPair) error {
+	if allow != nil {
+		return allow(pairs)
+	}
+	return nil
+}
+func (s *Store) SaveService(ctx context.Context, v ServiceChange, actor string) (ServiceRecord, error) {
+	return s.saveService(ctx, v, actor, nil)
+}
+func (s *Store) saveService(ctx context.Context, v ServiceChange, actor string, allow serviceAuthorize) (out ServiceRecord, err error) {
+	v, err = normalizeServiceChange(v)
+	if err != nil || actor == "" {
+		return out, catalogInvalid("service")
+	}
+	if err = serviceAllowed(allow, []accessPair{{"*", "service:" + v.ID}}); err != nil {
+		return out, err
+	}
+	digest, err := catalogDigest(v, actor)
+	if err != nil {
+		return out, err
+	}
+	err = s.catalogWrite(ctx, "service", v.ID, v.WriterGeneration, func(tx pgx.Tx) error {
+		old, e := s.readService(ctx, tx, v.ID, 0)
+		if e != nil && !errors.Is(e, pgx.ErrNoRows) {
+			return diagnostic.Wrap("service.read", e)
+		}
+		if e == nil {
+			if e = serviceAllowed(allow, old.scope); e != nil {
+				return e
+			}
+		}
+		retry, e := v.CatalogEdit.next("service", old.Revision, old.changeDigest, digest)
+		if e != nil {
+			return e
+		}
+		if retry {
+			out = old
+			return nil
+		}
+		d := ServiceDocument{Name: v.Name, Retired: v.Retired, Endpoints: v.Endpoints, Bindings: []ServiceBinding{}, Paths: []ServicePathEvidence{}}
+		for _, b := range v.Bindings {
+			sel := b.Selection
+			if e = serviceAllowed(allow, []accessPair{{sel.Node, sel.Resource}}); e != nil {
+				return e
+			}
+			// Reuse an unchanged immutable reference for metadata edits even
+			// if its underlying resource has since changed or been removed.
+			if i := slices.IndexFunc(old.Bindings, func(x ServiceBinding) bool { return x.Selection == sel }); i >= 0 {
+				x := old.Bindings[i]
+				x.Endpoints = b.Endpoints
+				d.Bindings = append(d.Bindings, x)
+				continue
+			}
+			if sel.Epoch != s.epoch || sel.WriterGeneration != s.writerGeneration {
+				return catalogConflict("service")
+			}
+			record, e := s.readInspectionRecordFrom(ctx, tx, sel)
+			if e != nil {
+				return e
+			}
+			if record.Spec.Validate() != nil {
+				return diagnostic.Known("service.binding", "integrity", errors.New("invalid retained native resource"))
+			}
+			pairs := resourceAccessPairs(sel.Node, record.Spec)
+			if e = serviceAllowed(allow, pairs); e != nil {
+				return e
+			}
+			raw, e := json.Marshal(record.Spec)
+			if e != nil {
+				return e
+			}
+			d.Bindings = append(d.Bindings, ServiceBinding{ServiceBindingSelection: b, RecordedFence: record.RecordedFence, SpecSHA256: protocol.Digest(raw), Present: record.Present, LocalAuthority: record.LocalAuthority, Dependencies: pairs})
+		}
+		for _, id := range v.PathRunIDs {
+			if i := slices.IndexFunc(old.Paths, func(x ServicePathEvidence) bool { return x.RunID == id }); i >= 0 {
+				d.Paths = append(d.Paths, old.Paths[i])
+				continue
+			}
+			run, e := s.readPathRun(ctx, tx, id)
+			if e != nil {
+				if allow != nil && errors.Is(e, pgx.ErrNoRows) {
+					return accessDenied()
+				}
+				return e
+			}
+			var pairs []accessPair
+			for _, direction := range run.Intent.Directions {
+				pairs = append(pairs, directionAccessPairs(direction)...)
+			}
+			if e = serviceAllowed(allow, pairs); e != nil {
+				return e
+			}
+			d.Paths = append(d.Paths, ServicePathEvidence{RunID: id, PlanID: run.Intent.PlanID, Revision: run.Intent.Revision, IntentSHA256: run.Intent.Fingerprint(), Dependencies: pairs})
+		}
+		scope := serviceScope(v.ID, d)
+		if e = serviceAllowed(allow, scope); e != nil {
+			return e
+		}
+		next := v.ExpectedRevision + 1
+		if old.Revision == 0 {
+			_, e = tx.Exec(ctx, "INSERT INTO services(id,revision) VALUES($1,$2)", v.ID, next)
+		} else {
+			_, e = tx.Exec(ctx, "UPDATE services SET revision=$2 WHERE id=$1", v.ID, next)
+		}
+		if e != nil {
+			return diagnostic.Wrap("service.identity", e)
+		}
+		_, e = tx.Exec(ctx, `INSERT INTO service_revisions(service,revision,writer_generation,document,scope,change_sha256,actor) VALUES($1,$2,$3,$4,$5,$6,$7)`, v.ID, next, s.writerGeneration, d, scope, digest, actor)
+		if e != nil {
+			return diagnostic.Wrap("service.revision", e)
+		}
+		out, e = s.readService(ctx, tx, v.ID, next)
+		return diagnostic.Wrap("service.readback", e)
+	})
+	return
+}
+
+func (s *Store) ReadService(ctx context.Context, id string, revision int64) (ServiceView, error) {
+	return s.readServiceView(ctx, id, revision, nil)
+}
+func (s *Store) readServiceView(ctx context.Context, id string, revision int64, allow serviceAuthorize) (out ServiceView, err error) {
+	if !protocol.ValidID(id) || revision < 0 {
+		return out, catalogInvalid("service")
+	}
+	if err = serviceAllowed(allow, []accessPair{{"*", "service:" + id}}); err != nil {
+		return out, err
+	}
+	tx, _, err := beginBrowse(ctx, s)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback(ctx)
+	out.Record, err = s.readService(ctx, tx, id, revision)
+	if err != nil {
+		return out, diagnostic.Wrap("service.read", err)
+	}
+	if err = serviceAllowed(allow, out.Record.scope); err != nil {
+		return ServiceView{}, err
+	}
+	out.ControllerWriterGeneration = s.writerGeneration
+	if err = tx.QueryRow(ctx, "SELECT revision FROM services WHERE id=$1", id).Scan(&out.CurrentRevision); err != nil {
+		return out, err
+	}
+	out.Bindings = []ServiceBindingState{}
+	for _, b := range out.Record.Bindings {
+		sel := b.Selection
+		state := "historical_writer"
+		if sel.Epoch == s.epoch && sel.WriterGeneration == s.writerGeneration {
+			record, e := s.readInspectionRecordFrom(ctx, tx, sel)
+			if errors.Is(e, ErrConflict) {
+				state = "selection_changed"
+			} else if e != nil {
+				return ServiceView{}, e
+			} else {
+				raw, e := json.Marshal(record.Spec)
+				if e != nil {
+					return ServiceView{}, e
+				}
+				state = "selection_changed"
+				if record.RecordedFence == b.RecordedFence && record.Present == b.Present && record.LocalAuthority == b.LocalAuthority && protocol.Digest(raw) == b.SpecSHA256 {
+					state = "retained_match"
+				}
+			}
+		}
+		out.Bindings = append(out.Bindings, ServiceBindingState{sel.Node, sel.Resource, state})
+	}
+	return out, diagnostic.Wrap("service.read.commit", tx.Commit(ctx))
+}
+
+type ServiceSummary struct {
+	ID        string `json:"id"`
+	Revision  int64  `json:"revision"`
+	Name      string `json:"name"`
+	Retired   bool   `json:"retired"`
+	Endpoints int    `json:"endpoints"`
+	Bindings  int    `json:"bindings"`
+}
+
+// Scoped list authorization covers every participant before sorting and
+// paging. A cursor remains bound to the current grant revision/query.
+func (s *Store) ListServices(ctx context.Context, q BrowseQuery) (BrowsePage[ServiceSummary], error) {
+	out := BrowsePage[ServiceSummary]{Epoch: s.epoch, WriterGeneration: s.writerGeneration, Items: []ServiceSummary{}}
+	p, limit, err := s.browsePosition("services", q)
+	if err != nil {
+		return out, err
+	}
+	tx, at, err := beginBrowse(ctx, s)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback(ctx)
+	out.AsOf = at
+	rows, err := tx.Query(ctx, `SELECT s.id,s.revision,r.document->>'name',(r.document->>'retired')::boolean,jsonb_array_length(r.document->'endpoints'),jsonb_array_length(r.document->'bindings')
+FROM services s JOIN service_revisions r ON r.service=s.id AND r.revision=s.revision
+WHERE s.id>$1 AND ($2='' OR strpos(lower(s.id),lower($2))>0 OR strpos(lower(r.document->>'name'),lower($2))>0)
+AND ($4::jsonb IS NULL OR NOT EXISTS (
+ SELECT 1 FROM jsonb_to_recordset(r.scope) AS required(node text,resource text)
+ WHERE NOT EXISTS(SELECT 1 FROM jsonb_to_recordset($4::jsonb) AS g(node text,resource text)
+ WHERE (g.node='*' OR g.node=required.node) AND (g.resource='*' OR g.resource=required.resource))))
+ORDER BY s.id LIMIT $3`, p.LastNode, q.Search, limit+1, accessSQLScope(q.accessScope))
+	if err != nil {
+		return out, diagnostic.Wrap("service.list", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var v ServiceSummary
+		if err = rows.Scan(&v.ID, &v.Revision, &v.Name, &v.Retired, &v.Endpoints, &v.Bindings); err != nil {
+			return out, err
+		}
+		if int64(len(out.Items)) == limit {
+			p.LastNode = out.Items[len(out.Items)-1].ID
+			out.NextCursor, err = cursorEncode(p)
+			if err != nil {
+				return out, err
+			}
+			break
+		}
+		out.Items = append(out.Items, v)
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+func parseServiceRevision(raw string) (int64, error) {
+	values, err := historyValues(raw, "revision")
+	if err != nil {
+		return 0, catalogInvalid("service")
+	}
+	if !values.Has("revision") {
+		return 0, nil
+	}
+	revision, err := strconv.ParseInt(values.Get("revision"), 10, 64)
+	if err != nil || revision <= 0 {
+		return 0, catalogInvalid("service")
+	}
+	return revision, nil
+}

@@ -236,3 +236,35 @@ CREATE TABLE IF NOT EXISTS api_clients (
  updated_by text NOT NULL,
  change_sha256 text NOT NULL
 );
+
+-- Optional Controller-only organizational metadata. It is separate from
+-- node contact/enrollment and does not confer grants or native ownership.
+CREATE TABLE IF NOT EXISTS node_metadata (
+ node text PRIMARY KEY REFERENCES nodes(id),
+ revision bigint NOT NULL CHECK(revision>0),
+ labels jsonb NOT NULL,
+ groups text[] NOT NULL,
+ updated_by text NOT NULL,
+ updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ change_sha256 text NOT NULL
+);
+CREATE INDEX IF NOT EXISTS node_metadata_groups ON node_metadata USING gin(groups);
+
+-- Stable logical service identity and immutable binding revisions. These
+-- are Controller intent/association records, not a second native executor
+-- or a claim of current service health.
+CREATE TABLE IF NOT EXISTS services (
+ id text PRIMARY KEY,
+ revision bigint NOT NULL CHECK(revision>0)
+);
+CREATE TABLE IF NOT EXISTS service_revisions (
+ service text NOT NULL REFERENCES services(id),
+ revision bigint NOT NULL CHECK(revision>0),
+ writer_generation text NOT NULL,
+ document jsonb NOT NULL,
+ scope jsonb NOT NULL,
+ change_sha256 text NOT NULL,
+ actor text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY(service,revision)
+);

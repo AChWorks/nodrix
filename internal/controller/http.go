@@ -149,6 +149,55 @@ func (s *Store) Local(requestTimeout time.Duration, alerts ...AlertLocalOperatio
 		}
 		localapi.JSON(w, 200, map[string]bool{"revoked": true})
 	})
+	m.HandleFunc("POST /v1/services/save", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		defer cancel()
+		var v ServiceChange
+		if e := localapi.Decode(r, &v); e != nil {
+			s.invalid(w, r, "service.decode", e, "invalid logical service selection")
+			return
+		}
+		out, e := s.SaveService(ctx, v, localapi.Actor(ctx))
+		if e != nil {
+			s.sendError(w, r, e, identityAttrs("", "", v.ID)...)
+			return
+		}
+		localapi.JSON(w, 200, out)
+	})
+	m.HandleFunc("GET /v1/services/{id}", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		defer cancel()
+		revision, e := parseServiceRevision(r.URL.RawQuery)
+		if e != nil {
+			s.invalid(w, r, "service.query", e, "invalid service revision")
+			return
+		}
+		out, e := s.ReadService(ctx, r.PathValue("id"), revision)
+		if errors.Is(e, pgx.ErrNoRows) {
+			s.failure(w, r, 404, e, errors.New("unknown service revision"))
+			return
+		}
+		if e != nil {
+			s.sendError(w, r, e, identityAttrs("", "", r.PathValue("id"))...)
+			return
+		}
+		localapi.JSON(w, 200, out)
+	})
+	m.HandleFunc("POST /v1/nodes/metadata", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		defer cancel()
+		var v NodeMetadataChange
+		if e := localapi.Decode(r, &v); e != nil {
+			s.invalid(w, r, "node_metadata.decode", e, "invalid node metadata")
+			return
+		}
+		out, e := s.SaveNodeMetadata(ctx, v, localapi.Actor(ctx))
+		if e != nil {
+			s.sendError(w, r, e, identityAttrs(v.Node, "", "")...)
+			return
+		}
+		localapi.JSON(w, 200, out)
+	})
 	m.HandleFunc("GET /v1/nodes/{node}/inventory", func(w http.ResponseWriter, r *http.Request) {
 		v, e := s.Inventory(r.Context(), r.PathValue("node"))
 		if errors.Is(e, pgx.ErrNoRows) {

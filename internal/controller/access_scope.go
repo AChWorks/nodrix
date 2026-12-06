@@ -49,32 +49,44 @@ func (p accessPrincipal) dependencies(op, action string, deps []protocol.ProbeDe
 	}
 	return nil
 }
-func (p accessPrincipal) resource(op, node, action string, r protocol.Resource) error {
-	if err := p.require(op, node, r.Key(), action); err != nil {
-		return err
-	}
+
+// One projection owns the exact resource and workload dependency scope.
+// The service catalog retains this projection with immutable references.
+func resourceAccessPairs(node string, r protocol.Resource) []accessPair {
+	pairs := []accessPair{{node, r.Key()}}
 	if r.Route != nil {
-		if err := p.require(op, node, r.Route.Attachment().Key(), action); err != nil {
-			return err
-		}
+		pairs = append(pairs, accessPair{node, r.Route.Attachment().Key()})
 	}
 	if r.Probe != nil {
-		return p.dependencies(op, action, r.Probe.Spec.NativeDependencies())
+		for _, d := range r.Probe.Spec.NativeDependencies() {
+			pairs = append(pairs, accessPair{d.Node, d.Resource})
+		}
+	}
+	return pairs
+}
+func directionAccessPairs(d protocol.PathDirection) []accessPair {
+	var pairs []accessPair
+	for _, end := range []protocol.PathEndpoint{d.Sender, d.Receiver} {
+		pairs = append(pairs, accessPair{end.Node, "*"})
+		for _, dep := range end.Dependencies {
+			pairs = append(pairs, accessPair{dep.Node, dep.Resource})
+		}
+	}
+	return pairs
+}
+func (p accessPrincipal) requirePairs(op, action string, pairs []accessPair) error {
+	for _, pair := range pairs {
+		if err := p.require(op, pair.Node, pair.Resource, action); err != nil {
+			return err
+		}
 	}
 	return nil
 }
+func (p accessPrincipal) resource(op, node, action string, r protocol.Resource) error {
+	return p.requirePairs(op, action, resourceAccessPairs(node, r))
+}
 func (p accessPrincipal) direction(op, action string, d protocol.PathDirection) error {
-	for _, end := range []protocol.PathEndpoint{d.Sender, d.Receiver} {
-		// A path workload selects both endpoint hosts, not just the attached
-		// resource. Dependency authority never grants arbitrary host effects.
-		if err := p.require(op, end.Node, "*", action); err != nil {
-			return err
-		}
-		if err := p.dependencies(op, action, end.Dependencies); err != nil {
-			return err
-		}
-	}
-	return nil
+	return p.requirePairs(op, action, directionAccessPairs(d))
 }
 func (p accessPrincipal) path(op, action string, v protocol.PathRun) error {
 	for _, d := range v.Directions {

@@ -477,6 +477,168 @@ func TestNativeDelegatedAccess(t *testing.T) {
 			t.Fatal("MCP wire parity", version, resp.StatusCode, string(body))
 		}
 	}
+	// Controller catalog uses existing exact owner and delegated scope,
+	// current writer, optimistic revisions and durable PostgreSQL records.
+	meta := NodeMetadataChange{CatalogEdit: CatalogEdit{WriterGeneration: s.writerGeneration}, Node: "node-a", Labels: map[string]string{"location": "north", "display": "sample"}, Groups: []string{"relay", "edge", "relay"}}
+	var m protocol.NodeMetadata
+	must(json.Unmarshal(call(tokenB, "node_metadata_save", meta, 200), &m))
+	if m.Revision != 1 || len(m.Groups) != 2 || m.Groups[0] != "edge" {
+		t.Fatal("metadata normalization", m)
+	}
+	call(tokenB, "node_metadata_save", meta, 200)
+	changedMeta := meta
+	changedMeta.Labels = map[string]string{"location": "other"}
+	call(tokenB, "node_metadata_save", changedMeta, 409)
+	changedMeta.CatalogEdit.ExpectedRevision = 1
+	call(tokenB, "node_metadata_save", changedMeta, 200)
+	call(tokenB, "node_metadata_save", meta, 409)
+	metaB := meta
+	metaB.Node = "node-b"
+	call(tokenB, "node_metadata_save", metaB, 200)
+	var nodePage BrowsePage[protocol.NodeInventory]
+	must(json.Unmarshal(call(tokenB, "nodes", accessBrowse{Group: "edge", Limit: 1}, 200), &nodePage))
+	if len(nodePage.Items) != 1 || nodePage.Items[0].Node != "node-a" || nodePage.Items[0].Metadata.Revision != 2 || nodePage.NextCursor == "" {
+		t.Fatal("group inventory", nodePage)
+	}
+	call(tokenB, "nodes", accessBrowse{Group: "relay", Cursor: nodePage.NextCursor}, 400)
+	nodePage = BrowsePage[protocol.NodeInventory]{}
+	must(json.Unmarshal(call(tokenB, "nodes", accessBrowse{Search: "other"}, 200), &nodePage))
+	if len(nodePage.Items) != 1 || nodePage.Items[0].Node != "node-a" {
+		t.Fatal("label search", nodePage)
+	}
+	var exactNode protocol.NodeInventory
+	must(json.Unmarshal(call(tokenB, "node", accessNode{"node-a"}, 200), &exactNode))
+	if exactNode.Metadata == nil || exactNode.Metadata.Labels["location"] != "other" || exactNode.Metadata.UpdatedBy != "api-client:client-b" {
+		t.Fatal("exact metadata", exactNode)
+	}
+	// Retain a second exact native record through the ordinary job and
+	// receipt path. This is synthetic effect evidence, not host IO.
+	poll, err = s.Poll(ctx, "node-b", protocol.PollRequest{Version: protocol.Version, Node: "node-b", Epoch: s.epoch, WriterGeneration: s.writerGeneration, ConfiguredAdapters: []string{"address"}})
+	must(err)
+	var foreignSetup protocol.Command
+	for _, c := range poll.Commands {
+		if c.ID == "node-b-two" {
+			foreignSetup = c
+		}
+	}
+	if foreignSetup.ID == "" {
+		t.Fatal("fixture foreign command not dispatched")
+	}
+	fr := protocol.NewReceipt(foreignSetup, "verified", "synthetic catalog fixture")
+	fr.Observed = "present"
+	must(s.AcceptReceipt(ctx, "node-b", fr))
+	sel := doctor.Selection
+	svc := ServiceChange{CatalogEdit: CatalogEdit{WriterGeneration: s.writerGeneration}, ID: "svc-a", Name: "logical service", Endpoints: []ServiceEndpoint{{ID: "entry", Address: "example.invalid", Protocol: "tcp", Port: 443}}, Bindings: []ServiceBindingSelection{{Selection: sel, Endpoints: []string{"entry"}}}, PathRunIDs: []string{}}
+	var sr ServiceRecord
+	must(json.Unmarshal(call(tokenB, "service_save", svc, 200), &sr))
+	if sr.Revision != 1 || sr.Bindings[0].Selection.OperationID != setup.ID || !protocol.ValidDigest(sr.Bindings[0].SpecSHA256) {
+		t.Fatal("service revision", sr)
+	}
+	call(tokenB, "service_save", svc, 200)
+	editSvc := svc
+	editSvc.CatalogEdit.ExpectedRevision = 1
+	editSvc.Name = "renamed service"
+	call(tokenB, "service_save", editSvc, 200)
+	call(tokenB, "service_save", svc, 409)
+	var sv ServiceView
+	must(json.Unmarshal(call(tokenB, "service", ServiceSelection{ID: "svc-a", Revision: 1}, 200), &sv))
+	if sv.Record.Name != "logical service" || sv.CurrentRevision != 2 || sv.Record.Endpoints[0].ID != "entry" || sv.Bindings[0].State != "retained_match" {
+		t.Fatal("immutable service revision", sv)
+	}
+	foreignSel := InspectSelection{Node: "node-b", Resource: foreignSetup.Resource.Key(), Source: "central", OperationID: foreignSetup.ID, Fence: foreignSetup.Fence, Epoch: s.epoch, WriterGeneration: s.writerGeneration}
+	cross := svc
+	cross.ID = "svc-cross"
+	cross.Bindings = append(append([]ServiceBindingSelection{}, svc.Bindings...), ServiceBindingSelection{Selection: foreignSel, Endpoints: []string{}})
+	call(tokenB, "service_save", cross, 200)
+	// A path association retains the real run identity and complete scope.
+	must(s.EnqueuePathRun(ctx, path, "fixture-owner"))
+	withPath := svc
+	withPath.ID = "svc-path"
+	withPath.PathRunIDs = []string{path.ID}
+	call(tokenB, "service_save", withPath, 200)
+	var catalogGrants []AccessGrant
+	for _, id := range []string{"svc-a", "svc-cross", "svc-path"} {
+		for _, op := range []string{"services", "service", "service_save"} {
+			catalogGrants = append(catalogGrants, AccessGrant{op, "*", "service:" + id, ""})
+		}
+	}
+	for _, op := range []string{"services", "service", "service_save"} {
+		catalogGrants = append(catalogGrants, AccessGrant{op, "node-a", link.Key(), ""})
+	}
+	catalogGrants = append(catalogGrants, AccessGrant{"nodes", "node-a", "*", ""}, AccessGrant{"node_metadata_save", "node-a", "*", ""})
+	catalogClient, catalogToken := newChange("catalog-client", catalogGrants)
+	request(local, "POST", base+"/save", "", catalogClient, 200)
+	call(catalogToken, "node_metadata_save", metaB, 403)
+	nodePage = BrowsePage[protocol.NodeInventory]{}
+	must(json.Unmarshal(call(catalogToken, "nodes", accessBrowse{Group: "edge"}, 200), &nodePage))
+	if len(nodePage.Items) != 1 || nodePage.Items[0].Node != "node-a" {
+		t.Fatal("group scoped listing leaked", nodePage)
+	}
+	var servicePage BrowsePage[ServiceSummary]
+	must(json.Unmarshal(call(catalogToken, "services", accessBrowse{Limit: 1}, 200), &servicePage))
+	if len(servicePage.Items) != 1 || servicePage.Items[0].ID != "svc-a" || servicePage.NextCursor != "" {
+		t.Fatal("service scope/paging leaked", servicePage)
+	}
+	call(catalogToken, "service", ServiceSelection{ID: "svc-cross"}, 403)
+	call(catalogToken, "service", ServiceSelection{ID: "svc-path"}, 403)
+	strip := cross
+	strip.ExpectedRevision = 1
+	strip.Bindings = svc.Bindings
+	call(catalogToken, "service_save", strip, 403)
+	call(catalogToken, "service", ServiceSelection{ID: "svc-a"}, 200)
+	// Historical service associations cannot authorize or trigger effects.
+	before, err := s.Job(ctx, setup.ID)
+	must(err)
+	if before.State != "verified" {
+		t.Fatal("service edit affected native job")
+	}
+	// Native authority state changes independently; service references
+	// retain history and report drift rather than silently rebinding.
+	must(s.Enqueue(ctx, protocol.Command{ID: "catalog-link-remove", Node: "node-a", Resource: link, Action: "remove", Fence: setup.Fence}, "fixture-owner"))
+	// The earlier measurement is still queued; dispatch it using its
+	// capability, cancel explicitly, then process the synthetic removal.
+	_, err = s.CancelMeasurement(ctx, "doctor-measure")
+	must(err)
+	poll, err = s.Poll(ctx, "node-a", protocol.PollRequest{Version: protocol.Version, Node: "node-a", Epoch: s.epoch, WriterGeneration: s.writerGeneration, ConfiguredAdapters: []string{"stl", "address"}, LinkDiagnosis: true})
+	must(err)
+	for _, c := range poll.Commands {
+		if c.ID == "doctor-measure" {
+			must(s.AcceptReceipt(ctx, "node-a", protocol.NewReceipt(c, "rejected", "synthetic canceled measurement")))
+		}
+	}
+	poll, err = s.Poll(ctx, "node-a", protocol.PollRequest{Version: protocol.Version, Node: "node-a", Epoch: s.epoch, WriterGeneration: s.writerGeneration, ConfiguredAdapters: []string{"stl", "address"}, LinkDiagnosis: true})
+	must(err)
+	for _, c := range poll.Commands {
+		if c.ID == "catalog-link-remove" {
+			r := protocol.NewReceipt(c, "verified", "synthetic absence")
+			r.Observed = "absent"
+			must(s.AcceptReceipt(ctx, "node-a", r))
+		}
+	}
+	sv = ServiceView{}
+	must(json.Unmarshal(call(tokenB, "service", ServiceSelection{ID: "svc-a"}, 200), &sv))
+	if len(sv.Bindings) != 1 || sv.Bindings[0].State != "selection_changed" {
+		t.Fatal("service silently rebound", sv)
+	}
+	editSvc.ExpectedRevision = 2
+	editSvc.Name = "retained old reference"
+	call(tokenB, "service_save", editSvc, 200)
+	// Same MCP operation catalog and current grants, not a second authority.
+	catHTTP := &http.Client{Transport: accessTestTransport{client.Transport, catalogToken}}
+	catSession, err := mcpClient.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: tlsServer.URL + "/mcp", HTTPClient: catHTTP, DisableStandaloneSSE: true, MaxRetries: -1}, nil)
+	must(err)
+	defer catSession.Close()
+	result, err = catSession.CallTool(ctx, &mcp.CallToolParams{Name: "service", Arguments: ServiceSelection{ID: "svc-a"}})
+	must(err)
+	if result.IsError {
+		t.Fatal("scoped MCP service read")
+	}
+	result, err = catSession.CallTool(ctx, &mcp.CallToolParams{Name: "service", Arguments: ServiceSelection{ID: "svc-cross"}})
+	must(err)
+	if !result.IsError {
+		t.Fatal("MCP foreign dependency scope")
+	}
+	t.Log("CONTROLLER_CATALOG_PASS exact metadata CAS, group search/paging and scope; immutable service revisions, stable endpoints, old/new scope, path associations, drift and HTTP/MCP parity")
 	// Grant edits take effect on the existing MCP client immediately.
 	edit := a
 	edit.ExpectedRevision = a.Revision

@@ -18,6 +18,7 @@ import (
 )
 
 type opsOptions struct {
+	group, serviceRevision                                                                     string
 	runID                                                                                      string
 	socket, node, resource, engine, state, search, cursor, id, from, until, stream, basis      string
 	sourceGroup, targetGroup, probeKind, sourceNetwork, targetNetwork                          string
@@ -66,11 +67,24 @@ func (o opsOptions) request(action string) (string, string, error) {
 		return get("/v1/overview")
 	case "nodes":
 		list()
+		add("group", o.group)
 		return get("/v1/nodes")
 	case "node":
 		if required(o.node) {
 			return get("/v1/nodes/" + node + "/inventory")
 		}
+	case "node-metadata-save":
+		return http.MethodPost, "/v1/nodes/metadata", nil
+	case "services":
+		list()
+		return get("/v1/services")
+	case "service":
+		if required(o.id) {
+			add("revision", o.serviceRevision)
+			return get("/v1/services/" + url.PathEscape(o.id))
+		}
+	case "service-save":
+		return http.MethodPost, "/v1/services/save", nil
 	case "resources":
 		list()
 		add("node", o.node)
@@ -294,6 +308,8 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.StringVar(&o.engine, "engine", "", "native engine")
 	f.StringVar(&o.state, "state", "", "job state")
 	f.StringVar(&o.search, "q", "", "identity search")
+	f.StringVar(&o.group, "group", "", "node group ID")
+	f.StringVar(&o.serviceRevision, "service-revision", "", "exact historical service revision")
 	f.StringVar(&o.cursor, "cursor", "", "continuation cursor")
 	f.StringVar(&o.id, "id", "", "operation ID")
 	f.StringVar(&o.runID, "run-id", "", "optional exact route plan verification workload ID")
@@ -321,7 +337,7 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.Usage = func() {
 		f.SetOutput(stderr)
 		defer f.SetOutput(io.Discard)
-		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: access-list access-client agent-update-status overview nodes node resources jobs job authority streams history capacity capabilities probes probe probe-health incidents incident-transitions alert-configuration alert-deliveries alert-delivery probe-definitions probe-definition path-runs path-run path-dependency route-plan local-capabilities local-resource local-probe-definition\nJSON on stdin: access-save access-revoke agent-update register preview submit enqueue inspect diagnosis frp-registration probe-health-set probe-health-evaluate incident-reconcile alert-test alert-resolve path-submit path-preview path-submit-prepared path-rank route-plan-prepare route-plan-submit local-operation\nActive local measurement: local-probe - use -id before action\nCancel requested central measurement/run: cancel-measurement, path-cancel or route-plan-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
+		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: access-list access-client agent-update-status overview nodes node services service resources jobs job authority streams history capacity capabilities probes probe probe-health incidents incident-transitions alert-configuration alert-deliveries alert-delivery probe-definitions probe-definition path-runs path-run path-dependency route-plan local-capabilities local-resource local-probe-definition\nJSON on stdin: node-metadata-save service-save access-save access-revoke agent-update register preview submit enqueue inspect diagnosis frp-registration probe-health-set probe-health-evaluate incident-reconcile alert-test alert-resolve path-submit path-preview path-submit-prepared path-rank route-plan-prepare route-plan-submit local-operation\nActive local measurement: local-probe - use -id before action\nCancel requested central measurement/run: cancel-measurement, path-cancel or route-plan-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
 		f.PrintDefaults()
 	}
 	if err := f.Parse(args); err != nil {

@@ -469,8 +469,8 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 // policy. A missing/stale report must not block authorized operations.
 func (s *Store) Inventory(ctx context.Context, node string) (protocol.NodeInventory, error) {
 	out := protocol.NodeInventory{Node: node, ControllerWriterGeneration: s.writerGeneration}
-	var raw, runtimeRaw []byte
-	e := s.db.QueryRow(ctx, "SELECT enrolled,revoked,CASE WHEN contact_generation=$2 AND writer_generation=$2 THEN last_seen END,CASE WHEN contact_generation=$2 AND writer_generation=$2 THEN configured_adapters END,writer_generation,agent_runtime FROM nodes WHERE id=$1", node, s.writerGeneration).Scan(&out.Enrolled, &out.Revoked, &out.LastSeen, &raw, &out.WriterGeneration, &runtimeRaw)
+	var raw, runtimeRaw, metadataRaw []byte
+	e := s.db.QueryRow(ctx, "SELECT enrolled,revoked,CASE WHEN contact_generation=$2 AND writer_generation=$2 THEN last_seen END,CASE WHEN contact_generation=$2 AND writer_generation=$2 THEN configured_adapters END,writer_generation,agent_runtime,"+nodeMetadataJSON+" FROM nodes LEFT JOIN node_metadata m ON m.node=nodes.id WHERE id=$1", node, s.writerGeneration).Scan(&out.Enrolled, &out.Revoked, &out.LastSeen, &raw, &out.WriterGeneration, &runtimeRaw, &metadataRaw)
 	if e != nil {
 		return out, diagnostic.Wrap("inventory.read_node", e)
 	}
@@ -480,7 +480,8 @@ func (s *Store) Inventory(ctx context.Context, node string) (protocol.NodeInvent
 		}
 	}
 	out.LastRuntime = decodeAgentRuntime(out, runtimeRaw)
-	return out, nil
+	out.Metadata, e = decodeNodeMetadata(metadataRaw)
+	return out, e
 }
 
 func updateFence(ctx context.Context, tx pgx.Tx, r protocol.Receipt) error {

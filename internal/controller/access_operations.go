@@ -74,12 +74,13 @@ type accessBrowse struct {
 	Engine string `json:"engine,omitempty"`
 	State  string `json:"state,omitempty"`
 	Search string `json:"q,omitempty"`
+	Group  string `json:"group,omitempty"`
 	Cursor string `json:"cursor,omitempty"`
 	Limit  int64  `json:"limit,omitempty"`
 }
 
 func (q accessBrowse) browse() BrowseQuery {
-	return BrowseQuery{Node: q.Node, Engine: q.Engine, State: q.State, Search: q.Search, Cursor: q.Cursor, Limit: q.Limit}
+	return BrowseQuery{Node: q.Node, Engine: q.Engine, State: q.State, Search: q.Search, Group: q.Group, Cursor: q.Cursor, Limit: q.Limit}
 }
 
 type accessQuery struct {
@@ -275,6 +276,27 @@ func (s *Store) accessOperations(source AccessCatalogSource) (accessRegistry, er
 			return protocol.NodeInventory{}, e
 		}
 		return s.Inventory(ctx, v.Node)
+	}))
+	add(addAccess(reg, "node_metadata_save", "Edit the selected node's organizational labels and group memberships; no native effect.", "node", true, func(ctx context.Context, p accessPrincipal, v NodeMetadataChange) (protocol.NodeMetadata, error) {
+		if e := p.require("node_metadata_save", v.Node, "*", ""); e != nil {
+			return protocol.NodeMetadata{}, e
+		}
+		return s.SaveNodeMetadata(ctx, v, p.actor())
+	}))
+	add(addAccess(reg, "services", "Browse logical services authorized across all selected participants.", "service and dependencies", false, func(ctx context.Context, p accessPrincipal, v accessBrowse) (BrowsePage[ServiceSummary], error) {
+		q, e := p.browse("services", v.browse(), false)
+		if e != nil {
+			return BrowsePage[ServiceSummary]{}, e
+		}
+		return s.ListServices(ctx, q)
+	}))
+	add(addAccess(reg, "service", "Read exact logical service and binding revision; no live health claim.", "service and dependencies", false, func(ctx context.Context, p accessPrincipal, v ServiceSelection) (ServiceView, error) {
+		r, e := s.readServiceView(ctx, v.ID, v.Revision, func(pairs []accessPair) error { return p.requirePairs("service", "", pairs) })
+		return r, p.recordError("service", e)
+	}))
+	add(addAccess(reg, "service_save", "Create or revise logical service and explicit endpoint/resource associations; no native effect.", "service and old/new dependencies", true, func(ctx context.Context, p accessPrincipal, v ServiceChange) (ServiceRecord, error) {
+		r, e := s.saveService(ctx, v, p.actor(), func(pairs []accessPair) error { return p.requirePairs("service_save", "", pairs) })
+		return r, p.recordError("service_save", e)
 	}))
 	add(addAccess(reg, "resources", "Browse authorized managed resource summaries.", "resource", false, func(ctx context.Context, p accessPrincipal, v accessBrowse) (BrowsePage[ResourceInventory], error) {
 		q, e := p.browse("resources", v.browse(), false)

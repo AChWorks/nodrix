@@ -18,8 +18,8 @@ import (
 // data-plane inventory. They deliberately exclude credentials, raw command
 // payloads and native configuration. An absent snapshot is not "absent".
 type BrowseQuery struct {
-	Node, Engine, State, Search, Cursor string
-	Limit                               int64
+	Node, Engine, State, Search, Cursor, Group string
+	Limit                                      int64
 	// Private authorization projection; never accepted from query/JSON input.
 	accessScope   []accessPair
 	accessBinding string
@@ -72,10 +72,10 @@ type OperationalOverview struct {
 	RecentJobs []OperationSummary `json:"recent_jobs"`
 }
 type browsePosition struct {
-	Kind, Epoch, Writer, Node, Engine, State, Search string
-	LastNode, LastResource                           string
-	LastSequence                                     int64
-	AccessBinding                                    string `json:",omitempty"`
+	Kind, Epoch, Writer, Node, Engine, State, Search, Group string
+	LastNode, LastResource                                  string
+	LastSequence                                            int64
+	AccessBinding                                           string `json:",omitempty"`
 }
 
 var ErrBrowseQuery = errors.New("invalid operational list query")
@@ -84,6 +84,8 @@ func ParseBrowseQuery(kind, raw string) (BrowseQuery, error) {
 	names := []string{"cursor", "limit", "q"}
 	switch kind {
 	case "nodes":
+		names = append(names, "group")
+	case "services":
 	case "probe_definitions", "path_runs":
 		names = append(names, "node")
 	case "resources":
@@ -101,14 +103,14 @@ func ParseBrowseQuery(kind, raw string) (BrowseQuery, error) {
 	if err != nil {
 		return BrowseQuery{}, ErrBrowseQuery
 	}
-	q := BrowseQuery{Node: v.Get("node"), Engine: v.Get("engine"), State: v.Get("state"), Search: v.Get("q"), Cursor: v.Get("cursor"), Limit: limit}
+	q := BrowseQuery{Node: v.Get("node"), Engine: v.Get("engine"), State: v.Get("state"), Search: v.Get("q"), Group: v.Get("group"), Cursor: v.Get("cursor"), Limit: limit}
 	return q, nil
 }
 
 // BrowseValues provides a common query contract to local API, CLI and panel.
 func (q BrowseQuery) Values() url.Values {
 	v := url.Values{}
-	for k, x := range map[string]string{"node": q.Node, "engine": q.Engine, "state": q.State, "q": q.Search, "cursor": q.Cursor} {
+	for k, x := range map[string]string{"node": q.Node, "engine": q.Engine, "state": q.State, "q": q.Search, "group": q.Group, "cursor": q.Cursor} {
 		if x != "" {
 			v.Set(k, x)
 		}
@@ -122,11 +124,11 @@ func (q BrowseQuery) Values() url.Values {
 func (s *Store) browsePosition(kind string, q BrowseQuery) (browsePosition, int64, error) {
 	// Reuse the same caller-selected pagination semantics as history.
 	parsed, err := ParseBrowseQuery(kind, q.Values().Encode())
-	if err != nil || q.Limit < 0 || (parsed.Node != "" && !protocol.ValidID(parsed.Node)) || (parsed.Engine != "" && !protocol.ValidID(parsed.Engine)) ||
+	if err != nil || q.Limit < 0 || (parsed.Node != "" && !protocol.ValidID(parsed.Node)) || (parsed.Group != "" && !protocol.ValidID(parsed.Group)) || (parsed.Engine != "" && !protocol.ValidID(parsed.Engine)) ||
 		(parsed.State != "" && !slices.Contains([]string{"queued", "dispatched", "verified", "rejected", "uncertain"}, parsed.State)) {
 		return browsePosition{}, 0, ErrBrowseQuery
 	}
-	p := browsePosition{Kind: kind, Epoch: s.epoch, Writer: s.writerGeneration, Node: q.Node, Engine: q.Engine, State: q.State, Search: q.Search, AccessBinding: q.accessBinding}
+	p := browsePosition{Kind: kind, Epoch: s.epoch, Writer: s.writerGeneration, Node: q.Node, Engine: q.Engine, State: q.State, Search: q.Search, Group: q.Group, AccessBinding: q.accessBinding}
 	if q.Cursor != "" {
 		var c browsePosition
 		if err := cursorDecode(q.Cursor, &c); err != nil {
@@ -171,19 +173,21 @@ func (s *Store) ListNodes(ctx context.Context, q BrowseQuery) (BrowsePage[protoc
 	out.AsOf = at
 	rows, err := tx.Query(ctx, `SELECT id,enrolled,revoked,
        CASE WHEN contact_generation=$1 AND writer_generation=$1 THEN last_seen END,
-       CASE WHEN contact_generation=$1 AND writer_generation=$1 THEN configured_adapters END,writer_generation,agent_runtime
-       FROM nodes WHERE id>$2 AND ($3='' OR strpos(lower(id),lower($3))>0)
+       CASE WHEN contact_generation=$1 AND writer_generation=$1 THEN configured_adapters END,writer_generation,agent_runtime, `+nodeMetadataJSON+`
+       FROM nodes LEFT JOIN node_metadata m ON m.node=nodes.id WHERE id>$2
+       AND ($3='' OR strpos(lower(id),lower($3))>0 OR EXISTS(SELECT 1 FROM jsonb_each_text(m.labels) l WHERE strpos(lower(l.key),lower($3))>0 OR strpos(lower(l.value),lower($3))>0) OR EXISTS(SELECT 1 FROM unnest(m.groups) g WHERE strpos(lower(g),lower($3))>0))
+       AND ($6='' OR m.groups @> ARRAY[$6]::text[])
  AND ($5::jsonb IS NULL OR EXISTS(SELECT 1 FROM jsonb_to_recordset($5::jsonb) AS g(node text,resource text) WHERE (g.node='*' OR g.node=nodes.id) AND g.resource='*'))
- ORDER BY id LIMIT $4`, s.writerGeneration, p.LastNode, q.Search, limit+1, accessSQLScope(q.accessScope))
+ ORDER BY id LIMIT $4`, s.writerGeneration, p.LastNode, q.Search, limit+1, accessSQLScope(q.accessScope), q.Group)
 	if err != nil {
 		return out, diagnostic.Wrap("operations.nodes.query", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var n protocol.NodeInventory
-		var raw, runtimeRaw []byte
+		var raw, runtimeRaw, metadataRaw []byte
 		n.ControllerWriterGeneration = s.writerGeneration
-		if err = rows.Scan(&n.Node, &n.Enrolled, &n.Revoked, &n.LastSeen, &raw, &n.WriterGeneration, &runtimeRaw); err != nil {
+		if err = rows.Scan(&n.Node, &n.Enrolled, &n.Revoked, &n.LastSeen, &raw, &n.WriterGeneration, &runtimeRaw, &metadataRaw); err != nil {
 			return out, diagnostic.Wrap("operations.nodes.decode", err)
 		}
 		if raw != nil {
@@ -192,6 +196,10 @@ func (s *Store) ListNodes(ctx context.Context, q BrowseQuery) (BrowsePage[protoc
 			}
 		}
 		n.LastRuntime = decodeAgentRuntime(n, runtimeRaw)
+		n.Metadata, err = decodeNodeMetadata(metadataRaw)
+		if err != nil {
+			return out, err
+		}
 		if int64(len(out.Items)) == limit {
 			p.LastNode = out.Items[len(out.Items)-1].Node
 			out.NextCursor, err = cursorEncode(p)

@@ -722,7 +722,18 @@ func (p PollRequest) Validate() error {
 
 // NodeInventory distinguishes never reported (null) from a reported empty
 // adapter set. LastSeen is Controller time, not proof of current reachability.
+// Optional Controller-owned organizational metadata. No Agent grant or
+// native effect is derived from these labels and stable group IDs.
+type NodeMetadata struct {
+	Revision  int64             `json:"revision"`
+	Labels    map[string]string `json:"labels"`
+	Groups    []string          `json:"groups"`
+	UpdatedAt time.Time         `json:"updated_at"`
+	UpdatedBy string            `json:"updated_by"`
+}
+
 type NodeInventory struct {
+	Metadata                   *NodeMetadata            `json:"metadata,omitempty"`
 	WriterGeneration           string                   `json:"writer_generation,omitempty"`
 	ControllerWriterGeneration string                   `json:"controller_writer_generation,omitempty"`
 	Node                       string                   `json:"node"`

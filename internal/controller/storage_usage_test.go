@@ -22,7 +22,7 @@ func TestControllerStorageCategoryPartial(t *testing.T) {
 	}
 	want := []ControllerStorageCategory{
 		{Category: storageHistory, ObservedBytes: size, ObservedRelations: 1, UnobservedRelations: 2},
-		{Category: storageOperational, ObservedBytes: size, ObservedRelations: 1, UnobservedRelations: 15},
+		{Category: storageOperational, ObservedBytes: size, ObservedRelations: 1, UnobservedRelations: 18},
 	}
 	if got := summarizeControllerStorage(relations); !reflect.DeepEqual(got, want) {
 		t.Fatal("partial observations or frontier classification", got)
@@ -64,7 +64,7 @@ func TestNativeControllerStorageInspection(t *testing.T) {
 		}
 	}
 	initial, err := s.InspectStorage(ctx)
-	if err != nil || initial.DatabaseBytes == nil || len(initial.Relations) != 19 {
+	if err != nil || initial.DatabaseBytes == nil || len(initial.Relations) != 22 {
 		t.Fatal("initial observation", err, initial)
 	}
 	// Every table in the owned schema must have one category; this also

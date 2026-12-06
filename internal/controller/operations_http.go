@@ -72,6 +72,7 @@ func (s *Store) registerOperationalReads(m *http.ServeMux, timeout time.Duration
 		path, kind string
 		read       func(context.Context, BrowseQuery) (any, error)
 	}{
+		{"/v1/services", "services", func(ctx context.Context, q BrowseQuery) (any, error) { return s.ListServices(ctx, q) }},
 		{"/v1/nodes", "nodes", func(ctx context.Context, q BrowseQuery) (any, error) { return s.ListNodes(ctx, q) }},
 		{"/v1/resources", "resources", func(ctx context.Context, q BrowseQuery) (any, error) { return s.ListResources(ctx, q) }},
 		{"/v1/jobs", "jobs", func(ctx context.Context, q BrowseQuery) (any, error) { return s.ListJobs(ctx, q) }},

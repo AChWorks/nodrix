@@ -49,6 +49,9 @@ func controllerStorageRelations() []ControllerRelationStorage {
 	return []ControllerRelationStorage{
 		{Table: "controller_identity", Category: storageOperational},
 		{Table: "nodes", Category: storageOperational},
+		{Table: "node_metadata", Category: storageOperational},
+		{Table: "services", Category: storageOperational},
+		{Table: "service_revisions", Category: storageOperational},
 		{Table: "ssh_bootstrap_credentials", Category: storageOperational},
 		{Table: "api_clients", Category: storageOperational},
 		{Table: "agent_updates", Category: storageOperational},
