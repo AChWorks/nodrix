@@ -204,7 +204,7 @@ func (s *Store) Register(ctx context.Context, r protocol.NodeRegistration) error
 	return nil
 }
 func (s *Store) Join(ctx context.Context, cert string, j protocol.Join) (protocol.JoinResult, error) {
-	if j.Version != protocol.Version || j.Epoch != s.epoch || j.WriterGeneration != s.writerGeneration || !protocol.ValidID(j.Node) || len(j.Secret) < 32 {
+	if j.Version != protocol.Version || j.Epoch != s.epoch || j.WriterGeneration != s.writerGeneration || !protocol.ValidID(j.Node) || !protocol.ValidJoinSecret(j.Secret) {
 		return protocol.JoinResult{}, diagnostic.Known("join.validate", "denied", ErrDenied)
 	}
 	tag, e := s.db.Exec(ctx, "UPDATE nodes SET enrolled=true,last_seen=now(),contact_generation=$4 WHERE id=$1 AND certificate=$2 AND join_digest=$3 AND join_expires>now() AND NOT enrolled AND NOT revoked AND writer_generation=$4 AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$4)", j.Node, cert, protocol.Digest([]byte(j.Secret)), s.writerGeneration)

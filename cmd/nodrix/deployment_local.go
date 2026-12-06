@@ -35,6 +35,9 @@ type localLifecyclePlan struct {
 	// Explicitly retain the prepared installation's target executable as
 	// its worker, using the existing immutable worker plan. No scheduling.
 	RetainWorkerPlan bool `json:"retain_worker_plan,omitempty"`
+	// Caller-selected ordinary enrollment expiry; this action emits only
+	// the existing registration document, without contacting a Controller.
+	RegistrationExpiresAt string `json:"registration_expires_at,omitempty"`
 
 	// Optional operator-selected per-source request budget, including
 	// download time; zero retains the native HTTP client defaults.
@@ -56,6 +59,13 @@ func runLocalLifecycle(ctx context.Context, args []string, out io.Writer) error 
 	var p localLifecyclePlan
 	if err := readSelectedConfig(*plan, &p); err != nil {
 		return err
+	}
+	if *action == "enrollment-prepare" {
+		registration, err := prepareLocalEnrollment(ctx, p)
+		if err != nil {
+			return err
+		}
+		return emitRecovery(out, registration)
 	}
 	if !filepath.IsAbs(p.Store) {
 		return lifecycleArgument("select an absolute version store path")

@@ -641,7 +641,31 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
                             "join_sha256": sha(join.encode()),
                             "expires_at": (dt.datetime.now(dt.timezone.utc) +
                                            dt.timedelta(minutes=20)).isoformat()}
-            if enrollment_only:
+            if first_install_only:
+                # Derive the exact registration from the selected Agent
+                # configuration, before installing it or starting a local
+                # journal. Independently compare the native DER digest and
+                # the trimmed join secret to the original fixture values.
+                join_path.write_text(" \n" + join + "\r\n")
+                config(node, dict(local_config(node),
+                                  controller_url=f"https://127.0.0.1:{port}",
+                                  tls=certs[node], join_file=str(join_path),
+                                  request_timeout="2s", poll_interval="100ms", parallelism=1))
+                enrollment_plan = root / f"{node}-enrollment.json"
+                enrollment_plan.write_text(json.dumps({"binding": {
+                    "Role": "agent", "Config": str(root / f"{node}.json"),
+                    "UID": os.getuid(), "GID": os.getgid()},
+                    "registration_expires_at": registration["expires_at"]}))
+                prepared = checked_run(str(binary), "deployment-local", "-plan",
+                                       str(enrollment_plan), "-action", "enrollment-prepare")
+                assert json.loads(prepared) == registration
+                assert join.encode() not in prepared and b"PRIVATE KEY" not in prepared
+                assert not (root / f"{node}.db").exists()
+                admitted = json.loads(checked_run(str(binary), "ops", "-socket",
+                                                 str(controller_socket), "register", input=prepared))
+                assert admitted["node"] == node and not inventory(node)["enrolled"]
+                print("FIRST_INSTALL_EXACT_REGISTRATION_PASS", node, flush=True)
+            elif enrollment_only:
                 # Actual structured CLI over the existing authorized
                 # owner socket, including exact registration retry.
                 raw = json.dumps(registration).encode()
@@ -655,10 +679,11 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
             else:
                 wait("register " + node, lambda: request(controller_socket,
                          "/v1/nodes/register", "POST", registration, 201))
-            config(node, dict(local_config(node),
-                              controller_url=f"https://127.0.0.1:{port}",
-                              tls=certs[node], join_file=str(join_path),
-                              request_timeout="2s", poll_interval="100ms", parallelism=1))
+            if not first_install_only:
+                config(node, dict(local_config(node),
+                                  controller_url=f"https://127.0.0.1:{port}",
+                                  tls=certs[node], join_file=str(join_path),
+                                  request_timeout="2s", poll_interval="100ms", parallelism=1))
             start(node, "agent", binary if remote_update_only or (path_only and node == NODES[0]) else baseline)
         for node in NODES:
             def ready():

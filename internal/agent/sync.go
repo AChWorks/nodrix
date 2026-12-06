@@ -228,12 +228,24 @@ func (s *Syncer) requestVia(ctx context.Context, client *http.Client, method, pa
 	}
 	return nil
 }
-func (s *Syncer) joinVia(ctx context.Context, client *http.Client, v *protocol.JoinResult) error {
-	secret, err := os.ReadFile(s.c.JoinFile)
+
+// ReadJoinCredential reads the exact credential representation used by
+// ordinary enrollment. Its returned value is private local material and
+// must never be emitted in an operator result or a log.
+func ReadJoinCredential(path string) (string, error) {
+	secret, err := os.ReadFile(path)
 	if err != nil {
-		return diagnostic.Wrap("controller.join.read_credential", err)
+		return "", diagnostic.Wrap("controller.join.read_credential", err)
 	}
-	return s.requestVia(ctx, client, "POST", "/v1/join", protocol.Join{Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch, WriterGeneration: s.j.writerGeneration, Secret: strings.TrimSpace(string(secret))}, v, nil)
+	return strings.TrimSpace(string(secret)), nil
+}
+
+func (s *Syncer) joinVia(ctx context.Context, client *http.Client, v *protocol.JoinResult) error {
+	secret, err := ReadJoinCredential(s.c.JoinFile)
+	if err != nil {
+		return err
+	}
+	return s.requestVia(ctx, client, "POST", "/v1/join", protocol.Join{Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch, WriterGeneration: s.j.writerGeneration, Secret: secret}, v, nil)
 }
 func (s *Syncer) verifySession(v protocol.JoinResult) error {
 	if v.Version != protocol.Version || v.Node != s.j.node || v.Epoch != s.j.epoch || v.WriterGeneration != s.j.writerGeneration {

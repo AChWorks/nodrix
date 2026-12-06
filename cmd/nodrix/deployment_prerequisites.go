@@ -19,6 +19,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/deployment"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/engine"
+	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
 // These are observations for the existing private local installation plan,
@@ -57,14 +58,16 @@ type installationApplicationPrerequisites struct {
 	GID           uint32                           `json:"gid"`
 	Database      *controller.InstallationDatabase `json:"database,omitempty"`
 	Adapters      []engine.AdapterCapability       `json:"configured_adapters,omitempty"`
+	Registration  *protocol.NodeRegistration       `json:"registration,omitempty"`
 }
 
 type installationProbeRequest struct {
-	Role          deployment.Role
-	Config        string
-	Configuration artifact.Identity
-	UID, GID      uint32
-	PGDump        string
+	Role                  deployment.Role
+	Config                string
+	Configuration         artifact.Identity
+	UID, GID              uint32
+	PGDump                string
+	RegistrationExpiresAt string
 }
 
 func component(name, state, path, reason string) installationComponent {
@@ -235,16 +238,7 @@ func inspectInstallationPrerequisites(ctx context.Context, p localDeploymentPlan
 	}
 	r.Configuration = id
 	req := installationProbeRequest{Role: b.Role, Config: b.Config, Configuration: id, UID: b.UID, GID: b.GID, PGDump: p.Preparation.PGDump}
-	var observed installationApplicationPrerequisites
-	if r.UID == r.ObservedUID && r.GID == r.ObservedGID {
-		observed, err = inspectInstallationApplication(ctx, req)
-	} else {
-		// The private child uses the existing selected service-account
-		// handling. It receives no credentials and reads the exact
-		// configuration itself, so inaccessible configuration is not
-		// silently supplied by the installer. No fallback as another user.
-		observed, err = inspectInstallationAsAccount(ctx, req)
-	}
+	observed, err := observeSelectedApplication(ctx, req)
 	if err != nil {
 		r.Checks = append(r.Checks, component("service_context", "unknown", "", diagnostic.Describe(err).Class))
 		return r
@@ -252,6 +246,17 @@ func inspectInstallationPrerequisites(ctx context.Context, p localDeploymentPlan
 	r.Application = &observed
 	r.Checks = append(r.Checks, component("service_context", "observed", "", "selected_account_not_systemd_sandbox"))
 	return r
+}
+
+// Both local observations reuse the same selected-account binding and
+// configuration identity check. No fallback as another user.
+func observeSelectedApplication(ctx context.Context, req installationProbeRequest) (installationApplicationPrerequisites, error) {
+	if req.UID == uint32(os.Geteuid()) && req.GID == uint32(os.Getegid()) {
+		return inspectInstallationApplication(ctx, req)
+	}
+	// The child receives no credentials and reads its selected config
+	// itself. This is not a claim to reproduce the systemd sandbox.
+	return inspectInstallationAsAccount(ctx, req)
 }
 
 func inspectInstallationAsAccount(ctx context.Context, req installationProbeRequest) (out installationApplicationPrerequisites, err error) {
@@ -308,6 +313,17 @@ func inspectInstallationApplication(ctx context.Context, req installationProbeRe
 		return r, lifecycleArgument("selected configuration changed during prerequisite observation")
 	}
 	r.Configuration = id
+	if req.RegistrationExpiresAt != "" {
+		if req.Role != deployment.AgentRole {
+			return r, lifecycleArgument("select one Agent configuration for ordinary enrollment")
+		}
+		registration, err := prepareAgentRegistration(raw, req.RegistrationExpiresAt)
+		if err != nil {
+			return r, err
+		}
+		r.Registration = &registration
+		return r, ctx.Err()
+	}
 	switch req.Role {
 	case deployment.ControllerRole:
 		c, err := decodeControllerRuntimeConfig(raw)

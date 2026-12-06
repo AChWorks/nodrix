@@ -361,6 +361,13 @@ class FirstInstallFixture(RemoteFixture):
             worker = self.life.children[worker_name]
             wait("first installation worker terminal " + self.node, lambda: worker.poll() is not None, seconds=45)
             assert (worker.returncode != 0) == (self.role == "agent")
+            # Verify the actual diagnostic, not just a nonzero process
+            # exit and incomplete activation phase.
+            if self.role == "agent":
+                error = json.loads((self.life.root / (worker_name + ".log")).read_text().splitlines()[-1])
+                assert error["class"] == "authorization"
+                assert error["stage"].endswith("deployment.application_readiness")
+                assert error["cause"] == "existing local management grant denied readiness observation"
             del self.life.children[worker_name]
             record = json.loads(checked_run(str(self.binary), "deployment-worker", "-store",
                                   str(self.store), "-status", self.operation))

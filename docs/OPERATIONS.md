@@ -51,8 +51,21 @@ tr -d '\n' < "$JOIN_FILE" | sha256sum
 
 The hashes are the certificate and trimmed secret digests, respectively.
 The example creates a single hex line; for another credential format use
-the exact whitespace-trimmed value read by the Agent. Only the digests,
-node ID and the selected future RFC3339 expiration are needed for the
+the exact whitespace-trimmed value read by the Agent. The private
+`deployment-local -action enrollment-prepare -plan PATH` action can
+instead produce the exact ordinary registration document from an already
+selected Agent configuration. Its protected local plan selects
+`binding` with Role=agent, Config, UID and GID (the local service account),
+and `registration_expires_at` in RFC3339 format. A version store, running
+Agent, active Controller connection and existing journal are not needed.
+It loads the same configured TLS pair and CA and the same trimmed join
+credential as the Agent runtime, checks the existing join condition,
+and emits only the four existing registration fields. It neither creates
+credentials nor sends a registration, changes a file, opens the journal
+or establishes Controller trust; the actual Controller owns expiry and
+admission. Use a previously selected proposed configuration for offline
+enrollment; retain the existing journal/identity on adoption. Only the
+digests, node ID and the selected future RFC3339 expiration are needed for
 registration. Prepare the exact JSON document (the following is a shape
 with placeholders, not live values):
 
@@ -558,7 +571,16 @@ required configuration, account, database and prerequisites independently.
   for each HTTP request (zero/omitted uses the existing client defaults).
   Retain the accepted exact resolution for offline `release-acquire`
   reuse without requiring metadata freshness or any reachable origin.
-  Source attempts and observed channel are reported separately.
+  Source attempts and observed channel are reported separately. For an
+  independently selected raw native executable, first prefer an existing
+  compatible path. When another exact copy is needed, the same
+  `release-acquire` contract can acquire or reuse verified bytes in a
+  separately selected protected store; use its returned executable path
+  in the supported component configuration. This is not an OS package
+  manager, dependency resolver, implicit engine upgrade, or authorization
+  to replace an existing executable. Verify actual native compatibility
+  after acquisition; do not infer that all missing prerequisites can be
+  satisfied by a raw executable.
 - `update-prepare` combines the same selected `release` and `sources`
   (retained exact selection), or `release_install` (metadata resolution),
   with an `activation` object using the existing protected deployment

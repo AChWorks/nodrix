@@ -638,6 +638,11 @@ func (r Receipt) ValidateFor(c Command, source string) error {
 	return nil
 }
 
+// ValidJoinSecret retains the existing Controller join admission condition.
+// Local enrollment preparation can diagnose the same condition before
+// transferring a registration. No new credential policy is introduced.
+func ValidJoinSecret(secret string) bool { return len(secret) >= 32 }
+
 type NodeRegistration struct {
 	Node              string `json:"node"`
 	CertificateSHA256 string `json:"certificate_sha256"`

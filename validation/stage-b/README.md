@@ -119,8 +119,25 @@ NODRIX_TEST_INSTALL_SHA256="$CANDIDATE_SHA256" \
 This executes the digest-pinned binary's existing local machine consumer.
 The real system manager is only queried for a unique unused unit; preparation
 uses a private fixture manager that never invokes actual start, stop,
-enable or reload. Installed first activation, full application prerequisite
-qualification and enrollment remain separate evidence.
+enable or reload. Installed first activation and effective service-account readiness remain
+separate evidence.
+
+For composed first-install and enrollment process qualification, run
+`python3 -B validation/stage-b/installed-process.py --first-install-only`
+(with the optional exact candidate arguments above). It prepares and
+recovers immutable worker intent after discarding the original input,
+exercises unavailable origin, private mirror and offline artifact reuse,
+and acquires a selected absent executable copy from an existing verified
+local native `ip` binary using the existing S2 store. It then runs the
+actual workers against a private fixture manager, verifies a lost manager
+response and exact replay without a second Controller restart, prepares
+registration through the actual local CLI and confirms it against
+independent certificate/secret digests and real PostgreSQL/mTLS enrollment.
+Both Agents remain subject to real local grant checks; authenticated
+management, journal/spool preservation, and sibling continuity are
+verified separately from the denied local readiness receipt. Requires
+the native `ip` executable. This is not a host package install, external
+network outage, installed systemd acceptance or SSH qualification.
 
 The internal S2 source acquisition boundary is exercised by
 `go test -race -count=1 ./internal/deployment`. Real local HTTP/TLS origins
