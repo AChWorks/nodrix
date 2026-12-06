@@ -46,6 +46,11 @@ mount --make-rprivate /
 umask 077
 export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 declare -A pid netns
+sides=(a b)
+if [[ ${NODRIX_TEST_FLEET:-} == 1 ]]; then
+    [[ ${NODRIX_TEST_COMPOSED_SERVICES:-} != 1 ]]
+    sides=(a b c d e f)
+fi
 copy_tool() {
     local src=$1 dst=$2 target=$3
     mkdir -p "$target$(dirname "$dst")"
@@ -57,7 +62,7 @@ copy_tool() {
         cp -L --parents -- "$lib" "$target"
     done < <(ldd "$src" 2>/dev/null | awk '$2=="=>" && $3 ~ /^\// {print $3} $1 ~ /^\// {print $1}')
 }
-for side in a b; do
+for side in "${sides[@]}"; do
     target="$root/$side"
     mkdir -p "$target"/{fixture,usr/local/bin,usr/sbin,usr/bin,run,root,proc,sys,dev,etc,var/lib/simple-tun-link,tmp}
     chmod 700 "$target/fixture" "$target/var/lib/simple-tun-link"
@@ -117,6 +122,28 @@ for side in a b; do
     [[ ${netns[$side]} != "$hostns" && ${netns[$side]} != "$(readlink /proc/self/ns/net)" ]]
     nsenter -t "${pid[$side]}" -n mount -t sysfs sysfs "$target/sys"
 done
+if [[ ${NODRIX_TEST_FLEET:-} == 1 ]]; then
+    # Each spoke owns its own point-to-point underlay; the hub uses one
+    # shared logical /32 above all five independent links. No host NIC.
+    nsenter -t "${pid[a]}" -n ip link set lo up
+    nsenter -t "${pid[a]}" -n sysctl -w net.ipv4.conf.all.rp_filter=2 net.ipv4.conf.default.rp_filter=2 >/dev/null
+    for n in 1 2 3 4 5; do
+        side=${sides[$n]}
+        for previous in "${sides[@]:0:$n}"; do
+            [[ ${netns[$side]} != "${netns[$previous]}" ]]
+        done
+        ip link add "ndx-h$n" type veth peer name "ndx-p$n"
+        ip link set "ndx-h$n" netns "${pid[a]}"
+        ip link set "ndx-p$n" netns "${pid[$side]}"
+        for member in a "$side"; do
+            if [[ $member == a ]]; then dev="ndx-h$n"; addr=$((4*n+1)); else dev="ndx-p$n"; addr=$((4*n+2)); fi
+            nsenter -t "${pid[$member]}" -n ip link set lo up
+            nsenter -t "${pid[$member]}" -n sysctl -w net.ipv4.conf.all.rp_filter=2 net.ipv4.conf.default.rp_filter=2 >/dev/null
+            nsenter -t "${pid[$member]}" -n ip link set "$dev" up
+            nsenter -t "${pid[$member]}" -n ip address add "192.0.2.$addr/30" dev "$dev"
+        done
+    done
+else
 [[ ${netns[a]} != "${netns[b]}" ]]
 ip link add ndx-a type veth peer name ndx-b
 ip link set ndx-a netns "${pid[a]}"
@@ -130,6 +157,7 @@ for side in a b; do
     # Loose RPF for fixture-only asymmetric ingress, no host-wide write.
     nsenter -t "${pid[$side]}" -n sysctl -w net.ipv4.conf.all.rp_filter=2 net.ipv4.conf.default.rp_filter=2 >/dev/null
 done
+fi
 worker() {
     local side=$1
     shift
@@ -152,6 +180,62 @@ wait_service_marker() {
     echo "fixture service marker not observed: $side/$marker" >&2
     return 1
 }
+if [[ ${NODRIX_TEST_FLEET:-} == 1 ]]; then
+    # Run native payloads concurrently in each direction. Exact source,
+    # FIB and independent receiver bytes are checked by the worker.
+    fleet_traffic() {
+        local direction=$1 label=$2 n side receiver sender p
+        local -a receivers=() senders=()
+        for n in 1 2 3 4 5; do
+            side=${sides[$n]}
+            worker a -phase fleet-fib -select "$n" -label "$label"
+            worker "$side" -phase fleet-fib -select "$n" -label "$label"
+        done
+        for n in 1 2 3 4 5; do
+            side=${sides[$n]}
+            if [[ $direction == in ]]; then receiver=a; sender=$side; else receiver=$side; sender=a; fi
+            worker "$receiver" -phase fleet-receive -select "$n" -label "$label-$n" &
+            receivers+=("$!")
+        done
+        for n in 1 2 3 4 5; do
+            side=${sides[$n]}
+            if [[ $direction == in ]]; then receiver=a; sender=$side; else receiver=$side; sender=a; fi
+            p=${receivers[$((n-1))]}
+            for attempt in {1..100}; do
+                [[ ! -f $root/$receiver/fixture/ready-$label-$n ]] || break
+                kill -0 "$p"
+                sleep .05
+            done
+            test -f "$root/$receiver/fixture/ready-$label-$n"
+            worker "$sender" -phase fleet-send -select "$n" -label "$label-$n" &
+            senders+=("$!")
+        done
+        for p in "${senders[@]}" "${receivers[@]}"; do wait "$p"; done
+        echo "FLEET_TCP_UDP_PASS direction=$direction phase=$label peers=5"
+    }
+    worker a -phase fleet-create
+    for side in "${sides[@]:1}"; do worker "$side" -phase fleet-create; done
+    fleet_traffic in baseline
+    fleet_traffic out baseline-out
+    # Peer one uses its explicit alternate route while the primary
+    # instance is stopped. The other four remain on their original FIB.
+    worker a -phase fleet-stop
+    worker b -phase fleet-stop
+    fleet_traffic in stopped
+    fleet_traffic out stopped-out
+    worker a -phase fleet-resume
+    worker b -phase fleet-resume
+    fleet_traffic in resumed
+    fleet_traffic out resumed-out
+    for side in "${sides[@]}"; do worker "$side" -phase fleet-cleanup; done
+    for side in "${sides[@]}"; do
+        kill "${pid[$side]}"
+        wait "${pid[$side]}" || [[ $? == 143 ]]
+    done
+    echo FLEET_PRIVATE_NAMESPACES_REAPED
+    echo FLEET_NATIVE_COMPLETE
+    exit
+fi
 worker a -phase create
 # Deliberate operator-local transfer between only these disposable roots.
 # Never print, parse, centralize or expose the original protected bytes.

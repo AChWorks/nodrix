@@ -645,16 +645,20 @@ func (l lab) cleanup() error {
 // sends distinct response bytes, and sender compares the exact response.
 // Two sockets deliberately use source/destination logical addresses.
 func (l lab) traffic(receiver bool, label string) error {
-	request := bytes.Repeat([]byte("nodrix-fixture-request-"), 48)
-	response := bytes.Repeat([]byte("nodrix-fixture-reply-"), 37)
+	return l.trafficBetween(receiver, label, l.local(), l.peer(), 38080, "WG")
+}
+
+func (l lab) trafficBetween(receiver bool, label, local, peer string, port int, prefix string) error {
+	request := bytes.Repeat([]byte("nodrix-fixture-request-"+label+"-"), 24)
+	response := bytes.Repeat([]byte("nodrix-fixture-reply-"+label+"-"), 19)
 	deadline := time.Now().Add(20 * time.Second)
 	if receiver {
-		tcp, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.ParseIP(l.local()), Port: 38080})
+		tcp, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.ParseIP(local), Port: port})
 		if err != nil {
 			return err
 		}
 		defer tcp.Close()
-		udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(l.local()), Port: 38081})
+		udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(local), Port: port + 1})
 		if err != nil {
 			return err
 		}
@@ -670,7 +674,7 @@ func (l lab) traffic(receiver bool, label string) error {
 		}
 		defer c.Close()
 		c.SetDeadline(deadline)
-		if c.RemoteAddr().(*net.TCPAddr).IP.String() != l.peer() {
+		if c.RemoteAddr().(*net.TCPAddr).IP.String() != peer {
 			return errors.New("unexpected TCP source")
 		}
 		got := make([]byte, len(request))
@@ -682,17 +686,17 @@ func (l lab) traffic(receiver bool, label string) error {
 		}
 		buf := make([]byte, 2048)
 		n, addr, err := udp.ReadFromUDP(buf)
-		if err != nil || addr.IP.String() != l.peer() || !bytes.Equal(buf[:n], request) {
+		if err != nil || addr.IP.String() != peer || !bytes.Equal(buf[:n], request) {
 			return errors.Join(err, errors.New("UDP request differs"))
 		}
 		if _, err = udp.WriteToUDP(response, addr); err != nil {
 			return err
 		}
-		fmt.Printf("WG_APPLICATION_RECEIVER_PASS side=%s\n", l.side)
+		fmt.Printf("%s_APPLICATION_RECEIVER_PASS side=%s peer=%s\n", prefix, l.side, peer)
 		return nil
 	}
-	d := net.Dialer{Deadline: deadline, LocalAddr: &net.TCPAddr{IP: net.ParseIP(l.local())}}
-	c, err := d.DialContext(l.ctx, "tcp4", net.JoinHostPort(l.peer(), "38080"))
+	d := net.Dialer{Deadline: deadline, LocalAddr: &net.TCPAddr{IP: net.ParseIP(local)}}
+	c, err := d.DialContext(l.ctx, "tcp4", net.JoinHostPort(peer, strconv.Itoa(port)))
 	if err != nil {
 		return err
 	}
@@ -705,8 +709,8 @@ func (l lab) traffic(receiver bool, label string) error {
 	if _, err = io.ReadFull(c, got); err != nil || !bytes.Equal(got, response) {
 		return errors.Join(err, errors.New("TCP response differs"))
 	}
-	d.LocalAddr = &net.UDPAddr{IP: net.ParseIP(l.local())}
-	u, err := d.DialContext(l.ctx, "udp4", net.JoinHostPort(l.peer(), "38081"))
+	d.LocalAddr = &net.UDPAddr{IP: net.ParseIP(local)}
+	u, err := d.DialContext(l.ctx, "udp4", net.JoinHostPort(peer, strconv.Itoa(port+1)))
 	if err != nil {
 		return err
 	}
@@ -720,7 +724,206 @@ func (l lab) traffic(receiver bool, label string) error {
 	if err != nil || !bytes.Equal(buf[:n], response) {
 		return errors.Join(err, errors.New("UDP response differs"))
 	}
-	fmt.Printf("WG_APPLICATION_SENDER_PASS side=%s\n", l.side)
+	fmt.Printf("%s_APPLICATION_SENDER_PASS side=%s peer=%s\n", prefix, l.side, peer)
+	return nil
+}
+
+// The six-node fixture is a star, not a production topology or peer
+// limit. Each spoke has a unique underlay, overlay and logical address.
+// The hub shares one logical address and five exact native route slots.
+func (l lab) fleetLogical(side string) string {
+	return fmt.Sprintf("10.232.100.%d", int(side[0]-'a')+1)
+}
+func (l lab) fleetAddress() protocol.Resource {
+	return protocol.Resource{Engine: "address", Instance: "fleet-logical", Address: &protocol.LogicalAddress{IP: l.fleetLogical(l.side)}}
+}
+func (l lab) fleetPeers() []int {
+	if l.side == "a" {
+		return []int{1, 2, 3, 4, 5}
+	}
+	return []int{int(l.side[0] - 'a')}
+}
+func (l lab) fleetLink(n int, alternate bool) protocol.Resource {
+	base := 232
+	key := uint32(0)
+	id := fmt.Sprintf("lnk_%032x", 100+n)
+	v := &protocol.Link{Backend: "gre", UnderlayLocal: fmt.Sprintf("192.0.2.%d", 4*n+1), UnderlayPeer: fmt.Sprintf("192.0.2.%d", 4*n+2)}
+	if alternate {
+		base = 233
+		key = 0x4e445846
+		v.Key = &key
+		id = fmt.Sprintf("lnk_%032x", 200+n)
+	}
+	v.Local = fmt.Sprintf("10.%d.%d.1/30", base, n)
+	v.Peer = fmt.Sprintf("10.%d.%d.2/30", base, n)
+	if l.side != "a" {
+		v.Local, v.Peer = v.Peer, v.Local
+		v.UnderlayLocal, v.UnderlayPeer = v.UnderlayPeer, v.UnderlayLocal
+	}
+	return protocol.Resource{Engine: "stl", Instance: id, Link: v}
+}
+func (l lab) fleetRoute(n int, alternate bool) protocol.Resource {
+	v := l.fleetLink(n, alternate)
+	id := fmt.Sprintf("fleet-route-%d", n)
+	metric := uint32(100)
+	if alternate {
+		id += "-standby"
+		metric = 200
+	}
+	peer := string(rune('a' + n))
+	if l.side != "a" {
+		peer = "a"
+	}
+	return protocol.Resource{Engine: "route", Instance: id, Route: &protocol.RouteBinding{AttachmentRef: &protocol.AttachmentRef{Engine: v.Engine, Instance: v.Instance}, Source: l.fleetLogical(l.side), Destination: l.fleetLogical(peer), Metric: &metric}}
+}
+func (l lab) fleetExecute(id, action string, v protocol.Resource) error {
+	return l.execute("fleet-"+id+"-"+v.Instance, action, v, "verified")
+}
+func (l lab) fleetCreate() error {
+	if e := l.fleetExecute("create", "ensure", l.fleetAddress()); e != nil {
+		return e
+	}
+	for _, n := range l.fleetPeers() {
+		for _, alternate := range []bool{false, true} {
+			if alternate && n != 1 {
+				continue
+			}
+			for _, v := range []protocol.Resource{l.fleetLink(n, alternate), l.fleetRoute(n, alternate)} {
+				if e := l.fleetExecute("create", "ensure", v); e != nil {
+					return e
+				}
+			}
+		}
+	}
+	if e := l.execute("fleet-dependent-address", "remove", l.fleetAddress(), "rejected"); e != nil {
+		return e
+	}
+	fmt.Printf("FLEET_CREATE_PASS side=%s peers=%d\n", l.side, len(l.fleetPeers()))
+	return nil
+}
+func (l lab) fleetFIB(n int, alternate bool) error {
+	v := l.fleetRoute(n, alternate)
+	device, e := l.stl.ResolveRouteDestination(l.ctx, v.Route.Attachment().Instance, v.Route.Destination)
+	if e != nil {
+		return e
+	}
+	raw, e := exec.CommandContext(l.ctx, "/usr/sbin/ip", "-j", "-4", "route", "get", v.Route.Destination, "from", v.Route.Source).Output()
+	if e != nil {
+		return e
+	}
+	var rows []struct {
+		Dev string `json:"dev"`
+	}
+	if json.Unmarshal(raw, &rows) != nil || len(rows) != 1 || rows[0].Dev != device {
+		return errors.New("fleet source-bound FIB selection differs")
+	}
+	fmt.Printf("FLEET_FIB_PASS side=%s peer=%d alternate=%t\n", l.side, n, alternate)
+	return nil
+}
+func (l lab) fleetAction(id, action string, v protocol.Resource, desired, native string) error {
+	c := protocol.Command{Version: protocol.CommandInstanceLifecycleVersion, ID: "fleet-" + id + "-read", Node: "fixture-" + l.side, Epoch: "fixture-epoch", Actor: "fixture", Action: "inspect", Resource: v, InstanceLifecycle: &protocol.InstanceLifecycleSelection{}}
+	r, e := l.j.Execute(l.ctx, c, "remote", nil)
+	if e != nil || r.State != "verified" || r.ValidateFor(c, "remote") != nil {
+		return errors.Join(e, fmt.Errorf("fleet lifecycle inspect: %s", r.Detail))
+	}
+	c, e = protocol.InstanceActionFromInspection(c, r, "fleet-"+id, action)
+	if e != nil {
+		return e
+	}
+	got, e := l.j.Execute(l.ctx, c, "remote", nil)
+	if e != nil || got.State != "verified" || got.ValidateFor(c, "remote") != nil || got.DesiredLifecycle != desired || got.NativeLifecycle != native || got.NativeInstanceIdentity != r.NativeInstanceIdentity {
+		return errors.Join(e, fmt.Errorf("fleet lifecycle %s: %s %s %s", action, got.Detail, got.DesiredLifecycle, got.NativeLifecycle))
+	}
+	replay, e := l.j.Execute(l.ctx, c, "remote", nil)
+	if e != nil || !replay.Equal(got) {
+		return errors.Join(e, errors.New("fleet exact lifecycle replay differs"))
+	}
+	return nil
+}
+func (l lab) fleetLifecycle(resume bool) error {
+	if l.side != "a" && l.side != "b" {
+		return errors.New("select fixture peer one only")
+	}
+	v := l.fleetLink(1, false)
+	if !resume {
+		if e := l.fleetExecute("withdraw", "remove", l.fleetRoute(1, false)); e != nil {
+			return e
+		}
+		// A fixture-local admin-down changes actual activation without
+		// changing the provider's saved-intent revision. Exact selection
+		// must distinguish that observation, not silently reuse it.
+		before, e := l.stl.ObserveInstance(l.ctx, v)
+		if e != nil || before.State != protocol.InstanceActive {
+			return errors.Join(e, errors.New("fleet native activation unavailable"))
+		}
+		device, e := l.stl.ResolveRouteAttachment(l.ctx, v.Instance)
+		if e != nil {
+			return e
+		}
+		if e = exec.CommandContext(l.ctx, "/usr/sbin/ip", "link", "set", "dev", device, "down").Run(); e != nil {
+			return e
+		}
+		drift, e := l.stl.ObserveInstance(l.ctx, v)
+		if e != nil || drift.State != protocol.InstanceDrifted || drift.Identity != before.Identity {
+			return errors.Join(e, errors.New("fleet actual activation drift not distinguished"))
+		}
+		if drift.Revision == before.Revision {
+			return errors.New("fleet actual activation changed without revising selected native observation")
+		}
+		if e = l.stl.ChangeInstance(l.ctx, v, "stop", before); !engine.IsNoEffect(e) {
+			return errors.Join(e, errors.New("stale native activation selection accepted"))
+		}
+		fmt.Println("FLEET_NATIVE_ACTIVATION_DRIFT_PASS")
+		if e := l.fleetAction("stop", "stop", v, protocol.InstanceStopped, protocol.InstanceStopped); e != nil {
+			return e
+		}
+		if e := l.execute("fleet-ensure-stopped", "ensure", v, "rejected"); e != nil {
+			return e
+		}
+		return l.fleetFIB(1, true)
+	}
+	o, e := l.stl.ObserveInstance(l.ctx, v)
+	if e != nil || o.State != protocol.InstanceStopped {
+		return errors.Join(e, errors.New("fleet paused instance lost across worker reopen"))
+	}
+	if e = l.fleetAction("detach", "detach", v, protocol.InstanceDetached, protocol.InstanceStopped); e != nil {
+		return e
+	}
+	if e = l.fleetAction("adopt", "adopt", v, protocol.InstanceStopped, protocol.InstanceStopped); e != nil {
+		return e
+	}
+	if e = l.fleetAction("start", "start", v, protocol.InstanceActive, protocol.InstanceActive); e != nil {
+		return e
+	}
+	if e = l.fleetAction("restart", "restart", v, protocol.InstanceActive, protocol.InstanceActive); e != nil {
+		return e
+	}
+	if e = l.fleetExecute("restore", "ensure", l.fleetRoute(1, false)); e != nil {
+		return e
+	}
+	return l.fleetFIB(1, false)
+}
+func (l lab) fleetCleanup() error {
+	for _, n := range l.fleetPeers() {
+		for _, alt := range []bool{false, true} {
+			if alt && n != 1 {
+				continue
+			}
+			for _, v := range []protocol.Resource{l.fleetRoute(n, alt), l.fleetLink(n, alt)} {
+				if e := l.fleetExecute("cleanup", "remove", v); e != nil {
+					return e
+				}
+				status, e := l.j.Status(l.ctx, v.Key())
+				if e != nil || status["managed"] != false || status["pending"] != "" {
+					return errors.Join(e, errors.New("fleet retirement not terminal"))
+				}
+			}
+		}
+	}
+	if e := l.fleetExecute("cleanup", "remove", l.fleetAddress()); e != nil {
+		return e
+	}
+	fmt.Printf("FLEET_CLEANUP_PASS side=%s\n", l.side)
 	return nil
 }
 
@@ -733,7 +936,9 @@ func run() error {
 	flag.Parse()
 	// Refuse actual host-root execution. The shell fixture passes the
 	// verified, distinct namespace inode and an owned private root marker.
-	if os.Geteuid() != 0 || (*side != "a" && *side != "b") || !protocol.ValidDigest(*digest) {
+	fleet := strings.HasPrefix(*phase, "fleet-")
+	validSide := *side == "a" || *side == "b" || fleet && len(*side) == 1 && (*side)[0] >= 'c' && (*side)[0] <= 'f'
+	if os.Geteuid() != 0 || !validSide || !protocol.ValidDigest(*digest) {
 		return errors.New("private mapped-root fixture required")
 	}
 	raw, err := os.ReadFile("/proc/self/uid_map")
@@ -752,10 +957,28 @@ func run() error {
 	if err != nil || strings.TrimSpace(string(marker)) != os.Getenv("NODRIX_WG_FIXTURE_OWNER") || len(strings.TrimSpace(string(marker))) == 0 {
 		return errors.New("private fixture root identity differs")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	timeout := 90 * time.Second
+	if fleet {
+		timeout = 4 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	s := engine.STL{Binary: "/usr/local/bin/stl", IP: "/usr/sbin/ip", Digest: *digest}
 	l := lab{ctx: ctx, side: *side, stl: s}
+	if fleet && (*phase == "fleet-fib" || *phase == "fleet-receive" || *phase == "fleet-send") {
+		n, e := strconv.Atoi(*which)
+		if e != nil || n < 1 || n > 5 || l.side != "a" && int(l.side[0]-'a') != n {
+			return errors.New("select exact fixture spoke")
+		}
+		if *phase == "fleet-fib" {
+			return l.fleetFIB(n, n == 1 && strings.HasPrefix(*label, "stopped"))
+		}
+		peer := string(rune('a' + n))
+		if l.side != "a" {
+			peer = "a"
+		}
+		return l.trafficBetween(*phase == "fleet-receive", *label, l.fleetLogical(l.side), l.fleetLogical(peer), 38080+2*n, "FLEET")
+	}
 	switch *phase {
 	case "create":
 		return l.create()
@@ -783,6 +1006,14 @@ func run() error {
 		return l.adopt()
 	case "route":
 		return l.selectRoute(*which, *label)
+	case "fleet-create":
+		return l.fleetCreate()
+	case "fleet-stop":
+		return l.fleetLifecycle(false)
+	case "fleet-resume":
+		return l.fleetLifecycle(true)
+	case "fleet-cleanup":
+		return l.fleetCleanup()
 	case "lifecycle-stop":
 		return l.lifecycle(false)
 	case "lifecycle-resume":
