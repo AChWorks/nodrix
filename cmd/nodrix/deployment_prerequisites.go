@@ -26,27 +26,30 @@ import (
 // never prerequisites that disable otherwise valid local/optional features.
 // "present" means discovered, not qualified for the eventual service user.
 type installationComponent struct {
-	Name     string `json:"name"`
-	State    string `json:"state"`
-	Path     string `json:"path,omitempty"`
-	Action   string `json:"action"`
-	Reason   string `json:"reason,omitempty"`
-	SQLState string `json:"sql_state,omitempty"`
-	Version  string `json:"version,omitempty"`
+	Name     string                    `json:"name"`
+	State    string                    `json:"state"`
+	Path     string                    `json:"path,omitempty"`
+	Action   string                    `json:"action"`
+	Reason   string                    `json:"reason,omitempty"`
+	SQLState string                    `json:"sql_state,omitempty"`
+	Version  string                    `json:"version,omitempty"`
+	Package  *nativePackageObservation `json:"native_package,omitempty"`
 }
 
 type installationComponents struct {
-	Checks []installationComponent `json:"checks"`
+	Checks      []installationComponent `json:"checks"`
+	executables []int
 }
 
 type installationPrerequisites struct {
 	installationComponents
-	Configuration artifact.Identity                     `json:"configuration_identity,omitzero"`
-	UID           uint32                                `json:"uid"`
-	GID           uint32                                `json:"gid"`
-	ObservedUID   uint32                                `json:"observed_uid"`
-	ObservedGID   uint32                                `json:"observed_gid"`
-	Application   *installationApplicationPrerequisites `json:"application,omitempty"`
+	Configuration  artifact.Identity                     `json:"configuration_identity,omitzero"`
+	UID            uint32                                `json:"uid"`
+	GID            uint32                                `json:"gid"`
+	ObservedUID    uint32                                `json:"observed_uid"`
+	ObservedGID    uint32                                `json:"observed_gid"`
+	Application    *installationApplicationPrerequisites `json:"application,omitempty"`
+	AccountFailure *installationProbeFailure             `json:"account_failure,omitempty"`
 }
 
 // A separately observed service account is not a claim to reproduce the
@@ -59,6 +62,7 @@ type installationApplicationPrerequisites struct {
 	Database      *controller.InstallationDatabase `json:"database,omitempty"`
 	Adapters      []engine.AdapterCapability       `json:"configured_adapters,omitempty"`
 	Registration  *protocol.NodeRegistration       `json:"registration,omitempty"`
+	Failure       *installationProbeFailure        `json:"failure,omitempty"`
 }
 
 type installationProbeRequest struct {
@@ -126,6 +130,7 @@ func (r *installationComponents) executable(name, selected, fallback string) {
 	if err != nil {
 		r.Checks = append(r.Checks, componentError(name, selected, err))
 	} else {
+		r.executables = append(r.executables, len(r.Checks))
 		r.Checks = append(r.Checks, component(name, "present", actual, "executable_discovered"))
 	}
 }
@@ -231,6 +236,7 @@ func inspectInstallationPrerequisites(ctx context.Context, p localDeploymentPlan
 	r.account("service", b.UID, b.GID)
 	r.executable("systemctl", b.Systemctl, "systemctl")
 	r.executable("busctl", b.Busctl, "busctl")
+	r.observeNativePackages(ctx)
 	_, id, err := deployment.ReadApplicationConfiguration(ctx, b.Config, b.UID)
 	if err != nil {
 		r.Checks = append(r.Checks, componentError("configuration", b.Config, err))
@@ -240,7 +246,13 @@ func inspectInstallationPrerequisites(ctx context.Context, p localDeploymentPlan
 	req := installationProbeRequest{Role: b.Role, Config: b.Config, Configuration: id, UID: b.UID, GID: b.GID, PGDump: p.Preparation.PGDump}
 	observed, err := observeSelectedApplication(ctx, req)
 	if err != nil {
-		r.Checks = append(r.Checks, component("service_context", "unknown", "", diagnostic.Describe(err).Class))
+		failure := describeInstallationProbeFailure(err)
+		r.AccountFailure = &failure
+		reason := failure.Class
+		if failure.Kind != "" {
+			reason = failure.Kind
+		}
+		r.Checks = append(r.Checks, component("service_context", "unknown", "", reason))
 		return r
 	}
 	r.Application = &observed
@@ -274,16 +286,7 @@ func inspectInstallationAsAccount(ctx context.Context, req installationProbeRequ
 		return out, err
 	}
 	raw, err = cmd.Output()
-	if err != nil {
-		return out, diagnostic.Wrap("deployment.install_account_observation", err)
-	}
-	if err = decodeConfig(bytes.NewReader(raw), &out); err != nil {
-		return out, err
-	}
-	if out.Configuration != req.Configuration || out.UID != req.UID || out.GID != req.GID {
-		return out, lifecycleArgument("prerequisite probe did not observe the selected account and configuration")
-	}
-	return out, nil
+	return decodeInstallationProbeResult(ctx, req, raw, err)
 }
 
 // Private same-binary read-only helper, not an independent installer or
@@ -295,13 +298,20 @@ func runInstallationPrerequisiteProbe(ctx context.Context, in io.Reader, out io.
 	}
 	v, err := inspectInstallationApplication(ctx, req)
 	if err != nil {
-		return err
+		// Preserve the private child's causal stage/class, not its raw
+		// stderr or configuration/credential material. The process still
+		// exits unsuccessfully. No partial registration is emitted.
+		v.Registration = nil
+		failure := describeInstallationProbeFailure(err)
+		v.Failure = &failure
+		return errors.Join(err, emitRecovery(out, v))
 	}
 	return emitRecovery(out, v)
 }
 
 func inspectInstallationApplication(ctx context.Context, req installationProbeRequest) (r installationApplicationPrerequisites, err error) {
 	r = installationApplicationPrerequisites{UID: uint32(os.Geteuid()), GID: uint32(os.Getegid()), installationComponents: installationComponents{Checks: []installationComponent{}}}
+	defer r.observeNativePackages(ctx)
 	if r.UID != req.UID || r.GID != req.GID {
 		return r, lifecycleArgument("prerequisite observation requires selected service account")
 	}

@@ -509,8 +509,18 @@ required configuration, account, database and prerequisites independently.
   application account (using the existing local account binding if it
   differs from the installer). It checks only configured Agent adapters
   through the existing native capability observers, selected executable
-  and template paths, and selected TLS material where applicable. It
-  observes an existing journal without opening or initializing it. A
+  and template paths, and selected TLS material where applicable. When
+  the native dpkg database can be queried, selected resolved executable
+  paths can carry advisory package name/version/architecture/status.
+  Ownership is a database listing, not executable integrity, compatible
+  dependencies or a reason to force upgrades. Independent executables
+  and other package systems remain usable; absent or ambiguous ownership
+  is not evidence a package needs installation. The selected-account
+  probe also retains safe failure stage/class/cause when the child
+  rejects an observation (for example, inaccessible configuration or
+  TLS material); it never forwards raw native stderr or substitutes the
+  installer account. It observes an existing journal without opening or
+  initializing it. A
   local-only Agent requires no Controller or engine. For a Controller it
   reuses the configured request budget, actual selected database connection,
   read-only recovery catalog snapshot and native client version queries;
@@ -580,7 +590,20 @@ required configuration, account, database and prerequisites independently.
   manager, dependency resolver, implicit engine upgrade, or authorization
   to replace an existing executable. Verify actual native compatibility
   after acquisition; do not infer that all missing prerequisites can be
-  satisfied by a raw executable.
+  satisfied by a raw executable. When an actual OS package or its
+  dependency is needed, use the selected native package manager and
+  configured trusted package sources. For example, on an APT-managed
+  host the native simulation (`apt-get --simulate install PACKAGE`)
+  shows the proposed package and dependency effects before any
+  application; a compatible existing installation may require no
+  change. Native download-only acquisition can retain package archives
+  in an explicitly selected private cache for verification/transfer.
+  A simulation, download or private extraction is not installation or
+  service readiness. Apply only the explicitly authorized package
+  effects through the native package manager, then repeat the actual
+  prerequisite and application checks. NODRIX does not implicitly
+  update package metadata, run a distro upgrade, replace working
+  dependencies or own the shared package database.
 - `update-prepare` combines the same selected `release` and `sources`
   (retained exact selection), or `release_install` (metadata resolution),
   with an `activation` object using the existing protected deployment

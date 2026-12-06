@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/deployment"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -134,9 +136,23 @@ func TestInstallationPrerequisiteCandidateNativeIP(t *testing.T) {
 	if err != nil || o.Disk.File == nil || o.Disk.File.SHA256 != digest {
 		t.Fatal("candidate identity differs", err)
 	}
-	ip, err := exec.LookPath("ip")
-	if err != nil {
-		t.Skip("native ip not installed in this test environment")
+	ip := os.Getenv("NODRIX_TEST_INSTALL_IP")
+	ipDigest := os.Getenv("NODRIX_TEST_INSTALL_IP_SHA256")
+	if ip != "" || ipDigest != "" {
+		// Qualification may select an independently verified executable
+		// extracted from an actual native package in private storage.
+		if !filepath.IsAbs(ip) || ipDigest == "" {
+			t.Fatal("select exact private native ip artifact and digest")
+		}
+		observed, err := deployment.Observe(context.Background(), ip, nil)
+		if err != nil || observed.Disk.File == nil || observed.Disk.File.SHA256 != ipDigest {
+			t.Fatal("selected native ip artifact differs", err)
+		}
+	} else {
+		ip, err = exec.LookPath("ip")
+		if err != nil {
+			t.Skip("native ip not installed in this test environment")
+		}
 	}
 	f := newInstallFixture(t)
 	var config map[string]any
@@ -301,4 +317,118 @@ func TestInstallationPrerequisitesPostgreSQL(t *testing.T) {
 		t.Fatal("selected database identity changed", err)
 	}
 	t.Log("ACTUAL_POSTGRESQL_DISCOVERY_AND_REUSE_PASS", existing.Database.PostgreSQLVersion, before)
+}
+
+// Test the actual private child output boundary and causal decoding. No
+// credential switching is attempted by this ordinary unprivileged test.
+func TestInstallationProbeFailureDiagnostics(t *testing.T) {
+	f := newInstallFixture(t)
+	ctx := context.Background()
+	req := installationProbeRequest{
+		Role: deployment.AgentRole, Config: filepath.Join(f.dir, "private-missing-config"),
+		Configuration: installIdentity(f.rawConfig), UID: uint32(os.Geteuid()), GID: uint32(os.Getegid()),
+	}
+	in, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	err = runInstallationPrerequisiteProbe(ctx, bytes.NewReader(in), &out)
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("actual missing config error unavailable", err)
+	}
+	var child installationApplicationPrerequisites
+	if err = json.Unmarshal(out.Bytes(), &child); err != nil || child.Failure == nil ||
+		child.Failure.Kind != "not_found_at_selected_location" || child.Failure.Stage != "deployment.application_config_open" ||
+		child.Registration != nil || bytes.Contains(out.Bytes(), []byte(req.Config)) {
+		t.Fatal("private failure report differs or leaks path", err)
+	}
+	// Use a real exit status for the transport seam; no actual child
+	// success is inferred from a nonzero exit or partial output.
+	exit := exec.Command("false").Run()
+	_, err = decodeInstallationProbeResult(ctx, req, out.Bytes(), exit)
+	if !errors.Is(err, os.ErrNotExist) || !errors.As(err, new(*exec.ExitError)) {
+		t.Fatal("child causal condition or process error lost", err)
+	}
+	d := diagnostic.Describe(err)
+	if d.Stage != "deployment.install_account_observation/deployment.application_config_open" ||
+		d.Class != child.Failure.Class || d.Cause != child.Failure.Cause {
+		t.Fatal("child diagnostic lost", d)
+	}
+	// A distinct account failure is actionable but still an unknown
+	// observation, not evidence for installing a package.
+	permission := diagnostic.Wrap("deployment.enrollment_tls", os.ErrPermission)
+	v := installationApplicationPrerequisites{UID: req.UID, GID: req.GID}
+	failure := describeInstallationProbeFailure(permission)
+	v.Failure = &failure
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = decodeInstallationProbeResult(ctx, req, raw, exit)
+	if !errors.Is(err, os.ErrPermission) || describeInstallationProbeFailure(err).Kind != "permission_denied" {
+		t.Fatal("permission failure lost", err)
+	}
+	for _, invalid := range []struct {
+		name string
+		body []byte
+		exit error
+	}{
+		{"wrong_account", raw, exit},
+		{"malformed", []byte("{"), exit},
+		{"success_with_failure", raw, nil},
+		{"failed_exec", raw, os.ErrPermission},
+	} {
+		t.Run(invalid.name, func(t *testing.T) {
+			selected := req
+			if invalid.name == "wrong_account" {
+				selected.UID++
+			}
+			got, err := decodeInstallationProbeResult(ctx, selected, invalid.body, invalid.exit)
+			if err == nil || got.Registration != nil || got.Failure != nil {
+				t.Fatal("unqualified reply became usable", err)
+			}
+			if invalid.name == "wrong_account" && errors.Is(err, os.ErrPermission) {
+				t.Fatal("wrong account failure trusted")
+			}
+		})
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err = decodeInstallationProbeResult(cancelled, req, raw, exit); !errors.Is(err, context.Canceled) {
+		t.Fatal("cancellation lost", err)
+	}
+}
+
+// Actual candidate child emits a nonzero exit plus safe typed diagnostics.
+// The cross-account path uses this same boundary, but distinct uid and the
+// installed sandbox require their separate explicit native qualification.
+func TestInstallationProbeCandidateFailure(t *testing.T) {
+	binary, digest := os.Getenv("NODRIX_TEST_INSTALL_BINARY"), os.Getenv("NODRIX_TEST_INSTALL_SHA256")
+	if binary == "" && digest == "" {
+		t.Skip("select exact private candidate executable")
+	}
+	ctx := context.Background()
+	o, err := deployment.Observe(ctx, binary, nil)
+	if err != nil || o.Disk.File == nil || o.Disk.File.SHA256 != digest {
+		t.Fatal("candidate identity differs", err)
+	}
+	f := newInstallFixture(t)
+	req := installationProbeRequest{Role: deployment.AgentRole,
+		Config: filepath.Join(f.dir, "private-missing-config"), Configuration: installIdentity(f.rawConfig),
+		UID: uint32(os.Geteuid()), GID: uint32(os.Getegid())}
+	in, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, binary, "deployment-local", "-prerequisite-probe")
+	cmd.Stdin = bytes.NewReader(in)
+	raw, processErr := cmd.Output()
+	got, err := decodeInstallationProbeResult(ctx, req, raw, processErr)
+	if !errors.Is(err, os.ErrNotExist) || got.Registration != nil ||
+		bytes.Contains(raw, []byte(req.Config)) || diagnostic.Describe(err).Stage !=
+		"deployment.install_account_observation/deployment.application_config_open" {
+		t.Fatal("actual candidate failure not safely preserved", err)
+	}
+	t.Log("ACTUAL_CANDIDATE_PROBE_FAILURE_PASS", digest)
 }

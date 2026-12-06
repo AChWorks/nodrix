@@ -139,6 +139,37 @@ verified separately from the denied local readiness receipt. Requires
 the native `ip` executable. This is not a host package install, external
 network outage, installed systemd acceptance or SSH qualification.
 
+For native package ownership and selected-account diagnostic boundary
+checks, run the ordinary `TestNativePackageObservation*` and
+`TestInstallationProbeFailureDiagnostics` tests. On a selected
+dpkg-managed test host with an installed native ip executable, set
+`NODRIX_TEST_INSTALL_IP_PACKAGE` to its independently observed package
+name for `TestInstallationNativePackageEvidence`; this checks actual
+package metadata, alias resolution, an independent private copy and an
+absent path. For `TestInstallationPrerequisiteCandidateNativeIP`,
+optionally select `NODRIX_TEST_INSTALL_IP` and
+`NODRIX_TEST_INSTALL_IP_SHA256` for an independently verified private
+native binary (for example, extracted from an actual downloaded native
+package). The existing exact candidate arguments remain required.
+`TestInstallationProbeCandidateFailure` runs that same exact executable
+and checks the child's actual nonzero exit plus safe causal report.
+These checks do not qualify a different service account or its effective
+systemd sandbox.
+
+For native APT acquisition qualification, keep the native host unchanged:
+compare a real installed-package simulation with an explicitly isolated
+copy of the package status omitting selected fixture packages, use the
+existing trusted APT metadata and configured mirror, simulate the
+selected package/dependency set and acquire with native download-only
+mode using a private archive cache and that private status. Check the
+actual archive digests against native metadata and verify the real host
+package database unchanged. Private extraction and a real read-only
+native capability command can then qualify the selected bytes, including
+an extracted dependency when selected. Do not execute package maintainer
+scripts or treat the isolated package model as a host with missing
+packages. Installed native package application and effective service
+readiness are separate acceptance.
+
 The internal S2 source acquisition boundary is exercised by
 `go test -race -count=1 ./internal/deployment`. Real local HTTP/TLS origins
 simulate blocked international acquisition, reachable configured mirror,
