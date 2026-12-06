@@ -142,8 +142,8 @@ func (s *Store) LoadSSHCredential(ctx context.Context, key deployment.SSHCredent
 		if e != nil {
 			return e
 		}
-		out = deployment.SSHLogin{Peer: v.Peer, Authentication: a}
-		return nil
+		out, e = deployment.NewSSHLogin(v.Peer, a)
+		return e
 	})
 	if err != nil {
 		return deployment.SSHLogin{}, err

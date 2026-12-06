@@ -192,11 +192,16 @@ func TestNativeSSHCredentialLifecycle(t *testing.T) {
 	}
 	for _, v := range []SSHCredentialSelection{current, passwordRecord} {
 		login, e := s.LoadSSHCredential(ctx, reopened, v)
-		if e != nil || login.Peer != peer {
+		if e != nil || login.Peer() != peer {
 			t.Fatal("reopen", e)
 		}
+		copy := login.Peer()
+		copy.User = "other-account"
+		if login.Peer() != peer || copy == peer {
+			t.Fatal("saved login metadata changed")
+		}
 		data, e := json.Marshal(login)
-		if e != nil || bytes.Contains(data, []byte("fixture-secret")) || bytes.Contains(data, []byte("PRIVATE KEY")) {
+		if e != nil || string(data) != "{}" {
 			t.Fatal("secret serialized")
 		}
 	}

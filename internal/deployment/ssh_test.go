@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"golang.org/x/crypto/ssh"
 )
@@ -256,30 +257,39 @@ func TestSSHBootstrapTransport(t *testing.T) {
 	jumpPassword, _ := SSHPassword("jump-password")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	direct := SSHAccess{Target: SSHLogin{Peer: target.peer, Authentication: password}}
+	selected, e := NewSSHLogin(target.peer, password)
+	if e != nil {
+		t.Fatal(e)
+	}
+	copy := selected.Peer()
+	copy.User = "other"
+	if selected.Peer() != target.peer || strings.Contains(fmt.Sprintf("%+v %#v", selected, selected), "fixture-password") {
+		t.Fatal("login binding or redaction")
+	}
+	direct := SSHAccess{Target: selected}
 	if e = VerifySSHAccess(ctx, direct); e != nil {
 		t.Fatal(e)
 	}
-	via := SSHAccess{Target: SSHLogin{Peer: target.peer, Authentication: key}, Jump: &SSHLogin{Peer: jump.peer, Authentication: jumpPassword}}
+	via := SSHAccess{Target: SSHLogin{peer: target.peer, authentication: key}, Jump: &SSHLogin{peer: jump.peer, authentication: jumpPassword}}
 	if e = VerifySSHAccess(ctx, via); e != nil {
 		t.Fatal(e)
 	}
 	before := target.authAttempts.Load()
 	bad := direct
-	bad.Target.Peer.HostKeySHA256 = jump.peer.HostKeySHA256
+	bad.Target.peer.HostKeySHA256 = jump.peer.HostKeySHA256
 	if e = VerifySSHAccess(ctx, bad); e == nil || diagnostic.Describe(e).Class != "conflict" || target.authAttempts.Load() != before {
 		t.Fatal("target pin not enforced before auth", e)
 	}
 	bad = via
-	bad.Jump = &SSHLogin{Peer: jump.peer, Authentication: jumpPassword}
-	bad.Jump.Peer.HostKeySHA256 = target.peer.HostKeySHA256
+	bad.Jump = &SSHLogin{peer: jump.peer, authentication: jumpPassword}
+	bad.Jump.peer.HostKeySHA256 = target.peer.HostKeySHA256
 	before = jump.authAttempts.Load()
 	if e = VerifySSHAccess(ctx, bad); e == nil || jump.authAttempts.Load() != before {
 		t.Fatal("jump pin not enforced before auth", e)
 	}
 	wrong, _ := SSHPassword("wrong-password")
 	bad = direct
-	bad.Target.Authentication = wrong
+	bad.Target.authentication = wrong
 	if e = VerifySSHAccess(ctx, bad); e == nil || strings.Contains(e.Error(), "wrong-password") {
 		t.Fatal("wrong password accepted or leaked")
 	}
@@ -294,6 +304,17 @@ func TestSSHBootstrapTransport(t *testing.T) {
 	if e = RunSSHLifecycle(ctx, direct, sel, "arbitrary-shell", &out); e == nil {
 		t.Fatal("unsupported action accepted")
 	}
+	worker := artifact.Identity{SHA256: strings.Repeat("a", 64), Bytes: 123}
+	if e = ScheduleSSHWorker(ctx, direct, "/opt/nodrix", "/tmp/worker plan", worker, &out); e != nil {
+		t.Fatal(e)
+	}
+	if c := <-target.commands; c != "exec '/opt/nodrix' deployment-worker -plan '/tmp/worker plan' -schedule -worker-sha256 "+worker.SHA256+" -worker-bytes 123" {
+		t.Fatal("worker command selection", c)
+	}
+	if e = ScheduleSSHWorker(ctx, direct, "/opt/nodrix", "/tmp/worker plan", artifact.Identity{}, &out); e == nil {
+		t.Fatal("unbound worker identity accepted")
+	}
+
 	for _, tc := range []struct{ plan, class string }{{"/failed", "native_failure"}, {"/lost", "outcome_unknown"}} {
 		sel.Plan = tc.plan
 		if e = RunSSHLifecycle(ctx, direct, sel, SSHInstallPrepare, &out); e == nil || diagnostic.Describe(e).Class != tc.class {

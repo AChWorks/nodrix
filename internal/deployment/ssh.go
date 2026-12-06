@@ -98,25 +98,42 @@ func newSSHAuthentication(m sshAuthMaterial) (SSHAuthentication, error) {
 	return SSHAuthentication{}, sshFailure("authentication", "configuration", "invalid selected SSH password or private key/passphrase")
 }
 
+// SSHLogin binds opaque authentication to the exact independently
+// selected peer. In particular, a caller loading a saved credential
+// cannot extract its authentication or retarget it by editing metadata.
 type SSHLogin struct {
-	Peer           SSHPeer
-	Authentication SSHAuthentication
+	peer           SSHPeer
+	authentication SSHAuthentication
 }
+
+func NewSSHLogin(peer SSHPeer, auth SSHAuthentication) (SSHLogin, error) {
+	if err := peer.Validate(); err != nil {
+		return SSHLogin{}, err
+	}
+	if _, err := auth.method(); err != nil {
+		return SSHLogin{}, err
+	}
+	return SSHLogin{peer: peer, authentication: auth}, nil
+}
+func (l SSHLogin) Peer() SSHPeer  { return l.peer }
+func (SSHLogin) String() string   { return "[protected selected SSH login]" }
+func (SSHLogin) GoString() string { return "[protected selected SSH login]" }
+
 type SSHAccess struct {
 	Target SSHLogin
 	Jump   *SSHLogin
 }
 
 func (l SSHLogin) config() (*ssh.ClientConfig, error) {
-	if err := l.Peer.Validate(); err != nil {
+	if err := l.peer.Validate(); err != nil {
 		return nil, err
 	}
-	method, err := l.Authentication.method()
+	method, err := l.authentication.method()
 	if err != nil {
 		return nil, err
 	}
-	return &ssh.ClientConfig{User: l.Peer.User, Auth: []ssh.AuthMethod{method}, HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
-		if ssh.FingerprintSHA256(key) != l.Peer.HostKeySHA256 {
+	return &ssh.ClientConfig{User: l.peer.User, Auth: []ssh.AuthMethod{method}, HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
+		if ssh.FingerprintSHA256(key) != l.peer.HostKeySHA256 {
 			return sshFailure("host_key", "conflict", "SSH host key differs from independently selected identity")
 		}
 		return nil
@@ -153,8 +170,10 @@ func withSSH(ctx context.Context, access SSHAccess, use func(*ssh.Client) error)
 		return err
 	}
 	var jc *ssh.ClientConfig
+	var selectedJump SSHLogin
 	if access.Jump != nil {
-		jc, err = access.Jump.config()
+		selectedJump = *access.Jump
+		jc, err = selectedJump.config()
 		if err != nil {
 			return err
 		}
@@ -162,23 +181,23 @@ func withSSH(ctx context.Context, access SSHAccess, use func(*ssh.Client) error)
 	var dial net.Dialer
 	var raw net.Conn
 	if access.Jump != nil {
-		raw, err = dial.DialContext(ctx, "tcp", access.Jump.Peer.Address)
+		raw, err = dial.DialContext(ctx, "tcp", selectedJump.peer.Address)
 		if err != nil {
 			return diagnostic.Wrap("deployment.ssh.jump_connect", err)
 		}
-		jump, e := sshHandshake(ctx, raw, access.Jump.Peer, jc, "jump_handshake")
+		jump, e := sshHandshake(ctx, raw, selectedJump.peer, jc, "jump_handshake")
 		if e != nil {
 			return e
 		}
 		defer jump.Close()
-		raw, err = jump.DialContext(ctx, "tcp", access.Target.Peer.Address)
+		raw, err = jump.DialContext(ctx, "tcp", access.Target.peer.Address)
 	} else {
-		raw, err = dial.DialContext(ctx, "tcp", access.Target.Peer.Address)
+		raw, err = dial.DialContext(ctx, "tcp", access.Target.peer.Address)
 	}
 	if err != nil {
 		return diagnostic.Wrap("deployment.ssh.target_connect", err)
 	}
-	client, err := sshHandshake(ctx, raw, access.Target.Peer, tc, "target_handshake")
+	client, err := sshHandshake(ctx, raw, access.Target.peer, tc, "target_handshake")
 	if err != nil {
 		return err
 	}
