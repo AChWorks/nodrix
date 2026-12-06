@@ -432,3 +432,18 @@ func TestInstallationProbeCandidateFailure(t *testing.T) {
 	}
 	t.Log("ACTUAL_CANDIDATE_PROBE_FAILURE_PASS", digest)
 }
+
+// The dedicated child mode cannot elevate an ordinary caller. The real
+// root-to-nonroot drop from a 0700 executable is separately qualified
+// through the selected installed SSH guest, not by changing test runner
+// credentials inside the default suite.
+func TestInstallationAccountProbeCannotElevate(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("requires an ordinary unprivileged test caller")
+	}
+	var out bytes.Buffer
+	err := runInstallationAccountPrerequisiteProbe(context.Background(), bytes.NewReader([]byte(`{"UID":0,"GID":0}`)), &out)
+	if !errors.Is(err, os.ErrPermission) || out.Len() != 0 {
+		t.Fatal("unprivileged child selected an elevated account", err)
+	}
+}

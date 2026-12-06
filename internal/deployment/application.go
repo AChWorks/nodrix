@@ -263,26 +263,72 @@ func (a applicationPreparation) nativeRecovery(ctx context.Context, executable s
 // Callers own the command's typed scope and must handle unavailable execution.
 func BindApplicationCommandAccount(cmd *exec.Cmd, uid, gid uint32) error {
 	if uint32(os.Geteuid()) != uid || uint32(os.Getegid()) != gid {
-		account, err := user.LookupId(strconv.FormatUint(uint64(uid), 10))
+		account, credential, err := selectedApplicationAccount(uid, gid)
 		if err != nil {
-			return diagnostic.Wrap("deployment.application_recovery_account", err)
+			return err
 		}
-		groupIDs, err := account.GroupIds()
-		if err != nil {
-			return diagnostic.Wrap("deployment.application_recovery_groups", err)
-		}
-		groups := make([]uint32, 0, len(groupIDs))
-		for _, g := range groupIDs {
-			n, err := strconv.ParseUint(g, 10, 32)
-			if err != nil {
-				return diagnostic.Wrap("deployment.application_recovery_groups", err)
-			}
-			groups = append(groups, uint32(n))
-		}
-		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uid, Gid: gid, Groups: groups}}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: credential}
 		// Reuse the existing selected-account environment; do not expose
 		// the installer's other environment or home.
 		cmd.Env = recoveryChildEnvironment(os.Environ(), account)
+	}
+	return nil
+}
+
+func selectedApplicationAccount(uid, gid uint32) (*user.User, *syscall.Credential, error) {
+	account, err := user.LookupId(strconv.FormatUint(uint64(uid), 10))
+	if err != nil {
+		return nil, nil, diagnostic.Wrap("deployment.application_recovery_account", err)
+	}
+	groupIDs, err := account.GroupIds()
+	if err != nil {
+		return nil, nil, diagnostic.Wrap("deployment.application_recovery_groups", err)
+	}
+	groups := make([]uint32, 0, len(groupIDs))
+	for _, g := range groupIDs {
+		n, err := strconv.ParseUint(g, 10, 32)
+		if err != nil {
+			return nil, nil, diagnostic.Wrap("deployment.application_recovery_groups", err)
+		}
+		groups = append(groups, uint32(n))
+	}
+	return account, &syscall.Credential{Uid: uid, Gid: gid, Groups: groups}, nil
+}
+
+// EnterApplicationProbeAccount is only for the dedicated one-shot
+// same-executable prerequisite child, not a long-lived process or a
+// general command runner. A root-owned 0700 bootstrap executable cannot
+// be exec'd after changing credentials in the fork. Start the exact
+// running executable under the existing local root authority, then drop
+// all real/effective/saved identities and select the existing account's
+// supplementary groups BEFORE opening its configuration. Never widen
+// stage permissions, publish an extra executable or elevate a caller.
+// Use syscall's process-wide credential operations, not a per-thread raw
+// syscall; Go may run the subsequent observation on any runtime thread.
+func EnterApplicationProbeAccount(uid, gid uint32) error {
+	if os.Geteuid() != 0 {
+		return diagnostic.Wrap("deployment.application_probe_account", os.ErrPermission)
+	}
+	_, credential, err := selectedApplicationAccount(uid, gid)
+	if err != nil {
+		return err
+	}
+	groups := make([]int, 0, len(credential.Groups))
+	for _, g := range credential.Groups {
+		groups = append(groups, int(g))
+	}
+	if err = syscall.Setgroups(groups); err != nil {
+		return diagnostic.Wrap("deployment.application_probe_groups", err)
+	}
+	if err = syscall.Setresgid(int(gid), int(gid), int(gid)); err != nil {
+		return diagnostic.Wrap("deployment.application_probe_gid", err)
+	}
+	if err = syscall.Setresuid(int(uid), int(uid), int(uid)); err != nil {
+		return diagnostic.Wrap("deployment.application_probe_uid", err)
+	}
+	if uint32(os.Getuid()) != uid || uint32(os.Geteuid()) != uid ||
+		uint32(os.Getgid()) != gid || uint32(os.Getegid()) != gid {
+		return applicationError("probe_account", "conflict", "selected process account not observed")
 	}
 	return nil
 }

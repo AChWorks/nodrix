@@ -626,6 +626,9 @@ func main() {
 		if len(os.Args) == 3 && os.Args[2] == "-prerequisite-probe" {
 			run = func() error { return runInstallationPrerequisiteProbe(ctx, os.Stdin, os.Stdout) }
 		}
+		if len(os.Args) == 3 && os.Args[2] == "-prerequisite-probe-as-account" {
+			run = func() error { return runInstallationAccountPrerequisiteProbe(ctx, os.Stdin, os.Stdout) }
+		}
 		if err := run(); err != nil {
 			slog.Error("local deployment stopped", diagnostic.Describe(err).Attrs()...)
 			os.Exit(1)

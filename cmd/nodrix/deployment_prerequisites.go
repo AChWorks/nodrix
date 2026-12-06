@@ -276,26 +276,58 @@ func inspectInstallationAsAccount(ctx context.Context, req installationProbeRequ
 	if err != nil {
 		return out, err
 	}
-	// Same binary, fixed read-only action. The existing selected-account
-	// execution helper does not grant permission or start any service.
-	// Linux /proc/self/exe binds the running executable, not a
-	// replaceable path obtained from argv or os.Executable.
-	cmd := exec.CommandContext(ctx, "/proc/self/exe", "deployment-local", "-prerequisite-probe")
+	// Same binary, fixed read-only action. Linux /proc/self/exe binds
+	// the running executable, not a replaceable path from argv. A
+	// root-owned private bootstrap file cannot be executed by the
+	// selected nonroot account. Only the dedicated root child may start
+	// as the existing caller and drop to the selected account BEFORE
+	// touching its configuration. Reuse the native account environment.
+	action := "-prerequisite-probe"
+	if os.Geteuid() == 0 {
+		action = "-prerequisite-probe-as-account"
+	}
+	cmd := exec.CommandContext(ctx, "/proc/self/exe", "deployment-local", action)
 	cmd.Stdin = bytes.NewReader(raw)
 	if err = deployment.BindApplicationCommandAccount(cmd, req.UID, req.GID); err != nil {
 		return out, err
+	}
+	if action == "-prerequisite-probe-as-account" {
+		// The child performs the same selected-account transition after
+		// exec, with no configuration read in the privileged context.
+		cmd.SysProcAttr = nil
 	}
 	raw, err = cmd.Output()
 	return decodeInstallationProbeResult(ctx, req, raw, err)
 }
 
 // Private same-binary read-only helper, not an independent installer or
-// effect executor. It cannot choose privileges or accept remote commands.
+// effect executor. The ordinary entry still requires the selected account.
 func runInstallationPrerequisiteProbe(ctx context.Context, in io.Reader, out io.Writer) error {
 	var req installationProbeRequest
 	if err := decodeConfig(in, &req); err != nil {
 		return err
 	}
+	return emitInstallationPrerequisiteProbe(ctx, req, out)
+}
+
+// A dedicated local root child can run from the exact private executable
+// without granting another user access to the stage. It may only drop to
+// an existing selected OS account, never gain authority or run a command.
+func runInstallationAccountPrerequisiteProbe(ctx context.Context, in io.Reader, out io.Writer) error {
+	if os.Geteuid() != 0 {
+		return diagnostic.Wrap("deployment.install_account_observation", os.ErrPermission)
+	}
+	var req installationProbeRequest
+	if err := decodeConfig(in, &req); err != nil {
+		return err
+	}
+	if err := deployment.EnterApplicationProbeAccount(req.UID, req.GID); err != nil {
+		return err
+	}
+	return emitInstallationPrerequisiteProbe(ctx, req, out)
+}
+
+func emitInstallationPrerequisiteProbe(ctx context.Context, req installationProbeRequest, out io.Writer) error {
 	v, err := inspectInstallationApplication(ctx, req)
 	if err != nil {
 		// Preserve the private child's causal stage/class, not its raw
