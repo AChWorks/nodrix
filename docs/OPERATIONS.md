@@ -1932,8 +1932,10 @@ list. Revocation selection contains only `id` and `expected_revision`;
 prepare with `revoke` and submit the retained file to `access-revoke`.
 Reconcile an unknown outcome through the selected client and exact
 revision; retry the same retained request, never generate another revision
-merely because the response was lost. Revocation/rotation stops new
-admissions; already admitted native jobs retain their own lifecycle.
+merely because the response was lost. Revocation/rotation rejects subsequent authorization checks, including
+new calls on an existing MCP connection. An invocation that has already
+passed its authorization check can finish; this is not cancellation of
+in-flight requests or durably admitted native jobs.
 A restored Controller configuration does not reopen the archived access
 listener; the new writer does not authenticate archived client grants.
 Select and issue fresh credentials explicitly for the new writer.
