@@ -22,7 +22,7 @@ func TestControllerStorageCategoryPartial(t *testing.T) {
 	}
 	want := []ControllerStorageCategory{
 		{Category: storageHistory, ObservedBytes: size, ObservedRelations: 1, UnobservedRelations: 2},
-		{Category: storageOperational, ObservedBytes: size, ObservedRelations: 1, UnobservedRelations: 14},
+		{Category: storageOperational, ObservedBytes: size, ObservedRelations: 1, UnobservedRelations: 15},
 	}
 	if got := summarizeControllerStorage(relations); !reflect.DeepEqual(got, want) {
 		t.Fatal("partial observations or frontier classification", got)
@@ -64,7 +64,7 @@ func TestNativeControllerStorageInspection(t *testing.T) {
 		}
 	}
 	initial, err := s.InspectStorage(ctx)
-	if err != nil || initial.DatabaseBytes == nil || len(initial.Relations) != 18 {
+	if err != nil || initial.DatabaseBytes == nil || len(initial.Relations) != 19 {
 		t.Fatal("initial observation", err, initial)
 	}
 	// Every table in the owned schema must have one category; this also
@@ -101,7 +101,7 @@ INSERT INTO fixture_unclassified VALUES (convert_to('foreign fixture','UTF8'))`)
 		}
 	}
 	if got.Categories[0].ObservedBytes <= initial.Categories[0].ObservedBytes ||
-		got.Categories[0].ObservedRelations != 3 || got.Categories[1].ObservedRelations != 15 ||
+		got.Categories[0].ObservedRelations != 3 || got.Categories[1].ObservedRelations != 16 ||
 		got.Categories[0].UnobservedRelations != 0 || got.Categories[1].UnobservedRelations != 0 {
 		t.Fatal("native history growth or categories missing", got.Categories)
 	}
@@ -141,7 +141,7 @@ INSERT INTO fixture_unclassified VALUES (convert_to('foreign fixture','UTF8'))`)
 	cancelled, cancelNow := context.WithCancel(ctx)
 	cancelNow()
 	unavailable, err := s.InspectStorage(cancelled)
-	if !errors.Is(err, context.Canceled) || unavailable.DatabaseBytes != nil || unavailable.Categories[0].UnobservedRelations != 3 || unavailable.Categories[1].UnobservedRelations != 13 {
+	if !errors.Is(err, context.Canceled) || unavailable.DatabaseBytes != nil || unavailable.Categories[0].UnobservedRelations != 3 || unavailable.Categories[1].UnobservedRelations != 16 {
 		t.Fatal("cancellation fabricated measurements", unavailable, err)
 	}
 	t.Logf("NATIVE_CONTROLLER_STORAGE_PASS database_bytes=%d history_bytes=%d operational_bytes=%d partial=true writer_row_lock=true", *got.DatabaseBytes, got.Categories[0].ObservedBytes, got.Categories[1].ObservedBytes)
