@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/localapi"
 	"io"
 	"net"
 	"net/http"
@@ -320,14 +321,20 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	if method == http.MethodPost && action != "revoke" && action != "local-probe" && action != "cancel-measurement" && action != "path-cancel" && action != "route-plan-cancel" {
 		// Validate framing before contacting the local service. Native typed
 		// validation, authority, receipt and peer UID checks remain server-side.
-		dec := json.NewDecoder(in)
 		var raw json.RawMessage
-		if err = dec.Decode(&raw); err != nil {
-			return diagnostic.WithDetail("ops.stdin", "validation", "read one valid JSON operation from stdin", err)
-		}
-		var extra any
-		if err = dec.Decode(&extra); !errors.Is(err, io.EOF) {
-			return diagnostic.Known("ops.stdin", "validation", errors.New("expected one JSON document"))
+		if err = localapi.DecodeDocument(in, &raw, false); err != nil {
+			var readFailure *localapi.BodyReadError
+			if errors.As(err, &readFailure) {
+				cause := diagnostic.Wrap("ops.stdin", err)
+				if diagnostic.Describe(cause).Class != "internal_error" {
+					return cause
+				}
+				return diagnostic.WithDetail("ops.stdin", "request_read", "stdin read failed; request not submitted", err)
+			}
+			if errors.Is(err, localapi.ErrMultipleDocuments) {
+				return diagnostic.Known("ops.stdin", "validation", err)
+			}
+			return diagnostic.WithDetail("ops.stdin", "validation", "read one complete valid JSON operation from stdin", err)
 		}
 		body = strings.NewReader(string(raw))
 	}
@@ -355,7 +362,7 @@ func runOpsRequest(ctx context.Context, socket, action, method, path string, bod
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	mutating := method == http.MethodPost && action != "preview" && action != "local-probe" && action != "diagnosis" && action != "frp-registration" && action != "probe-health-set"
+	mutating := method == http.MethodPost && action != "preview" && action != "local-probe" && action != "diagnosis" && action != "frp-registration" && action != "probe-health-set" && action != "path-rank"
 	resp, err := client.Do(req)
 	if err != nil {
 		return newOpsFailure("ops.transport", err, 0, "", mutating, "")

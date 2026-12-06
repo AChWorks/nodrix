@@ -9,6 +9,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/agent"
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/localapi"
 )
 
 // HTTP and request correlation stay separate from safe causal diagnostics.
@@ -99,17 +100,7 @@ func readOpsFailure(resp *http.Response, out io.Writer, id string, mutating bool
 	var envelope struct {
 		Error string `json:"error"`
 	}
-	dec := json.NewDecoder(resp.Body)
-	decodeErr := dec.Decode(&envelope)
-	if decodeErr == nil {
-		var extra any
-		if e := dec.Decode(&extra); !errors.Is(e, io.EOF) {
-			if e == nil {
-				e = errors.New("unexpected additional response document")
-			}
-			decodeErr = e
-		}
-	}
+	decodeErr := localapi.DecodeDocument(resp.Body, &envelope, false)
 	message := safeOpsMessage(envelope.Error)
 	if decodeErr != nil || message == "" {
 		message = detail

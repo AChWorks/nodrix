@@ -28,6 +28,126 @@ states and historical evidence are not live reachability, a traffic-rate
 measurement, or a claim of complete native adapter capability. Dashboard counts
 are retained inventory and job states, not a live network-health score.
 
+## Private evaluation: installation walkthrough
+
+Use an exact, independently accepted Preview binary and matching source/unit
+templates from [candidate preparation](#private-release-candidate-preparation).
+This is the existing administrator-assisted machine workflow, not the final
+interactive installer. It does not assume an empty host or authorize a new
+account, package, trust root, network listener or service replacement.
+
+1. Select a Controller host first, then each Agent host independently. Retain
+   the accepted artifact byte count and SHA-256; verify the received bytes
+   against that identity. Reuse compatible installed prerequisites. Controller
+   needs its selected PostgreSQL database, epoch, TLS identity/trust, local
+   owner/socket and listener configuration. Agent needs its selected node,
+   epoch, durable journal and local socket/grants; choose local-only operation
+   or the matching Controller TLS/enrollment configuration. Engine binaries
+   and native prerequisites are needed only for selected capabilities. Preserve
+   existing compatible configurations and journal identities. For a new
+   enrolled node use the [identity preparation](#prepare-a-new-node-identity-localindependent-issuer)
+   and enrollment procedures below. Keep the credentials and configuration
+   under the actual selected local service account's protected storage.
+2. If using Web management, prepare the optional
+   [panel configuration](RECOVERY.md#optional-management-panel) before activation.
+   The packaged units under `packaging/systemd/` are reference fragments.
+   Review the exact unit source, execution account, configuration and stable
+   version-store selector together. Include the selected panel flag in both
+   the Controller fragment and the exact activation Arguments when applicable.
+   Do not adopt, overwrite or restart an unrelated existing service.
+3. Prepare the protected local installation plan using the schema in
+   [local native unit lifecycle](#local-native-unit-lifecycle-private-machine-contract).
+   For example, the shape below selects one new Agent, a local accepted
+   executable, and the packaged store layout. Replace every placeholder,
+   including the numeric byte counts and actual service UID/GID, with observed
+   values. The example is not a ready-to-run configuration or a grant.
+   An installed artifact's independently accepted identity and the identity
+   of the reviewed unit source are separate inputs.
+
+   ```json
+   {
+     "store": "/usr/local/libexec/nodrix",
+     "unit": {
+       "fragment": {
+         "role": "agent",
+         "path": "/etc/systemd/system/nodrix-agent.service",
+         "identity": {"bytes": 0, "sha256": "REVIEWED_UNIT_SHA256"}
+       }
+     },
+     "unit_source": "/absolute/private/reviewed/nodrix-agent.service",
+     "artifact": {"bytes": 0, "sha256": "ACCEPTED_BINARY_SHA256"},
+     "source": "/absolute/private/accepted/nodrix",
+     "activation": {
+       "operation": "chosen-first-install-id",
+       "binding": {
+         "Role": "agent",
+         "Unit": "nodrix-agent.service",
+         "Config": "/etc/nodrix/agent.json",
+         "UID": 0,
+         "GID": 0
+       }
+     },
+     "retain_worker_plan": true
+   }
+   ```
+
+   For the packaged Agent, the selected UID is root and GID is the observed
+   nodrix-local group; the Controller normally has its own unprivileged UID
+   and GID. Select the actual existing account. A Controller plan changes
+   the role, unit, configuration and account together. For restricted-origin
+   acquisition select the accepted release and ordered local/mirror/origin
+   sources instead of the local artifact input. A version change requires the
+   existing update preparation, not first-install semantics.
+4. From the authorized local account, invoke the selected candidate executable:
+
+   ```sh
+   nodrix deployment-local -plan "$INSTALL_PLAN" -action install-preview
+   ```
+
+   Review the artifact and configuration identities, native occupancy,
+   prerequisites and selected-account observations. Missing, inaccessible
+   and unknown are different findings. Resolve actual required prerequisites
+   through the local administrator and existing native installation path;
+   preview creates no grant, install or activation. If accepting the exact
+   plan, the following step may acquire/store the selected artifact, publish
+   the selected unit and reload the native manager, but does not start it:
+
+   ```sh
+   nodrix deployment-local -plan "$INSTALL_PLAN" -action install-prepare
+   nodrix deployment-worker -store "$STORE" -prepared "$OPERATION"
+   ```
+
+   Preserve the output, including the retained plan path and worker bytes/
+   digest. If preparation fails, inspect its partial result and native
+   occupancy; do not assume it left no changes. Use the same operation and
+   accepted identities when reconciling retained preparation.
+5. For an enrolled Agent, register its actual certificate/join digests with
+   the selected Controller before activation, using the [manual enrollment](#manual-enrollment-of-a-new-or-existing-local-only-agent)
+   workflow or the approved profile-based [Add node](#controller-panel-add-node).
+   A local-only Agent does not require registration. When deliberately
+   activating the selected prepared service under existing local authority,
+   use the retained plan path, exact worker digest and byte count:
+
+   ```sh
+   nodrix deployment-worker -plan "$WORKER_PLAN" -schedule      -worker-sha256 "$WORKER_SHA256" -worker-bytes "$WORKER_BYTES"
+   nodrix deployment-worker -store "$STORE" -status "$OPERATION"
+   ```
+
+   A manager submission or retained plan is not a verified activation.
+   Inspect the durable operation phase, actual process identity and readiness;
+   use the existing status/reconciliation path after uncertain submission.
+   Verify Controller access, Agent authenticated contact (if selected) and
+   representative native operations separately. Unit enablement is a
+   separate explicit native lifecycle decision. Preserve recovery material
+   and the prior executable/configuration for compatible rollback or
+   roll-forward. Use the existing stop/disable/detach/remove operations only
+   on the exact selected owned unit; they are not a host-wide cleanup.
+
+Use the [operational log guidance](#operational-logs-and-native-retention)
+for failures and the [recovery procedures](RECOVERY.md) before migration or
+restoration. Actual installed/physical-host and external acceptance remain
+tracked in [R1](https://github.com/AChWorks/nodrix/issues/69).
+
 ## Manual enrollment of a new or existing local-only Agent
 
 Select the intended node identity and Controller epoch, an independently
@@ -1610,6 +1730,75 @@ on a conflict. The token and custom Telegram API URL are never echoed in an
 error draft. Switching language on a prepared review or failed form preserves
 the safe view context without replaying the underlying write. The resulting
 view retains the original operation or diagnostic identity.
+
+## Operational logs and native retention
+
+The application emits structured diagnostics to stderr; packaged systemd
+units use the native service manager's output routing. There is no separate
+NODRIX log daemon, database or file rotation service. Inspect the effective
+unit on the actual host (including overrides) rather than assuming that all
+logs reach the default journal. Use the existing authorized local account;
+this workflow does not grant journal access or change service permissions.
+
+Select the exact Controller, Agent, network-restore or engine instance unit.
+Packaged examples are `nodrix-controller.service`, `nodrix-agent.service`,
+`nodrix-network-restore.service`, and instances of the packaged Backhaul
+and FRP templates. A customized template can have another name. For a
+deployment worker use the actual transient unit returned by its retained
+plan/submission, not a guessed name.
+
+```sh
+systemctl show "$UNIT" --property=Id,LoadState,ActiveState,SubState,MainPID,FragmentPath,StandardOutput,StandardError,LogNamespace
+journalctl --unit "$UNIT" --since "$SINCE" --no-pager -o short-iso-precise
+journalctl --unit "$UNIT" --since "$SINCE" --no-pager -o cat
+journalctl --unit "$UNIT" --follow
+```
+
+Choose SINCE as an actual timestamp or relative time understood by the
+installed journalctl. The second output form retains the application message
+(the structured JSON when emitted); other native output may be plain text.
+Follow until the observation is complete. Use the selected log namespace
+where the effective manager configuration routes output there. Absence of
+journal entries may mean unavailable access, a different output destination,
+rotation, an absent process or a different boot; it is not proof of success
+or failure. The service exit/result and native readback are separate evidence.
+
+Correlate timestamps, node/epoch, request/trace and operation identity,
+diagnostic stage/class/cause and native unit/process state with the actual
+retained Controller/Agent record. For uncertain admission or activation,
+inspect the existing receipt/worker status before deciding whether to retry.
+Preserve unique failure evidence before any retention action. Treat raw
+native output and configuration as potentially sensitive; share only
+necessary excerpts with credential material redacted. Do not copy private
+keys, join secrets, DSNs or protected recovery files into diagnostics.
+
+Use the host's existing journald policy rather than adding an application
+log-rotation task:
+
+```sh
+journalctl --disk-usage
+systemd-analyze cat-config systemd/journald.conf
+```
+
+These observations are journal-wide, not per-NODRIX-unit accounting; the
+second requires a systemd version supporting cat-config. Inspect the actual
+host's journald.conf and drop-ins otherwise. Native Storage, SystemMaxUse,
+RuntimeMaxUse and MaxRetentionSec settings are operator-selected shared
+host policy, not NODRIX defaults or mandatory requirements. Native rotation
+can be requested by the authorized host administrator with journalctl's
+rotate operation if needed. Vacuum operations delete archived journal data
+across services in the selected journal/namespace, not only NODRIX entries;
+do not perform them solely to clear a NODRIX service or without the host's
+retention decision and preservation of needed evidence. Do not manually
+truncate journal files. If the actual unit routes output to an independently
+managed file or sink, use that destination's native retention mechanism.
+
+The Agent SQLite journal, durable operation records, Controller PostgreSQL
+data, telemetry spool/history and backup archives are not service log files.
+Their lifecycle uses the existing application storage/retention and
+[recovery](RECOVERY.md) contracts; journald rotation must not be replaced
+with deletion of these records. No new retention period, automatic deletion,
+permission or installed-host claim is introduced by this guidance.
 
 ## Actual coverage boundary
 

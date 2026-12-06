@@ -159,16 +159,11 @@ func config(path string, out any) error {
 }
 
 func decodeConfig(r io.Reader, out any) error {
-	d := json.NewDecoder(r)
-	d.DisallowUnknownFields()
-	if e := d.Decode(out); e != nil {
-		return e
+	err := localapi.DecodeDocument(r, out, true)
+	if errors.Is(err, localapi.ErrMultipleDocuments) {
+		return fmt.Errorf("config must contain one JSON object: %w", err)
 	}
-	var extra any
-	if !errors.Is(d.Decode(&extra), io.EOF) {
-		return errors.New("config must contain one JSON object")
-	}
-	return nil
+	return err
 }
 
 // The outer JSON and all management settings remain strict. Decode the
