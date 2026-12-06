@@ -22,7 +22,7 @@ func TestControllerStorageCategoryPartial(t *testing.T) {
 	}
 	want := []ControllerStorageCategory{
 		{Category: storageHistory, ObservedBytes: size, ObservedRelations: 1, UnobservedRelations: 2},
-		{Category: storageOperational, ObservedBytes: size, ObservedRelations: 1, UnobservedRelations: 13},
+		{Category: storageOperational, ObservedBytes: size, ObservedRelations: 1, UnobservedRelations: 14},
 	}
 	if got := summarizeControllerStorage(relations); !reflect.DeepEqual(got, want) {
 		t.Fatal("partial observations or frontier classification", got)
@@ -64,7 +64,7 @@ func TestNativeControllerStorageInspection(t *testing.T) {
 		}
 	}
 	initial, err := s.InspectStorage(ctx)
-	if err != nil || initial.DatabaseBytes == nil || len(initial.Relations) != 17 {
+	if err != nil || initial.DatabaseBytes == nil || len(initial.Relations) != 18 {
 		t.Fatal("initial observation", err, initial)
 	}
 	// Every table in the owned schema must have one category; this also
@@ -101,7 +101,7 @@ INSERT INTO fixture_unclassified VALUES (convert_to('foreign fixture','UTF8'))`)
 		}
 	}
 	if got.Categories[0].ObservedBytes <= initial.Categories[0].ObservedBytes ||
-		got.Categories[0].ObservedRelations != 3 || got.Categories[1].ObservedRelations != 13 ||
+		got.Categories[0].ObservedRelations != 3 || got.Categories[1].ObservedRelations != 15 ||
 		got.Categories[0].UnobservedRelations != 0 || got.Categories[1].UnobservedRelations != 0 {
 		t.Fatal("native history growth or categories missing", got.Categories)
 	}

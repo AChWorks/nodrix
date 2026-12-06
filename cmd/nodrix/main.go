@@ -51,21 +51,22 @@ func (d *duration) UnmarshalJSON(b []byte) error {
 }
 
 type controllerConfig struct {
-	DSN                 string          `json:"dsn"`
-	Epoch               string          `json:"epoch"`
-	Socket              string          `json:"socket"`
-	Listen              string          `json:"listen"`
-	TLS                 tlsFiles        `json:"tls"`
-	LocalOwners         []uint32        `json:"local_owners"`
-	RequestBytes        int64           `json:"request_bytes"`
-	RequestTimeout      duration        `json:"request_timeout"`
-	TelemetryRetention  json.RawMessage `json:"telemetry_retention,omitempty"`
-	BackupSchedules     json.RawMessage `json:"backup_schedules,omitempty"`
-	PathSchedules       json.RawMessage `json:"path_schedules,omitempty"`
-	ProbeHealthPolicies json.RawMessage `json:"probe_health_policies,omitempty"`
-	Alerting            json.RawMessage `json:"alerting,omitempty"`
-	BackupDeliveries    json.RawMessage `json:"backup_deliveries,omitempty"`
-	BackupRetention     json.RawMessage `json:"backup_retention,omitempty"`
+	DSN                 string              `json:"dsn"`
+	Epoch               string              `json:"epoch"`
+	Socket              string              `json:"socket"`
+	Listen              string              `json:"listen"`
+	TLS                 tlsFiles            `json:"tls"`
+	LocalOwners         []uint32            `json:"local_owners"`
+	RequestBytes        int64               `json:"request_bytes"`
+	RequestTimeout      duration            `json:"request_timeout"`
+	TelemetryRetention  json.RawMessage     `json:"telemetry_retention,omitempty"`
+	BackupSchedules     json.RawMessage     `json:"backup_schedules,omitempty"`
+	PathSchedules       json.RawMessage     `json:"path_schedules,omitempty"`
+	ProbeHealthPolicies json.RawMessage     `json:"probe_health_policies,omitempty"`
+	Alerting            json.RawMessage     `json:"alerting,omitempty"`
+	BackupDeliveries    json.RawMessage     `json:"backup_deliveries,omitempty"`
+	BackupRetention     json.RawMessage     `json:"backup_retention,omitempty"`
+	RemoteAccess        *remoteAccessConfig `json:"remote_access,omitempty"`
 }
 type nativeServiceConfig struct {
 	Binary           string                                    `json:"binary"`
@@ -347,6 +348,15 @@ func runControllerWithPanel(ctx context.Context, path, panelPath string) error {
 		workers = append(workers, func(ctx context.Context) { s.RunTelemetryRetention(ctx, *retention) })
 	}
 	workers = append(workers, manager.run)
+	if c.RemoteAccess != nil && c.RemoteAccess.Enabled {
+		selected, err := openRemoteAccess(*c.RemoteAccess, s, time.Duration(c.RequestTimeout), c.RequestBytes)
+		if err != nil {
+			slog.Error("optional delegated HTTPS access unavailable", diagnostic.Describe(err).Attrs()...)
+		} else {
+			defer selected.listener.Close()
+			workers = append(workers, func(ctx context.Context) { serveRemoteAccess(ctx, selected) })
+		}
+	}
 	if panelPath != "" {
 		panelCtx, cancelPanel := context.WithCancel(ctx)
 		defer cancelPanel()
@@ -600,6 +610,15 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) >= 2 && os.Args[1] == "access" {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		if err := runAccessCommand(ctx, os.Args[2:], os.Stdout, os.Stderr); err != nil {
+			slog.Error("access preparation stopped", diagnostic.Describe(err).Attrs()...)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) >= 2 && os.Args[1] == "ops" {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
@@ -667,7 +686,7 @@ func main() {
 		return
 	}
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: nodrix controller|agent|restore-network -config /absolute/path | nodrix tui | nodrix install | nodrix recovery | nodrix panel | nodrix ops -help | nodrix wireguard-local -help")
+		fmt.Fprintln(os.Stderr, "usage: nodrix controller|agent|restore-network -config /absolute/path | nodrix tui | nodrix install | nodrix recovery | nodrix panel | nodrix access -help | nodrix ops -help | nodrix wireguard-local -help")
 		os.Exit(2)
 	}
 	f := flag.NewFlagSet(os.Args[1], flag.ExitOnError)

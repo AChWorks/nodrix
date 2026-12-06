@@ -232,6 +232,10 @@ func consoleActions(role string) []consoleAction {
 		}
 	}
 	return []consoleAction{
+		{action: "access-list", en: "List delegated clients", fa: "فهرست Clientهای مجاز", fields: []consoleField{fieldCursor, fieldLimit}},
+		{action: "access-client", en: "Read selected client and grants", fa: "مشاهده Client و مجوزها", fields: []consoleField{fieldID}},
+		{action: "access-save", en: "Submit retained client issue / rotation / grant edit", fa: "ارسال درخواست ذخیره‌شده صدور، چرخش یا ویرایش مجوز", body: true, confirm: true},
+		{action: "access-revoke", en: "Submit retained client revocation", fa: "ارسال درخواست ذخیره‌شده لغو Client", body: true, confirm: true},
 		{action: "overview", en: "Overview", fa: "نمای کلی"},
 		{action: "nodes", en: "Nodes", fa: "نودها", fields: []consoleField{fieldSearch, fieldCursor, fieldLimit}},
 		{action: "node", en: "Node inventory / management contact", fa: "موجودی نود و ارتباط مدیریتی", fields: []consoleField{fieldNode}},
@@ -528,6 +532,7 @@ func consoleGroups(role string) []consoleGroup {
 		{"Engines, tunnels and services", "انجین‌ها، تانل‌ها و سرویس‌ها", []string{"resources", "authority", "guided-resource", "preview", "submit", "inspect"}},
 		{"Operations and jobs", "عملیات و کارها", []string{"jobs", "job", "cancel-measurement", "agent-update", "agent-update-status"}},
 		{"Monitoring and Doctor", "مانیتورینگ و عیب‌یابی", []string{"diagnosis", "frp-registration", "capacity", "streams", "history", "probes", "probe-definitions", "incidents", "alert-configuration", "alert-deliveries"}},
+		{"Delegated API / MCP access", "دسترسی واگذارشده API / MCP", []string{"access-list", "access-client", "guided-access", "access-save", "access-revoke"}},
 		{"Paths and transitions", "مسیرها و تغییر مسیر", []string{"path-runs", "path-run", "path-rank", "path-submit", "path-cancel", "route-plan", "route-plan-prepare", "route-plan-submit", "route-plan-cancel"}},
 	}
 }
@@ -576,6 +581,8 @@ func (c *operatorConsole) actionMenu(g consoleGroup, actions map[string]consoleA
 			a := actions[id]
 			if id == "guided-resource" {
 				a = consoleAction{en: "Guided resource operation", fa: "عملیات راهنمای منابع"}
+			} else if id == "guided-access" {
+				a = consoleAction{en: "Prepare client issue / rotation / edit / revoke", fa: "آماده‌سازی صدور، چرخش، ویرایش یا لغو Client"}
 			} else if id == "guided-registration" {
 				a = consoleAction{en: "Guided node registration (digests)", fa: "ثبت راهنمای نود (Digestها)"}
 			}
@@ -602,6 +609,8 @@ func (c *operatorConsole) actionMenu(g consoleGroup, actions map[string]consoleA
 		id := g.actions[n-1]
 		if id == "guided-resource" {
 			err = c.guidedResource()
+		} else if id == "guided-access" {
+			err = c.guidedAccess()
 		} else if id == "guided-registration" {
 			err = c.guidedRegistration()
 		} else {

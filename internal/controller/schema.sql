@@ -220,3 +220,19 @@ CREATE TABLE IF NOT EXISTS ssh_bootstrap_credentials (
  host_key_sha256 text NOT NULL,
  sealed bytea NOT NULL
 );
+
+-- Independently authorized application clients, not OS users, Agent
+-- certificates or human panel sessions. Only high-entropy bearer digests
+-- are retained. Restored writer generations do not inherit active grants.
+CREATE TABLE IF NOT EXISTS api_clients (
+ id text PRIMARY KEY,
+ revision text NOT NULL,
+ writer_generation text NOT NULL,
+ credential_sha256 text UNIQUE,
+ grants jsonb NOT NULL,
+ expires_at timestamptz,
+ created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ updated_by text NOT NULL,
+ change_sha256 text NOT NULL
+);

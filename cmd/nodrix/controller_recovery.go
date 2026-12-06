@@ -101,6 +101,9 @@ func prepareControllerRestoreConfig(original []byte, directory string, binding c
 	// A native restore retains delivery evidence, not permission to
 	// transmit to archived recipients or read archived credential paths.
 	c.Alerting = nil
+	// A restored writer needs an independently selected HTTPS listener and
+	// fresh explicit client grants; never reopen the archived endpoint.
+	c.RemoteAccess = nil
 	if binding.TLS == nil {
 		c.TLS.Cert = filepath.Join(directory, recovery.CertMember)
 		c.TLS.Key = filepath.Join(directory, recovery.KeyMember)

@@ -1,0 +1,417 @@
+package controller
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/localapi"
+	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+func TestAccessCatalogAndScope(t *testing.T) {
+	s := &Store{}
+	reg, err := s.accessOperations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reg) < 25 {
+		t.Fatal("incomplete operation catalog", len(reg))
+	}
+	if _, err = s.AccessHTTP(time.Second, 65536); err != nil {
+		t.Fatal(err)
+	}
+	p := accessPrincipal{ID: "fixture", Revision: diagnostic.NewRequestID(), Grants: []AccessGrant{
+		{Operation: "operation_submit", Node: "node-a", Resource: "address:one", Action: "ensure"},
+		{Operation: "operation_submit", Node: "node-b", Resource: "address:two", Action: "ensure"},
+		{Operation: "operation_submit", Node: "node-a", Resource: "route:route-a", Action: "ensure"},
+	}}
+	if !p.allows("operation_submit", "node-a", "address:one", "ensure") || p.allows("operation_submit", "node-a", "address:two", "ensure") || p.allows("operation_submit", "node-a", "address:one", "remove") || p.allows("operation_preview", "node-a", "address:one", "ensure") {
+		t.Fatal("incorrect independent grant conjunction")
+	}
+	metric := uint32(10)
+	r := protocol.Resource{Engine: "route", Instance: "route-a", Route: &protocol.RouteBinding{AttachmentRef: &protocol.AttachmentRef{Engine: "stl", Instance: "lnk_00000000000000000000000000000001"}, Source: "192.0.2.1", Destination: "192.0.2.2", Metric: &metric}}
+	c := protocol.Command{Node: "node-a", Action: "ensure", Resource: r}
+	if !errors.Is(p.command("operation_submit", c, true), ErrDenied) {
+		t.Fatal("attachment authorization missing")
+	}
+	p.Grants = append(p.Grants, AccessGrant{"operation_submit", "node-a", r.Route.Attachment().Key(), "ensure"})
+	if err = p.command("operation_submit", c, true); err != nil {
+		t.Fatal(err)
+	}
+	p.Grants = []AccessGrant{{"*", "*", "*", "*"}}
+	if err = p.command("operation_submit", c, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{"null", "[]", "{} {}", "{\"unexpected\":true}"} {
+		if _, err = reg["overview"].invoke(context.Background(), p, []byte(raw)); err == nil {
+			t.Fatal("invalid typed input admitted", raw)
+		}
+	}
+	if code, out := accessResultError("fixture", context.Canceled, true); code != 503 || out.Outcome != "submission_unknown" {
+		t.Fatal("canceled mutation was misrepresented")
+	}
+}
+func TestAccessTokenAndExactChangeValidation(t *testing.T) {
+	a, err := NewAccessToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := NewAccessToken()
+	if err != nil || a == b {
+		t.Fatal("credential generation")
+	}
+	hash, err := accessDigest(a)
+	if err != nil || hash != protocol.Digest([]byte(a)) {
+		t.Fatal("credential codec")
+	}
+	if _, err = accessDigest(hash); !errors.Is(err, ErrDenied) {
+		t.Fatal("digest accepted as credential")
+	}
+	c := AccessChange{ID: "client", Revision: diagnostic.NewRequestID(), CredentialSHA256: hash, Grants: []AccessGrant{}}
+	if err = ValidateAccessChange(c); err != nil {
+		t.Fatal("explicit empty grants must be allowed", err)
+	}
+	c.Grants = nil
+	if err = ValidateAccessChange(c); err == nil {
+		t.Fatal("implicit grant omission")
+	}
+}
+
+type accessTestTransport struct {
+	base  http.RoundTripper
+	token string
+}
+
+func (t accessTestTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	copy := r.Clone(r.Context())
+	copy.Header.Set("Authorization", "Bearer "+t.token)
+	return t.base.RoundTrip(copy)
+}
+
+func TestNativeDelegatedAccess(t *testing.T) {
+	dsn := os.Getenv("NODRIX_TEST_ACCESS_DSN")
+	if dsn == "" {
+		t.Skip("requires dedicated PostgreSQL access fixture")
+	}
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil || cfg.Database != "nodrix_stage_b_test_access" || !filepath.IsAbs(cfg.Host) || cfg.Password != "" {
+		t.Fatal("select empty private access database")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	conn, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal("fixture DB unavailable")
+	}
+	defer conn.Close(ctx)
+	var count int
+	if err = conn.QueryRow(ctx, "SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname='public'").Scan(&count); err != nil || count != 0 {
+		t.Fatal("fixture not empty")
+	}
+	s, err := Open(ctx, dsn, "access-fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(diagnostic.Describe(err))
+		}
+	}
+	secret := strings.Repeat("fixture-join-", 4)
+	for _, n := range []string{"node-a", "node-b", "node-c"} {
+		cert := protocol.Digest([]byte(n))
+		must(s.Register(ctx, protocol.NodeRegistration{Node: n, CertificateSHA256: cert, JoinSHA256: protocol.Digest([]byte(secret)), ExpiresAt: time.Now().Add(time.Hour).UTC().Format(time.RFC3339)}))
+		_, err = s.Join(ctx, cert, protocol.Join{Version: protocol.Version, Node: n, Epoch: s.epoch, Secret: secret})
+		must(err)
+	}
+	draft := func(id, node, resource, action string) protocol.Command {
+		return protocol.Command{ID: id, Node: node, Action: action, Resource: protocol.Resource{Engine: "address", Instance: resource, Address: &protocol.LogicalAddress{IP: "192.0.2.1"}}}
+	}
+	for _, n := range []string{"node-a", "node-b", "node-c"} {
+		for _, r := range []string{"one", "two"} {
+			must(s.Enqueue(ctx, draft(n+"-"+r, n, r, "ensure"), "fixture-owner"))
+		}
+	}
+	// Exercise the real owner Unix socket, never synthesize peer credentials.
+	sock := filepath.Join(t.TempDir(), "owner.sock")
+	admin, l, err := localapi.Listen(sock, s.Local(10*time.Second), func(uid uint32) bool { return uid == uint32(os.Geteuid()) })
+	must(err)
+	adminDone := make(chan struct{})
+	go func() { defer close(adminDone); _ = admin.Serve(l) }()
+	defer func() { admin.Close(); l.Close(); <-adminDone }()
+	localTransport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+	}}
+	defer localTransport.CloseIdleConnections()
+	local := &http.Client{Transport: localTransport}
+	request := func(client *http.Client, method, endpoint, token string, input any, expect int) []byte {
+		t.Helper()
+		var body io.Reader
+		if input != nil {
+			raw, e := json.Marshal(input)
+			must(e)
+			body = bytes.NewReader(raw)
+		}
+		req, e := http.NewRequestWithContext(ctx, method, endpoint, body)
+		must(e)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		if input != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, e := client.Do(req)
+		must(e)
+		defer resp.Body.Close()
+		raw, e := io.ReadAll(resp.Body)
+		must(e)
+		if resp.StatusCode != expect {
+			t.Fatalf("%s %s status=%d expected=%d body=%s", method, req.URL.Path, resp.StatusCode, expect, raw)
+		}
+		return raw
+	}
+	// A direct handler has no verified Unix identity.
+	w := httptest.NewRecorder()
+	s.Local(time.Second).ServeHTTP(w, httptest.NewRequest("GET", "/v1/access/clients", nil))
+	if w.Code != 403 {
+		t.Fatal("direct owner handler acquired authority")
+	}
+	base := "http://nodrix/v1/access"
+	newChange := func(id string, grants []AccessGrant) (AccessChange, string) {
+		token, e := NewAccessToken()
+		must(e)
+		return AccessChange{ID: id, Revision: diagnostic.NewRequestID(), Grants: grants, CredentialSHA256: protocol.Digest([]byte(token))}, token
+	}
+	grants := []AccessGrant{
+		{"nodes", "node-a", "*", ""}, {"nodes", "node-c", "*", ""},
+		{"resources", "node-a", "address:one", ""}, {"resources", "node-b", "address:two", ""},
+		{"jobs", "node-a", "address:one", ""}, {"jobs", "node-b", "address:two", ""},
+		{"job", "node-a", "address:one", ""}, {"job", "node-a", "address:delegated", ""},
+		{"operation_preview", "node-a", "address:delegated", "ensure"}, {"operation_submit", "node-a", "address:delegated", "ensure"},
+		{"operation_preview", "node-a", "route:route-a", "ensure"},
+		{"path_submit", "node-a", "*", ""},
+	}
+	a, tokenA := newChange("client-a", grants)
+	b, tokenB := newChange("client-b", []AccessGrant{{"*", "*", "*", "*"}})
+	for _, v := range []AccessChange{a, b} {
+		raw := request(local, "POST", base+"/save", "", v, 200)
+		if bytes.Contains(raw, []byte(v.CredentialSHA256)) {
+			t.Fatal("credential digest exposed")
+		}
+	}
+	request(local, "POST", base+"/save", "", a, 200) // exact retry
+	changed := a
+	changed.Grants = []AccessGrant{{"*", "*", "*", "*"}}
+	request(local, "POST", base+"/save", "", changed, 409)
+	list := request(local, "GET", base+"/clients?limit=1", "", nil, 200)
+	if !bytes.Contains(list, []byte("client-a")) || bytes.Contains(list, []byte("client-b")) || !bytes.Contains(list, []byte("next_cursor")) {
+		t.Fatal("owner metadata pagination", string(list))
+	}
+	if bytes.Contains(list, []byte(tokenA)) || bytes.Contains(list, []byte(a.CredentialSHA256)) {
+		t.Fatal("credential disclosure")
+	}
+	h, err := s.AccessHTTP(10*time.Second, 65536)
+	must(err)
+	tlsServer := httptest.NewTLSServer(h)
+	defer tlsServer.Close()
+	client := tlsServer.Client()
+	api := tlsServer.URL + "/v1/api"
+	call := func(token, op string, v any, expect int) json.RawMessage {
+		t.Helper()
+		raw := request(client, "POST", api+"/"+op, token, v, expect)
+		var out struct {
+			RequestID, Outcome string
+			Result             json.RawMessage `json:"result"`
+			Error              *accessFailure  `json:"error"`
+		}
+		// request_id has an underscore; decode explicitly.
+		var envelope struct {
+			RequestID string          `json:"request_id"`
+			Outcome   string          `json:"outcome"`
+			Result    json.RawMessage `json:"result"`
+			Error     *accessFailure  `json:"error"`
+		}
+		must(json.Unmarshal(raw, &envelope))
+		out.RequestID, out.Outcome, out.Result, out.Error = envelope.RequestID, envelope.Outcome, envelope.Result, envelope.Error
+		if !diagnostic.ValidRequestID(out.RequestID) || expect == 200 && (out.Error != nil || len(out.Result) == 0) || expect != 200 && (out.Error == nil || len(out.Result) != 0) {
+			t.Fatal("bad shared response envelope", string(raw))
+		}
+		return out.Result
+	}
+	request(client, "GET", api, "", nil, 401)
+	request(client, "GET", api, a.CredentialSHA256, nil, 401)
+	request(client, "GET", api, tokenB, nil, 200)
+	request(client, "GET", tlsServer.URL+"/v1/access/clients", tokenB, nil, 404)
+	request(client, "POST", tlsServer.URL+"/v1/poll", tokenB, map[string]any{}, 404)
+	var nodes BrowsePage[protocol.NodeInventory]
+	must(json.Unmarshal(call(tokenA, "nodes", accessBrowse{Limit: 1}, 200), &nodes))
+	if len(nodes.Items) != 1 || nodes.Items[0].Node != "node-a" || nodes.NextCursor == "" {
+		t.Fatal("node scope or lookahead", nodes)
+	}
+	cursor := nodes.NextCursor
+	must(json.Unmarshal(call(tokenA, "nodes", accessBrowse{Limit: 1, Cursor: cursor}, 200), &nodes))
+	if len(nodes.Items) != 1 || nodes.Items[0].Node != "node-c" || nodes.NextCursor != "" {
+		t.Fatal("node pagination included foreign row", nodes)
+	}
+	call(tokenB, "nodes", accessBrowse{Limit: 1, Cursor: cursor}, 400)
+	var resources BrowsePage[ResourceInventory]
+	must(json.Unmarshal(call(tokenA, "resources", accessBrowse{}, 200), &resources))
+	if len(resources.Items) != 2 || resources.Items[0].Node != "node-a" || resources.Items[0].Resource != "address:one" || resources.Items[1].Node != "node-b" || resources.Items[1].Resource != "address:two" {
+		t.Fatal("scope cross-product leak", resources)
+	}
+	var jobs BrowsePage[OperationSummary]
+	must(json.Unmarshal(call(tokenA, "jobs", accessBrowse{}, 200), &jobs))
+	if len(jobs.Items) != 2 {
+		t.Fatal("job scope leak", jobs)
+	}
+	call(tokenA, "job", accessID{"node-b-two"}, 403)
+	call(tokenA, "job", accessID{"nonexistent"}, 403)
+	call(tokenA, "job", accessID{"node-a-one"}, 200)
+	call(tokenA, "overview", accessEmpty{}, 403)
+	call(tokenB, "overview", accessEmpty{}, 200)
+	call(tokenA, "operation_preview", draft("denied", "node-a", "delegated", "remove"), 403)
+	call(tokenA, "operation_preview", draft("denied", "node-b", "delegated", "ensure"), 403)
+	metric := uint32(10)
+	route := protocol.Command{ID: "missing-attachment", Node: "node-a", Action: "ensure", Resource: protocol.Resource{Engine: "route", Instance: "route-a", Route: &protocol.RouteBinding{AttachmentRef: &protocol.AttachmentRef{Engine: "stl", Instance: "lnk_00000000000000000000000000000001"}, Source: "192.0.2.1", Destination: "192.0.2.2", Metric: &metric}}}
+	call(tokenA, "operation_preview", route, 403)
+	path := protocol.PathRun{ID: "denied-path", PlanID: "fixture", Revision: 1, WindowSeconds: 10, Directions: []protocol.PathDirection{{Direction: "a_to_b", Sender: protocol.PathEndpoint{Node: "node-a", Address: "192.0.2.1"}, Receiver: protocol.PathEndpoint{Node: "node-b", Address: "192.0.2.2"}, Port: 12345, Protocol: "tcp", DurationSeconds: 1, Streams: 1}}}
+	call(tokenA, "path_submit", path, 403)
+	var prepared protocol.Command
+	must(json.Unmarshal(call(tokenA, "operation_preview", draft("delegated-op", "node-a", "delegated", "ensure"), 200), &prepared))
+	if prepared.Actor != "api-client:client-a" {
+		t.Fatal("missing attributed principal")
+	}
+	call(tokenB, "operation_submit", prepared, 409)
+	call(tokenA, "operation_submit", prepared, 200)
+	call(tokenA, "operation_submit", prepared, 200)
+	j, err := s.Job(ctx, prepared.ID)
+	must(err)
+	if j.Command.Actor != "api-client:client-a" || j.Command.Fingerprint() != prepared.Fingerprint() {
+		t.Fatal("typed submission changed actor or identity")
+	}
+	// Actual SDK client over TLS, including discovery and structured result.
+	mcpClient := mcp.NewClient(&mcp.Implementation{Name: "fixture-client", Version: "1"}, nil)
+	mc := &http.Client{Transport: accessTestTransport{client.Transport, tokenA}}
+	session, err := mcpClient.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: tlsServer.URL + "/mcp", HTTPClient: mc, DisableStandaloneSSE: true, MaxRetries: -1}, nil)
+	must(err)
+	defer session.Close()
+	tools, err := session.ListTools(ctx, nil)
+	must(err)
+	if len(tools.Tools) < 25 {
+		t.Fatal("MCP discovery catalog", len(tools.Tools))
+	}
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "job", Arguments: accessID{prepared.ID}})
+	must(err)
+	if result.IsError {
+		t.Fatal("authorized MCP job read failed")
+	}
+	structured, err := json.Marshal(result.StructuredContent)
+	must(err)
+	if !bytes.Contains(structured, []byte("api-client:client-a")) || !bytes.Contains(structured, []byte("delegated-op")) {
+		t.Fatal("MCP structured parity")
+	}
+	result, err = session.CallTool(ctx, &mcp.CallToolParams{Name: "job", Arguments: accessID{"node-b-two"}})
+	must(err)
+	if !result.IsError {
+		t.Fatal("MCP did not apply scope")
+	}
+	// Legacy wire protocol without an MCP session: every call is still
+	// authenticated. No externally supplied actor or request metadata.
+	for _, version := range []string{"2025-11-25", "2026-07-28"} {
+		payload := map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "job", "arguments": accessID{prepared.ID}}}
+		if version == "2026-07-28" {
+			payload["params"].(map[string]any)["_meta"] = map[string]any{"io.modelcontextprotocol/protocolVersion": version, "io.modelcontextprotocol/clientInfo": map[string]string{"name": "fixture", "version": "1"}, "io.modelcontextprotocol/clientCapabilities": map[string]any{}}
+		}
+		raw, e := json.Marshal(payload)
+		must(e)
+		req, e := http.NewRequestWithContext(ctx, "POST", tlsServer.URL+"/mcp", bytes.NewReader(raw))
+		must(e)
+		req.Header.Set("Authorization", "Bearer "+tokenA)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set("MCP-Protocol-Version", version)
+		req.Header.Set("Mcp-Method", "tools/call")
+		req.Header.Set("Mcp-Name", "job")
+		resp, e := client.Do(req)
+		must(e)
+		body, e := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		must(e)
+		if resp.StatusCode != 200 || !bytes.Contains(body, []byte("api-client:client-a")) {
+			t.Fatal("MCP wire parity", version, resp.StatusCode, string(body))
+		}
+	}
+	// Grant edits take effect on the existing MCP client immediately.
+	edit := a
+	edit.ExpectedRevision = a.Revision
+	edit.Revision = diagnostic.NewRequestID()
+	edit.CredentialSHA256 = ""
+	edit.Grants = []AccessGrant{{"nodes", "node-b", "*", ""}}
+	request(local, "POST", base+"/save", "", edit, 200)
+	call(tokenA, "job", accessID{prepared.ID}, 403)
+	result, err = session.CallTool(ctx, &mcp.CallToolParams{Name: "job", Arguments: accessID{prepared.ID}})
+	must(err)
+	if !result.IsError {
+		t.Fatal("stale MCP grant")
+	}
+	call(tokenA, "nodes", accessBrowse{Limit: 1, Cursor: cursor}, 400)
+	// Rotation invalidates the previous bearer. Exact old change cannot
+	// replace new state, even if the old response was lost.
+	rotated, tokenNew := newChange(a.ID, grants)
+	rotated.ExpectedRevision = edit.Revision
+	request(local, "POST", base+"/save", "", rotated, 200)
+	request(client, "GET", api, tokenA, nil, 401)
+	request(local, "POST", base+"/save", "", a, 409)
+	call(tokenNew, "job", accessID{prepared.ID}, 200)
+	// A request that has verified authentication but not admitted its
+	// operation must recheck current credential at the call boundary.
+	verified := accessVerifiedRequest{ctx, protocol.Digest([]byte(tokenNew)), a.ID}
+	revoke := AccessRevocation{ID: a.ID, ExpectedRevision: rotated.Revision, Revision: diagnostic.NewRequestID()}
+	request(local, "POST", base+"/revoke", "", revoke, 200)
+	request(local, "POST", base+"/revoke", "", revoke, 200)
+	request(client, "GET", api, tokenNew, nil, 401)
+	var invoked atomic.Bool
+	op := accessOperation{Name: "fixture", Mutating: true, invoke: func(context.Context, accessPrincipal, json.RawMessage) (any, error) {
+		invoked.Store(true)
+		return accessEmpty{}, nil
+	}}
+	if code, _ := s.callAccess(verified, op, []byte("{}")); code != 403 || invoked.Load() {
+		t.Fatal("revoked verified request was admitted")
+	}
+	expired, expiredToken := newChange("expired", []AccessGrant{{"*", "*", "*", "*"}})
+	past := time.Now().Add(-time.Minute)
+	expired.ExpiresAt = &past
+	request(local, "POST", base+"/save", "", expired, 200)
+	request(client, "GET", api, expiredToken, nil, 401)
+	// No unexpected grants from a retained token with explicit empty scope.
+	empty, emptyToken := newChange("empty", []AccessGrant{})
+	request(local, "POST", base+"/save", "", empty, 200)
+	call(emptyToken, "overview", accessEmpty{}, 403)
+	// Prove existing request-budget behavior; no independent response cap.
+	huge := strings.Repeat("x", 70000)
+	request(client, "POST", api+"/nodes", tokenB, map[string]string{"q": huge}, 413)
+	// Synthetic writer fence change in this disposable database: old
+	// active client rows cannot authenticate across the generation boundary.
+	generation := protocol.Digest([]byte("fixture-new-writer"))
+	_, err = conn.Exec(ctx, "UPDATE controller_identity SET writer_generation=$1 WHERE singleton", generation)
+	must(err)
+	request(client, "GET", api, tokenB, nil, 401)
+	t.Log("DELEGATED_ACCESS_PASS: actual PG, owner Unix admission, HTTPS/API/MCP, grant conjunction and pagination, actor-bound preview/submit/replay, rotation/revocation/expiry, existing request budget and writer-fence denial")
+}

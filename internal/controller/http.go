@@ -98,6 +98,7 @@ func (s *Store) sendHistoryPage(w http.ResponseWriter, r *http.Request, page any
 func (s *Store) Local(requestTimeout time.Duration, alerts ...AlertLocalOperations) http.Handler {
 	m := http.NewServeMux()
 	s.registerOperationalReads(m, requestTimeout)
+	s.registerAccessManagement(m, requestTimeout)
 	s.registerAlertOperations(m, requestTimeout, alerts)
 	m.HandleFunc("POST /v1/agent-updates", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)

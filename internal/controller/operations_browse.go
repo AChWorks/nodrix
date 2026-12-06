@@ -20,6 +20,9 @@ import (
 type BrowseQuery struct {
 	Node, Engine, State, Search, Cursor string
 	Limit                               int64
+	// Private authorization projection; never accepted from query/JSON input.
+	accessScope   []accessPair
+	accessBinding string
 }
 
 type BrowsePage[T any] struct {
@@ -72,6 +75,7 @@ type browsePosition struct {
 	Kind, Epoch, Writer, Node, Engine, State, Search string
 	LastNode, LastResource                           string
 	LastSequence                                     int64
+	AccessBinding                                    string `json:",omitempty"`
 }
 
 var ErrBrowseQuery = errors.New("invalid operational list query")
@@ -122,7 +126,7 @@ func (s *Store) browsePosition(kind string, q BrowseQuery) (browsePosition, int6
 		(parsed.State != "" && !slices.Contains([]string{"queued", "dispatched", "verified", "rejected", "uncertain"}, parsed.State)) {
 		return browsePosition{}, 0, ErrBrowseQuery
 	}
-	p := browsePosition{Kind: kind, Epoch: s.epoch, Writer: s.writerGeneration, Node: q.Node, Engine: q.Engine, State: q.State, Search: q.Search}
+	p := browsePosition{Kind: kind, Epoch: s.epoch, Writer: s.writerGeneration, Node: q.Node, Engine: q.Engine, State: q.State, Search: q.Search, AccessBinding: q.accessBinding}
 	if q.Cursor != "" {
 		var c browsePosition
 		if err := cursorDecode(q.Cursor, &c); err != nil {
@@ -168,7 +172,9 @@ func (s *Store) ListNodes(ctx context.Context, q BrowseQuery) (BrowsePage[protoc
 	rows, err := tx.Query(ctx, `SELECT id,enrolled,revoked,
        CASE WHEN contact_generation=$1 AND writer_generation=$1 THEN last_seen END,
        CASE WHEN contact_generation=$1 AND writer_generation=$1 THEN configured_adapters END,writer_generation,agent_runtime
-       FROM nodes WHERE id>$2 AND ($3='' OR strpos(lower(id),lower($3))>0) ORDER BY id LIMIT $4`, s.writerGeneration, p.LastNode, q.Search, limit+1)
+       FROM nodes WHERE id>$2 AND ($3='' OR strpos(lower(id),lower($3))>0)
+ AND ($5::jsonb IS NULL OR EXISTS(SELECT 1 FROM jsonb_to_recordset($5::jsonb) AS g(node text,resource text) WHERE (g.node='*' OR g.node=nodes.id) AND g.resource='*'))
+ ORDER BY id LIMIT $4`, s.writerGeneration, p.LastNode, q.Search, limit+1, accessSQLScope(q.accessScope))
 	if err != nil {
 		return out, diagnostic.Wrap("operations.nodes.query", err)
 	}
@@ -225,7 +231,8 @@ func (s *Store) ListResources(ctx context.Context, q BrowseQuery) (BrowsePage[Re
         WHERE (a.node,a.resource)>($1,$2) AND ($3='' OR a.node=$3)
         AND ($4='' OR split_part(a.resource,':',1)=$4)
         AND ($5='' OR strpos(lower(a.resource),lower($5))>0)
-        ORDER BY a.node,a.resource LIMIT $6`, p.LastNode, p.LastResource, q.Node, q.Engine, q.Search, limit+1)
+        AND ($7::jsonb IS NULL OR EXISTS(SELECT 1 FROM jsonb_to_recordset($7::jsonb) AS g(node text,resource text) WHERE (g.node='*' OR g.node=a.node) AND (g.resource='*' OR g.resource=a.resource)))
+ ORDER BY a.node,a.resource LIMIT $6`, p.LastNode, p.LastResource, q.Node, q.Engine, q.Search, limit+1, accessSQLScope(q.accessScope))
 	if err != nil {
 		return out, diagnostic.Wrap("operations.resources.query", err)
 	}
@@ -280,7 +287,8 @@ func (s *Store) readOperationalJobs(ctx context.Context, tx pgx.Tx, q BrowseQuer
         coalesce(command->>'writer_generation','')=$1,created_at,finished_at,coalesce(receipt->>'observed','')
         FROM jobs WHERE ($2=0 OR seq<$2) AND ($3='' OR node=$3) AND ($4='' OR state=$4)
         AND ($5='' OR strpos(lower(id),lower($5))>0 OR strpos(lower(resource),lower($5))>0)
-        ORDER BY seq DESC LIMIT $6`, s.writerGeneration, after, q.Node, q.State, q.Search, limit+1)
+        AND ($7::jsonb IS NULL OR EXISTS(SELECT 1 FROM jsonb_to_recordset($7::jsonb) AS g(node text,resource text) WHERE (g.node='*' OR g.node=jobs.node) AND (g.resource='*' OR g.resource=jobs.resource)))
+ ORDER BY seq DESC LIMIT $6`, s.writerGeneration, after, q.Node, q.State, q.Search, limit+1, accessSQLScope(q.accessScope))
 	if err != nil {
 		return out, 0, diagnostic.Wrap("operations.jobs.query", err)
 	}
