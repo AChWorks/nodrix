@@ -69,6 +69,7 @@ func (p *panel) operationalRoutes() {
 		{"GET /nodes", p.operationalNodes},
 		{"GET /node-onboarding", p.onboardingAddPage},
 		{"GET /node-onboarding/bundles", p.onboardingCatalogPage},
+		{"POST /node-onboarding/bundles", p.onboardingCreateAction},
 		{"GET /node-onboarding/bundles/{selection}", p.onboardingDetailPage},
 		{"POST /node-onboarding/bundles/{selection}", p.onboardingAction},
 

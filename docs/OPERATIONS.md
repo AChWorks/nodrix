@@ -548,21 +548,21 @@ Node-local config path. Transfer no Node private key, join file or
 issuer key into the catalog/stage. The receipt is an explicitly selected
 local input, not proof of remote execution; the normal pinned-SSH
 registration observation must match it before preparation/admission.
-Automatic identity generation/issuance from the browser and its real
-installed operator journey remain separate acceptance work.
+The profile-based Add node workflow below composes these same local
+operations. A locally finalized receipt remains usable offline.
 
 #### Controller panel: Add node
 
 The Nodes workspace offers **Add node** with SSH-assisted first installation
 and the existing manual / existing Agent registration path. SSH-assisted
-installation consumes an independently prepared exact bundle, not
-browser-supplied commands or filesystem paths. The local administrator
-prepares the selected native account, configuration, TLS material, join
-file, source artifact and compatible prerequisites. Node-local private
-keys and join material must not be included in the bundle.
+installation consumes a trusted reusable installation profile or an
+independently prepared exact bundle, not browser-supplied commands or
+filesystem paths. Node-local private keys and join material must not be
+included in either bootstrap stage.
 
 Configure optional absolute panel settings `ssh_onboarding_catalog`
-(private local catalog) and `ssh_credential_key` (protected local encryption
+(private local catalog), `ssh_onboarding_profiles` (optional private
+local reusable installation profiles) and `ssh_credential_key` (protected local encryption
 key file). Without the latter, operation-only authentication remains
 available. The catalog and local stage are private to the panel service
 identity; publish using that already authorized local identity. For saved
@@ -572,6 +572,71 @@ with a protected plan containing `{"directory":"/absolute/new-directory"}`.
 Use the returned key-file location and keep the separately protected
 recovery copy; after migration use the existing key recovery procedure,
 not a newly generated replacement.
+
+**Reusable installation profile (automatic identity path).** Once per
+installation environment, the authorized local installation administrator
+places a protected `PROFILE_ID.json` in the configured profiles directory
+(owned by the panel identity, private directory). Use the same existing
+S2 artifact selection and native account/unit conventions as below:
+
+- `version`, absolute `binary_source`, independently accepted
+  `binary_identity` (bytes and sha256).
+- Absolute `config_template`: an ordinary Agent configuration template
+  with the selected Controller HTTPS URL/server name/public server CA path,
+  journal/socket, runtime budgets and other explicitly chosen settings.
+  Node ID, Controller epoch and generated TLS/join paths are derived for
+  each installation; no Node key or join secret is read from the template.
+- Absolute `unit_source`, `unit_path`, `store`, `remote_parent`,
+  `identity_directory`; the native unit must reference
+  `identity_directory/agent.json`. The remote parent and identity parent
+  must already be suitable protected directories for the selected
+  authorized installation account; no arbitrary host paths are accepted
+  from the browser. The installer uses ordinary native prerequisites.
+- Existing native `binding` (UID/GID, selected unit/native clients and
+  optional arguments). Its config may be omitted or must match the
+  generated Agent config path. Node-local identity preparation runs as
+  the selected Agent UID; no account, group, sudoers or OS permission
+  grants are created implicitly.
+- Optional absolute `issuer_certificate` and protected `issuer_key`
+  for an explicitly provisioned dedicated issuer, not the Controller
+  serving key. The issuing chain must validate under the running
+  Controller's existing client trust. The issuer's key and recovery
+  custody remain outside the ordinary backup ZIP. Without a configured
+  issuer choose manual/external CA; no compulsory CA service.
+
+In **Add node → SSH-assisted installation**, select the profile, Node ID,
+target SSH account and independently verified host-key pin, optional
+independently pinned jump, ordinary registration expiry (UTC), and
+manual/external or configured dedicated issuance (explicit certificate
+expiry for the latter). **Create installation selection** compiles
+and publishes exact stage/configuration/plan identities locally. No SSH
+contact occurs during creation. Changed profile/source revisions require
+reselection; an existing operation cannot silently change its bytes.
+
+Connect using the existing operation-only or saved SSH authentication.
+**Stage and prepare Node identity** uses the verified bootstrap executable
+and generates the key and join material on the selected Node. Then review
+the retained public request. For a dedicated issuer explicitly **Issue and
+finalize identity**; for external issuance copy the public CSR/request to
+the independently chosen CA and paste the public certificate chain.
+The response is verified against the exact request and existing Controller
+client trust and staged separately from the immutable bootstrap stage.
+The public receipt binds the exact generated config, client certificate,
+join digest and selected expiry before native preparation or registration.
+The same existing preview, preparation, admission, submission and
+observation steps below now apply. No change to Controller serving identity
+or trust, no Node private key or join secret copied to Controller.
+
+If interrupted, revisit the same selection and receipt; reconnect if needed,
+then retry the selected identity step. Do not replace the selected issuance
+or generate another identity to interpret uncertainty. The public request,
+selected public response, exact receipt and native stage are retained in
+the panel's private local state/catalog. Preserve these deployment records
+and local profile sources when continuing an unfinished install on another
+Controller; this does not expand the ordinary backup archive policy.
+A separate explicit manual/offline operation remains available.
+
+**Existing prepared-bundle paths.**
 
 Publish a bundle using
 `nodrix deployment-local -action ssh-onboarding-stage -plan PATH`.

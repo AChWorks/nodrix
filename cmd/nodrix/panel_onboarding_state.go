@@ -17,14 +17,15 @@ import (
 // Native stage/worker and ordinary Controller registration own the effects.
 // A receipt survives browser/session/restart, but contains no SSH auth.
 type panelOnboardingRecord struct {
-	Manifest     string                        `json:"manifest"`
-	Revision     string                        `json:"revision"`
-	Phase        string                        `json:"phase"`
-	Preview      *localInstallationPreparation `json:"preview,omitempty"`
-	Prepared     *localInstallationPreparation `json:"prepared,omitempty"`
-	Registration *protocol.NodeRegistration    `json:"registration,omitempty"`
-	Submission   *sshOnboardingSubmission      `json:"submission,omitempty"`
-	Activation   *deployment.ActivationRecord  `json:"activation,omitempty"`
+	Manifest     string                         `json:"manifest"`
+	Revision     string                         `json:"revision"`
+	Phase        string                         `json:"phase"`
+	Preview      *localInstallationPreparation  `json:"preview,omitempty"`
+	Prepared     *localInstallationPreparation  `json:"prepared,omitempty"`
+	Registration *protocol.NodeRegistration     `json:"registration,omitempty"`
+	Submission   *sshOnboardingSubmission       `json:"submission,omitempty"`
+	Activation   *deployment.ActivationRecord   `json:"activation,omitempty"`
+	Identity     *panelOnboardingIdentityRecord `json:"identity,omitempty"`
 }
 
 func (p *panel) onboardingRecordDir(id string) string {
@@ -57,7 +58,8 @@ func (p *panel) readOnboardingRecord(id, manifest string) (out panelOnboardingRe
 		return out, onboardingError("record", "catalog selection changed; retain and reconcile the earlier receipt locally")
 	}
 	switch saved.Phase {
-	case "onboarding_staging", "onboarding_previewed", "onboarding_preparing", "onboarding_prepared",
+	case "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized",
+		"onboarding_staging", "onboarding_previewed", "onboarding_preparing", "onboarding_prepared",
 		"onboarding_submitting", "onboarding_submitted", "onboarding_observed", "onboarding_observation_unconfirmed", "onboarding_native_verified":
 	default:
 		return out, onboardingError("record", "invalid retained onboarding phase")

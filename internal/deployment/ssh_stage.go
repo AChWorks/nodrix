@@ -263,6 +263,9 @@ func transferSSHMember(ctx context.Context, c *sftp.Client, root *os.Root, dir s
 // or new effect authority is introduced. The selected remote account remains
 // responsible for protecting the stage against concurrent external changes.
 func RunStagedSSHLifecycle(ctx context.Context, access SSHAccess, stage SSHStageSelection, executable, plan string, action SSHLifecycleAction, out io.Writer) error {
+	if action == sshNodeIdentityFinalize {
+		return sshFailure("action", "validation", "select the exact staged public identity response")
+	}
 	if err := stage.Validate(); err != nil {
 		return err
 	}
@@ -283,6 +286,51 @@ func RunStagedSSHLifecycle(ctx context.Context, access SSHAccess, stage SSHStage
 		return err
 	}
 	return withVerifiedSSHStage(ctx, access, stage, func(client *ssh.Client) error {
+		return runSSHBootstrapSession(ctx, client, command, out)
+	})
+}
+
+// FinalizeStagedSSHIdentity reuses the already verified bootstrap executable
+// with an independently verified public-response stage. Neither stage is
+// amended and no arbitrary command or remote file reader is exposed.
+func FinalizeStagedSSHIdentity(ctx context.Context, access SSHAccess, stage SSHStageSelection, executable string, response SSHStageSelection, out io.Writer) error {
+	if err := stage.Validate(); err != nil {
+		return err
+	}
+	if err := response.Validate(); err != nil {
+		return err
+	}
+	if stage.Directory == response.Directory || len(response.Selection.Members) != 2 {
+		return sshFailure("identity_response", "validation", "select a separate exact public identity response stage")
+	}
+	var haveExe, havePlan, haveCertificate bool
+	for _, m := range stage.Selection.Members {
+		if m.Name == executable && m.Executable {
+			haveExe = true
+		}
+	}
+	for _, m := range response.Selection.Members {
+		if !m.Executable && m.Bytes > 0 {
+			havePlan = havePlan || m.Name == "identity-finalize.json"
+			haveCertificate = haveCertificate || m.Name == "client.pem"
+		}
+	}
+	if !haveExe || !havePlan || !haveCertificate {
+		return sshFailure("identity_response", "validation", "select the verified bootstrap executable, public certificate and finalization plan")
+	}
+	command, err := lifecycleCommand(SSHLifecycleSelection{Executable: path.Join(stage.Directory, executable), Plan: path.Join(response.Directory, "identity-finalize.json")}, sshNodeIdentityFinalize, out)
+	if err != nil {
+		return err
+	}
+	return withSSH(ctx, access, func(client *ssh.Client) error {
+		if err := withSFTP(ctx, client, func(c *sftp.Client) error {
+			if err := inspectSSHStage(ctx, c, stage); err != nil {
+				return err
+			}
+			return inspectSSHStage(ctx, c, response)
+		}); err != nil {
+			return err
+		}
 		return runSSHBootstrapSession(ctx, client, command, out)
 	})
 }

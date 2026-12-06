@@ -25,6 +25,7 @@ func TestOnboardingPanelNavigation(t *testing.T) {
 	requirePanelText(t, raw, "/nodes/register")
 	requirePanelText(t, client.get("/node-onboarding/bundles", 200), "SSH onboarding catalog is not configured")
 	requirePanelText(t, client.get("/node-onboarding?lang=fa", 200), "dir=\"rtl\"")
+	client.request("POST", "/node-onboarding/bundles", "application/x-www-form-urlencoded", strings.NewReader("csrf=invalid"), 403)
 	client.request("POST", "/node-onboarding/bundles/example", "application/x-www-form-urlencoded", strings.NewReader("csrf=invalid"), 403)
 }
 
@@ -52,6 +53,75 @@ func onboardingTemplateFixture(lang, state string, authenticated bool) panelPage
 		view.RegistrationState = "pending"
 	}
 	return panelPage{Page: "onboarding_detail", Lang: lang, Dir: dir, CSRF: "fixture-csrf", Owner: "fixture-owner", Onboarding: view}
+}
+
+func onboardingIdentityTemplateFixture(lang, state string) panelPage {
+	v := onboardingTemplateFixture(lang, state, true)
+	x := v.Onboarding
+	if state == "create" {
+		v.Page = "onboarding_catalog"
+		x.Selected = nil
+		x.CatalogConfigured = true
+		x.ProfileConfigured = true
+		x.Profiles = []onboardingProfileView{{ID: "fixture-profile", Selection: "fixture-profile:" + protocol.Digest([]byte("profile")), Version: "fixture-release", IssuerSHA256: protocol.Digest([]byte("issuer"))}}
+		form := newOnboardingCreate()
+		x.Create = &form
+		return v
+	}
+	x.GeneratedIdentity = true
+	x.CanPreview = state == "onboarding_identity_finalized"
+	x.CanIdentityPrepare = state == "onboarding_identity_preparing"
+	x.CanIdentityFinalize = state == "onboarding_identity_requested" || state == "external" || state == "onboarding_identity_finalizing"
+	x.IdentityRequestSHA256 = protocol.Digest([]byte("request"))
+	x.IdentityIssuerSHA256 = protocol.Digest([]byte("issuer"))
+	x.IdentityIssuerExpiry = "2027-01-01T00:00:00Z"
+	if state == "external" {
+		x.Phase = "onboarding_identity_requested"
+		x.IdentityIssuerSHA256 = ""
+		x.IdentityCSR = "-----BEGIN CERTIFICATE REQUEST-----\nfixture-only\n-----END CERTIFICATE REQUEST-----"
+		x.IdentityRequestJSON = "{\"fixture\":true}"
+	}
+	x.IdentityResponseSelected = state == "onboarding_identity_finalizing"
+	x.Preview = nil
+	return v
+}
+
+func TestOnboardingGeneratedTemplateStates(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		for _, state := range []string{"create", "onboarding_identity_preparing", "onboarding_identity_requested", "external", "onboarding_identity_finalizing", "onboarding_identity_finalized"} {
+			var out bytes.Buffer
+			v := onboardingIdentityTemplateFixture(lang, state)
+			if err = tpl.ExecuteTemplate(&out, "panel.html", v); err != nil {
+				t.Fatalf("%s/%s: %v", lang, state, err)
+			}
+			html := out.String()
+			if state == "create" {
+				for _, attr := range []string{`name="profile"`, `name="operation"`, `data-auth-when="jump_enabled:yes"`, `data-auth-when="issuer_mode:dedicated"`, `name="registration_expiry"`} {
+					requirePanelText(t, out.Bytes(), attr)
+				}
+			} else {
+				if strings.Contains(html, `name="action" value="preview"`) != (state == "onboarding_identity_finalized") {
+					t.Fatal("native preview out of order")
+				}
+				if strings.Contains(html, `name="certificate"`) != (state == "external") {
+					t.Fatal("unexpected certificate control")
+				}
+				if strings.Contains(html, `name="action" value="identity-finalize"`) != v.Onboarding.CanIdentityFinalize {
+					t.Fatal("finalization action mismatch")
+				}
+				if strings.Contains(html, `name="action" value="identity-prepare"`) != v.Onboarding.CanIdentityPrepare {
+					t.Fatal("identity preparation mismatch")
+				}
+			}
+			if strings.Contains(html, "issuer_key") || strings.Contains(html, "PRIVATE KEY-----") {
+				t.Fatal("private identity rendered")
+			}
+		}
+	}
 }
 
 func TestOnboardingTemplateStates(t *testing.T) {

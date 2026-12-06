@@ -30,6 +30,7 @@ type localClientIssuePlan struct {
 	ControllerConfig  string `json:"controller_config"`
 	IssuerCertificate string `json:"issuer_certificate"`
 	IssuerKey         string `json:"issuer_key"`
+	IssuerSHA256      string `json:"issuer_sha256,omitempty"`
 	Request           string `json:"request"`
 	RequestSHA256     string `json:"request_sha256"`
 	NotAfter          string `json:"not_after"`
@@ -84,6 +85,35 @@ func issueLocalNodeClient(ctx context.Context, p localClientIssuePlan) (out clie
 	if err = ctx.Err(); err != nil {
 		return
 	}
+	requestRaw, err := readConfigBytes(p.Request)
+	if err != nil {
+		return out, identityFailure("request", "configuration", "selected public identity request unavailable", err)
+	}
+	cfgRaw, err := readConfigBytes(p.ControllerConfig)
+	if err != nil {
+		return out, identityFailure("controller", "configuration", "selected Controller configuration unavailable", err)
+	}
+	cfg, err := decodeControllerRuntimeConfig(cfgRaw)
+	if err != nil {
+		return out, identityFailure("controller", "configuration", "selected Controller configuration unavailable", err)
+	}
+	trust, err := readConfigBytes(cfg.TLS.CA)
+	if err != nil {
+		return out, identityFailure("controller_trust", "configuration", "selected Controller client CA unavailable", err)
+	}
+	servingRaw, err := readConfigBytes(cfg.TLS.Cert)
+	if err != nil {
+		return out, identityFailure("controller_certificate", "configuration", "selected Controller public serving certificate unavailable", err)
+	}
+	return issueSelectedNodeClient(ctx, p, requestRaw, cfg, trust, servingRaw)
+}
+
+// The panel uses the running Controller's captured public trust and
+// serving certificate, rather than reading another config from disk.
+func issueSelectedNodeClient(ctx context.Context, p localClientIssuePlan, requestRaw []byte, cfg controllerConfig, trust, servingRaw []byte) (out clientIssueResult, err error) {
+	if err = ctx.Err(); err != nil {
+		return
+	}
 	if !identityDirectory(p.Directory) || !protocol.ValidDigest(p.RequestSHA256) {
 		return out, identityFailure("issue_selection", "validation", "select new protected issue directory and exact public request digest", nil)
 	}
@@ -93,10 +123,6 @@ func issueLocalNodeClient(ctx context.Context, p localClientIssuePlan) (out clie
 	if err != nil || !expiry.After(now) {
 		return out, identityFailure("validity", "validation", "select a future client certificate expiry", err)
 	}
-	requestRaw, err := readConfigBytes(p.Request)
-	if err != nil {
-		return out, identityFailure("request", "configuration", "selected public identity request unavailable", err)
-	}
 	if protocol.Digest(requestRaw) != p.RequestSHA256 {
 		return out, identityFailure("request", "integrity", "selected public request differs from accepted digest", nil)
 	}
@@ -104,17 +130,8 @@ func issueLocalNodeClient(ctx context.Context, p localClientIssuePlan) (out clie
 	if err != nil {
 		return out, err
 	}
-	cfgRaw, err := readConfigBytes(p.ControllerConfig)
-	if err != nil {
-		return out, identityFailure("controller", "configuration", "selected Controller configuration unavailable", err)
-	}
-	cfg, err := decodeControllerRuntimeConfig(cfgRaw)
-	if err != nil || cfg.Epoch != req.Epoch {
-		return out, identityFailure("controller", "conflict", "selected Controller epoch differs from Node request", err)
-	}
-	trust, err := readConfigBytes(cfg.TLS.CA)
-	if err != nil {
-		return out, identityFailure("controller_trust", "configuration", "selected Controller client CA unavailable", err)
+	if cfg.Epoch != req.Epoch {
+		return out, identityFailure("controller", "conflict", "selected Controller epoch differs from Node request", nil)
 	}
 	trust, err = identityPublicTrust(trust)
 	if err != nil {
@@ -127,10 +144,6 @@ func issueLocalNodeClient(ctx context.Context, p localClientIssuePlan) (out clie
 	if err != nil {
 		return out, err
 	}
-	servingRaw, err := readConfigBytes(cfg.TLS.Cert)
-	if err != nil {
-		return out, identityFailure("controller_certificate", "configuration", "selected Controller public serving certificate unavailable", err)
-	}
 	_, serving, _, err := identityCertificateChain(servingRaw)
 	if err != nil {
 		return out, err
@@ -142,6 +155,9 @@ func issueLocalNodeClient(ctx context.Context, p localClientIssuePlan) (out clie
 	issuerChain, issuer, issuerPEM, err := identityCertificateChain(issuerRaw)
 	if err != nil {
 		return out, err
+	}
+	if p.IssuerSHA256 != "" && protocol.Digest(issuerPEM) != p.IssuerSHA256 {
+		return out, identityFailure("issuer", "conflict", "dedicated issuer differs from the exact selected certificate", nil)
 	}
 	sameServingKey, e := sameIdentityPublicKey(issuer.PublicKey, serving.PublicKey)
 	if e != nil || sameServingKey || !issuer.IsCA || !issuer.BasicConstraintsValid || issuer.KeyUsage != 0 && issuer.KeyUsage&x509.KeyUsageCertSign == 0 ||

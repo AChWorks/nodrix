@@ -65,30 +65,37 @@ func publishLocalOnboarding(ctx context.Context, plan string, out io.Writer) (er
 		defer func() { err = errors.Join(err, cleanup()) }()
 		p.Selection, p.Sources = &selected, sources
 	}
-	if err := p.Selection.RemoteStage.Validate(); err != nil {
+	return publishOnboardingSelection(ctx, p.Catalog, p.ID, *p.Selection, p.Sources, out)
+}
+
+func publishOnboardingSelection(ctx context.Context, catalog, id string, selected sshOnboardingSelection, sources map[string]string, out io.Writer) error {
+	if !filepath.IsAbs(catalog) || !protocol.ValidID(id) {
+		return onboardingError("catalog", "select a private local catalog and entry ID")
+	}
+	if err := selected.RemoteStage.Validate(); err != nil {
 		return err
 	}
-	if err := p.Selection.TargetPeer.Validate(); err != nil {
+	if err := selected.TargetPeer.Validate(); err != nil {
 		return err
 	}
-	if p.Selection.JumpPeer != nil {
-		if err := p.Selection.JumpPeer.Validate(); err != nil {
+	if selected.JumpPeer != nil {
+		if err := selected.JumpPeer.Validate(); err != nil {
 			return err
 		}
 	}
-	if !filepath.IsAbs(p.Selection.LocalStage) || !protocol.ValidID(p.Selection.Node) || !protocol.ValidID(p.Selection.ControllerEpoch) {
+	if !filepath.IsAbs(selected.LocalStage) || !protocol.ValidID(selected.Node) || !protocol.ValidID(selected.ControllerEpoch) {
 		return onboardingError("catalog", "select an absolute local stage, node and Controller epoch")
 	}
-	if err := panelPrivateDir(p.Catalog, true); err != nil {
+	if err := panelPrivateDir(catalog, true); err != nil {
 		return err
 	}
 	// Reject a changed entry before creating another local stage. The
 	// final no-replace publication also handles concurrent publishers.
-	raw, err := json.Marshal(p.Selection)
+	raw, err := json.Marshal(selected)
 	if err != nil {
 		return err
 	}
-	_, prior, err := loadOnboardingSelection(p.Catalog, p.ID)
+	_, prior, err := loadOnboardingSelection(catalog, id)
 	if err == nil && prior != protocol.Digest(raw) {
 		return onboardingError("catalog", "existing catalog entry differs; select the original or a new entry")
 	}
@@ -97,14 +104,14 @@ func publishLocalOnboarding(ctx context.Context, plan string, out io.Writer) (er
 	}
 	// A complete exact local stage can be reused. Never overwrite or
 	// complete a partial or conflicting stage.
-	if _, err := os.Lstat(p.Selection.LocalStage); errors.Is(err, os.ErrNotExist) {
-		if _, err = deployment.Stage(ctx, p.Selection.LocalStage, p.Selection.RemoteStage.Selection, p.Sources); err != nil {
+	if _, err := os.Lstat(selected.LocalStage); errors.Is(err, os.ErrNotExist) {
+		if _, err = deployment.Stage(ctx, selected.LocalStage, selected.RemoteStage.Selection, sources); err != nil {
 			return err
 		}
 	} else if err != nil {
 		return err
 	}
-	o, err := newSSHOnboarding(ctx, *p.Selection)
+	o, err := newSSHOnboarding(ctx, selected)
 	if err != nil {
 		return err
 	}
@@ -112,7 +119,7 @@ func publishLocalOnboarding(ctx context.Context, plan string, out io.Writer) (er
 	if err != nil {
 		return err
 	}
-	destination := filepath.Join(p.Catalog, p.ID)
+	destination := filepath.Join(catalog, id)
 	_, err = privatefs.Publish(ctx, destination, "deployment.onboarding.catalog", ".onboarding-", func(root *os.Root, _ string) error {
 		return privatefs.WriteFile(root, "selection.json", 0600, func(w io.Writer) error {
 			_, err := w.Write(raw)
@@ -122,12 +129,12 @@ func publishLocalOnboarding(ctx context.Context, plan string, out io.Writer) (er
 	if err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
-	_, revision, err := loadOnboardingSelection(p.Catalog, p.ID)
+	_, revision, err := loadOnboardingSelection(catalog, id)
 	if err != nil {
 		return err
 	}
 	if revision != protocol.Digest(raw) {
 		return onboardingError("catalog", "existing catalog entry differs; select the original or a new entry")
 	}
-	return emitRecovery(out, map[string]string{"id": p.ID, "revision": revision, "node": o.selected.Node, "operation": o.worker.Operation})
+	return emitRecovery(out, map[string]string{"id": id, "revision": revision, "node": o.selected.Node, "operation": o.worker.Operation})
 }

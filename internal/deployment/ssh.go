@@ -226,9 +226,11 @@ type SSHLifecycleSelection struct {
 type SSHLifecycleAction string
 
 const (
-	SSHInstallPreview    SSHLifecycleAction = "install-preview"
-	SSHInstallPrepare    SSHLifecycleAction = "install-prepare"
-	SSHEnrollmentPrepare SSHLifecycleAction = "enrollment-prepare"
+	SSHInstallPreview       SSHLifecycleAction = "install-preview"
+	SSHInstallPrepare       SSHLifecycleAction = "install-prepare"
+	SSHEnrollmentPrepare    SSHLifecycleAction = "enrollment-prepare"
+	SSHNodeIdentityPrepare  SSHLifecycleAction = "node-identity-prepare"
+	sshNodeIdentityFinalize SSHLifecycleAction = "node-identity-finalize"
 )
 
 func remotePath(p string) bool {
@@ -237,7 +239,7 @@ func remotePath(p string) bool {
 func shellLiteral(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
 
 // RunSSHLifecycle consumes the already-existing native lifecycle command.
-// Only the three typed actions are accepted. Result stdout is private,
+// Only the selected typed lifecycle actions are accepted. Result stdout is private,
 // untrusted remote evidence for the caller to decode; stderr is not a log
 // sink. A lost result after Start is uncertain, never an automatic retry.
 func lifecycleCommand(selected SSHLifecycleSelection, action SSHLifecycleAction, out io.Writer) (string, error) {
@@ -245,7 +247,7 @@ func lifecycleCommand(selected SSHLifecycleSelection, action SSHLifecycleAction,
 		return "", sshFailure("selection", "validation", "select absolute remote executable and protected plan paths")
 	}
 	switch action {
-	case SSHInstallPreview, SSHInstallPrepare, SSHEnrollmentPrepare:
+	case SSHInstallPreview, SSHInstallPrepare, SSHEnrollmentPrepare, SSHNodeIdentityPrepare, sshNodeIdentityFinalize:
 	default:
 		return "", sshFailure("action", "validation", "select an existing typed bootstrap lifecycle action")
 	}
@@ -253,6 +255,9 @@ func lifecycleCommand(selected SSHLifecycleSelection, action SSHLifecycleAction,
 }
 
 func RunSSHLifecycle(ctx context.Context, access SSHAccess, selected SSHLifecycleSelection, action SSHLifecycleAction, out io.Writer) error {
+	if action == sshNodeIdentityFinalize {
+		return sshFailure("action", "validation", "select the exact staged public identity response")
+	}
 	command, err := lifecycleCommand(selected, action, out)
 	if err != nil {
 		return err

@@ -333,3 +333,41 @@ func TestSSHBootstrapTransport(t *testing.T) {
 		t.Fatal("untrusted stderr exposed")
 	}
 }
+
+// Validate the fixed two-stage operation selection without opening any
+// SSH connection. The existing native SSH fixture covers transport.
+func TestSSHIdentityActionSelection(t *testing.T) {
+	ctx := context.Background()
+	var out bytes.Buffer
+	stage := SSHStageSelection{Directory: "/selected/bootstrap", Selection: Selection{Component: "nodrix", Version: "fixture", Members: []Member{{Name: "nodrix", Identity: artifact.Identity{SHA256: strings.Repeat("a", 64), Bytes: 1}, Executable: true}}}}
+	response := SSHStageSelection{Directory: "/selected/response", Selection: Selection{Component: "nodrix", Version: "fixture", Members: []Member{{Name: "identity-finalize.json", Identity: artifact.Identity{SHA256: strings.Repeat("b", 64), Bytes: 1}}, {Name: "client.pem", Identity: artifact.Identity{SHA256: strings.Repeat("c", 64), Bytes: 1}}}}}
+	sel := SSHLifecycleSelection{Executable: "/selected/bootstrap/nodrix", Plan: "/selected/bootstrap/identity-prepare.json"}
+	got, err := lifecycleCommand(sel, SSHNodeIdentityPrepare, &out)
+	if err != nil || !strings.Contains(got, " deployment-local -action node-identity-prepare -plan ") {
+		t.Fatal("fixed prepare command", err)
+	}
+	if _, err = lifecycleCommand(sel, SSHLifecycleAction("unselected-command"), &out); err == nil {
+		t.Fatal("arbitrary action accepted")
+	}
+	if err = RunSSHLifecycle(ctx, SSHAccess{}, sel, sshNodeIdentityFinalize, &out); err == nil {
+		t.Fatal("direct finalize accepted")
+	}
+	if err = RunStagedSSHLifecycle(ctx, SSHAccess{}, stage, "nodrix", "identity-finalize.json", sshNodeIdentityFinalize, &out); err == nil {
+		t.Fatal("one-stage finalize accepted")
+	}
+	for _, bad := range []SSHStageSelection{
+		{Directory: stage.Directory, Selection: response.Selection},
+		{Directory: response.Directory, Selection: Selection{Component: "nodrix", Version: "fixture", Members: response.Selection.Members[:1]}},
+	} {
+		if err = FinalizeStagedSSHIdentity(ctx, SSHAccess{}, stage, "nodrix", bad, &out); err == nil {
+			t.Fatal("incomplete or overlapping response accepted")
+		}
+	}
+	// A certificate cannot be replaced by a second executable member.
+	bad := response
+	bad.Selection.Members = append([]Member(nil), response.Selection.Members...)
+	bad.Selection.Members[1].Executable = true
+	if err = FinalizeStagedSSHIdentity(ctx, SSHAccess{}, stage, "nodrix", bad, &out); err == nil {
+		t.Fatal("unselected executable accepted")
+	}
+}

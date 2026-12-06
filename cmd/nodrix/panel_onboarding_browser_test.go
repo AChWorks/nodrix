@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -30,6 +31,9 @@ func TestOnboardingBrowserFixture(t *testing.T) {
 		state := r.URL.Query().Get("state")
 		lang := panelLang(r)
 		view := onboardingTemplateFixture(lang, state, state != "onboarding_new" || r.URL.Query().Get("authenticated") == "yes")
+		if state == "create" || state == "external" || strings.HasPrefix(state, "onboarding_identity_") {
+			view = onboardingIdentityTemplateFixture(lang, state)
+		}
 		view.LanguageEN = "?lang=en&state=" + state
 		view.LanguageFA = "?lang=fa&state=" + state
 		var raw bytes.Buffer

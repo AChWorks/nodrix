@@ -41,9 +41,10 @@ const (
 )
 
 type localNodeIdentityPlan struct {
-	Directory      string `json:"directory"`
-	ConfigTemplate string `json:"config_template"`
-	ClientCA       string `json:"client_ca"`
+	Directory      string  `json:"directory"`
+	ConfigTemplate string  `json:"config_template"`
+	ClientCA       string  `json:"client_ca"`
+	ExpectedUID    *uint32 `json:"expected_uid,omitempty"`
 }
 
 type localNodeIdentityRequest struct {
@@ -281,27 +282,58 @@ func readLocalNodeIdentity(directory string) (out localNodeIdentity, err error) 
 // Build the normal Agent config without serializing duration fields as
 // numeric values or discarding configured optional engines. Rebind only
 // the generated identity files; every other field is caller-selected.
-func selectedNodeIdentityConfig(p localNodeIdentityPlan) (raw, serverCA, clientCA []byte, c agentConfig, err error) {
-	if !identityDirectory(p.Directory) {
-		err = identityFailure("directory", "validation", "select an absolute new identity directory", nil)
-		return
+// Render the exact final configuration from a selected template. The same
+// pure transformation is used when compiling a Controller-side bundle and
+// when the selected Node creates its local identity.
+func renderNodeIdentityConfig(original []byte, directory string) (raw []byte, c agentConfig, err error) {
+	if !identityDirectory(directory) {
+		return nil, c, identityFailure("directory", "validation", "select an absolute new identity directory", nil)
 	}
+	if e := decodeConfig(bytes.NewReader(original), &c); e != nil {
+		return nil, c, identityFailure("template", "validation", "invalid selected Agent configuration template", e)
+	}
+	u, e := url.Parse(c.ControllerURL)
+	if !protocol.ValidID(c.Node) || !protocol.ValidID(c.Epoch) || e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") ||
+		c.RequestBytes <= 0 || c.RequestTimeout <= 0 || c.EffectTimeout <= 0 || c.PollInterval <= 0 || c.Parallelism <= 0 {
+		return nil, c, identityFailure("template", "validation", "select valid Agent identity, trusted HTTPS Controller and existing positive runtime settings", nil)
+	}
+	var fields map[string]json.RawMessage
+	if e = json.Unmarshal(original, &fields); e != nil {
+		return nil, c, e
+	}
+	c.TLS.Cert = filepath.Join(directory, nodeIdentityCertDir, nodeIdentityCert)
+	c.TLS.Key = filepath.Join(directory, nodeIdentityKey)
+	c.TLS.CA = filepath.Join(directory, nodeIdentityServerCA)
+	c.JoinFile = filepath.Join(directory, nodeIdentityJoin)
+	fields["tls"], e = json.Marshal(c.TLS)
+	if e != nil {
+		return nil, c, e
+	}
+	fields["join_file"], e = json.Marshal(c.JoinFile)
+	if e != nil {
+		return nil, c, e
+	}
+	raw, err = json.Marshal(fields)
+	return
+}
+
+func selectedNodeIdentityConfig(p localNodeIdentityPlan) (raw, serverCA, clientCA []byte, c agentConfig, err error) {
 	original, e := readConfigBytes(p.ConfigTemplate)
 	if e != nil {
 		err = identityFailure("template", "configuration", "selected Agent configuration template unavailable", e)
 		return
 	}
-	if e = decodeConfig(bytes.NewReader(original), &c); e != nil {
+	// Read the original trust selection, not the newly generated path.
+	var template agentConfig
+	if e = decodeConfig(bytes.NewReader(original), &template); e != nil {
 		err = identityFailure("template", "validation", "invalid selected Agent configuration template", e)
 		return
 	}
-	u, e := url.Parse(c.ControllerURL)
-	if !protocol.ValidID(c.Node) || !protocol.ValidID(c.Epoch) || e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") ||
-		c.RequestBytes <= 0 || c.RequestTimeout <= 0 || c.EffectTimeout <= 0 || c.PollInterval <= 0 || c.Parallelism <= 0 {
-		err = identityFailure("template", "validation", "select valid Agent identity, trusted HTTPS Controller and existing positive runtime settings", nil)
+	raw, c, err = renderNodeIdentityConfig(original, p.Directory)
+	if err != nil {
 		return
 	}
-	serverCA, e = readConfigBytes(c.TLS.CA)
+	serverCA, e = readConfigBytes(template.TLS.CA)
 	if e != nil {
 		err = identityFailure("server_ca", "configuration", "selected Controller server CA unavailable", e)
 		return
@@ -311,39 +343,12 @@ func selectedNodeIdentityConfig(p localNodeIdentityPlan) (raw, serverCA, clientC
 		err = identityFailure("client_ca", "configuration", "selected Controller client CA unavailable", e)
 		return
 	}
-	// Only canonical public certificate PEM enters the generated
-	// directory. A selected trust file may contain other PEM blocks;
-	// never transfer those blocks (including private key material).
-	serverCA, e = identityPublicTrust(serverCA)
-	if e != nil {
-		err = e
+	// Only canonical public certificate PEM enters the generated directory.
+	serverCA, err = identityPublicTrust(serverCA)
+	if err != nil {
 		return
 	}
-	clientCA, e = identityPublicTrust(clientCA)
-	if e != nil {
-		err = e
-		return
-	}
-	var fields map[string]json.RawMessage
-	if e = json.Unmarshal(original, &fields); e != nil {
-		err = e
-		return
-	}
-	c.TLS.Cert = filepath.Join(p.Directory, nodeIdentityCertDir, nodeIdentityCert)
-	c.TLS.Key = filepath.Join(p.Directory, nodeIdentityKey)
-	c.TLS.CA = filepath.Join(p.Directory, nodeIdentityServerCA)
-	c.JoinFile = filepath.Join(p.Directory, nodeIdentityJoin)
-	fields["tls"], e = json.Marshal(c.TLS)
-	if e != nil {
-		err = e
-		return
-	}
-	fields["join_file"], e = json.Marshal(c.JoinFile)
-	if e != nil {
-		err = e
-		return
-	}
-	raw, err = json.Marshal(fields)
+	clientCA, err = identityPublicTrust(clientCA)
 	return
 }
 
@@ -351,6 +356,9 @@ func prepareNodeIdentity(ctx context.Context, p localNodeIdentityPlan) (localNod
 	var out localNodeIdentityResult
 	if err := ctx.Err(); err != nil {
 		return out, err
+	}
+	if p.ExpectedUID != nil && *p.ExpectedUID != uint32(os.Geteuid()) {
+		return out, identityFailure("account", "configuration", "use the selected existing Agent account to prepare its private identity", nil)
 	}
 	cfg, server, client, c, err := selectedNodeIdentityConfig(p)
 	if err != nil {

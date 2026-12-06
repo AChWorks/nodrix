@@ -34,7 +34,8 @@ type sshOnboardingSelection struct {
 	// Optional finalized local identity binds the same exact admission
 	// to this immutable bundle. Existing manually prepared paths do not
 	// require an identity-issuance receipt.
-	ExpectedRegistration *protocol.NodeRegistration `json:"expected_registration,omitempty"`
+	ExpectedRegistration *protocol.NodeRegistration      `json:"expected_registration,omitempty"`
+	Identity             *sshOnboardingIdentitySelection `json:"identity,omitempty"`
 }
 
 type sshOnboarding struct {
@@ -42,6 +43,7 @@ type sshOnboarding struct {
 	install  localLifecyclePlan
 	enroll   localLifecyclePlan
 	worker   deployment.SSHStagedWorkerSelection
+	identity *sshOnboardingIdentity
 }
 
 func onboardingError(stage, detail string) error {
@@ -54,29 +56,37 @@ func exactArtifact(v artifact.Identity) bool {
 
 // Read and decode the same exact selected plan bytes, not another lookup
 // after stage inspection. Sources/configuration remain private local data.
-func readOnboardingPlan(dir string, members []deployment.Member, name string, out *localLifecyclePlan) error {
+func readOnboardingMember(dir string, members []deployment.Member, name string) ([]byte, error) {
 	for _, m := range members {
 		if m.Name != name || m.Executable {
 			continue
 		}
 		f, err := openConfig(filepath.Join(dir, name))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		raw, err := io.ReadAll(f)
 		err = errors.Join(err, f.Close())
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if int64(len(raw)) != m.Bytes || protocol.Digest(raw) != m.SHA256 {
-			return onboardingError("selection", "selected local plan bytes changed")
+			return nil, onboardingError("selection", "selected local member bytes changed")
 		}
-		if err := decodeConfig(bytes.NewReader(raw), out); err != nil {
-			return diagnostic.WithDetail("deployment.onboarding.selection", "validation", "invalid selected local plan", err)
-		}
-		return nil
+		return raw, nil
 	}
-	return onboardingError("selection", "select an exact protected stage plan member")
+	return nil, onboardingError("selection", "select an exact protected stage member")
+}
+
+func readOnboardingPlan(dir string, members []deployment.Member, name string, out *localLifecyclePlan) error {
+	raw, err := readOnboardingMember(dir, members, name)
+	if err != nil {
+		return err
+	}
+	if err := decodeConfig(bytes.NewReader(raw), out); err != nil {
+		return diagnostic.WithDetail("deployment.onboarding.selection", "validation", "invalid selected local plan", err)
+	}
+	return nil
 }
 
 // Metadata resolution itself is owned by S2. This composition starts with
@@ -176,6 +186,16 @@ func newSSHOnboarding(ctx context.Context, selected sshOnboardingSelection) (ssh
 		}
 	}
 	o.selected = selected
+	if selected.Identity != nil {
+		if selected.ExpectedRegistration != nil {
+			return sshOnboarding{}, onboardingError("identity", "select generated identity preparation or an already finalized registration")
+		}
+		identity, err := o.inspectIdentitySelection()
+		if err != nil {
+			return sshOnboarding{}, err
+		}
+		o.identity = &identity
+	}
 	o.worker = deployment.SSHStagedWorkerSelection{Stage: selected.RemoteStage, Executable: selected.Executable,
 		Store: p.Store, Operation: a.Operation, Worker: target}
 	return o, nil

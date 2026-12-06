@@ -26,14 +26,19 @@ type onboardingPreviewView struct {
 	Checks                []onboardingCheckView
 }
 type panelOnboardingView struct {
-	Entries                                                       []onboardingCatalogEntry
-	Selected                                                      *onboardingCatalogEntry
-	Manifest, Revision, Operation, Artifact, Configuration, Phase string
-	KeyConfigured, AuthReady, CatalogConfigured, Ready            bool
-	TargetChoices, JumpChoices                                    []controller.SSHCredentialSelection
-	Preview                                                       *onboardingPreviewView
-	RegistrationState, NativePhase, ContactState                  string
-	CanPreview, CanPrepare, CanSubmit, CanObserve, CanRetry       bool
+	Entries                                                                                             []onboardingCatalogEntry
+	Selected                                                                                            *onboardingCatalogEntry
+	Manifest, Revision, Operation, Artifact, Configuration, Phase                                       string
+	KeyConfigured, AuthReady, CatalogConfigured, Ready                                                  bool
+	TargetChoices, JumpChoices                                                                          []controller.SSHCredentialSelection
+	Preview                                                                                             *onboardingPreviewView
+	RegistrationState, NativePhase, ContactState                                                        string
+	CanPreview, CanPrepare, CanSubmit, CanObserve, CanRetry                                             bool
+	Profiles                                                                                            []onboardingProfileView
+	Create                                                                                              *onboardingCreateView
+	ProfileConfigured, ProfilesUnavailable                                                              bool
+	GeneratedIdentity, CanIdentityPrepare, CanIdentityFinalize, IdentityResponseSelected                bool
+	IdentityIssuerSHA256, IdentityIssuerExpiry, IdentityRequestSHA256, IdentityCSR, IdentityRequestJSON string
 }
 
 func onboardingURL(id string) string { return "/node-onboarding/bundles/" + url.PathEscape(id) }
@@ -65,18 +70,29 @@ func (p *panel) onboardingCatalogPage(w http.ResponseWriter, r *http.Request, s 
 	if !ok {
 		return
 	}
-	if !v.Onboarding.CatalogConfigured {
-		p.render(w, r, v, http.StatusOK)
-		return
-	}
-	if err := panelPrivateDir(p.cfg.SSHOnboardingCatalog, false); err != nil {
+	if err := p.fillOnboardingCatalog(v.Onboarding); err != nil {
 		p.fail(w, r, v, "onboarding.catalog", err)
 		return
+	}
+	p.render(w, r, v, http.StatusOK)
+}
+
+func (p *panel) fillOnboardingCatalog(v *panelOnboardingView) error {
+	p.fillOnboardingProfiles(v)
+	if !v.CatalogConfigured {
+		return nil
+	}
+	if err := panelPrivateDir(p.cfg.SSHOnboardingCatalog, false); err != nil {
+		// A configured catalog may be created by the explicit profile
+		// publication; a GET never creates any directory.
+		if errors.Is(err, os.ErrNotExist) && v.ProfileConfigured {
+			return nil
+		}
+		return err
 	}
 	items, err := os.ReadDir(p.cfg.SSHOnboardingCatalog)
 	if err != nil {
-		p.fail(w, r, v, "onboarding.catalog", err)
-		return
+		return err
 	}
 	var failures []error
 	for _, item := range items {
@@ -86,7 +102,7 @@ func (p *panel) onboardingCatalogPage(w http.ResponseWriter, r *http.Request, s 
 		selected, manifest, err := loadOnboardingSelection(p.cfg.SSHOnboardingCatalog, item.Name())
 		if err != nil {
 			failures = append(failures, err)
-			v.Onboarding.Entries = append(v.Onboarding.Entries, onboardingCatalogEntry{ID: item.Name(), Phase: "onboarding_unavailable"})
+			v.Entries = append(v.Entries, onboardingCatalogEntry{ID: item.Name(), Phase: "onboarding_unavailable"})
 			continue
 		}
 		record, err := p.readOnboardingRecord(item.Name(), manifest)
@@ -95,13 +111,9 @@ func (p *panel) onboardingCatalogPage(w http.ResponseWriter, r *http.Request, s 
 			failures = append(failures, err)
 			phase = "onboarding_unavailable"
 		}
-		v.Onboarding.Entries = append(v.Onboarding.Entries, onboardingEntry(item.Name(), selected, phase))
+		v.Entries = append(v.Entries, onboardingEntry(item.Name(), selected, phase))
 	}
-	if len(failures) > 0 {
-		p.fail(w, r, v, "onboarding.catalog", errors.Join(failures...))
-		return
-	}
-	p.render(w, r, v, http.StatusOK)
+	return errors.Join(failures...)
 }
 
 func safeOnboardingState(state string, known ...string) string {
@@ -164,6 +176,9 @@ func (p *panel) fillOnboardingDetail(ctx context.Context, v *panelOnboardingView
 	if err != nil {
 		return selected, record, err
 	}
+	if err = o.bindIdentityRecord(record); err != nil {
+		return selected, record, err
+	}
 	v.Operation, v.Artifact, v.Configuration = o.worker.Operation, o.worker.Worker.SHA256, o.install.ExpectedConfiguration.SHA256
 	_, v.AuthReady = s.OnboardingAuth[onboardingSessionKey(id, manifest)]
 	v.CanPreview = record.Phase == "onboarding_new" || record.Phase == "onboarding_staging" || record.Phase == "onboarding_previewed"
@@ -171,6 +186,7 @@ func (p *panel) fillOnboardingDetail(ctx context.Context, v *panelOnboardingView
 	v.CanSubmit = record.Phase == "onboarding_prepared"
 	v.CanRetry = record.Phase == "onboarding_submitting" || record.Phase == "onboarding_observed" || record.Phase == "onboarding_observation_unconfirmed"
 	v.CanObserve = record.Prepared != nil && (record.Phase == "onboarding_submitting" || record.Phase == "onboarding_submitted" || record.Phase == "onboarding_observed" || record.Phase == "onboarding_observation_unconfirmed")
+	p.fillOnboardingIdentity(v, o, record)
 	v.Preview = onboardingPreview(record.Preview)
 	if record.Prepared != nil {
 		if err = o.validatePreparation(*record.Prepared); err != nil {
@@ -307,7 +323,7 @@ func (p *panel) onboardingAction(w http.ResponseWriter, r *http.Request, s panel
 		p.redirect(w, r, onboardingURL(id))
 		return
 	}
-	if !slices.Contains([]string{"preview", "prepare", "submit", "observe"}, action) {
+	if !slices.Contains([]string{"identity-prepare", "identity-finalize", "preview", "prepare", "submit", "observe"}, action) {
 		fail(onboardingError("action", "select a supported onboarding action"))
 		return
 	}
@@ -344,7 +360,12 @@ func (p *panel) onboardingAction(w http.ResponseWriter, r *http.Request, s panel
 		fail(err)
 		return
 	}
-	if err = p.runOnboardingAction(ctx, lock, o, access, &record, action); err != nil {
+	if action == "identity-prepare" || action == "identity-finalize" {
+		err = p.runOnboardingIdentityAction(ctx, lock, o, access, &record, action, r.PostForm.Get("certificate"))
+	} else {
+		err = p.runOnboardingAction(ctx, lock, o, access, &record, action)
+	}
+	if err != nil {
 		fail(err)
 		return
 	}
@@ -355,6 +376,23 @@ func (p *panel) onboardingAction(w http.ResponseWriter, r *http.Request, s panel
 }
 
 func (p *panel) runOnboardingAction(ctx context.Context, lock *os.File, o sshOnboarding, access deployment.SSHAccess, record *panelOnboardingRecord, action string) error {
+	if err := o.bindIdentityRecord(*record); err != nil {
+		return err
+	}
+	if o.identity != nil {
+		if record.Identity == nil || record.Identity.Finalized == nil {
+			return onboardingError("identity", "finalize the selected Node identity before native installation")
+		}
+		if action != "observe" {
+			g, _ := p.backup.snapshot()
+			if err := o.identityRuntime(g); err != nil {
+				return err
+			}
+			if _, _, err := o.identityCertificate(*record.Identity.Request, []byte(record.Identity.Certificate), true); err != nil {
+				return err
+			}
+		}
+	}
 	write := func(phase string) error {
 		record.Phase = phase
 		return saveOnboardingRecord(lock, record)
@@ -362,7 +400,7 @@ func (p *panel) runOnboardingAction(ctx context.Context, lock *os.File, o sshOnb
 	store := p.backup.store
 	switch action {
 	case "preview":
-		if !slices.Contains([]string{"onboarding_new", "onboarding_staging", "onboarding_previewed"}, record.Phase) {
+		if !slices.Contains([]string{"onboarding_new", "onboarding_identity_finalized", "onboarding_staging", "onboarding_previewed"}, record.Phase) {
 			return onboardingError("phase", "preview is not a new installation after native preparation")
 		}
 		if err := write("onboarding_staging"); err != nil {
