@@ -208,3 +208,15 @@ CREATE INDEX IF NOT EXISTS agent_updates_pending ON agent_updates(node,writer_ge
 
 -- Preserve the last native report separately from explicit local resolution.
 ALTER TABLE agent_updates ADD COLUMN IF NOT EXISTS resolution jsonb;
+
+-- Optional, explicitly saved SSH bootstrap/recovery credentials. The
+-- application-encryption key is independently selected outside PostgreSQL.
+-- Neither an SSH connection grant nor routine Agent operation authority.
+CREATE TABLE IF NOT EXISTS ssh_bootstrap_credentials (
+ id text PRIMARY KEY,
+ revision text NOT NULL,
+ address text NOT NULL,
+ account text NOT NULL,
+ host_key_sha256 text NOT NULL,
+ sealed bytea NOT NULL
+);

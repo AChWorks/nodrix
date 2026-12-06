@@ -1465,3 +1465,8 @@ perform unconditional cleanup on failures. Only the scoped test assets
 should be retired after successful verification and evidence capture.
 Exact installed qualification and unresolved approval/acceptance are
 recorded in Issue #69, not inferred from compilation or prepare success.
+
+
+### Private SSH bootstrap and saved credentials
+
+`go test -race ./internal/deployment -run TestSSH` exercises the actual Go SSH protocol on private loopback fixtures (password, passphrase-protected private key, jump, independent pin verification before authentication, fixed typed lifecycle requests, native failure/lost response/cancellation, and no raw stderr propagation), opaque credentials and authenticated encryption. For the actual private PostgreSQL and exact executable composition, run `bash validation/stage-b/ssh-bootstrap.sh EXACT_NODRIX_BINARY SHA256` from the repository root as the ordinary test account. Requires the existing native PostgreSQL tools; creates only an invocation-owned Unix-socket database cluster with separate source/restore/flow databases and private loopback SSH fixtures. Checks real credential revision CAS/replacement/removal, active writer, separate key and tamper/wrong-key behavior, Store reopening, native dump/restore, and actual SSH-authenticated exact candidate installation preview/prepare/replay, retained worker readback and node-local enrollment digest. The service manager remains the existing private fixture; no host account, installed systemd service, package, sudoers, public listener or guest changes. This is not installed SSH onboarding, remote staging, actual native scheduling/elevation or real Agent activation acceptance. No real credentials are used.
