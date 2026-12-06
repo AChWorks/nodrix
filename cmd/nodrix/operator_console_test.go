@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
@@ -154,6 +155,86 @@ func TestOperatorGuidedResourcePreviewExactSubmission(t *testing.T) {
 	}
 	if previews.Load() != 2 || submissions.Load() != 1 {
 		t.Fatal("preview/confirm counts", previews.Load(), submissions.Load())
+	}
+}
+
+func TestOperatorGuidedInstanceExactWriterSelection(t *testing.T) {
+	writer := protocol.Digest([]byte("selected-writer"))
+	v := protocol.Resource{Engine: "backhaul", Instance: "fixture", Backhaul: &protocol.Backhaul{Role: "client", Transport: "tcp", Tunnel: "127.0.0.1:19001", Credential: "fixture"}}
+	inspection := protocol.Command{Version: protocol.CommandInstanceLifecycleVersion, ID: "fixture-read", Node: "fixture-node", Epoch: "fixture-epoch", WriterGeneration: writer, Fence: 2, Actor: "fixture-owner", Resource: v, Action: "inspect", InstanceLifecycle: &protocol.InstanceLifecycleSelection{}}
+	r := protocol.NewReceipt(inspection, "verified", "synthetic exact native instance")
+	r.Observed = "present"
+	r.DesiredLifecycle = protocol.InstanceActive
+	r.NativeLifecycle = protocol.InstanceActive
+	r.LifecycleRevision = protocol.Digest([]byte("owned"))
+	r.NativeInstanceIdentity = protocol.Digest([]byte("identity"))
+	r.NativeInstanceRevision = protocol.Digest([]byte("revision"))
+	var selected, previews, submissions atomic.Int64
+	var prepared []byte
+	sock := operatorTestSocket(t, func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/v1/authority":
+			json.NewEncoder(w).Encode(map[string]any{"node": inspection.Node, "resource": v.Key(), "fence": inspection.Fence, "epoch": inspection.Epoch, "writer_generation": writer, "central_desired": map[string]any{"spec": v, "operation_id": "fixture-create"}})
+		case "/v1/resources/inspect":
+			var sel controller.InspectSelection
+			if err := json.NewDecoder(req.Body).Decode(&sel); err != nil || !sel.Lifecycle || sel.Node != inspection.Node || sel.Resource != v.Key() || sel.Epoch != inspection.Epoch || sel.WriterGeneration != writer || sel.Fence != inspection.Fence || sel.OperationID != "fixture-create" {
+				t.Error("incorrect exact inspection selection", sel, err)
+				w.WriteHeader(400)
+				return
+			}
+			selected.Add(1)
+			w.WriteHeader(202)
+			json.NewEncoder(w).Encode(map[string]string{"id": sel.ID})
+		case "/v1/jobs/fixture-read":
+			json.NewEncoder(w).Encode(controller.Job{Command: inspection, State: "verified", Receipt: &r})
+		case "/v1/operations/preview":
+			var c protocol.Command
+			if err := json.NewDecoder(req.Body).Decode(&c); err != nil || c.Action != "stop" || c.WriterGeneration != writer || c.Fence != 2 || c.InstanceLifecycle == nil || c.InstanceLifecycle.NativeRevision != r.NativeInstanceRevision {
+				t.Error("incorrect lifecycle preview", c, err)
+				w.WriteHeader(400)
+				return
+			}
+			n := previews.Add(1)
+			c.Actor = "local-uid:1000"
+			if n == 3 {
+				c.WriterGeneration = protocol.Digest([]byte("changed-writer"))
+			}
+			prepared, _ = json.Marshal(c)
+			w.Write(prepared)
+		case "/v1/operations/submit":
+			raw, err := io.ReadAll(req.Body)
+			if err != nil || !bytes.Equal(raw, prepared) {
+				t.Error("not exact prepared bytes", err)
+				w.WriteHeader(400)
+				return
+			}
+			submissions.Add(1)
+			w.WriteHeader(202)
+			w.Write([]byte("{\"id\":\"admitted\"}"))
+		default:
+			t.Error("unexpected route", req.URL.Path)
+			w.WriteHeader(404)
+		}
+	})
+	run := func(lang, input string) error {
+		var out bytes.Buffer
+		c := operatorConsole{ctx: context.Background(), in: bufio.NewReader(strings.NewReader(input)), out: &out, lang: lang, role: "controller", socket: sock}
+		return c.guidedInstance()
+	}
+	if err := run("en", "inspect\nfixture-node\nbackhaul:fixture\ncentral\nyes\n"); err != nil || selected.Load() != 1 {
+		t.Fatal("guided inspect", err, selected.Load())
+	}
+	if err := run("fa", "action\nfixture-read\nstop\n\nno\n"); !errors.Is(err, errConsoleBack) {
+		t.Fatal("guided cancel", err)
+	}
+	if err := run("en", "action\nfixture-read\nstop\n\nyes\n"); err != nil {
+		t.Fatal("guided submit", err)
+	}
+	if err := run("en", "action\nfixture-read\nstop\n"); err == nil {
+		t.Fatal("changed writer preview accepted")
+	}
+	if previews.Load() != 3 || submissions.Load() != 1 {
+		t.Fatal("unexpected preview/submit count", previews.Load(), submissions.Load())
 	}
 }
 

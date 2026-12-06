@@ -723,7 +723,7 @@ func (s *Store) Authority(ctx context.Context, node, resource string) (map[strin
 	if e != nil {
 		return nil, diagnostic.Wrap("authority.read_state", e)
 	}
-	out := map[string]any{"node": node, "resource": resource, "fence": fence, "local_authority": local}
+	out := map[string]any{"node": node, "resource": resource, "fence": fence, "local_authority": local, "epoch": s.epoch, "writer_generation": s.writerGeneration}
 	for _, v := range []struct {
 		key  string
 		data []byte

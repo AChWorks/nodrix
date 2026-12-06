@@ -163,6 +163,9 @@ worker a -phase adopt-local
 worker b -phase adopt-local
 worker a -phase adopt
 worker b -phase adopt
+# Verify exact selected pause across separate native worker/Journal opens.
+worker a -phase lifecycle-stop
+worker a -phase lifecycle-resume
 if [[ ${NODRIX_TEST_COMPOSED_SERVICES:-} == 1 ]]; then
     composed a prepare
     mkdir -m 700 "$root/b/fixture/credentials"

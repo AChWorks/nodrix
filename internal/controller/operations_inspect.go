@@ -85,6 +85,7 @@ func (s *Store) QueueResourceInspection(ctx context.Context, sel InspectSelectio
 	c := protocol.Command{ID: sel.ID, Node: sel.Node, Resource: record.Spec, Fence: sel.Fence, Action: "inspect"}
 	if sel.Lifecycle {
 		c.InstanceLifecycle = &protocol.InstanceLifecycleSelection{}
+		c.Epoch, c.WriterGeneration = sel.Epoch, sel.WriterGeneration
 	}
 	return s.Enqueue(ctx, c, actor)
 }

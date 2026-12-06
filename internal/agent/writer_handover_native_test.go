@@ -362,6 +362,7 @@ ON r.node=l.node AND r.operation_id=l.id WHERE l.node=$1 AND l.id=$2`, release.N
 		t.Fatal("writer recovery replayed lifecycle effect")
 	}
 	inspect := cmd("new-writer-lifecycle-read", "inspect", instance, 0)
+	inspect.WriterGeneration = generation
 	inspect.InstanceLifecycle = &protocol.InstanceLifecycleSelection{}
 	inspect.Version = inspect.WireVersion()
 	if err := s.Enqueue(ctx, inspect, inspect.Actor); err != nil {

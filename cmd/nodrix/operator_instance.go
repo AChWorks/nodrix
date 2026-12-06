@@ -38,8 +38,10 @@ func (c *operatorConsole) guidedInstance() error {
 			return err
 		}
 		var state struct {
-			Fence   int64
-			Central *struct {
+			Fence            int64
+			Epoch            string
+			WriterGeneration string `json:"writer_generation"`
+			Central          *struct {
 				Spec        protocol.Resource
 				OperationID string `json:"operation_id"`
 			} `json:"central_desired"`
@@ -48,12 +50,13 @@ func (c *operatorConsole) guidedInstance() error {
 				OperationID string `json:"operation_id"`
 			} `json:"returned_state"`
 		}
-		if err = decodeConfig(bytes.NewReader(result.Bytes()), &state); err != nil {
-			// Authority contains additional known informational fields; decode its
-			// projection rather than requiring a second private API shape.
-			if err = json.Unmarshal(result.Bytes(), &state); err != nil {
-				return err
-			}
+		// Select the returned projection once; the exact current Controller
+		// writer belongs to the observed record, not a later submission.
+		if err = json.Unmarshal(result.Bytes(), &state); err != nil {
+			return err
+		}
+		if !protocol.ValidID(state.Epoch) || !protocol.ValidWriterGeneration(state.WriterGeneration) {
+			return errors.New("current Controller identity unavailable; inspect again with a compatible Controller")
 		}
 		source, err := c.choice("Retained record", "رکورد ثبت‌شده", []string{"central", "returned"}, "central")
 		if err != nil {
@@ -66,7 +69,7 @@ func (c *operatorConsole) guidedInstance() error {
 		if selected == nil || selected.Spec.Key() != resource || !selected.Spec.IsEngineInstance() {
 			return errors.New("selected native instance record unavailable")
 		}
-		selection := controller.InspectSelection{ID: diagnostic.NewRequestID(), Node: node, Resource: resource, Source: source, OperationID: selected.OperationID, Fence: state.Fence, Lifecycle: true}
+		selection := controller.InspectSelection{ID: diagnostic.NewRequestID(), Node: node, Resource: resource, Source: source, OperationID: selected.OperationID, Fence: state.Fence, Epoch: state.Epoch, WriterGeneration: state.WriterGeneration, Lifecycle: true}
 		if err = c.show(selection); err != nil {
 			return err
 		}

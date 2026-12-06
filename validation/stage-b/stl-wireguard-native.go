@@ -436,6 +436,134 @@ func (l lab) counters() error {
 	return json.NewEncoder(os.Stdout).Encode(out)
 }
 
+// Independent lifecycle phases use only this fixture's default WG and
+// an additional unshared GRE link; the routed sibling is observed before
+// and after. The outer script runs the two phases in separate processes.
+func (l lab) lifecycle(resume bool) error {
+	wg, err := l.saved(defaultID)
+	if err != nil {
+		return err
+	}
+	gre := l.gre()
+	gre.Instance = "lnk_44444444444444444444444444444444"
+	gre.Link.Local, gre.Link.Peer = "10.231.44.1/30", "10.231.44.2/30"
+	if l.side == "b" {
+		gre.Link.Local, gre.Link.Peer = gre.Link.Peer, gre.Link.Local
+	}
+	sibling, err := l.saved(routedID)
+	if err != nil {
+		return err
+	}
+	before, err := l.stl.ObserveInstance(l.ctx, sibling)
+	if err != nil || before.State != protocol.InstanceActive || !before.Owned {
+		return errors.Join(err, errors.New("unrelated routed sibling not active"))
+	}
+	if !resume {
+		if err = l.execute("lifecycle-create-gre", "ensure", gre, "verified"); err != nil {
+			return err
+		}
+	}
+	for _, v := range []protocol.Resource{wg, gre} {
+		fence := int64(0)
+		if v.Instance == defaultID {
+			fence = 2
+		}
+		command := func(id, action string) protocol.Command {
+			return protocol.Command{Version: protocol.Version, ID: "lifecycle-" + v.Instance + "-" + id, Node: "fixture-" + l.side, Epoch: "fixture-epoch", Actor: "fixture", Action: action, Resource: v, Fence: fence}
+		}
+		run := func(c protocol.Command, want string) (protocol.Receipt, error) {
+			r, e := l.j.Execute(l.ctx, c, "remote", nil)
+			if e != nil || r.State != want || r.ValidateFor(c, "remote") != nil {
+				return r, errors.Join(e, fmt.Errorf("native lifecycle %s expected %s: %s (%s)", c.Action, want, r.State, r.Detail))
+			}
+			replay, e := l.j.Execute(l.ctx, c, "remote", nil)
+			if e != nil || !replay.Equal(r) {
+				return r, errors.Join(e, errors.New("native lifecycle replay changed receipt"))
+			}
+			return r, nil
+		}
+		inspect := func(id string) (protocol.Command, protocol.Receipt, error) {
+			c := command(id, "inspect")
+			c.InstanceLifecycle = &protocol.InstanceLifecycleSelection{}
+			c.Version = c.WireVersion()
+			r, e := run(c, "verified")
+			return c, r, e
+		}
+		action := func(id, a, want, desired, native string) (protocol.Receipt, error) {
+			c, r, e := inspect(id + "-read")
+			if e != nil {
+				return r, e
+			}
+			cmd, e := protocol.InstanceActionFromInspection(c, r, command(id, a).ID, a)
+			if e != nil {
+				return r, e
+			}
+			got, e := run(cmd, want)
+			if e != nil {
+				return got, e
+			}
+			if got.DesiredLifecycle != desired || got.NativeLifecycle != native {
+				return got, fmt.Errorf("unexpected lifecycle projection: %s / %s", got.DesiredLifecycle, got.NativeLifecycle)
+			}
+			if got.NativeInstanceIdentity != r.NativeInstanceIdentity {
+				return got, errors.New("selected native identity changed")
+			}
+			return got, nil
+		}
+		if !resume {
+			if _, e := action("stop", "stop", "verified", protocol.InstanceStopped, protocol.InstanceStopped); e != nil {
+				return e
+			}
+			continue
+		}
+		_, r, e := inspect("reopen")
+		if e != nil {
+			return e
+		}
+		if r.DesiredLifecycle != protocol.InstanceStopped || r.NativeLifecycle != protocol.InstanceStopped {
+			return errors.New("paused state lost across actual worker/Journals")
+		}
+		if _, e = run(command("ensure-stopped", "ensure"), "rejected"); e != nil {
+			return e
+		}
+		if _, e = action("detach", "detach", "verified", protocol.InstanceDetached, protocol.InstanceStopped); e != nil {
+			return e
+		}
+		if _, e = action("adopt", "adopt", "verified", protocol.InstanceStopped, protocol.InstanceStopped); e != nil {
+			return e
+		}
+		if _, e = action("start", "start", "verified", protocol.InstanceActive, protocol.InstanceActive); e != nil {
+			return e
+		}
+		if _, e = action("restart", "restart", "verified", protocol.InstanceActive, protocol.InstanceActive); e != nil {
+			return e
+		}
+		// A final stopped GRE removal exercises the separate native
+		// removal path; the parallel WG remains managed and active.
+		if v.Instance == gre.Instance {
+			if _, e = action("stop-for-removal", "stop", "verified", protocol.InstanceStopped, protocol.InstanceStopped); e != nil {
+				return e
+			}
+			if _, e = run(command("remove", "remove"), "verified"); e != nil {
+				return e
+			}
+			o, e := l.stl.ObserveInstance(l.ctx, v)
+			if e != nil || o.State != protocol.InstanceAbsent {
+				return errors.Join(e, errors.New("stopped native removal not verified"))
+			}
+		}
+		fmt.Printf("STL_INSTANCE_LIFECYCLE_PASS mode=%s native=%s\n", v.Link.Backend, v.Instance)
+	}
+	after, err := l.stl.ObserveInstance(l.ctx, sibling)
+	if err != nil || before != after {
+		return errors.Join(err, errors.New("unrelated sibling lifecycle changed"))
+	}
+	if !resume {
+		fmt.Println("STL_NATIVE_PAUSE_RETAINED")
+	}
+	return nil
+}
+
 func (l lab) repair() error {
 	v, err := l.saved(routedID)
 	if err != nil {
@@ -652,6 +780,10 @@ func run() error {
 		return l.adopt()
 	case "route":
 		return l.selectRoute(*which, *label)
+	case "lifecycle-stop":
+		return l.lifecycle(false)
+	case "lifecycle-resume":
+		return l.lifecycle(true)
 	case "repair":
 		return l.repair()
 	case "cleanup":
