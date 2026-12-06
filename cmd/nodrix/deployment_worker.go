@@ -86,6 +86,7 @@ func bindLocalDeployment(ctx context.Context, p localDeploymentPlan) (deployment
 			return store, runtime, deployment.ActivationRequest{}, err
 		}
 		runtime.Service = protocol.Digest(selected)
+		runtime.UnitGeneration = generation
 	}
 
 	runtime, err = store.BindApplicationPreparation(ctx, runtime, p.Preparation)

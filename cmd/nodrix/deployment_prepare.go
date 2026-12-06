@@ -39,39 +39,11 @@ func prepareLocalUpdate(ctx context.Context, store deployment.VersionStore, inpu
 	if err != nil {
 		return out, err
 	}
-	var acquired deployment.AcquisitionResult
-	if input.Release != nil {
-		if p.Target != (artifact.Identity{}) && p.Target != input.Release.Identity {
-			return out, lifecycleArgument("activation target differs from selected release")
-		}
-		acquired, err = store.InstallRelease(ctx, *input.Release, input.Sources, client)
-		out.Acquisition = &acquired
-	} else {
-		// The activation's explicit target is already an accepted identity.
-		// Bind it to metadata resolution before any asset acquisition, just
-		// as the direct release path does. Never mutate the caller's profile.
-		selection := *input.ReleaseInstall
-		if p.Target != (artifact.Identity{}) {
-			if selection.ExpectedIdentity != (artifact.Identity{}) && selection.ExpectedIdentity != p.Target {
-				return out, lifecycleArgument("activation target differs from selected metadata identity")
-			}
-			selection.ExpectedIdentity = p.Target
-		}
-		r, e := store.ResolveAndInstallRelease(ctx, selection, client)
-		out.Release = &r
-		err = e
-		if r.Acquisition != nil {
-			acquired = *r.Acquisition
-		}
-	}
+	target, err := acquireLocalUpdateTarget(ctx, store, input, p.Target, client, &out)
 	if err != nil {
 		return out, err
 	}
-	if !acquired.Installed.Durable || acquired.Installed.Identity != acquired.Release.Identity ||
-		(p.Target != (artifact.Identity{}) && p.Target != acquired.Installed.Identity) {
-		return out, lifecycleArgument("exact durable activation target not established")
-	}
-	p.Target = acquired.Installed.Identity
+	p.Target = target
 	req.Target = p.Target
 	// A previously admitted plan must still match, including the target.
 	if p.ExpectedRequest != nil && *p.ExpectedRequest != req {
@@ -94,4 +66,42 @@ func prepareLocalUpdate(ctx context.Context, store deployment.VersionStore, inpu
 	p.ExpectedRequest = &request
 	out.Plan = &p
 	return out, nil
+}
+
+// Shared exact S2 acquisition for update and first-install preparation.
+func acquireLocalUpdateTarget(ctx context.Context, store deployment.VersionStore, input localLifecyclePlan, target artifact.Identity, client *http.Client, result *localUpdatePreparation) (artifact.Identity, error) {
+	var err error
+	var acquired deployment.AcquisitionResult
+	if input.Release != nil {
+		if target != (artifact.Identity{}) && target != input.Release.Identity {
+			return artifact.Identity{}, lifecycleArgument("activation target differs from selected release")
+		}
+		acquired, err = store.InstallRelease(ctx, *input.Release, input.Sources, client)
+		result.Acquisition = &acquired
+	} else {
+		// The activation's explicit target is already an accepted identity.
+		// Bind it to metadata resolution before any asset acquisition, just
+		// as the direct release path does. Never mutate the caller's profile.
+		selection := *input.ReleaseInstall
+		if target != (artifact.Identity{}) {
+			if selection.ExpectedIdentity != (artifact.Identity{}) && selection.ExpectedIdentity != target {
+				return artifact.Identity{}, lifecycleArgument("activation target differs from selected metadata identity")
+			}
+			selection.ExpectedIdentity = target
+		}
+		r, e := store.ResolveAndInstallRelease(ctx, selection, client)
+		result.Release = &r
+		err = e
+		if r.Acquisition != nil {
+			acquired = *r.Acquisition
+		}
+	}
+	if err != nil {
+		return artifact.Identity{}, err
+	}
+	if !acquired.Installed.Durable || acquired.Installed.Identity != acquired.Release.Identity ||
+		(target != (artifact.Identity{}) && target != acquired.Installed.Identity) {
+		return artifact.Identity{}, lifecycleArgument("exact durable activation target not established")
+	}
+	return acquired.Installed.Identity, nil
 }

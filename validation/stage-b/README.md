@@ -101,6 +101,27 @@ acceptance flags below. The package is still a private unpublished
 candidate; this does not establish public origin access or installed
 systemd qualification.
 
+The private composed first-install preparation is covered by
+`TestLocalInstall*` in `cmd/nodrix`: actual store/fragment files and
+controlled manager, observational preview (including existing store without
+new locks), exact local reuse, explicit adoption, reload failure recovery,
+metadata/mirror fallback, configuration drift, missing native prerequisite
+and foreign/changed selection. No real manager effect is requested. For the
+actual selected packaged binary and actual read-only native-manager preview,
+optionally run on an authorized Linux test host with systemd:
+
+```sh
+NODRIX_TEST_INSTALL_BINARY="$CANDIDATE_NODRIX" \
+NODRIX_TEST_INSTALL_SHA256="$CANDIDATE_SHA256" \
+  go test -count=1 -v ./cmd/nodrix -run '^TestLocalInstallCandidateCLI$'
+```
+
+This executes the digest-pinned binary's existing local machine consumer.
+The real system manager is only queried for a unique unused unit; preparation
+uses a private fixture manager that never invokes actual start, stop,
+enable or reload. Installed first activation, full application prerequisite
+qualification and enrollment remain separate evidence.
+
 The internal S2 source acquisition boundary is exercised by
 `go test -race -count=1 ./internal/deployment`. Real local HTTP/TLS origins
 simulate blocked international acquisition, reachable configured mirror,

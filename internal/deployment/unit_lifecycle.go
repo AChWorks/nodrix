@@ -148,6 +148,19 @@ func (m unitLifecycle) matches(o NativeUnitStatus) bool {
 	return o.NativePath == m.plan.Fragment.Path && !o.ReloadNeeded && (o.LoadState == "loaded" || o.LoadState == "template")
 }
 
+// Share the actual native occupancy admission between preview and apply.
+func (m unitLifecycle) checkInstallOccupancy(before NativeUnitStatus, adopt bool) error {
+	if adopt {
+		if !m.matches(before) {
+			return unitError("adopt", "conflict", "selected fragment is not the current effective native unit")
+		}
+	} else if before.NativePath != "" && before.NativePath != m.plan.Fragment.Path ||
+		before.NativePath == "" && (before.LoadState != "not-found" || before.DropIns || before.Job != "") {
+		return unitError("install", "conflict", "another native unit or override already occupies the selected identity")
+	}
+	return nil
+}
+
 func (m unitLifecycle) reload(ctx context.Context) error {
 	_, err := m.control(ctx, "daemon-reload")
 	return diagnostic.Wrap("deployment.unit_reload", err)
@@ -188,13 +201,8 @@ func (s VersionStore) installSystemdUnit(ctx context.Context, m unitLifecycle, s
 		if e != nil {
 			return e
 		}
-		if adopt {
-			if !m.matches(before) {
-				return unitError("adopt", "conflict", "selected fragment is not the current effective native unit")
-			}
-		} else if before.NativePath != "" && before.NativePath != m.plan.Fragment.Path ||
-			before.NativePath == "" && (before.LoadState != "not-found" || before.DropIns || before.Job != "") {
-			return unitError("install", "conflict", "another native unit or override already occupies the selected identity")
+		if e = m.checkInstallOccupancy(before, adopt); e != nil {
+			return e
 		}
 		owner, e := s.publishUnit(ctx, m.plan.Fragment, source, adopt)
 		if owner.Origin != "" {

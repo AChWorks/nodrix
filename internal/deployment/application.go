@@ -173,6 +173,7 @@ func (s VersionStore) BindApplicationPreparation(ctx context.Context, runtime Ac
 	if err != nil || timeout <= 0 {
 		return ActivationRuntime{}, applicationError("binding", "validation", "selected application's existing local request budget unavailable")
 	}
+	runtime.ConfigurationIdentity = id
 	a := applicationPreparation{store: s, role: runtime.Role, config: c, configPath: runtime.Config, configIdentity: id, selection: selection, uid: runtime.UID, gid: runtime.GID, requestTimeout: timeout}
 	if selection.BackupDirectory != "" {
 		if err = a.checkBackupDirectory(); err != nil {

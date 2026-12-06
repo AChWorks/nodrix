@@ -58,14 +58,17 @@ func (s StatePreparation) valid() bool {
 }
 
 type ActivationRuntime struct {
-	Service     string
-	Role        Role
-	Executable  string
-	Config      string
-	UID, GID    uint32
-	MainPID     func(context.Context) (int, error)
-	Preflight   func(context.Context, ActivationRequest, Observation) error
-	Preparation string
+	Service    string
+	Role       Role
+	Executable string
+	Config     string
+	// Exact protected configuration bytes observed by the application binder.
+	ConfigurationIdentity artifact.Identity
+	UnitGeneration        string
+	UID, GID              uint32
+	MainPID               func(context.Context) (int, error)
+	Preflight             func(context.Context, ActivationRequest, Observation) error
+	Preparation           string
 	// PrepareState captures and validates independently selected native
 	// state. On recovery before publication it may capture fresh material
 	// but must never overwrite or trust an old unverified backup.

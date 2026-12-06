@@ -6,7 +6,6 @@ import (
 	"flag"
 	"io"
 	"net/http"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -23,6 +22,7 @@ type localLifecyclePlan struct {
 	Store          string                         `json:"store"`
 	Unit           *deployment.NativeUnitPlan     `json:"unit,omitempty"`
 	UnitSource     string                         `json:"unit_source,omitempty"`
+	AdoptUnit      bool                           `json:"adopt_unit,omitempty"`
 	Binding        *deployment.SystemdBinding     `json:"binding,omitempty"`
 	Artifact       artifact.Identity              `json:"artifact,omitzero"`
 	Source         string                         `json:"source,omitempty"`
@@ -57,19 +57,11 @@ func runLocalLifecycle(ctx context.Context, args []string, out io.Writer) error 
 		return lifecycleArgument("select an absolute version store path")
 	}
 	if *action == "store-init" {
-		_, err := deployment.CreateVersionStore(ctx, p.Store)
-		created := err == nil
-		if errors.Is(err, os.ErrExist) {
-			_, err = deployment.OpenVersionStore(ctx, p.Store)
-		}
+		_, created, err := openOrCreateLocalStore(ctx, p.Store)
 		if err != nil {
 			return err
 		}
 		return emitRecovery(out, map[string]any{"store": p.Store, "created": created})
-	}
-	store, err := deployment.OpenVersionStore(ctx, p.Store)
-	if err != nil {
-		return err
 	}
 	emit := func(v any, err error) error { return errors.Join(err, emitRecovery(out, v)) }
 	if p.SourceTimeout < 0 {
@@ -80,6 +72,15 @@ func runLocalLifecycle(ctx context.Context, args []string, out io.Writer) error 
 		client = &http.Client{Timeout: time.Duration(p.SourceTimeout)}
 	}
 
+	switch *action {
+	case "install-preview", "install-prepare":
+		result, e := prepareLocalInstallation(ctx, p, client, *action == "install-preview")
+		return emit(result, e)
+	}
+	store, err := deployment.OpenVersionStore(ctx, p.Store)
+	if err != nil {
+		return err
+	}
 	switch *action {
 	case "artifact-observe":
 		observed, e := deployment.Observe(ctx, p.Source, nil)
@@ -117,19 +118,10 @@ func runLocalLifecycle(ctx context.Context, args []string, out io.Writer) error 
 	switch *action {
 	case "unit-install", "unit-adopt":
 		var raw []byte
-		if *action == "unit-install" && p.UnitSource != "" {
-			// A lost source after a partially published admission is not a
-			// reason to download again; the store rechecks retained bytes.
-			if !filepath.IsAbs(p.UnitSource) {
-				return lifecycleArgument("select an absolute unit source")
-			}
-			source, e := openConfig(p.UnitSource)
-			if e == nil {
-				raw, e = io.ReadAll(source)
-				e = errors.Join(e, source.Close())
-			}
-			if e != nil && !errors.Is(e, os.ErrNotExist) {
-				return e
+		if *action == "unit-install" {
+			raw, err = readLocalUnitSource(p.UnitSource)
+			if err != nil {
+				return err
 			}
 		}
 		status, e := store.InstallSystemdUnit(ctx, *p.Unit, raw, *action == "unit-adopt")

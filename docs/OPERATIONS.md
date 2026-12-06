@@ -475,6 +475,39 @@ independent engine templates). Optional `unit.systemctl` selects an
 existing compatible native client. The administrator prepares the actual
 required configuration, account, database and prerequisites independently.
 
+- `install-preview` and `install-prepare` compose the existing local
+  store, S2 acquisition, native fragment admission and activation worker.
+  Select the application `unit`, its exact `unit_source` (or explicit
+  `adopt_unit: true` for the selected existing native fragment), and
+  `activation` using the existing worker plan fields. Choose one artifact
+  input: `artifact` and absolute local `source`, an exact `release` with
+  accepted `sources`, or `release_install` with accepted metadata/source
+  choices. First installation or a same-version start is distinct from a
+  version change; use the existing update preparation for upgrades.
+  Preview observes the actual OS/architecture, selected native clients,
+  selected configuration identity, store, role selector, retained exact
+  bytes and native occupancy/ownership without creating files, a store,
+  ownership or locks, and without contacting download sources. A selected
+  existing local executable is observed, not implicitly trusted. An
+  unresolved metadata identity, unqualified configuration or missing
+  prerequisite is not verified compatibility. Preparation acquires/reuses
+  only the selected exact artifact, reobserves configuration and native
+  occupancy, and installs or explicitly adopts only the selected fragment.
+  Reuse verified retained bytes and existing ownership generation; a
+  failed reload can be reconciled with the same retained admission.
+  It does not start/stop/enable the application, select a running version,
+  initialize its journal/database, register a node, or schedule a worker.
+  It emits `activation.plan` only after the actual native binding and
+  existing activation preflight succeed. Save that object as the protected
+  local worker plan and use the existing explicitly selected
+  `deployment-worker` operation; activation independently revalidates the
+  admitted configuration, ownership and state. A failed preparation may
+  retain the verified artifact or fragment admission, with the partial
+  native result available for reconciliation; never infer activation from
+  that output. Existing noncanonical service migration, missing
+  prerequisite acquisition, actual enrollment/reconnect and SSH bootstrap
+  are separate operator steps/acceptance; the private preparation is not
+  the final public installer.
 - `store-init` creates or verifies the selected store.
   `artifact-observe` inspects `source`; `artifact-adopt` copies the
   independently verified `artifact` identity into immutable storage
