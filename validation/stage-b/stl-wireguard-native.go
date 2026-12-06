@@ -281,6 +281,14 @@ func (l lab) adoptLocal() (err error) {
 	if err = call("adopt", "local-adopt", 1, &replay); err != nil || !adopt.Equal(replay) {
 		return errors.Join(err, errors.New("local exact receipt replay differs"))
 	}
+	// Exercise the actual guided operator against the running native
+	// Agent, while the explicitly selected local authority is retained.
+	// This uses the existing menu/API, not direct Journal access.
+	if l.side == "a" {
+		if err = l.guidedNativeLifecycle(actual, socket); err != nil {
+			return err
+		}
+	}
 	if err = call("release", "local-release", 1, &release); err != nil || release.CurrentFence != 2 || release.LocalAuthority || release.Observed != "present" {
 		return errors.Join(err, errors.New("release receipt differs"))
 	}
@@ -297,6 +305,100 @@ func (l lab) adoptLocal() (err error) {
 	fmt.Printf("WG_LOCAL_CLI_ADOPTION_RELEASE_PASS side=%s\n", l.side)
 	return nil
 }
+
+// Actual EN/FA line-mode console through the selected Unix peer, with
+// native readback and independent sibling checks. Full-screen entry
+// behavior is separately covered by the existing PTY fixture.
+func (l lab) guidedNativeLifecycle(v protocol.Resource, socket string) error {
+	sibling, err := l.saved(routedID)
+	if err != nil {
+		return err
+	}
+	before, err := l.stl.ObserveInstance(l.ctx, sibling)
+	if err != nil || before.State != protocol.InstanceActive {
+		return errors.Join(err, errors.New("guided sibling not active"))
+	}
+	read := func() (engine.InstanceObservation, error) { return l.stl.ObserveInstance(l.ctx, v) }
+	initial, err := read()
+	if err != nil || initial.State != protocol.InstanceActive || !initial.Owned {
+		return errors.Join(err, errors.New("guided selected instance not active"))
+	}
+	type projection struct {
+		Fence   int64
+		Managed bool
+		Local   bool   `json:"local_authority"`
+		Desired string `json:"desired_lifecycle"`
+	}
+	state := func() (projection, error) {
+		var p projection
+		raw, e := exec.CommandContext(l.ctx, l.path("nodrix"), "ops", "-socket", socket, "-resource", v.Key(), "local-resource").Output()
+		if e != nil {
+			return p, e
+		}
+		e = json.Unmarshal(raw, &p)
+		return p, e
+	}
+	run := func(lang, action, confirmation, wantDesired, wantNative string, managed, canceled bool) error {
+		c := exec.CommandContext(l.ctx, l.path("nodrix"), "tui", "-role", "agent", "-socket", socket, "-plain", "-lang", lang)
+		lines := []string{"3", "2", "4", v.Key(), "fixture-" + l.side, "fixture-epoch", "yes", action, confirmation}
+		if lang == "fa" {
+			lines[0], lines[1], lines[2], lines[6] = "۳", "۲", "۴", "بله"
+		}
+		if !canceled {
+			lines = append(lines, "")
+		}
+		lines = append(lines, "0", "0", "0", "")
+		c.Stdin = strings.NewReader(strings.Join(lines, "\n"))
+		raw, e := c.CombinedOutput()
+		if e != nil {
+			return fmt.Errorf("guided local lifecycle %s: %w", action, e)
+		}
+		// The TUI can return to its menu after an unsuccessful action,
+		// so exit zero alone never establishes acceptance.
+		if !bytes.Contains(raw, []byte("native_instance_revision")) || !bytes.Contains(raw, []byte("lifecycle_revision")) {
+			return errors.New("guided lifecycle did not show exact native selection")
+		}
+		if canceled {
+			if !bytes.Contains(raw, []byte("Canceled; no new action requested.")) && !bytes.Contains(raw, []byte("لغو شد؛ عملیات جدیدی درخواست نشد.")) {
+				return errors.New("guided cancel not observed")
+			}
+		}
+		p, e := state()
+		if e != nil || p.Fence != 1 || !p.Local || p.Managed != managed || p.Desired != wantDesired {
+			return errors.Join(e, fmt.Errorf("guided lifecycle %s did not retain expected local intent: %+v", action, p))
+		}
+		o, e := read()
+		if e != nil || !o.Owned || o.Identity != initial.Identity || o.State != wantNative {
+			return errors.Join(e, fmt.Errorf("guided lifecycle %s native readback differs: %+v", action, o))
+		}
+		after, e := l.stl.ObserveInstance(l.ctx, sibling)
+		if e != nil || after != before {
+			return errors.Join(e, errors.New("guided lifecycle changed sibling"))
+		}
+		fmt.Printf("WG_GUIDED_LOCAL_LIFECYCLE_PASS lang=%s action=%s canceled=%t native=%s\n", lang, action, canceled, wantNative)
+		return nil
+	}
+	if err = run("fa", "stop", "خیر", protocol.InstanceActive, protocol.InstanceActive, true, true); err != nil {
+		return err
+	}
+	if after, e := read(); e != nil || after != initial {
+		return errors.Join(e, errors.New("canceled operator operation changed activation"))
+	}
+	if err = run("en", "stop", "yes", protocol.InstanceStopped, protocol.InstanceStopped, true, false); err != nil {
+		return err
+	}
+	if err = run("fa", "detach", "بله", protocol.InstanceDetached, protocol.InstanceStopped, false, false); err != nil {
+		return err
+	}
+	if err = run("en", "adopt", "yes", protocol.InstanceStopped, protocol.InstanceStopped, true, false); err != nil {
+		return err
+	}
+	if err = run("fa", "start", "بله", protocol.InstanceActive, protocol.InstanceActive, true, false); err != nil {
+		return err
+	}
+	return run("en", "restart", "yes", protocol.InstanceActive, protocol.InstanceActive, true, false)
+}
+
 func (l lab) address() protocol.Resource {
 	return protocol.Resource{Engine: "address", Instance: "logical", Address: &protocol.LogicalAddress{IP: l.local()}}
 }
