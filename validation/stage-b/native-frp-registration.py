@@ -191,8 +191,13 @@ WantedBy=multi-user.target
 
     def job(op, action, index):
         resource = resources[index]
-        request(ctl_socket, "/v1/jobs", "POST", {"id": op, "node": node, "action": action,
-                "fence": 0, "resource": resource}, 202)
+        command = {"id": op, "node": node, "action": action, "fence": 0, "resource": resource}
+        if action == "repair":
+            status = request(agent_root / "api.sock", "/v1/resources?" + urlencode({"key": "frp:" + resource["instance"]}))
+            require(status["managed"] and status["fence"] == 0 and not status["local_authority"] and not status["pending"]
+                    and status["spec"] == receipts[index]["command"]["resource"], "exact current repair intent unavailable")
+            command["repair_revision"] = status["repair_revision"]
+        request(ctl_socket, "/v1/jobs", "POST", command, 202)
 
         def terminal():
             j = request(ctl_socket, "/v1/jobs/" + op)
