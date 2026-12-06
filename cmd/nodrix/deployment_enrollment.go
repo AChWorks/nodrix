@@ -31,7 +31,7 @@ func prepareLocalEnrollment(ctx context.Context, p localLifecyclePlan) (protocol
 	}
 	result, err := observeSelectedApplication(ctx, installationProbeRequest{
 		Role: b.Role, Config: b.Config, Configuration: id, UID: b.UID, GID: b.GID,
-		RegistrationExpiresAt: p.RegistrationExpiresAt,
+		RegistrationExpiresAt: p.RegistrationExpiresAt, RegistrationEpoch: p.RegistrationEpoch,
 	})
 	if err != nil {
 		return protocol.NodeRegistration{}, err
@@ -42,13 +42,16 @@ func prepareLocalEnrollment(ctx context.Context, p localLifecyclePlan) (protocol
 	return *result.Registration, nil
 }
 
-func prepareAgentRegistration(raw []byte, expiry string) (protocol.NodeRegistration, error) {
+func prepareAgentRegistration(raw []byte, expiry, expectedEpoch string) (protocol.NodeRegistration, error) {
 	var c agentConfig
 	if err := decodeConfig(bytes.NewReader(raw), &c); err != nil {
 		return protocol.NodeRegistration{}, diagnostic.Wrap("deployment.enrollment_configuration", err)
 	}
 	if !protocol.ValidID(c.Node) || !protocol.ValidID(c.Epoch) {
 		return protocol.NodeRegistration{}, lifecycleArgument("select the existing Agent node and epoch identities")
+	}
+	if expectedEpoch != "" && c.Epoch != expectedEpoch {
+		return protocol.NodeRegistration{}, lifecycleArgument("selected Agent configuration has a different Controller epoch")
 	}
 	if _, err := time.Parse(time.RFC3339, expiry); err != nil {
 		return protocol.NodeRegistration{}, lifecycleArgument("select a registration expiration in RFC3339 format")

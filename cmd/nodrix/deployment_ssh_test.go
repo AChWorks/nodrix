@@ -110,7 +110,7 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 	f.input.RetainWorkerPlan = true
 	f.input.ExpectedConfiguration = installIdentity(f.rawConfig)
 	expiry := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
-	enrollment := localLifecyclePlan{Binding: &f.input.Activation.Binding, RegistrationExpiresAt: expiry, ExpectedConfiguration: f.input.ExpectedConfiguration}
+	enrollment := localLifecyclePlan{Binding: &f.input.Activation.Binding, RegistrationExpiresAt: expiry, RegistrationEpoch: "fixture-epoch", ExpectedConfiguration: f.input.ExpectedConfiguration}
 	enrollmentBytes, e := json.Marshal(enrollment)
 	if e != nil {
 		t.Fatal(e)
@@ -296,9 +296,35 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 		t.Fatal("partially resolved wrong jump accepted")
 	}
 	o, e := newSSHOnboarding(ctx, sshOnboardingSelection{LocalStage: localStage, RemoteStage: stage,
-		Executable: "nodrix", InstallPlan: "install-plan.json", EnrollmentPlan: "enrollment.json", Node: "fixture-node"})
+		Executable: "nodrix", InstallPlan: "install-plan.json", EnrollmentPlan: "enrollment.json", Node: "fixture-node", ControllerEpoch: "fixture-epoch", TargetPeer: peer})
 	if e != nil {
 		t.Fatal(e)
+	}
+	wrongPeer := peer
+	wrongPeer.User = "different-selected-account"
+	wrongLogin, e := deployment.NewSSHLogin(wrongPeer, auth)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = o.stage(ctx, deployment.SSHAccess{Target: wrongLogin}); e == nil {
+		t.Fatal("different target accepted for same onboarding selection")
+	}
+	f.absent(remoteDir)
+	// Native pending expiry and successful enrollment are independent.
+	// A short expiry in this disposable database is not a product limit.
+	expiredAt := time.Now().Add(5 * time.Second).UTC().Format(time.RFC3339Nano)
+	pendingExpiry := protocol.NodeRegistration{Node: "expiry-pending", CertificateSHA256: protocol.Digest([]byte("expiry-pending-cert")),
+		JoinSHA256: protocol.Digest([]byte(secret)), ExpiresAt: expiredAt}
+	enrolledExpiry := pendingExpiry
+	enrolledExpiry.Node = "expiry-enrolled"
+	enrolledExpiry.CertificateSHA256 = protocol.Digest([]byte("expiry-enrolled-cert"))
+	for _, r := range []protocol.NodeRegistration{pendingExpiry, enrolledExpiry} {
+		if e = s.Register(ctx, r); e != nil {
+			t.Fatal("private expiry registration", e)
+		}
+	}
+	if _, e = s.Join(ctx, enrolledExpiry.CertificateSHA256, protocol.Join{Version: protocol.Version, Node: enrolledExpiry.Node, Epoch: "fixture-epoch", Secret: secret}); e != nil {
+		t.Fatal("private expiry join", e)
 	}
 	result, e := o.stage(ctx, access)
 	if e != nil || !result.Verified || result.Reused {
@@ -379,7 +405,10 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 		bytes.Contains(data.Bytes(), []byte(secret)) || bytes.Contains(data.Bytes(), []byte("PRIVATE KEY")) || bytes.Contains(data.Bytes(), []byte(f.dir)) {
 		t.Fatal("manual enrollment path or protected material", e)
 	}
-	if observed, e := s.ObserveRegistration(ctx, registration); e != nil || observed.State != "absent" {
+	if _, e := s.ObserveRegistration(ctx, "different-epoch", registration); !errors.Is(e, controller.ErrConflict) {
+		t.Fatal("wrong Controller epoch accepted", e)
+	}
+	if observed, e := s.ObserveRegistration(ctx, "fixture-epoch", registration); e != nil || observed.State != "absent" {
 		t.Fatal("registration preparation admitted a node", observed, e)
 	}
 	if _, e := o.submit(ctx, s, access, prepared, registration); e == nil {
@@ -445,6 +474,59 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 	}
 	if observed, e := o.admitRegistration(ctx, s, registration); e != nil || observed.State != "enrolled" {
 		t.Fatal("exact enrolled registration reconciliation", observed, e)
+	}
+	// Persist a deliberately synthetic process observation through the
+	// actual native PostgreSQL Store. Compare to a synthetic receipt;
+	// this tests composition only, never asserts an installed process.
+	now := time.Now().UTC()
+	record := deployment.ActivationRecord{Request: *prepared.Update.Plan.ExpectedRequest, Phase: "verified",
+		PreparedAt: now, VerifiedAt: &now, RestartRequested: true,
+		VerifiedProcess: &deployment.ProcessEvidence{PID: 44, BootID: "fixture-boot", StartTicks: "123",
+			State: "observed", File: &deployment.FileEvidence{Identity: o.worker.Worker}}}
+	poll := protocol.PollRequest{Version: protocol.Version, Node: registration.Node, Epoch: "fixture-epoch", ConfiguredAdapters: []string{}}
+	if contact, e := o.contact(ctx, s, prepared, registration, record); e != nil || contact.State != "waiting_authenticated_runtime" {
+		t.Fatal("missing runtime became verified", contact, e)
+	}
+	poll.Runtime = &protocol.AgentRuntimeReport{Identity: protocol.AgentRuntimeIdentity{Artifact: o.worker.Worker,
+		OS: "linux", Arch: "amd64", PID: 44, BootID: "fixture-boot", StartTicks: "123"}}
+	if _, e = s.Poll(ctx, registration.Node, poll); e != nil {
+		t.Fatal("fixture runtime observation", e)
+	}
+	if contact, e := o.contact(ctx, s, prepared, registration, record); e != nil || contact.State != "matching_authenticated_runtime_observed" {
+		t.Fatal("exact runtime contact not matched", contact, e)
+	}
+	poll.Runtime.Identity.PID++
+	if _, e = s.Poll(ctx, registration.Node, poll); e != nil {
+		t.Fatal("fixture changed runtime", e)
+	}
+	if contact, e := o.contact(ctx, s, prepared, registration, record); e != nil || contact.State != "different_runtime_observed" {
+		t.Fatal("different runtime matched", contact, e)
+	}
+	if e = s.Revoke(ctx, registration.Node); e != nil {
+		t.Fatal("fixture revocation", e)
+	}
+	if contact, e := o.contact(ctx, s, prepared, registration, record); e != nil || contact.State != "revoked" {
+		t.Fatal("revoked registration matched", contact, e)
+	}
+	if _, e = o.submit(ctx, s, access, prepared, registration); e == nil {
+		t.Fatal("revoked registration submitted")
+	}
+	if nativeCalls, e = os.ReadFile(submissions); e != nil || string(nativeCalls) != "submitted\n" {
+		t.Fatal("revoked selection admitted another worker", e)
+	}
+	// Check the expiry against the selected fixture's native clock; no
+	// new remote admission or timeout policy. Usually already elapsed.
+	edge, _ := time.Parse(time.RFC3339Nano, expiredAt)
+	if remaining := time.Until(edge); remaining > 0 {
+		time.Sleep(remaining + 10*time.Millisecond)
+	}
+	for _, expected := range []struct {
+		r     protocol.NodeRegistration
+		state string
+	}{{pendingExpiry, "pending_expired"}, {enrolledExpiry, "enrolled"}} {
+		if seen, e := s.ObserveRegistration(ctx, "fixture-epoch", expected.r); e != nil || seen.State != expected.state {
+			t.Fatal("exact registration expiry reconciliation", seen, e)
+		}
 	}
 	f.absent(filepath.Join(f.dir, "journal"), filepath.Join(f.dir, "agent.sock"))
 	// A partial or conflicting directory is never completed by writing

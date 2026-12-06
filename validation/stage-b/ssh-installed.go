@@ -132,31 +132,30 @@ func run() error {
 			"prepare": deployment.SSHInstallPrepare, "enrollment": deployment.SSHEnrollmentPrepare}[*action]
 		return deployment.RunStagedSSHLifecycle(ctx, access, f.Stage, f.Executable, *plan, a, os.Stdout)
 	case "retained", "schedule", "status":
-		// The worker's exact artifact and store are independently selected.
-		// No remote response supplies a different executable or store.
-		if err := deployment.InspectSSHStage(ctx, access, f.Stage); err != nil {
-			return err
-		}
-		exe := path.Join(f.Stage.Directory, f.Executable)
+		// Reuse the verified-stage worker boundary; never execute a
+		// plan pathname taken from remote stdout. Readback is historical
+		// retained intent, not a manager receipt.
+		selected := deployment.SSHStagedWorkerSelection{Stage: f.Stage, Executable: f.Executable,
+			Store: f.Store, Operation: *operation, Worker: worker}
 		if *action == "status" {
-			return deployment.ObserveSSHWorker(ctx, access, exe, f.Store, *operation, false, os.Stdout)
+			return deployment.ObserveStagedSSHWorker(ctx, access, selected, false, os.Stdout)
 		}
 		var raw bytes.Buffer
-		if err := deployment.ObserveSSHWorker(ctx, access, exe, f.Store, *operation, true, &raw); err != nil {
+		if err := deployment.ObserveStagedSSHWorker(ctx, access, selected, true, &raw); err != nil {
 			return err
 		}
 		var retained deployment.WorkerSubmission
 		if err := json.Unmarshal(raw.Bytes(), &retained); err != nil {
 			return err
 		}
-		if retained.Operation != *operation || retained.Worker != worker || retained.State != "plan_retained" ||
-			path.Dir(path.Dir(retained.Plan)) != f.Store || path.Base(retained.Plan) != "plan.json" {
+		if retained.Operation != *operation || retained.Worker != worker || retained.State != "plan_retained" {
 			return errors.New("retained worker selection differs from independently selected fixture")
 		}
+		selected.PlanIdentity = retained.PlanIdentity
 		if *action == "retained" {
 			return emit(retained)
 		}
-		return deployment.ScheduleSSHWorker(ctx, access, exe, retained.Plan, worker, os.Stdout)
+		return deployment.ScheduleStagedSSHWorker(ctx, access, selected, os.Stdout)
 	default:
 		return errors.New("select a supported installed-lab action")
 	}

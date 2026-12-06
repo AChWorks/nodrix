@@ -92,6 +92,15 @@ func TestLocalEnrollmentPreparationUsesExactAgentMaterial(t *testing.T) {
 	if v, err := run(bound); err != nil || v != want {
 		t.Fatal("exact configuration enrollment binding", err)
 	}
+	bound.RegistrationEpoch = "fixture-epoch"
+	if v, err := run(bound); err != nil || v != want {
+		t.Fatal("selected epoch enrollment binding", err)
+	}
+	bound.RegistrationEpoch = "different-epoch"
+	if _, err := run(bound); err == nil {
+		t.Fatal("different Controller epoch admitted")
+	}
+	bound.RegistrationEpoch = ""
 	bound.ExpectedConfiguration = installIdentity([]byte("changed configuration"))
 	if _, err := run(bound); err == nil {
 		t.Fatal("different configuration admitted for registration")

@@ -15,8 +15,11 @@ type RegistrationObservation struct {
 	State string `json:"state"` // absent, pending, pending_expired, enrolled, revoked, conflict
 }
 
-func (s *Store) ObserveRegistration(ctx context.Context, r protocol.NodeRegistration) (RegistrationObservation, error) {
+func (s *Store) ObserveRegistration(ctx context.Context, epoch string, r protocol.NodeRegistration) (RegistrationObservation, error) {
 	out := RegistrationObservation{Node: r.Node}
+	if s.epoch != epoch {
+		return out, diagnostic.Known("register.observe_epoch", "conflict", ErrConflict)
+	}
 	expiry, err := registrationIdentity(r)
 	if err != nil {
 		return out, err

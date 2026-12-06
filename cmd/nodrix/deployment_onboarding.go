@@ -22,12 +22,15 @@ import (
 // Each effect remains an explicit call; no new persisted job, remote
 // executor, credential issuer, access policy or public interface.
 type sshOnboardingSelection struct {
-	LocalStage     string
-	RemoteStage    deployment.SSHStageSelection
-	Executable     string
-	InstallPlan    string
-	EnrollmentPlan string
-	Node           string
+	LocalStage      string
+	RemoteStage     deployment.SSHStageSelection
+	Executable      string
+	InstallPlan     string
+	EnrollmentPlan  string
+	Node            string
+	ControllerEpoch string
+	TargetPeer      deployment.SSHPeer
+	JumpPeer        *deployment.SSHPeer
 }
 
 type sshOnboarding struct {
@@ -105,6 +108,16 @@ func onboardingTarget(p localLifecyclePlan) (artifact.Identity, error) {
 
 func newSSHOnboarding(ctx context.Context, selected sshOnboardingSelection) (sshOnboarding, error) {
 	var o sshOnboarding
+	if err := selected.TargetPeer.Validate(); err != nil {
+		return o, err
+	}
+	if selected.JumpPeer != nil {
+		jump := *selected.JumpPeer
+		if err := jump.Validate(); err != nil {
+			return o, err
+		}
+		selected.JumpPeer = &jump
+	}
 	selected.RemoteStage.Selection.Members = slices.Clone(selected.RemoteStage.Selection.Members)
 	if err := deployment.InspectStage(ctx, selected.LocalStage, selected.RemoteStage.Selection); err != nil {
 		return o, err
@@ -123,7 +136,8 @@ func newSSHOnboarding(ctx context.Context, selected sshOnboardingSelection) (ssh
 		a.Binding.Config != e.Binding.Config || a.Binding.UID != e.Binding.UID || a.Binding.GID != e.Binding.GID ||
 		a.Previous != (artifact.Identity{}) || (a.Store != "" && a.Store != p.Store) ||
 		!p.RetainWorkerPlan || !filepath.IsAbs(p.Store) || !protocol.ValidID(a.Operation) || !protocol.ValidID(selected.Node) ||
-		!exactArtifact(p.ExpectedConfiguration) || e.ExpectedConfiguration != p.ExpectedConfiguration {
+		!exactArtifact(p.ExpectedConfiguration) || e.ExpectedConfiguration != p.ExpectedConfiguration ||
+		!protocol.ValidID(selected.ControllerEpoch) || e.RegistrationEpoch != selected.ControllerEpoch {
 		return sshOnboarding{}, onboardingError("selection", "select one first-install Agent, retained worker, node and exact shared configuration/account")
 	}
 	if _, err := time.Parse(time.RFC3339, e.RegistrationExpiresAt); err != nil {
@@ -152,11 +166,26 @@ func newSSHOnboarding(ctx context.Context, selected sshOnboardingSelection) (ssh
 	return o, nil
 }
 
+func (o sshOnboarding) validateAccess(access deployment.SSHAccess) error {
+	if access.Target.Peer() != o.selected.TargetPeer ||
+		(access.Jump == nil) != (o.selected.JumpPeer == nil) ||
+		(access.Jump != nil && access.Jump.Peer() != *o.selected.JumpPeer) {
+		return onboardingError("selection", "SSH endpoint or jump differs from selected onboarding peer")
+	}
+	return nil
+}
+
 func (o sshOnboarding) stage(ctx context.Context, access deployment.SSHAccess) (deployment.SSHStageResult, error) {
+	if err := o.validateAccess(access); err != nil {
+		return deployment.SSHStageResult{}, err
+	}
 	return deployment.StageSSH(ctx, access, o.selected.LocalStage, o.selected.RemoteStage)
 }
 
 func (o sshOnboarding) lifecycle(ctx context.Context, access deployment.SSHAccess, plan string, action deployment.SSHLifecycleAction, out any) error {
+	if err := o.validateAccess(access); err != nil {
+		return err
+	}
 	var data bytes.Buffer
 	err := deployment.RunStagedSSHLifecycle(ctx, access, o.selected.RemoteStage, o.selected.Executable, plan, action, &data)
 	if data.Len() == 0 && err != nil {
@@ -240,7 +269,7 @@ func (o sshOnboarding) admitRegistration(ctx context.Context, s *controller.Stor
 	if err := o.validateRegistration(selected); err != nil {
 		return controller.RegistrationObservation{}, err
 	}
-	observed, err := s.ObserveRegistration(ctx, selected)
+	observed, err := s.ObserveRegistration(ctx, o.selected.ControllerEpoch, selected)
 	if err != nil {
 		return observed, err
 	}
@@ -252,7 +281,11 @@ func (o sshOnboarding) admitRegistration(ctx context.Context, s *controller.Stor
 			// No automatic replay on unknown commit, nor replacement.
 			return observed, err
 		}
-		return s.ObserveRegistration(ctx, selected)
+		observed, err = s.ObserveRegistration(ctx, o.selected.ControllerEpoch, selected)
+		if err != nil || observed.State == "pending" || observed.State == "enrolled" {
+			return observed, err
+		}
+		return observed, onboardingError("registration", "registration state changed after admission; reconcile exact identity")
 	default:
 		return observed, onboardingError("registration", "selected registration cannot be admitted; reconcile existing identity")
 	}
@@ -264,13 +297,16 @@ type sshOnboardingSubmission struct {
 }
 
 func (o sshOnboarding) submit(ctx context.Context, s *controller.Store, access deployment.SSHAccess, prepared localInstallationPreparation, selected protocol.NodeRegistration) (out sshOnboardingSubmission, err error) {
+	if err = o.validateAccess(access); err != nil {
+		return
+	}
 	if err = o.validatePreparation(prepared); err != nil {
 		return
 	}
 	if err = o.validateRegistration(selected); err != nil {
 		return
 	}
-	reg, err := s.ObserveRegistration(ctx, selected)
+	reg, err := s.ObserveRegistration(ctx, o.selected.ControllerEpoch, selected)
 	if err != nil {
 		return out, err
 	}
@@ -304,6 +340,9 @@ func (o sshOnboarding) submit(ctx context.Context, s *controller.Store, access d
 }
 
 func (o sshOnboarding) activation(ctx context.Context, access deployment.SSHAccess, prepared localInstallationPreparation) (out deployment.ActivationRecord, err error) {
+	if err = o.validateAccess(access); err != nil {
+		return
+	}
 	if err = o.validatePreparation(prepared); err != nil {
 		return
 	}
@@ -360,7 +399,7 @@ func (o sshOnboarding) contact(ctx context.Context, s *controller.Store, prepare
 	if err = o.validateRegistration(selected); err != nil {
 		return
 	}
-	out.Registration, err = s.ObserveRegistration(ctx, selected)
+	out.Registration, err = s.ObserveRegistration(ctx, o.selected.ControllerEpoch, selected)
 	if err != nil {
 		return
 	}

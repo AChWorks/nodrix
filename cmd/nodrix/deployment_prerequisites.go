@@ -72,6 +72,7 @@ type installationProbeRequest struct {
 	UID, GID              uint32
 	PGDump                string
 	RegistrationExpiresAt string
+	RegistrationEpoch     string
 }
 
 func component(name, state, path, reason string) installationComponent {
@@ -359,7 +360,7 @@ func inspectInstallationApplication(ctx context.Context, req installationProbeRe
 		if req.Role != deployment.AgentRole {
 			return r, lifecycleArgument("select one Agent configuration for ordinary enrollment")
 		}
-		registration, err := prepareAgentRegistration(raw, req.RegistrationExpiresAt)
+		registration, err := prepareAgentRegistration(raw, req.RegistrationExpiresAt, req.RegistrationEpoch)
 		if err != nil {
 			return r, err
 		}

@@ -38,6 +38,8 @@ type localLifecyclePlan struct {
 	// Caller-selected ordinary enrollment expiry; this action emits only
 	// the existing registration document, without contacting a Controller.
 	RegistrationExpiresAt string `json:"registration_expires_at,omitempty"`
+	// Optional expected Controller epoch for an explicitly bound enrollment.
+	RegistrationEpoch string `json:"registration_epoch,omitempty"`
 
 	// Optional independently selected exact configuration identity. The
 	// composed SSH install and enrollment use the same selection; the
