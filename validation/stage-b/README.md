@@ -1262,7 +1262,10 @@ also exercises the internal Controller correlation read using exact verified
 server and client records in a single read-only database snapshot. Check
 absent history, empty registry, dynamic-port match, offline historical
 registration, explicit stale history, incomparable acquisition positions,
-partial registry and invalid exact selection/digest. Freshness is advisory;
+partial registry and invalid exact selection/digest. Separate mTLS Agent
+fixtures share a resource key with distinct intents, including independent
+registration matches and explicit central/returned selections after a local
+authority return. Freshness is advisory;
 no match proves peer authorization or payload health, and the read cannot
 change either receipt or invoke native effects. This is not a new public
 API, CLI or UI contract.

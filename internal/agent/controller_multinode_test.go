@@ -426,7 +426,7 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 		testFRPNegotiation(t, ctx, s, newNode("frp-node", "192.0.2.86", 30, true), serverCert, caDER)
 	})
 	t.Run("frp_registration_negotiation", func(t *testing.T) {
-		testFRPRegistrationMTLS(t, ctx, s, newNode("frp-registration-node", "192.0.2.89", 33, true), serverCert, caDER)
+		testFRPRegistrationMTLS(t, ctx, s, newNode("frp-registration-node", "192.0.2.89", 33, true), newNode("frp-registration-client", "192.0.2.90", 34, true), serverCert, caDER)
 	})
 	t.Run("native_engine_migration_negotiation", func(t *testing.T) {
 		testNativeEngineMigrationMTLS(t, ctx, s, newNode("engine-migration-node", "192.0.2.88", 32, true), serverCert, caDER)

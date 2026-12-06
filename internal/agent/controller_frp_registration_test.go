@@ -15,7 +15,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
-func testFRPRegistrationMTLS(t *testing.T, ctx context.Context, s *controller.Store, n *fixtureNode, serverCert tls.Certificate, caDER []byte) {
+func testFRPRegistrationMTLS(t *testing.T, ctx context.Context, s *controller.Store, n, remote *fixtureNode, serverCert tls.Certificate, caDER []byte) {
 	t.Helper()
 	a := &frpFixtureAdapter{routeFixtureEngine{state: map[string]bool{}}}
 	n.registry["frp"] = a
@@ -91,7 +91,30 @@ func testFRPRegistrationMTLS(t *testing.T, ctx context.Context, s *controller.St
 	selectRecord := func(c protocol.Command) controller.InspectSelection {
 		return controller.InspectSelection{Node: c.Node, Resource: c.Resource.Key(), Source: "central", OperationID: c.ID, Fence: c.Fence, Epoch: c.Epoch, WriterGeneration: c.WriterGeneration}
 	}
+	// Equal resource keys on different nodes must select different exact
+	// client intents, not whichever record happens to be encountered first.
+	remoteAdapter := &frpFixtureAdapter{routeFixtureEngine{state: map[string]bool{}}}
+	remote.registry["frp"] = remoteAdapter
+	remote.reopen(t, ctx)
+	remoteIntent := frpClientResource(client.Instance, "", "127.0.0.1:8081")
+	remoteIntent.FRP.Client.Server = v.FRP.Server.Control
+	remoteIntent.FRP.Client.User, remoteIntent.FRP.Client.ClientID = "remote", "remote-stable"
+	remoteCmd := cmd("registration-remote-client", "ensure", remoteIntent, 0)
+	remoteCmd.Node = remote.id
+	if err = s.Enqueue(ctx, remoteCmd, remoteCmd.Actor); err != nil {
+		t.Fatal(err)
+	}
+	if err = remote.sync.cycle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	remoteJob, err := s.Job(ctx, remoteCmd.ID)
+	if err != nil || remoteJob.State != "verified" || remoteJob.Receipt == nil || !remoteJob.Receipt.Match(remoteJob.Command) {
+		t.Fatal("independent client intent not verified", err)
+	}
+	remoteCmd = remoteJob.Command
 	q := controller.FRPRegistrationQuery{Server: selectRecord(head), Client: selectRecord(clientCmd), Proxy: "proxy"}
+	qRemote := q
+	qRemote.Client = selectRecord(remoteCmd)
 	read := func(q controller.FRPRegistrationQuery, want string) controller.FRPRegistrationReport {
 		t.Helper()
 		r, err := s.ReadFRPRegistration(ctx, q)
@@ -162,9 +185,15 @@ func testFRPRegistrationMTLS(t *testing.T, ctx context.Context, s *controller.St
 	if r := read(q, "not_observed"); r.Retained == nil || r.Retained.State != "unique_retained" || r.Observation == nil || r.Observation.Reference.PayloadSHA256 != ack.PayloadSHA256 {
 		t.Fatal("empty observed registry not bound to exact sample")
 	}
-	port := uint16(58191)
-	sample.Reading.Registration.Clients = []engine.FRPRegisteredClient{{Key: "fixture.stable", User: "fixture", ClientID: "stable", RunID: "first-run", Online: true}}
-	sample.Reading.Registration.Proxies = []engine.FRPRegisteredProxy{{Name: "fixture.proxy", User: "fixture", ClientID: "stable", Protocol: "tcp", Phase: "online", RemotePort: &port}}
+	port, remotePort := uint16(58191), uint16(58192)
+	sample.Reading.Registration.Clients = []engine.FRPRegisteredClient{
+		{Key: "fixture.stable", User: "fixture", ClientID: "stable", RunID: "first-run", Online: true},
+		{Key: "remote.remote-stable", User: "remote", ClientID: "remote-stable", RunID: "remote-run", Online: true},
+	}
+	sample.Reading.Registration.Proxies = []engine.FRPRegisteredProxy{
+		{Name: "fixture.proxy", User: "fixture", ClientID: "stable", Protocol: "tcp", Phase: "online", RemotePort: &port},
+		{Name: "remote.proxy", User: "remote", ClientID: "remote-stable", Protocol: "tcp", Phase: "online", RemotePort: &remotePort},
+	}
 	publish := func() controller.SourceObservationQuery {
 		t.Helper()
 		if _, lost, err := sp.Append(ctx, sample); err != nil || lost {
@@ -182,6 +211,10 @@ func testFRPRegistrationMTLS(t *testing.T, ctx context.Context, s *controller.St
 	if r := read(q, "matched"); r.Assessment == nil || r.Assessment.RemotePort == nil || *r.Assessment.RemotePort != port || r.Observation.Query != matched {
 		t.Fatal("dynamic port or source identity lost")
 	}
+	if r := read(qRemote, "matched"); r.Assessment == nil || r.Assessment.RemotePort == nil || *r.Assessment.RemotePort != remotePort ||
+		r.Client.Expectation.Node != remote.id || r.Client.Expectation.Resource != client.Key() || r.Observation.Query != matched {
+		t.Fatal("same resource key across nodes conflated")
+	}
 	sample.RuntimeOrder.Sequence++
 	sample.Reading.Registration.Clients[0].Online = false
 	sample.Reading.Registration.Clients[0].RunID = ""
@@ -190,6 +223,9 @@ func testFRPRegistrationMTLS(t *testing.T, ctx context.Context, s *controller.St
 	offline := publish()
 	if r := read(q, "historical"); r.Observation.Query != offline || r.Assessment.RemotePort != nil {
 		t.Fatal("offline registration interpreted as online")
+	}
+	if r := read(qRemote, "matched"); r.Assessment == nil || r.Assessment.RemotePort == nil || *r.Assessment.RemotePort != remotePort {
+		t.Fatal("independent client correlation lost when sibling went offline")
 	}
 	exact := q
 	exact.Observation = &matched
@@ -235,15 +271,46 @@ func testFRPRegistrationMTLS(t *testing.T, ctx context.Context, s *controller.St
 			t.Fatal("invalid selection or exact reference accepted", err)
 		}
 	}
-	// Verify the read-only workflow does not mutate either operation.
-	for _, c := range []protocol.Command{head, clientCmd} {
+	// A real local authority return in the synthetic remote Agent changes
+	// the selected record/fence but never changes what a historical native
+	// server observation measured. Preserve central and returned selections.
+	local := func(id, action string, fence int64) protocol.Receipt {
+		t.Helper()
+		c := remoteCmd
+		c.ID, c.Action, c.Fence = id, action, fence
+		c.WriterGeneration, c.Actor = "", "local-uid:0"
+		return execute(t, remote.j, c, "local", "verified")
+	}
+	if r := local("registration-remote-takeover", "takeover", 0); r.CurrentFence != 1 || !r.LocalAuthority {
+		t.Fatal("fixture takeover not verified")
+	}
+	if r := local("registration-remote-return", "release", 1); r.CurrentFence != 2 || r.LocalAuthority || r.Observed != "present" {
+		t.Fatal("fixture return not verified")
+	}
+	if err = remote.sync.cycle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	qRemote.Observation = &matched
+	if r, err := s.ReadFRPRegistration(ctx, qRemote); err == nil || r.Assessment != nil {
+		t.Fatal("stale displayed fence silently accepted")
+	}
+	qRemote.Client.Fence = 2
+	if r := read(qRemote, "matched"); r.Client.Expectation.Fence != 0 || r.Client.Selection.Fence != 2 {
+		t.Fatal("historical central record silently substituted")
+	}
+	qRemote.Client.Source, qRemote.Client.OperationID = "returned", "registration-remote-return"
+	if r := read(qRemote, "matched"); r.Client.Expectation.Fence != 2 || r.Client.LocalAuthority || r.Client.Selection.Source != "returned" {
+		t.Fatal("exact returned record lost")
+	}
+	// Verify the read-only workflow does not mutate any verified operation.
+	for _, c := range []protocol.Command{head, clientCmd, remoteCmd} {
 		j, err := s.Job(ctx, c.ID)
 		if err != nil || j.State != "verified" || j.Receipt == nil || !j.Receipt.Match(c) {
 			t.Fatal("registration read changed a verified receipt", err)
 		}
 	}
-	if a.count != 2 {
-		t.Fatal("registration read invoked native effect", a.count)
+	if a.count != 2 || remoteAdapter.count != 1 {
+		t.Fatal("registration read invoked native effect", a.count, remoteAdapter.count)
 	}
 	t.Log("FRP_REGISTRATION_OPERATOR_READ_PASS")
 }
