@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/AChWorks/nodrix/internal/deployment"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/AChWorks/nodrix/internal/recovery"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -166,4 +168,100 @@ func (s *Store) DeleteSSHCredential(ctx context.Context, selected SSHCredentialS
 		}
 		return nil
 	})
+}
+
+// sshRecoveryReferences is evaluated inside the exact exported backup
+// snapshot, so records and their external key requirement cannot race.
+// Pre-SSH databases have no table and remain valid backup sources.
+func sshRecoveryReferences(ctx context.Context, tx pgx.Tx, refs []recovery.ExternalReference) ([]recovery.ExternalReference, error) {
+	var exists, used bool
+	if err := tx.QueryRow(ctx, "SELECT to_regclass('public.ssh_bootstrap_credentials') IS NOT NULL").Scan(&exists); err != nil {
+		return nil, diagnostic.Wrap("recovery.ssh_credentials.inventory", err)
+	}
+	if !exists {
+		return refs, nil
+	}
+	if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM public.ssh_bootstrap_credentials)").Scan(&used); err != nil {
+		return nil, diagnostic.Wrap("recovery.ssh_credentials.inventory", err)
+	}
+	if !used {
+		return refs, nil
+	}
+	for _, ref := range refs {
+		if ref.Scope == recovery.ReferenceSSHCredentialKey {
+			return refs, nil
+		}
+	}
+	// No original path, digest, credential bytes or assumed provider.
+	return append(slices.Clone(refs), recovery.ExternalReference{
+		Scope: recovery.ReferenceSSHCredentialKey, Locator: "operator-retained SSH credential key",
+	}), nil
+}
+
+// VerifySSHCredentialKey authenticates every credential in the selected
+// current writer transaction without contacting any remote endpoint.
+// A count of zero is absence of credential evidence, not proof of a key.
+func (s *Store) VerifySSHCredentialKey(ctx context.Context, key deployment.SSHCredentialKey) (count int, err error) {
+	err = s.sshCredentialTransaction(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, "SELECT id,revision,address,account,host_key_sha256,sealed FROM ssh_bootstrap_credentials ORDER BY id")
+		if err != nil {
+			return diagnostic.Wrap("ssh_credentials.verify", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var v SSHCredentialSelection
+			var sealed []byte
+			if err := rows.Scan(&v.ID, &v.Revision, &v.Peer.Address, &v.Peer.User, &v.Peer.HostKeySHA256, &sealed); err != nil {
+				return diagnostic.Wrap("ssh_credentials.verify", err)
+			}
+			if !v.valid() {
+				return diagnostic.Known("ssh_credentials.verify", "integrity", errors.New("invalid saved credential metadata"))
+			}
+			if _, err := key.Open(s.sshBinding(v), sealed); err != nil {
+				return err
+			}
+			count++
+		}
+		return diagnostic.Wrap("ssh_credentials.verify", rows.Err())
+	})
+	if err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
+// RecoverSSHCredentialKey reuses the verified external-material recovery
+// receipt. The independently restored Store is the credential authority;
+// archive locators are never interpreted as source or destination paths.
+func (s *Store) RecoverSSHCredentialKey(ctx context.Context, staged string, expected recovery.Manifest, index int, destination string) (file string, count int, err error) {
+	if expected.Snapshot.Epoch != s.epoch {
+		return "", 0, credentialConflict()
+	}
+	f, err := recovery.OpenRecoveredExternalMaterialForScope(ctx, staged, expected, index, recovery.ReferenceSSHCredentialKey)
+	if err != nil {
+		return "", 0, err
+	}
+	defer f.Close()
+	file, err = deployment.RecoverSSHCredentialKey(ctx, destination, f, func(key deployment.SSHCredentialKey) error {
+		var e error
+		count, e = s.VerifySSHCredentialKey(ctx, key)
+		return e
+	})
+	return file, count, err
+}
+
+// ResolveSSHBootstrapLogin resolves one explicit operation-only or saved
+// selection. A saved record is still exact-bound to its own peer and
+// generation. Authentication is never returned as recoverable material.
+func (s *Store) ResolveSSHBootstrapLogin(ctx context.Context, key deployment.SSHCredentialKey, peer deployment.SSHPeer, saved *SSHCredentialSelection, supplied *deployment.SSHAuthentication) (deployment.SSHLogin, error) {
+	if (saved == nil) == (supplied == nil) {
+		return deployment.SSHLogin{}, diagnostic.Known("ssh_credentials.selection", "validation", errors.New("select either a saved or operation-only SSH credential"))
+	}
+	if saved != nil {
+		if saved.Peer != peer {
+			return deployment.SSHLogin{}, credentialConflict()
+		}
+		return s.LoadSSHCredential(ctx, key, *saved)
+	}
+	return deployment.NewSSHLogin(peer, *supplied)
 }

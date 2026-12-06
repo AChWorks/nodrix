@@ -257,35 +257,40 @@ func readExternalMaterialReceipt(ctx context.Context, root *os.Root, expected Ma
 // their size and digest are bound by the accepted manifest, not the receipt.
 // Derive the count by the same decoder used at archive verification.
 func verifiedReferenceCount(ctx context.Context, root *os.Root, expected Manifest) (int, error) {
+	refs, err := verifiedReferences(ctx, root, expected)
+	return len(refs), err
+}
+
+func verifiedReferences(ctx context.Context, root *os.Root, expected Manifest) ([]ExternalReference, error) {
 	if !expected.hasExternalReferences() {
-		return 0, nil
+		return nil, nil
 	}
 	component := expected.Components[len(expected.Components)-1] // validated declaration inventory
 	f, err := openRegularStageMember(root, ReferencesMember)
 	if err != nil {
-		return 0, diagnostic.Wrap("recovery.external_material.open_declaration", err)
+		return nil, diagnostic.Wrap("recovery.external_material.open_declaration", err)
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return 0, diagnostic.Wrap("recovery.external_material.stat_declaration", err)
+		return nil, diagnostic.Wrap("recovery.external_material.stat_declaration", err)
 	}
 	if uint64(info.Size()) != component.Bytes {
-		return 0, invalid("external_material.declaration_digest", "private declaration no longer matches the accepted source")
+		return nil, invalid("external_material.declaration_digest", "private declaration no longer matches the accepted source")
 	}
 	raw, err := io.ReadAll(&contextReader{ctx: ctx, reader: f})
 	if err != nil {
-		return 0, diagnostic.Wrap("recovery.external_material.read_declaration", err)
+		return nil, diagnostic.Wrap("recovery.external_material.read_declaration", err)
 	}
 	sum := sha256.Sum256(raw)
 	if uint64(len(raw)) != component.Bytes || hex.EncodeToString(sum[:]) != component.SHA256 {
-		return 0, invalid("external_material.declaration_digest", "private declaration no longer matches the accepted source")
+		return nil, invalid("external_material.declaration_digest", "private declaration no longer matches the accepted source")
 	}
 	refs, err := decodeExternalReferences(raw)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return len(refs), nil
+	return refs, nil
 }
 
 func openRegularStageMember(root *os.Root, name string) (*os.File, error) {
@@ -319,6 +324,19 @@ func openRegularStageMember(root *os.Root, name string) (*os.File, error) {
 // digest authenticates the recovered file's authorship or authorization.
 // The directory must remain trusted and stable while material is used.
 func OpenRecoveredExternalMaterial(ctx context.Context, directory string, expected Manifest, index int) (*os.File, error) {
+	return openRecoveredExternalMaterial(ctx, directory, expected, index, "")
+}
+
+// OpenRecoveredExternalMaterialForScope additionally verifies the selected
+// ordinal's declared scope against the same accepted source manifest.
+func OpenRecoveredExternalMaterialForScope(ctx context.Context, directory string, expected Manifest, index int, scope string) (*os.File, error) {
+	if scope == "" {
+		return nil, invalid("external_material.scope", "expected reference scope required")
+	}
+	return openRecoveredExternalMaterial(ctx, directory, expected, index, scope)
+}
+
+func openRecoveredExternalMaterial(ctx context.Context, directory string, expected Manifest, index int, scope string) (*os.File, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, diagnostic.Wrap("recovery.external_material.open", err)
 	}
@@ -333,6 +351,15 @@ func OpenRecoveredExternalMaterial(ctx context.Context, directory string, expect
 	}
 	if index < 0 || index >= len(r.Entries) || r.Entries[index].State != ReferenceRecovered {
 		return nil, invalid("external_material.unresolved", "requested reference has no recovered material")
+	}
+	if scope != "" {
+		refs, err := verifiedReferences(ctx, root, expected)
+		if err != nil {
+			return nil, err
+		}
+		if index >= len(refs) || refs[index].Scope != scope {
+			return nil, invalid("external_material.scope", "selected recovered reference has a different declared scope")
+		}
 	}
 	e := r.Entries[index]
 	f, err := openRegularStageMember(root, externalMaterialMember(index))

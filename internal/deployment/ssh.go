@@ -240,16 +240,23 @@ func shellLiteral(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\
 // Only the three typed actions are accepted. Result stdout is private,
 // untrusted remote evidence for the caller to decode; stderr is not a log
 // sink. A lost result after Start is uncertain, never an automatic retry.
-func RunSSHLifecycle(ctx context.Context, access SSHAccess, selected SSHLifecycleSelection, action SSHLifecycleAction, out io.Writer) error {
+func lifecycleCommand(selected SSHLifecycleSelection, action SSHLifecycleAction, out io.Writer) (string, error) {
 	if !remotePath(selected.Executable) || !remotePath(selected.Plan) || out == nil {
-		return sshFailure("selection", "validation", "select absolute remote executable and protected plan paths")
+		return "", sshFailure("selection", "validation", "select absolute remote executable and protected plan paths")
 	}
 	switch action {
 	case SSHInstallPreview, SSHInstallPrepare, SSHEnrollmentPrepare:
 	default:
-		return sshFailure("action", "validation", "select an existing typed bootstrap lifecycle action")
+		return "", sshFailure("action", "validation", "select an existing typed bootstrap lifecycle action")
 	}
-	command := "exec " + shellLiteral(selected.Executable) + " deployment-local -action " + string(action) + " -plan " + shellLiteral(selected.Plan)
+	return "exec " + shellLiteral(selected.Executable) + " deployment-local -action " + string(action) + " -plan " + shellLiteral(selected.Plan), nil
+}
+
+func RunSSHLifecycle(ctx context.Context, access SSHAccess, selected SSHLifecycleSelection, action SSHLifecycleAction, out io.Writer) error {
+	command, err := lifecycleCommand(selected, action, out)
+	if err != nil {
+		return err
+	}
 	return runSSHBootstrapCommand(ctx, access, command, out)
 }
 
@@ -280,25 +287,29 @@ func ScheduleSSHWorker(ctx context.Context, access SSHAccess, executable, plan s
 
 func runSSHBootstrapCommand(ctx context.Context, access SSHAccess, command string, out io.Writer) error {
 	return withSSH(ctx, access, func(client *ssh.Client) error {
-		session, err := client.NewSession()
-		if err != nil {
-			return diagnostic.Wrap("deployment.ssh.session", err)
-		}
-		defer session.Close()
-		if err := ctx.Err(); err != nil {
-			return diagnostic.Wrap("deployment.ssh.before_start", err)
-		}
-		session.Stdout, session.Stderr = out, io.Discard
-		if err = session.Start(command); err != nil {
-			return diagnostic.WithDetail("deployment.ssh.start", "outcome_unknown", "remote lifecycle admission unconfirmed; inspect exact native state before retrying", err)
-		}
-		if err = session.Wait(); err != nil {
-			var exit *ssh.ExitError
-			if errors.As(err, &exit) && exit.ExitStatus() >= 0 {
-				return diagnostic.WithDetail("deployment.ssh.exit", "native_failure", fmt.Sprintf("remote lifecycle returned exit status %d; inspect its native result", exit.ExitStatus()), err)
-			}
-			return diagnostic.WithDetail("deployment.ssh.wait", "outcome_unknown", "remote lifecycle result unconfirmed; inspect exact native state before retrying", err)
-		}
-		return nil
+		return runSSHBootstrapSession(ctx, client, command, out)
 	})
+}
+
+func runSSHBootstrapSession(ctx context.Context, client *ssh.Client, command string, out io.Writer) error {
+	session, err := client.NewSession()
+	if err != nil {
+		return diagnostic.Wrap("deployment.ssh.session", err)
+	}
+	defer session.Close()
+	if err := ctx.Err(); err != nil {
+		return diagnostic.Wrap("deployment.ssh.before_start", err)
+	}
+	session.Stdout, session.Stderr = out, io.Discard
+	if err = session.Start(command); err != nil {
+		return diagnostic.WithDetail("deployment.ssh.start", "outcome_unknown", "remote lifecycle admission unconfirmed; inspect exact native state before retrying", err)
+	}
+	if err = session.Wait(); err != nil {
+		var exit *ssh.ExitError
+		if errors.As(err, &exit) && exit.ExitStatus() >= 0 {
+			return diagnostic.WithDetail("deployment.ssh.exit", "native_failure", fmt.Sprintf("remote lifecycle returned exit status %d; inspect its native result", exit.ExitStatus()), err)
+		}
+		return diagnostic.WithDetail("deployment.ssh.wait", "outcome_unknown", "remote lifecycle result unconfirmed; inspect exact native state before retrying", err)
+	}
+	return nil
 }

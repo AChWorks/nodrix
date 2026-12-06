@@ -1,8 +1,10 @@
 package deployment
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,6 +13,7 @@ import (
 	"syscall"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/privatefs"
 )
 
 // SSHCredentialKey is a Controller-local independently protected random
@@ -22,40 +25,111 @@ type SSHCredentialKey struct{ aead cipher.AEAD }
 func (SSHCredentialKey) String() string   { return "[protected SSH credential key]" }
 func (SSHCredentialKey) GoString() string { return "[protected SSH credential key]" }
 
-func LoadSSHCredentialKey(file string) (SSHCredentialKey, error) {
-	var key SSHCredentialKey
-	fail := func() error {
-		return sshFailure("credential_key", "configuration", "select a protected regular 32-byte SSH credential key file")
+const SSHCredentialKeyMember = "credential.key"
+
+// ProvisionSSHCredentialKey explicitly creates a new key in a new private
+// directory; opening or recovering a database never generates a replacement.
+func ProvisionSSHCredentialKey(ctx context.Context, directory string) (string, error) {
+	var raw [32]byte
+	defer clear(raw[:])
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", diagnostic.Wrap("deployment.ssh.credential_key_random", err)
 	}
+	return publishSSHCredentialKey(ctx, directory, &raw)
+}
+
+// RecoverSSHCredentialKey consumes an already selected protected descriptor.
+// Verify must authenticate the key against the restored credential records
+// before any destination publication. No key or cleartext is returned.
+func RecoverSSHCredentialKey(ctx context.Context, directory string, source *os.File, verify func(SSHCredentialKey) error) (string, error) {
+	if source == nil || verify == nil {
+		return "", sshFailure("credential_key_recover", "configuration", "select recovered key material and credential verification")
+	}
+	var raw [32]byte
+	defer clear(raw[:])
+	if err := readSSHCredentialKey(source, &raw); err != nil {
+		return "", err
+	}
+	key, err := sshCredentialCipher(&raw)
+	if err != nil {
+		return "", err
+	}
+	if err := verify(key); err != nil {
+		return "", err
+	}
+	return publishSSHCredentialKey(ctx, directory, &raw)
+}
+
+func publishSSHCredentialKey(ctx context.Context, directory string, raw *[32]byte) (string, error) {
+	if !filepath.IsAbs(directory) {
+		return "", sshFailure("credential_key", "configuration", "select an absolute new protected key directory")
+	}
+	published, err := privatefs.Publish(ctx, directory, "deployment.ssh.credential_key", ".nodrix-ssh-key-", func(root *os.Root, _ string) error {
+		return privatefs.WriteFile(root, SSHCredentialKeyMember, 0600, func(w io.Writer) error {
+			n, e := w.Write(raw[:])
+			if e == nil && n != len(raw) {
+				e = io.ErrShortWrite
+			}
+			return e
+		})
+	})
+	if !published {
+		return "", err
+	}
+	// On uncertain directory durability, retain the exact location for
+	// readback. Never regenerate or replace an existing key.
+	return filepath.Join(directory, SSHCredentialKeyMember), err
+}
+
+func LoadSSHCredentialKey(file string) (SSHCredentialKey, error) {
 	if !filepath.IsAbs(file) {
-		return key, fail()
+		return SSHCredentialKey{}, invalidSSHCredentialKey()
 	}
 	f, err := os.OpenFile(file, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return key, diagnostic.Wrap("deployment.ssh.credential_key_open", err)
+		return SSHCredentialKey{}, diagnostic.Wrap("deployment.ssh.credential_key_open", err)
 	}
 	defer f.Close()
+	var raw [32]byte
+	defer clear(raw[:])
+	if err := readSSHCredentialKey(f, &raw); err != nil {
+		return SSHCredentialKey{}, err
+	}
+	return sshCredentialCipher(&raw)
+}
+
+func invalidSSHCredentialKey() error {
+	return sshFailure("credential_key", "configuration", "select a protected regular 32-byte SSH credential key file")
+}
+
+func readSSHCredentialKey(f *os.File, raw *[32]byte) error {
 	st, err := f.Stat()
 	if err != nil {
-		return key, diagnostic.Wrap("deployment.ssh.credential_key_stat", err)
+		return diagnostic.Wrap("deployment.ssh.credential_key_stat", err)
 	}
 	native, ok := st.Sys().(*syscall.Stat_t)
 	if !ok || !st.Mode().IsRegular() || st.Mode().Perm()&0077 != 0 || native.Nlink != 1 ||
 		(native.Uid != uint32(os.Geteuid()) && native.Uid != 0) || st.Size() != 32 {
-		return key, fail()
+		return invalidSSHCredentialKey()
 	}
-	var raw [32]byte
-	defer clear(raw[:])
+	if _, err = f.Seek(0, io.SeekStart); err != nil {
+		return invalidSSHCredentialKey()
+	}
 	if _, err = io.ReadFull(f, raw[:]); err != nil {
-		return key, fail()
+		return invalidSSHCredentialKey()
 	}
 	var extra [1]byte
 	if _, err = f.Read(extra[:]); !errors.Is(err, io.EOF) {
-		return key, fail()
+		return invalidSSHCredentialKey()
 	}
+	return nil
+}
+
+func sshCredentialCipher(raw *[32]byte) (SSHCredentialKey, error) {
+	var key SSHCredentialKey
 	block, err := aes.NewCipher(raw[:])
 	if err != nil {
-		return key, fail()
+		return key, invalidSSHCredentialKey()
 	}
 	key.aead, err = cipher.NewGCMWithRandomNonce(block)
 	return key, diagnostic.Wrap("deployment.ssh.credential_key_cipher", err)

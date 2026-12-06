@@ -118,6 +118,10 @@ func (s *Store) createRecoveryBundleWithReceipt(ctx context.Context, destination
 		}
 		metadata.OmittedTelemetryObservations = &omitted
 	}
+	material.References, err = sshRecoveryReferences(ctx, tx, material.References)
+	if err != nil {
+		return recovery.ArchiveReceipt{}, err
+	}
 	metadata.Dependencies, err = recoveryDependencies(ctx, tx, user, role, profile)
 	if err != nil {
 		return recovery.ArchiveReceipt{}, err

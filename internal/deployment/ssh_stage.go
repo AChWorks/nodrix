@@ -1,0 +1,286 @@
+package deployment
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"syscall"
+
+	"github.com/AChWorks/nodrix/internal/artifact"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/pkg/sftp"
+	"golang.org/x/crypto/ssh"
+)
+
+// SSHStageSelection describes a caller-owned bootstrap directory under an
+// independently selected trusted remote parent. Member identity comes from
+// S2 (or an explicitly verified local selection), never the remote server.
+// An incomplete directory is not an executable installation receipt.
+type SSHStageSelection struct {
+	Directory string    `json:"directory"`
+	Selection Selection `json:"selection"`
+}
+
+type SSHStageResult struct {
+	Directory string `json:"directory"`
+	Verified  bool   `json:"verified"`
+	Reused    bool   `json:"reused"`
+	// File sync support does not establish remote directory durability.
+	FilesSynced bool `json:"files_synced"`
+}
+
+func (s SSHStageSelection) validate() error {
+	if !remotePath(s.Directory) || s.Directory == "/" {
+		return sshFailure("stage_selection", "validation", "select an absolute non-root remote bootstrap directory")
+	}
+	return s.Selection.validate()
+}
+
+func sshStageError(stage, class, detail string, err error) error {
+	// Remote paths, errors and server-controlled messages can contain
+	// sensitive material. Preserve the cause without exposing its text.
+	if err == nil {
+		err = errors.New(detail)
+	}
+	return diagnostic.WithDetail("deployment.ssh.stage."+stage, class, detail, err)
+}
+
+func withSFTP(ctx context.Context, client *ssh.Client, fn func(*sftp.Client) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	c, err := sftp.NewClient(client)
+	if err != nil {
+		return sshStageError("subsystem", "unavailable", "selected SSH endpoint did not establish SFTP; manual staging remains available", err)
+	}
+	defer c.Close()
+	return fn(c)
+}
+
+func remotePrivate(info os.FileInfo, directory bool, uid uint32) bool {
+	stat, ok := info.Sys().(*sftp.FileStat)
+	return ok && stat.UID == uid && info.Mode().Perm()&0077 == 0 &&
+		(directory && info.IsDir() || !directory && info.Mode().IsRegular())
+}
+
+func inspectSSHStage(ctx context.Context, c *sftp.Client, selected SSHStageSelection) error {
+	parent, err := c.Lstat(path.Dir(selected.Directory))
+	if err != nil || !parent.IsDir() || parent.Mode().Perm()&0022 != 0 {
+		return sshStageError("parent", "configuration", "select an existing protected remote parent directory", err)
+	}
+	dir, err := c.Lstat(selected.Directory)
+	if err != nil {
+		return sshStageError("directory", "observation", "cannot inspect selected remote stage", err)
+	}
+	attrs, ok := dir.Sys().(*sftp.FileStat)
+	if !ok || !remotePrivate(dir, true, attrs.UID) {
+		return sshFailure("stage_directory", "integrity", "remote stage is not a private directory")
+	}
+	entries, err := c.ReadDir(selected.Directory)
+	if err != nil {
+		return sshStageError("inventory", "observation", "cannot inspect remote member inventory", err)
+	}
+	if len(entries) != len(selected.Selection.Members) {
+		return sshFailure("stage_inventory", "conflict", "remote stage incomplete or differs; retain it for reconciliation and select a fresh directory if needed")
+	}
+	for _, m := range selected.Selection.Members {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		name := path.Join(selected.Directory, m.Name)
+		info, err := c.Lstat(name)
+		if err != nil {
+			return sshStageError("member", "observation", "cannot inspect selected remote member", err)
+		}
+		mode := os.FileMode(0600)
+		if m.Executable {
+			mode = 0700
+		}
+		if !remotePrivate(info, false, attrs.UID) || info.Mode().Perm() != mode || info.Size() != m.Bytes {
+			return sshFailure("stage_member", "integrity", "remote member identity or private mode differs")
+		}
+		f, err := c.Open(name)
+		if err != nil {
+			return sshStageError("readback", "observation", "cannot read selected remote member", err)
+		}
+		actual, err := artifact.Hash(ctx, io.LimitReader(f, m.Bytes))
+		if err == nil {
+			var extra [1]byte
+			n, e := io.ReadFull(f, extra[:])
+			if n != 0 || !errors.Is(e, io.EOF) {
+				err = errors.New("remote member contains trailing or unreadable bytes")
+			}
+		}
+		err = errors.Join(err, f.Close())
+		if err != nil || actual != m.Identity {
+			return sshStageError("readback", "integrity", "remote member bytes could not be verified against selection", err)
+		}
+		after, err := c.Lstat(name)
+		if err != nil || !remotePrivate(after, false, attrs.UID) || after.Size() != info.Size() ||
+			after.Mode() != info.Mode() || !after.ModTime().Equal(info.ModTime()) {
+			return sshStageError("member_changed", "conflict", "remote stage member changed during inspection", err)
+		}
+	}
+	after, err := c.Lstat(selected.Directory)
+	if err != nil || !remotePrivate(after, true, attrs.UID) || after.Mode() != dir.Mode() || !after.ModTime().Equal(dir.ModTime()) {
+		return sshStageError("directory_changed", "conflict", "remote stage directory changed during inspection", err)
+	}
+	return ctx.Err()
+}
+
+// InspectSSHStage supports explicit reconciliation after disconnect. It
+// never changes a remote file or grants activation authority.
+func InspectSSHStage(ctx context.Context, access SSHAccess, selected SSHStageSelection) error {
+	if err := selected.validate(); err != nil {
+		return err
+	}
+	return withSSH(ctx, access, func(client *ssh.Client) error {
+		return withSFTP(ctx, client, func(c *sftp.Client) error {
+			return inspectSSHStage(ctx, c, selected)
+		})
+	})
+}
+
+// StageSSH transfers a previously verified local S2 stage. The new
+// directory is exclusively created, protected before uploading any bytes,
+// and never reused for writes. Each file is exclusive, with exact readback
+// before the caller can consume the stage. Existing complete exact bytes
+// can be reused; partial/foreign state is never overwritten or deleted.
+// The selected account and remote parent must be trusted and stable;
+// SFTP readback cannot defend against a malicious authenticated server.
+func StageSSH(ctx context.Context, access SSHAccess, local string, selected SSHStageSelection) (result SSHStageResult, err error) {
+	result.Directory = selected.Directory
+	if err = selected.validate(); err != nil {
+		return
+	}
+	if err = InspectStage(ctx, local, selected.Selection); err != nil {
+		return
+	}
+	root, err := os.OpenRoot(local)
+	if err != nil {
+		return result, err
+	}
+	defer root.Close()
+	err = withSSH(ctx, access, func(client *ssh.Client) error {
+		return withSFTP(ctx, client, func(c *sftp.Client) error {
+			// A parent with other-user write access could replace our
+			// private child. Do not create files there.
+			parent, e := c.Lstat(path.Dir(selected.Directory))
+			if e != nil || !parent.IsDir() || parent.Mode().Perm()&0022 != 0 {
+				return sshStageError("parent", "configuration", "select an existing protected remote parent directory", e)
+			}
+			if _, e = c.Lstat(selected.Directory); e == nil {
+				if e = inspectSSHStage(ctx, c, selected); e != nil {
+					return e
+				}
+				result.Verified, result.Reused = true, true
+				return nil
+			} else if !errors.Is(e, os.ErrNotExist) {
+				return sshStageError("directory", "observation", "cannot establish remote destination state", e)
+			}
+			if e = c.Mkdir(selected.Directory); e != nil {
+				return sshStageError("create", "outcome_unknown", "remote directory creation unconfirmed; inspect before retrying", e)
+			}
+			if e = c.Chmod(selected.Directory, 0700); e != nil {
+				return sshStageError("protect", "outcome_unknown", "remote directory protection unconfirmed; no member transfer started", e)
+			}
+			dir, e := c.Lstat(selected.Directory)
+			if e != nil || !dir.IsDir() || dir.Mode().Perm() != 0700 {
+				return sshStageError("protect", "integrity", "remote directory is not protected; no member transfer started", e)
+			}
+			_, syncSupported := c.HasExtension("fsync@openssh.com")
+			for _, m := range selected.Selection.Members {
+				if e = transferSSHMember(ctx, c, root, selected.Directory, m, syncSupported); e != nil {
+					return e
+				}
+			}
+			if e = inspectSSHStage(ctx, c, selected); e != nil {
+				return e
+			}
+			result.Verified, result.FilesSynced = true, syncSupported
+			return nil
+		})
+	})
+	return
+}
+
+func transferSSHMember(ctx context.Context, c *sftp.Client, root *os.Root, dir string, m Member, syncSupported bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	source, err := root.OpenFile(filepath.FromSlash(m.Name), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return diagnostic.Wrap("deployment.ssh.stage.local_source", err)
+	}
+	defer source.Close()
+	info, err := source.Stat()
+	if err != nil || !privateOwned(info, false) || info.Size() != m.Bytes {
+		return sshStageError("local_source", "integrity", "selected local member no longer matches private stage", err)
+	}
+	f, err := c.OpenFile(path.Join(dir, m.Name), os.O_WRONLY|os.O_CREATE|os.O_EXCL)
+	if err != nil {
+		return sshStageError("create_member", "outcome_unknown", "remote member creation unconfirmed; inspect before retrying", err)
+	}
+	mode := os.FileMode(0600)
+	if m.Executable {
+		mode = 0700
+	}
+	err = f.Chmod(mode)
+	if err == nil {
+		var actual artifact.Identity
+		actual, err = artifact.Copy(ctx, f, io.LimitReader(source, m.Bytes))
+		if err == nil && actual != m.Identity {
+			err = errors.New("selected local member bytes changed")
+		}
+		if err == nil {
+			var extra [1]byte
+			n, e := io.ReadFull(source, extra[:])
+			if n != 0 || !errors.Is(e, io.EOF) {
+				err = errors.New("selected local member has trailing or unreadable bytes")
+			}
+		}
+	}
+	if err == nil && syncSupported {
+		err = f.Sync()
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		return sshStageError("transfer", "outcome_unknown", "remote transfer incomplete or unconfirmed; inspect exact stage, never overwrite partial bytes", err)
+	}
+	return nil
+}
+
+// RunStagedSSHLifecycle consumes only an exact executable and non-executable
+// plan from the selected verified stage. Readback and the typed native
+// action use the same authenticated SSH connection; no credential forwarding
+// or new effect authority is introduced. The selected remote account remains
+// responsible for protecting the stage against concurrent external changes.
+func RunStagedSSHLifecycle(ctx context.Context, access SSHAccess, stage SSHStageSelection, executable, plan string, action SSHLifecycleAction, out io.Writer) error {
+	if err := stage.validate(); err != nil {
+		return err
+	}
+	var haveExe, havePlan bool
+	for _, m := range stage.Selection.Members {
+		if m.Name == executable && m.Executable {
+			haveExe = true
+		}
+		if m.Name == plan && !m.Executable {
+			havePlan = true
+		}
+	}
+	if !haveExe || !havePlan {
+		return sshFailure("stage_selection", "validation", "select the exact staged executable and protected plan members")
+	}
+	command, err := lifecycleCommand(SSHLifecycleSelection{Executable: path.Join(stage.Directory, executable), Plan: path.Join(stage.Directory, plan)}, action, out)
+	if err != nil {
+		return err
+	}
+	return withSSH(ctx, access, func(client *ssh.Client) error {
+		if err := withSFTP(ctx, client, func(c *sftp.Client) error { return inspectSSHStage(ctx, c, stage) }); err != nil {
+			return err
+		}
+		return runSSHBootstrapSession(ctx, client, command, out)
+	})
+}

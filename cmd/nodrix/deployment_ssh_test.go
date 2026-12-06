@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -23,6 +24,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/deployment"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
+	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -60,15 +62,49 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 	if f.input.Artifact.SHA256 != os.Getenv("NODRIX_TEST_SSH_CANDIDATE_SHA256") {
 		t.Fatal("unexpected exact binary identity")
 	}
-	f.write(f.artifactSource, payload, 0700)
+	// The remote stage begins absent. The exact candidate, plan, unit
+	// source and protected non-enrollment configuration all cross SFTP.
+	remoteDir := filepath.Join(f.dir, "remote-stage")
+	remoteBinary := filepath.Join(remoteDir, "nodrix")
+	installPlan := filepath.Join(remoteDir, "install-plan.json")
+	enrollPlan := filepath.Join(f.dir, "enrollment.json")
+	originalConfig := f.config
+	f.config = filepath.Join(remoteDir, "agent.json")
+	f.rawUnit = bytes.ReplaceAll(f.rawUnit, []byte(originalConfig), []byte(f.config))
+	f.write(f.unitSource, f.rawUnit, 0600)
+	f.input.Unit.Fragment.Identity = installIdentity(f.rawUnit)
+	f.input.UnitSource = filepath.Join(remoteDir, "unit.source")
+	f.input.Source = remoteBinary
+	f.input.Activation.Binding.Config = f.config
+	busctl := f.input.Activation.Binding.Busctl
+	rawBusctl, e := os.ReadFile(busctl)
+	if e != nil {
+		t.Fatal(e)
+	}
+	f.write(busctl, bytes.ReplaceAll(rawBusctl, []byte(originalConfig), []byte(f.config)), 0700)
 	f.input.RetainWorkerPlan = true
-	installPlan := filepath.Join(f.dir, "install plan.json")
 	input, e := json.Marshal(f.input)
 	if e != nil {
 		t.Fatal(e)
 	}
-	f.write(installPlan, input, 0600)
-	enrollPlan := filepath.Join(f.dir, "enrollment.json")
+	localPlan := filepath.Join(f.dir, "selected-plan.json")
+	f.write(localPlan, input, 0600)
+	stage := deployment.SSHStageSelection{Directory: remoteDir, Selection: deployment.Selection{
+		Component: "nodrix", Version: "fixture-exact",
+		Members: []deployment.Member{
+			{Name: "nodrix", Identity: f.input.Artifact, Executable: true},
+			{Name: "agent.json", Identity: installIdentity(f.rawConfig)},
+			{Name: "unit.source", Identity: installIdentity(f.rawUnit)},
+			{Name: "install-plan.json", Identity: installIdentity(input)},
+		},
+	}}
+	localStage := filepath.Join(f.dir, "local-stage")
+	if _, e = deployment.Stage(ctx, localStage, stage.Selection, map[string]string{
+		"nodrix": binary, "agent.json": originalConfig, "unit.source": f.unitSource, "install-plan.json": localPlan,
+	}); e != nil {
+		t.Fatal(e)
+	}
+	f.absent(remoteDir)
 
 	_, priv, e := ed25519.GenerateKey(rand.Reader)
 	if e != nil {
@@ -78,7 +114,11 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	password := "private-ssh-flow-fixture"
+	var passwordBytes [32]byte
+	if _, e = rand.Read(passwordBytes[:]); e != nil {
+		t.Fatal(e)
+	}
+	password := hex.EncodeToString(passwordBytes[:])
 	sc := &ssh.ServerConfig{PasswordCallback: func(c ssh.ConnMetadata, p []byte) (*ssh.Permissions, error) {
 		if c.User() == "fixture" && string(p) == password {
 			return nil, nil
@@ -95,10 +135,10 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 	literal := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
 	commands := map[string][]string{}
 	for _, v := range []struct{ action, path string }{{"install-preview", installPlan}, {"install-prepare", installPlan}, {"enrollment-prepare", enrollPlan}} {
-		commands["exec "+literal(binary)+" deployment-local -action "+v.action+" -plan "+literal(v.path)] = []string{"deployment-local", "-action", v.action, "-plan", v.path}
+		commands["exec "+literal(remoteBinary)+" deployment-local -action "+v.action+" -plan "+literal(v.path)] = []string{"deployment-local", "-action", v.action, "-plan", v.path}
 	}
 	for _, flag := range []string{"-prepared", "-status"} {
-		commands["exec "+literal(binary)+" deployment-worker -store "+literal(f.input.Store)+" "+flag+" 'first-install'"] = []string{"deployment-worker", "-store", f.input.Store, flag, "first-install"}
+		commands["exec "+literal(remoteBinary)+" deployment-worker -store "+literal(f.input.Store)+" "+flag+" 'first-install'"] = []string{"deployment-worker", "-store", f.input.Store, flag, "first-install"}
 	}
 	go func() {
 		for {
@@ -126,6 +166,22 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 					func() {
 						defer channel.Close()
 						for req := range reqs {
+							if req.Type == "subsystem" {
+								var subsystem struct{ Name string }
+								if ssh.Unmarshal(req.Payload, &subsystem) != nil || subsystem.Name != "sftp" {
+									req.Reply(false, nil)
+									return
+								}
+								// Private loopback test endpoint with per-invocation
+								// random authentication; no externally accessible server.
+								req.Reply(true, nil)
+								sftpServer, err := sftp.NewServer(channel)
+								if err == nil {
+									defer sftpServer.Close()
+									_ = sftpServer.Serve()
+								}
+								return
+							}
 							var x struct{ Command string }
 							if req.Type != "exec" || ssh.Unmarshal(req.Payload, &x) != nil {
 								req.Reply(false, nil)
@@ -137,7 +193,7 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 								return
 							}
 							req.Reply(true, nil)
-							cmd := exec.CommandContext(ctx, binary, args...)
+							cmd := exec.CommandContext(ctx, remoteBinary, args...)
 							cmd.Stdout, cmd.Stderr = channel, channel.Stderr()
 							code := uint32(0)
 							if err := cmd.Run(); err != nil {
@@ -156,12 +212,10 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 			}()
 		}
 	}()
-	keyPath := filepath.Join(f.dir, "credential-key")
-	keyBytes := make([]byte, 32)
-	if _, e = rand.Read(keyBytes); e != nil {
+	keyPath, e := deployment.ProvisionSSHCredentialKey(ctx, filepath.Join(f.dir, "credential-key"))
+	if e != nil {
 		t.Fatal(e)
 	}
-	f.write(keyPath, keyBytes, 0600)
 	key, e := deployment.LoadSSHCredentialKey(keyPath)
 	if e != nil {
 		t.Fatal(e)
@@ -189,15 +243,30 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	login, e := s.LoadSSHCredential(ctx, key, selected)
+	login, e := s.ResolveSSHBootstrapLogin(ctx, key, peer, &selected, nil)
 	if e != nil {
 		t.Fatal(e)
 	}
 	access := deployment.SSHAccess{Target: login}
+	result, e := deployment.StageSSH(ctx, access, localStage, stage)
+	if e != nil || !result.Verified || result.Reused {
+		t.Fatal("exact remote SFTP transfer", e)
+	}
+	operationOnly, e := s.ResolveSSHBootstrapLogin(ctx, key, peer, nil, &auth)
+	if e != nil {
+		t.Fatal(e)
+	}
+	reused, e := deployment.StageSSH(ctx, deployment.SSHAccess{Target: operationOnly}, localStage, stage)
+	if e != nil || !reused.Verified || !reused.Reused {
+		t.Fatal("exact stage reconciliation with operation-only credential", e)
+	}
+	if _, e = s.ResolveSSHBootstrapLogin(ctx, key, peer, &selected, &auth); e == nil {
+		t.Fatal("ambiguous credential selection")
+	}
 	run := func(action deployment.SSHLifecycleAction, path string, out any) error {
 		t.Helper()
 		var data bytes.Buffer
-		err := deployment.RunSSHLifecycle(ctx, access, deployment.SSHLifecycleSelection{Executable: binary, Plan: path}, action, &data)
+		err := deployment.RunStagedSSHLifecycle(ctx, access, stage, "nodrix", filepath.Base(path), action, &data)
 		if bytes.Contains(data.Bytes(), []byte(password)) {
 			t.Fatal("SSH password exposed")
 		}
@@ -220,13 +289,13 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 	}
 	var observed deployment.WorkerSubmission
 	var data bytes.Buffer
-	if e = deployment.ObserveSSHWorker(ctx, access, binary, f.input.Store, "first-install", true, &data); e != nil {
+	if e = deployment.ObserveSSHWorker(ctx, access, remoteBinary, f.input.Store, "first-install", true, &data); e != nil {
 		t.Fatal(e)
 	}
 	if e = decodeConfig(bytes.NewReader(data.Bytes()), &observed); e != nil || observed.State != "plan_retained" || observed.Plan != prepared.Worker.Plan || observed.Worker != prepared.Worker.Worker {
 		t.Fatal("remote retained plan readback", e)
 	}
-	if e = deployment.ObserveSSHWorker(ctx, access, binary, f.input.Store, "first-install", false, io.Discard); e == nil {
+	if e = deployment.ObserveSSHWorker(ctx, access, remoteBinary, f.input.Store, "first-install", false, io.Discard); e == nil {
 		t.Fatal("unsubmitted activation observed as success")
 	}
 	reloads, e := os.ReadFile(f.reloadLog)
@@ -261,16 +330,17 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	f.write(f.config, raw, 0600)
+	enrollConfig := filepath.Join(f.dir, "node-local-enrollment.json")
+	f.write(enrollConfig, raw, 0600)
 	expiry := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
-	p := localLifecyclePlan{Binding: &deployment.SystemdBinding{Role: deployment.AgentRole, Config: f.config, UID: uint32(os.Geteuid()), GID: uint32(os.Getegid())}, RegistrationExpiresAt: expiry}
+	p := localLifecyclePlan{Binding: &deployment.SystemdBinding{Role: deployment.AgentRole, Config: enrollConfig, UID: uint32(os.Geteuid()), GID: uint32(os.Getegid())}, RegistrationExpiresAt: expiry}
 	input, e = json.Marshal(p)
 	if e != nil {
 		t.Fatal(e)
 	}
 	f.write(enrollPlan, input, 0600)
 	data.Reset()
-	if e = deployment.RunSSHLifecycle(ctx, access, deployment.SSHLifecycleSelection{Executable: binary, Plan: enrollPlan}, deployment.SSHEnrollmentPrepare, &data); e != nil {
+	if e = deployment.RunSSHLifecycle(ctx, access, deployment.SSHLifecycleSelection{Executable: remoteBinary, Plan: enrollPlan}, deployment.SSHEnrollmentPrepare, &data); e != nil {
 		t.Fatal(e)
 	}
 	if bytes.Contains(data.Bytes(), []byte(secret)) || bytes.Contains(data.Bytes(), []byte("PRIVATE KEY")) || bytes.Contains(data.Bytes(), []byte(f.dir)) {
@@ -283,5 +353,47 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 		t.Fatal("wrong remote registration", e)
 	}
 	f.absent(filepath.Join(f.dir, "journal"), filepath.Join(f.dir, "agent.sock"))
-	t.Log("NATIVE_SSH_BOOTSTRAP_CANDIDATE_PASS exact binary bytes=" + strconv.FormatInt(f.input.Artifact.Bytes, 10) + " saved credential reopen, native preview/prepare/replay, worker readback, node-local enrollment digest; manager fixture only")
+	// A partial or conflicting directory is never completed by writing
+	// over unverified remote state. No mutation is admitted on same-size
+	// digest drift, unexpected modes or extra members.
+	partial := stage
+	partial.Directory = filepath.Join(f.dir, "partial-stage")
+	if e = os.Mkdir(partial.Directory, 0700); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = deployment.StageSSH(ctx, access, localStage, partial); e == nil {
+		t.Fatal("incomplete remote stage accepted")
+	}
+	entries, e := os.ReadDir(partial.Directory)
+	if e != nil || len(entries) != 0 {
+		t.Fatal("partial stage overwritten", e)
+	}
+	drift := append([]byte(nil), input...)
+	drift[0] ^= 1
+	f.write(installPlan, drift, 0600)
+	if e = run(deployment.SSHInstallPrepare, installPlan, &again); e == nil {
+		t.Fatal("same-length digest drift admitted")
+	}
+	if _, e = deployment.StageSSH(ctx, access, localStage, stage); e == nil {
+		t.Fatal("changed remote stage overwritten")
+	}
+	actual, e := os.ReadFile(installPlan)
+	if e != nil || !bytes.Equal(actual, drift) {
+		t.Fatal("conflicting remote plan changed", e)
+	}
+	f.write(installPlan, input, 0600)
+	if e = os.Chmod(installPlan, 0644); e != nil {
+		t.Fatal(e)
+	}
+	if e = deployment.InspectSSHStage(ctx, access, stage); e == nil {
+		t.Fatal("unprotected plan accepted")
+	}
+	if e = os.Chmod(installPlan, 0600); e != nil {
+		t.Fatal(e)
+	}
+	f.write(filepath.Join(remoteDir, "unexpected"), []byte("foreign"), 0600)
+	if e = deployment.InspectSSHStage(ctx, access, stage); e == nil {
+		t.Fatal("foreign stage member accepted")
+	}
+	t.Log("NATIVE_SSH_BOOTSTRAP_CANDIDATE_PASS exact binary bytes=" + strconv.FormatInt(f.input.Artifact.Bytes, 10) + " exact SFTP transfer/reconciliation, saved and operation-only selection, native preview/prepare/replay, drift refusal, worker readback, node-local enrollment digest; manager fixture only")
 }

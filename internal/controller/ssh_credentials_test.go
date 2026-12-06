@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/AChWorks/nodrix/internal/deployment"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/recovery"
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/crypto/ssh"
 )
@@ -49,13 +51,21 @@ func TestNativeSSHCredentialLifecycle(t *testing.T) {
 			t.Fatal("fixture database not empty")
 		}
 	}
-	keyPath := filepath.Join(t.TempDir(), "key")
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
+	keyDir := filepath.Join(t.TempDir(), "key")
+	keyPath, err := deployment.ProvisionSSHCredentialKey(ctx, keyDir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(keyPath, raw, 0600); err != nil {
-		t.Fatal(err)
+	raw, err := os.ReadFile(keyPath)
+	if err != nil || len(raw) != 32 {
+		t.Fatal("protected key provisioning", err)
+	}
+	if _, err = deployment.ProvisionSSHCredentialKey(ctx, keyDir); err == nil {
+		t.Fatal("key provisioning overwrote existing generation")
+	}
+	after, err := os.ReadFile(keyPath)
+	if err != nil || !bytes.Equal(raw, after) {
+		t.Fatal("key generation changed")
 	}
 	key, err := deployment.LoadSSHCredentialKey(keyPath)
 	if err != nil {
@@ -205,28 +215,84 @@ func TestNativeSSHCredentialLifecycle(t *testing.T) {
 			t.Fatal("secret serialized")
 		}
 	}
-	// Native PostgreSQL dump/restore uses exactly the ordinary data model;
-	// the separate encryption key is not a database member. No password
-	// is used in this dedicated socket fixture.
+	// The real product backup owns the exported snapshot, its native
+	// database dump and the exact external key requirement. Restore
+	// through the existing verified native recovery path.
 	dir := t.TempDir()
-	dump := filepath.Join(dir, "fixture.dump")
-	commands := [][]string{{"pg_dump", "--format=custom", "--file", dump, "--dbname", source}, {"pg_restore", "--exit-on-error", "--single-transaction", "--dbname", dest, dump}}
-	for _, argv := range commands {
-		if e := exec.CommandContext(ctx, argv[0], argv[1:]...).Run(); e != nil {
-			t.Fatal("native dump/restore failed", argv[0], e)
-		}
+	archive := filepath.Join(dir, "source.zip")
+	material := catalogFixtureMaterial(t, "ssh-fixture")
+	manifest, err := s.CreateRecoveryBundle(ctx, archive, material, BackupOptions{})
+	if err != nil {
+		t.Fatal("product backup failed", err)
 	}
+	verified, privateMaterial, err := recovery.InspectMaterial(ctx, archive)
+	if err != nil || !reflect.DeepEqual(manifest, verified) || len(privateMaterial.References) != 2 ||
+		privateMaterial.References[0] != material.References[0] ||
+		privateMaterial.References[1].Scope != recovery.ReferenceSSHCredentialKey {
+		t.Fatal("snapshot key reference missing", err)
+	}
+	stage := filepath.Join(dir, "native-stage")
+	if _, err = recovery.Stage(ctx, archive, stage, nil); err != nil {
+		t.Fatal(err)
+	}
+	dump := filepath.Join(stage, recovery.DatabaseMember)
 	plain, err := exec.CommandContext(ctx, "pg_restore", "--data-only", "--table", "ssh_bootstrap_credentials", "--file=-", dump).Output()
 	if err != nil || !bytes.Contains(plain, []byte("ssh_bootstrap_credentials")) || bytes.Contains(plain, []byte("fixture-secret-pg-dump")) || bytes.Contains(plain, []byte("PRIVATE KEY")) {
 		t.Fatal("dump data exposure", err)
+	}
+	for _, component := range manifest.Components {
+		data, e := os.ReadFile(filepath.Join(stage, component.Name))
+		if e != nil || bytes.Contains(data, raw) {
+			t.Fatal("SSH key included in ordinary archive", e)
+		}
+	}
+	target, err := pgx.ParseConfig(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := PreviewRecoveryTarget(ctx, archive, target)
+	if err != nil {
+		t.Fatal("native restore preview", err)
+	}
+	restored, err := RestoreRecoveryDatabase(ctx, archive, RestoreDatabaseInput{Expected: preview, Target: target, ScratchParent: dir})
+	if err != nil || restored.State != RestoreIdentityVerified {
+		t.Fatal("native product restore failed", restored.State, err)
 	}
 	restore, err := Open(ctx, dest, "ssh-fixture")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer restore.Close()
+	wrongStage := filepath.Join(dir, "wrong-material")
+	if _, err = recovery.StageExternalMaterial(ctx, archive, wrongStage, manifest, []recovery.LocalReferenceSelection{{Index: 1, Path: wrongPath}}); err != nil {
+		t.Fatal(err)
+	}
+	destination := filepath.Join(dir, "recovered-key")
+	if _, _, err = restore.RecoverSSHCredentialKey(ctx, wrongStage, manifest, 1, destination); err == nil || diagnostic.Describe(err).Class != "integrity" {
+		t.Fatal("wrong recovered key accepted", err)
+	}
+	if _, err = os.Lstat(destination); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("wrong key published")
+	}
+	materialStage := filepath.Join(dir, "correct-material")
+	if _, err = recovery.StageExternalMaterial(ctx, archive, materialStage, manifest, []recovery.LocalReferenceSelection{
+		{Index: 0, Path: keyPath}, {Index: 1, Path: keyPath},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = restore.RecoverSSHCredentialKey(ctx, materialStage, manifest, 0, destination); err == nil {
+		t.Fatal("wrong declared scope accepted")
+	}
+	restoredKeyPath, count, err := restore.RecoverSSHCredentialKey(ctx, materialStage, manifest, 1, destination)
+	if err != nil || count != 2 {
+		t.Fatal("selected key recovery failed", count, err)
+	}
+	recoveredKey, err := deployment.LoadSSHCredentialKey(restoredKeyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, v := range []SSHCredentialSelection{current, passwordRecord} {
-		if _, err = restore.LoadSSHCredential(ctx, reopened, v); err != nil {
+		if _, err = restore.LoadSSHCredential(ctx, recoveredKey, v); err != nil {
 			t.Fatal("selected recovery key failed", err)
 		}
 		if _, err = restore.LoadSSHCredential(ctx, wrong, v); err == nil || diagnostic.Describe(err).Class != "integrity" {
@@ -250,5 +316,5 @@ func TestNativeSSHCredentialLifecycle(t *testing.T) {
 	if _, err = staleStore.SaveSSHCredential(ctx, key, "stale", "", peer, auth); !errors.Is(err, ErrDenied) {
 		t.Fatal("stale writer credential mutation", err)
 	}
-	t.Log("NATIVE_SSH_CREDENTIAL_LIFECYCLE_PASS exact revision CAS, ciphertext binding, Store reopen, native dump/restore, deletion and writer fence")
+	t.Log("NATIVE_SSH_CREDENTIAL_LIFECYCLE_PASS exact revision CAS, ciphertext binding, Store reopen, native product ZIP snapshot and restore, separate key recovery and verification, deletion and writer fence")
 }
