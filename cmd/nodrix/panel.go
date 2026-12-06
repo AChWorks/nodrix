@@ -125,6 +125,9 @@ func newPanelTemplate() (*template.Template, error) {
 	funcs := template.FuncMap{
 		"pathOfferedBytes": pathOfferedBytes,
 		"pathComparisons":  pathComparisons,
+		"serviceAttachURL": serviceAttachURL,
+		"serviceEditURL":   serviceEditURL,
+		"selectionJSON":    selectionJSON,
 		"dict": func(values ...any) map[string]any {
 			m := map[string]any{}
 			for i := 0; i+1 < len(values); i += 2 {
@@ -188,7 +191,7 @@ func newPanelTemplate() (*template.Template, error) {
 			return a.Intent.Multipart.Set.Count()
 		},
 	}
-	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/operations.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html", "panel_assets/access.html")
+	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/operations.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html", "panel_assets/access.html", "panel_assets/catalog.html")
 }
 
 func newPanel(ctx context.Context, c panelConfig, b *backupManager, target string) (http.Handler, error) {

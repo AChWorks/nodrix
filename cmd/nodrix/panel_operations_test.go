@@ -55,7 +55,7 @@ func TestOperationalTemplateStates(t *testing.T) {
 	n := protocol.NodeInventory{Node: "fixture-node", Enrolled: true, LastSeen: &now, ConfiguredAdapters: []string{"stl", "address"}}
 	c := protocol.Command{ID: "fixture-op", Node: n.Node, Action: "ensure", Resource: protocol.Resource{Engine: "address", Instance: "one", Address: &protocol.LogicalAddress{IP: "198.18.0.1"}}}
 	for _, lang := range []string{"en", "fa"} {
-		for _, page := range []string{"overview", "nodes", "node", "capabilities", "register", "connectivity", "monitoring", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "path_runs", "path_new", "path_detail"} {
+		for _, page := range []string{"overview", "nodes", "node", "capabilities", "register", "connectivity", "monitoring", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "path_runs", "path_new", "path_detail", "services", "service_edit"} {
 			v := panelPage{Lang: lang, Dir: "ltr", Page: page, CSRF: "fixture-csrf", Ops: &panelOperations{ReadComplete: true, Form: map[string]string{"node": n.Node, "action": "ensure"}, Engine: "address", Node: &n}}
 			if lang == "fa" {
 				v.Dir = "rtl"
@@ -63,6 +63,11 @@ func TestOperationalTemplateStates(t *testing.T) {
 			o := v.Ops
 			o.Overview = &controller.OperationalOverview{AsOf: now, Nodes: []controller.OperationalCount{{State: "enrolled", Count: 1}}, Resources: []controller.OperationalCount{{State: "route", Count: 2}}, Jobs: []controller.OperationalCount{{State: "uncertain", Count: 3}}}
 			o.Nodes = []protocol.NodeInventory{n}
+			o.NodeMetadata = metadataDraft(n)
+			o.Services = []controller.ServiceSummary{{ID: "svc", Name: "Fixture service", Revision: 1}}
+			o.Service = &controller.ServiceView{Record: controller.ServiceRecord{ID: "svc", Revision: 1, ServiceDocument: controller.ServiceDocument{Name: "Fixture service", Endpoints: []controller.ServiceEndpoint{{ID: "entry", Address: "example.test", Protocol: "tcp", Port: 443}}, Bindings: []controller.ServiceBinding{{ServiceBindingSelection: controller.ServiceBindingSelection{Selection: controller.InspectSelection{Node: n.Node, Resource: "address:one", OperationID: c.ID}, Endpoints: []string{"entry"}}}}, Paths: []controller.ServicePathEvidence{{RunID: "run", PlanID: "plan", Revision: 1}}}}, CurrentRevision: 1, Bindings: []controller.ServiceBindingState{{Node: n.Node, Resource: "address:one", State: "retained_match"}}}
+			o.ServiceDraft = retainedServiceDraft(*o.Service)
+
 			o.Resources = []controller.ResourceInventory{{Node: n.Node, Resource: "address:one", CentralDesired: &controller.ResourceSnapshot{Present: true, OperationID: c.ID, At: &now}, ReturnedState: &controller.ResourceSnapshot{Present: false, Fence: 1, OperationID: "returned-op", At: &now}}}
 			o.Jobs = []controller.OperationSummary{{ID: c.ID, Node: n.Node, Resource: "address:one", Action: "ensure", State: "uncertain", CreatedAt: now}}
 			o.Job = &controller.Job{Command: c, State: "rejected", Receipt: &protocol.Receipt{State: "rejected", Detail: "synthetic failure"}}
@@ -306,6 +311,7 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 		t.Fatal("resource inventory semantics")
 	}
 	requirePanelText(t, p.get("/connectivity?node="+node+"&engine=address", 200), "address:fixture-address")
+	testPanelCatalog(t, ctx, p, store, a)
 	// Prepare a different explicit draft before the authority changes.
 	fresh := p.get("/operations/new?node="+node+"&engine=address", 200)
 	freshID := opsValue(t, fresh, "draft_id")

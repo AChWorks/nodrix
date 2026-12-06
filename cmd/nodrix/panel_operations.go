@@ -21,6 +21,12 @@ import (
 )
 
 type panelOperations struct {
+	NodeMetadata                                *nodeMetadataDraft
+	Services                                    []controller.ServiceSummary
+	Service                                     *controller.ServiceView
+	ServiceDraft                                *serviceDraft
+	ServiceAttach                               string
+	ServiceAttachment                           *controller.InspectSelection
 	PathRuns                                    []controller.PathRunSummary
 	PathSchedules                               []panelPathScheduleView
 	PathRun, PathCompare                        *controller.PathRunView
@@ -78,6 +84,10 @@ func (p *panel) operationalRoutes() {
 		{"GET /nodes/{node}", p.operationalNode},
 		{"GET /nodes/{node}/capabilities", p.operationalCapabilities},
 		{"POST /nodes/{node}/revoke", p.operationalRevoke},
+		{"POST /nodes/{node}/metadata", p.operationalNodeMetadata},
+		{"GET /connectivity/services", p.operationalServices},
+		{"GET /connectivity/services/edit", p.operationalServiceEdit},
+		{"POST /connectivity/services/save", p.operationalServiceSave},
 		{"GET /connectivity", p.operationalResources},
 		{"POST /connectivity/inspect", p.operationalInspect},
 		{"GET /monitoring", p.operationalMonitoring},
@@ -124,7 +134,7 @@ func opQuery(r *http.Request, kind string) (controller.BrowseQuery, error) {
 	values, err := url.ParseQuery(r.URL.RawQuery)
 	// Retain decoded attempted filters even on error. Only normalize the
 	// singleton empty optional fields emitted by the HTML search forms.
-	attempted := controller.BrowseQuery{Node: values.Get("node"), Engine: values.Get("engine"), State: values.Get("state"), Search: values.Get("q"), Cursor: values.Get("cursor")}
+	attempted := controller.BrowseQuery{Node: values.Get("node"), Engine: values.Get("engine"), State: values.Get("state"), Search: values.Get("q"), Group: values.Get("group"), Cursor: values.Get("cursor")}
 	if err != nil {
 		return attempted, controller.ErrBrowseQuery
 	}
@@ -135,6 +145,9 @@ func opQuery(r *http.Request, kind string) (controller.BrowseQuery, error) {
 		values.Del("lang")
 	}
 	allowedEmpty := map[string]bool{"q": true}
+	if kind == "nodes" {
+		allowedEmpty["group"] = true
+	}
 	if kind == "resources" {
 		allowedEmpty["node"], allowedEmpty["engine"] = true, true
 	}
@@ -229,6 +242,7 @@ func (p *panel) operationalNode(w http.ResponseWriter, r *http.Request, s panelS
 		return
 	}
 	v.Ops.Node = &x
+	v.Ops.NodeMetadata = metadataDraft(x)
 	p.render(w, r, v, 200)
 }
 func (p *panel) operationalResources(w http.ResponseWriter, r *http.Request, s panelSession) {
@@ -724,7 +738,7 @@ func attemptedBrowseFilters(raw string) string {
 			continue
 		}
 		switch decoded {
-		case "q", "node", "engine", "state", "limit", "cursor":
+		case "q", "node", "engine", "state", "limit", "cursor", "group":
 			fields = append(fields, field)
 		}
 	}

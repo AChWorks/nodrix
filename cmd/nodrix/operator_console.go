@@ -570,8 +570,8 @@ func consoleGroups(role string) []consoleGroup {
 		}
 	}
 	return []consoleGroup{
-		{"Overview and nodes", "نمای کلی و نودها", []string{"overview", "nodes", "node", "capabilities", "guided-registration", "register", "revoke"}},
-		{"Engines, tunnels and services", "انجین‌ها، تانل‌ها و سرویس‌ها", []string{"resources", "authority", "guided-resource", "preview", "submit", "inspect"}},
+		{"Overview and nodes", "نمای کلی و نودها", []string{"overview", "nodes", "node", "capabilities", "guided-registration", "register", "revoke", "node-metadata-save"}},
+		{"Engines, tunnels and services", "انجین‌ها، تانل‌ها و سرویس‌ها", []string{"resources", "authority", "guided-resource", "preview", "submit", "inspect", "services", "service", "service-save"}},
 		{"Operations and jobs", "عملیات و کارها", []string{"jobs", "job", "cancel-measurement", "agent-update", "agent-update-status"}},
 		{"Monitoring and Doctor", "مانیتورینگ و عیب‌یابی", []string{"diagnosis", "frp-registration", "capacity", "streams", "history", "probes", "probe-definitions", "incidents", "alert-configuration", "alert-deliveries", "guided-probe", "probe-definition", "probe-health"}},
 		{"Delegated API / MCP access", "دسترسی واگذارشده API / MCP", []string{"access-list", "access-client", "guided-access", "access-save", "access-revoke"}},

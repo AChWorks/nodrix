@@ -101,7 +101,7 @@ INSERT INTO fixture_unclassified VALUES (convert_to('foreign fixture','UTF8'))`)
 		}
 	}
 	if got.Categories[0].ObservedBytes <= initial.Categories[0].ObservedBytes ||
-		got.Categories[0].ObservedRelations != 3 || got.Categories[1].ObservedRelations != 16 ||
+		got.Categories[0].ObservedRelations != 3 || got.Categories[1].ObservedRelations != 19 ||
 		got.Categories[0].UnobservedRelations != 0 || got.Categories[1].UnobservedRelations != 0 {
 		t.Fatal("native history growth or categories missing", got.Categories)
 	}

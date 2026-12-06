@@ -1,0 +1,83 @@
+package main
+
+import (
+	"context"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/AChWorks/nodrix/internal/controller"
+)
+
+// These tests run in the existing real PostgreSQL + owner HTTP session
+// workspace, not a mocked repository or separate form authority.
+func testPanelCatalog(t *testing.T, ctx context.Context, p *panelTestClient, s *controller.Store, page controller.BrowsePage[controller.ResourceInventory]) {
+	t.Helper()
+	if len(page.Items) != 1 || page.Items[0].CentralDesired == nil {
+		t.Fatal("exact fixture record required")
+	}
+	row := page.Items[0]
+	nodeURL := "/nodes/" + row.Node
+	raw := p.get(nodeURL+"?lang=en", 200)
+	f := url.Values{"expected_revision": {opsValue(t, raw, "expected_revision")}, "writer_generation": {opsValue(t, raw, "writer_generation")}, "group_id": {"edge", "relay"}, "label_key": {"site", "display"}, "label_value": {"North", "<example>"}}
+	_, loc := p.post(nodeURL+"/metadata", f, 303)
+	if loc != nodeURL {
+		t.Fatal("metadata redirect", loc)
+	}
+	p.post(nodeURL+"/metadata", f, 303)
+	raw = p.get(nodeURL, 200)
+	requirePanelText(t, raw, "edge")
+	requirePanelText(t, raw, "&lt;example&gt;")
+	f.Set("group_id", "obsolete")
+	failed, _ := p.post(nodeURL+"/metadata", f, 422)
+	requirePanelText(t, failed, `name="group_id" dir="ltr" value="obsolete"`)
+	localized := switchFixtureView(t, p, failed, "fa", 422)
+	requirePanelText(t, localized, `lang="fa" dir="rtl"`)
+	requirePanelText(t, localized, `name="expected_revision" value="0"`)
+	n, e := s.Inventory(ctx, row.Node)
+	if e != nil || n.Metadata == nil || n.Metadata.Revision != 1 || len(n.Metadata.Groups) != 2 {
+		t.Fatal("stale metadata mutated", e, n.Metadata)
+	}
+	requirePanelText(t, p.get("/nodes?group=edge&lang=en", 200), row.Node)
+	requirePanelText(t, p.get("/nodes?group=obsolete", 200), "No matching records.")
+	// Select an exact native record from Connectivity, then use the same
+	// revisioned service API as CLI and MCP through the ordinary form.
+	attach := serviceAttachURL(row, row.CentralDesired, "central", page.Epoch, page.WriterGeneration)
+	u, e := url.Parse(attach)
+	if e != nil {
+		t.Fatal(e)
+	}
+	requirePanelText(t, p.get(attach, 200), row.Resource)
+	editURL := serviceEditURL("", u.Query().Get("attach"))
+	raw = p.get(editURL, 200)
+	requirePanelText(t, raw, row.Resource)
+	sf := url.Values{"service_id": {"catalog-fixture"}, "service_name": {"Fixture service"}, "expected_revision": {opsValue(t, raw, "expected_revision")}, "writer_generation": {opsValue(t, raw, "writer_generation")}, "endpoint_id": {"entry"}, "endpoint_address": {"example.test"}, "endpoint_protocol": {"tcp"}, "endpoint_port": {"443"}, "binding_selection": {opsValue(t, raw, "binding_selection")}, "binding_endpoints": {"entry"}}
+	_, loc = p.post("/connectivity/services/save", sf, 303)
+	if loc != serviceEditURL("catalog-fixture", "") {
+		t.Fatal("service redirect", loc)
+	}
+	requirePanelText(t, p.get(loc, 200), "Retained record matches")
+	p.post("/connectivity/services/save", sf, 303)
+	raw = p.get(loc, 200)
+	sf.Set("expected_revision", opsValue(t, raw, "expected_revision"))
+	sf.Set("existing", "yes")
+	sf.Set("service_name", "New display")
+	p.post("/connectivity/services/save", sf, 303)
+	sf.Set("service_name", "Stale draft")
+	failed, _ = p.post("/connectivity/services/save", sf, 422)
+	requirePanelText(t, failed, "Stale draft")
+	localized = switchFixtureView(t, p, failed, "fa", 422)
+	requirePanelText(t, localized, `lang="fa" dir="rtl"`)
+	requirePanelText(t, localized, "Stale draft")
+	historical := p.get(loc+"&revision=1&lang=en", 200)
+	requirePanelText(t, historical, "Fixture service")
+	if strings.Contains(string(historical), `action="/connectivity/services/save"`) {
+		t.Fatal("historical revision editable")
+	}
+	got, e := s.ReadService(ctx, "catalog-fixture", 0)
+	if e != nil || got.CurrentRevision != 2 || got.Record.Name != "New display" || len(got.Record.Endpoints) != 1 || got.Record.Endpoints[0].ID != "entry" {
+		t.Fatal("service mutation", e, got)
+	}
+	requirePanelText(t, p.get("/connectivity/services?q=New+display", 200), "catalog-fixture")
+	t.Log("PANEL_CATALOG_PASS native PostgreSQL and owner Web groups, stable endpoint associations, exact retry, revision conflict and EN/FA draft retention")
+}

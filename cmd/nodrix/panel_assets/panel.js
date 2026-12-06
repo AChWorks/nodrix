@@ -57,11 +57,15 @@ for (const button of document.querySelectorAll(add)) {
     list.appendChild(row);
     first?.focus();
   });
+
+}
+for (const list of document.querySelectorAll(listSelector)) {
   list.addEventListener("click", event => {
     const remove = event.target.closest(removeSelector);
-    if (!remove) return;
+    if (!remove || remove.closest(listSelector) !== list) return;
     remove.closest(rowSelector)?.remove();
-    button.focus();
+    const fieldset = list.closest("fieldset");
+    (fieldset?.querySelector(add) || fieldset?.querySelector("a,button,input"))?.focus();
   });
 }
 }
