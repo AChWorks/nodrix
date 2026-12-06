@@ -55,12 +55,16 @@ func (s *Store) ReadSourceObservation(ctx context.Context, q SourceObservationQu
 }
 
 func readSourceObservation[T evidence.TelemetrySample](ctx context.Context, s *Store, q SourceObservationQuery, sourceMaxAge, receiptMaxAge time.Duration) (SourceObservationAssessment, error) {
+	return readSourceObservationFrom[T](ctx, s, s.db, q, sourceMaxAge, receiptMaxAge)
+}
+
+func readSourceObservationFrom[T evidence.TelemetrySample](ctx context.Context, s *Store, reader rowReader, q SourceObservationQuery, sourceMaxAge, receiptMaxAge time.Duration) (SourceObservationAssessment, error) {
 	out := SourceObservationAssessment{Query: q}
 	ref := CounterObservationRef{Stream: q.Stream, Sequence: q.Sequence}
 	var raw []byte
 	var receiptClock string
 	var dbNow time.Time
-	err := s.db.QueryRow(ctx, `SELECT o.received_at,o.payload,o.payload_sha256,COALESCE(o.receipt_clock,''),clock_timestamp(),n.enrolled,n.revoked
+	err := reader.QueryRow(ctx, `SELECT o.received_at,o.payload,o.payload_sha256,COALESCE(o.receipt_clock,''),clock_timestamp(),n.enrolled,n.revoked
 FROM telemetry_observations o JOIN nodes n ON n.id=o.node
 WHERE o.node=$1 AND o.epoch=$2 AND o.stream=$3 AND o.sequence=$4 AND o.resource=$5`,
 		q.Node, q.Epoch, q.Stream, q.Sequence, q.Resource).Scan(&ref.ReceivedAt, &raw, &ref.PayloadSHA256, &receiptClock, &dbNow, &out.NodeEnrolled, &out.NodeRevoked)

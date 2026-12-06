@@ -29,7 +29,15 @@ type inspectionRecord struct {
 	Present, LocalAuthority bool
 }
 
+type rowReader interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
 func (s *Store) readInspectionRecord(ctx context.Context, sel InspectSelection) (inspectionRecord, error) {
+	return s.readInspectionRecordFrom(ctx, s.db, sel)
+}
+
+func (s *Store) readInspectionRecordFrom(ctx context.Context, reader rowReader, sel InspectSelection) (inspectionRecord, error) {
 	var record inspectionRecord
 	if (sel.Epoch != "" || sel.WriterGeneration != "") && (sel.Epoch != s.epoch || sel.WriterGeneration != s.writerGeneration) {
 		return record, diagnostic.Known("operations.inspect.writer_changed", "conflict", ErrConflict)
@@ -49,7 +57,7 @@ func (s *Store) readInspectionRecord(ctx context.Context, sel InspectSelection) 
 	default:
 		return record, diagnostic.Known("operations.inspect.source", "validation", errors.New("select central or returned state record"))
 	}
-	err := s.db.QueryRow(ctx, query, sel.Node, sel.Resource, sel.OperationID, sel.Fence).Scan(&record.Spec, &record.RecordedFence, &record.Present, &record.LocalAuthority)
+	err := reader.QueryRow(ctx, query, sel.Node, sel.Resource, sel.OperationID, sel.Fence).Scan(&record.Spec, &record.RecordedFence, &record.Present, &record.LocalAuthority)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return record, diagnostic.Known("operations.inspect.changed", "conflict", ErrConflict)
 	}

@@ -1257,6 +1257,16 @@ This tests actual executable/storage compatibility, not new native effects
 or installed remote registration. The PostgreSQL/mTLS negotiation fixture
 and previous actual native-migration process evidence remain separate.
 
+The `frp_registration_negotiation` subtest of `TestControllerAgentPostgresTLS`
+also exercises the internal Controller correlation read using exact verified
+server and client records in a single read-only database snapshot. Check
+absent history, empty registry, dynamic-port match, offline historical
+registration, explicit stale history, incomparable acquisition positions,
+partial registry and invalid exact selection/digest. Freshness is advisory;
+no match proves peer authorization or payload health, and the read cannot
+change either receipt or invoke native effects. This is not a new public
+API, CLI or UI contract.
+
 `native-frp-registration.py` is an opt-in dedicated-guest fixture using
 `native-connected-lifecycle.py` for exact native deployment and service
 ownership. Select exact candidate, FRP server/client and test assessor

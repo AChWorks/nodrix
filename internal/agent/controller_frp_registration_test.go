@@ -77,6 +77,38 @@ func testFRPRegistrationMTLS(t *testing.T, ctx context.Context, s *controller.St
 		}
 	}
 	assertSQLiteVersion(t, n.j.db, journalVersionedCommands)
+	client := frpClientResource("registry-client", "", "127.0.0.1:8080")
+	client.FRP.Client.Server = v.FRP.Server.Control
+	client.FRP.Client.User, client.FRP.Client.ClientID = "fixture", "stable"
+	clientCmd := enqueue("registration-client", "ensure", client)
+	if err = n.sync.cycle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	clientJob, err := s.Job(ctx, clientCmd.ID)
+	if err != nil || clientJob.State != "verified" || clientJob.Receipt == nil || !clientJob.Receipt.Match(clientCmd) {
+		t.Fatal("selected client intent not verified", err)
+	}
+	selectRecord := func(c protocol.Command) controller.InspectSelection {
+		return controller.InspectSelection{Node: c.Node, Resource: c.Resource.Key(), Source: "central", OperationID: c.ID, Fence: c.Fence, Epoch: c.Epoch, WriterGeneration: c.WriterGeneration}
+	}
+	q := controller.FRPRegistrationQuery{Server: selectRecord(head), Client: selectRecord(clientCmd), Proxy: "proxy"}
+	read := func(q controller.FRPRegistrationQuery, want string) controller.FRPRegistrationReport {
+		t.Helper()
+		r, err := s.ReadFRPRegistration(ctx, q)
+		if err != nil || r.State != want || r.SnapshotAt.IsZero() {
+			t.Fatalf("registration read want=%s got=%s reason=%s error=%v", want, r.State, r.Reason, err)
+		}
+		if r.Server.Selection != q.Server || r.Client.Selection != q.Client || !r.Server.Present || !r.Client.Present {
+			t.Fatal("selected records substituted")
+		}
+		if r.Assessment != nil && (r.Assessment.PeerState != "unmeasured" || r.Assessment.ServiceState != "unmeasured") {
+			t.Fatal("registration promoted to peer or service evidence")
+		}
+		return r
+	}
+	if r := read(q, "unavailable"); r.Retained == nil || r.Retained.State != "no_retained" || r.Observation != nil || r.Assessment != nil {
+		t.Fatal("missing observations promoted")
+	}
 	sample, err := n.j.ObserveManagedFRP(ctx, v)
 	if err != nil || sample.Reading == nil {
 		t.Fatal(err)
@@ -127,4 +159,91 @@ func testFRPRegistrationMTLS(t *testing.T, ctx context.Context, s *controller.St
 		t.Fatal("exact registration history lost", err)
 	}
 	t.Log("FRP_REGISTRATION_NEGOTIATED_HISTORY_PASS")
+	if r := read(q, "not_observed"); r.Retained == nil || r.Retained.State != "unique_retained" || r.Observation == nil || r.Observation.Reference.PayloadSHA256 != ack.PayloadSHA256 {
+		t.Fatal("empty observed registry not bound to exact sample")
+	}
+	port := uint16(58191)
+	sample.Reading.Registration.Clients = []engine.FRPRegisteredClient{{Key: "fixture.stable", User: "fixture", ClientID: "stable", RunID: "first-run", Online: true}}
+	sample.Reading.Registration.Proxies = []engine.FRPRegisteredProxy{{Name: "fixture.proxy", User: "fixture", ClientID: "stable", Protocol: "tcp", Phase: "online", RemotePort: &port}}
+	publish := func() controller.SourceObservationQuery {
+		t.Helper()
+		if _, lost, err := sp.Append(ctx, sample); err != nil || lost {
+			t.Fatal("append registration correlation fixture", lost, err)
+		}
+		next, err := n.sync.publishTelemetry(ctx, sp, ack)
+		if err != nil || next.Sequence <= ack.Sequence {
+			t.Fatal("publish correlation fixture", err)
+		}
+		ack = next
+		return controller.SourceObservationQuery{Node: n.id, Epoch: n.j.epoch, Resource: v.Key(), Stream: ack.Stream, Sequence: ack.Sequence, PayloadSHA256: ack.PayloadSHA256}
+	}
+	sample.RuntimeOrder.Sequence++
+	matched := publish()
+	if r := read(q, "matched"); r.Assessment == nil || r.Assessment.RemotePort == nil || *r.Assessment.RemotePort != port || r.Observation.Query != matched {
+		t.Fatal("dynamic port or source identity lost")
+	}
+	sample.RuntimeOrder.Sequence++
+	sample.Reading.Registration.Clients[0].Online = false
+	sample.Reading.Registration.Clients[0].RunID = ""
+	sample.Reading.Registration.Proxies[0].Phase = "offline"
+	sample.Reading.Registration.Proxies[0].RemotePort = nil
+	offline := publish()
+	if r := read(q, "historical"); r.Observation.Query != offline || r.Assessment.RemotePort != nil {
+		t.Fatal("offline registration interpreted as online")
+	}
+	exact := q
+	exact.Observation = &matched
+	policy := controller.DefaultDiscoveryPolicy()
+	policy.SourceMaxAge, policy.ReceiptMaxAge = time.Nanosecond, time.Nanosecond
+	exact.Policy = &policy
+	if r := read(exact, "matched"); r.Mode != "exact" || r.Retained != nil || r.Observation.Query != matched || r.Observation.Receipt.State != "stale" {
+		t.Fatal("historical exact reference or advisory age lost", r.Mode, r.Observation.Receipt.State)
+	}
+	// A duplicate acquisition ordinal is incomparable even if received
+	// later. Do not substitute an apparently newer registry publication.
+	sample.Reading.Registration.State = "partial"
+	sample.Reading.Registration.Reason = "fixture-churn"
+	partial := publish()
+	if r := read(q, "unavailable"); r.Retained == nil || r.Retained.State != "ambiguous_retained" || r.Observation != nil || r.Assessment != nil {
+		t.Fatal("ambiguous retained head promoted")
+	}
+	exact.Observation = &partial
+	if r := read(exact, "unavailable"); r.Assessment == nil || r.Assessment.Reason != "registration_snapshot_incomplete" {
+		t.Fatal("explicit partial evidence lost")
+	}
+	for _, change := range []func(*controller.FRPRegistrationQuery){
+		func(q *controller.FRPRegistrationQuery) { q.Server, q.Client = q.Client, q.Server },
+		func(q *controller.FRPRegistrationQuery) { q.Proxy = "missing" },
+		func(q *controller.FRPRegistrationQuery) { q.Client.OperationID = "missing-record" },
+		func(q *controller.FRPRegistrationQuery) { q.Server.WriterGeneration = "stale-writer" },
+		func(q *controller.FRPRegistrationQuery) { q.Client.Fence++ },
+		func(q *controller.FRPRegistrationQuery) {
+			ref := matched
+			ref.Node = "other-node"
+			q.Observation = &ref
+		},
+		func(q *controller.FRPRegistrationQuery) {
+			ref := matched
+			ref.PayloadSHA256 = protocol.Digest([]byte("foreign"))
+			q.Observation = &ref
+		},
+		func(q *controller.FRPRegistrationQuery) { ref := matched; ref.Sequence += 100; q.Observation = &ref },
+	} {
+		invalid := q
+		change(&invalid)
+		if r, err := s.ReadFRPRegistration(ctx, invalid); err == nil || r.Assessment != nil {
+			t.Fatal("invalid selection or exact reference accepted", err)
+		}
+	}
+	// Verify the read-only workflow does not mutate either operation.
+	for _, c := range []protocol.Command{head, clientCmd} {
+		j, err := s.Job(ctx, c.ID)
+		if err != nil || j.State != "verified" || j.Receipt == nil || !j.Receipt.Match(c) {
+			t.Fatal("registration read changed a verified receipt", err)
+		}
+	}
+	if a.count != 2 {
+		t.Fatal("registration read invoked native effect", a.count)
+	}
+	t.Log("FRP_REGISTRATION_OPERATOR_READ_PASS")
 }

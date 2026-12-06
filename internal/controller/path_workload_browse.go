@@ -126,15 +126,11 @@ func (s *Store) SubmitPreparedPathRun(ctx context.Context, p PreparedPathRun, ac
 // Resolve a selected current retained resource into the existing exact
 // dependency contract. This is a preview, not native observation. When
 // the two current records conflict, do not silently pick a revision.
-type pathDependencyReader interface {
-	QueryRow(context.Context, string, ...any) pgx.Row
-}
-
 func (s *Store) ResolvePathDependency(ctx context.Context, node, key string) (protocol.ProbeDependency, error) {
 	return s.resolvePathDependency(ctx, s.db, node, key)
 }
 
-func (s *Store) resolvePathDependency(ctx context.Context, reader pathDependencyReader, node, key string) (protocol.ProbeDependency, error) {
+func (s *Store) resolvePathDependency(ctx context.Context, reader rowReader, node, key string) (protocol.ProbeDependency, error) {
 	var out protocol.ProbeDependency
 	if !protocol.ValidID(node) || protocol.TelemetryKind(key) == "" {
 		return out, diagnostic.Known("path.dependency.select", "validation", errors.New("valid selected native dependency required"))
