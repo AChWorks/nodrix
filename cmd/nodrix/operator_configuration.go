@@ -100,7 +100,7 @@ func (c *operatorConsole) createConfiguration() error {
 		return err
 	}
 	fields["epoch"] = epoch
-	socket, err := c.absPath("Local owner socket", "سوکت محلی مالک", "/run/nodrix-"+string(role)+"/"+string(role)+".sock")
+	socket, err := c.absPath("Local owner socket", "سوکت محلی مالک", "/run/nodrix-"+string(role)+"/api.sock")
 	if err != nil {
 		return err
 	}

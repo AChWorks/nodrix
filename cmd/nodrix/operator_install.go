@@ -437,6 +437,9 @@ func (c *operatorConsole) installMenu() error {
 		{"Create first-install plan (accepted release / mirrors)", "ساخت برنامه نصب اولیه (نسخه و Mirrorهای تأییدشده)", "create-release", false},
 		{"Prepare Node-local identity and CSR", "آماده‌سازی هویت محلی نود و CSR", "identity-prepare", false},
 		{"Finalize Node identity with issued certificate", "تکمیل هویت نود با گواهی صادرشده", "identity-finalize", false},
+		{"Prepare optional new Controller trust", "آماده‌سازی اختیاری Trust جدید کنترلر", "controller-trust", false},
+		{"Issue selected Node certificate (dedicated issuer)", "صدور گواهی نود انتخابی (صادرکننده مستقل)", "identity-issue", false},
+		{"Observe and prepare missing native packages", "بررسی و آماده‌سازی بسته‌های بومی ناموجود", "native-package", false},
 	}
 	for {
 		c.heading("Installation & setup", "نصب و راه‌اندازی")
@@ -471,6 +474,12 @@ func (c *operatorConsole) installMenu() error {
 			err = c.prepareIdentity()
 		case "identity-finalize":
 			err = c.finalizeIdentity()
+		case "controller-trust":
+			err = c.controllerTrust()
+		case "identity-issue":
+			err = c.issueIdentity()
+		case "native-package":
+			err = c.nativePackages()
 		case "install":
 			err = c.installPlan()
 		case "update":

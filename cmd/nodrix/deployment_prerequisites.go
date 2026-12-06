@@ -26,14 +26,15 @@ import (
 // never prerequisites that disable otherwise valid local/optional features.
 // "present" means discovered, not qualified for the eventual service user.
 type installationComponent struct {
-	Name     string                    `json:"name"`
-	State    string                    `json:"state"`
-	Path     string                    `json:"path,omitempty"`
-	Action   string                    `json:"action"`
-	Reason   string                    `json:"reason,omitempty"`
-	SQLState string                    `json:"sql_state,omitempty"`
-	Version  string                    `json:"version,omitempty"`
-	Package  *nativePackageObservation `json:"native_package,omitempty"`
+	ExecutableLookup string                    `json:"executable_lookup,omitempty"`
+	Name             string                    `json:"name"`
+	State            string                    `json:"state"`
+	Path             string                    `json:"path,omitempty"`
+	Action           string                    `json:"action"`
+	Reason           string                    `json:"reason,omitempty"`
+	SQLState         string                    `json:"sql_state,omitempty"`
+	Version          string                    `json:"version,omitempty"`
+	Package          *nativePackageObservation `json:"native_package,omitempty"`
 }
 
 type installationComponents struct {
@@ -129,11 +130,12 @@ func (r *installationComponents) executable(name, selected, fallback string) {
 	}
 	actual, err := exec.LookPath(path)
 	if err != nil {
-		r.Checks = append(r.Checks, componentError(name, selected, err))
+		r.Checks = append(r.Checks, componentError(name, path, err))
 	} else {
 		r.executables = append(r.executables, len(r.Checks))
 		r.Checks = append(r.Checks, component(name, "present", actual, "executable_discovered"))
 	}
+	r.Checks[len(r.Checks)-1].ExecutableLookup = path
 }
 
 // Observe the actual selected native PostgreSQL client's version, including
@@ -145,6 +147,8 @@ func (r *installationComponents) postgresClient(ctx context.Context, name, selec
 	if check.State != "present" {
 		return
 	}
+	lookup := check.ExecutableLookup
+	defer func() { check.ExecutableLookup = lookup }()
 	raw, err := exec.CommandContext(ctx, check.Path, "--version").Output()
 	if err != nil {
 		*check = component(name, "unknown", check.Path, diagnostic.Describe(err).Class)

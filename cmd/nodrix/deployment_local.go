@@ -6,6 +6,7 @@ import (
 	"flag"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -64,6 +65,27 @@ func runLocalLifecycle(ctx context.Context, args []string, out io.Writer) error 
 		return lifecycleArgument("select one protected local lifecycle plan and action")
 	}
 	switch *action {
+	case "controller-trust-prepare":
+		var selection localControllerTrustPlan
+		if err := readSelectedConfig(*plan, &selection); err != nil {
+			return err
+		}
+		result, err := prepareControllerTrust(ctx, selection)
+		if err != nil {
+			return err
+		}
+		return emitRecovery(out, result)
+	case "native-package-preview", "native-package-apply":
+		var selection localNativePackagePlan
+		if err := readSelectedConfig(*plan, &selection); err != nil {
+			return err
+		}
+		if *action == "native-package-preview" {
+			result, err := previewNativePackage(ctx, selection)
+			return errors.Join(err, emitRecovery(out, result))
+		}
+		result, err := applyNativePackage(ctx, selection, os.Stdin, os.Stderr)
+		return errors.Join(err, emitRecovery(out, result))
 	case "configuration-prepare":
 		var selection localConfigurationPlan
 		if err := readSelectedConfig(*plan, &selection); err != nil {
