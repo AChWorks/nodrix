@@ -446,6 +446,9 @@ func (l lab) lifecycle(resume bool) error {
 	}
 	gre := l.gre()
 	gre.Instance = "lnk_44444444444444444444444444444444"
+	// Distinguish the real GRE receive claim from the existing keyless sibling.
+	key := uint32(0x4e445852)
+	gre.Link.Key = &key
 	gre.Link.Local, gre.Link.Peer = "10.231.44.1/30", "10.231.44.2/30"
 	if l.side == "b" {
 		gre.Link.Local, gre.Link.Peer = gre.Link.Peer, gre.Link.Local
