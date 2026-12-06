@@ -975,8 +975,16 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 		}
 		ownerView, err := store.PathRun(ctx, localIntent.ID)
 		must(err)
-		if ownerView.Intent.Fingerprint() != localIntent.Fingerprint() || len(ownerView.Children) != 4 {
-			t.Fatal("owner exact replay mismatch")
+		if ownerView.Intent.Fingerprint() != localIntent.Fingerprint() || len(ownerView.Children) != 2*len(localIntent.Directions) {
+			t.Fatalf("owner exact replay mismatch: fingerprint %s vs %s; children %d for %d directions", ownerView.Intent.Fingerprint(), localIntent.Fingerprint(), len(ownerView.Children), len(localIntent.Directions))
+		}
+		for _, child := range ownerView.Children {
+			if child.Command.Actor != "local-uid:"+strconv.Itoa(os.Geteuid()) {
+				t.Fatal("child actor mismatch")
+			}
+			if child.Command.Path == nil || child.Command.Path.RunSHA256 != localIntent.Fingerprint() {
+				t.Fatal("child fingerprint mismatch")
+			}
 		}
 		t.Log("OWNER_PATH_PREPARED_PASS real PG and Unix peer; exact dependency, read-only preview, wrong actor rejected, idempotent submit")
 		t.Log("NATIVE_PATH_WORKSPACE_PASS authenticated real PG preview, exact dependency, signed bilingual form, tamper rejection, replay, history, compare, cancel, native diagnosis")
