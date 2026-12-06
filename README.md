@@ -21,7 +21,7 @@ The architecture baseline is accepted and implementation is under scoped qualifi
 
 Start with the roadmap, specification, architecture and active release work from Program #1. Follow the recorded authorization and validation gates; architecture acceptance does not itself authorize production effects or implementation outside the approved scope. Keep code/behavior changes subject to independent review, respect repository mutation scope and obtain Owner approval for user-visible UX and consequential decisions. Related repositories are read-only unless expressly authorized.
 
-Installation instructions will follow a validated implementation. No production deployment or release exists yet.
+For a private evaluation, follow the [release-candidate preparation](docs/OPERATIONS.md#private-release-candidate-preparation) and [local installation/activation contracts](docs/OPERATIONS.md#local-deployment-preparation-and-activation-r1-development-contract), then the [Add node workflow](docs/OPERATIONS.md#controller-panel-add-node) or [manual enrollment](docs/OPERATIONS.md#manual-enrollment-of-a-new-or-existing-local-only-agent). These are development-candidate procedures, not an unattended public installer or a stable supported-environment claim. Review the [actual coverage boundary](docs/OPERATIONS.md#actual-coverage-boundary) and active R1 acceptance before evaluation. No production deployment or published release exists yet.
 
 ## License
 

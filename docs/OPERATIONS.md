@@ -713,10 +713,12 @@ Do not create a second installation to interpret uncertainty. Operation-only
 authentication is not persisted in the receipt. After native verification,
 runtime/contact observation uses the ordinary authenticated Agent channel.
 
-The catalog workflow can consume the locally generated identity above,
-but does not yet generate target configuration or issue TLS/join
-credentials from the browser, acquire new OS authority, or
-qualify all elevation methods. Manual/offline paths remain available.
+The profile-based workflow composes Node-local identity generation,
+exact target configuration and optional dedicated issuance as described
+above. The prepared-bundle workflow can consume an independently
+finalized identity. Neither acquires new OS authority or establishes
+installed qualification of every elevation method. Manual/offline
+paths remain available.
 Retain the local bundle and receipt until reconciliation is complete.
 Installed qualification and independent review remain separate from
 fixture and presentation testing.
@@ -1614,7 +1616,7 @@ view retains the original operation or diagnostic identity.
 | Surface | Native implemented scope | Not implied |
 | --- | --- | --- |
 | Controller / Agent | Typed STL GRE/IPIP/GRE-FOU and protected native WireGuard, Backhaul TCP transport and FRP forwarding (TCP/UDP where qualified), logical IPv4 and engine-neutral route bindings, directed manual path and probe operations, enrollment, exact receipts, local authority, retained evidence and adapter discovery | Universal engine/environment or traffic support, automatic composed-service orchestration, arbitrary engine/provider management |
-| Web | Overview, node registration/details/revoke, per-node discovery and contact evidence, scoped native resource/operation workflows including FRP and GRE/FOU, contextual FRP registration diagnosis, manual path qualification and schedules, retained monitoring and recovery/storage/settings | End-to-end installation/enrollment credential provisioning, protected WireGuard pairing through Web, live topology/health, automatic path optimization, complete alert/chart policy presentation, DNS/CDN or delegated access management |
+| Web | Overview, profile-based Add node, prepared-bundle onboarding, node registration/details/revoke, per-node discovery and contact evidence, scoped native resource/operation workflows including FRP and GRE/FOU, contextual FRP registration diagnosis, manual path qualification and schedules, retained monitoring and recovery/storage/settings | Installed end-to-end onboarding qualification, implicit OS account/grant provisioning, protected WireGuard pairing through Web, live topology/health, automatic path optimization, complete alert/chart policy presentation, DNS/CDN or delegated access management |
 | Structured CLI / local API | Native owner reads, typed preview/queue and exact record inspect, retained/local native discovery and diagnosis, FRP correlation, protected operator-local WireGuard pairing/adoption, selected deployment preparation and typed single-node remote update, existing local Agent operations | General remote API/MCP or a complete interactive installer/TUI |
 
 The approved product direction and unresolved acceptance remain in
