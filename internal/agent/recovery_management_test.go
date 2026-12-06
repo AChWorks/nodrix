@@ -20,6 +20,7 @@ import (
 
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/AChWorks/nodrix/internal/recovery"
 	"github.com/jackc/pgx/v5"
@@ -217,7 +218,11 @@ func TestRestoredManagementCapture(t *testing.T) {
 	}
 	a := &fakeEngine{state: map[string]bool{}}
 	path := filepath.Join(dir, "node-a.db")
-	j := open(t, path, a)
+	life := &lifecycleFixture{states: map[string]engine.InstanceObservation{}, calls: map[string]int{}}
+	j, err := Open(ctx, path, "node-a", "epoch-a", engine.Registry{"stl": a, "backhaul": life})
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer func() {
 		if j != nil {
 			j.Close()
@@ -232,7 +237,7 @@ func TestRestoredManagementCapture(t *testing.T) {
 	}
 	poll := func() {
 		t.Helper()
-		if _, err := s.Poll(ctx, "node-a", protocol.PollRequest{Version: protocol.Version, Node: "node-a", Epoch: "epoch-a", ConfiguredAdapters: []string{"stl"}}); err != nil {
+		if _, err := s.Poll(ctx, "node-a", protocol.PollRequest{Version: protocol.Version, Node: "node-a", Epoch: "epoch-a", ConfiguredAdapters: j.adapters.Configured(), ResourceFeatures: protocol.ResourceFeatures()}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -269,6 +274,44 @@ func TestRestoredManagementCapture(t *testing.T) {
 	enqueue(lost)
 	enqueue(queued)
 	poll()
+	// In the existing writer-only recovery fixture, exercise both real
+	// source-schema cases: a full snapshot already containing the new
+	// lifecycle records and a compact snapshot preceding their creation.
+	// Native effects here are deliberately synthetic.
+	writer := os.Getenv("NODRIX_TEST_RECOVERY_WRITER") == "1"
+	postSnapshotLifecycle := os.Getenv("NODRIX_TEST_RECOVERY_MANAGEMENT_COMPACT") == "1"
+	instance := repairSpec()
+	instance.Instance = "writer-lifecycle"
+	stopInstance := func() {
+		c := cmd("writer-lifecycle-read", "inspect", instance, 0)
+		c.InstanceLifecycle = &protocol.InstanceLifecycleSelection{}
+		c.Version = c.WireVersion()
+		enqueue(c)
+		poll()
+		r := execute(t, j, c, "remote", "verified")
+		deliver()
+		stop, e := protocol.InstanceActionFromInspection(c, r, "writer-lifecycle-stop", "stop")
+		if e != nil {
+			t.Fatal(e)
+		}
+		enqueue(stop)
+		poll()
+		stopped := execute(t, j, stop, "remote", "verified")
+		if stopped.DesiredLifecycle != protocol.InstanceStopped {
+			t.Fatal(stopped)
+		}
+		deliver()
+	}
+	if writer {
+		create := cmd("writer-lifecycle-create", "ensure", instance, 0)
+		enqueue(create)
+		poll()
+		execute(t, j, create, "remote", "verified")
+		deliver()
+		if !postSnapshotLifecycle {
+			stopInstance()
+		}
+	}
 	// Saved telemetry evidence is independent of the management journal.
 	// Node A has an exact pending publication already accepted at the
 	// snapshot; node B has a fully ACKed publication.
@@ -345,6 +388,19 @@ func TestRestoredManagementCapture(t *testing.T) {
 		t.Fatal("native backup", err)
 	}
 	writeManagementFixture(t, dir, "controller-accepted.json", m)
+	if writer {
+		want := 3
+		if postSnapshotLifecycle {
+			want = 1
+		}
+		if m.Snapshot.SchemaVersion != want {
+			t.Fatalf("source lifecycle snapshot schema %d want %d", m.Snapshot.SchemaVersion, want)
+		}
+		if postSnapshotLifecycle {
+			stopInstance()
+		}
+	}
+
 	// New queue allocation evicts the accepted pending head while its
 	// independent delivery bytes remain durable. Node B receives and
 	// completes another ACK after the old Controller snapshot.

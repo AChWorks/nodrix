@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/AChWorks/nodrix/internal/recovery"
 	"github.com/jackc/pgx/v5"
@@ -160,6 +161,20 @@ func testRestoredWriterHandover(t *testing.T, ctx context.Context, dir, archive,
 	if fileDigest(t, path+".telemetry") != spoolDigest {
 		t.Fatal("handover changed native spool")
 	}
+	if h.Manifest.Components[0].SchemaVersion != journalInstanceLifecycleBound {
+		t.Fatal("selected lifecycle journal did not retain bound schema")
+	}
+	var boundVersion int
+	if err := conn.QueryRow(ctx, "SELECT schema_version FROM controller_identity WHERE singleton").Scan(&boundVersion); err != nil {
+		t.Fatal(err)
+	}
+	wantBefore := 4
+	if original.Intent.Source.Snapshot.SchemaVersion == 1 {
+		wantBefore = 2
+	}
+	if boundVersion != wantBefore {
+		t.Fatalf("restored writer schema=%d want=%d", boundVersion, wantBefore)
+	}
 	selection := controller.WriterHandoverSelection{CertificateSHA256: protocol.Digest(certA.Raw)}
 	v, v2 := recoveryResources()
 	testContradictoryWriterJournal(t, ctx, dir, conn, s, h, selection)
@@ -187,6 +202,10 @@ func testRestoredWriterHandover(t *testing.T, ctx context.Context, dir, archive,
 		t.Fatal("admission", admitted, err)
 	}
 	postImport := databaseContent(t, ctx, conn)
+	if err := conn.QueryRow(ctx, "SELECT schema_version FROM controller_identity WHERE singleton").Scan(&boundVersion); err != nil || boundVersion != 4 {
+		t.Fatal("lifecycle history did not activate bound Controller schema", boundVersion, err)
+	}
+
 	for _, table := range []string{"desired", "returned_state", "telemetry_streams", "telemetry_observations"} {
 		if preImport[table] != postImport[table] {
 			t.Fatal("handover rewrote historical table", table)
@@ -258,7 +277,25 @@ func testRestoredWriterHandover(t *testing.T, ctx context.Context, dir, archive,
 		t.Fatal("old endpoint probe unavailable")
 	}
 	a := &fakeEngine{state: map[string]bool{v.Key(): true, v2.Key(): true}}
-	j := open(t, path, a)
+	instance := repairSpec()
+	instance.Instance = "writer-lifecycle"
+	life := &lifecycleFixture{states: map[string]engine.InstanceObservation{}, calls: map[string]int{}}
+	// Reconstruct the synthetic native fixture's stopped observation.
+	// It is not a claim that backup restores a real native process.
+	stoppedJob, e := s.Job(ctx, "writer-lifecycle-stop")
+	if e != nil || stoppedJob.State != "verified" || stoppedJob.Receipt == nil || stoppedJob.Receipt.DesiredLifecycle != protocol.InstanceStopped {
+		t.Fatal("exact paused history lost", e)
+	}
+	r := stoppedJob.Receipt
+	life.states[instance.Key()] = engine.InstanceObservation{State: protocol.InstanceStopped, Owned: true, Identity: r.NativeInstanceIdentity, Revision: r.NativeInstanceRevision}
+	j, err := Open(ctx, path, "node-a", "epoch-a", engine.Registry{"stl": a, "backhaul": life})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, e := j.Status(ctx, instance.Key()); e != nil || status["desired_lifecycle"] != protocol.InstanceStopped || status["managed"] != true {
+		t.Fatal("restored journal lost intentional stop", status, e)
+	}
+
 	defer j.Close()
 	retiredSync, err := NewSyncer(j, syncConfig(oldServer.URL, clientA))
 	if err != nil {
@@ -321,6 +358,39 @@ ON r.node=l.node AND r.operation_id=l.id WHERE l.node=$1 AND l.id=$2`, release.N
 		t.Fatal("new effect not exactly once", err)
 	}
 	t.Log("RESTORED_WRITER_TLS_AND_EFFECT_PASS old_key_rejected=true history_not_replayed=true new_effect_once=true pending_telemetry_resumed=true")
+	if len(life.calls) != 0 {
+		t.Fatal("writer recovery replayed lifecycle effect")
+	}
+	inspect := cmd("new-writer-lifecycle-read", "inspect", instance, 0)
+	inspect.InstanceLifecycle = &protocol.InstanceLifecycleSelection{}
+	inspect.Version = inspect.WireVersion()
+	if err := s.Enqueue(ctx, inspect, inspect.Actor); err != nil {
+		t.Fatal(err)
+	}
+	if err := syncer.cycle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	read, e := s.Job(ctx, inspect.ID)
+	if e != nil || read.State != "verified" || read.Receipt == nil || read.Receipt.DesiredLifecycle != protocol.InstanceStopped {
+		t.Fatal("new writer did not observe stopped intent", read, e)
+	}
+	start, e := protocol.InstanceActionFromInspection(read.Command, *read.Receipt, "new-writer-lifecycle-start", "start")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = s.Enqueue(ctx, start, start.Actor); e != nil {
+		t.Fatal(e)
+	}
+	if e = syncer.cycle(ctx); e != nil {
+		t.Fatal(e)
+	}
+	if got, e := s.Job(ctx, start.ID); e != nil || got.State != "verified" || got.Receipt == nil || got.Receipt.DesiredLifecycle != protocol.InstanceActive || life.calls["start:"+instance.Key()] != 1 {
+		t.Fatal("exact post-handover start failed", got, e)
+	}
+	if e = syncer.cycle(ctx); e != nil || life.calls["start:"+instance.Key()] != 1 {
+		t.Fatal("post-handover replay", e)
+	}
+	t.Logf("INSTANCE_LIFECYCLE_WRITER_HANDOVER_PASS source_schema=%d bound_schema=%d exact_history=true no_replay=true new_writer_mtls=true synthetic_native_effects=true", original.Intent.Source.Snapshot.SchemaVersion, boundVersion)
 
 	// Later independent node admission and explicit enrollment for an
 	// absent historical node must use the same existing protocol.
@@ -393,7 +463,7 @@ ON r.node=l.node AND r.operation_id=l.id WHERE l.node=$1 AND l.id=$2`, release.N
 	}
 	nextMaterial := recoveryFixtureMaterial(t, dir, "epoch-a", cfg.ConnString(), nextPair, certA.Raw)
 	m, err := s.CreateRecoveryBundle(ctx, nextArchive, nextMaterial, controller.BackupOptions{Native: native})
-	if err != nil || m.Snapshot.Epoch != "epoch-a" || m.Snapshot.SchemaVersion != 2 {
+	if err != nil || m.Snapshot.Epoch != "epoch-a" || m.Snapshot.SchemaVersion != 4 {
 		t.Fatal("new writer backup", err)
 	}
 	t.Log("RESTORED_WRITER_HANDOVER_PASS source_absent=true actual_mtls=true rollback_atomic=true subsequent_backup=true")

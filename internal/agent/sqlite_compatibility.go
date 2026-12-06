@@ -9,6 +9,7 @@ import (
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/AChWorks/nodrix/internal/recovery"
 )
 
 // Journal versions encode both independent durable requirements. V4
@@ -16,24 +17,24 @@ import (
 // Existing legacy-only databases retain V2 or V3. These markers are
 // monotonic within a database incarnation, not software version gates.
 const (
-	journalTyped                  = 4
-	journalTypedBound             = 5
-	journalNativeMigration        = 6
-	journalNativeMigrationBound   = 7
-	journalVersionedCommands      = 8
-	journalVersionedCommandsBound = 9
-	journalInstanceLifecycle      = 10
-	journalInstanceLifecycleBound = 11
+	journalTyped                  = recovery.AgentJournalTyped
+	journalTypedBound             = recovery.AgentJournalTypedBound
+	journalNativeMigration        = recovery.AgentJournalNativeMigration
+	journalNativeMigrationBound   = recovery.AgentJournalNativeMigrationBound
+	journalVersionedCommands      = recovery.AgentJournalVersionedCommands
+	journalVersionedCommandsBound = recovery.AgentJournalVersionedCommandsBound
+	journalInstanceLifecycle      = recovery.AgentJournalInstanceLifecycle
+	journalInstanceLifecycleBound = recovery.AgentJournalInstanceLifecycleBound
 	telemetryTyped                = 3
 	telemetryRegistration         = 4
 )
 
 func journalSchemaSupported(v int) bool {
-	return v >= 1 && v <= journalInstanceLifecycleBound
+	return recovery.SupportsAgentJournalSchema(v)
 }
 
 func journalSchemaBound(v int) bool {
-	return v == 3 || v == journalTypedBound || v == journalNativeMigrationBound || v == journalVersionedCommandsBound || v == journalInstanceLifecycleBound
+	return recovery.AgentJournalSchemaBound(v)
 }
 
 func telemetrySchemaSupported(v int) bool {
