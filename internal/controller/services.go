@@ -42,10 +42,12 @@ type ServiceChange struct {
 
 type ServiceBinding struct {
 	ServiceBindingSelection
-	RecordedFence  int64  `json:"recorded_fence"`
-	SpecSHA256     string `json:"spec_sha256"`
-	Present        bool   `json:"recorded_present"`
-	LocalAuthority bool   `json:"recorded_local_authority"`
+	RecordedFence    int64  `json:"recorded_fence"`
+	SpecSHA256       string `json:"spec_sha256"`
+	Present          bool   `json:"recorded_present"`
+	LocalAuthority   bool   `json:"recorded_local_authority"`
+	DesiredLifecycle string `json:"desired_lifecycle,omitempty"`
+	NativeLifecycle  string `json:"native_lifecycle,omitempty"`
 	// Scope is derived from the exact native selection, not caller input.
 	Dependencies []accessPair `json:"dependencies"`
 }
@@ -106,6 +108,8 @@ func normalizeServiceChange(v ServiceChange) (ServiceChange, error) {
 	v.Bindings = append([]ServiceBindingSelection{}, v.Bindings...)
 	for i, b := range v.Bindings {
 		sel := b.Selection
+		sel.Lifecycle = false
+		b.Selection = sel
 		key := accessPair{sel.Node, sel.Resource}
 		if sel.ID != "" || !protocol.ValidID(sel.Node) || !accessResource(sel.Resource) || !protocol.ValidID(sel.OperationID) || sel.Fence < 0 ||
 			(sel.Source != "central" && sel.Source != "returned") || b.Endpoints == nil || seen[key] {
@@ -244,7 +248,7 @@ func (s *Store) saveService(ctx context.Context, v ServiceChange, actor string, 
 			if e != nil {
 				return e
 			}
-			d.Bindings = append(d.Bindings, ServiceBinding{ServiceBindingSelection: b, RecordedFence: record.RecordedFence, SpecSHA256: protocol.Digest(raw), Present: record.Present, LocalAuthority: record.LocalAuthority, Dependencies: pairs})
+			d.Bindings = append(d.Bindings, ServiceBinding{ServiceBindingSelection: b, RecordedFence: record.RecordedFence, SpecSHA256: protocol.Digest(raw), Present: record.Present, LocalAuthority: record.LocalAuthority, DesiredLifecycle: record.DesiredLifecycle, NativeLifecycle: record.NativeLifecycle, Dependencies: pairs})
 		}
 		for _, id := range v.PathRunIDs {
 			if i := slices.IndexFunc(old.Paths, func(x ServicePathEvidence) bool { return x.RunID == id }); i >= 0 {
@@ -332,7 +336,7 @@ func (s *Store) readServiceView(ctx context.Context, id string, revision int64, 
 					return ServiceView{}, e
 				}
 				state = "selection_changed"
-				if record.RecordedFence == b.RecordedFence && record.Present == b.Present && record.LocalAuthority == b.LocalAuthority && protocol.Digest(raw) == b.SpecSHA256 {
+				if record.RecordedFence == b.RecordedFence && record.Present == b.Present && record.LocalAuthority == b.LocalAuthority && record.DesiredLifecycle == b.DesiredLifecycle && record.NativeLifecycle == b.NativeLifecycle && protocol.Digest(raw) == b.SpecSHA256 {
 					state = "retained_match"
 				}
 			}

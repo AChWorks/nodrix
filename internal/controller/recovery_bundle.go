@@ -51,13 +51,13 @@ const backupWriterColumn = "to_jsonb(i)->>'writer_generation'"
 
 func backupWriterIdentity(version int, selected *string) (string, error) {
 	if selected == nil {
-		if version == 1 {
+		if !controllerSchemaBound(version) {
 			return "", nil
 		}
 		return "", writerConflict("backup_generation", "selected Controller schema lacks its required writer identity")
 	}
 	generation := *selected
-	if !protocol.ValidWriterGeneration(generation) || (version == 1 && generation != "") || (version == 2 && generation == "") {
+	if !protocol.ValidWriterGeneration(generation) || (!controllerSchemaBound(version) && generation != "") || (controllerSchemaBound(version) && generation == "") {
 		return "", writerConflict("backup_generation", "selected Controller schema and writer identity disagree")
 	}
 	return generation, nil

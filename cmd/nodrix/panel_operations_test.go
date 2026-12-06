@@ -1204,6 +1204,63 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 		t.Log("ROUTE_PLAN_CANCEL_OWNER_CLI_PASS actual owner socket, idempotent cancellation before effect, unchanged review identity and no dispatch")
 		t.Log("ROUTE_PLAN_OWNER_CLI_PASS actual owner socket, preparation/read/submit/replay, synthetic effect receipts and separate payload state")
 	}
+	{
+		// Real owner Web form and signed preview, synthetic Agent receipts.
+		lifeNode := "fixture-node-b"
+		instance := protocol.Resource{Engine: "backhaul", Instance: "web-lifecycle", Backhaul: &protocol.Backhaul{Role: "client", Transport: "tcp", Tunnel: "127.0.0.1:19001", Credential: "fixture"}}
+		readLife := func(id string) protocol.Command {
+			t.Helper()
+			poll, e := store.Poll(ctx, lifeNode, protocol.PollRequest{Version: protocol.Version, Node: lifeNode, Epoch: epoch, ConfiguredAdapters: []string{"backhaul"}, ResourceFeatures: protocol.ResourceFeatures()})
+			must(e)
+			for _, c := range poll.Commands {
+				if c.ID == id {
+					return c
+				}
+			}
+			t.Fatalf("missing lifecycle dispatch %s", id)
+			return protocol.Command{}
+		}
+		must(store.Enqueue(ctx, protocol.Command{ID: "web-life-create", Node: lifeNode, Resource: instance, Action: "ensure"}, "fixture-owner"))
+		created := readLife("web-life-create")
+		cr := protocol.NewReceipt(created, "verified", "synthetic native instance")
+		cr.Observed = "present"
+		must(store.AcceptReceipt(ctx, lifeNode, cr))
+		lifeURL := "/connectivity?node=" + lifeNode + "&engine=backhaul"
+		requirePanelText(t, p.get(lifeURL+"&lang=en", 200), "Inspect lifecycle")
+		_, loc := p.post("/connectivity/inspect", url.Values{"id": {"web-life-inspect"}, "node": {lifeNode}, "resource": {instance.Key()}, "source": {"central"}, "operation": {created.ID}, "fence": {"0"}, "epoch": {epoch}, "writer_generation": {created.WriterGeneration}, "lifecycle": {"yes"}}, 303)
+		inspection := readLife("web-life-inspect")
+		ir := protocol.NewReceipt(inspection, "verified", "synthetic native activation")
+		ir.Observed = "present"
+		ir.DesiredLifecycle = protocol.InstanceActive
+		ir.NativeLifecycle = protocol.InstanceActive
+		ir.LifecycleRevision = protocol.Digest([]byte("web-owned"))
+		ir.NativeInstanceIdentity = protocol.Digest([]byte("web-native"))
+		ir.NativeInstanceRevision = protocol.Digest([]byte("web-rev"))
+		must(store.AcceptReceipt(ctx, lifeNode, ir))
+		body := p.get(loc+"?lang=en", 200)
+		requirePanelText(t, body, "Instance lifecycle")
+		requirePanelText(t, body, "web-life-inspect/lifecycle-preview")
+		requirePanelText(t, p.get(loc+"?lang=fa", 200), "چرخه عمر نمونه")
+		preview, _ := p.post(loc+"/lifecycle-preview", url.Values{"id": {"web-life-stop"}, "action": {"stop"}}, 200)
+		var stopLife protocol.Command
+		must(json.Unmarshal([]byte(opsValue(t, preview, "prepared")), &stopLife))
+		if stopLife.Action != "stop" || stopLife.InstanceLifecycle == nil || stopLife.InstanceLifecycle.NativeRevision != ir.NativeInstanceRevision {
+			t.Fatal("preview lost exact native revision", stopLife)
+		}
+		_, loc = p.post("/operations/submit", url.Values{"prepared": {opsValue(t, preview, "prepared")}, "signature": {opsValue(t, preview, "signature")}, "confirm": {"yes"}}, 303)
+		stopLife = readLife(stopLife.ID)
+		stopped := protocol.NewReceipt(stopLife, "verified", "synthetic stopped native instance")
+		stopped.Observed = "present"
+		stopped.DesiredLifecycle = protocol.InstanceStopped
+		stopped.NativeLifecycle = protocol.InstanceStopped
+		stopped.LifecycleRevision = stopLife.InstanceLifecycle.Revision
+		stopped.NativeInstanceIdentity = ir.NativeInstanceIdentity
+		stopped.NativeInstanceRevision = protocol.Digest([]byte("web-stopped"))
+		must(store.AcceptReceipt(ctx, lifeNode, stopped))
+		requirePanelText(t, p.get(lifeURL+"&lang=en", 200), "Intentionally stopped")
+		requirePanelText(t, p.get(loc+"?lang=en", 200), "Intentionally stopped")
+		t.Log("INSTANCE_LIFECYCLE_OWNER_WEB_PASS exact selected inspection, bilingual state, signed preview and submit, retained paused configuration; synthetic native receipts")
+	}
 	if os.Getenv("NODRIX_OPS_BROWSER") == "1" {
 		// Private loopback fixture only. Browser job controls the stop marker.
 		t.Logf("BROWSER_FIXTURE_READY url=%s marker=%s", p.server.URL, filepath.Join(root, "browser-done"))

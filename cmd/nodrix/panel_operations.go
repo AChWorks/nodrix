@@ -115,6 +115,7 @@ func (p *panel) operationalRoutes() {
 		{"GET /operations/new", p.operationalDraft},
 		{"POST /operations/preview", p.operationalPreview},
 		{"POST /operations/submit", p.operationalSubmit},
+		{"POST /operations/{id}/lifecycle-preview", p.operationalLifecyclePreview},
 		{"GET /operations/{id}", p.operationalJob},
 	} {
 		p.mux.HandleFunc(route.pattern, p.withOwner(route.handler))
@@ -483,7 +484,7 @@ func (p *panel) operationalInspect(w http.ResponseWriter, r *http.Request, s pan
 		return
 	}
 	fence, err := strconv.ParseInt(r.PostForm.Get("fence"), 10, 64)
-	sel := controller.InspectSelection{ID: r.PostForm.Get("id"), Node: r.PostForm.Get("node"), Resource: r.PostForm.Get("resource"), Source: r.PostForm.Get("source"), OperationID: r.PostForm.Get("operation"), Fence: fence, Epoch: r.PostForm.Get("epoch"), WriterGeneration: r.PostForm.Get("writer_generation")}
+	sel := controller.InspectSelection{ID: r.PostForm.Get("id"), Node: r.PostForm.Get("node"), Resource: r.PostForm.Get("resource"), Source: r.PostForm.Get("source"), OperationID: r.PostForm.Get("operation"), Fence: fence, Epoch: r.PostForm.Get("epoch"), WriterGeneration: r.PostForm.Get("writer_generation"), Lifecycle: r.PostForm.Get("lifecycle") == "yes"}
 	v.Ops.InspectSelection = &sel
 	v.Ops.InspectRetry = err == nil && sel.Epoch != "" && r.PostForm.Has("writer_generation")
 	if err == nil && !v.Ops.InspectRetry {
@@ -695,6 +696,43 @@ func (p *panel) operationalPreview(w http.ResponseWriter, r *http.Request, s pan
 	setPrepared(v.Ops, c, string(raw), operationSignature(s.ViewKey, string(raw)))
 	p.render(w, r, v, 200)
 }
+
+// Prepare from the retained verified inspection, not a user-supplied
+// specification or revision. Submission uses the ordinary signed preview.
+func (p *panel) operationalLifecyclePreview(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v, ok := p.livePage(w, r, s, "operation_new")
+	if !ok {
+		return
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	job, err := p.backup.store.Job(ctx, r.PathValue("id"))
+	var c protocol.Command
+	if err == nil {
+		if job.State != "verified" || job.Receipt == nil {
+			err = diagnostic.Known("lifecycle.inspection", "validation", errors.New("select a verified lifecycle inspection"))
+		} else {
+			c, err = protocol.InstanceActionFromInspection(job.Command, *job.Receipt, r.PostForm.Get("id"), r.PostForm.Get("action"))
+			if err != nil {
+				err = diagnostic.Known("lifecycle.selection", "validation", err)
+			}
+		}
+	}
+	if err == nil {
+		c, err = p.backup.store.PreviewOperation(ctx, c, "panel-owner:"+p.cfg.Owner)
+	}
+	if err != nil {
+		p.fail(w, r, v, "lifecycle.preview", err)
+		return
+	}
+	raw, _ := json.Marshal(c)
+	setPrepared(v.Ops, c, string(raw), operationSignature(s.ViewKey, string(raw)))
+	p.render(w, r, v, 200)
+}
+
 func (p *panel) operationalSubmit(w http.ResponseWriter, r *http.Request, s panelSession) {
 	if !panelForm(w, r, s) {
 		return

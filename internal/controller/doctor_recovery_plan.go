@@ -55,6 +55,17 @@ func planDoctorRecovery(r DoctorReport) DoctorRecoveryPlan {
 		add("management", "contact_unqualified", "check_management_separately")
 	}
 	scopeCurrent := r.RecordFence == r.Selection.Fence
+	if scopeCurrent && (r.DesiredLifecycle == protocol.InstanceStopped || r.DesiredLifecycle == protocol.InstanceDetached) {
+		if r.DesiredLifecycle == protocol.InstanceStopped {
+			p.State = "review_intentional_stop"
+			add("native", "doctor_intentionally_stopped", "review_explicit_lifecycle")
+		} else {
+			p.State = "review_detached"
+			add("native", "doctor_detached", "review_explicit_lifecycle")
+		}
+		return p
+	}
+
 	if !scopeCurrent {
 		p.State = "reconcile_selected_scope"
 		add("scope", "historical_record", "reconcile_selected_revision")

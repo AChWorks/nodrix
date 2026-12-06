@@ -25,25 +25,26 @@ type stlLink struct {
 	Peer                       string              `json:"peer_address"`
 }
 type stlResult struct {
-	SavedConsistency       string             `json:"saved_observation_consistency,omitempty"`
-	WireGuard              stlWireGuardStatus `json:"wireguard_state"`
-	MachineDecoded         bool               `json:"-"`
-	Outcome                string             `json:"outcome"`
-	ReconciliationRequired bool               `json:"reconciliation_required"`
-	PartialResult          json.RawMessage    `json:"partial_result"`
-	ReportSHA256           string             `json:"-"`
-	Backend                string             `json:"backend"`
-	DiagnosticState        json.RawMessage    `json:"state"`
-	MTUDiagnosis           json.RawMessage    `json:"mtu"`
-	QualityDiagnosis       json.RawMessage    `json:"quality"`
-	Schema                 int                `json:"schema_version"`
-	Links                  []stlLink          `json:"links"`
-	Link                   stlLink            `json:"link"`
-	Verified               bool               `json:"interface_verified"`
-	Changed                bool               `json:"changed"`
-	Removed                bool               `json:"removed"`
-	ID                     string             `json:"link_id"`
-	Operation              string             `json:"operation"`
+	LocalActivation        *stlLocalActivation `json:"local_activation,omitempty"`
+	SavedConsistency       string              `json:"saved_observation_consistency,omitempty"`
+	WireGuard              stlWireGuardStatus  `json:"wireguard_state"`
+	MachineDecoded         bool                `json:"-"`
+	Outcome                string              `json:"outcome"`
+	ReconciliationRequired bool                `json:"reconciliation_required"`
+	PartialResult          json.RawMessage     `json:"partial_result"`
+	ReportSHA256           string              `json:"-"`
+	Backend                string              `json:"backend"`
+	DiagnosticState        json.RawMessage     `json:"state"`
+	MTUDiagnosis           json.RawMessage     `json:"mtu"`
+	QualityDiagnosis       json.RawMessage     `json:"quality"`
+	Schema                 int                 `json:"schema_version"`
+	Links                  []stlLink           `json:"links"`
+	Link                   stlLink             `json:"link"`
+	Verified               bool                `json:"interface_verified"`
+	Changed                bool                `json:"changed"`
+	Removed                bool                `json:"removed"`
+	ID                     string              `json:"link_id"`
+	Operation              string              `json:"operation"`
 	// STL status supplies native identity, not trustworthy counter availability.
 	// Legacy producers can serialize missing kernel counters as zeros.
 	Gre   stlNativeStatus `json:"gre_state"`

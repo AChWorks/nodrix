@@ -169,7 +169,7 @@ func (j *Journal) Local(policy Policy, effect time.Duration, configured *Reachab
 				return
 			}
 			expectedNode, expectedEpoch := c.Node, c.Epoch
-			if c.Version == protocol.CommandFRPRegistrationVersion && c.WireVersion() != c.Version {
+			if c.Version > protocol.Version && c.WireVersion() != c.Version {
 				localapi.Error(w, 400, errors.New("incomplete versioned resource command"))
 				return
 			}

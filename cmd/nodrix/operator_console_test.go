@@ -22,7 +22,7 @@ import (
 func TestOperatorMenusCoverOnlyExistingRoutes(t *testing.T) {
 	for _, role := range []string{"controller", "agent"} {
 		seen := map[string]bool{}
-		actions := map[string]bool{"guided-resource": true}
+		actions := map[string]bool{"guided-resource": true, "guided-instance": true}
 		if role == "controller" {
 			actions["guided-registration"] = true
 			actions["guided-access"] = true

@@ -84,6 +84,13 @@ FROM resources r LEFT JOIN operations o ON o.id=r.pending ORDER BY r.key`)
 			rows.Close()
 			return out, sqliteFailure("agent.recovery.management.resource", err)
 		}
+		if version >= journalInstanceLifecycle && len(spec) > 0 && (strings.HasPrefix(v.Resource, "stl:") || strings.HasPrefix(v.Resource, "backhaul:") || strings.HasPrefix(v.Resource, "frp:")) {
+			local.DesiredLifecycle, err = instanceIntent(ctx, tx, v.Resource, local.Managed)
+			if err != nil {
+				rows.Close()
+				return out, err
+			}
+		}
 		local.SpecSHA256, err = recovery.ManagementSpecDigest(v.Resource, spec)
 		if err != nil {
 			rows.Close()

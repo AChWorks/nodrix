@@ -12,7 +12,10 @@ import (
 // PreviewOperation is a read-only preparation against the current writer and
 // authority. It is not a reservation or a native network preflight.
 func (s *Store) PreviewOperation(ctx context.Context, c protocol.Command, actor string) (protocol.Command, error) {
-	if c.Version == protocol.CommandFRPRegistrationVersion && c.WireVersion() != c.Version {
+	if c.InstanceLifecycle != nil && c.Epoch != "" && (c.Epoch != s.epoch || c.WriterGeneration != s.writerGeneration) {
+		return c, diagnostic.Known("lifecycle.selection.writer", "conflict", ErrConflict)
+	}
+	if c.Version > protocol.Version && c.WireVersion() != c.Version {
 		return c, diagnostic.Known("preview.codec", "validation", errors.New("incomplete versioned resource command"))
 	}
 	c.Actor, c.Epoch, c.WriterGeneration, c.Version = actor, s.epoch, s.writerGeneration, c.WireVersion()
@@ -55,8 +58,13 @@ func (s *Store) PreviewOperation(ctx context.Context, c protocol.Command, actor 
 	// An exact native migration, repair or coordinated route selection
 	// belongs to the selected authority incarnation. Unlike an ordinary
 	// preview, it cannot be silently rebound to a newly observed fence.
-	if (c.Action == "repair" || c.Action == protocol.EngineMigrateAction || c.IsRouteTransition()) && selectedFence != c.Fence {
+	if (c.Action == "repair" || c.Action == protocol.EngineMigrateAction || c.IsRouteTransition() || c.InstanceLifecycle != nil) && selectedFence != c.Fence {
 		return c, diagnostic.Known("operation.preview.fence_changed", "conflict", ErrConflict)
+	}
+	if c.IsInstanceLifecycleMutation() {
+		if err = checkCurrentResourceIntent(ctx, tx, c.Node, c.Resource, c.Fence, true); err != nil {
+			return c, err
+		}
 	}
 	if c.Action == "repair" || c.IsRouteTransition() {
 		if c.IsRouteTransition() {

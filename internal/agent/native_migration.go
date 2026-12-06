@@ -244,7 +244,16 @@ LEFT JOIN native_engine_migrations m ON m.operation=s.operation LEFT JOIN operat
 		if err = rows.Scan(&key, &managed, &spec, &binding, &plan, &command, &state); err != nil {
 			return err
 		}
-		if !managed || json.Unmarshal(spec, &v) != nil || v.Key() != key {
+		if !managed {
+			intent, e := instanceIntent(ctx, tx, key, false)
+			if e != nil {
+				return e
+			}
+			if intent != protocol.InstanceDetached {
+				return errors.New("native version selection lacks managed or detached resource")
+			}
+		}
+		if json.Unmarshal(spec, &v) != nil || v.Key() != key {
 			return errors.New("native version selection lacks managed resource")
 		}
 		if _, err = decodeNativeSelection(binding, plan, command, state, v); err != nil {

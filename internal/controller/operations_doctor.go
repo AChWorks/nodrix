@@ -29,6 +29,8 @@ type DoctorReport struct {
 	Selection                  InspectSelection
 	RecordFence                int64
 	Present, LocalAuthority    bool
+	DesiredLifecycle           string `json:",omitempty"`
+	NativeLifecycle            string `json:",omitempty"`
 	Expectation                evidence.RuntimeExpectation
 	Policy                     DiscoveryPolicy
 	Management                 evidence.ManagementHealth
@@ -91,7 +93,7 @@ func (s *Store) readDoctor(ctx context.Context, q DoctorQuery, allowHistory func
 	if err != nil {
 		return out, err
 	}
-	out = DoctorReport{Selection: sel, RecordFence: record.RecordedFence, Present: record.Present, LocalAuthority: record.LocalAuthority, Expectation: e, Policy: p, Management: management, LocalState: "unknown", Findings: []DoctorStep{}}
+	out = DoctorReport{Selection: sel, RecordFence: record.RecordedFence, Present: record.Present, LocalAuthority: record.LocalAuthority, Expectation: e, Policy: p, Management: management, LocalState: "unknown", DesiredLifecycle: record.DesiredLifecycle, NativeLifecycle: record.NativeLifecycle, Findings: []DoctorStep{}}
 	add := func(code, next string) { out.Findings = append(out.Findings, DoctorStep{code, next}) }
 	if management.State != "recent" {
 		add("doctor_contact_unqualified", "check_management_separately")
@@ -99,7 +101,11 @@ func (s *Store) readDoctor(ctx context.Context, q DoctorQuery, allowHistory func
 	if record.RecordedFence != sel.Fence {
 		add("doctor_historical_record", "reconcile_selected_revision")
 	}
-	if !record.Present {
+	if record.DesiredLifecycle == protocol.InstanceStopped {
+		add("doctor_intentionally_stopped", "review_explicit_lifecycle")
+	} else if record.DesiredLifecycle == protocol.InstanceDetached {
+		add("doctor_detached", "review_explicit_lifecycle")
+	} else if !record.Present {
 		add("doctor_record_absent", "review_desired_presence")
 	} else {
 		runtime, err := s.ReadRuntimeSelection(ctx, e, p.SourceMaxAge, p.ReceiptMaxAge)

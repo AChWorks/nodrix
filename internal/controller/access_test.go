@@ -670,6 +670,123 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	}
 	t.Log("CATALOG_CONCURRENT_WRITE_PASS per-record PostgreSQL serialization and exact CAS")
 	t.Log("CONTROLLER_CATALOG_PASS exact metadata CAS, group search/paging and scope; immutable service revisions, stable endpoints, old/new scope, path associations, drift and HTTP/MCP parity")
+	// Native lifecycle management: real durable Controller/HTTPS/MCP
+	// admission, with deliberately synthetic Agent-side native receipts.
+	instance := protocol.Resource{Engine: "backhaul", Instance: "lifecycle-fixture", Backhaul: &protocol.Backhaul{Role: "client", Transport: "tcp", Tunnel: "127.0.0.1:19001", Credential: "fixture"}}
+	node := "node-c"
+	readPoll := func(features []string) protocol.PollResult {
+		t.Helper()
+		v, e := s.Poll(ctx, node, protocol.PollRequest{Version: protocol.Version, Node: node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ConfiguredAdapters: []string{"backhaul", "address"}, ResourceFeatures: features})
+		must(e)
+		return v
+	}
+	dispatched := func(id string) protocol.Command {
+		t.Helper()
+		for _, c := range readPoll(protocol.ResourceFeatures()).Commands {
+			if c.ID == id {
+				return c
+			}
+		}
+		t.Fatalf("missing dispatch %s", id)
+		return protocol.Command{}
+	}
+	must(s.Enqueue(ctx, protocol.Command{ID: "lifecycle-create", Node: node, Resource: instance, Action: "ensure"}, "fixture-owner"))
+	created := dispatched("lifecycle-create")
+	cr := protocol.NewReceipt(created, "verified", "synthetic native instance")
+	cr.Observed = "present"
+	must(s.AcceptReceipt(ctx, node, cr))
+	scope := []AccessGrant{{"inspect", node, instance.Key(), ""}, {"job", node, instance.Key(), ""}, {"operation_preview", node, instance.Key(), "stop"}, {"operation_submit", node, instance.Key(), "stop"}}
+	lifeClient, lifeToken := newChange("lifecycle-client", scope)
+	request(local, "POST", base+"/save", "", lifeClient, 200)
+	selection := InspectSelection{ID: "lifecycle-inspect", Node: node, Resource: instance.Key(), Source: "central", OperationID: created.ID, Epoch: s.epoch, WriterGeneration: s.writerGeneration, Lifecycle: true}
+	call(lifeToken, "inspect", selection, 200)
+	// An older peer must not leapfrog the typed inspection with a later
+	// same-instance ordinary command, or receive a projected v1 command.
+	must(s.Enqueue(ctx, protocol.Command{ID: "lifecycle-after-inspect", Node: node, Resource: instance, Action: "inspect"}, "fixture-owner"))
+	for _, c := range readPoll(nil).Commands {
+		if c.Resource.Key() == instance.Key() {
+			t.Fatal("old peer received or leapfrogged lifecycle command", c)
+		}
+	}
+	inspection := dispatched(selection.ID)
+	if inspection.Version != protocol.CommandInstanceLifecycleVersion || inspection.InstanceLifecycle == nil {
+		t.Fatal(inspection)
+	}
+	makeInspection := func(c protocol.Command, want, native, rev string) protocol.Receipt {
+		r := protocol.NewReceipt(c, "verified", "synthetic exact lifecycle observation")
+		r.Observed = "present"
+		r.DesiredLifecycle = want
+		r.NativeLifecycle = native
+		r.LifecycleRevision = protocol.Digest([]byte(rev))
+		r.NativeInstanceIdentity = protocol.Digest([]byte("instance-lifetime"))
+		r.NativeInstanceRevision = protocol.Digest([]byte(rev + "-native"))
+		return r
+	}
+	ir := makeInspection(inspection, protocol.InstanceActive, protocol.InstanceActive, "first")
+	must(s.AcceptReceipt(ctx, node, ir))
+	after := dispatched("lifecycle-after-inspect")
+	ar := protocol.NewReceipt(after, "verified", "synthetic ordinary inspection")
+	ar.Observed = "present"
+	must(s.AcceptReceipt(ctx, node, ar))
+	lifeHTTP := &http.Client{Transport: accessTestTransport{client.Transport, lifeToken}}
+	lifeSession, e := mcpClient.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: tlsServer.URL + "/mcp", HTTPClient: lifeHTTP, DisableStandaloneSSE: true, MaxRetries: -1}, nil)
+	must(e)
+	defer lifeSession.Close()
+	c, e := protocol.InstanceActionFromInspection(inspection, ir, "lifecycle-stop", "stop")
+	must(e)
+	bad := c
+	bad.ID = "lifecycle-forbidden"
+	bad.Action = "restart"
+	call(lifeToken, "operation_preview", bad, 403)
+	result, e = lifeSession.CallTool(ctx, &mcp.CallToolParams{Name: "operation_preview", Arguments: bad})
+	must(e)
+	if !result.IsError {
+		t.Fatal("MCP lifecycle action scope bypass")
+	}
+	must(json.Unmarshal(call(lifeToken, "operation_preview", c, 200), &c))
+	call(lifeToken, "operation_submit", c, 200)
+	call(lifeToken, "operation_submit", c, 200)
+	c = dispatched(c.ID)
+	rr := makeInspection(c, protocol.InstanceStopped, protocol.InstanceStopped, "second")
+	rr.LifecycleRevision = c.InstanceLifecycle.Revision
+	must(s.AcceptReceipt(ctx, node, rr))
+	page, e := s.ListResources(ctx, BrowseQuery{Node: node, Engine: "backhaul"})
+	must(e)
+	if len(page.Items) != 1 || page.Items[0].CentralDesired == nil || !page.Items[0].CentralDesired.Present || page.Items[0].CentralDesired.DesiredLifecycle != protocol.InstanceStopped {
+		t.Fatal("paused config not retained", page)
+	}
+	selection.ID = "lifecycle-inspect-stopped"
+	selection.OperationID = c.ID
+	dq := DoctorQuery{Selection: selection}
+	var dr DoctorReport
+	must(json.Unmarshal(call(tokenB, "diagnosis", dq, 200), &dr))
+	if dr.DesiredLifecycle != protocol.InstanceStopped || dr.RecoveryPlan.State != "review_intentional_stop" {
+		t.Fatal("Doctor treated intentional stop as an outage", dr)
+	}
+	call(tokenB, "inspect", selection, 200)
+	inspection = dispatched(selection.ID)
+	ir = makeInspection(inspection, protocol.InstanceStopped, protocol.InstanceStopped, "third")
+	must(s.AcceptReceipt(ctx, node, ir))
+	c, e = protocol.InstanceActionFromInspection(inspection, ir, "lifecycle-detach", "detach")
+	must(e)
+	call(lifeToken, "operation_preview", c, 403)
+	must(json.Unmarshal(call(tokenB, "operation_preview", c, 200), &c))
+	call(tokenB, "operation_submit", c, 200)
+	c = dispatched(c.ID)
+	rr = makeInspection(c, protocol.InstanceDetached, protocol.InstanceStopped, "third")
+	rr.LifecycleRevision = c.InstanceLifecycle.Revision
+	must(s.AcceptReceipt(ctx, node, rr))
+	page, e = s.ListResources(ctx, BrowseQuery{Node: node, Engine: "backhaul"})
+	must(e)
+	if len(page.Items) != 1 || page.Items[0].CentralDesired.Present || page.Items[0].CentralDesired.DesiredLifecycle != protocol.InstanceDetached || page.Items[0].CentralDesired.NativeLifecycle != protocol.InstanceStopped {
+		t.Fatal("detach projected as absence", page)
+	}
+	var schema int
+	must(conn.QueryRow(ctx, "SELECT schema_version FROM controller_identity WHERE singleton").Scan(&schema))
+	if schema != 3 {
+		t.Fatal("lifecycle schema activation", schema)
+	}
+	t.Log("INSTANCE_LIFECYCLE_CONTROLLER_PASS exact HTTPS/MCP scopes, legacy dispatch ordering, stop/detach desired/native separation, Doctor and durable schema marker; synthetic native receipts")
 	// Grant edits take effect on the existing MCP client immediately.
 	edit := a
 	edit.ExpectedRevision = a.Revision

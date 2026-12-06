@@ -565,13 +565,13 @@ func consoleGroups(role string) []consoleGroup {
 	if role == "agent" {
 		return []consoleGroup{
 			{"Local status and resources", "وضعیت و منابع محلی", []string{"local-capabilities", "local-resource"}},
-			{"Local operations and authority", "عملیات و اختیار محلی", []string{"guided-resource", "local-operation", "guided-wireguard"}},
+			{"Local operations and authority", "عملیات و اختیار محلی", []string{"guided-resource", "local-operation", "guided-wireguard", "guided-instance"}},
 			{"Monitoring and probes", "مانیتورینگ و Probe", []string{"local-probe-definition", "local-probe"}},
 		}
 	}
 	return []consoleGroup{
 		{"Overview and nodes", "نمای کلی و نودها", []string{"overview", "nodes", "node", "capabilities", "guided-registration", "register", "revoke", "node-metadata-save"}},
-		{"Engines, tunnels and services", "انجین‌ها، تانل‌ها و سرویس‌ها", []string{"resources", "authority", "guided-resource", "preview", "submit", "inspect", "services", "service", "service-save"}},
+		{"Engines, tunnels and services", "انجین‌ها، تانل‌ها و سرویس‌ها", []string{"resources", "authority", "guided-resource", "preview", "submit", "inspect", "services", "service", "service-save", "guided-instance"}},
 		{"Operations and jobs", "عملیات و کارها", []string{"jobs", "job", "cancel-measurement", "agent-update", "agent-update-status"}},
 		{"Monitoring and Doctor", "مانیتورینگ و عیب‌یابی", []string{"diagnosis", "frp-registration", "capacity", "streams", "history", "probes", "probe-definitions", "incidents", "alert-configuration", "alert-deliveries", "guided-probe", "probe-definition", "probe-health"}},
 		{"Delegated API / MCP access", "دسترسی واگذارشده API / MCP", []string{"access-list", "access-client", "guided-access", "access-save", "access-revoke"}},
@@ -623,6 +623,8 @@ func (c *operatorConsole) actionMenu(g consoleGroup, actions map[string]consoleA
 			a := actions[id]
 			if id == "guided-resource" {
 				a = consoleAction{en: "Guided resource operation", fa: "عملیات راهنمای منابع"}
+			} else if id == "guided-instance" {
+				a = consoleAction{en: "Instance lifecycle (inspect / action)", fa: "چرخه عمر نمونه (بررسی / عملیات)"}
 			} else if id == "guided-access" {
 				a = consoleAction{en: "Prepare client issue / rotation / edit / revoke", fa: "آماده‌سازی صدور، چرخش، ویرایش یا لغو Client"}
 			} else if id == "guided-path" {
@@ -657,6 +659,8 @@ func (c *operatorConsole) actionMenu(g consoleGroup, actions map[string]consoleA
 		id := g.actions[n-1]
 		if id == "guided-resource" {
 			err = c.guidedResource()
+		} else if id == "guided-instance" {
+			err = c.guidedInstance()
 		} else if id == "guided-access" {
 			err = c.guidedAccess()
 		} else if id == "guided-path" {

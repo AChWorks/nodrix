@@ -21,12 +21,14 @@ type InspectSelection struct {
 	Fence            int64  `json:"fence"`
 	Epoch            string `json:"epoch,omitempty"`
 	WriterGeneration string `json:"writer_generation,omitempty"`
+	Lifecycle        bool   `json:"lifecycle,omitempty"`
 }
 
 type inspectionRecord struct {
-	Spec                    protocol.Resource
-	RecordedFence           int64
-	Present, LocalAuthority bool
+	Spec                              protocol.Resource
+	RecordedFence                     int64
+	Present, LocalAuthority           bool
+	DesiredLifecycle, NativeLifecycle string
 }
 
 type rowReader interface {
@@ -49,15 +51,15 @@ func (s *Store) readInspectionRecordFrom(ctx context.Context, reader rowReader, 
 	var query string
 	switch sel.Source {
 	case "central":
-		query = `SELECT d.spec,d.verified_fence,d.present,a.local_authority FROM desired d JOIN resource_authority a ON a.node=d.node AND a.resource=d.resource
+		query = `SELECT d.spec,d.verified_fence,d.present,a.local_authority,coalesce(j.receipt->>'desired_lifecycle',''),coalesce(j.receipt->>'native_lifecycle','') FROM desired d JOIN resource_authority a ON a.node=d.node AND a.resource=d.resource JOIN jobs j ON j.id=d.operation_id
           WHERE d.node=$1 AND d.resource=$2 AND d.operation_id=$3 AND a.fence=$4`
 	case "returned":
-		query = `SELECT r.spec,r.fence,r.present,a.local_authority FROM returned_state r JOIN resource_authority a ON a.node=r.node AND a.resource=r.resource
+		query = `SELECT r.spec,r.fence,r.present,a.local_authority,coalesce(le.receipt->>'desired_lifecycle',''),coalesce(le.receipt->>'native_lifecycle','') FROM returned_state r JOIN resource_authority a ON a.node=r.node AND a.resource=r.resource JOIN local_evidence le ON le.node=r.node AND le.id=r.operation_id
           WHERE r.node=$1 AND r.resource=$2 AND r.operation_id=$3 AND a.fence=$4`
 	default:
 		return record, diagnostic.Known("operations.inspect.source", "validation", errors.New("select central or returned state record"))
 	}
-	err := reader.QueryRow(ctx, query, sel.Node, sel.Resource, sel.OperationID, sel.Fence).Scan(&record.Spec, &record.RecordedFence, &record.Present, &record.LocalAuthority)
+	err := reader.QueryRow(ctx, query, sel.Node, sel.Resource, sel.OperationID, sel.Fence).Scan(&record.Spec, &record.RecordedFence, &record.Present, &record.LocalAuthority, &record.DesiredLifecycle, &record.NativeLifecycle)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return record, diagnostic.Known("operations.inspect.changed", "conflict", ErrConflict)
 	}
@@ -80,5 +82,9 @@ func (s *Store) QueueResourceInspection(ctx context.Context, sel InspectSelectio
 	}
 	// Enqueue rechecks current writer, active node, authority fence and
 	// immutable fingerprint. This is an inspection, not a desired change.
-	return s.Enqueue(ctx, protocol.Command{ID: sel.ID, Node: sel.Node, Resource: record.Spec, Fence: sel.Fence, Action: "inspect"}, actor)
+	c := protocol.Command{ID: sel.ID, Node: sel.Node, Resource: record.Spec, Fence: sel.Fence, Action: "inspect"}
+	if sel.Lifecycle {
+		c.InstanceLifecycle = &protocol.InstanceLifecycleSelection{}
+	}
+	return s.Enqueue(ctx, c, actor)
 }

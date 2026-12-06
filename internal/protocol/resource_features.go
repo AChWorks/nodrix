@@ -10,7 +10,7 @@ const ResourceFeatureGREFou = "stl_gre_fou"
 // The codec features are independent of installed adapter readiness or
 // authorization. Advertise only understood shapes; echo the intersection.
 func ResourceFeatures() []string {
-	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration}
+	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle}
 }
 
 func SharedResourceFeatures(peer []string) []string {
@@ -45,6 +45,9 @@ func STLResourceFeature(backend string) string {
 }
 
 func (c Command) RequiredResourceFeature() string {
+	if c.InstanceLifecycle != nil || c.IsInstanceLifecycleMutation() {
+		return ResourceFeatureInstanceLifecycle
+	}
 	if c.Action == EngineMigrateAction {
 		return ResourceFeatureEngineMigration
 	}
@@ -58,6 +61,9 @@ func (c Command) RequiredResourceFeature() string {
 const CommandFRPRegistrationVersion = 2
 
 func (c Command) WireVersion() int {
+	if c.InstanceLifecycle != nil || c.IsInstanceLifecycleMutation() {
+		return CommandInstanceLifecycleVersion
+	}
 	if c.Resource.FRP != nil && c.Resource.FRP.UsesRegistrationOptions() {
 		return CommandFRPRegistrationVersion
 	}
@@ -67,9 +73,10 @@ func (c Command) WireVersion() int {
 func (c Command) ResourceFeatureSupported(features []string) bool {
 	f := c.RequiredResourceFeature()
 	base := c.Resource.RequiredResourceFeature()
-	extended := c.Version == CommandFRPRegistrationVersion || c.WireVersion() == CommandFRPRegistrationVersion
+	extended := c.Resource.FRP != nil && c.Resource.FRP.UsesRegistrationOptions()
+	versioned := c.Version > Version || c.WireVersion() > Version
 	return (f == "" || slices.Contains(features, f)) && (base == "" || slices.Contains(features, base)) &&
-		(!extended || c.Version == c.WireVersion() && slices.Contains(features, ResourceFeatureFRPRegistration))
+		(!extended || slices.Contains(features, ResourceFeatureFRPRegistration)) && (!versioned || c.Version == c.WireVersion())
 }
 
 // This development package shares the same activation boundary for

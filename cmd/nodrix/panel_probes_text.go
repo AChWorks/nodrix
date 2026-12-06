@@ -1,6 +1,12 @@
 package main
 
 var panelProbeMessages = map[string][2]string{
+	"doctor_intentionally_stopped": {"Selected instance was intentionally stopped.", "نمونه انتخاب‌شده عمداً متوقف شده است."},
+	"doctor_detached":              {"Selected instance is detached from management.", "نمونه انتخاب‌شده از مدیریت خارج شده است."},
+	"review_explicit_lifecycle":    {"Review explicit instance lifecycle; do not infer an outage or automatic restart.", "چرخه عمر صریح نمونه را بررسی کنید؛ خرابی یا راه‌اندازی خودکار را نتیجه نگیرید."},
+	"review_intentional_stop":      {"Review intentional stop", "بررسی توقف عمدی"},
+	"review_detached":              {"Review detached instance", "بررسی نمونه خارج از مدیریت"},
+
 	"probe_composition":                       {"Native dependency records", "سوابق وابستگی‌های بومی"},
 	"probe_composition_exact_records":         {"All declared component revisions match present management records.", "نسخهٔ تمام اجزای اعلام‌شده با سوابق موجود مدیریتی مطابق است."},
 	"probe_composition_partial_records":       {"Only some declared component revisions match present records.", "فقط نسخهٔ بعضی اجزای اعلام‌شده با سوابق موجود مطابق است."},
