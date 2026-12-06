@@ -1257,6 +1257,22 @@ This tests actual executable/storage compatibility, not new native effects
 or installed remote registration. The PostgreSQL/mTLS negotiation fixture
 and previous actual native-migration process evidence remain separate.
 
+`native-frp-registration.py` is an opt-in dedicated-guest fixture using
+`native-connected-lifecycle.py` for exact native deployment and service
+ownership. Select exact candidate, FRP server/client and test assessor
+artifacts with their SHA256 values; build the test-only assessor from
+`frp-registration-assess.go`. It creates a private PostgreSQL, actual
+Controller and Agent with mTLS and fixture-owned systemd FRP units, then
+checks managed admission, exact retained owner-local history, production
+correlation of an explicit stable identity and ambiguous implicit identity,
+assigned remote port, offline history and reconnected run identity. TCP
+receiver bytes are separate from correlation; an independent client remains
+operable during the selected client's stop and repair. It retires its own
+units and stops its own database; preserve the private evidence root until
+verified reconciliation. This fixture does not imply a new public assessor
+interface, inter-host acceptance or authorization to activate production
+registration listeners.
+
 ### UDP forwarding peer stability diagnostic
 
 `udp-peer-stability.py receiver <backend-port>` runs at the loopback backend;
