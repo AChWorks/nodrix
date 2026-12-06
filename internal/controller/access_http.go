@@ -12,6 +12,7 @@ import (
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/localapi"
+	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -58,6 +59,32 @@ func accessResultError(id string, err error, mutating bool) (int, accessResult) 
 	}
 	return code, accessResult{RequestID: id, Outcome: outcome, Error: &accessFailure{d.Class, d.Stage, message}}
 }
+
+// Only validated record identifiers are logged, never request documents,
+// secrets, arbitrary error strings or headers.
+func accessAuditSelection(raw json.RawMessage) []any {
+	var v struct {
+		ID     string `json:"id"`
+		Node   string `json:"node"`
+		Intent *struct {
+			ID string `json:"id"`
+		} `json:"intent"`
+	}
+	if json.Unmarshal(raw, &v) != nil {
+		return nil
+	}
+	if v.ID == "" && v.Intent != nil {
+		v.ID = v.Intent.ID
+	}
+	var attrs []any
+	if protocol.ValidID(v.ID) {
+		attrs = append(attrs, "selection_id", v.ID)
+	}
+	if protocol.ValidID(v.Node) {
+		attrs = append(attrs, "node", v.Node)
+	}
+	return attrs
+}
 func (s *Store) callAccess(v accessVerifiedRequest, op accessOperation, raw json.RawMessage) (int, accessResult) {
 	id := diagnostic.NewRequestID()
 	// Authenticate at each tool invocation, including calls sharing an MCP
@@ -78,16 +105,17 @@ func (s *Store) callAccess(v accessVerifiedRequest, op accessOperation, raw json
 		slog.Warn("delegated operation denied", "request_id", id, "actor", p.actor(), "operation", op.Name, "client_revision", p.Revision)
 		return code, out
 	}
+	selection := accessAuditSelection(raw)
 	value, err := op.invoke(v.ctx, p, raw)
 	if err != nil {
 		code, out := accessResultError(id, err, op.Mutating)
-		slog.Warn("delegated operation failed", "request_id", id, "actor", p.actor(), "operation", op.Name, "status", code, "outcome", out.Outcome, "class", out.Error.Class, "stage", out.Error.Stage)
+		slog.Warn("delegated operation failed", append([]any{"request_id", id, "actor", p.actor(), "operation", op.Name, "status", code, "outcome", out.Outcome, "class", out.Error.Class, "stage", out.Error.Stage}, selection...)...)
 		// Never include partial results on a failed scope check.
 		return code, out
 	}
 	// Native effect state is carried by the typed result, never inferred
 	// from successful transport/admission.
-	slog.Info("delegated operation completed", "request_id", id, "actor", p.actor(), "operation", op.Name, "client_revision", p.Revision)
+	slog.Info("delegated operation completed", append([]any{"request_id", id, "actor", p.actor(), "operation", op.Name, "client_revision", p.Revision}, selection...)...)
 	return http.StatusOK, accessResult{RequestID: id, Outcome: "completed", Result: value}
 }
 func verifiedAccess(t *auth.TokenInfo) (accessVerifiedRequest, bool) {

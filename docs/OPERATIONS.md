@@ -1858,14 +1858,122 @@ Their lifecycle uses the existing application storage/retention and
 with deletion of these records. No new retention period, automatic deletion,
 permission or installed-host claim is introduced by this guidance.
 
+## Delegated HTTPS API and MCP (R1 development contract)
+
+The optional machine listener is independent of the Agent mTLS listener,
+the owner Unix socket and the human Web session. Both remote transports
+invoke one typed catalog of native Controller operations. It is disabled
+unless explicitly enabled in the selected Controller configuration. Select
+an HTTPS address and independently provisioned certificate/private key paths
+under the existing operator authority, for example:
+
+```json
+"remote_access": {
+  "enabled": true,
+  "listen": "127.0.0.1:9443",
+  "cert": "/absolute/path/to/api-cert.pem",
+  "key": "/absolute/path/to/api-key.pem"
+}
+```
+
+This is a configuration fragment, not an instruction to expose an existing
+host. Integrate it with the selected Controller config and activate via the
+approved deployment procedure. Use a certificate trusted by the client;
+do not disable certificate verification. Native request bytes and timeout
+settings also govern the optional listener. If its startup fails, the
+Controller logs the separate failure without disabling its management
+plane. Observe the actual ready address and verify access.
+
+### Client grants and credential lifecycle
+
+The existing local owner retains sole access to client admission via the
+verified Unix socket. Prepare an exact change before applying it, so a lost
+response cannot lose the newly generated bearer or create a second change.
+Example protected selection JSON for a read-only client:
+
+```json
+{
+  "id": "inventory-reader",
+  "grants": [
+    {"operation":"nodes","node":"*","resource":"*"},
+    {"operation":"resources","node":"node-a","resource":"*"}
+  ]
+}
+```
+
+Choose actual node/resource IDs. Explicit `*` matches all values of that
+dimension. Each grant is a conjunction; rows do not combine across node,
+resource, operation or action. An empty action selects non-command
+operations, not native mutation actions. Command previews and submissions
+need their respective operation grants with the exact action or `*`. For a
+route operation authorize the selected route and attachment; probe and path
+operations check participating dependencies. A whole-node or Controller
+aggregate uses the corresponding wildcard scope. An explicit empty grant
+list grants no operations. `expires_at` is optional RFC3339 UTC time; no
+forced lifetime or client count is imposed.
+
+```sh
+nodrix access -selection /absolute/private/selection.json -output /absolute/private/new-issue issue
+nodrix ops -socket /absolute/controller.sock access-save < /absolute/private/new-issue/change.json
+nodrix ops -socket /absolute/controller.sock -id inventory-reader access-client
+nodrix ops -socket /absolute/controller.sock access-list
+```
+
+Preparation produces a private new directory containing the exact
+`change.json` and, only for issue/rotation, a `token` file. It does not
+contact the Controller. Supply the retained request to the local owner
+socket after review. Keep the token private; neither argv, CLI output nor
+database metadata contains the bearer. PostgreSQL retains only its SHA256
+digest and grants. The local TUI offers equivalent preparation and selected
+admission actions. Read the client revision before editing. For rotation,
+use `issue` with `expected_revision` and the intended complete grant list;
+for a grant-only change, use `edit` with that revision and the complete
+list. Revocation selection contains only `id` and `expected_revision`;
+prepare with `revoke` and submit the retained file to `access-revoke`.
+Reconcile an unknown outcome through the selected client and exact
+revision; retry the same retained request, never generate another revision
+merely because the response was lost. Revocation/rotation stops new
+admissions; already admitted native jobs retain their own lifecycle.
+A restored Controller configuration does not reopen the archived access
+listener; the new writer does not authenticate archived client grants.
+Select and issue fresh credentials explicitly for the new writer.
+
+### Machine consumers
+
+Authenticated `GET /v1/api` exposes the typed operation catalog and input
+schemas. Call `POST /v1/api/{operation}` with a single JSON object and
+`Authorization: Bearer <token>`. MCP uses Streamable HTTP at `/mcp` with
+the same bearer and catalog; no OAuth issuer or Gateway is required.
+Discovery does not confer authority. Select client permissions for the
+actual operations and scopes, not an assumed local UID. The JSON result
+includes a correlation request ID, outcome and typed result/error.
+`completed` describes the call, not completion of native effects; admitted
+jobs must be reconciled by exact job/run/plan identifiers. A
+`submission_unknown` outcome is not proof of failure or success. The
+server performs no implicit retry. No raw shell, arbitrary path proxy,
+local privilege delegation, credential readback or backup payload download
+is provided by this catalog.
+
+Core coverage includes scoped node/resource/job browsing, exact retained
+state, capabilities/capacity/history/probes, diagnosis, FRP registration,
+typed operation preview/submit/inspection, path preview/submission/status/
+ranking, route transitions, node enrollment and remote Agent update,
+incident/delivery metadata and Controller storage inspection. Global list
+operations require grants over the scope they return; selected exact reads
+perform narrower checks. The authoritative operation names and schema are
+the live catalog. Web client management and remote recovery catalog
+metadata are not yet implemented. Installed public listener, field and
+independent review acceptance remain separate.
+
 ## Actual coverage boundary
 
 | Surface | Native implemented scope | Not implied |
 | --- | --- | --- |
 | Controller / Agent | Typed STL GRE/IPIP/GRE-FOU and protected native WireGuard, Backhaul TCP transport and FRP forwarding (TCP/UDP where qualified), logical IPv4 and engine-neutral route bindings, directed manual path and probe operations, enrollment, exact receipts, local authority, retained evidence and adapter discovery | Universal engine/environment or traffic support, automatic composed-service orchestration, arbitrary engine/provider management |
 | Web | Overview, profile-based Add node, prepared-bundle onboarding, node registration/details/revoke, per-node discovery and contact evidence, scoped native resource/operation workflows including FRP and GRE/FOU, contextual FRP registration diagnosis, manual path qualification and schedules, retained monitoring and recovery/storage/settings | Installed end-to-end onboarding qualification, implicit OS account/grant provisioning, protected WireGuard pairing through Web, live topology/health, automatic path optimization, complete alert/chart policy presentation, DNS/CDN or delegated access management |
-| Interactive CLI / TUI | Local role selection, EN/FA menus, guided first-install and retained-worker preparation/confirmation, native lifecycle and enrollment preparation, guided native resource operations, existing typed workflows, logs/recovery | Full initial prerequisite/configuration provisioning, all advanced workflows as forms, installed visual/operational acceptance, remote/delegated access |
-| Structured CLI / local API | Native owner reads, typed preview/queue and exact record inspect, retained/local native discovery and diagnosis, FRP correlation, protected operator-local WireGuard pairing/adoption, selected deployment preparation and typed single-node remote update, existing local Agent operations | General remote API/MCP |
+| Interactive CLI / TUI | Local role selection, EN/FA menus, guided first-install and retained-worker preparation/confirmation, native lifecycle and enrollment preparation, guided native resource operations, existing typed workflows, delegated-client preparation/admission, logs/recovery | Full initial prerequisite/configuration provisioning, all advanced workflows as forms, installed visual/operational acceptance, complete Web settings |
+| Structured CLI / local API | Native owner reads, typed preview/queue and exact record inspect, retained/local native discovery and diagnosis, FRP correlation, protected operator-local WireGuard pairing/adoption, selected deployment preparation and typed single-node remote update, existing local Agent operations, owner-local delegated client management | Arbitrary remote local-owner access |
+| HTTPS API / MCP | Optional separate TLS listener, current client credentials and scoped grants, shared typed operations/catalog, revocation and rotation | Full Web client management, remote recovery metadata, arbitrary shell/files or local-owner delegation |
 
 The approved product direction and unresolved acceptance remain in
 [PROJECT-SPEC.md](PROJECT-SPEC.md), [ARCHITECTURE.md](ARCHITECTURE.md) and the
