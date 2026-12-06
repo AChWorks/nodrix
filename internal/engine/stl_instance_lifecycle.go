@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -38,6 +39,15 @@ func exactSTLLifecycleSpec(v protocol.Resource, i stlSavedIntent) bool {
 func stlLifecycleWitness(i stlSavedIntent, status stlResult) bool {
 	a := status.LocalActivation
 	return i.Link != nil && i.Link.ProviderIdentity != (stlProviderIdentity{}) && status.MachineDecoded && status.Schema == 1 && status.SavedConsistency == "canonical_link_lease" && status.Link.ID == i.ID && status.Link.ProviderIdentity == i.Link.ProviderIdentity && status.Link.DesiredLifecycle == i.Link.DesiredLifecycle && status.Link.Backend == i.Link.Backend && status.Link.Encapsulation == i.Link.Encapsulation && status.Link.Local == i.Link.Local && status.Link.Peer == i.Link.Peer && a != nil && ((a.State == "up" || a.State == "down") && a.IfIndex > 0 || a.State == "absent" && a.IfIndex == 0)
+}
+
+// Bind the selected native observation, not only the saved-intent
+// revision. Administrative interface drift does not necessarily revise
+// provider State; a stale active observation must not be reused as the
+// exact current selection after that drift. Provider guards still own the
+// saved configuration precondition at mutation admission.
+func stlActivationRevision(i stlProviderIdentity, a stlLocalActivation, state string) string {
+	return protocol.Digest([]byte(fmt.Sprintf("%s|%s|%s|%d|%s", i.Incarnation, i.Revision, a.State, a.IfIndex, state)))
 }
 
 func (s STL) observeInstance(ctx context.Context, v protocol.Resource) (InstanceObservation, *STLSavedPrecondition, error) {
@@ -89,7 +99,7 @@ func (s STL) observeInstance(ctx context.Context, v protocol.Resource) (Instance
 	if e != nil || !exactSTLLifecycleSpec(v, after) || after.Link.ProviderIdentity != i.Link.ProviderIdentity || after.Link.DesiredLifecycle != i.Link.DesiredLifecycle {
 		return InstanceObservation{}, nil, errors.New("selected STL intent changed during lifecycle observation")
 	}
-	return InstanceObservation{State: state, Owned: true, Identity: protocol.Digest([]byte(i.Link.ProviderIdentity.Incarnation)), Revision: protocol.Digest([]byte(i.Link.ProviderIdentity.Incarnation + ":" + i.Link.ProviderIdentity.Revision))}, &STLSavedPrecondition{LinkID: i.ID, ExpectedIncarnation: i.Link.ProviderIdentity.Incarnation, ExpectedRevision: i.Link.ProviderIdentity.Revision}, nil
+	return InstanceObservation{State: state, Owned: true, Identity: protocol.Digest([]byte(i.Link.ProviderIdentity.Incarnation)), Revision: stlActivationRevision(i.Link.ProviderIdentity, *status.LocalActivation, state)}, &STLSavedPrecondition{LinkID: i.ID, ExpectedIncarnation: i.Link.ProviderIdentity.Incarnation, ExpectedRevision: i.Link.ProviderIdentity.Revision}, nil
 }
 func (s STL) ObserveInstance(ctx context.Context, v protocol.Resource) (InstanceObservation, error) {
 	o, _, err := s.observeInstance(ctx, v)

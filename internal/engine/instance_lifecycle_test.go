@@ -107,3 +107,31 @@ func qualifyNativeActivation(t *testing.T, ctx context.Context, a InstanceLifecy
 	sibling()
 	t.Log("NATIVE_INSTANCE_ACTIVATION_PASS", v.Engine)
 }
+
+func TestSTLActivationRevisionBindsNativeObservation(t *testing.T) {
+	id := stlProviderIdentity{Incarnation: providerIncarnation, Revision: providerRevision}
+	a := stlLocalActivation{State: "up", IfIndex: 17}
+	revision := stlActivationRevision(id, a, protocol.InstanceActive)
+	if !protocol.ValidDigest(revision) || revision != stlActivationRevision(id, a, protocol.InstanceActive) {
+		t.Fatal("unstable exact activation revision")
+	}
+	// An external admin change or replacement must not use the old
+	// selected native activation even with identical saved provider State.
+	for _, tc := range []struct {
+		activation stlLocalActivation
+		state      string
+	}{
+		{stlLocalActivation{State: "down", IfIndex: 17}, protocol.InstanceDrifted},
+		{stlLocalActivation{State: "up", IfIndex: 18}, protocol.InstanceActive},
+		{stlLocalActivation{State: "absent"}, protocol.InstanceDrifted},
+		{a, protocol.InstanceDrifted},
+	} {
+		if stlActivationRevision(id, tc.activation, tc.state) == revision {
+			t.Fatal("different actual activation reused revision", tc)
+		}
+	}
+	id.Revision = "r1:33333333333333333333333333333333"
+	if stlActivationRevision(id, a, protocol.InstanceActive) == revision {
+		t.Fatal("different saved provider revision reused native selection")
+	}
+}

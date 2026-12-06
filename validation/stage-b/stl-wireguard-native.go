@@ -746,13 +746,13 @@ func (l lab) fleetPeers() []int {
 func (l lab) fleetLink(n int, alternate bool) protocol.Resource {
 	base := 232
 	key := uint32(0)
-	id := fmt.Sprintf("lnk_%032x", 100+n)
+	id := "lnk_" + protocol.Digest([]byte(fmt.Sprintf("fleet-primary-%d", n)))[:32]
 	v := &protocol.Link{Backend: "gre", UnderlayLocal: fmt.Sprintf("192.0.2.%d", 4*n+1), UnderlayPeer: fmt.Sprintf("192.0.2.%d", 4*n+2)}
 	if alternate {
 		base = 233
 		key = 0x4e445846
 		v.Key = &key
-		id = fmt.Sprintf("lnk_%032x", 200+n)
+		id = "lnk_" + protocol.Digest([]byte(fmt.Sprintf("fleet-standby-%d", n)))[:32]
 	}
 	v.Local = fmt.Sprintf("10.%d.%d.1/30", base, n)
 	v.Peer = fmt.Sprintf("10.%d.%d.2/30", base, n)
