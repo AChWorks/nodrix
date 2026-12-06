@@ -266,6 +266,7 @@ func TestNativeDelegatedAccess(t *testing.T) {
 		t.Fatal("node scope or lookahead", nodes)
 	}
 	cursor := nodes.NextCursor
+	nodes = BrowsePage[protocol.NodeInventory]{}
 	must(json.Unmarshal(call(tokenA, "nodes", accessBrowse{Limit: 1, Cursor: cursor}, 200), &nodes))
 	if len(nodes.Items) != 1 || nodes.Items[0].Node != "node-c" || nodes.NextCursor != "" {
 		t.Fatal("node pagination included foreign row", nodes)

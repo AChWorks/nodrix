@@ -141,11 +141,47 @@ func (p accessPrincipal) probeConfiguration(op, node string, v *protocol.ProbeCo
 	}
 	return nil
 }
+func (p accessPrincipal) probeComposition(op string, v *ProbeCompositionReport) error {
+	if v != nil {
+		for _, c := range v.Components {
+			if err := p.dependencies(op, "", []protocol.ProbeDependency{c.Dependency}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+func (p accessPrincipal) probeDefinition(op string, v ProbeDefinitionRow) error {
+	if err := p.require(op, v.Node, protocol.TelemetryProbePrefix+v.ID, ""); err != nil {
+		return err
+	}
+	if err := p.probeConfiguration(op, v.Node, v.Actual); err != nil {
+		return err
+	}
+	for _, d := range []*ProbeIntent{v.Desired, v.Returned} {
+		if d != nil {
+			if err := p.probeSpec(op, v.Node, d.Definition.Spec); err != nil {
+				return err
+			}
+		}
+	}
+	for _, j := range []*Job{v.LatestConfig, v.LatestMeasurement} {
+		if j != nil {
+			if err := p.command(op, j.Command, false); err != nil {
+				return err
+			}
+		}
+	}
+	return p.probeComposition(op, v.Composition)
+}
 func (p accessPrincipal) probeHealth(op string, v ConfiguredProbeHealth) error {
 	if err := p.require(op, v.Node, protocol.TelemetryProbePrefix+v.ID, ""); err != nil {
 		return err
 	}
 	if err := p.probeConfiguration(op, v.Node, v.Configuration); err != nil {
+		return err
+	}
+	if err := p.probeComposition(op, v.Composition); err != nil {
 		return err
 	}
 	if v.RetainedProbe != nil {
@@ -366,6 +402,35 @@ func (s *Store) accessOperations() (accessRegistry, error) {
 		}
 		return r, p.probeReport("probe", r)
 	}))
+	add(addAccess(reg, "probe_definition", "Read an exact configured probe, intent, composition and latest operation evidence.", "probe and dependencies", false, func(ctx context.Context, p accessPrincipal, v accessProbeSelection) (ProbeDefinitionRow, error) {
+		if e := p.require("probe_definition", v.Node, protocol.TelemetryProbePrefix+v.ID, ""); e != nil {
+			return ProbeDefinitionRow{}, e
+		}
+		if v.Query != "" {
+			return ProbeDefinitionRow{}, accessInvalid()
+		}
+		r, e := s.ReadProbeDefinition(ctx, v.Node, v.ID)
+		if e != nil {
+			return ProbeDefinitionRow{}, e
+		}
+		return r, p.probeDefinition("probe_definition", r)
+	}))
+	add(addAccess(reg, "probe_definitions", "Browse configured probe definitions across the Controller.", "controller aggregate", false, func(ctx context.Context, p accessPrincipal, v accessBrowse) (BrowsePage[ProbeDefinitionRow], error) {
+		if e := p.require("probe_definitions", "*", "*", ""); e != nil {
+			return BrowsePage[ProbeDefinitionRow]{}, e
+		}
+		return s.ListProbeDefinitions(ctx, v.browse())
+	}))
+	add(addAccess(reg, "probes", "Browse retained probe observations across the Controller.", "controller aggregate", false, func(ctx context.Context, p accessPrincipal, v accessQuery) (ProbePage, error) {
+		if e := p.require("probes", "*", "*", ""); e != nil {
+			return ProbePage{}, e
+		}
+		q, e := ParseProbeQuery(v.Query)
+		if e != nil {
+			return ProbePage{}, e
+		}
+		return s.ListProbes(ctx, q)
+	}))
 	add(addAccess(reg, "probe_health", "Read exact configured probe health and dependency composition.", "probe and dependencies", false, func(ctx context.Context, p accessPrincipal, v accessProbeSelection) (ConfiguredProbeHealth, error) {
 		if e := p.require("probe_health", v.Node, protocol.TelemetryProbePrefix+v.ID, ""); e != nil {
 			return ConfiguredProbeHealth{}, e
@@ -432,6 +497,27 @@ func (s *Store) accessOperations() (accessRegistry, error) {
 			}
 		}
 		return s.ReadFRPRegistration(ctx, v)
+	}))
+	add(addAccess(reg, "path_runs", "Browse retained path run summaries across the Controller.", "controller aggregate", false, func(ctx context.Context, p accessPrincipal, v accessBrowse) (BrowsePage[PathRunSummary], error) {
+		if e := p.require("path_runs", "*", "*", ""); e != nil {
+			return BrowsePage[PathRunSummary]{}, e
+		}
+		return s.ListPathRuns(ctx, v.browse())
+	}))
+	add(addAccess(reg, "path_preview", "Prepare the selected native path run, not measured traffic.", "all participating endpoint hosts", false, func(ctx context.Context, p accessPrincipal, v protocol.PathRun) (PreparedPathRun, error) {
+		if e := p.path("path_preview", "", v); e != nil {
+			return PreparedPathRun{}, e
+		}
+		return s.PreviewPathRun(ctx, v, p.actor())
+	}))
+	add(addAccess(reg, "path_submit_prepared", "Admit exact prepared native path run.", "all participating endpoint hosts", true, func(ctx context.Context, p accessPrincipal, v PreparedPathRun) (accessAccepted, error) {
+		if e := p.path("path_submit_prepared", "", v.Intent); e != nil {
+			return accessAccepted{}, e
+		}
+		if e := s.SubmitPreparedPathRun(ctx, v, p.actor()); e != nil {
+			return accessAccepted{}, e
+		}
+		return accessAdmission(v.Intent.ID), nil
 	}))
 	add(addAccess(reg, "path_submit", "Admit an explicitly selected directed workload; admission is not measured traffic.", "all participating endpoint hosts", true, func(ctx context.Context, p accessPrincipal, v protocol.PathRun) (accessAccepted, error) {
 		if e := p.path("path_submit", "", v); e != nil {
