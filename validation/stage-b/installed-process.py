@@ -218,7 +218,7 @@ def artifact_origin(payload, available):
             worker.join()
 
 
-def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, artifact_lifecycle=False, incompatible_rollback_only=False, enrollment_only=False, remote_update_only=False, migration_only=False, candidate_from=None, candidate_sha256=None):
+def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, artifact_lifecycle=False, incompatible_rollback_only=False, enrollment_only=False, remote_update_only=False, migration_only=False, candidate_from=None, candidate_sha256=None, first_install_only=False):
     root = life.root
 
     def checked_run(*args, **kw):
@@ -525,15 +525,28 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
             (root / f"{name}.json").write_text(json.dumps(value))
 
         remote = None
-        if remote_update_only:
+        first_install = {}
+        if remote_update_only or first_install_only:
             import importlib.util
             spec = importlib.util.spec_from_file_location("remote_update_fixture",
                 Path(__file__).with_name("remote-update-fixture.py"))
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
-            remote = module.RemoteFixture(life, binary, NODES[0], checked_run)
+            if remote_update_only:
+                remote = module.RemoteFixture(life, binary, NODES[0], checked_run)
 
         def start(name, mode, executable=baseline):
+            if first_install_only:
+                assert name not in first_install
+                manager = module.FirstInstallFixture(life, binary, name, mode, checked_run)
+                first_install[name] = manager
+                native_ip = None
+                if name == NODES[0]:
+                    native_ip = shutil.which("ip")
+                    if native_ip is None:
+                        raise RuntimeError("select a test environment with installed native ip")
+                manager.install(checked_run, wait, artifact_origin, native_ip=native_ip)
+                return
             if remote is not None and name == NODES[0]:
                 remote.start_agent()
                 return
@@ -650,9 +663,45 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
         for node in NODES:
             def ready():
                 inv = inventory(node)
-                return inv["enrolled"] and inv["last_seen"] and inv["configured_adapters"] == []
+                expected_adapters = ["address"] if first_install_only and node == NODES[0] else []
+                return inv["enrolled"] and inv["last_seen"] and inv["configured_adapters"] == expected_adapters
             wait("enrollment " + node, ready)
             wait("native history " + node, lambda: len(history(node)) >= 5)
+
+        if first_install_only:
+            for node in NODES:
+                def authenticated():
+                    inv = inventory(node)
+                    report = inv.get("last_runtime")
+                    if not report:
+                        return None
+                    ident = report["identity"]
+                    if ident["pid"] != life.children[node].pid:
+                        return None
+                    assert ident["artifact"] == first_install[node].new
+                    assert report["received_at"] == inv["last_seen"]
+                    return inv
+                wait("authenticated first-installed runtime " + node, authenticated)
+            node, sibling = NODES
+            before = inventory(node)["last_seen"]
+            sibling_pid = life.children[sibling].pid
+            sibling_seen = inventory(sibling)["last_seen"]
+            stream = spool(node)[0]
+            saved = {(r["stream"], r["sequence"]): r["payload_sha256"] for r in history(node)}
+            stop(node)
+            (root / f"{node}.join").unlink()
+            life.start(node, first_install[node].argv)
+            wait("first-installed certificate reconnect", lambda: inventory(node)["last_seen"] > before)
+            wait("independent sibling contact", lambda: inventory(sibling)["last_seen"] > sibling_seen)
+            assert life.children[sibling].pid == sibling_pid and spool(node)[0] == stream
+            after = {(r["stream"], r["sequence"]): r["payload_sha256"] for r in history(node)}
+            assert all(after.get(k) == v for k, v in saved.items())
+            print("FIRST_INSTALL_ENROLLMENT_RECONNECT_PASS", "two actual enrolled Agents, exact runtime,"
+                  " reconnect without join file, retained journal/spool/history and sibling continuity", flush=True)
+            for name in NODES:
+                stop(name)
+            stop("controller")
+            return
 
         if remote_update_only:
             node, sibling = NODES
@@ -2174,7 +2223,12 @@ def main():
     parser.add_argument("--remote-update-only", action="store_true", help="qualify authenticated update, real independent worker and fixture-manager restart")
     parser.add_argument("--migration-only", action="store_true",
                         help="qualify actual predecessor Agent migration negotiation and Journal compatibility")
+    parser.add_argument("--first-install-only", action="store_true",
+                        help="qualify exact preview, prepare, durable worker, first activation and enrollment in the private process fixture")
     args = parser.parse_args()
+    if args.first_install_only and (args.upgrade_from is not None or args.path_only or args.artifact_lifecycle
+            or args.incompatible_rollback_only or args.enrollment_only or args.remote_update_only or args.migration_only):
+        parser.error("--first-install-only is a separate current-candidate process qualification")
     if args.migration_only and (args.upgrade_from is None or args.path_only or args.artifact_lifecycle or args.enrollment_only or args.remote_update_only or args.incompatible_rollback_only):
         parser.error("--migration-only needs an exact baseline and is a separate process qualification")
     if args.remote_update_only and (args.path_only or args.artifact_lifecycle or args.enrollment_only):
@@ -2206,14 +2260,16 @@ def main():
     try:
         print(f"FIXTURE_ROOT {life.root}", flush=True)
         life.check()
-        fixture(life, args.upgrade_from, args.baseline_sha256,args.path_only,args.artifact_lifecycle,args.incompatible_rollback_only,args.enrollment_only,args.remote_update_only,args.migration_only, candidate_from=args.candidate_from, candidate_sha256=args.candidate_sha256)
+        fixture(life, args.upgrade_from, args.baseline_sha256,args.path_only,args.artifact_lifecycle,args.incompatible_rollback_only,args.enrollment_only,args.remote_update_only,args.migration_only, candidate_from=args.candidate_from, candidate_sha256=args.candidate_sha256, first_install_only=args.first_install_only)
     except FixtureInterrupted as exc:
         print(str(exc), file=sys.stderr, flush=True)
     finally:
         life.close()
     if life.interrupted is not None:
         return 128 + life.interrupted
-    if args.migration_only:
+    if args.first_install_only:
+        print("PASS: actual first-install preparation, independent worker and enrollment; fixture manager, Agent readiness denial preserved")
+    elif args.migration_only:
         print("PASS: actual predecessor Agent deferral and compatible Journal recovery")
     elif args.remote_update_only:
         print("PASS: actual authenticated update, independent fixture-manager activation and offline local resolution; denied readiness remains unverified")

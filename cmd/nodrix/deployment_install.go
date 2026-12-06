@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -25,6 +26,7 @@ type localInstallationPreparation struct {
 	Installed     *deployment.InstalledVersion      `json:"installed,omitempty"`
 	Unit          *deployment.NativeUnitStatus      `json:"unit,omitempty"`
 	Update        localUpdatePreparation            `json:"activation"`
+	Worker        *deployment.WorkerSubmission      `json:"worker,omitempty"`
 }
 
 func openOrCreateLocalStore(ctx context.Context, path string) (store deployment.VersionStore, created bool, err error) {
@@ -263,5 +265,19 @@ func prepareLocalInstallation(ctx context.Context, input localLifecyclePlan, cli
 	}
 	p.ExpectedRequest = &request
 	out.Update.Plan = &p
+	if input.RetainWorkerPlan {
+		// An explicitly selected target worker uses the same exact durable
+		// plan consumed by deployment-worker. Do not create another receipt,
+		// selector, service admission or scheduler.
+		raw, err := json.Marshal(p)
+		if err != nil {
+			return out, err
+		}
+		worker, err := store.PrepareWorkerPlan(ctx, p.Operation, p.Target, raw)
+		if err != nil {
+			return out, err
+		}
+		out.Worker = &worker
+	}
 	return out, nil
 }

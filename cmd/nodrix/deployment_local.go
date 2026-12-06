@@ -32,6 +32,10 @@ type localLifecyclePlan struct {
 	Metadata       *deployment.ArtifactSource     `json:"metadata,omitempty"`
 	ReleaseInstall *deployment.ReleaseInstallPlan `json:"release_install,omitempty"`
 	Activation     *localDeploymentPlan           `json:"activation,omitempty"`
+	// Explicitly retain the prepared installation's target executable as
+	// its worker, using the existing immutable worker plan. No scheduling.
+	RetainWorkerPlan bool `json:"retain_worker_plan,omitempty"`
+
 	// Optional operator-selected per-source request budget, including
 	// download time; zero retains the native HTTP client defaults.
 	SourceTimeout duration `json:"source_timeout,omitempty"`

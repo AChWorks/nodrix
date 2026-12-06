@@ -521,7 +521,20 @@ required configuration, account, database and prerequisites independently.
   existing activation preflight succeed. Save that object as the protected
   local worker plan and use the existing explicitly selected
   `deployment-worker` operation; activation independently revalidates the
-  admitted configuration, ownership and state. A failed preparation may
+  admitted configuration, ownership and state. Alternatively, set
+  `retain_worker_plan: true` in the protected installation plan to retain
+  the exact target executable and prepared plan through the existing
+  immutable worker-plan store. This is optional and does not submit or
+  execute anything. Recover the retained plan path and worker identity
+  after losing the preparation output with
+  `nodrix deployment-worker -store STORE -prepared OPERATION`. A
+  `plan_retained` response verifies retained intent, not whether a
+  native request was sent or whether activation succeeded. Use the
+  independently selected `-plan PATH -schedule -worker-sha256 SHA256
+  -worker-bytes BYTES` invocation to submit that plan when ready; use
+  `-store STORE -status OPERATION` for the actual durable activation
+  record. A replay with changed configuration/worker bytes or a different
+  plan for the same operation cannot replace the retained plan. A failed preparation may
   retain the verified artifact or fragment admission, with the partial
   native result available for reconciliation; never infer activation from
   that output. Existing noncanonical service migration, missing

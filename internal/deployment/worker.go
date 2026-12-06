@@ -149,18 +149,37 @@ func workerBusArgs(unit, executable, plan, digest string, uid, gid uint32) []str
 // WorkerPlan reads the exact existing protected submission intent, never
 // the manager state. It contains local material and must stay local.
 func (s VersionStore) WorkerPlan(ctx context.Context, operation string) (artifact.Identity, []byte, error) {
-	if !protocol.ValidID(operation) {
-		return artifact.Identity{}, nil, activationError("worker_plan", "validation", "exact operation required")
+	out, raw, err := s.observeWorkerPlan(ctx, operation)
+	return out.Worker, raw, err
+}
+
+// ObserveWorkerPlan locates the exact private plan and verifies the selected
+// executable independently of its role pointer. It reports retained intent,
+// not whether the native manager was ever asked to schedule it, or a current
+// activation result. No file, lock or service is created.
+func (s VersionStore) ObserveWorkerPlan(ctx context.Context, operation string) (WorkerSubmission, error) {
+	out, _, err := s.observeWorkerPlan(ctx, operation)
+	if err != nil {
+		return out, err
 	}
-	dir := filepath.Join(s.directory, "."+strings.TrimSuffix(workerUnit(s.directory, operation), ".service"))
+	_, err = s.VerifiedExecutable(ctx, out.Worker)
+	return out, err
+}
+
+func (s VersionStore) observeWorkerPlan(ctx context.Context, operation string) (WorkerSubmission, []byte, error) {
+	if !protocol.ValidID(operation) {
+		return WorkerSubmission{}, nil, activationError("worker_plan", "validation", "exact operation required")
+	}
+	unit := workerUnit(s.directory, operation)
+	dir := filepath.Join(s.directory, "."+strings.TrimSuffix(unit, ".service"))
 	retained, raw, err := readWorkerPlan(ctx, dir)
 	if err != nil {
-		return artifact.Identity{}, nil, err
+		return WorkerSubmission{}, nil, err
 	}
 	if retained.Operation != operation {
-		return artifact.Identity{}, nil, activationError("worker_plan", "conflict", "operation identity differs")
+		return WorkerSubmission{}, nil, activationError("worker_plan", "conflict", "operation identity differs")
 	}
-	return retained.Worker, raw, nil
+	return WorkerSubmission{Operation: operation, Unit: unit, Plan: filepath.Join(dir, workerPlanFile), Worker: retained.Worker, State: "plan_retained"}, raw, nil
 }
 
 func (s VersionStore) publishWorkerPlan(ctx context.Context, dir string, selection workerPlanIdentity, plan []byte) (created bool, err error) {

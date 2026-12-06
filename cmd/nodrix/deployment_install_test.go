@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/deployment"
@@ -470,4 +471,79 @@ func TestLocalInstallCandidateCLI(t *testing.T) {
 		t.Fatal(got)
 	}
 	t.Log("ACTUAL_CANDIDATE_INSTALL_PREPARE_PASS", digest, got.Installed.Identity.Bytes)
+}
+
+// The explicit installation handoff uses the existing durable worker
+// record, not a new installer state machine. Recover the private plan
+// without acquisition, a role selector, a manager submission or activation.
+func TestLocalInstallRetainsExactWorkerPlan(t *testing.T) {
+	f := newInstallFixture(t)
+	ctx := context.Background()
+	p := f.input
+	p.RetainWorkerPlan = true
+	before, err := f.run(p, "install-preview")
+	if err != nil || before.Worker != nil {
+		t.Fatal(before, err)
+	}
+	f.absent(p.Store, f.fragment, f.reloadLog)
+	got, err := f.run(p, "install-prepare")
+	if err != nil || got.Worker == nil || got.Worker.State != "not_submitted" {
+		t.Fatal(got, err)
+	}
+	f.assertPrepared(got)
+	worker := got.Worker
+	if worker.Worker != p.Artifact || worker.Operation != p.Activation.Operation || worker.Job != "" {
+		t.Fatal(worker)
+	}
+	raw, err := os.ReadFile(worker.Plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := json.Marshal(got.Update.Plan)
+	if err != nil || !bytes.Equal(raw, plan) {
+		t.Fatal("retained worker plan differs", err)
+	}
+	// No source is needed to recover the already prepared intent.
+	if err = os.Remove(f.artifactSource); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	args := []string{"-store", p.Store, "-prepared", p.Activation.Operation}
+	if err = runDeploymentWorker(ctx, args, &out); err != nil {
+		t.Fatal(err)
+	}
+	var observed deployment.WorkerSubmission
+	if err = json.Unmarshal(out.Bytes(), &observed); err != nil || observed.State != "plan_retained" ||
+		observed.Plan != worker.Plan || observed.Worker != worker.Worker || observed.Job != "" {
+		t.Fatal(observed, err)
+	}
+	// The same install preparation reuses its exact private worker plan.
+	replay, err := f.run(p, "install-prepare")
+	if err != nil || replay.Worker == nil || *replay.Worker != *worker {
+		t.Fatal(replay, err)
+	}
+	f.assertPrepared(replay)
+	// Changed plan for the same operation cannot replace retained intent.
+	changed := p
+	next := *changed.Activation
+	next.Preparation.ReadinessTimeout = 2 * time.Second
+	changed.Activation = &next
+	if _, err = f.run(changed, "install-prepare"); err == nil {
+		t.Fatal("changed worker plan accepted")
+	}
+	retained, err := os.ReadFile(worker.Plan)
+	if err != nil || !bytes.Equal(retained, raw) {
+		t.Fatal("retained plan changed", err)
+	}
+	// The two read surfaces are distinct; an invalid combination is not
+	// silently interpreted as execution or submission.
+	if err = runDeploymentWorker(ctx, append(args, "-status", worker.Operation), &out); err == nil {
+		t.Fatal("ambiguous observation accepted")
+	}
+	if err = os.WriteFile(worker.Plan, []byte("modified fixture intent"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = runDeploymentWorker(ctx, args, &out); err == nil {
+		t.Fatal("modified worker plan reported valid")
+	}
 }

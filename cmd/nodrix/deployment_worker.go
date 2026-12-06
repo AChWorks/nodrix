@@ -186,6 +186,7 @@ func runDeploymentWorker(ctx context.Context, args []string, out io.Writer) erro
 	plan := f.String("plan", "", "")
 	storePath := f.String("store", "", "")
 	status := f.String("status", "", "")
+	prepared := f.String("prepared", "", "")
 	schedule := f.Bool("schedule", false, "")
 	workerSHA := f.String("worker-sha256", "", "")
 	workerBytes := f.Int64("worker-bytes", 0, "")
@@ -193,10 +194,17 @@ func runDeploymentWorker(ctx context.Context, args []string, out io.Writer) erro
 	if err := f.Parse(args); err != nil || f.NArg() != 0 {
 		return diagnostic.Known("deployment.worker.arguments", "validation", errors.New("select one local plan or a store and operation identity"))
 	}
-	if *status != "" && *storePath != "" && *plan == "" && !*schedule && *workerSHA == "" && *workerBytes == 0 && *planSHA == "" {
+	if (*status != "") != (*prepared != "") && *storePath != "" && *plan == "" && !*schedule && *workerSHA == "" && *workerBytes == 0 && *planSHA == "" {
 		store, err := deployment.OpenVersionStore(ctx, *storePath)
 		if err != nil {
 			return err
+		}
+		if *prepared != "" {
+			observed, err := store.ObserveWorkerPlan(ctx, *prepared)
+			if err != nil {
+				return err
+			}
+			return emitRecovery(out, observed)
 		}
 		record, err := store.ActivationStatus(ctx, *status)
 		if err != nil {
@@ -204,7 +212,7 @@ func runDeploymentWorker(ctx context.Context, args []string, out io.Writer) erro
 		}
 		return emitRecovery(out, record)
 	}
-	if *plan == "" || *status != "" || *storePath != "" {
+	if *plan == "" || *status != "" || *prepared != "" || *storePath != "" {
 		return diagnostic.Known("deployment.worker.arguments", "validation", errors.New("select one protected local deployment plan"))
 	}
 	if (*schedule && (*planSHA != "" || !protocol.ValidDigest(*workerSHA) || *workerBytes <= 0)) ||
