@@ -638,6 +638,37 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	if !result.IsError {
 		t.Fatal("MCP foreign dependency scope")
 	}
+	// Competing edits are serialized at the durable record boundary,
+	// not by a browser/client-local lock.
+	contest := func(a, b func() error) {
+		start := make(chan struct{})
+		results := make(chan error, 2)
+		for _, edit := range []func() error{a, b} {
+			go func(f func() error) { <-start; results <- f() }(edit)
+		}
+		close(start)
+		first, second := <-results, <-results
+		if !((first == nil && errors.Is(second, ErrConflict)) || (second == nil && errors.Is(first, ErrConflict))) {
+			t.Fatal("competing catalog edits did not converge to one revision", first, second)
+		}
+	}
+	m1, m2 := changedMeta, changedMeta
+	m1.ExpectedRevision, m2.ExpectedRevision = 2, 2
+	m1.Labels, m2.Labels = map[string]string{"location": "concurrent-a"}, map[string]string{"location": "concurrent-b"}
+	contest(func() error { _, e := s.SaveNodeMetadata(ctx, m1, "fixture-owner"); return e }, func() error { _, e := s.SaveNodeMetadata(ctx, m2, "fixture-owner"); return e })
+	concurrentNode, e := s.Inventory(ctx, "node-a")
+	if e != nil || concurrentNode.Metadata == nil || concurrentNode.Metadata.Revision != 3 {
+		t.Fatal("metadata race revision", e)
+	}
+	s1, s2 := editSvc, editSvc
+	s1.ExpectedRevision, s2.ExpectedRevision = 3, 3
+	s1.Name, s2.Name = "concurrent service A", "concurrent service B"
+	contest(func() error { _, e := s.SaveService(ctx, s1, "fixture-owner"); return e }, func() error { _, e := s.SaveService(ctx, s2, "fixture-owner"); return e })
+	concurrentService, e := s.ReadService(ctx, svc.ID, 0)
+	if e != nil || concurrentService.CurrentRevision != 4 {
+		t.Fatal("service race revision", e)
+	}
+	t.Log("CATALOG_CONCURRENT_WRITE_PASS per-record PostgreSQL serialization and exact CAS")
 	t.Log("CONTROLLER_CATALOG_PASS exact metadata CAS, group search/paging and scope; immutable service revisions, stable endpoints, old/new scope, path associations, drift and HTTP/MCP parity")
 	// Grant edits take effect on the existing MCP client immediately.
 	edit := a

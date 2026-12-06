@@ -198,9 +198,44 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 			t.Fatal(diagnostic.Wrap("fixture.recovery.dependencies", err))
 		}
 	}
+	// Exercise populated catalog records through the ordinary APIs before
+	// the existing native exported-snapshot/restore equality test.
+	inventory, err := s.Inventory(ctx, "node-a")
+	if err != nil {
+		t.Fatal("catalog recovery inventory", err)
+	}
+	_, err = s.SaveNodeMetadata(ctx, controller.NodeMetadataChange{CatalogEdit: controller.CatalogEdit{WriterGeneration: inventory.ControllerWriterGeneration}, Node: "node-a", Labels: map[string]string{"site": "recovery-fixture"}, Groups: []string{"edge", "relay"}}, "fixture-owner")
+	if err != nil {
+		t.Fatal("catalog recovery metadata", err)
+	}
+	page, err := s.ListResources(ctx, controller.BrowseQuery{Node: "node-a"})
+	if err != nil {
+		t.Fatal("catalog recovery resources", err)
+	}
+	var binding *controller.ServiceBindingSelection
+	for _, r := range page.Items {
+		if r.CentralDesired != nil {
+			binding = &controller.ServiceBindingSelection{Selection: controller.InspectSelection{Node: r.Node, Resource: r.Resource, Source: "central", Fence: r.Fence, OperationID: r.CentralDesired.OperationID, Epoch: page.Epoch, WriterGeneration: page.WriterGeneration}, Endpoints: []string{"entry"}}
+			break
+		}
+	}
+	if binding == nil {
+		t.Fatal("catalog recovery requires retained resource")
+	}
+	service := controller.ServiceChange{CatalogEdit: controller.CatalogEdit{WriterGeneration: page.WriterGeneration}, ID: "recovery-service", Name: "Original logical service", Endpoints: []controller.ServiceEndpoint{{ID: "entry", Address: "example.invalid", Protocol: "tcp", Port: 443}}, Bindings: []controller.ServiceBindingSelection{*binding}, PathRunIDs: []string{}}
+	_, err = s.SaveService(ctx, service, "fixture-owner")
+	if err != nil {
+		t.Fatal("catalog recovery service", err)
+	}
+	service.ExpectedRevision = 1
+	service.Name = "Renamed logical service"
+	_, err = s.SaveService(ctx, service, "fixture-owner")
+	if err != nil {
+		t.Fatal("catalog recovery revision", err)
+	}
 	before := databaseContent(t, ctx, source)
 	schema := databaseSchemaEvidence(t, ctx, source)
-	for _, name := range []string{"controller_identity", "nodes", "resource_authority", "jobs", "desired", "local_evidence", "returned_state", "telemetry_streams", "telemetry_observations", "incident_policy_revisions", "incident_domains", "incident_transitions"} {
+	for _, name := range []string{"controller_identity", "nodes", "node_metadata", "services", "service_revisions", "resource_authority", "jobs", "desired", "local_evidence", "returned_state", "telemetry_streams", "telemetry_observations", "incident_policy_revisions", "incident_domains", "incident_transitions"} {
 		if before[name].Rows == 0 {
 			t.Fatal("representative recovery fixture lacks populated table", name)
 		}
@@ -658,6 +693,7 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 	if len(before) != len(after) || !reflect.DeepEqual(schema, databaseSchemaEvidence(t, ctx, target)) {
 		t.Fatal("restored native schema/sequence state differs")
 	}
+	t.Log("CATALOG_NATIVE_RECOVERY_PASS populated metadata, stable service identity and immutable revisions match exported snapshot")
 	if checkDependencies {
 		var allowed bool
 		var space string
