@@ -31,6 +31,10 @@ type sshOnboardingSelection struct {
 	ControllerEpoch string                       `json:"controller_epoch"`
 	TargetPeer      deployment.SSHPeer           `json:"target_peer"`
 	JumpPeer        *deployment.SSHPeer          `json:"jump_peer,omitempty"`
+	// Optional finalized local identity binds the same exact admission
+	// to this immutable bundle. Existing manually prepared paths do not
+	// require an identity-issuance receipt.
+	ExpectedRegistration *protocol.NodeRegistration `json:"expected_registration,omitempty"`
 }
 
 type sshOnboarding struct {
@@ -163,6 +167,14 @@ func newSSHOnboarding(ctx context.Context, selected sshOnboardingSelection) (ssh
 	if !executable {
 		return sshOnboarding{}, onboardingError("selection", "select an exact bootstrap executable member")
 	}
+	if selected.ExpectedRegistration != nil {
+		expected := *selected.ExpectedRegistration
+		selected.ExpectedRegistration = &expected
+		o.selected = selected
+		if err := o.validateRegistration(expected); err != nil {
+			return sshOnboarding{}, err
+		}
+	}
 	o.selected = selected
 	o.worker = deployment.SSHStagedWorkerSelection{Stage: selected.RemoteStage, Executable: selected.Executable,
 		Store: p.Store, Operation: a.Operation, Worker: target}
@@ -255,6 +267,9 @@ func (o sshOnboarding) validateRegistration(r protocol.NodeRegistration) error {
 	if r.Node != o.selected.Node || r.ExpiresAt != o.enroll.RegistrationExpiresAt ||
 		!protocol.ValidDigest(r.CertificateSHA256) || !protocol.ValidDigest(r.JoinSHA256) {
 		return onboardingError("registration", "registration differs from selected node or expiry")
+	}
+	if o.selected.ExpectedRegistration != nil && r != *o.selected.ExpectedRegistration {
+		return onboardingError("registration", "registration differs from the selected finalized Node identity")
 	}
 	return nil
 }

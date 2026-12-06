@@ -139,7 +139,7 @@ func (s VersionStore) withUnit(ctx context.Context, u UnitFragment, fn func(*os.
 		return err
 	}
 	defer lock.Close()
-	if err = trustedInstallDirectory(filepath.Dir(u.Path)); err != nil {
+	if err = TrustedInstallDirectory(filepath.Dir(u.Path)); err != nil {
 		return err
 	}
 	parent, err := os.OpenRoot(filepath.Dir(u.Path))

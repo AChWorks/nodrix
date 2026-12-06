@@ -64,6 +64,36 @@ func runLocalLifecycle(ctx context.Context, args []string, out io.Writer) error 
 		return lifecycleArgument("select one protected local lifecycle plan and action")
 	}
 	switch *action {
+	case "node-identity-prepare":
+		var selection localNodeIdentityPlan
+		if err := readSelectedConfig(*plan, &selection); err != nil {
+			return err
+		}
+		result, err := prepareNodeIdentity(ctx, selection)
+		if err != nil {
+			return err
+		}
+		return emitRecovery(out, result)
+	case "node-client-issue":
+		var selection localClientIssuePlan
+		if err := readSelectedConfig(*plan, &selection); err != nil {
+			return err
+		}
+		result, err := issueLocalNodeClient(ctx, selection)
+		if err != nil {
+			return err
+		}
+		return emitRecovery(out, result)
+	case "node-identity-finalize":
+		var selection localNodeFinalizePlan
+		if err := readSelectedConfig(*plan, &selection); err != nil {
+			return err
+		}
+		result, err := finalizeLocalNodeIdentity(ctx, selection)
+		if err != nil {
+			return err
+		}
+		return emitRecovery(out, result)
 	case "ssh-onboarding-stage":
 		return publishLocalOnboarding(ctx, *plan, out)
 	case "ssh-credential-key-provision":

@@ -477,6 +477,80 @@ dependency installation is introduced.
 
 ### Local native unit lifecycle (private machine contract)
 
+#### Prepare a new Node identity (local/independent issuer)
+
+An authorized local administrator can prepare a first-install Agent
+identity without manually constructing the private key, CSR, join file,
+or rewriting the selected Agent configuration. This is the local
+machine workflow; existing manual/offline configuration remains valid.
+Run under the intended existing Agent account, with an existing
+protected parent directory. No service, OS account, grant or registration
+is created by these actions.
+
+1. On the selected Node, run
+   `nodrix deployment-local -action node-identity-prepare -plan PATH`.
+   The protected JSON plan selects absolute `directory` (new private
+   destination), `config_template` (ordinary Agent config selecting
+   node, epoch, trusted HTTPS endpoint, server trust in `tls.ca` and
+   runtime settings), and `client_ca` (the independently selected
+   Controller client trust bundle). Existing optional engine/settings
+   fields are preserved; only TLS paths and `join_file` are rebound.
+   The resulting directory contains `agent.json`, `node.key`,
+   `join`, `request.json`, and the two public CA bundles. Only
+   certificate blocks accepted by the native trust loader are copied;
+   private or ignored PEM blocks never become Node trust material.
+   The output contains the public request and its exact digest. Retain
+   the original directory and request; a matching replay returns the
+   same identity, not a new key or join secret. Different inputs or
+   altered protected members require reconciliation.
+2. Transfer only `request.json` and its independently verified digest
+   to the selected trusted issuer/administrator over an authorized
+   protected channel. The CSR proves key possession, not authorization
+   to enroll: the administrator independently selects the Node request.
+   For the optional built-in signer, run
+   `nodrix deployment-local -action node-client-issue -plan PATH` with
+   `directory` (new protected issuance directory),
+   `controller_config`, `issuer_certificate` (public issuer chain),
+   `issuer_key` (independently selected protected TLS-compatible PEM
+   signing key), `request`, `request_sha256`, and `not_after`
+   (explicit RFC3339 certificate expiry, second resolution).
+   The Controller's public serving certificate and actual configured
+   client trust are inspected, not its serving private key. The issuer
+   must already be trusted for the entire selected client lifetime and
+   have a different public key from the serving certificate. Only
+   client-auth usage is issued; CSR-controlled extension requests are
+   not copied. Neither trust roots nor issuer keys are created or
+   replaced automatically. The result is the public `cert.pem` chain
+   and exact receipt; same-selection replay reuses the published chain
+   without needing the signer key. A manual/external issuer may instead
+   sign the exported public CSR and return its trusted public chain.
+   Preserve the dedicated signer separately in the approved key custody
+   and recovery workflow; it is not added to the ordinary backup ZIP.
+3. On the same Node, transfer the public certificate chain, then run
+   `nodrix deployment-local -action node-identity-finalize -plan PATH`
+   with the retained `directory`, exact `request_sha256`,
+   `certificate` (absolute selected public chain file), and
+   `registration_expires_at` (ordinary RFC3339 join expiry).
+   This verifies the retained config, key and join digest, certificate
+   key/chain/client usage and validity, publishes `client/cert.pem`
+   without replacing a different existing certificate, and emits the
+   exact config identity and ordinary registration document. Admission,
+   native install/activation and authenticated Agent contact remain
+   separate. Certificate validity is standard TLS clock behavior;
+   ordinary join expiry is evaluated by the Controller. Do not rotate
+   or regenerate credentials to reconcile a lost result.
+
+The generated `agent.json` is consumed by the unchanged installer.
+For the existing prepared-bundle panel path, supply its exact selected
+configuration bytes and optionally the finalization result JSON as
+`prepared.identity_receipt`. The remote binding selects the original
+Node-local config path. Transfer no Node private key, join file or
+issuer key into the catalog/stage. The receipt is an explicitly selected
+local input, not proof of remote execution; the normal pinned-SSH
+registration observation must match it before preparation/admission.
+Automatic identity generation/issuance from the browser and its real
+installed operator journey remain separate acceptance work.
+
 #### Controller panel: Add node
 
 The Nodes workspace offers **Add node** with SSH-assisted first installation
@@ -534,7 +608,14 @@ these two input forms:
   `registration_expires_at`, `target_peer` and optional `jump_peer`.
   Node/epoch, exact configuration/unit/plan identities, first-install
   worker retention and matching enrollment plan are derived from those
-  inputs. Use the ordinary native binding field names.
+  inputs. Use the ordinary native binding field names. Optional
+  `identity_receipt` selects the exact local finalization result JSON
+  described above. It must match the selected config and Node;
+  registration expiry may be derived from that receipt (or selected
+  explicitly with the same value). The immutable catalog then binds
+  `expected_registration`, so a different node-local certificate or
+  join digest cannot silently replace the finalized identity. Without
+  a receipt, the existing independently prepared path is unchanged.
 - By default, `binding.Config` identifies an already prepared remote
   configuration whose bytes must match `configuration_source`.
   With explicit `stage_configuration: true`, the configuration is
@@ -567,8 +648,9 @@ Do not create a second installation to interpret uncertainty. Operation-only
 authentication is not persisted in the receipt. After native verification,
 runtime/contact observation uses the ordinary authenticated Agent channel.
 
-The catalog workflow does not generate target configuration or issue
-TLS/join credentials from the browser, acquire new OS authority, or
+The catalog workflow can consume the locally generated identity above,
+but does not yet generate target configuration or issue TLS/join
+credentials from the browser, acquire new OS authority, or
 qualify all elevation methods. Manual/offline paths remain available.
 Retain the local bundle and receipt until reconciliation is complete.
 Installed qualification and independent review remain separate from

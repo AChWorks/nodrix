@@ -88,7 +88,7 @@ func inspectInstallation(ctx context.Context, out InstallationInspection, m unit
 	var root *os.Root
 	_, err := os.Lstat(out.Store)
 	if errors.Is(err, os.ErrNotExist) {
-		if err = trustedInstallDirectory(filepath.Dir(out.Store)); err != nil {
+		if err = TrustedInstallDirectory(filepath.Dir(out.Store)); err != nil {
 			return out, err
 		}
 		out.StoreState = "absent"
@@ -145,7 +145,7 @@ func inspectInstallation(ctx context.Context, out InstallationInspection, m unit
 		return out, err
 	}
 	u := m.plan.Fragment
-	if err = trustedInstallDirectory(filepath.Dir(u.Path)); err != nil {
+	if err = TrustedInstallDirectory(filepath.Dir(u.Path)); err != nil {
 		return out, err
 	}
 	parent, err := os.OpenRoot(filepath.Dir(u.Path))

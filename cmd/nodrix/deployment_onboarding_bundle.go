@@ -33,6 +33,7 @@ type localOnboardingBundle struct {
 	Operation             string                    `json:"operation"`
 	Binding               deployment.SystemdBinding `json:"binding"`
 	RegistrationExpiresAt string                    `json:"registration_expires_at"`
+	IdentityReceipt       string                    `json:"identity_receipt,omitempty"`
 	TargetPeer            deployment.SSHPeer        `json:"target_peer"`
 	JumpPeer              *deployment.SSHPeer       `json:"jump_peer,omitempty"`
 }
@@ -54,10 +55,6 @@ func compileLocalOnboardingBundle(ctx context.Context, p localOnboardingBundle) 
 			err = onboardingError("bundle", "select absolute local source and native destination paths")
 			return
 		}
-	}
-	if _, e := time.Parse(time.RFC3339, p.RegistrationExpiresAt); e != nil {
-		err = onboardingError("bundle", "select the ordinary registration expiry")
-		return
 	}
 	b := p.Binding
 	if b.Role != "" && b.Role != deployment.AgentRole || b.Unit != "" && b.Unit != filepath.Base(p.UnitPath) {
@@ -101,6 +98,31 @@ func compileLocalOnboardingBundle(ctx context.Context, p localOnboardingBundle) 
 		return
 	}
 	configIdentity := bundleIdentity(rawConfig)
+	var registration *protocol.NodeRegistration
+	if p.IdentityReceipt != "" {
+		if !filepath.IsAbs(p.IdentityReceipt) {
+			err = onboardingError("bundle", "select an absolute finalized Node identity receipt")
+			return
+		}
+		var receipt localNodeFinalizeResult
+		if e := readSelectedConfig(p.IdentityReceipt, &receipt); e != nil {
+			err = e
+			return
+		}
+		r := receipt.Registration
+		if !protocol.ValidDigest(receipt.RequestSHA256) || receipt.Configuration != configIdentity ||
+			r.Node != cfg.Node || !protocol.ValidDigest(r.CertificateSHA256) || !protocol.ValidDigest(r.JoinSHA256) ||
+			(p.RegistrationExpiresAt != "" && p.RegistrationExpiresAt != r.ExpiresAt) {
+			err = onboardingError("bundle", "finalized Node identity receipt differs from selected configuration or admission")
+			return
+		}
+		registration = &r
+		p.RegistrationExpiresAt = r.ExpiresAt
+	}
+	if _, e := time.Parse(time.RFC3339, p.RegistrationExpiresAt); e != nil {
+		err = onboardingError("bundle", "select the ordinary registration expiry")
+		return
+	}
 	install := localLifecyclePlan{
 		Store: p.Store, Artifact: p.BinaryIdentity, Source: filepath.Join(p.RemoteDirectory, "nodrix"),
 		Unit:             &deployment.NativeUnitPlan{Fragment: deployment.UnitFragment{Role: deployment.AgentRole, Path: p.UnitPath, Identity: bundleIdentity(rawUnit)}, Systemctl: b.Systemctl},
@@ -131,6 +153,7 @@ func compileLocalOnboardingBundle(ctx context.Context, p localOnboardingBundle) 
 		}},
 		Executable: "nodrix", InstallPlan: "install-plan.json", EnrollmentPlan: "enrollment.json",
 		Node: cfg.Node, ControllerEpoch: cfg.Epoch, TargetPeer: p.TargetPeer, JumpPeer: p.JumpPeer,
+		ExpectedRegistration: registration,
 	}
 	// Validate the exact inventory before creating temporary files.
 	if p.StageConfiguration {

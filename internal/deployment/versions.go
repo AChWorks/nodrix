@@ -67,12 +67,12 @@ func installError(stage, detail string) error {
 
 func validVersion(v artifact.Identity) bool { return v.Bytes > 0 && protocol.ValidDigest(v.SHA256) }
 
-// The selected store and all its ancestors must be protected from unrelated
+// TrustedInstallDirectory checks that the selected installation directory\n// and all its ancestors are protected from unrelated
 // writers. Root-owned sticky ancestors (e.g. /tmp in a private local fixture)
 // do not allow another unprivileged user to replace the owned child entry.
 // Require a resolved path so a later service start does not follow a
 // separately mutable alias. Root cannot implicitly adopt a user-owned store.
-func trustedInstallDirectory(path string) error {
+func TrustedInstallDirectory(path string) error {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return installError("store_path", "select an absolute resolved store path")
 	}
@@ -116,7 +116,7 @@ func CreateVersionStore(ctx context.Context, path string) (VersionStore, error) 
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
 		return store, installError("store_path", "explicit absolute store directory required")
 	}
-	if err := trustedInstallDirectory(filepath.Dir(path)); err != nil {
+	if err := TrustedInstallDirectory(filepath.Dir(path)); err != nil {
 		return store, err
 	}
 	published, err := privatefs.Publish(ctx, path, "deployment.store", ".nodrix-store-", func(root *os.Root, _ string) error {
@@ -153,7 +153,7 @@ func (s VersionStore) open(ctx context.Context) (*os.Root, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := trustedInstallDirectory(s.directory); err != nil {
+	if err := TrustedInstallDirectory(s.directory); err != nil {
 		return nil, err
 	}
 	root, err := os.OpenRoot(s.directory)

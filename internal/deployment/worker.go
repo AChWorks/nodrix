@@ -229,7 +229,7 @@ func (s VersionStore) publishWorkerPlan(ctx context.Context, dir string, selecti
 }
 
 func readWorkerPlan(ctx context.Context, dir string) (retained workerPlanIdentity, plan []byte, err error) {
-	if err = trustedInstallDirectory(dir); err != nil {
+	if err = TrustedInstallDirectory(dir); err != nil {
 		return retained, nil, err
 	}
 	root, err := os.OpenRoot(dir)
