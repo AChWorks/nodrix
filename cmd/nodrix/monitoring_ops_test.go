@@ -21,6 +21,7 @@ func TestMonitoringOperationsRequests(t *testing.T) {
 		{"alert-test", opsOptions{}, http.MethodPost, "/v1/monitoring/alert-test"},
 		{"probe-health-evaluate", opsOptions{}, http.MethodPost, "/v1/monitoring/probe-health/evaluate"},
 		{"probe-health-set", opsOptions{}, http.MethodPost, "/v1/monitoring/probe-health-set"},
+		{"frp-registration", opsOptions{}, http.MethodPost, "/v1/monitoring/frp-registration"},
 		{"incident-reconcile", opsOptions{}, http.MethodPost, "/v1/monitoring/incidents/reconcile"},
 	} {
 		t.Run(tc.action, func(t *testing.T) {

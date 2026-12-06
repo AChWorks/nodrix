@@ -29,3 +29,5 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;max-width:
 .language-form{display:flex;gap:.3rem;margin:0}.language-form button{min-height:36px;padding:.35rem .55rem}
 
 [data-probe-dependency-list]{display:grid;gap:.75rem;margin-block:.75rem}[data-probe-dependency-row]>button{margin-block-start:.7rem}
+
+[data-operation-when][hidden]{display:none!important}.frp-fields{grid-column:1/-1;min-width:0}.frp-fields fieldset{margin-block:.65rem}.frp-fields .check{align-self:center}.frp-fields [data-repeat-list]>fieldset{margin-block:.6rem}

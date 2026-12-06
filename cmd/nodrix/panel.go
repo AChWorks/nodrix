@@ -132,11 +132,12 @@ func newPanelTemplate() (*template.Template, error) {
 
 		"policyField":      panelPolicyField,
 		"policyOpen":       panelPolicyOpen,
-		"engines":          func() []string { return []string{"stl", "backhaul", "address", "route"} },
+		"engines":          func() []string { return []string{"stl", "backhaul", "frp", "address", "route"} },
 		"jobStates":        func() []string { return []string{"queued", "dispatched", "verified", "rejected", "uncertain"} },
 		"opActions":        func() []string { return []string{"ensure", "inspect", "adopt", "remove", "reconcile"} },
 		"telemetryKind":    protocol.TelemetryKind,
 		"stlBackends":      protocol.NativeSTLBackends,
+		"frpSelectionURL":  frpSelectionURL,
 		"payloadText":      func(b []byte) string { return string(b) },
 		"hasAdapterReport": func(s []string) bool { return s != nil },
 		"engineName":       func(lang, kind string) string { return panelText(lang, "engine_"+kind) },
@@ -183,7 +184,7 @@ func newPanelTemplate() (*template.Template, error) {
 			return a.Intent.Multipart.Set.Count()
 		},
 	}
-	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/operations.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html")
+	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/operations.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html")
 }
 
 func newPanel(ctx context.Context, c panelConfig, b *backupManager, target string) (http.Handler, error) {

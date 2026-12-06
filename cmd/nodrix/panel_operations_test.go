@@ -934,6 +934,7 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 
 		t.Log("NATIVE_PATH_WORKSPACE_PASS authenticated real PG preview, exact dependency, signed bilingual form, tamper rejection, replay, history, compare, cancel, native diagnosis")
 	}
+	testFRPOperatorWorkspace(t, ctx, store, p, epoch, inv.WriterGeneration, filepath.Join(root, "api.sock"), os.Getenv("NODRIX_OPS_BIN"))
 	// Web route authentication and CSRF are unchanged.
 	anon, e := http.Get(p.server.URL + "/overview")
 	must(e)

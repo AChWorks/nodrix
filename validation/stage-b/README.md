@@ -848,7 +848,16 @@ Store, owner HTTP/Unix APIs, embedded templates and CLI. It tests inventory,
 pagination, exact preview/submit and replay, authority fencing, independent
 desired/returned state, native telemetry admission, session and CSRF, and
 readback of synthetic verified/rejected/uncertain Agent receipts. Synthetic
-receipts do not prove native network effects. For a disposable real Chromium
+receipts do not prove native network effects. The FRP operator workspace
+test also exercises signed server/client and GRE/FOU preview/submit/edit,
+structured multi-proxy and range inputs, optional settings, language-switch
+input preservation, counterpart selection, dynamic and historical
+registration and exact read-only Unix API/CLI authorization. Its synthetic
+registration rows are distinct from native FRP acceptance. Use
+`frp-browser.mjs` with the same private browser fixture for role switching,
+repeatable rows, conditional UDP port, exact record navigation and
+EN/FA, RTL/LTR, light/dark and responsive layout checks.
+For a disposable real Chromium
 session, set `NODRIX_OPS_BROWSER=1`; the test prints the loopback URL and its
 private completion-marker path, and exits after the marker. Use the fixture
 credentials defined in the test, exercise the accepted UI flows, then close the

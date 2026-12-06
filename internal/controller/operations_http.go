@@ -237,6 +237,17 @@ func (s *Store) registerOperationalReads(m *http.ServeMux, timeout time.Duration
 		result, err := s.EvaluateIncident(ctx, q)
 		s.sendHistoryPage(w, r, incidentEvaluationResult(result), err)
 	})
+	m.HandleFunc("POST /v1/monitoring/frp-registration", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		var q FRPRegistrationQuery
+		if err := localapi.Decode(r, &q); err != nil {
+			s.invalid(w, r, "frp_registration.decode", err, "invalid FRP registration selection")
+			return
+		}
+		result, err := s.ReadFRPRegistration(ctx, q)
+		s.sendHistoryPage(w, r, result, err)
+	})
 	m.HandleFunc("POST /v1/monitoring/diagnosis", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()

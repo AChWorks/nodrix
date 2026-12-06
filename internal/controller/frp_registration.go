@@ -72,30 +72,11 @@ func (s *Store) ReadFRPRegistration(ctx context.Context, q FRPRegistrationQuery)
 		return out, err
 	}
 	defer tx.Rollback(ctx)
-	readEnd := func(sel InspectSelection, role string) (FRPRegistrationEnd, protocol.Resource, error) {
-		sel.ID = "" // a read never creates an operation identity
-		r, err := s.readInspectionRecordFrom(ctx, tx, sel)
-		if err != nil {
-			return FRPRegistrationEnd{}, protocol.Resource{}, err
-		}
-		if r.Spec.FRP == nil || (role == "server" && r.Spec.FRP.Server == nil) || (role == "client" && r.Spec.FRP.Client == nil) || r.Spec.Validate() != nil {
-			return FRPRegistrationEnd{}, protocol.Resource{}, diagnostic.Known("frp_registration.intent", "validation", errors.New("selected record does not match FRP role"))
-		}
-		raw, err := json.Marshal(r.Spec)
-		if err != nil {
-			return FRPRegistrationEnd{}, protocol.Resource{}, err
-		}
-		e := evidence.RuntimeExpectation{Node: sel.Node, Epoch: sel.Epoch, Resource: sel.Resource, Fence: r.RecordedFence, SpecSHA256: protocol.Digest(raw), FRPRole: role}
-		if err = e.Validate(); err != nil {
-			return FRPRegistrationEnd{}, protocol.Resource{}, diagnostic.Known("frp_registration.expectation", "integrity", err)
-		}
-		return FRPRegistrationEnd{Selection: sel, Expectation: e, Present: r.Present, LocalAuthority: r.LocalAuthority}, r.Spec, nil
-	}
-	server, _, err := readEnd(q.Server, "server")
+	server, _, err := s.readFRPRegistrationEnd(ctx, tx, q.Server, "server")
 	if err != nil {
 		return out, err
 	}
-	client, intent, err := readEnd(q.Client, "client")
+	client, intent, err := s.readFRPRegistrationEnd(ctx, tx, q.Client, "client")
 	if err != nil {
 		return out, err
 	}
@@ -143,4 +124,55 @@ func (s *Store) ReadFRPRegistration(ctx context.Context, q FRPRegistrationQuery)
 		return FRPRegistrationReport{}, diagnostic.Wrap("frp_registration.commit_snapshot", err)
 	}
 	return out, ctx.Err()
+}
+
+// FRPRegistrationIntent is the safe selection projection used by the panel.
+// No configuration material or reference values are needed for correlation selection.
+type FRPRegistrationIntent struct {
+	FRPRegistrationEnd
+	ProxyNames []string
+}
+
+func (s *Store) ReadFRPRegistrationIntent(ctx context.Context, sel InspectSelection) (FRPRegistrationIntent, error) {
+	var out FRPRegistrationIntent
+	if sel.Epoch != s.epoch || sel.Epoch == "" || sel.WriterGeneration != s.writerGeneration {
+		return out, diagnostic.Known("frp_registration.selection", "conflict", ErrConflict)
+	}
+	end, spec, err := s.readFRPRegistrationEnd(ctx, s.db, sel, "")
+	if err != nil {
+		return out, err
+	}
+	out.FRPRegistrationEnd = end
+	if spec.FRP.Client != nil {
+		for _, p := range spec.FRP.Client.Proxies {
+			out.ProxyNames = append(out.ProxyNames, p.Name)
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) readFRPRegistrationEnd(ctx context.Context, reader rowReader, sel InspectSelection, role string) (FRPRegistrationEnd, protocol.Resource, error) {
+	sel.ID = "" // a read never creates an operation identity
+	r, err := s.readInspectionRecordFrom(ctx, reader, sel)
+	if err != nil {
+		return FRPRegistrationEnd{}, protocol.Resource{}, err
+	}
+	if r.Spec.FRP == nil || (role == "server" && r.Spec.FRP.Server == nil) || (role == "client" && r.Spec.FRP.Client == nil) || r.Spec.Validate() != nil {
+		return FRPRegistrationEnd{}, protocol.Resource{}, diagnostic.Known("frp_registration.intent", "validation", errors.New("selected record does not match FRP role"))
+	}
+	if role == "" {
+		role = "client"
+		if r.Spec.FRP.Server != nil {
+			role = "server"
+		}
+	}
+	raw, err := json.Marshal(r.Spec)
+	if err != nil {
+		return FRPRegistrationEnd{}, protocol.Resource{}, err
+	}
+	e := evidence.RuntimeExpectation{Node: sel.Node, Epoch: sel.Epoch, Resource: sel.Resource, Fence: r.RecordedFence, SpecSHA256: protocol.Digest(raw), FRPRole: role}
+	if err = e.Validate(); err != nil {
+		return FRPRegistrationEnd{}, protocol.Resource{}, diagnostic.Known("frp_registration.expectation", "integrity", err)
+	}
+	return FRPRegistrationEnd{Selection: sel, Expectation: e, Present: r.Present, LocalAuthority: r.LocalAuthority}, r.Spec, nil
 }

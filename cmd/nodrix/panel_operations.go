@@ -33,6 +33,8 @@ type panelOperations struct {
 	ProbePage                                   *controller.ProbePage
 	Probe                                       *controller.ProbeReport
 	Doctor                                      *controller.DoctorReport
+	FRPRegistration                             *panelFRPRegistration
+	FRPProxyRows, FRPPortRows                   []map[string]string
 	Discovery                                   *controller.NodeDiscovery
 	Overview                                    *controller.OperationalOverview
 	Nodes                                       []protocol.NodeInventory
@@ -83,6 +85,7 @@ func (p *panel) operationalRoutes() {
 		{"POST /operations/{id}/cancel-measurement", p.operationalCancelMeasurement},
 		{"GET /monitoring/reachability/{node}/{id}", p.operationalProbe},
 		{"GET /connectivity/diagnosis", p.operationalDoctor},
+		{"GET /connectivity/diagnosis/frp", p.operationalFRPRegistration},
 		{"POST /connectivity/diagnosis/run-native", p.operationalNativeDiagnosis},
 		{"GET /connectivity/path-qualification", p.operationalPaths},
 		{"GET /connectivity/path-qualification/new", p.operationalPathNew},
@@ -501,6 +504,7 @@ func (p *panel) operationalDraft(w http.ResponseWriter, r *http.Request, s panel
 	v.Ops.Form["action"] = "ensure"
 	v.Ops.Form["transport"] = "tcp"
 	v.Ops.Form["backend"] = "gre"
+	v.Ops.Form["role"] = "server"
 	if job := r.URL.Query().Get("job"); job != "" {
 		ctx, cancel := p.operationContext(r)
 		defer cancel()
@@ -527,6 +531,9 @@ func fillOperationForm(o *panelOperations, c protocol.Command) {
 	f["action"] = c.Action
 	if l := r.Link; l != nil {
 		f["underlay_local"], f["underlay_peer"], f["local"], f["peer"], f["backend"] = l.UnderlayLocal, l.UnderlayPeer, l.Local, l.Peer, l.Backend
+		if l.UDPPort != 0 {
+			f["udp_port"] = fmt.Sprint(l.UDPPort)
+		}
 		if l.Key != nil {
 			f["key"] = fmt.Sprint(*l.Key)
 		}
@@ -536,6 +543,9 @@ func fillOperationForm(o *panelOperations, c protocol.Command) {
 		if b.UDP {
 			f["udp"] = "yes"
 		}
+	}
+	if r.FRP != nil {
+		fillFRPOperationForm(o, *r.FRP)
 	}
 	if a := r.Address; a != nil {
 		f["ip"] = a.IP
@@ -548,7 +558,7 @@ func fillOperationForm(o *panelOperations, c protocol.Command) {
 	}
 }
 func parseOperationForm(o *panelOperations, r *http.Request) (protocol.Command, error) {
-	for _, k := range []string{"node", "instance", "action", "underlay_local", "underlay_peer", "local", "peer", "backend", "key", "role", "transport", "tunnel", "entry", "backend_endpoint", "credential", "udp", "ip", "link_id", "source", "destination", "metric"} {
+	for _, k := range []string{"node", "instance", "action", "underlay_local", "underlay_peer", "local", "peer", "backend", "key", "udp_port", "role", "transport", "tunnel", "entry", "backend_endpoint", "credential", "udp", "ip", "link_id", "source", "destination", "metric"} {
 		o.Form[k] = r.PostForm.Get(k)
 	}
 	f := o.Form
@@ -580,9 +590,22 @@ func parseOperationForm(o *panelOperations, r *http.Request) (protocol.Command, 
 		if e != nil {
 			return c, diagnostic.WithDetail("operations.spec.key", "validation", "invalid GRE key", e)
 		}
-		c.Resource.Link = &protocol.Link{UnderlayLocal: f["underlay_local"], UnderlayPeer: f["underlay_peer"], Local: f["local"], Peer: f["peer"], Backend: f["backend"], Key: key}
+		var port uint64
+		if f["udp_port"] != "" {
+			port, e = strconv.ParseUint(f["udp_port"], 10, 16)
+			if e != nil {
+				return c, diagnostic.WithDetail("operations.spec.udp_port", "validation", "invalid GRE/FOU UDP port", e)
+			}
+		}
+		c.Resource.Link = &protocol.Link{UDPPort: uint16(port), UnderlayLocal: f["underlay_local"], UnderlayPeer: f["underlay_peer"], Local: f["local"], Peer: f["peer"], Backend: f["backend"], Key: key}
 	case "backhaul":
 		c.Resource.Backhaul = &protocol.Backhaul{Role: f["role"], Transport: f["transport"], Tunnel: f["tunnel"], Entry: f["entry"], Backend: f["backend_endpoint"], Credential: f["credential"], UDP: f["udp"] == "yes"}
+	case "frp":
+		spec, err := parseFRPOperationForm(o, r.PostForm)
+		if err != nil {
+			return c, err
+		}
+		c.Resource.FRP = &spec
 	case "address":
 		c.Resource.Address = &protocol.LogicalAddress{IP: f["ip"]}
 	case "route":

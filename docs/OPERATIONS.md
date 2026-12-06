@@ -909,8 +909,35 @@ session/receipt envelope retain version 1. A lossy old decoder cannot
 execute a projected version-1 intent. Exact incompatible attempts are
 retained; see the existing data-dependent rollback boundaries.
 
-The FRP Web form and native inter-node/installed release acceptance remain
-separate R1 gates.
+Use **Operations → New operation → FRP** to prepare a server or client.
+Select role-specific endpoint settings, local material references, optional
+registration/TLS settings and repeatable port ranges or proxies. Zero or
+blank remote port selects native dynamic allocation. Preview/submit retains
+the existing exact writer, fence and signed operation identity. The STL
+form likewise exposes the existing UDP port only for GRE/FOU. Protected
+WireGuard pairing remains its separate native local workflow.
+
+From **Connectivity → FRP → Diagnosis → FRP registration**, choose an
+exact opposite-role recorded endpoint (central or returned), and then a
+configured client proxy. The page shows the exact record revisions,
+correlation result, observed remote port where qualified, acquisition and
+receipt provenance and independent age/authority states. Leave historical
+observation fields empty to use causal retained selection, or choose the
+server history stream, sequence and SHA256 explicitly. A stale historical
+match is still a historical comparison; an ambiguous retained head never
+becomes a match. Peer/service health remains unmeasured.
+
+The equivalent read-only owner-local API is
+`POST /v1/monitoring/frp-registration` and structured CLI is
+`nodrix ops -socket /absolute/controller.sock frp-registration` with one JSON
+query on stdin. Query fields are `Server` and `Client` (the existing
+InspectSelection identities: node, resource, source, operation_id, fence,
+epoch, writer_generation), `Proxy`, optional `Observation` (Node, Epoch,
+Resource, Stream, Sequence, PayloadSHA256), and optional `Policy`
+(DiscoveryPolicy durations in nanoseconds). It uses the same local owner
+authorization and request budget as diagnosis. It neither probes the
+network nor admits any operation. Native inter-node and installed release
+acceptance remain separate R1 gates.
 
 ## Directional reachability and contextual diagnosis
 

@@ -194,6 +194,8 @@ func (o opsOptions) request(action string) (string, string, error) {
 		return http.MethodPost, "/v1/monitoring/probe-health/evaluate", nil
 	case "incident-reconcile":
 		return http.MethodPost, "/v1/monitoring/incidents/reconcile", nil
+	case "frp-registration":
+		return http.MethodPost, "/v1/monitoring/frp-registration", nil
 	case "diagnosis":
 		return http.MethodPost, "/v1/monitoring/diagnosis", nil
 	case "capabilities":
@@ -296,7 +298,7 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.Usage = func() {
 		f.SetOutput(stderr)
 		defer f.SetOutput(io.Discard)
-		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: agent-update-status overview nodes node resources jobs job authority streams history capacity capabilities probes probe probe-health incidents incident-transitions alert-configuration alert-deliveries alert-delivery probe-definitions probe-definition path-runs path-run route-plan local-capabilities local-resource local-probe-definition\nJSON on stdin: agent-update register preview submit enqueue inspect diagnosis probe-health-set probe-health-evaluate incident-reconcile alert-test alert-resolve path-submit path-rank route-plan-prepare route-plan-submit local-operation\nActive local measurement: local-probe - use -id before action\nCancel requested central measurement/run: cancel-measurement, path-cancel or route-plan-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
+		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: agent-update-status overview nodes node resources jobs job authority streams history capacity capabilities probes probe probe-health incidents incident-transitions alert-configuration alert-deliveries alert-delivery probe-definitions probe-definition path-runs path-run route-plan local-capabilities local-resource local-probe-definition\nJSON on stdin: agent-update register preview submit enqueue inspect diagnosis frp-registration probe-health-set probe-health-evaluate incident-reconcile alert-test alert-resolve path-submit path-rank route-plan-prepare route-plan-submit local-operation\nActive local measurement: local-probe - use -id before action\nCancel requested central measurement/run: cancel-measurement, path-cancel or route-plan-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
 		f.PrintDefaults()
 	}
 	if err := f.Parse(args); err != nil {
@@ -353,7 +355,7 @@ func runOpsRequest(ctx context.Context, socket, action, method, path string, bod
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	mutating := method == http.MethodPost && action != "preview" && action != "local-probe" && action != "diagnosis" && action != "probe-health-set"
+	mutating := method == http.MethodPost && action != "preview" && action != "local-probe" && action != "diagnosis" && action != "frp-registration" && action != "probe-health-set"
 	resp, err := client.Do(req)
 	if err != nil {
 		return newOpsFailure("ops.transport", err, 0, "", mutating, "")

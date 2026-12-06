@@ -28,6 +28,11 @@ func viewSignature(key, raw string) string {
 }
 
 func (p *panel) prepareLanguageView(r *http.Request, v *panelPage, status int) {
+	// The FRP correlation GET is read-only. Re-read its exact query in the new locale,
+	// instead of serializing observations or an incomplete selection view.
+	if v.Page == "frp_registration" && r.Method == http.MethodGet {
+		return
+	}
 	if v.Ops == nil && v.PolicyAttempt == nil {
 		return
 	}
@@ -45,7 +50,7 @@ func (p *panel) prepareLanguageView(r *http.Request, v *panelPage, status int) {
 		// list readback (for inspection failures). Never embed raw telemetry,
 		// job receipts, policy configuration, or protected credentials.
 		ops = &panelOperations{
-			ProbeEditing: o.ProbeEditing, ProbeDependencyRows: o.ProbeDependencyRows, Form: o.Form, Engine: o.Engine, Resource: o.Resource, Node: o.Node,
+			ProbeEditing: o.ProbeEditing, ProbeDependencyRows: o.ProbeDependencyRows, FRPProxyRows: o.FRPProxyRows, FRPPortRows: o.FRPPortRows, Form: o.Form, Engine: o.Engine, Resource: o.Resource, Node: o.Node,
 			Prepared: o.Prepared, PathPrepared: o.PathPrepared, PreparedJSON: o.PreparedJSON, Signature: o.Signature, ResourceJSON: o.ResourceJSON,
 			DraftID: o.DraftID, SubmissionOutcome: o.SubmissionOutcome,
 			InspectSelection: o.InspectSelection, InspectRetry: o.InspectRetry,
