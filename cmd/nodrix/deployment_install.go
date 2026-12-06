@@ -164,6 +164,9 @@ func prepareLocalInstallation(ctx context.Context, input localLifecyclePlan, cli
 	if err != nil {
 		return out, err
 	}
+	if input.ExpectedConfiguration != (artifact.Identity{}) && before.Configuration != input.ExpectedConfiguration {
+		return out, lifecycleArgument("selected configuration differs from independently accepted identity")
+	}
 	if before.Selected != p.Previous.SHA256 || (p.Previous == (artifact.Identity{}) && before.Native.MainPID != 0) {
 		return out, lifecycleArgument("existing role selection or running process differs; inspect and explicitly reconcile it before first installation")
 	}

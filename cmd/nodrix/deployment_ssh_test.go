@@ -17,6 +17,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -67,8 +68,27 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 	remoteDir := filepath.Join(f.dir, "remote-stage")
 	remoteBinary := filepath.Join(remoteDir, "nodrix")
 	installPlan := filepath.Join(remoteDir, "install-plan.json")
-	enrollPlan := filepath.Join(f.dir, "enrollment.json")
+	enrollPlan := filepath.Join(remoteDir, "enrollment.json")
 	originalConfig := f.config
+	// The same exact configuration is selected for both native install
+	// and ordinary enrollment. Only the node-local synthetic TLS/join
+	// files remain outside the transfer inventory.
+	m := recoveryRuntimeMaterial(t, f.dir, "fixture-epoch", "unused-fixture-dsn")
+	installRecoveryRuntimeMaterial(t, f.dir, m)
+	join := filepath.Join(f.dir, "join")
+	secret := "fixture-node-private-join-0123456789"
+	f.write(join, []byte(secret), 0600)
+	var c map[string]any
+	if e = json.Unmarshal(f.rawConfig, &c); e != nil {
+		t.Fatal(e)
+	}
+	c["tls"] = map[string]string{"cert": filepath.Join(f.dir, "cert.pem"), "key": filepath.Join(f.dir, "key.pem"), "ca": filepath.Join(f.dir, "ca.pem")}
+	c["join_file"] = join
+	f.rawConfig, e = json.Marshal(c)
+	if e != nil {
+		t.Fatal(e)
+	}
+	f.write(originalConfig, f.rawConfig, 0600)
 	f.config = filepath.Join(remoteDir, "agent.json")
 	f.rawUnit = bytes.ReplaceAll(f.rawUnit, []byte(originalConfig), []byte(f.config))
 	f.write(f.unitSource, f.rawUnit, 0600)
@@ -81,8 +101,22 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	f.write(busctl, bytes.ReplaceAll(rawBusctl, []byte(originalConfig), []byte(f.config)), 0700)
+	submissions := filepath.Join(f.dir, "worker-submissions")
+	// Typed manager fixture acknowledges the exact native worker request;
+	// it does not run or schedule any host process.
+	rawBusctl = bytes.ReplaceAll(rawBusctl, []byte(originalConfig), []byte(f.config))
+	rawBusctl = bytes.Replace(rawBusctl, []byte("#!/bin/sh\n"), []byte("#!/bin/sh\nif [ \"$9\" = StartTransientUnit ]; then\n  printf 'submitted\\n' >> "+literalForFixture(submissions)+"\n  printf '%s\\n' '{\"type\":\"o\",\"data\":[\"/org/freedesktop/systemd1/job/12\"]}'\n  exit 0\nfi\n"), 1)
+	f.write(busctl, rawBusctl, 0700)
 	f.input.RetainWorkerPlan = true
+	f.input.ExpectedConfiguration = installIdentity(f.rawConfig)
+	expiry := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	enrollment := localLifecyclePlan{Binding: &f.input.Activation.Binding, RegistrationExpiresAt: expiry, ExpectedConfiguration: f.input.ExpectedConfiguration}
+	enrollmentBytes, e := json.Marshal(enrollment)
+	if e != nil {
+		t.Fatal(e)
+	}
+	localEnrollment := filepath.Join(f.dir, "selected-enrollment.json")
+	f.write(localEnrollment, enrollmentBytes, 0600)
 	input, e := json.Marshal(f.input)
 	if e != nil {
 		t.Fatal(e)
@@ -96,11 +130,12 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 			{Name: "agent.json", Identity: installIdentity(f.rawConfig)},
 			{Name: "unit.source", Identity: installIdentity(f.rawUnit)},
 			{Name: "install-plan.json", Identity: installIdentity(input)},
+			{Name: "enrollment.json", Identity: installIdentity(enrollmentBytes)},
 		},
 	}}
 	localStage := filepath.Join(f.dir, "local-stage")
 	if _, e = deployment.Stage(ctx, localStage, stage.Selection, map[string]string{
-		"nodrix": binary, "agent.json": originalConfig, "unit.source": f.unitSource, "install-plan.json": localPlan,
+		"nodrix": binary, "agent.json": originalConfig, "unit.source": f.unitSource, "install-plan.json": localPlan, "enrollment.json": localEnrollment,
 	}); e != nil {
 		t.Fatal(e)
 	}
@@ -134,6 +169,7 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 	peer := deployment.SSHPeer{Address: listener.Addr().String(), User: "fixture", HostKeySHA256: ssh.FingerprintSHA256(signer.PublicKey())}
 	literal := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
 	commands := map[string][]string{}
+	var commandsMu sync.RWMutex
 	for _, v := range []struct{ action, path string }{{"install-preview", installPlan}, {"install-prepare", installPlan}, {"enrollment-prepare", enrollPlan}} {
 		commands["exec "+literal(remoteBinary)+" deployment-local -action "+v.action+" -plan "+literal(v.path)] = []string{"deployment-local", "-action", v.action, "-plan", v.path}
 	}
@@ -187,7 +223,9 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 								req.Reply(false, nil)
 								continue
 							}
+							commandsMu.RLock()
 							args, ok := commands[x.Command]
+							commandsMu.RUnlock()
 							if !ok {
 								req.Reply(false, nil)
 								return
@@ -243,20 +281,35 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	login, e := s.ResolveSSHBootstrapLogin(ctx, key, peer, &selected, nil)
+	selection := controller.SSHBootstrapAccessSelection{Target: controller.SSHBootstrapLoginSelection{Peer: peer, Saved: &selected}}
+	access, e := s.ResolveSSHBootstrapAccess(ctx, key, selection)
 	if e != nil {
 		t.Fatal(e)
 	}
-	access := deployment.SSHAccess{Target: login}
-	result, e := deployment.StageSSH(ctx, access, localStage, stage)
+	// A second independently selected login cannot retarget a saved
+	// credential. Resolve both before any network operation.
+	badJump := selection
+	jump := selection.Target
+	jump.Peer.User = "wrong-account"
+	badJump.Jump = &jump
+	if a, err := s.ResolveSSHBootstrapAccess(ctx, key, badJump); err == nil || a.Target.Peer() != (deployment.SSHPeer{}) {
+		t.Fatal("partially resolved wrong jump accepted")
+	}
+	o, e := newSSHOnboarding(ctx, sshOnboardingSelection{LocalStage: localStage, RemoteStage: stage,
+		Executable: "nodrix", InstallPlan: "install-plan.json", EnrollmentPlan: "enrollment.json", Node: "fixture-node"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	result, e := o.stage(ctx, access)
 	if e != nil || !result.Verified || result.Reused {
 		t.Fatal("exact remote SFTP transfer", e)
 	}
-	operationOnly, e := s.ResolveSSHBootstrapLogin(ctx, key, peer, nil, &auth)
+	oneShot, e := s.ResolveSSHBootstrapAccess(ctx, deployment.SSHCredentialKey{}, controller.SSHBootstrapAccessSelection{
+		Target: controller.SSHBootstrapLoginSelection{Peer: peer, Supplied: &auth}})
 	if e != nil {
 		t.Fatal(e)
 	}
-	reused, e := deployment.StageSSH(ctx, deployment.SSHAccess{Target: operationOnly}, localStage, stage)
+	reused, e := o.stage(ctx, oneShot)
 	if e != nil || !reused.Verified || !reused.Reused {
 		t.Fatal("exact stage reconciliation with operation-only credential", e)
 	}
@@ -276,11 +329,11 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 		return decodeConfig(bytes.NewReader(data.Bytes()), out)
 	}
 	var preview, prepared, again localInstallationPreparation
-	if e = run(deployment.SSHInstallPreview, installPlan, &preview); e != nil || preview.Inspection.StoreState != "absent" || preview.Update.Plan != nil {
+	if preview, e = o.installation(ctx, access, false); e != nil || preview.Inspection.StoreState != "absent" || preview.Update.Plan != nil {
 		t.Fatal("remote read-only preview", e)
 	}
 	f.absent(f.input.Store, f.fragment, f.reloadLog)
-	if e = run(deployment.SSHInstallPrepare, installPlan, &prepared); e != nil {
+	if prepared, e = o.installation(ctx, access, true); e != nil {
 		t.Fatal("remote prepare", e)
 	}
 	f.assertPrepared(prepared)
@@ -289,10 +342,10 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 	}
 	var observed deployment.WorkerSubmission
 	var data bytes.Buffer
-	if e = deployment.ObserveSSHWorker(ctx, access, remoteBinary, f.input.Store, "first-install", true, &data); e != nil {
+	if e = deployment.ObserveStagedSSHWorker(ctx, access, o.worker, true, &data); e != nil {
 		t.Fatal(e)
 	}
-	if e = decodeConfig(bytes.NewReader(data.Bytes()), &observed); e != nil || observed.State != "plan_retained" || observed.Plan != prepared.Worker.Plan || observed.Worker != prepared.Worker.Worker {
+	if e = decodeConfig(bytes.NewReader(data.Bytes()), &observed); e != nil || observed.State != "plan_retained" || observed.Plan != prepared.Worker.Plan || observed.Worker != prepared.Worker.Worker || observed.PlanIdentity != prepared.Worker.PlanIdentity {
 		t.Fatal("remote retained plan readback", e)
 	}
 	if e = deployment.ObserveSSHWorker(ctx, access, remoteBinary, f.input.Store, "first-install", false, io.Discard); e == nil {
@@ -313,44 +366,85 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 	if e != nil || !bytes.Equal(reloads, after) {
 		t.Fatal("repeat changed native manager state", e)
 	}
-	// Enrollment remains node-local. Only ordinary exact digest document
-	// crosses the authenticated SSH session; this is not registration.
-	m := recoveryRuntimeMaterial(t, f.dir, "fixture-epoch", "unused-fixture-dsn")
-	installRecoveryRuntimeMaterial(t, f.dir, m)
-	join := filepath.Join(f.dir, "join")
-	secret := "fixture-node-private-join-0123456789"
-	f.write(join, []byte(secret), 0600)
-	var c map[string]any
-	if e = json.Unmarshal(f.rawConfig, &c); e != nil {
-		t.Fatal(e)
-	}
-	c["tls"] = map[string]string{"cert": filepath.Join(f.dir, "cert.pem"), "key": filepath.Join(f.dir, "key.pem"), "ca": filepath.Join(f.dir, "ca.pem")}
-	c["join_file"] = join
-	raw, e := json.Marshal(c)
-	if e != nil {
-		t.Fatal(e)
-	}
-	enrollConfig := filepath.Join(f.dir, "node-local-enrollment.json")
-	f.write(enrollConfig, raw, 0600)
-	expiry := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
-	p := localLifecyclePlan{Binding: &deployment.SystemdBinding{Role: deployment.AgentRole, Config: enrollConfig, UID: uint32(os.Geteuid()), GID: uint32(os.Getegid())}, RegistrationExpiresAt: expiry}
-	input, e = json.Marshal(p)
-	if e != nil {
-		t.Fatal(e)
-	}
-	f.write(enrollPlan, input, 0600)
-	data.Reset()
-	if e = deployment.RunSSHLifecycle(ctx, access, deployment.SSHLifecycleSelection{Executable: remoteBinary, Plan: enrollPlan}, deployment.SSHEnrollmentPrepare, &data); e != nil {
-		t.Fatal(e)
-	}
-	if bytes.Contains(data.Bytes(), []byte(secret)) || bytes.Contains(data.Bytes(), []byte("PRIVATE KEY")) || bytes.Contains(data.Bytes(), []byte(f.dir)) {
-		t.Fatal("node-local enrollment material exposed")
-	}
-	var registration protocol.NodeRegistration
+	// Enrollment digests and exact config binding; preview/prepare and
+	// admission are separate calls, never automatic SSH activation.
+	registration, e := o.registration(ctx, access)
 	cert, _ := pem.Decode(m.Certificate)
 	want := protocol.NodeRegistration{Node: "fixture-node", CertificateSHA256: protocol.Digest(cert.Bytes), JoinSHA256: protocol.Digest([]byte(secret)), ExpiresAt: expiry}
-	if e = decodeConfig(bytes.NewReader(data.Bytes()), &registration); e != nil || registration != want {
+	if e != nil || registration != want {
 		t.Fatal("wrong remote registration", e)
+	}
+	data.Reset()
+	if e = deployment.RunSSHLifecycle(ctx, access, deployment.SSHLifecycleSelection{Executable: remoteBinary, Plan: enrollPlan}, deployment.SSHEnrollmentPrepare, &data); e != nil ||
+		bytes.Contains(data.Bytes(), []byte(secret)) || bytes.Contains(data.Bytes(), []byte("PRIVATE KEY")) || bytes.Contains(data.Bytes(), []byte(f.dir)) {
+		t.Fatal("manual enrollment path or protected material", e)
+	}
+	if observed, e := s.ObserveRegistration(ctx, registration); e != nil || observed.State != "absent" {
+		t.Fatal("registration preparation admitted a node", observed, e)
+	}
+	if _, e := o.submit(ctx, s, access, prepared, registration); e == nil {
+		t.Fatal("first-install submitted before ordinary registration")
+	}
+	f.absent(submissions)
+	if observed, e := o.admitRegistration(ctx, s, registration); e != nil || observed.State != "pending" {
+		t.Fatal("registration not admitted", observed, e)
+	}
+	if observed, e := o.admitRegistration(ctx, s, registration); e != nil || observed.State != "pending" {
+		t.Fatal("exact registration replay differs", observed, e)
+	}
+	changed := registration
+	changed.CertificateSHA256 = protocol.Digest([]byte("different certificate"))
+	if observed, e := o.admitRegistration(ctx, s, changed); e == nil || observed.State != "conflict" {
+		t.Fatal("conflicting registration accepted", observed, e)
+	}
+	// The fixture permits only the exact expected typed schedule argv,
+	// including the protected plan digest. No general command dispatch.
+	args := []string{"deployment-worker", "-plan", prepared.Worker.Plan, "-schedule", "-worker-sha256",
+		prepared.Worker.Worker.SHA256, "-worker-bytes", strconv.FormatInt(prepared.Worker.Worker.Bytes, 10),
+		"-plan-sha256", prepared.Worker.PlanIdentity.SHA256}
+	cmd := "exec " + literal(remoteBinary) + " deployment-worker -plan " + literal(prepared.Worker.Plan) + " -schedule -worker-sha256 " + prepared.Worker.Worker.SHA256 + " -worker-bytes " + strconv.FormatInt(prepared.Worker.Worker.Bytes, 10) + " -plan-sha256 " + prepared.Worker.PlanIdentity.SHA256
+	commandsMu.Lock()
+	commands[cmd] = args
+	commandsMu.Unlock()
+	forged := prepared
+	copyWorker := *prepared.Worker
+	copyWorker.PlanIdentity.SHA256 = protocol.Digest([]byte("different plan"))
+	forged.Worker = &copyWorker
+	if _, e = o.submit(ctx, s, access, forged, registration); e == nil {
+		t.Fatal("changed worker plan digest accepted")
+	}
+	// Also exercise the lower transport boundary with a valid but wrong
+	// digest, so remote plan readback itself rejects the mismatch.
+	wrongWorker := o.worker
+	wrongWorker.PlanIdentity = copyWorker.PlanIdentity
+	if e = deployment.ScheduleStagedSSHWorker(ctx, access, wrongWorker, io.Discard); e == nil {
+		t.Fatal("remote retained plan mismatch submitted")
+	}
+	f.absent(submissions)
+	submitted, e := o.submit(ctx, s, oneShot, prepared, registration)
+	if e != nil || submitted.Worker == nil || submitted.Worker.State != "submitted" || submitted.Activation != nil {
+		t.Fatal("native submission observation differs", submitted, e)
+	}
+	nativeCalls, e := os.ReadFile(submissions)
+	if e != nil || string(nativeCalls) != "submitted\n" {
+		t.Fatal("fixture native submission count differs", e)
+	}
+	if _, e = o.activation(ctx, access, prepared); e == nil {
+		t.Fatal("submission misrepresented as verified activation")
+	}
+	if contact, e := o.contact(ctx, s, prepared, registration, deployment.ActivationRecord{}); e != nil || contact.State != "pending" {
+		t.Fatal("pending registration misrepresented as onboarding", contact, e)
+	}
+	// Exercise the actual Controller admission and authenticated-poll
+	// storage methods, with a synthetic report (not a native activation).
+	if _, e = s.Join(ctx, registration.CertificateSHA256, protocol.Join{Version: protocol.Version, Node: registration.Node, Epoch: "fixture-epoch", Secret: secret}); e != nil {
+		t.Fatal("ordinary enrollment admission", e)
+	}
+	if contact, e := o.contact(ctx, s, prepared, registration, deployment.ActivationRecord{}); e != nil || contact.State != "native_activation_unverified" {
+		t.Fatal("enrollment alone misrepresented as activation", contact, e)
+	}
+	if observed, e := o.admitRegistration(ctx, s, registration); e != nil || observed.State != "enrolled" {
+		t.Fatal("exact enrolled registration reconciliation", observed, e)
 	}
 	f.absent(filepath.Join(f.dir, "journal"), filepath.Join(f.dir, "agent.sock"))
 	// A partial or conflicting directory is never completed by writing
@@ -395,5 +489,9 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 	if e = deployment.InspectSSHStage(ctx, access, stage); e == nil {
 		t.Fatal("foreign stage member accepted")
 	}
-	t.Log("NATIVE_SSH_BOOTSTRAP_CANDIDATE_PASS exact binary bytes=" + strconv.FormatInt(f.input.Artifact.Bytes, 10) + " exact SFTP transfer/reconciliation, saved and operation-only selection, native preview/prepare/replay, drift refusal, worker readback, node-local enrollment digest; manager fixture only")
+	t.Log("NATIVE_SSH_BOOTSTRAP_CANDIDATE_PASS exact binary bytes=" + strconv.FormatInt(f.input.Artifact.Bytes, 10) + " exact SFTP transfer/reconciliation, saved and operation-only selection, native preview/prepare/replay, drift refusal, exact retained worker submission, node-local registration and reconciliation; manager fixture only, no activation claim")
+}
+
+func literalForFixture(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
 }

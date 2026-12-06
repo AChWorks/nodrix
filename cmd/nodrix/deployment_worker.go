@@ -215,7 +215,7 @@ func runDeploymentWorker(ctx context.Context, args []string, out io.Writer) erro
 	if *plan == "" || *status != "" || *prepared != "" || *storePath != "" {
 		return diagnostic.Known("deployment.worker.arguments", "validation", errors.New("select one protected local deployment plan"))
 	}
-	if (*schedule && (*planSHA != "" || !protocol.ValidDigest(*workerSHA) || *workerBytes <= 0)) ||
+	if (*schedule && (!protocol.ValidDigest(*workerSHA) || *workerBytes <= 0)) ||
 		(!*schedule && (*workerSHA != "" || *workerBytes != 0)) {
 		return diagnostic.Known("deployment.worker.arguments", "validation", errors.New("select the exact installed worker for scheduling, or the admitted plan for execution"))
 	}

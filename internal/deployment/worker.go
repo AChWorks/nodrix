@@ -22,12 +22,13 @@ import (
 // activation receipt. The independently durable activation operation
 // remains the source of truth for progress and native effects.
 type WorkerSubmission struct {
-	Operation string            `json:"operation"`
-	Unit      string            `json:"unit"`
-	Plan      string            `json:"plan"`
-	Worker    artifact.Identity `json:"worker"`
-	State     string            `json:"state"`
-	Job       string            `json:"job,omitempty"`
+	Operation    string            `json:"operation"`
+	Unit         string            `json:"unit"`
+	Plan         string            `json:"plan"`
+	PlanIdentity artifact.Identity `json:"plan_identity"`
+	Worker       artifact.Identity `json:"worker"`
+	State        string            `json:"state"`
+	Job          string            `json:"job,omitempty"`
 }
 
 type workerPlanIdentity struct {
@@ -78,7 +79,7 @@ func (s VersionStore) prepareWorkerPlan(ctx context.Context, operation string, w
 	}
 	unit := workerUnit(s.directory, operation)
 	dir := filepath.Join(s.directory, "."+strings.TrimSuffix(unit, ".service"))
-	out := WorkerSubmission{Operation: operation, Unit: unit, Plan: filepath.Join(dir, workerPlanFile), Worker: worker, State: "not_submitted"}
+	out := WorkerSubmission{Operation: operation, Unit: unit, Plan: filepath.Join(dir, workerPlanFile), PlanIdentity: identity, Worker: worker, State: "not_submitted"}
 	selection := workerPlanIdentity{Operation: operation, Worker: worker, Plan: identity}
 	_, err = s.publishWorkerPlan(ctx, dir, selection, plan)
 	return out, identity, err
@@ -179,7 +180,7 @@ func (s VersionStore) observeWorkerPlan(ctx context.Context, operation string) (
 	if retained.Operation != operation {
 		return WorkerSubmission{}, nil, activationError("worker_plan", "conflict", "operation identity differs")
 	}
-	return WorkerSubmission{Operation: operation, Unit: unit, Plan: filepath.Join(dir, workerPlanFile), Worker: retained.Worker, State: "plan_retained"}, raw, nil
+	return WorkerSubmission{Operation: operation, Unit: unit, Plan: filepath.Join(dir, workerPlanFile), PlanIdentity: retained.Plan, Worker: retained.Worker, State: "plan_retained"}, raw, nil
 }
 
 func (s VersionStore) publishWorkerPlan(ctx context.Context, dir string, selection workerPlanIdentity, plan []byte) (created bool, err error) {

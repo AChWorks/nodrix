@@ -39,6 +39,11 @@ type localLifecyclePlan struct {
 	// the existing registration document, without contacting a Controller.
 	RegistrationExpiresAt string `json:"registration_expires_at,omitempty"`
 
+	// Optional independently selected exact configuration identity. The
+	// composed SSH install and enrollment use the same selection; the
+	// ordinary local/manual consumer can still inspect an existing config.
+	ExpectedConfiguration artifact.Identity `json:"expected_configuration,omitzero"`
+
 	// Optional operator-selected per-source request budget, including
 	// download time; zero retains the native HTTP client defaults.
 	SourceTimeout duration `json:"source_timeout,omitempty"`

@@ -1,16 +1,20 @@
 package deployment
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 )
@@ -277,9 +281,118 @@ func RunStagedSSHLifecycle(ctx context.Context, access SSHAccess, stage SSHStage
 	if err != nil {
 		return err
 	}
+	return withVerifiedSSHStage(ctx, access, stage, func(client *ssh.Client) error {
+		return runSSHBootstrapSession(ctx, client, command, out)
+	})
+}
+
+func withVerifiedSSHStage(ctx context.Context, access SSHAccess, stage SSHStageSelection, use func(*ssh.Client) error) error {
 	return withSSH(ctx, access, func(client *ssh.Client) error {
 		if err := withSFTP(ctx, client, func(c *sftp.Client) error { return inspectSSHStage(ctx, c, stage) }); err != nil {
 			return err
+		}
+		return use(client)
+	})
+}
+
+// SSHStagedWorkerSelection binds the independently selected bootstrap
+// executable, remote owned store, operation and worker bytes. The worker
+// may be a different verified artifact from the bootstrap executable.
+type SSHStagedWorkerSelection struct {
+	Stage        SSHStageSelection
+	Executable   string
+	Store        string
+	Operation    string
+	Worker       artifact.Identity
+	PlanIdentity artifact.Identity
+}
+
+func (s SSHStagedWorkerSelection) selection() (string, WorkerSubmission, error) {
+	if err := s.Stage.validate(); err != nil {
+		return "", WorkerSubmission{}, err
+	}
+	if !remotePath(s.Store) || !protocol.ValidID(s.Operation) || !validVersion(s.Worker) {
+		return "", WorkerSubmission{}, sshFailure("worker_selection", "validation", "select exact store, operation and worker identity")
+	}
+	for _, m := range s.Stage.Selection.Members {
+		if m.Name == s.Executable && m.Executable {
+			unit := workerUnit(s.Store, s.Operation)
+			return path.Join(s.Stage.Directory, m.Name), WorkerSubmission{
+				Operation: s.Operation, Unit: unit,
+				Plan:   path.Join(s.Store, "."+strings.TrimSuffix(unit, ".service"), workerPlanFile),
+				Worker: s.Worker, PlanIdentity: s.PlanIdentity, State: "plan_retained",
+			}, nil
+		}
+	}
+	return "", WorkerSubmission{}, sshFailure("worker_selection", "validation", "select an exact staged executable member")
+}
+
+// ValidatePreparedWorker checks the deterministic native plan locator and
+// exact retained identity before a caller presents or submits preparation.
+func (s SSHStagedWorkerSelection) ValidatePreparedWorker(prepared WorkerSubmission) error {
+	s.PlanIdentity = prepared.PlanIdentity
+	_, expected, err := s.selection()
+	if err != nil {
+		return err
+	}
+	expected.State = "not_submitted"
+	if !validVersion(expected.PlanIdentity) || prepared != expected {
+		return sshFailure("worker_intent", "conflict", "prepared worker identity differs from selection")
+	}
+	return nil
+}
+
+// ObserveStagedSSHWorker uses the verified staged executable on the same
+// authenticated connection. An absent/error response is not evidence that
+// an earlier worker was never submitted.
+func ObserveStagedSSHWorker(ctx context.Context, access SSHAccess, selected SSHStagedWorkerSelection, prepared bool, out io.Writer) error {
+	executable, _, err := selected.selection()
+	if err != nil {
+		return err
+	}
+	command, err := workerObservationCommand(executable, selected.Store, selected.Operation, prepared, out)
+	if err != nil {
+		return err
+	}
+	return withVerifiedSSHStage(ctx, access, selected.Stage, func(client *ssh.Client) error {
+		return runSSHBootstrapSession(ctx, client, command, out)
+	})
+}
+
+// ScheduleStagedSSHWorker explicitly submits the selected retained plan,
+// not a path chosen by remote stdout. Reobserve the exact protected
+// intent after stage readback on the same pinned transport. The existing
+// native worker admission and durable activation record still own effects.
+func ScheduleStagedSSHWorker(ctx context.Context, access SSHAccess, selected SSHStagedWorkerSelection, out io.Writer) error {
+	executable, expected, err := selected.selection()
+	if err != nil {
+		return err
+	}
+	if !validVersion(expected.PlanIdentity) {
+		return sshFailure("worker_selection", "validation", "select exact retained worker plan bytes")
+	}
+	command, err := workerScheduleCommand(executable, expected.Plan, expected.Worker, out)
+	if err != nil {
+		return err
+	}
+	// Bind the exact retained bytes in the subsequent native command too,
+	// so a changed plan between readback and exec cannot be submitted.
+	command += " -plan-sha256 " + expected.PlanIdentity.SHA256
+	var raw bytes.Buffer
+	observe, err := workerObservationCommand(executable, selected.Store, selected.Operation, true, &raw)
+	if err != nil {
+		return err
+	}
+	return withVerifiedSSHStage(ctx, access, selected.Stage, func(client *ssh.Client) error {
+		if err := runSSHBootstrapSession(ctx, client, observe, &raw); err != nil {
+			return err
+		}
+		var retained WorkerSubmission
+		d := json.NewDecoder(&raw)
+		d.DisallowUnknownFields()
+		var extra any
+		if d.Decode(&retained) != nil || d.Decode(&extra) != io.EOF || retained != expected {
+			return sshFailure("worker_intent", "conflict", "retained native worker identity differs from selection")
 		}
 		return runSSHBootstrapSession(ctx, client, command, out)
 	})

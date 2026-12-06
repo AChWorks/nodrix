@@ -160,13 +160,25 @@ func (s *Store) migrate(ctx context.Context, key string) error {
 	s.writerGeneration = generation
 	return nil
 }
-func registrationExpiry(r protocol.NodeRegistration) (time.Time, error) {
+func registrationIdentity(r protocol.NodeRegistration) (time.Time, error) {
 	expiry, e := time.Parse(time.RFC3339, r.ExpiresAt)
-	if e != nil || !expiry.After(time.Now()) || !protocol.ValidID(r.Node) || !protocol.ValidDigest(r.CertificateSHA256) || !protocol.ValidDigest(r.JoinSHA256) {
+	if e != nil || !protocol.ValidID(r.Node) || !protocol.ValidDigest(r.CertificateSHA256) || !protocol.ValidDigest(r.JoinSHA256) {
 		return time.Time{}, diagnostic.Known("register.validate", "validation", errors.New("invalid registration or join expiry"))
 	}
 	return expiry, nil
 }
+
+func registrationExpiry(r protocol.NodeRegistration) (time.Time, error) {
+	expiry, err := registrationIdentity(r)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if !expiry.After(time.Now()) {
+		return time.Time{}, diagnostic.Known("register.validate", "validation", errors.New("invalid registration or join expiry"))
+	}
+	return expiry, nil
+}
+
 func (s *Store) Register(ctx context.Context, r protocol.NodeRegistration) error {
 	expiry, e := registrationExpiry(r)
 	if e != nil {

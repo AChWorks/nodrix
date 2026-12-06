@@ -265,3 +265,39 @@ func (s *Store) ResolveSSHBootstrapLogin(ctx context.Context, key deployment.SSH
 	}
 	return deployment.NewSSHLogin(peer, *supplied)
 }
+
+// SSHBootstrapLoginSelection is an internal invocation-owned selection.
+// The supplied authentication is opaque, not a serialized request field.
+type SSHBootstrapLoginSelection struct {
+	Peer     deployment.SSHPeer
+	Saved    *SSHCredentialSelection
+	Supplied *deployment.SSHAuthentication
+}
+
+type SSHBootstrapAccessSelection struct {
+	Target SSHBootstrapLoginSelection
+	Jump   *SSHBootstrapLoginSelection
+}
+
+// ResolveSSHBootstrapAccess resolves independently selected target and
+// optional jump logins before any SSH connection. Neither can substitute
+// the other's credential or pin. Resolve afresh for each explicit action
+// that uses saved credentials; no persistent session or new authority.
+func (s *Store) ResolveSSHBootstrapAccess(ctx context.Context, key deployment.SSHCredentialKey, selected SSHBootstrapAccessSelection) (deployment.SSHAccess, error) {
+	resolve := func(v SSHBootstrapLoginSelection) (deployment.SSHLogin, error) {
+		return s.ResolveSSHBootstrapLogin(ctx, key, v.Peer, v.Saved, v.Supplied)
+	}
+	target, err := resolve(selected.Target)
+	if err != nil {
+		return deployment.SSHAccess{}, err
+	}
+	out := deployment.SSHAccess{Target: target}
+	if selected.Jump != nil {
+		jump, err := resolve(*selected.Jump)
+		if err != nil {
+			return deployment.SSHAccess{}, err
+		}
+		out.Jump = &jump
+	}
+	return out, nil
+}

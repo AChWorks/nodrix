@@ -262,26 +262,40 @@ func RunSSHLifecycle(ctx context.Context, access SSHAccess, selected SSHLifecycl
 
 // Read exact retained worker intent or its durable activation status;
 // neither action schedules or admits an effect.
-func ObserveSSHWorker(ctx context.Context, access SSHAccess, executable, store, operation string, prepared bool, out io.Writer) error {
+func workerObservationCommand(executable, store, operation string, prepared bool, out io.Writer) (string, error) {
 	if !remotePath(executable) || !remotePath(store) || !protocol.ValidID(operation) || out == nil {
-		return sshFailure("worker_selection", "validation", "select exact remote executable, version store and operation")
+		return "", sshFailure("worker_selection", "validation", "select exact remote executable, version store and operation")
 	}
 	flag := "-status"
 	if prepared {
 		flag = "-prepared"
 	}
-	command := "exec " + shellLiteral(executable) + " deployment-worker -store " + shellLiteral(store) + " " + flag + " " + shellLiteral(operation)
+	return "exec " + shellLiteral(executable) + " deployment-worker -store " + shellLiteral(store) + " " + flag + " " + shellLiteral(operation), nil
+}
+
+func ObserveSSHWorker(ctx context.Context, access SSHAccess, executable, store, operation string, prepared bool, out io.Writer) error {
+	command, err := workerObservationCommand(executable, store, operation, prepared, out)
+	if err != nil {
+		return err
+	}
 	return runSSHBootstrapCommand(ctx, access, command, out)
 }
 
 // Explicitly submit the retained native worker plan through the existing
 // local scheduler, with the selected exact worker byte identity. This is
 // not an Agent update transport or arbitrary remote process execution.
-func ScheduleSSHWorker(ctx context.Context, access SSHAccess, executable, plan string, worker artifact.Identity, out io.Writer) error {
+func workerScheduleCommand(executable, plan string, worker artifact.Identity, out io.Writer) (string, error) {
 	if !remotePath(executable) || !remotePath(plan) || !validVersion(worker) || out == nil {
-		return sshFailure("worker_selection", "validation", "select exact remote executable, retained plan and worker byte identity")
+		return "", sshFailure("worker_selection", "validation", "select exact remote executable, retained plan and worker byte identity")
 	}
-	command := "exec " + shellLiteral(executable) + " deployment-worker -plan " + shellLiteral(plan) + " -schedule -worker-sha256 " + worker.SHA256 + " -worker-bytes " + strconv.FormatInt(worker.Bytes, 10)
+	return "exec " + shellLiteral(executable) + " deployment-worker -plan " + shellLiteral(plan) + " -schedule -worker-sha256 " + worker.SHA256 + " -worker-bytes " + strconv.FormatInt(worker.Bytes, 10), nil
+}
+
+func ScheduleSSHWorker(ctx context.Context, access SSHAccess, executable, plan string, worker artifact.Identity, out io.Writer) error {
+	command, err := workerScheduleCommand(executable, plan, worker, out)
+	if err != nil {
+		return err
+	}
 	return runSSHBootstrapCommand(ctx, access, command, out)
 }
 

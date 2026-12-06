@@ -547,3 +547,21 @@ func TestLocalInstallRetainsExactWorkerPlan(t *testing.T) {
 		t.Fatal("modified worker plan reported valid")
 	}
 }
+
+func TestLocalInstallationExpectedConfiguration(t *testing.T) {
+	f := newInstallFixture(t)
+	p := f.input
+	p.ExpectedConfiguration = installIdentity([]byte("different configuration"))
+	for _, action := range []string{"install-preview", "install-prepare"} {
+		if got, err := f.run(p, action); err == nil || got.Update.Plan != nil || got.Worker != nil {
+			t.Fatal("different configuration qualified", action, err)
+		}
+		f.absent(p.Store, f.fragment, f.reloadLog)
+	}
+	p.ExpectedConfiguration = installIdentity(f.rawConfig)
+	got, err := f.run(p, "install-prepare")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.assertPrepared(got)
+}

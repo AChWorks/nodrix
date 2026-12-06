@@ -84,6 +84,18 @@ func TestLocalEnrollmentPreparationUsesExactAgentMaterial(t *testing.T) {
 	if err != nil || again != want {
 		t.Fatal("preparation not repeatable", err)
 	}
+	// Composed installation and enrollment may bind the same exact
+	// independently selected configuration without requiring it for
+	// the existing offline/manual path.
+	bound := p
+	bound.ExpectedConfiguration = installIdentity(raw)
+	if v, err := run(bound); err != nil || v != want {
+		t.Fatal("exact configuration enrollment binding", err)
+	}
+	bound.ExpectedConfiguration = installIdentity([]byte("changed configuration"))
+	if _, err := run(bound); err == nil {
+		t.Fatal("different configuration admitted for registration")
+	}
 	// Expiration authority remains with the actual Controller; only
 	// syntax is checked on the disconnected Agent's local clock.
 	past := p

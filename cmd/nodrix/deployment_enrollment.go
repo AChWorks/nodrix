@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/agent"
+	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/deployment"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -24,6 +25,9 @@ func prepareLocalEnrollment(ctx context.Context, p localLifecyclePlan) (protocol
 	_, id, err := deployment.ReadApplicationConfiguration(ctx, b.Config, b.UID)
 	if err != nil {
 		return protocol.NodeRegistration{}, err
+	}
+	if p.ExpectedConfiguration != (artifact.Identity{}) && id != p.ExpectedConfiguration {
+		return protocol.NodeRegistration{}, lifecycleArgument("selected enrollment configuration differs from independently accepted identity")
 	}
 	result, err := observeSelectedApplication(ctx, installationProbeRequest{
 		Role: b.Role, Config: b.Config, Configuration: id, UID: b.UID, GID: b.GID,
