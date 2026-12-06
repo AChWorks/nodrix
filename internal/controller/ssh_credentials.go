@@ -301,3 +301,31 @@ func (s *Store) ResolveSSHBootstrapAccess(ctx context.Context, key deployment.SS
 	}
 	return out, nil
 }
+
+// ListSSHCredentialsForPeer exposes only the metadata of reusable
+// credentials bound to this independently selected peer.
+func (s *Store) ListSSHCredentialsForPeer(ctx context.Context, peer deployment.SSHPeer) ([]SSHCredentialSelection, error) {
+	if err := peer.Validate(); err != nil {
+		return nil, err
+	}
+	var out []SSHCredentialSelection
+	err := s.sshCredentialTransaction(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, "SELECT id,revision FROM ssh_bootstrap_credentials WHERE address=$1 AND account=$2 AND host_key_sha256=$3 ORDER BY id", peer.Address, peer.User, peer.HostKeySHA256)
+		if err != nil {
+			return diagnostic.Wrap("ssh_credentials.list", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			v := SSHCredentialSelection{Peer: peer}
+			if err = rows.Scan(&v.ID, &v.Revision); err != nil {
+				return diagnostic.Wrap("ssh_credentials.list", err)
+			}
+			if !v.valid() {
+				return diagnostic.Known("ssh_credentials.list", "integrity", errors.New("invalid saved credential metadata"))
+			}
+			out = append(out, v)
+		}
+		return diagnostic.Wrap("ssh_credentials.list", rows.Err())
+	})
+	return out, err
+}

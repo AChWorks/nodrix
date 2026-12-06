@@ -46,3 +46,21 @@ func (s *Store) ObserveRegistration(ctx context.Context, epoch string, r protoco
 	out.State = state
 	return out, nil
 }
+
+// VerifyOnboardingController checks the selected epoch and current
+// writer before an explicitly selected remote bootstrap action. No
+// transaction is held across remote I/O.
+func (s *Store) VerifyOnboardingController(ctx context.Context, epoch string) error {
+	if s.epoch != epoch {
+		return diagnostic.Known("register.observe_epoch", "conflict", ErrConflict)
+	}
+	var active bool
+	err := s.db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$1)", s.writerGeneration).Scan(&active)
+	if err != nil {
+		return diagnostic.Wrap("register.observe_writer", err)
+	}
+	if !active {
+		return diagnostic.Known("register.writer_generation", "denied", ErrDenied)
+	}
+	return nil
+}

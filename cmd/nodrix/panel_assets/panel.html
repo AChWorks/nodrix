@@ -18,7 +18,7 @@
 <nav aria-label="{{t .Lang "menu"}}">
 <span class="nav-caption">{{t .Lang "workspace"}}</span>
 {{if not .Offline}}<a href="/overview" {{if eq .Page "overview"}}aria-current="page"{{end}}><span aria-hidden="true">▦</span>{{t .Lang "overview"}}</a>
-<a href="/nodes" {{if or (eq .Page "nodes") (eq .Page "node") (eq .Page "capabilities") (eq .Page "register")}}aria-current="page"{{end}}><span aria-hidden="true">▣</span>{{t .Lang "fleet_nodes"}}</a>
+<a href="/nodes" {{if or (eq .Page "nodes") (eq .Page "node") (eq .Page "capabilities") (eq .Page "register") (eq .Page "node_add") (eq .Page "onboarding_catalog") (eq .Page "onboarding_detail")}}aria-current="page"{{end}}><span aria-hidden="true">▣</span>{{t .Lang "fleet_nodes"}}</a>
 <a href="/connectivity" {{if or (eq .Page "connectivity") (eq .Page "diagnosis") (eq .Page "frp_registration") (eq .Page "path_runs") (eq .Page "path_new") (eq .Page "path_detail")}}aria-current="page"{{end}}><span aria-hidden="true">⇄</span>{{t .Lang "connectivity"}}</a>
 <a href="/monitoring" {{if or (eq .Page "monitoring") (eq .Page "reachability") (eq .Page "probe_detail") (eq .Page "probe_definitions") (eq .Page "probe_definition") (eq .Page "probe_definition_form")}}aria-current="page"{{end}}><span aria-hidden="true">◈</span>{{t .Lang "monitoring"}}</a>
 <a href="/operations" {{if or (eq .Page "operations") (eq .Page "job") (eq .Page "operation_new")}}aria-current="page"{{end}}><span aria-hidden="true">≡</span>{{t .Lang "operations"}}</a>{{end}}
@@ -41,6 +41,7 @@
 <button class="primary">{{t .Lang "login"}}</button>
 </form>
 </section>
+{{else if .Onboarding}}{{template "node_onboarding" .}}
 {{else if .Ops}}{{template "operational" .}}
 {{else if eq .Page "backups"}}
 <div class="page-head"><div><h1>{{t .Lang "backup_recovery"}}</h1><p>{{t .Lang "backups_desc"}}</p></div></div>

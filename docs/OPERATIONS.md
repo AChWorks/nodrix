@@ -477,6 +477,67 @@ dependency installation is introduced.
 
 ### Local native unit lifecycle (private machine contract)
 
+#### Controller panel: Add node
+
+The Nodes workspace offers **Add node** with SSH-assisted first installation
+and the existing manual / existing Agent registration path. SSH-assisted
+installation consumes an independently prepared exact bundle, not
+browser-supplied commands or filesystem paths. The local administrator
+prepares the selected native account, configuration, TLS material, join
+file, source artifact and compatible prerequisites. Node-local private
+keys and join material must not be included in the bundle.
+
+Configure optional absolute panel settings `ssh_onboarding_catalog`
+(private local catalog) and `ssh_credential_key` (protected local encryption
+key file). Without the latter, operation-only authentication remains
+available. The catalog and local stage are private to the panel service
+identity; publish using that already authorized local identity. For saved
+credentials, provision the key explicitly on first setup using
+`nodrix deployment-local -action ssh-credential-key-provision -plan PATH`
+with a protected plan containing `{"directory":"/absolute/new-directory"}`.
+Use the returned key-file location and keep the separately protected
+recovery copy; after migration use the existing key recovery procedure,
+not a newly generated replacement.
+
+Publish a bundle using
+`nodrix deployment-local -action ssh-onboarding-stage -plan PATH`.
+The protected JSON publish plan contains:
+
+- `catalog`: configured absolute private catalog; `id`: selected entry ID.
+- `selection`: `local_stage` (absolute private staging directory),
+  `remote_stage` (absolute `directory` and `selection` of component,
+  version and exact members with name, sha256, bytes and executable flag),
+  `executable`, `install_plan` and `enrollment_plan` (member names),
+  `node`, `controller_epoch`, `target_peer` and optional `jump_peer`.
+  Each peer specifies `address` (host:port), `user` and independently
+  verified `host_key_sha256` (OpenSSH SHA256 fingerprint).
+- `sources`: map each member name to its independently selected absolute
+  local source when creating a stage. An existing complete exact stage
+  can be reused. Installation and enrollment select the same Agent
+  configuration identity and service UID/GID; select first installation
+  and retain its worker plan. Enrollment selects the same Controller
+  epoch and explicit registration expiry. See the native fields below.
+
+Publication verifies exact bytes without replacing different existing
+entries. Select the entry, review host pins, authenticate to the target
+and optional independent jump, and explicitly **Stage and preview**,
+**Prepare installation**, then **Register and submit activation**.
+Preparation does not start the Agent. Submission is worker acknowledgement,
+not readiness. **Observe native activation** reads its exact receipt;
+refresh the page to correlate authenticated Agent contact. On interruption,
+revisit the same retained receipt, select authentication again if needed,
+observe/reconcile, and explicitly retry only the retained exact intent.
+Do not create a second installation to interpret uncertainty. Operation-only
+authentication is not persisted in the receipt. After native verification,
+runtime/contact observation uses the ordinary authenticated Agent channel.
+
+The catalog workflow does not generate target configuration or issue
+TLS/join credentials from the browser, acquire new OS authority, or
+qualify all elevation methods. Manual/offline paths remain available.
+Retain the local bundle and receipt until reconciliation is complete.
+Installed qualification and independent review remain separate from
+fixture and presentation testing.
+
 The trusted local administrator can use the internal
 `nodrix deployment-local -plan PATH -action ACTION` consumer with a
 protected JSON plan. It reuses the existing version store and S2

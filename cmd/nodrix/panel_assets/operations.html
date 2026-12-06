@@ -32,7 +32,7 @@
 </div>{{end}}
 <section class="card"><div class="section-head"><h2>{{t .Lang "recent_operations"}}</h2><a class="button primary" href="/operations/new">{{t .Lang "operation_new"}}</a></div>{{template "ops_jobs_table" .}}</section>
 {{else if eq .Page "nodes"}}
-<div class="page-head section-head"><div><h1>{{t .Lang "fleet_nodes"}}</h1><p>{{t .Lang "inventory_notice"}}</p></div><a class="button primary" href="/nodes/register">{{t .Lang "register"}}</a></div>
+<div class="page-head section-head"><div><h1>{{t .Lang "fleet_nodes"}}</h1><p>{{t .Lang "inventory_notice"}}</p></div><a class="button primary" href="/node-onboarding">{{t .Lang "node_add"}}</a></div>
 <section class="card"><form method="get" action="/nodes" class="inline-form"><label>{{t .Lang "search"}}<input name="q" value="{{.Ops.Query.Search}}" dir="auto"></label><button>{{t .Lang "show"}}</button></form>{{template "ops_asof" .}}
 {{if .Ops.Nodes}}<div class="table-wrap"><table><thead><tr><th>{{t .Lang "node"}}</th><th>{{t .Lang "state"}}</th><th>{{t .Lang "last_contact"}}</th><th>{{t .Lang "reported_adapters"}}</th></tr></thead><tbody>
 {{range .Ops.Nodes}}<tr><td data-label="{{t $.Lang "node"}}"><a href="/nodes/{{.Node}}"><bdi>{{.Node}}</bdi></a></td><td data-label="{{t $.Lang "state"}}"><span class="status s-{{nodeState .}}">{{t $.Lang (nodeState .)}}</span></td><td data-label="{{t $.Lang "last_contact"}}">{{with .LastSeen}}<bdi>{{date .}}</bdi>{{else}}{{t $.Lang "unknown"}}{{end}}</td><td data-label="{{t $.Lang "reported_adapters"}}">{{range .ConfiguredAdapters}}<span class="chip"><bdi>{{.}}</bdi></span> {{else}}<span class="sub">{{if hasAdapterReport .ConfiguredAdapters}}{{t $.Lang "no_adapters"}}{{else}}{{t $.Lang "unknown"}}{{end}}</span>{{end}}</td></tr>{{end}}</tbody></table></div>{{else if .Ops.ReadComplete}}<p class="empty">{{t .Lang "no_operational_records"}}</p>{{else}}<p class="empty">{{t .Lang "read_unavailable"}}</p>{{end}}{{template "ops_pagination" .}}</section>
@@ -43,7 +43,7 @@
 {{else if eq .Page "capabilities"}}
 {{template "capabilities" .}}
 {{else if eq .Page "register"}}
-<div class="page-head"><a href="/nodes">{{t .Lang "fleet_nodes"}}</a><h1>{{t .Lang "register"}}</h1><p>{{t .Lang "register_help"}}</p></div>
+<div class="page-head"><a href="/node-onboarding">{{t .Lang "node_add"}}</a><h1>{{t .Lang "register"}}</h1><p>{{t .Lang "register_help"}}</p></div>
 <section class="card"><form method="post" action="/nodes/register" class="fields busy-form" data-working="{{t .Lang "working"}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><div class="two-col">{{template "ops_field" (dict "page" . "key" "node" "required" true)}}{{template "ops_field" (dict "page" . "key" "expires_at" "required" true "placeholder" "YYYY-MM-DDTHH:MM:SSZ")}}</div>{{template "ops_field" (dict "page" . "key" "certificate_sha256" "required" true)}}{{template "ops_field" (dict "page" . "key" "join_sha256" "required" true)}}<button class="primary">{{t .Lang "register"}}</button></form></section>
 {{else if eq .Page "connectivity"}}
 <div class="page-head section-head"><div><h1>{{t .Lang "connectivity"}}</h1><p>{{t .Lang "connectivity_desc"}}</p></div><a class="button primary" href="/operations/new?engine={{.Ops.Query.Engine}}&amp;node={{.Ops.Query.Node}}">{{t .Lang "operation_new"}}</a></div>

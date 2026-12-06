@@ -22,15 +22,15 @@ import (
 // Each effect remains an explicit call; no new persisted job, remote
 // executor, credential issuer, access policy or public interface.
 type sshOnboardingSelection struct {
-	LocalStage      string
-	RemoteStage     deployment.SSHStageSelection
-	Executable      string
-	InstallPlan     string
-	EnrollmentPlan  string
-	Node            string
-	ControllerEpoch string
-	TargetPeer      deployment.SSHPeer
-	JumpPeer        *deployment.SSHPeer
+	LocalStage      string                       `json:"local_stage"`
+	RemoteStage     deployment.SSHStageSelection `json:"remote_stage"`
+	Executable      string                       `json:"executable"`
+	InstallPlan     string                       `json:"install_plan"`
+	EnrollmentPlan  string                       `json:"enrollment_plan"`
+	Node            string                       `json:"node"`
+	ControllerEpoch string                       `json:"controller_epoch"`
+	TargetPeer      deployment.SSHPeer           `json:"target_peer"`
+	JumpPeer        *deployment.SSHPeer          `json:"jump_peer,omitempty"`
 }
 
 type sshOnboarding struct {

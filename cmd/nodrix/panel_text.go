@@ -220,6 +220,9 @@ func panelText(lang, key string) string {
 	if !ok {
 		t, ok = panelPathMessages[key]
 	}
+	if !ok {
+		t, ok = panelOnboardingMessages[key]
+	}
 	if ok {
 		if lang == "fa" {
 			return t[1]

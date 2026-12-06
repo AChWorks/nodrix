@@ -33,6 +33,7 @@ import (
 var panelAssets embed.FS
 
 type panelSession struct {
+	OnboardingAuth                  map[string]panelOnboardingAuth
 	CSRF, ViewKey                   string
 	Expires                         time.Time
 	NoticePage, NoticeKey, NoticeID string
@@ -58,6 +59,7 @@ type panelRetentionView struct {
 	Paused                              bool
 }
 type panelPage struct {
+	Onboarding                                             *panelOnboardingView
 	Ops                                                    *panelOperations
 	PolicyAttempt                                          *panelPolicyAttempt
 	NoticeID                                               string
@@ -184,7 +186,7 @@ func newPanelTemplate() (*template.Template, error) {
 			return a.Intent.Multipart.Set.Count()
 		},
 	}
-	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/operations.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html")
+	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/operations.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html")
 }
 
 func newPanel(ctx context.Context, c panelConfig, b *backupManager, target string) (http.Handler, error) {

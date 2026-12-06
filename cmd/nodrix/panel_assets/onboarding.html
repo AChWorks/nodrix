@@ -1,0 +1,106 @@
+{{define "onboarding_peer"}}
+<dl class="onboarding-peer">
+<dt>{{t .lang "onboarding_endpoint"}}</dt><dd><bdi>{{.peer.Address}}</bdi></dd>
+<dt>{{t .lang "onboarding_account"}}</dt><dd><bdi>{{.peer.User}}</bdi></dd>
+<dt>{{t .lang "onboarding_host_key"}}</dt><dd class="mono"><bdi>{{.peer.HostKeySHA256}}</bdi></dd>
+</dl>
+{{end}}
+{{define "onboarding_fields"}}
+<fieldset><legend>{{t .lang .label}}</legend>
+<label>{{t .lang "onboarding_auth_mode"}}<select name="{{.prefix}}_mode">
+<option value="password">{{t .lang "password"}}</option><option value="key">{{t .lang "onboarding_private_key"}}</option>{{if and .keyConfigured .choices}}<option value="saved">{{t .lang "onboarding_saved"}}</option>{{end}}
+</select></label>
+<fieldset data-onboarding-when="{{.prefix}}_mode:password"><label>{{t .lang "password"}}<input type="password" name="{{.prefix}}_password" autocomplete="new-password" data-required-when-active></label></fieldset>
+<fieldset data-onboarding-when="{{.prefix}}_mode:key"><label>{{t .lang "onboarding_private_key"}}<textarea rows="4" name="{{.prefix}}_key" dir="ltr" spellcheck="false" autocomplete="off" data-required-when-active></textarea></label>
+<label>{{t .lang "onboarding_passphrase"}}<input type="password" name="{{.prefix}}_passphrase" autocomplete="new-password"></label></fieldset>
+{{if and .keyConfigured .choices}}<fieldset data-onboarding-when="{{.prefix}}_mode:saved"><label>{{t .lang "onboarding_saved"}}<select name="{{.prefix}}_saved" data-required-when-active><option value="">—</option>{{range .choices}}<option value="{{.ID}}:{{.Revision}}">{{.ID}}</option>{{end}}</select></label></fieldset>{{end}}
+{{if .keyConfigured}}<fieldset data-onboarding-when="{{.prefix}}_mode:password,key"><legend>{{t .lang "onboarding_optional_save"}}</legend><p class="sub">{{t .lang "onboarding_save_help"}}</p>
+<label>{{t .lang "onboarding_save_id"}}<input name="{{.prefix}}_save_id" dir="ltr" autocomplete="off"></label>
+{{if .choices}}<label>{{t .lang "onboarding_replace"}}<select name="{{.prefix}}_replace"><option value="">—</option>{{range .choices}}<option value="{{.ID}}:{{.Revision}}">{{.ID}}</option>{{end}}</select></label>{{end}}</fieldset>{{end}}
+</fieldset>
+{{end}}
+{{define "onboarding_hidden"}}<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="manifest" value="{{.Onboarding.Manifest}}"><input type="hidden" name="revision" value="{{.Onboarding.Revision}}">{{end}}
+{{define "onboarding_action"}}
+<form method="post" action="/node-onboarding/bundles/{{.page.Onboarding.Selected.ID}}" class="fields busy-form" data-working="{{t .page.Lang "working"}}">
+{{template "onboarding_hidden" .page}}<input type="hidden" name="action" value="{{.action}}">
+<p>{{t .page.Lang .help}}</p>
+{{if ne .action "observe"}}<label class="check"><input type="checkbox" name="confirm" value="yes" required>{{t .page.Lang "onboarding_confirm_effect"}}</label>{{end}}
+<button class="{{if eq .action "observe"}}button{{else}}primary{{end}}" type="submit">{{t .page.Lang .title}}</button>
+</form>
+{{end}}
+{{define "onboarding_remove"}}
+{{if .choices}}<form method="post" action="/node-onboarding/bundles/{{.page.Onboarding.Selected.ID}}" class="fields busy-form" data-working="{{t .page.Lang "working"}}">
+{{template "onboarding_hidden" .page}}<input type="hidden" name="action" value="credential-delete"><input type="hidden" name="peer" value="{{.peer}}">
+<label>{{t .page.Lang .label}}<select name="credential" required><option value="">—</option>{{range .choices}}<option value="{{.ID}}:{{.Revision}}">{{.ID}}</option>{{end}}</select></label>
+<label class="check"><input type="checkbox" name="confirm" value="yes" required>{{t .page.Lang "onboarding_confirm_remove"}}</label>
+<button type="submit" class="danger-button">{{t .page.Lang "onboarding_remove"}}</button>
+</form>{{end}}
+{{end}}
+{{define "node_onboarding"}}
+{{if eq .Page "node_add"}}
+<div class="page-head"><a href="/nodes">{{t .Lang "fleet_nodes"}}</a><h1>{{t .Lang "node_add"}}</h1><p>{{t .Lang "onboarding_choose_help"}}</p></div>
+{{if not .Offline}}<div class="workspace-grid">
+<section class="card"><h2>{{t .Lang "onboarding_ssh"}}</h2><p>{{t .Lang "onboarding_ssh_help"}}</p><a class="button primary" href="/node-onboarding/bundles">{{t .Lang "onboarding_choose_bundle"}}</a></section>
+<section class="card"><h2>{{t .Lang "onboarding_manual"}}</h2><p>{{t .Lang "register_help"}}</p><a class="button" href="/nodes/register">{{t .Lang "register"}}</a></section>
+</div>{{end}}
+{{else if eq .Page "onboarding_catalog"}}
+<div class="page-head"><a href="/node-onboarding">{{t .Lang "node_add"}}</a><h1>{{t .Lang "onboarding_catalog"}}</h1><p>{{t .Lang "onboarding_catalog_help"}}</p></div>
+{{if not .Offline}}<section class="card">
+{{if not .Onboarding.CatalogConfigured}}<p class="alert">{{t .Lang "onboarding_catalog_not_configured"}}</p>
+{{else if .Onboarding.Entries}}{{range .Onboarding.Entries}}<div class="record section-head"><div><strong><bdi>{{if .Node}}{{.Node}}{{else}}{{.ID}}{{end}}</bdi></strong><small class="sub"><bdi>{{.ID}} · {{.Target.Address}} · {{.Version}}</bdi></small><span class="status">{{t $.Lang .Phase}}</span></div><a class="button" href="/node-onboarding/bundles/{{.ID}}">{{t $.Lang "details"}}</a></div>{{end}}
+{{else}}<p class="empty">{{t .Lang "onboarding_catalog_empty"}}</p>{{end}}
+</section><a href="/nodes/register">{{t .Lang "onboarding_manual"}}</a>{{end}}
+{{else if eq .Page "onboarding_detail"}}
+<div class="page-head"><a href="/node-onboarding/bundles">{{t .Lang "onboarding_catalog"}}</a><h1>{{t .Lang "onboarding_detail"}}{{with .Onboarding.Selected}} · <bdi>{{.Node}}</bdi>{{end}}</h1><p>{{t .Lang "onboarding_detail_help"}}</p></div>
+{{if and (not .Offline) .Onboarding.Selected}}
+{{with .Onboarding}}
+<section class="card">
+<div class="section-head"><h2>{{t $.Lang "onboarding_selected"}}</h2>{{if .Phase}}<span class="status">{{t $.Lang .Phase}}</span>{{end}}</div>
+<dl><dt>{{t $.Lang "id"}}</dt><dd><bdi>{{.Selected.ID}}</bdi></dd><dt>{{t $.Lang "onboarding_version"}}</dt><dd><bdi>{{.Selected.Version}}</bdi></dd>
+{{if .Operation}}<dt>{{t $.Lang "operation_id"}}</dt><dd class="mono"><bdi>{{.Operation}}</bdi></dd>{{end}}
+{{if .Artifact}}<dt>{{t $.Lang "onboarding_artifact_hash"}}</dt><dd class="mono"><bdi>{{.Artifact}}</bdi></dd>{{end}}
+{{if .Configuration}}<dt>{{t $.Lang "onboarding_config_hash"}}</dt><dd class="mono"><bdi>{{.Configuration}}</bdi></dd>{{end}}</dl>
+<h3>{{t $.Lang "onboarding_target"}}</h3>{{template "onboarding_peer" (dict "lang" $.Lang "peer" .Selected.Target)}}
+{{with .Selected.Jump}}<h3>{{t $.Lang "onboarding_jump"}}</h3>{{template "onboarding_peer" (dict "lang" $.Lang "peer" .)}}{{end}}
+<p class="sub">{{t $.Lang "onboarding_pinned_help"}}</p>
+</section>
+{{if .Preview}}<section class="card"><h2>{{t $.Lang "onboarding_prerequisites"}}</h2>
+<dl><dt>{{t $.Lang "onboarding_store"}}</dt><dd>{{t $.Lang .Preview.Store}}</dd><dt>{{t $.Lang "artifact"}}</dt><dd>{{t $.Lang .Preview.Artifact}}</dd><dt>{{t $.Lang "onboarding_unit"}}</dt><dd>{{t $.Lang .Preview.Unit}}</dd></dl>
+{{if .Preview.Checks}}<div class="table-wrap"><table><thead><tr><th>{{t $.Lang "onboarding_check"}}</th><th>{{t $.Lang "state"}}</th></tr></thead><tbody>{{range .Preview.Checks}}<tr><td data-label="{{t $.Lang "onboarding_check"}}"><bdi>{{t $.Lang .Name}}</bdi></td><td data-label="{{t $.Lang "state"}}">{{t $.Lang .State}}</td></tr>{{end}}</tbody></table></div>{{end}}
+<p class="sub">{{t $.Lang "onboarding_preview_help"}}</p></section>{{end}}
+{{if .RegistrationState}}<section class="card"><h2>{{t $.Lang "onboarding_evidence"}}</h2><dl>
+<dt>{{t $.Lang "onboarding_registration"}}</dt><dd>{{t $.Lang .RegistrationState}}</dd>
+<dt>{{t $.Lang "onboarding_native"}}</dt><dd>{{if .NativePhase}}{{t $.Lang .NativePhase}}{{else}}{{t $.Lang "unknown"}}{{end}}</dd>
+{{if .ContactState}}<dt>{{t $.Lang "last_contact"}}</dt><dd>{{t $.Lang .ContactState}}</dd>{{end}}</dl>
+<p>{{if eq .ContactState "matching_authenticated_runtime_observed"}}{{t $.Lang "onboarding_finished_help"}}{{else}}{{t $.Lang "onboarding_observation_help"}}{{end}}</p>
+<div class="context-actions"><a class="button" href="/node-onboarding/bundles/{{.Selected.ID}}">{{t $.Lang "refresh"}}</a>{{if eq .RegistrationState "enrolled"}}<a class="button" href="/nodes/{{.Selected.Node}}">{{t $.Lang "node"}}</a>{{end}}</div>
+</section>{{end}}
+{{if .Ready}}
+{{if or .CanPreview .CanPrepare .CanSubmit .CanObserve .CanRetry}}
+<section class="card"><div class="section-head"><h2>{{t $.Lang "onboarding_credentials"}}</h2>{{if .AuthReady}}<span class="status s-enrolled">{{t $.Lang "onboarding_auth_ready"}}</span>{{end}}</div>
+<p>{{t $.Lang "onboarding_credentials_help"}}</p>
+{{if not .KeyConfigured}}<p class="sub">{{t $.Lang "onboarding_key_not_configured"}}</p>{{end}}
+{{if .AuthReady}}<details class="record"><summary>{{t $.Lang "onboarding_change_auth"}}</summary>{{end}}
+<form method="post" action="/node-onboarding/bundles/{{.Selected.ID}}" class="fields busy-form" data-working="{{t $.Lang "working"}}" autocomplete="off">
+{{template "onboarding_hidden" $}}<input type="hidden" name="action" value="connect">
+{{template "onboarding_fields" (dict "lang" $.Lang "label" "onboarding_target" "prefix" "target" "keyConfigured" .KeyConfigured "choices" .TargetChoices)}}
+{{if .Selected.Jump}}{{template "onboarding_fields" (dict "lang" $.Lang "label" "onboarding_jump" "prefix" "jump" "keyConfigured" .KeyConfigured "choices" .JumpChoices)}}{{end}}
+<label class="check"><input type="checkbox" name="confirm" value="yes" required>{{t $.Lang "onboarding_confirm_auth"}}</label><button type="submit" class="primary">{{t $.Lang "onboarding_connect"}}</button></form>
+{{if .AuthReady}}</details><form method="post" action="/node-onboarding/bundles/{{.Selected.ID}}" class="compact-form">{{template "onboarding_hidden" $}}<button name="action" value="forget">{{t $.Lang "onboarding_forget"}}</button></form>{{end}}
+</section>
+{{if .AuthReady}}<section class="card"><h2>{{t $.Lang "onboarding_next"}}</h2>
+{{if .CanPreview}}{{template "onboarding_action" (dict "page" $ "action" "preview" "title" "onboarding_stage_preview" "help" "onboarding_stage_help")}}{{end}}
+{{if .CanPrepare}}{{template "onboarding_action" (dict "page" $ "action" "prepare" "title" "onboarding_prepare" "help" "onboarding_prepare_help")}}{{end}}
+{{if .CanSubmit}}{{template "onboarding_action" (dict "page" $ "action" "submit" "title" "onboarding_submit" "help" "onboarding_submit_help")}}{{end}}
+{{if .CanObserve}}{{template "onboarding_action" (dict "page" $ "action" "observe" "title" "onboarding_observe" "help" "onboarding_observe_help")}}{{end}}
+{{if .CanRetry}}{{template "onboarding_action" (dict "page" $ "action" "submit" "title" "onboarding_retry" "help" "onboarding_retry_help")}}{{end}}
+</section>{{end}}
+{{end}}
+{{if or .TargetChoices .JumpChoices}}<section class="card"><details><summary>{{t $.Lang "onboarding_manage_saved"}}</summary>
+{{template "onboarding_remove" (dict "page" $ "choices" .TargetChoices "peer" "target" "label" "onboarding_target")}}
+{{template "onboarding_remove" (dict "page" $ "choices" .JumpChoices "peer" "jump" "label" "onboarding_jump")}}
+</details></section>{{end}}
+{{end}}
+{{end}}{{end}}
+{{end}}
+{{end}}

@@ -63,6 +63,22 @@ func runLocalLifecycle(ctx context.Context, args []string, out io.Writer) error 
 	if err := f.Parse(args); err != nil || f.NArg() != 0 || *plan == "" || *action == "" {
 		return lifecycleArgument("select one protected local lifecycle plan and action")
 	}
+	switch *action {
+	case "ssh-onboarding-stage":
+		return publishLocalOnboarding(ctx, *plan, out)
+	case "ssh-credential-key-provision":
+		var selection struct {
+			Directory string `json:"directory"`
+		}
+		if err := readSelectedConfig(*plan, &selection); err != nil {
+			return err
+		}
+		key, err := deployment.ProvisionSSHCredentialKey(ctx, selection.Directory)
+		if err != nil {
+			return err
+		}
+		return emitRecovery(out, map[string]string{"key_file": key})
+	}
 	var p localLifecyclePlan
 	if err := readSelectedConfig(*plan, &p); err != nil {
 		return err
