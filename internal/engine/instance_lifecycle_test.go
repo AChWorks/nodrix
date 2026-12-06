@@ -59,3 +59,51 @@ func TestSelectedNativeRestart(t *testing.T) {
 		t.Fatal("partial restart misclassified", err)
 	}
 }
+
+// Used by the opt-in dedicated native systemd tests only. The caller
+// provisions and retires uniquely owned fixture instances.
+func qualifyNativeActivation(t *testing.T, ctx context.Context, a InstanceLifecycleAdapter, v protocol.Resource, payload, sibling func()) {
+	t.Helper()
+	observe := func(want string) InstanceObservation {
+		t.Helper()
+		o, err := a.ObserveInstance(ctx, v)
+		if err != nil || !o.Owned || o.State != want || o.Identity == "" || o.Revision == "" {
+			t.Fatal("native activation observation", want, o, err)
+		}
+		return o
+	}
+	active := observe(protocol.InstanceActive)
+	if err := a.ChangeInstance(ctx, v, "stop", active); err != nil {
+		t.Fatal("native stop", err)
+	}
+	stopped := observe(protocol.InstanceStopped)
+	if stopped.Identity != active.Identity || stopped.Revision == active.Revision {
+		t.Fatal("stop changed ownership or failed to revise activation", stopped)
+	}
+	sibling()
+	if err := a.ChangeInstance(ctx, v, "start", active); !IsNoEffect(err) {
+		t.Fatal("stale native activation accepted", err)
+	}
+	if observe(protocol.InstanceStopped) != stopped {
+		t.Fatal("stale selection changed stopped native activation")
+	}
+	if err := a.ChangeInstance(ctx, v, "start", stopped); err != nil {
+		t.Fatal("native start", err)
+	}
+	started := observe(protocol.InstanceActive)
+	if started.Identity != active.Identity {
+		t.Fatal("start changed native ownership", started)
+	}
+	payload()
+	sibling()
+	if err := a.ChangeInstance(ctx, v, "restart", started); err != nil {
+		t.Fatal("native restart", err)
+	}
+	restarted := observe(protocol.InstanceActive)
+	if restarted.Identity != active.Identity || restarted.Revision == started.Revision {
+		t.Fatal("restart changed ownership or failed to revise activation", restarted)
+	}
+	payload()
+	sibling()
+	t.Log("NATIVE_INSTANCE_ACTIVATION_PASS", v.Engine)
+}

@@ -85,6 +85,8 @@ func TestFRPNativeSystemdLifecycle(t *testing.T) {
 		server, client frpNativeInstance
 		network        frpLoopbackEndpoints
 		source         frpMaterialRefs
+		resource       protocol.Resource
+		adapter        FRP
 	}
 	makePair := func(label string, reserved bool) pair {
 		t.Helper()
@@ -92,11 +94,11 @@ func TestFRPNativeSystemdLifecycle(t *testing.T) {
 		n := frpFixtureNetwork(t)
 		prefix := "native-" + protocol.Digest([]byte(rand.Text()))[:20] + "-" + label
 		srv, cli := n.resources(prefix, source, clientRefs, reserved, false)
+		roleRuntime := func(u nativeUnit) *FRPRoleRuntime {
+			return &FRPRoleRuntime{Binary: u.Binary, Digest: u.Digest, Root: root, Credentials: credentials, Systemctl: u.Systemctl, SS: "/usr/bin/ss", Template: u.Template, TemplateDigest: u.TemplateDigest, EngineUID: uid, EngineGID: gid, ObserveInterval: 50 * time.Millisecond}
+		}
+		adapter := FRP{Server: roleRuntime(serverUnit), Client: roleRuntime(clientUnit)}
 		create := func(v protocol.Resource) frpNativeInstance {
-			roleRuntime := func(u nativeUnit) *FRPRoleRuntime {
-				return &FRPRoleRuntime{Binary: u.Binary, Digest: u.Digest, Root: root, Credentials: credentials, Systemctl: u.Systemctl, SS: "/usr/bin/ss", Template: u.Template, TemplateDigest: u.TemplateDigest, EngineUID: uid, EngineGID: gid, ObserveInterval: 50 * time.Millisecond}
-			}
-			adapter := FRP{Server: roleRuntime(serverUnit), Client: roleRuntime(clientUnit)}
 			i, err := adapter.instance(v)
 			must(err)
 			inspect(i, false, true)
@@ -114,7 +116,7 @@ func TestFRPNativeSystemdLifecycle(t *testing.T) {
 			})
 			return i
 		}
-		return pair{create(srv), create(cli), n, source}
+		return pair{create(srv), create(cli), n, source, cli, adapter}
 	}
 	a, b := makePair("a", false), makePair("b", true)
 	payload := make([]byte, 64*1024)
@@ -142,6 +144,15 @@ func TestFRPNativeSystemdLifecycle(t *testing.T) {
 		}
 	}
 	bServer, bClient := inspect(b.server, true, true).pid, inspect(b.client, true, true).pid
+	aServer := inspect(a.server, true, true).pid
+	qualifyNativeActivation(t, ctx, a.adapter, a.resource, func() {
+		echo(a)
+	}, func() {
+		echo(b)
+		if inspect(a.server, true, true).pid != aServer || inspect(b.server, true, true).pid != bServer || inspect(b.client, true, true).pid != bClient {
+			t.Fatal("unrelated FRP native activation changed")
+		}
+	})
 	_, err = a.client.service.control(ctx, "stop", a.client.unit)
 	must(err)
 	inspect(a.client, true, false)
