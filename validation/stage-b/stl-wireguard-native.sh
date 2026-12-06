@@ -217,6 +217,25 @@ if [[ ${NODRIX_TEST_FLEET:-} == 1 ]]; then
     for side in "${sides[@]:1}"; do worker "$side" -phase fleet-create; done
     fleet_traffic in baseline
     fleet_traffic out baseline-out
+    # Keep four independent sessions live before, during and after the
+    # selected peer's lifecycle. Each receiver independently verifies
+    # sequential TCP/UDP frames; no reconnect can mask interruption.
+    stream_receivers=()
+    stream_senders=()
+    for n in 2 3 4 5; do
+        side=${sides[$n]}
+        worker "$side" -phase fleet-stream-receive -select "$n" &
+        stream_receivers+=("$!")
+    done
+    for n in 2 3 4 5; do
+        side=${sides[$n]}
+        wait_service_marker "$side" "stream-listen-$n" "${stream_receivers[$((n-2))]}"
+        worker a -phase fleet-stream-send -select "$n" &
+        stream_senders+=("$!")
+    done
+    for n in 2 3 4 5; do
+        wait_service_marker a "stream-active-$n" "${stream_senders[$((n-2))]}"
+    done
     # Peer one uses its explicit alternate route while the primary
     # instance is stopped. The other four remain on their original FIB.
     worker a -phase fleet-stop
@@ -227,6 +246,9 @@ if [[ ${NODRIX_TEST_FLEET:-} == 1 ]]; then
     worker b -phase fleet-resume
     fleet_traffic in resumed
     fleet_traffic out resumed-out
+    touch "$root/a/fixture/stream-finish"
+    for p in "${stream_senders[@]}" "${stream_receivers[@]}"; do wait "$p"; done
+    echo FLEET_UNINTERRUPTED_SIBLING_SESSIONS_PASS
     for side in "${sides[@]}"; do worker "$side" -phase fleet-cleanup; done
     for side in "${sides[@]}"; do
         kill "${pid[$side]}"

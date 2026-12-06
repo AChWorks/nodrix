@@ -453,6 +453,21 @@ Journal reopen, exact retry, detach/adopt without removing or activating
 a paused instance, start/restart, and stopped removal on selected
 WireGuard and keyed GRE instances, with independent routed siblings
 unchanged. They require a provider with the guarded activation contract.
+For representative fan-in/fan-out, run the same fixture with
+`NODRIX_TEST_FLEET=1` (without the composed-service option). It creates
+six independent private namespaces, one hub and five peers, with a
+shared logical hub address, per-peer native GRE route slots and a
+parallel keyed GRE standby for one peer. Independently verified TCP
+and UDP payloads exercise both directions at baseline, while the
+selected primary is stopped, and after explicit resume. Four unrelated
+established TCP sessions and UDP sockets also exchange sequential
+payloads continuously during the selected lifecycle; no retry or
+reconnect is used. Verify actual interface/FIB selection, exact
+activation-drift refusal, retained paused state, explicit detach/adopt,
+scoped restart, claim/dependency preservation and cleanup. Five is the
+representative test size, not a product limit. This is functional
+native namespace evidence, not a physical-fleet capacity benchmark.
+
 Only fixture-local private handoffs are transferred. Do not interpret
 namespace-local evidence as physical-node, WAN, installed-systemd,
 or end-to-end Controller/Agent service qualification. The separate

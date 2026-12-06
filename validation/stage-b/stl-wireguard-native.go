@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -903,6 +904,167 @@ func (l lab) fleetLifecycle(resume bool) error {
 	}
 	return l.fleetFIB(1, false)
 }
+
+// Keep a real TCP connection and independent UDP socket open on each
+// unaffected spoke throughout the selected sibling lifecycle. No dial
+// retry or reconnect can hide interruption of the established session.
+func (l lab) fleetStream(receiver bool, n int) error {
+	peer := string(rune('a' + n))
+	if l.side != "a" {
+		peer = "a"
+	}
+	local, remote := l.fleetLogical(l.side), l.fleetLogical(peer)
+	port := 39080 + 2*n
+	const end = uint32(0xffffffff)
+	const size = 64
+	frame := func(seq uint32) []byte {
+		b := make([]byte, size)
+		binary.BigEndian.PutUint32(b, seq)
+		copy(b[4:], fmt.Sprintf("nodrix-private-fleet-peer-%d", n))
+		return b
+	}
+	response := func(b []byte) []byte {
+		out := append([]byte(nil), b...)
+		for i := range out {
+			out[i] ^= 0xa5
+		}
+		return out
+	}
+	check := func(got, want []byte) error {
+		if !bytes.Equal(got, want) {
+			return errors.New("fleet stream payload differs")
+		}
+		return nil
+	}
+	roundDeadline := func() time.Time { return time.Now().Add(3 * time.Second) }
+	if receiver {
+		tcp, e := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.ParseIP(local), Port: port})
+		if e != nil {
+			return e
+		}
+		defer tcp.Close()
+		udp, e := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(local), Port: port + 1})
+		if e != nil {
+			return e
+		}
+		defer udp.Close()
+		if e = os.WriteFile(l.path(fmt.Sprintf("stream-listen-%d", n)), []byte("ready"), 0600); e != nil {
+			return e
+		}
+		tcp.SetDeadline(time.Now().Add(20 * time.Second))
+		c, e := tcp.AcceptTCP()
+		if e != nil {
+			return e
+		}
+		defer c.Close()
+		if c.RemoteAddr().(*net.TCPAddr).IP.String() != remote {
+			return errors.New("fleet stream TCP source differs")
+		}
+		for seq := uint32(0); l.ctx.Err() == nil; seq++ {
+			c.SetDeadline(roundDeadline())
+			udp.SetDeadline(roundDeadline())
+			got := make([]byte, size)
+			if _, e = io.ReadFull(c, got); e != nil {
+				return e
+			}
+			received := binary.BigEndian.Uint32(got)
+			if received == end {
+				if seq < 2 {
+					return errors.New("fleet stream had fewer than two verified exchanges")
+				}
+				if e = check(got, frame(end)); e != nil {
+					return e
+				}
+				if _, e = c.Write(response(got)); e != nil {
+					return e
+				}
+				fmt.Printf("FLEET_HELD_SESSION_PASS role=receiver peer=%d frames=%d\n", n, seq)
+				return nil
+			}
+			if e = check(got, frame(seq)); e != nil {
+				return e
+			}
+			if _, e = c.Write(response(got)); e != nil {
+				return e
+			}
+			buf := make([]byte, size+1)
+			length, addr, e := udp.ReadFromUDP(buf)
+			if e != nil {
+				return e
+			}
+			if addr.IP.String() != remote {
+				return errors.New("fleet stream UDP source differs")
+			}
+			if e = check(buf[:length], got); e != nil {
+				return e
+			}
+			if _, e = udp.WriteToUDP(response(got), addr); e != nil {
+				return e
+			}
+		}
+		return l.ctx.Err()
+	}
+	d := net.Dialer{Timeout: 10 * time.Second, LocalAddr: &net.TCPAddr{IP: net.ParseIP(local)}}
+	c, e := d.DialContext(l.ctx, "tcp4", net.JoinHostPort(remote, strconv.Itoa(port)))
+	if e != nil {
+		return e
+	}
+	defer c.Close()
+	d.LocalAddr = &net.UDPAddr{IP: net.ParseIP(local)}
+	u, e := d.DialContext(l.ctx, "udp4", net.JoinHostPort(remote, strconv.Itoa(port+1)))
+	if e != nil {
+		return e
+	}
+	defer u.Close()
+	tcpRound := func(b []byte) error {
+		c.SetDeadline(roundDeadline())
+		if _, e := c.Write(b); e != nil {
+			return e
+		}
+		got := make([]byte, size)
+		if _, e := io.ReadFull(c, got); e != nil {
+			return e
+		}
+		return check(got, response(b))
+	}
+	for seq := uint32(0); l.ctx.Err() == nil; seq++ {
+		if seq >= 2 {
+			if _, e = os.Stat(l.path("stream-finish")); e == nil {
+				if e = tcpRound(frame(end)); e != nil {
+					return e
+				}
+				fmt.Printf("FLEET_HELD_SESSION_PASS role=sender peer=%d frames=%d\n", n, seq)
+				return nil
+			} else if !errors.Is(e, os.ErrNotExist) {
+				return e
+			}
+		}
+		b := frame(seq)
+		if e = tcpRound(b); e != nil {
+			return e
+		}
+		u.SetDeadline(roundDeadline())
+		if _, e = u.Write(b); e != nil {
+			return e
+		}
+		got := make([]byte, size+1)
+		length, e := u.Read(got)
+		if e != nil {
+			return e
+		}
+		if e = check(got[:length], response(b)); e != nil {
+			return e
+		}
+		if seq == 0 {
+			if e = os.WriteFile(l.path(fmt.Sprintf("stream-active-%d", n)), []byte("verified"), 0600); e != nil {
+				return e
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return l.ctx.Err()
+}
+
 func (l lab) fleetCleanup() error {
 	for _, n := range l.fleetPeers() {
 		for _, alt := range []bool{false, true} {
@@ -965,6 +1127,13 @@ func run() error {
 	defer cancel()
 	s := engine.STL{Binary: "/usr/local/bin/stl", IP: "/usr/sbin/ip", Digest: *digest}
 	l := lab{ctx: ctx, side: *side, stl: s}
+	if fleet && (*phase == "fleet-stream-receive" || *phase == "fleet-stream-send") {
+		n, e := strconv.Atoi(*which)
+		if e != nil || n < 2 || n > 5 || l.side != "a" && int(l.side[0]-'a') != n {
+			return errors.New("select exact unaffected fixture spoke")
+		}
+		return l.fleetStream(*phase == "fleet-stream-receive", n)
+	}
 	if fleet && (*phase == "fleet-fib" || *phase == "fleet-receive" || *phase == "fleet-send") {
 		n, e := strconv.Atoi(*which)
 		if e != nil || n < 1 || n > 5 || l.side != "a" && int(l.side[0]-'a') != n {
