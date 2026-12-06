@@ -108,6 +108,9 @@ func onboardingTarget(p localLifecyclePlan) (artifact.Identity, error) {
 
 func newSSHOnboarding(ctx context.Context, selected sshOnboardingSelection) (sshOnboarding, error) {
 	var o sshOnboarding
+	if err := selected.RemoteStage.Validate(); err != nil {
+		return o, err
+	}
 	if err := selected.TargetPeer.Validate(); err != nil {
 		return o, err
 	}

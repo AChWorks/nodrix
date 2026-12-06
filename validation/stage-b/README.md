@@ -947,6 +947,21 @@ and recovery regression checks; the existing live multipart qualification need
 not be repeated merely for caption formatting. Bind any installed-agent checks
 to the actual candidate, VM identities, receipt/native readback and cleanup.
 
+### Add node presentation fixture
+
+`NODRIX_ONBOARDING_BROWSER=1 go test -count=1 -v ./cmd/nodrix -run '^TestOnboardingBrowserFixture$'`
+serves only the actual embedded templates, stylesheet, JS and font on a
+disposable loopback endpoint. The fixture prints its URL and private
+completion marker. Use `validateOnboardingBrowser(page, base)` in
+`onboarding-browser.mjs` with the isolated managed Chromium session,
+then close the browser and signal the exact marker. Its synthetic
+presentation checks cover six stages, both languages/themes, three
+viewport sizes, independent target/jump conditional controls and
+completed-state actions. No POST operations, Controller store, login,
+SSH effects or installed native verification are provided. Treat the
+browser observations and any captures, not a fixture exit alone, as
+the presentation evidence.
+
 ### Explicit native link diagnosis and independent receiver evidence
 
 Native STL diagnosis is an optional adapter capability, not a requirement

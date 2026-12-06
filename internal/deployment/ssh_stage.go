@@ -36,7 +36,8 @@ type SSHStageResult struct {
 	FilesSynced bool `json:"files_synced"`
 }
 
-func (s SSHStageSelection) validate() error {
+// Validate checks the exact selection without contacting a remote host.
+func (s SSHStageSelection) Validate() error {
 	if !remotePath(s.Directory) || s.Directory == "/" {
 		return sshFailure("stage_selection", "validation", "select an absolute non-root remote bootstrap directory")
 	}
@@ -138,7 +139,7 @@ func inspectSSHStage(ctx context.Context, c *sftp.Client, selected SSHStageSelec
 // InspectSSHStage supports explicit reconciliation after disconnect. It
 // never changes a remote file or grants activation authority.
 func InspectSSHStage(ctx context.Context, access SSHAccess, selected SSHStageSelection) error {
-	if err := selected.validate(); err != nil {
+	if err := selected.Validate(); err != nil {
 		return err
 	}
 	return withSSH(ctx, access, func(client *ssh.Client) error {
@@ -157,7 +158,7 @@ func InspectSSHStage(ctx context.Context, access SSHAccess, selected SSHStageSel
 // SFTP readback cannot defend against a malicious authenticated server.
 func StageSSH(ctx context.Context, access SSHAccess, local string, selected SSHStageSelection) (result SSHStageResult, err error) {
 	result.Directory = selected.Directory
-	if err = selected.validate(); err != nil {
+	if err = selected.Validate(); err != nil {
 		return
 	}
 	if err = InspectStage(ctx, local, selected.Selection); err != nil {
@@ -262,7 +263,7 @@ func transferSSHMember(ctx context.Context, c *sftp.Client, root *os.Root, dir s
 // or new effect authority is introduced. The selected remote account remains
 // responsible for protecting the stage against concurrent external changes.
 func RunStagedSSHLifecycle(ctx context.Context, access SSHAccess, stage SSHStageSelection, executable, plan string, action SSHLifecycleAction, out io.Writer) error {
-	if err := stage.validate(); err != nil {
+	if err := stage.Validate(); err != nil {
 		return err
 	}
 	var haveExe, havePlan bool
@@ -308,7 +309,7 @@ type SSHStagedWorkerSelection struct {
 }
 
 func (s SSHStagedWorkerSelection) selection() (string, WorkerSubmission, error) {
-	if err := s.Stage.validate(); err != nil {
+	if err := s.Stage.Validate(); err != nil {
 		return "", WorkerSubmission{}, err
 	}
 	if !remotePath(s.Store) || !protocol.ValidID(s.Operation) || !validVersion(s.Worker) {

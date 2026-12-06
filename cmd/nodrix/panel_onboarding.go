@@ -268,16 +268,16 @@ func (p *panel) onboardingAction(w http.ResponseWriter, r *http.Request, s panel
 		fail(onboardingError("selection", "catalog selection changed; review again"))
 		return
 	}
-	o, err := newSSHOnboarding(ctx, selected)
-	if err != nil {
-		fail(err)
-		return
-	}
 	key := onboardingSessionKey(id, manifest)
 	action := r.PostForm.Get("action")
 	if action == "forget" {
 		p.setOnboardingAuth(r, s, key, nil)
 		p.redirect(w, r, onboardingURL(id))
+		return
+	}
+	o, err := newSSHOnboarding(ctx, selected)
+	if err != nil {
+		fail(err)
 		return
 	}
 	if err = p.backup.store.VerifyOnboardingController(ctx, selected.ControllerEpoch); err != nil {
@@ -393,12 +393,19 @@ func (p *panel) runOnboardingAction(ctx context.Context, lock *os.File, o sshOnb
 		if err != nil {
 			return err
 		}
+		// Retain the exact node-local registration before native
+		// preparation, whose result can be lost after real effects.
+		// Replay must never bind a previous installation to newly
+		// observed TLS/join material.
+		if err = retainOnboardingRegistration(lock, record, reg); err != nil {
+			return err
+		}
 		prepared, err := o.installation(ctx, access, true)
 		if err != nil {
 			record.Preview = &prepared
 			return errors.Join(err, write("onboarding_preparing"))
 		}
-		record.Prepared, record.Registration = &prepared, &reg
+		record.Prepared = &prepared
 		return write("onboarding_prepared")
 	case "submit", "observe":
 		if record.Prepared == nil || record.Registration == nil {

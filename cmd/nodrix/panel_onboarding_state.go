@@ -133,3 +133,17 @@ func saveOnboardingRecord(dir *os.File, record *panelOnboardingRecord) error {
 	}
 	return diagnostic.Wrap("panel.onboarding.receipt_sync", dir.Sync())
 }
+
+// Bind the selected registration before any native preparation effects.
+// A crash/lost reply preserves this intent without admitting the node.
+// Re-observation can prove equality, never replace the earlier selection.
+func retainOnboardingRegistration(dir *os.File, record *panelOnboardingRecord, selected protocol.NodeRegistration) error {
+	if record.Registration != nil {
+		if *record.Registration != selected {
+			return onboardingError("registration", "selected node-local identity changed; reconcile the original preparation")
+		}
+		return nil
+	}
+	record.Registration = &selected
+	return saveOnboardingRecord(dir, record)
+}

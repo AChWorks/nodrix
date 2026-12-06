@@ -112,6 +112,20 @@ func TestNativeSSHCredentialLifecycle(t *testing.T) {
 	if err != nil || inspect != record {
 		t.Fatal("metadata not exact", err)
 	}
+	if got, err := s.ListSSHCredentialsForPeer(ctx, peer); err != nil || !reflect.DeepEqual(got, []SSHCredentialSelection{record}) {
+		t.Fatal("selected peer metadata", err)
+	}
+	otherPeer := peer
+	otherPeer.User = "different-account"
+	if got, err := s.ListSSHCredentialsForPeer(ctx, otherPeer); err != nil || len(got) != 0 {
+		t.Fatal("unrelated peer metadata returned", err)
+	}
+	if err := s.VerifyOnboardingController(ctx, "ssh-fixture"); err != nil {
+		t.Fatal("active selected epoch", err)
+	}
+	if err := s.VerifyOnboardingController(ctx, "other-epoch"); !errors.Is(err, ErrConflict) {
+		t.Fatal("different epoch accepted", err)
+	}
 	var sealed []byte
 	if err = s.db.QueryRow(ctx, "SELECT sealed FROM ssh_bootstrap_credentials WHERE id=$1", "fixture").Scan(&sealed); err != nil || bytes.Contains(sealed, []byte("fixture-secret-pg-dump")) {
 		t.Fatal("sealed persistence", err)
@@ -215,6 +229,9 @@ func TestNativeSSHCredentialLifecycle(t *testing.T) {
 			t.Fatal("secret serialized")
 		}
 	}
+	if got, err := s.ListSSHCredentialsForPeer(ctx, peer); err != nil || !reflect.DeepEqual(got, []SSHCredentialSelection{current, passwordRecord}) {
+		t.Fatal("reopened exact peer selection", err)
+	}
 	// The real product backup owns the exported snapshot, its native
 	// database dump and the exact external key requirement. Restore
 	// through the existing verified native recovery path.
@@ -310,6 +327,12 @@ func TestNativeSSHCredentialLifecycle(t *testing.T) {
 	}
 	// Existing Store writer fence applies even to credential reads.
 	staleStore := &Store{db: s.db, epoch: s.epoch, writerGeneration: strings.Repeat("a", 64)}
+	if got, err := staleStore.ListSSHCredentialsForPeer(ctx, peer); !errors.Is(err, ErrDenied) || len(got) != 0 {
+		t.Fatal("stale writer metadata read", err)
+	}
+	if err := staleStore.VerifyOnboardingController(ctx, "ssh-fixture"); !errors.Is(err, ErrDenied) {
+		t.Fatal("stale onboarding writer", err)
+	}
 	if _, err = staleStore.LoadSSHCredential(ctx, key, current); !errors.Is(err, ErrDenied) {
 		t.Fatal("stale writer credential read", err)
 	}

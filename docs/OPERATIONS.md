@@ -501,7 +501,10 @@ not a newly generated replacement.
 
 Publish a bundle using
 `nodrix deployment-local -action ssh-onboarding-stage -plan PATH`.
-The protected JSON publish plan contains:
+The protected JSON publish plan contains `catalog` and `id`, plus one of
+these two input forms:
+
+**Exact selection (existing advanced path).**
 
 - `catalog`: configured absolute private catalog; `id`: selected entry ID.
 - `selection`: `local_stage` (absolute private staging directory),
@@ -518,10 +521,43 @@ The protected JSON publish plan contains:
   and retain its worker plan. Enrollment selects the same Controller
   epoch and explicit registration expiry. See the native fields below.
 
+**Prepared local files (convenience input).** Instead of `selection` and
+`sources`, supply a `prepared` object with:
+
+- `local_stage`, `remote_directory`, `version` and an independently
+  accepted `binary_identity` (bytes and sha256) with absolute
+  `binary_source`. Reuse the exact acquired S2/local artifact, not
+  an unverified remote filename or a digest calculated as trust.
+- `configuration_source` and `unit_source` (selected absolute local
+  files), `unit_path`, `store`, `operation`, the existing native
+  `binding` (selected UID/GID and optional native clients/arguments),
+  `registration_expires_at`, `target_peer` and optional `jump_peer`.
+  Node/epoch, exact configuration/unit/plan identities, first-install
+  worker retention and matching enrollment plan are derived from those
+  inputs. Use the ordinary native binding field names.
+- By default, `binding.Config` identifies an already prepared remote
+  configuration whose bytes must match `configuration_source`.
+  With explicit `stage_configuration: true`, the configuration is
+  staged as `agent.json` inside the selected remote directory and
+  `binding.Config` is derived (or must match). The supplied unit
+  must refer to that final path and the selected account must be able
+  to read it. Retain that remote configuration while the service uses
+  it; do not clean the entire stage merely because activation completed.
+  This option does not change file permissions, generate TLS material,
+  or move a private key or join credential.
+
+Both forms use the same immutable catalog, verified SFTP, and native
+lifecycle. A different existing catalog entry is rejected before creating
+another local stage. A matching replay reuses the exact stage.
+
 Publication verifies exact bytes without replacing different existing
 entries. Select the entry, review host pins, authenticate to the target
 and optional independent jump, and explicitly **Stage and preview**,
 **Prepare installation**, then **Register and submit activation**.
+Before native preparation effects, the panel retains the exact observed node-local
+registration identity in its receipt. An interrupted preparation re-observes
+that same identity; changed TLS/join material requires reconciliation rather
+than silently attaching a new registration to earlier effects.
 Preparation does not start the Agent. Submission is worker acknowledgement,
 not readiness. **Observe native activation** reads its exact receipt;
 refresh the page to correlate authenticated Agent contact. On interruption,

@@ -18,10 +18,11 @@ import (
 // bytes. The browser only selects an already published catalog entry.
 // It cannot supply a local path, executable, native plan or override a pin.
 type localOnboardingPublishPlan struct {
-	Catalog   string                 `json:"catalog"`
-	ID        string                 `json:"id"`
-	Selection sshOnboardingSelection `json:"selection"`
-	Sources   map[string]string      `json:"sources"`
+	Catalog   string                  `json:"catalog"`
+	ID        string                  `json:"id"`
+	Selection *sshOnboardingSelection `json:"selection,omitempty"`
+	Prepared  *localOnboardingBundle  `json:"prepared,omitempty"`
+	Sources   map[string]string       `json:"sources"`
 }
 
 func loadOnboardingSelection(catalog, id string) (selected sshOnboardingSelection, revision string, err error) {
@@ -45,7 +46,7 @@ func loadOnboardingSelection(catalog, id string) (selected sshOnboardingSelectio
 	return selected, protocol.Digest(raw), nil
 }
 
-func publishLocalOnboarding(ctx context.Context, plan string, out io.Writer) error {
+func publishLocalOnboarding(ctx context.Context, plan string, out io.Writer) (err error) {
 	var p localOnboardingPublishPlan
 	if err := readSelectedConfig(plan, &p); err != nil {
 		return err
@@ -53,7 +54,45 @@ func publishLocalOnboarding(ctx context.Context, plan string, out io.Writer) err
 	if !filepath.IsAbs(p.Catalog) || !protocol.ValidID(p.ID) {
 		return onboardingError("catalog", "select a private local catalog and entry ID")
 	}
+	if (p.Selection == nil) == (p.Prepared == nil) || (p.Prepared != nil && len(p.Sources) != 0) {
+		return onboardingError("catalog", "select one prepared bundle input or exact existing selection and sources")
+	}
+	if p.Prepared != nil {
+		selected, sources, cleanup, compileErr := compileLocalOnboardingBundle(ctx, *p.Prepared)
+		if compileErr != nil {
+			return compileErr
+		}
+		defer func() { err = errors.Join(err, cleanup()) }()
+		p.Selection, p.Sources = &selected, sources
+	}
+	if err := p.Selection.RemoteStage.Validate(); err != nil {
+		return err
+	}
+	if err := p.Selection.TargetPeer.Validate(); err != nil {
+		return err
+	}
+	if p.Selection.JumpPeer != nil {
+		if err := p.Selection.JumpPeer.Validate(); err != nil {
+			return err
+		}
+	}
+	if !filepath.IsAbs(p.Selection.LocalStage) || !protocol.ValidID(p.Selection.Node) || !protocol.ValidID(p.Selection.ControllerEpoch) {
+		return onboardingError("catalog", "select an absolute local stage, node and Controller epoch")
+	}
 	if err := panelPrivateDir(p.Catalog, true); err != nil {
+		return err
+	}
+	// Reject a changed entry before creating another local stage. The
+	// final no-replace publication also handles concurrent publishers.
+	raw, err := json.Marshal(p.Selection)
+	if err != nil {
+		return err
+	}
+	_, prior, err := loadOnboardingSelection(p.Catalog, p.ID)
+	if err == nil && prior != protocol.Digest(raw) {
+		return onboardingError("catalog", "existing catalog entry differs; select the original or a new entry")
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	// A complete exact local stage can be reused. Never overwrite or
@@ -65,11 +104,11 @@ func publishLocalOnboarding(ctx context.Context, plan string, out io.Writer) err
 	} else if err != nil {
 		return err
 	}
-	o, err := newSSHOnboarding(ctx, p.Selection)
+	o, err := newSSHOnboarding(ctx, *p.Selection)
 	if err != nil {
 		return err
 	}
-	raw, err := json.Marshal(o.selected)
+	raw, err = json.Marshal(o.selected)
 	if err != nil {
 		return err
 	}
