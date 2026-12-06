@@ -1208,7 +1208,7 @@ composition, remote registration ownership or installed NODRIX acceptance.
 Exact artifact identities, results and remaining acceptance are maintained in
 [Issue #69](https://github.com/AChWorks/nodrix/issues/69).
 
-### Native FRP registration evidence (read-only prequalification)
+### Native FRP registration evidence and compatibility
 
 `TestFRPNativeRegistrationEvidence` uses exact independently verified OLD
 and NEW release server/client artifacts from the FRP migration fixture
@@ -1226,12 +1226,36 @@ from active registrations and checks reconnect with explicit clientID
 and a new runID, preserving the other client. Without explicit clientID
 the observed fallback is runID. These are native API observations, not
 per-client authorization, managed ownership, an atomic registry snapshot,
-or an activated NODRIX telemetry contract. The synthetic fixture page
-and time bounds are not product limitations. Run:
+or installed end-to-end NODRIX qualification. The production optional
+registration telemetry uses the same advisory evidence boundary. The
+fixture page and time bounds are not product limitations. Run:
 
 ```sh
 go test -race ./internal/engine -run '^TestFRPNativeRegistrationEvidence$' -count=3 -v
 ```
+
+The ordinary `TestFRPRegistrationMultiPageAcquisition` checks the real
+page reader against a synthetic registry larger than one native page,
+including duplicates, changed totals, short pages, session churn and
+later-page authentication failure. `TestFRPRegistrationForeignSocketNoAuthentication`
+uses actual loopback connections and process/socket attribution: an owned
+positive control must authenticate and a foreign accepted TCP connection
+must close without receiving HTTP bytes. Neither is a native capacity test.
+
+`TestFRPRegistrationActualPredecessor` is opt-in. Select the exact clean
+pre-registration and compatible Agent executables via
+`NODRIX_TEST_PRE_REGISTRATION_AGENT`, `NODRIX_TEST_REGISTRATION_AGENT`,
+and their corresponding `_SHA256` variables. The private local-only
+process fixture qualifies both unbound and bound Journal schemas (8/9),
+compatible rollback before first new record, actual process interruption
+at a synthetic file effect, predecessor startup refusal, and exact
+pending command recovery by a compatible process. An independent spool
+fixture checks schema 4 with a retained delivery and queue: the previous
+Agent leaves its local executor available, refuses the incompatible spool
+without modifying it, and the compatible process resumes without loss.
+This tests actual executable/storage compatibility, not new native effects
+or installed remote registration. The PostgreSQL/mTLS negotiation fixture
+and previous actual native-migration process evidence remain separate.
 
 ### UDP forwarding peer stability diagnostic
 
