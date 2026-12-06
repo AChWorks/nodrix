@@ -1003,8 +1003,10 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	if anon.Request.URL.Path != "/login" {
 		t.Fatal("unauthenticated overview")
 	}
+	validCSRF := p.csrf
 	p.csrf = "bad"
 	p.post("/operations/preview", url.Values{}, 403)
+	p.csrf = validCSRF
 	t.Log("NATIVE_OPERATIONAL_WORKSPACE_PASS real PostgreSQL, native owner API, Web preview/queue, exact replay/fence, typed synthetic receipts and telemetry, CLI")
 	if os.Getenv("NODRIX_OPS_BROWSER") == "1" || os.Getenv("NODRIX_TEST_NATIVE_PATH") == "1" {
 		populateBrowserPath(t, ctx, store, epoch, inv.WriterGeneration)
