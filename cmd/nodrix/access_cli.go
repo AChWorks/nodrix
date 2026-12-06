@@ -39,36 +39,19 @@ func prepareAccessRequest(ctx context.Context, action, path, destination string)
 		if err := readSelectedConfig(path, &v); err != nil {
 			return result, err
 		}
-		if v.Revision != "" || !protocol.ValidID(v.ID) || !diagnostic.ValidRequestID(v.ExpectedRevision) {
-			return result, diagnostic.Known("access.prepare", "validation", errors.New("select client and expected revision; next revision is generated"))
+		v, err := prepareAccessRevocation(v)
+		if err != nil {
+			return result, err
 		}
-		v.Revision = diagnostic.NewRequestID()
 		result.ID, result.Revision, body = v.ID, v.Revision, v
 	} else {
 		var v controller.AccessChange
 		if err := readSelectedConfig(path, &v); err != nil {
 			return result, err
 		}
-		if v.Revision != "" || v.CredentialSHA256 != "" {
-			return result, diagnostic.Known("access.prepare", "validation", errors.New("prepare a new request without generated revision or credential digest"))
-		}
-		v.Revision = diagnostic.NewRequestID()
-		switch action {
-		case "issue":
-			var err error
-			token, err = controller.NewAccessToken()
-			if err != nil {
-				return result, err
-			}
-			v.CredentialSHA256 = protocol.Digest([]byte(token))
-		case "edit":
-			if v.ExpectedRevision == "" {
-				return result, diagnostic.Known("access.prepare", "validation", errors.New("select existing exact revision for a grant edit"))
-			}
-		default:
-			return result, diagnostic.Known("access.prepare", "validation", errors.New("select issue, edit or revoke"))
-		}
-		if err := controller.ValidateAccessChange(v); err != nil {
+		var err error
+		v, token, err = prepareAccessChange(action, v)
+		if err != nil {
 			return result, err
 		}
 		result.ID, result.Revision, body = v.ID, v.Revision, v
@@ -93,6 +76,39 @@ func prepareAccessRequest(ctx context.Context, action, path, destination string)
 		return accessPreparation{}, err
 	}
 	return result, err
+}
+func prepareAccessRevocation(v controller.AccessRevocation) (controller.AccessRevocation, error) {
+	if v.Revision != "" || !protocol.ValidID(v.ID) || !diagnostic.ValidRequestID(v.ExpectedRevision) {
+		return v, diagnostic.Known("access.prepare", "validation", errors.New("select client and expected revision; next revision is generated"))
+	}
+	v.Revision = diagnostic.NewRequestID()
+	return v, nil
+}
+func prepareAccessChange(action string, v controller.AccessChange) (controller.AccessChange, string, error) {
+	if v.Revision != "" || v.CredentialSHA256 != "" {
+		return v, "", diagnostic.Known("access.prepare", "validation", errors.New("prepare a new request without generated revision or credential digest"))
+	}
+	v.Revision = diagnostic.NewRequestID()
+	var token string
+	switch action {
+	case "issue":
+		var err error
+		token, err = controller.NewAccessToken()
+		if err != nil {
+			return v, "", err
+		}
+		v.CredentialSHA256 = protocol.Digest([]byte(token))
+	case "edit":
+		if v.ExpectedRevision == "" {
+			return v, "", diagnostic.Known("access.prepare", "validation", errors.New("select existing exact revision for a grant edit"))
+		}
+	default:
+		return v, "", diagnostic.Known("access.prepare", "validation", errors.New("select issue, edit or revoke"))
+	}
+	if err := controller.ValidateAccessChange(v); err != nil {
+		return v, "", err
+	}
+	return v, token, nil
 }
 func runAccessCommand(ctx context.Context, args []string, out, stderr io.Writer) error {
 	f := flag.NewFlagSet("access", flag.ContinueOnError)

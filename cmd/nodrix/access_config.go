@@ -23,7 +23,7 @@ type remoteAccessConfig struct {
 	Key     string `json:"key"`
 }
 
-func openRemoteAccess(c remoteAccessConfig, s *controller.Store, timeout time.Duration, requestBytes int64) (running, error) {
+func openRemoteAccess(c remoteAccessConfig, s *controller.Store, timeout time.Duration, requestBytes int64, source controller.AccessCatalogSource) (running, error) {
 	if !c.Enabled || c.Listen == "" || !filepath.IsAbs(c.Cert) || !filepath.IsAbs(c.Key) {
 		return running{}, diagnostic.Known("access.listener", "configuration", errors.New("select an enabled HTTPS address and absolute certificate/key paths"))
 	}
@@ -31,7 +31,7 @@ func openRemoteAccess(c remoteAccessConfig, s *controller.Store, timeout time.Du
 	if err != nil {
 		return running{}, diagnostic.Wrap("access.tls", err)
 	}
-	h, err := s.AccessHTTP(timeout, requestBytes)
+	h, err := s.AccessHTTP(timeout, requestBytes, source)
 	if err != nil {
 		return running{}, diagnostic.Wrap("access.catalog", err)
 	}

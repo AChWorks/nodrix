@@ -249,7 +249,7 @@ func (p accessPrincipal) routeView(op string, v RoutePlanView) error {
 // Explicit catalog, not an arbitrary method/path forwarder. Protected
 // local-only OS, trust, recovery and credential operations are not
 // synthesized as remote owner calls. Each operation owns its scope.
-func (s *Store) accessOperations() (accessRegistry, error) {
+func (s *Store) accessOperations(source AccessCatalogSource) (accessRegistry, error) {
 	reg := accessRegistry{}
 	var errs []error
 	add := func(e error) {
@@ -672,5 +672,21 @@ func (s *Store) accessOperations() (accessRegistry, error) {
 			return slices.Contains([]string{"version", "epoch", "fence", "actor"}, k)
 		})
 	}
+	add(s.registerAccessRecovery(reg, source))
 	return reg, errors.Join(errs...)
+}
+
+// AccessOperationNames is the exact shared catalog used by HTTP/MCP.
+// Owner interfaces use it for suggestions, not a second allowlist.
+func (s *Store) AccessOperationNames() ([]string, error) {
+	reg, err := s.accessOperations(nil)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(reg))
+	for name := range reg {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names, nil
 }

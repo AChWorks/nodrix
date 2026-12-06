@@ -188,6 +188,7 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 		})
 	})
 	p.login()
+	testPanelAccessLifecycle(t, ctx, p, store)
 	requirePanelText(t, p.get("/overview", 200), "Recent operations")
 	requirePanelText(t, p.get("/nodes?lang=en", 200), node)
 	p.get("/nodes/"+node+"?lang=fa", 200)

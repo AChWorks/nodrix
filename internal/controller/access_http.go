@@ -130,11 +130,11 @@ func verifiedAccess(t *auth.TokenInfo) (accessVerifiedRequest, bool) {
 // panel cookie, Agent mTLS session, raw pathname or arbitrary forwarding
 // can establish this identity. Request budgets reuse the operator's
 // Controller configuration, not the SDK's implicit default.
-func (s *Store) AccessHTTP(requestTimeout time.Duration, requestBytes int64) (http.Handler, error) {
+func (s *Store) AccessHTTP(requestTimeout time.Duration, requestBytes int64, source AccessCatalogSource) (http.Handler, error) {
 	if requestTimeout <= 0 || requestBytes <= 0 {
 		return nil, accessInvalid()
 	}
-	reg, err := s.accessOperations()
+	reg, err := s.accessOperations(source)
 	if err != nil {
 		return nil, err
 	}

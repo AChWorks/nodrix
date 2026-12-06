@@ -348,15 +348,7 @@ func runControllerWithPanel(ctx context.Context, path, panelPath string) error {
 		workers = append(workers, func(ctx context.Context) { s.RunTelemetryRetention(ctx, *retention) })
 	}
 	workers = append(workers, manager.run)
-	if c.RemoteAccess != nil && c.RemoteAccess.Enabled {
-		selected, err := openRemoteAccess(*c.RemoteAccess, s, time.Duration(c.RequestTimeout), c.RequestBytes)
-		if err != nil {
-			slog.Error("optional delegated HTTPS access unavailable", diagnostic.Describe(err).Attrs()...)
-		} else {
-			defer selected.listener.Close()
-			workers = append(workers, func(ctx context.Context) { serveRemoteAccess(ctx, selected) })
-		}
-	}
+	var accessDefaultCatalog string
 	if panelPath != "" {
 		panelCtx, cancelPanel := context.WithCancel(ctx)
 		defer cancelPanel()
@@ -369,6 +361,7 @@ func runControllerWithPanel(ctx context.Context, path, panelPath string) error {
 		}
 		var h http.Handler
 		if err == nil {
+			accessDefaultCatalog = p.Catalog
 			h, err = newPanel(panelCtx, p, manager, "")
 		}
 		var listener net.Listener
@@ -388,6 +381,15 @@ func runControllerWithPanel(ctx context.Context, path, panelPath string) error {
 					slog.Error("panel stopped", diagnostic.Describe(err).Attrs()...)
 				}
 			})
+		}
+	}
+	if c.RemoteAccess != nil && c.RemoteAccess.Enabled {
+		selected, err := openRemoteAccess(*c.RemoteAccess, s, time.Duration(c.RequestTimeout), c.RequestBytes, func() []string { return manager.catalogPaths(accessDefaultCatalog) })
+		if err != nil {
+			slog.Error("optional delegated HTTPS access unavailable", diagnostic.Describe(err).Attrs()...)
+		} else {
+			defer selected.listener.Close()
+			workers = append(workers, func(ctx context.Context) { serveRemoteAccess(ctx, selected) })
 		}
 	}
 	var worker func(context.Context)

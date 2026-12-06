@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"html/template"
@@ -39,7 +38,7 @@ type panelSession struct {
 	NoticePage, NoticeKey, NoticeID string
 }
 
-type panelCatalogChoice struct{ ID, Path string }
+type panelCatalogChoice = controller.RecoveryCatalogSelection
 
 type panelScheduleView struct {
 	ID, Catalog, Interval, Timeout, Scope string
@@ -59,6 +58,7 @@ type panelRetentionView struct {
 	Paused                              bool
 }
 type panelPage struct {
+	Access                                                 *panelAccessView
 	Onboarding                                             *panelOnboardingView
 	Ops                                                    *panelOperations
 	PolicyAttempt                                          *panelPolicyAttempt
@@ -107,17 +107,18 @@ type panelPage struct {
 }
 
 type panel struct {
-	loginSlots chan struct{}
-	ctx        context.Context
-	cfg        panelConfig
-	backup     *backupManager
-	target     string
-	template   *template.Template
-	mux        *http.ServeMux
-	mu         sync.Mutex
-	sessions   map[[32]byte]panelSession
-	lifetime   time.Duration
-	secure     bool
+	accessNames []string
+	loginSlots  chan struct{}
+	ctx         context.Context
+	cfg         panelConfig
+	backup      *backupManager
+	target      string
+	template    *template.Template
+	mux         *http.ServeMux
+	mu          sync.Mutex
+	sessions    map[[32]byte]panelSession
+	lifetime    time.Duration
+	secure      bool
 }
 
 func newPanelTemplate() (*template.Template, error) {
@@ -179,6 +180,7 @@ func newPanelTemplate() (*template.Template, error) {
 		"failureGuide":   panelFailureGuidance,
 		"findingAction":  panelFindingAction,
 
+		"accessExpiry": panelAccessExpiry,
 		"partCount": func(a controller.BackupDeliveryEntry) uint64 {
 			if a.Intent == nil || a.Intent.Multipart == nil {
 				return 0
@@ -186,7 +188,7 @@ func newPanelTemplate() (*template.Template, error) {
 			return a.Intent.Multipart.Set.Count()
 		},
 	}
-	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/operations.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html")
+	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/operations.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html", "panel_assets/access.html")
 }
 
 func newPanel(ctx context.Context, c panelConfig, b *backupManager, target string) (http.Handler, error) {
@@ -199,6 +201,12 @@ func newPanel(ctx context.Context, c panelConfig, b *backupManager, target strin
 		return nil, diagnostic.Wrap("panel.template", err)
 	}
 	p := &panel{ctx: ctx, cfg: c, backup: b, target: target, template: t, mux: http.NewServeMux(), sessions: make(map[[32]byte]panelSession), lifetime: life, secure: c.Cert != "" || c.ACMEDomain != ""}
+	if b != nil && b.store != nil {
+		p.accessNames, err = b.store.AccessOperationNames()
+		if err != nil {
+			return nil, diagnostic.Wrap("panel.access.catalog", err)
+		}
+	}
 	workers := c.LoginWorkers
 	if workers == 0 {
 		workers = 2
@@ -240,6 +248,10 @@ func newPanel(ctx context.Context, c panelConfig, b *backupManager, target strin
 	p.mux.HandleFunc("POST /storage/apply", p.withOwner(p.retentionApply))
 	p.mux.HandleFunc("POST /retention", p.withOwner(p.saveRetention))
 	p.mux.HandleFunc("GET /settings", p.withOwner(p.settings))
+	p.mux.HandleFunc("GET /settings/access", p.withOwner(p.accessList))
+	p.mux.HandleFunc("GET /settings/access/{id}", p.withOwner(p.accessDetail))
+	p.mux.HandleFunc("POST /settings/access/preview", p.withOwner(p.accessPreview))
+	p.mux.HandleFunc("POST /settings/access/submit", p.withOwner(p.accessSubmit))
 	p.mux.HandleFunc("GET /restore", p.withOwner(p.restoreHome))
 	p.mux.HandleFunc("POST /restore/import", p.withOwner(p.importBackup))
 	p.mux.HandleFunc("GET /restore/{id}", p.withOwner(p.restoreImport))
@@ -510,27 +522,7 @@ func (p *panel) catalogInGeneration(path string, g backupGeneration) bool {
 	return false
 }
 func (p *panel) catalogs() []panelCatalogChoice {
-	paths := []string{p.cfg.Catalog}
-	if p.backup != nil {
-		g, _ := p.backup.snapshot()
-		for _, s := range g.schedules {
-			paths = append(paths, s.Catalog)
-		}
-		for _, s := range g.retention {
-			paths = append(paths, s.Catalog)
-		}
-	}
-	seen := map[string]bool{}
-	out := []panelCatalogChoice{}
-	for _, path := range paths {
-		if seen[path] {
-			continue
-		}
-		seen[path] = true
-		sum := sha256.Sum256([]byte(path))
-		out = append(out, panelCatalogChoice{ID: hex.EncodeToString(sum[:]), Path: path})
-	}
-	return out
+	return controller.RecoveryCatalogSelections(p.backup.catalogPaths(p.cfg.Catalog))
 }
 func (p *panel) catalog(v *panelPage, key string) (string, error) {
 	v.Catalogs = p.catalogs()

@@ -25,14 +25,14 @@ import (
 
 func TestAccessCatalogAndScope(t *testing.T) {
 	s := &Store{}
-	reg, err := s.accessOperations()
+	reg, err := s.accessOperations(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(reg) < 25 {
 		t.Fatal("incomplete operation catalog", len(reg))
 	}
-	if _, err = s.AccessHTTP(time.Second, 65536); err != nil {
+	if _, err = s.AccessHTTP(time.Second, 65536, nil); err != nil {
 		t.Fatal(err)
 	}
 	p := accessPrincipal{ID: "fixture", Revision: diagnostic.NewRequestID(), Grants: []AccessGrant{
@@ -199,6 +199,21 @@ func TestNativeDelegatedAccess(t *testing.T) {
 		must(e)
 		return AccessChange{ID: id, Revision: diagnostic.NewRequestID(), Grants: grants, CredentialSHA256: protocol.Digest([]byte(token))}, token
 	}
+	catalogA, catalogB, unconfigured := t.TempDir(), t.TempDir(), t.TempDir()
+	first, err := createCatalogBackup(ctx, catalogA, catalogFixture(t))
+	must(err)
+	second, err := createCatalogBackup(ctx, catalogA, catalogFixture(t, true))
+	must(err)
+	foreign, err := createCatalogBackup(ctx, catalogB, catalogFixture(t))
+	must(err)
+	ca, cb := protocol.Digest([]byte(catalogA)), protocol.Digest([]byte(catalogB))
+	var removeCatalog atomic.Bool
+	source := func() []string {
+		if removeCatalog.Load() {
+			return []string{catalogB}
+		}
+		return []string{catalogA, catalogB, catalogA}
+	}
 	grants := []AccessGrant{
 		{"nodes", "node-a", "*", ""}, {"nodes", "node-c", "*", ""},
 		{"resources", "node-a", "address:one", ""}, {"resources", "node-b", "address:two", ""},
@@ -207,6 +222,9 @@ func TestNativeDelegatedAccess(t *testing.T) {
 		{"operation_preview", "node-a", "address:delegated", "ensure"}, {"operation_submit", "node-a", "address:delegated", "ensure"},
 		{"operation_preview", "node-a", "route:route-a", "ensure"},
 		{"path_submit", "node-a", "*", ""},
+		{"recovery_catalogs", "*", recoveryCatalogResource(ca), ""},
+		{"recovery_catalog", "*", recoveryCatalogResource(ca), ""},
+		{"recovery_backup", "*", recoveryCatalogResource(ca), ""},
 	}
 	a, tokenA := newChange("client-a", grants)
 	b, tokenB := newChange("client-b", []AccessGrant{{"*", "*", "*", "*"}})
@@ -227,7 +245,7 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	if bytes.Contains(list, []byte(tokenA)) || bytes.Contains(list, []byte(a.CredentialSHA256)) {
 		t.Fatal("credential disclosure")
 	}
-	h, err := s.AccessHTTP(10*time.Second, 65536)
+	h, err := s.AccessHTTP(10*time.Second, 65536, source)
 	must(err)
 	tlsServer := httptest.NewTLSServer(h)
 	defer tlsServer.Close()
@@ -260,6 +278,42 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	request(client, "GET", api, tokenB, nil, 200)
 	request(client, "GET", tlsServer.URL+"/v1/access/clients", tokenB, nil, 404)
 	request(client, "POST", tlsServer.URL+"/v1/poll", tokenB, map[string]any{}, 404)
+	var catalogs []RecoveryCatalogSelection
+	listed := call(tokenA, "recovery_catalogs", accessEmpty{}, 200)
+	must(json.Unmarshal(listed, &catalogs))
+	if len(catalogs) != 1 || catalogs[0].ID != ca || bytes.Contains(listed, []byte(catalogA)) || bytes.Contains(listed, []byte(cb)) {
+		t.Fatal("catalog scope or filesystem disclosure")
+	}
+	var recoveryPage RecoveryMetadataPage
+	must(json.Unmarshal(call(tokenA, "recovery_catalog", recoveryBrowse{Catalog: ca, Limit: 1}, 200), &recoveryPage))
+	if len(recoveryPage.Items) != 1 || recoveryPage.NextCursor == "" {
+		t.Fatal("recovery page")
+	}
+	recoveryCursor := recoveryPage.NextCursor
+	recoveryPage = RecoveryMetadataPage{}
+	must(json.Unmarshal(call(tokenA, "recovery_catalog", recoveryBrowse{Catalog: ca, Limit: 1, Cursor: recoveryCursor}, 200), &recoveryPage))
+	if len(recoveryPage.Items) != 1 || recoveryPage.NextCursor != "" {
+		t.Fatal("recovery lookahead")
+	}
+	call(tokenB, "recovery_catalog", recoveryBrowse{Catalog: ca, Cursor: recoveryCursor}, 400)
+	call(tokenA, "recovery_catalog", recoveryBrowse{Catalog: cb}, 403)
+	call(tokenA, "recovery_backup", recoverySelection{Catalog: cb, ID: foreign.ID}, 403)
+	call(tokenB, "recovery_catalog", recoveryBrowse{Catalog: protocol.Digest([]byte(unconfigured))}, 400)
+	call(tokenB, "recovery_backup", recoverySelection{Catalog: ca, ID: "../backup.zip"}, 400)
+	detail := call(tokenA, "recovery_backup", recoverySelection{Catalog: ca, ID: first.ID}, 200)
+	if !bytes.Contains(detail, []byte(first.ID)) || bytes.Contains(detail, []byte("private-fixture")) || bytes.Contains(detail, []byte(catalogA)) {
+		t.Fatal("backup metadata scope")
+	}
+	// Native archive removal only inside the private fixture distinguishes
+	// historical successful publication from currently missing bytes.
+	must(os.Remove(filepath.Join(backupDirectory(catalogA, second.ID), backupArchive)))
+	detail = call(tokenA, "recovery_backup", recoverySelection{Catalog: ca, ID: second.ID}, 200)
+	if !bytes.Contains(detail, []byte(`"artifact_state":"missing"`)) || !bytes.Contains(detail, []byte(`"state":"completed"`)) {
+		t.Fatal("missing archive confused with history")
+	}
+	removeCatalog.Store(true)
+	call(tokenA, "recovery_catalog", recoveryBrowse{Catalog: ca}, 400)
+	removeCatalog.Store(false)
 	var nodes BrowsePage[protocol.NodeInventory]
 	must(json.Unmarshal(call(tokenA, "nodes", accessBrowse{Limit: 1}, 200), &nodes))
 	if len(nodes.Items) != 1 || nodes.Items[0].Node != "node-a" || nodes.NextCursor == "" {
@@ -333,6 +387,22 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	if !result.IsError {
 		t.Fatal("MCP did not apply scope")
 	}
+	result, err = session.CallTool(ctx, &mcp.CallToolParams{Name: "recovery_backup", Arguments: recoverySelection{Catalog: ca, ID: first.ID}})
+	must(err)
+	if result.IsError {
+		t.Fatal("MCP recovery read failed")
+	}
+	structured, err = json.Marshal(result.StructuredContent)
+	must(err)
+	if !bytes.Contains(structured, []byte(first.ID)) || bytes.Contains(structured, []byte(catalogA)) {
+		t.Fatal("MCP metadata parity")
+	}
+	result, err = session.CallTool(ctx, &mcp.CallToolParams{Name: "recovery_backup", Arguments: recoverySelection{Catalog: cb, ID: foreign.ID}})
+	must(err)
+	if !result.IsError {
+		t.Fatal("MCP recovery scope denial")
+	}
+	t.Log("DELEGATED_RECOVERY_METADATA_PASS current catalog selection, scoped discovery and paging, exact backup state, removed selection, path exclusion and MCP parity")
 	// Legacy wire protocol without an MCP session: every call is still
 	// authenticated. No externally supplied actor or request metadata.
 	for _, version := range []string{"2025-11-25", "2026-07-28"} {
