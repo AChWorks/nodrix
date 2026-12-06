@@ -3,7 +3,7 @@
 The optional live Controller panel starts at Overview. Use Nodes to register
 already provisioned identities, inspect enrollment and last contact, and
 navigate to node-scoped Connectivity, Monitoring and Operations. Connectivity
-groups STL links, Backhaul forwarding, logical addresses and route bindings
+groups STL links, Backhaul and FRP forwarding, logical addresses and route bindings
 without inventing separate resource ownership. Historical desired and returned
 records are independent; a different authority fence is identified explicitly.
 Inspect a selected record or use a recorded specification as a new draft.
@@ -497,7 +497,9 @@ required configuration, account, database and prerequisites independently.
   (retained exact selection), or `release_install` (metadata resolution),
   with an `activation` object using the existing protected deployment
   worker plan fields. Its `store` inherits the outer store if omitted;
-  its optional explicit target must match the acquired identity. It binds
+  its optional explicit target binds metadata resolution before any asset
+  acquisition; contradictory independently selected identities are rejected
+  before fetching different bytes. It binds
   the selected local native unit/configuration before and after acquisition,
   verifies immutable bytes, and runs the same initial role-locked
   preflight as activation. The output `plan` contains the exact target
@@ -641,11 +643,13 @@ These machine actions are not a new remote effect endpoint or final
 public installer/UI. No mandatory private signing key, forced upgrade,
 additional package or automatic account setup is introduced. Follow the
 [S2 distribution and prerequisite reuse contract](ARCHITECTURE.md#7-installation-version-negotiation-and-supply-chain).
-Published release/source configuration, actual installed restricted-origin
-acquisition, installed application-specific preflight/reconnect, privileged
-self-update/recovery, migration of noncanonical existing applications and
-remaining independent engine qualification (including distinct-release Backhaul) still need qualification. See the
-[artifact lifecycle process fixture](../validation/stage-b/README.md).
+The actual installed and release acceptance boundaries, including remaining
+onboarding, restricted-origin acquisition and independent engine/environment
+qualification, are tracked in the [active R1 work item](https://github.com/AChWorks/nodrix/issues/69).
+Process-level artifact acquisition/activation is separately reproducible with the
+[artifact lifecycle process fixture](../validation/stage-b/README.md). Neither
+fixture results nor the private prepared artifact establish public publication
+or general installed support.
 
 
 ### Private release-candidate preparation
@@ -1254,9 +1258,9 @@ view retains the original operation or diagnostic identity.
 
 | Surface | Native implemented scope | Not implied |
 | --- | --- | --- |
-| Controller / Agent | Typed STL GRE/IPIP, Backhaul TCP forwarding, logical IPv4, route bindings, enrollment, operation receipts, local grants, retained evidence and configured adapter discovery | Full composed-service orchestration, arbitrary engine lifecycle, general provider management |
-| Web | Overview, node registration/details/revoke, per-node discovery and contact evidence, scoped native resource/operation workflows, retained monitoring, existing recovery/storage/settings | End-to-end enrollment credential provisioning, live topology/health, high-level services/public endpoints, path optimization, charts/alert policies, DNS/CDN or delegated access management |
-| Structured CLI / local API | Native owner reads, typed preview/queue, exact record inspect, retained and local native discovery, existing local Agent operations | General remote API/MCP or independent interactive TUI |
+| Controller / Agent | Typed STL GRE/IPIP/GRE-FOU and protected native WireGuard, Backhaul TCP transport and FRP forwarding (TCP/UDP where qualified), logical IPv4 and engine-neutral route bindings, directed manual path and probe operations, enrollment, exact receipts, local authority, retained evidence and adapter discovery | Universal engine/environment or traffic support, automatic composed-service orchestration, arbitrary engine/provider management |
+| Web | Overview, node registration/details/revoke, per-node discovery and contact evidence, scoped native resource/operation workflows including FRP and GRE/FOU, contextual FRP registration diagnosis, manual path qualification and schedules, retained monitoring and recovery/storage/settings | End-to-end installation/enrollment credential provisioning, protected WireGuard pairing through Web, live topology/health, automatic path optimization, complete alert/chart policy presentation, DNS/CDN or delegated access management |
+| Structured CLI / local API | Native owner reads, typed preview/queue and exact record inspect, retained/local native discovery and diagnosis, FRP correlation, protected operator-local WireGuard pairing/adoption, selected deployment preparation and typed single-node remote update, existing local Agent operations | General remote API/MCP or a complete interactive installer/TUI |
 
 The approved product direction and unresolved acceptance remain in
 [PROJECT-SPEC.md](PROJECT-SPEC.md), [ARCHITECTURE.md](ARCHITECTURE.md) and the
