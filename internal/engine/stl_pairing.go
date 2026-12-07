@@ -57,7 +57,7 @@ type wireGuardCreatorRequest struct {
 
 // WireGuard setup uses the same public endpoint semantics as a managed
 // Link; use a shared helper for address syntax without generating dummy keys.
-func (c WireGuardCreate) request(cap stlProviderCapabilities) (wireGuardCreatorRequest, error) {
+func (c WireGuardCreate) request(cap STLProviderCapabilities) (wireGuardCreatorRequest, error) {
 	out := wireGuardCreatorRequest{ID: c.LinkID, Underlay: wireGuardPair{c.UnderlayLocal, c.UnderlayPeer},
 		Addresses: wireGuardPair{c.Local, c.Peer}, ListenPort: c.ListenPort, PeerPort: c.PeerPort,
 		LocalKeepalive: c.LocalKeepalive, PeerKeepalive: c.PeerKeepalive}
@@ -359,7 +359,7 @@ func (s STL) applyWireGuardHandoff(ctx context.Context, path string, review Wire
 	mode, ok := cap.mode("wireguard", "udp")
 	if !ok || cap.IntentSchema != 1 || cap.ResponseSchema != 1 ||
 		mode.PairingFormat != "quick_link" || !slices.Contains(mode.PairingSchemas, current.PairingSchema) ||
-		(current.PairingSchema == 5 && !mode.RoutedPeerPrefixes) {
+		(current.PairingSchema == 5 && !providerAdvertises(mode.RoutedPeerPrefixes)) {
 		return protocol.Resource{}, errors.New("selected provider does not advertise this native protected pairing")
 	}
 	op, expected := "import", current.Resource

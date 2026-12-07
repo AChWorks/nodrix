@@ -578,6 +578,19 @@ adapter implementation, not qualified behavior on the selected host/peer.
 Neither discovery nor freshness changes operation admission or native
 ownership.
 
+When the selected, digest-verified STL artifact supports its public
+capability contract, the same report also includes a separate optional
+`stl_provider` observation: native modes, role semantics, address families,
+create/ensure/pairing schemas, conditional operations and local tuning
+advertisements. The Web view distinguishes it from implemented adapter
+profiles. Missing observations remain unknown; an explicit false is not
+converted to a missing field. Older reports and compatible engines without
+this optional contract remain usable. This is a typed read-only projection
+of `stl link capabilities --json`, not an additional native prerequisite
+check, an effect admission rule, or proof of traffic and lifecycle support.
+No link state or credential contents are requested by this discovery.
+
+
 Enable the optional Agent telemetry source by adding
 `"engine_capabilities": {"interval": "15m"}` inside the existing
 `telemetry` settings. Select an appropriate positive duration for the

@@ -146,6 +146,7 @@ func newPanelTemplate() (*template.Template, error) {
 		"frpSelectionURL":  frpSelectionURL,
 		"payloadText":      func(b []byte) string { return string(b) },
 		"hasAdapterReport": func(s []string) bool { return s != nil },
+		"providerFlag":     panelProviderFlag,
 		"engineName":       func(lang, kind string) string { return panelText(lang, "engine_"+kind) },
 		"nodeState":        panelNodeState,
 		"percent":          panelPercent,

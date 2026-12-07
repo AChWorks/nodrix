@@ -34,8 +34,36 @@
 <p class="sub">{{t $.Lang "capability_profiles_help"}}</p>
 {{range .Profiles}}<div class="record"><h4><bdi>{{.Mode}} {{.Role}}</bdi></h4><dl><dt>{{t $.Lang "capability_layer"}}</dt><dd><bdi>{{.Layer}} / {{.AddressFamily}}</bdi></dd>{{if .PayloadDirection}}<dt>{{t $.Lang "capability_direction"}}</dt><dd><bdi>{{.PayloadDirection}}</bdi></dd>{{end}}{{if .Security}}<dt>{{t $.Lang "capability_security"}}</dt><dd><bdi>{{.Security}}</bdi></dd>{{end}}{{if .UDPCondition}}<dt>UDP</dt><dd><bdi>{{.UDPCondition}}</bdi></dd>{{end}}</dl>
 {{range .Parameters}}<div class="summary-row"><span><bdi>{{.Field}}</bdi><small class="sub"><bdi>{{.Type}} · {{.Scope}} {{.Unit}}</bdi></small></span><span><bdi>{{.Access}}</bdi> {{if .Optional}}{{t $.Lang "capability_optional"}}{{end}}</span></div>{{end}}</div>{{end}}
-</details></article>{{else}}<p>{{t $.Lang "capability_no_adapters_read"}}</p>{{end}}</section>
+</details>
+{{if eq .Adapter "stl"}}
+{{with .STLProvider}}
+<details><summary>{{t $.Lang "capability_provider_profiles"}} · <bdi>{{len .Modes}}</bdi></summary>
+<p class="sub">{{t $.Lang "capability_provider_help"}}</p>
+<dl><dt>{{t $.Lang "capability_provider_schemas"}}</dt><dd><bdi>{{.Schema}} / {{.IntentSchema}} / {{.ResponseSchema}}</bdi></dd>
+<dt>{{t $.Lang "capability_provider_conditional"}}</dt><dd>{{range .ConditionalOperations}}<span class="chip"><bdi>{{.}}</bdi></span> {{else}}—{{end}}</dd>
+<dt>{{t $.Lang "capability_provider_absent"}}</dt><dd>{{range .ExpectedAbsentOperations}}<span class="chip"><bdi>{{.}}</bdi></span> {{else}}—{{end}}</dd>
+<dt>{{t $.Lang "capability_provider_dependent"}}</dt><dd>{{range .ExpectedDependentOperations}}<span class="chip"><bdi>{{.}}</bdi></span> {{else}}—{{end}}</dd>
+<dt>{{t $.Lang "capability_provider_replacement"}}</dt><dd>{{template "capability_provider_flag" (dict "lang" $.Lang "flag" .ReplacementExpectedPhase)}}</dd>
+{{if .ThroughputDiscoveryCommand}}<dt>{{t $.Lang "capability_provider_throughput"}}</dt><dd><bdi>{{.ThroughputDiscoveryCommand}}</bdi></dd>{{end}}</dl>
+{{range .Modes}}
+<details class="record"><summary><bdi>{{.Backend}} / {{.Encapsulation}}</bdi> · <bdi>{{.Implementation}}</bdi></summary>
+<dl><dt>{{t $.Lang "capability_provider_role"}}</dt><dd><bdi>{{if .RoleSemantics}}{{.RoleSemantics}}{{else}}{{t $.Lang "unknown"}}{{end}}</bdi></dd>
+<dt>{{t $.Lang "capability_provider_families"}}</dt><dd><bdi>{{range .UnderlayFamilies}}{{.}} {{else}}—{{end}} / {{range .LinkAddressFamilies}}{{.}} {{else}}—{{end}}</bdi></dd>
+<dt>Ensure</dt><dd><bdi>{{range .EnsureSchemas}}{{.}} {{else}}—{{end}}</bdi></dd>
+<dt>{{t $.Lang "capability_provider_create"}}</dt><dd><bdi>{{if .CreateCommand}}{{.CreateCommand}} · {{end}}{{range .CreateSchemas}}{{.}} {{else}}—{{end}}</bdi></dd>
+<dt>{{t $.Lang "capability_provider_pairing"}}</dt><dd><bdi>{{if .PairingFormat}}{{.PairingFormat}} · {{end}}{{range .PairingSchemas}}{{.}} {{else}}—{{end}}</bdi></dd>
+<dt>{{t $.Lang "capability_provider_routed"}}</dt><dd>{{template "capability_provider_flag" (dict "lang" $.Lang "flag" .RoutedPeerPrefixes)}}</dd>
+<dt>{{t $.Lang "capability_provider_activation"}}</dt><dd>{{template "capability_provider_flag" (dict "lang" $.Lang "flag" .LocalActivation)}}</dd>
+<dt>{{t $.Lang "capability_provider_mtu"}}</dt><dd>{{template "capability_provider_flag" (dict "lang" $.Lang "flag" .LocalMTUEdit)}}</dd>
+<dt>{{t $.Lang "capability_provider_queue"}}</dt><dd>{{template "capability_provider_flag" (dict "lang" $.Lang "flag" .LocalTXQueueEdit)}}</dd>
+<dt>{{t $.Lang "capability_provider_prerequisites"}}</dt><dd><bdi>{{if .LocalPrerequisites}}{{.LocalPrerequisites}}{{else}}{{t $.Lang "unknown"}}{{end}}{{if .PrerequisiteScope}} · {{.PrerequisiteScope}}{{end}}{{if .PrerequisiteReason}} · {{.PrerequisiteReason}}{{end}}</bdi></dd></dl>
+</details>{{end}}
+</details>
+{{else}}<p class="sub">{{t $.Lang "capability_provider_unknown"}}</p>{{end}}
+{{end}}</article>{{else}}<p>{{t $.Lang "capability_no_adapters_read"}}</p>{{end}}</section>
 {{else}}<section class="card"><p>{{t $.Lang "capability_no_selection"}}</p></section>{{end}}
 {{with .Reference}}<section class="card"><div class="section-head"><h2>{{t $.Lang "capability_provenance"}}</h2><a href="/monitoring?node={{$.Ops.Query.Node}}&amp;resource=node:capabilities">{{t $.Lang "monitoring"}}</a></div><dl><dt>{{t $.Lang "telemetry_streams"}}</dt><dd><bdi>{{.Stream}} · #{{.Sequence}}</bdi></dd><dt>SHA256</dt><dd><bdi class="mono">{{.PayloadSHA256}}</bdi></dd></dl></section>{{end}}
 {{else}}{{if .Error}}<p>{{t .Lang "read_unavailable"}}</p>{{end}}{{end}}
 {{end}}
+
+{{define "capability_provider_flag"}}{{t .lang (providerFlag .flag)}}{{end}}

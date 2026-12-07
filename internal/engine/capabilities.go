@@ -67,14 +67,15 @@ type RoleArtifactEvidence struct {
 }
 
 type AdapterCapability struct {
-	Adapter       string                 `json:"adapter"`
-	StartedAt     time.Time              `json:"started_at"`
-	ObservedAt    time.Time              `json:"observed_at"`
-	Profiles      []ModeProfile          `json:"implemented_profiles"`
-	Artifact      *ArtifactEvidence      `json:"artifact,omitempty"`
-	RoleArtifacts []RoleArtifactEvidence `json:"role_artifacts,omitempty"`
-	Checks        []CapabilityCheck      `json:"checks"`
-	Qualification string                 `json:"operational_qualification"`
+	Adapter       string                   `json:"adapter"`
+	StartedAt     time.Time                `json:"started_at"`
+	ObservedAt    time.Time                `json:"observed_at"`
+	Profiles      []ModeProfile            `json:"implemented_profiles"`
+	Artifact      *ArtifactEvidence        `json:"artifact,omitempty"`
+	RoleArtifacts []RoleArtifactEvidence   `json:"role_artifacts,omitempty"`
+	Checks        []CapabilityCheck        `json:"checks"`
+	Qualification string                   `json:"operational_qualification"`
+	STLProvider   *STLProviderCapabilities `json:"stl_provider,omitempty"`
 }
 
 type capabilityObserver interface {
@@ -268,6 +269,7 @@ func (s STL) observeCapabilities(ctx context.Context) AdapterCapability {
 		provider, err := s.providerCapabilities(ctx)
 		report.Checks = append(report.Checks, observedCheck(ctx, "stl_provider_contract", err))
 		if err == nil {
+			report.STLProvider = &provider
 			state := "not_advertised"
 			if provider.routedWireGuard() {
 				state = "advertised"
@@ -280,7 +282,7 @@ func (s STL) observeCapabilities(ctx context.Context) AdapterCapability {
 		if ctx.Err() != nil {
 			reason = "context_ended"
 		}
-		report.Checks = append(report.Checks, notObserved("stl_machine_list", reason))
+		report.Checks = append(report.Checks, notObserved("stl_machine_list", reason), notObserved("stl_provider_contract", reason))
 	}
 	if ctx.Err() == nil {
 		rows, err := s.kernel(ctx, false)

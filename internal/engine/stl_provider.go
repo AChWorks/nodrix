@@ -13,64 +13,121 @@ import (
 // The public provider contract is a separate read model, not STL State.
 // Discover actual schemas and modes, not a minimum release version. These
 // advertisements do not qualify an installed interface or native traffic.
-type stlProviderMode struct {
+// STLProviderMode is the advertised public contract for a native mode.
+// Optional observations distinguish missing metadata from an explicit false.
+type STLProviderMode struct {
 	Backend             string   `json:"backend"`
 	Encapsulation       string   `json:"encapsulation"`
 	Implementation      string   `json:"implementation"`
 	UnderlayFamilies    []string `json:"underlay_families"`
 	LinkAddressFamilies []string `json:"link_address_families"`
+	RoleSemantics       string   `json:"role_semantics,omitempty"`
 	EnsureSchemas       []int    `json:"ensure_schema_versions"`
 	CreateCommand       string   `json:"create_command"`
 	CreateSchemas       []int    `json:"create_schema_versions"`
 	PairingFormat       string   `json:"pairing_format"`
 	PairingSchemas      []int    `json:"pairing_schema_versions"`
-	RoutedPeerPrefixes  bool     `json:"routed_peer_prefixes"`
-	LocalActivation     bool     `json:"local_activation"`
+	RoutedPeerPrefixes  *bool    `json:"routed_peer_prefixes,omitempty"`
+	LocalActivation     *bool    `json:"local_activation,omitempty"`
+	LocalMTUEdit        *bool    `json:"local_mtu_edit,omitempty"`
+	LocalTXQueueEdit    *bool    `json:"local_tx_queue_edit,omitempty"`
+	LocalPrerequisites  string   `json:"local_prerequisites,omitempty"`
+	PrerequisiteScope   string   `json:"prerequisite_scope,omitempty"`
+	PrerequisiteReason  string   `json:"prerequisite_reason,omitempty"`
 }
 
-type stlProviderCapabilities struct {
+// STLProviderCapabilities contains only typed, public provider metadata.
+// It does not grant authority or qualify any mode for operational use.
+type STLProviderCapabilities struct {
 	Schema                      int               `json:"schema_version"`
 	IntentSchema                int               `json:"intent_schema_version"`
 	ResponseSchema              int               `json:"response_schema_version"`
 	ConditionalOperations       []string          `json:"conditional_operations"`
 	ExpectedAbsentOperations    []string          `json:"expected_absent_operations"`
 	ExpectedDependentOperations []string          `json:"expected_dependent_operations"`
-	ReplacementExpectedPhase    bool              `json:"replacement_expected_phase"`
-	Modes                       []stlProviderMode `json:"modes"`
+	ReplacementExpectedPhase    *bool             `json:"replacement_expected_phase,omitempty"`
+	ThroughputDiscoveryCommand  string            `json:"throughput_discovery_command,omitempty"`
+	Modes                       []STLProviderMode `json:"modes"`
 }
 
-func decodeSTLProviderCapabilities(raw []byte) (stlProviderCapabilities, error) {
-	var c stlProviderCapabilities
-	if json.Unmarshal(raw, &c) != nil || c.Schema != 1 || c.Modes == nil ||
-		c.ConditionalOperations == nil || c.ExpectedAbsentOperations == nil || c.ExpectedDependentOperations == nil {
-		return stlProviderCapabilities{}, errors.New("unavailable compatible STL provider capability schema")
+func decodeSTLProviderCapabilities(raw []byte) (STLProviderCapabilities, error) {
+	var c STLProviderCapabilities
+	if err := json.Unmarshal(raw, &c); err != nil {
+		return STLProviderCapabilities{}, errors.New("unavailable compatible STL provider capability schema")
+	}
+	if err := c.Validate(); err != nil {
+		return STLProviderCapabilities{}, err
+	}
+	return c, nil
+}
+
+// Validate checks the shape at both discovery and retained evidence boundaries.
+// Unknown future mode names remain valid; there is no mode/version allowlist.
+func (c STLProviderCapabilities) Validate() error {
+	if c.Schema != 1 || c.Modes == nil || c.ConditionalOperations == nil || c.ExpectedAbsentOperations == nil || c.ExpectedDependentOperations == nil {
+		return errors.New("unavailable compatible STL provider capability schema")
 	}
 	seen := map[[2]string]bool{}
 	for _, m := range c.Modes {
 		key := [2]string{m.Backend, m.Encapsulation}
 		if !protocol.ValidID(m.Backend) || !protocol.ValidID(m.Encapsulation) || seen[key] {
-			return stlProviderCapabilities{}, errors.New("ambiguous STL provider mode inventory")
+			return errors.New("ambiguous STL provider mode inventory")
 		}
 		seen[key] = true
 	}
-	return c, nil
+	return nil
 }
 
-func (c stlProviderCapabilities) mode(backend, encapsulation string) (stlProviderMode, bool) {
+// Clone preserves a detached snapshot, including nil versus empty slices and
+// missing versus explicitly false provider flags.
+func (c STLProviderCapabilities) Clone() *STLProviderCapabilities {
+	c.ConditionalOperations = slices.Clone(c.ConditionalOperations)
+	c.ExpectedAbsentOperations = slices.Clone(c.ExpectedAbsentOperations)
+	c.ExpectedDependentOperations = slices.Clone(c.ExpectedDependentOperations)
+	c.ReplacementExpectedPhase = cloneProviderFlag(c.ReplacementExpectedPhase)
+	c.Modes = slices.Clone(c.Modes)
+	for i := range c.Modes {
+		m := &c.Modes[i]
+		m.UnderlayFamilies = slices.Clone(m.UnderlayFamilies)
+		m.LinkAddressFamilies = slices.Clone(m.LinkAddressFamilies)
+		m.EnsureSchemas = slices.Clone(m.EnsureSchemas)
+		m.CreateSchemas = slices.Clone(m.CreateSchemas)
+		m.PairingSchemas = slices.Clone(m.PairingSchemas)
+		m.RoutedPeerPrefixes = cloneProviderFlag(m.RoutedPeerPrefixes)
+		m.LocalActivation = cloneProviderFlag(m.LocalActivation)
+		m.LocalMTUEdit = cloneProviderFlag(m.LocalMTUEdit)
+		m.LocalTXQueueEdit = cloneProviderFlag(m.LocalTXQueueEdit)
+	}
+	return &c
+}
+
+func cloneProviderFlag(flag *bool) *bool {
+	if flag == nil {
+		return nil
+	}
+	value := *flag
+	return &value
+}
+
+func providerAdvertises(flag *bool) bool {
+	return flag != nil && *flag
+}
+
+func (c STLProviderCapabilities) mode(backend, encapsulation string) (STLProviderMode, bool) {
 	for _, m := range c.Modes {
 		if m.Backend == backend && m.Encapsulation == encapsulation && m.Implementation == "supported" {
 			return m, true
 		}
 	}
-	return stlProviderMode{}, false
+	return STLProviderMode{}, false
 }
 
 // Do not let a capability of WSS/QUIC or another mode qualify native WG.
-func (c stlProviderCapabilities) routedWireGuard() bool {
+func (c STLProviderCapabilities) routedWireGuard() bool {
 	m, ok := c.mode("wireguard", "udp")
 	return ok && c.IntentSchema == 1 && c.ResponseSchema == 1 &&
 		slices.Contains(m.UnderlayFamilies, "ipv4") && slices.Contains(m.LinkAddressFamilies, "ipv4") &&
-		m.RoutedPeerPrefixes && m.CreateCommand == "create-wireguard" &&
+		providerAdvertises(m.RoutedPeerPrefixes) && m.CreateCommand == "create-wireguard" &&
 		slices.Contains(m.CreateSchemas, 3) && m.PairingFormat == "quick_link" &&
 		slices.Contains(m.PairingSchemas, 5)
 }
@@ -168,10 +225,10 @@ func (s STL) providerRead(ctx context.Context, args ...string) ([]byte, error) {
 	}
 	return raw, nil
 }
-func (s STL) providerCapabilities(ctx context.Context) (stlProviderCapabilities, error) {
+func (s STL) providerCapabilities(ctx context.Context) (STLProviderCapabilities, error) {
 	raw, err := s.providerRead(ctx, "link", "capabilities")
 	if err != nil {
-		return stlProviderCapabilities{}, err
+		return STLProviderCapabilities{}, err
 	}
 	return decodeSTLProviderCapabilities(raw)
 }
@@ -195,7 +252,7 @@ type STLSavedPrecondition struct {
 	ExpectedAbsent      bool
 }
 
-func (p STLSavedPrecondition) args(c stlProviderCapabilities, operation, id string) ([]string, error) {
+func (p STLSavedPrecondition) args(c STLProviderCapabilities, operation, id string) ([]string, error) {
 	if !protocol.ValidSTLLinkID(id) || p.LinkID != id || c.ResponseSchema != 1 {
 		return nil, errors.New("selected STL guard scope or response schema differs")
 	}

@@ -74,7 +74,7 @@ func (s STL) observeInstance(ctx context.Context, v protocol.Resource) (Instance
 	}
 	backend, encap := v.Link.STLNativeMode()
 	m, ok := caps.mode(backend, encap)
-	if !ok || !m.LocalActivation || caps.IntentSchema != 1 || caps.ResponseSchema != 1 {
+	if !ok || !providerAdvertises(m.LocalActivation) || caps.IntentSchema != 1 || caps.ResponseSchema != 1 {
 		return InstanceObservation{}, nil, errors.New("selected STL mode lacks compatible native activation observations")
 	}
 	status, statusErr := s.call(ctx, nil, "link", "status", v.Instance)
