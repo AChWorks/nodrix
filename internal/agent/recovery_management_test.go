@@ -219,7 +219,13 @@ func TestRestoredManagementCapture(t *testing.T) {
 	a := &fakeEngine{state: map[string]bool{}}
 	path := filepath.Join(dir, "node-a.db")
 	life := &lifecycleFixture{states: map[string]engine.InstanceObservation{}, calls: map[string]int{}}
-	j, err := Open(ctx, path, "node-a", "epoch-a", engine.Registry{"stl": a, "backhaul": life})
+	registry := engine.Registry{"stl": a, "backhaul": life}
+	var certFixture certificateFixture
+	if writerCertificateMode() {
+		certFixture = writerCertificateAdapter(t, dir, true)
+		registry["frp"] = certFixture
+	}
+	j, err := Open(ctx, path, "node-a", "epoch-a", registry)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,6 +287,29 @@ func TestRestoredManagementCapture(t *testing.T) {
 	writer := os.Getenv("NODRIX_TEST_RECOVERY_WRITER") == "1"
 	postSnapshotLifecycle := os.Getenv("NODRIX_TEST_RECOVERY_MANAGEMENT_COMPACT") == "1"
 	instance, nativeBackhaul := writerLifecycleResource()
+	submitCertificate := func(c protocol.Command) (protocol.Command, protocol.Receipt) {
+		t.Helper()
+		enqueue(c)
+		poll()
+		got, err := s.Job(ctx, c.ID)
+		if err != nil || got.State != "dispatched" {
+			t.Fatal("certificate fixture dispatch", got, err)
+		}
+		r := execute(t, j, got.Command, "remote", "verified")
+		deliver()
+		return got.Command, r
+	}
+	if writerCertificateMode() {
+		if !writer || !nativeBackhaul {
+			t.Fatal("certificate scenario requires the writer and native Backhaul fixture")
+		}
+		// Even the compact snapshot contains the original FRP resource,
+		// before the certificate/lifecycle history advances its intent.
+		submitCertificate(cmd("writer-cert-ensure", "ensure", writerCertificateSpec(), 0))
+		if !postSnapshotLifecycle {
+			captureWriterCertificateHistory(t, j, dir, certFixture, submitCertificate)
+		}
+	}
 	stopInstance := func() {
 		c := cmd("writer-lifecycle-read", "inspect", instance, 0)
 		c.InstanceLifecycle = &protocol.InstanceLifecycleSelection{}
@@ -395,6 +424,9 @@ func TestRestoredManagementCapture(t *testing.T) {
 		if nativeBackhaul {
 			want = 5
 		}
+		if writerCertificateMode() {
+			want = 7
+		}
 		if postSnapshotLifecycle {
 			want = 1
 		}
@@ -406,6 +438,9 @@ func TestRestoredManagementCapture(t *testing.T) {
 				createInstance()
 			}
 			stopInstance()
+			if writerCertificateMode() {
+				captureWriterCertificateHistory(t, j, dir, certFixture, submitCertificate)
+			}
 		}
 	}
 

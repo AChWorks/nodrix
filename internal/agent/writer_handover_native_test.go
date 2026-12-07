@@ -186,6 +186,9 @@ func testRestoredWriterHandover(t *testing.T, ctx context.Context, dir, archive,
 	if nativeBackhaul {
 		wantJournal, wantBound = journalNativeBackhaulBound, 6
 	}
+	if writerCertificateMode() {
+		wantJournal, wantBound = journalCertificateApplicationBound, 8
+	}
 	if h.Manifest.Components[0].SchemaVersion != wantJournal {
 		t.Fatal("selected lifecycle journal did not retain bound schema", h.Manifest.Components[0].SchemaVersion, wantJournal)
 	}
@@ -312,7 +315,13 @@ func testRestoredWriterHandover(t *testing.T, ctx context.Context, dir, archive,
 	}
 	r := stoppedJob.Receipt
 	life.states[instance.Key()] = engine.InstanceObservation{State: protocol.InstanceStopped, Owned: true, Identity: r.NativeInstanceIdentity, Revision: r.NativeInstanceRevision}
-	j, err := Open(ctx, path, "node-a", "epoch-a", engine.Registry{"stl": a, "backhaul": life})
+	registry := engine.Registry{"stl": a, "backhaul": life}
+	var certFixture certificateFixture
+	if writerCertificateMode() {
+		certFixture = writerCertificateAdapter(t, dir, false)
+		registry["frp"] = certFixture
+	}
+	j, err := Open(ctx, path, "node-a", "epoch-a", registry)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,6 +348,9 @@ func testRestoredWriterHandover(t *testing.T, ctx context.Context, dir, archive,
 	defer syncer.client.CloseIdleConnections()
 	if err := syncer.cycle(ctx); err != nil || a.count != 0 {
 		t.Fatal("initial sync replayed history", err)
+	}
+	if writerCertificateMode() {
+		testRestoredWriterCertificate(t, ctx, dir, s, j, syncer, certFixture, original.Intent.Source.Snapshot.SchemaVersion == 1)
 	}
 	spool := openSpool(t, path, 1<<20)
 	defer spool.Close()

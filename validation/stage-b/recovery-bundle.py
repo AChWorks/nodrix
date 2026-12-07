@@ -326,7 +326,7 @@ def run_recovery_tests(source, lives, env, tests, packages):
         raise RuntimeError("native recovery integration exit=" + str(p.returncode))
 
 
-def scenario(mode, pg, preview_only=False, schedule_only=False, history_only=False, storage_only=False, management_only=False, writer_only=False, operator_only=False, writer_backhaul=False):
+def scenario(mode, pg, preview_only=False, schedule_only=False, history_only=False, storage_only=False, management_only=False, writer_only=False, operator_only=False, writer_backhaul=False, writer_certificate=False):
     management_only = management_only or writer_only or operator_only
     root = Path(tempfile.mkdtemp(prefix="nodrix-recovery-test-", dir="/tmp"))
     print("RECOVERY_FIXTURE_ROOT", mode, root, flush=True)
@@ -384,8 +384,10 @@ def scenario(mode, pg, preview_only=False, schedule_only=False, history_only=Fal
             env["NODRIX_TEST_RECOVERY_MANAGEMENT_DIR"] = str(artifacts)
             if writer_only:
                 env["NODRIX_TEST_RECOVERY_WRITER"] = "1"
-                if writer_backhaul:
+                if writer_backhaul or writer_certificate:
                     env["NODRIX_TEST_RECOVERY_WRITER_BACKHAUL"] = "1"
+                if writer_certificate:
+                    env["NODRIX_TEST_RECOVERY_WRITER_CERTIFICATE"] = "1"
                 # Preserve only the explicitly opted-in, independently
                 # verified executable selection for this writer scenario.
                 for key in ("NODRIX_TEST_PRE_LIFECYCLE_BINARY",
@@ -543,12 +545,14 @@ def main():
                        help="qualify the local recovery commands on a native source-unavailable fixture")
     parser.add_argument("--writer-backhaul", action="store_true",
                         help="qualify the advanced native Backhaul writer contract with --writer-only")
+    parser.add_argument("--writer-certificate", action="store_true",
+                        help="qualify shared certificate history and advanced Backhaul with --writer-only")
     args = parser.parse_args()
-    if args.writer_backhaul and not args.writer_only:
-        parser.error("--writer-backhaul requires --writer-only")
+    if (args.writer_backhaul or args.writer_certificate) and not args.writer_only:
+        parser.error("writer variants require --writer-only")
     pg = Path(checked("pg_config", "--bindir").decode().strip())
     for mode in ("socket", "tls") if args.source == "both" else (args.source,):
-        scenario(mode, pg, args.preview_only, args.schedule_only, args.history_only, args.storage_only, args.management_only, args.writer_only, args.operator_only, args.writer_backhaul)
+        scenario(mode, pg, args.preview_only, args.schedule_only, args.history_only, args.storage_only, args.management_only, args.writer_only, args.operator_only, args.writer_backhaul, args.writer_certificate)
     print("RECOVERY_OPERATOR_ACCEPTANCE_COMPLETE" if args.operator_only else
           "RECOVERY_WRITER_ACCEPTANCE_COMPLETE" if args.writer_only else
           "RECOVERY_MANAGEMENT_ACCEPTANCE_COMPLETE" if args.management_only else
