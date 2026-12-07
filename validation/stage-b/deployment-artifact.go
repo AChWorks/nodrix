@@ -52,6 +52,7 @@ func run(ctx context.Context, args []string) error {
 	backupDirectory := flags.String("backup-directory", "", "selected private fixture recovery directory")
 	operation := flags.String("operation", "", "selected fixture activation identity")
 	incompatible := flags.Bool("expect-incompatible-rollback", false, "private local-only typed-state downgrade fixture")
+	populatedIncompatible := flags.Bool("expect-populated-incompatible-rollback", false, "already populated private fixture state")
 	localDenial := flags.Bool("expect-local-denial", false, "unprivileged Agent fixture has no local inspect grant")
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
 		return errors.New("invalid fixture arguments")
@@ -80,7 +81,7 @@ func run(ctx context.Context, args []string) error {
 		switch args[0] {
 		case "store-application-cycle":
 			out, err := ownedApplicationCycle(ctx, store, r, *configuration, *backupDirectory, *operation,
-				artifact.Identity{SHA256: *expected, Bytes: *expectedBytes}, v, *localDenial, *incompatible)
+				artifact.Identity{SHA256: *expected, Bytes: *expectedBytes}, v, *localDenial, *incompatible, *populatedIncompatible)
 			if err != nil {
 				return err
 			}
@@ -210,7 +211,7 @@ type applicationCycleResult struct {
 	Restarts       int                         `json:"restarts"`
 }
 
-func ownedApplicationCycle(ctx context.Context, store deployment.VersionStore, role deployment.Role, config, backupDirectory, operation string, previous, target artifact.Identity, expectDenial, incompatible bool) (result applicationCycleResult, err error) {
+func ownedApplicationCycle(ctx context.Context, store deployment.VersionStore, role deployment.Role, config, backupDirectory, operation string, previous, target artifact.Identity, expectDenial, incompatible, populatedIncompatible bool) (result applicationCycleResult, err error) {
 	if (role != deployment.ControllerRole && role != deployment.AgentRole) || !filepath.IsAbs(config) ||
 		!filepath.IsAbs(backupDirectory) || (expectDenial && role != deployment.AgentRole) {
 		return result, errors.New("select exact private fixture role and configuration")
@@ -277,6 +278,9 @@ func ownedApplicationCycle(ctx context.Context, store deployment.VersionStore, r
 	if err != nil {
 		return result, err
 	}
+	if (incompatible && populatedIncompatible) || (populatedIncompatible && previous == target) {
+		return result, errors.New("select one incompatible private fixture and distinct artifacts")
+	}
 	var typedCommand protocol.Command
 	var typedReceipt protocol.Receipt
 	var journal string
@@ -341,17 +345,33 @@ func ownedApplicationCycle(ctx context.Context, store deployment.VersionStore, r
 		Preparation: bound.Preparation, Quiesce: role == deployment.AgentRole}
 	record, activateErr := store.Activate(ctx, p, bound)
 	result.Record = record
-	if incompatible {
-		if activateErr == nil || record.Phase != "preparing" || !record.StopRequested || record.Backup != nil || record.RestartRequested || result.Stops != 1 || result.Restarts != 0 {
+	if incompatible || populatedIncompatible {
+		stops := 0
+		if role == deployment.AgentRole {
+			stops = 1
+		}
+		if activateErr == nil || record.Phase != "preparing" || record.StopRequested != (stops == 1) || record.Backup != nil || record.RestartRequested || result.Stops != stops || result.Restarts != 0 {
 			return result, diagnostic.Known("fixture.incompatible_rollback", "assertion", errors.New("incompatible rollback did not preserve stopped predecessor before selection"))
 		}
 		replayed, e := store.Activate(ctx, p, bound)
-		if e == nil || !reflect.DeepEqual(replayed, record) || result.Stops != 1 || result.Restarts != 0 {
+		if e == nil || !reflect.DeepEqual(replayed, record) || result.Stops != stops || result.Restarts != 0 {
 			return result, diagnostic.Known("fixture.incompatible_rollback", "assertion", errors.New("incompatible rollback replay repeated a native effect"))
 		}
 		selected, e := store.Selected(ctx, role)
 		if e != nil || selected != previous.SHA256 {
 			return result, errors.Join(e, diagnostic.Known("fixture.incompatible_rollback", "assertion", errors.New("incompatible rollback changed predecessor selector")))
+		}
+		if role == deployment.ControllerRole {
+			pid, e := a.pid(ctx)
+			if e != nil || pid != record.PreviousProcess.PID {
+				return result, errors.Join(e, errors.New("incompatible Controller attempt changed the running process"))
+			}
+			result.Actual, e = deployment.Observe(ctx, executable, &pid)
+			if e != nil || result.Actual.Running == nil || result.Actual.Running.File == nil || result.Actual.Running.File.Identity != previous {
+				return result, errors.Join(e, errors.New("compatible Controller identity not preserved"))
+			}
+			result.LocalReadiness = "verified"
+			return result, nil
 		}
 		// Explicitly select a new same-version recovery operation. A
 		// denied local readiness is still not promoted to verified.
@@ -376,14 +396,16 @@ func ownedApplicationCycle(ctx context.Context, store deployment.VersionStore, r
 		if e = a.stop(ctx, nil); e != nil {
 			return result, e
 		}
-		j, e := agent.Open(ctx, journal, typedCommand.Node, typedCommand.Epoch, nil)
-		if e != nil {
-			return result, e
-		}
-		got, e := j.Execute(ctx, typedCommand, "local", nil)
-		j.Close()
-		if e != nil || !got.Equal(typedReceipt) {
-			return result, errors.Join(e, diagnostic.Known("fixture.incompatible_rollback", "assertion", errors.New("persisted typed receipt changed after refusal and recovery")))
+		if incompatible {
+			j, e := agent.Open(ctx, journal, typedCommand.Node, typedCommand.Epoch, nil)
+			if e != nil {
+				return result, e
+			}
+			got, e := j.Execute(ctx, typedCommand, "local", nil)
+			j.Close()
+			if e != nil || !got.Equal(typedReceipt) {
+				return result, errors.Join(e, diagnostic.Known("fixture.incompatible_rollback", "assertion", errors.New("persisted typed receipt changed after refusal and recovery")))
+			}
 		}
 		result.LocalReadiness = "denied"
 		return result, nil

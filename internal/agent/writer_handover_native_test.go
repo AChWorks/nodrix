@@ -7,11 +7,14 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
+	"errors"
 	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -466,6 +469,52 @@ ON r.node=l.node AND r.operation_id=l.id WHERE l.node=$1 AND l.id=$2`, release.N
 	m, err := s.CreateRecoveryBundle(ctx, nextArchive, nextMaterial, controller.BackupOptions{Native: native})
 	if err != nil || m.Snapshot.Epoch != "epoch-a" || m.Snapshot.SchemaVersion != 4 {
 		t.Fatal("new writer backup", err)
+	}
+	if predecessor := selectedLifecyclePredecessor(t); predecessor != "" {
+		// The selected recovered writer produced a real schema 4 snapshot.
+		waitCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		raw, err := exec.CommandContext(waitCtx, predecessor, "recovery", "plan", "-archive", nextArchive).CombinedOutput()
+		var plan struct {
+			State  string `json:"state"`
+			Report struct {
+				Findings []struct {
+					Scope string `json:"scope"`
+					State string `json:"state"`
+				} `json:"findings"`
+			} `json:"report"`
+		}
+		if err != nil || json.Unmarshal(raw, &plan) != nil || plan.State != "source_inspected" {
+			t.Fatalf("actual predecessor failed native inspection: %v %s", err, raw)
+		}
+		unsupported := false
+		for _, finding := range plan.Report.Findings {
+			unsupported = unsupported || (finding.Scope == "writer_preparation_schema" && finding.State == "unsupported")
+		}
+		if !unsupported {
+			t.Fatal("predecessor accepted recovered lifecycle writer schema")
+		}
+		// Same isolated DB, selected current writer certificate; never the
+		// retired writer. Keep test-owned credentials in a separate directory.
+		probeDir := t.TempDir()
+		probeMaterial := recoveryFixtureMaterial(t, probeDir, "epoch-a", cfg.ConnString(), nextPair, certA.Raw)
+		config := filepath.Join(probeDir, "controller.json")
+		for name, value := range map[string][]byte{"controller.json": probeMaterial.Config,
+			"cert.pem": probeMaterial.Certificate, "key.pem": probeMaterial.PrivateKey, "ca.pem": probeMaterial.ClientCA} {
+			if err := os.WriteFile(filepath.Join(probeDir, name), value, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		before := databaseContent(t, ctx, conn)
+		raw, err = exec.CommandContext(waitCtx, predecessor, "controller", "-config", config).CombinedOutput()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.Contains(string(raw), "unsupported Controller schema") {
+			t.Fatalf("actual predecessor did not refuse schema 4: %v %s", err, raw)
+		}
+		if !reflect.DeepEqual(before, databaseContent(t, ctx, conn)) {
+			t.Fatal("incompatible predecessor changed recovered writer database")
+		}
+		t.Log("INSTANCE_LIFECYCLE_BOUND_CONTROLLER_PREDECESSOR_PASS schema=4 actual plan and startup refusal, DB unchanged")
 	}
 	t.Log("RESTORED_WRITER_HANDOVER_PASS source_absent=true actual_mtls=true rollback_atomic=true subsequent_backup=true")
 }

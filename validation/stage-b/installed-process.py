@@ -1888,6 +1888,42 @@ def qualify_native_migration_processes(life, binary, baseline, controller_socket
         assert got["receipt"]["observed"] == "absent", got
         return got
 
+    def activation_refusal(name):
+        helper = root / "lifecycle-deployment-artifact"
+        store = root / "lifecycle-versions"
+        backups = root / "lifecycle-activation-backups"
+        if not helper.exists():
+            run("go", "build", "-o", str(helper), "validation/stage-b/deployment-artifact.go")
+            backups.mkdir(mode=0o700)
+            run(str(helper), "store-create", "-store", str(store))
+            for executable in (binary, baseline):
+                run(str(helper), "store-install", "-store", str(store), "-path", str(executable),
+                    "-sha256", digest(executable), "-bytes", str(executable.stat().st_size))
+        role = "controller" if name == "controller" else "agent"
+        selection = ["-store", str(store), "-role", role]
+        run(str(helper), "store-select", *selection, "-expected", "",
+            "-sha256", digest(binary), "-bytes", str(binary.stat().st_size))
+        args = [str(helper), "store-application-cycle", *selection,
+                "-config", str(root / f"{name}.json"), "-backup-directory", str(backups),
+                "-operation", "lifecycle-incompatible-"+role,
+                "-expected", digest(binary), "-expected-bytes", str(binary.stat().st_size),
+                "-sha256", digest(baseline), "-bytes", str(baseline.stat().st_size),
+                "-expect-populated-incompatible-rollback"]
+        if role == "agent":
+            args.append("-expect-local-denial")
+        try:
+            result = json.loads(run(*args))
+        except subprocess.CalledProcessError as exc:
+            raise RuntimeError("populated activation refusal: " + exc.stderr.decode(errors="replace")) from None
+        assert result["record"]["phase"] == "preparing", result
+        assert result["actual"]["running"]["file"]["sha256"] == digest(binary), result
+        assert result["stops"] == (1 if role == "agent" else 0)
+        assert result["restarts"] == (1 if role == "agent" else 0)
+        assert result["local_readiness"] == ("denied" if role == "agent" else "verified")
+        assert json.loads(run(str(helper), "store-selected", *selection)) == digest(binary)
+        print(label + "_ACTIVATION_REFUSAL_PASS", role, "stops", result["stops"],
+              "explicit-resume-restarts", result["restarts"], flush=True)
+
     old_a, old_b = observed(a, baseline), observed(b, baseline)
     # A newer binary may create additive metadata, but opening it alone
     # must not make a journal incompatible with the preceding reader.
@@ -1998,6 +2034,7 @@ def qualify_native_migration_processes(life, binary, baseline, controller_socket
         assert failed.returncode != 0 and not failed_backup.exists(), failed
         assert digest(journal) == journal_hash
         print(label + "_OLD_AGENT_BACKUP_REFUSAL_PASS", flush=True)
+        activation_refusal(a)
     start(a, "agent", binary)
     recovered = observed(a,binary)
     assert recovered["pid"] != selected["pid"]
@@ -2025,6 +2062,8 @@ def qualify_native_migration_processes(life, binary, baseline, controller_socket
         assert lifecycle_db("SELECT schema_version FROM controller_identity") == "3"
         assert lifecycle_db(query) == original
         assert not controller_socket.exists()
+        activation_refusal("controller")
+        assert lifecycle_db(query) == original
         start("controller", "controller", binary)
         wait("explicit compatible Controller recovery", lambda: inventory(a))
         probe(b, "lifecycle-compatible-controller-recovered")

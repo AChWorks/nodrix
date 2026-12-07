@@ -1545,9 +1545,18 @@ and their successors, exact durable rejection when the native adapters are
 intentionally absent, actual predecessor refusal of Journal 10 (including
 offline backup) and Controller schema 3, and compatible process recovery
 without changing retained jobs/receipts or restarting the sibling Agent.
-It also checks the predecessor's offline recovery-plan finding against a
-native Controller archive. This is isolated persisted-state and protocol
-qualification, not an installed systemd or native engine effect test.
+It checks the predecessor's offline recovery-plan finding against a
+native Controller archive, and invokes the existing private version-store
+activation worker on both populated stores: no incompatible selector
+change or repeated native stop/restart, explicit known-good Agent resume,
+and the Controller remains running during refusal. The optional
+`NODRIX_TEST_PRE_LIFECYCLE_BINARY` and `NODRIX_TEST_PRE_LIFECYCLE_SHA256`
+inputs extend `TestInstanceLifecycleJournal` and the existing
+`recovery-bundle.py --writer-only` qualification to exercise actual
+predecessor startup/recovery refusal of the bound Journal 11 and
+Controller schema 4 without modifying selected data. This is isolated
+persisted-state and protocol qualification, not an installed systemd or
+native engine effect test.
 
 The independent `--migration-only` mode of `installed-process.py`
 consumes the exact clean pre-migration executable selected through the
