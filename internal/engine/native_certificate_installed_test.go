@@ -45,8 +45,17 @@ func (a crashCertificateBackhaul) ApplyCertificateApplication(ctx context.Contex
 	}
 	return nil
 }
-func (a crashCertificateBackhaul) FinalizeCertificateApplication(ctx context.Context, from, to protocol.Resource, p engine.NativeCertificatePlan, target bool) (engine.InstanceObservation, error) {
-	o, e := a.Backhaul.FinalizeCertificateApplication(ctx, from, to, p, target)
+func (a crashCertificateBackhaul) FinalizeCertificateApplication(ctx context.Context, from, to protocol.Resource, p engine.NativeCertificatePlan, target, recoverActivation bool) (engine.InstanceObservation, error) {
+	o, e := a.Backhaul.FinalizeCertificateApplication(ctx, from, to, p, target, recoverActivation)
+	if e == nil && a.phase == "finalize-drift" {
+		if !target {
+			return o, errors.New("expected selected target")
+		}
+		if e = a.Backhaul.ChangeInstance(ctx, to, "stop", o); e != nil {
+			return o, e
+		}
+		os.Exit(73)
+	}
 	if e == nil && a.phase == "finalize" {
 		os.Exit(73)
 	}
@@ -67,8 +76,8 @@ func (a crashCertificateFRP) ApplyCertificateApplication(ctx context.Context, fr
 	}
 	return nil
 }
-func (a crashCertificateFRP) FinalizeCertificateApplication(ctx context.Context, from, to protocol.Resource, p engine.NativeCertificatePlan, target bool) (engine.InstanceObservation, error) {
-	o, e := a.FRP.FinalizeCertificateApplication(ctx, from, to, p, target)
+func (a crashCertificateFRP) FinalizeCertificateApplication(ctx context.Context, from, to protocol.Resource, p engine.NativeCertificatePlan, target, recoverActivation bool) (engine.InstanceObservation, error) {
+	o, e := a.FRP.FinalizeCertificateApplication(ctx, from, to, p, target, recoverActivation)
 	if e == nil && a.phase == "finalize" {
 		os.Exit(73)
 	}
@@ -376,6 +385,21 @@ func TestInstalledManagedCertificateApplication(t *testing.T) {
 			_, archivedKey, _, e := certificates.Load(store, old.generation, 0)
 			must(e)
 			clear(archivedKey)
+			if provider == protocol.BackhaulWSSMux {
+				wait, cancel := context.WithTimeout(ctx, 20*time.Second)
+				defer cancel()
+				for {
+					reading, e := registry["backhaul"].(engine.BackhaulRuntimeObserver).ObserveBackhaulRuntime(wait, server)
+					if e == nil && reading.Usage != nil && reading.Usage.State == "observed" && reading.Usage.TotalBytes != nil && *reading.Usage.TotalBytes > 0 {
+						t.Log("NATIVE_CERTIFICATE_USAGE_SAMPLE_PASS", *reading.Usage.TotalBytes)
+						break
+					}
+					if wait.Err() != nil {
+						t.Fatal("native usage sample never became positive", e)
+					}
+					time.Sleep(250 * time.Millisecond)
+				}
+			}
 			lifecycle(server, "stop")
 			var usage []byte
 			usagePath := filepath.Join(binding(server).Directory, "backhaul.json")
@@ -405,6 +429,22 @@ func TestInstalledManagedCertificateApplication(t *testing.T) {
 			inverse := prepare(server, old.generation)
 			target, e = inverse.CertificateTarget()
 			must(e)
+			if provider == protocol.BackhaulWSSMux {
+				crash(inverse, "finalize-drift")
+				run(command("reconcile", server), "rejected")
+				if pid(target) != "0" {
+					t.Fatal("readback unexpectedly activated selected target")
+				}
+				run(recoverCommand(inverse, "rollback"), "rejected")
+				resume := recoverCommand(inverse, "resume")
+				run(resume, "verified")
+				after := pid(target)
+				run(resume, "verified")
+				if after == "0" || pid(target) != after {
+					t.Fatal("explicit recovery not active or replay restarted target")
+				}
+				t.Log("INSTALLED_CERTIFICATE_FINALIZED_ACTIVATION_RECOVERY_PASS")
+			}
 			run(inverse, "verified")
 			server = target
 			echo(ctx, provider+" explicit inverse")

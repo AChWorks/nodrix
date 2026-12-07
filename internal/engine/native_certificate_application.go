@@ -76,7 +76,7 @@ type NativeCertificateAdapter interface {
 	PrepareCertificateApplication(context.Context, protocol.Resource, protocol.Resource, InstanceObservation, string, string) (NativeCertificatePlan, error)
 	ApplyCertificateApplication(context.Context, protocol.Resource, protocol.Resource, NativeCertificatePlan, bool, bool) error
 	ObserveCertificateApplication(context.Context, protocol.Resource, protocol.Resource, NativeCertificatePlan) (bool, InstanceObservation, error)
-	FinalizeCertificateApplication(context.Context, protocol.Resource, protocol.Resource, NativeCertificatePlan, bool) (InstanceObservation, error)
+	FinalizeCertificateApplication(context.Context, protocol.Resource, protocol.Resource, NativeCertificatePlan, bool, bool) (InstanceObservation, error)
 }
 
 type certificateEndpoints interface {
@@ -92,6 +92,7 @@ type nativeCertificateApplication struct {
 	ownerUID, ownerGID           int
 	observeSource, observeTarget func(context.Context) (InstanceObservation, error)
 	startSource, startTarget     func(context.Context) error
+	changeSource, changeTarget   func(context.Context, string, InstanceObservation) error
 	loadTarget                   func() (map[string][]byte, error)
 	store                        string
 }
@@ -138,8 +139,14 @@ func certificateApplication(a certificateEndpoints, from, to protocol.Resource, 
 		source: source, target: target, plan: p, store: store,
 		observeSource: func(ctx context.Context) (InstanceObservation, error) { return a.ObserveInstance(ctx, from) },
 		observeTarget: func(ctx context.Context) (InstanceObservation, error) { return a.ObserveInstance(ctx, to) },
-		startSource:   func(ctx context.Context) error { return a.Repair(ctx, from) },
-		startTarget:   func(ctx context.Context) error { return a.Repair(ctx, to) },
+		changeSource: func(ctx context.Context, action string, o InstanceObservation) error {
+			return a.ChangeInstance(ctx, from, action, o)
+		},
+		changeTarget: func(ctx context.Context, action string, o InstanceObservation) error {
+			return a.ChangeInstance(ctx, to, action, o)
+		},
+		startSource: func(ctx context.Context) error { return a.Repair(ctx, from) },
+		startTarget: func(ctx context.Context) error { return a.Repair(ctx, to) },
 		loadTarget: func() (map[string][]byte, error) {
 			return selectedCertificateMaterial(store, protocol.CertificateGeneration(to), 0)
 		},
@@ -389,7 +396,7 @@ func readSnapshotPair(dir string, m nativeInstanceMarker, uid uint32, layout nat
 // using the ordinary scoped, resumable removal proof, never a recursive
 // removal or deletion of any common generation. A crash after removal
 // is reconciled by the same durable outcome and exact active readback.
-func (a nativeCertificateApplication) finalize(ctx context.Context, target bool) (InstanceObservation, error) {
+func (a nativeCertificateApplication) finalize(ctx context.Context, target, recoverActivation bool) (InstanceObservation, error) {
 	var empty InstanceObservation
 	p := a.plan.Snapshot
 	dir, slot := a.source.dir, p.slot(a.source.dir)
@@ -399,10 +406,10 @@ func (a nativeCertificateApplication) finalize(ctx context.Context, target bool)
 		return empty, err
 	}
 	active, inactive := p.Before.Marker, p.After
-	observe := a.observeSource
+	observe, change := a.observeSource, a.changeSource
 	if target {
 		active, inactive = p.After, p.Before.Marker
-		observe = a.observeTarget
+		observe, change = a.observeTarget, a.changeTarget
 	}
 	checkActive := func() error {
 		if target {
@@ -414,8 +421,31 @@ func (a nativeCertificateApplication) finalize(ctx context.Context, target bool)
 		return empty, err
 	}
 	o, err := observe(ctx)
-	if err != nil || !o.Owned || (o.State != a.plan.Activation && (target || o != a.plan.Selected)) || !protocol.ValidDigest(o.Identity) || !protocol.ValidDigest(o.Revision) {
+	if err != nil || !o.Owned || !protocol.ValidDigest(o.Identity) || !protocol.ValidDigest(o.Revision) {
 		return empty, errors.Join(ErrForeign, err)
+	}
+	// A reboot or external process failure after the durable outcome
+	// may leave the selected configuration stopped, even after retirement.
+	// Only a typed recovery for that outcome can restore activation, and
+	// it acts on the exact current native incarnation, never the sibling.
+	if recoverActivation && o.State != a.plan.Activation {
+		action := "start"
+		if a.plan.Activation == protocol.InstanceStopped {
+			action = "stop"
+		}
+		if err = change(ctx, action, o); err != nil {
+			return empty, err
+		}
+		if err = checkActive(); err != nil {
+			return empty, err
+		}
+		o, err = observe(ctx)
+		if err != nil || !o.Owned || o.State != a.plan.Activation || !protocol.ValidDigest(o.Identity) || !protocol.ValidDigest(o.Revision) {
+			return empty, errors.Join(ErrForeign, err)
+		}
+	}
+	if o.State != a.plan.Activation && (target || o != a.plan.Selected) {
+		return empty, errors.New("selected certificate activation changed; explicit recovery required")
 	}
 	id := nativeInstanceIdentity{Resource: inactive.Resource, Spec: inactive.Spec, Binary: inactive.Binary, Unit: inactive.Unit}
 	proof, err := readNativeRemoval(id, slot, uid, layout)
@@ -499,16 +529,16 @@ func (a nativeCertificateApplication) finalize(ctx context.Context, target bool)
 	return again, nil
 }
 
-func finalizeCertificateApplication(a certificateEndpoints, ctx context.Context, from, to protocol.Resource, p NativeCertificatePlan, target bool) (InstanceObservation, error) {
+func finalizeCertificateApplication(a certificateEndpoints, ctx context.Context, from, to protocol.Resource, p NativeCertificatePlan, target, recoverActivation bool) (InstanceObservation, error) {
 	app, err := certificateApplication(a, from, to, p)
 	if err != nil {
 		return InstanceObservation{}, err
 	}
-	return app.finalize(ctx, target)
+	return app.finalize(ctx, target, recoverActivation)
 }
-func (b Backhaul) FinalizeCertificateApplication(ctx context.Context, from, to protocol.Resource, p NativeCertificatePlan, target bool) (InstanceObservation, error) {
-	return finalizeCertificateApplication(b, ctx, from, to, p, target)
+func (b Backhaul) FinalizeCertificateApplication(ctx context.Context, from, to protocol.Resource, p NativeCertificatePlan, target, recoverActivation bool) (InstanceObservation, error) {
+	return finalizeCertificateApplication(b, ctx, from, to, p, target, recoverActivation)
 }
-func (b FRP) FinalizeCertificateApplication(ctx context.Context, from, to protocol.Resource, p NativeCertificatePlan, target bool) (InstanceObservation, error) {
-	return finalizeCertificateApplication(b, ctx, from, to, p, target)
+func (b FRP) FinalizeCertificateApplication(ctx context.Context, from, to protocol.Resource, p NativeCertificatePlan, target, recoverActivation bool) (InstanceObservation, error) {
+	return finalizeCertificateApplication(b, ctx, from, to, p, target, recoverActivation)
 }

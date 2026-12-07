@@ -267,7 +267,7 @@ func (j *Journal) completeCertificateApplication(ctx context.Context, old protoc
 		if err = tx.Commit(); err != nil {
 			return empty, err
 		}
-		observation, readErr = native.FinalizeCertificateApplication(ctx, old.Resource, target, p.Plan, p.Outcome == "target")
+		observation, readErr = native.FinalizeCertificateApplication(ctx, old.Resource, target, p.Plan, p.Outcome == "target", attempt != nil && attempt.CertificateRecovery != nil)
 		tx, err = j.db.BeginTx(persist, nil)
 		if err != nil {
 			return empty, err

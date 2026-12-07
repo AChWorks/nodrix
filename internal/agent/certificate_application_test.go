@@ -141,13 +141,38 @@ func (a certificateFixture) ObserveCertificateApplication(ctx context.Context, f
 		return false, engine.InstanceObservation{}, engine.ErrForeign
 	}
 }
-func (a certificateFixture) FinalizeCertificateApplication(ctx context.Context, from, to protocol.Resource, p engine.NativeCertificatePlan, target bool) (engine.InstanceObservation, error) {
+func (a certificateFixture) FinalizeCertificateApplication(ctx context.Context, from, to protocol.Resource, p engine.NativeCertificatePlan, target, recoverActivation bool) (engine.InstanceObservation, error) {
 	selected, o, e := a.ObserveCertificateApplication(ctx, from, to, p)
 	if e != nil || selected != target {
 		return engine.InstanceObservation{}, engine.ErrForeign
 	}
-	if a.control.mode == "finalize-lost" {
+	if a.control.mode == "finalize-lost" || a.control.mode == "finalize-drift" {
+		if a.control.mode == "finalize-drift" {
+			if e = a.write(from, migrationFixtureState{p.Target, false}); e != nil {
+				return engine.InstanceObservation{}, e
+			}
+		}
 		return engine.InstanceObservation{}, errors.New("interrupted retirement")
+	}
+	if recoverActivation && o.State != p.Activation {
+		v := from
+		if target {
+			v = to
+		}
+		action := "start"
+		if p.Activation == protocol.InstanceStopped {
+			action = "stop"
+		}
+		if e = a.ChangeInstance(ctx, v, action, o); e != nil {
+			return engine.InstanceObservation{}, e
+		}
+		o, e = a.ObserveInstance(ctx, v)
+		if e != nil {
+			return engine.InstanceObservation{}, e
+		}
+	}
+	if o.State != p.Activation && (target || o != p.Selected) {
+		return engine.InstanceObservation{}, errors.New("activation changed")
 	}
 	if a.control.mode == "crash-finalize" {
 		os.Exit(73)
@@ -284,7 +309,7 @@ func TestCertificateApplicationJournalSelectionAndPause(t *testing.T) {
 }
 
 func TestCertificateApplicationJournalRecovery(t *testing.T) {
-	for _, scenario := range []string{"source-stopped", "target-stopped", "finalize-lost", "crash-apply", "crash-finalize", "crash-recovery", "no-effect"} {
+	for _, scenario := range []string{"source-stopped", "target-stopped", "finalize-lost", "finalize-drift", "crash-apply", "crash-finalize", "crash-recovery", "no-effect"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := context.Background()
 			root := t.TempDir()
@@ -365,6 +390,12 @@ func TestCertificateApplicationJournalRecovery(t *testing.T) {
 				if a.control.applied != before+1 {
 					t.Fatal("recovery replayed native effect")
 				}
+			case "finalize-drift":
+				execute(t, j, cmd("readback", "reconcile", v, 0), "remote", "rejected")
+				execute(t, j, certificateRecoveryCommand(c, "wrong-retired-direction", "rollback", "remote"), "remote", "rejected")
+				recover := certificateRecoveryCommand(c, "recover-retired", "resume", "remote")
+				execute(t, j, recover, "remote", "verified")
+				execute(t, j, recover, "remote", "verified")
 			default:
 				before := a.control.applied
 				execute(t, j, cmd("readback", "reconcile", v, 0), "remote", "verified")
@@ -407,4 +438,54 @@ func TestCertificateApplicationCrashHelper(t *testing.T) {
 	}
 	_, e := j.Execute(context.Background(), c, "remote", nil)
 	t.Fatal("expected actual interrupted executor", e)
+}
+
+func TestCertificateApplicationWriterBinding(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	path := filepath.Join(root, "journal.db")
+	a := certificateFixture{newMigrationFixture(root)}
+	v := certificateResource("writer-selected", "39722")
+	j := openCertificateJournal(t, path, a)
+	execute(t, j, cmd("initial", "ensure", v, 0), "remote", "verified")
+	j.Close()
+	generation := protocol.Digest([]byte("certificate-writer"))
+	if _, e := BindWriterGeneration(ctx, path, "node-a", "epoch-a", "", generation); e != nil {
+		t.Fatal(e)
+	}
+	j = openCertificateJournal(t, path, a)
+	c := certificateCommand(t, j, "bound-certificate", v, fixtureGeneration("renewed"), "remote", 0)
+	execute(t, j, c, "remote", "verified")
+	target, e := c.CertificateTarget()
+	if e != nil {
+		t.Fatal(e)
+	}
+	assertSQLiteVersion(t, j.db, journalCertificateApplicationBound)
+	j.Close()
+	next := protocol.Digest([]byte("certificate-writer-successor"))
+	backup := filepath.Join(root, "bound-backup")
+	b, m, e := BindAndBackupWriterGeneration(ctx, path, "node-a", "epoch-a", backup, generation, next)
+	if e != nil || b.Generation != next || m.Components[0].SchemaVersion != journalCertificateApplicationBound {
+		t.Fatal(b, m, e)
+	}
+	h, e := StageWriterHandover(ctx, backup, filepath.Join(root, "handover"), m)
+	if e != nil || h.Generation != next || h.PreviousGeneration != generation {
+		t.Fatal("bound certificate history", e)
+	}
+	j = openCertificateJournal(t, path, a)
+	defer j.Close()
+	if j.writerGeneration != next {
+		t.Fatal("lost successor writer")
+	}
+	before := a.control.applied
+	if _, e := j.Execute(ctx, c, "remote", nil); e == nil {
+		t.Fatal("retired writer accepted")
+	}
+	assertCertificateSpec(t, j, target, protocol.InstanceActive, len(a.Claims(v)))
+	updated := certificateCommand(t, j, "successor-certificate", target, fixtureGeneration("next"), "remote", 0)
+	execute(t, j, updated, "remote", "verified")
+	if a.control.applied != before+1 {
+		t.Fatal("historical effect replayed or successor effect missing")
+	}
+	t.Log("CERTIFICATE_APPLICATION_BOUND_WRITER_PASS")
 }

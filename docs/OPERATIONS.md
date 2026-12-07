@@ -2264,7 +2264,30 @@ Omitted names default to localhost for self-signed generation; omitted validity 
 
 To use a shared generation with Backhaul or FRP, select the optional Agent-level `certificates` store path and set the existing TLS `certificate` and `key` references to the same exact returned `cert-...` generation identifier. Independent legacy flat credential references and token/CA selection retain their existing meaning. A shared generation selection never falls back to another generation or flat file when unavailable. The native adapter snapshots the pair into the exact owned instance using its existing protected file layout; no service account needs broad access to the certificate store. Panel can use the returned exact PEM paths through its existing local TLS file configuration where the selected account has access, sharing the validation implementation while retaining existing optional ACME behavior. Do not automatically broaden access to a store or its key for a different service account.
 
-Importing a renewal stages a new generation, **not** a change to an already-owned native configuration. The selected previous generation and existing service snapshots remain intact. Changing a live managed instance's selected certificate requires the exact managed reconfiguration/activation and rollback workflow; that workflow and automatic public issuance/renewal are separate remaining implementation/qualification work. Do not overwrite existing marker-bound files or treat native Backhaul WSS payload as proof of peer certificate validation. Backhaul Manager's existing Certbot and self-signed workflow was inspected as a reference; no whole-manager dependency is introduced. Optional future DNS-01/TLS-ALPN-01 provider paths are independent of the tunnel's listening port.
+Importing a renewal stages a new generation, **not** a change to an already-owned native configuration. Apply a selected generation to an existing managed TLS consumer using the typed operation `certificate_apply`. Backhaul TLS server and FRP server/client with an existing certificate/key pair reuse the same protected snapshot transaction. The selected generation must be present in the node-local store. Trust anchors, credentials, native options, artifact selection, claims and desired active/stopped intent remain unchanged. An active instance may be interrupted while its owned service is restarted; an intentionally stopped instance stays stopped. This does not change the upstream verification policy.
+
+For the structured owner CLI or scoped HTTPS/MCP, request an exact lifecycle inspection of the current resource (see **Instance lifecycle** above), retrieve the verified command and receipt, then prepare a new command using the same `resource`, `node`, `epoch`, `writer_generation`, `fence` and authorized actor. Use a fresh ID, `version: 5`, `action: "certificate_apply"`, omit `instance_lifecycle`, and include:
+
+```json
+{
+  "certificate_application": {
+    "generation": "cert-<selected public chain SHA-256>",
+    "activation": "<receipt desired_lifecycle>",
+    "selection": {
+      "revision": "<receipt lifecycle_revision>",
+      "native_identity": "<receipt native_instance_identity>",
+      "native_revision": "<receipt native_instance_revision>",
+      "native_state": "<receipt native_lifecycle>"
+    }
+  }
+}
+```
+
+These are fields of the complete command; replace the placeholders using actual provisioned and inspected values. Review with `nodrix ops -socket /absolute/controller.sock preview < command.json`, submit the resulting exact prepared command with `nodrix ops -socket /absolute/controller.sock submit < prepared.json`, and inspect its job and receipt. A local Agent owner can use the existing `local-operation` command and exact local authority. A verified receipt changes the desired spec to the selected generation and reports `previous_certificate_generation` when the old pair was valid as retained material. The previous pair is preserved in the common store before inactive snapshot retirement; its current expiry remains separately observable. A malformed prior pair is not published as a qualified rollback generation.
+
+After an interrupted operation, ordinary `reconcile` observes the exact pending outcome and completes safe retirement without restarting the service. If activation or snapshot selection is unresolved, use a fresh typed `reconcile` command, version 5, same original resource/node/fence, no `certificate_application`, with `certificate_recovery` containing the original `operation_id`, `source` (`local` or `remote`), exact original `fingerprint`, and explicit `direction` (`resume` or `rollback`). Recovery uses the retained preparation, not a new certificate or a new configuration. A durably selected terminal outcome must finish reconciliation first; to reverse it afterward, inspect the current instance and select a retained qualified generation in a new `certificate_apply`. Same-document retries are idempotent. Review actual native activation and peer traffic independently; a management receipt is not proof of peer connectivity.
+
+Command v5 and negotiated `native_certificate_application` protect mixed-version execution; applicable engine features are also required. Controller schemas 7/8 and Agent journal 14/15 distinguish incompatible persisted history (unbound/bound writer). Restore using a compatible reader. Existing authorization, local authority, recovery and protected credential custody apply; no extra admission probe, public CA or listening port is required. Do not overwrite marker-bound files or treat native Backhaul WSS payload as proof of peer certificate validation. Automatic external issuance/renewal integration and additional DNS-01/TLS-ALPN-01 providers remain separate candidates, independent of the tunnel's listening port. Dedicated Web/TUI presentation remains part of the outstanding operator workflows.
 
 #### Native Backhaul diagnostics and usage storage
 

@@ -454,7 +454,12 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
      OR (earlier.command->>'version'=$17 AND NOT ($16=ANY($12::text[])))
  OR (earlier.command->>'version'='3' AND NOT ($18=ANY($12::text[])))
  OR (earlier.command->>'version'='4' AND (NOT ($19=ANY($12::text[])) OR (earlier.command#>'{instance_lifecycle}' IS NOT NULL AND NOT ($18=ANY($12::text[])))))
- OR (earlier.command->>'version'='5' AND NOT ($20=ANY($12::text[]))))))
+ OR (earlier.command->>'version'='5' AND (NOT ($20=ANY($12::text[]))
+   OR (earlier.command#>>'{resource,engine}'='backhaul' AND NOT ($19=ANY($12::text[])))
+   OR (earlier.command#>>'{resource,engine}'='frp' AND NOT ($16=ANY($12::text[]))
+      AND (earlier.command#>'{resource,frp,server,registration}' IS NOT NULL
+        OR coalesce(earlier.command#>>'{resource,frp,client,client_id}','')<>''
+        OR coalesce(earlier.command#>>'{resource,frp,client,user}','')<>'')))))))
  ORDER BY resource,seq
  ) AND (NOT cancel_requested OR command->>'action'<>'route_switch' OR $7) ORDER BY seq`, node, s.writerGeneration, report.ProbeControl, report.LinkDiagnosis, report.NativeRepair, report.RouteTransition, report.RouteCancellation, report.RouteRecovery, report.TypedRouteAttachment, protocol.STLModeGREFou, protocol.ResourceFeatureGREFou, append([]string{}, report.ResourceFeatures...), protocol.ResourceFeatureFRP, protocol.STLModeWireGuard, protocol.ResourceFeatureSTLWireGuard, protocol.ResourceFeatureFRPRegistration, "2", protocol.ResourceFeatureInstanceLifecycle, protocol.ResourceFeatureBackhaulTransports, protocol.ResourceFeatureCertificateApplication)
 	if e != nil {
