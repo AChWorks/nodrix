@@ -2196,7 +2196,8 @@ remain relevant; no claim for untested architectures or kernels is inferred.
 
 | Target | Observed representative qualification | Remaining release acceptance / limitations |
 | --- | --- | --- |
-| Linux amd64, Controller / Agent | Exact private artifact and source rebuild, native PostgreSQL/SQLite/mTLS; actual private systemd installation, independent update, compatible rollback/re-upgrade and selected local-file fallback under origin failure; manual/offline generated-identity enrollment; actual mTLS alternate path, total partition, local authority, stale-command rejection and Controller restart with uninterrupted native payload | Actual combined Web/SSH profile journey, applicable installed field cases and reachable-mirror field acceptance; no public distribution yet |
+| Linux amd64, Controller / Agent | Exact private artifact and source rebuild, native PostgreSQL/SQLite/mTLS; actual private systemd installation, independent update, compatible rollback/re-upgrade and selected local-file fallback under origin failure; manual/offline generated-identity enrollment; actual mTLS alternate path, total partition, local authority, stale-command rejection and Controller restart with uninterrupted native payload; composed owner Web/SSH prepared-bundle journey through real private SSH/SFTP and native preparation, with an isolated service-manager fixture | Generated-profile combination and installed Web/SSH journey remain separately unqualified. Applicable field/mirror acceptance deferred; no public distribution yet |
+| Panel direct HTTPS / ACME | Real local direct HTTPS listener, trusted synthetic CA, certificate replacement on new handshakes, invalid material rejection and recovery, secure owner session and EN/FA; offline ACME cache reuse across independent listeners and configuration/ALPN checks | Live direct ACME issuance/renewal and selected installation/ingress qualification remain separate; no public CA contact in the local test |
 | STL native GRE | Actual native five-peer keyless GRE TCP/UDP, independent lifecycle and scoped removal, directed and shared-address FIB; bounded exact-candidate direct/GRE/IPIP/FOU comparison and existing A/B installed-baseline bidirectional comparison | Independent physical-host and field performance, including representative management cost at field scale |
 | STL native WireGuard | Actual protected operator-local pairing, keyed GRE/WireGuard independent lifecycle, directed traffic and exact scoped removal in native Linux fixtures | Installed/field qualification of applicable modes and operator workflows; no universal host compatibility claim |
 | STL IPIP | Actual five-peer native mapped-user namespace lifecycle and bidirectional TCP/UDP on the selected Debian 13 guest; exact candidate private IPIP bidirectional comparison, existing installed baseline A/B IPIP simultaneous traffic | Exact installed field and sustained independent physical-host performance; earlier cross-VM baseline is not the current candidate |
@@ -2212,7 +2213,7 @@ including [installation](https://github.com/AChWorks/nodrix/issues/69#issuecomme
 [Backhaul/FRP](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7469126784),
 [IPIP](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7469716533),
 [GRE/FOU native lifecycle and fleet](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7470555564),
-[manual enrollment](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7469773457)
+[manual enrollment](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7469773457),
 [bounded baseline performance](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7470301716),
 [exact native performance and Agent restart](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7470819403),
 [connected native management resilience](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7470852819)
@@ -2223,8 +2224,11 @@ rates in the 2-vCPU guest, while 937 Inventory/History reads and actual telemetr
 collection/delivery progressed. UDP receiver loss was about 0.04%; no reported
 telemetry drops. These are measured reference workloads, not saturation tests,
 production capacity, mode rankings, or runtime limits.
-The active issue owns remaining field and release gates; this table does
-not waive them or establish production readiness.
+The active issue owns local/VM finalization and the later field/release
+acceptance. Per the Owner decision, independent physical-host and field
+qualification is deferred, not assumed successful. This table does not
+establish production readiness. The private prepared Web/SSH and direct
+TLS fixture scopes are described in [the validation guide](../validation/stage-b/README.md).
 
 The approved product direction and unresolved acceptance remain in
 [PROJECT-SPEC.md](PROJECT-SPEC.md), [ARCHITECTURE.md](ARCHITECTURE.md) and the

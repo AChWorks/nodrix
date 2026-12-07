@@ -55,7 +55,15 @@ separate acceptance.
 
 Run `go test -count=1 -run '^TestPanel' ./cmd/nodrix` for the HTTP session,
 origin/CSRF, localization, local endpoint/config conflict and synthetic ZIP
-import checks. Run `bash validation/stage-b/panel-management.sh` on an
+import checks. TestPanelDirectTLSCertificateLifecycle uses an actual
+private loopback TLS listener, synthetic trusted CA, owner login and
+EN/FA responses; it checks certificate replacement on new handshakes,
+temporarily mismatched key pairs, wrong names, expired certificates and
+recovery with valid material. TestPanelACMEOfflineCache uses an isolated
+test child with external HTTP disabled, checking local ACME configuration,
+TLS-ALPN selection and persisted cache reuse across fresh listeners. It
+does not attempt public issuance or prove automatic renewal with a live CA.
+Run `bash validation/stage-b/panel-management.sh` on an
 unprivileged non-production host with native PostgreSQL tools. It provisions
 two new private Unix-socket-only clusters and synthetic recovery material,
 exercises the management HTTP handlers with a real native catalog backup,
@@ -1598,7 +1606,18 @@ recorded in Issue #69, not inferred from compilation or prepare success.
 
 ### Private SSH bootstrap and saved credentials
 
-`go test -race ./internal/deployment -run TestSSH` exercises the actual Go SSH protocol on private loopback fixtures (password, passphrase-protected private key, jump, independent pin verification before authentication, fixed typed lifecycle requests, native failure/lost response/cancellation, and no raw stderr propagation), opaque credentials and authenticated encryption. For the actual private PostgreSQL and exact executable composition, run `bash validation/stage-b/ssh-bootstrap.sh EXACT_NODRIX_BINARY SHA256` from the repository root as the ordinary test account. Requires the existing native PostgreSQL tools; creates only an invocation-owned Unix-socket database cluster with separate source/restore/flow databases and private loopback SSH fixtures. Checks real credential revision CAS/replacement/removal, active writer, separate key and tamper/wrong-key behavior, Store reopening, native dump/restore, and the private composed SSH first-install consumer using actual SSH-authenticated exact candidate stage/preview/prepare/replay, independent saved/one-shot peer selection, shared configuration and Controller epoch binding, exact retained worker digest readback and typed submission, node-local registration and native PostgreSQL admission/reconciliation (including expiry and revocation). The native manager acknowledges only the fixture's selected typed submission; no installed activation is inferred. Synthetic process receipts and authenticated-poll Store inputs exercise runtime evidence matching, not native process or real mTLS acceptance. The service manager remains the existing private fixture; no host account, installed systemd service, package, sudoers, public listener or guest changes. Exact private SFTP stage publication, inventory and byte readback, reuse/conflict handling, and separate credential-key recovery from a native product ZIP are covered by the corresponding private qualification. No real credentials are used. The private fixture is not proof of installed systemd scheduling or installed Agent activation.
+`go test -race ./internal/deployment -run TestSSH` exercises the actual Go SSH protocol on private loopback fixtures (password, passphrase-protected private key, jump, independent pin verification before authentication, fixed typed lifecycle requests, native failure/lost response/cancellation, and no raw stderr propagation), opaque credentials and authenticated encryption. For the actual private PostgreSQL and exact executable composition, run `bash validation/stage-b/ssh-bootstrap.sh EXACT_NODRIX_BINARY SHA256` from the repository root as the ordinary test account. Requires the existing native PostgreSQL tools; creates only an invocation-owned Unix-socket database cluster with separate source/restore/flow databases and private loopback SSH fixtures. Checks real credential revision CAS/replacement/removal, active writer, separate key and tamper/wrong-key behavior, Store reopening, native dump/restore, and the private composed SSH first-install consumer using actual SSH-authenticated exact candidate stage/preview/prepare/replay, independent saved/one-shot peer selection, shared configuration and Controller epoch binding, exact retained worker digest readback and typed submission, node-local registration and native PostgreSQL admission/reconciliation (including expiry and revocation). The native manager acknowledges only the fixture's selected typed submission; no installed activation is inferred. Synthetic process receipts and authenticated-poll Store inputs exercise runtime evidence matching, not native process or real mTLS acceptance. The service manager remains the existing private fixture; no host account, installed systemd service, package, sudoers, public listener or guest changes. Exact private SFTP stage publication, inventory and byte readback, reuse/conflict handling, and separate credential-key recovery from a native product ZIP are covered by the corresponding private qualification. No real credentials are used. The same candidate fixture exercises actual
+authenticated owner HTTP forms, EN/FA rendering, saved and operation-only
+SSH selection, first exact SFTP transfer, read-only preview, preparation,
+stale manifest/revision and phase refusal, ordinary registration and
+retained-worker submission, and explicit unconfirmed observation without
+claiming activation. The generated-profile-specific test covers profile
+creation, node-local identity and dedicated test issuer, public response
+transfer and native preview/preparation through the same private
+transport. Check exact terminal markers and authoritative R1 evidence:
+the presence of a test or a default opt-in skip is not a pass. The private
+fixture is not proof of installed systemd scheduling, actual installed
+operator elevation, public provider behavior or installed Agent activation.
 
 The opt-in `ssh-installed.go` validation helper (excluded from the product build) composes the production typed transport, stage verification, preview/prepare/enrollment, retained worker observation and native submission/status operations against an independently selected protected fixture manifest. It provisions neither access nor accounts, packages, TLS material or services outside those selected typed operations. Installed evidence requires an explicitly authorized disposable fixture on an existing native target: observed private SSH scope and pin, exact binary, distinct unit/database/journal paths, native effective service credentials and process digest, durable worker completion, ordinary enrollment and reconnect without initial join material, continued Agent contact after SSH retirement, and owned-unit retirement with state preserved. The selected-account probe must work even when the bootstrap executable is private to the existing root caller; do not widen its permissions for the daemon account. Record actual native observations and fixture disposition in Issue #69; do not infer other elevation mechanisms, public operator workflow, or real Internet-origin failure from this bounded acceptance.
 
