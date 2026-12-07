@@ -27,7 +27,7 @@ func TestBackhaulUsageSnapshotLifecycle(t *testing.T) {
 	old := backhaulIdentity(v, protocol.Digest([]byte("old")))
 	next := backhaulIdentity(v, protocol.Digest([]byte("new")))
 	layout := backhaulLayout(v, gid)
-	files, err := backhaulInstanceFiles(old, v, credentials, dir, uid)
+	files, err := backhaulInstanceFiles(old, v, credentials, dir, uid, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/certificates"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
@@ -46,6 +47,14 @@ func TestBackhaulReleaseBasicTransports(t *testing.T) {
 func TestBackhaulReleaseNativeMappings(t *testing.T) {
 	for _, transport := range protocol.NativeBackhaulTransports() {
 		t.Run(transport, func(t *testing.T) { testBackhaulReleaseLoopback(t, "native-mappings", transport) })
+	}
+}
+
+// Qualify actual TLS transports using a generation from the shared
+// certificate provisioner rather than fixture-specific flat files.
+func TestBackhaulReleaseSharedCertificate(t *testing.T) {
+	for _, mode := range []string{protocol.BackhaulWSS, protocol.BackhaulWSSMux} {
+		t.Run(mode, func(t *testing.T) { testBackhaulReleaseLoopback(t, "shared-certificate", mode) })
 	}
 }
 
@@ -245,16 +254,32 @@ func testBackhaulReleaseLoopback(t *testing.T, profile, transport string) {
 	if e = os.WriteFile(filepath.Join(credentials, "fixture"), []byte(token), 0600); e != nil {
 		t.Fatal(e)
 	}
+	certificateStore := ""
 	if native, _ := protocol.BackhaulProfile(transport); native.TLS {
-		writeBackhaulFixtureTLS(t, credentials)
-		srv.Backhaul.TLS = &protocol.BackhaulTLS{Certificate: "certificate", Key: "key"}
+		if profile == "shared-certificate" {
+			certificateStore = filepath.Join(root, "certificates")
+			cert, key, err := certificates.SelfSigned([]string{"127.0.0.1", "localhost"}, time.Hour, time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer clear(key)
+			m, err := certificates.Publish(ctx, certificateStore, cert, key, []string{"127.0.0.1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv.Backhaul.TLS = &protocol.BackhaulTLS{Certificate: m.Generation, Key: m.Generation}
+			t.Log("selected shared TLS generation", m.Generation)
+		} else {
+			writeBackhaulFixtureTLS(t, credentials)
+			srv.Backhaul.TLS = &protocol.BackhaulTLS{Certificate: "certificate", Key: "key"}
+		}
 	}
 	start := func(v protocol.Resource) *exec.Cmd {
 		t.Helper()
 		dir := filepath.Join(root, v.Instance)
 		uid, gid := os.Geteuid(), os.Getegid()
 		identity := backhaulIdentity(v, protocol.Digest([]byte("loopback binary")))
-		files, e := backhaulInstanceFiles(identity, v, credentials, dir, uint32(uid))
+		files, e := backhaulInstanceFiles(identity, v, credentials, dir, uint32(uid), certificateStore)
 		if e != nil {
 			t.Fatal(e)
 		}

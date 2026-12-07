@@ -222,7 +222,7 @@ func composedFRPPublish(t *testing.T, v protocol.Resource, digest string) compos
 	}
 	i := nativeInstanceIdentity{Resource: v.Key(), Spec: protocol.Digest(spec), Binary: digest}
 	layout := frpLayout(refs, 0)
-	if err = publishFRPFiles(i, raw, refs, filepath.Join(composedRoot, "credentials"), dir, 0, 0, 0); err != nil {
+	if err = publishFRPFiles(i, raw, refs, filepath.Join(composedRoot, "credentials"), dir, 0, 0, 0, ""); err != nil {
 		t.Fatal(err)
 	}
 	return composedFRPSnapshot{i, layout, raw, dir}

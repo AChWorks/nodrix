@@ -121,7 +121,7 @@ func TestFRPNativeSnapshotVersionMigration(t *testing.T) {
 		}
 		id := nativeInstanceIdentity{Resource: v.Key(), Spec: protocol.Digest(spec), Binary: a.digest}
 		layout := frpLayout(refs, uint32(gid))
-		if err := publishFRPFiles(id, raw, refs, credentials, dir, uid, gid, gid); err != nil {
+		if err := publishFRPFiles(id, raw, refs, credentials, dir, uid, gid, gid, ""); err != nil {
 			t.Fatal(err)
 		}
 		m, err := inspectFRPFiles(id, raw, dir, uint32(uid), layout)

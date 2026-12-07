@@ -17,11 +17,11 @@ import (
 )
 
 type Backhaul struct {
-	Binary, Digest, Root, Credentials, Systemctl, Busctl, SS, Template, TemplateDigest string
-	EngineUID, EngineGID                                                               int
-	ObserveInterval                                                                    time.Duration
-	Instances                                                                          map[string]NativeArtifactSelection
-	MigrationTargets                                                                   []NativeArtifactSelection
+	Binary, Digest, Root, Credentials, Certificates, Systemctl, Busctl, SS, Template, TemplateDigest string
+	EngineUID, EngineGID                                                                             int
+	ObserveInterval                                                                                  time.Duration
+	Instances                                                                                        map[string]NativeArtifactSelection
+	MigrationTargets                                                                                 []NativeArtifactSelection
 }
 
 // Resolve once at the public effect/readback boundary. Do not allow
@@ -379,7 +379,7 @@ func (b Backhaul) preflight(v protocol.Resource) error {
 	return nil
 }
 func (b Backhaul) publish(v protocol.Resource, dir string) error {
-	files, err := backhaulInstanceFiles(b.identity(v), v, b.Credentials, dir, 0)
+	files, err := backhaulInstanceFiles(b.identity(v), v, b.Credentials, dir, 0, b.Certificates)
 	if err != nil {
 		return err
 	}

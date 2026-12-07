@@ -15,11 +15,11 @@ import (
 // Roles can be installed, qualified and selected independently. An omitted
 // role is unconfigured, not a reason to disable the other role.
 type FRPRoleRuntime struct {
-	Binary, Digest, Root, Credentials, Systemctl, Busctl, SS, Template, TemplateDigest string
-	EngineUID, EngineGID                                                               int
-	ObserveInterval                                                                    time.Duration
-	Instances                                                                          map[string]NativeArtifactSelection
-	MigrationTargets                                                                   []NativeArtifactSelection
+	Binary, Digest, Root, Credentials, Certificates, Systemctl, Busctl, SS, Template, TemplateDigest string
+	EngineUID, EngineGID                                                                             int
+	ObserveInterval                                                                                  time.Duration
+	Instances                                                                                        map[string]NativeArtifactSelection
+	MigrationTargets                                                                                 []NativeArtifactSelection
 }
 
 type FRP struct {
@@ -113,7 +113,7 @@ func (b FRP) instance(v protocol.Resource) (frpNativeInstance, error) {
 	if err != nil {
 		return frpNativeInstance{}, err
 	}
-	return newFRPNativeInstance(v.Key(), protocol.Digest(raw), runtime.Root, runtime.Credentials, runtime.SS, selected, runtime.ObserveInterval, d)
+	return newFRPNativeInstance(v.Key(), protocol.Digest(raw), runtime.Root, runtime.Credentials, runtime.Certificates, runtime.SS, selected, runtime.ObserveInterval, d)
 }
 
 func (b FRP) Inspect(ctx context.Context, v protocol.Resource) (Observation, error) {

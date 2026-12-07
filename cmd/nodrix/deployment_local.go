@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/artifact"
+	"github.com/AChWorks/nodrix/internal/certificates"
 	"github.com/AChWorks/nodrix/internal/deployment"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 )
@@ -65,6 +66,26 @@ func runLocalLifecycle(ctx context.Context, args []string, out io.Writer) error 
 		return lifecycleArgument("select one protected local lifecycle plan and action")
 	}
 	switch *action {
+	case "certificate-provision", "certificate-inspect", "certificate-list":
+		var selection localCertificatePlan
+		if err := readSelectedConfig(*plan, &selection); err != nil {
+			return err
+		}
+		if *action == "certificate-list" {
+			if selection.Generation != "" || selection.Method != "" || selection.Certificate != "" || selection.Key != "" || selection.Validity != 0 || len(selection.Names) != 0 {
+				return lifecycleArgument("certificate listing selects only the local store")
+			}
+			entries, err := certificates.Inventory(ctx, selection.Store, uint32(os.Geteuid()))
+			if err != nil {
+				return diagnostic.Wrap("certificates.inventory", err)
+			}
+			return emitRecovery(out, entries)
+		}
+		result, err := runLocalCertificate(ctx, *action, selection)
+		if result.Generation == "" {
+			return err
+		}
+		return errors.Join(err, emitRecovery(out, result))
 	case "controller-trust-prepare":
 		var selection localControllerTrustPlan
 		if err := readSelectedConfig(*plan, &selection); err != nil {

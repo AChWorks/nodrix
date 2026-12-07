@@ -20,22 +20,22 @@ import (
 // proxy admission or ownership, associate proxies with managed services,
 // or impose a new registration policy.
 type frpNativeInstance struct {
-	identity                                                   nativeInstanceIdentity
-	layout                                                     nativeFileLayout
-	config                                                     []byte
-	refs                                                       map[string]string
-	service                                                    nativeUnit
-	role, dir, unit, credentials, ss, control, controlEndpoint string
-	registrationEndpoint, registrationClaim                    string
-	interval                                                   time.Duration
-	reservations                                               []string
+	identity                                                                 nativeInstanceIdentity
+	layout                                                                   nativeFileLayout
+	config                                                                   []byte
+	refs                                                                     map[string]string
+	service                                                                  nativeUnit
+	role, dir, unit, credentials, certificates, ss, control, controlEndpoint string
+	registrationEndpoint, registrationClaim                                  string
+	interval                                                                 time.Duration
+	reservations                                                             []string
 }
 
 // The adapter selects a role-specific pinned artifact/template and
 // supplies the exact canonical Resource key and spec digest. The private
 // native identity is role-scoped; public role transitions remain Journal
 // operations, not implicit native replacement.
-func newFRPNativeInstance(key, spec, root, credentials, ss string, service nativeUnit, interval time.Duration, d frpNativeDefinition) (frpNativeInstance, error) {
+func newFRPNativeInstance(key, spec, root, credentials, certificates, ss string, service nativeUnit, interval time.Duration, d frpNativeDefinition) (frpNativeInstance, error) {
 	role, err := d.role()
 	if err != nil {
 		return frpNativeInstance{}, err
@@ -59,7 +59,7 @@ func newFRPNativeInstance(key, spec, root, credentials, ss string, service nativ
 		identity: nativeInstanceIdentity{Resource: key, Spec: spec, Binary: service.Digest, Unit: noncanonicalUnit(unit, "nodrix-frp-"+role+"@"+name+".service")},
 		layout:   frpLayout(refs, uint32(service.EngineGID)), config: raw, refs: refs,
 		service: service, role: role, dir: dir, unit: unit,
-		credentials: credentials, ss: ss, interval: interval,
+		credentials: credentials, certificates: certificates, ss: ss, interval: interval,
 	}
 	if role == "server" {
 		// Only the configured control socket is required for local server
@@ -268,7 +268,7 @@ func (i frpNativeInstance) ensure(ctx context.Context) error {
 			}
 		}
 	}
-	files, err := frpInstanceFiles(i.identity, i.config, i.refs, i.credentials, 0)
+	files, err := frpInstanceFiles(i.identity, i.config, i.refs, i.credentials, 0, i.certificates)
 	if err != nil {
 		return NoEffect(err)
 	}

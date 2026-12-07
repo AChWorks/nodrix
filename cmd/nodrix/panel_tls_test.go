@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/certificates"
 	"golang.org/x/crypto/acme/autocert"
 )
 
@@ -325,4 +326,34 @@ func TestPanelACMEOfflineCache(t *testing.T) {
 		t.Fatalf("unexpected ACME HTTP attempt: %d", n)
 	}
 	t.Log("PANEL_ACME_OFFLINE_CACHE_PASS actual cached TLS handshake, independent restart, host/terms/ALPN checks; no public issuance or renewal attempted")
+}
+
+func TestPanelSharedCertificateGeneration(t *testing.T) {
+	root := t.TempDir()
+	c := panelTestConfig(t, root)
+	c.Listen = "127.0.0.1:0"
+	c.PublicURL = "https://" + panelTLSFixtureHost
+	ca := newPanelTLSFixtureCA(t)
+	pair := ca.issue(t, 21, panelTLSFixtureHost, ca.now.Add(-time.Hour), ca.now.Add(time.Hour))
+	m, err := certificates.Publish(context.Background(), filepath.Join(root, "certificates"), pair.cert, pair.key, []string{panelTLSFixtureHost})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Cert, c.Key = m.CertificatePath, m.KeyPath
+	if err = c.validate(); err != nil {
+		t.Fatal(err)
+	}
+	client := panelTLSFixtureServe(t, c, ca.roots)
+	panelTLSFixtureLogin(t, client, 21, "en")
+	next := ca.issue(t, 22, panelTLSFixtureHost, ca.now.Add(-time.Hour), ca.now.Add(time.Hour))
+	nextGeneration, err := certificates.Publish(context.Background(), filepath.Join(root, "certificates"), next.cert, next.key, []string{panelTLSFixtureHost})
+	if err != nil || nextGeneration.Generation == m.Generation {
+		t.Fatal("renewal stage", err)
+	}
+	// Publication alone must not silently replace the active selection.
+	panelTLSFixtureLogin(t, client, 21, "fa")
+	c.Cert, c.Key = nextGeneration.CertificatePath, nextGeneration.KeyPath
+	newClient := panelTLSFixtureServe(t, c, ca.roots)
+	panelTLSFixtureLogin(t, newClient, 22, "fa")
+	panelTLSFixtureLogin(t, client, 21, "en")
 }

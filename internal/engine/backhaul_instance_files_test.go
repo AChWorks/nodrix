@@ -66,7 +66,7 @@ func TestBackhaulTLSMaterialSnapshotLifecycle(t *testing.T) {
 			from := backhaulIdentity(v, protocol.Digest([]byte("old")))
 			to := backhaulIdentity(v, protocol.Digest([]byte("new")))
 			layout := backhaulLayout(v, gid)
-			files, err := backhaulInstanceFiles(from, v, credentials, dir, uid)
+			files, err := backhaulInstanceFiles(from, v, credentials, dir, uid, "")
 			if err != nil {
 				t.Fatal(err)
 			}

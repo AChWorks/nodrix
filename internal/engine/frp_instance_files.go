@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/AChWorks/nodrix/internal/certificates"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
@@ -121,12 +122,23 @@ func frpLayout(refs map[string]string, group uint32) nativeFileLayout {
 // protected local credential root. Public cert/CA files need not be
 // secret; token and private key sources must be private. All per-instance
 // copies have the dedicated service group's read access only.
-func frpInstanceFiles(identity nativeInstanceIdentity, config []byte, refs map[string]string, credentials string, uid uint32) (map[string][]byte, error) {
+func frpInstanceFiles(identity nativeInstanceIdentity, config []byte, refs map[string]string, credentials string, uid uint32, certificateStore string) (map[string][]byte, error) {
 	if err := ownedDirBy(credentials, uid); err != nil {
 		return nil, err
 	}
 	material := make(map[string][]byte, len(refs))
+	shared := certificates.Selected(certificateStore, refs["tls.crt"], refs["tls.key"])
+	if shared {
+		cert, key, _, err := certificates.Load(certificateStore, refs["tls.crt"], uid)
+		if err != nil {
+			return nil, errors.New("selected shared FRP TLS generation unavailable: " + err.Error())
+		}
+		material["tls.crt"], material["tls.key"] = cert, key
+	}
 	for name, ref := range refs {
+		if shared && (name == "tls.crt" || name == "tls.key") {
+			continue
+		}
 		if !protocol.ValidID(ref) {
 			return nil, errors.New("invalid local FRP material reference")
 		}
@@ -239,8 +251,8 @@ func readFRPRegistrationConfig(m nativeInstanceMarker, expected []byte, dir stri
 
 // Test and production publication use the same protected snapshot and
 // durable ownership logic. UID/GID vary only for disposable test fixtures.
-func publishFRPFiles(identity nativeInstanceIdentity, config []byte, refs map[string]string, credentials, dir string, uid, gid, engineGID int) error {
-	files, err := frpInstanceFiles(identity, config, refs, credentials, uint32(uid))
+func publishFRPFiles(identity nativeInstanceIdentity, config []byte, refs map[string]string, credentials, dir string, uid, gid, engineGID int, certificateStore string) error {
+	files, err := frpInstanceFiles(identity, config, refs, credentials, uint32(uid), certificateStore)
 	if err != nil {
 		return err
 	}

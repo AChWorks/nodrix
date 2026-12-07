@@ -118,6 +118,7 @@ type agentConfig struct {
 	RouteBindings                bool                 `json:"route_bindings"`
 	LogicalAddressIP             string               `json:"logical_address_ip"`
 	Backhaul                     *nativeServiceConfig `json:"backhaul"`
+	Certificates                 string               `json:"certificates,omitempty"`
 	FRP                          *frpConfig           `json:"frp,omitempty"`
 	PathWorkload                 *engine.PathRunner   `json:"path_workload,omitempty"`
 	Telemetry                    json.RawMessage      `json:"telemetry,omitempty"`
@@ -417,14 +418,14 @@ func agentRegistry(c agentConfig) (engine.Registry, error) {
 		registry["address"] = engine.LogicalAddress{IP: c.LogicalAddressIP}
 	}
 	if b := c.Backhaul; b != nil {
-		registry["backhaul"] = engine.Backhaul{Binary: b.Binary, Digest: b.Digest, Root: b.Root, Credentials: b.Credentials, Systemctl: b.Systemctl, Busctl: b.Busctl, SS: b.SS, Template: b.Template, TemplateDigest: b.TemplateDigest, EngineUID: b.EngineUID, EngineGID: b.EngineGID, ObserveInterval: time.Duration(b.ObserveInterval), Instances: b.Instances, MigrationTargets: b.MigrationTargets}
+		registry["backhaul"] = engine.Backhaul{Binary: b.Binary, Digest: b.Digest, Root: b.Root, Credentials: b.Credentials, Certificates: c.Certificates, Systemctl: b.Systemctl, Busctl: b.Busctl, SS: b.SS, Template: b.Template, TemplateDigest: b.TemplateDigest, EngineUID: b.EngineUID, EngineGID: b.EngineGID, ObserveInterval: time.Duration(b.ObserveInterval), Instances: b.Instances, MigrationTargets: b.MigrationTargets}
 	}
 	if f := c.FRP; f != nil {
 		role := func(b *nativeServiceConfig) *engine.FRPRoleRuntime {
 			if b == nil {
 				return nil
 			}
-			return &engine.FRPRoleRuntime{Binary: b.Binary, Digest: b.Digest, Root: b.Root, Credentials: b.Credentials, Systemctl: b.Systemctl, Busctl: b.Busctl, SS: b.SS, Template: b.Template, TemplateDigest: b.TemplateDigest, EngineUID: b.EngineUID, EngineGID: b.EngineGID, ObserveInterval: time.Duration(b.ObserveInterval), Instances: b.Instances, MigrationTargets: b.MigrationTargets}
+			return &engine.FRPRoleRuntime{Binary: b.Binary, Digest: b.Digest, Root: b.Root, Credentials: b.Credentials, Certificates: c.Certificates, Systemctl: b.Systemctl, Busctl: b.Busctl, SS: b.SS, Template: b.Template, TemplateDigest: b.TemplateDigest, EngineUID: b.EngineUID, EngineGID: b.EngineGID, ObserveInterval: time.Duration(b.ObserveInterval), Instances: b.Instances, MigrationTargets: b.MigrationTargets}
 		}
 		if f.Server != nil || f.Client != nil {
 			registry["frp"] = engine.FRP{Server: role(f.Server), Client: role(f.Client)}

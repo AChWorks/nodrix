@@ -73,28 +73,15 @@ func validVersion(v artifact.Identity) bool { return v.Bytes > 0 && protocol.Val
 // Require a resolved path so a later service start does not follow a
 // separately mutable alias. Root cannot implicitly adopt a user-owned store.
 func TrustedInstallDirectory(path string) error {
-	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+	err := privatefs.TrustedDirectory(path, uint32(os.Geteuid()))
+	switch {
+	case errors.Is(err, privatefs.ErrUnresolvedDirectory):
 		return installError("store_path", "select an absolute resolved store path")
+	case errors.Is(err, privatefs.ErrUntrustedDirectory):
+		return installError("store_path", "untrusted installation directory or ancestor")
+	default:
+		return diagnostic.Wrap("deployment.store_path", err)
 	}
-	uid := uint32(os.Geteuid())
-	for dir := path; ; dir = filepath.Dir(dir) {
-		st, err := os.Lstat(dir)
-		if err != nil {
-			return diagnostic.Wrap("deployment.store_path", err)
-		}
-		owner, ok := st.Sys().(*syscall.Stat_t)
-		trustedOwner := ok && (owner.Uid == 0 || owner.Uid == uid)
-		ownedLeaf := dir != path || ok && owner.Uid == uid
-		protected := st.Mode().Perm()&0022 == 0
-		trustedStickyAncestor := dir != path && ok && owner.Uid == 0 && st.Mode()&os.ModeSticky != 0
-		if !st.IsDir() || !trustedOwner || !ownedLeaf || !(protected || trustedStickyAncestor) {
-			return installError("store_path", "untrusted installation directory or ancestor")
-		}
-		if dir == "/" {
-			break
-		}
-	}
-	return nil
 }
 
 func safeStoreEntry(st os.FileInfo, directory bool) bool {

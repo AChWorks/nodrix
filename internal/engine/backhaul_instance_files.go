@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/AChWorks/nodrix/internal/certificates"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
@@ -37,7 +38,7 @@ func (b Backhaul) layout(v protocol.Resource) nativeFileLayout {
 // Resolve protected references at publication time only. Readback, repair,
 // rebind and removal use the exact owned native snapshot, never a later
 // credential source or arbitrary path contained in the public resource.
-func backhaulInstanceFiles(identity nativeInstanceIdentity, v protocol.Resource, credentials, dir string, uid uint32) (map[string][]byte, error) {
+func backhaulInstanceFiles(identity nativeInstanceIdentity, v protocol.Resource, credentials, dir string, uid uint32, certificateStore string) (map[string][]byte, error) {
 	if err := v.Validate(); err != nil {
 		return nil, err
 	}
@@ -57,12 +58,20 @@ func backhaulInstanceFiles(identity nativeInstanceIdentity, v protocol.Resource,
 	}
 	material := map[string][]byte{}
 	if tls := v.Backhaul.TLS; tls != nil {
-		for name, ref := range map[string]string{"tls.crt": tls.Certificate, "tls.key": tls.Key} {
-			raw, e := regularOwnedBy(filepath.Join(credentials, ref), name == "tls.key", uid)
-			if e != nil {
-				return nil, fmt.Errorf("local Backhaul %s material unavailable or untrusted: %w", name, e)
+		if certificates.Selected(certificateStore, tls.Certificate, tls.Key) {
+			cert, key, _, err := certificates.Load(certificateStore, tls.Certificate, uid)
+			if err != nil {
+				return nil, fmt.Errorf("selected shared TLS generation unavailable: %w", err)
 			}
-			material[name] = raw
+			material["tls.crt"], material["tls.key"] = cert, key
+		} else {
+			for name, ref := range map[string]string{"tls.crt": tls.Certificate, "tls.key": tls.Key} {
+				raw, e := regularOwnedBy(filepath.Join(credentials, ref), name == "tls.key", uid)
+				if e != nil {
+					return nil, fmt.Errorf("local Backhaul %s material unavailable or untrusted: %w", name, e)
+				}
+				material[name] = raw
+			}
 		}
 	}
 	mark, err := json.Marshal(identity.marker(data, material))

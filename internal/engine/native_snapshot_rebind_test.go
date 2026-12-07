@@ -161,7 +161,7 @@ func TestNativeSnapshotRebindRejectsDrift(t *testing.T) {
 				// different directory incarnation, not the prepared state.
 				err = os.Rename(f.dir, f.dir+".original")
 				if err == nil {
-					err = publishFRPFiles(f.identity, f.config, f.refs, f.credentials, f.dir, os.Geteuid(), os.Getegid(), os.Getegid())
+					err = publishFRPFiles(f.identity, f.config, f.refs, f.credentials, f.dir, os.Geteuid(), os.Getegid(), os.Getegid(), "")
 				}
 			case "third-selection":
 				third := next

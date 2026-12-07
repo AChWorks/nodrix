@@ -47,7 +47,7 @@ func makeFRPFileFixture(t *testing.T) frpFileFixture {
 	}
 	id := nativeInstanceIdentity{Resource: "frp:fixture", Spec: protocol.Digest([]byte("exact fixture spec")), Binary: protocol.Digest([]byte("fixture binary"))}
 	layout := frpLayout(refs, uint32(os.Getegid()))
-	if err = publishFRPFiles(id, raw, refs, credentials, dir, os.Geteuid(), os.Getegid(), os.Getegid()); err != nil {
+	if err = publishFRPFiles(id, raw, refs, credentials, dir, os.Geteuid(), os.Getegid(), os.Getegid(), ""); err != nil {
 		t.Fatal(err)
 	}
 	marker, err := inspectFRPFiles(id, raw, dir, uint32(os.Geteuid()), layout)

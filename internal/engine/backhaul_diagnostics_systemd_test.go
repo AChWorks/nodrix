@@ -5,6 +5,8 @@ package engine
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -19,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/certificates"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
@@ -128,9 +131,18 @@ func TestBackhaulNativeSystemdDiagnostics(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(credentials, "fixture"), []byte("isolated-diagnostic-test-token"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	writeBackhaulFixtureTLS(t, credentials)
+	certificateStore := filepath.Join(credentials, "certificates")
+	cert, key, err := certificates.SelfSigned([]string{"localhost", "127.0.0.1"}, time.Hour, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(key)
+	generation, err := certificates.Publish(context.Background(), certificateStore, cert, key, []string{"localhost"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	b := Backhaul{Binary: "/usr/local/bin/backhaul", Digest: "7f1b1439d7fe1d15ae0b376e15614fe13d8a12f6e07a90263e310ea2a9d601fb",
-		Root: root, Credentials: credentials, Systemctl: "/usr/bin/systemctl", Busctl: "/usr/bin/busctl", SS: "/usr/bin/ss",
+		Root: root, Credentials: credentials, Certificates: certificateStore, Systemctl: "/usr/bin/systemctl", Busctl: "/usr/bin/busctl", SS: "/usr/bin/ss",
 		Template: template, TemplateDigest: protocol.Digest([]byte(text)), EngineUID: uid, EngineGID: gid, ObserveInterval: 100 * time.Millisecond}
 	if err = verifyBinary(context.Background(), b.Binary, b.Digest); err != nil {
 		t.Fatal(err)
@@ -200,7 +212,7 @@ func TestBackhaulNativeSystemdDiagnostics(t *testing.T) {
 			cli := protocol.Resource{Engine: "backhaul", Instance: "client-" + mode, Backhaul: &protocol.Backhaul{Role: protocol.BackhaulClient, Transport: mode, Tunnel: addr, Credential: "fixture", Native: &protocol.BackhaulNativeConfig{Options: options(webClient)}}}
 			profile, _ := protocol.BackhaulProfile(mode)
 			if profile.TLS {
-				srv.Backhaul.TLS = &protocol.BackhaulTLS{Certificate: "certificate", Key: "key"}
+				srv.Backhaul.TLS = &protocol.BackhaulTLS{Certificate: generation.Generation, Key: generation.Generation}
 			}
 			for _, l := range reserves {
 				l.Close()
@@ -224,6 +236,28 @@ func TestBackhaulNativeSystemdDiagnostics(t *testing.T) {
 				if e = b.Ensure(ctx, v); e != nil {
 					t.Fatal("ensure", v.Key(), e)
 				}
+			}
+			if profile.TLS {
+				// Verify actual serving identity with independent trusted TLS.
+				// This does not change or certify Backhaul's client verification.
+				roots := x509.NewCertPool()
+				if !roots.AppendCertsFromPEM(cert) {
+					t.Fatal("fixture trust unavailable")
+				}
+				pair, e := certificates.ParsePair(cert, key)
+				if e != nil {
+					t.Fatal(e)
+				}
+				conn, e := tls.DialWithDialer(&net.Dialer{Timeout: 3 * time.Second}, "tcp", addr, &tls.Config{RootCAs: roots, ServerName: "localhost", MinVersion: tls.VersionTLS12})
+				if e != nil {
+					t.Fatal("shared generation server TLS", e)
+				}
+				peer := conn.ConnectionState().PeerCertificates
+				conn.Close()
+				if len(peer) == 0 || !bytes.Equal(peer[0].Raw, pair.Leaf.Raw) {
+					t.Fatal("selected certificate not served")
+				}
+				t.Log("INSTALLED_SHARED_CERTIFICATE_PASS", mode, generation.Generation)
 			}
 			payload := bytes.Repeat([]byte("native-backhaul-fixture"), 32)
 			echo := func(network, endpoint string) {
@@ -413,6 +447,9 @@ func TestBackhaulNativeSystemdDiagnostics(t *testing.T) {
 				if e != nil || o.Present || !o.Exact {
 					t.Fatal("absence unverified", o, e)
 				}
+			}
+			if _, _, _, e = certificates.Load(certificateStore, generation.Generation, 0); e != nil {
+				t.Fatal("consumer removal changed shared certificate", e)
 			}
 			t.Log("NATIVE_SYSTEMD_TRANSPORT_PASS", mode, "wildcard range, payload, independent activation, removal")
 		})
