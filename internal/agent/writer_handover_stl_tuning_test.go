@@ -11,7 +11,17 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
-func writerTuningMode() bool { return os.Getenv("NODRIX_TEST_RECOVERY_WRITER_STL_TUNING") == "1" }
+func writerProtectedMode() bool { return os.Getenv("NODRIX_TEST_RECOVERY_WRITER_STL_PROTECTED") == "1" }
+func writerTuningMode() bool {
+	return os.Getenv("NODRIX_TEST_RECOVERY_WRITER_STL_TUNING") == "1" || writerProtectedMode()
+}
+func writerTuningResource() protocol.Resource {
+	v := writerPlainResource()
+	if writerProtectedMode() {
+		return ipsecFixtureResource(v)
+	}
+	return v
+}
 
 // The ordinary recovery fixtures retain their existing failure semantics.
 // Only the selected tuning resource uses the synthetic native adapter.
@@ -22,37 +32,37 @@ type writerTuningFixture struct {
 }
 
 func (a writerTuningFixture) Inspect(ctx context.Context, v protocol.Resource) (engine.Observation, error) {
-	if v.Key() == writerPlainResource().Key() {
+	if v.Key() == writerTuningResource().Key() {
 		return a.native.Inspect(ctx, v)
 	}
 	return a.fakeEngine.Inspect(ctx, v)
 }
 func (a writerTuningFixture) Ensure(ctx context.Context, v protocol.Resource) error {
-	if v.Key() == writerPlainResource().Key() {
+	if v.Key() == writerTuningResource().Key() {
 		return a.native.Ensure(ctx, v)
 	}
 	return a.fakeEngine.Ensure(ctx, v)
 }
 func (a writerTuningFixture) Remove(ctx context.Context, v protocol.Resource) error {
-	if v.Key() == writerPlainResource().Key() {
+	if v.Key() == writerTuningResource().Key() {
 		return a.native.Remove(ctx, v)
 	}
 	return a.fakeEngine.Remove(ctx, v)
 }
 func (a writerTuningFixture) ObserveInstance(ctx context.Context, v protocol.Resource) (engine.InstanceObservation, error) {
-	if v.Key() != writerPlainResource().Key() {
+	if v.Key() != writerTuningResource().Key() {
 		return engine.InstanceObservation{}, engine.ErrForeign
 	}
 	return a.native.ObserveInstance(ctx, v)
 }
 func (a writerTuningFixture) ChangeInstance(ctx context.Context, v protocol.Resource, action string, selected engine.InstanceObservation) error {
-	if v.Key() != writerPlainResource().Key() {
+	if v.Key() != writerTuningResource().Key() {
 		return engine.NoEffect(engine.ErrForeign)
 	}
 	return a.native.ChangeInstance(ctx, v, action, selected)
 }
 func (a writerTuningFixture) TuneSTL(ctx context.Context, c protocol.Command, selected engine.InstanceObservation) error {
-	if c.Resource.Key() != writerPlainResource().Key() {
+	if c.Resource.Key() != writerTuningResource().Key() {
 		return engine.NoEffect(engine.ErrForeign)
 	}
 	return a.native.TuneSTL(ctx, c, selected)
@@ -76,15 +86,27 @@ func writerTuningAdapter(t *testing.T, dir string, base *fakeEngine, restore boo
 }
 func captureWriterTuningHistory(t *testing.T, dir string, a writerTuningFixture, submit func(protocol.Command) (protocol.Command, protocol.Receipt)) {
 	t.Helper()
-	v := writerPlainResource()
-	c := cmd("writer-tuning-ensure", "ensure", v, 0)
-	c.Version = c.WireVersion()
-	submit(c)
+	v := writerTuningResource()
 	read := func(id string) (protocol.Command, protocol.Receipt) {
 		c := cmd(id, "inspect", v, 0)
 		c.InstanceLifecycle = &protocol.InstanceLifecycleSelection{}
 		c.Version = c.WireVersion()
 		return submit(c)
+	}
+	if writerProtectedMode() {
+		if err := a.native.Ensure(context.Background(), v); err != nil {
+			t.Fatal(err)
+		}
+		x, r := read("writer-protected-pair-read")
+		adopt, err := protocol.InstanceActionFromInspection(x, r, "writer-protected-adopt", "adopt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		submit(adopt)
+	} else {
+		c := cmd("writer-tuning-ensure", "ensure", v, 0)
+		c.Version = c.WireVersion()
+		submit(c)
 	}
 	c, r := read("writer-tuning-stop-read")
 	stop, err := protocol.InstanceActionFromInspection(c, r, "writer-tuning-stop", "stop")
@@ -210,6 +232,11 @@ func testRestoredWriterTuning(t *testing.T, ctx context.Context, dir string, s *
 	historical()
 	checkNative(target, 1)
 	checkState("central_desired", target)
-	assertSQLiteVersion(t, j.db, journalSTLTuningBound)
+	if writerProtectedMode() {
+		assertSQLiteVersion(t, j.db, journalSTLProtectedBound)
+		t.Log("STL_PROTECTED_WRITER_HANDOVER_PASS")
+	} else {
+		assertSQLiteVersion(t, j.db, journalSTLTuningBound)
+	}
 	t.Log("STL_TUNING_WRITER_HANDOVER_PASS exact_history=true old_writer_rejected=true new_effect_once=true stopped_preserved=true")
 }

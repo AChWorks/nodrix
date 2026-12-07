@@ -10,7 +10,7 @@ const ResourceFeatureGREFou = "stl_gre_fou"
 // The codec features are independent of installed adapter readiness or
 // authorization. Advertise only understood shapes; echo the intersection.
 func ResourceFeatures() []string {
-	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle, ResourceFeatureBackhaulTransports, ResourceFeatureCertificateApplication, ResourceFeatureSTLPlain, ResourceFeatureSTLTuning}
+	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle, ResourceFeatureBackhaulTransports, ResourceFeatureCertificateApplication, ResourceFeatureSTLPlain, ResourceFeatureSTLTuning, ResourceFeatureSTLProtected}
 }
 
 func SharedResourceFeatures(peer []string) []string {
@@ -34,6 +34,9 @@ func (r Resource) RequiredResourceFeature() string {
 		return ""
 	}
 	if r.Engine == "stl" && r.Link != nil {
+		if r.Link.IsIPsec() {
+			return ResourceFeatureSTLProtected
+		}
 		if r.Link.UsesSTLTuningConfig() {
 			return ResourceFeatureSTLTuning
 		}
@@ -51,6 +54,8 @@ func STLResourceFeature(backend string) string {
 		return ResourceFeatureGREFou
 	case STLModeGREGue, STLModeIPIPFou, STLModeIPIPGue, STLModeL2TPv3:
 		return ResourceFeatureSTLPlain
+	case STLModeIPsecESP, STLModeIPsecNATT:
+		return ResourceFeatureSTLProtected
 	case STLModeWireGuard:
 		return ResourceFeatureSTLWireGuard
 	default:
@@ -85,6 +90,9 @@ const CommandFRPRegistrationVersion = 2
 const CommandNativeBackhaulVersion = 4
 
 func (c Command) WireVersion() int {
+	if c.Resource.Link != nil && c.Resource.Link.IsIPsec() {
+		return CommandSTLProtectedVersion
+	}
 	if c.STLTuning != nil || c.Action == STLTuneAction || c.Resource.Link != nil && c.Resource.Link.UsesSTLTuningConfig() {
 		return CommandSTLTuningVersion
 	}
@@ -141,6 +149,10 @@ func (c Command) RequiresExtendedStorage() bool {
 // Map the NODRIX typed mode to the upstream STL native contract.
 func (l Link) STLNativeMode() (backend, encapsulation string) {
 	switch l.Backend {
+	case STLModeIPsecESP:
+		return "ipsec", "esp"
+	case STLModeIPsecNATT:
+		return "ipsec", "nat-t"
 	case STLModeGREFou:
 		return "gre", "fou"
 	case STLModeGREGue:

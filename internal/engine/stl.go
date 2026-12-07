@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os/exec"
+	"strconv"
 	"strings"
 
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -29,6 +30,7 @@ type stlResult struct {
 	TXQueue                *stlTXQueueObservation `json:"tx_queue,omitempty"`
 	SavedConsistency       string                 `json:"saved_observation_consistency,omitempty"`
 	WireGuard              stlWireGuardStatus     `json:"wireguard_state"`
+	IPsec                  *stlIPsecStatus        `json:"ipsec_state,omitempty"`
 	MachineDecoded         bool                   `json:"-"`
 	Outcome                string                 `json:"outcome"`
 	ReconciliationRequired bool                   `json:"reconciliation_required"`
@@ -101,6 +103,7 @@ type kernelLink struct {
 		Kind string `json:"info_kind"`
 		Data struct {
 			Local  string                     `json:"local"`
+			XFRMID json.RawMessage            `json:"if_id"`
 			Remote string                     `json:"remote"`
 			IKey   string                     `json:"ikey"`
 			OKey   string                     `json:"okey"`
@@ -142,6 +145,9 @@ func (s STL) kernel(ctx context.Context, withStats bool) ([]kernelLink, error) {
 func (s STL) Inspect(ctx context.Context, v protocol.Resource) (Observation, error) {
 	if v.Engine != "stl" || v.Validate() != nil {
 		return Observation{}, errors.New("valid native STL resource required")
+	}
+	if v.Link.IsIPsec() {
+		return s.inspectIPsec(ctx, v)
 	}
 	if v.Link.Backend == protocol.STLModeWireGuard {
 		return s.inspectWireGuard(ctx, v)
@@ -235,6 +241,9 @@ func (s STL) EnsureSelected(ctx context.Context, v protocol.Resource, p *STLSave
 	if v.Engine != "stl" || v.Validate() != nil {
 		return NoEffect(errors.New("valid native STL resource required"))
 	}
+	if v.Link.IsIPsec() {
+		return s.ensureIPsecSelected(ctx, v, p)
+	}
 	if v.Link.Backend == protocol.STLModeWireGuard {
 		if p != nil {
 			return s.ensureWireGuardSelected(ctx, v, p)
@@ -288,8 +297,8 @@ func (s STL) EnsureSelected(ctx context.Context, v protocol.Resource, p *STLSave
 // Ordinary native public spec encoding must never accidentally encode a
 // protected WireGuard link as an uncredentialed Ensure request.
 func marshalPlainSTLEnsure(v protocol.Resource) ([]byte, error) {
-	if v.Link == nil || v.Link.Backend == protocol.STLModeWireGuard {
-		return nil, errors.New("plain STL Ensure requires a non-WireGuard link")
+	if v.Link == nil || v.Link.Backend == protocol.STLModeWireGuard || v.Link.IsIPsec() {
+		return nil, errors.New("plain STL Ensure requires a non-protected link")
 	}
 	l := v.Link
 	if l.Native != nil && l.Native.TXQueue != nil {
@@ -351,7 +360,24 @@ func (s STL) RemoveSelected(ctx context.Context, v protocol.Resource, p *STLSave
 	if v.Engine != "stl" || v.Validate() != nil {
 		return NoEffect(errors.New("valid native STL resource required"))
 	}
-	if v.Link.Backend == protocol.STLModeWireGuard {
+	if v.Link.IsIPsec() {
+		current, err := s.ipsecSelection(ctx, v)
+		if err != nil {
+			return NoEffect(err)
+		}
+		if current == nil {
+			o, err := s.inspectIPsec(ctx, v)
+			if err == nil && o.Exact && !o.Present {
+				return nil
+			}
+			return NoEffect(errors.Join(ErrForeign, err))
+		}
+		if p == nil {
+			p = current
+		} else if *p != *current {
+			return NoEffect(ErrForeign)
+		}
+	} else if v.Link.Backend == protocol.STLModeWireGuard {
 		current, err := s.wireGuardMutationSelection(ctx, v)
 		if err != nil {
 			return NoEffect(err)
@@ -362,7 +388,7 @@ func (s STL) RemoveSelected(ctx context.Context, v protocol.Resource, p *STLSave
 			return NoEffect(ErrForeign)
 		}
 	}
-	if v.Link.UsesPlainNativeConfig() {
+	if !v.Link.IsIPsec() && v.Link.UsesPlainNativeConfig() {
 		current, err := s.plainSelection(ctx, v, false)
 		if err != nil {
 			return NoEffect(err)
@@ -418,6 +444,13 @@ func (s STL) RemoveSelected(ctx context.Context, v protocol.Resource, p *STLSave
 // STL owns its own native kernel claims; its canonical locked engine
 // rejects overlapping address/interface/backend resources.
 func (s STL) Claims(v protocol.Resource) []string {
+	if v.Link != nil && v.Link.IsIPsec() {
+		name, id := ipsecHandles(v.Instance)
+		if id != 0 {
+			return []string{"stl-interface:" + name, "stl-xfrm:" + strconv.FormatUint(uint64(id), 10)}
+		}
+	}
+
 	if v.Link != nil && v.Link.Backend == protocol.STLModeWireGuard && v.Link.WireGuard != nil {
 		// Native WireGuard listens on a UDP port, not a socket bound to
 		// the selected underlay address. Reflect its actual wildcard
@@ -457,6 +490,9 @@ func (s STL) ResolveRouteDestination(ctx context.Context, id, destination string
 		return s.resolveWireGuardAttachment(ctx, id, destination, status)
 	}
 	b, e := status.Link.Backend, status.Link.Encapsulation
+	if b == "ipsec" && ipsecMode(e) != "" {
+		return s.resolveIPsecAttachment(ctx, id, destination, status)
+	}
 	udp := (b == "gre" || b == "ipip") && (e == "fou" || e == "gue")
 	if !status.Verified || status.Link.ID != id || (!udp && (e != "native" || (b != "gre" && b != "ipip" && b != "l2tpv3"))) {
 		return "", errors.New("STL dependency is not a verified native link")

@@ -52,6 +52,7 @@ type Link struct {
 	Key           *uint32         `json:"key,omitempty"`
 	UDPPort       uint16          `json:"udp_port,omitempty"`
 	WireGuard     *WireGuardLink  `json:"wireguard,omitempty"`
+	IPsec         *STLIPsecLink   `json:"ipsec,omitempty"`
 	Native        *STLPlainConfig `json:"native,omitempty"`
 }
 type Backhaul struct {
@@ -163,6 +164,12 @@ func (r Resource) Validate() error {
 			return errors.New("STL link identity or payload invalid")
 		}
 		l := r.Link
+		if l.IsIPsec() {
+			return l.validateIPsec()
+		}
+		if l.IPsec != nil {
+			return errors.New("IPsec public identity belongs to IPsec")
+		}
 		if l.Backend != STLModeWireGuard && !slices.Contains(STLPlainModes(), l.Backend) {
 			return errors.New("native STL adapter does not implement this backend")
 		}

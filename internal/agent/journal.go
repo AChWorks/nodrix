@@ -407,7 +407,11 @@ func insertOperation(ctx context.Context, tx *sql.Tx, c protocol.Command, source
 	if e != nil {
 		return e
 	}
-	if c.Version == protocol.CommandSTLTuningVersion {
+	if c.Version == protocol.CommandSTLProtectedVersion {
+		if e = requireSTLProtectedJournal(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.Version == protocol.CommandSTLTuningVersion {
 		if e = requireSTLTuningJournal(ctx, tx); e != nil {
 			return e
 		}

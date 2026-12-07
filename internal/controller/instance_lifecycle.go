@@ -11,7 +11,7 @@ import (
 // only in the transaction that first retains a lifecycle command or
 // local evidence; a predecessor must not open and misproject its intent.
 func controllerSchemaBound(version int) bool {
-	return version == 2 || version == 4 || version == 6 || version == 8 || version == 10 || version == 12
+	return version == 2 || version == 4 || version == 6 || version == 8 || version == 10 || version == 12 || version == 14
 }
 func (s *Store) requireInstanceLifecycleSchema(ctx context.Context, tx pgx.Tx) error {
 	if s.instanceLifecycleSchema.Load() {
@@ -159,4 +159,34 @@ ALTER TABLE public.controller_identity ADD CONSTRAINT controller_identity_schema
 	}
 	_, err := tx.Exec(ctx, "UPDATE public.controller_identity SET schema_version=$1 WHERE singleton", target)
 	return diagnostic.Wrap("stl_tuning.schema.activate", err)
+}
+
+// Protected public provider incarnations require a compatible durable reader.
+func (s *Store) requireSTLProtectedSchema(ctx context.Context, tx pgx.Tx) error {
+	if s.stlProtectedSchema.Load() {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", schemaMigrationLock); err != nil {
+		return diagnostic.Wrap("stl_protected.schema.lock", err)
+	}
+	var v int
+	if err := tx.QueryRow(ctx, "SELECT schema_version FROM public.controller_identity WHERE singleton FOR UPDATE").Scan(&v); err != nil {
+		return diagnostic.Wrap("stl_protected.schema.read", err)
+	}
+	if v >= 13 && SupportsControllerSchema(v) {
+		return nil
+	}
+	if !SupportsControllerSchema(v) {
+		return diagnostic.Known("stl_protected.schema", "configuration", ErrConflict)
+	}
+	if _, err := tx.Exec(ctx, `ALTER TABLE public.controller_identity DROP CONSTRAINT IF EXISTS controller_identity_schema_version_check;
+ALTER TABLE public.controller_identity ADD CONSTRAINT controller_identity_schema_version_check CHECK(schema_version IN (1,2,3,4,5,6,7,8,9,10,11,12,13,14))`); err != nil {
+		return diagnostic.Wrap("stl_protected.schema.constraint", err)
+	}
+	target := 13
+	if controllerSchemaBound(v) {
+		target = 14
+	}
+	_, err := tx.Exec(ctx, "UPDATE public.controller_identity SET schema_version=$1 WHERE singleton", target)
+	return diagnostic.Wrap("stl_protected.schema.activate", err)
 }

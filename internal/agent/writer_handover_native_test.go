@@ -195,6 +195,9 @@ func testRestoredWriterHandover(t *testing.T, ctx context.Context, dir, archive,
 	if writerTuningMode() {
 		wantJournal, wantBound = journalSTLTuningBound, 12
 	}
+	if writerProtectedMode() {
+		wantJournal, wantBound = journalSTLProtectedBound, 14
+	}
 	if h.Manifest.Components[0].SchemaVersion != wantJournal {
 		t.Fatal("selected lifecycle journal did not retain bound schema", h.Manifest.Components[0].SchemaVersion, wantJournal)
 	}

@@ -449,6 +449,9 @@ func TestRestoredManagementCapture(t *testing.T) {
 		if writerTuningMode() {
 			want = 11
 		}
+		if writerProtectedMode() {
+			want = 13
+		}
 		if postSnapshotLifecycle {
 			want = 1
 		}

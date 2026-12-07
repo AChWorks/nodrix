@@ -18,6 +18,9 @@ func exactSTLLifecycleSpec(v protocol.Resource, i stlSavedIntent) bool {
 	if v.Engine != "stl" || v.Validate() != nil || i.State != "committed" || i.Link == nil || i.ID != v.Instance || len(i.PendingOperations) != 0 {
 		return false
 	}
+	if v.Link.IsIPsec() {
+		return exactIPsecIntent(v, i)
+	}
 	if v.Link.Backend == protocol.STLModeWireGuard {
 		actual, err := wireGuardResource(i)
 		return err == nil && sameWireGuardIntent(v, actual, i.Link)

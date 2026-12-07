@@ -114,24 +114,28 @@ type WireGuardPreview struct {
 	Confirmation  string            `json:"import_confirmation"`
 }
 
+type stlQuickPreview struct {
+	Schema         int    `json:"schema_version"`
+	PairingSchema  int    `json:"pairing_schema_version"`
+	Mode           string `json:"mode"`
+	ID             string `json:"link_id"`
+	Backend        string `json:"backend"`
+	Encapsulation  string `json:"encapsulation"`
+	UnderlayLocal  string `json:"local_underlay"`
+	UnderlayPeer   string `json:"peer_underlay"`
+	Local          string `json:"local_address"`
+	Peer           string `json:"peer_address"`
+	HasCredential  bool   `json:"has_credential"`
+	Sensitive      bool   `json:"sensitive"`
+	CredentialKind string `json:"credential_kind"`
+	Confirmation   string `json:"import_confirmation"`
+}
+
 func decodeWireGuardPreview(raw []byte) (WireGuardPreview, error) {
 	var p struct {
-		Schema         int                     `json:"schema_version"`
-		PairingSchema  int                     `json:"pairing_schema_version"`
-		Mode           string                  `json:"mode"`
-		ID             string                  `json:"link_id"`
-		Backend        string                  `json:"backend"`
-		Encapsulation  string                  `json:"encapsulation"`
-		UnderlayLocal  string                  `json:"local_underlay"`
-		UnderlayPeer   string                  `json:"peer_underlay"`
-		Local          string                  `json:"local_address"`
-		Peer           string                  `json:"peer_address"`
-		HasCredential  bool                    `json:"has_credential"`
-		Sensitive      bool                    `json:"sensitive"`
-		CredentialKind string                  `json:"credential_kind"`
-		Confirmation   string                  `json:"import_confirmation"`
-		WireGuard      *protocol.WireGuardLink `json:"wireguard"`
-		Routing        *wireGuardRouting       `json:"wireguard_routing"`
+		stlQuickPreview
+		WireGuard *protocol.WireGuardLink `json:"wireguard"`
+		Routing   *wireGuardRouting       `json:"wireguard_routing"`
 	}
 	if json.Unmarshal(raw, &p) != nil || p.Schema != 1 || (p.PairingSchema != 3 && p.PairingSchema != 5) ||
 		p.Mode != "quick" || p.Backend != "wireguard" || p.Encapsulation != "udp" ||
@@ -170,7 +174,7 @@ func decodeWireGuardPreview(raw []byte) (WireGuardPreview, error) {
 // Open only the operator-selected protected regular file, without
 // following a final symlink. Use the same descriptor for review and
 // apply, and let the native provider validate original bytes/token.
-func openWireGuardHandoff(path string) (*os.File, error) {
+func openSTLHandoff(path string) (*os.File, error) {
 	if !filepath.IsAbs(path) {
 		return nil, errors.New("select an absolute protected handoff file")
 	}
@@ -217,11 +221,15 @@ func (s STL) pairingCall(ctx context.Context, in io.Reader, args ...string) ([]b
 	return out, nil
 }
 
-func (s STL) previewWireGuardFile(ctx context.Context, f *os.File) (WireGuardPreview, error) {
+func (s STL) previewQuickFile(ctx context.Context, f *os.File) ([]byte, error) {
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return WireGuardPreview{}, err
+		return nil, err
 	}
-	raw, err := s.pairingCall(ctx, f, "link", "preview", "--stdin")
+	return s.pairingCall(ctx, f, "link", "preview", "--stdin")
+}
+
+func (s STL) previewWireGuardFile(ctx context.Context, f *os.File) (WireGuardPreview, error) {
+	raw, err := s.previewQuickFile(ctx, f)
 	if err != nil {
 		return WireGuardPreview{}, err
 	}
@@ -229,7 +237,7 @@ func (s STL) previewWireGuardFile(ctx context.Context, f *os.File) (WireGuardPre
 }
 
 func (s STL) PreviewWireGuard(ctx context.Context, path string) (WireGuardPreview, error) {
-	f, err := openWireGuardHandoff(path)
+	f, err := openSTLHandoff(path)
 	if err != nil {
 		return WireGuardPreview{}, err
 	}
@@ -337,7 +345,7 @@ func (s STL) applyWireGuardHandoff(ctx context.Context, path string, review Wire
 		review.Resource.Link.Backend != protocol.STLModeWireGuard {
 		return protocol.Resource{}, errors.New("select exact reviewed protected WireGuard handoff")
 	}
-	f, err := openWireGuardHandoff(path)
+	f, err := openSTLHandoff(path)
 	if err != nil {
 		return protocol.Resource{}, err
 	}

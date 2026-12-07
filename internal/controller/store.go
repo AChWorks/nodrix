@@ -40,6 +40,7 @@ type Store struct {
 	certificateApplicationSchema atomic.Bool
 	stlPlainSchema               atomic.Bool
 	stlTuningSchema              atomic.Bool
+	stlProtectedSchema           atomic.Bool
 }
 
 func Open(ctx context.Context, dsn, epoch string) (*Store, error) {
@@ -89,7 +90,7 @@ func OpenWithWriterKey(ctx context.Context, dsn, epoch, key string) (*Store, err
 // SupportsControllerSchema is the runtime and writer preparation capability,
 // not an archive-format or native data-only restore restriction.
 func SupportsControllerSchema(version int) bool {
-	return version >= 1 && version <= 12
+	return version >= 1 && version <= 14
 }
 
 func (s *Store) Close() {
@@ -169,6 +170,7 @@ func (s *Store) migrate(ctx context.Context, key string) error {
 	s.certificateApplicationSchema.Store(version >= 7)
 	s.stlPlainSchema.Store(version >= 9)
 	s.stlTuningSchema.Store(version >= 11)
+	s.stlProtectedSchema.Store(version >= 13)
 	return nil
 }
 func registrationIdentity(r protocol.NodeRegistration) (time.Time, error) {
@@ -318,7 +320,11 @@ func (s *Store) Enqueue(ctx context.Context, c protocol.Command, actor string) e
 		return diagnostic.Wrap("enqueue.begin", e)
 	}
 	defer tx.Rollback(ctx)
-	if c.Version == protocol.CommandSTLTuningVersion {
+	if c.Version == protocol.CommandSTLProtectedVersion {
+		if e = s.requireSTLProtectedSchema(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.Version == protocol.CommandSTLTuningVersion {
 		if e = s.requireSTLTuningSchema(ctx, tx); e != nil {
 			return e
 		}
@@ -457,7 +463,7 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 	}
 	rows, e := tx.Query(ctx, `SELECT command,cancel_requested FROM jobs WHERE id IN (
  SELECT DISTINCT ON(resource) j.id FROM jobs j WHERE node=$1 AND state IN ('queued','dispatched') AND command->>'action' NOT IN ('path_measure','path_service_measure') AND coalesce(command->>'writer_generation','')=$2 AND (resource NOT LIKE 'probe:%' OR $3) AND (command->>'action'<>'measure' OR resource LIKE 'probe:%' OR $4) AND (command->>'action'<>'repair' OR $5) AND (command->>'action' NOT IN ('route_prepare','route_switch') OR $6) AND (coalesce(command->'route_transition'->>'recovery_sha256','')='' OR $8)
- AND (($9 AND $11=ANY($12::text[]) AND $13=ANY($12::text[]) AND $15=ANY($12::text[]) AND $16=ANY($12::text[]) AND $18=ANY($12::text[]) AND $19=ANY($12::text[]) AND $20=ANY($12::text[]) AND $21=ANY($12::text[]) AND $22=ANY($12::text[])) OR NOT EXISTS (SELECT 1 FROM jobs earlier WHERE earlier.node=j.node AND earlier.resource=j.resource AND earlier.seq<j.seq
+ AND (($9 AND $11=ANY($12::text[]) AND $13=ANY($12::text[]) AND $15=ANY($12::text[]) AND $16=ANY($12::text[]) AND $18=ANY($12::text[]) AND $19=ANY($12::text[]) AND $20=ANY($12::text[]) AND $21=ANY($12::text[]) AND $22=ANY($12::text[]) AND $23=ANY($12::text[])) OR NOT EXISTS (SELECT 1 FROM jobs earlier WHERE earlier.node=j.node AND earlier.resource=j.resource AND earlier.seq<j.seq
    AND earlier.state IN ('queued','dispatched') AND coalesce(earlier.command->>'writer_generation','')=$2
    AND ((NOT $9 AND (earlier.command#>'{resource,route,attachment}' IS NOT NULL OR earlier.command#>'{route_transition,guard,route,attachment}' IS NOT NULL))
      OR (earlier.command#>>'{resource,link,backend}'=$10 AND NOT ($11=ANY($12::text[])))
@@ -466,6 +472,7 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
      OR (earlier.command->>'version'=$17 AND NOT ($16=ANY($12::text[])))
  OR (earlier.command->>'version'='3' AND NOT ($18=ANY($12::text[])))
  OR (earlier.command->>'version'='4' AND (NOT ($19=ANY($12::text[])) OR (earlier.command#>'{instance_lifecycle}' IS NOT NULL AND NOT ($18=ANY($12::text[])))))
+ OR (earlier.command->>'version'='8' AND (NOT ($23=ANY($12::text[])) OR (earlier.command#>'{stl_tuning}' IS NOT NULL AND NOT ($22=ANY($12::text[]))) OR (earlier.command#>'{instance_lifecycle}' IS NOT NULL AND NOT ($18=ANY($12::text[])))))
  OR (earlier.command->>'version'='7' AND (NOT ($22=ANY($12::text[])) OR NOT ($21=ANY($12::text[])) OR (earlier.command#>'{instance_lifecycle}' IS NOT NULL AND NOT ($18=ANY($12::text[])))))
  OR (earlier.command->>'version'='6' AND (NOT ($21=ANY($12::text[])) OR (earlier.command#>'{instance_lifecycle}' IS NOT NULL AND NOT ($18=ANY($12::text[])))))
  OR (earlier.command->>'version'='5' AND (NOT ($20=ANY($12::text[]))
@@ -475,7 +482,7 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
         OR coalesce(earlier.command#>>'{resource,frp,client,client_id}','')<>''
         OR coalesce(earlier.command#>>'{resource,frp,client,user}','')<>'')))))))
  ORDER BY resource,seq
- ) AND (NOT cancel_requested OR command->>'action'<>'route_switch' OR $7) ORDER BY seq`, node, s.writerGeneration, report.ProbeControl, report.LinkDiagnosis, report.NativeRepair, report.RouteTransition, report.RouteCancellation, report.RouteRecovery, report.TypedRouteAttachment, protocol.STLModeGREFou, protocol.ResourceFeatureGREFou, append([]string{}, report.ResourceFeatures...), protocol.ResourceFeatureFRP, protocol.STLModeWireGuard, protocol.ResourceFeatureSTLWireGuard, protocol.ResourceFeatureFRPRegistration, "2", protocol.ResourceFeatureInstanceLifecycle, protocol.ResourceFeatureBackhaulTransports, protocol.ResourceFeatureCertificateApplication, protocol.ResourceFeatureSTLPlain, protocol.ResourceFeatureSTLTuning)
+ ) AND (NOT cancel_requested OR command->>'action'<>'route_switch' OR $7) ORDER BY seq`, node, s.writerGeneration, report.ProbeControl, report.LinkDiagnosis, report.NativeRepair, report.RouteTransition, report.RouteCancellation, report.RouteRecovery, report.TypedRouteAttachment, protocol.STLModeGREFou, protocol.ResourceFeatureGREFou, append([]string{}, report.ResourceFeatures...), protocol.ResourceFeatureFRP, protocol.STLModeWireGuard, protocol.ResourceFeatureSTLWireGuard, protocol.ResourceFeatureFRPRegistration, "2", protocol.ResourceFeatureInstanceLifecycle, protocol.ResourceFeatureBackhaulTransports, protocol.ResourceFeatureCertificateApplication, protocol.ResourceFeatureSTLPlain, protocol.ResourceFeatureSTLTuning, protocol.ResourceFeatureSTLProtected)
 	if e != nil {
 		return result, diagnostic.Wrap("poll.read_commands", e)
 	}
@@ -672,7 +679,11 @@ func (s *Store) AcceptLocal(ctx context.Context, node string, v protocol.LocalEv
 		return diagnostic.Wrap("local_evidence.begin", e)
 	}
 	defer tx.Rollback(ctx)
-	if c.Version == protocol.CommandSTLTuningVersion {
+	if c.Version == protocol.CommandSTLProtectedVersion {
+		if e = s.requireSTLProtectedSchema(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.Version == protocol.CommandSTLTuningVersion {
 		if e = s.requireSTLTuningSchema(ctx, tx); e != nil {
 			return e
 		}
@@ -811,7 +822,14 @@ func (s *Store) String() string { return fmt.Sprintf("controller %s", s.epoch) }
 
 // Only a committed admission changes the cached durable reader capability.
 func (s *Store) recordCommandSchema(c protocol.Command) {
-	if c.Version == protocol.CommandSTLTuningVersion {
+	if c.Version == protocol.CommandSTLProtectedVersion {
+		s.stlProtectedSchema.Store(true)
+		s.stlTuningSchema.Store(true)
+		s.stlPlainSchema.Store(true)
+		s.certificateApplicationSchema.Store(true)
+		s.nativeBackhaulSchema.Store(true)
+		s.instanceLifecycleSchema.Store(true)
+	} else if c.Version == protocol.CommandSTLTuningVersion {
 		s.stlTuningSchema.Store(true)
 		s.stlPlainSchema.Store(true)
 		s.certificateApplicationSchema.Store(true)

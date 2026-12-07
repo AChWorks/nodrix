@@ -144,7 +144,7 @@ func TestWireGuardHandoffPrivateFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte("fixture opaque bytes"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	f, err := openWireGuardHandoff(path)
+	f, err := openSTLHandoff(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,14 +153,14 @@ func TestWireGuardHandoffPrivateFile(t *testing.T) {
 	if err = os.Symlink(path, link); err != nil {
 		t.Fatal(err)
 	}
-	if f, err = openWireGuardHandoff(link); err == nil {
+	if f, err = openSTLHandoff(link); err == nil {
 		f.Close()
 		t.Fatal("symlink accepted")
 	}
 	if err = os.Chmod(path, 0644); err != nil {
 		t.Fatal(err)
 	}
-	if f, err = openWireGuardHandoff(path); err == nil {
+	if f, err = openSTLHandoff(path); err == nil {
 		f.Close()
 		t.Fatal("unprotected file accepted")
 	}

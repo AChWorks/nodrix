@@ -151,6 +151,9 @@ func passiveNativeLink(status stlResult, k kernelLink, digest string) *NativeLin
 // kind. STL verifies its exact native session, tunnel and peer neighbor.
 // The selected alias, interface name and ifindex must still agree.
 func nativeSTLKindMatches(backend string, k kernelLink) bool {
+	if backend == "ipsec" {
+		return k.Info.Kind == "xfrm"
+	}
 	if backend == "l2tpv3" {
 		return k.Info.Kind == "l2tpeth" || k.Info.Kind == "" && k.LinkType == "ether"
 	}
