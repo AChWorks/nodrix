@@ -74,7 +74,7 @@ func (s STL) ReadIPsecResource(ctx context.Context, id string) (protocol.Resourc
 type IPsecObservation struct {
 	Resource                   protocol.Resource `json:"resource"`
 	LocalConfigured            bool              `json:"local_configured"`
-	SecurityAssociationPresent bool              `json:"security_association_present"`
+	SecurityAssociationPresent *bool             `json:"security_association_present,omitempty"`
 }
 
 func (s STL) ObserveIPsec(ctx context.Context, v protocol.Resource) (IPsecObservation, error) {
@@ -89,36 +89,59 @@ func (s STL) ObserveIPsec(ctx context.Context, v protocol.Resource) (IPsecObserv
 	if err != nil {
 		return IPsecObservation{}, err
 	}
-	if !stlProviderActive(v, i, status) || status.IPsec == nil || status.IPsec.SA == nil {
-		return IPsecObservation{}, ErrForeign
-	}
-	return IPsecObservation{Resource: v, LocalConfigured: true, SecurityAssociationPresent: *status.IPsec.SA}, nil
+	return ipsecObservation(v, i, status)
 }
 
-// Native Connect intentionally has no implicit retry or automatic
-// dispatch: the provider owns the Link's explicit IKE initiation.
-func (s STL) ConnectIPsec(ctx context.Context, v protocol.Resource) (IPsecObservation, error) {
-	before, err := s.ObserveIPsec(ctx, v)
-	if err != nil {
-		return IPsecObservation{}, err
+func ipsecObservation(v protocol.Resource, i stlSavedIntent, status stlResult) (IPsecObservation, error) {
+	if !stlProviderActive(v, i, status) {
+		return IPsecObservation{}, ErrForeign
 	}
-	if before.SecurityAssociationPresent {
-		return before, nil
+	o := IPsecObservation{Resource: v, LocalConfigured: true}
+	if status.IPsec != nil {
+		o.SecurityAssociationPresent = status.IPsec.SA
+	}
+	return o, nil
+}
+
+// IPsecInitiation is the native local invocation receipt, not a
+// proof of established IKE/SA, peer traffic or a revision-guarded operation.
+type IPsecInitiation struct {
+	Schema     int    `json:"schema_version"`
+	Operation  string `json:"operation"`
+	ID         string `json:"link_id"`
+	Initiation string `json:"initiation"`
+}
+
+func decodeIPsecInitiation(raw []byte, id string) (IPsecInitiation, error) {
+	var r IPsecInitiation
+	if json.Unmarshal(raw, &r) != nil || r.Schema != 1 || r.Operation != "link_connect-ipsec" || r.ID != id || r.Initiation != "accepted" {
+		return IPsecInitiation{}, errors.New("IPsec initiation outcome not confirmed; inspect exact native state")
+	}
+	return r, nil
+}
+
+// Native Connect is an explicit local operator invocation, not a guarded
+// remote operation. The current provider checks its own state under its
+// native locks, including existing matching SAs. NODRIX checks the chosen
+// public intent before invoking it but cannot bind that check atomically
+// to a provider revision. Do not gate the invocation on optional SA
+// telemetry, reimplement native idempotence or require a subsequent probe.
+func (s STL) ConnectIPsec(ctx context.Context, v protocol.Resource) (IPsecInitiation, error) {
+	if v.Engine != "stl" || v.Link == nil || !v.Link.IsIPsec() || v.Validate() != nil {
+		return IPsecInitiation{}, errors.New("selected committed IPsec resource required")
+	}
+	i, err := s.savedIntent(ctx, v.Instance)
+	if err != nil {
+		return IPsecInitiation{}, err
+	}
+	if !exactIPsecIntent(v, i) {
+		return IPsecInitiation{}, ErrForeign
 	}
 	raw, err := s.pairingCall(ctx, nil, "link", "connect-ipsec", v.Instance, "--confirm", v.Instance)
 	if err != nil {
-		return IPsecObservation{}, err
+		return IPsecInitiation{}, err
 	}
-	var r struct {
-		Schema     int    `json:"schema_version"`
-		Operation  string `json:"operation"`
-		ID         string `json:"link_id"`
-		Initiation string `json:"initiation"`
-	}
-	if json.Unmarshal(raw, &r) != nil || r.Schema != 1 || r.Operation != "link_connect-ipsec" || r.ID != v.Instance || r.Initiation != "accepted" {
-		return IPsecObservation{}, errors.New("IPsec initiation outcome not confirmed; inspect exact native state")
-	}
-	return s.ObserveIPsec(ctx, v)
+	return decodeIPsecInitiation(raw, v.Instance)
 }
 
 func (s STL) resolveIPsecAttachment(ctx context.Context, id, destination string, status stlResult) (string, error) {

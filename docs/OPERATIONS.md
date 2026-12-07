@@ -3369,7 +3369,7 @@ use v7 and negotiated `stl_native_tuning_v1`; retained plain MTU-only
 configuration keeps its v6 shape. Controller schema 11/12 and Agent
 journal 18/19 distinguish unbound/bound retained tuning history.
 
-### Protected native STL IPsec (development boundary)
+### Protected native STL IPsec
 
 The structured public link backends are `ipsec-esp` and `ipsec-nat-t`.
 Both use the native provider's concrete IPv4 underlay and matched IPv4
@@ -3379,7 +3379,7 @@ is accepted by this public resource or stored in Controller/Agent
 operation history. The native profile uses peer host traffic selectors,
 not arbitrary routed prefixes.
 
-Internal engine pairing helpers reuse the selected verified STL binary,
+The structured local pairing workflow reuses the selected verified STL binary,
 native create schema 1/2, private Quick Link v2 handoff and reviewed
 confirmation. Creation uses the native locked staging/publication;
 import passes the same private file descriptor and exact reviewed
@@ -3399,8 +3399,71 @@ activation, reconciliation, connect and credential retirement do not
 advertise the same conditional mutation contract in STL v0.1.41.
 Preserve the original handoff and inspect native intent/status before
 explicit provider-local recovery. Do not automatically retire credentials
-on generic removal or invent a new PSK. No new operator CLI or guided
-interface is introduced by this development slice.
+on generic removal or invent a new PSK. Specialized staged activation,
+transaction reconciliation and receipt-bound credential retirement remain
+provider-local operations, not new Controller mutations.
+
+#### Local protected pairing
+
+The existing WireGuard local workflow's file selection, owner socket,
+fence, receipt validation and authority operations are shared by
+`nodrix ipsec-local`. Select the native IPsec mode on the sender
+with a public JSON request (addresses are illustrative):
+
+```json
+{
+  "link_id": "lnk_11111111111111111111111111111111",
+  "encapsulation": "esp",
+  "underlay_local": "192.0.2.1",
+  "underlay_peer": "192.0.2.2",
+  "local": "10.31.0.0/31",
+  "peer": "10.31.0.1/31"
+}
+```
+
+`encapsulation` can be `esp` or `nat-t`. An optional `mtu` policy uses
+the native creator's advertised schema. No PSK input is accepted in this
+public request. As with WireGuard, retain the original private handoff,
+use operator-selected protected directories and avoid overwriting earlier
+results (`umask 077`, `set -C`).
+
+```sh
+nodrix ipsec-local -config /etc/nodrix/agent.json -action create -request /private/creator.json -handoff /private/link.offer > /private/sender-public.json
+# On the recipient, after independently authorized private transfer:
+nodrix ipsec-local -config /etc/nodrix/agent.json -action preview -handoff /private/link.offer > /private/recipient-review.json
+# Review the recipient-oriented public selection and confirmation first:
+nodrix ipsec-local -config /etc/nodrix/agent.json -action import -handoff /private/link.offer -review /private/recipient-review.json > /private/recipient-public.json
+```
+
+Use `-action observe -link LINK_ID` for an exact committed public resource.
+The same `takeover`, `adopt`, and `release` operations as WireGuard above
+use each endpoint's retained public resource, explicit operation ID and
+current fence. The shared owner-socket client selects the command's
+applicable wire version, including IPsec v8. A local provider create or
+import is not itself Journal adoption or permission to change central
+authority.
+
+After both endpoints are configured, the authorized local provider
+operator can explicitly initiate IKE:
+
+```sh
+nodrix ipsec-local -config /etc/nodrix/agent.json -action connect -resource /private/sender-public.json
+nodrix ipsec-local -config /etc/nodrix/agent.json -action status -resource /private/sender-public.json
+```
+
+Connect compares the selected saved public identity before invoking the
+native locked command. Native Connect owns the current activation and
+matching-SA/idempotence checks. Its accepted initiation receipt is not
+an established SA, a payload proof, or a revision-bound Controller
+receipt. v0.1.41 does not support atomically binding this invocation to
+the previously selected provider revision; keep this local explicit
+workflow separate from remote managed mutations. Status reports verified
+local configuration and SA presence when the provider supplies that
+observation; absence of the SA field means unknown, not false.
+No implicit retry, additional health gate, or automatic IKE is introduced.
+If effects are interrupted, preserve the original handoff and use the
+provider's documented exact staged activation/reconciliation and
+receipt-bound retirement instead of regenerating a secret.
 
 Command v8 negotiates `stl_native_protected_v1` plus applicable operation
 features. Controller schema 13/14 and Agent journal 20/21 distinguish
@@ -3418,9 +3481,10 @@ run `TestReleasedSTLIPsecPreview` with
 Retire the private generated offer files after the run.
 
 The earlier release Preview and synthetic journal evidence is retained.
-Installed manager-side protected pairing/orchestration, explicit native
-connect/retirement invocation and representative error/recovery workflows
-remain open. Reuse STL's existing native IPsec qualification; do not repeat
+The local structured pairing and explicit Connect/Status entrypoints
+are implemented; their actual installed native activation, two-node
+orchestration, protected recovery/retirement, and guided operator flow
+remain unqualified or incomplete as applicable. Reuse STL's existing native IPsec qualification; do not repeat
 its standalone IKE/SA/XFRM or exhaustive ESP/NAT-T transport tests.
 On the selected lab guests, `stl doctor ipsec --json` previously reported
 missing StrongSwan tooling and native-exclusive unit/configuration/origin.

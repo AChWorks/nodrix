@@ -25,6 +25,26 @@ func publicWireGuardFixture() protocol.Resource {
 }
 
 func TestWireGuardLocalExactOperationAndReceipt(t *testing.T) {
+	testProtectedLocalExactOperationAndReceipt(t, runWireGuardLocal, publicWireGuardFixture(), publicIPsecFixture(protocol.STLModeIPsecESP))
+}
+
+func publicIPsecFixture(mode string) protocol.Resource {
+	return protocol.Resource{Engine: "stl", Instance: "lnk_11111111111111111111111111111111", Link: &protocol.Link{
+		Backend: mode, Local: "10.1.0.0/31", Peer: "10.1.0.1/31", UnderlayLocal: "192.0.2.1", UnderlayPeer: "192.0.2.2",
+		IPsec: &protocol.STLIPsecLink{ProviderIncarnation: "i1:11111111111111111111111111111111"},
+	}}
+}
+
+func TestIPsecLocalExactOperationAndReceipt(t *testing.T) {
+	for _, mode := range []string{protocol.STLModeIPsecESP, protocol.STLModeIPsecNATT} {
+		t.Run(mode, func(t *testing.T) {
+			testProtectedLocalExactOperationAndReceipt(t, runIPsecLocal, publicIPsecFixture(mode), publicWireGuardFixture())
+		})
+	}
+}
+
+func testProtectedLocalExactOperationAndReceipt(t *testing.T, run func(context.Context, []string, io.Writer, io.Writer) error, v, foreign protocol.Resource) {
+	t.Helper()
 	dir := t.TempDir()
 	socket := filepath.Join(dir, "socket")
 	listener, err := net.Listen("unix", socket)
@@ -44,10 +64,21 @@ func TestWireGuardLocalExactOperationAndReceipt(t *testing.T) {
 			return
 		}
 		calls <- c
-		mode := <-replies
+		var mode string
+		select {
+		case mode = <-replies:
+		default:
+			t.Error("unexpected operation", c.Action)
+			http.Error(w, "unexpected operation", http.StatusBadRequest)
+			return
+		}
 		receipt := protocol.NewReceipt(c, "verified", "fixture")
 		receipt.Observed = "present"
 		receipt.LocalAuthority = true
+		if c.Action == "takeover" || c.Action == "release" {
+			receipt.CurrentFence = c.Fence + 1
+			receipt.LocalAuthority = c.Action == "takeover"
+		}
 		switch mode {
 		case "denied":
 			http.Error(w, "denied", http.StatusForbidden)
@@ -64,7 +95,6 @@ func TestWireGuardLocalExactOperationAndReceipt(t *testing.T) {
 	})}
 	defer srv.Close()
 	go srv.Serve(listener)
-	v := publicWireGuardFixture()
 	cfg := agentConfig{Node: "fixture-node", Epoch: "fixture-epoch", Socket: socket}
 	file := func(name string, value any) string {
 		t.Helper()
@@ -84,12 +114,12 @@ func TestWireGuardLocalExactOperationAndReceipt(t *testing.T) {
 	for _, mode := range []string{"verified", "verified", "rejected", "wrong", "missing", "denied"} {
 		replies <- mode
 		var out bytes.Buffer
-		err = runWireGuardLocal(context.Background(), args, &out, io.Discard)
+		err = run(context.Background(), args, &out, io.Discard)
 		if (err == nil) != (mode == "verified") {
 			t.Fatal(mode, out.String(), err)
 		}
 		c := <-calls
-		if c.Action != "adopt" || c.ID != "fixture-adopt" || c.Fence != 1 || c.Node != cfg.Node || c.Epoch != cfg.Epoch || !reflect.DeepEqual(c.Resource, v) || c.Validate() != nil {
+		if c.Action != "adopt" || c.ID != "fixture-adopt" || c.Fence != 1 || c.Node != cfg.Node || c.Epoch != cfg.Epoch || !reflect.DeepEqual(c.Resource, v) || c.Validate() != nil || c.Version != c.WireVersion() {
 			t.Fatal(c)
 		}
 		if mode == "verified" || mode == "rejected" {
@@ -110,7 +140,7 @@ func TestWireGuardLocalExactOperationAndReceipt(t *testing.T) {
 		{"-config", configPath, "-action", "observe", "-link", "foreign"},
 		{"-config", configPath, "-action", "create", "-request", resourcePath, "-handoff", "relative"},
 	} {
-		if err := runWireGuardLocal(context.Background(), bad, io.Discard, io.Discard); err == nil {
+		if err := run(context.Background(), bad, io.Discard, io.Discard); err == nil {
 			t.Fatal("invalid input accepted", bad)
 		}
 	}
@@ -119,10 +149,57 @@ func TestWireGuardLocalExactOperationAndReceipt(t *testing.T) {
 		t.Fatal("invalid input contacted socket", c)
 	default:
 	}
-	if err := os.WriteFile(resourcePath, []byte(`{"private_key":"fixture"}`), 0600); err != nil {
+	// A different protected mode must not be sent to the Agent.
+	other := file("foreign.json", foreign)
+	foreignArgs := append([]string{}, args...)
+	foreignArgs[5] = other
+	if err := run(context.Background(), foreignArgs, io.Discard, io.Discard); err == nil {
+		t.Fatal("wrong protected resource admitted")
+	}
+	select {
+	case c := <-calls:
+		t.Fatal("wrong mode contacted socket", c)
+	default:
+	}
+	// Every exact ownership action uses the same selected-node route.
+	for _, action := range []string{"takeover", "release"} {
+		exactArgs := append([]string{}, args...)
+		exactArgs[3] = action
+		exactArgs[7] = "fixture-" + action
+		replies <- "verified"
+		if err := run(context.Background(), exactArgs, io.Discard, io.Discard); err != nil {
+			t.Fatal(action, err)
+		}
+		if c := <-calls; c.Action != action || !reflect.DeepEqual(c.Resource, v) || c.Version != c.WireVersion() {
+			t.Fatal(c)
+		}
+	}
+	if err := os.WriteFile(resourcePath, []byte(`{"private_key":"fixture","psk":"fixture"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := runWireGuardLocal(context.Background(), args, io.Discard, io.Discard); err == nil {
+	if err := run(context.Background(), args, io.Discard, io.Discard); err == nil {
 		t.Fatal("unknown private field admitted")
+	}
+}
+
+func TestIPsecLocalRejectsInapplicableSelection(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "agent.json")
+	if err := os.WriteFile(configPath, []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	offer := filepath.Join(dir, "offer")
+	review := filepath.Join(dir, "review")
+	for _, args := range [][]string{
+		{"-action", "resume", "-handoff", offer, "-review", review},
+		{"-action", "connect", "-link", "lnk_11111111111111111111111111111111"},
+		{"-action", "status", "-resource", "relative"},
+		{"-action", "create", "-request", review, "-handoff", offer, "-fence", "0"},
+	} {
+		args = append([]string{"-config", configPath}, args...)
+		var out bytes.Buffer
+		if err := runIPsecLocal(context.Background(), args, &out, io.Discard); err == nil || out.Len() != 0 {
+			t.Fatal("inapplicable action accepted", args, out.String(), err)
+		}
 	}
 }

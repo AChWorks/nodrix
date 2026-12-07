@@ -139,3 +139,45 @@ func TestReleasedSTLIPsecPreview(t *testing.T) {
 		t.Log("STL_RELEASED_IPSEC_PREVIEW_PASS", mode)
 	}
 }
+
+func TestIPsecInitiationReceipt(t *testing.T) {
+	raw := fmt.Sprintf(`{"schema_version":1,"operation":"link_connect-ipsec","link_id":%q,"initiation":"accepted","psk":"DO_NOT_RETAIN"}`, providerFixtureID)
+	r, err := decodeIPsecInitiation([]byte(raw), providerFixtureID)
+	if err != nil || r.Initiation != "accepted" || r.ID != providerFixtureID {
+		t.Fatal(r, err)
+	}
+	b, err := json.Marshal(r)
+	if err != nil || strings.Contains(string(b), "DO_NOT_RETAIN") || strings.Contains(string(b), "security_association_present") {
+		t.Fatal("native acceptance misrepresented", string(b), err)
+	}
+	for _, bad := range []string{
+		strings.Replace(raw, providerFixtureID, providerSiblingID, 1),
+		strings.Replace(raw, "accepted", "unknown", 1),
+		strings.Replace(raw, "link_connect-ipsec", "link_status", 1),
+		strings.Replace(raw, `"schema_version":1`, `"schema_version":2`, 1),
+	} {
+		if _, err := decodeIPsecInitiation([]byte(bad), providerFixtureID); err == nil {
+			t.Fatal("invalid acceptance admitted", bad)
+		}
+	}
+}
+
+func TestIPsecObservationSeparatesOptionalSA(t *testing.T) {
+	i, v, s, _ := ipsecIntentFixture(t, "esp")
+	absent, present := false, true
+	for _, want := range []*bool{nil, &absent, &present} {
+		s.IPsec.SA = want
+		o, err := ipsecObservation(v, i, s)
+		if err != nil || !o.LocalConfigured || o.SecurityAssociationPresent != want {
+			t.Fatal(o, err)
+		}
+	}
+	s.IPsec = nil
+	if o, err := ipsecObservation(v, i, s); err != nil || !o.LocalConfigured || o.SecurityAssociationPresent != nil {
+		t.Fatal("missing optional status changed local configuration", o, err)
+	}
+	s.Verified = false
+	if _, err := ipsecObservation(v, i, s); err == nil {
+		t.Fatal("failed provider verification accepted")
+	}
+}
