@@ -21,8 +21,21 @@ import (
 // upstream release and the same config renderer used by the native adapter.
 // It is not a deployed systemd or inter-node credential acceptance test.
 func TestBackhaulReleaseLoopback(t *testing.T) {
-	t.Run("numeric", func(t *testing.T) { testBackhaulReleaseLoopback(t, "numeric") })
-	t.Run("hostname", func(t *testing.T) { testBackhaulReleaseLoopback(t, "hostname") })
+	t.Run("numeric", func(t *testing.T) { testBackhaulReleaseLoopback(t, "numeric", protocol.BackhaulTCP) })
+	t.Run("hostname", func(t *testing.T) { testBackhaulReleaseLoopback(t, "hostname", protocol.BackhaulTCP) })
+}
+
+// Each implemented non-TLS transport uses the production renderer,
+// native release process and native listener evidence on loopback.
+func TestBackhaulReleaseBasicTransports(t *testing.T) {
+	for _, transport := range protocol.NativeBackhaulTransports() {
+		if transport == protocol.BackhaulTCP {
+			continue // existing TCP fixture covers both numeric and hostname
+		}
+		t.Run(transport, func(t *testing.T) {
+			testBackhaulReleaseLoopback(t, "numeric", transport)
+		})
+	}
 }
 
 // Wildcard sockets are deliberately not opened on the shared Dev host.
@@ -52,10 +65,10 @@ func TestBackhaulReleaseWildcardIsolated(t *testing.T) {
 	if !loopbackUp {
 		t.Fatal("isolated test requires an active loopback")
 	}
-	testBackhaulReleaseLoopback(t, "wildcard")
+	testBackhaulReleaseLoopback(t, "wildcard", protocol.BackhaulTCP)
 }
 
-func testBackhaulReleaseLoopback(t *testing.T, profile string) {
+func testBackhaulReleaseLoopback(t *testing.T, profile, transport string) {
 	bin := os.Getenv("NODRIX_TEST_BACKHAUL_BINARY")
 	if bin == "" {
 		t.Skip("requires an independently verified upstream Backhaul binary")
@@ -117,8 +130,8 @@ func testBackhaulReleaseLoopback(t *testing.T, profile string) {
 		t.Fatal(e)
 	}
 	token := hex.EncodeToString(nonce[:])
-	srv := protocol.Resource{Engine: "backhaul", Instance: "server-fixture", Backhaul: &protocol.Backhaul{Role: "server", Transport: "tcp", Tunnel: ctlAddr, Entry: entryAddr, Backend: backend.Addr().String(), Credential: "fixture", UDP: true}}
-	cli := protocol.Resource{Engine: "backhaul", Instance: "client-fixture", Backhaul: &protocol.Backhaul{Role: "client", Transport: "tcp", Tunnel: ctlAddr, Credential: "fixture"}}
+	srv := protocol.Resource{Engine: "backhaul", Instance: "server-fixture", Backhaul: &protocol.Backhaul{Role: "server", Transport: transport, Tunnel: ctlAddr, Entry: entryAddr, Backend: backend.Addr().String(), Credential: "fixture", UDP: transport == protocol.BackhaulTCP}}
+	cli := protocol.Resource{Engine: "backhaul", Instance: "client-fixture", Backhaul: &protocol.Backhaul{Role: "client", Transport: transport, Tunnel: ctlAddr, Credential: "fixture"}}
 	if profile == "hostname" {
 		// Only the existing OS loopback hostname is used. The controller
 		// address, entry listener and synthetic backend remain local.
@@ -176,8 +189,17 @@ func testBackhaulReleaseLoopback(t *testing.T, profile string) {
 			t.Logf("IPv6 loopback unavailable; IPv6 entry not qualified: %v", err)
 		}
 	}
+	native, ok := protocol.BackhaulProfile(transport)
+	if !ok {
+		t.Fatal("missing transport profile")
+	}
 	for _, target := range targets {
-		verifyNativeForwardingEcho(t, ctx, "Backhaul", target.network, target.address, payload)
+		if native.EntryTCP {
+			verifyNativeTCPForwardingEcho(t, ctx, "Backhaul "+transport, target.network, target.address, payload)
+		}
+		if native.EntryUDP || native.AcceptUDP && srv.Backhaul.UDP {
+			verifyNativeUDPForwardingEcho(t, ctx, "Backhaul "+transport, target.network, target.address, payload)
+		}
 	}
 	// Check real native listener output with the same parser used by the
 	// systemd adapter, without treating listener presence as payload proof.
@@ -193,17 +215,37 @@ func testBackhaulReleaseLoopback(t *testing.T, profile string) {
 	if !ok || !strings.Contains(detail, "control and entry listeners verified") {
 		t.Fatal("actual socket readback:", detail)
 	}
-	if !reading.Complete || reading.Control.State != "verified" || reading.EntryTCP.State != "verified" ||
-		!reading.Control.OwnedMatch || !reading.EntryTCP.OwnedMatch ||
-		(srv.Backhaul.UDP && (reading.EntryUDP.State != "verified" || !reading.EntryUDP.OwnedMatch)) {
-		t.Fatalf("actual typed socket evidence: %+v", reading)
+	if !reading.Complete || reading.Control.State != "verified" || !reading.Control.OwnedMatch {
+		t.Fatalf("actual typed control evidence: %+v", reading)
 	}
-	t.Log("actual native listener readback:", detail, "typed control/TCP/UDP", reading.Control.State, reading.EntryTCP.State, reading.EntryUDP.State)
+	check := func(ev ListenerEvidence, required bool) {
+		t.Helper()
+		if required && (ev.State != "verified" || !ev.OwnedMatch) || !required && (ev.State != "not_applicable" || ev.OwnedMatch) {
+			t.Fatalf("incorrect native listener applicability: %+v (required=%t)", ev, required)
+		}
+	}
+	check(reading.EntryTCP, native.EntryTCP)
+	check(reading.EntryUDP, native.EntryUDP || native.AcceptUDP && srv.Backhaul.UDP)
+	if native.TunnelUDP {
+		if reading.TunnelUDP == nil {
+			t.Fatal("missing native UDP tunnel evidence")
+		}
+		check(*reading.TunnelUDP, true)
+	} else if reading.TunnelUDP != nil {
+		t.Fatal("unexpected UDP tunnel")
+	}
+	t.Logf("actual %s native listener readback: %+v", transport, reading)
+
 }
 
 func verifyNativeForwardingEcho(t *testing.T, ctx context.Context, engineName, family, entryAddr string, payload []byte) {
 	t.Helper()
-	var e error
+	verifyNativeTCPForwardingEcho(t, ctx, engineName, family, entryAddr, payload)
+	verifyNativeUDPForwardingEcho(t, ctx, engineName, family, entryAddr, payload)
+}
+
+func verifyNativeTCPForwardingEcho(t *testing.T, ctx context.Context, engineName, family, entryAddr string, payload []byte) {
+	t.Helper()
 	var tcpOK bool
 	for ctx.Err() == nil {
 		c, e := net.DialTimeout("tcp"+family, entryAddr, 300*time.Millisecond)
@@ -226,6 +268,9 @@ func verifyNativeForwardingEcho(t *testing.T, ctx context.Context, engineName, f
 		t.Fatal("TCP echo did not return exact payload")
 	}
 	t.Logf("actual %s TCP%s entry receiver echo verified %d bytes in both directions", engineName, family, len(payload))
+}
+func verifyNativeUDPForwardingEcho(t *testing.T, ctx context.Context, engineName, family, entryAddr string, payload []byte) {
+	t.Helper()
 	packet := payload[:1024]
 	udp, e := net.Dial("udp"+family, entryAddr)
 	if e != nil {
@@ -246,7 +291,7 @@ func verifyNativeForwardingEcho(t *testing.T, ctx context.Context, engineName, f
 		}
 	}
 	if !udpOK {
-		t.Fatal("UDP-over-TCP echo did not return exact datagram")
+		t.Fatal("UDP echo did not return exact datagram")
 	}
 	t.Logf("actual %s UDP%s entry receiver echo verified %d bytes in both directions", engineName, family, len(packet))
 }

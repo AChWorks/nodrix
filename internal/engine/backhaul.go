@@ -72,7 +72,11 @@ func renderBackhaul(v protocol.Resource, token string) ([]byte, error) {
 	var out strings.Builder
 	fmt.Fprintf(&out, "[%s]\ntransport = %s\ntoken = %s\nskip_optz = true\nlog_level = \"info\"\n", c.Role, strconv.Quote(c.Transport), strconv.Quote(token))
 	if c.Role == "server" {
-		fmt.Fprintf(&out, "bind_addr = %s\naccept_udp = %t\nports = [%s]\n", strconv.Quote(c.Tunnel), c.UDP, strconv.Quote(c.Entry+"="+c.Backend))
+		fmt.Fprintf(&out, "bind_addr = %s\n", strconv.Quote(c.Tunnel))
+		if p, _ := protocol.BackhaulProfile(c.Transport); p.AcceptUDP {
+			fmt.Fprintf(&out, "accept_udp = %t\n", c.UDP)
+		}
+		fmt.Fprintf(&out, "ports = [%s]\n", strconv.Quote(c.Entry+"="+c.Backend))
 	} else {
 		fmt.Fprintf(&out, "remote_addr = %s\n", strconv.Quote(c.Tunnel))
 	}
@@ -201,6 +205,7 @@ type backhaulReadbackSource interface {
 func readBackhaulRuntime(ctx context.Context, v protocol.Resource, dir, unit string, source backhaulReadbackSource, advisory bool, checkAbsence func() error) (Observation, BackhaulRuntimeReading, error) {
 	r := BackhaulRuntimeReading{
 		Role: v.Backhaul.Role, ConfigurationState: "unknown", ProcessState: "unknown",
+		Transport: backhaulEvidenceTransport(v.Backhaul.Transport),
 	}
 	fail := func(stage string, err error) (Observation, BackhaulRuntimeReading, error) {
 		r.Reason = stage
@@ -287,36 +292,38 @@ func readBackhaulRuntime(ctx context.Context, v protocol.Resource, dir, unit str
 	return Observation{Present: true, Exact: ok, Owned: true, Detail: detail}, r, nil
 }
 func (b Backhaul) Claims(v protocol.Resource) []string {
-	if v.Backhaul.Role != "server" {
+	if v.Backhaul == nil {
 		return nil
 	}
-	c := v.Backhaul
-	out := []string{bindClaim("tcp", c.Tunnel), bindClaim("tcp", c.Entry)}
-	if c.UDP {
-		out = append(out, bindClaim("udp", c.Entry))
+	var out []string
+	for _, bind := range v.Backhaul.Bindings() {
+		out = append(out, bindClaim(bind.Network, bind.Endpoint))
 	}
 	return out
 }
+
 func (b Backhaul) preflight(v protocol.Resource) error {
-	// Probe exact local binds before writing any file. Kernel binding also
-	// detects existing wildcard conflicts; a later race is handled by readback.
-	if v.Backhaul.Role != "server" {
-		return nil
-	}
-	c := v.Backhaul
-	for _, endpoint := range []string{c.Tunnel, c.Entry} {
-		l, e := net.Listen("tcp", endpoint)
-		if e != nil {
-			return fmt.Errorf("required TCP bind unavailable: %w", e)
+	// Preserve the existing local bind preflight, now projected from the
+	// actual native transport. Hold all opened sockets until the check
+	// finishes, and never turn a missing remote peer into a prerequisite.
+	var held []interface{ Close() error }
+	defer func() {
+		for _, socket := range held {
+			_ = socket.Close()
 		}
-		defer l.Close()
-	}
-	if c.UDP {
-		l, e := net.ListenPacket("udp", c.Entry)
-		if e != nil {
-			return fmt.Errorf("required UDP bind unavailable: %w", e)
+	}()
+	for _, bind := range v.Backhaul.Bindings() {
+		var socket interface{ Close() error }
+		var err error
+		if bind.Network == "tcp" {
+			socket, err = net.Listen("tcp", bind.Endpoint)
+		} else {
+			socket, err = net.ListenPacket("udp", bind.Endpoint)
 		}
-		l.Close()
+		if err != nil {
+			return fmt.Errorf("required %s bind unavailable: %w", bind.Network, err)
+		}
+		held = append(held, socket)
 	}
 	return nil
 }

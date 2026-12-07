@@ -71,15 +71,16 @@ func TestModeProfilesMatchResourceContract(t *testing.T) {
 			Role: p.Role, Transport: p.Mode, Tunnel: "127.0.0.1:8071", Credential: "test",
 		}}
 		if p.Role == protocol.BackhaulServer {
-			v.Backhaul.Entry, v.Backhaul.Backend, v.Backhaul.UDP = "127.0.0.1:8075", "localhost:8080", true
+			v.Backhaul.Entry, v.Backhaul.Backend = "127.0.0.1:8075", "localhost:8080"
+			v.Backhaul.UDP = p.Mode == protocol.BackhaulTCP
 		}
-		if v.Validate() != nil || p.PayloadDirection != "both_within_session" || p.UDPCondition != "server_udp_enabled" ||
+		if v.Validate() != nil || p.PayloadDirection != "both_within_session" || (p.UDPCondition == "server_udp_enabled") != (p.Mode == protocol.BackhaulTCP) ||
 			(p.Role == protocol.BackhaulServer && p.Initiation != "listen") ||
 			(p.Role == protocol.BackhaulClient && p.Initiation != "dial") {
 			t.Fatalf("incorrect session profile: %+v", p)
 		}
 		for _, field := range []string{"backhaul.entry", "backhaul.backend", "backhaul.udp"} {
-			if _, ok := parameterNamed(p, field); ok != (p.Role == protocol.BackhaulServer) {
+			if _, ok := parameterNamed(p, field); ok != (p.Role == protocol.BackhaulServer && (field != "backhaul.udp" || p.Mode == protocol.BackhaulTCP)) {
 				t.Fatalf("role-specific parameter %s", field)
 			}
 		}

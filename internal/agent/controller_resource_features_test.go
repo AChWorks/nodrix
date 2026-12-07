@@ -414,3 +414,55 @@ func testSTLWireGuardNegotiation(t *testing.T, ctx context.Context, s *controlle
 		}
 	}
 }
+
+func testBackhaulTransportNegotiation(t *testing.T, ctx context.Context, s *controller.Store, n *fixtureNode) {
+	t.Helper()
+	a := &backhaulAddressFixtureEngine{routeFixtureEngine{state: map[string]bool{}}}
+	n.registry["backhaul"] = a
+	n.reopen(t, ctx)
+	v := protocol.Resource{Engine: "backhaul", Instance: "transport-mode", Backhaul: &protocol.Backhaul{
+		Role: protocol.BackhaulServer, Transport: protocol.BackhaulUDP, Tunnel: "127.0.0.1:19000", Entry: "127.0.0.1:19001", Backend: "localhost:19002", Credential: "fixture",
+	}}
+	enqueue := func(id, action string, v protocol.Resource) protocol.Command {
+		t.Helper()
+		c := cmd(id, action, v, 0)
+		c.Node = n.id
+		if err := s.Enqueue(ctx, c, c.Actor); err != nil {
+			t.Fatal(err)
+		}
+		job, err := s.Job(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return job.Command
+	}
+	first := enqueue("backhaul-mode-head", "ensure", v)
+	second := enqueue("backhaul-mode-next", "inspect", v)
+	sibling := enqueue("backhaul-mode-independent", "ensure", n.spec)
+	report := protocol.PollRequest{Version: protocol.Version, Node: n.id, Epoch: "epoch-a", ConfiguredAdapters: []string{"backhaul", "address"}}
+	p, err := s.Poll(ctx, n.id, report)
+	if err != nil || len(p.Commands) != 1 || p.Commands[0].ID != sibling.ID {
+		t.Fatal("old Agent did not defer extended Backhaul mode or blocked sibling", p, err)
+	}
+	for _, c := range []protocol.Command{first, second} {
+		job, err := s.Job(ctx, c.ID)
+		if err != nil || job.State != "queued" || job.Command.Fingerprint() != c.Fingerprint() {
+			t.Fatal("extended job changed", job, err)
+		}
+	}
+	for _, c := range []protocol.Command{first, second, sibling} {
+		if err = n.sync.cycle(ctx); err != nil {
+			t.Fatal(err)
+		}
+		job, err := s.Job(ctx, c.ID)
+		if err != nil || job.State != "verified" || job.Receipt == nil || !job.Receipt.Match(c) || a.count != 1 || n.adapter.count != 1 {
+			t.Fatal("Backhaul negotiated receipt", job, err, a.count, n.adapter.count)
+		}
+	}
+	assertSQLiteVersion(t, n.j.db, journalTyped)
+	n.reopen(t, ctx)
+	if err = n.sync.cycle(ctx); err != nil || a.count != 1 {
+		t.Fatal("reopen replayed or lost native intent", err, a.count)
+	}
+	t.Log("BACKHAUL_TRANSPORT_NEGOTIATION_PASS old Agent deferral, independent sibling, exact extended receipts and durable journal")
+}

@@ -433,16 +433,17 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 	}
 	rows, e := tx.Query(ctx, `SELECT command,cancel_requested FROM jobs WHERE id IN (
  SELECT DISTINCT ON(resource) j.id FROM jobs j WHERE node=$1 AND state IN ('queued','dispatched') AND command->>'action' NOT IN ('path_measure','path_service_measure') AND coalesce(command->>'writer_generation','')=$2 AND (resource NOT LIKE 'probe:%' OR $3) AND (command->>'action'<>'measure' OR resource LIKE 'probe:%' OR $4) AND (command->>'action'<>'repair' OR $5) AND (command->>'action' NOT IN ('route_prepare','route_switch') OR $6) AND (coalesce(command->'route_transition'->>'recovery_sha256','')='' OR $8)
- AND (($9 AND $11=ANY($12::text[]) AND $13=ANY($12::text[]) AND $15=ANY($12::text[]) AND $16=ANY($12::text[]) AND $18=ANY($12::text[])) OR NOT EXISTS (SELECT 1 FROM jobs earlier WHERE earlier.node=j.node AND earlier.resource=j.resource AND earlier.seq<j.seq
+ AND (($9 AND $11=ANY($12::text[]) AND $13=ANY($12::text[]) AND $15=ANY($12::text[]) AND $16=ANY($12::text[]) AND $18=ANY($12::text[]) AND $19=ANY($12::text[])) OR NOT EXISTS (SELECT 1 FROM jobs earlier WHERE earlier.node=j.node AND earlier.resource=j.resource AND earlier.seq<j.seq
    AND earlier.state IN ('queued','dispatched') AND coalesce(earlier.command->>'writer_generation','')=$2
    AND ((NOT $9 AND (earlier.command#>'{resource,route,attachment}' IS NOT NULL OR earlier.command#>'{route_transition,guard,route,attachment}' IS NOT NULL))
      OR (earlier.command#>>'{resource,link,backend}'=$10 AND NOT ($11=ANY($12::text[])))
      OR (earlier.command#>>'{resource,engine}'='frp' AND NOT ($13=ANY($12::text[])))
      OR (earlier.command#>>'{resource,link,backend}'=$14 AND NOT ($15=ANY($12::text[])))
      OR (earlier.command->>'version'=$17 AND NOT ($16=ANY($12::text[])))
- OR (earlier.command->>'version'='3' AND NOT ($18=ANY($12::text[]))))))
+ OR (earlier.command->>'version'='3' AND NOT ($18=ANY($12::text[])))
+ OR (earlier.command#>>'{resource,engine}'='backhaul' AND coalesce(earlier.command#>>'{resource,backhaul,transport}','') NOT IN ('','tcp') AND NOT ($19=ANY($12::text[]))))))
  ORDER BY resource,seq
- ) AND (NOT cancel_requested OR command->>'action'<>'route_switch' OR $7) ORDER BY seq`, node, s.writerGeneration, report.ProbeControl, report.LinkDiagnosis, report.NativeRepair, report.RouteTransition, report.RouteCancellation, report.RouteRecovery, report.TypedRouteAttachment, protocol.STLModeGREFou, protocol.ResourceFeatureGREFou, append([]string{}, report.ResourceFeatures...), protocol.ResourceFeatureFRP, protocol.STLModeWireGuard, protocol.ResourceFeatureSTLWireGuard, protocol.ResourceFeatureFRPRegistration, "2", protocol.ResourceFeatureInstanceLifecycle)
+ ) AND (NOT cancel_requested OR command->>'action'<>'route_switch' OR $7) ORDER BY seq`, node, s.writerGeneration, report.ProbeControl, report.LinkDiagnosis, report.NativeRepair, report.RouteTransition, report.RouteCancellation, report.RouteRecovery, report.TypedRouteAttachment, protocol.STLModeGREFou, protocol.ResourceFeatureGREFou, append([]string{}, report.ResourceFeatures...), protocol.ResourceFeatureFRP, protocol.STLModeWireGuard, protocol.ResourceFeatureSTLWireGuard, protocol.ResourceFeatureFRPRegistration, "2", protocol.ResourceFeatureInstanceLifecycle, protocol.ResourceFeatureBackhaulTransports)
 	if e != nil {
 		return result, diagnostic.Wrap("poll.read_commands", e)
 	}

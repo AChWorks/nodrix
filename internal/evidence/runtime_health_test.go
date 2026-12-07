@@ -143,3 +143,30 @@ func TestReceiptFreshnessNeverSourceAge(t *testing.T) {
 		t.Fatal("missing policy")
 	}
 }
+
+func TestBackhaulUDPTransportRuntime(t *testing.T) {
+	fence, pid := int64(2), 123
+	ok := engine.ListenerEvidence{State: "verified", OwnedMatch: true}
+	r := engine.BackhaulRuntimeReading{Role: protocol.BackhaulServer, Transport: protocol.BackhaulUDP, ConfigurationState: "verified", ProcessState: "verified", MainPID: &pid, UnitActiveState: "active",
+		Listeners: &engine.BackhaulListenerEvidence{Complete: true, Control: ok, TunnelUDP: &ok, EntryTCP: engine.ListenerEvidence{State: "not_applicable"}, EntryUDP: ok}}
+	s := ManagedBackhaulEvidence{Node: "node-a", Epoch: "epoch-a", Resource: "backhaul:service", Fence: &fence, SpecSHA256: protocol.Digest([]byte("udp")), StartedAt: time.Unix(100, 0), ObservedAt: time.Unix(101, 0), Reading: &r, PeerState: "unmeasured", ServiceState: "unmeasured"}
+	e := RuntimeExpectation{Node: s.Node, Epoch: s.Epoch, Resource: s.Resource, Fence: fence, SpecSHA256: s.SpecSHA256, BackhaulRole: r.Role, BackhaulTransport: r.Transport}
+	check := func(want string) {
+		t.Helper()
+		got, err := AssessBackhaulLocalRuntime(s, e)
+		if err != nil || got.State != want || got.PeerState != "unmeasured" || got.ServiceState != "unmeasured" {
+			t.Fatalf("want %s got %+v %v", want, got, err)
+		}
+	}
+	check("local_ready")
+	r.Listeners.TunnelUDP = nil
+	check("unknown")
+	r.Listeners.TunnelUDP = &engine.ListenerEvidence{State: "absent"}
+	check("local_not_ready")
+	r.Listeners.TunnelUDP = &ok
+	r.Listeners.EntryTCP = ok
+	check("unknown")
+	r.Listeners.EntryTCP = engine.ListenerEvidence{State: "not_applicable"}
+	r.Transport = ""
+	check("unknown")
+}

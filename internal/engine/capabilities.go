@@ -133,25 +133,38 @@ func stlProfiles() []ModeProfile {
 }
 
 func backhaulProfiles() []ModeProfile {
-	out := make([]ModeProfile, 0, 2)
-	for _, role := range []string{protocol.BackhaulServer, protocol.BackhaulClient} {
-		p := ModeProfile{Mode: protocol.BackhaulTCP, Layer: "l4", PayloadDirection: "both_within_session", Role: role, AddressFamily: "endpoint_dependent", Control: "tcp_session", Payload: []string{"tcp", "udp"}, UDPCondition: "server_udp_enabled", Security: "configured_token_plain_tcp", Parameters: []Parameter{
-			configParameter("backhaul.tunnel", "endpoint", "instance"),
-			configParameter("backhaul.credential", "local_credential_reference", "instance"),
-		}}
-		if role == protocol.BackhaulServer {
-			p.Initiation = "listen"
-			udp := configParameter("backhaul.udp", "boolean", "instance")
-			udp.Optional = true
-			p.Parameters = append(p.Parameters,
-				configParameter("backhaul.entry", "bind_endpoint", "instance"),
-				configParameter("backhaul.backend", "dial_endpoint", "instance"), udp)
-			p.Parameters[0].Type = "bind_endpoint"
-		} else {
-			p.Initiation = "dial"
-			p.Parameters[0].Type = "dial_endpoint"
+	var out []ModeProfile
+	for _, mode := range protocol.NativeBackhaulTransports() {
+		native, _ := protocol.BackhaulProfile(mode)
+		for _, role := range []string{protocol.BackhaulServer, protocol.BackhaulClient} {
+			p := ModeProfile{Mode: mode, Layer: "l4", PayloadDirection: "both_within_session", Role: role, AddressFamily: "endpoint_dependent", Control: native.Control, Security: native.Security, Parameters: []Parameter{
+				configParameter("backhaul.tunnel", "endpoint", "instance"),
+				configParameter("backhaul.credential", "local_credential_reference", "instance"),
+			}}
+			if native.EntryTCP {
+				p.Payload = append(p.Payload, "tcp")
+			}
+			if native.EntryUDP || native.AcceptUDP {
+				p.Payload = append(p.Payload, "udp")
+			}
+			if native.AcceptUDP {
+				p.UDPCondition = "server_udp_enabled"
+			}
+			if role == protocol.BackhaulServer {
+				p.Initiation = "listen"
+				p.Parameters = append(p.Parameters, configParameter("backhaul.entry", "bind_endpoint", "instance"), configParameter("backhaul.backend", "dial_endpoint", "instance"))
+				if native.AcceptUDP {
+					udp := configParameter("backhaul.udp", "boolean", "instance")
+					udp.Optional = true
+					p.Parameters = append(p.Parameters, udp)
+				}
+				p.Parameters[0].Type = "bind_endpoint"
+			} else {
+				p.Initiation = "dial"
+				p.Parameters[0].Type = "dial_endpoint"
+			}
+			out = append(out, p)
 		}
-		out = append(out, p)
 	}
 	return out
 }

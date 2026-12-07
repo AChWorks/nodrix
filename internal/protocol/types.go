@@ -186,33 +186,7 @@ func (r Resource) Validate() error {
 		if r.Backhaul == nil || r.Link != nil || r.Route != nil || r.Address != nil {
 			return errors.New("Backhaul payload required")
 		}
-		b := r.Backhaul
-		if b.Transport != BackhaulTCP {
-			return errors.New("initial Backhaul adapter has qualified TCP configuration only")
-		}
-		if !ValidID(b.Credential) {
-			return errors.New("invalid local credential reference")
-		}
-		switch b.Role {
-		case BackhaulServer:
-			tunnel, err := ParseBindEndpoint(b.Tunnel)
-			entry, entryErr := ParseBindEndpoint(b.Entry)
-			if err != nil || entryErr != nil || !dialEndpoint(b.Backend) {
-				return errors.New("server requires numeric local binds and a valid backend host:port")
-			}
-			if BindEndpointsOverlap(tunnel, entry) {
-				return errors.New("Backhaul TCP control and entry binds overlap")
-			}
-		case BackhaulClient:
-			if !dialEndpoint(b.Tunnel) {
-				return errors.New("client tunnel requires a valid remote host:port")
-			}
-			if b.Entry != "" || b.Backend != "" || b.UDP {
-				return errors.New("server-only fields on client")
-			}
-		default:
-			return errors.New("invalid Backhaul role")
-		}
+		return r.Backhaul.Validate()
 	case "address":
 		if r.Address == nil || r.Link != nil || r.Backhaul != nil || r.Route != nil {
 			return errors.New("logical address payload required")

@@ -167,3 +167,29 @@ func TestBackhaulSharedRuntimeReadback(t *testing.T) {
 		t.Fatal("advisory mode admitted through effect readback")
 	}
 }
+
+func TestBackhaulUDPTransportSocketProjection(t *testing.T) {
+	v := backhaulRuntimeSpec()
+	v.Backhaul.Transport, v.Backhaul.UDP = protocol.BackhaulUDP, false
+	control := "tcp LISTEN 0 8 127.0.0.1:19000 0.0.0.0:* users:((\"backhaul\",pid=123,fd=3))\n"
+	tunnel := "udp UNCONN 0 0 127.0.0.1:19000 0.0.0.0:* users:((\"backhaul\",pid=123,fd=4))\n"
+	entry := "udp UNCONN 0 0 127.0.0.1:19001 0.0.0.0:* users:((\"backhaul\",pid=123,fd=5))\n"
+	for _, tc := range []struct {
+		raw           string
+		exact         bool
+		tunnel, entry string
+	}{
+		{control, true, "absent", "absent"},
+		{control + tunnel + entry, true, "verified", "verified"},
+		{control + tunnel + "udp UNCONN 0 0 127.0.0.1:19001 0.0.0.0:* users:((\"other\",pid=456,fd=4))\n", false, "verified", "conflict"},
+	} {
+		got, exact, _ := readBackhaulListeners(tc.raw, v, 123)
+		if exact != tc.exact || got.TunnelUDP == nil || got.TunnelUDP.State != tc.tunnel || got.EntryTCP.State != "not_applicable" || got.EntryUDP.State != tc.entry {
+			t.Fatalf("transport-specific readback: %+v exact=%t", got, exact)
+		}
+	}
+	want := []string{"tcp:127.0.0.1:19000", "udp:127.0.0.1:19000", "udp:127.0.0.1:19001"}
+	if got := (Backhaul{}).Claims(v); !reflect.DeepEqual(got, want) {
+		t.Fatalf("incorrect native claims %v", got)
+	}
+}

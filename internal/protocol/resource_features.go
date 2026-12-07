@@ -10,7 +10,7 @@ const ResourceFeatureGREFou = "stl_gre_fou"
 // The codec features are independent of installed adapter readiness or
 // authorization. Advertise only understood shapes; echo the intersection.
 func ResourceFeatures() []string {
-	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle}
+	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle, ResourceFeatureBackhaulTransports}
 }
 
 func SharedResourceFeatures(peer []string) []string {
@@ -26,6 +26,9 @@ func SharedResourceFeatures(peer []string) []string {
 func (r Resource) RequiredResourceFeature() string {
 	if r.Engine == "frp" || r.Engine == "probe" && r.Probe != nil && r.Probe.Spec.UsesFRPDependencies() {
 		return ResourceFeatureFRP
+	}
+	if r.Engine == "backhaul" && r.Backhaul != nil {
+		return BackhaulTransportFeature(r.Backhaul.Transport)
 	}
 	if r.Engine == "stl" && r.Link != nil {
 		return STLResourceFeature(r.Link.Backend)

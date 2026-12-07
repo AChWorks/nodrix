@@ -422,6 +422,9 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 	t.Run("wireguard_resource_negotiation", func(t *testing.T) {
 		testSTLWireGuardNegotiation(t, ctx, s, newNode("wg-node", "192.0.2.87", 31, true))
 	})
+	t.Run("backhaul_transport_negotiation", func(t *testing.T) {
+		testBackhaulTransportNegotiation(t, ctx, s, newNode("backhaul-mode-node", "192.0.2.91", 145, true))
+	})
 	t.Run("frp_resource_negotiation", func(t *testing.T) {
 		testFRPNegotiation(t, ctx, s, newNode("frp-node", "192.0.2.86", 30, true), serverCert, caDER)
 	})

@@ -165,6 +165,13 @@ func (i BackhaulServiceIntent) AssessPairedService(c *PairedServiceCapture) (Ser
 	if len(c.BackendLog) > 0 {
 		out.BackendReportSHA256 = protocol.Digest(c.BackendLog)
 	}
+	// This capture codec proves TCP receiver streams, not a datagram
+	// service. UDP support is qualified by its own native payload fixture.
+	profile, _ := protocol.BackhaulProfile(i.Server.Resource.Backhaul.Transport)
+	if !profile.EntryTCP {
+		out.Reason = "workload_transport_unqualified"
+		return out, nil
+	}
 	entry, err := protocol.ParseBindEndpoint(i.Server.Resource.Backhaul.Entry)
 	if err != nil {
 		return out, err

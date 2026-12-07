@@ -104,6 +104,7 @@ func ObservationCompatibility(raw json.RawMessage) (typedRoute bool, resourceFea
 			Attachment *AttachmentRef `json:"attachment"`
 		} `json:"route"`
 		Reading struct {
+			Transport    string          `json:"transport"`
 			Registration json.RawMessage `json:"registration"`
 		} `json:"reading"`
 	}
@@ -128,6 +129,8 @@ func ObservationCompatibility(raw json.RawMessage) (typedRoute bool, resourceFea
 		}
 	case TelemetrySTL:
 		resourceFeature = STLResourceFeature(v.Backend)
+	case TelemetryBackhaul:
+		resourceFeature = BackhaulTransportFeature(v.Reading.Transport)
 	}
 	return
 }
