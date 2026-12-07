@@ -5,19 +5,25 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"github.com/AChWorks/nodrix/internal/artifact"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/artifact"
+	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/deployment"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
-// Local composition using the exact selected stage and native CLI
-// contract. No SSH, HTTP action, host unit, guest or OS authority.
+// Local composition using the exact selected stage, private HTTP
+// read/validation and native CLI contracts. No SSH connections,
+// database writes, real host units, guest changes or added authority.
 func TestGeneratedOnboardingProfileIdentity(t *testing.T) {
 	qualifyGeneratedOnboardingProfile(t, "", artifact.Identity{})
 }
@@ -64,11 +70,11 @@ func qualifyGeneratedOnboardingProfile(t *testing.T, binary string, binaryIdenti
 			}
 			profileFile := filepath.Join(profiles, "fixture.json")
 			f.writeJSON(profileFile, profile)
-			controller, err := loadControllerRuntime(f.controller)
+			runtime, err := loadControllerRuntime(f.controller)
 			if err != nil {
 				t.Fatal(err)
 			}
-			g := backupGenerationFor(controller.config, controller.material)
+			g := backupGenerationFor(runtime.config, runtime.material)
 			r, err := resolveOnboardingProfile(profiles, "fixture", g)
 			if err != nil {
 				t.Fatal(err)
@@ -78,8 +84,83 @@ func qualifyGeneratedOnboardingProfile(t *testing.T, binary string, binaryIdenti
 			}
 			now := time.Now().UTC()
 			peer := deployment.SSHPeer{Address: "127.0.0.1:22", User: "fixture", HostKeySHA256: "SHA256:" + base64.RawStdEncoding.EncodeToString(make([]byte, 32))}
-			in := onboardingProfileInput{Operation: "fixture-install", Node: "selected-node", Target: peer, RegistrationExpiresAt: now.Add(10 * time.Minute).Format(time.RFC3339), UseIssuer: dedicated, CertificateNotAfter: now.Add(20 * time.Minute).Format(time.RFC3339)}
-			panel := panel{cfg: panelTestConfig(t, t.TempDir())}
+			cfg := panelTestConfig(t, t.TempDir())
+			cfg.SSHOnboardingProfiles, cfg.SSHOnboardingCatalog = profiles, catalog
+			// Read-only catalog and pre-publication validation use the real
+			// HTTP handler. The unused Store is deliberately not connected:
+			// no database or valid remote-effecting action is exercised here.
+			manager := &backupManager{store: &controller.Store{}, current: g}
+			web := openPanelTestClient(t, ctx, cfg, manager, "")
+			web.login()
+			const catalogRoute = "/node-onboarding/bundles"
+			rawForm := web.get(catalogRoute+"?lang=en", http.StatusOK)
+			operation := regexp.MustCompile("name=\"operation\" value=\"([^\"]+)\"").FindSubmatch(rawForm)
+			if len(operation) != 2 {
+				t.Fatal("missing generated profile form operation")
+			}
+			requirePanelText(t, rawForm, "value=\"fixture:"+r.Revision+"\"")
+			requirePanelText(t, web.get(catalogRoute+"?lang=fa", http.StatusOK), "lang=\"fa\" dir=\"rtl\"")
+			mode := "manual"
+			if dedicated {
+				mode = "dedicated"
+			}
+			fields := url.Values{
+				"operation": {string(operation[1])}, "profile": {"fixture:" + r.Revision},
+				"node": {"selected-node"}, "target_address": {peer.Address}, "target_user": {peer.User}, "target_host_key": {peer.HostKeySHA256},
+				"jump_enabled": {"no"}, "issuer_mode": {mode}, "confirm": {"yes"},
+				"registration_expiry": {now.Add(10 * time.Minute).Format("2006-01-02T15:04")},
+				"certificate_expiry":  {now.Add(20 * time.Minute).Format("2006-01-02T15:04:05")},
+			}
+			f.absent(catalog, identity, native.input.Store, native.fragment)
+			// Exercise the actual browser-form parser and UTC conversion;
+			// the valid selected input is handed to the existing local
+			// compiler below, not submitted to a live Controller.
+			request, err := http.NewRequest(http.MethodPost, catalogRoute, strings.NewReader(fields.Encode()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			if err = request.ParseForm(); err != nil {
+				t.Fatal(err)
+			}
+			form := onboardingCreateForm(request)
+			regExpiry, err := onboardingUTC(form.RegistrationExpiry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			certExpiry, err := onboardingUTC(form.CertificateExpiry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			in := onboardingProfileInput{Operation: "install-" + form.Operation, Node: form.Node, Target: form.Target, RegistrationExpiresAt: regExpiry, UseIssuer: form.IssuerMode == "dedicated", CertificateNotAfter: certExpiry}
+			if in.Node != "selected-node" || in.Target != peer || in.UseIssuer != dedicated || form.JumpEnabled != "no" || form.Profile != "fixture:"+r.Revision || regExpiry != now.Add(10*time.Minute).Truncate(time.Minute).Format(time.RFC3339) || certExpiry != now.Add(20*time.Minute).Truncate(time.Second).Format(time.RFC3339) {
+				t.Fatal("browser profile input or UTC binding differs")
+			}
+			// Reject before Store access: independently selected profile
+			// revision is stale. A GET/invalid POST must publish nothing.
+			originalUnit, err := os.ReadFile(native.unitSource)
+			if err != nil {
+				t.Fatal(err)
+			}
+			native.write(native.unitSource, append(bytes.Clone(originalUnit), '\n'), 0600)
+			updated, err := resolveOnboardingProfile(profiles, "fixture", g)
+			if err != nil || updated.Revision == r.Revision {
+				t.Fatal("profile revision did not follow changed source", err)
+			}
+			stale := url.Values{}
+			for k, v := range fields {
+				stale[k] = append([]string(nil), v...)
+			}
+			rejected, _ := web.post(catalogRoute, stale, http.StatusUnprocessableEntity)
+			requirePanelText(t, rejected, "fixture:"+updated.Revision)
+			f.absent(catalog, identity, native.input.Store, native.fragment,
+				filepath.Join(cfg.State, "onboarding-auto-"+form.Operation))
+			native.write(native.unitSource, originalUnit, 0600)
+			restored, err := resolveOnboardingProfile(profiles, "fixture", g)
+			if err != nil || restored.Revision != r.Revision {
+				t.Fatal("exact restored profile revision differs", err)
+			}
+			panel := panel{cfg: cfg, backup: manager}
 			lock, err := panel.lockOnboardingRecord("fixture")
 			if err != nil {
 				t.Fatal(err)
@@ -105,6 +186,25 @@ func qualifyGeneratedOnboardingProfile(t *testing.T, binary string, binaryIdenti
 				t.Fatal(err)
 			}
 			f.absent(identity, selected.RemoteStage.Directory, native.input.Store, native.fragment)
+			// Read the actual catalog and detail after local publication;
+			// no registration exists, so no Store query is made.
+			route := onboardingURL("fixture")
+			requirePanelText(t, web.get(catalogRoute, http.StatusOK), route)
+			requirePanelText(t, web.get(route+"?lang=en", http.StatusOK), panelText("en", "onboarding_new"))
+			checkIdentityView := func(phase string, preview, prepare, finalize, response bool, csr string) {
+				t.Helper()
+				v := &panelOnboardingView{}
+				// Reopen from durable files rather than passing the
+				// in-memory receipt to the view under test.
+				if _, record, e := panel.fillOnboardingDetail(ctx, v, panelSession{}, "fixture"); e != nil || record.Phase != phase {
+					t.Fatalf("local generated view %s: %v", phase, e)
+				}
+				if !v.Ready || !v.GeneratedIdentity || v.CanPreview != preview || v.CanIdentityPrepare != prepare || v.CanIdentityFinalize != finalize || v.IdentityResponseSelected != response || v.CanPrepare || v.CanSubmit || v.CanObserve || v.CanRetry || v.IdentityCSR != csr {
+					t.Fatalf("unexpected generated view capabilities for %s", phase)
+				}
+				requirePanelText(t, web.get(route+"?lang=fa", http.StatusOK), panelText("fa", phase))
+			}
+			checkIdentityView("onboarding_new", false, true, false, false, "")
 			// Copy only the explicitly selected public fixture files locally
 			// to model a verified stage without contacting a remote host.
 			if _, err = deployment.Stage(ctx, selected.RemoteStage.Directory, selected.RemoteStage.Selection, sources); err != nil {
@@ -144,6 +244,15 @@ func qualifyGeneratedOnboardingProfile(t *testing.T, binary string, binaryIdenti
 			if _, _, err = o.identityRequest(changed); err == nil {
 				t.Fatal("changed request accepted")
 			}
+			requested := panelOnboardingRecord{Manifest: manifest, Phase: "onboarding_identity_requested", Identity: &panelOnboardingIdentityRecord{Request: &req}}
+			if err = saveOnboardingRecord(lock, &requested); err != nil {
+				t.Fatal(err)
+			}
+			csr := ""
+			if !dedicated {
+				csr = req.Request.CSR
+			}
+			checkIdentityView("onboarding_identity_requested", false, false, true, false, csr)
 			var cert []byte
 			if dedicated {
 				cert, err = o.issueIdentity(ctx, g, lock.Name(), req)
@@ -180,6 +289,7 @@ func qualifyGeneratedOnboardingProfile(t *testing.T, binary string, binaryIdenti
 			if err != nil || o.bindIdentityRecord(retained) != nil {
 				t.Fatal("public intent not recoverable", err)
 			}
+			checkIdentityView("onboarding_identity_finalizing", false, false, true, true, csr)
 			responseDir := filepath.Join(lock.Name(), "identity-response")
 			response, err := o.stageIdentityResponse(ctx, responseDir, req, string(cert))
 			if err != nil {
@@ -224,6 +334,13 @@ func qualifyGeneratedOnboardingProfile(t *testing.T, binary string, binaryIdenti
 			if err = recovered.bindIdentityRecord(retained); err != nil {
 				t.Fatal(err)
 			}
+			// Finalized readback requires a real registration Store for the
+			// full page; test its local identity projection independently.
+			v := &panelOnboardingView{}
+			panel.fillOnboardingIdentity(v, recovered, retained)
+			if !v.GeneratedIdentity || !v.CanPreview || v.CanIdentityPrepare || v.CanIdentityFinalize || !v.IdentityResponseSelected || v.IdentityRequestSHA256 != req.RequestSHA256 || v.IdentityCSR != "" {
+				t.Fatal("finalized local identity view did not allow native preview")
+			}
 			reg, err := prepareLocalEnrollment(ctx, recovered.enroll)
 			if err != nil || reg != result.Registration || recovered.validateRegistration(reg) != nil {
 				t.Fatal("ordinary enrollment contract", err)
@@ -236,6 +353,17 @@ func qualifyGeneratedOnboardingProfile(t *testing.T, binary string, binaryIdenti
 			badRecord.Registration = &reg
 			if recovered.bindIdentityRecord(badRecord) == nil {
 				t.Fatal("different durable registration accepted")
+			}
+			// A mismatched final receipt must not enable a fresh local
+			// view, even if its outer manifest/revision remains valid.
+			if err = saveOnboardingRecord(lock, &badRecord); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err = panel.fillOnboardingDetail(ctx, &panelOnboardingView{}, panelSession{}, "fixture"); err == nil {
+				t.Fatal("mismatched finalized record accepted by view")
+			}
+			if err = saveOnboardingRecord(lock, &retained); err != nil {
+				t.Fatal(err)
 			}
 			// Exact generated config and receipt are accepted by the ordinary
 			// enrollment consumer. TLS handshakes are tested by the existing
@@ -266,13 +394,8 @@ func qualifyGeneratedOnboardingProfile(t *testing.T, binary string, binaryIdenti
 			if err != nil || bytes.Contains(raw, join) || bytes.Contains(raw, []byte("PRIVATE KEY")) {
 				t.Fatal("private identity entered receipt", err)
 			}
-			// Changing referenced profile content invalidates the old
-			// browser selection without overwriting its retained stage.
-			f.write(native.unitSource, append(native.rawUnit, '\n'))
-			after, err := resolveOnboardingProfile(profiles, "fixture", g)
-			if err != nil || after.Revision == r.Revision {
-				t.Fatal("profile source revision unchanged", err)
-			}
+			// The exact published selection remains immutable independently
+			// of later profile edits.
 			changedSelection := got
 			changedSelection.Node = "other"
 			if publishOnboardingSelection(ctx, catalog, "fixture", changedSelection, sources, io.Discard) == nil {
@@ -298,6 +421,7 @@ func qualifyGeneratedOnboardingProfile(t *testing.T, binary string, binaryIdenti
 			if err != nil || replay.Worker == nil || prepared.Worker == nil || *replay.Worker != *prepared.Worker {
 				t.Fatal("generated native replay", err)
 			}
+			t.Log("LOCAL_GENERATED_PROFILE_CONTRACT_PASS catalog/read-only HTTP and stale rejection, UTC input, durable identity views and local preparation; no SSH/DB/installed activation")
 		})
 	}
 }

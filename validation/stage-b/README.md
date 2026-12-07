@@ -1611,11 +1611,19 @@ authenticated owner HTTP forms, EN/FA rendering, saved and operation-only
 SSH selection, first exact SFTP transfer, read-only preview, preparation,
 stale manifest/revision and phase refusal, ordinary registration and
 retained-worker submission, and explicit unconfirmed observation without
-claiming activation. The generated-profile-specific test covers profile
-creation, node-local identity and dedicated test issuer, public response
-transfer and native preview/preparation through the same private
-transport. Check exact terminal markers and authoritative R1 evidence:
-the presence of a test or a default opt-in skip is not a pass. The private
+claiming activation. The separate generated-profile local contract tests
+(TestGeneratedOnboardingProfileIdentity and TestGeneratedOnboardingCandidateCLI)
+exercise real private HTTP catalog and detail reads, stale profile form
+refusal after a referenced file changes, the production form parser and UTC
+conversion, exact local profile compilation/publication, dedicated and
+external synthetic issuers, durable identity-view binding and native
+preview/preparation. The candidate CLI variant uses an explicitly selected
+verified executable. They do not submit a valid profile creation through a
+live database-backed Controller, establish SSH, or activate a service.
+Reuse these local results together with the separately qualified
+prepared-bundle SSH path; do not claim a single generated-profile Web/SSH
+journey has been observed. Check exact terminal markers and authoritative
+R1 evidence: a default opt-in skip is not a pass. The private
 fixture is not proof of installed systemd scheduling, actual installed
 operator elevation, public provider behavior or installed Agent activation.
 
