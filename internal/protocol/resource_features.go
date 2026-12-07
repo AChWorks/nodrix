@@ -28,7 +28,10 @@ func (r Resource) RequiredResourceFeature() string {
 		return ResourceFeatureFRP
 	}
 	if r.Engine == "backhaul" && r.Backhaul != nil {
-		return BackhaulTransportFeature(r.Backhaul.Transport)
+		if r.Backhaul.UsesNativeConfig() {
+			return ResourceFeatureBackhaulTransports
+		}
+		return ""
 	}
 	if r.Engine == "stl" && r.Link != nil {
 		return STLResourceFeature(r.Link.Backend)
@@ -63,7 +66,14 @@ func (c Command) RequiredResourceFeature() string {
 // v1 operation, even after an actual Controller rollback.
 const CommandFRPRegistrationVersion = 2
 
+// An earlier decoder cannot execute a native Backhaul configuration with
+// its mapping/options fields silently dropped, even during lifecycle actions.
+const CommandNativeBackhaulVersion = 4
+
 func (c Command) WireVersion() int {
+	if c.Resource.Backhaul != nil && c.Resource.Backhaul.UsesNativeConfig() {
+		return CommandNativeBackhaulVersion
+	}
 	if c.InstanceLifecycle != nil || c.IsInstanceLifecycleMutation() {
 		return CommandInstanceLifecycleVersion
 	}

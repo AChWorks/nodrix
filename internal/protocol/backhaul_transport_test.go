@@ -17,10 +17,15 @@ func TestBackhaulTransportBindingsAndWire(t *testing.T) {
 		{BackhaulTCPMux, false, []string{"control:tcp", "entry_tcp:tcp"}},
 		{BackhaulWS, false, []string{"control:tcp", "entry_tcp:tcp"}},
 		{BackhaulWSMux, false, []string{"control:tcp", "entry_tcp:tcp"}},
+		{BackhaulWSS, false, []string{"control:tcp", "entry_tcp:tcp"}},
+		{BackhaulWSSMux, false, []string{"control:tcp", "entry_tcp:tcp"}},
 		{BackhaulUDP, false, []string{"control:tcp", "tunnel_udp:udp", "entry_udp:udp"}},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			b := Backhaul{Role: BackhaulServer, Transport: tc.mode, Tunnel: "127.0.0.1:10000", Entry: "127.0.0.1:10001", Backend: "localhost:10002", Credential: "fixture", UDP: tc.udp}
+			if native, _ := BackhaulProfile(tc.mode); native.TLS {
+				b.TLS = &BackhaulTLS{Certificate: "cert", Key: "key"}
+			}
 			r := Resource{Engine: "backhaul", Instance: "instance", Backhaul: &b}
 			var got []string
 			for _, bind := range b.Bindings() {
@@ -30,6 +35,7 @@ func TestBackhaulTransportBindingsAndWire(t *testing.T) {
 				t.Fatalf("incorrect native binds: %v %v", got, r.Validate())
 			}
 			c := Command{Version: Version, ID: "op", Node: "node", Epoch: "epoch", Actor: "local-uid:0", Action: "ensure", Resource: r}
+			c.Version = c.WireVersion()
 			if c.Validate() != nil || !c.ResourceFeatureSupported(ResourceFeatures()) {
 				t.Fatal("implemented shape unavailable", c.Validate())
 			}
@@ -51,7 +57,7 @@ func TestBackhaulTransportBindingsAndWire(t *testing.T) {
 			if b.Validate() == nil {
 				t.Fatal("overlapping native same-protocol sockets admitted")
 			}
-			b.Role, b.Entry, b.Backend, b.UDP = BackhaulClient, "", "", false
+			b.Role, b.Entry, b.Backend, b.UDP, b.TLS = BackhaulClient, "", "", false, nil
 			if b.Validate() != nil || len(b.Bindings()) != 0 {
 				t.Fatal("client inherited server bind claims")
 			}
@@ -62,7 +68,7 @@ func TestBackhaulTransportTelemetryMarker(t *testing.T) {
 	for _, mode := range NativeBackhaulTransports() {
 		raw, _ := json.Marshal(map[string]any{"resource": "backhaul:instance", "reading": map[string]string{"transport": mode}})
 		_, feature := ObservationCompatibility(raw)
-		if feature != BackhaulTransportFeature(mode) {
+		if feature != BackhaulTelemetryFeature(mode) {
 			t.Fatal(mode, feature)
 		}
 	}

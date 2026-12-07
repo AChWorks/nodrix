@@ -73,6 +73,9 @@ func TestModeProfilesMatchResourceContract(t *testing.T) {
 		if p.Role == protocol.BackhaulServer {
 			v.Backhaul.Entry, v.Backhaul.Backend = "127.0.0.1:8075", "localhost:8080"
 			v.Backhaul.UDP = p.Mode == protocol.BackhaulTCP
+			if native, _ := protocol.BackhaulProfile(p.Mode); native.TLS {
+				v.Backhaul.TLS = &protocol.BackhaulTLS{Certificate: "cert", Key: "key"}
+			}
 		}
 		if v.Validate() != nil || p.PayloadDirection != "both_within_session" || (p.UDPCondition == "server_udp_enabled") != (p.Mode == protocol.BackhaulTCP) ||
 			(p.Role == protocol.BackhaulServer && p.Initiation != "listen") ||

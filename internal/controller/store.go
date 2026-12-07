@@ -36,6 +36,7 @@ type Store struct {
 	writerGeneration        string
 	sourceClock             *sourceClock
 	instanceLifecycleSchema atomic.Bool
+	nativeBackhaulSchema    atomic.Bool
 }
 
 func Open(ctx context.Context, dsn, epoch string) (*Store, error) {
@@ -85,7 +86,7 @@ func OpenWithWriterKey(ctx context.Context, dsn, epoch, key string) (*Store, err
 // SupportsControllerSchema is the runtime and writer preparation capability,
 // not an archive-format or native data-only restore restriction.
 func SupportsControllerSchema(version int) bool {
-	return version >= 1 && version <= 4
+	return version >= 1 && version <= 6
 }
 
 func (s *Store) Close() {
@@ -161,6 +162,7 @@ func (s *Store) migrate(ctx context.Context, key string) error {
 	}
 	s.writerGeneration = generation
 	s.instanceLifecycleSchema.Store(version >= 3)
+	s.nativeBackhaulSchema.Store(version >= 5)
 	return nil
 }
 func registrationIdentity(r protocol.NodeRegistration) (time.Time, error) {
@@ -310,7 +312,11 @@ func (s *Store) Enqueue(ctx context.Context, c protocol.Command, actor string) e
 		return diagnostic.Wrap("enqueue.begin", e)
 	}
 	defer tx.Rollback(ctx)
-	if c.InstanceLifecycle != nil {
+	if c.Version == protocol.CommandNativeBackhaulVersion {
+		if e = s.requireNativeBackhaulSchema(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.InstanceLifecycle != nil {
 		if e = s.requireInstanceLifecycleSchema(ctx, tx); e != nil {
 			return e
 		}
@@ -322,8 +328,8 @@ func (s *Store) Enqueue(ctx context.Context, c protocol.Command, actor string) e
 		return e
 	}
 	e = tx.Commit(ctx)
-	if e == nil && c.InstanceLifecycle != nil {
-		s.instanceLifecycleSchema.Store(true)
+	if e == nil {
+		s.recordCommandSchema(c)
 	}
 	return diagnostic.Wrap("enqueue.commit", e)
 }
@@ -441,7 +447,7 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
      OR (earlier.command#>>'{resource,link,backend}'=$14 AND NOT ($15=ANY($12::text[])))
      OR (earlier.command->>'version'=$17 AND NOT ($16=ANY($12::text[])))
  OR (earlier.command->>'version'='3' AND NOT ($18=ANY($12::text[])))
- OR (earlier.command#>>'{resource,engine}'='backhaul' AND coalesce(earlier.command#>>'{resource,backhaul,transport}','') NOT IN ('','tcp') AND NOT ($19=ANY($12::text[]))))))
+ OR (earlier.command->>'version'='4' AND (NOT ($19=ANY($12::text[])) OR (earlier.command#>'{instance_lifecycle}' IS NOT NULL AND NOT ($18=ANY($12::text[]))))))))
  ORDER BY resource,seq
  ) AND (NOT cancel_requested OR command->>'action'<>'route_switch' OR $7) ORDER BY seq`, node, s.writerGeneration, report.ProbeControl, report.LinkDiagnosis, report.NativeRepair, report.RouteTransition, report.RouteCancellation, report.RouteRecovery, report.TypedRouteAttachment, protocol.STLModeGREFou, protocol.ResourceFeatureGREFou, append([]string{}, report.ResourceFeatures...), protocol.ResourceFeatureFRP, protocol.STLModeWireGuard, protocol.ResourceFeatureSTLWireGuard, protocol.ResourceFeatureFRPRegistration, "2", protocol.ResourceFeatureInstanceLifecycle, protocol.ResourceFeatureBackhaulTransports)
 	if e != nil {
@@ -636,7 +642,11 @@ func (s *Store) AcceptLocal(ctx context.Context, node string, v protocol.LocalEv
 		return diagnostic.Wrap("local_evidence.begin", e)
 	}
 	defer tx.Rollback(ctx)
-	if c.InstanceLifecycle != nil {
+	if c.Version == protocol.CommandNativeBackhaulVersion {
+		if e = s.requireNativeBackhaulSchema(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.InstanceLifecycle != nil {
 		if e = s.requireInstanceLifecycleSchema(ctx, tx); e != nil {
 			return e
 		}
@@ -653,8 +663,8 @@ func (s *Store) AcceptLocal(ctx context.Context, node string, v protocol.LocalEv
 		}
 		if priorR.Equal(r) {
 			e = tx.Commit(ctx)
-			if e == nil && c.InstanceLifecycle != nil {
-				s.instanceLifecycleSchema.Store(true)
+			if e == nil {
+				s.recordCommandSchema(c)
 			}
 			return diagnostic.Wrap("local_evidence.commit", e)
 		}
@@ -687,8 +697,8 @@ func (s *Store) AcceptLocal(ctx context.Context, node string, v protocol.LocalEv
 		}
 	}
 	e = tx.Commit(ctx)
-	if e == nil && c.InstanceLifecycle != nil {
-		s.instanceLifecycleSchema.Store(true)
+	if e == nil {
+		s.recordCommandSchema(c)
 	}
 	return diagnostic.Wrap("local_evidence.commit", e)
 }
@@ -756,3 +766,13 @@ func (s *Store) Authority(ctx context.Context, node, resource string) (map[strin
 	return out, nil
 }
 func (s *Store) String() string { return fmt.Sprintf("controller %s", s.epoch) }
+
+// Only a committed admission changes the cached durable reader capability.
+func (s *Store) recordCommandSchema(c protocol.Command) {
+	if c.Version == protocol.CommandNativeBackhaulVersion {
+		s.nativeBackhaulSchema.Store(true)
+		s.instanceLifecycleSchema.Store(true)
+	} else if c.InstanceLifecycle != nil {
+		s.instanceLifecycleSchema.Store(true)
+	}
+}

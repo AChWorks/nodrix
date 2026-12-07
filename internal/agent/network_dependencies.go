@@ -24,8 +24,8 @@ func localAddressUses(v protocol.Resource) []string {
 		return []string{v.Link.UnderlayLocal}
 	case v.Backhaul != nil && v.Backhaul.Role == "server":
 		var out []string
-		for _, endpoint := range []string{v.Backhaul.Tunnel, v.Backhaul.Entry} {
-			if a, err := protocol.ParseBindEndpoint(endpoint); err == nil && a.Addr().Is4() && !a.Addr().IsUnspecified() {
+		for _, bind := range v.Backhaul.Bindings() {
+			if a, err := protocol.ParseBindEndpoint(bind.Endpoint); err == nil && a.Addr().Is4() && !a.Addr().IsUnspecified() && !slices.Contains(out, a.Addr().String()) {
 				out = append(out, a.Addr().String())
 			}
 		}

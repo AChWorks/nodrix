@@ -54,13 +54,15 @@ type Link struct {
 	WireGuard     *WireGuardLink `json:"wireguard,omitempty"`
 }
 type Backhaul struct {
-	Role       string `json:"role"`
-	Transport  string `json:"transport"`
-	Tunnel     string `json:"tunnel"`
-	Entry      string `json:"entry,omitempty"`
-	Backend    string `json:"backend,omitempty"`
-	Credential string `json:"credential"`
-	UDP        bool   `json:"udp,omitempty"`
+	Role       string                `json:"role"`
+	Transport  string                `json:"transport"`
+	Tunnel     string                `json:"tunnel"`
+	Entry      string                `json:"entry,omitempty"`
+	Backend    string                `json:"backend,omitempty"`
+	Credential string                `json:"credential"`
+	UDP        bool                  `json:"udp,omitempty"`
+	TLS        *BackhaulTLS          `json:"tls,omitempty"`
+	Native     *BackhaulNativeConfig `json:"native,omitempty"`
 }
 
 // LogicalAddress is a stable, separately managed IPv4 loopback host address.

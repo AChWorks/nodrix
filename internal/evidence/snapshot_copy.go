@@ -65,6 +65,7 @@ func cloneBackhaulSample(v ManagedBackhaulEvidence) ManagedBackhaulEvidence {
 		r.Listeners = copyValue(r.Listeners)
 		if r.Listeners != nil {
 			r.Listeners.TunnelUDP = copyValue(r.Listeners.TunnelUDP)
+			r.Listeners.Entries = slices.Clone(r.Listeners.Entries)
 		}
 		r.Peers = copyValue(r.Peers)
 		if r.Peers != nil {

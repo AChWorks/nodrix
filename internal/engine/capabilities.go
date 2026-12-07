@@ -152,16 +152,33 @@ func backhaulProfiles() []ModeProfile {
 			}
 			if role == protocol.BackhaulServer {
 				p.Initiation = "listen"
-				p.Parameters = append(p.Parameters, configParameter("backhaul.entry", "bind_endpoint", "instance"), configParameter("backhaul.backend", "dial_endpoint", "instance"))
+				entry, backend := configParameter("backhaul.entry", "bind_endpoint", "instance"), configParameter("backhaul.backend", "dial_endpoint", "instance")
+				entry.Optional, backend.Optional = true, true // legacy alternative to native mappings
+				p.Parameters = append(p.Parameters, entry, backend)
 				if native.AcceptUDP {
 					udp := configParameter("backhaul.udp", "boolean", "instance")
 					udp.Optional = true
 					p.Parameters = append(p.Parameters, udp)
 				}
 				p.Parameters[0].Type = "bind_endpoint"
+				if native.TLS {
+					p.Parameters = append(p.Parameters, configParameter("backhaul.tls.certificate", "local_credential_reference", "instance"), configParameter("backhaul.tls.key", "local_credential_reference", "instance"))
+				}
 			} else {
 				p.Initiation = "dial"
 				p.Parameters[0].Type = "dial_endpoint"
+			}
+			if role == protocol.BackhaulServer {
+				m := configParameter("backhaul.native.mappings", "port_mappings", "instance")
+				m.Optional = true
+				p.Parameters = append(p.Parameters, m)
+			}
+			for _, option := range (protocol.BackhaulOptions{}).Entries(protocol.Backhaul{Transport: mode, Role: role}) {
+				if option.Applicable {
+					param := configParameter("backhaul.native.options."+option.Name, option.Type, "instance")
+					param.Optional = true
+					p.Parameters = append(p.Parameters, param)
+				}
 			}
 			out = append(out, p)
 		}

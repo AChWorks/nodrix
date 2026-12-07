@@ -79,6 +79,14 @@ func (a *lifecycleFixture) ChangeInstance(_ context.Context, v protocol.Resource
 	return nil
 }
 func TestInstanceLifecycleJournal(t *testing.T) {
+	testInstanceLifecycleJournal(t, false)
+}
+
+func TestNativeBackhaulInstanceLifecycleJournal(t *testing.T) {
+	testInstanceLifecycleJournal(t, true)
+}
+
+func testInstanceLifecycleJournal(t *testing.T, native bool) {
 	ctx := context.Background()
 	a := &lifecycleFixture{states: map[string]engine.InstanceObservation{}, calls: map[string]int{}}
 	path := filepath.Join(t.TempDir(), "journal.db")
@@ -92,6 +100,13 @@ func TestInstanceLifecycleJournal(t *testing.T) {
 	j := reopen()
 	defer func() { j.Close() }()
 	v := repairSpec()
+	journalVersion, boundVersion := 10, 11
+	if native {
+		v.Backhaul.Transport = protocol.BackhaulTCPMux
+		pool := 3
+		v.Backhaul.Native = &protocol.BackhaulNativeConfig{Options: protocol.BackhaulOptions{ConnectionPool: &pool}}
+		journalVersion, boundVersion = journalNativeBackhaul, journalNativeBackhaulBound
+	}
 	other := v
 	other.Instance = "other"
 	run := func(c protocol.Command, source, state string) protocol.Receipt {
@@ -146,7 +161,7 @@ func TestInstanceLifecycleJournal(t *testing.T) {
 	j = reopen()
 	check(protocol.InstanceStopped, true)
 	var version int
-	if e := j.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); e != nil || version != 10 {
+	if e := j.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); e != nil || version != journalVersion {
 		t.Fatalf("lifecycle journal schema=%d err=%v", version, e)
 	}
 	run(cmd("ensure-paused", "ensure", v, 0), "remote", "rejected")
@@ -195,7 +210,7 @@ func TestInstanceLifecycleJournal(t *testing.T) {
 		t.Fatal(e)
 	}
 	obs, e := StageOfflineManagement(ctx, archive, stage, manifest)
-	if e != nil || obs.Evidence == nil || manifest.Components[0].SchemaVersion != 10 {
+	if e != nil || obs.Evidence == nil || manifest.Components[0].SchemaVersion != journalVersion {
 		t.Fatalf("snapshot lifecycle evidence: %+v %v", obs, e)
 	}
 	found := false
@@ -220,10 +235,14 @@ func TestInstanceLifecycleJournal(t *testing.T) {
 	e = staged.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&schema)
 	status, se := staged.Status(ctx, v.Key())
 	staged.Close()
-	if e != nil || se != nil || schema != 11 || status["desired_lifecycle"] != protocol.InstanceStopped {
+	if e != nil || se != nil || schema != boundVersion || status["desired_lifecycle"] != protocol.InstanceStopped {
 		t.Fatal("bound staged intent", schema, status, e, se)
 	}
-	if predecessor := selectedLifecyclePredecessor(t); predecessor != "" {
+	predecessor := selectedLifecyclePredecessor(t)
+	if native {
+		predecessor = selectedNativeBackhaulPredecessor(t)
+	}
+	if predecessor != "" {
 		// Real bound V11 journal retaining paused intent, not a fabricated marker.
 		before := fileDigest(t, restored)
 		starts := a.calls["start:"+v.Key()]
@@ -232,7 +251,7 @@ func TestInstanceLifecycleJournal(t *testing.T) {
 		defer cancel()
 		raw, err := exec.CommandContext(waitCtx, predecessor, "agent", "-config", config).CombinedOutput()
 		var exit *exec.ExitError
-		if !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.Contains(string(raw), "unsupported SQLite schema 11") {
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.Contains(string(raw), fmt.Sprintf("unsupported SQLite schema %d", boundVersion)) {
 			t.Fatalf("actual predecessor did not refuse bound lifecycle journal: %v %s", err, raw)
 		}
 		if _, err = os.Stat(socket); !os.IsNotExist(err) {
@@ -255,7 +274,7 @@ func TestInstanceLifecycleJournal(t *testing.T) {
 		if err != nil || got["desired_lifecycle"] != protocol.InstanceStopped || a.calls["start:"+v.Key()] != starts {
 			t.Fatal("compatible reader did not preserve paused intent without an effect", got, err)
 		}
-		t.Log("INSTANCE_LIFECYCLE_BOUND_JOURNAL_PREDECESSOR_PASS schema=11 actual startup and backup refusal, compatible paused readback")
+		t.Logf("INSTANCE_LIFECYCLE_BOUND_JOURNAL_PREDECESSOR_PASS schema=%d actual startup and backup refusal, compatible paused readback", boundVersion)
 	}
 	j = reopen()
 	d = prepare("detach-stopped", "detach", "remote", 0)
@@ -310,6 +329,19 @@ func selectedLifecyclePredecessor(t *testing.T) string {
 	}
 	if !filepath.IsAbs(path) || !protocol.ValidDigest(digest) || fileDigest(t, path) != digest {
 		t.Fatal("select the exact independently verified pre-lifecycle executable")
+	}
+	return path
+}
+
+func selectedNativeBackhaulPredecessor(t *testing.T) string {
+	t.Helper()
+	path := os.Getenv("NODRIX_TEST_PRE_BACKHAUL_BINARY")
+	digest := os.Getenv("NODRIX_TEST_PRE_BACKHAUL_SHA256")
+	if path == "" && digest == "" {
+		return ""
+	}
+	if !filepath.IsAbs(path) || !protocol.ValidDigest(digest) || fileDigest(t, path) != digest {
+		t.Fatal("select the exact independently verified pre-Backhaul executable")
 	}
 	return path
 }

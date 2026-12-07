@@ -14,9 +14,11 @@ import (
 // OwnedMatch preserves positive evidence even when another overlapping
 // socket or malformed inventory prevents an exclusive match.
 type ListenerEvidence struct {
-	State      string `json:"state"`
-	Reason     string `json:"reason,omitempty"`
-	OwnedMatch bool   `json:"owned_match"`
+	State         string `json:"state"`
+	Reason        string `json:"reason,omitempty"`
+	OwnedMatch    bool   `json:"owned_match"`
+	ExpectedPorts uint32 `json:"expected_ports,omitempty"`
+	ObservedPorts uint32 `json:"observed_ports,omitempty"`
 }
 
 // Canonical bind claims preserve existing specific-IP keys and unify all
@@ -133,6 +135,25 @@ func listenerOwner(line string, pid int) string {
 // lifecycle; a local listener is not a remote authentication/payload proof.
 func readOwnedListeners(raw string, expected map[string]*ListenerEvidence, pid int) (complete bool, firstConflict string) {
 	complete = true
+	type expectation struct {
+		interval BindInterval
+		ev       *ListenerEvidence
+		seen     map[uint16]struct{}
+	}
+	groups := map[string][]*expectation{}
+	for claim, ev := range expected {
+		b, ok := ParseBindInterval(claim)
+		if !ok {
+			complete = false
+			continue
+		}
+		x := &expectation{interval: b, ev: ev}
+		if b.Start != b.End {
+			x.seen = map[uint16]struct{}{}
+			ev.ExpectedPorts = uint32(b.End) - uint32(b.Start) + 1
+		}
+		groups[b.Network] = append(groups[b.Network], x)
+	}
 	for _, line := range strings.Split(raw, "\n") {
 		f := strings.Fields(line)
 		if len(f) == 0 {
@@ -143,12 +164,15 @@ func readOwnedListeners(raw string, expected map[string]*ListenerEvidence, pid i
 			continue
 		}
 		k, scoped := observedBind(f[0], f[4])
-		if k == "" {
+		b, ok := ParseBindInterval(k)
+		if !ok {
 			complete = false
 			continue
 		}
-		for want, ev := range expected {
-			if !BindClaimsOverlap(want, k) {
+		for _, x := range groups[b.Network] {
+			want, ev := x.interval, x.ev
+			if b.Start < want.Start || b.Start > want.End ||
+				!(want.Address.IsUnspecified() || b.Address.IsUnspecified() || want.Address == b.Address) {
 				continue
 			}
 			var reason, detail string
@@ -160,10 +184,14 @@ func readOwnedListeners(raw string, expected map[string]*ListenerEvidence, pid i
 					state = "unknown"
 				}
 				detail = "required endpoint overlaps a foreign or unverified listener"
-			case want != k || scoped:
+			case want.Address != b.Address || scoped:
 				reason, detail = "bind_scope_mismatch", "listener bind scope differs from configured endpoint"
 			default:
-				ev.OwnedMatch = true
+				if x.seen == nil {
+					ev.OwnedMatch = true
+				} else {
+					x.seen[b.Start] = struct{}{}
+				}
 				continue
 			}
 			if ev.State != "conflict" && (state == "conflict" || ev.Reason == "") {
@@ -174,14 +202,23 @@ func readOwnedListeners(raw string, expected map[string]*ListenerEvidence, pid i
 			}
 		}
 	}
-	for _, ev := range expected {
-		if ev.State == "conflict" || ev.Reason != "" {
-			continue
-		}
-		if !complete {
-			ev.State, ev.Reason = "unknown", "listener_inventory_incomplete"
-		} else if ev.OwnedMatch {
-			ev.State = "verified"
+	for _, group := range groups {
+		for _, x := range group {
+			ev := x.ev
+			if x.seen != nil {
+				ev.ObservedPorts = uint32(len(x.seen))
+				ev.OwnedMatch = ev.ObservedPorts == ev.ExpectedPorts
+			}
+			if ev.State == "conflict" || ev.Reason != "" {
+				continue
+			}
+			if !complete {
+				ev.State, ev.Reason = "unknown", "listener_inventory_incomplete"
+			} else if ev.OwnedMatch {
+				ev.State = "verified"
+			} else if ev.ObservedPorts > 0 {
+				ev.State, ev.Reason = "partial", "range_ports_missing"
+			}
 		}
 	}
 	return complete, firstConflict

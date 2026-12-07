@@ -172,13 +172,21 @@ func (i BackhaulServiceIntent) AssessPairedService(c *PairedServiceCapture) (Ser
 		out.Reason = "workload_transport_unqualified"
 		return out, nil
 	}
-	entry, err := protocol.ParseBindEndpoint(i.Server.Resource.Backhaul.Entry)
-	if err != nil {
-		return out, err
+	matched := false
+	for _, mapping := range i.Server.Resource.Backhaul.PortMappings() {
+		entry, end, err := mapping.Interval()
+		if err != nil {
+			return out, err
+		}
+		backend, bok := protocol.ParseNumericEndpoint(mapping.BackendAt(c.Entry.Port()))
+		if validSocketEndpoint(c.Entry) && c.Entry.Port() >= entry.Port() && c.Entry.Port() <= end &&
+			(entry.Addr().IsUnspecified() || entry.Addr() == c.Entry.Addr()) && bok && backend == c.Backend {
+			matched = true
+			break
+		}
 	}
-	backend, bok := protocol.ParseNumericEndpoint(i.Server.Resource.Backhaul.Backend)
 	if c.Scope != scope || c.Origin != i.Server.Node || c.BackendNode != i.Client.Node || !protocol.ValidID(c.AttemptID) || c.CapturedAt.IsZero() ||
-		!c.ExitKnown || !bindContains(entry, c.Entry) || !bok || backend != c.Backend {
+		!c.ExitKnown || !matched {
 		return out, nil
 	}
 	var report pairReport

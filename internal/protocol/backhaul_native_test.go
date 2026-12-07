@@ -1,0 +1,85 @@
+package protocol
+
+import (
+	"encoding/json"
+	"reflect"
+	"testing"
+)
+
+func backhaulTestPtr[T any](v T) *T { return &v }
+
+func TestBackhaulNativeMappingGrammar(t *testing.T) {
+	for _, tc := range []struct {
+		m       BackhaulMapping
+		specs   []string
+		backend string
+	}{
+		{BackhaulMapping{Bind: "1"}, []string{"1"}, "127.0.0.1:1"},
+		{BackhaulMapping{Bind: ":65535", Backend: "8080"}, []string{":65535=8080"}, "127.0.0.1:8080"},
+		{BackhaulMapping{Bind: "8000", EndPort: 8002}, []string{"8000-8002"}, "127.0.0.1:8000"},
+		{BackhaulMapping{Bind: ":8000", EndPort: 8002, Backend: "localhost:9000"}, []string{"8000-8002=localhost:9000"}, "localhost:9000"},
+		{BackhaulMapping{Bind: "127.0.0.2:8000", EndPort: 8001}, []string{"127.0.0.2:8000=8000", "127.0.0.2:8001=8001"}, "127.0.0.1:8000"},
+		{BackhaulMapping{Bind: "0.0.0.0:8000", Backend: "9000"}, []string{"0.0.0.0:8000=9000"}, "127.0.0.1:9000"},
+	} {
+		a, _, err := tc.m.Interval()
+		if err != nil || tc.m.Validate() != nil || !reflect.DeepEqual(tc.m.NativePortSpecs(), tc.specs) || tc.m.BackendAt(a.Port()) != tc.backend {
+			t.Fatalf("unexpected native mapping projection: %+v %v %v", tc, tc.m.NativePortSpecs(), err)
+		}
+	}
+	b := Backhaul{Role: BackhaulServer, Transport: BackhaulTCP, Tunnel: ":9000", Credential: "fixture", Native: &BackhaulNativeConfig{Mappings: []BackhaulMapping{{Bind: "8000", EndPort: 8999}}}}
+	if err := b.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	b.Native.Mappings = append(b.Native.Mappings, BackhaulMapping{Bind: "127.0.0.2:8500"})
+	if b.Validate() == nil {
+		t.Fatal("overlapping wildcard range accepted")
+	}
+	b.Native.Mappings = []BackhaulMapping{{Bind: ":8999", EndPort: 9001}}
+	if b.Validate() == nil {
+		t.Fatal("control overlap accepted")
+	}
+	b.Native.Mappings = nil
+	if b.Validate() != nil {
+		t.Fatal("native control-only server rejected")
+	}
+}
+func TestBackhaulNativeOptionsAndWireLoss(t *testing.T) {
+	b := Backhaul{Role: BackhaulClient, Transport: BackhaulTCP, Tunnel: "localhost:9000", Credential: "fixture",
+		Native: &BackhaulNativeConfig{Options: BackhaulOptions{Nodelay: backhaulTestPtr(false), MSS: backhaulTestPtr(0)}}}
+	r := Resource{Engine: "backhaul", Instance: "native", Backhaul: &b}
+	c := Command{Version: CommandNativeBackhaulVersion, ID: "op", Node: "node", Epoch: "epoch", Actor: "fixture", Resource: r, Action: "ensure"}
+	if c.Validate() != nil || !c.ResourceFeatureSupported(ResourceFeatures()) || c.ResourceFeatureSupported(nil) {
+		t.Fatal("native command identity")
+	}
+	encoded, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var round Command
+	if err = json.Unmarshal(encoded, &round); err != nil || round.Fingerprint() != c.Fingerprint() {
+		t.Fatal("native options not retained", err)
+	}
+	round.Resource.Backhaul.Native = nil // predecessor dropping optional native shape
+	if round.Validate() == nil || round.ResourceFeatureSupported(ResourceFeatures()) {
+		t.Fatal("lossy v4 native command admitted")
+	}
+	c.InstanceLifecycle = &InstanceLifecycleSelection{}
+	c.Action = "inspect"
+	if c.WireVersion() != CommandNativeBackhaulVersion || c.Validate() != nil || c.ResourceFeatureSupported([]string{ResourceFeatureBackhaulTransports}) {
+		t.Fatal("lifecycle native feature lost")
+	}
+	b.Native.Options.MuxVersion = backhaulTestPtr(2)
+	if b.Validate() == nil {
+		t.Fatal("non-mux mode accepted ignored mux setting")
+	}
+	b.Native.Options.MuxVersion = nil
+	b.Native.Options.AggressivePool = backhaulTestPtr(false)
+	b.Transport = BackhaulUDP
+	if b.Validate() == nil {
+		t.Fatal("UDP accepted stream-only options")
+	}
+	b.Native.Options.Nodelay, b.Native.Options.MSS = nil, nil
+	if b.Validate() != nil {
+		t.Fatal("native UDP aggressive pool unavailable")
+	}
+}

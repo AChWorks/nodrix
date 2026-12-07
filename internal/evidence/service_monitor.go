@@ -27,12 +27,9 @@ func (e BackhaulServiceEnd) Expectation() (RuntimeExpectation, error) {
 		return RuntimeExpectation{}, err
 	}
 	b := e.Resource.Backhaul
-	transport := b.Transport
-	if transport == protocol.BackhaulTCP {
-		transport = ""
-	}
+	transport := b.EvidenceTransport()
 	return RuntimeExpectation{Node: e.Node.Node, Epoch: e.Node.Epoch, Resource: e.Resource.Key(),
-		Fence: e.Fence, SpecSHA256: protocol.Digest(raw), BackhaulRole: b.Role, BackhaulTransport: transport, RequireUDP: b.UDP}, nil
+		Fence: e.Fence, SpecSHA256: protocol.Digest(raw), BackhaulRole: b.Role, BackhaulTransport: transport, BackhaulControlOnly: b.Role == protocol.BackhaulServer && b.Native != nil && len(b.Native.Mappings) == 0, RequireUDP: b.UDP}, nil
 }
 
 // ServiceScope is the detached revision identity for trusted workload
@@ -59,7 +56,7 @@ func (i BackhaulServiceIntent) Scope() (ServiceScope, error) {
 		return ServiceScope{}, err
 	}
 	if !protocol.ValidID(i.ID) || s.Node == c.Node || s.Epoch != c.Epoch ||
-		s.BackhaulRole != protocol.BackhaulServer || c.BackhaulRole != protocol.BackhaulClient || s.BackhaulTransport != c.BackhaulTransport {
+		s.BackhaulRole != protocol.BackhaulServer || c.BackhaulRole != protocol.BackhaulClient || i.Server.Resource.Backhaul.Transport != i.Client.Resource.Backhaul.Transport {
 		return ServiceScope{}, errors.New("valid two-node server/client service intent required")
 	}
 	return ServiceScope{ID: i.ID, Revision: i.Revision, Server: s, Client: c}, nil

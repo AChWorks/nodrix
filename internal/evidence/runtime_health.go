@@ -17,6 +17,7 @@ type RuntimeExpectation struct {
 	SpecSHA256            string
 	BackhaulRole          string
 	BackhaulTransport     string `json:",omitempty"`
+	BackhaulControlOnly   bool   `json:",omitempty"`
 	FRPRole               string `json:",omitempty"`
 	RequireUDP            bool
 }
@@ -27,7 +28,7 @@ func (e RuntimeExpectation) Validate() error {
 	}
 	switch protocol.TelemetryKind(e.Resource) {
 	case protocol.TelemetrySTL:
-		if e.BackhaulRole == "" && e.BackhaulTransport == "" && e.FRPRole == "" && !e.RequireUDP {
+		if e.BackhaulRole == "" && e.BackhaulTransport == "" && !e.BackhaulControlOnly && e.FRPRole == "" && !e.RequireUDP {
 			return nil
 		}
 	case protocol.TelemetryBackhaul:
@@ -36,11 +37,11 @@ func (e RuntimeExpectation) Validate() error {
 			transport = protocol.BackhaulTCP
 		}
 		p, ok := protocol.BackhaulProfile(transport)
-		if ok && e.FRPRole == "" && (!e.RequireUDP || p.AcceptUDP) && (e.BackhaulRole == protocol.BackhaulServer || e.BackhaulRole == protocol.BackhaulClient && !e.RequireUDP) {
+		if ok && e.FRPRole == "" && (!e.BackhaulControlOnly || e.BackhaulRole == protocol.BackhaulServer && e.BackhaulTransport != "") && (!e.RequireUDP || p.AcceptUDP) && (e.BackhaulRole == protocol.BackhaulServer || e.BackhaulRole == protocol.BackhaulClient && !e.RequireUDP) {
 			return nil
 		}
 	case protocol.TelemetryFRP:
-		if e.BackhaulRole == "" && e.BackhaulTransport == "" && !e.RequireUDP && (e.FRPRole == "server" || e.FRPRole == "client") {
+		if e.BackhaulRole == "" && e.BackhaulTransport == "" && !e.BackhaulControlOnly && !e.RequireUDP && (e.FRPRole == "server" || e.FRPRole == "client") {
 			return nil
 		}
 
@@ -152,8 +153,8 @@ func assessListener(name string, v engine.ListenerEvidence, complete bool) Runti
 		return runtimeComponent(name, v.State, nil, []string{"conflict"})
 	case complete && v.State == "verified" && v.OwnedMatch:
 		return runtimeComponent(name, v.State, []string{"verified"}, nil)
-	case complete && v.State == "absent" && !v.OwnedMatch:
-		return runtimeComponent(name, v.State, nil, []string{"absent"})
+	case complete && (v.State == "absent" || v.State == "partial") && !v.OwnedMatch:
+		return runtimeComponent(name, v.State, nil, []string{"absent", "partial"})
 	default:
 		out := runtimeComponent(name, v.State, nil, nil)
 		out.Reason = nonemptyReason(v.Reason, "listener_identity_or_inventory_unverified")
@@ -235,10 +236,10 @@ func AssessBackhaulLocalRuntime(s ManagedBackhaulEvidence, e RuntimeExpectation)
 			}
 		}
 		if name == "entry_tcp" || name == "entry_udp" {
-			required := profile.EntryTCP
+			required := profile.EntryTCP && !e.BackhaulControlOnly
 			applicability := "tcp"
 			if name == "entry_udp" {
-				required = profile.EntryUDP || profile.AcceptUDP && e.RequireUDP
+				required = (profile.EntryUDP || profile.AcceptUDP && e.RequireUDP) && !e.BackhaulControlOnly
 				applicability = "udp"
 			}
 			// Applicability is an independently observed property of the

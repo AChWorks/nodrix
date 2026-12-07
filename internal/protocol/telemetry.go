@@ -130,7 +130,7 @@ func ObservationCompatibility(raw json.RawMessage) (typedRoute bool, resourceFea
 	case TelemetrySTL:
 		resourceFeature = STLResourceFeature(v.Backend)
 	case TelemetryBackhaul:
-		resourceFeature = BackhaulTransportFeature(v.Reading.Transport)
+		resourceFeature = BackhaulTelemetryFeature(v.Reading.Transport)
 	}
 	return
 }

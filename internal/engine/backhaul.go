@@ -41,17 +41,7 @@ func (b Backhaul) instance(v protocol.Resource) (string, string) {
 	id := protocol.Digest([]byte(v.Key()))
 	return filepath.Join(b.Root, id), templateInstance(b.Template, "nodrix-backhaul", id)
 }
-func (b Backhaul) config(v protocol.Resource) ([]byte, error) {
-	if e := ownedDir(b.Credentials); e != nil {
-		return nil, e
-	}
-	secret, e := regularOwned(filepath.Join(b.Credentials, v.Backhaul.Credential), true)
-	if e != nil {
-		return nil, fmt.Errorf("local Backhaul credential unavailable: %w", e)
-	}
-	return renderBackhaul(v, strings.TrimSpace(string(secret)))
-}
-func renderBackhaul(v protocol.Resource, token string) ([]byte, error) {
+func renderBackhaul(v protocol.Resource, token, dir string) ([]byte, error) {
 	if e := v.Validate(); e != nil {
 		return nil, e
 	}
@@ -70,26 +60,52 @@ func renderBackhaul(v protocol.Resource, token string) ([]byte, error) {
 	}
 	c := v.Backhaul
 	var out strings.Builder
-	fmt.Fprintf(&out, "[%s]\ntransport = %s\ntoken = %s\nskip_optz = true\nlog_level = \"info\"\n", c.Role, strconv.Quote(c.Transport), strconv.Quote(token))
+	fmt.Fprintf(&out, "[%s]\ntransport = %s\ntoken = %s\n", c.Role, strconv.Quote(c.Transport), strconv.Quote(token))
+	if c.Native == nil {
+		out.WriteString("skip_optz = true\nlog_level = \"info\"\n")
+	} else {
+		for _, option := range c.Native.Options.Entries(*c) {
+			if !option.Present {
+				continue
+			}
+			switch value := option.Value.(type) {
+			case bool:
+				fmt.Fprintf(&out, "%s = %t\n", option.Name, value)
+			case int:
+				fmt.Fprintf(&out, "%s = %d\n", option.Name, value)
+			case string:
+				quoted, _ := json.Marshal(value)
+				fmt.Fprintf(&out, "%s = %s\n", option.Name, quoted)
+			}
+		}
+	}
 	if c.Role == "server" {
 		fmt.Fprintf(&out, "bind_addr = %s\n", strconv.Quote(c.Tunnel))
+		if c.TLS != nil {
+			if !filepath.IsAbs(dir) {
+				return nil, errors.New("absolute Backhaul instance path required for TLS material")
+			}
+			fmt.Fprintf(&out, "tls_cert = %s\ntls_key = %s\n", strconv.Quote(filepath.Join(dir, "tls.crt")), strconv.Quote(filepath.Join(dir, "tls.key")))
+		}
 		if p, _ := protocol.BackhaulProfile(c.Transport); p.AcceptUDP {
 			fmt.Fprintf(&out, "accept_udp = %t\n", c.UDP)
 		}
-		fmt.Fprintf(&out, "ports = [%s]\n", strconv.Quote(c.Entry+"="+c.Backend))
+		if c.Native == nil {
+			fmt.Fprintf(&out, "ports = [%s]\n", strconv.Quote(c.Entry+"="+c.Backend))
+		} else {
+			var mappings []string
+			for _, m := range c.PortMappings() {
+				for _, spec := range m.NativePortSpecs() {
+					mappings = append(mappings, strconv.Quote(spec))
+				}
+			}
+			fmt.Fprintf(&out, "ports = [%s]\n", strings.Join(mappings, ", "))
+		}
 	} else {
 		fmt.Fprintf(&out, "remote_addr = %s\n", strconv.Quote(c.Tunnel))
 	}
 	out.WriteString("pprof = false\nsniffer = false\nweb_port = 0\n")
 	return []byte(out.String()), nil
-}
-func (b Backhaul) expected(v protocol.Resource) ([]byte, []byte, error) {
-	data, e := b.config(v)
-	if e != nil {
-		return nil, nil, e
-	}
-	mark, e := json.Marshal(b.identity(v).marker(data, nil))
-	return data, mark, e
 }
 func (b Backhaul) nativeUnit() nativeUnit {
 	return nativeUnit{Binary: b.Binary, Digest: b.Digest, Systemctl: b.Systemctl, Busctl: b.Busctl, Template: b.Template, TemplateDigest: b.TemplateDigest, ConfigName: "config.toml", EngineUID: b.EngineUID, EngineGID: b.EngineGID}
@@ -105,7 +121,7 @@ func (b Backhaul) unit(ctx context.Context, unit, dir string) (map[string]string
 	return b.nativeUnit().unit(ctx, unit, dir)
 }
 func (b Backhaul) files(v protocol.Resource, dir string) (bool, error) {
-	m, err := readNativeInstance(b.identity(v), dir, 0, backhaulFileLayout)
+	m, err := readNativeInstance(b.identity(v), dir, 0, b.layout(v))
 	// The exact root-owned marker binds the admitted public intent and
 	// immutable native configuration bytes, including the embedded token.
 	// Credential provisioning is not a continuing ownership dependency.
@@ -205,7 +221,7 @@ type backhaulReadbackSource interface {
 func readBackhaulRuntime(ctx context.Context, v protocol.Resource, dir, unit string, source backhaulReadbackSource, advisory bool, checkAbsence func() error) (Observation, BackhaulRuntimeReading, error) {
 	r := BackhaulRuntimeReading{
 		Role: v.Backhaul.Role, ConfigurationState: "unknown", ProcessState: "unknown",
-		Transport: backhaulEvidenceTransport(v.Backhaul.Transport),
+		Transport: v.Backhaul.EvidenceTransport(),
 	}
 	fail := func(stage string, err error) (Observation, BackhaulRuntimeReading, error) {
 		r.Reason = stage
@@ -291,48 +307,63 @@ func readBackhaulRuntime(ctx context.Context, v protocol.Resource, dir, unit str
 	}
 	return Observation{Present: true, Exact: ok, Owned: true, Detail: detail}, r, nil
 }
+func backhaulBindClaim(bind protocol.BackhaulBinding) string {
+	if bind.EndPort == 0 {
+		return bindClaim(bind.Network, bind.Endpoint)
+	}
+	return bindRangeClaim(bind.Network, bind.Endpoint, bind.EndPort)
+}
+
 func (b Backhaul) Claims(v protocol.Resource) []string {
 	if v.Backhaul == nil {
 		return nil
 	}
 	var out []string
 	for _, bind := range v.Backhaul.Bindings() {
-		out = append(out, bindClaim(bind.Network, bind.Endpoint))
+		out = append(out, backhaulBindClaim(bind))
 	}
 	return out
 }
 
 func (b Backhaul) preflight(v protocol.Resource) error {
-	// Preserve the existing local bind preflight, now projected from the
-	// actual native transport. Hold all opened sockets until the check
-	// finishes, and never turn a missing remote peer into a prerequisite.
-	var held []interface{ Close() error }
-	defer func() {
-		for _, socket := range held {
+	// The exact local bind check is not a peer/payload prerequisite.
+	// Check ranges sequentially: preflight itself must not exhaust file
+	// descriptors by holding every port in a large native range at once.
+	for _, bind := range v.Backhaul.Bindings() {
+		a, err := protocol.ParseBindEndpoint(bind.Endpoint)
+		if err != nil {
+			return err
+		}
+		end := bind.EndPort
+		if end == 0 {
+			end = a.Port()
+		}
+		for port := int(a.Port()); port <= int(end); port++ {
+			host, _, err := net.SplitHostPort(bind.Endpoint)
+			if err != nil {
+				return err
+			}
+			endpoint := net.JoinHostPort(host, strconv.Itoa(port))
+			var socket interface{ Close() error }
+			if bind.Network == "tcp" {
+				socket, err = net.Listen("tcp", endpoint)
+			} else {
+				socket, err = net.ListenPacket("udp", endpoint)
+			}
+			if err != nil {
+				return fmt.Errorf("required %s bind unavailable: %w", bind.Network, err)
+			}
 			_ = socket.Close()
 		}
-	}()
-	for _, bind := range v.Backhaul.Bindings() {
-		var socket interface{ Close() error }
-		var err error
-		if bind.Network == "tcp" {
-			socket, err = net.Listen("tcp", bind.Endpoint)
-		} else {
-			socket, err = net.ListenPacket("udp", bind.Endpoint)
-		}
-		if err != nil {
-			return fmt.Errorf("required %s bind unavailable: %w", bind.Network, err)
-		}
-		held = append(held, socket)
 	}
 	return nil
 }
 func (b Backhaul) publish(v protocol.Resource, dir string) error {
-	conf, mark, err := b.expected(v)
+	files, err := backhaulInstanceFiles(b.identity(v), v, b.Credentials, dir, 0)
 	if err != nil {
 		return err
 	}
-	return publishNativeInstance(dir, 0, 0, b.EngineGID, map[string][]byte{"config.toml": conf, "owner.json": mark})
+	return publishNativeInstance(dir, 0, 0, b.EngineGID, files)
 }
 func (b Backhaul) Ensure(ctx context.Context, v protocol.Resource) error {
 	selected, err := b.selected(v)
@@ -446,7 +477,7 @@ func (b Backhaul) remove(ctx context.Context, v protocol.Resource, remove, syncD
 		return e
 	}
 	if removing == nil {
-		m, e := readNativeInstance(b.identity(v), dir, 0, backhaulFileLayout)
+		m, e := readNativeInstance(b.identity(v), dir, 0, b.layout(v))
 		if e != nil {
 			return e
 		}
@@ -457,9 +488,9 @@ func (b Backhaul) remove(ctx context.Context, v protocol.Resource, remove, syncD
 		if e != nil {
 			return e
 		}
-		if e = beginBackhaulRemoval(dir, mark, 0); e != nil {
+		if e = beginNativeRemoval(dir, mark, 0, b.layout(v)); e != nil {
 			return e
 		}
 	}
-	return finishNativeRemoval(b.identity(v), dir, 0, backhaulFileLayout, remove, syncDirectory)
+	return finishNativeRemoval(b.identity(v), dir, 0, b.layout(v), remove, syncDirectory)
 }

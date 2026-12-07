@@ -27,7 +27,7 @@ func readBackhaulRemoval(v protocol.Resource, dir, binary string, uid uint32) (*
 	return readNativeRemoval(backhaulIdentity(v, binary), dir, uid, backhaulFileLayout)
 }
 func (b Backhaul) removal(v protocol.Resource, dir string) (*backhaulRemoval, error) {
-	return readNativeRemoval(b.identity(v), dir, 0, backhaulFileLayout)
+	return readNativeRemoval(b.identity(v), dir, 0, b.layout(v))
 }
 func checkBackhaulVisibleAbsence(dir string, uid uint32) error {
 	return checkNativeVisibleAbsence(dir, uid)

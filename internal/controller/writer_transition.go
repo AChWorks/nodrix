@@ -171,7 +171,9 @@ ALTER TABLE public.controller_identity ADD CONSTRAINT controller_identity_schema
 		}
 	}
 	nextVersion := 2
-	if version >= 3 {
+	if version >= 5 {
+		nextVersion = 6
+	} else if version >= 3 {
 		nextVersion = 4
 	}
 	if _, err := tx.Exec(ctx, "UPDATE public.controller_identity SET schema_version=$2,writer_generation=$1 WHERE singleton", newKey, nextVersion); err != nil {

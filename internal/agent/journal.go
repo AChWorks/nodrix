@@ -393,7 +393,11 @@ func insertOperation(ctx context.Context, tx *sql.Tx, c protocol.Command, source
 	if e != nil {
 		return e
 	}
-	if c.Version == protocol.CommandInstanceLifecycleVersion {
+	if c.Version == protocol.CommandNativeBackhaulVersion {
+		if e = requireNativeBackhaulJournal(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.Version == protocol.CommandInstanceLifecycleVersion {
 		if e = requireInstanceLifecycleJournal(ctx, tx); e != nil {
 			return e
 		}

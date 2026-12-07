@@ -12,15 +12,17 @@ const (
 	AgentJournalVersionedCommandsBound = 9
 	AgentJournalInstanceLifecycle      = 10
 	AgentJournalInstanceLifecycleBound = 11
+	AgentJournalNativeBackhaul         = 12
+	AgentJournalNativeBackhaulBound    = 13
 )
 
 func SupportsAgentJournalSchema(version int) bool {
-	return version >= 1 && version <= AgentJournalInstanceLifecycleBound
+	return version >= 1 && version <= AgentJournalNativeBackhaulBound
 }
 
 func AgentJournalSchemaBound(version int) bool {
 	switch version {
-	case 3, AgentJournalTypedBound, AgentJournalNativeMigrationBound, AgentJournalVersionedCommandsBound, AgentJournalInstanceLifecycleBound:
+	case 3, AgentJournalTypedBound, AgentJournalNativeMigrationBound, AgentJournalVersionedCommandsBound, AgentJournalInstanceLifecycleBound, AgentJournalNativeBackhaulBound:
 		return true
 	default:
 		return false

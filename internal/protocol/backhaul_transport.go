@@ -9,14 +9,16 @@ const (
 	BackhaulTCPMux                    = "tcpmux"
 	BackhaulWS                        = "ws"
 	BackhaulWSMux                     = "wsmux"
+	BackhaulWSS                       = "wss"
+	BackhaulWSSMux                    = "wssmux"
 	BackhaulUDP                       = "udp"
 	ResourceFeatureBackhaulTransports = "backhaul_transports"
 )
 
 // BackhaulTransportProfile describes implemented basic endpoint semantics,
 // not installed provider readiness. Native v0.7.2 dispatch and listener
-// implementations are the reference. TLS modes need the separate protected
-// material path before they can be offered as executable configurations.
+// implementations are the reference. TLS server inputs are protected
+// local material references; native client TLS behavior is unchanged.
 type BackhaulTransportProfile struct {
 	Name      string
 	Control   string
@@ -25,6 +27,7 @@ type BackhaulTransportProfile struct {
 	TunnelUDP bool
 	EntryTCP  bool
 	EntryUDP  bool
+	TLS       bool
 }
 
 func backhaulTransportProfiles() []BackhaulTransportProfile {
@@ -32,6 +35,8 @@ func backhaulTransportProfiles() []BackhaulTransportProfile {
 		{Name: BackhaulTCP, Control: "tcp_session", Security: "configured_token_plain_tcp", AcceptUDP: true, EntryTCP: true},
 		{Name: BackhaulTCPMux, Control: "tcp_session", Security: "configured_token_plain_tcp", EntryTCP: true},
 		{Name: BackhaulWS, Control: "websocket", Security: "configured_token_plain_websocket", EntryTCP: true},
+		{Name: BackhaulWSS, Control: "tls_websocket", Security: "native_tls_token", EntryTCP: true, TLS: true},
+		{Name: BackhaulWSSMux, Control: "tls_websocket", Security: "native_tls_token", EntryTCP: true, TLS: true},
 		{Name: BackhaulWSMux, Control: "websocket", Security: "configured_token_plain_websocket", EntryTCP: true},
 		{Name: BackhaulUDP, Control: "tcp_control_udp_tunnel", Security: "configured_token_plain_tcp_udp", TunnelUDP: true, EntryUDP: true},
 	}
@@ -56,11 +61,24 @@ func BackhaulProfile(name string) (BackhaulTransportProfile, bool) {
 
 // TCP is the historical wire shape. New modes keep the same explicit
 // transport discriminant, so a predecessor cannot silently execute TCP.
-func BackhaulTransportFeature(name string) string {
-	if name == "" || name == BackhaulTCP {
+func (b Backhaul) UsesNativeConfig() bool {
+	return b.Transport != BackhaulTCP || b.TLS != nil || b.Native != nil
+}
+
+// EvidenceTransport preserves historical TCP observations and marks even
+// an advanced TCP resource with its explicit native transport.
+func (b Backhaul) EvidenceTransport() string {
+	if !b.UsesNativeConfig() {
 		return ""
 	}
-	return ResourceFeatureBackhaulTransports
+	return b.Transport
+}
+
+func BackhaulTelemetryFeature(transport string) string {
+	if transport != "" {
+		return ResourceFeatureBackhaulTransports
+	}
+	return ""
 }
 
 const (
@@ -72,6 +90,7 @@ const (
 
 type BackhaulBinding struct {
 	Kind, Network, Endpoint string
+	EndPort                 uint16
 }
 
 // Bindings is the shared server socket projection for validation, claims,
@@ -82,17 +101,31 @@ func (b Backhaul) Bindings() []BackhaulBinding {
 	if b.Role != BackhaulServer || !ok {
 		return nil
 	}
-	out := []BackhaulBinding{{BackhaulControlBind, "tcp", b.Tunnel}}
+	out := []BackhaulBinding{{Kind: BackhaulControlBind, Network: "tcp", Endpoint: b.Tunnel}}
 	if p.TunnelUDP {
-		out = append(out, BackhaulBinding{BackhaulTunnelUDPBind, "udp", b.Tunnel})
+		out = append(out, BackhaulBinding{Kind: BackhaulTunnelUDPBind, Network: "udp", Endpoint: b.Tunnel})
 	}
-	if p.EntryTCP {
-		out = append(out, BackhaulBinding{BackhaulEntryTCPBind, "tcp", b.Entry})
-	}
-	if p.EntryUDP || p.AcceptUDP && b.UDP {
-		out = append(out, BackhaulBinding{BackhaulEntryUDPBind, "udp", b.Entry})
+	for _, m := range b.PortMappings() {
+		bind, end, err := m.Interval()
+		if err != nil {
+			continue // validation reports the invalid mapping
+		}
+		if p.EntryTCP {
+			out = append(out, BackhaulBinding{BackhaulEntryTCPBind, "tcp", m.NativeBindAt(bind.Port()), end})
+		}
+		if p.EntryUDP || p.AcceptUDP && b.UDP {
+			out = append(out, BackhaulBinding{BackhaulEntryUDPBind, "udp", m.NativeBindAt(bind.Port()), end})
+		}
 	}
 	return out
+}
+
+// BackhaulTLS references node-local certificate and private key material.
+// Neither the public command nor telemetry contains certificate/key bytes
+// or a user-supplied filesystem path.
+type BackhaulTLS struct {
+	Certificate string `json:"certificate"`
+	Key         string `json:"key"`
 }
 
 func (b Backhaul) Validate() error {
@@ -100,37 +133,67 @@ func (b Backhaul) Validate() error {
 	if !ok {
 		return errors.New("Backhaul adapter does not implement selected transport configuration")
 	}
+	if p.TLS && b.Role == BackhaulServer {
+		if b.TLS == nil || !ValidID(b.TLS.Certificate) || !ValidID(b.TLS.Key) {
+			return errors.New("Backhaul TLS server requires local certificate and key references")
+		}
+	} else if b.TLS != nil {
+		return errors.New("Backhaul TLS material belongs to the TLS server role")
+	}
 	if !ValidID(b.Credential) {
 		return errors.New("invalid local credential reference")
+	}
+	if b.Native != nil {
+		if b.Entry != "" || b.Backend != "" {
+			return errors.New("select either native mapping configuration or legacy entry/backend")
+		}
+		if err := b.Native.Options.Validate(b); err != nil {
+			return err
+		}
 	}
 	switch b.Role {
 	case BackhaulClient:
 		if !dialEndpoint(b.Tunnel) {
 			return errors.New("client tunnel requires a valid remote host:port")
 		}
-		if b.Entry != "" || b.Backend != "" || b.UDP {
+		if b.Entry != "" || b.Backend != "" || b.UDP || b.Native != nil && len(b.Native.Mappings) != 0 {
 			return errors.New("server-only fields on client")
 		}
 	case BackhaulServer:
 		if b.UDP && !p.AcceptUDP {
 			return errors.New("accept_udp applies only to native TCP transport; UDP transport already forwards UDP")
 		}
-		if !dialEndpoint(b.Backend) {
+		if b.Native == nil && !dialEndpoint(b.Backend) {
 			return errors.New("server requires a valid backend host:port")
 		}
+		for _, m := range b.PortMappings() {
+			if err := m.Validate(); err != nil {
+				return err
+			}
+		}
 		bindings := b.Bindings()
-		var parsed []netip.AddrPort
+		type interval struct {
+			network string
+			addr    netip.AddrPort
+			end     uint16
+		}
+		var parsed []interval
 		for _, bind := range bindings {
 			endpoint, err := ParseBindEndpoint(bind.Endpoint)
 			if err != nil {
 				return errors.New("server requires numeric local binds")
 			}
-			for j, other := range parsed {
-				if bind.Network == bindings[j].Network && BindEndpointsOverlap(endpoint, other) {
+			end := bind.EndPort
+			if end == 0 {
+				end = endpoint.Port()
+			}
+			for _, other := range parsed {
+				if bind.Network == other.network && endpoint.Port() <= other.end && other.addr.Port() <= end &&
+					(endpoint.Addr().IsUnspecified() || other.addr.Addr().IsUnspecified() || endpoint.Addr() == other.addr.Addr()) {
 					return errors.New("Backhaul native listener binds overlap")
 				}
 			}
-			parsed = append(parsed, endpoint)
+			parsed = append(parsed, interval{bind.Network, endpoint, end})
 		}
 	default:
 		return errors.New("invalid Backhaul role")

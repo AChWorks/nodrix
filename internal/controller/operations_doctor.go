@@ -78,9 +78,8 @@ func (s *Store) readDoctor(ctx context.Context, q DoctorQuery, allowHistory func
 	e := evidence.RuntimeExpectation{Node: sel.Node, Epoch: sel.Epoch, Resource: sel.Resource, Fence: record.RecordedFence, SpecSHA256: protocol.Digest(raw)}
 	if b := record.Spec.Backhaul; b != nil {
 		e.BackhaulRole, e.RequireUDP = b.Role, b.UDP
-		if b.Transport != protocol.BackhaulTCP {
-			e.BackhaulTransport = b.Transport
-		}
+		e.BackhaulTransport = b.EvidenceTransport()
+		e.BackhaulControlOnly = b.Role == protocol.BackhaulServer && b.Native != nil && len(b.Native.Mappings) == 0
 	}
 	if f := record.Spec.FRP; f != nil {
 		if f.Server != nil {

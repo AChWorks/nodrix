@@ -193,3 +193,33 @@ func TestBackhaulUDPTransportSocketProjection(t *testing.T) {
 		t.Fatalf("incorrect native claims %v", got)
 	}
 }
+
+func TestBackhaulNativeRangeReadback(t *testing.T) {
+	v := backhaulRuntimeSpec()
+	v.Backhaul.Entry, v.Backhaul.Backend, v.Backhaul.UDP = "", "", false
+	v.Backhaul.Native = &protocol.BackhaulNativeConfig{Mappings: []protocol.BackhaulMapping{{Bind: "127.0.0.2:19001", EndPort: 19003, Backend: "localhost:19010"}, {Bind: "127.0.0.1:19005"}}}
+	if err := v.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"tcp:127.0.0.1:19000", "tcp-range:127.0.0.2:19001-19003", "tcp:127.0.0.1:19005"}
+	if got := (Backhaul{}).Claims(v); !reflect.DeepEqual(got, want) {
+		t.Fatal("range expanded or lost", got)
+	}
+	control := "tcp LISTEN 0 8 127.0.0.1:19000 *:* users:((\"backhaul\",pid=123,fd=3))\n"
+	first := "tcp LISTEN 0 8 127.0.0.2:19001 *:* users:((\"backhaul\",pid=123,fd=4))\n"
+	second := "tcp LISTEN 0 8 127.0.0.2:19002 *:* users:((\"backhaul\",pid=123,fd=5))\n"
+	third := "tcp LISTEN 0 8 127.0.0.2:19003 *:* users:((\"backhaul\",pid=123,fd=6))\n"
+	point := "tcp LISTEN 0 8 127.0.0.1:19005 *:* users:((\"backhaul\",pid=123,fd=7))\n"
+	r, exact, _ := readBackhaulListeners(control+first+first+point, v, 123)
+	if !exact || len(r.Entries) != 2 || r.EntryTCP.State != "partial" || r.Entries[0].Listener.ExpectedPorts != 3 || r.Entries[0].Listener.ObservedPorts != 1 {
+		t.Fatalf("partial range incorrectly certified %+v", r)
+	}
+	r, exact, _ = readBackhaulListeners(control+first+second+third+point, v, 123)
+	if !exact || r.EntryTCP.State != "verified" || !r.EntryTCP.OwnedMatch {
+		t.Fatalf("full range unverified %+v", r)
+	}
+	r, exact, _ = readBackhaulListeners(control+first+second+third+point+"tcp LISTEN 0 8 *:19002 *:* users:((\"foreign\",pid=456,fd=8))\n", v, 123)
+	if exact || r.EntryTCP.State != "conflict" {
+		t.Fatalf("foreign range conflict ignored %+v", r)
+	}
+}

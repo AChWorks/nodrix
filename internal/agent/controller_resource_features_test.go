@@ -16,6 +16,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
 )
 
 func testGREFouNegotiation(t *testing.T, ctx context.Context, s *controller.Store, n *fixtureNode, serverCert tls.Certificate, caDER []byte) {
@@ -421,7 +422,11 @@ func testBackhaulTransportNegotiation(t *testing.T, ctx context.Context, s *cont
 	n.registry["backhaul"] = a
 	n.reopen(t, ctx)
 	v := protocol.Resource{Engine: "backhaul", Instance: "transport-mode", Backhaul: &protocol.Backhaul{
-		Role: protocol.BackhaulServer, Transport: protocol.BackhaulUDP, Tunnel: "127.0.0.1:19000", Entry: "127.0.0.1:19001", Backend: "localhost:19002", Credential: "fixture",
+		Role: protocol.BackhaulServer, Transport: protocol.BackhaulTCP, Tunnel: "127.0.0.1:19000", Credential: "fixture",
+		Native: &protocol.BackhaulNativeConfig{Mappings: []protocol.BackhaulMapping{
+			{Bind: "127.0.0.1:19001", EndPort: 19003, Backend: "localhost:19010"},
+			{Bind: "127.0.0.2:19004"},
+		}},
 	}}
 	enqueue := func(id, action string, v protocol.Resource) protocol.Command {
 		t.Helper()
@@ -438,6 +443,9 @@ func testBackhaulTransportNegotiation(t *testing.T, ctx context.Context, s *cont
 	}
 	first := enqueue("backhaul-mode-head", "ensure", v)
 	second := enqueue("backhaul-mode-next", "inspect", v)
+	if first.Version != protocol.CommandNativeBackhaulVersion || second.Version != first.Version {
+		t.Fatal("native TCP was projected to historical wire shape")
+	}
 	sibling := enqueue("backhaul-mode-independent", "ensure", n.spec)
 	report := protocol.PollRequest{Version: protocol.Version, Node: n.id, Epoch: "epoch-a", ConfiguredAdapters: []string{"backhaul", "address"}}
 	p, err := s.Poll(ctx, n.id, report)
@@ -459,10 +467,29 @@ func testBackhaulTransportNegotiation(t *testing.T, ctx context.Context, s *cont
 			t.Fatal("Backhaul negotiated receipt", job, err, a.count, n.adapter.count)
 		}
 	}
-	assertSQLiteVersion(t, n.j.db, journalTyped)
+	assertSQLiteVersion(t, n.j.db, journalNativeBackhaul)
 	n.reopen(t, ctx)
 	if err = n.sync.cycle(ctx); err != nil || a.count != 1 {
 		t.Fatal("reopen replayed or lost native intent", err, a.count)
 	}
-	t.Log("BACKHAUL_TRANSPORT_NEGOTIATION_PASS old Agent deferral, independent sibling, exact extended receipts and durable journal")
+	dsn := os.Getenv("NODRIX_TEST_PG_DSN")
+	db, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close(ctx)
+	var version int
+	if err = db.QueryRow(ctx, "SELECT schema_version FROM public.controller_identity WHERE singleton").Scan(&version); err != nil || version != 5 {
+		t.Fatal("native Backhaul Controller schema", version, err)
+	}
+	reopened, err := controller.Open(ctx, dsn, "epoch-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	job, err := reopened.Job(ctx, first.ID)
+	if err != nil || job.Command.Fingerprint() != first.Fingerprint() || job.Receipt == nil || !job.Receipt.Match(first) {
+		t.Fatal("Controller reopen changed native intent or receipt", job, err)
+	}
+	t.Log("BACKHAUL_TRANSPORT_NEGOTIATION_PASS native TCP v4, old Agent deferral, independent sibling, exact extended receipts, durable journal and Controller schema=5 reopen")
 }

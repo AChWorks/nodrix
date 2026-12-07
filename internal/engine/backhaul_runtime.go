@@ -7,11 +7,19 @@ import (
 )
 
 type BackhaulListenerEvidence struct {
-	Complete  bool              `json:"complete"`
-	Control   ListenerEvidence  `json:"control"`
-	TunnelUDP *ListenerEvidence `json:"tunnel_udp,omitempty"`
-	EntryTCP  ListenerEvidence  `json:"entry_tcp"`
-	EntryUDP  ListenerEvidence  `json:"entry_udp"`
+	Complete  bool                     `json:"complete"`
+	Control   ListenerEvidence         `json:"control"`
+	TunnelUDP *ListenerEvidence        `json:"tunnel_udp,omitempty"`
+	EntryTCP  ListenerEvidence         `json:"entry_tcp"`
+	EntryUDP  ListenerEvidence         `json:"entry_udp"`
+	Entries   []BackhaulMappedListener `json:"entries,omitempty"`
+}
+
+// Each native mapping interval is compact evidence, not one record per
+// port. Legacy single-entry evidence remains unchanged.
+type BackhaulMappedListener struct {
+	Claim    string           `json:"claim"`
+	Listener ListenerEvidence `json:"listener"`
 }
 
 // BackhaulRuntimeReading does not expose config, credential, or raw command
@@ -42,15 +50,6 @@ type BackhaulRuntimeObserver interface {
 // listener with missing entry listeners can be a successfully started server.
 // Runtime evidence separately identifies each required listener and does not
 // interpret missing entries as a peer-handshake or service failure cause.
-// Preserve historical TCP telemetry bytes while explicitly identifying
-// every newly admitted transport in its native observation.
-func backhaulEvidenceTransport(transport string) string {
-	if transport == protocol.BackhaulTCP {
-		return ""
-	}
-	return transport
-}
-
 func readBackhaulListeners(raw string, v protocol.Resource, pid int) (BackhaulListenerEvidence, bool, string) {
 	r := BackhaulListenerEvidence{
 		Complete: true,
@@ -59,7 +58,13 @@ func readBackhaulListeners(raw string, v protocol.Resource, pid int) (BackhaulLi
 		EntryUDP: ListenerEvidence{State: "not_applicable"},
 	}
 	expected := map[string]*ListenerEvidence{}
-	for _, bind := range v.Backhaul.Bindings() {
+	bindings := v.Backhaul.Bindings()
+	// Preallocate so pointers into the evidence slice remain stable.
+	if v.Backhaul.Native != nil {
+		r.Entries = make([]BackhaulMappedListener, 0, len(bindings))
+	}
+	for _, bind := range bindings {
+		claim := backhaulBindClaim(bind)
 		var ev *ListenerEvidence
 		switch bind.Kind {
 		case protocol.BackhaulControlBind:
@@ -67,18 +72,27 @@ func readBackhaulListeners(raw string, v protocol.Resource, pid int) (BackhaulLi
 		case protocol.BackhaulTunnelUDPBind:
 			r.TunnelUDP = &ListenerEvidence{}
 			ev = r.TunnelUDP
-		case protocol.BackhaulEntryTCPBind:
-			ev = &r.EntryTCP
-		case protocol.BackhaulEntryUDPBind:
-			ev = &r.EntryUDP
+		case protocol.BackhaulEntryTCPBind, protocol.BackhaulEntryUDPBind:
+			if v.Backhaul.Native != nil {
+				r.Entries = append(r.Entries, BackhaulMappedListener{Claim: claim})
+				ev = &r.Entries[len(r.Entries)-1].Listener
+			} else if bind.Network == "tcp" {
+				ev = &r.EntryTCP
+			} else {
+				ev = &r.EntryUDP
+			}
 		}
 		if ev != nil {
 			ev.State = "absent"
-			expected[bindClaim(bind.Network, bind.Endpoint)] = ev
+			expected[claim] = ev
 		}
 	}
 	var firstConflict string
 	r.Complete, firstConflict = readOwnedListeners(raw, expected, pid)
+	if v.Backhaul.Native != nil {
+		r.EntryTCP = aggregateBackhaulEntries(r.Entries, "tcp")
+		r.EntryUDP = aggregateBackhaulEntries(r.Entries, "udp")
+	}
 	if firstConflict != "" {
 		return r, false, firstConflict
 	}
@@ -98,4 +112,36 @@ func readBackhaulListeners(raw string, v protocol.Resource, pid int) (BackhaulLi
 		}
 	}
 	return r, true, "control and entry listeners verified; peer payload and address-family reachability not measured"
+}
+
+func aggregateBackhaulEntries(entries []BackhaulMappedListener, network string) ListenerEvidence {
+	out := ListenerEvidence{State: "not_applicable"}
+	rank := func(state string) int {
+		switch state {
+		case "conflict":
+			return 4
+		case "absent", "partial":
+			return 3
+		case "unknown":
+			return 2
+		case "verified":
+			return 1
+		}
+		return 0
+	}
+	for _, entry := range entries {
+		b, ok := ParseBindInterval(entry.Claim)
+		if !ok || b.Network != network {
+			continue
+		}
+		ev := entry.Listener
+		if out.State == "not_applicable" {
+			out = ListenerEvidence{State: "verified", OwnedMatch: true}
+		}
+		out.OwnedMatch = out.OwnedMatch && ev.OwnedMatch
+		if rank(ev.State) > rank(out.State) {
+			out.State, out.Reason = ev.State, ev.Reason
+		}
+	}
+	return out
 }
