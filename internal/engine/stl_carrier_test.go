@@ -194,7 +194,7 @@ func TestCarrierIntentAndObservationEvidence(t *testing.T) {
 			if strings.Contains(string(b), "DO_NOT_RETAIN") || !strings.Contains(string(b), `"`+mode+`":{"`) {
 				t.Fatal("public carrier projection lost or private field retained")
 			}
-			v := STLCarrierIntent{STLCarrierBackend(mode), i}
+			v := STLProtectedIntent{STLCarrierBackend(mode), i}
 			status := stlResult{Schema: 1, MachineDecoded: true, Link: i.Link.stlLink, Verified: true, SavedConsistency: "canonical_link_lease", Connectivity: "not_measured"}
 			if mode != "spoof" {
 				status.LocalActivation = &stlLocalActivation{State: "up", IfIndex: 7}

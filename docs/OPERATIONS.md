@@ -3545,8 +3545,13 @@ the selected release reports `same_saved_record_at_boundaries`;
 do not claim a canonical observation lease. Managed QUIC uses the exact
 provider revision correlated by this mode-specific observation; each
 mutation still needs its native precondition. Spoof's distinct Setup Code
-workflow remains provider-local; `-mode spoof` exposes saved intent
-and status only, with no invented universal pause/resume support.
+workflow remains provider-local; `-mode spoof` exposes saved intent,
+status and receipt-bound retirement, with no invented universal
+pause/resume support. Native diagnostics preserve optional helper, guard,
+interface, handshake, queue, runtime and private-L3 evidence as supplied
+by the provider. Missing values remain unknown; foreign nested observations
+are not attributed to the selected Link. No peer application-success claim
+is derived from local readiness or an authenticated underlay.
 ### Managed carriers through the shared API and CLI
 
 After native pairing, select the exact committed public resource with
@@ -3580,10 +3585,60 @@ interface and index, with native peer destination semantics. The exact
 MASQUE-owned private peer route is not a foreign dependency; unrelated
 routes still require reconciliation before removal.
 
-Installed multi-node carrier qualification and specialized recovery/
-retirement remain separate outstanding R1 acceptance. The separate
+### Explicit native protected continuation
+
+Use the selected local provider, never a Controller recovery job, for the
+native journal and credential transitions below. The caller retains a
+public saved-intent review, not private credential data.
+
+```sh
+umask 077
+set -C
+# Read the exact native Link (including pending/removed identity):
+nodrix ipsec-local -config /etc/nodrix/agent.json -action intent -link LINK_ID > /private/ipsec-intent.json
+# For a carrier instead:
+nodrix carrier-local -mode masque -config /etc/nodrix/agent.json -action observe -link LINK_ID > /private/masque-intent.json
+# Example only, when the selected original MASQUE journal requires recovery:
+nodrix carrier-local -mode masque -config /etc/nodrix/agent.json -action reconcile -link LINK_ID -review /private/masque-intent.json
+```
+
+| Mode | Explicit continuation actions |
+| --- | --- |
+| IPsec | `activate-staged`, `reconcile`, `reconcile-xfrm`, `retire` |
+| WSS | `reconcile-original`, `reconcile-vacant`, `reconcile-repair-vacant`, `reconcile-removed`, `arm-cold-boot`, `reconcile-cold-boot`, `retire` |
+| QUIC | `reconcile-original`, `reconcile-cold-boot`, `retire` |
+| MASQUE | `reconcile`, `retire` |
+| Spoof | `retire` |
+
+Each requires `-link` and the exact retained `-review`. Select the action
+from native diagnostics and the original journal/receipt, not just a
+generic failed status. The CLI checks that the relevant native journal or
+receipt family exists and the public review has not changed, then invokes
+the corresponding native operation once. These specialized native
+commands do not expose an atomic caller-selected revision guard: the
+public review comparison is NOT one. The provider must perform the
+authoritative ownership, locking, vacancy, recovery and retirement checks.
+No automatic retry, replacement, reboot, recovery selection or
+central credential mutation is performed.
+
+`arm-cold-boot` is a native checkpoint operation, not a reboot. Use it
+only as part of an approved host-specific recovery plan. A native receipt
+may confirm scoped compensation while explicitly retaining its journal.
+Do not treat that result as completed recovery. A saved removal or
+abandonment receipt is not proof that protected credentials have retired.
+When native removal commits but cleanup fails, the manager may reconcile
+resource absence and release its own claims; both durable operation
+receipts retain the narrower scope of that observation. Perform native
+retirement explicitly against its original receipt when required.
+After a lost or partial reply, inspect the original native intent before
+selecting a continuation. Preserve the original private handoff and any
+native journals; do not repeat Remove or erase them to simulate success.
+
+Successful installed multi-node carrier qualification and practical
+native recovery/retirement acceptance remain outstanding. The separate
 Spoof setup and management workflow is not represented as one of these
-carrier resources.
+managed carrier resources; the provider does not advertise generic local
+activation or MTU editing for Spoof.
 
 For regression of shared STL management, the existing isolated
 `validation/stage-b/stl-native-plain.sh` defaults to one GRE/FOU manager

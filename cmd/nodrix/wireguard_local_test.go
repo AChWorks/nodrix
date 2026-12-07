@@ -220,6 +220,8 @@ func TestIPsecLocalRejectsInapplicableSelection(t *testing.T) {
 	review := filepath.Join(dir, "review")
 	for _, args := range [][]string{
 		{"-action", "resume", "-handoff", offer, "-review", review},
+		{"-action", "retire", "-link", "lnk_11111111111111111111111111111111"},
+		{"-action", "activate-staged", "-link", "lnk_11111111111111111111111111111111", "-review", review, "-handoff", offer},
 		{"-action", "connect", "-link", "lnk_11111111111111111111111111111111"},
 		{"-action", "status", "-resource", "relative"},
 		{"-action", "create", "-request", review, "-handoff", offer, "-fence", "0"},
@@ -241,6 +243,9 @@ func TestCarrierLocalSelectionRejectsUnsupportedCombinations(t *testing.T) {
 	offer, review := filepath.Join(dir, "offer"), filepath.Join(dir, "review")
 	for _, args := range [][]string{
 		{"-mode", "unknown", "-action", "preview", "-handoff", offer},
+		{"-mode", "quic", "-action", "reconcile-vacant", "-link", "lnk_11111111111111111111111111111111", "-review", review},
+		{"-mode", "wss", "-action", "retire", "-link", "lnk_11111111111111111111111111111111"},
+		{"-mode", "spoof", "-action", "retire", "-link", "lnk_11111111111111111111111111111111", "-review", review, "-handoff", offer},
 		{"-mode", "spoof", "-action", "import", "-handoff", offer, "-review", review},
 		{"-mode", "wss", "-action", "create", "-request", review, "-handoff", offer, "-certificate-file", "/cert"},
 		{"-mode", "masque", "-action", "resume", "-handoff", offer, "-review", review, "-web-origin", "http://127.0.0.1:8080"},

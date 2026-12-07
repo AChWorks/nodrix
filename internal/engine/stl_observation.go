@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -139,9 +140,27 @@ func (s STL) observeSavedAbsent(ctx context.Context, v protocol.Resource) (Obser
 	return Observation{Exact: true, Detail: "STL saved intent and local attachment absent"}, nil
 }
 
+// Public intent identifies receipt existence, not credential retirement.
+// Resource absence is sufficient for manager ownership reconciliation;
+// never turn it into proof of native post-commit material cleanup.
+func stlProtectedAbsenceDetail(v protocol.Resource, i stlSavedIntent, detail string) string {
+	if v.Link == nil || !v.Link.IsProtectedSTL() {
+		return detail
+	}
+	b, _ := v.Link.STLNativeMode()
+	if slices.Contains(i.RemovalReceipts, b) || b == "wireguard-quic" && slices.Contains(i.RemovalReceipts, "quic_abandonment") {
+		return detail + "; native removal/abandonment receipt retained; protected credential retirement is not established by this readback"
+	}
+	return detail + "; protected credential retirement is not established by this readback"
+}
+
 func (s STL) inspectProviderIntent(ctx context.Context, v protocol.Resource, i stlSavedIntent, observed *stlResult) (Observation, error) {
 	if i.State == "absent" && len(i.PendingOperations) == 0 {
-		return s.observeSavedAbsent(ctx, v)
+		o, err := s.observeSavedAbsent(ctx, v)
+		if err == nil && o.Exact && !o.Present {
+			o.Detail = stlProtectedAbsenceDetail(v, i, o.Detail)
+		}
+		return o, err
 	}
 	if !exactSTLLifecycleSpec(v, i) {
 		return Observation{Present: true, Detail: "selected STL public intent differs or has pending native operations"}, nil

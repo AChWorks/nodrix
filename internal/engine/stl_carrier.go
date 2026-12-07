@@ -280,24 +280,33 @@ func applyCarrierHandoff(ctx context.Context, s carrierPairingCaller, mode, acti
 // A saved public projection does not claim NODRIX ownership or any
 // current native runtime state. Pending/absent records have no committed
 // backend identity. Keep them observable for original-handoff recovery.
-type STLCarrierIntent struct {
+type STLProtectedIntent struct {
 	SelectedBackend string         `json:"selected_backend"`
 	Intent          stlSavedIntent `json:"intent"`
 }
 
-func (s STL) ReadCarrierIntent(ctx context.Context, mode, id string) (STLCarrierIntent, error) {
-	backend := STLCarrierBackend(mode)
+func (s STL) ReadCarrierIntent(ctx context.Context, mode, id string) (STLProtectedIntent, error) {
+	if STLCarrierBackend(mode) == "" {
+		return STLProtectedIntent{}, errors.New("unknown native carrier selection")
+	}
+	return s.ReadProtectedIntent(ctx, mode, id)
+}
+
+// ReadProtectedIntent is also valid for a pending/removed IPsec Link.
+// Do not require live activation or read any protected credential.
+func (s STL) ReadProtectedIntent(ctx context.Context, mode, id string) (STLProtectedIntent, error) {
+	backend := protectedBackend(mode)
 	if backend == "" {
-		return STLCarrierIntent{}, errors.New("unknown native carrier selection")
+		return STLProtectedIntent{}, errors.New("unknown native carrier selection")
 	}
 	i, err := s.savedIntent(ctx, id)
 	if err != nil {
-		return STLCarrierIntent{}, err
+		return STLProtectedIntent{}, err
 	}
 	if i.Link != nil && i.Link.Backend != backend {
-		return STLCarrierIntent{}, ErrForeign
+		return STLProtectedIntent{}, ErrForeign
 	}
-	return STLCarrierIntent{backend, i}, nil
+	return STLProtectedIntent{backend, i}, nil
 }
 
 // Keep the provider's evidence class explicit. QUIC reports equal saved
@@ -305,28 +314,38 @@ func (s STL) ReadCarrierIntent(ctx context.Context, mode, id string) (STLCarrier
 // not publish a local activation transition. Do not loosen the existing
 // managed adapter's lease/ownership proof to make those modes appear ready.
 type STLCarrierStatus struct {
-	SelectedBackend   string              `json:"selected_backend"`
-	Intent            stlSavedIntent      `json:"intent"`
-	Consistency       string              `json:"saved_observation_consistency"`
-	InterfaceVerified bool                `json:"interface_verified"`
-	LocalActivation   *stlLocalActivation `json:"local_activation,omitempty"`
-	Connectivity      string              `json:"connectivity,omitempty"`
+	SelectedBackend          string                 `json:"selected_backend"`
+	Intent                   stlSavedIntent         `json:"intent"`
+	Consistency              string                 `json:"saved_observation_consistency"`
+	InterfaceVerified        bool                   `json:"interface_verified"`
+	LocalActivation          *stlLocalActivation    `json:"local_activation,omitempty"`
+	Connectivity             string                 `json:"connectivity,omitempty"`
+	LocalActivationSupported *bool                  `json:"local_activation_supported,omitempty"`
+	TXQueue                  *stlTXQueueObservation `json:"tx_queue,omitempty"`
+	WSS                      *stlWSSStatus          `json:"wss_state,omitempty"`
+	QUIC                     *stlQUICStatus         `json:"quic_state,omitempty"`
+	MASQUE                   *stlMASQUEStatus       `json:"masque_state,omitempty"`
+	MASQUEMTU                *stlMASQUEMTUStatus    `json:"masque_mtu,omitempty"`
+	Spoof                    *stlSpoofStatus        `json:"spoof_state,omitempty"`
 }
 
-func projectCarrierStatus(v STLCarrierIntent, status stlResult) (STLCarrierStatus, error) {
+func projectCarrierStatus(v STLProtectedIntent, status stlResult) (STLCarrierStatus, error) {
 	i := v.Intent
 	if i.State != "committed" || i.Link == nil || i.Link.ProviderIdentity == (stlProviderIdentity{}) ||
 		i.Link.Backend != v.SelectedBackend || !status.MachineDecoded || status.Schema != 1 ||
 		status.Link.ID != i.ID || status.Link.Backend != i.Link.Backend || status.Link.Encapsulation != i.Link.Encapsulation ||
 		status.Link.ProviderIdentity != i.Link.ProviderIdentity || status.Link.DesiredLifecycle != i.Link.DesiredLifecycle ||
-		status.Link.Local != i.Link.Local || status.Link.Peer != i.Link.Peer || !stlStatusOK(status) {
+		status.Link.Local != i.Link.Local || status.Link.Peer != i.Link.Peer || status.Link.ThroughputInterface != i.Link.ThroughputInterface || !stlStatusOK(status) {
 		return STLCarrierStatus{}, ErrForeign
 	}
 	if status.SavedConsistency != "canonical_link_lease" &&
 		!(v.SelectedBackend == "wireguard-quic" && status.SavedConsistency == "same_saved_record_at_boundaries") {
 		return STLCarrierStatus{}, diagnostic.Known("stl.carrier.status", "unknown", errors.New("native carrier observation consistency unconfirmed"))
 	}
-	return STLCarrierStatus{v.SelectedBackend, i, status.SavedConsistency, status.Verified, status.LocalActivation, status.Connectivity}, nil
+	o := STLCarrierStatus{SelectedBackend: v.SelectedBackend, Intent: i, Consistency: status.SavedConsistency,
+		InterfaceVerified: status.Verified, LocalActivation: status.LocalActivation, Connectivity: status.Connectivity}
+	o.attachNativeDiagnostics(status)
+	return o, nil
 }
 
 func (s STL) ObserveCarrier(ctx context.Context, mode, id string) (STLCarrierStatus, error) {

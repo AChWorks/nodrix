@@ -1062,12 +1062,21 @@ func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command,
 			}
 		}
 	}
+	// A protected STL resource can be absent after a committed native
+	// removal while receipt-bound credential cleanup remains unresolved.
+	// Preserve the exact readback scope in both reconciled receipts.
+	reconciledDetail := "pending outcome reconciled by exact readback: " + result
+	if old.Action == "remove" && old.Resource.Engine == "stl" && old.Resource.Link != nil &&
+		old.Resource.Link.IsProtectedSTL() && o.Exact && !o.Present && o.Detail != "" {
+		detail += "; " + o.Detail
+		reconciledDetail += "; " + o.Detail
+	}
 	original := receipt(old, s, result, detail)
 	original.Observed = observed(o)
 	if e = updateReceipt(ctx, tx, oldSource, original); e != nil {
 		return protocol.Receipt{}, e
 	}
-	r := receipt(c, s, "verified", "pending outcome reconciled by exact readback: "+result)
+	r := receipt(c, s, "verified", reconciledDetail)
 	r.Observed = observed(o)
 	return commitTerminal(ctx, tx, c, source, r)
 }

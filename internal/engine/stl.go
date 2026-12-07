@@ -28,6 +28,11 @@ type stlLink struct {
 	Peer                       string              `json:"peer_address"`
 }
 type stlResult struct {
+	WSS                    *stlWSSStatus          `json:"wss_state,omitempty"`
+	QUIC                   *stlQUICStatus         `json:"quic_state,omitempty"`
+	MASQUE                 *stlMASQUEStatus       `json:"masque_state,omitempty"`
+	MASQUEMTU              *stlMASQUEMTUStatus    `json:"masque_mtu,omitempty"`
+	Spoof                  *stlSpoofStatus        `json:"spoof_state,omitempty"`
 	LocalActivation        *stlLocalActivation    `json:"local_activation,omitempty"`
 	TXQueue                *stlTXQueueObservation `json:"tx_queue,omitempty"`
 	SavedConsistency       string                 `json:"saved_observation_consistency,omitempty"`

@@ -220,6 +220,14 @@ func (s STL) pairingCall(ctx context.Context, in io.Reader, args ...string) ([]b
 func pairingNativeFailure(raw []byte, cause error) error {
 	var r stlResult
 	if json.Unmarshal(raw, &r) == nil && r.Schema == 1 {
+		if evidence := r.Error.Evidence; evidence != nil && evidence.DesiredState == "committed" {
+			switch evidence.Stage {
+			case "credential_retirement":
+				return diagnostic.WithDetail("stl.protected.retirement", "unknown", "native desired-state commit completed but protected material retirement remains unconfirmed; preserve the original receipt and inspect exact native retirement", cause)
+			case "protected_handoff_cleanup":
+				return diagnostic.WithDetail("stl.protected.retirement", "unknown", "native desired-state commit completed but original protected handoff cleanup remains unconfirmed; inspect the native receipt without repeating Remove", cause)
+			}
+		}
 		switch r.Error.Code {
 		case "invalid", "validation_failed":
 			return diagnostic.WithDetail("stl.pairing.native", "validation", "native provider rejected the selected request or protected handoff; inspect original selection and saved intent", cause)

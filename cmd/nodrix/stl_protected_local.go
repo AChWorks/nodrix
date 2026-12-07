@@ -50,14 +50,14 @@ func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, 
 	f := flag.NewFlagSet(mode+"-local", flag.ContinueOnError)
 	f.SetOutput(stderr)
 	cfg := f.String("config", "", "absolute selected Agent configuration")
-	actions := "create, preview, import, observe, status, connect, takeover, adopt, release"
+	actions := "create, preview, import, intent, observe, status, connect, activate-staged, reconcile, reconcile-xfrm, retire, takeover, adopt, release"
 	var carrier string
 	var local engine.STLCarrierLocalOptions
 	if mode == "wireguard" {
 		actions = "create, preview, import, resume, observe, takeover, adopt, release"
 	}
 	if mode == "carrier" {
-		actions = "create, preview, import, resume, observe, status, resource, takeover, adopt, release (Spoof: observe/status)"
+		actions = "create, preview, import, resume, observe, status, resource, takeover, adopt, release, retire; WSS: reconcile-original/vacant/repair-vacant/removed/cold-boot, arm-cold-boot; QUIC: reconcile-original/cold-boot; MASQUE: reconcile; Spoof: observe/status/retire"
 		f.StringVar(&carrier, "mode", "", "native carrier: wss, quic, masque, spoof")
 		f.StringVar(&local.CertificateFile, "certificate-file", "", "MASQUE local listener certificate path")
 		f.StringVar(&local.PrivateKeyFile, "private-key-file", "", "MASQUE local listener private key path")
@@ -66,10 +66,10 @@ func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, 
 	action := f.String("action", "", actions)
 	handoff := f.String("handoff", "", "absolute protected native handoff (never a central payload)")
 	request := f.String("request", "", "absolute local public creator request")
-	review := f.String("review", "", "absolute retained local preview JSON")
-	linkHelp := "exact native Link ID for observe"
+	review := f.String("review", "", "absolute retained local preview or public intent review JSON")
+	linkHelp := "exact native Link ID for observe/intent/recovery"
 	if mode == "carrier" {
-		linkHelp = "exact native Link ID for observe/status/resource"
+		linkHelp = "exact native Link ID for observe/status/resource/recovery"
 	}
 	link := f.String("link", "", linkHelp)
 	resource := f.String("resource", "", "absolute retained public resource JSON for the selected local operation")
@@ -91,8 +91,8 @@ func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, 
 		if carrier != "wss" && carrier != "quic" && carrier != "masque" && carrier != "spoof" {
 			return protectedSTLLocalError(mode, "select a native carrier: wss, quic, masque, spoof")
 		}
-		if carrier == "spoof" && *action != "observe" && *action != "status" {
-			return protectedSTLLocalError(mode, "Spoof uses its distinct native Setup Code workflow; only observation is available here")
+		if carrier == "spoof" && *action != "observe" && *action != "status" && *action != "retire" {
+			return protectedSTLLocalError(mode, "Spoof uses its distinct native Setup Code workflow; observation and receipt-bound retirement are available here")
 		}
 		if carrier == "masque" && (*action == "create" || *action == "import") {
 			used["certificate-file"], used["private-key-file"], used["web-origin"] = true, true, true
@@ -122,6 +122,11 @@ func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, 
 		}
 		return true
 	}
+	nativeMode := mode
+	if mode == "carrier" {
+		nativeMode = carrier
+	}
+	continuation := engine.STLProtectedContinuationSupported(nativeMode, *action)
 	var selected bool
 	switch *action {
 	case "create":
@@ -134,6 +139,8 @@ func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, 
 		selected = (mode == "wireguard" || mode == "carrier") && require("handoff", "review")
 	case "observe":
 		selected = require("link")
+	case "intent":
+		selected = mode == "ipsec" && require("link")
 	case "resource":
 		selected = mode == "carrier" && require("link")
 	case "status":
@@ -147,7 +154,10 @@ func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, 
 	case "takeover", "adopt", "release":
 		selected = require("resource", "operation", "fence")
 	default:
-		return protectedSTLLocalError(mode, "select a supported protected local "+mode+" action")
+		if !continuation {
+			return protectedSTLLocalError(mode, "select a supported protected local "+mode+" action")
+		}
+		selected = require("link", "review")
 	}
 	f.Visit(func(v *flag.Flag) {
 		if !used[v.Name] {
@@ -183,7 +193,13 @@ func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, 
 	s := *c.STL
 	var value any
 	var err error
-	if mode == "carrier" {
+	if continuation {
+		var v engine.STLProtectedIntent
+		if err = readProtectedSTLSelection(mode, *review, &v); err != nil {
+			return err
+		}
+		value, err = s.ContinueProtected(ctx, nativeMode, *action, *link, v)
+	} else if mode == "carrier" {
 		switch *action {
 		case "create":
 			// This is the provider's native public creator JSON, not a
@@ -225,6 +241,8 @@ func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, 
 				return err
 			}
 			value, err = s.ImportIPsec(ctx, *handoff, p)
+		case "intent":
+			value, err = s.ReadProtectedIntent(ctx, "ipsec", *link)
 		case "observe":
 			value, err = s.ReadIPsecResource(ctx, *link)
 		case "status", "connect":
