@@ -213,8 +213,31 @@ func testBackhaulReleaseLoopback(t *testing.T, profile, transport string) {
 	srv := protocol.Resource{Engine: "backhaul", Instance: "server-fixture", Backhaul: &protocol.Backhaul{Role: "server", Transport: transport, Tunnel: ctlAddr, Entry: entryAddr, Backend: backend.Addr().String(), Credential: "fixture", UDP: transport == protocol.BackhaulTCP}}
 	cli := protocol.Resource{Engine: "backhaul", Instance: "client-fixture", Backhaul: &protocol.Backhaul{Role: "client", Transport: transport, Tunnel: ctlAddr, Credential: "fixture"}}
 	if profile == "ipv6-hostname-backend" {
+		// Select an existing name that resolves exclusively to IPv6 loopback.
+		// A dual-stack localhost name can select IPv4 in the upstream resolver.
+		var name string
+		for _, candidate := range []string{"ip6-localhost", "ip6-loopback", "localhost"} {
+			ips, err := net.LookupIP(candidate)
+			if err != nil || len(ips) == 0 {
+				continue
+			}
+			onlyIPv6Loopback := true
+			for _, ip := range ips {
+				if ip.To4() != nil || !ip.Equal(net.IPv6loopback) {
+					onlyIPv6Loopback = false
+				}
+			}
+			if onlyIPv6Loopback {
+				name = candidate
+				break
+			}
+		}
+		if name == "" {
+			t.Skip("no existing IPv6-only loopback hostname; hostname backend not qualified")
+		}
 		_, backendPort, _ := net.SplitHostPort(backend.Addr().String())
-		srv.Backhaul.Backend = net.JoinHostPort("localhost", backendPort)
+		srv.Backhaul.Backend = net.JoinHostPort(name, backendPort)
+		t.Logf("selected existing IPv6-only backend hostname %s", name)
 	} else if profile == "hostname" {
 		// Only the existing OS loopback hostname is used. The controller
 		// address, entry listener and synthetic backend remain local.
