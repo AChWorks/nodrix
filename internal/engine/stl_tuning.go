@@ -32,63 +32,11 @@ func exactSTLTuning(l *protocol.Link, saved *stlSavedLink) bool {
 
 // An explicit saved policy is different from live evidence. For paused
 // absent interfaces, the saved policy is applied by the provider at resume;
-// for retained interfaces verify the effective values independently.
+// consume the provider's reported effective observation if available.
 type stlTXQueueObservation struct {
 	Saved     protocol.STLTXQueuePolicy `json:"saved"`
 	Effective *uint32                   `json:"effective_packets"`
 	State     string                    `json:"state"`
-}
-
-func exactSTLTuningKernel(l *protocol.Link, a *stlLocalActivation, k *kernelLink, queue *stlTXQueueObservation) bool {
-	if l.Native == nil || (l.Native.MTU == nil && l.Native.TXQueue == nil) {
-		return true
-	}
-	if a == nil {
-		return false
-	}
-	if a.State == "absent" {
-		return k == nil && a.IfIndex == 0
-	}
-	if k == nil {
-		return false
-	}
-	index := positiveInt(k.Index)
-	if index == nil || *index != a.IfIndex {
-		return false
-	}
-	b, _ := l.STLNativeMode()
-	if !nativeSTLKindMatches(b, *k) {
-		return false
-	}
-	if m := l.Native.MTU; m != nil && m.Mode != "unmanaged" {
-		mtu := positiveInt(k.MTU)
-		if mtu == nil || m.Mode == "manual" && *mtu != m.Bytes {
-			return false
-		}
-	}
-	if q := l.Native.TXQueue; q != nil && q.Managed {
-		// STL's indexed observation distinguishes an omitted attribute
-		// from zero. iproute2 JSON may omit a zero txqlen.
-		if queue == nil || queue.Saved != *q || queue.Effective == nil || *queue.Effective != q.Packets || queue.State != "matched" || k.TXQueue != nil && *k.TXQueue != q.Packets {
-			return false
-		}
-	}
-	return true
-}
-
-func (s STL) verifySTLTuningKernel(ctx context.Context, v protocol.Resource, status stlResult) (bool, error) {
-	if v.Link.Native == nil || v.Link.Native.MTU == nil && v.Link.Native.TXQueue == nil {
-		return true, nil
-	}
-	rows, err := s.kernel(ctx, false)
-	if err != nil {
-		return false, err
-	}
-	k, err := selectedSTLKernel(rows, v.Instance)
-	if err != nil {
-		return false, err
-	}
-	return exactSTLTuningKernel(v.Link, status.LocalActivation, k, status.TXQueue), nil
 }
 
 func (s STL) TuneSTL(ctx context.Context, c protocol.Command, selected InstanceObservation) error {

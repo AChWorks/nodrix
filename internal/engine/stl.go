@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/netip"
 	"os/exec"
-	"strconv"
 	"strings"
 
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -91,7 +90,6 @@ func (s STL) call(ctx context.Context, input []byte, args ...string) (stlResult,
 
 type kernelLink struct {
 	Name      string          `json:"ifname"`
-	LinkType  string          `json:"link_type"`
 	Alias     string          `json:"ifalias"`
 	Index     json.RawMessage `json:"ifindex"`
 	MTU       json.RawMessage `json:"mtu"`
@@ -103,7 +101,6 @@ type kernelLink struct {
 		Kind string `json:"info_kind"`
 		Data struct {
 			Local  string                     `json:"local"`
-			XFRMID json.RawMessage            `json:"if_id"`
 			Remote string                     `json:"remote"`
 			IKey   string                     `json:"ikey"`
 			OKey   string                     `json:"okey"`
@@ -146,15 +143,19 @@ func (s STL) Inspect(ctx context.Context, v protocol.Resource) (Observation, err
 	if v.Engine != "stl" || v.Validate() != nil {
 		return Observation{}, errors.New("valid native STL resource required")
 	}
-	if v.Link.IsIPsec() {
-		return s.inspectIPsec(ctx, v)
+	i, err := s.savedIntent(ctx, v.Instance)
+	if err == nil {
+		return s.inspectProviderIntent(ctx, v, i, nil)
 	}
-	if v.Link.Backend == protocol.STLModeWireGuard {
-		return s.inspectWireGuard(ctx, v)
+	// Legacy compatibility only for the previously implemented ordinary
+	// GRE/IPIP/FOU shape. Unknown modern results are never downgraded.
+	if !errors.Is(err, errSTLIntentUnavailable) || !legacySTLResource(v) {
+		return Observation{}, err
 	}
-	if v.Link.UsesPlainNativeConfig() {
-		return s.inspectPlain(ctx, v)
-	}
+	return s.inspectLegacySTL(ctx, v)
+}
+
+func (s STL) inspectLegacySTL(ctx context.Context, v protocol.Resource) (Observation, error) {
 	list, e := s.call(ctx, nil, "link", "list")
 	if e != nil {
 		return Observation{}, e
@@ -184,32 +185,22 @@ func (s STL) Inspect(ctx context.Context, v protocol.Resource) (Observation, err
 	if e != nil {
 		return Observation{}, e
 	}
-	o := nativeLinkObservation(status, k, v, s.Digest)
-	if o.Exact {
-		return s.verifyPlainReceiver(ctx, v, o)
-	}
-	return o, nil
+	return nativeLinkObservation(status, k, v, s.Digest), nil
 }
 
-// Keep the existing effect identity predicates independent of optional
-// telemetry. Both the receipt and passive evidence use this same readback.
+// Historical providers lack saved intent. Retain the minimum legacy
+// public resource match; modern modes never use this path.
 func nativeLinkObservation(status stlResult, k *kernelLink, v protocol.Resource, digest string) Observation {
 	l := v.Link
 	backend, encapsulation := l.STLNativeMode()
 	exact := k != nil && status.Verified && status.Link.ID == v.Instance && status.Link.Backend == backend && status.Link.Encapsulation == encapsulation && status.Link.Local == l.Local && status.Link.Peer == l.Peer
 	if exact {
 		d := k.Info.Data
-		if backend == "l2tpv3" {
-			// Provider status independently verifies its derived native
-			// tunnel/session/neighbor; match the owned live interface.
-			exact = passiveNativeLink(status, *k, digest) != nil
+		exact = k.Info.Kind == backend && d.Local == l.UnderlayLocal && d.Remote == l.UnderlayPeer
+		if encapsulation == "fou" {
+			exact = exact && exactUDPEncapsulation(d.Encap, encapsulation, l.UDPPort) && passiveNativeLink(status, *k, digest) != nil
 		} else {
-			exact = k.Info.Kind == backend && d.Local == l.UnderlayLocal && d.Remote == l.UnderlayPeer
-			if encapsulation == "fou" || encapsulation == "gue" {
-				exact = exact && exactUDPEncapsulation(d.Encap, encapsulation, l.EffectiveUDPPort(v.Instance)) && passiveNativeLink(status, *k, digest) != nil
-			} else {
-				exact = exact && d.Encap == nil
-			}
+			exact = exact && encapsulation == "native" && d.Encap == nil
 		}
 		if backend == "gre" {
 			if l.Key == nil {
@@ -238,57 +229,32 @@ func (s STL) Ensure(ctx context.Context, v protocol.Resource) error {
 // EnsureSelected uses an explicitly selected optional provider guard.
 // Existing Adapter.Ensure remains compatible with legacy producers.
 func (s STL) EnsureSelected(ctx context.Context, v protocol.Resource, p *STLSavedPrecondition) error {
-	if v.Engine != "stl" || v.Validate() != nil {
-		return NoEffect(errors.New("valid native STL resource required"))
+	selected, err := s.selectMutation(ctx, v, p)
+	if err != nil {
+		return NoEffect(err)
 	}
-	if v.Link.IsIPsec() {
-		return s.ensureIPsecSelected(ctx, v, p)
+	if !selected.legacy && !selected.absent {
+		// Repair existing public intent without reconstructing native
+		// omitted defaults or protected material.
+		return s.runSelectedRepair(ctx, v, selected.guard)
 	}
-	if v.Link.Backend == protocol.STLModeWireGuard {
-		if p != nil {
-			return s.ensureWireGuardSelected(ctx, v, p)
-		}
-		return s.ensureWireGuard(ctx, v)
+	if v.Link.IsIPsec() || v.Link.Backend == protocol.STLModeWireGuard {
+		return NoEffect(errors.New("use the original native protected create/import/resume operation"))
 	}
-	if v.Link.UsesPlainNativeConfig() {
+	if !selected.legacy && v.Link.UsesPlainNativeConfig() {
 		if err := s.plainCapability(ctx, *v.Link); err != nil {
 			return NoEffect(err)
 		}
-		current, err := s.plainSelection(ctx, v, true)
-		if err != nil {
-			return NoEffect(err)
-		}
-		if p == nil {
-			p = current
-		} else if current == nil || *p != *current {
-			return NoEffect(ErrForeign)
-		}
-		// The canonical repair preserves existing endpoint-local policies
-		// and any provider-owned omitted GRE fields. Queue is not a field
-		// of the upstream ordinary Ensure codec.
-		if p != nil && !p.ExpectedAbsent {
-			r, err := s.callSelected(ctx, nil, v.Instance, "repair", p, "link", "repair", v.Instance, "--confirm", v.Instance)
-			if err != nil {
-				return err
-			}
-			if r.ID != v.Instance || r.Operation != "link_repair" || r.Removed {
-				return errors.New("unexpected STL repair receipt")
-			}
-			return nil
-		}
-		if v.Link.Native != nil && v.Link.Native.TXQueue != nil {
-			return NoEffect(errors.New("STL native creation does not carry TX queue policy; create then apply selected tuning"))
-		}
 	}
-	raw, e := marshalPlainSTLEnsure(v)
-	if e != nil {
-		return e
+	raw, err := marshalPlainSTLEnsure(v)
+	if err != nil {
+		return NoEffect(err)
 	}
-	r, e := s.callSelected(ctx, raw, v.Instance, "ensure", p, "link", "ensure", "--stdin")
-	if e != nil {
-		return e
+	r, err := s.callSelected(ctx, raw, v.Instance, "ensure", selected.guard, "link", "ensure", "--stdin")
+	if err != nil {
+		return err
 	}
-	if r.ID != v.Instance || r.Operation != "link_ensure" || r.Removed {
+	if r.ID != v.Instance || r.Operation != "link_ensure" || r.Removed || !stlStatusOK(r) {
 		return errors.New("unexpected STL ensure receipt")
 	}
 	return nil
@@ -357,55 +323,18 @@ func (s STL) Remove(ctx context.Context, v protocol.Resource) error {
 
 // RemoveSelected retains all existing local route/dependency preflight.
 func (s STL) RemoveSelected(ctx context.Context, v protocol.Resource, p *STLSavedPrecondition) error {
-	if v.Engine != "stl" || v.Validate() != nil {
-		return NoEffect(errors.New("valid native STL resource required"))
+	selected, err := s.selectMutation(ctx, v, p)
+	if err != nil {
+		return NoEffect(err)
 	}
-	if v.Link.IsIPsec() {
-		current, err := s.ipsecSelection(ctx, v)
-		if err != nil {
-			return NoEffect(err)
+	if selected.absent {
+		o, err := s.observeSavedAbsent(ctx, v.Instance)
+		if err == nil && o.Exact && !o.Present {
+			return nil
 		}
-		if current == nil {
-			o, err := s.inspectIPsec(ctx, v)
-			if err == nil && o.Exact && !o.Present {
-				return nil
-			}
-			return NoEffect(errors.Join(ErrForeign, err))
-		}
-		if p == nil {
-			p = current
-		} else if *p != *current {
-			return NoEffect(ErrForeign)
-		}
-	} else if v.Link.Backend == protocol.STLModeWireGuard {
-		current, err := s.wireGuardMutationSelection(ctx, v)
-		if err != nil {
-			return NoEffect(err)
-		}
-		if p == nil {
-			p = current
-		} else if current != nil && !sameSelectedWireGuardGuard(*p, *current) {
-			return NoEffect(ErrForeign)
-		}
+		return NoEffect(errors.Join(ErrForeign, err))
 	}
-	if !v.Link.IsIPsec() && v.Link.UsesPlainNativeConfig() {
-		current, err := s.plainSelection(ctx, v, false)
-		if err != nil {
-			return NoEffect(err)
-		}
-		if p == nil {
-			p = current
-		} else if current == nil || *p != *current {
-			return NoEffect(ErrForeign)
-		}
-		if current == nil {
-			o, err := s.inspectPlain(ctx, v)
-			if err == nil && o.Exact && !o.Present {
-				return nil
-			}
-			return NoEffect(errors.Join(ErrForeign, err))
-		}
-	}
+	p = selected.guard
 	links, e := s.kernel(ctx, false)
 	if e != nil {
 		return NoEffect(e)
@@ -435,7 +364,7 @@ func (s STL) RemoveSelected(ctx context.Context, v protocol.Resource, p *STLSave
 	if e != nil {
 		return e
 	}
-	if r.ID != v.Instance || r.Operation != "link_remove" || !r.Removed {
+	if r.ID != v.Instance || r.Operation != "link_remove" || !r.Removed || !stlStatusOK(r) {
 		return errors.New("unexpected STL removal receipt")
 	}
 	return nil
@@ -444,13 +373,6 @@ func (s STL) RemoveSelected(ctx context.Context, v protocol.Resource, p *STLSave
 // STL owns its own native kernel claims; its canonical locked engine
 // rejects overlapping address/interface/backend resources.
 func (s STL) Claims(v protocol.Resource) []string {
-	if v.Link != nil && v.Link.IsIPsec() {
-		name, id := ipsecHandles(v.Instance)
-		if id != 0 {
-			return []string{"stl-interface:" + name, "stl-xfrm:" + strconv.FormatUint(uint64(id), 10)}
-		}
-	}
-
 	if v.Link != nil && v.Link.Backend == protocol.STLModeWireGuard && v.Link.WireGuard != nil {
 		// Native WireGuard listens on a UDP port, not a socket bound to
 		// the selected underlay address. Reflect its actual wildcard
@@ -472,8 +394,8 @@ func (s STL) ip(ctx context.Context, args ...string) ([]byte, error) {
 	return nativeIP(ctx, s.IP, args...)
 }
 
-// ResolveRouteAttachment verifies the selected supported native STL
-// attachment; FOU additionally requires exact live receiver readback.
+// ResolveRouteAttachment verifies the provider-selected local attachment
+// for NODRIX-owned route effects; it is not a tunnel diagnostic.
 func (s STL) ResolveRouteAttachment(ctx context.Context, id string) (string, error) {
 	return s.ResolveRouteDestination(ctx, id, "")
 }
@@ -493,44 +415,7 @@ func (s STL) ResolveRouteDestination(ctx context.Context, id, destination string
 	if b == "ipsec" && ipsecMode(e) != "" {
 		return s.resolveIPsecAttachment(ctx, id, destination, status)
 	}
-	udp := (b == "gre" || b == "ipip") && (e == "fou" || e == "gue")
-	if !status.Verified || status.Link.ID != id || (!udp && (e != "native" || (b != "gre" && b != "ipip" && b != "l2tpv3"))) {
-		return "", errors.New("STL dependency is not a verified native link")
-	}
-	links, err := s.kernel(ctx, false)
-	if err != nil {
-		return "", err
-	}
-	name := ""
-	for _, l := range links {
-		if l.Alias != "stl:"+id {
-			continue
-		}
-		if name != "" || l.Name == "" || (b != "l2tpv3" && l.Info.Kind != b) {
-			return "", errors.New("ambiguous or mismatched STL interface identity")
-		}
-		if b == "l2tpv3" && passiveNativeLink(status, l, s.Digest) == nil {
-			return "", errors.New("STL L2TPv3 attachment interface identity unavailable")
-		}
-		if udp {
-			port, ok := observedUDPPort(l.Info.Data.Encap, e)
-			if !ok || passiveNativeLink(status, l, s.Digest) == nil {
-				return "", errors.New("STL UDP attachment interface identity unavailable")
-			}
-			present, conflict, err := verifySTLUDPReceiver(ctx, s.ip, l.Info.Data.Local, l.Info.Data.Remote, port, b, e)
-			if err != nil {
-				return "", err
-			}
-			if !present || conflict {
-				return "", errors.New("STL FOU attachment receive mapping not verified")
-			}
-		} else if l.Info.Data.Encap != nil {
-			return "", errors.New("native STL attachment encapsulation differs")
-		}
-		name = l.Name
-	}
-	if name == "" {
-		return "", errors.New("STL interface dependency absent")
-	}
-	return name, nil
+	// The provider already attests its local interface. The generic
+	// attachment check is for our FIB write, not for tunnel qualification.
+	return s.resolveProviderAttachment(ctx, id, status)
 }

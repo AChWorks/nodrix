@@ -19,9 +19,13 @@ fail=0
 n=0
 modes=(gre gre-fou gre-gue ipip ipip-fou ipip-gue l2tpv3)
 if [[ ${NODRIX_TEST_STL_TUNING:-} == 1 ]]; then modes+=(wireguard); fi
+selected=${NODRIX_TEST_STL_PLAIN_MODE:-gre-fou}
+if [[ ${NODRIX_TEST_STL_FULL_MATRIX:-} == 1 ]]; then selected=; fi
+matched=0
 for mode in "${modes[@]}"; do
     n=$((n+1))
-    [[ -z ${NODRIX_TEST_STL_PLAIN_MODE:-} || $mode == "$NODRIX_TEST_STL_PLAIN_MODE" ]] || continue
+    [[ -z $selected || $mode == "$selected" ]] || continue
+    matched=$((matched+1))
     if [[ $mode == *-fou || $mode == *-gue ]]; then
         if ! ip -j fou show >/dev/null 2>&1; then echo "NATIVE_UNQUALIFIED $mode missing FOU kernel support";fail=1;continue;fi
     fi
@@ -85,7 +89,9 @@ PY
     stopped_tune() {
         [[ ${NODRIX_TEST_STL_TUNING:-} != 1 ]] || phase a tune-stopped
     }
-    if create_pair && traffic && active_tune && traffic && phase a stop && stopped_tune && phase a start && traffic && phase a remove && phase b remove; then
+    # One representative receiver smoke check follows the manager workflow.
+    # Repeated standalone transport tests are upstream-owned.
+    if create_pair && phase a repair && active_tune && phase a stop && stopped_tune && phase a start && traffic && phase a remove && phase b remove; then
         echo "STL_PLAIN_TWO_PEER_PASS $mode"
     else
         echo "STL_PLAIN_TWO_PEER_FAIL $mode";fail=1
@@ -107,4 +113,5 @@ PY
     ip netns del "$na"; ip netns del "$nb"
     names=()
 done
+[[ $matched -gt 0 ]] || { echo "No selected fixture mode"; exit 1; }
 exit "$fail"

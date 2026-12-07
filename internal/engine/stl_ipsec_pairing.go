@@ -27,7 +27,7 @@ func (e IPsecEndpoint) validate() error {
 	if !protocol.ValidSTLLinkID(e.LinkID) || ipsecMode(e.Encapsulation) == "" {
 		return errors.New("select exact IPsec Link ID and native ESP or NAT-T")
 	}
-	return protocol.ValidateSTLIPsecEndpoints(e.UnderlayLocal, e.UnderlayPeer, e.Local, e.Peer)
+	return protocol.ValidateSTLIPv4Endpoints(e.UnderlayLocal, e.UnderlayPeer, e.Local, e.Peer)
 }
 func (e IPsecEndpoint) inverse() IPsecEndpoint {
 	e.UnderlayLocal, e.UnderlayPeer = e.UnderlayPeer, e.UnderlayLocal

@@ -24,56 +24,34 @@ func ipsecIntentFixture(t *testing.T, encap string) (stlSavedIntent, protocol.Re
 	if err != nil {
 		t.Fatal(err)
 	}
-	name, id := ipsecHandles(v.Instance)
+	name := "provider-selected"
 	sa := false
-	s := stlResult{Schema: 1, MachineDecoded: true, Verified: true, Link: i.Link.stlLink, SavedConsistency: "canonical_link_lease", LocalActivation: &stlLocalActivation{State: "up", IfIndex: 7}, IPsec: &stlIPsecStatus{Interface: name, IfIndex: 7, XFRMID: id, Configured: true, SA: &sa}}
+	s := stlResult{Schema: 1, MachineDecoded: true, Verified: true, Link: i.Link.stlLink, SavedConsistency: "canonical_link_lease", LocalActivation: &stlLocalActivation{State: "up", IfIndex: 7}, IPsec: &stlIPsecStatus{Interface: name, IfIndex: 7, SA: &sa}}
 	var k kernelLink
-	if err = json.Unmarshal([]byte(fmt.Sprintf(`{"ifname":%q,"ifalias":%q,"ifindex":7,"flags":["UP"],"mtu":1360,"linkinfo":{"info_kind":"xfrm","info_data":{"if_id":"0x%x"}},"stats64":{"rx":{"bytes":10},"tx":{"bytes":20}}}`, name, "stl:"+v.Instance, id)), &k); err != nil {
+	if err = json.Unmarshal([]byte(fmt.Sprintf(`{"ifname":%q,"ifalias":%q,"ifindex":7,"flags":["UP"],"mtu":1360,"stats64":{"rx":{"bytes":10},"tx":{"bytes":20}}}`, name, "stl:"+v.Instance)), &k); err != nil {
 		t.Fatal(err)
 	}
 	return i, v, s, k
 }
 
-func TestIPsecExactNativeOwnership(t *testing.T) {
+func TestIPsecProviderLocalConfiguration(t *testing.T) {
 	for _, encap := range []string{"esp", "nat-t"} {
 		t.Run(encap, func(t *testing.T) {
 			i, v, s, k := ipsecIntentFixture(t, encap)
-			check := func(s stlResult, k kernelLink) Observation {
-				return ipsecNativeObservation(v, i, s, &k, protocol.Digest([]byte("artifact")))
+			if o := stlProviderObservation(v, i, s, &k, "digest"); !o.Exact || !o.Owned || o.PassiveLink == nil {
+				t.Fatal("local config without SA lost", o)
 			}
-			if o := check(s, k); !o.Exact || !o.Owned || o.PassiveLink == nil || o.PassiveLink.IfIndex != 7 {
-				t.Fatal("local configuration without SA lost", o)
+			if s.IPsec.SA == nil || *s.IPsec.SA {
+				t.Fatal("SA fixture not separate")
 			}
-			for _, bad := range []func(*stlResult, *kernelLink){
-				func(s *stlResult, k *kernelLink) { s.IPsec.SA = nil },
-				func(s *stlResult, k *kernelLink) { s.IPsec.XFRMID++ },
-				func(s *stlResult, k *kernelLink) { s.IPsec.Configured = false },
-				func(s *stlResult, k *kernelLink) { s.IPsec.IfIndex++ },
-				func(s *stlResult, k *kernelLink) { s.Link.ProviderIdentity.Revision = "" },
-				func(s *stlResult, k *kernelLink) { s.LocalActivation.State = "down" },
-				func(s *stlResult, k *kernelLink) { k.Info.Data.XFRMID = json.RawMessage("1") },
-				func(s *stlResult, k *kernelLink) { k.Alias = "foreign" },
-				func(s *stlResult, k *kernelLink) { k.MTU = json.RawMessage("1400") },
-			} {
-				ss, kk := s, k
-				d, a := *s.IPsec, *s.LocalActivation
-				ss.IPsec, ss.LocalActivation = &d, &a
-				bad(&ss, &kk)
-				if o := check(ss, kk); o.Exact || o.Owned || o.PassiveLink != nil {
-					t.Fatal("inexact witness accepted", o)
-				}
+			if _, err := marshalPlainSTLEnsure(v); err == nil {
+				t.Fatal("protected link encoded as ordinary ensure")
 			}
 			i.PendingOperations = []string{"ipsec_pending"}
-			if o := check(s, k); o.Exact {
-				t.Fatal("pending transaction qualified")
-			}
-			if _, e := marshalPlainSTLEnsure(v); e == nil {
-				t.Fatal("protected identity treated as plain create")
+			if o := stlProviderObservation(v, i, s, &k, "digest"); o.Exact {
+				t.Fatal("pending effect qualified")
 			}
 		})
-	}
-	if readXFRMID([]byte("4294967295")) != 4294967295 || readXFRMID([]byte(`"0xffffffff"`)) != 4294967295 || readXFRMID([]byte("-1")) != 0 || readXFRMID([]byte("null")) != 0 {
-		t.Fatal("XFRM numeric decoding")
 	}
 }
 

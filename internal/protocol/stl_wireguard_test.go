@@ -19,8 +19,8 @@ func TestNativeWireGuardWireAndTelemetry(t *testing.T) {
 		c.ResourceFeatureSupported([]string{ResourceFeatureGREFou, ResourceFeatureFRP}) || !c.ResourceFeatureSupported(ResourceFeatures()) {
 		t.Fatal("native WG feature identity missing")
 	}
-	allowed, err := v.Link.WireGuardAllowedIPs()
-	if err != nil || !slices.Equal(allowed, []string{"10.1.0.2/32", "10.2.0.2/32", "10.3.0.0/24"}) {
+	allowed, err := WireGuardPrefixSet(w.PeerRoutedPrefixes)
+	if err != nil || !slices.Equal(allowed, []string{"10.2.0.2/32", "10.3.0.0/24"}) {
 		t.Fatal(allowed, err)
 	}
 	original := c.Fingerprint()

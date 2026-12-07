@@ -796,7 +796,7 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	// Retire advisory counter lineage while holding the existing operation
 	// writer lock, before a possible native mutation or ownership transition.
 	// An exact already-owned ensure does not execute a native effect.
-	if c.Resource.Engine == "stl" && (c.Action == "remove" || c.Action == "adopt" ||
+	if c.Resource.Engine == "stl" && (c.Action == "remove" || c.Action == "adopt" || c.Action == "repair" ||
 		c.Action == "ensure" && (!o.Present || !o.Exact)) {
 		j.counterSeries.Delete(c.Resource.Key())
 	}

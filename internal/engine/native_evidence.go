@@ -122,18 +122,13 @@ func passiveNativeLink(status stlResult, k kernelLink, digest string) *NativeLin
 		d = status.Gre
 	case "ipip":
 		d = status.IPIP
-	case "l2tpv3":
-		if status.Link.Encapsulation != "native" {
-			return nil
-		}
-		d = status.L2TP
 	default:
 		return nil
 	}
 	var encap string
 	index, nativeIndex := positiveInt(k.Index), positiveInt(d.IfIndex)
 	if json.Unmarshal(d.Encapsulation, &encap) != nil || encap != status.Link.Encapsulation ||
-		!nativeSTLKindMatches(status.Link.Backend, k) || k.Name == "" || index == nil ||
+		k.Info.Kind != status.Link.Backend || k.Name == "" || index == nil ||
 		nativeIndex == nil || d.Interface != k.Name || *nativeIndex != *index {
 		return nil
 	}
@@ -144,18 +139,4 @@ func passiveNativeLink(status stlResult, k kernelLink, digest string) *NativeLin
 		AdminUp: nativeAdminUp(k.Flags), OperState: nativeOperState(k.OperState),
 		Ingress: ingress, Egress: egress,
 	}
-}
-
-// L2TPv3 Direct-IP interfaces are Ethernet pseudowires. On actual
-// Linux 6.12/iproute2 the interface has link_type=ether and no linkinfo
-// kind. STL verifies its exact native session, tunnel and peer neighbor.
-// The selected alias, interface name and ifindex must still agree.
-func nativeSTLKindMatches(backend string, k kernelLink) bool {
-	if backend == "ipsec" {
-		return k.Info.Kind == "xfrm"
-	}
-	if backend == "l2tpv3" {
-		return k.Info.Kind == "l2tpeth" || k.Info.Kind == "" && k.LinkType == "ether"
-	}
-	return k.Info.Kind == backend
 }

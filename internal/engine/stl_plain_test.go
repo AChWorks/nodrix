@@ -2,7 +2,6 @@ package engine
 
 import (
 	"encoding/json"
-	"net/netip"
 	"testing"
 
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -76,59 +75,5 @@ func TestNativeSTLPlainCodecAndWitness(t *testing.T) {
 				t.Fatal("native receive claims differ", claims)
 			}
 		})
-	}
-}
-
-func TestNativeSTLUDPReceiverProfile(t *testing.T) {
-	l, p := netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.2")
-	for _, tc := range []struct {
-		backend, encap, field string
-		exact                 bool
-	}{
-		{"gre", "fou", `"ipproto":47`, true},
-		{"ipip", "fou", `"ipproto":4`, true},
-		{"gre", "gue", `"gue":true`, true},
-		{"ipip", "gue", `"gue":true`, true},
-		{"ipip", "fou", `"ipproto":47`, false},
-		{"gre", "gue", `"ipproto":47`, false},
-		{"gre", "fou", `"gue":true`, false},
-	} {
-		raw := []byte(`[{"port":4500,"local":"192.0.2.1","peer":"192.0.2.2","peer_port":4500,"dev":"eth0",` + tc.field + `}]`)
-		present, conflict, err := inspectSTLUDPReceiver(raw, l, p, 4500, "eth0", tc.backend, tc.encap)
-		if err != nil || present != tc.exact || conflict == tc.exact {
-			t.Fatal(tc, present, conflict, err)
-		}
-	}
-}
-
-// Real iproute2 L2TPv3 readback can omit linkinfo entirely. Require the
-// independently matched native provider observation and never substitute
-// an arbitrary Ethernet interface or a foreign ifindex.
-func TestNativeSTLL2TPKernelReadback(t *testing.T) {
-	status, k, v := nativeEvidenceFixture(t, "gre", "")
-	v.Link.Backend = protocol.STLModeL2TPv3
-	status.Link.Backend = "l2tpv3"
-	status.Link.Encapsulation = "native"
-	status.L2TP = status.Gre
-	status.L2TP.Encapsulation = json.RawMessage(`"native"`)
-	k.Info.Kind = ""
-	k.LinkType = "ether"
-	digest := protocol.Digest([]byte("fixture"))
-	if o := nativeLinkObservation(status, &k, v, digest); !o.Exact || o.PassiveLink == nil {
-		t.Fatal("actual L2TP Ethernet readback unavailable", o)
-	}
-	k.Info.Kind = "veth"
-	if o := nativeLinkObservation(status, &k, v, digest); o.Exact {
-		t.Fatal("foreign explicit kernel kind accepted")
-	}
-	k.Info.Kind = ""
-	k.LinkType = "loopback"
-	if o := nativeLinkObservation(status, &k, v, digest); o.Exact {
-		t.Fatal("foreign link type accepted")
-	}
-	k.LinkType = "ether"
-	k.Index = json.RawMessage("999")
-	if o := nativeLinkObservation(status, &k, v, digest); o.Exact {
-		t.Fatal("different native ifindex accepted")
 	}
 }

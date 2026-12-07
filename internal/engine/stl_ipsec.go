@@ -5,50 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"net/netip"
-	"strconv"
-	"strings"
 
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
 type stlIPsecStatus struct {
-	Interface  string `json:"interface"`
-	IfIndex    int    `json:"if_index"`
-	XFRMID     uint32 `json:"xfrm_id"`
-	Configured bool   `json:"connection_configured"`
-	SA         *bool  `json:"security_association_present"`
-}
-
-// These are published deterministic native handles and claims, not
-// authority to manage an arbitrary XFRM device.
-func ipsecHandles(id string) (string, uint32) {
-	if !protocol.ValidSTLLinkID(id) {
-		return "", 0
-	}
-	hex := protocol.Digest([]byte("stl/ipsec/xfrm/v1/" + id[4:]))
-	n, _ := strconv.ParseUint(hex[:8], 16, 32)
-	if n == 0 {
-		n = 1
-	}
-	return "stlx" + id[4:15], uint32(n)
-}
-
-// iproute2 has emitted both numeric and quoted hexadecimal IDs.
-func readXFRMID(raw json.RawMessage) uint32 {
-	var value string
-	if json.Unmarshal(raw, &value) != nil {
-		value = string(raw)
-	}
-	base := 10
-	if strings.HasPrefix(value, "0x") || strings.HasPrefix(value, "0X") {
-		value = value[2:]
-		base = 16
-	}
-	n, err := strconv.ParseUint(value, base, 32)
-	if err != nil {
-		return 0
-	}
-	return uint32(n)
+	Interface string `json:"interface"`
+	IfIndex   int    `json:"if_index"`
+	SA        *bool  `json:"security_association_present"`
 }
 
 func ipsecMode(encap string) string {
@@ -90,79 +54,6 @@ func exactIPsecIntent(v protocol.Resource, i stlSavedIntent) bool {
 		i.Link.ProviderIdentity != (stlProviderIdentity{}) && v.Link.IPsec.ProviderIncarnation == i.Link.ProviderIdentity.Incarnation
 }
 
-func ipsecNativeObservation(v protocol.Resource, i stlSavedIntent, status stlResult, k *kernelLink, digest string) Observation {
-	o := Observation{Present: true, Detail: "IPsec selected saved intent or local XFRM/strongSwan identity not verified"}
-	if !exactIPsecIntent(v, i) || !stlLifecycleWitness(i, status) || !status.Verified || status.LocalActivation.State != "up" || i.Link.DesiredLifecycle != "active" || k == nil || status.IPsec == nil {
-		return o
-	}
-	name, xfrm := ipsecHandles(v.Instance)
-	d := status.IPsec
-	index := positiveInt(k.Index)
-	// The installed provider independently verifies exact interface,
-	// connection and shared PSK admission without exposing protected bytes.
-	if k.Alias != "stl:"+v.Instance || k.Info.Kind != "xfrm" || k.Name != name || index == nil ||
-		*index != d.IfIndex || *index != status.LocalActivation.IfIndex || d.Interface != name || d.XFRMID != xfrm ||
-		!d.Configured || d.SA == nil || readXFRMID(k.Info.Data.XFRMID) != xfrm {
-		return o
-	}
-	if !exactSTLTuningKernel(v.Link, status.LocalActivation, k, status.TXQueue) {
-		return o
-	}
-	in, out := kernelCounters(k.Stats64)
-	o.Exact, o.Owned = true, true
-	o.Detail = "exact IPsec local configuration verified; IKEv2/SA and peer traffic are separate"
-	o.PassiveLink = &NativeLinkReading{Source: LinuxStats64Source, ArtifactSHA256: digest, Interface: k.Name, IfIndex: *index, MTUBytes: positiveInt(k.MTU), AdminUp: nativeAdminUp(k.Flags), OperState: nativeOperState(k.OperState), Ingress: in, Egress: out}
-	if status.Link.ThroughputInterface == name && protocol.ValidSTLThroughputRevision(status.Link.ThroughputRevision) {
-		o.ThroughputRevision = status.Link.ThroughputRevision
-	}
-	return o
-}
-
-func (s STL) inspectIPsec(ctx context.Context, v protocol.Resource) (Observation, error) {
-	i, err := s.savedIntent(ctx, v.Instance)
-	if err != nil {
-		return Observation{}, err
-	}
-	return s.inspectIPsecIntent(ctx, v, i, nil)
-}
-func (s STL) inspectIPsecIntent(ctx context.Context, v protocol.Resource, i stlSavedIntent, observed *stlResult) (Observation, error) {
-	rows, err := s.kernel(ctx, true)
-	if err != nil {
-		return Observation{}, err
-	}
-	k, err := selectedSTLKernel(rows, v.Instance)
-	if err != nil {
-		return Observation{}, err
-	}
-	if i.State == "absent" && len(i.PendingOperations) == 0 {
-		if k != nil {
-			return Observation{Present: true, Detail: "unclaimed IPsec interface"}, nil
-		}
-		return Observation{Exact: true, Detail: "IPsec saved intent and owned kernel alias absent; protected retirement is separate"}, nil
-	}
-	if !exactIPsecIntent(v, i) {
-		return Observation{Present: true, Detail: "selected IPsec saved intent differs or requires native reconciliation"}, nil
-	}
-	if k == nil {
-		return Observation{Present: true, Owned: true, Detail: "exact saved IPsec intent; local attachment absent"}, nil
-	}
-	var status stlResult
-	if observed != nil {
-		status = *observed
-	} else {
-		status, err = s.call(ctx, nil, "link", "status", v.Instance)
-		if err != nil {
-			return Observation{}, err
-		}
-	}
-	o := ipsecNativeObservation(v, i, status, k, s.Digest)
-	after, err := s.savedIntent(ctx, v.Instance)
-	if err != nil || !exactIPsecIntent(v, after) || after.Link.ProviderIdentity != i.Link.ProviderIdentity || after.Link.DesiredLifecycle != i.Link.DesiredLifecycle {
-		return Observation{}, errors.New("selected IPsec intent changed during observation")
-	}
-	return o, nil
-}
-
 func (s STL) ReadIPsecResource(ctx context.Context, id string) (protocol.Resource, error) {
 	i, err := s.savedIntent(ctx, id)
 	if err != nil {
@@ -177,43 +68,6 @@ func (s STL) ReadIPsecResource(ctx context.Context, id string) (protocol.Resourc
 		return protocol.Resource{}, errors.Join(ErrForeign, err)
 	}
 	return v, nil
-}
-
-func (s STL) ipsecSelection(ctx context.Context, v protocol.Resource) (*STLSavedPrecondition, error) {
-	i, err := s.savedIntent(ctx, v.Instance)
-	if err != nil {
-		return nil, err
-	}
-	if i.State == "absent" && len(i.PendingOperations) == 0 {
-		return nil, nil
-	}
-	if !exactIPsecIntent(v, i) {
-		return nil, ErrForeign
-	}
-	return &STLSavedPrecondition{LinkID: i.ID, ExpectedIncarnation: i.Link.ProviderIdentity.Incarnation, ExpectedRevision: i.Link.ProviderIdentity.Revision}, nil
-}
-
-func (s STL) ensureIPsecSelected(ctx context.Context, v protocol.Resource, p *STLSavedPrecondition) error {
-	current, err := s.ipsecSelection(ctx, v)
-	if err != nil {
-		return NoEffect(err)
-	}
-	if current == nil {
-		return NoEffect(errors.New("use the native protected IPsec pairing/activation path; ordinary Ensure cannot provision a PSK"))
-	}
-	if p == nil {
-		p = current
-	} else if *p != *current {
-		return NoEffect(ErrForeign)
-	}
-	r, err := s.callSelected(ctx, nil, v.Instance, "repair", p, "link", "repair", v.Instance, "--confirm", v.Instance)
-	if err != nil {
-		return err
-	}
-	if r.ID != v.Instance || r.Operation != "link_repair" || r.Removed {
-		return errors.New("unexpected IPsec repair receipt")
-	}
-	return nil
 }
 
 // Public link-local IKE status. An installed SA is not a receiver proof.
@@ -235,9 +89,8 @@ func (s STL) ObserveIPsec(ctx context.Context, v protocol.Resource) (IPsecObserv
 	if err != nil {
 		return IPsecObservation{}, err
 	}
-	o, err := s.inspectIPsecIntent(ctx, v, i, &status)
-	if err != nil || !o.Exact || !o.Owned || status.IPsec == nil || status.IPsec.SA == nil {
-		return IPsecObservation{}, errors.Join(ErrForeign, err)
+	if !stlProviderActive(v, i, status) || status.IPsec == nil || status.IPsec.SA == nil {
+		return IPsecObservation{}, ErrForeign
 	}
 	return IPsecObservation{Resource: v, LocalConfigured: true, SecurityAssociationPresent: *status.IPsec.SA}, nil
 }
@@ -277,9 +130,8 @@ func (s STL) resolveIPsecAttachment(ctx context.Context, id, destination string,
 	if err != nil {
 		return "", err
 	}
-	o, err := s.inspectIPsecIntent(ctx, v, i, &status)
-	if err != nil || !o.Exact || o.PassiveLink == nil {
-		return "", errors.Join(ErrForeign, err)
+	if !stlProviderActive(v, i, status) {
+		return "", ErrForeign
 	}
 	// Native IPsec profile has exact host traffic selectors, not a
 	// general routed-prefix contract. Never infer broader coverage.
@@ -290,5 +142,5 @@ func (s STL) resolveIPsecAttachment(ctx context.Context, id, destination string,
 			return "", errors.New("destination is outside the native IPsec peer host selector")
 		}
 	}
-	return o.PassiveLink.Interface, nil
+	return s.resolveProviderAttachment(ctx, id, status)
 }

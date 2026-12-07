@@ -238,11 +238,8 @@ func (s STL) savedIntent(ctx context.Context, id string) (stlSavedIntent, error)
 	if !protocol.ValidSTLLinkID(id) {
 		return stlSavedIntent{}, errors.New("invalid selected STL link ID")
 	}
-	raw, err := s.providerRead(ctx, "link", "intent", id)
-	if err != nil {
-		return stlSavedIntent{}, err
-	}
-	return decodeSTLSavedIntent(raw, id)
+	r, err := s.readSelectedIntent(ctx, id)
+	return r, err
 }
 
 // An explicit guard belongs to a selected operation; a historical missing
@@ -320,4 +317,38 @@ func (s STL) callSelected(ctx context.Context, input []byte, id, operation strin
 		return r, NoEffect(errors.New("STL saved intent changed; reconcile the selected operation"))
 	}
 	return r, err
+}
+
+var errSTLIntentUnavailable = errors.New("native saved-intent command not implemented")
+
+func (s STL) readSelectedIntent(ctx context.Context, id string) (stlSavedIntent, error) {
+	if err := verifyBinary(ctx, s.Binary, s.Digest); err != nil {
+		return stlSavedIntent{}, err
+	}
+	raw, err := exec.CommandContext(ctx, s.Binary, "link", "intent", id, "--json").Output()
+	if err != nil {
+		if ctx.Err() != nil {
+			return stlSavedIntent{}, ctx.Err()
+		}
+		if legacyIntentUnsupported(raw) {
+			return stlSavedIntent{}, errSTLIntentUnavailable
+		}
+		return stlSavedIntent{}, err
+	}
+	if err = verifyBinary(ctx, s.Binary, s.Digest); err != nil {
+		return stlSavedIntent{}, err
+	}
+	return decodeSTLSavedIntent(raw, id)
+}
+
+// A fixed valid intent request returning the old generic Link dispatcher
+// error is evidence of the missing command, not a version allowlist.
+// Modern link_intent errors (including lock failures) never downgrade.
+func legacyIntentUnsupported(raw []byte) bool {
+	var response struct {
+		Schema int                              `json:"schema_version"`
+		Error  struct{ Code, Operation string } `json:"error"`
+	}
+	return json.Unmarshal(raw, &response) == nil && response.Schema == 1 &&
+		response.Error.Code == "invalid" && response.Error.Operation == "link"
 }

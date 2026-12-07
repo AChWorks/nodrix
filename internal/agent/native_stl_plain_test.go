@@ -209,6 +209,22 @@ func TestNativeSTLPlainLab(t *testing.T) {
 			queue("stopped-queue-final", true, 128)
 		}
 		save()
+	case "repair":
+		x := c("repair", "repair")
+		x.RepairRevision = repairToken(t, ctx, j, cfg.Link)
+		r := run(x)
+		if again := run(x); !again.Equal(r) {
+			t.Fatal("repair replay receipt differs")
+		}
+		// Optional telemetry is unavailable, but the provider's correlated
+		// native result remains valid as a management observation.
+		unavailable := stl
+		unavailable.IP = "/nonexistent-nodrix-fixture-ip"
+		o, e := unavailable.Inspect(ctx, cfg.Link)
+		if e != nil || !o.Exact || !o.Present || !o.Owned || o.PassiveLink != nil {
+			t.Fatal("optional stats became an admission dependency", o, e)
+		}
+		check()
 	case "check":
 		check()
 	case "stop", "start":

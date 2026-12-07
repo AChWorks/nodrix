@@ -2688,6 +2688,14 @@ and automatic activation of a selected route.
 
 ### Explicit native repair (existing owned Backhaul)
 
+STL also delegates this existing management operation to native
+`link repair` for selected existing saved intent. It uses the provider's
+revision guard when available and the same Journal ownership/fence and
+repair revision. A correlated saved record with failed activation can
+be repaired by its existing authorized manager; it is not evidence of
+healthy activation or a basis for adoption. No internal repair
+implementation, automatic retry, or protected re-creation is introduced.
+
 Use the existing owner operation workflow; no second executor or
 automatic restart worker. The current implementation qualifies an
 existing exact owned Backhaul configuration whose unit is stopped
@@ -3304,9 +3312,11 @@ For creation, `link.native.mtu` selects `manual` with `bytes`,
 provider tuning to STL. Native configuration and activation remain separate;
 these fields are not an implicit live edit of existing managed intent.
 The adapter discovers the actual provider Ensure schema (1, 2, or 7),
-uses the provider's conditional saved-revision boundary, and checks local
-interface and applicable UDP receive mapping independently of traffic.
-A selected manual MTU must match live kernel readback.
+uses the provider's conditional saved-revision boundary, and consumes
+the correlated native status. Do not duplicate provider protocol or
+kernel configuration validation; effective MTU and counter observations
+are optional diagnostic evidence. Actual NODRIX route effects still
+require the selected attachment and dependent-route checks.
 
 The extended shape uses command v6 and negotiated
 `stl_native_plain_v1` (plus any applicable lifecycle feature).
@@ -3320,7 +3330,7 @@ retain their previous wire representation. Guided Web/TUI forms and operator pai
 The structured command action `stl_tune` changes one endpoint setting
 through STL's native guarded `set-mtu` or `set-tx-queue` transaction.
 It applies to managed plain STL, WireGuard and typed IPsec resources when the installed
-provider advertises the corresponding mode and operation. Native installed IPsec tuning still requires acceptance. First inspect the
+provider advertises the corresponding mode and operation. IPsec's distinct manager integration workflow still requires acceptance. First inspect the
 exact managed resource with `instance_lifecycle` selection. Build the next
 command using `protocol.STLTuningFromInspection` and a fresh operation ID,
 or the equivalent structured JSON. The command retains the original resource
@@ -3337,8 +3347,9 @@ implicit edit of an Ensure request. Create a native link first, then tune
 its queue; the native creation schema does not carry queue policy.
 Each operation retains the existing provider incarnation, claims,
 unrelated configuration and desired active/stopped lifecycle. An absent
-paused interface has a saved policy, not a live measurement; resume and
-readback verify its effective settings. Automatic MTU selection belongs
+paused interface has a saved policy, not a live measurement; resume
+and readback consume the provider's committed policy and status.
+Effective values are reported when available, not an additional gate. Automatic MTU selection belongs
 to STL and is not a claim of measured path MTU. Unmanaged policy does not
 request a reset. The provider controls dependency impact; where explicitly
 authorized, `allow_dependent` and sorted `expected_dependents` select the
@@ -3401,14 +3412,26 @@ run `TestReleasedSTLIPsecPreview` with
 `NODRIX_TEST_STL_DIGEST` in the authorized lab with a trusted binary.
 Retire the private generated offer files after the run.
 
-Installed native activation, SA and payload qualification remain open.
-On the selected lab guests, `stl doctor ipsec --json` reports missing
-StrongSwan tooling and native-exclusive unit/configuration/origin.
-Use the provider's documented exact-plan root-terminal PREPARE and
-subsequent doctor checks before creating links. Do not replace the
-existing baseline STL installation or take over unrelated service
-ownership. Then qualify both modes on the two exact guests, including
-protected local pairing, explicit IKE connection, actual bidirectional
-receiver evidence, stop/start, selected tuning, native recovery,
-scoped removal and separate retirement. Provider prerequisites and
-the installed operator path are not yet qualified by the preview test.
+The earlier release Preview and synthetic journal evidence is retained.
+Installed manager-side protected pairing/orchestration, explicit native
+connect/retirement invocation and representative error/recovery workflows
+remain open. Reuse STL's existing native IPsec qualification; do not repeat
+its standalone IKE/SA/XFRM or exhaustive ESP/NAT-T transport tests.
+On the selected lab guests, `stl doctor ipsec --json` previously reported
+missing StrongSwan tooling and native-exclusive unit/configuration/origin.
+Use the documented provider prerequisites when a representative actual
+manager workflow requires them; do not replace the baseline STL
+installation or unrelated service ownership. A provider-contract gap
+is an integration dependency, not a reason to reimplement its engine.
+
+For regression of shared STL management, the existing isolated
+`validation/stage-b/stl-native-plain.sh` defaults to one GRE/FOU manager
+workflow with create/replay, selected repair, lifecycle, one receiver
+smoke check and scoped removal. Select an affected mode explicitly with
+`NODRIX_TEST_STL_PLAIN_MODE`; opt in to tuning with
+`NODRIX_TEST_STL_TUNING=1` (also enables the protected WireGuard
+fixture). The optional full matrix requires `NODRIX_TEST_STL_FULL_MATRIX=1`
+and is not a routine release criterion. Public configuration/receipt
+mapping for individual modes remains covered by inexpensive contract
+tests. The actual composed STL + Backhaul application workflow remains
+a NODRIX acceptance requirement.

@@ -23,7 +23,7 @@ func TestIPsecPublicResource(t *testing.T) {
 			t.Fatal("protected public resource roundtrip", err)
 		}
 		for _, edit := range []func(*Link){
-			func(l *Link) { l.IPsec = nil }, func(l *Link) { l.Local = "10.1.0.0/30" }, func(l *Link) { l.Peer = "10.1.0.3/31" }, func(l *Link) { l.UDPPort = 4500 }, func(l *Link) { l.Backend = "gre" },
+			func(l *Link) { l.IPsec = nil }, func(l *Link) { l.Local = "invalid" }, func(l *Link) { l.Peer = l.Local }, func(l *Link) { l.UDPPort = 4500 }, func(l *Link) { l.Backend = "gre" },
 		} {
 			copy := *v.Link
 			edit(&copy)

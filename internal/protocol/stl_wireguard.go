@@ -87,16 +87,3 @@ func (w WireGuardLink) Validate() error {
 	_, err := WireGuardPrefixSet(w.PeerRoutedPrefixes)
 	return err
 }
-
-// Keep the provider's traditional peer overlay /32 alongside the
-// explicitly endpoint-attributed routed prefixes.
-func (l Link) WireGuardAllowedIPs() ([]string, error) {
-	if l.Backend != STLModeWireGuard || l.WireGuard == nil {
-		return nil, errors.New("native WireGuard link required")
-	}
-	peer, err := netip.ParsePrefix(l.Peer)
-	if err != nil || !peer.Addr().Is4() {
-		return nil, errors.New("invalid WireGuard peer Link Address")
-	}
-	return WireGuardPrefixSet(append(slices.Clone(l.WireGuard.PeerRoutedPrefixes), netip.PrefixFrom(peer.Addr(), 32).String()))
-}

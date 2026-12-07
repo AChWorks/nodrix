@@ -324,12 +324,28 @@ work/receipts are deferred, including earlier incompatible operations for the
 same resource. The separate telemetry envelope marks extended observation
 features and preserves the exact queued/delivery payload on incompatible intake.
 Capabilities report implemented shape, not an installed artifact guarantee.
-Native inspection requires exact GRE interface/encapsulation/ports and the
-actual source-bound FOU receive tuple (including underlay device) before
-qualifying a route attachment or passive reading. Only STL owns native creation
-and repair; NODRIX reserves the UDP bind against other managed services and
-reuses its existing operation/dependency authority. Missing/foreign mappings
-are not healthy links; independently verified local state is not peer delivery.
+The modern STL adapter consumes selected public saved intent and correlated
+native status under the provider's documented observation lease. Compare
+the requested configuration, lifecycle, incarnation and revision; trust
+the provider's verification/receipt for its native effect, not a second
+GRE/WireGuard/FOU/XFRM implementation. Native success is local evidence,
+not bilateral traffic proof. A correlated failed activation is retained
+as a managed saved resource, not a healthy or newly adopted tunnel.
+Linux counter/MTU sampling is optional telemetry selected by the reported
+attachment identity (missing data is unknown). A separate exact attachment
+check protects NODRIX-owned FIB operations and route dependencies; cross-engine
+bind claims protect NODRIX-owned scheduling, not the provider's internal
+resource admission. Legacy GRE/IPIP/FOU inspection is confined to providers
+that actually lack the saved-intent command; modern failures never downgrade.
+All STL modes share selected native repair/removal and receipt handling;
+mode-specific code maps public settings and native pairing contracts.
+NODRIX does not calculate protected native handles or reproduce runtime
+protocol checks. Backhaul and FRP lack an equivalent STL-style ownership
+API for their externally supervised instances: NODRIX owns rendered
+configuration, selected unit/process identity, native config checks where
+supported, and actual managed bind/attachment evidence. Keep these
+manager-owned checks, not duplicate native protocol validation.
+See the engine acceptance principle in [PROJECT-SPEC](PROJECT-SPEC.md).
 
 ## 8. Provider and interface boundaries
 
