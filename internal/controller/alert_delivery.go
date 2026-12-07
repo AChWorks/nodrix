@@ -232,15 +232,6 @@ func (s *Store) claimAlert(ctx context.Context, conn *pgxpool.Conn, r AlertRouti
 	if err = s.alertWriter(ctx, tx); err != nil {
 		return v, nil, err
 	}
-	// Do not spend an invocation slot waiting behind another recipient
-	// attempt, or commit an intent that is already known to be blocked.
-	var available bool
-	if err = tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock(hashtextextended('nodrix-alert:'||$1,0))", d.Key).Scan(&available); err != nil {
-		return v, nil, diagnostic.Wrap("alert.claim.destination_lock", err)
-	}
-	if !available {
-		return v, nil, nil
-	}
 	var at time.Time
 	if err = tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&at); err != nil {
 		return v, nil, err
@@ -259,6 +250,26 @@ ORDER BY next_at,id FOR UPDATE SKIP LOCKED LIMIT 1`, s.writerGeneration, r.Activ
 	}
 	if v.Message.Epoch != s.epoch {
 		return v, nil, diagnostic.Known("alert.claim.epoch", "conflict", ErrConflict)
+	}
+	// Claim a candidate row before trying the recipient lock. A worker
+	// with no eligible row must not contend with the handoff between
+	// another worker's committed intent and provider invocation. Never
+	// wait behind a recipient lock while holding the candidate row.
+	var available bool
+	if err = tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock(hashtextextended('nodrix-alert:'||$1,0))", d.Key).Scan(&available); err != nil {
+		return v, nil, diagnostic.Wrap("alert.claim.destination_lock", err)
+	}
+	if !available {
+		return AlertDelivery{}, nil, nil
+	}
+	// Another invocation may have finished and recorded a provider delay
+	// between candidate selection and acquiring the recipient lock.
+	var delayed bool
+	if err = tx.QueryRow(ctx, "SELECT clock_timestamp(),EXISTS(SELECT 1 FROM alert_deliveries WHERE destination_key=$1 AND provider_retry_until>clock_timestamp())", d.Key).Scan(&at, &delayed); err != nil {
+		return v, nil, diagnostic.Wrap("alert.claim.provider_delay", err)
+	}
+	if delayed {
+		return AlertDelivery{}, nil, nil
 	}
 	state, next := r.window(d.ID, v.Message, at)
 	reason := alertWindowReason(state)

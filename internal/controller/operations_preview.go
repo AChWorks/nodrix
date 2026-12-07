@@ -12,7 +12,13 @@ import (
 // PreviewOperation is a read-only preparation against the current writer and
 // authority. It is not a reservation or a native network preflight.
 func (s *Store) PreviewOperation(ctx context.Context, c protocol.Command, actor string) (protocol.Command, error) {
-	c.Actor, c.Epoch, c.WriterGeneration, c.Version = actor, s.epoch, s.writerGeneration, protocol.Version
+	if c.InstanceLifecycle != nil && c.Epoch != "" && (c.Epoch != s.epoch || c.WriterGeneration != s.writerGeneration) {
+		return c, diagnostic.Known("lifecycle.selection.writer", "conflict", ErrConflict)
+	}
+	if c.Version > protocol.Version && c.WireVersion() != c.Version {
+		return c, diagnostic.Known("preview.codec", "validation", errors.New("incomplete versioned resource command"))
+	}
+	c.Actor, c.Epoch, c.WriterGeneration, c.Version = actor, s.epoch, s.writerGeneration, c.WireVersion()
 	if err := c.Validate(); err != nil {
 		return c, diagnostic.Known("preview.validate", "validation", err)
 	}
@@ -49,10 +55,18 @@ func (s *Store) PreviewOperation(ctx context.Context, c protocol.Command, actor 
 	if local && !c.ReadOnlyOperation() {
 		return c, diagnostic.Known("preview.authority", "conflict", ErrConflict)
 	}
-	if c.Action == "repair" || c.IsRouteTransition() {
-		if selectedFence != c.Fence {
-			return c, diagnostic.Known("operation.preview.fence_changed", "conflict", ErrConflict)
+	// An exact native migration, repair or coordinated route selection
+	// belongs to the selected authority incarnation. Unlike an ordinary
+	// preview, it cannot be silently rebound to a newly observed fence.
+	if (c.Action == "repair" || c.Action == protocol.EngineMigrateAction || c.IsRouteTransition() || c.InstanceLifecycle != nil) && selectedFence != c.Fence {
+		return c, diagnostic.Known("operation.preview.fence_changed", "conflict", ErrConflict)
+	}
+	if c.IsInstanceLifecycleMutation() {
+		if err = checkCurrentResourceIntent(ctx, tx, c.Node, c.Resource, c.Fence, true); err != nil {
+			return c, err
 		}
+	}
+	if c.Action == "repair" || c.IsRouteTransition() {
 		if c.IsRouteTransition() {
 			err = checkRouteTransitionIntent(ctx, tx, c)
 		} else {
@@ -68,7 +82,7 @@ func (s *Store) PreviewOperation(ctx context.Context, c protocol.Command, actor 
 // SubmitPrepared uses the same queue/fence/fingerprint checks as Enqueue,
 // while preserving the writer/epoch explicitly selected during preparation.
 func (s *Store) SubmitPrepared(ctx context.Context, c protocol.Command, actor string) error {
-	if c.Epoch != s.epoch || c.WriterGeneration != s.writerGeneration || c.Actor != actor || c.Version != protocol.Version {
+	if c.Epoch != s.epoch || c.WriterGeneration != s.writerGeneration || c.Actor != actor || c.Version != c.WireVersion() {
 		return diagnostic.Known("submit.preview_changed", "conflict", ErrConflict)
 	}
 	return s.Enqueue(ctx, c, actor)

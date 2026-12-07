@@ -12,6 +12,9 @@ CREATE TABLE IF NOT EXISTS nodes (
 );
 -- NULL means inventory not reported yet. The same poll updates last_seen.
 ALTER TABLE nodes ADD COLUMN IF NOT EXISTS configured_adapters jsonb;
+-- Optional historical Agent executable observation, admitted with poll.
+-- Older Controllers ignore the additive column; it never controls jobs.
+ALTER TABLE nodes ADD COLUMN IF NOT EXISTS agent_runtime jsonb;
 -- Latest advisory definition snapshot; never a second authority store.
 ALTER TABLE nodes ADD COLUMN IF NOT EXISTS probe_catalog jsonb;
 ALTER TABLE nodes ADD COLUMN IF NOT EXISTS probe_catalog_digest text NOT NULL DEFAULT '';
@@ -187,3 +190,81 @@ CREATE INDEX IF NOT EXISTS jobs_route_transition_plan ON jobs ((command->'route_
  WHERE command->>'action' IN ('route_prepare','route_switch');
 CREATE INDEX IF NOT EXISTS jobs_route_effect_scope ON jobs(node,(command->'resource'->'route'->>'destination'))
  WHERE resource LIKE 'route:%' AND command->>'action' IN ('ensure','adopt','remove','route_switch');
+
+-- One explicit Agent deployment transition at a time per node/current writer.
+-- This is separate from native resource claims and ordinary effect receipts:
+-- the selected service may stop before it can send an ordinary receipt.
+CREATE TABLE IF NOT EXISTS agent_updates (
+ seq bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
+ id text PRIMARY KEY, node text NOT NULL REFERENCES nodes(id),
+ writer_generation text NOT NULL, request jsonb NOT NULL,
+ fingerprint text NOT NULL,
+ dispatched_at timestamptz, finished_at timestamptz,
+ report jsonb, reconnect jsonb, reconnect_kind text,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS agent_updates_pending ON agent_updates(node,writer_generation,seq)
+ WHERE finished_at IS NULL;
+
+-- Preserve the last native report separately from explicit local resolution.
+ALTER TABLE agent_updates ADD COLUMN IF NOT EXISTS resolution jsonb;
+
+-- Optional, explicitly saved SSH bootstrap/recovery credentials. The
+-- application-encryption key is independently selected outside PostgreSQL.
+-- Neither an SSH connection grant nor routine Agent operation authority.
+CREATE TABLE IF NOT EXISTS ssh_bootstrap_credentials (
+ id text PRIMARY KEY,
+ revision text NOT NULL,
+ address text NOT NULL,
+ account text NOT NULL,
+ host_key_sha256 text NOT NULL,
+ sealed bytea NOT NULL
+);
+
+-- Independently authorized application clients, not OS users, Agent
+-- certificates or human panel sessions. Only high-entropy bearer digests
+-- are retained. Restored writer generations do not inherit active grants.
+CREATE TABLE IF NOT EXISTS api_clients (
+ id text PRIMARY KEY,
+ revision text NOT NULL,
+ writer_generation text NOT NULL,
+ credential_sha256 text UNIQUE,
+ grants jsonb NOT NULL,
+ expires_at timestamptz,
+ created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ updated_by text NOT NULL,
+ change_sha256 text NOT NULL
+);
+
+-- Optional Controller-only organizational metadata. It is separate from
+-- node contact/enrollment and does not confer grants or native ownership.
+CREATE TABLE IF NOT EXISTS node_metadata (
+ node text PRIMARY KEY REFERENCES nodes(id),
+ revision bigint NOT NULL CHECK(revision>0),
+ labels jsonb NOT NULL,
+ groups text[] NOT NULL,
+ updated_by text NOT NULL,
+ updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ change_sha256 text NOT NULL
+);
+CREATE INDEX IF NOT EXISTS node_metadata_groups ON node_metadata USING gin(groups);
+
+-- Stable logical service identity and immutable binding revisions. These
+-- are Controller intent/association records, not a second native executor
+-- or a claim of current service health.
+CREATE TABLE IF NOT EXISTS services (
+ id text PRIMARY KEY,
+ revision bigint NOT NULL CHECK(revision>0)
+);
+CREATE TABLE IF NOT EXISTS service_revisions (
+ service text NOT NULL REFERENCES services(id),
+ revision bigint NOT NULL CHECK(revision>0),
+ writer_generation text NOT NULL,
+ document jsonb NOT NULL,
+ scope jsonb NOT NULL,
+ change_sha256 text NOT NULL,
+ actor text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY(service,revision)
+);

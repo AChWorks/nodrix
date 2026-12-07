@@ -105,6 +105,45 @@ func backupOfflineState(ctx context.Context, journalPath, node, epoch, destinati
 	})
 }
 
+// A local offline mutation already owns the normal journal lock and has
+// established that the selected source exists. Never run runtime startup
+// migration or change the journal mode just to open the source.
+func openExistingOfflineJournal(path string) (*sql.DB, error) {
+	u := url.URL{Scheme: "file", Path: path}
+	q := u.Query()
+	q.Set("mode", "rw")
+	q.Add("_pragma", "busy_timeout(5000)")
+	q.Add("_pragma", "synchronous(FULL)")
+	q.Add("_pragma", "foreign_keys(ON)")
+	u.RawQuery = q.Encode()
+	db, err := sql.Open("sqlite", u.String())
+	if err == nil {
+		db.SetMaxOpenConns(1)
+	}
+	return db, err
+}
+
+func validateSelectedOfflineJournal(ctx context.Context, tx *sql.Tx, node, epoch string) (version int, binding WriterBinding, err error) {
+	if err = tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return version, binding, sqliteFailure("agent.recovery.journal_version", err)
+	}
+	if !journalSchemaSupported(version) {
+		return version, binding, diagnostic.Known("agent.recovery.journal_version", "validation", errors.New("unsupported selected journal schema"))
+	}
+	definition, err := journalOfflineDefinition(ctx, tx, version)
+	if err != nil {
+		return version, binding, err
+	}
+	if err = validateOfflineStructure(ctx, tx, definition); err != nil {
+		return version, binding, err
+	}
+	if err = validateOfflineJournal(ctx, tx, version, node, epoch); err != nil {
+		return version, binding, err
+	}
+	binding, err = readWriterBinding(ctx, tx, version)
+	return version, binding, err
+}
+
 func offlineLockFailure(stage string, err error) error {
 	if errors.Is(err, syscall.EWOULDBLOCK) {
 		return diagnostic.WithDetail(stage, "conflict", "selected Agent SQLite lock is still owned by another executor; stop the selected writer before offline capture", err)
@@ -248,7 +287,8 @@ func inspectOfflineSQLite(ctx context.Context, path, member, node, epoch string)
 	}
 	// These are the existing native schemas accepted by Journal.init and
 	// TelemetrySpool.init, not new product/version policy.
-	if version != 1 && version != 2 && !(member == recovery.AgentJournalMember && version == 3) {
+	if (member == recovery.AgentJournalMember && !journalSchemaSupported(version)) ||
+		(member == recovery.AgentTelemetryMember && !telemetrySchemaSupported(version)) {
 		return 0, diagnostic.Known("agent.recovery.inspect_schema", "configuration", errors.New("unsupported saved Agent SQLite schema"))
 	}
 	rows, err := db.QueryContext(ctx, "PRAGMA integrity_check")
@@ -301,7 +341,7 @@ func inspectOfflineSQLite(ctx context.Context, path, member, node, epoch string)
 		}
 	case recovery.AgentTelemetryMember:
 		definition = telemetrySchemaV1
-		if version == 2 {
+		if telemetrySchemaHasDelivery(version) {
 			definition += telemetrySchemaDelivery
 		}
 	default:
@@ -327,6 +367,12 @@ func validateOfflineJournal(ctx context.Context, tx *sql.Tx, version int, node, 
 		return sqliteFailure("agent.recovery.journal_identity", err)
 	}
 	if _, err := readWriterBinding(ctx, tx, version); err != nil {
+		return err
+	}
+	if err := validateNativeMigrationState(ctx, tx, version); err != nil {
+		return err
+	}
+	if err := validateVersionedCommandStorage(ctx, tx, version); err != nil {
 		return err
 	}
 	if err := validateOfflineProbeConfigurations(ctx, tx); err != nil {
@@ -431,7 +477,7 @@ func validateOfflineTelemetry(ctx context.Context, tx *sql.Tx, version int, node
 	if err != nil {
 		return sqliteFailure("agent.recovery.telemetry_accounting", err)
 	}
-	if version == 2 {
+	if telemetrySchemaHasDelivery(version) {
 		return sqliteFailure("agent.recovery.telemetry_delivery", validateTelemetryRecoveryDelivery(ctx, tx, node, epoch, stats))
 	}
 	// V1 startup creates the delivery table. Its name must not already

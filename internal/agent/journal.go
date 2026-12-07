@@ -24,6 +24,15 @@ var schema string
 //go:embed probe_schema.sql
 var probeSchema string
 
+//go:embed update_schema.sql
+var updateSchema string
+
+//go:embed update_resolution_schema.sql
+var updateResolutionSchema string
+
+//go:embed native_migration_schema.sql
+var nativeMigrationSchema string
+
 type held struct {
 	mu   sync.RWMutex
 	refs int
@@ -46,6 +55,7 @@ type resourceState struct {
 	Local, Managed bool
 	Spec           []byte
 	Pending        sql.NullString
+	Lifecycle      string
 }
 type Evidence struct {
 	Source  string
@@ -80,8 +90,8 @@ func (j *Journal) init(ctx context.Context) error {
 	if e = tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); e != nil {
 		return e
 	}
-	if version != 0 && version != 1 && version != 2 && version != 3 {
-		return errors.New("unsupported journal schema; explicit migration required")
+	if version != 0 && !journalSchemaSupported(version) {
+		return unsupportedSQLiteSchema("journal.schema", version)
 	}
 	if version == 0 {
 		var count int
@@ -92,7 +102,10 @@ func (j *Journal) init(ctx context.Context) error {
 			return errors.New("unowned existing database schema")
 		}
 	}
-	if _, e = tx.ExecContext(ctx, schema+probeSchema); e != nil {
+	if _, e = nativeMigrationNamespace(ctx, tx, version); e != nil {
+		return e
+	}
+	if _, e = tx.ExecContext(ctx, schema+probeSchema+updateSchema+updateResolutionSchema+nativeMigrationSchema); e != nil {
 		return e
 	}
 	if version == 1 {
@@ -100,7 +113,7 @@ func (j *Journal) init(ctx context.Context) error {
 			return e
 		}
 	}
-	if version < 3 {
+	if version == 0 || version == 1 {
 		if _, e = tx.ExecContext(ctx, "PRAGMA user_version=2"); e != nil {
 			return e
 		}
@@ -117,6 +130,12 @@ func (j *Journal) init(ctx context.Context) error {
 		return e
 	}
 	j.writerGeneration = binding.Generation
+	if e = validateNativeMigrationState(ctx, tx, version); e != nil {
+		return e
+	}
+	if e = validateVersionedCommandStorage(ctx, tx, version); e != nil {
+		return e
+	}
 	pending, e := readUnresolvedOperations(ctx, tx, false)
 	if e != nil {
 		return e
@@ -292,7 +311,7 @@ func (j *Journal) tryReadResource(key string) (func(), bool) {
 func operationLockRequests(v protocol.Resource) map[string]bool {
 	requests := map[string]bool{v.Key(): true}
 	if v.Route != nil {
-		requests["stl:"+v.Route.LinkID] = false
+		requests[v.Route.Attachment().Key()] = false
 		// Independent metric slots share this lock; a coordinated FIB
 		// transition takes it exclusively.
 		requests["route-destination:"+v.Route.Destination] = false
@@ -352,6 +371,9 @@ func (j *Journal) tryReadOperation(v protocol.Resource) (func(), bool) {
 func readState(ctx context.Context, tx *sql.Tx, key string) (resourceState, error) {
 	var s resourceState
 	e := tx.QueryRowContext(ctx, "SELECT fence,local_authority,managed,spec,pending FROM resources WHERE key=?", key).Scan(&s.Fence, &s.Local, &s.Managed, &s.Spec, &s.Pending)
+	if e == nil && len(s.Spec) > 0 && (strings.HasPrefix(key, "stl:") || strings.HasPrefix(key, "frp:") || strings.HasPrefix(key, "backhaul:")) {
+		s.Lifecycle, e = instanceIntent(ctx, tx, key, s.Managed)
+	}
 	return s, e
 }
 func receipt(c protocol.Command, s resourceState, state, detail string) protocol.Receipt {
@@ -370,6 +392,24 @@ func insertOperation(ctx context.Context, tx *sql.Tx, c protocol.Command, source
 	b, e := json.Marshal(c)
 	if e != nil {
 		return e
+	}
+	if c.Version == protocol.CommandInstanceLifecycleVersion {
+		if e = requireInstanceLifecycleJournal(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.Version == protocol.CommandFRPRegistrationVersion {
+		if e = requireVersionedCommandJournal(ctx, tx); e != nil {
+			return e
+		}
+	}
+	if c.Action == protocol.EngineMigrateAction {
+		if e = requireNativeMigrationJournal(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.RequiresExtendedStorage() {
+		if e = requireTypedJournal(ctx, tx); e != nil {
+			return e
+		}
 	}
 	_, e = tx.ExecContext(ctx, "INSERT INTO operations(id,source,fingerprint,command,state) VALUES(?,?,?,?,?)", operationKey(source, c.ID), source, c.Fingerprint(), b, state)
 	return e
@@ -442,9 +482,9 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	if cancelRoute && source == "remote" && c.IsRouteTransition() {
 		ctx = context.WithoutCancel(ctx)
 	}
-	a, adapterErr := j.adapters.For(c.Resource)
 	unlock := j.lockCommand(c)
 	defer unlock()
+	a, adapterErr := j.adapterFor(ctx, c.Resource)
 	if authorize != nil {
 		if e := authorize(c); e != nil {
 			return empty, e
@@ -512,6 +552,15 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	} else if source == "local" && !s.Local && c.Action != "takeover" && !c.ReadOnlyOperation() && c.Action != "reconcile" {
 		return reject("explicit local takeover required before mutation")
 	}
+	if c.InstanceLifecycle != nil {
+		return j.executeInstanceLifecycle(ctx, tx, c, source, s, a, authorize)
+	}
+	if s.Lifecycle == protocol.InstanceStopped && (c.Action == "ensure" || c.Action == "repair" || c.Action == protocol.EngineMigrateAction || c.Action == "adopt") {
+		return reject("instance intentionally stopped; select explicit start or restart before activating it")
+	}
+	if (s.Lifecycle == protocol.InstanceStopped || s.Lifecycle == protocol.InstanceDetached) && c.Action == "release" {
+		return reject("return authority using exact lifecycle-aware inspection and release")
+	}
 	var transition engine.RouteTransitionObserver
 	var transitionResult protocol.RouteTransitionResult
 	if c.IsRouteTransition() {
@@ -564,6 +613,9 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		s.Local = true
 		return terminal(ctx, tx, c, source, s, "verified", "local authority admitted; prior remote fence invalid")
 	}
+	if c.Action == protocol.EngineMigrateAction {
+		return j.executeNativeMigration(ctx, tx, c, source, s, a, authorize)
+	}
 	if c.Action == "reconcile" {
 		if !s.Pending.Valid {
 			return reject("no unresolved effect")
@@ -577,27 +629,21 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		return reject("resource is not NODRIX-owned; explicit adopt required")
 	}
 	if c.Resource.Route != nil && (c.Action == "ensure" || c.Action == "adopt") {
-		pending, err := pendingLinkDependency(ctx, tx, c.Resource.Route.LinkID)
+		pending, err := pendingResourceDependency(ctx, tx, c.Resource.Route.Attachment().Key())
 		if err != nil {
 			return empty, err
 		}
 		if pending {
-			return reject("STL dependency has unresolved effect; reconcile it before route admission")
+			return reject("attachment dependency has unresolved effect; reconcile it before route admission")
 		}
 	}
-	if c.Resource.Engine == "stl" && c.Action == "remove" {
-		var dependent string
-		e = tx.QueryRowContext(ctx, `SELECT r.key FROM resources r
-			LEFT JOIN operations o ON o.id=r.pending
-			WHERE r.key LIKE 'route:%' AND (
-				(r.managed=1 AND json_extract(CAST(r.spec AS TEXT),'$.route.link_id')=?) OR
-				(r.pending IS NOT NULL AND json_extract(CAST(o.command AS TEXT),'$.resource.route.link_id')=?)
-			) LIMIT 1`, c.Resource.Instance, c.Resource.Instance).Scan(&dependent)
-		if e == nil {
-			return reject("dependent managed or unresolved route: " + dependent)
+	if c.Action == "remove" {
+		dependent, err := routeAttachmentDependent(ctx, tx, c.Resource)
+		if err != nil {
+			return empty, err
 		}
-		if !errors.Is(e, sql.ErrNoRows) {
-			return empty, e
+		if dependent != "" {
+			return reject("dependent managed or unresolved route: " + dependent)
 		}
 	}
 	if c.Action == "ensure" || c.Action == "adopt" || c.Action == "remove" || c.Action == "repair" {
@@ -617,6 +663,16 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		return empty, e
 	}
 	o, observeErr := a.Inspect(ctx, c.Resource)
+	// A paused native configuration may not satisfy an active inspection.
+	// Its exact saved ownership still permits explicit removal.
+	if c.Action == "remove" && s.Lifecycle == protocol.InstanceStopped {
+		if lifecycle, ok := a.(engine.InstanceLifecycleAdapter); ok {
+			native, err := lifecycle.ObserveInstance(ctx, c.Resource)
+			if err == nil && native.Owned && native.State == protocol.InstanceStopped {
+				o, observeErr = engine.Observation{Present: true, Owned: true, Detail: "exact stopped native configuration"}, nil
+			}
+		}
+	}
 	j.noteLinkReadback(c.Resource, s, o, observeErr)
 	tx, e = j.db.BeginTx(ctx, nil)
 	if e != nil {
@@ -678,31 +734,12 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	// effect. Claims survive uncertain results and are freed only on verified
 	// absence. STL independently validates native kernel claims.
 	if !c.RemovesResource() {
-		claims := a.Claims(c.Resource)
-		for _, claim := range claims {
-			conflict, err := overlappingBindClaim(ctx, tx, claim, c.Resource.Key())
-			if err != nil {
-				return empty, err
-			}
-			if conflict != "" {
-				return reject("conflicting local bind claim: " + conflict)
-			}
-			var owner string
-			e = tx.QueryRowContext(ctx, "SELECT resource FROM claims WHERE key=?", claim).Scan(&owner)
-			if e == nil && owner != c.Resource.Key() {
-				return reject("conflicting local resource claim: " + claim)
-			}
-			if e != nil && !errors.Is(e, sql.ErrNoRows) {
-				return empty, e
-			}
-			if bootRestore && errors.Is(e, sql.ErrNoRows) {
-				return reject("owned network claim missing; explicit reconciliation required: " + claim)
-			}
+		reason, err := reserveInstanceClaims(ctx, tx, c.Resource, a, bootRestore)
+		if err != nil {
+			return empty, err
 		}
-		for _, claim := range claims {
-			if _, e = tx.ExecContext(ctx, "INSERT INTO claims(key,resource) VALUES(?,?) ON CONFLICT DO NOTHING", claim, c.Resource.Key()); e != nil {
-				return empty, e
-			}
+		if reason != "" {
+			return reject(reason)
 		}
 	}
 	if e = insertOperation(ctx, tx, c, source, "pending"); e != nil {
@@ -846,6 +883,9 @@ func finishResource(ctx context.Context, tx *sql.Tx, c protocol.Command, verifie
 			return e
 		}
 		if !managed {
+			if _, e = tx.ExecContext(ctx, "DELETE FROM native_engine_selections WHERE resource=?", key); e != nil {
+				return e
+			}
 			_, e = tx.ExecContext(ctx, "DELETE FROM claims WHERE resource=?", key)
 			return e
 		}
@@ -876,6 +916,12 @@ func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command,
 	if old.Resource.Key() != c.Resource.Key() || !sameSpec(mustJSON(old.Resource), c.Resource) {
 		return terminal(ctx, tx, c, source, s, "rejected", "reconcile must reference exact pending desired effect")
 	}
+	if old.Action == protocol.EngineMigrateAction {
+		return j.reconcileNativeMigration(ctx, tx, c, source, s, old, oldSource, authorize)
+	}
+	if old.IsInstanceLifecycleMutation() {
+		return j.reconcileInstanceLifecycle(ctx, tx, c, source, s, old, oldSource, a, authorize)
+	}
 	if e := tx.Commit(); e != nil {
 		return protocol.Receipt{}, e
 	}
@@ -885,6 +931,14 @@ func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command,
 		j.counterSeries.Delete(old.Resource.Key())
 	}
 	o, e := a.Inspect(ctx, old.Resource)
+	if old.Action == "remove" && s.Lifecycle == protocol.InstanceStopped {
+		if lifecycle, ok := a.(engine.InstanceLifecycleAdapter); ok {
+			native, err := lifecycle.ObserveInstance(ctx, old.Resource)
+			if err == nil && exactLifecycleObservation(native) && native.Owned && native.State == protocol.InstanceStopped {
+				o, e = engine.Observation{Present: true, Exact: true, Owned: true}, nil
+			}
+		}
+	}
 	tx, e2 := j.db.BeginTx(ctx, nil)
 	if e2 != nil {
 		return protocol.Receipt{}, e2
@@ -1003,6 +1057,9 @@ func (j *Journal) Status(ctx context.Context, key string) (map[string]any, error
 		return nil, e
 	}
 	out := map[string]any{"fence": s.Fence, "local_authority": s.Local, "managed": s.Managed, "pending": ""}
+	if s.Lifecycle != "" {
+		out["desired_lifecycle"] = s.Lifecycle
+	}
 	// Authorized operators can reconstruct the exact managed or pending
 	// specification after an outage without guessing it from kernel names.
 	// Resource payloads contain credential references, not credential values.
@@ -1012,7 +1069,21 @@ func (j *Journal) Status(ctx context.Context, key string) (map[string]any, error
 			return nil, e
 		}
 		out["spec"] = spec
+		if spec.IsEngineInstance() {
+			revision, err := j.ownershipRevision(ctx, tx, key, s)
+			if err != nil {
+				return nil, err
+			}
+			if revision != "" {
+				out["lifecycle_revision"] = revision
+			}
+		}
 		if a, err := j.adapters.For(spec); err == nil {
+			if native, ok := a.(engine.NativeVersionAdapter); ok && (s.Managed || s.Lifecycle == protocol.InstanceDetached) {
+				if err := j.nativeSelectionStatus(ctx, tx, s, spec, native, out); err != nil {
+					return nil, err
+				}
+			}
 			if _, ok := a.(engine.RepairAdapter); ok {
 				revision, err := j.repairRevision(ctx, tx, key, s)
 				if err != nil {

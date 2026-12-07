@@ -177,7 +177,7 @@ func testBackhaulReleaseLoopback(t *testing.T, profile string) {
 		}
 	}
 	for _, target := range targets {
-		verifyBackhaulEcho(t, ctx, target.network, target.address, payload)
+		verifyNativeForwardingEcho(t, ctx, "Backhaul", target.network, target.address, payload)
 	}
 	// Check real native listener output with the same parser used by the
 	// systemd adapter, without treating listener presence as payload proof.
@@ -201,7 +201,7 @@ func testBackhaulReleaseLoopback(t *testing.T, profile string) {
 	t.Log("actual native listener readback:", detail, "typed control/TCP/UDP", reading.Control.State, reading.EntryTCP.State, reading.EntryUDP.State)
 }
 
-func verifyBackhaulEcho(t *testing.T, ctx context.Context, family, entryAddr string, payload []byte) {
+func verifyNativeForwardingEcho(t *testing.T, ctx context.Context, engineName, family, entryAddr string, payload []byte) {
 	t.Helper()
 	var e error
 	var tcpOK bool
@@ -225,7 +225,7 @@ func verifyBackhaulEcho(t *testing.T, ctx context.Context, family, entryAddr str
 	if !tcpOK {
 		t.Fatal("TCP echo did not return exact payload")
 	}
-	t.Logf("actual Backhaul TCP%s entry receiver echo verified %d bytes in both directions", family, len(payload))
+	t.Logf("actual %s TCP%s entry receiver echo verified %d bytes in both directions", engineName, family, len(payload))
 	packet := payload[:1024]
 	udp, e := net.Dial("udp"+family, entryAddr)
 	if e != nil {
@@ -248,5 +248,5 @@ func verifyBackhaulEcho(t *testing.T, ctx context.Context, family, entryAddr str
 	if !udpOK {
 		t.Fatal("UDP-over-TCP echo did not return exact datagram")
 	}
-	t.Logf("actual Backhaul UDP%s-over-TCP entry receiver echo verified %d bytes in both directions", family, len(packet))
+	t.Logf("actual %s UDP%s entry receiver echo verified %d bytes in both directions", engineName, family, len(packet))
 }

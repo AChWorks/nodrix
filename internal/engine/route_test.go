@@ -28,9 +28,9 @@ func TestNativeRouteLifecycleAndForeignSlot(t *testing.T) {
 	hasSource := false
 	localPeer := false
 	a := RouteBinding{
-		findLink: func(_ context.Context, id string) (string, error) {
-			if id != v.Route.LinkID {
-				t.Fatalf("incorrect link %s", id)
+		resolveAttachment: func(_ context.Context, ref protocol.AttachmentRef) (string, error) {
+			if ref != v.Route.Attachment() {
+				t.Fatalf("incorrect attachment %+v", ref)
 			}
 			return "stltest", nil
 		},
@@ -130,5 +130,48 @@ func TestNativeRouteZeroMetricAndInvalidInventory(t *testing.T) {
 	a.runIP = func(context.Context, ...string) ([]byte, error) { return []byte("null"), nil }
 	if _, _, err = a.slot(ctx, v.Route, false); err == nil {
 		t.Fatal("invalid inventory treated as absence")
+	}
+}
+
+// Exercise the actual registry dispatch independently of the legacy wire.
+// The fixture implements only the readback capability; no host mutation.
+type routeResolverFixture struct {
+	unreportedAdapter
+	resolve func(context.Context, string) (string, error)
+}
+
+func (r routeResolverFixture) ResolveRouteAttachment(ctx context.Context, id string) (string, error) {
+	return r.resolve(ctx, id)
+}
+
+func TestRouteAttachmentRegistryDispatch(t *testing.T) {
+	ctx := context.Background()
+	v := routeFixture(20)
+	calls := 0
+	resolver := routeResolverFixture{resolve: func(_ context.Context, id string) (string, error) {
+		calls++
+		if id != v.Route.LinkID {
+			t.Fatal("wrong provider resource", id)
+		}
+		return "fixture-verified-device", nil
+	}}
+	reg := Registry{"stl": resolver, "unrelated": unreportedAdapter{}}
+	r := NewRouteBinding("/selected/ip", reg)
+	if name, err := r.attachment(ctx, v.Route); err != nil || name != "fixture-verified-device" || calls != 1 || r.ipPath != "/selected/ip" {
+		t.Fatal("selected provider and independent ip executable", name, err, calls)
+	}
+	for _, ref := range []protocol.AttachmentRef{{Engine: "missing", Instance: v.Route.LinkID}, {Engine: "unrelated", Instance: v.Route.LinkID}} {
+		if name, err := reg.ResolveRouteAttachment(ctx, ref); err == nil || name != "" || calls != 1 {
+			t.Fatal("unsupported provider fell back to another engine", ref, name, err)
+		}
+	}
+	reg["stl"] = routeResolverFixture{resolve: func(context.Context, string) (string, error) { return "", nil }}
+	if name, err := r.attachment(ctx, v.Route); err == nil || name != "" {
+		t.Fatal("missing native identity qualified", name, err)
+	}
+	denied := errors.New("unqualified fixture attachment")
+	reg["stl"] = routeResolverFixture{resolve: func(context.Context, string) (string, error) { return "", denied }}
+	if name, err := r.attachment(ctx, v.Route); !errors.Is(err, denied) || name != "" {
+		t.Fatal("provider error lost", name, err)
 	}
 }

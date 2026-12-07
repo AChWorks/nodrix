@@ -76,6 +76,7 @@ func cloneRouteSample(v ManagedRouteEvidence) ManagedRouteEvidence {
 	v.Route = copyValue(v.Route)
 	if v.Route != nil {
 		v.Route.Metric = copyValue(v.Route.Metric)
+		v.Route.AttachmentRef = copyValue(v.Route.AttachmentRef)
 	}
 	v.Reading = copyValue(v.Reading)
 	if v.Reading != nil {
@@ -149,6 +150,8 @@ func cloneSample[T TelemetrySample](v T) T {
 		return any(cloneLinkSample(x)).(T)
 	case ManagedBackhaulEvidence:
 		return any(cloneBackhaulSample(x)).(T)
+	case ManagedFRPEvidence:
+		return any(cloneFRPSample(x)).(T)
 	case ManagedRouteEvidence:
 		return any(cloneRouteSample(x)).(T)
 	case NodeResourceEvidence:
@@ -264,5 +267,27 @@ func cloneNodeHistory(v NodeResourceHistory) NodeResourceHistory {
 		}
 		return x
 	})
+	return v
+}
+
+func cloneFRPSample(v ManagedFRPEvidence) ManagedFRPEvidence {
+	v.Fence = copyValue(v.Fence)
+	v.Failure = copyDetails(v.Failure)
+	v.Reading = copyValue(v.Reading)
+	if r := v.Reading; r != nil {
+		r.MainPID = copyValue(r.MainPID)
+		r.Sockets = copyValue(r.Sockets)
+		if r.Sockets != nil {
+			r.Sockets.Observed = slices.Clone(r.Sockets.Observed)
+		}
+		r.Registration = copyValue(r.Registration)
+		if reg := r.Registration; reg != nil {
+			reg.Clients = slices.Clone(reg.Clients)
+			reg.Proxies = slices.Clone(reg.Proxies)
+			for i := range reg.Proxies {
+				reg.Proxies[i].RemotePort = copyValue(reg.Proxies[i].RemotePort)
+			}
+		}
+	}
 	return v
 }

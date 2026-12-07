@@ -83,6 +83,15 @@ func (s *TelemetrySpool) prepareDelivery(ctx context.Context, previous protocol.
 	if err != nil {
 		return p, false, false, diagnostic.Wrap("telemetry.encode_delivery", err)
 	}
+	if p.ResourceFeature == protocol.ResourceFeatureFRPRegistration {
+		if err = requireRegistrationTelemetry(ctx, tx); err != nil {
+			return p, false, false, err
+		}
+	} else if p.RequiresExtendedStorage() {
+		if err = requireTypedTelemetry(ctx, tx); err != nil {
+			return p, false, false, err
+		}
+	}
 	if _, err = tx.ExecContext(ctx, "INSERT INTO telemetry_delivery VALUES(1,?,?,NULL)", raw, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
 		return p, false, false, sqliteFailure("telemetry.insert_delivery", err)
 	}

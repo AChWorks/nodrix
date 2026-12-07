@@ -25,6 +25,10 @@ func (j *Journal) ObserveManagedRoute(ctx context.Context, v protocol.Resource) 
 	b := *v.Route
 	metric := *v.Route.Metric
 	b.Metric = &metric
+	if b.AttachmentRef != nil {
+		ref := *b.AttachmentRef
+		b.AttachmentRef = &ref
+	}
 	out.Route = &b
 	unlock, ok := j.tryReadOperation(v)
 	if !ok {

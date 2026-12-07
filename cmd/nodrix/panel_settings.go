@@ -430,3 +430,19 @@ func setPolicy(fields map[string]json.RawMessage, key string, value any) {
 	b, _ := json.Marshal(value)
 	fields[key] = b
 }
+
+// Reuse the current configured generation in both owner Web and machine
+// metadata reads. No caller-provided paths or archived configuration.
+func (m *backupManager) catalogPaths(defaultPath string) []string {
+	paths := []string{defaultPath}
+	if m != nil {
+		g, _ := m.snapshot()
+		for _, s := range g.schedules {
+			paths = append(paths, s.Catalog)
+		}
+		for _, s := range g.retention {
+			paths = append(paths, s.Catalog)
+		}
+	}
+	return paths
+}

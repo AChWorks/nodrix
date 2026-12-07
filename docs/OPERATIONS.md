@@ -3,7 +3,7 @@
 The optional live Controller panel starts at Overview. Use Nodes to register
 already provisioned identities, inspect enrollment and last contact, and
 navigate to node-scoped Connectivity, Monitoring and Operations. Connectivity
-groups STL links, Backhaul forwarding, logical addresses and route bindings
+groups STL links, Backhaul and FRP forwarding, logical addresses and route bindings
 without inventing separate resource ownership. Historical desired and returned
 records are independent; a different authority fence is identified explicitly.
 Inspect a selected record or use a recorded specification as a new draft.
@@ -27,6 +27,514 @@ are scoped to each observation path, not aggregated devices. Unknown/partial
 states and historical evidence are not live reachability, a traffic-rate
 measurement, or a claim of complete native adapter capability. Dashboard counts
 are retained inventory and job states, not a live network-health score.
+
+## Local interactive console
+
+Run `nodrix` from an interactive terminal, or explicitly select
+`nodrix tui` or `nodrix install`. For example:
+
+```sh
+nodrix tui -role controller -socket /run/nodrix-controller/api.sock
+nodrix tui -role agent -socket /run/nodrix-agent/api.sock -lang fa
+nodrix install -lang en
+```
+
+Select the actual configured socket if it differs from the example.
+`-plain` disables screen clearing, `-no-color` or `NO_COLOR` disables color;
+a dumb terminal or piped explicit console uses line mode. The interface
+offers EN/FA menus, numeric selection (including Persian digits),
+`/back`, explicit confirmation and EOF exit. Native terminal font/shaping
+and bidirectional display depend on the terminal emulator. Noninteractive
+structured CLI commands and JSON output are unchanged.
+
+**Installation & setup** composes the existing local lifecycle operations.
+Prepare new Controller or Agent configuration using the guide. Controller
+selects an epoch, existing database connection (a protected DSN text file,
+or runtime environment), listen/socket settings, TLS files, and explicitly
+selected local owner UIDs. Agent selects local-only, existing enrolled
+identity, or a template for a new Node-local identity; local-only does not
+need TLS/join material. Select the journal and socket, existing local
+grant file where applicable, runtime budgets, and optional adapter
+settings. The guide discovers a selected native ip candidate before asking
+for its path; protected additional native JSON sections can describe other
+adapters, monitoring and alternate endpoints without overriding the
+guided fields. The structured equivalent is
+`nodrix deployment-local -plan /absolute/private/config-plan.json -action configuration-prepare`
+with `role`, `mode` (`controller`, `local-only`, `enrolled` or
+`identity-template`), `source` (protected complete runtime JSON), and
+`directory` (new absolute private destination). The resulting file is
+published without replacement and exact identity is read back.
+Prerequisites are observed as the actual preparation account, not as a
+different daemon user or its systemd sandbox. A published identity
+template is not a ready Agent; prepare Node-local CSR/key/join material
+and finalize with the selected issued certificate using the existing
+identity workflow. Creation and finalization are also available in the
+installation menu. The built-in optional issuer is available through the local guide and
+the typed local signing command described below.
+
+For a new Controller, the optional Trust preparation guide creates
+independent serving and client issuing authorities and the selected
+serving identity in a new private directory. The structured equivalent is
+`nodrix deployment-local -plan /absolute/private/trust-plan.json -action controller-trust-prepare`.
+Select `directory`, explicit DNS/IP `names`, `authority_not_after` and
+`serving_not_after` (RFC3339). Existing/external trust remains supported.
+The output identifies the serving TLS files, public server CA, client CA
+and issuer-key paths and digests, not private key contents. Review these
+before selecting the corresponding TLS configuration. Transfer only the
+appropriate public trust anchors to the opposite side. Keep issuer
+private keys separately protected under the operator's chosen custody
+and recovery arrangements; initial private staging is not OS-account
+isolation. This does not replace configured trust, activate services,
+automatically distribute certificates, or guarantee installed rotation.
+
+For a genuinely missing selected executable, the native package guide
+first reports existing and alternative executable observations. On APT
+hosts it resolves exact selected package names/versions against the
+configured native metadata, or accepts independently verified local
+`.deb` archives. The structured actions are `native-package-preview`
+and `native-package-apply` via `deployment-local -plan`. Select
+`role`, `config` (absolute prepared runtime config), the observed
+`component`, and `packages` (exact names, optionally architecture and
+version) and/or `archives` (absolute `path` and `identity` with
+`bytes` and `sha256`). Retain the reviewed `preview_sha256` as the
+plan's `expected_preview` before apply. The selected local administrator
+must run preparation and apply under the selected account. The native
+manager retains repository verification, dependency calculation, package
+database locks, and its own interaction; the simulation is advisory,
+not a transactional reservation. The guide checks drift before invoking
+the native manager and independently observes the selected executable
+afterward. It never elevates privileges, forces yes, changes sources,
+refreshes metadata, or retries a failed transaction automatically.
+An unconfirmed result requires reconciliation. Unknown observation
+does not establish missing prerequisites. Other package systems remain
+administrator-managed; independently verified executables can use the
+existing release-acquisition contract.
+
+Create a first-install plan from the independently accepted executable
+digest, or the exact accepted release/source selection, reviewed unit
+source (or exact existing unit), existing execution account/group and
+prepared protected application configuration. The release guide reads a
+protected JSON selection with either `release` and `sources`, or
+`release_install` using the existing structured schema below. No source
+locator or DSN is echoed. Save the plan in a new private directory. Preview is observation only. Explicit preparation acquires or
+reuses the selected bytes and prepares ownership and the immutable worker
+plan; it does not schedule activation. Inspect the retained worker and
+confirm submission separately. Reconcile the actual durable operation
+status after uncertain submission, rather than creating a new operation.
+The native service actions accept a protected exact lifecycle plan or
+the prepared activation plan containing its owned unit and binding.
+Update/compatible rollback preparation, ordinary registration digest
+preparation and recovery remain the existing typed consumers.
+
+**Operations and monitoring** uses the actual selected Unix socket and
+its existing peer authorization, never an inferred owner UID. The
+Controller guide prepares supported STL GRE/IPIP/GRE-FOU, Backhaul, FRP,
+logical address and route operations through the existing Web form
+mapping and native validation. Review the exact prepared command and
+optionally save its protected JSON before separately confirming queue
+submission; queue admission is not proof of native execution. Agent
+guided operations bind the explicitly selected node and epoch to the
+existing local selected-operation route. The path qualification guide selects directions, endpoint-local
+dependencies, workload parameters and optional translated service entry;
+the Controller resolves exact retained dependency identities. It shares
+the Web draft compiler and Store prepare/submit contracts. The owner CLI
+offers `path-dependency`, `path-preview`, and
+`path-submit-prepared`; the existing direct typed path submission remains
+available. Retain the exact prepared path JSON and confirm separately.
+The probe guide uses the Web definition compiler, supports selected
+measurement protocols, intervals, optional location/object/native
+dependencies and explicitly selected previous revision and current fence.
+The local Agent WireGuard guide consumes protected paths and public
+creator/review/resource JSON through the existing native pairing and
+authority commands. It never forwards a private handoff centrally.
+Other advanced operations, including diagnosis/repair and transition
+plans, remain available through exact selected typed documents. The
+header reports the last observed local API request outcome, not a
+continuously monitored connection. Read actual status, receipts and
+native discovery rather than infer effects.
+Logs use the selected native service's journal; ordinary recovery uses
+the same local recovery commands and prerequisites.
+
+This is an administrator-assisted workflow, not a standalone unattended
+installer or installed-system qualification. A configuration publication
+and observed prerequisites are not service readiness. Prepare existing account/grants, writable runtime paths and selected
+trust under the local administrator. Use the APT preparation guide where
+applicable, or the native package manager on other distributions; do not
+replace a compatible installed dependency. Actual privileged package
+application and installed readiness still require field acceptance. Review
+the eventual selected service account's installation preview separately.
+Delegated API/MCP activation remains the independently selected Controller
+configuration.
+
+## Private evaluation: installation walkthrough
+
+Use an exact, independently accepted Preview binary and matching source/unit
+templates from [candidate preparation](#private-release-candidate-preparation).
+This describes the administrator-assisted machine workflow also consumed
+by the local interactive console, not a complete unattended installer. It does not assume an empty host or authorize a new
+account, package, trust root, network listener or service replacement.
+
+1. Select a Controller host first, then each Agent host independently. Retain
+   the accepted artifact byte count and SHA-256; verify the received bytes
+   against that identity. Reuse compatible installed prerequisites. Controller
+   needs its selected PostgreSQL database, epoch, TLS identity/trust, local
+   owner/socket and listener configuration. Agent needs its selected node,
+   epoch, durable journal and local socket/grants; choose local-only operation
+   or the matching Controller TLS/enrollment configuration. Engine binaries
+   and native prerequisites are needed only for selected capabilities. Preserve
+   existing compatible configurations and journal identities. For a new
+   enrolled node use the [identity preparation](#prepare-a-new-node-identity-localindependent-issuer)
+   and enrollment procedures below. Keep the credentials and configuration
+   under the actual selected local service account's protected storage.
+2. If using Web management, prepare the optional
+   [panel configuration](RECOVERY.md#optional-management-panel) before activation.
+   The packaged units under `packaging/systemd/` are reference fragments.
+   Review the exact unit source, execution account, configuration and stable
+   version-store selector together. Include the selected panel flag in both
+   the Controller fragment and the exact activation Arguments when applicable.
+   Do not adopt, overwrite or restart an unrelated existing service.
+3. Prepare the protected local installation plan using the schema in
+   [local native unit lifecycle](#local-native-unit-lifecycle-private-machine-contract).
+   For example, the shape below selects one new Agent, a local accepted
+   executable, and the packaged store layout. Replace every placeholder,
+   including the numeric byte counts and actual service UID/GID, with observed
+   values. The example is not a ready-to-run configuration or a grant.
+   An installed artifact's independently accepted identity and the identity
+   of the reviewed unit source are separate inputs.
+
+   ```json
+   {
+     "store": "/usr/local/libexec/nodrix",
+     "unit": {
+       "fragment": {
+         "role": "agent",
+         "path": "/etc/systemd/system/nodrix-agent.service",
+         "identity": {"bytes": 0, "sha256": "REVIEWED_UNIT_SHA256"}
+       }
+     },
+     "unit_source": "/absolute/private/reviewed/nodrix-agent.service",
+     "artifact": {"bytes": 0, "sha256": "ACCEPTED_BINARY_SHA256"},
+     "source": "/absolute/private/accepted/nodrix",
+     "activation": {
+       "operation": "chosen-first-install-id",
+       "binding": {
+         "Role": "agent",
+         "Unit": "nodrix-agent.service",
+         "Config": "/etc/nodrix/agent.json",
+         "UID": 0,
+         "GID": 0
+       }
+     },
+     "retain_worker_plan": true
+   }
+   ```
+
+   For the packaged Agent, the selected UID is root and GID is the observed
+   nodrix-local group; the Controller normally has its own unprivileged UID
+   and GID. Select the actual existing account. A Controller plan changes
+   the role, unit, configuration and account together. For restricted-origin
+   acquisition select the accepted release and ordered local/mirror/origin
+   sources instead of the local artifact input. A version change requires the
+   existing update preparation, not first-install semantics.
+4. From the authorized local account, invoke the selected candidate executable:
+
+   ```sh
+   nodrix deployment-local -plan "$INSTALL_PLAN" -action install-preview
+   ```
+
+   Review the artifact and configuration identities, native occupancy,
+   prerequisites and selected-account observations. Missing, inaccessible
+   and unknown are different findings. Resolve actual required prerequisites
+   through the local administrator and existing native installation path;
+   preview creates no grant, install or activation. If accepting the exact
+   plan, the following step may acquire/store the selected artifact, publish
+   the selected unit and reload the native manager, but does not start it:
+
+   ```sh
+   nodrix deployment-local -plan "$INSTALL_PLAN" -action install-prepare
+   nodrix deployment-worker -store "$STORE" -prepared "$OPERATION"
+   ```
+
+   Preserve the output, including the retained plan path and worker bytes/
+   digest. If preparation fails, inspect its partial result and native
+   occupancy; do not assume it left no changes. Use the same operation and
+   accepted identities when reconciling retained preparation.
+5. For an enrolled Agent, register its actual certificate/join digests with
+   the selected Controller before activation, using the [manual enrollment](#manual-enrollment-of-a-new-or-existing-local-only-agent)
+   workflow or the approved profile-based [Add node](#controller-panel-add-node).
+   A local-only Agent does not require registration. When deliberately
+   activating the selected prepared service under existing local authority,
+   use the retained plan path, exact worker digest and byte count:
+
+   ```sh
+   nodrix deployment-worker -plan "$WORKER_PLAN" -schedule      -worker-sha256 "$WORKER_SHA256" -worker-bytes "$WORKER_BYTES"
+   nodrix deployment-worker -store "$STORE" -status "$OPERATION"
+   ```
+
+   A manager submission or retained plan is not a verified activation.
+   Inspect the durable operation phase, actual process identity and readiness;
+   use the existing status/reconciliation path after uncertain submission.
+   Verify Controller access, Agent authenticated contact (if selected) and
+   representative native operations separately. Unit enablement is a
+   separate explicit native lifecycle decision. Preserve recovery material
+   and the prior executable/configuration for compatible rollback or
+   roll-forward. Use the existing stop/disable/detach/remove operations only
+   on the exact selected owned unit; they are not a host-wide cleanup.
+
+Use the [operational log guidance](#operational-logs-and-native-retention)
+for failures and the [recovery procedures](RECOVERY.md) before migration or
+restoration. Actual installed/physical-host and external acceptance remain
+tracked in [R1](https://github.com/AChWorks/nodrix/issues/69).
+
+## Manual enrollment of a new or existing local-only Agent
+
+Select the intended node identity and Controller epoch, an independently
+provisioned client certificate trusted by that Controller, and the trusted
+Controller TLS material. Keep the client private key on the Agent. For an
+existing local-only Agent, preserve its actual node, epoch, journal, native
+configuration and telemetry spool; do not create a new journal to enroll it.
+This procedure is for an ordinary same-epoch, unbound writer. A recovered
+writer requires the independent binding and admission procedure in
+[Recovery](RECOVERY.md#4-migrate-each-agent-independently).
+
+Prepare the one-use join credential in a private file on the intended Agent
+(or transfer it through an independently trusted private channel). For
+example, for a newly selected, unused absolute path:
+
+```sh
+(umask 077; set -C; openssl rand -hex 32 > "$JOIN_FILE")
+openssl x509 -in "$CLIENT_CERT" -outform DER | sha256sum
+tr -d '\n' < "$JOIN_FILE" | sha256sum
+```
+
+The hashes are the certificate and trimmed secret digests, respectively.
+The example creates a single hex line; for another credential format use
+the exact whitespace-trimmed value read by the Agent. The private
+`deployment-local -action enrollment-prepare -plan PATH` action can
+instead produce the exact ordinary registration document from an already
+selected Agent configuration. Its protected local plan selects
+`binding` with Role=agent, Config, UID and GID (the local service account),
+and `registration_expires_at` in RFC3339 format. A version store, running
+Agent, active Controller connection and existing journal are not needed.
+It loads the same configured TLS pair and CA and the same trimmed join
+credential as the Agent runtime, checks the existing join condition,
+and emits only the four existing registration fields. It neither creates
+credentials nor sends a registration, changes a file, opens the journal
+or establishes Controller trust; the actual Controller owns expiry and
+admission. Use a previously selected proposed configuration for offline
+enrollment; retain the existing journal/identity on adoption. Only the
+digests, node ID and the selected future RFC3339 expiration are needed for
+registration. Prepare the exact JSON document (the following is a shape
+with placeholders, not live values):
+
+```json
+{
+  "node": "selected-node",
+  "certificate_sha256": "CERTIFICATE_SHA256",
+  "join_sha256": "JOIN_SHA256",
+  "expires_at": "SELECTED_FUTURE_RFC3339_TIME"
+}
+```
+
+On the Controller, using its existing authorized owner socket:
+
+```sh
+nodrix ops -socket "$CONTROLLER_SOCKET" register < "$REGISTRATION"
+nodrix ops -socket "$CONTROLLER_SOCKET" -node "$NODE" node
+```
+
+Registration is not authenticated contact. If the response is lost,
+resubmit the identical registration while its chosen expiry is valid.
+The Controller preserves the existing row even if the node has since
+enrolled; a different identity, digest, expiry or revoked record is a
+conflict, not implicit renewal, replacement or reactivation.
+
+Select the Agent's actual configuration with its existing local settings
+and the intended `controller_url`, `tls` certificate/key/CA, `join_file`,
+request timeout, poll interval and parallelism. Start a new Agent or
+restart only the selected existing Agent using its ordinary service
+manager. Read the same Controller inventory to distinguish registration
+from enrollment and authenticated contact. Verify independent native
+effects and traffic separately. An enrolled Agent reconnects through its
+certificate; the join credential is one-use, not a permanent session
+credential. Verify enrollment before disposing of the used secret according
+to the local credential-management procedure. Preserve the original journal
+and queued publications across disconnected operation and reconnection.
+
+## Explicit single-node Remote Update
+
+The Controller owner selects one operation ID, enrolled node, release, platform,
+exact accepted artifact identity (byte count and SHA-256), and a locally named
+source. The Agent admits only its own explicitly selected native service; the
+Controller cannot supply commands, executable paths, unit names, URLs, credentials,
+configuration, backup paths or worker plans. The existing local S2 and independent
+deployment-worker paths perform acquisition, preparation, backup and activation.
+
+The Agent's trusted local owner configures a protected regular companion file
+at the absolute active Agent configuration path plus `.remote-update.json`.
+This does not change the strict Agent configuration schema, and legacy Agents
+can continue to use their original configuration. The companion uses these
+existing local deployment input types:
+
+- `store`: absolute existing VersionStore with the verified selected Agent.
+- `binding`: exact SystemdBinding (Role=agent, Unit, Config, EffectiveUnit,
+  UID, GID, optional Systemctl/Busctl and Arguments). The actual running
+  invocation, main process, account, configuration and selected executable
+  must agree. Use the locally admitted unit and observed effective-unit identity,
+  not a remotely discovered service.
+- `preparation`: ApplicationPreparation, including protected
+  `backup_directory` for changes of executable and optional readiness budget.
+- `owned_unit`: optional existing NativeUnitPlan binding adopted/owned unit
+  identity and ownership generation.
+- `sources`: map of local names to either an exact `release` (ReleaseExecutable)
+  and ordered `sources` (ArtifactSource Kind/Locator), or a `release_install`
+  (ReleaseInstallPlan) using accepted metadata and acquisition sources. Optional
+  `source_timeout` uses the ordinary duration syntax. The exact release identity
+  must match the request. In a reusable metadata profile, a final literal
+  `/{version}` selects a single escaped tag segment; fixed metadata locators
+  are also supported. Metadata must agree with the independently selected
+  executable identity before any acquisition. Preserve the locally chosen
+  source order and existing verified-byte reuse.
+
+Submit a JSON selection on stdin to the existing Controller owner socket:
+
+```sh
+nodrix ops -socket /absolute/controller.sock agent-update < selection.json
+nodrix ops -socket /absolute/controller.sock -id selected-operation agent-update-status
+```
+
+The JSON fields are `id`, `node`, `release`, `os`, `arch`, `artifact`
+(with `bytes` and `sha256`), and `source` (a local name). Keep the same
+operation ID and exact selection when retrying admission; do not use a new
+ID to retry an unresolved effect. The Controller binds actor, epoch and
+writer generation. A pending head is not overtaken on the same node;
+other nodes and ordinary management remain independent. Older Agents
+without negotiated support do not receive update requests. No companion or
+an unavailable local source results in explicit pre-effect rejection, not
+automatic installation or privilege expansion.
+
+A protected local worker plan and durable Agent journal admission precede
+native worker submission. Lost acknowledgement, Agent restart, or a
+changed companion does not repeat admission or redirect the original plan.
+The status distinguishes queued, dispatched, rejected, submission_unconfirmed,
+preparing, prepared, restart_requested, activated_waiting_reconnect and
+verified; a pending operation from a retired writer is historical. Only a
+verified durable local activation receipt plus authenticated matching running
+artifact evidence completes the operation; process incarnation is recorded
+separately. Merely reconnecting or running the target bytes is not success.
+Same-version verification does not require a backup or forced restart.
+
+An uncertain native invocation requires local reconciliation: inspect the
+original protected store, exact plan, deployment-worker status (use the
+returned `native_operation`), actual unit, selected executable and state.
+Use the existing explicit local deployment-worker recovery or manual/SSH/
+offline recovery as appropriate. Do not blindly resubmit.
+
+If a native transition has been independently reconciled but cannot obtain
+its verified activation/reconnect receipt, an explicit **local** owner can
+retire the exact pending update without representing it as success:
+
+1. Read `agent-update-status` on the Controller and retain the exact
+   `request` object as a protected JSON file on the selected Agent. Keep
+   the `native_operation` and original local plan/store for inspection.
+2. Independently reconcile the actual worker and service: verify that the
+   selected worker has exited, has no pending native manager job or future
+   invocation, and that the native effects/backup and retained executable/
+   state have been resolved. Do not run any outstanding worker plan again
+   after choosing to retire the operation. Stop the selected Agent normally;
+   this is an explicit maintenance action by the local owner.
+3. As the owner of the configured Agent journal, run:
+
+```sh
+nodrix recovery node resolve-update -config /absolute/agent.json -request /absolute/request.json -confirm
+```
+
+An optional `-note` records a non-sensitive local reconciliation note. The
+command requires the existing exclusive Agent journal lock, validates the
+selected identity/writer and exact admission, and does not start/stop any
+service, modify the native plan/receipt, or verify that the owner's manual
+reconciliation was correct. The same local decision is observable on retry;
+a changed decision does not replace the original. If a dispatched request
+never reached the Agent, its exact tombstone prevents future automatic
+admission. Keep the actual journal and native recovery material; do not
+restore an older admission snapshot over an unresolved or retired operation.
+
+Restart the locally selected compatible Agent. It publishes its durable
+local resolution through the authenticated node channel when the Controller
+negotiates support, even if running-artifact observation is unavailable.
+A resolution-only poll cannot invoke the native update handler. The
+Controller retains the original native report and
+marks the operation `resolved_locally_unverified`, allowing subsequent
+explicit selections without inventing a successful activation. Neither
+remote closure without this local decision nor automatic skip/retry is
+provided. Previously verified results remain immutable. Resolution-aware
+Agents defer this report to older Controllers, and earlier update-capable
+Agents retain the original admission/tombstone rather than scheduling again.
+An earlier update-capable Agent may report a no-admission tombstone as a
+pre-effect rejection, not the new detailed resolution; the local record
+remains available and a rejection is not verified activation.
+An older Controller can continue ordinary management but cannot interpret
+the new terminal resolution status; use a compatible reader to inspect it.
+A pre-update-capability Agent does not consume new requests. An actually
+retired writer remains historical and is not a new authority.
+
+This is structured local recovery, not a new Web operator workflow. Native
+installed-service qualification is separate from the private process fixture.
+
+## Alternate authenticated management paths
+
+An Agent uses the existing canonical `controller_url` and TLS
+configuration. Optionally set `controller_alternate_addresses` to an
+ordered list of reachable TCP `host:port` destinations (IPv6 uses
+brackets). For example, a node with its usual direct path and two
+operator-provisioned transparent TLS forwarding paths can select:
+
+```json
+{
+  "controller_url": "https://controller.example.invalid:7443",
+  "controller_alternate_addresses": ["relay-a.example.invalid:17443", "[2001:db8::20]:17443"]
+}
+```
+
+These are transport locators for the same logical Controller, **not**
+additional Controllers or trusted TLS terminators. Keep the original
+HTTPS authority, server name (including an explicitly configured
+`tls.server_name`), CA/client certificate and selected writer key
+unchanged. A relay forwards TCP/TLS end to end; NODRIX does not provision
+it, send it plaintext credentials, change host routing or require any
+relay product. Omit the list for existing direct-only behavior.
+
+When a transport attempt fails, the next read-only session query may use
+an alternate. Each route uses the existing request budget and independent
+connection pool. Successful sessions must still match the node, epoch,
+protocol and writer generation. An authenticated HTTP denial or mismatched
+session is not bypassed by trying another route. A working path stays
+selected while it works; restart with the desired configuration for
+explicit reselection. Path index zero is primary; higher indices are the
+configured list in order. If a join, poll or receipt response is lost, no
+cross-route inline replay is performed; the next authenticated management
+cycle reconciles the existing enrollment, durable jobs and outbox. A total
+partition leaves local authority and the data plane independent. This is
+transport failover, not Controller replacement or automatic path ranking.
+
+Compatible Agents and Controllers additionally negotiate an optional
+`agent_runtime` poll report. The Agent observes its actual kernel-selected
+executable, byte length/SHA256, OS/architecture and boot/PID/start-tick
+identity once per process and reports the selected management path index.
+The Controller stores that report with the authenticated contact and
+exposes `last_runtime` in existing node inventory/list reads only when
+the reported writer and contact match. A legacy Agent, missing evidence,
+revoked node or later legacy contact cannot be treated as a fresh report.
+No file paths, argv, environment, credentials or private relay address
+are reported. This is advisory evidence of an observed incarnation, not
+attestation, an update receipt, a health assertion, or authorization to
+restart anything. Readiness for a requested upgrade still needs its exact
+durable operation, native activation and post-activation reconnect.
+Hashing is skipped for older peers and an unavailable observation never
+blocks ordinary management.
+
+An older Agent that lacks this configuration field requires its compatible
+configuration for an explicit rollback; no existing node needs to upgrade.
 
 ## Engine discovery
 
@@ -72,6 +580,1027 @@ duration values in the response use Go's nanosecond representation. The
 Agent endpoint is `GET /v1/capabilities` on its existing local socket.
 Neither endpoint creates a job. Raw native check error details are not
 published; scoped check names, states and reason codes remain visible.
+
+## Local deployment preparation and activation (R1 development contract)
+
+The internal deployment preparation layer separates the selected component
+and version, exact artifact bytes, installation path, actual running process
+and application health. Preparation consumes independently selected expected
+lengths/digests; it streams files into a private directory and publishes only
+the complete verified selection without replacing existing paths. The same
+durable directory publication and byte-verification primitives are reused by
+Recovery and native engine verification. Reinspection verifies the exact
+private inventory and bytes. Preparation is not activation, trusted provenance
+or a new authorization mechanism. An interrupted publication with uncertain
+parent durability needs reinspection rather than blind replacement.
+
+Passive executable observation distinguishes missing and unresolved paths,
+actual file identity/permissions/ELF header metadata, and the separately
+selected running process's kernel start identity and executable bytes (including
+an unlinked executable). These are sequential observations, not service
+ownership, full host compatibility or current application health. The
+implementation does not execute an unverified artifact or inspect arbitrary
+process arguments, environment or credentials. A new version on disk is not
+evidence that the running service has changed. A version string or different
+inode alone is not proof that an existing dependency is incompatible.
+
+An explicitly created, protected local version store holds nonsecret
+verified NODRIX executables and protected local activation receipts. The version directory is keyed by the exact
+SHA256, never overwritten in place, and can be reused by more than one role.
+The packaged systemd units select independent stable paths:
+
+- Controller: `/usr/local/libexec/nodrix/controller/nodrix`
+- Agent and its optional boot network restoration: `/usr/local/libexec/nodrix/agent/nodrix`
+
+The default store location is a packaging choice, not a requirement for an
+operator-selected compatible installation. Local CLI selection can be
+independent as well. The store is separate from configuration, credentials,
+journals and engine artifacts. Changing a role selection uses an atomic
+compare-and-switch against an explicitly observed predecessor, under the
+cooperative lock for that role; an unexpected
+entry or modified candidate is not replaced. A previous compatible artifact
+remains available for explicit rollback. Selecting a version is not proof of
+activation, successful process restart, reconnect, or compatible state.
+A trusted administrator must coordinate concurrent out-of-band store edits
+with this local operation. No garbage collection or forced upgrade is implied.
+Existing installed units are not automatically adopted or migrated.
+
+The internal release acquisition path uses a caller-selected exact release,
+component, platform, expected length and SHA256 from accepted metadata or
+independently selected local evidence. It reuses verified existing store
+bytes before opening any source. Otherwise it tries the accepted official,
+mirror and local sources in the selected order. It streams directly through
+the same private verification and no-replace publication transaction; a
+source failure or wrong/truncated/overlong payload may fall back to another
+accepted source, while cancellation, destination failure and uncertain
+publication require reconciliation rather than another blind attempt.
+The result records source position, kind, observed HTTP origin/status and
+safe failure stage/class, without URLs containing credentials, paths or query
+parameters. The HTTP transport inherits the caller's proxy, TLS trust,
+redirect and timeout policy. The selected release identity is not a claim of
+publisher authentication, freshness or platform compatibility. Acquisition
+does not select, activate or execute the binary.
+
+For accepted release-by-tag metadata in the
+[GitHub REST release format](https://docs.github.com/en/rest/releases/releases#get-a-release-by-tag-name),
+the internal resolver selects an exact tag and caller-selected asset name,
+maps its published SHA256 and byte length to the selected component/platform,
+and reports release/asset IDs when present and stable, preview, draft or
+unknown channel evidence. It works with an explicitly accepted HTTP(S)
+metadata source or retained local copy, including a compatible mirror.
+A selected asset without usable digest/length does not become a verified
+selection; explicit independently selected S2 digest evidence remains
+available. No release channel is inferred from the tag string alone.
+The advertised download URL is not automatically contacted or logged;
+the caller selects accepted artifact sources separately. Metadata selection
+is not freshness, trust enrollment or installed compatibility.
+
+Local activation now binds one operation identity to an independently
+admitted Controller or Agent service, its exact selected predecessor and
+verified target artifact. The caller selects compatible application state and rollback evidence.
+When native recovery is selected, the operation durably records preparation
+intent before taking a snapshot or requesting an explicitly selected offline
+stop. It observes that the selected process stopped before offline capture,
+never repeats an uncertain stop blindly, and retains the previous selector
+until the selected state preparation succeeds. The role lock covers selection, activation
+and reconciliation; a different role can continue independently. The
+protected operation record is published before selection and restart intent
+is durable before a native restart may be requested. A restart-intent
+record does not establish that the manager received the request. A verified
+receipt requires the selected immutable executable to be the actual
+running executable, positive application-specific readiness and a
+consistent process incarnation after readiness. It is historical evidence,
+not a substitute for current health. Replaying an uncertain operation
+observes and reconciles it without blindly repeating a restart. A durable
+`prepared` record without restart intent can continue from either the
+admitted predecessor selector or its already-published target, provided
+the expected process (or explicitly stopped state), configuration and
+retained native backup still verify. Process start ticks are scoped to
+the kernel boot; historical records remain readable, but a live
+predecessor without boot identity cannot establish the same incarnation. An explicit
+new operation may select the observed running predecessor separately from
+the on-disk selector, or restore a compatible known-good selector; no
+restart is needed if the selected target is already the verified ready
+process. The native application consumer binds the selected configuration identity and
+backup destination to the operation. It executes the independently verified
+target's existing Recovery commands, not a second snapshot format: Controller
+native PostgreSQL snapshot and archive inspection, or stopped-Agent SQLite
+snapshot and member verification. A compatible target reader must actually
+accept the captured state. A successful snapshot does not guarantee compatibility
+of future writes or automatically restore it after failure. An offline capture
+failure can leave the selected service stopped with its prior selector intact;
+inspect the durable operation and explicitly recover or retry as appropriate.
+The preparation and activation paths do not delete previous recovery material.
+
+The first retained instance-lifecycle command or local evidence changes the
+Controller schema to 3/4; an Agent that retains the typed command changes its
+Journal to 10/11. Merely starting the newer runtime on compatible state does
+not activate those markers. When a selected older target rejects retained
+state, inspect the recorded operation using
+`nodrix deployment-worker -store STORE -status OPERATION_ID`. For an
+offline Agent capture, verify the actual stopped state and unchanged
+selector; use a fresh explicitly selected same-version activation to
+resume the known-good executable (or choose another compatible build).
+For an online Controller capture, the incompatible target is not selected
+or restarted; verify the original process and retained database instead
+of restarting it unnecessarily. Preserve both current state and any
+published recovery archive. Reconcile the operation, configuration and
+running identity before trying a different compatible version. Do not
+edit compatibility markers or restore an older snapshot as an automatic
+binary rollback. See [Recovery](RECOVERY.md#persisted-state-compatibility-and-binary-rollback).
+
+Readiness uses the existing role-local management interface with the selected
+node/epoch and actual Unix socket peer PID/UID/GID. A denied request remains
+denied; optional partial engine availability is not a failed Agent startup.
+Local readiness is distinct from authenticated Controller reconnect and
+delivery, which can be delayed by a partition. No default success callback,
+new local grant, or automatic rollback is supplied. The private one-shot
+deployment worker consumes a protected locally selected plan, emits the
+durable result (including unresolved outcomes), and supports independent
+historical operation lookup. For an explicitly selected local update plan,
+the private scheduling consumer publishes the exact protected plan and
+worker identity before submitting a separately named transient one-shot
+service to the existing native systemd manager. The worker executable is
+the verified immutable version-store member, not a mutable role selector.
+The native request retains the local invoking account, literal argv and
+exact plan digest; the worker rechecks the selected application/config
+binding before effects. Manager admission and its job ID are not an
+activation receipt. The existing activation record owns progress and
+reconciliation; a lost submission response requires observation of the
+exact unit and operation. A repeat selection reuses the exact plan rather
+than replacing it. No remote command admission, new grant, shell,
+automatic restart loop, or environment secret transfer is introduced.
+Actual privileged installed self-update and Controller reconnect remain
+separate acceptance requirements.
+
+The concrete systemd adapter binds an explicitly admitted canonical
+existing unit to the exact effective unit bytes (including drop-ins),
+stable role executable, selected configuration path and actual service
+account. It uses available native systemctl and structured busctl evidence
+to compare the complete effective ExecStart argv, not ambiguous rendered
+arguments; process argv and real/effective UID/GID are compared privately
+using the shared native process verifier. Unknown state, changed unit,
+pending manager operation or changed process incarnation must be
+reconciled before requesting the selected stop or restart. Optional supported Controller
+configuration arguments are preserved and verified exactly. The activation
+adapter itself does not install, enable, reload or implicitly adopt a unit.
+A systemd restart
+is not an atomic compare-and-restart: trusted administrators and other
+service managers must coordinate out-of-band changes. Native client paths
+can be selected or discovered; no fixed package version or automatic
+dependency installation is introduced.
+
+### Local native unit lifecycle (private machine contract)
+
+#### Prepare a new Node identity (local/independent issuer)
+
+An authorized local administrator can prepare a first-install Agent
+identity without manually constructing the private key, CSR, join file,
+or rewriting the selected Agent configuration. This is the local
+machine workflow; existing manual/offline configuration remains valid.
+Run under the intended existing Agent account, with an existing
+protected parent directory. No service, OS account, grant or registration
+is created by these actions.
+
+1. On the selected Node, run
+   `nodrix deployment-local -action node-identity-prepare -plan PATH`.
+   The protected JSON plan selects absolute `directory` (new private
+   destination), `config_template` (ordinary Agent config selecting
+   node, epoch, trusted HTTPS endpoint, server trust in `tls.ca` and
+   runtime settings), and `client_ca` (the independently selected
+   Controller client trust bundle). Existing optional engine/settings
+   fields are preserved; only TLS paths and `join_file` are rebound.
+   The resulting directory contains `agent.json`, `node.key`,
+   `join`, `request.json`, and the two public CA bundles. Only
+   certificate blocks accepted by the native trust loader are copied;
+   private or ignored PEM blocks never become Node trust material.
+   The output contains the public request and its exact digest. Retain
+   the original directory and request; a matching replay returns the
+   same identity, not a new key or join secret. Different inputs or
+   altered protected members require reconciliation.
+2. Transfer only `request.json` and its independently verified digest
+   to the selected trusted issuer/administrator over an authorized
+   protected channel. The CSR proves key possession, not authorization
+   to enroll: the administrator independently selects the Node request.
+   For the optional built-in signer, run
+   `nodrix deployment-local -action node-client-issue -plan PATH` with
+   `directory` (new protected issuance directory),
+   `controller_config`, `issuer_certificate` (public issuer chain),
+   `issuer_key` (independently selected protected TLS-compatible PEM
+   signing key), `request`, `request_sha256`, and `not_after`
+   (explicit RFC3339 certificate expiry, second resolution).
+   The Controller's public serving certificate and actual configured
+   client trust are inspected, not its serving private key. The issuer
+   must already be trusted for the entire selected client lifetime and
+   have a different public key from the serving certificate. Only
+   client-auth usage is issued; CSR-controlled extension requests are
+   not copied. Neither trust roots nor issuer keys are created or
+   replaced automatically. The result is the public `cert.pem` chain
+   and exact receipt; same-selection replay reuses the published chain
+   without needing the signer key. A manual/external issuer may instead
+   sign the exported public CSR and return its trusted public chain.
+   Preserve the dedicated signer separately in the approved key custody
+   and recovery workflow; it is not added to the ordinary backup ZIP.
+3. On the same Node, transfer the public certificate chain, then run
+   `nodrix deployment-local -action node-identity-finalize -plan PATH`
+   with the retained `directory`, exact `request_sha256`,
+   `certificate` (absolute selected public chain file), and
+   `registration_expires_at` (ordinary RFC3339 join expiry).
+   This verifies the retained config, key and join digest, certificate
+   key/chain/client usage and validity, publishes `client/cert.pem`
+   without replacing a different existing certificate, and emits the
+   exact config identity and ordinary registration document. Admission,
+   native install/activation and authenticated Agent contact remain
+   separate. Certificate validity is standard TLS clock behavior;
+   ordinary join expiry is evaluated by the Controller. Do not rotate
+   or regenerate credentials to reconcile a lost result.
+
+The generated `agent.json` is consumed by the unchanged installer.
+For the existing prepared-bundle panel path, supply its exact selected
+configuration bytes and optionally the finalization result JSON as
+`prepared.identity_receipt`. The remote binding selects the original
+Node-local config path. Transfer no Node private key, join file or
+issuer key into the catalog/stage. The receipt is an explicitly selected
+local input, not proof of remote execution; the normal pinned-SSH
+registration observation must match it before preparation/admission.
+The profile-based Add node workflow below composes these same local
+operations. A locally finalized receipt remains usable offline.
+
+#### Controller panel: Add node
+
+The Nodes workspace offers **Add node** with SSH-assisted first installation
+and the existing manual / existing Agent registration path. SSH-assisted
+installation consumes a trusted reusable installation profile or an
+independently prepared exact bundle, not browser-supplied commands or
+filesystem paths. Node-local private keys and join material must not be
+included in either bootstrap stage.
+
+Configure optional absolute panel settings `ssh_onboarding_catalog`
+(private local catalog), `ssh_onboarding_profiles` (optional private
+local reusable installation profiles) and `ssh_credential_key` (protected local encryption
+key file). Without the latter, operation-only authentication remains
+available. The catalog and local stage are private to the panel service
+identity; publish using that already authorized local identity. For saved
+credentials, provision the key explicitly on first setup using
+`nodrix deployment-local -action ssh-credential-key-provision -plan PATH`
+with a protected plan containing `{"directory":"/absolute/new-directory"}`.
+Use the returned key-file location and keep the separately protected
+recovery copy; after migration use the existing key recovery procedure,
+not a newly generated replacement.
+
+**Reusable installation profile (automatic identity path).** Once per
+installation environment, the authorized local installation administrator
+places a protected `PROFILE_ID.json` in the configured profiles directory
+(owned by the panel identity, private directory). Use the same existing
+S2 artifact selection and native account/unit conventions as below:
+
+- `version`, absolute `binary_source`, independently accepted
+  `binary_identity` (bytes and sha256).
+- Absolute `config_template`: an ordinary Agent configuration template
+  with the selected Controller HTTPS URL/server name/public server CA path,
+  journal/socket, runtime budgets and other explicitly chosen settings.
+  Node ID, Controller epoch and generated TLS/join paths are derived for
+  each installation; no Node key or join secret is read from the template.
+- Absolute `unit_source`, `unit_path`, `store`, `remote_parent`,
+  `identity_directory`; the native unit must reference
+  `identity_directory/agent.json`. The remote parent and identity parent
+  must already be suitable protected directories for the selected
+  authorized installation account; no arbitrary host paths are accepted
+  from the browser. The installer uses ordinary native prerequisites.
+- Existing native `binding` (UID/GID, selected unit/native clients and
+  optional arguments). Its config may be omitted or must match the
+  generated Agent config path. Node-local identity preparation runs as
+  the selected Agent UID; no account, group, sudoers or OS permission
+  grants are created implicitly.
+- Optional absolute `issuer_certificate` and protected `issuer_key`
+  for an explicitly provisioned dedicated issuer, not the Controller
+  serving key. The issuing chain must validate under the running
+  Controller's existing client trust. The issuer's key and recovery
+  custody remain outside the ordinary backup ZIP. Without a configured
+  issuer choose manual/external CA; no compulsory CA service.
+
+In **Add node → SSH-assisted installation**, select the profile, Node ID,
+target SSH account and independently verified host-key pin, optional
+independently pinned jump, ordinary registration expiry (UTC), and
+manual/external or configured dedicated issuance (explicit certificate
+expiry for the latter). **Create installation selection** compiles
+and publishes exact stage/configuration/plan identities locally. No SSH
+contact occurs during creation. Changed profile/source revisions require
+reselection; an existing operation cannot silently change its bytes.
+
+Connect using the existing operation-only or saved SSH authentication.
+**Stage and prepare Node identity** uses the verified bootstrap executable
+and generates the key and join material on the selected Node. Then review
+the retained public request. For a dedicated issuer explicitly **Issue and
+finalize identity**; for external issuance copy the public CSR/request to
+the independently chosen CA and paste the public certificate chain.
+The response is verified against the exact request and existing Controller
+client trust and staged separately from the immutable bootstrap stage.
+The public receipt binds the exact generated config, client certificate,
+join digest and selected expiry before native preparation or registration.
+The same existing preview, preparation, admission, submission and
+observation steps below now apply. No change to Controller serving identity
+or trust, no Node private key or join secret copied to Controller.
+
+If interrupted, revisit the same selection and receipt; reconnect if needed,
+then retry the selected identity step. Do not replace the selected issuance
+or generate another identity to interpret uncertainty. The public request,
+selected public response, exact receipt and native stage are retained in
+the panel's private local state/catalog. Preserve these deployment records
+and local profile sources when continuing an unfinished install on another
+Controller; this does not expand the ordinary backup archive policy.
+A separate explicit manual/offline operation remains available.
+
+**Existing prepared-bundle paths.**
+
+Publish a bundle using
+`nodrix deployment-local -action ssh-onboarding-stage -plan PATH`.
+The protected JSON publish plan contains `catalog` and `id`, plus one of
+these two input forms:
+
+**Exact selection (existing advanced path).**
+
+- `catalog`: configured absolute private catalog; `id`: selected entry ID.
+- `selection`: `local_stage` (absolute private staging directory),
+  `remote_stage` (absolute `directory` and `selection` of component,
+  version and exact members with name, sha256, bytes and executable flag),
+  `executable`, `install_plan` and `enrollment_plan` (member names),
+  `node`, `controller_epoch`, `target_peer` and optional `jump_peer`.
+  Each peer specifies `address` (host:port), `user` and independently
+  verified `host_key_sha256` (OpenSSH SHA256 fingerprint).
+- `sources`: map each member name to its independently selected absolute
+  local source when creating a stage. An existing complete exact stage
+  can be reused. Installation and enrollment select the same Agent
+  configuration identity and service UID/GID; select first installation
+  and retain its worker plan. Enrollment selects the same Controller
+  epoch and explicit registration expiry. See the native fields below.
+
+**Prepared local files (convenience input).** Instead of `selection` and
+`sources`, supply a `prepared` object with:
+
+- `local_stage`, `remote_directory`, `version` and an independently
+  accepted `binary_identity` (bytes and sha256) with absolute
+  `binary_source`. Reuse the exact acquired S2/local artifact, not
+  an unverified remote filename or a digest calculated as trust.
+- `configuration_source` and `unit_source` (selected absolute local
+  files), `unit_path`, `store`, `operation`, the existing native
+  `binding` (selected UID/GID and optional native clients/arguments),
+  `registration_expires_at`, `target_peer` and optional `jump_peer`.
+  Node/epoch, exact configuration/unit/plan identities, first-install
+  worker retention and matching enrollment plan are derived from those
+  inputs. Use the ordinary native binding field names. Optional
+  `identity_receipt` selects the exact local finalization result JSON
+  described above. It must match the selected config and Node;
+  registration expiry may be derived from that receipt (or selected
+  explicitly with the same value). The immutable catalog then binds
+  `expected_registration`, so a different node-local certificate or
+  join digest cannot silently replace the finalized identity. Without
+  a receipt, the existing independently prepared path is unchanged.
+- By default, `binding.Config` identifies an already prepared remote
+  configuration whose bytes must match `configuration_source`.
+  With explicit `stage_configuration: true`, the configuration is
+  staged as `agent.json` inside the selected remote directory and
+  `binding.Config` is derived (or must match). The supplied unit
+  must refer to that final path and the selected account must be able
+  to read it. Retain that remote configuration while the service uses
+  it; do not clean the entire stage merely because activation completed.
+  This option does not change file permissions, generate TLS material,
+  or move a private key or join credential.
+
+Both forms use the same immutable catalog, verified SFTP, and native
+lifecycle. A different existing catalog entry is rejected before creating
+another local stage. A matching replay reuses the exact stage.
+
+Publication verifies exact bytes without replacing different existing
+entries. Select the entry, review host pins, authenticate to the target
+and optional independent jump, and explicitly **Stage and preview**,
+**Prepare installation**, then **Register and submit activation**.
+Before native preparation effects, the panel retains the exact observed node-local
+registration identity in its receipt. An interrupted preparation re-observes
+that same identity; changed TLS/join material requires reconciliation rather
+than silently attaching a new registration to earlier effects.
+Preparation does not start the Agent. Submission is worker acknowledgement,
+not readiness. **Observe native activation** reads its exact receipt;
+refresh the page to correlate authenticated Agent contact. On interruption,
+revisit the same retained receipt, select authentication again if needed,
+observe/reconcile, and explicitly retry only the retained exact intent.
+Do not create a second installation to interpret uncertainty. Operation-only
+authentication is not persisted in the receipt. After native verification,
+runtime/contact observation uses the ordinary authenticated Agent channel.
+
+The profile-based workflow composes Node-local identity generation,
+exact target configuration and optional dedicated issuance as described
+above. The prepared-bundle workflow can consume an independently
+finalized identity. Neither acquires new OS authority or establishes
+installed qualification of every elevation method. Manual/offline
+paths remain available.
+Retain the local bundle and receipt until reconciliation is complete.
+Installed qualification and independent review remain separate from
+fixture and presentation testing.
+
+The trusted local administrator can use the internal
+`nodrix deployment-local -plan PATH -action ACTION` consumer with a
+protected JSON plan. It reuses the existing version store and S2
+acquisition rather than requiring another package or update service.
+The plan selects an absolute `store` and, for native unit operations,
+`unit.fragment` with the exact absolute `path`, `identity` (SHA256 and
+bytes), and application `role` (`controller` or `agent`; omitted for
+independent engine templates). Optional `unit.systemctl` selects an
+existing compatible native client. The administrator prepares the actual
+required configuration, account, database and prerequisites independently.
+
+- `install-preview` and `install-prepare` compose the existing local
+  store, S2 acquisition, native fragment admission and activation worker.
+  Select the application `unit`, its exact `unit_source` (or explicit
+  `adopt_unit: true` for the selected existing native fragment), and
+  `activation` using the existing worker plan fields. Choose one artifact
+  input: `artifact` and absolute local `source`, an exact `release` with
+  accepted `sources`, or `release_install` with accepted metadata/source
+  choices. First installation or a same-version start is distinct from a
+  version change; use the existing update preparation for upgrades.
+  Preview observes the actual OS/architecture, selected native clients,
+  selected configuration identity, store, role selector, retained exact
+  bytes and native occupancy/ownership without creating files, a store,
+  ownership or locks, and without contacting download sources. A selected
+  existing local executable is observed, not implicitly trusted. An
+  unresolved metadata identity, unqualified configuration or missing
+  prerequisite is not verified compatibility. The private
+  `prerequisites` result separately reports the actual selected OS account
+  and native clients, then the exact configuration under the selected
+  application account (using the existing local account binding if it
+  differs from the installer). It checks only configured Agent adapters
+  through the existing native capability observers, selected executable
+  and template paths (including configured native migration choices), and
+  selected TLS material where applicable. An enabled delegated HTTPS
+  listener's certificate/key pair is observed independently of management
+  mTLS; neither loading a pair nor discovering a migration target proves
+  listener readiness, client trust, artifact compatibility or running state. When
+  the native dpkg database can be queried, selected resolved executable
+  paths can carry advisory package name/version/architecture/status.
+  Ownership is a database listing, not executable integrity, compatible
+  dependencies or a reason to force upgrades. Independent executables
+  and other package systems remain usable; absent or ambiguous ownership
+  is not evidence a package needs installation. The selected-account
+  probe also retains safe failure stage/class/cause when the child
+  rejects an observation (for example, inaccessible configuration or
+  TLS material); it never forwards raw native stderr or substitutes the
+  installer account. It observes an existing journal without opening or
+  initializing it. A
+  local-only Agent requires no Controller or engine. For a Controller it
+  reuses the configured request budget, actual selected database connection,
+  read-only recovery catalog snapshot and native client version queries;
+  it does not open the migrating Store. Matching database identity or no
+  observed non-system relations is advisory, not writer readiness or an
+  emptiness/ownership guarantee. Candidate reusable, missing at the
+  selected location, uninitialized, and unknown are distinct; unavailable
+  permissions, a mismatched identity, or failed discovery do not imply
+  that a package must be installed. No prerequisite, credential or
+  account is created, replaced or upgraded by discovery; no DSN,
+  certificate/key bytes or raw native output is emitted. The account
+  probe does not reproduce the effective systemd sandbox or environment;
+  installed readiness remains separately verified. Preparation acquires/reuses
+  only the selected exact artifact, reobserves configuration and native
+  occupancy, and installs or explicitly adopts only the selected fragment.
+  Reuse verified retained bytes and existing ownership generation; a
+  failed reload can be reconciled with the same retained admission.
+  It does not start/stop/enable the application, select a running version,
+  initialize its journal/database, register a node, or schedule a worker.
+  It emits `activation.plan` only after the actual native binding and
+  existing activation preflight succeed. Save that object as the protected
+  local worker plan and use the existing explicitly selected
+  `deployment-worker` operation; activation independently revalidates the
+  admitted configuration, ownership and state. Alternatively, set
+  `retain_worker_plan: true` in the protected installation plan to retain
+  the exact target executable and prepared plan through the existing
+  immutable worker-plan store. This is optional and does not submit or
+  execute anything. Recover the retained plan path and worker identity
+  after losing the preparation output with
+  `nodrix deployment-worker -store STORE -prepared OPERATION`. A
+  `plan_retained` response verifies retained intent, not whether a
+  native request was sent or whether activation succeeded. Use the
+  independently selected `-plan PATH -schedule -worker-sha256 SHA256
+  -worker-bytes BYTES` invocation to submit that plan when ready; use
+  `-store STORE -status OPERATION` for the actual durable activation
+  record. A replay with changed configuration/worker bytes or a different
+  plan for the same operation cannot replace the retained plan. A failed preparation may
+  retain the verified artifact or fragment admission, with the partial
+  native result available for reconciliation; never infer activation from
+  that output. Existing noncanonical service migration, missing
+  prerequisite acquisition, actual enrollment/reconnect and SSH bootstrap
+  are separate operator steps/acceptance; the private preparation is not
+  the final public installer.
+- `store-init` creates or verifies the selected store.
+  `artifact-observe` inspects `source`; `artifact-adopt` copies the
+  independently verified `artifact` identity into immutable storage
+  without altering its original installation. `release-resolve` selects
+  `release_request` and accepted `metadata`; `release-acquire` uses
+  `release` and ordered accepted `sources`. The combined
+  `release-install` action takes `release_install.request`, an explicit
+  `channel` (stable or preview), ordered `metadata_sources` and
+  `sources`. It resolves the selected digest without manually copying
+  a checksum and independently verifies the binary. Each source has its
+  existing Kind/Locator fields; a selected remote asset source can use
+  `advertised: true` instead of a locator to consume the resolved
+  metadata's asset URL. The metadata URL is never implicitly contacted.
+  Optional top-level `source_timeout` is the operator-selected duration
+  for each HTTP request (zero/omitted uses the existing client defaults).
+  Retain the accepted exact resolution for offline `release-acquire`
+  reuse without requiring metadata freshness or any reachable origin.
+  Source attempts and observed channel are reported separately. For an
+  independently selected raw native executable, first prefer an existing
+  compatible path. When another exact copy is needed, the same
+  `release-acquire` contract can acquire or reuse verified bytes in a
+  separately selected protected store; use its returned executable path
+  in the supported component configuration. This is not an OS package
+  manager, dependency resolver, implicit engine upgrade, or authorization
+  to replace an existing executable. Verify actual native compatibility
+  after acquisition; do not infer that all missing prerequisites can be
+  satisfied by a raw executable. When an actual OS package or its
+  dependency is needed, use the selected native package manager and
+  configured trusted package sources. For example, on an APT-managed
+  host the native simulation (`apt-get --simulate install PACKAGE`)
+  shows the proposed package and dependency effects before any
+  application; a compatible existing installation may require no
+  change. Native download-only acquisition can retain package archives
+  in an explicitly selected private cache for verification/transfer.
+  A simulation, download or private extraction is not installation or
+  service readiness. Apply only the explicitly authorized package
+  effects through the native package manager, then repeat the actual
+  prerequisite and application checks. NODRIX does not implicitly
+  update package metadata, run a distro upgrade, replace working
+  dependencies or own the shared package database.
+- `update-prepare` combines the same selected `release` and `sources`
+  (retained exact selection), or `release_install` (metadata resolution),
+  with an `activation` object using the existing protected deployment
+  worker plan fields. Its `store` inherits the outer store if omitted;
+  its optional explicit target binds metadata resolution before any asset
+  acquisition; contradictory independently selected identities are rejected
+  before fetching different bytes. It binds
+  the selected local native unit/configuration before and after acquisition,
+  verifies immutable bytes, and runs the same initial role-locked
+  preflight as activation. The output `plan` contains the exact target
+  and `expected_request`, so a later explicitly selected worker need not
+  copy the target digest or rediscover the application binding. A recorded
+  operation is returned as historical evidence, not a new preflight.
+  Preparation does not create an activation record, snapshot state,
+  change any selector, stop/restart a service or schedule a worker.
+  It may retain the acquired artifact even if preflight fails. The
+  actual activation must still revalidate the plan, native state and
+  target-reader compatibility, prepare the selected backup and verify
+  local readiness. A prepared plan is not authority, a promise of
+  successful activation or a remotely admitted update. Retain it through
+  the existing protected local file/worker contract; do not substitute
+  a changed metadata selection for its exact retained target.
+- `unit-install` publishes the selected `unit_source` without replacing
+  an existing file. The protected ownership record retains exact bytes
+  before publication. A failed manager reload is not success; repeating
+  the selection reconciles the exact owned fragment without requiring its
+  original source. `unit-adopt` explicitly admits a matching existing
+  effective fragment without rewriting, restarting or enabling it.
+  Adoption of a file does not qualify its executable or running process.
+  `unit-status` observes ownership and native manager state;
+  `unit-effective-identity` observes the effective unit digest for an
+  independently selected binding.
+- `unit-enable`, `unit-disable` and `unit-stop` use the selected
+  application's existing `binding` (exact role, unit, configuration,
+  effective unit identity, UID/GID and optional native invocation/client
+  paths). They coordinate with activation under the existing role lock.
+  First start, update, compatible rollback and readiness remain the
+  existing `deployment-worker` operations. Set its `owned_unit` to the
+  selected unit plan to bind that operation to the current ownership
+  generation; a detached and newly adopted unit does not revive an old
+  scheduled request. An explicit migration to the stable selector remains
+  separate from admitting an existing fragment.
+- `unit-detach` relinquishes ownership without stopping or changing the
+  unit. `unit-remove` removes only the exact owned stopped/non-enabled
+  fragment after native readback. A shared template's actual active or
+  enabled instances must be reconciled independently; foreign instances
+  are not removed. Removal intent is durable before file deletion. A lost
+  reload/readback retains the pending removal rather than reinstalling
+  the fragment. Removal preserves configuration, databases, recovery
+  material, version artifacts, accounts, packages, drop-ins and sibling
+  services. A newly visible unmanaged fallback is reported, not removed.
+  Engine instance operations continue through the existing native adapters.
+  Native Backhaul and FRP instance names follow the explicitly selected
+  template basename, retaining the canonical historical names unchanged.
+  Their ownership readback shares structured systemd ExecStart verification
+  with application deployment; an optional configured `busctl` path
+  selects the existing compatible native client (otherwise PATH).
+  Pending manager jobs, stale loaded definitions and ambiguous invocation
+  evidence remain unresolved, not verified ownership. No package
+  installation or forced engine replacement is implied.
+
+
+**Independent native engine artifact selection.** The protected local Agent
+configuration retains its current Backhaul default and independent FRP
+server/client defaults. Each of these profiles may also contain an optional
+`instances` object keyed by the exact Resource instance ID. Each selected
+entry supplies the same existing local artifact and template fields:
+`binary`, `digest`, `template`, `template_digest`. For example (illustrative
+paths, IDs and digest placeholders, not install defaults):
+
+```json
+{
+  "instances": {
+    "selected-instance": {
+      "binary": "/operator/verified/versions/frps",
+      "digest": "<verified executable SHA256>",
+      "template": "/etc/systemd/system/selected-frps@.service",
+      "template_digest": "<verified template SHA256>"
+    }
+  }
+}
+```
+
+The selected binary/template are used by ensure, inspect, repair, remove
+and runtime observation; sibling/default instances retain their existing
+selection. All share the role's original state root, credential root,
+native clients and service account. Changing only a selector is not
+adoption, migration or permission to replace an existing snapshot:
+existing ownership still binds the exact resource, spec, binary digest and
+native unit. An invalid selected tuple is diagnosed for that instance,
+not silently replaced by the default. Existing configurations without
+`instances` retain their behavior and historical ownership/receipt bytes.
+The capability report's existing artifact fields describe the defaults;
+additional scoped checks identify selected instance artifact/template
+observations, with identical selections reused during one traversal.
+They do not attest to running versions or peer health. Older Agent
+configuration readers may not understand the optional field; retain
+the previous compatible configuration for a selected rollback.
+
+For snapshot-preserving migration, independently stage and verify the
+source and target executable/template pairs for the same native role.
+Configure additional eligible local tuples in the optional
+`migration_targets` array using the same four fields as an instance
+selection; retain any source tuple needed for a future explicit reverse
+migration. This is local artifact admission, not remote downloading or
+a permission grant. A managed resource's existing Status reports
+`engine_selection.selected`, `origin`, `configured_choices` (opaque
+selection ID, executable and template digests), and pending migration
+identities when applicable. Configuration candidates are not proof of
+installed readiness or running versions.
+
+Submit an ordinary authorized typed operation for the exact existing
+resource, current fence and writer generation with
+`action: "engine_migrate"` and
+`engine_migration: {"from":"<selected ID>","to":"<configured target ID>","revision":"<repair_revision from Status>"}`.
+The Controller Preview preserves the explicitly selected fence; a changed
+fence requires fresh operator selection rather than silent rebinding. For an
+incompatible Agent the Controller keeps the migration and its same-resource
+successors queued while independent resources can progress. A newer Agent defers an
+unsupported migration from an older Controller and retains migration
+receipts/local evidence until a compatible Controller is observed. It verifies
+the exact retained snapshot, source and target service bindings and
+claims before recording the private preparation with the pending
+operation. The native effect changes only the selected service and
+snapshot ownership identity. It preserves retained configuration and
+credential material; the original provisioner inputs are not required.
+On verified completion the Journal persists the effective selection and
+receipt atomically; subsequent ensure/inspect/repair/remove and runtime
+observations use that selection rather than the static default, including
+after reopening. Verified retirement clears the effective selection.
+
+An interrupted operation is not automatically replayed or rolled back.
+Use ordinary explicit `reconcile` on the same resource to verify the
+retained source/target binding and the other stopped unit. Unknown
+evidence leaves the operation pending; exactly identified partial state
+can be explicitly repaired. A reverse migration is a new authorized
+operation with the current revision and the inverse locally admitted
+tuple. Verify the actual process and independent payload separately.
+The Journal retains legacy schema versions until a new migration command
+is durably recorded, then advances to V6 (unbound) or V7 (writer-bound).
+Incompatible old readers must preserve the database and use a compatible
+Agent or explicit verified recovery; do not lower the schema version or
+discard migration records. When no protected snapshot is available, the
+separate explicit retirement/re-admission path still requires original
+material and independently selected replacement configuration.
+
+These machine actions are not a new remote effect endpoint or final
+public installer/UI. No mandatory private signing key, forced upgrade,
+additional package or automatic account setup is introduced. Follow the
+[S2 distribution and prerequisite reuse contract](ARCHITECTURE.md#7-installation-version-negotiation-and-supply-chain).
+The actual installed and release acceptance boundaries, including remaining
+onboarding, restricted-origin acquisition and independent engine/environment
+qualification, are tracked in the [active R1 work item](https://github.com/AChWorks/nodrix/issues/69).
+Process-level artifact acquisition/activation is separately reproducible with the
+[artifact lifecycle process fixture](../validation/stage-b/README.md). Neither
+fixture results nor the private prepared artifact establish public publication
+or general installed support.
+
+
+### Private release-candidate preparation
+
+From an exact clean source checkout, developers can prepare the selected
+platform artifact with the existing Go toolchain and Python standard library:
+
+```sh
+python3 packaging/build-release.py --version <intended-tag> --channel preview --output /absolute/new/candidate-dir
+(cd /absolute/new/candidate-dir && sha256sum -c SHA256SUMS)
+```
+
+This prepares a raw executable for S2, an exact Git source archive,
+binary build information, a CycloneDX module-level SBOM, the selected
+Go module source archives, and the license and notice files found at the
+linked package/module source roots (including Go and the embedded
+Vazirmatn font). The linked module identities are checked against Go
+build information, not inferred from all entries in `go.sum`.
+`module-source.tar.gz` contains the exact public module proxy responses
+(`.info`, `.mod`, `.zip`) selected by Go, with an inventory of versions,
+committed module checksums and member hashes, plus the checksum-bound
+`go.mod` metadata needed for dependency-graph verification. It excludes unrelated
+module caches, credentials and the Go toolchain. The selected module
+sources are separate from the executable used for native installation.
+
+To verify the private candidate and demonstrate a source-only rebuild
+without fetching modules, use an already installed matching Go version:
+
+```sh
+python3 packaging/verify-release-source.py /absolute/new/candidate-dir --go "$(go env GOROOT)/bin/go"
+```
+
+The verifier uses a temporary empty module and build cache and only the
+packaged local file proxy, with committed `go.sum` checksums. It checks
+the rebuilt program/module identity, not binary equality (the Git archive
+has no VCS metadata). The compatible toolchain and compiler/system
+dependencies remain separate. This is build-input evidence, not an
+assertion that a complete air-gap runtime installer or legally sufficient
+corresponding-source distribution has been qualified.
+
+The intended channel is not a claim of release publication,
+supported platform qualification, signature, or final legal compliance.
+An incomplete output is marked `INCOMPLETE`; use a new directory for a
+fresh attempt. The manifest's `release` object can be used with the
+existing `release-acquire` action after the exact digest is independently
+accepted. No remote metadata or upload status is fabricated. Publish only
+after independent review, applicable corresponding-source and dependency
+license review, and Owner release authorization. Native engine binaries
+are not redistributed by this preparation tool; their own acquisition and
+distribution rights remain independently qualified.
+
+## STL public provider integration (R1 development contract)
+
+The [released STL provider contract](https://github.com/ach1992/simple-tun-link/blob/v0.1.41/docs/CLI.md#versioned-external-provider-contract)
+is available from Stable v0.1.41; this is feature availability, not a
+mandatory fleet upgrade. Discover the selected verified executable's static
+capabilities and exact supported mode/schema. A failed/unknown optional
+discovery does not invalidate the existing compatible GRE/IPIP/FOU path.
+The capability report distinguishes an advertised native routed WireGuard
+creator v3 / Quick Link v5 from implemented NODRIX modes and operational
+readiness. Saved intent is decoded from the selected public JSON response,
+including committed/pending/retained/absent evidence and nonsecret provider
+incarnation/revision; it is not a live interface observation or authority.
+
+The existing native ensure/remove adapter has an optional explicitly
+selected provider precondition; an omitted guard keeps the ordinary legacy
+operation. A selected guard is never silently dropped if not advertised.
+Only exact scoped typed preflight conflict evidence with no host mutation,
+State commit, credential provision or partial result is classified as no
+effect. It still requires caller reconciliation before a new operation.
+Native WireGuard is represented by a distinct public resource shape and
+negotiated codec feature. Protected local creator, preview, import and
+resume helpers select the advertised default v3 or routed v5 contract,
+retain the original private handoff and verify the resulting public
+identity. They do not grant central ownership: the existing Journal
+adoption operation must explicitly adopt the exact live resource. Normal
+managed Ensure uses the provider's guarded repair of the existing saved
+identity, not new key creation. Scoped Remove preserves the existing
+route/dependency preflight. Route creation verifies that the selected
+WireGuard peer's actual AllowedIPs include the destination; route ownership
+and cleanup are separate from destination admission.
+
+### Protected operator-local WireGuard pairing and adoption
+
+Use the existing selected Agent configuration (including its verified STL
+artifact) on each node. Run native pairing as the local operator with the
+OS permissions already needed by the provider. The Agent does not need
+to be connected to the Controller for this workflow. Do not send protected
+handoff bytes, preview confirmation, private configuration or credentials
+to central jobs, logs, telemetry, or an untrusted transfer service.
+
+For example, the following **illustrative** public creator request uses
+documentation addresses and a caller-selected unused stable Link ID.
+Choose actual endpoints, UDP ports and optional routed prefixes for the
+selected peers; omit the routed prefixes for ordinary native v3 pairing.
+
+```json
+{
+  "link_id": "lnk_11111111111111111111111111111111",
+  "underlay_local": "192.0.2.1",
+  "underlay_peer": "192.0.2.2",
+  "local": "10.31.0.1/30",
+  "peer": "10.31.0.2/30",
+  "listen_port": 51911,
+  "peer_port": 51912,
+  "peer_keepalive": 17
+}
+```
+
+Keep the local request, public readback and private handoff in
+operator-selected protected directories. Example commands use absolute
+paths; create the parent directories with suitable local permissions first.
+Avoid overwriting a prior review or result (for shell redirection, select
+new files with `umask 077` and `set -C`).
+
+```sh
+nodrix wireguard-local -config /etc/nodrix/agent.json -action create -request /private/creator.json -handoff /private/link.offer > /private/sender-public.json
+nodrix wireguard-local -config /etc/nodrix/agent.json -action preview -handoff /private/link.offer > /private/review.json
+```
+
+A create success is verified native public identity, not Journal adoption
+or peer traffic. If creation is interrupted or its reply is lost, retain
+the original offer and selected Link ID; review the original file and use
+`-action resume -handoff /private/link.offer -review /private/review.json`
+with the sender's config. Do not retry new creation with a new offer.
+Transfer the original protected offer using the operator's independently
+authorized private transfer path, retain the original for reconciliation,
+and restrict the recipient copy to its local operator. On the recipient:
+
+```sh
+nodrix wireguard-local -config /etc/nodrix/agent.json -action preview -handoff /private/link.offer > /private/recipient-review.json
+# Review the actual recipient-oriented public addresses, public keys,
+# ports and routing before importing the exact reviewed offer.
+nodrix wireguard-local -config /etc/nodrix/agent.json -action import -handoff /private/link.offer -review /private/recipient-review.json > /private/recipient-public.json
+```
+
+The selected review must match the original bytes and native preview.
+Exact import/resume does not regenerate credentials. Neither the offer
+nor its confirmation is accepted as a managed Resource. To adopt a
+previously created/imported or compatible existing native link, obtain
+its exact public readback with `-action observe -link LINK_ID`; this
+does not change native state or establish bilateral reachability.
+
+For local adoption, run the Agent with the selected configuration; the
+existing owner socket, peer UID grants and Journal apply. Use the existing
+`nodrix ops -socket ... -resource stl:LINK_ID local-resource` to inspect
+authority, fence, owned intent and pending operation. A fresh resource
+uses fence zero. With central authority, explicitly take over first if
+local adoption is intended; if already local, use the current fence.
+For a fresh resource, for example:
+
+```sh
+nodrix wireguard-local -config /etc/nodrix/agent.json -action takeover -resource /private/sender-public.json -operation wg-takeover-1 -fence 0
+nodrix wireguard-local -config /etc/nodrix/agent.json -action adopt -resource /private/sender-public.json -operation wg-adopt-1 -fence 1
+# Only when the operator intends to return central authority:
+nodrix wireguard-local -config /etc/nodrix/agent.json -action release -resource /private/sender-public.json -operation wg-release-1 -fence 1
+```
+
+Use each actual local endpoint's retained public resource, distinct
+operation ID and current fence; check the receipt (including new
+`current_fence`) after every step. No implicit takeover or release.
+The exact selected-node socket route reuses the existing operation
+handler and rejects a mismatched node/epoch before Journal admission;
+ordinary `ops local-operation` remains unchanged. An older Agent
+without that route can still use existing explicit local operations
+with the public resource; no forced upgrade for unrelated operations.
+A lost operation reply can be reconciled using the same retained public
+JSON, operation ID, fence and actor (or the existing Journal recovery
+workflow for an unresolved effect). An exact recorded receipt is
+historical evidence. Local authority return synchronizes through the
+existing reconciliation channel; central adoption can also use the
+ordinary authorized typed Controller operation and exact public resource.
+
+Installed service and independent-node acceptance remain open.
+Never read private STL State, regenerate a lost handoff, change AllowedIPs
+behind STL or infer peer reachability from saved intent. The existing
+independent engine and logical-address ownership model remains authoritative.
+Use the [upstream compatibility contract](https://github.com/ach1992/simple-tun-link/blob/v0.1.41/docs/INSTALL.md#current-state-compatibility-and-rollback):
+compatible v11 reads are not a mutation; once successful publication writes
+State v12, do not strip State fields or use incompatible old readers.
+
+### Existing native Backhaul credential snapshot
+
+Once a Backhaul instance is published, its root-owned marker binds the
+exact admitted public spec, selected executable digest and native
+configuration bytes. The instance's embedded credential is the existing
+protected snapshot; inspection, managed repair and scoped retirement no
+longer require re-reading its provisioning file. Changing or retiring the
+provisioning file does not silently rotate a running/stopped instance's
+credential. Intentional new configuration requires the existing explicit
+lifecycle and provisioned material. This does not adopt foreign or
+modified configuration, weaken the native process identity check or
+establish remote authentication/payload readiness.
+
+## FRP managed native endpoints (R1 development contract)
+
+FRP uses the existing Agent registry, operation journal, controller queue and
+repair revision. It is independent of STL and Backhaul. The structured
+resource has engine `frp`, a unique instance ID and exactly one of
+`frp.server` or `frp.client`. Examples (illustrative addresses and local
+credential references, not default or provisioned values):
+
+```json
+{"engine":"frp","instance":"edge-server","frp":{"credential":"edge-token","server":{"control":"192.0.2.10:7000","proxy_bind":"192.0.2.10","force_tls":true,"tls":{"certificate":"edge-cert","key":"edge-key"},"allow_ports":[{"start":8000,"end":8100}]}}}
+```
+
+```json
+{"engine":"frp","instance":"edge-client","frp":{"credential":"edge-token","client":{"server":"192.0.2.10:7000","enable_tls":true,"server_name":"edge.example","tls":{"trusted_ca":"edge-ca"},"proxies":[{"name":"app","protocol":"tcp","backend":"127.0.0.1:8080","remote_port":8001}]}}}
+```
+
+Server `allow_ports` is optional; an omitted or empty list preserves native
+FRP registration policy. Explicit ranges are compact local TCP and UDP
+reservations against conflicting managed claims; they do not create sockets,
+guarantee remote registration or exclude unmanaged native clients. Client
+`remote_port:0` requests native dynamic allocation; client intent is not a
+server-side reservation. Observed server sockets identify that process's
+local listeners, not a named remote proxy, authenticated remote peer or
+verified application path. `proxy_bind` inherits the control address when
+omitted. Source binding is optional. Client login failure defaults to native
+retry (`login_fail_exit:false`); it can be explicitly changed. TLS
+configuration is explicit; TLS without an appropriate trusted CA or system
+trust does not establish the selected remote identity. No new proxy admission
+service or mandatory range policy is introduced.
+
+The Agent's optional `frp.server` and `frp.client` configuration sections
+each accept the existing native-service runtime fields: absolute binary,
+root, credentials, systemctl, template, optional client SS path (required
+for server); executable and template SHA256, service UID/GID and positive
+observe_interval. They can be configured separately. Role-specific templates
+are supplied under packaging/systemd, with distinct role accounts and roots.
+A local administrator provisions the accounts, trusted executable/template
+and protected credential material; these templates do not perform
+installation. Token, certificate/key and CA fields reference local material
+IDs. Published protected snapshots survive removal of original material
+references; different intended material requires explicit retirement and
+replacement, not an implicit update. The same-role owned process and
+configuration are verified by exact digest/identity; repair or removal
+does not operate on foreign artifacts. Recover ownership or reconcile
+orphaned instances before reusing a lost-journal resource ID across roles.
+
+Enable `"frp_runtime":true` in the existing telemetry configuration for
+advisory local runtime collection. FRP server readiness requires its
+verified control listener; client readiness is local process only.
+Both peer and service health remain unmeasured. Use independently executed
+TCP/UDP evidence with exact dependency references to assess a path. Role
+artifact discovery and FRP runtime/probe observations negotiate
+`frp_native_v1`. The existing data-dependent SQLite compatibility boundary
+also protects these new typed records: incompatible old readers refuse
+only after an incompatible durable record has been stored. The old
+Controller cannot dispatch unsupported effects through a new Agent or
+acknowledge an unsupported extended telemetry record. Retained attempts
+are not silently discarded or downgraded. Structured operations use the
+existing queue, authorization, inspection and reconciliation contracts.
+Optional registration observation is an extension of the same managed
+server Resource, not a separate service or a proxy ownership registry.
+A selected server may specify
+`"registration":{"bind":"127.0.0.1:7500","credential":"edge-admin"}`.
+The bind is explicitly selected, numeric and loopback-only; the example
+port is not a default. The local reference names a private JSON material
+file containing `user` and `password`. FRP requires these native admin
+authentication fields in its protected instance configuration. They are
+materialized only in the protected local snapshot; they are not carried
+in commands, observations or diagnostics. The native admin interface is
+not a NODRIX API or read-only native account; do not publish it externally.
+The selected local TCP bind uses the existing claims. Clients may optionally
+set `client_id` and `user`; omitted fields preserve native behavior.
+
+The existing FRP runtime collector verifies the exact owned process,
+configuration snapshot and established local TCP socket before sending
+authentication to the selected native registry. Its paginated observations
+retain only typed identity/session, name/protocol, phase and actual port
+fields; detect observed churn as incomplete, never infer an atomic remote
+snapshot. An explicitly selected server and client revision plus proxy name
+can be assessed against the exact observation as matched, historical,
+ambiguous, not observed or unavailable. A match is advisory correlation:
+not remote ownership, authentication of the intended client, an admission
+policy or payload/path health. Existing observation history and freshness
+qualification remain independent of this comparison.
+
+Registration configuration and explicit native identity fields negotiate
+`frp_registration_v1` in addition to `frp_native_v1`. Commands carrying
+these fields use command encoding version 2; ordinary commands and the
+session/receipt envelope retain version 1. A lossy old decoder cannot
+execute a projected version-1 intent. Exact incompatible attempts are
+retained; see the existing data-dependent rollback boundaries.
+
+Use **Operations → New operation → FRP** to prepare a server or client.
+Select role-specific endpoint settings, local material references, optional
+registration/TLS settings and repeatable port ranges or proxies. Zero or
+blank remote port selects native dynamic allocation. Preview/submit retains
+the existing exact writer, fence and signed operation identity. The STL
+form likewise exposes the existing UDP port only for GRE/FOU. Protected
+WireGuard pairing remains its separate native local workflow.
+
+From **Connectivity → FRP → Diagnosis → FRP registration**, choose an
+exact opposite-role recorded endpoint (central or returned), and then a
+configured client proxy. The page shows the exact record revisions,
+correlation result, observed remote port where qualified, acquisition and
+receipt provenance and independent age/authority states. Leave historical
+observation fields empty to use causal retained selection, or choose the
+server history stream, sequence and SHA256 explicitly. A stale historical
+match is still a historical comparison; an ambiguous retained head never
+becomes a match. Peer/service health remains unmeasured.
+
+The equivalent read-only owner-local API is
+`POST /v1/monitoring/frp-registration` and structured CLI is
+`nodrix ops -socket /absolute/controller.sock frp-registration` with one JSON
+query on stdin. Query fields are `Server` and `Client` (the existing
+InspectSelection identities: node, resource, source, operation_id, fence,
+epoch, writer_generation), `Proxy`, optional `Observation` (Node, Epoch,
+Resource, Stream, Sequence, PayloadSHA256), and optional `Policy`
+(DiscoveryPolicy durations in nanoseconds). It uses the same local owner
+authorization and request budget as diagnosis. It neither probes the
+network nor admits any operation. Native inter-node and installed release
+acceptance remain separate R1 gates.
 
 ## Directional reachability and contextual diagnosis
 
@@ -295,6 +1824,13 @@ advisory, not a live status or an authority grant. Its timestamp is the
 Controller receipt or unchanged-digest confirmation. The Agent publishes
 changed snapshots on optional authenticated poll opportunities independently
 of native management. Older or disconnected peers do not prevent local use.
+An exact catalog containing FRP dependencies (managed, local or effective)
+requires the negotiated FRP resource codec for publication and unchanged-
+digest confirmation. A legacy peer cannot refresh the retained report:
+the Agent preserves its full local snapshot, defers the incompatible
+publication, and resumes exact publication or confirmation after a compatible
+session. Independent management continues. Compatible-only catalogs keep
+their ordinary publication and confirmation behavior.
 The Controller retains only the latest advisory snapshot, rejects out-of-order
 publication, and never changes authority or desired state based on it.
 Use the same read API through the owner CLI:
@@ -377,13 +1913,256 @@ error draft. Switching language on a prepared review or failed form preserves
 the safe view context without replaying the underlying write. The resulting
 view retains the original operation or diagnostic identity.
 
+## Operational logs and native retention
+
+The application emits structured diagnostics to stderr; packaged systemd
+units use the native service manager's output routing. There is no separate
+NODRIX log daemon, database or file rotation service. Inspect the effective
+unit on the actual host (including overrides) rather than assuming that all
+logs reach the default journal. Use the existing authorized local account;
+this workflow does not grant journal access or change service permissions.
+
+Select the exact Controller, Agent, network-restore or engine instance unit.
+Packaged examples are `nodrix-controller.service`, `nodrix-agent.service`,
+`nodrix-network-restore.service`, and instances of the packaged Backhaul
+and FRP templates. A customized template can have another name. For a
+deployment worker use the actual transient unit returned by its retained
+plan/submission, not a guessed name.
+
+```sh
+systemctl show "$UNIT" --property=Id,LoadState,ActiveState,SubState,MainPID,FragmentPath,StandardOutput,StandardError,LogNamespace
+journalctl --unit "$UNIT" --since "$SINCE" --no-pager -o short-iso-precise
+journalctl --unit "$UNIT" --since "$SINCE" --no-pager -o cat
+journalctl --unit "$UNIT" --follow
+```
+
+Choose SINCE as an actual timestamp or relative time understood by the
+installed journalctl. The second output form retains the application message
+(the structured JSON when emitted); other native output may be plain text.
+Follow until the observation is complete. Use the selected log namespace
+where the effective manager configuration routes output there. Absence of
+journal entries may mean unavailable access, a different output destination,
+rotation, an absent process or a different boot; it is not proof of success
+or failure. The service exit/result and native readback are separate evidence.
+
+Correlate timestamps, node/epoch, request/trace and operation identity,
+diagnostic stage/class/cause and native unit/process state with the actual
+retained Controller/Agent record. For uncertain admission or activation,
+inspect the existing receipt/worker status before deciding whether to retry.
+Preserve unique failure evidence before any retention action. Treat raw
+native output and configuration as potentially sensitive; share only
+necessary excerpts with credential material redacted. Do not copy private
+keys, join secrets, DSNs or protected recovery files into diagnostics.
+
+Use the host's existing journald policy rather than adding an application
+log-rotation task:
+
+```sh
+journalctl --disk-usage
+systemd-analyze cat-config systemd/journald.conf
+```
+
+These observations are journal-wide, not per-NODRIX-unit accounting; the
+second requires a systemd version supporting cat-config. Inspect the actual
+host's journald.conf and drop-ins otherwise. Native Storage, SystemMaxUse,
+RuntimeMaxUse and MaxRetentionSec settings are operator-selected shared
+host policy, not NODRIX defaults or mandatory requirements. Native rotation
+can be requested by the authorized host administrator with journalctl's
+rotate operation if needed. Vacuum operations delete archived journal data
+across services in the selected journal/namespace, not only NODRIX entries;
+do not perform them solely to clear a NODRIX service or without the host's
+retention decision and preservation of needed evidence. Do not manually
+truncate journal files. If the actual unit routes output to an independently
+managed file or sink, use that destination's native retention mechanism.
+
+The Agent SQLite journal, durable operation records, Controller PostgreSQL
+data, telemetry spool/history and backup archives are not service log files.
+Their lifecycle uses the existing application storage/retention and
+[recovery](RECOVERY.md) contracts; journald rotation must not be replaced
+with deletion of these records. No new retention period, automatic deletion,
+permission or installed-host claim is introduced by this guidance.
+
+## Delegated HTTPS API and MCP (R1 development contract)
+
+The optional machine listener is independent of the Agent mTLS listener,
+the owner Unix socket and the human Web session. Both remote transports
+invoke one typed catalog of native Controller operations. It is disabled
+unless explicitly enabled in the selected Controller configuration. Select
+an HTTPS address and independently provisioned certificate/private key paths
+under the existing operator authority, for example:
+
+```json
+"remote_access": {
+  "enabled": true,
+  "listen": "127.0.0.1:9443",
+  "cert": "/absolute/path/to/api-cert.pem",
+  "key": "/absolute/path/to/api-key.pem"
+}
+```
+
+This is a configuration fragment, not an instruction to expose an existing
+host. Integrate it with the selected Controller config and activate via the
+approved deployment procedure. Use a certificate trusted by the client;
+do not disable certificate verification. Native request bytes and timeout
+settings also govern the optional listener. If its startup fails, the
+Controller logs the separate failure without disabling its management
+plane. Observe the actual ready address and verify access.
+
+### Client grants and credential lifecycle
+
+The existing local owner retains sole access to client admission via the
+verified Unix socket. Prepare an exact change before applying it, so a lost
+response cannot lose the newly generated bearer or create a second change.
+Example protected selection JSON for a read-only client:
+
+```json
+{
+  "id": "inventory-reader",
+  "grants": [
+    {"operation":"nodes","node":"*","resource":"*"},
+    {"operation":"resources","node":"node-a","resource":"*"}
+  ]
+}
+```
+
+Choose actual node/resource IDs. Explicit `*` matches all values of that
+dimension. Each grant is a conjunction; rows do not combine across node,
+resource, operation or action. An empty action selects non-command
+operations, not native mutation actions. Command previews and submissions
+need their respective operation grants with the exact action or `*`. For a
+route operation authorize the selected route and attachment; probe and path
+operations check participating dependencies. A whole-node or Controller
+aggregate uses the corresponding wildcard scope. An explicit empty grant
+list grants no operations. `expires_at` is optional RFC3339 UTC time; no
+forced lifetime or client count is imposed.
+
+```sh
+nodrix access -selection /absolute/private/selection.json -output /absolute/private/new-issue issue
+nodrix ops -socket /absolute/controller.sock access-save < /absolute/private/new-issue/change.json
+nodrix ops -socket /absolute/controller.sock -id inventory-reader access-client
+nodrix ops -socket /absolute/controller.sock access-list
+```
+
+Preparation produces a private new directory containing the exact
+`change.json` and, only for issue/rotation, a `token` file. It does not
+contact the Controller. Supply the retained request to the local owner
+socket after review. Keep the token private; neither argv, CLI output nor
+database metadata contains the bearer. PostgreSQL retains only its SHA256
+digest and grants. The local TUI offers equivalent preparation and selected
+admission actions. Read the client revision before editing. For rotation,
+use `issue` with `expected_revision` and the intended complete grant list;
+for a grant-only change, use `edit` with that revision and the complete
+list. Revocation selection contains only `id` and `expected_revision`;
+prepare with `revoke` and submit the retained file to `access-revoke`.
+Reconcile an unknown outcome through the selected client and exact
+revision; retry the same retained request, never generate another revision
+merely because the response was lost. Revocation/rotation rejects subsequent authorization checks, including
+new calls on an existing MCP connection. An invocation that has already
+passed its authorization check can finish; this is not cancellation of
+in-flight requests or durably admitted native jobs.
+A restored Controller configuration does not reopen the archived access
+listener; the new writer does not authenticate archived client grants.
+Select and issue fresh credentials explicitly for the new writer.
+
+### Machine consumers
+
+Authenticated `GET /v1/api` exposes the typed operation catalog and input
+schemas. Call `POST /v1/api/{operation}` with a single JSON object and
+`Authorization: Bearer <token>`. MCP uses Streamable HTTP at `/mcp` with
+the same bearer and catalog; no OAuth issuer or Gateway is required.
+Discovery does not confer authority. Select client permissions for the
+actual operations and scopes, not an assumed local UID. The JSON result
+includes a correlation request ID, outcome and typed result/error.
+`completed` describes the call, not completion of native effects; admitted
+jobs must be reconciled by exact job/run/plan identifiers. A
+`submission_unknown` outcome is not proof of failure or success. The
+server performs no implicit retry. No raw shell, arbitrary path proxy,
+local privilege delegation, credential readback or backup payload download
+is provided by this catalog.
+
+Core coverage includes scoped node/resource/job browsing, exact retained
+state, capabilities/capacity/history/probes, diagnosis, FRP registration,
+typed operation preview/submit/inspection, path preview/submission/status/
+ranking, route transitions, node enrollment and remote Agent update,
+incident/delivery metadata and Controller storage inspection. Global list
+operations require grants over the scope they return; selected exact reads
+perform narrower checks. Doctor's optional historical operation selection
+returns no retained history for an ID outside the client's diagnosis scope,
+just as for an absent ID; authorized records retain native mismatch evidence.
+The authoritative operation names and schema are
+the live catalog. Recovery metadata operations `recovery_catalogs`,
+`recovery_catalog` and `recovery_backup` use the currently configured
+backup catalog selections; grants use `backup_catalog:<catalog-id>` as
+the resource and the Controller node wildcard. Discovery returns opaque
+catalog IDs, browsing selects a catalog and optional page limit/cursor,
+and detail selects the exact backup ID. Archive state and retained
+operation/delivery metadata are separate; arbitrary local paths, archive
+contents, credential material and provider destinations are not exposed.
+Installed public listener, field and independent review acceptance remain
+separate.
+
+In the live owner Web interface, open **Settings → API / MCP access**.
+Use the grant rows and optional expiration to prepare the exact issue,
+edit, rotation or revocation; inspect the revision and confirm. Save a
+new credential privately **before** applying the change. It is shown only
+in the initial issue/rotation preview, not included in submitted fields
+or the language-switch view, and never available from later metadata.
+If it was lost before submission, cancel and prepare another credential.
+For an uncertain submission, inspect the retained Client/revision before
+retrying; do not blindly issue again. The page reports the configured
+listener, not proof of readiness or an automatic activation control.
+
+## Node organization and logical services (R1)
+
+In the owner Web workspace, open a node to edit its groups and labels. In Nodes, use the group filter or search across the node identity, labels and groups. A metadata edit carries the current revision and Controller writer generation; the same retry is idempotent, while a competing edit requires reloading and explicit reconciliation.
+
+Open **Connectivity → Logical services** to create a ServiceID and stable endpoint IDs with logical address, protocol and port. To associate an existing resource, choose its exact central or returned record on Connectivity, then choose an existing or new service. Keep or remove associations independently of native resources. Enter selected retained path run IDs as evidence. Review the saved revision, recorded binding state, and historical revisions. Retiring a service is a logical catalog change, not native removal. A reference matching the retained record is not a live health check. After a writer change or resource replacement, explicitly select a new binding when needed.
+
+The structured owner-local equivalents are `nodrix ops -socket <controller-socket> -group <id> nodes`, `node-metadata-save`, `services`, `service`, and `service-save`. Read the existing node or service first to obtain the exact revision and writer generation; save actions accept the typed change document on stdin. Select an exact historical service revision with `-service-revision`. Interactive Controller menus expose these same operations, including prepared-document saves. The delegated catalog exposes `node_metadata_save`, `services`, `service`, and `service_save` with explicit operation/node/resource scope. Service reads and writes use exact binding and path dependencies; group membership does not imply authorization. Neither service catalog edits nor metadata edits submit a native operation. Native lifecycle remains separately explicit.
+
+## Independent engine instance lifecycle (R1)
+
+In **Connectivity**, use **Inspect lifecycle** on the exact retained resource, then open its verified operation record. Review the independent management intent and native activation. Choose Start, Stop, Restart, Detach or explicit Adopt where applicable, review the exact prepared selection and confirm. Refresh the observation if its ownership or native revision has changed. The Controller queues the selected operation; the Agent independently verifies it before execution. An inspection or prepared preview does not change the instance.
+
+| Operation | Effect |
+| --- | --- |
+| Stop | Pause/stop the selected native instance durably, keeping configuration, artifact selection and claims. |
+| Start | Resume that exact managed instance. |
+| Restart | Restart the selected managed instance (resume if stopped); no unrelated native service restart. |
+| Detach | Relinquish management without stopping or removing native configuration. Logical references remain independent. |
+| Adopt | Explicitly acquire management of the exact observed active or stopped configuration. |
+| Remove | Existing separate native removal workflow with ownership/dependency checks. |
+
+Controller and Agent interactive consoles provide the **Instance lifecycle** workflow. For machine consumers use the existing typed inspect, job, preview and submit operations; set the inspection selection's `lifecycle` boolean to true. A verified lifecycle inspection returns `desired_lifecycle`, `native_lifecycle`, `lifecycle_revision`, `native_instance_identity` and `native_instance_revision`. Construct the exact action with `instance_lifecycle` containing `revision`, `native_identity`, `native_revision` (and `native_state` for adopt), using the inspection command's resource, node, epoch, writer and fence. Use a fresh operation ID for a deliberate new action; retain the same prepared document for exact retry. Owner CLI and delegated HTTPS/MCP use the existing operation/action/node/resource grants; local Agent actions use its exact local authority/takeover and typed release. Do not interpret a stopped instance as an absent configuration or automatically repair an intentional stop. A restart with uncertain execution cannot be certified solely by observing that the instance is active.
+
+These operations require the selected installed adapter's compatible native activation contract. STL uses conditional pause/resume/restart; Backhaul and FRP use the verified owned unit lifecycle. No automatic activation of a dependent instance, forced upgrade, or new OS permission is implied. Command v3 and negotiated feature `native_instance_lifecycle` protect mixed-version execution. The Controller and Agent retain incompatible lifecycle records with data-dependent schema markers (Controller 3/4; Agent journal 10/11); use compatible readers when restoring such records. Restored-writer handover accepts compatible bound Agent journals, including schema 11; if lifecycle records arrived after the Controller backup, their admission advances the restored Controller schema in the same transaction as history and authority. The selected Writer, epoch and fence remain part of lifecycle inspection and review. Restoring or transferring authority does not resume an intentionally stopped instance. A verified local effect does not prove peer or application traffic; installed-native qualification remains separate.
+
 ## Actual coverage boundary
 
 | Surface | Native implemented scope | Not implied |
 | --- | --- | --- |
-| Controller / Agent | Typed STL GRE/IPIP, Backhaul TCP forwarding, logical IPv4, route bindings, enrollment, operation receipts, local grants, retained evidence and configured adapter discovery | Full composed-service orchestration, arbitrary engine lifecycle, general provider management |
-| Web | Overview, node registration/details/revoke, per-node discovery and contact evidence, scoped native resource/operation workflows, retained monitoring, existing recovery/storage/settings | End-to-end enrollment credential provisioning, live topology/health, high-level services/public endpoints, path optimization, charts/alert policies, DNS/CDN or delegated access management |
-| Structured CLI / local API | Native owner reads, typed preview/queue, exact record inspect, retained and local native discovery, existing local Agent operations | General remote API/MCP or independent interactive TUI |
+| Controller / Agent | Typed STL GRE/IPIP/GRE-FOU and protected native WireGuard, Backhaul TCP transport and FRP forwarding (TCP/UDP where qualified), logical IPv4 and engine-neutral route bindings, directed manual path and probe operations, independent instance lifecycle, enrollment, exact receipts, local authority, retained evidence and adapter discovery | Universal engine/environment or traffic support, automatic composed-service orchestration, arbitrary engine/provider management |
+| Web | Overview, profile-based Add node, prepared-bundle onboarding, node registration/details/revoke, labels/groups, revisioned logical services and endpoints, per-node discovery and contact evidence, scoped native resource/operation workflows including FRP and GRE/FOU, independent instance lifecycle inspection/review, contextual FRP registration diagnosis, manual path qualification and schedules, retained monitoring and recovery/storage/settings, owner-local delegated Client lifecycle | Installed end-to-end onboarding qualification, implicit OS account/grant provisioning, protected WireGuard pairing through Web, live topology/health, automatic path optimization, complete alert/chart policy presentation, DNS/CDN or general human-account delegation |
+| Interactive CLI / TUI | Local role selection, EN/FA menus, guided private initial configuration, Node identity, local/release first-install and retained-worker preparation/confirmation, native lifecycle and enrollment preparation, guided native resource and independent instance lifecycle operations, optional Controller trust generation, explicit APT preview/apply and reuse, guided path/probe definitions, local WireGuard selected-document workflow, delegated-client preparation/admission, typed metadata/service document operations, logs/recovery | Unattended host provisioning, other native package-manager integration, all advanced workflows as forms, installed visual/operational acceptance, complete Web settings |
+| Structured CLI / local API | Native owner reads, typed preview/queue and exact record inspect, retained/local native discovery and diagnosis, FRP correlation, protected operator-local WireGuard pairing/adoption, selected deployment preparation and typed single-node remote update, existing local Agent operations, metadata and logical service catalog, owner-local delegated client management | Arbitrary remote local-owner access |
+| HTTPS API / MCP | Optional separate TLS listener, current client credentials and scoped grants, shared typed operations/catalog including scoped logical services and node metadata, revocation and rotation, scoped Recovery metadata | Arbitrary shell/files, archive download or local-owner delegation |
+
+### R1 engine and platform qualification boundary
+
+The following records the demonstrated development scope, not installed
+support for an arbitrary kernel, provider release or host.
+
+| Target | Qualified representative development scope | Still required |
+| --- | --- | --- |
+| Linux amd64 | Exact private artifact, source rebuild, isolated PostgreSQL/SQLite/mTLS process lifecycle | Installed distribution, real service manager and selected OS/accounts; other architectures not asserted |
+| STL native GRE / WireGuard | Actual Linux network namespaces, independent native lifecycle; five-peer keyless GRE TCP/UDP, keyed GRE and WireGuard directed traffic, exact stopped removal | Distinct physical-host / installed operator, resource and performance acceptance |
+| STL IPIP / GRE-FOU | Implementation and prepared native lifecycle fixture | Actual selected IPIP/FOU provider/kernel prerequisite and native mode lifecycle; missing prerequisite is not PASS |
+| Backhaul / FRP | Prior actual representative native TCP/UDP composition, reconnect, migration and independent traffic evidence; independent lifecycle source and synthetic effects | New installed owned-systemd instance lifecycle, selected host/engine compatibility and field acceptance |
+| Native address and route / service composition | Representative shared and independent claims, typed route and service composition, directed repair and scoped cleanup | Physical shared-address/FIB/RPF and representative actual service/performance acceptance |
+
+See the [R1 work item](https://github.com/AChWorks/nodrix/issues/69) for exact
+provider versions, environments, artifacts and retained results. No fixed
+platform/mode allowlist or mandatory dependency is inferred.
 
 The approved product direction and unresolved acceptance remain in
 [PROJECT-SPEC.md](PROJECT-SPEC.md), [ARCHITECTURE.md](ARCHITECTURE.md) and the

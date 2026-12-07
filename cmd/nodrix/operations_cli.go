@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/localapi"
 	"io"
 	"net"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 )
 
 type opsOptions struct {
+	group, serviceRevision                                                                     string
 	runID                                                                                      string
 	socket, node, resource, engine, state, search, cursor, id, from, until, stream, basis      string
 	sourceGroup, targetGroup, probeKind, sourceNetwork, targetNetwork                          string
@@ -49,15 +51,40 @@ func (o opsOptions) request(action string) (string, string, error) {
 	node := url.PathEscape(o.node)
 	required := func(v string) bool { return v != "" }
 	switch action {
+	case "access-list":
+		if o.limit > 0 {
+			q.Set("limit", fmt.Sprint(o.limit))
+		}
+		add("cursor", o.cursor)
+		return get("/v1/access/clients")
+	case "access-client":
+		if required(o.id) {
+			return get("/v1/access/clients/" + url.PathEscape(o.id))
+		}
+	case "access-save", "access-revoke":
+		return http.MethodPost, "/v1/access/" + strings.TrimPrefix(action, "access-"), nil
 	case "overview":
 		return get("/v1/overview")
 	case "nodes":
 		list()
+		add("group", o.group)
 		return get("/v1/nodes")
 	case "node":
 		if required(o.node) {
 			return get("/v1/nodes/" + node + "/inventory")
 		}
+	case "node-metadata-save":
+		return http.MethodPost, "/v1/nodes/metadata", nil
+	case "services":
+		list()
+		return get("/v1/services")
+	case "service":
+		if required(o.id) {
+			add("revision", o.serviceRevision)
+			return get("/v1/services/" + url.PathEscape(o.id))
+		}
+	case "service-save":
+		return http.MethodPost, "/v1/services/save", nil
 	case "resources":
 		list()
 		add("node", o.node)
@@ -140,6 +167,16 @@ func (o opsOptions) request(action string) (string, string, error) {
 		return http.MethodPost, "/v1/path-rank", nil
 	case "path-submit":
 		return http.MethodPost, "/v1/path-runs", nil
+	case "path-preview":
+		return http.MethodPost, "/v1/path-runs/preview", nil
+	case "path-submit-prepared":
+		return http.MethodPost, "/v1/path-runs/submit", nil
+	case "path-dependency":
+		if required(o.node) && required(o.resource) {
+			add("node", o.node)
+			add("resource", o.resource)
+			return get("/v1/path-dependency")
+		}
 	case "path-cancel":
 		if required(o.id) {
 			return http.MethodPost, "/v1/path-runs/" + url.PathEscape(o.id) + "/cancel", nil
@@ -194,6 +231,8 @@ func (o opsOptions) request(action string) (string, string, error) {
 		return http.MethodPost, "/v1/monitoring/probe-health/evaluate", nil
 	case "incident-reconcile":
 		return http.MethodPost, "/v1/monitoring/incidents/reconcile", nil
+	case "frp-registration":
+		return http.MethodPost, "/v1/monitoring/frp-registration", nil
 	case "diagnosis":
 		return http.MethodPost, "/v1/monitoring/diagnosis", nil
 	case "capabilities":
@@ -230,6 +269,12 @@ func (o opsOptions) request(action string) (string, string, error) {
 			}
 			return get("/v1/nodes/" + node + "/telemetry/" + action)
 		}
+	case "agent-update":
+		return http.MethodPost, "/v1/agent-updates", nil
+	case "agent-update-status":
+		if required(o.id) {
+			return get("/v1/agent-updates/" + url.PathEscape(o.id))
+		}
 	case "register":
 		return http.MethodPost, "/v1/nodes/register", nil
 	case "revoke":
@@ -263,6 +308,8 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.StringVar(&o.engine, "engine", "", "native engine")
 	f.StringVar(&o.state, "state", "", "job state")
 	f.StringVar(&o.search, "q", "", "identity search")
+	f.StringVar(&o.group, "group", "", "node group ID")
+	f.StringVar(&o.serviceRevision, "service-revision", "", "exact historical service revision")
 	f.StringVar(&o.cursor, "cursor", "", "continuation cursor")
 	f.StringVar(&o.id, "id", "", "operation ID")
 	f.StringVar(&o.runID, "run-id", "", "optional exact route plan verification workload ID")
@@ -290,7 +337,7 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.Usage = func() {
 		f.SetOutput(stderr)
 		defer f.SetOutput(io.Discard)
-		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: overview nodes node resources jobs job authority streams history capacity capabilities probes probe probe-health incidents incident-transitions alert-configuration alert-deliveries alert-delivery probe-definitions probe-definition path-runs path-run route-plan local-capabilities local-resource local-probe-definition\nJSON on stdin: register preview submit enqueue inspect diagnosis probe-health-set probe-health-evaluate incident-reconcile alert-test alert-resolve path-submit path-rank route-plan-prepare route-plan-submit local-operation\nActive local measurement: local-probe - use -id before action\nCancel requested central measurement/run: cancel-measurement, path-cancel or route-plan-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
+		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: access-list access-client agent-update-status overview nodes node services service resources jobs job authority streams history capacity capabilities probes probe probe-health incidents incident-transitions alert-configuration alert-deliveries alert-delivery probe-definitions probe-definition path-runs path-run path-dependency route-plan local-capabilities local-resource local-probe-definition\nJSON on stdin: node-metadata-save service-save access-save access-revoke agent-update register preview submit enqueue inspect diagnosis frp-registration probe-health-set probe-health-evaluate incident-reconcile alert-test alert-resolve path-submit path-preview path-submit-prepared path-rank route-plan-prepare route-plan-submit local-operation\nActive local measurement: local-probe - use -id before action\nCancel requested central measurement/run: cancel-measurement, path-cancel or route-plan-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
 		f.PrintDefaults()
 	}
 	if err := f.Parse(args); err != nil {
@@ -312,14 +359,20 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	if method == http.MethodPost && action != "revoke" && action != "local-probe" && action != "cancel-measurement" && action != "path-cancel" && action != "route-plan-cancel" {
 		// Validate framing before contacting the local service. Native typed
 		// validation, authority, receipt and peer UID checks remain server-side.
-		dec := json.NewDecoder(in)
 		var raw json.RawMessage
-		if err = dec.Decode(&raw); err != nil {
-			return diagnostic.WithDetail("ops.stdin", "validation", "read one valid JSON operation from stdin", err)
-		}
-		var extra any
-		if err = dec.Decode(&extra); !errors.Is(err, io.EOF) {
-			return diagnostic.Known("ops.stdin", "validation", errors.New("expected one JSON document"))
+		if err = localapi.DecodeDocument(in, &raw, false); err != nil {
+			var readFailure *localapi.BodyReadError
+			if errors.As(err, &readFailure) {
+				cause := diagnostic.Wrap("ops.stdin", err)
+				if diagnostic.Describe(cause).Class != "internal_error" {
+					return cause
+				}
+				return diagnostic.WithDetail("ops.stdin", "request_read", "stdin read failed; request not submitted", err)
+			}
+			if errors.Is(err, localapi.ErrMultipleDocuments) {
+				return diagnostic.Known("ops.stdin", "validation", err)
+			}
+			return diagnostic.WithDetail("ops.stdin", "validation", "read one complete valid JSON operation from stdin", err)
 		}
 		body = strings.NewReader(string(raw))
 	}
@@ -328,9 +381,15 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 		ctx, cancel = context.WithTimeout(ctx, o.timeout)
 		defer cancel()
 	}
+	return runOpsRequest(ctx, o.socket, action, method, path, body, out)
+}
+
+// Shared selected local socket transport and structured response
+// handling; no alternate executor or authorization path.
+func runOpsRequest(ctx context.Context, socket, action, method, path string, body io.Reader, out io.Writer) error {
 	transport := &http.Transport{DialContext: func(c context.Context, _, _ string) (net.Conn, error) {
 		var d net.Dialer
-		return d.DialContext(c, "unix", o.socket)
+		return d.DialContext(c, "unix", socket)
 	}}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -341,7 +400,7 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	mutating := method == http.MethodPost && action != "preview" && action != "local-probe" && action != "diagnosis" && action != "probe-health-set"
+	mutating := method == http.MethodPost && action != "preview" && action != "local-probe" && action != "diagnosis" && action != "frp-registration" && action != "probe-health-set" && action != "path-rank" && action != "path-preview"
 	resp, err := client.Do(req)
 	if err != nil {
 		return newOpsFailure("ops.transport", err, 0, "", mutating, "")

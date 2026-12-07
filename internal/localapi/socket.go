@@ -64,9 +64,19 @@ func (r *bodyReader) Read(p []byte) (int, error) {
 
 func Decode(r *http.Request, v any) error {
 	defer r.Body.Close()
-	body := &bodyReader{Reader: r.Body}
+	return DecodeDocument(r.Body, v, true)
+}
+
+// DecodeDocument validates exactly one JSON document and retains any
+// non-EOF read failure, including one returned with the final valid bytes.
+// The caller owns the reader lifecycle. Strictness applies to the selected
+// typed destination; RawMessage preserves the existing deferred validation.
+func DecodeDocument(r io.Reader, v any, strict bool) error {
+	body := &bodyReader{Reader: r}
 	d := json.NewDecoder(body)
-	d.DisallowUnknownFields()
+	if strict {
+		d.DisallowUnknownFields()
+	}
 	err := d.Decode(v)
 	if body.failure != nil {
 		return body.failure

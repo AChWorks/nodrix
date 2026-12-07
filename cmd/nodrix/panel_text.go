@@ -3,6 +3,54 @@ package main
 // Complete localized interface messages. Native diagnostic codes and
 // independently observed identifiers remain their original values.
 var panelMessages = map[string][2]string{
+	"access_expected_revision":   {"Previous revision", "نسخه قبلی"},
+	"settings_access":            {"API / MCP access", "دسترسی API / MCP"},
+	"access_desc":                {"Manage named machine clients and their exact delegated permissions. Human sessions and Agent trust remain independent.", "مدیریت Clientهای ماشینی و مجوزهای دقیق واگذارشده. نشست انسانی و اعتماد Agent مستقل باقی می‌مانند."},
+	"access_manage":              {"Manage clients", "مدیریت Clientها"},
+	"access_clients":             {"Clients", "Clientها"},
+	"access_listener":            {"Machine HTTPS listener", "درگاه HTTPS ماشینی"},
+	"access_configured":          {"Configured address:", "نشانی تنظیم‌شده:"},
+	"access_disabled":            {"Not enabled in Controller configuration.", "در تنظیمات کنترلر فعال نشده است."},
+	"access_listener_help":       {"Configuration is not a readiness check. Select the HTTPS endpoint and certificate locally; verify the actual ready address.", "تنظیمات به معنی آماده‌بودن سرویس نیست. نشانی HTTPS و گواهی را محلی انتخاب و نشانی واقعی آماده‌به‌کار را بررسی کنید."},
+	"access_action":              {"Change", "تغییر"},
+	"access_issue":               {"Issue new credential", "صدور Credential جدید"},
+	"access_rotate":              {"Rotate credential and review grants", "چرخش Credential و بررسی مجوزها"},
+	"access_edit":                {"Edit grants / expiration", "ویرایش مجوزها و انقضا"},
+	"access_revoke":              {"Revoke credential", "لغو Credential"},
+	"access_revision":            {"Revision", "شناسه نسخه"},
+	"access_expiry":              {"Optional expiration (RFC3339 with timezone)", "انقضای اختیاری (RFC3339 با منطقه زمانی)"},
+	"access_no_expiry":           {"No expiration", "بدون انقضا"},
+	"access_updated_by":          {"Last updated by", "آخرین تغییر توسط"},
+	"access_no_clients":          {"No clients in this page.", "در این صفحه Client وجود ندارد."},
+	"access_next":                {"Next page", "صفحه بعد"},
+	"access_change":              {"Prepare selected change", "آماده‌سازی تغییر انتخاب‌شده"},
+	"access_add":                 {"Add client", "افزودن Client"},
+	"access_grant_help":          {"Each row is one independent grant. Use * explicitly for every scope you intend to grant fully. Leave action empty for non-command operations; use an exact native action or * for commands. Blank rows grant nothing.", "هر ردیف یک مجوز مستقل است. برای هر محدوده کامل، * را صریح وارد کنید. برای عملیات غیر فرمانی اقدام را خالی بگذارید؛ برای فرمان، اقدام دقیق یا * را تعیین کنید. ردیف خالی مجوزی ایجاد نمی‌کند."},
+	"access_grants":              {"Grants", "مجوزها"},
+	"access_grant":               {"Grant", "مجوز"},
+	"access_operation":           {"Operation", "عملیات"},
+	"access_node":                {"Node", "نود"},
+	"access_resource":            {"Resource", "منبع"},
+	"access_native_action":       {"Native action", "اقدام بومی"},
+	"access_no_grants":           {"No granted operations.", "هیچ عملیات مجازی وجود ندارد."},
+	"access_add_grant":           {"Add grant", "افزودن مجوز"},
+	"access_remove_grant":        {"Remove row", "حذف ردیف"},
+	"access_prepare":             {"Review change", "بررسی تغییر"},
+	"access_review":              {"Review exact client change", "بررسی تغییر دقیق Client"},
+	"access_prepared_only":       {"Prepared only. No credential or grant has been changed yet.", "فقط آماده شده است؛ هنوز Credential یا مجوزی تغییر نکرده است."},
+	"access_secret_once":         {"New credential — shown only on initial preparation", "Credential جدید — فقط هنگام آماده‌سازی اولیه نمایش داده می‌شود"},
+	"access_credential":          {"Bearer credential", "Credential از نوع Bearer"},
+	"access_secret_save":         {"Store this value privately before applying or leaving this page. It cannot be recovered from stored client metadata.", "قبل از اعمال تغییر یا خروج از صفحه، مقدار را محرمانه ذخیره کنید. بازیابی آن از اطلاعات Client ممکن نیست."},
+	"access_secret_not_repeated": {"The new credential is not repeated on this view. Use your saved copy or cancel and prepare a new change.", "Credential جدید در این نما تکرار نمی‌شود. از نسخه ذخیره‌شده استفاده کنید یا لغو و دوباره آماده کنید."},
+	"access_confirm_issue":       {"I saved the new credential privately and intend to apply this exact change.", "Credential جدید را محرمانه ذخیره کرده‌ام و قصد اعمال همین تغییر را دارم."},
+	"access_confirm_change":      {"Apply only this exact client change.", "فقط همین تغییر دقیق Client اعمال شود."},
+	"access_apply":               {"Apply reviewed change", "اعمال تغییر بررسی‌شده"},
+	"access_cancel":              {"Cancel / return", "لغو / بازگشت"},
+	"access_saved":               {"Client change recorded.", "تغییر Client ثبت شد."},
+	"access_reconcile":           {"Check the selected client and revision before retrying. A lost response does not mean the change failed.", "پیش از تلاش مجدد Client و شناسه نسخه را بررسی کنید. دریافت‌نشدن پاسخ به معنی ناموفق‌بودن تغییر نیست."},
+	"expired":                    {"Expired", "منقضی"},
+	"retired_writer":             {"Prior writer — reissue required", "Writer قبلی — نیاز به صدور مجدد"},
+
 	"next_due":                   {"Next due from the last completed attempt (UTC)", "موعد بعدی بر اساس آخرین تلاش پایان‌یافته (UTC)"},
 	"remaining_completed":        {"Remaining completed archives", "تعداد پشتیبان‌های تکمیل‌شده باقی‌مانده"},
 	"confirm_cleanup":            {"Delete exactly the listed local archives; keep all operation records. Verify another usable copy if needed.", "فقط فایل‌های محلی فهرست‌شده حذف شوند و سوابق عملیات باقی بمانند. در صورت نیاز نسخه سالم دیگری را بررسی کنید."},
@@ -209,6 +257,9 @@ func panelText(lang, key string) string {
 		t, ok = panelOperationMessages[key]
 	}
 	if !ok {
+		t, ok = panelFRPMessages[key]
+	}
+	if !ok {
 		t, ok = panelCapabilityMessages[key]
 	}
 	if !ok {
@@ -216,6 +267,9 @@ func panelText(lang, key string) string {
 	}
 	if !ok {
 		t, ok = panelPathMessages[key]
+	}
+	if !ok {
+		t, ok = panelOnboardingMessages[key]
 	}
 	if ok {
 		if lang == "fa" {

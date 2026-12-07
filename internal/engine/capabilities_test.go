@@ -40,16 +40,23 @@ func TestModeProfilesMatchResourceContract(t *testing.T) {
 	for _, p := range stlProfiles() {
 		modes = append(modes, p.Mode)
 		_, _, v := nativeEvidenceFixture(t, p.Mode, "")
-		if v.Validate() != nil || p.Role != "peer" || p.Initiation != "none" || p.Encapsulation != "native" || p.PayloadDirection != "local_peer_both" {
+		if p.Mode == protocol.STLModeGREFou {
+			v.Link.UDPPort = 4500
+		}
+		_, encapsulation := v.Link.STLNativeMode()
+		if v.Validate() != nil || p.Role != "peer" || p.Initiation != "none" || p.Encapsulation != encapsulation || p.PayloadDirection != "local_peer_both" {
 			t.Fatalf("incorrect native profile: %+v", p)
 		}
-		if _, ok := parameterNamed(p, "link.key"); ok != (p.Mode == "gre") {
+		if _, ok := parameterNamed(p, "link.key"); ok != (p.Mode == "gre" || p.Mode == protocol.STLModeGREFou) {
 			t.Fatal("GRE key applicability differs from resource validation")
 		}
 		key := uint32(0)
 		v.Link.Key = &key
-		if (v.Validate() == nil) != (p.Mode == "gre") {
+		if (v.Validate() == nil) != (p.Mode == "gre" || p.Mode == protocol.STLModeGREFou) {
 			t.Fatal("profile and admission disagree about key")
+		}
+		if _, ok := parameterNamed(p, "link.udp_port"); ok != (p.Mode == protocol.STLModeGREFou) {
+			t.Fatal("UDP port applicability differs")
 		}
 		mtu, ok := parameterNamed(p, "mtu_bytes")
 		if !ok || mtu.Access != "observe" || mtu.Unit != "bytes" {
@@ -283,13 +290,18 @@ func TestInstalledAdapterCapabilities(t *testing.T) {
 	defer cancel()
 	s := STL{Binary: os.Getenv("NODRIX_TEST_STL_BINARY"), IP: os.Getenv("NODRIX_TEST_STL_IP"), Digest: os.Getenv("NODRIX_TEST_STL_DIGEST")}
 	b := Backhaul{Binary: os.Getenv("NODRIX_TEST_BACKHAUL_BINARY"), Digest: os.Getenv("NODRIX_TEST_BACKHAUL_DIGEST"), Template: os.Getenv("NODRIX_TEST_BACKHAUL_TEMPLATE"), TemplateDigest: os.Getenv("NODRIX_TEST_BACKHAUL_TEMPLATE_DIGEST")}
-	reg := Registry{"stl": s, "backhaul": b, "address": LogicalAddress{IP: s.IP}, "route": RouteBinding{STL: s}}
+	reg := Registry{"stl": s, "backhaul": b, "address": LogicalAddress{IP: s.IP}, "route": NewRouteBinding(s.IP, Registry{"stl": s})}
 	out, err := reg.ObserveCapabilities(ctx)
 	if err != nil || len(out) != 4 {
 		t.Fatalf("installed reports %+v err=%v", out, err)
 	}
 	for _, v := range out {
 		for _, c := range v.Checks {
+			if c.Name == "stl_provider_contract" && os.Getenv("NODRIX_TEST_STL_PROVIDER_CONTRACT") != "1" {
+				// Old compatible installations may not advertise the new
+				// optional contract; do not force an upgrade.
+				continue
+			}
 			if c.State != "observed" {
 				t.Fatalf("%s check %+v", v.Adapter, c)
 			}

@@ -32,7 +32,7 @@ func (r RouteBinding) ObserveRouteAttachments(ctx context.Context, target protoc
 			return nil, nil, err
 		}
 	}
-	guardName, err := r.link(ctx, t.Guard.Route.LinkID)
+	guardName, err := r.attachment(ctx, t.Guard.Route)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -40,7 +40,7 @@ func (r RouteBinding) ObserveRouteAttachments(ctx context.Context, target protoc
 	if guard == nil {
 		return nil, nil, errors.New("native guard attachment unavailable")
 	}
-	targetName, err := r.link(ctx, target.Route.LinkID)
+	targetName, err := r.attachment(ctx, target.Route)
 	if err != nil {
 		if t.Mode == "withdraw" {
 			return nil, guard, nil
@@ -75,7 +75,7 @@ func (r RouteBinding) CheckRouteTransition(ctx context.Context, target protocol.
 		}
 		// Resolve the currently verified attachment and logical endpoints
 		// before a restoration; Ensure repeats its exclusive add preflight.
-		if _, err = r.link(ctx, target.Route.LinkID); err != nil {
+		if _, err = r.attachment(ctx, target.Route); err != nil {
 			return false, "", "", err
 		}
 		usable, local, err := r.endpoints(ctx, target.Route)

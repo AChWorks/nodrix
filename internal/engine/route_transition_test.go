@@ -21,8 +21,8 @@ func TestRouteTransitionNativeSelectionGuard(t *testing.T) {
 	primary, guard := makeRow(p, "gre-test"), makeRow(g, "ipip-test")
 	rows := []map[string]any{primary, guard}
 	selected := primary
-	a := RouteBinding{findLink: func(_ context.Context, id string) (string, error) {
-		if id == p.Route.LinkID {
+	a := RouteBinding{resolveAttachment: func(_ context.Context, ref protocol.AttachmentRef) (string, error) {
+		if ref == p.Route.Attachment() {
 			return "gre-test", nil
 		}
 		return "ipip-test", nil

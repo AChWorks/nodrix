@@ -28,6 +28,7 @@ type telemetryConfigWire struct {
 	EngineCapabilities json.RawMessage `json:"engine_capabilities"`
 	STLLinks           json.RawMessage `json:"stl_links"`
 	BackhaulRuntime    json.RawMessage `json:"backhaul_runtime"`
+	FRPRuntime         json.RawMessage `json:"frp_runtime"`
 	RouteSelection     json.RawMessage `json:"route_selection"`
 	NodeResources      json.RawMessage `json:"node_resources"`
 }
@@ -132,6 +133,7 @@ func decodeTelemetrySources(w telemetryConfigWire, tc *telemetryConfig) {
 		tc.STLLinks = &disabled
 	}
 	tc.BackhaulRuntime, _ = decodeTelemetrySource[bool](w.BackhaulRuntime, "backhaul_runtime", &tc.SourceIssues)
+	tc.FRPRuntime, _ = decodeTelemetrySource[bool](w.FRPRuntime, "frp_runtime", &tc.SourceIssues)
 	tc.RouteSelection, _ = decodeTelemetrySource[bool](w.RouteSelection, "route_selection", &tc.SourceIssues)
 	tc.NodeResources, _ = decodeTelemetrySource[*agent.NodeResourceSelection](w.NodeResources, "node_resources", &tc.SourceIssues)
 }

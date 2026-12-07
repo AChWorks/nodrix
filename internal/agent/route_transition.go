@@ -59,7 +59,7 @@ func (j *Journal) routeTransitionRevisions(ctx context.Context, tx *sql.Tx, c pr
 	// Check both endpoint/dependency scopes and retained claims before
 	// native inspection. Restore must not adopt an occupied target slot.
 	for _, v := range []protocol.Resource{c.Resource, t.Guard} {
-		pending, err := pendingLinkDependency(ctx, tx, v.Route.LinkID)
+		pending, err := pendingResourceDependency(ctx, tx, v.Route.Attachment().Key())
 		if err != nil {
 			return result, "", err
 		}
@@ -137,9 +137,15 @@ func (j *Journal) routeOwnershipRevision(ctx context.Context, tx *sql.Tx, v prot
 		return own, err
 	}
 	var addressOwner string
-	err = tx.QueryRowContext(ctx, "SELECT resource FROM claims WHERE key=?", engine.LocalAddressClaim(v.Route.Source)).Scan(&addressOwner)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	owners, err := localAddressOwners(ctx, tx, v.Route.Source)
+	if err != nil {
 		return "", err
+	}
+	if len(owners) > 1 {
+		return "", errors.New("ambiguous managed route source allocation")
+	}
+	if len(owners) == 1 {
+		addressOwner = owners[0].key
 	}
 	dependency := func(key string) (string, error) {
 		if key == "" {
@@ -164,7 +170,7 @@ func (j *Journal) routeOwnershipRevision(ctx context.Context, tx *sql.Tx, v prot
 		}
 		return revision, nil
 	}
-	link, err := dependency("stl:" + v.Route.LinkID)
+	link, err := dependency(v.Route.Attachment().Key())
 	if err != nil {
 		return "", err
 	}

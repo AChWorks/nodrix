@@ -2,13 +2,13 @@ package engine
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/AChWorks/nodrix/internal/artifact"
 )
 
 func verifyBinary(ctx context.Context, path, digest string) error {
@@ -61,36 +61,12 @@ func verifyBinary(ctx context.Context, path, digest string) error {
 	return verifyArtifactDigest(ctx, f, digest)
 }
 
-// Hide source-specific WriterTo fast paths so io.Copy reads
-// incrementally and checks cancellation between reads. A filesystem call
-// blocked in the kernel is not guaranteed to return at the deadline.
-type artifactReader struct {
-	ctx context.Context
-	r   io.Reader
-}
-
-func (r artifactReader) Read(p []byte) (int, error) {
-	if err := r.ctx.Err(); err != nil {
-		return 0, err
-	}
-	n, err := r.r.Read(p)
-	if canceled := r.ctx.Err(); canceled != nil {
-		return 0, canceled
-	}
-	return n, err
-}
-
 func verifyArtifactDigest(ctx context.Context, r io.Reader, digest string) error {
-	h := sha256.New()
-	if _, err := io.Copy(h, artifactReader{ctx, r}); err != nil {
+	identity, err := artifact.Hash(ctx, r)
+	if err != nil {
 		return err
 	}
-	// Cancellation during the final read (including EOF) must also
-	// prevent a successful verification and subsequent native command.
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if hex.EncodeToString(h.Sum(nil)) != digest {
+	if identity.SHA256 != digest {
 		return errors.New("engine artifact changed; requalify configured binary")
 	}
 	return nil

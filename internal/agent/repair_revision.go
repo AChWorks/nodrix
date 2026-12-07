@@ -11,7 +11,7 @@ import (
 
 const repairRevisionSQL = `SELECT seq,source,fingerprint FROM operations
  WHERE state='verified' AND json_valid(CAST(command AS TEXT))
- AND json_extract(CAST(command AS TEXT),'$.action') IN ('ensure','adopt','remove','takeover','release','reconcile','route_switch')
+ AND json_extract(CAST(command AS TEXT),'$.action') IN ('ensure','adopt','remove','takeover','release','reconcile','route_switch','engine_migrate','start','stop','restart','detach')
  AND (json_extract(CAST(command AS TEXT),'$.resource.engine') || ':' || json_extract(CAST(command AS TEXT),'$.resource.instance'))=?
  ORDER BY seq DESC LIMIT 1`
 

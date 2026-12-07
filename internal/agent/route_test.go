@@ -123,3 +123,44 @@ func TestAmbiguousNewRouteRequiresExplicitAdoption(t *testing.T) {
 		t.Fatal("adoption replayed native add")
 	}
 }
+
+func TestTypedRouteDependencyLifecycle(t *testing.T) {
+	ctx := context.Background()
+	a := &fakeEngine{state: map[string]bool{}}
+	r := &routeFixtureEngine{state: map[string]bool{}}
+	path := filepath.Join(t.TempDir(), "journal.db")
+	registry := engine.Registry{"stl": a, "route": r}
+	j, err := Open(ctx, path, "node-a", "epoch-a", registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := link("11111111111111111111111111111111", "10.0.0.1/30", "10.0.0.2/30")
+	execute(t, j, cmd("link", "ensure", l, 0), "remote", "verified")
+	v := fixtureBinding("typed", l.Instance, 20)
+	ref := v.Route.Attachment()
+	v.Route.LinkID = ""
+	v.Route.AttachmentRef = &ref
+	r.fail = true
+	operation := cmd("typed-lost", "ensure", v, 0)
+	execute(t, j, operation, "remote", "uncertain")
+	execute(t, j, cmd("remove-pending-link", "remove", l, 0), "remote", "rejected")
+	j.Close()
+	j, err = Open(ctx, path, "node-a", "epoch-a", registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	state, err := j.Status(ctx, v.Key())
+	if err != nil || state["pending_command"].(protocol.Command).Fingerprint() != operation.Fingerprint() {
+		t.Fatal("typed pending identity changed", state, err)
+	}
+	r.fail = false
+	execute(t, j, cmd("reconcile-typed", "reconcile", v, 0), "local", "verified")
+	execute(t, j, cmd("adopt-typed", "adopt", v, 0), "remote", "verified")
+	execute(t, j, cmd("remove-owned-link", "remove", l, 0), "remote", "rejected")
+	execute(t, j, cmd("remove-typed", "remove", v, 0), "remote", "verified")
+	execute(t, j, cmd("remove-link", "remove", l, 0), "remote", "verified")
+	if r.count != 1 {
+		t.Fatal("ambiguous effect was replayed", r.count)
+	}
+}

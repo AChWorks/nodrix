@@ -8,6 +8,7 @@ import (
 	"errors"
 	"math"
 	"os"
+	"slices"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/evidence"
@@ -124,9 +125,9 @@ func (s *TelemetrySpool) init(ctx context.Context) error {
 		if _, err = tx.ExecContext(ctx, "INSERT INTO telemetry_identity VALUES(1,?,?,?,0,0,0)", s.node, s.epoch, rand.Text()); err != nil {
 			return err
 		}
-	case 1, 2:
+	case 1, 2, telemetryTyped, telemetryRegistration:
 	default:
-		return errors.New("unsupported telemetry schema")
+		return unsupportedSQLiteSchema("telemetry.schema", version)
 	}
 	stats, err := readTelemetryRecoveryStats(ctx, tx, s.node, s.epoch)
 	if err != nil {
@@ -269,6 +270,15 @@ func (s *TelemetrySpool) Append(ctx context.Context, sample evidence.TelemetrySa
 		if err = trimTelemetry(ctx, tx, &stats, s.maxBytes-size); err != nil {
 			return stats, false, err
 		}
+		if v, ok := sample.(evidence.ManagedFRPEvidence); ok && v.Reading != nil && v.Reading.Registration != nil {
+			if err = requireRegistrationTelemetry(ctx, tx); err != nil {
+				return stats, false, err
+			}
+		} else if sampleRequiresExtendedStorage(sample) {
+			if err = requireTypedTelemetry(ctx, tx); err != nil {
+				return stats, false, err
+			}
+		}
 		if _, err = tx.ExecContext(ctx, "INSERT INTO telemetry_outbox(seq,payload) VALUES(?,?)", stats.LastSequence, payload); err != nil {
 			return stats, false, err
 		}
@@ -317,6 +327,7 @@ WHERE i.singleton=1`).Scan(&p.Stream, &p.LastSequence, &p.Dropped, &p.Sequence, 
 	if p.Sequence > 0 {
 		p.Observation = payload
 		p.PayloadSHA256 = protocol.Digest(payload)
+		p.TypedRouteAttachment, p.ResourceFeature = protocol.ObservationCompatibility(payload)
 	}
 	return
 }
@@ -357,4 +368,20 @@ func (s *TelemetrySpool) ack(ctx context.Context, tx *sql.Tx, stream string, seq
 		return sqliteFailure("telemetry.ack.update_accounting", err)
 	}
 	return nil
+}
+
+func sampleRequiresExtendedStorage(sample evidence.TelemetrySample) bool {
+	switch v := sample.(type) {
+	case evidence.ManagedFRPEvidence:
+		return true
+	case evidence.ProbeEvidence:
+		return v.Spec.UsesFRPDependencies()
+	case evidence.CapabilityEvidence:
+		return slices.Contains(v.Configured, "frp")
+	case evidence.ManagedRouteEvidence:
+		return v.Route != nil && v.Route.AttachmentRef != nil
+	case evidence.ManagedLinkEvidence:
+		return protocol.STLResourceFeature(v.Backend) != ""
+	}
+	return false
 }

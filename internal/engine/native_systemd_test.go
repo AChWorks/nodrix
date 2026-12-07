@@ -170,6 +170,18 @@ func TestBackhaulNativeSystemdLifecycle(t *testing.T) {
 		}
 	}
 	t.Log("real systemd Backhaul server/client run under independent service UID; payload verified")
+	sibling, e := b.ObserveInstance(ctx, srv)
+	if e != nil || !sibling.Owned || sibling.State != protocol.InstanceActive {
+		t.Fatal("server lifecycle evidence", sibling, e)
+	}
+	qualifyNativeActivation(t, ctx, b, cli, func() {
+		echo(entryAddr)
+	}, func() {
+		got, err := b.ObserveInstance(ctx, srv)
+		if err != nil || got != sibling {
+			t.Fatal("unrelated server activation changed", got, err)
+		}
+	})
 	_, unit := b.instance(cli)
 	if _, e = b.control(ctx, "stop", unit); e != nil {
 		t.Fatal(e)

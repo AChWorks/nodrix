@@ -245,6 +245,10 @@ func testDurableRecoveryExecutionMTLS(t *testing.T, ctx context.Context, s *cont
 	// prepare; inject semantically malformed siblings only in this test's
 	// response wrapper. A separate ordinary command must also progress.
 	independent := a.command("durable-malformed-independent", "ensure", 0)
+	// A sibling proving independent progress must not allocate the route's
+	// source address concurrently with preparation: that legitimately
+	// changes the retained dependency incarnation after preparation.
+	independent.Resource.Address = &protocol.LogicalAddress{IP: "192.0.2.73"}
 	must(s.Enqueue(ctx, independent, "fixture-owner"))
 	testMalformedNegotiatedRoutePoll(t, ctx, a, true)
 	independentJob, e := s.Job(ctx, independent.ID)
@@ -328,9 +332,9 @@ func testDurableRecoveryExecutionMTLS(t *testing.T, ctx context.Context, s *cont
 	if _, e = reopened.PrepareRecoveryRoute(ctx, other); !errors.Is(e, controller.ErrConflict) || diagnostic.Describe(e).Stage != "recovery.scope.overlapping_attempt" {
 		t.Fatal("local effect released automatic decision ownership before payload", e)
 	}
-	for _, f := range fixtures {
+	for i, f := range fixtures {
 		if f.removes != 1 {
-			t.Fatal("wrong number of native fixture effects", f.removes)
+			t.Fatalf("wrong number of native fixture effects on %s: %d; effect state=%s receipt=%+v", nodes[i].id, f.removes, v.Route.Effects[i].State, v.Route.Effects[i].Receipt)
 		}
 	}
 	if _, e = reopened.CompleteRecoveryRoute(ctx, p.ID, plan.ID, []string{guardRun.ID}); !errors.Is(e, controller.ErrConflict) || diagnostic.Describe(e).Stage != "recovery.completion.payload" {

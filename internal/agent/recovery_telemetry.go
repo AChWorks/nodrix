@@ -54,7 +54,7 @@ func readOfflineTelemetry(ctx context.Context, path, node, epoch string, version
 	}
 	out.Next = next.TelemetryPosition
 	// V1 did not have durable pending delivery evidence.
-	if version == 2 {
+	if telemetrySchemaHasDelivery(version) {
 		pending, conflicted, exists, err := readDelivery(ctx, tx)
 		if err != nil {
 			return out, err

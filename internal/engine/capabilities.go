@@ -61,14 +61,20 @@ type ArtifactEvidence struct {
 	VersionSource    string `json:"version_source,omitempty"`
 }
 
+type RoleArtifactEvidence struct {
+	Role     string           `json:"role"`
+	Artifact ArtifactEvidence `json:"artifact"`
+}
+
 type AdapterCapability struct {
-	Adapter       string            `json:"adapter"`
-	StartedAt     time.Time         `json:"started_at"`
-	ObservedAt    time.Time         `json:"observed_at"`
-	Profiles      []ModeProfile     `json:"implemented_profiles"`
-	Artifact      *ArtifactEvidence `json:"artifact,omitempty"`
-	Checks        []CapabilityCheck `json:"checks"`
-	Qualification string            `json:"operational_qualification"`
+	Adapter       string                 `json:"adapter"`
+	StartedAt     time.Time              `json:"started_at"`
+	ObservedAt    time.Time              `json:"observed_at"`
+	Profiles      []ModeProfile          `json:"implemented_profiles"`
+	Artifact      *ArtifactEvidence      `json:"artifact,omitempty"`
+	RoleArtifacts []RoleArtifactEvidence `json:"role_artifacts,omitempty"`
+	Checks        []CapabilityCheck      `json:"checks"`
+	Qualification string                 `json:"operational_qualification"`
 }
 
 type capabilityObserver interface {
@@ -110,13 +116,17 @@ func stlProfiles() []ModeProfile {
 			configParameter("link.local", "ipv4_prefix", "link_end"),
 			configParameter("link.peer", "ipv4_prefix", "link_end"),
 		}
-		if backend == "gre" {
+		if backend == "gre" || backend == protocol.STLModeGREFou {
 			key := configParameter("link.key", "uint32", "link_end")
 			key.Optional = true
 			params = append(params, key)
 		}
+		if backend == protocol.STLModeGREFou {
+			params = append(params, configParameter("link.udp_port", "uint16", "link_end"))
+		}
 		params = append(params, Parameter{Field: "mtu_bytes", Type: "positive_integer", Scope: "link_end", Access: "observe", Unit: "bytes", Optional: true})
-		out = append(out, ModeProfile{Mode: backend, Layer: "l3", Encapsulation: "native", PayloadDirection: "local_peer_both", Role: "peer", Initiation: "none", Control: "none", AddressFamily: "ipv4", Payload: []string{"ipv4"}, Security: "native_no_authentication_or_encryption", Parameters: params})
+		_, encapsulation := (protocol.Link{Backend: backend}).STLNativeMode()
+		out = append(out, ModeProfile{Mode: backend, Layer: "l3", Encapsulation: encapsulation, PayloadDirection: "local_peer_both", Role: "peer", Initiation: "none", Control: "none", AddressFamily: "ipv4", Payload: []string{"ipv4"}, Security: "native_no_authentication_or_encryption", Parameters: params})
 	}
 	return out
 }
@@ -253,6 +263,18 @@ func (s STL) observeCapabilities(ctx context.Context) AdapterCapability {
 			err = errors.New("missing STL link list")
 		}
 		report.Checks = append(report.Checks, observedCheck(ctx, "stl_machine_list", err))
+		// Optional public provider discovery; legacy machine-list/engine
+		// operation remains available even if this contract is unknown.
+		provider, err := s.providerCapabilities(ctx)
+		report.Checks = append(report.Checks, observedCheck(ctx, "stl_provider_contract", err))
+		if err == nil {
+			state := "not_advertised"
+			if provider.routedWireGuard() {
+				state = "advertised"
+			}
+			report.Checks = append(report.Checks, CapabilityCheck{Name: "stl_provider_routed_wireguard", State: "observed", Reason: state})
+		}
+
 	} else {
 		reason := "artifact_unverified"
 		if ctx.Err() != nil {
@@ -287,6 +309,7 @@ func (b Backhaul) observeCapabilities(ctx context.Context) AdapterCapability {
 	} else {
 		checks = append(checks, notObserved("configured_unit_template", "context_ended"))
 	}
+	checks = append(checks, observeInstanceSelections(ctx, "", b.Instances, b.nativeUnit(), "backhaul_version_flag", []string{"-v"})...)
 	return AdapterCapability{Profiles: backhaulProfiles(), Artifact: a, Checks: checks, Qualification: "needs_validation"}
 }
 
@@ -313,7 +336,7 @@ func (r RouteBinding) observeCapabilities(ctx context.Context) AdapterCapability
 			}
 		}
 	}
-	return AdapterCapability{Profiles: []ModeProfile{{Mode: "native_host_route", Layer: "l3", PayloadDirection: "local_to_destination", AddressFamily: "ipv4", Dependency: "stl", Parameters: []Parameter{
-		configParameter("route.link_id", "stl_link_id", "route"), configParameter("route.source", "ipv4_address", "route"), configParameter("route.destination", "ipv4_address", "route"), configParameter("route.metric", "uint32", "route"),
+	return AdapterCapability{Profiles: []ModeProfile{{Mode: "native_host_route", Layer: "l3", PayloadDirection: "local_to_destination", AddressFamily: "ipv4", Dependency: "verified_l3_attachment", Parameters: []Parameter{
+		Parameter{Field: "route.link_id", Type: "stl_link_id", Scope: "route", Access: "configure", Optional: true}, Parameter{Field: "route.attachment", Type: "engine_resource_reference", Scope: "route", Access: "configure", Optional: true}, configParameter("route.source", "ipv4_address", "route"), configParameter("route.destination", "ipv4_address", "route"), configParameter("route.metric", "uint32", "route"),
 	}}}, Checks: []CapabilityCheck{observedCheck(ctx, "native_route_inventory", err)}, Qualification: "needs_validation"}
 }

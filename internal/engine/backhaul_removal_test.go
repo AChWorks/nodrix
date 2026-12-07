@@ -21,7 +21,7 @@ func removalFixture(t *testing.T) (protocol.Resource, string, string, uint32) {
 	binary := protocol.Digest([]byte("fixture binary"))
 	spec, _ := json.Marshal(v)
 	config := []byte("synthetic fixture configuration")
-	marker, _ := json.Marshal(backhaulMarker{v.Key(), protocol.Digest(spec), binary, protocol.Digest(config)})
+	marker, _ := json.Marshal(backhaulMarker{Resource: v.Key(), Spec: protocol.Digest(spec), Binary: binary, Config: protocol.Digest(config)})
 	for name, data := range map[string][]byte{"config.toml": config, "owner.json": marker} {
 		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
 			t.Fatal(err)

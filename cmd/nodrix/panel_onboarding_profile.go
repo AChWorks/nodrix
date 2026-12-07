@@ -1,0 +1,185 @@
+package main
+
+import (
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/deployment"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+type onboardingProfileView struct {
+	ID, Selection, Version, IssuerSHA256 string
+}
+
+type onboardingCreateView struct {
+	Operation, Profile, Node, RegistrationExpiry, CertificateExpiry, IssuerMode string
+	Target, Jump                                                                deployment.SSHPeer
+	JumpEnabled                                                                 string
+}
+
+func newOnboardingCreate() onboardingCreateView {
+	return onboardingCreateView{Operation: diagnostic.NewRequestID(), IssuerMode: "manual", JumpEnabled: "no",
+		RegistrationExpiry: time.Now().UTC().Add(24 * time.Hour).Format("2006-01-02T15:04")}
+}
+
+func (p *panel) fillOnboardingProfiles(v *panelOnboardingView) {
+	if p.cfg.SSHOnboardingProfiles == "" || !v.CatalogConfigured {
+		return
+	}
+	v.ProfileConfigured = true
+	g, _ := p.backup.snapshot()
+	if err := panelPrivateDir(p.cfg.SSHOnboardingProfiles, false); err != nil {
+		v.ProfilesUnavailable = true
+		return
+	}
+	entries, err := os.ReadDir(p.cfg.SSHOnboardingProfiles)
+	if err != nil {
+		v.ProfilesUnavailable = true
+		return
+	}
+	for _, entry := range entries {
+		id := strings.TrimSuffix(entry.Name(), ".json")
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") || !protocol.ValidID(id) {
+			continue
+		}
+		resolved, err := resolveOnboardingProfile(p.cfg.SSHOnboardingProfiles, id, g)
+		if err != nil {
+			v.ProfilesUnavailable = true
+			continue
+		}
+		v.Profiles = append(v.Profiles, onboardingProfileView{ID: id, Selection: id + ":" + resolved.Revision, Version: resolved.Profile.Version, IssuerSHA256: resolved.IssuerSHA256})
+	}
+	if v.Create != nil && !diagnostic.ValidRequestID(v.Create.Operation) {
+		v.Create.Operation = diagnostic.NewRequestID()
+	}
+	if v.Create == nil {
+		view := newOnboardingCreate()
+		v.Create = &view
+	}
+}
+
+func onboardingCreateForm(r *http.Request) onboardingCreateView {
+	get := r.PostForm.Get
+	peer := func(prefix string) deployment.SSHPeer {
+		return deployment.SSHPeer{Address: strings.TrimSpace(get(prefix + "_address")), User: get(prefix + "_user"), HostKeySHA256: strings.TrimSpace(get(prefix + "_host_key"))}
+	}
+	return onboardingCreateView{Operation: get("operation"), Profile: get("profile"), Node: strings.TrimSpace(get("node")), RegistrationExpiry: get("registration_expiry"),
+		CertificateExpiry: get("certificate_expiry"), IssuerMode: get("issuer_mode"), Target: peer("target"), Jump: peer("jump"), JumpEnabled: get("jump_enabled")}
+}
+
+// Browser datetime-local controls explicitly represent UTC. Keep the
+// same ordinary native RFC3339 expiry, without another expiry policy.
+func onboardingUTC(value string) (string, error) {
+	for _, layout := range []string{"2006-01-02T15:04:05", "2006-01-02T15:04", time.RFC3339} {
+		if parsed, err := time.Parse(layout, value); err == nil {
+			return parsed.UTC().Format(time.RFC3339), nil
+		}
+	}
+	return "", onboardingError("profile", "select an expiration date and time in UTC")
+}
+
+func (p *panel) onboardingCreateAction(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v, ok := p.onboardingPage(w, r, s, "onboarding_catalog")
+	if !ok {
+		return
+	}
+	form := onboardingCreateForm(r)
+	v.Onboarding.Create = &form
+	fail := func(err error) {
+		readErr := p.fillOnboardingCatalog(v.Onboarding)
+		p.fail(w, r, v, "onboarding.profile", errors.Join(err, readErr))
+	}
+	if !v.Onboarding.CatalogConfigured || p.cfg.SSHOnboardingProfiles == "" {
+		fail(onboardingError("profile", "configure the local installation profiles and catalog"))
+		return
+	}
+	if r.PostForm.Get("confirm") != "yes" || !diagnostic.ValidRequestID(form.Operation) || !protocol.ValidID(form.Node) {
+		fail(onboardingError("profile", "confirm the selected installation profile, Node and peers"))
+		return
+	}
+	id, rev, valid := strings.Cut(form.Profile, ":")
+	if !valid || !protocol.ValidID(id) || !protocol.ValidDigest(rev) {
+		fail(onboardingError("profile", "select an exact installation profile revision"))
+		return
+	}
+	if err := form.Target.Validate(); err != nil {
+		fail(err)
+		return
+	}
+	var jump *deployment.SSHPeer
+	switch form.JumpEnabled {
+	case "no":
+	case "yes":
+		if err := form.Jump.Validate(); err != nil {
+			fail(err)
+			return
+		}
+		jump = &form.Jump
+	default:
+		fail(onboardingError("profile", "select direct SSH or an independently selected jump"))
+		return
+	}
+	expiry, err := onboardingUTC(form.RegistrationExpiry)
+	if err != nil {
+		fail(err)
+		return
+	}
+	in := onboardingProfileInput{Operation: "install-" + form.Operation, Node: form.Node, RegistrationExpiresAt: expiry, Target: form.Target, Jump: jump}
+	switch form.IssuerMode {
+	case "manual":
+	case "dedicated":
+		in.UseIssuer = true
+		in.CertificateNotAfter, err = onboardingUTC(form.CertificateExpiry)
+		if err != nil {
+			fail(err)
+			return
+		}
+	default:
+		fail(onboardingError("profile", "select manual/external or explicitly configured dedicated issuance"))
+		return
+	}
+	g, _ := p.backup.snapshot()
+	resolved, err := resolveOnboardingProfile(p.cfg.SSHOnboardingProfiles, id, g)
+	if err != nil {
+		fail(err)
+		return
+	}
+	if resolved.Revision != rev {
+		fail(onboardingError("profile", "installation profile changed; select its current revision"))
+		return
+	}
+	ctx := r.Context()
+	if err = p.backup.store.VerifyOnboardingController(ctx, resolved.Epoch); err != nil {
+		fail(err)
+		return
+	}
+	selectionID := "auto-" + form.Operation
+	lock, err := p.lockOnboardingRecord(selectionID)
+	if err != nil {
+		fail(err)
+		return
+	}
+	defer lock.Close()
+	selection, sources, cleanup, err := compileOnboardingProfile(ctx, resolved, in, filepath.Join(lock.Name(), "stage"))
+	if err != nil {
+		fail(err)
+		return
+	}
+	err = publishOnboardingSelection(ctx, p.cfg.SSHOnboardingCatalog, selectionID, selection, sources, io.Discard)
+	err = errors.Join(err, cleanup())
+	if err != nil {
+		fail(err)
+		return
+	}
+	p.redirect(w, r, onboardingURL(selectionID))
+}

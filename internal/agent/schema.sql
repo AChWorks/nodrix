@@ -8,6 +8,8 @@ CREATE TABLE IF NOT EXISTS resources (
 );
 -- Keyset monitoring must not scan retired resource tombstones.
 CREATE INDEX IF NOT EXISTS resources_managed_keys ON resources(key) WHERE managed=1;
+-- Only unresolved resources participate in the hot dependency check.
+CREATE INDEX IF NOT EXISTS resources_pending_keys ON resources(key) WHERE pending IS NOT NULL;
 -- id is the internal source-qualified key; command and receipt retain wire IDs.
 CREATE TABLE IF NOT EXISTS operations (
  seq integer PRIMARY KEY AUTOINCREMENT, id text NOT NULL UNIQUE,
@@ -22,8 +24,10 @@ CREATE TABLE IF NOT EXISTS claims (
 
 -- Reuse verified native operation history as the ownership revision.
 -- No second authority table or per-sample history scan.
-CREATE INDEX IF NOT EXISTS operations_ownership_revision ON operations(
+DROP INDEX IF EXISTS operations_ownership_revision;
+DROP INDEX IF EXISTS operations_ownership_revision_v2;
+CREATE INDEX IF NOT EXISTS operations_ownership_revision_v3 ON operations(
  (json_extract(CAST(command AS TEXT),'$.resource.engine') || ':' || json_extract(CAST(command AS TEXT),'$.resource.instance')), seq DESC)
  WHERE state='verified' AND json_valid(CAST(command AS TEXT))
- AND json_extract(CAST(command AS TEXT),'$.action') IN ('ensure','adopt','remove','takeover','release','reconcile','route_switch');
+ AND json_extract(CAST(command AS TEXT),'$.action') IN ('ensure','adopt','remove','takeover','release','reconcile','route_switch','engine_migrate','start','stop','restart','detach');
 DROP INDEX IF EXISTS operations_repair_revision;

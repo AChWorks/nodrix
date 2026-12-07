@@ -1,0 +1,361 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+type metadataLabelRow struct{ Key, Value string }
+type nodeMetadataDraft struct {
+	Writer, Revision string
+	Labels           []metadataLabelRow
+	Groups           []string
+}
+
+func metadataDraft(n protocol.NodeInventory) *nodeMetadataDraft {
+	d := &nodeMetadataDraft{Writer: n.ControllerWriterGeneration, Revision: "0"}
+	if n.Metadata != nil {
+		d.Revision = strconv.FormatInt(n.Metadata.Revision, 10)
+		d.Groups = append([]string(nil), n.Metadata.Groups...)
+		for k, v := range n.Metadata.Labels {
+			d.Labels = append(d.Labels, metadataLabelRow{k, v})
+		}
+		sort.Slice(d.Labels, func(i, j int) bool { return d.Labels[i].Key < d.Labels[j].Key })
+	}
+	return d
+}
+
+func catalogRevision(s string) (int64, error) {
+	v, e := strconv.ParseInt(s, 10, 64)
+	if e != nil || v < 0 {
+		return 0, panelError("catalog.revision", "Invalid revision; reload the current record.")
+	}
+	return v, nil
+}
+
+func parseNodeMetadataDraft(d *nodeMetadataDraft, node string) (controller.NodeMetadataChange, error) {
+	revision, e := catalogRevision(d.Revision)
+	v := controller.NodeMetadataChange{CatalogEdit: controller.CatalogEdit{WriterGeneration: d.Writer, ExpectedRevision: revision}, Node: node, Labels: map[string]string{}, Groups: []string{}}
+	if e != nil {
+		return v, e
+	}
+	for _, row := range d.Labels {
+		if row.Key == "" && row.Value == "" {
+			continue
+		}
+		if strings.TrimSpace(row.Key) == "" {
+			return v, panelError("node_metadata.label", "A label needs a key.")
+		}
+		if _, exists := v.Labels[row.Key]; exists {
+			return v, panelError("node_metadata.label", "Duplicate label key.")
+		}
+		v.Labels[row.Key] = row.Value
+	}
+	for _, g := range d.Groups {
+		if g = strings.TrimSpace(g); g != "" {
+			v.Groups = append(v.Groups, g)
+		}
+	}
+	return v, nil
+}
+
+func (p *panel) operationalNodeMetadata(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v, ok := p.livePage(w, r, s, "node")
+	if !ok {
+		return
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	n, e := p.backup.store.Inventory(ctx, r.PathValue("node"))
+	if e != nil {
+		p.fail(w, r, v, "node.metadata.read", e)
+		return
+	}
+	v.Ops.Node = &n
+	d := &nodeMetadataDraft{Writer: r.PostForm.Get("writer_generation"), Revision: r.PostForm.Get("expected_revision"), Groups: r.PostForm["group_id"]}
+	keys, values := r.PostForm["label_key"], r.PostForm["label_value"]
+	for i, k := range keys {
+		value := ""
+		if i < len(values) {
+			value = values[i]
+		}
+		d.Labels = append(d.Labels, metadataLabelRow{k, value})
+	}
+	v.Ops.NodeMetadata = d
+	if len(keys) != len(values) {
+		p.fail(w, r, v, "node.metadata", panelError("node_metadata.form", "Incomplete label rows."))
+		return
+	}
+	change, e := parseNodeMetadataDraft(d, n.Node)
+	if e == nil {
+		_, e = p.backup.store.SaveNodeMetadata(ctx, change, "panel-owner:"+p.cfg.Owner)
+	}
+	if e != nil {
+		p.fail(w, r, v, "node.metadata", e)
+		return
+	}
+	p.flash(r, "node", "node_metadata_saved", n.Node)
+	p.redirect(w, r, "/nodes/"+url.PathEscape(n.Node))
+}
+
+type serviceEndpointRow struct{ ID, Address, Protocol, Port string }
+type serviceBindingRow struct {
+	Selection controller.InspectSelection
+	Endpoints string
+}
+type serviceDraft struct {
+	ID, Name, Writer, Revision string
+	Retired, Existing          bool
+	Endpoints                  []serviceEndpointRow
+	Bindings                   []serviceBindingRow
+	Paths                      []string
+}
+
+func newServiceDraft(writer string) *serviceDraft {
+	return &serviceDraft{Writer: writer, Revision: "0"}
+}
+func retainedServiceDraft(v controller.ServiceView) *serviceDraft {
+	d := &serviceDraft{ID: v.Record.ID, Name: v.Record.Name, Writer: v.ControllerWriterGeneration, Revision: strconv.FormatInt(v.CurrentRevision, 10), Retired: v.Record.Retired, Existing: true}
+	for _, e := range v.Record.Endpoints {
+		port := ""
+		if e.Port != 0 {
+			port = strconv.FormatUint(uint64(e.Port), 10)
+		}
+		d.Endpoints = append(d.Endpoints, serviceEndpointRow{e.ID, e.Address, e.Protocol, port})
+	}
+	for _, b := range v.Record.Bindings {
+		d.Bindings = append(d.Bindings, serviceBindingRow{b.Selection, strings.Join(b.Endpoints, " ")})
+	}
+	for _, p := range v.Record.Paths {
+		d.Paths = append(d.Paths, p.RunID)
+	}
+	return d
+}
+
+// Contextual attachment selection carries only the displayed record identity.
+// SaveService re-reads the exact record/fence and derives its own scope.
+func serviceAttachURL(row controller.ResourceInventory, snapshot *controller.ResourceSnapshot, source, epoch, writer string) string {
+	if snapshot == nil {
+		return ""
+	}
+	raw, _ := json.Marshal(controller.InspectSelection{Node: row.Node, Resource: row.Resource, Source: source, OperationID: snapshot.OperationID, Fence: row.Fence, Epoch: epoch, WriterGeneration: writer})
+	return "/connectivity/services?" + url.Values{"attach": {string(raw)}}.Encode()
+}
+func parseServiceAttach(raw string) (*controller.InspectSelection, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	var s controller.InspectSelection
+	if json.Unmarshal([]byte(raw), &s) != nil || s.ID != "" || !protocol.ValidID(s.Node) || s.Resource == "" || !protocol.ValidID(s.OperationID) || s.Fence < 0 || (s.Source != "central" && s.Source != "returned") {
+		return nil, panelError("service.attach", "Select an exact resource record from Connectivity.")
+	}
+	return &s, nil
+}
+func serviceEditURL(id, attach string) string {
+	q := url.Values{}
+	if id != "" {
+		q.Set("id", id)
+	}
+	if attach != "" {
+		q.Set("attach", attach)
+	}
+	return "/connectivity/services/edit?" + q.Encode()
+}
+func selectionJSON(s controller.InspectSelection) string { b, _ := json.Marshal(s); return string(b) }
+func appendServiceAttachment(d *serviceDraft, s *controller.InspectSelection) {
+	if s == nil {
+		return
+	}
+	for i, b := range d.Bindings {
+		if b.Selection.Node == s.Node && b.Selection.Resource == s.Resource {
+			d.Bindings[i].Selection = *s
+			return
+		}
+	}
+	d.Bindings = append(d.Bindings, serviceBindingRow{Selection: *s})
+}
+
+func (p *panel) operationalServices(w http.ResponseWriter, r *http.Request, s panelSession) {
+	v, ok := p.livePage(w, r, s, "services")
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	attach := q.Get("attach")
+	q.Del("attach")
+	copy := r.Clone(r.Context())
+	u := *r.URL
+	u.RawQuery = q.Encode()
+	copy.URL = &u
+	browse, e := opQuery(copy, "services")
+	v.Ops.Query = browse
+	if e == nil {
+		v.Ops.ServiceAttachment, e = parseServiceAttach(attach)
+	}
+	if e != nil {
+		p.fail(w, r, v, "service.list", e)
+		return
+	}
+	v.Ops.ServiceAttach = attach
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	page, e := p.backup.store.ListServices(ctx, browse)
+	if e != nil {
+		p.fail(w, r, v, "service.list", e)
+		return
+	}
+	v.Ops.ReadComplete = true
+	v.Ops.Services = page.Items
+	v.Ops.AsOf = page.AsOf
+	if page.NextCursor != "" {
+		browse.Cursor = page.NextCursor
+		next := browse.Values()
+		if attach != "" {
+			next.Set("attach", attach)
+		}
+		v.Ops.Next = "?" + next.Encode()
+	}
+	p.render(w, r, v, 200)
+}
+
+func (p *panel) operationalServiceEdit(w http.ResponseWriter, r *http.Request, s panelSession) {
+	v, ok := p.livePage(w, r, s, "service_edit")
+	if !ok {
+		return
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	id := r.URL.Query().Get("id")
+	revision, e := catalogRevision("0")
+	if rev := r.URL.Query().Get("revision"); rev != "" {
+		revision, e = catalogRevision(rev)
+	}
+	if e != nil {
+		p.fail(w, r, v, "service.read", e)
+		return
+	}
+	attachment, e := parseServiceAttach(r.URL.Query().Get("attach"))
+	if e != nil {
+		p.fail(w, r, v, "service.read", e)
+		return
+	}
+	if id == "" {
+		if revision != 0 {
+			p.fail(w, r, v, "service.read", panelError("service.revision", "Select a service identity first."))
+			return
+		}
+		page, e := p.backup.store.ListServices(ctx, controller.BrowseQuery{Limit: 1})
+		if e != nil {
+			p.fail(w, r, v, "service.read", e)
+			return
+		}
+		v.Ops.ServiceDraft = newServiceDraft(page.WriterGeneration)
+	} else {
+		view, e := p.backup.store.ReadService(ctx, id, revision)
+		if e != nil {
+			p.fail(w, r, v, "service.read", e)
+			return
+		}
+		v.Ops.Service = &view
+		if view.Record.Revision == view.CurrentRevision {
+			v.Ops.ServiceDraft = retainedServiceDraft(view)
+		}
+	}
+	if v.Ops.ServiceDraft != nil {
+		appendServiceAttachment(v.Ops.ServiceDraft, attachment)
+	}
+	p.render(w, r, v, 200)
+}
+
+func readServiceForm(form url.Values) (*serviceDraft, error) {
+	d := &serviceDraft{ID: form.Get("service_id"), Name: form.Get("service_name"), Writer: form.Get("writer_generation"), Revision: form.Get("expected_revision"), Retired: form.Get("retired") == "yes", Existing: form.Get("existing") == "yes", Paths: form["path_run_id"]}
+	ids, addresses, protocols, ports := form["endpoint_id"], form["endpoint_address"], form["endpoint_protocol"], form["endpoint_port"]
+	if len(ids) != len(addresses) || len(ids) != len(protocols) || len(ids) != len(ports) {
+		return d, panelError("service.form", "Incomplete endpoint rows.")
+	}
+	for i, id := range ids {
+		d.Endpoints = append(d.Endpoints, serviceEndpointRow{id, addresses[i], protocols[i], ports[i]})
+	}
+	selections, endpoints := form["binding_selection"], form["binding_endpoints"]
+	if len(selections) != len(endpoints) {
+		return d, panelError("service.form", "Incomplete binding rows.")
+	}
+	for i, raw := range selections {
+		s, e := parseServiceAttach(raw)
+		if e != nil || s == nil {
+			return d, panelError("service.form", "Invalid resource selection; select the exact resource again.")
+		}
+		d.Bindings = append(d.Bindings, serviceBindingRow{*s, endpoints[i]})
+	}
+	return d, nil
+}
+func parseServiceDraft(d *serviceDraft) (controller.ServiceChange, error) {
+	revision, e := catalogRevision(d.Revision)
+	c := controller.ServiceChange{CatalogEdit: controller.CatalogEdit{WriterGeneration: d.Writer, ExpectedRevision: revision}, ID: d.ID, Name: d.Name, Retired: d.Retired, Endpoints: []controller.ServiceEndpoint{}, Bindings: []controller.ServiceBindingSelection{}, PathRunIDs: []string{}}
+	if e != nil {
+		return c, e
+	}
+	for _, r := range d.Endpoints {
+		if r.ID == "" && r.Address == "" && r.Protocol == "" && r.Port == "" {
+			continue
+		}
+		port := uint64(0)
+		if r.Port != "" {
+			port, e = strconv.ParseUint(r.Port, 10, 16)
+			if e != nil {
+				return c, panelError("service.endpoint", "Invalid endpoint port.")
+			}
+		}
+		c.Endpoints = append(c.Endpoints, controller.ServiceEndpoint{ID: r.ID, Address: r.Address, Protocol: r.Protocol, Port: uint16(port)})
+	}
+	for _, b := range d.Bindings {
+		c.Bindings = append(c.Bindings, controller.ServiceBindingSelection{Selection: b.Selection, Endpoints: append([]string{}, strings.Fields(b.Endpoints)...)})
+	}
+	for _, id := range d.Paths {
+		if id = strings.TrimSpace(id); id != "" {
+			c.PathRunIDs = append(c.PathRunIDs, id)
+		}
+	}
+	return c, nil
+}
+func (p *panel) operationalServiceSave(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v, ok := p.livePage(w, r, s, "service_edit")
+	if !ok {
+		return
+	}
+	d, e := readServiceForm(r.PostForm)
+	v.Ops.ServiceDraft = d
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	if d.Existing {
+		if view, err := p.backup.store.ReadService(ctx, d.ID, 0); err == nil {
+			v.Ops.Service = &view
+		}
+	}
+	if e == nil {
+		var change controller.ServiceChange
+		change, e = parseServiceDraft(d)
+		if e == nil {
+			_, e = p.backup.store.SaveService(ctx, change, "panel-owner:"+p.cfg.Owner)
+		}
+	}
+	if e != nil {
+		p.fail(w, r, v, "service.save", e)
+		return
+	}
+	p.flash(r, "service_edit", "service_saved", d.ID)
+	p.redirect(w, r, serviceEditURL(d.ID, ""))
+}

@@ -202,6 +202,42 @@ func readAgentStateManifest(ctx context.Context, root *os.Root) (AgentStateManif
 	return m, ValidateAgentStateManifest(m)
 }
 
+// CheckAgentStateSnapshotLayout uses the same standalone-member and
+// optional-spool rules as native restore staging. It does not verify
+// member bytes or establish source trust; callers retain their exact
+// manifest and member digest verification.
+func CheckAgentStateSnapshotLayout(ctx context.Context, directory string, expected AgentStateManifest) error {
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return diagnostic.Wrap("recovery.agent_state.open_directory", err)
+	}
+	defer root.Close()
+	m, err := readAgentStateManifest(ctx, root)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(m, expected) {
+		return diagnostic.Known("recovery.agent_state.source_changed", "conflict", errors.New("snapshot differs from accepted manifest"))
+	}
+	return checkAgentStateLayout(root, m)
+}
+
+func checkAgentStateLayout(root *os.Root, m AgentStateManifest) error {
+	if !m.TelemetryPresent {
+		if _, err := root.Lstat(AgentTelemetryMember); err == nil {
+			return invalid("agent_state.manifest", "unexpected telemetry member in absent-spool snapshot")
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return diagnostic.Wrap("recovery.agent_state.telemetry", err)
+		}
+	}
+	for _, name := range agentStateMembers(true) {
+		if err := checkAgentStateSidecars(root, name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // NativeAgentVerification checks a private staged copy without mutating its
 // bytes. The accepted manifest supplies the independently selected identity.
 type NativeAgentVerification func(path string, component AgentStateComponent) error
@@ -233,17 +269,8 @@ func StageAgentState(ctx context.Context, directory, destination string, expecte
 	if !reflect.DeepEqual(m, expected) {
 		return diagnostic.Known("recovery.agent_state.source_changed", "conflict", errors.New("snapshot differs from accepted manifest"))
 	}
-	if !m.TelemetryPresent {
-		if _, err := root.Lstat(AgentTelemetryMember); err == nil {
-			return invalid("agent_state.manifest", "unexpected telemetry member in absent-spool snapshot")
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return diagnostic.Wrap("recovery.agent_state.telemetry", err)
-		}
-	}
-	for _, name := range agentStateMembers(true) {
-		if err := checkAgentStateSidecars(root, name); err != nil {
-			return err
-		}
+	if err := checkAgentStateLayout(root, m); err != nil {
+		return err
 	}
 	_, err = publishPrivateStage(ctx, destination, func(stage *os.Root, _ string) error {
 		for _, c := range m.Components {

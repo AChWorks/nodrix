@@ -44,6 +44,7 @@ func TestLogicalAddressOwnershipDependenciesAndRecovery(t *testing.T) {
 	duplicate.Instance = "duplicate"
 	dependent := link("11111111111111111111111111111111", "10.0.0.1/30", "10.0.0.2/30")
 	conflict := link("22222222222222222222222222222222", "192.0.2.1/32", "192.0.2.2/32")
+	conflict.Link.UnderlayLocal, conflict.Link.UnderlayPeer = "192.0.2.11", "192.0.2.12"
 	p := fixtureBinding("primary", dependent.Instance, 20)
 	a.fail = true
 	lost := cmd("address-lost", "ensure", v, 0)

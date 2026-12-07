@@ -52,7 +52,8 @@ func TestNativeBackhaulRepairPayload(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	if err = os.WriteFile(filepath.Join(root, "fixture"), []byte(rand.Text()), 0600); err != nil {
+	credential := []byte(rand.Text())
+	if err = os.WriteFile(filepath.Join(root, "fixture"), credential, 0600); err != nil {
 		t.Fatal(err)
 	}
 	b := engine.Backhaul{Binary: "/usr/local/bin/backhaul", Digest: digest, Root: "/var/lib/nodrix/backhaul", Credentials: root, Systemctl: "/usr/bin/systemctl", SS: "/usr/bin/ss", Template: "/etc/systemd/system/nodrix-backhaul@.service", TemplateDigest: templateDigest, EngineUID: uid, EngineGID: gid, ObserveInterval: 50 * time.Millisecond}
@@ -175,6 +176,9 @@ func TestNativeBackhaulRepairPayload(t *testing.T) {
 	execute(command("client-create", "ensure", "", client), "verified")
 	payload()
 	siblingPID := pid(server)
+	// Existing owned configuration remains the exact native snapshot after
+	// the original provisioning reference is retired.
+	must(os.Remove(filepath.Join(root, "fixture")))
 	rev := token(client)
 	unit := "nodrix-backhaul@" + protocol.Digest([]byte(client.Key())) + ".service"
 	stop := func() {
@@ -205,6 +209,8 @@ func TestNativeBackhaulRepairPayload(t *testing.T) {
 	}
 	execute(command("client-remove", "remove", "", client), "verified")
 	execute(command("client-old-removed", "repair", rev, client), "rejected")
+	// Intentional recreation, unlike repair, requires provisioned material.
+	must(os.WriteFile(filepath.Join(root, "fixture"), credential, 0600))
 	execute(command("client-recreate", "ensure", "", client), "verified")
 	newRev := token(client)
 	if newRev == rev {

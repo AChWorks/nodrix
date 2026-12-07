@@ -36,7 +36,7 @@ func (c Command) CreatesResource() bool {
 	return c.Action == "ensure" || c.Action == RouteSwitchAction && c.RouteTransition != nil && c.RouteTransition.Mode == "restore"
 }
 func (c Command) UpdatesDesiredResource() bool {
-	return c.CreatesResource() || c.RemovesResource() || c.Action == "adopt"
+	return c.CreatesResource() || c.RemovesResource() || c.Action == "adopt" || c.IsInstanceLifecycleMutation()
 }
 func (c Command) ReadOnlyOperation() bool {
 	return c.Action == "inspect" || c.Action == "measure" || c.Action == RoutePrepareAction
@@ -47,7 +47,7 @@ func (t RouteTransition) Validate(target Resource, action string) error {
 		return errors.New("exact distinct native route bindings and guard fence required")
 	}
 	a, b := target.Route, t.Guard.Route
-	if a.Source != b.Source || a.Destination != b.Destination || a.LinkID == b.LinkID || *a.Metric >= *b.Metric {
+	if a.Source != b.Source || a.Destination != b.Destination || a.Attachment() == b.Attachment() || *a.Metric >= *b.Metric {
 		return errors.New("native transition requires the same logical direction and distinct links with preferred and standby metric slots")
 	}
 	if (t.PlanID != "" || t.PlanSHA256 != "") && (!ValidID(t.PlanID) || !ValidDigest(t.PlanSHA256) || !ValidID(t.PeerNode)) {

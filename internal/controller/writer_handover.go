@@ -53,7 +53,8 @@ func (s *Store) AdmitWriterHandover(ctx context.Context, h recovery.WriterHandov
 	if err := recovery.ValidateAgentStateManifest(h.Manifest); err != nil {
 		return out, err
 	}
-	if h.Manifest.Components[0].SchemaVersion != 3 {
+	journalVersion := h.Manifest.Components[0].SchemaVersion
+	if !recovery.AgentJournalSchemaBound(journalVersion) {
 		return out, writerConflict("handover_binding", "verified bound journal required")
 	}
 	out.JournalSHA256 = h.Manifest.Components[0].SHA256
@@ -75,6 +76,16 @@ func (s *Store) AdmitWriterHandover(ctx context.Context, h recovery.WriterHandov
 	defer tx.Rollback(ctx)
 	if err := requireDurableCommit(ctx, tx); err != nil {
 		return out, diagnostic.Wrap("recovery.writer.handover.durability", err)
+	}
+	// A selected Agent may have retained the first lifecycle record after
+	// the source Controller snapshot. Activate the compatible marker in
+	// the same transaction as history/authority import, before eligibility.
+	// A failed admission rolls back the marker and history together.
+	lifecycleHistory := journalVersion == recovery.AgentJournalInstanceLifecycleBound
+	if lifecycleHistory {
+		if err := s.requireInstanceLifecycleSchema(ctx, tx); err != nil {
+			return out, err
+		}
 	}
 	var current string
 	if err := tx.QueryRow(ctx, "SELECT writer_generation FROM public.controller_identity WHERE singleton FOR SHARE").Scan(&current); err != nil {
@@ -163,6 +174,9 @@ func (s *Store) AdmitWriterHandover(ctx context.Context, h recovery.WriterHandov
 	out.State = "commit_unknown"
 	if err := tx.Commit(ctx); err != nil {
 		return out, diagnostic.Wrap("recovery.writer.handover.commit_unknown", err)
+	}
+	if lifecycleHistory {
+		s.instanceLifecycleSchema.Store(true)
 	}
 	out.State, out.Enrolled = "admitted", enrolled
 	return out, nil

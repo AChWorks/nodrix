@@ -51,34 +51,38 @@ func (d *duration) UnmarshalJSON(b []byte) error {
 }
 
 type controllerConfig struct {
-	DSN                 string          `json:"dsn"`
-	Epoch               string          `json:"epoch"`
-	Socket              string          `json:"socket"`
-	Listen              string          `json:"listen"`
-	TLS                 tlsFiles        `json:"tls"`
-	LocalOwners         []uint32        `json:"local_owners"`
-	RequestBytes        int64           `json:"request_bytes"`
-	RequestTimeout      duration        `json:"request_timeout"`
-	TelemetryRetention  json.RawMessage `json:"telemetry_retention,omitempty"`
-	BackupSchedules     json.RawMessage `json:"backup_schedules,omitempty"`
-	PathSchedules       json.RawMessage `json:"path_schedules,omitempty"`
-	ProbeHealthPolicies json.RawMessage `json:"probe_health_policies,omitempty"`
-	Alerting            json.RawMessage `json:"alerting,omitempty"`
-	BackupDeliveries    json.RawMessage `json:"backup_deliveries,omitempty"`
-	BackupRetention     json.RawMessage `json:"backup_retention,omitempty"`
+	DSN                 string              `json:"dsn"`
+	Epoch               string              `json:"epoch"`
+	Socket              string              `json:"socket"`
+	Listen              string              `json:"listen"`
+	TLS                 tlsFiles            `json:"tls"`
+	LocalOwners         []uint32            `json:"local_owners"`
+	RequestBytes        int64               `json:"request_bytes"`
+	RequestTimeout      duration            `json:"request_timeout"`
+	TelemetryRetention  json.RawMessage     `json:"telemetry_retention,omitempty"`
+	BackupSchedules     json.RawMessage     `json:"backup_schedules,omitempty"`
+	PathSchedules       json.RawMessage     `json:"path_schedules,omitempty"`
+	ProbeHealthPolicies json.RawMessage     `json:"probe_health_policies,omitempty"`
+	Alerting            json.RawMessage     `json:"alerting,omitempty"`
+	BackupDeliveries    json.RawMessage     `json:"backup_deliveries,omitempty"`
+	BackupRetention     json.RawMessage     `json:"backup_retention,omitempty"`
+	RemoteAccess        *remoteAccessConfig `json:"remote_access,omitempty"`
 }
-type backhaulConfig struct {
-	Binary          string   `json:"binary"`
-	Digest          string   `json:"digest"`
-	Root            string   `json:"root"`
-	Credentials     string   `json:"credentials"`
-	Systemctl       string   `json:"systemctl"`
-	SS              string   `json:"ss"`
-	Template        string   `json:"template"`
-	TemplateDigest  string   `json:"template_digest"`
-	EngineUID       int      `json:"engine_uid"`
-	EngineGID       int      `json:"engine_gid"`
-	ObserveInterval duration `json:"observe_interval"`
+type nativeServiceConfig struct {
+	Binary           string                                    `json:"binary"`
+	Digest           string                                    `json:"digest"`
+	Root             string                                    `json:"root"`
+	Credentials      string                                    `json:"credentials"`
+	Systemctl        string                                    `json:"systemctl"`
+	Busctl           string                                    `json:"busctl,omitempty"`
+	SS               string                                    `json:"ss"`
+	Template         string                                    `json:"template"`
+	TemplateDigest   string                                    `json:"template_digest"`
+	EngineUID        int                                       `json:"engine_uid"`
+	EngineGID        int                                       `json:"engine_gid"`
+	ObserveInterval  duration                                  `json:"observe_interval"`
+	Instances        map[string]engine.NativeArtifactSelection `json:"instances,omitempty"`
+	MigrationTargets []engine.NativeArtifactSelection          `json:"migration_targets,omitempty"`
 }
 
 // Optional internal monitoring settings; omitted means no sampling.
@@ -90,26 +94,33 @@ type telemetryConfig struct {
 	SourceIssues      []telemetryConfigIssue `json:"-"`
 	ReachabilityKnown bool                   `json:"-"`
 }
+type frpConfig struct {
+	Server *nativeServiceConfig `json:"server,omitempty"`
+	Client *nativeServiceConfig `json:"client,omitempty"`
+}
+
 type agentConfig struct {
-	Node             string             `json:"node"`
-	Epoch            string             `json:"epoch"`
-	Journal          string             `json:"journal"`
-	Socket           string             `json:"socket"`
-	ControllerURL    string             `json:"controller_url"`
-	TLS              tlsFiles           `json:"tls"`
-	JoinFile         string             `json:"join_file"`
-	GrantFile        string             `json:"grant_file"`
-	RequestBytes     int64              `json:"request_bytes"`
-	RequestTimeout   duration           `json:"request_timeout"`
-	PollInterval     duration           `json:"poll_interval"`
-	EffectTimeout    duration           `json:"effect_timeout"`
-	Parallelism      int                `json:"parallelism"`
-	STL              *engine.STL        `json:"stl"`
-	RouteBindings    bool               `json:"route_bindings"`
-	LogicalAddressIP string             `json:"logical_address_ip"`
-	Backhaul         *backhaulConfig    `json:"backhaul"`
-	PathWorkload     *engine.PathRunner `json:"path_workload,omitempty"`
-	Telemetry        json.RawMessage    `json:"telemetry,omitempty"`
+	Node                         string               `json:"node"`
+	Epoch                        string               `json:"epoch"`
+	Journal                      string               `json:"journal"`
+	Socket                       string               `json:"socket"`
+	ControllerURL                string               `json:"controller_url"`
+	ControllerAlternateAddresses []string             `json:"controller_alternate_addresses,omitempty"`
+	TLS                          tlsFiles             `json:"tls"`
+	JoinFile                     string               `json:"join_file"`
+	GrantFile                    string               `json:"grant_file"`
+	RequestBytes                 int64                `json:"request_bytes"`
+	RequestTimeout               duration             `json:"request_timeout"`
+	PollInterval                 duration             `json:"poll_interval"`
+	EffectTimeout                duration             `json:"effect_timeout"`
+	Parallelism                  int                  `json:"parallelism"`
+	STL                          *engine.STL          `json:"stl"`
+	RouteBindings                bool                 `json:"route_bindings"`
+	LogicalAddressIP             string               `json:"logical_address_ip"`
+	Backhaul                     *nativeServiceConfig `json:"backhaul"`
+	FRP                          *frpConfig           `json:"frp,omitempty"`
+	PathWorkload                 *engine.PathRunner   `json:"path_workload,omitempty"`
+	Telemetry                    json.RawMessage      `json:"telemetry,omitempty"`
 }
 
 func openConfig(path string) (*os.File, error) {
@@ -149,16 +160,11 @@ func config(path string, out any) error {
 }
 
 func decodeConfig(r io.Reader, out any) error {
-	d := json.NewDecoder(r)
-	d.DisallowUnknownFields()
-	if e := d.Decode(out); e != nil {
-		return e
+	err := localapi.DecodeDocument(r, out, true)
+	if errors.Is(err, localapi.ErrMultipleDocuments) {
+		return fmt.Errorf("config must contain one JSON object: %w", err)
 	}
-	var extra any
-	if !errors.Is(d.Decode(&extra), io.EOF) {
-		return errors.New("config must contain one JSON object")
-	}
-	return nil
+	return err
 }
 
 // The outer JSON and all management settings remain strict. Decode the
@@ -342,6 +348,7 @@ func runControllerWithPanel(ctx context.Context, path, panelPath string) error {
 		workers = append(workers, func(ctx context.Context) { s.RunTelemetryRetention(ctx, *retention) })
 	}
 	workers = append(workers, manager.run)
+	var accessDefaultCatalog string
 	if panelPath != "" {
 		panelCtx, cancelPanel := context.WithCancel(ctx)
 		defer cancelPanel()
@@ -354,6 +361,7 @@ func runControllerWithPanel(ctx context.Context, path, panelPath string) error {
 		}
 		var h http.Handler
 		if err == nil {
+			accessDefaultCatalog = p.Catalog
 			h, err = newPanel(panelCtx, p, manager, "")
 		}
 		var listener net.Listener
@@ -375,6 +383,15 @@ func runControllerWithPanel(ctx context.Context, path, panelPath string) error {
 			})
 		}
 	}
+	if c.RemoteAccess != nil && c.RemoteAccess.Enabled {
+		selected, err := openRemoteAccess(*c.RemoteAccess, s, time.Duration(c.RequestTimeout), c.RequestBytes, func() []string { return manager.catalogPaths(accessDefaultCatalog) })
+		if err != nil {
+			slog.Error("optional delegated HTTPS access unavailable", diagnostic.Describe(err).Attrs()...)
+		} else {
+			defer selected.listener.Close()
+			workers = append(workers, func(ctx context.Context) { serveRemoteAccess(ctx, selected) })
+		}
+	}
 	var worker func(context.Context)
 	if len(workers) != 0 {
 		worker = func(ctx context.Context) {
@@ -393,12 +410,6 @@ func agentRegistry(c agentConfig) (engine.Registry, error) {
 	if c.STL != nil {
 		registry["stl"] = *c.STL
 	}
-	if c.RouteBindings {
-		if c.STL == nil {
-			return nil, errors.New("native route bindings require a configured STL adapter")
-		}
-		registry["route"] = engine.RouteBinding{STL: *c.STL}
-	}
 	if c.LogicalAddressIP != "" {
 		if !filepath.IsAbs(c.LogicalAddressIP) {
 			return nil, errors.New("logical address adapter requires an absolute ip executable path")
@@ -406,7 +417,33 @@ func agentRegistry(c agentConfig) (engine.Registry, error) {
 		registry["address"] = engine.LogicalAddress{IP: c.LogicalAddressIP}
 	}
 	if b := c.Backhaul; b != nil {
-		registry["backhaul"] = engine.Backhaul{Binary: b.Binary, Digest: b.Digest, Root: b.Root, Credentials: b.Credentials, Systemctl: b.Systemctl, SS: b.SS, Template: b.Template, TemplateDigest: b.TemplateDigest, EngineUID: b.EngineUID, EngineGID: b.EngineGID, ObserveInterval: time.Duration(b.ObserveInterval)}
+		registry["backhaul"] = engine.Backhaul{Binary: b.Binary, Digest: b.Digest, Root: b.Root, Credentials: b.Credentials, Systemctl: b.Systemctl, Busctl: b.Busctl, SS: b.SS, Template: b.Template, TemplateDigest: b.TemplateDigest, EngineUID: b.EngineUID, EngineGID: b.EngineGID, ObserveInterval: time.Duration(b.ObserveInterval), Instances: b.Instances, MigrationTargets: b.MigrationTargets}
+	}
+	if f := c.FRP; f != nil {
+		role := func(b *nativeServiceConfig) *engine.FRPRoleRuntime {
+			if b == nil {
+				return nil
+			}
+			return &engine.FRPRoleRuntime{Binary: b.Binary, Digest: b.Digest, Root: b.Root, Credentials: b.Credentials, Systemctl: b.Systemctl, Busctl: b.Busctl, SS: b.SS, Template: b.Template, TemplateDigest: b.TemplateDigest, EngineUID: b.EngineUID, EngineGID: b.EngineGID, ObserveInterval: time.Duration(b.ObserveInterval), Instances: b.Instances, MigrationTargets: b.MigrationTargets}
+		}
+		if f.Server != nil || f.Client != nil {
+			registry["frp"] = engine.FRP{Server: role(f.Server), Client: role(f.Client)}
+		}
+	}
+	if c.RouteBindings {
+		// Preserve the existing explicit native ip selection when present.
+		// Independent routes use the selected local address client or the
+		// installed native ip on PATH. Actual attachment resolution belongs
+		// to its configured provider; a missing tool/provider is capability
+		// or effect evidence, not a reason to disable local management.
+		ip := c.LogicalAddressIP
+		if c.STL != nil && c.STL.IP != "" {
+			ip = c.STL.IP
+		}
+		if ip == "" {
+			ip = "ip"
+		}
+		registry["route"] = engine.NewRouteBinding(ip, registry)
 	}
 	// A new or management-only node can enroll and synchronize before
 	// any engine is installed. Unsupported effects remain adapter errors.
@@ -468,7 +505,7 @@ func runAgent(ctx context.Context, path string) error {
 			if c.PathWorkload != nil {
 				pathRunner = *c.PathWorkload
 			}
-			syncer, syncErr := agent.NewSyncer(j, agent.SyncConfig{PathRunner: pathRunner, URL: c.ControllerURL, JoinFile: c.JoinFile, TLS: t, RequestTimeout: time.Duration(c.RequestTimeout), PollInterval: time.Duration(c.PollInterval), EffectTimeout: time.Duration(c.EffectTimeout), Parallelism: c.Parallelism})
+			syncer, syncErr := agent.NewSyncer(j, agent.SyncConfig{PathRunner: pathRunner, URL: c.ControllerURL, AlternateAddresses: c.ControllerAlternateAddresses, ObserveRuntime: observeAgentRuntime, HandleUpdate: makeRemoteUpdateHandler(j, path), JoinFile: c.JoinFile, TLS: t, RequestTimeout: time.Duration(c.RequestTimeout), PollInterval: time.Duration(c.PollInterval), EffectTimeout: time.Duration(c.EffectTimeout), Parallelism: c.Parallelism})
 			if syncErr == nil {
 				syncWorker = syncer.Run
 				telemetrySync = syncer
@@ -560,6 +597,30 @@ func main() {
 	// permissive umask for state, WAL or generated files.
 	syscall.Umask(0077)
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+	if (len(os.Args) == 1 && operatorTerminal()) || (len(os.Args) >= 2 && (os.Args[1] == "tui" || os.Args[1] == "install")) {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		var args []string
+		installOnly := false
+		if len(os.Args) >= 2 {
+			args = os.Args[2:]
+			installOnly = os.Args[1] == "install"
+		}
+		if err := runOperatorConsole(ctx, args, os.Stdin, os.Stdout, operatorTerminal(), installOnly); err != nil {
+			slog.Error("operator console stopped", diagnostic.Describe(err).Attrs()...)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) >= 2 && os.Args[1] == "access" {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		if err := runAccessCommand(ctx, os.Args[2:], os.Stdout, os.Stderr); err != nil {
+			slog.Error("access preparation stopped", diagnostic.Describe(err).Attrs()...)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) >= 2 && os.Args[1] == "ops" {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
@@ -578,6 +639,45 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) >= 2 && os.Args[1] == "wireguard-local" {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		if err := runWireGuardLocal(ctx, os.Args[2:], os.Stdout, os.Stderr); err != nil {
+			slog.Error("local WireGuard operation stopped", diagnostic.Describe(err).Attrs()...)
+			os.Exit(1)
+		}
+		return
+	}
+	// Internal structured local lifecycle; the public interactive
+	// presentation will consume the same exact native contracts.
+	if len(os.Args) >= 2 && os.Args[1] == "deployment-local" {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		run := func() error { return runLocalLifecycle(ctx, os.Args[2:], os.Stdout) }
+		if len(os.Args) == 3 && os.Args[2] == "-prerequisite-probe" {
+			run = func() error { return runInstallationPrerequisiteProbe(ctx, os.Stdin, os.Stdout) }
+		}
+		if len(os.Args) == 3 && os.Args[2] == "-prerequisite-probe-as-account" {
+			run = func() error { return runInstallationAccountPrerequisiteProbe(ctx, os.Stdin, os.Stdout) }
+		}
+		if err := run(); err != nil {
+			slog.Error("local deployment stopped", diagnostic.Describe(err).Attrs()...)
+			os.Exit(1)
+		}
+		return
+	}
+	// Internal local one-shot execution. A separately managed worker can
+	// survive the selected Agent's exit; never run an Agent self-update
+	// in the same terminating service cgroup.
+	if len(os.Args) >= 2 && os.Args[1] == "deployment-worker" {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		if err := runDeploymentWorker(ctx, os.Args[2:], os.Stdout); err != nil {
+			slog.Error("deployment worker stopped", diagnostic.Describe(err).Attrs()...)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) >= 2 && os.Args[1] == "recovery" {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
@@ -588,7 +688,7 @@ func main() {
 		return
 	}
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: nodrix controller|agent|restore-network -config /absolute/path | nodrix recovery | nodrix panel | nodrix ops -help")
+		fmt.Fprintln(os.Stderr, "usage: nodrix controller|agent|restore-network -config /absolute/path | nodrix tui | nodrix install | nodrix recovery | nodrix panel | nodrix access -help | nodrix ops -help | nodrix wireguard-local -help")
 		os.Exit(2)
 	}
 	f := flag.NewFlagSet(os.Args[1], flag.ExitOnError)

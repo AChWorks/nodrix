@@ -87,7 +87,8 @@ func TestNativeRouteBindingLifecycle(t *testing.T) {
 		t.Fatal(e)
 	}
 	t.Log("retained fixture journal", dir)
-	adapter := engine.RouteBinding{STL: engine.STL{Binary: "/usr/local/bin/stl", IP: "/usr/sbin/ip", Digest: "6410cac65c2acd57bfa7e8b34c84dfb984fd05999155b690b05e198aa08e53f0"}}
+	stl := engine.STL{Binary: "/usr/local/bin/stl", IP: "/usr/sbin/ip", Digest: "6410cac65c2acd57bfa7e8b34c84dfb984fd05999155b690b05e198aa08e53f0"}
+	adapter := engine.NewRouteBinding(stl.IP, engine.Registry{"stl": stl})
 	for _, v := range []protocol.Resource{p, alt} {
 		o, e := adapter.Inspect(ctx, v)
 		if e != nil || o.Present || !o.Exact {

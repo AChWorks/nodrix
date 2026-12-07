@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -24,6 +26,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/localapi"
 	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
 )
 
 func opsValue(t *testing.T, b []byte, name string) string {
@@ -54,7 +57,7 @@ func TestOperationalTemplateStates(t *testing.T) {
 	n := protocol.NodeInventory{Node: "fixture-node", Enrolled: true, LastSeen: &now, ConfiguredAdapters: []string{"stl", "address"}}
 	c := protocol.Command{ID: "fixture-op", Node: n.Node, Action: "ensure", Resource: protocol.Resource{Engine: "address", Instance: "one", Address: &protocol.LogicalAddress{IP: "198.18.0.1"}}}
 	for _, lang := range []string{"en", "fa"} {
-		for _, page := range []string{"overview", "nodes", "node", "capabilities", "register", "connectivity", "monitoring", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "path_runs", "path_new", "path_detail"} {
+		for _, page := range []string{"overview", "nodes", "node", "capabilities", "register", "connectivity", "monitoring", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "path_runs", "path_new", "path_detail", "services", "service_edit"} {
 			v := panelPage{Lang: lang, Dir: "ltr", Page: page, CSRF: "fixture-csrf", Ops: &panelOperations{ReadComplete: true, Form: map[string]string{"node": n.Node, "action": "ensure"}, Engine: "address", Node: &n}}
 			if lang == "fa" {
 				v.Dir = "rtl"
@@ -62,6 +65,11 @@ func TestOperationalTemplateStates(t *testing.T) {
 			o := v.Ops
 			o.Overview = &controller.OperationalOverview{AsOf: now, Nodes: []controller.OperationalCount{{State: "enrolled", Count: 1}}, Resources: []controller.OperationalCount{{State: "route", Count: 2}}, Jobs: []controller.OperationalCount{{State: "uncertain", Count: 3}}}
 			o.Nodes = []protocol.NodeInventory{n}
+			o.NodeMetadata = metadataDraft(n)
+			o.Services = []controller.ServiceSummary{{ID: "svc", Name: "Fixture service", Revision: 1}}
+			o.Service = &controller.ServiceView{Record: controller.ServiceRecord{ID: "svc", Revision: 1, ServiceDocument: controller.ServiceDocument{Name: "Fixture service", Endpoints: []controller.ServiceEndpoint{{ID: "entry", Address: "example.test", Protocol: "tcp", Port: 443}}, Bindings: []controller.ServiceBinding{{ServiceBindingSelection: controller.ServiceBindingSelection{Selection: controller.InspectSelection{Node: n.Node, Resource: "address:one", OperationID: c.ID}, Endpoints: []string{"entry"}}}}, Paths: []controller.ServicePathEvidence{{RunID: "run", PlanID: "plan", Revision: 1}}}}, CurrentRevision: 1, Bindings: []controller.ServiceBindingState{{Node: n.Node, Resource: "address:one", State: "retained_match"}}}
+			o.ServiceDraft = retainedServiceDraft(*o.Service)
+
 			o.Resources = []controller.ResourceInventory{{Node: n.Node, Resource: "address:one", CentralDesired: &controller.ResourceSnapshot{Present: true, OperationID: c.ID, At: &now}, ReturnedState: &controller.ResourceSnapshot{Present: false, Fence: 1, OperationID: "returned-op", At: &now}}}
 			o.Jobs = []controller.OperationSummary{{ID: c.ID, Node: n.Node, Resource: "address:one", Action: "ensure", State: "uncertain", CreatedAt: now}}
 			o.Job = &controller.Job{Command: c, State: "rejected", Receipt: &protocol.Receipt{State: "rejected", Detail: "synthetic failure"}}
@@ -188,6 +196,7 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 		})
 	})
 	p.login()
+	testPanelAccessLifecycle(t, ctx, p, store)
 	requirePanelText(t, p.get("/overview", 200), "Recent operations")
 	requirePanelText(t, p.get("/nodes?lang=en", 200), node)
 	p.get("/nodes/"+node+"?lang=fa", 200)
@@ -304,6 +313,7 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 		t.Fatal("resource inventory semantics")
 	}
 	requirePanelText(t, p.get("/connectivity?node="+node+"&engine=address", 200), "address:fixture-address")
+	testPanelCatalog(t, ctx, p, store, a)
 	// Prepare a different explicit draft before the authority changes.
 	fresh := p.get("/operations/new?node="+node+"&engine=address", 200)
 	freshID := opsValue(t, fresh, "draft_id")
@@ -932,8 +942,62 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 		p.post(pathBase+"/"+serviceID+"/cancel", url.Values{}, 303)
 		t.Log("PATH_SERVICE_PREVIEW_PASS exact bilingual service entry/connector/listener scope, invalid UDP draft, signed submit and cancel")
 
+		// Exercise the new owner-local prepared-path flow using the
+		// same real store, socket credentials and exact dependency.
+		ownerSocket := filepath.Join(root, "api.sock")
+		cli.Reset()
+		must(runOpsCommand(ctx, []string{"-socket", ownerSocket, "-node", node, "-resource", link.Key(), "path-dependency"}, strings.NewReader(""), &cli, &cli))
+		var localDependency protocol.ProbeDependency
+		must(json.Unmarshal(cli.Bytes(), &localDependency))
+		if localDependency.Node != node || localDependency.Resource != link.Key() || localDependency.SpecSHA256 != dep.SpecSHA256 {
+			t.Fatal("owner path dependency mismatch")
+		}
+		localIntent := pathPrepared.Intent
+		localIntent.ID = "owner-prepared-path-fixture"
+		intentRaw, err := json.Marshal(localIntent)
+		must(err)
+		cli.Reset()
+		must(runOpsCommand(ctx, []string{"-socket", ownerSocket, "path-preview"}, bytes.NewReader(intentRaw), &cli, &cli))
+		exact := bytes.Clone(cli.Bytes())
+		var localPrepared controller.PreparedPathRun
+		must(json.Unmarshal(exact, &localPrepared))
+		if localPrepared.Intent.Fingerprint() != localIntent.Fingerprint() || localPrepared.Actor != "local-uid:"+strconv.Itoa(os.Geteuid()) {
+			t.Fatal("owner path preview scope")
+		}
+		if _, err = store.PathRun(ctx, localIntent.ID); err == nil {
+			t.Fatal("preview admitted a run")
+		}
+		localPrepared.Actor = "panel-owner:unrelated"
+		wrong, err := json.Marshal(localPrepared)
+		must(err)
+		cli.Reset()
+		if err = runOpsCommand(ctx, []string{"-socket", ownerSocket, "path-submit-prepared"}, bytes.NewReader(wrong), &cli, &cli); err == nil {
+			t.Fatal("wrong actor accepted")
+		}
+		if _, err = store.PathRun(ctx, localIntent.ID); err == nil {
+			t.Fatal("wrong actor admitted run")
+		}
+		for i := 0; i < 2; i++ {
+			cli.Reset()
+			must(runOpsCommand(ctx, []string{"-socket", ownerSocket, "path-submit-prepared"}, bytes.NewReader(exact), &cli, &cli))
+		}
+		ownerView, err := store.PathRun(ctx, localIntent.ID)
+		must(err)
+		if ownerView.Intent.Fingerprint() != localIntent.Fingerprint() || len(ownerView.Children) != 2*len(localIntent.Directions) {
+			t.Fatalf("owner exact replay mismatch: fingerprint %s vs %s; children %d for %d directions", ownerView.Intent.Fingerprint(), localIntent.Fingerprint(), len(ownerView.Children), len(localIntent.Directions))
+		}
+		for _, child := range ownerView.Children {
+			if child.Command.Actor != "local-uid:"+strconv.Itoa(os.Geteuid()) {
+				t.Fatal("child actor mismatch")
+			}
+			if child.Command.Path == nil || child.Command.Path.RunSHA256 != localIntent.Fingerprint() {
+				t.Fatal("child fingerprint mismatch")
+			}
+		}
+		t.Log("OWNER_PATH_PREPARED_PASS real PG and Unix peer; exact dependency, read-only preview, wrong actor rejected, idempotent submit")
 		t.Log("NATIVE_PATH_WORKSPACE_PASS authenticated real PG preview, exact dependency, signed bilingual form, tamper rejection, replay, history, compare, cancel, native diagnosis")
 	}
+	testFRPOperatorWorkspace(t, ctx, store, p, epoch, inv.WriterGeneration, filepath.Join(root, "api.sock"), os.Getenv("NODRIX_OPS_BIN"))
 	// Web route authentication and CSRF are unchanged.
 	anon, e := http.Get(p.server.URL + "/overview")
 	must(e)
@@ -941,8 +1005,10 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	if anon.Request.URL.Path != "/login" {
 		t.Fatal("unauthenticated overview")
 	}
+	validCSRF := p.csrf
 	p.csrf = "bad"
 	p.post("/operations/preview", url.Values{}, 403)
+	p.csrf = validCSRF
 	t.Log("NATIVE_OPERATIONAL_WORKSPACE_PASS real PostgreSQL, native owner API, Web preview/queue, exact replay/fence, typed synthetic receipts and telemetry, CLI")
 	if os.Getenv("NODRIX_OPS_BROWSER") == "1" || os.Getenv("NODRIX_TEST_NATIVE_PATH") == "1" {
 		populateBrowserPath(t, ctx, store, epoch, inv.WriterGeneration)
@@ -1141,6 +1207,167 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 		}
 		t.Log("ROUTE_PLAN_CANCEL_OWNER_CLI_PASS actual owner socket, idempotent cancellation before effect, unchanged review identity and no dispatch")
 		t.Log("ROUTE_PLAN_OWNER_CLI_PASS actual owner socket, preparation/read/submit/replay, synthetic effect receipts and separate payload state")
+	}
+	{
+		// Real owner Web form and signed preview, synthetic Agent receipts.
+		lifeNode := "fixture-node-b"
+		instance := protocol.Resource{Engine: "backhaul", Instance: "web-lifecycle", Backhaul: &protocol.Backhaul{Role: "client", Transport: "tcp", Tunnel: "127.0.0.1:19001", Credential: "fixture"}}
+		readLife := func(id string) protocol.Command {
+			t.Helper()
+			poll, e := store.Poll(ctx, lifeNode, protocol.PollRequest{Version: protocol.Version, Node: lifeNode, Epoch: epoch, ConfiguredAdapters: []string{"backhaul"}, ResourceFeatures: protocol.ResourceFeatures()})
+			must(e)
+			for _, c := range poll.Commands {
+				if c.ID == id {
+					return c
+				}
+			}
+			t.Fatalf("missing lifecycle dispatch %s", id)
+			return protocol.Command{}
+		}
+		must(store.Enqueue(ctx, protocol.Command{ID: "web-life-create", Node: lifeNode, Resource: instance, Action: "ensure"}, "fixture-owner"))
+		created := readLife("web-life-create")
+		cr := protocol.NewReceipt(created, "verified", "synthetic native instance")
+		cr.Observed = "present"
+		must(store.AcceptReceipt(ctx, lifeNode, cr))
+		lifeURL := "/connectivity?node=" + lifeNode + "&engine=backhaul"
+		requirePanelText(t, p.get(lifeURL+"&lang=en", 200), "Inspect lifecycle")
+		_, loc := p.post("/connectivity/inspect", url.Values{"id": {"web-life-inspect"}, "node": {lifeNode}, "resource": {instance.Key()}, "source": {"central"}, "operation": {created.ID}, "fence": {"0"}, "epoch": {epoch}, "writer_generation": {created.WriterGeneration}, "lifecycle": {"yes"}}, 303)
+		inspection := readLife("web-life-inspect")
+		ir := protocol.NewReceipt(inspection, "verified", "synthetic native activation")
+		ir.Observed = "present"
+		ir.DesiredLifecycle = protocol.InstanceActive
+		ir.NativeLifecycle = protocol.InstanceActive
+		ir.LifecycleRevision = protocol.Digest([]byte("web-owned"))
+		ir.NativeInstanceIdentity = protocol.Digest([]byte("web-native"))
+		ir.NativeInstanceRevision = protocol.Digest([]byte("web-rev"))
+		must(store.AcceptReceipt(ctx, lifeNode, ir))
+		body := p.get(loc+"?lang=en", 200)
+		requirePanelText(t, body, "Instance lifecycle")
+		requirePanelText(t, body, "web-life-inspect/lifecycle-preview")
+		requirePanelText(t, p.get(loc+"?lang=fa", 200), "چرخه عمر نمونه")
+		preview, _ := p.post(loc+"/lifecycle-preview", url.Values{"id": {"web-life-stop"}, "action": {"stop"}}, 200)
+		var stopLife protocol.Command
+		must(json.Unmarshal([]byte(opsValue(t, preview, "prepared")), &stopLife))
+		if stopLife.Action != "stop" || stopLife.InstanceLifecycle == nil || stopLife.InstanceLifecycle.NativeRevision != ir.NativeInstanceRevision {
+			t.Fatal("preview lost exact native revision", stopLife)
+		}
+		_, loc = p.post("/operations/submit", url.Values{"prepared": {opsValue(t, preview, "prepared")}, "signature": {opsValue(t, preview, "signature")}, "confirm": {"yes"}}, 303)
+		stopLife = readLife(stopLife.ID)
+		stopped := protocol.NewReceipt(stopLife, "verified", "synthetic stopped native instance")
+		stopped.Observed = "present"
+		stopped.DesiredLifecycle = protocol.InstanceStopped
+		stopped.NativeLifecycle = protocol.InstanceStopped
+		stopped.LifecycleRevision = stopLife.InstanceLifecycle.Revision
+		stopped.NativeInstanceIdentity = ir.NativeInstanceIdentity
+		stopped.NativeInstanceRevision = protocol.Digest([]byte("web-stopped"))
+		must(store.AcceptReceipt(ctx, lifeNode, stopped))
+		requirePanelText(t, p.get(lifeURL+"&lang=en", 200), "Intentionally stopped")
+		requirePanelText(t, p.get(loc+"?lang=en", 200), "Intentionally stopped")
+		// Exercise the full signed owner HTTP lifecycle on current
+		// retained state rather than treating stop alone as acceptance.
+		// Agent receipts here remain explicitly synthetic.
+		inspectCurrent := func(id string, prior protocol.Command, desired, native string) (protocol.Command, protocol.Receipt) {
+			t.Helper()
+			p.post("/connectivity/inspect", url.Values{"id": {id}, "node": {lifeNode}, "resource": {instance.Key()}, "source": {"central"}, "operation": {prior.ID}, "fence": {"0"}, "epoch": {epoch}, "writer_generation": {created.WriterGeneration}, "lifecycle": {"yes"}}, 303)
+			c := readLife(id)
+			if c.Action != "inspect" || c.InstanceLifecycle == nil || c.Resource.Key() != instance.Key() {
+				t.Fatal("wrong exact lifecycle inspection", c)
+			}
+			r := protocol.NewReceipt(c, "verified", "synthetic current lifecycle observation")
+			r.Observed, r.DesiredLifecycle, r.NativeLifecycle = "present", desired, native
+			r.LifecycleRevision = protocol.Digest([]byte(prior.ID + "-ownership"))
+			r.NativeInstanceIdentity = ir.NativeInstanceIdentity
+			r.NativeInstanceRevision = protocol.Digest([]byte(prior.ID + "-native"))
+			must(store.AcceptReceipt(ctx, lifeNode, r))
+			return c, r
+		}
+		step := func(inspect protocol.Command, r protocol.Receipt, id, action, desired, native string) protocol.Command {
+			t.Helper()
+			preview, _ := p.post("/operations/"+inspect.ID+"/lifecycle-preview", url.Values{"id": {id}, "action": {action}}, 200)
+			var c protocol.Command
+			must(json.Unmarshal([]byte(opsValue(t, preview, "prepared")), &c))
+			if c.ID != id || c.Action != action || c.Resource.Key() != instance.Key() ||
+				c.InstanceLifecycle == nil || c.InstanceLifecycle.NativeIdentity != r.NativeInstanceIdentity ||
+				c.InstanceLifecycle.NativeRevision != r.NativeInstanceRevision || c.InstanceLifecycle.Revision != r.LifecycleRevision {
+				t.Fatal("signed lifecycle preview changed exact selection", c)
+			}
+			data := url.Values{"prepared": {opsValue(t, preview, "prepared")}, "signature": {opsValue(t, preview, "signature")}, "confirm": {"yes"}}
+			p.post("/operations/submit", data, 303)
+			p.post("/operations/submit", data, 303)
+			got := readLife(id)
+			if got.Fingerprint() != c.Fingerprint() {
+				t.Fatal("submitted lifecycle differs from signed preview")
+			}
+			effect := protocol.NewReceipt(got, "verified", "synthetic exact lifecycle effect")
+			effect.Observed, effect.DesiredLifecycle, effect.NativeLifecycle = "present", desired, native
+			effect.LifecycleRevision, effect.NativeInstanceIdentity, effect.NativeInstanceRevision = r.LifecycleRevision, r.NativeInstanceIdentity, r.NativeInstanceRevision
+			if action == "start" || action == "restart" || action == "stop" {
+				effect.NativeInstanceRevision = protocol.Digest([]byte(id + "-effect"))
+			}
+			must(store.AcceptReceipt(ctx, lifeNode, effect))
+			page, e := store.ListResources(ctx, controller.BrowseQuery{Node: lifeNode, Search: instance.Key(), Engine: "backhaul"})
+			must(e)
+			if len(page.Items) != 1 || page.Items[0].CentralDesired == nil {
+				t.Fatal("missing exact central lifecycle projection", page)
+			}
+			snapshot := page.Items[0].CentralDesired
+			if snapshot.OperationID != id || snapshot.DesiredLifecycle != desired || snapshot.NativeLifecycle != native ||
+				snapshot.Present != (desired != protocol.InstanceDetached) {
+				t.Fatal("wrong central lifecycle projection", snapshot)
+			}
+			return got
+		}
+		inspection, ir = inspectCurrent("web-life-inspect-stopped", stopLife, protocol.InstanceStopped, protocol.InstanceStopped)
+		detached := step(inspection, ir, "web-life-detach", "detach", protocol.InstanceDetached, protocol.InstanceStopped)
+		inspection, ir = inspectCurrent("web-life-inspect-detached", detached, protocol.InstanceDetached, protocol.InstanceStopped)
+		adopted := step(inspection, ir, "web-life-adopt", "adopt", protocol.InstanceStopped, protocol.InstanceStopped)
+		inspection, ir = inspectCurrent("web-life-inspect-adopted", adopted, protocol.InstanceStopped, protocol.InstanceStopped)
+		started := step(inspection, ir, "web-life-start", "start", protocol.InstanceActive, protocol.InstanceActive)
+		inspection, ir = inspectCurrent("web-life-inspect-active", started, protocol.InstanceActive, protocol.InstanceActive)
+		restarted := step(inspection, ir, "web-life-restart", "restart", protocol.InstanceActive, protocol.InstanceActive)
+		inspection, ir = inspectCurrent("web-life-inspect-restarted", restarted, protocol.InstanceActive, protocol.InstanceActive)
+		stoppedAgain := step(inspection, ir, "web-life-stop-again", "stop", protocol.InstanceStopped, protocol.InstanceStopped)
+		inspection, ir = inspectCurrent("web-life-inspect-final", stoppedAgain, protocol.InstanceStopped, protocol.InstanceStopped)
+		t.Log("INSTANCE_LIFECYCLE_OWNER_WEB_PASS exact selected inspection, bilingual state, signed preview/submit/replay, stop/detach/adopt/start/restart and durable projections; synthetic native receipts")
+		if os.Getenv("NODRIX_LIFECYCLE_BROWSER") == "1" {
+			// The actual browser exercises current stopped and historical
+			// inspection pages, and submits precisely one selected start.
+			marker := filepath.Join(root, "lifecycle-browser-done")
+			t.Logf("LIFECYCLE_BROWSER_READY url=%s marker=%s", p.server.URL, marker)
+			var browserResult struct {
+				Canceled  string `json:"canceled"`
+				Submitted string `json:"submitted"`
+			}
+			for {
+				if raw, e := os.ReadFile(marker); e == nil {
+					must(json.Unmarshal(raw, &browserResult))
+					break
+				} else if !errors.Is(e, os.ErrNotExist) {
+					t.Fatal(e)
+				}
+				select {
+				case <-ctx.Done():
+					t.Fatal("lifecycle browser qualification did not finish")
+				case <-time.After(200 * time.Millisecond):
+				}
+			}
+			// Navigation away from the preview must not admit a command.
+			if !protocol.ValidID(browserResult.Canceled) || !protocol.ValidID(browserResult.Submitted) || browserResult.Canceled == browserResult.Submitted {
+				t.Fatal("invalid browser fixture result")
+			}
+			if _, e := store.Job(ctx, browserResult.Canceled); !errors.Is(e, pgx.ErrNoRows) {
+				t.Fatal("canceled preview entered durable queue or unavailable read", e)
+			}
+			job, e := store.Job(ctx, browserResult.Submitted)
+			must(e)
+			expected, e := protocol.InstanceActionFromInspection(inspection, ir, browserResult.Submitted, "start")
+			must(e)
+			expected.Actor = job.Command.Actor
+			if job.State != "queued" || job.Command.Fingerprint() != expected.Fingerprint() {
+				t.Fatal("browser submitted different selection", job)
+			}
+			t.Log("INSTANCE_LIFECYCLE_BROWSER_ADMISSION_PASS actual signed browser confirmation, canceled preview absent, exact queued start; no native effect")
+		}
 	}
 	if os.Getenv("NODRIX_OPS_BROWSER") == "1" {
 		// Private loopback fixture only. Browser job controls the stop marker.

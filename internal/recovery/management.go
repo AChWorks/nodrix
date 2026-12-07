@@ -30,18 +30,21 @@ type ManagementOperation struct {
 }
 
 type LocalResourceEvidence struct {
-	Managed    bool               `json:"managed"`
-	SpecSHA256 string             `json:"spec_sha256,omitempty"`
-	Pending    *OperationIdentity `json:"pending,omitempty"`
+	Managed          bool               `json:"managed"`
+	DesiredLifecycle string             `json:"desired_lifecycle,omitempty"`
+	SpecSHA256       string             `json:"spec_sha256,omitempty"`
+	Pending          *OperationIdentity `json:"pending,omitempty"`
 }
 
 // Controller desired and returned state are historical intent/observations,
 // not proof of currently present effects on an unavailable Agent.
 type HistoricalResourceEvidence struct {
-	Fence      int64  `json:"fence"`
-	Present    bool   `json:"present"`
-	SpecSHA256 string `json:"spec_sha256"`
-	Operation  string `json:"operation_id"`
+	Fence            int64  `json:"fence"`
+	Present          bool   `json:"present"`
+	SpecSHA256       string `json:"spec_sha256"`
+	Operation        string `json:"operation_id"`
+	DesiredLifecycle string `json:"desired_lifecycle,omitempty"`
+	NativeLifecycle  string `json:"native_lifecycle,omitempty"`
 }
 
 type ManagementAuthority struct {
@@ -106,7 +109,7 @@ func ProjectManagementOperation(key OperationIdentity, node, epoch, state string
 	if err := json.Unmarshal(receipt, &r); err != nil {
 		return ManagementOperation{}, diagnostic.Wrap("recovery.management.receipt_decode", err)
 	}
-	if !r.Match(c) || r.State != state || r.Validate() != nil {
+	if !r.Match(c) || r.State != state || r.Validate() != nil || c.InstanceLifecycle != nil && r.ValidateFor(c, key.Source) != nil {
 		return ManagementOperation{}, invalidManagement("receipt_identity", "saved receipt and operation evidence differ")
 	}
 	b, err := json.Marshal(r)

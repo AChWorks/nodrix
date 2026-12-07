@@ -3,13 +3,11 @@ package recovery
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"os"
-	"path/filepath"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
-	"golang.org/x/sys/unix"
+	"github.com/AChWorks/nodrix/internal/privatefs"
 )
 
 // CandidateConfigMember is not an original bundle member. It is a private
@@ -78,90 +76,12 @@ func Stage(ctx context.Context, archive, destination string, prepare ConfigPrepa
 	return m, err
 }
 
-// publishPrivateStage owns only the directory it creates. All files
-// and child directories must be synced by prepare before it returns.
-// The final directory is never visible with partially prepared content.
-// Keep the published flag on uncertain parent durability.
-func publishPrivateStage(ctx context.Context, destination string, prepare func(*os.Root, string) error) (published bool, err error) {
-	if destination == "" {
-		return false, invalid("stage", "explicit staging destination required")
-	}
-	if err := ctx.Err(); err != nil {
-		return false, diagnostic.Wrap("recovery.stage", err)
-	}
-	destination, err = filepath.Abs(destination)
-	if err != nil {
-		return false, diagnostic.Wrap("recovery.stage_path", err)
-	}
-	parent, err := os.OpenRoot(filepath.Dir(destination))
-	if err != nil {
-		return false, diagnostic.Wrap("recovery.stage_parent", err)
-	}
-	defer parent.Close()
-	directory, err := parent.Open(".")
-	if err != nil {
-		return false, diagnostic.Wrap("recovery.stage_parent_directory", err)
-	}
-	defer directory.Close()
-	final := filepath.Base(destination)
-	if _, err := parent.Lstat(final); err == nil {
-		return false, diagnostic.Wrap("recovery.stage_exists", os.ErrExist)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return false, diagnostic.Wrap("recovery.stage_destination", err)
-	}
-	tmp := ".nodrix-restore-" + diagnostic.NewRequestID() + ".partial"
-	if err := parent.Mkdir(tmp, 0700); err != nil {
-		return false, diagnostic.Wrap("recovery.stage_create", err)
-	}
-	defer func() {
-		if !published {
-			if cleanup := parent.RemoveAll(tmp); cleanup != nil {
-				err = errors.Join(err, diagnostic.Wrap("recovery.stage_cleanup", cleanup))
-			}
-		}
-	}()
-	stage, err := parent.OpenRoot(tmp)
-	if err != nil {
-		return false, diagnostic.Wrap("recovery.stage_open", err)
-	}
-	defer stage.Close()
-	if err := prepare(stage, destination); err != nil {
-		return false, err
-	}
-	if err := syncStageDirectory(stage, "."); err != nil {
-		return false, diagnostic.Wrap("recovery.stage_sync_directory", err)
-	}
-	if err := ctx.Err(); err != nil {
-		return false, diagnostic.Wrap("recovery.stage_before_publication", err)
-	}
-	fd := int(directory.Fd())
-	if err := unix.Renameat2(fd, tmp, fd, final, unix.RENAME_NOREPLACE); err != nil {
-		return false, diagnostic.Wrap("recovery.stage_publish", err)
-	}
-	published = true
-	if err := directory.Sync(); err != nil {
-		return true, diagnostic.WithDetail("recovery.stage_sync_parent", "publication_uncertain", "staging directory published; parent durability unconfirmed; inspect before retrying", err)
-	}
-	return true, nil
+func publishPrivateStage(ctx context.Context, destination string, prepare func(*os.Root, string) error) (bool, error) {
+	return privatefs.Publish(ctx, destination, "recovery.stage", ".nodrix-restore-", prepare)
 }
-
-// Both the database stream and small members use exclusive private files,
-// and are synced and closed before a staged directory can be published.
 func writeStageFile(root *os.Root, name string, write func(io.Writer) error) error {
-	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return err
-	}
-	if err := write(f); err != nil {
-		return errors.Join(err, f.Close())
-	}
-	return errors.Join(f.Sync(), f.Close())
+	return privatefs.WriteFile(root, name, 0600, write)
 }
-
 func syncStageDirectory(root *os.Root, name string) error {
-	d, err := root.Open(name)
-	if err != nil {
-		return err
-	}
-	return errors.Join(d.Sync(), d.Close())
+	return privatefs.SyncDirectory(root, name)
 }

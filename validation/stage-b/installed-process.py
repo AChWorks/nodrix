@@ -3,10 +3,11 @@
 import argparse
 import base64
 import concurrent.futures
-from contextlib import closing
+from contextlib import closing, contextmanager
 import datetime as dt
 import hashlib
 import http.client
+import http.server
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,7 @@ import statistics
 import sys
 import subprocess
 import tempfile
+import threading
 import time
 from urllib.parse import urlencode
 import zipfile
@@ -186,7 +188,37 @@ def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
-def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False):
+
+@contextmanager
+def artifact_origin(payload, available):
+    """Owned private HTTP source. No DNS, external Internet or host changes."""
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.server.calls += 1
+            if not available or self.path != "/selected":
+                self.send_error(451)
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", str(payload.stat().st_size))
+            self.end_headers()
+            with payload.open("rb") as f:
+                shutil.copyfileobj(f, self.wfile)
+
+        def log_message(self, *_args):
+            pass
+
+    with http.server.HTTPServer(("127.0.0.1", 0), Handler) as server:
+        server.calls = 0
+        worker = threading.Thread(target=server.serve_forever)
+        worker.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}/selected", server
+        finally:
+            server.shutdown()
+            worker.join()
+
+
+def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, artifact_lifecycle=False, incompatible_rollback_only=False, enrollment_only=False, remote_update_only=False, migration_only=False, candidate_from=None, candidate_sha256=None, first_install_only=False, lifecycle_only=False):
     root = life.root
 
     def checked_run(*args, **kw):
@@ -198,19 +230,85 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False):
     def wait(description, fn, seconds=25):
         return wait_for(description, fn, seconds, check=life.check)
 
-    binary = root / "nodrix"
-    baseline = binary
-    if upgrade_from is not None:
-        # Copy the selected, previously verified artifact into our private
-        # fixture. Never launch or change a mutable installed executable.
-        baseline = root / "baseline-nodrix"
-        shutil.copyfile(upgrade_from, baseline)
-        baseline.chmod(0o700)
-        with baseline.open("rb") as f:
-            digest = hashlib.file_digest(f, "sha256").hexdigest()
-        if digest != baseline_sha256:
-            raise RuntimeError("selected baseline executable digest mismatch")
-    checked_run("go", "build", "-o", str(binary), "./cmd/nodrix")
+    artifact_tool = None
+    artifact_digests = {}
+
+    def digest_file(path):
+        with path.open("rb") as f:
+            return hashlib.file_digest(f, "sha256").hexdigest()
+
+    def prepare_candidate(destination):
+        if candidate_from is None:
+            checked_run("go", "build", "-o", str(destination), "./cmd/nodrix")
+            return
+        # The test must execute the exact selected packaged bytes, not a
+        # new build or the mutable source path. Check before any execution.
+        shutil.copyfile(candidate_from, destination)
+        destination.chmod(0o700)
+        actual = digest_file(destination)
+        if actual != candidate_sha256:
+            raise RuntimeError("selected candidate executable digest mismatch")
+        revision = checked_run("git", "rev-parse", "HEAD").decode().strip()
+        if checked_run("git", "status", "--porcelain"):
+            raise RuntimeError("packaged candidate qualification requires its clean fixture checkout")
+        info = checked_run("go", "version", "-m", "-json", str(destination))
+        metadata = {s["Key"]: s["Value"] for s in json.loads(info)["Settings"]}
+        if metadata.get("vcs.revision") != revision or metadata.get("vcs.modified") != "false":
+            raise RuntimeError("selected candidate executable differs from clean fixture revision")
+        print("PACKAGED_CANDIDATE_VERIFIED", revision, actual, destination.stat().st_size, flush=True)
+
+    if artifact_lifecycle:
+        artifact_tool = root / "deployment-artifact"
+        checked_run("go", "build", "-o", str(artifact_tool),
+                    "validation/stage-b/deployment-artifact.go")
+        candidate = root / "candidate-build"
+        prepare_candidate(candidate)
+        candidate_digest = digest_file(candidate)
+
+        def stage(source, destination, expected, version):
+            args = ("-stage", str(destination), "-sha256", expected,
+                    "-bytes", str(source.stat().st_size), "-version", version)
+            result = json.loads(checked_run(str(artifact_tool), "stage", "-path", str(source), *args))
+            assert result["published"] and result["durable"]
+            checked_run(str(artifact_tool), "inspect", *args)
+            staged = destination / "nodrix"
+            assert digest_file(staged) == expected
+            artifact_digests[staged] = expected
+            return staged
+
+        # A selected digest is independent of the transported bytes.
+        # Reproduce a same-length modified candidate; never execute it.
+        bad = root / "modified-candidate"
+        shutil.copyfile(candidate, bad)
+        with bad.open("r+b") as f:
+            first = f.read(1)
+            f.seek(0)
+            f.write(bytes([first[0] ^ 1]))
+        invalid = root / "invalid-stage"
+        failed = subprocess.run([str(artifact_tool), "stage", "-path", str(bad),
+            "-stage", str(invalid), "-sha256", candidate_digest,
+            "-bytes", str(candidate.stat().st_size), "-version", "current-fixture"],
+            capture_output=True, timeout=30)
+        assert failed.returncode != 0 and not invalid.exists()
+        bad.unlink()
+        baseline = stage(upgrade_from, root / "baseline-stage", baseline_sha256, "selected-baseline")
+        binary = stage(candidate, root / "current-stage", candidate_digest, "current-fixture")
+        candidate.unlink()
+        print("ARTIFACT_PRIVATE_STAGE_PASS altered source rejected; exact independent candidate and rollback bytes retained", flush=True)
+    else:
+        binary = root / "nodrix"
+        baseline = binary
+        if upgrade_from is not None:
+            # Copy the selected, previously verified artifact into our private
+            # fixture. Never launch or change a mutable installed executable.
+            baseline = root / "baseline-nodrix"
+            shutil.copyfile(upgrade_from, baseline)
+            baseline.chmod(0o700)
+            with baseline.open("rb") as f:
+                digest = hashlib.file_digest(f, "sha256").hexdigest()
+            if digest != baseline_sha256:
+                raise RuntimeError("selected baseline executable digest mismatch")
+        prepare_candidate(binary)
     if upgrade_from is not None:
         revisions = []
         for label, artifact in (("baseline", baseline), ("current", binary)):
@@ -228,6 +326,142 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False):
             }), flush=True)
         if revisions[0] == revisions[1]:
             raise RuntimeError("mixed-version fixture requires distinct baseline and current revisions")
+    # Controller and Agent A share a host-local immutable artifact store;
+    # Agent B has an independent store. All role pointers are separate.
+    role_stores = {}
+    role_selected = {}
+    role_artifacts = {}
+    if artifact_lifecycle:
+        host_a, host_b = root / "host-a-versions", root / "host-b-versions"
+        role_stores = {"controller": (host_a, "controller"),
+                       NODES[0]: (host_a, "agent"), NODES[1]: (host_b, "agent")}
+        # Use the actual local deployment command for the complete S2
+        # installation workflow, rather than a validation-only consumer.
+        plan_path = root / "release-install.json"
+        platform_os, platform_arch = checked_run("go", "env", "GOOS", "GOARCH").decode().split()
+        def local_install(host, action, **selection):
+            plan_path.write_text(json.dumps({"store": str(host), **selection}))
+            return json.loads(checked_run(str(binary), "deployment-local",
+                                          "-plan", str(plan_path), "-action", action))
+        with artifact_origin(binary, False) as (official, blocked), \
+             artifact_origin(binary, True) as (mirror, reachable):
+            for host in (host_a, host_b):
+                local_install(host, "store-init")
+                for selected in (baseline, binary):
+                    expected = artifact_digests[selected]
+                    version = "selected-baseline" if selected == baseline else "current-fixture"
+                    metadata = root / f"{host.name}-{version}.json"
+                    metadata.write_text(json.dumps({
+                        "tag_name": version, "draft": False, "prerelease": True,
+                        "assets": [{"name": "fixture-nodrix", "state": "uploaded",
+                                    "size": selected.stat().st_size,
+                                    "digest": "sha256:" + expected,
+                                    "browser_download_url": official}],
+                    }))
+                    meta_sources = [{"Kind": "local", "Locator": str(metadata)}]
+                    if selected == baseline:
+                        sources = [{"Kind": "local", "Locator": str(selected)}]
+                        want = [("local", "verified_bytes")]
+                    else:
+                        meta_sources.insert(0, {"Kind": "official", "Locator": official})
+                        sources = [{"Kind": "official", "advertised": True}]
+                        if host == host_a:
+                            sources.append({"Kind": "mirror", "Locator": mirror})
+                            want = [("official", "failed"), ("mirror", "verified_bytes")]
+                        else:
+                            sources.extend([{"Kind": "mirror", "Locator": official},
+                                            {"Kind": "local", "Locator": str(selected)}])
+                            want = [("official", "failed"), ("mirror", "failed"), ("local", "verified_bytes")]
+                    result = local_install(host, "release-install", source_timeout="30s", release_install={
+                        "request": {"Component": "nodrix", "Version": version,
+                                    "OS": platform_os, "Arch": platform_arch, "Asset": "fixture-nodrix"},
+                        "channel": "preview", "metadata_sources": meta_sources, "sources": sources,
+                    })
+                    if selected == binary:
+                        assert [a["state"] for a in result["metadata_attempts"]] == ["failed", "resolved_metadata"]
+                    acquired = result["acquisition"]
+                    assert acquired["release"]["identity"]["sha256"] == expected
+                    assert acquired["release"]["identity"]["bytes"] == selected.stat().st_size
+                    installed = acquired["installed"]
+                    assert [(a["kind"], a["state"]) for a in acquired["attempts"]] == want, acquired
+                    assert installed["published"] and installed["durable"] and not installed["reused"]
+                    actual = Path(installed["path"])
+                    assert digest_file(actual) == expected and actual.stat().st_mode & 0o777 == 0o555
+                    role_artifacts[host, expected] = actual
+                    # The earlier exact accepted resolution is sufficient
+                    # for reuse; no origin/metadata freshness is asserted.
+                    reuse = local_install(host, "release-acquire", release=acquired["release"])
+                    assert reuse["installed"]["reused"] and reuse["installed"]["durable"]
+                    assert reuse["installed"]["path"] == installed["path"] and not reuse.get("attempts")
+                assert len(list((host / "versions").iterdir())) == 2
+            assert blocked.calls == 5 and reachable.calls == 1, (blocked.calls, reachable.calls)
+        print("ARTIFACT_S2_ACQUISITION_PASS actual deployment-local metadata/asset fallback; actual candidate mirror and local fallback; blocked origin; no sources needed for verified reuse", flush=True)
+        print("ARTIFACT_ROLE_STORE_PASS exact versions reused without original source; no duplicate host-local binaries", flush=True)
+
+        def select_role(name, target):
+            host, role = role_stores[name]
+            expected = artifact_digests[target]
+            previous = role_selected.get(name, "")
+            selected = json.loads(checked_run(str(artifact_tool), "store-select",
+                "-store", str(host), "-role", role, "-expected", previous,
+                "-sha256", expected, "-bytes", str(target.stat().st_size)))
+            assert selected.get("previous", "") == previous
+            assert selected["selected"] == expected and selected["durable"]
+            assert selected["changed"] == (previous != expected)
+            executable = Path(selected["executable"])
+            assert executable == host / role / "nodrix"
+            assert executable.resolve() == role_artifacts[host, expected]
+            role_selected[name] = expected
+            # Reobserve all sibling role pointers and exact artifact paths.
+            for other, digest in role_selected.items():
+                other_host, other_role = role_stores[other]
+                actual = json.loads(checked_run(str(artifact_tool), "store-selected",
+                    "-store", str(other_host), "-role", other_role))
+                assert actual == digest
+                assert (other_host / other_role / "nodrix").resolve() == role_artifacts[other_host, digest]
+            return executable
+
+        if incompatible_rollback_only:
+            host, role = role_stores[NODES[0]]
+            select_role(NODES[0], binary)
+            configuration = root / "typed-local.json"
+            backups = root / "typed-backups"
+            backups.mkdir(mode=0o700)
+            configuration.write_text(json.dumps({
+                "node": "typed-local", "epoch": EPOCH,
+                "journal": str(root / "typed-local.db"),
+                "socket": str(root / "typed-local.sock"),
+                "request_bytes": 1048576, "effect_timeout": "2s",
+            }))
+            operation = "incompatible-rollback"
+            try:
+                result = json.loads(checked_run(str(artifact_tool), "store-application-cycle",
+                    "-store", str(host), "-role", role, "-config", str(configuration),
+                    "-backup-directory", str(backups), "-operation", operation,
+                    "-expected", artifact_digests[binary], "-expected-bytes", str(binary.stat().st_size),
+                    "-sha256", artifact_digests[baseline], "-bytes", str(baseline.stat().st_size),
+                    "-expect-local-denial", "-expect-incompatible-rollback"))
+            except subprocess.CalledProcessError as exc:
+                raise RuntimeError("incompatible rollback cycle failed: " +
+                                   exc.stderr.decode(errors="replace")) from None
+            record = result["record"]
+            assert record["phase"] == "preparing" and record["stop_requested"]
+            assert not record["restart_requested"] and not record.get("backup")
+            assert result["stops"] == 1 and result["restarts"] == 1
+            assert result["actual"]["running"]["file"]["sha256"] == artifact_digests[binary]
+            assert result["local_readiness"] == "denied"
+            selected = json.loads(checked_run(str(artifact_tool), "store-selected", "-store", str(host), "-role", role))
+            assert selected == artifact_digests[binary]
+            durable = json.loads(checked_run(str(binary), "deployment-worker", "-store", str(host), "-status", operation))
+            assert durable == record
+            resumed = json.loads(checked_run(str(binary), "deployment-worker", "-store", str(host), "-status", operation+"-resume"))
+            assert resumed["phase"] == "restart_requested"
+            assert resumed["request"]["target"]["sha256"] == artifact_digests[binary]
+            print("ARTIFACT_INCOMPATIBLE_ROLLBACK_PASS actual legacy recovery reader refused typed journal; "
+                  "selector and exact receipt preserved, no repeated stop or incompatible start; "
+                  "explicit known-good resume, local grant denial retained", flush=True)
+            return
+
     pg = Path(checked_run("pg_config", "--bindir").decode().strip())
     data = root / "pg"
     pg_socket = root / "pgsock"
@@ -290,8 +524,55 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False):
         def config(name, value):
             (root / f"{name}.json").write_text(json.dumps(value))
 
+        remote = None
+        first_install = {}
+        if remote_update_only or first_install_only:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("remote_update_fixture",
+                Path(__file__).with_name("remote-update-fixture.py"))
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            if remote_update_only:
+                remote = module.RemoteFixture(life, binary, NODES[0], checked_run)
+
         def start(name, mode, executable=baseline):
+            if first_install_only:
+                assert name not in first_install
+                manager = module.FirstInstallFixture(life, binary, name, mode, checked_run)
+                first_install[name] = manager
+                native_ip = None
+                if name == NODES[0]:
+                    native_ip = shutil.which("ip")
+                    if native_ip is None:
+                        raise RuntimeError("select a test environment with installed native ip")
+                manager.install(checked_run, wait, artifact_origin, native_ip=native_ip)
+                return
+            if remote is not None and name == NODES[0]:
+                remote.start_agent()
+                return
+            if artifact_lifecycle:
+                expected = artifact_digests[executable]
+                executable = select_role(name, executable)
             life.start(name, [str(executable), mode, "-config", str(root / f"{name}.json")])
+            if artifact_lifecycle:
+                def running_identity():
+                    assert life.children[name].poll() is None, "selected process exited"
+                    observed = json.loads(checked_run(str(artifact_tool), "observe",
+                        "-path", str(executable), "-pid", str(life.children[name].pid)))
+                    if observed["disk"]["state"] != "observed" or observed["running"]["state"] != "observed":
+                        return None
+                    assert observed["relation"] == "same_file", observed
+                    assert observed["disk"]["file"]["sha256"] == expected
+                    assert observed["running"]["file"]["sha256"] == expected
+                    return observed
+
+                observed = wait("exact running artifact " + name, running_identity)
+                print("ARTIFACT_RUNNING_IDENTITY", name, json.dumps({
+                    "pid": observed["running"]["pid"],
+                    "start_ticks": observed["running"]["start_ticks"],
+                    "sha256": expected,
+                    "selected_path": str(executable),
+                }), flush=True)
 
         stop = life.stop
 
@@ -321,8 +602,34 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False):
                 rows = db.execute("SELECT seq,payload FROM telemetry_outbox ORDER BY seq").fetchall()
                 return stream, last, dropped, {seq: sha(raw) for seq, raw in rows}
 
+        # Prepare the existing Agent with a private journal and actual
+        # offline acquisition before a Controller process is even present.
+        # Keep the same exact node/epoch/journal when management is selected.
+        def local_config(node):
+            return {"node": node, "epoch": EPOCH,
+                              "journal": str(root / f"{node}.db"),
+                              "socket": str(root / f"{node}.sock"),
+                              "request_bytes": 1048576, "effect_timeout": "2s",
+                              "telemetry": {"sample_delay": "100ms", "sample_timeout": "1s",
+                                            "buffer_bytes": 16777216, "stl_links": False,
+                                            "node_resources": {"filesystem_paths": [str(root)]}}}
+        offline_spool = None
+        if enrollment_only:
+            node = NODES[0]
+            config(node, local_config(node))
+            start(node, "agent", binary)
+            wait("existing local-only Agent socket", lambda: (root / f"{node}.sock").exists())
+            wait("existing Agent offline samples", lambda: len(spool(node)[3]) >= 5)
+            stop(node)
+            offline_spool = spool(node)
+            assert offline_spool[1] >= 5 and offline_spool[2] == 0 and offline_spool[3]
+            print("ENROLLMENT_OFFLINE_JOURNAL_READY", json.dumps({
+                "stream": offline_spool[0], "last_sequence": offline_spool[1],
+                "retained": len(offline_spool[3]), "drops": offline_spool[2],
+            }), flush=True)
+
         config("controller", controller_config)
-        start("controller", "controller", binary if path_only else baseline)
+        start("controller", "controller", binary if path_only or migration_only or lifecycle_only else baseline)
         wait("Controller socket", lambda: controller_socket.exists())
         for node in NODES:
             join = secrets.token_urlsafe(32)
@@ -334,27 +641,329 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False):
                             "join_sha256": sha(join.encode()),
                             "expires_at": (dt.datetime.now(dt.timezone.utc) +
                                            dt.timedelta(minutes=20)).isoformat()}
-            wait("register " + node, lambda: request(controller_socket,
-                     "/v1/nodes/register", "POST", registration, 201))
-            config(node, {"node": node, "epoch": EPOCH,
-                          "journal": str(root / f"{node}.db"),
-                          "socket": str(root / f"{node}.sock"),
-                          "controller_url": f"https://127.0.0.1:{port}",
-                          "tls": certs[node], "join_file": str(join_path),
-                          "request_bytes": 1048576, "request_timeout": "2s",
-                          "poll_interval": "100ms", "effect_timeout": "2s", "parallelism": 1,
-                          "telemetry": {"sample_delay": "100ms", "sample_timeout": "1s",
-                                        "buffer_bytes": 16777216, "stl_links": False,
-                                        "node_resources": {"filesystem_paths": [str(root)]}}})
-            start(node, "agent", binary if path_only and node == NODES[0] else baseline)
+            if first_install_only:
+                # Derive the exact registration from the selected Agent
+                # configuration, before installing it or starting a local
+                # journal. Independently compare the native DER digest and
+                # the trimmed join secret to the original fixture values.
+                join_path.write_text(" \n" + join + "\r\n")
+                config(node, dict(local_config(node),
+                                  controller_url=f"https://127.0.0.1:{port}",
+                                  tls=certs[node], join_file=str(join_path),
+                                  request_timeout="2s", poll_interval="100ms", parallelism=1))
+                enrollment_plan = root / f"{node}-enrollment.json"
+                enrollment_plan.write_text(json.dumps({"binding": {
+                    "Role": "agent", "Config": str(root / f"{node}.json"),
+                    "UID": os.getuid(), "GID": os.getgid()},
+                    "registration_expires_at": registration["expires_at"]}))
+                prepared = checked_run(str(binary), "deployment-local", "-plan",
+                                       str(enrollment_plan), "-action", "enrollment-prepare")
+                assert json.loads(prepared) == registration
+                assert join.encode() not in prepared and b"PRIVATE KEY" not in prepared
+                assert not (root / f"{node}.db").exists()
+                admitted = json.loads(checked_run(str(binary), "ops", "-socket",
+                                                 str(controller_socket), "register", input=prepared))
+                assert admitted["node"] == node and not inventory(node)["enrolled"]
+                print("FIRST_INSTALL_EXACT_REGISTRATION_PASS", node, flush=True)
+            elif enrollment_only:
+                # Actual structured CLI over the existing authorized
+                # owner socket, including exact registration retry.
+                raw = json.dumps(registration).encode()
+                for _ in range(2):
+                    admitted = json.loads(checked_run(str(binary), "ops", "-socket",
+                        str(controller_socket), "register", input=raw))
+                    assert admitted["node"] == node
+                pending = inventory(node)
+                assert not pending["enrolled"] and not pending["revoked"]
+                assert pending["last_seen"] is None
+            else:
+                wait("register " + node, lambda: request(controller_socket,
+                         "/v1/nodes/register", "POST", registration, 201))
+            if not first_install_only:
+                config(node, dict(local_config(node),
+                                  controller_url=f"https://127.0.0.1:{port}",
+                                  tls=certs[node], join_file=str(join_path),
+                                  request_timeout="2s", poll_interval="100ms", parallelism=1))
+            start(node, "agent", binary if remote_update_only or (path_only and node == NODES[0]) else baseline)
         for node in NODES:
             def ready():
                 inv = inventory(node)
-                return inv["enrolled"] and inv["last_seen"] and inv["configured_adapters"] == []
+                expected_adapters = ["address"] if first_install_only and node == NODES[0] else []
+                return inv["enrolled"] and inv["last_seen"] and inv["configured_adapters"] == expected_adapters
             wait("enrollment " + node, ready)
             wait("native history " + node, lambda: len(history(node)) >= 5)
 
+        if first_install_only:
+            for node in NODES:
+                def authenticated():
+                    inv = inventory(node)
+                    report = inv.get("last_runtime")
+                    if not report:
+                        return None
+                    ident = report["identity"]
+                    if ident["pid"] != life.children[node].pid:
+                        return None
+                    assert ident["artifact"] == first_install[node].new
+                    assert report["received_at"] == inv["last_seen"]
+                    return inv
+                wait("authenticated first-installed runtime " + node, authenticated)
+            node, sibling = NODES
+            before = inventory(node)["last_seen"]
+            sibling_pid = life.children[sibling].pid
+            sibling_seen = inventory(sibling)["last_seen"]
+            stream = spool(node)[0]
+            saved = {(r["stream"], r["sequence"]): r["payload_sha256"] for r in history(node)}
+            stop(node)
+            (root / f"{node}.join").unlink()
+            life.start(node, first_install[node].argv)
+            wait("first-installed certificate reconnect", lambda: inventory(node)["last_seen"] > before)
+            wait("independent sibling contact", lambda: inventory(sibling)["last_seen"] > sibling_seen)
+            assert life.children[sibling].pid == sibling_pid and spool(node)[0] == stream
+            after = {(r["stream"], r["sequence"]): r["payload_sha256"] for r in history(node)}
+            assert all(after.get(k) == v for k, v in saved.items())
+            print("FIRST_INSTALL_ENROLLMENT_RECONNECT_PASS", "two actual enrolled Agents, exact runtime,"
+                  " reconnect without join file, retained journal/spool/history and sibling continuity", flush=True)
+            for name in NODES:
+                stop(name)
+            stop("controller")
+            return
+
+        if remote_update_only:
+            node, sibling = NODES
+            prior = life.children[node].pid
+            peer_pid = life.children[sibling].pid
+            before = inventory(sibling)["last_seen"]
+            arch = remote.profile["sources"]["accepted"]["release"]["arch"]
+            selection = {"id": "private-update", "node": node, "release": "fixture-v2",
+                         "os": "linux", "arch": arch, "artifact": remote.new, "source": "accepted"}
+            def submit(v):
+                return json.loads(checked_run(str(binary), "ops", "-socket", str(controller_socket),
+                                              "agent-update", input=json.dumps(v).encode()))
+            def status(v):
+                return json.loads(checked_run(str(binary), "ops", "-socket", str(controller_socket),
+                                              "-id", v, "agent-update-status"))
+            with remote.serve():
+                rejected = dict(selection, id="private-rejected", source="unaccepted")
+                submit(rejected)
+                wait("unaccepted local source rejected", lambda: status(rejected["id"])["state"] == "rejected")
+                assert remote.submissions == 0
+                submit(selection)
+                submit(selection)
+                wait("independent native fixture worker submitted", lambda: remote.submissions == 1, seconds=30)
+                worker = life.children["remote-update-worker"]
+                wait("fixture worker exited", lambda: worker.poll() is not None, seconds=45)
+                if remote.errors:
+                    raise RuntimeError(str(remote.errors))
+                assert remote.calls == ["stop", "restart"], (remote.calls, (root/"remote-update-worker.log").read_text())
+                assert life.children[node].pid != prior and life.children[sibling].pid == peer_pid
+                assert remote.selector.resolve() == remote.store / "versions" / remote.new["sha256"] / "nodrix"
+                def observed():
+                    r = inventory(node).get("last_runtime")
+                    return r and r["identity"]["artifact"] == remote.new
+                wait("actual target reconnect", observed)
+                # The private unprivileged fixture has no root-owned local
+                # inspect grant: running new bytes alone MUST NOT verify.
+                wait("unverified restart retained", lambda: status(selection["id"])["state"] == "restart_requested")
+                assert worker.returncode != 0
+                assert len(list(remote.backups.iterdir())) == 1
+                remote.companion.unlink()
+                stop(node)
+                start(node, "agent")
+                wait("restarted target runtime", observed)
+                time.sleep(.5)
+                assert status(selection["id"])["state"] == "restart_requested"
+                assert remote.submissions == 1 and remote.calls == ["stop", "restart"]
+                wait("sibling contact continued", lambda: inventory(sibling)["last_seen"] > before)
+                # Record the operator's exact local decision only after
+                # the fixture owns a terminal worker and reconciled state.
+                pending = status(selection["id"])
+                original_report = pending["report"]
+                selected_request = root / "update-request.json"
+                selected_request.write_text(json.dumps(pending["request"]))
+                command = [str(binary), "recovery", "node", "resolve-update",
+                           "-config", str(root / f"{node}.json"), "-request", str(selected_request),
+                           "-note", "fixture worker terminal; native target retained"]
+                refused = subprocess.run(command + ["-confirm"], capture_output=True, timeout=10)
+                assert refused.returncode != 0, "active Agent journal allowed offline closure"
+                successor = dict(selection, id="private-update-successor", source="unaccepted")
+                submit(successor)
+                time.sleep(.4)
+                assert status(successor["id"])["state"] == "queued"
+                native = pending["native_operation"]
+                record = remote.store / (".nodrix-activation-" + sha(native.encode()) + ".json")
+                record_digest = digest_file(record)
+                plan_digest = digest_file(remote.plan_path)
+                stop(node)
+                stop("controller")
+                unconfirmed = subprocess.run(command, capture_output=True, timeout=10)
+                assert unconfirmed.returncode != 0
+                resolution = json.loads(checked_run(*command, "-confirm"))
+                assert resolution == json.loads(checked_run(*command, "-confirm"))
+                assert resolution["operation"] == selection["id"]
+                assert digest_file(record) == record_digest and digest_file(remote.plan_path) == plan_digest
+                if upgrade_from is not None:
+                    # Actual prior resolution-unaware Controller and Agent
+                    # keep normal management working on the same populated
+                    # PG and SQLite state. Never substitute mock negotiation.
+                    start("controller", "controller", baseline)
+                    wait("prior Controller socket", lambda: controller_socket.exists())
+                    contact = inventory(node)["last_seen"]
+                    start(node, "agent")
+                    wait("current Agent on prior Controller", lambda: observed() and inventory(node)["last_seen"] > contact)
+                    time.sleep(.5)
+                    assert status(selection["id"])["state"] == "restart_requested"
+                    assert status(successor["id"])["state"] == "queued"
+                    stop(node)
+                    # Explicit private compatible process rollback; no
+                    # installed unit/selector change. Old Agent sees the
+                    # original admission and must not launch a new worker.
+                    life.start(node, [str(baseline), "agent", "-config", str(root / f"{node}.json")])
+                    old_digest = digest_file(baseline)
+                    def old_runtime():
+                        r=inventory(node).get("last_runtime")
+                        return r and r["identity"]["artifact"]["sha256"] == old_digest
+                    wait("prior Agent runtime on populated journal", old_runtime)
+                    time.sleep(.5)
+                    assert status(selection["id"])["state"] == "restart_requested"
+                    assert remote.submissions == 1 and remote.calls == ["stop", "restart"]
+                    stop(node)
+                    stop("controller")
+                    print("REMOTE_UPDATE_MIXED_PEER_PASS old Controller/new Agent and old Agent retained durable admission; no replay or unsupported closure", flush=True)
+                start("controller", "controller", binary)
+                wait("current Controller socket", lambda: controller_socket.exists())
+                start(node, "agent")
+                def locally_resolved():
+                    result=status(selection["id"])
+                    return result if result["state"] == "resolved_locally_unverified" else None
+                closed=wait("authenticated local resolution", locally_resolved)
+                assert closed["report"] == original_report
+                assert closed["resolution"] == resolution
+                assert not closed.get("reconnect")
+                wait("successor dispatched without native effect", lambda: status(successor["id"])["state"] == "rejected")
+                assert remote.submissions == 1 and remote.calls == ["stop", "restart"]
+                assert digest_file(record) == record_digest and digest_file(remote.plan_path) == plan_digest
+                assert life.children[sibling].pid == peer_pid
+                if upgrade_from is not None:
+                    # Roll back the Controller reader once more after the
+                    # new terminal metadata is populated. Ordinary
+                    # management remains compatible and a completed row
+                    # is not dispatched; return to the new reader for
+                    # the exact local resolution representation.
+                    stop("controller")
+                    start("controller","controller",baseline)
+                    wait("prior Controller on populated closure schema",lambda: controller_socket.exists())
+                    contact=inventory(node)["last_seen"]
+                    wait("ordinary management after reader rollback",lambda: inventory(node)["last_seen"]>contact)
+                    assert status(successor["id"])["state"]=="rejected"
+                    assert remote.submissions==1
+                    stop("controller")
+                    start("controller","controller",binary)
+                    wait("current Controller reader restored",lambda: controller_socket.exists())
+                    assert status(selection["id"])==closed
+                    print("REMOTE_UPDATE_READER_ROLLBACK_PASS retained resolution and ordinary management across prior Controller",flush=True)
+                print("REMOTE_UPDATE_LOCAL_RESOLUTION_PASS",json.dumps({"state":closed["state"],
+                     "original_native_phase":closed["report"]["phase"],
+                     "next":status(successor["id"])["state"],"native_effect_count":remote.submissions,
+                     "mixed_peer":upgrade_from is not None,"retained_plan_and_receipt":True}),flush=True)
+                print("REMOTE_UPDATE_PROCESS_PASS", json.dumps({"previous": remote.old,
+                    "target": remote.new, "submissions": remote.submissions, "native_fixture_actions": remote.calls,
+                    "local_readiness": "denied", "controller_state": closed["state"],
+                    "sibling_pid_unchanged": True, "native_systemd": False}), flush=True)
+            stop(node)
+            stop(sibling)
+            stop("controller")
+            return
+
+        if enrollment_only:
+            node, sibling = NODES
+            # Verify original offline bytes independently from received
+            # history, not merely a live contact or successful join.
+            stream, last, dropped, pending = offline_spool
+
+            def original_history():
+                rows = history(node)
+                by_seq = {row["sequence"]: row for row in rows if row["stream"] == stream}
+                if not all(seq in by_seq for seq in pending):
+                    return None
+                for seq, digest in pending.items():
+                    row = by_seq[seq]
+                    assert sha(base64.b64decode(row["payload_base64"], validate=True)) == digest
+                    assert row["payload_sha256"] == digest
+                return by_seq
+
+            wait("exact original offline publications", original_history)
+            current = spool(node)
+            assert current[0] == stream and current[1] >= last and current[2] == dropped
+            def acknowledged():
+                path = root / f"{node}.db.telemetry"
+                with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+                    db.execute("BEGIN")
+                    identity, drops = db.execute(
+                        "SELECT stream,dropped FROM telemetry_identity").fetchone()
+                    assert identity == stream and drops == dropped
+                    remaining = {seq for (seq,) in db.execute("SELECT seq FROM telemetry_outbox")}
+                    for (raw,) in db.execute("SELECT publication FROM telemetry_delivery"):
+                        publication = json.loads(raw)
+                        assert publication["stream"] == stream
+                        remaining.add(publication["sequence"])
+                    return not remaining.intersection(pending)
+
+            wait("offline payloads acknowledged", acknowledged)
+            before = inventory(node)
+            sibling_before = inventory(sibling)["last_seen"]
+            assert before["last_seen"] and sibling_before
+            # Existing enrolled identity reconnects with its private
+            # certificate alone; the test-only one-use file is removed.
+            stop(node)
+            (root / f"{node}.join").unlink()
+            start(node, "agent", binary)
+            wait("existing enrolled node reconnects without join file",
+                 lambda: inventory(node)["last_seen"] > before["last_seen"])
+            wait("independent sibling remains active",
+                 lambda: inventory(sibling)["last_seen"] > sibling_before)
+            wait("original offline evidence after reconnect", original_history)
+            assert spool(node)[0] == stream
+            print("ENROLLMENT_EXISTING_AGENT_PASS actual local-only journal, exact offline history,"
+                  " structured registration replay, authenticated reconnect without join file,"
+                  " independent fresh sibling", flush=True)
+            for name in NODES:
+                stop(name)
+            stop("controller")
+            return
+
+        if artifact_lifecycle:
+            # Native parser verification of disposable unit copies only.
+            # No systemctl start/install/reload or real host unit mutation.
+            units = root / "units"
+            units.mkdir()
+            names = ("nodrix-controller.service", "nodrix-agent.service",
+                     "nodrix-network-restore.service")
+            host_a = role_stores["controller"][0]
+            for name in names:
+                template = (Path("packaging/systemd") / name).read_text()
+                role = "controller" if name == names[0] else "agent"
+                original = f"/usr/local/libexec/nodrix/{role}/nodrix"
+                assert original in template
+                rendered = template.replace("/usr/local/libexec/nodrix", str(host_a))
+                assert str(host_a / role / "nodrix") in rendered
+                (units / name).write_text(rendered)
+            checked_run("systemd-analyze", "verify", "--man=no",
+                        *(str(units / name) for name in names))
+            print("ARTIFACT_SYSTEMD_TEMPLATE_VERIFY_PASS Controller and Agent select independent paths; boot restore shares Agent selector", flush=True)
+            # Both current role selections on host A intentionally share
+            # the exact baseline inode, but can move separately later.
+            assert os.path.samefile(host_a / "agent" / "nodrix", host_a / "controller" / "nodrix")
+
         life.ready_record()
+
+        if migration_only or lifecycle_only:
+            def db_query(command):
+                return checked_run(*admin, "-d", "nodrix_process_fixture", "-At", "-c",
+                                   command).decode().strip()
+            qualify_native_migration_processes(life, binary, baseline, controller_socket,
+                                               start, stop, inventory, wait,
+                                               db_query if lifecycle_only else None)
+            return
 
         if path_only:
             qualify_path_processes(life, binary, baseline, controller_socket, config, start, stop,
@@ -445,6 +1054,139 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False):
                 state = spool(node)
                 return state if len(state[3]) >= 5 else None
             return wait("offline spool " + node, queued)
+
+        if artifact_lifecycle:
+            # The fixture supervisor owns foreground children only. Use
+            # the product's real preparation/activation/receipt code for
+            # every role switch without mutating host service units.
+            activation_backups = root / "activation-backups"
+            activation_backups.mkdir(mode=0o700)
+
+            def activate_role(name, target, label):
+                host, role = role_stores[name]
+                previous = role_selected[name]
+                expected = artifact_digests[target]
+                old = role_artifacts[host, previous]
+                operation = name + "-" + label
+                args = ["store-application-cycle", "-store", str(host),
+                        "-role", role, "-config", str(root / f"{name}.json"),
+                        "-backup-directory", str(activation_backups), "-operation", operation,
+                        "-expected", previous, "-expected-bytes", str(old.stat().st_size),
+                        "-sha256", expected, "-bytes", str(target.stat().st_size)]
+                if role == "agent":
+                    # This deliberately unprivileged test lacks a root-owned
+                    # local inspect grant. Reconnect is verified separately
+                    # via the authenticated Controller, never fake local ready.
+                    args.append("-expect-local-denial")
+                try:
+                    result = json.loads(checked_run(str(artifact_tool), *args))
+                except subprocess.CalledProcessError as exc:
+                    raise RuntimeError(f"application cycle {operation} failed: exit={exc.returncode}; " +
+                                       exc.stderr.decode(errors="replace")) from None
+                receipt = result["record"]
+                assert receipt["request"]["id"] == operation
+                assert receipt["request"]["target"]["sha256"] == expected
+                assert receipt["backup"]["identity"]["sha256"]
+                assert Path(receipt["backup"]["path"]).exists()
+                assert result["actual"]["running"]["file"]["sha256"] == expected
+                assert result["restarts"] == 1
+                assert result["local_readiness"] == ("denied" if role == "agent" else "verified")
+                assert receipt["phase"] == ("restart_requested" if role == "agent" else "verified")
+                assert result["stops"] == (1 if role == "agent" else 0)
+                # Exercise the product's actual independent worker status
+                # entry point after the fixture's activation worker exits.
+                durable = json.loads(checked_run(str(binary), "deployment-worker",
+                    "-store", str(host), "-status", operation))
+                assert durable == receipt
+                role_selected[name] = expected
+                print("ARTIFACT_APPLICATION_ACTIVATION", name, label, json.dumps({
+                    "phase": receipt["phase"], "local_readiness": result["local_readiness"],
+                    "backup_kind": receipt["backup"]["kind"],
+                    "backup_sha256": receipt["backup"]["identity"]["sha256"],
+                    "target": expected, "native_stops": result["stops"],
+                    "native_restarts": result["restarts"],
+                    "actual_pid": result["actual"]["running"]["pid"],
+                }), flush=True)
+
+            def switch_controller(target, label):
+                before = {node: history(node) for node in NODES}
+                pids = {node: procs[node].pid for node in NODES}
+                stop("controller")
+                offline = {node: pending(node) for node in NODES}
+                activate_role("controller", target, label)
+                start("controller", "controller", target)
+                wait("Controller socket after " + label, lambda: controller_socket.exists())
+                for node in NODES:
+                    confirm_delivery(node, offline[node], before[node])
+                    assert procs[node].pid == pids[node] and procs[node].poll() is None
+                    assert remote_get(node, "/v1/session", 200)["epoch"] == EPOCH
+                print("ARTIFACT_CONTROLLER_SWITCH_PASS", label, flush=True)
+
+            switch_controller(binary, "upgrade")
+            switch_controller(baseline, "rollback")
+            switch_controller(binary, "reupgrade")
+
+            a, b = NODES
+            def switch_agent(node, sibling, target, label):
+                before = history(node)
+                other_pid, controller_pid = procs[sibling].pid, procs["controller"].pid
+                seen = inventory(sibling)["last_seen"]
+                stop(node)
+                saved = spool(node)
+                activate_role(node, target, label)
+                start(node, "agent", target)
+                confirm_delivery(node, saved, before)
+                wait("new Agent native sample " + node, lambda:
+                     any(row["sequence"] > saved[1] for row in history(node, stream=saved[0])))
+                wait("sibling management " + sibling, lambda: inventory(sibling)["last_seen"] > seen)
+                assert procs[sibling].pid == other_pid and procs[sibling].poll() is None
+                assert procs["controller"].pid == controller_pid and procs["controller"].poll() is None
+                assert remote_get(node, "/v1/session", 200)["epoch"] == EPOCH
+                assert spool(node)[0] == saved[0] and spool(node)[2] == 0
+                if target == binary:
+                    def runtime_report():
+                        inv = inventory(node)
+                        report = inv.get("last_runtime")
+                        if not report:
+                            return None
+                        ident = report["identity"]
+                        pid = procs[node].pid
+                        if ident["pid"] != pid:
+                            return None
+                        exe = Path(f"/proc/{pid}/exe")
+                        ticks = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+                        assert ident["artifact"] == {"sha256": digest_file(exe), "bytes": exe.stat().st_size}
+                        assert ident["artifact"]["sha256"] == artifact_digests[target]
+                        assert ident["start_ticks"] == ticks and ident["boot_id"] == Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+                        assert report["received_at"] == inv["last_seen"] and report["management_path"] == 0
+                        return report
+                    print("ARTIFACT_AUTHENTICATED_RUNTIME_PASS", node, label,
+                          json.dumps(wait("actual authenticated runtime " + node, runtime_report)), flush=True)
+                else:
+                    wait("legacy Agent contact without runtime evidence " + node,
+                         lambda: not inventory(node).get("last_runtime"))
+                    print("ARTIFACT_LEGACY_RUNTIME_UNKNOWN_PASS", node, label, flush=True)
+                print("ARTIFACT_AGENT_SWITCH_PASS", node, label, flush=True)
+
+            switch_agent(a, b, binary, "upgrade")
+            # No new incompatible persisted shapes activated in this
+            # fixture. The data-dependent downgrade guards remain intact.
+            switch_agent(a, b, baseline, "compatible-rollback")
+            switch_agent(a, b, binary, "reupgrade")
+            switch_agent(b, a, binary, "upgrade")
+            for name, (host, role) in role_stores.items():
+                assert role_selected[name] == artifact_digests[binary]
+                assert (host / role / "nodrix").resolve() == role_artifacts[host, artifact_digests[binary]]
+                assert len(list((host / "versions").iterdir())) == 2
+                for selected in (baseline, binary):
+                    digest = artifact_digests[selected]
+                    assert digest_file(role_artifacts[host, digest]) == digest
+            for node in NODES:
+                validate_rows(node, history(node))
+                stop(node)
+            stop("controller")
+            print("ARTIFACT_LIFECYCLE_ACCEPTANCE_PASS", flush=True)
+            return
 
         def qualify_mixed_version():
             # Same ordinary epoch only. This is not reactivation of a
@@ -1082,6 +1824,260 @@ OR s.retained_head_sha256 IS DISTINCT FROM o.payload_sha256"""))
         raise
 
 
+def qualify_native_migration_processes(life, binary, baseline, controller_socket, start, stop,
+                                       inventory, wait, lifecycle_db=None):
+    """Actual predecessor negotiation and data-dependent persisted-state refusal.
+
+    All jobs refer to disposable private resources. No native adapter is
+    configured here: rejection after the compatible Agent receives the
+    exact migration is intentional. Real effects are qualified separately.
+    """
+    root = life.root
+    a, b = NODES
+    lifecycle = lifecycle_db is not None
+    label = "INSTANCE_LIFECYCLE" if lifecycle else "NATIVE_MIGRATION"
+
+    def digest(path):
+        with path.open("rb") as f:
+            return hashlib.file_digest(f, "sha256").hexdigest()
+
+    def observed(node, executable):
+        expected = digest(executable)
+        process = life.children[node]
+        def ready():
+            assert process.poll() is None, (node, process.returncode)
+            report = inventory(node).get("last_runtime")
+            identity = report and report["identity"]
+            if identity and identity["pid"] == process.pid:
+                assert identity["artifact"]["sha256"] == expected
+                assert digest(Path(f"/proc/{process.pid}/exe")) == expected
+                return identity
+        return wait("exact actual Agent identity " + node, ready)
+
+    def job(id):
+        return request(controller_socket, "/v1/jobs/" + id)
+
+    def enqueue(id, node, action, resource, migration=None):
+        c = {"id": id, "node": node, "action": action, "fence": 0, "resource": resource}
+        if migration is not None:
+            c["instance_lifecycle" if lifecycle else "engine_migration"] = migration
+        assert request(controller_socket, "/v1/jobs", "POST", c, 202)["id"] == id
+        return job(id)["command"]
+
+    def terminal(id, expected):
+        def done():
+            result = job(id)
+            if result["state"] in ("verified", "rejected", "uncertain"):
+                assert result["state"] == expected, result
+                return result
+        return wait("exact terminal " + id, done)
+
+    def local(node, id):
+        with closing(sqlite3.connect((root / f"{node}.db").as_uri()+"?mode=ro",
+                                     uri=True, timeout=1)) as db:
+            return db.execute("SELECT command,state,receipt,sent FROM operations WHERE id=?",
+                              ("remote:" + id,)).fetchone()
+
+    def probe(node, id):
+        definition = {"engine": "probe", "instance": id, "probe": {
+            "spec": {"id": id, "kind": "tcp", "layer": "endpoint",
+                     "address": "127.0.0.1", "port": 1},
+            "interval": "200ms", "paused": True}}
+        enqueue(id, node, "inspect", definition)
+        got = terminal(id, "verified")
+        assert got["receipt"]["observed"] == "absent", got
+        return got
+
+    def activation_refusal(name):
+        helper = root / "lifecycle-deployment-artifact"
+        store = root / "lifecycle-versions"
+        backups = root / "lifecycle-activation-backups"
+        if not helper.exists():
+            run("go", "build", "-o", str(helper), "validation/stage-b/deployment-artifact.go")
+            backups.mkdir(mode=0o700)
+            run(str(helper), "store-create", "-store", str(store))
+            for executable in (binary, baseline):
+                run(str(helper), "store-install", "-store", str(store), "-path", str(executable),
+                    "-sha256", digest(executable), "-bytes", str(executable.stat().st_size))
+        role = "controller" if name == "controller" else "agent"
+        selection = ["-store", str(store), "-role", role]
+        run(str(helper), "store-select", *selection, "-expected", "",
+            "-sha256", digest(binary), "-bytes", str(binary.stat().st_size))
+        args = [str(helper), "store-application-cycle", *selection,
+                "-config", str(root / f"{name}.json"), "-backup-directory", str(backups),
+                "-operation", "lifecycle-incompatible-"+role,
+                "-expected", digest(binary), "-expected-bytes", str(binary.stat().st_size),
+                "-sha256", digest(baseline), "-bytes", str(baseline.stat().st_size),
+                "-expect-populated-incompatible-rollback"]
+        if role == "agent":
+            args.append("-expect-local-denial")
+        try:
+            result = json.loads(run(*args))
+        except subprocess.CalledProcessError as exc:
+            raise RuntimeError("populated activation refusal: " + exc.stderr.decode(errors="replace")) from None
+        assert result["record"]["phase"] == "preparing", result
+        assert result["actual"]["running"]["file"]["sha256"] == digest(binary), result
+        assert result["stops"] == (1 if role == "agent" else 0)
+        assert result["restarts"] == (1 if role == "agent" else 0)
+        assert result["local_readiness"] == ("denied" if role == "agent" else "verified")
+        assert json.loads(run(str(helper), "store-selected", *selection)) == digest(binary)
+        print(label + "_ACTIVATION_REFUSAL_PASS", role, "stops", result["stops"],
+              "explicit-resume-restarts", result["restarts"], flush=True)
+
+    old_a, old_b = observed(a, baseline), observed(b, baseline)
+    # A newer binary may create additive metadata, but opening it alone
+    # must not make a journal incompatible with the preceding reader.
+    stop(a)
+    start(a, "agent", binary)
+    observed(a, binary)
+    before = probe(a, "migration-before-record")
+    stop(a)
+    start(a, "agent", baseline)
+    old_a = observed(a, baseline)
+    assert job("migration-before-record") == before
+    print(label + "_PRE_RECORD_ROLLBACK_PASS", flush=True)
+    if lifecycle:
+        # An additive schema migration alone must not retire the prior
+        # Controller. The selected ordinary epoch remains unchanged.
+        assert lifecycle_db("SELECT schema_version FROM controller_identity") == "1"
+        stop("controller")
+        start("controller", "controller", baseline)
+        wait("compatible predecessor Controller", lambda: inventory(b))
+        assert job("migration-before-record") == before
+        probe(b, "lifecycle-pre-record-controller-rollback")
+        stop("controller")
+        start("controller", "controller", binary)
+        wait("compatible current Controller", lambda: inventory(b))
+        assert lifecycle_db("SELECT schema_version FROM controller_identity") == "1"
+        print(label + "_CONTROLLER_PRE_RECORD_ROLLBACK_PASS", flush=True)
+
+    specs = [
+        {"engine": "frp", "instance": "migration-frp", "frp": {
+            "credential": "fixture-unused", "server": {
+                "control": "127.0.0.1:39722", "force_tls": False, "tls": {}}}},
+        {"engine": "backhaul", "instance": "migration-backhaul", "backhaul": {
+            "role": "server", "transport": "tcp", "tunnel": "127.0.0.1:39721",
+            "entry": "127.0.0.1:39723", "backend": "127.0.0.1:39724",
+            "credential": "fixture-unused", "udp": True}},
+    ]
+    exact = {}
+    for v in specs:
+        prefix = v["instance"]
+        selected = {"from": sha((prefix+":old").encode()), "to": sha((prefix+":new").encode()),
+                    "revision": sha((prefix+":unavailable-owned-revision").encode())}
+        exact[prefix] = enqueue(prefix, a, "inspect" if lifecycle else "engine_migrate",
+                                v, {} if lifecycle else selected)
+        exact[prefix+"-successor"] = enqueue(prefix+"-successor", a, "inspect", v)
+    # Wait for independent exact verified operations on both real old
+    # processes AFTER submission, rather than rely on a timer/synthetic poll.
+    old_contact = {n: inventory(n)["last_seen"] for n in NODES}
+    probe(a, "migration-independent-old-a")
+    probe(b, "migration-independent-old-b")
+    wait("old processes continue authenticated contact",
+         lambda: all(inventory(n)["last_seen"] > old_contact[n] for n in NODES))
+    for id, cmd in exact.items():
+        j = job(id)
+        assert j["state"] == "queued" and j["command"] == cmd and not j.get("receipt"), j
+        assert local(a, id) is None
+    assert observed(a, baseline)["pid"] == old_a["pid"]
+    assert observed(b, baseline)["pid"] == old_b["pid"]
+    if lifecycle:
+        assert lifecycle_db("SELECT schema_version FROM controller_identity") == "3"
+    print(label + "_OLD_AGENT_QUEUE_PASS both engine heads and successors retained", flush=True)
+
+    # Upgrade A alone. The absent adapter must produce an exact rejection
+    # rather than an effect or silently altered command; the independent
+    # old sibling continues on its previous binary.
+    stop(a)
+    start(a, "agent", binary)
+    selected = observed(a, binary)
+    saved = {}
+    for id, cmd in exact.items():
+        result = terminal(id, "rejected")
+        assert result["command"] == cmd and result["receipt"]["id"] == id
+        assert result["receipt"]["detail"] == "adapter " + cmd["resource"]["engine"] + " not configured", result
+        def accepted():
+            row = local(a, id)
+            return row if row and row[3] == 1 else None
+        row = wait("durable exact receipt " + id, accepted)
+        assert json.loads(row[0]) == cmd and row[1] == "rejected"
+        assert json.loads(row[2]) == result["receipt"]
+        saved[id] = (result, row)
+    probe(b, "migration-independent-old-b-after-upgrade")
+    assert observed(b, baseline)["pid"] == old_b["pid"]
+    print(label + "_CURRENT_AGENT_EXACT_REJECTION_PASS", flush=True)
+
+    # Closed fixture journal: inspect immutable main bytes, not a new WAL
+    # reader. A predecessor must refuse the actual incompatible schema.
+    stop(a)
+    journal = root / f"{a}.db"
+    assert not Path(str(journal)+"-wal").exists(), "closed Journal still has WAL"
+    with closing(sqlite3.connect(journal.as_uri()+"?mode=ro&immutable=1",uri=True)) as db:
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        assert version in ((10,) if lifecycle else (6, 7)), version
+        assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        assert db.execute("SELECT count(*) FROM native_engine_selections").fetchone()[0] == 0
+    journal_hash = digest(journal)
+    rejected = subprocess.run([str(baseline),"agent","-config",str(root/f"{a}.json")],
+                              capture_output=True,timeout=15)
+    assert rejected.returncode != 0, "incompatible old Agent started"
+    assert f"unsupported SQLite schema {version}".encode() in rejected.stderr+rejected.stdout, (
+        rejected.stderr+rejected.stdout).decode(errors="replace")[-2000:]
+    assert digest(journal) == journal_hash, "old reader changed selected Journal"
+    assert not Path(str(journal)+"-wal").exists() or Path(str(journal)+"-wal").stat().st_size == 0
+    print(label + "_OLD_AGENT_STORAGE_REFUSAL_PASS", version, journal_hash, flush=True)
+    if lifecycle:
+        failed_backup = root / "incompatible-agent-backup"
+        failed = subprocess.run([str(baseline), "recovery", "node", "backup",
+                                 "-config", str(root / f"{a}.json"), "-artifact", str(failed_backup)],
+                                capture_output=True, timeout=30)
+        assert failed.returncode != 0 and not failed_backup.exists(), failed
+        assert digest(journal) == journal_hash
+        print(label + "_OLD_AGENT_BACKUP_REFUSAL_PASS", flush=True)
+        activation_refusal(a)
+    start(a, "agent", binary)
+    recovered = observed(a,binary)
+    assert recovered["pid"] != selected["pid"]
+    probe(a, "migration-compatible-recovered")
+    for id, (result,row) in saved.items():
+        assert job(id) == result and local(a,id) == row
+    assert observed(b,baseline)["pid"] == old_b["pid"]
+    if lifecycle:
+        # Verify the actual older recovery reader against a real native
+        # snapshot, then its startup refusal against the same persisted DB.
+        archive = root / "lifecycle-controller.zip"
+        run(str(binary), "recovery", "backup", "-config", str(root / "controller.json"),
+            "-archive", str(archive))
+        plan = json.loads(run(str(baseline), "recovery", "plan", "-archive", str(archive)))
+        assert plan["state"] == "source_inspected", plan
+        assert any(f["scope"] == "writer_preparation_schema" and f["state"] == "unsupported"
+                   for f in plan["report"]["findings"]), plan
+        stop("controller")
+        query = """SELECT row_to_json(j)::text FROM jobs j ORDER BY id"""
+        original = lifecycle_db(query)
+        rejected = subprocess.run([str(baseline), "controller", "-config", str(root / "controller.json")],
+                                  capture_output=True, timeout=15)
+        assert rejected.returncode != 0 and b"unsupported Controller schema" in (
+            rejected.stdout + rejected.stderr), rejected
+        assert lifecycle_db("SELECT schema_version FROM controller_identity") == "3"
+        assert lifecycle_db(query) == original
+        assert not controller_socket.exists()
+        activation_refusal("controller")
+        assert lifecycle_db(query) == original
+        start("controller", "controller", binary)
+        wait("explicit compatible Controller recovery", lambda: inventory(a))
+        probe(b, "lifecycle-compatible-controller-recovered")
+        for id, (result, row) in saved.items():
+            assert job(id) == result and local(a, id) == row
+        assert observed(b, baseline)["pid"] == old_b["pid"]
+        assert observed(a, binary)["pid"] == recovered["pid"]
+        print(label + "_OLD_CONTROLLER_STORAGE_AND_PLAN_REFUSAL_PASS schema=3; compatible recovery preserved jobs and both Agents", flush=True)
+    for n in NODES:
+        stop(n)
+    stop("controller")
+    print(label + "_ACTUAL_PREDECESSOR_PROCESS_PASS",flush=True)
+
+
 def qualify_path_processes(life, binary, baseline, controller_socket, config, start, stop,
                            inventory, wait, controller_config):
     """Actual binary process acceptance, using the existing private PG/PKI fixture.
@@ -1338,8 +2334,38 @@ def main():
     parser.add_argument("--upgrade-from", type=Path,
                         help="previously verified baseline executable for ordinary mixed-version process qualification")
     parser.add_argument("--baseline-sha256", help="independently verified SHA256 of the selected baseline")
+    parser.add_argument("--candidate-from", type=Path,
+                        help="selected packaged executable built from the fixture's exact source revision")
+    parser.add_argument("--candidate-sha256", help="independently verified SHA256 of the selected candidate")
     parser.add_argument("--path-only",action="store_true",help="qualify actual coordinated native workload processes in the private fixture")
+    parser.add_argument("--artifact-lifecycle", action="store_true", help="qualify private artifact staging and independent compatible process update/rollback")
+    parser.add_argument("--incompatible-rollback-only", action="store_true",
+                        help="qualify refusal of the actual pre-typed-state baseline and explicit known-good recovery")
+    parser.add_argument("--enrollment-only", action="store_true",
+                        help="qualify existing local-only Agent and fresh sibling manual enrollment, exact registration retry and offline replay")
+    parser.add_argument("--remote-update-only", action="store_true", help="qualify authenticated update, real independent worker and fixture-manager restart")
+    parser.add_argument("--migration-only", action="store_true",
+                        help="qualify actual predecessor Agent migration negotiation and Journal compatibility")
+    parser.add_argument("--lifecycle-compatibility-only", action="store_true",
+                        help="qualify actual pre-lifecycle Agent/Controller refusal and compatible recovery")
+    parser.add_argument("--first-install-only", action="store_true",
+                        help="qualify exact preview, prepare, durable worker, first activation and enrollment in the private process fixture")
     args = parser.parse_args()
+    if args.lifecycle_compatibility_only and (args.upgrade_from is None or args.path_only
+            or args.artifact_lifecycle or args.enrollment_only or args.remote_update_only
+            or args.incompatible_rollback_only or args.migration_only or args.first_install_only):
+        parser.error("--lifecycle-compatibility-only needs an exact pre-lifecycle baseline and is separate")
+    if args.first_install_only and (args.upgrade_from is not None or args.path_only or args.artifact_lifecycle
+            or args.incompatible_rollback_only or args.enrollment_only or args.remote_update_only or args.migration_only):
+        parser.error("--first-install-only is a separate current-candidate process qualification")
+    if args.migration_only and (args.upgrade_from is None or args.path_only or args.artifact_lifecycle or args.enrollment_only or args.remote_update_only or args.incompatible_rollback_only):
+        parser.error("--migration-only needs an exact baseline and is a separate process qualification")
+    if args.remote_update_only and (args.path_only or args.artifact_lifecycle or args.enrollment_only):
+        parser.error("--remote-update-only is separate from path, artifact and enrollment fixtures")
+    if args.enrollment_only and (args.upgrade_from is not None or args.path_only or args.artifact_lifecycle or args.incompatible_rollback_only):
+        parser.error("--enrollment-only is an independent current-candidate process qualification")
+    if args.incompatible_rollback_only and not args.artifact_lifecycle:
+        parser.error("--incompatible-rollback-only requires --artifact-lifecycle")
     if (args.upgrade_from is None) != (args.baseline_sha256 is None):
         parser.error("--upgrade-from and --baseline-sha256 must be supplied together")
     if args.upgrade_from is not None:
@@ -1347,6 +2373,15 @@ def main():
                 or len(args.baseline_sha256) != 64
                 or any(c not in "0123456789abcdef" for c in args.baseline_sha256)):
             parser.error("select an absolute regular baseline executable and its lowercase SHA256")
+    if (args.candidate_from is None) != (args.candidate_sha256 is None):
+        parser.error("--candidate-from and --candidate-sha256 must be supplied together")
+    if args.candidate_from is not None and (
+            not args.candidate_from.is_absolute() or not args.candidate_from.is_file()
+            or len(args.candidate_sha256) != 64
+            or any(c not in "0123456789abcdef" for c in args.candidate_sha256)):
+        parser.error("select an absolute regular candidate executable and its lowercase SHA256")
+    if args.artifact_lifecycle and (args.upgrade_from is None or args.path_only):
+        parser.error("--artifact-lifecycle needs an exact baseline and is separate from --path-only")
     life = Lifetime(None)
     signal.signal(signal.SIGTERM, life.interrupt)
     signal.signal(signal.SIGINT, life.interrupt)
@@ -1354,14 +2389,28 @@ def main():
     try:
         print(f"FIXTURE_ROOT {life.root}", flush=True)
         life.check()
-        fixture(life, args.upgrade_from, args.baseline_sha256,args.path_only)
+        fixture(life, args.upgrade_from, args.baseline_sha256,args.path_only,args.artifact_lifecycle,args.incompatible_rollback_only,args.enrollment_only,args.remote_update_only,args.migration_only, candidate_from=args.candidate_from, candidate_sha256=args.candidate_sha256, first_install_only=args.first_install_only, lifecycle_only=args.lifecycle_compatibility_only)
     except FixtureInterrupted as exc:
         print(str(exc), file=sys.stderr, flush=True)
     finally:
         life.close()
     if life.interrupted is not None:
         return 128 + life.interrupted
-    if args.path_only:
+    if args.first_install_only:
+        print("PASS: actual first-install preparation, independent worker and enrollment; fixture manager, Agent readiness denial preserved")
+    elif args.lifecycle_compatibility_only:
+        print("PASS: actual pre-lifecycle Agent/Controller compatibility, refusal and explicit recovery")
+    elif args.migration_only:
+        print("PASS: actual predecessor Agent deferral and compatible Journal recovery")
+    elif args.remote_update_only:
+        print("PASS: actual authenticated update, independent fixture-manager activation and offline local resolution; denied readiness remains unverified")
+    elif args.enrollment_only:
+        print("PASS: actual existing Agent manual enrollment and exact offline replay")
+    elif args.incompatible_rollback_only:
+        print("PASS: incompatible rollback refused, explicit compatible process recovery")
+    elif args.artifact_lifecycle:
+        print("PASS: verified private artifact preparation and actual independently selected Controller/Agent process upgrade and compatible rollback", flush=True)
+    elif args.path_only:
         print("PASS: actual coordinated path Controller/Agent process acceptance; private PG + SQLite + mTLS + native iperf3",flush=True)
     elif args.upgrade_from is None:
         print("PASS: actual Controller/Agent processes; private PG + SQLite + mTLS; "

@@ -4,7 +4,7 @@
 
 NODRIX is intended to unify Linux node, tunnel, private link, service, path selection, monitoring, recovery and DNS/CDN management for human and AI operators. Independent engines carry traffic; a coherent management layer coordinates them.
 
-The architecture baseline is accepted and implementation is under scoped qualification. The [five-release roadmap](docs/ROADMAP.md) defines cumulative stable operator outcomes; the current target is R1 Network Manager, not the entire future portfolio. Existing Controller/Agent, native engine, monitoring and recovery slices remain experimental until their applicable installed/release gates pass. No supported production runtime or release is claimed. Owner selected GNU AGPL v3.0; formal license publication and third-party distribution compliance remain required before software distribution.
+The architecture baseline is accepted and implementation is under scoped qualification. The [five-release roadmap](docs/ROADMAP.md) defines cumulative stable operator outcomes; the current target is R1 Network Manager, not the entire future portfolio. Existing Controller/Agent, native engine, monitoring and recovery slices remain experimental until their applicable installed/release gates pass. No supported production runtime or release is claimed.
 
 ## Project map
 
@@ -21,4 +21,8 @@ The architecture baseline is accepted and implementation is under scoped qualifi
 
 Start with the roadmap, specification, architecture and active release work from Program #1. Follow the recorded authorization and validation gates; architecture acceptance does not itself authorize production effects or implementation outside the approved scope. Keep code/behavior changes subject to independent review, respect repository mutation scope and obtain Owner approval for user-visible UX and consequential decisions. Related repositories are read-only unless expressly authorized.
 
-Installation instructions will follow a validated implementation. No production deployment or release exists yet.
+The local console is available as `nodrix tui` or `nodrix install` ([scope and usage](docs/OPERATIONS.md#local-interactive-console)). For a private evaluation, follow the [installation walkthrough](docs/OPERATIONS.md#private-evaluation-installation-walkthrough) and [local installation/activation contracts](docs/OPERATIONS.md#local-deployment-preparation-and-activation-r1-development-contract), then the [Add node workflow](docs/OPERATIONS.md#controller-panel-add-node) or [manual enrollment](docs/OPERATIONS.md#manual-enrollment-of-a-new-or-existing-local-only-agent). These are development-candidate procedures, not an unattended public installer or a stable supported-environment claim. Use the [native operational log guidance](docs/OPERATIONS.md#operational-logs-and-native-retention) for diagnosis. Review the [actual coverage boundary](docs/OPERATIONS.md#actual-coverage-boundary) and active R1 acceptance before evaluation. No production deployment or published release exists yet.
+
+## License
+
+NODRIX-owned software is licensed under the [GNU Affero General Public License, version 3 only](LICENSE) (SPDX: `AGPL-3.0-only`). Third-party components retain their respective licenses. Distribution notices, corresponding-source obligations and independently acquired engine distribution rights remain part of the release gate in the [roadmap](docs/ROADMAP.md#7-common-stable-release-gate-every-release).

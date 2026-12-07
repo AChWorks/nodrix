@@ -309,6 +309,32 @@ with the independently prepared configuration, using the actual service manager.
 Check its listener, owner socket, service identity and mutual TLS. Do not
 activate the retired writer concurrently.
 
+### Persisted-state compatibility and binary rollback
+
+Controller schema 3/4 retains instance-lifecycle history for ordinary/bound writers. The first durable lifecycle command or local evidence advances schema 1/2 to 3/4 atomically. An older Controller that cannot interpret this schema must not be started on that database; choose a compatible executable or a separately verified recovery plan and reconcile the post-backup evidence. Do not downgrade schema markers or reactivate a retired writer. The compatibility check is independent of the executable version selection and of each Agent journal.
+
+### Agent local state and binary rollback
+
+Before a deliberate Agent upgrade, retain the known-good executable/config and a
+verified native offline state artifact when the selected upgrade changes persistent
+formats. Upgrading the executable alone does not activate the extended-resource SQLite
+compatibility boundary; see [Architecture §7](ARCHITECTURE.md#7-installation-version-negotiation-and-supply-chain).
+Once a new typed format is durably used, readers that do not understand that format cannot open the affected journal or spool. The journal uses schema 4/5 for extended resource commands, 6/7 for native migration, 8/9 for versioned FRP Registration commands, and 10/11 for instance-lifecycle commands; the spool uses schema 3 for extended resource observations and 4 for FRP Registration observations. Each newer schema preserves the earlier capabilities. A legacy-only, otherwise compatible
+journal/spool remains readable. The spool is optional: a spool-only incompatibility
+does not prohibit compatible local or remote management. Independent native services
+are not stopped or removed by either compatibility check.
+
+For a failed or incompatible binary rollback, keep the actual current SQLite files,
+their WAL, identity, pending commands, receipts and delivery evidence. Use a compatible
+Agent/reader with that same state (rollback to a compatible build or roll forward).
+If deliberately selecting a verified pre-activation backup is necessary, stop only
+the affected Agent, retain a native backup of the current state first, reconcile actual
+native ownership and Controller receipts/fences/stream frontiers and explicitly
+account for all changes since the selected backup. Stage the verified backup separately;
+do not replace a live journal or reuse a retired writer. There is no automatic state
+replacement, schema-version reset or replay of pending effects. Normal management
+wire negotiation and independent older nodes are a separate compatibility domain.
+
 ## 4. Migrate each Agent independently
 
 For each available node, select its actual configuration and stopped Journal.

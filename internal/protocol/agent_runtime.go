@@ -1,0 +1,54 @@
+package protocol
+
+import (
+	"errors"
+	"strconv"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/artifact"
+)
+
+// AgentRuntimeIdentity is advisory evidence captured from the actually
+// running Agent once per process, not a reported package version, an
+// installed path, a signature/attestation or a new authorization grant.
+type AgentRuntimeIdentity struct {
+	Artifact   artifact.Identity `json:"artifact"`
+	OS         string            `json:"os"`
+	Arch       string            `json:"arch"`
+	PID        int               `json:"pid"`
+	BootID     string            `json:"boot_id"`
+	StartTicks string            `json:"start_ticks"`
+}
+
+func (v AgentRuntimeIdentity) Validate() error {
+	if v.Artifact.Bytes <= 0 || !ValidDigest(v.Artifact.SHA256) || !ValidID(v.OS) || !ValidID(v.Arch) || v.PID <= 0 || !ValidID(v.BootID) {
+		return errors.New("invalid observed Agent runtime identity")
+	}
+	if _, err := strconv.ParseUint(v.StartTicks, 10, 64); err != nil {
+		return errors.New("invalid observed Agent process start")
+	}
+	return nil
+}
+
+type AgentRuntimeReport struct {
+	Identity AgentRuntimeIdentity `json:"identity"`
+	// Index into the Agent's locally configured management paths, not a
+	// peer address or remote capability/authority. Zero is the primary.
+	ManagementPath int `json:"management_path"`
+}
+
+func (v AgentRuntimeReport) Validate() error {
+	if v.ManagementPath < 0 {
+		return errors.New("invalid management path index")
+	}
+	return v.Identity.Validate()
+}
+
+// ReceivedAt is the Controller's time of actual authenticated poll
+// admission. It is historical contact evidence, not a current process
+// attestation or a proof of a particular activation operation.
+type AgentRuntimeObservation struct {
+	AgentRuntimeReport
+	ReceivedAt       time.Time `json:"received_at"`
+	WriterGeneration string    `json:"writer_generation,omitempty"`
+}

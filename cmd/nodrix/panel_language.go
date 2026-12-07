@@ -19,6 +19,7 @@ type languageView struct {
 	Status                               int
 	Ops                                  *panelOperations
 	Policy                               *panelPolicyAttempt
+	Access                               *panelAccessView
 }
 
 func viewSignature(key, raw string) string {
@@ -28,7 +29,12 @@ func viewSignature(key, raw string) string {
 }
 
 func (p *panel) prepareLanguageView(r *http.Request, v *panelPage, status int) {
-	if v.Ops == nil && v.PolicyAttempt == nil {
+	// The FRP correlation GET is read-only. Re-read its exact query in the new locale,
+	// instead of serializing observations or an incomplete selection view.
+	if v.Page == "frp_registration" && r.Method == http.MethodGet {
+		return
+	}
+	if v.Ops == nil && v.PolicyAttempt == nil && v.Access == nil {
 		return
 	}
 	if r.Method != "POST" && v.Error == "" {
@@ -45,18 +51,24 @@ func (p *panel) prepareLanguageView(r *http.Request, v *panelPage, status int) {
 		// list readback (for inspection failures). Never embed raw telemetry,
 		// job receipts, policy configuration, or protected credentials.
 		ops = &panelOperations{
-			ProbeEditing: o.ProbeEditing, ProbeDependencyRows: o.ProbeDependencyRows, Form: o.Form, Engine: o.Engine, Resource: o.Resource, Node: o.Node,
+			ProbeEditing: o.ProbeEditing, ProbeDependencyRows: o.ProbeDependencyRows, FRPProxyRows: o.FRPProxyRows, FRPPortRows: o.FRPPortRows, Form: o.Form, Engine: o.Engine, Resource: o.Resource, Node: o.Node,
 			Prepared: o.Prepared, PathPrepared: o.PathPrepared, PreparedJSON: o.PreparedJSON, Signature: o.Signature, ResourceJSON: o.ResourceJSON,
 			DraftID: o.DraftID, SubmissionOutcome: o.SubmissionOutcome,
 			InspectSelection: o.InspectSelection, InspectRetry: o.InspectRetry,
 			Query: o.Query, QueryAttempt: o.QueryAttempt,
+			NodeMetadata: o.NodeMetadata, Service: o.Service, ServiceDraft: o.ServiceDraft, ServiceAttach: o.ServiceAttach, ServiceAttachment: o.ServiceAttachment,
 		}
 		if o.InspectSelection != nil {
 			ops.ReadComplete, ops.Resources, ops.AsOf, ops.Next = o.ReadComplete, o.Resources, o.AsOf, o.Next
 			ops.Epoch, ops.WriterGeneration = o.Epoch, o.WriterGeneration
 		}
 	}
-	raw, err := json.Marshal(languageView{Page: v.Page, Error: v.Error, Stage: v.FailureStage, Class: v.FailureClass, RequestID: v.RequestID, Status: status, Ops: ops, Policy: v.PolicyAttempt})
+	var access *panelAccessView
+	if a := v.Access; a != nil {
+		// Only nonsecret draft and exact signed change, not the one-time bearer.
+		access = &panelAccessView{Draft: a.Draft, Prepared: a.Prepared, Raw: a.Raw, Signature: a.Signature, Outcome: a.Outcome}
+	}
+	raw, err := json.Marshal(languageView{Page: v.Page, Error: v.Error, Stage: v.FailureStage, Class: v.FailureClass, RequestID: v.RequestID, Status: status, Ops: ops, Policy: v.PolicyAttempt, Access: access})
 	if err != nil {
 		return
 	}
@@ -76,7 +88,14 @@ func (p *panel) viewLanguage(w http.ResponseWriter, r *http.Request, s panelSess
 		return
 	}
 	v := p.page(r, s, view.Page)
-	v.Ops, v.PolicyAttempt = view.Ops, view.Policy
+	v.Ops, v.PolicyAttempt, v.Access = view.Ops, view.Policy, view.Access
+	if v.Access != nil {
+		if p.backup == nil || p.backup.store == nil {
+			http.Error(w, "Active Controller required.", http.StatusConflict)
+			return
+		}
+		p.fillAccessContext(v.Access)
+	}
 	v.Error, v.FailureStage, v.FailureClass, v.RequestID = view.Error, view.Stage, view.Class, view.RequestID
 	if v.PolicyAttempt != nil {
 		v.Catalogs = p.catalogs()
@@ -100,6 +119,12 @@ func (p *panel) viewLanguage(w http.ResponseWriter, r *http.Request, s panelSess
 }
 
 func viewFailureGuidance(v panelPage) string {
+	if v.Access != nil && v.Access.Outcome != "" {
+		if v.Access.Outcome == "submission_rejected" {
+			return panelText(v.Lang, "ops_guidance_rejected")
+		}
+		return panelText(v.Lang, "access_reconcile")
+	}
 	if v.Ops == nil {
 		return panelFailureGuidance(v.Lang, v.FailureStage, v.FailureClass)
 	}

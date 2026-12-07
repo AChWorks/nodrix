@@ -16,7 +16,7 @@ go build ./cmd/nodrix
 
 The default suite exercises typed envelopes and journal/fence/claims/uncertain-effect recovery, including a real abrupt test subprocess exit. Integration tests are explicitly opt-in, so their default skips are not acceptance evidence.
 
-- For `TestControllerAgentPostgresTLS`, set `NODRIX_TEST_PG_DSN` to an explicitly provisioned, **empty dedicated** `nodrix_stage_b_test` (or suffixed `nodrix_stage_b_test_*`) PostgreSQL database. Use a dedicated non-superuser role. The suite leaves evidence in the database. Run `go test -v -count=1 -run '^TestControllerAgentPostgresTLS$' ./internal/agent`. It generates ephemeral test-only TLS material internally. Its effect adapter is synthetic, not the native engine.
+- For `TestControllerAgentPostgresTLS`, set `NODRIX_TEST_PG_DSN` to an explicitly provisioned, **empty dedicated** `nodrix_stage_b_test` (or suffixed `nodrix_stage_b_test_*`) PostgreSQL database. Use a dedicated non-superuser role. The suite leaves evidence in the database. Run `go test -v -count=1 -run '^TestControllerAgentPostgresTLS$' ./internal/agent`. It generates ephemeral test-only TLS material internally. Its effect adapter is synthetic, not the native engine. The alternate-management subtest uses actual independent transparent TCP paths to the same mTLS Controller, interrupts committed enrollment and operation replies, verifies exact receipt replay, complete partition/local authority, stale central command rejection and revocation. No installed relay, host routing changes or deployed credentials are involved.
 - Run `go test -v -count=1 -run '^TestSourceClockStoreLifecycle$' ./internal/controller` with the same `NODRIX_TEST_PG_DSN` convention pointing to a **separate empty disposable database**. The test creates a legacy Controller identity, opens concurrent Stores, verifies the committed advisory seed is shared, then deliberately corrupts only the fixture seed to prove local proof and management fallback. It requires the native Linux clock-domain evidence and PostgreSQL core random UUID support for this optional qualification; no production database or shared schema mutation.
 - For `TestBackhaulReleaseLoopback`, set `NODRIX_TEST_BACKHAUL_BINARY` to an absolute path to a verified upstream artifact. Run `go test -v -count=1 -run '^TestBackhaulReleaseLoopback$' ./internal/engine`. The test uses unprivileged local processes, the production config renderer, installed `ss` for actual listener readback, and loopback-only synthetic TCP/UDP traffic. Its numeric and hostname subtests use the same verified executable.
 - For `TestBackhaulNativeSystemdLifecycle`, only on the explicitly authorized dedicated VM with the recorded scope marker, installed verified Backhaul, separate service account and packaged systemd template: run `NODRIX_TEST_NATIVE_SYSTEMD=1 go test -v -count=1 -run '^TestBackhaulNativeSystemdLifecycle$' ./internal/engine` as root **inside the guest**. It creates unique, temporary loopback-only fixture instances and cleans its owned artifacts. This is not a general-purpose installer or permission to run on another host.
@@ -39,6 +39,18 @@ bytes in accessible candidate-bound evidence, then close the browser and
 signal the fixture's exact completion marker. These tests are not an
 installed delegated-account, live geographic/VRF, or fleet capacity proof.
 
+### Local operator console
+
+Run `go test -race -count=1 -run '^TestOperator' ./cmd/nodrix` for menu
+routing, EN/FA input, exact preview/submission and selected local Agent
+identity, private preparation/cancellation and prompt cancellation.
+Run `python3 validation/stage-b/operator-console.py /absolute/path/to/nodrix`
+against the selected actual binary for PTY and line-mode entry behavior,
+including narrow terminal, dumb terminal, Persian digits and no-color.
+These tests use private fixtures or no service connections. Terminal
+font/bidi appearance and real installed privileged lifecycle effects remain
+separate acceptance.
+
 ### Management dashboard and destination-local recovery (Stage C)
 
 Run `go test -count=1 -run '^TestPanel' ./cmd/nodrix` for the HTTP session,
@@ -60,6 +72,26 @@ From the repository root, run `python3 validation/stage-b/installed-process.py` 
 
 It qualifies certificate-bound enrollment, authenticated local history and remote access boundaries, native node-resource acquisition, paginated exact payload/digest/identity evidence, management progress under paced concurrent inventory/history reads, Controller interruption, continued Agent collection, one Agent restart during the interruption, and exact pending-payload replay with unchanged first receipts, zero reported drops and distinct acquisition series after restart. It also verifies that each captured pre-reconnect publication leaves both the Agent outbox and its prepared-delivery slot, without requiring the active spool to empty. The fixture prints pre-interruption and post-recovery request latency distributions, process CPU time and end-of-phase RSS for the Controller and Agents. These are measurements of the stated short, co-located workload, not fleet capacity, database resource utilization, outage SLOs or fixed product limits. Exact candidate/environment results belong to the PR.
 
+For focused manual/existing/offline enrollment qualification:
+
+```sh
+python3 -B validation/stage-b/installed-process.py --enrollment-only
+```
+
+The current-candidate fixture first starts a local-only Agent before the
+Controller exists, retains actual native observations, and stops only that
+Agent. It registers each selected certificate through the real structured
+CLI and owner socket, including exact repeated submissions, and starts
+management with the original node/epoch/journal. It verifies the original
+offline publications byte-for-byte by SHA-256, original stream and sequence,
+their removal from both the outbox and prepared-delivery slot, and
+authenticated reconnect without the used join file while the independent
+fresh sibling continues contact. The PostgreSQL/mTLS integration regression
+also covers concurrent exact registration, conflicting identity/digest/expiry,
+enrolled replay without changing contact and revoked replay denial.
+This is process-level acceptance, not installed systemd, SSH bootstrap,
+dedicated-node data-plane or production enrollment qualification.
+
 For an ordinary same-epoch mixed-version process qualification, reuse this fixture with a previously verified baseline Linux executable and its independently established digest:
 
 ```sh
@@ -67,6 +99,441 @@ python3 -B validation/stage-b/installed-process.py --upgrade-from "$BASELINE_NOD
 ```
 
 The fixture copies the selected baseline into its private directory, checks the digest before any execution and records distinct clean Go build revisions and hashes for both executables. It starts the actual old Controller and Agents, uses the current local CLI to capture and inspect a full pre-upgrade backup without migrating the source, then replaces only the Controller while one old Agent keeps collecting and the other returns later. It verifies exact queued bytes, original first receipts, acknowledgement and stream identity on both nodes. It also exercises a same-epoch ordinary Controller-only rollback while the Agents remain old, verifies the full backup alternative if the old writer does not maintain newer compact-history head proof metadata (no source repair inferred), then re-upgrades the Controller and verifies new admissions and compact backup. Finally it upgrades each Agent independently while its sibling continues management. The selected baseline must support the fixture's native telemetry/management contract; a failure is evidence to inspect, not a claim of universal backward compatibility. The rollback experiment does not authorize returning to a retired recovered writer or replacing an active Controller database with an older snapshot. No installed unit, existing database, real engine or dedicated VM is modified.
+
+**Verified artifact preparation and independent process lifecycle (R1).**
+
+For acceptance of the actual prepared release bytes instead of a new
+fixture build, use the existing process fixture with the independently
+accepted SHA256 and exact clean checkout from `packaging/build-release.py`.
+The fixture copies and verifies the selected candidate before executing
+it, and checks its clean embedded VCS revision against the checkout.
+For example, combine `--candidate-from "$CANDIDATE_NODRIX"
+--candidate-sha256 "$CANDIDATE_SHA256"` with the applicable process
+acceptance flags below. The package is still a private unpublished
+candidate; this does not establish public origin access or installed
+systemd qualification.
+
+The private composed first-install preparation is covered by
+`TestLocalInstall*` in `cmd/nodrix`: actual store/fragment files and
+controlled manager, observational preview (including existing store without
+new locks), exact local reuse, explicit adoption, reload failure recovery,
+metadata/mirror fallback, configuration drift, missing native prerequisite
+and foreign/changed selection. No real manager effect is requested. For the
+actual selected packaged binary and actual read-only native-manager preview,
+optionally run on an authorized Linux test host with systemd:
+
+```sh
+NODRIX_TEST_INSTALL_BINARY="$CANDIDATE_NODRIX" \
+NODRIX_TEST_INSTALL_SHA256="$CANDIDATE_SHA256" \
+  go test -count=1 -v ./cmd/nodrix -run '^TestLocalInstallCandidateCLI$'
+```
+
+This executes the digest-pinned binary's existing local machine consumer.
+The real system manager is only queried for a unique unused unit; preparation
+uses a private fixture manager that never invokes actual start, stop,
+enable or reload. Installed first activation and effective service-account readiness remain
+separate evidence.
+
+For composed first-install and enrollment process qualification, run
+`python3 -B validation/stage-b/installed-process.py --first-install-only`
+(with the optional exact candidate arguments above). It prepares and
+recovers immutable worker intent after discarding the original input,
+exercises unavailable origin, private mirror and offline artifact reuse,
+and acquires a selected absent executable copy from an existing verified
+local native `ip` binary using the existing S2 store. It then runs the
+actual workers against a private fixture manager, verifies a lost manager
+response and exact replay without a second Controller restart, prepares
+registration through the actual local CLI and confirms it against
+independent certificate/secret digests and real PostgreSQL/mTLS enrollment.
+Both Agents remain subject to real local grant checks; authenticated
+management, journal/spool preservation, and sibling continuity are
+verified separately from the denied local readiness receipt. Requires
+the native `ip` executable. This is not a host package install, external
+network outage, installed systemd acceptance or SSH qualification.
+
+For native package ownership and selected-account diagnostic boundary
+checks, run the ordinary `TestNativePackageObservation*` and
+`TestInstallationProbeFailureDiagnostics` tests. On a selected
+dpkg-managed test host with an installed native ip executable, set
+`NODRIX_TEST_INSTALL_IP_PACKAGE` to its independently observed package
+name for `TestInstallationNativePackageEvidence`; this checks actual
+package metadata, alias resolution, an independent private copy and an
+absent path. For `TestInstallationPrerequisiteCandidateNativeIP`,
+optionally select `NODRIX_TEST_INSTALL_IP` and
+`NODRIX_TEST_INSTALL_IP_SHA256` for an independently verified private
+native binary (for example, extracted from an actual downloaded native
+package). The existing exact candidate arguments remain required.
+`TestInstallationProbeCandidateFailure` runs that same exact executable
+and checks the child's actual nonzero exit plus safe causal report.
+These checks do not qualify a different service account or its effective
+systemd sandbox.
+
+For native APT acquisition qualification, keep the native host unchanged:
+compare a real installed-package simulation with an explicitly isolated
+copy of the package status omitting selected fixture packages, use the
+existing trusted APT metadata and configured mirror, simulate the
+selected package/dependency set and acquire with native download-only
+mode using a private archive cache and that private status. Check the
+actual archive digests against native metadata and verify the real host
+package database unchanged. Private extraction and a real read-only
+native capability command can then qualify the selected bytes, including
+an extracted dependency when selected. Do not execute package maintainer
+scripts or treat the isolated package model as a host with missing
+packages. Installed native package application and effective service
+readiness are separate acceptance.
+
+The internal S2 source acquisition boundary is exercised by
+`go test -race -count=1 ./internal/deployment`. Real local HTTP/TLS origins
+simulate blocked international acquisition, reachable configured mirror,
+wrong digest, truncated and overlong bodies, redirect, local-file fallback,
+verified store reuse without an origin, cancellation, foreign destination and
+independent known-good selectors. The release metadata resolver also tests
+the GitHub REST metadata shape from an accepted local file and a real local
+TLS origin, exact tag/asset selection, published digest/length, channel
+evidence and invalid/ambiguous selections. Neither external live release
+metadata, host network changes, package installation nor service activation
+is required or claimed by these tests.
+
+The same deployment tests exercise durable independent role activation
+with real private echo processes and receiver acknowledgement, verified
+old and new immutable executable identities, intent before effect, lost
+manager response, failed application readiness and observation-only
+replay, explicit recovery/compatible rollback, and sibling availability.
+They also verify exact systemd command construction and native structured
+ExecStart responses through a fixture manager, including drift, ambiguity,
+pending jobs, accounts and process-incarnation evidence. Live procfs
+invocation/credential checks are not mocked. The prepared-state replay
+tests cover interruption before/after selector publication, stopped
+predecessor and retained backup revalidation, changed process/boot,
+already-running target and observation-only restart-intent replay.
+The native unit lifecycle tests use real private filesystem transactions
+and a fixture manager to verify no-replace install, explicit adoption,
+ownership generation and detach, interrupted publication/reload/removal,
+exact stopped/non-enabled checks, actual template consumer selection,
+foreign fragment preservation, role-lock contention and source-independent
+recovery. `TestLocalLifecycleReusesVerifiedArtifact` also exercises the
+private JSON command through store initialization, artifact adoption and
+release reuse, and rejects unselected operations and unknown input fields.
+These do not qualify installed systemd execution by themselves.
+For a separate authorized root systemd qualification **inside the
+dedicated test guest only**, run the explicit native lifecycle fixture
+with two verified distinct compatible Linux builds:
+
+```sh
+NODRIX_TEST_NATIVE_SYSTEMD=1 python3 -B validation/stage-b/native-unit-lifecycle.py \
+    --candidate "$CANDIDATE_NODRIX" --candidate-sha256 "$CANDIDATE_SHA256" \
+    --baseline "$BASELINE_NODRIX" --baseline-sha256 "$BASELINE_SHA256" \
+    --preserve-service nodrix-agent.service
+```
+
+The fixture provisions only a newly named local-only Agent/unit and
+private store under /opt, checks exact artifact and sibling process
+identity, first start, enablement, detach/re-adoption without restart,
+independent native worker update with preserved backup, and selected
+unit removal without deleting the journal. It prints the private
+fixture locator; retain that state and any failed unit/worker evidence
+until an exact readback proves the fixture has stopped. This is not
+installed Controller, real engine, remote enrollment/reconnect or
+reboot acceptance.
+The private worker tests verify exact immutable worker selection,
+durable plan publication, changed plan/binding rejection, manager job
+identity and uncertain submission. An optional test uses a real existing
+unprivileged systemd user manager to run a disposable worker with literal
+argv (including spaces and dollar characters), exact plan digest and
+an independent service cgroup, then observes its transient unit
+collection. On a non-production host with an existing authorized user
+manager:
+
+```sh
+XDG_RUNTIME_DIR="/run/user/$(id -u)" NODRIX_TEST_NATIVE_USER_WORKER=1 \
+    go test -v -count=1 -run '^TestWorkerNativeUserManager$' ./internal/deployment
+```
+
+The optional test selects only the current unprivileged manager and
+fixture-owned binary/plan, never changes an installed Agent or invokes
+activation. It qualifies native manager transport and detached execution,
+not privileged installed systemd restarts or the full self-update/reconnect
+workflow. Keep actual installed-service acceptance separate.
+
+The separate connected native lifecycle fixture combines real systemd
+Controller and Agent roles, a new private peer-authenticated PostgreSQL
+cluster, the installed compatible Backhaul artifact and a new task-owned
+engine template. It exercises the normal certificate-bound registration
+and authenticated remote job flow, independently scheduled application
+updates, nonroot Controller online backup, retained receipts and live
+engine payload through a Controller update and Agent stop/resume. It
+adopts/removes only fixture-owned native units and checks final database
+shutdown. Run only as root inside the exact authorized guest with the
+selected hostname and independently verified artifact digests:
+
+```sh
+NODRIX_TEST_NATIVE_SYSTEMD=1 python3 -B validation/stage-b/native-connected-lifecycle.py \
+  --expected-host "$AUTHORIZED_GUEST_HOSTNAME" \
+  --candidate "$CANDIDATE_NODRIX" --candidate-sha256 "$CANDIDATE_SHA256" \
+  --baseline "$BASELINE_NODRIX" --baseline-sha256 "$BASELINE_SHA256" \
+  --backhaul "$INSTALLED_BACKHAUL" --backhaul-sha256 "$BACKHAUL_SHA256" \
+  --preserve-service nodrix-agent.service
+```
+
+The default mode qualifies local-admin-scheduled updates with actual
+authenticated reconnect, not Controller-initiated self-update admission.
+For the distinct Remote Update acceptance, append the following options
+to the same invocation (the candidate must support Remote Update and the
+target must be a separately verified distinct compatible build):
+
+```sh
+  --remote-target "$REMOTE_TARGET_NODRIX" --remote-target-sha256 "$REMOTE_TARGET_SHA256"
+```
+
+This mode starts both private roles with the candidate and uses a locally
+selected exact release/source companion and only the Controller owner
+operation to initiate the Agent update. It compares durable native
+activation and backup, authenticated exact reconnect, actual kernel
+executable/process identity and immutable request replay; it checks
+independent engine/Controller PIDs and reports receiver-qualified sample
+counts and any failures during the transition. This is sampled loopback
+evidence, not a continuous availability or physical-node traffic claim.
+It does not repeat the locally scheduled application updates. Neither
+mode upgrades existing installed lab services. Keep the printed private
+fixture locator on failure and reconcile actual units and PostgreSQL
+status before disposing of state.
+
+**Actual two-VM composed native artifacts and receiver proof.**
+`native-composed-nodes.py host` selects the exact two authorized Incus lab
+guests, existing private IPIP addresses/interface, a new fixture label, and
+an independently verified input bundle. The bundle contains the current
+candidate, exact current and older FRP server/client artifacts, the selected
+Backhaul artifact, this script and its three existing fixture helpers; the
+caller supplies the SHA256 of its complete SHA256SUMS. The host stages only
+the appropriate role binaries and synthetic fixture materials to each guest.
+It uses a separately supervised local Agent/journal, the existing
+deployment-local store and typed local API, independent pinned templates,
+and a private loopback TCP/UDP receiver on guest B. No package install,
+baseline application modification or link/route/RPF change.
+
+Two FRP pairs use different exact releases in the same Agent configuration;
+two Backhaul pairs use the same compatible binary through separately selected
+templates. All use distinct ports on the existing shared private overlay.
+After initial actual receiver matches, explicitly retire the canary pair,
+select the compatible other version locally, resume the fixture Agent and
+ensure the same resource, then explicitly return to the original version.
+Original journal receipts, unrelated engine PIDs, default artifact choices,
+the baseline native FIB/RPF and original lab services must remain unchanged.
+Correlate each successful random TCP/UDP sample with independent receiver
+hash evidence on B; do not equate a listener or successful native activation
+with proxy registration or payload. This is planned retirement/re-admission
+with retained fixture provisioning materials, not in-place protected snapshot
+migration or proof of uninterrupted sessions, general dynamic FRP registration
+association, geographically independent hosts or capacity. On success, remove
+only the selected owned test resources/units and retain the private evidence.
+On failure reconcile the exact printed guest roots, native units and host log
+before retrying. Never run the guest-only phase outside the scoped lab.
+
+**Selected existing Agent migration and actual reboot.** The dedicated-guest
+`native-reboot-migration.py` fixture has two explicit phases. `prepare` creates
+a private, noncanonical existing local-only Agent binary/unit/config/journal,
+admits a real owned loopback address, adopts the exact running fragment and
+binary without restarting it, performs a selected administrator stop and native
+offline backup, removes only the admitted stopped fragment, and installs the
+same version through the stable selector. It checks retained history, exact
+replay, original configuration/binary and real local payload, then enables the
+selected Agent and optional network restore service. Between phases reboot
+only the exact authorized guest; `verify` requires a changed kernel boot ID,
+actual selected process, independently observed boot restore success, a new
+verified boot receipt with unchanged fence/spec and preserved original receipts,
+and new receiver-confirmed local payload. It then retires the fixture-owned
+address and units, retaining the private evidence for reconciliation.
+
+Use the same exact arguments for both phases: `--expected-host`,
+`--candidate`, `--candidate-sha256`, `--root` (new private
+`/opt/nodrix-r1-reboot-migration-...`), `--address` (independently selected
+unused private IPv4), `--preserve-service`, and
+`NODRIX_TEST_NATIVE_SYSTEMD=1`. A failed phase retains its selected resource
+locator; do not repeat preparation or reboot blindly. This qualifies an
+explicit same-version Agent migration and local address boot recovery, not
+arbitrary third-party unit rewrites, Controller migration, cross-node routing,
+or surviving TCP sessions through a reboot.
+
+The product-local preparation primitives use exact caller-selected lengths and
+SHA256 identities and the existing private atomic no-replace directory
+publisher used by Recovery. Source paths are explicitly selected independently
+of release metadata. The same stage can hold separately verified executables
+and supporting members; publication does not install or activate them. An
+unprivileged acquisition can be verified again into a new privately owned
+stage before a privileged consumer uses it. A digest from the same mutable
+source does not establish provenance. Follow the selected S2 release
+verification contract; installer acceptance under restricted international/origin
+reachability (reachable accepted mirror or package source, and local artifact
+fallback) remains separate from this byte-verification fixture. A complete
+air-gap dependency bundle is not a required acceptance scenario.
+
+Exercise the actual preparation and running-executable observer with a
+previously verified distinct clean NODRIX build:
+
+```sh
+python3 -B validation/stage-b/installed-process.py --artifact-lifecycle \
+    --upgrade-from "$BASELINE_NODRIX" --baseline-sha256 "$BASELINE_SHA256"
+```
+
+The fixture verifies rejection of a same-length altered executable before
+publication, exact private candidate and known-good baseline preparation and
+reinspection, clean distinct Go VCS identities, resolution from selected
+fixture release metadata, blocked-origin/mirror and local artifact fallback,
+immutable host-local version store publication/reuse without the original
+source, stable independent
+Controller and Agent role selectors, real running executable digest/PID/start
+time evidence, independent ordinary Controller switch and rollback, and one
+Agent at a time upgrade/compatible rollback/re-upgrade. The fixture exercises
+two stores, with a co-located Agent and Controller sharing verified executable
+bytes without sharing selection. The actual packaged unit templates are
+parsed by the installed systemd-analyze verifier using disposable fixture paths;
+the boot restoration template shares the Agent selector.
+For each switch a private foreground-process supervisor invokes the real
+native application preparation/activation, including the target executable's
+Recovery reader, durable capture and restart receipts, and independent worker
+status/replay. The Controller's authenticated local readiness is positively
+verified. The deliberately unprivileged Agent has no local inspect grant:
+its readiness remains denied rather than being promoted to verified. The
+fixture then independently exercises real Controller reconnect and exact
+delivery with the newly selected Agent. Foreground-process ownership transfer
+entails stopping and starting only fixture-owned children; this is not the
+installed systemd worker scheduling path. Real PostgreSQL/SQLite/mTLS,
+preserved telemetry identity and exact pending delivery are checked while
+sibling processes and their management remain active. The fixture only changes its disposable private processes; no host
+unit, installed artifact, real engine or public installer is
+changed. The compatible lifecycle does not activate an incompatible persisted shape.
+To exercise the real incompatible downgrade separately, use the same command
+with `--incompatible-rollback-only` and a verified pre-typed-state baseline.
+It creates an independent local-only Agent journal with an actual rejected
+typed-route receipt (no native route effect), verifies the older target's
+native Recovery schema refusal, checks no selector change or target start,
+replays without repeating the stop, and explicitly resumes the compatible
+predecessor while preserving the original typed receipt and local grant
+denial. Neither mode claims complete release verification, automated
+self-update, installed systemd activation or independent physical nodes.
+Exact candidate/environment evidence belongs to active R1 execution.
+
+**Published STL provider read contract.** Run the focused engine tests for
+exact mode/schema discovery, selected public intent and optional guarded
+ensure/remove argument/no-effect evidence. For actual released-artifact
+read qualification, independently verify the selected published executable
+and set `NODRIX_TEST_STL_PROVIDER_BINARY` and
+`NODRIX_TEST_STL_PROVIDER_DIGEST` (SHA256). Optionally select a verified
+pre-contract artifact with `NODRIX_TEST_STL_LEGACY_PROVIDER_BINARY` and
+`NODRIX_TEST_STL_LEGACY_PROVIDER_DIGEST`. Run
+`go test -v -count=1 -run '^TestReleasedSTLProviderCapabilities$' ./internal/engine`.
+The private fixture invokes static capabilities only, without State/native
+effects. It does not relax production root-owned artifact verification,
+prove installed pairing/ownership, or qualify actual routed traffic. An
+old provider's unavailable capability response remains unknown, not a new
+minimum-version gate. Retain exact release and qualification evidence in R1.
+
+**Native WireGuard and directed L3 qualification.** With a verified released
+STL artifact advertising the protected provider contract, and a usable
+selected `wg` executable, run as an unprivileged user:
+
+```bash
+bash validation/stage-b/stl-wireguard-native.sh   /absolute/verified/stl VERIFIED_SHA256 /absolute/wg
+```
+
+This Linux fixture requires user, mount, PID and network namespaces,
+iproute2, native WireGuard/GRE support, iptables, the normal selected
+tools and Go. It builds a temporary worker and the actual NODRIX CLI/Agent from the candidate, uses
+two private roots and isolated network namespaces, and does not install
+or change a host provider, service, package or interface. It exercises
+the shipped local CLI (protected v3/v5 create, preview, import and resume),
+exact replay, actual local Agent socket takeover/adopt/release with exact
+node and epoch selection, stale central fence rejection, and independent
+Journal adoption and ownership, destination-aware routes, bidirectional TCP/UDP
+payloads over symmetric and asymmetric GRE/WireGuard paths with selected
+FIB and interface counters, managed Ensure recovery without new keys,
+and scoped cleanup preserving an independent default WireGuard link.
+The separate lifecycle phases exercise native pause across worker and
+Journal reopen, exact retry, detach/adopt without removing or activating
+a paused instance, start/restart, and stopped removal on selected
+WireGuard and keyed GRE instances, with independent routed siblings
+unchanged. They require a provider with the guarded activation contract.
+For representative fan-in/fan-out, run the same fixture with
+`NODRIX_TEST_FLEET=1` (without the composed-service option). It creates
+six independent private namespaces, one hub and five peers, with a
+shared logical hub address, per-peer native GRE route slots and a
+parallel keyed GRE standby for one peer. Independently verified TCP
+and UDP payloads exercise both directions at baseline, while the
+selected primary is stopped, and after explicit resume. Four unrelated
+established TCP sessions and UDP sockets also exchange sequential
+payloads continuously during the selected lifecycle; no retry or
+reconnect is used. Verify actual interface/FIB selection, exact
+activation-drift refusal, retained paused state, explicit detach/adopt,
+scoped restart, claim/dependency preservation and cleanup. Five is the
+representative test size, not a product limit. This is functional
+native namespace evidence, not a physical-fleet capacity benchmark.
+Select `NODRIX_TEST_FLEET_PRIMARY=ipip` or `gre-fou` together with
+`NODRIX_TEST_FLEET=1` to exercise the same primary lifecycle and
+bidirectional application payloads with the corresponding mode, while
+the other four peers and the same-peer standby remain GRE. The default
+primary is keyless GRE. The fixture checks that the selected native
+kernel support is already present (module or observable built-in
+configuration); exit 77 and FLEET_MODE_UNQUALIFIED mean the environment
+was not qualified. It does not load host kernel modules. The final
+cleanup explicitly withdraws the primary route, stops and removes the
+selected primary, verifies native absence and, for GRE/FOU, independently
+checks the selected receive-port mapping is gone. Test-only mode
+selection is not a product prerequisite or runtime policy.
+
+Only fixture-local private handoffs are transferred. Do not interpret
+namespace-local evidence as physical-node, WAN, installed-systemd,
+or end-to-end Controller/Agent service qualification. The separate
+PostgreSQL/mTLS matrix exercises actual negotiated queue behavior with
+synthetic native effects. Record exact candidate, artifact and job
+evidence in R1.
+
+**Composed native FRP and Backhaul.** The same two-node fixture supports
+the opt-in `NODRIX_TEST_COMPOSED_SERVICES=1` with independently verified
+`NODRIX_TEST_FRPS_BINARY` / `NODRIX_TEST_FRPS_SHA256`,
+`NODRIX_TEST_FRPC_BINARY` / `NODRIX_TEST_FRPC_SHA256`, and
+`NODRIX_TEST_BACKHAUL_BINARY` / `NODRIX_TEST_BACKHAUL_SHA256`.
+Use the native WireGuard invocation above with those environment inputs.
+It composes real selected role-specific release executables with the
+existing Journal-owned logical addresses and directed GRE/WireGuard
+routes. Both forwarding engines share the logical server address with
+independent control/entry sockets. FRP uses explicit native TLS identity
+and unreserved dynamic TCP/UDP proxy allocation; only verified process
+sockets enter the inventory. Distinct private receiver transformations
+prove application association in this controlled fixture, not general
+automatic remote registration discovery. It exercises original
+provisioner reference retirement, continued exact snapshot readback,
+independent stopped-client reconnect for each engine, sibling payload
+continuity, source-selected routes, interface counter changes and exact
+snapshot cleanup. Native processes are direct fixture children, not
+installed systemd services; the real installed role-specific acceptance
+remains separate. The full PostgreSQL/mTLS matrix tests singular and
+additional FRP-dependent probe queue ordering and exact current catalog.
+With the actual selected pre-feature Controller binary, it verifies that an
+incompatible retained catalog cannot gain freshness through digest
+confirmation or full publication, that independent management still
+completes, and that returning to a compatible peer resumes confirmation;
+`TestFRPOnlyCollectorUsesExistingSpool` tests independent collector
+selection, typed persisted evidence and unchanged effects.
+
+**Typed-route Agent persisted-state downgrade regression.** Run
+`go test -count=1 -run '^TestTypedSQLite' ./internal/agent` for the transactional
+marker, interrupted pending admission, exact restart receipt, independent writer
+binding/handover, oversized or rolled-back telemetry writes, and native
+backup/staging/delivery snapshot checks. To qualify actual pre-feature readers,
+use a disposable detached worktree of the selected clean baseline (e.g.
+`ebdc46011c4ab3915175ca015af617cfa159fad3`), copy
+`validation/stage-b/sqlite-reader.go` into the same relative path, and build it
+explicitly there (`go build -trimpath -o /absolute/private/reader validation/stage-b/sqlite-reader.go`).
+Record that exact baseline and reader SHA-256. Run the same regression with
+`NODRIX_TEST_LEGACY_SQLITE_READER=/absolute/private/reader` and
+`NODRIX_TEST_LEGACY_SQLITE_READER_SHA256=<verified digest>`. The helper calls
+the old source's native Journal/OpenTelemetrySpool, never an emulated decoder.
+The fixtures use disposable SQLite and a synthetic effect marker, not installed
+nodes. An old reader must accept otherwise compatible legacy-only state and
+refuse new typed pending/queue/delivery state without changing the persisted
+application evidence. Compatible backup/staging and reopen preserve the exact
+fingerprint and delivery bytes. This is a local persisted-state boundary, not
+a fleet-wide lockstep upgrade or new engine qualification.
 
 This is real process-level management acceptance, not installed inter-VM engine, service, data-plane or directed-path qualification. Both Agents see the same host resources, and the fixture does not install systemd units, prove independent failure domains, exercise native tunnel effects, or certify protected production enrollment. The remaining dedicated-VM acceptance stays open in Issue #1.
 
@@ -236,7 +703,7 @@ Run `python3 validation/stage-b/recovery-bundle.py --source both --management-on
 
 ### Selected restored Controller writer handover (Stage C)
 
-Run `go test -v -count=1 -run '^TestWriterBindingPreservesJournalAndSpool$' ./internal/agent` and `python3 validation/stage-b/recovery-bundle.py --source both --writer-only`. The latter reuses the two-phase native fixture above: actual old source PostgreSQL cluster is removed, the independently selected full socket or compact TLS archive is restored, and the original selected Agent journals/spools remain on the fixture host. The internal consumers prepare the selected restored writer, bind and capture the stopped Agent under existing locks, stage the exact accepted artifact, and admit one node at a time. Check exact preparation/admission retries, invalid source key and retired-key rejection, no mutation on contradictory fence/admission, real post-snapshot takeover receipts in disposable integrity-valid native Agent copies with regressed current fence, contradictory equal-fence local authority or missing current authority (accepted manifest/digests; ordinary capture/staging preserved; no partial Controller history, eligibility or handover record committed), valid older receipt fences and independent node admission, generation-independent local evidence (actual authenticated release evidence accepts the ordinary empty field and rejects current/other nonempty generations without database changes; historical remote receipt retry remains valid), saved post-snapshot receipt import, old dispatch exclusion, retained historical desired/returned/telemetry rows and pending local authority, independently delayed node and explicit orphan enrollment, unreachable/revoked isolation, real HTTPS mutual TLS and old endpoint key rejection despite ordinary TLS trust, exact readback and subsequent new-generation effect execution without repeating an old effect. The existing sender resolves the saved pending telemetry proof through its normal ACK path and continues FIFO. A subsequent native backup binds the actual loaded writer key and unchanged data epoch. The engine adapter in this integration fixture is simulated; native Linux effects, full installed service migration, deployment trust distribution, automatic rollback, global exclusivity and representative fleet capacity are not thereby qualified. The default SQLite regression separately covers populated V1/V2 journals, unchanged receipt/claim/spool evidence, existing/foreign/locked selection, exact retry and fresh-successor binding.
+Run `go test -v -count=1 -run '^TestWriterBindingPreservesJournalAndSpool$' ./internal/agent` and `python3 validation/stage-b/recovery-bundle.py --source both --writer-only`. The latter reuses the two-phase native fixture above: actual old source PostgreSQL cluster is removed, the independently selected full socket or compact TLS archive is restored, and the original selected Agent journals/spools remain on the fixture host. The internal consumers prepare the selected restored writer, bind and capture the stopped Agent under existing locks, stage the exact accepted artifact, and admit one node at a time. Check exact preparation/admission retries, invalid source key and retired-key rejection, no mutation on contradictory fence/admission, real post-snapshot takeover receipts in disposable integrity-valid native Agent copies with regressed current fence, contradictory equal-fence local authority or missing current authority (accepted manifest/digests; ordinary capture/staging preserved; no partial Controller history, eligibility or handover record committed), valid older receipt fences and independent node admission, generation-independent local evidence (actual authenticated release evidence accepts the ordinary empty field and rejects current/other nonempty generations without database changes; historical remote receipt retry remains valid), saved post-snapshot receipt import, old dispatch exclusion, retained historical desired/returned/telemetry rows and pending local authority, independently delayed node and explicit orphan enrollment, unreachable/revoked isolation, real HTTPS mutual TLS and old endpoint key rejection despite ordinary TLS trust, exact readback and subsequent new-generation effect execution without repeating an old effect. The existing sender resolves the saved pending telemetry proof through its normal ACK path and continues FIFO. A subsequent native backup binds the actual loaded writer key and unchanged data epoch. The lifecycle-aware fixtures also verify a full source schema 3 to bound schema 4 recovery and a compact source schema 1 backup followed by post-snapshot lifecycle evidence from bound Agent journal 11. Admission upgrades the restored Controller marker atomically with history and authority; intentionally stopped state remains stopped, and only an explicit current-writer action starts it. The engine adapter in this integration fixture is simulated; native Linux effects, full installed service migration, deployment trust distribution, automatic rollback, global exclusivity and representative fleet capacity are not thereby qualified. The default SQLite regression separately covers populated V1/V2 journals, unchanged receipt/claim/spool evidence, existing/foreign/locked selection, exact retry and fresh-successor binding.
 
 ### Local operator recovery (Stage C)
 
@@ -392,7 +859,7 @@ The experimental join request includes the intended Controller epoch; an unexpec
 
 ### Native logical address and route binding (initial implementation)
 
-With `route_bindings: true` and a configured STL adapter, an Agent admits typed `engine: "route"` resources containing `route: {"link_id": "...", "source": "...", "destination": "...", "metric": 20}`. The source and destination are explicit logical IPv4 addresses. With agent config "logical_address_ip": "/usr/sbin/ip", an independent "address" resource can manage the source using payload {"ip":"..."}. This adapter is not dependent on STL. Existing external loopback /32 sources remain usable without adoption; address ownership requires the exact qualified permanent loopback profile and explicit adoption of preexisting state. The route adapter does not own or mutate the source. Each route is an independent main-table host route via a verified native STL identity. Metric is explicit (including zero); alternative metrics permit staging separate eligible routes. The SQLite claim covers destination/metric, not just the route instance name. Existing identical routes require explicit adoption; foreign or ambiguous slots are not replaced. An interrupted first add with exact matching state still needs explicit adoption when ownership is unproven. A dependent managed or unresolved route prevents NODRIX from removing its STL link. Before removing an STL interface, inspect attached IPv4/IPv6 routes across tables and refuse removal if a non-kernel or unknown route is observed. This complements the journal dependency check, not a general inventory of every external dependency. Native external administrators must coordinate changes to the same slot and interface during operations; Linux route attributes do not uniquely identify a writer and the inventory is not an atomic lock against external changes.
+With `route_bindings: true`, the route adapter is registered independently of STL. It preserves the selected STL native ip client when present, otherwise uses the selected logical-address ip client or installed native ip on PATH. Actual route effects still require the explicitly selected provider to verify the attachment; an absent tool/provider does not disable independent Agent management. With a configured STL provider, an Agent admits typed `engine: "route"` resources containing `route: {"link_id": "...", "source": "...", "destination": "...", "metric": 20}`. The source and destination are explicit logical IPv4 addresses. With agent config "logical_address_ip": "/usr/sbin/ip", an independent "address" resource can manage the source using payload {"ip":"..."}. This adapter is not dependent on STL. Existing external loopback /32 sources remain usable without adoption; address ownership requires the exact qualified permanent loopback profile and explicit adoption of preexisting state. The route adapter does not own or mutate the source. Each route is an independent main-table host route via a verified native STL identity. Metric is explicit (including zero); alternative metrics permit staging separate eligible routes. The SQLite claim covers destination/metric, not just the route instance name. Existing identical routes require explicit adoption; foreign or ambiguous slots are not replaced. An interrupted first add with exact matching state still needs explicit adoption when ownership is unproven. A dependent managed or unresolved route prevents NODRIX from removing its STL link. Before removing an STL interface, inspect attached IPv4/IPv6 routes across tables and refuse removal if a non-kernel or unknown route is observed. This complements the journal dependency check, not a general inventory of every external dependency. Native external administrators must coordinate changes to the same slot and interface during operations; Linux route attributes do not uniquely identify a writer and the inventory is not an atomic lock against external changes.
 
 The address adapter inventories all IPv4 interfaces, rejects duplicate or different allocations, uses exclusive add and exact removal, refuses shadowing an existing native host route or a managed route destination, and shares the existing SQLite claims/fences and uncertain-first-creation adoption rule. Address allocation/deletion coordinates with managed and unresolved route sources, STL local allocations/underlay sources and Backhaul server binds. Shared link/address users take shared dependency locks; allocation/removal takes exclusive locks in deterministic order. Address removal also checks native IPv4 routes referring to the address as preferred source, allowing its ordinary kernel local route to disappear. These checks are not a complete inventory of external applications/sockets, a peer dependency graph or an atomic lock against outside writers; coordinate changes to external consumers explicitly.
 
@@ -505,15 +972,87 @@ Store, owner HTTP/Unix APIs, embedded templates and CLI. It tests inventory,
 pagination, exact preview/submit and replay, authority fencing, independent
 desired/returned state, native telemetry admission, session and CSRF, and
 readback of synthetic verified/rejected/uncertain Agent receipts. Synthetic
-receipts do not prove native network effects. For a disposable real Chromium
+receipts do not prove native network effects. The FRP operator workspace
+test also exercises signed server/client and GRE/FOU preview/submit/edit,
+structured multi-proxy and range inputs, optional settings, language-switch
+input preservation, counterpart selection, dynamic and historical
+registration and exact read-only Unix API/CLI authorization. Its synthetic
+registration rows are distinct from native FRP acceptance. Use
+`frp-browser.mjs` with the same private browser fixture for role switching,
+repeatable rows, conditional UDP port, exact record navigation and
+EN/FA, RTL/LTR, light/dark and responsive layout checks.
+For a disposable real Chromium
 session, set `NODRIX_OPS_BROWSER=1`; the test prints the loopback URL and its
 private completion-marker path, and exits after the marker. Use the fixture
 credentials defined in the test, exercise the accepted UI flows, then close the
 browser and signal that exact marker. The fixture is not an installed lab or
-production service. Use `panel-management.sh` for affected native backup-policy
+production service. The native operational workspace also exercises the
+entire instance lifecycle via signed owner HTTP preview/submit/replay,
+with durable PostgreSQL projections for stop, detach, adopt, start,
+restart and subsequent stop. Agent-side native receipts in this
+workspace are synthetic; real engine effects are qualified separately.
+
+For the focused instance lifecycle browser matrix, run
+`NODRIX_LIFECYCLE_BROWSER=1 bash validation/stage-b/operational-workspace.sh`.
+Use the exact emitted `LIFECYCLE_BROWSER_READY` loopback URL and
+`lifecycle-browser-done` marker. Execute
+`validateLifecycleBrowser(page, base)` from `lifecycle-browser.mjs`
+in an isolated installed Chromium session. It tests inventory, historical
+active/detached inspection, current stopped inspection and signed preview
+(60 EN/FA, light/dark, desktop/tablet/mobile combinations), navigates
+away from an unsubmitted preview, and confirms one fresh Start.
+Keep the returned matrix and exact canceled/submitted IDs. After successful
+browser completion and closure, atomically publish a JSON object with
+`canceled` and `submitted` equal to those actual IDs at the exact
+marker. The native PostgreSQL fixture independently verifies that the
+canceled ID is absent and that the submitted ID is queued with the
+exact selected command fingerprint. A failed browser run must not be
+reported as successful or signaled with invented IDs. This is real
+browser and Controller admission evidence, not installed systemd or
+physical-network acceptance.
+
+Use `panel-management.sh` for affected native backup-policy
 and recovery regression checks; the existing live multipart qualification need
 not be repeated merely for caption formatting. Bind any installed-agent checks
 to the actual candidate, VM identities, receipt/native readback and cleanup.
+
+### Machine access and prepared runtime configuration
+
+The operational workspace script also exercises owner Web Client issue/edit/
+rotation/revocation, signed exact preview, CSRF/tamper and bilingual secret-free
+view, scope-filtered Recovery metadata via HTTP/MCP, existing Client
+authorization/rotation and actual HTTPS with verified CA. The same isolated
+runtime fixture publishes a protected Controller configuration and observes
+the empty PostgreSQL database read-only before starting the selected binary;
+it separately prepares and starts a local-only Agent with its private SQLite
+journal and Unix socket. These checks do not create OS accounts, activate
+systemd units, or qualify a physical network path. Configuration unit tests
+also cover cancellation, no replacement, malformed selections, private
+publication, Node identity template and EN/FA guided local-only preparation.
+
+`NODRIX_ACCESS_BROWSER=1 go test -count=1 -v ./cmd/nodrix -run '^TestAccessBrowserFixture$'`
+serves only the actual embedded access templates, stylesheet, JS and font
+on a disposable loopback endpoint. Use `validateAccessBrowser(page, base)`
+in `access-browser.mjs` with isolated Chromium, then close the browser and
+signal the exact printed private completion marker. This synthetic fixture
+checks both languages/themes, three widths, six states, grant repeat rows
+and focus, explicit confirmation and no submitted bearer field. No POST,
+real credentials or Controller store is provided.
+
+### Add node presentation fixture
+
+`NODRIX_ONBOARDING_BROWSER=1 go test -count=1 -v ./cmd/nodrix -run '^TestOnboardingBrowserFixture$'`
+serves only the actual embedded templates, stylesheet, JS and font on a
+disposable loopback endpoint. The fixture prints its URL and private
+completion marker. Use `validateOnboardingBrowser(page, base)` in
+`onboarding-browser.mjs` with the isolated managed Chromium session,
+then close the browser and signal the exact marker. Its synthetic
+presentation checks cover six stages, both languages/themes, three
+viewport sizes, independent target/jump conditional controls and
+completed-state actions. No POST operations, Controller store, login,
+SSH effects or installed native verification are provided. Treat the
+browser observations and any captures, not a fixture exit alone, as
+the presentation evidence.
 
 ### Explicit native link diagnosis and independent receiver evidence
 
@@ -800,3 +1339,290 @@ delivered and queued notification records and exact attempt evidence.
 Configuration tests verify that staged restoration removes archived
 alerting configuration. These checks do not establish real external
 delivery, installed fleet throughput, or Web/MCP acceptance.
+
+### Native FRP release prequalification (R1)
+
+`TestFRPReleaseLoopback` is an opt-in unprivileged Linux fixture for exact
+upstream `frps` and `frpc` artifacts. Obtain the release from its authoritative
+source and verify the archive against the published checksum before extracting.
+Pass absolute executable paths and independently verified executable SHA256
+values through `NODRIX_TEST_FRPS_BINARY`, `NODRIX_TEST_FRPC_BINARY`,
+`NODRIX_TEST_FRPS_SHA256`, and `NODRIX_TEST_FRPC_SHA256`. Run:
+
+```sh
+go test -race ./internal/engine -run '^TestFRPReleaseLoopback$' -count=3 -v
+```
+
+The fixture creates only disposable protected credentials, certificates and
+loopback processes. It uses the shared native owned-instance publication and
+removal transaction with typed FRP Resource projection, role-specific configuration and material
+snapshots. The original credential references are removed before starting the
+native processes; verified snapshots remain usable for reconnect and exact
+retirement. It checks native configuration validation, literal JSON data across FRP's native template
+pre-parser (including the rejected raw-JSON counterexample), authenticated TLS
+identity, rejected token and name, distinct control and proxy binds, explicit
+client source, executable/configuration/process identity, exact TCP and UDP
+receiver bytes, and release/reacquisition of both proxy listeners with the
+control listener preserved. It also verifies remotePort=0 allocation inside
+an explicit reservation and exact receiver bytes. Unknown/conflicting socket snapshots during
+transitions do not establish ownership or success. The default FRP protected
+file tests exercise before/after interruption at every deletion boundary,
+wrong ownership/digest/permission, unexpected files and nonregular paths,
+and the unchanged Backhaul marker encoding.
+
+The private FRP native supervisor reuses the existing exact executable,
+systemd template, effective UID/GID and configuration-argument checks.
+Its local server activation requires the verified control socket; client
+activation is local process evidence only. Neither is a remote proxy or
+service-payload receipt. Separate client-driven proxy registrations and
+native optional port ranges do not by themselves identify a managed service
+or establish remote registration authorization. Typed FRP Resource, compact claims, exact shared-address dependency checks,
+local telemetry and Controller negotiation use the existing shared paths.
+The opt-in PostgreSQL/mTLS matrix exercises the new codec, dispatch/receipt
+compatibility and telemetry retention/readback using fixture adapters;
+it is not evidence of actual systemd or inter-node forwarding.
+
+For the opt-in TestFRPNativeSystemdLifecycle, select only the explicitly
+authorized dedicated guest with its existing scope marker. Provision
+task-owned, root-owned verified frps/frpc binaries and the two unique
+nodrix-frp-server@.service / nodrix-frp-client@.service test templates
+with ExecStart pointing to the corresponding binary and the selected
+instance root's %i/config.json. Use a separate nonroot test service
+identity and a root-owned instance root traversable by that group.
+Set NODRIX_TEST_FRP_NATIVE_HOST, NODRIX_TEST_FRP_NATIVE_ROOT,
+NODRIX_TEST_FRP_NATIVE_USER, the artifact paths/digests above and
+NODRIX_TEST_FRPS_TEMPLATE_SHA256 / NODRIX_TEST_FRPC_TEMPLATE_SHA256
+to the exact independently verified fixture identities. Run the test
+as root inside that guest. It exercises two independent loopback pairs
+(including native unspecified and explicitly selected port ranges),
+actual payload, idempotent Ensure, stopped-client Repair after original
+credential references are removed, and scoped native removal preserving the
+other pair. Stop and verify absence of owned fixture units/instance files
+before retiring the test templates/binaries. The loopback fixture alone is
+not this systemd qualification; neither test establishes inter-node
+composition, remote registration ownership or installed NODRIX acceptance.
+Exact artifact identities, results and remaining acceptance are maintained in
+[Issue #69](https://github.com/AChWorks/nodrix/issues/69).
+
+### Native FRP registration evidence and compatibility
+
+`TestFRPNativeRegistrationEvidence` uses exact independently verified OLD
+and NEW release server/client artifacts from the FRP migration fixture
+(`NODRIX_TEST_OLD_FRPS_BINARY`, `NODRIX_TEST_OLD_FRPC_BINARY`,
+`NODRIX_TEST_OLD_FRPS_SHA256`, `NODRIX_TEST_OLD_FRPC_SHA256`, and
+the equivalent NEW variables). It creates a disposable loopback-only
+authenticated native dashboard and two independent client processes;
+no existing service or production dashboard is configured. The fixture
+reads paginated v2 clients/proxies through authenticated GET only, checks
+the exact observed logical identity and native prefixed proxy names,
+fixed and assigned dynamic TCP/UDP ports, independently verifies the
+server process and socket ownership, and checks receiver bytes. It
+distinguishes historical offline rows (no active remotePort or runID)
+from active registrations and checks reconnect with explicit clientID
+and a new runID, preserving the other client. Without explicit clientID
+the observed fallback is runID. These are native API observations, not
+per-client authorization, managed ownership, an atomic registry snapshot,
+or installed end-to-end NODRIX qualification. The production optional
+registration telemetry uses the same advisory evidence boundary. The
+fixture page and time bounds are not product limitations. Run:
+
+```sh
+go test -race ./internal/engine -run '^TestFRPNativeRegistrationEvidence$' -count=3 -v
+```
+
+The ordinary `TestFRPRegistrationMultiPageAcquisition` checks the real
+page reader against a synthetic registry larger than one native page,
+including duplicates, changed totals, short pages, session churn and
+later-page authentication failure. `TestFRPRegistrationForeignSocketNoAuthentication`
+uses actual loopback connections and process/socket attribution: an owned
+positive control must authenticate and a foreign accepted TCP connection
+must close without receiving HTTP bytes. Neither is a native capacity test.
+
+`TestFRPRegistrationActualPredecessor` is opt-in. Select the exact clean
+pre-registration and compatible Agent executables via
+`NODRIX_TEST_PRE_REGISTRATION_AGENT`, `NODRIX_TEST_REGISTRATION_AGENT`,
+and their corresponding `_SHA256` variables. The private local-only
+process fixture qualifies both unbound and bound Journal schemas (8/9),
+compatible rollback before first new record, actual process interruption
+at a synthetic file effect, predecessor startup refusal, and exact
+pending command recovery by a compatible process. An independent spool
+fixture checks schema 4 with a retained delivery and queue: the previous
+Agent leaves its local executor available, refuses the incompatible spool
+without modifying it, and the compatible process resumes without loss.
+This tests actual executable/storage compatibility, not new native effects
+or installed remote registration. The PostgreSQL/mTLS negotiation fixture
+and previous actual native-migration process evidence remain separate.
+
+The `frp_registration_negotiation` subtest of `TestControllerAgentPostgresTLS`
+also exercises the internal Controller correlation read using exact verified
+server and client records in a single read-only database snapshot. Check
+absent history, empty registry, dynamic-port match, offline historical
+registration, explicit stale history, incomparable acquisition positions,
+partial registry and invalid exact selection/digest. Separate mTLS Agent
+fixtures share a resource key with distinct intents, including independent
+registration matches and explicit central/returned selections after a local
+authority return. Freshness is advisory;
+no match proves peer authorization or payload health, and the read cannot
+change either receipt or invoke native effects. This is not a new public
+API, CLI or UI contract.
+
+`native-frp-registration.py` is an opt-in dedicated-guest fixture using
+`native-connected-lifecycle.py` for exact native deployment and service
+ownership. Select exact candidate, FRP server/client and test assessor
+artifacts with their SHA256 values; build the test-only assessor from
+`frp-registration-assess.go`. It creates a private PostgreSQL, actual
+Controller and Agent with mTLS and fixture-owned systemd FRP units, then
+checks managed admission, exact retained owner-local history, production
+correlation of an explicit stable identity and ambiguous implicit identity,
+assigned remote port, offline history and reconnected run identity. TCP
+receiver bytes are separate from correlation; an independent client remains
+operable during the selected client's stop and repair. It retires its own
+units and stops its own database; preserve the private evidence root until
+verified reconciliation. This fixture does not imply a new public assessor
+interface, inter-host acceptance or authorization to activate production
+registration listeners.
+
+### UDP forwarding peer stability diagnostic
+
+`udp-peer-stability.py receiver <backend-port>` runs at the loopback backend;
+`udp-peer-stability.py sender <entry-port>` runs at the forwarding entry.
+Use a dedicated authorized fixture, a new port, and start the receiver first.
+It sends one handshake response, then counts 209 synthetic 1200-byte sequence
+datagrams by observed backend source. It preserves the distinction between
+delivery to an unconnected receiver and delivery compatible with a UDP socket
+connected to the handshake peer. Compare direct and proxied tests, source-port
+stability, native RTT, and clock-offset evidence. This is not a throughput,
+loss-rate SLA, or a claim that all connected UDP applications are supported.
+Historical Backhaul evidence and unresolved qualifications belong in Issue #69.
+
+
+### Single-node Remote Update (private process qualification)
+
+Run `python3 -B validation/stage-b/installed-process.py --remote-update-only`
+on the unprivileged isolated fixture worker. This uses real PostgreSQL,
+SQLite, mTLS, Controller, Agent, source acquisition, immutable versions and
+an independently launched deployment-worker. A private manager shim controls
+only the supervisor's two selected child process identities (Agent and
+worker), never installed systemd services. It deliberately loses the worker
+submission reply, performs one stop/restart and checks the retained backup,
+new authenticated artifact, stable operation admission across another Agent
+restart and changed companion, and unchanged sibling process. The fixture
+does not grant root-owned local inspect authority: activation readiness
+remains denied and must not be falsely verified. Separate actual PostgreSQL
+mTLS integration covers matching activation/reconnect evidence, immutable
+terminal replay, negotiation, conflicts, node isolation and revocation.
+After the worker exits, the fixture proves local resolution refuses an active
+journal and missing confirmation, records/replays the exact decision offline,
+preserves the original worker plan/activation record, and dispatches the next
+request only after authenticated local resolution. Both native status and the
+Controller's resolution remain explicitly unverified. With
+`--upgrade-from /absolute/previous-update-capable-binary --baseline-sha256 DIGEST`
+use a clean previous revision that supports initial Remote Update but not
+resolution (e.g. fe397df); actual mixed Controller/Agent processes reuse
+populated PostgreSQL/SQLite and defer closure without re-execution.
+Installed native positive readiness and real two-machine acceptance remain
+separate.
+
+### Native Engine migration qualification
+
+The PostgreSQL/mTLS matrix includes FRP and Backhaul migration with
+fixture native effects, an earlier Agent's advertised feature set, and
+an optional actual previous Controller binary independently built from
+a pre-migration revision (NODRIX_TEST_PRE_MIGRATION_CONTROLLER and its
+NODRIX_TEST_PRE_MIGRATION_CONTROLLER_SHA256). It verifies same-resource
+queue ordering, independent progress, exact Preview fence, committed
+receipt loss/reopen, deferred incompatible commands and receipts, local
+authority, explicit reconciliation, exact prepared submission and
+retirement. A feature-shaped authenticated poll is not a running old
+Agent binary. This matrix does not substitute for native service tests.
+
+The independent `--lifecycle-compatibility-only` mode reuses the real
+PostgreSQL, mTLS, two-Agent process fixture with the actual pre-lifecycle
+candidate as the pinned baseline (use the ordinary `--upgrade-from` and
+`--baseline-sha256` options). It checks compatible pre-record Agent and
+Controller rollback, older Agent deferral of instance-lifecycle commands
+and their successors, exact durable rejection when the native adapters are
+intentionally absent, actual predecessor refusal of Journal 10 (including
+offline backup) and Controller schema 3, and compatible process recovery
+without changing retained jobs/receipts or restarting the sibling Agent.
+It checks the predecessor's offline recovery-plan finding against a
+native Controller archive, and invokes the existing private version-store
+activation worker on both populated stores: no incompatible selector
+change or repeated native stop/restart, explicit known-good Agent resume,
+and the Controller remains running during refusal. The optional
+`NODRIX_TEST_PRE_LIFECYCLE_BINARY` and `NODRIX_TEST_PRE_LIFECYCLE_SHA256`
+inputs extend `TestInstanceLifecycleJournal` and the existing
+`recovery-bundle.py --writer-only` qualification to exercise actual
+predecessor startup/recovery refusal of the bound Journal 11 and
+Controller schema 4 without modifying selected data. This is isolated
+persisted-state and protocol qualification, not an installed systemd or
+native engine effect test.
+
+The independent `--migration-only` mode of `installed-process.py`
+consumes the exact clean pre-migration executable selected through the
+existing baseline/digest options. The private real Controller, two Agent
+processes, PostgreSQL, SQLite and mTLS fixture first proves ordinary
+compatibility before any migration record, then submits both engine
+migration heads and their same-resource successors. Exact independent
+probe-inspect receipts and continuing authenticated old-Agent contact
+must not dispatch the new jobs. After an explicit isolated process
+upgrade, the actual current Agent durably rejects the intentionally
+unconfigured fixture engines, preserving exact command/receipt bytes and
+independent old sibling progress. Reopening the resulting incompatible
+Journal with the previous executable must fail without changing the
+selected Journal bytes; compatible restart must preserve all receipts.
+This proves actual process/codec/storage compatibility, not native
+migration success; the latter has separate installed qualification.
+
+TestBackhaulInstalledJournalVersionMigration uses the same private
+Journal and installed adapter in a specifically authorized lab guest.
+Provide the exact NODRIX_TEST_BACKHAUL_MIGRATION_HOST, ROOT (the dedicated
+instances directory), USER (unprivileged service account), and OLD/NEW
+BINARY, SHA256, TEMPLATE and TEMPLATE_SHA256 fields with the same prefix.
+Both binaries and native templates must be independently verified and
+distinct. The prepare phase creates two independent loopback TCP/UDP
+pairs, retires the provisioner credentials, migrates client then server,
+reopens and verifies receipts and unchanged sibling service identities.
+The protected native snapshots, exact Journal and private phase record
+persist across reboot. The phase record contains the boot identity,
+public specifications, selection IDs and exact receipts, not credentials.
+The after-reboot phase requires a different actual boot ID and verifies
+boot-selected native units and independent TCP/UDP payload before replay
+or ensure. It then reverses the server and client separately and retires
+both pairs, verifying absence. The harness does not reboot the guest or
+perform unconditional cleanup on failures. Only the scoped test assets
+should be retired after successful verification and evidence capture.
+Exact installed qualification and unresolved approval/acceptance are
+recorded in Issue #69, not inferred from compilation or prepare success.
+
+
+### Private SSH bootstrap and saved credentials
+
+`go test -race ./internal/deployment -run TestSSH` exercises the actual Go SSH protocol on private loopback fixtures (password, passphrase-protected private key, jump, independent pin verification before authentication, fixed typed lifecycle requests, native failure/lost response/cancellation, and no raw stderr propagation), opaque credentials and authenticated encryption. For the actual private PostgreSQL and exact executable composition, run `bash validation/stage-b/ssh-bootstrap.sh EXACT_NODRIX_BINARY SHA256` from the repository root as the ordinary test account. Requires the existing native PostgreSQL tools; creates only an invocation-owned Unix-socket database cluster with separate source/restore/flow databases and private loopback SSH fixtures. Checks real credential revision CAS/replacement/removal, active writer, separate key and tamper/wrong-key behavior, Store reopening, native dump/restore, and the private composed SSH first-install consumer using actual SSH-authenticated exact candidate stage/preview/prepare/replay, independent saved/one-shot peer selection, shared configuration and Controller epoch binding, exact retained worker digest readback and typed submission, node-local registration and native PostgreSQL admission/reconciliation (including expiry and revocation). The native manager acknowledges only the fixture's selected typed submission; no installed activation is inferred. Synthetic process receipts and authenticated-poll Store inputs exercise runtime evidence matching, not native process or real mTLS acceptance. The service manager remains the existing private fixture; no host account, installed systemd service, package, sudoers, public listener or guest changes. Exact private SFTP stage publication, inventory and byte readback, reuse/conflict handling, and separate credential-key recovery from a native product ZIP are covered by the corresponding private qualification. No real credentials are used. The private fixture is not proof of installed systemd scheduling or installed Agent activation.
+
+The opt-in `ssh-installed.go` validation helper (excluded from the product build) composes the production typed transport, stage verification, preview/prepare/enrollment, retained worker observation and native submission/status operations against an independently selected protected fixture manifest. It provisions neither access nor accounts, packages, TLS material or services outside those selected typed operations. Installed evidence requires an explicitly authorized disposable fixture on an existing native target: observed private SSH scope and pin, exact binary, distinct unit/database/journal paths, native effective service credentials and process digest, durable worker completion, ordinary enrollment and reconnect without initial join material, continued Agent contact after SSH retirement, and owned-unit retirement with state preserved. The selected-account probe must work even when the bootstrap executable is private to the existing root caller; do not widen its permissions for the daemon account. Record actual native observations and fixture disposition in Issue #69; do not infer other elevation mechanisms, public operator workflow, or real Internet-origin failure from this bounded acceptance.
+
+
+### Installer trust, native package preparation and advanced console qualification
+
+The default race suite covers generated independent Controller serving
+and client authorities, actual mutual TLS and Node CSR issuance, wrong
+client/server trust rejection, replay and private publication integrity.
+Native package tests exercise exact APT selection, local archive byte
+identity, reuse, alternatives, changed preview and unconfirmed/single
+native apply using a synthetic package manager. To qualify native APT
+metadata, simulation and download-only acquisition on an authorized
+APT test host, set `NODRIX_TEST_APT_PACKAGE` to an explicitly selected
+available package and run
+`go test -race -v ./cmd/nodrix -run '^TestNativeAPTSelectedPackage$' -count=1`.
+This does not install the package. Compare native package database
+identity before/after. Privileged native package effects and the actual
+service-account readiness check remain separate field acceptance.
+
+Console unit tests cover exact path/probe preview, confirmation, retained
+bytes and cancellation, wrong actor/changed path rejection, protected
+local WireGuard cancellation and role menus. The operational workspace
+fixture exercises owner-local path dependency/prepare/submit against
+real PostgreSQL and Unix peer authorization, wrong actor rejection,
+preview without admission and exact replay. Native packet effects and
+installed terminal rendering are not established by these tests.

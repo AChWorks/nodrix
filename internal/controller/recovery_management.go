@@ -60,7 +60,7 @@ func readRestoredManagement(ctx context.Context, tx pgx.Tx, epoch string, agents
 	}
 	var writerGeneration string
 	query := "SELECT id,enrolled,revoked,''::text FROM public.nodes ORDER BY id"
-	if version == 2 {
+	if controllerSchemaBound(version) {
 		if err := tx.QueryRow(ctx, "SELECT writer_generation FROM public.controller_identity WHERE singleton").Scan(&writerGeneration); err != nil {
 			return nil, diagnostic.Wrap("recovery.management.writer_generation", err)
 		}
@@ -184,11 +184,13 @@ func readControllerManagement(ctx context.Context, tx pgx.Tx, node, epoch string
  UNION SELECT resource FROM public.desired WHERE node=$1
  UNION SELECT resource FROM public.returned_state WHERE node=$1
 )
-SELECT k.resource,a.fence,a.local_authority,d.verified_fence,d.present,d.spec,d.operation_id,r.fence,r.present,r.spec,r.operation_id
+SELECT k.resource,a.fence,a.local_authority,d.verified_fence,d.present,d.spec,d.operation_id,r.fence,r.present,r.spec,r.operation_id,coalesce(j.receipt->>'desired_lifecycle',''),coalesce(j.receipt->>'native_lifecycle',''),coalesce(le.receipt->>'desired_lifecycle',''),coalesce(le.receipt->>'native_lifecycle','')
 FROM keys k
 LEFT JOIN public.resource_authority a ON a.node=$1 AND a.resource=k.resource
 LEFT JOIN public.desired d ON d.node=$1 AND d.resource=k.resource
-LEFT JOIN public.returned_state r ON r.node=$1 AND r.resource=k.resource ORDER BY k.resource`, node)
+LEFT JOIN public.returned_state r ON r.node=$1 AND r.resource=k.resource
+LEFT JOIN public.jobs j ON j.id=d.operation_id
+LEFT JOIN public.local_evidence le ON le.node=r.node AND le.id=r.operation_id ORDER BY k.resource`, node)
 	if err != nil {
 		return out, diagnostic.Wrap("recovery.management.controller_resources", err)
 	}
@@ -198,7 +200,8 @@ LEFT JOIN public.returned_state r ON r.node=$1 AND r.resource=k.resource ORDER B
 		var local, desiredPresent, returnedPresent *bool
 		var desiredSpec, returnedSpec []byte
 		var desiredOp, returnedOp *string
-		if err := rows.Scan(&v.Resource, &fence, &local, &desiredFence, &desiredPresent, &desiredSpec, &desiredOp, &returnedFence, &returnedPresent, &returnedSpec, &returnedOp); err != nil {
+		var desiredLifecycle, desiredNative, returnedLifecycle, returnedNative string
+		if err := rows.Scan(&v.Resource, &fence, &local, &desiredFence, &desiredPresent, &desiredSpec, &desiredOp, &returnedFence, &returnedPresent, &returnedSpec, &returnedOp, &desiredLifecycle, &desiredNative, &returnedLifecycle, &returnedNative); err != nil {
 			rows.Close()
 			return out, diagnostic.Wrap("recovery.management.controller_resource", err)
 		}
@@ -206,12 +209,13 @@ LEFT JOIN public.returned_state r ON r.node=$1 AND r.resource=k.resource ORDER B
 			v.AuthorityKnown, v.Fence, v.LocalAuthority = true, *fence, *local
 		}
 		for _, historical := range []struct {
-			to      **recovery.HistoricalResourceEvidence
-			fence   *int64
-			present *bool
-			spec    []byte
-			op      *string
-		}{{&v.Desired, desiredFence, desiredPresent, desiredSpec, desiredOp}, {&v.Returned, returnedFence, returnedPresent, returnedSpec, returnedOp}} {
+			to                **recovery.HistoricalResourceEvidence
+			fence             *int64
+			present           *bool
+			spec              []byte
+			op                *string
+			lifecycle, native string
+		}{{&v.Desired, desiredFence, desiredPresent, desiredSpec, desiredOp, desiredLifecycle, desiredNative}, {&v.Returned, returnedFence, returnedPresent, returnedSpec, returnedOp, returnedLifecycle, returnedNative}} {
 			if historical.fence == nil {
 				continue
 			}
@@ -224,7 +228,7 @@ LEFT JOIN public.returned_state r ON r.node=$1 AND r.resource=k.resource ORDER B
 				rows.Close()
 				return out, err
 			}
-			*historical.to = &recovery.HistoricalResourceEvidence{Fence: *historical.fence, Present: *historical.present, SpecSHA256: digest, Operation: *historical.op}
+			*historical.to = &recovery.HistoricalResourceEvidence{Fence: *historical.fence, Present: *historical.present, SpecSHA256: digest, Operation: *historical.op, DesiredLifecycle: historical.lifecycle, NativeLifecycle: historical.native}
 		}
 		out.Resources = append(out.Resources, v)
 	}

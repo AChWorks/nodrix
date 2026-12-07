@@ -46,20 +46,60 @@ for (const select of document.querySelectorAll("[data-selection-preview]")) {
 
 // Optional composed dependencies use the same structured fields. No
 // arbitrary count limit or hidden JSON representation in the form.
-for (const button of document.querySelectorAll("[data-add-probe-dependency]")) {
+function bindRepeatRows(add, listSelector, templateSelector, rowSelector, removeSelector) {
+for (const button of document.querySelectorAll(add)) {
   const fieldset = button.closest("fieldset");
-  const list = fieldset.querySelector("[data-probe-dependency-list]");
-  const template = fieldset.querySelector("[data-probe-dependency-template]");
+  const list = fieldset.querySelector(listSelector);
+  const template = fieldset.querySelector(templateSelector);
   button.addEventListener("click", () => {
     const row = template.content.cloneNode(true);
     const first = row.querySelector("input");
     list.appendChild(row);
     first?.focus();
   });
+
+}
+for (const list of document.querySelectorAll(listSelector)) {
   list.addEventListener("click", event => {
-    const remove = event.target.closest("[data-remove-probe-dependency]");
-    if (!remove) return;
-    remove.closest("[data-probe-dependency-row]")?.remove();
-    button.focus();
+    const remove = event.target.closest(removeSelector);
+    if (!remove || remove.closest(listSelector) !== list) return;
+    remove.closest(rowSelector)?.remove();
+    const fieldset = list.closest("fieldset");
+    (fieldset?.querySelector(add) || fieldset?.querySelector("a,button,input"))?.focus();
   });
+}
+}
+bindRepeatRows("[data-add-probe-dependency]", "[data-probe-dependency-list]", "[data-probe-dependency-template]", "[data-probe-dependency-row]", "[data-remove-probe-dependency]");
+bindRepeatRows("[data-repeat-add]", "[data-repeat-list]", "[data-repeat-template]", "[data-repeat-row]", "[data-repeat-remove]");
+
+// Disable only fields belonging to the inactive role or link mode.
+// Without JavaScript the server still validates the selected native intent.
+for (const section of document.querySelectorAll("[data-operation-when]")) {
+  const [name, value] = section.dataset.operationWhen.split(":");
+  const select = section.closest("form")?.elements.namedItem(name);
+  if (!select) continue;
+  const update = () => {
+    const active = select.value === value;
+    section.hidden = !active;
+    section.disabled = !active;
+    for (const input of section.querySelectorAll("[data-required-when-active]")) input.required = active;
+  };
+  select.addEventListener("change", update);
+  update();
+}
+
+// The two SSH peers have independent auth choices. Disable inactive
+// secret fields rather than merely hiding them, so they are not sent.
+for (const section of document.querySelectorAll("[data-auth-when]")) {
+  const [name, values] = section.dataset.authWhen.split(":");
+  const select = section.closest("form")?.elements.namedItem(name);
+  if (!select) continue;
+  const update = () => {
+    const active = values.split(",").includes(select.value);
+    section.hidden = !active;
+    section.disabled = !active;
+    for (const input of section.querySelectorAll("[data-required-when-active]")) input.required = active;
+  };
+  select.addEventListener("change", update);
+  update();
 }

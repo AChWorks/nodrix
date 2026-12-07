@@ -413,6 +413,24 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 	t.Run("native_repair", func(t *testing.T) {
 		testRepairMTLS(t, ctx, s, newNode("repair-node", "192.0.2.54", 23, true))
 	})
+	t.Run("typed_route_attachment_negotiation", func(t *testing.T) {
+		testTypedRouteNegotiation(t, ctx, s, newNode("typed-route-node", "192.0.2.84", 28, true), serverCert, caDER)
+	})
+	t.Run("gre_fou_resource_negotiation", func(t *testing.T) {
+		testGREFouNegotiation(t, ctx, s, newNode("gre-fou-node", "192.0.2.85", 29, true), serverCert, caDER)
+	})
+	t.Run("wireguard_resource_negotiation", func(t *testing.T) {
+		testSTLWireGuardNegotiation(t, ctx, s, newNode("wg-node", "192.0.2.87", 31, true))
+	})
+	t.Run("frp_resource_negotiation", func(t *testing.T) {
+		testFRPNegotiation(t, ctx, s, newNode("frp-node", "192.0.2.86", 30, true), serverCert, caDER)
+	})
+	t.Run("frp_registration_negotiation", func(t *testing.T) {
+		testFRPRegistrationMTLS(t, ctx, s, newNode("frp-registration-node", "192.0.2.89", 33, true), newNode("frp-registration-client", "192.0.2.90", 34, true), serverCert, caDER)
+	})
+	t.Run("native_engine_migration_negotiation", func(t *testing.T) {
+		testNativeEngineMigrationMTLS(t, ctx, s, newNode("engine-migration-node", "192.0.2.88", 32, true), serverCert, caDER)
+	})
 	t.Run("native_route_transition", func(t *testing.T) {
 		testRoutePlanMTLS(t, ctx, s, newNode("route-plan-a", "192.0.2.55", 24, true), newNode("route-plan-b", "192.0.2.56", 25, true))
 	})

@@ -3,6 +3,7 @@ package protocol
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 )
 
@@ -59,7 +60,9 @@ type TelemetryPosition struct {
 
 type TelemetryPublication struct {
 	TelemetryPosition
-	Observation json.RawMessage `json:"observation,omitempty"`
+	Observation          json.RawMessage `json:"observation,omitempty"`
+	TypedRouteAttachment bool            `json:"typed_route_attachment,omitempty"`
+	ResourceFeature      string          `json:"resource_feature,omitempty"`
 }
 
 func (p TelemetryPublication) Validate() error {
@@ -68,7 +71,7 @@ func (p TelemetryPublication) Validate() error {
 		return errors.New("invalid telemetry publication identity or accounting")
 	}
 	if p.Sequence == 0 {
-		if len(p.Observation) != 0 || p.PayloadSHA256 != "" {
+		if len(p.Observation) != 0 || p.PayloadSHA256 != "" || p.TypedRouteAttachment || p.ResourceFeature != "" {
 			return errors.New("status-only telemetry cannot contain an observation")
 		}
 		return nil
@@ -76,7 +79,57 @@ func (p TelemetryPublication) Validate() error {
 	if !json.Valid(p.Observation) || !ValidDigest(p.PayloadSHA256) || Digest(p.Observation) != p.PayloadSHA256 {
 		return errors.New("invalid telemetry observation or digest")
 	}
+	typedRoute, resourceFeature := ObservationCompatibility(p.Observation)
+	if p.TypedRouteAttachment != typedRoute {
+		return errors.New("typed route telemetry envelope does not match observation")
+	}
+	if p.ResourceFeature != resourceFeature {
+		return errors.New("resource telemetry feature does not match observation")
+	}
 	return nil
+}
+
+// ObservationCompatibility projects only the discriminating fields in one
+// decode. It never changes raw bytes, stream identity or payload digest.
+func ObservationCompatibility(raw json.RawMessage) (typedRoute bool, resourceFeature string) {
+	var v struct {
+		Resource   string   `json:"resource"`
+		Backend    string   `json:"backend"`
+		Configured []string `json:"configured_adapters"`
+		Spec       struct {
+			Dependency   *ProbeDependency  `json:"dependency"`
+			Dependencies []ProbeDependency `json:"dependencies"`
+		} `json:"spec"`
+		Route struct {
+			Attachment *AttachmentRef `json:"attachment"`
+		} `json:"route"`
+		Reading struct {
+			Registration json.RawMessage `json:"registration"`
+		} `json:"reading"`
+	}
+	if json.Unmarshal(raw, &v) != nil {
+		return false, ""
+	}
+	switch TelemetryKind(v.Resource) {
+	case TelemetryRoute:
+		typedRoute = v.Route.Attachment != nil
+	case TelemetryFRP:
+		resourceFeature = ResourceFeatureFRP
+		if len(v.Reading.Registration) > 0 && string(v.Reading.Registration) != "null" {
+			resourceFeature = ResourceFeatureFRPRegistration
+		}
+	case TelemetryProbe:
+		if (NativeProbeSpec{Dependency: v.Spec.Dependency, Dependencies: v.Spec.Dependencies}).UsesFRPDependencies() {
+			resourceFeature = ResourceFeatureFRP
+		}
+	case TelemetryCapabilities:
+		if slices.Contains(v.Configured, "frp") {
+			resourceFeature = ResourceFeatureFRP
+		}
+	case TelemetrySTL:
+		resourceFeature = STLResourceFeature(v.Backend)
+	}
+	return
 }
 
 // The resource namespace identifies the observation kind without rewriting
@@ -85,6 +138,7 @@ func (p TelemetryPublication) Validate() error {
 const (
 	TelemetrySTL                = "stl"
 	TelemetryBackhaul           = "backhaul"
+	TelemetryFRP                = "frp"
 	TelemetryRoute              = "route"
 	TelemetryNode               = "node"
 	TelemetryNodeResource       = "node:resources"
@@ -100,6 +154,8 @@ func TelemetryKind(resource string) string {
 		return TelemetrySTL
 	case strings.HasPrefix(resource, "backhaul:") && ValidID(strings.TrimPrefix(resource, "backhaul:")):
 		return TelemetryBackhaul
+	case strings.HasPrefix(resource, "frp:") && ValidID(strings.TrimPrefix(resource, "frp:")):
+		return TelemetryFRP
 	case strings.HasPrefix(resource, "route:") && ValidID(strings.TrimPrefix(resource, "route:")):
 		return TelemetryRoute
 	case strings.HasPrefix(resource, TelemetryProbePrefix) && ValidID(strings.TrimPrefix(resource, TelemetryProbePrefix)):
@@ -115,7 +171,7 @@ func TelemetryKind(resource string) string {
 
 // Implemented intake types, not an engine/host health or version claim.
 func TelemetryKinds() []string {
-	return []string{TelemetrySTL, TelemetryBackhaul, TelemetryNode, TelemetryRoute, TelemetryCapabilities, TelemetryProbe}
+	return []string{TelemetrySTL, TelemetryBackhaul, TelemetryFRP, TelemetryNode, TelemetryRoute, TelemetryCapabilities, TelemetryProbe}
 }
 
 // Telemetry features refine kind-level intake capability. They are
@@ -123,7 +179,12 @@ func TelemetryKinds() []string {
 // probe_dependencies covers the additional dependency array and directed
 // route dependencies (including a singular route dependency).
 const TelemetryFeatureProbeDependencies = "probe_dependencies"
+const TelemetryFeatureTypedRouteAttachment = "typed_route_attachment"
+
+func (p TelemetryPublication) RequiresExtendedStorage() bool {
+	return p.TypedRouteAttachment || p.ResourceFeature != ""
+}
 
 func TelemetryFeatures() []string {
-	return []string{TelemetryFeatureProbeDependencies}
+	return append([]string{TelemetryFeatureProbeDependencies, TelemetryFeatureTypedRouteAttachment}, ResourceFeatures()...)
 }

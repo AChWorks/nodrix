@@ -54,7 +54,7 @@ func (p NativeProbeSpec) NativeDependencies() []ProbeDependency {
 }
 func (d ProbeDependency) Validate() error {
 	if !ValidID(d.Node) || !ValidID(d.Epoch) || d.Fence < 0 || !ValidDigest(d.SpecSHA256) ||
-		!slices.Contains([]string{TelemetrySTL, TelemetryBackhaul, TelemetryRoute}, TelemetryKind(d.Resource)) {
+		!slices.Contains([]string{TelemetrySTL, TelemetryBackhaul, TelemetryFRP, TelemetryRoute}, TelemetryKind(d.Resource)) {
 		return errors.New("exact native resource dependency required")
 	}
 	return nil
@@ -187,7 +187,19 @@ func (p NativeProbeSpec) Validate() error {
 // dependency. Additional bindings change the canonical digest; a
 // singular directed route is also outside its validation contract.
 func (p NativeProbeSpec) UsesExtendedDependencies() bool {
-	return len(p.Dependencies) > 0 || (p.Dependency != nil && TelemetryKind(p.Dependency.Resource) == TelemetryRoute)
+	return len(p.Dependencies) > 0 || (p.Dependency != nil && (TelemetryKind(p.Dependency.Resource) == TelemetryRoute || TelemetryKind(p.Dependency.Resource) == TelemetryFRP))
+}
+
+func (p NativeProbeSpec) UsesFRPDependencies() bool {
+	if p.Dependency != nil && TelemetryKind(p.Dependency.Resource) == TelemetryFRP {
+		return true
+	}
+	for _, d := range p.Dependencies {
+		if TelemetryKind(d.Resource) == TelemetryFRP {
+			return true
+		}
+	}
+	return false
 }
 
 func (p NativeProbeSpec) Resource() string { return TelemetryProbePrefix + p.ID }

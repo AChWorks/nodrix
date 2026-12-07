@@ -1,0 +1,215 @@
+package agent
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/AChWorks/nodrix/internal/recovery"
+)
+
+// Journal versions encode both independent durable requirements. V4
+// deliberately does not imply a writer binding, and V5 never loses it.
+// Existing legacy-only databases retain V2 or V3. These markers are
+// monotonic within a database incarnation, not software version gates.
+const (
+	journalTyped                  = recovery.AgentJournalTyped
+	journalTypedBound             = recovery.AgentJournalTypedBound
+	journalNativeMigration        = recovery.AgentJournalNativeMigration
+	journalNativeMigrationBound   = recovery.AgentJournalNativeMigrationBound
+	journalVersionedCommands      = recovery.AgentJournalVersionedCommands
+	journalVersionedCommandsBound = recovery.AgentJournalVersionedCommandsBound
+	journalInstanceLifecycle      = recovery.AgentJournalInstanceLifecycle
+	journalInstanceLifecycleBound = recovery.AgentJournalInstanceLifecycleBound
+	telemetryTyped                = 3
+	telemetryRegistration         = 4
+)
+
+func journalSchemaSupported(v int) bool {
+	return recovery.SupportsAgentJournalSchema(v)
+}
+
+func journalSchemaBound(v int) bool {
+	return recovery.AgentJournalSchemaBound(v)
+}
+
+func telemetrySchemaSupported(v int) bool {
+	return v >= 1 && v <= telemetryRegistration
+}
+
+func telemetrySchemaHasDelivery(v int) bool {
+	return v == 2 || v == telemetryTyped || v == telemetryRegistration
+}
+
+// Called only on the typed durable write path, in the same transaction.
+// A failed or rolled-back admission cannot advance the marker.
+func requireTypedJournal(ctx context.Context, tx *sql.Tx) error {
+	var v int
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
+		return sqliteFailure("journal.typed_schema.read", err)
+	}
+	var statement string
+	switch v {
+	case 2:
+		statement = "PRAGMA user_version=4"
+	case 3:
+		statement = "PRAGMA user_version=5"
+	case journalTyped, journalTypedBound, journalNativeMigration, journalNativeMigrationBound, journalVersionedCommands, journalVersionedCommandsBound, journalInstanceLifecycle, journalInstanceLifecycleBound:
+		return nil
+	default:
+		return unsupportedSQLiteSchema("journal.typed_schema", v)
+	}
+	_, err := tx.ExecContext(ctx, statement)
+	return sqliteFailure("journal.typed_schema.activate", err)
+}
+
+func journalSchemaNativeMigration(v int) bool {
+	return v >= journalNativeMigration && v <= journalInstanceLifecycleBound
+}
+
+func requireNativeMigrationJournal(ctx context.Context, tx *sql.Tx) error {
+	var v int
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
+		return sqliteFailure("journal.native_migration_schema.read", err)
+	}
+	var statement string
+	switch v {
+	case 2, journalTyped:
+		statement = "PRAGMA user_version=6"
+	case 3, journalTypedBound:
+		statement = "PRAGMA user_version=7"
+	case journalNativeMigration, journalNativeMigrationBound, journalVersionedCommands, journalVersionedCommandsBound, journalInstanceLifecycle, journalInstanceLifecycleBound:
+		return nil
+	default:
+		return unsupportedSQLiteSchema("journal.native_migration_schema", v)
+	}
+	_, err := tx.ExecContext(ctx, statement)
+	return sqliteFailure("journal.native_migration_schema.activate", err)
+}
+
+func requireTypedTelemetry(ctx context.Context, tx *sql.Tx) error {
+	var v int
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
+		return sqliteFailure("telemetry.typed_schema.read", err)
+	}
+	switch v {
+	case 2:
+		_, err := tx.ExecContext(ctx, "PRAGMA user_version=3")
+		return sqliteFailure("telemetry.typed_schema.activate", err)
+	case telemetryTyped, telemetryRegistration:
+		return nil
+	default:
+		return unsupportedSQLiteSchema("telemetry.typed_schema", v)
+	}
+}
+
+// A versioned effect record, including a rejected one, requires a reader
+// which understands its original intent. No startup-only upgrade.
+func requireVersionedCommandJournal(ctx context.Context, tx *sql.Tx) error {
+	var v int
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
+		return err
+	}
+	var statement string
+	switch v {
+	case 2, journalTyped, journalNativeMigration:
+		statement = "PRAGMA user_version=8"
+	case 3, journalTypedBound, journalNativeMigrationBound:
+		statement = "PRAGMA user_version=9"
+	case journalVersionedCommands, journalVersionedCommandsBound, journalInstanceLifecycle, journalInstanceLifecycleBound:
+		return nil
+	default:
+		return unsupportedSQLiteSchema("journal.command_codec", v)
+	}
+	_, err := tx.ExecContext(ctx, statement)
+	return sqliteFailure("journal.command_codec.activate", err)
+}
+
+func requireInstanceLifecycleJournal(ctx context.Context, tx *sql.Tx) error {
+	var v int
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
+		return err
+	}
+	if v == journalInstanceLifecycle || v == journalInstanceLifecycleBound {
+		return nil
+	}
+	if !journalSchemaSupported(v) {
+		return unsupportedSQLiteSchema("journal.instance_lifecycle", v)
+	}
+	statement := "PRAGMA user_version=10"
+	if journalSchemaBound(v) {
+		statement = "PRAGMA user_version=11"
+	}
+	_, err := tx.ExecContext(ctx, statement)
+	return sqliteFailure("journal.instance_lifecycle.activate", err)
+}
+
+// Validate only records of the newer effect shape on open/recovery. A
+// legacy schema cannot contain them, even when an offline edit mislabeled
+// the database. The original fingerprint is never reconstructed lossily.
+func validateVersionedCommandStorage(ctx context.Context, tx *sql.Tx, version int) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id,source,fingerprint,command,state,receipt FROM operations
+WHERE json_valid(CAST(command AS TEXT)) AND (json_extract(CAST(command AS TEXT),'$.version') <> 1
+OR json_type(CAST(command AS TEXT),'$.resource.frp.server.registration')='object'
+OR coalesce(json_extract(CAST(command AS TEXT),'$.resource.frp.client.client_id'),'')<>''
+OR coalesce(json_extract(CAST(command AS TEXT),'$.resource.frp.client.user'),'')<>''
+ OR json_type(CAST(command AS TEXT),'$.instance_lifecycle')='object'
+ OR json_extract(CAST(command AS TEXT),'$.action') IN ('start','stop','restart','detach'))`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, source, fp, state string
+		var raw, receipt []byte
+		var c protocol.Command
+		if err := rows.Scan(&id, &source, &fp, &raw, &state, &receipt); err != nil {
+			return err
+		}
+		if version < journalVersionedCommands || json.Unmarshal(raw, &c) != nil || (c.Version != protocol.CommandFRPRegistrationVersion && c.Version != protocol.CommandInstanceLifecycleVersion) ||
+			c.Validate() != nil || c.ValidateSource(source) != nil || id != operationKey(source, c.ID) || fp != c.Fingerprint() {
+			return errors.New("invalid retained versioned command or incompatible journal schema")
+		}
+		if c.Version == protocol.CommandInstanceLifecycleVersion {
+			if version < journalInstanceLifecycle {
+				return errors.New("instance lifecycle command requires its compatible journal schema")
+			}
+			if state == "pending" {
+				if len(receipt) != 0 {
+					return errors.New("pending lifecycle command has terminal receipt")
+				}
+			} else {
+				var r protocol.Receipt
+				if json.Unmarshal(receipt, &r) != nil || r.State != state || r.ValidateFor(c, source) != nil {
+					return errors.New("invalid retained instance lifecycle receipt")
+				}
+			}
+		}
+
+	}
+	return rows.Err()
+}
+
+func requireRegistrationTelemetry(ctx context.Context, tx *sql.Tx) error {
+	var v int
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
+		return err
+	}
+	switch v {
+	case 2, telemetryTyped:
+		_, err := tx.ExecContext(ctx, "PRAGMA user_version=4")
+		return sqliteFailure("telemetry.registration_schema.activate", err)
+	case telemetryRegistration:
+		return nil
+	default:
+		return unsupportedSQLiteSchema("telemetry.registration_schema", v)
+	}
+}
+
+func unsupportedSQLiteSchema(stage string, v int) error {
+	return diagnostic.Known(stage, "configuration", fmt.Errorf("unsupported SQLite schema %d; preserve the selected database and use a compatible Agent or explicit verified recovery", v))
+}

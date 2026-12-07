@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"net/url"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
@@ -33,7 +32,7 @@ func writerBindingConflict(detail string) error {
 }
 
 func readWriterBinding(ctx context.Context, tx *sql.Tx, version int) (out WriterBinding, err error) {
-	if version < 3 {
+	if !journalSchemaBound(version) {
 		// A declared old journal cannot quietly discard a newer
 		// binding table. This is schema consistency, not a new policy.
 		var exists bool
@@ -102,44 +101,17 @@ func bindLockedWriterGeneration(ctx context.Context, path, node, epoch, previous
 	if !present {
 		return out, diagnostic.Known("agent.writer_binding.source", "not_found", errors.New("selected journal does not exist"))
 	}
-	// Existing native state only; do not create a DB or switch journal
-	// mode just to inspect an unrelated or invalid selected file.
-	u := url.URL{Scheme: "file", Path: path}
-	q := u.Query()
-	q.Set("mode", "rw")
-	q.Add("_pragma", "busy_timeout(5000)")
-	q.Add("_pragma", "synchronous(FULL)")
-	q.Add("_pragma", "foreign_keys(ON)")
-	u.RawQuery = q.Encode()
-	db, err := sql.Open("sqlite", u.String())
+	db, err := openExistingOfflineJournal(path)
 	if err != nil {
 		return out, sqliteFailure("agent.writer_binding.open", err)
 	}
 	defer func() { err = errors.Join(err, sqliteFailure("agent.writer_binding.close", db.Close())) }()
-	db.SetMaxOpenConns(1)
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return out, sqliteFailure("agent.writer_binding.begin", err)
 	}
 	defer tx.Rollback()
-	var version int
-	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
-		return out, sqliteFailure("agent.writer_binding.version", err)
-	}
-	if version != 1 && version != 2 && version != 3 {
-		return out, writerBindingConflict("unsupported selected journal schema")
-	}
-	definition, err := journalOfflineDefinition(ctx, tx, version)
-	if err != nil {
-		return out, err
-	}
-	if err := validateOfflineStructure(ctx, tx, definition); err != nil {
-		return out, err
-	}
-	if err := validateOfflineJournal(ctx, tx, version, node, epoch); err != nil {
-		return out, err
-	}
-	current, err := readWriterBinding(ctx, tx, version)
+	version, current, err := validateSelectedOfflineJournal(ctx, tx, node, epoch)
 	if err != nil {
 		return out, err
 	}
@@ -149,13 +121,26 @@ func bindLockedWriterGeneration(ctx context.Context, path, node, epoch, previous
 	if current.Generation != previous {
 		return out, writerBindingConflict("selected predecessor differs from durable writer binding")
 	}
-	if version < 3 {
+	if !journalSchemaBound(version) {
 		if version == 1 {
 			if err := migrateJournalKeys(ctx, tx); err != nil {
 				return out, sqliteFailure("agent.writer_binding.migrate_keys", err)
 			}
 		}
-		if _, err := tx.ExecContext(ctx, writerBindingSchema+"PRAGMA user_version=3;"); err != nil {
+		statement := writerBindingSchema + "PRAGMA user_version=3;"
+		if version == journalTyped {
+			statement = writerBindingSchema + "PRAGMA user_version=5;"
+		}
+		if version == journalNativeMigration {
+			statement = writerBindingSchema + "PRAGMA user_version=7;"
+		}
+		if version == journalVersionedCommands {
+			statement = writerBindingSchema + "PRAGMA user_version=9;"
+		}
+		if version == journalInstanceLifecycle {
+			statement = writerBindingSchema + "PRAGMA user_version=11;"
+		}
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return out, sqliteFailure("agent.writer_binding.create", err)
 		}
 	}

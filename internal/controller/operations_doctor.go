@@ -29,6 +29,8 @@ type DoctorReport struct {
 	Selection                  InspectSelection
 	RecordFence                int64
 	Present, LocalAuthority    bool
+	DesiredLifecycle           string `json:",omitempty"`
+	NativeLifecycle            string `json:",omitempty"`
 	Expectation                evidence.RuntimeExpectation
 	Policy                     DiscoveryPolicy
 	Management                 evidence.ManagementHealth
@@ -43,6 +45,12 @@ type DoctorReport struct {
 }
 
 func (s *Store) ReadDoctor(ctx context.Context, q DoctorQuery) (DoctorReport, error) {
+	return s.readDoctor(ctx, q, nil)
+}
+
+// A delegated historical receipt selection must use the same retained
+// command as the native history reader, not a second lookup.
+func (s *Store) readDoctor(ctx context.Context, q DoctorQuery, allowHistory func(protocol.Command) bool) (DoctorReport, error) {
 	var out DoctorReport
 	if q.Selection.Epoch == "" || q.Selection.Epoch != s.epoch || q.Selection.WriterGeneration != s.writerGeneration {
 		return out, diagnostic.Known("doctor.selection", "conflict", ErrConflict)
@@ -56,8 +64,8 @@ func (s *Store) ReadDoctor(ctx context.Context, q DoctorQuery) (DoctorReport, er
 	}
 	sel := q.Selection
 	sel.ID = "" // selected record is read-only; no action identity is created
-	if k := protocol.TelemetryKind(sel.Resource); k != protocol.TelemetrySTL && k != protocol.TelemetryBackhaul {
-		return out, diagnostic.Known("doctor.selection", "validation", errors.New("select a supported native link or Backhaul record"))
+	if k := protocol.TelemetryKind(sel.Resource); k != protocol.TelemetrySTL && k != protocol.TelemetryBackhaul && k != protocol.TelemetryFRP {
+		return out, diagnostic.Known("doctor.selection", "validation", errors.New("select a supported native link or forwarding engine record"))
 	}
 	record, err := s.readInspectionRecord(ctx, sel)
 	if err != nil {
@@ -71,6 +79,13 @@ func (s *Store) ReadDoctor(ctx context.Context, q DoctorQuery) (DoctorReport, er
 	if b := record.Spec.Backhaul; b != nil {
 		e.BackhaulRole, e.RequireUDP = b.Role, b.UDP
 	}
+	if f := record.Spec.FRP; f != nil {
+		if f.Server != nil {
+			e.FRPRole = "server"
+		} else {
+			e.FRPRole = "client"
+		}
+	}
 	if err = e.Validate(); err != nil {
 		return out, diagnostic.Known("doctor.expectation", "integrity", err)
 	}
@@ -78,7 +93,7 @@ func (s *Store) ReadDoctor(ctx context.Context, q DoctorQuery) (DoctorReport, er
 	if err != nil {
 		return out, err
 	}
-	out = DoctorReport{Selection: sel, RecordFence: record.RecordedFence, Present: record.Present, LocalAuthority: record.LocalAuthority, Expectation: e, Policy: p, Management: management, LocalState: "unknown", Findings: []DoctorStep{}}
+	out = DoctorReport{Selection: sel, RecordFence: record.RecordedFence, Present: record.Present, LocalAuthority: record.LocalAuthority, Expectation: e, Policy: p, Management: management, LocalState: "unknown", DesiredLifecycle: record.DesiredLifecycle, NativeLifecycle: record.NativeLifecycle, Findings: []DoctorStep{}}
 	add := func(code, next string) { out.Findings = append(out.Findings, DoctorStep{code, next}) }
 	if management.State != "recent" {
 		add("doctor_contact_unqualified", "check_management_separately")
@@ -86,7 +101,11 @@ func (s *Store) ReadDoctor(ctx context.Context, q DoctorQuery) (DoctorReport, er
 	if record.RecordedFence != sel.Fence {
 		add("doctor_historical_record", "reconcile_selected_revision")
 	}
-	if !record.Present {
+	if record.DesiredLifecycle == protocol.InstanceStopped {
+		add("doctor_intentionally_stopped", "review_explicit_lifecycle")
+	} else if record.DesiredLifecycle == protocol.InstanceDetached {
+		add("doctor_detached", "review_explicit_lifecycle")
+	} else if !record.Present {
 		add("doctor_record_absent", "review_desired_presence")
 	} else {
 		runtime, err := s.ReadRuntimeSelection(ctx, e, p.SourceMaxAge, p.ReceiptMaxAge)
@@ -144,7 +163,7 @@ func (s *Store) ReadDoctor(ctx context.Context, q DoctorQuery) (DoctorReport, er
 		out.Probes = ProbePage{Epoch: s.epoch, Items: []ProbeReport{}}
 	}
 	if q.DiagnosisOperationID != "" {
-		history, err := s.readLinkDiagnosisHistory(ctx, q.DiagnosisOperationID, e, p)
+		history, err := s.readLinkDiagnosisHistory(ctx, q.DiagnosisOperationID, e, p, allowHistory)
 		if err != nil {
 			return DoctorReport{}, err
 		}

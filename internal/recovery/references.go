@@ -31,6 +31,7 @@ const (
 	ReferenceDeployment         = "deployment"
 	ReferenceAgentLocalState    = "agent_local_state"
 	ReferenceProvider           = "provider_credentials"
+	ReferenceSSHCredentialKey   = "ssh_credential_key"
 )
 
 // Allow operator-defined scopes and locator schemes. No scheme is resolved

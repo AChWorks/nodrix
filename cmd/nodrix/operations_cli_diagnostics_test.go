@@ -1,0 +1,125 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+)
+
+// Readers may return the final bytes and a non-EOF error in the same
+// call. A complete JSON value does not make the failed input reliable.
+type opsFinalReadFailure struct {
+	data *strings.Reader
+	err  error
+}
+
+func (r opsFinalReadFailure) Read(p []byte) (int, error) {
+	n, err := r.data.Read(p)
+	if n > 0 && r.data.Len() == 0 {
+		return n, r.err
+	}
+	return n, err
+}
+
+func TestOpsInputReadFailureDoesNotSubmit(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "api.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var submitted atomic.Int64
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		submitted.Add(1)
+		io.Copy(io.Discard, r.Body)
+		w.WriteHeader(http.StatusAccepted)
+		io.WriteString(w, "{}")
+	})}
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(listener) }()
+	t.Cleanup(func() {
+		server.Close()
+		if err := <-done; !errors.Is(err, http.ErrServerClosed) {
+			t.Error(err)
+		}
+	})
+	cause := errors.New("private_fixture_read_cause")
+	for _, tc := range []struct {
+		name  string
+		input io.Reader
+	}{
+		{"document", opsFinalReadFailure{strings.NewReader("{}"), cause}},
+		{"trailing_whitespace", io.MultiReader(strings.NewReader("{} "), opsFinalReadFailure{strings.NewReader(" "), cause})},
+		{"trailing_error", io.MultiReader(strings.NewReader("{} "), diagnosticReadFailure{cause})},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out, stderr bytes.Buffer
+			err := runOpsCommand(context.Background(), []string{"-socket", socket, "submit"}, tc.input, &out, &stderr)
+			if !errors.Is(err, cause) || strings.Contains(diagnostic.Describe(err).String(), cause.Error()) || submitted.Load() != 0 {
+				t.Errorf("failed input was not safely rejected before submission: err=%v retained=%t submissions=%d", err, errors.Is(err, cause), submitted.Load())
+			}
+		})
+	}
+	var out, stderr bytes.Buffer
+	if err := runOpsCommand(context.Background(), []string{"-socket", socket, "submit"}, strings.NewReader("{} "), &out, &stderr); err != nil || submitted.Load() != 1 || out.String() != "{}" {
+		t.Fatalf("valid input did not reach existing transport once: err=%v submissions=%d output=%q", err, submitted.Load(), out.String())
+	}
+}
+
+func TestOpsReadOnlyRankingFailureOutcome(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "missing.sock")
+	for _, tc := range []struct{ action, outcome string }{
+		{"path-rank", "read_failed"},
+		{"submit", "submission_unknown"},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
+			var out, stderr bytes.Buffer
+			err := runOpsCommand(context.Background(), []string{"-socket", socket, tc.action}, strings.NewReader("{}"), &out, &stderr)
+			var failure *opsFailure
+			if !errors.As(err, &failure) || failure.outcome != tc.outcome {
+				t.Errorf("unexpected outcome: %v (%+v); want %s", err, failure, tc.outcome)
+			}
+		})
+	}
+}
+
+func TestConfigPreservesFinalInputReadFailure(t *testing.T) {
+	cause := errors.New("private_fixture_config_read")
+	for _, input := range []io.Reader{
+		opsFinalReadFailure{strings.NewReader("{}"), cause},
+		io.MultiReader(strings.NewReader("{} "), opsFinalReadFailure{strings.NewReader(" "), cause}),
+	} {
+		var config controllerConfig
+		if err := decodeConfig(input, &config); !errors.Is(err, cause) {
+			t.Errorf("config accepted incomplete input or lost cause: %v", err)
+		}
+	}
+}
+
+func TestOpsFailurePreservesFinalResponseReadFailure(t *testing.T) {
+	cause := errors.New("private_fixture_response_read")
+	for _, input := range []io.Reader{
+		opsFinalReadFailure{strings.NewReader(`{"error":"not authorized"}`), cause},
+		io.MultiReader(strings.NewReader(`{"error":"not authorized"} `), opsFinalReadFailure{strings.NewReader(" "), cause}),
+	} {
+		var out bytes.Buffer
+		id := diagnostic.NewRequestID()
+		response := &http.Response{StatusCode: http.StatusServiceUnavailable, Header: make(http.Header), Body: io.NopCloser(input)}
+		err := readOpsFailure(response, &out, id, true, "submit")
+		var failure *opsFailure
+		if !errors.Is(err, cause) || !errors.As(err, &failure) || failure.outcome != "submission_unknown" ||
+			failure.requestID != id || diagnostic.Describe(err).Stage != "ops.response_read" ||
+			strings.Contains(out.String()+diagnostic.Describe(err).String(), cause.Error()) ||
+			strings.Contains(out.String(), "not authorized") {
+			t.Errorf("lost incomplete-response evidence or projected unverified message: err=%v out=%q", err, out.String())
+		}
+	}
+}

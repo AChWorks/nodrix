@@ -133,7 +133,7 @@ func PrepareRestoredWriter(ctx context.Context, recordPath string, target *pgx.C
 	if err := tx.QueryRow(ctx, "SELECT writer_generation FROM public.controller_identity WHERE singleton").Scan(&current); err != nil {
 		return out, diagnostic.Wrap("recovery.writer.current", err)
 	}
-	if current == newKey && version == 2 {
+	if current == newKey && controllerSchemaBound(version) {
 		var previous, operation string
 		if err := tx.QueryRow(ctx, "SELECT predecessor_key,restore_operation FROM public.writer_transitions WHERE generation=$1", current).Scan(&previous, &operation); err != nil {
 			return out, diagnostic.Wrap("recovery.writer.transition", err)
@@ -146,7 +146,7 @@ func PrepareRestoredWriter(ctx context.Context, recordPath string, target *pgx.C
 		return out, nil
 	}
 	if version != record.Intent.Source.Snapshot.SchemaVersion ||
-		(version == 1 && current != "") || (version == 2 && current != oldKey) {
+		(!controllerSchemaBound(version) && current != "") || (controllerSchemaBound(version) && current != oldKey) {
 		return out, writerConflict("predecessor", "restored writer differs from selected source generation")
 	}
 	var reused bool
@@ -170,7 +170,11 @@ ALTER TABLE public.controller_identity ADD CONSTRAINT controller_identity_schema
 			return out, diagnostic.Wrap("recovery.writer.schema_version", err)
 		}
 	}
-	if _, err := tx.Exec(ctx, "UPDATE public.controller_identity SET schema_version=2,writer_generation=$1 WHERE singleton", newKey); err != nil {
+	nextVersion := 2
+	if version >= 3 {
+		nextVersion = 4
+	}
+	if _, err := tx.Exec(ctx, "UPDATE public.controller_identity SET schema_version=$2,writer_generation=$1 WHERE singleton", newKey, nextVersion); err != nil {
 		return out, diagnostic.Wrap("recovery.writer.bind", err)
 	}
 	out.State = "commit_unknown"

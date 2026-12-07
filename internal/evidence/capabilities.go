@@ -43,6 +43,16 @@ func (v CapabilityEvidence) ValidateReport() error {
 				return errors.New("invalid verified artifact identity")
 			}
 		}
+		roles := map[string]bool{}
+		for _, r := range a.RoleArtifacts {
+			if a.Adapter != "frp" || (r.Role != "server" && r.Role != "client") || roles[r.Role] {
+				return errors.New("invalid role artifact identity")
+			}
+			roles[r.Role] = true
+			if r.Artifact.VerifiedSHA256 != "" && (!protocol.ValidDigest(r.Artifact.VerifiedSHA256) || r.Artifact.VerifiedSHA256 != r.Artifact.ConfiguredSHA256) {
+				return errors.New("invalid verified role artifact identity")
+			}
+		}
 		for _, check := range a.Checks {
 			// Do not transfer raw native error strings to retained history.
 			if check.Name == "" || check.State == "" || check.Detail != "" {
@@ -62,6 +72,7 @@ func cloneCapabilitySample(v CapabilityEvidence) CapabilityEvidence {
 	for i := range v.Adapters {
 		a := &v.Adapters[i]
 		a.Artifact = copyValue(a.Artifact)
+		a.RoleArtifacts = slices.Clone(a.RoleArtifacts)
 		a.Checks = slices.Clone(a.Checks)
 		a.Profiles = slices.Clone(a.Profiles)
 		for k := range a.Profiles {

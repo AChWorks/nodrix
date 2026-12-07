@@ -27,7 +27,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/recovery"
 )
 
-func catalogFixture(t *testing.T, compact ...bool) func(context.Context, string) (recovery.ArchiveReceipt, error) {
+func catalogFixtureMaterial(t *testing.T, epoch string) recovery.Material {
 	t.Helper()
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -44,8 +44,13 @@ func catalogFixture(t *testing.T, compact ...bool) func(context.Context, string)
 		t.Fatal(err)
 	}
 	p := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	m := recovery.Material{Config: []byte(`{"epoch":"fixture","dsn":"private-fixture-dsn"}`), Certificate: p, PrivateKey: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), ClientCA: p,
+	return recovery.Material{Config: []byte(`{"epoch":"` + epoch + `","dsn":"private-fixture-dsn"}`), Certificate: p, PrivateKey: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), ClientCA: p,
 		References: []recovery.ExternalReference{{Scope: recovery.ReferenceDatabaseConnection, Locator: "private-fixture-locator"}}}
+}
+
+func catalogFixture(t *testing.T, compact ...bool) func(context.Context, string) (recovery.ArchiveReceipt, error) {
+	t.Helper()
+	m := catalogFixtureMaterial(t, "fixture")
 	return func(ctx context.Context, path string) (recovery.ArchiveReceipt, error) {
 		s := recovery.Snapshot{Epoch: "fixture", SchemaVersion: 1, PostgreSQLVersion: 170012, Database: "private-fixture-db", StartedAt: time.Now().UTC(), Dependencies: &recovery.DependencyInventory{
 			Connection:         recovery.DatabaseConnection{Network: "unix", Endpoint: "/private-fixture-endpoint/.s.PGSQL.5432", Login: "fixture", EffectiveRole: "fixture", SourceSSLPolicy: "disable"},

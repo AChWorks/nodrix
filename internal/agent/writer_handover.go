@@ -21,7 +21,7 @@ func StageWriterHandover(ctx context.Context, directory, destination string, exp
 		if component.Name != recovery.AgentJournalMember {
 			return
 		}
-		if component.SchemaVersion != 3 {
+		if !journalSchemaBound(component.SchemaVersion) {
 			projectionErr = diagnostic.Known("agent.writer_handover.binding", "conflict", errors.New("selected handover journal has no durable writer binding"))
 			return
 		}

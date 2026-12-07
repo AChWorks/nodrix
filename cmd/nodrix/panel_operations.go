@@ -21,6 +21,12 @@ import (
 )
 
 type panelOperations struct {
+	NodeMetadata                                *nodeMetadataDraft
+	Services                                    []controller.ServiceSummary
+	Service                                     *controller.ServiceView
+	ServiceDraft                                *serviceDraft
+	ServiceAttach                               string
+	ServiceAttachment                           *controller.InspectSelection
 	PathRuns                                    []controller.PathRunSummary
 	PathSchedules                               []panelPathScheduleView
 	PathRun, PathCompare                        *controller.PathRunView
@@ -33,6 +39,8 @@ type panelOperations struct {
 	ProbePage                                   *controller.ProbePage
 	Probe                                       *controller.ProbeReport
 	Doctor                                      *controller.DoctorReport
+	FRPRegistration                             *panelFRPRegistration
+	FRPProxyRows, FRPPortRows                   []map[string]string
 	Discovery                                   *controller.NodeDiscovery
 	Overview                                    *controller.OperationalOverview
 	Nodes                                       []protocol.NodeInventory
@@ -65,11 +73,21 @@ func (p *panel) operationalRoutes() {
 	}{
 		{"GET /overview", p.operationalOverview},
 		{"GET /nodes", p.operationalNodes},
+		{"GET /node-onboarding", p.onboardingAddPage},
+		{"GET /node-onboarding/bundles", p.onboardingCatalogPage},
+		{"POST /node-onboarding/bundles", p.onboardingCreateAction},
+		{"GET /node-onboarding/bundles/{selection}", p.onboardingDetailPage},
+		{"POST /node-onboarding/bundles/{selection}", p.onboardingAction},
+
 		{"GET /nodes/register", p.operationalRegisterPage},
 		{"POST /nodes/register", p.operationalRegister},
 		{"GET /nodes/{node}", p.operationalNode},
 		{"GET /nodes/{node}/capabilities", p.operationalCapabilities},
 		{"POST /nodes/{node}/revoke", p.operationalRevoke},
+		{"POST /nodes/{node}/metadata", p.operationalNodeMetadata},
+		{"GET /connectivity/services", p.operationalServices},
+		{"GET /connectivity/services/edit", p.operationalServiceEdit},
+		{"POST /connectivity/services/save", p.operationalServiceSave},
 		{"GET /connectivity", p.operationalResources},
 		{"POST /connectivity/inspect", p.operationalInspect},
 		{"GET /monitoring", p.operationalMonitoring},
@@ -83,6 +101,7 @@ func (p *panel) operationalRoutes() {
 		{"POST /operations/{id}/cancel-measurement", p.operationalCancelMeasurement},
 		{"GET /monitoring/reachability/{node}/{id}", p.operationalProbe},
 		{"GET /connectivity/diagnosis", p.operationalDoctor},
+		{"GET /connectivity/diagnosis/frp", p.operationalFRPRegistration},
 		{"POST /connectivity/diagnosis/run-native", p.operationalNativeDiagnosis},
 		{"GET /connectivity/path-qualification", p.operationalPaths},
 		{"GET /connectivity/path-qualification/new", p.operationalPathNew},
@@ -96,6 +115,7 @@ func (p *panel) operationalRoutes() {
 		{"GET /operations/new", p.operationalDraft},
 		{"POST /operations/preview", p.operationalPreview},
 		{"POST /operations/submit", p.operationalSubmit},
+		{"POST /operations/{id}/lifecycle-preview", p.operationalLifecyclePreview},
 		{"GET /operations/{id}", p.operationalJob},
 	} {
 		p.mux.HandleFunc(route.pattern, p.withOwner(route.handler))
@@ -115,7 +135,7 @@ func opQuery(r *http.Request, kind string) (controller.BrowseQuery, error) {
 	values, err := url.ParseQuery(r.URL.RawQuery)
 	// Retain decoded attempted filters even on error. Only normalize the
 	// singleton empty optional fields emitted by the HTML search forms.
-	attempted := controller.BrowseQuery{Node: values.Get("node"), Engine: values.Get("engine"), State: values.Get("state"), Search: values.Get("q"), Cursor: values.Get("cursor")}
+	attempted := controller.BrowseQuery{Node: values.Get("node"), Engine: values.Get("engine"), State: values.Get("state"), Search: values.Get("q"), Group: values.Get("group"), Cursor: values.Get("cursor")}
 	if err != nil {
 		return attempted, controller.ErrBrowseQuery
 	}
@@ -126,6 +146,9 @@ func opQuery(r *http.Request, kind string) (controller.BrowseQuery, error) {
 		values.Del("lang")
 	}
 	allowedEmpty := map[string]bool{"q": true}
+	if kind == "nodes" {
+		allowedEmpty["group"] = true
+	}
 	if kind == "resources" {
 		allowedEmpty["node"], allowedEmpty["engine"] = true, true
 	}
@@ -220,6 +243,7 @@ func (p *panel) operationalNode(w http.ResponseWriter, r *http.Request, s panelS
 		return
 	}
 	v.Ops.Node = &x
+	v.Ops.NodeMetadata = metadataDraft(x)
 	p.render(w, r, v, 200)
 }
 func (p *panel) operationalResources(w http.ResponseWriter, r *http.Request, s panelSession) {
@@ -460,7 +484,7 @@ func (p *panel) operationalInspect(w http.ResponseWriter, r *http.Request, s pan
 		return
 	}
 	fence, err := strconv.ParseInt(r.PostForm.Get("fence"), 10, 64)
-	sel := controller.InspectSelection{ID: r.PostForm.Get("id"), Node: r.PostForm.Get("node"), Resource: r.PostForm.Get("resource"), Source: r.PostForm.Get("source"), OperationID: r.PostForm.Get("operation"), Fence: fence, Epoch: r.PostForm.Get("epoch"), WriterGeneration: r.PostForm.Get("writer_generation")}
+	sel := controller.InspectSelection{ID: r.PostForm.Get("id"), Node: r.PostForm.Get("node"), Resource: r.PostForm.Get("resource"), Source: r.PostForm.Get("source"), OperationID: r.PostForm.Get("operation"), Fence: fence, Epoch: r.PostForm.Get("epoch"), WriterGeneration: r.PostForm.Get("writer_generation"), Lifecycle: r.PostForm.Get("lifecycle") == "yes"}
 	v.Ops.InspectSelection = &sel
 	v.Ops.InspectRetry = err == nil && sel.Epoch != "" && r.PostForm.Has("writer_generation")
 	if err == nil && !v.Ops.InspectRetry {
@@ -501,6 +525,7 @@ func (p *panel) operationalDraft(w http.ResponseWriter, r *http.Request, s panel
 	v.Ops.Form["action"] = "ensure"
 	v.Ops.Form["transport"] = "tcp"
 	v.Ops.Form["backend"] = "gre"
+	v.Ops.Form["role"] = "server"
 	if job := r.URL.Query().Get("job"); job != "" {
 		ctx, cancel := p.operationContext(r)
 		defer cancel()
@@ -527,6 +552,9 @@ func fillOperationForm(o *panelOperations, c protocol.Command) {
 	f["action"] = c.Action
 	if l := r.Link; l != nil {
 		f["underlay_local"], f["underlay_peer"], f["local"], f["peer"], f["backend"] = l.UnderlayLocal, l.UnderlayPeer, l.Local, l.Peer, l.Backend
+		if l.UDPPort != 0 {
+			f["udp_port"] = fmt.Sprint(l.UDPPort)
+		}
 		if l.Key != nil {
 			f["key"] = fmt.Sprint(*l.Key)
 		}
@@ -536,6 +564,9 @@ func fillOperationForm(o *panelOperations, c protocol.Command) {
 		if b.UDP {
 			f["udp"] = "yes"
 		}
+	}
+	if r.FRP != nil {
+		fillFRPOperationForm(o, *r.FRP)
 	}
 	if a := r.Address; a != nil {
 		f["ip"] = a.IP
@@ -548,12 +579,16 @@ func fillOperationForm(o *panelOperations, c protocol.Command) {
 	}
 }
 func parseOperationForm(o *panelOperations, r *http.Request) (protocol.Command, error) {
-	for _, k := range []string{"node", "instance", "action", "underlay_local", "underlay_peer", "local", "peer", "backend", "key", "role", "transport", "tunnel", "entry", "backend_endpoint", "credential", "udp", "ip", "link_id", "source", "destination", "metric"} {
-		o.Form[k] = r.PostForm.Get(k)
+	return parseNativeOperationForm(o, r.PostForm)
+}
+
+func parseNativeOperationForm(o *panelOperations, values url.Values) (protocol.Command, error) {
+	for _, k := range []string{"node", "instance", "action", "underlay_local", "underlay_peer", "local", "peer", "backend", "key", "udp_port", "role", "transport", "tunnel", "entry", "backend_endpoint", "credential", "udp", "ip", "link_id", "source", "destination", "metric"} {
+		o.Form[k] = values.Get(k)
 	}
 	f := o.Form
-	o.Engine = r.PostForm.Get("engine")
-	o.DraftID = r.PostForm.Get("draft_id")
+	o.Engine = values.Get("engine")
+	o.DraftID = values.Get("draft_id")
 	if o.DraftID == "" {
 		o.DraftID = diagnostic.NewRequestID()
 	}
@@ -580,9 +615,22 @@ func parseOperationForm(o *panelOperations, r *http.Request) (protocol.Command, 
 		if e != nil {
 			return c, diagnostic.WithDetail("operations.spec.key", "validation", "invalid GRE key", e)
 		}
-		c.Resource.Link = &protocol.Link{UnderlayLocal: f["underlay_local"], UnderlayPeer: f["underlay_peer"], Local: f["local"], Peer: f["peer"], Backend: f["backend"], Key: key}
+		var port uint64
+		if f["udp_port"] != "" {
+			port, e = strconv.ParseUint(f["udp_port"], 10, 16)
+			if e != nil {
+				return c, diagnostic.WithDetail("operations.spec.udp_port", "validation", "invalid GRE/FOU UDP port", e)
+			}
+		}
+		c.Resource.Link = &protocol.Link{UDPPort: uint16(port), UnderlayLocal: f["underlay_local"], UnderlayPeer: f["underlay_peer"], Local: f["local"], Peer: f["peer"], Backend: f["backend"], Key: key}
 	case "backhaul":
 		c.Resource.Backhaul = &protocol.Backhaul{Role: f["role"], Transport: f["transport"], Tunnel: f["tunnel"], Entry: f["entry"], Backend: f["backend_endpoint"], Credential: f["credential"], UDP: f["udp"] == "yes"}
+	case "frp":
+		spec, err := parseFRPOperationForm(o, values)
+		if err != nil {
+			return c, err
+		}
+		c.Resource.FRP = &spec
 	case "address":
 		c.Resource.Address = &protocol.LogicalAddress{IP: f["ip"]}
 	case "route":
@@ -648,6 +696,43 @@ func (p *panel) operationalPreview(w http.ResponseWriter, r *http.Request, s pan
 	setPrepared(v.Ops, c, string(raw), operationSignature(s.ViewKey, string(raw)))
 	p.render(w, r, v, 200)
 }
+
+// Prepare from the retained verified inspection, not a user-supplied
+// specification or revision. Submission uses the ordinary signed preview.
+func (p *panel) operationalLifecyclePreview(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v, ok := p.livePage(w, r, s, "operation_new")
+	if !ok {
+		return
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	job, err := p.backup.store.Job(ctx, r.PathValue("id"))
+	var c protocol.Command
+	if err == nil {
+		if job.State != "verified" || job.Receipt == nil {
+			err = diagnostic.Known("lifecycle.inspection", "validation", errors.New("select a verified lifecycle inspection"))
+		} else {
+			c, err = protocol.InstanceActionFromInspection(job.Command, *job.Receipt, r.PostForm.Get("id"), r.PostForm.Get("action"))
+			if err != nil {
+				err = diagnostic.Known("lifecycle.selection", "validation", err)
+			}
+		}
+	}
+	if err == nil {
+		c, err = p.backup.store.PreviewOperation(ctx, c, "panel-owner:"+p.cfg.Owner)
+	}
+	if err != nil {
+		p.fail(w, r, v, "lifecycle.preview", err)
+		return
+	}
+	raw, _ := json.Marshal(c)
+	setPrepared(v.Ops, c, string(raw), operationSignature(s.ViewKey, string(raw)))
+	p.render(w, r, v, 200)
+}
+
 func (p *panel) operationalSubmit(w http.ResponseWriter, r *http.Request, s panelSession) {
 	if !panelForm(w, r, s) {
 		return
@@ -691,7 +776,7 @@ func attemptedBrowseFilters(raw string) string {
 			continue
 		}
 		switch decoded {
-		case "q", "node", "engine", "state", "limit", "cursor":
+		case "q", "node", "engine", "state", "limit", "cursor", "group":
 			fields = append(fields, field)
 		}
 	}

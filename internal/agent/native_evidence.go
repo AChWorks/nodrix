@@ -17,7 +17,7 @@ import (
 )
 
 // ObserveManagedLink reads only the exact managed journal intent. It holds
-// the existing per-resource read lock across native I/O, not a SQL
+// the existing resource and dependency read locks across native I/O, not a SQL
 // transaction. Pending/unowned effects or contention are not measured as
 // a working link. This is not yet a scheduler or external API.
 func (j *Journal) ObserveManagedLink(ctx context.Context, key string) (out evidence.ManagedLinkEvidence, err error) {
@@ -30,16 +30,6 @@ func (j *Journal) ObserveManagedLink(ctx context.Context, key string) (out evide
 		out.Reason = "invalid_resource_identity"
 		return out, errors.New("managed STL resource key required")
 	}
-	unlock, ok := j.tryReadResource(key)
-	if !ok {
-		// Contention is an observed sampling gap, not a down link.
-		// Retiring the advisory token does not acquire or change effect
-		// authority. Concurrent readers may conservatively lose a rate.
-		j.counterSeries.Delete(key)
-		out.Reason = "effect_in_progress"
-		return out, nil
-	}
-	defer unlock()
 	// A failed or absent observation ends the sampled lineage. Obtain the
 	// token before native IO so a concurrent failed observation cannot
 	// cause an older reading to be stamped with a newly created lineage.
@@ -82,8 +72,20 @@ func (j *Journal) ObserveManagedLink(ctx context.Context, key string) (out evide
 		out.Reason = "invalid_managed_spec"
 		return out, errors.New("invalid managed STL specification")
 	}
+	// Discover the exact spec from the snapshot first, then acquire all
+	// resource and dependency read locks in sorted order. Never nest an
+	// address lock under a resource lock: writers use that same order.
+	unlock, ok := j.tryReadOperation(v)
+	if !ok {
+		out.Reason = "effect_in_progress"
+		return out, nil
+	}
+	defer unlock()
 	out.Backend, out.Local, out.Peer = v.Link.Backend, v.Link.Local, v.Link.Peer
-	out.SpecSHA256 = protocol.Digest(s.Spec)
+	out.Fence, out.SpecSHA256, out.Reason, err = j.managedObservationIntent(ctx, v, "stale_link_intent", nil)
+	if err != nil || out.Reason != "" {
+		return out, err
+	}
 	a, e := j.adapters.For(v)
 	if e != nil {
 		out.Reason = "adapter_unavailable"

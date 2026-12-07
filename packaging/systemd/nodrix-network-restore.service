@@ -7,7 +7,7 @@ After=network-online.target simple-tun-link-restore.service
 Type=oneshot
 User=root
 Group=nodrix-local
-ExecStart=/usr/local/bin/nodrix restore-network -config /etc/nodrix/agent.json
+ExecStart=/usr/local/libexec/nodrix/agent/nodrix restore-network -config /etc/nodrix/agent.json
 RemainAfterExit=yes
 UMask=0077
 

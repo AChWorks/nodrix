@@ -30,10 +30,13 @@ import (
 // mTLS and of the database being restored. A new destination provisions its
 // own human owner. The browser never receives this configuration or its hash.
 type panelConfig struct {
-	NativeRestore  controller.NativeDumpProfile `json:"native_restore,omitempty"`
-	Psql           string                       `json:"psql,omitempty"`
-	TrustedIngress []string                     `json:"trusted_ingress,omitempty"`
-	LoginWorkers   int                          `json:"login_workers,omitempty"`
+	SSHOnboardingProfiles string                       `json:"ssh_onboarding_profiles,omitempty"`
+	SSHOnboardingCatalog  string                       `json:"ssh_onboarding_catalog,omitempty"`
+	SSHCredentialKey      string                       `json:"ssh_credential_key,omitempty"`
+	NativeRestore         controller.NativeDumpProfile `json:"native_restore,omitempty"`
+	Psql                  string                       `json:"psql,omitempty"`
+	TrustedIngress        []string                     `json:"trusted_ingress,omitempty"`
+	LoginWorkers          int                          `json:"login_workers,omitempty"`
 
 	Listen          string `json:"listen"`
 	PublicURL       string `json:"public_url,omitempty"`
@@ -92,6 +95,11 @@ func (p panelConfig) validate() error {
 	}
 	if !filepath.IsAbs(p.State) || !filepath.IsAbs(p.Catalog) || p.Owner == "" || p.PasswordHash == "" {
 		return panelError("setup", "Select absolute private state/catalog directories and provision the owner locally.")
+	}
+	for _, location := range []string{p.SSHOnboardingCatalog, p.SSHOnboardingProfiles, p.SSHCredentialKey} {
+		if location != "" && !filepath.IsAbs(location) {
+			return panelError("onboarding", "Select absolute local onboarding catalog, profile directory and credential key paths.")
+		}
 	}
 	if _, _, _, err := argon2id.DecodeHash(p.PasswordHash); err != nil {
 		return panelError("owner", "The locally provisioned owner password hash is invalid.")

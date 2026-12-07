@@ -64,6 +64,7 @@
 {{range $key := (doctorFields)}}<input type="hidden" name="{{$key}}" value="{{index $.Ops.Form $key}}">{{end}}
 {{template "ops_field" (dict "page" . "key" "diagnosis_operation_id")}}{{template "probe_windows" .}}{{template "ops_field" (dict "page" . "key" "contact_age" "required" true "placeholder" "2m")}}<button>{{t .Lang "show"}}</button></form></section>
 {{with .Ops.Doctor}}
+{{if eq (telemetryKind .Selection.Resource) "frp"}}<nav class="context-actions"><a class="button" href="{{frpSelectionURL .Selection}}">{{t $.Lang "frp_registration"}}</a></nav>{{end}}
 <nav class="context-actions"><a class="button" href="/connectivity/path-qualification/new?node={{.Selection.Node}}&amp;resource={{.Selection.Resource}}">{{t $.Lang "path_new"}}</a><a class="button" href="/connectivity/path-qualification?node={{.Selection.Node}}">{{t $.Lang "path_history"}}</a></nav>
 {{if eq (telemetryKind .Selection.Resource) "stl"}}{{template "native_diagnosis" $}}{{end}}
 <div class="workspace-grid">

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,15 +25,23 @@ import (
 
 type SyncConfig struct {
 	URL, JoinFile                               string
+	AlternateAddresses                          []string
+	ObserveRuntime                              func(context.Context) (protocol.AgentRuntimeIdentity, error)
+	HandleUpdate                                func(context.Context, protocol.AgentUpdateRequest, protocol.AgentRuntimeIdentity) (protocol.AgentUpdateReport, error)
 	RequestTimeout, PollInterval, EffectTimeout time.Duration
 	Parallelism                                 int
 	TLS                                         *tls.Config
 	PathRunner                                  engine.PathRunner
 }
 type Syncer struct {
-	j      *Journal
-	c      SyncConfig
-	client *http.Client
+	j                *Journal
+	c                SyncConfig
+	client           *http.Client
+	alternateClients []*http.Client
+	// Only the management cycle writes preferredRoute. Concurrent optional
+	// requests snapshot the authenticated route and never select a route.
+	preferredRoute int
+	activeRoute    atomic.Int64
 	// An unbuffered opportunity is offered only after a successful
 	// management cycle; absent/busy telemetry never delays the cycle.
 	telemetryReady   chan struct{}
@@ -40,6 +49,12 @@ type Syncer struct {
 	// Advisory peer capabilities from the authenticated poll. A missing
 	// advertisement is not a new admission rule or a version lock.
 	telemetryCapabilities          atomic.Pointer[telemetryPeerCapabilities]
+	peerAgentRuntime               bool
+	peerAgentUpdate                bool
+	peerAgentUpdateResolution      bool
+	updateReady                    chan agentUpdateTicket
+	runtimeIdentity                *protocol.AgentRuntimeIdentity
+	runtimeFailure                 string
 	peerProbeControl               bool
 	peerProbeCatalog               bool
 	peerLinkDiagnosis              bool
@@ -49,6 +64,9 @@ type Syncer struct {
 	peerRouteTransition            bool
 	peerRouteCancellation          bool
 	peerRouteRecovery              bool
+	peerTypedRouteAttachment       bool
+	peerResourceFeatures           []string
+	typedRouteCommandDeferred      bool
 	repairCommandDeferred          bool
 	routeTransitionDeferred        bool
 	peerPathSTLNativeReport        bool
@@ -92,7 +110,11 @@ func NewSyncer(j *Journal, c SyncConfig) (*Syncer, error) {
 			return nil
 		}
 	}
-	return &Syncer{j: j, c: c, client: &http.Client{Transport: tr, Timeout: c.RequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, telemetryReady: make(chan struct{}), catalogReady: make(chan probeCatalogTicket, 1)}, nil
+	alternates, err := alternateManagementClients(tr, c.AlternateAddresses, c.RequestTimeout)
+	if err != nil {
+		return nil, err
+	}
+	return &Syncer{j: j, c: c, client: managementClient(tr, c.RequestTimeout), alternateClients: alternates, telemetryReady: make(chan struct{}), catalogReady: make(chan probeCatalogTicket, 1), updateReady: make(chan agentUpdateTicket)}, nil
 }
 
 type httpStatus int
@@ -154,6 +176,10 @@ func (s *Syncer) request(ctx context.Context, method, path string, in, out any) 
 // across HTTP or makes management wait. An admitted request may finish
 // independently when the next management cycle starts.
 func (s *Syncer) requestAdmitted(ctx context.Context, method, path string, in, out any, admit func() bool) error {
+	return s.requestVia(ctx, s.managementClientAt(int(s.activeRoute.Load())), method, path, in, out, admit)
+}
+
+func (s *Syncer) requestVia(ctx context.Context, client *http.Client, method, path string, in, out any, admit func() bool) error {
 	var body io.Reader
 	if in != nil {
 		b, e := json.Marshal(in)
@@ -175,11 +201,11 @@ func (s *Syncer) requestAdmitted(ctx context.Context, method, path string, in, o
 	if admit != nil && !admit() {
 		return errTelemetryPaused
 	}
-	resp, e := s.client.Do(req)
+	resp, e := client.Do(req)
 	if e != nil {
 		// A verified HTTPS Controller URL carries no credentials/query.
 		// Preserve the transport cause and identify the operation path.
-		return diagnostic.Wrap("controller."+method+" "+path+".transport", e)
+		return &managementTransportFailure{diagnostic.Wrap("controller."+method+" "+path+".transport", e)}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -190,30 +216,55 @@ func (s *Syncer) requestAdmitted(ctx context.Context, method, path string, in, o
 		return &controllerHTTPError{Method: method, Path: path, Status: httpStatus(resp.StatusCode), RequestID: id}
 	}
 	if out != nil {
-		return diagnostic.Wrap("controller."+method+" "+path+".decode_response", json.NewDecoder(resp.Body).Decode(out))
+		err := json.NewDecoder(resp.Body).Decode(out)
+		if interruptedResponse(err) {
+			return &managementTransportFailure{diagnostic.Wrap("controller."+method+" "+path+".decode_response", err)}
+		}
+		return diagnostic.Wrap("controller."+method+" "+path+".decode_response", err)
 	}
 	_, e = io.Copy(io.Discard, resp.Body)
-	return diagnostic.Wrap("controller."+method+" "+path+".read_response", e)
-}
-func (s *Syncer) session(ctx context.Context) error {
-	var v protocol.JoinResult
-	e := s.request(ctx, "GET", "/v1/session", nil, &v)
-	if errors.Is(e, httpStatus(403)) && s.c.JoinFile != "" {
-		secret, e2 := os.ReadFile(s.c.JoinFile)
-		if e2 != nil {
-			return diagnostic.Wrap("controller.join.read_credential", e2)
-		}
-		e = s.request(ctx, "POST", "/v1/join", protocol.Join{Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch, WriterGeneration: s.j.writerGeneration, Secret: strings.TrimSpace(string(secret))}, &v)
-		if e != nil {
-			return e
-		}
-	}
 	if e != nil {
-		return e
+		return &managementTransportFailure{diagnostic.Wrap("controller."+method+" "+path+".read_response", e)}
 	}
+	return nil
+}
+
+// ReadJoinCredential reads the exact credential representation used by
+// ordinary enrollment. Its returned value is private local material and
+// must never be emitted in an operator result or a log.
+func ReadJoinCredential(path string) (string, error) {
+	secret, err := os.ReadFile(path)
+	if err != nil {
+		return "", diagnostic.Wrap("controller.join.read_credential", err)
+	}
+	return strings.TrimSpace(string(secret)), nil
+}
+
+func (s *Syncer) joinVia(ctx context.Context, client *http.Client, v *protocol.JoinResult) error {
+	secret, err := ReadJoinCredential(s.c.JoinFile)
+	if err != nil {
+		return err
+	}
+	return s.requestVia(ctx, client, "POST", "/v1/join", protocol.Join{Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch, WriterGeneration: s.j.writerGeneration, Secret: secret}, v, nil)
+}
+func (s *Syncer) verifySession(v protocol.JoinResult) error {
 	if v.Version != protocol.Version || v.Node != s.j.node || v.Epoch != s.j.epoch || v.WriterGeneration != s.j.writerGeneration {
 		return diagnostic.Known("controller.session.verify_identity", "identity_mismatch", errors.New("controller/node identity or protocol mismatch"))
 	}
+	return nil
+}
+func (s *Syncer) reportManagementPath(ctx context.Context, index int) {
+	slog.InfoContext(ctx, "authenticated management path selected", "node", s.j.node, "path_index", index, "primary", index == 0)
+}
+func (s *Syncer) session(ctx context.Context) error {
+	v, e := s.managementSession(ctx)
+	if e != nil {
+		return e
+	}
+
+	s.peerAgentRuntime = v.AgentRuntime
+	s.peerAgentUpdate = v.AgentUpdate
+	s.peerAgentUpdateResolution = v.AgentUpdate && v.AgentUpdateResolution
 	s.peerProbeControl = v.ProbeControl
 	s.peerProbeCatalog = v.ProbeCatalog
 	s.peerLinkDiagnosis = v.LinkDiagnosis
@@ -223,6 +274,8 @@ func (s *Syncer) session(ctx context.Context) error {
 	s.peerRouteTransition = v.RouteTransition
 	s.peerRouteCancellation = v.RouteTransition && v.RouteCancellation
 	s.peerRouteRecovery = v.RouteTransition && v.RouteCancellation && v.RouteRecovery
+	s.peerTypedRouteAttachment = v.TypedRouteAttachment
+	s.peerResourceFeatures = protocol.SharedResourceFeatures(v.ResourceFeatures)
 	s.peerPathSTLNativeReport = v.PathWorkload && v.PathSTLNativeReport
 	return nil
 }
@@ -248,7 +301,7 @@ func (s *Syncer) flush(ctx context.Context) error {
 	for _, v := range out {
 		// An older strict peer cannot admit the new typed configuration
 		// receipts. Preserve them and continue independent native receipts.
-		if (v.Command.IsRouteTransition() && (!s.peerRouteTransition || v.Command.RouteTransition.RecoverySHA256 != "" && !s.peerRouteRecovery)) || (v.Command.Action == "repair" && !s.peerNativeRepair) || (v.Command.Resource.Engine == "probe" && !s.peerProbeControl) ||
+		if (v.Command.UsesTypedAttachment() && !s.peerTypedRouteAttachment) || !v.Command.ResourceFeatureSupported(s.peerResourceFeatures) || (v.Command.IsRouteTransition() && (!s.peerRouteTransition || v.Command.RouteTransition.RecoverySHA256 != "" && !s.peerRouteRecovery)) || (v.Command.Action == "repair" && !s.peerNativeRepair) || (v.Command.Resource.Engine == "probe" && !s.peerProbeControl) ||
 			(v.Command.Action == "measure" && v.Command.Resource.Engine == "stl" && !s.peerLinkDiagnosis) || !s.acceptsPathReceipt(v) {
 			deferred = true
 			continue
@@ -260,6 +313,11 @@ func (s *Syncer) flush(ctx context.Context) error {
 			payload = protocol.LocalEvidence{Command: v.Command, Receipt: v.Receipt}
 		}
 		if e = s.request(ctx, "POST", path, payload, nil); e != nil {
+			if v.Command.RequiresExtendedStorage() && (errors.Is(e, httpStatus(400)) || errors.Is(e, httpStatus(422))) {
+				deferred = true
+				slog.WarnContext(ctx, "extended resource receipt rejected; retained", append([]any{"operation", v.Command.ID, "resource", v.Command.Resource.Key()}, syncFailureAttrs(e)...)...)
+				continue
+			}
 			// A configured envelope can be smaller than a real native
 			// workload report. Preserve the entire receipt and continue
 			// independent management; do not strip or falsely acknowledge
@@ -286,11 +344,18 @@ func (s *Syncer) flush(ctx context.Context) error {
 	s.measurementReceiptDeferred = deferred
 	return nil
 }
-func (s *Syncer) cycle(ctx context.Context) error {
+func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 	s.catalogTicket = probeCatalogTicket{}
 	if e := s.session(ctx); e != nil {
 		return e
 	}
+	// On an interrupted write or poll, select a candidate at the next
+	// authenticated session. Do not replay within this failed cycle.
+	defer func() {
+		if managementPathFailure(resultErr) && s.routeCount() > 1 && ctx.Err() == nil {
+			s.preferredRoute = (int(s.activeRoute.Load()) + 1) % s.routeCount()
+		}
+	}()
 	if e := s.flush(ctx); e != nil {
 		return e
 	}
@@ -299,6 +364,9 @@ func (s *Syncer) cycle(ctx context.Context) error {
 		Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch, WriterGeneration: s.j.writerGeneration,
 		ConfiguredAdapters: s.j.adapters.Configured(), ProbeControl: s.peerProbeControl && s.j.SupportsProbeControl(),
 	}
+	report.Runtime = s.runtimeReport(ctx)
+	report.AgentUpdate = s.peerAgentUpdate && s.c.HandleUpdate != nil && report.Runtime != nil
+	report.AgentUpdateResolution = s.peerAgentUpdateResolution && s.c.HandleUpdate != nil && report.Runtime == nil
 	report.ProbeCatalog = s.peerProbeCatalog && s.j.SupportsProbeControl()
 	report.LinkDiagnosis = s.peerLinkDiagnosis
 	report.PathWorkload = s.peerPathWorkload
@@ -307,10 +375,13 @@ func (s *Syncer) cycle(ctx context.Context) error {
 	report.RouteTransition = s.peerRouteTransition
 	report.RouteCancellation = s.peerRouteCancellation
 	report.RouteRecovery = s.peerRouteRecovery
+	report.TypedRouteAttachment = s.peerTypedRouteAttachment
+	report.ResourceFeatures = s.peerResourceFeatures
+	supportsFRP := slices.Contains(report.ResourceFeatures, protocol.ResourceFeatureFRP)
 	if report.PathWorkload {
 		report.PathReady = s.pathReadiness()
 	}
-	if proof := s.catalogProof.Load(); report.ProbeCatalog && proof != nil && proof.version == s.j.probeChange.Load() {
+	if proof := s.catalogProof.Load(); report.ProbeCatalog && proof != nil && proof.version == s.j.probeChange.Load() && (!proof.usesFRP || supportsFRP) {
 		report.ProbeCatalogDigest = proof.digest
 	}
 	pollStart := time.Now()
@@ -322,7 +393,7 @@ func (s *Syncer) cycle(ctx context.Context) error {
 	}
 	s.telemetryCapabilities.Store(&telemetryPeerCapabilities{p.TelemetryKinds, p.TelemetryFeatures})
 	if report.ProbeCatalog && p.ProbeCatalogSequence > 0 {
-		s.catalogTicket = probeCatalogTicket{p.ProbeCatalogSequence, p.ProbeCatalogDigest}
+		s.catalogTicket = probeCatalogTicket{sequence: p.ProbeCatalogSequence, digest: p.ProbeCatalogDigest, supportsFRP: supportsFRP}
 	}
 	// An older peer may omit the anchor. Never attach a new poll to an
 	// already acquired or durably buffered observation.
@@ -336,8 +407,15 @@ func (s *Syncer) cycle(ctx context.Context) error {
 	for _, id := range p.CancelRouteTransitions {
 		canceled[id] = true
 	}
-	deferredNative, deferredRepair, deferredRoute := false, false, false
+	deferredNative, deferredRepair, deferredRoute, deferredTypedRoute := false, false, false, false
 	for _, c := range p.Commands {
+		if (c.UsesTypedAttachment() && !s.peerTypedRouteAttachment) || !c.ResourceFeatureSupported(s.peerResourceFeatures) {
+			if !deferredTypedRoute && !s.typedRouteCommandDeferred {
+				slog.WarnContext(ctx, "extended resource command deferred; compatible Controller required", "node", s.j.node, "operation", c.ID)
+			}
+			deferredTypedRoute = true
+			continue
+		}
 		// Decode success is not semantic validation. Reject malformed
 		// negotiated route commands before reading their typed fields;
 		// the journal must never receive an invalid effect or receipt.
@@ -401,8 +479,29 @@ func (s *Syncer) cycle(ctx context.Context) error {
 	s.nativeDiagnosisCommandDeferred = deferredNative
 	s.repairCommandDeferred = deferredRepair
 	s.routeTransitionDeferred = deferredRoute
+	s.typedRouteCommandDeferred = deferredTypedRoute
 	wg.Wait()
-	return s.flush(ctx)
+	if err := s.flush(ctx); err != nil {
+		return err
+	}
+	// The existing authenticated poll carries the exact pending head.
+	// No separate idle network poll; slow acquisition does not block
+	// ordinary management or telemetry. Never queue stale opportunities.
+	if (report.AgentUpdate || report.AgentUpdateResolution) && p.AgentUpdate != nil {
+		if err := s.j.checkUpdateRequest(*p.AgentUpdate); err != nil {
+			slog.WarnContext(ctx, "invalid Agent update scope", "node", s.j.node)
+		} else {
+			var runtime *protocol.AgentRuntimeIdentity
+			if report.Runtime != nil {
+				runtime = &report.Runtime.Identity
+			}
+			select {
+			case s.updateReady <- agentUpdateTicket{Request: *p.AgentUpdate, Runtime: runtime, Route: int(s.activeRoute.Load()), ResolutionSupported: s.peerAgentUpdateResolution}:
+			default:
+			}
+		}
+	}
+	return nil
 }
 
 // scheduledCycle closes network admission before starting management
@@ -436,12 +535,18 @@ func (s *Syncer) scheduledCycle(ctx context.Context) error {
 
 func (s *Syncer) Run(ctx context.Context) {
 	defer s.stopMeasurements()
-	defer s.client.CloseIdleConnections()
+	defer s.closeManagementClients()
 	defer s.telemetryAllowed.Store(false)
 	catalogCtx, stopCatalog := context.WithCancel(ctx)
 	catalogDone := make(chan struct{})
 	go func() { defer close(catalogDone); s.runProbeCatalog(catalogCtx) }()
 	defer func() { stopCatalog(); <-catalogDone }()
+	if s.c.HandleUpdate != nil {
+		updateCtx, stopUpdate := context.WithCancel(ctx)
+		updateDone := make(chan struct{})
+		go func() { defer close(updateDone); s.runAgentUpdates(updateCtx) }()
+		defer func() { stopUpdate(); <-updateDone }()
+	}
 	for {
 		if err := s.scheduledCycle(ctx); err != nil && ctx.Err() == nil {
 			attrs := []any{"node", s.j.node, "epoch", s.j.epoch, "error", err.Error()}

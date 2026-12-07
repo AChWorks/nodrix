@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"sync/atomic"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
@@ -28,12 +29,13 @@ var ErrDenied = errors.New("not authorized")
 var ErrConflict = errors.New("operation identity or resource authority conflict")
 
 type Store struct {
-	db               *pgxpool.Pool
-	alertDB          *pgxpool.Pool
-	alertSlots       chan struct{}
-	epoch            string
-	writerGeneration string
-	sourceClock      *sourceClock
+	db                      *pgxpool.Pool
+	alertDB                 *pgxpool.Pool
+	alertSlots              chan struct{}
+	epoch                   string
+	writerGeneration        string
+	sourceClock             *sourceClock
+	instanceLifecycleSchema atomic.Bool
 }
 
 func Open(ctx context.Context, dsn, epoch string) (*Store, error) {
@@ -83,7 +85,7 @@ func OpenWithWriterKey(ctx context.Context, dsn, epoch, key string) (*Store, err
 // SupportsControllerSchema is the runtime and writer preparation capability,
 // not an archive-format or native data-only restore restriction.
 func SupportsControllerSchema(version int) bool {
-	return version == 1 || version == 2
+	return version >= 1 && version <= 4
 }
 
 func (s *Store) Close() {
@@ -140,7 +142,7 @@ func (s *Store) migrate(ctx context.Context, key string) error {
 	if actual != s.epoch {
 		return diagnostic.Known("controller.migrate.verify_epoch", "conflict", errors.New("controller identity does not match durable database; explicit recovery required"))
 	}
-	if version == 2 {
+	if controllerSchemaBound(version) {
 		var exists bool
 		if generation == "" || generation != key || !protocol.ValidWriterGeneration(generation) {
 			return diagnostic.Known("controller.migrate.writer_generation", "conflict", errors.New("recovered Controller requires its independently selected writer TLS key"))
@@ -158,28 +160,66 @@ func (s *Store) migrate(ctx context.Context, key string) error {
 		return diagnostic.Wrap("controller.migrate.commit", e)
 	}
 	s.writerGeneration = generation
+	s.instanceLifecycleSchema.Store(version >= 3)
 	return nil
 }
-func registrationExpiry(r protocol.NodeRegistration) (time.Time, error) {
+func registrationIdentity(r protocol.NodeRegistration) (time.Time, error) {
 	expiry, e := time.Parse(time.RFC3339, r.ExpiresAt)
-	if e != nil || !expiry.After(time.Now()) || !protocol.ValidID(r.Node) || !protocol.ValidDigest(r.CertificateSHA256) || !protocol.ValidDigest(r.JoinSHA256) {
+	if e != nil || !protocol.ValidID(r.Node) || !protocol.ValidDigest(r.CertificateSHA256) || !protocol.ValidDigest(r.JoinSHA256) {
 		return time.Time{}, diagnostic.Known("register.validate", "validation", errors.New("invalid registration or join expiry"))
 	}
 	return expiry, nil
 }
+
+func registrationExpiry(r protocol.NodeRegistration) (time.Time, error) {
+	expiry, err := registrationIdentity(r)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if !expiry.After(time.Now()) {
+		return time.Time{}, diagnostic.Known("register.validate", "validation", errors.New("invalid registration or join expiry"))
+	}
+	return expiry, nil
+}
+
 func (s *Store) Register(ctx context.Context, r protocol.NodeRegistration) error {
 	expiry, e := registrationExpiry(r)
 	if e != nil {
 		return e
 	}
-	tag, e := s.db.Exec(ctx, "INSERT INTO nodes(id,certificate,join_digest,join_expires,writer_generation) SELECT $1,$2,$3,$4,$5 FROM controller_identity WHERE singleton AND writer_generation=$5", r.Node, r.CertificateSHA256, r.JoinSHA256, expiry, s.writerGeneration)
-	if e == nil && tag.RowsAffected() != 1 {
+	// Never update an existing registration. A lost response can be
+	// reconciled by the exact same admission, including after enrollment,
+	// without renewing the credential, changing contact or reviving a node.
+	tag, e := s.db.Exec(ctx, `INSERT INTO nodes(id,certificate,join_digest,join_expires,writer_generation)
+ SELECT $1,$2,$3,$4,$5 FROM controller_identity WHERE singleton AND writer_generation=$5
+ ON CONFLICT DO NOTHING`, r.Node, r.CertificateSHA256, r.JoinSHA256, expiry, s.writerGeneration)
+	if e != nil {
+		return diagnostic.Wrap("register.insert_node", e)
+	}
+	if tag.RowsAffected() == 1 {
+		return nil
+	}
+	// Use a new statement snapshot: a concurrent conflicting INSERT may
+	// have committed after the first statement's snapshot was acquired.
+	// Both the active writer and the complete immutable request must match.
+	var active, exact bool
+	e = s.db.QueryRow(ctx, `SELECT
+ EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$5),
+ EXISTS(SELECT 1 FROM nodes WHERE id=$1 AND certificate=$2 AND join_digest=$3 AND join_expires=$4
+ AND writer_generation=$5 AND NOT revoked)`, r.Node, r.CertificateSHA256, r.JoinSHA256, expiry, s.writerGeneration).Scan(&active, &exact)
+	if e != nil {
+		return diagnostic.Wrap("register.read_existing", e)
+	}
+	if !active {
 		return diagnostic.Known("register.writer_generation", "denied", ErrDenied)
 	}
-	return diagnostic.Wrap("register.insert_node", e)
+	if !exact {
+		return diagnostic.Known("register.identity_conflict", "conflict", ErrConflict)
+	}
+	return nil
 }
 func (s *Store) Join(ctx context.Context, cert string, j protocol.Join) (protocol.JoinResult, error) {
-	if j.Version != protocol.Version || j.Epoch != s.epoch || j.WriterGeneration != s.writerGeneration || !protocol.ValidID(j.Node) || len(j.Secret) < 32 {
+	if j.Version != protocol.Version || j.Epoch != s.epoch || j.WriterGeneration != s.writerGeneration || !protocol.ValidID(j.Node) || !protocol.ValidJoinSecret(j.Secret) {
 		return protocol.JoinResult{}, diagnostic.Known("join.validate", "denied", ErrDenied)
 	}
 	tag, e := s.db.Exec(ctx, "UPDATE nodes SET enrolled=true,last_seen=now(),contact_generation=$4 WHERE id=$1 AND certificate=$2 AND join_digest=$3 AND join_expires>now() AND NOT enrolled AND NOT revoked AND writer_generation=$4 AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$4)", j.Node, cert, protocol.Digest([]byte(j.Secret)), s.writerGeneration)
@@ -189,7 +229,7 @@ func (s *Store) Join(ctx context.Context, cert string, j protocol.Join) (protoco
 	if tag.RowsAffected() != 1 {
 		return protocol.JoinResult{}, diagnostic.Known("join.admit", "denied", ErrDenied)
 	}
-	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true, NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true}, nil
+	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true, NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true, TypedRouteAttachment: true, ResourceFeatures: protocol.ResourceFeatures(), AgentRuntime: true, AgentUpdate: true, AgentUpdateResolution: true}, nil
 }
 func (s *Store) Authenticate(ctx context.Context, cert string) (string, error) {
 	var node string
@@ -239,10 +279,16 @@ func (s *Store) lockActiveNodeFor(ctx context.Context, tx pgx.Tx, node, lock str
 	return e
 }
 func (s *Store) Enqueue(ctx context.Context, c protocol.Command, actor string) error {
+	if c.InstanceLifecycle != nil && c.Epoch != "" && (c.Epoch != s.epoch || c.WriterGeneration != s.writerGeneration) {
+		return diagnostic.Known("lifecycle.selection.writer", "conflict", ErrConflict)
+	}
 	c.Actor = actor
 	c.Epoch = s.epoch
 	c.WriterGeneration = s.writerGeneration
-	c.Version = protocol.Version
+	if c.Version > protocol.Version && c.WireVersion() != c.Version {
+		return diagnostic.Known("enqueue.codec", "validation", errors.New("incomplete versioned resource command"))
+	}
+	c.Version = c.WireVersion()
 	if e := c.Validate(); e != nil {
 		return diagnostic.Known("enqueue.validate", "validation", e)
 	}
@@ -264,13 +310,22 @@ func (s *Store) Enqueue(ctx context.Context, c protocol.Command, actor string) e
 		return diagnostic.Wrap("enqueue.begin", e)
 	}
 	defer tx.Rollback(ctx)
+	if c.InstanceLifecycle != nil {
+		if e = s.requireInstanceLifecycleSchema(ctx, tx); e != nil {
+			return e
+		}
+	}
 	if e = s.lockActiveNode(ctx, tx, c.Node); e != nil {
 		return diagnostic.Wrap("enqueue.lock_node", e)
 	}
 	if e = s.enqueueCommandTx(ctx, tx, c, raw); e != nil {
 		return e
 	}
-	return diagnostic.Wrap("enqueue.commit", tx.Commit(ctx))
+	e = tx.Commit(ctx)
+	if e == nil && c.InstanceLifecycle != nil {
+		s.instanceLifecycleSchema.Store(true)
+	}
+	return diagnostic.Wrap("enqueue.commit", e)
 }
 
 func (s *Store) enqueueCommandTx(ctx context.Context, tx pgx.Tx, c protocol.Command, raw []byte) error {
@@ -296,6 +351,11 @@ func (s *Store) enqueueCommandTx(ctx context.Context, tx pgx.Tx, c protocol.Comm
 	}
 	if c.Fence != fence || (local && !c.ReadOnlyOperation()) {
 		return diagnostic.Known("enqueue.verify_authority", "conflict", ErrConflict)
+	}
+	if c.IsInstanceLifecycleMutation() {
+		if e = checkCurrentResourceIntent(ctx, tx, c.Node, c.Resource, c.Fence, true); e != nil {
+			return e
+		}
 	}
 	if c.Action == "repair" {
 		if e = checkRepairIntent(ctx, tx, c); e != nil {
@@ -343,12 +403,22 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 		return result, diagnostic.Wrap("poll.begin", e)
 	}
 	defer tx.Rollback(ctx)
-	tag, e := tx.Exec(ctx, "UPDATE nodes SET last_seen=now(),configured_adapters=$2,contact_generation=$3 WHERE id=$1 AND enrolled AND NOT revoked AND writer_generation=$3 AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$3)", node, raw, s.writerGeneration)
+	// Bind advisory evidence to this authenticated contact in the same
+	// statement. A compatible old Agent can omit it; a malformed optional
+	// report is not a reason to block independent ordinary management.
+	runtimeRaw := encodeAgentRuntime(report.Runtime)
+	tag, e := tx.Exec(ctx, "UPDATE nodes SET last_seen=now(),configured_adapters=$2,contact_generation=$3,agent_runtime=CASE WHEN $4::jsonb IS NULL THEN NULL ELSE jsonb_build_object('report',$4::jsonb,'received_at',now(),'writer_generation',$3) END WHERE id=$1 AND enrolled AND NOT revoked AND writer_generation=$3 AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$3)", node, raw, s.writerGeneration, runtimeRaw)
 	if e != nil {
 		return result, diagnostic.Wrap("poll.update_contact", e)
 	}
 	if tag.RowsAffected() != 1 {
 		return result, diagnostic.Known("poll.admit", "denied", ErrDenied)
+	}
+	if report.AgentUpdate || report.AgentUpdateResolution {
+		result.AgentUpdate, e = s.pollAgentUpdate(ctx, tx, node)
+		if e != nil {
+			return result, e
+		}
 	}
 	if report.ProbeCatalog {
 		// Issue an ordered snapshot ticket without waiting for optional catalog
@@ -362,8 +432,17 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 		}
 	}
 	rows, e := tx.Query(ctx, `SELECT command,cancel_requested FROM jobs WHERE id IN (
- SELECT DISTINCT ON(resource) id FROM jobs WHERE node=$1 AND state IN ('queued','dispatched') AND command->>'action' NOT IN ('path_measure','path_service_measure') AND coalesce(command->>'writer_generation','')=$2 AND (resource NOT LIKE 'probe:%' OR $3) AND (command->>'action'<>'measure' OR resource LIKE 'probe:%' OR $4) AND (command->>'action'<>'repair' OR $5) AND (command->>'action' NOT IN ('route_prepare','route_switch') OR $6) AND (coalesce(command->'route_transition'->>'recovery_sha256','')='' OR $8) ORDER BY resource,seq
- ) AND (NOT cancel_requested OR command->>'action'<>'route_switch' OR $7) ORDER BY seq`, node, s.writerGeneration, report.ProbeControl, report.LinkDiagnosis, report.NativeRepair, report.RouteTransition, report.RouteCancellation, report.RouteRecovery)
+ SELECT DISTINCT ON(resource) j.id FROM jobs j WHERE node=$1 AND state IN ('queued','dispatched') AND command->>'action' NOT IN ('path_measure','path_service_measure') AND coalesce(command->>'writer_generation','')=$2 AND (resource NOT LIKE 'probe:%' OR $3) AND (command->>'action'<>'measure' OR resource LIKE 'probe:%' OR $4) AND (command->>'action'<>'repair' OR $5) AND (command->>'action' NOT IN ('route_prepare','route_switch') OR $6) AND (coalesce(command->'route_transition'->>'recovery_sha256','')='' OR $8)
+ AND (($9 AND $11=ANY($12::text[]) AND $13=ANY($12::text[]) AND $15=ANY($12::text[]) AND $16=ANY($12::text[]) AND $18=ANY($12::text[])) OR NOT EXISTS (SELECT 1 FROM jobs earlier WHERE earlier.node=j.node AND earlier.resource=j.resource AND earlier.seq<j.seq
+   AND earlier.state IN ('queued','dispatched') AND coalesce(earlier.command->>'writer_generation','')=$2
+   AND ((NOT $9 AND (earlier.command#>'{resource,route,attachment}' IS NOT NULL OR earlier.command#>'{route_transition,guard,route,attachment}' IS NOT NULL))
+     OR (earlier.command#>>'{resource,link,backend}'=$10 AND NOT ($11=ANY($12::text[])))
+     OR (earlier.command#>>'{resource,engine}'='frp' AND NOT ($13=ANY($12::text[])))
+     OR (earlier.command#>>'{resource,link,backend}'=$14 AND NOT ($15=ANY($12::text[])))
+     OR (earlier.command->>'version'=$17 AND NOT ($16=ANY($12::text[])))
+ OR (earlier.command->>'version'='3' AND NOT ($18=ANY($12::text[]))))))
+ ORDER BY resource,seq
+ ) AND (NOT cancel_requested OR command->>'action'<>'route_switch' OR $7) ORDER BY seq`, node, s.writerGeneration, report.ProbeControl, report.LinkDiagnosis, report.NativeRepair, report.RouteTransition, report.RouteCancellation, report.RouteRecovery, report.TypedRouteAttachment, protocol.STLModeGREFou, protocol.ResourceFeatureGREFou, append([]string{}, report.ResourceFeatures...), protocol.ResourceFeatureFRP, protocol.STLModeWireGuard, protocol.ResourceFeatureSTLWireGuard, protocol.ResourceFeatureFRPRegistration, "2", protocol.ResourceFeatureInstanceLifecycle)
 	if e != nil {
 		return result, diagnostic.Wrap("poll.read_commands", e)
 	}
@@ -373,6 +452,11 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 		if e = rows.Scan(&c, &canceled); e != nil {
 			rows.Close()
 			return result, diagnostic.Wrap("poll.decode_command", e)
+		}
+		// Filter after selecting the head of each resource queue: an
+		// incompatible typed command must not be overtaken on that resource.
+		if (c.UsesTypedAttachment() && !report.TypedRouteAttachment) || !c.ResourceFeatureSupported(report.ResourceFeatures) {
+			continue
 		}
 		result.Commands = append(result.Commands, c)
 		if canceled && c.Action == "measure" {
@@ -406,15 +490,19 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 // policy. A missing/stale report must not block authorized operations.
 func (s *Store) Inventory(ctx context.Context, node string) (protocol.NodeInventory, error) {
 	out := protocol.NodeInventory{Node: node, ControllerWriterGeneration: s.writerGeneration}
-	var raw []byte
-	e := s.db.QueryRow(ctx, "SELECT enrolled,revoked,CASE WHEN contact_generation=$2 AND writer_generation=$2 THEN last_seen END,CASE WHEN contact_generation=$2 AND writer_generation=$2 THEN configured_adapters END,writer_generation FROM nodes WHERE id=$1", node, s.writerGeneration).Scan(&out.Enrolled, &out.Revoked, &out.LastSeen, &raw, &out.WriterGeneration)
+	var raw, runtimeRaw, metadataRaw []byte
+	e := s.db.QueryRow(ctx, "SELECT enrolled,revoked,CASE WHEN contact_generation=$2 AND writer_generation=$2 THEN last_seen END,CASE WHEN contact_generation=$2 AND writer_generation=$2 THEN configured_adapters END,writer_generation,agent_runtime,"+nodeMetadataJSON+" FROM nodes LEFT JOIN node_metadata m ON m.node=nodes.id WHERE id=$1", node, s.writerGeneration).Scan(&out.Enrolled, &out.Revoked, &out.LastSeen, &raw, &out.WriterGeneration, &runtimeRaw, &metadataRaw)
 	if e != nil {
 		return out, diagnostic.Wrap("inventory.read_node", e)
 	}
 	if raw != nil {
-		e = json.Unmarshal(raw, &out.ConfiguredAdapters)
+		if e = json.Unmarshal(raw, &out.ConfiguredAdapters); e != nil {
+			return out, diagnostic.Wrap("inventory.decode_adapters", e)
+		}
 	}
-	return out, diagnostic.Wrap("inventory.decode_adapters", e)
+	out.LastRuntime = decodeAgentRuntime(out, runtimeRaw)
+	out.Metadata, e = decodeNodeMetadata(metadataRaw)
+	return out, e
 }
 
 func updateFence(ctx context.Context, tx pgx.Tx, r protocol.Receipt) error {
@@ -522,7 +610,7 @@ func (s *Store) AcceptReceipt(ctx context.Context, node string, r protocol.Recei
 		// Keep newer verified intent if a delayed receipt arrives out of order.
 		_, e = tx.Exec(ctx, `INSERT INTO desired(node,resource,spec,present,operation_id,verified_fence) VALUES($1,$2,$3,$4,$5,$6)
   ON CONFLICT(node,resource) DO UPDATE SET spec=excluded.spec,present=excluded.present,operation_id=excluded.operation_id,verified_fence=excluded.verified_fence
-  WHERE (SELECT seq FROM jobs WHERE id=desired.operation_id)<(SELECT seq FROM jobs WHERE id=excluded.operation_id)`, node, c.Resource.Key(), spec, !c.RemovesResource(), c.ID, r.CurrentFence)
+  WHERE (SELECT seq FROM jobs WHERE id=desired.operation_id)<(SELECT seq FROM jobs WHERE id=excluded.operation_id)`, node, c.Resource.Key(), spec, r.ManagedConfigurationPresent(c), c.ID, r.CurrentFence)
 		if e != nil {
 			return diagnostic.Wrap("receipt.update_desired", e)
 		}
@@ -547,6 +635,11 @@ func (s *Store) AcceptLocal(ctx context.Context, node string, v protocol.LocalEv
 		return diagnostic.Wrap("local_evidence.begin", e)
 	}
 	defer tx.Rollback(ctx)
+	if c.InstanceLifecycle != nil {
+		if e = s.requireInstanceLifecycleSchema(ctx, tx); e != nil {
+			return e
+		}
+	}
 	if e = s.lockActiveNode(ctx, tx, node); e != nil {
 		return diagnostic.Wrap("local_evidence.lock_node", e)
 	}
@@ -558,7 +651,11 @@ func (s *Store) AcceptLocal(ctx context.Context, node string, v protocol.LocalEv
 			return diagnostic.Known("local_evidence.fingerprint", "conflict", ErrConflict)
 		}
 		if priorR.Equal(r) {
-			return diagnostic.Wrap("local_evidence.commit", tx.Commit(ctx))
+			e = tx.Commit(ctx)
+			if e == nil && c.InstanceLifecycle != nil {
+				s.instanceLifecycleSchema.Store(true)
+			}
+			return diagnostic.Wrap("local_evidence.commit", e)
 		}
 		if !canAdvanceReceipt(priorR, r) {
 			return diagnostic.Known("local_evidence.conflicting_terminal", "conflict", ErrConflict)
@@ -583,12 +680,16 @@ func (s *Store) AcceptLocal(ctx context.Context, node string, v protocol.LocalEv
 		}
 		_, e = tx.Exec(ctx, `INSERT INTO returned_state(node,resource,fence,spec,present,operation_id) VALUES($1,$2,$3,$4,$5,$6)
 	  ON CONFLICT(node,resource) DO UPDATE SET fence=excluded.fence,spec=excluded.spec,present=excluded.present,operation_id=excluded.operation_id,received_at=now()
-	  WHERE returned_state.fence<excluded.fence`, node, c.Resource.Key(), r.CurrentFence, spec, r.Observed == "present", c.ID)
+	  WHERE returned_state.fence<excluded.fence`, node, c.Resource.Key(), r.CurrentFence, spec, r.ManagedConfigurationPresent(c), c.ID)
 		if e != nil {
 			return diagnostic.Wrap("local_evidence.return_authority", e)
 		}
 	}
-	return diagnostic.Wrap("local_evidence.commit", tx.Commit(ctx))
+	e = tx.Commit(ctx)
+	if e == nil && c.InstanceLifecycle != nil {
+		s.instanceLifecycleSchema.Store(true)
+	}
+	return diagnostic.Wrap("local_evidence.commit", e)
 }
 
 type Job struct {
@@ -616,13 +717,13 @@ func (s *Store) Authority(ctx context.Context, node, resource string) (map[strin
 	var local bool
 	var returned, desired []byte
 	e := s.db.QueryRow(ctx, `SELECT a.fence,a.local_authority,
- (SELECT jsonb_build_object('fence',r.fence,'spec',r.spec,'present',r.present,'operation_id',r.operation_id,'probe_revision',le.receipt->>'probe_revision') FROM returned_state r JOIN local_evidence le ON le.node=r.node AND le.id=r.operation_id WHERE r.node=a.node AND r.resource=a.resource),
- (SELECT jsonb_build_object('fence',d.verified_fence,'spec',d.spec,'present',d.present,'operation_id',d.operation_id,'probe_revision',j.receipt->>'probe_revision') FROM desired d JOIN jobs j ON j.id=d.operation_id WHERE d.node=a.node AND d.resource=a.resource)
+ (SELECT jsonb_build_object('fence',r.fence,'spec',r.spec,'present',r.present,'operation_id',r.operation_id,'probe_revision',le.receipt->>'probe_revision','desired_lifecycle',le.receipt->>'desired_lifecycle','native_lifecycle',le.receipt->>'native_lifecycle') FROM returned_state r JOIN local_evidence le ON le.node=r.node AND le.id=r.operation_id WHERE r.node=a.node AND r.resource=a.resource),
+ (SELECT jsonb_build_object('fence',d.verified_fence,'spec',d.spec,'present',d.present,'operation_id',d.operation_id,'probe_revision',j.receipt->>'probe_revision','desired_lifecycle',j.receipt->>'desired_lifecycle','native_lifecycle',j.receipt->>'native_lifecycle') FROM desired d JOIN jobs j ON j.id=d.operation_id WHERE d.node=a.node AND d.resource=a.resource)
  FROM resource_authority a WHERE a.node=$1 AND a.resource=$2`, node, resource).Scan(&fence, &local, &returned, &desired)
 	if e != nil {
 		return nil, diagnostic.Wrap("authority.read_state", e)
 	}
-	out := map[string]any{"node": node, "resource": resource, "fence": fence, "local_authority": local}
+	out := map[string]any{"node": node, "resource": resource, "fence": fence, "local_authority": local, "epoch": s.epoch, "writer_generation": s.writerGeneration}
 	for _, v := range []struct {
 		key  string
 		data []byte
@@ -631,11 +732,13 @@ func (s *Store) Authority(ctx context.Context, node, resource string) (map[strin
 			continue
 		}
 		var snapshot struct {
-			Fence         int64             `json:"fence"`
-			Spec          protocol.Resource `json:"spec"`
-			Present       bool              `json:"present"`
-			Operation     string            `json:"operation_id"`
-			ProbeRevision string            `json:"probe_revision"`
+			Fence            int64             `json:"fence"`
+			Spec             protocol.Resource `json:"spec"`
+			Present          bool              `json:"present"`
+			Operation        string            `json:"operation_id"`
+			ProbeRevision    string            `json:"probe_revision"`
+			DesiredLifecycle string            `json:"desired_lifecycle"`
+			NativeLifecycle  string            `json:"native_lifecycle"`
 		}
 		if e = json.Unmarshal(v.data, &snapshot); e != nil {
 			return nil, diagnostic.Wrap("authority.decode_state", e)
@@ -643,6 +746,9 @@ func (s *Store) Authority(ctx context.Context, node, resource string) (map[strin
 		state := map[string]any{"fence": snapshot.Fence, "spec": snapshot.Spec, "present": snapshot.Present, "operation_id": snapshot.Operation, "current_fence": snapshot.Fence == fence}
 		if snapshot.ProbeRevision != "" {
 			state["probe_revision"] = snapshot.ProbeRevision
+		}
+		if snapshot.DesiredLifecycle != "" {
+			state["desired_lifecycle"], state["native_lifecycle"] = snapshot.DesiredLifecycle, snapshot.NativeLifecycle
 		}
 		out[v.key] = state
 	}

@@ -40,7 +40,7 @@ func (j *Journal) managedObservationIntent(ctx context.Context, v protocol.Resou
 	digest := protocol.Digest(s.Spec)
 	dependencies := localAddressUses(v)
 	if v.Route != nil {
-		pending, err := pendingLinkDependency(ctx, tx, v.Route.LinkID)
+		pending, err := pendingResourceDependency(ctx, tx, v.Route.Attachment().Key())
 		if err != nil {
 			return fence, digest, "journal_unavailable", sqliteFailure("observation.intent.link_dependency", err)
 		}

@@ -47,8 +47,12 @@ func projectLinkDiagnosis(v protocol.Resource, native stlResult, before, after *
 		IfIndex       int    `json:"ifindex"`
 		Encapsulation string `json:"encapsulation"`
 	}
-	if v.Link == nil || before == nil || after == nil || native.Schema != 1 || native.ID != v.Instance || native.Backend != v.Link.Backend ||
-		json.Unmarshal(native.DiagnosticState, &state) != nil || state.Encapsulation != "native" ||
+	if v.Link == nil {
+		return nil, errors.New("missing STL link specification")
+	}
+	backend, encapsulation := v.Link.STLNativeMode()
+	if before == nil || after == nil || native.Schema != 1 || native.ID != v.Instance || native.Backend != backend ||
+		json.Unmarshal(native.DiagnosticState, &state) != nil || state.Encapsulation != encapsulation ||
 		state.Interface != before.Interface || state.Interface != after.Interface ||
 		state.IfIndex != before.IfIndex || state.IfIndex != after.IfIndex ||
 		before.ArtifactSHA256 != after.ArtifactSHA256 {

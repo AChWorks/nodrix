@@ -28,6 +28,7 @@ type TelemetrySample interface{ telemetrySample() }
 
 func (ManagedLinkEvidence) telemetrySample()     {}
 func (ManagedBackhaulEvidence) telemetrySample() {}
+func (ManagedFRPEvidence) telemetrySample()      {}
 func (NodeResourceEvidence) telemetrySample()    {}
 func (ManagedRouteEvidence) telemetrySample()    {}
 func (CapabilityEvidence) telemetrySample()      {}
@@ -41,6 +42,8 @@ func sampleIdentity(sample TelemetrySample) (TelemetryIdentity, string) {
 	case ManagedLinkEvidence:
 		id = TelemetryIdentity{Node: v.Node, Epoch: v.Epoch, Resource: v.Resource, StartedAt: v.StartedAt, ObservedAt: v.ObservedAt, SourceAnchor: v.SourceAnchor, RuntimeOrder: v.RuntimeOrder}
 		kind = protocol.TelemetrySTL
+	case ManagedFRPEvidence:
+		id, kind = v.TelemetryIdentity, protocol.TelemetryFRP
 	case ManagedBackhaulEvidence:
 		id = TelemetryIdentity{Node: v.Node, Epoch: v.Epoch, Resource: v.Resource, StartedAt: v.StartedAt, ObservedAt: v.ObservedAt, SourceAnchor: v.SourceAnchor, RuntimeOrder: v.RuntimeOrder}
 		kind = protocol.TelemetryBackhaul
@@ -68,6 +71,9 @@ func sampleIdentity(sample TelemetrySample) (TelemetryIdentity, string) {
 func WithRuntimeCapture(sample TelemetrySample, anchor protocol.SourceAnchor, order protocol.RuntimeOrder) TelemetrySample {
 	switch v := sample.(type) {
 	case ManagedLinkEvidence:
+		v.SourceAnchor, v.RuntimeOrder = anchor, order
+		return v
+	case ManagedFRPEvidence:
 		v.SourceAnchor, v.RuntimeOrder = anchor, order
 		return v
 	case ManagedBackhaulEvidence:
@@ -118,6 +124,8 @@ func (id TelemetryIdentity) validateTime() error {
 // health qualification, and does not reject unknown/partial/gap states.
 func validateSampleShape(sample TelemetrySample) error {
 	switch v := sample.(type) {
+	case ManagedFRPEvidence:
+		return v.validateReport()
 	case ManagedBackhaulEvidence:
 		if v.PeerState != "unmeasured" || v.ServiceState != "unmeasured" {
 			return errors.New("invalid local Backhaul evidence scope")
@@ -152,6 +160,12 @@ func (id TelemetryIdentity) ValidatePayload(raw []byte) error {
 	case protocol.TelemetrySTL:
 		var v ManagedLinkEvidence
 		return json.Unmarshal(raw, &v)
+	case protocol.TelemetryFRP:
+		var v ManagedFRPEvidence
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return err
+		}
+		return validateSampleShape(v)
 	case protocol.TelemetryBackhaul:
 		var v ManagedBackhaulEvidence
 		if err := json.Unmarshal(raw, &v); err != nil {
