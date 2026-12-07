@@ -135,8 +135,8 @@ func TestCarrierLocalPairingContracts(t *testing.T) {
 			before := len(calls)
 			changed := p
 			changed.Confirmation = strings.Repeat("f", 64)
-			if _, err := applyCarrierHandoff(ctx, caller, mode, "import", path, changed, local); err == nil || len(calls) != before+1 {
-				t.Fatal("changed review reached mutation")
+			if _, err := applyCarrierHandoff(ctx, caller, mode, "import", path, changed, local); err == nil || len(calls) != before+1 || diagnostic.Describe(err).Class != "conflict" || !strings.Contains(err.Error(), "differs from reviewed selection") {
+				t.Fatal("changed review reached mutation or lacked actionable diagnostic", err)
 			}
 			if err := os.WriteFile(path, []byte("replacement offer"), 0600); err != nil {
 				t.Fatal(err)
@@ -234,5 +234,42 @@ func TestNativePairingSafeDiagnostic(t *testing.T) {
 		if d.Class != want || strings.Contains(e.Error(), "DO_NOT_RETAIN") {
 			t.Fatal("unsafe or inaccurate native diagnostic", d)
 		}
+	}
+}
+
+func TestCarrierHandoffUsesSameOpenFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "offer")
+	original := []byte("original synthetic private offer")
+	if err := os.WriteFile(path, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	review, err := decodeCarrierPreview("wss", carrierPreviewFixture("wss", original))
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	caller := carrierCallFunc(func(_ context.Context, in io.Reader, args ...string) ([]byte, error) {
+		calls++
+		raw, err := io.ReadAll(in)
+		if err != nil || !bytes.Equal(raw, original) {
+			t.Fatal("review or apply did not use original file descriptor")
+		}
+		if args[1] == "preview-wss" {
+			if err = os.Rename(path, filepath.Join(dir, "retained-original")); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.WriteFile(path, []byte("different path contents"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			return carrierPreviewFixture("wss", original), nil
+		}
+		if args[1] != "import-wss" || args[4] != review.Confirmation {
+			t.Fatal("unexpected native selected operation")
+		}
+		return []byte(`{"schema_version":1,"operation":"import-wss","link_id":"` + providerFixtureID + `","changed":true,"sensitive":true}`), nil
+	})
+	if _, err := applyCarrierHandoff(context.Background(), caller, "wss", "import", path, review, STLCarrierLocalOptions{}); err != nil || calls != 2 {
+		t.Fatal(err, calls)
 	}
 }

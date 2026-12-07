@@ -67,10 +67,18 @@ func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, 
 	handoff := f.String("handoff", "", "absolute protected native handoff (never a central payload)")
 	request := f.String("request", "", "absolute local public creator request")
 	review := f.String("review", "", "absolute retained local preview JSON")
-	link := f.String("link", "", "exact native Link ID for observe")
-	resource := f.String("resource", "", "absolute retained public resource JSON for the selected local operation")
-	operation := f.String("operation", "", "exact local operation ID")
-	fence := f.Int64("fence", -1, "explicit current resource fence for local operation")
+	linkHelp := "exact native Link ID for observe"
+	if mode == "carrier" {
+		linkHelp = "exact native Link ID for observe/status"
+	}
+	link := f.String("link", "", linkHelp)
+	var resource, operation *string
+	var fence *int64
+	if mode != "carrier" {
+		resource = f.String("resource", "", "absolute retained public resource JSON for the selected local operation")
+		operation = f.String("operation", "", "exact local operation ID")
+		fence = f.Int64("fence", -1, "explicit current resource fence for local operation")
+	}
 	timeout := f.Duration("timeout", 0, "optional caller-selected overall request budget")
 	if err := f.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
@@ -110,7 +111,7 @@ type STLCarrierPreview struct {
 
 func decodeCarrierPreview(mode string, raw []byte) (STLCarrierPreview, error) {
 	var p STLCarrierPreview
-	invalid := errors.New("invalid or unsupported native carrier preview")
+	invalid := diagnostic.Known("stl.carrier.preview", "unknown", errors.New("native carrier public preview is incomplete or unsupported; inspect selected provider and original handoff"))
 	// Decode the header separately: additive upstream fields (including
 	// a hypothetical nested private payload) cannot populate our output.
 	var h struct {
@@ -167,7 +168,7 @@ func decodeCarrierReceipt(raw []byte, op, id, output string) (STLCarrierReceipt,
 		!protocol.ValidSTLLinkID(r.ID) || id != "" && id != r.ID ||
 		r.Changed == nil || !r.Sensitive || r.HandoffFile != output ||
 		r.Confirmation != "" && !protocol.ValidDigest(r.Confirmation) {
-		return STLCarrierReceipt{}, errors.New("native carrier receipt unconfirmed; preserve original handoff and inspect saved intent")
+		return STLCarrierReceipt{}, diagnostic.Known("stl.carrier.receipt", "unknown", errors.New("native carrier receipt unconfirmed; preserve original handoff and inspect saved intent"))
 	}
 	return r, nil
 }
@@ -209,7 +210,7 @@ func createCarrier(ctx context.Context, s carrierPairingCaller, mode string, req
 		ID string `json:"link_id"`
 	}
 	if json.Unmarshal(consumed.Bytes(), &selected) != nil {
-		return STLCarrierReceipt{}, errors.New("native creator receipt selection unconfirmed; preserve original handoff")
+		return STLCarrierReceipt{}, diagnostic.Known("stl.carrier.receipt", "unknown", errors.New("native creator receipt selection unconfirmed; preserve original handoff"))
 	}
 	return decodeCarrierReceipt(raw, op, selected.ID, output)
 }
@@ -259,7 +260,7 @@ func applyCarrierHandoff(ctx context.Context, s carrierPairingCaller, mode, acti
 		return STLCarrierReceipt{}, err
 	}
 	if !reflect.DeepEqual(current, review) {
-		return STLCarrierReceipt{}, errors.New("original protected carrier handoff differs from reviewed selection")
+		return STLCarrierReceipt{}, diagnostic.Known("stl.carrier.review", "conflict", errors.New("original protected carrier handoff differs from reviewed selection; preview original file again before an explicit retry"))
 	}
 	if _, err = f.Seek(0, io.SeekStart); err != nil {
 		return STLCarrierReceipt{}, err
@@ -322,7 +323,7 @@ func projectCarrierStatus(v STLCarrierIntent, status stlResult) (STLCarrierStatu
 	}
 	if status.SavedConsistency != "canonical_link_lease" &&
 		!(v.SelectedBackend == "wireguard-quic" && status.SavedConsistency == "same_saved_record_at_boundaries") {
-		return STLCarrierStatus{}, errors.New("native carrier observation consistency unconfirmed")
+		return STLCarrierStatus{}, diagnostic.Known("stl.carrier.status", "unknown", errors.New("native carrier observation consistency unconfirmed"))
 	}
 	return STLCarrierStatus{v.SelectedBackend, i, status.SavedConsistency, status.Verified, status.LocalActivation, status.Connectivity}, nil
 }
@@ -333,7 +334,7 @@ func (s STL) ObserveCarrier(ctx context.Context, mode, id string) (STLCarrierSta
 		return STLCarrierStatus{}, err
 	}
 	if v.Intent.Link == nil {
-		return STLCarrierStatus{}, errors.New("no committed native carrier; inspect saved intent for pending or removal evidence")
+		return STLCarrierStatus{}, diagnostic.Known("stl.carrier.status", "not_found", errors.New("no committed native carrier; inspect saved intent for pending or removal evidence"))
 	}
 	status, err := s.call(ctx, nil, "link", "status", id)
 	if err != nil {
