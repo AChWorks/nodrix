@@ -7,17 +7,26 @@ import (
 )
 
 type BackhaulListenerEvidence struct {
-	Complete  bool                     `json:"complete"`
-	Control   ListenerEvidence         `json:"control"`
-	TunnelUDP *ListenerEvidence        `json:"tunnel_udp,omitempty"`
-	EntryTCP  ListenerEvidence         `json:"entry_tcp"`
-	EntryUDP  ListenerEvidence         `json:"entry_udp"`
-	Entries   []BackhaulMappedListener `json:"entries,omitempty"`
+	Complete    bool                         `json:"complete"`
+	Control     ListenerEvidence             `json:"control"`
+	TunnelUDP   *ListenerEvidence            `json:"tunnel_udp,omitempty"`
+	EntryTCP    ListenerEvidence             `json:"entry_tcp"`
+	EntryUDP    ListenerEvidence             `json:"entry_udp"`
+	Entries     []BackhaulMappedListener     `json:"entries,omitempty"`
+	Diagnostics []BackhaulDiagnosticListener `json:"diagnostics,omitempty"`
 }
 
 // Each native mapping interval is compact evidence, not one record per
 // port. Legacy single-entry evidence remains unchanged.
 type BackhaulMappedListener struct {
+	Claim    string           `json:"claim"`
+	Listener ListenerEvidence `json:"listener"`
+}
+
+// Diagnostic listeners are independent observations. Missing Web/pprof
+// must not relabel an otherwise active payload process as stopped.
+type BackhaulDiagnosticListener struct {
+	Kind     string           `json:"kind"`
 	Claim    string           `json:"claim"`
 	Listener ListenerEvidence `json:"listener"`
 }
@@ -36,6 +45,7 @@ type BackhaulRuntimeReading struct {
 	ProcessState       string                    `json:"process_state"`
 	Listeners          *BackhaulListenerEvidence `json:"listeners,omitempty"`
 	Peers              *BackhaulPeerReading      `json:"peers,omitempty"`
+	Usage              *BackhaulUsageReading     `json:"usage,omitempty"`
 	Reason             string                    `json:"reason,omitempty"`
 }
 
@@ -56,6 +66,9 @@ func readBackhaulListeners(raw string, v protocol.Resource, pid int) (BackhaulLi
 		Control:  ListenerEvidence{State: "absent"},
 		EntryTCP: ListenerEvidence{State: "not_applicable"},
 		EntryUDP: ListenerEvidence{State: "not_applicable"},
+	}
+	if v.Backhaul.Role == protocol.BackhaulClient {
+		r.Control.State = "not_applicable"
 	}
 	expected := map[string]*ListenerEvidence{}
 	bindings := v.Backhaul.Bindings()
@@ -89,6 +102,21 @@ func readBackhaulListeners(raw string, v protocol.Resource, pid int) (BackhaulLi
 	}
 	var firstConflict string
 	r.Complete, firstConflict = readOwnedListeners(raw, expected, pid)
+	diagnostics := v.Backhaul.DiagnosticBindings()
+	if len(diagnostics) > 0 {
+		r.Diagnostics = make([]BackhaulDiagnosticListener, 0, len(diagnostics))
+		diagExpected := map[string]*ListenerEvidence{}
+		for _, bind := range diagnostics {
+			claim := backhaulBindClaim(bind)
+			r.Diagnostics = append(r.Diagnostics, BackhaulDiagnosticListener{Kind: bind.Kind, Claim: claim, Listener: ListenerEvidence{State: "absent"}})
+			diagExpected[claim] = &r.Diagnostics[len(r.Diagnostics)-1].Listener
+		}
+		complete, _ := readOwnedListeners(raw, diagExpected, pid)
+		r.Complete = r.Complete && complete
+	}
+	if v.Backhaul.Role == protocol.BackhaulClient {
+		return r, true, "client process running; peer connection not measured"
+	}
 	if v.Backhaul.Native != nil {
 		r.EntryTCP = aggregateBackhaulEntries(r.Entries, "tcp")
 		r.EntryUDP = aggregateBackhaulEntries(r.Entries, "udp")

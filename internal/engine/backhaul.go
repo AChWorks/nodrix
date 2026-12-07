@@ -73,6 +73,8 @@ func renderBackhaul(v protocol.Resource, token, dir string) ([]byte, error) {
 				fmt.Fprintf(&out, "%s = %t\n", option.Name, value)
 			case int:
 				fmt.Fprintf(&out, "%s = %d\n", option.Name, value)
+			case uint16:
+				fmt.Fprintf(&out, "%s = %d\n", option.Name, value)
 			case string:
 				quoted, _ := json.Marshal(value)
 				fmt.Fprintf(&out, "%s = %s\n", option.Name, quoted)
@@ -104,7 +106,15 @@ func renderBackhaul(v protocol.Resource, token, dir string) ([]byte, error) {
 	} else {
 		fmt.Fprintf(&out, "remote_addr = %s\n", strconv.Quote(c.Tunnel))
 	}
-	out.WriteString("pprof = false\nsniffer = false\nweb_port = 0\n")
+	if c.Native == nil {
+		out.WriteString("pprof = false\nsniffer = false\nweb_port = 0\n")
+	} else if c.HasUsageFile() {
+		if !filepath.IsAbs(dir) {
+			return nil, errors.New("absolute Backhaul instance path required for usage file")
+		}
+		quoted, _ := json.Marshal(filepath.Join(dir, backhaulUsageName))
+		fmt.Fprintf(&out, "sniffer_log = %s\n", quoted)
+	}
 	return []byte(out.String()), nil
 }
 func (b Backhaul) nativeUnit() nativeUnit {
@@ -140,7 +150,7 @@ func inspectBackhaulListeners(raw string, v protocol.Resource, pid int) (bool, s
 }
 
 func (b Backhaul) listeners(ctx context.Context, v protocol.Resource, pid int) (*BackhaulListenerEvidence, bool, string, error) {
-	if v.Backhaul.Role != protocol.BackhaulServer {
+	if v.Backhaul.Role != protocol.BackhaulServer && len(v.Backhaul.DiagnosticBindings()) == 0 {
 		return nil, true, "client process running; peer connection not measured", nil
 	}
 	out, e := exec.CommandContext(ctx, b.SS, "-H", "-lntup").Output()
@@ -181,6 +191,11 @@ func (b Backhaul) ObserveBackhaulRuntime(ctx context.Context, v protocol.Resourc
 		return BackhaulRuntimeReading{}, errors.New("valid Backhaul resource required")
 	}
 	_, reading, err := b.readback(ctx, v, nil)
+	if err == nil && reading.ConfigurationState == "verified" && v.Backhaul.HasUsageFile() {
+		dir, _ := b.instance(v)
+		usage := readBackhaulUsage(filepath.Join(dir, backhaulUsageName), 0, uint32(b.EngineGID))
+		reading.Usage = &usage
+	}
 	// Peer acquisition is advisory only; failure must not erase local
 	// readback or alter operation receipts. Reuse this exact process scope.
 	if err == nil && reading.ConfigurationState == "verified" && reading.ProcessState == "verified" && reading.MainPID != nil && *reading.MainPID > 0 {
@@ -299,6 +314,11 @@ func readBackhaulRuntime(ctx context.Context, v protocol.Resource, dir, unit str
 		}
 		return Observation{Present: true, Owned: true, Detail: "owned configuration verified; service not active/enabled"}, r, nil
 	}
+	// Client diagnostics are advisory; their optional inventory must not
+	// become a new client activation prerequisite.
+	if !advisory && v.Backhaul.Role == protocol.BackhaulClient && len(v.Backhaul.DiagnosticBindings()) > 0 {
+		return Observation{Present: true, Exact: true, Owned: true, Detail: "client process running; peer connection not measured"}, r, nil
+	}
 	var ok bool
 	var detail string
 	r.Listeners, ok, detail, e = source.listeners(ctx, v, pid)
@@ -363,7 +383,7 @@ func (b Backhaul) publish(v protocol.Resource, dir string) error {
 	if err != nil {
 		return err
 	}
-	return publishNativeInstance(dir, 0, 0, b.EngineGID, files)
+	return publishNativeInstance(dir, 0, 0, b.EngineGID, files, b.layout(v).Mutable...)
 }
 func (b Backhaul) Ensure(ctx context.Context, v protocol.Resource) error {
 	selected, err := b.selected(v)
@@ -446,6 +466,33 @@ func backhaulRepairCondition(o Observation, r BackhaulRuntimeReading) error {
 }
 
 func (b Backhaul) startOwned(ctx context.Context, v protocol.Resource, unit string) error {
+	if v.Backhaul.HasUsageFile() {
+		dir, _ := b.instance(v)
+		path := filepath.Join(dir, backhaulUsageName)
+		_, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			// Restore only a missing mutable file of the exact owned
+			// stopped instance. Never overwrite existing usage data.
+			owned, e := b.files(v, dir)
+			if e != nil || !owned {
+				return NoEffect(errors.Join(ErrForeign, e))
+			}
+			props, e := b.unit(ctx, unit, dir)
+			if e != nil {
+				return NoEffect(e)
+			}
+			if props["MainPID"] == "0" && (props["ActiveState"] == "inactive" || props["ActiveState"] == "failed") {
+				if e = writeNativeFile(path, []byte("[]"), 0660, 0, b.EngineGID); e != nil {
+					return e
+				}
+				if e = syncDir(dir); e != nil {
+					return e
+				}
+			}
+		} else if err != nil {
+			return NoEffect(err)
+		}
+	}
 	return b.nativeUnit().start(ctx, unit, b.ObserveInterval, func(ctx context.Context) (Observation, error) { return b.Inspect(ctx, v) })
 }
 func (b Backhaul) Remove(ctx context.Context, v protocol.Resource) error {

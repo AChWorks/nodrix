@@ -144,6 +144,9 @@ type BackhaulOptions struct {
 	SOSendBuffer     *int    `json:"so_sndbuf,omitempty"`
 	ProxyProtocol    *bool   `json:"proxy_protocol,omitempty"`
 	EdgeIP           *string `json:"edge_ip,omitempty"`
+	PPROF            *bool   `json:"pprof,omitempty"`
+	Sniffer          *bool   `json:"sniffer,omitempty"`
+	WebPort          *uint16 `json:"web_port,omitempty"`
 }
 
 // One typed projection owns renderer applicability and capability metadata.
@@ -171,6 +174,9 @@ func (o BackhaulOptions) Entries(b Backhaul) []BackhaulOption {
 	stream := b.Transport != BackhaulUDP
 	return []BackhaulOption{
 		backhaulOption("log_level", "string", o.LogLevel, true),
+		backhaulOption("pprof", "boolean", o.PPROF, true),
+		backhaulOption("sniffer", "boolean", o.Sniffer, true),
+		backhaulOption("web_port", "uint16", o.WebPort, true),
 		backhaulOption("skip_optz", "boolean", o.SkipOptz, true),
 		backhaulOption("nodelay", "boolean", o.Nodelay, stream),
 		backhaulOption("keepalive_period", "integer", o.Keepalive, stream),
@@ -199,4 +205,32 @@ func (o BackhaulOptions) Validate(b Backhaul) error {
 		}
 	}
 	return nil
+}
+
+// Diagnostic listeners are explicit native options for either role. Native
+// v0.7.2 starts its Web monitor only for a positive port. Its usage file is
+// also read when sniffer is off; it is managed storage, not a path supplied
+// by the remote command. No diagnostics are enabled by omission.
+func (b Backhaul) HasUsageFile() bool {
+	return b.Native != nil && b.Native.Options.WebPort != nil && *b.Native.Options.WebPort > 0
+}
+func (b Backhaul) DiagnosticBindings() []BackhaulBinding {
+	if b.Native == nil {
+		return nil
+	}
+	o := b.Native.Options
+	var out []BackhaulBinding
+	if b.HasUsageFile() {
+		out = append(out, BackhaulBinding{Kind: BackhaulWebBind, Network: "tcp", Endpoint: net.JoinHostPort("", strconv.Itoa(int(*o.WebPort)))})
+	}
+	if o.PPROF != nil && *o.PPROF {
+		// These are upstream's role-specific, nonconfigurable ports, not
+		// management policy or chosen operational defaults.
+		port := "6060"
+		if b.Role == BackhaulClient {
+			port = "6061"
+		}
+		out = append(out, BackhaulBinding{Kind: BackhaulPPROFBind, Network: "tcp", Endpoint: net.JoinHostPort("0.0.0.0", port)})
+	}
+	return out
 }

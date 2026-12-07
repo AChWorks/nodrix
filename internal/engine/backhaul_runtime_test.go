@@ -223,3 +223,25 @@ func TestBackhaulNativeRangeReadback(t *testing.T) {
 		t.Fatalf("foreign range conflict ignored %+v", r)
 	}
 }
+
+func TestBackhaulDiagnosticReadbackSeparateFromActivation(t *testing.T) {
+	v := backhaulRuntimeSpec()
+	v.Backhaul.Entry, v.Backhaul.Backend = "", ""
+	v.Backhaul.Native = &protocol.BackhaulNativeConfig{Options: protocol.BackhaulOptions{WebPort: bhFixturePtr(uint16(19007)), PPROF: bhFixturePtr(true)}}
+	control := "tcp LISTEN 0 8 127.0.0.1:19000 *:* users:((\"backhaul\",pid=123,fd=3))\n"
+	web := "tcp LISTEN 0 8 *:19007 *:* users:((\"backhaul\",pid=123,fd=4))\n"
+	pprof := "tcp LISTEN 0 8 0.0.0.0:6060 *:* users:((\"backhaul\",pid=123,fd=5))\n"
+	r, ok, _ := readBackhaulListeners(control+web+pprof, v, 123)
+	if !ok || len(r.Diagnostics) != 2 || r.Diagnostics[0].Listener.State != "verified" || r.Diagnostics[1].Listener.State != "verified" {
+		t.Fatal(r, ok)
+	}
+	r, ok, _ = readBackhaulListeners(control+"tcp LISTEN 0 8 *:19007 *:* users:((\"foreign\",pid=456,fd=4))\n", v, 123)
+	if !ok || r.Diagnostics[0].Listener.State != "conflict" || r.Diagnostics[1].Listener.State != "absent" {
+		t.Fatal("diagnostic status mixed with activation", r, ok)
+	}
+	v.Backhaul.Role, v.Backhaul.UDP = protocol.BackhaulClient, false
+	r, ok, _ = readBackhaulListeners(web+"tcp LISTEN 0 8 0.0.0.0:6061 *:* users:((\"backhaul\",pid=123,fd=5))\n", v, 123)
+	if !ok || r.Control.State != "not_applicable" || r.Diagnostics[1].Listener.State != "verified" {
+		t.Fatal("client diagnostic projection", r, ok)
+	}
+}

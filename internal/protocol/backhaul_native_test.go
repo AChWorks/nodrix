@@ -83,3 +83,43 @@ func TestBackhaulNativeOptionsAndWireLoss(t *testing.T) {
 		t.Fatal("native UDP aggressive pool unavailable")
 	}
 }
+
+func TestBackhaulDiagnosticBindings(t *testing.T) {
+	for _, role := range []string{BackhaulServer, BackhaulClient} {
+		b := Backhaul{Role: role, Transport: BackhaulTCP, Tunnel: "127.0.0.1:9000", Credential: "fixture", Native: &BackhaulNativeConfig{}}
+		if b.Validate() != nil || len(b.DiagnosticBindings()) != 0 || b.HasUsageFile() {
+			t.Fatal("diagnostics enabled by default")
+		}
+		b.Native.Options.PPROF = backhaulTestPtr(true)
+		b.Native.Options.Sniffer = backhaulTestPtr(true)
+		b.Native.Options.WebPort = backhaulTestPtr(uint16(19001))
+		want := "0.0.0.0:6060"
+		if role == BackhaulClient {
+			want = "0.0.0.0:6061"
+		}
+		if err := b.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		got := b.DiagnosticBindings()
+		if len(got) != 2 || got[0].Endpoint != ":19001" || got[1].Endpoint != want || !b.HasUsageFile() {
+			t.Fatal("role-specific diagnostics", got)
+		}
+		b.Native.Options.WebPort = backhaulTestPtr(uint16(6060))
+		if role == BackhaulClient {
+			b.Native.Options.WebPort = backhaulTestPtr(uint16(6061))
+		}
+		if b.Validate() == nil {
+			t.Fatal("same-role diagnostic port overlap accepted")
+		}
+		b.Native.Options.PPROF = backhaulTestPtr(false)
+		b.Native.Options.WebPort = backhaulTestPtr(uint16(0))
+		if b.Validate() != nil || len(b.DiagnosticBindings()) != 0 || b.HasUsageFile() {
+			t.Fatal("native disabled monitor semantics changed")
+		}
+	}
+	b := Backhaul{Role: BackhaulServer, Transport: BackhaulTCP, Tunnel: "127.0.0.1:9000", Credential: "fixture",
+		Native: &BackhaulNativeConfig{Mappings: []BackhaulMapping{{Bind: "127.0.0.1:9001", EndPort: 9010}}, Options: BackhaulOptions{WebPort: backhaulTestPtr(uint16(9007))}}}
+	if b.Validate() == nil {
+		t.Fatal("diagnostic wildcard overlaps configured mapping range")
+	}
+}

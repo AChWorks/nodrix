@@ -66,6 +66,13 @@ func cloneBackhaulSample(v ManagedBackhaulEvidence) ManagedBackhaulEvidence {
 		if r.Listeners != nil {
 			r.Listeners.TunnelUDP = copyValue(r.Listeners.TunnelUDP)
 			r.Listeners.Entries = slices.Clone(r.Listeners.Entries)
+			r.Listeners.Diagnostics = slices.Clone(r.Listeners.Diagnostics)
+		}
+		r.Usage = copyValue(r.Usage)
+		if r.Usage != nil {
+			r.Usage.UpdatedAt = copyValue(r.Usage.UpdatedAt)
+			r.Usage.TotalBytes = copyValue(r.Usage.TotalBytes)
+			r.Usage.PortCount = copyValue(r.Usage.PortCount)
 		}
 		r.Peers = copyValue(r.Peers)
 		if r.Peers != nil {

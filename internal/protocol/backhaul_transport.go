@@ -86,6 +86,8 @@ const (
 	BackhaulTunnelUDPBind = "tunnel_udp"
 	BackhaulEntryTCPBind  = "entry_tcp"
 	BackhaulEntryUDPBind  = "entry_udp"
+	BackhaulWebBind       = "web_stats"
+	BackhaulPPROFBind     = "pprof"
 )
 
 type BackhaulBinding struct {
@@ -98,8 +100,11 @@ type BackhaulBinding struct {
 // can legitimately be absent before native peer establishment.
 func (b Backhaul) Bindings() []BackhaulBinding {
 	p, ok := BackhaulProfile(b.Transport)
-	if b.Role != BackhaulServer || !ok {
+	if !ok {
 		return nil
+	}
+	if b.Role != BackhaulServer {
+		return b.DiagnosticBindings()
 	}
 	out := []BackhaulBinding{{Kind: BackhaulControlBind, Network: "tcp", Endpoint: b.Tunnel}}
 	if p.TunnelUDP {
@@ -117,7 +122,7 @@ func (b Backhaul) Bindings() []BackhaulBinding {
 			out = append(out, BackhaulBinding{BackhaulEntryUDPBind, "udp", m.NativeBindAt(bind.Port()), end})
 		}
 	}
-	return out
+	return append(out, b.DiagnosticBindings()...)
 }
 
 // BackhaulTLS references node-local certificate and private key material.
@@ -171,32 +176,33 @@ func (b Backhaul) Validate() error {
 				return err
 			}
 		}
-		bindings := b.Bindings()
-		type interval struct {
-			network string
-			addr    netip.AddrPort
-			end     uint16
-		}
-		var parsed []interval
-		for _, bind := range bindings {
-			endpoint, err := ParseBindEndpoint(bind.Endpoint)
-			if err != nil {
-				return errors.New("server requires numeric local binds")
-			}
-			end := bind.EndPort
-			if end == 0 {
-				end = endpoint.Port()
-			}
-			for _, other := range parsed {
-				if bind.Network == other.network && endpoint.Port() <= other.end && other.addr.Port() <= end &&
-					(endpoint.Addr().IsUnspecified() || other.addr.Addr().IsUnspecified() || endpoint.Addr() == other.addr.Addr()) {
-					return errors.New("Backhaul native listener binds overlap")
-				}
-			}
-			parsed = append(parsed, interval{bind.Network, endpoint, end})
-		}
+
 	default:
 		return errors.New("invalid Backhaul role")
+	}
+	bindings := b.Bindings()
+	type interval struct {
+		network string
+		addr    netip.AddrPort
+		end     uint16
+	}
+	var parsed []interval
+	for _, bind := range bindings {
+		endpoint, err := ParseBindEndpoint(bind.Endpoint)
+		if err != nil {
+			return errors.New("Backhaul requires numeric local binds")
+		}
+		end := bind.EndPort
+		if end == 0 {
+			end = endpoint.Port()
+		}
+		for _, other := range parsed {
+			if bind.Network == other.network && endpoint.Port() <= other.end && other.addr.Port() <= end &&
+				(endpoint.Addr().IsUnspecified() || other.addr.Addr().IsUnspecified() || endpoint.Addr() == other.addr.Addr()) {
+				return errors.New("Backhaul native listener binds overlap")
+			}
+		}
+		parsed = append(parsed, interval{bind.Network, endpoint, end})
 	}
 	return nil
 }

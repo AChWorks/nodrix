@@ -12,11 +12,22 @@ import (
 
 // Legacy TCP and other non-TLS instances keep their exact file layout.
 // The TLS server has an immutable owned snapshot, like native FRP.
+const backhaulUsageName = "backhaul.json"
+
 func backhaulLayout(v protocol.Resource, group uint32) nativeFileLayout {
-	if v.Backhaul != nil && v.Backhaul.TLS != nil {
-		return nativeFileLayout{Config: "config.toml", Materials: []string{"tls.crt", "tls.key"}, Group: &group}
+	layout := backhaulFileLayout
+	if v.Backhaul == nil {
+		return layout
 	}
-	return backhaulFileLayout
+	if v.Backhaul.TLS != nil {
+		layout.Materials = []string{"tls.crt", "tls.key"}
+		layout.Group = &group
+	}
+	if v.Backhaul.HasUsageFile() {
+		layout.Mutable = []string{backhaulUsageName}
+		layout.Group = &group
+	}
+	return layout
 }
 
 func (b Backhaul) layout(v protocol.Resource) nativeFileLayout {
@@ -63,5 +74,11 @@ func backhaulInstanceFiles(identity nativeInstanceIdentity, v protocol.Resource,
 		files[name] = raw
 	}
 	files["config.toml"], files["owner.json"] = data, mark
+	if v.Backhaul.HasUsageFile() {
+		// Backhaul updates this existing file in place. Keep it outside
+		// the immutable material digests; the root-owned parent prevents
+		// the engine from replacing it with another file or symlink.
+		files[backhaulUsageName] = []byte("[]")
+	}
 	return files, nil
 }
