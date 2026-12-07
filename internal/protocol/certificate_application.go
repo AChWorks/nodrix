@@ -135,6 +135,9 @@ func (c Command) validateCertificateApplication() error {
 // Only a verified certificate application advances the desired spec;
 // rejected and uncertain commands retain the original source spec.
 func (c Command) VerifiedResource() (Resource, error) {
+	if c.Action == STLTuneAction {
+		return c.STLTuningTarget()
+	}
 	if c.Action == CertificateApplyAction {
 		return c.CertificateTarget()
 	}

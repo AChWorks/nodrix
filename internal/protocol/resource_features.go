@@ -10,7 +10,7 @@ const ResourceFeatureGREFou = "stl_gre_fou"
 // The codec features are independent of installed adapter readiness or
 // authorization. Advertise only understood shapes; echo the intersection.
 func ResourceFeatures() []string {
-	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle, ResourceFeatureBackhaulTransports, ResourceFeatureCertificateApplication, ResourceFeatureSTLPlain}
+	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle, ResourceFeatureBackhaulTransports, ResourceFeatureCertificateApplication, ResourceFeatureSTLPlain, ResourceFeatureSTLTuning}
 }
 
 func SharedResourceFeatures(peer []string) []string {
@@ -34,6 +34,9 @@ func (r Resource) RequiredResourceFeature() string {
 		return ""
 	}
 	if r.Engine == "stl" && r.Link != nil {
+		if r.Link.UsesSTLTuningConfig() {
+			return ResourceFeatureSTLTuning
+		}
 		if r.Link.UsesPlainNativeConfig() {
 			return ResourceFeatureSTLPlain
 		}
@@ -56,6 +59,9 @@ func STLResourceFeature(backend string) string {
 }
 
 func (c Command) RequiredResourceFeature() string {
+	if c.STLTuning != nil || c.Action == STLTuneAction {
+		return ResourceFeatureSTLTuning
+	}
 	if c.Action == CertificateApplyAction || c.CertificateApplication != nil || c.CertificateRecovery != nil {
 		return ResourceFeatureCertificateApplication
 	}
@@ -79,6 +85,9 @@ const CommandFRPRegistrationVersion = 2
 const CommandNativeBackhaulVersion = 4
 
 func (c Command) WireVersion() int {
+	if c.STLTuning != nil || c.Action == STLTuneAction || c.Resource.Link != nil && c.Resource.Link.UsesSTLTuningConfig() {
+		return CommandSTLTuningVersion
+	}
 	if c.Resource.Link != nil && c.Resource.Link.UsesPlainNativeConfig() {
 		return CommandSTLPlainVersion
 	}
@@ -102,6 +111,23 @@ func (c Command) ResourceFeatureSupported(features []string) bool {
 	base := c.Resource.RequiredResourceFeature()
 	extended := c.Resource.FRP != nil && c.Resource.FRP.UsesRegistrationOptions()
 	versioned := c.Version > Version || c.WireVersion() > Version
+	if c.Version == CommandSTLTuningVersion {
+		if !slices.Contains(features, ResourceFeatureSTLTuning) || !slices.Contains(features, ResourceFeatureSTLPlain) {
+			return false
+		}
+		if c.Resource.Link != nil {
+			switch c.Resource.Link.Backend {
+			case STLModeWireGuard:
+				if !slices.Contains(features, ResourceFeatureSTLWireGuard) {
+					return false
+				}
+			case STLModeGREFou:
+				if !slices.Contains(features, ResourceFeatureGREFou) {
+					return false
+				}
+			}
+		}
+	}
 	return (f == "" || slices.Contains(features, f)) && (base == "" || slices.Contains(features, base)) &&
 		(!extended || slices.Contains(features, ResourceFeatureFRPRegistration)) && (!versioned || c.Version == c.WireVersion())
 }

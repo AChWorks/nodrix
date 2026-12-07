@@ -3314,6 +3314,43 @@ Controller data-dependent schema 9/10 and Agent journal 16/17
 distinguish unbound/bound retained history. Use compatible readers;
 do not lower persisted schema markers. Legacy structured resources
 retain their previous wire representation. Guided Web/TUI forms, protected
-pairing beyond existing WireGuard workflows, and in-place MTU/TX queue
-edits are separate operator work. An advertised mode alone is not a
+pairing beyond existing WireGuard workflows are separate operator work. An advertised mode alone is not a
 qualified installed tunnel.
+
+### Selected STL native live tuning
+
+The structured command action `stl_tune` changes one endpoint setting
+through STL's native guarded `set-mtu` or `set-tx-queue` transaction.
+It applies to managed plain STL and WireGuard resources when the installed
+provider advertises the corresponding mode and operation. First inspect the
+exact managed resource with `instance_lifecycle` selection. Build the next
+command using `protocol.STLTuningFromInspection` and a fresh operation ID,
+or the equivalent structured JSON. The command retains the original resource
+and `stl_tuning` contains `selection` (revision, native identity, native
+revision and native state from the receipt), `activation` (the retained
+desired lifecycle), and exactly one of:
+- `"mtu":{"mode":"manual","bytes":1280}`, `{"mode":"auto"}`, or
+  `{"mode":"unmanaged"}`.
+- `"tx_queue":{"managed":true,"packets":0}` (zero is intentional), or
+  `{"managed":false,"packets":0}` to leave the effective setting unmanaged.
+
+Submit through the existing structured operation interface, not an
+implicit edit of an Ensure request. Create a native link first, then tune
+its queue; the native creation schema does not carry queue policy.
+Each operation retains the existing provider incarnation, claims,
+unrelated configuration and desired active/stopped lifecycle. An absent
+paused interface has a saved policy, not a live measurement; resume and
+readback verify its effective settings. Automatic MTU selection belongs
+to STL and is not a claim of measured path MTU. Unmanaged policy does not
+request a reset. The provider controls dependency impact; where explicitly
+authorized, `allow_dependent` and sorted `expected_dependents` select the
+exact dependent link IDs. The provider's saved revision and dependent set
+are checked atomically. An uncertain receipt is reconciled by exact
+readback of the original or target configuration; the journal does not
+repeat a write or guess rollback values. A further change is a fresh
+selected operation.
+
+Commands with tuning and retained queue/WireGuard tuning configuration
+use v7 and negotiated `stl_native_tuning_v1`; retained plain MTU-only
+configuration keeps its v6 shape. Controller schema 11/12 and Agent
+journal 18/19 distinguish unbound/bound retained tuning history.

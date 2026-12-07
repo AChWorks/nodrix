@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -44,21 +45,64 @@ func TestNativeSTLPlainLab(t *testing.T) {
 	var cfg struct {
 		Link           protocol.Resource
 		Binary, Digest string
+		WGCreate       *engine.WireGuardCreate `json:",omitempty"`
 	}
 	raw, e := os.ReadFile(filepath.Join(dir, "fixture.json"))
-	if e != nil || json.Unmarshal(raw, &cfg) != nil || cfg.Link.Validate() != nil || cfg.Link.Link == nil || !cfg.Link.Link.UsesPlainNativeConfig() || !protocol.ValidDigest(cfg.Digest) {
+	if e != nil || json.Unmarshal(raw, &cfg) != nil || !protocol.ValidDigest(cfg.Digest) || (phase != "wg-create" && phase != "wg-import" && (cfg.Link.Validate() != nil || cfg.Link.Link == nil)) {
 		t.Fatal("invalid fixture", e)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
 	stl := engine.STL{Binary: cfg.Binary, IP: "/usr/sbin/ip", Digest: cfg.Digest}
+	save := func() {
+		t.Helper()
+		raw, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(dir, "fixture.json"), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if phase == "wg-create" || phase == "wg-import" {
+		if cfg.WGCreate == nil {
+			t.Fatal("missing selected public WG request")
+		}
+		path := filepath.Join(dir, "private.handoff")
+		var v protocol.Resource
+		var err error
+		if phase == "wg-create" {
+			v, err = stl.CreateWireGuard(ctx, *cfg.WGCreate, path)
+		} else {
+			preview, pe := stl.PreviewWireGuard(ctx, path)
+			if pe != nil {
+				t.Fatal(pe)
+			}
+			req := cfg.WGCreate
+			if preview.Resource.Instance != req.LinkID || preview.Resource.Link.Local != req.Local || preview.Resource.Link.Peer != req.Peer ||
+				preview.Resource.Link.UnderlayLocal != req.UnderlayLocal || preview.Resource.Link.UnderlayPeer != req.UnderlayPeer ||
+				preview.Resource.Link.WireGuard.ListenPort != req.ListenPort || preview.Resource.Link.WireGuard.PeerPort != req.PeerPort {
+				t.Fatal("protected preview public identity differs")
+			}
+			v, err = stl.ImportWireGuard(ctx, path, preview)
+		}
+		if err != nil || v.Validate() != nil {
+			t.Fatal("native protected pairing failed", err)
+		}
+		cfg.Link = v
+		cfg.WGCreate = nil
+		save()
+		t.Log("STL_TUNING_WG_PROTECTED_PAIR_PASS", phase)
+		return
+	}
 	j, e := Open(ctx, filepath.Join(dir, "journal.db"), "plain-fixture", "r1", engine.Registry{"stl": stl})
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer j.Close()
 	c := func(id, action string) protocol.Command {
-		x := protocol.Command{Version: protocol.CommandSTLPlainVersion, ID: id, Node: "plain-fixture", Epoch: "r1", Actor: "fixture", Action: action, Resource: cfg.Link}
+		x := protocol.Command{ID: id, Node: "plain-fixture", Epoch: "r1", Actor: "fixture", Action: action, Resource: cfg.Link}
+		x.Version = x.WireVersion()
 		return x
 	}
 	run := func(x protocol.Command) protocol.Receipt {
@@ -73,7 +117,7 @@ func TestNativeSTLPlainLab(t *testing.T) {
 	check := func() {
 		t.Helper()
 		o, e := stl.Inspect(ctx, cfg.Link)
-		if e != nil || !o.Exact || !o.Present || !o.Owned || o.PassiveLink == nil || o.PassiveLink.MTUBytes == nil || *o.PassiveLink.MTUBytes != 1280 {
+		if e != nil || !o.Exact || !o.Present || !o.Owned || o.PassiveLink == nil || o.PassiveLink.MTUBytes == nil || cfg.Link.Link.Native != nil && cfg.Link.Link.Native.MTU != nil && cfg.Link.Link.Native.MTU.Mode == "manual" && *o.PassiveLink.MTUBytes != cfg.Link.Link.Native.MTU.Bytes {
 			t.Fatalf("native readback %+v %v", o, e)
 		}
 		d, e := stl.ResolveRouteAttachment(ctx, cfg.Link.Instance)
@@ -92,11 +136,85 @@ func TestNativeSTLPlainLab(t *testing.T) {
 		run(x)
 		run(x)
 		check()
+	case "adopt":
+		x := c("adopt-read", "inspect")
+		x.InstanceLifecycle = &protocol.InstanceLifecycleSelection{}
+		x.Version = x.WireVersion()
+		y, err := protocol.InstanceActionFromInspection(x, run(x), "adopt", "adopt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		y.Version = y.WireVersion()
+		run(y)
+		check()
+	case "tune-active", "tune-stopped":
+		want := protocol.InstanceActive
+		if phase == "tune-stopped" {
+			want = protocol.InstanceStopped
+		}
+		tune := func(id string, req protocol.STLTuning) {
+			t.Helper()
+			x := c(id+"-read", "inspect")
+			x.InstanceLifecycle = &protocol.InstanceLifecycleSelection{}
+			x.Version = x.WireVersion()
+			r := run(x)
+			if r.DesiredLifecycle != want || r.NativeLifecycle != want {
+				t.Fatal("wrong pre-tuning activation", r)
+			}
+			y, err := protocol.STLTuningFromInspection(x, r, id, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r = run(y)
+			if again := run(y); !again.Equal(r) {
+				t.Fatal("tuning replay receipt differs")
+			}
+			if r.DesiredLifecycle != want || r.NativeLifecycle != want {
+				t.Fatal("tuning changed activation", r)
+			}
+			target, err := y.STLTuningTarget()
+			if err != nil {
+				t.Fatal(err)
+			}
+			status, err := j.Status(ctx, target.Key())
+			if err != nil || status["managed"] != true || status["desired_lifecycle"] != want || !reflect.DeepEqual(status["spec"], target) {
+				t.Fatal("retained tuned intent", status, err)
+			}
+			cfg.Link = target
+			var n int
+			if err = j.db.QueryRowContext(ctx, "SELECT count(*) FROM claims WHERE resource=?", target.Key()).Scan(&n); err != nil || n != len(stl.Claims(target)) {
+				t.Fatal("managed claim count changed", n, err)
+			}
+			if want == protocol.InstanceActive {
+				check()
+			}
+			t.Log("STL_NATIVE_TUNING_PASS", cfg.Link.Link.Backend, id, want)
+		}
+		mtu := func(id, mode string, n int) {
+			tune(id, protocol.STLTuning{MTU: &protocol.STLMTUPolicy{Mode: mode, Bytes: n}})
+		}
+		queue := func(id string, managed bool, n uint32) {
+			tune(id, protocol.STLTuning{TXQueue: &protocol.STLTXQueuePolicy{Managed: managed, Packets: n}})
+		}
+		if phase == "tune-active" {
+			mtu("active-mtu-manual", "manual", 1320)
+			mtu("active-mtu-auto", "auto", 0)
+			mtu("active-mtu-unmanaged", "unmanaged", 0)
+			mtu("active-mtu-final", "manual", 1280)
+			queue("active-queue-managed", true, 256)
+		} else {
+			queue("stopped-queue-zero", true, 0)
+			mtu("stopped-mtu-manual", "manual", 1280)
+			queue("stopped-queue-unmanaged", false, 0)
+			queue("stopped-queue-final", true, 128)
+		}
+		save()
 	case "check":
 		check()
 	case "stop", "start":
 		x := c("inspect-"+phase, "inspect")
 		x.InstanceLifecycle = &protocol.InstanceLifecycleSelection{}
+		x.Version = x.WireVersion()
 		r := run(x)
 		y, e := protocol.InstanceActionFromInspection(x, r, phase, phase)
 		if e != nil {
@@ -119,6 +237,12 @@ func TestNativeSTLPlainLab(t *testing.T) {
 	default:
 		t.Fatal("unknown phase")
 	}
-	assertSQLiteVersion(t, j.db, journalSTLPlain)
+	if cfg.Link.Link.UsesSTLTuningConfig() {
+		assertSQLiteVersion(t, j.db, journalSTLTuning)
+	} else if cfg.Link.Link.Backend == protocol.STLModeWireGuard {
+		assertSQLiteVersion(t, j.db, journalInstanceLifecycle)
+	} else {
+		assertSQLiteVersion(t, j.db, journalSTLPlain)
+	}
 	t.Log("STL_PLAIN_NATIVE_PASS", cfg.Link.Link.Backend, phase)
 }

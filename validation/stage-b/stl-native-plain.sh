@@ -17,7 +17,9 @@ trap cleanup EXIT
 umask 077
 fail=0
 n=0
-for mode in gre gre-fou gre-gue ipip ipip-fou ipip-gue l2tpv3; do
+modes=(gre gre-fou gre-gue ipip ipip-fou ipip-gue l2tpv3)
+if [[ ${NODRIX_TEST_STL_TUNING:-} == 1 ]]; then modes+=(wireguard); fi
+for mode in "${modes[@]}"; do
     n=$((n+1))
     [[ -z ${NODRIX_TEST_STL_PLAIN_MODE:-} || $mode == "$NODRIX_TEST_STL_PLAIN_MODE" ]] || continue
     if [[ $mode == *-fou || $mode == *-gue ]]; then
@@ -49,7 +51,11 @@ if mode.startswith("gre"):
     l["native"]["gre"]={"ttl":42,"tos":16,"checksum":True,"sequence":True}
 if mode.startswith("gre-") or mode=="ipip-fou":
     l["udp_port"]=55347
-with open(file,"w") as f:json.dump(dict(Link=dict(engine="stl",instance="lnk_"+f"{int(n):032x}",link=l),Binary=binary,Digest=digest),f)
+if mode=="wireguard":
+    result=dict(Link={},Binary=binary,Digest=digest,WGCreate=dict(link_id="lnk_"+f"{int(n):032x}",underlay_local=l["underlay_local"],underlay_peer=l["underlay_peer"],local=l["local"],peer=l["peer"],listen_port=51910+int(i),peer_port=51910+int(j)))
+else:
+    result=dict(Link=dict(engine="stl",instance="lnk_"+f"{int(n):032x}",link=l),Binary=binary,Digest=digest)
+with open(file,"w") as f:json.dump(result,f)
 PY
     done
     phase() {
@@ -59,14 +65,27 @@ PY
             mount --bind "$1/stl-state" /var/lib/simple-tun-link
             mount -t tmpfs -o mode=0755 tmpfs /run
             export NODRIX_TEST_STL_PLAIN_STATE="$1" NODRIX_TEST_STL_PLAIN_PHASE="$2"
-            exec "$3" -test.run "^TestNativeSTLPlainLab$" -test.v -test.timeout 120s
+            exec "$3" -test.run "^TestNativeSTLPlainLab$" -test.v -test.timeout 200s
         ' sh "$work/$side" "$op" "$testbin"
     }
     traffic() {
         ip netns exec "$na" ping -n -I "10.253.$n.1" -c 3 -W 2 "10.253.$n.2" || return 1
         ip netns exec "$nb" ping -n -I "10.253.$n.2" -c 3 -W 2 "10.253.$n.1"
     }
-    if phase a ensure && phase b ensure && traffic && phase a stop && phase a start && traffic && phase a remove && phase b remove; then
+    create_pair() {
+        if [[ $mode == wireguard ]]; then
+            phase a wg-create && install -m 0600 "$work/a/private.handoff" "$work/b/private.handoff" && phase b wg-import && phase a adopt && phase b adopt
+        else
+            phase a ensure && phase b ensure
+        fi
+    }
+    active_tune() {
+        [[ ${NODRIX_TEST_STL_TUNING:-} != 1 ]] || phase a tune-active
+    }
+    stopped_tune() {
+        [[ ${NODRIX_TEST_STL_TUNING:-} != 1 ]] || phase a tune-stopped
+    }
+    if create_pair && traffic && active_tune && traffic && phase a stop && stopped_tune && phase a start && traffic && phase a remove && phase b remove; then
         echo "STL_PLAIN_TWO_PEER_PASS $mode"
     else
         echo "STL_PLAIN_TWO_PEER_FAIL $mode";fail=1
@@ -78,7 +97,8 @@ PY
             ip netns exec "$ns" unshare --mount --propagation private sh -ec '
                 mount --bind "$1/stl-state" /var/lib/simple-tun-link
                 mount -t tmpfs -o mode=0755 tmpfs /run
-                id=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))[\"Link\"][\"instance\"])" "$1/fixture.json")
+                id=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))[\"Link\"].get(\"instance\",\"\"))" "$1/fixture.json")
+                test -n "$id" || exit 0
                 "$2" link status "$id" --json || true
                 "$2" link intent "$id" --json || true
             ' sh "$work/$side" "$stl" || true

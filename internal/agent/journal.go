@@ -407,7 +407,11 @@ func insertOperation(ctx context.Context, tx *sql.Tx, c protocol.Command, source
 	if e != nil {
 		return e
 	}
-	if c.Version == protocol.CommandSTLPlainVersion {
+	if c.Version == protocol.CommandSTLTuningVersion {
+		if e = requireSTLTuningJournal(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.Version == protocol.CommandSTLPlainVersion {
 		if e = requireSTLPlainJournal(ctx, tx); e != nil {
 			return e
 		}
@@ -638,6 +642,9 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		s.Fence++
 		s.Local = true
 		return terminal(ctx, tx, c, source, s, "verified", "local authority admitted; prior remote fence invalid")
+	}
+	if c.Action == protocol.STLTuneAction {
+		return j.executeSTLTuning(ctx, tx, c, source, s, a, authorize)
 	}
 	if c.Action == protocol.CertificateApplyAction {
 		return j.executeCertificateApplication(ctx, tx, c, source, s, a, authorize)
@@ -948,6 +955,9 @@ func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command,
 	}
 	if old.Resource.Key() != c.Resource.Key() || !sameSpec(mustJSON(old.Resource), c.Resource) {
 		return terminal(ctx, tx, c, source, s, "rejected", "reconcile must reference exact pending desired effect")
+	}
+	if old.Action == protocol.STLTuneAction {
+		return j.reconcileSTLTuning(ctx, tx, c, source, s, old, oldSource, a, authorize)
 	}
 	if old.Action == protocol.CertificateApplyAction {
 		return j.reconcileCertificateApplication(ctx, tx, c, source, s, old, oldSource, a, authorize)

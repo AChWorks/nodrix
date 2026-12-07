@@ -71,6 +71,16 @@ func sameWireGuardResource(want, actual protocol.Resource) bool {
 	return reflect.DeepEqual(x, y)
 }
 
+func sameWireGuardIntent(want, actual protocol.Resource, saved *stlSavedLink) bool {
+	if want.Link == nil || actual.Link == nil || saved == nil || !exactSTLTuning(want.Link, saved) {
+		return false
+	}
+	w := *want.Link
+	w.Native = nil
+	want.Link = &w
+	return sameWireGuardResource(want, actual)
+}
+
 type stlWireGuardStatus struct {
 	Interface      string   `json:"interface"`
 	IfIndex        int      `json:"ifindex"`
@@ -151,7 +161,7 @@ func (s STL) inspectWireGuardIntent(ctx context.Context, v protocol.Resource, i 
 		return Observation{Exact: true, Detail: "STL saved link and owned kernel alias absent; retained identity may require recovery"}, nil
 	}
 	actual, err := wireGuardResource(i)
-	if err != nil || !sameWireGuardResource(v, actual) {
+	if err != nil || !sameWireGuardIntent(v, actual, i.Link) {
 		return Observation{Present: true, Detail: "selected WireGuard intent differs or has unresolved provider operation"}, nil
 	}
 	if k == nil {
@@ -181,7 +191,14 @@ func (s STL) inspectWireGuardIntent(ctx context.Context, v protocol.Resource, i 
 			return Observation{}, errors.New("saved WireGuard intent changed across observation")
 		}
 	}
-	return wireGuardNativeObservation(v, i, status, k, s.Digest), nil
+	o := wireGuardNativeObservation(v, i, status, k, s.Digest)
+	if o.Exact && !exactSTLTuningKernel(v.Link, status.LocalActivation, k, status.TXQueue) {
+		o.Exact = false
+		o.PassiveLink = nil
+		o.ThroughputRevision = ""
+		o.Detail = "STL saved WireGuard ownership verified, effective local tuning differs"
+	}
+	return o, nil
 }
 
 // ReadWireGuardResource is the nonsecret adoption input. It is not a
@@ -214,7 +231,7 @@ func (s STL) wireGuardMutationSelection(ctx context.Context, v protocol.Resource
 		return nil, err
 	}
 	actual, err := wireGuardResource(i)
-	if err != nil || !sameWireGuardResource(v, actual) {
+	if err != nil || !sameWireGuardIntent(v, actual, i.Link) {
 		return nil, ErrForeign
 	}
 	if i.Link.ProviderIdentity == (stlProviderIdentity{}) {

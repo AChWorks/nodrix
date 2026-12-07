@@ -41,8 +41,9 @@ type STLMTUPolicy struct {
 }
 
 type STLPlainConfig struct {
-	GRE *STLGREOptions `json:"gre,omitempty"`
-	MTU *STLMTUPolicy  `json:"mtu,omitempty"`
+	GRE     *STLGREOptions    `json:"gre,omitempty"`
+	MTU     *STLMTUPolicy     `json:"mtu,omitempty"`
+	TXQueue *STLTXQueuePolicy `json:"tx_queue,omitempty"`
 }
 
 func (l Link) validatePlain() error {
@@ -65,20 +66,20 @@ func (l Link) validatePlain() error {
 	if l.Native.GRE != nil && backend != "gre" {
 		return errors.New("GRE options belong to GRE")
 	}
+	return l.validateNativeTuning()
+}
+
+func (l Link) validateNativeTuning() error {
+	if l.Native == nil {
+		return nil
+	}
 	if m := l.Native.MTU; m != nil {
-		switch m.Mode {
-		case "unmanaged", "auto":
-			if m.Bytes != 0 {
-				return errors.New("unmanaged/auto MTU must not carry manual bytes")
-			}
-		case "manual":
-			// Native STL's IPv4 MTU policy domain.
-			if m.Bytes < 68 || m.Bytes > 65535 {
-				return errors.New("invalid manual IPv4 MTU")
-			}
-		default:
-			return errors.New("select native MTU policy")
+		if err := m.Validate(); err != nil {
+			return err
 		}
+	}
+	if q := l.Native.TXQueue; q != nil {
+		return q.Validate()
 	}
 	return nil
 }

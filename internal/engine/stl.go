@@ -25,26 +25,27 @@ type stlLink struct {
 	Peer                       string              `json:"peer_address"`
 }
 type stlResult struct {
-	LocalActivation        *stlLocalActivation `json:"local_activation,omitempty"`
-	SavedConsistency       string              `json:"saved_observation_consistency,omitempty"`
-	WireGuard              stlWireGuardStatus  `json:"wireguard_state"`
-	MachineDecoded         bool                `json:"-"`
-	Outcome                string              `json:"outcome"`
-	ReconciliationRequired bool                `json:"reconciliation_required"`
-	PartialResult          json.RawMessage     `json:"partial_result"`
-	ReportSHA256           string              `json:"-"`
-	Backend                string              `json:"backend"`
-	DiagnosticState        json.RawMessage     `json:"state"`
-	MTUDiagnosis           json.RawMessage     `json:"mtu"`
-	QualityDiagnosis       json.RawMessage     `json:"quality"`
-	Schema                 int                 `json:"schema_version"`
-	Links                  []stlLink           `json:"links"`
-	Link                   stlLink             `json:"link"`
-	Verified               bool                `json:"interface_verified"`
-	Changed                bool                `json:"changed"`
-	Removed                bool                `json:"removed"`
-	ID                     string              `json:"link_id"`
-	Operation              string              `json:"operation"`
+	LocalActivation        *stlLocalActivation    `json:"local_activation,omitempty"`
+	TXQueue                *stlTXQueueObservation `json:"tx_queue,omitempty"`
+	SavedConsistency       string                 `json:"saved_observation_consistency,omitempty"`
+	WireGuard              stlWireGuardStatus     `json:"wireguard_state"`
+	MachineDecoded         bool                   `json:"-"`
+	Outcome                string                 `json:"outcome"`
+	ReconciliationRequired bool                   `json:"reconciliation_required"`
+	PartialResult          json.RawMessage        `json:"partial_result"`
+	ReportSHA256           string                 `json:"-"`
+	Backend                string                 `json:"backend"`
+	DiagnosticState        json.RawMessage        `json:"state"`
+	MTUDiagnosis           json.RawMessage        `json:"mtu"`
+	QualityDiagnosis       json.RawMessage        `json:"quality"`
+	Schema                 int                    `json:"schema_version"`
+	Links                  []stlLink              `json:"links"`
+	Link                   stlLink                `json:"link"`
+	Verified               bool                   `json:"interface_verified"`
+	Changed                bool                   `json:"changed"`
+	Removed                bool                   `json:"removed"`
+	ID                     string                 `json:"link_id"`
+	Operation              string                 `json:"operation"`
 	// STL status supplies native identity, not trustworthy counter availability.
 	// Legacy producers can serialize missing kernel counters as zeros.
 	Gre   stlNativeStatus `json:"gre_state"`
@@ -92,6 +93,7 @@ type kernelLink struct {
 	Alias     string          `json:"ifalias"`
 	Index     json.RawMessage `json:"ifindex"`
 	MTU       json.RawMessage `json:"mtu"`
+	TXQueue   *uint32         `json:"txqlen"`
 	Stats64   json.RawMessage `json:"stats64"`
 	Flags     json.RawMessage `json:"flags"`
 	OperState json.RawMessage `json:"operstate"`
@@ -252,6 +254,22 @@ func (s STL) EnsureSelected(ctx context.Context, v protocol.Resource, p *STLSave
 		} else if current == nil || *p != *current {
 			return NoEffect(ErrForeign)
 		}
+		// The canonical repair preserves existing endpoint-local policies
+		// and any provider-owned omitted GRE fields. Queue is not a field
+		// of the upstream ordinary Ensure codec.
+		if p != nil && !p.ExpectedAbsent {
+			r, err := s.callSelected(ctx, nil, v.Instance, "repair", p, "link", "repair", v.Instance, "--confirm", v.Instance)
+			if err != nil {
+				return err
+			}
+			if r.ID != v.Instance || r.Operation != "link_repair" || r.Removed {
+				return errors.New("unexpected STL repair receipt")
+			}
+			return nil
+		}
+		if v.Link.Native != nil && v.Link.Native.TXQueue != nil {
+			return NoEffect(errors.New("STL native creation does not carry TX queue policy; create then apply selected tuning"))
+		}
 	}
 	raw, e := marshalPlainSTLEnsure(v)
 	if e != nil {
@@ -274,6 +292,9 @@ func marshalPlainSTLEnsure(v protocol.Resource) ([]byte, error) {
 		return nil, errors.New("plain STL Ensure requires a non-WireGuard link")
 	}
 	l := v.Link
+	if l.Native != nil && l.Native.TXQueue != nil {
+		return nil, errors.New("TX queue belongs to selected native tuning, not Ensure codec")
+	}
 	backend, encapsulation := l.STLNativeMode()
 	link := map[string]any{"id": v.Instance, "backend": backend, "encapsulation": encapsulation,
 		"underlay": map[string]string{"local": l.UnderlayLocal, "peer": l.UnderlayPeer}, "addresses": map[string]string{"local": l.Local, "peer": l.Peer}}

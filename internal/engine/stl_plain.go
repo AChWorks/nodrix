@@ -25,14 +25,10 @@ func exactPlainSTLSpec(v protocol.Resource, i stlSavedIntent) bool {
 		if s.GRE == nil || s.GRE.KeyEnabled != (l.Key != nil) || (l.Key != nil && s.GRE.Key != *l.Key) || s.GRE.UDPPort != l.UDPPort {
 			return false
 		}
-		if l.UsesPlainNativeConfig() {
-			var opts protocol.STLGREOptions
-			if l.Native != nil && l.Native.GRE != nil {
-				opts = *l.Native.GRE
-			}
-			if s.GRE.Options() != opts {
-				return false
-			}
+		// An omitted advanced option remains provider-owned, including
+		// on a legacy link receiving its first explicit tuning policy.
+		if l.Native != nil && l.Native.GRE != nil && s.GRE.Options() != *l.Native.GRE {
+			return false
 		}
 	}
 	if backend == "ipip" && l.UsesPlainNativeConfig() {
@@ -42,12 +38,7 @@ func exactPlainSTLSpec(v protocol.Resource, i stlSavedIntent) bool {
 	}
 	// An omitted MTU remains provider-owned, including existing local tuning.
 	// Explicit policy must match the saved intent and (manual) live MTU.
-	if l.Native != nil && l.Native.MTU != nil {
-		if s.MTU == nil || *s.MTU != *l.Native.MTU {
-			return false
-		}
-	}
-	return true
+	return exactSTLTuning(l, s)
 }
 
 type stlSavedGRE struct {
@@ -106,13 +97,11 @@ func (s STL) inspectPlain(ctx context.Context, v protocol.Resource) (Observation
 		o.Exact, o.Owned, o.PassiveLink, o.ThroughputRevision = false, false, nil, ""
 		o.Detail = "STL native interface observation identity differs"
 	}
-	if o.Exact && v.Link.Native != nil && v.Link.Native.MTU != nil && v.Link.Native.MTU.Mode == "manual" {
-		if o.PassiveLink == nil || o.PassiveLink.MTUBytes == nil || *o.PassiveLink.MTUBytes != v.Link.Native.MTU.Bytes {
-			o.Exact = false
-			o.PassiveLink = nil
-			o.ThroughputRevision = ""
-			o.Detail = "STL saved ownership verified, manual MTU differs"
-		}
+	if o.Exact && !exactSTLTuningKernel(v.Link, status.LocalActivation, k, status.TXQueue) {
+		o.Exact = false
+		o.PassiveLink = nil
+		o.ThroughputRevision = ""
+		o.Detail = "STL saved ownership verified, effective local tuning differs"
 	}
 	if o.Exact {
 		o, err = s.verifyPlainReceiver(ctx, v, o)

@@ -15,7 +15,7 @@ import (
 // No parallel state table or boot-time reconciliation executor.
 const instanceIntentSQL = `SELECT coalesce(json_extract(CAST(receipt AS TEXT),'$.desired_lifecycle'),'')
 FROM operations WHERE state='verified' AND json_valid(CAST(command AS TEXT))
-AND json_extract(CAST(command AS TEXT),'$.action') IN ('ensure','adopt','remove','takeover','release','reconcile','route_switch','engine_migrate','certificate_apply','start','stop','restart','detach')
+AND json_extract(CAST(command AS TEXT),'$.action') IN ('ensure','adopt','remove','takeover','release','reconcile','route_switch','engine_migrate','certificate_apply','stl_tune','start','stop','restart','detach')
 AND (json_extract(CAST(command AS TEXT),'$.resource.engine') || ':' || json_extract(CAST(command AS TEXT),'$.resource.instance'))=?
 AND json_extract(CAST(command AS TEXT),'$.action') IN ('ensure','adopt','remove','start','stop','restart','detach')
 ORDER BY seq DESC LIMIT 1`

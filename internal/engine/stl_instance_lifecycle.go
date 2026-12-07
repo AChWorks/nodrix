@@ -20,7 +20,7 @@ func exactSTLLifecycleSpec(v protocol.Resource, i stlSavedIntent) bool {
 	}
 	if v.Link.Backend == protocol.STLModeWireGuard {
 		actual, err := wireGuardResource(i)
-		return err == nil && sameWireGuardResource(v, actual)
+		return err == nil && sameWireGuardIntent(v, actual, i.Link)
 	}
 	return exactPlainSTLSpec(v, i)
 }
@@ -72,7 +72,13 @@ func (s STL) observeInstance(ctx context.Context, v protocol.Resource) (Instance
 	}
 	state := protocol.InstanceDrifted
 	if i.Link.DesiredLifecycle == "paused" && (status.LocalActivation.State == "down" || status.LocalActivation.State == "absent") && statusErr == nil {
-		state = protocol.InstanceStopped
+		matches, err := s.verifySTLTuningKernel(ctx, v, status)
+		if err != nil {
+			return InstanceObservation{}, nil, err
+		}
+		if matches {
+			state = protocol.InstanceStopped
+		}
 	} else if i.Link.DesiredLifecycle == "active" && status.LocalActivation.State == "up" && statusErr == nil && status.Verified {
 		o, e := s.Inspect(ctx, v)
 		if e != nil {
