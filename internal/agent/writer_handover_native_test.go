@@ -385,23 +385,62 @@ ON r.node=l.node AND r.operation_id=l.id WHERE l.node=$1 AND l.id=$2`, release.N
 	if len(life.calls) != 0 {
 		t.Fatal("writer recovery replayed lifecycle effect")
 	}
-	inspect := cmd("new-writer-lifecycle-read", "inspect", instance, 0)
-	inspect.WriterGeneration = generation
-	inspect.InstanceLifecycle = &protocol.InstanceLifecycleSelection{}
-	inspect.Version = inspect.WireVersion()
-	if err := s.Enqueue(ctx, inspect, inspect.Actor); err != nil {
-		t.Fatal(err)
+	prepareStart := func(id string, fence int64) protocol.Command {
+		t.Helper()
+		inspect := cmd(id+"-read", "inspect", instance, fence)
+		inspect.WriterGeneration = generation
+		inspect.InstanceLifecycle = &protocol.InstanceLifecycleSelection{}
+		inspect.Version = inspect.WireVersion()
+		if err := s.Enqueue(ctx, inspect, inspect.Actor); err != nil {
+			t.Fatal(err)
+		}
+		if err := syncer.cycle(ctx); err != nil {
+			t.Fatal(err)
+		}
+		read, err := s.Job(ctx, inspect.ID)
+		if err != nil || read.State != "verified" || read.Receipt == nil || read.Receipt.DesiredLifecycle != protocol.InstanceStopped {
+			t.Fatal("new writer did not observe stopped intent", read, err)
+		}
+		start, err := protocol.InstanceActionFromInspection(read.Command, *read.Receipt, id+"-start", "start")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return start
 	}
-	if err := syncer.cycle(ctx); err != nil {
-		t.Fatal(err)
-	}
-	read, e := s.Job(ctx, inspect.ID)
-	if e != nil || read.State != "verified" || read.Receipt == nil || read.Receipt.DesiredLifecycle != protocol.InstanceStopped {
-		t.Fatal("new writer did not observe stopped intent", read, e)
-	}
-	start, e := protocol.InstanceActionFromInspection(read.Command, *read.Receipt, "new-writer-lifecycle-start", "start")
-	if e != nil {
-		t.Fatal(e)
+	start := prepareStart("new-writer-lifecycle", 0)
+	if nativeBackhaul && original.Intent.Source.Snapshot.SchemaVersion == 1 {
+		// The native instance was first created after the source snapshot.
+		// Handover imports historical receipts, not new central intent.
+		// Explicit exact local authority return supplies current evidence
+		// while preserving the deliberate stop, without a native mutation.
+		before := databaseContent(t, ctx, conn)
+		if err := s.Enqueue(ctx, start, start.Actor); !errors.Is(err, controller.ErrConflict) {
+			t.Fatal("missing restored current intent must be reconciled", err)
+		}
+		if !reflect.DeepEqual(before, databaseContent(t, ctx, conn)) || len(life.calls) != 0 {
+			t.Fatal("unreconciled historical intent changed state")
+		}
+		take := execute(t, j, cmd("restore-backhaul-take", "takeover", instance, 0), "local", "verified")
+		if take.CurrentFence != 1 || !take.LocalAuthority {
+			t.Fatal("exact local takeover did not retain authority")
+		}
+		inspect := cmd("restore-backhaul-inspect", "inspect", instance, 1)
+		inspect.InstanceLifecycle = &protocol.InstanceLifecycleSelection{}
+		inspect.Version = inspect.WireVersion()
+		read := execute(t, j, inspect, "local", "verified")
+		release, err := protocol.InstanceActionFromInspection(inspect, read, "restore-backhaul-release", "release")
+		if err != nil {
+			t.Fatal(err)
+		}
+		returned := execute(t, j, release, "local", "verified")
+		if returned.CurrentFence != 2 || returned.LocalAuthority || returned.DesiredLifecycle != protocol.InstanceStopped {
+			t.Fatal("exact authority return changed paused intent")
+		}
+		if err := syncer.cycle(ctx); err != nil || len(life.calls) != 0 {
+			t.Fatal("authority return changed native activation", err)
+		}
+		start = prepareStart("reconciled-writer-lifecycle", 2)
+		t.Log("RESTORED_POST_SNAPSHOT_BACKHAUL_INTENT_PASS exact_local_return=true stopped_preserved=true no_native_effect=true")
 	}
 	if e = s.Enqueue(ctx, start, start.Actor); e != nil {
 		t.Fatal(e)
