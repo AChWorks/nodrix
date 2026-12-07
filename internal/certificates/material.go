@@ -9,8 +9,9 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
-	"fmt"
 	"time"
+
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 )
 
 const CertificateFile = "fullchain.pem"
@@ -18,18 +19,27 @@ const KeyFile = "privkey.pem"
 
 var ErrNotCurrentlyValid = errors.New("selected certificate is not currently valid")
 
+// Only static authored detail crosses the diagnostic boundary; the
+// underlying TLS/parser/OS error remains available to local callers.
+func invalid(stage, detail string, cause error) error {
+	if cause == nil {
+		cause = errors.New(detail)
+	}
+	return diagnostic.WithDetail("certificates."+stage, "configuration", detail, cause)
+}
+
 // Pair validates the actual key match and parses every certificate in the
 // selected chain. It makes no claim about public trust, reachability, or
 // the consumer's peer verification policy.
 func ParsePair(cert, key []byte) (*tls.Certificate, error) {
 	pair, err := tls.X509KeyPair(cert, key)
 	if err != nil {
-		return nil, fmt.Errorf("invalid TLS certificate/private key pair: %w", err)
+		return nil, invalid("pair", "certificate or private key is malformed or they do not match", err)
 	}
 	for i, raw := range pair.Certificate {
 		c, err := x509.ParseCertificate(raw)
 		if err != nil {
-			return nil, errors.New("invalid certificate in TLS chain")
+			return nil, invalid("chain", "invalid certificate in TLS chain", err)
 		}
 		if i == 0 {
 			pair.Leaf = c
@@ -43,7 +53,7 @@ func ParsePair(cert, key []byte) (*tls.Certificate, error) {
 // still possible. A DNS/IP identity is checked only when selected.
 func CheckIdentity(pair *tls.Certificate, names []string, now time.Time) error {
 	if pair == nil || pair.Leaf == nil {
-		return errors.New("certificate leaf unavailable")
+		return invalid("identity", "certificate leaf unavailable", nil)
 	}
 	for _, name := range names {
 		if err := pair.Leaf.VerifyHostname(name); err != nil {
@@ -51,7 +61,7 @@ func CheckIdentity(pair *tls.Certificate, names []string, now time.Time) error {
 		}
 	}
 	if now.Before(pair.Leaf.NotBefore) || !now.Before(pair.Leaf.NotAfter) {
-		return ErrNotCurrentlyValid
+		return invalid("validity", "selected certificate is expired or not yet valid", ErrNotCurrentlyValid)
 	}
 	return nil
 }
@@ -64,20 +74,20 @@ func canonicalChain(raw []byte) ([]byte, error) {
 	for len(bytes.TrimSpace(raw)) != 0 {
 		raw = bytes.TrimSpace(raw)
 		if !bytes.HasPrefix(raw, []byte("-----BEGIN CERTIFICATE-----")) {
-			return nil, errors.New("expected a PEM certificate chain")
+			return nil, invalid("chain", "expected a PEM certificate chain", nil)
 		}
 		block, rest := pem.Decode(raw)
 		if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) != 0 {
-			return nil, errors.New("invalid PEM certificate chain")
+			return nil, invalid("chain", "invalid PEM certificate chain", nil)
 		}
 		if _, err := x509.ParseCertificate(block.Bytes); err != nil {
-			return nil, errors.New("invalid certificate in PEM chain")
+			return nil, invalid("chain", "invalid certificate in PEM chain", nil)
 		}
 		out = append(out, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: block.Bytes})...)
 		raw = rest
 	}
 	if len(out) == 0 {
-		return nil, errors.New("empty certificate chain")
+		return nil, invalid("chain", "empty certificate chain", nil)
 	}
 	return out, nil
 }

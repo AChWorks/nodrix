@@ -77,6 +77,9 @@ func metadata(root, id string, leaf *x509.Certificate, now time.Time) Metadata {
 // same shared directory boundary as other local installation material.
 func privateDirectory(path string, uid uint32) error {
 	if err := privatefs.TrustedDirectory(path, uid); err != nil {
+		if errors.Is(err, privatefs.ErrUntrustedDirectory) || errors.Is(err, privatefs.ErrUnresolvedDirectory) {
+			return invalid("directory", "select a resolved locally owned certificate store with trusted ancestors", err)
+		}
 		return err
 	}
 	st, err := os.Lstat(path)
@@ -84,7 +87,7 @@ func privateDirectory(path string, uid uint32) error {
 		return err
 	}
 	if st.Mode().Perm()&0077 != 0 {
-		return errors.New("certificate store directory must be private")
+		return invalid("directory", "certificate store directory must be private", nil)
 	}
 	return nil
 }
@@ -100,7 +103,7 @@ func privateMember(root *os.Root, name string, uid uint32) ([]byte, error) {
 	}
 	info, ok := st.Sys().(*syscall.Stat_t)
 	if !ok || !st.Mode().IsRegular() || info.Uid != uid || info.Nlink != 1 || st.Mode().Perm()&0077 != 0 {
-		return nil, errors.New("untrusted protected certificate member")
+		return nil, invalid("member", "untrusted protected certificate member", nil)
 	}
 	return io.ReadAll(f)
 }
@@ -117,7 +120,7 @@ func Load(root, id string, uid uint32) (cert, key []byte, result Metadata, err e
 		}
 	}()
 	if !GenerationID(id) {
-		err = errors.New("invalid certificate generation selection")
+		err = invalid("generation", "invalid certificate generation selection", nil)
 		return
 	}
 	if err = privateDirectory(root, uid); err != nil {
@@ -141,7 +144,7 @@ func Load(root, id string, uid uint32) (cert, key []byte, result Metadata, err e
 	names, e := entries.Readdirnames(-1)
 	entries.Close()
 	if e != nil || len(names) != 2 {
-		err = errors.New("unexpected certificate generation contents")
+		err = invalid("member", "unexpected certificate generation contents", nil)
 		return
 	}
 	if cert, err = privateMember(r, CertificateFile, uid); err != nil {
@@ -151,7 +154,7 @@ func Load(root, id string, uid uint32) (cert, key []byte, result Metadata, err e
 		return
 	}
 	if generationID(cert) != id {
-		err = errors.New("certificate generation content changed")
+		err = invalid("generation", "certificate generation content changed", nil)
 		return
 	}
 	pair, e := ParsePair(cert, key)
@@ -169,7 +172,7 @@ func Load(root, id string, uid uint32) (cert, key []byte, result Metadata, err e
 // a public management command or returned in the result.
 func ReadSelected(path string, private bool) ([]byte, error) {
 	if !filepath.IsAbs(path) {
-		return nil, errors.New("select an absolute certificate material path")
+		return nil, invalid("import", "select an absolute certificate material path", nil)
 	}
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -182,7 +185,7 @@ func ReadSelected(path string, private bool) ([]byte, error) {
 	}
 	info, ok := st.Sys().(*syscall.Stat_t)
 	if !ok || !st.Mode().IsRegular() || (info.Uid != 0 && info.Uid != uint32(os.Geteuid())) || st.Mode().Perm()&0022 != 0 || private && st.Mode().Perm()&0004 != 0 {
-		return nil, errors.New("untrusted selected certificate material")
+		return nil, invalid("import", "untrusted selected certificate material", nil)
 	}
 	return io.ReadAll(f)
 }
@@ -190,7 +193,7 @@ func ReadSelected(path string, private bool) ([]byte, error) {
 func ensureRoot(path string) error {
 	uid := uint32(os.Geteuid())
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
-		return errors.New("select an absolute private certificate store")
+		return invalid("directory", "select an absolute private certificate store", nil)
 	}
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		parent := filepath.Dir(path)
@@ -233,11 +236,11 @@ func Publish(ctx context.Context, root string, cert, key []byte, names []string)
 	// Avoid copying unrelated text or additional keys into the store.
 	signer, ok := pair.PrivateKey.(crypto.Signer)
 	if !ok {
-		return Metadata{}, errors.New("unsupported certificate private key")
+		return Metadata{}, invalid("key", "unsupported certificate private key", nil)
 	}
 	der, err := x509.MarshalPKCS8PrivateKey(signer)
 	if err != nil {
-		return Metadata{}, errors.New("cannot encode selected TLS private key")
+		return Metadata{}, invalid("key", "cannot encode selected TLS private key", nil)
 	}
 	defer clear(der)
 	key = pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
@@ -277,7 +280,7 @@ func Publish(ctx context.Context, root string, cert, key []byte, names []string)
 	got, gotKey, observed, readErr := Load(root, id, uid)
 	defer clear(gotKey)
 	if readErr != nil || !bytes.Equal(got, cert) || !bytes.Equal(gotKey, key) {
-		return result, errors.Join(err, readErr, errors.New("certificate generation readback differs"))
+		return result, errors.Join(err, readErr, invalid("generation", "certificate generation readback differs", nil))
 	}
 	r, e := os.OpenRoot(root)
 	if e != nil {
@@ -292,7 +295,7 @@ func Publish(ctx context.Context, root string, cert, key []byte, names []string)
 
 func SelfSigned(names []string, validity time.Duration, now time.Time) ([]byte, []byte, error) {
 	if validity <= 0 {
-		return nil, nil, errors.New("select positive certificate validity")
+		return nil, nil, invalid("self_signed", "select positive certificate validity", nil)
 	}
 	if len(names) == 0 {
 		names = []string{"localhost"}
@@ -300,7 +303,7 @@ func SelfSigned(names []string, validity time.Duration, now time.Time) ([]byte, 
 	t := x509.Certificate{Subject: pkix.Name{CommonName: names[0]}, NotBefore: now.UTC().Truncate(time.Second), NotAfter: now.Add(validity).UTC().Truncate(time.Second),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, BasicConstraintsValid: true}
 	if !t.NotAfter.After(t.NotBefore) {
-		return nil, nil, errors.New("certificate validity must span a representable second")
+		return nil, nil, invalid("self_signed", "certificate validity must span a representable second", nil)
 	}
 	for _, name := range names {
 		if ip := net.ParseIP(name); ip != nil {
@@ -310,7 +313,7 @@ func SelfSigned(names []string, validity time.Duration, now time.Time) ([]byte, 
 		// x509.VerifyHostname performs the selected name comparison; do
 		// not impose a deployment-specific DNS suffix or public domain.
 		if name == "" || strings.ContainsAny(name, " \t\r\n/") {
-			return nil, nil, errors.New("invalid certificate DNS identity")
+			return nil, nil, invalid("self_signed", "invalid certificate DNS identity", nil)
 		}
 		t.DNSNames = append(t.DNSNames, name)
 	}

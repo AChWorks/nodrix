@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"os"
 	"time"
 
@@ -26,21 +25,21 @@ func runLocalCertificate(ctx context.Context, action string, p localCertificateP
 	var out certificates.Metadata
 	if action == "certificate-inspect" {
 		if p.Method != "" || p.Certificate != "" || p.Key != "" || p.Validity != 0 || len(p.Names) != 0 {
-			return out, errors.New("inspection selects only store and generation")
+			return out, lifecycleArgument("inspection selects only store and generation")
 		}
 		_, key, result, err := certificates.Load(p.Store, p.Generation, uint32(os.Geteuid()))
 		defer clear(key)
 		return result, diagnostic.Wrap("certificates.inspect", err)
 	}
 	if p.Generation != "" {
-		return out, errors.New("provisioning publishes a new or equivalent certificate generation")
+		return out, lifecycleArgument("provisioning publishes a new or equivalent certificate generation")
 	}
 	var cert, key []byte
 	var err error
 	switch p.Method {
 	case "self_signed":
 		if p.Certificate != "" || p.Key != "" {
-			return out, errors.New("self-signed generation does not import a source pair")
+			return out, lifecycleArgument("self-signed generation does not import a source pair")
 		}
 		life := time.Duration(p.Validity)
 		if life == 0 {
@@ -49,14 +48,14 @@ func runLocalCertificate(ctx context.Context, action string, p localCertificateP
 		cert, key, err = certificates.SelfSigned(p.Names, life, time.Now())
 	case "import":
 		if p.Validity != 0 {
-			return out, errors.New("import retains the selected certificate validity")
+			return out, lifecycleArgument("import retains the selected certificate validity")
 		}
 		cert, err = certificates.ReadSelected(p.Certificate, false)
 		if err == nil {
 			key, err = certificates.ReadSelected(p.Key, true)
 		}
 	default:
-		return out, errors.New("select self_signed or import")
+		return out, lifecycleArgument("select self_signed or import")
 	}
 	defer clear(key)
 	if err != nil {

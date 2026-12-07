@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"time"
 )
 
@@ -296,5 +298,28 @@ func TestCertificateConcurrentEquivalentImport(t *testing.T) {
 	items, e := os.ReadDir(root)
 	if e != nil || len(items) != 1 || items[0].Name() != id {
 		t.Fatal("concurrent staged leftovers", items, e)
+	}
+}
+
+func TestCertificatePairDiagnostics(t *testing.T) {
+	c, k := fixturePair(t, nil, time.Hour, time.Now())
+	_, other := fixturePair(t, nil, time.Hour, time.Now())
+	defer clear(k)
+	defer clear(other)
+	_, err := ParsePair(c, other)
+	d := diagnostic.Describe(err)
+	if err == nil || d.Stage != "certificates.pair" || d.Class != "configuration" || d.Cause != "certificate or private key is malformed or they do not match" || errors.Unwrap(err) == nil {
+		t.Fatal("unhelpful pair diagnostic", d)
+	}
+	expired, key := fixturePair(t, nil, time.Hour, time.Now().Add(-2*time.Hour))
+	defer clear(key)
+	pair, err := ParsePair(expired, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = CheckIdentity(pair, nil, time.Now())
+	d = diagnostic.Describe(err)
+	if !errors.Is(err, ErrNotCurrentlyValid) || d.Stage != "certificates.validity" || d.Class != "configuration" {
+		t.Fatal("expiry cause lost", d)
 	}
 }
