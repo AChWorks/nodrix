@@ -1536,6 +1536,19 @@ authority, explicit reconciliation, exact prepared submission and
 retirement. A feature-shaped authenticated poll is not a running old
 Agent binary. This matrix does not substitute for native service tests.
 
+The independent `--lifecycle-compatibility-only` mode reuses the real
+PostgreSQL, mTLS, two-Agent process fixture with the actual pre-lifecycle
+candidate as the pinned baseline (use the ordinary `--upgrade-from` and
+`--baseline-sha256` options). It checks compatible pre-record Agent and
+Controller rollback, older Agent deferral of instance-lifecycle commands
+and their successors, exact durable rejection when the native adapters are
+intentionally absent, actual predecessor refusal of Journal 10 (including
+offline backup) and Controller schema 3, and compatible process recovery
+without changing retained jobs/receipts or restarting the sibling Agent.
+It also checks the predecessor's offline recovery-plan finding against a
+native Controller archive. This is isolated persisted-state and protocol
+qualification, not an installed systemd or native engine effect test.
+
 The independent `--migration-only` mode of `installed-process.py`
 consumes the exact clean pre-migration executable selected through the
 existing baseline/digest options. The private real Controller, two Agent

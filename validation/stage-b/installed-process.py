@@ -218,7 +218,7 @@ def artifact_origin(payload, available):
             worker.join()
 
 
-def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, artifact_lifecycle=False, incompatible_rollback_only=False, enrollment_only=False, remote_update_only=False, migration_only=False, candidate_from=None, candidate_sha256=None, first_install_only=False):
+def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, artifact_lifecycle=False, incompatible_rollback_only=False, enrollment_only=False, remote_update_only=False, migration_only=False, candidate_from=None, candidate_sha256=None, first_install_only=False, lifecycle_only=False):
     root = life.root
 
     def checked_run(*args, **kw):
@@ -629,7 +629,7 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
             }), flush=True)
 
         config("controller", controller_config)
-        start("controller", "controller", binary if path_only or migration_only else baseline)
+        start("controller", "controller", binary if path_only or migration_only or lifecycle_only else baseline)
         wait("Controller socket", lambda: controller_socket.exists())
         for node in NODES:
             join = secrets.token_urlsafe(32)
@@ -956,9 +956,13 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
 
         life.ready_record()
 
-        if migration_only:
+        if migration_only or lifecycle_only:
+            def db_query(command):
+                return checked_run(*admin, "-d", "nodrix_process_fixture", "-At", "-c",
+                                   command).decode().strip()
             qualify_native_migration_processes(life, binary, baseline, controller_socket,
-                                               start, stop, inventory, wait)
+                                               start, stop, inventory, wait,
+                                               db_query if lifecycle_only else None)
             return
 
         if path_only:
@@ -1821,8 +1825,8 @@ OR s.retained_head_sha256 IS DISTINCT FROM o.payload_sha256"""))
 
 
 def qualify_native_migration_processes(life, binary, baseline, controller_socket, start, stop,
-                                       inventory, wait):
-    """Actual predecessor Agent negotiation and data-dependent Journal refusal.
+                                       inventory, wait, lifecycle_db=None):
+    """Actual predecessor negotiation and data-dependent persisted-state refusal.
 
     All jobs refer to disposable private resources. No native adapter is
     configured here: rejection after the compatible Agent receives the
@@ -1830,6 +1834,8 @@ def qualify_native_migration_processes(life, binary, baseline, controller_socket
     """
     root = life.root
     a, b = NODES
+    lifecycle = lifecycle_db is not None
+    label = "INSTANCE_LIFECYCLE" if lifecycle else "NATIVE_MIGRATION"
 
     def digest(path):
         with path.open("rb") as f:
@@ -1854,7 +1860,7 @@ def qualify_native_migration_processes(life, binary, baseline, controller_socket
     def enqueue(id, node, action, resource, migration=None):
         c = {"id": id, "node": node, "action": action, "fence": 0, "resource": resource}
         if migration is not None:
-            c["engine_migration"] = migration
+            c["instance_lifecycle" if lifecycle else "engine_migration"] = migration
         assert request(controller_socket, "/v1/jobs", "POST", c, 202)["id"] == id
         return job(id)["command"]
 
@@ -1893,7 +1899,21 @@ def qualify_native_migration_processes(life, binary, baseline, controller_socket
     start(a, "agent", baseline)
     old_a = observed(a, baseline)
     assert job("migration-before-record") == before
-    print("NATIVE_MIGRATION_PRE_RECORD_ROLLBACK_PASS", flush=True)
+    print(label + "_PRE_RECORD_ROLLBACK_PASS", flush=True)
+    if lifecycle:
+        # An additive schema migration alone must not retire the prior
+        # Controller. The selected ordinary epoch remains unchanged.
+        assert lifecycle_db("SELECT schema_version FROM controller_identity") == "1"
+        stop("controller")
+        start("controller", "controller", baseline)
+        wait("compatible predecessor Controller", lambda: inventory(b))
+        assert job("migration-before-record") == before
+        probe(b, "lifecycle-pre-record-controller-rollback")
+        stop("controller")
+        start("controller", "controller", binary)
+        wait("compatible current Controller", lambda: inventory(b))
+        assert lifecycle_db("SELECT schema_version FROM controller_identity") == "1"
+        print(label + "_CONTROLLER_PRE_RECORD_ROLLBACK_PASS", flush=True)
 
     specs = [
         {"engine": "frp", "instance": "migration-frp", "frp": {
@@ -1909,7 +1929,8 @@ def qualify_native_migration_processes(life, binary, baseline, controller_socket
         prefix = v["instance"]
         selected = {"from": sha((prefix+":old").encode()), "to": sha((prefix+":new").encode()),
                     "revision": sha((prefix+":unavailable-owned-revision").encode())}
-        exact[prefix] = enqueue(prefix, a, "engine_migrate", v, selected)
+        exact[prefix] = enqueue(prefix, a, "inspect" if lifecycle else "engine_migrate",
+                                v, {} if lifecycle else selected)
         exact[prefix+"-successor"] = enqueue(prefix+"-successor", a, "inspect", v)
     # Wait for independent exact verified operations on both real old
     # processes AFTER submission, rather than rely on a timer/synthetic poll.
@@ -1924,7 +1945,9 @@ def qualify_native_migration_processes(life, binary, baseline, controller_socket
         assert local(a, id) is None
     assert observed(a, baseline)["pid"] == old_a["pid"]
     assert observed(b, baseline)["pid"] == old_b["pid"]
-    print("NATIVE_MIGRATION_OLD_AGENT_QUEUE_PASS both engine heads and successors retained", flush=True)
+    if lifecycle:
+        assert lifecycle_db("SELECT schema_version FROM controller_identity") == "3"
+    print(label + "_OLD_AGENT_QUEUE_PASS both engine heads and successors retained", flush=True)
 
     # Upgrade A alone. The absent adapter must produce an exact rejection
     # rather than an effect or silently altered command; the independent
@@ -1946,7 +1969,7 @@ def qualify_native_migration_processes(life, binary, baseline, controller_socket
         saved[id] = (result, row)
     probe(b, "migration-independent-old-b-after-upgrade")
     assert observed(b, baseline)["pid"] == old_b["pid"]
-    print("NATIVE_MIGRATION_CURRENT_AGENT_EXACT_REJECTION_PASS", flush=True)
+    print(label + "_CURRENT_AGENT_EXACT_REJECTION_PASS", flush=True)
 
     # Closed fixture journal: inspect immutable main bytes, not a new WAL
     # reader. A predecessor must refuse the actual incompatible schema.
@@ -1955,7 +1978,7 @@ def qualify_native_migration_processes(life, binary, baseline, controller_socket
     assert not Path(str(journal)+"-wal").exists(), "closed Journal still has WAL"
     with closing(sqlite3.connect(journal.as_uri()+"?mode=ro&immutable=1",uri=True)) as db:
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        assert version in (6,7), version
+        assert version in ((10,) if lifecycle else (6, 7)), version
         assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
         assert db.execute("SELECT count(*) FROM native_engine_selections").fetchone()[0] == 0
     journal_hash = digest(journal)
@@ -1966,7 +1989,15 @@ def qualify_native_migration_processes(life, binary, baseline, controller_socket
         rejected.stderr+rejected.stdout).decode(errors="replace")[-2000:]
     assert digest(journal) == journal_hash, "old reader changed selected Journal"
     assert not Path(str(journal)+"-wal").exists() or Path(str(journal)+"-wal").stat().st_size == 0
-    print("NATIVE_MIGRATION_OLD_AGENT_STORAGE_REFUSAL_PASS", version, journal_hash, flush=True)
+    print(label + "_OLD_AGENT_STORAGE_REFUSAL_PASS", version, journal_hash, flush=True)
+    if lifecycle:
+        failed_backup = root / "incompatible-agent-backup"
+        failed = subprocess.run([str(baseline), "recovery", "node", "backup",
+                                 "-config", str(root / f"{a}.json"), "-artifact", str(failed_backup)],
+                                capture_output=True, timeout=30)
+        assert failed.returncode != 0 and not failed_backup.exists(), failed
+        assert digest(journal) == journal_hash
+        print(label + "_OLD_AGENT_BACKUP_REFUSAL_PASS", flush=True)
     start(a, "agent", binary)
     recovered = observed(a,binary)
     assert recovered["pid"] != selected["pid"]
@@ -1974,10 +2005,38 @@ def qualify_native_migration_processes(life, binary, baseline, controller_socket
     for id, (result,row) in saved.items():
         assert job(id) == result and local(a,id) == row
     assert observed(b,baseline)["pid"] == old_b["pid"]
+    if lifecycle:
+        # Verify the actual older recovery reader against a real native
+        # snapshot, then its startup refusal against the same persisted DB.
+        archive = root / "lifecycle-controller.zip"
+        run(str(binary), "recovery", "backup", "-config", str(root / "controller.json"),
+            "-archive", str(archive))
+        plan = json.loads(run(str(baseline), "recovery", "plan", "-archive", str(archive)))
+        assert plan["state"] == "source_inspected", plan
+        assert any(f["scope"] == "writer_preparation_schema" and f["state"] == "unsupported"
+                   for f in plan["report"]["findings"]), plan
+        stop("controller")
+        query = """SELECT row_to_json(j)::text FROM jobs j ORDER BY id"""
+        original = lifecycle_db(query)
+        rejected = subprocess.run([str(baseline), "controller", "-config", str(root / "controller.json")],
+                                  capture_output=True, timeout=15)
+        assert rejected.returncode != 0 and b"unsupported Controller schema" in (
+            rejected.stdout + rejected.stderr), rejected
+        assert lifecycle_db("SELECT schema_version FROM controller_identity") == "3"
+        assert lifecycle_db(query) == original
+        assert not controller_socket.exists()
+        start("controller", "controller", binary)
+        wait("explicit compatible Controller recovery", lambda: inventory(a))
+        probe(b, "lifecycle-compatible-controller-recovered")
+        for id, (result, row) in saved.items():
+            assert job(id) == result and local(a, id) == row
+        assert observed(b, baseline)["pid"] == old_b["pid"]
+        assert observed(a, binary)["pid"] == recovered["pid"]
+        print(label + "_OLD_CONTROLLER_STORAGE_AND_PLAN_REFUSAL_PASS schema=3; compatible recovery preserved jobs and both Agents", flush=True)
     for n in NODES:
         stop(n)
     stop("controller")
-    print("NATIVE_MIGRATION_ACTUAL_PREDECESSOR_PROCESS_PASS",flush=True)
+    print(label + "_ACTUAL_PREDECESSOR_PROCESS_PASS",flush=True)
 
 
 def qualify_path_processes(life, binary, baseline, controller_socket, config, start, stop,
@@ -2248,9 +2307,15 @@ def main():
     parser.add_argument("--remote-update-only", action="store_true", help="qualify authenticated update, real independent worker and fixture-manager restart")
     parser.add_argument("--migration-only", action="store_true",
                         help="qualify actual predecessor Agent migration negotiation and Journal compatibility")
+    parser.add_argument("--lifecycle-compatibility-only", action="store_true",
+                        help="qualify actual pre-lifecycle Agent/Controller refusal and compatible recovery")
     parser.add_argument("--first-install-only", action="store_true",
                         help="qualify exact preview, prepare, durable worker, first activation and enrollment in the private process fixture")
     args = parser.parse_args()
+    if args.lifecycle_compatibility_only and (args.upgrade_from is None or args.path_only
+            or args.artifact_lifecycle or args.enrollment_only or args.remote_update_only
+            or args.incompatible_rollback_only or args.migration_only or args.first_install_only):
+        parser.error("--lifecycle-compatibility-only needs an exact pre-lifecycle baseline and is separate")
     if args.first_install_only and (args.upgrade_from is not None or args.path_only or args.artifact_lifecycle
             or args.incompatible_rollback_only or args.enrollment_only or args.remote_update_only or args.migration_only):
         parser.error("--first-install-only is a separate current-candidate process qualification")
@@ -2285,7 +2350,7 @@ def main():
     try:
         print(f"FIXTURE_ROOT {life.root}", flush=True)
         life.check()
-        fixture(life, args.upgrade_from, args.baseline_sha256,args.path_only,args.artifact_lifecycle,args.incompatible_rollback_only,args.enrollment_only,args.remote_update_only,args.migration_only, candidate_from=args.candidate_from, candidate_sha256=args.candidate_sha256, first_install_only=args.first_install_only)
+        fixture(life, args.upgrade_from, args.baseline_sha256,args.path_only,args.artifact_lifecycle,args.incompatible_rollback_only,args.enrollment_only,args.remote_update_only,args.migration_only, candidate_from=args.candidate_from, candidate_sha256=args.candidate_sha256, first_install_only=args.first_install_only, lifecycle_only=args.lifecycle_compatibility_only)
     except FixtureInterrupted as exc:
         print(str(exc), file=sys.stderr, flush=True)
     finally:
@@ -2294,6 +2359,8 @@ def main():
         return 128 + life.interrupted
     if args.first_install_only:
         print("PASS: actual first-install preparation, independent worker and enrollment; fixture manager, Agent readiness denial preserved")
+    elif args.lifecycle_compatibility_only:
+        print("PASS: actual pre-lifecycle Agent/Controller compatibility, refusal and explicit recovery")
     elif args.migration_only:
         print("PASS: actual predecessor Agent deferral and compatible Journal recovery")
     elif args.remote_update_only:
