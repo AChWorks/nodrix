@@ -986,7 +986,32 @@ session, set `NODRIX_OPS_BROWSER=1`; the test prints the loopback URL and its
 private completion-marker path, and exits after the marker. Use the fixture
 credentials defined in the test, exercise the accepted UI flows, then close the
 browser and signal that exact marker. The fixture is not an installed lab or
-production service. Use `panel-management.sh` for affected native backup-policy
+production service. The native operational workspace also exercises the
+entire instance lifecycle via signed owner HTTP preview/submit/replay,
+with durable PostgreSQL projections for stop, detach, adopt, start,
+restart and subsequent stop. Agent-side native receipts in this
+workspace are synthetic; real engine effects are qualified separately.
+
+For the focused instance lifecycle browser matrix, run
+`NODRIX_LIFECYCLE_BROWSER=1 bash validation/stage-b/operational-workspace.sh`.
+Use the exact emitted `LIFECYCLE_BROWSER_READY` loopback URL and
+`lifecycle-browser-done` marker. Execute
+`validateLifecycleBrowser(page, base)` from `lifecycle-browser.mjs`
+in an isolated installed Chromium session. It tests inventory, historical
+active/detached inspection, current stopped inspection and signed preview
+(60 EN/FA, light/dark, desktop/tablet/mobile combinations), navigates
+away from an unsubmitted preview, and confirms one fresh Start.
+Keep the returned matrix and exact canceled/submitted IDs. After successful
+browser completion and closure, atomically publish a JSON object with
+`canceled` and `submitted` equal to those actual IDs at the exact
+marker. The native PostgreSQL fixture independently verifies that the
+canceled ID is absent and that the submitted ID is queued with the
+exact selected command fingerprint. A failed browser run must not be
+reported as successful or signaled with invented IDs. This is real
+browser and Controller admission evidence, not installed systemd or
+physical-network acceptance.
+
+Use `panel-management.sh` for affected native backup-policy
 and recovery regression checks; the existing live multipart qualification need
 not be repeated merely for caption formatting. Bind any installed-agent checks
 to the actual candidate, VM identities, receipt/native readback and cleanup.
