@@ -287,13 +287,13 @@ func TestRestoredManagementCapture(t *testing.T) {
 	writer := os.Getenv("NODRIX_TEST_RECOVERY_WRITER") == "1"
 	postSnapshotLifecycle := os.Getenv("NODRIX_TEST_RECOVERY_MANAGEMENT_COMPACT") == "1"
 	instance, nativeBackhaul := writerLifecycleResource()
-	submitCertificate := func(c protocol.Command) (protocol.Command, protocol.Receipt) {
+	submitNative := func(c protocol.Command) (protocol.Command, protocol.Receipt) {
 		t.Helper()
 		enqueue(c)
 		poll()
 		got, err := s.Job(ctx, c.ID)
 		if err != nil || got.State != "dispatched" {
-			t.Fatal("certificate fixture dispatch", got, err)
+			t.Fatal("native fixture dispatch", got, err)
 		}
 		r := execute(t, j, got.Command, "remote", "verified")
 		deliver()
@@ -305,9 +305,17 @@ func TestRestoredManagementCapture(t *testing.T) {
 		}
 		// Even the compact snapshot contains the original FRP resource,
 		// before the certificate/lifecycle history advances its intent.
-		submitCertificate(cmd("writer-cert-ensure", "ensure", writerCertificateSpec(), 0))
+		submitNative(cmd("writer-cert-ensure", "ensure", writerCertificateSpec(), 0))
 		if !postSnapshotLifecycle {
-			captureWriterCertificateHistory(t, j, dir, certFixture, submitCertificate)
+			captureWriterCertificateHistory(t, j, dir, certFixture, submitNative)
+		}
+	}
+	if writerPlainMode() {
+		if !writer || !nativeBackhaul {
+			t.Fatal("plain scenario requires the writer and native Backhaul fixture")
+		}
+		if !postSnapshotLifecycle {
+			captureWriterPlainHistory(t, dir, submitNative)
 		}
 	}
 	stopInstance := func() {
@@ -427,6 +435,9 @@ func TestRestoredManagementCapture(t *testing.T) {
 		if writerCertificateMode() {
 			want = 7
 		}
+		if writerPlainMode() {
+			want = 9
+		}
 		if postSnapshotLifecycle {
 			want = 1
 		}
@@ -439,7 +450,10 @@ func TestRestoredManagementCapture(t *testing.T) {
 			}
 			stopInstance()
 			if writerCertificateMode() {
-				captureWriterCertificateHistory(t, j, dir, certFixture, submitCertificate)
+				captureWriterCertificateHistory(t, j, dir, certFixture, submitNative)
+			}
+			if writerPlainMode() {
+				captureWriterPlainHistory(t, dir, submitNative)
 			}
 		}
 	}

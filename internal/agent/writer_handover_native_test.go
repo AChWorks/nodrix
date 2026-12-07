@@ -189,6 +189,9 @@ func testRestoredWriterHandover(t *testing.T, ctx context.Context, dir, archive,
 	if writerCertificateMode() {
 		wantJournal, wantBound = journalCertificateApplicationBound, 8
 	}
+	if writerPlainMode() {
+		wantJournal, wantBound = journalSTLPlainBound, 10
+	}
 	if h.Manifest.Components[0].SchemaVersion != wantJournal {
 		t.Fatal("selected lifecycle journal did not retain bound schema", h.Manifest.Components[0].SchemaVersion, wantJournal)
 	}
@@ -305,6 +308,9 @@ func testRestoredWriterHandover(t *testing.T, ctx context.Context, dir, archive,
 		t.Fatal("old endpoint probe unavailable")
 	}
 	a := &fakeEngine{state: map[string]bool{v.Key(): true, v2.Key(): true}}
+	if writerPlainMode() {
+		a.state[writerPlainResource().Key()] = true
+	}
 	life := &lifecycleFixture{states: map[string]engine.InstanceObservation{}, calls: map[string]int{}}
 	// Reconstruct the synthetic native fixture's stopped observation.
 	// It is not a claim that backup restores a real native process.
@@ -351,6 +357,9 @@ func testRestoredWriterHandover(t *testing.T, ctx context.Context, dir, archive,
 	}
 	if writerCertificateMode() {
 		testRestoredWriterCertificate(t, ctx, dir, s, j, syncer, certFixture, original.Intent.Source.Snapshot.SchemaVersion == 1)
+	}
+	if writerPlainMode() {
+		testRestoredWriterPlain(t, ctx, dir, s, j, syncer, a, original.Intent.Source.Snapshot.SchemaVersion == 1)
 	}
 	spool := openSpool(t, path, 1<<20)
 	defer spool.Close()
