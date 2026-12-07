@@ -337,6 +337,40 @@ only the selected owned test resources/units and retain the private evidence.
 On failure reconcile the exact printed guest roots, native units and host log
 before retrying. Never run the guest-only phase outside the scoped lab.
 
+**Full Backhaul transport matrix on an existing two-VM path.**
+The same installed fixture accepts `--backhaul-matrix` with only the exact
+NODRIX candidate, Backhaul release binary, four fixture scripts and their
+complete verified manifest. Select an existing direct or overlay IPv4
+address pair and its FIB interface; do not provision or change network state.
+Seven independent Backhaul pairs use all native transports, distinct control
+and two entry mappings each (explicit endpoint and bare backend port),
+applicable typed pool/channel/keepalive/multiplexing options, and the shared
+imported certificate generation for WSS/WSSMUX. Independently verify the
+TLS leaf and hostname from the other guest. Correlate 65536-byte TCP and
+1024-byte UDP payloads with the distinct receiver's hashes. Stop the exact
+selected WSSMUX client, check both mappings fail to return the expected
+payload, verify the other transports and unchanged PIDs, explicitly start
+the selected instance and repeat the full matrix. The success marker
+`NATIVE_TWO_VM_BACKHAUL_MATRIX_PASS` requires 46 successful samples and
+durable retirement of every admitted fixture resource, not merely listeners
+or process activation. Reuse the same bundle for separate direct/overlay
+trials; both guests may share a physical host. This does not qualify WAN
+conditions, arbitrary option combinations, throughput or cross-host IPv6.
+
+**Native Backhaul IPv6 loopback.**
+`NODRIX_TEST_BACKHAUL_BINARY=/absolute/verified/backhaul go test ./internal/engine -run '^TestBackhaulReleaseIPv6Loopback$' -count=1 -v`
+uses real release processes, production rendering and owned listener
+evidence for IPv6 control and entry. It separately uses an IPv4 backend and
+an IPv6-only loopback receiver selected through an existing hostname that
+resolves exclusively to ::1 (the latter explicitly skips if unavailable).
+No addresses, hosts file or host-wide settings are changed. Backhaul v0.7.2
+uses a colon-splitting destination resolver (upstream
+`internal/utils/network/resolver.go:ResolveRemoteAddr`), so an explicit
+bracketed IPv6 backend can fail even when IPv6 control and entry work. A
+dual-stack hostname is not proof of an IPv6 backend. Preserve the native
+contract and document the observed provider limitation; no new admission
+restriction or silent endpoint rewriting is introduced.
+
 **Selected existing Agent migration and actual reboot.** The dedicated-guest
 `native-reboot-migration.py` fixture has two explicit phases. `prepare` creates
 a private, noncanonical existing local-only Agent binary/unit/config/journal,
