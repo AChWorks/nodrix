@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"net/http"
@@ -25,6 +26,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/localapi"
 	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
 )
 
 func opsValue(t *testing.T, b []byte, name string) string {
@@ -1261,7 +1263,111 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 		must(store.AcceptReceipt(ctx, lifeNode, stopped))
 		requirePanelText(t, p.get(lifeURL+"&lang=en", 200), "Intentionally stopped")
 		requirePanelText(t, p.get(loc+"?lang=en", 200), "Intentionally stopped")
-		t.Log("INSTANCE_LIFECYCLE_OWNER_WEB_PASS exact selected inspection, bilingual state, signed preview and submit, retained paused configuration; synthetic native receipts")
+		// Exercise the full signed owner HTTP lifecycle on current
+		// retained state rather than treating stop alone as acceptance.
+		// Agent receipts here remain explicitly synthetic.
+		inspectCurrent := func(id string, prior protocol.Command, desired, native string) (protocol.Command, protocol.Receipt) {
+			t.Helper()
+			p.post("/connectivity/inspect", url.Values{"id": {id}, "node": {lifeNode}, "resource": {instance.Key()}, "source": {"central"}, "operation": {prior.ID}, "fence": {"0"}, "epoch": {epoch}, "writer_generation": {created.WriterGeneration}, "lifecycle": {"yes"}}, 303)
+			c := readLife(id)
+			if c.Action != "inspect" || c.InstanceLifecycle == nil || c.Resource.Key() != instance.Key() {
+				t.Fatal("wrong exact lifecycle inspection", c)
+			}
+			r := protocol.NewReceipt(c, "verified", "synthetic current lifecycle observation")
+			r.Observed, r.DesiredLifecycle, r.NativeLifecycle = "present", desired, native
+			r.LifecycleRevision = protocol.Digest([]byte(prior.ID + "-ownership"))
+			r.NativeInstanceIdentity = ir.NativeInstanceIdentity
+			r.NativeInstanceRevision = protocol.Digest([]byte(prior.ID + "-native"))
+			must(store.AcceptReceipt(ctx, lifeNode, r))
+			return c, r
+		}
+		step := func(inspect protocol.Command, r protocol.Receipt, id, action, desired, native string) protocol.Command {
+			t.Helper()
+			preview, _ := p.post("/operations/"+inspect.ID+"/lifecycle-preview", url.Values{"id": {id}, "action": {action}}, 200)
+			var c protocol.Command
+			must(json.Unmarshal([]byte(opsValue(t, preview, "prepared")), &c))
+			if c.ID != id || c.Action != action || c.Resource.Key() != instance.Key() ||
+				c.InstanceLifecycle == nil || c.InstanceLifecycle.NativeIdentity != r.NativeInstanceIdentity ||
+				c.InstanceLifecycle.NativeRevision != r.NativeInstanceRevision || c.InstanceLifecycle.Revision != r.LifecycleRevision {
+				t.Fatal("signed lifecycle preview changed exact selection", c)
+			}
+			data := url.Values{"prepared": {opsValue(t, preview, "prepared")}, "signature": {opsValue(t, preview, "signature")}, "confirm": {"yes"}}
+			p.post("/operations/submit", data, 303)
+			p.post("/operations/submit", data, 303)
+			got := readLife(id)
+			if got.Fingerprint() != c.Fingerprint() {
+				t.Fatal("submitted lifecycle differs from signed preview")
+			}
+			effect := protocol.NewReceipt(got, "verified", "synthetic exact lifecycle effect")
+			effect.Observed, effect.DesiredLifecycle, effect.NativeLifecycle = "present", desired, native
+			effect.LifecycleRevision, effect.NativeInstanceIdentity, effect.NativeInstanceRevision = r.LifecycleRevision, r.NativeInstanceIdentity, r.NativeInstanceRevision
+			if action == "start" || action == "restart" || action == "stop" {
+				effect.NativeInstanceRevision = protocol.Digest([]byte(id + "-effect"))
+			}
+			must(store.AcceptReceipt(ctx, lifeNode, effect))
+			page, e := store.ListResources(ctx, controller.BrowseQuery{Node: lifeNode, Search: instance.Key(), Engine: "backhaul"})
+			must(e)
+			if len(page.Items) != 1 || page.Items[0].CentralDesired == nil {
+				t.Fatal("missing exact central lifecycle projection", page)
+			}
+			snapshot := page.Items[0].CentralDesired
+			if snapshot.OperationID != id || snapshot.DesiredLifecycle != desired || snapshot.NativeLifecycle != native ||
+				snapshot.Present != (desired != protocol.InstanceDetached) {
+				t.Fatal("wrong central lifecycle projection", snapshot)
+			}
+			return got
+		}
+		inspection, ir = inspectCurrent("web-life-inspect-stopped", stopLife, protocol.InstanceStopped, protocol.InstanceStopped)
+		detached := step(inspection, ir, "web-life-detach", "detach", protocol.InstanceDetached, protocol.InstanceStopped)
+		inspection, ir = inspectCurrent("web-life-inspect-detached", detached, protocol.InstanceDetached, protocol.InstanceStopped)
+		adopted := step(inspection, ir, "web-life-adopt", "adopt", protocol.InstanceStopped, protocol.InstanceStopped)
+		inspection, ir = inspectCurrent("web-life-inspect-adopted", adopted, protocol.InstanceStopped, protocol.InstanceStopped)
+		started := step(inspection, ir, "web-life-start", "start", protocol.InstanceActive, protocol.InstanceActive)
+		inspection, ir = inspectCurrent("web-life-inspect-active", started, protocol.InstanceActive, protocol.InstanceActive)
+		restarted := step(inspection, ir, "web-life-restart", "restart", protocol.InstanceActive, protocol.InstanceActive)
+		inspection, ir = inspectCurrent("web-life-inspect-restarted", restarted, protocol.InstanceActive, protocol.InstanceActive)
+		stoppedAgain := step(inspection, ir, "web-life-stop-again", "stop", protocol.InstanceStopped, protocol.InstanceStopped)
+		inspection, ir = inspectCurrent("web-life-inspect-final", stoppedAgain, protocol.InstanceStopped, protocol.InstanceStopped)
+		t.Log("INSTANCE_LIFECYCLE_OWNER_WEB_PASS exact selected inspection, bilingual state, signed preview/submit/replay, stop/detach/adopt/start/restart and durable projections; synthetic native receipts")
+		if os.Getenv("NODRIX_LIFECYCLE_BROWSER") == "1" {
+			// The actual browser exercises current stopped and historical
+			// inspection pages, and submits precisely one selected start.
+			marker := filepath.Join(root, "lifecycle-browser-done")
+			t.Logf("LIFECYCLE_BROWSER_READY url=%s marker=%s", p.server.URL, marker)
+			var browserResult struct {
+				Canceled  string `json:"canceled"`
+				Submitted string `json:"submitted"`
+			}
+			for {
+				if raw, e := os.ReadFile(marker); e == nil {
+					must(json.Unmarshal(raw, &browserResult))
+					break
+				} else if !errors.Is(e, os.ErrNotExist) {
+					t.Fatal(e)
+				}
+				select {
+				case <-ctx.Done():
+					t.Fatal("lifecycle browser qualification did not finish")
+				case <-time.After(200 * time.Millisecond):
+				}
+			}
+			// Navigation away from the preview must not admit a command.
+			if !protocol.ValidID(browserResult.Canceled) || !protocol.ValidID(browserResult.Submitted) || browserResult.Canceled == browserResult.Submitted {
+				t.Fatal("invalid browser fixture result")
+			}
+			if _, e := store.Job(ctx, browserResult.Canceled); !errors.Is(e, pgx.ErrNoRows) {
+				t.Fatal("canceled preview entered durable queue or unavailable read", e)
+			}
+			job, e := store.Job(ctx, browserResult.Submitted)
+			must(e)
+			expected, e := protocol.InstanceActionFromInspection(inspection, ir, browserResult.Submitted, "start")
+			must(e)
+			expected.Actor = job.Command.Actor
+			if job.State != "queued" || job.Command.Fingerprint() != expected.Fingerprint() {
+				t.Fatal("browser submitted different selection", job)
+			}
+			t.Log("INSTANCE_LIFECYCLE_BROWSER_ADMISSION_PASS actual signed browser confirmation, canceled preview absent, exact queued start; no native effect")
+		}
 	}
 	if os.Getenv("NODRIX_OPS_BROWSER") == "1" {
 		// Private loopback fixture only. Browser job controls the stop marker.
