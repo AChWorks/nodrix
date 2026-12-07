@@ -36,6 +36,16 @@ type crashCertificateBackhaul struct {
 	phase string
 }
 
+// Preserve the fault injection when the Journal selects a retained artifact.
+func (a crashCertificateBackhaul) SelectNative(v protocol.Resource, s engine.NativeArtifactSelection) (engine.NativeVersionAdapter, error) {
+	selected, err := a.Backhaul.SelectNative(v, s)
+	if err != nil {
+		return nil, err
+	}
+	a.Backhaul = selected.(engine.Backhaul)
+	return a, nil
+}
+
 func (a crashCertificateBackhaul) ApplyCertificateApplication(ctx context.Context, from, to protocol.Resource, p engine.NativeCertificatePlan, target, recovery bool) error {
 	if e := a.Backhaul.ApplyCertificateApplication(ctx, from, to, p, target, recovery); e != nil {
 		return e
@@ -65,6 +75,16 @@ func (a crashCertificateBackhaul) FinalizeCertificateApplication(ctx context.Con
 type crashCertificateFRP struct {
 	engine.FRP
 	phase string
+}
+
+// Preserve the fault injection when the Journal selects a retained artifact.
+func (a crashCertificateFRP) SelectNative(v protocol.Resource, s engine.NativeArtifactSelection) (engine.NativeVersionAdapter, error) {
+	selected, err := a.FRP.SelectNative(v, s)
+	if err != nil {
+		return nil, err
+	}
+	a.FRP = selected.(engine.FRP)
+	return a, nil
 }
 
 func (a crashCertificateFRP) ApplyCertificateApplication(ctx context.Context, from, to protocol.Resource, p engine.NativeCertificatePlan, target, recovery bool) error {
