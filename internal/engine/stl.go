@@ -88,6 +88,7 @@ func (s STL) call(ctx context.Context, input []byte, args ...string) (stlResult,
 
 type kernelLink struct {
 	Name      string          `json:"ifname"`
+	LinkType  string          `json:"link_type"`
 	Alias     string          `json:"ifalias"`
 	Index     json.RawMessage `json:"ifindex"`
 	MTU       json.RawMessage `json:"mtu"`

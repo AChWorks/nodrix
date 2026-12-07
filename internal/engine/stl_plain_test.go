@@ -100,3 +100,35 @@ func TestNativeSTLUDPReceiverProfile(t *testing.T) {
 		}
 	}
 }
+
+// Real iproute2 L2TPv3 readback can omit linkinfo entirely. Require the
+// independently matched native provider observation and never substitute
+// an arbitrary Ethernet interface or a foreign ifindex.
+func TestNativeSTLL2TPKernelReadback(t *testing.T) {
+	status, k, v := nativeEvidenceFixture(t, "gre", "")
+	v.Link.Backend = protocol.STLModeL2TPv3
+	status.Link.Backend = "l2tpv3"
+	status.Link.Encapsulation = "native"
+	status.L2TP = status.Gre
+	status.L2TP.Encapsulation = json.RawMessage(`"native"`)
+	k.Info.Kind = ""
+	k.LinkType = "ether"
+	digest := protocol.Digest([]byte("fixture"))
+	if o := nativeLinkObservation(status, &k, v, digest); !o.Exact || o.PassiveLink == nil {
+		t.Fatal("actual L2TP Ethernet readback unavailable", o)
+	}
+	k.Info.Kind = "veth"
+	if o := nativeLinkObservation(status, &k, v, digest); o.Exact {
+		t.Fatal("foreign explicit kernel kind accepted")
+	}
+	k.Info.Kind = ""
+	k.LinkType = "loopback"
+	if o := nativeLinkObservation(status, &k, v, digest); o.Exact {
+		t.Fatal("foreign link type accepted")
+	}
+	k.LinkType = "ether"
+	k.Index = json.RawMessage("999")
+	if o := nativeLinkObservation(status, &k, v, digest); o.Exact {
+		t.Fatal("different native ifindex accepted")
+	}
+}

@@ -102,6 +102,10 @@ func (s STL) inspectPlain(ctx context.Context, v protocol.Resource) (Observation
 		return Observation{Present: true, Detail: "selected STL live identity differs"}, nil
 	}
 	o := nativeLinkObservation(status, k, v, s.Digest)
+	if o.Exact && (o.PassiveLink == nil || o.PassiveLink.IfIndex != status.LocalActivation.IfIndex) {
+		o.Exact, o.Owned, o.PassiveLink, o.ThroughputRevision = false, false, nil, ""
+		o.Detail = "STL native interface observation identity differs"
+	}
 	if o.Exact && v.Link.Native != nil && v.Link.Native.MTU != nil && v.Link.Native.MTU.Mode == "manual" {
 		if o.PassiveLink == nil || o.PassiveLink.MTUBytes == nil || *o.PassiveLink.MTUBytes != v.Link.Native.MTU.Bytes {
 			o.Exact = false
