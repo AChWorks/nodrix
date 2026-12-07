@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""R1 two-VM mixed FRP/Backhaul acceptance, using existing private IPIP path.
+"""R1 two-VM mixed-engine or full Backhaul transport acceptance on a selected private path.
 
 Explicitly selected dedicated Incus guests only. Each uses a separate local
 Agent/journal, protected artifacts, fixture templates, credentials and backend.
@@ -18,6 +18,7 @@ import re
 import secrets
 import shutil
 import socket
+import ssl
 import sqlite3
 import subprocess
 import sys
@@ -37,10 +38,36 @@ run, identity, require, native_state = common.run, common.identity, common.requi
 wait, sha = common.wait, common.sha
 write_private, Lifecycle = common.write_private, common.NativeLifecycle
 NAMES=("frp-stable","frp-canary","bh-stable","bh-selected")
-TAGS={name: i+1 for i,name in enumerate(NAMES)}
+BACKHAUL_MODES=("tcp","tcpmux","udp","ws","wss","wsmux","wssmux")
+MATRIX_NAMES=tuple("bh-"+mode for mode in BACKHAUL_MODES)
+MATRIX_SELECTED="bh-wssmux"
+def names_for(plan):
+    names=MATRIX_NAMES if plan.get("matrix") else NAMES
+    require(tuple(plan["ports"])==names,"fixture resource plan differs from selected scenario")
+    return names
+
+def tags_for(names):
+    return {name: i+1 for i,name in enumerate(names)}
+
+def protocols_for(plan,name):
+    if not plan.get("matrix") or name=="bh-tcp":
+        return ("tcp","udp")
+    return ("udp",) if name=="bh-udp" else ("tcp",)
+
+def matrix_options(role,transport):
+    # Only fixture-owned runtime options; never invoke host-wide tuning.
+    opts={"skip_optz":True,"log_level":"warn"}
+    if role=="server": opts.update(channel_size=32,heartbeat=5)
+    else: opts.update(connection_pool=4,retry_interval=1,dial_timeout=3,aggressive_pool=False)
+    if transport!="udp": opts.update(nodelay=True,keepalive_period=20)
+    if transport in ("tcpmux","wsmux","wssmux"):
+        opts.update(mux_version=2,mux_framesize=16384)
+        if role=="server": opts["mux_con"]=2
+    return opts
 FILES=("nodrix","frps","frpc","frps-0711","frpc-0711","backhaul",
        "native-composed-nodes.py","native-connected-lifecycle.py",
        "native-unit-lifecycle.py","installed-process.py")
+MATRIX_FILES=tuple(f for f in FILES if not f.startswith(("frps","frpc")))
 SCOPE="AChWorks/nodrix#1"
 ORIGINAL=("nodrix-agent.service",)
 FRP_NAME="native-composed.test.invalid"
@@ -103,7 +130,10 @@ def read_exact(conn,n):
     return data
 
 def receiver(config):
-    plan=json.loads(Path(config).read_text())
+    raw=json.loads(Path(config).read_text())
+    plan=raw["ports"] if "ports" in raw else raw
+    tcp_bytes=raw.get("tcp_bytes",8192)
+    tags=tags_for(plan)
     def transformed(data,tag):
         return bytes([data[0]^tag])+data[1:]
     def record(name,network,data):
@@ -112,7 +142,7 @@ def receiver(config):
         try:
             with c:
                 c.settimeout(5)
-                data=read_exact(c,8192)
+                data=read_exact(c,tcp_bytes)
                 record(name,"tcp",data)
                 c.sendall(transformed(data,tag))
         except OSError: pass
@@ -127,15 +157,15 @@ def receiver(config):
                 record(name,"udp",data)
                 s.sendto(transformed(data,tag),peer)
     sockets=[]
-    for name in NAMES:
+    for name,tag in tags.items():
         port=plan[name]
         t=socket.socket(socket.AF_INET,socket.SOCK_STREAM)
         u=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
         t.bind(("127.0.0.1",port)); t.listen()
         u.bind(("127.0.0.1",port))
         sockets.extend((t,u))
-        threading.Thread(target=tcp_loop,args=(t,name,TAGS[name]),daemon=True).start()
-        threading.Thread(target=udp_loop,args=(u,name,TAGS[name]),daemon=True).start()
+        threading.Thread(target=tcp_loop,args=(t,name,tag),daemon=True).start()
+        threading.Thread(target=udp_loop,args=(u,name,tag),daemon=True).start()
     print("RECEIVER_READY",flush=True)
     threading.Event().wait()
 
@@ -151,7 +181,8 @@ def guest(args):
     role="server" if args.side=="a" else "client"
     original=ORIGINAL if args.side=="a" else ORIGINAL+("nodrix-controller.service",)
     if args.action=="ports":
-        return bind_ports(args.ip if args.side=="a" else "127.0.0.1",8 if args.side=="a" else 4)
+        return bind_ports(args.ip if args.side=="a" else "127.0.0.1",
+                          args.count or (8 if args.side=="a" else 4))
     if args.action=="network":
         return {"routes":json.loads(run("ip","-j","-4","route","get",args.peer,"from",args.ip)),
                 "rpf":run("sysctl","net.ipv4.conf.all.rp_filter","net.ipv4.conf."+args.dev+".rp_filter").strip(),
@@ -160,6 +191,8 @@ def guest(args):
     life=Lifecycle(candidate,root,candidate_id,candidate_id)
     if args.action=="setup":
         plan=json.load(sys.stdin)
+        names=names_for(plan)
+        matrix=plan.get("matrix",False)
         root.mkdir(mode=0o755)
         root.chmod(0o755)
         print("COMPOSED_GUEST_ROOT",str(root),flush=True)
@@ -178,8 +211,9 @@ def guest(args):
         templates={}
         unit_plans=[]
         frp_name="frps" if role=="server" else "frpc"
-        for label,file in (("frp-current",frp_name),("frp-older",frp_name+"-0711"),
-                           ("bh-default","backhaul"),("bh-selected","backhaul")):
+        engine_inputs=[("bh-default","backhaul"),("bh-selected","backhaul")]
+        if not matrix: engine_inputs[:0]=[("frp-current",frp_name),("frp-older",frp_name+"-0711")]
+        for label,file in engine_inputs:
             source=str(inp/file)
             artifact=identity(source)
             deployed=life.artifact(source,artifact)
@@ -214,13 +248,22 @@ WantedBy=multi-user.target
         config=root/"agent"/"config.json"
         cfg={"node":root.name+"-"+args.side,"epoch":"composed-native","journal":str(root/"agent"/"journal.db"),
              "socket":str(root/"agent"/"api.sock"),"request_bytes":1048576,"effect_timeout":"25s",
-             "backhaul":profile("bh-default","backhaul",{"bh-selected":"bh-selected"}),
-             "frp":{role:profile("frp-current","frp",{"frp-canary":"frp-older"})}}
+             "backhaul":profile("bh-default","backhaul",
+                                {MATRIX_SELECTED if matrix else "bh-selected":"bh-selected"})}
+        generation=None
+        if matrix and role=="server":
+            cfg["certificates"]=str(root/"certificates")
+            material=life.local("certificate-provision",{"store":cfg["certificates"],"method":"import",
+                 "certificate":str(root/"credentials"/"cert"),"key":str(root/"credentials"/"key"),"names":[FRP_NAME]})
+            generation=material["generation"]
+            require(generation.startswith("cert-"),"shared certificate generation missing")
+        if not matrix:
+            cfg["frp"]={role:profile("frp-current","frp",{"frp-canary":"frp-older"})}
         write_private(config,cfg)
         app=life.app("agent",pwd.getpwuid(0),config)
         life.activation(app,"agent-first",candidate_id)
         resources={}
-        for name in NAMES:
+        for name in names:
             spec=plan["ports"][name]
             ctl=plan["ip_a"]+":"+str(spec["ctl"])
             entry=plan["ip_a"]+":"+str(spec["entry"])
@@ -237,14 +280,24 @@ WantedBy=multi-user.target
                                     for n in ("tcp","udp")]}}
                 resources[name]={"engine":"frp","instance":name,"frp":{"credential":"token",**body}}
             else:
-                body={"role":role,"transport":"tcp","tunnel":ctl,"credential":"token"}
-                if role=="server": body.update(entry=entry,backend=backend,udp=True)
+                transport=spec["transport"] if matrix else "tcp"
+                body={"role":role,"transport":transport,"tunnel":ctl,"credential":"token"}
+                if matrix:
+                    body["native"]={"options":matrix_options(role,transport)}
+                    if role=="server":
+                        body["native"]["mappings"]=[{"bind":entry,"backend":backend},
+                            {"bind":plan["ip_a"]+":"+str(spec["entry2"]),"backend":str(spec["backend"])}]
+                        if transport=="tcp": body["udp"]=True
+                        if transport in ("wss","wssmux"):
+                            body["tls"]={"certificate":generation,"key":generation}
+                elif role=="server": body.update(entry=entry,backend=backend,udp=True)
                 resources[name]={"engine":"backhaul","instance":name,"backhaul":body}
         s={"plan":plan,"app":app,"config":str(config),"resources":resources,"binaries":binaries,
            "templates":unit_plans,"original":state_of(original),"receiver":None,"candidate":candidate_id}
         if args.side=="b":
             rc=root/"receiver.json"
-            rc.write_text(json.dumps({name:plan["ports"][name]["backend"] for name in NAMES}))
+            rc.write_text(json.dumps({"ports":{name:plan["ports"][name]["backend"] for name in names},
+                                      "tcp_bytes":65536 if matrix else 8192}))
             rc.chmod(0o644)
             receiver_unit=root.name+"-receiver.service"
             rp,_=life.unit("",receiver_unit,f"""[Unit]
@@ -263,13 +316,16 @@ UMask=0077
         return {"node":cfg["node"],"original":s["original"],"artifacts":binaries}
     require(statefile.is_file(),"fixture state unavailable")
     s=json.loads(statefile.read_text())
+    names=names_for(s["plan"])
+    matrix=s["plan"].get("matrix",False)
+    tags=tags_for(names)
     config=Path(s["config"])
     cfg=json.loads(config.read_text())
     api=cfg["socket"]
     require(s["candidate"]==candidate_id and state_of(original)==s["original"],"preserved service or fixture artifact changed")
-    def operation(name,action,id,fence=1):
+    def operation(name,action,id,fence=1,**selection):
         return request(api,"/v1/operations/selected","POST",{"id":id,"node":cfg["node"],"epoch":cfg["epoch"],
-                       "action":action,"fence":fence,"resource":s["resources"][name]})
+                       "action":action,"fence":fence,"resource":s["resources"][name],**selection})
     def status(name):
         key=s["resources"][name]["engine"]+":"+name
         return request(api,"/v1/resources?key="+key)
@@ -292,8 +348,9 @@ UMask=0077
         require(proc["sha256"]==selection["digest"],"native selected artifact mismatch "+name)
         return {"unit":unit,"pid":native["MainPID"],"sha256":proc["sha256"]}
     if args.action in ("ensure","retire"):
-        names=args.names.split(",")
-        for name in names:
+        selected_names=args.names.split(",")
+        for name in selected_names:
+            require(name in names,"unknown fixture resource")
             if args.first:
                 take=operation(name,"takeover","take-"+name,0)
                 require(take["state"]=="verified" and take["current_fence"]==1,"takeover failed")
@@ -306,12 +363,12 @@ UMask=0077
             if action=="remove":
                 require(not status(name)["managed"],"removed instance remains managed")
             print("TYPED_RECEIPT",json.dumps(receipt),flush=True)
-        return {name:live(name) for name in names} if args.action=="ensure" else {"retired":names}
+        return {name:live(name) for name in selected_names} if args.action=="ensure" else {"retired":selected_names}
     if args.action=="resume-retire":
         # Explicit operator-selected continuation after a failed final
         # retirement. Never blindly resubmit an uncertain mutation.
         for name in args.names.split(","):
-            require(name in NAMES,"select fixture resource")
+            require(name in names,"select fixture resource")
             current=status(name)
             require(current["fence"]==1 and current["local_authority"],"fixture authority changed")
             pending=current.get("pending")
@@ -347,6 +404,7 @@ UMask=0077
             require(not current["managed"] and not current["pending"],"fixture retirement unresolved")
         return {"retired":args.names.split(",")}
     if args.action=="select":
+        require(not matrix,"version canary is the mixed-provider scenario")
         name="frp-canary"
         require(not status(name)["managed"] and not status(name)["pending"],"selected resource still owned or unresolved")
         before=history()
@@ -360,30 +418,70 @@ UMask=0077
         return {"selection":args.step,"siblings":siblings}
     if args.action=="live":
         return {name:live(name) for name in args.names.split(",")}
+    if args.action=="activation":
+        require(matrix and args.side=="b" and args.names==MATRIX_SELECTED and args.step in ("start","stop"),
+                "select exact matrix canary activation")
+        name=args.names
+        seen=operation(name,"inspect",args.step+"-read-"+name,instance_lifecycle={})
+        require(seen["state"]=="verified" and seen["desired_lifecycle"]==
+                ("active" if args.step=="stop" else "stopped"),"exact selected lifecycle inspection failed")
+        selection={"revision":seen["lifecycle_revision"],"native_identity":seen["native_instance_identity"],
+                   "native_revision":seen["native_instance_revision"]}
+        id=args.step+"-"+name
+        r=operation(name,args.step,id,instance_lifecycle=selection)
+        expected="active" if args.step=="start" else "stopped"
+        require(r["state"]=="verified" and r["desired_lifecycle"]==expected and r["native_lifecycle"]==expected,
+                "selected lifecycle effect unverified "+json.dumps(r))
+        require(operation(name,args.step,id,instance_lifecycle=selection)==r,"activation receipt replay differs")
+        st=status(name)
+        require(st["managed"] and st["desired_lifecycle"]==expected and not st["pending"],"managed activation not retained")
+        return live(name) if expected=="active" else r
+    if args.action=="tls":
+        require(matrix and args.side=="b","independent TLS probe from selected peer")
+        cert=root/"credentials"/"cert"
+        digest=sha(ssl.PEM_cert_to_DER_cert(cert.read_text()))
+        ctx=ssl.create_default_context(cafile=str(cert))
+        result={}
+        for name in ("bh-wss","bh-wssmux"):
+            addr=(s["plan"]["ip_a"],s["plan"]["ports"][name]["ctl"])
+            with socket.create_connection(addr,timeout=5) as conn:
+                with ctx.wrap_socket(conn,server_hostname=FRP_NAME) as tls:
+                    require(sha(tls.getpeercert(binary_form=True))==digest,"unexpected TLS leaf")
+                    result[name]={"leaf":digest,"tls":tls.version(),"hostname":FRP_NAME}
+        return result
     if args.action=="probe":
         require(args.side=="a","probe from selected entry node only")
+        negative=args.step=="negative"
+        require(not negative or (matrix and args.names==MATRIX_SELECTED),"invalid negative-control scope")
         results=[]
         for name in args.names.split(","):
-            for transport,n in (("tcp",8192),("udp",1024)):
-                address=(s["plan"]["ip_a"],s["plan"]["ports"][name]["entry"])
-                deadline=time.monotonic()+30
-                while time.monotonic()<deadline:
-                    data=secrets.token_bytes(n)
-                    want=bytes([data[0]^TAGS[name]])+data[1:]
-                    try:
-                        start=time.monotonic()
-                        with socket.socket(socket.AF_INET,socket.SOCK_STREAM if transport=="tcp" else socket.SOCK_DGRAM) as conn:
-                            conn.settimeout(2)
-                            conn.connect(address)
-                            conn.sendall(data)
-                            got=read_exact(conn,n) if transport=="tcp" else conn.recv(n+1)
-                        if got==want:
-                            results.append({"name":name,"transport":transport,"bytes":n,"sha256":sha(data),
-                                            "elapsed_ms":round((time.monotonic()-start)*1000,3)})
-                            break
-                    except OSError: pass
-                    time.sleep(.25)
-                else: raise RuntimeError("receiver payload unavailable "+name+" "+transport)
+            require(name in names,"unknown probe resource")
+            spec=s["plan"]["ports"][name]
+            for transport in protocols_for(s["plan"],name):
+                n=(65536 if matrix else 8192) if transport=="tcp" else 1024
+                for mapping in ("entry","entry2") if matrix else ("entry",):
+                    address=(s["plan"]["ip_a"],spec[mapping])
+                    deadline=time.monotonic()+(5 if negative else 30)
+                    while time.monotonic()<deadline:
+                        data=secrets.token_bytes(n)
+                        want=bytes([data[0]^tags[name]])+data[1:]
+                        try:
+                            start=time.monotonic()
+                            with socket.socket(socket.AF_INET,socket.SOCK_STREAM if transport=="tcp" else socket.SOCK_DGRAM) as conn:
+                                conn.settimeout(2)
+                                conn.connect(address)
+                                conn.sendall(data)
+                                got=read_exact(conn,n) if transport=="tcp" else conn.recv(n+1)
+                            if got==want:
+                                require(not negative,"stopped client unexpectedly delivered payload")
+                                results.append({"name":name,"transport":transport,"mapping":mapping,"bytes":n,
+                                                "sha256":sha(data),"elapsed_ms":round((time.monotonic()-start)*1000,3)})
+                                break
+                        except OSError: pass
+                        time.sleep(.25)
+                    else:
+                        require(negative,"receiver payload unavailable "+name+" "+transport+" "+mapping)
+                        results.append({"name":name,"transport":transport,"mapping":mapping,"state":"no_matching_payload"})
         return results
     if args.action=="receiver-logs":
         require(args.side=="b" and s["receiver"] is not None,"wrong receiver")
@@ -391,7 +489,7 @@ UMask=0077
         return [line for line in run("journalctl","-u",s["receiver"]["name"],"-o","cat","--no-pager").splitlines()
                 if line.startswith("RECEIVER ")]
     if args.action=="cleanup":
-        for name in NAMES:
+        for name in names:
             require(not status(name)["managed"] and not status(name)["pending"],"fixture resource still managed")
         if s["receiver"]:
             name=s["receiver"]["name"]
@@ -413,13 +511,15 @@ def orchestrate(a):
     bundle=Path(a.bundle).resolve(strict=True)
     manifest=bundle/"SHA256SUMS"
     require(identity(manifest)["sha256"]==a.manifest_sha256,"selected manifest mismatch")
+    names=MATRIX_NAMES if a.backhaul_matrix else NAMES
+    files=MATRIX_FILES if a.backhaul_matrix else FILES
     hashes={}
     for line in manifest.read_text().splitlines():
         h,name=line.split(None,1)
         name=name.strip()
-        require(name in FILES and name not in hashes and identity(bundle/name)["sha256"]==h,"bundle member mismatch")
+        require(name in files and name not in hashes and identity(bundle/name)["sha256"]==h,"bundle member mismatch")
         hashes[name]=h
-    require(set(hashes)==set(FILES),"bundle incomplete")
+    require(set(hashes)==set(files),"bundle incomplete")
     guests={"a":(a.a,a.a_uuid,a.a_ip,a.b_ip),"b":(a.b,a.b_uuid,a.b_ip,a.a_ip)}
     for side,(host,uuid,ip,peer) in guests.items():
         require(run("incus","config","get",host,"user.nodrix-scope").strip()==SCOPE
@@ -440,13 +540,13 @@ def orchestrate(a):
         "-addext","basicConstraints=critical,CA:TRUE","-addext","keyUsage=critical,digitalSignature,keyCertSign",
         "-addext","extendedKeyUsage=serverAuth","-keyout",str(material/"key"),"-out",str(material/"cert"))
     for f in ("key","cert"): (material/f).chmod(0o600)
-    def call(side,action,step="",names="",first=False,body=None):
+    def call(side,action,step="",names="",first=False,body=None,count=0):
         host,uuid,ip,peer=guests[side]
         cmd=["incus","exec",host,"--","env","NODRIX_TEST_NATIVE_SYSTEMD=1","python3","-B",
              str(inp/"native-composed-nodes.py"),"guest",action,"--label",a.label,"--side",side,"--host",host,
-             "--ip",ip,"--peer",peer,"--dev",a.dev,"--step",step,"--names",names]
+             "--ip",ip,"--peer",peer,"--dev",a.dev,"--step",step,"--names",names,"--count",str(count)]
         if first: cmd.append("--first")
-        r=subprocess.run(cmd,input=None if body is None else json.dumps(body),text=True,capture_output=True,timeout=150)
+        r=subprocess.run(cmd,input=None if body is None else json.dumps(body),text=True,capture_output=True,timeout=max(150,40*len(names.split(","))))
         require(r.returncode==0,action+" "+side+" failed: "+r.stdout+r.stderr)
         lines=r.stdout.splitlines()
         require(lines and lines[-1].startswith("RESULT "),"guest result unavailable: "+r.stdout)
@@ -456,7 +556,7 @@ def orchestrate(a):
         return result
     for side,(host,uuid,ip,peer) in guests.items():
         run("incus","exec",host,"--","mkdir","-m","0755",str(inp))
-        selected=set(FILES)-({"frpc","frpc-0711"} if side=="a" else {"frps","frps-0711"})
+        selected=set(files)-({"frpc","frpc-0711"} if side=="a" else {"frps","frps-0711"})
         for name in sorted(selected):
             run("incus","file","push",str(bundle/name),host+str(inp/name),"--uid=0","--gid=0","--mode=0555")
         for name in sorted(selected):
@@ -469,24 +569,33 @@ def orchestrate(a):
     for f in ("token","key","cert"): (material/f).unlink()
     material.rmdir()
     before={side:call(side,"network") for side in guests}
-    for side,v in before.items(): require(v["routes"][0]["dev"]==a.dev,"existing IPIP FIB selection differs")
-    ports_a=call("a","ports")
-    ports_b=call("b","ports")
-    plan={"ip_a":a.a_ip,"ip_b":a.b_ip,"ports":{name:{"ctl":ports_a[2*i],"entry":ports_a[2*i+1],"backend":ports_b[i]}
-                                                for i,name in enumerate(NAMES)}}
+    for side,v in before.items(): require(v["routes"][0]["dev"]==a.dev,"existing selected FIB path differs")
+    stride=3 if a.backhaul_matrix else 2
+    ports_a=call("a","ports",count=stride*len(names))
+    ports_b=call("b","ports",count=len(names))
+    plan={"ip_a":a.a_ip,"ip_b":a.b_ip,"matrix":a.backhaul_matrix,
+          "ports":{name:{"ctl":ports_a[stride*i],"entry":ports_a[stride*i+1],"backend":ports_b[i]}
+                   for i,name in enumerate(names)}}
+    if a.backhaul_matrix:
+        for i,name in enumerate(names):
+            plan["ports"][name].update(entry2=ports_a[stride*i+2],transport=BACKHAUL_MODES[i])
     write_private(evidence/"plan.json",plan)
     for side in guests: call(side,"setup",body=plan)
-    all_names=",".join(NAMES)
-    stable=",".join(n for n in NAMES if n!="frp-canary")
+    all_names=",".join(names)
+    stable=",".join(n for n in names if n!=(MATRIX_SELECTED if a.backhaul_matrix else "frp-canary"))
     initial={side:call(side,"ensure","initial",all_names,True) for side in guests}
     for side in guests:
-        prefix="frps" if side=="a" else "frpc"
-        require(initial[side]["frp-stable"]["sha256"]==hashes[prefix] and
-                initial[side]["frp-canary"]["sha256"]==hashes[prefix+"-0711"] and
-                initial[side]["bh-stable"]["sha256"]==hashes["backhaul"] and
-                initial[side]["bh-selected"]["sha256"]==hashes["backhaul"] and
-                initial[side]["bh-stable"]["unit"]!=initial[side]["bh-selected"]["unit"],
-                "initial side-by-side version/instance selection not verified")
+        if a.backhaul_matrix:
+            require(all(initial[side][n]["sha256"]==hashes["backhaul"] for n in names) and
+                    len({initial[side][n]["unit"] for n in names})==len(names),"matrix native instance identity mismatch")
+        else:
+            prefix="frps" if side=="a" else "frpc"
+            require(initial[side]["frp-stable"]["sha256"]==hashes[prefix] and
+                    initial[side]["frp-canary"]["sha256"]==hashes[prefix+"-0711"] and
+                    initial[side]["bh-stable"]["sha256"]==hashes["backhaul"] and
+                    initial[side]["bh-selected"]["sha256"]==hashes["backhaul"] and
+                    initial[side]["bh-stable"]["unit"]!=initial[side]["bh-selected"]["unit"],
+                    "initial side-by-side version/instance selection not verified")
     samples=[]
     def probe(names):
         batch=call("a","probe",names=names)
@@ -496,18 +605,38 @@ def orchestrate(a):
             require(marker in logs,"independent receiver evidence absent")
         samples.extend(batch)
     probe(all_names)
-    for target in ("frp-current","frp-older"):
-        for side in ("b","a"): call(side,"retire",target+"-retire","frp-canary")
+    if a.backhaul_matrix:
+        write_private(evidence/"tls.json",call("b","tls"))
+        call("b","activation","stop",MATRIX_SELECTED)
+        negative=call("a","probe","negative",MATRIX_SELECTED)
+        require(len(negative)==2 and all(v["state"]=="no_matching_payload" for v in negative),
+                "negative control missing")
+        write_private(evidence/"negative.json",negative)
         probe(stable)
-        for side in guests: call(side,"select",target)
-        for side in guests: call(side,"ensure",target+"-ensure","frp-canary")
+        require(call("a","live",names=all_names)==initial["a"],"server changed during client stop")
+        require(call("b","live",names=stable)=={n:initial["b"][n] for n in names if n!=MATRIX_SELECTED},
+                "independent clients changed during selected stop")
+        resumed=call("b","activation","start",MATRIX_SELECTED)
+        require(resumed["pid"]!=initial["b"][MATRIX_SELECTED]["pid"] and resumed["sha256"]==hashes["backhaul"],
+                "new selected process identity unavailable")
         probe(all_names)
-        for side in guests:
-            now=call(side,"live",names=all_names)
-            require(all(now[n]==initial[side][n] for n in NAMES if n!="frp-canary"),"unrelated engine restarted")
-            expected=hashes[("frps" if side=="a" else "frpc")+("-0711" if target=="frp-older" else "")]
-            require(now["frp-canary"]["sha256"]==expected,"selected canary version not running")
-        print("COMPOSED_SELECTED_VERSION_PASS",target,flush=True)
+        require(call("a","live",names=all_names)==initial["a"] and
+                call("b","live",names=stable)=={n:initial["b"][n] for n in names if n!=MATRIX_SELECTED},
+                "unrelated native processes changed on resume")
+        print("BACKHAUL_MATRIX_SELECTED_RECOVERY_PASS",a.dev,flush=True)
+    else:
+        for target in ("frp-current","frp-older"):
+            for side in ("b","a"): call(side,"retire",target+"-retire","frp-canary")
+            probe(stable)
+            for side in guests: call(side,"select",target)
+            for side in guests: call(side,"ensure",target+"-ensure","frp-canary")
+            probe(all_names)
+            for side in guests:
+                now=call(side,"live",names=all_names)
+                require(all(now[n]==initial[side][n] for n in NAMES if n!="frp-canary"),"unrelated engine restarted")
+                expected=hashes[("frps" if side=="a" else "frpc")+("-0711" if target=="frp-older" else "")]
+                require(now["frp-canary"]["sha256"]==expected,"selected canary version not running")
+            print("COMPOSED_SELECTED_VERSION_PASS",target,flush=True)
     after={side:call(side,"network") for side in guests}
     for side in guests:
         old,new=before[side],after[side]
@@ -517,7 +646,8 @@ def orchestrate(a):
     write_private(evidence/"samples.json",samples)
     for side in ("b","a"): call(side,"retire","final",all_names)
     for side in ("b","a"): call(side,"cleanup")
-    print("NATIVE_TWO_VM_COMPOSED_VERSION_PASS",len(samples),str(evidence),flush=True)
+    print("NATIVE_TWO_VM_BACKHAUL_MATRIX_PASS" if a.backhaul_matrix else "NATIVE_TWO_VM_COMPOSED_VERSION_PASS",
+          len(samples),str(evidence),flush=True)
 
 def main():
     os.umask(0o077)
@@ -526,13 +656,15 @@ def main():
     h=sub.add_parser("host")
     for flag in ("bundle","manifest-sha256","label","a","a-uuid","a-ip","b","b-uuid","b-ip","dev"):
         h.add_argument("--"+flag,required=True)
+    h.add_argument("--backhaul-matrix",action="store_true",help="all seven native Backhaul transports on the selected existing path")
     g=sub.add_parser("guest")
-    g.add_argument("action",choices=("ports","network","setup","ensure","retire","resume-retire","select","live","probe","receiver-logs","cleanup"))
+    g.add_argument("action",choices=("ports","network","setup","ensure","retire","resume-retire","select","live","probe","activation","tls","receiver-logs","cleanup"))
     for flag in ("label","side","host","ip","peer","dev"):
         g.add_argument("--"+flag,required=True)
     g.add_argument("--step",default="")
     g.add_argument("--names",default="")
     g.add_argument("--first",action="store_true")
+    g.add_argument("--count",type=int,default=0)
     r=sub.add_parser("receiver")
     r.add_argument("config")
     a=p.parse_args()
