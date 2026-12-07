@@ -53,6 +53,23 @@ func writerFixtureCert(t *testing.T, serial int64, use x509.ExtKeyUsage) (tls.Ce
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, cert
 }
 
+// Both native recovery scenarios use the same typed resource and the
+// existing writer fixture. The advanced variant covers the v4 codec,
+// optional diagnostics, and the V13 -> bound Controller V6 transition.
+func writerLifecycleResource() (protocol.Resource, bool) {
+	instance := repairSpec()
+	instance.Instance = "writer-lifecycle"
+	native := os.Getenv("NODRIX_TEST_RECOVERY_WRITER_BACKHAUL") == "1"
+	if native {
+		instance.Backhaul.Transport = protocol.BackhaulWSSMux
+		pool, web, sniffer, skip := 3, uint16(19002), true, true
+		instance.Backhaul.Native = &protocol.BackhaulNativeConfig{Options: protocol.BackhaulOptions{
+			ConnectionPool: &pool, WebPort: &web, Sniffer: &sniffer, SkipOptz: &skip,
+		}}
+	}
+	return instance, native
+}
+
 // The harness removed the actual source cluster before this phase. Both
 // native databases, real mutual TLS and the real synchronization client
 // are exercised. The link adapter alone is a deterministic test fixture.
@@ -164,14 +181,19 @@ func testRestoredWriterHandover(t *testing.T, ctx context.Context, dir, archive,
 	if fileDigest(t, path+".telemetry") != spoolDigest {
 		t.Fatal("handover changed native spool")
 	}
-	if h.Manifest.Components[0].SchemaVersion != journalInstanceLifecycleBound {
-		t.Fatal("selected lifecycle journal did not retain bound schema")
+	instance, nativeBackhaul := writerLifecycleResource()
+	wantJournal, wantBound := journalInstanceLifecycleBound, 4
+	if nativeBackhaul {
+		wantJournal, wantBound = journalNativeBackhaulBound, 6
+	}
+	if h.Manifest.Components[0].SchemaVersion != wantJournal {
+		t.Fatal("selected lifecycle journal did not retain bound schema", h.Manifest.Components[0].SchemaVersion, wantJournal)
 	}
 	var boundVersion int
 	if err := conn.QueryRow(ctx, "SELECT schema_version FROM controller_identity WHERE singleton").Scan(&boundVersion); err != nil {
 		t.Fatal(err)
 	}
-	wantBefore := 4
+	wantBefore := wantBound
 	if original.Intent.Source.Snapshot.SchemaVersion == 1 {
 		wantBefore = 2
 	}
@@ -205,8 +227,8 @@ func testRestoredWriterHandover(t *testing.T, ctx context.Context, dir, archive,
 		t.Fatal("admission", admitted, err)
 	}
 	postImport := databaseContent(t, ctx, conn)
-	if err := conn.QueryRow(ctx, "SELECT schema_version FROM controller_identity WHERE singleton").Scan(&boundVersion); err != nil || boundVersion != 4 {
-		t.Fatal("lifecycle history did not activate bound Controller schema", boundVersion, err)
+	if err := conn.QueryRow(ctx, "SELECT schema_version FROM controller_identity WHERE singleton").Scan(&boundVersion); err != nil || boundVersion != wantBound {
+		t.Fatal("lifecycle history did not activate bound Controller schema", boundVersion, wantBound, err)
 	}
 
 	for _, table := range []string{"desired", "returned_state", "telemetry_streams", "telemetry_observations"} {
@@ -280,13 +302,12 @@ func testRestoredWriterHandover(t *testing.T, ctx context.Context, dir, archive,
 		t.Fatal("old endpoint probe unavailable")
 	}
 	a := &fakeEngine{state: map[string]bool{v.Key(): true, v2.Key(): true}}
-	instance := repairSpec()
-	instance.Instance = "writer-lifecycle"
 	life := &lifecycleFixture{states: map[string]engine.InstanceObservation{}, calls: map[string]int{}}
 	// Reconstruct the synthetic native fixture's stopped observation.
 	// It is not a claim that backup restores a real native process.
 	stoppedJob, e := s.Job(ctx, "writer-lifecycle-stop")
-	if e != nil || stoppedJob.State != "verified" || stoppedJob.Receipt == nil || stoppedJob.Receipt.DesiredLifecycle != protocol.InstanceStopped {
+	if e != nil || stoppedJob.State != "verified" || stoppedJob.Receipt == nil || stoppedJob.Receipt.DesiredLifecycle != protocol.InstanceStopped ||
+		!reflect.DeepEqual(stoppedJob.Command.Resource, instance) || stoppedJob.Command.Version != stoppedJob.Command.WireVersion() {
 		t.Fatal("exact paused history lost", e)
 	}
 	r := stoppedJob.Receipt
@@ -467,11 +488,15 @@ ON r.node=l.node AND r.operation_id=l.id WHERE l.node=$1 AND l.id=$2`, release.N
 	}
 	nextMaterial := recoveryFixtureMaterial(t, dir, "epoch-a", cfg.ConnString(), nextPair, certA.Raw)
 	m, err := s.CreateRecoveryBundle(ctx, nextArchive, nextMaterial, controller.BackupOptions{Native: native})
-	if err != nil || m.Snapshot.Epoch != "epoch-a" || m.Snapshot.SchemaVersion != 4 {
+	if err != nil || m.Snapshot.Epoch != "epoch-a" || m.Snapshot.SchemaVersion != wantBound {
 		t.Fatal("new writer backup", err)
 	}
-	if predecessor := selectedLifecyclePredecessor(t); predecessor != "" {
-		// The selected recovered writer produced a real schema 4 snapshot.
+	predecessor := selectedLifecyclePredecessor(t)
+	if nativeBackhaul {
+		predecessor = selectedNativeBackhaulPredecessor(t)
+	}
+	if predecessor != "" {
+		// The selected recovered writer produced a real bound schema snapshot.
 		waitCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		raw, err := exec.CommandContext(waitCtx, predecessor, "recovery", "plan", "-archive", nextArchive).CombinedOutput()
@@ -509,12 +534,12 @@ ON r.node=l.node AND r.operation_id=l.id WHERE l.node=$1 AND l.id=$2`, release.N
 		raw, err = exec.CommandContext(waitCtx, predecessor, "controller", "-config", config).CombinedOutput()
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.Contains(string(raw), "unsupported Controller schema") {
-			t.Fatalf("actual predecessor did not refuse schema 4: %v %s", err, raw)
+			t.Fatalf("actual predecessor did not refuse schema %d: %v %s", wantBound, err, raw)
 		}
 		if !reflect.DeepEqual(before, databaseContent(t, ctx, conn)) {
 			t.Fatal("incompatible predecessor changed recovered writer database")
 		}
-		t.Log("INSTANCE_LIFECYCLE_BOUND_CONTROLLER_PREDECESSOR_PASS schema=4 actual plan and startup refusal, DB unchanged")
+		t.Logf("INSTANCE_LIFECYCLE_BOUND_CONTROLLER_PREDECESSOR_PASS schema=%d actual plan and startup refusal, DB unchanged", wantBound)
 	}
 	t.Log("RESTORED_WRITER_HANDOVER_PASS source_absent=true actual_mtls=true rollback_atomic=true subsequent_backup=true")
 }

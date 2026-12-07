@@ -280,8 +280,7 @@ func TestRestoredManagementCapture(t *testing.T) {
 	// Native effects here are deliberately synthetic.
 	writer := os.Getenv("NODRIX_TEST_RECOVERY_WRITER") == "1"
 	postSnapshotLifecycle := os.Getenv("NODRIX_TEST_RECOVERY_MANAGEMENT_COMPACT") == "1"
-	instance := repairSpec()
-	instance.Instance = "writer-lifecycle"
+	instance, nativeBackhaul := writerLifecycleResource()
 	stopInstance := func() {
 		c := cmd("writer-lifecycle-read", "inspect", instance, 0)
 		c.InstanceLifecycle = &protocol.InstanceLifecycleSelection{}
@@ -302,12 +301,15 @@ func TestRestoredManagementCapture(t *testing.T) {
 		}
 		deliver()
 	}
-	if writer {
+	createInstance := func() {
 		create := cmd("writer-lifecycle-create", "ensure", instance, 0)
 		enqueue(create)
 		poll()
 		execute(t, j, create, "remote", "verified")
 		deliver()
+	}
+	if writer && (!nativeBackhaul || !postSnapshotLifecycle) {
+		createInstance()
 		if !postSnapshotLifecycle {
 			stopInstance()
 		}
@@ -390,6 +392,9 @@ func TestRestoredManagementCapture(t *testing.T) {
 	writeManagementFixture(t, dir, "controller-accepted.json", m)
 	if writer {
 		want := 3
+		if nativeBackhaul {
+			want = 5
+		}
 		if postSnapshotLifecycle {
 			want = 1
 		}
@@ -397,6 +402,9 @@ func TestRestoredManagementCapture(t *testing.T) {
 			t.Fatalf("source lifecycle snapshot schema %d want %d", m.Snapshot.SchemaVersion, want)
 		}
 		if postSnapshotLifecycle {
+			if nativeBackhaul {
+				createInstance()
+			}
 			stopInstance()
 		}
 	}
