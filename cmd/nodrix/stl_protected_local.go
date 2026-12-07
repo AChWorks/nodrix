@@ -42,13 +42,26 @@ func runIPsecLocal(ctx context.Context, args []string, out, stderr io.Writer) er
 	return runProtectedSTLLocal(ctx, "ipsec", args, out, stderr)
 }
 
+func runCarrierLocal(ctx context.Context, args []string, out, stderr io.Writer) error {
+	return runProtectedSTLLocal(ctx, "carrier", args, out, stderr)
+}
+
 func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, stderr io.Writer) error {
 	f := flag.NewFlagSet(mode+"-local", flag.ContinueOnError)
 	f.SetOutput(stderr)
 	cfg := f.String("config", "", "absolute selected Agent configuration")
 	actions := "create, preview, import, observe, status, connect, takeover, adopt, release"
+	var carrier string
+	var local engine.STLCarrierLocalOptions
 	if mode == "wireguard" {
 		actions = "create, preview, import, resume, observe, takeover, adopt, release"
+	}
+	if mode == "carrier" {
+		actions = "create, preview, import, resume, observe, status (Spoof: observe/status)"
+		f.StringVar(&carrier, "mode", "", "native carrier: wss, quic, masque, spoof")
+		f.StringVar(&local.CertificateFile, "certificate-file", "", "MASQUE local listener certificate path")
+		f.StringVar(&local.PrivateKeyFile, "private-key-file", "", "MASQUE local listener private key path")
+		f.StringVar(&local.WebOrigin, "web-origin", "", "MASQUE local web origin")
 	}
 	action := f.String("action", "", actions)
 	handoff := f.String("handoff", "", "absolute protected native handoff (never a central payload)")
@@ -69,6 +82,18 @@ func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, 
 		return protectedSTLLocalError(mode, "select one absolute Agent configuration and valid options")
 	}
 	used := map[string]bool{"config": true, "action": true, "timeout": true}
+	if mode == "carrier" {
+		used["mode"] = true
+		if carrier != "wss" && carrier != "quic" && carrier != "masque" && carrier != "spoof" {
+			return protectedSTLLocalError(mode, "select a native carrier: wss, quic, masque, spoof")
+		}
+		if carrier == "spoof" && *action != "observe" && *action != "status" {
+			return protectedSTLLocalError(mode, "Spoof uses its distinct native Setup Code workflow; only observation is available here")
+		}
+		if carrier == "masque" && (*action == "create" || *action == "import") {
+			used["certificate-file"], used["private-key-file"], used["web-origin"] = true, true, true
+		}
+	}
 	require := func(names ...string) bool {
 		for _, name := range names {
 			used[name] = true
@@ -102,13 +127,19 @@ func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, 
 	case "import":
 		selected = require("handoff", "review")
 	case "resume":
-		selected = mode == "wireguard" && require("handoff", "review")
+		selected = (mode == "wireguard" || mode == "carrier") && require("handoff", "review")
 	case "observe":
 		selected = require("link")
-	case "status", "connect":
+	case "status":
+		if mode == "carrier" {
+			selected = require("link")
+		} else {
+			selected = mode == "ipsec" && require("resource")
+		}
+	case "connect":
 		selected = mode == "ipsec" && require("resource")
 	case "takeover", "adopt", "release":
-		selected = require("resource", "operation", "fence")
+		selected = mode != "carrier" && require("resource", "operation", "fence")
 	default:
 		return protectedSTLLocalError(mode, "select a supported protected local "+mode+" action")
 	}
@@ -142,7 +173,31 @@ func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, 
 	s := *c.STL
 	var value any
 	var err error
-	if mode == "ipsec" {
+	if mode == "carrier" {
+		switch *action {
+		case "create":
+			// This is the provider's native public creator JSON, not a
+			// second NODRIX schema. Open the selected regular file once.
+			f, e := openConfig(*request)
+			if e != nil {
+				return diagnostic.Wrap(mode+".local.selection", e)
+			}
+			defer f.Close()
+			value, err = s.CreateCarrier(ctx, carrier, f, *handoff, local)
+		case "preview":
+			value, err = s.PreviewCarrier(ctx, carrier, *handoff)
+		case "import", "resume":
+			var p engine.STLCarrierPreview
+			if err = readProtectedSTLSelection(mode, *review, &p); err != nil {
+				return err
+			}
+			value, err = s.ApplyCarrierHandoff(ctx, carrier, *action, *handoff, p, local)
+		case "observe":
+			value, err = s.ReadCarrierIntent(ctx, carrier, *link)
+		case "status":
+			value, err = s.ObserveCarrier(ctx, carrier, *link)
+		}
+	} else if mode == "ipsec" {
 		switch *action {
 		case "create":
 			var v engine.IPsecCreate

@@ -640,12 +640,15 @@ func main() {
 		}
 		return
 	}
-	if len(os.Args) >= 2 && (os.Args[1] == "wireguard-local" || os.Args[1] == "ipsec-local") {
+	if len(os.Args) >= 2 && (os.Args[1] == "wireguard-local" || os.Args[1] == "ipsec-local" || os.Args[1] == "carrier-local") {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
 		run, name := runWireGuardLocal, "WireGuard"
-		if os.Args[1] == "ipsec-local" {
+		switch os.Args[1] {
+		case "ipsec-local":
 			run, name = runIPsecLocal, "IPsec"
+		case "carrier-local":
+			run, name = runCarrierLocal, "STL carrier"
 		}
 		if err := run(ctx, os.Args[2:], os.Stdout, os.Stderr); err != nil {
 			slog.Error("local "+name+" operation stopped", diagnostic.Describe(err).Attrs()...)
@@ -693,7 +696,7 @@ func main() {
 		return
 	}
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: nodrix controller|agent|restore-network -config /absolute/path | nodrix tui | nodrix install | nodrix recovery | nodrix panel | nodrix access -help | nodrix ops -help | nodrix wireguard-local -help | nodrix ipsec-local -help")
+		fmt.Fprintln(os.Stderr, "usage: nodrix controller|agent|restore-network -config /absolute/path | nodrix tui | nodrix install | nodrix recovery | nodrix panel | nodrix access -help | nodrix ops -help | nodrix wireguard-local -help | nodrix ipsec-local -help | nodrix carrier-local -help")
 		os.Exit(2)
 	}
 	f := flag.NewFlagSet(os.Args[1], flag.ExitOnError)

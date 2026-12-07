@@ -206,19 +206,33 @@ func (s STL) pairingCall(ctx context.Context, in io.Reader, args ...string) ([]b
 	cmd.Stdin = in
 	out, err := cmd.Output()
 	if err != nil {
-		var r stlResult
-		r.MachineDecoded = json.Unmarshal(out, &r) == nil
-		// Do not relay arbitrary upstream text or include file/secret
-		// bytes. A typed conflict remains reconciliation, not success.
-		if r.MachineDecoded && r.Schema == 1 && r.Error.Code == "conflict" && r.Error.Reason == "saved_link_precondition_failed" {
-			return nil, diagnostic.Known("stl.pairing.conflict", "conflict", errors.New("selected provider intent changed; reconcile the original protected handoff"))
-		}
-		return nil, diagnostic.WithDetail("stl.pairing.native", "unknown", "native protected operation not confirmed; inspect saved intent and preserve the original handoff", err)
+		return nil, pairingNativeFailure(out, err)
 	}
 	if err = verifyBinary(ctx, s.Binary, s.Digest); err != nil {
 		return nil, diagnostic.Wrap("stl.pairing.artifact_changed", err)
 	}
 	return out, nil
+}
+
+// Map only published native machine categories to authored diagnostics.
+// Never relay raw upstream detail, reason prose, protected bytes or stderr.
+// A category is not proof that a failed mutation had no effect.
+func pairingNativeFailure(raw []byte, cause error) error {
+	var r stlResult
+	if json.Unmarshal(raw, &r) == nil && r.Schema == 1 {
+		switch r.Error.Code {
+		case "invalid", "validation_failed":
+			return diagnostic.WithDetail("stl.pairing.native", "validation", "native provider rejected the selected request or protected handoff; inspect original selection and saved intent", cause)
+		case "unsupported":
+			return diagnostic.WithDetail("stl.pairing.native", "unsupported", "selected native operation or prerequisite unavailable; inspect provider capabilities and diagnostics", cause)
+		case "conflict":
+			if r.Error.Reason == "saved_link_precondition_failed" {
+				return diagnostic.WithDetail("stl.pairing.conflict", "conflict", "selected provider intent changed; reconcile the original protected handoff", cause)
+			}
+			return diagnostic.WithDetail("stl.pairing.conflict", "conflict", "native protected operation conflicts with selected state; reconcile original intent before retry", cause)
+		}
+	}
+	return diagnostic.WithDetail("stl.pairing.native", "unknown", "native protected operation not confirmed; inspect saved intent and preserve the original handoff", cause)
 }
 
 func (s STL) previewQuickFile(ctx context.Context, f *os.File) ([]byte, error) {

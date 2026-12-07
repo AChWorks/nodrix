@@ -154,6 +154,52 @@ type stlSavedLink struct {
 		Configured uint16 `json:"configured_udp_port"`
 		Planned    uint16 `json:"planned_udp_port"`
 	} `json:"ipip,omitempty"`
+	WSS *struct {
+		Role           string `json:"role"`
+		TCPPort        uint16 `json:"tcp_port"`
+		ForwardUDPPort uint16 `json:"forward_udp_port"`
+		TLSServerName  string `json:"tls_server_name"`
+		PublicTLS      bool   `json:"public_tls"`
+	} `json:"wss,omitempty"`
+	QUIC *struct {
+		Role           string `json:"role"`
+		UDPPort        uint16 `json:"udp_port"`
+		ForwardUDPPort uint16 `json:"forward_udp_port"`
+		TLSServerName  string `json:"tls_server_name"`
+		Obfuscation    string `json:"obfuscation"`
+		PublicHTTP3    bool   `json:"public_http3"`
+	} `json:"quic,omitempty"`
+	MASQUE *struct {
+		MaterialMTU       int    `json:"material_mtu"`
+		PlannedRuntimeMTU int    `json:"planned_runtime_mtu"`
+		Role              string `json:"role"`
+		TCPPort           uint16 `json:"tcp_port"`
+		UDPPort           uint16 `json:"udp_port"`
+		Transport         string `json:"transport"`
+		TLSServerName     string `json:"tls_server_name"`
+		PublicTLS         bool   `json:"public_tls"`
+		ServerTrust       string `json:"server_trust"`
+	} `json:"masque,omitempty"`
+	Spoof *struct {
+		OuterProtocol    string                `json:"outer_protocol"`
+		TxProfile        string                `json:"tx_profile"`
+		Role             string                `json:"role"`
+		LocalAlternates  string                `json:"local_alternates"`
+		PeerAlternates   string                `json:"peer_alternates"`
+		PrivateMTU       protocol.STLMTUPolicy `json:"private_mtu"`
+		ManageIngress    bool                  `json:"manage_ingress"`
+		DiscoveryPPS     int                   `json:"discovery_pps"`
+		BackgroundPPS    int                   `json:"background_pps"`
+		ListenPort       uint16                `json:"listen_port"`
+		PeerPort         uint16                `json:"peer_port"`
+		BindIPv4         string                `json:"bind_ipv4"`
+		BindPort         uint16                `json:"bind_port"`
+		BindAlternates   string                `json:"bind_alternates"`
+		IngressInterface string                `json:"ingress_interface"`
+		Interface        string                `json:"interface"`
+		LocalPublicKey   string                `json:"local_public_key"`
+		PeerPublicKey    string                `json:"peer_public_key"`
+	} `json:"spoof,omitempty"`
 	WireGuard *struct {
 		LocalPublicKey      string   `json:"local_public_key"`
 		PeerPublicKey       string   `json:"peer_public_key"`

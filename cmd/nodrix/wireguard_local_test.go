@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -200,6 +201,29 @@ func TestIPsecLocalRejectsInapplicableSelection(t *testing.T) {
 		var out bytes.Buffer
 		if err := runIPsecLocal(context.Background(), args, &out, io.Discard); err == nil || out.Len() != 0 {
 			t.Fatal("inapplicable action accepted", args, out.String(), err)
+		}
+	}
+}
+
+func TestCarrierLocalSelectionRejectsUnsupportedCombinations(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "agent.json")
+	if err := os.WriteFile(cfg, []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	offer, review := filepath.Join(dir, "offer"), filepath.Join(dir, "review")
+	for _, args := range [][]string{
+		{"-mode", "unknown", "-action", "preview", "-handoff", offer},
+		{"-mode", "spoof", "-action", "import", "-handoff", offer, "-review", review},
+		{"-mode", "wss", "-action", "create", "-request", review, "-handoff", offer, "-certificate-file", "/cert"},
+		{"-mode", "masque", "-action", "resume", "-handoff", offer, "-review", review, "-web-origin", "http://127.0.0.1:8080"},
+		{"-mode", "quic", "-action", "status", "-resource", review},
+		{"-mode", "masque", "-action", "adopt", "-resource", review, "-operation", "op", "-fence", "0"},
+	} {
+		args = append([]string{"-config", cfg}, args...)
+		var out bytes.Buffer
+		if err := runCarrierLocal(context.Background(), args, &out, io.Discard); err == nil || out.Len() != 0 || !strings.Contains(err.Error(), "carrier.local.arguments") {
+			t.Fatal("unsupported local selection accepted", args, err)
 		}
 	}
 }

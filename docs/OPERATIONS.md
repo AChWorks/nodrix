@@ -3493,6 +3493,64 @@ manager workflow requires them; do not replace the baseline STL
 installation or unrelated service ownership. A provider-contract gap
 is an integration dependency, not a reason to reimplement its engine.
 
+### Local protected WSS, QUIC and MASQUE workflows
+
+The structured `nodrix carrier-local -mode wss|quic|masque` command
+shares the existing protected local file/selection and verified binary
+execution boundary. Create reads the selected native public JSON creator
+document and streams it unchanged to the provider's `create-wss`,
+`create-quic` or `create-masque` command. Select a schema and options
+supported by the installed provider; the provider validates them,
+including role, topology and TLS. Do not recreate native defaulting or
+copy private offer contents into a public resource. An explicit native
+Link ID is bound to the returned receipt; omission permits the provider
+to allocate it. The receipt reports native completion and the original
+private handoff path, not a central ownership or peer-traffic result.
+
+Use a protected directory and preserve the original output on a lost or
+uncertain reply. As with protected WireGuard/IPsec, use a new destination,
+`umask 077`, and `set -C` for operator-created result files.
+
+```sh
+nodrix carrier-local -mode quic -config /etc/nodrix/agent.json -action create -request /private/native-creator.json -handoff /private/link.offer > /private/create-receipt.json
+# On the intended receiver, after authorized private transfer:
+nodrix carrier-local -mode quic -config /etc/nodrix/agent.json -action preview -handoff /private/link.offer > /private/review.json
+# Review the actual native public selection and retain the original file:
+nodrix carrier-local -mode quic -config /etc/nodrix/agent.json -action import -handoff /private/link.offer -review /private/review.json
+```
+
+Select the corresponding mode on both endpoints. The same opened
+private file is previewed and passed to native import with the exact
+reviewed confirmation; do not parse or reserialize the secret offer.
+For interrupted sender creation, explicitly select `resume` and the
+original handoff/review on the original sender. This invokes native
+sender resume, not receiver import or new credential generation.
+A changed review/file or mode is not accepted as the selected operation.
+For MASQUE create/import, the optional local `-certificate-file`,
+`-private-key-file` and `-web-origin` options are passed to the native
+provider, which decides whether they apply; resume retains the original
+material instead. No extra certificate or origin requirements are
+introduced. Native WSS preview currently supplies fewer public fields
+than QUIC/MASQUE; do not infer absent peer/port/TLS facts from the
+private handoff. Validation, unsupported and conflict diagnostics
+preserve safe native machine categories, not raw error text or an
+assertion of no effect.
+
+Use `-action observe -link LINK_ID` to read the native saved public
+intent, including pending/removal/recovery evidence. `-action status
+-link LINK_ID` correlates the native public observation to the exact
+saved provider identity and exposes the actual consistency basis,
+interface verification, optional activation and connectivity. For QUIC
+the selected release reports `same_saved_record_at_boundaries`;
+do not claim a canonical observation lease or promote that result into
+the existing managed mutation proof. Spoof's distinct Setup Code
+workflow remains provider-local; `-mode spoof` exposes saved intent
+and status only, with no invented universal pause/resume support.
+These entrypoints do not create a new Journal resource schema, central
+adoption or remote operation. Guarded managed integration, native
+specialized recovery/retirement and installed multi-node qualification
+are still separate outstanding R1 work.
+
 For regression of shared STL management, the existing isolated
 `validation/stage-b/stl-native-plain.sh` defaults to one GRE/FOU manager
 workflow with create/replay, selected repair, lifecycle, one receiver

@@ -18,6 +18,9 @@ type STL struct{ Binary, IP, Digest string }
 type stlLink struct {
 	ID, Backend, Encapsulation string
 	ProviderIdentity           stlProviderIdentity `json:"provider_identity,omitempty"`
+	LocalActivationSupported   *bool               `json:"local_activation_supported,omitempty"`
+	Disposition                string              `json:"disposition,omitempty"`
+	SupersededBy               string              `json:"superseded_by,omitempty"`
 	DesiredLifecycle           string              `json:"desired_lifecycle,omitempty"`
 	ThroughputRevision         string              `json:"throughput_revision,omitempty"`
 	ThroughputInterface        string              `json:"throughput_interface,omitempty"`
@@ -42,6 +45,7 @@ type stlResult struct {
 	Schema                 int                    `json:"schema_version"`
 	Links                  []stlLink              `json:"links"`
 	Link                   stlLink                `json:"link"`
+	Connectivity           string                 `json:"connectivity,omitempty"`
 	Verified               bool                   `json:"interface_verified"`
 	Changed                bool                   `json:"changed"`
 	Removed                bool                   `json:"removed"`
