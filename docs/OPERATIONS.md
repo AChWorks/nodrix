@@ -692,6 +692,23 @@ failure can leave the selected service stopped with its prior selector intact;
 inspect the durable operation and explicitly recover or retry as appropriate.
 The preparation and activation paths do not delete previous recovery material.
 
+The first retained instance-lifecycle command or local evidence changes the
+Controller schema to 3/4; an Agent that retains the typed command changes its
+Journal to 10/11. Merely starting the newer runtime on compatible state does
+not activate those markers. When a selected older target rejects retained
+state, inspect the recorded operation using
+`nodrix deployment-worker -store STORE -status OPERATION_ID`. For an
+offline Agent capture, verify the actual stopped state and unchanged
+selector; use a fresh explicitly selected same-version activation to
+resume the known-good executable (or choose another compatible build).
+For an online Controller capture, the incompatible target is not selected
+or restarted; verify the original process and retained database instead
+of restarting it unnecessarily. Preserve both current state and any
+published recovery archive. Reconcile the operation, configuration and
+running identity before trying a different compatible version. Do not
+edit compatibility markers or restore an older snapshot as an automatic
+binary rollback. See [Recovery](RECOVERY.md#persisted-state-compatibility-and-binary-rollback).
+
 Readiness uses the existing role-local management interface with the selected
 node/epoch and actual Unix socket peer PID/UID/GID. A denied request remains
 denied; optional partial engine availability is not a failed Agent startup.
@@ -2129,6 +2146,23 @@ These operations require the selected installed adapter's compatible native acti
 | Interactive CLI / TUI | Local role selection, EN/FA menus, guided private initial configuration, Node identity, local/release first-install and retained-worker preparation/confirmation, native lifecycle and enrollment preparation, guided native resource and independent instance lifecycle operations, optional Controller trust generation, explicit APT preview/apply and reuse, guided path/probe definitions, local WireGuard selected-document workflow, delegated-client preparation/admission, typed metadata/service document operations, logs/recovery | Unattended host provisioning, other native package-manager integration, all advanced workflows as forms, installed visual/operational acceptance, complete Web settings |
 | Structured CLI / local API | Native owner reads, typed preview/queue and exact record inspect, retained/local native discovery and diagnosis, FRP correlation, protected operator-local WireGuard pairing/adoption, selected deployment preparation and typed single-node remote update, existing local Agent operations, metadata and logical service catalog, owner-local delegated client management | Arbitrary remote local-owner access |
 | HTTPS API / MCP | Optional separate TLS listener, current client credentials and scoped grants, shared typed operations/catalog including scoped logical services and node metadata, revocation and rotation, scoped Recovery metadata | Arbitrary shell/files, archive download or local-owner delegation |
+
+### R1 engine and platform qualification boundary
+
+The following records the demonstrated development scope, not installed
+support for an arbitrary kernel, provider release or host.
+
+| Target | Qualified representative development scope | Still required |
+| --- | --- | --- |
+| Linux amd64 | Exact private artifact, source rebuild, isolated PostgreSQL/SQLite/mTLS process lifecycle | Installed distribution, real service manager and selected OS/accounts; other architectures not asserted |
+| STL native GRE / WireGuard | Actual Linux network namespaces, independent native lifecycle; five-peer keyless GRE TCP/UDP, keyed GRE and WireGuard directed traffic, exact stopped removal | Distinct physical-host / installed operator, resource and performance acceptance |
+| STL IPIP / GRE-FOU | Implementation and prepared native lifecycle fixture | Actual selected IPIP/FOU provider/kernel prerequisite and native mode lifecycle; missing prerequisite is not PASS |
+| Backhaul / FRP | Prior actual representative native TCP/UDP composition, reconnect, migration and independent traffic evidence; independent lifecycle source and synthetic effects | New installed owned-systemd instance lifecycle, selected host/engine compatibility and field acceptance |
+| Native address and route / service composition | Representative shared and independent claims, typed route and service composition, directed repair and scoped cleanup | Physical shared-address/FIB/RPF and representative actual service/performance acceptance |
+
+See the [R1 work item](https://github.com/AChWorks/nodrix/issues/69) for exact
+provider versions, environments, artifacts and retained results. No fixed
+platform/mode allowlist or mandatory dependency is inferred.
 
 The approved product direction and unresolved acceptance remain in
 [PROJECT-SPEC.md](PROJECT-SPEC.md), [ARCHITECTURE.md](ARCHITECTURE.md) and the

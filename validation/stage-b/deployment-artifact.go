@@ -363,7 +363,7 @@ func ownedApplicationCycle(ctx context.Context, store deployment.VersionStore, r
 		}
 		if role == deployment.ControllerRole {
 			pid, e := a.pid(ctx)
-			if e != nil || pid != record.PreviousProcess.PID {
+			if e != nil || record.PreviousProcess == nil || pid != record.PreviousProcess.PID {
 				return result, errors.Join(e, errors.New("incompatible Controller attempt changed the running process"))
 			}
 			result.Actual, e = deployment.Observe(ctx, executable, &pid)

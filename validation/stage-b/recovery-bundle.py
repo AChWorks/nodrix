@@ -384,6 +384,12 @@ def scenario(mode, pg, preview_only=False, schedule_only=False, history_only=Fal
             env["NODRIX_TEST_RECOVERY_MANAGEMENT_DIR"] = str(artifacts)
             if writer_only:
                 env["NODRIX_TEST_RECOVERY_WRITER"] = "1"
+                # Preserve only the explicitly opted-in, independently
+                # verified executable selection for this writer scenario.
+                for key in ("NODRIX_TEST_PRE_LIFECYCLE_BINARY",
+                            "NODRIX_TEST_PRE_LIFECYCLE_SHA256"):
+                    if key in os.environ:
+                        env[key] = os.environ[key]
             env["NODRIX_TEST_RECOVERY_MANAGEMENT_SOURCE_DSN"] = source_dsn
             # Full native socket image and compact native TLS image
             # exercise raw bytes and independently retained head proof.
