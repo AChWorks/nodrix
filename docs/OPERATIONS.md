@@ -3313,16 +3313,14 @@ The extended shape uses command v6 and negotiated
 Controller data-dependent schema 9/10 and Agent journal 16/17
 distinguish unbound/bound retained history. Use compatible readers;
 do not lower persisted schema markers. Legacy structured resources
-retain their previous wire representation. Guided Web/TUI forms, protected
-pairing beyond existing WireGuard workflows are separate operator work. An advertised mode alone is not a
-qualified installed tunnel.
+retain their previous wire representation. Guided Web/TUI forms and operator pairing integration remain separate work. An advertised mode alone is not a qualified installed tunnel.
 
 ### Selected STL native live tuning
 
 The structured command action `stl_tune` changes one endpoint setting
 through STL's native guarded `set-mtu` or `set-tx-queue` transaction.
-It applies to managed plain STL and WireGuard resources when the installed
-provider advertises the corresponding mode and operation. First inspect the
+It applies to managed plain STL, WireGuard and typed IPsec resources when the installed
+provider advertises the corresponding mode and operation. Native installed IPsec tuning still requires acceptance. First inspect the
 exact managed resource with `instance_lifecycle` selection. Build the next
 command using `protocol.STLTuningFromInspection` and a fresh operation ID,
 or the equivalent structured JSON. The command retains the original resource
@@ -3354,3 +3352,63 @@ Commands with tuning and retained queue/WireGuard tuning configuration
 use v7 and negotiated `stl_native_tuning_v1`; retained plain MTU-only
 configuration keeps its v6 shape. Controller schema 11/12 and Agent
 journal 18/19 distinguish unbound/bound retained tuning history.
+
+### Protected native STL IPsec (development boundary)
+
+The structured public link backends are `ipsec-esp` and `ipsec-nat-t`.
+Both use the native provider's concrete IPv4 underlay and matched IPv4
+/31 overlay contract. `link.ipsec.provider_incarnation` is the exact
+committed provider lifetime; it is not an authentication token. No PSK
+is accepted by this public resource or stored in Controller/Agent
+operation history. The native profile uses peer host traffic selectors,
+not arbitrary routed prefixes.
+
+Internal engine pairing helpers reuse the selected verified STL binary,
+native create schema 1/2, private Quick Link v2 handoff and reviewed
+confirmation. Creation uses the native locked staging/publication;
+import passes the same private file descriptor and exact reviewed
+confirmation to STL. Legacy offers without an import confirmation remain
+previewable only, matching STL's own contract. The original private
+handoff belongs to the local operator/provider, not the Controller.
+Creation/import local configuration is separate from IKE initiation.
+A verified XFRM attachment and configured connection are not proof of
+an established SA or peer traffic. The typed IPsec observation reports
+the latter SA observation separately. Connect is explicit, never an
+automatic retry or general remote action.
+
+Native lifecycle, repair, removal and tuning reuse the guarded
+provider operations when supported. Ordinary ensure cannot create a
+protected resource from public fields alone. Native specialized staged
+activation, reconciliation, connect and credential retirement do not
+advertise the same conditional mutation contract in STL v0.1.41.
+Preserve the original handoff and inspect native intent/status before
+explicit provider-local recovery. Do not automatically retire credentials
+on generic removal or invent a new PSK. No new operator CLI or guided
+interface is introduced by this development slice.
+
+Command v8 negotiates `stl_native_protected_v1` plus applicable operation
+features. Controller schema 13/14 and Agent journal 20/21 distinguish
+unbound/bound retained history; older peers defer rather than downgrade
+or overtake protected work. PostgreSQL/SQLite/mTLS and full/compact
+bound recovery are exercised with synthetic native effects. The actual
+release Preview fixture verifies both ESP and NAT-T with canonical
+upstream-generated private offers, changed confirmation rejection and
+legacy preview-only handling. Build the optional fixture generator
+`validation/stage-b/stl-ipsec-preview-fixture.go` in a disposable copy
+of the exact selected upstream source (not its working repository);
+run `TestReleasedSTLIPsecPreview` with
+`NODRIX_TEST_IPSEC_PREVIEW_DIR`, `NODRIX_TEST_STL_BINARY`, and
+`NODRIX_TEST_STL_DIGEST` in the authorized lab with a trusted binary.
+Retire the private generated offer files after the run.
+
+Installed native activation, SA and payload qualification remain open.
+On the selected lab guests, `stl doctor ipsec --json` reports missing
+StrongSwan tooling and native-exclusive unit/configuration/origin.
+Use the provider's documented exact-plan root-terminal PREPARE and
+subsequent doctor checks before creating links. Do not replace the
+existing baseline STL installation or take over unrelated service
+ownership. Then qualify both modes on the two exact guests, including
+protected local pairing, explicit IKE connection, actual bidirectional
+receiver evidence, stop/start, selected tuning, native recovery,
+scoped removal and separate retirement. Provider prerequisites and
+the installed operator path are not yet qualified by the preview test.
