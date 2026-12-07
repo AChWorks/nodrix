@@ -174,7 +174,7 @@ func TestNativeCertificatePlanExactIntent(t *testing.T) {
 				t.Fatal("invalid fixture", err, from.Validate())
 			}
 			generation := "cert-" + protocol.Digest(f.next["tls.crt"])
-			to, err := CertificateGenerationResource(from, generation)
+			to, err := protocol.CertificateGenerationResource(from, generation)
 			if err != nil || !exactCertificateIntent(from, to) {
 				t.Fatal("exact certificate projection failed", err)
 			}
@@ -202,7 +202,7 @@ func TestNativeCertificatePlanExactIntent(t *testing.T) {
 				Source: binding, Target: nextBinding,
 				Snapshot:   nativeSnapshotReplacement{Before: f.plan.Before, After: after, Operation: f.plan.Operation},
 				Selected:   InstanceObservation{State: protocol.InstanceActive, Owned: true, Identity: protocol.Digest([]byte("identity")), Revision: protocol.Digest([]byte("revision"))},
-				Activation: protocol.InstanceActive,
+				Activation: protocol.InstanceActive, PreviousGeneration: "cert-" + protocol.Digest(f.old["tls.crt"]),
 			}
 			p.Snapshot.Before.Marker = before
 			if err := p.ValidateFor(from, to, p.Snapshot.Operation); err != nil {
@@ -227,7 +227,7 @@ func TestNativeCertificatePlanExactIntent(t *testing.T) {
 					t.Fatal("changed preparation accepted")
 				}
 			}
-			other, err := CertificateGenerationResource(from, generation)
+			other, err := protocol.CertificateGenerationResource(from, generation)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -36,7 +36,7 @@ func (c Command) CreatesResource() bool {
 	return c.Action == "ensure" || c.Action == RouteSwitchAction && c.RouteTransition != nil && c.RouteTransition.Mode == "restore"
 }
 func (c Command) UpdatesDesiredResource() bool {
-	return c.CreatesResource() || c.RemovesResource() || c.Action == "adopt" || c.IsInstanceLifecycleMutation()
+	return c.CreatesResource() || c.RemovesResource() || c.Action == "adopt" || c.IsInstanceLifecycleMutation() || c.Action == CertificateApplyAction
 }
 func (c Command) ReadOnlyOperation() bool {
 	return c.Action == "inspect" || c.Action == "measure" || c.Action == RoutePrepareAction

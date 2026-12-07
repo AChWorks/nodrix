@@ -17,18 +17,20 @@ import (
 // Existing legacy-only databases retain V2 or V3. These markers are
 // monotonic within a database incarnation, not software version gates.
 const (
-	journalTyped                  = recovery.AgentJournalTyped
-	journalTypedBound             = recovery.AgentJournalTypedBound
-	journalNativeMigration        = recovery.AgentJournalNativeMigration
-	journalNativeMigrationBound   = recovery.AgentJournalNativeMigrationBound
-	journalVersionedCommands      = recovery.AgentJournalVersionedCommands
-	journalVersionedCommandsBound = recovery.AgentJournalVersionedCommandsBound
-	journalInstanceLifecycle      = recovery.AgentJournalInstanceLifecycle
-	journalInstanceLifecycleBound = recovery.AgentJournalInstanceLifecycleBound
-	journalNativeBackhaul         = recovery.AgentJournalNativeBackhaul
-	journalNativeBackhaulBound    = recovery.AgentJournalNativeBackhaulBound
-	telemetryTyped                = 3
-	telemetryRegistration         = 4
+	journalTyped                       = recovery.AgentJournalTyped
+	journalTypedBound                  = recovery.AgentJournalTypedBound
+	journalNativeMigration             = recovery.AgentJournalNativeMigration
+	journalNativeMigrationBound        = recovery.AgentJournalNativeMigrationBound
+	journalVersionedCommands           = recovery.AgentJournalVersionedCommands
+	journalVersionedCommandsBound      = recovery.AgentJournalVersionedCommandsBound
+	journalInstanceLifecycle           = recovery.AgentJournalInstanceLifecycle
+	journalInstanceLifecycleBound      = recovery.AgentJournalInstanceLifecycleBound
+	journalNativeBackhaul              = recovery.AgentJournalNativeBackhaul
+	journalNativeBackhaulBound         = recovery.AgentJournalNativeBackhaulBound
+	journalCertificateApplication      = recovery.AgentJournalCertificateApplication
+	journalCertificateApplicationBound = recovery.AgentJournalCertificateApplicationBound
+	telemetryTyped                     = 3
+	telemetryRegistration              = 4
 )
 
 func journalSchemaSupported(v int) bool {
@@ -60,7 +62,7 @@ func requireTypedJournal(ctx context.Context, tx *sql.Tx) error {
 		statement = "PRAGMA user_version=4"
 	case 3:
 		statement = "PRAGMA user_version=5"
-	case journalTyped, journalTypedBound, journalNativeMigration, journalNativeMigrationBound, journalVersionedCommands, journalVersionedCommandsBound, journalInstanceLifecycle, journalInstanceLifecycleBound, journalNativeBackhaul, journalNativeBackhaulBound:
+	case journalTyped, journalTypedBound, journalNativeMigration, journalNativeMigrationBound, journalVersionedCommands, journalVersionedCommandsBound, journalInstanceLifecycle, journalInstanceLifecycleBound, journalNativeBackhaul, journalNativeBackhaulBound, journalCertificateApplication, journalCertificateApplicationBound:
 		return nil
 	default:
 		return unsupportedSQLiteSchema("journal.typed_schema", v)
@@ -70,7 +72,7 @@ func requireTypedJournal(ctx context.Context, tx *sql.Tx) error {
 }
 
 func journalSchemaNativeMigration(v int) bool {
-	return v >= journalNativeMigration && v <= journalNativeBackhaulBound
+	return v >= journalNativeMigration && v <= journalCertificateApplicationBound
 }
 
 func requireNativeMigrationJournal(ctx context.Context, tx *sql.Tx) error {
@@ -84,7 +86,7 @@ func requireNativeMigrationJournal(ctx context.Context, tx *sql.Tx) error {
 		statement = "PRAGMA user_version=6"
 	case 3, journalTypedBound:
 		statement = "PRAGMA user_version=7"
-	case journalNativeMigration, journalNativeMigrationBound, journalVersionedCommands, journalVersionedCommandsBound, journalInstanceLifecycle, journalInstanceLifecycleBound, journalNativeBackhaul, journalNativeBackhaulBound:
+	case journalNativeMigration, journalNativeMigrationBound, journalVersionedCommands, journalVersionedCommandsBound, journalInstanceLifecycle, journalInstanceLifecycleBound, journalNativeBackhaul, journalNativeBackhaulBound, journalCertificateApplication, journalCertificateApplicationBound:
 		return nil
 	default:
 		return unsupportedSQLiteSchema("journal.native_migration_schema", v)
@@ -122,7 +124,7 @@ func requireVersionedCommandJournal(ctx context.Context, tx *sql.Tx) error {
 		statement = "PRAGMA user_version=8"
 	case 3, journalTypedBound, journalNativeMigrationBound:
 		statement = "PRAGMA user_version=9"
-	case journalVersionedCommands, journalVersionedCommandsBound, journalInstanceLifecycle, journalInstanceLifecycleBound, journalNativeBackhaul, journalNativeBackhaulBound:
+	case journalVersionedCommands, journalVersionedCommandsBound, journalInstanceLifecycle, journalInstanceLifecycleBound, journalNativeBackhaul, journalNativeBackhaulBound, journalCertificateApplication, journalCertificateApplicationBound:
 		return nil
 	default:
 		return unsupportedSQLiteSchema("journal.command_codec", v)
@@ -155,7 +157,7 @@ func requireNativeBackhaulJournal(ctx context.Context, tx *sql.Tx) error {
 	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
 		return err
 	}
-	if v == journalNativeBackhaul || v == journalNativeBackhaulBound {
+	if v >= journalNativeBackhaul && journalSchemaSupported(v) {
 		return nil
 	}
 	if !journalSchemaSupported(v) {
@@ -167,6 +169,25 @@ func requireNativeBackhaulJournal(ctx context.Context, tx *sql.Tx) error {
 	}
 	_, err := tx.ExecContext(ctx, statement)
 	return sqliteFailure("journal.native_backhaul.activate", err)
+}
+
+func requireCertificateApplicationJournal(ctx context.Context, tx *sql.Tx) error {
+	var v int
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
+		return err
+	}
+	if v >= journalCertificateApplication && journalSchemaSupported(v) {
+		return nil
+	}
+	if !journalSchemaSupported(v) {
+		return unsupportedSQLiteSchema("journal.certificate_application", v)
+	}
+	statement := "PRAGMA user_version=14"
+	if journalSchemaBound(v) {
+		statement = "PRAGMA user_version=15"
+	}
+	_, err := tx.ExecContext(ctx, statement)
+	return sqliteFailure("journal.certificate_application.activate", err)
 }
 
 // Validate only records of the newer effect shape on open/recovery. A
@@ -181,6 +202,9 @@ OR coalesce(json_extract(CAST(command AS TEXT),'$.resource.frp.client.user'),'')
  OR json_type(CAST(command AS TEXT),'$.resource.backhaul.native')='object'
 OR json_type(CAST(command AS TEXT),'$.resource.backhaul.tls')='object'
 OR coalesce(json_extract(CAST(command AS TEXT),'$.resource.backhaul.transport'),'') NOT IN ('','tcp')
+ OR json_type(CAST(command AS TEXT),'$.certificate_application')='object'
+ OR json_type(CAST(command AS TEXT),'$.certificate_recovery')='object'
+ OR json_extract(CAST(command AS TEXT),'$.action')='certificate_apply'
  OR json_type(CAST(command AS TEXT),'$.instance_lifecycle')='object'
  OR json_extract(CAST(command AS TEXT),'$.action') IN ('start','stop','restart','detach'))`)
 	if err != nil {
@@ -194,11 +218,14 @@ OR coalesce(json_extract(CAST(command AS TEXT),'$.resource.backhaul.transport'),
 		if err := rows.Scan(&id, &source, &fp, &raw, &state, &receipt); err != nil {
 			return err
 		}
-		if version < journalVersionedCommands || json.Unmarshal(raw, &c) != nil || (c.Version != protocol.CommandFRPRegistrationVersion && c.Version != protocol.CommandInstanceLifecycleVersion && c.Version != protocol.CommandNativeBackhaulVersion) ||
+		if version < journalVersionedCommands || json.Unmarshal(raw, &c) != nil || (c.Version != protocol.CommandFRPRegistrationVersion && c.Version != protocol.CommandInstanceLifecycleVersion && c.Version != protocol.CommandNativeBackhaulVersion && c.Version != protocol.CommandCertificateApplicationVersion) ||
 			c.Validate() != nil || c.ValidateSource(source) != nil || id != operationKey(source, c.ID) || fp != c.Fingerprint() {
 			return errors.New("invalid retained versioned command or incompatible journal schema")
 		}
-		if c.Version == protocol.CommandNativeBackhaulVersion || c.Version == protocol.CommandInstanceLifecycleVersion {
+		if c.Version == protocol.CommandCertificateApplicationVersion && version < journalCertificateApplication {
+			return errors.New("certificate application requires compatible journal schema")
+		}
+		if c.Version == protocol.CommandNativeBackhaulVersion || c.Version == protocol.CommandInstanceLifecycleVersion || c.Version == protocol.CommandCertificateApplicationVersion {
 			if c.Version == protocol.CommandNativeBackhaulVersion && version < journalNativeBackhaul {
 				return errors.New("native Backhaul command requires its compatible journal schema")
 			}

@@ -152,6 +152,20 @@ func (j *Journal) init(ctx context.Context) error {
 			}
 			continue
 		}
+		if c.CertificateRecovery != nil {
+			if e = validateCertificateRecoveryAttempt(ctx, tx, c); e != nil {
+				return e
+			}
+			state, e := readState(ctx, tx, c.Resource.Key())
+			if e != nil {
+				return e
+			}
+			r := receipt(c, state, "uncertain", "certificate recovery attempt interrupted; reconcile the original pending effect")
+			if e = updateReceipt(ctx, tx, op.source, r); e != nil {
+				return e
+			}
+			continue
+		}
 		if c.Action == "measure" {
 			// An interrupted read-only attempt must not be replayed or
 			// create a pending native mutation/reconcile requirement.
@@ -393,7 +407,11 @@ func insertOperation(ctx context.Context, tx *sql.Tx, c protocol.Command, source
 	if e != nil {
 		return e
 	}
-	if c.Version == protocol.CommandNativeBackhaulVersion {
+	if c.Version == protocol.CommandCertificateApplicationVersion {
+		if e = requireCertificateApplicationJournal(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.Version == protocol.CommandNativeBackhaulVersion {
 		if e = requireNativeBackhaulJournal(ctx, tx); e != nil {
 			return e
 		}
@@ -616,6 +634,9 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		s.Fence++
 		s.Local = true
 		return terminal(ctx, tx, c, source, s, "verified", "local authority admitted; prior remote fence invalid")
+	}
+	if c.Action == protocol.CertificateApplyAction {
+		return j.executeCertificateApplication(ctx, tx, c, source, s, a, authorize)
 	}
 	if c.Action == protocol.EngineMigrateAction {
 		return j.executeNativeMigration(ctx, tx, c, source, s, a, authorize)
@@ -878,7 +899,11 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 func finishResource(ctx context.Context, tx *sql.Tx, c protocol.Command, verified bool) error {
 	key := c.Resource.Key()
 	if verified {
-		raw, e := json.Marshal(c.Resource)
+		v, e := c.VerifiedResource()
+		if e != nil {
+			return e
+		}
+		raw, e := json.Marshal(v)
 		if e != nil {
 			return e
 		}
@@ -919,6 +944,12 @@ func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command,
 	}
 	if old.Resource.Key() != c.Resource.Key() || !sameSpec(mustJSON(old.Resource), c.Resource) {
 		return terminal(ctx, tx, c, source, s, "rejected", "reconcile must reference exact pending desired effect")
+	}
+	if old.Action == protocol.CertificateApplyAction {
+		return j.reconcileCertificateApplication(ctx, tx, c, source, s, old, oldSource, a, authorize)
+	}
+	if c.CertificateRecovery != nil {
+		return terminal(ctx, tx, c, source, s, "rejected", "pending effect is not a certificate application")
 	}
 	if old.Action == protocol.EngineMigrateAction {
 		return j.reconcileNativeMigration(ctx, tx, c, source, s, old, oldSource, authorize)

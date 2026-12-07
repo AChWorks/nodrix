@@ -221,6 +221,31 @@ func ensureRoot(path string) error {
 // old generation. Equivalent existing material is an idempotent success.
 // Keep the previous generation for explicit consumer selection/rollback.
 func Publish(ctx context.Context, root string, cert, key []byte, names []string) (Metadata, error) {
+	return publish(ctx, root, cert, key, names, true)
+}
+
+// PairGeneration returns the same canonical public-chain identity used by
+// the store, after validating the actual key match. It does not publish.
+func PairGeneration(cert, key []byte) (string, error) {
+	chain, err := canonicalChain(cert)
+	if err != nil {
+		return "", err
+	}
+	if _, err = ParsePair(chain, key); err != nil {
+		return "", err
+	}
+	return generationID(chain), nil
+}
+
+// RetainOwnedPair preserves an already admitted consumer's previous pair,
+// including expired material needed to recover or diagnose that consumer.
+// This is not a new issuance or public import path. New selection still
+// uses the ordinary validity/identity qualification.
+func RetainOwnedPair(ctx context.Context, root string, cert, key []byte) (Metadata, error) {
+	return publish(ctx, root, cert, key, nil, false)
+}
+
+func publish(ctx context.Context, root string, cert, key []byte, names []string, qualify bool) (Metadata, error) {
 	cert, err := canonicalChain(cert)
 	if err != nil {
 		return Metadata{}, err
@@ -229,8 +254,10 @@ func Publish(ctx context.Context, root string, cert, key []byte, names []string)
 	if err != nil {
 		return Metadata{}, err
 	}
-	if err = CheckIdentity(pair, names, time.Now()); err != nil {
-		return Metadata{}, err
+	if qualify {
+		if err = CheckIdentity(pair, names, time.Now()); err != nil {
+			return Metadata{}, err
+		}
 	}
 	// Canonicalize key encoding and store only the matched private key.
 	// Avoid copying unrelated text or additional keys into the store.

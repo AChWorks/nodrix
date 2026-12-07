@@ -317,21 +317,23 @@ func dialEndpoint(v string) bool {
 }
 
 type Command struct {
-	WriterGeneration      string                      `json:"writer_generation,omitempty"`
-	Version               int                         `json:"version"`
-	ID                    string                      `json:"id"`
-	Node                  string                      `json:"node"`
-	Epoch                 string                      `json:"epoch"`
-	Fence                 int64                       `json:"fence"`
-	Actor                 string                      `json:"actor"`
-	Action                string                      `json:"action"`
-	Resource              Resource                    `json:"resource"`
-	PreviousProbeRevision string                      `json:"previous_probe_revision,omitempty"`
-	RepairRevision        string                      `json:"repair_revision,omitempty"`
-	Path                  *PathTask                   `json:"path_workload,omitempty"`
-	RouteTransition       *RouteTransition            `json:"route_transition,omitempty"`
-	EngineMigration       *EngineMigration            `json:"engine_migration,omitempty"`
-	InstanceLifecycle     *InstanceLifecycleSelection `json:"instance_lifecycle,omitempty"`
+	WriterGeneration       string                      `json:"writer_generation,omitempty"`
+	Version                int                         `json:"version"`
+	ID                     string                      `json:"id"`
+	Node                   string                      `json:"node"`
+	Epoch                  string                      `json:"epoch"`
+	Fence                  int64                       `json:"fence"`
+	Actor                  string                      `json:"actor"`
+	Action                 string                      `json:"action"`
+	Resource               Resource                    `json:"resource"`
+	PreviousProbeRevision  string                      `json:"previous_probe_revision,omitempty"`
+	RepairRevision         string                      `json:"repair_revision,omitempty"`
+	Path                   *PathTask                   `json:"path_workload,omitempty"`
+	RouteTransition        *RouteTransition            `json:"route_transition,omitempty"`
+	EngineMigration        *EngineMigration            `json:"engine_migration,omitempty"`
+	InstanceLifecycle      *InstanceLifecycleSelection `json:"instance_lifecycle,omitempty"`
+	CertificateApplication *CertificateApplication     `json:"certificate_application,omitempty"`
+	CertificateRecovery    *CertificateRecovery        `json:"certificate_recovery,omitempty"`
 }
 
 // Distinct wire actions prevent a direct-only Controller from stripping
@@ -348,7 +350,7 @@ func (c Command) Validate() error {
 		return errors.New("invalid operation envelope")
 	}
 	if c.IsPathWorkload() {
-		if c.Path == nil || c.Path.Validate() != nil || c.Action != c.Path.Action() || c.ID != c.Path.OperationID() || c.Node != c.Path.Endpoint().Node || c.Fence != 0 || c.Resource != (Resource{}) || c.PreviousProbeRevision != "" || c.RepairRevision != "" || c.RouteTransition != nil || c.EngineMigration != nil || c.InstanceLifecycle != nil {
+		if c.Path == nil || c.Path.Validate() != nil || c.Action != c.Path.Action() || c.ID != c.Path.OperationID() || c.Node != c.Path.Endpoint().Node || c.Fence != 0 || c.Resource != (Resource{}) || c.PreviousProbeRevision != "" || c.RepairRevision != "" || c.RouteTransition != nil || c.EngineMigration != nil || c.InstanceLifecycle != nil || c.CertificateApplication != nil || c.CertificateRecovery != nil {
 			return errors.New("invalid exact coordinated measurement command")
 		}
 		for _, d := range c.Path.Endpoint().Dependencies {
@@ -362,9 +364,12 @@ func (c Command) Validate() error {
 		return errors.New("path workload requires its typed action")
 	}
 	switch c.Action {
-	case "ensure", "adopt", "inspect", "remove", "takeover", "release", "reconcile", "measure", "repair", "start", "stop", "restart", "detach", RoutePrepareAction, RouteSwitchAction, EngineMigrateAction:
+	case "ensure", "adopt", "inspect", "remove", "takeover", "release", "reconcile", "measure", "repair", "start", "stop", "restart", "detach", RoutePrepareAction, RouteSwitchAction, EngineMigrateAction, CertificateApplyAction:
 	default:
 		return errors.New("unknown typed operation")
+	}
+	if err := c.validateCertificateApplication(); err != nil {
+		return err
 	}
 	if err := c.validateInstanceLifecycle(); err != nil {
 		return err
@@ -435,29 +440,30 @@ func (c Command) Scope() string {
 func (c Command) Fingerprint() string { b, _ := json.Marshal(c); return Digest(b) }
 
 type Receipt struct {
-	Version                int                    `json:"version"`
-	ID                     string                 `json:"id"`
-	Node                   string                 `json:"node"`
-	Epoch                  string                 `json:"epoch"`
-	Fence                  int64                  `json:"fence"`
-	CurrentFence           int64                  `json:"current_fence"`
-	LocalAuthority         bool                   `json:"local_authority"`
-	Fingerprint            string                 `json:"fingerprint"`
-	Actor                  string                 `json:"actor"`
-	Resource               string                 `json:"resource"`
-	State                  string                 `json:"state"`
-	Detail                 string                 `json:"detail"`
-	Observed               string                 `json:"observed,omitempty"`
-	DesiredLifecycle       string                 `json:"desired_lifecycle,omitempty"`
-	NativeLifecycle        string                 `json:"native_lifecycle,omitempty"`
-	LifecycleRevision      string                 `json:"lifecycle_revision,omitempty"`
-	NativeInstanceIdentity string                 `json:"native_instance_identity,omitempty"`
-	NativeInstanceRevision string                 `json:"native_instance_revision,omitempty"`
-	ProbeRevision          string                 `json:"probe_revision,omitempty"`
-	ProbeResult            *ProbeAttempt          `json:"probe_result,omitempty"`
-	LinkDiagnosis          *LinkDiagnosisAttempt  `json:"link_diagnosis,omitempty"`
-	PathResult             *PathAttempt           `json:"path_result,omitempty"`
-	RouteTransition        *RouteTransitionResult `json:"route_transition,omitempty"`
+	Version                       int                    `json:"version"`
+	ID                            string                 `json:"id"`
+	Node                          string                 `json:"node"`
+	Epoch                         string                 `json:"epoch"`
+	Fence                         int64                  `json:"fence"`
+	CurrentFence                  int64                  `json:"current_fence"`
+	LocalAuthority                bool                   `json:"local_authority"`
+	Fingerprint                   string                 `json:"fingerprint"`
+	Actor                         string                 `json:"actor"`
+	Resource                      string                 `json:"resource"`
+	State                         string                 `json:"state"`
+	Detail                        string                 `json:"detail"`
+	Observed                      string                 `json:"observed,omitempty"`
+	DesiredLifecycle              string                 `json:"desired_lifecycle,omitempty"`
+	NativeLifecycle               string                 `json:"native_lifecycle,omitempty"`
+	LifecycleRevision             string                 `json:"lifecycle_revision,omitempty"`
+	NativeInstanceIdentity        string                 `json:"native_instance_identity,omitempty"`
+	NativeInstanceRevision        string                 `json:"native_instance_revision,omitempty"`
+	PreviousCertificateGeneration string                 `json:"previous_certificate_generation,omitempty"`
+	ProbeRevision                 string                 `json:"probe_revision,omitempty"`
+	ProbeResult                   *ProbeAttempt          `json:"probe_result,omitempty"`
+	LinkDiagnosis                 *LinkDiagnosisAttempt  `json:"link_diagnosis,omitempty"`
+	PathResult                    *PathAttempt           `json:"path_result,omitempty"`
+	RouteTransition               *RouteTransitionResult `json:"route_transition,omitempty"`
 }
 
 func NewReceipt(c Command, state, detail string) Receipt {
@@ -528,6 +534,9 @@ func (r Receipt) ValidateFor(c Command, source string) error {
 		return errors.New("receipt identity mismatch")
 	}
 	if e := c.ValidateSource(source); e != nil {
+		return e
+	}
+	if e := r.validateCertificateApplication(c); e != nil {
 		return e
 	}
 	if e := r.validateInstanceLifecycle(c); e != nil {
@@ -610,7 +619,7 @@ func (r Receipt) ValidateFor(c Command, source string) error {
 		if c.RouteTransition == nil || (c.RemovesResource() && r.Observed != "absent") || (!c.RemovesResource() && r.Observed != "present") {
 			return errors.New("verified transition requires exact local effect readback")
 		}
-	case "repair", EngineMigrateAction:
+	case "repair", EngineMigrateAction, CertificateApplyAction:
 		if r.Observed != "present" {
 			return errors.New("verified native effect requires exact present observation")
 		}

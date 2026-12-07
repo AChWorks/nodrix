@@ -81,9 +81,14 @@ func (s *Store) AdmitWriterHandover(ctx context.Context, h recovery.WriterHandov
 	// the source Controller snapshot. Activate the compatible marker in
 	// the same transaction as history/authority import, before eligibility.
 	// A failed admission rolls back the marker and history together.
-	nativeBackhaulHistory := journalVersion == recovery.AgentJournalNativeBackhaulBound
+	certificateHistory := journalVersion == recovery.AgentJournalCertificateApplicationBound
+	nativeBackhaulHistory := journalVersion >= recovery.AgentJournalNativeBackhaulBound
 	lifecycleHistory := journalVersion >= recovery.AgentJournalInstanceLifecycleBound
-	if nativeBackhaulHistory {
+	if certificateHistory {
+		if err := s.requireCertificateApplicationSchema(ctx, tx); err != nil {
+			return out, err
+		}
+	} else if nativeBackhaulHistory {
 		if err := s.requireNativeBackhaulSchema(ctx, tx); err != nil {
 			return out, err
 		}
@@ -185,6 +190,9 @@ func (s *Store) AdmitWriterHandover(ctx context.Context, h recovery.WriterHandov
 	}
 	if nativeBackhaulHistory {
 		s.nativeBackhaulSchema.Store(true)
+	}
+	if certificateHistory {
+		s.certificateApplicationSchema.Store(true)
 	}
 	out.State, out.Enrolled = "admitted", enrolled
 	return out, nil

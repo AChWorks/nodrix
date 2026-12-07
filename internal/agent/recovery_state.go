@@ -391,7 +391,7 @@ func validateOfflineJournal(ctx context.Context, tx *sql.Tx, version int, node, 
 	}
 	mutations := 0
 	for _, op := range ops {
-		if op.command.Action != "measure" && !op.command.IsPathWorkload() {
+		if op.command.Action != "measure" && !op.command.IsPathWorkload() && op.command.CertificateRecovery == nil {
 			mutations++
 		}
 	}
@@ -406,6 +406,16 @@ func validateOfflineJournal(ctx context.Context, tx *sql.Tx, version int, node, 
 			}
 			if op.command.Validate() != nil || op.source != "remote" || op.command.Node != node || op.command.Epoch != epoch || refs != 0 {
 				return diagnostic.Known("agent.recovery.pending_workload", "validation", errors.New("inconsistent saved workload admission"))
+			}
+			continue
+		}
+		if op.command.CertificateRecovery != nil {
+			if err := validateCertificateRecoveryAttempt(ctx, tx, op.command); err != nil {
+				return err
+			}
+			state, err := readState(ctx, tx, op.command.Resource.Key())
+			if err != nil || op.command.ValidateSource(op.source) != nil || op.command.Node != node || op.command.Epoch != epoch || state.Pending.String == op.id {
+				return errors.New("inconsistent saved certificate recovery attempt")
 			}
 			continue
 		}

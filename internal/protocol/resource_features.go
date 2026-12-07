@@ -10,7 +10,7 @@ const ResourceFeatureGREFou = "stl_gre_fou"
 // The codec features are independent of installed adapter readiness or
 // authorization. Advertise only understood shapes; echo the intersection.
 func ResourceFeatures() []string {
-	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle, ResourceFeatureBackhaulTransports}
+	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle, ResourceFeatureBackhaulTransports, ResourceFeatureCertificateApplication}
 }
 
 func SharedResourceFeatures(peer []string) []string {
@@ -51,6 +51,9 @@ func STLResourceFeature(backend string) string {
 }
 
 func (c Command) RequiredResourceFeature() string {
+	if c.Action == CertificateApplyAction || c.CertificateApplication != nil || c.CertificateRecovery != nil {
+		return ResourceFeatureCertificateApplication
+	}
 	if c.InstanceLifecycle != nil || c.IsInstanceLifecycleMutation() {
 		return ResourceFeatureInstanceLifecycle
 	}
@@ -71,6 +74,9 @@ const CommandFRPRegistrationVersion = 2
 const CommandNativeBackhaulVersion = 4
 
 func (c Command) WireVersion() int {
+	if c.Action == CertificateApplyAction || c.CertificateApplication != nil || c.CertificateRecovery != nil {
+		return CommandCertificateApplicationVersion
+	}
 	if c.Resource.Backhaul != nil && c.Resource.Backhaul.UsesNativeConfig() {
 		return CommandNativeBackhaulVersion
 	}

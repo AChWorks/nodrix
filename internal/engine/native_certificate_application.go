@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
 	"time"
 
@@ -13,66 +14,8 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
-// CertificateGenerationResource derives the exact new public native intent.
-// It never changes endpoints, role, credentials, trust policy, claims or
-// other provider options. Both native consumers use their existing paths
-// for an already provisioned certificate/key pair.
-func CertificateGenerationResource(v protocol.Resource, generation string) (protocol.Resource, error) {
-	if v.Validate() != nil || !certificates.GenerationID(generation) {
-		return protocol.Resource{}, errors.New("valid native resource and exact shared certificate generation required")
-	}
-	switch v.Engine {
-	case "backhaul":
-		if v.Backhaul.TLS == nil {
-			return protocol.Resource{}, errors.New("selected Backhaul instance has no existing TLS material pair")
-		}
-		b := *v.Backhaul
-		t := *b.TLS
-		t.Certificate, t.Key = generation, generation
-		b.TLS, v.Backhaul = &t, &b
-	case "frp":
-		f := *v.FRP
-		if f.Server != nil {
-			s := *f.Server
-			if s.TLS.Certificate == "" || s.TLS.Key == "" {
-				return protocol.Resource{}, errors.New("selected FRP instance has no existing TLS material pair")
-			}
-			s.TLS.Certificate, s.TLS.Key = generation, generation
-			f.Server = &s
-		} else {
-			c := *f.Client
-			if c.TLS.Certificate == "" || c.TLS.Key == "" {
-				return protocol.Resource{}, errors.New("selected FRP instance has no existing TLS material pair")
-			}
-			c.TLS.Certificate, c.TLS.Key = generation, generation
-			f.Client = &c
-		}
-		v.FRP = &f
-	default:
-		return protocol.Resource{}, errors.New("selected native adapter has no qualified TLS material replacement")
-	}
-	return v, v.Validate()
-}
-
-func certificateGeneration(v protocol.Resource) string {
-	switch v.Engine {
-	case "backhaul":
-		if v.Backhaul != nil && v.Backhaul.TLS != nil && v.Backhaul.TLS.Certificate == v.Backhaul.TLS.Key {
-			return v.Backhaul.TLS.Certificate
-		}
-	case "frp":
-		if v.FRP != nil && v.FRP.Server != nil && v.FRP.Server.TLS.Certificate == v.FRP.Server.TLS.Key {
-			return v.FRP.Server.TLS.Certificate
-		}
-		if v.FRP != nil && v.FRP.Client != nil && v.FRP.Client.TLS.Certificate == v.FRP.Client.TLS.Key {
-			return v.FRP.Client.TLS.Certificate
-		}
-	}
-	return ""
-}
-
 func exactCertificateIntent(from, to protocol.Resource) bool {
-	expected, err := CertificateGenerationResource(from, certificateGeneration(to))
+	expected, err := protocol.CertificateGenerationResource(from, protocol.CertificateGeneration(to))
 	if err != nil {
 		return false
 	}
@@ -88,15 +31,16 @@ func exactCertificateIntent(from, to protocol.Resource) bool {
 // native marker digests, activation selection and operation identity bind
 // all effects. The inactive snapshot is retained for explicit rollback.
 type NativeCertificatePlan struct {
-	Source, Target NativeVersionBinding
-	Snapshot       nativeSnapshotReplacement
-	Selected       InstanceObservation
-	Activation     string
+	Source, Target     NativeVersionBinding
+	Snapshot           nativeSnapshotReplacement
+	Selected           InstanceObservation
+	Activation         string
+	PreviousGeneration string
 }
 
 func (p NativeCertificatePlan) ValidateFor(from, to protocol.Resource, operation string) error {
 	if !exactCertificateIntent(from, to) || p.Source.ValidateFor(from) != nil || p.Target.ValidateFor(to) != nil ||
-		!protocol.ValidDigest(operation) || p.Snapshot.Operation != operation || p.Snapshot.Before.Ino == 0 ||
+		!protocol.ValidDigest(operation) || p.Snapshot.Operation != operation || p.Snapshot.Before.Ino == 0 || (p.PreviousGeneration != "" && !certificates.GenerationID(p.PreviousGeneration)) ||
 		!p.Selected.Owned || !protocol.ValidDigest(p.Selected.Identity) || !protocol.ValidDigest(p.Selected.Revision) ||
 		(p.Selected.State != protocol.InstanceActive && p.Selected.State != protocol.InstanceStopped && p.Selected.State != protocol.InstanceDrifted) ||
 		(p.Activation != protocol.InstanceActive && p.Activation != protocol.InstanceStopped) {
@@ -113,7 +57,7 @@ func (p NativeCertificatePlan) ValidateFor(from, to protocol.Resource, operation
 	if !source.matches(old) || !target.matches(next) || old.Config != next.Config ||
 		len(old.Materials) != len(next.Materials) || !protocol.ValidDigest(old.Materials["tls.crt"]) ||
 		!protocol.ValidDigest(old.Materials["tls.key"]) || !protocol.ValidDigest(next.Materials["tls.key"]) ||
-		"cert-"+next.Materials["tls.crt"] != certificateGeneration(to) {
+		"cert-"+next.Materials["tls.crt"] != protocol.CertificateGeneration(to) {
 		return errors.New("prepared certificate application differs from exact native material")
 	}
 	for name, digest := range old.Materials {
@@ -132,6 +76,7 @@ type NativeCertificateAdapter interface {
 	PrepareCertificateApplication(context.Context, protocol.Resource, protocol.Resource, InstanceObservation, string, string) (NativeCertificatePlan, error)
 	ApplyCertificateApplication(context.Context, protocol.Resource, protocol.Resource, NativeCertificatePlan, bool, bool) error
 	ObserveCertificateApplication(context.Context, protocol.Resource, protocol.Resource, NativeCertificatePlan) (bool, InstanceObservation, error)
+	FinalizeCertificateApplication(context.Context, protocol.Resource, protocol.Resource, NativeCertificatePlan, bool) (InstanceObservation, error)
 }
 
 type certificateEndpoints interface {
@@ -148,6 +93,7 @@ type nativeCertificateApplication struct {
 	observeSource, observeTarget func(context.Context) (InstanceObservation, error)
 	startSource, startTarget     func(context.Context) error
 	loadTarget                   func() (map[string][]byte, error)
+	store                        string
 }
 
 func selectedCertificateMaterial(store, generation string, uid uint32) (map[string][]byte, error) {
@@ -189,13 +135,13 @@ func certificateApplication(a certificateEndpoints, from, to protocol.Resource, 
 		return app, err
 	}
 	return nativeCertificateApplication{
-		source: source, target: target, plan: p,
+		source: source, target: target, plan: p, store: store,
 		observeSource: func(ctx context.Context) (InstanceObservation, error) { return a.ObserveInstance(ctx, from) },
 		observeTarget: func(ctx context.Context) (InstanceObservation, error) { return a.ObserveInstance(ctx, to) },
 		startSource:   func(ctx context.Context) error { return a.Repair(ctx, from) },
 		startTarget:   func(ctx context.Context) error { return a.Repair(ctx, to) },
 		loadTarget: func() (map[string][]byte, error) {
-			return selectedCertificateMaterial(store, certificateGeneration(to), 0)
+			return selectedCertificateMaterial(store, protocol.CertificateGeneration(to), 0)
 		},
 	}, nil
 }
@@ -229,7 +175,7 @@ func prepareCertificateApplication(a certificateEndpoints, ctx context.Context, 
 	if err != nil {
 		return p, err
 	}
-	material, err := selectedCertificateMaterial(store, certificateGeneration(to), 0)
+	material, err := selectedCertificateMaterial(store, protocol.CertificateGeneration(to), 0)
 	if err != nil {
 		return p, err
 	}
@@ -249,7 +195,17 @@ func prepareCertificateApplication(a certificateEndpoints, ctx context.Context, 
 	if err != nil {
 		return p, err
 	}
-	p = NativeCertificatePlan{Source: source.binding(), Target: target.binding(), Snapshot: snapshot, Selected: selected, Activation: activation}
+	prior, err := readSnapshotPair(source.dir, snapshot.Before.Marker, 0, source.layout)
+	if err != nil {
+		return p, err
+	}
+	defer clearMaterial(prior)
+	// A legacy native configuration may own a malformed TLS pair.
+	// It must be repairable by a valid selected generation. Retain its
+	// exact bytes until the effect is resolved, but never publish an
+	// invalid pair as a valid rollback generation.
+	generation, _ := certificates.PairGeneration(prior["tls.crt"], prior["tls.key"])
+	p = NativeCertificatePlan{Source: source.binding(), Target: target.binding(), Snapshot: snapshot, Selected: selected, Activation: activation, PreviousGeneration: generation}
 	if err = p.ValidateFor(from, to, operation); err != nil {
 		return NativeCertificatePlan{}, err
 	}
@@ -409,4 +365,150 @@ func (b Backhaul) ObserveCertificateApplication(ctx context.Context, from, to pr
 }
 func (b FRP) ObserveCertificateApplication(ctx context.Context, from, to protocol.Resource, p NativeCertificatePlan) (bool, InstanceObservation, error) {
 	return observeCertificateApplication(b, ctx, from, to, p)
+}
+
+// Read only the exact protected pair bound by the prepared snapshot. The
+// canonical archive may normalize PEM encoding; it never changes the
+// active original bytes or the consumer's trust settings.
+func readSnapshotPair(dir string, m nativeInstanceMarker, uid uint32, layout nativeFileLayout) (map[string][]byte, error) {
+	out := map[string][]byte{}
+	for _, name := range []string{"tls.crt", "tls.key"} {
+		raw, err := readNativeOwnedFile(filepath.Join(dir, name), false, uid, layout.Group)
+		if err != nil || protocol.Digest(raw) != m.Materials[name] {
+			clear(raw)
+			clearMaterial(out)
+			return nil, errors.Join(ErrForeign, err)
+		}
+		out[name] = raw
+	}
+	return out, nil
+}
+
+// Called only after a durable journal outcome has selected the exact
+// visible snapshot and activation. Retire the inactive full snapshot
+// using the ordinary scoped, resumable removal proof, never a recursive
+// removal or deletion of any common generation. A crash after removal
+// is reconciled by the same durable outcome and exact active readback.
+func (a nativeCertificateApplication) finalize(ctx context.Context, target bool) (InstanceObservation, error) {
+	var empty InstanceObservation
+	p := a.plan.Snapshot
+	dir, slot := a.source.dir, p.slot(a.source.dir)
+	uid := uint32(a.ownerUID)
+	layout := a.source.layout
+	if err := checkNoNativeRemoval(dir, uid); err != nil {
+		return empty, err
+	}
+	active, inactive := p.Before.Marker, p.After
+	observe := a.observeSource
+	if target {
+		active, inactive = p.After, p.Before.Marker
+		observe = a.observeTarget
+	}
+	checkActive := func() error {
+		if target {
+			return checkReplacementMarker(dir, active, uid, layout)
+		}
+		return checkNativeFiles(dir, p.Before, uid, layout, true)
+	}
+	if err := checkActive(); err != nil {
+		return empty, err
+	}
+	o, err := observe(ctx)
+	if err != nil || !o.Owned || (o.State != a.plan.Activation && (target || o != a.plan.Selected)) || !protocol.ValidDigest(o.Identity) || !protocol.ValidDigest(o.Revision) {
+		return empty, errors.Join(ErrForeign, err)
+	}
+	id := nativeInstanceIdentity{Resource: inactive.Resource, Spec: inactive.Spec, Binary: inactive.Binary, Unit: inactive.Unit}
+	proof, err := readNativeRemoval(id, slot, uid, layout)
+	if err != nil {
+		return empty, err
+	}
+	if proof != nil && (!reflect.DeepEqual(proof.Marker, inactive) || target && (proof.Dev != p.Before.Dev || proof.Ino != p.Before.Ino)) {
+		return empty, ErrForeign
+	}
+	_, statErr := os.Lstat(slot)
+	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		return empty, statErr
+	}
+	// If the source remains selected, its exact original material is
+	// still retained at the active instance; no archive dependency is
+	// needed to reject a missing-generation/no-effect attempt.
+	if target {
+		// Preserve the original pair independently before removing its
+		// full snapshot. A partial retirement is recoverable using the
+		// already durable generation, including an expired old pair.
+		if proof == nil && statErr == nil {
+			if err = checkNativeFiles(slot, p.Before, uid, layout, true); err != nil {
+				return empty, err
+			}
+			material, e := readSnapshotPair(slot, p.Before.Marker, uid, layout)
+			if e != nil {
+				return empty, e
+			}
+			defer clearMaterial(material)
+			generation, e := certificates.PairGeneration(material["tls.crt"], material["tls.key"])
+			if generation != a.plan.PreviousGeneration || (e != nil) != (a.plan.PreviousGeneration == "") {
+				return empty, errors.Join(ErrForeign, e)
+			}
+			if generation != "" {
+				meta, e := certificates.RetainOwnedPair(ctx, a.store, material["tls.crt"], material["tls.key"])
+				if e != nil || meta.Generation != generation {
+					return empty, errors.Join(ErrForeign, e)
+				}
+			}
+		}
+		if a.plan.PreviousGeneration != "" {
+			_, key, _, e := certificates.Load(a.store, a.plan.PreviousGeneration, uid)
+			clear(key)
+			if e != nil {
+				return empty, e
+			}
+		}
+	} else if proof == nil && statErr == nil {
+		if err = checkReplacementMarker(slot, inactive, uid, layout); err != nil {
+			return empty, err
+		}
+	}
+	if proof == nil && statErr == nil {
+		raw, err := json.Marshal(inactive)
+		if err != nil {
+			return empty, err
+		}
+		if err = beginNativeRemoval(slot, raw, uid, layout); err != nil {
+			return empty, err
+		}
+		proof, err = readNativeRemoval(id, slot, uid, layout)
+		if err != nil || proof == nil || !reflect.DeepEqual(proof.Marker, inactive) || target && (proof.Dev != p.Before.Dev || proof.Ino != p.Before.Ino) {
+			return empty, errors.Join(ErrForeign, err)
+		}
+	}
+	if proof != nil {
+		if err = finishNativeRemoval(id, slot, uid, layout, os.Remove, syncDir); err != nil {
+			return empty, err
+		}
+	}
+	if err = confirmNativeAbsence(slot, uid, syncDir); err != nil {
+		return empty, err
+	}
+	if err = checkActive(); err != nil {
+		return empty, err
+	}
+	again, err := observe(ctx)
+	if err != nil || again != o {
+		return empty, errors.Join(ErrForeign, err)
+	}
+	return again, nil
+}
+
+func finalizeCertificateApplication(a certificateEndpoints, ctx context.Context, from, to protocol.Resource, p NativeCertificatePlan, target bool) (InstanceObservation, error) {
+	app, err := certificateApplication(a, from, to, p)
+	if err != nil {
+		return InstanceObservation{}, err
+	}
+	return app.finalize(ctx, target)
+}
+func (b Backhaul) FinalizeCertificateApplication(ctx context.Context, from, to protocol.Resource, p NativeCertificatePlan, target bool) (InstanceObservation, error) {
+	return finalizeCertificateApplication(b, ctx, from, to, p, target)
+}
+func (b FRP) FinalizeCertificateApplication(ctx context.Context, from, to protocol.Resource, p NativeCertificatePlan, target bool) (InstanceObservation, error) {
+	return finalizeCertificateApplication(b, ctx, from, to, p, target)
 }
