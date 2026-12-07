@@ -1,11 +1,69 @@
 package engine
 
 import (
+	"context"
+	"errors"
+	"net"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
+
+// Exercise the actual host bind boundary, not a simulated inventory.
+// Backhaul's native UDP mode consumes both TCP control and UDP tunnel
+// claims at the selected endpoint. FRP reuses the same point probe.
+func TestManagerExclusiveBindConflictAndRecovery(t *testing.T) {
+	ctx := context.Background()
+	for _, network := range []string{"tcp", "udp"} {
+		t.Run(network, func(t *testing.T) {
+			var endpoint string
+			var closeSocket func() error
+			if network == "tcp" {
+				s, err := net.Listen("tcp4", "127.0.0.1:0")
+				if err != nil {
+					t.Fatal(err)
+				}
+				endpoint, closeSocket = s.Addr().String(), s.Close
+			} else {
+				s, err := net.ListenPacket("udp4", "127.0.0.1:0")
+				if err != nil {
+					t.Fatal(err)
+				}
+				endpoint, closeSocket = s.LocalAddr().String(), s.Close
+			}
+			t.Cleanup(func() { _ = closeSocket() })
+			v := protocol.Resource{Engine: "backhaul", Instance: "bind-fixture", Backhaul: &protocol.Backhaul{
+				Role: "server", Transport: network, Tunnel: endpoint,
+				Credential: "fixture", Native: &protocol.BackhaulNativeConfig{},
+			}}
+			if err := v.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			if err := probeExclusiveBind(ctx, network, endpoint); !errors.Is(err, syscall.EADDRINUSE) {
+				t.Fatalf("point conflict not preserved: %v", err)
+			}
+			if err := (Backhaul{}).preflight(ctx, v); !errors.Is(err, syscall.EADDRINUSE) {
+				t.Fatalf("manager conflict not preserved: %v", err)
+			}
+			if err := closeSocket(); err != nil {
+				t.Fatal(err)
+			}
+			if err := probeExclusiveBind(ctx, network, endpoint); err != nil {
+				t.Fatalf("point retry after release: %v", err)
+			}
+			if err := (Backhaul{}).preflight(ctx, v); err != nil {
+				t.Fatalf("manager retry after release: %v", err)
+			}
+			canceled, cancel := context.WithCancel(ctx)
+			cancel()
+			if err := (Backhaul{}).preflight(canceled, v); !errors.Is(err, context.Canceled) {
+				t.Fatalf("canceled preflight must not continue binding: %v", err)
+			}
+		})
+	}
+}
 
 func TestBackhaulCanonicalBindClaims(t *testing.T) {
 	for _, s := range []string{":9000", "0.0.0.0:9000", "[::]:9000"} {

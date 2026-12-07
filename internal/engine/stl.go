@@ -198,7 +198,9 @@ func nativeLinkObservation(status stlResult, k *kernelLink, v protocol.Resource,
 		d := k.Info.Data
 		exact = k.Info.Kind == backend && d.Local == l.UnderlayLocal && d.Remote == l.UnderlayPeer
 		if encapsulation == "fou" {
-			exact = exact && exactUDPEncapsulation(d.Encap, encapsulation, l.UDPPort) && passiveNativeLink(status, *k, digest) != nil
+			// The selected kernel alias and public configuration establish
+			// ownership; passive telemetry is correlated separately below.
+			exact = exact && exactUDPEncapsulation(d.Encap, encapsulation, l.UDPPort)
 		} else {
 			exact = exact && encapsulation == "native" && d.Encap == nil
 		}

@@ -1599,9 +1599,11 @@ guarantee remote registration or exclude unmanaged native clients. Client
 server-side reservation. Observed server sockets identify that process's
 local listeners, not a named remote proxy, authenticated remote peer or
 verified application path. `proxy_bind` inherits the control address when
-omitted. Source binding is optional. Client login failure defaults to native
-retry (`login_fail_exit:false`); it can be explicitly changed. TLS
-configuration is explicit; TLS without an appropriate trusted CA or system
+omitted. Source binding is optional. For an omitted client login-failure
+selection, NODRIX currently renders retry (`login_fail_exit:false`),
+distinct from the FRP v0.71.1 native omission default (exit on login
+failure). Explicit true/false choices are preserved. TLS configuration is
+explicit; TLS without an appropriate trusted CA or system
 trust does not establish the selected remote identity. No new proxy admission
 service or mandatory range policy is introduced.
 
@@ -3315,8 +3317,11 @@ The adapter discovers the actual provider Ensure schema (1, 2, or 7),
 uses the provider's conditional saved-revision boundary, and consumes
 the correlated native status. Do not duplicate provider protocol or
 kernel configuration validation; effective MTU and counter observations
-are optional diagnostic evidence. Actual NODRIX route effects still
-require the selected attachment and dependent-route checks.
+are optional diagnostic evidence. Historical providers lacking saved
+intent retain the alias-selected kernel/public configuration match;
+optional telemetry correlation is not an ownership prerequisite. Actual
+NODRIX route effects still require the selected attachment and
+dependent-route checks.
 
 The extended shape uses command v6 and negotiated
 `stl_native_plain_v1` (plus any applicable lifecycle feature).

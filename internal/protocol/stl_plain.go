@@ -84,9 +84,11 @@ func (l Link) validateNativeTuning() error {
 	return nil
 }
 
-// EffectiveUDPPort mirrors the published native IPIP Link-ID derivation
-// for conflict claims only. Readback also checks STL's planned port; it
-// never creates a receiver independently of the selected native provider.
+// EffectiveUDPPort projects the frozen native IPIP Link-ID derivation
+// solely for manager pre-effect conflict claims. The current provider
+// exposes the planned port after commit, not a generic fresh-link plan.
+// Prefer a supported native pre-create claim contract when available;
+// this does not validate or create native receivers.
 func (l Link) EffectiveUDPPort(id string) uint16 {
 	backend, encap := l.STLNativeMode()
 	if encap != "fou" && encap != "gue" {

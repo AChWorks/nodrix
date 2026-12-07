@@ -345,12 +345,16 @@ func (b Backhaul) Claims(v protocol.Resource) []string {
 	return out
 }
 
-func (b Backhaul) preflight(v protocol.Resource) error {
-	// The exact local bind check is not a peer/payload prerequisite.
-	// Check ranges sequentially: preflight itself must not exhaust file
-	// descriptors by holding every port in a large native range at once.
+func (b Backhaul) preflight(ctx context.Context, v protocol.Resource) error {
+	// Check only selected local claims, never peer/payload health.
+	// Walk ranges sequentially and honor the operation cancellation:
+	// do not hold every socket or impose an artificial range limit.
 	for _, bind := range v.Backhaul.Bindings() {
 		a, err := protocol.ParseBindEndpoint(bind.Endpoint)
+		if err != nil {
+			return err
+		}
+		host, _, err := net.SplitHostPort(bind.Endpoint)
 		if err != nil {
 			return err
 		}
@@ -359,21 +363,10 @@ func (b Backhaul) preflight(v protocol.Resource) error {
 			end = a.Port()
 		}
 		for port := int(a.Port()); port <= int(end); port++ {
-			host, _, err := net.SplitHostPort(bind.Endpoint)
-			if err != nil {
-				return err
-			}
 			endpoint := net.JoinHostPort(host, strconv.Itoa(port))
-			var socket interface{ Close() error }
-			if bind.Network == "tcp" {
-				socket, err = net.Listen("tcp", endpoint)
-			} else {
-				socket, err = net.ListenPacket("udp", endpoint)
-			}
-			if err != nil {
+			if err := probeExclusiveBind(ctx, bind.Network, endpoint); err != nil {
 				return fmt.Errorf("required %s bind unavailable: %w", bind.Network, err)
 			}
-			_ = socket.Close()
 		}
 	}
 	return nil
@@ -414,7 +407,7 @@ func (b Backhaul) Ensure(ctx context.Context, v protocol.Resource) error {
 			return NoEffect(ErrForeign)
 		}
 	} else {
-		if e = b.preflight(v); e != nil {
+		if e = b.preflight(ctx, v); e != nil {
 			return NoEffect(e)
 		}
 		if e = b.publish(v, dir); e != nil {

@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"context"
+	"fmt"
 	"net"
 	"net/netip"
 	"regexp"
@@ -9,6 +11,35 @@ import (
 
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
+
+// probeExclusiveBind checks an intended manager-owned exclusive bind
+// against current host conflicts before configuration publication. It is
+// not provider validation, an allocation or proof of future exclusivity.
+// A listening-only inventory misses bound-but-not-listening TCP sockets;
+// matching native SO_REUSEPORT would allow unrelated workloads to share
+// traffic. Keep the journal claim and post-effect ownership check distinct.
+func probeExclusiveBind(ctx context.Context, network, endpoint string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var cfg net.ListenConfig
+	switch network {
+	case "tcp":
+		s, err := cfg.Listen(ctx, network, endpoint)
+		if err != nil {
+			return err
+		}
+		return s.Close()
+	case "udp":
+		s, err := cfg.ListenPacket(ctx, network, endpoint)
+		if err != nil {
+			return err
+		}
+		return s.Close()
+	default:
+		return fmt.Errorf("invalid local bind protocol %q", network)
+	}
+}
 
 // ListenerEvidence describes the native local socket inventory only.
 // OwnedMatch preserves positive evidence even when another overlapping

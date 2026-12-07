@@ -251,20 +251,12 @@ func (i frpNativeInstance) ensure(ctx context.Context) error {
 	if i.role == "server" {
 		// Preserve the configured bind spelling; the canonical claim may
 		// normalize an IPv4 wildcard to IPv6 for overlap comparison.
-		l, err := net.Listen("tcp", i.controlEndpoint)
-		if err != nil {
+		if err := probeExclusiveBind(ctx, "tcp", i.controlEndpoint); err != nil {
 			return NoEffect(fmt.Errorf("FRP control bind unavailable: %w", err))
 		}
-		if err = l.Close(); err != nil {
-			return NoEffect(err)
-		}
 		if i.registrationEndpoint != "" {
-			admin, e := net.Listen("tcp", i.registrationEndpoint)
-			if e != nil {
-				return NoEffect(errors.New("FRP registration listener unavailable"))
-			}
-			if e = admin.Close(); e != nil {
-				return NoEffect(e)
+			if err := probeExclusiveBind(ctx, "tcp", i.registrationEndpoint); err != nil {
+				return NoEffect(fmt.Errorf("FRP registration listener unavailable: %w", err))
 			}
 		}
 	}
