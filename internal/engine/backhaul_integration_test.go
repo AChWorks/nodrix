@@ -58,6 +58,15 @@ func TestBackhaulReleaseSharedCertificate(t *testing.T) {
 	}
 }
 
+// Exercise native IPv6 control, entry and backend endpoints together.
+// All listeners are restricted to the existing IPv6 loopback address;
+// the fixture does not provision addresses or alter system settings.
+func TestBackhaulReleaseIPv6Loopback(t *testing.T) {
+	for _, transport := range protocol.NativeBackhaulTransports() {
+		t.Run(transport, func(t *testing.T) { testBackhaulReleaseLoopback(t, "ipv6", transport) })
+	}
+}
+
 // Wildcard sockets are deliberately not opened on the shared Dev host.
 // This fixture must run in an explicitly isolated network namespace with
 // only loopback connectivity; the guard is test-only, never runtime policy.
@@ -136,12 +145,16 @@ func testBackhaulReleaseLoopback(t *testing.T, profile, transport string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	backend, e := net.Listen("tcp4", "127.0.0.1:0")
+	family, host := "4", "127.0.0.1"
+	if profile == "ipv6" {
+		family, host = "6", "::1"
+	}
+	backend, e := net.Listen("tcp"+family, net.JoinHostPort(host, "0"))
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer backend.Close()
-	udpBackend, e := net.ListenPacket("udp4", backend.Addr().String())
+	udpBackend, e := net.ListenPacket("udp"+family, backend.Addr().String())
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -169,11 +182,11 @@ func testBackhaulReleaseLoopback(t *testing.T, profile, transport string) {
 			_, _ = udpBackend.WriteTo(buf[:n], addr)
 		}
 	}()
-	control, e := net.Listen("tcp4", "127.0.0.1:0")
+	control, e := net.Listen("tcp"+family, net.JoinHostPort(host, "0"))
 	if e != nil {
 		t.Fatal(e)
 	}
-	entry, e := net.Listen("tcp4", "127.0.0.1:0")
+	entry, e := net.Listen("tcp"+family, net.JoinHostPort(host, "0"))
 	if e != nil {
 		control.Close()
 		t.Fatal(e)
@@ -256,14 +269,14 @@ func testBackhaulReleaseLoopback(t *testing.T, profile, transport string) {
 	}
 	certificateStore := ""
 	if native, _ := protocol.BackhaulProfile(transport); native.TLS {
-		if profile == "shared-certificate" {
+		if profile == "shared-certificate" || profile == "ipv6" {
 			certificateStore = filepath.Join(root, "certificates")
-			cert, key, err := certificates.SelfSigned([]string{"127.0.0.1", "localhost"}, time.Hour, time.Now())
+			cert, key, err := certificates.SelfSigned([]string{host, "localhost"}, time.Hour, time.Now())
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer clear(key)
-			m, err := certificates.Publish(ctx, certificateStore, cert, key, []string{"127.0.0.1"})
+			m, err := certificates.Publish(ctx, certificateStore, cert, key, []string{host})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -310,7 +323,7 @@ func testBackhaulReleaseLoopback(t *testing.T, profile, transport string) {
 	if _, e = rand.Read(payload); e != nil {
 		t.Fatal(e)
 	}
-	targets := []struct{ network, address string }{{"4", entryAddr}}
+	targets := []struct{ network, address string }{{family, entryAddr}}
 	for _, endpoint := range extraTargets {
 		targets = append(targets, struct{ network, address string }{"4", endpoint})
 	}
