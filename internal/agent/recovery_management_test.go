@@ -221,6 +221,11 @@ func TestRestoredManagementCapture(t *testing.T) {
 	life := &lifecycleFixture{states: map[string]engine.InstanceObservation{}, calls: map[string]int{}}
 	registry := engine.Registry{"stl": a, "backhaul": life}
 	var certFixture certificateFixture
+	var tuneFixture writerTuningFixture
+	if writerTuningMode() {
+		tuneFixture = writerTuningAdapter(t, dir, a, false)
+		registry["stl"] = tuneFixture
+	}
 	if writerCertificateMode() {
 		certFixture = writerCertificateAdapter(t, dir, true)
 		registry["frp"] = certFixture
@@ -317,6 +322,9 @@ func TestRestoredManagementCapture(t *testing.T) {
 		if !postSnapshotLifecycle {
 			captureWriterPlainHistory(t, dir, submitNative)
 		}
+	}
+	if writerTuningMode() && !postSnapshotLifecycle {
+		captureWriterTuningHistory(t, dir, tuneFixture, submitNative)
 	}
 	stopInstance := func() {
 		c := cmd("writer-lifecycle-read", "inspect", instance, 0)
@@ -438,6 +446,9 @@ func TestRestoredManagementCapture(t *testing.T) {
 		if writerPlainMode() {
 			want = 9
 		}
+		if writerTuningMode() {
+			want = 11
+		}
 		if postSnapshotLifecycle {
 			want = 1
 		}
@@ -454,6 +465,9 @@ func TestRestoredManagementCapture(t *testing.T) {
 			}
 			if writerPlainMode() {
 				captureWriterPlainHistory(t, dir, submitNative)
+			}
+			if writerTuningMode() {
+				captureWriterTuningHistory(t, dir, tuneFixture, submitNative)
 			}
 		}
 	}

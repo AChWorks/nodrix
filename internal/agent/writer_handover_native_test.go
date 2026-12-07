@@ -192,6 +192,9 @@ func testRestoredWriterHandover(t *testing.T, ctx context.Context, dir, archive,
 	if writerPlainMode() {
 		wantJournal, wantBound = journalSTLPlainBound, 10
 	}
+	if writerTuningMode() {
+		wantJournal, wantBound = journalSTLTuningBound, 12
+	}
 	if h.Manifest.Components[0].SchemaVersion != wantJournal {
 		t.Fatal("selected lifecycle journal did not retain bound schema", h.Manifest.Components[0].SchemaVersion, wantJournal)
 	}
@@ -323,6 +326,11 @@ func testRestoredWriterHandover(t *testing.T, ctx context.Context, dir, archive,
 	life.states[instance.Key()] = engine.InstanceObservation{State: protocol.InstanceStopped, Owned: true, Identity: r.NativeInstanceIdentity, Revision: r.NativeInstanceRevision}
 	registry := engine.Registry{"stl": a, "backhaul": life}
 	var certFixture certificateFixture
+	var tuneFixture writerTuningFixture
+	if writerTuningMode() {
+		tuneFixture = writerTuningAdapter(t, dir, a, true)
+		registry["stl"] = tuneFixture
+	}
 	if writerCertificateMode() {
 		certFixture = writerCertificateAdapter(t, dir, false)
 		registry["frp"] = certFixture
@@ -360,6 +368,9 @@ func testRestoredWriterHandover(t *testing.T, ctx context.Context, dir, archive,
 	}
 	if writerPlainMode() {
 		testRestoredWriterPlain(t, ctx, dir, s, j, syncer, a, original.Intent.Source.Snapshot.SchemaVersion == 1)
+	}
+	if writerTuningMode() {
+		testRestoredWriterTuning(t, ctx, dir, s, j, syncer, tuneFixture, original.Intent.Source.Snapshot.SchemaVersion == 1)
 	}
 	spool := openSpool(t, path, 1<<20)
 	defer spool.Close()
