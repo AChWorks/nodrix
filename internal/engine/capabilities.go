@@ -108,7 +108,7 @@ func configParameter(field, kind, scope string) Parameter {
 }
 
 func stlProfiles() []ModeProfile {
-	backends := protocol.NativeSTLBackends()
+	backends := protocol.STLPlainModes()
 	out := make([]ModeProfile, 0, len(backends))
 	for _, backend := range backends {
 		params := []Parameter{
@@ -117,16 +117,33 @@ func stlProfiles() []ModeProfile {
 			configParameter("link.local", "ipv4_prefix", "link_end"),
 			configParameter("link.peer", "ipv4_prefix", "link_end"),
 		}
-		if backend == "gre" || backend == protocol.STLModeGREFou {
+		native, encapsulation := (protocol.Link{Backend: backend}).STLNativeMode()
+		if native == "gre" {
 			key := configParameter("link.key", "uint32", "link_end")
 			key.Optional = true
 			params = append(params, key)
+			for _, field := range []string{"ttl", "tos", "disable_pmtud", "checksum", "sequence"} {
+				kind := "boolean"
+				if field == "ttl" || field == "tos" {
+					kind = "uint8"
+				}
+				p := configParameter("link.native.gre."+field, kind, "link_end")
+				p.Optional = true
+				params = append(params, p)
+			}
 		}
-		if backend == protocol.STLModeGREFou {
-			params = append(params, configParameter("link.udp_port", "uint16", "link_end"))
+		if encapsulation == "fou" || encapsulation == "gue" {
+			p := configParameter("link.udp_port", "uint16", "link_end")
+			p.Optional = native == "ipip"
+			params = append(params, p)
 		}
+		policy := configParameter("link.native.mtu.mode", "native_mtu_policy", "link_end")
+		policy.Optional = true
+		bytes := configParameter("link.native.mtu.bytes", "integer", "link_end")
+		bytes.Optional = true
+		bytes.Unit = "bytes"
+		params = append(params, policy, bytes)
 		params = append(params, Parameter{Field: "mtu_bytes", Type: "positive_integer", Scope: "link_end", Access: "observe", Unit: "bytes", Optional: true})
-		_, encapsulation := (protocol.Link{Backend: backend}).STLNativeMode()
 		out = append(out, ModeProfile{Mode: backend, Layer: "l3", Encapsulation: encapsulation, PayloadDirection: "local_peer_both", Role: "peer", Initiation: "none", Control: "none", AddressFamily: "ipv4", Payload: []string{"ipv4"}, Security: "native_no_authentication_or_encryption", Parameters: params})
 	}
 	return out

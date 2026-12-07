@@ -22,18 +22,7 @@ func exactSTLLifecycleSpec(v protocol.Resource, i stlSavedIntent) bool {
 		actual, err := wireGuardResource(i)
 		return err == nil && sameWireGuardResource(v, actual)
 	}
-	l := v.Link
-	backend, encap := l.STLNativeMode()
-	s := i.Link
-	if s.Backend != backend || s.Encapsulation != encap || s.Local != l.Local || s.Peer != l.Peer || s.UnderlayLocal != l.UnderlayLocal || s.UnderlayPeer != l.UnderlayPeer {
-		return false
-	}
-	if backend == "gre" {
-		if s.GRE == nil || s.GRE.KeyEnabled != (l.Key != nil) || l.Key != nil && s.GRE.Key != *l.Key || s.GRE.UDPPort != l.UDPPort {
-			return false
-		}
-	}
-	return true
+	return exactPlainSTLSpec(v, i)
 }
 
 func stlLifecycleWitness(i stlSavedIntent, status stlResult) bool {

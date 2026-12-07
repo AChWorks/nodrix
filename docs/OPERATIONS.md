@@ -3286,3 +3286,34 @@ separate presentation/delivery decision.
 ### Recovery-bound native plans (internal development contract)
 
 The recovery consumer uses the existing route preparation/switch jobs and independent path workloads. It retains the selected policy/evidence and preparation digest atomically with the plan admission, requires negotiated native attachment provenance, and commits a new active selection only after fresh post-effect receiver evidence. It is not a live automatic-policy configuration or a new operator command. A pending/uncertain plan must be reconciled through the existing exact native effect receipts; cancellation remains intent rather than proof of no effect. The manual route plan workflow above is unchanged.
+
+### Structured STL native plain configuration
+
+The structured resource interface supports GRE (native, FOU, GUE), IPIP
+(native, FOU, GUE), and L2TPv3. Use backend names `gre`, `gre-fou`,
+`gre-gue`, `ipip`, `ipip-fou`, `ipip-gue`, and `l2tpv3`.
+For GRE, `link.key` preserves an explicitly enabled zero key;
+`link.native.gre` carries TTL, TOS, DisablePMTUD, checksum and sequence.
+GRE UDP encapsulation uses the selected nonzero `link.udp_port`.
+IPIP UDP encapsulation uses the selected port when nonzero, or STL's
+native deterministic Link-ID port when omitted. Native IPIP and L2TPv3
+do not use GRE options.
+
+For creation, `link.native.mtu` selects `manual` with `bytes`,
+`auto`, or `unmanaged`. Omitting the policy leaves existing local
+provider tuning to STL. Native configuration and activation remain separate;
+these fields are not an implicit live edit of existing managed intent.
+The adapter discovers the actual provider Ensure schema (1, 2, or 7),
+uses the provider's conditional saved-revision boundary, and checks local
+interface and applicable UDP receive mapping independently of traffic.
+A selected manual MTU must match live kernel readback.
+
+The extended shape uses command v6 and negotiated
+`stl_native_plain_v1` (plus any applicable lifecycle feature).
+Controller data-dependent schema 9/10 and Agent journal 16/17
+distinguish unbound/bound retained history. Use compatible readers;
+do not lower persisted schema markers. Legacy structured resources
+retain their previous wire representation. Guided Web/TUI forms, protected
+pairing beyond existing WireGuard workflows, and in-place MTU/TX queue
+edits are separate operator work. An advertised mode alone is not a
+qualified installed tunnel.

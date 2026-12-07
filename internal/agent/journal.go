@@ -407,7 +407,11 @@ func insertOperation(ctx context.Context, tx *sql.Tx, c protocol.Command, source
 	if e != nil {
 		return e
 	}
-	if c.Version == protocol.CommandCertificateApplicationVersion {
+	if c.Version == protocol.CommandSTLPlainVersion {
+		if e = requireSTLPlainJournal(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.Version == protocol.CommandCertificateApplicationVersion {
 		if e = requireCertificateApplicationJournal(ctx, tx); e != nil {
 			return e
 		}

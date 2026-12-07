@@ -145,13 +145,14 @@ func (i stlProviderIdentity) valid() bool {
 // and upstream private payloads do not enter the NODRIX journal/telemetry.
 type stlSavedLink struct {
 	stlLink
-	UnderlayLocal string `json:"local_underlay"`
-	UnderlayPeer  string `json:"peer_underlay"`
-	GRE           *struct {
-		KeyEnabled bool   `json:"key_enabled"`
-		Key        uint32 `json:"key"`
-		UDPPort    uint16 `json:"udp_port"`
-	} `json:"gre,omitempty"`
+	UnderlayLocal string                 `json:"local_underlay"`
+	UnderlayPeer  string                 `json:"peer_underlay"`
+	GRE           *stlSavedGRE           `json:"gre,omitempty"`
+	MTU           *protocol.STLMTUPolicy `json:"mtu,omitempty"`
+	IPIP          *struct {
+		Configured uint16 `json:"configured_udp_port"`
+		Planned    uint16 `json:"planned_udp_port"`
+	} `json:"ipip,omitempty"`
 	WireGuard *struct {
 		LocalPublicKey      string   `json:"local_public_key"`
 		PeerPublicKey       string   `json:"peer_public_key"`

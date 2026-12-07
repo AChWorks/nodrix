@@ -17,14 +17,21 @@ type kernelTunnelEncapsulation struct {
 }
 
 func observedFOUPort(encap *kernelTunnelEncapsulation) (uint16, bool) {
-	if encap == nil || encap.Type != "fou" || encap.Sport == 0 || encap.Sport != encap.Dport {
+	return observedUDPPort(encap, "fou")
+}
+
+func observedUDPPort(encap *kernelTunnelEncapsulation, mode string) (uint16, bool) {
+	if encap == nil || encap.Type != mode || encap.Sport == 0 || encap.Sport != encap.Dport {
 		return 0, false
 	}
 	return encap.Sport, true
 }
 
 func exactFOUEncapsulation(encap *kernelTunnelEncapsulation, port uint16) bool {
-	p, ok := observedFOUPort(encap)
+	return exactUDPEncapsulation(encap, "fou", port)
+}
+func exactUDPEncapsulation(encap *kernelTunnelEncapsulation, mode string, port uint16) bool {
+	p, ok := observedUDPPort(encap, mode)
 	return ok && p == port
 }
 
@@ -32,6 +39,10 @@ func exactFOUEncapsulation(encap *kernelTunnelEncapsulation, port uint16) bool {
 // tuple. The interface status alone cannot establish this mapping.
 // Never create, remove or repair a native mapping here: STL owns it.
 func verifyFOUReceiver(ctx context.Context, run func(context.Context, ...string) ([]byte, error), local, peer string, port uint16) (present, conflict bool, err error) {
+	return verifySTLUDPReceiver(ctx, run, local, peer, port, "gre", "fou")
+}
+
+func verifySTLUDPReceiver(ctx context.Context, run func(context.Context, ...string) ([]byte, error), local, peer string, port uint16, backend, encap string) (present, conflict bool, err error) {
 	src, se := netip.ParseAddr(local)
 	dst, de := netip.ParseAddr(peer)
 	if se != nil || de != nil || !src.Is4() || !dst.Is4() || port == 0 {
@@ -52,10 +63,26 @@ func verifyFOUReceiver(ctx context.Context, run func(context.Context, ...string)
 	if err != nil {
 		return false, false, err
 	}
-	return inspectFOUReceiver(raw, src, dst, port, routes[0].Device)
+	return inspectSTLUDPReceiver(raw, src, dst, port, routes[0].Device, backend, encap)
 }
 
 func inspectFOUReceiver(raw []byte, local, peer netip.Addr, port uint16, device string) (present, conflict bool, err error) {
+	return inspectSTLUDPReceiver(raw, local, peer, port, device, "gre", "fou")
+}
+
+func inspectSTLUDPReceiver(raw []byte, local, peer netip.Addr, port uint16, device, backend, encap string) (present, conflict bool, err error) {
+	var ipproto uint8
+	switch backend {
+	case "gre":
+		ipproto = 47
+	case "ipip":
+		ipproto = 4
+	default:
+		return false, false, errors.New("unknown UDP tunnel receiver backend")
+	}
+	if encap != "fou" && encap != "gue" {
+		return false, false, errors.New("unknown UDP tunnel encapsulation")
+	}
 	var rows []json.RawMessage
 	if json.Unmarshal(raw, &rows) != nil || rows == nil {
 		return false, false, errors.New("invalid FOU receive mapping inventory")
@@ -77,7 +104,8 @@ func inspectFOUReceiver(raw []byte, local, peer netip.Addr, port uint16, device 
 			continue
 		}
 		// A second mapping at this port is not an exact single owned tuple.
-		if present || len(v.GUE) != 0 || v.IPProto != 47 || v.Local != local.String() || v.Peer != peer.String() || v.PeerPort != port || v.Device != device {
+		kindExact := encap == "gue" && len(v.GUE) != 0 && v.IPProto == 0 || encap == "fou" && len(v.GUE) == 0 && v.IPProto == ipproto
+		if present || !kindExact || v.Local != local.String() || v.Peer != peer.String() || v.PeerPort != port || v.Device != device {
 			conflict = true
 		} else {
 			present = true

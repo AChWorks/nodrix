@@ -49,6 +49,7 @@ type stlResult struct {
 	// Legacy producers can serialize missing kernel counters as zeros.
 	Gre   stlNativeStatus `json:"gre_state"`
 	IPIP  stlNativeStatus `json:"ipip_state"`
+	L2TP  stlNativeStatus `json:"l2tpv3_state"`
 	Error struct {
 		Code     string                `json:"code"`
 		Reason   string                `json:"reason_code"`
@@ -142,6 +143,9 @@ func (s STL) Inspect(ctx context.Context, v protocol.Resource) (Observation, err
 	if v.Link.Backend == protocol.STLModeWireGuard {
 		return s.inspectWireGuard(ctx, v)
 	}
+	if v.Link.UsesPlainNativeConfig() {
+		return s.inspectPlain(ctx, v)
+	}
 	list, e := s.call(ctx, nil, "link", "list")
 	if e != nil {
 		return Observation{}, e
@@ -172,17 +176,8 @@ func (s STL) Inspect(ctx context.Context, v protocol.Resource) (Observation, err
 		return Observation{}, e
 	}
 	o := nativeLinkObservation(status, k, v, s.Digest)
-	if v.Link.Backend == protocol.STLModeGREFou && o.Exact {
-		// Upstream status proves the interface, not the live receive mapping.
-		present, conflict, err := verifyFOUReceiver(ctx, s.ip, v.Link.UnderlayLocal, v.Link.UnderlayPeer, v.Link.UDPPort)
-		if err != nil {
-			return Observation{}, err
-		}
-		if !present || conflict {
-			o.Exact, o.PassiveLink, o.ThroughputRevision = false, nil, ""
-			o.Owned = !conflict // exact interface; never claim a foreign receiver
-			o.Detail = "STL GRE/FOU interface verified, receive mapping absent or differs"
-		}
+	if o.Exact {
+		return s.verifyPlainReceiver(ctx, v, o)
 	}
 	return o, nil
 }
@@ -195,11 +190,17 @@ func nativeLinkObservation(status stlResult, k *kernelLink, v protocol.Resource,
 	exact := k != nil && status.Verified && status.Link.ID == v.Instance && status.Link.Backend == backend && status.Link.Encapsulation == encapsulation && status.Link.Local == l.Local && status.Link.Peer == l.Peer
 	if exact {
 		d := k.Info.Data
-		exact = k.Info.Kind == backend && d.Local == l.UnderlayLocal && d.Remote == l.UnderlayPeer
-		if encapsulation == "fou" {
-			exact = exact && exactFOUEncapsulation(d.Encap, l.UDPPort) && passiveNativeLink(status, *k, digest) != nil
+		if backend == "l2tpv3" {
+			// Provider status independently verifies its derived native
+			// tunnel/session/neighbor; match the owned live interface.
+			exact = passiveNativeLink(status, *k, digest) != nil
 		} else {
-			exact = exact && d.Encap == nil
+			exact = k.Info.Kind == backend && d.Local == l.UnderlayLocal && d.Remote == l.UnderlayPeer
+			if encapsulation == "fou" || encapsulation == "gue" {
+				exact = exact && exactUDPEncapsulation(d.Encap, encapsulation, l.EffectiveUDPPort(v.Instance)) && passiveNativeLink(status, *k, digest) != nil
+			} else {
+				exact = exact && d.Encap == nil
+			}
 		}
 		if backend == "gre" {
 			if l.Key == nil {
@@ -237,6 +238,20 @@ func (s STL) EnsureSelected(ctx context.Context, v protocol.Resource, p *STLSave
 		}
 		return s.ensureWireGuard(ctx, v)
 	}
+	if v.Link.UsesPlainNativeConfig() {
+		if err := s.plainCapability(ctx, *v.Link); err != nil {
+			return NoEffect(err)
+		}
+		current, err := s.plainSelection(ctx, v, true)
+		if err != nil {
+			return NoEffect(err)
+		}
+		if p == nil {
+			p = current
+		} else if current == nil || *p != *current {
+			return NoEffect(ErrForeign)
+		}
+	}
 	raw, e := marshalPlainSTLEnsure(v)
 	if e != nil {
 		return e
@@ -266,14 +281,24 @@ func marshalPlainSTLEnsure(v protocol.Resource) ([]byte, error) {
 		if l.Key != nil {
 			gre["key_enabled"], gre["key"] = true, *l.Key
 		}
-		if encapsulation == "fou" {
+		if encapsulation == "fou" || encapsulation == "gue" {
 			gre["udp_port"] = l.UDPPort
+		}
+		if l.Native != nil && l.Native.GRE != nil {
+			g := l.Native.GRE
+			gre["ttl"], gre["tos"], gre["disable_pmtud"], gre["checksum"], gre["sequence"] = g.TTL, g.TOS, g.DisablePMTUD, g.Checksum, g.Sequence
 		}
 		if len(gre) != 0 {
 			link["gre"] = gre
 		}
 	}
-	return json.Marshal(map[string]any{"schema_version": 1, "link": link})
+	if l.Native != nil && l.Native.MTU != nil {
+		link["mtu"] = l.Native.MTU
+	}
+	if backend == "ipip" && l.UDPPort != 0 {
+		link["ipip"] = map[string]uint16{"udp_port": l.UDPPort}
+	}
+	return json.Marshal(map[string]any{"schema_version": l.PlainEnsureSchema(), "link": link})
 }
 
 // preflightRoutes refuses a link deletion which would implicitly delete an
@@ -313,6 +338,24 @@ func (s STL) RemoveSelected(ctx context.Context, v protocol.Resource, p *STLSave
 			p = current
 		} else if current != nil && !sameSelectedWireGuardGuard(*p, *current) {
 			return NoEffect(ErrForeign)
+		}
+	}
+	if v.Link.UsesPlainNativeConfig() {
+		current, err := s.plainSelection(ctx, v, false)
+		if err != nil {
+			return NoEffect(err)
+		}
+		if p == nil {
+			p = current
+		} else if current == nil || *p != *current {
+			return NoEffect(ErrForeign)
+		}
+		if current == nil {
+			o, err := s.inspectPlain(ctx, v)
+			if err == nil && o.Exact && !o.Present {
+				return nil
+			}
+			return NoEffect(errors.Join(ErrForeign, err))
 		}
 	}
 	links, e := s.kernel(ctx, false)
@@ -361,9 +404,10 @@ func (s STL) Claims(v protocol.Resource) []string {
 			return []string{bindClaim("udp", netip.AddrPortFrom(netip.IPv4Unspecified(), port).String())}
 		}
 	}
-	if v.Link != nil && v.Link.Backend == protocol.STLModeGREFou {
-		if local, err := netip.ParseAddr(v.Link.UnderlayLocal); err == nil && local.Is4() && v.Link.UDPPort != 0 {
-			return []string{bindClaim("udp", netip.AddrPortFrom(local, v.Link.UDPPort).String())}
+	if v.Link != nil {
+		port := v.Link.EffectiveUDPPort(v.Instance)
+		if local, err := netip.ParseAddr(v.Link.UnderlayLocal); err == nil && local.Is4() && port != 0 {
+			return []string{bindClaim("udp", netip.AddrPortFrom(local, port).String())}
 		}
 	}
 	return nil
@@ -390,9 +434,9 @@ func (s STL) ResolveRouteDestination(ctx context.Context, id, destination string
 	if status.Link.Backend == "wireguard" && status.Link.Encapsulation == "udp" {
 		return s.resolveWireGuardAttachment(ctx, id, destination, status)
 	}
-	fou := status.Link.Backend == "gre" && status.Link.Encapsulation == "fou"
-	if !status.Verified || status.Link.ID != id || (!fou && (status.Link.Encapsulation != "native" ||
-		(status.Link.Backend != "gre" && status.Link.Backend != "ipip"))) {
+	b, e := status.Link.Backend, status.Link.Encapsulation
+	udp := (b == "gre" || b == "ipip") && (e == "fou" || e == "gue")
+	if !status.Verified || status.Link.ID != id || (!udp && (e != "native" || (b != "gre" && b != "ipip" && b != "l2tpv3"))) {
 		return "", errors.New("STL dependency is not a verified native link")
 	}
 	links, err := s.kernel(ctx, false)
@@ -404,15 +448,18 @@ func (s STL) ResolveRouteDestination(ctx context.Context, id, destination string
 		if l.Alias != "stl:"+id {
 			continue
 		}
-		if name != "" || l.Name == "" || l.Info.Kind != status.Link.Backend {
+		if name != "" || l.Name == "" || (b != "l2tpv3" && l.Info.Kind != b) {
 			return "", errors.New("ambiguous or mismatched STL interface identity")
 		}
-		if fou {
-			port, ok := observedFOUPort(l.Info.Data.Encap)
+		if b == "l2tpv3" && passiveNativeLink(status, l, s.Digest) == nil {
+			return "", errors.New("STL L2TPv3 attachment interface identity unavailable")
+		}
+		if udp {
+			port, ok := observedUDPPort(l.Info.Data.Encap, e)
 			if !ok || passiveNativeLink(status, l, s.Digest) == nil {
-				return "", errors.New("STL FOU attachment interface identity unavailable")
+				return "", errors.New("STL UDP attachment interface identity unavailable")
 			}
-			present, conflict, err := verifyFOUReceiver(ctx, s.ip, l.Info.Data.Local, l.Info.Data.Remote, port)
+			present, conflict, err := verifySTLUDPReceiver(ctx, s.ip, l.Info.Data.Local, l.Info.Data.Remote, port, b, e)
 			if err != nil {
 				return "", err
 			}

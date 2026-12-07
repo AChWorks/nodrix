@@ -29,6 +29,8 @@ const (
 	journalNativeBackhaulBound         = recovery.AgentJournalNativeBackhaulBound
 	journalCertificateApplication      = recovery.AgentJournalCertificateApplication
 	journalCertificateApplicationBound = recovery.AgentJournalCertificateApplicationBound
+	journalSTLPlain                    = recovery.AgentJournalSTLPlain
+	journalSTLPlainBound               = recovery.AgentJournalSTLPlainBound
 	telemetryTyped                     = 3
 	telemetryRegistration              = 4
 )
@@ -62,7 +64,7 @@ func requireTypedJournal(ctx context.Context, tx *sql.Tx) error {
 		statement = "PRAGMA user_version=4"
 	case 3:
 		statement = "PRAGMA user_version=5"
-	case journalTyped, journalTypedBound, journalNativeMigration, journalNativeMigrationBound, journalVersionedCommands, journalVersionedCommandsBound, journalInstanceLifecycle, journalInstanceLifecycleBound, journalNativeBackhaul, journalNativeBackhaulBound, journalCertificateApplication, journalCertificateApplicationBound:
+	case journalTyped, journalTypedBound, journalNativeMigration, journalNativeMigrationBound, journalVersionedCommands, journalVersionedCommandsBound, journalInstanceLifecycle, journalInstanceLifecycleBound, journalNativeBackhaul, journalNativeBackhaulBound, journalCertificateApplication, journalCertificateApplicationBound, journalSTLPlain, journalSTLPlainBound:
 		return nil
 	default:
 		return unsupportedSQLiteSchema("journal.typed_schema", v)
@@ -72,7 +74,7 @@ func requireTypedJournal(ctx context.Context, tx *sql.Tx) error {
 }
 
 func journalSchemaNativeMigration(v int) bool {
-	return v >= journalNativeMigration && v <= journalCertificateApplicationBound
+	return v >= journalNativeMigration && v <= journalSTLPlainBound
 }
 
 func requireNativeMigrationJournal(ctx context.Context, tx *sql.Tx) error {
@@ -86,7 +88,7 @@ func requireNativeMigrationJournal(ctx context.Context, tx *sql.Tx) error {
 		statement = "PRAGMA user_version=6"
 	case 3, journalTypedBound:
 		statement = "PRAGMA user_version=7"
-	case journalNativeMigration, journalNativeMigrationBound, journalVersionedCommands, journalVersionedCommandsBound, journalInstanceLifecycle, journalInstanceLifecycleBound, journalNativeBackhaul, journalNativeBackhaulBound, journalCertificateApplication, journalCertificateApplicationBound:
+	case journalNativeMigration, journalNativeMigrationBound, journalVersionedCommands, journalVersionedCommandsBound, journalInstanceLifecycle, journalInstanceLifecycleBound, journalNativeBackhaul, journalNativeBackhaulBound, journalCertificateApplication, journalCertificateApplicationBound, journalSTLPlain, journalSTLPlainBound:
 		return nil
 	default:
 		return unsupportedSQLiteSchema("journal.native_migration_schema", v)
@@ -124,7 +126,7 @@ func requireVersionedCommandJournal(ctx context.Context, tx *sql.Tx) error {
 		statement = "PRAGMA user_version=8"
 	case 3, journalTypedBound, journalNativeMigrationBound:
 		statement = "PRAGMA user_version=9"
-	case journalVersionedCommands, journalVersionedCommandsBound, journalInstanceLifecycle, journalInstanceLifecycleBound, journalNativeBackhaul, journalNativeBackhaulBound, journalCertificateApplication, journalCertificateApplicationBound:
+	case journalVersionedCommands, journalVersionedCommandsBound, journalInstanceLifecycle, journalInstanceLifecycleBound, journalNativeBackhaul, journalNativeBackhaulBound, journalCertificateApplication, journalCertificateApplicationBound, journalSTLPlain, journalSTLPlainBound:
 		return nil
 	default:
 		return unsupportedSQLiteSchema("journal.command_codec", v)
@@ -190,6 +192,25 @@ func requireCertificateApplicationJournal(ctx context.Context, tx *sql.Tx) error
 	return sqliteFailure("journal.certificate_application.activate", err)
 }
 
+func requireSTLPlainJournal(ctx context.Context, tx *sql.Tx) error {
+	var v int
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
+		return err
+	}
+	if v >= journalSTLPlain && journalSchemaSupported(v) {
+		return nil
+	}
+	if !journalSchemaSupported(v) {
+		return unsupportedSQLiteSchema("journal.stl_plain", v)
+	}
+	statement := "PRAGMA user_version=16"
+	if journalSchemaBound(v) {
+		statement = "PRAGMA user_version=17"
+	}
+	_, err := tx.ExecContext(ctx, statement)
+	return sqliteFailure("journal.stl_plain.activate", err)
+}
+
 // Validate only records of the newer effect shape on open/recovery. A
 // legacy schema cannot contain them, even when an offline edit mislabeled
 // the database. The original fingerprint is never reconstructed lossily.
@@ -202,6 +223,8 @@ OR coalesce(json_extract(CAST(command AS TEXT),'$.resource.frp.client.user'),'')
  OR json_type(CAST(command AS TEXT),'$.resource.backhaul.native')='object'
 OR json_type(CAST(command AS TEXT),'$.resource.backhaul.tls')='object'
 OR coalesce(json_extract(CAST(command AS TEXT),'$.resource.backhaul.transport'),'') NOT IN ('','tcp')
+ OR json_type(CAST(command AS TEXT),'$.resource.link.native')='object'
+ OR json_extract(CAST(command AS TEXT),'$.resource.link.backend') IN ('gre-gue','ipip-fou','ipip-gue','l2tpv3')
  OR json_type(CAST(command AS TEXT),'$.certificate_application')='object'
  OR json_type(CAST(command AS TEXT),'$.certificate_recovery')='object'
  OR json_extract(CAST(command AS TEXT),'$.action')='certificate_apply'
@@ -218,14 +241,17 @@ OR coalesce(json_extract(CAST(command AS TEXT),'$.resource.backhaul.transport'),
 		if err := rows.Scan(&id, &source, &fp, &raw, &state, &receipt); err != nil {
 			return err
 		}
-		if version < journalVersionedCommands || json.Unmarshal(raw, &c) != nil || (c.Version != protocol.CommandFRPRegistrationVersion && c.Version != protocol.CommandInstanceLifecycleVersion && c.Version != protocol.CommandNativeBackhaulVersion && c.Version != protocol.CommandCertificateApplicationVersion) ||
+		if version < journalVersionedCommands || json.Unmarshal(raw, &c) != nil || (c.Version != protocol.CommandFRPRegistrationVersion && c.Version != protocol.CommandInstanceLifecycleVersion && c.Version != protocol.CommandNativeBackhaulVersion && c.Version != protocol.CommandCertificateApplicationVersion && c.Version != protocol.CommandSTLPlainVersion) ||
 			c.Validate() != nil || c.ValidateSource(source) != nil || id != operationKey(source, c.ID) || fp != c.Fingerprint() {
 			return errors.New("invalid retained versioned command or incompatible journal schema")
+		}
+		if c.Version == protocol.CommandSTLPlainVersion && version < journalSTLPlain {
+			return errors.New("native STL configuration requires compatible journal schema")
 		}
 		if c.Version == protocol.CommandCertificateApplicationVersion && version < journalCertificateApplication {
 			return errors.New("certificate application requires compatible journal schema")
 		}
-		if c.Version == protocol.CommandNativeBackhaulVersion || c.Version == protocol.CommandInstanceLifecycleVersion || c.Version == protocol.CommandCertificateApplicationVersion {
+		if c.Version == protocol.CommandNativeBackhaulVersion || c.Version == protocol.CommandInstanceLifecycleVersion || c.Version == protocol.CommandCertificateApplicationVersion || c.Version == protocol.CommandSTLPlainVersion {
 			if c.Version == protocol.CommandNativeBackhaulVersion && version < journalNativeBackhaul {
 				return errors.New("native Backhaul command requires its compatible journal schema")
 			}

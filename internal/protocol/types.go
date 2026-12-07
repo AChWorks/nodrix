@@ -44,14 +44,15 @@ const (
 )
 
 type Link struct {
-	UnderlayLocal string         `json:"underlay_local"`
-	UnderlayPeer  string         `json:"underlay_peer"`
-	Local         string         `json:"local"`
-	Peer          string         `json:"peer"`
-	Backend       string         `json:"backend"`
-	Key           *uint32        `json:"key,omitempty"`
-	UDPPort       uint16         `json:"udp_port,omitempty"`
-	WireGuard     *WireGuardLink `json:"wireguard,omitempty"`
+	UnderlayLocal string          `json:"underlay_local"`
+	UnderlayPeer  string          `json:"underlay_peer"`
+	Local         string          `json:"local"`
+	Peer          string          `json:"peer"`
+	Backend       string          `json:"backend"`
+	Key           *uint32         `json:"key,omitempty"`
+	UDPPort       uint16          `json:"udp_port,omitempty"`
+	WireGuard     *WireGuardLink  `json:"wireguard,omitempty"`
+	Native        *STLPlainConfig `json:"native,omitempty"`
 }
 type Backhaul struct {
 	Role       string                `json:"role"`
@@ -162,11 +163,11 @@ func (r Resource) Validate() error {
 			return errors.New("STL link identity or payload invalid")
 		}
 		l := r.Link
-		if l.Backend != STLModeWireGuard && !slices.Contains(NativeSTLBackends(), l.Backend) {
+		if l.Backend != STLModeWireGuard && !slices.Contains(STLPlainModes(), l.Backend) {
 			return errors.New("native STL adapter does not implement this backend")
 		}
 		if l.Backend == STLModeWireGuard {
-			if l.WireGuard == nil || l.Key != nil {
+			if l.WireGuard == nil || l.Key != nil || l.Native != nil || l.UDPPort != 0 {
 				return errors.New("native WireGuard requires its public peer configuration, not GRE options")
 			}
 			if err := l.WireGuard.Validate(); err != nil {
@@ -175,11 +176,10 @@ func (r Resource) Validate() error {
 		} else if l.WireGuard != nil {
 			return errors.New("WireGuard configuration belongs to native WireGuard")
 		}
-		if l.Backend == "ipip" && l.Key != nil {
-			return errors.New("GRE key not applicable to IPIP")
-		}
-		if (l.Backend == STLModeGREFou) != (l.UDPPort != 0) {
-			return errors.New("GRE/FOU requires a nonzero UDP port; native GRE/IPIP do not use one")
+		if l.Backend != STLModeWireGuard {
+			if err := l.validatePlain(); err != nil {
+				return err
+			}
 		}
 		if err := ValidateSTLIPv4Endpoints(l.UnderlayLocal, l.UnderlayPeer, l.Local, l.Peer); err != nil {
 			return err

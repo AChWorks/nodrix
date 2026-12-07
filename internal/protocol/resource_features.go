@@ -10,7 +10,7 @@ const ResourceFeatureGREFou = "stl_gre_fou"
 // The codec features are independent of installed adapter readiness or
 // authorization. Advertise only understood shapes; echo the intersection.
 func ResourceFeatures() []string {
-	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle, ResourceFeatureBackhaulTransports, ResourceFeatureCertificateApplication}
+	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle, ResourceFeatureBackhaulTransports, ResourceFeatureCertificateApplication, ResourceFeatureSTLPlain}
 }
 
 func SharedResourceFeatures(peer []string) []string {
@@ -34,6 +34,9 @@ func (r Resource) RequiredResourceFeature() string {
 		return ""
 	}
 	if r.Engine == "stl" && r.Link != nil {
+		if r.Link.UsesPlainNativeConfig() {
+			return ResourceFeatureSTLPlain
+		}
 		return STLResourceFeature(r.Link.Backend)
 	}
 	return ""
@@ -43,6 +46,8 @@ func STLResourceFeature(backend string) string {
 	switch backend {
 	case STLModeGREFou:
 		return ResourceFeatureGREFou
+	case STLModeGREGue, STLModeIPIPFou, STLModeIPIPGue, STLModeL2TPv3:
+		return ResourceFeatureSTLPlain
 	case STLModeWireGuard:
 		return ResourceFeatureSTLWireGuard
 	default:
@@ -74,6 +79,9 @@ const CommandFRPRegistrationVersion = 2
 const CommandNativeBackhaulVersion = 4
 
 func (c Command) WireVersion() int {
+	if c.Resource.Link != nil && c.Resource.Link.UsesPlainNativeConfig() {
+		return CommandSTLPlainVersion
+	}
 	if c.Action == CertificateApplyAction || c.CertificateApplication != nil || c.CertificateRecovery != nil {
 		return CommandCertificateApplicationVersion
 	}
@@ -106,8 +114,15 @@ func (c Command) RequiresExtendedStorage() bool {
 
 // Map the NODRIX typed mode to the upstream STL native contract.
 func (l Link) STLNativeMode() (backend, encapsulation string) {
-	if l.Backend == STLModeGREFou {
+	switch l.Backend {
+	case STLModeGREFou:
 		return "gre", "fou"
+	case STLModeGREGue:
+		return "gre", "gue"
+	case STLModeIPIPFou:
+		return "ipip", "fou"
+	case STLModeIPIPGue:
+		return "ipip", "gue"
 	}
 	if l.Backend == STLModeWireGuard {
 		return "wireguard", "udp"
