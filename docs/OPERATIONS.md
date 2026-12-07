@@ -2200,7 +2200,7 @@ remain relevant; no claim for untested architectures or kernels is inferred.
 | STL native GRE | Actual native five-peer keyless GRE TCP/UDP, independent lifecycle and scoped removal, directed and shared-address FIB; bounded direct-vs-GRE performance on exact candidate-tree private namespaces; existing A/B installed baseline native GRE bidirectional comparison | Sustained/field, exact installed physical-host and management cost/interruption qualification |
 | STL native WireGuard | Actual protected operator-local pairing, keyed GRE/WireGuard independent lifecycle, directed traffic and exact scoped removal in native Linux fixtures | Installed/field qualification of applicable modes and operator workflows; no universal host compatibility claim |
 | STL IPIP | Actual five-peer native mapped-user namespace lifecycle and bidirectional TCP/UDP on the selected Debian 13 guest; existing installed baseline A/B IPIP simultaneous traffic | Exact installed field and representative sustained/physical-host performance; tested baseline is not the current candidate |
-| STL GRE/FOU | Typed implementation and earlier bounded provider evidence | New lifecycle/payload gate unqualified: mapped-user namespace cannot establish required kernel authority for FOU mutation; suitable authorized environment and retained native diagnostics needed. Loaded module alone is not PASS |
+| STL GRE/FOU | Actual two-peer and five-peer native private Linux lifecycle, source-bound FIB and receive mappings; TCP/UDP in both directions, GRE standby and sibling continuity, exact stopped removal; exact candidate and STL v0.1.41 in the authorized Debian 13 guest | Field and sustained/physical-host performance remain open. Mapped unprivileged user namespaces cannot establish the required kernel authority for FOU mutation; module presence alone is not qualification |
 | Backhaul / FRP | Actual representative native TCP/qualified UDP composition, reconnect, migration and independent traffic evidence; actual private installed owned-systemd stop/start/restart/detach/adopt and scoped removal for Backhaul v0.7.2 and FRP v0.71.1 | Selected field/mode compatibility, exact installed cross-host composition and representative performance; no promise for every upstream mode |
 | Native address and route / service composition | Representative shared and independent claims, typed route and service composition, directed repair and scoped cleanup; real shared logical address and paired FIB in private fleet | Remaining physical shared-address/FIB/RPF and representative service/performance/resilience acceptance |
 
@@ -2210,7 +2210,8 @@ WAN evidence. The exact artifacts, kernel/provider versions and measured
 results live in the [R1 work item](https://github.com/AChWorks/nodrix/issues/69),
 including [installation](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7469045902),
 [Backhaul/FRP](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7469126784),
-[IPIP and FOU](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7469716533),
+[IPIP](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7469716533),
+[GRE/FOU native lifecycle and fleet](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7470555564),
 [manual enrollment](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7469773457)
 and [bounded performance](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7470301716).
 The active issue owns remaining field and release gates; this table does
