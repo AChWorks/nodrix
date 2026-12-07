@@ -35,7 +35,6 @@ func testSTLTuningNegotiation(t *testing.T, ctx context.Context, s *controller.S
 		feature, journalVersion, controllerVersion = protocol.ResourceFeatureSTLProtected, journalSTLProtected, 13
 		prefix = "protected-"
 	}
-	initial := v
 	enqueue := func(c protocol.Command) protocol.Command {
 		t.Helper()
 		c.Node, c.Version = n.id, c.WireVersion()
@@ -122,10 +121,10 @@ func testSTLTuningNegotiation(t *testing.T, ctx context.Context, s *controller.S
 	assertSQLiteVersion(t, n.j.db, journalVersion)
 	n.reopen(t, ctx)
 	assertSQLiteVersion(t, n.j.db, journalVersion)
-	// A v7 measurement cannot be silently overtaken by an older
+	// A versioned measurement cannot be silently overtaken by an older
 	// same-resource inspection when diagnosis is absent on a peer.
 	head := enqueue(cmd("tuning-measure-block", "measure", v, 0))
-	successor := enqueue(cmd("tuning-legacy-read", "inspect", initial, 0))
+	successor := enqueue(cmd("tuning-legacy-read", "inspect", plainFixtureResource(), 0))
 	sibling = enqueue(cmd("tuning-independent-read", "inspect", n.spec, 0))
 	p, err = s.Poll(ctx, n.id, report)
 	if err != nil || len(p.Commands) != 1 || p.Commands[0].ID != sibling.ID {
