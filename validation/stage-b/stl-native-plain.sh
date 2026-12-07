@@ -19,6 +19,7 @@ fail=0
 n=0
 for mode in gre gre-fou gre-gue ipip ipip-fou ipip-gue l2tpv3; do
     n=$((n+1))
+    [[ -z ${NODRIX_TEST_STL_PLAIN_MODE:-} || $mode == "$NODRIX_TEST_STL_PLAIN_MODE" ]] || continue
     if [[ $mode == *-fou || $mode == *-gue ]]; then
         if ! ip -j fou show >/dev/null 2>&1; then echo "NATIVE_UNQUALIFIED $mode missing FOU kernel support";fail=1;continue;fi
     fi
@@ -69,6 +70,19 @@ PY
         echo "STL_PLAIN_TWO_PEER_PASS $mode"
     else
         echo "STL_PLAIN_TWO_PEER_FAIL $mode";fail=1
+        # Read only the failed disposable endpoint; plain resources
+        # carry no protected material. Never query the installed State.
+        for side in a b; do
+            ns=$na; [[ $side == a ]] || ns=$nb
+            ip -n "$ns" -j -d link show
+            ip netns exec "$ns" unshare --mount --propagation private sh -ec '
+                mount --bind "$1/stl-state" /var/lib/simple-tun-link
+                mount -t tmpfs -o mode=0755 tmpfs /run
+                id=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))[\"Link\"][\"instance\"])" "$1/fixture.json")
+                "$2" link status "$id" --json || true
+                "$2" link intent "$id" --json || true
+            ' sh "$work/$side" "$stl" || true
+        done
     fi
     ip netns del "$na"; ip netns del "$nb"
     names=()
