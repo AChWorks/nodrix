@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
@@ -17,26 +18,40 @@ func wireGuardResource(i stlSavedIntent) (protocol.Resource, error) {
 		i.Link.Backend != "wireguard" || i.Link.Encapsulation != "udp" || i.Link.WireGuard == nil {
 		return protocol.Resource{}, errors.New("selected committed native WireGuard intent unavailable")
 	}
-	w := i.Link.WireGuard
-	if w.LocalKeepalive == nil || w.PeerKeepalive == nil || w.LocalRoutedPrefixes == nil || w.PeerRoutedPrefixes == nil {
-		return protocol.Resource{}, errors.New("incomplete saved WireGuard public peer or routed-prefix evidence")
-	}
-	local, err := protocol.WireGuardPrefixSet(w.LocalRoutedPrefixes)
+	w, err := savedWireGuardLink(i.Link)
 	if err != nil {
 		return protocol.Resource{}, err
 	}
-	peer, err := protocol.WireGuardPrefixSet(w.PeerRoutedPrefixes)
-	if err != nil {
-		return protocol.Resource{}, err
-	}
-	l := &protocol.Link{Backend: protocol.STLModeWireGuard, UnderlayLocal: i.Link.UnderlayLocal, UnderlayPeer: i.Link.UnderlayPeer, Local: i.Link.Local, Peer: i.Link.Peer,
-		WireGuard: &protocol.WireGuardLink{LocalPublicKey: w.LocalPublicKey, PeerPublicKey: w.PeerPublicKey, ListenPort: w.ListenPort, PeerPort: w.PeerPort,
-			LocalKeepalive: *w.LocalKeepalive, PeerKeepalive: *w.PeerKeepalive, LocalRoutedPrefixes: local, PeerRoutedPrefixes: peer, ProviderIncarnation: i.Link.ProviderIdentity.Incarnation}}
+	w.ProviderIncarnation = i.Link.ProviderIdentity.Incarnation
+	l := &protocol.Link{Backend: protocol.STLModeWireGuard, UnderlayLocal: i.Link.UnderlayLocal, UnderlayPeer: i.Link.UnderlayPeer, Local: i.Link.Local, Peer: i.Link.Peer, WireGuard: w}
 	v := protocol.Resource{Engine: "stl", Instance: i.ID, Link: l}
 	if err = v.Validate(); err != nil {
 		return protocol.Resource{}, err
 	}
 	return v, nil
+}
+
+// Shared public WireGuard subprojection for native WG and composed
+// WSS/QUIC. The containing resource chooses the lifetime owner.
+func savedWireGuardLink(l *stlSavedLink) (*protocol.WireGuardLink, error) {
+	if l == nil || l.WireGuard == nil {
+		return nil, errors.New("missing saved WireGuard public configuration")
+	}
+	w := l.WireGuard
+	if w.LocalKeepalive == nil || w.PeerKeepalive == nil || w.LocalRoutedPrefixes == nil || w.PeerRoutedPrefixes == nil {
+		return nil, errors.New("incomplete saved WireGuard public peer or routed-prefix evidence")
+	}
+	local, err := protocol.WireGuardPrefixSet(w.LocalRoutedPrefixes)
+	if err != nil {
+		return nil, err
+	}
+	peer, err := protocol.WireGuardPrefixSet(w.PeerRoutedPrefixes)
+	if err != nil {
+		return nil, err
+	}
+	return &protocol.WireGuardLink{LocalPublicKey: w.LocalPublicKey, PeerPublicKey: w.PeerPublicKey,
+		ListenPort: w.ListenPort, PeerPort: w.PeerPort, LocalKeepalive: *w.LocalKeepalive, PeerKeepalive: *w.PeerKeepalive,
+		LocalRoutedPrefixes: local, PeerRoutedPrefixes: peer}, nil
 }
 
 func equalWireGuardPrefixes(a, b []string) bool {
@@ -51,16 +66,22 @@ func sameWireGuardResource(want, actual protocol.Resource) bool {
 		return false
 	}
 	a, b := *want.Link, *actual.Link
-	x, y := *a.WireGuard, *b.WireGuard
+	x, y := a.WireGuard, b.WireGuard
 	a.WireGuard, b.WireGuard = nil, nil
-	if !reflect.DeepEqual(a, b) || !equalWireGuardPrefixes(x.LocalRoutedPrefixes, y.LocalRoutedPrefixes) ||
+	return reflect.DeepEqual(a, b) && sameWireGuardPublic(x, y, true)
+}
+
+func sameWireGuardPublic(want, actual *protocol.WireGuardLink, historical bool) bool {
+	if want == nil || actual == nil {
+		return want == actual
+	}
+	x, y := *want, *actual
+	if !equalWireGuardPrefixes(x.LocalRoutedPrefixes, y.LocalRoutedPrefixes) ||
 		!equalWireGuardPrefixes(x.PeerRoutedPrefixes, y.PeerRoutedPrefixes) {
 		return false
 	}
 	x.LocalRoutedPrefixes, x.PeerRoutedPrefixes, y.LocalRoutedPrefixes, y.PeerRoutedPrefixes = nil, nil, nil, nil
-	// Unknown legacy incarnation is not fabricated. An explicitly
-	// selected lifetime must match the current committed identity.
-	if x.ProviderIncarnation == "" {
+	if historical && x.ProviderIncarnation == "" {
 		y.ProviderIncarnation = ""
 	}
 	return reflect.DeepEqual(x, y)
@@ -82,15 +103,37 @@ type stlWireGuardStatus struct {
 }
 
 func selectedSTLKernel(rows []kernelLink, id string) (*kernelLink, error) {
+	return selectedResourceKernel(rows, id, "")
+}
+
+func selectedCarrierInterface(v protocol.Resource) string {
+	if v.Link != nil && v.Link.IsCarrier() && v.Link.Carrier != nil {
+		return v.Link.Carrier.Interface
+	}
+	return ""
+}
+
+// For ordinary links retain the existing alias selection. A composed
+// provider owns its generation-qualified alias and reports the selected
+// private interface by name and index. A possible orphan or duplicate
+// also prevents false absence; a match here never authorizes native
+// deletion or claims provider ownership.
+func selectedResourceKernel(rows []kernelLink, id, selected string) (*kernelLink, error) {
 	var out *kernelLink
+	alias := "stl:" + id
 	for n := range rows {
-		if rows[n].Alias != "stl:"+id {
+		k := &rows[n]
+		possibleCarrier := selected != "" && (k.Name == selected ||
+			strings.HasPrefix(k.Alias, alias+":") ||
+			strings.HasPrefix(k.Alias, "stl:quic:"+id+":tx:") ||
+			k.Alias == "stl:masque:"+id)
+		if k.Alias != alias && !possibleCarrier {
 			continue
 		}
 		if out != nil {
-			return nil, errors.New("duplicate STL kernel identity")
+			return nil, errors.New("duplicate possible STL kernel attachment")
 		}
-		out = &rows[n]
+		out = k
 	}
 	return out, nil
 }

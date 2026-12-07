@@ -17,7 +17,7 @@ import (
 )
 
 func carrierPreviewFixture(mode string, offer []byte) []byte {
-	h := map[string]any{"schema_version": 1, "link_id": providerFixtureID, "backend": carrierBackend(mode),
+	h := map[string]any{"schema_version": 1, "link_id": providerFixtureID, "backend": STLCarrierBackend(mode),
 		"confirmation_sha256": protocol.Digest(offer), "sensitive": true, "private_key": "DO_NOT_RETAIN",
 		"wss": map[string]string{"receiver_role": "DO_NOT_RETAIN"}}
 	switch mode {
@@ -185,7 +185,7 @@ func TestCarrierPreviewAndReceiptDiscriminants(t *testing.T) {
 func TestCarrierIntentAndObservationEvidence(t *testing.T) {
 	for _, mode := range []string{"wss", "quic", "masque", "spoof"} {
 		t.Run(mode, func(t *testing.T) {
-			raw := `{"schema_version":1,"link_id":"` + providerFixtureID + `","saved_state":"committed","retained_identity":true,"known_dependent_links":[],"pending_operations":[],"removal_receipts":[],"recovery_receipts":[],"link":{"id":"` + providerFixtureID + `","backend":"` + carrierBackend(mode) + `","encapsulation":"udp","local_address":"10.0.0.1/30","peer_address":"10.0.0.2/30","local_underlay":"192.0.2.1","peer_underlay":"192.0.2.2","desired_lifecycle":"active","provider_identity":{"incarnation":"` + providerIncarnation + `","revision":"` + providerRevision + `"},"` + mode + `":{"role":"listen","private_key":"DO_NOT_RETAIN"}}}`
+			raw := `{"schema_version":1,"link_id":"` + providerFixtureID + `","saved_state":"committed","retained_identity":true,"known_dependent_links":[],"pending_operations":[],"removal_receipts":[],"recovery_receipts":[],"link":{"id":"` + providerFixtureID + `","backend":"` + STLCarrierBackend(mode) + `","encapsulation":"udp","local_address":"10.0.0.1/30","peer_address":"10.0.0.2/30","local_underlay":"192.0.2.1","peer_underlay":"192.0.2.2","desired_lifecycle":"active","provider_identity":{"incarnation":"` + providerIncarnation + `","revision":"` + providerRevision + `"},"` + mode + `":{"role":"listen","private_key":"DO_NOT_RETAIN"}}}`
 			i, err := decodeSTLSavedIntent([]byte(raw), providerFixtureID)
 			if err != nil {
 				t.Fatal(err)
@@ -194,7 +194,7 @@ func TestCarrierIntentAndObservationEvidence(t *testing.T) {
 			if strings.Contains(string(b), "DO_NOT_RETAIN") || !strings.Contains(string(b), `"`+mode+`":{"`) {
 				t.Fatal("public carrier projection lost or private field retained")
 			}
-			v := STLCarrierIntent{carrierBackend(mode), i}
+			v := STLCarrierIntent{STLCarrierBackend(mode), i}
 			status := stlResult{Schema: 1, MachineDecoded: true, Link: i.Link.stlLink, Verified: true, SavedConsistency: "canonical_link_lease", Connectivity: "not_measured"}
 			if mode != "spoof" {
 				status.LocalActivation = &stlLocalActivation{State: "up", IfIndex: 7}

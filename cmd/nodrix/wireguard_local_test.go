@@ -44,6 +44,33 @@ func TestIPsecLocalExactOperationAndReceipt(t *testing.T) {
 	}
 }
 
+func TestCarrierLocalExactOperationAndReceipt(t *testing.T) {
+	for _, mode := range []string{"wss", "quic", "masque"} {
+		t.Run(mode, func(t *testing.T) {
+			v := publicWireGuardFixture()
+			v.Link.Carrier = &protocol.STLCarrierLink{ProviderIncarnation: "i1:11111111111111111111111111111111", Interface: "stl-carrier"}
+			f := false
+			switch mode {
+			case "wss":
+				v.Link.Backend = protocol.STLModeWSS
+				v.Link.Carrier.WSS = &protocol.STLWSSConfig{Role: "listen", TCPPort: 443, PublicTLS: &f}
+			case "quic":
+				v.Link.Backend = protocol.STLModeQUIC
+				v.Link.Carrier.QUIC = &protocol.STLQUICConfig{Role: "dial", UDPPort: 443, ForwardUDPPort: 51900, PublicHTTP3: &f}
+			case "masque":
+				v.Link.Backend = protocol.STLModeMASQUE
+				v.Link.WireGuard = nil
+				v.Link.Local, v.Link.Peer = "10.1.0.1/32", "10.1.0.2/32"
+				v.Link.Carrier.MASQUE = &protocol.STLMASQUEConfig{Role: "listen", Transport: "h2", TCPPort: 443, PublicTLS: &f}
+			}
+			run := func(ctx context.Context, args []string, out, stderr io.Writer) error {
+				return runCarrierLocal(ctx, append([]string{"-mode", mode}, args...), out, stderr)
+			}
+			testProtectedLocalExactOperationAndReceipt(t, run, v, publicWireGuardFixture())
+		})
+	}
+}
+
 func testProtectedLocalExactOperationAndReceipt(t *testing.T, run func(context.Context, []string, io.Writer, io.Writer) error, v, foreign protocol.Resource) {
 	t.Helper()
 	dir := t.TempDir()
@@ -218,7 +245,7 @@ func TestCarrierLocalSelectionRejectsUnsupportedCombinations(t *testing.T) {
 		{"-mode", "wss", "-action", "create", "-request", review, "-handoff", offer, "-certificate-file", "/cert"},
 		{"-mode", "masque", "-action", "resume", "-handoff", offer, "-review", review, "-web-origin", "http://127.0.0.1:8080"},
 		{"-mode", "quic", "-action", "status", "-resource", review},
-		{"-mode", "masque", "-action", "adopt", "-resource", review, "-operation", "op", "-fence", "0"},
+		{"-mode", "spoof", "-action", "adopt", "-resource", review, "-operation", "op", "-fence", "0"},
 	} {
 		args = append([]string{"-config", cfg}, args...)
 		var out bytes.Buffer

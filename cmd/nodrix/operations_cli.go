@@ -289,6 +289,8 @@ func (o opsOptions) request(action string) (string, string, error) {
 		return http.MethodPost, "/v1/resources/inspect", nil
 	case "local-operation":
 		return http.MethodPost, "/v1/operations", nil
+	case "local-operation-selected":
+		return http.MethodPost, "/v1/operations/selected", nil
 	case "local-resource":
 		if required(o.resource) {
 			add("key", o.resource)
@@ -337,7 +339,7 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.Usage = func() {
 		f.SetOutput(stderr)
 		defer f.SetOutput(io.Discard)
-		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: access-list access-client agent-update-status overview nodes node services service resources jobs job authority streams history capacity capabilities probes probe probe-health incidents incident-transitions alert-configuration alert-deliveries alert-delivery probe-definitions probe-definition path-runs path-run path-dependency route-plan local-capabilities local-resource local-probe-definition\nJSON on stdin: node-metadata-save service-save access-save access-revoke agent-update register preview submit enqueue inspect diagnosis frp-registration probe-health-set probe-health-evaluate incident-reconcile alert-test alert-resolve path-submit path-preview path-submit-prepared path-rank route-plan-prepare route-plan-submit local-operation\nActive local measurement: local-probe - use -id before action\nCancel requested central measurement/run: cancel-measurement, path-cancel or route-plan-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
+		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: access-list access-client agent-update-status overview nodes node services service resources jobs job authority streams history capacity capabilities probes probe probe-health incidents incident-transitions alert-configuration alert-deliveries alert-delivery probe-definitions probe-definition path-runs path-run path-dependency route-plan local-capabilities local-resource local-probe-definition\nJSON on stdin: node-metadata-save service-save access-save access-revoke agent-update register preview submit enqueue inspect diagnosis frp-registration probe-health-set probe-health-evaluate incident-reconcile alert-test alert-resolve path-submit path-preview path-submit-prepared path-rank route-plan-prepare route-plan-submit local-operation local-operation-selected\nActive local measurement: local-probe - use -id before action\nCancel requested central measurement/run: cancel-measurement, path-cancel or route-plan-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
 		f.PrintDefaults()
 	}
 	if err := f.Parse(args); err != nil {

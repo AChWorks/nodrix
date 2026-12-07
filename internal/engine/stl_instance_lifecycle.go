@@ -17,6 +17,9 @@ func exactSTLLifecycleSpec(v protocol.Resource, i stlSavedIntent) bool {
 	if v.Engine != "stl" || v.Validate() != nil || i.State != "committed" || i.Link == nil || i.ID != v.Instance || len(i.PendingOperations) != 0 {
 		return false
 	}
+	if v.Link.IsCarrier() {
+		return exactCarrierIntent(v, i)
+	}
 	if v.Link.IsIPsec() {
 		return exactIPsecIntent(v, i)
 	}
@@ -27,16 +30,35 @@ func exactSTLLifecycleSpec(v protocol.Resource, i stlSavedIntent) bool {
 	return exactPlainSTLSpec(v, i)
 }
 
-func stlSavedWitness(i stlSavedIntent, status stlResult) bool {
+func stlSavedIdentityWitness(i stlSavedIntent, status stlResult) bool {
 	return i.Link != nil && i.Link.ProviderIdentity.valid() && status.MachineDecoded &&
-		status.Schema == 1 && status.SavedConsistency == "canonical_link_lease" &&
-		status.Link.ID == i.ID && status.Link.ProviderIdentity == i.Link.ProviderIdentity &&
+		status.Schema == 1 && status.Link.ID == i.ID && status.Link.ProviderIdentity == i.Link.ProviderIdentity &&
 		status.Link.DesiredLifecycle == i.Link.DesiredLifecycle && status.Link.Backend == i.Link.Backend &&
 		status.Link.Encapsulation == i.Link.Encapsulation && status.Link.Local == i.Link.Local && status.Link.Peer == i.Link.Peer
 }
-func stlLifecycleWitness(i stlSavedIntent, status stlResult) bool {
+func stlSavedWitness(i stlSavedIntent, status stlResult) bool {
+	return status.SavedConsistency == "canonical_link_lease" && stlSavedIdentityWitness(i, status)
+}
+
+// QUIC's native inspector owns its own non-reentrant lease. Its public
+// status correlates equal saved records and recovery state at the outer
+// boundaries with the exact nonzero revision. Accept that distinct
+// contract only for QUIC; never label it a canonical Link lease. All
+// subsequent managed native writes remain guarded by that revision.
+func stlResourceWitness(v protocol.Resource, i stlSavedIntent, status stlResult) bool {
+	if v.Link != nil && v.Link.IsCarrier() {
+		return i.Link != nil && v.Link.Carrier != nil && i.Link.ProviderIdentity != (stlProviderIdentity{}) &&
+			len(i.PendingOperations) == 0 && i.Link.Backend == v.Link.Backend &&
+			i.Link.ThroughputInterface == v.Link.Carrier.Interface && status.Link.ThroughputInterface == v.Link.Carrier.Interface &&
+			stlSavedIdentityWitness(i, status) &&
+			(status.SavedConsistency == "canonical_link_lease" ||
+				v.Link.Backend == protocol.STLModeQUIC && status.SavedConsistency == "same_saved_record_at_boundaries")
+	}
+	return stlSavedWitness(i, status)
+}
+func stlLifecycleWitness(v protocol.Resource, i stlSavedIntent, status stlResult) bool {
 	a := status.LocalActivation
-	return stlSavedWitness(i, status) && a != nil &&
+	return stlResourceWitness(v, i, status) && a != nil &&
 		((a.State == "up" || a.State == "down") && a.IfIndex > 0 || a.State == "absent" && a.IfIndex == 0)
 }
 
@@ -55,7 +77,7 @@ func (s STL) observeInstance(ctx context.Context, v protocol.Resource) (Instance
 		return InstanceObservation{}, nil, err
 	}
 	if i.State == "absent" {
-		o, e := s.observeSavedAbsent(ctx, v.Instance)
+		o, e := s.observeSavedAbsent(ctx, v)
 		if e != nil {
 			return InstanceObservation{}, nil, e
 		}
@@ -68,7 +90,7 @@ func (s STL) observeInstance(ctx context.Context, v protocol.Resource) (Instance
 		return InstanceObservation{}, nil, ErrForeign
 	}
 	status, statusErr := s.call(ctx, nil, "link", "status", v.Instance)
-	if !stlLifecycleWitness(i, status) {
+	if !stlLifecycleWitness(v, i, status) {
 		return InstanceObservation{}, nil, errors.Join(errors.New("exact STL activation observation unavailable"), statusErr)
 	}
 	state := protocol.InstanceDrifted
@@ -77,8 +99,8 @@ func (s STL) observeInstance(ctx context.Context, v protocol.Resource) (Instance
 	} else if statusErr == nil && stlProviderActive(v, i, status) {
 		state = protocol.InstanceActive
 	}
-	// The provider has already correlated status with the exact saved
-	// identity under its lease. No second native/kernel status pass.
+	// The provider has correlated the selected native observation with
+	// the exact saved revision under its advertised consistency contract.
 	return InstanceObservation{State: state, Owned: true, Identity: protocol.Digest([]byte(i.Link.ProviderIdentity.Incarnation)), Revision: stlActivationRevision(i.Link.ProviderIdentity, *status.LocalActivation, state)}, &STLSavedPrecondition{LinkID: i.ID, ExpectedIncarnation: i.Link.ProviderIdentity.Incarnation, ExpectedRevision: i.Link.ProviderIdentity.Revision}, nil
 }
 func (s STL) ObserveInstance(ctx context.Context, v protocol.Resource) (InstanceObservation, error) {

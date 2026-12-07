@@ -17,7 +17,8 @@ import (
 // These are the published native command families, not a replacement
 // carrier implementation. A native pairing is local operator work;
 // its receipt is not a managed Resource, authority or peer-health proof.
-func carrierBackend(mode string) string {
+// STLCarrierBackend resolves the published local command family to its native backend.
+func STLCarrierBackend(mode string) string {
 	switch mode {
 	case "wss":
 		return "wireguard-wss"
@@ -30,7 +31,7 @@ func carrierBackend(mode string) string {
 }
 
 func carrierPairingMode(mode string) bool {
-	return carrierBackend(mode) != "" && mode != "spoof"
+	return STLCarrierBackend(mode) != "" && mode != "spoof"
 }
 
 // The local TLS options are passed unchanged to the selected MASQUE
@@ -122,7 +123,7 @@ func decodeCarrierPreview(mode string, raw []byte) (STLCarrierPreview, error) {
 		Sensitive    bool   `json:"sensitive"`
 	}
 	if !carrierPairingMode(mode) || json.Unmarshal(raw, &h) != nil || h.Schema != 1 ||
-		h.Backend != carrierBackend(mode) || !protocol.ValidSTLLinkID(h.ID) ||
+		h.Backend != STLCarrierBackend(mode) || !protocol.ValidSTLLinkID(h.ID) ||
 		!protocol.ValidDigest(h.Confirmation) || !h.Sensitive {
 		return p, invalid
 	}
@@ -285,7 +286,7 @@ type STLCarrierIntent struct {
 }
 
 func (s STL) ReadCarrierIntent(ctx context.Context, mode, id string) (STLCarrierIntent, error) {
-	backend := carrierBackend(mode)
+	backend := STLCarrierBackend(mode)
 	if backend == "" {
 		return STLCarrierIntent{}, errors.New("unknown native carrier selection")
 	}

@@ -15,7 +15,7 @@ import (
 // the provider's kernel/protocol checks. A native result is local evidence,
 // never a claim that the peer or an application is reachable.
 func stlProviderActive(v protocol.Resource, i stlSavedIntent, status stlResult) bool {
-	return exactSTLLifecycleSpec(v, i) && stlLifecycleWitness(i, status) &&
+	return exactSTLLifecycleSpec(v, i) && stlLifecycleWitness(v, i, status) &&
 		i.Link.DesiredLifecycle == "active" && status.LocalActivation.State == "up" &&
 		stlStatusOK(status) && status.Verified && stlReportedTuning(v.Link, status)
 }
@@ -58,6 +58,10 @@ func stlStatusAttachment(status stlResult) (string, int) {
 		}
 	case "wireguard":
 		name, index = status.WireGuard.Interface, status.WireGuard.IfIndex
+	case protocol.STLModeWSS, protocol.STLModeQUIC, protocol.STLModeMASQUE:
+		if status.LocalActivation != nil {
+			name, index = status.Link.ThroughputInterface, status.LocalActivation.IfIndex
+		}
 	case "ipsec":
 		if status.IPsec != nil {
 			name, index = status.IPsec.Interface, status.IPsec.IfIndex
@@ -80,7 +84,8 @@ func stlStatusAttachment(status stlResult) (string, int) {
 // resolution, because those effects are NODRIX-owned.
 func stlAttachmentMetrics(status stlResult, k *kernelLink, digest string) *NativeLinkReading {
 	name, index := stlStatusAttachment(status)
-	if name == "" || k == nil || k.Alias != "stl:"+status.Link.ID || k.Name != name {
+	if name == "" || k == nil || k.Name != name ||
+		(!(protocol.Link{Backend: status.Link.Backend}).IsCarrier() && k.Alias != "stl:"+status.Link.ID) {
 		return nil
 	}
 	n := positiveInt(k.Index)
@@ -94,7 +99,7 @@ func stlAttachmentMetrics(status stlResult, k *kernelLink, digest string) *Nativ
 
 func stlProviderObservation(v protocol.Resource, i stlSavedIntent, status stlResult, k *kernelLink, digest string) Observation {
 	o := Observation{Present: true, Detail: "selected STL saved intent or native activation not verified"}
-	if !exactSTLLifecycleSpec(v, i) || !stlSavedWitness(i, status) {
+	if !exactSTLLifecycleSpec(v, i) || !stlResourceWitness(v, i, status) {
 		return o
 	}
 	// Correlated saved ownership is not active state or adoption evidence.
@@ -116,7 +121,7 @@ func stlProviderObservation(v protocol.Resource, i stlSavedIntent, status stlRes
 	return o
 }
 
-func (s STL) observeSavedAbsent(ctx context.Context, id string) (Observation, error) {
+func (s STL) observeSavedAbsent(ctx context.Context, v protocol.Resource) (Observation, error) {
 	// Saved absence is not an assertion that an orphaned resource has been
 	// removed. This small manager-side check protects scoped removal and
 	// NODRIX route dependencies, not a provider protocol implementation.
@@ -124,7 +129,7 @@ func (s STL) observeSavedAbsent(ctx context.Context, id string) (Observation, er
 	if err != nil {
 		return Observation{}, err
 	}
-	k, err := selectedSTLKernel(rows, id)
+	k, err := selectedResourceKernel(rows, v.Instance, selectedCarrierInterface(v))
 	if err != nil {
 		return Observation{}, err
 	}
@@ -136,7 +141,7 @@ func (s STL) observeSavedAbsent(ctx context.Context, id string) (Observation, er
 
 func (s STL) inspectProviderIntent(ctx context.Context, v protocol.Resource, i stlSavedIntent, observed *stlResult) (Observation, error) {
 	if i.State == "absent" && len(i.PendingOperations) == 0 {
-		return s.observeSavedAbsent(ctx, v.Instance)
+		return s.observeSavedAbsent(ctx, v)
 	}
 	if !exactSTLLifecycleSpec(v, i) {
 		return Observation{Present: true, Detail: "selected STL public intent differs or has pending native operations"}, nil
@@ -147,25 +152,25 @@ func (s STL) inspectProviderIntent(ctx context.Context, v protocol.Resource, i s
 		status = *observed
 	} else {
 		status, err = s.call(ctx, nil, "link", "status", v.Instance)
-		if err != nil && (ctx.Err() != nil || !stlSavedWitness(i, status)) {
+		if err != nil && (ctx.Err() != nil || !stlResourceWitness(v, i, status)) {
 			return Observation{}, err
 		}
 		if err != nil {
 			status.Verified = false
 		}
 	}
-	if !stlSavedWitness(i, status) {
+	if !stlResourceWitness(v, i, status) {
 		return Observation{Present: true, Detail: "selected STL saved identity changed or was not correlated with status"}, nil
 	}
 	if err = s.confirmHistoricalIntent(ctx, i); err != nil {
 		return Observation{}, err
 	}
-	// Metrics are optional. The provider status under its canonical lease
+	// Metrics are optional. The provider's native consistency contract
 	// already binds this local result to the selected committed revision.
 	var k *kernelLink
 	if stlProviderActive(v, i, status) {
 		if rows, e := s.kernel(ctx, true); e == nil {
-			k, _ = selectedSTLKernel(rows, v.Instance)
+			k, _ = selectedResourceKernel(rows, v.Instance, selectedCarrierInterface(v))
 		}
 	}
 	return stlProviderObservation(v, i, status, k, s.Digest), nil
@@ -197,7 +202,11 @@ func (s STL) resolveProviderAttachment(ctx context.Context, id string, status st
 	if err != nil {
 		return "", err
 	}
-	k, err := selectedSTLKernel(rows, id)
+	var selected string
+	if (protocol.Link{Backend: status.Link.Backend}).IsCarrier() {
+		selected = name
+	}
+	k, err := selectedResourceKernel(rows, id, selected)
 	if err != nil {
 		return "", err
 	}

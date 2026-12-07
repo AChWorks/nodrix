@@ -71,7 +71,7 @@ func readOpsFailure(resp *http.Response, out io.Writer, id string, mutating bool
 	case 401, 403:
 		class, detail, definite = "denied", "local peer or selected operation is not authorized", true
 	case 409:
-		class, detail, definite = "conflict", "operation identity or resource authority conflict; inspect the exact identity", action != "local-operation"
+		class, detail, definite = "conflict", "operation identity or resource authority conflict; inspect the exact identity", action != "local-operation" && action != "local-operation-selected"
 	case 404:
 		class, detail, definite = "not_found", "requested route or record was not found", true
 	case 405:

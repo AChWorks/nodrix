@@ -10,7 +10,7 @@ const ResourceFeatureGREFou = "stl_gre_fou"
 // The codec features are independent of installed adapter readiness or
 // authorization. Advertise only understood shapes; echo the intersection.
 func ResourceFeatures() []string {
-	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle, ResourceFeatureBackhaulTransports, ResourceFeatureCertificateApplication, ResourceFeatureSTLPlain, ResourceFeatureSTLTuning, ResourceFeatureSTLProtected}
+	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle, ResourceFeatureBackhaulTransports, ResourceFeatureCertificateApplication, ResourceFeatureSTLPlain, ResourceFeatureSTLTuning, ResourceFeatureSTLProtected, ResourceFeatureSTLCarrier}
 }
 
 func SharedResourceFeatures(peer []string) []string {
@@ -34,6 +34,9 @@ func (r Resource) RequiredResourceFeature() string {
 		return ""
 	}
 	if r.Engine == "stl" && r.Link != nil {
+		if r.Link.IsCarrier() {
+			return ResourceFeatureSTLCarrier
+		}
 		if r.Link.IsIPsec() {
 			return ResourceFeatureSTLProtected
 		}
@@ -56,6 +59,8 @@ func STLResourceFeature(backend string) string {
 		return ResourceFeatureSTLPlain
 	case STLModeIPsecESP, STLModeIPsecNATT:
 		return ResourceFeatureSTLProtected
+	case STLModeWSS, STLModeQUIC, STLModeMASQUE:
+		return ResourceFeatureSTLCarrier
 	case STLModeWireGuard:
 		return ResourceFeatureSTLWireGuard
 	default:
@@ -90,7 +95,7 @@ const CommandFRPRegistrationVersion = 2
 const CommandNativeBackhaulVersion = 4
 
 func (c Command) WireVersion() int {
-	if c.Resource.Link != nil && c.Resource.Link.IsIPsec() {
+	if c.Resource.Link != nil && (c.Resource.Link.IsIPsec() || c.Resource.Link.IsCarrier()) {
 		return CommandSTLProtectedVersion
 	}
 	if c.STLTuning != nil || c.Action == STLTuneAction || c.Resource.Link != nil && c.Resource.Link.UsesSTLTuningConfig() {
@@ -119,6 +124,11 @@ func (c Command) ResourceFeatureSupported(features []string) bool {
 	base := c.Resource.RequiredResourceFeature()
 	extended := c.Resource.FRP != nil && c.Resource.FRP.UsesRegistrationOptions()
 	versioned := c.Version > Version || c.WireVersion() > Version
+	// Carrier extends the same unpublished protected wire/storage family,
+	// but advertises a distinct mode codec for mixed development peers.
+	if c.Version == CommandSTLProtectedVersion && !slices.Contains(features, ResourceFeatureSTLProtected) {
+		return false
+	}
 	if c.Version == CommandSTLTuningVersion {
 		if !slices.Contains(features, ResourceFeatureSTLTuning) || !slices.Contains(features, ResourceFeatureSTLPlain) {
 			return false
@@ -162,8 +172,11 @@ func (l Link) STLNativeMode() (backend, encapsulation string) {
 	case STLModeIPIPGue:
 		return "ipip", "gue"
 	}
-	if l.Backend == STLModeWireGuard {
-		return "wireguard", "udp"
+	switch l.Backend {
+	case STLModeWireGuard, STLModeWSS, STLModeQUIC:
+		return l.Backend, "udp"
+	case STLModeMASQUE:
+		return l.Backend, "tls"
 	}
 	return l.Backend, "native"
 }

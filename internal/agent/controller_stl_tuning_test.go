@@ -21,19 +21,27 @@ func ipsecFixtureResource(v protocol.Resource) protocol.Resource {
 	v.Link = &l
 	return v
 }
-func testSTLTuningNegotiation(t *testing.T, ctx context.Context, s *controller.Store, n *fixtureNode, protected ...bool) {
+func testSTLTuningNegotiation(t *testing.T, ctx context.Context, s *controller.Store, n *fixtureNode, kind ...string) {
 	t.Helper()
 	a := newTuningFixture()
 	n.registry["stl"] = a
 	n.reopen(t, ctx)
 	v := plainFixtureResource()
-	isProtected := len(protected) > 0 && protected[0]
+	isProtected := len(kind) > 0
 	feature, journalVersion, controllerVersion := protocol.ResourceFeatureSTLTuning, journalSTLTuning, 11
 	prefix := "tuning-"
 	if isProtected {
 		v = ipsecFixtureResource(v)
 		feature, journalVersion, controllerVersion = protocol.ResourceFeatureSTLProtected, journalSTLProtected, 13
 		prefix = "protected-"
+		if kind[0] == "carrier" {
+			v.Link.Backend = protocol.STLModeMASQUE
+			v.Link.IPsec = nil
+			v.Link.Local, v.Link.Peer = "10.0.4.1/32", "10.0.4.2/32"
+			publicTLS := false
+			v.Link.Carrier = &protocol.STLCarrierLink{ProviderIncarnation: "i1:11111111111111111111111111111111", Interface: "stl-carrier", MASQUE: &protocol.STLMASQUEConfig{Role: "listen", Transport: "h3", UDPPort: 443, PublicTLS: &publicTLS, TLSServerName: "example.test"}}
+			feature, prefix = protocol.ResourceFeatureSTLCarrier, "carrier-"
+		}
 	}
 	enqueue := func(c protocol.Command) protocol.Command {
 		t.Helper()
@@ -155,7 +163,9 @@ func testSTLTuningNegotiation(t *testing.T, ctx context.Context, s *controller.S
 	if err != nil || !ok || d["present"] != true || d["desired_lifecycle"] != protocol.InstanceStopped || !reflect.DeepEqual(d["spec"], v) {
 		t.Fatal("tuned desired intent lost", out, err)
 	}
-	if isProtected {
+	if isProtected && kind[0] == "carrier" {
+		t.Log("STL_CARRIER_POSTGRES_MTLS_PASS")
+	} else if isProtected {
 		t.Log("STL_IPSEC_POSTGRES_MTLS_PASS")
 	} else {
 		t.Log("STL_TUNING_POSTGRES_MTLS_PASS")

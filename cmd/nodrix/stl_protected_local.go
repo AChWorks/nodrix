@@ -57,7 +57,7 @@ func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, 
 		actions = "create, preview, import, resume, observe, takeover, adopt, release"
 	}
 	if mode == "carrier" {
-		actions = "create, preview, import, resume, observe, status (Spoof: observe/status)"
+		actions = "create, preview, import, resume, observe, status, resource, takeover, adopt, release (Spoof: observe/status)"
 		f.StringVar(&carrier, "mode", "", "native carrier: wss, quic, masque, spoof")
 		f.StringVar(&local.CertificateFile, "certificate-file", "", "MASQUE local listener certificate path")
 		f.StringVar(&local.PrivateKeyFile, "private-key-file", "", "MASQUE local listener private key path")
@@ -69,16 +69,12 @@ func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, 
 	review := f.String("review", "", "absolute retained local preview JSON")
 	linkHelp := "exact native Link ID for observe"
 	if mode == "carrier" {
-		linkHelp = "exact native Link ID for observe/status"
+		linkHelp = "exact native Link ID for observe/status/resource"
 	}
 	link := f.String("link", "", linkHelp)
-	var resource, operation *string
-	var fence *int64
-	if mode != "carrier" {
-		resource = f.String("resource", "", "absolute retained public resource JSON for the selected local operation")
-		operation = f.String("operation", "", "exact local operation ID")
-		fence = f.Int64("fence", -1, "explicit current resource fence for local operation")
-	}
+	resource := f.String("resource", "", "absolute retained public resource JSON for the selected local operation")
+	operation := f.String("operation", "", "exact local operation ID")
+	fence := f.Int64("fence", -1, "explicit current resource fence for local operation")
 	timeout := f.Duration("timeout", 0, "optional caller-selected overall request budget")
 	if err := f.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -138,6 +134,8 @@ func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, 
 		selected = (mode == "wireguard" || mode == "carrier") && require("handoff", "review")
 	case "observe":
 		selected = require("link")
+	case "resource":
+		selected = mode == "carrier" && require("link")
 	case "status":
 		if mode == "carrier" {
 			selected = require("link")
@@ -147,7 +145,7 @@ func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, 
 	case "connect":
 		selected = mode == "ipsec" && require("resource")
 	case "takeover", "adopt", "release":
-		selected = mode != "carrier" && require("resource", "operation", "fence")
+		selected = require("resource", "operation", "fence")
 	default:
 		return protectedSTLLocalError(mode, "select a supported protected local "+mode+" action")
 	}
@@ -173,7 +171,11 @@ func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, 
 		if err := readProtectedSTLSelection(mode, *resource, &v); err != nil {
 			return err
 		}
-		return protectedSTLLocalOperation(ctx, mode, c, *action, *operation, *fence, v, out)
+		operationMode := mode
+		if mode == "carrier" {
+			operationMode = engine.STLCarrierBackend(carrier)
+		}
+		return protectedSTLLocalOperation(ctx, operationMode, c, *action, *operation, *fence, v, out)
 	}
 	if c.STL == nil {
 		return protectedSTLLocalError(mode, "selected Agent has no configured STL provider")
@@ -204,6 +206,8 @@ func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, 
 			value, err = s.ReadCarrierIntent(ctx, carrier, *link)
 		case "status":
 			value, err = s.ObserveCarrier(ctx, carrier, *link)
+		case "resource":
+			value, err = s.ReadCarrierResource(ctx, carrier, *link)
 		}
 	} else if mode == "ipsec" {
 		switch *action {
@@ -272,7 +276,7 @@ func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, 
 func protectedSTLLocalOperation(ctx context.Context, mode string, c agentConfig, action, id string, fence int64, v protocol.Resource, out io.Writer) error {
 	matches := v.Engine == "stl" && v.Link != nil &&
 		(mode == "wireguard" && v.Link.Backend == protocol.STLModeWireGuard && v.Link.WireGuard != nil ||
-			mode == "ipsec" && v.Link.IsIPsec())
+			mode == "ipsec" && v.Link.IsIPsec() || v.Link.IsCarrier() && v.Link.Backend == mode)
 	if !matches {
 		return protectedSTLLocalError(mode, "select an exact public native "+mode+" resource")
 	}

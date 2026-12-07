@@ -266,6 +266,8 @@ OR coalesce(json_extract(CAST(command AS TEXT),'$.resource.frp.client.user'),'')
 OR json_type(CAST(command AS TEXT),'$.resource.backhaul.tls')='object'
 OR coalesce(json_extract(CAST(command AS TEXT),'$.resource.backhaul.transport'),'') NOT IN ('','tcp')
  OR json_type(CAST(command AS TEXT),'$.resource.link.ipsec')='object'
+ OR json_type(CAST(command AS TEXT),'$.resource.link.carrier')='object'
+ OR json_extract(CAST(command AS TEXT),'$.resource.link.backend') IN ('wireguard-wss','wireguard-quic','masque')
  OR json_extract(CAST(command AS TEXT),'$.resource.link.backend') IN ('ipsec-esp','ipsec-nat-t')
  OR json_type(CAST(command AS TEXT),'$.stl_tuning')='object'
  OR json_extract(CAST(command AS TEXT),'$.action')='stl_tune'

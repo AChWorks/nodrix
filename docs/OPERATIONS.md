@@ -3334,7 +3334,7 @@ retain their previous wire representation. Guided Web/TUI forms and operator pai
 
 The structured command action `stl_tune` changes one endpoint setting
 through STL's native guarded `set-mtu` or `set-tx-queue` transaction.
-It applies to managed plain STL, WireGuard and typed IPsec resources when the installed
+It applies to managed plain STL, WireGuard, typed IPsec, WSS, QUIC and MASQUE resources when the installed
 provider advertises the corresponding mode and operation. IPsec's distinct manager integration workflow still requires acceptance. First inspect the
 exact managed resource with `instance_lifecycle` selection. Build the next
 command using `protocol.STLTuningFromInspection` and a fresh operation ID,
@@ -3542,14 +3542,48 @@ intent, including pending/removal/recovery evidence. `-action status
 saved provider identity and exposes the actual consistency basis,
 interface verification, optional activation and connectivity. For QUIC
 the selected release reports `same_saved_record_at_boundaries`;
-do not claim a canonical observation lease or promote that result into
-the existing managed mutation proof. Spoof's distinct Setup Code
+do not claim a canonical observation lease. Managed QUIC uses the exact
+provider revision correlated by this mode-specific observation; each
+mutation still needs its native precondition. Spoof's distinct Setup Code
 workflow remains provider-local; `-mode spoof` exposes saved intent
 and status only, with no invented universal pause/resume support.
-These entrypoints do not create a new Journal resource schema, central
-adoption or remote operation. Guarded managed integration, native
-specialized recovery/retirement and installed multi-node qualification
-are still separate outstanding R1 work.
+### Managed carriers through the shared API and CLI
+
+After native pairing, select the exact committed public resource with
+`carrier-local -action resource -link LINK_ID`. It includes the provider
+incarnation, observed private interface, public endpoint/role configuration
+and saved tuning policies; no protected handoff or credentials. A resource
+projection is neither adoption nor permission to mutate. Use the existing
+selected Agent ownership workflow (`takeover`, `adopt`, `release` with
+the retained resource document, exact operation ID and current fence).
+For stopped instances, use the shared lifecycle inspection and adoption
+selection rather than an active-only adoption shortcut.
+
+The same typed resource can be sent to the existing Controller operations
+API and `nodrix ops` commands. For node-bound local automation, use
+`nodrix ops -socket SOCKET local-operation-selected < command.json`;
+the existing selected endpoint verifies the command's node and epoch.
+The carrier codec is negotiated as `stl_native_carrier_v1`, using the
+unpublished protected wire/storage family (v8) and requiring the relevant
+lifecycle/tuning features. Unsupported carrier commands remain queued
+without letting later commands for that resource overtake them. Explicit
+adoption, removal, repair, lifecycle and tuning reuse the Journal and
+native guarded operations. Protected creation stays local; ordinary
+Ensure cannot create a missing protected carrier. Peer traffic is not
+inferred from local activation.
+
+Cross-engine claims describe only the committed local socket bindings:
+WireGuard wildcard UDP, carrier listen sockets or local dial forwarding
+UDP, and MASQUE listener TCP/UDP. The provider owns its own additional
+native resource claims. Route attachments follow the provider-selected
+interface and index, with native peer destination semantics. The exact
+MASQUE-owned private peer route is not a foreign dependency; unrelated
+routes still require reconciliation before removal.
+
+Installed multi-node carrier qualification and specialized recovery/
+retirement remain separate outstanding R1 acceptance. The separate
+Spoof setup and management workflow is not represented as one of these
+carrier resources.
 
 For regression of shared STL management, the existing isolated
 `validation/stage-b/stl-native-plain.sh` defaults to one GRE/FOU manager

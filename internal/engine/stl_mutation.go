@@ -15,7 +15,7 @@ type stlMutationSelection struct {
 }
 
 func legacySTLResource(v protocol.Resource) bool {
-	return v.Link != nil && !v.Link.IsIPsec() && v.Link.Backend != protocol.STLModeWireGuard && !v.Link.UsesPlainNativeConfig()
+	return v.Link != nil && !v.Link.IsProtectedSTL() && !v.Link.UsesPlainNativeConfig()
 }
 
 func selectSTLSavedMutation(v protocol.Resource, i stlSavedIntent, p *STLSavedPrecondition) (stlMutationSelection, error) {

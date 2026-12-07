@@ -244,7 +244,7 @@ func (s STL) EnsureSelected(ctx context.Context, v protocol.Resource, p *STLSave
 		// omitted defaults or protected material.
 		return s.runSelectedRepair(ctx, v, selected.guard)
 	}
-	if v.Link.IsIPsec() || v.Link.Backend == protocol.STLModeWireGuard {
+	if v.Link.IsProtectedSTL() {
 		return NoEffect(errors.New("use the original native protected create/import/resume operation"))
 	}
 	if !selected.legacy && v.Link.UsesPlainNativeConfig() {
@@ -269,7 +269,7 @@ func (s STL) EnsureSelected(ctx context.Context, v protocol.Resource, p *STLSave
 // Ordinary native public spec encoding must never accidentally encode a
 // protected WireGuard link as an uncredentialed Ensure request.
 func marshalPlainSTLEnsure(v protocol.Resource) ([]byte, error) {
-	if v.Link == nil || v.Link.Backend == protocol.STLModeWireGuard || v.Link.IsIPsec() {
+	if v.Link == nil || v.Link.IsProtectedSTL() {
 		return nil, errors.New("plain STL Ensure requires a non-protected link")
 	}
 	l := v.Link
@@ -308,19 +308,50 @@ func marshalPlainSTLEnsure(v protocol.Resource) ([]byte, error) {
 // explicitly installed route outside the link's ordinary kernel address routes.
 // The Journal separately fences managed and unresolved route dependencies.
 func preflightRoutes(raw []byte) error {
-	var rows []struct {
-		Protocol string `json:"protocol"`
-		Dst      string `json:"dst"`
-	}
+	return preflightSTLRoutes(raw, protocol.Resource{}, "")
+}
+
+func preflightSTLRoutes(raw []byte, v protocol.Resource, name string) error {
+	var rows []json.RawMessage
 	if err := json.Unmarshal(raw, &rows); err != nil || rows == nil {
 		return errors.New("unreadable STL dependent route inventory")
 	}
-	for _, row := range rows {
-		if row.Protocol != "2" || row.Dst == "" {
-			return fmt.Errorf("STL link still has non-kernel or unknown route %q; reconcile dependent routes before removal", row.Dst)
+	for _, item := range rows {
+		var row routeRow
+		if err := json.Unmarshal(item, &row); err != nil {
+			return errors.New("unreadable STL dependent route inventory")
 		}
+		if row.Protocol == "2" && row.Dst != "" || nativeMASQUEPeerRoute(item, row, v, name) {
+			continue
+		}
+		return fmt.Errorf("STL link still has non-kernel or unknown route %q; reconcile dependent routes before removal", row.Dst)
 	}
 	return nil
+}
+
+// MASQUE installs its own direct peer /32 route (ip route add, protocol
+// boot), unlike an address-derived kernel route. Preserve the dependency
+// preflight for every other route, including different tables or metrics.
+// The selected native remove still owns the actual effect and its guards.
+func nativeMASQUEPeerRoute(raw json.RawMessage, row routeRow, v protocol.Resource, name string) bool {
+	if v.Link == nil || v.Link.Backend != protocol.STLModeMASQUE || v.Link.Carrier == nil ||
+		name == "" || name != v.Link.Carrier.Interface ||
+		row.Dev != name || row.Protocol != "3" || row.Type != "1" ||
+		row.Scope != "253" || row.Metric != 0 {
+		return false
+	}
+	dst, ok := hostDestination(row.Dst)
+	peer, pe := netip.ParsePrefix(v.Link.Peer)
+	local, le := netip.ParsePrefix(v.Link.Local)
+	if !ok || pe != nil || le != nil || dst != peer.Addr() || row.Source != local.Addr().String() {
+		return false
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || !directRouteShape(fields, row.Flags, true) {
+		return false
+	}
+	table := string(fields["table"])
+	return (table == "" || table == `"254"` || table == "254") && string(fields["metric"]) != "null"
 }
 
 func (s STL) Remove(ctx context.Context, v protocol.Resource) error {
@@ -334,7 +365,7 @@ func (s STL) RemoveSelected(ctx context.Context, v protocol.Resource, p *STLSave
 		return NoEffect(err)
 	}
 	if selected.absent {
-		o, err := s.observeSavedAbsent(ctx, v.Instance)
+		o, err := s.observeSavedAbsent(ctx, v)
 		if err == nil && o.Exact && !o.Present {
 			return nil
 		}
@@ -346,14 +377,15 @@ func (s STL) RemoveSelected(ctx context.Context, v protocol.Resource, p *STLSave
 		return NoEffect(e)
 	}
 	name := ""
-	for _, l := range links {
-		if l.Alias != "stl:"+v.Instance {
-			continue
-		}
-		if name != "" || l.Name == "" {
+	k, err := selectedResourceKernel(links, v.Instance, selectedCarrierInterface(v))
+	if err != nil {
+		return NoEffect(err)
+	}
+	if k != nil {
+		if k.Name == "" {
 			return NoEffect(errors.New("ambiguous STL kernel identity before removal"))
 		}
-		name = l.Name
+		name = k.Name
 	}
 	if name != "" {
 		for _, family := range []string{"-4", "-6"} {
@@ -361,7 +393,7 @@ func (s STL) RemoveSelected(ctx context.Context, v protocol.Resource, p *STLSave
 			if err != nil {
 				return NoEffect(fmt.Errorf("inspect STL dependent %s routes: %w", family, err))
 			}
-			if err = preflightRoutes(raw); err != nil {
+			if err = preflightSTLRoutes(raw, v, name); err != nil {
 				return NoEffect(err)
 			}
 		}
@@ -379,6 +411,12 @@ func (s STL) RemoveSelected(ctx context.Context, v protocol.Resource, p *STLSave
 // STL owns its own native kernel claims; its canonical locked engine
 // rejects overlapping address/interface/backend resources.
 func (s STL) Claims(v protocol.Resource) []string {
+	if v.Link != nil && v.Link.IsCarrier() {
+		if v.Validate() != nil {
+			return nil
+		}
+		return carrierClaims(v.Link)
+	}
 	if v.Link != nil && v.Link.Backend == protocol.STLModeWireGuard && v.Link.WireGuard != nil {
 		// Native WireGuard listens on a UDP port, not a socket bound to
 		// the selected underlay address. Reflect its actual wildcard
@@ -418,6 +456,9 @@ func (s STL) ResolveRouteDestination(ctx context.Context, id, destination string
 		return s.resolveWireGuardAttachment(ctx, id, destination, status)
 	}
 	b, e := status.Link.Backend, status.Link.Encapsulation
+	if (protocol.Link{Backend: b}).IsCarrier() {
+		return s.resolveCarrierAttachment(ctx, id, destination, status)
+	}
 	if b == "ipsec" && ipsecMode(e) != "" {
 		return s.resolveIPsecAttachment(ctx, id, destination, status)
 	}

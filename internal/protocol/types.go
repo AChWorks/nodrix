@@ -53,6 +53,7 @@ type Link struct {
 	UDPPort       uint16          `json:"udp_port,omitempty"`
 	WireGuard     *WireGuardLink  `json:"wireguard,omitempty"`
 	IPsec         *STLIPsecLink   `json:"ipsec,omitempty"`
+	Carrier       *STLCarrierLink `json:"carrier,omitempty"`
 	Native        *STLPlainConfig `json:"native,omitempty"`
 }
 type Backhaul struct {
@@ -164,6 +165,12 @@ func (r Resource) Validate() error {
 			return errors.New("STL link identity or payload invalid")
 		}
 		l := r.Link
+		if l.IsCarrier() {
+			return l.validateCarrier()
+		}
+		if l.Carrier != nil {
+			return errors.New("carrier configuration belongs to its native carrier mode")
+		}
 		if l.IsIPsec() {
 			return l.validateIPsec()
 		}

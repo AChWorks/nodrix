@@ -22,7 +22,7 @@ func STLPlainModes() []string {
 }
 
 func (l Link) UsesPlainNativeConfig() bool {
-	return !l.IsIPsec() && (l.Native != nil || slices.Contains([]string{STLModeGREGue, STLModeIPIPFou, STLModeIPIPGue, STLModeL2TPv3}, l.Backend))
+	return !l.IsIPsec() && !l.IsCarrier() && (l.Native != nil || slices.Contains([]string{STLModeGREGue, STLModeIPIPFou, STLModeIPIPGue, STLModeL2TPv3}, l.Backend))
 }
 
 // GRE options are the public native values in STL's frozen Ensure v1
