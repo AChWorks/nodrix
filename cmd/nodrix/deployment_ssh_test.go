@@ -11,10 +11,13 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,7 +40,7 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 	if binary == "" || dsn == "" {
 		t.Skip("requires private native SSH bootstrap fixture")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	cfg, e := pgx.ParseConfig(dsn)
 	if e != nil || cfg.Database != "nodrix_stage_b_test_ssh_flow" || !filepath.IsAbs(cfg.Host) || cfg.Password != "" {
@@ -326,18 +329,10 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 	if _, e = s.Join(ctx, enrolledExpiry.CertificateSHA256, protocol.Join{Version: protocol.Version, Node: enrolledExpiry.Node, Epoch: "fixture-epoch", Secret: secret}); e != nil {
 		t.Fatal("private expiry join", e)
 	}
-	result, e := o.stage(ctx, access)
-	if e != nil || !result.Verified || result.Reused {
-		t.Fatal("exact remote SFTP transfer", e)
-	}
 	oneShot, e := s.ResolveSSHBootstrapAccess(ctx, deployment.SSHCredentialKey{}, controller.SSHBootstrapAccessSelection{
 		Target: controller.SSHBootstrapLoginSelection{Peer: peer, Supplied: &auth}})
 	if e != nil {
 		t.Fatal(e)
-	}
-	reused, e := o.stage(ctx, oneShot)
-	if e != nil || !reused.Verified || !reused.Reused {
-		t.Fatal("exact stage reconciliation with operation-only credential", e)
 	}
 	if _, e = s.ResolveSSHBootstrapLogin(ctx, key, peer, &selected, &auth); e == nil {
 		t.Fatal("ambiguous credential selection")
@@ -354,14 +349,110 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 		}
 		return decodeConfig(bytes.NewReader(data.Bytes()), out)
 	}
-	var preview, prepared, again localInstallationPreparation
-	if preview, e = o.installation(ctx, access, false); e != nil || preview.Inspection.StoreState != "absent" || preview.Update.Plan != nil {
-		t.Fatal("remote read-only preview", e)
+	// Reuse this same real SSH/SFTP fixture and exact candidate, now
+	// through the actual authenticated panel and its rendered form fields.
+	// No second installation or fake HTTP/SSH execution path is needed.
+	panelCfg := panelTestConfig(t, t.TempDir())
+	panelCfg.SSHOnboardingCatalog = filepath.Join(f.dir, "onboarding-catalog")
+	panelCfg.SSHCredentialKey = keyPath
+	const selectionID = "web-fixture"
+	if e = publishOnboardingSelection(ctx, panelCfg.SSHOnboardingCatalog, selectionID, o.selected, nil, io.Discard); e != nil {
+		t.Fatal("publish verified fixture selection", e)
+	}
+	web := openPanelTestClient(t, ctx, panelCfg, &backupManager{store: s}, "")
+	route := onboardingURL(selectionID)
+	web.get(route, http.StatusSeeOther)
+	web.login()
+	panelState := panel{cfg: panelCfg}
+	manifest := ""
+	form := func(action string, extra url.Values) url.Values {
+		t.Helper()
+		raw := web.get(route+"?lang=fa", http.StatusOK)
+		requirePanelText(t, raw, "lang=\"fa\" dir=\"rtl\"")
+		for _, secret := range []string{password, panelCfg.PasswordHash, "PRIVATE KEY-----"} {
+			if secret != "" && bytes.Contains(raw, []byte(secret)) {
+				t.Fatal("private fixture material rendered")
+			}
+		}
+		fields := url.Values{}
+		for _, name := range []string{"manifest", "revision"} {
+			match := regexp.MustCompile("name=\"" + name + "\" value=\"([^\"]*)\"").FindSubmatch(raw)
+			if len(match) != 2 {
+				t.Fatalf("missing form field %s", name)
+			}
+			fields.Set(name, string(match[1]))
+		}
+		if manifest != "" && fields.Get("manifest") != manifest {
+			t.Fatal("selected catalog identity changed")
+		}
+		manifest = fields.Get("manifest")
+		fields.Set("action", action)
+		fields.Set("confirm", "yes")
+		for k, values := range extra {
+			fields[k] = values
+		}
+		return fields
+	}
+	post := func(values url.Values, status int) {
+		t.Helper()
+		raw, loc := web.post(route, values, status)
+		if bytes.Contains(raw, []byte(password)) || bytes.Contains(raw, []byte(secret)) {
+			t.Fatal("private fixture material in response")
+		}
+		if status == http.StatusSeeOther && loc != route {
+			t.Fatal("unexpected onboarding redirect", loc)
+		}
+	}
+	receipt := func(phase string) panelOnboardingRecord {
+		t.Helper()
+		got, err := panelState.readOnboardingRecord(selectionID, manifest)
+		if err != nil || got.Phase != phase {
+			t.Fatalf("receipt phase %q want %q: %v", got.Phase, phase, err)
+		}
+		return got
+	}
+	post(form("connect", url.Values{"target_mode": {"saved"}, "target_saved": {selected.ID + ":" + selected.Revision}}), http.StatusSeeOther)
+	requirePanelText(t, web.get(route+"?lang=en", 200), "Authentication selected")
+	post(form("forget", nil), http.StatusSeeOther)
+	receipt("onboarding_new")
+	post(form("preview", nil), http.StatusUnprocessableEntity)
+	receipt("onboarding_new")
+	post(form("connect", url.Values{"target_mode": {"password"}, "target_password": {password}}), http.StatusSeeOther)
+	stale := form("preview", nil)
+	bad := form("preview", nil)
+	bad.Set("manifest", protocol.Digest([]byte("wrong selected manifest")))
+	post(bad, http.StatusUnprocessableEntity)
+	receipt("onboarding_new")
+	f.absent(remoteDir)
+	// The first actual transfer happens through the Web action.
+	requirePanelText(t, web.get(route+"?lang=en", 200), "Stage and preview")
+	post(stale, http.StatusSeeOther)
+	if e = deployment.InspectSSHStage(ctx, access, stage); e != nil {
+		t.Fatal("exact remote SFTP readback after Web preview", e)
+	}
+	reused, e := o.stage(ctx, oneShot)
+	if e != nil || !reused.Verified || !reused.Reused {
+		t.Fatal("exact stage reconciliation with operation-only credential", e)
+	}
+	previewRecord := receipt("onboarding_previewed")
+	if previewRecord.Preview == nil || previewRecord.Preview.Inspection.StoreState != "absent" || previewRecord.Preview.Update.Plan != nil {
+		t.Fatal("Web remote read-only preview")
 	}
 	f.absent(f.input.Store, f.fragment, f.reloadLog)
-	if prepared, e = o.installation(ctx, access, true); e != nil {
-		t.Fatal("remote prepare", e)
+	post(stale, http.StatusUnprocessableEntity)
+	if receipt("onboarding_previewed").Revision != previewRecord.Revision {
+		t.Fatal("stale form changed receipt")
 	}
+	post(form("submit", nil), http.StatusUnprocessableEntity)
+	f.absent(submissions, f.input.Store)
+	requirePanelText(t, web.get(route+"?lang=en", 200), "Prepare installation")
+	post(form("prepare", nil), http.StatusSeeOther)
+	preparedRecord := receipt("onboarding_prepared")
+	if preparedRecord.Prepared == nil || preparedRecord.Registration == nil {
+		t.Fatal("Web preparation missing retained evidence")
+	}
+	prepared := *preparedRecord.Prepared
+	var again localInstallationPreparation
 	f.assertPrepared(prepared)
 	if prepared.Worker == nil || prepared.Worker.Worker != f.input.Artifact || prepared.Worker.State != "not_submitted" {
 		t.Fatal("retained exact worker missing")
@@ -415,17 +506,6 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 		t.Fatal("first-install submitted before ordinary registration")
 	}
 	f.absent(submissions)
-	if observed, e := o.admitRegistration(ctx, s, registration); e != nil || observed.State != "pending" {
-		t.Fatal("registration not admitted", observed, e)
-	}
-	if observed, e := o.admitRegistration(ctx, s, registration); e != nil || observed.State != "pending" {
-		t.Fatal("exact registration replay differs", observed, e)
-	}
-	changed := registration
-	changed.CertificateSHA256 = protocol.Digest([]byte("different certificate"))
-	if observed, e := o.admitRegistration(ctx, s, changed); e == nil || observed.State != "conflict" {
-		t.Fatal("conflicting registration accepted", observed, e)
-	}
 	// The fixture permits only the exact expected typed schedule argv,
 	// including the protected plan digest. No general command dispatch.
 	args := []string{"deployment-worker", "-plan", prepared.Worker.Plan, "-schedule", "-worker-sha256",
@@ -450,9 +530,30 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 		t.Fatal("remote retained plan mismatch submitted")
 	}
 	f.absent(submissions)
-	submitted, e := o.submit(ctx, s, oneShot, prepared, registration)
-	if e != nil || submitted.Worker == nil || submitted.Worker.State != "submitted" || submitted.Activation != nil {
-		t.Fatal("native submission observation differs", submitted, e)
+	if *preparedRecord.Registration != registration {
+		t.Fatal("Web retained registration differs from node-local identity")
+	}
+	requirePanelText(t, web.get(route+"?lang=en", 200), "Register and submit activation")
+	post(form("submit", nil), http.StatusSeeOther)
+	submittedRecord := receipt("onboarding_submitted")
+	if submittedRecord.Submission == nil || submittedRecord.Submission.Worker == nil || submittedRecord.Submission.Worker.State != "submitted" || submittedRecord.Activation != nil {
+		t.Fatal("Web submission misrepresented native activation")
+	}
+	requirePanelText(t, web.get(route+"?lang=en", 200), "Submission acknowledged")
+	requirePanelText(t, web.get(route+"?lang=en", 200), "Observe native activation")
+	post(form("observe", nil), http.StatusUnprocessableEntity)
+	receipt("onboarding_observation_unconfirmed")
+	requirePanelText(t, web.get(route+"?lang=en", 200), "Native observation unavailable / reconcile")
+	if observed, e := o.admitRegistration(ctx, s, registration); e != nil || observed.State != "pending" {
+		t.Fatal("registration not admitted", observed, e)
+	}
+	if observed, e := o.admitRegistration(ctx, s, registration); e != nil || observed.State != "pending" {
+		t.Fatal("exact registration replay differs", observed, e)
+	}
+	changed := registration
+	changed.CertificateSHA256 = protocol.Digest([]byte("different certificate"))
+	if observed, e := o.admitRegistration(ctx, s, changed); e == nil || observed.State != "conflict" {
+		t.Fatal("conflicting registration accepted", observed, e)
 	}
 	nativeCalls, e := os.ReadFile(submissions)
 	if e != nil || string(nativeCalls) != "submitted\n" {
@@ -571,6 +672,7 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 	if e = deployment.InspectSSHStage(ctx, access, stage); e == nil {
 		t.Fatal("foreign stage member accepted")
 	}
+	t.Log("NATIVE_WEB_SSH_ONBOARDING_PASS authenticated owner forms, saved and operation-only selection, exact revision, preview/prepare/admission/submission and unconfirmed observation; native manager fixture only")
 	t.Log("NATIVE_SSH_BOOTSTRAP_CANDIDATE_PASS exact binary bytes=" + strconv.FormatInt(f.input.Artifact.Bytes, 10) + " exact SFTP transfer/reconciliation, saved and operation-only selection, native preview/prepare/replay, drift refusal, exact retained worker submission, node-local registration and reconciliation; manager fixture only, no activation claim")
 }
 

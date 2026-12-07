@@ -173,6 +173,24 @@ templates from [candidate preparation](#private-release-candidate-preparation).
 This describes the administrator-assisted machine workflow also consumed
 by the local interactive console, not a complete unattended installer. It does not assume an empty host or authorize a new
 account, package, trust root, network listener or service replacement.
+Actual private systemd installation, compatible rollback/re-upgrade and
+manual enrollment have been exercised on Debian 13 amd64; consult the
+[qualification boundary](#r1-engine-and-platform-qualification-boundary)
+before selecting another environment.
+
+Before preparing a unit, verify the accepted candidate identity (for the
+complete candidate directory, run `sha256sum -c SHA256SUMS` there).
+An existing compatible service uses the selected update/adoption workflow,
+not a new installation. When the official origin is unreachable, retain
+the independently accepted exact release identity and use configured
+trusted reachable mirrors or verified local files. The selected local
+file fallback has been exercised with a deliberately unavailable origin;
+this is not evidence of live mirror reachability. Use the local
+`release-acquire` / `release-install` and prerequisite guidance in
+[deployment preparation](#local-deployment-preparation-and-activation-r1-development-contract).
+Acquisition of an already verified local executable does not require a
+reachable artifact origin or a full air-gap package. Prepare actual missing
+dependencies separately.
 
 1. Select a Controller host first, then each Agent host independently. Retain
    the accepted artifact byte count and SHA-256; verify the received bytes
@@ -267,7 +285,8 @@ account, package, trust root, network listener or service replacement.
    use the retained plan path, exact worker digest and byte count:
 
    ```sh
-   nodrix deployment-worker -plan "$WORKER_PLAN" -schedule      -worker-sha256 "$WORKER_SHA256" -worker-bytes "$WORKER_BYTES"
+   nodrix deployment-worker -plan "$WORKER_PLAN" -schedule \
+     -worker-sha256 "$WORKER_SHA256" -worker-bytes "$WORKER_BYTES"
    nodrix deployment-worker -store "$STORE" -status "$OPERATION"
    ```
 
@@ -1333,9 +1352,29 @@ fresh attempt. The manifest's `release` object can be used with the
 existing `release-acquire` action after the exact digest is independently
 accepted. No remote metadata or upload status is fabricated. Publish only
 after independent review, applicable corresponding-source and dependency
-license review, and Owner release authorization. Native engine binaries
-are not redistributed by this preparation tool; their own acquisition and
-distribution rights remain independently qualified.
+license review, and Owner release authorization.
+
+For release preparation, retain the exact executable, manifest and
+checksums, source archive, module-source archive, build/verification
+instructions, build information, SBOM and notices together. The
+[AGPL v3 license](../LICENSE) distinguishes Corresponding Source (§1),
+non-source distribution (§6) and remote interaction with modified
+versions (§13). Make the applicable exact source available with the
+distributed executable through the accepted distribution arrangement;
+the private rebuild is evidence for this review, not legal certification.
+Ensure the documented source and license notices are available through
+the actual selected release/mirror arrangements before publication.
+
+Native engine binaries are not included in this NODRIX package. The
+representative independently acquired versions have separate upstream
+license texts: [STL v0.1.41 (AGPL v3)](https://github.com/ach1992/simple-tun-link/blob/v0.1.41/LICENSE),
+[Backhaul v0.7.2 (AGPL v3)](https://github.com/Musixal/Backhaul/blob/v0.7.2/LICENSE)
+and [FRP v0.71.1 (Apache 2.0)](https://github.com/fatedier/frp/blob/v0.71.1/LICENSE).
+Use the existing verified operator-selected acquisition path; a license
+file alone does not establish that a particular third-party binary,
+dependency set or redistributed mirror archive satisfies all applicable
+obligations. If redistributing those artifacts, review the applicable
+source and notice obligations and exact upstream build identity separately. No bundled engine or new runtime dependency is implied.
 
 ## STL public provider integration (R1 development contract)
 
@@ -2149,20 +2188,47 @@ These operations require the selected installed adapter's compatible native acti
 
 ### R1 engine and platform qualification boundary
 
-The following records the demonstrated development scope, not installed
-support for an arbitrary kernel, provider release or host.
+The following distinguishes observed development and controlled private
+installed evidence from a Stable support declaration. The selected
+Debian 13 amd64 environments are tested references, not fixed runtime
+allowlists. Actual host prerequisites and selected provider capabilities
+remain relevant; no claim for untested architectures or kernels is inferred.
 
-| Target | Qualified representative development scope | Still required |
+| Target | Observed representative qualification | Remaining release acceptance / limitations |
 | --- | --- | --- |
-| Linux amd64 | Exact private artifact, source rebuild, isolated PostgreSQL/SQLite/mTLS process lifecycle | Installed distribution, real service manager and selected OS/accounts; other architectures not asserted |
-| STL native GRE / WireGuard | Actual Linux network namespaces, independent native lifecycle; five-peer keyless GRE TCP/UDP, keyed GRE and WireGuard directed traffic, exact stopped removal | Distinct physical-host / installed operator, resource and performance acceptance |
-| STL IPIP / GRE-FOU | Implementation and prepared native lifecycle fixture | Actual selected IPIP/FOU provider/kernel prerequisite and native mode lifecycle; missing prerequisite is not PASS |
-| Backhaul / FRP | Prior actual representative native TCP/UDP composition, reconnect, migration and independent traffic evidence; independent lifecycle source and synthetic effects | New installed owned-systemd instance lifecycle, selected host/engine compatibility and field acceptance |
-| Native address and route / service composition | Representative shared and independent claims, typed route and service composition, directed repair and scoped cleanup | Physical shared-address/FIB/RPF and representative actual service/performance acceptance |
+| Linux amd64, Controller / Agent | Exact private artifact and source rebuild, native PostgreSQL/SQLite/mTLS; actual private systemd installation, independent update, compatible rollback/re-upgrade and selected local-file fallback under origin failure; manual/offline generated-identity enrollment; actual mTLS alternate path, total partition, local authority, stale-command rejection and Controller restart with uninterrupted native payload; composed owner Web/SSH prepared-bundle journey through real private SSH/SFTP and native preparation, with an isolated service-manager fixture; local generated-profile HTTP catalog/form validation, durable identity-view binding and native preparation with both issuer selections | Single-journey generated-profile Web/SSH composition and installed Web/SSH journey remain separately unqualified. Applicable field/mirror acceptance deferred; no public distribution yet |
+| Panel direct HTTPS / ACME | Real local direct HTTPS listener, trusted synthetic CA, certificate replacement on new handshakes, invalid material rejection and recovery, secure owner session and EN/FA; offline ACME cache reuse across independent listeners and configuration/ALPN checks | Live direct ACME issuance/renewal and selected installation/ingress qualification remain separate; no public CA contact in the local test |
+| STL native GRE | Actual native five-peer keyless GRE TCP/UDP, independent lifecycle and scoped removal, directed and shared-address FIB; bounded exact-candidate direct/GRE/IPIP/FOU comparison and existing A/B installed-baseline bidirectional comparison | Independent physical-host and field performance, including representative management cost at field scale |
+| STL native WireGuard | Actual protected operator-local pairing, keyed GRE/WireGuard independent lifecycle, directed traffic and exact scoped removal in native Linux fixtures | Installed/field qualification of applicable modes and operator workflows; no universal host compatibility claim |
+| STL IPIP | Actual five-peer native mapped-user namespace lifecycle and bidirectional TCP/UDP on the selected Debian 13 guest; exact candidate private IPIP bidirectional comparison, existing installed baseline A/B IPIP simultaneous traffic | Exact installed field and sustained independent physical-host performance; earlier cross-VM baseline is not the current candidate |
+| STL GRE/FOU | Actual two-peer and five-peer native private Linux lifecycle, source-bound FIB and receive mappings; TCP/UDP in both directions, GRE standby and sibling continuity, exact stopped removal; exact candidate and STL v0.1.41 in the authorized Debian 13 guest; connected 60-second per-protocol bidirectional load with actual Controller/Agent/PostgreSQL management, telemetry and concurrent API reads; native Agent/Controller restart and alternate/partition continuity | Independent physical-host, field performance and larger/longer workload remain separate. Mapped unprivileged user namespaces cannot establish the required kernel authority for FOU mutation; module presence alone is not qualification |
+| Backhaul / FRP | Actual representative native TCP/qualified UDP composition, reconnect, migration and independent traffic evidence; actual private installed owned-systemd stop/start/restart/detach/adopt and scoped removal for Backhaul v0.7.2 and FRP v0.71.1 | Selected field/mode compatibility, exact installed cross-host composition and representative performance; no promise for every upstream mode |
+| Native address and route / service composition | Representative shared and independent claims, typed route and service composition, directed repair and scoped cleanup; real shared logical address and paired FIB in private fleet | Remaining installed physical shared-address/FIB/RPF, independent-host service/performance acceptance |
 
-See the [R1 work item](https://github.com/AChWorks/nodrix/issues/69) for exact
-provider versions, environments, artifacts and retained results. No fixed
-platform/mode allowlist or mandatory dependency is inferred.
+The existing A/B guests have separate kernels but share a single
+physical host; their measurements are not independent physical-host or
+WAN evidence. The exact artifacts, kernel/provider versions and measured
+results live in the [R1 work item](https://github.com/AChWorks/nodrix/issues/69),
+including [installation](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7469045902),
+[Backhaul/FRP](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7469126784),
+[IPIP](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7469716533),
+[GRE/FOU native lifecycle and fleet](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7470555564),
+[manual enrollment](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7469773457),
+[bounded baseline performance](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7470301716),
+[exact native performance and Agent restart](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7470819403),
+[connected native management resilience](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7470852819)
+and [connected resource-cost comparison](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7470924056).
+The connected comparison sustained 200 Mbps TCP in each direction for 60 seconds
+and approximately 100 Mbps UDP per direction for 60 seconds at selected offered
+rates in the 2-vCPU guest, while 937 Inventory/History reads and actual telemetry
+collection/delivery progressed. UDP receiver loss was about 0.04%; no reported
+telemetry drops. These are measured reference workloads, not saturation tests,
+production capacity, mode rankings, or runtime limits.
+The active issue owns local/VM finalization and the later field/release
+acceptance. Per the Owner decision, independent physical-host and field
+qualification is deferred, not assumed successful. This table does not
+establish production readiness. The private prepared Web/SSH, local generated-profile and direct
+TLS fixture scopes are described in [the validation guide](../validation/stage-b/README.md).
 
 The approved product direction and unresolved acceptance remain in
 [PROJECT-SPEC.md](PROJECT-SPEC.md), [ARCHITECTURE.md](ARCHITECTURE.md) and the
