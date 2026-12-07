@@ -1133,6 +1133,25 @@ required configuration, account, database and prerequisites independently.
   prerequisite acquisition, actual enrollment/reconnect and SSH bootstrap
   are separate operator steps/acceptance; the private preparation is not
   the final public installer.
+- `release-discover` reads the selected GitHub-format release metadata
+  without requiring or opening a version store. For example a private
+  plan can contain only:
+  ```json
+  {"metadata":{"Kind":"official","Locator":"https://api.github.com/repos/ach1992/simple-tun-link/releases/latest"}}
+  ```
+  Run `nodrix deployment-local -plan PATH -action release-discover`.
+  The exact returned tag, channel, release ID and all returned asset names,
+  IDs, upload states and lengths are observations of the selected
+  document. An uploaded asset with valid SHA256 and length additionally
+  has an exact identity; a missing digest remains visible, not a hidden
+  compatibility failure. No asset URL is logged or contacted. Local
+  retained metadata and selected mirror metadata use the same parser;
+  discovery alone does not prove global freshness, publisher trust,
+  archive-member identity, installed compatibility or availability.
+  Use the selected tag/asset/identity in the existing exact acquisition
+  plan; do not silently re-resolve a mutable latest pointer during an
+  effect. Discovery is a shared distribution primitive, not yet the
+  full native engine installer/update/activation workflow.
 - `store-init` creates or verifies the selected store.
   `artifact-observe` inspects `source`; `artifact-adopt` copies the
   independently verified `artifact` identity into immutable storage

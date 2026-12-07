@@ -124,3 +124,33 @@ func TestLocalLifecycleReleaseInstallTimeoutFallback(t *testing.T) {
 		t.Fatal(out.String(), err)
 	}
 }
+
+func TestLocalLifecycleDiscoversReleaseWithoutStore(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	plan := filepath.Join(dir, "plan.json")
+	metadata := filepath.Join(dir, "metadata.json")
+	if err := os.WriteFile(metadata, []byte(`{"tag_name":"new-provider-release","draft":false,"prerelease":false,"assets":[{"name":"new-linux-amd64.tar.gz","state":"uploaded","size":7}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p := localLifecyclePlan{Metadata: &deployment.ArtifactSource{Kind: deployment.LocalSource, Locator: metadata}}
+	raw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(plan, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err = runLocalLifecycle(ctx, []string{"-plan", plan, "-action", "release-discover"}, &out); err != nil {
+		t.Fatal(out.String(), err)
+	}
+	var got deployment.ReleaseInventory
+	if err = json.Unmarshal(out.Bytes(), &got); err != nil || got.Version != "new-provider-release" || got.Channel != "stable" || len(got.Assets) != 1 || got.Assets[0].Identity != nil {
+		t.Fatal(out.String(), err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 2 {
+		t.Fatal("read-only discovery created files", entries, err)
+	}
+}

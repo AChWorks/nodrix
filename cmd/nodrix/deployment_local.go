@@ -178,15 +178,17 @@ func runLocalLifecyclePlan(ctx context.Context, p localLifecyclePlan, action str
 		}
 		return emitRecovery(out, registration)
 	}
-	if !filepath.IsAbs(p.Store) {
-		return lifecycleArgument("select an absolute version store path")
-	}
-	if action == "store-init" {
-		_, created, err := openOrCreateLocalStore(ctx, p.Store)
-		if err != nil {
-			return err
+	if action != "release-discover" {
+		if !filepath.IsAbs(p.Store) {
+			return lifecycleArgument("select an absolute version store path")
 		}
-		return emitRecovery(out, map[string]any{"store": p.Store, "created": created})
+		if action == "store-init" {
+			_, created, err := openOrCreateLocalStore(ctx, p.Store)
+			if err != nil {
+				return err
+			}
+			return emitRecovery(out, map[string]any{"store": p.Store, "created": created})
+		}
 	}
 	emit := func(v any, err error) error { return errors.Join(err, emitRecovery(out, v)) }
 	if p.SourceTimeout < 0 {
@@ -195,6 +197,13 @@ func runLocalLifecyclePlan(ctx context.Context, p localLifecyclePlan, action str
 	var client *http.Client
 	if p.SourceTimeout > 0 {
 		client = &http.Client{Timeout: time.Duration(p.SourceTimeout)}
+	}
+	if action == "release-discover" {
+		if p.Metadata == nil {
+			return lifecycleArgument("select accepted release metadata source")
+		}
+		result, err := deployment.DiscoverGitHubRelease(ctx, *p.Metadata, client)
+		return emit(result, err)
 	}
 
 	switch action {

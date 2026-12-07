@@ -140,6 +140,47 @@ Detect through actual package/service/binary identity and supported checks, not 
 
 Keep per-instance config and binary/version references independent. Using a compatible executable for a new managed instance is not adoption of other running instances; using an existing shared service (e.g. PostgreSQL) is not ownership of that service or its other consumers. Discover actual supported features, permissions, reachable interface and resource capacity; qualify the product's own database/schema and credentials separately. Track who may change/remove each dependency and which consumers would be affected. Where a shared installation cannot preserve independent versions/rollback, use an authorized isolated version or explicitly qualify the coupled change instead of claiming isolation. Track package/service ownership and actual running binary identity separately from the binary now present on disk. Reinspect material capability/ownership/version facts at apply; if an external update or change invalidates a pending plan, replan only the affected scope. Do not silently revert administrator changes or claim a restarted process is running the old version. Existing compatible databases/runtimes may be used; when a chosen dependency truly requires an incompatible major/version, evaluate a separate compatible instance or simpler product-local composition rather than replacing the host's shared service. Stage version changes, verify the selected instance/service and use compatible rollback; don't overwrite a shared binary used by other instances or restart all engines on panel upgrade. No unnecessary runtime compiler or development toolchain for a released binary. Installer preflight must be read-only until a plan is admitted; avoid global package updates, repository changes, host reboot or unrelated services without explicit need and authority.
 
+### Independent engine distribution and version lifecycle
+
+Use existing deployment acquisition, immutable artifact evidence, native
+adapter registration, claims/journal, and selected instance/role migration
+paths. Reuse native upstream installer/package/upgrade workflows when they
+own shared state, prerequisites or service lifecycle (e.g. STL); do not
+forge their ownership metadata or interpret a downloaded binary as a
+successful native install. For independent raw binaries or archives,
+select actual platform assets and expected source/member identity using
+provider release metadata, native format handling and the existing
+streaming/protected publication primitives. Distinguish archive identity,
+extracted executable identity, native installation, selected runtime,
+actual executing generation, retained state compatibility and application
+health. Preserve explicit external installations, manual and offline
+paths, and independent roles/instances. Prefer a compatible existing
+runtime for ordinary resource creation; discovering a newer version must
+not itself mutate or restart anything.
+
+The Agent's engine adapter owns native compatibility, prerequisites,
+installation and transition specifics; use a shared product-local
+discovery/acquisition/selection workflow, not one downloader or journal
+per provider. Controller and local machine operations consume that same
+typed lifecycle through existing authorization and recovery boundaries.
+Resolve the provider's current published latest or operator-selected
+release to exact metadata/asset/digest and evaluate real capabilities;
+a new release label, unknown optional feature, or unavailable origin
+alone is not incompatibility. Runtime digest identity is a per-selection
+integrity/ownership witness, not a build-time version gate. Stage and
+activate selected scope only after checking actual dependent readers/
+writers and shared-state compatibility. When versions cannot share a
+State format, coordinate the affected local consumers and native
+migration; a binary swap alone is not rollback. Keep the previous
+compatible selection or explicit compatible recovery/roll-forward path;
+retain and clean artifacts by actual references and operator retention,
+not a hardcoded version count. New machine-contract semantics may
+require targeted adapter support, not a mandatory NODRIX release for
+every upstream patch. Existing [Koinon release trust](https://github.com/AChWorks/koinon/blob/main/docs/contracts/release-trust-profiles.md)
+and [Linux distribution](https://github.com/AChWorks/koinon/blob/main/docs/contracts/linux-tool-distribution.md)
+contracts govern the trust/ownership boundary; no separate Foundation,
+daemon or parallel artifact store without demonstrated need.
+
 ### Portfolio and ownership
 
 The complete target portfolio in [PROJECT-SPEC](PROJECT-SPEC.md#tunnel-link-and-service-composition) is retained: STL, Backhaul, Rathole, Chisel, Paqet, GOST, EZTunnel, BackPack, FRP, WSTunnel, native Linux and future engines. Confirm the informal Go tunnel name before treating it as distinct from GOST. This is not a promise of simultaneous implementation or identical capability sets.
