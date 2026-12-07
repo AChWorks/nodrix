@@ -330,14 +330,45 @@ func TestBackhaulNativeSystemdDiagnostics(t *testing.T) {
 					}
 				}
 			}
-			sibling, e := b.ObserveInstance(ctx, srv)
-			if e != nil || !sibling.Owned {
+			// A peer disconnect intentionally restarts the native
+			// transport workers (including listener shutdown/rebind), not
+			// the Server systemd process. Assert actual process incarnation
+			// and immutable ownership, not transient peer/socket readiness.
+			dir, unit := b.instance(srv)
+			sibling, e := b.unit(ctx, unit, dir)
+			if e != nil || sibling["ActiveState"] != "active" || sibling["UnitFileState"] != "enabled" {
 				t.Fatal(sibling, e)
 			}
+			pid, e := strconv.Atoi(sibling["MainPID"])
+			if e != nil || pid <= 0 {
+				t.Fatal("server PID", e)
+			}
+			start, e := peerProcessStart(pid)
+			if e != nil {
+				t.Fatal(e)
+			}
+			identity, e := nativeActivationIdentity(dir)
+			if e != nil || identity == "" {
+				t.Fatal("server immutable identity", e)
+			}
 			qualifyNativeActivation(t, ctx, b, cli, traffic, func() {
-				got, e := b.ObserveInstance(ctx, srv)
-				if e != nil || got != sibling {
-					t.Fatal("unrelated server activation changed", got, e)
+				got, e := b.unit(ctx, unit, dir)
+				if e != nil || got["ActiveState"] != "active" || got["UnitFileState"] != "enabled" || got["MainPID"] != sibling["MainPID"] {
+					t.Fatal("unrelated server service changed", got, e)
+				}
+				current, e := peerProcessStart(pid)
+				if e != nil || current != start {
+					t.Fatal("server process incarnation changed", e)
+				}
+				if e = b.pidOwns(pid, dir); e != nil {
+					t.Fatal(e)
+				}
+				current, e = nativeActivationIdentity(dir)
+				if e != nil || current != identity {
+					t.Fatal("server config incarnation changed", e)
+				}
+				if owned, e := b.files(srv, dir); e != nil || !owned {
+					t.Fatal("server configuration changed", e)
 				}
 			})
 			// Credential sources remain in place for other cases; this
@@ -368,7 +399,8 @@ func TestBackhaulNativeSystemdDiagnostics(t *testing.T) {
 					t.Fatal(e)
 				}
 				traffic()
-				if e = checkNativeMutableFile(filepath.Join(dir, backhaulUsageName), 0, func() *uint32 { g := uint32(gid); return &g }()); e != nil {
+				group := uint32(gid)
+				if e = checkNativeMutableFile(filepath.Join(dir, backhaulUsageName), 0, &group); e != nil {
 					t.Fatal("usage recovery", e)
 				}
 				t.Log("NATIVE_USAGE_RECOVERY_PASS missing file recreated only on explicit stopped start")
