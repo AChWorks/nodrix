@@ -58,12 +58,17 @@ func TestBackhaulReleaseSharedCertificate(t *testing.T) {
 	}
 }
 
-// Exercise native IPv6 control, entry and backend endpoints together.
-// All listeners are restricted to the existing IPv6 loopback address;
-// the fixture does not provision addresses or alter system settings.
+// Exercise native IPv6 control and entry independently of the destination
+// grammar. Backhaul v0.7.2's ResolveRemoteAddr cannot parse literal IPv6
+// backend endpoints (it splits on ":"). First use an IPv4 backend, then a
+// hostname resolving to the actual IPv6-only receiver. All listeners use
+// existing loopback addresses; no addresses or system settings are changed.
 func TestBackhaulReleaseIPv6Loopback(t *testing.T) {
 	for _, transport := range protocol.NativeBackhaulTransports() {
-		t.Run(transport, func(t *testing.T) { testBackhaulReleaseLoopback(t, "ipv6", transport) })
+		t.Run(transport, func(t *testing.T) {
+			t.Run("ipv4-backend", func(t *testing.T) { testBackhaulReleaseLoopback(t, "ipv6", transport) })
+			t.Run("hostname-ipv6-backend", func(t *testing.T) { testBackhaulReleaseLoopback(t, "ipv6-hostname-backend", transport) })
+		})
 	}
 }
 
@@ -146,15 +151,19 @@ func testBackhaulReleaseLoopback(t *testing.T, profile, transport string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	family, host := "4", "127.0.0.1"
-	if profile == "ipv6" {
+	backendFamily, backendHost := family, host
+	if profile == "ipv6" || profile == "ipv6-hostname-backend" {
 		family, host = "6", "::1"
 	}
-	backend, e := net.Listen("tcp"+family, net.JoinHostPort(host, "0"))
+	if profile == "ipv6-hostname-backend" {
+		backendFamily, backendHost = family, host
+	}
+	backend, e := net.Listen("tcp"+backendFamily, net.JoinHostPort(backendHost, "0"))
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer backend.Close()
-	udpBackend, e := net.ListenPacket("udp"+family, backend.Addr().String())
+	udpBackend, e := net.ListenPacket("udp"+backendFamily, backend.Addr().String())
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -203,7 +212,10 @@ func testBackhaulReleaseLoopback(t *testing.T, profile, transport string) {
 	token := hex.EncodeToString(nonce[:])
 	srv := protocol.Resource{Engine: "backhaul", Instance: "server-fixture", Backhaul: &protocol.Backhaul{Role: "server", Transport: transport, Tunnel: ctlAddr, Entry: entryAddr, Backend: backend.Addr().String(), Credential: "fixture", UDP: transport == protocol.BackhaulTCP}}
 	cli := protocol.Resource{Engine: "backhaul", Instance: "client-fixture", Backhaul: &protocol.Backhaul{Role: "client", Transport: transport, Tunnel: ctlAddr, Credential: "fixture"}}
-	if profile == "hostname" {
+	if profile == "ipv6-hostname-backend" {
+		_, backendPort, _ := net.SplitHostPort(backend.Addr().String())
+		srv.Backhaul.Backend = net.JoinHostPort("localhost", backendPort)
+	} else if profile == "hostname" {
 		// Only the existing OS loopback hostname is used. The controller
 		// address, entry listener and synthetic backend remain local.
 		_, ctlPort, _ := net.SplitHostPort(ctlAddr)
@@ -269,7 +281,7 @@ func testBackhaulReleaseLoopback(t *testing.T, profile, transport string) {
 	}
 	certificateStore := ""
 	if native, _ := protocol.BackhaulProfile(transport); native.TLS {
-		if profile == "shared-certificate" || profile == "ipv6" {
+		if profile == "shared-certificate" || family == "6" {
 			certificateStore = filepath.Join(root, "certificates")
 			cert, key, err := certificates.SelfSigned([]string{host, "localhost"}, time.Hour, time.Now())
 			if err != nil {
