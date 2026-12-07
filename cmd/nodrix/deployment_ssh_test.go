@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/deployment"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -40,7 +41,7 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 	if binary == "" || dsn == "" {
 		t.Skip("requires private native SSH bootstrap fixture")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	cfg, e := pgx.ParseConfig(dsn)
 	if e != nil || cfg.Database != "nodrix_stage_b_test_ssh_flow" || !filepath.IsAbs(cfg.Host) || cfg.Password != "" {
@@ -173,11 +174,16 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 	literal := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
 	commands := map[string][]string{}
 	var commandsMu sync.RWMutex
+	allowLifecycle := func(binary, action, plan string) {
+		commandsMu.Lock()
+		defer commandsMu.Unlock()
+		commands["exec "+literal(binary)+" deployment-local -action "+action+" -plan "+literal(plan)] = []string{binary, "deployment-local", "-action", action, "-plan", plan}
+	}
 	for _, v := range []struct{ action, path string }{{"install-preview", installPlan}, {"install-prepare", installPlan}, {"enrollment-prepare", enrollPlan}} {
-		commands["exec "+literal(remoteBinary)+" deployment-local -action "+v.action+" -plan "+literal(v.path)] = []string{"deployment-local", "-action", v.action, "-plan", v.path}
+		allowLifecycle(remoteBinary, v.action, v.path)
 	}
 	for _, flag := range []string{"-prepared", "-status"} {
-		commands["exec "+literal(remoteBinary)+" deployment-worker -store "+literal(f.input.Store)+" "+flag+" 'first-install'"] = []string{"deployment-worker", "-store", f.input.Store, flag, "first-install"}
+		commands["exec "+literal(remoteBinary)+" deployment-worker -store "+literal(f.input.Store)+" "+flag+" 'first-install'"] = []string{remoteBinary, "deployment-worker", "-store", f.input.Store, flag, "first-install"}
 	}
 	go func() {
 		for {
@@ -234,7 +240,7 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 								return
 							}
 							req.Reply(true, nil)
-							cmd := exec.CommandContext(ctx, remoteBinary, args...)
+							cmd := exec.CommandContext(ctx, args[0], args[1:]...)
 							cmd.Stdout, cmd.Stderr = channel, channel.Stderr()
 							code := uint32(0)
 							if err := cmd.Run(); err != nil {
@@ -513,7 +519,7 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 		"-plan-sha256", prepared.Worker.PlanIdentity.SHA256}
 	cmd := "exec " + literal(remoteBinary) + " deployment-worker -plan " + literal(prepared.Worker.Plan) + " -schedule -worker-sha256 " + prepared.Worker.Worker.SHA256 + " -worker-bytes " + strconv.FormatInt(prepared.Worker.Worker.Bytes, 10) + " -plan-sha256 " + prepared.Worker.PlanIdentity.SHA256
 	commandsMu.Lock()
-	commands[cmd] = args
+	commands[cmd] = append([]string{remoteBinary}, args...)
 	commandsMu.Unlock()
 	forged := prepared
 	copyWorker := *prepared.Worker
@@ -672,10 +678,172 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 	if e = deployment.InspectSSHStage(ctx, access, stage); e == nil {
 		t.Fatal("foreign stage member accepted")
 	}
+	qualifyWebGeneratedProfile(t, ctx, s, peer, selected, keyPath, binary, f.input.Artifact, allowLifecycle)
 	t.Log("NATIVE_WEB_SSH_ONBOARDING_PASS authenticated owner forms, saved and operation-only selection, exact revision, preview/prepare/admission/submission and unconfirmed observation; native manager fixture only")
 	t.Log("NATIVE_SSH_BOOTSTRAP_CANDIDATE_PASS exact binary bytes=" + strconv.FormatInt(f.input.Artifact.Bytes, 10) + " exact SFTP transfer/reconciliation, saved and operation-only selection, native preview/prepare/replay, drift refusal, exact retained worker submission, node-local registration and reconciliation; manager fixture only, no activation claim")
 }
 
 func literalForFixture(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
+}
+
+// Exercise the generated-profile-specific Web/SSH steps using the same
+// private transport and Store. The prepared-bundle path above owns the
+// ordinary submission/observation checks, so do not duplicate activation.
+func qualifyWebGeneratedProfile(t *testing.T, ctx context.Context, store *controller.Store, peer deployment.SSHPeer, saved controller.SSHCredentialSelection, keyPath, binary string, identity artifact.Identity, allow func(string, string, string)) {
+	t.Helper()
+	f, native := newIdentityFixture(t), newInstallFixture(t)
+	nodeIdentity := filepath.Join(f.dir, "node-identity")
+	native.write(native.unitSource, bytes.ReplaceAll(native.rawUnit, []byte(native.config), []byte(filepath.Join(nodeIdentity, nodeIdentityConfig))), 0600)
+	binding := native.input.Activation.Binding
+	binding.Config = ""
+	bus, err := os.ReadFile(binding.Busctl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	native.write(binding.Busctl, bytes.ReplaceAll(bus, []byte(native.config), []byte(filepath.Join(nodeIdentity, nodeIdentityConfig))), 0700)
+	native.artifactSource, native.input.Artifact = binary, identity
+	cfg := panelTestConfig(t, t.TempDir())
+	cfg.SSHOnboardingCatalog = filepath.Join(f.dir, "catalog")
+	cfg.SSHOnboardingProfiles = filepath.Join(f.dir, "profiles")
+	cfg.SSHCredentialKey = keyPath
+	if err = os.Mkdir(cfg.SSHOnboardingProfiles, 0700); err != nil {
+		t.Fatal(err)
+	}
+	profile := localOnboardingProfile{
+		Version: "fixture-exact", BinarySource: binary, BinaryIdentity: identity,
+		ConfigTemplate: f.template, UnitSource: native.unitSource, UnitPath: native.fragment,
+		Store: native.input.Store, RemoteParent: f.dir, IdentityDirectory: nodeIdentity,
+		Binding: binding, IssuerCertificate: f.issuerCert, IssuerKey: f.issuerKey,
+	}
+	f.writeJSON(filepath.Join(cfg.SSHOnboardingProfiles, "fixture.json"), profile)
+	runtime, err := loadControllerRuntime(f.controller)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := backupGenerationFor(runtime.config, runtime.material)
+	web := openPanelTestClient(t, ctx, cfg, &backupManager{store: store, current: g}, "")
+	web.login()
+	const catalogRoute = "/node-onboarding/bundles"
+	raw := web.get(catalogRoute+"?lang=en", http.StatusOK)
+	operation := regexp.MustCompile("name=\"operation\" value=\"([^\"]+)\"").FindSubmatch(raw)
+	profileChoice := regexp.MustCompile("<option value=\"(fixture:[0-9a-f]{64})\"").FindSubmatch(raw)
+	if len(operation) != 2 || len(profileChoice) != 2 {
+		t.Fatal("missing exact generated profile form")
+	}
+	now := time.Now().UTC()
+	fields := url.Values{
+		"operation": {string(operation[1])}, "profile": {string(profileChoice[1])},
+		"node": {"web-generated-node"}, "target_address": {peer.Address}, "target_user": {peer.User},
+		"target_host_key": {peer.HostKeySHA256}, "jump_enabled": {"no"}, "issuer_mode": {"dedicated"},
+		"registration_expiry": {now.Add(10 * time.Minute).Format(time.RFC3339)},
+		"certificate_expiry":  {now.Add(20 * time.Minute).Format(time.RFC3339)}, "confirm": {"yes"},
+	}
+	id := "auto-" + string(operation[1])
+	route := onboardingURL(id)
+	_, loc := web.post(catalogRoute, fields, http.StatusSeeOther)
+	if loc != route {
+		t.Fatal("unexpected generated selection redirect", loc)
+	}
+	selected, manifest, err := loadOnboardingSelection(cfg.SSHOnboardingCatalog, id)
+	if err != nil || selected.Identity == nil || selected.Identity.Issuer == nil || selected.Node != "web-generated-node" || selected.TargetPeer != peer {
+		t.Fatal("generated Web selection differs", err)
+	}
+	f.absent(nodeIdentity, selected.RemoteStage.Directory, native.input.Store)
+	exe := filepath.Join(selected.RemoteStage.Directory, selected.Executable)
+	// Permit only exact typed actions for this independently readback
+	// private selection; no arbitrary received shell command is run.
+	allow(exe, "node-identity-prepare", filepath.Join(selected.RemoteStage.Directory, identityPrepareMember))
+	allow(exe, "node-identity-finalize", filepath.Join(selected.RemoteStage.Directory+"-identity-response", "identity-finalize.json"))
+	allow(exe, "install-preview", filepath.Join(selected.RemoteStage.Directory, selected.InstallPlan))
+	allow(exe, "install-prepare", filepath.Join(selected.RemoteStage.Directory, selected.InstallPlan))
+	allow(exe, "enrollment-prepare", filepath.Join(selected.RemoteStage.Directory, selected.EnrollmentPlan))
+	panelState := panel{cfg: cfg}
+	post := func(action string, extra url.Values, want int) {
+		t.Helper()
+		raw := web.get(route+"?lang=fa", http.StatusOK)
+		requirePanelText(t, raw, "lang=\"fa\" dir=\"rtl\"")
+		fields := url.Values{"action": {action}, "confirm": {"yes"}}
+		for _, name := range []string{"manifest", "revision"} {
+			match := regexp.MustCompile("name=\"" + name + "\" value=\"([^\"]*)\"").FindSubmatch(raw)
+			if len(match) != 2 {
+				t.Fatalf("missing generated form field %s", name)
+			}
+			fields.Set(name, string(match[1]))
+		}
+		if fields.Get("manifest") != manifest {
+			t.Fatal("generated selection changed")
+		}
+		for k, v := range extra {
+			fields[k] = v
+		}
+		response, loc := web.post(route, fields, want)
+		if bytes.Contains(response, []byte("PRIVATE KEY-----")) || (want == http.StatusSeeOther && loc != route) {
+			t.Fatal("unexpected generated action response")
+		}
+	}
+	receipt := func(phase string) panelOnboardingRecord {
+		t.Helper()
+		r, err := panelState.readOnboardingRecord(id, manifest)
+		if err != nil || r.Phase != phase {
+			t.Fatalf("generated receipt %q want %q: %v", r.Phase, phase, err)
+		}
+		return r
+	}
+	post("connect", url.Values{"target_mode": {"saved"}, "target_saved": {saved.ID + ":" + saved.Revision}}, http.StatusSeeOther)
+	post("identity-prepare", nil, http.StatusSeeOther)
+	requested := receipt("onboarding_identity_requested")
+	if requested.Identity == nil || requested.Identity.Request == nil || requested.Registration != nil {
+		t.Fatal("generated public request evidence")
+	}
+	f.absent(native.input.Store, native.fragment)
+	post("identity-finalize", nil, http.StatusSeeOther)
+	final := receipt("onboarding_identity_finalized")
+	if final.Identity == nil || final.Identity.Finalized == nil || final.Registration == nil || *final.Registration != final.Identity.Finalized.Registration {
+		t.Fatal("generated identity not bound to ordinary enrollment")
+	}
+	observed, err := store.ObserveRegistration(ctx, "fixture-epoch", *final.Registration)
+	if err != nil || observed.State != "absent" {
+		t.Fatal("identity finalization admitted registration", err)
+	}
+	join, err := readIdentityPrivate(filepath.Join(nodeIdentity, nodeIdentityJoin))
+	if err != nil || len(join) == 0 {
+		t.Fatal("missing node-local join", err)
+	}
+	for _, dir := range []string{selected.LocalStage, filepath.Join(panelState.onboardingRecordDir(id), "identity-response")} {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			if entry.Name() == selected.Executable {
+				continue
+			}
+			raw, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+			if err != nil || bytes.Contains(raw, join) || bytes.Contains(raw, []byte("PRIVATE KEY")) {
+				t.Fatal("private identity entered public stage", err)
+			}
+		}
+	}
+	raw, err = json.Marshal(final)
+	if err != nil || bytes.Contains(raw, join) || bytes.Contains(raw, []byte("PRIVATE KEY")) {
+		t.Fatal("private identity entered receipt", err)
+	}
+	post("preview", nil, http.StatusSeeOther)
+	preview := receipt("onboarding_previewed")
+	if preview.Preview == nil || preview.Preview.Inspection.StoreState != "absent" || preview.Preview.Update.Plan != nil {
+		t.Fatal("generated Web preview differs")
+	}
+	f.absent(native.input.Store, native.fragment, native.reloadLog)
+	post("prepare", nil, http.StatusSeeOther)
+	prepared := receipt("onboarding_prepared")
+	if prepared.Prepared == nil || prepared.Registration == nil || *prepared.Registration != *final.Registration {
+		t.Fatal("generated preparation lost identity")
+	}
+	native.assertPrepared(*prepared.Prepared)
+	observed, err = store.ObserveRegistration(ctx, "fixture-epoch", *prepared.Registration)
+	if err != nil || observed.State != "absent" {
+		t.Fatal("preparation admitted registration", err)
+	}
+	t.Log("NATIVE_WEB_GENERATED_PROFILE_PASS exact Web profile selection, SSH node-local identity, dedicated issuance, verified public response, same bound native preview and preparation; no native activation or external provider")
 }
