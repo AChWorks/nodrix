@@ -32,10 +32,11 @@ const greID = "lnk_33333333333333333333333333333333"
 const fixture = "/fixture"
 
 type lab struct {
-	ctx  context.Context
-	side string
-	stl  engine.STL
-	j    *agent.Journal
+	ctx          context.Context
+	side         string
+	fleetPrimary string
+	stl          engine.STL
+	j            *agent.Journal
 }
 
 func (l lab) local() string {
@@ -851,6 +852,15 @@ func (l lab) fleetLink(n int, alternate bool) protocol.Resource {
 	key := uint32(0)
 	id := "lnk_" + protocol.Digest([]byte(fmt.Sprintf("fleet-primary-%d", n)))[:32]
 	v := &protocol.Link{Backend: "gre", UnderlayLocal: fmt.Sprintf("192.0.2.%d", 4*n+1), UnderlayPeer: fmt.Sprintf("192.0.2.%d", 4*n+2)}
+	// Vary only the selected primary. Every other peer and the
+	// same-peer alternate retain their independent GRE attachment.
+	if n == 1 && !alternate {
+		v.Backend = l.fleetPrimary
+		if v.Backend == protocol.STLModeGREFou {
+			key = 0x4e445847
+			v.Key, v.UDPPort = &key, 55347
+		}
+	}
 	if alternate {
 		base = 233
 		key = 0x4e445846
@@ -901,7 +911,7 @@ func (l lab) fleetCreate() error {
 	if e := l.execute("fleet-dependent-address", "remove", l.fleetAddress(), "rejected"); e != nil {
 		return e
 	}
-	fmt.Printf("FLEET_CREATE_PASS side=%s peers=%d\n", l.side, len(l.fleetPeers()))
+	fmt.Printf("FLEET_CREATE_PASS side=%s peers=%d primary=%s\n", l.side, len(l.fleetPeers()), l.fleetPrimary)
 	return nil
 }
 func (l lab) fleetFIB(n int, alternate bool) error {
@@ -1174,8 +1184,39 @@ func (l lab) fleetCleanup() error {
 				continue
 			}
 			for _, v := range []protocol.Resource{l.fleetRoute(n, alt), l.fleetLink(n, alt)} {
+				if v.Link != nil && n == 1 && !alt {
+					// The selected route was explicitly removed above.
+					// Qualify deletion of the durable stopped configuration
+					// after native resume/restart and payload verification.
+					if e := l.fleetAction("cleanup-stop", "stop", v, protocol.InstanceStopped, protocol.InstanceStopped); e != nil {
+						return e
+					}
+				}
 				if e := l.fleetExecute("cleanup", "remove", v); e != nil {
 					return e
+				}
+				if v.Link != nil {
+					o, e := l.stl.ObserveInstance(l.ctx, v)
+					if e != nil || o.State != protocol.InstanceAbsent || o.Owned {
+						return errors.Join(e, fmt.Errorf("fleet native absence not verified: %s %+v", v.Key(), o))
+					}
+					if v.Link.Backend == protocol.STLModeGREFou {
+						raw, e := exec.CommandContext(l.ctx, "/usr/sbin/ip", "-json", "fou", "show").Output()
+						var rows []struct {
+							Port uint16 `json:"port"`
+						}
+						if e != nil || json.Unmarshal(raw, &rows) != nil || rows == nil {
+							return errors.Join(e, errors.New("FOU removal inventory unavailable"))
+						}
+						for _, row := range rows {
+							if row.Port == v.Link.UDPPort {
+								return errors.New("selected FOU receive mapping retained after stopped removal")
+							}
+						}
+					}
+					if n == 1 && !alt {
+						fmt.Printf("FLEET_STOPPED_REMOVAL_PASS side=%s mode=%s\n", l.side, v.Link.Backend)
+					}
 				}
 				status, e := l.j.Status(l.ctx, v.Key())
 				if e != nil || status["managed"] != false || status["pending"] != "" {
@@ -1201,6 +1242,13 @@ func run() error {
 	// Refuse actual host-root execution. The shell fixture passes the
 	// verified, distinct namespace inode and an owned private root marker.
 	fleet := strings.HasPrefix(*phase, "fleet-")
+	fleetPrimary := os.Getenv("NODRIX_TEST_FLEET_PRIMARY")
+	if fleetPrimary == "" {
+		fleetPrimary = "gre"
+	}
+	if fleet && fleetPrimary != "gre" && fleetPrimary != "ipip" && fleetPrimary != protocol.STLModeGREFou {
+		return errors.New("select an implemented R1 plain mode for this fixture")
+	}
 	validSide := *side == "a" || *side == "b" || fleet && len(*side) == 1 && (*side)[0] >= 'c' && (*side)[0] <= 'f'
 	if os.Geteuid() != 0 || !validSide || !protocol.ValidDigest(*digest) {
 		return errors.New("private mapped-root fixture required")
@@ -1228,7 +1276,7 @@ func run() error {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	s := engine.STL{Binary: "/usr/local/bin/stl", IP: "/usr/sbin/ip", Digest: *digest}
-	l := lab{ctx: ctx, side: *side, stl: s}
+	l := lab{ctx: ctx, side: *side, fleetPrimary: fleetPrimary, stl: s}
 	if fleet && (*phase == "fleet-stream-receive" || *phase == "fleet-stream-send") {
 		n, e := strconv.Atoi(*which)
 		if e != nil || n < 2 || n > 5 || l.side != "a" && int(l.side[0]-'a') != n {

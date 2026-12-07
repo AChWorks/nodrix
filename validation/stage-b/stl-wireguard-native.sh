@@ -9,6 +9,27 @@ if [[ ${1:-} != --private ]]; then
     wg=$(realpath "$3")
     [[ $digest =~ ^[0-9a-f]{64}$ && -x $stl && -x $wg ]]
     printf '%s  %s\n' "$digest" "$stl" | sha256sum -c -
+    if [[ -n ${NODRIX_TEST_FLEET_PRIMARY:-} ]]; then
+        [[ ${NODRIX_TEST_FLEET:-} == 1 ]]
+        # Explicit fixture prerequisites only: do not load kernel modules
+        # or attempt a native effect to discover missing host support.
+        kernel_available() {
+            local module=$1 config=$2
+            [[ -d /sys/module/$module ]] ||
+                { [[ -r /boot/config-$(uname -r) ]] && grep -qx "$config=y" "/boot/config-$(uname -r)"; }
+        }
+        case "$NODRIX_TEST_FLEET_PRIMARY" in
+            gre) required_module=ip_gre; required_config=CONFIG_NET_IPGRE ;;
+            ipip) required_module=ipip; required_config=CONFIG_NET_IPIP ;;
+            gre-fou) required_module=fou; required_config=CONFIG_NET_FOU ;;
+            *) echo "invalid fixture primary mode" >&2; exit 2 ;;
+        esac
+        if ! kernel_available ip_gre CONFIG_NET_IPGRE ||
+           ! kernel_available "$required_module" "$required_config"; then
+            printf 'FLEET_MODE_UNQUALIFIED mode=%s prerequisite=%s (no module load attempted)\n' "$NODRIX_TEST_FLEET_PRIMARY" "$required_module" >&2
+            exit 77
+        fi
+    fi
     root=$(mktemp -d -t nodrix-wg-native-XXXXXXXX)
     trap 'rm -rf -- "$root"' EXIT
     export CGO_ENABLED=0

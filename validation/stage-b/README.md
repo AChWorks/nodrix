@@ -467,6 +467,18 @@ activation-drift refusal, retained paused state, explicit detach/adopt,
 scoped restart, claim/dependency preservation and cleanup. Five is the
 representative test size, not a product limit. This is functional
 native namespace evidence, not a physical-fleet capacity benchmark.
+Select `NODRIX_TEST_FLEET_PRIMARY=ipip` or `gre-fou` together with
+`NODRIX_TEST_FLEET=1` to exercise the same primary lifecycle and
+bidirectional application payloads with the corresponding mode, while
+the other four peers and the same-peer standby remain GRE. The default
+primary is keyless GRE. The fixture checks that the selected native
+kernel support is already present (module or observable built-in
+configuration); exit 77 and FLEET_MODE_UNQUALIFIED mean the environment
+was not qualified. It does not load host kernel modules. The final
+cleanup explicitly withdraws the primary route, stops and removes the
+selected primary, verifies native absence and, for GRE/FOU, independently
+checks the selected receive-port mapping is gone. Test-only mode
+selection is not a product prerequisite or runtime policy.
 
 Only fixture-local private handoffs are transferred. Do not interpret
 namespace-local evidence as physical-node, WAN, installed-systemd,
