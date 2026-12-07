@@ -190,7 +190,17 @@ this is not evidence of live mirror reachability. Use the local
 [deployment preparation](#local-deployment-preparation-and-activation-r1-development-contract).
 Acquisition of an already verified local executable does not require a
 reachable artifact origin or a full air-gap package. Prepare actual missing
-dependencies separately.
+dependencies separately. Inspect the selected executable's native ABI when
+choosing a host: platform/architecture or an ELF header alone does not
+establish loader/library compatibility. For an accepted dynamically linked
+Linux artifact, a read-only `readelf -l`, `readelf -d` and
+`readelf --version-info` inspection (where available) can identify the
+interpreter, required shared libraries and versioned symbols. Confirm the
+target's actual compatible loader/libraries and executable readiness; use
+a compatible artifact if needed rather than replacing the host's shared
+runtime. A static artifact has different requirements. The qualified Debian
+13 amd64 reference is not a mandatory distribution/ABI version. Installing
+a released executable does not require a Go compiler or build toolchain.
 
 1. Select a Controller host first, then each Agent host independently. Retain
    the accepted artifact byte count and SHA-256; verify the received bytes
@@ -749,8 +759,10 @@ reconciliation; a lost submission response requires observation of the
 exact unit and operation. A repeat selection reuses the exact plan rather
 than replacing it. No remote command admission, new grant, shell,
 automatic restart loop, or environment secret transfer is introduced.
-Actual privileged installed self-update and Controller reconnect remain
-separate acceptance requirements.
+Manager admission is not installed self-update or Controller reconnect
+acceptance. The controlled private installed lifecycle and reconnect
+evidence is linked in the [qualification boundary](#r1-engine-and-platform-qualification-boundary);
+unqualified combinations and field targets remain separate.
 
 The concrete systemd adapter binds an explicitly admitted canonical
 existing unit to the exact effective unit bytes (including drop-ins),
@@ -1331,19 +1343,28 @@ module caches, credentials and the Go toolchain. The selected module
 sources are separate from the executable used for native installation.
 
 To verify the private candidate and demonstrate a source-only rebuild
-without fetching modules, use an already installed matching Go version:
+without fetching modules, first compare the candidate revision/tree and
+SHA256SUMS against the independently accepted source and artifact
+identities. Use an already installed matching Go version and Python with
+`hashlib.file_digest` and the tarfile data extraction filter (Python 3.13
+is the tested developer reference):
 
 ```sh
 python3 packaging/verify-release-source.py /absolute/new/candidate-dir --go "$(go env GOROOT)/bin/go"
 ```
 
+The verifier reconstructs the Git tree from the archived tracked file
+bytes, paths and executable modes and compares it to the candidate tree
+before rebuilding; an internally consistent archive checksum alone does
+not prove complete or matching project source. The tree check does not
+require Git in the receiving environment or establish publisher trust.
 The verifier uses a temporary empty module and build cache and only the
 packaged local file proxy, with committed `go.sum` checksums. It checks
 the rebuilt program/module identity, not binary equality (the Git archive
-has no VCS metadata). The compatible toolchain and compiler/system
-dependencies remain separate. This is build-input evidence, not an
-assertion that a complete air-gap runtime installer or legally sufficient
-corresponding-source distribution has been qualified.
+has no VCS metadata). The compatible toolchain and native compiler/system
+dependencies used by that build remain separate. This is build-input
+evidence, not an assertion that a complete air-gap runtime installer or
+legally sufficient corresponding-source distribution has been qualified.
 
 The intended channel is not a claim of release publication,
 supported platform qualification, signature, or final legal compliance.
@@ -1364,6 +1385,28 @@ distributed executable through the accepted distribution arrangement;
 the private rebuild is evidence for this review, not legal certification.
 Ensure the documented source and license notices are available through
 the actual selected release/mirror arrangements before publication.
+Check the actual linked modules and their retained license/NOTICE texts
+rather than assigning a license from a module name. For example, the
+selected MCP Go SDK v1.8.0 license explicitly retains mixed MIT and
+Apache-2.0 contribution terms and CC-BY-4.0 documentation terms; preserve
+that exact text in both the selected module source and notices. Review
+transpiled/native third-party material as well as module roots (the
+selected modernc libc and SQLite notice inventories are included).
+The SBOM describes linked Go modules and embedded components, not every
+system package in a target host; check actual native shared-library
+requirements for the chosen artifact separately.
+
+For an authorized later publication, bind the selected Stable/Preview
+tag and platform asset to the accepted revision, tree, byte count and
+digest. Make the exact matching source/build inputs and notices
+available alongside the executable, including through any chosen
+redistribution/mirror arrangement. After publication, independently
+read back the actual release channel, asset state, expected size/digest
+and availability of the associated source/notices from the selected
+official and configured mirror routes; verify retrieved bytes and
+qualify installation/update from the accepted source. A local private
+preparation or loopback fallback test does not prove public artifact
+availability, a live mirror, or final legal compliance.
 
 Native engine binaries are not included in this NODRIX package. The
 representative independently acquired versions have separate upstream

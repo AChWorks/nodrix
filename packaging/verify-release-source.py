@@ -10,6 +10,7 @@ import base64
 import hashlib
 import json
 import os
+import stat
 from pathlib import Path, PurePosixPath
 import subprocess
 import tarfile
@@ -47,6 +48,58 @@ def unpack(path, destination):
     return files
 
 
+def verify_source_tree(work, files, expected):
+    """Reconstruct the Git tree of the archived tracked files and modes.
+
+    This binds the source to the independently accepted candidate tree, not
+    just to its self-described archive checksum or its linked module graph.
+    Git itself is not needed in the offline rebuild environment.
+    """
+    algorithm = {40: "sha1", 64: "sha256"}.get(len(expected))
+    require(algorithm is not None and all(c in "0123456789abcdef" for c in expected),
+            "invalid expected Git tree identity")
+    require(files and all(name.startswith("nodrix/") for name in files),
+            "unexpected source archive location")
+
+    def object_hash(kind, size):
+        digest = hashlib.new(algorithm)
+        digest.update(kind + b" " + str(size).encode("ascii") + b"\0")
+        return digest
+
+    def tree(directory):
+        entries = []
+        for path in directory.iterdir():
+            name = os.fsencode(path.name)
+            if path.is_dir():
+                child = tree(path)
+                # Git does not track empty directories.
+                if child is not None:
+                    entries.append((name + b"/", b"40000", name, child))
+            else:
+                metadata = path.stat()
+                mode = metadata.st_mode
+                require(stat.S_ISREG(mode), "unexpected source tree file type")
+                digest = object_hash(b"blob", metadata.st_size)
+                with path.open("rb") as f:
+                    for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                        digest.update(chunk)
+                entries.append((name, b"100755" if mode & stat.S_IXUSR else b"100644",
+                                name, digest.digest()))
+        if not entries:
+            return None
+        data = b"".join(mode + b" " + name + b"\0" + digest
+                        for _, mode, name, digest in sorted(entries))
+        result = object_hash(b"tree", len(data))
+        result.update(data)
+        return result.digest()
+
+    actual = tree(work / "nodrix")
+    require(actual is not None and actual.hex() == expected,
+            "source archive Git tree mismatch: expected " + expected +
+            ", observed " + (actual.hex() if actual is not None else "empty"))
+    return len(files)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("candidate", type=Path)
@@ -77,7 +130,9 @@ def main():
             "select the original compatible Go version")
     with tempfile.TemporaryDirectory(prefix="nodrix-source-rebuild-", dir=args.scratch_parent) as raw:
         work = Path(raw)
-        unpack(root / "source.tar.gz", work)
+        source_files = unpack(root / "source.tar.gz", work)
+        count = verify_source_tree(work, source_files, manifest["tree"])
+        print("RELEASE_SOURCE_TREE_PASS", manifest["tree"], "files=" + str(count), flush=True)
         archive = unpack(root / source["artifact"], work / "modules")
         inventory = read_json(work / "modules" / "module-source.json")
         require(inventory["schema"] == 2 and len(inventory["modules"]) == source["modules"] and
