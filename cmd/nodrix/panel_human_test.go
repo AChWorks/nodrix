@@ -68,6 +68,26 @@ func TestNativeHumanPanel(t *testing.T) {
 		for _, resource := range []string{"visible-one", "visible-two", "hidden"} {
 			must(store.Enqueue(ctx, protocol.Command{ID: "fixture-job-" + suffix + "-" + resource, Node: name, Action: "ensure", Resource: protocol.Resource{Engine: "address", Instance: resource, Address: &protocol.LogicalAddress{IP: "192.0.2.1"}}}, "fixture-owner"))
 		}
+		// Synthetic retained receipt only. No native execution or live Agent.
+		polled, err := store.Poll(ctx, name, protocol.PollRequest{Version: protocol.Version, Node: name, Epoch: "human-panel-fixture", WriterGeneration: inv.WriterGeneration, ConfiguredAdapters: []string{"address"}})
+		must(err)
+		found := false
+		for _, command := range polled.Commands {
+			if command.ID == "fixture-job-"+suffix+"-visible-one" {
+				receipt := protocol.NewReceipt(command, "verified", "synthetic retained fixture")
+				receipt.Observed = "present"
+				must(store.AcceptReceipt(ctx, name, receipt))
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("missing synthetic retained receipt fixture")
+		}
+		page, err := store.ListResources(ctx, controller.BrowseQuery{Node: name, Engine: "address", Search: "visible-one"})
+		must(err)
+		if len(page.Items) != 1 || page.Items[0].CentralDesired == nil || !page.Items[0].CentralDesired.Present || page.Items[0].ReturnedState != nil {
+			t.Fatal("fixture lacks independent verified intent and unknown returned state")
+		}
 	}
 	testHumanLocalCLI(t, ctx, store)
 	c := panelTestConfig(t, t.TempDir())
@@ -75,6 +95,10 @@ func TestNativeHumanPanel(t *testing.T) {
 	owner := openPanelTestClient(t, ctx, c, m, "")
 	owner.post("/login", url.Values{"owner": {c.Owner}, "password": {panelTestPassword}}, 303)
 	owner.csrf = opsValue(t, owner.get("/settings/users?lang=en", 200), "csrf")
+	ownerResources := owner.get("/connectivity?lang=en", 200)
+	requirePanelText(t, ownerResources, ">Present</span>")
+	requirePanelText(t, ownerResources, "Not observed")
+	requirePanelText(t, ownerResources, `action="/connectivity/inspect"`)
 	const pass = "fixture-human-password-only"
 	form := func(id, node, rev, password string, enabled bool) url.Values {
 		f := url.Values{"kind": {"account"}, "account": {id}, "expected_revision": {rev}, "password": {password}, "api_enabled": {"yes"}, "mcp_enabled": {"yes"}, "grant_operation": {"nodes", "node", "node_metadata_save", "resources", "resources", "jobs", "jobs", "job"}, "grant_node": {node, node, node, node, node, node, node, node}, "grant_resource": {"*", "*", "*", "address:visible-one", "address:visible-two", "address:visible-one", "address:visible-two", "address:visible-one"}, "grant_action": {"", "", "", "", "", "", "", ""}}
@@ -165,11 +189,25 @@ func TestNativeHumanPanel(t *testing.T) {
 		requirePanelText(t, resources, "address:visible-one")
 		requirePanelText(t, resources, "address:visible-two")
 		exclude(resources, "address:hidden", "fixture-node-b")
+		if lang == "en" {
+			requirePanelText(t, resources, "Controller verified intent")
+			requirePanelText(t, resources, "Returned local state")
+			requirePanelText(t, resources, ">Present</span>")
+			requirePanelText(t, resources, "Not observed")
+			exclude(resources, "/connectivity/inspect", "/connectivity/diagnosis", "/connectivity/services")
+		}
 		jobs := a.get("/human/jobs?lang="+lang, 200)
 		requirePanelText(t, jobs, "fixture-job-a-visible-one")
 		requirePanelText(t, jobs, "fixture-job-a-visible-two")
 		exclude(jobs, "fixture-job-a-hidden", "fixture-job-b-")
-		requirePanelText(t, a.get("/human/jobs/fixture-job-a-visible-one?lang="+lang, 200), "fixture-job-a-visible-one")
+		job := a.get("/human/jobs/fixture-job-a-visible-one?lang="+lang, 200)
+		requirePanelText(t, job, "fixture-job-a-visible-one")
+		requirePanelText(t, job, "address:visible-one")
+		if lang == "en" {
+			requirePanelText(t, job, "Agent receipt")
+			requirePanelText(t, job, ">Present</dd>")
+			exclude(job, "synthetic retained fixture")
+		}
 	}
 	a.get("/human/jobs/fixture-job-a-visible-two", 403) // list != detail
 	a.get("/human/jobs/fixture-job-a-hidden", 403)
@@ -286,7 +324,12 @@ func TestNativeHumanPanel(t *testing.T) {
 		t.Fatal("foreign connection rendered")
 	}
 	// Existing authenticated session sees revised grants without relogin.
-	body, _ = owner.post("/settings/users/preview", form("operator-a", "fixture-node-b", rev, "", true), 200)
+	revisedForm := form("operator-a", "fixture-node-b", rev, "", true)
+	revisedForm.Add("grant_operation", "job")
+	revisedForm.Add("grant_node", "fixture-node-b")
+	revisedForm.Add("grant_resource", "address:visible-two")
+	revisedForm.Add("grant_action", "")
+	body, _ = owner.post("/settings/users/preview", revisedForm, 200)
 	rev = opsValue(t, body, "prepared")
 	submit(owner, "/settings/users", rev, 303)
 	body = a.get("/human/nodes?lang=en", 200)
@@ -306,6 +349,9 @@ func TestNativeHumanPanel(t *testing.T) {
 	exclude(body, "fixture-job-a-", "fixture-job-b-hidden")
 	a.get("/human/jobs/fixture-job-a-visible-one", 403)
 	a.get("/human/jobs/fixture-job-b-visible-one", 200)
+	pendingJob := a.get("/human/jobs/fixture-job-b-visible-two?lang=en", 200)
+	requirePanelText(t, pendingJob, "No Agent receipt has been recorded.")
+	requirePanelText(t, pendingJob, "address:visible-two")
 	t.Log("HUMAN_POPULATED_SCOPED_READ_PASS: retained resources/jobs, exact detail, independent grants, filters, pagination, cross-account and stale cursor rejection, live permission edit")
 	// Account disable invalidates the human session; installation owner remains independent.
 	body, _ = owner.post("/settings/users/preview", form("operator-a", "fixture-node-b", rev, "", false), 200)

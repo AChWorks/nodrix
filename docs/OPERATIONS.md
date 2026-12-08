@@ -2707,10 +2707,15 @@ adapter and current grants. Navigation visibility is not authorization.
 Owner-only handlers remain separate and must not be exposed directly to
 delegated accounts. The local Owner CLI/TUI supports account and linked
 connection reads, private preparation and confirmed document submission
-as described above. These implemented surfaces do not establish complete
-human-scoped operational forms, durable remaining-stage Web continuation
-or populated resource/job browser qualification. Comprehensive operator
-workflows and installed R1 acceptance remain separate obligations.
+as described above. Resource and job views distinguish Controller verified intent from
+returned local state, authority and recorded receipts; an unknown
+observation is not absence or live health. The shared snapshot rendering
+does not expose Owner-only actions to human accounts. Exact job details
+require their existing participating-resource grants, separately from
+list visibility. Populated scoped browsing is qualified at the retained
+synthetic management-record scope; comprehensive human-scoped operational
+forms, durable remaining-stage Web continuation and installed R1
+acceptance remain separate obligations.
 
 ## Node organization and logical services (R1)
 

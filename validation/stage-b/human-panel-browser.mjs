@@ -33,12 +33,13 @@ export async function validateHumanPanelBrowser(page, base) {
                         scroll:document.documentElement.scrollWidth,
                         theme:document.documentElement.dataset.theme,
                         font:document.fonts.check("14px Vazirmatn"),
-                        current:document.querySelectorAll('nav [aria-current="page"]').length
+                        current:document.querySelectorAll('#navigation nav [aria-current="page"]').length,
+                        currentTab:document.querySelectorAll('main nav.tabs [aria-current="page"]').length
                     }));
                     assert(response.status()===200 && actual.scroll<=width+1 &&
                         actual.dir===(lang==="fa"?"rtl":"ltr") &&
                         actual.theme===theme && (lang!=="fa"||actual.font) &&
-                        actual.current===1, JSON.stringify({path,lang,theme,width,actual,status:response.status()}));
+                        actual.current===1 && (path!=="/connectivity"||actual.currentTab===1), JSON.stringify({path,lang,theme,width,actual,status:response.status()}));
                     assert(await page.locator("#panel-error").count()===0,"unexpected error on populated route");
                     matrix.push({path,lang,theme,width,scroll:actual.scroll});
                 }
@@ -46,7 +47,9 @@ export async function validateHumanPanelBrowser(page, base) {
         }
     };
     await login("fixture-owner","synthetic-panel-test-password-only");
-    await check(["/settings/users","/settings/users/operator-b"]);
+    await check(["/settings/users","/settings/users/operator-b","/connectivity"]);
+    await page.goto(base+"/connectivity?lang=en");
+    assert(await page.locator('form[action="/connectivity/inspect"]').count()>0,"shared state view lost Owner inspection action");
     await page.goto(base+"/settings/users/operator-b?lang=fa");
     const rows = page.locator("[data-repeat-list] [data-repeat-row]");
     const initial = await rows.count();
@@ -108,9 +111,18 @@ export async function validateHumanPanelBrowser(page, base) {
         const rows=await table.innerText();
         assert(rows.includes("visible-one")&&!rows.includes("visible-two")&&!rows.includes("hidden"),"search did not filter authorized records");
     }
+    await page.goto(base+"/human/resources?lang=en");
+    const verifiedRow=page.locator("main tbody tr").filter({hasText:"address:visible-one"});
+    const pendingRow=page.locator("main tbody tr").filter({hasText:"address:visible-two"});
+    assert((await verifiedRow.locator('td[data-label="Controller verified intent"] .status').innerText())==="Present","verified retained intent missing");
+    assert((await verifiedRow.locator('td[data-label="Returned local state"]').innerText()).includes("Not observed"),"native observation inferred from Controller intent");
+    assert((await pendingRow.locator('td[data-label="Controller verified intent"]').innerText()).includes("Not observed"),"pending admission presented as verified intent");
+    assert(await page.locator('main form[method="post"],main a[href^="/connectivity/"]').count()===0,"Owner action exposed in human state display");
     await page.goto(base+"/human/jobs?lang=en");
     await page.locator('main a[href="/human/jobs/fixture-job-b-visible-one"]').click();
     assert((await readMain()).includes("fixture-job-b-visible-one"),"exact authorized detail missing");
+    assert((await readMain()).includes("address:visible-one")&&(await readMain()).includes("Agent receipt")&&(await page.locator("main dd").filter({hasText:/^Present$/}).count())===1,"receipt evidence not rendered");
+    assert(!(await readMain()).includes("synthetic retained fixture"),"raw receipt detail rendered");
     for (const path of ["/human/jobs/fixture-job-a-visible-one","/human/jobs/fixture-job-b-visible-two"]) {
         const result=await page.goto(base+path+"?lang=en");
         assert(result.status()===403&&!(await readMain()).includes("fixture-job-"),"denied detail exposed a record");
@@ -184,5 +196,5 @@ export async function validateHumanPanelBrowser(page, base) {
     assert(errors.length===0,JSON.stringify(errors));
     await page.setViewportSize({width:1024,height:720});
     await page.goto(base+"/settings/users/operator-b?lang=fa");
-    return {matrixCount:matrix.length,noOverflow:matrix.every(v=>v.scroll<=v.width+1),repeatRowsAndFocus:true,mobileNavigation:true,channelReviewReadback:true,recordedReview:true,populatedLinkedConnection:true,populatedScopedResourcesJobs:true,scopedPaginationSearchDetail:true,linkedIssueRotationExpiryRevocation:true,ownerReadback:true,secretNotRepeated:true,errors};
+    return {matrixCount:matrix.length,noOverflow:matrix.every(v=>v.scroll<=v.width+1),repeatRowsAndFocus:true,mobileNavigation:true,channelReviewReadback:true,recordedReview:true,populatedLinkedConnection:true,populatedScopedResourcesJobs:true,scopedPaginationSearchDetail:true,independentRetainedStates:true,ownerActionsPreserved:true,linkedIssueRotationExpiryRevocation:true,ownerReadback:true,secretNotRepeated:true,errors};
 }

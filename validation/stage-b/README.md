@@ -1944,8 +1944,11 @@ This browser fixture uses only synthetic accounts; it exercises real
 login, forms, readback, responsive EN/FA themes, mobile navigation,
 repeat-row focus and a populated linked-credential lifecycle (issue,
 rotation, expiration and revocation), plus populated scoped resource/job tables,
-search, page continuation and exact authorized/denied job detail. The
-native panel test also verifies cross-account and stale-revision cursor
+search, page continuation and exact authorized/denied job detail,
+separate retained Controller intent versus returned local observations,
+synthetic receipt and missing-receipt presentation, and preservation of
+Owner-only inspection actions. The native panel test also verifies
+cross-account and stale-revision cursor
 rejection after a live grant change. These are retained synthetic
 management records, not installed engine or data-plane qualification.
 Never use an existing/live database or production URL.
