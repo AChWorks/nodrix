@@ -82,17 +82,20 @@ func (s *Store) PreviewOperation(ctx context.Context, c protocol.Command, actor 
 // SubmitPrepared uses the same queue/fence/fingerprint checks as Enqueue,
 // while preserving the writer/epoch explicitly selected during preparation.
 func (s *Store) SubmitPrepared(ctx context.Context, c protocol.Command, actor string) error {
-	return s.SubmitPreparedBatch(ctx, []protocol.Command{c}, actor)
+	return s.SubmitPreparedStage(ctx, []protocol.Command{c}, nil, actor)
 }
 
-// SubmitPreparedBatch is the internal admission primitive for a reviewed
+// SubmitPreparedStage is the internal admission primitive for a reviewed
 // multi-endpoint creation stage. Every child must retain its exact selected
 // writer, actor, resource and fence. A conflict in any child rolls back the
 // entire new admission, including schema activation and authority rows.
-// Previously admitted exact jobs retain their receipts; this is not a
-// cross-node native transaction or a new public operation type. Callers
+// Optional dependencies are explicitly selected current retained resources,
+// not automatic discovery, a liveness probe or a requirement to manage an
+// existing physical/external connection. Previously admitted exact jobs
+// retain their receipts; this is not a cross-node native transaction or a
+// new public operation type. Callers
 // retain the ordered selection and reconcile each ordinary job separately.
-func (s *Store) SubmitPreparedBatch(ctx context.Context, commands []protocol.Command, actor string) error {
+func (s *Store) SubmitPreparedStage(ctx context.Context, commands []protocol.Command, dependencies []InspectSelection, actor string) error {
 	if len(commands) == 0 {
 		return diagnostic.Known("submit.empty_selection", "validation", errors.New("select prepared operations"))
 	}
@@ -107,14 +110,14 @@ func (s *Store) SubmitPreparedBatch(ctx context.Context, commands []protocol.Com
 		}
 		prepared = append(prepared, v)
 	}
-	return s.enqueueCommands(ctx, prepared)
+	return s.enqueueCommands(ctx, prepared, dependencies)
 }
 
-// ReadPreparedBatch observes the exact selected children from one
+// ReadPreparedStage observes the exact selected children from one
 // repeatable-read snapshot, in the caller's order. No second operation
 // journal, aggregate success claim or implied peer/data-plane readiness.
 // Missing history is not evidence that a native effect did not occur.
-func (s *Store) ReadPreparedBatch(ctx context.Context, commands []protocol.Command) ([]Job, error) {
+func (s *Store) ReadPreparedStage(ctx context.Context, commands []protocol.Command) ([]Job, error) {
 	tx, _, err := beginBrowse(ctx, s)
 	if err != nil {
 		return nil, err
@@ -136,7 +139,8 @@ func (s *Store) ReadPreparedBatch(ctx context.Context, commands []protocol.Comma
 		if j.Command.Fingerprint() != c.Fingerprint() {
 			return nil, diagnostic.Known("submit.read_selection", "conflict", ErrConflict)
 		}
-		if j.Receipt != nil && (j.Receipt.State != j.State || j.Receipt.ValidateFor(c, "remote") != nil) {
+		terminal := j.State == "verified" || j.State == "rejected" || j.State == "uncertain"
+		if terminal != (j.Receipt != nil) || j.Receipt != nil && (j.Receipt.State != j.State || j.Receipt.ValidateFor(c, "remote") != nil) {
 			return nil, diagnostic.Known("submit.read_receipt", "integrity", errors.New("retained operation receipt differs from exact selected job"))
 		}
 		out = append(out, j)

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"sync"
 	"testing"
@@ -32,7 +33,7 @@ func testPreparedBatchMTLS(t *testing.T, ctx context.Context, s *controller.Stor
 	}
 	read := func(commands []protocol.Command, states ...string) []controller.Job {
 		t.Helper()
-		jobs, err := s.ReadPreparedBatch(ctx, commands)
+		jobs, err := s.ReadPreparedStage(ctx, commands)
 		must(err)
 		if len(jobs) != len(states) {
 			t.Fatal("incomplete batch observation", len(jobs), states)
@@ -62,7 +63,7 @@ func testPreparedBatchMTLS(t *testing.T, ctx context.Context, s *controller.Stor
 	x = prepare(x)
 	y := prepare(b.command("prepared-rollback-stale", "ensure", 0))
 	y.Fence++
-	if err = s.SubmitPreparedBatch(ctx, []protocol.Command{x, y}, actor); !errors.Is(err, controller.ErrConflict) {
+	if err = s.SubmitPreparedStage(ctx, []protocol.Command{x, y}, nil, actor); !errors.Is(err, controller.ErrConflict) {
 		t.Fatal("stale child admitted", err)
 	}
 	read([]protocol.Command{x, y}, "not_retained", "not_retained")
@@ -78,6 +79,8 @@ func testPreparedBatchMTLS(t *testing.T, ctx context.Context, s *controller.Stor
 	// existing negotiated journal path; there is no new wire codec.
 	fa, fb := &fakeEngine{state: map[string]bool{}}, &fakeEngine{state: map[string]bool{}}
 	a.registry["stl"], b.registry["stl"] = fa, fb
+	ba, bb := &backhaulAddressFixtureEngine{routeFixtureEngine{state: map[string]bool{}}}, &backhaulAddressFixtureEngine{routeFixtureEngine{state: map[string]bool{}}}
+	a.registry["backhaul"], b.registry["backhaul"] = ba, bb
 	a.reopen(t, ctx)
 	b.reopen(t, ctx)
 	ra := link("dd111111111111111111111111111111", "10.112.0.1/30", "10.112.0.2/30")
@@ -87,6 +90,34 @@ func testPreparedBatchMTLS(t *testing.T, ctx context.Context, s *controller.Stor
 	ca.Node, cb.Node = a.id, b.id
 	ca, cb = prepare(ca), prepare(cb)
 	pair := []protocol.Command{ca, cb}
+	dependency := func(c protocol.Command) controller.InspectSelection {
+		return controller.InspectSelection{Node: c.Node, Resource: c.Resource.Key(), Source: "central", OperationID: c.ID, Fence: c.Fence, Epoch: c.Epoch, WriterGeneration: c.WriterGeneration}
+	}
+	deps := []controller.InspectSelection{dependency(ca), dependency(cb)}
+	overlay := func(id, host string, port int) []protocol.Command {
+		t.Helper()
+		tunnel := fmt.Sprintf("%s:%d", host, port)
+		server := protocol.Resource{Engine: "backhaul", Instance: id, Backhaul: &protocol.Backhaul{Role: "server", Transport: "tcp", Tunnel: tunnel, Entry: fmt.Sprintf("192.0.2.97:%d", port+100), Backend: "127.0.0.1:18888", Credential: "fixture"}}
+		client := protocol.Resource{Engine: "backhaul", Instance: id, Backhaul: &protocol.Backhaul{Role: "client", Transport: "tcp", Tunnel: tunnel, Credential: "fixture"}}
+		c1, c2 := cmd(id+"-a", "ensure", server, 0), cmd(id+"-b", "ensure", client, 0)
+		c1.Node, c2.Node = a.id, b.id
+		return []protocol.Command{prepare(c1), prepare(c2)}
+	}
+	// Direct connectivity remains independent; no mandatory managed link.
+	direct := overlay("prepared-direct", "192.0.2.97", 19300)
+	must(s.SubmitPreparedStage(ctx, direct, nil, actor))
+	must(a.sync.cycle(ctx))
+	must(b.sync.cycle(ctx))
+	read(direct, "verified", "verified")
+	composed := overlay("prepared-composed", "10.112.0.1", 19301)
+	rejectDependency := func() {
+		t.Helper()
+		if err := s.SubmitPreparedStage(ctx, composed, deps, actor); !errors.Is(err, controller.ErrConflict) {
+			t.Fatal("missing or unsettled selected dependency admitted", err)
+		}
+		read(composed, "not_retained", "not_retained")
+	}
+	rejectDependency()
 	read(pair, "not_retained", "not_retained")
 	for _, change := range []func(*protocol.Command){
 		func(c *protocol.Command) { c.Epoch = "other-epoch" },
@@ -96,7 +127,7 @@ func testPreparedBatchMTLS(t *testing.T, ctx context.Context, s *controller.Stor
 	} {
 		bad := cb
 		change(&bad)
-		if err = s.SubmitPreparedBatch(ctx, []protocol.Command{ca, bad}, actor); err == nil {
+		if err = s.SubmitPreparedStage(ctx, []protocol.Command{ca, bad}, nil, actor); err == nil {
 			t.Fatal("invalid child admitted")
 		}
 		read(pair, "not_retained", "not_retained")
@@ -109,7 +140,7 @@ func testPreparedBatchMTLS(t *testing.T, ctx context.Context, s *controller.Stor
 		if i%2 == 1 {
 			group = []protocol.Command{cb, ca}
 		}
-		wg.Go(func() { results <- s.SubmitPreparedBatch(ctx, group, actor) })
+		wg.Go(func() { results <- s.SubmitPreparedStage(ctx, group, nil, actor) })
 	}
 	wg.Wait()
 	close(results)
@@ -121,24 +152,26 @@ func testPreparedBatchMTLS(t *testing.T, ctx context.Context, s *controller.Stor
 	changed := cb
 	changed.Action = "inspect"
 	additional := prepare(a.command("prepared-conflicting-sibling", "ensure", 0))
-	if err = s.SubmitPreparedBatch(ctx, []protocol.Command{additional, changed}, actor); !errors.Is(err, controller.ErrConflict) {
+	if err = s.SubmitPreparedStage(ctx, []protocol.Command{additional, changed}, nil, actor); !errors.Is(err, controller.ErrConflict) {
 		t.Fatal("changed retained job admitted", err)
 	}
 	read([]protocol.Command{additional}, "not_retained")
-	if _, err = s.ReadPreparedBatch(ctx, []protocol.Command{changed}); !errors.Is(err, controller.ErrConflict) {
+	if _, err = s.ReadPreparedStage(ctx, []protocol.Command{changed}); !errors.Is(err, controller.ErrConflict) {
 		t.Fatal("foreign fingerprint accepted as selected status", err)
 	}
 	// Independent effects and unknown acknowledgment do not roll back a
 	// successful sibling. Recovery uses the ordinary local journal.
 	must(a.sync.cycle(ctx))
 	read(pair, "verified", "queued")
+	rejectDependency()
 	fb.fail = true
 	must(b.sync.cycle(ctx))
 	partial := read(pair, "verified", "uncertain")
+	rejectDependency()
 	if fa.count != 1 || fb.count != 1 || partial[0].Receipt == nil || partial[1].Receipt == nil {
 		t.Fatal("independent effect counts", fa.count, fb.count)
 	}
-	must(s.SubmitPreparedBatch(ctx, pair, actor))
+	must(s.SubmitPreparedStage(ctx, pair, nil, actor))
 	must(a.sync.cycle(ctx))
 	if fa.count != 1 {
 		t.Fatal("replayed successful sibling")
@@ -161,11 +194,106 @@ func testPreparedBatchMTLS(t *testing.T, ctx context.Context, s *controller.Stor
 	q3 := cb
 	q3.ID, q3.Action = "prepared-read-peer", "inspect"
 	group := []protocol.Command{q1, q3, q2}
-	must(s.SubmitPreparedBatch(ctx, group, actor))
+	must(s.SubmitPreparedStage(ctx, group, nil, actor))
 	must(a.sync.cycle(ctx))
 	read(group, "verified", "queued", "queued")
 	must(b.sync.cycle(ctx))
 	must(a.sync.cycle(ctx))
 	read(group, "verified", "verified", "verified")
-	t.Log("PREPARED_BATCH_PG_MTLS_PASS atomic rollback/schema/authority, concurrent exact replay, per-resource FIFO, exact snapshot, partial native outcome and no-repeat recovery")
+	// Complete the selected composed stage, then reuse the same existing
+	// connectivity for an independent second application.
+	must(s.SubmitPreparedStage(ctx, composed, deps, actor))
+	must(a.sync.cycle(ctx))
+	must(b.sync.cycle(ctx))
+	read(composed, "verified", "verified")
+	shared := overlay("prepared-shared", "10.112.0.1", 19302)
+	must(s.SubmitPreparedStage(ctx, shared, deps, actor))
+	must(a.sync.cycle(ctx))
+	must(b.sync.cycle(ctx))
+	read(shared, "verified", "verified")
+	if ba.count != 3 || bb.count != 3 || fa.count != 1 || fb.count != 1 {
+		t.Fatal("composition repeated shared connectivity or overlay", ba.count, bb.count, fa.count, fb.count)
+	}
+	// Use the existing logical Service catalog: no duplicate tunnel store,
+	// and the client-facing port is independent of the native ingress.
+	change := controller.ServiceChange{
+		CatalogEdit: controller.CatalogEdit{WriterGeneration: ca.WriterGeneration},
+		ID:          "prepared-composed-service", Name: "Fixture application",
+		Endpoints: []controller.ServiceEndpoint{{ID: "public", Address: "service.example.test", Protocol: "tcp", Port: 8443}},
+		Bindings: []controller.ServiceBindingSelection{
+			{Selection: deps[0], Endpoints: []string{}},
+			{Selection: deps[1], Endpoints: []string{}},
+			{Selection: dependency(shared[0]), Endpoints: []string{"public"}},
+			{Selection: dependency(shared[1]), Endpoints: []string{"public"}},
+		}, PathRunIDs: []string{},
+	}
+	svc, err := s.SaveService(ctx, change, actor)
+	must(err)
+	if svc.Revision != 1 || len(svc.Bindings) != 4 || len(svc.Endpoints) != 1 || svc.Endpoints[0] != change.Endpoints[0] {
+		t.Fatal("logical endpoint or composition binding changed")
+	}
+	// Existing Agent dependency checks, not the stage controller, protect
+	// a shared allocation from removal. Retiring an overlay leaves the
+	// other overlay, direct connection and shared allocation intact.
+	removeLink := ca
+	removeLink.ID, removeLink.Action = "prepared-remove-shared-link", "remove"
+	must(s.SubmitPrepared(ctx, removeLink, actor))
+	must(a.sync.cycle(ctx))
+	read([]protocol.Command{removeLink}, "rejected")
+	rm := append([]protocol.Command(nil), composed...)
+	for i := range rm {
+		rm[i].ID += "-remove"
+		rm[i].Action = "remove"
+	}
+	must(s.SubmitPreparedStage(ctx, rm, nil, actor))
+	must(a.sync.cycle(ctx))
+	must(b.sync.cycle(ctx))
+	read(rm, "verified", "verified")
+	if !fa.state[ra.Key()] || !fb.state[rb.Key()] || ba.state[composed[0].Resource.Key()] || bb.state[composed[1].Resource.Key()] ||
+		!ba.state[shared[0].Resource.Key()] || !bb.state[shared[1].Resource.Key()] || !ba.state[direct[0].Resource.Key()] || !bb.state[direct[1].Resource.Key()] {
+		t.Fatal("retiring one consumer changed an unrelated resource")
+	}
+	// A new verified same-spec operation supersedes the old exact record,
+	// even if native configuration remains unchanged. Stale dependency
+	// references cannot admit new jobs; exact historical replay is safe.
+	newA := ca
+	newA.ID = "prepared-new-dependency-a"
+	must(s.SubmitPrepared(ctx, newA, actor))
+	must(a.sync.cycle(ctx))
+	read([]protocol.Command{newA}, "verified")
+	third := overlay("prepared-third", "10.112.0.1", 19303)
+	if err = s.SubmitPreparedStage(ctx, third, deps, actor); !errors.Is(err, controller.ErrConflict) {
+		t.Fatal("stale same-spec dependency admitted", err)
+	}
+	read(third, "not_retained", "not_retained")
+	must(s.SubmitPreparedStage(ctx, shared, deps, actor))
+	read(shared, "verified", "verified")
+	// Current local authority is a legitimate read-only reused dependency,
+	// not permission for Controller mutation. Use the existing exact
+	// returned state after takeover, preserving the locally owned Link.
+	take := cb
+	take.ID, take.Action, take.Actor, take.WriterGeneration = "prepared-dependency-local-b", "takeover", "local-uid:0", ""
+	receipt := execute(t, b.j, take, "local", "verified")
+	must(b.sync.cycle(ctx))
+	if receipt.CurrentFence != 1 || !receipt.LocalAuthority {
+		t.Fatal("expected local authority transition")
+	}
+	deps[0] = dependency(newA)
+	deps[1] = controller.InspectSelection{Node: cb.Node, Resource: cb.Resource.Key(), Source: "returned", OperationID: take.ID, Fence: receipt.CurrentFence, Epoch: cb.Epoch, WriterGeneration: cb.WriterGeneration}
+	unauthorized := cb
+	unauthorized.ID, unauthorized.Fence = "prepared-local-dependency-mutation", receipt.CurrentFence
+	if err = s.SubmitPreparedStage(ctx, []protocol.Command{third[0], unauthorized}, deps, actor); !errors.Is(err, controller.ErrConflict) {
+		t.Fatal("read-only dependency granted mutation authority", err)
+	}
+	read(third, "not_retained", "not_retained")
+	must(s.SubmitPreparedStage(ctx, third, deps, actor))
+	must(a.sync.cycle(ctx))
+	must(b.sync.cycle(ctx))
+	read(third, "verified", "verified")
+	view, err := s.ReadService(ctx, svc.ID, 0)
+	must(err)
+	if view.CurrentRevision != 1 || len(view.Record.Endpoints) != 1 || view.Record.Endpoints[0] != change.Endpoints[0] {
+		t.Fatal("stable service endpoint changed")
+	}
+	t.Log("PREPARED_STAGE_PG_MTLS_PASS atomic rollback/schema/authority, concurrent exact replay, per-resource FIFO, exact snapshot, partial native outcome and no-repeat recovery; direct and shared composed Backhaul, stale/current/returned dependencies, dependent removal and stable service binding")
 }

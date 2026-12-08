@@ -293,7 +293,7 @@ func (s *Store) Enqueue(ctx context.Context, c protocol.Command, actor string) e
 	if err != nil {
 		return err
 	}
-	return s.enqueueCommands(ctx, []protocol.Command{c})
+	return s.enqueueCommands(ctx, []protocol.Command{c}, nil)
 }
 
 func (s *Store) prepareEnqueue(c protocol.Command, actor string) (protocol.Command, error) {
@@ -356,7 +356,7 @@ func (s *Store) requireCommandSchema(ctx context.Context, tx pgx.Tx, c protocol.
 // Lock nodes in a stable order (including reversed/overlapping submissions),
 // but enqueue in the caller's order to preserve per-resource FIFO. Schema
 // admission precedes all node locks, as in ordinary single-job submission.
-func (s *Store) enqueueCommands(ctx context.Context, commands []protocol.Command) error {
+func (s *Store) enqueueCommands(ctx context.Context, commands []protocol.Command, dependencies []InspectSelection) error {
 	type encoded struct {
 		command protocol.Command
 		raw     []byte
@@ -375,6 +375,15 @@ func (s *Store) enqueueCommands(ctx context.Context, commands []protocol.Command
 			nodes = append(nodes, c.Node)
 		}
 	}
+	for _, dep := range dependencies {
+		if err := s.validateStageDependency(dep); err != nil {
+			return err
+		}
+		if !seen[dep.Node] {
+			seen[dep.Node] = true
+			nodes = append(nodes, dep.Node)
+		}
+	}
 	sort.Strings(nodes)
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
@@ -389,6 +398,22 @@ func (s *Store) enqueueCommands(ctx context.Context, commands []protocol.Command
 	for _, node := range nodes {
 		if err = s.lockActiveNode(ctx, tx, node); err != nil {
 			return diagnostic.Wrap("enqueue.lock_node", err)
+		}
+	}
+	// Existing exact retries reconcile retained jobs, not re-admit effects.
+	// Check the chosen dependencies only if this stage has new admissions.
+	// All participating nodes are locked, as they are for receipt publication.
+	if len(dependencies) != 0 {
+		replay, err := exactStageReplay(ctx, tx, commands)
+		if err != nil {
+			return err
+		}
+		if !replay {
+			for _, dep := range dependencies {
+				if err = checkStageDependency(ctx, tx, dep); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	for _, item := range items {
@@ -406,18 +431,11 @@ func (s *Store) enqueueCommands(ctx context.Context, commands []protocol.Command
 }
 
 func (s *Store) enqueueCommandTx(ctx context.Context, tx pgx.Tx, c protocol.Command, raw []byte) error {
-	var e error
+	exists, e := exactRetainedJob(ctx, tx, c)
+	if e != nil || exists {
+		return e
+	}
 	var existing string
-	e = tx.QueryRow(ctx, "SELECT fingerprint FROM jobs WHERE id=$1", c.ID).Scan(&existing)
-	if e == nil {
-		if existing != c.Fingerprint() {
-			return diagnostic.Known("enqueue.existing_fingerprint", "conflict", ErrConflict)
-		}
-		return nil
-	}
-	if !errors.Is(e, pgx.ErrNoRows) {
-		return diagnostic.Wrap("enqueue.read_existing_job", e)
-	}
 	if _, e = tx.Exec(ctx, "INSERT INTO resource_authority(node,resource,fence,local_authority) VALUES($1,$2,0,false) ON CONFLICT DO NOTHING", c.Node, c.Resource.Key()); e != nil {
 		return diagnostic.Wrap("enqueue.initialize_authority", e)
 	}
@@ -726,30 +744,8 @@ func (s *Store) AcceptLocal(ctx context.Context, node string, v protocol.LocalEv
 		return diagnostic.Wrap("local_evidence.begin", e)
 	}
 	defer tx.Rollback(ctx)
-	if c.Version == protocol.CommandSTLProtectedVersion {
-		if e = s.requireSTLProtectedSchema(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.Version == protocol.CommandSTLTuningVersion {
-		if e = s.requireSTLTuningSchema(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.Version == protocol.CommandSTLPlainVersion {
-		if e = s.requireSTLPlainSchema(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.Version == protocol.CommandCertificateApplicationVersion {
-		if e = s.requireCertificateApplicationSchema(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.Version == protocol.CommandNativeBackhaulVersion {
-		if e = s.requireNativeBackhaulSchema(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.InstanceLifecycle != nil {
-		if e = s.requireInstanceLifecycleSchema(ctx, tx); e != nil {
-			return e
-		}
+	if e = s.requireCommandSchema(ctx, tx, c); e != nil {
+		return e
 	}
 	if e = s.lockActiveNode(ctx, tx, node); e != nil {
 		return diagnostic.Wrap("local_evidence.lock_node", e)
