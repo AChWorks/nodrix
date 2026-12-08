@@ -17,6 +17,7 @@
 <aside id="navigation">
 <nav aria-label="{{t .Lang "menu"}}">
 <span class="nav-caption">{{t .Lang "workspace"}}</span>
+{{if .Human}}{{with .HumanView}}{{if .CanNodes}}<a href="/human/nodes" {{if or (eq $.Page "human_nodes") (eq $.Page "human_node")}}aria-current="page"{{end}}>{{t $.Lang "fleet_nodes"}}</a>{{end}}{{if .CanResources}}<a href="/human/resources" {{if eq $.Page "human_resources"}}aria-current="page"{{end}}>{{t $.Lang "connectivity"}}</a>{{end}}{{if .CanJobs}}<a href="/human/jobs" {{if or (eq $.Page "human_jobs") (eq $.Page "human_job")}}aria-current="page"{{end}}>{{t $.Lang "operations"}}</a>{{end}}{{end}}<a href="/human/settings" {{if eq .Page "human_settings"}}aria-current="page"{{end}}>⚙ {{t .Lang "settings"}}</a>{{else}}
 {{if not .Offline}}<a href="/overview" {{if eq .Page "overview"}}aria-current="page"{{end}}><span aria-hidden="true">▦</span>{{t .Lang "overview"}}</a>
 <a href="/nodes" {{if or (eq .Page "nodes") (eq .Page "node") (eq .Page "capabilities") (eq .Page "register") (eq .Page "node_add") (eq .Page "onboarding_catalog") (eq .Page "onboarding_detail")}}aria-current="page"{{end}}><span aria-hidden="true">▣</span>{{t .Lang "fleet_nodes"}}</a>
 <a href="/connectivity/connections" {{if or (eq .Page "connections") (eq .Page "connection_new") (eq .Page "connection_detail") (eq .Page "connectivity") (eq .Page "services") (eq .Page "service_edit") (eq .Page "diagnosis") (eq .Page "frp_registration") (eq .Page "path_runs") (eq .Page "path_new") (eq .Page "path_detail")}}aria-current="page"{{end}}><span aria-hidden="true">⇄</span>{{t .Lang "connectivity"}}</a>
@@ -24,8 +25,8 @@
 <a href="/operations" {{if or (eq .Page "operations") (eq .Page "job") (eq .Page "operation_new")}}aria-current="page"{{end}}><span aria-hidden="true">≡</span>{{t .Lang "operations"}}</a>{{end}}
 <a href="{{if .Offline}}/restore{{else}}/backups{{end}}" {{if or (eq .Page "backups") (eq .Page "backup") (eq .Page "schedules") (eq .Page "restore") (eq .Page "import") (eq .Page "plan")}}aria-current="page"{{end}}><span aria-hidden="true">▤</span>{{t .Lang "backup_recovery"}}</a>
 <a href="/storage" {{if eq .Page "storage"}}aria-current="page"{{end}}><span aria-hidden="true">▱</span>{{t .Lang "storage"}}</a>
-<a href="/settings" {{if or (eq .Page "settings") (eq .Page "settings_access")}}aria-current="page"{{end}}><span aria-hidden="true">⚙</span>{{t .Lang "settings"}}</a>
-</nav><div class="owner-label"><span class="avatar" aria-hidden="true">◉</span><span><small>{{t .Lang "owner"}}</small><bdi>{{.Owner}}</bdi></span></div>
+<a href="/settings" {{if or (eq .Page "settings") (eq .Page "settings_access") (eq .Page "human_settings")}}aria-current="page"{{end}}><span aria-hidden="true">⚙</span>{{t .Lang "settings"}}</a>
+{{end}}</nav><div class="owner-label"><span class="avatar" aria-hidden="true">◉</span><span><small>{{if .Human}}{{t .Lang "human_account"}}{{else}}{{t .Lang "owner"}}{{end}}</small><bdi>{{.Owner}}</bdi></span></div>
 </aside>{{end}}
 <main id="main" class="{{if not .CSRF}}login-main{{end}}">
 {{if .Error}}<div class="alert error" id="panel-error" tabindex="-1" role="alert"><strong>{{t .Lang "failed"}}</strong>{{if .ErrorGuidance}}<p>{{.ErrorGuidance}}</p>{{end}}<p dir="auto">{{.Error}}</p><small>{{t .Lang "reference"}}: <bdi>{{.RequestID}}</bdi></small></div>{{end}}
@@ -36,11 +37,12 @@
 <section class="login-card card">
 <div class="brand-mark large">N</div><h1>{{t .Lang "login"}}</h1>
 <form method="post" action="/login" class="fields">
-<label>{{t .Lang "owner"}}<input name="owner" value="{{.Owner}}" autocomplete="username" required dir="ltr"></label>
+<label>{{t .Lang "human_username"}}<input name="owner" value="{{.Owner}}" autocomplete="username" required dir="ltr"></label>
 <label>{{t .Lang "password"}}<input name="password" type="password" autocomplete="current-password" required></label>
 <button class="primary">{{t .Lang "login"}}</button>
 </form>
 </section>
+{{else if .HumanView}}{{template "human_access" .}}
 {{else if .Onboarding}}{{template "node_onboarding" .}}
 {{else if .Ops}}{{template "operational" .}}
 {{else if .Access}}{{template "access_management" .}}
@@ -125,7 +127,7 @@
 {{if eq .State "prepared"}}<details><summary>{{t $.Lang "handover"}}</summary><form action="/restore/{{$.Import.ID}}/plans/{{$.PlanID}}/admit" method="post" class="fields busy-form" data-working="{{t $.Lang "working"}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><label>{{t $.Lang "artifact"}}<input name="artifact" required dir="ltr"></label><label>{{t $.Lang "digest"}}<input name="digest" required dir="ltr"></label><label>{{t $.Lang "client_cert"}}<input name="client_cert" required dir="ltr"></label><label>{{t $.Lang "registration"}}<input name="registration" dir="ltr"></label><label class="check"><input type="checkbox" name="confirm" value="yes" required>{{t $.Lang "confirm_admit"}}</label><button>{{t $.Lang "admit"}}</button></form></details>{{end}}</section>{{end}}
 {{end}}
 {{else if eq .Page "settings"}}
-<h1>{{t .Lang "settings"}}</h1>{{if not .Offline}}<section class="card"><h2>{{t .Lang "settings_access"}}</h2><p>{{t .Lang "access_desc"}}</p><div class="context-actions"><a class="button" href="/settings/access">{{t .Lang "access_manage"}}</a></div></section>{{end}}<section class="card"><h2>{{t .Lang "endpoint"}}</h2><dl><dt>{{t .Lang "listen"}}</dt><dd><bdi class="mono">{{.Listen}}</bdi></dd><dt>{{t .Lang "public_url"}}</dt><dd><bdi>{{if .Endpoint}}{{.Endpoint}}{{else}}—{{end}}</bdi></dd><dt>{{t .Lang "tls_mode"}}</dt><dd>{{t .Lang .TLSMode}}</dd></dl><p>{{t .Lang "endpoint_help"}}</p>{{if .IncompleteImports}}<section class="card"><h2>{{t .Lang "incomplete_imports"}}</h2><p>{{t .Lang "incomplete_import_help"}}</p>{{range .IncompleteImports}}<p><bdi class="mono">{{.}}</bdi></p>{{end}}</section>{{end}}
+<h1>{{t .Lang "settings"}}</h1>{{if not .Offline}}<section class="card"><h2>{{t .Lang "human_users"}}</h2><p>{{t .Lang "human_access_help"}}</p><a class="button" href="/settings/users">{{t .Lang "human_users"}}</a></section><section class="card"><h2>{{t .Lang "settings_access"}}</h2><p>{{t .Lang "access_desc"}}</p><div class="context-actions"><a class="button" href="/settings/access">{{t .Lang "access_manage"}}</a></div></section>{{end}}<section class="card"><h2>{{t .Lang "endpoint"}}</h2><dl><dt>{{t .Lang "listen"}}</dt><dd><bdi class="mono">{{.Listen}}</bdi></dd><dt>{{t .Lang "public_url"}}</dt><dd><bdi>{{if .Endpoint}}{{.Endpoint}}{{else}}—{{end}}</bdi></dd><dt>{{t .Lang "tls_mode"}}</dt><dd>{{t .Lang .TLSMode}}</dd></dl><p>{{t .Lang "endpoint_help"}}</p>{{if .IncompleteImports}}<section class="card"><h2>{{t .Lang "incomplete_imports"}}</h2><p>{{t .Lang "incomplete_import_help"}}</p>{{range .IncompleteImports}}<p><bdi class="mono">{{.}}</bdi></p>{{end}}</section>{{end}}
 {{if .Offline}}<section class="card"><h2>{{t .Lang "new_installation"}}</h2><p>{{t .Lang "new_installation_help"}}</p><a class="button" href="/settings">{{t .Lang "settings"}}</a></section>{{end}}
 <p>{{t .Lang "recovery_mode_help"}}</p></section>
 {{end}}

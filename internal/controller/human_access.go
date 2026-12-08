@@ -26,6 +26,13 @@ type HumanAccount struct {
 	UpdatedAt  time.Time     `json:"updated_at"`
 	UpdatedBy  string        `json:"updated_by"`
 }
+
+// Allows presents a current account snapshot's scope; effects must still
+// use the authenticated operation adapter and its transaction revalidation.
+func (a HumanAccount) Allows(operation, node, resource, action string) bool {
+	return (accessPrincipal{Grants: a.Grants}).allows(operation, node, resource, action)
+}
+
 type HumanAccountChange struct {
 	HumanAccount
 	ExpectedRevision string `json:"expected_revision,omitempty"`
@@ -216,6 +223,12 @@ func linkedView(r accessRecord, a humanAccountRecord, channel string) LinkedConn
 	return LinkedConnection{ID: r.ID, Account: a.ID, Channel: channel, Revision: r.Revision, State: r.State, EffectiveState: effective, ExpiresAt: r.ExpiresAt, UpdatedAt: r.UpdatedAt, UpdatedBy: r.UpdatedBy}
 }
 func (s *Store) ReadLinkedConnection(ctx context.Context, id, account, channel string) (LinkedConnection, error) {
+	return s.readLinkedConnection(ctx, id, account, channel, nil)
+}
+func (s *Store) ReadOwnLinkedConnection(ctx context.Context, session HumanAccessSession, id, channel string) (LinkedConnection, error) {
+	return s.readLinkedConnection(ctx, id, session.account, channel, &session)
+}
+func (s *Store) readLinkedConnection(ctx context.Context, id, account, channel string, session *HumanAccessSession) (LinkedConnection, error) {
 	if !protocol.ValidID(id) || !protocol.ValidID(account) || !validLinkedChannel(channel) {
 		return LinkedConnection{}, accessInvalid()
 	}
@@ -224,7 +237,12 @@ func (s *Store) ReadLinkedConnection(ctx context.Context, id, account, channel s
 		return LinkedConnection{}, e
 	}
 	defer tx.Rollback(ctx)
-	a, e := s.humanAccount(ctx, tx, account, false)
+	var a humanAccountRecord
+	if session != nil {
+		a, e = s.readHumanSession(ctx, tx, *session)
+	} else {
+		a, e = s.humanAccount(ctx, tx, account, false)
+	}
 	if e != nil {
 		return LinkedConnection{}, e
 	}
@@ -458,28 +476,58 @@ func (s *Store) AuthenticateHuman(ctx context.Context, id, password string) (Hum
 	}
 	return session, nil
 }
-func (s *Store) humanSessionPrincipal(ctx context.Context, v HumanAccessSession) (accessPrincipal, error) {
+
+// readHumanSession uses the same writer, account and password lifetime
+// checks for in-process browser reads as for the shared operation adapter.
+func (s *Store) readHumanSession(ctx context.Context, q rowReader, v HumanAccessSession) (humanAccountRecord, error) {
 	if v.store != s || v.writer != s.writerGeneration || !protocol.ValidID(v.account) || v.generation <= 0 || v.passwordGeneration <= 0 {
-		return accessPrincipal{}, accessDenied()
+		return humanAccountRecord{}, accessDenied()
 	}
+	if e := s.humanWriter(ctx, q, false); e != nil {
+		return humanAccountRecord{}, e
+	}
+	a, e := s.humanAccount(ctx, q, v.account, false)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return a, accessDenied()
+	}
+	if e != nil {
+		return a, e
+	}
+	if !v.matches(s, a) {
+		return a, accessDenied()
+	}
+	return a, nil
+}
+
+func (s *Store) humanSessionPrincipal(ctx context.Context, v HumanAccessSession) (accessPrincipal, error) {
 	tx, _, e := beginBrowse(ctx, s)
 	if e != nil {
 		return accessPrincipal{}, e
 	}
 	defer tx.Rollback(ctx)
-	b := HumanAuthorityBinding{Account: v.account, Channel: "web", AccountGeneration: v.generation}
-	p, e := s.humanBoundPrincipal(ctx, tx, b, false)
+	a, e := s.readHumanSession(ctx, tx, v)
 	if e != nil {
 		return accessPrincipal{}, e
 	}
-	a, e := s.humanAccount(ctx, tx, v.account, false)
+	b, e := a.binding("web")
 	if e != nil {
 		return accessPrincipal{}, e
 	}
-	if a.passwordGeneration != v.passwordGeneration {
-		return accessPrincipal{}, accessDenied()
+	return a.principal(b, nil), nil
+}
+
+// ReadOwnHumanAccount never accepts an account selector from the browser.
+func (s *Store) ReadOwnHumanAccount(ctx context.Context, v HumanAccessSession) (HumanAccount, error) {
+	tx, _, e := beginBrowse(ctx, s)
+	if e != nil {
+		return HumanAccount{}, e
 	}
-	return p, nil
+	defer tx.Rollback(ctx)
+	a, e := s.readHumanSession(ctx, tx, v)
+	if e != nil {
+		return HumanAccount{}, e
+	}
+	return a.HumanAccount, nil
 }
 
 func (s *Store) authenticateLinked(ctx context.Context, digest, channel string) (accessPrincipal, error) {
@@ -617,6 +665,14 @@ func (s *Store) ListHumanAccounts(ctx context.Context, limit int64, after string
 	return out, rows.Err()
 }
 func (s *Store) ListLinkedConnections(ctx context.Context, account string, limit int64, after string) (LinkedConnectionPage, error) {
+	return s.listLinkedConnections(ctx, account, nil, limit, after)
+}
+
+func (s *Store) ListOwnLinkedConnections(ctx context.Context, session HumanAccessSession, limit int64, after string) (LinkedConnectionPage, error) {
+	return s.listLinkedConnections(ctx, session.account, &session, limit, after)
+}
+
+func (s *Store) listLinkedConnections(ctx context.Context, account string, session *HumanAccessSession, limit int64, after string) (LinkedConnectionPage, error) {
 	out := LinkedConnectionPage{Connections: []LinkedConnection{}}
 	if !protocol.ValidID(account) {
 		return out, accessInvalid()
@@ -630,7 +686,12 @@ func (s *Store) ListLinkedConnections(ctx context.Context, account string, limit
 		return out, e
 	}
 	defer tx.Rollback(ctx)
-	a, e := s.humanAccount(ctx, tx, account, false)
+	var a humanAccountRecord
+	if session != nil {
+		a, e = s.readHumanSession(ctx, tx, *session)
+	} else {
+		a, e = s.humanAccount(ctx, tx, account, false)
+	}
 	if e != nil {
 		return out, e
 	}

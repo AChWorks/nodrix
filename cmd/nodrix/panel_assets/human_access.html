@@ -1,0 +1,90 @@
+{{define "human_access"}}
+{{with .HumanView}}
+{{if eq $.Page "human_settings"}}
+<div class="page-head"><h1>{{if $.Human}}{{t $.Lang "settings_access"}}{{else}}{{t $.Lang "human_users"}}{{end}}</h1>
+<p>{{t $.Lang "human_access_help"}}</p></div>
+<div class="context-actions"><a class="button" href="{{.Back}}">{{t $.Lang "refresh"}}</a>{{if not $.Human}}<a class="button" href="/settings/users">{{t $.Lang "human_users"}}</a><a class="button" href="/settings/access">{{t $.Lang "human_standalone"}}</a>{{end}}</div>
+{{if .Prepared}}
+<section class="card preview-card" id="operation-preview" tabindex="-1">
+<h2>{{t $.Lang "human_review"}}</h2><p>{{t $.Lang "access_prepared_only"}}</p>
+<dl><dt>{{t $.Lang "human_account"}}</dt><dd><bdi>{{.Prepared.AccountID}}</bdi></dd><dt>{{t $.Lang "access_revision"}}</dt><dd><bdi class="mono">{{.Prepared.Revision}}</bdi></dd>
+{{with .Prepared.Account}}<dt>{{t $.Lang "state"}}</dt><dd>{{if .Enabled}}{{t $.Lang "active"}}{{else}}{{t $.Lang "human_disabled"}}{{end}}</dd><dt>API</dt><dd>{{if .APIEnabled}}{{t $.Lang "active"}}{{else}}{{t $.Lang "human_disabled"}}{{end}}</dd><dt>MCP</dt><dd>{{if .MCPEnabled}}{{t $.Lang "active"}}{{else}}{{t $.Lang "human_disabled"}}{{end}}</dd><dt>{{t $.Lang "password"}}</dt><dd>{{if .PasswordHash}}{{t $.Lang "human_password_change"}}{{else}}{{t $.Lang "human_password_unchanged"}}{{end}}</dd>{{end}}
+{{with .Prepared.Channels}}<dt>API</dt><dd>{{if .APIEnabled}}{{t $.Lang "active"}}{{else}}{{t $.Lang "human_disabled"}}{{end}}</dd><dt>MCP</dt><dd>{{if .MCPEnabled}}{{t $.Lang "active"}}{{else}}{{t $.Lang "human_disabled"}}{{end}}</dd>{{end}}
+{{with .Prepared.Connection}}<dt>{{t $.Lang "id"}}</dt><dd><bdi>{{.ID}}</bdi></dd><dt>{{t $.Lang "human_channel"}}</dt><dd><bdi>{{.Channel}}</bdi></dd><dt>{{t $.Lang "action"}}</dt><dd>{{if .Revoke}}{{t $.Lang "access_revoke"}}{{else if .CredentialSHA256}}{{t $.Lang "access_issue"}}{{else}}{{t $.Lang "human_expiry_edit"}}{{end}}</dd><dt>{{t $.Lang "access_expiry"}}</dt><dd>{{if .ExpiresAt}}<bdi>{{accessExpiry .ExpiresAt}}</bdi>{{else}}{{t $.Lang "access_no_expiry"}}{{end}}</dd>{{end}}</dl>
+{{with .Prepared.Account}}{{template "access_grants_table" (dict "lang" $.Lang "grants" .Grants)}}{{end}}
+{{with .Prepared.Connection}}{{if .CredentialSHA256}}<div class="alert"><strong>{{t $.Lang "access_secret_once"}}</strong>
+{{if $.HumanView.Credential}}<label for="human-credential">{{t $.Lang "access_credential"}}</label><input id="human-credential" value="{{$.HumanView.Credential}}" readonly autocomplete="off" spellcheck="false" dir="ltr"><p>{{t $.Lang "access_secret_save"}}</p>{{else}}<p>{{t $.Lang "access_secret_not_repeated"}}</p>{{end}}</div>{{end}}{{end}}
+<form method="post" action="{{.Base}}/submit" class="fields busy-form" data-working="{{t $.Lang "working"}}">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="prepared" value="{{.Prepared.Revision}}">
+<label class="check"><input type="checkbox" name="confirm" value="yes" required>{{if .Prepared.Connection}}{{if .Prepared.Connection.CredentialSHA256}}{{t $.Lang "access_confirm_issue"}}{{else}}{{t $.Lang "human_confirm_change"}}{{end}}{{else}}{{t $.Lang "human_confirm_change"}}{{end}}</label>
+<div class="context-actions"><button class="primary">{{t $.Lang "access_apply"}}</button><a class="button" href="{{.Back}}">{{t $.Lang "access_cancel"}}</a></div></form>
+</section>
+{{else if .Observed}}
+{{if not $.Human}}
+{{if not .Selected}}
+<section class="card"><h2>{{t $.Lang "human_users"}}</h2>
+<div class="table-wrap"><table><thead><tr><th>{{t $.Lang "human_account"}}</th><th>{{t $.Lang "state"}}</th><th>API</th><th>MCP</th><th>{{t $.Lang "details"}}</th></tr></thead><tbody>
+{{range .Accounts}}<tr><td data-label="{{t $.Lang "human_account"}}"><bdi>{{.ID}}</bdi></td><td data-label="{{t $.Lang "state"}}">{{if .Enabled}}{{t $.Lang "active"}}{{else}}{{t $.Lang "human_disabled"}}{{end}}</td><td data-label="API">{{if .APIEnabled}}{{t $.Lang "active"}}{{else}}{{t $.Lang "human_disabled"}}{{end}}</td><td data-label="MCP">{{if .MCPEnabled}}{{t $.Lang "active"}}{{else}}{{t $.Lang "human_disabled"}}{{end}}</td><td><a class="button" href="/settings/users/{{.ID}}">{{t $.Lang "details"}}</a></td></tr>{{else}}<tr><td colspan="5">{{t $.Lang "human_no_accounts"}}</td></tr>{{end}}</tbody></table></div>
+{{if .Next}}<a class="button" href="/settings/users?cursor={{.Next}}">{{t $.Lang "access_next"}}</a>{{end}}</section>
+{{end}}
+<section class="card"><h2>{{if .Selected}}{{t $.Lang "human_edit_account"}}{{else}}{{t $.Lang "human_add_account"}}{{end}}</h2>
+<form method="post" action="{{.Base}}/preview" class="fields">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="kind" value="account">
+<input type="hidden" name="expected_revision" value="{{with .Selected}}{{.Revision}}{{end}}">
+<label>{{t $.Lang "human_account"}}<input name="account" dir="ltr" value="{{with .Selected}}{{.ID}}{{end}}" required {{if .Selected}}readonly{{end}}></label>
+<label>{{t $.Lang "password"}}<input type="password" name="password" autocomplete="new-password" {{if not .Selected}}required{{end}}>{{if .Selected}}<small>{{t $.Lang "human_password_help"}}</small>{{end}}</label>
+<label class="check"><input type="checkbox" name="enabled" value="yes" {{if .Selected}}{{if .Selected.Enabled}}checked{{end}}{{else}}checked{{end}}>{{t $.Lang "human_account_enabled"}}</label>
+<label class="check"><input type="checkbox" name="api_enabled" value="yes" {{with .Selected}}{{if .APIEnabled}}checked{{end}}{{end}}>API</label>
+<label class="check"><input type="checkbox" name="mcp_enabled" value="yes" {{with .Selected}}{{if .MCPEnabled}}checked{{end}}{{end}}>MCP</label>
+<p class="sub">{{t $.Lang "access_grant_help"}}</p><fieldset><legend>{{t $.Lang "access_grants"}}</legend><div data-repeat-list>{{with .Selected}}{{range .Grants}}{{template "access_grant_row" (dict "lang" $.Lang "grant" .)}}{{end}}{{end}}</div><template data-repeat-template>{{template "access_grant_row" (dict "lang" $.Lang)}}</template><button type="button" data-repeat-add>{{t $.Lang "access_add_grant"}}</button></fieldset>
+<datalist id="access-operations"><option value="*"></option>{{range .Operations}}<option value="{{.}}"></option>{{end}}</datalist><datalist id="access-resources"><option value="*"></option>{{range .Catalogs}}<option value="backup_catalog:{{.ID}}">{{.Path}}</option>{{end}}</datalist><button class="primary">{{t $.Lang "access_prepare"}}</button>
+</form></section>
+{{else}}
+{{with .Selected}}<section class="card"><h2>{{t $.Lang "human_account"}} · <bdi>{{.ID}}</bdi></h2><h3>{{t $.Lang "access_grants"}}</h3>{{template "access_grants_table" (dict "lang" $.Lang "grants" .Grants)}}<p>{{t $.Lang "human_live_grants"}}</p></section>
+<section class="card"><h2>{{t $.Lang "human_channels"}}</h2><p>{{t $.Lang "human_channels_help"}}</p>
+<form method="post" action="{{$.HumanView.Base}}/preview" class="fields">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="kind" value="channels"><input type="hidden" name="expected_revision" value="{{.Revision}}">
+<label class="check"><input type="checkbox" name="api_enabled" value="yes" {{if .APIEnabled}}checked{{end}}>API</label><label class="check"><input type="checkbox" name="mcp_enabled" value="yes" {{if .MCPEnabled}}checked{{end}}>MCP</label><button class="primary">{{t $.Lang "access_prepare"}}</button>
+</form></section>{{end}}
+{{end}}
+{{if .Selected}}
+<section class="card"><h2>{{t $.Lang "human_connections"}}</h2><p>{{t $.Lang "human_live_grants"}}</p>
+{{range .Connections}}<details class="record"><summary><bdi>{{.ID}} · {{.Channel}}</bdi><span class="status s-{{.EffectiveState}}">{{t $.Lang .EffectiveState}}</span></summary><dl><dt>{{t $.Lang "state"}}</dt><dd>{{t $.Lang .State}}</dd><dt>{{t $.Lang "human_effective_state"}}</dt><dd>{{t $.Lang .EffectiveState}}</dd><dt>{{t $.Lang "access_revision"}}</dt><dd><bdi>{{.Revision}}</bdi></dd><dt>{{t $.Lang "access_updated_by"}}</dt><dd><bdi>{{.UpdatedBy}}</bdi></dd></dl>
+{{template "human_connection_form" (dict "page" $ "connection" . "account" $.HumanView.Selected.ID)}}</details>{{else}}<p class="empty">{{t $.Lang "human_no_connections"}}</p>{{end}}
+{{if .ConnectionNext}}<a class="button" href="{{.Back}}?connection_cursor={{.ConnectionNext}}">{{t $.Lang "access_next"}}</a>{{end}}</section>
+<section class="card"><h2>{{t $.Lang "human_add_connection"}}</h2>{{template "human_connection_form" (dict "page" $ "account" .Selected.ID)}}</section>
+{{end}}{{end}}
+{{else}}
+<div class="page-head"><h1>{{t $.Lang $.Page}}</h1></div>
+{{if or (eq $.Page "human_nodes") (eq $.Page "human_resources") (eq $.Page "human_jobs")}}
+<section class="card"><form method="get" class="inline-form">
+<label>{{t $.Lang "search"}}<input name="q" value="{{.Query.Search}}" dir="auto"></label>
+{{if eq $.Page "human_nodes"}}<label>{{t $.Lang "group_id"}}<input name="group" value="{{.Query.Group}}" dir="ltr"></label>{{else}}<label>{{t $.Lang "node"}}<input name="node" value="{{.Query.Node}}" dir="ltr"></label>{{end}}
+{{if eq $.Page "human_resources"}}<label>{{t $.Lang "engine"}}<input name="engine" value="{{.Query.Engine}}" dir="ltr"></label>{{end}}
+{{if eq $.Page "human_jobs"}}<label>{{t $.Lang "state"}}<input name="state" value="{{.Query.State}}" dir="ltr"></label>{{end}}<button>{{t $.Lang "show"}}</button>
+</form>
+{{if .Observed}}
+<p class="sub"><bdi>{{date .AsOf}}</bdi></p>
+{{if eq $.Page "human_nodes"}}<div class="table-wrap"><table><thead><tr><th>{{t $.Lang "node"}}</th><th>{{t $.Lang "state"}}</th><th>{{t $.Lang "last_contact"}}</th></tr></thead><tbody>{{range .Nodes}}<tr><td data-label="{{t $.Lang "node"}}"><bdi>{{if $.HumanView.Selected.Allows "node" .Node "*" ""}}<a href="/human/nodes/{{.Node}}">{{.Node}}</a>{{else}}{{.Node}}{{end}}</bdi></td><td data-label="{{t $.Lang "state"}}">{{t $.Lang (nodeState .)}}</td><td data-label="{{t $.Lang "last_contact"}}">{{with .LastSeen}}<bdi>{{date .}}</bdi>{{else}}—{{end}}</td></tr>{{else}}<tr><td colspan="3">{{t $.Lang "no_operational_records"}}</td></tr>{{end}}</tbody></table></div>{{end}}
+{{if eq $.Page "human_resources"}}<div class="table-wrap"><table><thead><tr><th>{{t $.Lang "node"}}</th><th>{{t $.Lang "access_resource"}}</th><th>{{t $.Lang "state"}}</th></tr></thead><tbody>{{range .Resources}}<tr><td data-label="{{t $.Lang "node"}}"><bdi>{{.Node}}</bdi></td><td data-label="{{t $.Lang "access_resource"}}"><bdi>{{.Resource}}</bdi></td><td data-label="{{t $.Lang "state"}}">{{with .ReturnedState}}{{if .Present}}{{t $.Lang "present"}}{{else}}{{t $.Lang "absent"}}{{end}}{{else}}{{t $.Lang "unknown"}}{{end}}</td></tr>{{else}}<tr><td colspan="3">{{t $.Lang "no_operational_records"}}</td></tr>{{end}}</tbody></table></div>{{end}}
+{{if eq $.Page "human_jobs"}}<div class="table-wrap"><table><thead><tr><th>{{t $.Lang "operation_id"}}</th><th>{{t $.Lang "node"}}</th><th>{{t $.Lang "access_resource"}}</th><th>{{t $.Lang "state"}}</th></tr></thead><tbody>{{range .Jobs}}<tr><td data-label="{{t $.Lang "operation_id"}}"><a href="/human/jobs/{{.ID}}"><bdi>{{.ID}}</bdi></a></td><td data-label="{{t $.Lang "node"}}"><bdi>{{.Node}}</bdi></td><td data-label="{{t $.Lang "access_resource"}}"><bdi>{{.Resource}}</bdi></td><td data-label="{{t $.Lang "state"}}">{{t $.Lang .State}}</td></tr>{{else}}<tr><td colspan="4">{{t $.Lang "no_operational_records"}}</td></tr>{{end}}</tbody></table></div>{{end}}
+{{if .Next}}<a class="button" href="{{.Next}}">{{t $.Lang "access_next"}}</a>{{end}}
+{{end}}</section>
+{{else if .Node}}<section class="card"><h2><bdi>{{.Node.Node}}</bdi></h2><dl><dt>{{t $.Lang "state"}}</dt><dd>{{t $.Lang (nodeState .Node)}}</dd><dt>{{t $.Lang "last_contact"}}</dt><dd>{{with .Node.LastSeen}}<bdi>{{date .}}</bdi>{{else}}{{t $.Lang "unknown"}}{{end}}</dd></dl>{{with .Node.Metadata}}<h3>{{t $.Lang "groups"}}</h3>{{range .Groups}}<span class="chip"><bdi>{{.}}</bdi></span> {{end}}<h3>{{t $.Lang "labels"}}</h3>{{range $k,$v:=.Labels}}<p><bdi>{{$k}}: {{$v}}</bdi></p>{{end}}{{end}}<p>{{t $.Lang "inventory_notice"}}</p></section>{{with .Metadata}}
+<section class="card"><h2>{{t $.Lang "node_metadata"}}</h2><p class="sub">{{t $.Lang "node_metadata_help"}}</p>
+<form action="/human/nodes/{{$.HumanView.Node.Node}}/metadata" method="post" class="fields busy-form" data-working="{{t $.Lang "working"}}">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="writer_generation" value="{{.Writer}}"><input type="hidden" name="expected_revision" value="{{.Revision}}">
+<fieldset><legend>{{t $.Lang "groups"}}</legend><div data-repeat-list>{{range .Groups}}{{template "metadata_group_row" (dict "lang" $.Lang "value" .)}}{{else}}{{template "metadata_group_row" (dict "lang" $.Lang "value" "")}}{{end}}</div><template data-repeat-template>{{template "metadata_group_row" (dict "lang" $.Lang "value" "")}}</template><button type="button" data-repeat-add>{{t $.Lang "add_group"}}</button></fieldset>
+<fieldset><legend>{{t $.Lang "labels"}}</legend><div data-repeat-list>{{range .Labels}}{{template "metadata_label_row" (dict "lang" $.Lang "row" .)}}{{end}}</div><template data-repeat-template>{{template "metadata_label_row" (dict "lang" $.Lang "row" (dict "Key" "" "Value" ""))}}</template><button type="button" data-repeat-add>{{t $.Lang "add_label"}}</button></fieldset><button class="primary">{{t $.Lang "save"}}</button></form></section>{{end}}
+{{else if .Job}}<section class="card"><h2><bdi>{{.Job.Command.ID}}</bdi></h2><dl><dt>{{t $.Lang "state"}}</dt><dd>{{t $.Lang .Job.State}}</dd><dt>{{t $.Lang "action"}}</dt><dd><bdi>{{.Job.Command.Action}}</bdi></dd><dt>{{t $.Lang "node"}}</dt><dd><bdi>{{.Job.Command.Node}}</bdi></dd></dl>{{with .Job.Receipt}}<p>{{t $.Lang "receipt"}} · <bdi>{{.State}}</bdi></p>{{end}}</section>{{end}}
+{{end}}{{end}}{{end}}
+
+{{define "human_connection_form"}}
+<form method="post" action="{{.page.HumanView.Base}}/preview" class="fields">
+<input type="hidden" name="csrf" value="{{.page.CSRF}}"><input type="hidden" name="kind" value="connection"><input type="hidden" name="account" value="{{.account}}"><input type="hidden" name="expected_revision" value="{{with .connection}}{{.Revision}}{{end}}">
+<label>{{t .page.Lang "id"}}<input name="id" dir="ltr" required value="{{with .connection}}{{.ID}}{{end}}" {{if .connection}}readonly{{end}}></label>
+<label>{{t .page.Lang "human_channel"}}{{if .connection}}<input readonly name="channel" value="{{.connection.Channel}}" dir="ltr">{{else}}<select name="channel"><option value="api">API</option><option value="mcp">MCP</option></select>{{end}}</label>
+{{if .connection}}<label>{{t .page.Lang "action"}}<select name="action"><option value="edit">{{t .page.Lang "human_expiry_edit"}}</option><option value="issue">{{t .page.Lang "human_rotate"}}</option><option value="revoke">{{t .page.Lang "access_revoke"}}</option></select></label>{{else}}<input type="hidden" name="action" value="issue">{{end}}
+<label>{{t .page.Lang "access_expiry"}}<input name="expires_at" dir="ltr" value="{{with .connection}}{{accessExpiry .ExpiresAt}}{{end}}"></label>
+<button class="primary">{{t .page.Lang "access_prepare"}}</button>
+</form>{{end}}

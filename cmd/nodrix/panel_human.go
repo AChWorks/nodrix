@@ -1,0 +1,560 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/alexedwards/argon2id"
+	"github.com/jackc/pgx/v5"
+)
+
+// Prepared authority changes live only in the authenticated server-side
+// session. The browser receives an opaque selection, not a password hash,
+// bearer digest or reusable authority document. A retry uses exact inputs.
+type panelHumanPrepared struct {
+	Account    *controller.HumanAccountChange
+	Channels   *controller.HumanChannelChange
+	Connection *controller.LinkedConnectionChange
+	AccountID  string
+	Revision   string
+}
+type panelHumanView struct {
+	Base, Back           string
+	Accounts             []controller.HumanAccount
+	Selected             *controller.HumanAccount
+	Connections          []controller.LinkedConnection
+	Next, ConnectionNext string
+	Operations           []string
+	Catalogs             []controller.RecoveryCatalogSelection
+	Prepared             *panelHumanPrepared
+	Credential           string
+	// Navigation is a presentation hint. All effects/readbacks use
+	// the native shared authorization adapter, never these hints.
+	CanNodes, CanResources, CanJobs bool
+	Nodes                           []protocol.NodeInventory
+	Resources                       []controller.ResourceInventory
+	Jobs                            []controller.OperationSummary
+	Node                            *protocol.NodeInventory
+	Job                             *controller.Job
+	Query                           controller.BrowseQuery
+	Observed                        bool
+	AsOf                            time.Time
+	Metadata                        *nodeMetadataDraft
+}
+
+func (p *panel) humanRoutes() {
+	p.mux.HandleFunc("GET /settings/users", p.withOwner(p.humanSettings))
+	p.mux.HandleFunc("GET /settings/users/{account}", p.withOwner(p.humanSettings))
+	p.mux.HandleFunc("POST /settings/users/preview", p.withOwner(p.humanPreview))
+	p.mux.HandleFunc("POST /settings/users/submit", p.withOwner(p.humanSubmit))
+	p.mux.HandleFunc("GET /human/settings", p.withHuman(p.humanSettings))
+	p.mux.HandleFunc("POST /human/settings/preview", p.withHuman(p.humanPreview))
+	p.mux.HandleFunc("POST /human/settings/submit", p.withHuman(p.humanSubmit))
+	p.mux.HandleFunc("GET /human/nodes", p.withHuman(p.humanBrowse))
+	p.mux.HandleFunc("GET /human/resources", p.withHuman(p.humanBrowse))
+	p.mux.HandleFunc("GET /human/jobs", p.withHuman(p.humanBrowse))
+	p.mux.HandleFunc("GET /human/nodes/{node}", p.withHuman(p.humanDetail))
+	p.mux.HandleFunc("POST /human/nodes/{node}/metadata", p.withHuman(p.humanMetadata))
+	p.mux.HandleFunc("GET /human/jobs/{id}", p.withHuman(p.humanDetail))
+}
+
+func (p *panel) withHuman(h ownerHandler) http.HandlerFunc {
+	return p.withSession(func(w http.ResponseWriter, r *http.Request, s panelSession) {
+		if s.Human == nil || p.backup == nil || p.backup.store == nil {
+			http.Error(w, panelText(panelLang(r), "human_session_required"), 403)
+			return
+		}
+		ctx, cancel := p.operationContext(r)
+		_, err := p.backup.store.ReadOwnHumanAccount(ctx, *s.Human)
+		cancel()
+		if err != nil {
+			if errors.Is(err, controller.ErrDenied) {
+				if c, e := r.Cookie("nodrix-session"); e == nil {
+					p.mu.Lock()
+					delete(p.sessions, sha256.Sum256([]byte(c.Value)))
+					p.mu.Unlock()
+				}
+				if r.Method == http.MethodGet {
+					p.redirect(w, r, "/login")
+				} else {
+					http.Error(w, panelText(panelLang(r), "human_session_required"), 401)
+				}
+			} else {
+				http.Error(w, panelText(panelLang(r), "read_unavailable"), 503)
+			}
+			return
+		}
+		h(w, r, s)
+	})
+}
+
+func (p *panel) humanPage(r *http.Request, s panelSession, name string) panelPage {
+	v := p.page(r, s, name)
+	v.HumanView = &panelHumanView{Base: "/settings/users", Back: "/settings/users"}
+	if s.Human != nil {
+		v.HumanView.Base = "/human/settings"
+		v.HumanView.Back = "/human/settings"
+	}
+	return v
+}
+func (p *panel) humanFailure(w http.ResponseWriter, r *http.Request, v panelPage, err error) {
+	// Never echo supplied password or credential material in diagnostics.
+	d := diagnostic.Describe(err)
+	v.Error = panelText(v.Lang, "human_change_failed")
+	v.FailureStage, v.FailureClass = d.Stage, d.Class
+	slog.Warn("panel human access", "stage", d.Stage, "class", d.Class, "request_id", w.Header().Get(diagnostic.RequestIDHeader))
+	if errors.Is(err, controller.ErrDenied) {
+		v.Error = panelText(v.Lang, "human_owner_required")
+	}
+	if errors.Is(err, controller.ErrConflict) {
+		v.Error = panelText(v.Lang, "selection_changed")
+	}
+	p.render(w, r, v, 422)
+}
+func humanNav(v *panelHumanView, a controller.HumanAccount) {
+	for _, g := range a.Grants {
+		if g.Action != "" && g.Action != "*" {
+			continue
+		}
+		if (g.Operation == "nodes" || g.Operation == "*") && g.Resource == "*" {
+			v.CanNodes = true
+		}
+		if g.Operation == "resources" || g.Operation == "*" {
+			v.CanResources = true
+		}
+		if g.Operation == "jobs" || g.Operation == "*" {
+			v.CanJobs = true
+		}
+	}
+}
+func (p *panel) ownHumanView(r *http.Request, s panelSession, v *panelHumanView) error {
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	a, e := p.backup.store.ReadOwnHumanAccount(ctx, *s.Human)
+	if e == nil {
+		v.Selected = &a
+		humanNav(v, a)
+	}
+	return e
+}
+func (p *panel) humanSettings(w http.ResponseWriter, r *http.Request, s panelSession) {
+	v := p.humanPage(r, s, "human_settings")
+	if p.backup == nil || p.backup.store == nil {
+		p.humanFailure(w, r, v, errors.New("controller unavailable"))
+		return
+	}
+	h := v.HumanView
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	account := r.PathValue("account")
+	var e error
+	if s.Human != nil {
+		e = p.ownHumanView(r, s, h)
+	} else {
+		h.Operations = p.accessNames
+		h.Catalogs = p.catalogs()
+		if account != "" {
+			a, err := p.backup.store.ReadHumanAccount(ctx, account)
+			e = err
+			if e == nil {
+				h.Selected = &a
+				h.Back = h.Base + "/" + url.PathEscape(a.ID)
+			}
+		} else {
+			a, err := p.backup.store.ListHumanAccounts(ctx, 0, r.URL.Query().Get("cursor"))
+			e = err
+			h.Accounts, h.Next = a.Accounts, a.NextCursor
+		}
+	}
+	if e == nil && h.Selected != nil {
+		var c controller.LinkedConnectionPage
+		if s.Human != nil {
+			c, e = p.backup.store.ListOwnLinkedConnections(ctx, *s.Human, 0, r.URL.Query().Get("connection_cursor"))
+		} else {
+			c, e = p.backup.store.ListLinkedConnections(ctx, h.Selected.ID, 0, r.URL.Query().Get("connection_cursor"))
+		}
+		h.Connections, h.ConnectionNext = c.Connections, c.NextCursor
+	}
+	if e != nil {
+		p.humanFailure(w, r, v, e)
+		return
+	}
+	if rev := r.URL.Query().Get("prepared"); rev != "" {
+		x, ok := p.humanPrepared(r, rev, nil)
+		if !ok || (s.Human != nil && x.AccountID != s.HumanID) {
+			p.humanFailure(w, r, v, errors.New("expired preparation"))
+			return
+		}
+		h.Prepared = &x
+	}
+	h.Observed = true
+	p.render(w, r, v, 200)
+}
+
+func (p *panel) humanPrepared(r *http.Request, rev string, value *panelHumanPrepared) (panelHumanPrepared, bool) {
+	c, e := r.Cookie("nodrix-session")
+	if e != nil {
+		return panelHumanPrepared{}, false
+	}
+	k := sha256.Sum256([]byte(c.Value))
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	s, ok := p.sessions[k]
+	if !ok || !s.Expires.After(time.Now()) {
+		return panelHumanPrepared{}, false
+	}
+	if value != nil {
+		if s.HumanPrepared == nil {
+			s.HumanPrepared = make(map[string]panelHumanPrepared)
+		}
+		s.HumanPrepared[rev] = *value
+		p.sessions[k] = s
+	}
+	x, ok := s.HumanPrepared[rev]
+	return x, ok
+}
+func (p *panel) humanPreview(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v := p.humanPage(r, s, "human_settings")
+	h := v.HumanView
+	if p.backup == nil || p.backup.store == nil {
+		p.humanFailure(w, r, v, errors.New("controller unavailable"))
+		return
+	}
+	f := r.PostForm
+	id := strings.TrimSpace(f.Get("account"))
+	if s.Human != nil {
+		if id != "" && id != s.HumanID {
+			http.Error(w, panelText(v.Lang, "human_owner_required"), 403)
+			return
+		}
+		id = s.HumanID
+		if e := p.ownHumanView(r, s, h); e != nil {
+			p.humanFailure(w, r, v, e)
+			return
+		}
+	}
+	if !protocol.ValidID(id) {
+		p.humanFailure(w, r, v, errors.New("invalid account"))
+		return
+	}
+	if s.Human == nil && f.Get("expected_revision") != "" || s.Human == nil && f.Get("kind") != "account" {
+		h.Back = h.Base + "/" + url.PathEscape(id)
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	rev := diagnostic.NewRequestID()
+	prepared := panelHumanPrepared{AccountID: id, Revision: rev}
+	expected := f.Get("expected_revision")
+	var err error
+	if expected != "" && !diagnostic.ValidRequestID(expected) {
+		p.humanFailure(w, r, v, errors.New("invalid revision"))
+		return
+	}
+	switch f.Get("kind") {
+	case "account":
+		if s.Human != nil {
+			http.Error(w, panelText(v.Lang, "human_owner_required"), 403)
+			return
+		}
+		var draft panelAccessDraft
+		draft, err = parsePanelAccessDraft(r)
+		if err != nil {
+			break
+		}
+		change := controller.HumanAccountChange{HumanAccount: controller.HumanAccount{ID: id, Revision: rev, Grants: draft.Grants, Enabled: f.Get("enabled") == "yes", APIEnabled: f.Get("api_enabled") == "yes", MCPEnabled: f.Get("mcp_enabled") == "yes"}, ExpectedRevision: expected}
+		old, e := p.backup.store.ReadHumanAccount(ctx, id)
+		if e != nil && !errors.Is(e, pgx.ErrNoRows) {
+			err = e
+			break
+		}
+		if e == nil && (expected == "" || old.Revision != expected) || e != nil && expected != "" {
+			err = controller.ErrConflict
+			break
+		}
+		if password := f.Get("password"); password != "" {
+			select {
+			case p.loginSlots <- struct{}{}:
+			case <-ctx.Done():
+				p.humanFailure(w, r, v, ctx.Err())
+				return
+			}
+			change.PasswordHash, err = argon2id.CreateHash(password, argon2id.DefaultParams)
+			<-p.loginSlots
+		} else if expected == "" {
+			err = errors.New("password required")
+		}
+		prepared.Account = &change
+	case "channels":
+		if s.Human == nil || h.Selected == nil {
+			http.Error(w, panelText(v.Lang, "human_session_required"), 403)
+			return
+		}
+		if h.Selected.Revision != expected {
+			err = controller.ErrConflict
+			break
+		}
+		prepared.Channels = &controller.HumanChannelChange{ExpectedRevision: expected, Revision: rev, APIEnabled: f.Get("api_enabled") == "yes", MCPEnabled: f.Get("mcp_enabled") == "yes"}
+	case "connection":
+		if s.Human == nil {
+			if _, err = p.backup.store.ReadHumanAccount(ctx, id); err != nil {
+				break
+			}
+		}
+		change := controller.LinkedConnectionChange{ID: strings.TrimSpace(f.Get("id")), Account: id, Channel: f.Get("channel"), ExpectedRevision: expected, Revision: rev}
+		if !protocol.ValidID(change.ID) || (change.Channel != "api" && change.Channel != "mcp") {
+			err = errors.New("invalid connection selection")
+			break
+		}
+		if expected != "" {
+			var old controller.LinkedConnection
+			var e error
+			if s.Human != nil {
+				old, e = p.backup.store.ReadOwnLinkedConnection(ctx, *s.Human, change.ID, change.Channel)
+			} else {
+				old, e = p.backup.store.ReadLinkedConnection(ctx, change.ID, id, change.Channel)
+			}
+			if e != nil || old.Revision != expected {
+				err = controller.ErrConflict
+				break
+			}
+		}
+		if expiry := strings.TrimSpace(f.Get("expires_at")); expiry != "" {
+			t, e := time.Parse(time.RFC3339Nano, expiry)
+			if e != nil {
+				err = e
+				break
+			}
+			change.ExpiresAt = &t
+		}
+		switch f.Get("action") {
+		case "issue":
+			h.Credential, err = controller.NewAccessToken()
+			if err == nil {
+				change.CredentialSHA256 = protocol.Digest([]byte(h.Credential))
+			}
+		case "edit":
+			if expected == "" {
+				err = errors.New("select existing connection")
+			}
+		case "revoke":
+			if expected == "" {
+				err = errors.New("select existing connection")
+			}
+			change.Revoke = true
+		default:
+			err = errors.New("invalid connection action")
+		}
+		prepared.Connection = &change
+	default:
+		err = errors.New("invalid change")
+	}
+	if err != nil {
+		h.Credential = ""
+		p.humanFailure(w, r, v, err)
+		return
+	}
+	if _, ok := p.humanPrepared(r, rev, &prepared); !ok {
+		h.Credential = ""
+		p.humanFailure(w, r, v, errors.New("expired session"))
+		return
+	}
+	h.Prepared = &prepared
+	// Locale navigation reopens the prepared view, without showing the secret again.
+	v.LanguageEN = h.Back + "?lang=en&prepared=" + url.QueryEscape(rev)
+	v.LanguageFA = h.Back + "?lang=fa&prepared=" + url.QueryEscape(rev)
+	p.render(w, r, v, 200)
+}
+func (p *panel) humanSubmit(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v := p.humanPage(r, s, "human_settings")
+	h := v.HumanView
+	if p.backup == nil || p.backup.store == nil {
+		p.humanFailure(w, r, v, errors.New("controller unavailable"))
+		return
+	}
+	x, ok := p.humanPrepared(r, r.PostForm.Get("prepared"), nil)
+	if !ok || (s.Human != nil && x.AccountID != s.HumanID) {
+		p.humanFailure(w, r, v, errors.New("expired preparation"))
+		return
+	}
+	h.Prepared = &x
+	if s.Human == nil && (x.Account == nil || x.Account.ExpectedRevision != "") {
+		h.Back = h.Base + "/" + url.PathEscape(x.AccountID)
+	}
+	v.LanguageEN = h.Back + "?lang=en&prepared=" + url.QueryEscape(x.Revision)
+	v.LanguageFA = h.Back + "?lang=fa&prepared=" + url.QueryEscape(x.Revision)
+	if r.PostForm.Get("confirm") != "yes" {
+		p.humanFailure(w, r, v, errors.New("confirm exact change"))
+		return
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	actor := "panel-owner:" + p.cfg.Owner
+	var err error
+	switch {
+	case x.Account != nil && s.Human == nil:
+		_, err = p.backup.store.SaveHumanAccount(ctx, *x.Account, actor)
+	case x.Channels != nil && s.Human != nil:
+		_, err = p.backup.store.SetOwnHumanChannels(ctx, *s.Human, *x.Channels)
+	case x.Connection != nil && s.Human != nil:
+		_, err = p.backup.store.SaveOwnLinkedConnection(ctx, *s.Human, *x.Connection)
+	case x.Connection != nil && s.Human == nil:
+		_, err = p.backup.store.SaveLinkedConnection(ctx, *x.Connection, actor)
+	default:
+		err = controller.ErrDenied
+	}
+	if err != nil {
+		p.humanFailure(w, r, v, err)
+		return
+	}
+	p.flash(r, "human_settings", "human_saved", x.AccountID)
+	if s.Human == nil {
+		h.Back = h.Base + "/" + url.PathEscape(x.AccountID)
+	}
+	p.redirect(w, r, h.Back)
+}
+
+func (p *panel) humanBrowse(w http.ResponseWriter, r *http.Request, s panelSession) {
+	kind := strings.TrimPrefix(r.URL.Path, "/human/")
+	v := p.humanPage(r, s, "human_"+kind)
+	h := v.HumanView
+	if e := p.ownHumanView(r, s, h); e != nil {
+		p.humanFailure(w, r, v, e)
+		return
+	}
+	q, e := opQuery(r, kind)
+	h.Query = q
+	if e != nil {
+		p.humanFailure(w, r, v, e)
+		return
+	}
+	input := map[string]any{}
+	for k, values := range q.Values() {
+		if len(values) == 0 || values[0] == "" {
+			continue
+		}
+		if k == "limit" {
+			n, _ := strconv.ParseInt(values[0], 10, 64)
+			input[k] = n
+		} else {
+			input[k] = values[0]
+		}
+	}
+	raw, _ := json.Marshal(input)
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	status, result := p.humanAccess.Invoke(ctx, *s.Human, kind, raw)
+	if status != 200 {
+		v.Error = panelText(v.Lang, "read_unavailable")
+		v.RequestID = result.RequestID
+		p.render(w, r, v, status)
+		return
+	}
+	switch x := result.Result.(type) {
+	case controller.BrowsePage[protocol.NodeInventory]:
+		h.Nodes, h.Next, h.AsOf = x.Items, nextBrowse(q, x.NextCursor), x.AsOf
+	case controller.BrowsePage[controller.ResourceInventory]:
+		h.Resources, h.Next, h.AsOf = x.Items, nextBrowse(q, x.NextCursor), x.AsOf
+	case controller.BrowsePage[controller.OperationSummary]:
+		h.Jobs, h.Next, h.AsOf = x.Items, nextBrowse(q, x.NextCursor), x.AsOf
+	default:
+		p.humanFailure(w, r, v, errors.New("unexpected result"))
+		return
+	}
+	h.Observed = true
+	p.render(w, r, v, 200)
+}
+func (p *panel) humanDetail(w http.ResponseWriter, r *http.Request, s panelSession) {
+	name, key, id := "node", "node", r.PathValue("node")
+	if id == "" {
+		name, key, id = "job", "id", r.PathValue("id")
+	}
+	v := p.humanPage(r, s, "human_"+name)
+	h := v.HumanView
+	if e := p.ownHumanView(r, s, h); e != nil {
+		p.humanFailure(w, r, v, e)
+		return
+	}
+	raw, _ := json.Marshal(map[string]string{key: id})
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	status, result := p.humanAccess.Invoke(ctx, *s.Human, name, raw)
+	if status != 200 {
+		v.Error = panelText(v.Lang, "read_unavailable")
+		v.RequestID = result.RequestID
+		p.render(w, r, v, status)
+		return
+	}
+	switch x := result.Result.(type) {
+	case protocol.NodeInventory:
+		h.Node = &x
+		if h.Selected.Allows("node_metadata_save", x.Node, "*", "") {
+			h.Metadata = metadataDraft(x)
+		}
+	case controller.Job:
+		h.Job = &x
+	default:
+		p.humanFailure(w, r, v, errors.New("unexpected result"))
+		return
+	}
+	h.Observed = true
+	p.render(w, r, v, 200)
+}
+
+func (p *panel) humanMetadata(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v := p.humanPage(r, s, "human_node")
+	h := v.HumanView
+	if e := p.ownHumanView(r, s, h); e != nil {
+		p.humanFailure(w, r, v, e)
+		return
+	}
+	node := r.PathValue("node")
+	d := &nodeMetadataDraft{Writer: r.PostForm.Get("writer_generation"), Revision: r.PostForm.Get("expected_revision"), Groups: r.PostForm["group_id"]}
+	keys, values := r.PostForm["label_key"], r.PostForm["label_value"]
+	if len(keys) != len(values) {
+		p.humanFailure(w, r, v, errors.New("incomplete label rows"))
+		return
+	}
+	for i, k := range keys {
+		d.Labels = append(d.Labels, metadataLabelRow{k, values[i]})
+	}
+	change, e := parseNodeMetadataDraft(d, node)
+	if e != nil {
+		p.humanFailure(w, r, v, e)
+		return
+	}
+	raw, e := json.Marshal(change)
+	if e != nil {
+		p.humanFailure(w, r, v, e)
+		return
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	status, result := p.humanAccess.Invoke(ctx, *s.Human, "node_metadata_save", raw)
+	if status != http.StatusOK {
+		v.Error = panelText(v.Lang, "human_change_failed")
+		v.RequestID = result.RequestID
+		p.render(w, r, v, status)
+		return
+	}
+	p.flash(r, "human_node", "node_metadata_saved", node)
+	p.redirect(w, r, "/human/nodes/"+url.PathEscape(node))
+}

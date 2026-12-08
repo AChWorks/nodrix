@@ -32,6 +32,9 @@ import (
 var panelAssets embed.FS
 
 type panelSession struct {
+	Human                           *controller.HumanAccessSession
+	HumanID                         string
+	HumanPrepared                   map[string]panelHumanPrepared
 	OnboardingAuth                  map[string]panelOnboardingAuth
 	CSRF, ViewKey                   string
 	Expires                         time.Time
@@ -58,6 +61,8 @@ type panelRetentionView struct {
 	Paused                              bool
 }
 type panelPage struct {
+	Human                                                  bool
+	HumanView                                              *panelHumanView
 	Access                                                 *panelAccessView
 	Onboarding                                             *panelOnboardingView
 	Ops                                                    *panelOperations
@@ -107,6 +112,7 @@ type panelPage struct {
 }
 
 type panel struct {
+	humanAccess *controller.HumanAccess
 	accessNames []string
 	loginSlots  chan struct{}
 	ctx         context.Context
@@ -205,7 +211,7 @@ func newPanelTemplate() (*template.Template, error) {
 			return a.Intent.Multipart.Set.Count()
 		},
 	}
-	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/operations.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html", "panel_assets/access.html", "panel_assets/catalog.html", "panel_assets/connections.html")
+	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/operations.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html", "panel_assets/access.html", "panel_assets/catalog.html", "panel_assets/connections.html", "panel_assets/human_access.html")
 }
 
 func newPanel(ctx context.Context, c panelConfig, b *backupManager, target string) (http.Handler, error) {
@@ -219,6 +225,10 @@ func newPanel(ctx context.Context, c panelConfig, b *backupManager, target strin
 	}
 	p := &panel{ctx: ctx, cfg: c, backup: b, target: target, template: t, mux: http.NewServeMux(), sessions: make(map[[32]byte]panelSession), lifetime: life, secure: c.Cert != "" || c.ACMEDomain != ""}
 	if b != nil && b.store != nil {
+		p.humanAccess, err = b.store.NewHumanAccess(func() []string { return b.catalogPaths(c.Catalog) })
+		if err != nil {
+			return nil, diagnostic.Wrap("panel.human.catalog", err)
+		}
 		p.accessNames, err = b.store.AccessOperationNames()
 		if err != nil {
 			return nil, diagnostic.Wrap("panel.access.catalog", err)
@@ -244,12 +254,13 @@ func newPanel(ctx context.Context, c panelConfig, b *backupManager, target strin
 		p.secure = true
 	}
 	p.operationalRoutes()
+	p.humanRoutes()
 	p.mux.HandleFunc("POST /view-language", p.withOwner(p.viewLanguage))
 	p.mux.HandleFunc("GET /assets/Vazirmatn.woff2", p.asset("Vazirmatn.woff2", "font/woff2"))
 	p.mux.HandleFunc("GET /{$}", p.home)
 	p.mux.HandleFunc("GET /login", p.loginPage)
 	p.mux.HandleFunc("POST /login", p.login)
-	p.mux.HandleFunc("POST /logout", p.withOwner(p.logout))
+	p.mux.HandleFunc("POST /logout", p.withSession(p.logout))
 	p.mux.HandleFunc("GET /assets/panel.css", p.asset("panel.css", "text/css; charset=utf-8"))
 	p.mux.HandleFunc("GET /assets/panel.js", p.asset("panel.js", "text/javascript; charset=utf-8"))
 	p.mux.HandleFunc("GET /backups", p.withOwner(p.backups))
@@ -353,7 +364,11 @@ func (p *panel) page(r *http.Request, s panelSession, name string) panelPage {
 	en := "?" + q.Encode()
 	q.Set("lang", "fa")
 	fa := "?" + q.Encode()
-	return panelPage{LanguageEN: en, LanguageFA: fa, Lang: lang, Dir: dir, Page: name, CSRF: s.CSRF, Owner: p.cfg.Owner, Offline: p.backup == nil, SelectedTarget: p.target}
+	actor := p.cfg.Owner
+	if s.Human != nil {
+		actor = s.HumanID
+	}
+	return panelPage{LanguageEN: en, LanguageFA: fa, Lang: lang, Dir: dir, Page: name, CSRF: s.CSRF, Owner: actor, Human: s.Human != nil, Offline: p.backup == nil, SelectedTarget: p.target}
 }
 func (p *panel) render(w http.ResponseWriter, r *http.Request, v panelPage, status int) {
 	if status == http.StatusOK && r.Method == "GET" {
@@ -385,15 +400,24 @@ func (p *panel) fail(w http.ResponseWriter, r *http.Request, v panelPage, stage 
 	v.FailureStage, v.FailureClass = d.Stage, d.Class
 	v.ErrorGuidance = viewFailureGuidance(v)
 
-	slog.Warn("panel operation failed", append([]any{"request_id", w.Header().Get(diagnostic.RequestIDHeader), "actor", "panel-owner:" + p.cfg.Owner}, d.Attrs()...)...)
+	actor := "panel-owner:" + p.cfg.Owner
+	if session, ok := p.session(r); ok && session.Human != nil {
+		actor = "human:" + session.HumanID
+	}
+	slog.Warn("panel operation failed", append([]any{"request_id", w.Header().Get(diagnostic.RequestIDHeader), "actor", actor}, d.Attrs()...)...)
 	p.render(w, r, v, http.StatusUnprocessableEntity)
 }
 func (p *panel) redirect(w http.ResponseWriter, r *http.Request, path string) {
 	http.Redirect(w, r, path, http.StatusSeeOther)
 }
 func (p *panel) home(w http.ResponseWriter, r *http.Request) {
-	if _, ok := p.session(r); !ok {
+	s, ok := p.session(r)
+	if !ok {
 		p.redirect(w, r, "/login")
+		return
+	}
+	if s.Human != nil {
+		p.redirect(w, r, "/human/settings")
 		return
 	}
 	if p.backup == nil {
@@ -456,13 +480,25 @@ func (p *panel) login(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, r, v, "login", err)
 		return
 	}
-	if !match || subtle.ConstantTimeCompare([]byte(r.PostForm.Get("owner")), []byte(p.cfg.Owner)) != 1 {
-		v.Error = panelText(v.Lang, "invalid_login")
-		p.render(w, r, v, http.StatusUnauthorized)
-		return
+	var human *controller.HumanAccessSession
+	id := r.PostForm.Get("owner")
+	if !match || subtle.ConstantTimeCompare([]byte(id), []byte(p.cfg.Owner)) != 1 {
+		if p.backup != nil && p.backup.store != nil {
+			ctx, cancel := p.operationContext(r)
+			auth, e := p.backup.store.AuthenticateHuman(ctx, id, r.PostForm.Get("password"))
+			cancel()
+			if e == nil {
+				human = &auth
+			}
+		}
+		if human == nil {
+			v.Error = panelText(v.Lang, "invalid_login")
+			p.render(w, r, v, http.StatusUnauthorized)
+			return
+		}
 	}
 	token := panelToken()
-	s := panelSession{CSRF: panelToken(), ViewKey: panelToken(), Expires: time.Now().Add(p.lifetime)}
+	s := panelSession{CSRF: panelToken(), ViewKey: panelToken(), Expires: time.Now().Add(p.lifetime), Human: human, HumanID: id}
 	p.mu.Lock()
 	now := time.Now()
 	for k, old := range p.sessions {
@@ -482,6 +518,16 @@ func (p *panel) login(w http.ResponseWriter, r *http.Request) {
 type ownerHandler func(http.ResponseWriter, *http.Request, panelSession)
 
 func (p *panel) withOwner(h ownerHandler) http.HandlerFunc {
+	return p.withSession(func(w http.ResponseWriter, r *http.Request, s panelSession) {
+		if s.Human != nil {
+			http.Error(w, panelText(panelLang(r), "human_owner_required"), http.StatusForbidden)
+			return
+		}
+		h(w, r, s)
+	})
+}
+
+func (p *panel) withSession(h ownerHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		s, ok := p.session(r)
 		if !ok {
