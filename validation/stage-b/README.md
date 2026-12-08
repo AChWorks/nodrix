@@ -1947,9 +1947,17 @@ rotation, expiration and revocation), plus populated scoped resource/job tables,
 search, page continuation and exact authorized/denied job detail,
 separate retained Controller intent versus returned local observations,
 synthetic receipt and missing-receipt presentation, and preservation of
-Owner-only inspection actions. The native panel test also verifies
-cross-account and stale-revision cursor
-rejection after a live grant change. These are retained synthetic
+Owner-only inspection actions. The same fixture exercises the shared Owner
+catalog regression and human logical-service list/history, revisioned
+metadata save and exact retry, participant scope, contextual association,
+failed-draft locale recovery, save-only grants, and current grant changes.
+The native panel verifies cross-account/stale cursor and signed-view
+rejection, durable catalog readback and absence of new native Jobs.
+The optional Chromium journey also edits a synthetic logical service,
+reconciles a competing revision across two tabs, changes locale on the
+failed draft, selects a historical record and creates a logical association.
+The completion marker is accepted only after durable browser catalog
+readback and unchanged native queue. These are retained synthetic
 management records, not installed engine or data-plane qualification.
 Never use an existing/live database or production URL.
 

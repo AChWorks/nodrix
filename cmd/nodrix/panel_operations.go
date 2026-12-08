@@ -838,7 +838,9 @@ func (p *panel) takeFlash(r *http.Request, v *panelPage) {
 		return
 	}
 	if (v.Page == "job" && (v.Ops == nil || v.Ops.Job == nil || v.Ops.Job.Command.ID != s.NoticeID)) ||
-		(v.Page == "node" && (v.Ops == nil || v.Ops.Node == nil || v.Ops.Node.Node != s.NoticeID)) {
+		(v.Page == "node" && (v.Ops == nil || v.Ops.Node == nil || v.Ops.Node.Node != s.NoticeID)) ||
+		(v.Page == "human_node" && (v.HumanView == nil || v.HumanView.Node == nil || v.HumanView.Node.Node != s.NoticeID)) ||
+		(v.Page == "service_edit" && (v.Ops == nil || v.Ops.Service == nil || v.Ops.Service.Record.ID != s.NoticeID)) {
 		return
 	}
 	v.Notice, v.NoticeID = panelText(v.Lang, s.NoticeKey), s.NoticeID

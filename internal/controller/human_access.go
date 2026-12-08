@@ -479,6 +479,11 @@ type HumanAccessSession struct {
 	generation, passwordGeneration int64
 }
 
+// WriterGeneration identifies the writer selected by the authenticated
+// in-process session. It is form context only, never an authorization;
+// every mutation still goes through the shared application boundary.
+func (v HumanAccessSession) WriterGeneration() string { return v.writer }
+
 func (s *Store) AuthenticateHuman(ctx context.Context, id, password string) (HumanAccessSession, error) {
 	if !protocol.ValidID(id) {
 		return HumanAccessSession{}, accessDenied()

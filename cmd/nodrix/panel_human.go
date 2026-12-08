@@ -42,6 +42,8 @@ type panelHumanView struct {
 	// Navigation is a presentation hint. All effects/readbacks use
 	// the native shared authorization adapter, never these hints.
 	CanNodes, CanResources, CanJobs bool
+	CanServices, CanServiceSave     bool
+	Epoch, WriterGeneration         string
 	Nodes                           []protocol.NodeInventory
 	Resources                       []controller.ResourceInventory
 	Jobs                            []controller.OperationSummary
@@ -67,6 +69,10 @@ func (p *panel) humanRoutes() {
 	p.mux.HandleFunc("GET /human/nodes/{node}", p.withHuman(p.humanDetail))
 	p.mux.HandleFunc("POST /human/nodes/{node}/metadata", p.withHuman(p.humanMetadata))
 	p.mux.HandleFunc("GET /human/jobs/{id}", p.withHuman(p.humanDetail))
+	p.mux.HandleFunc("GET /human/services", p.withHuman(p.humanServices))
+	p.mux.HandleFunc("GET /human/services/edit", p.withHuman(p.humanServiceEdit))
+	p.mux.HandleFunc("POST /human/services/save", p.withHuman(p.humanServiceSave))
+	p.mux.HandleFunc("POST /human/catalog-language", p.withHuman(p.humanCatalogLanguage))
 }
 
 func (p *panel) withHuman(h ownerHandler) http.HandlerFunc {
@@ -139,6 +145,13 @@ func humanNav(v *panelHumanView, a controller.HumanAccount) {
 		}
 		if g.Operation == "jobs" || g.Operation == "*" {
 			v.CanJobs = true
+		}
+		if g.Operation == "services" || g.Operation == "*" {
+			v.CanServices = true
+		}
+		if (g.Operation == "service_save" || g.Operation == "*") && g.Node == "*" &&
+			(g.Resource == "*" || strings.HasPrefix(g.Resource, "service:")) {
+			v.CanServiceSave = true
 		}
 	}
 }
@@ -473,6 +486,22 @@ func (p *panel) humanSubmit(w http.ResponseWriter, r *http.Request, s panelSessi
 	p.redirect(w, r, h.Back)
 }
 
+func humanBrowseInput(q controller.BrowseQuery) map[string]any {
+	input := map[string]any{}
+	for k, values := range q.Values() {
+		if len(values) == 0 || values[0] == "" {
+			continue
+		}
+		if k == "limit" {
+			n, _ := strconv.ParseInt(values[0], 10, 64)
+			input[k] = n
+		} else {
+			input[k] = values[0]
+		}
+	}
+	return input
+}
+
 func (p *panel) humanBrowse(w http.ResponseWriter, r *http.Request, s panelSession) {
 	kind := strings.TrimPrefix(r.URL.Path, "/human/")
 	v := p.humanPage(r, s, "human_"+kind)
@@ -487,19 +516,7 @@ func (p *panel) humanBrowse(w http.ResponseWriter, r *http.Request, s panelSessi
 		p.humanFailure(w, r, v, e)
 		return
 	}
-	input := map[string]any{}
-	for k, values := range q.Values() {
-		if len(values) == 0 || values[0] == "" {
-			continue
-		}
-		if k == "limit" {
-			n, _ := strconv.ParseInt(values[0], 10, 64)
-			input[k] = n
-		} else {
-			input[k] = values[0]
-		}
-	}
-	raw, _ := json.Marshal(input)
+	raw, _ := json.Marshal(humanBrowseInput(q))
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
 	status, result := p.humanAccess.Invoke(ctx, *s.Human, kind, raw)
@@ -514,6 +531,7 @@ func (p *panel) humanBrowse(w http.ResponseWriter, r *http.Request, s panelSessi
 		h.Nodes, h.Next, h.AsOf = x.Items, nextBrowse(q, x.NextCursor), x.AsOf
 	case controller.BrowsePage[controller.ResourceInventory]:
 		h.Resources, h.Next, h.AsOf = x.Items, nextBrowse(q, x.NextCursor), x.AsOf
+		h.Epoch, h.WriterGeneration = x.Epoch, x.WriterGeneration
 	case controller.BrowsePage[controller.OperationSummary]:
 		h.Jobs, h.Next, h.AsOf = x.Items, nextBrowse(q, x.NextCursor), x.AsOf
 	default:
@@ -566,39 +584,37 @@ func (p *panel) humanMetadata(w http.ResponseWriter, r *http.Request, s panelSes
 	}
 	v := p.humanPage(r, s, "human_node")
 	h := v.HumanView
-	if e := p.ownHumanView(r, s, h); e != nil {
-		p.humanFailure(w, r, v, e)
+	if err := p.ownHumanView(r, s, h); err != nil {
+		p.humanFailure(w, r, v, err)
 		return
 	}
 	node := r.PathValue("node")
-	d := &nodeMetadataDraft{Writer: r.PostForm.Get("writer_generation"), Revision: r.PostForm.Get("expected_revision"), Groups: r.PostForm["group_id"]}
-	keys, values := r.PostForm["label_key"], r.PostForm["label_value"]
-	if len(keys) != len(values) {
-		p.humanFailure(w, r, v, errors.New("incomplete label rows"))
-		return
+	d, err := readNodeMetadataForm(r.PostForm)
+	var change controller.NodeMetadataChange
+	if err == nil {
+		change, err = parseNodeMetadataDraft(d, node)
 	}
-	for i, k := range keys {
-		d.Labels = append(d.Labels, metadataLabelRow{k, values[i]})
-	}
-	change, e := parseNodeMetadataDraft(d, node)
-	if e != nil {
-		p.humanFailure(w, r, v, e)
-		return
-	}
-	raw, e := json.Marshal(change)
-	if e != nil {
-		p.humanFailure(w, r, v, e)
-		return
-	}
+	var failure *humanCatalogFailure
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
-	status, result := p.humanAccess.Invoke(ctx, *s.Human, "node_metadata_save", raw)
-	if status != http.StatusOK {
-		v.Error = panelText(v.Lang, "human_change_failed")
-		v.RequestID = result.RequestID
-		p.render(w, r, v, status)
+	if err != nil {
+		failure = localCatalogFailure(err)
+	} else {
+		_, failure = humanCatalogCall[protocol.NodeMetadata](p, ctx, s, "node_metadata_save", change)
+	}
+	if failure != nil {
+		p.renderHumanCatalogAttempt(w, r, s, v, humanCatalogAttempt{AccountRevision: h.Selected.Revision, Node: node, Metadata: d, Failure: *failure})
 		return
 	}
-	p.flash(r, "human_node", "node_metadata_saved", node)
-	p.redirect(w, r, "/human/nodes/"+url.PathEscape(node))
+	// Save and exact detail are distinct operations; preserve save-only
+	// authorization and report the already recorded outcome truthfully.
+	_, readFailure := humanCatalogCall[protocol.NodeInventory](p, ctx, s, "node", map[string]string{"node": node})
+	if readFailure == nil {
+		p.flash(r, "human_node", "node_metadata_saved", node)
+		p.redirect(w, r, "/human/nodes/"+url.PathEscape(node))
+		return
+	}
+	v.Notice, v.NoticeID = panelText(v.Lang, "node_metadata_saved"), node
+	catalogLanguageLinks(&v, "/human/settings")
+	p.render(w, r, v, http.StatusOK)
 }

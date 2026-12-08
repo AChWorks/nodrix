@@ -44,6 +44,7 @@ var panelMessages = map[string][2]string{
 	"human_job":                {"Operation details", "جزئیات عملیات"},
 	"human_job_detail_scope":   {"Reading exact operation details also requires permission for its participating resources.", "خواندن جزئیات دقیق عملیات به مجوز منابع مشارکت‌کننده نیز نیاز دارد."},
 	"human_no_receipt":         {"No Agent receipt has been recorded. The operation state alone does not establish a native effect.", "هنوز رسید Agent ثبت نشده است. وضعیت عملیات به‌تنهایی اجرای بومی را اثبات نمی‌کند."},
+	"human_catalog_invalid":    {"Check the entered catalog fields and exact revision.", "فیلدهای واردشده و نسخه دقیق سابقه را بررسی کنید."},
 
 	"access_expected_revision":   {"Previous revision", "نسخه قبلی"},
 	"settings_access":            {"API / MCP access", "دسترسی API / MCP"},

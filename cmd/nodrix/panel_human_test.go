@@ -89,6 +89,7 @@ func TestNativeHumanPanel(t *testing.T) {
 			t.Fatal("fixture lacks independent verified intent and unknown returned state")
 		}
 	}
+	populateHumanServiceCatalog(t, ctx, store)
 	testHumanLocalCLI(t, ctx, store)
 	c := panelTestConfig(t, t.TempDir())
 	m := &backupManager{store: store}
@@ -99,12 +100,18 @@ func TestNativeHumanPanel(t *testing.T) {
 	requirePanelText(t, ownerResources, ">Present</span>")
 	requirePanelText(t, ownerResources, "Not observed")
 	requirePanelText(t, ownerResources, `action="/connectivity/inspect"`)
+	// Reuse the existing Owner-native catalog regression because both
+	// Owner and human now consume the same metadata/form components.
+	ownerCatalogPage, err := store.ListResources(ctx, controller.BrowseQuery{Node: "fixture-node-b", Search: "visible-one"})
+	must(err)
+	testPanelCatalog(t, ctx, owner, store, ownerCatalogPage)
 	const pass = "fixture-human-password-only"
 	form := func(id, node, rev, password string, enabled bool) url.Values {
 		f := url.Values{"kind": {"account"}, "account": {id}, "expected_revision": {rev}, "password": {password}, "api_enabled": {"yes"}, "mcp_enabled": {"yes"}, "grant_operation": {"nodes", "node", "node_metadata_save", "resources", "resources", "jobs", "jobs", "job"}, "grant_node": {node, node, node, node, node, node, node, node}, "grant_resource": {"*", "*", "*", "address:visible-one", "address:visible-two", "address:visible-one", "address:visible-two", "address:visible-one"}, "grant_action": {"", "", "", "", "", "", "", ""}}
 		if enabled {
 			f.Set("enabled", "yes")
 		}
+		appendHumanServiceGrants(f, id, node)
 		return f
 	}
 	submit := func(p *panelTestClient, base, rev string, want int) {
@@ -125,13 +132,20 @@ func TestNativeHumanPanel(t *testing.T) {
 		submit(owner, "/settings/users", rev, 303)
 		a, e := store.ReadHumanAccount(ctx, id)
 		must(e)
-		if a.Revision != rev || len(a.Grants) != 8 {
+		if a.Revision != rev || len(a.Grants) != len(form(id, node, "", pass, true)["grant_operation"]) {
 			t.Fatal("account mismatch")
 		}
 		return rev
 	}
 	rev := create("operator-a", "fixture-node-a")
 	create("operator-b", "fixture-node-b")
+	saveOnly := form("operator-c", "fixture-node-a", "", pass, true)
+	saveOnly["grant_operation"] = []string{"service_save"}
+	saveOnly["grant_node"] = []string{"*"}
+	saveOnly["grant_resource"] = []string{"service:fixture-save-only"}
+	saveOnly["grant_action"] = []string{""}
+	saveOnlyPreview, _ := owner.post("/settings/users/preview", saveOnly, 200)
+	submit(owner, "/settings/users", opsValue(t, saveOnlyPreview, "prepared"), 303)
 	requirePanelText(t, owner.get("/settings/users?lang=fa", 200), "operator-b")
 	owner.get("/settings/users/operator-a?lang=en", 200)
 	login := func(id string) *panelTestClient {
@@ -163,8 +177,32 @@ func TestNativeHumanPanel(t *testing.T) {
 	detail := a.get("/human/nodes/fixture-node-a?lang=en", 200)
 	metadata := url.Values{"writer_generation": {opsValue(t, detail, "writer_generation")}, "expected_revision": {opsValue(t, detail, "expected_revision")}, "group_id": {"fixture-group"}, "label_key": {"name"}, "label_value": {"fixture-label"}}
 	a.post("/human/nodes/fixture-node-a/metadata", metadata, 303)
+	a.post("/human/nodes/fixture-node-a/metadata", metadata, 303)
 	a.post("/human/nodes/fixture-node-b/metadata", metadata, 403)
 	requirePanelText(t, a.get("/human/nodes/fixture-node-a", 200), "fixture-label")
+	stale := url.Values{}
+	for key, vals := range metadata {
+		stale[key] = append([]string(nil), vals...)
+	}
+	stale.Set("group_id", "uncommitted-node-group")
+	failedMetadata, _ := a.post("/human/nodes/fixture-node-a/metadata", stale, 409)
+	requirePanelText(t, failedMetadata, `name="group_id" dir="ltr" value="uncommitted-node-group"`)
+	metaAttempt := humanCatalogViewValues(t, failedMetadata)
+	localizedMetadata, _ := a.post("/human/catalog-language?lang=fa", metaAttempt, 409)
+	requirePanelText(t, localizedMetadata, `lang="fa" dir="rtl"`)
+	requirePanelText(t, localizedMetadata, "uncommitted-node-group")
+	requirePanelText(t, localizedMetadata, `name="expected_revision" value="0"`)
+	failedMetadata, _ = a.post("/human/nodes/fixture-node-a/metadata", url.Values{"writer_generation": metadata["writer_generation"], "expected_revision": {"1"}, "label_key": {"duplicate", "duplicate"}, "label_value": {"one", "two"}}, 422)
+	requirePanelText(t, failedMetadata, `name="label_key" dir="auto" value="duplicate"`)
+	nativeNode, err := store.Inventory(ctx, "fixture-node-a")
+	must(err)
+	if nativeNode.Metadata == nil || nativeNode.Metadata.Revision != 1 || nativeNode.Metadata.Groups[0] != "fixture-group" {
+		t.Fatal("failed node metadata save changed record")
+	}
+	serviceCursor, serviceAttempt := testHumanLogicalCatalog(t, ctx, store, a, b)
+	assertHumanCatalogAttemptNoObservation(t, serviceAttempt)
+	testHumanSaveOnlyCatalog(t, ctx, store, login("operator-c"))
+	t.Log("HUMAN_CATALOG_NODE_DRAFT_PASS")
 
 	// Test actual scoped projections through the same human session, not
 	// the Owner API. The same resource identifiers exist on both nodes.
@@ -343,6 +381,13 @@ func TestNativeHumanPanel(t *testing.T) {
 	// are bound to the prior authority and cannot serve stale rows.
 	a.get("/human/resources"+resourceNext, 400)
 	a.get("/human/jobs"+jobNext, 400)
+	a.get("/human/services"+serviceCursor, 400)
+	a.get("/human/services/edit?id=fixture-service-a-one", 403)
+	requirePanelText(t, a.get("/human/services?lang=en", 200), "fixture-service-b-one")
+	revokedDraft, _ := a.post("/human/catalog-language?lang=en", serviceAttempt, 409)
+	exclude(revokedDraft, "Uncommitted catalog draft", "Renamed logical fixture")
+	revokedMetadata, _ := a.post("/human/catalog-language?lang=en", metaAttempt, 409)
+	exclude(revokedMetadata, "uncommitted-node-group", "fixture-label")
 	requirePanelText(t, a.get("/human/resources?lang=en", 200), "fixture-node-b")
 	body = a.get("/human/jobs?lang=en", 200)
 	requirePanelText(t, body, "fixture-job-b-visible-one")
@@ -370,6 +415,18 @@ func TestNativeHumanPanel(t *testing.T) {
 				t.Fatal("human panel browser fixture expired")
 			case <-ticker.C:
 				if _, e := os.Stat(marker); e == nil {
+					current, err := store.ReadService(ctx, "fixture-service-b-one", 0)
+					must(err)
+					created, err := store.ReadService(ctx, "fixture-service-new-operator-b", 0)
+					must(err)
+					jobs, err := store.ListJobs(ctx, controller.BrowseQuery{Limit: 25})
+					must(err)
+					if current.CurrentRevision != 2 || current.Record.Name != "Browser current logical fixture" ||
+						created.CurrentRevision != 1 || len(created.Record.Bindings) != 1 ||
+						created.Record.UpdatedBy != "human:operator-b" || len(jobs.Items) != 6 {
+						t.Fatal("browser catalog durable readback or native queue changed")
+					}
+					t.Log("HUMAN_BROWSER_LOGICAL_CATALOG_READBACK_PASS")
 					return
 				}
 			}

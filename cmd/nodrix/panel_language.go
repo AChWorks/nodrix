@@ -29,6 +29,12 @@ func viewSignature(key, raw string) string {
 }
 
 func (p *panel) prepareLanguageView(r *http.Request, v *panelPage, status int) {
+	// Human catalog attempts have their own session-bound, current-grant
+	// checked language renderer. Never serialize Owner rendering context
+	// or stale server observations into a human view.
+	if v.Human {
+		return
+	}
 	// The FRP correlation GET is read-only. Re-read its exact query in the new locale,
 	// instead of serializing observations or an incomplete selection view.
 	if v.Page == "frp_registration" && r.Method == http.MethodGet {

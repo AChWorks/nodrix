@@ -25,7 +25,8 @@ export async function validateHumanPanelBrowser(page, base) {
             for (const [width,height] of [[1440,900],[768,1024],[390,844]]) {
                 await page.setViewportSize({width,height});
                 for (const path of paths) {
-                    const response = await page.goto(base+path+"?lang="+lang);
+                    const target = new URL(base+path); target.searchParams.set("lang",lang);
+                    const response = await page.goto(target.href);
                     await page.locator("main").waitFor();
                     await page.evaluate(async () => { await document.fonts.ready; });
                     const actual = await page.evaluate(() => ({
@@ -47,7 +48,7 @@ export async function validateHumanPanelBrowser(page, base) {
         }
     };
     await login("fixture-owner","synthetic-panel-test-password-only");
-    await check(["/settings/users","/settings/users/operator-b","/connectivity"]);
+    await check(["/settings/users","/settings/users/operator-b","/connectivity","/connectivity/services","/connectivity/services/edit?id=fixture-service-b-one"]);
     await page.goto(base+"/connectivity?lang=en");
     assert(await page.locator('form[action="/connectivity/inspect"]').count()>0,"shared state view lost Owner inspection action");
     await page.goto(base+"/settings/users/operator-b?lang=fa");
@@ -85,7 +86,8 @@ export async function validateHumanPanelBrowser(page, base) {
     assert(await connectionRecord().locator("summary .status").evaluate(e=>e.classList.contains("s-active")),"effective state not active");
     assert(!(await page.locator("main").innerText()).includes(firstSecret),"secret present in readback");
     await check(["/human/settings","/human/nodes","/human/nodes/fixture-node-b",
-        "/human/resources","/human/jobs","/human/jobs/fixture-job-b-visible-one"]);
+        "/human/resources","/human/jobs","/human/jobs/fixture-job-b-visible-one",
+        "/human/services","/human/services/edit?id=fixture-service-b-one"]);
     const readMain=()=>page.locator("main").innerText();
     assert(!(await readMain()).includes("fixture-node-a"),"foreign node in own detail");
     // Real populated tables, actual filter form, scoped cursor navigation,
@@ -127,6 +129,47 @@ export async function validateHumanPanelBrowser(page, base) {
         const result=await page.goto(base+path+"?lang=en");
         assert(result.status()===403&&!(await readMain()).includes("fixture-job-"),"denied detail exposed a record");
     }
+    // The logical catalog changes only versioned management records.
+    // Exercise the shared form, current revision and stale draft recovery.
+    await page.goto(base+"/human/services?lang=en&limit=1");
+    assert((await page.locator("main table").innerText()).includes("fixture-service-b-one"),"scoped service first page");
+    await page.locator('main a[href*="cursor="]').click();
+    assert((await page.locator("main table").innerText()).includes("fixture-service-b-two"),"scoped service continuation");
+    assert(!(await page.locator("main table").innerText()).includes("fixture-service-a-one"),"foreign service list");
+    const serviceURL=base+"/human/services/edit?id=fixture-service-b-one&lang=en";
+    await page.goto(serviceURL);
+    const serviceForm=page.locator('form[action="/human/services/save"]');
+    assert(await serviceForm.count()===1,"service editor not available");
+    const other=await page.context().newPage();
+    try {
+        await other.goto(serviceURL);
+        const otherForm=other.locator('form[action="/human/services/save"]');
+        await otherForm.locator('input[name=service_name]').fill("Browser current logical fixture");
+        await otherForm.locator('button.primary').click();
+        await other.waitForURL("**/human/services/edit?id=fixture-service-b-one");
+        assert((await other.locator("#operation-notice").innerText()).includes("Service revision saved."),"service save not confirmed");
+        await serviceForm.locator('input[name=service_name]').fill("Browser stale logical draft");
+        await serviceForm.locator('button.primary').click();
+        assert(await page.locator("#panel-error").count()===1,"stale service revision not reported");
+        assert(await serviceForm.locator('input[name=service_name]').inputValue()==="Browser stale logical draft","stale draft lost");
+        assert((await readMain()).includes("Browser current logical fixture"),"current service readback lost");
+        await page.locator('button[lang=fa]').click();
+        assert(await page.locator("html").getAttribute("dir")==="rtl","catalog language not changed");
+        assert(await serviceForm.locator('input[name=service_name]').inputValue()==="Browser stale logical draft","draft lost on locale switch");
+    } finally { await other.close(); }
+    await page.goto(serviceURL+"&revision=1");
+    assert(await serviceForm.count()===0,"historical revision editable");
+    const foreignService=await page.goto(base+"/human/services/edit?id=fixture-service-cross&lang=en");
+    assert(foreignService.status()===403&&!(await readMain()).includes("fixture-node-a"),"foreign service dependencies rendered");
+    await page.goto(base+"/human/resources?lang=en");
+    await page.locator('main a[href^="/human/services?attach="]').first().click();
+    await page.locator('main a.primary[href^="/human/services/edit"]').click();
+    assert(await serviceForm.locator('input[name=binding_selection]').count()===1,"contextual exact binding lost");
+    await serviceForm.locator('input[name=service_id]').fill("fixture-service-new-operator-b");
+    await serviceForm.locator('input[name=service_name]').fill("Browser new logical fixture");
+    await serviceForm.locator('button.primary').click();
+    await page.waitForURL("**/human/services/edit?id=fixture-service-new-operator-b");
+    assert((await readMain()).includes("fixture-job-b-visible-one"),"new service binding not recorded");
     // Exercise mobile navigation and actual form review/confirmation, not
     // merely synthetic markup. Only the fixture's human settings are changed.
     await page.setViewportSize({width:390,height:844});
@@ -196,5 +239,5 @@ export async function validateHumanPanelBrowser(page, base) {
     assert(errors.length===0,JSON.stringify(errors));
     await page.setViewportSize({width:1024,height:720});
     await page.goto(base+"/settings/users/operator-b?lang=fa");
-    return {matrixCount:matrix.length,noOverflow:matrix.every(v=>v.scroll<=v.width+1),repeatRowsAndFocus:true,mobileNavigation:true,channelReviewReadback:true,recordedReview:true,populatedLinkedConnection:true,populatedScopedResourcesJobs:true,scopedPaginationSearchDetail:true,independentRetainedStates:true,ownerActionsPreserved:true,linkedIssueRotationExpiryRevocation:true,ownerReadback:true,secretNotRepeated:true,errors};
+    return {matrixCount:matrix.length,noOverflow:matrix.every(v=>v.scroll<=v.width+1),repeatRowsAndFocus:true,mobileNavigation:true,channelReviewReadback:true,recordedReview:true,populatedLinkedConnection:true,populatedScopedResourcesJobs:true,scopedPaginationSearchDetail:true,independentRetainedStates:true,ownerActionsPreserved:true,logicalCatalog:true,logicalCatalogDraftRecovery:true,contextualLogicalAssociation:true,linkedIssueRotationExpiryRevocation:true,ownerReadback:true,secretNotRepeated:true,errors};
 }
