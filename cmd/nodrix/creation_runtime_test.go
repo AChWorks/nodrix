@@ -68,13 +68,17 @@ func (a *creationProcessAdapter) Claims(r protocol.Resource) []string {
 func TestNativeOwnerCreationProcess(t *testing.T) {
 	dsn, bin := os.Getenv("NODRIX_TEST_CREATION_PROCESS_DSN"), os.Getenv("NODRIX_TEST_CREATION_PROCESS_BIN")
 	restoreDSN := os.Getenv("NODRIX_TEST_CREATION_PROCESS_RESTORE_DSN")
-	if dsn == "" && bin == "" && restoreDSN == "" {
+	newWriter := os.Getenv("NODRIX_TEST_CREATION_PROCESS_NEW_WRITER") == "1"
+	if dsn == "" && bin == "" && restoreDSN == "" && !newWriter {
 		t.Skip("requires dedicated private PostgreSQL fixture and exact candidate executable")
 	}
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil || cfg.Database != "nodrix_stage_b_test_creation_process" || !filepath.IsAbs(cfg.Host) ||
 		cfg.Password != "" || !filepath.IsAbs(bin) {
 		t.Fatal("select dedicated private socket database and exact executable")
+	}
+	if newWriter && restoreDSN == "" {
+		t.Fatal("select the private restore database for the replacement writer case")
 	}
 	var restoreTarget *pgx.ConnConfig
 	if restoreDSN != "" {
@@ -367,6 +371,9 @@ func TestNativeOwnerCreationProcess(t *testing.T) {
 	must(e)
 	change := controller.AccessChange{ID: "process-delegated", Revision: diagnostic.NewRequestID(), CredentialSHA256: protocol.Digest([]byte(token)), Grants: []controller.AccessGrant{
 		{Operation: "creation_pair_preview", Node: "*", Resource: "*", Action: "ensure"},
+		{Operation: "creation_preview", Node: "*", Resource: "*", Action: "ensure"},
+		{Operation: "creation_correction_preview", Node: "*", Resource: "*", Action: "ensure"},
+		{Operation: "resources", Node: "*", Resource: "*"},
 		{Operation: "creation_confirm", Node: "*", Resource: "*", Action: "ensure"},
 		{Operation: "creation_status", Node: "*", Resource: "*"},
 	}}
@@ -445,12 +452,47 @@ func TestNativeOwnerCreationProcess(t *testing.T) {
 	change.Revision = diagnostic.NewRequestID()
 	change.CredentialSHA256 = protocol.Digest([]byte(token))
 	cli("access-save", "", change, nil)
+	// For the distinct writer case, finish only the already admitted
+	// stage under the original writer. The existing grant mechanism
+	// stops admission of the next stage, leaving a real verified frontier.
+	fullGrants := append([]controller.AccessGrant{}, change.Grants...)
+	var retiredReview controller.CreationOwnerReview
+	if newWriter {
+		change.ExpectedRevision = change.Revision
+		change.Revision = diagnostic.NewRequestID()
+		change.CredentialSHA256 = ""
+		for i := range change.Grants {
+			if change.Grants[i].Operation == "creation_confirm" {
+				change.Grants[i].Resource = "address:delegated-first"
+			}
+		}
+		cli("access-save", "", change, nil)
+		stopB = runAgent(nodes[1], endpoint)
+		wait(func() bool {
+			v := delegatedStatus()
+			return v.Progress.State == "ready" && v.NextAdmission != nil && v.NextAdmission.State == "blocked" &&
+				v.History.Revision == 1 && v.History.Stages[0].EffectState == "verified"
+		})
+		stopB()
+		// A separate admitted but never dispatched operation must stay
+		// historical, not be replayed by the replacement writer.
+		retired := controller.PairCreationDraft{WorkflowID: "process-retired", Pair: pair,
+			Connectivity: makeEndpoints("retired", []string{"192.0.2.218", "192.0.2.219"})[1:]}
+		cli("creation-pair-preview", "", retired, &retiredReview)
+		cli("creation-confirm", "", retiredReview, nil)
+		var pending controller.CreationOwnerStatus
+		cli("creation-status", retired.WorkflowID, nil, &pending)
+		if pending.History.Stages[0].Children[0].Job.State != "queued" {
+			t.Fatal("retired operation fixture not queued")
+		}
+	}
 	var savedClient controller.AccessClient
 	cli("access-client", change.ID, nil, &savedClient)
 	savedPlan := delegatedStatus()
 	accessTransport.CloseIdleConnections()
 	stopA()
 	stopController()
+	var generation string
 	if restoreTarget != nil {
 		// The old process and both syncers are stopped. Capture the
 		// exact loaded writer/trust and PG state through the product's
@@ -470,16 +512,72 @@ func TestNativeOwnerCreationProcess(t *testing.T) {
 		if preview.Target == nil || preview.Target.Database != restoreTarget.Database || preview.Target.NonSystemRelations != 0 {
 			t.Fatal("restore target is not the selected empty fixture")
 		}
-		result, e := controller.RestoreRecoveryDatabase(ctx, archive, controller.RestoreDatabaseInput{Expected: preview, Target: restoreTarget, ScratchParent: dir})
+		recordPath := filepath.Join(dir, "restore-record")
+		result, e := controller.RestoreRecoveryDatabaseRecorded(ctx, archive, controller.RestoreDatabaseInput{Expected: preview, Target: restoreTarget, ScratchParent: dir}, recordPath)
 		must(e)
 		if result.State != controller.RestoreIdentityVerified || result.RestoredEpoch != epoch {
 			t.Fatal("restored database identity not verified")
 		}
 		staged := filepath.Join(dir, "replacement")
 		socket = filepath.Join(dir, "replacement.sock")
-		_, e = stageControllerRestore(ctx, archive, staged, controllerRestoreBinding{
+		binding := controllerRestoreBinding{
 			DSN: restoreDSN, Listen: "127.0.0.1:0", Socket: socket, LocalOwners: []uint32{uint32(os.Getuid())},
-		})
+		}
+		if newWriter {
+			pub, key, e := ed25519.GenerateKey(rand.Reader)
+			must(e)
+			serverCert := &x509.Certificate{SerialNumber: big.NewInt(10), NotBefore: time.Now().Add(-time.Minute),
+				NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature,
+				ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, DNSNames: []string{"localhost"}}
+			der, e := x509.CreateCertificate(rand.Reader, serverCert, ca, pub, caKey)
+			must(e)
+			leaf, e := x509.ParseCertificate(der)
+			must(e)
+			generation = protocol.WriterKey(leaf)
+			identityDir := filepath.Join(dir, "replacement-identity")
+			must(os.Mkdir(identityDir, 0700))
+			tls := tlsFiles{Cert: filepath.Join(identityDir, "cert.pem"), Key: filepath.Join(identityDir, "key.pem"), CA: filepath.Join(identityDir, "ca.pem")}
+			privateDER, e := x509.MarshalPKCS8PrivateKey(key)
+			must(e)
+			must(os.WriteFile(tls.Cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0600))
+			must(os.WriteFile(tls.Key, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privateDER}), 0600))
+			must(os.WriteFile(tls.CA, m.ClientCA, 0600))
+			binding.TLS = &tls
+			record, e := controller.ReadRestoreOperation(recordPath)
+			must(e)
+			transition, e := controller.PrepareRestoredWriter(ctx, recordPath, restoreTarget, controller.WriterTransitionInput{
+				Expected: record, SourceCertificatePEM: m.Certificate, SelectedCertificate: leaf,
+			})
+			must(e)
+			if transition.State != "prepared" || transition.Generation != generation {
+				t.Fatal("new writer preparation not verified")
+			}
+			// The destination has no eligible node until its selected
+			// offline state has been bound, verified and admitted.
+			destStore, e := controller.OpenWithWriterKey(ctx, restoreDSN, epoch, generation)
+			must(e)
+			func() {
+				defer destStore.Close()
+				for _, n := range nodes {
+					artifactPath := filepath.Join(dir, n.id+"-writer")
+					bind, manifest, e := agent.BindAndBackupWriterGeneration(ctx, n.journal, n.id, epoch, artifactPath, savedPlan.Plan.WriterGeneration, generation)
+					must(e)
+					if bind.Generation != generation || manifest.Version != 1 {
+						t.Fatal("selected writer artifact not bound or contains local sidecar")
+					}
+					handover, e := agent.StageWriterHandover(ctx, artifactPath, artifactPath+"-verified", manifest)
+					must(e)
+					admitted, e := destStore.AdmitWriterHandover(ctx, handover, controller.WriterHandoverSelection{
+						CertificateSHA256: protocol.Digest(n.tls.Certificates[0].Certificate[0]),
+					})
+					must(e)
+					if admitted.State != "admitted" || !admitted.Enrolled || admitted.Generation != generation {
+						t.Fatal("selected node not admitted")
+					}
+				}
+			}()
+		}
+		_, e = stageControllerRestore(ctx, archive, staged, binding)
 		must(e)
 		configPath = filepath.Join(staged, recovery.CandidateConfigMember)
 		raw, e := os.ReadFile(configPath)
@@ -494,8 +592,9 @@ func TestNativeOwnerCreationProcess(t *testing.T) {
 		// must not automatically activate the old endpoint.
 		var localConfig map[string]any
 		must(json.Unmarshal(raw, &localConfig))
+		accessTLS := restored.TLS
 		localConfig["remote_access"] = remoteAccessConfig{Enabled: true, Listen: "127.0.0.1:0",
-			Cert: filepath.Join(staged, recovery.CertMember), Key: filepath.Join(staged, recovery.KeyMember)}
+			Cert: accessTLS.Cert, Key: accessTLS.Key}
 		raw, e = json.Marshal(localConfig)
 		must(e)
 		must(os.WriteFile(configPath, raw, 0600))
@@ -504,23 +603,106 @@ func TestNativeOwnerCreationProcess(t *testing.T) {
 	var restoredClient controller.AccessClient
 	cli("access-client", change.ID, nil, &restoredClient)
 	restoredPlan := delegatedStatus()
-	if !reflect.DeepEqual(savedClient, restoredClient) || !reflect.DeepEqual(savedPlan.Plan, restoredPlan.Plan) ||
-		!reflect.DeepEqual(savedPlan.History, restoredPlan.History) {
-		t.Fatal("replacement lost exact delegated authority or pending workflow history")
+	expectedClient := savedClient
+	expectedHistory := savedPlan.History
+	staleTokens := []string{revokedToken, rotatedToken}
+	if newWriter {
+		expectedClient.State = "retired_writer"
+		// The receipt bytes and prior selection do not change; only the
+		// relative writer observation changes in the read model.
+		for i := range expectedHistory.Stages {
+			expectedHistory.Stages[i].WriterState = "historical"
+		}
+		staleTokens = append(staleTokens, token)
+		if restoredPlan.Progress.State != "historical" {
+			t.Fatal("old workflow was not historical")
+		}
 	}
-	for _, stale := range []string{revokedToken, rotatedToken} {
+	if !reflect.DeepEqual(expectedClient, restoredClient) || !reflect.DeepEqual(savedPlan.Plan, restoredPlan.Plan) ||
+		!reflect.DeepEqual(expectedHistory, restoredPlan.History) {
+		t.Fatal("replacement lost exact delegated authority or workflow history")
+	}
+	for _, stale := range staleTokens {
 		code, _ := request(stale, "creation_status", map[string]string{"id": delegated.WorkflowID})
 		if code != http.StatusUnauthorized && code != http.StatusForbidden {
 			t.Fatal("obsolete delegated credential accepted by replacement", code)
 		}
 	}
 	stopA, stopB = runAgent(nodes[0], endpoint), runAgent(nodes[1], endpoint)
+	if newWriter {
+		// Same stable principal, fresh credential and intended grants.
+		// Neither old bearer nor old review may authorize new admission.
+		token, e = controller.NewAccessToken()
+		must(e)
+		change.ExpectedRevision = change.Revision
+		change.Revision = diagnostic.NewRequestID()
+		change.Grants = fullGrants
+		change.CredentialSHA256 = protocol.Digest([]byte(token))
+		cli("access-save", "", change, nil)
+		var historical controller.CreationOwnerStatus
+		api("creation_status", map[string]string{"id": delegated.WorkflowID}, &historical)
+		if historical.Progress.State != "historical" || historical.History.Revision != 1 {
+			t.Fatal("renewed credential silently advanced old plan")
+		}
+		if code, _ := request(token, "creation_confirm", delegatedReview); code != http.StatusConflict {
+			t.Fatal("old writer review accepted by replacement", code)
+		}
+		// Explicitly select the existing current retained dependencies,
+		// not a reissued Ensure of either successful endpoint.
+		var resources controller.BrowsePage[controller.ResourceInventory]
+		api("resources", map[string]string{}, &resources)
+		if resources.WriterGeneration != generation {
+			t.Fatal("current resources not bound to replacement")
+		}
+		stage := delegatedReview.Plan.Stages[1]
+		var changes []controller.CreationDependencyChange
+		for _, dep := range stage.Dependencies {
+			found := false
+			for _, item := range resources.Items {
+				if item.Node == dep.Node && item.Resource == dep.Resource && item.CentralDesired != nil && item.CentralDesired.Present &&
+					item.CentralDesired.Fence == item.Fence && item.CentralDesired.OperationID == dep.OperationID {
+					current := controller.InspectSelection{Node: item.Node, Resource: item.Resource, Source: "central", OperationID: item.CentralDesired.OperationID,
+						Fence: item.Fence, Epoch: resources.Epoch, WriterGeneration: resources.WriterGeneration}
+					changes = append(changes, controller.CreationDependencyChange{StageID: stage.ID, Before: dep, After: current})
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatal("retained dependency not recoverable")
+			}
+		}
+		var renewed controller.CreationOwnerReview
+		api("creation_correction_preview", controller.CreationCorrectionDraft{
+			WorkflowID: delegated.WorkflowID, ExpectedPlanRevision: 1, ExpectedStageRevision: 1, Dependencies: changes,
+		}, &renewed)
+		if renewed.Plan.Revision != 2 || renewed.Plan.WriterGeneration != generation || renewed.Plan.AuthorityGeneration <= delegatedReview.Plan.AuthorityGeneration ||
+			len(renewed.Plan.Stages) != 1 || len(renewed.Plan.Stages[0].Commands) != 2 {
+			t.Fatal("renewed review lost remaining intent or current authority")
+		}
+		api("creation_confirm", renewed, nil)
+	}
 	wait(func() bool { return delegatedStatus().Progress.State == "complete" })
 	var delegatedFinal controller.CreationOwnerStatus
 	api("creation_status", map[string]string{"id": delegated.WorkflowID}, &delegatedFinal)
-	if delegatedFinal.History.Revision != 2 || delegatedFinal.Plan.AuthorityGeneration != delegatedReview.Plan.AuthorityGeneration ||
+	if delegatedFinal.History.Revision != 2 || (!newWriter && delegatedFinal.Plan.AuthorityGeneration != delegatedReview.Plan.AuthorityGeneration) ||
 		!delegatedFinal.History.Stages[0].Children[0].Job.Receipt.Equal(*delegatedOriginal) || delegatedFinal.PairDetails == nil || delegatedFinal.PairDetails.Members != 4 {
 		t.Fatal("actual delegated runtime lost review, receipt or authority continuity")
+	}
+	if newWriter {
+		var retired controller.CreationOwnerStatus
+		cli("creation-status", retiredReview.Plan.WorkflowID, nil, &retired)
+		if retired.Progress.State != "historical" || retired.History.Stages[0].Children[0].Job.State != "queued" ||
+			retired.History.Stages[0].Children[0].Job.Receipt != nil {
+			t.Fatal("retired unresolved Job replayed or rewritten")
+		}
+		for i, child := range expectedHistory.Stages[0].Children {
+			if child.Job == nil || child.Job.Receipt == nil ||
+				!delegatedFinal.History.Stages[0].Children[i].Job.Receipt.Equal(*child.Job.Receipt) {
+				t.Fatal("successful receipt changed across writer replacement")
+			}
+		}
+		t.Log("DELEGATED_CREATION_NEW_WRITER_PASS fresh TLS writer, recorded restore, native Agent handover, retired authority, explicit re-review of remaining intent, original receipts and non-replayed historical pending work")
 	}
 	t.Log("DELEGATED_CREATION_PROCESS_PG_MTLS_PASS real Controller process, TLS pair preview/confirm, token rotation, process restart, real mTLS/SQLite agents, exact retained receipt and completion without connected API client; synthetic native effects")
 	stopA()
@@ -538,7 +720,9 @@ func TestNativeOwnerCreationProcess(t *testing.T) {
 		if stages != savedPlan.History.Revision {
 			t.Fatal("old Controller database progressed during replacement recovery")
 		}
-		t.Log("DELEGATED_CREATION_PRODUCT_RESTORE_PASS actual compact native ZIP backup and restore, staged deployment, selected replacement process and database, same writer/trust, non-default authority generation, revoked/rotated credential rejection, exact original receipt and continuation without duplicate effects")
+		if !newWriter {
+			t.Log("DELEGATED_CREATION_PRODUCT_RESTORE_PASS actual compact native ZIP backup and restore, staged deployment, selected replacement process and database, same writer/trust, non-default authority generation, revoked/rotated credential rejection, exact original receipt and continuation without duplicate effects")
+		}
 	}
 	for _, n := range nodes {
 		if n.adapter.count != 4 {
