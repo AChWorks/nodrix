@@ -28,6 +28,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/AChWorks/nodrix/internal/recovery"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -66,7 +67,8 @@ func (a *creationProcessAdapter) Claims(r protocol.Resource) []string {
 
 func TestNativeOwnerCreationProcess(t *testing.T) {
 	dsn, bin := os.Getenv("NODRIX_TEST_CREATION_PROCESS_DSN"), os.Getenv("NODRIX_TEST_CREATION_PROCESS_BIN")
-	if dsn == "" && bin == "" {
+	restoreDSN := os.Getenv("NODRIX_TEST_CREATION_PROCESS_RESTORE_DSN")
+	if dsn == "" && bin == "" && restoreDSN == "" {
 		t.Skip("requires dedicated private PostgreSQL fixture and exact candidate executable")
 	}
 	cfg, err := pgx.ParseConfig(dsn)
@@ -74,7 +76,16 @@ func TestNativeOwnerCreationProcess(t *testing.T) {
 		cfg.Password != "" || !filepath.IsAbs(bin) {
 		t.Fatal("select dedicated private socket database and exact executable")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	var restoreTarget *pgx.ConnConfig
+	if restoreDSN != "" {
+		restoreTarget, err = pgx.ParseConfig(restoreDSN)
+		if err != nil || restoreTarget.Database != "nodrix_stage_b_test_creation_process_restore" ||
+			restoreTarget.Host != cfg.Host || restoreTarget.Port != cfg.Port ||
+			restoreTarget.User != cfg.User || restoreTarget.Password != "" {
+			t.Fatal("select distinct private restore database on the same fixture cluster")
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
 	conn, err := pgx.Connect(ctx, dsn)
 	if err != nil {
@@ -90,6 +101,15 @@ func TestNativeOwnerCreationProcess(t *testing.T) {
 		t.Helper()
 		if err != nil {
 			t.Fatal(err)
+		}
+	}
+	if restoreTarget != nil {
+		target, e := pgx.Connect(ctx, restoreDSN)
+		must(e)
+		e = target.QueryRow(ctx, "SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname='public'").Scan(&tables)
+		target.Close(ctx)
+		if e != nil || tables != 0 {
+			t.Fatal("private restore fixture must be empty")
 		}
 	}
 	const epoch = "owner-creation-process"
@@ -351,24 +371,41 @@ func TestNativeOwnerCreationProcess(t *testing.T) {
 		{Operation: "creation_status", Node: "*", Resource: "*"},
 	}}
 	cli("access-save", "", change, nil)
+	// Establish a non-default authority generation before reviewing the
+	// delegated plan. Restore must preserve this lifetime, not just a
+	// default value that happens to match a newly initialized client.
+	revokedToken := token
+	revocation := controller.AccessRevocation{ID: change.ID, ExpectedRevision: change.Revision, Revision: diagnostic.NewRequestID()}
+	cli("access-revoke", "", revocation, nil)
+	token, e = controller.NewAccessToken()
+	must(e)
+	change.ExpectedRevision = revocation.Revision
+	change.Revision = diagnostic.NewRequestID()
+	change.CredentialSHA256 = protocol.Digest([]byte(token))
+	cli("access-save", "", change, nil)
 	accessTransport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "localhost", MinVersion: tls.VersionTLS12}}
 	defer accessTransport.CloseIdleConnections()
 	accessClient := &http.Client{Transport: accessTransport}
-	api := func(op string, input, output any) {
+	request := func(credential, op string, input any) (int, []byte) {
 		t.Helper()
 		raw, e := json.Marshal(input)
 		must(e)
 		req, e := http.NewRequestWithContext(ctx, "POST", accessEndpoint+"/v1/api/"+op, bytes.NewReader(raw))
 		must(e)
-		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Authorization", "Bearer "+credential)
 		req.Header.Set("Content-Type", "application/json")
 		response, e := accessClient.Do(req)
 		must(e)
 		body, e := io.ReadAll(response.Body)
 		response.Body.Close()
 		must(e)
-		if response.StatusCode != 200 {
-			t.Fatal("delegated runtime request", op, response.StatusCode)
+		return response.StatusCode, body
+	}
+	api := func(op string, input, output any) {
+		t.Helper()
+		code, body := request(token, op, input)
+		if code != http.StatusOK {
+			t.Fatal("delegated runtime request", op, code)
 		}
 		var envelope struct {
 			Result  json.RawMessage
@@ -387,7 +424,7 @@ func TestNativeOwnerCreationProcess(t *testing.T) {
 		Transfer:     makeEndpoints("delegated-second", []string{"192.0.2.216", "192.0.2.217"})}
 	var delegatedReview controller.CreationOwnerReview
 	api("creation_pair_preview", delegated, &delegatedReview)
-	if delegatedReview.Plan.Origin != "api-client" || delegatedReview.Plan.AuthorityGeneration <= 0 || len(delegatedReview.Plan.Stages) != 2 {
+	if delegatedReview.Plan.Origin != "api-client" || delegatedReview.Plan.AuthorityGeneration <= 1 || len(delegatedReview.Plan.Stages) != 2 {
 		t.Fatal("delegated pair review identity")
 	}
 	api("creation_confirm", delegatedReview, nil)
@@ -401,16 +438,82 @@ func TestNativeOwnerCreationProcess(t *testing.T) {
 		return v.Progress.State == "pending" && v.History.Revision == 1 && v.History.Stages[0].Children[0].Job != nil && v.History.Stages[0].Children[0].Job.State == "verified" && v.History.Stages[0].Children[1].Job != nil && v.History.Stages[0].Children[1].Job.State == "queued"
 	})
 	delegatedOriginal := delegatedStatus().History.Stages[0].Children[0].Job.Receipt
+	rotatedToken := token
 	token, e = controller.NewAccessToken()
 	must(e)
 	change.ExpectedRevision = change.Revision
 	change.Revision = diagnostic.NewRequestID()
 	change.CredentialSHA256 = protocol.Digest([]byte(token))
 	cli("access-save", "", change, nil)
+	var savedClient controller.AccessClient
+	cli("access-client", change.ID, nil, &savedClient)
+	savedPlan := delegatedStatus()
 	accessTransport.CloseIdleConnections()
 	stopA()
 	stopController()
+	if restoreTarget != nil {
+		// The old process and both syncers are stopped. Capture the
+		// exact loaded writer/trust and PG state through the product's
+		// native ZIP path, then activate a distinct restored database.
+		// No engine or native tunnel effect is involved in this fixture.
+		runtime, e := openControllerRuntime(ctx, configPath)
+		must(e)
+		archive := filepath.Join(dir, "controller-recovery.zip")
+		manifest, e := runtime.createRecoveryBundle(ctx, archive, controller.BackupOptions{HistoryScope: recovery.WithoutTelemetryHistory})
+		runtime.store.Close()
+		must(e)
+		if manifest.DatabaseScope != string(recovery.WithoutTelemetryHistory) {
+			t.Fatal("wrong backup scope")
+		}
+		preview, e := controller.PreviewRecoveryTarget(ctx, archive, restoreTarget)
+		must(e)
+		if preview.Target == nil || preview.Target.Database != restoreTarget.Database || preview.Target.NonSystemRelations != 0 {
+			t.Fatal("restore target is not the selected empty fixture")
+		}
+		result, e := controller.RestoreRecoveryDatabase(ctx, archive, controller.RestoreDatabaseInput{Expected: preview, Target: restoreTarget, ScratchParent: dir})
+		must(e)
+		if result.State != controller.RestoreIdentityVerified || result.RestoredEpoch != epoch {
+			t.Fatal("restored database identity not verified")
+		}
+		staged := filepath.Join(dir, "replacement")
+		socket = filepath.Join(dir, "replacement.sock")
+		_, e = stageControllerRestore(ctx, archive, staged, controllerRestoreBinding{
+			DSN: restoreDSN, Listen: "127.0.0.1:0", Socket: socket, LocalOwners: []uint32{uint32(os.Getuid())},
+		})
+		must(e)
+		configPath = filepath.Join(staged, recovery.CandidateConfigMember)
+		raw, e := os.ReadFile(configPath)
+		must(e)
+		restored, e := decodeControllerRuntimeConfig(raw)
+		must(e)
+		if restored.RemoteAccess != nil || restored.DSN != restoreDSN || restored.Socket != socket {
+			t.Fatal("restored configuration did not retain explicit local selection")
+		}
+		// This fixture explicitly opts in to the new deployment's
+		// existing optional HTTPS listener. The archived configuration
+		// must not automatically activate the old endpoint.
+		var localConfig map[string]any
+		must(json.Unmarshal(raw, &localConfig))
+		localConfig["remote_access"] = remoteAccessConfig{Enabled: true, Listen: "127.0.0.1:0",
+			Cert: filepath.Join(staged, recovery.CertMember), Key: filepath.Join(staged, recovery.KeyMember)}
+		raw, e = json.Marshal(localConfig)
+		must(e)
+		must(os.WriteFile(configPath, raw, 0600))
+	}
 	endpoint, stopController = start()
+	var restoredClient controller.AccessClient
+	cli("access-client", change.ID, nil, &restoredClient)
+	restoredPlan := delegatedStatus()
+	if !reflect.DeepEqual(savedClient, restoredClient) || !reflect.DeepEqual(savedPlan.Plan, restoredPlan.Plan) ||
+		!reflect.DeepEqual(savedPlan.History, restoredPlan.History) {
+		t.Fatal("replacement lost exact delegated authority or pending workflow history")
+	}
+	for _, stale := range []string{revokedToken, rotatedToken} {
+		code, _ := request(stale, "creation_status", map[string]string{"id": delegated.WorkflowID})
+		if code != http.StatusUnauthorized && code != http.StatusForbidden {
+			t.Fatal("obsolete delegated credential accepted by replacement", code)
+		}
+	}
 	stopA, stopB = runAgent(nodes[0], endpoint), runAgent(nodes[1], endpoint)
 	wait(func() bool { return delegatedStatus().Progress.State == "complete" })
 	var delegatedFinal controller.CreationOwnerStatus
@@ -423,6 +526,20 @@ func TestNativeOwnerCreationProcess(t *testing.T) {
 	stopA()
 	stopB()
 	stopController()
+	if restoreTarget != nil {
+		// Only the selected restored writer progressed. The stopped
+		// source's durable history is still the captured frontier.
+		source, e := pgx.Connect(ctx, dsn)
+		must(e)
+		var stages int64
+		e = source.QueryRow(ctx, "SELECT count(*) FROM creation_workflow_stages WHERE workflow_id=$1", delegated.WorkflowID).Scan(&stages)
+		source.Close(ctx)
+		must(e)
+		if stages != savedPlan.History.Revision {
+			t.Fatal("old Controller database progressed during replacement recovery")
+		}
+		t.Log("DELEGATED_CREATION_PRODUCT_RESTORE_PASS actual compact native ZIP backup and restore, staged deployment, selected replacement process and database, same writer/trust, non-default authority generation, revoked/rotated credential rejection, exact original receipt and continuation without duplicate effects")
+	}
 	for _, n := range nodes {
 		if n.adapter.count != 4 {
 			t.Fatal("duplicate or missing native fixture effects", n.id, n.adapter.count)
