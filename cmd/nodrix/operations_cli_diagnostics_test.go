@@ -78,6 +78,8 @@ func TestOpsReadOnlyRankingFailureOutcome(t *testing.T) {
 	socket := filepath.Join(t.TempDir(), "missing.sock")
 	for _, tc := range []struct{ action, outcome string }{
 		{"path-rank", "read_failed"},
+		{"creation-preview", "read_failed"},
+		{"creation-confirm", "submission_unknown"},
 		{"submit", "submission_unknown"},
 	} {
 		t.Run(tc.action, func(t *testing.T) {

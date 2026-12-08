@@ -298,3 +298,11 @@ CREATE TABLE IF NOT EXISTS creation_workflow_plans (
 );
 CREATE INDEX IF NOT EXISTS creation_workflow_plan_operation_refs ON creation_workflow_plans
  USING gin ((selection->'stages') jsonb_path_ops);
+-- Runtime scheduling index only; the immutable plan and Job receipts
+-- remain authoritative. Completed local-owner plans leave this index.
+CREATE INDEX IF NOT EXISTS creation_workflow_owner_pending ON creation_workflow_plans(workflow_id,revision)
+ WHERE selection->>'origin'='local-owner'
+ AND CASE WHEN jsonb_typeof(selection->'stages')='array'
+          AND jsonb_typeof(selection->'base_stage_revision')='number'
+    THEN admitted_through::numeric < (selection->>'base_stage_revision')::numeric+jsonb_array_length(selection->'stages')
+    ELSE false END;

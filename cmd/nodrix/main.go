@@ -329,7 +329,8 @@ func runControllerWithPanel(ctx context.Context, path, panelPath string) error {
 	defer runtime.store.Close()
 	c, t, s := runtime.config, runtime.tls, runtime.store
 	manager := newBackupManager(runtime, path)
-	admin, l, e := localapi.Listen(c.Socket, bound(s.Local(time.Duration(c.RequestTimeout), controller.AlertLocalOperations{Configuration: manager.alertConfiguration, Test: manager.testAlert}), c.RequestBytes), ownerFunc(c.LocalOwners))
+	owner := ownerFunc(c.LocalOwners)
+	admin, l, e := localapi.Listen(c.Socket, bound(s.LocalWithOwnerCreation(time.Duration(c.RequestTimeout), owner, controller.AlertLocalOperations{Configuration: manager.alertConfiguration, Test: manager.testAlert}), c.RequestBytes), owner)
 	if e != nil {
 		return e
 	}
@@ -348,7 +349,7 @@ func runControllerWithPanel(ctx context.Context, path, panelPath string) error {
 	} else if retention != nil {
 		workers = append(workers, func(ctx context.Context) { s.RunTelemetryRetention(ctx, *retention) })
 	}
-	workers = append(workers, manager.run)
+	workers = append(workers, manager.run, func(ctx context.Context) { s.RunOwnerCreationPlans(ctx, owner, time.Duration(c.RequestTimeout)) })
 	var accessDefaultCatalog string
 	if panelPath != "" {
 		panelCtx, cancelPanel := context.WithCancel(ctx)

@@ -1,0 +1,302 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/localapi"
+	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
+)
+
+// Origin is assigned by the existing authenticated Unix owner boundary,
+// never inferred from a generic internal submission or an actor string.
+// It is review provenance, not a credential or an independent grant.
+const creationLocalOwnerOrigin = "local-owner"
+
+type CreationOwnerReview struct {
+	Plan   CreationPlanRecord `json:"plan"`
+	Digest string             `json:"digest"`
+}
+
+func creationOwnerUID(actor string) (uint32, bool) {
+	raw, ok := strings.CutPrefix(actor, "local-uid:")
+	if !ok {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(raw, 10, 32)
+	return uint32(n), err == nil && raw == strconv.FormatUint(n, 10)
+}
+
+func creationOwnerAuthorizer(actor string, owner func(uint32) bool) CreationStageAuthorizer {
+	return func(_ context.Context, stage CreationPlannedStage) error {
+		uid, ok := creationOwnerUID(actor)
+		if !ok || owner == nil || !owner(uid) {
+			return accessDenied()
+		}
+		for _, c := range stage.Commands {
+			if c.Actor != actor {
+				return accessDenied()
+			}
+		}
+		return nil
+	}
+}
+
+// The caller is an authenticated Unix owner, not an API client or a
+// controller process acting solely on stored identity text.
+func localCreationActor(ctx context.Context, owner func(uint32) bool) (string, error) {
+	if uid, ok := localapi.UID(ctx); !ok || owner == nil || !owner(uid) {
+		return "", accessDenied()
+	}
+	return localapi.Actor(ctx), nil
+}
+
+// Prepare a new exact review using the ordinary command preview. Existing
+// Jobs (including a successful child of a failed stage) retain their exact
+// command, not a newly prepared replacement. A planned dependency names an
+// earlier selected command; its fence/writer come from that prepared command.
+// Existing connections require an explicit current retained selection.
+func (s *Store) previewOwnerCreation(ctx context.Context, p CreationPlanSubmission, actor string) (CreationOwnerReview, error) {
+	var out CreationOwnerReview
+	stages := make([]CreationPlannedStage, 0, len(p.Stages))
+	earlier := map[string]protocol.Command{}
+	for _, stage := range p.Stages {
+		v := CreationPlannedStage{ID: stage.ID, Commands: []protocol.Command{}, Dependencies: []InspectSelection{}}
+		for _, c := range stage.Commands {
+			j, err := readJob(ctx, s.db, c.ID)
+			switch {
+			case err == nil:
+				if j.Command.Fingerprint() != c.Fingerprint() || j.Command.Actor != actor {
+					return out, creationConflict("preview_retained_job")
+				}
+				if err = validatePreparedStageJob(j); err != nil {
+					return out, err
+				}
+				c = j.Command
+			case errors.Is(err, pgx.ErrNoRows):
+				if err = checkMissingCreationJob(ctx, s.db, c.ID); err != nil {
+					return out, err
+				}
+				c, err = s.PreviewOperation(ctx, c, actor)
+				if err != nil {
+					return out, err
+				}
+			default:
+				return out, err
+			}
+			v.Commands = append(v.Commands, c)
+		}
+		for _, dep := range stage.Dependencies {
+			if c, ok := earlier[dep.OperationID]; ok {
+				if dep.Source != "central" || dep.Node != c.Node || dep.Resource != c.Resource.Key() ||
+					!c.UpdatesDesiredResource() || c.RemovesResource() ||
+					(dep.Epoch != "" && dep.Epoch != c.Epoch) ||
+					(dep.WriterGeneration != "" && dep.WriterGeneration != c.WriterGeneration) ||
+					(dep.Fence != 0 && dep.Fence != c.Fence) {
+					return out, creationConflict("preview_planned_dependency")
+				}
+				dep.Epoch, dep.WriterGeneration, dep.Fence = c.Epoch, c.WriterGeneration, c.Fence
+			} else {
+				if err := s.validateStageDependency(dep); err != nil {
+					return out, err
+				}
+				if err := checkStageDependency(ctx, s.db, dep); err != nil {
+					return out, err
+				}
+			}
+			v.Dependencies = append(v.Dependencies, dep)
+		}
+		for _, c := range v.Commands {
+			earlier[c.ID] = c
+		}
+		stages = append(stages, v)
+	}
+	p.Stages = stages
+	plan, err := s.prepareCreationPlanOrigin(p, actor, creationLocalOwnerOrigin)
+	if err != nil {
+		return out, err
+	}
+	tx, _, err := beginBrowse(ctx, s)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback(ctx)
+	plans, history, err := s.readCreationPlansFrom(ctx, tx, p.WorkflowID)
+	if err != nil {
+		return out, err
+	}
+	if p.ExpectedPlanRevision != int64(len(plans)) || p.ExpectedStageRevision != history.Revision {
+		return out, creationConflict("plan_revision")
+	}
+	if err = validateCreationCorrection(plan, history); err != nil {
+		return out, err
+	}
+	_, fp, err := plan.encoded()
+	return CreationOwnerReview{Plan: plan, Digest: fp}, err
+}
+
+// Confirmation consumes exactly the reviewed record. The digest detects a
+// changed selection; it is not an authorization token. Re-check current
+// writer, actor and all existing admission checks, without re-previewing.
+func (s *Store) confirmOwnerCreation(ctx context.Context, v CreationOwnerReview, actor string, owner func(uint32) bool) (CreationPlanRecord, error) {
+	plan := v.Plan
+	if plan.Origin != creationLocalOwnerOrigin || plan.Actor != actor || plan.Epoch != s.epoch || plan.WriterGeneration != s.writerGeneration {
+		return CreationPlanRecord{}, creationConflict("review_identity")
+	}
+	raw, _, err := plan.encoded()
+	if err != nil {
+		return CreationPlanRecord{}, err
+	}
+	plan, err = decodeCreationPlan(raw, v.Digest, plan.WorkflowID, plan.Revision)
+	if err != nil {
+		return CreationPlanRecord{}, err
+	}
+	// The actual Unix listener already checked this peer's configured UID.
+	return s.confirmCreationPlan(ctx, plan, creationOwnerAuthorizer(actor, func(uid uint32) bool {
+		actual, ok := localapi.UID(ctx)
+		return ok && actual == uid && owner != nil && owner(uid)
+	}))
+}
+
+// Read-only operator projection. Ready means eligible from receipt history,
+// not that a future transaction will be admitted or traffic is healthy.
+type CreationOwnerStatus struct {
+	CreationPlanView
+	NextAdmission *CreationAdmissionFinding `json:"next_admission,omitempty"`
+}
+
+type CreationAdmissionFinding struct {
+	State string `json:"state"`
+	Class string `json:"class,omitempty"`
+	Stage string `json:"stage,omitempty"`
+}
+
+func (s *Store) readOwnerCreation(ctx context.Context, id string, owner func(uint32) bool) (CreationOwnerStatus, error) {
+	var out CreationOwnerStatus
+	if !protocol.ValidID(id) {
+		return out, creationConflict("plan_selection")
+	}
+	tx, _, err := beginBrowse(ctx, s)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback(ctx)
+	v, err := s.readCreationPlanFrom(ctx, tx, id)
+	if err != nil {
+		return out, err
+	}
+	out.CreationPlanView = v
+	if v.Progress.State != "ready" {
+		return out, nil
+	}
+	if v.Plan.Origin != creationLocalOwnerOrigin {
+		out.NextAdmission = &CreationAdmissionFinding{State: "not_driven"}
+		return out, nil
+	}
+	next := v.Plan.Stages[v.History.Revision-v.Plan.BaseStageRevision]
+	if err := creationOwnerAuthorizer(v.Plan.Actor, owner)(ctx, next); err != nil {
+		d := diagnostic.Describe(err)
+		out.NextAdmission = &CreationAdmissionFinding{State: "blocked", Class: d.Class, Stage: d.Stage}
+		return out, nil
+	}
+	// This is advisory only. Reuse ordinary exact replay, dependency and
+	// native operation preview in the same read-only history snapshot.
+	replay, err := exactStageReplay(ctx, tx, next.Commands)
+	if err == nil && !replay {
+		for _, dep := range next.Dependencies {
+			if err = checkStageDependency(ctx, tx, dep); err != nil {
+				break
+			}
+		}
+	}
+	if err == nil {
+		for _, c := range next.Commands {
+			var retained bool
+			retained, err = exactRetainedJob(ctx, tx, c)
+			if err != nil {
+				break
+			}
+			if retained {
+				continue
+			}
+			var current protocol.Command
+			current, err = s.previewOperationFrom(ctx, tx, c)
+			if err == nil && current.Fingerprint() != c.Fingerprint() {
+				err = creationConflict("reviewed_command_changed")
+			}
+			if err != nil {
+				break
+			}
+		}
+	}
+	if err != nil {
+		d := diagnostic.Describe(err)
+		out.NextAdmission = &CreationAdmissionFinding{State: "blocked", Class: d.Class, Stage: d.Stage}
+		return out, nil
+	}
+	out.NextAdmission = &CreationAdmissionFinding{State: "preview_current"}
+	return out, nil
+}
+
+func (s *Store) registerCreationOwnerOperations(m *http.ServeMux, timeout time.Duration, owner func(uint32) bool) {
+	for _, action := range []string{"preview", "confirm"} {
+		m.HandleFunc("POST /v1/creation-plans/"+action, func(w http.ResponseWriter, r *http.Request) {
+			ctx, cancel := context.WithTimeout(r.Context(), timeout)
+			defer cancel()
+			actor, err := localCreationActor(ctx, owner)
+			if err != nil {
+				s.sendError(w, r, err)
+				return
+			}
+			if action == "preview" {
+				var p CreationPlanSubmission
+				if err = localapi.Decode(r, &p); err != nil {
+					s.invalid(w, r, "creation.preview.decode", err, "invalid creation plan")
+					return
+				}
+				v, err := s.previewOwnerCreation(ctx, p, actor)
+				if err != nil {
+					s.sendError(w, r, err, identityAttrs("", "", p.WorkflowID)...)
+					return
+				}
+				localapi.JSON(w, http.StatusOK, v)
+				return
+			}
+			var p CreationOwnerReview
+			if err = localapi.Decode(r, &p); err != nil {
+				s.invalid(w, r, "creation.confirm.decode", err, "invalid reviewed creation plan")
+				return
+			}
+			v, err := s.confirmOwnerCreation(ctx, p, actor, owner)
+			if err != nil {
+				s.sendError(w, r, err, identityAttrs("", "", p.Plan.WorkflowID)...)
+				return
+			}
+			localapi.JSON(w, http.StatusAccepted, v)
+		})
+	}
+	m.HandleFunc("GET /v1/creation-plans/{id}", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		if _, err := localCreationActor(ctx, owner); err != nil {
+			s.sendError(w, r, err)
+			return
+		}
+		v, err := s.readOwnerCreation(ctx, r.PathValue("id"), owner)
+		if errors.Is(err, pgx.ErrNoRows) {
+			s.failure(w, r, http.StatusNotFound, err, errors.New("unknown creation plan"))
+			return
+		}
+		if err != nil {
+			s.sendError(w, r, err, identityAttrs("", "", r.PathValue("id"))...)
+			return
+		}
+		localapi.JSON(w, http.StatusOK, v)
+	})
+}

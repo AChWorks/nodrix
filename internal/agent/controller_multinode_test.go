@@ -151,6 +151,9 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 	t.Run("reviewed_creation_plan", func(t *testing.T) {
 		testCreationPlanMTLS(t, ctx, s, newNode("reviewed-plan-a", "192.0.2.197", 153, true), newNode("reviewed-plan-b", "192.0.2.198", 154, true))
 	})
+	t.Run("owner_creation_runtime", func(t *testing.T) {
+		testOwnerCreationRuntimeMTLS(t, ctx, s, newNode("owner-runtime-a", "192.0.2.199", 155, true), newNode("owner-runtime-b", "192.0.2.200", 156, true))
+	})
 	a := newNode("fault-node-a", "192.0.2.11", 4, true)
 	b := newNode("fault-node-b", "192.0.2.12", 5, true)
 	enqueue := func(c protocol.Command) {

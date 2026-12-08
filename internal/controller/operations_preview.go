@@ -36,9 +36,15 @@ func (s *Store) PreviewOperation(ctx context.Context, c protocol.Command, actor 
 		return c, err
 	}
 	defer tx.Rollback(ctx)
+	return s.previewOperationFrom(ctx, tx, c)
+}
+
+// A normalized, validated command can be checked inside an existing
+// read-only snapshot without opening a second transaction.
+func (s *Store) previewOperationFrom(ctx context.Context, tx pgx.Tx, c protocol.Command) (protocol.Command, error) {
 	var enrolled, revoked bool
 	var writer string
-	err = tx.QueryRow(ctx, "SELECT enrolled AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$2),revoked,writer_generation FROM nodes WHERE id=$1", c.Node, s.writerGeneration).Scan(&enrolled, &revoked, &writer)
+	err := tx.QueryRow(ctx, "SELECT enrolled AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$2),revoked,writer_generation FROM nodes WHERE id=$1", c.Node, s.writerGeneration).Scan(&enrolled, &revoked, &writer)
 	if err != nil {
 		return c, diagnostic.Wrap("preview.node", err)
 	}

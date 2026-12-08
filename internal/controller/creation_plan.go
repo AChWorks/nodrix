@@ -21,10 +21,10 @@ type CreationPlannedStage struct {
 }
 
 type CreationPlanSubmission struct {
-	WorkflowID            string
-	ExpectedPlanRevision  int64
-	ExpectedStageRevision int64
-	Stages                []CreationPlannedStage
+	WorkflowID            string                 `json:"workflow_id"`
+	ExpectedPlanRevision  int64                  `json:"expected_plan_revision"`
+	ExpectedStageRevision int64                  `json:"expected_stage_revision"`
+	Stages                []CreationPlannedStage `json:"stages"`
 }
 
 // The reviewed intent is retained in the same private Controller database
@@ -37,6 +37,7 @@ type CreationPlanRecord struct {
 	Epoch             string                 `json:"epoch"`
 	WriterGeneration  string                 `json:"writer_generation"`
 	Actor             string                 `json:"actor"`
+	Origin            string                 `json:"origin,omitempty"`
 	Stages            []CreationPlannedStage `json:"stages"`
 }
 
@@ -62,12 +63,16 @@ type CreationPlanView struct {
 }
 
 func (s *Store) prepareCreationPlan(p CreationPlanSubmission, actor string) (CreationPlanRecord, error) {
+	return s.prepareCreationPlanOrigin(p, actor, "")
+}
+
+func (s *Store) prepareCreationPlanOrigin(p CreationPlanSubmission, actor, origin string) (CreationPlanRecord, error) {
 	var r CreationPlanRecord
 	if !protocol.ValidID(p.WorkflowID) || p.ExpectedPlanRevision < 0 || p.ExpectedStageRevision < 0 || len(p.Stages) == 0 || actor == "" {
 		return r, diagnostic.Known("creation.plan.selection", "validation", errors.New("select exact workflow revision and reviewed stages"))
 	}
 	r = CreationPlanRecord{WorkflowID: p.WorkflowID, Revision: p.ExpectedPlanRevision + 1, BaseStageRevision: p.ExpectedStageRevision,
-		Epoch: s.epoch, WriterGeneration: s.writerGeneration, Actor: actor, Stages: []CreationPlannedStage{}}
+		Epoch: s.epoch, WriterGeneration: s.writerGeneration, Actor: actor, Origin: origin, Stages: []CreationPlannedStage{}}
 	if r.Revision <= 0 {
 		return r, creationConflict("plan_revision")
 	}
@@ -113,14 +118,15 @@ func decodeCreationPlan(raw []byte, fp, id string, revision int64) (CreationPlan
 	}
 	_, actual, err := r.encoded()
 	if err != nil || actual != fp || r.WorkflowID != id || r.Revision != revision || revision <= 0 ||
-		!protocol.ValidID(r.Epoch) || !protocol.ValidWriterGeneration(r.WriterGeneration) {
+		!protocol.ValidID(r.Epoch) || !protocol.ValidWriterGeneration(r.WriterGeneration) ||
+		r.Origin != "" && r.Origin != creationLocalOwnerOrigin {
 		return r, creationPlanIntegrity()
 	}
 	// Validate against the recorded writer, not the current writer. Old
 	// reviews remain readable and must never be silently rebound.
 	historical := Store{epoch: r.Epoch, writerGeneration: r.WriterGeneration}
-	canonical, err := historical.prepareCreationPlan(CreationPlanSubmission{WorkflowID: id, ExpectedPlanRevision: revision - 1,
-		ExpectedStageRevision: r.BaseStageRevision, Stages: r.Stages}, r.Actor)
+	canonical, err := historical.prepareCreationPlanOrigin(CreationPlanSubmission{WorkflowID: id, ExpectedPlanRevision: revision - 1,
+		ExpectedStageRevision: r.BaseStageRevision, Stages: r.Stages}, r.Actor, r.Origin)
 	if err != nil {
 		return r, creationPlanIntegrity()
 	}
@@ -315,11 +321,16 @@ func authorizeCreationStage(ctx context.Context, authorize CreationStageAuthoriz
 // consumer observes the selected predecessors settled and authorizes the
 // next admission. Replaying a confirmation never queues a second effect.
 func (s *Store) ConfirmCreationPlan(ctx context.Context, p CreationPlanSubmission, actor string, authorize CreationStageAuthorizer) (CreationPlanRecord, error) {
-	var empty CreationPlanRecord
 	plan, err := s.prepareCreationPlan(p, actor)
 	if err != nil {
-		return empty, err
+		return CreationPlanRecord{}, err
 	}
+	return s.confirmCreationPlan(ctx, plan, authorize)
+}
+
+func (s *Store) confirmCreationPlan(ctx context.Context, plan CreationPlanRecord, authorize CreationStageAuthorizer) (CreationPlanRecord, error) {
+	var empty CreationPlanRecord
+	var err error
 	for _, stage := range plan.Stages {
 		if err = authorizeCreationStage(ctx, authorize, stage); err != nil {
 			return empty, err
@@ -334,10 +345,10 @@ func (s *Store) ConfirmCreationPlan(ctx context.Context, p CreationPlanSubmissio
 		return empty, err
 	}
 	defer tx.Rollback(ctx)
-	if err = lockCreationWorkflow(ctx, tx, p.WorkflowID); err != nil {
+	if err = lockCreationWorkflow(ctx, tx, plan.WorkflowID); err != nil {
 		return empty, err
 	}
-	plans, history, err := s.readCreationPlansFrom(ctx, tx, p.WorkflowID)
+	plans, history, err := s.readCreationPlansFrom(ctx, tx, plan.WorkflowID)
 	if err != nil {
 		return empty, err
 	}
@@ -352,7 +363,7 @@ func (s *Store) ConfirmCreationPlan(ctx context.Context, p CreationPlanSubmissio
 		}
 		return old, nil
 	}
-	if p.ExpectedPlanRevision != int64(len(plans)) || p.ExpectedStageRevision != history.Revision {
+	if plan.Revision != int64(len(plans))+1 || plan.BaseStageRevision != history.Revision {
 		return empty, creationConflict("plan_revision")
 	}
 	if err = validateCreationCorrection(plan, history); err != nil {
@@ -407,6 +418,11 @@ func (s *Store) ReadCreationPlan(ctx context.Context, id string) (CreationPlanVi
 		return out, err
 	}
 	defer tx.Rollback(ctx)
+	return s.readCreationPlanFrom(ctx, tx, id)
+}
+
+func (s *Store) readCreationPlanFrom(ctx context.Context, tx pgx.Tx, id string) (CreationPlanView, error) {
+	var out CreationPlanView
 	plans, history, err := s.readCreationPlansFrom(ctx, tx, id)
 	if err != nil {
 		return out, err
@@ -425,6 +441,10 @@ func (s *Store) ReadCreationPlan(ctx context.Context, id string) (CreationPlanVi
 // restart or repeated receipt observation cannot advance twice. Waiting,
 // partial, uncertain and historical states produce no native effects.
 func (s *Store) AdvanceCreationPlan(ctx context.Context, id, actor string, authorize CreationStageAuthorizer) (CreationPlanProgress, error) {
+	return s.advanceCreationPlan(ctx, id, actor, 0, "", authorize)
+}
+
+func (s *Store) advanceCreationPlan(ctx context.Context, id, actor string, revision int64, origin string, authorize CreationStageAuthorizer) (CreationPlanProgress, error) {
 	var out CreationPlanProgress
 	if !protocol.ValidID(id) {
 		return out, creationConflict("plan_selection")
@@ -437,8 +457,21 @@ func (s *Store) AdvanceCreationPlan(ctx context.Context, id, actor string, autho
 		return out, err
 	}
 	defer tx.Rollback(ctx)
-	if err = lockCreationWorkflow(ctx, tx, id); err != nil {
-		return out, err
+	if revision == 0 {
+		if err = lockCreationWorkflow(ctx, tx, id); err != nil {
+			return out, err
+		}
+	} else {
+		// Background discovery must not wait behind a concurrent review
+		// or another driver. The next scan re-observes the exact plan.
+		var locked bool
+		if err = tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))", "nodrix:creation-workflow:"+id).Scan(&locked); err != nil {
+			return out, err
+		}
+		if !locked {
+			out.WorkflowID, out.State = id, "busy"
+			return out, nil
+		}
 	}
 	plans, history, err := s.readCreationPlansFrom(ctx, tx, id)
 	if err != nil {
@@ -448,6 +481,12 @@ func (s *Store) AdvanceCreationPlan(ctx context.Context, id, actor string, autho
 		return out, pgx.ErrNoRows
 	}
 	plan := plans[len(plans)-1].CreationPlanRecord
+	if revision != 0 && (plan.Revision != revision || plan.Origin != origin) {
+		// The candidate was superseded during discovery. Never advance a
+		// replacement review using the previous selection.
+		out.WorkflowID, out.State = id, "superseded"
+		return out, nil
+	}
 	if plan.Actor != actor {
 		return out, accessDenied()
 	}
