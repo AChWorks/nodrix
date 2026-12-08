@@ -1775,10 +1775,19 @@ Do not regenerate tunnel credentials merely to retry delivery.
 
 Use the corresponding existing local WireGuard, IPsec or carrier native
 preview/import/resume and managed adoption procedures for the received
-file. Manual/offline and independent native paths remain available. The
-integrated reviewed native creator/import/adoption workflow, delegated
-API/MCP and Web/TUI pairing controls, protected local recovery automation,
-and installed bilateral native acceptance remain subsequent qualification.
+file. Manual/offline and independent native paths remain available.
+The internal received-material boundary selects the exact retained
+receipt (including recipient, epoch, writer and envelope fingerprint)
+and verifies the private original before returning a byte snapshot.
+The native import adapter reuses the manual provider paths and binds
+the reviewed preview to that snapshot, not a later path lookup.
+It distinguishes a verified Quick Link public resource from a carrier
+invocation receipt; neither grants Journal ownership. Historical local
+status remains inspectable after writer change. These internal building
+blocks are not a new remote mutation endpoint. The integrated reviewed
+native creator/import/adoption workflow, delegated API/MCP and Web/TUI
+pairing controls, protected local recovery automation and complete
+installed bilateral native acceptance remain subsequent qualification.
 
 ### Protected operator-local WireGuard pairing and adoption
 

@@ -171,6 +171,58 @@ func (j *Journal) readHandoffSource(id string) (out localHandoffSource, err erro
 	return
 }
 
+// Read retained metadata independently of current writer so historical
+// local status remains inspectable. Effect admission additionally binds
+// the exact expected receipt and current writer below.
+func (j *Journal) readHandoffReceipt(id string) (out localHandoffReceipt, err error) {
+	if !protocol.ValidID(id) {
+		return out, errors.New("invalid transfer identity")
+	}
+	err = handoffReadJSON(filepath.Join(j.receivedDir(id), "receipt.json"), &out)
+	if err == nil {
+		r := out.Receipt
+		if r.Validate() != nil || r.Binding.Intent.ID != id || r.Binding.Intent.Recipient != j.node || r.Binding.Intent.Epoch != j.epoch || !protocol.ValidDigest(out.Digest) {
+			return localHandoffReceipt{}, errors.New("invalid received handoff identity")
+		}
+	}
+	return
+}
+
+var errHandoffOriginalChanged = errors.New("retained received handoff changed")
+
+func (j *Journal) readReceivedOriginal(record localHandoffReceipt) ([]byte, error) {
+	data, err := readHandoffPrivate(filepath.Join(j.receivedDir(record.Receipt.Binding.Intent.ID), "offer"))
+	if err != nil {
+		return nil, err
+	}
+	if protocol.Digest(data) != record.Digest {
+		clear(data)
+		return nil, errHandoffOriginalChanged
+	}
+	return data, nil
+}
+
+// receivedHandoffOriginal returns the exact private byte snapshot for a
+// reviewed receipt, never a path to reopen later. Callers own its lifetime
+// and must clear it. This is a material binding, not native effect admission.
+func (j *Journal) receivedHandoffOriginal(ctx context.Context, expected protocol.HandoffReceipt) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	i := expected.Binding.Intent
+	if expected.Validate() != nil || i.Recipient != j.node || i.Epoch != j.epoch || i.WriterGeneration != j.writerGeneration {
+		return nil, errors.New("received handoff does not match current recipient authority")
+	}
+	record, err := j.readHandoffReceipt(i.ID)
+	if err != nil {
+		return nil, err
+	}
+	if record.Receipt != expected {
+		return nil, errors.New("received handoff differs from expected receipt")
+	}
+	return j.readReceivedOriginal(record)
+}
+
 // The local operator selects an existing original native file once.
 // Persist only its exact local reference and digest, not a duplicate
 // plaintext. Re-read/validate the same bytes before sealing; changing
@@ -300,20 +352,16 @@ func (j *Journal) openHandoff(ctx context.Context, t protocol.HandoffTask, key *
 		return receipt, err
 	}
 	dir := j.receivedDir(t.Intent.ID)
-	var existing localHandoffReceipt
-	err = handoffReadJSON(filepath.Join(dir, "receipt.json"), &existing)
+	existing, err := j.readHandoffReceipt(t.Intent.ID)
 	if err == nil {
 		if existing != record {
 			return receipt, errors.New("retained received handoff differs")
 		}
-		original, err := readHandoffPrivate(filepath.Join(dir, "offer"))
+		original, err := j.readReceivedOriginal(existing)
 		if err != nil {
 			return receipt, err
 		}
-		defer clear(original)
-		if protocol.Digest(original) != record.Digest {
-			return receipt, errors.New("retained received handoff changed")
-		}
+		clear(original)
 		// Re-establish parent durability if publication ACK was lost.
 		parent, err := os.Open(filepath.Dir(dir))
 		if err != nil {
@@ -343,27 +391,22 @@ func (j *Journal) localHandoff(ctx context.Context, id string, authorize func(pr
 	if err := ctx.Err(); err != nil {
 		return LocalHandoffStatus{}, err
 	}
-	var received localHandoffReceipt
 	dir := j.receivedDir(id)
-	err := handoffReadJSON(filepath.Join(dir, "receipt.json"), &received)
+	received, err := j.readHandoffReceipt(id)
 	if err == nil {
 		r := received.Receipt
-		if r.Validate() != nil || r.Binding.Intent.ID != id || r.Binding.Intent.Recipient != j.node || r.Binding.Intent.Epoch != j.epoch || !protocol.ValidDigest(received.Digest) {
-			return LocalHandoffStatus{}, errors.New("invalid received handoff identity")
-		}
 		if authorize != nil {
 			if err = authorize(r.Binding.Intent.HandoffSelection); err != nil {
 				return LocalHandoffStatus{}, err
 			}
 		}
-		data, err := readHandoffPrivate(filepath.Join(dir, "offer"))
-		if err != nil {
-			return LocalHandoffStatus{}, err
-		}
+		data, err := j.readReceivedOriginal(received)
 		defer clear(data)
 		state := "received"
-		if protocol.Digest(data) != received.Digest {
+		if errors.Is(err, errHandoffOriginalChanged) {
 			state = "received_file_changed"
+		} else if err != nil {
+			return LocalHandoffStatus{}, err
 		}
 		return LocalHandoffStatus{Selection: r.Binding.Intent.HandoffSelection, State: state, Path: filepath.Join(dir, "offer"), Receipt: &r}, nil
 	}

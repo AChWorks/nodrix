@@ -243,14 +243,14 @@ func pairingNativeFailure(raw []byte, cause error) error {
 	return diagnostic.WithDetail("stl.pairing.native", "unknown", "native protected operation not confirmed; inspect saved intent and preserve the original handoff", cause)
 }
 
-func (s STL) previewQuickFile(ctx context.Context, f *os.File) ([]byte, error) {
+func (s STL) previewQuickFile(ctx context.Context, f io.ReadSeeker) ([]byte, error) {
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return nil, err
 	}
 	return s.pairingCall(ctx, f, "link", "preview", "--stdin")
 }
 
-func (s STL) previewWireGuardFile(ctx context.Context, f *os.File) (WireGuardPreview, error) {
+func (s STL) previewWireGuardFile(ctx context.Context, f io.ReadSeeker) (WireGuardPreview, error) {
 	raw, err := s.previewQuickFile(ctx, f)
 	if err != nil {
 		return WireGuardPreview{}, err
@@ -336,15 +336,25 @@ func (s STL) CreateWireGuard(ctx context.Context, c WireGuardCreate, path string
 		return protocol.Resource{}, err
 	}
 	expected := invertWireGuardPreview(preview.Resource)
-	l, w := expected.Link, expected.Link.WireGuard
-	if expected.Instance != c.LinkID || preview.PairingSchema != wantPairing || l.UnderlayLocal != c.UnderlayLocal || l.UnderlayPeer != c.UnderlayPeer ||
-		l.Local != c.Local || l.Peer != c.Peer || w.ListenPort != c.ListenPort || w.PeerPort != c.PeerPort ||
-		w.LocalKeepalive != c.LocalKeepalive || w.PeerKeepalive != c.PeerKeepalive ||
-		!equalWireGuardPrefixes(w.LocalRoutedPrefixes, c.LocalRoutedPrefixes) || !equalWireGuardPrefixes(w.PeerRoutedPrefixes, c.PeerRoutedPrefixes) {
+	if preview.PairingSchema != wantPairing || !c.matchesPublicResource(expected) {
 		return protocol.Resource{}, errors.New("protected creator handoff public intent differs; preserve for reconciliation")
 	}
 	expected.Link.WireGuard.ProviderIncarnation = r.ProviderIdentity.Incarnation
 	return s.verifyPairedResource(ctx, expected)
+}
+
+// Compare the selected endpoint's reviewed public inputs with the
+// provider-generated public projection; keys and native incarnation are
+// readback, never fabricated creator inputs.
+func (c WireGuardCreate) matchesPublicResource(v protocol.Resource) bool {
+	if v.Instance != c.LinkID || v.Link == nil || v.Link.WireGuard == nil || v.Link.Backend != protocol.STLModeWireGuard {
+		return false
+	}
+	l, w := v.Link, v.Link.WireGuard
+	return l.UnderlayLocal == c.UnderlayLocal && l.UnderlayPeer == c.UnderlayPeer &&
+		l.Local == c.Local && l.Peer == c.Peer && w.ListenPort == c.ListenPort && w.PeerPort == c.PeerPort &&
+		w.LocalKeepalive == c.LocalKeepalive && w.PeerKeepalive == c.PeerKeepalive &&
+		equalWireGuardPrefixes(w.LocalRoutedPrefixes, c.LocalRoutedPrefixes) && equalWireGuardPrefixes(w.PeerRoutedPrefixes, c.PeerRoutedPrefixes)
 }
 
 func (s STL) verifyPairedResource(ctx context.Context, expected protocol.Resource) (protocol.Resource, error) {
@@ -363,15 +373,19 @@ func (s STL) verifyPairedResource(ctx context.Context, expected protocol.Resourc
 // local preview and exact confirmation. A newly opened, changed file
 // never silently replaces the reviewed selection.
 func (s STL) applyWireGuardHandoff(ctx context.Context, path string, review WireGuardPreview, sender bool) (protocol.Resource, error) {
-	if !protocol.ValidDigest(review.Confirmation) || review.Resource.Validate() != nil || review.Resource.Link == nil ||
-		review.Resource.Link.Backend != protocol.STLModeWireGuard {
-		return protocol.Resource{}, errors.New("select exact reviewed protected WireGuard handoff")
-	}
 	f, err := openSTLHandoff(path)
 	if err != nil {
 		return protocol.Resource{}, err
 	}
 	defer f.Close()
+	return s.applyWireGuardHandoffReader(ctx, f, review, sender)
+}
+
+func (s STL) applyWireGuardHandoffReader(ctx context.Context, f io.ReadSeeker, review WireGuardPreview, sender bool) (protocol.Resource, error) {
+	if !protocol.ValidDigest(review.Confirmation) || review.Resource.Validate() != nil || review.Resource.Link == nil ||
+		review.Resource.Link.Backend != protocol.STLModeWireGuard {
+		return protocol.Resource{}, errors.New("select exact reviewed protected WireGuard handoff")
+	}
 	current, err := s.previewWireGuardFile(ctx, f)
 	if err != nil {
 		return protocol.Resource{}, err

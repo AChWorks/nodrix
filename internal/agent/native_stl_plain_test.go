@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -48,7 +49,7 @@ func TestNativeSTLPlainLab(t *testing.T) {
 		WGCreate       *engine.WireGuardCreate `json:",omitempty"`
 	}
 	raw, e := os.ReadFile(filepath.Join(dir, "fixture.json"))
-	if e != nil || json.Unmarshal(raw, &cfg) != nil || !protocol.ValidDigest(cfg.Digest) || (phase != "wg-create" && phase != "wg-import" && (cfg.Link.Validate() != nil || cfg.Link.Link == nil)) {
+	if e != nil || json.Unmarshal(raw, &cfg) != nil || !protocol.ValidDigest(cfg.Digest) || (phase != "wg-create" && phase != "wg-import" && phase != "wg-handoff-key" && phase != "wg-handoff-import" && (cfg.Link.Validate() != nil || cfg.Link.Link == nil)) {
 		t.Fatal("invalid fixture", e)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
@@ -63,6 +64,114 @@ func TestNativeSTLPlainLab(t *testing.T) {
 		if err = os.WriteFile(filepath.Join(dir, "fixture.json"), raw, 0600); err != nil {
 			t.Fatal(err)
 		}
+	}
+	node := "plain-fixture"
+	protected := os.Getenv("NODRIX_TEST_STL_PROTECTED_DELIVERY") == "1"
+	if protected {
+		node += "-" + filepath.Base(dir)
+	}
+	if strings.HasPrefix(phase, "wg-handoff-") {
+		if !protected {
+			t.Fatal("select the isolated protected delivery fixture")
+		}
+		j, err := Open(ctx, filepath.Join(dir, "journal.db"), node, "r1", engine.Registry{"stl": stl})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if j != nil {
+				j.Close()
+			}
+		}()
+		must := func(err error) {
+			t.Helper()
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		keyFile := filepath.Join(dir, "recipient.pub")
+		envelopeFile := filepath.Join(dir, "handoff.envelope")
+		switch phase {
+		case "wg-handoff-key":
+			key, err := j.handoffKey(ctx)
+			must(err)
+			must(os.WriteFile(keyFile, key.PublicKey().Bytes(), 0600))
+		case "wg-handoff-seal":
+			selection := protocol.HandoffSelection{ID: "native-fixture-transfer", Sender: "plain-fixture-a", Recipient: "plain-fixture-b", Mode: "wireguard", LinkID: cfg.Link.Instance}
+			_, err := j.StageHandoffSource(ctx, HandoffSourceSelection{selection, filepath.Join(dir, "private.handoff")})
+			must(err)
+			pub, err := os.ReadFile(keyFile)
+			must(err)
+			task := protocol.HandoffTask{Intent: protocol.HandoffIntent{HandoffSelection: selection, Epoch: "r1", Actor: "fixture"}, RecipientKey: pub}
+			envelope, err := j.sealHandoff(ctx, task)
+			must(err)
+			encoded, err := json.Marshal(envelope)
+			must(err)
+			must(os.WriteFile(envelopeFile, encoded, 0600))
+		case "wg-handoff-import":
+			if cfg.WGCreate == nil {
+				t.Fatal("missing independently selected recipient inputs")
+			}
+			key, err := j.handoffKey(ctx)
+			must(err)
+			encoded, err := os.ReadFile(envelopeFile)
+			must(err)
+			var envelope protocol.HandoffEnvelope
+			must(json.Unmarshal(encoded, &envelope))
+			intent := envelope.Binding.Intent
+			if intent.HandoffSelection != (protocol.HandoffSelection{ID: "native-fixture-transfer", Sender: "plain-fixture-a", Recipient: node, Mode: "wireguard", LinkID: cfg.WGCreate.LinkID}) {
+				t.Fatal("wrong fixture selection")
+			}
+			task := protocol.HandoffTask{Intent: intent, RecipientKey: key.PublicKey().Bytes(), Envelope: &envelope}
+			receipt, err := j.openHandoff(ctx, task, key)
+			must(err)
+			// Simulate a lost receive ACK and process restart. Reopen the
+			// original Journal and key; deliver the same sealed envelope.
+			j.Close()
+			j, err = Open(ctx, filepath.Join(dir, "journal.db"), node, "r1", engine.Registry{"stl": stl})
+			must(err)
+			key, err = j.handoffKey(ctx)
+			must(err)
+			again, err := j.openHandoff(ctx, task, key)
+			must(err)
+			if receipt != again {
+				t.Fatal("received receipt changed on restart")
+			}
+			original, err := j.receivedHandoffOriginal(ctx, receipt)
+			must(err)
+			defer clear(original)
+			review, err := stl.PreviewProtectedHandoff(ctx, intent.Mode, intent.LinkID, original)
+			must(err)
+			if !review.MatchesWireGuardRecipient(*cfg.WGCreate) {
+				t.Fatal("received native preview differs from independently reviewed endpoint")
+			}
+			wrong := bytes.Clone(original)
+			wrong[len(wrong)-1] ^= 1
+			if _, err := stl.ImportProtectedHandoff(ctx, review, wrong, engine.STLCarrierLocalOptions{}); err == nil {
+				t.Fatal("changed bytes reached native import")
+			}
+			clear(wrong)
+			result, err := stl.ImportProtectedHandoff(ctx, review, original, engine.STLCarrierLocalOptions{})
+			must(err)
+			if result.Resource == nil || result.Carrier != nil || result.Resource.Validate() != nil {
+				t.Fatal("missing exact native recipient resource")
+			}
+			// Native effect response loss is not new creation. Replay the
+			// original import and require the same provider incarnation.
+			replay, err := stl.ImportProtectedHandoff(ctx, review, original, engine.STLCarrierLocalOptions{})
+			must(err)
+			if !reflect.DeepEqual(result, replay) {
+				t.Fatal("original import replay changed resource identity")
+			}
+			cfg.Link = *result.Resource
+			cfg.WGCreate = nil
+			save()
+			t.Log("NATIVE_PROTECTED_RECEIVE_IMPORT_REPLAY_PASS")
+		default:
+			t.Fatal("unknown protected delivery fixture phase")
+		}
+		t.Log("NATIVE_PROTECTED_DELIVERY_PASS", phase)
+		return
 	}
 	if phase == "wg-create" || phase == "wg-import" {
 		if cfg.WGCreate == nil {
@@ -95,13 +204,13 @@ func TestNativeSTLPlainLab(t *testing.T) {
 		t.Log("STL_TUNING_WG_PROTECTED_PAIR_PASS", phase)
 		return
 	}
-	j, e := Open(ctx, filepath.Join(dir, "journal.db"), "plain-fixture", "r1", engine.Registry{"stl": stl})
+	j, e := Open(ctx, filepath.Join(dir, "journal.db"), node, "r1", engine.Registry{"stl": stl})
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer j.Close()
 	c := func(id, action string) protocol.Command {
-		x := protocol.Command{ID: id, Node: "plain-fixture", Epoch: "r1", Actor: "fixture", Action: action, Resource: cfg.Link}
+		x := protocol.Command{ID: id, Node: node, Epoch: "r1", Actor: "fixture", Action: action, Resource: cfg.Link}
 		x.Version = x.WireVersion()
 		return x
 	}

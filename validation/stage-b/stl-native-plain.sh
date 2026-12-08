@@ -18,7 +18,7 @@ umask 077
 fail=0
 n=0
 modes=(gre gre-fou gre-gue ipip ipip-fou ipip-gue l2tpv3)
-if [[ ${NODRIX_TEST_STL_TUNING:-} == 1 || ${NODRIX_TEST_STL_WG_RETIRE:-} == 1 ]]; then modes+=(wireguard); fi
+if [[ ${NODRIX_TEST_STL_TUNING:-} == 1 || ${NODRIX_TEST_STL_WG_RETIRE:-} == 1 || ${NODRIX_TEST_STL_PROTECTED_DELIVERY:-} == 1 ]]; then modes+=(wireguard); fi
 selected=${NODRIX_TEST_STL_PLAIN_MODE:-gre-fou}
 if [[ ${NODRIX_TEST_STL_FULL_MATRIX:-} == 1 ]]; then selected=; fi
 matched=0
@@ -78,7 +78,20 @@ PY
     }
     create_pair() {
         if [[ $mode == wireguard ]]; then
-            phase a wg-create && install -m 0600 "$work/a/private.handoff" "$work/b/private.handoff" && phase b wg-import && phase a adopt && phase b adopt
+            if [[ ${NODRIX_TEST_STL_PROTECTED_DELIVERY:-} == 1 ]]; then
+                # Only public key and sealed envelope cross the endpoint
+                # boundary; no plaintext native offer copy.
+                phase a wg-create &&
+                    phase b wg-handoff-key &&
+                    install -m 0600 "$work/b/recipient.pub" "$work/a/recipient.pub" &&
+                    phase a wg-handoff-seal &&
+                    install -m 0600 "$work/a/handoff.envelope" "$work/b/handoff.envelope" &&
+                    phase b wg-handoff-import &&
+                    test ! -e "$work/b/private.handoff" &&
+                    phase a adopt && phase b adopt
+            else
+                phase a wg-create && install -m 0600 "$work/a/private.handoff" "$work/b/private.handoff" && phase b wg-import && phase a adopt && phase b adopt
+            fi
         else
             phase a ensure && phase b ensure
         fi

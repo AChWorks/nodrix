@@ -1786,9 +1786,27 @@ recorded in Issue #69, not inferred from compilation or prepare success.
 
 ### Protected native handoff delivery
 
-Run `go test -race ./internal/agent ./internal/engine ./internal/controller -run 'TestProtectedHandoff|TestHandoffRemoteDecodeDiagnostics' -count=1` for exact five-family native preview dispatch using public projection fixtures, HPKE context/key binding, byte-preserving private publication, replay/restart, changed-file reconciliation, foreign identity/tamper rejection and safe malformed/over-envelope diagnostics. The existing native provider executable verification is unchanged.
+Run `go test -race ./internal/agent ./internal/engine ./internal/controller -run 'TestProtectedHandoff|TestHandoffRemoteDecodeDiagnostics' -count=1` for exact five-family native preview/import dispatch using public projection fixtures, HPKE context/key binding, byte-preserving private publication, replay/restart, receipt-bound private snapshot after restart, changed-file reconciliation, foreign receipt/current writer/tamper rejection and safe malformed/over-envelope diagnostics. The existing native provider executable verification is unchanged.
 
-The opt-in PostgreSQL integration subtest `TestControllerAgentPostgresTLS/protected_handoff` uses the same disposable test database contract (`NODRIX_TEST_PG_DSN`) and real owner Unix socket, authenticated Agent channels, PostgreSQL and local Journal files. It exercises asynchronous transfer with an offline source selection, recipient key publication, lost publish and receipt acknowledgments, exact durable local bytes and receipt, restart/key continuity, foreign Agent denial, replaced-key recovery, cancel before/after publication and an exact late receipt. Run it with `go test -race -v ./internal/agent -run '^TestControllerAgentPostgresTLS$/^protected_handoff$' -count=1` against an invocation-owned database. Check the terminal `PROTECTED_HANDOFF_PG_MTLS_PASS` marker. Native preview in this integration is synthetic; no real native tunnel creation, import, service activation, or traffic is inferred. Qualification of the selected installed provider, complete pairing orchestration and private local recovery remain separate.
+The opt-in PostgreSQL integration subtest `TestControllerAgentPostgresTLS/protected_handoff` uses the same disposable test database contract (`NODRIX_TEST_PG_DSN`) and real owner Unix socket, authenticated Agent channels, PostgreSQL and local Journal files. It exercises asynchronous transfer with an offline source selection, recipient key publication, lost publish and receipt acknowledgments, exact durable local bytes and receipt, restart/key continuity, foreign Agent denial, replaced-key recovery, cancel before/after publication and an exact late receipt. Run it with `go test -race -v ./internal/agent -run '^TestControllerAgentPostgresTLS$/^protected_handoff$' -count=1` against an invocation-owned database. Check the terminal `PROTECTED_HANDOFF_PG_MTLS_PASS` marker. Native preview in this integration is synthetic; no real native tunnel creation, import, service activation, or traffic is inferred. Complete pairing orchestration and private local recovery remain separate.
+
+For the actual native WireGuard composition, select the existing isolated
+dedicated-guest fixture with
+`NODRIX_TEST_STL_PROTECTED_DELIVERY=1 NODRIX_TEST_STL_PLAIN_MODE=wireguard bash validation/stage-b/stl-native-plain.sh VERIFIED_STL SHA256 EXACT_AGENT_TEST_BINARY`.
+The selected released provider creates the original offer on the sender.
+Only the recipient public key and HPKE envelope cross the fixture's
+endpoint boundary. The recipient restarts its Journal/key, reopens the
+same delivery, selects the exact durable receipt, checks the native
+public endpoint preview, rejects changed bytes, imports the original,
+and explicitly replays the original native import without rekeying.
+Both sides use existing lifecycle-aware Journal adoption and readback,
+repair/stop/start, bilateral private traffic smoke checks and exact
+fixture removal. Observe `NATIVE_PROTECTED_RECEIVE_IMPORT_REPLAY_PASS`
+and `STL_PLAIN_TWO_PEER_PASS wireguard`; neither is evidence of the
+automatic Controller stage driver, actual production/field operation
+or other protected native families. The existing isolated network and
+provider State mounts keep the live installed baseline outside the test.
+
 
 ### Private SSH bootstrap and saved credentials
 

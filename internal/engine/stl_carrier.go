@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
 	"path/filepath"
 	"reflect"
 
@@ -216,7 +215,7 @@ func createCarrier(ctx context.Context, s carrierPairingCaller, mode string, req
 	return decodeCarrierReceipt(raw, op, selected.ID, output)
 }
 
-func previewCarrierFile(ctx context.Context, s carrierPairingCaller, mode string, f *os.File) (STLCarrierPreview, error) {
+func previewCarrierFile(ctx context.Context, s carrierPairingCaller, mode string, f io.ReadSeeker) (STLCarrierPreview, error) {
 	if !carrierPairingMode(mode) {
 		return STLCarrierPreview{}, errors.New("selected native carrier does not use a supported public preview contract")
 	}
@@ -244,6 +243,15 @@ func (s STL) ApplyCarrierHandoff(ctx context.Context, mode, action, path string,
 }
 
 func applyCarrierHandoff(ctx context.Context, s carrierPairingCaller, mode, action, path string, review STLCarrierPreview, local STLCarrierLocalOptions) (STLCarrierReceipt, error) {
+	f, err := openSTLHandoff(path)
+	if err != nil {
+		return STLCarrierReceipt{}, err
+	}
+	defer f.Close()
+	return applyCarrierHandoffReader(ctx, s, mode, action, f, review, local)
+}
+
+func applyCarrierHandoffReader(ctx context.Context, s carrierPairingCaller, mode, action string, f io.ReadSeeker, review STLCarrierPreview, local STLCarrierLocalOptions) (STLCarrierReceipt, error) {
 	if !carrierPairingMode(mode) || action != "import" && action != "resume" {
 		return STLCarrierReceipt{}, errors.New("select native import or sender resume")
 	}
@@ -251,11 +259,6 @@ func applyCarrierHandoff(ctx context.Context, s carrierPairingCaller, mode, acti
 	if err != nil {
 		return STLCarrierReceipt{}, err
 	}
-	f, err := openSTLHandoff(path)
-	if err != nil {
-		return STLCarrierReceipt{}, err
-	}
-	defer f.Close()
 	current, err := previewCarrierFile(ctx, s, mode, f)
 	if err != nil {
 		return STLCarrierReceipt{}, err

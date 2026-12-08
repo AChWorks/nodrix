@@ -96,7 +96,7 @@ func decodeIPsecPreview(raw []byte) (IPsecPreview, error) {
 	return IPsecPreview{e, p.PairingSchema, p.Confirmation}, nil
 }
 
-func (s STL) previewIPsecFile(ctx context.Context, f *os.File) (IPsecPreview, error) {
+func (s STL) previewIPsecFile(ctx context.Context, f io.ReadSeeker) (IPsecPreview, error) {
 	raw, err := s.previewQuickFile(ctx, f)
 	if err != nil {
 		return IPsecPreview{}, err
@@ -181,14 +181,18 @@ func (s STL) CreateIPsec(ctx context.Context, c IPsecCreate, path string) (proto
 }
 
 func (s STL) ImportIPsec(ctx context.Context, path string, review IPsecPreview) (protocol.Resource, error) {
-	if review.Endpoint.validate() != nil || review.PairingSchema != 2 || !protocol.ValidDigest(review.Confirmation) {
-		return protocol.Resource{}, errors.New("select exact importable IPsec handoff preview")
-	}
 	f, err := openSTLHandoff(path)
 	if err != nil {
 		return protocol.Resource{}, err
 	}
 	defer f.Close()
+	return s.importIPsecReader(ctx, f, review)
+}
+
+func (s STL) importIPsecReader(ctx context.Context, f io.ReadSeeker, review IPsecPreview) (protocol.Resource, error) {
+	if review.Endpoint.validate() != nil || review.PairingSchema != 2 || !protocol.ValidDigest(review.Confirmation) {
+		return protocol.Resource{}, errors.New("select exact importable IPsec handoff preview")
+	}
 	current, err := s.previewIPsecFile(ctx, f)
 	if err != nil {
 		return protocol.Resource{}, err

@@ -154,7 +154,66 @@ func TestProtectedHandoffLocalBindingAndReplay(t *testing.T) {
 		if replay != r {
 			t.Fatal("receipt replay differs")
 		}
+		// Import must bind the exact retained receipt and current writer,
+		// not merely the Link ID or a historical local status/path.
+		original, err := b.receivedHandoffOriginal(ctx, r)
+		must(err)
+		if !bytes.Equal(original, data) {
+			t.Fatal("received snapshot differs from exact original")
+		}
+		for _, alter := range []func(*protocol.HandoffReceipt){
+			func(v *protocol.HandoffReceipt) { v.EnvelopeSHA256 = protocol.Digest([]byte("different envelope")) },
+			func(v *protocol.HandoffReceipt) { v.Binding.RecipientKeySHA256 = protocol.Digest([]byte("other key")) },
+			func(v *protocol.HandoffReceipt) { v.Binding.Intent.Actor = "local-uid:1" },
+			func(v *protocol.HandoffReceipt) { v.Binding.Intent.ID += "-other" },
+			func(v *protocol.HandoffReceipt) { v.Binding.Intent.LinkID = "lnk_22222222222222222222222222222222" },
+			func(v *protocol.HandoffReceipt) { v.Binding.Intent.Epoch = "other-epoch" },
+			func(v *protocol.HandoffReceipt) { v.Binding.Intent.Recipient = "c" },
+			func(v *protocol.HandoffReceipt) {
+				v.Binding.Intent.WriterGeneration = protocol.Digest([]byte("other writer"))
+			},
+		} {
+			wrong := r
+			alter(&wrong)
+			if got, err := b.receivedHandoffOriginal(ctx, wrong); err == nil || got != nil {
+				t.Fatal("mismatched receipt exposed material")
+			}
+		}
+		if got, err := a.receivedHandoffOriginal(ctx, r); err == nil || got != nil {
+			t.Fatal("source selection accepted as received material")
+		}
+		if got, err := c.receivedHandoffOriginal(ctx, r); err == nil || got != nil {
+			t.Fatal("foreign recipient received material")
+		}
+		oldWriter := b.writerGeneration
+		b.writerGeneration = protocol.Digest([]byte("new writer"))
+		if got, err := b.receivedHandoffOriginal(ctx, r); err == nil || got != nil {
+			t.Fatal("historical receipt admitted under another writer")
+		}
+		historical, err := b.LocalHandoff(ctx, sel.ID)
+		must(err)
+		if historical.State != "received" {
+			t.Fatal("historical read visibility changed")
+		}
+		b.writerGeneration = oldWriter
+		canceled, cancel := context.WithCancel(ctx)
+		cancel()
+		if got, err := b.receivedHandoffOriginal(canceled, r); err == nil || got != nil {
+			t.Fatal("canceled snapshot read")
+		}
 		must(os.WriteFile(status.Path, []byte("changed local file"), 0600))
+		if !bytes.Equal(original, data) {
+			t.Fatal("subsequent file write changed bound snapshot")
+		}
+		clear(original)
+		if got, err := b.receivedHandoffOriginal(ctx, r); !errors.Is(err, errHandoffOriginalChanged) || got != nil {
+			t.Fatal("changed material accepted")
+		}
+		changedStatus, err := b.LocalHandoff(ctx, sel.ID)
+		must(err)
+		if changedStatus.State != "received_file_changed" {
+			t.Fatal("changed original not reported")
+		}
 		if _, err = b.openHandoff(ctx, task, k); err == nil {
 			t.Fatal("overwrote changed local original")
 		}
