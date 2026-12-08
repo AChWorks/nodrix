@@ -22,11 +22,12 @@ import (
 // session. The browser receives an opaque selection, not a password hash,
 // bearer digest or reusable authority document. A retry uses exact inputs.
 type panelHumanPrepared struct {
-	Account    *controller.HumanAccountChange
-	Channels   *controller.HumanChannelChange
-	Connection *controller.LinkedConnectionChange
-	AccountID  string
-	Revision   string
+	Account             *controller.HumanAccountChange
+	Channels            *controller.HumanChannelChange
+	Connection          *controller.LinkedConnectionChange
+	AccountID           string
+	Revision            string
+	Attempted, Recorded bool
 }
 type panelHumanView struct {
 	Base, Back           string
@@ -112,6 +113,10 @@ func (p *panel) humanFailure(w http.ResponseWriter, r *http.Request, v panelPage
 	d := diagnostic.Describe(err)
 	v.Error = panelText(v.Lang, "human_change_failed")
 	v.FailureStage, v.FailureClass = d.Stage, d.Class
+	if v.HumanView != nil && v.HumanView.Prepared == nil {
+		v.LanguageEN = v.HumanView.Back + "?lang=en"
+		v.LanguageFA = v.HumanView.Back + "?lang=fa"
+	}
 	slog.Warn("panel human access", "stage", d.Stage, "class", d.Class, "request_id", w.Header().Get(diagnostic.RequestIDHeader))
 	if errors.Is(err, controller.ErrDenied) {
 		v.Error = panelText(v.Lang, "human_owner_required")
@@ -196,6 +201,9 @@ func (p *panel) humanSettings(w http.ResponseWriter, r *http.Request, s panelSes
 			return
 		}
 		h.Prepared = &x
+		if s.Human == nil && x.Recorded {
+			h.Back = h.Base + "/" + url.PathEscape(x.AccountID)
+		}
 	}
 	h.Observed = true
 	p.render(w, r, v, 200)
@@ -223,6 +231,31 @@ func (p *panel) humanPrepared(r *http.Request, rev string, value *panelHumanPrep
 	x, ok := s.HumanPrepared[rev]
 	return x, ok
 }
+
+// Presentation state is scoped to the exact existing session and review.
+// It does not decide authorization or replace the Controller's readback.
+func (p *panel) noteHumanPreparation(r *http.Request, revision string, recorded bool) (panelHumanPrepared, bool) {
+	c, err := r.Cookie("nodrix-session")
+	if err != nil {
+		return panelHumanPrepared{}, false
+	}
+	k := sha256.Sum256([]byte(c.Value))
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	s, ok := p.sessions[k]
+	if !ok || !s.Expires.After(time.Now()) {
+		return panelHumanPrepared{}, false
+	}
+	v, ok := s.HumanPrepared[revision]
+	if !ok {
+		return panelHumanPrepared{}, false
+	}
+	v.Attempted = true
+	v.Recorded = v.Recorded || recorded
+	s.HumanPrepared[revision] = v
+	return v, true
+}
+
 func (p *panel) humanPreview(w http.ResponseWriter, r *http.Request, s panelSession) {
 	if !panelForm(w, r, s) {
 		return
@@ -296,6 +329,9 @@ func (p *panel) humanPreview(w http.ResponseWriter, r *http.Request, s panelSess
 		} else if expected == "" {
 			err = errors.New("password required")
 		}
+		if err == nil {
+			err = controller.ValidateHumanAccountChange(change)
+		}
 		prepared.Account = &change
 	case "channels":
 		if s.Human == nil || h.Selected == nil {
@@ -357,6 +393,9 @@ func (p *panel) humanPreview(w http.ResponseWriter, r *http.Request, s panelSess
 		default:
 			err = errors.New("invalid connection action")
 		}
+		if err == nil {
+			err = controller.ValidateLinkedConnectionChange(change)
+		}
 		prepared.Connection = &change
 	default:
 		err = errors.New("invalid change")
@@ -402,6 +441,10 @@ func (p *panel) humanSubmit(w http.ResponseWriter, r *http.Request, s panelSessi
 		p.humanFailure(w, r, v, errors.New("confirm exact change"))
 		return
 	}
+	if updated, ok := p.noteHumanPreparation(r, x.Revision, false); ok {
+		x = updated
+		h.Prepared = &x
+	}
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
 	actor := "panel-owner:" + p.cfg.Owner
@@ -422,6 +465,7 @@ func (p *panel) humanSubmit(w http.ResponseWriter, r *http.Request, s panelSessi
 		p.humanFailure(w, r, v, err)
 		return
 	}
+	p.noteHumanPreparation(r, x.Revision, true)
 	p.flash(r, "human_settings", "human_saved", x.AccountID)
 	if s.Human == nil {
 		h.Back = h.Base + "/" + url.PathEscape(x.AccountID)

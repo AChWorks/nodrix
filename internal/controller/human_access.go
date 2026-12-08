@@ -117,19 +117,31 @@ func (s *Store) humanTransaction(ctx context.Context, id string, fn func(pgx.Tx)
 	return nil
 }
 
-func (s *Store) SaveHumanAccount(ctx context.Context, v HumanAccountChange, actor string) (out HumanAccount, err error) {
-	if !accessRevision(v.ID, v.ExpectedRevision, v.Revision) || v.Grants == nil || actor == "" || v.ExpectedRevision == "" && v.PasswordHash == "" {
-		return out, accessInvalid()
+// ValidateHumanAccountChange is used both by private local preparation
+// and by the authoritative account admission path.
+func ValidateHumanAccountChange(v HumanAccountChange) error {
+	if !accessRevision(v.ID, v.ExpectedRevision, v.Revision) || v.Grants == nil || v.ExpectedRevision == "" && v.PasswordHash == "" {
+		return accessInvalid()
 	}
 	for _, g := range v.Grants {
 		if !g.valid() {
-			return out, accessInvalid()
+			return accessInvalid()
 		}
 	}
 	if v.PasswordHash != "" {
 		if _, _, _, e := argon2id.DecodeHash(v.PasswordHash); e != nil {
-			return out, diagnostic.Known("human.password", "validation", errors.New("invalid prepared password hash"))
+			return diagnostic.Known("human.password", "validation", errors.New("invalid prepared password hash"))
 		}
+	}
+	return nil
+}
+
+func (s *Store) SaveHumanAccount(ctx context.Context, v HumanAccountChange, actor string) (out HumanAccount, err error) {
+	if actor == "" {
+		return out, accessInvalid()
+	}
+	if err := ValidateHumanAccountChange(v); err != nil {
+		return out, err
 	}
 	// Bind retries to intent, not to server-generated readback metadata.
 	v.UpdatedAt = time.Time{}
@@ -258,17 +270,35 @@ func (s *Store) SaveOwnLinkedConnection(ctx context.Context, session HumanAccess
 	}
 	return s.saveLinkedConnection(ctx, v, "human:"+session.account, &session)
 }
-func (s *Store) saveLinkedConnection(ctx context.Context, v LinkedConnectionChange, actor string, session *HumanAccessSession) (out LinkedConnection, err error) {
-	if !accessRevision(v.ID, v.ExpectedRevision, v.Revision) || !protocol.ValidID(v.Account) || !validLinkedChannel(v.Channel) || actor == "" ||
+func normalizeLinkedConnectionChange(v LinkedConnectionChange) (LinkedConnectionChange, error) {
+	if !accessRevision(v.ID, v.ExpectedRevision, v.Revision) || !protocol.ValidID(v.Account) || !validLinkedChannel(v.Channel) ||
 		v.CredentialSHA256 != "" && !protocol.ValidDigest(v.CredentialSHA256) || v.ExpectedRevision == "" && (v.Revoke || v.CredentialSHA256 == "") || v.Revoke && v.CredentialSHA256 != "" {
-		return out, accessInvalid()
+		return v, accessInvalid()
 	}
 	if v.ExpiresAt != nil {
 		t := v.ExpiresAt.UTC().Truncate(time.Microsecond)
 		if t.IsZero() {
-			return out, accessInvalid()
+			return v, accessInvalid()
 		}
 		v.ExpiresAt = &t
+	}
+	return v, nil
+}
+
+// ValidateLinkedConnectionChange does not admit a connection; the Store
+// still checks current account, ownership, revision and writer.
+func ValidateLinkedConnectionChange(v LinkedConnectionChange) error {
+	_, err := normalizeLinkedConnectionChange(v)
+	return err
+}
+
+func (s *Store) saveLinkedConnection(ctx context.Context, v LinkedConnectionChange, actor string, session *HumanAccessSession) (out LinkedConnection, err error) {
+	if actor == "" {
+		return out, accessInvalid()
+	}
+	v, err = normalizeLinkedConnectionChange(v)
+	if err != nil {
+		return out, err
 	}
 	raw, e := json.Marshal(struct {
 		Change LinkedConnectionChange

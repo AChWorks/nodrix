@@ -248,6 +248,11 @@ func consoleActions(role string) []consoleAction {
 		}
 	}
 	return []consoleAction{
+		{action: "human-accounts", en: "List human accounts", fa: "فهرست حساب‌های انسانی", fields: []consoleField{fieldCursor, fieldLimit}},
+		{action: "human-account", en: "Read account and current permissions", fa: "مشاهده حساب و مجوزهای فعلی", fields: []consoleField{fieldID}},
+		{action: "human-connections", en: "List selected account's linked connections", fa: "فهرست اتصال‌های وابسته حساب", fields: []consoleField{fieldID, fieldCursor, fieldLimit}},
+		{action: "human-account-save", en: "Submit retained account change", fa: "ارسال تغییر ذخیره‌شده حساب", body: true, confirm: true},
+		{action: "human-connection-save", en: "Submit retained linked connection change", fa: "ارسال تغییر ذخیره‌شده اتصال وابسته", body: true, confirm: true},
 		{action: "access-list", en: "List delegated clients", fa: "فهرست Clientهای مجاز", fields: []consoleField{fieldCursor, fieldLimit}},
 		{action: "access-client", en: "Read selected client and grants", fa: "مشاهده Client و مجوزها", fields: []consoleField{fieldID}},
 		{action: "access-save", en: "Submit retained client issue / rotation / grant edit", fa: "ارسال درخواست ذخیره‌شده صدور، چرخش یا ویرایش مجوز", body: true, confirm: true},
@@ -578,7 +583,7 @@ func consoleGroups(role string) []consoleGroup {
 		{"Connectivity — connections and resources", "اتصالات و منابع شبکه", []string{"connections", "guided-connection", "guided-connection-detail", "guided-connection-correction", "creation-status", "creation-confirm", "connection-save", "resources", "authority", "guided-resource", "preview", "submit", "inspect", "services", "service", "service-save", "guided-instance"}},
 		{"Operations and jobs", "عملیات و کارها", []string{"jobs", "job", "cancel-measurement", "agent-update", "agent-update-status"}},
 		{"Monitoring and Doctor", "مانیتورینگ و عیب‌یابی", []string{"diagnosis", "frp-registration", "capacity", "streams", "history", "probes", "probe-definitions", "incidents", "alert-configuration", "alert-deliveries", "guided-probe", "probe-definition", "probe-health"}},
-		{"Delegated API / MCP access", "دسترسی واگذارشده API / MCP", []string{"access-list", "access-client", "guided-access", "access-save", "access-revoke"}},
+		{"Users, permissions and API / MCP access", "کاربران، مجوزها و دسترسی API / MCP", []string{"human-accounts", "human-account", "human-connections", "human-account-save", "human-connection-save", "access-list", "access-client", "guided-access", "access-save", "access-revoke"}},
 		{"Paths and transitions", "مسیرها و تغییر مسیر", []string{"path-runs", "path-run", "path-rank", "path-submit", "path-cancel", "route-plan", "route-plan-prepare", "route-plan-submit", "route-plan-cancel", "guided-path", "path-submit-prepared"}},
 	}
 }

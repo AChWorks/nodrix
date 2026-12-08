@@ -6,7 +6,7 @@
 <div class="context-actions"><a class="button" href="{{.Back}}">{{t $.Lang "refresh"}}</a>{{if not $.Human}}<a class="button" href="/settings/users">{{t $.Lang "human_users"}}</a><a class="button" href="/settings/access">{{t $.Lang "human_standalone"}}</a>{{end}}</div>
 {{if .Prepared}}
 <section class="card preview-card" id="operation-preview" tabindex="-1">
-<h2>{{t $.Lang "human_review"}}</h2><p>{{t $.Lang "access_prepared_only"}}</p>
+<h2>{{t $.Lang "human_review"}}</h2><p>{{if .Prepared.Recorded}}{{t $.Lang "human_review_recorded"}}{{else if .Prepared.Attempted}}{{t $.Lang "human_review_attempted"}}{{else}}{{t $.Lang "access_prepared_only"}}{{end}}</p>
 <dl><dt>{{t $.Lang "human_account"}}</dt><dd><bdi>{{.Prepared.AccountID}}</bdi></dd><dt>{{t $.Lang "access_revision"}}</dt><dd><bdi class="mono">{{.Prepared.Revision}}</bdi></dd>
 {{with .Prepared.Account}}<dt>{{t $.Lang "state"}}</dt><dd>{{if .Enabled}}{{t $.Lang "active"}}{{else}}{{t $.Lang "human_disabled"}}{{end}}</dd><dt>API</dt><dd>{{if .APIEnabled}}{{t $.Lang "active"}}{{else}}{{t $.Lang "human_disabled"}}{{end}}</dd><dt>MCP</dt><dd>{{if .MCPEnabled}}{{t $.Lang "active"}}{{else}}{{t $.Lang "human_disabled"}}{{end}}</dd><dt>{{t $.Lang "password"}}</dt><dd>{{if .PasswordHash}}{{t $.Lang "human_password_change"}}{{else}}{{t $.Lang "human_password_unchanged"}}{{end}}</dd>{{end}}
 {{with .Prepared.Channels}}<dt>API</dt><dd>{{if .APIEnabled}}{{t $.Lang "active"}}{{else}}{{t $.Lang "human_disabled"}}{{end}}</dd><dt>MCP</dt><dd>{{if .MCPEnabled}}{{t $.Lang "active"}}{{else}}{{t $.Lang "human_disabled"}}{{end}}</dd>{{end}}
@@ -14,10 +14,10 @@
 {{with .Prepared.Account}}{{template "access_grants_table" (dict "lang" $.Lang "grants" .Grants)}}{{end}}
 {{with .Prepared.Connection}}{{if .CredentialSHA256}}<div class="alert"><strong>{{t $.Lang "access_secret_once"}}</strong>
 {{if $.HumanView.Credential}}<label for="human-credential">{{t $.Lang "access_credential"}}</label><input id="human-credential" value="{{$.HumanView.Credential}}" readonly autocomplete="off" spellcheck="false" dir="ltr"><p>{{t $.Lang "access_secret_save"}}</p>{{else}}<p>{{t $.Lang "access_secret_not_repeated"}}</p>{{end}}</div>{{end}}{{end}}
-<form method="post" action="{{.Base}}/submit" class="fields busy-form" data-working="{{t $.Lang "working"}}">
+{{if not .Prepared.Recorded}}<form method="post" action="{{.Base}}/submit" class="fields busy-form" data-working="{{t $.Lang "working"}}">
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="prepared" value="{{.Prepared.Revision}}">
 <label class="check"><input type="checkbox" name="confirm" value="yes" required>{{if .Prepared.Connection}}{{if .Prepared.Connection.CredentialSHA256}}{{t $.Lang "access_confirm_issue"}}{{else}}{{t $.Lang "human_confirm_change"}}{{end}}{{else}}{{t $.Lang "human_confirm_change"}}{{end}}</label>
-<div class="context-actions"><button class="primary">{{t $.Lang "access_apply"}}</button><a class="button" href="{{.Back}}">{{t $.Lang "access_cancel"}}</a></div></form>
+<div class="context-actions"><button class="primary">{{t $.Lang "access_apply"}}</button><a class="button" href="{{.Back}}">{{t $.Lang "access_cancel"}}</a></div></form>{{else}}<a class="button" href="{{.Back}}">{{t $.Lang "details"}}</a>{{end}}
 </section>
 {{else if .Observed}}
 {{if not $.Human}}
@@ -28,6 +28,7 @@
 {{if .Next}}<a class="button" href="/settings/users?cursor={{.Next}}">{{t $.Lang "access_next"}}</a>{{end}}</section>
 {{end}}
 <section class="card"><h2>{{if .Selected}}{{t $.Lang "human_edit_account"}}{{else}}{{t $.Lang "human_add_account"}}{{end}}</h2>
+{{with .Selected}}{{template "human_account_record" (dict "lang" $.Lang "account" .)}}{{end}}
 <form method="post" action="{{.Base}}/preview" class="fields">
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="kind" value="account">
 <input type="hidden" name="expected_revision" value="{{with .Selected}}{{.Revision}}{{end}}">
@@ -40,7 +41,7 @@
 <datalist id="access-operations"><option value="*"></option>{{range .Operations}}<option value="{{.}}"></option>{{end}}</datalist><datalist id="access-resources"><option value="*"></option>{{range .Catalogs}}<option value="backup_catalog:{{.ID}}">{{.Path}}</option>{{end}}</datalist><button class="primary">{{t $.Lang "access_prepare"}}</button>
 </form></section>
 {{else}}
-{{with .Selected}}<section class="card"><h2>{{t $.Lang "human_account"}} · <bdi>{{.ID}}</bdi></h2><h3>{{t $.Lang "access_grants"}}</h3>{{template "access_grants_table" (dict "lang" $.Lang "grants" .Grants)}}<p>{{t $.Lang "human_live_grants"}}</p></section>
+{{with .Selected}}<section class="card"><h2>{{t $.Lang "human_account"}} · <bdi>{{.ID}}</bdi></h2>{{template "human_account_record" (dict "lang" $.Lang "account" .)}}<h3>{{t $.Lang "access_grants"}}</h3>{{template "access_grants_table" (dict "lang" $.Lang "grants" .Grants)}}<p>{{t $.Lang "human_live_grants"}}</p></section>
 <section class="card"><h2>{{t $.Lang "human_channels"}}</h2><p>{{t $.Lang "human_channels_help"}}</p>
 <form method="post" action="{{$.HumanView.Base}}/preview" class="fields">
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="kind" value="channels"><input type="hidden" name="expected_revision" value="{{.Revision}}">
@@ -49,7 +50,7 @@
 {{end}}
 {{if .Selected}}
 <section class="card"><h2>{{t $.Lang "human_connections"}}</h2><p>{{t $.Lang "human_live_grants"}}</p>
-{{range .Connections}}<details class="record"><summary><bdi>{{.ID}} · {{.Channel}}</bdi><span class="status s-{{.EffectiveState}}">{{t $.Lang .EffectiveState}}</span></summary><dl><dt>{{t $.Lang "state"}}</dt><dd>{{t $.Lang .State}}</dd><dt>{{t $.Lang "human_effective_state"}}</dt><dd>{{t $.Lang .EffectiveState}}</dd><dt>{{t $.Lang "access_revision"}}</dt><dd><bdi>{{.Revision}}</bdi></dd><dt>{{t $.Lang "access_updated_by"}}</dt><dd><bdi>{{.UpdatedBy}}</bdi></dd></dl>
+{{range .Connections}}<details class="record"><summary><bdi>{{.ID}} · {{.Channel}}</bdi><span class="status s-{{.EffectiveState}}">{{t $.Lang .EffectiveState}}</span></summary><dl><dt>{{t $.Lang "state"}}</dt><dd>{{t $.Lang .State}}</dd><dt>{{t $.Lang "human_effective_state"}}</dt><dd>{{t $.Lang .EffectiveState}}</dd><dt>{{t $.Lang "access_revision"}}</dt><dd><bdi>{{.Revision}}</bdi></dd><dt>{{t $.Lang "access_expiry"}}</dt><dd>{{if .ExpiresAt}}<bdi>{{accessExpiry .ExpiresAt}}</bdi>{{else}}{{t $.Lang "access_no_expiry"}}{{end}}</dd><dt>{{t $.Lang "access_updated_by"}}</dt><dd><bdi>{{.UpdatedBy}}</bdi> · <bdi>{{date .UpdatedAt}}</bdi></dd></dl>
 {{template "human_connection_form" (dict "page" $ "connection" . "account" $.HumanView.Selected.ID)}}</details>{{else}}<p class="empty">{{t $.Lang "human_no_connections"}}</p>{{end}}
 {{if .ConnectionNext}}<a class="button" href="{{.Back}}?connection_cursor={{.ConnectionNext}}">{{t $.Lang "access_next"}}</a>{{end}}</section>
 <section class="card"><h2>{{t $.Lang "human_add_connection"}}</h2>{{template "human_connection_form" (dict "page" $ "account" .Selected.ID)}}</section>
@@ -88,3 +89,5 @@
 <label>{{t .page.Lang "access_expiry"}}<input name="expires_at" dir="ltr" value="{{with .connection}}{{accessExpiry .ExpiresAt}}{{end}}"></label>
 <button class="primary">{{t .page.Lang "access_prepare"}}</button>
 </form>{{end}}
+
+{{define "human_account_record"}}{{with .account}}<dl><dt>{{t $.lang "access_revision"}}</dt><dd><bdi class="mono">{{.Revision}}</bdi></dd><dt>{{t $.lang "state"}}</dt><dd>{{if .Enabled}}{{t $.lang "active"}}{{else}}{{t $.lang "human_disabled"}}{{end}}</dd><dt>{{t $.lang "access_updated_by"}}</dt><dd><bdi>{{.UpdatedBy}}</bdi> · <bdi>{{date .UpdatedAt}}</bdi></dd></dl>{{end}}{{end}}

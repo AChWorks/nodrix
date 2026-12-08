@@ -67,14 +67,20 @@ func openPanelTestClient(t *testing.T, ctx context.Context, c panelConfig, b *ba
 	}
 	server := httptest.NewServer(h)
 	t.Cleanup(server.Close)
+	return panelClientAt(t, server)
+}
+
+// Independent cookie jars against one actual panel instance.
+func panelClientAt(t *testing.T, server *httptest.Server) *panelTestClient {
+	t.Helper()
 	jar, e := cookiejar.New(nil)
 	if e != nil {
 		t.Fatal(e)
 	}
-	client := server.Client()
+	client := *server.Client()
 	client.Jar = jar
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	p := &panelTestClient{t: t, server: server, client: client}
+	p := &panelTestClient{t: t, server: server, client: &client}
 	return p
 }
 func (p *panelTestClient) request(method, path, ct string, body io.Reader, want int) ([]byte, string, http.Header) {

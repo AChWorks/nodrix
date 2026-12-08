@@ -9,6 +9,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
+
+	"github.com/alexedwards/argon2id"
 
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
@@ -31,6 +34,9 @@ func prepareAccessRequest(ctx context.Context, action, path, destination string)
 	var result accessPreparation
 	if !filepath.IsAbs(path) || !filepath.IsAbs(destination) {
 		return result, diagnostic.Known("access.prepare", "validation", errors.New("select absolute protected input and new private output directory"))
+	}
+	if action == "human-account" || strings.HasPrefix(action, "human-connection-") {
+		return prepareHumanAccessRequest(ctx, action, path, destination)
 	}
 	var token string
 	var body any
@@ -60,6 +66,10 @@ func prepareAccessRequest(ctx context.Context, action, path, destination string)
 	if action == "revoke" {
 		result.Action = "access-revoke"
 	}
+	return publishAccessPreparation(ctx, destination, result, body, token)
+}
+
+func publishAccessPreparation(ctx context.Context, destination string, result accessPreparation, body any, token string) (accessPreparation, error) {
 	result.Change = filepath.Join(destination, "change.json")
 	if token != "" {
 		result.Credential = filepath.Join(destination, "token")
@@ -77,6 +87,87 @@ func prepareAccessRequest(ctx context.Context, action, path, destination string)
 	}
 	return result, err
 }
+
+// Human management reuses the verified local Owner socket and the same
+// private preparation publication as standalone clients.
+type humanAccountSelection struct {
+	controller.HumanAccountChange
+	PasswordFile string `json:"password_file,omitempty"`
+}
+
+func prepareHumanAccessRequest(ctx context.Context, action, path, destination string) (accessPreparation, error) {
+	var result accessPreparation
+	var body any
+	var token string
+	invalid := func(message string) error {
+		return diagnostic.Known("access.human.prepare", "validation", errors.New(message))
+	}
+	if action == "human-account" {
+		var selected humanAccountSelection
+		if err := readSelectedConfig(path, &selected); err != nil {
+			return result, err
+		}
+		v := selected.HumanAccountChange
+		if v.Revision != "" {
+			return result, invalid("next account revision is generated")
+		}
+		v.Revision = diagnostic.NewRequestID()
+		if selected.PasswordFile != "" {
+			f, err := openConfig(selected.PasswordFile)
+			if err != nil {
+				return result, diagnostic.Wrap("access.human.password_file", err)
+			}
+			raw, err := io.ReadAll(f)
+			f.Close()
+			if err != nil {
+				return result, diagnostic.Wrap("access.human.password_file", err)
+			}
+			password := strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
+			if password == "" {
+				return result, invalid("selected password file is empty")
+			}
+			v.PasswordHash, err = argon2id.CreateHash(password, argon2id.DefaultParams)
+			if err != nil {
+				return result, diagnostic.Wrap("access.human.password_hash", err)
+			}
+		}
+		if err := controller.ValidateHumanAccountChange(v); err != nil {
+			return result, err
+		}
+		result.ID, result.Revision, result.Action = v.ID, v.Revision, "human-account-save"
+		body = controller.HumanAccountAdminChange{HumanAccountChange: v, PreparedPasswordHash: v.PasswordHash}
+	} else {
+		var v controller.LinkedConnectionChange
+		if err := readSelectedConfig(path, &v); err != nil {
+			return result, err
+		}
+		if v.Revision != "" || v.CredentialSHA256 != "" || v.Revoke {
+			return result, invalid("select connection fields without generated revision, credential or revoke flag")
+		}
+		v.Revision = diagnostic.NewRequestID()
+		switch action {
+		case "human-connection-issue":
+			var err error
+			token, err = controller.NewAccessToken()
+			if err != nil {
+				return result, err
+			}
+			v.CredentialSHA256 = protocol.Digest([]byte(token))
+		case "human-connection-edit":
+		case "human-connection-revoke":
+			v.Revoke = true
+		default:
+			return result, invalid("select an existing human access preparation action")
+		}
+		if err := controller.ValidateLinkedConnectionChange(v); err != nil {
+			return result, err
+		}
+		result.ID, result.Revision, result.Action = v.ID, v.Revision, "human-connection-save"
+		body = v
+	}
+	return publishAccessPreparation(ctx, destination, result, body, token)
+}
+
 func prepareAccessRevocation(v controller.AccessRevocation) (controller.AccessRevocation, error) {
 	if v.Revision != "" || !protocol.ValidID(v.ID) || !diagnostic.ValidRequestID(v.ExpectedRevision) {
 		return v, diagnostic.Known("access.prepare", "validation", errors.New("select client and expected revision; next revision is generated"))
@@ -116,7 +207,7 @@ func runAccessCommand(ctx context.Context, args []string, out, stderr io.Writer)
 	path := f.String("selection", "", "protected exact client selection JSON")
 	dest := f.String("output", "", "new private output directory")
 	f.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: nodrix access -selection /absolute/selection.json -output /absolute/new-directory issue|edit|revoke")
+		fmt.Fprintln(stderr, "Usage: nodrix access -selection /absolute/selection.json -output /absolute/new-directory issue|edit|revoke|human-account|human-connection-issue|human-connection-edit|human-connection-revoke")
 		f.PrintDefaults()
 	}
 	if err := f.Parse(args); err != nil {
@@ -139,11 +230,11 @@ func runAccessCommand(ctx context.Context, args []string, out, stderr io.Writer)
 // The console consumes the same retained preparation as the structured
 // command; a successful preparation does not activate the credential.
 func (c *operatorConsole) guidedAccess() error {
-	action, err := c.required("Action (issue/edit/revoke; issue with expected revision rotates)", "عملیات (issue/edit/revoke؛ issue با revision قبلی یعنی چرخش)", "")
+	action, err := c.required("Action (issue/edit/revoke; human-account; human-connection-issue/edit/revoke)", "عملیات (issue/edit/revoke؛ human-account؛ human-connection-issue/edit/revoke)", "")
 	if err != nil {
 		return err
 	}
-	selection, err := c.required("Protected client selection JSON path", "مسیر JSON محافظت‌شده انتخاب Client", "")
+	selection, err := c.required("Protected access selection JSON path", "مسیر JSON محافظت‌شده انتخاب دسترسی", "")
 	if err != nil {
 		return err
 	}

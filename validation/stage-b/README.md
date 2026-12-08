@@ -1926,6 +1926,24 @@ both when exercising restore. Observe all applicable terminal markers:
 `nodrix_stage_b_test_access` database and `NODRIX_TEST_ACCESS_DSN`
 to verify standalone compatibility.
 
+For the browser account/connection lifecycle, use an independent empty
+`nodrix_stage_b_test_human_panel` database on the same type of private
+PostgreSQL fixture, set `NODRIX_TEST_HUMAN_PANEL_DSN`, and run
+`go test -count=1 -v ./cmd/nodrix -run '^TestNativeHumanPanel$'`.
+This exercises independent cookie jars against the same actual panel,
+CSRF, current grants, scoped metadata, one-time secret presentation,
+exact confirmation/retry, channel controls, linked expiration/revocation
+and disabled-account session invalidation. It is not a physical network
+test. To also qualify the populated browser interface, set
+`NODRIX_HUMAN_PANEL_BROWSER=1` for the same test, use the printed
+`HUMAN_PANEL_BROWSER_READY` loopback URL with an isolated Chromium
+session and call `validateHumanPanelBrowser(page, base)` from
+`human-panel-browser.mjs`. After successful browser verification, close
+that browser and signal the exact printed private completion marker.
+This browser fixture uses only synthetic accounts; it exercises real
+login, forms, readback, responsive EN/FA themes, mobile navigation and
+repeat-row focus. Never use an existing/live database or production URL.
+
 This fixture uses real PostgreSQL, verified Unix peer administration,
 TLS HTTPS/MCP, the shared in-process human application adapter,
 ordinary Jobs, real SQLite journals and synthetic native effects. It

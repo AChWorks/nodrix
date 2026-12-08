@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -11,6 +14,7 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/localapi"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
 )
@@ -25,7 +29,12 @@ func TestNativeHumanPanel(t *testing.T) {
 	if e != nil || cfg.Database != "nodrix_stage_b_test_human_panel" || !filepath.IsAbs(cfg.Host) || cfg.Password != "" {
 		t.Fatal("select private empty human panel fixture")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	browser := os.Getenv("NODRIX_HUMAN_PANEL_BROWSER") == "1"
+	timeout := 2 * time.Minute
+	if browser {
+		timeout = 8 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	must := func(e error) {
 		t.Helper()
@@ -47,6 +56,7 @@ func TestNativeHumanPanel(t *testing.T) {
 	for _, name := range []string{"fixture-node-a", "fixture-node-b"} {
 		must(store.Register(ctx, protocol.NodeRegistration{Node: name, CertificateSHA256: protocol.Digest([]byte(name)), JoinSHA256: protocol.Digest([]byte("fixture-join-" + name)), ExpiresAt: time.Now().Add(time.Hour).Format(time.RFC3339)}))
 	}
+	testHumanLocalCLI(t, ctx, store)
 	c := panelTestConfig(t, t.TempDir())
 	m := &backupManager{store: store}
 	owner := openPanelTestClient(t, ctx, c, m, "")
@@ -89,13 +99,20 @@ func TestNativeHumanPanel(t *testing.T) {
 	owner.get("/settings/users/operator-a?lang=en", 200)
 	login := func(id string) *panelTestClient {
 		t.Helper()
-		p := openPanelTestClient(t, ctx, c, m, "")
+		p := panelClientAt(t, owner.server)
 		p.post("/login", url.Values{"owner": {id}, "password": {pass}}, 303)
 		b := p.get("/human/settings?lang=en", 200)
 		p.csrf = opsValue(t, b, "csrf")
 		return p
 	}
 	a, b := login("operator-a"), login("operator-b")
+	if a.csrf == b.csrf || a.csrf == owner.csrf || b.csrf == owner.csrf {
+		t.Fatal("independent sessions have identical confirmation material")
+	}
+	// A request with no confirmation material must not change account state.
+	a.request("POST", "/human/settings/preview", "application/x-www-form-urlencoded", strings.NewReader("kind=channels"), http.StatusForbidden)
+	// An independent account's valid confirmation material is not a substitute.
+	a.request("POST", "/human/settings/preview", "application/x-www-form-urlencoded", strings.NewReader(url.Values{"csrf": {b.csrf}, "kind": {"channels"}}.Encode()), http.StatusForbidden)
 	for _, path := range []string{"/settings", "/settings/users", "/settings/access", "/restore", "/nodes", "/operations"} {
 		a.get(path, 403)
 	}
@@ -136,6 +153,63 @@ func TestNativeHumanPanel(t *testing.T) {
 	if linked.Revision != prep || linked.EffectiveState != "active" {
 		t.Fatalf("connection state: %s", linked.EffectiveState)
 	}
+	recorded := a.get("/human/settings?lang=en&prepared="+url.QueryEscape(prep), 200)
+	requirePanelText(t, recorded, "This exact change was recorded.")
+	if strings.Contains(string(recorded), "Prepared only.") || strings.Contains(string(recorded), secret) || strings.Contains(string(recorded), "name=\"confirm\"") {
+		t.Fatal("completed change presented as unconfirmed or secret repeated")
+	}
+	// Human-controlled channels are checked against the current account revision.
+	account, e := store.ReadHumanAccount(ctx, "operator-a")
+	must(e)
+	channels := url.Values{"kind": {"channels"}, "expected_revision": {account.Revision}, "mcp_enabled": {"yes"}}
+	body, _ = a.post("/human/settings/preview?lang=en", channels, 200)
+	channelRev := opsValue(t, body, "prepared")
+	submit(a, "/human/settings", channelRev, 303)
+	submit(a, "/human/settings", channelRev, 303)
+	account, e = store.ReadHumanAccount(ctx, "operator-a")
+	must(e)
+	if account.APIEnabled || !account.MCPEnabled || account.Revision != channelRev {
+		t.Fatal("channel controls not applied independently")
+	}
+	linked, e = store.ReadLinkedConnection(ctx, "fixture-linked", "operator-a", "api")
+	must(e)
+	if linked.EffectiveState != "channel_disabled" {
+		t.Fatal("channel disabled state missing")
+	}
+	requirePanelText(t, a.get("/human/settings?lang=en", 200), "Channel disabled")
+	channels.Set("expected_revision", channelRev)
+	channels.Set("api_enabled", "yes")
+	body, _ = a.post("/human/settings/preview", channels, 200)
+	rev = opsValue(t, body, "prepared")
+	submit(a, "/human/settings", rev, 303)
+	linked, e = store.ReadLinkedConnection(ctx, "fixture-linked", "operator-a", "api")
+	must(e)
+	if linked.EffectiveState != "active" {
+		t.Fatal("re-enabled channel did not show current state")
+	}
+	// Verify expiry and revoke through the actual existing browser form contract.
+	edit := url.Values{"kind": {"connection"}, "account": {"operator-a"}, "id": {"fixture-linked"}, "channel": {"api"}, "action": {"edit"}, "expected_revision": {linked.Revision}, "expires_at": {time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)}}
+	body, _ = a.post("/human/settings/preview?lang=en", edit, 200)
+	editRev := opsValue(t, body, "prepared")
+	submit(a, "/human/settings", editRev, 303)
+	linked, e = store.ReadLinkedConnection(ctx, "fixture-linked", "operator-a", "api")
+	must(e)
+	if linked.State != "expired" || linked.Revision != editRev {
+		t.Fatal("expiration readback mismatch", linked.State)
+	}
+	requirePanelText(t, a.get("/human/settings?lang=en", 200), "Expired")
+	edit.Set("expected_revision", editRev)
+	edit.Set("action", "revoke")
+	body, _ = a.post("/human/settings/preview", edit, 200)
+	revokeRev := opsValue(t, body, "prepared")
+	submit(a, "/human/settings", revokeRev, 303)
+	submit(a, "/human/settings", revokeRev, 303)
+	linked, e = store.ReadLinkedConnection(ctx, "fixture-linked", "operator-a", "api")
+	must(e)
+	if linked.State != "revoked" || linked.Revision != revokeRev {
+		t.Fatal("revocation readback mismatch", linked.State)
+	}
+	requirePanelText(t, a.get("/human/settings?lang=en", 200), "Revoked")
 	body = a.get("/human/settings?lang=en", 200)
 	if strings.Contains(string(body), secret) || strings.Contains(string(body), protocol.Digest([]byte(secret))) {
 		t.Fatal("secret in readback")
@@ -160,5 +234,104 @@ func TestNativeHumanPanel(t *testing.T) {
 	submit(owner, "/settings/users", opsValue(t, body, "prepared"), 303)
 	a.get("/human/settings", 303)
 	owner.get("/settings/users", 200)
-	t.Log("NATIVE_HUMAN_PANEL_PASS: owner isolation, account retry, live grants, scoped read and metadata, private credential, linked retry, session invalidation, EN/FA")
+	t.Log("NATIVE_HUMAN_PANEL_PASS: shared panel independent sessions, CSRF, owner isolation, account retry, live grants, scoped read and metadata, private credential, channel change and linked expiry/revoke/retry, session invalidation, EN/FA")
+	if browser {
+		marker := filepath.Join(t.TempDir(), "browser-done")
+		t.Logf("HUMAN_PANEL_BROWSER_READY url=%s marker=%s", owner.server.URL, marker)
+		ticker := time.NewTicker(200 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				t.Fatal("human panel browser fixture expired")
+			case <-ticker.C:
+				if _, e := os.Stat(marker); e == nil {
+					return
+				}
+			}
+		}
+	}
+}
+
+// Use the same protected local document and verified Unix Owner API as
+// the installed CLI/TUI, against the private fixture only.
+func testHumanLocalCLI(t *testing.T, ctx context.Context, store *controller.Store) {
+	t.Helper()
+	root := t.TempDir()
+	sock := filepath.Join(root, "api.sock")
+	srv, l, e := localapi.Listen(sock, store.Local(10*time.Second), func(uid uint32) bool { return uid == uint32(os.Geteuid()) })
+	if e != nil {
+		t.Fatal(e)
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); _ = srv.Serve(l) }()
+	defer func() { srv.Close(); l.Close(); <-done }()
+	write := func(path string, v any) {
+		t.Helper()
+		raw, e := json.Marshal(v)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = os.WriteFile(path, raw, 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	read := func(path string) []byte {
+		t.Helper()
+		raw, e := os.ReadFile(path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return raw
+	}
+	run := func(action string, input []byte, args ...string) []byte {
+		t.Helper()
+		var out, errout bytes.Buffer
+		argv := append([]string{"-socket", sock}, args...)
+		if e := runOpsCommand(ctx, append(argv, action), bytes.NewReader(input), &out, &errout); e != nil {
+			t.Fatal("local human CLI", action, e)
+		}
+		return out.Bytes()
+	}
+	secretFile := filepath.Join(root, "password")
+	if e = os.WriteFile(secretFile, []byte("synthetic-local-owner-preparation"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	accountFile := filepath.Join(root, "selection.json")
+	write(accountFile, humanAccountSelection{HumanAccountChange: controller.HumanAccountChange{HumanAccount: controller.HumanAccount{ID: "operator-local", Enabled: true, Grants: []controller.AccessGrant{}}}, PasswordFile: secretFile})
+	prepared, e := prepareAccessRequest(ctx, "human-account", accountFile, filepath.Join(root, "prepared-account"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	raw := read(prepared.Change)
+	var account controller.HumanAccount
+	for i := 0; i < 2; i++ {
+		result := run("human-account-save", raw)
+		if bytes.Contains(result, []byte("password_hash")) {
+			t.Fatal("hash field returned")
+		}
+		if e = json.Unmarshal(result, &account); e != nil || account.Revision != prepared.Revision {
+			t.Fatal("account readback", e)
+		}
+	}
+	requirePanelText(t, run("human-accounts", nil), "operator-local")
+	result := run("human-account", nil, "-id", account.ID)
+	requirePanelText(t, result, account.Revision)
+	connectionFile := filepath.Join(root, "connection.json")
+	write(connectionFile, controller.LinkedConnectionChange{ID: "fixture-local-connection", Account: account.ID, Channel: "mcp"})
+	prepared, e = prepareAccessRequest(ctx, "human-connection-issue", connectionFile, filepath.Join(root, "prepared-connection"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	raw = read(prepared.Change)
+	for i := 0; i < 2; i++ {
+		result = run("human-connection-save", raw)
+		if bytes.Contains(result, bytes.TrimSpace(read(prepared.Credential))) || bytes.Contains(result, []byte("credential_sha256")) {
+			t.Fatal("credential material returned")
+		}
+		requirePanelText(t, result, prepared.Revision)
+	}
+	result = run("human-connections", nil, "-id", account.ID)
+	requirePanelText(t, result, "fixture-local-connection")
+	t.Log("HUMAN_LOCAL_CLI_PASS: exact protected preparation, Unix Owner submission/retry and scoped account/connection readback")
 }

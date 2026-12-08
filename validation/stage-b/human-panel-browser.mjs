@@ -1,0 +1,99 @@
+// Exercise the actual disposable TestNativeHumanPanel listener and synthetic
+// accounts. No production URL, real credentials or native engine effects.
+export async function validateHumanPanelBrowser(page, base) {
+    page.setDefaultTimeout(8000);
+    const errors = [];
+    page.on("pageerror", error => errors.push(String(error)));
+    const assert = (ok, message) => { if (!ok) throw Error(message); };
+    const login = async (user, password) => {
+        await page.goto(base+"/login?lang=en");
+        await page.locator('form[action="/login"] input[name=owner]').fill(user);
+        await page.locator('form[action="/login"] input[name=password]').fill(password);
+        await page.locator('form[action="/login"] button').click();
+        await page.locator("main .page-head, main h1").first().waitFor();
+        assert(new URL(page.url()).pathname!=="/login","fixture login failed");
+    };
+    const logout = async () => {
+        await page.locator('form[action="/logout"] button').click();
+        await page.waitForURL("**/login");
+    };
+    const matrix = [];
+    const check = async (paths) => {
+        for (const lang of ["en","fa"]) for (const theme of ["light","dark"]) {
+            await page.evaluate(t => localStorage.setItem("nodrix-theme",t), theme);
+            await page.emulateMedia({colorScheme:theme});
+            for (const [width,height] of [[1440,900],[768,1024],[390,844]]) {
+                await page.setViewportSize({width,height});
+                for (const path of paths) {
+                    const response = await page.goto(base+path+"?lang="+lang);
+                    await page.locator("main").waitFor();
+                    await page.evaluate(async () => { await document.fonts.ready; });
+                    const actual = await page.evaluate(() => ({
+                        dir:document.documentElement.dir,
+                        scroll:document.documentElement.scrollWidth,
+                        theme:document.documentElement.dataset.theme,
+                        font:document.fonts.check("14px Vazirmatn"),
+                        current:document.querySelectorAll('nav [aria-current="page"]').length
+                    }));
+                    assert(response.status()===200 && actual.scroll<=width+1 &&
+                        actual.dir===(lang==="fa"?"rtl":"ltr") &&
+                        actual.theme===theme && (lang!=="fa"||actual.font) &&
+                        actual.current===1, JSON.stringify({path,lang,theme,width,actual,status:response.status()}));
+                    assert(await page.locator("#panel-error").count()===0,"unexpected error on populated route");
+                    matrix.push({path,lang,theme,width,scroll:actual.scroll});
+                }
+            }
+        }
+    };
+    await login("fixture-owner","synthetic-panel-test-password-only");
+    await check(["/settings/users","/settings/users/operator-b"]);
+    await page.goto(base+"/settings/users/operator-b?lang=fa");
+    const rows = page.locator("[data-repeat-list] [data-repeat-row]");
+    const initial = await rows.count();
+    await page.locator("[data-repeat-add]").click();
+    assert(await rows.count()===initial+1,"add grant row");
+    assert(await rows.last().locator("input").first().evaluate(e=>document.activeElement===e),"add grant focus");
+    await rows.last().locator("[data-repeat-remove]").click();
+    assert(await rows.count()===initial,"remove grant row");
+    assert(await page.locator("[data-repeat-add]").evaluate(e=>document.activeElement===e),"remove grant focus");
+    await logout();
+
+    await login("operator-b","fixture-human-password-only");
+    await check(["/human/settings","/human/nodes","/human/nodes/fixture-node-b"]);
+    assert(!(await page.locator("main").innerText()).includes("fixture-node-a"),"foreign node in own detail");
+    // Exercise mobile navigation and actual form review/confirmation, not
+    // merely synthetic markup. Only the fixture's human settings are changed.
+    await page.setViewportSize({width:390,height:844});
+    await page.goto(base+"/human/settings?lang=en");
+    await page.locator("#nav-toggle").click();
+    assert(await page.locator("#nav-toggle").getAttribute("aria-expanded")==="true","mobile menu did not expand");
+    await page.locator('nav a[href="/human/nodes"]').click();
+    await page.waitForURL("**/human/nodes");
+    await page.goto(base+"/human/settings?lang=en");
+    const channels = page.locator('form:has(input[name=kind][value=channels])');
+    await channels.locator('input[name=api_enabled]').uncheck();
+    await channels.locator("button").click();
+    const review = page.locator("#operation-preview");
+    await review.waitFor();
+    assert(await review.locator('input[name=confirm][required]').count()===1,"explicit confirmation missing");
+    const revision = await review.locator('input[name=prepared]').inputValue();
+    await review.locator('input[name=confirm]').check();
+    await review.locator("button").click();
+    await page.waitForURL("**/human/settings");
+    assert(!await channels.locator('input[name=api_enabled]').isChecked(),"channel change not reflected");
+    assert(await channels.locator('input[name=mcp_enabled]').isChecked(),"unselected channel changed");
+    await page.goto(base+"/human/settings?lang=en&prepared="+encodeURIComponent(revision));
+    assert((await page.locator("#operation-preview").innerText()).includes("This exact change was recorded."),"recorded review not distinguished");
+    assert(await page.locator('#operation-preview input[name=confirm]').count()===0,"recorded review offers repeat confirmation");
+    await page.goto(base+"/human/settings?lang=en");
+    await channels.locator('input[name=api_enabled]').check();
+    await channels.locator("button").click();
+    await review.locator('input[name=confirm]').check();
+    await review.locator("button").click();
+    await page.waitForURL("**/human/settings");
+    assert(await channels.locator('input[name=api_enabled]').isChecked(),"channel re-enable not reflected");
+    assert(errors.length===0,JSON.stringify(errors));
+    await page.setViewportSize({width:1024,height:720});
+    await page.goto(base+"/human/settings?lang=fa");
+    return {matrixCount:matrix.length,noOverflow:matrix.every(v=>v.scroll<=v.width+1),repeatRowsAndFocus:true,mobileNavigation:true,channelReviewReadback:true,recordedReview:true,errors};
+}

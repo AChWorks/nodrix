@@ -2601,15 +2601,36 @@ The trusted installation Owner can use the authenticated local Unix API:
 | POST `/v1/access/connections/save` | Issue, rotate, revise expiry or revoke selected connection |
 
 These are **local Owner administration**, not remotely callable machine
-operations. Use the existing verified Owner socket, and prepare protected
-JSON documents locally. Account saves select `id`, a fresh `revision`,
+operations. The existing CLI/TUI uses the same verified Owner socket:
+`nodrix ops -socket /absolute/socket human-accounts`,
+`-id ACCOUNT human-account`, and `-id ACCOUNT human-connections`.
+The two list actions support the existing `-limit` and `-cursor`
+options. Submit an exact, privately prepared JSON document through
+`human-account-save` or `human-connection-save` using stdin; the
+Controller's native validation and Owner peer authorization remain
+authoritative. The existing Controller TUI groups these read and
+confirmed document-submission actions with standalone access management.
+Do not submit raw passwords or bearers in JSON. Account saves select `id`, a fresh `revision`,
 `expected_revision` for edits, the complete `grants` list (the existing
 operation/node/resource/action contract), and explicit `enabled`,
 `api_enabled`, `mcp_enabled` values. Supply an Argon2id PHC
 `password_hash` on creation or deliberate password replacement; omit it
 on other edits. The hash is input-only and neither returned nor logged.
-Use the maintained Argon2id library, not a plaintext password in the save
-document. Keep account and credential preparation documents private.
+For local private preparation, use the existing `nodrix access`
+command with `-selection /absolute/selection.json -output /absolute/new-directory human-account`.
+The selection contains the account ID, current grants, explicit enablement
+flags and expected revision for edits. Select a private `password_file`
+when creating or replacing a password; omit it to preserve the current
+password. The existing Argon2id implementation prepares the hash and
+the generated revision in the private `change.json` output; no
+password or hash is emitted in the preparation result. Use
+`human-connection-issue`, `human-connection-edit`, or
+`human-connection-revoke` with the connection selection fields described
+below (omit the generated revision, digest and revoke flag).
+The existing guided access preparation in TUI accepts the same actions.
+Retain the exact document for submission and retry; the issue action
+writes its bearer separately to the private output directory.
+Keep account and credential preparation documents private.
 
 Connection saves select `id`, `account`, `channel`, a fresh `revision`
 and, for edits, `expected_revision`. Issue or rotate with the SHA-256
@@ -2622,6 +2643,16 @@ channel bindings do not change for an existing ID. Read the exact revision
 on an uncertain result and retry the identical prepared document where
 appropriate; do not automatically reissue. Observe both credential
 `state` and account/channel `effective_state` in connection readback.
+In Web Settings, Users & Permissions shows the current account revision;
+linked connection details show their independent revision, expiration,
+effective state and last update. Review and confirm the exact selected
+change. A completed review is shown as recorded; an attempted submission
+without a completed response calls for checking current readback before
+repeating the exact retained review. Browser preparations are scoped to
+the existing session. If that session is lost, sign in and reconcile the
+current record before preparing a different change. This is not a
+durable browser preparation store; previously admitted native work is
+governed by the durable Controller workflow below.
 Retired credentials remain retired on revocation; a fresh credential
 under the current writer must be selected explicitly.
 

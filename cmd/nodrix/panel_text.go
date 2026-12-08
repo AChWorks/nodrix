@@ -27,6 +27,8 @@ var panelMessages = map[string][2]string{
 	"human_password_help":      {"Leave blank to keep the current password.", "برای حفظ رمز عبور فعلی خالی بگذارید."},
 	"human_password_change":    {"Replace password", "تغییر رمز عبور"},
 	"human_password_unchanged": {"Keep password", "حفظ رمز عبور"},
+	"human_review_recorded":    {"This exact change was recorded. Open the selected record to check its current state.", "این تغییر دقیق ثبت شده است. برای مشاهده وضعیت فعلی، سابقه انتخاب‌شده را باز کنید."},
+	"human_review_attempted":   {"A submission was attempted. Check the current revision before retrying this exact change; a missing response is not proof of failure.", "درخواست ارسال شده است. پیش از تکرار همین تغییر، نسخه فعلی را بررسی کنید؛ دریافت‌نشدن پاسخ، اثبات شکست نیست."},
 	"human_review":             {"Review exact access change", "بررسی تغییر دقیق دسترسی"},
 	"human_confirm_change":     {"Apply this exact selected change.", "فقط همین تغییر دقیق اعمال شود."},
 	"human_saved":              {"Access change recorded.", "تغییر دسترسی ثبت شد."},
