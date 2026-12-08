@@ -25,6 +25,7 @@ func validConnectionKind(k string) bool { return k == connectionGroup || k == co
 // in independent groups. Workflow identities have their own namespace.
 type ConnectionDocument struct {
 	Name    string             `json:"name"`
+	Pair    *CreationPair      `json:"pair,omitempty"`
 	Retired bool               `json:"retired"`
 	Members []InspectSelection `json:"members"`
 }
@@ -73,6 +74,9 @@ type ConnectionDetail struct {
 func normalizeConnectionChange(v ConnectionChange) (ConnectionChange, error) {
 	if !v.CatalogEdit.valid() || !protocol.ValidID(v.ID) || strings.TrimSpace(v.Name) == "" || strings.ContainsRune(v.Name, 0) || v.Members == nil {
 		return v, catalogInvalid("connection")
+	}
+	if v.Pair != nil && !v.Pair.valid() {
+		return v, invalidCreationPair()
 	}
 	if _, err := explicitConnectionMembers(v.Members); err != nil {
 		return v, err
@@ -130,6 +134,13 @@ func (s *Store) SaveConnection(ctx context.Context, v ConnectionChange, actor st
 		if retry {
 			out = old
 			return nil
+		}
+		// A selected pair can describe an external/direct connection with
+		// no managed resource at all. Keep older unrestricted groups valid.
+		if !equalCreationPair(v.Pair, old.Pair) {
+			if e = checkCreationPairNodes(ctx, tx, v.Pair); e != nil {
+				return e
+			}
 		}
 		// A metadata edit may preserve a historical selection. A newly
 		// selected member must be the current effective record at review.
@@ -192,10 +203,11 @@ func (s *Store) connectionFrom(ctx context.Context, tx pgx.Tx, sel ConnectionSel
 			return out, nil, err
 		}
 		out.Group = &r
+		out.Evidence.Pair = r.Pair
 		if err = tx.QueryRow(ctx, "SELECT max(revision) FROM connection_revisions WHERE id=$1", sel.ID).Scan(&out.CurrentRevision); err != nil {
 			return out, nil, err
 		}
-		out.ConnectionSummary = summarizeConnection(sel.Kind, r.ID, r.Name, r.Revision, r.Retired, members, nil, nil)
+		out.ConnectionSummary = summarizeConnection(sel.Kind, r.ID, r.Name, r.Revision, r.Retired, members, r.Pair, nil)
 		return out, members, nil
 	case connectionWorkflow:
 		if sel.Revision != 0 {
@@ -267,8 +279,9 @@ func (s *Store) ListConnections(ctx context.Context, q BrowseQuery) (BrowsePage[
 	rows, err := tx.Query(ctx, `WITH candidates AS (
 SELECT r.id,'group' AS kind FROM connection_revisions r
 WHERE r.id >= $1 AND NOT EXISTS(SELECT 1 FROM connection_revisions newer WHERE newer.id=r.id AND newer.revision>r.revision)
-AND ($3='' OR EXISTS(SELECT 1 FROM jsonb_array_elements(r.document->'members') m WHERE m->>'node'=$3))
+AND ($3='' OR r.document->'pair'->>'node_a'=$3 OR r.document->'pair'->>'node_b'=$3 OR EXISTS(SELECT 1 FROM jsonb_array_elements(r.document->'members') m WHERE m->>'node'=$3))
 AND ($4='' OR strpos(lower(r.id),lower($4))>0 OR strpos(lower(r.document->>'name'),lower($4))>0
+ OR strpos(lower(r.document->'pair'->>'node_a'),lower($4))>0 OR strpos(lower(r.document->'pair'->>'node_b'),lower($4))>0
  OR EXISTS(SELECT 1 FROM jsonb_array_elements(r.document->'members') m WHERE strpos(lower(m->>'node'),lower($4))>0))
 UNION ALL
 SELECT p.workflow_id,'workflow' FROM creation_workflow_plans p

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"net"
 	"net/netip"
@@ -51,6 +52,9 @@ func connectionFormDraft(v url.Values) (controller.PairCreationDraft, error) {
 			if err != nil || s == nil {
 				return d, connectionFormError("Select exact existing resources.")
 			}
+			if s.Node != d.Pair.NodeA && s.Node != d.Pair.NodeB {
+				return d, connectionFormError("Select existing resources belonging to the selected nodes.")
+			}
 			d.Reuse = append(d.Reuse, *s)
 		}
 		if len(d.Reuse) == 0 {
@@ -85,17 +89,11 @@ func connectionFormDraft(v url.Values) (controller.PairCreationDraft, error) {
 				}
 				l.UDPPort = p
 			}
-			if mtu := v.Get("mtu_mode"); mtu != "" {
-				n := 0
-				if raw := v.Get("mtu_bytes"); mtu == "manual" && raw != "" {
-					var err error
-					n, err = strconv.Atoi(raw)
-					if err != nil {
-						return d, connectionFormError("Invalid MTU.")
-					}
-				}
-				l.Native = &protocol.STLPlainConfig{MTU: &protocol.STLMTUPolicy{Mode: mtu, Bytes: n}}
+			native, err := connectionPlainOptions(v, side.local, backend)
+			if err != nil {
+				return d, err
 			}
+			l.Native = native
 			resource := protocol.Resource{Engine: "stl", Instance: id, Link: l}
 			if err := resource.Validate(); err != nil {
 				return d, connectionFormError(err.Error())
@@ -133,6 +131,9 @@ func connectionFormDraft(v url.Values) (controller.PairCreationDraft, error) {
 		}
 	}
 	serverCredential, clientCredential := v.Get("credential_"+serverSide), v.Get("credential_"+clientSide)
+	if serverCredential == "" {
+		serverCredential = clientCredential
+	}
 	if clientCredential == "" {
 		clientCredential = serverCredential
 	}
@@ -164,35 +165,28 @@ func connectionFormDraft(v url.Values) (controller.PairCreationDraft, error) {
 		if profile.TLS {
 			b.TLS = &protocol.BackhaulTLS{Certificate: v.Get("certificate"), Key: v.Get("private_key")}
 		}
+		serverOptions, err := parseConnectionBackhaulOptions(v, mode, protocol.BackhaulServer)
+		if err != nil {
+			return d, err
+		}
+		clientOptions, err := parseConnectionBackhaulOptions(v, mode, protocol.BackhaulClient)
+		if err != nil {
+			return d, err
+		}
+		b.Native.Options = serverOptions
+		cli := &protocol.Backhaul{Role: protocol.BackhaulClient, Transport: mode, Tunnel: dial, Credential: clientCredential}
+		if clientOptions != (protocol.BackhaulOptions{}) {
+			cli.Native = &protocol.BackhaulNativeConfig{Options: clientOptions}
+		}
 		server = protocol.Resource{Engine: "backhaul", Instance: instance, Backhaul: b}
-		client = protocol.Resource{Engine: "backhaul", Instance: instance, Backhaul: &protocol.Backhaul{Role: protocol.BackhaulClient, Transport: mode, Tunnel: dial, Credential: clientCredential}}
+		client = protocol.Resource{Engine: "backhaul", Instance: instance, Backhaul: cli}
 	} else if transfer == "frp" {
-		serverSpec := &protocol.FRPServer{Control: bind, ProxyBind: v.Get("proxy_bind"), ForceTLS: v.Get("force_tls") == "yes", TLS: protocol.FRPMaterial{Certificate: v.Get("certificate"), Key: v.Get("private_key")}}
-		clientSpec := &protocol.FRPClient{Server: dial, Source: v.Get("client_source"), EnableTLS: v.Get("enable_tls") == "yes", ServerName: v.Get("server_name"), UseSystemCA: v.Get("system_ca") == "yes", TLS: protocol.FRPMaterial{TrustedCA: v.Get("trusted_ca")}, Proxies: []protocol.FRPProxy{}}
-		switch v.Get("login_fail_exit") {
-		case "yes", "no":
-			x := v.Get("login_fail_exit") == "yes"
-			clientSpec.LoginFailExit = &x
-		case "":
-		default:
-			return d, connectionFormError("Invalid FRP login failure choice.")
+		serverFRP, clientFRP, err := connectionFRPSpecs(v, bind, dial, serverCredential, clientCredential)
+		if err != nil {
+			return d, err
 		}
-		proxies, complete := frpFormRows(v, []string{"proxy_name", "proxy_protocol", "proxy_backend", "proxy_port"})
-		if !complete {
-			return d, connectionFormError("Incomplete proxy row.")
-		}
-		for _, m := range proxies {
-			if m["proxy_name"] == "" && m["proxy_backend"] == "" && m["proxy_port"] == "" {
-				continue
-			}
-			port, err := pairFormPort(m["proxy_port"])
-			if err != nil {
-				return d, err
-			}
-			clientSpec.Proxies = append(clientSpec.Proxies, protocol.FRPProxy{Name: m["proxy_name"], Protocol: m["proxy_protocol"], Backend: m["proxy_backend"], RemotePort: port})
-		}
-		server = protocol.Resource{Engine: "frp", Instance: instance, FRP: &protocol.FRP{Credential: serverCredential, Server: serverSpec}}
-		client = protocol.Resource{Engine: "frp", Instance: instance, FRP: &protocol.FRP{Credential: clientCredential, Client: clientSpec}}
+		server = protocol.Resource{Engine: "frp", Instance: instance, FRP: &serverFRP}
+		client = protocol.Resource{Engine: "frp", Instance: instance, FRP: &clientFRP}
 	} else {
 		return d, connectionFormError("Select an implemented transfer configuration.")
 	}
@@ -203,4 +197,212 @@ func connectionFormDraft(v url.Values) (controller.PairCreationDraft, error) {
 		d.Transfer = append(d.Transfer, ep)
 	}
 	return d, nil
+}
+
+// Metadata-only pair selection has no side effects. Both human interfaces
+// build the same catalog change from the explicit pair and current writer.
+func connectionGroupDraft(d controller.PairCreationDraft, name, writer string) controller.ConnectionChange {
+	if strings.TrimSpace(name) == "" {
+		name = d.Pair.NodeA + " / " + d.Pair.NodeB
+	}
+	return controller.ConnectionChange{
+		ID: d.WorkflowID, CatalogEdit: controller.CatalogEdit{WriterGeneration: writer},
+		ConnectionDocument: controller.ConnectionDocument{Name: name, Pair: &d.Pair, Members: append([]controller.InspectSelection{}, d.Reuse...)},
+	}
+}
+
+func connectionHasEffects(d controller.PairCreationDraft) bool {
+	return len(d.Connectivity)+len(d.Transfer) > 0
+}
+
+// Shared advisory selection projection. Save/preview rechecks exact
+// current ownership, selection and fence; neither UI grants authority.
+func connectionSelectableMembers(page controller.BrowsePage[controller.ResourceInventory]) []controller.InspectSelection {
+	var out []controller.InspectSelection
+	for _, row := range page.Items {
+		snapshot, source := row.CentralDesired, "central"
+		if snapshot != nil && snapshot.Fence != row.Fence {
+			snapshot = nil
+		}
+		if row.ReturnedState != nil && row.ReturnedState.Fence == row.Fence && snapshot == nil {
+			snapshot, source = row.ReturnedState, "returned"
+		}
+		if snapshot == nil || !snapshot.Present {
+			continue
+		}
+		out = append(out, controller.InspectSelection{Node: row.Node, Resource: row.Resource, Source: source, OperationID: snapshot.OperationID, Fence: row.Fence, Epoch: page.Epoch, WriterGeneration: page.WriterGeneration})
+	}
+	return out
+}
+
+// Native omission is represented by a blank field. Explicit zero and false
+// are retained; provider-specific applicability is owned by protocol.
+type connectionNativeField struct{ Key, Name, Type string }
+
+func connectionBackhaulFields(transfer, role string) []connectionNativeField {
+	mode, ok := strings.CutPrefix(transfer, "backhaul:")
+	if !ok {
+		return nil
+	}
+	var fields []connectionNativeField
+	for _, o := range (protocol.BackhaulOptions{}).Entries(protocol.Backhaul{Role: role, Transport: mode}) {
+		if o.Applicable {
+			fields = append(fields, connectionNativeField{Key: "bh_" + role + "_" + o.Name, Name: o.Name, Type: o.Type})
+		}
+	}
+	return fields
+}
+func parseConnectionBackhaulOptions(v url.Values, mode, role string) (protocol.BackhaulOptions, error) {
+	var out protocol.BackhaulOptions
+	prefix := "bh_" + role + "_"
+	values := map[string]any{}
+	// Parse every known field so invalid role/transport selections fail
+	// explicitly instead of silently dropping the operator's intent.
+	known := map[string]bool{}
+	b := protocol.Backhaul{Role: role, Transport: mode}
+	for _, o := range out.Entries(b) {
+		key := prefix + o.Name
+		known[key] = true
+		raw := v.Get(key)
+		if raw == "" {
+			continue
+		}
+		if !o.Applicable {
+			return out, connectionFormError("Backhaul option not applicable: " + o.Name)
+		}
+		switch o.Type {
+		case "boolean":
+			if raw != "true" && raw != "false" {
+				return out, connectionFormError("Invalid Backhaul boolean: " + o.Name)
+			}
+			values[o.Name] = raw == "true"
+		case "integer":
+			n, e := strconv.Atoi(raw)
+			if e != nil {
+				return out, connectionFormError("Invalid Backhaul integer: " + o.Name)
+			}
+			values[o.Name] = n
+		case "uint16":
+			n, e := pairFormPort(raw)
+			if e != nil {
+				return out, e
+			}
+			values[o.Name] = n
+		case "string":
+			values[o.Name] = raw
+		default:
+			return out, connectionFormError("Unknown Backhaul option type: " + o.Type)
+		}
+	}
+	for key := range v {
+		if strings.HasPrefix(key, prefix) && !known[key] && v.Get(key) != "" {
+			return out, connectionFormError("Unknown Backhaul option: " + key)
+		}
+	}
+	raw, err := json.Marshal(values)
+	if err != nil {
+		return out, err
+	}
+	if err = json.Unmarshal(raw, &out); err != nil {
+		return out, err
+	}
+	return out, out.Validate(b)
+}
+
+func connectionPlainOptions(v url.Values, side, backend string) (*protocol.STLPlainConfig, error) {
+	var n protocol.STLPlainConfig
+	mode, raw := v.Get("mtu_mode_"+side), v.Get("mtu_bytes_"+side)
+	if mode == "" {
+		mode, raw = v.Get("mtu_mode"), v.Get("mtu_bytes")
+	}
+	if mode == "" && raw != "" {
+		mode = "manual"
+	}
+	if mode != "" {
+		mtu := 0
+		if mode == "manual" && raw != "" {
+			var err error
+			mtu, err = strconv.Atoi(raw)
+			if err != nil {
+				return nil, connectionFormError("Invalid MTU.")
+			}
+		}
+		n.MTU = &protocol.STLMTUPolicy{Mode: mode, Bytes: mtu}
+	}
+	mode = v.Get("tx_queue_mode_" + side)
+	if mode == "" && v.Get("tx_queue_packets_"+side) != "" {
+		mode = "managed"
+	}
+	if mode != "" {
+		q := protocol.STLTXQueuePolicy{Managed: mode == "managed"}
+		if mode != "managed" && mode != "unmanaged" {
+			return nil, connectionFormError("Invalid TX queue policy.")
+		}
+		if raw := v.Get("tx_queue_packets_" + side); raw != "" {
+			x, err := strconv.ParseUint(raw, 10, 32)
+			if err != nil {
+				return nil, connectionFormError("Invalid TX queue count.")
+			}
+			q.Packets = uint32(x)
+		}
+		n.TXQueue = &q
+	}
+	if backend == "gre" {
+		g := protocol.STLGREOptions{}
+		selected := false
+		for _, o := range []struct {
+			key string
+			dst *uint8
+		}{{"ttl", &g.TTL}, {"tos", &g.TOS}} {
+			if raw := v.Get("gre_" + o.key + "_" + side); raw != "" {
+				x, err := strconv.ParseUint(raw, 10, 8)
+				if err != nil {
+					return nil, connectionFormError("Invalid GRE " + o.key)
+				}
+				*o.dst = uint8(x)
+				selected = true
+			}
+		}
+		for _, o := range []struct {
+			key string
+			dst *bool
+		}{{"disable_pmtud", &g.DisablePMTUD}, {"checksum", &g.Checksum}, {"sequence", &g.Sequence}} {
+			if raw := v.Get("gre_" + o.key + "_" + side); raw != "" {
+				if raw != "yes" && raw != "no" {
+					return nil, connectionFormError("Invalid GRE " + o.key)
+				}
+				*o.dst = raw == "yes"
+				selected = true
+			}
+		}
+		if selected {
+			n.GRE = &g
+		}
+	}
+	if n.MTU == nil && n.TXQueue == nil && n.GRE == nil {
+		return nil, nil
+	}
+	return &n, nil
+}
+
+// Use the same native role parser as the standalone FRP workflow; only
+// the pair-specific endpoint and complementary role mapping belongs here.
+func connectionFRPSpecs(v url.Values, bind, dial, serverCredential, clientCredential string) (protocol.FRP, protocol.FRP, error) {
+	var empty protocol.FRP
+	server := url.Values{"role": {"server"}, "credential": {serverCredential}, "frp_control": {bind}}
+	client := url.Values{"role": {"client"}, "credential": {clientCredential}, "frp_server": {dial}, "frp_proxies_empty": {"yes"}}
+	for key, field := range map[string]string{"proxy_bind": "frp_proxy_bind", "force_tls": "frp_force_tls", "certificate": "frp_certificate", "private_key": "frp_key", "server_trusted_ca": "frp_trusted_ca", "registration_bind": "frp_registration_bind", "registration_credential": "frp_registration_credential"} {
+		server.Set(field, v.Get(key))
+	}
+	for key, field := range map[string]string{"client_source": "frp_source", "enable_tls": "frp_enable_tls", "server_name": "frp_server_name", "system_ca": "frp_system_ca", "trusted_ca": "frp_trusted_ca", "client_certificate": "frp_certificate", "client_private_key": "frp_key", "login_fail_exit": "frp_login_fail_exit", "client_id": "frp_client_id", "client_user": "frp_user"} {
+		client.Set(field, v.Get(key))
+	}
+	server["frp_port_start"], server["frp_port_end"] = v["frp_port_start"], v["frp_port_end"]
+	client["frp_proxy_name"], client["frp_proxy_protocol"], client["frp_proxy_backend"], client["frp_proxy_port"] = v["proxy_name"], v["proxy_protocol"], v["proxy_backend"], v["proxy_port"]
+	a, err := parseFRPOperationForm(&panelOperations{Form: map[string]string{"role": "server", "credential": serverCredential}}, server)
+	if err != nil {
+		return empty, empty, err
+	}
+	b, err := parseFRPOperationForm(&panelOperations{Form: map[string]string{"role": "client", "credential": clientCredential}}, client)
+	return a, b, err
 }

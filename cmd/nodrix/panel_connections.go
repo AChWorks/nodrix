@@ -24,14 +24,14 @@ type panelConnectionCapability struct {
 	Profiles    []string
 }
 type panelConnectionDraft struct {
-	Values                  url.Values
-	Nodes                   []protocol.NodeInventory
-	Choices                 []panelConnectionChoice
-	Capabilities            []panelConnectionCapability
-	Review                  *controller.CreationOwnerReview
-	Raw, Signature, Outcome string
-	Group                   *controller.ConnectionChange
-	Mappings, Proxies       []map[string]string
+	Values                        url.Values
+	Nodes                         []protocol.NodeInventory
+	Choices                       []panelConnectionChoice
+	Capabilities                  []panelConnectionCapability
+	Review                        *controller.CreationOwnerReview
+	Raw, Signature, Outcome       string
+	Group                         *controller.ConnectionChange
+	Mappings, Proxies, PortRanges []map[string]string
 }
 
 func connectionURL(kind, id string) string {
@@ -120,8 +120,12 @@ func newPanelConnectionDraft(values url.Values) *panelConnectionDraft {
 	}
 	d.Mappings, _ = frpFormRows(values, []string{"entry", "end_port", "backend"})
 	d.Proxies, _ = frpFormRows(values, []string{"proxy_name", "proxy_protocol", "proxy_backend", "proxy_port"})
+	d.PortRanges, _ = frpFormRows(values, frpPortFields)
 	if len(d.Mappings) == 0 {
 		d.Mappings = []map[string]string{{}}
+	}
+	if len(d.PortRanges) == 0 {
+		d.PortRanges = []map[string]string{{}}
 	}
 	if len(d.Proxies) == 0 {
 		d.Proxies = []map[string]string{{"proxy_protocol": "tcp"}}
@@ -165,22 +169,7 @@ func (p *panel) fillConnectionDraft(ctx context.Context, d *panelConnectionDraft
 			if err != nil {
 				return err
 			}
-			for _, row := range page.Items {
-				// Preserve the actual current returned/central selection;
-				// Store rechecks the selected record and fence on review.
-				var snapshot *controller.ResourceSnapshot
-				source := "central"
-				if row.CentralDesired != nil && row.CentralDesired.Fence == row.Fence && row.CentralDesired.Present {
-					snapshot = row.CentralDesired
-				}
-				if row.ReturnedState != nil && row.ReturnedState.Fence == row.Fence && row.ReturnedState.Present && (row.LocalAuthority || snapshot == nil) {
-					snapshot = row.ReturnedState
-					source = "returned"
-				}
-				if snapshot == nil {
-					continue
-				}
-				sel := controller.InspectSelection{Node: row.Node, Resource: row.Resource, Source: source, OperationID: snapshot.OperationID, Fence: row.Fence, Epoch: page.Epoch, WriterGeneration: page.WriterGeneration}
+			for _, sel := range connectionSelectableMembers(page) {
 				raw := selectionJSON(sel)
 				d.Choices = append(d.Choices, panelConnectionChoice{Selection: sel, Raw: raw, Selected: slices.Contains(d.Values["reuse"], raw)})
 			}
@@ -232,16 +221,13 @@ func (p *panel) operationalConnectionPreview(w http.ResponseWriter, r *http.Requ
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
 	selection, err := connectionFormDraft(d.Values)
-	if err == nil && len(selection.Connectivity)+len(selection.Transfer) == 0 && len(selection.Reuse) > 0 {
+	if err == nil && !connectionHasEffects(selection) {
 		// An existing-only association is metadata, not an invented native job.
 		page, e := p.backup.store.ListConnections(ctx, controller.BrowseQuery{Limit: 1})
 		err = e
 		if err == nil {
-			name := d.Values.Get("name")
-			if strings.TrimSpace(name) == "" {
-				name = selection.Pair.NodeA + " / " + selection.Pair.NodeB
-			}
-			d.Group = &controller.ConnectionChange{CatalogEdit: controller.CatalogEdit{WriterGeneration: page.WriterGeneration}, ID: selection.WorkflowID, ConnectionDocument: controller.ConnectionDocument{Name: name, Members: selection.Reuse}}
+			group := connectionGroupDraft(selection, d.Values.Get("name"), page.WriterGeneration)
+			d.Group = &group
 		}
 	} else if err == nil {
 		var review controller.CreationOwnerReview
@@ -332,6 +318,9 @@ func (p *panel) operationalConnectionGroupSave(w http.ResponseWriter, r *http.Re
 	}
 	rev, err := catalogRevision(r.PostForm.Get("expected_revision"))
 	change := controller.ConnectionChange{ID: r.PostForm.Get("id"), CatalogEdit: controller.CatalogEdit{WriterGeneration: r.PostForm.Get("writer_generation"), ExpectedRevision: rev}, ConnectionDocument: controller.ConnectionDocument{Name: r.PostForm.Get("name"), Retired: r.PostForm.Get("retired") == "yes", Members: []controller.InspectSelection{}}}
+	if a, b := r.PostForm.Get("node_a"), r.PostForm.Get("node_b"); a != "" || b != "" {
+		change.Pair = &controller.CreationPair{NodeA: a, NodeB: b}
+	}
 	for _, raw := range r.PostForm["member"] {
 		if err != nil {
 			break
