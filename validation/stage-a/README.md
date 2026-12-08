@@ -2,6 +2,8 @@
 
 This directory is a disposable proving consumer, not NODRIX runtime, an installer, final schema, identity issuer or support claim. [ARCHITECTURE](../../docs/ARCHITECTURE.md) owns the selected initial implementation baseline; [Issue #1](https://github.com/AChWorks/nodrix/issues/1) and the integrating PR own observed evidence and gates.
 
+**Historical evidence only (Owner decision 2026-12-08):** The AChrix/Bridge comparative experiments are concluded and excluded from ongoing NODRIX technology evaluation and required runtime validation. Preserve their exact reproduction below for evidence; do not run them as a routine acceptance gate or introduce their dependencies into the product. Current architecture and affected direct product tests govern.
+
 ## Scope and reproduction
 
 Use an explicitly authorized non-production Linux workspace as a non-root user. No public bind, existing database/schema, host-wide package install, service restart, kernel/network change or production credential is required. All generated credentials, databases, backups and processes are synthetic and private. Reuse compatible tools already present; exact module and validation toolchain versions in these manifests are proof pins, not installed-host requirements.
