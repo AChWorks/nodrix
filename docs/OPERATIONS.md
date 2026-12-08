@@ -1310,14 +1310,63 @@ native unit. An invalid selected tuple is diagnosed for that instance,
 not silently replaced by the default. Existing configurations without
 `instances` retain their behavior and historical ownership/receipt bytes.
 The capability report's existing artifact fields describe the defaults;
-additional scoped checks identify selected instance artifact/template
-observations, with identical selections reused during one traversal.
+additional scoped checks identify selected instance and migration-target
+artifact/template observations, with identical selections reused during
+one traversal.
 They do not attest to running versions or peer health. Older Agent
 configuration readers may not understand the optional field; retain
 the previous compatible configuration for a selected rollback.
 
 For snapshot-preserving migration, independently stage and verify the
 source and target executable/template pairs for the same native role.
+
+The structured preparation workflow joins release acquisition, native unit
+installation and configuration selection without editing an active Agent
+configuration in place:
+
+1. Discover and acquire the selected release/member through the shared
+   release actions above, or retain an independently verified existing
+   native installation. For Backhaul/FRP, publish the selected protected
+   executable and matching role-specific template using the existing
+   artifact and `unit-install` / `unit-adopt` actions. Supply a template
+   whose native invocation uses that exact executable, the same selected
+   state root, account and per-instance config path. Retain the source
+   tuple for recovery. A template's bytes and manager registration alone
+   do not establish an instance's running identity.
+2. Use `nodrix deployment-local -plan /absolute/private/engine-plan.json -action native-engine-prepare`.
+   Select the current protected Agent `source`, its exact
+   `expected_configuration` (bytes and sha256), a new private
+   `directory` and `selections`. Each entry has `component` (`stl`,
+   `backhaul`, `frps`, or `frpc`) and `selection` (binary, digest,
+   template, template_digest; STL uses only binary and digest).
+   Use the acquired member's actual immutable path and digest, or an
+   independently selected installed path. For an unconfigured component,
+   supply `initial_profile` with the existing Agent native role settings
+   (STL IP client, or the native role root, credentials, account, clients
+   and observation interval). Selected identity fields are filled from
+   the selection; a conflicting supplied identity is rejected.
+   Existing profiles retain defaults, instance selections and recovery
+   choices: the new tuple is appended only to migration_targets.
+   STL has one shared provider; prepare its selected binary/digest while
+   retaining its IP client. Install/upgrade STL itself through its native
+   installer, not by treating a copied executable as an installed provider.
+3. The preparation uses the existing protected configuration publication,
+   verifies exact selected artifact/template bytes and observes
+   prerequisites. It returns source/configuration identities, selected
+   tuple IDs and dispositions. No native instance starts, ownership
+   changes, journal initialization, Agent restart or shared-state write
+   is authorized by this action. Existing target directories are not
+   overwritten; retain the source and use a fresh directory for another
+   preparation. For an enrolled Agent, keep the current identity,
+   controller selection and TLS paths. Observe existing pending
+   operations and native state compatibility, then use an independently
+   authorized activation/update with recovery. For STL, coordinate all
+   readers/writers before permitting the selected native version to
+   upgrade the shared State. Do not roll back only a binary across an
+   incompatible State schema. For Backhaul/FRP, use the ordinary typed
+   migration below after the new local choices are loaded.
+
+
 Configure additional eligible local tuples in the optional
 `migration_targets` array using the same four fields as an instance
 selection; retain any source tuple needed for a future explicit reverse

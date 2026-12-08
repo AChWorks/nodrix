@@ -28,6 +28,22 @@ func (s NativeArtifactSelection) validate() error {
 	return nil
 }
 
+// Verify checks the exact selected executable and template bytes using the
+// adapter's existing integrity checks. Actual native unit admission and
+// compatibility still belong to the resource lifecycle.
+func (s NativeArtifactSelection) Verify(ctx context.Context) error {
+	if err := s.validate(); err != nil {
+		return err
+	}
+	if err := verifyBinary(ctx, s.Binary, s.Digest); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.apply(nativeUnit{}).verifyTemplate()
+}
+
 func (s NativeArtifactSelection) apply(n nativeUnit) nativeUnit {
 	n.Binary, n.Digest = s.Binary, s.Digest
 	n.Template, n.TemplateDigest = s.Template, s.TemplateDigest
@@ -36,27 +52,46 @@ func (s NativeArtifactSelection) apply(n nativeUnit) nativeUnit {
 
 // Keep existing capability wire shape. Default artifact fields describe
 // only the role default. Additional checks describe each explicitly selected
-// instance without pretending to observe a running process. Reuse identical
+// instance and migration target without pretending to observe a running process. Reuse identical
 // tuples during one traversal, not a persistent or freshness cache.
-func observeInstanceSelections(ctx context.Context, prefix string, selections map[string]NativeArtifactSelection,
+func observeConfiguredNativeSelections(ctx context.Context, prefix string, instances map[string]NativeArtifactSelection, targets []NativeArtifactSelection,
 	base nativeUnit, source string, args []string) []CapabilityCheck {
+	cache := make(map[NativeArtifactSelection][]CapabilityCheck)
+	out := observeNativeSelections(ctx, prefix, "instance", instances, base, source, args, cache)
+	selections := make(map[string]NativeArtifactSelection)
+	var invalid bool
+	for _, s := range targets {
+		if id := s.ID(); id != "" {
+			selections[id] = s
+		} else {
+			invalid = true
+		}
+	}
+	out = append(out, observeNativeSelections(ctx, prefix, "migration", selections, base, source, args, cache)...)
+	if invalid && ctx.Err() == nil {
+		out = append(out, notObserved(prefix+"migration_selection", "invalid_native_artifact_selection"))
+	}
+	return out
+}
+
+func observeNativeSelections(ctx context.Context, prefix, scope string, selections map[string]NativeArtifactSelection,
+	base nativeUnit, source string, args []string, cache map[NativeArtifactSelection][]CapabilityCheck) []CapabilityCheck {
 	keys := make([]string, 0, len(selections))
 	for key := range selections {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	cache := make(map[NativeArtifactSelection][]CapabilityCheck)
 	var out []CapabilityCheck
 	for _, key := range keys {
 		if ctx.Err() != nil {
 			break
 		}
 		sel := selections[key]
-		name := prefix + "instance_" + key + "_"
+		name := prefix + scope + "_" + key + "_"
 		// Invalid keys are local configuration errors, not usable selections.
 		// Do not expose arbitrary malformed strings in telemetry names.
-		if !protocol.ValidID(key) {
-			out = append(out, notObserved(prefix+"instance_selection", "invalid_instance_identity"))
+		if scope == "instance" && !protocol.ValidID(key) {
+			out = append(out, notObserved(prefix+scope+"_selection", "invalid_instance_identity"))
 			continue
 		}
 		checks, ok := cache[sel]

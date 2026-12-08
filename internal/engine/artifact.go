@@ -11,6 +11,12 @@ import (
 	"github.com/AChWorks/nodrix/internal/artifact"
 )
 
+// VerifyExecutable checks the same protected local artifact identity used
+// by native adapters. It does not run the executable or assert compatibility.
+func VerifyExecutable(ctx context.Context, path, digest string) error {
+	return verifyBinary(ctx, path, digest)
+}
+
 func verifyBinary(ctx context.Context, path, digest string) error {
 	if err := ctx.Err(); err != nil {
 		return err

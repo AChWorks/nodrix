@@ -108,6 +108,13 @@ func runLocalLifecycle(ctx context.Context, args []string, out io.Writer) error 
 		}
 		result, err := applyNativePackage(ctx, selection, os.Stdin, os.Stderr)
 		return errors.Join(err, emitRecovery(out, result))
+	case "native-engine-prepare":
+		var selection localEngineConfigurationPlan
+		if err := readSelectedConfig(*plan, &selection); err != nil {
+			return err
+		}
+		result, err := prepareLocalEngineConfiguration(ctx, selection)
+		return errors.Join(err, emitRecovery(out, result))
 	case "configuration-prepare":
 		var selection localConfigurationPlan
 		if err := readSelectedConfig(*plan, &selection); err != nil {
