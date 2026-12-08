@@ -443,6 +443,69 @@ func testPreparedBatchMTLS(t *testing.T, ctx context.Context, s *controller.Stor
 	if view.CurrentRevision != 1 || len(view.Record.Endpoints) != 1 || view.Record.Endpoints[0] != change.Endpoints[0] {
 		t.Fatal("stable service endpoint changed")
 	}
+	// An explicit corrected attempt preserves the verified sibling and
+	// the original rejection. The wrong B endpoint collides with its
+	// existing owned native claim; the corrected reciprocal B is new.
+	correctedID := "prepared-durable-corrected"
+	newRA := link("dd222222222222222222222222222222", "10.113.0.1/30", "10.113.0.2/30")
+	badRB := link("dd222222222222222222222222222222", rb.Link.Local, rb.Link.Peer)
+	badRB.Link.UnderlayLocal, badRB.Link.UnderlayPeer = rb.Link.UnderlayLocal, rb.Link.UnderlayPeer
+	aa, badB := cmd("creation-corrected-a", "ensure", newRA, 0), cmd("creation-corrected-b-rejected", "ensure", badRB, 0)
+	aa.Node, badB.Node = a.id, b.id
+	aa, badB = prepare(aa), prepare(badB)
+	attempt := submission(0, "connectivity", []protocol.Command{aa, badB}, nil)
+	attempt.WorkflowID = correctedID
+	acount, bcount := fa.count, fb.count
+	submit(s, attempt)
+	must(a.sync.cycle(ctx))
+	must(b.sync.cycle(ctx))
+	read(attempt.Commands, "verified", "rejected")
+	cv, err := reopened.ReadCreationWorkflow(ctx, correctedID)
+	must(err)
+	if cv.Stages[0].EffectState != "partial" || fa.count != acount+1 || fb.count != bcount {
+		t.Fatal("partial rejected stage changed successful sibling or executed conflict")
+	}
+	goodRB := link("dd222222222222222222222222222222", "10.113.0.2/30", "10.113.0.1/30")
+	goodRB.Link.UnderlayLocal, goodRB.Link.UnderlayPeer = rb.Link.UnderlayLocal, rb.Link.UnderlayPeer
+	goodB := cmd("creation-corrected-b-new", "ensure", goodRB, 0)
+	goodB.Node = b.id
+	goodB = prepare(goodB)
+	correction := submission(1, "connectivity", []protocol.Command{aa, goodB}, nil)
+	correction.WorkflowID = correctedID
+	submit(reopened, correction)
+	must(a.sync.cycle(ctx))
+	must(b.sync.cycle(ctx))
+	read(correction.Commands, "verified", "verified")
+	cv, err = reopened.ReadCreationWorkflow(ctx, correctedID)
+	must(err)
+	if cv.Revision != 2 || cv.Stages[0].EffectState != "partial" || cv.Stages[1].EffectState != "verified" ||
+		fa.count != acount+1 || fb.count != bcount+1 ||
+		!cv.Stages[0].Children[0].Job.Receipt.Equal(*cv.Stages[1].Children[0].Job.Receipt) {
+		t.Fatal("correction repeated a successful effect or lost original receipt")
+	}
+	// A missing history record must not be treated as unexecuted. Simulate
+	// loss of an undispatched read job in this disposable DB only.
+	missing := prepare(a.command("creation-history-lost", "inspect", 0))
+	lost := submission(0, "inspect", []protocol.Command{missing}, nil)
+	lost.WorkflowID = "prepared-durable-history-loss"
+	submit(s, lost)
+	if _, err = conn.Exec(ctx, "DELETE FROM jobs WHERE id=$1 AND state='queued'", missing.ID); err != nil {
+		t.Fatal(err)
+	}
+	lv, err := reopened.ReadCreationWorkflow(ctx, lost.WorkflowID)
+	must(err)
+	if lv.Stages[0].EffectState != "history_missing" || lv.Stages[0].Children[0].Job != nil {
+		t.Fatal("missing history was projected as an effect")
+	}
+	if _, err = s.SubmitCreationStage(ctx, lost, actor); !errors.Is(err, controller.ErrConflict) {
+		t.Fatal("lost history exact replay readmitted effect", err)
+	}
+	lost.ExpectedRevision = 1
+	if _, err = s.SubmitCreationStage(ctx, lost, actor); !errors.Is(err, controller.ErrConflict) {
+		t.Fatal("new revision readmitted previously retained missing job", err)
+	}
+	read([]protocol.Command{missing}, "not_retained")
+	t.Log("CREATION_CORRECTED_ATTEMPT_AND_MISSING_HISTORY_PASS")
 	t.Log("DURABLE_CREATION_WORKFLOW_PG_MTLS_PASS atomic revision+jobs, concurrent replay/conflict, reopen during partial effects, exact native reconciliation, explicit dependency advancement, direct and shared composition, stale historical replay")
 	t.Log("PREPARED_STAGE_PG_MTLS_PASS atomic rollback/schema/authority, concurrent exact replay, per-resource FIFO, exact snapshot, partial native outcome and no-repeat recovery; direct and shared composed Backhaul, stale/current/returned dependencies, dependent removal and stable service binding")
 }

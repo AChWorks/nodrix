@@ -2503,14 +2503,35 @@ serve multiple independent consumers; ordinary native dependency and
 ownership checks remain authoritative. No new wire/storage schema,
 provider default, mandatory probe, or usage policy is introduced.
 
-This is internal orchestration groundwork, not an exposed complete
-tunnel-creation wizard or persisted tunnel workflow. A caller must retain
-the exact ordered stage selections and perform the existing authorization
-checks before admission. The native pairing and protected cross-node
-handoff security contract remains separate. Service bindings use the
-existing revisioned logical catalog; they do not allocate or remove
-network resources. The selected native observations and actual independent
-receiver evidence remain distinct from historical admission status.
+The internal `SubmitCreationStage` / `ReadCreationWorkflow` contract
+persists the stable workflow ID, consecutive attempt revision, logical
+stage ID, actor/writer, ordered ordinary Job IDs/fingerprints and selected
+dependencies. Stage membership and new Job admission are one PostgreSQL
+transaction, with the existing schema and node locks. Reopening the
+Controller reconstructs stage selection and child outcomes from retained
+records; it does not queue work. Exact submission replay returns the
+original revision even after later attempts; changed membership at the
+same revision conflicts. Missing history is not proof of no effect and
+must not cause readmission of the recorded Job identity. A deliberate
+correction may retain the successful original Job and add a new reviewed
+operation for the affected endpoint in another revision. Receipt states
+are historical local effect evidence, not current native or bilateral
+payload health. Dependency selections are not live leases.
+
+The additive Controller-only `creation_workflow_stages` relation is
+operational data in the existing native full-database backup. It adds no
+new Agent command/receipt schema or incompatible native history meaning.
+Older readers continue ordinary jobs without presenting or advancing
+creation workflows; they are not complete workflow consumers. No
+automatic retry, rollback or advancement is performed by these internal
+Store methods, and no new public API, authorization grant or UI is exposed.
+The next user-facing orchestrator must retain the reviewed remaining
+stages and perform the existing authorization checks before admission.
+Protected native pairing and the cross-node handoff security contract
+remain separate. Service bindings use the existing revisioned logical
+catalog; they do not allocate or remove network resources. Selected
+native observations and actual receiver evidence remain distinct from
+historical admission status.
 
 ## Independent engine instance lifecycle (R1)
 
