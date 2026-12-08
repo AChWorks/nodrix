@@ -64,12 +64,17 @@ func localCreationActor(ctx context.Context, owner func(uint32) bool) (string, e
 // Existing connections require an explicit current retained selection.
 func (s *Store) previewOwnerCreation(ctx context.Context, p CreationPlanSubmission, actor string) (CreationOwnerReview, error) {
 	var out CreationOwnerReview
+	tx, _, err := beginBrowse(ctx, s)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback(ctx)
 	stages := make([]CreationPlannedStage, 0, len(p.Stages))
 	earlier := map[string]protocol.Command{}
 	for _, stage := range p.Stages {
 		v := CreationPlannedStage{ID: stage.ID, Commands: []protocol.Command{}, Dependencies: []InspectSelection{}}
 		for _, c := range stage.Commands {
-			j, err := readJob(ctx, s.db, c.ID)
+			j, err := readJob(ctx, tx, c.ID)
 			switch {
 			case err == nil:
 				if j.Command.Fingerprint() != c.Fingerprint() || j.Command.Actor != actor {
@@ -80,10 +85,13 @@ func (s *Store) previewOwnerCreation(ctx context.Context, p CreationPlanSubmissi
 				}
 				c = j.Command
 			case errors.Is(err, pgx.ErrNoRows):
-				if err = checkMissingCreationJob(ctx, s.db, c.ID); err != nil {
+				if err = checkMissingCreationJob(ctx, tx, c.ID); err != nil {
 					return out, err
 				}
-				c, err = s.PreviewOperation(ctx, c, actor)
+				c, err = s.normalizeOperationPreview(c, actor)
+				if err == nil {
+					c, err = s.previewOperationFrom(ctx, tx, c)
+				}
 				if err != nil {
 					return out, err
 				}
@@ -106,7 +114,7 @@ func (s *Store) previewOwnerCreation(ctx context.Context, p CreationPlanSubmissi
 				if err := s.validateStageDependency(dep); err != nil {
 					return out, err
 				}
-				if err := checkStageDependency(ctx, s.db, dep); err != nil {
+				if err := checkStageDependency(ctx, tx, dep); err != nil {
 					return out, err
 				}
 			}
@@ -122,11 +130,6 @@ func (s *Store) previewOwnerCreation(ctx context.Context, p CreationPlanSubmissi
 	if err != nil {
 		return out, err
 	}
-	tx, _, err := beginBrowse(ctx, s)
-	if err != nil {
-		return out, err
-	}
-	defer tx.Rollback(ctx)
 	plans, history, err := s.readCreationPlansFrom(ctx, tx, p.WorkflowID)
 	if err != nil {
 		return out, err

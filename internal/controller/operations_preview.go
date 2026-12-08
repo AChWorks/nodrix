@@ -12,6 +12,19 @@ import (
 // PreviewOperation is a read-only preparation against the current writer and
 // authority. It is not a reservation or a native network preflight.
 func (s *Store) PreviewOperation(ctx context.Context, c protocol.Command, actor string) (protocol.Command, error) {
+	c, err := s.normalizeOperationPreview(c, actor)
+	if err != nil {
+		return c, err
+	}
+	tx, _, err := beginBrowse(ctx, s)
+	if err != nil {
+		return c, err
+	}
+	defer tx.Rollback(ctx)
+	return s.previewOperationFrom(ctx, tx, c)
+}
+
+func (s *Store) normalizeOperationPreview(c protocol.Command, actor string) (protocol.Command, error) {
 	if (c.InstanceLifecycle != nil || c.CertificateApplication != nil || c.CertificateRecovery != nil) && c.Epoch != "" && (c.Epoch != s.epoch || c.WriterGeneration != s.writerGeneration) {
 		return c, diagnostic.Known("lifecycle.selection.writer", "conflict", ErrConflict)
 	}
@@ -31,12 +44,7 @@ func (s *Store) PreviewOperation(ctx context.Context, c protocol.Command, actor 
 	if c.Action == "takeover" || c.Action == "release" {
 		return c, diagnostic.Known("preview.action", "validation", errors.New("local authority operation requires local peer"))
 	}
-	tx, _, err := beginBrowse(ctx, s)
-	if err != nil {
-		return c, err
-	}
-	defer tx.Rollback(ctx)
-	return s.previewOperationFrom(ctx, tx, c)
+	return c, nil
 }
 
 // A normalized, validated command can be checked inside an existing

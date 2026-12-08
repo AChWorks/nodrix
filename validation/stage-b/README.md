@@ -34,7 +34,14 @@ The default suite exercises typed envelopes and journal/fence/claims/uncertain-e
   engine-neutral advance consumer: direct/shared/new connectivity, exact
   restart and concurrent replay, current scope denial, stale dependencies,
   uncertainty, explicit corrected attempts preserving verified effects,
-  and missing plan/stage/job history. No public surface or installed
+  and missing plan/stage/job history. The
+  `multi_node_fault_matrix/owner_creation_runtime` subtest exercises the
+  actual authenticated owner Unix socket, one review/confirmation, real
+  runtime worker advancement (no direct Advance call), direct/reused/new
+  connectivity, Controller reopen, concurrent consumers, current owner
+  denial, uncertain-effect reconciliation, stale dependency correction,
+  and independent plan progress. Generic internal intent is not inferred
+  to have authenticated owner provenance. No delegated or installed
   transport is certified by these fixtures.
   For native workflow archive readback, restore the full fixture database
   with native pg_dump/pg_restore to a distinct empty private
@@ -42,12 +49,24 @@ The default suite exercises typed envelopes and journal/fence/claims/uncertain-e
   `NODRIX_TEST_CREATION_RESTORE_DSN` to its Unix-socket DSN and run
   `go test -race ./internal/controller -run '^TestNativeCreationWorkflowRestore$' -count=1 -v`
   with the source fixture DSN still selected. This compares every retained
-  reviewed plan, stage and receipt, including deliberate missing history,
-  and operational storage attribution.
+  reviewed plan, owner review provenance, stage and receipt, including
+  deliberate missing history, and operational storage attribution.
   Adapters are synthetic; this is not a new installed transport/payload
   qualification or complete operator UI. Select this
   subtest for focused development; use the full integration test for
   shared Controller admission regression.
+- For `TestNativeOwnerCreationProcess`, select a separate empty private
+  PostgreSQL database named `nodrix_stage_b_test_creation_process` via
+  its absolute Unix-socket DSN in `NODRIX_TEST_CREATION_PROCESS_DSN`,
+  and the exact built candidate executable with
+  `NODRIX_TEST_CREATION_PROCESS_BIN`. Run
+  `go test -race -v -count=1 -run '^TestNativeOwnerCreationProcess$' ./cmd/nodrix`.
+  The test launches the actual Controller binary with private loopback
+  mTLS and Unix owner socket, invokes the actual `nodrix ops` executable
+  for preview/confirm/status, restarts the Controller between endpoint
+  effects and verifies automatic completion and retained receipts. Agents
+  use actual synchronization and private SQLite journals with synthetic
+  address adapters (no host networking mutation or installed tunnel claim).
 - Run `go test -v -count=1 -run '^TestSourceClockStoreLifecycle$' ./internal/controller` with the same `NODRIX_TEST_PG_DSN` convention pointing to a **separate empty disposable database**. The test creates a legacy Controller identity, opens concurrent Stores, verifies the committed advisory seed is shared, then deliberately corrupts only the fixture seed to prove local proof and management fallback. It requires the native Linux clock-domain evidence and PostgreSQL core random UUID support for this optional qualification; no production database or shared schema mutation.
 - For `TestBackhaulReleaseLoopback`, set `NODRIX_TEST_BACKHAUL_BINARY` to an absolute path to a verified upstream artifact. Run `go test -v -count=1 -run '^TestBackhaulReleaseLoopback$' ./internal/engine`. The test uses unprivileged local processes, the production config renderer, installed `ss` for actual listener readback, and loopback-only synthetic TCP/UDP traffic. Its numeric and hostname subtests use the same verified executable.
 - For `TestBackhaulNativeSystemdLifecycle`, only on the explicitly authorized dedicated VM with the recorded scope marker, installed verified Backhaul, separate service account and packaged systemd template: run `NODRIX_TEST_NATIVE_SYSTEMD=1 go test -v -count=1 -run '^TestBackhaulNativeSystemdLifecycle$' ./internal/engine` as root **inside the guest**. It creates unique, temporary loopback-only fixture instances and cleans its owned artifacts. This is not a general-purpose installer or permission to run on another host.

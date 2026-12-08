@@ -2537,9 +2537,60 @@ receipt progress after restart without resubmitting caller commands.
 An explicit corrected review can retain successful Job identities and
 replace rejected attempts; unresolved effects must first be reconciled
 through existing receipts. Historical writers are not rebound automatically.
-No automatic retry, rollback, persistent authorization grant, public API
-or UI is introduced. This is the internal consumer; an authorized
-application must drive advancement and supply current scope decisions.
+The Controller's Unix-owner creation application now drives this consumer.
+Its confirmed plan carries authenticated local-owner review provenance
+and the actual peer UID; this is not a separate grant. The normal Controller
+worker finds current unfinished reviews whose previous stage is verified,
+rechecks the same configured local-owner predicate and exact plan revision,
+and admits the next stage through ordinary Jobs. Discovery is advisory
+and keyset-paged; contention, partial/uncertain effects, removed authority,
+changed dependency selection and historical writers do not silently admit
+new effects. On restart the worker reconstructs progress from PostgreSQL,
+not from a second queue or a caller resubmission. Generic internal plans
+are not automatically treated as authenticated owner reviews.
+
+### Structured local creation workflow (R1 development)
+
+Use the configured Controller owner socket and the same Unix peer UID
+authorization as other `nodrix ops` operations. These structured local
+operations are an application integration and automation path, not the
+final human-oriented tunnel wizard or a delegated public API contract.
+
+```sh
+nodrix ops -socket "$CONTROLLER_SOCKET" creation-preview < draft.json > review.json
+# Inspect the returned exact plan and digest; confirm only the intended review.
+nodrix ops -socket "$CONTROLLER_SOCKET" creation-confirm < review.json
+nodrix ops -socket "$CONTROLLER_SOCKET" -id "$WORKFLOW_ID" creation-status
+```
+
+The draft selects `workflow_id`, `expected_plan_revision`,
+`expected_stage_revision` (both zero for a new workflow), and ordered
+`stages`. Each stage contains its logical `id`, ordinary typed
+`commands`, and explicit `dependencies`. Use the native engine resource
+specifications and stable operation IDs already supported by ordinary
+operation preview. The single read-only PostgreSQL snapshot prepares
+current command identities/fences and exact dependencies. A dependency
+on an earlier planned command selects its node, resource key, operation
+ID and `source: central`; the review binds its prepared epoch, writer
+and fence. Reusing existing connectivity instead selects the exact retained
+central/returned resource revision. External/direct connectivity needs no
+managed dependency. No native settings or engine topology are inferred.
+Review the whole returned document before confirming it; a changed draft
+requires a new preview. Exact confirmation replay recovers the original
+admission. It is not a second execution or another native retry.
+
+Status distinguishes pending, uncertain, partial, rejected, ready,
+complete, missing history and historical writer. When ready, the next
+admission finding is a read-only preview of current authority, selected
+dependencies and commands, not a reservation or guarantee of success.
+For an uncertain child, use the existing exact reconciliation procedure.
+For a settled failure or changed selection, preview an explicit corrected
+remaining plan with the current plan/stage revisions, keeping successful
+retained commands exactly as observed and new IDs for corrected attempts.
+Do not silently re-preview a successful child's operation identity.
+The runtime never automatically compensates or retries rejected native
+effects. No new persistent permission, protected handoff, public API/MCP
+operation or user-facing Web/TUI is introduced by this local increment.
 Protected native pairing and the cross-node handoff security contract
 remain separate. Service bindings use the existing revisioned logical
 catalog; they do not allocate or remove network resources. Selected

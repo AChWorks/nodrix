@@ -1,0 +1,292 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"math/big"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/agent"
+	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/engine"
+	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
+)
+
+// The executable, Unix CLI, management transport, journals and database
+// are real; the native adapter is intentionally effect-free on the host.
+type creationProcessAdapter struct {
+	mu      sync.Mutex
+	present map[string]bool
+	count   int
+}
+
+func (a *creationProcessAdapter) Inspect(_ context.Context, r protocol.Resource) (engine.Observation, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return engine.Observation{Present: a.present[r.Key()], Exact: true, Owned: a.present[r.Key()]}, nil
+}
+
+func (a *creationProcessAdapter) Ensure(_ context.Context, r protocol.Resource) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.count++
+	a.present[r.Key()] = true
+	return nil
+}
+
+func (a *creationProcessAdapter) Remove(_ context.Context, r protocol.Resource) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.present, r.Key())
+	return nil
+}
+
+func (a *creationProcessAdapter) Claims(r protocol.Resource) []string {
+	return (engine.LogicalAddress{}).Claims(r)
+}
+
+func TestNativeOwnerCreationProcess(t *testing.T) {
+	dsn, bin := os.Getenv("NODRIX_TEST_CREATION_PROCESS_DSN"), os.Getenv("NODRIX_TEST_CREATION_PROCESS_BIN")
+	if dsn == "" && bin == "" {
+		t.Skip("requires dedicated private PostgreSQL fixture and exact candidate executable")
+	}
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil || cfg.Database != "nodrix_stage_b_test_creation_process" || !filepath.IsAbs(cfg.Host) ||
+		cfg.Password != "" || !filepath.IsAbs(bin) {
+		t.Fatal("select dedicated private socket database and exact executable")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal("private fixture connection", err)
+	}
+	var tables int
+	err = conn.QueryRow(ctx, "SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname='public'").Scan(&tables)
+	conn.Close(ctx)
+	if err != nil || tables != 0 {
+		t.Fatal("private fixture must be empty")
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const epoch = "owner-creation-process"
+	dir := t.TempDir()
+	m := recoveryRuntimeMaterial(t, dir, epoch, dsn)
+	configPath := installRecoveryRuntimeMaterial(t, dir, m)
+	socket := filepath.Join(dir, "controller.sock")
+	logGeneration := 0
+	start := func() (string, func()) {
+		t.Helper()
+		logGeneration++
+		logPath := filepath.Join(dir, "runtime-"+strconv.Itoa(logGeneration)+".log")
+		log, err := os.OpenFile(logPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		must(err)
+		run := exec.CommandContext(ctx, bin, "controller", "-config", configPath)
+		run.Stdout, run.Stderr = log, log
+		must(run.Start())
+		var once sync.Once
+		done := make(chan error, 1)
+		go func() { done <- run.Wait() }()
+		stop := func() {
+			once.Do(func() {
+				if err := run.Process.Signal(os.Interrupt); err != nil && !errors.Is(err, os.ErrProcessDone) {
+					t.Error("Controller stop signal", err)
+				}
+				select {
+				case err := <-done:
+					if err != nil {
+						t.Error("Controller did not stop cleanly", err)
+					}
+				case <-time.After(8 * time.Second):
+					_ = run.Process.Kill()
+					<-done
+					t.Error("Controller did not stop within fixture budget")
+				}
+				log.Close()
+			})
+		}
+		t.Cleanup(stop)
+		for ctx.Err() == nil {
+			raw, err := os.ReadFile(logPath)
+			must(err)
+			for _, line := range bytes.Split(raw, []byte("\n")) {
+				var event struct {
+					Message string `json:"msg"`
+					Address string `json:"address"`
+				}
+				if json.Unmarshal(line, &event) == nil && event.Message == "controller ready" {
+					host, port, err := net.SplitHostPort(event.Address)
+					if err != nil || host != "127.0.0.1" || port == "0" {
+						t.Fatal("missing actual private listener identity")
+					}
+					return "https://" + event.Address, stop
+				}
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatal("Controller executable did not become ready")
+		return "", stop
+	}
+	endpoint, stopController := start()
+	cli := func(action, id string, input, output any) {
+		t.Helper()
+		args := []string{"ops", "-socket", socket}
+		if id != "" {
+			args = append(args, "-id", id)
+		}
+		run := exec.CommandContext(ctx, bin, append(args, action)...)
+		if input != nil {
+			raw, err := json.Marshal(input)
+			must(err)
+			run.Stdin = bytes.NewReader(raw)
+		}
+		raw, err := run.Output()
+		if err != nil {
+			t.Fatal("actual CLI action failed", action, err)
+		}
+		if output != nil {
+			must(json.Unmarshal(raw, output))
+		}
+	}
+	certBlock, _ := pem.Decode(m.ClientCA)
+	keyBlock, _ := pem.Decode(m.PrivateKey)
+	ca, err := x509.ParseCertificate(certBlock.Bytes)
+	must(err)
+	caKey, err := x509.ParsePKCS8PrivateKey(keyBlock.Bytes)
+	must(err)
+	roots := x509.NewCertPool()
+	roots.AddCert(ca)
+
+	type endpointFixture struct {
+		id, journal, join string
+		tls               *tls.Config
+		adapter           *creationProcessAdapter
+	}
+	nodes := make([]endpointFixture, 2)
+	for i := range nodes {
+		id := []string{"process-a", "process-b"}[i]
+		pub, key, err := ed25519.GenerateKey(rand.Reader)
+		must(err)
+		cert := &x509.Certificate{SerialNumber: big.NewInt(int64(i + 2)), NotBefore: time.Now().Add(-time.Minute),
+			NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature,
+			ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
+		der, err := x509.CreateCertificate(rand.Reader, cert, ca, pub, caKey)
+		must(err)
+		join := filepath.Join(dir, id+".join")
+		secret := "private-test-join-" + id
+		must(os.WriteFile(join, []byte(secret), 0600))
+		cli("register", "", protocol.NodeRegistration{Node: id, CertificateSHA256: protocol.Digest(der),
+			JoinSHA256: protocol.Digest([]byte(secret)), ExpiresAt: time.Now().Add(time.Hour).Format(time.RFC3339)}, nil)
+		nodes[i] = endpointFixture{id: id, journal: filepath.Join(dir, id+".db"), join: join,
+			tls:     &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ServerName: "localhost", Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}},
+			adapter: &creationProcessAdapter{present: map[string]bool{}}}
+	}
+	runAgent := func(n endpointFixture, endpoint string) func() {
+		t.Helper()
+		j, err := agent.Open(ctx, n.journal, n.id, epoch, engine.Registry{"address": n.adapter})
+		must(err)
+		syncer, err := agent.NewSyncer(j, agent.SyncConfig{URL: endpoint, JoinFile: n.join, TLS: n.tls, RequestTimeout: 3 * time.Second, EffectTimeout: 3 * time.Second, PollInterval: 50 * time.Millisecond, Parallelism: 1})
+		if err != nil {
+			j.Close()
+			t.Fatal(err)
+		}
+		runCtx, stop := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() { defer close(done); syncer.Run(runCtx) }()
+		var once sync.Once
+		finish := func() { once.Do(func() { stop(); <-done; j.Close() }) }
+		t.Cleanup(finish)
+		return finish
+	}
+	stopA, stopB := runAgent(nodes[0], endpoint), runAgent(nodes[1], endpoint)
+	wait := func(f func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for ctx.Err() == nil && time.Now().Before(deadline) {
+			if f() {
+				return
+			}
+			time.Sleep(30 * time.Millisecond)
+		}
+		t.Fatal("private executable fixture did not reach expected state")
+	}
+	for _, n := range nodes {
+		wait(func() bool {
+			var inv protocol.NodeInventory
+			cliNode := exec.CommandContext(ctx, bin, "ops", "-socket", socket, "-node", n.id, "node")
+			raw, err := cliNode.Output()
+			return err == nil && json.Unmarshal(raw, &inv) == nil && inv.Enrolled && inv.LastSeen != nil
+		})
+	}
+	stopB()
+	makeStage := func(id, instance string, ips []string) controller.CreationPlannedStage {
+		out := controller.CreationPlannedStage{ID: id}
+		for i, n := range nodes {
+			out.Commands = append(out.Commands, protocol.Command{ID: id + "-" + n.id, Node: n.id, Action: "ensure",
+				Resource: protocol.Resource{Engine: "address", Instance: instance, Address: &protocol.LogicalAddress{IP: ips[i]}}})
+		}
+		return out
+	}
+	first := makeStage("connectivity", "first", []string{"192.0.2.210", "192.0.2.211"})
+	second := makeStage("transfer", "second", []string{"192.0.2.212", "192.0.2.213"})
+	for _, c := range first.Commands {
+		second.Dependencies = append(second.Dependencies, controller.InspectSelection{Node: c.Node, Resource: c.Resource.Key(), OperationID: c.ID, Source: "central"})
+	}
+	var review controller.CreationOwnerReview
+	cli("creation-preview", "", controller.CreationPlanSubmission{WorkflowID: "process-composed", Stages: []controller.CreationPlannedStage{first, second}}, &review)
+	var confirmed controller.CreationPlanRecord
+	cli("creation-confirm", "", review, &confirmed)
+	if !reflect.DeepEqual(review.Plan, confirmed) {
+		t.Fatal("CLI confirmation differs from review")
+	}
+	status := func() controller.CreationOwnerStatus {
+		var v controller.CreationOwnerStatus
+		cli("creation-status", "process-composed", nil, &v)
+		return v
+	}
+	wait(func() bool {
+		v := status()
+		return v.Progress.State == "pending" && v.Progress.StageRevision == 1 && len(v.History.Stages) == 1 &&
+			v.History.Stages[0].Children[0].Job != nil && v.History.Stages[0].Children[0].Job.State == "verified" &&
+			v.History.Stages[0].Children[1].Job != nil && v.History.Stages[0].Children[1].Job.State == "queued"
+	})
+	original := status().History.Stages[0].Children[0].Job.Receipt
+	stopA()
+	stopController()
+	endpoint, stopController = start()
+	stopA, stopB = runAgent(nodes[0], endpoint), runAgent(nodes[1], endpoint)
+	wait(func() bool { return status().Progress.State == "complete" })
+	final := status()
+	if final.Progress.StageRevision != 2 || !final.History.Stages[0].Children[0].Job.Receipt.Equal(*original) {
+		t.Fatal("Controller restart lost successful receipt or stage")
+	}
+	stopA()
+	stopB()
+	stopController()
+	for _, n := range nodes {
+		if n.adapter.count != 2 {
+			t.Fatal("duplicate or missing native fixture effects", n.id, n.adapter.count)
+		}
+	}
+	t.Log("OWNER_CREATION_EXECUTABLE_PASS actual Controller process, CLI preview/one confirm/status, real mTLS/SQLite/PG, process restart with partially settled stage and automatic completion; synthetic native effects")
+}

@@ -138,6 +138,12 @@ func TestNativeCreationWorkflowRestore(t *testing.T) {
 		{"reviewed-creation-stale", "complete", 2, 2},
 		{"reviewed-creation-corrected", "complete", 2, 3},
 		{"reviewed-creation-missing-job", "history_missing", 1, 1},
+		{"owner-direct", "complete", 1, 1},
+		{"owner-composed", "complete", 1, 2},
+		{"owner-shared", "complete", 1, 1},
+		{"owner-blocked", "complete", 2, 2},
+		{"owner-independent", "complete", 1, 2},
+		{"owner-unproven", "ready", 1, 1},
 	} {
 		want, err := original.ReadCreationPlan(ctx, tc.id)
 		if err != nil {
@@ -164,4 +170,5 @@ func TestNativeCreationWorkflowRestore(t *testing.T) {
 	}
 	t.Log("CREATION_WORKFLOW_NATIVE_DUMP_RESTORE_PASS")
 	t.Log("REVIEWED_CREATION_PLAN_NATIVE_DUMP_RESTORE_PASS")
+	t.Log("OWNER_CREATION_RUNTIME_NATIVE_DUMP_RESTORE_PASS")
 }

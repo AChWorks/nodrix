@@ -341,7 +341,7 @@ func runControllerWithPanel(ctx context.Context, path, panelPath string) error {
 	}
 	defer tcp.Close()
 	remote := &http.Server{Handler: bound(s.Remote(time.Duration(c.RequestTimeout)), c.RequestBytes), ReadHeaderTimeout: time.Duration(c.RequestTimeout), ReadTimeout: time.Duration(c.RequestTimeout), WriteTimeout: time.Duration(c.RequestTimeout)}
-	slog.Info("controller ready", "epoch", c.Epoch, "address", c.Listen, "local_socket", c.Socket)
+	slog.Info("controller ready", "epoch", c.Epoch, "address", tcp.Addr().String(), "local_socket", c.Socket)
 	var workers []func(context.Context)
 	retention, err := parseRetention(c.TelemetryRetention, time.Duration(c.RequestTimeout))
 	if err != nil {
