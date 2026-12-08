@@ -341,7 +341,7 @@ func preflightSTLRoutes(raw []byte, v protocol.Resource, name string) error {
 func nativeMASQUEPeerRoute(raw json.RawMessage, row routeRow, v protocol.Resource, name string) bool {
 	if v.Link == nil || v.Link.Backend != protocol.STLModeMASQUE || v.Link.Carrier == nil ||
 		name == "" || name != v.Link.Carrier.Interface ||
-		row.Dev != name || row.Protocol != "3" || row.Type != "1" ||
+		row.Protocol != "3" || row.Type != "1" ||
 		row.Scope != "253" || row.Metric != 0 {
 		return false
 	}
@@ -353,6 +353,13 @@ func nativeMASQUEPeerRoute(raw json.RawMessage, row routeRow, v protocol.Resourc
 	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil || !directRouteShape(fields, row.Flags, true) {
+		return false
+	}
+	// iproute2 omits the output device in a device-filtered dump.
+	// The caller selected this exact interface with "dev name"; if the
+	// field is present it must still agree, never accept a conflicting
+	// or explicit null/empty device identity.
+	if _, present := fields["dev"]; present && row.Dev != name {
 		return false
 	}
 	table := string(fields["table"])

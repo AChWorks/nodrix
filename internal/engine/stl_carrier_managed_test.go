@@ -120,7 +120,18 @@ func TestManagedMASQUERouteRemovalPreflight(t *testing.T) {
 	if err = preflightSTLRoutes([]byte(raw), v, "stl-carrier"); err != nil {
 		t.Fatal(err)
 	}
+	// Real ip -j -d -N -4 route show table all dev <interface>
+	// omits dev because the dump itself is scoped to that device.
+	filtered := strings.Replace(raw, `"dev":"stl-carrier",`, "", 1)
+	if err = preflightSTLRoutes([]byte(filtered), v, "stl-carrier"); err != nil {
+		t.Fatal("native device-filtered MASQUE route rejected", err)
+	}
 	for _, bad := range []string{
+		strings.Replace(raw, `"dev":"stl-carrier"`, `"dev":"foreign"`, 1),
+		strings.Replace(raw, `"dev":"stl-carrier"`, `"dev":null`, 1),
+		strings.Replace(raw, `"dev":"stl-carrier"`, `"dev":""`, 1),
+		strings.Replace(filtered, `"254"`, `"100"`, 1),
+		strings.Replace(filtered, `"10.90.0.2"`, `"10.90.0.3"`, 1),
 		strings.Replace(raw, `"254"`, `"100"`, 1), strings.Replace(raw, `"3"`, `"4"`, 1),
 		strings.Replace(raw, `"10.90.0.2"`, `"10.90.0.3"`, 1),
 		strings.Replace(raw, `"10.90.0.1"`, `"10.90.0.3"`, 1),
@@ -131,7 +142,7 @@ func TestManagedMASQUERouteRemovalPreflight(t *testing.T) {
 			t.Fatal("foreign route allowed", bad)
 		}
 	}
-	if preflightRoutes([]byte(raw)) == nil {
+	if preflightRoutes([]byte(raw)) == nil || preflightRoutes([]byte(filtered)) == nil || preflightSTLRoutes([]byte(filtered), v, "foreign") == nil {
 		t.Fatal("MASQUE exception applied without selected intent")
 	}
 }
