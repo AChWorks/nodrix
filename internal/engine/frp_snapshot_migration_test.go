@@ -36,14 +36,24 @@ func (m migrationProcessManager) start(ctx context.Context, _ string, _ time.Dur
 	if err := m.startProcess(); err != nil {
 		return err
 	}
-	o, err := inspect(ctx)
-	if err != nil {
-		return err
+	// A real process may not have completed exec at Start return. Wait
+	// for the same exact executable/config/owner evidence, not just a PID.
+	ready, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	for {
+		o, err := inspect(ready)
+		if err != nil {
+			return err
+		}
+		if o.Present && o.Owned && o.Exact {
+			return nil
+		}
+		select {
+		case <-ready.Done():
+			return errors.New("fixture native start not verified")
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
-	if !o.Present || !o.Owned || !o.Exact {
-		return errors.New("fixture native start not verified")
-	}
-	return nil
 }
 
 // This opt-in test exercises the private snapshot transfer with actual
@@ -245,12 +255,32 @@ func TestFRPNativeSnapshotVersionMigration(t *testing.T) {
 		}
 		verifyNativeForwardingEcho(t, ready, label, "4", p.endpoints.entry.String(), payload)
 	}
+	waitServer := func(p pair) {
+		t.Helper()
+		ready, stop := context.WithTimeout(ctx, 10*time.Second)
+		defer stop()
+		composedWait(ready, t, func() bool {
+			if verifyNativeProcess(p.s.proc.Process.Pid, p.s.artifact.binary, config(p.s), uid, gid) != nil {
+				return false
+			}
+			raw, err := exec.CommandContext(ready, ss, "-H", "-lntup").Output()
+			if err != nil {
+				return false
+			}
+			claim := bindClaim("tcp", p.endpoints.control.String())
+			expected := map[string]*ListenerEvidence{claim: {State: "absent"}}
+			complete, conflict := readOwnedListeners(string(raw), expected, p.s.proc.Process.Pid)
+			return complete && conflict == "" && expected[claim].State == "verified"
+		}, "selected native server control listener unavailable")
+	}
 	selected := makePair("migration", true)
 	start(selected.s)
+	waitServer(selected)
 	start(selected.c)
 	verifyPair("FRP initial selected", selected)
 	sibling := makePair("sibling", false)
 	start(sibling.s)
+	waitServer(sibling)
 	start(sibling.c)
 	verifyPair("FRP initial sibling", sibling)
 	stableServer, stableClient := sibling.s.proc.Process.Pid, sibling.c.proc.Process.Pid
