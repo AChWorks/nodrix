@@ -306,6 +306,17 @@ mode upgrades existing installed lab services. Keep the printed private
 fixture locator on failure and reconcile actual units and PostgreSQL
 status before disposing of state.
 
+**Isolated WireGuard retirement qualification.**
+Reuse the dedicated-guest `stl-native-plain.sh` fixture with
+`NODRIX_TEST_STL_PLAIN_MODE=wireguard NODRIX_TEST_STL_WG_RETIRE=1`.
+It performs the existing native protected pairing, managed adoption,
+repair, stop/start, receiver smoke check and removal in private network
+and mount namespaces. After removal on each endpoint, reject the
+peer public identity, retire the exact original local credential and
+verify the native repeat returns `retired:false`. Success markers
+`STL_NATIVE_WG_RETIRE_REPLAY_PASS` and `STL_PLAIN_TWO_PEER_PASS wireguard`
+are not qualification of any installed shared State mutation.
+
 **Actual two-VM composed native artifacts and receiver proof.**
 `native-composed-nodes.py host` selects the exact two authorized Incus lab
 guests, existing private IPIP addresses/interface, a new fixture label, and

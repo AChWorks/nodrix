@@ -50,18 +50,28 @@ func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, 
 	f := flag.NewFlagSet(mode+"-local", flag.ContinueOnError)
 	f.SetOutput(stderr)
 	cfg := f.String("config", "", "absolute selected Agent configuration")
-	actions := "create, preview, import, intent, observe, status, connect, activate-staged, reconcile, reconcile-xfrm, retire, takeover, adopt, release"
+	actions := "create, preview, import, recover-handoff, intent, observe, status, connect, activate-staged, reconcile, reconcile-xfrm, retire, takeover, adopt, release"
 	var carrier string
 	var local engine.STLCarrierLocalOptions
 	if mode == "wireguard" {
-		actions = "create, preview, import, resume, observe, takeover, adopt, release"
+		actions = "create, preview, import, resume, recover-handoff, intent, observe, retire, takeover, adopt, release"
 	}
 	if mode == "carrier" {
-		actions = "create, preview, import, resume, observe, status, resource, takeover, adopt, release, retire; WSS: reconcile-original/vacant/repair-vacant/removed/cold-boot, arm-cold-boot; QUIC: reconcile-original/cold-boot; MASQUE: reconcile; Spoof: observe/status/retire"
+		actions = "create, preview, import, resume, observe, status, resource, takeover, adopt, release, retire; WSS: replacement-plan, supersede, reconcile-original/vacant/repair-vacant/removed/cold-boot, arm-cold-boot; QUIC: reconcile-original/cold-boot; MASQUE: reconcile; Spoof: observe/status/retire"
 		f.StringVar(&carrier, "mode", "", "native carrier: wss, quic, masque, spoof")
 		f.StringVar(&local.CertificateFile, "certificate-file", "", "MASQUE local listener certificate path")
 		f.StringVar(&local.PrivateKeyFile, "private-key-file", "", "MASQUE local listener private key path")
 		f.StringVar(&local.WebOrigin, "web-origin", "", "MASQUE local web origin")
+	}
+	var crashSource, publicKey, replacement string
+	if mode == "wireguard" || mode == "ipsec" {
+		f.StringVar(&crashSource, "source", "", "absolute original native Quick Link crash temporary")
+	}
+	if mode == "wireguard" {
+		f.StringVar(&publicKey, "public-key", "", "original local WireGuard PUBLIC key for explicit retirement")
+	}
+	if mode == "carrier" {
+		f.StringVar(&replacement, "replacement", "", "exact replacement WSS Link ID")
 	}
 	action := f.String("action", "", actions)
 	handoff := f.String("handoff", "", "absolute protected native handoff (never a central payload)")
@@ -102,12 +112,16 @@ func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, 
 		for _, name := range names {
 			used[name] = true
 			switch name {
-			case "handoff", "request", "review", "resource":
+			case "handoff", "request", "review", "resource", "source":
 				if !filepath.IsAbs(f.Lookup(name).Value.String()) {
 					return false
 				}
-			case "link":
-				if !protocol.ValidSTLLinkID(*link) {
+			case "link", "replacement":
+				if !protocol.ValidSTLLinkID(f.Lookup(name).Value.String()) {
+					return false
+				}
+			case "public-key":
+				if !protocol.ValidWireGuardPublicKey(publicKey) {
 					return false
 				}
 			case "operation":
@@ -137,10 +151,22 @@ func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, 
 		selected = require("handoff", "review")
 	case "resume":
 		selected = (mode == "wireguard" || mode == "carrier") && require("handoff", "review")
+	case "recover-handoff":
+		selected = mode != "carrier" && require("source", "handoff", "link")
+	case "replacement-plan":
+		selected = mode == "carrier" && carrier == "wss" && require("link")
+	case "supersede":
+		selected = mode == "carrier" && carrier == "wss" && require("link", "replacement", "review")
+	case "retire":
+		if mode == "wireguard" {
+			selected = require("link", "public-key")
+		} else {
+			selected = continuation && require("link", "review")
+		}
 	case "observe":
 		selected = require("link")
 	case "intent":
-		selected = mode == "ipsec" && require("link")
+		selected = mode != "carrier" && require("link")
 	case "resource":
 		selected = mode == "carrier" && require("link")
 	case "status":
@@ -193,7 +219,19 @@ func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, 
 	s := *c.STL
 	var value any
 	var err error
-	if continuation {
+	if *action == "recover-handoff" {
+		value, err = s.RecoverHandoff(ctx, *link, crashSource, *handoff)
+	} else if mode == "wireguard" && *action == "retire" {
+		value, err = s.RetireWireGuardCredential(ctx, *link, publicKey)
+	} else if mode == "carrier" && *action == "replacement-plan" {
+		value, err = s.PlanWSSReplacement(ctx, *link)
+	} else if mode == "carrier" && *action == "supersede" {
+		var p engine.STLWSSReplacementPlan
+		if err = readProtectedSTLSelection(mode, *review, &p); err != nil {
+			return err
+		}
+		value, err = s.SupersedeWSS(ctx, *link, replacement, p)
+	} else if continuation {
 		var v engine.STLProtectedIntent
 		if err = readProtectedSTLSelection(mode, *review, &v); err != nil {
 			return err
@@ -276,6 +314,8 @@ func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, 
 			} else {
 				value, err = s.ResumeWireGuard(ctx, *handoff, p)
 			}
+		case "intent":
+			value, err = s.ReadProtectedIntent(ctx, "wireguard", *link)
 		case "observe":
 			value, err = s.ReadWireGuardResource(ctx, *link)
 		}

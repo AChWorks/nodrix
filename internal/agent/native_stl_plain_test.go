@@ -244,6 +244,25 @@ func TestNativeSTLPlainLab(t *testing.T) {
 		if phase == "start" {
 			check()
 		}
+	case "retire-wg":
+		if cfg.Link.Link.Backend != protocol.STLModeWireGuard {
+			t.Fatal("native WireGuard fixture required")
+		}
+		key := cfg.Link.Link.WireGuard.LocalPublicKey
+		// The provider owns durable Remove proof and live/key-absence
+		// admission. Reject a mismatched retained local public identity.
+		if _, err := stl.RetireWireGuardCredential(ctx, cfg.Link.Instance, cfg.Link.Link.WireGuard.PeerPublicKey); err == nil {
+			t.Fatal("foreign public identity retired")
+		}
+		first, err := stl.RetireWireGuardCredential(ctx, cfg.Link.Instance, key)
+		if err != nil || first.Retired == nil || !*first.Retired {
+			t.Fatal("exact native key retirement not verified", first, err)
+		}
+		repeat, err := stl.RetireWireGuardCredential(ctx, cfg.Link.Instance, key)
+		if err != nil || repeat.Retired == nil || *repeat.Retired {
+			t.Fatal("native already-absent retirement not verified", repeat, err)
+		}
+		t.Log("STL_NATIVE_WG_RETIRE_REPLAY_PASS")
 	case "remove":
 		run(c("remove", "remove"))
 		o, e := stl.Inspect(ctx, cfg.Link)

@@ -18,7 +18,7 @@ umask 077
 fail=0
 n=0
 modes=(gre gre-fou gre-gue ipip ipip-fou ipip-gue l2tpv3)
-if [[ ${NODRIX_TEST_STL_TUNING:-} == 1 ]]; then modes+=(wireguard); fi
+if [[ ${NODRIX_TEST_STL_TUNING:-} == 1 || ${NODRIX_TEST_STL_WG_RETIRE:-} == 1 ]]; then modes+=(wireguard); fi
 selected=${NODRIX_TEST_STL_PLAIN_MODE:-gre-fou}
 if [[ ${NODRIX_TEST_STL_FULL_MATRIX:-} == 1 ]]; then selected=; fi
 matched=0
@@ -89,9 +89,14 @@ PY
     stopped_tune() {
         [[ ${NODRIX_TEST_STL_TUNING:-} != 1 ]] || phase a tune-stopped
     }
+    retire_wg() {
+        if [[ $mode == wireguard && ${NODRIX_TEST_STL_WG_RETIRE:-} == 1 ]]; then
+            phase a retire-wg && phase b retire-wg
+        fi
+    }
     # One representative receiver smoke check follows the manager workflow.
     # Repeated standalone transport tests are upstream-owned.
-    if create_pair && phase a repair && active_tune && phase a stop && stopped_tune && phase a start && traffic && phase a remove && phase b remove; then
+    if create_pair && phase a repair && active_tune && phase a stop && stopped_tune && phase a start && traffic && phase a remove && phase b remove && retire_wg; then
         echo "STL_PLAIN_TWO_PEER_PASS $mode"
     else
         echo "STL_PLAIN_TWO_PEER_FAIL $mode";fail=1

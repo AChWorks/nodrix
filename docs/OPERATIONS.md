@@ -1737,6 +1737,20 @@ or peer traffic. If creation is interrupted or its reply is lost, retain
 the original offer and selected Link ID; review the original file and use
 `-action resume -handoff /private/link.offer -review /private/review.json`
 with the sender's config. Do not retry new creation with a new offer.
+If a native crash left the original protected temporary instead of the
+final handoff, the same local CLI supports `-action recover-handoff`
+for native WireGuard and IPsec Quick Links. Select the original Link ID,
+absolute STL crash-temporary path (`-source`) and new absolute private
+destination (`-handoff`). Both entrypoints use the same native recovery
+command; the backend in the returned receipt is determined by STL, not by
+the entrypoint. STL validates the exact pending sender, original file and
+credential, reserved namespace and no-clobber publication under its native
+locks. NODRIX neither reads nor recreates the secret. Recovering the file
+is not activating a Link; review it and explicitly resume WireGuard or
+activate the staged IPsec sender as appropriate. After an uncertain
+result, inspect both original paths and `-action intent -link LINK_ID`
+before retrying. Do not regenerate the original sender.
+
 Transfer the original protected offer using the operator's independently
 authorized private transfer path, retain the original for reconciliation,
 and restrict the recipient copy to its local operator. On the recipient:
@@ -1769,6 +1783,22 @@ nodrix wireguard-local -config /etc/nodrix/agent.json -action adopt -resource /p
 # Only when the operator intends to return central authority:
 nodrix wireguard-local -config /etc/nodrix/agent.json -action release -resource /private/sender-public.json -operation wg-release-1 -fence 1
 ```
+
+After verified native WireGuard Remove, preserve the original endpoint's
+local **public** key. Credential retirement is separate and explicit:
+
+```sh
+nodrix wireguard-local -config /etc/nodrix/agent.json -action intent -link LINK_ID
+nodrix wireguard-local -config /etc/nodrix/agent.json -action retire -link LINK_ID -public-key ORIGINAL_LOCAL_PUBLIC_KEY
+```
+
+The public intent reports retained receipt presence, not key absence.
+The exact Link-specific successful-Remove receipt, matching public key,
+live resource absence and durable key retirement are STL's responsibility.
+A successful `retired:false` receipt means no unlink was needed (native
+absence verified); omitted/contradictory receipts or errors remain
+unconfirmed. Never supply private keys, retire automatically on Remove or
+reuse a retired identity.
 
 Use each actual local endpoint's retained public resource, distinct
 operation ID and current fence; check the receipt (including new
@@ -3864,6 +3894,38 @@ retirement explicitly against its original receipt when required.
 After a lost or partial reply, inspect the original native intent before
 selecting a continuation. Preserve the original private handoff and any
 native journals; do not repeat Remove or erase them to simulate success.
+
+### Explicit native WSS replacement
+
+For a WSS original, inspect its native persisted-authority assessment:
+
+```sh
+nodrix carrier-local -mode wss -config /etc/nodrix/agent.json -action replacement-plan -link OLD_LINK_ID > /private/replacement-review.json
+```
+
+The typed result preserves the committed/pending/reserved/quarantined
+facts. It proves neither live vacancy nor original deletion. If the
+original cannot be recovered, create/import a separate new pair with
+disjoint native resources and verify actual bilateral private traffic
+before switching workloads. Coordinate NODRIX management and dependent
+attachments separately; logical supersession is not a Controller job,
+manager detach, route switch or grant to release claims. Then, on each
+intended endpoint, explicitly select the retained original assessment
+and replacement identity:
+
+```sh
+nodrix carrier-local -mode wss -config /etc/nodrix/agent.json -action supersede -link OLD_LINK_ID -replacement NEW_LINK_ID -review /private/replacement-review.json
+```
+
+The local read comparison is not an atomic provider guard. STL owns the
+locked two-identity transition. The native receipt verifies only the
+original's logical quarantine/restore block; original resources,
+credentials and any recovery journal remain reserved. It does not
+terminate a kernel object or attest replacement traffic. Inspect the
+native replacement plan and original identity again after uncertain
+outcomes. Reconcile and retire only through the native exact original
+recovery contract. No implicit reboot, original credential deletion or
+automatic migration of NODRIX-managed resources.
 
 Successful installed multi-node carrier qualification and practical
 native recovery/retirement acceptance remain outstanding. The separate

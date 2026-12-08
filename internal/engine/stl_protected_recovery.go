@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"reflect"
 	"slices"
@@ -21,8 +20,8 @@ type protectedContinuation struct {
 }
 
 func protectedBackend(mode string) string {
-	if mode == "ipsec" {
-		return "ipsec"
+	if mode == "ipsec" || mode == "wireguard" {
+		return mode
 	}
 	return STLCarrierBackend(mode)
 }
@@ -31,7 +30,7 @@ func protectedBackend(mode string) string {
 // Recovery variants identify native transitions, not one invented
 // cross-carrier recovery algorithm.
 func protectedContinuationFor(mode, action string) (protectedContinuation, bool) {
-	if action == "retire" && protectedBackend(mode) != "" {
+	if action == "retire" && mode != "wireguard" && protectedBackend(mode) != "" {
 		return protectedContinuation{"retire-" + mode, "retire"}, true
 	}
 	switch mode {
@@ -141,11 +140,7 @@ func decodeProtectedContinuation(c protectedContinuation, raw []byte, id string)
 	fail := func() (STLProtectedContinuationReceipt, error) {
 		return STLProtectedContinuationReceipt{}, diagnostic.Known("stl.protected.receipt", "unknown", errors.New("native continuation receipt unconfirmed; inspect original saved intent and recovery receipt before retry"))
 	}
-	var envelope struct {
-		Error   *json.RawMessage `json:"error"`
-		Outcome string           `json:"outcome"`
-	}
-	if json.Unmarshal(raw, &r) != nil || json.Unmarshal(raw, &envelope) != nil || envelope.Error != nil || envelope.Outcome == "failed" || r.Schema != 1 || r.ID != id || !protocol.ValidSTLLinkID(id) {
+	if !decodeLocalNativeReceipt(raw, &r) || r.Schema != 1 || r.ID != id || !protocol.ValidSTLLinkID(id) {
 		return fail()
 	}
 	// Only retain fields belonging to the chosen native receipt shape.

@@ -37,7 +37,8 @@ func ValidSTLProviderToken(token, prefix string) bool {
 	return err == nil && hex.EncodeToString(b) == token[len(prefix):]
 }
 
-func validWireGuardPublicKey(key string) bool {
+// ValidWireGuardPublicKey verifies a canonical, nonzero public identity.
+func ValidWireGuardPublicKey(key string) bool {
 	b, err := base64.StdEncoding.DecodeString(key)
 	return err == nil && len(b) == 32 && base64.StdEncoding.EncodeToString(b) == key && !slices.Equal(b, make([]byte, 32))
 }
@@ -76,7 +77,7 @@ func ValidateSTLIPv4Endpoints(underlayLocal, underlayPeer, local, peer string) e
 }
 
 func (w WireGuardLink) Validate() error {
-	if !validWireGuardPublicKey(w.LocalPublicKey) || !validWireGuardPublicKey(w.PeerPublicKey) ||
+	if !ValidWireGuardPublicKey(w.LocalPublicKey) || !ValidWireGuardPublicKey(w.PeerPublicKey) ||
 		w.LocalPublicKey == w.PeerPublicKey || w.ListenPort == 0 || w.PeerPort == 0 ||
 		(w.ProviderIncarnation != "" && !ValidSTLProviderToken(w.ProviderIncarnation, "i1:")) {
 		return errors.New("native WireGuard requires exact distinct public keys, explicit UDP ports and valid optional provider identity")

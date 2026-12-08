@@ -292,7 +292,7 @@ func (s STL) ReadCarrierIntent(ctx context.Context, mode, id string) (STLProtect
 	return s.ReadProtectedIntent(ctx, mode, id)
 }
 
-// ReadProtectedIntent is also valid for a pending/removed IPsec Link.
+// ReadProtectedIntent is also valid for a pending/removed Quick Link.
 // Do not require live activation or read any protected credential.
 func (s STL) ReadProtectedIntent(ctx context.Context, mode, id string) (STLProtectedIntent, error) {
 	backend := protectedBackend(mode)

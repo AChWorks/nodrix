@@ -259,3 +259,45 @@ func TestCarrierLocalSelectionRejectsUnsupportedCombinations(t *testing.T) {
 		}
 	}
 }
+
+func TestProtectedLocalRecoverySelection(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "agent.json")
+	if err := os.WriteFile(cfg, []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const id = "lnk_11111111111111111111111111111111"
+	const replacement = "lnk_22222222222222222222222222222222"
+	key := publicWireGuardFixture().Link.WireGuard.LocalPublicKey
+	source, output, review := filepath.Join(dir, "temporary"), filepath.Join(dir, "offer"), filepath.Join(dir, "review")
+	for _, tc := range []struct {
+		mode  string
+		args  []string
+		valid bool
+	}{
+		{"wireguard", []string{"-action", "recover-handoff", "-link", id, "-source", source, "-handoff", output}, true},
+		{"ipsec", []string{"-action", "recover-handoff", "-link", id, "-source", source, "-handoff", output}, true},
+		{"wireguard", []string{"-action", "intent", "-link", id}, true},
+		{"wireguard", []string{"-action", "retire", "-link", id, "-public-key", key}, true},
+		{"carrier", []string{"-mode", "wss", "-action", "replacement-plan", "-link", id}, true},
+		{"carrier", []string{"-mode", "wss", "-action", "supersede", "-link", id, "-replacement", replacement, "-review", review}, true},
+		{"wireguard", []string{"-action", "recover-handoff", "-link", id, "-handoff", output}, false},
+		{"ipsec", []string{"-action", "recover-handoff", "-link", id, "-source", source, "-handoff", output, "-review", review}, false},
+		{"wireguard", []string{"-action", "retire", "-link", id}, false},
+		{"wireguard", []string{"-action", "retire", "-link", id, "-public-key", "invalid"}, false},
+		{"carrier", []string{"-mode", "quic", "-action", "replacement-plan", "-link", id}, false},
+		{"carrier", []string{"-mode", "wss", "-action", "supersede", "-link", id, "-replacement", replacement}, false},
+		{"carrier", []string{"-mode", "wss", "-action", "replacement-plan", "-link", id, "-review", review}, false},
+	} {
+		var out bytes.Buffer
+		err := runProtectedSTLLocal(context.Background(), tc.mode, append([]string{"-config", cfg}, tc.args...), &out, io.Discard)
+		if err == nil || out.Len() != 0 {
+			t.Fatal("unexpected result", tc.mode, tc.args, err)
+		}
+		// This fixture deliberately has no native provider: correct
+		// selection reaches the ordinary missing-provider diagnostic.
+		if strings.Contains(err.Error(), "selected Agent has no configured STL provider") != tc.valid {
+			t.Fatal("wrong selection admission", tc.mode, tc.args, err)
+		}
+	}
+}
