@@ -72,7 +72,7 @@ func TestNativeOwnerCreationProcess(t *testing.T) {
 		t.Fatal("select dedicated private socket database and exact executable")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
+	t.Cleanup(cancel)
 	conn, err := pgx.Connect(ctx, dsn)
 	if err != nil {
 		t.Fatal("private fixture connection", err)
@@ -193,7 +193,10 @@ func TestNativeOwnerCreationProcess(t *testing.T) {
 		der, err := x509.CreateCertificate(rand.Reader, cert, ca, pub, caKey)
 		must(err)
 		join := filepath.Join(dir, id+".join")
-		secret := "private-test-join-" + id
+		secret := "nodrix-private-process-test-only-enrollment-" + id
+		if !protocol.ValidJoinSecret(secret) {
+			t.Fatal("invalid fixture enrollment credential")
+		}
 		must(os.WriteFile(join, []byte(secret), 0600))
 		cli("register", "", protocol.NodeRegistration{Node: id, CertificateSHA256: protocol.Digest(der),
 			JoinSHA256: protocol.Digest([]byte(secret)), ExpiresAt: time.Now().Add(time.Hour).Format(time.RFC3339)}, nil)
