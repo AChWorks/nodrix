@@ -55,6 +55,7 @@ type panelOperations struct {
 	Resources                                   []controller.ResourceInventory
 	Jobs                                        []controller.OperationSummary
 	Job                                         *controller.Job
+	Monitoring                                  *humanMonitoringReads
 	Streams                                     []controller.TelemetryStreamState
 	Capacity                                    []controller.CapacityObservation
 	History                                     []controller.TelemetryHistoryRow
@@ -335,15 +336,11 @@ func (p *panel) operationalJob(w http.ResponseWriter, r *http.Request, s panelSe
 	v.Ops.ResourceJSON = string(b)
 	p.render(w, r, v, 200)
 }
-func (p *panel) operationalMonitoring(w http.ResponseWriter, r *http.Request, s panelSession) {
-	v, ok := p.livePage(w, r, s, "monitoring")
-	if !ok {
-		return
-	}
+func monitoringQuery(r *http.Request, ops *panelOperations) (url.Values, error) {
 	values, queryErr := url.ParseQuery(r.URL.RawQuery)
 	node, resource := values.Get("node"), values.Get("resource")
-	v.Ops.Query.Node = node
-	v.Ops.Resource = resource
+	ops.Query.Node = node
+	ops.Resource = resource
 	for k, v := range values {
 		switch k {
 		case "lang":
@@ -362,6 +359,27 @@ func (p *panel) operationalMonitoring(w http.ResponseWriter, r *http.Request, s 
 			queryErr = controller.ErrBrowseQuery
 		}
 	}
+	return values, queryErr
+}
+
+func monitoringNext(node, resource, key, cursor string) string {
+	if cursor == "" {
+		return ""
+	}
+	q := url.Values{"node": {node}, key: {cursor}}
+	if resource != "" {
+		q.Set("resource", resource)
+	}
+	return "?" + q.Encode()
+}
+
+func (p *panel) operationalMonitoring(w http.ResponseWriter, r *http.Request, s panelSession) {
+	v, ok := p.livePage(w, r, s, "monitoring")
+	if !ok {
+		return
+	}
+	values, queryErr := monitoringQuery(r, v.Ops)
+	node, resource := v.Ops.Query.Node, v.Ops.Resource
 	if queryErr != nil {
 		p.fail(w, r, v, "monitoring.query", controller.ErrBrowseQuery)
 		return
@@ -378,21 +396,7 @@ func (p *panel) operationalMonitoring(w http.ResponseWriter, r *http.Request, s 
 		return
 	}
 	v.Ops.Node = &inv
-	base := url.Values{"node": {node}}
-	if resource != "" {
-		base.Set("resource", resource)
-	}
-	next := func(k, c string) string {
-		if c == "" {
-			return ""
-		}
-		q := url.Values{}
-		for a, b := range base {
-			q[a] = b
-		}
-		q.Set(k, c)
-		return "?" + q.Encode()
-	}
+	next := func(k, c string) string { return monitoringNext(node, resource, k, c) }
 	q := url.Values{"limit": {"25"}}
 	if cursor := values.Get("streams_cursor"); cursor != "" {
 		q.Set("cursor", cursor)

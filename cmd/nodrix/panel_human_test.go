@@ -433,6 +433,19 @@ func TestNativeHumanPanel(t *testing.T) {
 	historyOnly := createReadAccount("operator-e", "creation_status")
 	detailOnly := createReadAccount("operator-f", "connection_detail")
 	testHumanWorkflowStatus(t, ctx, store, b, fullRead, historyOnly, detailOnly)
+	createMonitorAccount := func(id string, grants [][3]string) *panelTestClient {
+		f := form(id, "fixture-node-a", "", pass, true)
+		for _, key := range []string{"grant_operation", "grant_node", "grant_resource", "grant_action"} {
+			delete(f, key)
+		}
+		for _, grant := range grants {
+			addHumanServiceGrant(f, grant[0], grant[1], grant[2])
+		}
+		raw, _ := owner.post("/settings/users/preview", f, 200)
+		submit(owner, "/settings/users", opsValue(t, raw, "prepared"), 303)
+		return login(id)
+	}
+	testHumanMonitoring(t, ctx, store, owner, createMonitorAccount)
 	if browser {
 		marker := filepath.Join(t.TempDir(), "browser-done")
 		t.Logf("HUMAN_PANEL_BROWSER_READY url=%s marker=%s", owner.server.URL, marker)
