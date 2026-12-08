@@ -3,21 +3,28 @@ package controller
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/agent"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/localapi"
 	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/AChWorks/nodrix/internal/recovery"
 	"github.com/alexedwards/argon2id"
 	"github.com/jackc/pgx/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -144,7 +151,7 @@ func TestNativeHumanAccess(t *testing.T) {
 	}
 	must(json.Unmarshal(raw, &account))
 	request(local, "POST", base+"/accounts/save", "", adminChange, 200)
-	if account.UpdatedBy != "local-uid:"+strings.TrimPrefix(account.UpdatedBy, "local-uid:") || !strings.HasPrefix(account.UpdatedBy, "local-uid:") {
+	if account.UpdatedBy != fmt.Sprintf("local-uid:%d", os.Geteuid()) {
 		t.Fatal("account administration provenance")
 	}
 	// Two independently revocable connections; grants exist only on the account.
@@ -315,7 +322,7 @@ func TestNativeHumanAccess(t *testing.T) {
 		if i%2 == 1 {
 			node = "node-b"
 		}
-		cmd := protocol.Command{ID: id, Node: node, Action: "ensure", Resource: protocol.Resource{Engine: "address", Instance: id, Address: &protocol.LogicalAddress{IP: "192.0.2.99"}}}
+		cmd := protocol.Command{ID: id, Node: node, Action: "ensure", Resource: protocol.Resource{Engine: "address", Instance: id, Address: &protocol.LogicalAddress{IP: fmt.Sprintf("192.0.2.%d", 100+i)}}}
 		d.Stages = append(d.Stages, CreationPlannedStage{ID: id, Commands: []protocol.Command{cmd}})
 	}
 	var review CreationOwnerReview
@@ -332,14 +339,35 @@ func TestNativeHumanAccess(t *testing.T) {
 		must(e)
 		account = v
 	}
+	// Actual SQLite operation history, with a deliberately synthetic address
+	// adapter. Reuse the native Journal and writer handover rather than
+	// fabricating Agent claims for restoration.
+	journals := map[string]*agent.Journal{}
+	paths := map[string]string{}
+	adapters := map[string]*humanFixtureAdapter{}
+	for _, node := range []string{"node-a", "node-b"} {
+		paths[node] = filepath.Join(t.TempDir(), "journal.db")
+		adapters[node] = &humanFixtureAdapter{present: map[string]bool{}}
+		j, e := agent.Open(ctx, paths[node], node, s.epoch, engine.Registry{"address": adapters[node]})
+		must(e)
+		journals[node] = j
+	}
+	defer func() {
+		for _, j := range journals {
+			j.Close()
+		}
+	}()
 	settle := func(id, node string) {
 		t.Helper()
 		poll, e := s.Poll(ctx, node, protocol.PollRequest{Version: protocol.Version, Node: node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ConfiguredAdapters: []string{"address"}, ResourceFeatures: protocol.ResourceFeatures()})
 		must(e)
 		for _, c := range poll.Commands {
 			if c.ID == id {
-				r := protocol.NewReceipt(c, "verified", "synthetic native effect")
-				r.Observed = "present"
+				r, e := journals[node].Execute(ctx, c, "remote", nil)
+				must(e)
+				if r.State != "verified" {
+					t.Fatal("fixture effect did not verify", r.State, r.Detail)
+				}
 				must(s.AcceptReceipt(ctx, node, r))
 				return
 			}
@@ -404,8 +432,9 @@ func TestNativeHumanAccess(t *testing.T) {
 	advance(false)
 	noJob("human-step-four")
 	correction.ExpectedPlanRevision, correction.ExpectedStageRevision = 2, 3
+	review = CreationOwnerReview{}
 	must(json.Unmarshal(webCall(session, "creation_correction_preview", correction, 200), &review))
-	if review.Plan.HumanAuthority.Channel != "web" || len(review.Plan.Stages) != 2 {
+	if review.Plan.HumanAuthority.Channel != "web" || !review.Plan.HumanAuthority.valid() || len(review.Plan.Stages) != 2 {
 		t.Fatal("Web remaining review", review.Plan.HumanAuthority)
 	}
 	webCall(session, "creation_confirm", review, 200)
@@ -436,4 +465,330 @@ func TestNativeHumanAccess(t *testing.T) {
 		t.Fatal("workflow final frontier", status.Progress)
 	}
 	t.Log("HUMAN_LINKED_ROTATE_DISABLE_REVIEW_CONTINUATION_PASS")
+	// Expiry and account disable end only the affected authority lifetime.
+	// Re-enabling alone cannot revive the old retained review.
+	d = CreationPlanSubmission{WorkflowID: "human-restoration", Pair: &CreationPair{NodeA: "node-a", NodeB: "node-b"}}
+	for i, id := range []string{"human-restore-one", "human-restore-two", "human-restore-three", "human-restore-four"} {
+		node := "node-a"
+		if i%2 == 1 {
+			node = "node-b"
+		}
+		cmd := protocol.Command{ID: id, Node: node, Action: "ensure", Resource: protocol.Resource{Engine: "address", Instance: id, Address: &protocol.LogicalAddress{IP: fmt.Sprintf("192.0.2.%d", 120+i)}}}
+		d.Stages = append(d.Stages, CreationPlannedStage{ID: id, Commands: []protocol.Command{cmd}})
+	}
+	ms, e := connect(mcToken)
+	must(e)
+	defer ms.Close()
+	review = CreationOwnerReview{}
+	must(json.Unmarshal(mcpCall(ms, "creation_preview", d, true), &review))
+	mcpCall(ms, "creation_confirm", review, true)
+	ms.Close()
+	expired := time.Now().Add(-time.Minute)
+	mc.ExpectedRevision, mc.Revision, mc.CredentialSHA256, mc.ExpiresAt = mc.Revision, diagnostic.NewRequestID(), "", &expired
+	_, e = s.SaveOwnLinkedConnection(ctx, session, mc)
+	must(e)
+	if _, e = s.authenticateLinked(ctx, protocol.Digest([]byte(mcToken)), "mcp"); !errors.Is(e, ErrDenied) {
+		t.Fatal("expired connection authenticated")
+	}
+	settle("human-restore-one", "node-a")
+	advance(false)
+	noJob("human-restore-two")
+	mc.ExpectedRevision, mc.Revision, mc.ExpiresAt = mc.Revision, diagnostic.NewRequestID(), nil
+	_, e = s.SaveOwnLinkedConnection(ctx, session, mc)
+	must(e)
+	advance(false)
+	noJob("human-restore-two")
+	correction = CreationCorrectionDraft{WorkflowID: d.WorkflowID, ExpectedPlanRevision: 1, ExpectedStageRevision: 1}
+	review = CreationOwnerReview{}
+	must(json.Unmarshal(webCall(session, "creation_correction_preview", correction, 200), &review))
+	webCall(session, "creation_confirm", review, 200)
+	// A disabled user loses every linked channel and session, without
+	// affecting already admitted effects or another account.
+	changeAccount := func(enabled bool) {
+		v := account
+		v.Revision = diagnostic.NewRequestID()
+		v.Enabled = enabled
+		account, e = s.SaveHumanAccount(ctx, HumanAccountChange{HumanAccount: v, ExpectedRevision: account.Revision}, "fixture-owner")
+		must(e)
+	}
+	changeAccount(false)
+	webCall(session, "node", accessNode{"node-a"}, 403)
+	webCall(other, "node", accessNode{"node-a"}, 200)
+	if _, e = s.authenticateLinked(ctx, protocol.Digest([]byte(mcToken)), "mcp"); !errors.Is(e, ErrDenied) {
+		t.Fatal("disabled account authenticated")
+	}
+	settle("human-restore-two", "node-b")
+	advance(false)
+	noJob("human-restore-three")
+	changeAccount(true)
+	advance(false)
+	noJob("human-restore-three")
+	webCall(session, "node", accessNode{"node-a"}, 403)
+	session, e = s.AuthenticateHuman(ctx, account.ID, "fixture-new-password")
+	must(e)
+	ms2, e := connect(mcToken)
+	must(e)
+	defer ms2.Close()
+	correction.ExpectedPlanRevision, correction.ExpectedStageRevision = 2, 2
+	review = CreationOwnerReview{}
+	must(json.Unmarshal(mcpCall(ms2, "creation_correction_preview", correction, true), &review))
+	mcpCall(ms2, "creation_confirm", review, true)
+	ms2.Close()
+	settle("human-restore-three", "node-a")
+	// Discovery must select the new origin for the ordinary scheduler.
+	batch, e := s.creationRuntimeCandidates(ctx, "")
+	must(e)
+	found := false
+	for _, c := range batch {
+		if c.ID == d.WorkflowID && c.Origin == creationHumanAccountOrigin {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("human review absent from ordinary scheduler")
+	}
+	noJob("human-restore-four")
+	t.Log("HUMAN_EXPIRY_ACCOUNT_DISABLE_REVIEW_PASS")
+	if os.Getenv("NODRIX_TEST_HUMAN_SAME_RESTORE_DSN") != "" || os.Getenv("NODRIX_TEST_HUMAN_NEW_RESTORE_DSN") != "" {
+		for node, j := range journals {
+			j.Close()
+			delete(journals, node)
+		}
+		qualifyHumanAuthorityRestore(t, ctx, cfg, s, account, mc, mcToken, session, d.WorkflowID, paths, adapters)
+	}
+}
+
+type humanFixtureAdapter struct {
+	present map[string]bool
+	effects int
+}
+
+func (a *humanFixtureAdapter) Inspect(_ context.Context, r protocol.Resource) (engine.Observation, error) {
+	return engine.Observation{Present: a.present[r.Key()], Exact: true, Owned: a.present[r.Key()]}, nil
+}
+func (a *humanFixtureAdapter) Ensure(_ context.Context, r protocol.Resource) error {
+	a.present[r.Key()] = true
+	a.effects++
+	return nil
+}
+func (a *humanFixtureAdapter) Remove(_ context.Context, r protocol.Resource) error {
+	delete(a.present, r.Key())
+	return nil
+}
+func (a *humanFixtureAdapter) Claims(r protocol.Resource) []string {
+	return (engine.LogicalAddress{}).Claims(r)
+}
+
+func qualifyHumanAuthorityRestore(t *testing.T, ctx context.Context, cfg *pgx.ConnConfig, source *Store, account HumanAccount, mc LinkedConnectionChange, token string, oldSession HumanAccessSession, workflow string, paths map[string]string, adapters map[string]*humanFixtureAdapter) {
+	t.Helper()
+	must := func(e error) {
+		t.Helper()
+		if e != nil {
+			t.Fatal(diagnostic.Describe(e))
+		}
+	}
+	dir := t.TempDir()
+	material := catalogFixtureMaterial(t, source.epoch)
+	archive := filepath.Join(dir, "human-controller.zip")
+	manifest, e := source.CreateRecoveryBundle(ctx, archive, material, BackupOptions{HistoryScope: recovery.WithoutTelemetryHistory})
+	must(e)
+	if manifest.Snapshot.SchemaVersion != 15 {
+		t.Fatal("unexpected source schema", manifest.Snapshot.SchemaVersion)
+	}
+	original, e := source.ReadCreationPlan(ctx, workflow)
+	must(e)
+	if original.Progress.State != "ready" {
+		t.Fatal("source frontier not ready", original.Progress)
+	}
+	for _, kind := range []string{"same", "new"} {
+		t.Run(kind+"-writer", func(t *testing.T) {
+			must := func(e error) {
+				t.Helper()
+				if e != nil {
+					t.Fatal(diagnostic.Describe(e))
+				}
+			}
+			dsn := os.Getenv("NODRIX_TEST_HUMAN_" + strings.ToUpper(kind) + "_RESTORE_DSN")
+			target, e := pgx.ParseConfig(dsn)
+			if e != nil || target.Database != "nodrix_stage_b_test_human_"+kind || target.Database == cfg.Database || target.Host != cfg.Host || target.Port != cfg.Port || target.User != cfg.User || target.Password != "" {
+				t.Fatal("select independent private restore database")
+			}
+			preview, e := PreviewRecoveryTarget(ctx, archive, target)
+			must(e)
+			if preview.Target == nil || preview.Target.NonSystemRelations != 0 {
+				t.Fatal("restore target not empty")
+			}
+			recPath := filepath.Join(dir, kind+"-restore")
+			res, e := RestoreRecoveryDatabaseRecorded(ctx, archive, RestoreDatabaseInput{Expected: preview, Target: target, ScratchParent: dir}, recPath)
+			must(e)
+			if res.State != RestoreIdentityVerified {
+				t.Fatal("native restore not verified", res.State)
+			}
+			writer := source.writerGeneration
+			if kind == "new" {
+				next := catalogFixtureMaterial(t, source.epoch)
+				block, _ := pem.Decode(next.Certificate)
+				if block == nil {
+					t.Fatal("fixture certificate")
+				}
+				leaf, e := x509.ParseCertificate(block.Bytes)
+				must(e)
+				writer = protocol.WriterKey(leaf)
+				record, e := ReadRestoreOperation(recPath)
+				must(e)
+				transition, e := PrepareRestoredWriter(ctx, recPath, target, WriterTransitionInput{Expected: record, SourceCertificatePEM: material.Certificate, SelectedCertificate: leaf})
+				must(e)
+				if transition.State != "prepared" || transition.Generation != writer {
+					t.Fatal("replacement writer not verified")
+				}
+			}
+			restored, e := OpenWithWriterKey(ctx, dsn, source.epoch, writer)
+			must(e)
+			defer restored.Close()
+			a, e := restored.ReadHumanAccount(ctx, account.ID)
+			must(e)
+			if !reflect.DeepEqual(a, account) {
+				t.Fatal("account or grants changed in restoration")
+			}
+			if _, e = restored.humanSessionPrincipal(ctx, oldSession); !errors.Is(e, ErrDenied) {
+				t.Fatal("old in-process session accepted on restored Store")
+			}
+			session, e := restored.AuthenticateHuman(ctx, account.ID, "fixture-new-password")
+			must(e)
+			web, e := restored.NewHumanAccess(nil)
+			must(e)
+			raw, e := json.Marshal(accessNode{"node-a"})
+			must(e)
+			if code, _ := web.Invoke(ctx, session, "node", raw); code != 200 {
+				t.Fatal("restored user permissions unavailable", code)
+			}
+			previous, e := restored.ReadCreationPlan(ctx, workflow)
+			must(e)
+			if !reflect.DeepEqual(original.Plan, previous.Plan) || !reflect.DeepEqual(original.History, previous.History) && kind == "same" {
+				t.Fatal("retained reviewed intent or history differs")
+			}
+			var version int
+			must(restored.db.QueryRow(ctx, "SELECT schema_version FROM controller_identity WHERE singleton").Scan(&version))
+			if kind == "same" {
+				if version != 15 || previous.Progress.State != "ready" {
+					t.Fatal("same writer identity", version, previous.Progress)
+				}
+				_, e = restored.authenticateLinked(ctx, protocol.Digest([]byte(token)), "mcp")
+				must(e)
+				// The actual ordinary scheduler advances the retained linked plan.
+				runCtx, stop := context.WithCancel(ctx)
+				done := make(chan struct{})
+				go func() { defer close(done); restored.RunCreationPlans(runCtx, nil, "", time.Second) }()
+				defer func() { stop(); <-done }()
+				deadline := time.Now().Add(5 * time.Second)
+				for {
+					j, e := restored.Job(ctx, "human-restore-four")
+					if e == nil && j.State == "queued" {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatal("same writer scheduler did not continue", e)
+					}
+					time.Sleep(25 * time.Millisecond)
+				}
+				t.Log("HUMAN_SAME_WRITER_NATIVE_RESTORE_PASS")
+			} else {
+				if version != 16 || previous.Progress.State != "historical" {
+					t.Fatal("distinct writer identity", version, previous.Progress)
+				}
+				if _, e = restored.authenticateLinked(ctx, protocol.Digest([]byte(token)), "mcp"); !errors.Is(e, ErrDenied) {
+					t.Fatal("retired linked credential authenticated")
+				}
+				if j, e := restored.Job(ctx, "human-restore-four"); !errors.Is(e, pgx.ErrNoRows) {
+					t.Fatal("historical stage automatically replayed", j.State, e)
+				}
+				// Independently select and bind the actual source SQLite journals,
+				// then admit their exact retained history through the normal path.
+				for _, node := range []string{"node-a", "node-b"} {
+					dest := filepath.Join(dir, node+"-writer")
+					bind, manifest, e := agent.BindAndBackupWriterGeneration(ctx, paths[node], node, source.epoch, dest, source.writerGeneration, writer)
+					must(e)
+					if bind.Generation != writer {
+						t.Fatal("new writer binding unavailable")
+					}
+					h, e := agent.StageWriterHandover(ctx, dest, dest+"-verified", manifest)
+					must(e)
+					result, e := restored.AdmitWriterHandover(ctx, h, WriterHandoverSelection{CertificateSHA256: protocol.Digest([]byte(node))})
+					must(e)
+					if result.State != "admitted" {
+						t.Fatal("native handover not admitted", result.State)
+					}
+				}
+				current, e := restored.ReadLinkedConnection(ctx, mc.ID, account.ID, "mcp")
+				must(e)
+				if current.State != "retired_writer" {
+					t.Fatal("linked connection retirement", current.State)
+				}
+				fresh, e := NewAccessToken()
+				must(e)
+				next := LinkedConnectionChange{ID: mc.ID, Account: account.ID, Channel: "mcp", ExpectedRevision: current.Revision, Revision: diagnostic.NewRequestID(), CredentialSHA256: protocol.Digest([]byte(fresh))}
+				_, e = restored.SaveOwnLinkedConnection(ctx, session, next)
+				must(e)
+				principal, e := restored.authenticateLinked(ctx, next.CredentialSHA256, "mcp")
+				must(e)
+				// The new live credential cannot confirm the retired review. Re-review
+				// remaining intent as the same account, using current writer authority.
+				oldRaw, oldFP, e := original.Plan.encoded()
+				must(e)
+				_ = oldRaw
+				if _, e = restored.confirmDelegatedCreation(ctx, principal, CreationOwnerReview{Plan: original.Plan, Digest: oldFP}); !errors.Is(e, ErrConflict) {
+					t.Fatal("old review unexpectedly accepted", e)
+				}
+				correction := CreationCorrectionDraft{WorkflowID: workflow, ExpectedPlanRevision: original.Plan.Revision, ExpectedStageRevision: original.History.Revision}
+				review, e := restored.previewDelegatedCorrection(ctx, principal, correction)
+				must(e)
+				if len(review.Plan.Stages) != 1 || review.Plan.WriterGeneration != writer {
+					t.Fatal("wrong remaining stage")
+				}
+				_, e = restored.confirmDelegatedCreation(ctx, principal, review)
+				must(e)
+				node := "node-b"
+				j, e := agent.Open(ctx, paths[node], node, source.epoch, engine.Registry{"address": adapters[node]})
+				must(e)
+				defer j.Close()
+				poll, e := restored.Poll(ctx, node, protocol.PollRequest{Version: protocol.Version, Node: node, Epoch: source.epoch, WriterGeneration: writer, ConfiguredAdapters: []string{"address"}, ResourceFeatures: protocol.ResourceFeatures()})
+				must(e)
+				found := false
+				before := adapters[node].effects
+				for _, c := range poll.Commands {
+					if c.ID == "human-restore-four" {
+						r, e := j.Execute(ctx, c, "remote", nil)
+						must(e)
+						if r.State != "verified" {
+							t.Fatal("replacement writer native journal result", r.State)
+						}
+						must(restored.AcceptReceipt(ctx, node, r))
+						found = true
+					}
+				}
+				if !found || adapters[node].effects != before+1 {
+					t.Fatal("replacement writer missing or repeated effect")
+				}
+				final, e := restored.ReadCreationPlan(ctx, workflow)
+				must(e)
+				if final.Progress.State != "complete" || final.History.Revision != 4 {
+					t.Fatal("replacement writer frontier", final.Progress)
+				}
+				for i, stage := range original.History.Stages {
+					got := final.History.Stages[i]
+					for k, child := range stage.Children {
+						if !reflect.DeepEqual(child.Job.Receipt, got.Children[k].Job.Receipt) {
+							t.Fatal("historical receipt rewritten", i, k)
+						}
+					}
+				}
+				t.Log("HUMAN_DISTINCT_WRITER_NATIVE_RESTORE_PASS")
+			}
+			still, e := source.ReadCreationPlan(ctx, workflow)
+			must(e)
+			if !reflect.DeepEqual(original, still) {
+				t.Fatal("restored operation changed source Controller")
+			}
+		})
+	}
 }
