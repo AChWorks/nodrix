@@ -412,7 +412,11 @@ func TestNativeOwnerCreationProcess(t *testing.T) {
 		t.Helper()
 		code, body := request(token, op, input)
 		if code != http.StatusOK {
-			t.Fatal("delegated runtime request", op, code)
+			var failure struct {
+				Error struct{ Stage, Class string }
+			}
+			_ = json.Unmarshal(body, &failure)
+			t.Fatal("delegated runtime request", op, code, failure.Error.Stage, failure.Error.Class)
 		}
 		var envelope struct {
 			Result  json.RawMessage
@@ -431,7 +435,22 @@ func TestNativeOwnerCreationProcess(t *testing.T) {
 		Transfer:     makeEndpoints("delegated-second", []string{"192.0.2.216", "192.0.2.217"})}
 	var delegatedReview controller.CreationOwnerReview
 	api("creation_pair_preview", delegated, &delegatedReview)
-	if delegatedReview.Plan.Origin != "api-client" || delegatedReview.Plan.AuthorityGeneration <= 1 || len(delegatedReview.Plan.Stages) != 2 {
+	wantStages, wantMembers, wantEffects := 2, 4, 4
+	if newWriter {
+		// Exercise an arbitrary remaining suffix, including a future
+		// dependency whose preceding command is not yet admitted.
+		third := controller.CreationPlannedStage{ID: "third"}
+		for _, ep := range makeEndpoints("delegated-third", []string{"192.0.2.220", "192.0.2.221"}) {
+			third.Commands = append(third.Commands, protocol.Command{ID: "process-delegated-third-" + ep.Node, Node: ep.Node, Action: "ensure", Resource: ep.Resource})
+		}
+		for _, c := range delegatedReview.Plan.Stages[1].Commands {
+			third.Dependencies = append(third.Dependencies, controller.InspectSelection{Node: c.Node, Resource: c.Resource.Key(), Source: "central", OperationID: c.ID})
+		}
+		d := controller.CreationPlanSubmission{WorkflowID: delegated.WorkflowID, Pair: &pair, Stages: append(delegatedReview.Plan.Stages, third)}
+		api("creation_preview", d, &delegatedReview)
+		wantStages, wantMembers, wantEffects = 3, 6, 5
+	}
+	if delegatedReview.Plan.Origin != "api-client" || delegatedReview.Plan.AuthorityGeneration <= 1 || len(delegatedReview.Plan.Stages) != wantStages {
 		t.Fatal("delegated pair review identity")
 	}
 	api("creation_confirm", delegatedReview, nil)
@@ -672,21 +691,44 @@ func TestNativeOwnerCreationProcess(t *testing.T) {
 				t.Fatal("retained dependency not recoverable")
 			}
 		}
+		d := controller.CreationCorrectionDraft{WorkflowID: delegated.WorkflowID, ExpectedPlanRevision: 1, ExpectedStageRevision: 1}
+		if code, _ := request(token, "creation_correction_preview", d); code != http.StatusConflict {
+			t.Fatal("historical admitted dependency silently rebound", code)
+		}
+		d.Dependencies = changes
 		var renewed controller.CreationOwnerReview
-		api("creation_correction_preview", controller.CreationCorrectionDraft{
-			WorkflowID: delegated.WorkflowID, ExpectedPlanRevision: 1, ExpectedStageRevision: 1, Dependencies: changes,
-		}, &renewed)
+		api("creation_correction_preview", d, &renewed)
 		if renewed.Plan.Revision != 2 || renewed.Plan.WriterGeneration != generation || renewed.Plan.AuthorityGeneration <= delegatedReview.Plan.AuthorityGeneration ||
-			len(renewed.Plan.Stages) != 1 || len(renewed.Plan.Stages[0].Commands) != 2 {
+			len(renewed.Plan.Stages) != wantStages-1 || len(renewed.Plan.Stages[0].Commands) != 2 {
 			t.Fatal("renewed review lost remaining intent or current authority")
+		}
+		for i, stage := range renewed.Plan.Stages {
+			old := delegatedReview.Plan.Stages[i+1]
+			if stage.ID != old.ID || len(stage.Commands) != len(old.Commands) || len(stage.Dependencies) != len(old.Dependencies) {
+				t.Fatal("renewed stage membership changed")
+			}
+			for j, c := range stage.Commands {
+				prior := old.Commands[j]
+				if c.WriterGeneration != generation || c.ID != prior.ID || !reflect.DeepEqual(c.Resource, prior.Resource) {
+					t.Fatal("unadmitted command intent changed")
+				}
+			}
+			for _, dep := range stage.Dependencies {
+				if dep.WriterGeneration != generation {
+					t.Fatal("future dependency not prepared for current writer")
+				}
+			}
+		}
+		if before := delegatedStatus(); before.Progress.State != "historical" || before.History.Revision != 1 {
+			t.Fatal("review admitted effects before confirmation")
 		}
 		api("creation_confirm", renewed, nil)
 	}
 	wait(func() bool { return delegatedStatus().Progress.State == "complete" })
 	var delegatedFinal controller.CreationOwnerStatus
 	api("creation_status", map[string]string{"id": delegated.WorkflowID}, &delegatedFinal)
-	if delegatedFinal.History.Revision != 2 || (!newWriter && delegatedFinal.Plan.AuthorityGeneration != delegatedReview.Plan.AuthorityGeneration) ||
-		!delegatedFinal.History.Stages[0].Children[0].Job.Receipt.Equal(*delegatedOriginal) || delegatedFinal.PairDetails == nil || delegatedFinal.PairDetails.Members != 4 {
+	if delegatedFinal.History.Revision != int64(wantStages) || (!newWriter && delegatedFinal.Plan.AuthorityGeneration != delegatedReview.Plan.AuthorityGeneration) ||
+		!delegatedFinal.History.Stages[0].Children[0].Job.Receipt.Equal(*delegatedOriginal) || delegatedFinal.PairDetails == nil || delegatedFinal.PairDetails.Members != wantMembers {
 		t.Fatal("actual delegated runtime lost review, receipt or authority continuity")
 	}
 	if newWriter {
@@ -725,7 +767,7 @@ func TestNativeOwnerCreationProcess(t *testing.T) {
 		}
 	}
 	for _, n := range nodes {
-		if n.adapter.count != 4 {
+		if n.adapter.count != wantEffects {
 			t.Fatal("duplicate or missing native fixture effects", n.id, n.adapter.count)
 		}
 	}
