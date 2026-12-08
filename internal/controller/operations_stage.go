@@ -20,21 +20,29 @@ import (
 // new public operation type. Callers
 // retain the ordered selection and reconcile each ordinary job separately.
 func (s *Store) SubmitPreparedStage(ctx context.Context, commands []protocol.Command, dependencies []InspectSelection, actor string) error {
+	prepared, err := s.prepareStageCommands(commands, actor)
+	if err != nil {
+		return err
+	}
+	return s.enqueueCommands(ctx, prepared, dependencies)
+}
+
+func (s *Store) prepareStageCommands(commands []protocol.Command, actor string) ([]protocol.Command, error) {
 	if len(commands) == 0 {
-		return diagnostic.Known("submit.empty_selection", "validation", errors.New("select prepared operations"))
+		return nil, diagnostic.Known("submit.empty_selection", "validation", errors.New("select prepared operations"))
 	}
 	prepared := make([]protocol.Command, 0, len(commands))
 	for _, c := range commands {
 		if c.Epoch != s.epoch || c.WriterGeneration != s.writerGeneration || c.Actor != actor || c.Version != c.WireVersion() {
-			return diagnostic.Known("submit.preview_changed", "conflict", ErrConflict)
+			return nil, diagnostic.Known("submit.preview_changed", "conflict", ErrConflict)
 		}
 		v, err := s.prepareEnqueue(c, actor)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		prepared = append(prepared, v)
 	}
-	return s.enqueueCommands(ctx, prepared, dependencies)
+	return prepared, nil
 }
 
 // ReadPreparedStage observes the exact selected children from one
@@ -63,13 +71,21 @@ func (s *Store) ReadPreparedStage(ctx context.Context, commands []protocol.Comma
 		if j.Command.Fingerprint() != c.Fingerprint() {
 			return nil, diagnostic.Known("submit.read_selection", "conflict", ErrConflict)
 		}
-		terminal := j.State == "verified" || j.State == "rejected" || j.State == "uncertain"
-		if terminal != (j.Receipt != nil) || j.Receipt != nil && (j.Receipt.State != j.State || j.Receipt.ValidateFor(c, "remote") != nil) {
-			return nil, diagnostic.Known("submit.read_receipt", "integrity", errors.New("retained operation receipt differs from exact selected job"))
+		if err = validatePreparedStageJob(j); err != nil {
+			return nil, err
 		}
 		out = append(out, j)
 	}
 	return out, nil
+}
+
+func validatePreparedStageJob(j Job) error {
+	terminal := j.State == "verified" || j.State == "rejected" || j.State == "uncertain"
+	if (!terminal && j.State != "queued" && j.State != "dispatched") ||
+		terminal != (j.Receipt != nil) || j.Receipt != nil && (j.Receipt.State != j.State || j.Receipt.ValidateFor(j.Command, "remote") != nil) {
+		return diagnostic.Known("submit.read_receipt", "integrity", errors.New("retained operation receipt differs from exact selected job"))
+	}
+	return nil
 }
 
 // These helpers use the same ordinary job identity and current resource

@@ -357,6 +357,30 @@ func (s *Store) requireCommandSchema(ctx context.Context, tx pgx.Tx, c protocol.
 // but enqueue in the caller's order to preserve per-resource FIFO. Schema
 // admission precedes all node locks, as in ordinary single-job submission.
 func (s *Store) enqueueCommands(ctx context.Context, commands []protocol.Command, dependencies []InspectSelection) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return diagnostic.Wrap("enqueue.begin", err)
+	}
+	defer tx.Rollback(ctx)
+	if err = s.enqueueCommandsTx(ctx, tx, commands, dependencies); err != nil {
+		return err
+	}
+	err = tx.Commit(ctx)
+	if err == nil {
+		s.recordEnqueuedSchemas(commands)
+	}
+	return diagnostic.Wrap("enqueue.commit", err)
+}
+
+func (s *Store) recordEnqueuedSchemas(commands []protocol.Command) {
+	for _, c := range commands {
+		s.recordCommandSchema(c)
+	}
+}
+
+// The caller owns commit and post-commit schema cache publication. This
+// permits durable stage membership and ordinary jobs to commit atomically.
+func (s *Store) enqueueCommandsTx(ctx context.Context, tx pgx.Tx, commands []protocol.Command, dependencies []InspectSelection) error {
 	type encoded struct {
 		command protocol.Command
 		raw     []byte
@@ -385,11 +409,7 @@ func (s *Store) enqueueCommands(ctx context.Context, commands []protocol.Command
 		}
 	}
 	sort.Strings(nodes)
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return diagnostic.Wrap("enqueue.begin", err)
-	}
-	defer tx.Rollback(ctx)
+	var err error
 	for _, item := range items {
 		if err = s.requireCommandSchema(ctx, tx, item.command); err != nil {
 			return err
@@ -421,13 +441,7 @@ func (s *Store) enqueueCommands(ctx context.Context, commands []protocol.Command
 			return err
 		}
 	}
-	err = tx.Commit(ctx)
-	if err == nil {
-		for _, item := range items {
-			s.recordCommandSchema(item.command)
-		}
-	}
-	return diagnostic.Wrap("enqueue.commit", err)
+	return nil
 }
 
 func (s *Store) enqueueCommandTx(ctx context.Context, tx pgx.Tx, c protocol.Command, raw []byte) error {

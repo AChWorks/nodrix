@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"sync"
 	"testing"
 
@@ -103,12 +104,60 @@ func testPreparedBatchMTLS(t *testing.T, ctx context.Context, s *controller.Stor
 		c1.Node, c2.Node = a.id, b.id
 		return []protocol.Command{prepare(c1), prepare(c2)}
 	}
+	// Creation workflow stores only immutable ordinary Job references.
+	// One exact retained stage survives a new Store and Agent journal
+	// reader; do not introduce a second effect queue.
+	const workflow = "prepared-durable-creation"
+	submission := func(revision int64, stage string, commands []protocol.Command, deps []controller.InspectSelection) controller.CreationStageSubmission {
+		return controller.CreationStageSubmission{WorkflowID: workflow, ExpectedRevision: revision, StageID: stage, Commands: commands, Dependencies: deps}
+	}
+	submit := func(store *controller.Store, p controller.CreationStageSubmission) controller.CreationStageRecord {
+		t.Helper()
+		r, err := store.SubmitCreationStage(ctx, p, actor)
+		must(err)
+		if r.Revision != p.ExpectedRevision+1 || r.StageID != p.StageID || r.WorkflowID != p.WorkflowID {
+			t.Fatal("unexpected workflow revision", r)
+		}
+		return r
+	}
+	workflowRead := func(store *controller.Store, revision int64, states ...string) controller.CreationWorkflowView {
+		t.Helper()
+		v, err := store.ReadCreationWorkflow(ctx, workflow)
+		must(err)
+		if v.Revision != revision || len(v.Stages) != len(states) {
+			t.Fatalf("unexpected retained workflow: revision %d stages %d", v.Revision, len(v.Stages))
+		}
+		for i, state := range states {
+			if v.Stages[i].EffectState != state || v.Stages[i].WriterState != "current" {
+				t.Fatalf("stage %d: %s/%s want %s", i, v.Stages[i].EffectState, v.Stages[i].WriterState, state)
+			}
+		}
+		return v
+	}
+	first := submission(0, "connectivity", pair, nil)
+	staleFirst := first
+	staleFirst.Commands = append([]protocol.Command(nil), pair...)
+	staleFirst.Commands[1].Fence++
+	if _, err = s.SubmitCreationStage(ctx, staleFirst, actor); !errors.Is(err, controller.ErrConflict) {
+		t.Fatal("workflow admitted stale endpoint", err)
+	}
+	if _, err = s.ReadCreationWorkflow(ctx, workflow); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatal("failed admission retained workflow", err)
+	}
+	read(pair, "not_retained", "not_retained")
 	// Direct connectivity remains independent; no mandatory managed link.
 	direct := overlay("prepared-direct", "192.0.2.97", 19300)
-	must(s.SubmitPreparedStage(ctx, direct, nil, actor))
+	directSubmission := submission(0, "transfer", direct, nil)
+	directSubmission.WorkflowID = "prepared-durable-direct"
+	submit(s, directSubmission)
 	must(a.sync.cycle(ctx))
 	must(b.sync.cycle(ctx))
 	read(direct, "verified", "verified")
+	directView, err := s.ReadCreationWorkflow(ctx, directSubmission.WorkflowID)
+	must(err)
+	if directView.Revision != 1 || directView.Stages[0].EffectState != "verified" || len(directView.Stages[0].Record.Dependencies) != 0 {
+		t.Fatal("direct workflow inferred a mandatory managed dependency")
+	}
 	composed := overlay("prepared-composed", "10.112.0.1", 19301)
 	rejectDependency := func() {
 		t.Helper()
@@ -131,6 +180,27 @@ func testPreparedBatchMTLS(t *testing.T, ctx context.Context, s *controller.Stor
 			t.Fatal("invalid child admitted")
 		}
 		read(pair, "not_retained", "not_retained")
+	}
+	// Concurrent exact workflow submission converges on one retained
+	// revision. Competing different membership at that revision conflicts.
+	var wf sync.WaitGroup
+	workflowResults := make(chan error, 4)
+	for range cap(workflowResults) {
+		wf.Go(func() {
+			_, err := s.SubmitCreationStage(ctx, first, actor)
+			workflowResults <- err
+		})
+	}
+	wf.Wait()
+	close(workflowResults)
+	for err = range workflowResults {
+		must(err)
+	}
+	initialView := workflowRead(s, 1, "pending")
+	competing := first
+	competing.StageID = "different-stage"
+	if _, err = s.SubmitCreationStage(ctx, competing, actor); !errors.Is(err, controller.ErrConflict) {
+		t.Fatal("changed revision accepted", err)
 	}
 	// Reversed concurrent exact submissions use stable node lock order.
 	var wg sync.WaitGroup
@@ -167,6 +237,25 @@ func testPreparedBatchMTLS(t *testing.T, ctx context.Context, s *controller.Stor
 	fb.fail = true
 	must(b.sync.cycle(ctx))
 	partial := read(pair, "verified", "uncertain")
+	partialView := workflowRead(s, 1, "uncertain")
+	if partialView.Stages[0].Children[0].Job.State != "verified" || partialView.Stages[0].Children[1].Job.State != "uncertain" ||
+		!reflect.DeepEqual(partialView.Stages[0].Record, initialView.Stages[0].Record) {
+		t.Fatal("workflow lost partial native effects or changed original membership")
+	}
+	// Lost ACK and restart: open an independent Store against the same
+	// durable database and read the complete stage without caller commands.
+	reopened, err := controller.Open(ctx, os.Getenv("NODRIX_TEST_PG_DSN"), ca.Epoch)
+	must(err)
+	defer reopened.Close()
+	recovered := workflowRead(reopened, 1, "uncertain")
+	if !reflect.DeepEqual(recovered, partialView) {
+		t.Fatal("durable workflow selection or receipt changed on reopen")
+	}
+	if _, err = reopened.SubmitCreationStage(ctx, submission(1, "transfer", composed, deps), actor); !errors.Is(err, controller.ErrConflict) {
+		t.Fatal("dependent workflow advanced before exact native reconciliation", err)
+	}
+	workflowRead(reopened, 1, "uncertain")
+	submit(reopened, first)
 	rejectDependency()
 	if fa.count != 1 || fb.count != 1 || partial[0].Receipt == nil || partial[1].Receipt == nil {
 		t.Fatal("independent effect counts", fa.count, fb.count)
@@ -183,6 +272,7 @@ func testPreparedBatchMTLS(t *testing.T, ctx context.Context, s *controller.Stor
 	b.reopen(t, ctx)
 	must(b.sync.cycle(ctx))
 	done := read(pair, "verified", "verified")
+	workflowRead(reopened, 1, "verified")
 	if fa.count != 1 || fb.count != 1 || !done[0].Receipt.Equal(*partial[0].Receipt) {
 		t.Fatal("recovery duplicated or changed successful effect")
 	}
@@ -202,15 +292,40 @@ func testPreparedBatchMTLS(t *testing.T, ctx context.Context, s *controller.Stor
 	read(group, "verified", "verified", "verified")
 	// Complete the selected composed stage, then reuse the same existing
 	// connectivity for an independent second application.
-	must(s.SubmitPreparedStage(ctx, composed, deps, actor))
+	second := submission(1, "transfer", composed, deps)
+	submit(reopened, second)
+	workflowRead(s, 2, "verified", "pending")
 	must(a.sync.cycle(ctx))
 	must(b.sync.cycle(ctx))
 	read(composed, "verified", "verified")
+	finalView := workflowRead(reopened, 2, "verified", "verified")
+	if !reflect.DeepEqual(finalView.Stages[1].Record.Dependencies, deps) {
+		t.Fatal("stage lost exact dependency selection")
+	}
+	submit(reopened, first)
+	submit(reopened, second)
+	workflowRead(s, 2, "verified", "verified")
+	// A skipped revision must not publish a job or stage. A duplicate
+	// exact child references one immutable Job, not a second effect.
+	gap := submission(3, "gap", direct, nil)
+	if _, err = s.SubmitCreationStage(ctx, gap, actor); !errors.Is(err, controller.ErrConflict) {
+		t.Fatal("nonconsecutive revision admitted", err)
+	}
 	shared := overlay("prepared-shared", "10.112.0.1", 19302)
-	must(s.SubmitPreparedStage(ctx, shared, deps, actor))
+	sharedSubmission := submission(0, "transfer", append(append([]protocol.Command(nil), shared...), shared[0]), deps)
+	sharedSubmission.WorkflowID = "prepared-durable-shared"
+	sharedRecord := submit(s, sharedSubmission)
+	if len(sharedRecord.Operations) != 2 {
+		t.Fatal("duplicate child was treated as another effect")
+	}
 	must(a.sync.cycle(ctx))
 	must(b.sync.cycle(ctx))
 	read(shared, "verified", "verified")
+	sharedView, err := s.ReadCreationWorkflow(ctx, sharedSubmission.WorkflowID)
+	must(err)
+	if sharedView.Stages[0].EffectState != "verified" || len(sharedView.Stages[0].Children) != 2 {
+		t.Fatal("shared workflow missing exact receipts")
+	}
 	if ba.count != 3 || bb.count != 3 || fa.count != 1 || fb.count != 1 {
 		t.Fatal("composition repeated shared connectivity or overlay", ba.count, bb.count, fa.count, fb.count)
 	}
@@ -268,6 +383,9 @@ func testPreparedBatchMTLS(t *testing.T, ctx context.Context, s *controller.Stor
 	read(third, "not_retained", "not_retained")
 	must(s.SubmitPreparedStage(ctx, shared, deps, actor))
 	read(shared, "verified", "verified")
+	submit(reopened, second)
+	submit(reopened, sharedSubmission)
+	workflowRead(reopened, 2, "verified", "verified")
 	// Local takeover advances authority but does NOT publish returned
 	// configuration. Do not infer current retained intent from that
 	// receipt. Ordinary mutation remains fenced; release is the native
@@ -325,5 +443,6 @@ func testPreparedBatchMTLS(t *testing.T, ctx context.Context, s *controller.Stor
 	if view.CurrentRevision != 1 || len(view.Record.Endpoints) != 1 || view.Record.Endpoints[0] != change.Endpoints[0] {
 		t.Fatal("stable service endpoint changed")
 	}
+	t.Log("DURABLE_CREATION_WORKFLOW_PG_MTLS_PASS atomic revision+jobs, concurrent replay/conflict, reopen during partial effects, exact native reconciliation, explicit dependency advancement, direct and shared composition, stale historical replay")
 	t.Log("PREPARED_STAGE_PG_MTLS_PASS atomic rollback/schema/authority, concurrent exact replay, per-resource FIFO, exact snapshot, partial native outcome and no-repeat recovery; direct and shared composed Backhaul, stale/current/returned dependencies, dependent removal and stable service binding")
 }

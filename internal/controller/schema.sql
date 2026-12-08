@@ -268,3 +268,18 @@ CREATE TABLE IF NOT EXISTS service_revisions (
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  PRIMARY KEY(service,revision)
 );
+
+
+-- Internal creation workflow membership, not a second queue. Stage records
+-- reference immutable ordinary job IDs/fingerprints and selected dependencies;
+-- no native command or receipt is copied. Old readers can still execute
+-- ordinary jobs and native full-database backups preserve these records.
+CREATE TABLE IF NOT EXISTS creation_workflow_stages (
+ workflow_id text NOT NULL,
+ revision bigint NOT NULL CHECK(revision>0),
+ selection jsonb NOT NULL,
+ selection_sha256 text NOT NULL,
+ PRIMARY KEY(workflow_id,revision)
+);
+CREATE INDEX IF NOT EXISTS creation_workflow_operation_refs ON creation_workflow_stages
+ USING gin ((selection->'operations') jsonb_path_ops);
