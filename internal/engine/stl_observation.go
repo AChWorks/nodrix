@@ -165,12 +165,13 @@ func (s STL) inspectProviderIntent(ctx context.Context, v protocol.Resource, i s
 	if !exactSTLLifecycleSpec(v, i) {
 		return Observation{Present: true, Detail: "selected STL public intent differs or has pending native operations"}, nil
 	}
+	reads := s.nativeReadback()
 	var status stlResult
 	var err error
 	if observed != nil {
 		status = *observed
 	} else {
-		status, err = s.call(ctx, nil, "link", "status", v.Instance)
+		status, err = reads.status(ctx, v.Instance)
 		if err != nil && (ctx.Err() != nil || !stlResourceWitness(v, i, status)) {
 			return Observation{}, err
 		}
@@ -188,11 +189,11 @@ func (s STL) inspectProviderIntent(ctx context.Context, v protocol.Resource, i s
 	// already binds this local result to the selected committed revision.
 	var k *kernelLink
 	if stlProviderActive(v, i, status) {
-		if rows, e := s.kernel(ctx, true); e == nil {
+		if rows, e := reads.kernel(ctx, true); e == nil {
 			k, _ = selectedResourceKernel(rows, v.Instance, selectedCarrierInterface(v))
 		}
 	}
-	return stlProviderObservation(v, i, status, k, s.Digest), nil
+	return qualifyGREFouObservation(ctx, v, stlProviderObservation(v, i, status, k, s.Digest), reads.ip)
 }
 
 // A historical saved record may not carry a provider incarnation.
@@ -217,7 +218,8 @@ func (s STL) resolveProviderAttachment(ctx context.Context, id string, status st
 	if !stlStatusOK(status) || !status.Verified || status.Link.ID != id || name == "" || status.Link.DesiredLifecycle != "" && status.Link.DesiredLifecycle != "active" {
 		return "", ErrForeign
 	}
-	rows, err := s.routeReadback().kernel(ctx, false)
+	reads := s.nativeReadback()
+	rows, err := reads.kernel(ctx, false)
 	if err != nil {
 		return "", err
 	}
@@ -231,6 +233,11 @@ func (s STL) resolveProviderAttachment(ctx context.Context, id string, status st
 	}
 	if k == nil || k.Name != name || positiveInt(k.Index) == nil || *positiveInt(k.Index) != index {
 		return "", errors.New("selected STL attachment changed before NODRIX route operation")
+	}
+	if status.Link.Backend == "gre" && status.Link.Encapsulation == "fou" {
+		if err := verifyGREFouAttachmentReceiver(ctx, *k, reads.ip); err != nil {
+			return "", err
+		}
 	}
 	return name, nil
 }
