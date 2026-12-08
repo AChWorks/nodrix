@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/localapi"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
@@ -422,7 +423,11 @@ func testOwnerCreationRuntimeMTLS(t *testing.T, ctx context.Context, s *controll
 	reverse := controller.CreationPair{NodeA: b.id, NodeB: a.id}
 	swapped.Pair = &reverse
 	request("POST", "/v1/creation-plans/preview", swapped, 409, nil)
-	corrected := preview(correction)
+	var corrected controller.CreationOwnerReview
+	request("POST", "/v1/creation-plans/correction-preview", controller.CreationCorrectionDraft{
+		WorkflowID: "owner-blocked", ExpectedPlanRevision: 1, ExpectedStageRevision: 1,
+		Dependencies: []controller.CreationDependencyChange{{StageID: "transfer", Before: dep(linkCommands[0]), After: dep(newA)}},
+	}, 200, &corrected)
 	if corrected.Plan.Pair == nil || *corrected.Plan.Pair != selectedPair {
 		t.Fatal("correction lost selected server pair")
 	}
@@ -436,6 +441,122 @@ func testOwnerCreationRuntimeMTLS(t *testing.T, ctx context.Context, s *controll
 		finished.PairDetails.Resources[0].Selection.OperationID != newA.ID || finished.PairDetails.Resources[0].RecordState != "retained_match" {
 		t.Fatal("corrected projection did not replace stale dependency")
 	}
+	// Native evidence is a separate read-only snapshot. Publish one
+	// synthetic positive native observation over authenticated mTLS;
+	// receipt/freshness/spec identity must qualify the exact current
+	// selection, while a different endpoint remains unknown.
+	must(a.sync.scheduledCycle(ctx))
+	anchor := a.j.sourceAnchor.Load()
+	if anchor == nil || *anchor == "" {
+		t.Fatal("missing native evidence acquisition anchor")
+	}
+	sample := fixtureObservation()
+	sample.Node, sample.Epoch, sample.Resource = newA.Node, newA.Epoch, newA.Resource.Key()
+	sample.Fence = &newA.Fence
+	rawSpec, err := json.Marshal(newA.Resource)
+	must(err)
+	sample.SpecSHA256 = protocol.Digest(rawSpec)
+	sample.Backend, sample.Local, sample.Peer = newA.Resource.Link.Backend, newA.Resource.Link.Local, newA.Resource.Link.Peer
+	sample.SourceAnchor = *anchor
+	sample.StartedAt, sample.ObservedAt = time.Now().UTC(), time.Now().UTC()
+	up := true
+	sample.Reading.AdminUp, sample.Reading.OperState = &up, "UP"
+	rawSample, err := json.Marshal(sample)
+	must(err)
+	pub := protocol.TelemetryPublication{TelemetryPosition: protocol.TelemetryPosition{Version: protocol.Version, Node: a.id, Epoch: newA.Epoch, Stream: "owner-pair-evidence", Sequence: 1, LastSequence: 1, PayloadSHA256: protocol.Digest(rawSample)}, Observation: rawSample}
+	var ack protocol.TelemetryPosition
+	must(a.sync.request(ctx, "POST", "/v1/telemetry", pub, &ack))
+	if ack != pub.TelemetryPosition {
+		t.Fatal("native evidence not exactly acknowledged")
+	}
+	// Decode the typed subset; raw observation is an engine-specific
+	// interface and remains intact on the wire.
+	type memberEvidence struct {
+		controller.CreationPairMember
+		RuntimeState  string                     `json:"runtime_state"`
+		RuntimeReason string                     `json:"runtime_reason"`
+		PeerState     string                     `json:"peer_state"`
+		PayloadState  string                     `json:"payload_state"`
+		Management    *evidence.ManagementHealth `json:"management"`
+		Runtime       *struct {
+			Expectation evidence.RuntimeExpectation
+			Candidate   *struct {
+				Reference controller.CounterObservationRef
+			}
+		} `json:"runtime"`
+	}
+	type evidenceReport struct {
+		Members []memberEvidence `json:"members"`
+	}
+	var ev evidenceReport
+	request("POST", "/v1/creation-plans/evidence", controller.CreationEvidenceQuery{WorkflowID: "owner-composed"}, 200, &ev)
+	if len(ev.Members) != 4 || ev.Members[0].RecordState != "selection_changed" || ev.Members[0].Selection.OperationID != linkCommands[0].ID ||
+		ev.Members[0].RuntimeState != "local_ready" || ev.Members[0].Runtime == nil || ev.Members[0].Runtime.Candidate == nil ||
+		ev.Members[0].Runtime.Candidate.Reference.PayloadSHA256 != pub.PayloadSHA256 || ev.Members[0].Runtime.Expectation.SpecSHA256 != sample.SpecSHA256 {
+		t.Fatal("exact current native evidence missing or historical selection rebound", ev.Members)
+	}
+	for i, m := range ev.Members {
+		if m.Management == nil || m.PeerState != "unmeasured" || m.PayloadState != "unmeasured" || i > 0 && m.RuntimeState != "unknown" {
+			t.Fatal("native local evidence promoted to peer/payload readiness", m)
+		}
+	}
+	var explicit evidenceReport
+	request("POST", "/v1/creation-plans/evidence", controller.CreationEvidenceQuery{Members: []controller.InspectSelection{dep(newA)}}, 200, &explicit)
+	if len(explicit.Members) != 1 || explicit.Members[0].RecordState != "retained_match" || explicit.Members[0].RuntimeState != "local_ready" {
+		t.Fatal("independent explicit resource could not use same evidence reader", explicit)
+	}
+	ages := controller.DefaultDiscoveryPolicy()
+	ages.SourceMaxAge = time.Nanosecond
+	request("POST", "/v1/creation-plans/evidence", controller.CreationEvidenceQuery{Members: []controller.InspectSelection{dep(newA)}, Policy: &ages}, 200, &explicit)
+	if explicit.Members[0].RuntimeState != "unknown" {
+		t.Fatal("stale native observation promoted to current readiness")
+	}
+	request("POST", "/v1/creation-plans/evidence", controller.CreationEvidenceQuery{WorkflowID: "owner-composed", Members: []controller.InspectSelection{dep(newA)}}, 422, nil)
+
+	// Correct a settled rejected endpoint using only its affected
+	// resource settings. The remaining transfer dependency follows the
+	// exact replacement operation; the successful sibling is unchanged.
+	bad := pair("owner-correctable", "ee444444444444444444444444444444", "10.144.0.1/30", "10.144.0.2/30", "10.143.0.2/30", "10.143.0.1/30")
+	badReview := previewPair(controller.PairCreationDraft{WorkflowID: "owner-correctable", Pair: selectedPair,
+		Connectivity: endpoints(bad), Transfer: endpoints(transfer("owner-correctable-transfer", "10.144.0.1", 19604))})
+	acount, bcount := fa.count, fb.count
+	confirm(badReview)
+	cycle()
+	failed := status("owner-correctable", "partial")
+	okChild, badChild := failed.History.Stages[0].Children[0].Job, failed.History.Stages[0].Children[1].Job
+	if okChild.State != "verified" || badChild.State != "rejected" || fa.count != acount+1 || fb.count != bcount {
+		t.Fatal("partial fixture failed")
+	}
+	fixedResource := pair("owner-fixed", "ee444444444444444444444444444444", "10.144.0.1/30", "10.144.0.2/30", "10.144.0.2/30", "10.144.0.1/30")[1].Resource
+	edit := controller.CreationCorrectionDraft{WorkflowID: "owner-correctable", ExpectedPlanRevision: 1, ExpectedStageRevision: 1,
+		Operations: []controller.CreationOperationChange{{OperationID: badChild.Command.ID, Resource: &fixedResource}}}
+	invalid := edit
+	invalid.Operations = []controller.CreationOperationChange{{OperationID: okChild.Command.ID, Resource: &fixedResource}}
+	request("POST", "/v1/creation-plans/correction-preview", invalid, 422, nil)
+	invalid = edit
+	invalid.ExpectedPlanRevision = 0
+	request("POST", "/v1/creation-plans/correction-preview", invalid, 409, nil)
+	var retry, repeat controller.CreationOwnerReview
+	request("POST", "/v1/creation-plans/correction-preview", edit, 200, &retry)
+	request("POST", "/v1/creation-plans/correction-preview", edit, 200, &repeat)
+	if !reflect.DeepEqual(retry, repeat) || retry.Plan.Stages[0].Commands[0].Fingerprint() != okChild.Command.Fingerprint() ||
+		retry.Plan.Stages[0].Commands[1].ID == badChild.Command.ID ||
+		retry.Plan.Stages[1].Dependencies[1].OperationID != retry.Plan.Stages[0].Commands[1].ID ||
+		!reflect.DeepEqual(retry.Plan.Stages[1].Commands, badReview.Plan.Stages[1].Commands) {
+		t.Fatal("correction did not preserve verified and remaining intent")
+	}
+	noJob(retry.Plan.Stages[0].Commands[1].ID)
+	confirm(retry)
+	cycle()
+	waitState("owner-correctable", "pending")
+	cycle()
+	recovered := status("owner-correctable", "complete")
+	if recovered.Progress.PlanRevision != 2 || recovered.Progress.StageRevision != 3 ||
+		!recovered.History.Stages[1].Children[0].Job.Receipt.Equal(*okChild.Receipt) || fa.count != acount+1 || fb.count != bcount+1 {
+		t.Fatal("correction repeated a successful effect or lost original receipt")
+	}
+	t.Log("OWNER_CREATION_CORRECTION_EVIDENCE_PASS exact remaining-stage correction, rejected child only, authenticated native local evidence and stale selection, separate peer/payload")
+
 	// Paginate pair summaries before loading detail. Unrelated generic
 	// plans must not appear; two-node selection stays distinct from jobs.
 	var ids []string
@@ -458,7 +579,7 @@ func testOwnerCreationRuntimeMTLS(t *testing.T, ctx context.Context, s *controll
 		}
 		cursor = page.NextCursor
 	}
-	if !reflect.DeepEqual(ids, []string{"owner-blocked", "owner-composed", "owner-direct", "owner-shared"}) {
+	if !reflect.DeepEqual(ids, []string{"owner-blocked", "owner-composed", "owner-correctable", "owner-direct", "owner-shared"}) {
 		t.Fatal("pair pagination included unrelated or lost selected plans", ids)
 	}
 	var empty controller.BrowsePage[controller.CreationPairSummary]

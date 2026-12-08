@@ -126,7 +126,7 @@ func (p PairCreationDraft) submission() (CreationPlanSubmission, error) {
 			}
 			// Stable IDs are based on the explicit task, phase and native
 			// resource identity, not array position or a random retry.
-			operation := "pair-" + protocol.Digest([]byte(p.WorkflowID+"\x00"+id+"\x00"+ep.Node+"\x00"+ep.Resource.Key()))
+			operation := creationPairOperationID(p.WorkflowID, id, ep.Node, ep.Resource.Key())
 			stage.Commands = append(stage.Commands, protocol.Command{ID: operation, Node: ep.Node, Action: "ensure", Resource: ep.Resource})
 		}
 		return stage, nil
@@ -154,4 +154,8 @@ func (p PairCreationDraft) submission() (CreationPlanSubmission, error) {
 		return out, diagnostic.Known("creation.pair.no_effects", "validation", errors.New("select native creation effects; existing resources can be managed or bound without creating them again"))
 	}
 	return out, validateCreationPair(out.Pair, out.Stages)
+}
+
+func creationPairOperationID(workflow, phase, node, key string) string {
+	return "pair-" + protocol.Digest([]byte(workflow+"\x00"+phase+"\x00"+node+"\x00"+key))
 }

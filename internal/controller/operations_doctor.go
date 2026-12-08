@@ -71,25 +71,9 @@ func (s *Store) readDoctor(ctx context.Context, q DoctorQuery, allowHistory func
 	if err != nil {
 		return out, err
 	}
-	raw, err := json.Marshal(record.Spec)
+	e, err := runtimeExpectationForRecord(sel, record)
 	if err != nil {
 		return out, err
-	}
-	e := evidence.RuntimeExpectation{Node: sel.Node, Epoch: sel.Epoch, Resource: sel.Resource, Fence: record.RecordedFence, SpecSHA256: protocol.Digest(raw)}
-	if b := record.Spec.Backhaul; b != nil {
-		e.BackhaulRole, e.RequireUDP = b.Role, b.UDP
-		e.BackhaulTransport = b.EvidenceTransport()
-		e.BackhaulControlOnly = b.Role == protocol.BackhaulServer && b.Native != nil && len(b.Native.Mappings) == 0
-	}
-	if f := record.Spec.FRP; f != nil {
-		if f.Server != nil {
-			e.FRPRole = "server"
-		} else {
-			e.FRPRole = "client"
-		}
-	}
-	if err = e.Validate(); err != nil {
-		return out, diagnostic.Known("doctor.expectation", "integrity", err)
 	}
 	management, err := s.ReadManagementHealth(ctx, sel.Node, p.ContactMaxAge)
 	if err != nil {
@@ -179,4 +163,29 @@ func (s *Store) readDoctor(ctx context.Context, q DoctorQuery, allowHistory func
 }
 func (r RuntimeSelection) SelectionStateUnqualified() bool {
 	return r.State != "unique_retained" || !r.NodeEnrolled || r.NodeRevoked
+}
+
+// Shared exact native intent projection for Doctor and connection evidence.
+func runtimeExpectationForRecord(sel InspectSelection, record inspectionRecord) (evidence.RuntimeExpectation, error) {
+	raw, err := json.Marshal(record.Spec)
+	if err != nil {
+		return evidence.RuntimeExpectation{}, err
+	}
+	e := evidence.RuntimeExpectation{Node: sel.Node, Epoch: sel.Epoch, Resource: sel.Resource, Fence: record.RecordedFence, SpecSHA256: protocol.Digest(raw)}
+	if b := record.Spec.Backhaul; b != nil {
+		e.BackhaulRole, e.RequireUDP = b.Role, b.UDP
+		e.BackhaulTransport = b.EvidenceTransport()
+		e.BackhaulControlOnly = b.Role == protocol.BackhaulServer && b.Native != nil && len(b.Native.Mappings) == 0
+	}
+	if f := record.Spec.FRP; f != nil {
+		if f.Server != nil {
+			e.FRPRole = "server"
+		} else {
+			e.FRPRole = "client"
+		}
+	}
+	if err = e.Validate(); err != nil {
+		return evidence.RuntimeExpectation{}, diagnostic.Known("doctor.expectation", "integrity", err)
+	}
+	return e, nil
 }

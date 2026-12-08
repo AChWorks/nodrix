@@ -73,6 +73,12 @@ func (s *Store) previewOwnerCreation(ctx context.Context, p CreationPlanSubmissi
 	if err != nil {
 		return out, err
 	}
+	return s.previewOwnerCreationFrom(ctx, tx, p, actor, plans, history)
+}
+
+func (s *Store) previewOwnerCreationFrom(ctx context.Context, tx pgx.Tx, p CreationPlanSubmission, actor string, plans []retainedCreationPlan, history CreationWorkflowView) (CreationOwnerReview, error) {
+	var out CreationOwnerReview
+	var err error
 	if p.ExpectedPlanRevision != int64(len(plans)) || p.ExpectedStageRevision != history.Revision {
 		return out, creationConflict("plan_revision")
 	}
@@ -272,6 +278,8 @@ func (s *Store) readOwnerCreation(ctx context.Context, id string, owner func(uin
 
 func (s *Store) registerCreationOwnerOperations(m *http.ServeMux, timeout time.Duration, owner func(uint32) bool) {
 	s.registerCreationPairOperations(m, timeout, owner)
+	s.registerCreationCorrection(m, timeout, owner)
+	s.registerCreationEvidence(m, timeout, owner)
 	for _, action := range []string{"preview", "confirm"} {
 		m.HandleFunc("POST /v1/creation-plans/"+action, func(w http.ResponseWriter, r *http.Request) {
 			ctx, cancel := context.WithTimeout(r.Context(), timeout)
