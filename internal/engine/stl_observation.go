@@ -217,7 +217,7 @@ func (s STL) resolveProviderAttachment(ctx context.Context, id string, status st
 	if !stlStatusOK(status) || !status.Verified || status.Link.ID != id || name == "" || status.Link.DesiredLifecycle != "" && status.Link.DesiredLifecycle != "active" {
 		return "", ErrForeign
 	}
-	rows, err := s.kernel(ctx, false)
+	rows, err := s.routeReadback().kernel(ctx, false)
 	if err != nil {
 		return "", err
 	}

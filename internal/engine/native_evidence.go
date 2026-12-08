@@ -108,11 +108,10 @@ func kernelCounters(raw json.RawMessage) (ingress, egress DirectionCounters) {
 	return kernelDirection(stats.RX), kernelDirection(stats.TX)
 }
 
-// Only called after the existing STL spec/kernel ownership readback has
-// independently matched. The status projection must also match the
-// interface name, index and native mode. All counters and MTU come from
-// the same native inventory row, not the lossy status counter fields.
-func passiveNativeLink(status stlResult, k kernelLink, digest string) *NativeLinkReading {
+// Correlate the historical native interface identity without requiring
+// counters, MTU or any other optional metric. Also used for legacy FOU
+// route attachment, whose actual receive tuple needs separate readback.
+func legacyNativeAttachmentIndex(status stlResult, k kernelLink) *int {
 	if !status.Verified || (status.Link.Encapsulation != "native" && status.Link.Encapsulation != "fou" && status.Link.Encapsulation != "gue") {
 		return nil
 	}
@@ -130,6 +129,17 @@ func passiveNativeLink(status stlResult, k kernelLink, digest string) *NativeLin
 	if json.Unmarshal(d.Encapsulation, &encap) != nil || encap != status.Link.Encapsulation ||
 		k.Info.Kind != status.Link.Backend || k.Name == "" || index == nil ||
 		nativeIndex == nil || d.Interface != k.Name || *nativeIndex != *index {
+		return nil
+	}
+	return index
+}
+
+// Only called after the existing STL spec/kernel ownership readback has
+// independently matched. Metrics come from the same native inventory
+// row, not the lossy status counter fields.
+func passiveNativeLink(status stlResult, k kernelLink, digest string) *NativeLinkReading {
+	index := legacyNativeAttachmentIndex(status, k)
+	if index == nil {
 		return nil
 	}
 	ingress, egress := kernelCounters(k.Stats64)

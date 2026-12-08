@@ -14,7 +14,11 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
-type STL struct{ Binary, IP, Digest string }
+type STL struct {
+	Binary, IP, Digest string
+	// Narrow read-only seam for deterministic route attachment tests.
+	routeReads *stlRouteReadback
+}
 type stlLink struct {
 	ID, Backend, Encapsulation string
 	ProviderIdentity           stlProviderIdentity `json:"provider_identity,omitempty"`
@@ -479,7 +483,7 @@ func (s STL) ResolveRouteDestination(ctx context.Context, id, destination string
 	if !protocol.ValidSTLLinkID(id) {
 		return "", errors.New("invalid STL attachment identity")
 	}
-	status, err := s.call(ctx, nil, "link", "status", id)
+	status, err := s.routeReadback().status(ctx, id)
 	if err != nil {
 		return "", err
 	}
@@ -493,7 +497,5 @@ func (s STL) ResolveRouteDestination(ctx context.Context, id, destination string
 	if b == "ipsec" && ipsecMode(e) != "" {
 		return s.resolveIPsecAttachment(ctx, id, destination, status)
 	}
-	// The provider already attests its local interface. The generic
-	// attachment check is for our FIB write, not for tunnel qualification.
-	return s.resolveProviderAttachment(ctx, id, status)
+	return s.resolvePlainRouteAttachment(ctx, id, status)
 }
