@@ -3938,6 +3938,17 @@ After a lost or partial reply, inspect the original native intent before
 selecting a continuation. Preserve the original private handoff and any
 native journals; do not repeat Remove or erase them to simulate success.
 
+The isolated installed-provider acceptance uses native-generated synthetic
+original journals, the released STL executable and real host inventory,
+with a private mount namespace containing only test State. MASQUE initial,
+repair, pause, remove and post-commit credential-retirement continuation
+are qualified at this boundary. WSS unarmed and same-boot rejection,
+native checkpoint arming, retained journal and exact arm replay are also
+qualified. These results do not claim actual process-crash injection,
+recovery of a live tunnel after a crash, original kernel extinction or
+post-reboot recovery. See the dedicated validation scripts and exact
+evidence recorded in R1 #69.
+
 ### Explicit native WSS replacement
 
 For a WSS original, inspect its native persisted-authority assessment:
