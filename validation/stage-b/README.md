@@ -29,13 +29,21 @@ The default suite exercises typed envelopes and journal/fence/claims/uncertain-e
   and atomic Job membership, Controller reopen during uncertain effects,
   corrected attempts retaining successful children, historical exact
   replay and missing-history refusal through grouped and ordinary admission.
+  The `multi_node_fault_matrix/reviewed_creation_plan` subtest additionally
+  qualifies single-confirmation retained remaining-stage intent and the
+  engine-neutral advance consumer: direct/shared/new connectivity, exact
+  restart and concurrent replay, current scope denial, stale dependencies,
+  uncertainty, explicit corrected attempts preserving verified effects,
+  and missing plan/stage/job history. No public surface or installed
+  transport is certified by these fixtures.
   For native workflow archive readback, restore the full fixture database
   with native pg_dump/pg_restore to a distinct empty private
   `nodrix_stage_b_test_creation_restore` database, set
   `NODRIX_TEST_CREATION_RESTORE_DSN` to its Unix-socket DSN and run
   `go test -race ./internal/controller -run '^TestNativeCreationWorkflowRestore$' -count=1 -v`
   with the source fixture DSN still selected. This compares every retained
-  stage/receipt, including deliberate missing history, and storage attribution.
+  reviewed plan, stage and receipt, including deliberate missing history,
+  and operational storage attribution.
   Adapters are synthetic; this is not a new installed transport/payload
   qualification or complete operator UI. Select this
   subtest for focused development; use the full integration test for
