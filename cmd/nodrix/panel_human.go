@@ -53,6 +53,7 @@ type panelHumanView struct {
 	Observed                        bool
 	AsOf                            time.Time
 	Metadata                        *nodeMetadataDraft
+	MetadataNode                    string
 }
 
 func (p *panel) humanRoutes() {
@@ -566,7 +567,7 @@ func (p *panel) humanDetail(w http.ResponseWriter, r *http.Request, s panelSessi
 	case protocol.NodeInventory:
 		h.Node = &x
 		if h.Selected.Allows("node_metadata_save", x.Node, "*", "") {
-			h.Metadata = metadataDraft(x)
+			h.Metadata, h.MetadataNode = metadataDraft(x), x.Node
 		}
 	case controller.Job:
 		h.Job = &x
@@ -595,12 +596,13 @@ func (p *panel) humanMetadata(w http.ResponseWriter, r *http.Request, s panelSes
 		change, err = parseNodeMetadataDraft(d, node)
 	}
 	var failure *humanCatalogFailure
+	var saved protocol.NodeMetadata
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
 	if err != nil {
 		failure = localCatalogFailure(err)
 	} else {
-		_, failure = humanCatalogCall[protocol.NodeMetadata](p, ctx, s, "node_metadata_save", change)
+		saved, failure = humanCatalogCall[protocol.NodeMetadata](p, ctx, s, "node_metadata_save", change)
 	}
 	if failure != nil {
 		p.renderHumanCatalogAttempt(w, r, s, v, humanCatalogAttempt{AccountRevision: h.Selected.Revision, Node: node, Metadata: d, Failure: *failure})
@@ -614,7 +616,7 @@ func (p *panel) humanMetadata(w http.ResponseWriter, r *http.Request, s panelSes
 		p.redirect(w, r, "/human/nodes/"+url.PathEscape(node))
 		return
 	}
-	v.Notice, v.NoticeID = panelText(v.Lang, "node_metadata_saved"), node
+	v.Notice, v.NoticeID = panelText(v.Lang, "node_metadata_saved"), node+" / "+strconv.FormatInt(saved.Revision, 10)
 	catalogLanguageLinks(&v, "/human/settings")
 	p.render(w, r, v, http.StatusOK)
 }

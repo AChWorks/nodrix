@@ -253,22 +253,30 @@ func (p *panel) renderHumanCatalogAttempt(w http.ResponseWriter, r *http.Request
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
 	retained := false
+	// The caller's submitted draft and a current server observation have
+	// independent authority. Keep the original expected revision and
+	// entered fields without inventing a node or service readback. These
+	// presentation checks do not authorize a subsequent native save.
 	if attempt.Metadata != nil && attempt.Node != "" {
+		if v.HumanView.Selected.Allows("node_metadata_save", attempt.Node, "*", "") {
+			v.HumanView.Metadata, v.HumanView.MetadataNode, retained = attempt.Metadata, attempt.Node, true
+		}
 		node, failed := humanCatalogCall[protocol.NodeInventory](p, ctx, s, "node", map[string]string{"node": attempt.Node})
 		if failed == nil {
 			v.HumanView.Node, v.HumanView.Observed = &node, true
-			if v.HumanView.Selected.Allows("node_metadata_save", node.Node, "*", "") {
-				v.HumanView.Metadata, retained = attempt.Metadata, true
-			}
+		} else if retained {
+			v.ErrorGuidance = panelText(v.Lang, "catalog_read_missing")
 		}
 	} else if d := attempt.Service; d != nil {
 		if d.Existing || d.Revision != "0" {
+			if v.HumanView.Selected.Allows("service_save", "*", "service:"+d.ID, "") {
+				v.Ops.ServiceDraft, retained = d, true
+			}
 			view, failed := humanCatalogCall[controller.ServiceView](p, ctx, s, "service", controller.ServiceSelection{ID: d.ID})
 			if failed == nil {
 				v.Ops.Service = &view
-				if v.HumanView.Selected.Allows("service_save", "*", "service:"+d.ID, "") {
-					v.Ops.ServiceDraft, retained = d, true
-				}
+			} else if retained {
+				v.ErrorGuidance = panelText(v.Lang, "catalog_read_missing")
 			}
 		} else if v.HumanView.CanServiceSave {
 			// Only the caller's attempted new-service fields are present.

@@ -1950,13 +1950,19 @@ synthetic receipt and missing-receipt presentation, and preservation of
 Owner-only inspection actions. The same fixture exercises the shared Owner
 catalog regression and human logical-service list/history, revisioned
 metadata save and exact retry, participant scope, contextual association,
-failed-draft locale recovery, save-only grants, and current grant changes.
+failed-draft locale recovery, independent save-only grants for both node
+metadata and logical services, and current grant changes. Exact successful
+save-only replies include the recorded revision, while failed existing-record
+drafts and their expected revision survive locale changes without independent
+detail access or an invented current observation.
 The native panel verifies cross-account/stale cursor and signed-view
 rejection, durable catalog readback and absence of new native Jobs.
 The optional Chromium journey also edits a synthetic logical service,
 reconciles a competing revision across two tabs, changes locale on the
 failed draft, selects a historical record and creates a logical association.
-The completion marker is accepted only after durable browser catalog
+It also submits synthetic prepared stale existing-service and metadata edits
+under save-only authority and verifies mobile EN/FA draft recovery without
+current detail readback. The completion marker is accepted only after durable browser catalog
 readback and unchanged native queue. These are retained synthetic
 management records, not installed engine or data-plane qualification.
 Never use an existing/live database or production URL.

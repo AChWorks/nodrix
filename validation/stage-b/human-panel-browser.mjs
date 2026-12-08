@@ -236,8 +236,54 @@ export async function validateHumanPanelBrowser(page, base) {
     await login("fixture-owner","synthetic-panel-test-password-only");
     await page.goto(base+"/settings/users/operator-b?lang=fa");
     assert(await connectionRecord().locator("summary .status").evaluate(e=>e.classList.contains("s-revoked")),"owner readback disagrees");
+    // A save-only operator may have an exact previously prepared document,
+    // even though the current independent detail operation is not granted.
+    // Submit only synthetic fixture inputs, through an ordinary browser POST.
+    await logout();
+    await login("operator-c","fixture-human-password-only");
+    await page.setViewportSize({width:390,height:844});
+    await page.goto(base+"/human/services/edit?lang=en");
+    const writer=await page.locator('form[action="/human/services/save"] input[name=writer_generation]').inputValue();
+    const csrf=await page.locator('form[action="/logout"] input[name=csrf]').inputValue();
+    const submitPrepared=async (path, fields) => {
+        const [response]=await Promise.all([
+            page.waitForNavigation(),
+            page.evaluate(({path,fields})=>{
+                const form=document.createElement("form");
+                form.method="post"; form.action=path;
+                for (const [name,value] of Object.entries(fields)) {
+                    const input=document.createElement("input");
+                    input.type="hidden"; input.name=name; input.value=value;
+                    form.append(input);
+                }
+                document.body.append(form);
+                form.requestSubmit();
+            },{path,fields:{...fields,csrf,writer_generation:writer,expected_revision:"1"}})
+        ]);
+        assert(response.status()===409,"prepared stale catalog request was not rejected");
+    };
+    const checkDraft=async (path, field, attempted, current) => {
+        const form=page.locator('form[action="'+path+'"]');
+        assert(await form.count()===1,"save-only draft form missing");
+        assert(await form.locator('[name="'+field+'"]').inputValue()===attempted,"attempted value lost");
+        assert(await form.locator('input[name=expected_revision]').inputValue()==="1","expected revision advanced");
+        assert(!(await readMain()).includes(current),"unauthorized current observation");
+        assert((await page.locator("#panel-error").innerText()).includes("Current record could not be read"),"missing readback limitation");
+        const response=await Promise.all([page.waitForNavigation(),page.locator('button[lang=fa]').click()]);
+        assert(response[0].status()===409&&await page.locator("html").getAttribute("dir")==="rtl","save-only locale recovery failed");
+        assert(await form.locator('[name="'+field+'"]').inputValue()===attempted,"localized draft lost");
+        assert(await form.locator('input[name=expected_revision]').inputValue()==="1","localized revision advanced");
+        assert(!(await readMain()).includes(current),"localized unauthorized observation");
+        assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"save-only draft overflow");
+    };
+    await submitPrepared("/human/services/save?lang=en",{service_id:"fixture-save-only",service_name:"Browser stale save-only service",existing:"yes"});
+    await checkDraft("/human/services/save","service_name","Browser stale save-only service","Save-only current service");
+    await submitPrepared("/human/nodes/fixture-node-a/metadata?lang=en",{group_id:"browser-stale-save-only",label_key:"browser",label_value:"Browser stale metadata"});
+    await checkDraft("/human/nodes/fixture-node-a/metadata","group_id","browser-stale-save-only","save-only-current-label");
+    await logout();
+    await login("fixture-owner","synthetic-panel-test-password-only");
     assert(errors.length===0,JSON.stringify(errors));
     await page.setViewportSize({width:1024,height:720});
     await page.goto(base+"/settings/users/operator-b?lang=fa");
-    return {matrixCount:matrix.length,noOverflow:matrix.every(v=>v.scroll<=v.width+1),repeatRowsAndFocus:true,mobileNavigation:true,channelReviewReadback:true,recordedReview:true,populatedLinkedConnection:true,populatedScopedResourcesJobs:true,scopedPaginationSearchDetail:true,independentRetainedStates:true,ownerActionsPreserved:true,logicalCatalog:true,logicalCatalogDraftRecovery:true,contextualLogicalAssociation:true,linkedIssueRotationExpiryRevocation:true,ownerReadback:true,secretNotRepeated:true,errors};
+    return {matrixCount:matrix.length,noOverflow:matrix.every(v=>v.scroll<=v.width+1),repeatRowsAndFocus:true,mobileNavigation:true,channelReviewReadback:true,recordedReview:true,populatedLinkedConnection:true,populatedScopedResourcesJobs:true,scopedPaginationSearchDetail:true,independentRetainedStates:true,ownerActionsPreserved:true,logicalCatalog:true,logicalCatalogDraftRecovery:true,saveOnlyDraftRecovery:true,contextualLogicalAssociation:true,linkedIssueRotationExpiryRevocation:true,ownerReadback:true,secretNotRepeated:true,errors};
 }

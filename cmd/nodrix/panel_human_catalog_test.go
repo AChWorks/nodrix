@@ -170,7 +170,116 @@ func testHumanSaveOnlyCatalog(t *testing.T, ctx context.Context, store *controll
 	if err != nil || saved.CurrentRevision != 1 || saved.Record.Name != "Save-only logical record" {
 		t.Fatal("save-only revision changed", err)
 	}
+	// An existing-record edit can be submitted without independent detail
+	// authority. The attempted revision must survive an ensuing conflict.
+	f.Set("existing", "yes")
+	f.Set("expected_revision", "1")
+	f.Set("service_name", "Save-only current service")
+	receipt, _ = p.post("/human/services/save?lang=en", f, 200)
+	requirePanelText(t, receipt, "fixture-save-only / 2")
+	receipt, _ = p.post("/human/services/save", f, 200)
+	requirePanelText(t, receipt, "fixture-save-only / 2")
+	f.Set("service_name", "Save-only attempted service")
+	failed, _ := p.post("/human/services/save?lang=en", f, 409)
+	check := func(raw []byte) {
+		t.Helper()
+		requirePanelText(t, raw, `action="/human/services/save"`)
+		requirePanelText(t, raw, `name="existing" value="yes"`)
+		requirePanelText(t, raw, `name="expected_revision" value="1"`)
+		requirePanelText(t, raw, "Save-only attempted service")
+		requirePanelText(t, raw, "value="+strconv.Quote(f.Get("writer_generation")))
+		if bytes.Contains(raw, []byte("Save-only current service")) {
+			t.Fatal("unauthorized current service observation")
+		}
+	}
+	check(failed)
+	requirePanelText(t, failed, "Current record could not be read")
+	attempt := humanCatalogViewValues(t, failed)
+	assertHumanCatalogAttemptNoObservation(t, attempt)
+	localized, _ := p.post("/human/catalog-language?lang=fa", attempt, 409)
+	requirePanelText(t, localized, `lang="fa" dir="rtl"`)
+	check(localized)
+	// Language changes are read-only; an exact stale resubmission must
+	// still go through the same native revision checks.
+	p.post("/human/services/save", f, 409)
+	saved, err = store.ReadService(ctx, "fixture-save-only", 0)
+	if err != nil || saved.CurrentRevision != 2 || saved.Record.Name != "Save-only current service" {
+		t.Fatal("save-only current service changed during draft recovery", err)
+	}
+	p.get("/human/services/edit?id=fixture-save-only", 403)
+	f.Set("service_id", "fixture-service-b-one")
+	f.Set("service_name", "Denied service attempted draft")
+	denied, _ := p.post("/human/services/save", f, 403)
+	if bytes.Contains(denied, []byte("Denied service attempted draft")) || bytes.Contains(denied, []byte(`name="view_state"`)) {
+		t.Fatal("denied service draft retained")
+	}
 	t.Log("HUMAN_SAVE_ONLY_CATALOG_PASS")
+	t.Log("HUMAN_SAVE_ONLY_EXISTING_SERVICE_DRAFT_PASS")
+}
+
+func testHumanSaveOnlyMetadata(t *testing.T, ctx context.Context, store *controller.Store, p *panelTestClient, writer string) {
+	t.Helper()
+	const node = "fixture-node-a"
+	const path = "/human/nodes/" + node
+	p.get(path, 403)
+	f := url.Values{"writer_generation": {writer}, "expected_revision": {"1"}, "group_id": {"save-only-current-group"}, "label_key": {"save-only-label"}, "label_value": {"save-only-current-label"}}
+	receipt, _ := p.post(path+"/metadata?lang=en", f, 200)
+	requirePanelText(t, receipt, "Node metadata saved.")
+	requirePanelText(t, receipt, node+" / 2")
+	receipt, _ = p.post(path+"/metadata", f, 200)
+	requirePanelText(t, receipt, node+" / 2")
+	p.get(path, 403)
+	f.Set("group_id", "save-only-attempted-group")
+	f.Set("label_value", "save-only-attempted-label")
+	failed, _ := p.post(path+"/metadata?lang=en", f, 409)
+	check := func(raw []byte) {
+		t.Helper()
+		requirePanelText(t, raw, `action="/human/nodes/fixture-node-a/metadata"`)
+		requirePanelText(t, raw, `name="expected_revision" value="1"`)
+		requirePanelText(t, raw, "value="+strconv.Quote(writer))
+		requirePanelText(t, raw, "save-only-attempted-group")
+		requirePanelText(t, raw, "save-only-attempted-label")
+		if bytes.Contains(raw, []byte("save-only-current-group")) || bytes.Contains(raw, []byte("save-only-current-label")) {
+			t.Fatal("unauthorized current metadata observation")
+		}
+	}
+	check(failed)
+	requirePanelText(t, failed, "Current record could not be read")
+	attempt := humanCatalogViewValues(t, failed)
+	assertHumanCatalogAttemptNoObservation(t, attempt)
+	localized, _ := p.post("/human/catalog-language?lang=fa", attempt, 409)
+	requirePanelText(t, localized, `lang="fa" dir="rtl"`)
+	check(localized)
+	p.post(path+"/metadata", f, 409)
+	// A local typed validation error also retains the submitted fields
+	// without a current node observation.
+	f.Set("expected_revision", "2")
+	f.Set("label_key", "duplicate")
+	f.Add("label_key", "duplicate")
+	f.Add("label_value", "save-only-second-value")
+	invalid, _ := p.post(path+"/metadata?lang=en", f, 422)
+	requirePanelText(t, invalid, "save-only-second-value")
+	requirePanelText(t, invalid, `name="expected_revision" value="2"`)
+	requirePanelText(t, invalid, "Current record could not be read")
+	p.get(path, 403)
+	// Verify the fixture state independently, not via the human session.
+	current, err := store.Inventory(ctx, node)
+	if err != nil || current.Metadata == nil || current.Metadata.Revision != 2 ||
+		current.Metadata.UpdatedBy != "human:operator-c" ||
+		current.Metadata.Labels["save-only-label"] != "save-only-current-label" {
+		t.Fatal("save-only metadata revision or values changed", err)
+	}
+	f.Set("label_key", "denied")
+	f.Set("label_value", "denied-metadata-attempt")
+	denied, _ := p.post("/human/nodes/fixture-node-b/metadata", f, 403)
+	if bytes.Contains(denied, []byte("denied-metadata-attempt")) || bytes.Contains(denied, []byte(`name="view_state"`)) {
+		t.Fatal("denied metadata draft retained")
+	}
+	jobs, err := store.ListJobs(ctx, controller.BrowseQuery{Limit: 25})
+	if err != nil || len(jobs.Items) != 6 {
+		t.Fatal("metadata save queued native jobs", err)
+	}
+	t.Log("HUMAN_SAVE_ONLY_METADATA_RECEIPT_AND_DRAFT_PASS")
 }
 
 func assertHumanCatalogAttemptNoObservation(t *testing.T, values url.Values) {

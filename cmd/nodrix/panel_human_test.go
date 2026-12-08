@@ -140,10 +140,10 @@ func TestNativeHumanPanel(t *testing.T) {
 	rev := create("operator-a", "fixture-node-a")
 	create("operator-b", "fixture-node-b")
 	saveOnly := form("operator-c", "fixture-node-a", "", pass, true)
-	saveOnly["grant_operation"] = []string{"service_save"}
-	saveOnly["grant_node"] = []string{"*"}
-	saveOnly["grant_resource"] = []string{"service:fixture-save-only"}
-	saveOnly["grant_action"] = []string{""}
+	saveOnly["grant_operation"] = []string{"service_save", "node_metadata_save"}
+	saveOnly["grant_node"] = []string{"*", "fixture-node-a"}
+	saveOnly["grant_resource"] = []string{"service:fixture-save-only", "*"}
+	saveOnly["grant_action"] = []string{"", ""}
 	saveOnlyPreview, _ := owner.post("/settings/users/preview", saveOnly, 200)
 	submit(owner, "/settings/users", opsValue(t, saveOnlyPreview, "prepared"), 303)
 	requirePanelText(t, owner.get("/settings/users?lang=fa", 200), "operator-b")
@@ -201,7 +201,9 @@ func TestNativeHumanPanel(t *testing.T) {
 	}
 	serviceCursor, serviceAttempt := testHumanLogicalCatalog(t, ctx, store, a, b)
 	assertHumanCatalogAttemptNoObservation(t, serviceAttempt)
-	testHumanSaveOnlyCatalog(t, ctx, store, login("operator-c"))
+	saveOnlyClient := login("operator-c")
+	testHumanSaveOnlyMetadata(t, ctx, store, saveOnlyClient, metadata.Get("writer_generation"))
+	testHumanSaveOnlyCatalog(t, ctx, store, saveOnlyClient)
 	t.Log("HUMAN_CATALOG_NODE_DRAFT_PASS")
 
 	// Test actual scoped projections through the same human session, not
@@ -421,6 +423,15 @@ func TestNativeHumanPanel(t *testing.T) {
 					must(err)
 					jobs, err := store.ListJobs(ctx, controller.BrowseQuery{Limit: 25})
 					must(err)
+					saveOnlyService, err := store.ReadService(ctx, "fixture-save-only", 0)
+					must(err)
+					saveOnlyNode, err := store.Inventory(ctx, "fixture-node-a")
+					must(err)
+					if saveOnlyService.CurrentRevision != 2 || saveOnlyService.Record.Name != "Save-only current service" ||
+						saveOnlyNode.Metadata == nil || saveOnlyNode.Metadata.Revision != 2 ||
+						saveOnlyNode.Metadata.Labels["save-only-label"] != "save-only-current-label" {
+						t.Fatal("save-only browser draft mutated current state")
+					}
 					if current.CurrentRevision != 2 || current.Record.Name != "Browser current logical fixture" ||
 						created.CurrentRevision != 1 || len(created.Record.Bindings) != 1 ||
 						created.Record.UpdatedBy != "human:operator-b" || len(jobs.Items) != 6 {
