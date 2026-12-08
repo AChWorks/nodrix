@@ -153,11 +153,11 @@ func testHumanWorkflowStatus(t *testing.T, ctx context.Context, store *controlle
 	requirePanelText(t, raw, "Native runtime")
 	requirePanelText(t, raw, "Read unavailable; no complete result was observed.")
 	excludeConnectionText(t, raw, "fixture-reviewed-stage", "fixture-reviewed-job-a", "192.0.2.81", "/connectivity/inspect")
-	verifyHumanWorkflowUnchanged(t, ctx, store)
+	verifyHumanWorkflowUnchanged(t, ctx, store, 8)
 	t.Log("HUMAN_INDEPENDENT_CONNECTION_HISTORY_PASS")
 }
 
-func verifyHumanWorkflowUnchanged(t *testing.T, ctx context.Context, store *controller.Store) {
+func verifyHumanWorkflowUnchanged(t *testing.T, ctx context.Context, store *controller.Store, expectedJobs int) {
 	t.Helper()
 	view, err := store.ReadCreationPlan(ctx, "fixture-reviewed-connection")
 	if err != nil || view.Plan.Revision != 1 || view.History.Revision != 1 || len(view.History.Stages) != 1 || len(view.History.Stages[0].Children) != 2 {
@@ -169,7 +169,7 @@ func verifyHumanWorkflowUnchanged(t *testing.T, ctx context.Context, store *cont
 		}
 	}
 	jobs, err := store.ListJobs(ctx, controller.BrowseQuery{Limit: 25})
-	if err != nil || len(jobs.Items) != 8 {
+	if err != nil || len(jobs.Items) != expectedJobs {
 		t.Fatal("workflow view changed queue", err, len(jobs.Items))
 	}
 }
