@@ -27,12 +27,13 @@ type ReleaseRequest struct {
 }
 
 type ResolvedRelease struct {
-	Release   ReleaseExecutable  `json:"release"`
-	Asset     string             `json:"asset"`
-	ReleaseID int64              `json:"release_id,omitempty"`
-	AssetID   int64              `json:"asset_id,omitempty"`
-	Channel   string             `json:"channel"`
-	Metadata  AcquisitionAttempt `json:"metadata"`
+	Release        ReleaseExecutable  `json:"release"`
+	Asset          string             `json:"asset"`
+	ReleaseID      int64              `json:"release_id,omitempty"`
+	AssetID        int64              `json:"asset_id,omitempty"`
+	Channel        string             `json:"channel"`
+	Metadata       AcquisitionAttempt `json:"metadata"`
+	IdentitySource string             `json:"identity_source"`
 	// The URL is a candidate locator, not authority to contact it. It may
 	// contain signed query parameters. Never include it in diagnostics.
 	DownloadURL string `json:"-"`
@@ -109,6 +110,10 @@ func metadataFailure(detail string) error {
 // nor performs an install. Missing metadata is not proof of incompatible
 // installed software; callers can use independently selected S2 digests.
 func ResolveGitHubRelease(ctx context.Context, request ReleaseRequest, source ArtifactSource, client *http.Client) (out ResolvedRelease, err error) {
+	return resolveGitHubRelease(ctx, request, source, client, artifact.Identity{})
+}
+
+func resolveGitHubRelease(ctx context.Context, request ReleaseRequest, source ArtifactSource, client *http.Client, expected artifact.Identity) (out ResolvedRelease, err error) {
 	if request.Component == "" || request.Version == "" || request.OS == "" || request.Arch == "" || request.Asset == "" {
 		return out, diagnostic.Known("deployment.release_request", "validation", errors.New("exact component, release, platform and asset selection required"))
 	}
@@ -117,7 +122,7 @@ func ResolveGitHubRelease(ctx context.Context, request ReleaseRequest, source Ar
 	}
 	meta, evidence, err := readGitHubReleaseMetadata(ctx, source, client)
 	if err == nil {
-		err = out.resolveMetadata(ctx, request, meta)
+		err = out.resolveMetadata(ctx, request, meta, expected)
 	}
 	if err != nil {
 		return ResolvedRelease{Metadata: failedMetadata(evidence, err)}, err
@@ -223,7 +228,7 @@ func decodeReleaseMetadata(ctx context.Context, input io.Reader, meta *releaseMe
 	return nil
 }
 
-func (out *ResolvedRelease) resolveMetadata(ctx context.Context, request ReleaseRequest, meta releaseMetadata) error {
+func (out *ResolvedRelease) resolveMetadata(ctx context.Context, request ReleaseRequest, meta releaseMetadata, expected artifact.Identity) error {
 	if meta.Tag != request.Version {
 		return metadataFailure("metadata does not identify the selected release")
 	}
@@ -240,9 +245,20 @@ func (out *ResolvedRelease) resolveMetadata(ctx context.Context, request Release
 			return metadataFailure("selected asset name is ambiguous")
 		}
 		identity, ok := a.identity()
+		identitySource := "metadata"
 		if !ok {
-			return metadataFailure("selected uploaded asset has no usable exact SHA256 and length")
+			// Missing digest is not a compatibility or trust failure if
+			// an independently authenticated exact identity was selected.
+			// Never disregard a present but invalid/conflicting digest.
+			if a.Digest != "" || a.State != "uploaded" || !validVersion(expected) || a.Size <= 0 {
+				return metadataFailure("selected uploaded asset has no usable exact SHA256 and length")
+			}
+			if a.Size != expected.Bytes {
+				return releaseInstallError("conflict", "accepted release metadata length differs from selected asset identity")
+			}
+			identity, identitySource = expected, "independent_selection"
 		}
+		out.IdentitySource = identitySource
 		out.Release = ReleaseExecutable{Component: request.Component, Version: request.Version, OS: request.OS, Arch: request.Arch, Identity: identity}
 		out.Asset, out.AssetID, out.ReleaseID, out.Channel = a.Name, a.ID, meta.ID, channel
 		out.DownloadURL = a.URL

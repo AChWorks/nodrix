@@ -21,19 +21,20 @@ import (
 // protected config and OS service identities. It does not accept
 // Controller/Agent network requests or arbitrary native commands.
 type localLifecyclePlan struct {
-	Store          string                         `json:"store"`
-	Unit           *deployment.NativeUnitPlan     `json:"unit,omitempty"`
-	UnitSource     string                         `json:"unit_source,omitempty"`
-	AdoptUnit      bool                           `json:"adopt_unit,omitempty"`
-	Binding        *deployment.SystemdBinding     `json:"binding,omitempty"`
-	Artifact       artifact.Identity              `json:"artifact,omitzero"`
-	Source         string                         `json:"source,omitempty"`
-	Release        *deployment.ReleaseExecutable  `json:"release,omitempty"`
-	Sources        []deployment.ArtifactSource    `json:"sources,omitempty"`
-	ReleaseRequest *deployment.ReleaseRequest     `json:"release_request,omitempty"`
-	Metadata       *deployment.ArtifactSource     `json:"metadata,omitempty"`
-	ReleaseInstall *deployment.ReleaseInstallPlan `json:"release_install,omitempty"`
-	Activation     *localDeploymentPlan           `json:"activation,omitempty"`
+	Store          string                              `json:"store"`
+	Unit           *deployment.NativeUnitPlan          `json:"unit,omitempty"`
+	UnitSource     string                              `json:"unit_source,omitempty"`
+	AdoptUnit      bool                                `json:"adopt_unit,omitempty"`
+	Binding        *deployment.SystemdBinding          `json:"binding,omitempty"`
+	Artifact       artifact.Identity                   `json:"artifact,omitzero"`
+	Source         string                              `json:"source,omitempty"`
+	Release        *deployment.ReleaseExecutable       `json:"release,omitempty"`
+	Sources        []deployment.ArtifactSource         `json:"sources,omitempty"`
+	ReleaseRequest *deployment.ReleaseRequest          `json:"release_request,omitempty"`
+	Metadata       *deployment.ArtifactSource          `json:"metadata,omitempty"`
+	ReleaseInstall *deployment.ReleaseInstallPlan      `json:"release_install,omitempty"`
+	ArchiveMembers []deployment.ArchiveMemberSelection `json:"archive_members,omitempty"`
+	Activation     *localDeploymentPlan                `json:"activation,omitempty"`
 	// Explicitly retain the prepared installation's target executable as
 	// its worker, using the existing immutable worker plan. No scheduling.
 	RetainWorkerPlan bool `json:"retain_worker_plan,omitempty"`
@@ -230,6 +231,9 @@ func runLocalLifecyclePlan(ctx context.Context, p localLifecyclePlan, action str
 		}
 		resolved, e := deployment.ResolveGitHubRelease(ctx, *p.ReleaseRequest, *p.Metadata, client)
 		return emit(resolved, e)
+	case "release-archive-acquire":
+		result, e := store.AcquireReleaseArchive(ctx, deployment.ReleaseArchivePlan{Release: p.Release, Sources: p.Sources, ReleaseInstall: p.ReleaseInstall, Members: p.ArchiveMembers}, client)
+		return emit(result, e)
 	case "release-install":
 		if p.ReleaseInstall == nil {
 			return lifecycleArgument("select exact release installation plan")
