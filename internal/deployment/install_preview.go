@@ -136,70 +136,9 @@ func inspectInstallation(ctx context.Context, out InstallationInspection, m unit
 		return out, err
 	}
 
-	out.Native, err = m.inspect(ctx)
+	out.Native, out.UnitState, err = inspectUnitInstallation(ctx, root, m, source, adopt)
 	if err != nil {
 		return out, err
-	}
-	if err = m.checkInstallOccupancy(out.Native, adopt); err != nil {
-		out.UnitState = "conflict"
-		return out, err
-	}
-	u := m.plan.Fragment
-	if err = TrustedInstallDirectory(filepath.Dir(u.Path)); err != nil {
-		return out, err
-	}
-	parent, err := os.OpenRoot(filepath.Dir(u.Path))
-	if err != nil {
-		return out, err
-	}
-	defer parent.Close()
-	raw, _, fileErr := readUnitFile(ctx, parent, filepath.Base(u.Path), false)
-	if fileErr != nil && !errors.Is(fileErr, os.ErrNotExist) {
-		return out, fileErr
-	}
-	var retained bool
-	if root != nil {
-		if _, err = root.Lstat(unitOwnerName(u)); err == nil {
-			owner, _, e := readUnitOwner(ctx, root, u)
-			if e != nil {
-				return out, e
-			}
-			out.Native.Ownership = &owner
-			pending, e := pendingUnitRemoval(ctx, root, u)
-			if e != nil {
-				return out, e
-			}
-			if pending || (owner.Origin == "adopted") != adopt {
-				out.UnitState = "conflict"
-				return out, installationError("unit", "conflict", "retained unit admission or removal differs from selected installation")
-			}
-			retained = true
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return out, err
-		}
-	}
-	switch {
-	case fileErr == nil:
-		if err = verifyUnitBytes(ctx, raw, u.Identity); err != nil {
-			return out, err
-		}
-		if !retained && !adopt {
-			out.UnitState = "unmanaged"
-			return out, installationError("unit", "conflict", "existing exact native fragment requires explicit adoption")
-		}
-		out.UnitState = "adoption_candidate"
-		if retained {
-			out.UnitState = "retained"
-		}
-	case adopt:
-		return out, installationError("unit", "conflict", "selected adoption fragment is absent")
-	case retained:
-		out.UnitState = "recoverable_publication"
-	default:
-		if err = verifyUnitBytes(ctx, source, u.Identity); err != nil {
-			return out, err
-		}
-		out.UnitState = "available"
 	}
 	// A loaded exact native service can be qualified before any acquisition
 	// or adoption. A partially published unit is left to the existing
@@ -236,4 +175,90 @@ func inspectInstallation(ctx context.Context, out InstallationInspection, m unit
 		}
 	}
 	return out, ctx.Err()
+}
+
+// InspectSystemdUnitInstallation is the same passive exact admission
+// check used by application installation. It does not publish a unit,
+// claim ownership, reload the manager or activate a service.
+func (s VersionStore) InspectSystemdUnitInstallation(ctx context.Context, p NativeUnitPlan, source []byte, adopt bool) (NativeUnitStatus, string, error) {
+	m, err := newUnitLifecycle(p)
+	if err != nil {
+		return NativeUnitStatus{}, "unknown", err
+	}
+	root, err := s.open(ctx)
+	if err != nil {
+		return NativeUnitStatus{}, "unknown", err
+	}
+	defer root.Close()
+	return inspectUnitInstallation(ctx, root, m, source, adopt)
+}
+
+func inspectUnitInstallation(ctx context.Context, root *os.Root, m unitLifecycle, source []byte, adopt bool) (out NativeUnitStatus, state string, err error) {
+	state = "unknown"
+	out, err = m.inspect(ctx)
+	if err != nil {
+		return out, state, err
+	}
+	if err = m.checkInstallOccupancy(out, adopt); err != nil {
+		state = "conflict"
+		return out, state, err
+	}
+	u := m.plan.Fragment
+	if err = TrustedInstallDirectory(filepath.Dir(u.Path)); err != nil {
+		return out, state, err
+	}
+	parent, err := os.OpenRoot(filepath.Dir(u.Path))
+	if err != nil {
+		return out, state, err
+	}
+	defer parent.Close()
+	raw, _, fileErr := readUnitFile(ctx, parent, filepath.Base(u.Path), false)
+	if fileErr != nil && !errors.Is(fileErr, os.ErrNotExist) {
+		return out, state, fileErr
+	}
+	var retained bool
+	if root != nil {
+		if _, err = root.Lstat(unitOwnerName(u)); err == nil {
+			owner, _, e := readUnitOwner(ctx, root, u)
+			if e != nil {
+				return out, state, e
+			}
+			out.Ownership = &owner
+			pending, e := pendingUnitRemoval(ctx, root, u)
+			if e != nil {
+				return out, state, e
+			}
+			if pending || (owner.Origin == "adopted") != adopt {
+				state = "conflict"
+				return out, state, installationError("unit", "conflict", "retained unit admission or removal differs from selected installation")
+			}
+			retained = true
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return out, state, err
+		}
+	}
+	switch {
+	case fileErr == nil:
+		if err = verifyUnitBytes(ctx, raw, u.Identity); err != nil {
+			return out, state, err
+		}
+		if !retained && !adopt {
+			state = "unmanaged"
+			return out, state, installationError("unit", "conflict", "existing exact native fragment requires explicit adoption")
+		}
+		state = "adoption_candidate"
+		if retained {
+			state = "retained"
+		}
+	case adopt:
+		return out, state, installationError("unit", "conflict", "selected adoption fragment is absent")
+	case retained:
+		state = "recoverable_publication"
+	default:
+		if err = verifyUnitBytes(ctx, source, u.Identity); err != nil {
+			return out, state, err
+		}
+		state = "available"
+	}
+	return out, state, ctx.Err()
 }

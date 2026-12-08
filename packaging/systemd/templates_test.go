@@ -1,0 +1,113 @@
+package systemd
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestNativeEngineTemplateUsesShippedRoleDefinition(t *testing.T) {
+	for _, c := range []struct{ component, file, config, oldPath, oldAccount string }{
+		{"backhaul", "nodrix-backhaul@.service", "config.toml", "/var/lib/nodrix/backhaul", "nodrix-backhaul"},
+		{"frps", "nodrix-frp-server@.service", "config.json", "/var/lib/nodrix/frp/server", "nodrix-frp-server"},
+		{"frpc", "nodrix-frp-client@.service", "config.json", "/var/lib/nodrix/frp/client", "nodrix-frp-client"},
+	} {
+		t.Run(c.component, func(t *testing.T) {
+			raw, err := NativeEngineTemplate(c.component, "/opt/version dir/$version%a/engine", "/var/lib/instance dir/$literal%N", 65534, 65534)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := string(raw)
+			want := "ExecStart=\":/opt/version dir/$version%%a/engine\" -c \"/var/lib/instance dir/$literal%%N/%i/" + c.config + "\"\n"
+			if !strings.Contains(text, want) || !strings.Contains(text, "User=65534\nGroup=65534\n") {
+				t.Fatal(text)
+			}
+			if strings.Contains(text, "User="+c.oldAccount+"\n") || strings.Contains(text, c.oldPath+"/%i/") {
+				t.Fatal("unselected default path/account retained", text)
+			}
+			base, err := templates.ReadFile(c.file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// No change to the shipped native service behavior outside
+			// executable, selected root/account and optional usage file.
+			filter := func(b []byte) string {
+				var result []string
+				for _, line := range strings.Split(string(b), "\n") {
+					if strings.HasPrefix(line, "User=") || strings.HasPrefix(line, "Group=") || strings.HasPrefix(line, "ExecStart=") || strings.HasPrefix(line, "ReadWritePaths=") {
+						continue
+					}
+					result = append(result, line)
+				}
+				return strings.Join(result, "\n")
+			}
+			if filter(raw) != filter(base) {
+				t.Fatal("unexpected change to native service semantics")
+			}
+			if c.component == "backhaul" && !bytes.Contains(raw, []byte("ReadWritePaths=\"-/var/lib/instance dir/$literal%%N/%i/backhaul.json\"")) {
+				t.Fatal(text)
+			}
+		})
+	}
+}
+
+func TestNativeEngineTemplateValidationAndQuoting(t *testing.T) {
+	for _, c := range []struct {
+		component, binary, root string
+		uid, gid                int
+	}{
+		{"stl", "/bin/stl", "/data", 1, 1},
+		{"frpc", "engine", "/data", 1, 1},
+		{"frps", "/engine", "data", 1, 1},
+		{"backhaul", "/engine", "/data", 0, 1},
+		{"backhaul", "/engine", "/data", 1, 0},
+		{"backhaul", "/a\x00b", "/data", 1, 1},
+	} {
+		if _, err := NativeEngineTemplate(c.component, c.binary, c.root, c.uid, c.gid); err == nil {
+			t.Fatal("accepted invalid native template selection", c)
+		}
+	}
+	raw, err := NativeEngineTemplate("frpc", "/opt/eng\\ine", "/var/lib/a\"b\nExecStart=/bin/false", 123, 456)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(raw), "\nExecStart=") != 1 || !strings.Contains(string(raw), `a\"b\x0aExecStart=/bin/false`) || !strings.Contains(string(raw), `eng\\ine`) {
+		t.Fatal(string(raw))
+	}
+}
+
+// Run the real native parser when it is available in the validation
+// environment, without contacting a running manager or starting a unit.
+func TestNativeEngineTemplateSystemdSyntax(t *testing.T) {
+	analyzer, err := exec.LookPath("systemd-analyze")
+	if err != nil {
+		t.Skip("native systemd analyzer unavailable")
+	}
+	binary, err := exec.LookPath("true")
+	if err != nil {
+		t.Skip("native executable fixture unavailable")
+	}
+	binary, err = filepath.EvalSymlinks(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for _, component := range []string{"backhaul", "frps", "frpc"} {
+		raw, err := NativeEngineTemplate(component, binary, "/var/lib/instance dir/$literal%N", 65534, 65534)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, "fixture-"+component+"@.service")
+		if err := os.WriteFile(path, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(analyzer, "verify", path)
+		output, err := cmd.CombinedOutput()
+		if err != nil || bytes.Contains(bytes.ToLower(output), []byte("failed to parse")) || bytes.Contains(bytes.ToLower(output), []byte("invalid")) {
+			t.Fatalf("native template parse failed: %v %s", err, output)
+		}
+	}
+}

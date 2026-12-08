@@ -1322,7 +1322,81 @@ source and target executable/template pairs for the same native role.
 
 The structured preparation workflow joins release acquisition, native unit
 installation and configuration selection without editing an active Agent
-configuration in place:
+configuration in place.
+
+For independent Backhaul and FRP services, use the composed
+`native-engine-install-prepare` action to acquire verified release bytes,
+derive version-specific native templates from the shipped service definitions,
+admit those exact fragments through the existing unit store, and prepare a new
+Agent configuration in one selected local operation. For example, a retained
+FRP release archive (illustrative paths, tag and digest placeholders):
+
+```json
+{
+  "store": "/opt/nodrix/engine-artifacts",
+  "source": "/etc/nodrix/agent.json",
+  "expected_configuration": {"bytes": 1234, "sha256": "<exact source SHA256>"},
+  "directory": "/etc/nodrix/prepared-frp",
+  "release": {
+    "Component": "frp", "Version": "<selected tag>",
+    "OS": "linux", "Arch": "amd64",
+    "Identity": {"bytes": 123456, "sha256": "<verified archive SHA256>"}
+  },
+  "sources": [{"Kind": "local", "Locator": "/protected/frp-release.tar.gz"}],
+  "targets": [
+    {
+      "component": "frps",
+      "member": "<exact archive member path for frps>",
+      "template": "/etc/systemd/system/selected-frps@.service",
+      "initial_profile": {
+        "root": "/var/lib/nodrix/frp/server",
+        "credentials": "/var/lib/nodrix/frp/credentials",
+        "systemctl": "/usr/bin/systemctl",
+        "ss": "/usr/bin/ss",
+        "engine_uid": 998, "engine_gid": 998, "observe_interval": "100ms"
+      }
+    }
+  ]
+}
+```
+
+Supply actual observed identities, existing service UID/GID, protected roots
+and native clients. Use another target for `frpc` from the same archive (one
+archive download/verification for both selected members), or `backhaul` for
+its selected artifact. For a raw executable omit `member`. Instead of the
+retained `release` and `sources`, use the existing `release_install` metadata
+selection, or exact `artifact` and absolute `artifact_source` for a locally
+selected executable. The ordinary release-discover action selects current
+publisher metadata; no upstream version label is embedded in this workflow.
+An optional per-member `expected_identity` is compared against the verified
+archive. Existing role profiles must omit `initial_profile`: their account,
+roots, defaults, instances and prior migration choices remain unchanged.
+
+Run `nodrix deployment-local -plan /absolute/private/engine-install.json -action native-engine-install-prepare`.
+Use a trusted store path accessible to the selected engine service account,
+a distinct template path per selection, and a new protected configuration
+directory. The action retains exact acquisition and per-unit receipts; it
+checks every selected fragment's native occupancy and ownership before
+publishing any new template, then rechecks each ordinary unit installation.
+It neither creates accounts nor installs unrelated packages, takes ownership
+of another native installation, starts/enables any instance, changes the
+running Agent or migrates existing ownership. Unit publication can require
+a native manager reload, not a service restart. The ordinary configuration
+preparation reports selected prerequisites; actual process/invocation and
+runtime readiness are still established by the ordinary native adapter.
+Existing custom units or independently installed artifacts remain supported
+through the explicit unit-install/adopt and native-engine-prepare steps
+below. STL's shared installation uses its own native installer.
+
+If acquisition or unit publication fails, retain the receipt, selected
+immutable artifacts and already admitted units. Reconcile the exact native
+state with unit-status; a repeat of the same plan can reuse an owned fragment
+and verified bytes, but never replaces foreign files or an existing output
+configuration. If the output already exists, inspect its identity and retain
+it, or choose a fresh destination for a new preparation. No partial stage
+is an activation or a reason to roll back unrelated native instances.
+
+The lower-level explicit preparation steps remain available:
 
 1. Discover and acquire the selected release/member through the shared
    release actions above, or retain an independently verified existing
