@@ -44,9 +44,15 @@ The default suite exercises typed envelopes and journal/fence/claims/uncertain-e
   application through the same socket: direct, new and reused connectivity,
   exact prepared dependencies, stable selected Node pair across correction,
   independent Service binding, changed retained selection, and paginated
-  pair list. Generic internal intent is not inferred to have authenticated
-  owner provenance. No delegated or installed
-  transport is certified by these fixtures.
+  pair list. The correction and connection-evidence paths additionally
+  verify selected rejected-child correction, retained verified receipts,
+  unchanged remaining commands, exact corrected dependency identity,
+  authenticated synthetic Native evidence with source/receipt freshness,
+  stale selection readback and separate management/peer/payload states.
+  The runtime subtest publishes telemetry after the pre-telemetry schema
+  upgrade fixture. Generic internal intent is not inferred to have
+  authenticated owner provenance. No delegated or installed transport is
+  certified by these fixtures.
   For native workflow archive readback, restore the full fixture database
   with native pg_dump/pg_restore to a distinct empty private
   `nodrix_stage_b_test_creation_restore` database, set
@@ -55,6 +61,18 @@ The default suite exercises typed envelopes and journal/fence/claims/uncertain-e
   with the source fixture DSN still selected. This compares every retained
   reviewed plan, selected pair, owner review provenance, stage and receipt,
   including deliberate missing history, and operational storage attribution.
+  To qualify the product ZIP backup and restore path instead, provide
+  two distinct empty databases on the same private Unix-socket fixture,
+  named `nodrix_stage_b_test_creation_full` and
+  `nodrix_stage_b_test_creation_compact`. Set their DSNs in
+  `NODRIX_TEST_CREATION_FULL_RESTORE_DSN` and
+  `NODRIX_TEST_CREATION_COMPACT_RESTORE_DSN`, respectively, and run
+  `go test -race ./internal/controller -run '^TestNativeCreationProductBackupRestore$' -count=1 -v`
+  against the populated `nodrix_stage_b_test` source. This exercises the
+  actual archive creation, target preview and native restore, comparing
+  workflow history, Service binding and telemetry stream frontiers in both
+  scopes; Full retains observations, Compact omits them. No writer is
+  activated on the restored databases.
   Adapters are synthetic; this is not a new installed transport/payload
   qualification or complete operator UI. Select this
   subtest for focused development; use the full integration test for

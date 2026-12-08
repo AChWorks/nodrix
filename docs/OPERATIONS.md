@@ -2631,6 +2631,48 @@ For an existing pair workflow the general corrected review retains the
 same explicitly selected servers. The previous admitted stages and
 latest corrected selection remain separate from superseded unadmitted
 intent; an exact retry is not a fresh creation draft.
+For an ordinary rejected Ensure or a changed remaining selection, the
+correction helper derives the remaining plan from the retained review:
+
+```sh
+nodrix ops -socket "$CONTROLLER_SOCKET" creation-correction-preview < correction.json > review.json
+nodrix ops -socket "$CONTROLLER_SOCKET" creation-confirm < review.json
+```
+
+Select `workflow_id`, `expected_plan_revision` and
+`expected_stage_revision` from current status. The optional `operations`
+array selects each affected `operation_id` and an optional replacement
+typed `resource` of the same identity. Omitting the resource explicitly
+retries that rejected Ensure with unchanged settings; it receives a new
+stable attempt identity. Select each rejected child being retried; exact
+verified siblings and unchanged remaining commands are retained. The
+optional `dependencies` array selects `stage_id` and the exact
+`before` and `after` InspectSelection records. Dependencies pointing to
+an explicitly corrected earlier command follow its replacement identity.
+An uncertain or pending effect must first be reconciled. The general
+explicit remaining-plan preview remains available for other changes,
+including alternate resource identities and stage selection.
+
+For read-only connection evidence use:
+
+```sh
+printf '%s' '{"workflow_id":"example-workflow"}' |
+  nodrix ops -socket "$CONTROLLER_SOCKET" creation-evidence
+```
+
+Instead of a workflow, supply `members`, an array of exact retained
+central/returned InspectSelection records, for independent or adopted
+resources. These are explicit selections, not an inferred peer or a
+persisted connection group. An optional `policy` is the existing
+DiscoveryPolicy (`SourceMaxAge`, `ReceiptMaxAge`, `ContactMaxAge` as
+positive duration values in nanoseconds). The single read-only snapshot
+shows historical admission and the current retained selection separately,
+with management contact and qualified Native runtime observations for
+applicable STL, Backhaul and FRP members. Stale, unqualified or missing
+evidence is not treated as failure or success. Peer and payload are
+unmeasured by this view; use the existing independent diagnostic and
+receiver evidence paths. The read does not enqueue probes or effects.
+
 The runtime never automatically compensates or retries rejected native
 effects. No new persistent permission, protected handoff, public API/MCP
 operation or user-facing Web/TUI is introduced by this local increment.
