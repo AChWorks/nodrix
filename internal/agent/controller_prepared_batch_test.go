@@ -268,9 +268,10 @@ func testPreparedBatchMTLS(t *testing.T, ctx context.Context, s *controller.Stor
 	read(third, "not_retained", "not_retained")
 	must(s.SubmitPreparedStage(ctx, shared, deps, actor))
 	read(shared, "verified", "verified")
-	// Current local authority is a legitimate read-only reused dependency,
-	// not permission for Controller mutation. Use the existing exact
-	// returned state after takeover, preserving the locally owned Link.
+	// Local takeover advances authority but does NOT publish returned
+	// configuration. Do not infer current retained intent from that
+	// receipt. Ordinary mutation remains fenced; release is the native
+	// journal/Controller boundary that publishes returned state.
 	take := cb
 	take.ID, take.Action, take.Actor, take.WriterGeneration = "prepared-dependency-local-b", "takeover", "local-uid:0", ""
 	receipt := execute(t, b.j, take, "local", "verified")
@@ -280,16 +281,45 @@ func testPreparedBatchMTLS(t *testing.T, ctx context.Context, s *controller.Stor
 	}
 	deps[0] = dependency(newA)
 	deps[1] = controller.InspectSelection{Node: cb.Node, Resource: cb.Resource.Key(), Source: "returned", OperationID: take.ID, Fence: receipt.CurrentFence, Epoch: cb.Epoch, WriterGeneration: cb.WriterGeneration}
-	unauthorized := cb
-	unauthorized.ID, unauthorized.Fence = "prepared-local-dependency-mutation", receipt.CurrentFence
-	if err = s.SubmitPreparedStage(ctx, []protocol.Command{third[0], unauthorized}, deps, actor); !errors.Is(err, controller.ErrConflict) {
-		t.Fatal("read-only dependency granted mutation authority", err)
+	if err = s.SubmitPreparedStage(ctx, third, deps, actor); !errors.Is(err, controller.ErrConflict) {
+		t.Fatal("takeover inferred as a returned configuration", err)
 	}
 	read(third, "not_retained", "not_retained")
+	unauthorized := cb
+	unauthorized.ID, unauthorized.Fence = "prepared-local-dependency-mutation", receipt.CurrentFence
+	if err = s.SubmitPreparedStage(ctx, []protocol.Command{third[0], unauthorized}, nil, actor); !errors.Is(err, controller.ErrConflict) {
+		t.Fatal("ordinary local authority conflict admitted a sibling", err)
+	}
+	read(third, "not_retained", "not_retained")
+	release := take
+	release.ID, release.Action, release.Fence = "prepared-dependency-return-b", "release", receipt.CurrentFence
+	receipt = execute(t, b.j, release, "local", "verified")
+	must(b.sync.cycle(ctx))
+	if receipt.CurrentFence != 2 || receipt.LocalAuthority {
+		t.Fatal("expected returned authority")
+	}
+	deps[1].OperationID, deps[1].Fence = release.ID, receipt.CurrentFence
 	must(s.SubmitPreparedStage(ctx, third, deps, actor))
 	must(a.sync.cycle(ctx))
 	must(b.sync.cycle(ctx))
 	read(third, "verified", "verified")
+	// A later verified central operation at the same fence supersedes
+	// the returned record, even if both describe identical settings.
+	newB := cb
+	newB.ID, newB.Fence = "prepared-new-dependency-b", receipt.CurrentFence
+	must(s.SubmitPrepared(ctx, newB, actor))
+	must(b.sync.cycle(ctx))
+	read([]protocol.Command{newB}, "verified")
+	fourth := overlay("prepared-fourth", "10.112.0.1", 19304)
+	if err = s.SubmitPreparedStage(ctx, fourth, deps, actor); !errors.Is(err, controller.ErrConflict) {
+		t.Fatal("superseded returned record admitted", err)
+	}
+	read(fourth, "not_retained", "not_retained")
+	deps[1] = dependency(newB)
+	must(s.SubmitPreparedStage(ctx, fourth, deps, actor))
+	must(a.sync.cycle(ctx))
+	must(b.sync.cycle(ctx))
+	read(fourth, "verified", "verified")
 	view, err := s.ReadService(ctx, svc.ID, 0)
 	must(err)
 	if view.CurrentRevision != 1 || len(view.Record.Endpoints) != 1 || view.Record.Endpoints[0] != change.Endpoints[0] {

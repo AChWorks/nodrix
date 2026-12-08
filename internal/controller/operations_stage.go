@@ -58,8 +58,9 @@ func checkStageDependency(ctx context.Context, reader rowReader, sel InspectSele
 	if err != nil {
 		return diagnostic.Wrap("stage.dependency.read", err)
 	}
-	// A read-only dependency may be locally owned. It grants no mutation
-	// authority. The native Agent still owns actual claims and effects.
+	// Checking a selected record grants no mutation authority. A local
+	// takeover does not itself publish returned configuration. The Agent
+	// still owns actual claims and effects.
 	_, err = r.resource(sel.Resource)
 	return err
 }
