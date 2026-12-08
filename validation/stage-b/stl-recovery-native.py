@@ -26,6 +26,7 @@ PHASES = {
     "remove": ("completed_remove_after_verified_absence", True, True, "absent"),
     "retirement": ("completed_remove_after_verified_absence", True, True, "absent"),
 }
+ALL_PHASES = tuple(PHASES) + ("wss-arm",)
 STL = Path("/usr/local/bin/stl")
 STATE = Path("/var/lib/simple-tun-link")
 SCOPE = "AChWorks/nodrix#1 dedicated lab"
@@ -63,6 +64,35 @@ def write_json(path, v):
         json.dump(v, f, indent=2)
         f.write("\n")
 
+def wss_arm(a, fixture, link, cli, review):
+    before = native("link", "intent", link)
+    require(before["saved_state"] == "pending" and before["pending_operations"] == ["wss_recovery"],
+            "unexpected original WSS journal")
+    before_digest = digest(STATE / "state.json")
+    cli("reconcile-cold-boot", "-review", review, ok=False)
+    require(digest(STATE / "state.json") == before_digest, "unarmed recovery changed State")
+    receipt = json.loads(cli("arm-cold-boot", "-review", review).stdout)
+    require(receipt["native_command"] == "arm-wss-cold-boot" and receipt["link_id"] == link and
+            receipt["checkpoint_persisted"] is True and receipt["journal_cleared"] is False and
+            receipt["host_mutated"] is False and receipt["reboot_performed"] is False and
+            receipt["kernel_reset_verified"] is False, "manager arm receipt not verified")
+    # Inspect the SYNTHETIC State only. Never print private provider State.
+    state = json.loads((STATE / "state.json").read_text())
+    ops = state["wss_crash_operations"]
+    require(len(ops) == 1 and ops[0]["intent"]["id"] == link, "fixture journal lost")
+    require(ops[0]["cold_boot_armed_from"] == Path("/proc/sys/kernel/random/boot_id").read_text().strip() and
+            ops[0]["cold_boot_source"] == "linux-initial-pid-unshadowed-procfs-v1", "native trusted checkpoint not retained")
+    armed = native("link", "intent", link)
+    require(armed == before, "arming falsely changed public pending identity")
+    armed_digest = digest(STATE / "state.json")
+    repeat = json.loads(cli("arm-cold-boot", "-review", review).stdout)
+    require(repeat == receipt and digest(STATE / "state.json") == armed_digest, "exact arm replay changed checkpoint")
+    cli("reconcile-cold-boot", "-review", review, ok=False)
+    require(digest(STATE / "state.json") == armed_digest, "same-boot recovery consumed original")
+    write_json(fixture / "result.json", {"phase": a.phase, "receipt": receipt, "after": armed,
+              "same_boot_rejected": True, "exact_arm_replay": True})
+    print("NATIVE_WSS_ARM_SAME_BOOT_PASS", flush=True)
+
 def child(a):
     # A new mount namespace with private propagation is required. Check
     # the exact mounted inode, rather than trusting an environment flag.
@@ -83,11 +113,13 @@ def child(a):
     write_json(cfg, {"node": "fixture-" + a.phase, "epoch": "native-recovery",
         "stl": {"Binary": str(STL), "IP": "/usr/sbin/ip", "Digest": a.stl_sha256}})
     def cli(action, *args, ok=True):
-        return run(binary, "carrier-local", "-mode", "masque", "-config", cfg, "-action", action,
+        return run(binary, "carrier-local", "-mode", "wss" if a.phase == "wss-arm" else "masque", "-config", cfg, "-action", action,
                    "-link", link, *args, ok=ok)
     before = cli("observe")
     review = fixture / "review.json"
     write_json(review, json.loads(before.stdout))
+    if a.phase == "wss-arm":
+        return wss_arm(a, fixture, link, cli, review)
     native_before = native("link", "intent", link)
     require(native_before["pending_operations"] == ["masque_recovery"], "unexpected native journal family")
     material = STATE / "masque" / link
@@ -143,7 +175,8 @@ def main():
     p.add_argument("--host", required=True)
     p.add_argument("--stl-sha256", required=True)
     p.add_argument("--nodrix-sha256", required=True)
-    p.add_argument("--phase", choices=PHASES)
+    p.add_argument("--phase", choices=ALL_PHASES)
+    p.add_argument("--select", nargs="+", choices=ALL_PHASES, default=list(PHASES))
     p.add_argument("--baseline-state")
     a = p.parse_args()
     root = Path(a.root).resolve(strict=True)
@@ -158,7 +191,7 @@ def main():
     before = snapshot()
     write_json(root / "baseline.json", before)
     require(not any(v["pending_operations"] for v in before["intents"].values()), "original pending native operation")
-    for phase in PHASES:
+    for phase in a.select:
         link = (root / phase / "id").read_text().strip()
         require(re.fullmatch(r"lnk_[a-f0-9]{32}", link) and link not in before["intents"],
                 "fixture Link collides with original")
@@ -166,9 +199,9 @@ def main():
             "--host", a.host, "--stl-sha256", a.stl_sha256, "--nodrix-sha256", a.nodrix_sha256,
             "--phase", phase, "--baseline-state", before["state"])
         require(snapshot() == before, "actual host baseline changed")
-        print("NATIVE_MASQUE_RECOVERY_PASS", phase, flush=True)
+        print("NATIVE_PRIVATE_RECOVERY_PASS", phase, flush=True)
     write_json(root / "after.json", snapshot())
-    print("PRIVATE_NATIVE_MASQUE_RECOVERY_ALL_PASS", len(PHASES), flush=True)
+    print("PRIVATE_NATIVE_RECOVERY_ALL_PASS", len(a.select), flush=True)
 
 if __name__ == "__main__":
     main()
