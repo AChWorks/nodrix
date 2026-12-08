@@ -564,6 +564,22 @@ PostgreSQL/mTLS matrix exercises actual negotiated queue behavior with
 synthetic native effects. Record exact candidate, artifact and job
 evidence in R1.
 
+**Installed managed native carriers.** The existing `native-stl-managed.py`
+fixture is for the exact authorized dedicated two-guest lab only. It
+uses the actual installed STL provider, separate authenticated fixture
+Agents and Controller, native recovery snapshot, protected pairing,
+adoption, selected repair/TX Queue/stop/start, receiver-hash-verified
+bidirectional TCP/UDP, and scoped removal/retirement. The selected
+`--modes ipsec-nat-t` exercises the distinct IPsec NAT-T profile using
+the same IPsec CLI and lifecycle; `ipsec` retains the ESP fixture.
+Select only the remaining affected mode instead of rerunning previously
+qualified modes. `python3 -B validation/stage-b/test-native-stl-managed.py`
+checks pure fixture planning and exact IPsec resource selection without
+host effects. See R1 #69 for exact artifact, lab authority, recovery,
+installed evidence and unresolved acceptance. The fixture's modes and
+private test allocations are not product restrictions. No baseline
+service replacement, new guest or external measurement is implied.
+
 **Composed native FRP and Backhaul.** The same two-node fixture supports
 the opt-in `NODRIX_TEST_COMPOSED_SERVICES=1` with independently verified
 `NODRIX_TEST_FRPS_BINARY` / `NODRIX_TEST_FRPS_SHA256`,

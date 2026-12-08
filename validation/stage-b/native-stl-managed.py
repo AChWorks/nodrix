@@ -31,7 +31,9 @@ common=base.common
 run,identity,require,native_state,wait,sha=base.run,base.identity,base.require,base.native_state,base.wait,base.sha
 write_private,Lifecycle,request=base.write_private,base.Lifecycle,base.request
 STL="/usr/local/bin/stl"
-MODES=("wss","quic","masque","ipsec")
+DEFAULT_MODES=("wss","quic","masque","ipsec")
+MODES=DEFAULT_MODES+("ipsec-nat-t",)
+IPSEC_MODES={"ipsec":"esp","ipsec-nat-t":"nat-t"}
 FILES=("nodrix","native-stl-managed.py","native-composed-nodes.py",
        "native-connected-lifecycle.py","native-unit-lifecycle.py","installed-process.py")
 
@@ -62,6 +64,39 @@ def root_for(label):
 def private_json(p):
     return json.loads(Path(p).read_text())
 
+def pair_plan(name, index, ip_a, ip_b, ports, existing):
+    # The selected native variant determines the public resource and request.
+    # ESP and NAT-T share the same IPsec CLI and management lifecycle.
+    mode="ipsec" if name in IPSEC_MODES else name
+    n=110+index
+    aa,bb=f"10.253.{n}.1/30",f"10.253.{n}.2/30"
+    if mode=="masque": aa,bb=f"10.253.{n}.1/32",f"10.253.{n}.2/32"
+    if mode=="ipsec": aa,bb=f"10.253.{n}.0/31",f"10.253.{n}.1/31"
+    lid="lnk_"+secrets.token_hex(16)
+    req={"schema_version":1,"link_id":lid,"underlay":{"local":ip_a,"peer":ip_b},"addresses":{"local":aa,"peer":bb},"role":"listen"}
+    if mode in ("wss","quic"):
+        req.update(listen_port=ports["a"]["wg"][index],peer_port=ports["b"]["wg"][index],remote_forward_udp_port=ports["b"]["host"][index])
+        req["tcp_port" if mode=="wss" else "udp_port"]=ports["a"]["host"][index]
+    elif mode=="masque":
+        req.update(tcp_port=ports["a"]["host"][index],tls_server_name=ip_a)
+    elif mode=="ipsec":
+        req={"link_id":lid,"encapsulation":IPSEC_MODES[name],"underlay_local":ip_a,"underlay_peer":ip_b,"local":aa,"peer":bb}
+    else:
+        raise RuntimeError("unknown selected fixture mode")
+    used={v for rows in ports.values() for values in rows.values() for v in values}
+    probe_port=next(n for n in range(40000+index,65536) if n not in used and n not in {p["payload_port"] for p in existing.values()})
+    return {"id":lid,"mode":mode,"addresses":{"a":aa,"b":bb},"payload_port":probe_port,"request":req}
+
+def validate_pair_resource(v, item, plan, side):
+    peer="b" if side=="a" else "a"
+    l=v["link"]
+    require(v["instance"]==item["id"] and v["engine"]=="stl" and l["underlay_local"]==plan["ip_"+side] and
+            l["underlay_peer"]==plan["ip_"+peer] and l["local"]==item["addresses"][side] and
+            l["peer"]==item["addresses"][peer],"native committed public resource differs from selected pair")
+    if item["mode"]=="ipsec":
+        require(l["backend"]=="ipsec-"+item["request"]["encapsulation"],"native IPsec encapsulation differs from selected pair")
+    return v
+
 def mode_cli(binary, cfg, mode, action, *args, ok=True):
     cmd=[binary,"ipsec-local"] if mode=="ipsec" else [binary,"carrier-local","-mode",mode]
     result=run(*cmd,"-config",str(cfg),"-action",action,*args,timeout=150,ok=ok)
@@ -78,8 +113,10 @@ def guest(a):
     prepared=root/"prepared.json"
     side,peer=a.side,"b" if a.side=="a" else "a"
     if a.action=="ports":
-        ports=base.bind_ports("0.0.0.0",9)
-        return {"host":ports[:5],"wg":ports[5:]}
+        # One control port plus disjoint native port selections per fixture mode.
+        count=len(MODES)
+        ports=base.bind_ports("0.0.0.0",2*count+1)
+        return {"host":ports[:count+1],"wg":ports[count+1:]}
     if a.action=="snapshot":
         return original_snapshot()
     life=Lifecycle(candidate,root,candidate_id,candidate_id)
@@ -205,11 +242,7 @@ UMask=0077
     def resource():
         return cli("observe" if mode=="ipsec" else "resource","-link",link)
     def validate_resource(v):
-        l=v["link"]
-        require(v["instance"]==link and v["engine"]=="stl" and l["underlay_local"]==plan["ip_"+side] and
-                l["underlay_peer"]==plan["ip_"+peer] and l["local"]==item["addresses"][side] and
-                l["peer"]==item["addresses"][peer],"native committed public resource differs from selected pair")
-        return v
+        return validate_pair_resource(v,item,plan,side)
     if a.action=="create":
         require(side=="a","select creator")
         req=item["request"];p=root/"private"/(a.name+"-request.json");write_private(p,req)
@@ -397,24 +430,10 @@ def orchestrate(a):
         shutil.rmtree(material)
         before={side:call(side,"snapshot") for side in hosts}
         ports={side:call(side,"ports") for side in hosts}
-        plan={"ip_a":a.a_ip,"ip_b":a.b_ip,"controller_port":ports["b"]["host"][4],"registrations":registrations,
+        plan={"ip_a":a.a_ip,"ip_b":a.b_ip,"controller_port":ports["b"]["host"][-1],"registrations":registrations,
               "stl_sha256":a.stl_sha256,"before":before,"pairs":{}}
-        for i,mode in enumerate(a.modes.split(",")):
-            n=110+i
-            aa=f"10.253.{n}.1/30";bb=f"10.253.{n}.2/30"
-            if mode=="masque": aa,bb=f"10.253.{n}.1/32",f"10.253.{n}.2/32"
-            if mode=="ipsec": aa,bb=f"10.253.{n}.0/31",f"10.253.{n}.1/31"
-            lid="lnk_"+secrets.token_hex(16)
-            req={"schema_version":1,"link_id":lid,"underlay":{"local":a.a_ip,"peer":a.b_ip},"addresses":{"local":aa,"peer":bb},"role":"listen"}
-            if mode in ("wss","quic"):
-                req.update(listen_port=ports["a"]["wg"][i],peer_port=ports["b"]["wg"][i],remote_forward_udp_port=ports["b"]["host"][i])
-                req["tcp_port" if mode=="wss" else "udp_port"]=ports["a"]["host"][i]
-            elif mode=="masque":req.update(tcp_port=ports["a"]["host"][i],tls_server_name=a.a_ip)
-            else:req={"link_id":lid,"encapsulation":"esp","underlay_local":a.a_ip,"underlay_peer":a.b_ip,"local":aa,"peer":bb}
-            # Select the probe port independently of the native carrier ports.
-            used={v for rows in ports.values() for values in rows.values() for v in values}
-            probe_port=next(n for n in range(40000+i,65536) if n not in used and n not in {p["payload_port"] for p in plan["pairs"].values()})
-            plan["pairs"][mode]={"id":lid,"mode":mode,"addresses":{"a":aa,"b":bb},"payload_port":probe_port,"request":req}
+        for i,name in enumerate(a.modes.split(",")):
+            plan["pairs"][name]=pair_plan(name,i,a.a_ip,a.b_ip,ports,plan["pairs"])
         write_private(evidence/"plan.json",plan)
         for side in ("b","a"):call(side,"setup",body=plan)
         saved=[];samples=[]
@@ -437,7 +456,7 @@ def orchestrate(a):
     def probe(name):
         # A listener may have lost the remote dial association during stop/start.
         # Exercise the native dial direction first, then verify reverse traffic.
-        sides=(("b","a"),("a","b")) if name!="ipsec" else (("a","b"),("b","a"))
+        sides=(("b","a"),("a","b")) if plan["pairs"][name]["mode"]!="ipsec" else (("a","b"),("b","a"))
         for side,peer in sides:
             batch=call(side,"probe",name);logs=set(call(peer,"receiver-logs"))
             for v in batch:
@@ -498,7 +517,7 @@ def main():
     h=sub.add_parser("host")
     for k in ("bundle","manifest-sha256","label","a","a-uuid","a-ip","b","b-uuid","b-ip","stl-sha256"):
         h.add_argument("--"+k,required=True)
-    h.add_argument("--modes",default=",".join(MODES))
+    h.add_argument("--modes",default=",".join(DEFAULT_MODES),help="select native fixture modes; ipsec=ESP, ipsec-nat-t=NAT-T")
     resume=h.add_mutually_exclusive_group()
     resume.add_argument("--resume-probe",choices=MODES,help="continue exact retained post-start probe checkpoint; --bundle selects retained guest inputs")
     resume.add_argument("--resume-initial-probe",choices=MODES,help="continue before first payload probe of the selected adopted pair")
