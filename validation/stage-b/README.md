@@ -61,8 +61,15 @@ The default suite exercises typed envelopes and journal/fence/claims/uncertain-e
   with the source fixture DSN still selected. This compares every retained
   reviewed plan, selected pair, owner review provenance, stage and receipt,
   including deliberate missing history, and operational storage attribution.
-  To qualify the product ZIP backup and restore path instead, provide
-  two distinct empty databases on the same private Unix-socket fixture,
+  To qualify the product ZIP backup and restore path, start with a
+  separate empty `nodrix_stage_b_test` source and populate only the
+  creation fixtures through authenticated management:
+  `go test -race -count=1 -v ./internal/agent -run '^TestControllerAgentPostgresTLS$/^multi_node_fault_matrix$/^(prepared_creation_batch|reviewed_creation_plan|owner_creation_runtime)$'`.
+  Do not use the complete fault/volume matrix as a Compact source: its
+  direct-SQL incident-volume fixture deliberately lacks Native admission
+  head proofs. Full can preserve that database, while Compact correctly
+  refuses inconsistent head evidence. Provide two distinct empty
+  databases on the same private Unix-socket fixture,
   named `nodrix_stage_b_test_creation_full` and
   `nodrix_stage_b_test_creation_compact`. Set their DSNs in
   `NODRIX_TEST_CREATION_FULL_RESTORE_DSN` and
