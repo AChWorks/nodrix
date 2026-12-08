@@ -452,6 +452,11 @@ func testProtectedHandoffPG(t *testing.T, ctx context.Context, s *controller.Sto
 	if canceled.State != "canceled_delivery_unconfirmed" {
 		t.Fatal("cancellation incorrectly claimed no delivery")
 	}
+	var afterCancel protocol.HandoffPollResult
+	must(b.sync.request(ctx, "POST", "/v1/protected-handoffs/poll", poll, &afterCancel))
+	if afterCancel.Task != nil {
+		t.Fatal("canceled transfer dispatched again")
+	}
 	// Exact receipt arriving after cancellation remains valid evidence.
 	r, err = b.j.openHandoff(ctx, *result.Task, recovered)
 	must(err)

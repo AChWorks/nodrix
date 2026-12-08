@@ -94,8 +94,20 @@ Backhaul and FRP share an exclusive local bind probe before publishing a new own
 
 Protected WSS/QUIC/MASQUE local pairing consumes the original native
 creator document, provider public preview and exact native confirmation.
-No private handoff enters central state. Native receipts and local read
-models are not managed Resource adoption. QUIC's boundary-correlated
+No plaintext handoff or private recipient key enters central state. The
+optional protected delivery transport relays the exact original bytes in
+an RFC 9180 HPKE envelope (X25519, HKDF-SHA256, AES-256-GCM), using the
+existing authenticated Agent management channels. Controller admission
+binds transfer ID, sender, recipient, native family/Link ID, epoch,
+writer generation and actor; the encryption context additionally binds
+the recipient key digest. The Controller remains the trusted identity/key
+directory, not a malicious-coordinator-resistant trust architecture.
+Only a durable receipt remains in the active transfer record after
+acknowledged delivery. The recipient's original and key remain private
+local material. Delivery is not creation/import, managed Resource adoption,
+or proof of peer traffic. The existing Journal and native ownership
+boundary continue to own admission of any later effect. Native receipts
+and local read models are not managed Resource adoption. QUIC's boundary-correlated
 saved observation is distinct from a canonical Link lease; Spoof's
 native Setup Code and unsupported generic activation are distinct
 contracts. Do not weaken managed ownership/revision or infer claims from

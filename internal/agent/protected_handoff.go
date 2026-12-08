@@ -454,17 +454,27 @@ func (s *Syncer) syncHandoff(ctx context.Context, route int, after *string, key 
 	*after = t.Intent.ID
 	switch {
 	case t.Intent.Sender == s.j.node && t.Envelope == nil:
-		e, err := s.j.sealHandoff(ctx, t)
+		op, cancel := context.WithTimeout(ctx, s.c.EffectTimeout)
+		e, err := s.j.sealHandoff(op, t)
+		cancel()
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		} // source not yet selected
 		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+				return diagnostic.Wrap("handoff.local.seal", err)
+			}
 			return diagnostic.Known("handoff.local.seal", "unavailable", errors.New("selected original native handoff unavailable or changed"))
 		}
 		return s.requestVia(ctx, client, "POST", "/v1/protected-handoffs/publish", e, nil, nil)
 	case t.Intent.Recipient == s.j.node && t.Envelope != nil:
-		r, err := s.j.openHandoff(ctx, t, key)
+		op, cancel := context.WithTimeout(ctx, s.c.EffectTimeout)
+		r, err := s.j.openHandoff(op, t, key)
+		cancel()
 		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+				return diagnostic.Wrap("handoff.local.receive", err)
+			}
 			return diagnostic.Known("handoff.local.receive", "unavailable", errors.New("selected sealed handoff could not be verified or privately published"))
 		}
 		return s.requestVia(ctx, client, "POST", "/v1/protected-handoffs/ack", r, nil, nil)
@@ -499,7 +509,7 @@ func (s *Syncer) runHandoffs(ctx context.Context) {
 			}
 			key := syncFailureKey(err)
 			if key != lastFailure {
-				slog.WarnContext(ctx, "protected handoff synchronization unavailable", append([]any{"node", s.j.node}, syncFailureAttrs(err)...)...)
+				slog.WarnContext(ctx, "protected handoff synchronization unavailable", append([]any{"node", s.j.node, "handoff_cursor", after}, syncFailureAttrs(err)...)...)
 				lastFailure = key
 			}
 		}

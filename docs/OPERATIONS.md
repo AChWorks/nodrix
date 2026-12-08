@@ -1694,6 +1694,92 @@ route/dependency preflight. Route creation verifies that the selected
 WireGuard peer's actual AllowedIPs include the destination; route ownership
 and cleanup are separate from destination admission.
 
+### Protected native handoff delivery (R1 development)
+
+A Controller owner can authorize a durable transfer of an existing native
+protected handoff between two enrolled Agent identities. The sender local
+operator selects the exact original file, and the recipient receives the
+same bytes in its private Agent state directory. This supports WireGuard,
+IPsec (importable Quick Link), WSS, QUIC and MASQUE through their existing
+native preview contracts. Spoof Setup Code is a distinct provider contract.
+Use the selected compatible STL executable; this does not install or
+upgrade a provider, create/import a Link, adopt ownership, or initiate IKE.
+
+For example, create the following selection document on the Controller
+(actual distinct enrolled Node IDs and native Link ID must match):
+
+```json
+{
+  "id": "example-transfer",
+  "sender": "node-a",
+  "recipient": "node-b",
+  "mode": "wireguard",
+  "link_id": "lnk_11111111111111111111111111111111"
+}
+```
+
+```sh
+# Controller owner socket: authorize this exact transfer.
+nodrix ops -socket "$CONTROLLER_SOCKET" handoff-prepare < selection.json
+# Sender Agent socket: same selection plus an absolute private original
+# file path in the JSON field "path" (never send the file to Controller).
+nodrix ops -socket "$SENDER_SOCKET" handoff-source < source-selection.json
+# Controller owner: inspect durable delivery state.
+nodrix ops -socket "$CONTROLLER_SOCKET" -id example-transfer handoff-status
+# Recipient Agent socket: find its verified private original.
+nodrix ops -socket "$RECIPIENT_SOCKET" -id example-transfer handoff-local-status
+```
+
+The source selection may be made offline before Controller authorization;
+normal authenticated Agent polls automatically coordinate delivery when
+both participants are available. Source selection uses the existing local
+peer-UID grant boundary (`handoff-send` on the selected STL resource);
+local status uses `inspect`. The Controller authorizes the exact transfer
+through its existing owner socket. The recipient key is created only when
+needed, retained across restart and advertised on the authenticated
+management channel. No separate service, operator key exchange, idle
+handoff polling connection or new request-size limit is introduced.
+
+The sender revalidates the selected original digest and native preview,
+seals the original with standard HPKE and sends only ciphertext and
+nonsecret identity metadata. The Controller is trusted to associate the
+advertised key with the authenticated recipient; this does not defend
+against a malicious Controller substituting that identity/key. The
+recipient decrypts, validates the original through the native preview,
+and atomically publishes the private original plus an exact receipt.
+A lost response can be reconciled without recreating the native handoff
+or overwriting a previously received file. The current Controller record
+clears ciphertext after acknowledgment; historical database WAL, backups
+and storage remnants are not a secure-erasure claim.
+
+Use `handoff-status` to distinguish `waiting_source`,
+`waiting_recipient_key`, `waiting_recipient`, `recipient_key_changed`,
+`participant_unavailable`, `retired_writer`, `received` and cancellation
+states. A delivery receipt establishes the earlier durable receipt of
+validated bytes, not current file existence or a native tunnel effect.
+Use local status to check current integrity. `handoff-cancel` stops future
+coordination; cancellation after publication can be
+`canceled_delivery_unconfirmed` because a prior recipient request may have
+obtained the envelope. An exact late receipt remains valid evidence.
+Cancellation does not remove local originals or roll back native effects.
+
+Keep the sender's original, the recipient's private original and the
+Agent's private `<journal>.handoffs` directory (including its receiving
+key) with the corresponding local recovery material. The existing
+SQLite-only Agent snapshot does not capture this external directory.
+A lost recipient key cannot decrypt a retained envelope: recover the
+original private key, or explicitly cancel/reconcile the previous
+transfer and authorize a new transfer ID using the original source file.
+An old writer's transfer is not automatically authorized by a new writer.
+Do not regenerate tunnel credentials merely to retry delivery.
+
+Use the corresponding existing local WireGuard, IPsec or carrier native
+preview/import/resume and managed adoption procedures for the received
+file. Manual/offline and independent native paths remain available. The
+integrated reviewed native creator/import/adoption workflow, delegated
+API/MCP and Web/TUI pairing controls, protected local recovery automation,
+and installed bilateral native acceptance remain subsequent qualification.
+
 ### Protected operator-local WireGuard pairing and adoption
 
 Use the existing selected Agent configuration (including its verified STL
@@ -1751,9 +1837,10 @@ activate the staged IPsec sender as appropriate. After an uncertain
 result, inspect both original paths and `-action intent -link LINK_ID`
 before retrying. Do not regenerate the original sender.
 
-Transfer the original protected offer using the operator's independently
-authorized private transfer path, retain the original for reconciliation,
-and restrict the recipient copy to its local operator. On the recipient:
+Transfer the original protected offer using the protected native handoff
+delivery procedure above or the operator's independently authorized
+private transfer path. Retain the original for reconciliation and restrict
+the recipient copy to its local operator. On the recipient:
 
 ```sh
 nodrix wireguard-local -config /etc/nodrix/agent.json -action preview -handoff /private/link.offer > /private/recipient-review.json
@@ -2760,10 +2847,10 @@ unmeasured by this view; use the existing independent diagnostic and
 receiver evidence paths. The read does not enqueue probes or effects.
 
 The runtime never automatically compensates or retries rejected native
-effects. No new persistent permission, protected handoff, public API/MCP
-operation or user-facing Web/TUI is introduced by this local increment.
-Protected native pairing and the cross-node handoff security contract
-remain separate. Service bindings use the existing revisioned logical
+effects. Protected handoff delivery is a separate coordination contract;
+its receipt does not advance a reviewed native creation workflow. The
+integrated native creation/import/adoption and operator surfaces remain
+to be completed. Service bindings use the existing revisioned logical
 catalog; they do not allocate or remove network resources. Selected
 native observations and actual receiver evidence remain distinct from
 historical admission status.
@@ -2848,10 +2935,10 @@ These operations require the selected installed adapter's compatible native acti
 
 | Surface | Native implemented scope | Not implied |
 | --- | --- | --- |
-| Controller / Agent | Typed STL GRE and IPIP (native/FOU/GUE), L2TPv3, WireGuard, IPsec ESP/NAT-T, WireGuard WSS/QUIC and MASQUE through their compatible native contracts; Backhaul TCP/TCPMUX/WS/WSS/WSMUX/WSSMUX/UDP with native mappings/options; FRP forwarding; logical IPv4 and engine-neutral route bindings; independent engine installation/selection/migration, native lifecycle, enrollment, exact receipts, local authority, adapter discovery, directed manual path/probe operations and retained evidence; durable reviewed pair creation/correction, unified logical connections and explicit Service binding | Universal mode/environment or traffic support, managed Spoof attachment without a native witness, protected automatic cross-node transfer, arbitrary engine/provider management or automatic Service rebinding |
+| Controller / Agent | Typed STL GRE and IPIP (native/FOU/GUE), L2TPv3, WireGuard, IPsec ESP/NAT-T, WireGuard WSS/QUIC and MASQUE through their compatible native contracts; Backhaul TCP/TCPMUX/WS/WSS/WSMUX/WSSMUX/UDP with native mappings/options; FRP forwarding; logical IPv4 and engine-neutral route bindings; independent engine installation/selection/migration, native lifecycle, enrollment, exact receipts, local authority, adapter discovery, directed manual path/probe operations and retained evidence; durable reviewed pair creation/correction, unified logical connections and explicit Service binding; recipient-bound protected native handoff delivery and durable receipts | Universal mode/environment or traffic support, managed Spoof attachment without a native witness, integrated automatic protected native create/import/adoption, arbitrary engine/provider management or automatic Service rebinding |
 | Web | Overview, profile-based Add node, prepared-bundle onboarding, node registration/details/revoke, labels/groups, revisioned logical services and endpoints, per-node discovery and contact evidence, scoped native resource/operation workflows including FRP and GRE/FOU, independent instance lifecycle inspection/review, contextual FRP registration diagnosis, manual path qualification and schedules, retained monitoring and recovery/storage/settings, owner-local delegated Client lifecycle; unified Connections list/detail, plain-STL/direct/reused + Backhaul/FRP reviewed creation with native role/transport options and per-end tuning, metadata grouping, selected retry, durable configured human continuation | Complete protected creation/material automation and correction paths, installed end-to-end onboarding qualification, implicit OS account/grant provisioning, protected WireGuard pairing through Web, live topology/health, automatic path optimization, complete alert/chart policy presentation, DNS/CDN or general human-account delegation |
 | Interactive CLI / TUI | Local role selection, EN/FA menus, guided private initial configuration, Node identity, local/release first-install and retained-worker preparation/confirmation, native lifecycle and enrollment preparation, guided native resource and independent instance lifecycle operations, optional Controller trust generation, explicit APT preview/apply and reuse, guided path/probe definitions, local WireGuard selected-document workflow, delegated-client preparation/admission, typed metadata/service document operations, logs/recovery; guided unified Connections, direct/reused/plain-STL + optional Backhaul/FRP, review/status and rejected-stage correction | Complete protected pairing/material automation and advanced failure/dependency correction, unattended host provisioning, other native package-manager integration, all advanced workflows as forms, installed visual/operational acceptance, complete Web settings |
-| Structured CLI / local API | Native owner reads, typed preview/queue/inspect, local native discovery and diagnosis, FRP correlation, protected operator-local native workflows, engine preparation/version selection and typed single-node remote update, local Agent operations, durable reviewed pair/correction and unified connection catalog with native detail, independent lifecycle, explicit Service binding, owner-local delegated client management | Arbitrary remote local-owner access or automated protected cross-node transfer |
+| Structured CLI / local API | Native owner reads, typed preview/queue/inspect, local native discovery and diagnosis, FRP correlation, protected operator-local native workflows and owner-authorized protected Agent handoff delivery, engine preparation/version selection and typed single-node remote update, local Agent operations, durable reviewed pair/correction and unified connection catalog with native detail, independent lifecycle, explicit Service binding, owner-local delegated client management | Arbitrary remote local-owner access or integrated automatic protected native create/import/adoption |
 | HTTPS API / MCP | Optional separate TLS listener, current client credentials and scoped grants, shared typed operations/catalog including scoped logical services and node metadata, scoped Connections list/detail/save and native lifecycle preview, reviewed pair/remaining-stage confirmation with durable current-grant continuation, revocation/expiry/rotation and explicit fresh remaining review, scoped Recovery metadata | User-linked human accounts, automated protected cross-node handoff, arbitrary shell/files, archive download or local-owner delegation |
 
 The typed Backhaul resource supports `tcp`, `tcpmux`, `ws`, `wss`, `wsmux`, `wssmux` and `udp`. Only TCP accepts the additional UDP forwarding flag; UDP transport claims a TCP control listener, UDP tunnel listener and UDP entries. TLS server material is referenced by protected local credential IDs and snapshotted with the owned instance; native client verification behavior is unchanged. The alternative `native` configuration supports multiple address/port mappings, inclusive ranges, explicit destinations, bare destination ports and same-port loopback forwarding. An empty native server mapping list is control-only. Shared interval claims and exact listener counts identify verified, missing, partial and conflicting ownership without implying payload delivery. Role/transport-specific options preserve omitted, explicit zero and false values; native behavior supplies defaults. Address-qualified ranges render as individual native mappings where upstream lacks an address-qualified range grammar. The upstream resolver's destination grammar and actual network reachability remain provider concerns. No new artificial range-count limit applies.
@@ -2926,7 +3013,7 @@ remain relevant; no claim for untested architectures or kernels is inferred.
 | STL IPIP | Actual five-peer native mapped-user namespace lifecycle and bidirectional TCP/UDP on the selected Debian 13 guest; exact candidate private IPIP bidirectional comparison, existing installed baseline A/B IPIP simultaneous traffic | Exact installed field and sustained independent physical-host performance; earlier cross-VM baseline is not the current candidate |
 | STL GRE/FOU | Actual two-peer and five-peer native private Linux lifecycle, source-bound FIB and receive mappings; TCP/UDP in both directions, GRE standby and sibling continuity, exact stopped removal; exact candidate and STL v0.1.41 in the authorized Debian 13 guest; connected 60-second per-protocol bidirectional load with actual Controller/Agent/PostgreSQL management, telemetry and concurrent API reads; native Agent/Controller restart and alternate/partition continuity | Independent physical-host, field performance and larger/longer workload remain separate. Mapped unprivileged user namespaces cannot establish the required kernel authority for FOU mutation; module presence alone is not qualification |
 | STL GRE/GUE, IPIP/FOU/GUE, L2TPv3 | All seven plain profiles, including these modes, exercised in paired isolated native Linux namespaces: exact provider creation/readback, tuning, lifecycle, route witness, scoped removal and bidirectional ICMP; actual native bound database restore with synthetic management effects | End-to-end application TCP/UDP evidence for remaining compositions, installed operator journey and independent-host acceptance; ICMP is not application traffic |
-| STL WSS / QUIC / MASQUE / IPsec ESP and NAT-T | Actual A/B private installed native lifecycles with acknowledged Controller/Agent operations, receiver-hash-confirmed TCP/UDP and scoped retirements; separate selected native MASQUE recovery, WSS arming and protected handoff recovery fixtures | WSS positive post-reboot/extinction reconciliation and distinct QUIC/IPsec positive native reconciliation; protected cross-node transfer and complete installed operator journey; no WAN, continuous-session or new reboot acceptance |
+| STL WSS / QUIC / MASQUE / IPsec ESP and NAT-T | Actual A/B private installed native lifecycles with acknowledged Controller/Agent operations, receiver-hash-confirmed TCP/UDP and scoped retirements; separate selected native MASQUE recovery, WSS arming and protected handoff recovery fixtures | WSS positive post-reboot/extinction reconciliation and distinct QUIC/IPsec positive native reconciliation; installed protected cross-node transfer/native import and complete installed operator journey; no WAN, continuous-session or new reboot acceptance |
 | STL Spoof | Released v0.1.41 native local observe/status/retire contract audited; exact saved intent/incarnation/revision and native lease evidence | Released public exact live attachment witness remains missing; do not infer ownership/identity from interface name or invent unsupported native lifecycle operations |
 | Backhaul / FRP | Actual installed owned-systemd lifecycle; Backhaul v0.7.2 all seven paired transports on direct IPv4 and existing IPIP paths (92 receiver-verified samples), selected stop/start with sibling continuity, native IPv6 control/entry and hostname backend loopback; FRP v0.71.1/v0.72.0 two-VM independent in-place migration and reverse (20 acknowledged operations, 24 matched TCP/UDP samples) | Complete operator forms/composed-service task, remaining applicable composition and field/mode qualification; explicit bracketed IPv6 backend resolver limitation belongs to Backhaul v0.7.2, not a NODRIX admission restriction |
 | Independent engine distribution | Exact verified released artifacts, compatible installed selection, native installation and independent version transitions/rollback for STL, Backhaul and FRP in scoped fixtures; native state and unrelated instances preserved | Complete installed operator workflow and selected distribution/mirror/field acceptance; no forced upgrade or fixed version ceiling |

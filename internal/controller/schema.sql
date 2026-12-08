@@ -386,5 +386,5 @@ CREATE TABLE IF NOT EXISTS protected_handoffs (
  CHECK(sender<>recipient)
 );
 ALTER TABLE protected_handoffs ADD COLUMN IF NOT EXISTS canceled_at timestamptz;
-CREATE INDEX IF NOT EXISTS protected_handoffs_sender_pending ON protected_handoffs(sender,id) WHERE published_at IS NULL;
-CREATE INDEX IF NOT EXISTS protected_handoffs_recipient_pending ON protected_handoffs(recipient,id) WHERE received_at IS NULL;
+CREATE INDEX IF NOT EXISTS protected_handoffs_sender_pending ON protected_handoffs(sender,writer_generation,id) WHERE published_at IS NULL AND canceled_at IS NULL;
+CREATE INDEX IF NOT EXISTS protected_handoffs_recipient_pending ON protected_handoffs(recipient,writer_generation,id) WHERE received_at IS NULL AND canceled_at IS NULL;

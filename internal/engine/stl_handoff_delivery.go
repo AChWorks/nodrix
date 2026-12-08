@@ -21,8 +21,15 @@ func ReadOriginalHandoff(path string) ([]byte, error) {
 // ValidateProtectedHandoff delegates the original bytes to the native
 // public preview. No private State parsing, config regeneration or import.
 func (s STL) ValidateProtectedHandoff(ctx context.Context, mode, id string, data []byte) error {
+	return validateProtectedHandoff(ctx, s, mode, id, data)
+}
+
+func validateProtectedHandoff(ctx context.Context, s carrierPairingCaller, mode, id string, data []byte) error {
 	if len(data) == 0 {
 		return errors.New("empty native handoff")
+	}
+	if mode != "wireguard" && mode != "ipsec" && !carrierPairingMode(mode) {
+		return errors.New("unsupported native handoff family")
 	}
 	op := "preview"
 	if carrierPairingMode(mode) {

@@ -198,7 +198,7 @@ func (s *Store) PollHandoff(ctx context.Context, node string, p protocol.Handoff
  AND b.enrolled AND NOT b.revoked AND b.writer_generation=$1
  AND b.handoff_public_key IS NOT NULL AND b.handoff_key_writer=$1
  AND ((h.sender=$3 AND h.published_at IS NULL) OR (h.recipient=$3 AND h.published_at IS NOT NULL AND h.recipient_key_sha256=$4))
- ORDER BY h.id LIMIT 1`, s.writerGeneration, p.After, node, protocol.Digest(p.PublicKey)).Scan(&id, &recipientKey)
+ ORDER BY h.id LIMIT 1 FOR UPDATE OF h`, s.writerGeneration, p.After, node, protocol.Digest(p.PublicKey)).Scan(&id, &recipientKey)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, tx.Commit(ctx)
 	}
@@ -211,6 +211,12 @@ func (s *Store) PollHandoff(ctx context.Context, node string, p protocol.Handoff
 	}
 	if r.Intent.Epoch != s.epoch || r.Intent.WriterGeneration != s.writerGeneration {
 		return out, ErrConflict
+	}
+	// The row selected above is locked until commit; recheck eligibility
+	// in case a concurrent update won before the row lock was acquired.
+	if r.CanceledAt != nil || r.ReceivedAt != nil ||
+		!(r.Intent.Sender == node && r.PublishedAt == nil || r.Intent.Recipient == node && r.envelope != nil) {
+		return out, tx.Commit(ctx)
 	}
 	task := protocol.HandoffTask{Intent: r.Intent, RecipientKey: recipientKey, Envelope: r.envelope}
 	if task.Validate() != nil {
@@ -366,7 +372,12 @@ func (s *Store) registerHandoffRemote(m *http.ServeMux, timeout time.Duration, a
 			}
 			out, err := fn(ctx, node, r)
 			if err != nil {
-				s.sendError(w, r, err, identityAttrs(node, "", "")...)
+				var decodeErr *handoffDecodeError
+				if errors.As(err, &decodeErr) {
+					s.invalidHandoff(w, r, decodeErr.cause, identityAttrs(node, "", "")...)
+				} else {
+					s.sendError(w, r, err, identityAttrs(node, "", "")...)
+				}
 				return
 			}
 			localapi.JSON(w, 200, out)
@@ -375,27 +386,36 @@ func (s *Store) registerHandoffRemote(m *http.ServeMux, timeout time.Duration, a
 	handle("poll", func(ctx context.Context, node string, r *http.Request) (any, error) {
 		var v protocol.HandoffPoll
 		if err := localapi.Decode(r, &v); err != nil {
-			return nil, handoffInvalid()
+			return nil, &handoffDecodeError{err}
 		}
 		return s.PollHandoff(ctx, node, v)
 	})
 	handle("publish", func(ctx context.Context, node string, r *http.Request) (any, error) {
 		var v protocol.HandoffEnvelope
 		if err := localapi.Decode(r, &v); err != nil {
-			return nil, handoffInvalid()
+			return nil, &handoffDecodeError{err}
 		}
 		return map[string]bool{"accepted": true}, s.PublishHandoff(ctx, node, v)
 	})
 	handle("ack", func(ctx context.Context, node string, r *http.Request) (any, error) {
 		var v protocol.HandoffReceipt
 		if err := localapi.Decode(r, &v); err != nil {
-			return nil, handoffInvalid()
+			return nil, &handoffDecodeError{err}
 		}
 		return map[string]bool{"accepted": true}, s.AcceptHandoff(ctx, node, v)
 	})
 }
-func handoffInvalid() error {
-	return diagnostic.Known("handoff.decode", "validation", errors.New("invalid protected handoff document"))
+
+type handoffDecodeError struct{ cause error }
+
+func (e *handoffDecodeError) Error() string { return "invalid protected handoff document" }
+func (s *Store) invalidHandoff(w http.ResponseWriter, r *http.Request, err error, attrs ...any) {
+	var envelope *http.MaxBytesError
+	if errors.As(err, &envelope) {
+		s.failure(w, r, http.StatusRequestEntityTooLarge, diagnostic.Wrap("handoff.decode", err), errors.New("protected handoff exceeds configured request envelope"), attrs...)
+		return
+	}
+	s.invalid(w, r, "handoff.decode", err, "invalid protected handoff document", attrs...)
 }
 func (s *Store) registerHandoffOwner(m *http.ServeMux, timeout time.Duration, owner func(uint32) bool) {
 	m.HandleFunc("POST /v1/protected-handoffs", func(w http.ResponseWriter, r *http.Request) {
@@ -407,8 +427,8 @@ func (s *Store) registerHandoffOwner(m *http.ServeMux, timeout time.Duration, ow
 			return
 		}
 		var v protocol.HandoffSelection
-		if localapi.Decode(r, &v) != nil {
-			s.invalid(w, r, "handoff.decode", handoffInvalid(), "invalid handoff selection")
+		if err := localapi.Decode(r, &v); err != nil {
+			s.invalidHandoff(w, r, err)
 			return
 		}
 		out, err := s.PrepareHandoff(ctx, v, actor)
