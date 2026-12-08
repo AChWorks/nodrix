@@ -15,7 +15,7 @@ The architecture baseline is accepted and implementation is under scoped qualifi
 - [Operational management](docs/OPERATIONS.md) — native Web/CLI/API workflow and actual capability boundaries.
 - [Local recovery and migration](docs/RECOVERY.md) — experimental operator workflow and recovery boundaries.
 - [Stage B validation](validation/stage-b/README.md) — reproducible runtime checks, evidence and unresolved acceptance.
-- [Program #1](https://github.com/AChWorks/nodrix/issues/1) and [milestones](https://github.com/AChWorks/nodrix/milestones) — current work, decisions and acceptance; [Issues](https://github.com/AChWorks/nodrix/issues) own execution, PRs own exact evidence.
+- [Program #1](https://github.com/AChWorks/nodrix/issues/1) and [milestones](https://github.com/AChWorks/nodrix/milestones) — program scope; [R1 #69](https://github.com/AChWorks/nodrix/issues/69) — live delivery checklist and candidate; [Recovery #28](https://github.com/AChWorks/nodrix/issues/28) — recovery-specific acceptance. PRs and checks own exact implementation and validation evidence.
 - [AChWorks descriptor](achworks.yaml) — discovery metadata.
 - [Koinon](https://github.com/AChWorks/koinon) — relevant ecosystem engineering contracts and project intake.
 
