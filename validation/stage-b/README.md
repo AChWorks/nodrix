@@ -1793,6 +1793,17 @@ The opt-in PostgreSQL integration subtest `TestControllerAgentPostgresTLS/protec
 For the actual native WireGuard composition, select the existing isolated
 dedicated-guest fixture with
 `NODRIX_TEST_STL_PROTECTED_DELIVERY=1 NODRIX_TEST_STL_PLAIN_MODE=wireguard bash validation/stage-b/stl-native-plain.sh VERIFIED_STL SHA256 EXACT_AGENT_TEST_BINARY`.
+For native mutation fixtures on a guest with a managed STL installation,
+select its verified installed executable (normally `/usr/local/bin/stl`),
+not a retained copy with the same SHA256 but a different inode. STL
+v0.1.41's native maintenance gate checks the running executable against
+the installed identity after acquiring the lock. A copied binary can pass
+read-only preview and digest checks while native Create fails before
+staging. Keep that guard intact; verify the installed artifact and use the
+existing private network/State mounts. Do not replace the installed
+binary, alter the install record or mutate the live State for this test.
+Unmanaged or separately selected compatible provider environments
+retain their native admission behavior.
 The selected released provider creates the original offer on the sender.
 Only the recipient public key and HPKE envelope cross the fixture's
 endpoint boundary. The recipient restarts its Journal/key, reopens the
