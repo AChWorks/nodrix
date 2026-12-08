@@ -289,73 +289,120 @@ func (s *Store) lockActiveNodeFor(ctx context.Context, tx pgx.Tx, node, lock str
 	return e
 }
 func (s *Store) Enqueue(ctx context.Context, c protocol.Command, actor string) error {
+	c, err := s.prepareEnqueue(c, actor)
+	if err != nil {
+		return err
+	}
+	return s.enqueueCommands(ctx, []protocol.Command{c})
+}
+
+func (s *Store) prepareEnqueue(c protocol.Command, actor string) (protocol.Command, error) {
 	if (c.InstanceLifecycle != nil || c.CertificateApplication != nil || c.CertificateRecovery != nil || c.STLTuning != nil) && c.Epoch != "" && (c.Epoch != s.epoch || c.WriterGeneration != s.writerGeneration) {
-		return diagnostic.Known("lifecycle.selection.writer", "conflict", ErrConflict)
+		return c, diagnostic.Known("lifecycle.selection.writer", "conflict", ErrConflict)
 	}
 	c.Actor = actor
 	c.Epoch = s.epoch
 	c.WriterGeneration = s.writerGeneration
 	if c.Version > protocol.Version && c.WireVersion() != c.Version {
-		return diagnostic.Known("enqueue.codec", "validation", errors.New("incomplete versioned resource command"))
+		return c, diagnostic.Known("enqueue.codec", "validation", errors.New("incomplete versioned resource command"))
 	}
 	c.Version = c.WireVersion()
 	if e := c.Validate(); e != nil {
-		return diagnostic.Known("enqueue.validate", "validation", e)
+		return c, diagnostic.Known("enqueue.validate", "validation", e)
 	}
 	if c.IsPathWorkload() {
-		return diagnostic.Known("enqueue.path_workload", "validation", errors.New("submit the complete coordinated path run"))
+		return c, diagnostic.Known("enqueue.path_workload", "validation", errors.New("submit the complete coordinated path run"))
 	}
 	if c.RouteTransition != nil && c.RouteTransition.PlanID != "" {
-		return diagnostic.Known("route.plan.submit", "validation", errors.New("submit the complete selected route transition plan"))
+		return c, diagnostic.Known("route.plan.submit", "validation", errors.New("submit the complete selected route transition plan"))
 	}
 	if c.Action == "takeover" || c.Action == "release" {
-		return diagnostic.Known("enqueue.validate_action", "validation", errors.New("local authority operation requires local peer"))
+		return c, diagnostic.Known("enqueue.validate_action", "validation", errors.New("local authority operation requires local peer"))
 	}
-	raw, e := json.Marshal(c)
-	if e != nil {
-		return diagnostic.Wrap("enqueue.marshal_command", e)
-	}
-	tx, e := s.db.Begin(ctx)
-	if e != nil {
-		return diagnostic.Wrap("enqueue.begin", e)
-	}
-	defer tx.Rollback(ctx)
+	return c, nil
+}
+
+func (s *Store) requireCommandSchema(ctx context.Context, tx pgx.Tx, c protocol.Command) error {
 	if c.Version == protocol.CommandSTLProtectedVersion {
-		if e = s.requireSTLProtectedSchema(ctx, tx); e != nil {
+		if e := s.requireSTLProtectedSchema(ctx, tx); e != nil {
 			return e
 		}
 	} else if c.Version == protocol.CommandSTLTuningVersion {
-		if e = s.requireSTLTuningSchema(ctx, tx); e != nil {
+		if e := s.requireSTLTuningSchema(ctx, tx); e != nil {
 			return e
 		}
 	} else if c.Version == protocol.CommandSTLPlainVersion {
-		if e = s.requireSTLPlainSchema(ctx, tx); e != nil {
+		if e := s.requireSTLPlainSchema(ctx, tx); e != nil {
 			return e
 		}
 	} else if c.Version == protocol.CommandCertificateApplicationVersion {
-		if e = s.requireCertificateApplicationSchema(ctx, tx); e != nil {
+		if e := s.requireCertificateApplicationSchema(ctx, tx); e != nil {
 			return e
 		}
 	} else if c.Version == protocol.CommandNativeBackhaulVersion {
-		if e = s.requireNativeBackhaulSchema(ctx, tx); e != nil {
+		if e := s.requireNativeBackhaulSchema(ctx, tx); e != nil {
 			return e
 		}
 	} else if c.InstanceLifecycle != nil {
-		if e = s.requireInstanceLifecycleSchema(ctx, tx); e != nil {
+		if e := s.requireInstanceLifecycleSchema(ctx, tx); e != nil {
 			return e
 		}
 	}
-	if e = s.lockActiveNode(ctx, tx, c.Node); e != nil {
-		return diagnostic.Wrap("enqueue.lock_node", e)
+	return nil
+}
+
+// enqueueCommands admits a complete set of already normalized operations in
+// one Controller transaction. Native effects and receipts remain independent.
+// Lock nodes in a stable order (including reversed/overlapping submissions),
+// but enqueue in the caller's order to preserve per-resource FIFO. Schema
+// admission precedes all node locks, as in ordinary single-job submission.
+func (s *Store) enqueueCommands(ctx context.Context, commands []protocol.Command) error {
+	type encoded struct {
+		command protocol.Command
+		raw     []byte
 	}
-	if e = s.enqueueCommandTx(ctx, tx, c, raw); e != nil {
-		return e
+	items := make([]encoded, 0, len(commands))
+	nodes := make([]string, 0, len(commands))
+	seen := make(map[string]bool, len(commands))
+	for _, c := range commands {
+		raw, err := json.Marshal(c)
+		if err != nil {
+			return diagnostic.Wrap("enqueue.marshal_command", err)
+		}
+		items = append(items, encoded{c, raw})
+		if !seen[c.Node] {
+			seen[c.Node] = true
+			nodes = append(nodes, c.Node)
+		}
 	}
-	e = tx.Commit(ctx)
-	if e == nil {
-		s.recordCommandSchema(c)
+	sort.Strings(nodes)
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return diagnostic.Wrap("enqueue.begin", err)
 	}
-	return diagnostic.Wrap("enqueue.commit", e)
+	defer tx.Rollback(ctx)
+	for _, item := range items {
+		if err = s.requireCommandSchema(ctx, tx, item.command); err != nil {
+			return err
+		}
+	}
+	for _, node := range nodes {
+		if err = s.lockActiveNode(ctx, tx, node); err != nil {
+			return diagnostic.Wrap("enqueue.lock_node", err)
+		}
+	}
+	for _, item := range items {
+		if err = s.enqueueCommandTx(ctx, tx, item.command, item.raw); err != nil {
+			return err
+		}
+	}
+	err = tx.Commit(ctx)
+	if err == nil {
+		for _, item := range items {
+			s.recordCommandSchema(item.command)
+		}
+	}
+	return diagnostic.Wrap("enqueue.commit", err)
 }
 
 func (s *Store) enqueueCommandTx(ctx context.Context, tx pgx.Tx, c protocol.Command, raw []byte) error {
@@ -764,9 +811,13 @@ type Job struct {
 }
 
 func (s *Store) Job(ctx context.Context, id string) (Job, error) {
+	return readJob(ctx, s.db, id)
+}
+
+func readJob(ctx context.Context, reader rowReader, id string) (Job, error) {
 	var j Job
 	var b []byte
-	e := s.db.QueryRow(ctx, "SELECT command,state,receipt,cancel_requested FROM jobs WHERE id=$1", id).Scan(&j.Command, &j.State, &b, &j.CancelRequested)
+	e := reader.QueryRow(ctx, "SELECT command,state,receipt,cancel_requested FROM jobs WHERE id=$1", id).Scan(&j.Command, &j.State, &b, &j.CancelRequested)
 	if e != nil {
 		return j, diagnostic.Wrap("job.read", e)
 	}
