@@ -40,8 +40,12 @@ The default suite exercises typed envelopes and journal/fence/claims/uncertain-e
   runtime worker advancement (no direct Advance call), direct/reused/new
   connectivity, Controller reopen, concurrent consumers, current owner
   denial, uncertain-effect reconciliation, stale dependency correction,
-  and independent plan progress. Generic internal intent is not inferred
-  to have authenticated owner provenance. No delegated or installed
+  and independent plan progress. It also exercises the typed pair-draft
+  application through the same socket: direct, new and reused connectivity,
+  exact prepared dependencies, stable selected Node pair across correction,
+  independent Service binding, changed retained selection, and paginated
+  pair list. Generic internal intent is not inferred to have authenticated
+  owner provenance. No delegated or installed
   transport is certified by these fixtures.
   For native workflow archive readback, restore the full fixture database
   with native pg_dump/pg_restore to a distinct empty private
@@ -49,8 +53,8 @@ The default suite exercises typed envelopes and journal/fence/claims/uncertain-e
   `NODRIX_TEST_CREATION_RESTORE_DSN` to its Unix-socket DSN and run
   `go test -race ./internal/controller -run '^TestNativeCreationWorkflowRestore$' -count=1 -v`
   with the source fixture DSN still selected. This compares every retained
-  reviewed plan, owner review provenance, stage and receipt, including
-  deliberate missing history, and operational storage attribution.
+  reviewed plan, selected pair, owner review provenance, stage and receipt,
+  including deliberate missing history, and operational storage attribution.
   Adapters are synthetic; this is not a new installed transport/payload
   qualification or complete operator UI. Select this
   subtest for focused development; use the full integration test for
@@ -63,8 +67,9 @@ The default suite exercises typed envelopes and journal/fence/claims/uncertain-e
   `go test -race -v -count=1 -run '^TestNativeOwnerCreationProcess$' ./cmd/nodrix`.
   The test launches the actual Controller binary with private loopback
   mTLS and Unix owner socket, invokes the actual `nodrix ops` executable
-  for preview/confirm/status, restarts the Controller between endpoint
-  effects and verifies automatic completion and retained receipts. Agents
+  for pair-preview/confirm/list/status, restarts the Controller between
+  endpoint effects and verifies automatic completion, retained receipts,
+  and exact selected pair and resource details. Agents
   use actual synchronization and private SQLite journals with synthetic
   address adapters (no host networking mutation or installed tunnel claim).
 - Run `go test -v -count=1 -run '^TestSourceClockStoreLifecycle$' ./internal/controller` with the same `NODRIX_TEST_PG_DSN` convention pointing to a **separate empty disposable database**. The test creates a legacy Controller identity, opens concurrent Stores, verifies the committed advisory seed is shared, then deliberately corrupts only the fixture seed to prove local proof and management fallback. It requires the native Linux clock-domain evidence and PostgreSQL core random UUID support for this optional qualification; no production database or shared schema mutation.

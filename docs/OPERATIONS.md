@@ -2556,6 +2556,45 @@ authorization as other `nodrix ops` operations. These structured local
 operations are an application integration and automation path, not the
 final human-oriented tunnel wizard or a delegated public API contract.
 
+For the ordinary two-server task, select both Node IDs and the actual native
+resource specifications; the application prepares stable operation identities
+and stage dependencies for you. The draft is a JSON object with
+`workflow_id`, `pair` (with `node_a` and `node_b`), and optional
+`connectivity`, `reuse`, and `transfer` arrays. Each new connectivity or
+transfer entry contains `node` and the existing typed `resource`. Each
+reuse entry is an exact retained central/returned `InspectSelection`.
+Omitting new and reused connectivity uses the addresses in the selected
+native resources directly. Omitting transfer creates only the selected
+connectivity. These phases describe the task, not permanent engine
+categories or a limit on the general orchestration model. Existing-only
+selection needs no native creation Job; use ordinary resource management
+and explicit Service binding instead of inventing an effect.
+
+```sh
+nodrix ops -socket "$CONTROLLER_SOCKET" creation-pair-preview < pair-draft.json > review.json
+# Inspect the returned exact plan and digest.
+nodrix ops -socket "$CONTROLLER_SOCKET" creation-confirm < review.json
+nodrix ops -socket "$CONTROLLER_SOCKET" creation-pairs
+nodrix ops -socket "$CONTROLLER_SOCKET" -id "$WORKFLOW_ID" creation-status
+```
+
+The pair list supports the existing `-node`, `-q`, `-limit` and
+`-cursor` query contract. It groups retained reviewed pair-creation tasks,
+not arbitrary pre-existing standalone resources. The list shows the
+selected servers, constituent engines and receipt-derived progress;
+detail's `pair_details.resources` separates the historical operation
+admission or explicitly reused dependency from the current retained
+configuration selection. A changed selection stays visible alongside
+the original; it is not silently rebound. A current selection may be
+explicitly used in the existing `service-save` bindings, independently
+of the creation workflow. Neither the list nor current retained presence
+certifies native runtime/receiver health. No separate connection
+authority, native configuration store or automatic Service mutation
+is introduced. Full connection catalog and human-facing interaction
+remain separate work.
+
+For a general explicit plan or a corrected remaining-stage review, use:
+
 ```sh
 nodrix ops -socket "$CONTROLLER_SOCKET" creation-preview < draft.json > review.json
 # Inspect the returned exact plan and digest; confirm only the intended review.
@@ -2588,6 +2627,10 @@ For a settled failure or changed selection, preview an explicit corrected
 remaining plan with the current plan/stage revisions, keeping successful
 retained commands exactly as observed and new IDs for corrected attempts.
 Do not silently re-preview a successful child's operation identity.
+For an existing pair workflow the general corrected review retains the
+same explicitly selected servers. The previous admitted stages and
+latest corrected selection remain separate from superseded unadmitted
+intent; an exact retry is not a fresh creation draft.
 The runtime never automatically compensates or retries rejected native
 effects. No new persistent permission, protected handoff, public API/MCP
 operation or user-facing Web/TUI is introduced by this local increment.
