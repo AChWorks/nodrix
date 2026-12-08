@@ -1898,3 +1898,41 @@ selection without copying the external source file, partial local state,
 exact layout/digest checks and the separate SQLite-only writer artifact.
 Legacy format 1, native binding and reserved destination tests remain valid.
 It does not prove installed native pairing or full automatic creation.
+
+
+### Human accounts and linked authority
+
+Use an authorized disposable PostgreSQL instance with an ordinary dedicated
+non-superuser database owner and Unix socket (no existing/live database).
+Create an empty `nodrix_stage_b_test_human_access` database, set
+`NODRIX_TEST_HUMAN_ACCESS_DSN` to that private connection, and run:
+
+```sh
+go test -race -v -count=1 -run '^TestNativeHumanAccess$' ./internal/controller
+```
+
+For native product ZIP restoration in the same fixture, also prepare
+independent empty `nodrix_stage_b_test_human_same` and
+`nodrix_stage_b_test_human_new` databases on that same private PostgreSQL
+instance with the same role, and set `NODRIX_TEST_HUMAN_SAME_RESTORE_DSN`
+and `NODRIX_TEST_HUMAN_NEW_RESTORE_DSN` respectively. The test requires
+both when exercising restore. Observe all applicable terminal markers:
+`HUMAN_SHARED_GRANTS_CHANNELS_AND_TRANSACTION_PASS`,
+`HUMAN_LINKED_ROTATE_DISABLE_REVIEW_CONTINUATION_PASS`,
+`HUMAN_EXPIRY_ACCOUNT_DISABLE_REVIEW_PASS`,
+`HUMAN_SAME_WRITER_NATIVE_RESTORE_PASS`, and
+`HUMAN_DISTINCT_WRITER_NATIVE_RESTORE_PASS`. Run the existing
+`TestNativeDelegatedAccess` with a separate empty
+`nodrix_stage_b_test_access` database and `NODRIX_TEST_ACCESS_DSN`
+to verify standalone compatibility.
+
+This fixture uses real PostgreSQL, verified Unix peer administration,
+TLS HTTPS/MCP, the shared in-process human application adapter,
+ordinary Jobs, real SQLite journals and synthetic native effects. It
+exercises grant edits without token reissue, transaction rollback on stale
+authority, independent accounts/channels, durable cross-channel review
+and continuation, expiry/account disablement and fresh review, retained
+credential/review state, native compact ZIP restore, writer handover,
+exact retired credential revocation/retry, and historical receipt
+preservation. It is not a browser login/session or installed native
+tunnel/traffic qualification. An opt-in skip is not a pass.

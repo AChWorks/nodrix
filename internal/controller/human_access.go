@@ -278,7 +278,9 @@ func (s *Store) saveLinkedConnection(ctx context.Context, v LinkedConnectionChan
 			return diagnostic.Wrap("human.connection.read", e)
 		}
 		if e == nil && old.Revision == v.Revision {
-			if old.changeDigest != fp || old.generation != s.writerGeneration {
+			// A retired credential stays retired on revocation. Its exact
+			// successful revocation retry is valid without re-binding the row.
+			if old.changeDigest != fp || (v.Revoke && old.digest != "") || (!v.Revoke && (old.generation != s.writerGeneration || old.digest == "")) {
 				return accessConflict()
 			}
 			out = linkedView(old, a, v.Channel)

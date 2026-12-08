@@ -724,18 +724,30 @@ func qualifyHumanAuthorityRestore(t *testing.T, ctx context.Context, cfg *pgx.Co
 				if current.State != "retired_writer" {
 					t.Fatal("linked connection retirement", current.State)
 				}
+				// Revocation of a retired credential retains its historical
+				// writer, including on exact retry, and never revives authority.
+				revoke := LinkedConnectionChange{ID: mc.ID, Account: account.ID, Channel: "mcp", ExpectedRevision: current.Revision, Revision: diagnostic.NewRequestID(), Revoke: true}
+				revoked, e := restored.SaveOwnLinkedConnection(ctx, session, revoke)
+				must(e)
+				replay, e := restored.SaveOwnLinkedConnection(ctx, session, revoke)
+				must(e)
+				if !reflect.DeepEqual(revoked, replay) || replay.State != "retired_writer" || replay.Revision != revoke.Revision {
+					t.Fatal("retired revocation did not retain exact state")
+				}
+				if _, e := restored.authenticateLinked(ctx, protocol.Digest([]byte(token)), "mcp"); !errors.Is(e, ErrDenied) {
+					t.Fatal("retired revoked credential authenticated")
+				}
 				fresh, e := NewAccessToken()
 				must(e)
-				next := LinkedConnectionChange{ID: mc.ID, Account: account.ID, Channel: "mcp", ExpectedRevision: current.Revision, Revision: diagnostic.NewRequestID(), CredentialSHA256: protocol.Digest([]byte(fresh))}
+				next := LinkedConnectionChange{ID: mc.ID, Account: account.ID, Channel: "mcp", ExpectedRevision: revoked.Revision, Revision: diagnostic.NewRequestID(), CredentialSHA256: protocol.Digest([]byte(fresh))}
 				_, e = restored.SaveOwnLinkedConnection(ctx, session, next)
 				must(e)
 				principal, e := restored.authenticateLinked(ctx, next.CredentialSHA256, "mcp")
 				must(e)
 				// The new live credential cannot confirm the retired review. Re-review
 				// remaining intent as the same account, using current writer authority.
-				oldRaw, oldFP, e := original.Plan.encoded()
+				_, oldFP, e := original.Plan.encoded()
 				must(e)
-				_ = oldRaw
 				if _, e = restored.confirmDelegatedCreation(ctx, principal, CreationOwnerReview{Plan: original.Plan, Digest: oldFP}); !errors.Is(e, ErrConflict) {
 					t.Fatal("old review unexpectedly accepted", e)
 				}

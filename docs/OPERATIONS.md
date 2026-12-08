@@ -2580,6 +2580,96 @@ For an uncertain submission, inspect the retained Client/revision before
 retrying; do not blindly issue again. The page reports the configured
 listener, not proof of readiness or an automatic activation control.
 
+### Human accounts and linked API/MCP authority
+
+The Controller supports one PostgreSQL-owned grant set per human account.
+A linked bearer has its own stable connection ID and selected channel
+(`api` or `mcp`), and resolves that account's current permissions; it does
+not copy grants into the credential record. An API-linked credential cannot
+authenticate on MCP, or vice versa. This selects actual transport authority,
+not whether a client is AI. Existing standalone clients keep their own
+grants, compatible credential format, and independent lifecycle.
+
+The trusted installation Owner can use the authenticated local Unix API:
+
+| Method/path | Purpose |
+| --- | --- |
+| GET `/v1/access/accounts` | List accounts, optional `limit` and `cursor` |
+| GET `/v1/access/accounts/{id}` | Read selected account/grants/revision |
+| POST `/v1/access/accounts/save` | Create or revise account |
+| GET `/v1/access/accounts/{id}/connections` | List its linked connections and effective state, optional paging |
+| POST `/v1/access/connections/save` | Issue, rotate, revise expiry or revoke selected connection |
+
+These are **local Owner administration**, not remotely callable machine
+operations. Use the existing verified Owner socket, and prepare protected
+JSON documents locally. Account saves select `id`, a fresh `revision`,
+`expected_revision` for edits, the complete `grants` list (the existing
+operation/node/resource/action contract), and explicit `enabled`,
+`api_enabled`, `mcp_enabled` values. Supply an Argon2id PHC
+`password_hash` on creation or deliberate password replacement; omit it
+on other edits. The hash is input-only and neither returned nor logged.
+Use the maintained Argon2id library, not a plaintext password in the save
+document. Keep account and credential preparation documents private.
+
+Connection saves select `id`, `account`, `channel`, a fresh `revision`
+and, for edits, `expected_revision`. Issue or rotate with the SHA-256
+digest of a privately generated NODRIX bearer (existing `NewAccessToken`
+format, 256 random bits). Retain the bearer separately; never submit it
+in the save document. For an expiry-only edit retain the current digest
+by omitting it; select optional RFC3339 `expires_at`, or omit it for no
+expiration. Use `revoke: true` without a digest to revoke. Account and
+channel bindings do not change for an existing ID. Read the exact revision
+on an uncertain result and retry the identical prepared document where
+appropriate; do not automatically reissue. Observe both credential
+`state` and account/channel `effective_state` in connection readback.
+Retired credentials remain retired on revocation; a fresh credential
+under the current writer must be selected explicitly.
+
+Human-account authentication verifies the existing Argon2id credential
+and returns an opaque in-process session identity. The shared
+`HumanAccess` application adapter invokes the same typed catalog,
+scope and dependency checks as HTTPS/MCP, and checks current account
+authority for each invocation. Human self-service channel and connection
+changes use an authenticated human session (or the local Owner), not
+a machine operation that can re-enable its own access. Account
+administration, channel selection and permission edits are separate
+from native effects. For linked/human mutations the transaction rechecks
+the current authority before admitting effects; if the effective grant
+document changed during the request, reconcile and retry with current
+grants. Already-admitted Jobs and verified effects remain valid.
+
+A human reviewed creation plan retains the stable account actor
+(`human:<id>`), origin, writer and exact authority lifetimes of the
+account, selected channel and linked connection where applicable.
+No password, bearer, browser session or copied grant set is retained
+in the plan. Native Job actors remain the account identity;
+request diagnostics identify the invoking channel and connection, and
+the durable creation review records their binding. Each new stage uses
+current grants and dependencies in its native admission transaction.
+Closing the session or rotating an active credential alone does not
+cancel confirmed work. Revocation, expiry, account disablement or
+disabling the originating channel ends that authority lifetime and
+pauses future stages, not existing Jobs. Renewal or re-enablement alone
+does not revive the old review. The same authorized human can explicitly
+re-review the remaining intent through another still-authorized channel
+with the normal correction and confirmation operations; verified siblings
+and earlier receipts are preserved. Other accounts, connections and
+standalone clients remain independent.
+
+Native database backup includes account and connection state. Use a
+compatible Controller for data-dependent schemas 15 (unbound) and
+16 (bound writer). Same-writer restore preserves durable eligible
+authority but requires a new browser session. Distinct-writer restore
+retires previous credentials/reviews; reconcile Agent journals, issue
+fresh linked credentials as needed, and explicitly re-review remaining
+intent. Keep the local provisioned recovery Owner and offline recovery
+path independent of the live database. This package implements the
+shared application backend and local Owner administration, not browser
+login/session integration, account management forms, delegated browser
+page filtering or dedicated human-account CLI/TUI preparation. The
+existing Owner-only browser paths remain unchanged. Do not expose those
+paths directly to a delegated account.
+
 ## Node organization and logical services (R1)
 
 In the owner Web workspace, open a node to edit its groups and labels. In Nodes, use the group filter or search across the node identity, labels and groups. A metadata edit carries the current revision and Controller writer generation; the same retry is idempotent, while a competing edit requires reloading and explicit reconciliation.
@@ -2648,7 +2738,7 @@ An explicit corrected review can retain successful Job identities and
 replace rejected attempts; unresolved effects must first be reconciled
 through existing receipts. Historical writers are not rebound automatically.
 The Controller's Unix-owner, configured human Web and independent
-delegated API/MCP creation applications share this consumer.
+delegated API/MCP creation applications and the linked human-account application adapter share this consumer.
 Its confirmed plan carries authenticated local-owner review provenance
 and the actual peer UID, or authenticated panel-owner provenance and the loaded human principal; neither is a separate grant. A signed Web review is session-bound until confirmation, but the confirmed plan does not retain the session or password. Logout or session expiry does not cancel admitted intent. The worker compares the current loaded panel principal; disabling or replacing it stops new admission after configuration reload. The normal Controller
 worker finds current unfinished reviews whose previous stage is verified,
@@ -2969,8 +3059,8 @@ These operations require the selected installed adapter's compatible native acti
 | Controller / Agent | Typed STL GRE and IPIP (native/FOU/GUE), L2TPv3, WireGuard, IPsec ESP/NAT-T, WireGuard WSS/QUIC and MASQUE through their compatible native contracts; Backhaul TCP/TCPMUX/WS/WSS/WSMUX/WSSMUX/UDP with native mappings/options; FRP forwarding; logical IPv4 and engine-neutral route bindings; independent engine installation/selection/migration, native lifecycle, enrollment, exact receipts, local authority, adapter discovery, directed manual path/probe operations and retained evidence; durable reviewed pair creation/correction, unified logical connections and explicit Service binding; recipient-bound protected native handoff delivery and durable receipts | Universal mode/environment or traffic support, managed Spoof attachment without a native witness, integrated automatic protected native create/import/adoption, arbitrary engine/provider management or automatic Service rebinding |
 | Web | Overview, profile-based Add node, prepared-bundle onboarding, node registration/details/revoke, labels/groups, revisioned logical services and endpoints, per-node discovery and contact evidence, scoped native resource/operation workflows including FRP and GRE/FOU, independent instance lifecycle inspection/review, contextual FRP registration diagnosis, manual path qualification and schedules, retained monitoring and recovery/storage/settings, owner-local delegated Client lifecycle; unified Connections list/detail, plain-STL/direct/reused + Backhaul/FRP reviewed creation with native role/transport options and per-end tuning, metadata grouping, selected retry, durable configured human continuation | Complete protected creation/material automation and correction paths, installed end-to-end onboarding qualification, implicit OS account/grant provisioning, protected WireGuard pairing through Web, live topology/health, automatic path optimization, complete alert/chart policy presentation, DNS/CDN or general human-account delegation |
 | Interactive CLI / TUI | Local role selection, EN/FA menus, guided private initial configuration, Node identity, local/release first-install and retained-worker preparation/confirmation, native lifecycle and enrollment preparation, guided native resource and independent instance lifecycle operations, optional Controller trust generation, explicit APT preview/apply and reuse, guided path/probe definitions, local WireGuard selected-document workflow, delegated-client preparation/admission, typed metadata/service document operations, logs/recovery; guided unified Connections, direct/reused/plain-STL + optional Backhaul/FRP, review/status and rejected-stage correction | Complete protected pairing/material automation and advanced failure/dependency correction, unattended host provisioning, other native package-manager integration, all advanced workflows as forms, installed visual/operational acceptance, complete Web settings |
-| Structured CLI / local API | Native owner reads, typed preview/queue/inspect, local native discovery and diagnosis, FRP correlation, protected operator-local native workflows and owner-authorized protected Agent handoff delivery, engine preparation/version selection and typed single-node remote update, local Agent operations, durable reviewed pair/correction and unified connection catalog with native detail, independent lifecycle, explicit Service binding, owner-local delegated client management | Arbitrary remote local-owner access or integrated automatic protected native create/import/adoption |
-| HTTPS API / MCP | Optional separate TLS listener, current client credentials and scoped grants, shared typed operations/catalog including scoped logical services and node metadata, scoped Connections list/detail/save and native lifecycle preview, reviewed pair/remaining-stage confirmation with durable current-grant continuation, revocation/expiry/rotation and explicit fresh remaining review, scoped Recovery metadata | User-linked human accounts, automated protected cross-node handoff, arbitrary shell/files, archive download or local-owner delegation |
+| Structured CLI / local API | Native owner reads, typed preview/queue/inspect, local native discovery and diagnosis, FRP correlation, protected operator-local native workflows and owner-authorized protected Agent handoff delivery, engine preparation/version selection and typed single-node remote update, local Agent operations, durable reviewed pair/correction and unified connection catalog with native detail, independent lifecycle, explicit Service binding, owner-local delegated client management and local Unix API human-account/linked-connection administration | Dedicated human-account CLI preparation, arbitrary remote local-owner access or integrated automatic protected native create/import/adoption |
+| HTTPS API / MCP | Optional separate TLS listener, current client credentials and scoped grants, shared typed operations/catalog including scoped logical services and node metadata, scoped Connections list/detail/save and native lifecycle preview, reviewed pair/remaining-stage confirmation with durable current-grant continuation, revocation/expiry/rotation and explicit fresh remaining review, scoped Recovery metadata; user-linked credentials with current account grants and channel-specific authority | Delegated browser account administration, automated protected cross-node handoff, arbitrary shell/files, archive download or local-owner delegation |
 
 The typed Backhaul resource supports `tcp`, `tcpmux`, `ws`, `wss`, `wsmux`, `wssmux` and `udp`. Only TCP accepts the additional UDP forwarding flag; UDP transport claims a TCP control listener, UDP tunnel listener and UDP entries. TLS server material is referenced by protected local credential IDs and snapshotted with the owned instance; native client verification behavior is unchanged. The alternative `native` configuration supports multiple address/port mappings, inclusive ranges, explicit destinations, bare destination ports and same-port loopback forwarding. An empty native server mapping list is control-only. Shared interval claims and exact listener counts identify verified, missing, partial and conflicting ownership without implying payload delivery. Role/transport-specific options preserve omitted, explicit zero and false values; native behavior supplies defaults. Address-qualified ranges render as individual native mappings where upstream lacks an address-qualified range grammar. The upstream resolver's destination grammar and actual network reachability remain provider concerns. No new artificial range-count limit applies.
 
