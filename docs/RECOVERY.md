@@ -146,7 +146,7 @@ requirements.
   it in the selected protected storage and independently establish provenance.
 - Before a host upgrade or stateful change, retain verified recovery material,
   previous binaries/configuration, native engine state and dependencies.
-  Stop a selected Agent when capturing its SQLite state (the ordinary
+  Stop a selected Agent when capturing its local state (the ordinary
   Journal and spool ownership locks exclude an active Agent):
 
   ```sh
@@ -154,7 +154,21 @@ requirements.
   ```
 
   This does not bind, start, restore or alter the Agent. It includes committed
-  journal and optional spool bytes. It is not a complete host/engine backup.
+  journal, optional spool, and the private `<journal>.handoffs` directory
+  when present (local snapshot format 2). This includes the receiving key,
+  retained original/receipt and source-selection metadata, not externally
+  selected native source files. Preserve those separately. The directory
+  is sensitive local recovery material, not a Controller migration artifact.
+  Existing format 1 snapshots remain readable; they do not prove handoff
+  material was captured. Use a compatible reader for format 2. For local
+  recovery, preserve the entire verified snapshot together with the
+  selected Agent's configuration, certificates and actual native effects;
+  the staged journal is `journal.db` and the associated private directory
+  is `journal.db.handoffs`. If the actual journal uses another basename,
+  the associated spool and handoff directory use that same basename plus
+  their respective suffixes. Keep the prior live state and reconcile
+  identity, receipts, fences and native effects before activating a
+  selected recovered copy. This is not a complete host/engine backup.
   Do not restore a stale copy as an active writer after subsequent effects.
 
 ### Backup files received from Telegram
@@ -355,7 +369,11 @@ For an already bound Agent, supply its actual previous generation via
 `-previous`; ordinary unbound journals use the empty value. Optional
 `-controller-client-ca` checks the chosen client chain before binding.
 The existing native lock, binding and capture preserve journal, fences,
-receipts, spool and native effects. A binding can commit before a capture
+receipts, spool and native effects. The transferable `node prepare`
+artifact remains SQLite-only; the separate local backup preserves the
+handoff key and originals on the selected Agent, outside Controller custody.
+Keep the local handoff directory with that Agent during migration.
+A binding can commit before a capture
 failure: repeat the exact same selected transition with a new private artifact
 path after inspecting the actual state, not with the retired key. No config
 file is silently replaced. Retain the protected artifact and independently

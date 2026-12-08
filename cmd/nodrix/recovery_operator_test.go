@@ -81,6 +81,63 @@ func TestRecoveryOperatorOfflineAndMenu(t *testing.T) {
 	}
 }
 
+// Exercise the existing local operator backup/status commands. Native
+// handoff functionality and staging are covered with real HPKE in agent.
+func TestRecoveryOperatorLocalHandoffBackup(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	journal := filepath.Join(dir, "actual.db")
+	j, err := agent.Open(ctx, journal, "node-a", "epoch-a", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.Close()
+	private := journal + ".handoffs"
+	if err := os.Mkdir(private, 0700); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte("private-handoff-fixture-not-for-output")
+	if err := os.WriteFile(filepath.Join(private, "original"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(dir, "agent.json")
+	raw, err := json.Marshal(map[string]string{"node": "node-a", "epoch": "epoch-a", "journal": journal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(dir, "backup")
+	out := operatorJSON(t, ctx, false, "node", "backup", "-config", config, "-artifact", archive)
+	if operatorField[int](t, out, "format_version") != 2 {
+		t.Fatal("local backup omitted handoff")
+	}
+	m, err := recovery.ReadAgentStateManifest(ctx, archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := recovery.CheckAgentStateSnapshotLayout(ctx, archive, m); err != nil {
+		t.Fatal(err)
+	}
+	status := operatorJSON(t, ctx, false, "node", "status", "-artifact", archive)
+	for _, result := range []map[string]json.RawMessage{out, status} {
+		for _, value := range result {
+			if bytes.Contains(value, data) {
+				t.Fatal("private bytes in command output")
+			}
+		}
+	}
+	staged := filepath.Join(dir, "stage")
+	if err := agent.StageOfflineState(ctx, archive, staged, m); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(staged, recovery.AgentHandoffMember, "original"))
+	if err != nil || !bytes.Equal(got, data) {
+		t.Fatal("local backup could not be staged", err)
+	}
+}
+
 // Re-exec the test binary only to exercise the real CLI entry point and
 // its OS-signal context with a pipe deliberately kept open.
 func TestRecoveryPromptSubprocess(t *testing.T) {

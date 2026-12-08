@@ -17,12 +17,14 @@ import (
 )
 
 // A node-local snapshot is distinct from a Controller recovery ZIP. It
-// preserves the exact SQLite state of one selected stopped Agent, not its
-// deployment, trust material, external effects or authority to run a clone.
+// preserves SQLite and optional local handoff state of one stopped Agent,
+// not its deployment configuration, TLS trust, external effects or authority
+// to run a clone.
 const (
 	AgentStateManifestMember = "agent-state.json"
 	AgentJournalMember       = "journal.db"
 	AgentTelemetryMember     = AgentJournalMember + ".telemetry"
+	AgentHandoffMember       = AgentJournalMember + ".handoffs"
 )
 
 type AgentStateComponent struct {
@@ -31,13 +33,14 @@ type AgentStateComponent struct {
 }
 
 type AgentStateManifest struct {
-	Version          int                   `json:"format_version"`
-	Node             string                `json:"node"`
-	Epoch            string                `json:"epoch"`
-	StartedAt        time.Time             `json:"started_at"`
-	FinishedAt       time.Time             `json:"finished_at"`
-	TelemetryPresent bool                  `json:"telemetry_present"`
-	Components       []AgentStateComponent `json:"components"`
+	Version                 int                   `json:"format_version"`
+	Node                    string                `json:"node"`
+	Epoch                   string                `json:"epoch"`
+	StartedAt               time.Time             `json:"started_at"`
+	FinishedAt              time.Time             `json:"finished_at"`
+	TelemetryPresent        bool                  `json:"telemetry_present"`
+	Components              []AgentStateComponent `json:"components"`
+	LocalHandoffDirectories []string              `json:"local_handoff_directories,omitempty"`
 }
 
 func agentStateMembers(telemetry bool) []string {
@@ -49,20 +52,20 @@ func agentStateMembers(telemetry bool) []string {
 }
 
 func ValidateAgentStateManifest(m AgentStateManifest) error {
-	if m.Version != 1 || !protocol.ValidID(m.Node) || !protocol.ValidID(m.Epoch) ||
+	if (m.Version != 1 && m.Version != 2) || !protocol.ValidID(m.Node) || !protocol.ValidID(m.Epoch) ||
 		m.StartedAt.IsZero() || m.FinishedAt.IsZero() {
 		return invalid("agent_state.manifest", "invalid node-local snapshot format or identity")
 	}
 	names := agentStateMembers(m.TelemetryPresent)
-	if len(m.Components) != len(names) {
+	if len(m.Components) < len(names) {
 		return invalid("agent_state.manifest", "incomplete node-local component inventory")
 	}
-	for i, c := range m.Components {
+	for i, c := range m.Components[:len(names)] {
 		if c.Name != names[i] || c.Bytes == 0 || !protocol.ValidDigest(c.SHA256) || c.SchemaVersion <= 0 {
 			return invalid("agent_state.manifest", "invalid node-local component identity")
 		}
 	}
-	return nil
+	return validateAgentHandoffManifest(m, len(names))
 }
 
 // CheckAgentStateDestination protects the selected source namespace even
@@ -112,11 +115,20 @@ func CheckAgentStateDestination(destination, sourceDirectory string, sqliteMembe
 // SQLite snapshot acquisition and native validation belong to the Agent.
 type NativeAgentCapture func(path, member string) (int, error)
 
-func CreateAgentState(ctx context.Context, destination, node, epoch string, telemetry bool, capture NativeAgentCapture) (AgentStateManifest, error) {
+func CreateAgentState(ctx context.Context, destination, node, epoch string, telemetry bool, handoffSource string, capture NativeAgentCapture) (AgentStateManifest, error) {
 	if !protocol.ValidID(node) || !protocol.ValidID(epoch) || capture == nil {
 		return AgentStateManifest{}, invalid("agent_state.capture", "explicit node, epoch and native capture required")
 	}
 	m := AgentStateManifest{Version: 1, Node: node, Epoch: epoch, StartedAt: time.Now().UTC(), TelemetryPresent: telemetry}
+	handoff, err := openLocalHandoffSnapshot(ctx, handoffSource, destination)
+	if err != nil {
+		return AgentStateManifest{}, err
+	}
+	if handoff != nil {
+		defer handoff.root.Close()
+		m.Version = 2
+		m.LocalHandoffDirectories = handoff.dirs
+	}
 	published, err := publishPrivateStage(ctx, destination, func(stage *os.Root, _ string) error {
 		for _, name := range agentStateMembers(telemetry) {
 			version, err := capture(filepath.Join(stage.Name(), name), name)
@@ -139,6 +151,13 @@ func CreateAgentState(ctx context.Context, destination, node, epoch string, tele
 				Component:     Component{Name: name, Bytes: uint64(n), SHA256: hex.EncodeToString(digest.Sum(nil))},
 				SchemaVersion: version,
 			})
+		}
+		if handoff != nil {
+			components, err := handoff.capture(ctx, stage)
+			if err != nil {
+				return err
+			}
+			m.Components = append(m.Components, components...)
 		}
 		m.FinishedAt = time.Now().UTC()
 		if err := ValidateAgentStateManifest(m); err != nil {
@@ -219,10 +238,10 @@ func CheckAgentStateSnapshotLayout(ctx context.Context, directory string, expect
 	if !reflect.DeepEqual(m, expected) {
 		return diagnostic.Known("recovery.agent_state.source_changed", "conflict", errors.New("snapshot differs from accepted manifest"))
 	}
-	return checkAgentStateLayout(root, m)
+	return checkAgentStateLayout(ctx, root, m)
 }
 
-func checkAgentStateLayout(root *os.Root, m AgentStateManifest) error {
+func checkAgentStateLayout(ctx context.Context, root *os.Root, m AgentStateManifest) error {
 	if !m.TelemetryPresent {
 		if _, err := root.Lstat(AgentTelemetryMember); err == nil {
 			return invalid("agent_state.manifest", "unexpected telemetry member in absent-spool snapshot")
@@ -235,7 +254,7 @@ func checkAgentStateLayout(root *os.Root, m AgentStateManifest) error {
 			return err
 		}
 	}
-	return nil
+	return checkAgentHandoffLayout(ctx, root, m)
 }
 
 // NativeAgentVerification checks a private staged copy without mutating its
@@ -259,7 +278,7 @@ func StageAgentState(ctx context.Context, directory, destination string, expecte
 		return diagnostic.Wrap("recovery.agent_state.open_directory", err)
 	}
 	defer root.Close()
-	if err := CheckAgentStateDestination(destination, directory, agentStateMembers(true), AgentStateManifestMember); err != nil {
+	if err := CheckAgentStateDestination(destination, directory, agentStateMembers(true), AgentStateManifestMember, AgentHandoffMember); err != nil {
 		return err
 	}
 	m, err := readAgentStateManifest(ctx, root)
@@ -269,10 +288,16 @@ func StageAgentState(ctx context.Context, directory, destination string, expecte
 	if !reflect.DeepEqual(m, expected) {
 		return diagnostic.Known("recovery.agent_state.source_changed", "conflict", errors.New("snapshot differs from accepted manifest"))
 	}
-	if err := checkAgentStateLayout(root, m); err != nil {
+	if err := checkAgentStateLayout(ctx, root, m); err != nil {
+		return err
+	}
+	if err := checkHandoffDestination(root, m.LocalHandoffDirectories, destination); err != nil {
 		return err
 	}
 	_, err = publishPrivateStage(ctx, destination, func(stage *os.Root, _ string) error {
+		if err := makeHandoffDirectories(stage, m.LocalHandoffDirectories); err != nil {
+			return err
+		}
 		for _, c := range m.Components {
 			f, err := openRegularStageMember(root, c.Name)
 			if err != nil {
@@ -292,9 +317,14 @@ func StageAgentState(ctx context.Context, directory, destination string, expecte
 			if err = errors.Join(err, f.Close()); err != nil {
 				return diagnostic.Wrap("recovery.agent_state.copy_member", err)
 			}
-			if err = verify(filepath.Join(stage.Name(), c.Name), c); err != nil {
-				return diagnostic.Wrap("recovery.agent_state.verify_member."+c.Name, err)
+			if c.SchemaVersion > 0 {
+				if err = verify(filepath.Join(stage.Name(), c.Name), c); err != nil {
+					return diagnostic.Wrap("recovery.agent_state.verify_member."+c.Name, err)
+				}
 			}
+		}
+		if err := syncHandoffDirectories(stage, m.LocalHandoffDirectories); err != nil {
+			return err
 		}
 		return writeAgentStateManifest(stage, m)
 	})

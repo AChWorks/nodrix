@@ -106,7 +106,17 @@ The default suite exercises typed envelopes and journal/fence/claims/uncertain-e
   real delegated TLS listener, reviews and confirms a second pair via
   HTTPS, rotates its credential before restart and verifies durable
   continuation via actual mTLS agents/SQLite/PG without a connected
-  delegated caller. The same executable lists the unified catalog and
+  delegated caller. For the affected product recovery case, also set
+  `NODRIX_TEST_CREATION_PROCESS_RESTORE_DSN` to a separate empty private
+  database named `nodrix_stage_b_test_creation_process_restore` on the same
+  selected Unix-socket cluster. The test uses the actual compact ZIP
+  backup and staged restore into a replacement Controller process
+  retaining the same writer/trust. It verifies exact previously admitted
+  receipts and grants, non-default delegated authority generation,
+  rejection of revoked/rotated credentials, continuation and an unchanged
+  source frontier (`DELEGATED_CREATION_PRODUCT_RESTORE_PASS`). This is
+  not a distinct writer transition or installed native data-plane test.
+  The same executable lists the unified catalog and
   saves/reads an explicit existing-member
   group without a native effect. Agents use actual synchronization and private SQLite journals with synthetic
   address adapters (no host networking mutation or installed tunnel claim).
@@ -1868,3 +1878,13 @@ fixture exercises owner-local path dependency/prepare/submit against
 real PostgreSQL and Unix peer authorization, wrong actor rejection,
 preview without admission and exact replay. Native packet effects and
 installed terminal rendering are not established by these tests.
+
+### Local protected handoff recovery
+Run `go test -race -v -count=1 -run '^TestProtectedHandoffOfflineRecovery$' ./internal/agent`.
+This uses real SQLite offline capture/staging, private file publication and
+HPKE with a synthetic native preview. It checks the unchanged receiving
+key, original and receipt, pending envelope after recovery, preserved sender
+selection without copying the external source file, partial local state,
+exact layout/digest checks and the separate SQLite-only writer artifact.
+Legacy format 1, native binding and reserved destination tests remain valid.
+It does not prove installed native pairing or full automatic creation.

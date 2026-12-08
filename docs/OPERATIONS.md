@@ -1765,8 +1765,14 @@ Cancellation does not remove local originals or roll back native effects.
 
 Keep the sender's original, the recipient's private original and the
 Agent's private `<journal>.handoffs` directory (including its receiving
-key) with the corresponding local recovery material. The existing
-SQLite-only Agent snapshot does not capture this external directory.
+key) with the corresponding local recovery material. The existing offline
+`recovery node backup` captures this directory with its journal and
+optional spool under the same ownership locks. Format 2 preserves the
+exact private files, layout and incomplete-publication evidence when
+present; format 1 remains readable and is not evidence of these bytes.
+The sender's external native file remains a separately selected
+dependency. Keep this local snapshot private; `node prepare` continues
+to produce the SQLite-only Controller writer migration artifact.
 A lost recipient key cannot decrypt a retained envelope: recover the
 original private key, or explicitly cancel/reconcile the previous
 transfer and authorize a new transfer ID using the original source file.
