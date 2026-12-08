@@ -21,6 +21,12 @@ import (
 )
 
 type panelOperations struct {
+	Connections      []controller.ConnectionSummary
+	Connection       *controller.ConnectionDetail
+	ConnectionStatus *controller.CreationOwnerStatus
+	ConnectionOwner  string
+	ConnectionDraft  *panelConnectionDraft
+
 	NodeMetadata                                *nodeMetadataDraft
 	Services                                    []controller.ServiceSummary
 	Service                                     *controller.ServiceView
@@ -85,6 +91,13 @@ func (p *panel) operationalRoutes() {
 		{"GET /nodes/{node}/capabilities", p.operationalCapabilities},
 		{"POST /nodes/{node}/revoke", p.operationalRevoke},
 		{"POST /nodes/{node}/metadata", p.operationalNodeMetadata},
+		{"GET /connectivity/connections", p.operationalConnections},
+		{"GET /connectivity/connections/new", p.operationalConnectionNew},
+		{"POST /connectivity/connections/preview", p.operationalConnectionPreview},
+		{"POST /connectivity/connections/confirm", p.operationalConnectionConfirm},
+		{"POST /connectivity/connections/correction", p.operationalConnectionCorrection},
+		{"GET /connectivity/connections/{kind}/{id}", p.operationalConnectionDetail},
+		{"POST /connectivity/connections/group/save", p.operationalConnectionGroupSave},
 		{"GET /connectivity/services", p.operationalServices},
 		{"GET /connectivity/services/edit", p.operationalServiceEdit},
 		{"POST /connectivity/services/save", p.operationalServiceSave},
@@ -155,7 +168,7 @@ func opQuery(r *http.Request, kind string) (controller.BrowseQuery, error) {
 	if kind == "jobs" {
 		allowedEmpty["node"], allowedEmpty["state"] = true, true
 	}
-	if kind == "probe_definitions" || kind == "path_runs" {
+	if kind == "probe_definitions" || kind == "path_runs" || kind == "connections" {
 		allowedEmpty["node"] = true
 	}
 	for k, v := range values {

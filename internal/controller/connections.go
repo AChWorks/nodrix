@@ -64,9 +64,10 @@ type ConnectionSelection struct {
 }
 type ConnectionDetail struct {
 	ConnectionSummary
-	Group           *ConnectionRecord      `json:"group,omitempty"`
-	CurrentRevision int64                  `json:"current_revision"`
-	Evidence        CreationEvidenceReport `json:"evidence"`
+	Group                   *ConnectionRecord      `json:"group,omitempty"`
+	CurrentRevision         int64                  `json:"current_revision"`
+	CurrentWriterGeneration string                 `json:"current_writer_generation"`
+	Evidence                CreationEvidenceReport `json:"evidence"`
 }
 
 func normalizeConnectionChange(v ConnectionChange) (ConnectionChange, error) {
@@ -105,7 +106,7 @@ func connectionIntegrity() error {
 	return diagnostic.Known("connection.read", "integrity", errors.New("invalid retained connection revision"))
 }
 
-func (s *Store) saveConnection(ctx context.Context, v ConnectionChange, actor string) (out ConnectionRecord, err error) {
+func (s *Store) SaveConnection(ctx context.Context, v ConnectionChange, actor string) (out ConnectionRecord, err error) {
 	v, err = normalizeConnectionChange(v)
 	if err != nil {
 		return out, err
@@ -220,7 +221,7 @@ func (s *Store) connectionFrom(ctx context.Context, tx pgx.Tx, sel ConnectionSel
 	return out, nil, catalogInvalid("connection")
 }
 
-func (s *Store) readConnectionDetail(ctx context.Context, sel ConnectionSelection) (ConnectionDetail, error) {
+func (s *Store) ReadConnectionDetail(ctx context.Context, sel ConnectionSelection) (ConnectionDetail, error) {
 	p := DefaultDiscoveryPolicy()
 	if sel.Policy != nil {
 		p = *sel.Policy
@@ -245,10 +246,11 @@ func (s *Store) readConnectionDetail(ctx context.Context, sel ConnectionSelectio
 	// The individual observations carry independent freshness and
 	// ownership context; avoid collapsing them to invented peer health.
 	out.RuntimeState = "member_evidence"
+	out.CurrentWriterGeneration = s.writerGeneration
 	return out, diagnostic.Wrap("connection.detail.commit", tx.Commit(ctx))
 }
 
-func (s *Store) listConnections(ctx context.Context, q BrowseQuery) (BrowsePage[ConnectionSummary], error) {
+func (s *Store) ListConnections(ctx context.Context, q BrowseQuery) (BrowsePage[ConnectionSummary], error) {
 	out := BrowsePage[ConnectionSummary]{Epoch: s.epoch, WriterGeneration: s.writerGeneration, Items: []ConnectionSummary{}}
 	pos, limit, err := s.browsePosition("connections", q)
 	if err != nil {

@@ -306,6 +306,13 @@ CREATE INDEX IF NOT EXISTS creation_workflow_owner_pending ON creation_workflow_
           AND jsonb_typeof(selection->'base_stage_revision')='number'
     THEN admitted_through::numeric < (selection->>'base_stage_revision')::numeric+jsonb_array_length(selection->'stages')
     ELSE false END;
+-- The same worker drives authenticated configured human Web reviews.
+CREATE INDEX IF NOT EXISTS creation_workflow_panel_pending ON creation_workflow_plans(workflow_id,revision)
+ WHERE selection->>'origin'='panel-owner'
+ AND CASE WHEN jsonb_typeof(selection->'stages')='array'
+          AND jsonb_typeof(selection->'base_stage_revision')='number'
+    THEN admitted_through::numeric < (selection->>'base_stage_revision')::numeric+jsonb_array_length(selection->'stages')
+    ELSE false END;
 -- Pair-task browse only; durable reviewed intent is still the source.
 CREATE INDEX IF NOT EXISTS creation_workflow_pair_selection ON creation_workflow_plans(workflow_id,revision)
  WHERE selection ? 'pair';

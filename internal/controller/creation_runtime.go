@@ -13,16 +13,16 @@ import (
 // admission transaction. Complete, superseded and pending plans need no
 // application-side scan of their historical commands.
 type creationRuntimeCandidate struct {
-	ID, Actor string
-	Revision  int64
+	ID, Actor, Origin string
+	Revision          int64
 }
 
 func (s *Store) creationRuntimeCandidates(ctx context.Context, after string) ([]creationRuntimeCandidate, error) {
 	rows, err := s.db.Query(ctx, `
-SELECT p.workflow_id,p.revision,coalesce(p.selection->>'actor','')
+SELECT p.workflow_id,p.revision,coalesce(p.selection->>'actor',''),p.selection->>'origin'
 FROM creation_workflow_plans p
 JOIN creation_workflow_stages st ON st.workflow_id=p.workflow_id AND st.revision=p.admitted_through
-WHERE p.workflow_id>$1 AND p.selection->>'origin'='local-owner'
+WHERE p.workflow_id>$1 AND p.selection->>'origin' IN ('local-owner','panel-owner')
 AND p.selection->>'epoch'=$2 AND p.selection->>'writer_generation'=$3
 AND CASE WHEN jsonb_typeof(p.selection->'stages')='array'
           AND jsonb_typeof(p.selection->'base_stage_revision')='number'
@@ -43,7 +43,7 @@ ORDER BY p.workflow_id LIMIT 64`, after, s.epoch, s.writerGeneration)
 	var out []creationRuntimeCandidate
 	for rows.Next() {
 		var c creationRuntimeCandidate
-		if err = rows.Scan(&c.ID, &c.Revision, &c.Actor); err != nil {
+		if err = rows.Scan(&c.ID, &c.Revision, &c.Actor, &c.Origin); err != nil {
 			return nil, diagnostic.Wrap("creation.runtime.read", err)
 		}
 		out = append(out, c)
@@ -58,7 +58,16 @@ ORDER BY p.workflow_id LIMIT 64`, after, s.epoch, s.writerGeneration)
 // configured management request budget. A blocked workflow does not
 // prevent another selected workflow from progressing.
 func (s *Store) RunOwnerCreationPlans(ctx context.Context, owner func(uint32) bool, requestTimeout time.Duration) {
-	if owner == nil || requestTimeout <= 0 {
+	s.RunHumanCreationPlans(ctx, owner, "", requestTimeout)
+}
+
+// RunHumanCreationPlans shares the existing Controller scheduler across
+// local and configured human Web principals. A Web session is used to
+// confirm intent, never as the durable worker's credential. The configured
+// panel identity is the same immutable loaded generation used by login;
+// removal/replacement takes effect on Controller configuration reload.
+func (s *Store) RunHumanCreationPlans(ctx context.Context, owner func(uint32) bool, panelOwner string, requestTimeout time.Duration) {
+	if (owner == nil && panelOwner == "") || requestTimeout <= 0 {
 		return
 	}
 	previous := map[string]string{}
@@ -92,7 +101,7 @@ func (s *Store) RunOwnerCreationPlans(ctx context.Context, owner func(uint32) bo
 					return
 				}
 				attempt, cancel := context.WithTimeout(ctx, requestTimeout)
-				progress, err := s.advanceCreationPlan(attempt, c.ID, c.Actor, c.Revision, creationLocalOwnerOrigin, creationOwnerAuthorizer(c.Actor, owner))
+				progress, err := s.advanceCreationPlan(attempt, c.ID, c.Actor, c.Revision, c.Origin, creationHumanAuthorizer(c.Origin, c.Actor, owner, panelOwner))
 				cancel()
 				if err != nil {
 					if ctx.Err() != nil {

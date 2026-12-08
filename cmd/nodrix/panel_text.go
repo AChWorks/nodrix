@@ -257,6 +257,9 @@ func panelText(lang, key string) string {
 		t, ok = panelOperationMessages[key]
 	}
 	if !ok {
+		t, ok = panelConnectionMessages[key]
+	}
+	if !ok {
 		t, ok = panelFRPMessages[key]
 	}
 	if !ok {

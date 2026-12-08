@@ -124,7 +124,7 @@ func decodeCreationPlan(raw []byte, fp, id string, revision int64) (CreationPlan
 	_, actual, err := r.encoded()
 	if err != nil || actual != fp || r.WorkflowID != id || r.Revision != revision || revision <= 0 ||
 		!protocol.ValidID(r.Epoch) || !protocol.ValidWriterGeneration(r.WriterGeneration) ||
-		r.Origin != "" && r.Origin != creationLocalOwnerOrigin {
+		r.Origin != "" && r.Origin != creationLocalOwnerOrigin && r.Origin != creationPanelOwnerOrigin {
 		return r, creationPlanIntegrity()
 	}
 	// Validate against the recorded writer, not the current writer. Old

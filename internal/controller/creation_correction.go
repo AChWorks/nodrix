@@ -181,6 +181,10 @@ func compileCreationCorrection(v CreationPlanView, d CreationCorrectionDraft) (C
 }
 
 func (s *Store) previewCreationCorrection(ctx context.Context, d CreationCorrectionDraft, actor string) (CreationOwnerReview, error) {
+	return s.previewHumanCorrection(ctx, d, actor, creationLocalOwnerOrigin)
+}
+
+func (s *Store) previewHumanCorrection(ctx context.Context, d CreationCorrectionDraft, actor, origin string) (CreationOwnerReview, error) {
 	if !protocol.ValidID(d.WorkflowID) {
 		return CreationOwnerReview{}, correctionSelectionError()
 	}
@@ -197,14 +201,14 @@ func (s *Store) previewCreationCorrection(ctx context.Context, d CreationCorrect
 	if err != nil {
 		return CreationOwnerReview{}, err
 	}
-	if v.Plan.Actor != actor || v.Plan.Origin != creationLocalOwnerOrigin {
+	if v.Plan.Actor != actor || v.Plan.Origin != origin {
 		return CreationOwnerReview{}, accessDenied()
 	}
 	p, err := compileCreationCorrection(v, d)
 	if err != nil {
 		return CreationOwnerReview{}, err
 	}
-	return s.previewOwnerCreationFrom(ctx, tx, p, actor, plans, history)
+	return s.previewHumanCreationFrom(ctx, tx, p, actor, origin, plans, history)
 }
 
 func (s *Store) registerCreationCorrection(m *http.ServeMux, timeout time.Duration, owner func(uint32) bool) {

@@ -44,21 +44,21 @@ func (s *Store) registerConnectionOperations(m *http.ServeMux, timeout time.Dura
 		if err != nil {
 			return nil, err
 		}
-		return s.listConnections(ctx, q)
+		return s.ListConnections(ctx, q)
 	})
 	handle("POST /v1/connections/save", func(ctx context.Context, r *http.Request, actor string) (any, error) {
 		var v ConnectionChange
 		if err := localapi.Decode(r, &v); err != nil {
 			return nil, diagnostic.Known("connection.decode", "validation", errors.New("invalid connection edit"))
 		}
-		return s.saveConnection(ctx, v, actor)
+		return s.SaveConnection(ctx, v, actor)
 	})
 	handle("POST /v1/connections/detail", func(ctx context.Context, r *http.Request, _ string) (any, error) {
 		var v ConnectionSelection
 		if err := localapi.Decode(r, &v); err != nil {
 			return nil, diagnostic.Known("connection.detail.decode", "validation", errors.New("invalid connection selection"))
 		}
-		return s.readConnectionDetail(ctx, v)
+		return s.ReadConnectionDetail(ctx, v)
 	})
 	handle("POST /v1/instance-lifecycle/preview", func(ctx context.Context, r *http.Request, actor string) (any, error) {
 		var v InstanceLifecyclePreview

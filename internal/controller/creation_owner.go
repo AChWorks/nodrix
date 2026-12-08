@@ -17,7 +17,39 @@ import (
 // Origin is assigned by the existing authenticated Unix owner boundary,
 // never inferred from a generic internal submission or an actor string.
 // It is review provenance, not a credential or an independent grant.
-const creationLocalOwnerOrigin = "local-owner"
+const (
+	creationLocalOwnerOrigin = "local-owner"
+	creationPanelOwnerOrigin = "panel-owner"
+)
+
+// The configured human principal, rather than its temporary browser
+// session or password generation, owns already confirmed intent.
+func creationPanelActor(owner string) string { return "panel-owner:" + owner }
+
+func creationPanelAuthorizer(actor, owner string) CreationStageAuthorizer {
+	return func(_ context.Context, stage CreationPlannedStage) error {
+		if owner == "" || actor != creationPanelActor(owner) {
+			return accessDenied()
+		}
+		for _, c := range stage.Commands {
+			if c.Actor != actor {
+				return accessDenied()
+			}
+		}
+		return nil
+	}
+}
+
+func creationHumanAuthorizer(origin, actor string, local func(uint32) bool, panel string) CreationStageAuthorizer {
+	switch origin {
+	case creationLocalOwnerOrigin:
+		return creationOwnerAuthorizer(actor, local)
+	case creationPanelOwnerOrigin:
+		return creationPanelAuthorizer(actor, panel)
+	default:
+		return nil
+	}
+}
 
 type CreationOwnerReview struct {
 	Plan   CreationPlanRecord `json:"plan"`
@@ -63,6 +95,10 @@ func localCreationActor(ctx context.Context, owner func(uint32) bool) (string, e
 // earlier selected command; its fence/writer come from that prepared command.
 // Existing connections require an explicit current retained selection.
 func (s *Store) previewOwnerCreation(ctx context.Context, p CreationPlanSubmission, actor string) (CreationOwnerReview, error) {
+	return s.previewHumanCreation(ctx, p, actor, creationLocalOwnerOrigin)
+}
+
+func (s *Store) previewHumanCreation(ctx context.Context, p CreationPlanSubmission, actor, origin string) (CreationOwnerReview, error) {
 	var out CreationOwnerReview
 	tx, _, err := beginBrowse(ctx, s)
 	if err != nil {
@@ -73,10 +109,10 @@ func (s *Store) previewOwnerCreation(ctx context.Context, p CreationPlanSubmissi
 	if err != nil {
 		return out, err
 	}
-	return s.previewOwnerCreationFrom(ctx, tx, p, actor, plans, history)
+	return s.previewHumanCreationFrom(ctx, tx, p, actor, origin, plans, history)
 }
 
-func (s *Store) previewOwnerCreationFrom(ctx context.Context, tx pgx.Tx, p CreationPlanSubmission, actor string, plans []retainedCreationPlan, history CreationWorkflowView) (CreationOwnerReview, error) {
+func (s *Store) previewHumanCreationFrom(ctx context.Context, tx pgx.Tx, p CreationPlanSubmission, actor, origin string, plans []retainedCreationPlan, history CreationWorkflowView) (CreationOwnerReview, error) {
 	var out CreationOwnerReview
 	var err error
 	if p.ExpectedPlanRevision != int64(len(plans)) || p.ExpectedStageRevision != history.Revision {
@@ -147,7 +183,7 @@ func (s *Store) previewOwnerCreationFrom(ctx context.Context, tx pgx.Tx, p Creat
 		stages = append(stages, v)
 	}
 	p.Stages = stages
-	plan, err := s.prepareCreationPlanOrigin(p, actor, creationLocalOwnerOrigin)
+	plan, err := s.prepareCreationPlanOrigin(p, actor, origin)
 	if err != nil {
 		return out, err
 	}
@@ -165,8 +201,15 @@ func (s *Store) previewOwnerCreationFrom(ctx context.Context, tx pgx.Tx, p Creat
 // changed selection; it is not an authorization token. Re-check current
 // writer, actor and all existing admission checks, without re-previewing.
 func (s *Store) confirmOwnerCreation(ctx context.Context, v CreationOwnerReview, actor string, owner func(uint32) bool) (CreationPlanRecord, error) {
+	return s.confirmHumanCreation(ctx, v, actor, creationLocalOwnerOrigin, creationOwnerAuthorizer(actor, func(uid uint32) bool {
+		actual, ok := localapi.UID(ctx)
+		return ok && actual == uid && owner != nil && owner(uid)
+	}))
+}
+
+func (s *Store) confirmHumanCreation(ctx context.Context, v CreationOwnerReview, actor, origin string, authorize CreationStageAuthorizer) (CreationPlanRecord, error) {
 	plan := v.Plan
-	if plan.Origin != creationLocalOwnerOrigin || plan.Actor != actor || plan.Epoch != s.epoch || plan.WriterGeneration != s.writerGeneration {
+	if plan.Origin != origin || plan.Actor != actor || plan.Epoch != s.epoch || plan.WriterGeneration != s.writerGeneration {
 		return CreationPlanRecord{}, creationConflict("review_identity")
 	}
 	raw, _, err := plan.encoded()
@@ -177,11 +220,7 @@ func (s *Store) confirmOwnerCreation(ctx context.Context, v CreationOwnerReview,
 	if err != nil {
 		return CreationPlanRecord{}, err
 	}
-	// The actual Unix listener already checked this peer's configured UID.
-	return s.confirmCreationPlan(ctx, plan, creationOwnerAuthorizer(actor, func(uid uint32) bool {
-		actual, ok := localapi.UID(ctx)
-		return ok && actual == uid && owner != nil && owner(uid)
-	}))
+	return s.confirmCreationPlan(ctx, plan, authorize)
 }
 
 // Read-only operator projection. Ready means eligible from receipt history,
@@ -199,6 +238,10 @@ type CreationAdmissionFinding struct {
 }
 
 func (s *Store) readOwnerCreation(ctx context.Context, id string, owner func(uint32) bool) (CreationOwnerStatus, error) {
+	return s.readHumanCreation(ctx, id, owner, "")
+}
+
+func (s *Store) readHumanCreation(ctx context.Context, id string, owner func(uint32) bool, panelOwner string) (CreationOwnerStatus, error) {
 	var out CreationOwnerStatus
 	if !protocol.ValidID(id) {
 		return out, creationConflict("plan_selection")
@@ -227,12 +270,20 @@ func (s *Store) readOwnerCreation(ctx context.Context, id string, owner func(uin
 	if v.Progress.State != "ready" {
 		return out, nil
 	}
-	if v.Plan.Origin != creationLocalOwnerOrigin {
+	authorize := creationHumanAuthorizer(v.Plan.Origin, v.Plan.Actor, owner, panelOwner)
+	if authorize == nil {
 		out.NextAdmission = &CreationAdmissionFinding{State: "not_driven"}
 		return out, nil
 	}
+	// A local owner read has no observation of the loaded panel authority
+	// (and conversely). Do not falsely report a permission denial.
+	if (v.Plan.Origin == creationPanelOwnerOrigin && panelOwner == "") ||
+		(v.Plan.Origin == creationLocalOwnerOrigin && owner == nil) {
+		out.NextAdmission = &CreationAdmissionFinding{State: "authority_unobserved"}
+		return out, nil
+	}
 	next := v.Plan.Stages[v.History.Revision-v.Plan.BaseStageRevision]
-	if err := creationOwnerAuthorizer(v.Plan.Actor, owner)(ctx, next); err != nil {
+	if err := authorize(ctx, next); err != nil {
 		d := diagnostic.Describe(err)
 		out.NextAdmission = &CreationAdmissionFinding{State: "blocked", Class: d.Class, Stage: d.Stage}
 		return out, nil

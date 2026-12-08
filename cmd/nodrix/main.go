@@ -349,13 +349,20 @@ func runControllerWithPanel(ctx context.Context, path, panelPath string) error {
 	} else if retention != nil {
 		workers = append(workers, func(ctx context.Context) { s.RunTelemetryRetention(ctx, *retention) })
 	}
-	workers = append(workers, manager.run, func(ctx context.Context) { s.RunOwnerCreationPlans(ctx, owner, time.Duration(c.RequestTimeout)) })
+	workers = append(workers, manager.run)
+	var panelCreationOwner string
+	workers = append(workers, func(ctx context.Context) {
+		s.RunHumanCreationPlans(ctx, owner, panelCreationOwner, time.Duration(c.RequestTimeout))
+	})
 	var accessDefaultCatalog string
 	if panelPath != "" {
 		panelCtx, cancelPanel := context.WithCancel(ctx)
 		defer cancelPanel()
 		p, err := loadPanelConfig(panelPath)
 		if err == nil {
+			// The configured principal remains the authority for reviewed
+			// work even if the optional browser listener is unavailable.
+			panelCreationOwner = p.Owner
 			err = panelPrivateDir(p.State, false)
 		}
 		if err == nil {

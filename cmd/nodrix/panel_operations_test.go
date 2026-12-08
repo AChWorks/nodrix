@@ -1369,6 +1369,7 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 			t.Log("INSTANCE_LIFECYCLE_BROWSER_ADMISSION_PASS actual signed browser confirmation, canceled preview absent, exact queued start; no native effect")
 		}
 	}
+	testPanelConnectionRuntime(t, ctx, p, store, epoch)
 	if os.Getenv("NODRIX_OPS_BROWSER") == "1" {
 		// Private loopback fixture only. Browser job controls the stop marker.
 		t.Logf("BROWSER_FIXTURE_READY url=%s marker=%s", p.server.URL, filepath.Join(root, "browser-done"))

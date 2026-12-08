@@ -276,7 +276,7 @@ func TestNativeCreationProductBackupRestore(t *testing.T) {
 			if err != nil || !reflect.DeepEqual(bound, standaloneService) {
 				t.Fatal("archive lost standalone Service binding", err)
 			}
-			d, err := restored.readConnectionDetail(ctx, ConnectionSelection{Kind: connectionGroup, ID: "owner-direct"})
+			d, err := restored.ReadConnectionDetail(ctx, ConnectionSelection{Kind: connectionGroup, ID: "owner-direct"})
 			if err != nil || d.Group == nil || d.Group.Revision != 4 || !d.Retired || d.Evidence.Members[0].RecordState != "retained_match" || d.Evidence.Members[0].Current.DesiredLifecycle != "active" {
 				t.Fatal("restored connection detail", err)
 			}
