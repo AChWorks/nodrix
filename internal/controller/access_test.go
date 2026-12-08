@@ -592,6 +592,7 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	if before.State != "verified" {
 		t.Fatal("service edit affected native job")
 	}
+	testDelegatedConnections(t, ctx, s, call, newChange, tokenB, doctor.Selection, foreignSel)
 	// Native authority state changes independently; service references
 	// retain history and report drift rather than silently rebinding.
 	must(s.Enqueue(ctx, protocol.Command{ID: "catalog-link-remove", Node: "node-a", Resource: link, Action: "remove", Fence: setup.Fence}, "fixture-owner"))
@@ -620,6 +621,8 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	if len(sv.Bindings) != 1 || sv.Bindings[0].State != "selection_changed" {
 		t.Fatal("service silently rebound", sv)
 	}
+	// A newly grouped member must still match its current exact selection.
+	call(tokenB, "connection_save", ConnectionChange{ID: "catalog-conn-stale", CatalogEdit: CatalogEdit{WriterGeneration: s.writerGeneration}, ConnectionDocument: ConnectionDocument{Name: "stale selection", Members: []InspectSelection{sel}}}, 409)
 	editSvc.ExpectedRevision = 2
 	editSvc.Name = "retained old reference"
 	call(tokenB, "service_save", editSvc, 200)
@@ -843,7 +846,6 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	huge := strings.Repeat("x", 70000)
 	request(client, "POST", api+"/nodes", tokenB, map[string]string{"q": huge}, 413)
 	testDelegatedCreationWorkflow(t, ctx, s, tlsServer, client, call, newChange, tokenB)
-	testDelegatedConnections(t, ctx, s, call, newChange, tokenB, doctor.Selection, foreignSel)
 	// Synthetic writer fence change in this disposable database: old
 	// active client rows cannot authenticate across the generation boundary.
 	generation := protocol.Digest([]byte("fixture-new-writer"))
