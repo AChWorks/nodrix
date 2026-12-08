@@ -302,6 +302,22 @@ func TestNativeOwnerCreationProcess(t *testing.T) {
 	if len(page.Items) != 1 || page.Items[0].Pair != pair || page.Items[0].Progress.State != "complete" {
 		t.Fatal("actual executable pair list missed completed pair")
 	}
+	var catalog controller.BrowsePage[controller.ConnectionSummary]
+	cli("connections", "", nil, &catalog)
+	if len(catalog.Items) != 1 || catalog.Items[0].Kind != "workflow" || catalog.Items[0].ID != "process-composed" {
+		t.Fatal("actual executable unified workflow list")
+	}
+	var record controller.ConnectionRecord
+	cli("connection-save", "", controller.ConnectionChange{ID: "process-existing", CatalogEdit: controller.CatalogEdit{WriterGeneration: final.Plan.WriterGeneration}, ConnectionDocument: controller.ConnectionDocument{Name: "Existing connection", Members: []controller.InspectSelection{final.PairDetails.Resources[0].Current.Selection}}}, &record)
+	var detail controller.ConnectionDetail
+	cli("connection-detail", "", controller.ConnectionSelection{Kind: "group", ID: record.ID}, &detail)
+	if record.Revision != 1 || detail.Group == nil || detail.Members != 1 || detail.Evidence.Members[0].RecordState != "retained_match" {
+		t.Fatal("actual executable explicit group readback")
+	}
+	cli("connections", "", nil, &catalog)
+	if len(catalog.Items) != 2 {
+		t.Fatal("actual executable unified group/workflow list")
+	}
 	stopA()
 	stopB()
 	stopController()

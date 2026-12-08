@@ -82,6 +82,9 @@ func TestOpsReadOnlyRankingFailureOutcome(t *testing.T) {
 		{"creation-pair-preview", "read_failed"},
 		{"creation-correction-preview", "read_failed"},
 		{"creation-evidence", "read_failed"},
+		{"connection-detail", "read_failed"},
+		{"instance-lifecycle-preview", "read_failed"},
+		{"connection-save", "submission_unknown"},
 		{"creation-confirm", "submission_unknown"},
 		{"submit", "submission_unknown"},
 	} {

@@ -1,0 +1,311 @@
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
+)
+
+const (
+	connectionGroup    = "group"
+	connectionWorkflow = "workflow"
+)
+
+func validConnectionKind(k string) bool { return k == connectionGroup || k == connectionWorkflow }
+
+// A logical association only. Neither membership nor retirement grants,
+// releases, stops or removes a native resource. Shared members can appear
+// in independent groups. Workflow identities have their own namespace.
+type ConnectionDocument struct {
+	Name    string             `json:"name"`
+	Retired bool               `json:"retired"`
+	Members []InspectSelection `json:"members"`
+}
+type ConnectionChange struct {
+	CatalogEdit
+	ID string `json:"id"`
+	ConnectionDocument
+}
+type ConnectionRecord struct {
+	ID               string `json:"id"`
+	Revision         int64  `json:"revision"`
+	WriterGeneration string `json:"writer_generation"`
+	ConnectionDocument
+	UpdatedBy    string    `json:"updated_by"`
+	UpdatedAt    time.Time `json:"updated_at"`
+	changeDigest string
+}
+type ConnectionSummary struct {
+	Kind     string                `json:"kind"`
+	ID       string                `json:"id"`
+	Name     string                `json:"name"`
+	Revision int64                 `json:"revision"`
+	Retired  bool                  `json:"retired"`
+	Nodes    []string              `json:"nodes"`
+	Engines  []string              `json:"engines"`
+	Members  int                   `json:"members"`
+	Progress *CreationPlanProgress `json:"progress,omitempty"`
+	// The list is deliberately not a telemetry scan. Detail qualifies
+	// current member evidence independently from receipt-derived progress.
+	RuntimeState string `json:"runtime_state"`
+}
+type ConnectionSelection struct {
+	Kind     string           `json:"kind"`
+	ID       string           `json:"id"`
+	Revision int64            `json:"revision,omitempty"` // explicit group revision; zero selects current
+	Policy   *DiscoveryPolicy `json:"policy,omitempty"`
+}
+type ConnectionDetail struct {
+	ConnectionSummary
+	Group           *ConnectionRecord      `json:"group,omitempty"`
+	CurrentRevision int64                  `json:"current_revision"`
+	Evidence        CreationEvidenceReport `json:"evidence"`
+}
+
+func normalizeConnectionChange(v ConnectionChange) (ConnectionChange, error) {
+	if !v.CatalogEdit.valid() || !protocol.ValidID(v.ID) || strings.TrimSpace(v.Name) == "" || strings.ContainsRune(v.Name, 0) || v.Members == nil {
+		return v, catalogInvalid("connection")
+	}
+	if _, err := explicitConnectionMembers(v.Members); err != nil {
+		return v, err
+	}
+	return v, nil
+}
+
+func readConnectionRecord(ctx context.Context, q rowReader, id string, revision int64) (out ConnectionRecord, err error) {
+	var raw []byte
+	err = q.QueryRow(ctx, `SELECT id,revision,writer_generation,document,change_sha256,actor,created_at
+FROM connection_revisions WHERE id=$1 AND ($2=0 OR revision=$2) ORDER BY revision DESC LIMIT 1`, id, revision).Scan(&out.ID, &out.Revision, &out.WriterGeneration, &raw, &out.changeDigest, &out.UpdatedBy, &out.UpdatedAt)
+	if err != nil {
+		return out, err
+	}
+	if json.Unmarshal(raw, &out.ConnectionDocument) != nil || out.Revision <= 0 || out.UpdatedBy == "" {
+		return ConnectionRecord{}, connectionIntegrity()
+	}
+	// The persisted document contains the exact reference selection, not
+	// duplicated spec or credential. Verify the canonical submitted edit.
+	v := ConnectionChange{ID: out.ID, CatalogEdit: CatalogEdit{WriterGeneration: out.WriterGeneration, ExpectedRevision: out.Revision - 1}, ConnectionDocument: out.ConnectionDocument}
+	if _, err = normalizeConnectionChange(v); err != nil {
+		return ConnectionRecord{}, connectionIntegrity()
+	}
+	digest, err := catalogDigest(v, out.UpdatedBy)
+	if err != nil || digest != out.changeDigest {
+		return ConnectionRecord{}, connectionIntegrity()
+	}
+	return out, nil
+}
+func connectionIntegrity() error {
+	return diagnostic.Known("connection.read", "integrity", errors.New("invalid retained connection revision"))
+}
+
+func (s *Store) saveConnection(ctx context.Context, v ConnectionChange, actor string) (out ConnectionRecord, err error) {
+	v, err = normalizeConnectionChange(v)
+	if err != nil {
+		return out, err
+	}
+	if actor == "" {
+		return out, catalogInvalid("connection")
+	}
+	digest, err := catalogDigest(v, actor)
+	if err != nil {
+		return out, err
+	}
+	err = s.catalogWrite(ctx, "connection", v.ID, v.WriterGeneration, func(tx pgx.Tx) error {
+		old, e := readConnectionRecord(ctx, tx, v.ID, 0)
+		if e != nil && !errors.Is(e, pgx.ErrNoRows) {
+			return diagnostic.Wrap("connection.read", e)
+		}
+		retry, e := v.CatalogEdit.next("connection", old.Revision, old.changeDigest, digest)
+		if e != nil {
+			return e
+		}
+		if retry {
+			out = old
+			return nil
+		}
+		// A metadata edit may preserve a historical selection. A newly
+		// selected member must be the current effective record at review.
+		// The selection can subsequently become stale; never auto-rebind.
+		for _, sel := range v.Members {
+			if slices.Contains(old.Members, sel) {
+				continue
+			}
+			m := CreationPairMember{Selection: sel}
+			if e = s.readPairMemberRecord(ctx, tx, &m); e != nil {
+				return e
+			}
+			if m.Current == nil || !samePairSelection(m.Current.Selection, sel) {
+				return catalogConflict("connection")
+			}
+		}
+		next := v.ExpectedRevision + 1
+		_, e = tx.Exec(ctx, `INSERT INTO connection_revisions(id,revision,writer_generation,document,change_sha256,actor) VALUES($1,$2,$3,$4,$5,$6)`, v.ID, next, s.writerGeneration, v.ConnectionDocument, digest, actor)
+		if e != nil {
+			return diagnostic.Wrap("connection.revision", e)
+		}
+		out, e = readConnectionRecord(ctx, tx, v.ID, next)
+		return diagnostic.Wrap("connection.readback", e)
+	})
+	return
+}
+
+func summarizeConnection(kind, id, name string, revision int64, retired bool, members []CreationPairMember, pair *CreationPair, progress *CreationPlanProgress) ConnectionSummary {
+	out := ConnectionSummary{Kind: kind, ID: id, Name: name, Revision: revision, Retired: retired, Nodes: []string{}, Engines: []string{}, Members: len(members), Progress: progress, RuntimeState: "detail_required"}
+	if pair != nil {
+		out.Nodes = append(out.Nodes, pair.NodeA, pair.NodeB)
+	}
+	for _, m := range members {
+		out.Nodes = append(out.Nodes, m.Selection.Node)
+		engine, _, _ := strings.Cut(m.Selection.Resource, ":")
+		out.Engines = append(out.Engines, engine)
+	}
+	slices.Sort(out.Nodes)
+	out.Nodes = slices.Compact(out.Nodes)
+	slices.Sort(out.Engines)
+	out.Engines = slices.Compact(out.Engines)
+	return out
+}
+
+// Read the existing immutable workflow membership or an explicit group,
+// never a duplicate projection stored as another native authority.
+func (s *Store) connectionFrom(ctx context.Context, tx pgx.Tx, sel ConnectionSelection) (ConnectionDetail, []CreationPairMember, error) {
+	var out ConnectionDetail
+	if !protocol.ValidID(sel.ID) || !validConnectionKind(sel.Kind) || sel.Revision < 0 {
+		return out, nil, catalogInvalid("connection")
+	}
+	switch sel.Kind {
+	case connectionGroup:
+		r, err := readConnectionRecord(ctx, tx, sel.ID, sel.Revision)
+		if err != nil {
+			return out, nil, err
+		}
+		members, err := explicitConnectionMembers(r.Members)
+		if err != nil {
+			return out, nil, err
+		}
+		out.Group = &r
+		if err = tx.QueryRow(ctx, "SELECT max(revision) FROM connection_revisions WHERE id=$1", sel.ID).Scan(&out.CurrentRevision); err != nil {
+			return out, nil, err
+		}
+		out.ConnectionSummary = summarizeConnection(sel.Kind, r.ID, r.Name, r.Revision, r.Retired, members, nil, nil)
+		return out, members, nil
+	case connectionWorkflow:
+		if sel.Revision != 0 {
+			return out, nil, catalogInvalid("connection")
+		}
+		plans, history, err := s.readCreationPlansFrom(ctx, tx, sel.ID)
+		if err != nil {
+			return out, nil, err
+		}
+		v, err := s.creationPlanView(plans, history)
+		if err != nil {
+			return out, nil, err
+		}
+		if v.Plan.Pair == nil {
+			return out, nil, pgx.ErrNoRows
+		}
+		members := creationPairMembers(plans, history)
+		out.CurrentRevision = v.Plan.Revision
+		out.ConnectionSummary = summarizeConnection(sel.Kind, sel.ID, sel.ID, v.Plan.Revision, false, members, v.Plan.Pair, &v.Progress)
+		out.Evidence.WorkflowID, out.Evidence.Pair, out.Evidence.Progress = sel.ID, v.Plan.Pair, &v.Progress
+		return out, members, nil
+	}
+	return out, nil, catalogInvalid("connection")
+}
+
+func (s *Store) readConnectionDetail(ctx context.Context, sel ConnectionSelection) (ConnectionDetail, error) {
+	p := DefaultDiscoveryPolicy()
+	if sel.Policy != nil {
+		p = *sel.Policy
+	}
+	if !validDiscoveryPolicy(p) {
+		return ConnectionDetail{}, catalogInvalid("connection")
+	}
+	tx, at, err := beginBrowse(ctx, s)
+	if err != nil {
+		return ConnectionDetail{}, err
+	}
+	defer tx.Rollback(ctx)
+	out, members, err := s.connectionFrom(ctx, tx, sel)
+	if err != nil {
+		return out, err
+	}
+	out.Evidence.AsOf, out.Evidence.Policy, out.Evidence.Members = at, p, []CreationEvidenceMember{}
+	out.Evidence, err = s.readConnectionEvidenceFrom(ctx, tx, out.Evidence, members)
+	if err != nil {
+		return out, err
+	}
+	// The individual observations carry independent freshness and
+	// ownership context; avoid collapsing them to invented peer health.
+	out.RuntimeState = "member_evidence"
+	return out, diagnostic.Wrap("connection.detail.commit", tx.Commit(ctx))
+}
+
+func (s *Store) listConnections(ctx context.Context, q BrowseQuery) (BrowsePage[ConnectionSummary], error) {
+	out := BrowsePage[ConnectionSummary]{Epoch: s.epoch, WriterGeneration: s.writerGeneration, Items: []ConnectionSummary{}}
+	pos, limit, err := s.browsePosition("connections", q)
+	if err != nil {
+		return out, err
+	}
+	tx, at, err := beginBrowse(ctx, s)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback(ctx)
+	out.AsOf = at
+	// Page both sources by the same stable tuple. Equal names/IDs do not
+	// merge unrelated groups and workflows. Filters run before pagination.
+	rows, err := tx.Query(ctx, `WITH candidates AS (
+SELECT r.id,'group' AS kind FROM connection_revisions r
+WHERE r.id >= $1 AND NOT EXISTS(SELECT 1 FROM connection_revisions newer WHERE newer.id=r.id AND newer.revision>r.revision)
+AND ($3='' OR EXISTS(SELECT 1 FROM jsonb_array_elements(r.document->'members') m WHERE m->>'node'=$3))
+AND ($4='' OR strpos(lower(r.id),lower($4))>0 OR strpos(lower(r.document->>'name'),lower($4))>0
+ OR EXISTS(SELECT 1 FROM jsonb_array_elements(r.document->'members') m WHERE strpos(lower(m->>'node'),lower($4))>0))
+UNION ALL
+SELECT p.workflow_id,'workflow' FROM creation_workflow_plans p
+WHERE p.workflow_id >= $1 AND p.selection ? 'pair'
+AND NOT EXISTS(SELECT 1 FROM creation_workflow_plans newer WHERE newer.workflow_id=p.workflow_id AND newer.revision>p.revision)
+AND ($3='' OR p.selection->'pair'->>'node_a'=$3 OR p.selection->'pair'->>'node_b'=$3)
+AND ($4='' OR strpos(lower(p.workflow_id),lower($4))>0 OR strpos(lower(p.selection->'pair'->>'node_a'),lower($4))>0 OR strpos(lower(p.selection->'pair'->>'node_b'),lower($4))>0)
+) SELECT id,kind FROM candidates WHERE (id,kind)>($1,$2) ORDER BY id,kind LIMIT $5`, pos.LastNode, pos.LastResource, q.Node, q.Search, limit+1)
+	if err != nil {
+		return out, diagnostic.Wrap("connection.list", err)
+	}
+	defer rows.Close()
+	var selections []ConnectionSelection
+	for rows.Next() {
+		var v ConnectionSelection
+		if err = rows.Scan(&v.ID, &v.Kind); err != nil {
+			return out, err
+		}
+		selections = append(selections, v)
+	}
+	if err = rows.Err(); err != nil {
+		return out, err
+	}
+	rows.Close()
+	for _, sel := range selections {
+		if int64(len(out.Items)) == limit {
+			last := out.Items[len(out.Items)-1]
+			pos.LastNode, pos.LastResource = last.ID, last.Kind
+			out.NextCursor, err = cursorEncode(pos)
+			if err != nil {
+				return out, err
+			}
+			break
+		}
+		d, _, err := s.connectionFrom(ctx, tx, sel)
+		if err != nil {
+			return out, err
+		}
+		out.Items = append(out.Items, d.ConnectionSummary)
+	}
+	return out, diagnostic.Wrap("connection.list.commit", tx.Commit(ctx))
+}

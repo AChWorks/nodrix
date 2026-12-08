@@ -106,6 +106,7 @@ func (s *Store) LocalWithOwnerCreation(requestTimeout time.Duration, owner func(
 	s.registerOperationalReads(m, requestTimeout)
 	if owner != nil {
 		s.registerCreationOwnerOperations(m, requestTimeout, owner)
+		s.registerConnectionOperations(m, requestTimeout, owner)
 	}
 	s.registerAccessManagement(m, requestTimeout)
 	s.registerAlertOperations(m, requestTimeout, alerts)

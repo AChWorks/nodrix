@@ -72,21 +72,23 @@ func (s *Store) readCreationEvidence(ctx context.Context, q CreationEvidenceQuer
 		out.Pair, out.Progress = v.Plan.Pair, &v.Progress
 		members = creationPairMembers(plans, history)
 	} else {
-		seen := map[accessPair]bool{}
-		for _, sel := range q.Members {
-			key := accessPair{sel.Node, sel.Resource}
-			// These are explicit retained selections, not a query over
-			// arbitrary node names or an operation to be performed.
-			if seen[key] || sel.ID != "" || sel.Lifecycle || !protocol.ValidID(sel.Node) ||
-				!accessResource(sel.Resource) || !protocol.ValidID(sel.OperationID) || sel.Fence < 0 ||
-				(sel.Source != "central" && sel.Source != "returned") || !protocol.ValidID(sel.Epoch) ||
-				!protocol.ValidWriterGeneration(sel.WriterGeneration) {
-				return out, diagnostic.Known("creation.evidence.member", "validation", errors.New("select unique exact retained native records"))
-			}
-			seen[key] = true
-			members = append(members, CreationPairMember{Relation: "selected_record", Selection: sel, Admission: "selected_record"})
+		members, err = explicitConnectionMembers(q.Members)
+		if err != nil {
+			return out, err
 		}
 	}
+	out, err = s.readConnectionEvidenceFrom(ctx, tx, out, members)
+	if err != nil {
+		return out, err
+	}
+	return out, tx.Commit(ctx)
+}
+
+// Share the same Native projection with retained logical connection detail.
+// The caller owns the coherent snapshot and selected membership.
+func (s *Store) readConnectionEvidenceFrom(ctx context.Context, tx pgx.Tx, out CreationEvidenceReport, members []CreationPairMember) (CreationEvidenceReport, error) {
+	p, at := out.Policy, out.AsOf
+	var err error
 	management := map[string]evidence.ManagementHealth{}
 	expectations := map[string][]evidence.RuntimeExpectation{}
 	indices := map[string][]int{}
@@ -151,7 +153,7 @@ func (s *Store) readCreationEvidence(ctx context.Context, q CreationEvidenceQuer
 	if err = qualifyCreationEvidence[evidence.ManagedFRPEvidence](ctx, s, tx, at, p, expectations[protocol.TelemetryFRP], indices[protocol.TelemetryFRP], out.Members); err != nil {
 		return out, err
 	}
-	return out, tx.Commit(ctx)
+	return out, nil
 }
 
 func qualifyCreationEvidence[T evidence.TelemetrySample](ctx context.Context, s *Store, tx pgx.Tx, at time.Time, p DiscoveryPolicy, expected []evidence.RuntimeExpectation, indices []int, members []CreationEvidenceMember) error {
@@ -207,4 +209,22 @@ func (s *Store) registerCreationEvidence(m *http.ServeMux, timeout time.Duration
 		}
 		localapi.JSON(w, http.StatusOK, v)
 	})
+}
+
+// A selection names an exact retained record, never a native mutation.
+func explicitConnectionMembers(selections []InspectSelection) ([]CreationPairMember, error) {
+	out := make([]CreationPairMember, 0, len(selections))
+	seen := map[accessPair]bool{}
+	for _, sel := range selections {
+		key := accessPair{sel.Node, sel.Resource}
+		if seen[key] || sel.ID != "" || sel.Lifecycle || !protocol.ValidID(sel.Node) ||
+			!accessResource(sel.Resource) || !protocol.ValidID(sel.OperationID) || sel.Fence < 0 ||
+			(sel.Source != "central" && sel.Source != "returned") || !protocol.ValidID(sel.Epoch) ||
+			!protocol.ValidWriterGeneration(sel.WriterGeneration) {
+			return nil, diagnostic.Known("connection.member", "validation", errors.New("select unique exact retained native records"))
+		}
+		seen[key] = true
+		out = append(out, CreationPairMember{Relation: "selected_record", Selection: sel, Admission: "selected_record"})
+	}
+	return out, nil
 }

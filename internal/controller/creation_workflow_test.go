@@ -213,6 +213,20 @@ func TestNativeCreationProductBackupRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Compare immutable catalog revisions, including retired metadata
+	// and shared selection. Current evidence is advisory, not persisted.
+	groups := []ConnectionRecord{}
+	for _, sel := range []ConnectionSelection{{Kind: connectionGroup, ID: "owner-direct", Revision: 1}, {Kind: connectionGroup, ID: "owner-direct", Revision: 2}, {Kind: connectionGroup, ID: "owner-direct", Revision: 3}, {Kind: connectionGroup, ID: "owner-direct", Revision: 4}, {Kind: connectionGroup, ID: "owner-existing-shared", Revision: 1}} {
+		r, err := readConnectionRecord(ctx, original.db, sel.ID, sel.Revision)
+		if err != nil {
+			t.Fatal("catalog source readback", err)
+		}
+		groups = append(groups, r)
+	}
+	standaloneService, err := original.ReadService(ctx, "catalog-standalone-service", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name, dsn string
 		scope     recovery.BackupHistoryScope
@@ -251,6 +265,20 @@ func TestNativeCreationProductBackupRestore(t *testing.T) {
 			got, err := restored.ReadService(ctx, "owner-pair-service", 0)
 			if err != nil || !reflect.DeepEqual(got, service) {
 				t.Fatal("native recovery lost exact service binding", err)
+			}
+			for _, want := range groups {
+				got, err := readConnectionRecord(ctx, restored.db, want.ID, want.Revision)
+				if err != nil || !reflect.DeepEqual(got, want) {
+					t.Fatal("archive lost exact connection revision", want.ID, want.Revision, err)
+				}
+			}
+			bound, err := restored.ReadService(ctx, "catalog-standalone-service", 0)
+			if err != nil || !reflect.DeepEqual(bound, standaloneService) {
+				t.Fatal("archive lost standalone Service binding", err)
+			}
+			d, err := restored.readConnectionDetail(ctx, ConnectionSelection{Kind: connectionGroup, ID: "owner-direct"})
+			if err != nil || d.Group == nil || d.Group.Revision != 4 || !d.Retired || d.Evidence.Members[0].RecordState != "retained_match" || d.Evidence.Members[0].Current.DesiredLifecycle != "active" {
+				t.Fatal("restored connection detail", err)
 			}
 			var n int64
 			want := observations

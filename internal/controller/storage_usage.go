@@ -61,6 +61,7 @@ func controllerStorageRelations() []ControllerRelationStorage {
 		{Table: "jobs", Category: storageOperational},
 		{Table: "creation_workflow_stages", Category: storageOperational},
 		{Table: "creation_workflow_plans", Category: storageOperational},
+		{Table: "connection_revisions", Category: storageOperational},
 		{Table: "desired", Category: storageOperational},
 		{Table: "local_evidence", Category: storageOperational},
 		{Table: "returned_state", Category: storageOperational},

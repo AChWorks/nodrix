@@ -283,6 +283,14 @@ func (o opsOptions) request(action string) (string, string, error) {
 		}
 	case "creation-preview", "creation-confirm", "creation-pair-preview", "creation-correction-preview", "creation-evidence":
 		return http.MethodPost, "/v1/creation-plans/" + strings.TrimPrefix(action, "creation-"), nil
+	case "connections":
+		list()
+		add("node", o.node)
+		return get("/v1/connections")
+	case "connection-save", "connection-detail":
+		return http.MethodPost, "/v1/connections/" + strings.TrimPrefix(action, "connection-"), nil
+	case "instance-lifecycle-preview":
+		return http.MethodPost, "/v1/instance-lifecycle/preview", nil
 	case "creation-pairs":
 		list()
 		add("node", o.node)
@@ -349,7 +357,7 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.Usage = func() {
 		f.SetOutput(stderr)
 		defer f.SetOutput(io.Discard)
-		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: creation-pairs creation-status access-list access-client agent-update-status overview nodes node services service resources jobs job authority streams history capacity capabilities probes probe probe-health incidents incident-transitions alert-configuration alert-deliveries alert-delivery probe-definitions probe-definition path-runs path-run path-dependency route-plan local-capabilities local-resource local-probe-definition\nJSON on stdin: creation-correction-preview creation-evidence creation-pair-preview creation-preview creation-confirm node-metadata-save service-save access-save access-revoke agent-update register preview submit enqueue inspect diagnosis frp-registration probe-health-set probe-health-evaluate incident-reconcile alert-test alert-resolve path-submit path-preview path-submit-prepared path-rank route-plan-prepare route-plan-submit local-operation local-operation-selected\nActive local measurement: local-probe - use -id before action\nCancel requested central measurement/run: cancel-measurement, path-cancel or route-plan-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
+		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: connections creation-pairs creation-status access-list access-client agent-update-status overview nodes node services service resources jobs job authority streams history capacity capabilities probes probe probe-health incidents incident-transitions alert-configuration alert-deliveries alert-delivery probe-definitions probe-definition path-runs path-run path-dependency route-plan local-capabilities local-resource local-probe-definition\nJSON on stdin: connection-detail connection-save instance-lifecycle-preview creation-correction-preview creation-evidence creation-pair-preview creation-preview creation-confirm node-metadata-save service-save access-save access-revoke agent-update register preview submit enqueue inspect diagnosis frp-registration probe-health-set probe-health-evaluate incident-reconcile alert-test alert-resolve path-submit path-preview path-submit-prepared path-rank route-plan-prepare route-plan-submit local-operation local-operation-selected\nActive local measurement: local-probe - use -id before action\nCancel requested central measurement/run: cancel-measurement, path-cancel or route-plan-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
 		f.PrintDefaults()
 	}
 	if err := f.Parse(args); err != nil {
@@ -412,7 +420,7 @@ func runOpsRequest(ctx context.Context, socket, action, method, path string, bod
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	mutating := method == http.MethodPost && action != "preview" && action != "creation-preview" && action != "creation-pair-preview" && action != "creation-correction-preview" && action != "creation-evidence" && action != "local-probe" && action != "diagnosis" && action != "frp-registration" && action != "probe-health-set" && action != "path-rank" && action != "path-preview"
+	mutating := method == http.MethodPost && action != "preview" && action != "creation-preview" && action != "creation-pair-preview" && action != "creation-correction-preview" && action != "creation-evidence" && action != "connection-detail" && action != "instance-lifecycle-preview" && action != "local-probe" && action != "diagnosis" && action != "frp-registration" && action != "probe-health-set" && action != "path-rank" && action != "path-preview"
 	resp, err := client.Do(req)
 	if err != nil {
 		return newOpsFailure("ops.transport", err, 0, "", mutating, "")

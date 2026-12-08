@@ -309,3 +309,18 @@ CREATE INDEX IF NOT EXISTS creation_workflow_owner_pending ON creation_workflow_
 -- Pair-task browse only; durable reviewed intent is still the source.
 CREATE INDEX IF NOT EXISTS creation_workflow_pair_selection ON creation_workflow_plans(workflow_id,revision)
  WHERE selection ? 'pair';
+
+
+-- Logical operator-selected connection membership for existing/standalone
+-- resources. Workflow-created connections are projected from their own
+-- retained review; no copied native spec, receipt, grant or effect.
+CREATE TABLE IF NOT EXISTS connection_revisions (
+ id text NOT NULL,
+ revision bigint NOT NULL CHECK(revision>0),
+ writer_generation text NOT NULL,
+ document jsonb NOT NULL,
+ change_sha256 text NOT NULL,
+ actor text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY(id,revision)
+);

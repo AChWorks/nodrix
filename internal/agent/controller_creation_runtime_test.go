@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/localapi"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -588,7 +589,198 @@ func testOwnerCreationRuntimeMTLS(t *testing.T, ctx context.Context, s *controll
 		t.Fatal("pair list ignored node selection")
 	}
 	stopDriver()
+
+	// Independently created FRP, no pair-creation workflow. Use a
+	// lifecycle-aware synthetic adapter without disturbing the existing
+	// STL/Backhaul instances. All management traffic remains real.
+	life := &lifecycleFixture{states: map[string]engine.InstanceObservation{}, calls: map[string]int{}}
+	a.registry["frp"] = life
+	a.reopen(t, ctx)
+	standalone := frpServerResource("catalog-standalone", "127.0.0.1:19700", "127.0.0.2")
+	other := frpServerResource("catalog-unrelated", "127.0.0.1:19701", "127.0.0.2")
+	create := func(id string, r protocol.Resource) protocol.Command {
+		t.Helper()
+		var c protocol.Command
+		request("POST", "/v1/operations/preview", protocol.Command{ID: id, Node: a.id, Action: "ensure", Resource: r}, 200, &c)
+		request("POST", "/v1/operations/submit", c, 202, nil)
+		must(a.sync.cycle(ctx))
+		j, e := active.Job(ctx, c.ID)
+		must(e)
+		if j.State != "verified" {
+			t.Fatal("independent creation", j.State)
+		}
+		return c
+	}
+	initial := create("catalog-create-standalone", standalone)
+	_ = create("catalog-create-unrelated", other)
+	originalSelection := dep(initial)
+	// An explicit ID collision is not mistaken for the workflow
+	// of the same name. A one-member group does not invent a peer.
+	group := controller.ConnectionChange{ID: "owner-direct", CatalogEdit: controller.CatalogEdit{WriterGeneration: initial.WriterGeneration}, ConnectionDocument: controller.ConnectionDocument{Name: "Standalone FRP", Members: []controller.InspectSelection{originalSelection}}}
+	sharedGroup := controller.ConnectionChange{ID: "owner-existing-shared", CatalogEdit: group.CatalogEdit, ConnectionDocument: controller.ConnectionDocument{Name: "Shared existing group", Members: []controller.InspectSelection{originalSelection, dep(linkCommands[1])}}}
+	save := func(change controller.ConnectionChange) controller.ConnectionRecord {
+		t.Helper()
+		var out controller.ConnectionRecord
+		request("POST", "/v1/connections/save", change, 200, &out)
+		return out
+	}
+	first := save(group)
+	if first.Revision != 1 || !reflect.DeepEqual(first, save(group)) || first.Members[0] != originalSelection {
+		t.Fatal("group exact replay")
+	}
+	save(sharedGroup)
+	badEdit := group
+	badEdit.Name = "stale"
+	request("POST", "/v1/connections/save", badEdit, 409, nil)
+	badEdit = group
+	badEdit.ID = "foreign-group"
+	badEdit.Members = []controller.InspectSelection{dep(linkCommands[0])}
+	request("POST", "/v1/connections/save", badEdit, 409, nil)
+	// No effect or grouping inferred from the catalog itself.
+	if life.calls["ensure:"+standalone.Key()] != 1 || life.calls["ensure:"+other.Key()] != 1 {
+		t.Fatal("catalog changed native instance")
+	}
+
+	type connectionDetail struct {
+		controller.ConnectionSummary
+		Group           *controller.ConnectionRecord `json:"group"`
+		CurrentRevision int64                        `json:"current_revision"`
+		Evidence        struct {
+			Members []memberEvidence `json:"members"`
+		} `json:"evidence"`
+	}
+	detail := func(kind, id string, revision int64) connectionDetail {
+		t.Helper()
+		var out connectionDetail
+		request("POST", "/v1/connections/detail", controller.ConnectionSelection{Kind: kind, ID: id, Revision: revision}, 200, &out)
+		return out
+	}
+	d := detail("group", group.ID, 0)
+	if d.Group == nil || len(d.Nodes) != 1 || d.Nodes[0] != a.id || d.Members != 1 || d.Evidence.Members[0].RecordState != "retained_match" {
+		t.Fatal("standalone catalog detail", d)
+	}
+	wf := detail("workflow", "owner-composed", 0)
+	if wf.Group != nil || wf.Progress == nil || wf.Progress.State != "complete" || len(wf.Evidence.Members) != 4 || wf.Evidence.Members[0].RuntimeState != "local_ready" {
+		t.Fatal("unified workflow native detail")
+	}
+	// Filter before paging, including same-ID distinct kinds.
+	cursor = ""
+	var unified []string
+	for {
+		var page controller.BrowsePage[controller.ConnectionSummary]
+		path := "/v1/connections?limit=1&node=" + a.id + "&q=owner-"
+		if cursor != "" {
+			path += "&cursor=" + url.QueryEscape(cursor)
+		}
+		request("GET", path, nil, 200, &page)
+		for _, item := range page.Items {
+			unified = append(unified, item.ID+":"+item.Kind)
+		}
+		if page.NextCursor == "" {
+			break
+		}
+		cursor = page.NextCursor
+	}
+	if !reflect.DeepEqual(unified, []string{"owner-blocked:workflow", "owner-composed:workflow", "owner-correctable:workflow", "owner-direct:group", "owner-direct:workflow", "owner-existing-shared:group", "owner-shared:workflow"}) {
+		t.Fatal("unified pagination", unified)
+	}
+	var noGroups controller.BrowsePage[controller.ConnectionSummary]
+	request("GET", "/v1/connections?node=unrelated-node", nil, 200, &noGroups)
+	if len(noGroups.Items) != 0 {
+		t.Fatal("unified node filter")
+	}
+	rec = httptest.NewRecorder()
+	active.LocalWithOwnerCreation(5*time.Second, owner).ServeHTTP(rec, httptest.NewRequest("GET", "/v1/connections", nil))
+	if rec.Code != 403 {
+		t.Fatal("unverified catalog peer admitted", rec.Code)
+	}
+
+	// Use the exact current group member for a native inspection, then
+	// shared lifecycle preview and ordinary submit. Neither membership
+	// nor a list badge is an execution or current native-state proof.
+	lifecycle := func(action string, sel controller.InspectSelection) protocol.Command {
+		t.Helper()
+		inspection := sel
+		inspection.ID = "catalog-" + action + "-inspect"
+		inspection.Lifecycle = true
+		request("POST", "/v1/resources/inspect", inspection, 202, nil)
+		must(a.sync.cycle(ctx))
+		var c protocol.Command
+		v := controller.InstanceLifecyclePreview{InspectionID: inspection.ID, OperationID: "catalog-" + action, Action: action}
+		request("POST", "/v1/instance-lifecycle/preview", v, 200, &c)
+		noJob(c.ID)
+		request("POST", "/v1/operations/submit", c, 202, nil)
+		request("POST", "/v1/operations/submit", c, 202, nil)
+		must(a.sync.cycle(ctx))
+		j, e := active.Job(ctx, c.ID)
+		must(e)
+		if j.State != "verified" {
+			t.Fatal("native lifecycle not verified", action, j.State, j.Receipt)
+		}
+		return c
+	}
+	stop := lifecycle("stop", d.Evidence.Members[0].Current.Selection)
+	d = detail("group", group.ID, 0)
+	if d.Group.Revision != 1 || d.Group.Members[0] != originalSelection || d.Evidence.Members[0].RecordState != "selection_changed" || d.Evidence.Members[0].Current.Selection.OperationID != stop.ID || d.Evidence.Members[0].RuntimeReason != "intentionally_stopped" || !d.Evidence.Members[0].Current.Present {
+		t.Fatal("stop rebound logical group", d)
+	}
+	if detail("group", sharedGroup.ID, 0).Evidence.Members[0].Current.DesiredLifecycle != "stopped" {
+		t.Fatal("shared current selection not visible")
+	}
+	start := lifecycle("start", d.Evidence.Members[0].Current.Selection)
+	detach := lifecycle("detach", dep(start))
+	d = detail("group", group.ID, 0)
+	if d.Evidence.Members[0].Current.Present || d.Evidence.Members[0].RuntimeReason != "detached" || d.Evidence.Members[0].Current.NativeLifecycle != "active" || d.Evidence.Members[0].Current.Selection.OperationID != detach.ID {
+		t.Fatal("detach removed native configuration or lost association", d)
+	}
+	adopt := lifecycle("adopt", d.Evidence.Members[0].Current.Selection)
+	d = detail("group", group.ID, 0)
+	if d.Evidence.Members[0].Current.Selection.OperationID != adopt.ID || !d.Evidence.Members[0].Current.Present || d.Group.Members[0] != originalSelection {
+		t.Fatal("adopt silently rebound historical selection")
+	}
+	// Metadata update may retain a stale exact historical selection.
+	group.ExpectedRevision = 1
+	group.Name = "Renamed standalone"
+	second := save(group)
+	if second.Revision != 2 || second.Members[0] != originalSelection {
+		t.Fatal("metadata edit rebound member")
+	}
+	// An explicit rebind is distinct, and existing Service bindings
+	// accept the same current selection with no new service authority.
+	group.ExpectedRevision = 2
+	group.Members = []controller.InspectSelection{d.Evidence.Members[0].Current.Selection}
+	third := save(group)
+	if third.Revision != 3 || detail("group", group.ID, 0).Evidence.Members[0].RecordState != "retained_match" || detail("group", group.ID, 1).Group.Members[0] != originalSelection {
+		t.Fatal("group revision history lost")
+	}
+	var bound controller.ServiceRecord
+	request("POST", "/v1/services/save", controller.ServiceChange{ID: "catalog-standalone-service", CatalogEdit: group.CatalogEdit, Name: "Independent Service", Endpoints: []controller.ServiceEndpoint{{ID: "entry", Address: "example.test", Protocol: "tcp", Port: 443}}, Bindings: []controller.ServiceBindingSelection{{Selection: third.Members[0], Endpoints: []string{"entry"}}}, PathRunIDs: []string{}}, 409, nil)
+	// Service and group revision domains are independent.
+	request("POST", "/v1/services/save", controller.ServiceChange{ID: "catalog-standalone-service", CatalogEdit: controller.CatalogEdit{WriterGeneration: initial.WriterGeneration}, Name: "Independent Service", Endpoints: []controller.ServiceEndpoint{{ID: "entry", Address: "example.test", Protocol: "tcp", Port: 443}}, Bindings: []controller.ServiceBindingSelection{{Selection: third.Members[0], Endpoints: []string{"entry"}}}, PathRunIDs: []string{}}, 200, &bound)
+	if bound.Revision != 1 || bound.Bindings[0].Selection != third.Members[0] {
+		t.Fatal("service exact binding")
+	}
+	group.ExpectedRevision = 3
+	group.Retired = true
+	retired := save(group)
+	if retired.Revision != 4 || !retired.Retired || !detail("group", group.ID, 0).Evidence.Members[0].Current.Present || detail("group", sharedGroup.ID, 0).Group.Revision != 1 {
+		t.Fatal("logical retirement cascaded")
+	}
+	if life.calls["stop:"+standalone.Key()] != 1 || life.calls["start:"+standalone.Key()] != 1 || life.calls["ensure:"+standalone.Key()] != 1 || life.calls["remove:"+standalone.Key()] != 0 || life.calls["stop:"+other.Key()] != 0 || life.calls["start:"+other.Key()] != 0 {
+		t.Fatal("duplicate or unrelated native lifecycle effects")
+	}
+	// A fresh Controller Store reads exact durable references. No native
+	// effects are performed on reopen, and historical revisions survive.
+	reopenCatalog, e := controller.Open(ctx, os.Getenv("NODRIX_TEST_PG_DSN"), "epoch-a")
+	must(e)
+	defer reopenCatalog.Close()
 	stopOwner()
+	client, stopOwner = openOwner(reopenCatalog)
+	if d = detail("group", group.ID, 0); d.Group == nil || d.Group.Revision != 4 || !d.Group.Retired || d.Evidence.Members[0].RecordState != "retained_match" {
+		t.Fatal("catalog reopen lost state")
+	}
+	stopOwner()
+	t.Log("CONNECTION_CATALOG_LIFECYCLE_PG_MTLS_PASS explicit standalone/shared groups, unified paginated workflow list, exact replay/revisions, stop/start/detach/adopt, no cascade, Service and Controller reopen")
 	t.Log("OWNER_CREATION_PAIR_PG_MTLS_PASS native typed direct/composed/reused preview, exact dependency binding, stable selected pair across correction, separate service binding, changed record detection and paginated list")
 	t.Log("OWNER_CREATION_RUNTIME_PG_MTLS_PASS actual Unix owner review/confirm/status, direct/reused/composed, independent automatic stages, Controller reopen, current authority, uncertain reconciliation, exact replay, stale dependency correction, unproven origin refusal")
 }
