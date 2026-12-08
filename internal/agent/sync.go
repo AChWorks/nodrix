@@ -34,10 +34,13 @@ type SyncConfig struct {
 	PathRunner                                  engine.PathRunner
 }
 type Syncer struct {
-	j                *Journal
-	c                SyncConfig
-	client           *http.Client
-	alternateClients []*http.Client
+	peerProtectedHandoff bool
+	handoffPending       bool
+	handoffReady         chan int
+	j                    *Journal
+	c                    SyncConfig
+	client               *http.Client
+	alternateClients     []*http.Client
 	// Only the management cycle writes preferredRoute. Concurrent optional
 	// requests snapshot the authenticated route and never select a route.
 	preferredRoute int
@@ -114,7 +117,7 @@ func NewSyncer(j *Journal, c SyncConfig) (*Syncer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Syncer{j: j, c: c, client: managementClient(tr, c.RequestTimeout), alternateClients: alternates, telemetryReady: make(chan struct{}), catalogReady: make(chan probeCatalogTicket, 1), updateReady: make(chan agentUpdateTicket)}, nil
+	return &Syncer{j: j, c: c, handoffReady: make(chan int), client: managementClient(tr, c.RequestTimeout), alternateClients: alternates, telemetryReady: make(chan struct{}), catalogReady: make(chan probeCatalogTicket, 1), updateReady: make(chan agentUpdateTicket)}, nil
 }
 
 type httpStatus int
@@ -262,6 +265,7 @@ func (s *Syncer) session(ctx context.Context) error {
 		return e
 	}
 
+	s.peerProtectedHandoff = v.ProtectedHandoff
 	s.peerAgentRuntime = v.AgentRuntime
 	s.peerAgentUpdate = v.AgentUpdate
 	s.peerAgentUpdateResolution = v.AgentUpdate && v.AgentUpdateResolution
@@ -346,6 +350,7 @@ func (s *Syncer) flush(ctx context.Context) error {
 }
 func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 	s.catalogTicket = probeCatalogTicket{}
+	s.handoffPending = false
 	if e := s.session(ctx); e != nil {
 		return e
 	}
@@ -364,6 +369,7 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 		Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch, WriterGeneration: s.j.writerGeneration,
 		ConfiguredAdapters: s.j.adapters.Configured(), ProbeControl: s.peerProbeControl && s.j.SupportsProbeControl(),
 	}
+	report.ProtectedHandoff = s.peerProtectedHandoff && s.j.handoffProvider() != nil
 	report.Runtime = s.runtimeReport(ctx)
 	report.AgentUpdate = s.peerAgentUpdate && s.c.HandleUpdate != nil && report.Runtime != nil
 	report.AgentUpdateResolution = s.peerAgentUpdateResolution && s.c.HandleUpdate != nil && report.Runtime == nil
@@ -391,6 +397,7 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 	if p.Version != protocol.Version || p.Epoch != s.j.epoch || p.WriterGeneration != s.j.writerGeneration {
 		return diagnostic.Known("controller.poll.verify_identity", "identity_mismatch", errors.New("controller poll identity mismatch"))
 	}
+	s.handoffPending = report.ProtectedHandoff && p.ProtectedHandoffPending
 	s.telemetryCapabilities.Store(&telemetryPeerCapabilities{p.TelemetryKinds, p.TelemetryFeatures})
 	if report.ProbeCatalog && p.ProbeCatalogSequence > 0 {
 		s.catalogTicket = probeCatalogTicket{sequence: p.ProbeCatalogSequence, digest: p.ProbeCatalogDigest, supportsFRP: supportsFRP}
@@ -515,6 +522,12 @@ func (s *Syncer) scheduledCycle(ctx context.Context) error {
 		return err
 	}
 	s.telemetryAllowed.Store(true)
+	if s.handoffPending {
+		select {
+		case s.handoffReady <- int(s.activeRoute.Load()):
+		default:
+		}
+	}
 	if s.catalogTicket.sequence > 0 {
 		// Coalesce opportunities; management must never wait for publication.
 		select {
@@ -537,6 +550,12 @@ func (s *Syncer) Run(ctx context.Context) {
 	defer s.stopMeasurements()
 	defer s.closeManagementClients()
 	defer s.telemetryAllowed.Store(false)
+	if s.j.handoffProvider() != nil {
+		handoffCtx, stopHandoff := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() { defer close(done); s.runHandoffs(handoffCtx) }()
+		defer func() { stopHandoff(); <-done }()
+	}
 	catalogCtx, stopCatalog := context.WithCancel(ctx)
 	catalogDone := make(chan struct{})
 	go func() { defer close(catalogDone); s.runProbeCatalog(catalogCtx) }()

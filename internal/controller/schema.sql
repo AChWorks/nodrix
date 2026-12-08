@@ -364,3 +364,27 @@ CREATE TABLE IF NOT EXISTS connection_revisions (
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  PRIMARY KEY(id,revision)
 );
+
+-- Recipient-bound protected file delivery. These are coordination
+-- receipts, never native effects or credential plaintext. The public
+-- key is advertised only by the authenticated enrolled Agent.
+ALTER TABLE nodes ADD COLUMN IF NOT EXISTS handoff_public_key bytea;
+ALTER TABLE nodes ADD COLUMN IF NOT EXISTS handoff_key_writer text;
+CREATE TABLE IF NOT EXISTS protected_handoffs (
+ id text PRIMARY KEY,
+ sender text NOT NULL REFERENCES nodes(id),
+ recipient text NOT NULL REFERENCES nodes(id),
+ writer_generation text NOT NULL,
+ intent jsonb NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ recipient_key_sha256 text,
+ ciphertext bytea,
+ envelope_sha256 text,
+ published_at timestamptz,
+ received_at timestamptz,
+ canceled_at timestamptz,
+ CHECK(sender<>recipient)
+);
+ALTER TABLE protected_handoffs ADD COLUMN IF NOT EXISTS canceled_at timestamptz;
+CREATE INDEX IF NOT EXISTS protected_handoffs_sender_pending ON protected_handoffs(sender,id) WHERE published_at IS NULL;
+CREATE INDEX IF NOT EXISTS protected_handoffs_recipient_pending ON protected_handoffs(recipient,id) WHERE received_at IS NULL;

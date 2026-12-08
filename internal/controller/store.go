@@ -239,7 +239,7 @@ func (s *Store) Join(ctx context.Context, cert string, j protocol.Join) (protoco
 	if tag.RowsAffected() != 1 {
 		return protocol.JoinResult{}, diagnostic.Known("join.admit", "denied", ErrDenied)
 	}
-	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true, NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true, TypedRouteAttachment: true, ResourceFeatures: protocol.ResourceFeatures(), AgentRuntime: true, AgentUpdate: true, AgentUpdateResolution: true}, nil
+	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true, NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true, TypedRouteAttachment: true, ResourceFeatures: protocol.ResourceFeatures(), AgentRuntime: true, AgentUpdate: true, AgentUpdateResolution: true, ProtectedHandoff: true}, nil
 }
 func (s *Store) Authenticate(ctx context.Context, cert string) (string, error) {
 	var node string
@@ -600,6 +600,16 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return result, diagnostic.Wrap("poll.commit", err)
+	}
+	// Advertise only a lightweight opportunity; no idle payload poll,
+	// key generation or optional file IO in ordinary management. Failure
+	// of this advisory read must not invalidate already committed Jobs.
+	if report.ProtectedHandoff {
+		e = s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM protected_handoffs WHERE writer_generation=$1 AND sender=$2 AND published_at IS NULL AND canceled_at IS NULL)
+         OR EXISTS(SELECT 1 FROM protected_handoffs WHERE writer_generation=$1 AND recipient=$2 AND received_at IS NULL AND canceled_at IS NULL)`, s.writerGeneration, node).Scan(&result.ProtectedHandoffPending)
+		if e != nil {
+			result.ProtectedHandoffPending = false
+		}
 	}
 	result.SourceAnchor = protocol.SourceAnchor(s.sourceClock.stamp(pollClockScope(node, s.epoch)...))
 	return result, nil

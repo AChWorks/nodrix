@@ -311,6 +311,7 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 	t.Run("remote_update", func(t *testing.T) {
 		testRemoteUpdatePostgresTLS(t, ctx, s, server.URL, pool, issue(t, 121, x509.ExtKeyUsageClientAuth), issue(t, 122, x509.ExtKeyUsageClientAuth))
 	})
+	t.Run("protected_handoff", func(t *testing.T) { testProtectedHandoffPG(t, ctx, s, server.URL, pool, issue) })
 	t.Run("multi_node_fault_matrix", func(t *testing.T) {
 		testMultiNodeFaultMatrix(t, ctx, s, server.URL, pool, now, issue, serverCert, caDER)
 	})

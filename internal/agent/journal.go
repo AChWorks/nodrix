@@ -38,6 +38,8 @@ type held struct {
 	refs int
 }
 type Journal struct {
+	path             string
+	handoffMu        sync.Mutex
 	db               *sql.DB
 	lock             *os.File
 	node, epoch      string
@@ -72,7 +74,7 @@ func Open(ctx context.Context, path, node, epoch string, adapters engine.Registr
 	if e != nil {
 		return nil, e
 	}
-	j := &Journal{db: db, lock: lock, node: node, epoch: epoch, adapters: adapters, locks: map[string]*held{}}
+	j := &Journal{path: path, db: db, lock: lock, node: node, epoch: epoch, adapters: adapters, locks: map[string]*held{}}
 	if e = j.init(ctx); e != nil {
 		j.Close()
 		return nil, e

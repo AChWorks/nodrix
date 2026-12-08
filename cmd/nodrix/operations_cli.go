@@ -269,6 +269,22 @@ func (o opsOptions) request(action string) (string, string, error) {
 			}
 			return get("/v1/nodes/" + node + "/telemetry/" + action)
 		}
+	case "handoff-prepare":
+		return http.MethodPost, "/v1/protected-handoffs", nil
+	case "handoff-status":
+		if required(o.id) {
+			return get("/v1/protected-handoffs/" + url.PathEscape(o.id))
+		}
+	case "handoff-cancel":
+		if required(o.id) {
+			return http.MethodPost, "/v1/protected-handoffs/" + url.PathEscape(o.id) + "/cancel", nil
+		}
+	case "handoff-source":
+		return http.MethodPost, "/v1/protected-handoffs/source", nil
+	case "handoff-local-status":
+		if required(o.id) {
+			return get("/v1/protected-handoffs/local/" + url.PathEscape(o.id))
+		}
 	case "agent-update":
 		return http.MethodPost, "/v1/agent-updates", nil
 	case "agent-update-status":
@@ -357,7 +373,7 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.Usage = func() {
 		f.SetOutput(stderr)
 		defer f.SetOutput(io.Discard)
-		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: connections creation-pairs creation-status access-list access-client agent-update-status overview nodes node services service resources jobs job authority streams history capacity capabilities probes probe probe-health incidents incident-transitions alert-configuration alert-deliveries alert-delivery probe-definitions probe-definition path-runs path-run path-dependency route-plan local-capabilities local-resource local-probe-definition\nJSON on stdin: connection-detail connection-save instance-lifecycle-preview creation-correction-preview creation-evidence creation-pair-preview creation-preview creation-confirm node-metadata-save service-save access-save access-revoke agent-update register preview submit enqueue inspect diagnosis frp-registration probe-health-set probe-health-evaluate incident-reconcile alert-test alert-resolve path-submit path-preview path-submit-prepared path-rank route-plan-prepare route-plan-submit local-operation local-operation-selected\nActive local measurement: local-probe - use -id before action\nCancel requested central measurement/run: cancel-measurement, path-cancel or route-plan-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
+		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: handoff-status handoff-local-status connections creation-pairs creation-status access-list access-client agent-update-status overview nodes node services service resources jobs job authority streams history capacity capabilities probes probe probe-health incidents incident-transitions alert-configuration alert-deliveries alert-delivery probe-definitions probe-definition path-runs path-run path-dependency route-plan local-capabilities local-resource local-probe-definition\nJSON on stdin: handoff-prepare handoff-source connection-detail connection-save instance-lifecycle-preview creation-correction-preview creation-evidence creation-pair-preview creation-preview creation-confirm node-metadata-save service-save access-save access-revoke agent-update register preview submit enqueue inspect diagnosis frp-registration probe-health-set probe-health-evaluate incident-reconcile alert-test alert-resolve path-submit path-preview path-submit-prepared path-rank route-plan-prepare route-plan-submit local-operation local-operation-selected\nActive local measurement: local-probe - use -id before action\nCancel requested central transfer/measurement/run: handoff-cancel cancel-measurement, path-cancel or route-plan-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
 		f.PrintDefaults()
 	}
 	if err := f.Parse(args); err != nil {

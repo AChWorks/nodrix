@@ -675,6 +675,7 @@ type Join struct {
 	Secret           string `json:"secret"`
 }
 type JoinResult struct {
+	ProtectedHandoff      bool     `json:"protected_handoff,omitempty"`
 	WriterGeneration      string   `json:"writer_generation,omitempty"`
 	Version               int      `json:"version"`
 	Node                  string   `json:"node"`
@@ -700,6 +701,7 @@ type JoinResult struct {
 // installed-version qualification, authorization or a compatibility promise.
 // An empty array is valid for a management-only node.
 type PollRequest struct {
+	ProtectedHandoff     bool                `json:"protected_handoff,omitempty"`
 	WriterGeneration     string              `json:"writer_generation,omitempty"`
 	Version              int                 `json:"version"`
 	Node                 string              `json:"node"`
@@ -763,18 +765,19 @@ type NodeInventory struct {
 }
 
 type PollResult struct {
-	WriterGeneration       string                  `json:"writer_generation,omitempty"`
-	Version                int                     `json:"version"`
-	Epoch                  string                  `json:"epoch"`
-	AgentUpdate            *AgentUpdateRequest     `json:"agent_update,omitempty"`
-	Commands               []Command               `json:"commands"`
-	CancelMeasurements     []string                `json:"cancel_measurements,omitempty"`
-	CancelRouteTransitions []string                `json:"cancel_route_transitions,omitempty"`
-	PathDispatch           map[string]PathDispatch `json:"path_dispatch,omitempty"`
-	ProbeCatalogSequence   int64                   `json:"probe_catalog_sequence,omitempty"`
-	ProbeCatalogDigest     string                  `json:"probe_catalog_digest,omitempty"`
-	TelemetryKinds         []string                `json:"telemetry_kinds,omitempty"`
-	TelemetryFeatures      []string                `json:"telemetry_features,omitempty"`
+	ProtectedHandoffPending bool                    `json:"protected_handoff_pending,omitempty"`
+	WriterGeneration        string                  `json:"writer_generation,omitempty"`
+	Version                 int                     `json:"version"`
+	Epoch                   string                  `json:"epoch"`
+	AgentUpdate             *AgentUpdateRequest     `json:"agent_update,omitempty"`
+	Commands                []Command               `json:"commands"`
+	CancelMeasurements      []string                `json:"cancel_measurements,omitempty"`
+	CancelRouteTransitions  []string                `json:"cancel_route_transitions,omitempty"`
+	PathDispatch            map[string]PathDispatch `json:"path_dispatch,omitempty"`
+	ProbeCatalogSequence    int64                   `json:"probe_catalog_sequence,omitempty"`
+	ProbeCatalogDigest      string                  `json:"probe_catalog_digest,omitempty"`
+	TelemetryKinds          []string                `json:"telemetry_kinds,omitempty"`
+	TelemetryFeatures       []string                `json:"telemetry_features,omitempty"`
 	// Optional advisory causal anchor from this authenticated Controller.
 	// It is neither a credential nor a prerequisite for telemetry.
 	SourceAnchor SourceAnchor `json:"source_anchor,omitempty"`

@@ -1,0 +1,507 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdh"
+	"crypto/hpke"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/engine"
+	"github.com/AChWorks/nodrix/internal/localapi"
+	"github.com/AChWorks/nodrix/internal/privatefs"
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+// Native preview is the only parser of protected provider bytes. The
+// transport never regenerates, imports or interprets credential fields.
+type handoffProvider interface {
+	ValidateProtectedHandoff(context.Context, string, string, []byte) error
+}
+
+func (j *Journal) handoffProvider() handoffProvider {
+	a, _ := j.adapters["stl"].(handoffProvider)
+	return a
+}
+
+type HandoffSourceSelection struct {
+	protocol.HandoffSelection
+	Path string `json:"path"`
+}
+type localHandoffSource struct {
+	HandoffSourceSelection
+	Epoch            string
+	WriterGeneration string
+	Digest           string
+}
+type localHandoffReceipt struct {
+	Receipt protocol.HandoffReceipt
+	Digest  string // local original-file integrity, never sent centrally
+}
+type LocalHandoffStatus struct {
+	Selection protocol.HandoffSelection `json:"selection"`
+	State     string                    `json:"state"`
+	Path      string                    `json:"path"`
+	Receipt   *protocol.HandoffReceipt  `json:"receipt,omitempty"`
+}
+
+func (j *Journal) handoffDir() string { return j.path + ".handoffs" }
+func handoffPrivateDir(path string) error {
+	if err := os.Mkdir(path, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	if err := privatefs.TrustedDirectory(path, uint32(os.Geteuid())); err != nil {
+		return err
+	}
+	st, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if st.Mode().Perm()&0077 != 0 {
+		return errors.New("protected handoff directory must be private")
+	}
+	parent, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	return parent.Sync()
+}
+func readHandoffPrivate(path string) ([]byte, error) {
+	// Journal-derived directories are owned/private. Open exact files
+	// without following a final symlink, including the local key.
+	if err := privatefs.TrustedDirectory(filepath.Dir(path), uint32(os.Geteuid())); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	owner, ok := st.Sys().(*syscall.Stat_t)
+	if !ok || owner.Uid != uint32(os.Geteuid()) || !st.Mode().IsRegular() || st.Mode().Perm()&0077 != 0 {
+		return nil, errors.New("invalid private handoff file")
+	}
+	return io.ReadAll(f)
+}
+func (j *Journal) handoffDirectories() error {
+	if j.path == "" || !filepath.IsAbs(j.path) {
+		return errors.New("owned journal path unavailable")
+	}
+	if err := handoffPrivateDir(j.handoffDir()); err != nil {
+		return err
+	}
+	for _, name := range []string{"sources", "received"} {
+		if err := handoffPrivateDir(filepath.Join(j.handoffDir(), name)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func handoffWriteJSON(root *os.Root, name string, value any) error {
+	return privatefs.WriteFile(root, name, 0600, func(w io.Writer) error { return json.NewEncoder(w).Encode(value) })
+}
+func handoffReadJSON(path string, out any) error {
+	raw, err := readHandoffPrivate(path)
+	if err != nil {
+		return err
+	}
+	defer clear(raw)
+	if localapi.DecodeDocument(bytes.NewReader(raw), out, true) != nil {
+		return errors.New("invalid retained private handoff metadata")
+	}
+	return nil
+}
+func (j *Journal) handoffKey(ctx context.Context) (*ecdh.PrivateKey, error) {
+	j.handoffMu.Lock()
+	defer j.handoffMu.Unlock()
+	if err := j.handoffDirectories(); err != nil {
+		return nil, err
+	}
+	dir := filepath.Join(j.handoffDir(), "key")
+	path := filepath.Join(dir, "x25519")
+	raw, err := readHandoffPrivate(path)
+	if err == nil {
+		defer clear(raw)
+		return ecdh.X25519().NewPrivateKey(raw)
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	// No replacement if an existing private key directory is incomplete.
+	// A lost key is not silently regenerated under an existing identity.
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	_, err = privatefs.Publish(ctx, dir, "handoff.key", ".key-", func(root *os.Root, _ string) error {
+		secret := key.Bytes()
+		defer clear(secret)
+		return privatefs.WriteFile(root, "x25519", 0600, func(w io.Writer) error { _, err := w.Write(secret); return err })
+	})
+	if err != nil {
+		return nil, err
+	}
+	return key, nil
+}
+func (j *Journal) sourceDir(id string) string   { return filepath.Join(j.handoffDir(), "sources", id) }
+func (j *Journal) receivedDir(id string) string { return filepath.Join(j.handoffDir(), "received", id) }
+func (j *Journal) readHandoffSource(id string) (out localHandoffSource, err error) {
+	if !protocol.ValidID(id) {
+		return out, errors.New("invalid transfer identity")
+	}
+	err = handoffReadJSON(filepath.Join(j.sourceDir(id), "selection.json"), &out)
+	if err == nil && (out.ID != id || out.HandoffSelection.Validate() != nil || out.Sender != j.node || out.Epoch != j.epoch || !protocol.ValidWriterGeneration(out.WriterGeneration) || !protocol.ValidDigest(out.Digest) || !filepath.IsAbs(out.Path)) {
+		return localHandoffSource{}, errors.New("retained source selection differs")
+	}
+	return
+}
+
+// The local operator selects an existing original native file once.
+// Persist only its exact local reference and digest, not a duplicate
+// plaintext. Re-read/validate the same bytes before sealing; changing
+// the file cannot silently substitute a different handoff.
+func (j *Journal) StageHandoffSource(ctx context.Context, v HandoffSourceSelection) (LocalHandoffStatus, error) {
+	if v.HandoffSelection.Validate() != nil || v.Sender != j.node || !filepath.IsAbs(v.Path) {
+		return LocalHandoffStatus{}, errors.New("select exact sender and original private handoff")
+	}
+	p := j.handoffProvider()
+	if p == nil {
+		return LocalHandoffStatus{}, errors.New("native protected preview provider unavailable")
+	}
+	data, err := engine.ReadOriginalHandoff(v.Path)
+	if err != nil {
+		return LocalHandoffStatus{}, err
+	}
+	defer clear(data)
+	if err = p.ValidateProtectedHandoff(ctx, v.Mode, v.LinkID, data); err != nil {
+		return LocalHandoffStatus{}, err
+	}
+	record := localHandoffSource{HandoffSourceSelection: v, Epoch: j.epoch, WriterGeneration: j.writerGeneration, Digest: protocol.Digest(data)}
+	j.handoffMu.Lock()
+	defer j.handoffMu.Unlock()
+	if err = j.handoffDirectories(); err != nil {
+		return LocalHandoffStatus{}, err
+	}
+	old, err := j.readHandoffSource(v.ID)
+	if err == nil {
+		if old != record {
+			return LocalHandoffStatus{}, errors.New("transfer source already bound to another original selection")
+		}
+		parent, err := os.Open(filepath.Dir(j.sourceDir(v.ID)))
+		if err != nil {
+			return LocalHandoffStatus{}, err
+		}
+		err = parent.Sync()
+		parent.Close()
+		if err != nil {
+			return LocalHandoffStatus{}, err
+		}
+	} else if errors.Is(err, os.ErrNotExist) {
+		_, err = privatefs.Publish(ctx, j.sourceDir(v.ID), "handoff.source", ".source-", func(root *os.Root, _ string) error {
+			return handoffWriteJSON(root, "selection.json", record)
+		})
+		if err != nil {
+			return LocalHandoffStatus{}, err
+		}
+	} else {
+		return LocalHandoffStatus{}, err
+	}
+	return LocalHandoffStatus{Selection: v.HandoffSelection, State: "source_selected", Path: v.Path}, nil
+}
+func (j *Journal) sealHandoff(ctx context.Context, t protocol.HandoffTask) (protocol.HandoffEnvelope, error) {
+	var out protocol.HandoffEnvelope
+	if t.Validate() != nil || t.Intent.Sender != j.node || t.Intent.Epoch != j.epoch || t.Intent.WriterGeneration != j.writerGeneration || t.Envelope != nil {
+		return out, errors.New("invalid sender task")
+	}
+	record, err := j.readHandoffSource(t.Intent.ID)
+	if err != nil {
+		return out, err
+	}
+	if record.HandoffSelection != t.Intent.HandoffSelection || record.Epoch != t.Intent.Epoch || record.WriterGeneration != t.Intent.WriterGeneration {
+		return out, errors.New("source selection does not match authorized transfer")
+	}
+	data, err := engine.ReadOriginalHandoff(record.Path)
+	if err != nil {
+		return out, err
+	}
+	defer clear(data)
+	if protocol.Digest(data) != record.Digest {
+		return out, errors.New("selected original handoff changed; reconcile local selection")
+	}
+	p := j.handoffProvider()
+	if p == nil {
+		return out, errors.New("native protected preview provider unavailable")
+	}
+	if err = p.ValidateProtectedHandoff(ctx, record.Mode, record.LinkID, data); err != nil {
+		return out, err
+	}
+	out.Binding = protocol.HandoffBinding{Intent: t.Intent, RecipientKeySHA256: protocol.Digest(t.RecipientKey)}
+	info, err := out.Binding.Context()
+	if err != nil {
+		return out, err
+	}
+	pub, err := ecdh.X25519().NewPublicKey(t.RecipientKey)
+	if err != nil {
+		return out, err
+	}
+	key, err := hpke.NewDHKEMPublicKey(pub)
+	if err != nil {
+		return out, err
+	}
+	out.Ciphertext, err = hpke.Seal(key, hpke.HKDFSHA256(), hpke.AES256GCM(), info, data)
+	return out, err
+}
+func (j *Journal) openHandoff(ctx context.Context, t protocol.HandoffTask, key *ecdh.PrivateKey) (protocol.HandoffReceipt, error) {
+	var receipt protocol.HandoffReceipt
+	if t.Validate() != nil || t.Intent.Recipient != j.node || t.Intent.Epoch != j.epoch || t.Intent.WriterGeneration != j.writerGeneration || t.Envelope == nil || !bytes.Equal(t.RecipientKey, key.PublicKey().Bytes()) {
+		return receipt, errors.New("invalid recipient task or key")
+	}
+	e := *t.Envelope
+	receipt = protocol.HandoffReceipt{Binding: e.Binding, EnvelopeSHA256: e.Fingerprint()}
+	info, err := e.Binding.Context()
+	if err != nil {
+		return receipt, err
+	}
+	priv, err := hpke.NewDHKEMPrivateKey(key)
+	if err != nil {
+		return receipt, err
+	}
+	data, err := hpke.Open(priv, hpke.HKDFSHA256(), hpke.AES256GCM(), info, e.Ciphertext)
+	if err != nil {
+		return receipt, errors.New("sealed handoff authentication failed")
+	}
+	defer clear(data)
+	p := j.handoffProvider()
+	if p == nil {
+		return receipt, errors.New("native protected preview provider unavailable")
+	}
+	if err = p.ValidateProtectedHandoff(ctx, t.Intent.Mode, t.Intent.LinkID, data); err != nil {
+		return receipt, err
+	}
+	record := localHandoffReceipt{Receipt: receipt, Digest: protocol.Digest(data)}
+	j.handoffMu.Lock()
+	defer j.handoffMu.Unlock()
+	if err = j.handoffDirectories(); err != nil {
+		return receipt, err
+	}
+	dir := j.receivedDir(t.Intent.ID)
+	var existing localHandoffReceipt
+	err = handoffReadJSON(filepath.Join(dir, "receipt.json"), &existing)
+	if err == nil {
+		if existing != record {
+			return receipt, errors.New("retained received handoff differs")
+		}
+		original, err := readHandoffPrivate(filepath.Join(dir, "offer"))
+		if err != nil {
+			return receipt, err
+		}
+		defer clear(original)
+		if protocol.Digest(original) != record.Digest {
+			return receipt, errors.New("retained received handoff changed")
+		}
+		// Re-establish parent durability if publication ACK was lost.
+		parent, err := os.Open(filepath.Dir(dir))
+		if err != nil {
+			return receipt, err
+		}
+		defer parent.Close()
+		return receipt, parent.Sync()
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return receipt, err
+	}
+	_, err = privatefs.Publish(ctx, dir, "handoff.receive", ".receive-", func(root *os.Root, _ string) error {
+		if err := privatefs.WriteFile(root, "offer", 0600, func(w io.Writer) error { _, err := w.Write(data); return err }); err != nil {
+			return err
+		}
+		return handoffWriteJSON(root, "receipt.json", record)
+	})
+	return receipt, err
+}
+func (j *Journal) LocalHandoff(ctx context.Context, id string) (LocalHandoffStatus, error) {
+	return j.localHandoff(ctx, id, nil)
+}
+func (j *Journal) localHandoff(ctx context.Context, id string, authorize func(protocol.HandoffSelection) error) (LocalHandoffStatus, error) {
+	if !protocol.ValidID(id) {
+		return LocalHandoffStatus{}, errors.New("invalid transfer identity")
+	}
+	if err := ctx.Err(); err != nil {
+		return LocalHandoffStatus{}, err
+	}
+	var received localHandoffReceipt
+	dir := j.receivedDir(id)
+	err := handoffReadJSON(filepath.Join(dir, "receipt.json"), &received)
+	if err == nil {
+		r := received.Receipt
+		if r.Validate() != nil || r.Binding.Intent.ID != id || r.Binding.Intent.Recipient != j.node || r.Binding.Intent.Epoch != j.epoch || !protocol.ValidDigest(received.Digest) {
+			return LocalHandoffStatus{}, errors.New("invalid received handoff identity")
+		}
+		if authorize != nil {
+			if err = authorize(r.Binding.Intent.HandoffSelection); err != nil {
+				return LocalHandoffStatus{}, err
+			}
+		}
+		data, err := readHandoffPrivate(filepath.Join(dir, "offer"))
+		if err != nil {
+			return LocalHandoffStatus{}, err
+		}
+		defer clear(data)
+		state := "received"
+		if protocol.Digest(data) != received.Digest {
+			state = "received_file_changed"
+		}
+		return LocalHandoffStatus{Selection: r.Binding.Intent.HandoffSelection, State: state, Path: filepath.Join(dir, "offer"), Receipt: &r}, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return LocalHandoffStatus{}, err
+	}
+	source, err := j.readHandoffSource(id)
+	if err != nil {
+		return LocalHandoffStatus{}, err
+	}
+	if authorize != nil {
+		if err = authorize(source.HandoffSelection); err != nil {
+			return LocalHandoffStatus{}, err
+		}
+	}
+	state := "source_selected"
+	data, err := engine.ReadOriginalHandoff(source.Path)
+	if err != nil {
+		state = "source_unavailable"
+	} else {
+		if protocol.Digest(data) != source.Digest {
+			state = "source_file_changed"
+		}
+		clear(data)
+	}
+	return LocalHandoffStatus{Selection: source.HandoffSelection, State: state, Path: source.Path}, nil
+}
+func (j *Journal) registerHandoffLocal(m *http.ServeMux, policy Policy, timeout time.Duration) {
+	m.HandleFunc("POST /v1/protected-handoffs/source", func(w http.ResponseWriter, r *http.Request) {
+		var v HandoffSourceSelection
+		if localapi.Decode(r, &v) != nil || v.HandoffSelection.Validate() != nil {
+			localapi.Error(w, 400, errors.New("invalid original handoff selection"))
+			return
+		}
+		uid, ok := localapi.UID(r.Context())
+		if !ok || policy.Allows(uid, v.Resource(), "handoff-send") != nil {
+			localapi.Error(w, 403, ErrLocalDenied)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		out, err := j.StageHandoffSource(ctx, v)
+		if err != nil {
+			localapi.Error(w, 422, errors.New("protected source unavailable or selection changed; inspect original local file and provider"))
+			return
+		}
+		localapi.JSON(w, 200, out)
+	})
+	m.HandleFunc("GET /v1/protected-handoffs/local/{id}", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		uid, ok := localapi.UID(r.Context())
+		if !ok {
+			localapi.Error(w, 403, ErrLocalDenied)
+			return
+		}
+		out, err := j.localHandoff(ctx, r.PathValue("id"), func(sel protocol.HandoffSelection) error { return policy.Allows(uid, sel.Resource(), "inspect") })
+		if err != nil {
+			// Do not disclose a protected local path to an unrelated reader.
+			localapi.Error(w, 403, ErrLocalDenied)
+			return
+		}
+		localapi.JSON(w, 200, out)
+	})
+}
+
+// The authenticated management cycle offers a route to the same optional
+// worker. File IO and HPKE never delay ordinary job/receipt admission.
+func (s *Syncer) syncHandoff(ctx context.Context, route int, after *string, key *ecdh.PrivateKey) error {
+	var err error
+	p := protocol.HandoffPoll{Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch, WriterGeneration: s.j.writerGeneration, PublicKey: key.PublicKey().Bytes(), After: *after}
+	client := s.managementClientAt(route)
+	var out protocol.HandoffPollResult
+	if err = s.requestVia(ctx, client, "POST", "/v1/protected-handoffs/poll", p, &out, nil); err != nil {
+		return err
+	}
+	if out.Version != protocol.Version || out.Node != s.j.node || out.Epoch != s.j.epoch || out.WriterGeneration != s.j.writerGeneration {
+		return errors.New("protected handoff response identity mismatch")
+	}
+	if out.Task == nil {
+		*after = ""
+		return nil
+	}
+	t := *out.Task
+	if t.Validate() != nil || t.Intent.Epoch != s.j.epoch || t.Intent.WriterGeneration != s.j.writerGeneration {
+		return errors.New("invalid protected transfer response")
+	}
+	*after = t.Intent.ID
+	switch {
+	case t.Intent.Sender == s.j.node && t.Envelope == nil:
+		e, err := s.j.sealHandoff(ctx, t)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		} // source not yet selected
+		if err != nil {
+			return diagnostic.Known("handoff.local.seal", "unavailable", errors.New("selected original native handoff unavailable or changed"))
+		}
+		return s.requestVia(ctx, client, "POST", "/v1/protected-handoffs/publish", e, nil, nil)
+	case t.Intent.Recipient == s.j.node && t.Envelope != nil:
+		r, err := s.j.openHandoff(ctx, t, key)
+		if err != nil {
+			return diagnostic.Known("handoff.local.receive", "unavailable", errors.New("selected sealed handoff could not be verified or privately published"))
+		}
+		return s.requestVia(ctx, client, "POST", "/v1/protected-handoffs/ack", r, nil, nil)
+	default:
+		return errors.New("protected transfer assigned to different node")
+	}
+}
+func (s *Syncer) runHandoffs(ctx context.Context) {
+	after, lastFailure := "", ""
+	var recipientKey *ecdh.PrivateKey
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case route := <-s.handoffReady:
+			var err error
+			if recipientKey == nil {
+				recipientKey, err = s.j.handoffKey(ctx)
+				if err != nil {
+					err = diagnostic.Known("handoff.local.key", "unavailable", errors.New("local protected handoff key unavailable"))
+				}
+			}
+			if err == nil {
+				err = s.syncHandoff(ctx, route, &after, recipientKey)
+			}
+			if err == nil {
+				lastFailure = ""
+				continue
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			key := syncFailureKey(err)
+			if key != lastFailure {
+				slog.WarnContext(ctx, "protected handoff synchronization unavailable", append([]any{"node", s.j.node}, syncFailureAttrs(err)...)...)
+				lastFailure = key
+			}
+		}
+	}
+}
