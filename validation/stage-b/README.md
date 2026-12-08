@@ -1962,8 +1962,12 @@ reconciles a competing revision across two tabs, changes locale on the
 failed draft, selects a historical record and creates a logical association.
 It also submits synthetic prepared stale existing-service and metadata edits
 under save-only authority and verifies mobile EN/FA draft recovery without
-current detail readback. The completion marker is accepted only after durable browser catalog
-readback and unchanged native queue. These are retained synthetic
+current detail readback. The same fixture exercises scoped connection lists, historical
+association detail and independent member-evidence/workflow-history grants,
+including browser navigation and live grant changes. A separate synthetic
+retained workflow adds only two fixture Jobs; no Agent or worker runs.
+The completion marker is accepted only after durable browser catalog
+readback, unchanged workflow revision and unchanged fixture queue. These are retained synthetic
 management records, not installed engine or data-plane qualification.
 Never use an existing/live database or production URL.
 

@@ -41,19 +41,19 @@ type panelHumanView struct {
 	Credential           string
 	// Navigation is a presentation hint. All effects/readbacks use
 	// the native shared authorization adapter, never these hints.
-	CanNodes, CanResources, CanJobs bool
-	CanServices, CanServiceSave     bool
-	Epoch, WriterGeneration         string
-	Nodes                           []protocol.NodeInventory
-	Resources                       []controller.ResourceInventory
-	Jobs                            []controller.OperationSummary
-	Node                            *protocol.NodeInventory
-	Job                             *controller.Job
-	Query                           controller.BrowseQuery
-	Observed                        bool
-	AsOf                            time.Time
-	Metadata                        *nodeMetadataDraft
-	MetadataNode                    string
+	CanNodes, CanResources, CanJobs             bool
+	CanServices, CanServiceSave, CanConnections bool
+	Epoch, WriterGeneration                     string
+	Nodes                                       []protocol.NodeInventory
+	Resources                                   []controller.ResourceInventory
+	Jobs                                        []controller.OperationSummary
+	Node                                        *protocol.NodeInventory
+	Job                                         *controller.Job
+	Query                                       controller.BrowseQuery
+	Observed                                    bool
+	AsOf                                        time.Time
+	Metadata                                    *nodeMetadataDraft
+	MetadataNode                                string
 }
 
 func (p *panel) humanRoutes() {
@@ -70,6 +70,8 @@ func (p *panel) humanRoutes() {
 	p.mux.HandleFunc("GET /human/nodes/{node}", p.withHuman(p.humanDetail))
 	p.mux.HandleFunc("POST /human/nodes/{node}/metadata", p.withHuman(p.humanMetadata))
 	p.mux.HandleFunc("GET /human/jobs/{id}", p.withHuman(p.humanDetail))
+	p.mux.HandleFunc("GET /human/connections", p.withHuman(p.humanConnections))
+	p.mux.HandleFunc("GET /human/connections/{kind}/{id}", p.withHuman(p.humanConnectionDetail))
 	p.mux.HandleFunc("GET /human/services", p.withHuman(p.humanServices))
 	p.mux.HandleFunc("GET /human/services/edit", p.withHuman(p.humanServiceEdit))
 	p.mux.HandleFunc("POST /human/services/save", p.withHuman(p.humanServiceSave))
@@ -146,6 +148,9 @@ func humanNav(v *panelHumanView, a controller.HumanAccount) {
 		}
 		if g.Operation == "jobs" || g.Operation == "*" {
 			v.CanJobs = true
+		}
+		if g.Operation == "connections" || g.Operation == "*" {
+			v.CanConnections = true
 		}
 		if g.Operation == "services" || g.Operation == "*" {
 			v.CanServices = true

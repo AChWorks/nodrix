@@ -77,10 +77,10 @@ func catalogLanguageLinks(v *panelPage, path string) {
 	v.LanguageFA = u.String()
 }
 
-func (p *panel) humanServicePage(w http.ResponseWriter, r *http.Request, s panelSession, page string) (panelPage, bool) {
+func (p *panel) humanCatalogPage(w http.ResponseWriter, r *http.Request, s panelSession, page, back string) (panelPage, bool) {
 	v := p.humanPage(r, s, page)
 	v.Ops = &panelOperations{}
-	v.HumanView.Back = serviceBase(true)
+	v.HumanView.Back = back
 	if err := p.ownHumanView(r, s, v.HumanView); err != nil {
 		p.humanFailure(w, r, v, err)
 		return v, false
@@ -89,7 +89,7 @@ func (p *panel) humanServicePage(w http.ResponseWriter, r *http.Request, s panel
 }
 
 func (p *panel) humanServices(w http.ResponseWriter, r *http.Request, s panelSession) {
-	v, ok := p.humanServicePage(w, r, s, "services")
+	v, ok := p.humanCatalogPage(w, r, s, "services", serviceBase(true))
 	if !ok {
 		return
 	}
@@ -132,7 +132,7 @@ func (p *panel) humanServices(w http.ResponseWriter, r *http.Request, s panelSes
 }
 
 func (p *panel) humanServiceEdit(w http.ResponseWriter, r *http.Request, s panelSession) {
-	v, ok := p.humanServicePage(w, r, s, "service_edit")
+	v, ok := p.humanCatalogPage(w, r, s, "service_edit", serviceBase(true))
 	if !ok {
 		return
 	}
@@ -197,7 +197,7 @@ func (p *panel) humanServiceSave(w http.ResponseWriter, r *http.Request, s panel
 	if !panelForm(w, r, s) {
 		return
 	}
-	v, ok := p.humanServicePage(w, r, s, "service_edit")
+	v, ok := p.humanCatalogPage(w, r, s, "service_edit", serviceBase(true))
 	if !ok {
 		return
 	}

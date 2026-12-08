@@ -18,18 +18,13 @@ func populateHumanServiceCatalog(t *testing.T, ctx context.Context, store *contr
 	var bindings []controller.ServiceBindingSelection
 	var writer string
 	for _, suffix := range []string{"a", "b"} {
-		page, err := store.ListResources(ctx, controller.BrowseQuery{Node: "fixture-node-" + suffix, Search: "visible-one"})
-		if err != nil || len(page.Items) != 1 || page.Items[0].CentralDesired == nil {
-			t.Fatal("missing retained catalog fixture", err)
-		}
-		writer = page.WriterGeneration
-		row := page.Items[0]
-		selection := controller.InspectSelection{Node: row.Node, Resource: row.Resource, Source: "central", OperationID: row.CentralDesired.OperationID, Fence: row.Fence, Epoch: page.Epoch, WriterGeneration: writer}
+		selection := humanFixtureSelection(t, ctx, store, "fixture-node-"+suffix)
+		writer = selection.WriterGeneration
 		binding := controller.ServiceBindingSelection{Selection: selection, Endpoints: []string{"entry"}}
 		bindings = append(bindings, binding)
 		for _, id := range []string{"one", "two"} {
 			key := "fixture-service-" + suffix + "-" + id
-			_, err = store.SaveService(ctx, controller.ServiceChange{CatalogEdit: controller.CatalogEdit{WriterGeneration: writer}, ID: key, Name: key, Endpoints: []controller.ServiceEndpoint{{ID: "entry", Address: "example.invalid", Protocol: "tcp", Port: 443}}, Bindings: []controller.ServiceBindingSelection{binding}, PathRunIDs: []string{}}, "fixture-owner")
+			_, err := store.SaveService(ctx, controller.ServiceChange{CatalogEdit: controller.CatalogEdit{WriterGeneration: writer}, ID: key, Name: key, Endpoints: []controller.ServiceEndpoint{{ID: "entry", Address: "example.invalid", Protocol: "tcp", Port: 443}}, Bindings: []controller.ServiceBindingSelection{binding}, PathRunIDs: []string{}}, "fixture-owner")
 			if err != nil {
 				t.Fatal("seed service", err)
 			}

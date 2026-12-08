@@ -141,6 +141,8 @@ func newPanelTemplate() (*template.Template, error) {
 		"connectionBackhaulFields": connectionBackhaulFields,
 		"connectionOptions":        func(v ...string) []string { return v },
 		"connectionURL":            connectionURL,
+		"connectionBase":           connectionBase,
+		"connectionLink":           connectionLink,
 		"connectionServiceURL":     connectionServiceURL,
 		"connectionCanRetry":       connectionCanRetry,
 		"connectionRejected":       connectionRejected,

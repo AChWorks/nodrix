@@ -48,7 +48,7 @@ export async function validateHumanPanelBrowser(page, base) {
         }
     };
     await login("fixture-owner","synthetic-panel-test-password-only");
-    await check(["/settings/users","/settings/users/operator-b","/connectivity","/connectivity/services","/connectivity/services/edit?id=fixture-service-b-one"]);
+    await check(["/settings/users","/settings/users/operator-b","/connectivity","/connectivity/services","/connectivity/services/edit?id=fixture-service-b-one","/connectivity/connections","/connectivity/connections/group/fixture-conn-b-one"]);
     await page.goto(base+"/connectivity?lang=en");
     assert(await page.locator('form[action="/connectivity/inspect"]').count()>0,"shared state view lost Owner inspection action");
     await page.goto(base+"/settings/users/operator-b?lang=fa");
@@ -87,7 +87,7 @@ export async function validateHumanPanelBrowser(page, base) {
     assert(!(await page.locator("main").innerText()).includes(firstSecret),"secret present in readback");
     await check(["/human/settings","/human/nodes","/human/nodes/fixture-node-b",
         "/human/resources","/human/jobs","/human/jobs/fixture-job-b-visible-one",
-        "/human/services","/human/services/edit?id=fixture-service-b-one"]);
+        "/human/services","/human/services/edit?id=fixture-service-b-one","/human/connections","/human/connections/group/fixture-conn-b-one","/human/connections/group/fixture-conn-b-one?revision=1"]);
     const readMain=()=>page.locator("main").innerText();
     assert(!(await readMain()).includes("fixture-node-a"),"foreign node in own detail");
     // Real populated tables, actual filter form, scoped cursor navigation,
@@ -170,6 +170,22 @@ export async function validateHumanPanelBrowser(page, base) {
     await serviceForm.locator('button.primary').click();
     await page.waitForURL("**/human/services/edit?id=fixture-service-new-operator-b");
     assert((await readMain()).includes("fixture-job-b-visible-one"),"new service binding not recorded");
+    // Current and historical connection membership share the Owner's
+    // evidence renderer, without exposing Owner-only controls.
+    await page.goto(base+"/human/connections?lang=en&limit=1");
+    assert((await page.locator("main table").innerText()).includes("fixture-conn-b-one"),"scoped connection first page");
+    await page.locator('main a[href*="cursor="]').click();
+    assert((await page.locator("main table").innerText()).includes("fixture-conn-b-two"),"scoped connection second page");
+    await page.goto(base+"/human/connections/group/fixture-conn-b-one?lang=en");
+    assert((await readMain()).includes("2 / 2"),"current connection revision");
+    assert(await page.locator('main form[method=post], main a[href^="/connectivity/"], main a[href^="/operations/"]').count()===0,"Owner action exposed");
+    await page.locator('main input[name=revision]').fill("1");
+    await page.locator('main form.inline-form button').click();
+    assert((await readMain()).includes("fixture-conn-b-one original")&&(await readMain()).includes("1 / 2"),"historical connection revision");
+    await page.locator('a[lang=fa]').click();
+    assert((await readMain()).includes("fixture-conn-b-one original"),"history lost on locale change");
+    const deniedConnection=await page.goto(base+"/human/connections/group/fixture-conn-cross?lang=en");
+    assert(deniedConnection.status()===403&&!(await readMain()).includes("fixture-node-a"),"foreign connection evidence rendered");
     // Exercise mobile navigation and actual form review/confirmation, not
     // merely synthetic markup. Only the fixture's human settings are changed.
     await page.setViewportSize({width:390,height:844});
@@ -281,9 +297,26 @@ export async function validateHumanPanelBrowser(page, base) {
     await submitPrepared("/human/nodes/fixture-node-a/metadata?lang=en",{group_id:"browser-stale-save-only",label_key:"browser",label_value:"Browser stale metadata"});
     await checkDraft("/human/nodes/fixture-node-a/metadata","group_id","browser-stale-save-only","save-only-current-label");
     await logout();
+    await login("operator-d","fixture-human-password-only");
+    const workflow="/human/connections/workflow/fixture-reviewed-connection";
+    await check(["/human/connections",workflow]);
+    await page.goto(base+workflow+"?lang=en");
+    assert((await readMain()).includes("fixture-reviewed-stage")&&(await readMain()).includes("Native runtime"),"complete authorized read missing");
+    assert(await page.locator('main form[method=post],main a[href^="/operations/"],main a[href^="/connectivity/"]').count()===0,"Owner control in human workflow history");
+    await logout();
+    await login("operator-e","fixture-human-password-only");
+    await page.goto(base+workflow+"?lang=en");
+    assert((await readMain()).includes("fixture-reviewed-stage")&&(await readMain()).includes("Read unavailable")&&!(await readMain()).includes("Native runtime"),"independent history read");
+    await page.locator('a[lang=fa]').click();
+    assert((await readMain()).includes("fixture-reviewed-stage")&&await page.locator("html").getAttribute("dir")==="rtl","localized independent history");
+    await logout();
+    await login("operator-f","fixture-human-password-only");
+    await page.goto(base+workflow+"?lang=en");
+    assert((await readMain()).includes("Native runtime")&&(await readMain()).includes("Read unavailable")&&!(await readMain()).includes("fixture-reviewed-stage"),"independent member evidence");
+    await logout();
     await login("fixture-owner","synthetic-panel-test-password-only");
     assert(errors.length===0,JSON.stringify(errors));
     await page.setViewportSize({width:1024,height:720});
     await page.goto(base+"/settings/users/operator-b?lang=fa");
-    return {matrixCount:matrix.length,noOverflow:matrix.every(v=>v.scroll<=v.width+1),repeatRowsAndFocus:true,mobileNavigation:true,channelReviewReadback:true,recordedReview:true,populatedLinkedConnection:true,populatedScopedResourcesJobs:true,scopedPaginationSearchDetail:true,independentRetainedStates:true,ownerActionsPreserved:true,logicalCatalog:true,logicalCatalogDraftRecovery:true,saveOnlyDraftRecovery:true,contextualLogicalAssociation:true,linkedIssueRotationExpiryRevocation:true,ownerReadback:true,secretNotRepeated:true,errors};
+    return {matrixCount:matrix.length,noOverflow:matrix.every(v=>v.scroll<=v.width+1),repeatRowsAndFocus:true,mobileNavigation:true,channelReviewReadback:true,recordedReview:true,populatedLinkedConnection:true,populatedScopedResourcesJobs:true,scopedPaginationSearchDetail:true,independentRetainedStates:true,ownerActionsPreserved:true,logicalCatalog:true,logicalCatalogDraftRecovery:true,saveOnlyDraftRecovery:true,contextualLogicalAssociation:true,scopedConnectionCatalog:true,independentWorkflowHistory:true,linkedIssueRotationExpiryRevocation:true,ownerReadback:true,secretNotRepeated:true,errors};
 }

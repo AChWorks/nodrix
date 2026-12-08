@@ -90,6 +90,7 @@ func TestNativeHumanPanel(t *testing.T) {
 		}
 	}
 	populateHumanServiceCatalog(t, ctx, store)
+	populateHumanConnections(t, ctx, store)
 	testHumanLocalCLI(t, ctx, store)
 	c := panelTestConfig(t, t.TempDir())
 	m := &backupManager{store: store}
@@ -112,6 +113,7 @@ func TestNativeHumanPanel(t *testing.T) {
 			f.Set("enabled", "yes")
 		}
 		appendHumanServiceGrants(f, id, node)
+		appendHumanConnectionGrants(f, node)
 		return f
 	}
 	submit := func(p *panelTestClient, base, rev string, want int) {
@@ -199,6 +201,7 @@ func TestNativeHumanPanel(t *testing.T) {
 	if nativeNode.Metadata == nil || nativeNode.Metadata.Revision != 1 || nativeNode.Metadata.Groups[0] != "fixture-group" {
 		t.Fatal("failed node metadata save changed record")
 	}
+	connectionCursor := testHumanConnectionCatalog(t, owner, a, b)
 	serviceCursor, serviceAttempt := testHumanLogicalCatalog(t, ctx, store, a, b)
 	assertHumanCatalogAttemptNoObservation(t, serviceAttempt)
 	saveOnlyClient := login("operator-c")
@@ -384,6 +387,9 @@ func TestNativeHumanPanel(t *testing.T) {
 	a.get("/human/resources"+resourceNext, 400)
 	a.get("/human/jobs"+jobNext, 400)
 	a.get("/human/services"+serviceCursor, 400)
+	a.get("/human/connections"+connectionCursor, 400)
+	a.get("/human/connections/group/fixture-conn-a-one", 403)
+	requirePanelText(t, a.get("/human/connections?lang=en", 200), "fixture-conn-b-one")
 	a.get("/human/services/edit?id=fixture-service-a-one", 403)
 	requirePanelText(t, a.get("/human/services?lang=en", 200), "fixture-service-b-one")
 	revokedDraft, _ := a.post("/human/catalog-language?lang=en", serviceAttempt, 409)
@@ -406,6 +412,27 @@ func TestNativeHumanPanel(t *testing.T) {
 	a.get("/human/settings", 303)
 	owner.get("/settings/users", 200)
 	t.Log("NATIVE_HUMAN_PANEL_PASS: shared panel independent sessions, CSRF, owner isolation, account retry, live grants, scoped read and metadata, private credential, channel change and linked expiry/revoke/retry, session invalidation, EN/FA")
+	// The earlier catalog/read tests all use the original six records.
+	// Add a separate retained workflow only for read-only status coverage.
+	populateHumanWorkflowStatus(t, ctx, store)
+	createReadAccount := func(id string, operations ...string) *panelTestClient {
+		f := form(id, "fixture-node-a", "", pass, true)
+		for _, key := range []string{"grant_operation", "grant_node", "grant_resource", "grant_action"} {
+			delete(f, key)
+		}
+		for _, op := range operations {
+			for _, node := range []string{"fixture-node-a", "fixture-node-b"} {
+				addHumanServiceGrant(f, op, node, "address:fixture-reviewed")
+			}
+		}
+		raw, _ := owner.post("/settings/users/preview", f, 200)
+		submit(owner, "/settings/users", opsValue(t, raw, "prepared"), 303)
+		return login(id)
+	}
+	fullRead := createReadAccount("operator-d", "connections", "connection_detail", "creation_status")
+	historyOnly := createReadAccount("operator-e", "creation_status")
+	detailOnly := createReadAccount("operator-f", "connection_detail")
+	testHumanWorkflowStatus(t, ctx, store, b, fullRead, historyOnly, detailOnly)
 	if browser {
 		marker := filepath.Join(t.TempDir(), "browser-done")
 		t.Logf("HUMAN_PANEL_BROWSER_READY url=%s marker=%s", owner.server.URL, marker)
@@ -434,10 +461,12 @@ func TestNativeHumanPanel(t *testing.T) {
 					}
 					if current.CurrentRevision != 2 || current.Record.Name != "Browser current logical fixture" ||
 						created.CurrentRevision != 1 || len(created.Record.Bindings) != 1 ||
-						created.Record.UpdatedBy != "human:operator-b" || len(jobs.Items) != 6 {
+						created.Record.UpdatedBy != "human:operator-b" || len(jobs.Items) != 8 {
 						t.Fatal("browser catalog durable readback or native queue changed")
 					}
+					verifyHumanWorkflowUnchanged(t, ctx, store)
 					t.Log("HUMAN_BROWSER_LOGICAL_CATALOG_READBACK_PASS")
+					t.Log("HUMAN_BROWSER_CONNECTION_READBACK_PASS")
 					return
 				}
 			}

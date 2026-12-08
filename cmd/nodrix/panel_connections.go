@@ -34,8 +34,15 @@ type panelConnectionDraft struct {
 	Mappings, Proxies, PortRanges []map[string]string
 }
 
-func connectionURL(kind, id string) string {
-	return "/connectivity/connections/" + url.PathEscape(kind) + "/" + url.PathEscape(id)
+func connectionBase(human bool) string {
+	if human {
+		return "/human/connections"
+	}
+	return "/connectivity/connections"
+}
+func connectionURL(kind, id string) string { return connectionLink(false, kind, id) }
+func connectionLink(human bool, kind, id string) string {
+	return connectionBase(human) + "/" + url.PathEscape(kind) + "/" + url.PathEscape(id)
 }
 func connectionServiceURL(s controller.InspectSelection) string {
 	return "/connectivity/services?" + url.Values{"attach": {selectionJSON(s)}}.Encode()

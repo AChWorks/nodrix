@@ -21,11 +21,12 @@ import (
 )
 
 type panelOperations struct {
-	Connections      []controller.ConnectionSummary
-	Connection       *controller.ConnectionDetail
-	ConnectionStatus *controller.CreationOwnerStatus
-	ConnectionOwner  string
-	ConnectionDraft  *panelConnectionDraft
+	Connections                                        []controller.ConnectionSummary
+	Connection                                         *controller.ConnectionDetail
+	ConnectionStatus                                   *controller.CreationOwnerStatus
+	ConnectionOwner                                    string
+	ConnectionDraft                                    *panelConnectionDraft
+	ConnectionEvidenceFailure, ConnectionStatusFailure *humanCatalogFailure
 
 	NodeMetadata                                *nodeMetadataDraft
 	Services                                    []controller.ServiceSummary
