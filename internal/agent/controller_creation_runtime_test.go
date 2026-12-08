@@ -779,6 +779,50 @@ func testOwnerCreationRuntimeMTLS(t *testing.T, ctx context.Context, s *controll
 	if d = detail("group", group.ID, 0); d.Group == nil || d.Group.Revision != 4 || !d.Group.Retired || d.Evidence.Members[0].RecordState != "retained_match" {
 		t.Fatal("catalog reopen lost state")
 	}
+	// A native-default client must not be admitted before its selected
+	// server. Reuse the real durable driver and authenticated Agents.
+	active = reopenCatalog
+	remoteLife := &lifecycleFixture{states: map[string]engine.InstanceObservation{}, calls: map[string]int{}}
+	b.registry["frp"] = remoteLife
+	b.reopen(t, ctx)
+	frpServer := frpServerResource("ordered-frp", "127.0.0.1:19702", "127.0.0.2")
+	frpClient := frpClientResource("ordered-frp", "", "127.0.0.1:8080")
+	frpClient.FRP.Client.Server = "192.0.2.199:19702"
+	ordered := previewPair(controller.PairCreationDraft{WorkflowID: "frp-ordered-pair", Pair: selectedPair, Transfer: []controller.PairEndpoint{{Node: b.id, Resource: frpClient}, {Node: a.id, Resource: frpServer}}})
+	if len(ordered.Plan.Stages) != 2 || len(ordered.Plan.Stages[0].Commands) != 1 || len(ordered.Plan.Stages[1].Commands) != 1 {
+		t.Fatal("paired native default did not order server first")
+	}
+	serverCommand, clientCommand := ordered.Plan.Stages[0].Commands[0], ordered.Plan.Stages[1].Commands[0]
+	if serverCommand.Node != a.id || clientCommand.Node != b.id || clientCommand.Resource.FRP.Client.LoginFailExit != nil || !reflect.DeepEqual(ordered.Plan.Stages[1].Dependencies, []controller.InspectSelection{dep(serverCommand)}) {
+		t.Fatal("ordered pair changed native intent or exact dependency")
+	}
+	confirm(ordered)
+	confirm(ordered)
+	noJob(clientCommand.ID)
+	must(b.sync.cycle(ctx))
+	noJob(clientCommand.ID)
+	if remoteLife.calls["ensure:"+frpClient.Key()] != 0 {
+		t.Fatal("client ran before server receipt")
+	}
+	must(a.sync.cycle(ctx))
+	waitState("frp-ordered-pair", "ready")
+	stopFRPDriver := startDriver(active)
+	waitState("frp-ordered-pair", "pending")
+	must(b.sync.cycle(ctx))
+	waitState("frp-ordered-pair", "complete")
+	stopFRPDriver()
+	confirm(ordered)
+	for _, c := range []protocol.Command{serverCommand, clientCommand} {
+		j, e := active.Job(ctx, c.ID)
+		must(e)
+		if j.State != "verified" || j.Receipt == nil || !reflect.DeepEqual(c, j.Command) {
+			t.Fatal("ordered pair lost exact verified job", c.ID)
+		}
+	}
+	if life.calls["ensure:"+frpServer.Key()] != 1 || remoteLife.calls["ensure:"+frpClient.Key()] != 1 {
+		t.Fatal("ordered pair replay duplicated effects")
+	}
+	t.Log("FRP_NATIVE_DEFAULT_ORDER_PG_MTLS_PASS")
 	stopOwner()
 	t.Log("CONNECTION_CATALOG_LIFECYCLE_PG_MTLS_PASS explicit standalone/shared groups, unified paginated workflow list, exact replay/revisions, stop/start/detach/adopt, no cascade, Service and Controller reopen")
 	t.Log("OWNER_CREATION_PAIR_PG_MTLS_PASS native typed direct/composed/reused preview, exact dependency binding, stable selected pair across correction, separate service binding, changed record detection and paginated list")

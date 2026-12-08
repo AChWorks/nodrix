@@ -26,11 +26,11 @@ func TestFRPProjectionClaims(t *testing.T) {
 	}
 	client := protocol.Resource{Engine: "frp", Instance: "cli", FRP: &protocol.FRP{Credential: "token", Client: &protocol.FRPClient{Server: "[2001:db8::1]:7000", Source: "10.8.1.1", EnableTLS: true, ServerName: "fixture.invalid", Proxies: []protocol.FRPProxy{{Name: "literal-{{name}}", Protocol: "udp", Backend: "127.0.0.1:53", RemotePort: 0}}}}}
 	d, err = frpDefinition(client)
-	if err != nil || d.Client.ServerAddr != "2001:db8::1" || d.Client.LoginFailExit == nil || *d.Client.LoginFailExit || d.Client.Proxies[0].RemotePort != 0 || d.Client.Transport.ConnectServerLocalIP != "10.8.1.1" {
+	if err != nil || d.Client.ServerAddr != "2001:db8::1" || d.Client.LoginFailExit != nil || d.Client.Proxies[0].RemotePort != 0 || d.Client.Transport.ConnectServerLocalIP != "10.8.1.1" {
 		t.Fatal("native client projection", err)
 	}
 	raw, _, err := d.render(t.TempDir())
-	if err != nil || strings.Contains(string(raw), "{{") {
+	if err != nil || strings.Contains(string(raw), "{{") || strings.Contains(string(raw), "loginFailExit") {
 		t.Fatal("literal native projection failed", err)
 	}
 	var native frpClientConfig

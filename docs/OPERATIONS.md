@@ -1956,11 +1956,19 @@ guarantee remote registration or exclude unmanaged native clients. Client
 server-side reservation. Observed server sockets identify that process's
 local listeners, not a named remote proxy, authenticated remote peer or
 verified application path. `proxy_bind` inherits the control address when
-omitted. Source binding is optional. For an omitted client login-failure
-selection, NODRIX currently renders retry (`login_fail_exit:false`),
-distinct from the FRP v0.71.1 native omission default (exit on login
-failure). Explicit true/false choices are preserved. TLS configuration is
-explicit; TLS without an appropriate trusted CA or system
+omitted. Source binding is optional. For new native client snapshots,
+omitted `login_fail_exit` is omitted from FRP JSON, so the selected native
+release owns the default; explicit true (exit) and false (retry) remain
+available. Existing exact snapshots previously rendered as explicit
+`loginFailExit:false` for an omitted setting retain their original bytes,
+identity and behavior across lifecycle, artifact selection and certificate
+replacement. A complementary reviewed FRP pair with an omitted or explicit
+exit setting admits the selected server before the client; independent
+clients and explicit retry remain available without an added peer probe.
+An older Agent that predates this rendering change still uses its
+previous default for new snapshots. Explicit true/false choices are
+unambiguous across those versions; no forced upgrade is introduced.
+TLS configuration is explicit; TLS without an appropriate trusted CA or system
 trust does not establish the selected remote identity. No new proxy admission
 service or mandatory range policy is introduced.
 
@@ -2726,8 +2734,8 @@ is not current traffic proof.
 This increment does not yet provide complete guided protected STL pairing,
 automatic material provisioning, all advanced failure/dependency correction
 in both interfaces, or installed end-to-end
-operator acceptance. The approved FRP native omission change remains a
-separate pending implementation; retained default behavior is not changed.
+operator acceptance. The FRP native omission change above preserves
+previously materialized snapshots without rewriting them.
 
 ### Structured local creation workflow (R1 development)
 

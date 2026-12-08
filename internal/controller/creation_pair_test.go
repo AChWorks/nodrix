@@ -184,3 +184,78 @@ func TestPairMembersSupersededStagesAndCorrection(t *testing.T) {
 		t.Fatal("missing historical effect silently discarded", got)
 	}
 }
+
+// Native omission and explicit exit must not race their selected server.
+// The exact same IDs and native settings are retained; an independent
+// external client or an explicit retry does not acquire this dependency.
+func TestPairDraftFRPLoginFailureOrdering(t *testing.T) {
+	retry, exit := false, true
+	for _, tc := range []struct {
+		name    string
+		option  *bool
+		paired  bool
+		ordered bool
+	}{
+		{"omitted", nil, true, true},
+		{"explicit-exit", &exit, true, true},
+		{"explicit-retry", &retry, true, false},
+		{"independent-client", nil, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := PairEndpoint{Node: "b", Resource: protocol.Resource{Engine: "frp", Instance: "transfer", FRP: &protocol.FRP{Credential: "srv-token", Server: &protocol.FRPServer{Control: "0.0.0.0:7000"}}}}
+			client := PairEndpoint{Node: "a", Resource: protocol.Resource{Engine: "frp", Instance: "transfer", FRP: &protocol.FRP{Credential: "cli-token", Client: &protocol.FRPClient{Server: "server.example:7000", LoginFailExit: tc.option}}}}
+			if !tc.paired {
+				client.Resource.Instance = "external"
+			}
+			draft := PairCreationDraft{WorkflowID: "pair", Pair: CreationPair{"a", "b"}, Transfer: []PairEndpoint{client, server}}
+			plan, err := draft.submission()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.ordered {
+				if len(plan.Stages) != 1 || len(plan.Stages[0].Commands) != 2 || len(plan.Stages[0].Dependencies) != 0 {
+					t.Fatal("unneeded dependency", plan.Stages)
+				}
+				return
+			}
+			if len(plan.Stages) != 2 || len(plan.Stages[0].Commands) != 1 || len(plan.Stages[1].Commands) != 1 {
+				t.Fatal("paired native server not ordered", plan.Stages)
+			}
+			s, c := plan.Stages[0].Commands[0], plan.Stages[1].Commands[0]
+			if !reflect.DeepEqual(s.Resource, server.Resource) || !reflect.DeepEqual(c.Resource, client.Resource) || s.Node != server.Node || c.Node != client.Node ||
+				s.ID != creationPairOperationID(draft.WorkflowID, "transfer", server.Node, server.Resource.Key()) ||
+				c.ID != creationPairOperationID(draft.WorkflowID, "transfer", client.Node, client.Resource.Key()) {
+				t.Fatal("native intent or stable operation identity changed")
+			}
+			if got := plan.Stages[1].Dependencies; !reflect.DeepEqual(got, []InspectSelection{{Node: s.Node, Resource: s.Resource.Key(), Source: "central", OperationID: s.ID}}) {
+				t.Fatal("incorrect selected server dependency", got)
+			}
+			// The existing durable plan codec and stage dependency validation
+			// must retain this exact sequence, including replay.
+			store := Store{epoch: "epoch"}
+			for i := range plan.Stages {
+				for j := range plan.Stages[i].Commands {
+					plan.Stages[i].Commands[j], err = store.normalizeOperationPreview(plan.Stages[i].Commands[j], "owner")
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				for j := range plan.Stages[i].Dependencies {
+					plan.Stages[i].Dependencies[j].Epoch = store.epoch
+				}
+			}
+			record, err := store.prepareCreationPlan(plan, "owner")
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, fp, err := record.encoded()
+			if err != nil {
+				t.Fatal(err)
+			}
+			again, err := decodeCreationPlan(raw, fp, record.WorkflowID, record.Revision)
+			if err != nil || !reflect.DeepEqual(record, again) {
+				t.Fatal("review did not round-trip", err)
+			}
+		})
+	}
+}

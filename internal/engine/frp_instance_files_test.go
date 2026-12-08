@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -274,5 +275,131 @@ func TestNativeInstanceAndRemovalRejectChangedUnit(t *testing.T) {
 	}
 	if err := finishFRPRemoval(f.identity, f.dir, f.uid, f.layout); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// An omitted Resource used to render explicit retry. Keep the exact owned
+// historical snapshot without touching bytes, marker, material or spec.
+// A new omitted Resource uses the native default; explicit choices are
+// distinct and do not accept a different config as a historical default.
+func TestFRPLoginFailureNativeDefaultAndRetainedRendering(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		value    *bool
+		retained bool
+	}{
+		{"new-omitted", nil, false},
+		{"retained-omitted", nil, true},
+		{"explicit-retry", new(bool), false},
+		{"explicit-exit", func() *bool { v := true; return &v }(), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			uid, gid := os.Geteuid(), os.Getegid()
+			credentials, dir := filepath.Join(root, "credentials"), filepath.Join(root, "instance")
+			if err := os.Mkdir(credentials, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(credentials, "token"), []byte("synthetic-token"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			v := protocol.Resource{Engine: "frp", Instance: "fixture", FRP: &protocol.FRP{Credential: "token", Client: &protocol.FRPClient{
+				Server: "127.0.0.1:7000", LoginFailExit: tc.value, Proxies: []protocol.FRPProxy{{Name: "literal-{{fixture}}", Protocol: "tcp", Backend: "localhost:8080", RemotePort: 8081}},
+			}}}
+			spec, err := json.Marshal(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, err := frpDefinition(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			expected, refs, err := d.render(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var projection frpClientConfig
+			if err = json.Unmarshal(expected, &projection); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(projection.LoginFailExit, tc.value) || bytes.Contains(expected, []byte("loginFailExit")) != (tc.value != nil) {
+				t.Fatal("native omission/explicit value lost")
+			}
+			original := expected
+			if tc.retained {
+				projection.LoginFailExit = new(bool)
+				original, err = renderFRPClient(projection)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			id := nativeInstanceIdentity{Resource: v.Key(), Spec: protocol.Digest(spec), Binary: protocol.Digest([]byte("original binary"))}
+			layout := frpLayout(refs, uint32(gid))
+			if err = publishFRPFiles(id, original, refs, credentials, dir, uid, gid, gid, ""); err != nil {
+				t.Fatal(err)
+			}
+			marker, err := inspectFRPFiles(id, expected, dir, uint32(uid), layout)
+			if err != nil || marker == nil || marker.Config != protocol.Digest(original) {
+				t.Fatal("exact snapshot rejected", err)
+			}
+			// A provisioner's old token need not exist for readback or version migration.
+			if err = os.Remove(filepath.Join(credentials, "token")); err != nil {
+				t.Fatal(err)
+			}
+			target := id
+			target.Binary = protocol.Digest([]byte("updated binary"))
+			rebind, err := prepareNativeSnapshotRebind(id, target, dir, uint32(uid), layout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = rebind.commit(dir, uint32(uid), layout, syncDir); err != nil {
+				t.Fatal(err)
+			}
+			m, err := inspectFRPFiles(target, expected, dir, uint32(uid), layout)
+			if err != nil || m == nil || m.Config != marker.Config {
+				t.Fatal("retained config lost on version migration", err)
+			}
+			got, err := os.ReadFile(filepath.Join(dir, layout.Config))
+			if err != nil || !bytes.Equal(got, original) {
+				t.Fatal("retained config bytes rewritten", err)
+			}
+			// A different explicit choice, proxy, material or spec is never
+			// accepted by the omission compatibility check.
+			for _, change := range []func(*frpClientConfig){
+				func(c *frpClientConfig) {
+					x := true
+					if tc.value != nil {
+						x = !*tc.value
+					}
+					c.LoginFailExit = &x
+				},
+				func(c *frpClientConfig) { c.Proxies[0].RemotePort++ },
+				func(c *frpClientConfig) { c.Auth.TokenSource.File.Path += "-different" },
+			} {
+				var changed frpClientConfig
+				if err = json.Unmarshal(expected, &changed); err != nil {
+					t.Fatal(err)
+				}
+				change(&changed)
+				raw, err := renderFRPClient(changed)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = inspectFRPFiles(target, raw, dir, uint32(uid), layout); !errors.Is(err, ErrForeign) {
+					t.Fatal("changed projection accepted", err)
+				}
+			}
+			foreign := target
+			foreign.Spec = protocol.Digest([]byte("different reviewed intent"))
+			if _, err = inspectFRPFiles(foreign, expected, dir, uint32(uid), layout); !errors.Is(err, ErrForeign) {
+				t.Fatal("changed intent accepted", err)
+			}
+			if err = beginFRPRemoval(*m, dir, uint32(uid), layout); err != nil {
+				t.Fatal(err)
+			}
+			if err = finishFRPRemoval(target, dir, uint32(uid), layout); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

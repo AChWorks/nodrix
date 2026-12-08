@@ -63,14 +63,10 @@ func frpDefinition(v protocol.Resource) (frpNativeDefinition, error) {
 		c := f.Client
 		material(c.TLS)
 		host, port := protocol.SplitFRPEndpoint(c.Server)
-		// The independently supervised client may exist before its remote peer.
-		// NODRIX currently defaults to retry (explicit false), not FRP's
-		// own omission default. Keep retained intent rendering stable.
-		failExit := false
-		if c.LoginFailExit != nil {
-			failExit = *c.LoginFailExit
-		}
-		native := frpClientConfig{ServerAddr: host, ServerPort: port, LoginFailExit: &failExit, ClientID: c.ClientID, User: c.User,
+		// Preserve omission and explicit true/false. The selected native
+		// release owns its default; retained older snapshots are verified
+		// by their exact original rendering in inspectFRPFiles.
+		native := frpClientConfig{ServerAddr: host, ServerPort: port, LoginFailExit: c.LoginFailExit, ClientID: c.ClientID, User: c.User,
 			Transport: frpClientTransport{Protocol: "tcp", ConnectServerLocalIP: c.Source,
 				TLS: frpClientTLS{Enable: c.EnableTLS, ServerName: c.ServerName, UseSystemCA: c.UseSystemCA}},
 			Proxies: make([]frpProxyConfig, 0, len(c.Proxies))}

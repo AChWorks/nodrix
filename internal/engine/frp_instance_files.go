@@ -192,10 +192,32 @@ func inspectFRPFiles(identity nativeInstanceIdentity, config []byte, dir string,
 		if _, err := readFRPRegistrationConfig(*m, config, dir, uid, layout); err != nil {
 			return nil, err
 		}
-	} else if m.Config != protocol.Digest(config) {
+	} else if m.Config != protocol.Digest(config) && !matchesRetainedFRPClientDefault(config, m.Config) {
 		return nil, ErrForeign
 	}
 	return m, nil
+}
+
+// Earlier FRP rendering materialized false for an omitted client setting.
+// The existing marker already binds the exact Resource, binary, unit and
+// every owned file. Accept only that single historical byte projection of
+// the SAME canonical omitted intent. Do not rewrite the snapshot, broaden
+// explicit choices, accept arbitrary JSON, or fall back for a new instance.
+// This also preserves the original bytes through artifact rebind and
+// certificate-only replacement, whose marker transitions retain Config.
+func matchesRetainedFRPClientDefault(expected []byte, digest string) bool {
+	var c frpClientConfig
+	if json.Unmarshal(expected, &c) != nil || c.LoginFailExit != nil {
+		return false
+	}
+	canonical, err := renderFRPClient(c)
+	if err != nil || !bytes.Equal(canonical, expected) {
+		return false
+	}
+	retry := false
+	c.LoginFailExit = &retry
+	legacy, err := renderFRPClient(c)
+	return err == nil && protocol.Digest(legacy) == digest
 }
 
 type frpWebCredentials struct {

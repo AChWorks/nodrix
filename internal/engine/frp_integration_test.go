@@ -335,15 +335,22 @@ func testFRPReleaseLoopback(t *testing.T, shared bool) {
 	}
 	wrong = cli
 	wrong.Auth = frpFileAuth(write("wrong-token", []byte("not-the-fixture-token")))
-	wrong.LoginFailExit = &exit
-	raw, err = renderFRPClient(wrong)
-	wrongTokenPath := config("wrong-token-client", clientBin, raw, err)
-	out, e = exec.CommandContext(ctx, clientBin, "-c", wrongTokenPath).CombinedOutput()
-	if e == nil || !bytes.Contains(out, []byte("token in login doesn't match token from configuration")) || ctx.Err() != nil {
-		t.Fatal("incorrect token did not produce a native authentication failure", e)
+	// Native omission and explicit exit both terminate on an invalid token
+	// with the selected release. Do not infer this from a JSON field.
+	for _, choice := range []struct {
+		name  string
+		value *bool
+	}{{"omitted", nil}, {"exit", &exit}} {
+		wrong.LoginFailExit = choice.value
+		raw, err = renderFRPClient(wrong)
+		wrongTokenPath := config("wrong-token-"+choice.name, clientBin, raw, err)
+		out, e = exec.CommandContext(ctx, clientBin, "-c", wrongTokenPath).CombinedOutput()
+		if e == nil || !bytes.Contains(out, []byte("token in login doesn't match token from configuration")) || ctx.Err() != nil {
+			t.Fatal("incorrect token did not produce a native authentication failure", choice.name, e)
+		}
+		waitListeners(controlClaims, proxyClaims)
 	}
-	waitListeners(controlClaims, proxyClaims)
-	t.Log("wrong token rejected without proxy registration")
+	t.Log("FRP_NATIVE_LOGIN_DEFAULT_PASS omitted and explicit exit reject wrong token without proxy registration")
 	// Exercise native allocation (remotePort=0) within the explicit single-port reservation.
 	dynamic := cli
 	dynamic.Proxies = append([]frpProxyConfig(nil), cli.Proxies...)

@@ -136,7 +136,7 @@ func (p PairCreationDraft) submission() (CreationPlanSubmission, error) {
 		if err != nil {
 			return out, err
 		}
-		out.Stages = append(out.Stages, stage)
+		out.Stages = append(out.Stages, orderPairedFRPClients(stage)...)
 		for _, c := range stage.Commands {
 			deps = append(deps, InspectSelection{Node: c.Node, Resource: c.Resource.Key(), Source: "central", OperationID: c.ID})
 		}
@@ -146,7 +146,7 @@ func (p PairCreationDraft) submission() (CreationPlanSubmission, error) {
 		if err != nil {
 			return out, err
 		}
-		out.Stages = append(out.Stages, stage)
+		out.Stages = append(out.Stages, orderPairedFRPClients(stage)...)
 	}
 	if len(out.Stages) == 0 {
 		// Existing-only selection requires no native effect. Do not
@@ -158,4 +158,51 @@ func (p PairCreationDraft) submission() (CreationPlanSubmission, error) {
 
 func creationPairOperationID(workflow, phase, node, key string) string {
 	return "pair-" + protocol.Digest([]byte(workflow+"\x00"+phase+"\x00"+node+"\x00"+key))
+}
+
+// The ordinary pair form assigns the same instance to its complementary
+// FRP endpoints. If the reviewed client uses native omission or exit on
+// login failure, admit its selected server first. The existing verified
+// Job and dependency gate is sufficient; no network probe, extra grant,
+// forced retry setting or dependency for standalone/external clients.
+// Explicit retry clients keep their independently supervised admission.
+// Match the selected role pair and control port (bind and advertised dial
+// addresses can legitimately differ, including DNS/wildcard/NAT).
+func orderPairedFRPClients(stage CreationPlannedStage) []CreationPlannedStage {
+	front := CreationPlannedStage{ID: stage.ID, Dependencies: append([]InspectSelection{}, stage.Dependencies...), Commands: []protocol.Command{}}
+	later := CreationPlannedStage{ID: stage.ID + "-frp-client", Dependencies: append([]InspectSelection{}, stage.Dependencies...), Commands: []protocol.Command{}}
+	seen := map[string]bool{}
+	for _, c := range stage.Commands {
+		var peer *protocol.Command
+		if c.Resource.FRP != nil && c.Resource.FRP.Client != nil {
+			client := c.Resource.FRP.Client
+			if client.LoginFailExit == nil || *client.LoginFailExit {
+				_, port := protocol.SplitFRPEndpoint(client.Server)
+				for i := range stage.Commands {
+					s := &stage.Commands[i]
+					if s.Node == c.Node || s.Resource.Instance != c.Resource.Instance || s.Resource.FRP == nil || s.Resource.FRP.Server == nil {
+						continue
+					}
+					_, serverPort := protocol.SplitFRPEndpoint(s.Resource.FRP.Server.Control)
+					if port == serverPort {
+						peer = s
+						break
+					}
+				}
+			}
+		}
+		if peer == nil {
+			front.Commands = append(front.Commands, c)
+			continue
+		}
+		later.Commands = append(later.Commands, c)
+		if !seen[peer.ID] {
+			seen[peer.ID] = true
+			later.Dependencies = append(later.Dependencies, InspectSelection{Node: peer.Node, Resource: peer.Resource.Key(), Source: "central", OperationID: peer.ID})
+		}
+	}
+	if len(later.Commands) == 0 {
+		return []CreationPlannedStage{stage}
+	}
+	return []CreationPlannedStage{front, later}
 }
