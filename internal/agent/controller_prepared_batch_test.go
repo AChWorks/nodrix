@@ -504,6 +504,9 @@ func testPreparedBatchMTLS(t *testing.T, ctx context.Context, s *controller.Stor
 	if _, err = s.SubmitCreationStage(ctx, lost, actor); !errors.Is(err, controller.ErrConflict) {
 		t.Fatal("new revision readmitted previously retained missing job", err)
 	}
+	if err = s.SubmitPrepared(ctx, missing, actor); !errors.Is(err, controller.ErrConflict) {
+		t.Fatal("ordinary admission readmitted a known missing workflow job", err)
+	}
 	read([]protocol.Command{missing}, "not_retained")
 	t.Log("CREATION_CORRECTED_ATTEMPT_AND_MISSING_HISTORY_PASS")
 	t.Log("DURABLE_CREATION_WORKFLOW_PG_MTLS_PASS atomic revision+jobs, concurrent replay/conflict, reopen during partial effects, exact native reconciliation, explicit dependency advancement, direct and shared composition, stale historical replay")

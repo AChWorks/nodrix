@@ -25,8 +25,19 @@ The default suite exercises typed envelopes and journal/fence/claims/uncertain-e
   duplicate effects, direct Backhaul, staged and shared STL + Backhaul
   composition, stale/superseded/returned dependency selection, existing
   local authority and dependent-removal checks, and logical Service
-  endpoint identity. Adapters are synthetic; this is not a new installed
-  transport/payload qualification or complete operator UI. Select this
+  endpoint identity. The same subtest qualifies durable workflow revisions
+  and atomic Job membership, Controller reopen during uncertain effects,
+  corrected attempts retaining successful children, historical exact
+  replay and missing-history refusal through grouped and ordinary admission.
+  For native workflow archive readback, restore the full fixture database
+  with native pg_dump/pg_restore to a distinct empty private
+  `nodrix_stage_b_test_creation_restore` database, set
+  `NODRIX_TEST_CREATION_RESTORE_DSN` to its Unix-socket DSN and run
+  `go test -race ./internal/controller -run '^TestNativeCreationWorkflowRestore$' -count=1 -v`
+  with the source fixture DSN still selected. This compares every retained
+  stage/receipt, including deliberate missing history, and storage attribution.
+  Adapters are synthetic; this is not a new installed transport/payload
+  qualification or complete operator UI. Select this
   subtest for focused development; use the full integration test for
   shared Controller admission regression.
 - Run `go test -v -count=1 -run '^TestSourceClockStoreLifecycle$' ./internal/controller` with the same `NODRIX_TEST_PG_DSN` convention pointing to a **separate empty disposable database**. The test creates a legacy Controller identity, opens concurrent Stores, verifies the committed advisory seed is shared, then deliberately corrupts only the fixture seed to prove local proof and management fallback. It requires the native Linux clock-domain evidence and PostgreSQL core random UUID support for this optional qualification; no production database or shared schema mutation.

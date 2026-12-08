@@ -198,28 +198,6 @@ func (s *Store) SubmitCreationStage(ctx context.Context, p CreationStageSubmissi
 	if err = requireDurableCommit(ctx, tx); err != nil {
 		return CreationStageRecord{}, err
 	}
-	// If retained history has ever been lost, a new revision must not
-	// silently re-create an operation ID already associated with a workflow.
-	// Ordinary Job identity remains the sole effect identity.
-	for _, c := range commands {
-		found, err := exactRetainedJob(ctx, tx, c)
-		if err != nil {
-			return CreationStageRecord{}, err
-		}
-		if found {
-			continue
-		}
-		var retained bool
-		// The membership test deliberately binds only the ID, not a
-		// potentially changed fingerprint in a new request.
-		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM creation_workflow_stages
-			WHERE selection->'operations' @> jsonb_build_array(jsonb_build_object('id',$1::text)))`, c.ID).Scan(&retained); err != nil {
-			return CreationStageRecord{}, err
-		}
-		if retained {
-			return CreationStageRecord{}, creationConflict("missing_history")
-		}
-	}
 	if err = s.enqueueCommandsTx(ctx, tx, commands, r.Dependencies); err != nil {
 		return CreationStageRecord{}, err
 	}
@@ -231,6 +209,20 @@ func (s *Store) SubmitCreationStage(ctx context.Context, p CreationStageSubmissi
 	}
 	s.recordEnqueuedSchemas(commands)
 	return r, nil
+}
+
+// A missing Job ID still referenced by a retained creation stage is
+// not a new operation. This protects ordinary as well as grouped admission.
+func checkMissingCreationJob(ctx context.Context, reader rowReader, id string) error {
+	var retained bool
+	if err := reader.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM creation_workflow_stages
+		WHERE selection->'operations' @> jsonb_build_array(jsonb_build_object('id',$1::text)))`, id).Scan(&retained); err != nil {
+		return diagnostic.Wrap("creation.check_job_reference", err)
+	}
+	if retained {
+		return creationConflict("missing_history")
+	}
+	return nil
 }
 
 // ReadCreationWorkflow reads exact immutable membership and independently

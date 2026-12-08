@@ -96,7 +96,7 @@ func exactRetainedJob(ctx context.Context, reader rowReader, c protocol.Command)
 	var existing string
 	err := reader.QueryRow(ctx, "SELECT fingerprint FROM jobs WHERE id=$1", c.ID).Scan(&existing)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return false, checkMissingCreationJob(ctx, reader, c.ID)
 	}
 	if err != nil {
 		return false, diagnostic.Wrap("enqueue.read_existing_job", err)
