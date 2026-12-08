@@ -267,14 +267,14 @@ def transfer(host,src,dst):
                        stdin=payload,check=True,timeout=90,capture_output=True)
     require(run("incus","exec",host,"--","sha256sum",str(dst)).split()[0]==identity(src)["sha256"],"guest input digest differs")
 
-def verify_resume(mode,plan,saved,samples,hosts,root,inp,call):
+def verify_resume(mode,after_start,plan,saved,samples,hosts,root,inp,call):
     names=list(plan["pairs"])
     require(mode in names,"resume mode not selected")
     initial=[f"initial-{stage}-{side}-{n}" for n in names for side in ("a","b") for stage in ("read","adopt")]
     stages=("repair","tune-read","tune","stop-read","stop","start-read","start")
-    expected=initial+[f"{stage}-a-{n}" for n in names[:names.index(mode)+1] for stage in stages]
+    expected=initial+[f"{stage}-a-{n}" for n in names[:names.index(mode)+int(after_start)] for stage in stages]
     require([j["command"]["id"] for j in saved]==expected and all(j["state"]=="verified" for j in saved),
-            "retained operation sequence is not the exact post-start checkpoint")
+            "retained operation sequence is not the exact selected probe checkpoint")
     # Read actual Controller jobs and durable Agent rows, never resubmit
     # earlier effects to reconstruct the checkpoint.
     code="""import json,sys,sqlite3,pathlib
@@ -313,7 +313,7 @@ print("RETAINED_RECEIPTS_VERIFIED",side,len(wanted))
                     st["desired_lifecycle"]=="active","retained managed state not active")
     expected_samples={}
     for n in names:
-        count=2 if names.index(n)<names.index(mode) else 1 if n==mode else 0
+        count=2 if names.index(n)<names.index(mode) else int(after_start) if n==mode else 0
         for side in hosts:
             for transport,size in (("tcp",65536),("udp",1024)):
                 expected_samples[(n,side,transport,size)]=count
@@ -327,7 +327,7 @@ print("RETAINED_RECEIPTS_VERIFIED",side,len(wanted))
         require(f'RECEIVER {v["name"]} {v["transport"]} {v["bytes"]} {v["sha256"]}' in logs[peer],
                 "retained receiver evidence missing")
     require(actual==expected_samples,"retained sample sequence differs")
-    print("STL_MANAGED_RESUME_PROBE",mode,len(saved),len(samples),flush=True)
+    print("STL_MANAGED_RESUME_PROBE",mode,"post-start" if after_start else "initial",len(saved),len(samples),flush=True)
 
 def orchestrate(a):
     require(os.geteuid()==0,"selected Incus lab host root required")
@@ -355,11 +355,12 @@ def orchestrate(a):
         if action!="receiver-logs":
             print("STL_FIXTURE",side,action,name,json.dumps(result),flush=True)
         return result
+    resume=a.resume_probe or a.resume_initial_probe
     for side,(host,uuid,ip) in hosts.items():
         require(run("incus","config","get",host,"volatile.uuid").strip()==uuid and
                 run("incus","config","get",host,"user.nodrix-scope").strip()==base.SCOPE and
                 run("incus","exec",host,"--","hostname").strip()==host,"wrong guest identity")
-        if a.resume_probe:
+        if resume:
             for n,h in hashes.items():
                 require(run("incus","exec",host,"--","sha256sum",str(inp/n)).split()[0]==h,
                         "retained guest input changed")
@@ -367,14 +368,14 @@ def orchestrate(a):
             for p in (root,inp):
                 require(run("incus","exec",host,"--","sh","-c",'test ! -e "$1" && test ! -L "$1" && echo ABSENT',"sh",str(p)).strip()=="ABSENT","fixture path occupied")
     evidence=Path("/root")/(a.label+"-evidence")
-    if a.resume_probe:
+    if resume:
         plan=private_json(evidence/"plan.json")
         require(list(plan["pairs"])==a.modes.split(",") and plan["ip_a"]==a.a_ip and
                 plan["ip_b"]==a.b_ip and plan["stl_sha256"]==a.stl_sha256,
                 "retained plan differs from selected fixture")
         saved=private_json(evidence/"jobs.json")
         samples=private_json(evidence/"samples.json")
-        verify_resume(a.resume_probe,plan,saved,samples,hosts,root,inp,call)
+        verify_resume(resume,bool(a.resume_probe),plan,saved,samples,hosts,root,inp,call)
     else:
         evidence.mkdir(mode=0o700)
         print("STL_MANAGED_EVIDENCE",str(evidence),flush=True)
@@ -433,17 +434,17 @@ def orchestrate(a):
         if r.get("lifecycle_revision"):x["revision"]=r["lifecycle_revision"]
         if native_state:x["native_state"]=r["native_lifecycle"]
         return x
-    def probe(name,after_start=False):
+    def probe(name):
         # A listener may have lost the remote dial association during stop/start.
         # Exercise the native dial direction first, then verify reverse traffic.
-        sides=(("b","a"),("a","b")) if after_start and name!="ipsec" else (("a","b"),("b","a"))
+        sides=(("b","a"),("a","b")) if name!="ipsec" else (("a","b"),("b","a"))
         for side,peer in sides:
             batch=call(side,"probe",name);logs=set(call(peer,"receiver-logs"))
             for v in batch:
                 require(f"RECEIVER {name} {v['transport']} {v['bytes']} {v['sha256']}" in logs,"receiver hash missing")
             samples.extend(batch)
             write_private(evidence/"samples.json",samples)
-    if not a.resume_probe:
+    if not resume:
         for name,p in plan["pairs"].items():
             create=call("a","create",name)
             path=root/"private"/(name+".offer")
@@ -465,10 +466,10 @@ def orchestrate(a):
                 job(side,name,"adopt","initial-adopt",resource=v,instance_lifecycle=selected(r,True))
         for side in hosts:call(side,"receiver-start")
     for name,p in plan["pairs"].items():
-        if a.resume_probe and name!=a.resume_probe and list(plan["pairs"]).index(name)<list(plan["pairs"]).index(a.resume_probe):
+        if resume and list(plan["pairs"]).index(name)<list(plan["pairs"]).index(resume):
             continue
         if name==a.resume_probe:
-            probe(name,after_start=True)
+            probe(name)
             print("STL_MANAGED_PAIR_LIFECYCLE_PASS",name,flush=True)
             continue
         probe(name)
@@ -483,7 +484,7 @@ def orchestrate(a):
         require(r["native_lifecycle"]=="stopped","selected stop unverified")
         job("a",name,"start","start",instance_lifecycle=selected(r))
         if p["mode"]=="ipsec":call("a","connect",name)
-        probe(name,after_start=True)
+        probe(name)
         print("STL_MANAGED_PAIR_LIFECYCLE_PASS",name,flush=True)
     for name in plan["pairs"]:
         for side in ("b","a"):
@@ -498,7 +499,9 @@ def main():
     for k in ("bundle","manifest-sha256","label","a","a-uuid","a-ip","b","b-uuid","b-ip","stl-sha256"):
         h.add_argument("--"+k,required=True)
     h.add_argument("--modes",default=",".join(MODES))
-    h.add_argument("--resume-probe",choices=MODES,help="continue exact retained post-start probe checkpoint; --bundle selects retained guest inputs")
+    resume=h.add_mutually_exclusive_group()
+    resume.add_argument("--resume-probe",choices=MODES,help="continue exact retained post-start probe checkpoint; --bundle selects retained guest inputs")
+    resume.add_argument("--resume-initial-probe",choices=MODES,help="continue before first payload probe of the selected adopted pair")
     g=sub.add_parser("guest");g.add_argument("action")
     for k in ("label","host","side","ip","name"):g.add_argument("--"+k,required=True)
     a=p.parse_args()
