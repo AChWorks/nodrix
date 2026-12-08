@@ -194,7 +194,26 @@ func (s STL) inspectLegacySTL(ctx context.Context, v protocol.Resource) (Observa
 	if e != nil {
 		return Observation{}, e
 	}
-	return nativeLinkObservation(status, k, v, s.Digest), nil
+	return legacySTLObservation(ctx, status, k, v, s.Digest, s.ip)
+}
+
+func legacySTLObservation(ctx context.Context, status stlResult, k *kernelLink, v protocol.Resource, digest string, runIP func(context.Context, ...string) ([]byte, error)) (Observation, error) {
+	o := nativeLinkObservation(status, k, v, digest)
+	// Old status verifies the interface, not the FOU receive tuple. Keep
+	// the existing historical check; the modern provider owns its own
+	// native verification and never reaches this fallback.
+	if v.Link.Backend == protocol.STLModeGREFou && o.Exact {
+		present, conflict, err := verifyFOUReceiver(ctx, runIP, v.Link.UnderlayLocal, v.Link.UnderlayPeer, v.Link.UDPPort)
+		if err != nil {
+			return Observation{}, err
+		}
+		if !present || conflict {
+			o.Exact, o.PassiveLink, o.ThroughputRevision = false, nil, ""
+			o.Owned = !conflict
+			o.Detail = "STL GRE/FOU interface verified, receive mapping absent or differs"
+		}
+	}
+	return o, nil
 }
 
 // Historical providers lack saved intent. Retain the minimum legacy
@@ -207,8 +226,8 @@ func nativeLinkObservation(status stlResult, k *kernelLink, v protocol.Resource,
 		d := k.Info.Data
 		exact = k.Info.Kind == backend && d.Local == l.UnderlayLocal && d.Remote == l.UnderlayPeer
 		if encapsulation == "fou" {
-			// The selected kernel alias and public configuration establish
-			// ownership; passive telemetry is correlated separately below.
+			// Match the public interface configuration. The legacy caller
+			// also verifies the FOU receiver; metrics remain optional.
 			exact = exact && exactUDPEncapsulation(d.Encap, encapsulation, l.UDPPort)
 		} else {
 			exact = exact && encapsulation == "native" && d.Encap == nil
