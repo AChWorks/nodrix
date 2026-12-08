@@ -2478,6 +2478,40 @@ Open **Connectivity → Logical services** to create a ServiceID and stable endp
 
 The structured owner-local equivalents are `nodrix ops -socket <controller-socket> -group <id> nodes`, `node-metadata-save`, `services`, `service`, and `service-save`. Read the existing node or service first to obtain the exact revision and writer generation; save actions accept the typed change document on stdin. Select an exact historical service revision with `-service-revision`. Interactive Controller menus expose these same operations, including prepared-document saves. The delegated catalog exposes `node_metadata_save`, `services`, `service`, and `service_save` with explicit operation/node/resource scope. Service reads and writes use exact binding and path dependencies; group membership does not imply authorization. Neither service catalog edits nor metadata edits submit a native operation. Native lifecycle remains separately explicit.
 
+## Internal multi-endpoint creation-stage admission (R1)
+
+The Controller's internal `SubmitPreparedStage` and `ReadPreparedStage`
+reuse the existing prepared operation envelopes, node/resource authority,
+schema activation and immutable Job/Receipt records. For a selected
+multi-endpoint stage, new admissions commit together or roll back together.
+Native execution is still independent per Agent; an uncertain or rejected
+effect on one side does not roll back the successful side. Read the exact
+selected children together from one retained snapshot. A missing history
+record is not proof that no effect occurred. Reconcile an uncertain native
+result with the existing Agent journal before considering another effect.
+
+An explicitly selected reused managed dependency binds its current
+effective central or returned operation record and authority fence. A
+takeover alone does not publish returned configuration. A later verified
+central operation supersedes the returned record even at the same fence.
+New dependent admissions check these selected records under the existing
+node locks; replay of already admitted exact children does not re-admit
+effects when a dependency changes. This check is neither a native
+reservation nor liveness, handshake or payload evidence. External/direct
+connectivity requires no managed dependency selection. Shared links can
+serve multiple independent consumers; ordinary native dependency and
+ownership checks remain authoritative. No new wire/storage schema,
+provider default, mandatory probe, or usage policy is introduced.
+
+This is internal orchestration groundwork, not an exposed complete
+tunnel-creation wizard or persisted tunnel workflow. A caller must retain
+the exact ordered stage selections and perform the existing authorization
+checks before admission. The native pairing and protected cross-node
+handoff security contract remains separate. Service bindings use the
+existing revisioned logical catalog; they do not allocate or remove
+network resources. The selected native observations and actual independent
+receiver evidence remain distinct from historical admission status.
+
 ## Independent engine instance lifecycle (R1)
 
 In **Connectivity**, use **Inspect lifecycle** on the exact retained resource, then open its verified operation record. Review the independent management intent and native activation. Choose Start, Stop, Restart, Detach or explicit Adopt where applicable, review the exact prepared selection and confirm. Refresh the observation if its ownership or native revision has changed. The Controller queues the selected operation; the Agent independently verifies it before execution. An inspection or prepared preview does not change the instance.
@@ -3742,17 +3776,21 @@ run `TestReleasedSTLIPsecPreview` with
 Retire the private generated offer files after the run.
 
 The earlier release Preview and synthetic journal evidence is retained.
-The local structured pairing and explicit Connect/Status entrypoints
-are implemented; their actual installed native activation, two-node
-orchestration, protected recovery/retirement, and guided operator flow
-remain unqualified or incomplete as applicable. Reuse STL's existing native IPsec qualification; do not repeat
-its standalone IKE/SA/XFRM or exhaustive ESP/NAT-T transport tests.
-On the selected lab guests, `stl doctor ipsec --json` previously reported
-missing StrongSwan tooling and native-exclusive unit/configuration/origin.
-Use the documented provider prerequisites when a representative actual
-manager workflow requires them; do not replace the baseline STL
-installation or unrelated service ownership. A provider-contract gap
-is an integration dependency, not a reason to reimplement its engine.
+The local structured pairing and explicit Connect/Status entrypoints,
+installed protected creation/import/adoption, repair, tuning, stop/start,
+bidirectional TCP/UDP and exact retirement are qualified for both
+[ESP](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7504571592)
+and [NAT-T](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7505496450)
+on the dedicated two-VM lab. [Protected crash-handoff file/State recovery](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7505288745)
+has its own narrower acceptance. These results do not qualify automatic
+protected two-node creation, every native reconciliation transition,
+guided operator workflows, arbitrary NAT topologies or field operation.
+Reuse STL's existing native qualification; do not repeat standalone
+IKE/SA/XFRM or exhaustive ESP/NAT-T transport tests. The selected lab
+provider prerequisites have been installed and verified at the recorded
+scope. For other targets use actual native prerequisite discovery; do
+not replace unrelated service ownership. A provider-contract gap is an
+integration dependency, not a reason to reimplement its engine.
 
 ### Local protected WSS, QUIC and MASQUE workflows
 

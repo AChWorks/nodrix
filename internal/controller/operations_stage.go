@@ -9,6 +9,69 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// SubmitPreparedStage is the internal admission primitive for a reviewed
+// multi-endpoint creation stage. Every child must retain its exact selected
+// writer, actor, resource and fence. A conflict in any child rolls back the
+// entire new admission, including schema activation and authority rows.
+// Optional dependencies are explicitly selected current retained resources,
+// not automatic discovery, a liveness probe or a requirement to manage an
+// existing physical/external connection. Previously admitted exact jobs
+// retain their receipts; this is not a cross-node native transaction or a
+// new public operation type. Callers
+// retain the ordered selection and reconcile each ordinary job separately.
+func (s *Store) SubmitPreparedStage(ctx context.Context, commands []protocol.Command, dependencies []InspectSelection, actor string) error {
+	if len(commands) == 0 {
+		return diagnostic.Known("submit.empty_selection", "validation", errors.New("select prepared operations"))
+	}
+	prepared := make([]protocol.Command, 0, len(commands))
+	for _, c := range commands {
+		if c.Epoch != s.epoch || c.WriterGeneration != s.writerGeneration || c.Actor != actor || c.Version != c.WireVersion() {
+			return diagnostic.Known("submit.preview_changed", "conflict", ErrConflict)
+		}
+		v, err := s.prepareEnqueue(c, actor)
+		if err != nil {
+			return err
+		}
+		prepared = append(prepared, v)
+	}
+	return s.enqueueCommands(ctx, prepared, dependencies)
+}
+
+// ReadPreparedStage observes the exact selected children from one
+// repeatable-read snapshot, in the caller's order. No second operation
+// journal, aggregate success claim or implied peer/data-plane readiness.
+// Missing history is not evidence that a native effect did not occur.
+func (s *Store) ReadPreparedStage(ctx context.Context, commands []protocol.Command) ([]Job, error) {
+	tx, _, err := beginBrowse(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	out := make([]Job, 0, len(commands))
+	for _, c := range commands {
+		if err := c.Validate(); err != nil {
+			return nil, diagnostic.Known("submit.read_selection", "validation", err)
+		}
+		j, err := readJob(ctx, tx, c.ID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			out = append(out, Job{Command: c, State: "not_retained"})
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if j.Command.Fingerprint() != c.Fingerprint() {
+			return nil, diagnostic.Known("submit.read_selection", "conflict", ErrConflict)
+		}
+		terminal := j.State == "verified" || j.State == "rejected" || j.State == "uncertain"
+		if terminal != (j.Receipt != nil) || j.Receipt != nil && (j.Receipt.State != j.State || j.Receipt.ValidateFor(c, "remote") != nil) {
+			return nil, diagnostic.Known("submit.read_receipt", "integrity", errors.New("retained operation receipt differs from exact selected job"))
+		}
+		out = append(out, j)
+	}
+	return out, nil
+}
+
 // These helpers use the same ordinary job identity and current resource
 // selection as single-endpoint operations. The caller explicitly chooses
 // dependencies; no topology, extra probe, mandatory underlay or native
