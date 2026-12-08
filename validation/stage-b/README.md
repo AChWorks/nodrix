@@ -1941,8 +1941,9 @@ session and call `validateHumanPanelBrowser(page, base)` from
 `human-panel-browser.mjs`. After successful browser verification, close
 that browser and signal the exact printed private completion marker.
 This browser fixture uses only synthetic accounts; it exercises real
-login, forms, readback, responsive EN/FA themes, mobile navigation and
-repeat-row focus. Never use an existing/live database or production URL.
+login, forms, readback, responsive EN/FA themes, mobile navigation,
+repeat-row focus and a populated linked-credential lifecycle (issue,
+rotation, expiration and revocation). Never use an existing/live database or production URL.
 
 This fixture uses real PostgreSQL, verified Unix peer administration,
 TLS HTTPS/MCP, the shared in-process human application adapter,

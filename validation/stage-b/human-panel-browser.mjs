@@ -59,6 +59,28 @@ export async function validateHumanPanelBrowser(page, base) {
     await logout();
 
     await login("operator-b","fixture-human-password-only");
+    await page.setViewportSize({width:1024,height:720});
+    await page.goto(base+"/human/settings?lang=en");
+    const addConnection=page.locator('form:has(input[name=kind][value=connection]):has(input[name=action][value=issue])');
+    const connectionID="browser-fixture-link";
+    await addConnection.locator('input[name=id]').fill(connectionID);
+    await addConnection.locator('select[name=channel]').selectOption("api");
+    await addConnection.locator("button").click();
+    const firstCredential=page.locator("#human-credential");
+    await firstCredential.waitFor();
+    assert(await firstCredential.evaluate(e=>e.readOnly&&!e.hasAttribute("name")),"credential became a submitted or editable field");
+    const firstSecret=await firstCredential.inputValue();
+    assert(firstSecret.length>0,"missing privately prepared fixture credential");
+    await page.locator('a[lang=fa]').click();
+    assert(await page.locator("#human-credential").count()===0,"language navigation redisplayed credential");
+    const firstReview=page.locator("#operation-preview");
+    await firstReview.locator('input[name=confirm]').check();
+    await firstReview.locator("button").click();
+    await page.waitForURL("**/human/settings");
+    const connectionRecord=()=>page.locator("details.record").filter({hasText:connectionID});
+    assert(await connectionRecord().count()===1,"prepared connection not recorded");
+    assert(await connectionRecord().locator("summary .status").evaluate(e=>e.classList.contains("s-active")),"effective state not active");
+    assert(!(await page.locator("main").innerText()).includes(firstSecret),"secret present in readback");
     await check(["/human/settings","/human/nodes","/human/nodes/fixture-node-b"]);
     assert(!(await page.locator("main").innerText()).includes("fixture-node-a"),"foreign node in own detail");
     // Exercise mobile navigation and actual form review/confirmation, not
@@ -92,8 +114,43 @@ export async function validateHumanPanelBrowser(page, base) {
     await review.locator("button").click();
     await page.waitForURL("**/human/settings");
     assert(await channels.locator('input[name=api_enabled]').isChecked(),"channel re-enable not reflected");
+    // Exercise the existing connection edit/rotate/revoke forms against the
+    // disposable fixture. Never print either synthetic bearer value.
+    const openConnection=async () => {
+        const record=connectionRecord();
+        if (!await record.evaluate(e=>e.open)) await record.locator("summary").click();
+        return record.locator("form");
+    };
+    let connection=await openConnection();
+    await connection.locator('select[name=action]').selectOption("issue");
+    await connection.locator("button").click();
+    const nextSecret=await page.locator("#human-credential").inputValue();
+    assert(nextSecret.length>0&&nextSecret!==firstSecret,"rotation did not prepare a different credential");
+    await review.locator('input[name=confirm]').check();
+    await review.locator("button").click();
+    await page.waitForURL("**/human/settings");
+    connection=await openConnection();
+    await connection.locator('select[name=action]').selectOption("edit");
+    await connection.locator('input[name=expires_at]').fill("2020-01-01T00:00:00Z");
+    await connection.locator("button").click();
+    await review.locator('input[name=confirm]').check();
+    await review.locator("button").click();
+    await page.waitForURL("**/human/settings");
+    assert(await connectionRecord().locator("summary .status").evaluate(e=>e.classList.contains("s-expired")),"expiry readback");
+    connection=await openConnection();
+    await connection.locator('select[name=action]').selectOption("revoke");
+    await connection.locator("button").click();
+    await review.locator('input[name=confirm]').check();
+    await review.locator("button").click();
+    await page.waitForURL("**/human/settings");
+    assert(await connectionRecord().locator("summary .status").evaluate(e=>e.classList.contains("s-revoked")),"revocation readback");
+    assert(!(await page.locator("main").innerText()).includes(nextSecret),"rotated secret present in readback");
+    await logout();
+    await login("fixture-owner","synthetic-panel-test-password-only");
+    await page.goto(base+"/settings/users/operator-b?lang=fa");
+    assert(await connectionRecord().locator("summary .status").evaluate(e=>e.classList.contains("s-revoked")),"owner readback disagrees");
     assert(errors.length===0,JSON.stringify(errors));
     await page.setViewportSize({width:1024,height:720});
-    await page.goto(base+"/human/settings?lang=fa");
-    return {matrixCount:matrix.length,noOverflow:matrix.every(v=>v.scroll<=v.width+1),repeatRowsAndFocus:true,mobileNavigation:true,channelReviewReadback:true,recordedReview:true,errors};
+    await page.goto(base+"/settings/users/operator-b?lang=fa");
+    return {matrixCount:matrix.length,noOverflow:matrix.every(v=>v.scroll<=v.width+1),repeatRowsAndFocus:true,mobileNavigation:true,channelReviewReadback:true,recordedReview:true,populatedLinkedConnection:true,linkedIssueRotationExpiryRevocation:true,ownerReadback:true,secretNotRepeated:true,errors};
 }
