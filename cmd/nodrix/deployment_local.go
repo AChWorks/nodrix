@@ -108,6 +108,20 @@ func runLocalLifecycle(ctx context.Context, args []string, out io.Writer) error 
 		}
 		result, err := applyNativePackage(ctx, selection, os.Stdin, os.Stderr)
 		return errors.Join(err, emitRecovery(out, result))
+	case "stl-release-prepare":
+		var selection localSTLReleasePlan
+		if err := readSelectedConfig(*plan, &selection); err != nil {
+			return err
+		}
+		result, err := prepareSTLRelease(ctx, selection, os.Stderr)
+		return errors.Join(err, emitRecovery(out, result))
+	case "stl-native-operation":
+		var selection localSTLNativePlan
+		if err := readSelectedConfig(*plan, &selection); err != nil {
+			return err
+		}
+		result, err := applyLocalSTLNative(ctx, selection, os.Stderr)
+		return errors.Join(err, emitRecovery(out, result))
 	case "native-engine-install-prepare":
 		var selection localEngineInstallPlan
 		if err := readSelectedConfig(*plan, &selection); err != nil {

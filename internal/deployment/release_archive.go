@@ -19,7 +19,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/privatefs"
 )
 
-// ArchiveMemberSelection identifies one regular executable in an already
+// ArchiveMemberSelection identifies one regular member in an already
 // authenticated tar.gz release asset. An independent member identity is
 // optional: if omitted, derive it from the exact verified archive bytes.
 // The archive path is never a destination filesystem path.
@@ -84,38 +84,19 @@ func (r archiveContextReader) Read(p []byte) (int, error) {
 // published member has its own immutable identity and durability receipt;
 // a retry after a partial publication can reuse the verified member.
 func (s VersionStore) AcquireReleaseArchive(ctx context.Context, p ReleaseArchivePlan, client *http.Client) (out ReleaseArchiveResult, err error) {
-	if (p.Release == nil) == (p.ReleaseInstall == nil) || p.ReleaseInstall != nil && len(p.Sources) != 0 || len(p.Members) == 0 {
-		return out, archiveError("validation", "select one exact tar.gz release source plan and at least one executable member")
-	}
-	selected := make(map[string]int, len(p.Members))
-	for i, m := range p.Members {
-		name, ok := archiveMemberName(m.Name)
-		if !ok || m.ExpectedIdentity != (artifact.Identity{}) && !validVersion(m.ExpectedIdentity) {
-			return out, archiveError("validation", "invalid selected archive member or expected identity")
-		}
-		if _, exists := selected[name]; exists {
-			return out, archiveError("validation", "duplicate selected archive member")
-		}
-		selected[name] = i
+	selected, err := selectedArchiveMembers(p)
+	if err != nil {
+		return out, err
 	}
 	root, err := s.open(ctx)
 	if err != nil {
 		return out, err
 	}
 	defer root.Close()
-	release, sources := p.Release, p.Sources
-	if p.ReleaseInstall != nil {
-		resolution, resolvedSources, e := resolveReleaseSources(ctx, *p.ReleaseInstall, client)
-		out.MetadataAttempts, out.Resolution = resolution.MetadataAttempts, resolution.Resolution
-		if e != nil {
-			return out, e
-		}
-		release, sources = &resolution.Resolution.Release, resolvedSources
+	release, sources, err := resolveArchiveRelease(ctx, p, client, &out)
+	if err != nil {
+		return out, err
 	}
-	if release.Component == "" || release.Version == "" || release.OS == "" || release.Arch == "" || !validVersion(release.Identity) {
-		return out, archiveError("validation", "exact release/component/platform and archive identity required")
-	}
-	out.Archive = release
 
 	// The existing store owns this private temporary directory. It has no
 	// selectors and is never executable or published as an installed version.
@@ -154,6 +135,94 @@ func (s VersionStore) AcquireReleaseArchive(ctx context.Context, p ReleaseArchiv
 		}
 	}
 	return out, nil
+}
+
+// Both executable publication and private native installer staging use the
+// same release selection and exact archive member validation.
+func selectedArchiveMembers(p ReleaseArchivePlan) (map[string]int, error) {
+	if (p.Release == nil) == (p.ReleaseInstall == nil) || p.ReleaseInstall != nil && len(p.Sources) != 0 || len(p.Members) == 0 {
+		return nil, archiveError("validation", "select one exact tar.gz release source plan and at least one regular member")
+	}
+	selected := make(map[string]int, len(p.Members))
+	for i, m := range p.Members {
+		name, ok := archiveMemberName(m.Name)
+		if !ok || m.ExpectedIdentity != (artifact.Identity{}) && !validVersion(m.ExpectedIdentity) {
+			return nil, archiveError("validation", "invalid selected archive member or expected identity")
+		}
+		if _, exists := selected[name]; exists {
+			return nil, archiveError("validation", "duplicate selected archive member")
+		}
+		selected[name] = i
+	}
+	return selected, nil
+}
+
+func resolveArchiveRelease(ctx context.Context, p ReleaseArchivePlan, client *http.Client, out *ReleaseArchiveResult) (*ReleaseExecutable, []ArtifactSource, error) {
+	release, sources := p.Release, p.Sources
+	if p.ReleaseInstall != nil {
+		resolution, resolvedSources, e := resolveReleaseSources(ctx, *p.ReleaseInstall, client)
+		out.MetadataAttempts, out.Resolution = resolution.MetadataAttempts, resolution.Resolution
+		if e != nil {
+			return nil, nil, e
+		}
+		release, sources = &resolution.Resolution.Release, resolvedSources
+	}
+	if release.Component == "" || release.Version == "" || release.OS == "" || release.Arch == "" || !validVersion(release.Identity) {
+		return nil, nil, archiveError("validation", "exact release/component/platform and archive identity required")
+	}
+	out.Archive = release
+
+	return release, sources, nil
+}
+
+// StageReleaseArchiveInput retains the authenticated archive and selected
+// regular members as private data (never installed executable versions).
+// A native installer can consume the original verified archive using its
+// own format, names and maintenance contract. The stage is no-replace and
+// durable; partial publication is reported by the existing Staged receipt.
+// Members use internal indexed names; no archive path is materialized.
+func StageReleaseArchiveInput(ctx context.Context, directory, archiveName string, p ReleaseArchivePlan, client *http.Client) (out ReleaseArchiveResult, staged Staged, err error) {
+	selected, err := selectedArchiveMembers(p)
+	if err != nil {
+		return out, staged, err
+	}
+	if !filepath.IsAbs(directory) || filepath.Clean(directory) != directory || directory == "/" || !validMemberName(archiveName) {
+		return out, staged, archiveError("validation", "select a new absolute private directory and archive basename")
+	}
+	if p.ReleaseInstall != nil && p.ReleaseInstall.Request.Asset != archiveName {
+		return out, staged, archiveError("conflict", "archive name differs from selected metadata asset")
+	}
+	for i := range p.Members {
+		if archiveName == archiveStageMember(i) {
+			return out, staged, archiveError("validation", "archive name conflicts with selected staging member")
+		}
+	}
+	if err = TrustedInstallDirectory(filepath.Dir(directory)); err != nil {
+		return out, staged, err
+	}
+	release, sources, err := resolveArchiveRelease(ctx, p, client, &out)
+	if err != nil {
+		return out, staged, err
+	}
+	selection := Selection{Component: release.Component, Version: release.Version, Members: []Member{{Name: archiveName, Identity: release.Identity}}}
+	published, err := privatefs.Publish(ctx, directory, "deployment.archive_input", ".nodrix-archive-input-", func(root *os.Root, _ string) error {
+		if err := acquireSelectedMember(ctx, root, selection.Members[0], sources, client, &out.Attempts); err != nil {
+			return err
+		}
+		observed, err := extractArchiveMembers(ctx, root, archiveName, p.Members, selected)
+		if err != nil {
+			return err
+		}
+		out.Members = observed
+		for i, m := range observed {
+			selection.Members = append(selection.Members, Member{Name: archiveStageMember(i), Identity: m.Identity})
+		}
+		return nil
+	})
+	if published {
+		staged = Staged{Selection: selection, Directory: directory, Published: true, Durable: err == nil}
+	}
+	return out, staged, err
 }
 
 func archiveStageMember(i int) string { return fmt.Sprintf("member-%d", i) }

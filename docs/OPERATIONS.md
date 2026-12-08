@@ -1386,7 +1386,71 @@ preparation reports selected prerequisites; actual process/invocation and
 runtime readiness are still established by the ordinary native adapter.
 Existing custom units or independently installed artifacts remain supported
 through the explicit unit-install/adopt and native-engine-prepare steps
-below. STL's shared installation uses its own native installer.
+below.
+
+### STL native release installation and maintenance
+
+STL has a shared binary and native State, not independently installed
+Backhaul/FRP service versions. Use the provider's native installer from
+the authenticated local-install release archive. NODRIX does not recreate
+STL's install records, companion pins, package logic or maintenance lock.
+
+1. Discover and select an exact published local-install archive (including
+   its authenticated SHA256 and length), or an independently retained
+   release. Run `deployment-local -action stl-release-prepare -plan PATH`.
+   The protected plan selects `directory` (new private input stage),
+   `bundle_directory` (distinct new private native bundle),
+   `archive_name` (exact native release asset name for this platform),
+   and either `release` with ordered `sources` or `release_install`
+   (exact selected metadata/asset and sources). Optional
+   `source_timeout` is the existing per-source HTTP budget.
+   It uses the shared acquisition/verification path, retains the exact
+   archive and its regular installer member as private data, invokes
+   the authenticated installer's own `unpack`, and publishes the
+   verified native bundle without replacement. The result contains
+   `archive`, `input` and `bundle` receipts. A failed native unpack
+   does not publish a partial bundle. Reuse the verified local archive
+   for a new preparation if the input stage was already published.
+2. Run `deployment-local -action stl-native-operation -plan PATH` with
+   the exact `directory` and `selection` from the bundle receipt.
+   Select the operation explicitly:
+   - `requirements` with optional native `backends` reports the
+     installer's actual package preview. It does not apply it.
+   - `install` or `update` with the existing resolved `prefix`
+     and optional native `backends` uses the exact offline bundle.
+     Review the native prerequisites and effects first. The provider
+     decides supported platforms, packaging, native ownership and
+     upgrade/downgrade compatibility. A nondefault prefix can be used
+     for an isolated offline installation under the native contract.
+   - `prepare` selects the native `backends`, existing `prefix`,
+     `expected_missing` (including an explicitly empty string),
+     and `expected_apt_plan_sha256` from the accepted native preview.
+     The native installer rechecks the actual package transaction.
+   - `companion-wss` / `companion-quic` select an existing
+     `prefix` and `companion` (absolute path and exact byte
+     `identity`). The selected file is privately staged with its
+     native basename, and the installer checks its own pin and
+     ownership. No independent NODRIX companion version table.
+   The local operator owns these explicit native effects. The
+   installer's diagnostics are emitted on stderr; stdout is the
+   structured result. A failed or interrupted effect can be partial;
+   reconcile native state before another invocation. Successful
+   install/update is followed by independent observation of the
+   exact installed core bytes; preparation/companion operations
+   observe unchanged core identity. These are native maintenance
+   receipts, not a running Agent or Link readiness verdict.
+3. Before updating a shared live installation, coordinate all existing
+   State readers/writers, current native operations, Agent/boot
+   configuration and verified recovery. The above local installer
+   operations do not quiesce or restart Agents, mutate their
+   configuration, permit a State migration or update a running
+   Controller. Use the existing native-engine-prepare and authorized
+   Agent deployment workflow below with the observed installed
+   executable. The native installer retains ownership of its
+   transaction/recovery; do not replace only a binary across an
+   incompatible native State schema.
+
+#### Explicit native engine preparation steps
 
 If acquisition or unit publication fails, retain the receipt, selected
 immutable artifacts and already admitted units. Reconcile the exact native

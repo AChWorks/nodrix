@@ -244,3 +244,44 @@ func TestArchiveAcquisitionMetadataWithoutDigest(t *testing.T) {
 	}
 	assertArchiveClean(t, s, 1)
 }
+
+func TestStageNativeArchiveInput(t *testing.T) {
+	ctx := context.Background()
+	raw := archiveGzip(t, archiveTar(t,
+		archiveFixtureMember{"install.sh", "selected native script", tar.TypeReg},
+		archiveFixtureMember{"other", "not extracted", tar.TypeReg},
+	))
+	s, p := archiveFixture(t, raw, ArchiveMemberSelection{Name: "install.sh"})
+	p.Sources = append([]ArtifactSource{{LocalSource, filepath.Join(s.directory, "absent")}}, p.Sources...)
+	dir := filepath.Join(filepath.Dir(s.directory), "native-input")
+	out, staged, err := StageReleaseArchiveInput(ctx, dir, "original.tar.gz", p, nil)
+	if err != nil || !staged.Published || !staged.Durable || len(out.Attempts) != 2 || out.Attempts[0].State != "failed" ||
+		out.Attempts[1].State != "verified_bytes" || len(staged.Selection.Members) != 2 || out.Members[0].Installed != nil {
+		t.Fatal(out, staged, err)
+	}
+	if err := InspectStage(ctx, dir, staged.Selection); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range staged.Selection.Members {
+		if m.Executable {
+			t.Fatal("native source staged as an executable")
+		}
+	}
+	if _, _, err := StageReleaseArchiveInput(ctx, dir, "original.tar.gz", p, nil); err == nil {
+		t.Fatal("replaced existing input")
+	}
+	if err := InspectStage(ctx, dir, staged.Selection); err != nil {
+		t.Fatal("overwrote existing input", err)
+	}
+	if _, _, err := StageReleaseArchiveInput(ctx, dir+"-bad", "member-0", p, nil); err == nil {
+		t.Fatal("accepted colliding archive name")
+	}
+	p.Members = []ArchiveMemberSelection{{Name: "missing"}}
+	if _, _, err := StageReleaseArchiveInput(ctx, dir+"-bad", "original.tar.gz", p, nil); err == nil {
+		t.Fatal("accepted missing member")
+	}
+	if _, err := os.Stat(dir + "-bad"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("published invalid stage", err)
+	}
+	assertArchiveClean(t, s, 0)
+}
