@@ -41,16 +41,13 @@ func TestSTLRouteAttachmentReadback(t *testing.T) {
 		{legacy: true, name: "legacy GRE native wrong kind", backend: "gre", encap: "native", wrongKind: true, intentCalls: 1},
 		{legacy: true, name: "legacy IPIP native wrong encapsulation", backend: "ipip", encap: "native", wrongEncap: true, intentCalls: 1},
 		{legacy: true, name: "legacy kernel unavailable", backend: "gre", encap: "native", kernelErr: readFailed, intentCalls: 1},
-		{name: "modern FOU receiver exact", backend: "gre", encap: "fou", modern: true, inventory: "[" + good + "]", want: true, routeCalls: 1, fouCalls: 1},
-		{name: "modern FOU receiver missing despite lease", backend: "gre", encap: "fou", modern: true, inventory: "[]", routeCalls: 1, fouCalls: 1},
-		{name: "modern FOU receiver conflicting despite lease", backend: "gre", encap: "fou", modern: true, inventory: "[" + strings.Replace(good, "192.0.2.1", "192.0.2.3", 1) + "]", routeCalls: 1, fouCalls: 1},
-		{name: "modern FOU receiver read failed", backend: "gre", encap: "fou", modern: true, fouErr: readFailed, routeCalls: 1, fouCalls: 1},
+		{name: "modern FOU provider authoritative", backend: "gre", encap: "fou", modern: true, wrongKind: true, wrongEncap: true, want: true},
 		{name: "modern FOU wrong interface index", backend: "gre", encap: "fou", modern: true, wrongIndex: true},
 		{name: "modern FOU status error", backend: "gre", encap: "fou", modern: true, statusErr: readFailed},
 		{name: "modern FOU reported failure", backend: "gre", encap: "fou", modern: true, statusFailure: true},
 		{name: "modern GRE GUE unchanged", backend: "gre", encap: "gue", modern: true, want: true},
 		{name: "unknown lease cannot silently downgrade", backend: "gre", encap: "fou", unknownLease: true, intentErr: errSTLIntentUnavailable, intentCalls: 1},
-		{name: "intent supported but status lacks lease metadata", backend: "gre", encap: "fou", inventory: "[" + good + "]", want: true, intentCalls: 1, routeCalls: 1, fouCalls: 1},
+		{name: "intent supported but status lacks lease metadata", backend: "gre", encap: "fou", intentErr: nil, want: true, intentCalls: 1},
 		{name: "modern intent error without lease metadata", backend: "gre", encap: "fou", intentErr: readFailed, intentCalls: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -96,7 +93,7 @@ func TestSTLRouteAttachmentReadback(t *testing.T) {
 				k.OperState = nil
 			}
 			intentCalls, routeCalls, fouCalls := 0, 0, 0
-			s := STL{nativeReads: &stlNativeReadback{
+			s := STL{routeReads: &stlRouteReadback{
 				status: func(_ context.Context, id string) (stlResult, error) {
 					if id != v.Instance {
 						t.Fatal("wrong status selection", id)
@@ -173,7 +170,7 @@ func TestSTLRouteAttachmentReadback(t *testing.T) {
 		})
 	}
 	// Invalid IDs must fail before any native read.
-	if _, err := (STL{nativeReads: &stlNativeReadback{}}).ResolveRouteAttachment(context.Background(), "invalid"); err == nil {
+	if _, err := (STL{routeReads: &stlRouteReadback{}}).ResolveRouteAttachment(context.Background(), "invalid"); err == nil {
 		t.Fatal("invalid identity admitted")
 	}
 }

@@ -16,32 +16,9 @@ import (
 
 type STL struct {
 	Binary, IP, Digest string
-	// Narrow read-only seam for deterministic native observation tests.
-	nativeReads *stlNativeReadback
+	// Narrow read-only seam for deterministic route attachment tests.
+	routeReads *stlRouteReadback
 }
-
-// The production path retains verified provider executable reads and
-// native kernel inventory; only the read-only inputs are substitutable
-// inside this package.
-type stlNativeReadback struct {
-	status func(context.Context, string) (stlResult, error)
-	intent func(context.Context, string) (stlSavedIntent, error)
-	kernel func(context.Context, bool) ([]kernelLink, error)
-	ip     func(context.Context, ...string) ([]byte, error)
-}
-
-func (s STL) nativeReadback() stlNativeReadback {
-	if s.nativeReads != nil {
-		return *s.nativeReads
-	}
-	return stlNativeReadback{
-		status: func(ctx context.Context, id string) (stlResult, error) {
-			return s.call(ctx, nil, "link", "status", id)
-		},
-		intent: s.savedIntent, kernel: s.kernel, ip: s.ip,
-	}
-}
-
 type stlLink struct {
 	ID, Backend, Encapsulation string
 	ProviderIdentity           stlProviderIdentity `json:"provider_identity,omitempty"`
@@ -179,7 +156,7 @@ func (s STL) Inspect(ctx context.Context, v protocol.Resource) (Observation, err
 	if v.Engine != "stl" || v.Validate() != nil {
 		return Observation{}, errors.New("valid native STL resource required")
 	}
-	i, err := s.nativeReadback().intent(ctx, v.Instance)
+	i, err := s.savedIntent(ctx, v.Instance)
 	if err == nil {
 		return s.inspectProviderIntent(ctx, v, i, nil)
 	}
@@ -225,7 +202,22 @@ func (s STL) inspectLegacySTL(ctx context.Context, v protocol.Resource) (Observa
 }
 
 func legacySTLObservation(ctx context.Context, status stlResult, k *kernelLink, v protocol.Resource, digest string, runIP func(context.Context, ...string) ([]byte, error)) (Observation, error) {
-	return qualifyGREFouObservation(ctx, v, nativeLinkObservation(status, k, v, digest), runIP)
+	o := nativeLinkObservation(status, k, v, digest)
+	// Old status verifies the interface, not the FOU receive tuple. Keep
+	// the existing historical check; the modern provider owns its own
+	// native verification and never reaches this fallback.
+	if v.Link.Backend == protocol.STLModeGREFou && o.Exact {
+		present, conflict, err := verifyFOUReceiver(ctx, runIP, v.Link.UnderlayLocal, v.Link.UnderlayPeer, v.Link.UDPPort)
+		if err != nil {
+			return Observation{}, err
+		}
+		if !present || conflict {
+			o.Exact, o.PassiveLink, o.ThroughputRevision = false, nil, ""
+			o.Owned = !conflict
+			o.Detail = "STL GRE/FOU interface verified, receive mapping absent or differs"
+		}
+	}
+	return o, nil
 }
 
 // Historical providers lack saved intent. Retain the minimum legacy
@@ -491,7 +483,7 @@ func (s STL) ResolveRouteDestination(ctx context.Context, id, destination string
 	if !protocol.ValidSTLLinkID(id) {
 		return "", errors.New("invalid STL attachment identity")
 	}
-	status, err := s.nativeReadback().status(ctx, id)
+	status, err := s.routeReadback().status(ctx, id)
 	if err != nil {
 		return "", err
 	}

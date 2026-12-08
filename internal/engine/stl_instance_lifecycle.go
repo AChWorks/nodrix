@@ -72,8 +72,7 @@ func stlActivationRevision(i stlProviderIdentity, a stlLocalActivation, state st
 }
 
 func (s STL) observeInstance(ctx context.Context, v protocol.Resource) (InstanceObservation, *STLSavedPrecondition, error) {
-	reads := s.nativeReadback()
-	i, err := reads.intent(ctx, v.Instance)
+	i, err := s.savedIntent(ctx, v.Instance)
 	if err != nil {
 		return InstanceObservation{}, nil, err
 	}
@@ -90,7 +89,7 @@ func (s STL) observeInstance(ctx context.Context, v protocol.Resource) (Instance
 	if !exactSTLLifecycleSpec(v, i) || i.Link.ProviderIdentity == (stlProviderIdentity{}) {
 		return InstanceObservation{}, nil, ErrForeign
 	}
-	status, statusErr := reads.status(ctx, v.Instance)
+	status, statusErr := s.call(ctx, nil, "link", "status", v.Instance)
 	if !stlLifecycleWitness(v, i, status) {
 		return InstanceObservation{}, nil, errors.Join(errors.New("exact STL activation observation unavailable"), statusErr)
 	}
@@ -98,15 +97,7 @@ func (s STL) observeInstance(ctx context.Context, v protocol.Resource) (Instance
 	if statusErr == nil && stlStatusOK(status) && i.Link.DesiredLifecycle == "paused" && (status.LocalActivation.State == "down" || status.LocalActivation.State == "absent") && stlReportedTuning(v.Link, status) {
 		state = protocol.InstanceStopped
 	} else if statusErr == nil && stlProviderActive(v, i, status) {
-		// An active GRE interface alone does not prove its FOU receiver.
-		// Preserve the prior Inspect-based lifecycle qualification.
-		present, conflict, err := checkGREFouReceiver(ctx, v, reads.ip)
-		if err != nil {
-			return InstanceObservation{}, nil, err
-		}
-		if present && !conflict {
-			state = protocol.InstanceActive
-		}
+		state = protocol.InstanceActive
 	}
 	// The provider has correlated the selected native observation with
 	// the exact saved revision under its advertised consistency contract.
