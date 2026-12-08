@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -92,6 +93,23 @@ func testOwnerCreationRuntimeMTLS(t *testing.T, ctx context.Context, s *controll
 		request("POST", "/v1/creation-plans/preview", p, 200, &out)
 		if out.Plan.Actor != actor || out.Plan.Origin != "local-owner" || !protocol.ValidDigest(out.Digest) {
 			t.Fatal("unbound owner review")
+		}
+		return out
+	}
+	selectedPair := controller.CreationPair{NodeA: a.id, NodeB: b.id}
+	endpoints := func(commands []protocol.Command) []controller.PairEndpoint {
+		out := []controller.PairEndpoint{}
+		for _, c := range commands {
+			out = append(out, controller.PairEndpoint{Node: c.Node, Resource: c.Resource})
+		}
+		return out
+	}
+	previewPair := func(p controller.PairCreationDraft) controller.CreationOwnerReview {
+		t.Helper()
+		var out controller.CreationOwnerReview
+		request("POST", "/v1/creation-plans/pair-preview", p, 200, &out)
+		if out.Plan.Actor != actor || out.Plan.Origin != "local-owner" || out.Plan.Pair == nil || *out.Plan.Pair != p.Pair || !protocol.ValidDigest(out.Digest) {
+			t.Fatal("unbound pair review")
 		}
 		return out
 	}
@@ -195,7 +213,31 @@ func testOwnerCreationRuntimeMTLS(t *testing.T, ctx context.Context, s *controll
 	if rec.Code != 403 {
 		t.Fatal("unverified owner request admitted", rec.Code)
 	}
-	direct := preview(draft("owner-direct", stage("transfer", transfer("owner-direct-transfer", a.spec.Address.IP, 19600), nil)))
+	directDraft := controller.PairCreationDraft{WorkflowID: "owner-direct", Pair: selectedPair, Transfer: endpoints(transfer("owner-direct-transfer", a.spec.Address.IP, 19600))}
+	raw, err = json.Marshal(directDraft)
+	must(err)
+	rec = httptest.NewRecorder()
+	s.LocalWithOwnerCreation(5*time.Second, owner).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/creation-plans/pair-preview", bytes.NewReader(raw)))
+	if rec.Code != 403 {
+		t.Fatal("unverified pair preview admitted", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	s.LocalWithOwnerCreation(5*time.Second, owner).ServeHTTP(rec, httptest.NewRequest("GET", "/v1/creation-plans", nil))
+	if rec.Code != 403 {
+		t.Fatal("unverified pair list admitted", rec.Code)
+	}
+	unknown := directDraft
+	unknown.Pair.NodeB = "owner-unknown-node"
+	unknown.Transfer = directDraft.Transfer[:1]
+	request("POST", "/v1/creation-plans/pair-preview", unknown, 409, nil)
+	direct := previewPair(directDraft)
+	if len(direct.Plan.Stages) != 1 || len(direct.Plan.Stages[0].Dependencies) != 0 {
+		t.Fatal("direct path inferred connectivity")
+	}
+	again := previewPair(directDraft)
+	if !reflect.DeepEqual(direct, again) {
+		t.Fatal("pair preview did not keep stable identities")
+	}
 	noJob(direct.Plan.Stages[0].Commands[0].ID)
 	changed := direct
 	changed.Digest = protocol.Digest([]byte("different review"))
@@ -208,14 +250,23 @@ func testOwnerCreationRuntimeMTLS(t *testing.T, ctx context.Context, s *controll
 	confirm(direct)
 	confirm(direct)
 	cycle()
-	status("owner-direct", "complete")
+	directView := status("owner-direct", "complete")
+	if directView.PairDetails == nil || directView.PairDetails.Pair != selectedPair || directView.PairDetails.Members != 2 ||
+		!reflect.DeepEqual(directView.PairDetails.Engines, []string{"backhaul"}) {
+		t.Fatal("direct pair projection missing")
+	}
+	for _, m := range directView.PairDetails.Resources {
+		if m.Relation != "operation" || m.Admission != "verified" || m.RecordState != "retained_match" || m.Current == nil || !m.Current.Present {
+			t.Fatal("direct member did not preserve effect and selected record")
+		}
+	}
 	if fa.count != 0 || fb.count != 0 || ba.count != 1 || bb.count != 1 {
 		t.Fatal("direct creation inferred an extra engine or duplicated effect")
 	}
 
 	linkDraft := pair("owner-link", "ee333333333333333333333333333333", "10.143.0.1/30", "10.143.0.2/30", "10.143.0.2/30", "10.143.0.1/30")
-	composed := preview(draft("owner-composed", stage("connectivity", linkDraft, nil),
-		stage("transfer", transfer("owner-composed-transfer", "10.143.0.1", 19601), []controller.InspectSelection{dep(linkDraft[0]), dep(linkDraft[1])})))
+	composed := previewPair(controller.PairCreationDraft{WorkflowID: "owner-composed", Pair: selectedPair,
+		Connectivity: endpoints(linkDraft), Transfer: endpoints(transfer("owner-composed-transfer", "10.143.0.1", 19601))})
 	linkCommands := composed.Plan.Stages[0].Commands
 	transferCommands := composed.Plan.Stages[1].Commands
 	if !reflect.DeepEqual(composed.Plan.Stages[1].Dependencies, []controller.InspectSelection{dep(linkCommands[0]), dep(linkCommands[1])}) {
@@ -226,7 +277,10 @@ func testOwnerCreationRuntimeMTLS(t *testing.T, ctx context.Context, s *controll
 	must(a.sync.cycle(ctx))
 	fb.fail = true
 	must(b.sync.cycle(ctx))
-	status("owner-composed", "uncertain")
+	partial := status("owner-composed", "uncertain")
+	if partial.PairDetails == nil || len(partial.PairDetails.Resources) != 4 || partial.PairDetails.Resources[2].Admission != "not_admitted" {
+		t.Fatal("pair view promoted an unadmitted stage")
+	}
 	noJob(transferCommands[0].ID)
 	success, err := s.Job(ctx, linkCommands[0].ID)
 	must(err)
@@ -260,7 +314,26 @@ func testOwnerCreationRuntimeMTLS(t *testing.T, ctx context.Context, s *controll
 	stopSecond := startDriver(active)
 	waitState("owner-composed", "pending")
 	cycle()
-	status("owner-composed", "complete")
+	composedView := status("owner-composed", "complete")
+	if composedView.PairDetails == nil || composedView.PairDetails.Members != 4 ||
+		!reflect.DeepEqual(composedView.PairDetails.Engines, []string{"backhaul", "stl"}) {
+		t.Fatal("composed pair grouping missing")
+	}
+	bindings := []controller.ServiceBindingSelection{}
+	for _, m := range composedView.PairDetails.Resources {
+		if m.Relation != "operation" || m.Admission != "verified" || m.RecordState != "retained_match" || m.Current == nil || !m.Current.Present {
+			t.Fatal("composed member projection is not exact")
+		}
+		bindings = append(bindings, controller.ServiceBindingSelection{Selection: m.Current.Selection, Endpoints: []string{"entry"}})
+	}
+	service := controller.ServiceChange{CatalogEdit: controller.CatalogEdit{WriterGeneration: composed.Plan.WriterGeneration},
+		ID: "owner-pair-service", Name: "Pair service", Endpoints: []controller.ServiceEndpoint{{ID: "entry", Address: "example.test", Protocol: "tcp", Port: 443}},
+		Bindings: bindings, PathRunIDs: []string{}}
+	var savedService controller.ServiceRecord
+	request("POST", "/v1/services/save", service, 200, &savedService)
+	if savedService.Revision != 1 || len(savedService.Bindings) != 4 {
+		t.Fatal("explicit service binding from exact pair records failed")
+	}
 	confirm(composed) // lost confirmation ACK, even after advancement
 	current, err := active.Job(ctx, linkCommands[0].ID)
 	must(err)
@@ -271,10 +344,20 @@ func testOwnerCreationRuntimeMTLS(t *testing.T, ctx context.Context, s *controll
 	stopDriver()
 
 	// Reuse a verified existing connection without changing it.
-	shared := preview(draft("owner-shared", stage("transfer", transfer("owner-shared-transfer", "10.143.0.1", 19602), []controller.InspectSelection{dep(linkCommands[0]), dep(linkCommands[1])})))
+	shared := previewPair(controller.PairCreationDraft{WorkflowID: "owner-shared", Pair: selectedPair,
+		Reuse: []controller.InspectSelection{dep(linkCommands[0]), dep(linkCommands[1])}, Transfer: endpoints(transfer("owner-shared-transfer", "10.143.0.1", 19602))})
 	confirm(shared)
 	cycle()
-	status("owner-shared", "complete")
+	sharedView := status("owner-shared", "complete")
+	if sharedView.PairDetails == nil || sharedView.PairDetails.Members != 4 {
+		t.Fatal("shared pair grouping missing")
+	}
+	for i, m := range sharedView.PairDetails.Resources {
+		if m.RecordState != "retained_match" || i < 2 && (m.Relation != "dependency" || m.Admission != "selected_dependency") ||
+			i >= 2 && (m.Relation != "operation" || m.Admission != "verified") {
+			t.Fatal("shared connection was represented as a new effect")
+		}
+	}
 	if fa.count != 1 || fb.count != 1 || ba.count != 3 || bb.count != 3 {
 		t.Fatal("reuse recreated the connectivity")
 	}
@@ -284,14 +367,28 @@ func testOwnerCreationRuntimeMTLS(t *testing.T, ctx context.Context, s *controll
 	// the remaining plan, and the already verified step stays retained.
 	check := linkCommands[0]
 	check.ID, check.Action = "owner-inspect-before-transfer", "inspect"
-	blocked := preview(draft("owner-blocked", stage("inspect", []protocol.Command{check}, nil),
-		stage("transfer", transfer("owner-blocked-transfer", "10.143.0.1", 19603), []controller.InspectSelection{dep(linkCommands[0]), dep(linkCommands[1])})))
+	blockedDraft := draft("owner-blocked", stage("inspect", []protocol.Command{check}, nil),
+		stage("transfer", transfer("owner-blocked-transfer", "10.143.0.1", 19603), []controller.InspectSelection{dep(linkCommands[0]), dep(linkCommands[1])}))
+	blockedDraft.Pair = &selectedPair
+	blocked := preview(blockedDraft)
 	confirm(blocked)
 	must(a.sync.cycle(ctx))
 	newA := linkCommands[0]
 	newA.ID = "owner-dependency-changed"
 	must(s.SubmitPrepared(ctx, newA, actor))
 	must(a.sync.cycle(ctx))
+	changedView := status("owner-composed", "complete")
+	if changedView.PairDetails.Resources[0].RecordState != "selection_changed" ||
+		changedView.PairDetails.Resources[0].Selection.OperationID != linkCommands[0].ID ||
+		changedView.PairDetails.Resources[0].Current == nil || changedView.PairDetails.Resources[0].Current.Selection.OperationID != newA.ID {
+		t.Fatal("independent changed resource silently rebound historical pair")
+	}
+	var serviceView controller.ServiceView
+	request("GET", "/v1/services/owner-pair-service", nil, 200, &serviceView)
+	if serviceView.Record.Revision != savedService.Revision || serviceView.Bindings[0].State != "selection_changed" ||
+		serviceView.Record.Bindings[0].Selection.OperationID != linkCommands[0].ID {
+		t.Fatal("independent service selection silently rebound")
+	}
 	st := status("owner-blocked", "ready")
 	if st.NextAdmission == nil || st.NextAdmission.State != "blocked" || st.NextAdmission.Class != "conflict" {
 		t.Fatal("stale dependency not actionable in owner status", st.NextAdmission)
@@ -321,13 +418,56 @@ func testOwnerCreationRuntimeMTLS(t *testing.T, ctx context.Context, s *controll
 	status("owner-unproven", "ready")
 	correction := draft("owner-blocked", stage("transfer", blocked.Plan.Stages[1].Commands, []controller.InspectSelection{dep(newA), dep(linkCommands[1])}))
 	correction.ExpectedPlanRevision, correction.ExpectedStageRevision = 1, 1
-	confirm(preview(correction))
+	swapped := correction
+	reverse := controller.CreationPair{NodeA: b.id, NodeB: a.id}
+	swapped.Pair = &reverse
+	request("POST", "/v1/creation-plans/preview", swapped, 409, nil)
+	corrected := preview(correction)
+	if corrected.Plan.Pair == nil || *corrected.Plan.Pair != selectedPair {
+		t.Fatal("correction lost selected server pair")
+	}
+	confirm(corrected)
 	cycle()
 	finished := status("owner-blocked", "complete")
 	if finished.Progress.PlanRevision != 2 || finished.Progress.StageRevision != 2 || finished.History.Stages[0].Record.StageID != "inspect" {
 		t.Fatal("correction lost prior stage")
 	}
+	if finished.PairDetails == nil || finished.PairDetails.Members != 4 ||
+		finished.PairDetails.Resources[0].Selection.OperationID != newA.ID || finished.PairDetails.Resources[0].RecordState != "retained_match" {
+		t.Fatal("corrected projection did not replace stale dependency")
+	}
+	// Paginate pair summaries before loading detail. Unrelated generic
+	// plans must not appear; two-node selection stays distinct from jobs.
+	var ids []string
+	cursor := ""
+	for {
+		var page controller.BrowsePage[controller.CreationPairSummary]
+		path := "/v1/creation-plans?limit=1&node=" + a.id + "&q=owner-"
+		if cursor != "" {
+			path += "&cursor=" + url.QueryEscape(cursor)
+		}
+		request("GET", path, nil, 200, &page)
+		for _, item := range page.Items {
+			if item.Pair != selectedPair || item.Progress.State != "complete" || item.Members == 0 {
+				t.Fatal("invalid pair summary", item.WorkflowID)
+			}
+			ids = append(ids, item.WorkflowID)
+		}
+		if page.NextCursor == "" {
+			break
+		}
+		cursor = page.NextCursor
+	}
+	if !reflect.DeepEqual(ids, []string{"owner-blocked", "owner-composed", "owner-direct", "owner-shared"}) {
+		t.Fatal("pair pagination included unrelated or lost selected plans", ids)
+	}
+	var empty controller.BrowsePage[controller.CreationPairSummary]
+	request("GET", "/v1/creation-plans?node=unrelated-node", nil, 200, &empty)
+	if len(empty.Items) != 0 {
+		t.Fatal("pair list ignored node selection")
+	}
 	stopDriver()
 	stopOwner()
+	t.Log("OWNER_CREATION_PAIR_PG_MTLS_PASS native typed direct/composed/reused preview, exact dependency binding, stable selected pair across correction, separate service binding, changed record detection and paginated list")
 	t.Log("OWNER_CREATION_RUNTIME_PG_MTLS_PASS actual Unix owner review/confirm/status, direct/reused/composed, independent automatic stages, Controller reopen, current authority, uncertain reconciliation, exact replay, stale dependency correction, unproven origin refusal")
 }

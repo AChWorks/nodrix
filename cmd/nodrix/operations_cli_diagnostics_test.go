@@ -79,6 +79,7 @@ func TestOpsReadOnlyRankingFailureOutcome(t *testing.T) {
 	for _, tc := range []struct{ action, outcome string }{
 		{"path-rank", "read_failed"},
 		{"creation-preview", "read_failed"},
+		{"creation-pair-preview", "read_failed"},
 		{"creation-confirm", "submission_unknown"},
 		{"submit", "submission_unknown"},
 	} {

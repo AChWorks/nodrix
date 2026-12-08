@@ -69,6 +69,21 @@ func (s *Store) previewOwnerCreation(ctx context.Context, p CreationPlanSubmissi
 		return out, err
 	}
 	defer tx.Rollback(ctx)
+	plans, history, err := s.readCreationPlansFrom(ctx, tx, p.WorkflowID)
+	if err != nil {
+		return out, err
+	}
+	if p.ExpectedPlanRevision != int64(len(plans)) || p.ExpectedStageRevision != history.Revision {
+		return out, creationConflict("plan_revision")
+	}
+	// Generic correction keeps the already selected pair; it cannot
+	// silently relabel an existing workflow or adopt a third server.
+	if p.Pair == nil && len(plans) > 0 {
+		p.Pair = plans[len(plans)-1].Pair
+	}
+	if err = checkCreationPairNodes(ctx, tx, p.Pair); err != nil {
+		return out, err
+	}
 	stages := make([]CreationPlannedStage, 0, len(p.Stages))
 	earlier := map[string]protocol.Command{}
 	for _, stage := range p.Stages {
@@ -130,12 +145,8 @@ func (s *Store) previewOwnerCreation(ctx context.Context, p CreationPlanSubmissi
 	if err != nil {
 		return out, err
 	}
-	plans, history, err := s.readCreationPlansFrom(ctx, tx, p.WorkflowID)
-	if err != nil {
+	if err = validateCreationPairContinuation(plan, plans, history); err != nil {
 		return out, err
-	}
-	if p.ExpectedPlanRevision != int64(len(plans)) || p.ExpectedStageRevision != history.Revision {
-		return out, creationConflict("plan_revision")
 	}
 	if err = validateCreationCorrection(plan, history); err != nil {
 		return out, err
@@ -172,6 +183,7 @@ func (s *Store) confirmOwnerCreation(ctx context.Context, v CreationOwnerReview,
 type CreationOwnerStatus struct {
 	CreationPlanView
 	NextAdmission *CreationAdmissionFinding `json:"next_admission,omitempty"`
+	PairDetails   *CreationPairDetails      `json:"pair_details,omitempty"`
 }
 
 type CreationAdmissionFinding struct {
@@ -190,11 +202,22 @@ func (s *Store) readOwnerCreation(ctx context.Context, id string, owner func(uin
 		return out, err
 	}
 	defer tx.Rollback(ctx)
-	v, err := s.readCreationPlanFrom(ctx, tx, id)
+	plans, history, err := s.readCreationPlansFrom(ctx, tx, id)
+	if err != nil {
+		return out, err
+	}
+	v, err := s.creationPlanView(plans, history)
 	if err != nil {
 		return out, err
 	}
 	out.CreationPlanView = v
+	if v.Plan.Pair != nil {
+		details, err := s.creationPairDetails(ctx, tx, plans, history)
+		if err != nil {
+			return out, err
+		}
+		out.PairDetails = &details
+	}
 	if v.Progress.State != "ready" {
 		return out, nil
 	}
@@ -248,6 +271,7 @@ func (s *Store) readOwnerCreation(ctx context.Context, id string, owner func(uin
 }
 
 func (s *Store) registerCreationOwnerOperations(m *http.ServeMux, timeout time.Duration, owner func(uint32) bool) {
+	s.registerCreationPairOperations(m, timeout, owner)
 	for _, action := range []string{"preview", "confirm"} {
 		m.HandleFunc("POST /v1/creation-plans/"+action, func(w http.ResponseWriter, r *http.Request) {
 			ctx, cancel := context.WithTimeout(r.Context(), timeout)

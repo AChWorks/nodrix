@@ -24,6 +24,7 @@ type CreationPlanSubmission struct {
 	WorkflowID            string                 `json:"workflow_id"`
 	ExpectedPlanRevision  int64                  `json:"expected_plan_revision"`
 	ExpectedStageRevision int64                  `json:"expected_stage_revision"`
+	Pair                  *CreationPair          `json:"pair,omitempty"`
 	Stages                []CreationPlannedStage `json:"stages"`
 }
 
@@ -38,6 +39,7 @@ type CreationPlanRecord struct {
 	WriterGeneration  string                 `json:"writer_generation"`
 	Actor             string                 `json:"actor"`
 	Origin            string                 `json:"origin,omitempty"`
+	Pair              *CreationPair          `json:"pair,omitempty"`
 	Stages            []CreationPlannedStage `json:"stages"`
 }
 
@@ -72,7 +74,7 @@ func (s *Store) prepareCreationPlanOrigin(p CreationPlanSubmission, actor, origi
 		return r, diagnostic.Known("creation.plan.selection", "validation", errors.New("select exact workflow revision and reviewed stages"))
 	}
 	r = CreationPlanRecord{WorkflowID: p.WorkflowID, Revision: p.ExpectedPlanRevision + 1, BaseStageRevision: p.ExpectedStageRevision,
-		Epoch: s.epoch, WriterGeneration: s.writerGeneration, Actor: actor, Origin: origin, Stages: []CreationPlannedStage{}}
+		Epoch: s.epoch, WriterGeneration: s.writerGeneration, Actor: actor, Origin: origin, Pair: p.Pair, Stages: []CreationPlannedStage{}}
 	if r.Revision <= 0 {
 		return r, creationConflict("plan_revision")
 	}
@@ -95,6 +97,9 @@ func (s *Store) prepareCreationPlanOrigin(p CreationPlanSubmission, actor, origi
 			operations[c.ID] = fp
 		}
 		r.Stages = append(r.Stages, CreationPlannedStage{ID: stage.ID, Commands: commands, Dependencies: append([]InspectSelection{}, stage.Dependencies...)})
+	}
+	if err := validateCreationPair(r.Pair, r.Stages); err != nil {
+		return CreationPlanRecord{}, err
 	}
 	// Detach the reviewed value from caller-owned pointers and slices.
 	raw, _, err := r.encoded()
@@ -126,7 +131,7 @@ func decodeCreationPlan(raw []byte, fp, id string, revision int64) (CreationPlan
 	// reviews remain readable and must never be silently rebound.
 	historical := Store{epoch: r.Epoch, writerGeneration: r.WriterGeneration}
 	canonical, err := historical.prepareCreationPlanOrigin(CreationPlanSubmission{WorkflowID: id, ExpectedPlanRevision: revision - 1,
-		ExpectedStageRevision: r.BaseStageRevision, Stages: r.Stages}, r.Actor, r.Origin)
+		ExpectedStageRevision: r.BaseStageRevision, Pair: r.Pair, Stages: r.Stages}, r.Actor, r.Origin)
 	if err != nil {
 		return r, creationPlanIntegrity()
 	}
@@ -172,6 +177,10 @@ func validateCreationPlanHistory(plans []retainedCreationPlan, history CreationW
 		}
 	}
 	for i, plan := range plans {
+		if (plan.Pair != nil && i == 0 && base != 0) ||
+			(i > 0 && !equalCreationPair(plan.Pair, plans[i-1].Pair)) {
+			return creationPlanIntegrity()
+		}
 		end := plan.AdmittedThrough
 		if i+1 < len(plans) && end != plans[i+1].BaseStageRevision || i+1 == len(plans) && end != history.Revision {
 			return creationPlanIntegrity()
@@ -366,6 +375,12 @@ func (s *Store) confirmCreationPlan(ctx context.Context, plan CreationPlanRecord
 	if plan.Revision != int64(len(plans))+1 || plan.BaseStageRevision != history.Revision {
 		return empty, creationConflict("plan_revision")
 	}
+	if err = validateCreationPairContinuation(plan, plans, history); err != nil {
+		return empty, err
+	}
+	if err = checkCreationPairNodes(ctx, tx, plan.Pair); err != nil {
+		return empty, err
+	}
 	if err = validateCreationCorrection(plan, history); err != nil {
 		return empty, err
 	}
@@ -422,11 +437,15 @@ func (s *Store) ReadCreationPlan(ctx context.Context, id string) (CreationPlanVi
 }
 
 func (s *Store) readCreationPlanFrom(ctx context.Context, tx pgx.Tx, id string) (CreationPlanView, error) {
-	var out CreationPlanView
 	plans, history, err := s.readCreationPlansFrom(ctx, tx, id)
 	if err != nil {
-		return out, err
+		return CreationPlanView{}, err
 	}
+	return s.creationPlanView(plans, history)
+}
+
+func (s *Store) creationPlanView(plans []retainedCreationPlan, history CreationWorkflowView) (CreationPlanView, error) {
+	var out CreationPlanView
 	if len(plans) == 0 {
 		return out, pgx.ErrNoRows
 	}

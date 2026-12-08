@@ -1,0 +1,186 @@
+package controller
+
+import (
+	"encoding/json"
+	"errors"
+	"reflect"
+	"testing"
+
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+func pairFixtureAddress(node, instance, ip string) PairEndpoint {
+	return PairEndpoint{Node: node, Resource: protocol.Resource{Engine: "address", Instance: instance, Address: &protocol.LogicalAddress{IP: ip}}}
+}
+
+func TestPairDraftUsesTypedNativeIntent(t *testing.T) {
+	pair := CreationPair{NodeA: "a", NodeB: "b"}
+	flag := false
+	zero := 0
+	// The operator may choose reversed roles, native advanced settings,
+	// different local credential references and dynamic remote ports.
+	backhaul := PairEndpoint{Node: "b", Resource: protocol.Resource{Engine: "backhaul", Instance: "native", Backhaul: &protocol.Backhaul{
+		Role: protocol.BackhaulClient, Transport: protocol.BackhaulTCP, Tunnel: "example.test:9000", Credential: "client-ref",
+		Native: &protocol.BackhaulNativeConfig{Options: protocol.BackhaulOptions{Nodelay: &flag, MSS: &zero}},
+	}}}
+	frp := PairEndpoint{Node: "a", Resource: protocol.Resource{Engine: "frp", Instance: "native", FRP: &protocol.FRP{Credential: "local-ref",
+		Client: &protocol.FRPClient{Server: "frp.example.test:7000", EnableTLS: true, UseSystemCA: true, Proxies: []protocol.FRPProxy{
+			{Name: "dynamic", Protocol: "tcp", Backend: "[2001:db8::1]:80", RemotePort: 0},
+			{Name: "udp", Protocol: "udp", Backend: "backend.test:53", RemotePort: 65535},
+		}},
+	}}}
+	// No built-in list of connectivity engines. Both sides are explicit,
+	// including a one-sided native resource and more than one per server.
+	connectivity := []PairEndpoint{pairFixtureAddress("a", "logical-one", "192.0.2.10"), pairFixtureAddress("a", "logical-two", "192.0.2.11"), pairFixtureAddress("b", "logical", "192.0.2.12")}
+	reuse := InspectSelection{Node: "b", Resource: "address:existing", Source: "returned", OperationID: "returned-op", Fence: 7, Epoch: "epoch"}
+	for _, tc := range []struct {
+		name                 string
+		draft                PairCreationDraft
+		wantStages, wantDeps int
+	}{
+		{"direct", PairCreationDraft{WorkflowID: "direct", Pair: pair, Transfer: []PairEndpoint{backhaul}}, 1, 0},
+		{"native-only", PairCreationDraft{WorkflowID: "native-only", Pair: pair, Connectivity: connectivity}, 1, 0},
+		{"reused", PairCreationDraft{WorkflowID: "reused", Pair: pair, Reuse: []InspectSelection{reuse}, Transfer: []PairEndpoint{frp}}, 1, 1},
+		{"composed", PairCreationDraft{WorkflowID: "composed", Pair: pair, Connectivity: connectivity, Transfer: []PairEndpoint{backhaul, frp}}, 2, 3},
+		{"mixed", PairCreationDraft{WorkflowID: "mixed", Pair: pair, Connectivity: connectivity, Reuse: []InspectSelection{reuse}, Transfer: []PairEndpoint{backhaul, frp}}, 2, 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := tc.draft.submission()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.Pair == nil || *p.Pair != pair || len(p.Stages) != tc.wantStages || len(p.Stages[len(p.Stages)-1].Dependencies) != tc.wantDeps {
+				t.Fatal("incorrect pair phase/dependency selection")
+			}
+			again, err := tc.draft.submission()
+			if err != nil || !reflect.DeepEqual(again, p) {
+				t.Fatal("unstable generated operation identity", err)
+			}
+			selected := append(append([]PairEndpoint{}, tc.draft.Connectivity...), tc.draft.Transfer...)
+			i := 0
+			for _, stage := range p.Stages {
+				for _, c := range stage.Commands {
+					if c.Action != "ensure" || c.Node != selected[i].Node || !protocol.ValidID(c.ID) || !reflect.DeepEqual(c.Resource, selected[i].Resource) {
+						t.Fatal("native setting or selected role rewritten")
+					}
+					i++
+				}
+			}
+			if i != len(selected) {
+				t.Fatal("selected endpoint was omitted")
+			}
+			// Reverse input order; operation identity belongs to the
+			// selected endpoint, not a transient form-row ordinal.
+			if len(tc.draft.Connectivity) > 1 {
+				reversed := tc.draft
+				reversed.Connectivity = append([]PairEndpoint{}, tc.draft.Connectivity...)
+				reversed.Connectivity[0], reversed.Connectivity[1] = reversed.Connectivity[1], reversed.Connectivity[0]
+				got, err := reversed.submission()
+				if err != nil || got.Stages[0].Commands[1].ID != p.Stages[0].Commands[0].ID {
+					t.Fatal("row order changed immutable operation ID", err)
+				}
+			}
+		})
+	}
+}
+
+func TestPairDraftSelectionAndLegacyPlan(t *testing.T) {
+	pair := CreationPair{"a", "b"}
+	a := pairFixtureAddress("a", "local", "192.0.2.10")
+	for _, draft := range []PairCreationDraft{
+		{WorkflowID: "bad", Pair: CreationPair{"a", "a"}, Transfer: []PairEndpoint{a}},
+		{WorkflowID: "bad", Pair: pair, Connectivity: []PairEndpoint{pairFixtureAddress("c", "local", "192.0.2.10")}},
+		{WorkflowID: "bad", Pair: pair, Transfer: []PairEndpoint{pairFixtureAddress("a", "local", "invalid")}},
+		{WorkflowID: "bad", Pair: pair, Reuse: []InspectSelection{{Node: "c", Resource: "address:foreign"}}, Transfer: []PairEndpoint{a}},
+		{WorkflowID: "bad", Pair: pair},
+	} {
+		if _, err := draft.submission(); err == nil {
+			t.Fatal("invalid draft accepted")
+		}
+	}
+	s := &Store{epoch: "epoch"}
+	draft := PairCreationDraft{WorkflowID: "pair", Pair: pair, Connectivity: []PairEndpoint{a}}
+	p, err := draft.submission()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range p.Stages[0].Commands {
+		p.Stages[0].Commands[i], err = s.normalizeOperationPreview(p.Stages[0].Commands[i], "owner")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	plan, err := s.prepareCreationPlan(p, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, fp, err := plan.encoded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := decodeCreationPlan(raw, fp, plan.WorkflowID, plan.Revision)
+	if err != nil || !reflect.DeepEqual(plan, got) {
+		t.Fatal("pair review roundtrip", err)
+	}
+	legacy := p
+	legacy.Pair = nil
+	old, err := s.prepareCreationPlan(legacy, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, fp, err = old.encoded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if json.Unmarshal(raw, &doc) != nil || doc["pair"] != nil {
+		t.Fatal("legacy plan encoding changed")
+	}
+	if _, err = decodeCreationPlan(raw, fp, old.WorkflowID, old.Revision); err != nil {
+		t.Fatal("legacy review unreadable", err)
+	}
+	history := CreationWorkflowView{Revision: 1}
+	previous := []retainedCreationPlan{{CreationPlanRecord: plan, AdmittedThrough: 1}}
+	if err = validateCreationPairContinuation(old, previous, history); !errors.Is(err, ErrConflict) {
+		t.Fatal("existing pair silently removed")
+	}
+	if err = validateCreationPairContinuation(plan, nil, history); !errors.Is(err, ErrConflict) {
+		t.Fatal("generic old stage silently adopted into a pair")
+	}
+}
+
+func TestPairMembersSupersededStagesAndCorrection(t *testing.T) {
+	pair := &CreationPair{"a", "b"}
+	makeCommand := func(id, node, instance, ip string) protocol.Command {
+		return protocol.Command{ID: id, Node: node, Resource: pairFixtureAddress(node, instance, ip).Resource, Epoch: "epoch", Action: "ensure"}
+	}
+	a := makeCommand("a-ok", "a", "first", "192.0.2.1")
+	b := makeCommand("b-failed", "b", "old", "192.0.2.2")
+	b2 := makeCommand("b-fixed", "b", "new", "192.0.2.3")
+	old := makeCommand("not-admitted-old", "a", "old-transfer", "192.0.2.4")
+	newTransfer := makeCommand("new-transfer", "a", "new-transfer", "192.0.2.5")
+	stage1 := CreationPlannedStage{ID: "connectivity", Commands: []protocol.Command{a, b}}
+	stage2 := CreationPlannedStage{ID: "connectivity", Commands: []protocol.Command{a, b2}}
+	plans := []retainedCreationPlan{
+		{CreationPlanRecord: CreationPlanRecord{WorkflowID: "pair", Pair: pair, Revision: 1, Stages: []CreationPlannedStage{stage1, {ID: "transfer", Commands: []protocol.Command{old}}}}, AdmittedThrough: 1},
+		{CreationPlanRecord: CreationPlanRecord{WorkflowID: "pair", Pair: pair, Revision: 2, BaseStageRevision: 1, Stages: []CreationPlannedStage{stage2, {ID: "transfer", Commands: []protocol.Command{newTransfer}}}}, AdmittedThrough: 2},
+	}
+	child := func(c protocol.Command, state string) CreationStageChild {
+		return CreationStageChild{Reference: CreationOperationRef{ID: c.ID}, Job: &Job{Command: c, State: state}}
+	}
+	history := CreationWorkflowView{Revision: 2, Stages: []CreationStageView{
+		{EffectState: "partial", Children: []CreationStageChild{child(a, "verified"), child(b, "rejected")}},
+		{EffectState: "verified", Children: []CreationStageChild{child(a, "verified"), child(b2, "verified")}},
+	}}
+	got := creationPairMembers(plans, history)
+	if len(got) != 3 || got[0].Selection.OperationID != a.ID || got[1].Selection.OperationID != b2.ID || got[2].Selection.OperationID != newTransfer.ID || got[2].Admission != "not_admitted" {
+		t.Fatal("projection retained a rejected or superseded attempt or lost a selected sibling", got)
+	}
+	// If the earlier history is lost, preserve its identity as unknown.
+	history.Stages[0].EffectState = "history_missing"
+	history.Stages[0].Children[1].Job = nil
+	got = creationPairMembers(plans, history)
+	if len(got) != 4 || got[1].Selection.OperationID != b.ID || got[1].Admission != "history_missing" {
+		t.Fatal("missing historical effect silently discarded", got)
+	}
+}

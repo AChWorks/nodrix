@@ -242,21 +242,28 @@ func TestNativeOwnerCreationProcess(t *testing.T) {
 		})
 	}
 	stopB()
-	makeStage := func(id, instance string, ips []string) controller.CreationPlannedStage {
-		out := controller.CreationPlannedStage{ID: id}
+	makeEndpoints := func(instance string, ips []string) []controller.PairEndpoint {
+		out := []controller.PairEndpoint{}
 		for i, n := range nodes {
-			out.Commands = append(out.Commands, protocol.Command{ID: id + "-" + n.id, Node: n.id, Action: "ensure",
+			out = append(out, controller.PairEndpoint{Node: n.id,
 				Resource: protocol.Resource{Engine: "address", Instance: instance, Address: &protocol.LogicalAddress{IP: ips[i]}}})
 		}
 		return out
 	}
-	first := makeStage("connectivity", "first", []string{"192.0.2.210", "192.0.2.211"})
-	second := makeStage("transfer", "second", []string{"192.0.2.212", "192.0.2.213"})
-	for _, c := range first.Commands {
-		second.Dependencies = append(second.Dependencies, controller.InspectSelection{Node: c.Node, Resource: c.Resource.Key(), OperationID: c.ID, Source: "central"})
-	}
+	pair := controller.CreationPair{NodeA: nodes[0].id, NodeB: nodes[1].id}
+	draft := controller.PairCreationDraft{WorkflowID: "process-composed", Pair: pair,
+		Connectivity: makeEndpoints("first", []string{"192.0.2.210", "192.0.2.211"}),
+		Transfer:     makeEndpoints("second", []string{"192.0.2.212", "192.0.2.213"})}
 	var review controller.CreationOwnerReview
-	cli("creation-preview", "", controller.CreationPlanSubmission{WorkflowID: "process-composed", Stages: []controller.CreationPlannedStage{first, second}}, &review)
+	cli("creation-pair-preview", "", draft, &review)
+	if review.Plan.Pair == nil || *review.Plan.Pair != pair || len(review.Plan.Stages) != 2 || len(review.Plan.Stages[1].Dependencies) != 2 {
+		t.Fatal("actual CLI did not compile exact pair selection")
+	}
+	var page controller.BrowsePage[controller.CreationPairSummary]
+	cli("creation-pairs", "", nil, &page)
+	if len(page.Items) != 0 {
+		t.Fatal("preview unexpectedly persisted pair")
+	}
 	var confirmed controller.CreationPlanRecord
 	cli("creation-confirm", "", review, &confirmed)
 	if !reflect.DeepEqual(review.Plan, confirmed) {
@@ -283,6 +290,18 @@ func TestNativeOwnerCreationProcess(t *testing.T) {
 	if final.Progress.StageRevision != 2 || !final.History.Stages[0].Children[0].Job.Receipt.Equal(*original) {
 		t.Fatal("Controller restart lost successful receipt or stage")
 	}
+	if final.PairDetails == nil || final.PairDetails.Pair != pair || final.PairDetails.Members != 4 {
+		t.Fatal("actual executable did not expose complete pair")
+	}
+	for _, m := range final.PairDetails.Resources {
+		if m.Admission != "verified" || m.RecordState != "retained_match" || m.Current == nil || !m.Current.Present {
+			t.Fatal("actual executable pair member missing exact current record")
+		}
+	}
+	cli("creation-pairs", "", nil, &page)
+	if len(page.Items) != 1 || page.Items[0].Pair != pair || page.Items[0].Progress.State != "complete" {
+		t.Fatal("actual executable pair list missed completed pair")
+	}
 	stopA()
 	stopB()
 	stopController()
@@ -291,5 +310,6 @@ func TestNativeOwnerCreationProcess(t *testing.T) {
 			t.Fatal("duplicate or missing native fixture effects", n.id, n.adapter.count)
 		}
 	}
+	t.Log("OWNER_CREATION_PAIR_EXECUTABLE_PASS actual pair draft, list/detail, automatic resume and retained exact resources")
 	t.Log("OWNER_CREATION_EXECUTABLE_PASS actual Controller process, CLI preview/one confirm/status, real mTLS/SQLite/PG, process restart with partially settled stage and automatic completion; synthetic native effects")
 }
