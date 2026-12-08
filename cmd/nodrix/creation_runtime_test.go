@@ -38,6 +38,7 @@ type creationProcessAdapter struct {
 	mu      sync.Mutex
 	present map[string]bool
 	count   int
+	reject  string
 }
 
 func (a *creationProcessAdapter) Inspect(_ context.Context, r protocol.Resource) (engine.Observation, error) {
@@ -49,6 +50,9 @@ func (a *creationProcessAdapter) Inspect(_ context.Context, r protocol.Resource)
 func (a *creationProcessAdapter) Ensure(_ context.Context, r protocol.Resource) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.reject == r.Key() {
+		return engine.NoEffect(errors.New("fixture rejected before native effect"))
+	}
 	a.count++
 	a.present[r.Key()] = true
 	return nil
@@ -448,7 +452,7 @@ func TestNativeOwnerCreationProcess(t *testing.T) {
 		}
 		d := controller.CreationPlanSubmission{WorkflowID: delegated.WorkflowID, Pair: &pair, Stages: append(delegatedReview.Plan.Stages, third)}
 		api("creation_preview", d, &delegatedReview)
-		wantStages, wantMembers, wantEffects = 3, 6, 5
+		wantStages, wantMembers, wantEffects = 3, 6, 6
 	}
 	if delegatedReview.Plan.Origin != "api-client" || delegatedReview.Plan.AuthorityGeneration <= 1 || len(delegatedReview.Plan.Stages) != wantStages {
 		t.Fatal("delegated pair review identity")
@@ -475,7 +479,8 @@ func TestNativeOwnerCreationProcess(t *testing.T) {
 	// stage under the original writer. The existing grant mechanism
 	// stops admission of the next stage, leaving a real verified frontier.
 	fullGrants := append([]controller.AccessGrant{}, change.Grants...)
-	var retiredReview controller.CreationOwnerReview
+	var retiredReview, partialReview controller.CreationOwnerReview
+	var partialSaved controller.CreationOwnerStatus
 	if newWriter {
 		change.ExpectedRevision = change.Revision
 		change.Revision = diagnostic.NewRequestID()
@@ -492,7 +497,25 @@ func TestNativeOwnerCreationProcess(t *testing.T) {
 			return v.Progress.State == "ready" && v.NextAdmission != nil && v.NextAdmission.State == "blocked" &&
 				v.History.Revision == 1 && v.History.Stages[0].EffectState == "verified"
 		})
+		// The local owner has a separate settled partial workflow. The
+		// unsuccessful sibling is rejected before any native effect.
+		nodes[1].adapter.mu.Lock()
+		nodes[1].adapter.reject = "address:partial"
+		nodes[1].adapter.mu.Unlock()
+		partial := controller.PairCreationDraft{WorkflowID: "process-partial", Pair: pair,
+			Connectivity: makeEndpoints("partial", []string{"192.0.2.222", "192.0.2.223"})}
+		cli("creation-pair-preview", "", partial, &partialReview)
+		cli("creation-confirm", "", partialReview, nil)
+		wait(func() bool {
+			cli("creation-status", partial.WorkflowID, nil, &partialSaved)
+			return partialSaved.Progress.State == "partial" && partialSaved.History.Revision == 1 &&
+				partialSaved.History.Stages[0].Children[0].Job.State == "verified" &&
+				partialSaved.History.Stages[0].Children[1].Job.State == "rejected"
+		})
 		stopB()
+		nodes[1].adapter.mu.Lock()
+		nodes[1].adapter.reject = ""
+		nodes[1].adapter.mu.Unlock()
 		// A separate admitted but never dispatched operation must stay
 		// historical, not be replayed by the replacement writer.
 		retired := controller.PairCreationDraft{WorkflowID: "process-retired", Pair: pair,
@@ -732,6 +755,42 @@ func TestNativeOwnerCreationProcess(t *testing.T) {
 		t.Fatal("actual delegated runtime lost review, receipt or authority continuity")
 	}
 	if newWriter {
+		// Re-review only the unsuccessful child of the historical partial
+		// stage. The verified sibling stays in history and the pair view.
+		var partialNow controller.CreationOwnerStatus
+		cli("creation-status", partialReview.Plan.WorkflowID, nil, &partialNow)
+		if partialNow.Progress.State != "historical" || partialNow.History.Stages[0].EffectState != "partial" {
+			t.Fatal("historical partial stage not retained")
+		}
+		rejected := partialSaved.History.Stages[0].Children[1].Job
+		var corrected controller.CreationOwnerReview
+		cli("creation-correction-preview", "", controller.CreationCorrectionDraft{
+			WorkflowID: partialReview.Plan.WorkflowID, ExpectedPlanRevision: 1, ExpectedStageRevision: 1,
+			Operations: []controller.CreationOperationChange{{OperationID: rejected.Command.ID}},
+		}, &corrected)
+		if len(corrected.Plan.Stages) != 1 || len(corrected.Plan.Stages[0].Commands) != 1 {
+			t.Fatal("historical successful sibling was queued again")
+		}
+		retry := corrected.Plan.Stages[0].Commands[0]
+		if retry.ID == rejected.Command.ID || retry.Node != rejected.Command.Node || retry.WriterGeneration != generation ||
+			!reflect.DeepEqual(retry.Resource, rejected.Command.Resource) {
+			t.Fatal("historical partial retry changed selected native intent")
+		}
+		cli("creation-confirm", "", corrected, nil)
+		wait(func() bool {
+			cli("creation-status", partialReview.Plan.WorkflowID, nil, &partialNow)
+			return partialNow.Progress.State == "complete"
+		})
+		if partialNow.History.Revision != 2 || partialNow.PairDetails == nil || partialNow.PairDetails.Members != 2 ||
+			len(partialNow.History.Stages[1].Children) != 1 {
+			t.Fatal("historical partial correction lost membership")
+		}
+		for i, child := range partialSaved.History.Stages[0].Children {
+			if !partialNow.History.Stages[0].Children[i].Job.Receipt.Equal(*child.Job.Receipt) {
+				t.Fatal("historical partial receipt changed")
+			}
+		}
+		t.Log("OWNER_CREATION_NEW_WRITER_PARTIAL_PASS exact historical verified sibling and rejected receipt, fresh retry only, two retained pair members")
 		var retired controller.CreationOwnerStatus
 		cli("creation-status", retiredReview.Plan.WorkflowID, nil, &retired)
 		if retired.Progress.State != "historical" || retired.History.Stages[0].Children[0].Job.State != "queued" ||

@@ -114,8 +114,18 @@ The default suite exercises typed envelopes and journal/fence/claims/uncertain-e
   retaining the same writer/trust. It verifies exact previously admitted
   receipts and grants, non-default delegated authority generation,
   rejection of revoked/rotated credentials, continuation and an unchanged
-  source frontier (`DELEGATED_CREATION_PRODUCT_RESTORE_PASS`). This is
-  not a distinct writer transition or installed native data-plane test.
+  source frontier (`DELEGATED_CREATION_PRODUCT_RESTORE_PASS`).
+  For a distinct writer, run the same test with a fresh source/restore
+  database pair and `NODRIX_TEST_CREATION_PROCESS_NEW_WRITER=1`.
+  It uses the recorded database restore, fresh TLS writer and verified
+  offline Agent handover, rejects retired credentials and review, then
+  completes the two remaining delegated stages after explicit re-review.
+  It also corrects a settled historical partial owner stage by retrying
+  only the rejected sibling, retains both original receipts and pair
+  membership, and leaves an unresolved retired Job unchanged
+  (`DELEGATED_CREATION_NEW_WRITER_PASS`,
+  `OWNER_CREATION_NEW_WRITER_PARTIAL_PASS`). Both modes use synthetic
+  native effects, not installed tunnel qualification.
   The same executable lists the unified catalog and
   saves/reads an explicit existing-member
   group without a native effect. Agents use actual synchronization and private SQLite journals with synthetic

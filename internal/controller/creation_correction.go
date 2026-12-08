@@ -55,16 +55,22 @@ func compileCreationCorrection(v CreationPlanView, d CreationCorrectionDraft) (C
 	if admitted <= 0 || admitted > int64(len(v.Plan.Stages)) || v.History.Revision != int64(len(v.History.Stages)) {
 		return out, creationPlanIntegrity()
 	}
-	// A retired writer can never automatically drive its old review.
-	// A new explicit review may select only the unadmitted suffix after
-	// the original stage has settled. Pending/uncertain or partially
-	// applied historical work still needs exact native reconciliation;
-	// never manufacture a receipt or rebind a successful old command.
+	// A retired writer cannot drive its old review. A new review may
+	// continue a settled stage or explicitly retry its rejected children.
+	// Keep verified historical children as evidence, not new Jobs.
 	historical := v.Progress.State == "historical"
-	if historical && v.History.Stages[v.History.Revision-1].EffectState != "verified" {
-		return out, creationConflict("correction_state")
+	state := v.Progress.State
+	if historical {
+		state = v.History.Stages[v.History.Revision-1].EffectState
+		switch state {
+		case "verified":
+			state = "ready"
+		case "partial", "rejected":
+		default:
+			return out, creationConflict("correction_state")
+		}
 	}
-	ready := v.Progress.State == "ready" || historical
+	ready := state == "ready"
 	first := admitted
 	rejected := map[string]bool{}
 	verified := map[string]bool{}
@@ -95,7 +101,7 @@ func compileCreationCorrection(v CreationPlanView, d CreationCorrectionDraft) (C
 			}
 		}
 	}
-	if first >= int64(len(v.Plan.Stages)) || (!historical && len(d.Operations)+len(d.Dependencies) == 0) {
+	if first >= int64(len(v.Plan.Stages)) || ((!historical || !ready) && len(d.Operations)+len(d.Dependencies) == 0) {
 		return out, correctionSelectionError()
 	}
 	// Deep copy so deriving a corrected review never changes retained
@@ -106,6 +112,15 @@ func compileCreationCorrection(v CreationPlanView, d CreationCorrectionDraft) (C
 	}
 	if err = json.Unmarshal(raw, &out.Stages); err != nil {
 		return out, err
+	}
+	if historical && !ready {
+		commands := out.Stages[0].Commands[:0]
+		for _, c := range out.Stages[0].Commands {
+			if !verified[c.ID] {
+				commands = append(commands, c)
+			}
+		}
+		out.Stages[0].Commands = commands
 	}
 	changes := map[string]CreationOperationChange{}
 	for _, c := range d.Operations {

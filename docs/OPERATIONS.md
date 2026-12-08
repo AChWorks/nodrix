@@ -2685,11 +2685,19 @@ only new affected stages; restoring scope during the same active lifetime
 allows continuation. Revocation, expiry and writer retirement end that
 authority lifetime. A renewed client with the same ID can inspect its old
 history, but must explicitly re-review the remaining intent. For an
-unchanged ready frontier use `creation_correction_preview` with the
-workflow ID, current expected plan/stage revisions and empty operations
-and dependencies, then confirm its returned review. For a rejected stage,
-select the actual corrections or retries as below. No old admission or
-successful effect is re-created. Independent clients with the required
+unchanged ready frontier under the same writer use
+`creation_correction_preview` with the workflow ID, current expected
+plan/stage revisions and empty operations and dependencies, then confirm
+its returned review. After a recorded writer replacement, use the same
+correction operation (and current credentials for a delegated client).
+Explicitly select current retained records for dependencies on already
+admitted resources; dependencies between unadmitted planned commands
+are prepared with their exact earlier command in the new review.
+A settled historical partial/rejected stage can be corrected by explicitly
+selecting rejected children. Verified siblings stay in immutable history
+and the pair view, rather than being admitted into the new writer's stage.
+Pending or uncertain historical effects require reconciliation, not
+automatic replay. No old admission or successful effect is re-created. Independent clients with the required
 current read scope may inspect exact workflow history; changing another
 principal's reviewed workflow does not transfer its confirmation authority.
 

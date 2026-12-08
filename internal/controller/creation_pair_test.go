@@ -176,6 +176,22 @@ func TestPairMembersSupersededStagesAndCorrection(t *testing.T) {
 	if len(got) != 3 || got[0].Selection.OperationID != a.ID || got[1].Selection.OperationID != b2.ID || got[2].Selection.OperationID != newTransfer.ID || got[2].Admission != "not_admitted" {
 		t.Fatal("projection retained a rejected or superseded attempt or lost a selected sibling", got)
 	}
+	// A corrected historical stage cannot carry the successful old Job.
+	// Keep it as a member, without losing the newly verified sibling.
+	nextWriter := protocol.Digest([]byte("next"))
+	plans[1].WriterGeneration = nextWriter
+	b2.WriterGeneration = nextWriter
+	plans[1].Stages[0].Commands = []protocol.Command{b2}
+	history.Stages[1].Children = []CreationStageChild{child(b2, "verified")}
+	got = creationPairMembers(plans, history)
+	if len(got) != 3 || got[0].Selection.OperationID != a.ID || got[0].Admission != "verified" ||
+		got[1].Selection.OperationID != b2.ID || got[2].Selection.OperationID != newTransfer.ID {
+		t.Fatal("historical correction lost a verified sibling", got)
+	}
+	// Restore the ordinary correction case for missing-history checks.
+	plans[1].WriterGeneration, b2.WriterGeneration = "", ""
+	plans[1].Stages[0].Commands = []protocol.Command{a, b2}
+	history.Stages[1].Children = []CreationStageChild{child(a, "verified"), child(b2, "verified")}
 	// If the earlier history is lost, preserve its identity as unknown.
 	history.Stages[0].EffectState = "history_missing"
 	history.Stages[0].Children[1].Job = nil

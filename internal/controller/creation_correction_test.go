@@ -88,3 +88,51 @@ func TestHistoricalCreationCorrection(t *testing.T) {
 		t.Fatal("completed historical plan recreated")
 	}
 }
+
+func TestHistoricalPartialCreationCorrection(t *testing.T) {
+	old := protocol.Digest([]byte("old"))
+	next := protocol.Digest([]byte("new"))
+	a := protocol.Command{Version: protocol.Version, ID: "a-ok", Node: "a", Epoch: "epoch", WriterGeneration: old, Actor: "owner", Action: "ensure", Resource: pairFixtureAddress("a", "one", "192.0.2.1").Resource}
+	b := a
+	b.ID, b.Node, b.Resource = "b-failed", "b", pairFixtureAddress("b", "two", "192.0.2.2").Resource
+	stage := CreationPlannedStage{ID: "connectivity", Commands: []protocol.Command{a, b}}
+	child := func(c protocol.Command, state string) CreationStageChild {
+		return CreationStageChild{Reference: CreationOperationRef{c.ID, c.Fingerprint()}, Job: &Job{Command: c, State: state}}
+	}
+	h := CreationWorkflowView{ID: "partial", Revision: 1, Stages: []CreationStageView{{Record: CreationStageRecord{StageID: stage.ID, Epoch: "epoch", WriterGeneration: old}, EffectState: "partial", WriterState: "historical", Children: []CreationStageChild{child(a, "verified"), child(b, "rejected")}}}}
+	v := CreationPlanView{Plan: CreationPlanRecord{WorkflowID: h.ID, Revision: 1, Epoch: "epoch", WriterGeneration: old, Stages: []CreationPlannedStage{stage}}, History: h, Progress: CreationPlanProgress{State: "historical"}}
+	d := CreationCorrectionDraft{WorkflowID: h.ID, ExpectedPlanRevision: 1, ExpectedStageRevision: 1, Operations: []CreationOperationChange{{OperationID: b.ID}}}
+	got, err := compileCreationCorrection(v, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Stages) != 1 || len(got.Stages[0].Commands) != 1 {
+		t.Fatal("historical verified sibling must not be admitted again")
+	}
+	retry := got.Stages[0].Commands[0]
+	if retry.ID == b.ID || retry.ID == a.ID || retry.Node != b.Node || !reflect.DeepEqual(retry.Resource, b.Resource) {
+		t.Fatal("retry identity or native intent changed")
+	}
+	retry.Version, retry.Epoch, retry.WriterGeneration, retry.Actor = protocol.Version, "epoch", next, "owner"
+	p := CreationPlanRecord{Epoch: "epoch", WriterGeneration: next, Stages: []CreationPlannedStage{{ID: stage.ID, Commands: []protocol.Command{retry}}}}
+	if err = validateCreationCorrection(p, h); err != nil {
+		t.Fatal(err)
+	}
+	duplicate := a
+	duplicate.ID, duplicate.WriterGeneration = "duplicate", next
+	p.Stages[0].Commands = append(p.Stages[0].Commands, duplicate)
+	if err = validateCreationCorrection(p, h); err == nil {
+		t.Fatal("duplicate successful effect admitted")
+	}
+	d.Operations = nil
+	if _, err = compileCreationCorrection(v, d); err == nil {
+		t.Fatal("unselected rejected sibling retried")
+	}
+	// The same writer still preserves exact existing job membership.
+	v.Progress.State = "partial"
+	d.Operations = []CreationOperationChange{{OperationID: b.ID}}
+	same, err := compileCreationCorrection(v, d)
+	if err != nil || len(same.Stages[0].Commands) != 2 || same.Stages[0].Commands[0].Fingerprint() != a.Fingerprint() {
+		t.Fatal("same-writer correction regressed", err)
+	}
+}

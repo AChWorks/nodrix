@@ -287,6 +287,7 @@ func validateCreationCorrection(plan CreationPlanRecord, history CreationWorkflo
 		if stage.ID != last.Record.StageID {
 			return creationConflict("correction_stage")
 		}
+		historical := last.Record.Epoch != plan.Epoch || last.Record.WriterGeneration != plan.WriterGeneration
 		selected := map[string]string{}
 		for _, c := range stage.Commands {
 			selected[c.ID] = c.Fingerprint()
@@ -297,7 +298,13 @@ func validateCreationCorrection(plan CreationPlanRecord, history CreationWorkflo
 				return creationConflict("missing_history")
 			}
 			if j.State == "verified" {
-				if selected[j.Command.ID] != j.Command.Fingerprint() {
+				if historical {
+					// Historical successful Jobs remain in their original stage.
+					// They cannot belong to a newly admitted writer's stage.
+					if _, ok := selected[j.Command.ID]; ok {
+						return creationConflict("correction_preserve_verified")
+					}
+				} else if selected[j.Command.ID] != j.Command.Fingerprint() {
 					return creationConflict("correction_preserve_verified")
 				}
 				for _, c := range stage.Commands {
@@ -305,6 +312,9 @@ func validateCreationCorrection(plan CreationPlanRecord, history CreationWorkflo
 						// Exact same effect envelope with a different ID
 						// is not a correction to the rejected sibling.
 						c.ID = j.Command.ID
+						if historical {
+							c.Epoch, c.WriterGeneration, c.Actor = j.Command.Epoch, j.Command.WriterGeneration, j.Command.Actor
+						}
 						if c.Fingerprint() == j.Command.Fingerprint() {
 							return creationConflict("correction_duplicate_effect")
 						}
