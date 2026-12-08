@@ -1161,16 +1161,41 @@ required configuration, account, database and prerequisites independently.
   `release-install` action takes `release_install.request`, an explicit
   `channel` (stable or preview), ordered `metadata_sources` and
   `sources`. It resolves the selected digest without manually copying
-  a checksum and independently verifies the binary. Each source has its
-  existing Kind/Locator fields; a selected remote asset source can use
+  a checksum and independently verifies the binary. For an uploaded asset
+  without a metadata digest, an independently selected
+  `release_install.expected_identity` (exact SHA256 and bytes) can supply
+  the identity when the metadata length agrees. A present invalid digest
+  is not replaced; conflicting accepted length/digest/channel stops the
+  resolution. The receipt identifies metadata versus independent selection.
+  Each source has its existing Kind/Locator fields; a selected remote asset source can use
   `advertised: true` instead of a locator to consume the resolved
   metadata's asset URL. The metadata URL is never implicitly contacted.
   Optional top-level `source_timeout` is the operator-selected duration
   for each HTTP request (zero/omitted uses the existing client defaults).
   Retain the accepted exact resolution for offline `release-acquire`
   reuse without requiring metadata freshness or any reachable origin.
-  Source attempts and observed channel are reported separately. For an
-  independently selected raw native executable, first prefer an existing
+  Source attempts and observed channel are reported separately.
+- `release-archive-acquire` acquires one exact tar.gz release asset using
+  either `release` with ordered `sources` (the archive identity, not a
+  member identity) or `release_install` with the same metadata/source
+  rules. Set `archive_members` to the selected native regular file paths,
+  e.g. `[{"name":"release/frps"},{"name":"release/frpc"}]`. A member may
+  specify `expected_identity` when independently known; otherwise its
+  exact bytes and SHA256 are derived from the verified archive. Paths are
+  member names, not filesystem destinations; auxiliary files, links and
+  archive permissions are not installed. A missing, ambiguous or corrupt
+  member/archive fails before any member publication. Ordinary zero tar
+  padding is accepted; nonzero data after the tar end is not interpreted
+  as another member set. All selected members are verified first, then
+  individually published through the existing immutable VersionStore.
+  Read each `installed.published` and `installed.durable` result; a
+  partial publication is not success for the whole plan. Correct the
+  reported failure and retry the exact archive selection to reuse any
+  already durable member. The original archive is not cached by this
+  action; retain selected archives independently for offline retry.
+  No role selection, native package/companion installation, execution,
+  service restart, or migration is performed by this action.
+- For an independently selected raw native executable, first prefer an existing
   compatible path. When another exact copy is needed, the same
   `release-acquire` contract can acquire or reuse verified bytes in a
   separately selected protected store; use its returned executable path

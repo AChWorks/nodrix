@@ -2,6 +2,7 @@ package deployment
 
 import (
 	"archive/tar"
+	"compress/flate"
 	"compress/gzip"
 	"context"
 	"errors"
@@ -123,7 +124,7 @@ func (s VersionStore) AcquireReleaseArchive(ctx context.Context, p ReleaseArchiv
 		return out, diagnostic.Wrap("deployment.archive_stage", err)
 	}
 	defer func() {
-		err = errors.Join(err, os.RemoveAll(dir))
+		err = errors.Join(err, diagnostic.Wrap("deployment.archive_cleanup", os.RemoveAll(dir)))
 	}()
 	stage, err := os.OpenRoot(dir)
 	if err != nil {
@@ -165,7 +166,7 @@ func extractArchiveMembers(ctx context.Context, stage *os.Root, archiveName stri
 	defer f.Close()
 	gz, err := gzip.NewReader(archiveContextReader{ctx, f})
 	if err != nil {
-		return nil, diagnostic.Wrap("deployment.archive_gzip", err)
+		return nil, archiveReadError("deployment.archive_gzip", err)
 	}
 	defer gz.Close()
 	reader := tar.NewReader(archiveContextReader{ctx, gz})
@@ -176,8 +177,10 @@ func extractArchiveMembers(ctx context.Context, stage *os.Root, archiveName stri
 		if errors.Is(err, io.EOF) {
 			break
 		}
-		if err != nil {
-			return nil, diagnostic.Wrap("deployment.archive_tar", err)
+		// Go may report an insecure path together with its header. We
+		// never materialize archive paths and only match canonical names.
+		if err != nil && !(h != nil && errors.Is(err, tar.ErrInsecurePath)) {
+			return nil, archiveReadError("deployment.archive_tar", err)
 		}
 		name, valid := archiveMemberName(h.Name)
 		i, match := selected[name]
@@ -200,7 +203,7 @@ func extractArchiveMembers(ctx context.Context, stage *os.Root, archiveName stri
 			var e error
 			identity, e = artifact.Copy(ctx, w, reader)
 			if e != nil {
-				return e
+				return archiveReadError("deployment.archive_member_bytes", e)
 			}
 			if identity.Bytes != h.Size || expected != (artifact.Identity{}) && identity != expected {
 				return archiveError("integrity", "selected archive member length or digest differs")
@@ -212,13 +215,38 @@ func extractArchiveMembers(ctx context.Context, stage *os.Root, archiveName stri
 		out[i] = ArchiveMemberResult{Name: members[i].Name, Identity: identity}
 	}
 	// Consume through the gzip footer to detect truncated/corrupt streams.
+	// Ordinary tar block padding is permitted; another archive or nonzero
+	// trailing data is not a unique interpretation of the selected archive.
 	// No archive-provided filenames, permissions, links or auxiliary files
-	// have been materialized. The archive itself was independently verified.
-	if _, err = artifact.Copy(ctx, io.Discard, gz); err != nil {
-		return nil, diagnostic.Wrap("deployment.archive_gzip", err)
+	// have been materialized.
+	if _, err = io.Copy(archiveZeroPadding{}, archiveContextReader{ctx, gz}); err != nil {
+		return nil, archiveReadError("deployment.archive_gzip", err)
 	}
 	if len(seen) != len(members) {
 		return nil, archiveError("not_found", "one or more selected executable members are absent")
 	}
 	return out, ctx.Err()
+}
+
+// Keep parser/integrity failures distinct from cancellation and actual I/O
+// failures without leaking a selected path or upstream parser payload.
+func archiveReadError(stage string, err error) error {
+	var corrupt flate.CorruptInputError
+	if errors.Is(err, tar.ErrHeader) || errors.Is(err, gzip.ErrHeader) ||
+		errors.Is(err, gzip.ErrChecksum) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, io.EOF) || errors.As(err, &corrupt) {
+		return diagnostic.WithDetail(stage, "integrity", "invalid or truncated release archive", err)
+	}
+	return diagnostic.Wrap(stage, err)
+}
+
+type archiveZeroPadding struct{}
+
+func (archiveZeroPadding) Write(p []byte) (int, error) {
+	for i, b := range p {
+		if b != 0 {
+			return i, archiveError("integrity", "nonzero data after tar end")
+		}
+	}
+	return len(p), nil
 }

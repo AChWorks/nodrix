@@ -6,10 +6,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/AChWorks/nodrix/internal/artifact"
 )
 
 func TestResolveAndInstallReleaseFallbackAndReuse(t *testing.T) {
@@ -110,5 +113,70 @@ func TestResolveAndInstallReleaseNoImplicitAssetContact(t *testing.T) {
 	out, err = s.ResolveAndInstallRelease(ctx, p, nil)
 	if err == nil || out.Acquisition != nil || contacted.Load() != 0 {
 		t.Fatal("unresolved metadata selected bytes", out, err)
+	}
+}
+
+func TestResolveAndInstallReleaseIndependentMetadataIdentity(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	s, err := CreateVersionStore(ctx, filepath.Join(dir, "store"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte("selected native bytes")
+	exact := versionBytes(payload)
+	wrong := versionBytes([]byte(strings.Repeat("x", len(payload))))
+	var contacted atomic.Int32
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		contacted.Add(1)
+		w.Write(payload)
+	}))
+	defer remote.Close()
+	meta, fallback := filepath.Join(dir, "meta.json"), filepath.Join(dir, "fallback.json")
+	write := func(path, digest, state string, size int64) {
+		t.Helper()
+		doc := fmt.Sprintf(`{"tag_name":"future-release","draft":false,"prerelease":false,"assets":[{"name":"asset","state":%q,"size":%d%s,"browser_download_url":%q}]}`, state, size, digest, remote.URL)
+		if err := os.WriteFile(path, []byte(doc), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	valid := fmt.Sprintf(`,"digest":"sha256:%s"`, exact.SHA256)
+	write(fallback, valid, "uploaded", exact.Bytes)
+	for _, tc := range []struct {
+		name, digest, state             string
+		size                            int64
+		expected                        artifact.Identity
+		wantIdentitySource, wantFailure string
+		fallback                        bool
+	}{
+		{"missing", "", "uploaded", exact.Bytes, exact, "independent_selection", "", false},
+		{"null", `,"digest":null`, "uploaded", exact.Bytes, exact, "independent_selection", "", false},
+		{"metadata agrees", valid, "uploaded", exact.Bytes, exact, "metadata", "", false},
+		{"missing without identity", "", "uploaded", exact.Bytes, artifact.Identity{}, "", "integrity", false},
+		{"present invalid", `,"digest":"sha256:bad"`, "uploaded", exact.Bytes, exact, "", "integrity", false},
+		{"different length", "", "uploaded", exact.Bytes + 1, exact, "", "conflict", true},
+		{"different digest", fmt.Sprintf(`,"digest":"sha256:%s"`, wrong.SHA256), "uploaded", exact.Bytes, exact, "", "conflict", true},
+		{"pending asset", "", "new", exact.Bytes, exact, "", "integrity", false},
+		{"invalid length", "", "uploaded", 0, exact, "", "integrity", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			write(meta, tc.digest, tc.state, tc.size)
+			p := ReleaseInstallPlan{Request: ReleaseRequest{"native", "future-release", "linux", "amd64", "asset"}, Channel: "stable", ExpectedIdentity: tc.expected,
+				MetadataSources: []ArtifactSource{{LocalSource, meta}}, Sources: []ReleaseAssetSource{{ArtifactSource: ArtifactSource{Kind: OfficialSource}, Advertised: true}}}
+			if tc.fallback {
+				p.MetadataSources = append(p.MetadataSources, ArtifactSource{LocalSource, fallback})
+			}
+			before := contacted.Load()
+			out, err := s.ResolveAndInstallRelease(ctx, p, nil)
+			if tc.wantFailure != "" {
+				if err == nil || out.Resolution != nil || out.Acquisition != nil || len(out.MetadataAttempts) != 1 || out.MetadataAttempts[0].Failure != tc.wantFailure || contacted.Load() != before {
+					t.Fatal(out, err)
+				}
+				return
+			}
+			if err != nil || out.Resolution == nil || out.Resolution.IdentitySource != tc.wantIdentitySource || out.Resolution.Release.Identity != exact || out.Acquisition == nil || !out.Acquisition.Installed.Durable {
+				t.Fatal(out, err)
+			}
+		})
 	}
 }
