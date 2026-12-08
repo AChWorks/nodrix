@@ -836,6 +836,7 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	// Prove existing request-budget behavior; no independent response cap.
 	huge := strings.Repeat("x", 70000)
 	request(client, "POST", api+"/nodes", tokenB, map[string]string{"q": huge}, 413)
+	testDelegatedCreationWorkflow(t, ctx, s, tlsServer, client, call, newChange, tokenB)
 	// Synthetic writer fence change in this disposable database: old
 	// active client rows cannot authenticate across the generation boundary.
 	generation := protocol.Digest([]byte("fixture-new-writer"))

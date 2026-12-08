@@ -32,15 +32,16 @@ type CreationPlanSubmission struct {
 // as ordinary commands (including ordinary engine configuration). This is
 // not a public read model, credential-transfer contract, or effect queue.
 type CreationPlanRecord struct {
-	WorkflowID        string                 `json:"workflow_id"`
-	Revision          int64                  `json:"revision"`
-	BaseStageRevision int64                  `json:"base_stage_revision"`
-	Epoch             string                 `json:"epoch"`
-	WriterGeneration  string                 `json:"writer_generation"`
-	Actor             string                 `json:"actor"`
-	Origin            string                 `json:"origin,omitempty"`
-	Pair              *CreationPair          `json:"pair,omitempty"`
-	Stages            []CreationPlannedStage `json:"stages"`
+	WorkflowID          string                 `json:"workflow_id"`
+	Revision            int64                  `json:"revision"`
+	BaseStageRevision   int64                  `json:"base_stage_revision"`
+	Epoch               string                 `json:"epoch"`
+	WriterGeneration    string                 `json:"writer_generation"`
+	Actor               string                 `json:"actor"`
+	Origin              string                 `json:"origin,omitempty"`
+	AuthorityGeneration int64                  `json:"authority_generation,omitempty"`
+	Pair                *CreationPair          `json:"pair,omitempty"`
+	Stages              []CreationPlannedStage `json:"stages"`
 }
 
 // Supply the application's existing authenticated authority checks. The
@@ -69,12 +70,22 @@ func (s *Store) prepareCreationPlan(p CreationPlanSubmission, actor string) (Cre
 }
 
 func (s *Store) prepareCreationPlanOrigin(p CreationPlanSubmission, actor, origin string) (CreationPlanRecord, error) {
+	return s.prepareCreationPlanBound(p, actor, origin, 0)
+}
+func (s *Store) prepareCreationPlanBound(p CreationPlanSubmission, actor, origin string, authorityGeneration int64) (CreationPlanRecord, error) {
 	var r CreationPlanRecord
 	if !protocol.ValidID(p.WorkflowID) || p.ExpectedPlanRevision < 0 || p.ExpectedStageRevision < 0 || len(p.Stages) == 0 || actor == "" {
 		return r, diagnostic.Known("creation.plan.selection", "validation", errors.New("select exact workflow revision and reviewed stages"))
 	}
+	if origin == creationDelegatedOrigin {
+		if !validDelegatedCreationIdentity(actor, authorityGeneration) {
+			return r, accessDenied()
+		}
+	} else if authorityGeneration != 0 {
+		return r, creationPlanIntegrity()
+	}
 	r = CreationPlanRecord{WorkflowID: p.WorkflowID, Revision: p.ExpectedPlanRevision + 1, BaseStageRevision: p.ExpectedStageRevision,
-		Epoch: s.epoch, WriterGeneration: s.writerGeneration, Actor: actor, Origin: origin, Pair: p.Pair, Stages: []CreationPlannedStage{}}
+		Epoch: s.epoch, WriterGeneration: s.writerGeneration, Actor: actor, Origin: origin, AuthorityGeneration: authorityGeneration, Pair: p.Pair, Stages: []CreationPlannedStage{}}
 	if r.Revision <= 0 {
 		return r, creationConflict("plan_revision")
 	}
@@ -124,14 +135,14 @@ func decodeCreationPlan(raw []byte, fp, id string, revision int64) (CreationPlan
 	_, actual, err := r.encoded()
 	if err != nil || actual != fp || r.WorkflowID != id || r.Revision != revision || revision <= 0 ||
 		!protocol.ValidID(r.Epoch) || !protocol.ValidWriterGeneration(r.WriterGeneration) ||
-		r.Origin != "" && r.Origin != creationLocalOwnerOrigin && r.Origin != creationPanelOwnerOrigin {
+		r.Origin != "" && r.Origin != creationLocalOwnerOrigin && r.Origin != creationPanelOwnerOrigin && r.Origin != creationDelegatedOrigin {
 		return r, creationPlanIntegrity()
 	}
 	// Validate against the recorded writer, not the current writer. Old
 	// reviews remain readable and must never be silently rebound.
 	historical := Store{epoch: r.Epoch, writerGeneration: r.WriterGeneration}
-	canonical, err := historical.prepareCreationPlanOrigin(CreationPlanSubmission{WorkflowID: id, ExpectedPlanRevision: revision - 1,
-		ExpectedStageRevision: r.BaseStageRevision, Pair: r.Pair, Stages: r.Stages}, r.Actor, r.Origin)
+	canonical, err := historical.prepareCreationPlanBound(CreationPlanSubmission{WorkflowID: id, ExpectedPlanRevision: revision - 1,
+		ExpectedStageRevision: r.BaseStageRevision, Pair: r.Pair, Stages: r.Stages}, r.Actor, r.Origin, r.AuthorityGeneration)
 	if err != nil {
 		return r, creationPlanIntegrity()
 	}
@@ -338,6 +349,13 @@ func (s *Store) ConfirmCreationPlan(ctx context.Context, p CreationPlanSubmissio
 }
 
 func (s *Store) confirmCreationPlan(ctx context.Context, plan CreationPlanRecord, authorize CreationStageAuthorizer) (CreationPlanRecord, error) {
+	return s.confirmCreationPlanWithAccess(ctx, plan, authorize, nil)
+}
+
+func (s *Store) confirmCreationPlanWithAccess(ctx context.Context, plan CreationPlanRecord, authorize CreationStageAuthorizer, principal *accessPrincipal) (CreationPlanRecord, error) {
+	if plan.Origin == creationDelegatedOrigin && principal == nil {
+		return CreationPlanRecord{}, accessDenied()
+	}
 	var empty CreationPlanRecord
 	var err error
 	for _, stage := range plan.Stages {
@@ -361,10 +379,20 @@ func (s *Store) confirmCreationPlan(ctx context.Context, plan CreationPlanRecord
 	if err != nil {
 		return empty, err
 	}
+	if plan.Origin == creationDelegatedOrigin {
+		if !ownsDelegatedCreation(plans, history, plan.Actor) {
+			return empty, accessDenied()
+		}
+	}
 	if creationHistoryMissing(history) {
 		return empty, creationConflict("missing_history")
 	}
 	if plan.Revision <= int64(len(plans)) {
+		if plan.Origin == creationDelegatedOrigin {
+			if err = s.checkDelegatedCreationAdmission(ctx, tx, plan, plan.Stages, nil, principal); err != nil {
+				return empty, err
+			}
+		}
 		old := plans[plan.Revision-1].CreationPlanRecord
 		_, oldFP, err := old.encoded()
 		if err != nil || fp != oldFP {
@@ -388,11 +416,21 @@ func (s *Store) confirmCreationPlan(ctx context.Context, plan CreationPlanRecord
 	if err != nil {
 		return empty, err
 	}
+	if plan.Origin == creationDelegatedOrigin {
+		if err = s.checkDelegatedCreationAdmission(ctx, tx, plan, plan.Stages, commands, principal); err != nil {
+			return empty, err
+		}
+	}
 	if err = s.admitCreationStageTx(ctx, tx, record, commands); err != nil {
 		return empty, err
 	}
 	if _, err = tx.Exec(ctx, "INSERT INTO creation_workflow_plans(workflow_id,revision,admitted_through,selection,selection_sha256) VALUES($1,$2,$3,$4,$5)", plan.WorkflowID, plan.Revision, record.Revision, raw, fp); err != nil {
 		return empty, err
+	}
+	if plan.Origin == creationDelegatedOrigin {
+		if _, err = s.delegatedCreationPrincipal(ctx, tx, plan, false, principal); err != nil {
+			return empty, err
+		}
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return empty, diagnostic.Wrap("creation.plan.commit", err)
@@ -468,7 +506,7 @@ func (s *Store) advanceCreationPlan(ctx context.Context, id, actor string, revis
 	if !protocol.ValidID(id) {
 		return out, creationConflict("plan_selection")
 	}
-	if authorize == nil {
+	if authorize == nil && origin != creationDelegatedOrigin {
 		return out, accessDenied()
 	}
 	tx, err := s.db.Begin(ctx)
@@ -514,11 +552,15 @@ func (s *Store) advanceCreationPlan(ctx context.Context, id, actor string, revis
 		return out, nil
 	}
 	i := int(history.Revision - plan.BaseStageRevision)
-	if err = authorizeCreationStage(ctx, authorize, plan.Stages[i]); err != nil {
-		return out, err
-	}
 	record, commands, err := plan.stageRecord(i)
 	if err != nil {
+		return out, err
+	}
+	if plan.Origin == creationDelegatedOrigin {
+		if err = s.checkDelegatedCreationAdmission(ctx, tx, plan, plan.Stages[i:i+1], commands, nil); err != nil {
+			return out, err
+		}
+	} else if err = authorizeCreationStage(ctx, authorize, plan.Stages[i]); err != nil {
 		return out, err
 	}
 	if err = s.admitCreationStageTx(ctx, tx, record, commands); err != nil {
@@ -530,6 +572,11 @@ func (s *Store) advanceCreationPlan(ctx context.Context, id, actor string, revis
 	}
 	if tag.RowsAffected() != 1 {
 		return out, creationPlanIntegrity()
+	}
+	if plan.Origin == creationDelegatedOrigin {
+		if _, err = s.delegatedCreationPrincipal(ctx, tx, plan, false, nil); err != nil {
+			return out, err
+		}
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return out, diagnostic.Wrap("creation.plan.advance_commit", err)

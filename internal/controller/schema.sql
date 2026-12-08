@@ -234,8 +234,35 @@ CREATE TABLE IF NOT EXISTS api_clients (
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  updated_by text NOT NULL,
- change_sha256 text NOT NULL
+ change_sha256 text NOT NULL,
+ authority_generation bigint NOT NULL DEFAULT 1
 );
+
+-- Keep the lifetime of a delegated principal separate from credential and
+-- grant revisions. The same database row owns continuity, including edits
+-- by a compatible predecessor. Rotation or a grant edit while active
+-- preserves the generation; revocation, expiry or a new writer ends it.
+ALTER TABLE api_clients ADD COLUMN IF NOT EXISTS authority_generation bigint NOT NULL DEFAULT 1;
+CREATE OR REPLACE FUNCTION nodrix_access_continuity() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+ IF TG_OP='INSERT' THEN
+  NEW.authority_generation=1;
+ ELSIF OLD.credential_sha256 IS NULL
+   OR NEW.credential_sha256 IS NULL
+   OR OLD.writer_generation IS DISTINCT FROM NEW.writer_generation
+   OR OLD.expires_at<=clock_timestamp()
+   OR NEW.expires_at<=clock_timestamp() THEN
+  NEW.authority_generation=OLD.authority_generation+1;
+ ELSE
+  NEW.authority_generation=OLD.authority_generation;
+ END IF;
+ RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS nodrix_access_continuity ON api_clients;
+CREATE TRIGGER nodrix_access_continuity BEFORE INSERT OR UPDATE ON api_clients
+ FOR EACH ROW EXECUTE FUNCTION nodrix_access_continuity();
 
 -- Optional Controller-only organizational metadata. It is separate from
 -- node contact/enrollment and does not confer grants or native ownership.
@@ -309,6 +336,12 @@ CREATE INDEX IF NOT EXISTS creation_workflow_owner_pending ON creation_workflow_
 -- The same worker drives authenticated configured human Web reviews.
 CREATE INDEX IF NOT EXISTS creation_workflow_panel_pending ON creation_workflow_plans(workflow_id,revision)
  WHERE selection->>'origin'='panel-owner'
+ AND CASE WHEN jsonb_typeof(selection->'stages')='array'
+          AND jsonb_typeof(selection->'base_stage_revision')='number'
+    THEN admitted_through::numeric < (selection->>'base_stage_revision')::numeric+jsonb_array_length(selection->'stages')
+    ELSE false END;
+CREATE INDEX IF NOT EXISTS creation_workflow_delegated_pending ON creation_workflow_plans(workflow_id,revision)
+ WHERE selection->>'origin'='api-client'
  AND CASE WHEN jsonb_typeof(selection->'stages')='array'
           AND jsonb_typeof(selection->'base_stage_revision')='number'
     THEN admitted_through::numeric < (selection->>'base_stage_revision')::numeric+jsonb_array_length(selection->'stages')

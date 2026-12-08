@@ -22,7 +22,7 @@ func (s *Store) creationRuntimeCandidates(ctx context.Context, after string) ([]
 SELECT p.workflow_id,p.revision,coalesce(p.selection->>'actor',''),p.selection->>'origin'
 FROM creation_workflow_plans p
 JOIN creation_workflow_stages st ON st.workflow_id=p.workflow_id AND st.revision=p.admitted_through
-WHERE p.workflow_id>$1 AND p.selection->>'origin' IN ('local-owner','panel-owner')
+WHERE p.workflow_id>$1 AND p.selection->>'origin' IN ('local-owner','panel-owner','api-client')
 AND p.selection->>'epoch'=$2 AND p.selection->>'writer_generation'=$3
 AND CASE WHEN jsonb_typeof(p.selection->'stages')='array'
           AND jsonb_typeof(p.selection->'base_stage_revision')='number'
@@ -61,13 +61,13 @@ func (s *Store) RunOwnerCreationPlans(ctx context.Context, owner func(uint32) bo
 	s.RunHumanCreationPlans(ctx, owner, "", requestTimeout)
 }
 
-// RunHumanCreationPlans shares the existing Controller scheduler across
+// RunHumanCreationPlans shares the existing Controller scheduler across delegated and
 // local and configured human Web principals. A Web session is used to
 // confirm intent, never as the durable worker's credential. The configured
 // panel identity is the same immutable loaded generation used by login;
 // removal/replacement takes effect on Controller configuration reload.
 func (s *Store) RunHumanCreationPlans(ctx context.Context, owner func(uint32) bool, panelOwner string, requestTimeout time.Duration) {
-	if (owner == nil && panelOwner == "") || requestTimeout <= 0 {
+	if requestTimeout <= 0 {
 		return
 	}
 	previous := map[string]string{}

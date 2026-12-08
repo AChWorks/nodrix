@@ -20,6 +20,7 @@ import (
 const (
 	creationLocalOwnerOrigin = "local-owner"
 	creationPanelOwnerOrigin = "panel-owner"
+	creationDelegatedOrigin  = "api-client"
 )
 
 // The configured human principal, rather than its temporary browser
@@ -109,12 +110,15 @@ func (s *Store) previewHumanCreation(ctx context.Context, p CreationPlanSubmissi
 	if err != nil {
 		return out, err
 	}
-	return s.previewHumanCreationFrom(ctx, tx, p, actor, origin, plans, history)
+	return s.previewHumanCreationFrom(ctx, tx, p, actor, origin, 0, plans, history)
 }
 
-func (s *Store) previewHumanCreationFrom(ctx context.Context, tx pgx.Tx, p CreationPlanSubmission, actor, origin string, plans []retainedCreationPlan, history CreationWorkflowView) (CreationOwnerReview, error) {
+func (s *Store) previewHumanCreationFrom(ctx context.Context, tx pgx.Tx, p CreationPlanSubmission, actor, origin string, authorityGeneration int64, plans []retainedCreationPlan, history CreationWorkflowView) (CreationOwnerReview, error) {
 	var out CreationOwnerReview
 	var err error
+	if origin == creationDelegatedOrigin && !ownsDelegatedCreation(plans, history, actor) {
+		return out, accessDenied()
+	}
 	if p.ExpectedPlanRevision != int64(len(plans)) || p.ExpectedStageRevision != history.Revision {
 		return out, creationConflict("plan_revision")
 	}
@@ -183,7 +187,7 @@ func (s *Store) previewHumanCreationFrom(ctx context.Context, tx pgx.Tx, p Creat
 		stages = append(stages, v)
 	}
 	p.Stages = stages
-	plan, err := s.prepareCreationPlanOrigin(p, actor, origin)
+	plan, err := s.prepareCreationPlanBound(p, actor, origin, authorityGeneration)
 	if err != nil {
 		return out, err
 	}
@@ -255,6 +259,11 @@ func (s *Store) readHumanCreation(ctx context.Context, id string, owner func(uin
 	if err != nil {
 		return out, err
 	}
+	return s.creationStatusFrom(ctx, tx, plans, history, owner, panelOwner)
+}
+
+func (s *Store) creationStatusFrom(ctx context.Context, tx pgx.Tx, plans []retainedCreationPlan, history CreationWorkflowView, owner func(uint32) bool, panelOwner string) (CreationOwnerStatus, error) {
+	var out CreationOwnerStatus
 	v, err := s.creationPlanView(plans, history)
 	if err != nil {
 		return out, err
@@ -271,6 +280,17 @@ func (s *Store) readHumanCreation(ctx context.Context, id string, owner func(uin
 		return out, nil
 	}
 	authorize := creationHumanAuthorizer(v.Plan.Origin, v.Plan.Actor, owner, panelOwner)
+	if v.Plan.Origin == creationDelegatedOrigin {
+		// Read-only advisory observation of the current authority. The
+		// actual admission repeats this under a transaction row lock.
+		authorize = func(ctx context.Context, stage CreationPlannedStage) error {
+			principal, err := s.delegatedCreationPrincipal(ctx, tx, v.Plan, false, nil)
+			if err != nil {
+				return err
+			}
+			return principal.creationStage("creation_confirm", stage, true)
+		}
+	}
 	if authorize == nil {
 		out.NextAdmission = &CreationAdmissionFinding{State: "not_driven"}
 		return out, nil

@@ -208,7 +208,7 @@ func (s *Store) previewHumanCorrection(ctx context.Context, d CreationCorrection
 	if err != nil {
 		return CreationOwnerReview{}, err
 	}
-	return s.previewHumanCreationFrom(ctx, tx, p, actor, origin, plans, history)
+	return s.previewHumanCreationFrom(ctx, tx, p, actor, origin, 0, plans, history)
 }
 
 func (s *Store) registerCreationCorrection(m *http.ServeMux, timeout time.Duration, owner func(uint32) bool) {

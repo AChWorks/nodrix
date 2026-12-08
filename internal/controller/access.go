@@ -46,8 +46,10 @@ func (g AccessGrant) valid() bool {
 func accessMatch(grant, selected string) bool { return grant == "*" || grant == selected }
 
 type accessPrincipal struct {
-	ID, Revision string
-	Grants       []AccessGrant
+	ID, Revision        string
+	AuthorityGeneration int64
+	credentialDigest    string
+	Grants              []AccessGrant
 }
 
 func (p accessPrincipal) actor() string { return "api-client:" + p.ID }
@@ -137,16 +139,17 @@ func ValidateAccessChange(v AccessChange) error { _, err := normalizeAccessChang
 type accessRecord struct {
 	AccessClient
 	generation, digest, changeDigest string
+	authorityGeneration              int64
 }
 
-const accessColumns = "id,revision,grants,expires_at,created_at,updated_at,updated_by,writer_generation,coalesce(credential_sha256,''),change_sha256,CASE WHEN writer_generation<>$1 THEN 'retired_writer' WHEN credential_sha256 IS NULL THEN 'revoked' WHEN expires_at<=clock_timestamp() THEN 'expired' ELSE 'active' END"
+const accessColumns = "id,revision,grants,expires_at,created_at,updated_at,updated_by,writer_generation,coalesce(credential_sha256,''),change_sha256,authority_generation,CASE WHEN writer_generation<>$1 THEN 'retired_writer' WHEN credential_sha256 IS NULL THEN 'revoked' WHEN expires_at<=clock_timestamp() THEN 'expired' ELSE 'active' END"
 
 func scanAccess(row pgx.Row) (out accessRecord, err error) {
-	err = row.Scan(&out.ID, &out.Revision, &out.Grants, &out.ExpiresAt, &out.CreatedAt, &out.UpdatedAt, &out.UpdatedBy, &out.generation, &out.digest, &out.changeDigest, &out.State)
+	err = row.Scan(&out.ID, &out.Revision, &out.Grants, &out.ExpiresAt, &out.CreatedAt, &out.UpdatedAt, &out.UpdatedBy, &out.generation, &out.digest, &out.changeDigest, &out.authorityGeneration, &out.State)
 	if err != nil {
 		return out, err
 	}
-	if !protocol.ValidID(out.ID) || !diagnostic.ValidRequestID(out.Revision) || !protocol.ValidWriterGeneration(out.generation) || out.digest != "" && !protocol.ValidDigest(out.digest) || out.Grants == nil || !protocol.ValidDigest(out.changeDigest) {
+	if !protocol.ValidID(out.ID) || !diagnostic.ValidRequestID(out.Revision) || out.authorityGeneration <= 0 || !protocol.ValidWriterGeneration(out.generation) || out.digest != "" && !protocol.ValidDigest(out.digest) || out.Grants == nil || !protocol.ValidDigest(out.changeDigest) {
 		return out, diagnostic.Known("access.read", "integrity", errors.New("invalid retained client metadata"))
 	}
 	for _, g := range out.Grants {
@@ -358,5 +361,9 @@ func (s *Store) authenticateAccess(ctx context.Context, digest string) (accessPr
 	if r.State != "active" {
 		return accessPrincipal{}, accessDenied()
 	}
-	return accessPrincipal{r.ID, r.Revision, r.Grants}, nil
+	return r.principal(), nil
+}
+
+func (r accessRecord) principal() accessPrincipal {
+	return accessPrincipal{ID: r.ID, Revision: r.Revision, AuthorityGeneration: r.authorityGeneration, credentialDigest: r.digest, Grants: r.Grants}
 }
