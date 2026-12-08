@@ -31,6 +31,7 @@ type CreationOperationRef struct {
 type CreationStageRecord struct {
 	WorkflowID       string                 `json:"workflow_id"`
 	Revision         int64                  `json:"revision"`
+	PlanRevision     int64                  `json:"plan_revision,omitempty"`
 	StageID          string                 `json:"stage_id"`
 	Epoch            string                 `json:"epoch"`
 	WriterGeneration string                 `json:"writer_generation"`
@@ -113,7 +114,7 @@ func decodeCreationStage(raw []byte, fp, id string, revision int64) (CreationSta
 		return r, err
 	}
 	_, actual, err := r.encoded()
-	if err != nil || actual != fp || r.WorkflowID != id || r.Revision != revision ||
+	if err != nil || actual != fp || r.WorkflowID != id || r.Revision != revision || r.PlanRevision < 0 ||
 		!protocol.ValidID(r.StageID) || !protocol.ValidID(r.Epoch) || !protocol.ValidWriterGeneration(r.WriterGeneration) ||
 		r.Actor == "" || len(r.Operations) == 0 || r.Dependencies == nil {
 		return r, diagnostic.Known("creation.retained_selection", "integrity", errors.New("invalid retained creation stage"))
@@ -139,7 +140,7 @@ func (s *Store) SubmitCreationStage(ctx context.Context, p CreationStageSubmissi
 	if err != nil {
 		return CreationStageRecord{}, err
 	}
-	raw, fp, err := r.encoded()
+	_, fp, err := r.encoded()
 	if err != nil {
 		return CreationStageRecord{}, err
 	}
@@ -151,7 +152,7 @@ func (s *Store) SubmitCreationStage(ctx context.Context, p CreationStageSubmissi
 	// Same lock ordering for all workflow admissions; ordinary jobs never
 	// acquire this lock. Schema and sorted node locks remain owned by the
 	// existing admission primitive.
-	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "nodrix:creation-workflow:"+p.WorkflowID); err != nil {
+	if err = lockCreationWorkflow(ctx, tx, p.WorkflowID); err != nil {
 		return CreationStageRecord{}, err
 	}
 	var previous []byte
@@ -188,20 +189,16 @@ func (s *Store) SubmitCreationStage(ctx context.Context, p CreationStageSubmissi
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return CreationStageRecord{}, err
 	}
-	var latest, count int64
-	if err = tx.QueryRow(ctx, "SELECT COALESCE(MAX(revision),0),count(*) FROM creation_workflow_stages WHERE workflow_id=$1", p.WorkflowID).Scan(&latest, &count); err != nil {
+	// A retained reviewed plan owns its own future stage selection. The
+	// lower-level admission primitive cannot append an unreviewed stage.
+	var planned bool
+	if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM creation_workflow_plans WHERE workflow_id=$1) OR EXISTS(SELECT 1 FROM creation_workflow_stages WHERE workflow_id=$1 AND selection ? 'plan_revision')", p.WorkflowID).Scan(&planned); err != nil {
 		return CreationStageRecord{}, err
 	}
-	if latest != count || latest != p.ExpectedRevision {
-		return CreationStageRecord{}, creationConflict("revision")
+	if planned {
+		return CreationStageRecord{}, creationConflict("reviewed_plan")
 	}
-	if err = requireDurableCommit(ctx, tx); err != nil {
-		return CreationStageRecord{}, err
-	}
-	if err = s.enqueueCommandsTx(ctx, tx, commands, r.Dependencies); err != nil {
-		return CreationStageRecord{}, err
-	}
-	if _, err = tx.Exec(ctx, "INSERT INTO creation_workflow_stages(workflow_id,revision,selection,selection_sha256) VALUES($1,$2,$3,$4)", r.WorkflowID, r.Revision, raw, fp); err != nil {
+	if err = s.admitCreationStageTx(ctx, tx, r, commands); err != nil {
 		return CreationStageRecord{}, err
 	}
 	if err = tx.Commit(ctx); err != nil {
@@ -211,12 +208,46 @@ func (s *Store) SubmitCreationStage(ctx context.Context, p CreationStageSubmissi
 	return r, nil
 }
 
+func lockCreationWorkflow(ctx context.Context, tx pgx.Tx, id string) error {
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "nodrix:creation-workflow:"+id)
+	return err
+}
+
+// Caller holds the workflow lock and owns the transaction and post-commit
+// schema cache publication. All effect admission still uses ordinary Jobs.
+func (s *Store) admitCreationStageTx(ctx context.Context, tx pgx.Tx, r CreationStageRecord, commands []protocol.Command) error {
+	var latest, count int64
+	if err := tx.QueryRow(ctx, "SELECT COALESCE(MAX(revision),0),count(*) FROM creation_workflow_stages WHERE workflow_id=$1", r.WorkflowID).Scan(&latest, &count); err != nil {
+		return err
+	}
+	if latest != count || latest != r.Revision-1 {
+		return creationConflict("revision")
+	}
+	raw, fp, err := r.encoded()
+	if err != nil {
+		return err
+	}
+	if err = requireDurableCommit(ctx, tx); err != nil {
+		return err
+	}
+	if err = s.enqueueCommandsTx(ctx, tx, commands, r.Dependencies); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, "INSERT INTO creation_workflow_stages(workflow_id,revision,selection,selection_sha256) VALUES($1,$2,$3,$4)", r.WorkflowID, r.Revision, raw, fp)
+	return err
+}
+
 // A missing Job ID still referenced by a retained creation stage is
 // not a new operation. This protects ordinary as well as grouped admission.
 func checkMissingCreationJob(ctx context.Context, reader rowReader, id string) error {
 	var retained bool
 	if err := reader.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM creation_workflow_stages
-		WHERE selection->'operations' @> jsonb_build_array(jsonb_build_object('id',$1::text)))`, id).Scan(&retained); err != nil {
+		WHERE selection->'operations' @> jsonb_build_array(jsonb_build_object('id',$1::text)))
+		OR EXISTS (SELECT 1 FROM creation_workflow_plans p
+		WHERE p.selection->'stages' @> jsonb_build_array(jsonb_build_object('commands',jsonb_build_array(jsonb_build_object('id',$1::text))))
+		AND EXISTS (SELECT 1 FROM jsonb_array_elements(p.selection->'stages') WITH ORDINALITY AS stage(value,ord)
+			WHERE stage.ord <= p.admitted_through - (p.selection->>'base_stage_revision')::bigint
+			AND stage.value->'commands' @> jsonb_build_array(jsonb_build_object('id',$1::text))))`, id).Scan(&retained); err != nil {
 		return diagnostic.Wrap("creation.check_job_reference", err)
 	}
 	if retained {
@@ -238,6 +269,11 @@ func (s *Store) ReadCreationWorkflow(ctx context.Context, id string) (CreationWo
 		return out, err
 	}
 	defer tx.Rollback(ctx)
+	return s.readCreationWorkflowFrom(ctx, tx, id)
+}
+
+func (s *Store) readCreationWorkflowFrom(ctx context.Context, tx pgx.Tx, id string) (CreationWorkflowView, error) {
+	out := CreationWorkflowView{ID: id, Stages: []CreationStageView{}}
 	rows, err := tx.Query(ctx, "SELECT revision,selection,selection_sha256 FROM creation_workflow_stages WHERE workflow_id=$1 ORDER BY revision", id)
 	if err != nil {
 		return out, err

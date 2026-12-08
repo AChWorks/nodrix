@@ -148,6 +148,9 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 	t.Run("prepared_creation_batch", func(t *testing.T) {
 		testPreparedBatchMTLS(t, ctx, s, newNode("prepared-batch-a", "192.0.2.97", 151, true), newNode("prepared-batch-b", "192.0.2.98", 152, true))
 	})
+	t.Run("reviewed_creation_plan", func(t *testing.T) {
+		testCreationPlanMTLS(t, ctx, s, newNode("reviewed-plan-a", "192.0.2.197", 153, true), newNode("reviewed-plan-b", "192.0.2.198", 154, true))
+	})
 	a := newNode("fault-node-a", "192.0.2.11", 4, true)
 	b := newNode("fault-node-b", "192.0.2.12", 5, true)
 	enqueue := func(c protocol.Command) {

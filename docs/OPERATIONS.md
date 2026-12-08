@@ -2522,11 +2522,24 @@ The additive Controller-only `creation_workflow_stages` relation is
 operational data in the existing native full-database backup. It adds no
 new Agent command/receipt schema or incompatible native history meaning.
 Older readers continue ordinary jobs without presenting or advancing
-creation workflows; they are not complete workflow consumers. No
-automatic retry, rollback or advancement is performed by these internal
-Store methods, and no new public API, authorization grant or UI is exposed.
-The next user-facing orchestrator must retain the reviewed remaining
-stages and perform the existing authorization checks before admission.
+creation workflows; they are not complete workflow consumers.
+
+The internal `ConfirmCreationPlan` contract additionally retains exact ordered
+reviewed remaining stages in `creation_workflow_plans` (native operational
+data, included in full-database backup). It checks the application's current
+authority for every selected stage and atomically publishes the review and
+first admission. `AdvanceCreationPlan` consumes the latest retained review,
+admits at most the next selected stage after verified preceding receipts,
+and checks current scope and exact dependencies again. The admission
+frontier and stage membership commit together; missing history cannot
+be interpreted as new work. `ReadCreationPlan` reconstructs intent and
+receipt progress after restart without resubmitting caller commands.
+An explicit corrected review can retain successful Job identities and
+replace rejected attempts; unresolved effects must first be reconciled
+through existing receipts. Historical writers are not rebound automatically.
+No automatic retry, rollback, persistent authorization grant, public API
+or UI is introduced. This is the internal consumer; an authorized
+application must drive advancement and supply current scope decisions.
 Protected native pairing and the cross-node handoff security contract
 remain separate. Service bindings use the existing revisioned logical
 catalog; they do not allocate or remove network resources. Selected

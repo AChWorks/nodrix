@@ -283,3 +283,18 @@ CREATE TABLE IF NOT EXISTS creation_workflow_stages (
 );
 CREATE INDEX IF NOT EXISTS creation_workflow_operation_refs ON creation_workflow_stages
  USING gin ((selection->'operations') jsonb_path_ops);
+
+
+-- Immutable, reviewed *remaining* creation intent. Ordinary jobs are still
+-- the only effect queue. A plan revision is published atomically with its
+-- first stage; later admitted stages reference the exact reviewed revision.
+CREATE TABLE IF NOT EXISTS creation_workflow_plans (
+ workflow_id text NOT NULL,
+ revision bigint NOT NULL CHECK(revision>0),
+ admitted_through bigint NOT NULL CHECK(admitted_through>0),
+ selection jsonb NOT NULL,
+ selection_sha256 text NOT NULL,
+ PRIMARY KEY(workflow_id,revision)
+);
+CREATE INDEX IF NOT EXISTS creation_workflow_plan_operation_refs ON creation_workflow_plans
+ USING gin ((selection->'stages') jsonb_path_ops);

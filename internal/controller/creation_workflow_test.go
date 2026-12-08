@@ -127,18 +127,41 @@ func TestNativeCreationWorkflowRestore(t *testing.T) {
 			}
 		}
 	}
+	for _, tc := range []struct {
+		id          string
+		state       string
+		plan, stage int64
+	}{
+		{"reviewed-creation-direct", "complete", 1, 1},
+		{"reviewed-creation-composed", "complete", 1, 2},
+		{"reviewed-creation-shared", "complete", 1, 1},
+		{"reviewed-creation-stale", "complete", 2, 2},
+		{"reviewed-creation-corrected", "complete", 2, 3},
+		{"reviewed-creation-missing-job", "history_missing", 1, 1},
+	} {
+		want, err := original.ReadCreationPlan(ctx, tc.id)
+		if err != nil {
+			t.Fatal("source reviewed plan readback", tc.id, err)
+		}
+		got, err := restored.ReadCreationPlan(ctx, tc.id)
+		if err != nil || !reflect.DeepEqual(want, got) || got.Progress.State != tc.state ||
+			got.Progress.PlanRevision != tc.plan || got.Progress.StageRevision != tc.stage {
+			t.Fatal("restored plan, revision, or receipt differs", tc.id, err)
+		}
+	}
 	usage, err := restored.InspectStorage(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := false
+	found := map[string]bool{}
 	for _, r := range usage.Relations {
-		if r.Table == "creation_workflow_stages" && r.Category == storageOperational && r.TotalBytes != nil && *r.TotalBytes > 0 {
-			found = true
+		if (r.Table == "creation_workflow_stages" || r.Table == "creation_workflow_plans") && r.Category == storageOperational && r.TotalBytes != nil && *r.TotalBytes > 0 {
+			found[r.Table] = true
 		}
 	}
-	if !found {
+	if len(found) != 2 {
 		t.Fatal("workflow storage attribution missing")
 	}
 	t.Log("CREATION_WORKFLOW_NATIVE_DUMP_RESTORE_PASS")
+	t.Log("REVIEWED_CREATION_PLAN_NATIVE_DUMP_RESTORE_PASS")
 }
