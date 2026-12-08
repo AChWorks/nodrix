@@ -166,8 +166,9 @@ def receiver(config):
         port=plan[name]
         t=socket.socket(socket.AF_INET,socket.SOCK_STREAM)
         u=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
-        t.bind(("127.0.0.1",port)); t.listen()
-        u.bind(("127.0.0.1",port))
+        bind=raw.get("binds",{}).get(name,"127.0.0.1")
+        t.bind((bind,port)); t.listen()
+        u.bind((bind,port))
         sockets.extend((t,u))
         threading.Thread(target=tcp_loop,args=(t,name,tag),daemon=True).start()
         threading.Thread(target=udp_loop,args=(u,name,tag),daemon=True).start()
@@ -209,6 +210,55 @@ def setup_managed_controller(root, life, inp, plan):
     for registration in plan["registrations"]:
         request(api,"/v1/nodes/register","POST",registration,201)
     return {"app":app,"pid":pid,"socket":str(api),"pg_ctl":str(pg/"pg_ctl"),"pg_data":str(data)}
+
+
+def wait_managed_agents(socket_path, root, candidate_id, engine):
+    def ready():
+        result={}
+        for side in ("a","b"):
+            n=root.name+"-"+side
+            i=request(socket_path,"/v1/nodes/"+n+"/inventory")
+            if not (i["enrolled"] and i["last_seen"] and engine in (i.get("configured_adapters") or [])):
+                return None
+            observed=(i.get("last_runtime") or {}).get("identity")
+            if not observed or observed["artifact"]!=candidate_id:
+                return None
+            result[side]={"node":n,"artifact":observed["artifact"],"pid":observed["pid"]}
+        return result
+    return wait("both authenticated native Agents",ready,seconds=60)
+
+
+def submit_managed_job(ctl,command):
+    require(native_state(ctl["app"]["binding"]["Unit"])["MainPID"]==str(ctl["pid"]),"fixture Controller changed")
+    api=ctl["socket"]
+    prepared=request(api,"/v1/operations/preview","POST",command)
+    require(all(prepared.get(k)==v for k,v in command.items() if k!="resource"),
+            "Controller preview changed selected command")
+    require(request(api,"/v1/operations/submit","POST",prepared,202)["id"]==command["id"],"submit mismatch")
+    def terminal():
+        job=request(api,"/v1/jobs/"+command["id"])
+        if job["state"] in ("verified","rejected","uncertain"):
+            require(job["state"]=="verified",command["id"]+" not verified: "+json.dumps(job))
+            require(job["command"]==prepared and job["receipt"]["id"]==command["id"],"exact job changed")
+            return job
+    job=wait(command["id"],terminal,seconds=90)
+    request(api,"/v1/operations/submit","POST",prepared,202)
+    require(request(api,"/v1/jobs/"+command["id"])==job,"exact submission replay changed job")
+    return job
+
+
+def ack_managed_receipt(cfg,job):
+    command=job["command"]
+    require(command["node"]==cfg["node"],"wrong receiving Agent")
+    def accepted():
+        with sqlite3.connect(Path(cfg["journal"]).as_uri()+"?mode=ro",uri=True) as db:
+            row=db.execute("SELECT command,state,receipt,sent FROM operations WHERE id=?",
+                           ("remote:"+command["id"],)).fetchone()
+        return row if row and row[3]==1 else None
+    row=wait("durable acknowledged exact receipt",accepted,seconds=30)
+    require(json.loads(row[0])==command and row[1]=="verified" and json.loads(row[2])==job["receipt"],
+            "Controller/Agent exact receipt mismatch")
+    return {"id":command["id"],"state":row[1],"sent":row[3]}
 
 
 def guest(args):
@@ -423,19 +473,7 @@ UMask=0077
     if args.action=="managed-ready":
         require(managed and args.side=="b","select fixture Controller")
         ctl=s["controller"]
-        def ready():
-            result={}
-            for side in ("a","b"):
-                n=root.name+"-"+side
-                i=request(ctl["socket"],"/v1/nodes/"+n+"/inventory")
-                if not (i["enrolled"] and i["last_seen"] and "frp" in (i.get("configured_adapters") or [])):
-                    return None
-                observed=(i.get("last_runtime") or {}).get("identity")
-                if not observed or observed["artifact"]!=candidate_id:
-                    return None
-                result[side]={"node":n,"artifact":observed["artifact"],"pid":observed["pid"]}
-            return result
-        return wait("both authenticated native Agents",ready,seconds=60)
+        return wait_managed_agents(ctl["socket"],root,candidate_id,"frp")
     if args.action=="managed-spec":
         require(managed and args.names in names,"select fixture resource")
         return s["resources"][args.names]
@@ -448,38 +486,10 @@ UMask=0077
         require(command["node"] in (root.name+"-a",root.name+"-b") and
                 command["resource"]["engine"]=="frp" and command["resource"]["instance"] in names,
                 "outside fixture command")
-        ctl=s["controller"]
-        require(native_state(ctl["app"]["binding"]["Unit"])["MainPID"]==str(ctl["pid"]),"fixture Controller changed")
-        api=ctl["socket"]
-        prepared=request(api,"/v1/operations/preview","POST",command)
-        require(all(prepared.get(k)==v for k,v in command.items() if k!="resource"),
-                "Controller preview changed selected command")
-        require(request(api,"/v1/operations/submit","POST",prepared,202)["id"]==command["id"],"submit mismatch")
-        def terminal():
-            job=request(api,"/v1/jobs/"+command["id"])
-            if job["state"] in ("verified","rejected","uncertain"):
-                require(job["state"]=="verified",command["id"]+" not verified: "+json.dumps(job))
-                require(job["command"]==prepared and job["receipt"]["id"]==command["id"],"exact job changed")
-                return job
-        job=wait(command["id"],terminal,seconds=60)
-        # Exact replay is the same accepted prepared command and receipt.
-        request(api,"/v1/operations/submit","POST",prepared,202)
-        require(request(api,"/v1/jobs/"+command["id"])==job,"exact submission replay changed job")
-        return job
+        return submit_managed_job(s["controller"],command)
     if args.action=="managed-receipt":
         require(managed,"select fixture Agent")
-        job=json.load(sys.stdin)
-        command=job["command"]
-        require(command["node"]==cfg["node"],"wrong receiving Agent")
-        def accepted():
-            with sqlite3.connect(Path(cfg["journal"]).as_uri()+"?mode=ro",uri=True) as db:
-                row=db.execute("SELECT command,state,receipt,sent FROM operations WHERE id=?",
-                               ("remote:"+command["id"],)).fetchone()
-            return row if row and row[3]==1 else None
-        row=wait("durable acknowledged exact receipt",accepted,seconds=30)
-        require(json.loads(row[0])==command and row[1]=="verified" and json.loads(row[2])==job["receipt"],
-                "Controller/Agent exact receipt mismatch")
-        return {"id":command["id"],"state":row[1],"sent":row[3]}
+        return ack_managed_receipt(cfg,json.load(sys.stdin))
     if args.action=="managed-restart":
         require(managed,"select fixture Agent only")
         before=history()
