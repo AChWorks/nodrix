@@ -50,9 +50,16 @@ type accessPrincipal struct {
 	AuthorityGeneration int64
 	credentialDigest    string
 	Grants              []AccessGrant
+	human               *HumanAuthorityBinding
+	passwordGeneration  int64
 }
 
-func (p accessPrincipal) actor() string { return "api-client:" + p.ID }
+func (p accessPrincipal) actor() string {
+	if p.human != nil {
+		return "human:" + p.human.Account
+	}
+	return "api-client:" + p.ID
+}
 func (p accessPrincipal) hasOperation(operation string) bool {
 	for _, g := range p.Grants {
 		if accessMatch(g.Operation, operation) {
@@ -144,8 +151,9 @@ type accessRecord struct {
 
 const accessColumns = "id,revision,grants,expires_at,created_at,updated_at,updated_by,writer_generation,coalesce(credential_sha256,''),change_sha256,authority_generation,CASE WHEN writer_generation<>$1 THEN 'retired_writer' WHEN credential_sha256 IS NULL THEN 'revoked' WHEN expires_at<=clock_timestamp() THEN 'expired' ELSE 'active' END"
 
-func scanAccess(row pgx.Row) (out accessRecord, err error) {
-	err = row.Scan(&out.ID, &out.Revision, &out.Grants, &out.ExpiresAt, &out.CreatedAt, &out.UpdatedAt, &out.UpdatedBy, &out.generation, &out.digest, &out.changeDigest, &out.authorityGeneration, &out.State)
+func scanAccess(row pgx.Row, extra ...any) (out accessRecord, err error) {
+	fields := []any{&out.ID, &out.Revision, &out.Grants, &out.ExpiresAt, &out.CreatedAt, &out.UpdatedAt, &out.UpdatedBy, &out.generation, &out.digest, &out.changeDigest, &out.authorityGeneration, &out.State}
+	err = row.Scan(append(fields, extra...)...)
 	if err != nil {
 		return out, err
 	}
@@ -160,7 +168,7 @@ func scanAccess(row pgx.Row) (out accessRecord, err error) {
 	return out, nil
 }
 func (s *Store) accessRecord(ctx context.Context, q rowReader, id string) (accessRecord, error) {
-	return scanAccess(q.QueryRow(ctx, "SELECT "+accessColumns+" FROM api_clients WHERE id=$2", s.writerGeneration, id))
+	return scanAccess(q.QueryRow(ctx, "SELECT "+accessColumns+" FROM api_clients WHERE id=$2 AND human_account_id IS NULL", s.writerGeneration, id))
 }
 func (s *Store) AccessClient(ctx context.Context, id string) (AccessClient, error) {
 	if !protocol.ValidID(id) {
@@ -183,7 +191,7 @@ func (s *Store) ListAccessClients(ctx context.Context, limit int64, after string
 	if limit == 0 {
 		limit = 100
 	}
-	rows, err := s.db.Query(ctx, "SELECT "+accessColumns+" FROM api_clients WHERE id>$2 ORDER BY id LIMIT $3", s.writerGeneration, after, limit+1)
+	rows, err := s.db.Query(ctx, "SELECT "+accessColumns+" FROM api_clients WHERE human_account_id IS NULL AND id>$2 ORDER BY id LIMIT $3", s.writerGeneration, after, limit+1)
 	if err != nil {
 		return out, diagnostic.Wrap("access.list", err)
 	}
@@ -259,6 +267,13 @@ func (s *Store) SaveAccessClient(ctx context.Context, v AccessChange, actor stri
 		digest := v.CredentialSHA256
 		if errors.Is(e, pgx.ErrNoRows) {
 			if v.ExpectedRevision != "" {
+				return accessConflict()
+			}
+			var exists bool
+			if e = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM api_clients WHERE id=$1)", v.ID).Scan(&exists); e != nil {
+				return e
+			}
+			if exists {
 				return accessConflict()
 			}
 		} else {
@@ -351,7 +366,7 @@ func (s *Store) authenticateAccess(ctx context.Context, digest string) (accessPr
 	if !protocol.ValidDigest(digest) {
 		return accessPrincipal{}, accessDenied()
 	}
-	r, err := scanAccess(s.db.QueryRow(ctx, "SELECT "+accessColumns+" FROM api_clients WHERE credential_sha256=$2 AND writer_generation=$1 AND (expires_at IS NULL OR expires_at>clock_timestamp()) AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$1)", s.writerGeneration, digest))
+	r, err := scanAccess(s.db.QueryRow(ctx, "SELECT "+accessColumns+" FROM api_clients WHERE human_account_id IS NULL AND credential_sha256=$2 AND writer_generation=$1 AND (expires_at IS NULL OR expires_at>clock_timestamp()) AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$1)", s.writerGeneration, digest))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return accessPrincipal{}, accessDenied()
 	}

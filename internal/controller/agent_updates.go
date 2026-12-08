@@ -108,6 +108,9 @@ func (s *Store) EnqueueAgentUpdate(ctx context.Context, selection protocol.Agent
 	if out.Request != req {
 		return AgentUpdateStatus{}, diagnostic.Known("agent_update.identity", "conflict", ErrConflict)
 	}
+	if err = s.checkHumanRequest(ctx, tx); err != nil {
+		return AgentUpdateStatus{}, err
+	}
 	return out, diagnostic.Wrap("agent_update.commit", tx.Commit(ctx))
 }
 

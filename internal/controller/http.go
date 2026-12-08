@@ -110,6 +110,7 @@ func (s *Store) LocalWithOwnerCreation(requestTimeout time.Duration, owner func(
 		s.registerHandoffOwner(m, requestTimeout, owner)
 	}
 	s.registerAccessManagement(m, requestTimeout)
+	s.registerHumanManagement(m, requestTimeout)
 	s.registerAlertOperations(m, requestTimeout, alerts)
 	m.HandleFunc("POST /v1/agent-updates", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)

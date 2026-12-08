@@ -22,7 +22,7 @@ func (s *Store) creationRuntimeCandidates(ctx context.Context, after string) ([]
 SELECT p.workflow_id,p.revision,coalesce(p.selection->>'actor',''),p.selection->>'origin'
 FROM creation_workflow_plans p
 JOIN creation_workflow_stages st ON st.workflow_id=p.workflow_id AND st.revision=p.admitted_through
-WHERE p.workflow_id>$1 AND p.selection->>'origin' IN ('local-owner','panel-owner','api-client')
+WHERE p.workflow_id>$1 AND p.selection->>'origin' IN ('local-owner','panel-owner','api-client','human-account')
 AND p.selection->>'epoch'=$2 AND p.selection->>'writer_generation'=$3
 AND CASE WHEN jsonb_typeof(p.selection->'stages')='array'
           AND jsonb_typeof(p.selection->'base_stage_revision')='number'

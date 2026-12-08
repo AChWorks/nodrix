@@ -820,7 +820,7 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	call(tokenNew, "job", accessID{prepared.ID}, 200)
 	// A request that has verified authentication but not admitted its
 	// operation must recheck current credential at the call boundary.
-	verified := accessVerifiedRequest{ctx, protocol.Digest([]byte(tokenNew)), a.ID}
+	verified := accessVerifiedRequest{ctx, protocol.Digest([]byte(tokenNew)), a.ID, "api"}
 	revoke := AccessRevocation{ID: a.ID, ExpectedRevision: rotated.Revision, Revision: diagnostic.NewRequestID()}
 	request(local, "POST", base+"/revoke", "", revoke, 200)
 	request(local, "POST", base+"/revoke", "", revoke, 200)

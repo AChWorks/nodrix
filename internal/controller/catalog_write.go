@@ -38,6 +38,9 @@ func (s *Store) catalogWrite(ctx context.Context, domain, id, writer string, fn 
 	if err = fn(tx); err != nil {
 		return err
 	}
+	if err = s.checkHumanRequest(ctx, tx); err != nil {
+		return err
+	}
 	return diagnostic.Wrap(domain+".commit", tx.Commit(ctx))
 }
 

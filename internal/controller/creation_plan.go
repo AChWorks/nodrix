@@ -40,6 +40,7 @@ type CreationPlanRecord struct {
 	Actor               string                 `json:"actor"`
 	Origin              string                 `json:"origin,omitempty"`
 	AuthorityGeneration int64                  `json:"authority_generation,omitempty"`
+	HumanAuthority      *HumanAuthorityBinding `json:"human_authority,omitempty"`
 	Pair                *CreationPair          `json:"pair,omitempty"`
 	Stages              []CreationPlannedStage `json:"stages"`
 }
@@ -70,22 +71,29 @@ func (s *Store) prepareCreationPlan(p CreationPlanSubmission, actor string) (Cre
 }
 
 func (s *Store) prepareCreationPlanOrigin(p CreationPlanSubmission, actor, origin string) (CreationPlanRecord, error) {
-	return s.prepareCreationPlanBound(p, actor, origin, 0)
+	return s.prepareCreationPlanBound(p, actor, origin, 0, nil)
 }
-func (s *Store) prepareCreationPlanBound(p CreationPlanSubmission, actor, origin string, authorityGeneration int64) (CreationPlanRecord, error) {
+func (s *Store) prepareCreationPlanBound(p CreationPlanSubmission, actor, origin string, authorityGeneration int64, binding *HumanAuthorityBinding) (CreationPlanRecord, error) {
 	var r CreationPlanRecord
 	if !protocol.ValidID(p.WorkflowID) || p.ExpectedPlanRevision < 0 || p.ExpectedStageRevision < 0 || len(p.Stages) == 0 || actor == "" {
 		return r, diagnostic.Known("creation.plan.selection", "validation", errors.New("select exact workflow revision and reviewed stages"))
 	}
-	if origin == creationDelegatedOrigin {
-		if !validDelegatedCreationIdentity(actor, authorityGeneration) {
+	switch origin {
+	case creationDelegatedOrigin:
+		if binding != nil || !validDelegatedCreationIdentity(actor, authorityGeneration) {
 			return r, accessDenied()
 		}
-	} else if authorityGeneration != 0 {
-		return r, creationPlanIntegrity()
+	case creationHumanAccountOrigin:
+		if binding == nil || !binding.valid() || actor != "human:"+binding.Account || authorityGeneration != binding.AccountGeneration {
+			return r, accessDenied()
+		}
+	default:
+		if binding != nil || authorityGeneration != 0 {
+			return r, creationPlanIntegrity()
+		}
 	}
 	r = CreationPlanRecord{WorkflowID: p.WorkflowID, Revision: p.ExpectedPlanRevision + 1, BaseStageRevision: p.ExpectedStageRevision,
-		Epoch: s.epoch, WriterGeneration: s.writerGeneration, Actor: actor, Origin: origin, AuthorityGeneration: authorityGeneration, Pair: p.Pair, Stages: []CreationPlannedStage{}}
+		Epoch: s.epoch, WriterGeneration: s.writerGeneration, Actor: actor, Origin: origin, AuthorityGeneration: authorityGeneration, HumanAuthority: binding, Pair: p.Pair, Stages: []CreationPlannedStage{}}
 	if r.Revision <= 0 {
 		return r, creationConflict("plan_revision")
 	}
@@ -135,14 +143,14 @@ func decodeCreationPlan(raw []byte, fp, id string, revision int64) (CreationPlan
 	_, actual, err := r.encoded()
 	if err != nil || actual != fp || r.WorkflowID != id || r.Revision != revision || revision <= 0 ||
 		!protocol.ValidID(r.Epoch) || !protocol.ValidWriterGeneration(r.WriterGeneration) ||
-		r.Origin != "" && r.Origin != creationLocalOwnerOrigin && r.Origin != creationPanelOwnerOrigin && r.Origin != creationDelegatedOrigin {
+		r.Origin != "" && r.Origin != creationLocalOwnerOrigin && r.Origin != creationPanelOwnerOrigin && r.Origin != creationDelegatedOrigin && r.Origin != creationHumanAccountOrigin {
 		return r, creationPlanIntegrity()
 	}
 	// Validate against the recorded writer, not the current writer. Old
 	// reviews remain readable and must never be silently rebound.
 	historical := Store{epoch: r.Epoch, writerGeneration: r.WriterGeneration}
 	canonical, err := historical.prepareCreationPlanBound(CreationPlanSubmission{WorkflowID: id, ExpectedPlanRevision: revision - 1,
-		ExpectedStageRevision: r.BaseStageRevision, Pair: r.Pair, Stages: r.Stages}, r.Actor, r.Origin, r.AuthorityGeneration)
+		ExpectedStageRevision: r.BaseStageRevision, Pair: r.Pair, Stages: r.Stages}, r.Actor, r.Origin, r.AuthorityGeneration, r.HumanAuthority)
 	if err != nil {
 		return r, creationPlanIntegrity()
 	}
@@ -363,7 +371,7 @@ func (s *Store) confirmCreationPlan(ctx context.Context, plan CreationPlanRecord
 }
 
 func (s *Store) confirmCreationPlanWithAccess(ctx context.Context, plan CreationPlanRecord, authorize CreationStageAuthorizer, principal *accessPrincipal) (CreationPlanRecord, error) {
-	if plan.Origin == creationDelegatedOrigin && principal == nil {
+	if scopedCreationOrigin(plan.Origin) && principal == nil {
 		return CreationPlanRecord{}, accessDenied()
 	}
 	var empty CreationPlanRecord
@@ -389,8 +397,8 @@ func (s *Store) confirmCreationPlanWithAccess(ctx context.Context, plan Creation
 	if err != nil {
 		return empty, err
 	}
-	if plan.Origin == creationDelegatedOrigin {
-		if !ownsDelegatedCreation(plans, history, plan.Actor) {
+	if scopedCreationOrigin(plan.Origin) {
+		if !ownsScopedCreation(plans, history, plan.Actor, plan.Origin) {
 			return empty, accessDenied()
 		}
 	}
@@ -398,7 +406,7 @@ func (s *Store) confirmCreationPlanWithAccess(ctx context.Context, plan Creation
 		return empty, creationConflict("missing_history")
 	}
 	if plan.Revision <= int64(len(plans)) {
-		if plan.Origin == creationDelegatedOrigin {
+		if scopedCreationOrigin(plan.Origin) {
 			if err = s.checkDelegatedCreationAdmission(ctx, tx, plan, plan.Stages, nil, principal); err != nil {
 				return empty, err
 			}
@@ -426,7 +434,7 @@ func (s *Store) confirmCreationPlanWithAccess(ctx context.Context, plan Creation
 	if err != nil {
 		return empty, err
 	}
-	if plan.Origin == creationDelegatedOrigin {
+	if scopedCreationOrigin(plan.Origin) {
 		if err = s.checkDelegatedCreationAdmission(ctx, tx, plan, plan.Stages, commands, principal); err != nil {
 			return empty, err
 		}
@@ -437,7 +445,7 @@ func (s *Store) confirmCreationPlanWithAccess(ctx context.Context, plan Creation
 	if _, err = tx.Exec(ctx, "INSERT INTO creation_workflow_plans(workflow_id,revision,admitted_through,selection,selection_sha256) VALUES($1,$2,$3,$4,$5)", plan.WorkflowID, plan.Revision, record.Revision, raw, fp); err != nil {
 		return empty, err
 	}
-	if plan.Origin == creationDelegatedOrigin {
+	if scopedCreationOrigin(plan.Origin) {
 		if _, err = s.delegatedCreationPrincipal(ctx, tx, plan, false, principal); err != nil {
 			return empty, err
 		}
@@ -516,7 +524,7 @@ func (s *Store) advanceCreationPlan(ctx context.Context, id, actor string, revis
 	if !protocol.ValidID(id) {
 		return out, creationConflict("plan_selection")
 	}
-	if authorize == nil && origin != creationDelegatedOrigin {
+	if authorize == nil && !scopedCreationOrigin(origin) {
 		return out, accessDenied()
 	}
 	tx, err := s.db.Begin(ctx)
@@ -566,7 +574,7 @@ func (s *Store) advanceCreationPlan(ctx context.Context, id, actor string, revis
 	if err != nil {
 		return out, err
 	}
-	if plan.Origin == creationDelegatedOrigin {
+	if scopedCreationOrigin(plan.Origin) {
 		if err = s.checkDelegatedCreationAdmission(ctx, tx, plan, plan.Stages[i:i+1], commands, nil); err != nil {
 			return out, err
 		}
@@ -583,7 +591,7 @@ func (s *Store) advanceCreationPlan(ctx context.Context, id, actor string, revis
 	if tag.RowsAffected() != 1 {
 		return out, creationPlanIntegrity()
 	}
-	if plan.Origin == creationDelegatedOrigin {
+	if scopedCreationOrigin(plan.Origin) {
 		if _, err = s.delegatedCreationPrincipal(ctx, tx, plan, false, nil); err != nil {
 			return out, err
 		}

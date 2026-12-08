@@ -18,9 +18,10 @@ import (
 // never inferred from a generic internal submission or an actor string.
 // It is review provenance, not a credential or an independent grant.
 const (
-	creationLocalOwnerOrigin = "local-owner"
-	creationPanelOwnerOrigin = "panel-owner"
-	creationDelegatedOrigin  = "api-client"
+	creationLocalOwnerOrigin   = "local-owner"
+	creationPanelOwnerOrigin   = "panel-owner"
+	creationDelegatedOrigin    = "api-client"
+	creationHumanAccountOrigin = "human-account"
 )
 
 // The configured human principal, rather than its temporary browser
@@ -110,13 +111,13 @@ func (s *Store) previewHumanCreation(ctx context.Context, p CreationPlanSubmissi
 	if err != nil {
 		return out, err
 	}
-	return s.previewHumanCreationFrom(ctx, tx, p, actor, origin, 0, plans, history)
+	return s.previewHumanCreationFrom(ctx, tx, p, actor, origin, 0, nil, plans, history)
 }
 
-func (s *Store) previewHumanCreationFrom(ctx context.Context, tx pgx.Tx, p CreationPlanSubmission, actor, origin string, authorityGeneration int64, plans []retainedCreationPlan, history CreationWorkflowView) (CreationOwnerReview, error) {
+func (s *Store) previewHumanCreationFrom(ctx context.Context, tx pgx.Tx, p CreationPlanSubmission, actor, origin string, authorityGeneration int64, binding *HumanAuthorityBinding, plans []retainedCreationPlan, history CreationWorkflowView) (CreationOwnerReview, error) {
 	var out CreationOwnerReview
 	var err error
-	if origin == creationDelegatedOrigin && !ownsDelegatedCreation(plans, history, actor) {
+	if scopedCreationOrigin(origin) && !ownsScopedCreation(plans, history, actor, origin) {
 		return out, accessDenied()
 	}
 	if p.ExpectedPlanRevision != int64(len(plans)) || p.ExpectedStageRevision != history.Revision {
@@ -187,7 +188,7 @@ func (s *Store) previewHumanCreationFrom(ctx context.Context, tx pgx.Tx, p Creat
 		stages = append(stages, v)
 	}
 	p.Stages = stages
-	plan, err := s.prepareCreationPlanBound(p, actor, origin, authorityGeneration)
+	plan, err := s.prepareCreationPlanBound(p, actor, origin, authorityGeneration, binding)
 	if err != nil {
 		return out, err
 	}
@@ -280,7 +281,7 @@ func (s *Store) creationStatusFrom(ctx context.Context, tx pgx.Tx, plans []retai
 		return out, nil
 	}
 	authorize := creationHumanAuthorizer(v.Plan.Origin, v.Plan.Actor, owner, panelOwner)
-	if v.Plan.Origin == creationDelegatedOrigin {
+	if scopedCreationOrigin(v.Plan.Origin) {
 		// Read-only advisory observation of the current authority. The
 		// actual admission repeats this under a transaction row lock.
 		authorize = func(ctx context.Context, stage CreationPlannedStage) error {
