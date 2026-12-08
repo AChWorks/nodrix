@@ -2590,8 +2590,9 @@ explicitly used in the existing `service-save` bindings, independently
 of the creation workflow. Neither the list nor current retained presence
 certifies native runtime/receiver health. No separate connection
 authority, native configuration store or automatic Service mutation
-is introduced. Full connection catalog and human-facing interaction
-remain separate work.
+is introduced. The unified local catalog below also exposes explicitly
+grouped existing resources. Human-oriented Web/TUI interaction remains
+separate from these structured local operations.
 
 For a general explicit plan or a corrected remaining-stage review, use:
 
@@ -2681,6 +2682,65 @@ remain separate. Service bindings use the existing revisioned logical
 catalog; they do not allocate or remove network resources. Selected
 native observations and actual receiver evidence remain distinct from
 historical admission status.
+
+### Unified logical connection catalog (R1 development)
+
+```sh
+nodrix ops -socket "$CONTROLLER_SOCKET" connections
+printf '%s' '{"kind":"workflow","id":"example-workflow"}' |
+  nodrix ops -socket "$CONTROLLER_SOCKET" connection-detail
+nodrix ops -socket "$CONTROLLER_SOCKET" connection-save < group-edit.json
+printf '%s' '{"kind":"group","id":"existing-connection"}' |
+  nodrix ops -socket "$CONTROLLER_SOCKET" connection-detail
+```
+
+The list merges the retained pair-creation workflows and explicit logical
+groups using the distinct `kind,id` identities; no workflow row is copied
+into another table. Use `-node`, `-q`, `-limit` and `-cursor` as with
+ordinary list operations. It returns selected Nodes, constituent engines,
+group revision/retirement or receipt-derived workflow progress; runtime
+evidence is qualified on detail, not inferred from a list badge. A group
+may contain a single standalone member, existing/adopted members or shared
+members from different connections. No inferred peer or native effect.
+
+An explicit group edit selects `id`, `name`, `retired`, the current
+`writer_generation`, `expected_revision` (zero for a new group), and
+`members`, an array of exact central/returned InspectSelection records.
+Only explicitly selected new references must match the current retained
+record; unchanged historical references survive metadata edits. Saving an
+identical edit again returns the same revision; a stale edit does not
+overwrite newer intent. An explicit empty member array is valid metadata.
+Retirement or membership removal does not stop, detach or remove a
+native instance or change its other groups or Service bindings.
+For a historical explicit group revision, include `revision` in
+connection-detail. Workflow detail projects the latest reviewed plan;
+complete historical workflow evidence remains in creation-status.
+The detail reports both selected historical and current retained records,
+with the same management and qualified Native evidence as creation-evidence.
+Peer/payload must be established independently. Use the exact current
+member selection in the ordinary Service binding or resource operation
+path; a logical group is not a new scope of authority or a requirement
+for ordinary standalone engine management.
+
+For independent lifecycle actions, select the current member's record,
+set an explicit inspection operation `id` and `lifecycle: true`, and
+submit the ordinary `inspect` operation. After the verified inspection:
+
+```sh
+nodrix ops -socket "$CONTROLLER_SOCKET" instance-lifecycle-preview < lifecycle-selection.json > prepared.json
+# Review the exact prepared command and submit only the intended effect.
+nodrix ops -socket "$CONTROLLER_SOCKET" submit < prepared.json
+```
+
+The selection contains `inspection_id`, `operation_id`, and the selected
+native `action` (e.g. stop/start/restart/detach/adopt). The local preview
+and existing Web handler share the same verified inspection-to-command
+preparation and ordinary preview. The Agent remains responsible for
+exact ownership/native selection and effects. Lifecycle changes do not
+rewrite group history or silently rebind Services; refresh current detail
+and explicitly select a different reference when desired. These commands
+use the existing authenticated Unix owner socket. They are not an
+additional delegated API/MCP or new human-facing layout.
 
 ## Independent engine instance lifecycle (R1)
 

@@ -49,6 +49,12 @@ The default suite exercises typed envelopes and journal/fence/claims/uncertain-e
   unchanged remaining commands, exact corrected dependency identity,
   authenticated synthetic Native evidence with source/receipt freshness,
   stale selection readback and separate management/peer/payload states.
+  The same subtest qualifies unified catalog paging across workflow and
+  explicit groups (including colliding IDs, standalone and shared
+  members), exact edit replay/stale revision rejection, owner socket
+  scope, independent FRP stop/start/detach/adopt through the common
+  inspected lifecycle preview, explicit group rebind and Service
+  binding, metadata retirement without cascading effects and reopen.
   The runtime subtest publishes telemetry after the pre-telemetry schema
   upgrade fixture. Generic internal intent is not inferred to have
   authenticated owner provenance. No delegated or installed transport is
@@ -77,8 +83,10 @@ The default suite exercises typed envelopes and journal/fence/claims/uncertain-e
   `go test -race ./internal/controller -run '^TestNativeCreationProductBackupRestore$' -count=1 -v`
   against the populated `nodrix_stage_b_test` source. This exercises the
   actual archive creation, target preview and native restore, comparing
-  workflow history, Service binding and telemetry stream frontiers in both
-  scopes; Full retains observations, Compact omits them. No writer is
+  workflow history, exact logical group revisions (including retired and
+  shared associations), current lifecycle, Service bindings and telemetry
+  stream frontiers in both scopes; Full retains observations, Compact omits
+  them. No writer is
   activated on the restored databases.
   Adapters are synthetic; this is not a new installed transport/payload
   qualification or complete operator UI. Select this
@@ -94,8 +102,9 @@ The default suite exercises typed envelopes and journal/fence/claims/uncertain-e
   mTLS and Unix owner socket, invokes the actual `nodrix ops` executable
   for pair-preview/confirm/list/status, restarts the Controller between
   endpoint effects and verifies automatic completion, retained receipts,
-  and exact selected pair and resource details. Agents
-  use actual synchronization and private SQLite journals with synthetic
+  and exact selected pair and resource details. The same executable
+  lists the unified catalog and saves/reads an explicit existing-member
+  group without a native effect. Agents use actual synchronization and private SQLite journals with synthetic
   address adapters (no host networking mutation or installed tunnel claim).
 - Run `go test -v -count=1 -run '^TestSourceClockStoreLifecycle$' ./internal/controller` with the same `NODRIX_TEST_PG_DSN` convention pointing to a **separate empty disposable database**. The test creates a legacy Controller identity, opens concurrent Stores, verifies the committed advisory seed is shared, then deliberately corrupts only the fixture seed to prove local proof and management fallback. It requires the native Linux clock-domain evidence and PostgreSQL core random UUID support for this optional qualification; no production database or shared schema mutation.
 - For `TestBackhaulReleaseLoopback`, set `NODRIX_TEST_BACKHAUL_BINARY` to an absolute path to a verified upstream artifact. Run `go test -v -count=1 -run '^TestBackhaulReleaseLoopback$' ./internal/engine`. The test uses unprivileged local processes, the production config renderer, installed `ss` for actual listener readback, and loopback-only synthetic TCP/UDP traffic. Its numeric and hostname subtests use the same verified executable.

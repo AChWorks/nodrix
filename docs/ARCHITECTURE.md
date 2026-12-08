@@ -108,6 +108,21 @@ The Agent projects managed and unresolved STL overlay allocations from exact jou
 
 Distinguish discovered/foreign, adopted/managed and created resources. Adoption is explicit, with ownership/baseline and conflict inspection. Detach from management without deleting existing workload where requested; removal of a managed resource checks live dependents and affects only its authorized ownership scope. Preserve shared dependencies until their own lifecycle action is justified. Host failure and shared resource contention remain real failure domains; report them instead of promising absolute isolation.
 
+**Logical connection catalog (R1).** Pair-creation workflows remain the
+authoritative reviewed membership and receipt history for created
+connections. Explicit logical groups for existing, adopted or standalone
+resources retain immutable metadata revisions and exact references to
+the existing managed records, not copied native specifications or an
+additional resource authority. Shared members can participate in multiple
+groups independently; grouping does not imply connectivity, a peer,
+authorization, native ownership or runtime health. A single catalog
+projection pages both kinds and qualifies detail from the existing
+current-record and causal Native evidence contracts. Changes to a member
+or retirement of an association do not implicitly rebind or remove other
+associations, Services or native resources. Full/Compact recovery preserves
+group revisions and operational references through the existing native
+database backup contract.
+
 **Independent instance lifecycle (R1).** Management intent (active, intentionally stopped, detached, absent) is independent of native activation/ownership and independent of payload health. Stop retains the exact configuration, artifact selection and claims; start/restart use the selected native lifecycle, not generic ensure or a blanket service restart. Detach relinquishes only management claims and preserves native activation/configuration and logical service references; adopt is explicit, including an already stopped instance. The Agent's existing journal and operation locks serialize the selected ownership revision and independently observed native identity/revision with local authority and writer fences. Uncertain native effects are reconciled from exact observations; an active observation alone cannot certify an earlier restart. Ordinary ensure/repair and boot reconciliation do not silently override a deliberate stop. STL uses its published conditional activation and durable pause contract; Backhaul/FRP use their selected owned unit/configuration and process evidence. Native support is capability-dependent, and a verified local activation does not guarantee a working peer or payload.
 
 The existing Controller desired/returned records project the verified lifecycle receipt rather than creating a second instance store. The Service/Endpoint binding records retain the exact selected revision and historical lifecycle; they do not own the native engine. Command v3 and the negotiated native-instance-lifecycle feature distinguish the typed operation from legacy ensure/remove. On first durable incompatible record, Controller schema 3/4 and SQLite journal 10/11 preserve the ordinary/bound-writer distinction. Legacy-only stores retain their compatible schemas; old peers do not receive a lossy command or overtake an unsupported queued operation for the same instance. Upgrade and recovery use compatible readers; old software cannot safely interpret the new retained data. Qualification of actual installed engines and native service effects remains distinct from journal, protocol and management-surface qualification.
