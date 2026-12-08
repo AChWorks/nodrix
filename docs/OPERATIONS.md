@@ -3810,7 +3810,12 @@ workflow remains provider-local; `-mode spoof` exposes saved intent,
 status and receipt-bound retirement, with no invented universal
 pause/resume support. Native diagnostics preserve optional helper, guard,
 interface, handshake, queue, runtime and private-L3 evidence as supplied
-by the provider. Missing values remain unknown; foreign nested observations
+by the provider. Spoof status also preserves the provider's helper
+executable generation, adaptive MTU, selected-path quality, recovery stage
+and observation times when present. These are native local/selected-path
+observations, not NODRIX application measurements. Source candidate
+identities and raw diagnostic error text are not retained. Missing values
+and unobserved zero timestamps remain unknown; foreign nested observations
 are not attributed to the selected Link. No peer application-success claim
 is derived from local readiness or an authenticated underlay.
 ### Managed carriers through the shared API and CLI
@@ -3927,11 +3932,19 @@ outcomes. Reconcile and retire only through the native exact original
 recovery contract. No implicit reboot, original credential deletion or
 automatic migration of NODRIX-managed resources.
 
-Successful installed multi-node carrier qualification and practical
-native recovery/retirement acceptance remain outstanding. The separate
-Spoof setup and management workflow is not represented as one of these
-managed carrier resources; the provider does not advertise generic local
-activation or MTU editing for Spoof.
+Exact installed carrier lifecycle and retirement evidence is recorded in
+[R1 #69](https://github.com/AChWorks/nodrix/issues/69); do not extend that
+evidence to distinct protected crash/replacement or recovery workflows.
+The separate Spoof setup and management workflow is not represented as
+one of these managed carrier resources. STL v0.1.41 advertises endpoint
+TX Queue editing but not generic local activation or MTU editing for
+Spoof. The native public status correlates saved intent under its Link
+lease and verifies local readiness, but does not publish the live private
+interface index. Its passive traffic report does not expose that index
+either. A saved interface name or Linux name lookup alone is not the
+native generation witness needed for NODRIX-owned route effects. Do not
+substitute a guessed identity, create a second native lifecycle or infer
+application reachability from the helper status.
 
 For regression of shared STL management, the existing isolated
 `validation/stage-b/stl-native-plain.sh` defaults to one GRE/FOU manager

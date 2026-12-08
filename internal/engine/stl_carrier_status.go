@@ -1,6 +1,10 @@
 package engine
 
-import "github.com/AChWorks/nodrix/internal/protocol"
+import (
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
 
 // These are optional, public native observations. A missing field is
 // unknown, not false or zero. Do not retain arbitrary helper reports,
@@ -55,14 +59,28 @@ type stlSpoofRuntime struct {
 	PrivateL3Status        string  `json:"private_l3_status,omitempty"`
 	SentPrivatePackets     *uint64 `json:"sent_private_packets,omitempty"`
 	ReceivedPrivatePackets *uint64 `json:"received_private_packets,omitempty"`
+	// These are the provider's observations of its selected runtime path,
+	// not independent NODRIX application measurements or an MTU policy edit.
+	SelectedRTTMs            *float64   `json:"selected_rtt_ms,omitempty"`
+	SelectedJitterMs         *float64   `json:"selected_jitter_ms,omitempty"`
+	SelectedLossPercent      *float64   `json:"selected_loss_percent,omitempty"`
+	TunnelMTU                *int       `json:"tunnel_mtu,omitempty"`
+	MTUStatus                string     `json:"mtu_status,omitempty"`
+	VerifiedMTU              *int       `json:"verified_mtu,omitempty"`
+	RecoveryStage            string     `json:"recovery_stage,omitempty"`
+	PrivateICMPLastCheckAt   *time.Time `json:"private_icmp_last_check_at,omitempty"`
+	PrivateICMPLastSuccessAt *time.Time `json:"private_icmp_last_success_at,omitempty"`
+	UpdatedAt                *time.Time `json:"updated_at,omitempty"`
+	LastAuthenticatedAt      *time.Time `json:"last_authenticated_at,omitempty"`
 }
 type stlSpoofStatus struct {
-	UnitOwned      *bool            `json:"unit_owned,omitempty"`
-	UnitActive     *bool            `json:"unit_active,omitempty"`
-	InterfaceOwned *bool            `json:"interface_owned,omitempty"`
-	PrivateRoute   *bool            `json:"private_route,omitempty"`
-	RuntimeReady   *bool            `json:"runtime_ready,omitempty"`
-	Runtime        *stlSpoofRuntime `json:"runtime,omitempty"`
+	HelperExecutableGeneration string           `json:"helper_executable_generation,omitempty"`
+	UnitOwned                  *bool            `json:"unit_owned,omitempty"`
+	UnitActive                 *bool            `json:"unit_active,omitempty"`
+	InterfaceOwned             *bool            `json:"interface_owned,omitempty"`
+	PrivateRoute               *bool            `json:"private_route,omitempty"`
+	RuntimeReady               *bool            `json:"runtime_ready,omitempty"`
+	Runtime                    *stlSpoofRuntime `json:"runtime,omitempty"`
 }
 
 // Native mode-specific diagnostics are advisory. Ignore a nested report
@@ -86,8 +104,20 @@ func (o *STLCarrierStatus) attachNativeDiagnostics(s stlResult) {
 	case "spoof":
 		if s.Spoof != nil {
 			p := *s.Spoof
-			if p.Runtime != nil && (p.Runtime.Schema != 1 || p.Runtime.ID != o.Intent.ID) {
-				p.Runtime = nil
+			if p.Runtime != nil {
+				if p.Runtime.Schema != 1 || p.Runtime.ID != o.Intent.ID {
+					p.Runtime = nil
+				} else {
+					r := *p.Runtime
+					// The native provider uses zero time.Time for an unobserved event.
+					// It may serialize that sentinel even with omitempty.
+					for _, event := range []**time.Time{&r.PrivateICMPLastCheckAt, &r.PrivateICMPLastSuccessAt, &r.UpdatedAt, &r.LastAuthenticatedAt} {
+						if *event != nil && (*event).IsZero() {
+							*event = nil
+						}
+					}
+					p.Runtime = &r
+				}
 			}
 			o.Spoof = &p
 		}
