@@ -110,13 +110,53 @@ func connectionIntegrity() error {
 	return diagnostic.Known("connection.read", "integrity", errors.New("invalid retained connection revision"))
 }
 
-func (s *Store) SaveConnection(ctx context.Context, v ConnectionChange, actor string) (out ConnectionRecord, err error) {
+func (s *Store) SaveConnection(ctx context.Context, v ConnectionChange, actor string) (ConnectionRecord, error) {
+	return s.saveConnection(ctx, v, actor, nil)
+}
+
+type connectionAuthorize func([]accessPair) error
+
+// Native members use their actual resource scope. Pair-only participants
+// have no native resource, so scope their explicit logical association.
+// An empty non-pair group has only the logical association itself.
+func connectionScope(id string, pair *CreationPair, members []InspectSelection) []accessPair {
+	scope := []accessPair{}
+	covered := map[string]bool{}
+	for _, sel := range members {
+		scope = append(scope, accessPair{sel.Node, sel.Resource})
+		covered[sel.Node] = true
+	}
+	if pair != nil {
+		for _, node := range []string{pair.NodeA, pair.NodeB} {
+			if !covered[node] {
+				scope = append(scope, accessPair{node, "connection:" + id})
+			}
+		}
+	}
+	if len(scope) == 0 {
+		scope = append(scope, accessPair{"*", "connection:" + id})
+	}
+	return scope
+}
+func connectionReadScope(d ConnectionDetail, members []CreationPairMember) []accessPair {
+	selections := make([]InspectSelection, 0, len(members))
+	for _, m := range members {
+		selections = append(selections, m.Selection)
+	}
+	return connectionScope(d.ID, d.Evidence.Pair, selections)
+}
+func (s *Store) saveConnection(ctx context.Context, v ConnectionChange, actor string, allow connectionAuthorize) (out ConnectionRecord, err error) {
 	v, err = normalizeConnectionChange(v)
 	if err != nil {
 		return out, err
 	}
 	if actor == "" {
 		return out, catalogInvalid("connection")
+	}
+	if allow != nil {
+		if err = allow(connectionScope(v.ID, v.Pair, v.Members)); err != nil {
+			return out, err
+		}
 	}
 	digest, err := catalogDigest(v, actor)
 	if err != nil {
@@ -126,6 +166,11 @@ func (s *Store) SaveConnection(ctx context.Context, v ConnectionChange, actor st
 		old, e := readConnectionRecord(ctx, tx, v.ID, 0)
 		if e != nil && !errors.Is(e, pgx.ErrNoRows) {
 			return diagnostic.Wrap("connection.read", e)
+		}
+		if e == nil && allow != nil {
+			if e = allow(connectionScope(old.ID, old.Pair, old.Members)); e != nil {
+				return e
+			}
 		}
 		retry, e := v.CatalogEdit.next("connection", old.Revision, old.changeDigest, digest)
 		if e != nil {
@@ -234,6 +279,9 @@ func (s *Store) connectionFrom(ctx context.Context, tx pgx.Tx, sel ConnectionSel
 }
 
 func (s *Store) ReadConnectionDetail(ctx context.Context, sel ConnectionSelection) (ConnectionDetail, error) {
+	return s.readConnectionDetail(ctx, sel, nil)
+}
+func (s *Store) readConnectionDetail(ctx context.Context, sel ConnectionSelection, allow connectionAuthorize) (ConnectionDetail, error) {
 	p := DefaultDiscoveryPolicy()
 	if sel.Policy != nil {
 		p = *sel.Policy
@@ -250,6 +298,11 @@ func (s *Store) ReadConnectionDetail(ctx context.Context, sel ConnectionSelectio
 	if err != nil {
 		return out, err
 	}
+	if allow != nil {
+		if err = allow(connectionReadScope(out, members)); err != nil {
+			return ConnectionDetail{}, err
+		}
+	}
 	out.Evidence.AsOf, out.Evidence.Policy, out.Evidence.Members = at, p, []CreationEvidenceMember{}
 	out.Evidence, err = s.readConnectionEvidenceFrom(ctx, tx, out.Evidence, members)
 	if err != nil {
@@ -263,6 +316,9 @@ func (s *Store) ReadConnectionDetail(ctx context.Context, sel ConnectionSelectio
 }
 
 func (s *Store) ListConnections(ctx context.Context, q BrowseQuery) (BrowsePage[ConnectionSummary], error) {
+	return s.listConnections(ctx, q, nil)
+}
+func (s *Store) listConnections(ctx context.Context, q BrowseQuery, allow connectionAuthorize) (BrowsePage[ConnectionSummary], error) {
 	out := BrowsePage[ConnectionSummary]{Epoch: s.epoch, WriterGeneration: s.writerGeneration, Items: []ConnectionSummary{}}
 	pos, limit, err := s.browsePosition("connections", q)
 	if err != nil {
@@ -276,7 +332,7 @@ func (s *Store) ListConnections(ctx context.Context, q BrowseQuery) (BrowsePage[
 	out.AsOf = at
 	// Page both sources by the same stable tuple. Equal names/IDs do not
 	// merge unrelated groups and workflows. Filters run before pagination.
-	rows, err := tx.Query(ctx, `WITH candidates AS (
+	const connectionCandidates = `WITH candidates AS (
 SELECT r.id,'group' AS kind FROM connection_revisions r
 WHERE r.id >= $1 AND NOT EXISTS(SELECT 1 FROM connection_revisions newer WHERE newer.id=r.id AND newer.revision>r.revision)
 AND ($3='' OR r.document->'pair'->>'node_a'=$3 OR r.document->'pair'->>'node_b'=$3 OR EXISTS(SELECT 1 FROM jsonb_array_elements(r.document->'members') m WHERE m->>'node'=$3))
@@ -289,38 +345,63 @@ WHERE p.workflow_id >= $1 AND p.selection ? 'pair'
 AND NOT EXISTS(SELECT 1 FROM creation_workflow_plans newer WHERE newer.workflow_id=p.workflow_id AND newer.revision>p.revision)
 AND ($3='' OR p.selection->'pair'->>'node_a'=$3 OR p.selection->'pair'->>'node_b'=$3)
 AND ($4='' OR strpos(lower(p.workflow_id),lower($4))>0 OR strpos(lower(p.selection->'pair'->>'node_a'),lower($4))>0 OR strpos(lower(p.selection->'pair'->>'node_b'),lower($4))>0)
-) SELECT id,kind FROM candidates WHERE (id,kind)>($1,$2) ORDER BY id,kind LIMIT $5`, pos.LastNode, pos.LastResource, q.Node, q.Search, limit+1)
-	if err != nil {
-		return out, diagnostic.Wrap("connection.list", err)
+) SELECT id,kind FROM candidates WHERE (id,kind)>($1,$2) ORDER BY id,kind LIMIT $5`
+	// Scan bounded batches within the same snapshot. Scope filtering
+	// precedes the visible limit/lookahead, so a foreign row never
+	// occupies a page slot or becomes the caller's cursor. No duplicate
+	// stored membership projection and no fleet-size or scan ceiling.
+	batchSize := limit + 1
+	if allow != nil {
+		batchSize = max(batchSize, 64)
 	}
-	defer rows.Close()
-	var selections []ConnectionSelection
-	for rows.Next() {
-		var v ConnectionSelection
-		if err = rows.Scan(&v.ID, &v.Kind); err != nil {
+	afterID, afterKind := pos.LastNode, pos.LastResource
+	for {
+		rows, err := tx.Query(ctx, connectionCandidates, afterID, afterKind, q.Node, q.Search, batchSize)
+		if err != nil {
+			return out, diagnostic.Wrap("connection.list", err)
+		}
+		var selections []ConnectionSelection
+		for rows.Next() {
+			var v ConnectionSelection
+			if err = rows.Scan(&v.ID, &v.Kind); err != nil {
+				rows.Close()
+				return out, err
+			}
+			selections = append(selections, v)
+		}
+		rows.Close()
+		if err = rows.Err(); err != nil {
 			return out, err
 		}
-		selections = append(selections, v)
-	}
-	if err = rows.Err(); err != nil {
-		return out, err
-	}
-	rows.Close()
-	for _, sel := range selections {
-		if int64(len(out.Items)) == limit {
-			last := out.Items[len(out.Items)-1]
-			pos.LastNode, pos.LastResource = last.ID, last.Kind
-			out.NextCursor, err = cursorEncode(pos)
+		for _, sel := range selections {
+			afterID, afterKind = sel.ID, sel.Kind
+			d, members, err := s.connectionFrom(ctx, tx, sel)
 			if err != nil {
 				return out, err
 			}
+			if allow != nil {
+				err = allow(connectionReadScope(d, members))
+				if errors.Is(err, ErrDenied) {
+					continue
+				}
+				if err != nil {
+					return out, err
+				}
+			}
+			if int64(len(out.Items)) == limit {
+				last := out.Items[len(out.Items)-1]
+				pos.LastNode, pos.LastResource = last.ID, last.Kind
+				out.NextCursor, err = cursorEncode(pos)
+				if err != nil {
+					return out, err
+				}
+				return out, diagnostic.Wrap("connection.list.commit", tx.Commit(ctx))
+			}
+			out.Items = append(out.Items, d.ConnectionSummary)
+		}
+		if int64(len(selections)) < batchSize {
 			break
 		}
-		d, _, err := s.connectionFrom(ctx, tx, sel)
-		if err != nil {
-			return out, err
-		}
-		out.Items = append(out.Items, d.ConnectionSummary)
 	}
 	return out, diagnostic.Wrap("connection.list.commit", tx.Commit(ctx))
 }

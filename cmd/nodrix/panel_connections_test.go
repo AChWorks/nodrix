@@ -133,7 +133,7 @@ func testPanelConnectionRuntime(t *testing.T, ctx context.Context, p *panelTestC
 	run := func(owner string) func() {
 		worker, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
-		go func() { defer close(done); s.RunHumanCreationPlans(worker, nil, owner, 3*time.Second) }()
+		go func() { defer close(done); s.RunCreationPlans(worker, nil, owner, 3*time.Second) }()
 		return func() { cancel(); <-done }
 	}
 	stop := run("replacement-owner")

@@ -102,8 +102,12 @@ The default suite exercises typed envelopes and journal/fence/claims/uncertain-e
   mTLS and Unix owner socket, invokes the actual `nodrix ops` executable
   for pair-preview/confirm/list/status, restarts the Controller between
   endpoint effects and verifies automatic completion, retained receipts,
-  and exact selected pair and resource details. The same executable
-  lists the unified catalog and saves/reads an explicit existing-member
+  and exact selected pair and resource details. It also configures the
+  real delegated TLS listener, reviews and confirms a second pair via
+  HTTPS, rotates its credential before restart and verifies durable
+  continuation via actual mTLS agents/SQLite/PG without a connected
+  delegated caller. The same executable lists the unified catalog and
+  saves/reads an explicit existing-member
   group without a native effect. Agents use actual synchronization and private SQLite journals with synthetic
   address adapters (no host networking mutation or installed tunnel claim).
 - Run `go test -v -count=1 -run '^TestSourceClockStoreLifecycle$' ./internal/controller` with the same `NODRIX_TEST_PG_DSN` convention pointing to a **separate empty disposable database**. The test creates a legacy Controller identity, opens concurrent Stores, verifies the committed advisory seed is shared, then deliberately corrupts only the fixture seed to prove local proof and management fallback. It requires the native Linux clock-domain evidence and PostgreSQL core random UUID support for this optional qualification; no production database or shared schema mutation.

@@ -64,8 +64,12 @@ func accessResultError(id string, err error, mutating bool) (int, accessResult) 
 // secrets, arbitrary error strings or headers.
 func accessAuditSelection(raw json.RawMessage) []any {
 	var v struct {
-		ID     string `json:"id"`
-		Node   string `json:"node"`
+		ID         string `json:"id"`
+		Node       string `json:"node"`
+		WorkflowID string `json:"workflow_id"`
+		Plan       *struct {
+			WorkflowID string `json:"workflow_id"`
+		} `json:"plan"`
 		Intent *struct {
 			ID string `json:"id"`
 		} `json:"intent"`
@@ -75,6 +79,12 @@ func accessAuditSelection(raw json.RawMessage) []any {
 	}
 	if v.ID == "" && v.Intent != nil {
 		v.ID = v.Intent.ID
+	}
+	if v.ID == "" {
+		v.ID = v.WorkflowID
+	}
+	if v.ID == "" && v.Plan != nil {
+		v.ID = v.Plan.WorkflowID
 	}
 	var attrs []any
 	if protocol.ValidID(v.ID) {

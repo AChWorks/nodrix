@@ -352,7 +352,7 @@ func runControllerWithPanel(ctx context.Context, path, panelPath string) error {
 	workers = append(workers, manager.run)
 	var panelCreationOwner string
 	workers = append(workers, func(ctx context.Context) {
-		s.RunHumanCreationPlans(ctx, owner, panelCreationOwner, time.Duration(c.RequestTimeout))
+		s.RunCreationPlans(ctx, owner, panelCreationOwner, time.Duration(c.RequestTimeout))
 	})
 	var accessDefaultCatalog string
 	if panelPath != "" {

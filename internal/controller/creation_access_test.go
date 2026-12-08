@@ -194,7 +194,11 @@ func testDelegatedCreationWorkflow(t *testing.T, ctx context.Context, s *Store, 
 	if confirmed.Plan.AuthorityGeneration != r.Plan.AuthorityGeneration {
 		t.Fatal("rotation changed continuity")
 	}
-	call(foreignToken, "creation_status", accessID{d.WorkflowID}, 403)
+	call(foreignToken, "creation_status", accessID{d.WorkflowID}, 200)
+	limited, limitedToken := newChange("status-only-participant", []AccessGrant{{"creation_status", "node-a", "*", ""}})
+	_, e = s.SaveAccessClient(ctx, limited, owner)
+	must(e)
+	call(limitedToken, "creation_status", accessID{d.WorkflowID}, 403)
 	foreignDraft := d
 	foreignDraft.ExpectedPlanRevision = 1
 	foreignDraft.ExpectedStageRevision = 1
@@ -204,7 +208,7 @@ func testDelegatedCreationWorkflow(t *testing.T, ctx context.Context, s *Store, 
 	startWorker := func() func() {
 		worker, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
-		go func() { defer close(done); s.RunHumanCreationPlans(worker, nil, "", 2*time.Second) }()
+		go func() { defer close(done); s.RunCreationPlans(worker, nil, "", 2*time.Second) }()
 		var once sync.Once
 		stop := func() { once.Do(func() { cancel(); <-done }) }
 		t.Cleanup(stop)
@@ -343,4 +347,74 @@ func testDelegatedCreationWorkflow(t *testing.T, ctx context.Context, s *Store, 
 		t.Fatal("race recovery")
 	}
 	t.Log("DELEGATED_CREATION_DURABLE_PG_MCP_PASS exact TLS MCP review, HTTPS confirm/replay, session close, token rotation, process-independent worker, current scope loss/restoration, expiry/revoke and fresh remaining review, concurrent row-locked grant edit, prior receipts; synthetic native effects")
+}
+
+func testDelegatedConnections(t *testing.T, ctx context.Context, s *Store, call func(string, string, any, int) json.RawMessage, newChange func(string, []AccessGrant) (AccessChange, string), ownerToken string, a, b InspectSelection) {
+	t.Helper()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	group := func(id string, members ...InspectSelection) ConnectionChange {
+		return ConnectionChange{ID: id, CatalogEdit: CatalogEdit{WriterGeneration: s.writerGeneration}, ConnectionDocument: ConnectionDocument{Name: "scoped connection fixture", Members: append([]InspectSelection{}, members...)}}
+	}
+	// A foreign record sorts between two authorized records. It must
+	// neither consume the visible lookahead nor become a cursor.
+	for _, v := range []ConnectionChange{group("catalog-conn-a", a), group("catalog-conn-b", a, b), group("catalog-conn-c", a)} {
+		call(ownerToken, "connection_save", v, 200)
+	}
+	direct := group("catalog-conn-direct")
+	direct.Pair = &CreationPair{NodeA: a.Node, NodeB: b.Node}
+	call(ownerToken, "connection_save", direct, 200)
+	var grants []AccessGrant
+	for _, op := range []string{"connections", "connection_detail", "connection_save"} {
+		grants = append(grants, AccessGrant{op, a.Node, a.Resource, ""})
+	}
+	client, token := newChange("connection-catalog-client", grants)
+	_, err := s.SaveAccessClient(ctx, client, "fixture-owner")
+	must(err)
+	var page BrowsePage[ConnectionSummary]
+	must(json.Unmarshal(call(token, "connections", accessBrowse{Search: "catalog-conn", Limit: 1}, 200), &page))
+	if len(page.Items) != 1 || page.Items[0].ID != "catalog-conn-a" || page.NextCursor == "" {
+		t.Fatal("scoped first page", page)
+	}
+	cursor := page.NextCursor
+	page = BrowsePage[ConnectionSummary]{}
+	must(json.Unmarshal(call(token, "connections", accessBrowse{Search: "catalog-conn", Limit: 1, Cursor: cursor}, 200), &page))
+	if len(page.Items) != 1 || page.Items[0].ID != "catalog-conn-c" || page.NextCursor != "" {
+		t.Fatal("foreign row consumed lookahead", page)
+	}
+	call(ownerToken, "connections", accessBrowse{Search: "catalog-conn", Limit: 1, Cursor: cursor}, 400)
+	call(token, "connection_detail", ConnectionSelection{Kind: "group", ID: "catalog-conn-b"}, 403)
+	call(token, "connection_detail", ConnectionSelection{Kind: "group", ID: "catalog-conn-a"}, 200)
+	strip := group("catalog-conn-b", a)
+	strip.ExpectedRevision = 1
+	call(token, "connection_save", strip, 403)
+	// A direct association has no native member. Its logical resource
+	// grants are sufficient; there is no required synthetic native Job.
+	grantDirect := []AccessGrant{}
+	for _, op := range []string{"connections", "connection_detail", "connection_save"} {
+		for _, node := range []string{a.Node, b.Node} {
+			grantDirect = append(grantDirect, AccessGrant{op, node, "connection:" + direct.ID, ""})
+		}
+	}
+	dc, dt := newChange("direct-catalog-client", grantDirect)
+	_, err = s.SaveAccessClient(ctx, dc, "fixture-owner")
+	must(err)
+	call(dt, "connection_detail", ConnectionSelection{Kind: "group", ID: direct.ID}, 200)
+	direct.ExpectedRevision = 1
+	direct.Name = "direct renamed"
+	var saved ConnectionRecord
+	must(json.Unmarshal(call(dt, "connection_save", direct, 200), &saved))
+	if saved.Revision != 2 || saved.Pair == nil || len(saved.Members) != 0 {
+		t.Fatal("direct metadata update", saved)
+	}
+	page = BrowsePage[ConnectionSummary]{}
+	must(json.Unmarshal(call(dt, "connections", accessBrowse{Search: "catalog-conn", Limit: 1}, 200), &page))
+	if len(page.Items) != 1 || page.Items[0].ID != direct.ID || page.NextCursor != "" {
+		t.Fatal("direct scope", page)
+	}
+	t.Log("DELEGATED_CONNECTION_CATALOG_PG_PASS exact scoped group detail, old/new mutation scope, authorized pagination/lookahead, direct logical association without native members")
 }

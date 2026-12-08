@@ -260,8 +260,8 @@ func (s *Store) readDelegatedCreation(ctx context.Context, p accessPrincipal, id
 	if len(plans) == 0 {
 		return CreationOwnerStatus{}, p.recordError(op, pgx.ErrNoRows)
 	}
-	if !ownsDelegatedCreation(plans, history, p.actor()) {
-		return CreationOwnerStatus{}, accessDenied()
+	if err = p.creationPairScope(op, plans[len(plans)-1].Pair); err != nil {
+		return CreationOwnerStatus{}, err
 	}
 	// Scope the latest selection and admitted historical membership
 	// from this one immutable snapshot. Even when an old Job is missing,
@@ -272,7 +272,25 @@ func (s *Store) readDelegatedCreation(ctx context.Context, p accessPrincipal, id
 	}
 	for _, stage := range history.Stages {
 		revision := stage.Record.PlanRevision
-		if revision <= 0 || revision > int64(len(plans)) {
+		if revision == 0 {
+			// A trusted owner may have admitted a stage before retaining
+			// the first review. Scope its exact ordinary history instead.
+			for _, dep := range stage.Record.Dependencies {
+				if err = p.require(op, dep.Node, dep.Resource, ""); err != nil {
+					return CreationOwnerStatus{}, err
+				}
+			}
+			for _, child := range stage.Children {
+				if child.Job == nil {
+					return CreationOwnerStatus{}, accessDenied()
+				}
+				if err = p.command(op, child.Job.Command, false); err != nil {
+					return CreationOwnerStatus{}, err
+				}
+			}
+			continue
+		}
+		if revision < 0 || revision > int64(len(plans)) {
 			return CreationOwnerStatus{}, creationPlanIntegrity()
 		}
 		prior := plans[revision-1]
@@ -289,6 +307,7 @@ func (s *Store) readDelegatedCreation(ctx context.Context, p accessPrincipal, id
 
 func (s *Store) registerAccessCreation(reg accessRegistry) error {
 	return errors.Join(
+		s.registerAccessConnections(reg),
 		addAccess(reg, "creation_preview", "Review exact remaining native stages; no native effects.", "all selected commands and dependencies", false, func(ctx context.Context, p accessPrincipal, v CreationPlanSubmission) (CreationOwnerReview, error) {
 			return s.previewDelegatedCreation(ctx, p, v, "creation_preview")
 		}),
@@ -305,7 +324,7 @@ func (s *Store) registerAccessCreation(reg accessRegistry) error {
 		addAccess(reg, "creation_confirm", "Confirm exact reviewed intent; later stages continue under current effective grants.", "selected commands and dependencies", true, func(ctx context.Context, p accessPrincipal, v CreationOwnerReview) (CreationPlanRecord, error) {
 			return s.confirmDelegatedCreation(ctx, p, v)
 		}),
-		addAccess(reg, "creation_status", "Read own exact workflow, retained effects and current admission finding.", "all returned commands and dependencies", false, func(ctx context.Context, p accessPrincipal, v accessID) (CreationOwnerStatus, error) {
+		addAccess(reg, "creation_status", "Read exact scoped workflow, retained effects and current admission finding.", "all returned commands and dependencies", false, func(ctx context.Context, p accessPrincipal, v accessID) (CreationOwnerStatus, error) {
 			return s.readDelegatedCreation(ctx, p, v.ID)
 		}),
 	)

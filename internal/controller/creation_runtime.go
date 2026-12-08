@@ -58,15 +58,15 @@ ORDER BY p.workflow_id LIMIT 64`, after, s.epoch, s.writerGeneration)
 // configured management request budget. A blocked workflow does not
 // prevent another selected workflow from progressing.
 func (s *Store) RunOwnerCreationPlans(ctx context.Context, owner func(uint32) bool, requestTimeout time.Duration) {
-	s.RunHumanCreationPlans(ctx, owner, "", requestTimeout)
+	s.RunCreationPlans(ctx, owner, "", requestTimeout)
 }
 
-// RunHumanCreationPlans shares the existing Controller scheduler across delegated and
+// RunCreationPlans shares the existing Controller scheduler across delegated,
 // local and configured human Web principals. A Web session is used to
 // confirm intent, never as the durable worker's credential. The configured
 // panel identity is the same immutable loaded generation used by login;
 // removal/replacement takes effect on Controller configuration reload.
-func (s *Store) RunHumanCreationPlans(ctx context.Context, owner func(uint32) bool, panelOwner string, requestTimeout time.Duration) {
+func (s *Store) RunCreationPlans(ctx context.Context, owner func(uint32) bool, panelOwner string, requestTimeout time.Duration) {
 	if requestTimeout <= 0 {
 		return
 	}

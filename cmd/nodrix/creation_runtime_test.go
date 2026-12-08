@@ -10,8 +10,10 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"io"
 	"math/big"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +25,7 @@ import (
 
 	"github.com/AChWorks/nodrix/internal/agent"
 	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
@@ -92,9 +95,15 @@ func TestNativeOwnerCreationProcess(t *testing.T) {
 	const epoch = "owner-creation-process"
 	dir := t.TempDir()
 	m := recoveryRuntimeMaterial(t, dir, epoch, dsn)
+	var config map[string]any
+	must(json.Unmarshal(m.Config, &config))
+	config["remote_access"] = remoteAccessConfig{Enabled: true, Listen: "127.0.0.1:0", Cert: filepath.Join(dir, "cert.pem"), Key: filepath.Join(dir, "key.pem")}
+	m.Config, err = json.Marshal(config)
+	must(err)
 	configPath := installRecoveryRuntimeMaterial(t, dir, m)
 	socket := filepath.Join(dir, "controller.sock")
 	logGeneration := 0
+	accessEndpoint := ""
 	start := func() (string, func()) {
 		t.Helper()
 		logGeneration++
@@ -126,6 +135,8 @@ func TestNativeOwnerCreationProcess(t *testing.T) {
 			})
 		}
 		t.Cleanup(stop)
+		accessEndpoint = ""
+		agentEndpoint := ""
 		for ctx.Err() == nil {
 			raw, err := os.ReadFile(logPath)
 			must(err)
@@ -134,13 +145,23 @@ func TestNativeOwnerCreationProcess(t *testing.T) {
 					Message string `json:"msg"`
 					Address string `json:"address"`
 				}
-				if json.Unmarshal(line, &event) == nil && event.Message == "controller ready" {
+				if json.Unmarshal(line, &event) != nil {
+					continue
+				}
+				if event.Message == "controller ready" || event.Message == "delegated HTTPS access ready" {
 					host, port, err := net.SplitHostPort(event.Address)
 					if err != nil || host != "127.0.0.1" || port == "0" {
-						t.Fatal("missing actual private listener identity")
+						t.Fatal("missing private listener identity")
 					}
-					return "https://" + event.Address, stop
+					if event.Message == "controller ready" {
+						agentEndpoint = "https://" + event.Address
+					} else {
+						accessEndpoint = "https://" + event.Address
+					}
 				}
+			}
+			if agentEndpoint != "" && accessEndpoint != "" {
+				return agentEndpoint, stop
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
@@ -318,11 +339,92 @@ func TestNativeOwnerCreationProcess(t *testing.T) {
 	if len(catalog.Items) != 2 {
 		t.Fatal("actual executable unified group/workflow list")
 	}
+	// Reuse the same real Controller/Agent pair and database for a
+	// delegated plan. Rotation before restart does not change the
+	// authority lifetime. No client remains connected while it resumes.
+	stopB()
+	token, e := controller.NewAccessToken()
+	must(e)
+	change := controller.AccessChange{ID: "process-delegated", Revision: diagnostic.NewRequestID(), CredentialSHA256: protocol.Digest([]byte(token)), Grants: []controller.AccessGrant{
+		{Operation: "creation_pair_preview", Node: "*", Resource: "*", Action: "ensure"},
+		{Operation: "creation_confirm", Node: "*", Resource: "*", Action: "ensure"},
+		{Operation: "creation_status", Node: "*", Resource: "*"},
+	}}
+	cli("access-save", "", change, nil)
+	accessTransport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "localhost", MinVersion: tls.VersionTLS12}}
+	defer accessTransport.CloseIdleConnections()
+	accessClient := &http.Client{Transport: accessTransport}
+	api := func(op string, input, output any) {
+		t.Helper()
+		raw, e := json.Marshal(input)
+		must(e)
+		req, e := http.NewRequestWithContext(ctx, "POST", accessEndpoint+"/v1/api/"+op, bytes.NewReader(raw))
+		must(e)
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		response, e := accessClient.Do(req)
+		must(e)
+		body, e := io.ReadAll(response.Body)
+		response.Body.Close()
+		must(e)
+		if response.StatusCode != 200 {
+			t.Fatal("delegated runtime request", op, response.StatusCode)
+		}
+		var envelope struct {
+			Result  json.RawMessage
+			Outcome string
+		}
+		must(json.Unmarshal(body, &envelope))
+		if envelope.Outcome != "completed" {
+			t.Fatal("delegated runtime response", op, envelope.Outcome)
+		}
+		if output != nil {
+			must(json.Unmarshal(envelope.Result, output))
+		}
+	}
+	delegated := controller.PairCreationDraft{WorkflowID: "process-delegated-composed", Pair: pair,
+		Connectivity: makeEndpoints("delegated-first", []string{"192.0.2.214", "192.0.2.215"}),
+		Transfer:     makeEndpoints("delegated-second", []string{"192.0.2.216", "192.0.2.217"})}
+	var delegatedReview controller.CreationOwnerReview
+	api("creation_pair_preview", delegated, &delegatedReview)
+	if delegatedReview.Plan.Origin != "api-client" || delegatedReview.Plan.AuthorityGeneration <= 0 || len(delegatedReview.Plan.Stages) != 2 {
+		t.Fatal("delegated pair review identity")
+	}
+	api("creation_confirm", delegatedReview, nil)
+	delegatedStatus := func() controller.CreationOwnerStatus {
+		var v controller.CreationOwnerStatus
+		cli("creation-status", delegated.WorkflowID, nil, &v)
+		return v
+	}
+	wait(func() bool {
+		v := delegatedStatus()
+		return v.Progress.State == "pending" && v.History.Revision == 1 && v.History.Stages[0].Children[0].Job != nil && v.History.Stages[0].Children[0].Job.State == "verified" && v.History.Stages[0].Children[1].Job != nil && v.History.Stages[0].Children[1].Job.State == "queued"
+	})
+	delegatedOriginal := delegatedStatus().History.Stages[0].Children[0].Job.Receipt
+	token, e = controller.NewAccessToken()
+	must(e)
+	change.ExpectedRevision = change.Revision
+	change.Revision = diagnostic.NewRequestID()
+	change.CredentialSHA256 = protocol.Digest([]byte(token))
+	cli("access-save", "", change, nil)
+	accessTransport.CloseIdleConnections()
+	stopA()
+	stopController()
+	endpoint, stopController = start()
+	stopA, stopB = runAgent(nodes[0], endpoint), runAgent(nodes[1], endpoint)
+	wait(func() bool { return delegatedStatus().Progress.State == "complete" })
+	var delegatedFinal controller.CreationOwnerStatus
+	api("creation_status", map[string]string{"id": delegated.WorkflowID}, &delegatedFinal)
+	if delegatedFinal.History.Revision != 2 || delegatedFinal.Plan.AuthorityGeneration != delegatedReview.Plan.AuthorityGeneration ||
+		!delegatedFinal.History.Stages[0].Children[0].Job.Receipt.Equal(*delegatedOriginal) || delegatedFinal.PairDetails == nil || delegatedFinal.PairDetails.Members != 4 {
+		t.Fatal("actual delegated runtime lost review, receipt or authority continuity")
+	}
+	t.Log("DELEGATED_CREATION_PROCESS_PG_MTLS_PASS real Controller process, TLS pair preview/confirm, token rotation, process restart, real mTLS/SQLite agents, exact retained receipt and completion without connected API client; synthetic native effects")
 	stopA()
 	stopB()
 	stopController()
 	for _, n := range nodes {
-		if n.adapter.count != 2 {
+		if n.adapter.count != 4 {
 			t.Fatal("duplicate or missing native fixture effects", n.id, n.adapter.count)
 		}
 	}

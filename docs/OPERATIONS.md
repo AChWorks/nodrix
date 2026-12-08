@@ -2537,17 +2537,67 @@ receipt progress after restart without resubmitting caller commands.
 An explicit corrected review can retain successful Job identities and
 replace rejected attempts; unresolved effects must first be reconciled
 through existing receipts. Historical writers are not rebound automatically.
-The Controller's Unix-owner and configured human Web creation applications share this consumer.
+The Controller's Unix-owner, configured human Web and independent
+delegated API/MCP creation applications share this consumer.
 Its confirmed plan carries authenticated local-owner review provenance
 and the actual peer UID, or authenticated panel-owner provenance and the loaded human principal; neither is a separate grant. A signed Web review is session-bound until confirmation, but the confirmed plan does not retain the session or password. Logout or session expiry does not cancel admitted intent. The worker compares the current loaded panel principal; disabling or replacing it stops new admission after configuration reload. The normal Controller
 worker finds current unfinished reviews whose previous stage is verified,
-rechecks the configured owner predicate for the recorded origin and exact plan revision,
+rechecks the current authority for the recorded origin and exact plan revision,
 and admits the next stage through ordinary Jobs. Discovery is advisory
 and keyset-paged; contention, partial/uncertain effects, removed authority,
 changed dependency selection and historical writers do not silently admit
 new effects. On restart the worker reconstructs progress from PostgreSQL,
 not from a second queue or a caller resubmission. Generic internal plans
 are not automatically treated as authenticated owner reviews.
+
+### Delegated creation and connection management
+
+The shared HTTPS and MCP catalog exposes `creation_preview`,
+`creation_pair_preview`, `creation_correction_preview`, `creation_confirm`
+and `creation_status`. Submit the same typed drafts and review documents
+described below; HTTP uses POST to `/v1/api/<operation>`, with the existing
+bearer and result envelope. MCP uses the identical native operation names,
+schema, grants and result. Preview is read-only, and exact confirmation
+admits the first stage once. Retain the workflow ID and reviewed document.
+No open API/MCP connection, stored bearer, duplicate permission store or
+separate native Job queue is needed after confirmation.
+
+The review records the stable client ID, writer and the client row's
+authority generation. Token rotation and grant edits while authority remains
+active preserve this generation. Each new stage checks the current
+`creation_confirm` grants on its exact actions, resources and explicit
+dependencies inside the same PostgreSQL transaction that admits its Jobs.
+A grant edit and admission serialize on that existing client row. A
+selected dependency can be covered by the same action grant or an
+actionless grant for that operation; no additional `operation_submit`
+grant is required for the already reviewed workflow. Loss of scope blocks
+only new affected stages; restoring scope during the same active lifetime
+allows continuation. Revocation, expiry and writer retirement end that
+authority lifetime. A renewed client with the same ID can inspect its old
+history, but must explicitly re-review the remaining intent. For an
+unchanged ready frontier use `creation_correction_preview` with the
+workflow ID, current expected plan/stage revisions and empty operations
+and dependencies, then confirm its returned review. For a rejected stage,
+select the actual corrections or retries as below. No old admission or
+successful effect is re-created. Independent clients with the required
+current read scope may inspect exact workflow history; changing another
+principal's reviewed workflow does not transfer its confirmation authority.
+
+`connections`, `connection_detail` and `connection_save` reuse the
+revisioned unified catalog and member evidence. Each native member uses
+its actual resource scope. Pair-only endpoints without a managed member
+use the logical resource `connection:<id>` on the selected node (an empty
+non-pair association uses this logical resource with node `*`). Existing
+wildcard grants continue to work. A group edit checks both prior and
+proposed memberships; page slots and cursors contain only fully scoped
+connections. No metadata save grants native authority or creates a Job.
+Use `instance_lifecycle_preview` with the exact verified inspection ID,
+new operation ID and intended action, then the existing
+`operation_submit` for the resulting prepared lifecycle command.
+
+These operations currently use the existing independent scoped machine
+client model. User-linked human accounts and channel enablement remain
+separate work; no claim of complete human-account parity.
 
 ### Connections in Web and interactive console (R1 development)
 
@@ -2579,7 +2629,7 @@ is not current traffic proof.
 
 This increment does not yet provide complete guided protected STL pairing,
 automatic material provisioning, all advanced failure/dependency correction
-in both interfaces, delegated durable continuation, or installed end-to-end
+in both interfaces, or installed end-to-end
 operator acceptance. The approved FRP native omission change remains a
 separate pending implementation; retained default behavior is not changed.
 
@@ -2588,7 +2638,8 @@ separate pending implementation; retained default behavior is not changed.
 Use the configured Controller owner socket and the same Unix peer UID
 authorization as other `nodrix ops` operations. These structured local
 operations are an application integration and automation path, not the
-final human-oriented tunnel wizard or a delegated public API contract.
+separate engine or authorization contract. The delegated listener uses the same
+typed workflows with the scope rules above.
 
 For the ordinary two-server task, select both Node IDs and the actual native
 resource specifications; the application prepares stable operation identities
@@ -2600,9 +2651,9 @@ reuse entry is an exact retained central/returned `InspectSelection`.
 Omitting new and reused connectivity uses the addresses in the selected
 native resources directly. Omitting transfer creates only the selected
 connectivity. These phases describe the task, not permanent engine
-categories or a limit on the general orchestration model. Existing-only
-selection needs no native creation Job; use ordinary resource management
-and explicit Service binding instead of inventing an effect.
+categories or a limit on the general orchestration model. Existing-only or direct-only
+selection needs no native creation Job; use the logical connection catalog
+and optional explicit Service binding instead of inventing an effect.
 
 ```sh
 nodrix ops -socket "$CONTROLLER_SOCKET" creation-pair-preview < pair-draft.json > review.json
@@ -2800,8 +2851,8 @@ These operations require the selected installed adapter's compatible native acti
 | Controller / Agent | Typed STL GRE and IPIP (native/FOU/GUE), L2TPv3, WireGuard, IPsec ESP/NAT-T, WireGuard WSS/QUIC and MASQUE through their compatible native contracts; Backhaul TCP/TCPMUX/WS/WSS/WSMUX/WSSMUX/UDP with native mappings/options; FRP forwarding; logical IPv4 and engine-neutral route bindings; independent engine installation/selection/migration, native lifecycle, enrollment, exact receipts, local authority, adapter discovery, directed manual path/probe operations and retained evidence; durable reviewed pair creation/correction, unified logical connections and explicit Service binding | Universal mode/environment or traffic support, managed Spoof attachment without a native witness, protected automatic cross-node transfer, arbitrary engine/provider management or automatic Service rebinding |
 | Web | Overview, profile-based Add node, prepared-bundle onboarding, node registration/details/revoke, labels/groups, revisioned logical services and endpoints, per-node discovery and contact evidence, scoped native resource/operation workflows including FRP and GRE/FOU, independent instance lifecycle inspection/review, contextual FRP registration diagnosis, manual path qualification and schedules, retained monitoring and recovery/storage/settings, owner-local delegated Client lifecycle; unified Connections list/detail, plain-STL/direct/reused + Backhaul/FRP reviewed creation with native role/transport options and per-end tuning, metadata grouping, selected retry, durable configured human continuation | Complete protected creation/material automation and correction paths, installed end-to-end onboarding qualification, implicit OS account/grant provisioning, protected WireGuard pairing through Web, live topology/health, automatic path optimization, complete alert/chart policy presentation, DNS/CDN or general human-account delegation |
 | Interactive CLI / TUI | Local role selection, EN/FA menus, guided private initial configuration, Node identity, local/release first-install and retained-worker preparation/confirmation, native lifecycle and enrollment preparation, guided native resource and independent instance lifecycle operations, optional Controller trust generation, explicit APT preview/apply and reuse, guided path/probe definitions, local WireGuard selected-document workflow, delegated-client preparation/admission, typed metadata/service document operations, logs/recovery; guided unified Connections, direct/reused/plain-STL + optional Backhaul/FRP, review/status and rejected-stage correction | Complete protected pairing/material automation and advanced failure/dependency correction, unattended host provisioning, other native package-manager integration, all advanced workflows as forms, installed visual/operational acceptance, complete Web settings |
-| Structured CLI / local API | Native owner reads, typed preview/queue/inspect, local native discovery and diagnosis, FRP correlation, protected operator-local native workflows, engine preparation/version selection and typed single-node remote update, local Agent operations, durable reviewed pair/correction and unified connection catalog with native detail, independent lifecycle, explicit Service binding, owner-local delegated client management | Arbitrary remote local-owner access, delegated durable pair continuation or automated protected cross-node transfer |
-| HTTPS API / MCP | Optional separate TLS listener, current client credentials and scoped grants, shared typed operations/catalog including scoped logical services and node metadata, revocation and rotation, scoped Recovery metadata | Delegated reviewed pair/connection workflow parity and durable continuation, arbitrary shell/files, archive download or local-owner delegation |
+| Structured CLI / local API | Native owner reads, typed preview/queue/inspect, local native discovery and diagnosis, FRP correlation, protected operator-local native workflows, engine preparation/version selection and typed single-node remote update, local Agent operations, durable reviewed pair/correction and unified connection catalog with native detail, independent lifecycle, explicit Service binding, owner-local delegated client management | Arbitrary remote local-owner access or automated protected cross-node transfer |
+| HTTPS API / MCP | Optional separate TLS listener, current client credentials and scoped grants, shared typed operations/catalog including scoped logical services and node metadata, scoped Connections list/detail/save and native lifecycle preview, reviewed pair/remaining-stage confirmation with durable current-grant continuation, revocation/expiry/rotation and explicit fresh remaining review, scoped Recovery metadata | User-linked human accounts, automated protected cross-node handoff, arbitrary shell/files, archive download or local-owner delegation |
 
 The typed Backhaul resource supports `tcp`, `tcpmux`, `ws`, `wss`, `wsmux`, `wssmux` and `udp`. Only TCP accepts the additional UDP forwarding flag; UDP transport claims a TCP control listener, UDP tunnel listener and UDP entries. TLS server material is referenced by protected local credential IDs and snapshotted with the owned instance; native client verification behavior is unchanged. The alternative `native` configuration supports multiple address/port mappings, inclusive ranges, explicit destinations, bare destination ports and same-port loopback forwarding. An empty native server mapping list is control-only. Shared interval claims and exact listener counts identify verified, missing, partial and conflicting ownership without implying payload delivery. Role/transport-specific options preserve omitted, explicit zero and false values; native behavior supplies defaults. Address-qualified ranges render as individual native mappings where upstream lacks an address-qualified range grammar. The upstream resolver's destination grammar and actual network reachability remain provider concerns. No new artificial range-count limit applies.
 
@@ -2879,7 +2930,7 @@ remain relevant; no claim for untested architectures or kernels is inferred.
 | STL Spoof | Released v0.1.41 native local observe/status/retire contract audited; exact saved intent/incarnation/revision and native lease evidence | Released public exact live attachment witness remains missing; do not infer ownership/identity from interface name or invent unsupported native lifecycle operations |
 | Backhaul / FRP | Actual installed owned-systemd lifecycle; Backhaul v0.7.2 all seven paired transports on direct IPv4 and existing IPIP paths (92 receiver-verified samples), selected stop/start with sibling continuity, native IPv6 control/entry and hostname backend loopback; FRP v0.71.1/v0.72.0 two-VM independent in-place migration and reverse (20 acknowledged operations, 24 matched TCP/UDP samples) | Complete operator forms/composed-service task, remaining applicable composition and field/mode qualification; explicit bracketed IPv6 backend resolver limitation belongs to Backhaul v0.7.2, not a NODRIX admission restriction |
 | Independent engine distribution | Exact verified released artifacts, compatible installed selection, native installation and independent version transitions/rollback for STL, Backhaul and FRP in scoped fixtures; native state and unrelated instances preserved | Complete installed operator workflow and selected distribution/mirror/field acceptance; no forced upgrade or fixed version ceiling |
-| Reviewed creation, unified Connections and Recovery | Actual PostgreSQL/mTLS/SQLite Controller and Agent workflow acceptance, durable selective correction, exact logical catalog and native detail, explicit Service binding, independent member lifecycle, actual Full/Compact ZIP restore and Controller process restart | Complete Web/TUI and delegated workflow implementation (Owner approval recorded 2026-12-08), installed native pair plus application-traffic journey, remaining #28 external/live acceptance; synthetic native-effect fixtures do not certify installed traffic |
+| Reviewed creation, unified Connections and Recovery | Actual PostgreSQL/mTLS/SQLite Controller and Agent workflow acceptance, durable selective correction, exact logical catalog and native detail, explicit Service binding, independent member lifecycle, actual Full/Compact ZIP restore and Controller process restart | Complete protected pairing/material automation and advanced operator correction, user-linked human authority and installed native pair plus application-traffic journey, remaining #28 external/live acceptance; synthetic native-effect fixtures do not certify installed traffic |
 | Native address and route / service composition | Representative shared and independent claims, typed route and service composition, directed repair and scoped cleanup; real shared logical address and paired FIB in private fleet | Remaining installed physical shared-address/FIB/RPF, independent-host service/performance acceptance |
 
 The existing A/B guests have separate kernels but share a single
