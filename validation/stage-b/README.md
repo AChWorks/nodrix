@@ -1966,8 +1966,19 @@ current detail readback. The same fixture exercises scoped connection lists, his
 association detail and independent member-evidence/workflow-history grants,
 including browser navigation and live grant changes. A separate synthetic
 retained workflow adds only two fixture Jobs; no Agent or worker runs.
-The completion marker is accepted only after durable browser catalog
-readback, unchanged workflow revision and unchanged fixture queue. These are retained synthetic
+For the scoped monitoring/Doctor extension, the same fixture seeds
+synthetic capacity observations, native runtime evidence and a retained
+associated probe. It verifies independent capacity, stream and exact
+history grants, partial evidence, native cursor continuation, dependency
+authorization, contextual selection and unchanged native Jobs. Set
+NODRIX_HUMAN_PANEL_BROWSER=monitoring for focused Chromium qualification;
+call validateHumanMonitoringBrowser(page, base) from
+human-monitoring-browser.mjs on the printed private listener. This mode
+checks only the affected UI and unchanged workflow/Job readback. Mode 1
+retains the full earlier catalog journey and its durable mutation checks.
+Close the isolated browser before signaling the printed marker.
+The completion marker is accepted only after the selected journey's
+durable readback, unchanged workflow revision and unchanged fixture queue. These are retained synthetic
 management records, not installed engine or data-plane qualification.
 Never use an existing/live database or production URL.
 

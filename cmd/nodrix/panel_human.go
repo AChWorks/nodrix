@@ -42,6 +42,7 @@ type panelHumanView struct {
 	// Navigation is a presentation hint. All effects/readbacks use
 	// the native shared authorization adapter, never these hints.
 	CanNodes, CanResources, CanJobs             bool
+	CanMonitoring                               bool
 	CanServices, CanServiceSave, CanConnections bool
 	Epoch, WriterGeneration                     string
 	Nodes                                       []protocol.NodeInventory
@@ -67,6 +68,8 @@ func (p *panel) humanRoutes() {
 	p.mux.HandleFunc("GET /human/nodes", p.withHuman(p.humanBrowse))
 	p.mux.HandleFunc("GET /human/resources", p.withHuman(p.humanBrowse))
 	p.mux.HandleFunc("GET /human/jobs", p.withHuman(p.humanBrowse))
+	p.mux.HandleFunc("GET /human/monitoring", p.withHuman(p.humanMonitoring))
+	p.mux.HandleFunc("GET /human/diagnosis", p.withHuman(p.humanDoctor))
 	p.mux.HandleFunc("GET /human/nodes/{node}", p.withHuman(p.humanDetail))
 	p.mux.HandleFunc("POST /human/nodes/{node}/metadata", p.withHuman(p.humanMetadata))
 	p.mux.HandleFunc("GET /human/jobs/{id}", p.withHuman(p.humanDetail))
@@ -145,6 +148,9 @@ func humanNav(v *panelHumanView, a controller.HumanAccount) {
 		}
 		if g.Operation == "resources" || g.Operation == "*" {
 			v.CanResources = true
+		}
+		if g.Operation == "capacity" || g.Operation == "streams" || g.Operation == "history" || g.Operation == "*" {
+			v.CanMonitoring = true
 		}
 		if g.Operation == "jobs" || g.Operation == "*" {
 			v.CanJobs = true

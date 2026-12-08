@@ -1,0 +1,98 @@
+package main
+
+import (
+	"net/http"
+	"net/url"
+
+	"github.com/AChWorks/nodrix/internal/controller"
+)
+
+// Each observation is independently authorized by the existing typed
+// registry. Failure is not evidence of an empty or healthy node.
+type humanMonitoringReads struct {
+	Capacity, Streams, History *humanCatalogFailure
+}
+
+func (p *panel) humanMonitoring(w http.ResponseWriter, r *http.Request, s panelSession) {
+	v, ok := p.humanCatalogPage(w, r, s, "monitoring", "/human/monitoring")
+	if !ok {
+		return
+	}
+	ops := v.Ops
+	values, err := monitoringQuery(r, ops)
+	if err != nil {
+		f := localCatalogFailure(err)
+		setHumanCatalogFailure(&v, f)
+		p.render(w, r, v, f.Status)
+		return
+	}
+	node, resource := ops.Query.Node, ops.Resource
+	if node == "" {
+		p.render(w, r, v, http.StatusOK)
+		return
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	input := func(key string, resource string) map[string]string {
+		q := url.Values{"limit": {"25"}}
+		if cursor := values.Get(key); cursor != "" {
+			q.Set("cursor", cursor)
+		}
+		if resource != "" {
+			q.Set("resource", resource)
+		}
+		return map[string]string{"node": node, "query": q.Encode()}
+	}
+	reads := &humanMonitoringReads{}
+	ops.Monitoring = reads
+	capacity, failure := humanCatalogCall[controller.CapacityPage](p, ctx, s, "capacity", input("capacity_cursor", ""))
+	reads.Capacity = failure
+	if failure == nil {
+		ops.Capacity = capacity.Observations
+		ops.CapacityNext = monitoringNext(node, resource, "capacity_cursor", capacity.NextCursor)
+	}
+	streams, failure := humanCatalogCall[controller.TelemetryStreamPage](p, ctx, s, "streams", input("streams_cursor", ""))
+	reads.Streams = failure
+	if failure == nil {
+		ops.Streams = streams.Streams
+		ops.StreamNext = monitoringNext(node, resource, "streams_cursor", streams.NextCursor)
+	}
+	history, failure := humanCatalogCall[controller.TelemetryHistoryPage](p, ctx, s, "history", input("history_cursor", resource))
+	reads.History = failure
+	if failure == nil {
+		ops.History = history.Observations
+		ops.HistoryNext = monitoringNext(node, resource, "history_cursor", history.NextCursor)
+	}
+	ops.ReadComplete = reads.Capacity == nil && reads.Streams == nil && reads.History == nil
+	if reads.Capacity != nil && reads.Streams != nil && reads.History != nil {
+		setHumanCatalogFailure(&v, reads.History)
+		p.render(w, r, v, reads.History.Status)
+		return
+	}
+	p.render(w, r, v, http.StatusOK)
+}
+
+func (p *panel) humanDoctor(w http.ResponseWriter, r *http.Request, s panelSession) {
+	v, ok := p.humanCatalogPage(w, r, s, "diagnosis", "/human/resources")
+	if !ok {
+		return
+	}
+	v.Ops.Form = map[string]string{}
+	q, err := doctorQuery(r, v.Ops)
+	if err != nil {
+		f := localCatalogFailure(err)
+		setHumanCatalogFailure(&v, f)
+		p.render(w, r, v, f.Status)
+		return
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	report, failure := humanCatalogCall[controller.DoctorReport](p, ctx, s, "diagnosis", q)
+	if failure != nil {
+		setHumanCatalogFailure(&v, failure)
+		p.render(w, r, v, failure.Status)
+		return
+	}
+	setDoctorReport(v.Ops, report)
+	p.render(w, r, v, http.StatusOK)
+}

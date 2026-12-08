@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -30,7 +31,8 @@ func TestNativeHumanPanel(t *testing.T) {
 	if e != nil || cfg.Database != "nodrix_stage_b_test_human_panel" || !filepath.IsAbs(cfg.Host) || cfg.Password != "" {
 		t.Fatal("select private empty human panel fixture")
 	}
-	browser := os.Getenv("NODRIX_HUMAN_PANEL_BROWSER") == "1"
+	browserMode := os.Getenv("NODRIX_HUMAN_PANEL_BROWSER")
+	browser := browserMode == "1" || browserMode == "monitoring"
 	timeout := 2 * time.Minute
 	if browser {
 		timeout = 8 * time.Minute
@@ -433,7 +435,25 @@ func TestNativeHumanPanel(t *testing.T) {
 	historyOnly := createReadAccount("operator-e", "creation_status")
 	detailOnly := createReadAccount("operator-f", "connection_detail")
 	testHumanWorkflowStatus(t, ctx, store, b, fullRead, historyOnly, detailOnly)
+	createMonitorAccount := func(id string, grants [][3]string) *panelTestClient {
+		f := form(id, "fixture-node-a", "", pass, true)
+		for _, key := range []string{"grant_operation", "grant_node", "grant_resource", "grant_action"} {
+			delete(f, key)
+		}
+		for _, grant := range grants {
+			addHumanServiceGrant(f, grant[0], grant[1], grant[2])
+		}
+		raw, _ := owner.post("/settings/users/preview", f, 200)
+		submit(owner, "/settings/users", opsValue(t, raw, "prepared"), 303)
+		return login(id)
+	}
+	testHumanMonitoring(t, ctx, store, owner, createMonitorAccount)
 	if browser {
+		baselineJobs, err := store.ListJobs(ctx, controller.BrowseQuery{Limit: 25})
+		must(err)
+		if baselineJobs.NextCursor != "" {
+			t.Fatal("unexpected fixture job continuation")
+		}
 		marker := filepath.Join(t.TempDir(), "browser-done")
 		t.Logf("HUMAN_PANEL_BROWSER_READY url=%s marker=%s", owner.server.URL, marker)
 		ticker := time.NewTicker(200 * time.Millisecond)
@@ -444,11 +464,19 @@ func TestNativeHumanPanel(t *testing.T) {
 				t.Fatal("human panel browser fixture expired")
 			case <-ticker.C:
 				if _, e := os.Stat(marker); e == nil {
+					jobs, err := store.ListJobs(ctx, controller.BrowseQuery{Limit: 25})
+					must(err)
+					if !reflect.DeepEqual(baselineJobs.Items, jobs.Items) || jobs.NextCursor != "" {
+						t.Fatal("browser read changed native queue")
+					}
+					verifyHumanWorkflowUnchanged(t, ctx, store, len(baselineJobs.Items))
+					if browserMode == "monitoring" {
+						t.Log("HUMAN_BROWSER_MONITORING_READBACK_PASS")
+						return
+					}
 					current, err := store.ReadService(ctx, "fixture-service-b-one", 0)
 					must(err)
 					created, err := store.ReadService(ctx, "fixture-service-new-operator-b", 0)
-					must(err)
-					jobs, err := store.ListJobs(ctx, controller.BrowseQuery{Limit: 25})
 					must(err)
 					saveOnlyService, err := store.ReadService(ctx, "fixture-save-only", 0)
 					must(err)
@@ -461,10 +489,9 @@ func TestNativeHumanPanel(t *testing.T) {
 					}
 					if current.CurrentRevision != 2 || current.Record.Name != "Browser current logical fixture" ||
 						created.CurrentRevision != 1 || len(created.Record.Bindings) != 1 ||
-						created.Record.UpdatedBy != "human:operator-b" || len(jobs.Items) != 8 {
+						created.Record.UpdatedBy != "human:operator-b" {
 						t.Fatal("browser catalog durable readback or native queue changed")
 					}
-					verifyHumanWorkflowUnchanged(t, ctx, store)
 					t.Log("HUMAN_BROWSER_LOGICAL_CATALOG_READBACK_PASS")
 					t.Log("HUMAN_BROWSER_CONNECTION_READBACK_PASS")
 					return
