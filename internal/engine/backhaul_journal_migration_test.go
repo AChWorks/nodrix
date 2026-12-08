@@ -29,9 +29,10 @@ type backhaulMigrationPhase struct {
 	Receipts                  []protocol.Receipt
 }
 
-// Two explicitly invoked phases; the harness does not reboot the host.
-// It retains only fixture specifications and exact receipts across the
-// guest reboot. Synthetic credentials stay in the protected native snapshot.
+// Explicit roundtrip or two-phase reboot qualification. The harness does
+// not reboot the host. Roundtrip uses the same upgrade, replay, reverse
+// migration and retirement path in one boot; it never claims reboot evidence.
+// Synthetic credentials stay in the protected native snapshot.
 func TestBackhaulInstalledJournalVersionMigration(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
@@ -57,7 +58,7 @@ func TestBackhaulInstalledJournalVersionMigration(t *testing.T) {
 	command := func(id, action string, v protocol.Resource) protocol.Command {
 		return protocol.Command{Version: protocol.Version, ID: id, Node: "node-a", Epoch: "epoch-a", Actor: "fixture", Action: action, Resource: v}
 	}
-	if phase == "prepare" {
+	if phase == "prepare" || phase == "roundtrip" {
 		for _, f := range []string{manifest, path, base.Credentials} {
 			if _, e := os.Lstat(f); !errors.Is(e, os.ErrNotExist) {
 				t.Fatal("fixture already initialized", f, e)
@@ -69,7 +70,7 @@ func TestBackhaulInstalledJournalVersionMigration(t *testing.T) {
 			t.Fatal("fixture root is not empty")
 		}
 	} else if phase != "after-reboot" {
-		t.Fatal("select prepare or after-reboot fixture phase")
+		t.Fatal("select roundtrip, prepare or after-reboot fixture phase")
 	}
 	var state backhaulMigrationPhase
 	if phase == "after-reboot" {
@@ -178,7 +179,8 @@ func TestBackhaulInstalledJournalVersionMigration(t *testing.T) {
 			t.Fatal("nonselected service not independently stopped/disabled", b.Unit, fields)
 		}
 	}
-	if phase == "prepare" {
+	var echo, echoSibling func(context.Context, string)
+	if phase == "prepare" || phase == "roundtrip" {
 		must(os.Mkdir(base.Credentials, 0700))
 		create := func(label string) (backhaulMigrationPair, func(context.Context, string)) {
 			t.Helper()
@@ -195,8 +197,9 @@ func TestBackhaulInstalledJournalVersionMigration(t *testing.T) {
 			echo(ctx, label+" initial")
 			return backhaulMigrationPair{s, c}, echo
 		}
-		selected, echo := create("selected")
-		sibling, echoSibling := create("sibling")
+		var selected, sibling backhaulMigrationPair
+		selected, echo = create("selected")
+		sibling, echoSibling = create("sibling")
 		must(os.Remove(filepath.Join(base.Credentials, "selected")))
 		must(os.Remove(filepath.Join(base.Credentials, "sibling")))
 		must(os.Remove(base.Credentials))
@@ -231,50 +234,66 @@ func TestBackhaulInstalledJournalVersionMigration(t *testing.T) {
 			echoSibling(ctx, "sibling "+step.id)
 			t.Log("BACKHAUL_INSTALLED_MIGRATION_PASS", step.id)
 		}
-		j.Close()
-		raw, e := json.Marshal(state)
-		must(e)
-		f, e := os.OpenFile(manifest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		must(e)
-		_, e = f.Write(raw)
-		must(e)
-		must(f.Sync())
-		must(f.Close())
-		parent, e := os.Open(dir)
-		must(e)
-		must(parent.Sync())
-		must(parent.Close())
-		t.Log("BACKHAUL_MIGRATION_PREPARED", bootID)
-		return
+		if phase == "prepare" {
+			j.Close()
+			raw, e := json.Marshal(state)
+			must(e)
+			f, e := os.OpenFile(manifest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+			must(e)
+			_, e = f.Write(raw)
+			must(e)
+			must(f.Sync())
+			must(f.Close())
+			parent, e := os.Open(dir)
+			must(e)
+			must(parent.Sync())
+			must(parent.Close())
+			t.Log("BACKHAUL_MIGRATION_PREPARED", bootID)
+			return
+		}
 	}
 	selected, sibling := state.Selected, state.Sibling
-	echo := engine.BackhaulMigrationRebindForTest(t, selected.Server)
-	echoSibling := engine.BackhaulMigrationRebindForTest(t, sibling.Server)
-	siblingS, siblingC := verify(base, sibling.Server), verify(base, sibling.Client)
-	// Observe the selected boot-started services and payload BEFORE any
-	// journal replay or ensure, so the latter cannot manufacture recovery.
-	pids := []int{verify(next, selected.Client), verify(next, selected.Server)}
-	otherStopped(base, selected.Client)
-	otherStopped(base, selected.Server)
-	echo(ctx, "selected after reboot")
-	echoSibling(ctx, "sibling after reboot")
-	for i, v := range []protocol.Resource{selected.Client, selected.Server} {
-		c := state.Commands[i]
-		want := command([]string{"client-upgrade", "server-upgrade"}[i], protocol.EngineMigrateAction, v)
-		if c.EngineMigration == nil {
-			t.Fatal("missing saved migration command")
-		}
-		want.EngineMigration = &protocol.EngineMigration{From: state.Old, To: state.Target, Revision: c.EngineMigration.Revision}
-		if c.Fingerprint() != want.Fingerprint() || !state.Receipts[i].Match(c) || !execute(c).Equal(state.Receipts[i]) {
-			t.Fatal("reboot changed exact migration receipt")
-		}
-		execute(command(v.Instance+"-post-boot-inspect", "inspect", v))
-		execute(command(v.Instance+"-post-boot-ensure", "ensure", v))
-		if verify(next, v) != pids[i] {
-			t.Fatal("replay or ensure restarted boot-selected service")
-		}
+	if phase == "after-reboot" {
+		echo = engine.BackhaulMigrationRebindForTest(t, selected.Server)
+		echoSibling = engine.BackhaulMigrationRebindForTest(t, sibling.Server)
 	}
-	t.Log("BACKHAUL_INSTALLED_JOURNAL_REBOOT_PASS", state.BootID, bootID)
+	siblingS, siblingC := verify(base, sibling.Server), verify(base, sibling.Client)
+	if phase == "after-reboot" {
+		// Observe the selected boot-started services and payload BEFORE any
+		// journal replay or ensure, so the latter cannot manufacture recovery.
+		pids := []int{verify(next, selected.Client), verify(next, selected.Server)}
+		otherStopped(base, selected.Client)
+		otherStopped(base, selected.Server)
+		echo(ctx, "selected after reboot")
+		echoSibling(ctx, "sibling after reboot")
+		for i, v := range []protocol.Resource{selected.Client, selected.Server} {
+			c := state.Commands[i]
+			want := command([]string{"client-upgrade", "server-upgrade"}[i], protocol.EngineMigrateAction, v)
+			if c.EngineMigration == nil {
+				t.Fatal("missing saved migration command")
+			}
+			want.EngineMigration = &protocol.EngineMigration{From: state.Old, To: state.Target, Revision: c.EngineMigration.Revision}
+			if c.Fingerprint() != want.Fingerprint() || !state.Receipts[i].Match(c) || !execute(c).Equal(state.Receipts[i]) {
+				t.Fatal("reboot changed exact migration receipt")
+			}
+			execute(command(v.Instance+"-post-boot-inspect", "inspect", v))
+			execute(command(v.Instance+"-post-boot-ensure", "ensure", v))
+			if verify(next, v) != pids[i] {
+				t.Fatal("replay or ensure restarted boot-selected service")
+			}
+		}
+		t.Log("BACKHAUL_INSTALLED_JOURNAL_REBOOT_PASS", state.BootID, bootID)
+	} else {
+		// Reopen the same durable journal before reversing the selected
+		// version transition. No host or unrelated instance restart.
+		j.Close()
+		j = open()
+		verify(next, selected.Server)
+		verify(next, selected.Client)
+		echo(ctx, "selected before roundtrip rollback")
+		echoSibling(ctx, "sibling before roundtrip rollback")
+		t.Log("BACKHAUL_INSTALLED_JOURNAL_ROUNDTRIP_PASS")
+	}
 	for _, step := range []struct {
 		id          string
 		v, peer     protocol.Resource
