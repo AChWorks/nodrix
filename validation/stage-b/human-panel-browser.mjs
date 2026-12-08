@@ -81,8 +81,40 @@ export async function validateHumanPanelBrowser(page, base) {
     assert(await connectionRecord().count()===1,"prepared connection not recorded");
     assert(await connectionRecord().locator("summary .status").evaluate(e=>e.classList.contains("s-active")),"effective state not active");
     assert(!(await page.locator("main").innerText()).includes(firstSecret),"secret present in readback");
-    await check(["/human/settings","/human/nodes","/human/nodes/fixture-node-b"]);
-    assert(!(await page.locator("main").innerText()).includes("fixture-node-a"),"foreign node in own detail");
+    await check(["/human/settings","/human/nodes","/human/nodes/fixture-node-b",
+        "/human/resources","/human/jobs","/human/jobs/fixture-job-b-visible-one"]);
+    const readMain=()=>page.locator("main").innerText();
+    assert(!(await readMain()).includes("fixture-node-a"),"foreign node in own detail");
+    // Real populated tables, actual filter form, scoped cursor navigation,
+    // exact detail and denial. No native engine is running in the fixture.
+    await page.setViewportSize({width:390,height:844});
+    for (const [path,first,second,filter] of [
+        ["/human/resources","address:visible-one","address:visible-two","engine=address"],
+        ["/human/jobs","fixture-job-b-visible-two","fixture-job-b-visible-one","q=visible"]
+    ]) {
+        await page.goto(base+path+"?lang=en&limit=1&"+filter);
+        const table=page.locator("main table");
+        assert((await table.innerText()).includes(first)&&!(await table.innerText()).includes(second),"wrong first scoped row");
+        const continuation=page.locator('main a[href*="cursor="]');
+        assert(await continuation.count()===1,"missing scoped pagination");
+        await continuation.click();
+        assert((await table.innerText()).includes(second)&&!(await table.innerText()).includes(first),"wrong second scoped row");
+        assert(!(await table.innerText()).includes("fixture-node-a")&&!(await table.innerText()).includes("hidden"),"foreign row in scoped table");
+        assert(await page.locator('main a[href*="cursor="]').count()===0,"unexpected extra page");
+        await page.goto(base+path+"?lang=fa");
+        const form=page.locator("main form.inline-form");
+        await form.locator('input[name=q]').fill("visible-one");
+        await form.locator("button").click();
+        const rows=await table.innerText();
+        assert(rows.includes("visible-one")&&!rows.includes("visible-two")&&!rows.includes("hidden"),"search did not filter authorized records");
+    }
+    await page.goto(base+"/human/jobs?lang=en");
+    await page.locator('main a[href="/human/jobs/fixture-job-b-visible-one"]').click();
+    assert((await readMain()).includes("fixture-job-b-visible-one"),"exact authorized detail missing");
+    for (const path of ["/human/jobs/fixture-job-a-visible-one","/human/jobs/fixture-job-b-visible-two"]) {
+        const result=await page.goto(base+path+"?lang=en");
+        assert(result.status()===403&&!(await readMain()).includes("fixture-job-"),"denied detail exposed a record");
+    }
     // Exercise mobile navigation and actual form review/confirmation, not
     // merely synthetic markup. Only the fixture's human settings are changed.
     await page.setViewportSize({width:390,height:844});
@@ -152,5 +184,5 @@ export async function validateHumanPanelBrowser(page, base) {
     assert(errors.length===0,JSON.stringify(errors));
     await page.setViewportSize({width:1024,height:720});
     await page.goto(base+"/settings/users/operator-b?lang=fa");
-    return {matrixCount:matrix.length,noOverflow:matrix.every(v=>v.scroll<=v.width+1),repeatRowsAndFocus:true,mobileNavigation:true,channelReviewReadback:true,recordedReview:true,populatedLinkedConnection:true,linkedIssueRotationExpiryRevocation:true,ownerReadback:true,secretNotRepeated:true,errors};
+    return {matrixCount:matrix.length,noOverflow:matrix.every(v=>v.scroll<=v.width+1),repeatRowsAndFocus:true,mobileNavigation:true,channelReviewReadback:true,recordedReview:true,populatedLinkedConnection:true,populatedScopedResourcesJobs:true,scopedPaginationSearchDetail:true,linkedIssueRotationExpiryRevocation:true,ownerReadback:true,secretNotRepeated:true,errors};
 }

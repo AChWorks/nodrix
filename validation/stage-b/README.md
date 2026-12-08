@@ -1943,7 +1943,12 @@ that browser and signal the exact printed private completion marker.
 This browser fixture uses only synthetic accounts; it exercises real
 login, forms, readback, responsive EN/FA themes, mobile navigation,
 repeat-row focus and a populated linked-credential lifecycle (issue,
-rotation, expiration and revocation). Never use an existing/live database or production URL.
+rotation, expiration and revocation), plus populated scoped resource/job tables,
+search, page continuation and exact authorized/denied job detail. The
+native panel test also verifies cross-account and stale-revision cursor
+rejection after a live grant change. These are retained synthetic
+management records, not installed engine or data-plane qualification.
+Never use an existing/live database or production URL.
 
 This fixture uses real PostgreSQL, verified Unix peer administration,
 TLS HTTPS/MCP, the shared in-process human application adapter,

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"html"
 	"net/http"
 	"net/url"
 	"os"
@@ -53,8 +54,20 @@ func TestNativeHumanPanel(t *testing.T) {
 	store, e := controller.Open(ctx, dsn, "human-panel-fixture")
 	must(e)
 	defer store.Close()
-	for _, name := range []string{"fixture-node-a", "fixture-node-b"} {
-		must(store.Register(ctx, protocol.NodeRegistration{Node: name, CertificateSHA256: protocol.Digest([]byte(name)), JoinSHA256: protocol.Digest([]byte("fixture-join-" + name)), ExpiresAt: time.Now().Add(time.Hour).Format(time.RFC3339)}))
+	// Populate only retained management records in the disposable Store.
+	// No Agent, engine execution, external endpoint or real network effect.
+	for _, suffix := range []string{"a", "b"} {
+		name := "fixture-node-" + suffix
+		secret := strings.Repeat("fixture-join-"+suffix+"-", 4)
+		cert := protocol.Digest([]byte(name))
+		must(store.Register(ctx, protocol.NodeRegistration{Node: name, CertificateSHA256: cert, JoinSHA256: protocol.Digest([]byte(secret)), ExpiresAt: time.Now().Add(time.Hour).Format(time.RFC3339)}))
+		inv, err := store.Inventory(ctx, name)
+		must(err)
+		_, err = store.Join(ctx, cert, protocol.Join{Version: protocol.Version, Node: name, Epoch: "human-panel-fixture", WriterGeneration: inv.WriterGeneration, Secret: secret})
+		must(err)
+		for _, resource := range []string{"visible-one", "visible-two", "hidden"} {
+			must(store.Enqueue(ctx, protocol.Command{ID: "fixture-job-" + suffix + "-" + resource, Node: name, Action: "ensure", Resource: protocol.Resource{Engine: "address", Instance: resource, Address: &protocol.LogicalAddress{IP: "192.0.2.1"}}}, "fixture-owner"))
+		}
 	}
 	testHumanLocalCLI(t, ctx, store)
 	c := panelTestConfig(t, t.TempDir())
@@ -64,7 +77,7 @@ func TestNativeHumanPanel(t *testing.T) {
 	owner.csrf = opsValue(t, owner.get("/settings/users?lang=en", 200), "csrf")
 	const pass = "fixture-human-password-only"
 	form := func(id, node, rev, password string, enabled bool) url.Values {
-		f := url.Values{"kind": {"account"}, "account": {id}, "expected_revision": {rev}, "password": {password}, "api_enabled": {"yes"}, "mcp_enabled": {"yes"}, "grant_operation": {"nodes", "node", "node_metadata_save"}, "grant_node": {node, node, node}, "grant_resource": {"*", "*", "*"}, "grant_action": {"", "", ""}}
+		f := url.Values{"kind": {"account"}, "account": {id}, "expected_revision": {rev}, "password": {password}, "api_enabled": {"yes"}, "mcp_enabled": {"yes"}, "grant_operation": {"nodes", "node", "node_metadata_save", "resources", "resources", "jobs", "jobs", "job"}, "grant_node": {node, node, node, node, node, node, node, node}, "grant_resource": {"*", "*", "*", "address:visible-one", "address:visible-two", "address:visible-one", "address:visible-two", "address:visible-one"}, "grant_action": {"", "", "", "", "", "", "", ""}}
 		if enabled {
 			f.Set("enabled", "yes")
 		}
@@ -88,7 +101,7 @@ func TestNativeHumanPanel(t *testing.T) {
 		submit(owner, "/settings/users", rev, 303)
 		a, e := store.ReadHumanAccount(ctx, id)
 		must(e)
-		if a.Revision != rev || len(a.Grants) != 3 {
+		if a.Revision != rev || len(a.Grants) != 8 {
 			t.Fatal("account mismatch")
 		}
 		return rev
@@ -128,6 +141,60 @@ func TestNativeHumanPanel(t *testing.T) {
 	a.post("/human/nodes/fixture-node-a/metadata", metadata, 303)
 	a.post("/human/nodes/fixture-node-b/metadata", metadata, 403)
 	requirePanelText(t, a.get("/human/nodes/fixture-node-a", 200), "fixture-label")
+
+	// Test actual scoped projections through the same human session, not
+	// the Owner API. The same resource identifiers exist on both nodes.
+	exclude := func(raw []byte, unwanted ...string) {
+		t.Helper()
+		for _, value := range unwanted {
+			if bytes.Contains(raw, []byte(value)) {
+				t.Fatalf("unexpected scoped record %q", value)
+			}
+		}
+	}
+	next := func(raw []byte) string {
+		t.Helper()
+		match := regexp.MustCompile(`href="(\?[^"]*cursor=[^"]*)"`).FindSubmatch(raw)
+		if len(match) != 2 {
+			t.Fatal("missing scoped continuation")
+		}
+		return html.UnescapeString(string(match[1]))
+	}
+	for _, lang := range []string{"en", "fa"} {
+		resources := a.get("/human/resources?lang="+lang, 200)
+		requirePanelText(t, resources, "address:visible-one")
+		requirePanelText(t, resources, "address:visible-two")
+		exclude(resources, "address:hidden", "fixture-node-b")
+		jobs := a.get("/human/jobs?lang="+lang, 200)
+		requirePanelText(t, jobs, "fixture-job-a-visible-one")
+		requirePanelText(t, jobs, "fixture-job-a-visible-two")
+		exclude(jobs, "fixture-job-a-hidden", "fixture-job-b-")
+		requirePanelText(t, a.get("/human/jobs/fixture-job-a-visible-one?lang="+lang, 200), "fixture-job-a-visible-one")
+	}
+	a.get("/human/jobs/fixture-job-a-visible-two", 403) // list != detail
+	a.get("/human/jobs/fixture-job-a-hidden", 403)
+	a.get("/human/jobs/fixture-job-b-visible-one", 403)
+	a.get("/human/jobs/fixture-job-missing", 403)
+	a.get("/human/resources?node=fixture-node-b", 403)
+	a.get("/human/jobs?node=fixture-node-b", 403)
+	resourcePage := a.get("/human/resources?limit=1&engine=address", 200)
+	requirePanelText(t, resourcePage, "address:visible-one")
+	exclude(resourcePage, "address:visible-two", "address:hidden", "fixture-node-b")
+	resourceNext := next(resourcePage)
+	resourcePage = a.get("/human/resources"+resourceNext, 200)
+	requirePanelText(t, resourcePage, "address:visible-two")
+	exclude(resourcePage, "address:visible-one", "address:hidden", "fixture-node-b")
+	b.get("/human/resources"+resourceNext, 400)
+	jobPage := a.get("/human/jobs?limit=1&q=visible", 200)
+	requirePanelText(t, jobPage, "fixture-job-a-visible-two")
+	exclude(jobPage, "fixture-job-a-visible-one", "fixture-job-a-hidden", "fixture-job-b-")
+	jobNext := next(jobPage)
+	jobPage = a.get("/human/jobs"+jobNext, 200)
+	requirePanelText(t, jobPage, "fixture-job-a-visible-one")
+	exclude(jobPage, "fixture-job-a-visible-two", "fixture-job-a-hidden", "fixture-job-b-")
+	b.get("/human/jobs"+jobNext, 400)
+	exclude(a.get("/human/resources?q=hidden", 200), "address:hidden")
+	exclude(a.get("/human/jobs?q=hidden", 200), "fixture-job-a-hidden")
 	credential := url.Values{"kind": {"connection"}, "account": {"operator-b"}, "id": {"fixture-linked"}, "channel": {"api"}, "action": {"issue"}}
 	a.post("/human/settings/preview", credential, 403)
 	credential.Set("account", "operator-a")
@@ -229,6 +296,17 @@ func TestNativeHumanPanel(t *testing.T) {
 	}
 	a.get("/human/nodes/fixture-node-a", 403)
 	a.post("/human/nodes/fixture-node-a/metadata", metadata, 403)
+	// Existing session sees only the newly granted node. Earlier cursors
+	// are bound to the prior authority and cannot serve stale rows.
+	a.get("/human/resources"+resourceNext, 400)
+	a.get("/human/jobs"+jobNext, 400)
+	requirePanelText(t, a.get("/human/resources?lang=en", 200), "fixture-node-b")
+	body = a.get("/human/jobs?lang=en", 200)
+	requirePanelText(t, body, "fixture-job-b-visible-one")
+	exclude(body, "fixture-job-a-", "fixture-job-b-hidden")
+	a.get("/human/jobs/fixture-job-a-visible-one", 403)
+	a.get("/human/jobs/fixture-job-b-visible-one", 200)
+	t.Log("HUMAN_POPULATED_SCOPED_READ_PASS: retained resources/jobs, exact detail, independent grants, filters, pagination, cross-account and stale cursor rejection, live permission edit")
 	// Account disable invalidates the human session; installation owner remains independent.
 	body, _ = owner.post("/settings/users/preview", form("operator-a", "fixture-node-b", rev, "", false), 200)
 	submit(owner, "/settings/users", opsValue(t, body, "prepared"), 303)
