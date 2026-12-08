@@ -337,6 +337,30 @@ only the selected owned test resources/units and retain the private evidence.
 On failure reconcile the exact printed guest roots, native units and host log
 before retrying. Never run the guest-only phase outside the scoped lab.
 
+**Controller-managed in-place FRP migration on the same two-VM path.**
+Select `--managed-frp` with the same exact guest, path, manifest and new
+fixture label inputs, but only the candidate, both old/current FRP
+server/client artifacts and four fixture scripts (no Backhaul artifact).
+This mode starts a private PostgreSQL and installed Controller on B,
+enrolls two isolated installed Agents using distinct fixture mTLS identities,
+and admits independent stable and canary pairs through the Controller's
+ordinary operations API. It selects the canary's exact existing resource,
+native migration source/target and repair revision, previews/submits
+`engine_migrate`, and compares the verified Controller job and acknowledged
+Agent journal receipt. It migrates the client and server independently,
+checks ordinary inspect/ensure, restarts and reconnects only the selected
+fixture Agent, checks immutable receipt replay, and reverses the migration
+without retiring/re-admitting the resource or restarting either stable
+instance or the unchanged peer. Every transition is receiver-qualified
+using the existing TCP/UDP proof. The final success marker
+`NATIVE_TWO_VM_MANAGED_FRP_MIGRATION_PASS` requires 20 verified acknowledged
+operations and 24 matched samples (12 TCP, 12 UDP), complete scoped removal,
+unchanged baseline and stopped fixture services/database. This is sampled
+cross-VM management and payload evidence on an existing path, not proof of
+continuous availability, WAN performance or independent physical hosts.
+Retain the printed private evidence; do not use fixture credentials or
+journal data for a real deployment.
+
 **Full Backhaul transport matrix on an existing two-VM path.**
 The same installed fixture accepts `--backhaul-matrix` with only the exact
 NODRIX candidate, Backhaul release binary, four fixture scripts and their
