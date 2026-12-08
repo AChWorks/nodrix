@@ -267,6 +267,68 @@ def transfer(host,src,dst):
                        stdin=payload,check=True,timeout=90,capture_output=True)
     require(run("incus","exec",host,"--","sha256sum",str(dst)).split()[0]==identity(src)["sha256"],"guest input digest differs")
 
+def verify_resume(mode,plan,saved,samples,hosts,root,inp,call):
+    names=list(plan["pairs"])
+    require(mode in names,"resume mode not selected")
+    initial=[f"initial-{stage}-{side}-{n}" for n in names for side in ("a","b") for stage in ("read","adopt")]
+    stages=("repair","tune-read","tune","stop-read","stop","start-read","start")
+    expected=initial+[f"{stage}-a-{n}" for n in names[:names.index(mode)+1] for stage in stages]
+    require([j["command"]["id"] for j in saved]==expected and all(j["state"]=="verified" for j in saved),
+            "retained operation sequence is not the exact post-start checkpoint")
+    # Read actual Controller jobs and durable Agent rows, never resubmit
+    # earlier effects to reconstruct the checkpoint.
+    code="""import json,sys,sqlite3,pathlib
+from importlib.util import spec_from_file_location,module_from_spec
+p=pathlib.Path(sys.argv[1]); side=sys.argv[2]
+spec=spec_from_file_location("fixture",str(p)+"-input/native-stl-managed.py")
+m=module_from_spec(spec);spec.loader.exec_module(m)
+body=json.load(sys.stdin)
+s=m.private_json(p/"prepared.json")
+assert s["plan"]==body["plan"]
+assert m.original()==s["plan"]["before"][side]["services"]
+cfg=m.private_json(p/"agent/config.json")
+wanted={ "remote:"+j["command"]["id"]:j for j in body["jobs"] if j["command"]["node"]==cfg["node"]}
+with sqlite3.connect(pathlib.Path(cfg["journal"]).as_uri()+"?mode=ro",uri=True) as db:
+ rows=db.execute("SELECT id,command,state,receipt,sent FROM operations").fetchall()
+ assert {row[0] for row in rows}==set(wanted)
+ for k,c,state,r,sent in rows:
+  assert state=="verified" and sent==1 and json.loads(c)==wanted[k]["command"] and json.loads(r)==wanted[k]["receipt"]
+ assert db.execute("SELECT count(*) FROM resources WHERE pending IS NOT NULL").fetchone()[0]==0
+if side=="b":
+ api=s["controller"]["socket"]
+ assert not any(m.request(api,"/v1/jobs?state="+state)["items"] for state in ("queued","dispatched"))
+ for j in body["jobs"]:
+  assert m.request(api,"/v1/jobs/"+j["command"]["id"])==j
+print("RETAINED_RECEIPTS_VERIFIED",side,len(wanted))
+"""
+    for side,(host,_,_) in hosts.items():
+        result=subprocess.run(["incus","exec",host,"--","python3","-B","-c",code,str(root),side],
+                              input=json.dumps({"plan":plan,"jobs":saved}),text=True,capture_output=True,timeout=90)
+        require(result.returncode==0,"retained receipt mismatch "+side+": "+result.stderr)
+        print(result.stdout.strip(),flush=True)
+    for n in names:
+        for side in hosts:
+            st=call(side,"state",n)
+            require(st["managed"] and not st["pending"] and not st["local_authority"] and st["fence"]==0 and
+                    st["desired_lifecycle"]=="active","retained managed state not active")
+    expected_samples={}
+    for n in names:
+        count=2 if names.index(n)<names.index(mode) else 1 if n==mode else 0
+        for side in hosts:
+            for transport,size in (("tcp",65536),("udp",1024)):
+                expected_samples[(n,side,transport,size)]=count
+    actual={k:0 for k in expected_samples}
+    logs={side:set(call(side,"receiver-logs")) for side in hosts}
+    for v in samples:
+        k=(v["name"],v["side"],v["transport"],v["bytes"])
+        require(k in actual,"unexpected retained sample")
+        actual[k]+=1
+        peer="b" if v["side"]=="a" else "a"
+        require(f'RECEIVER {v["name"]} {v["transport"]} {v["bytes"]} {v["sha256"]}' in logs[peer],
+                "retained receiver evidence missing")
+    require(actual==expected_samples,"retained sample sequence differs")
+    print("STL_MANAGED_RESUME_PROBE",mode,len(saved),len(samples),flush=True)
+
 def orchestrate(a):
     require(os.geteuid()==0,"selected Incus lab host root required")
     root=root_for(a.label);inp=Path(str(root)+"-input")
@@ -280,30 +342,6 @@ def orchestrate(a):
         hashes[n]=h
     require(set(hashes)==set(FILES),"incomplete bundle")
     hosts={"a":(a.a,a.a_uuid,a.a_ip),"b":(a.b,a.b_uuid,a.b_ip)}
-    for side,(host,uuid,ip) in hosts.items():
-        require(run("incus","config","get",host,"volatile.uuid").strip()==uuid and
-                run("incus","config","get",host,"user.nodrix-scope").strip()==base.SCOPE and
-                run("incus","exec",host,"--","hostname").strip()==host,"wrong guest identity")
-        for p in (root,inp):
-            require(run("incus","exec",host,"--","sh","-c",'test ! -e "$1" && test ! -L "$1" && echo ABSENT',"sh",str(p)).strip()=="ABSENT","fixture path occupied")
-    evidence=Path("/root")/(a.label+"-evidence");evidence.mkdir(mode=0o700)
-    print("STL_MANAGED_EVIDENCE",str(evidence),flush=True)
-    material=evidence/"management";material.mkdir(mode=0o700)
-    certs=common.certificates(material,("controller","agent-a","agent-b"),pwd.getpwuid(0),a.b_ip)
-    registrations=[]
-    for side,(host,uuid,ip) in hosts.items():
-        run("incus","exec",host,"--","mkdir","-m","0700",str(inp))
-        for n in FILES:
-            transfer(host,bundle/n,inp/n)
-        run("incus","exec",host,"--","chmod","0500",str(inp/"nodrix"))
-        join=secrets.token_urlsafe(32);write_private(material/("join-"+side),join)
-        der=subprocess.run(["openssl","x509","-in",certs["agent-"+side]["cert"],"-outform","DER"],check=True,capture_output=True).stdout
-        registrations.append({"node":root.name+"-"+side,"certificate_sha256":sha(der),"join_sha256":sha(join.encode()),
-                              "expires_at":(dt.datetime.now(dt.timezone.utc)+dt.timedelta(minutes=45)).isoformat()})
-        sources={"agent.pem":certs["agent-"+side]["cert"],"agent.key":certs["agent-"+side]["key"],"ca.pem":certs["agent-"+side]["ca"],"join":material/("join-"+side)}
-        if side=="b": sources.update({"controller.pem":certs["controller"]["cert"],"controller.key":certs["controller"]["key"]})
-        for n,p in sources.items(): transfer(host,p,inp/("management-"+n))
-    shutil.rmtree(material)
     def call(side,action,name="",body=None):
         host,uuid,ip=hosts[side]
         cmd=["incus","exec",host,"--","python3","-B",str(inp/"native-stl-managed.py"),"guest",action,
@@ -317,30 +355,70 @@ def orchestrate(a):
         if action!="receiver-logs":
             print("STL_FIXTURE",side,action,name,json.dumps(result),flush=True)
         return result
-    before={side:call(side,"snapshot") for side in hosts}
-    ports={side:call(side,"ports") for side in hosts}
-    plan={"ip_a":a.a_ip,"ip_b":a.b_ip,"controller_port":ports["b"]["host"][4],"registrations":registrations,
-          "stl_sha256":a.stl_sha256,"before":before,"pairs":{}}
-    for i,mode in enumerate(a.modes.split(",")):
-        n=110+i
-        aa=f"10.253.{n}.1/30";bb=f"10.253.{n}.2/30"
-        if mode=="masque": aa,bb=f"10.253.{n}.1/32",f"10.253.{n}.2/32"
-        if mode=="ipsec": aa,bb=f"10.253.{n}.0/31",f"10.253.{n}.1/31"
-        lid="lnk_"+secrets.token_hex(16)
-        req={"schema_version":1,"link_id":lid,"underlay":{"local":a.a_ip,"peer":a.b_ip},"addresses":{"local":aa,"peer":bb},"role":"listen"}
-        if mode in ("wss","quic"):
-            req.update(listen_port=ports["a"]["wg"][i],peer_port=ports["b"]["wg"][i],remote_forward_udp_port=ports["b"]["host"][i])
-            req["tcp_port" if mode=="wss" else "udp_port"]=ports["a"]["host"][i]
-        elif mode=="masque":req.update(tcp_port=ports["a"]["host"][i],tls_server_name=a.a_ip)
-        else:req={"link_id":lid,"encapsulation":"esp","underlay_local":a.a_ip,"underlay_peer":a.b_ip,"local":aa,"peer":bb}
-        # Select the probe port independently of the native carrier ports.
-        used={v for rows in ports.values() for values in rows.values() for v in values}
-        probe_port=next(n for n in range(40000+i,65536) if n not in used and n not in {p["payload_port"] for p in plan["pairs"].values()})
-        plan["pairs"][mode]={"id":lid,"mode":mode,"addresses":{"a":aa,"b":bb},"payload_port":probe_port,"request":req}
-    write_private(evidence/"plan.json",plan)
-    for side in ("b","a"):call(side,"setup",body=plan)
+    for side,(host,uuid,ip) in hosts.items():
+        require(run("incus","config","get",host,"volatile.uuid").strip()==uuid and
+                run("incus","config","get",host,"user.nodrix-scope").strip()==base.SCOPE and
+                run("incus","exec",host,"--","hostname").strip()==host,"wrong guest identity")
+        if a.resume_probe:
+            for n,h in hashes.items():
+                require(run("incus","exec",host,"--","sha256sum",str(inp/n)).split()[0]==h,
+                        "retained guest input changed")
+        else:
+            for p in (root,inp):
+                require(run("incus","exec",host,"--","sh","-c",'test ! -e "$1" && test ! -L "$1" && echo ABSENT',"sh",str(p)).strip()=="ABSENT","fixture path occupied")
+    evidence=Path("/root")/(a.label+"-evidence")
+    if a.resume_probe:
+        plan=private_json(evidence/"plan.json")
+        require(list(plan["pairs"])==a.modes.split(",") and plan["ip_a"]==a.a_ip and
+                plan["ip_b"]==a.b_ip and plan["stl_sha256"]==a.stl_sha256,
+                "retained plan differs from selected fixture")
+        saved=private_json(evidence/"jobs.json")
+        samples=private_json(evidence/"samples.json")
+        verify_resume(a.resume_probe,plan,saved,samples,hosts,root,inp,call)
+    else:
+        evidence.mkdir(mode=0o700)
+        print("STL_MANAGED_EVIDENCE",str(evidence),flush=True)
+        material=evidence/"management";material.mkdir(mode=0o700)
+        certs=common.certificates(material,("controller","agent-a","agent-b"),pwd.getpwuid(0),a.b_ip)
+        registrations=[]
+        for side,(host,uuid,ip) in hosts.items():
+            run("incus","exec",host,"--","mkdir","-m","0700",str(inp))
+            for n in FILES:
+                transfer(host,bundle/n,inp/n)
+            run("incus","exec",host,"--","chmod","0500",str(inp/"nodrix"))
+            join=secrets.token_urlsafe(32);write_private(material/("join-"+side),join)
+            der=subprocess.run(["openssl","x509","-in",certs["agent-"+side]["cert"],"-outform","DER"],check=True,capture_output=True).stdout
+            registrations.append({"node":root.name+"-"+side,"certificate_sha256":sha(der),"join_sha256":sha(join.encode()),
+                                  "expires_at":(dt.datetime.now(dt.timezone.utc)+dt.timedelta(minutes=45)).isoformat()})
+            sources={"agent.pem":certs["agent-"+side]["cert"],"agent.key":certs["agent-"+side]["key"],"ca.pem":certs["agent-"+side]["ca"],"join":material/("join-"+side)}
+            if side=="b": sources.update({"controller.pem":certs["controller"]["cert"],"controller.key":certs["controller"]["key"]})
+            for n,p in sources.items(): transfer(host,p,inp/("management-"+n))
+        shutil.rmtree(material)
+        before={side:call(side,"snapshot") for side in hosts}
+        ports={side:call(side,"ports") for side in hosts}
+        plan={"ip_a":a.a_ip,"ip_b":a.b_ip,"controller_port":ports["b"]["host"][4],"registrations":registrations,
+              "stl_sha256":a.stl_sha256,"before":before,"pairs":{}}
+        for i,mode in enumerate(a.modes.split(",")):
+            n=110+i
+            aa=f"10.253.{n}.1/30";bb=f"10.253.{n}.2/30"
+            if mode=="masque": aa,bb=f"10.253.{n}.1/32",f"10.253.{n}.2/32"
+            if mode=="ipsec": aa,bb=f"10.253.{n}.0/31",f"10.253.{n}.1/31"
+            lid="lnk_"+secrets.token_hex(16)
+            req={"schema_version":1,"link_id":lid,"underlay":{"local":a.a_ip,"peer":a.b_ip},"addresses":{"local":aa,"peer":bb},"role":"listen"}
+            if mode in ("wss","quic"):
+                req.update(listen_port=ports["a"]["wg"][i],peer_port=ports["b"]["wg"][i],remote_forward_udp_port=ports["b"]["host"][i])
+                req["tcp_port" if mode=="wss" else "udp_port"]=ports["a"]["host"][i]
+            elif mode=="masque":req.update(tcp_port=ports["a"]["host"][i],tls_server_name=a.a_ip)
+            else:req={"link_id":lid,"encapsulation":"esp","underlay_local":a.a_ip,"underlay_peer":a.b_ip,"local":aa,"peer":bb}
+            # Select the probe port independently of the native carrier ports.
+            used={v for rows in ports.values() for values in rows.values() for v in values}
+            probe_port=next(n for n in range(40000+i,65536) if n not in used and n not in {p["payload_port"] for p in plan["pairs"].values()})
+            plan["pairs"][mode]={"id":lid,"mode":mode,"addresses":{"a":aa,"b":bb},"payload_port":probe_port,"request":req}
+        write_private(evidence/"plan.json",plan)
+        for side in ("b","a"):call(side,"setup",body=plan)
+        saved=[];samples=[]
     enrolled=call("b","ready")
-    saved=[];samples=[];resources={}
+    resources={}
     def job(side,name,action,label,resource=None,**fields):
         if resource is None:
             st=call(side,"state",name)
@@ -355,34 +433,44 @@ def orchestrate(a):
         if r.get("lifecycle_revision"):x["revision"]=r["lifecycle_revision"]
         if native_state:x["native_state"]=r["native_lifecycle"]
         return x
-    def probe(name):
-        for side,peer in (("a","b"),("b","a")):
+    def probe(name,after_start=False):
+        # A listener may have lost the remote dial association during stop/start.
+        # Exercise the native dial direction first, then verify reverse traffic.
+        sides=(("b","a"),("a","b")) if after_start and name!="ipsec" else (("a","b"),("b","a"))
+        for side,peer in sides:
             batch=call(side,"probe",name);logs=set(call(peer,"receiver-logs"))
             for v in batch:
                 require(f"RECEIVER {name} {v['transport']} {v['bytes']} {v['sha256']}" in logs,"receiver hash missing")
             samples.extend(batch)
             write_private(evidence/"samples.json",samples)
+    if not a.resume_probe:
+        for name,p in plan["pairs"].items():
+            create=call("a","create",name)
+            path=root/"private"/(name+".offer")
+            # Native guest-to-guest protected bytes never enter stdout or the
+            # Controller; read only the newly created selected fixture file.
+            src=subprocess.Popen(["incus","exec",a.a,"--","cat",str(path)],stdout=subprocess.PIPE,stderr=subprocess.PIPE,stdin=subprocess.DEVNULL)
+            try:
+                subprocess.run(["incus","exec",a.b,"--","sh","-c",'umask 077; set -C; cat > "$1"',"sh",str(path)],stdin=src.stdout,check=True,timeout=60,capture_output=True)
+            finally:
+                src.stdout.close()
+                require(src.wait(timeout=60)==0,"original handoff transfer failed")
+            require(run("incus","exec",a.b,"--","sha256sum",str(path)).split()[0]==create["offer"]["sha256"],"protected transfer digest differs")
+            resources[name]={"b":call("b","import",name),"a":call("a","resource",name)}
+            if p["mode"]=="ipsec": call("a","connect",name)
+            for side in hosts:
+                v=resources[name][side]
+                r=job(side,name,"inspect","initial-read",resource=v,instance_lifecycle={})
+                require(r["native_lifecycle"]=="active","native activation unverified")
+                job(side,name,"adopt","initial-adopt",resource=v,instance_lifecycle=selected(r,True))
+        for side in hosts:call(side,"receiver-start")
     for name,p in plan["pairs"].items():
-        create=call("a","create",name)
-        path=root/"private"/(name+".offer")
-        # Native guest-to-guest protected bytes never enter stdout or the
-        # Controller; read only the newly created selected fixture file.
-        src=subprocess.Popen(["incus","exec",a.a,"--","cat",str(path)],stdout=subprocess.PIPE,stderr=subprocess.PIPE,stdin=subprocess.DEVNULL)
-        try:
-            subprocess.run(["incus","exec",a.b,"--","sh","-c",'umask 077; set -C; cat > "$1"',"sh",str(path)],stdin=src.stdout,check=True,timeout=60,capture_output=True)
-        finally:
-            src.stdout.close()
-            require(src.wait(timeout=60)==0,"original handoff transfer failed")
-        require(run("incus","exec",a.b,"--","sha256sum",str(path)).split()[0]==create["offer"]["sha256"],"protected transfer digest differs")
-        resources[name]={"b":call("b","import",name),"a":call("a","resource",name)}
-        if p["mode"]=="ipsec": call("a","connect",name)
-        for side in hosts:
-            v=resources[name][side]
-            r=job(side,name,"inspect","initial-read",resource=v,instance_lifecycle={})
-            require(r["native_lifecycle"]=="active","native activation unverified")
-            job(side,name,"adopt","initial-adopt",resource=v,instance_lifecycle=selected(r,True))
-    for side in hosts:call(side,"receiver-start")
-    for name,p in plan["pairs"].items():
+        if a.resume_probe and name!=a.resume_probe and list(plan["pairs"]).index(name)<list(plan["pairs"]).index(a.resume_probe):
+            continue
+        if name==a.resume_probe:
+            probe(name,after_start=True)
+            print("STL_MANAGED_PAIR_LIFECYCLE_PASS",name,flush=True)
+            continue
         probe(name)
         st=call("a","state",name)
         job("a",name,"repair","repair",repair_revision=st["repair_revision"])
@@ -395,7 +483,7 @@ def orchestrate(a):
         require(r["native_lifecycle"]=="stopped","selected stop unverified")
         job("a",name,"start","start",instance_lifecycle=selected(r))
         if p["mode"]=="ipsec":call("a","connect",name)
-        probe(name)
+        probe(name,after_start=True)
         print("STL_MANAGED_PAIR_LIFECYCLE_PASS",name,flush=True)
     for name in plan["pairs"]:
         for side in ("b","a"):
@@ -410,6 +498,7 @@ def main():
     for k in ("bundle","manifest-sha256","label","a","a-uuid","a-ip","b","b-uuid","b-ip","stl-sha256"):
         h.add_argument("--"+k,required=True)
     h.add_argument("--modes",default=",".join(MODES))
+    h.add_argument("--resume-probe",choices=MODES,help="continue exact retained post-start probe checkpoint; --bundle selects retained guest inputs")
     g=sub.add_parser("guest");g.add_argument("action")
     for k in ("label","host","side","ip","name"):g.add_argument("--"+k,required=True)
     a=p.parse_args()
