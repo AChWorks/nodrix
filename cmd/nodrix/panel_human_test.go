@@ -471,6 +471,7 @@ func TestNativeHumanPanel(t *testing.T) {
 		}
 		testHumanConnectionWorkflows(t, ctx, store, login, setGrants)
 		testHumanConnectionReuse(t, ctx, store, login, setGrants)
+		testHumanNativeMember(t, ctx, store, login, setGrants)
 	}
 	if browserMode == "connection-reuse" {
 		createMonitorAccount("operator-connection-reuse", [][3]string{

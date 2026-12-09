@@ -61,17 +61,27 @@ func ConnectionSelectableMembers(page BrowsePage[ResourceInventory]) []InspectSe
 // A logical association instead uses the existing actionless save scope.
 // Return only the retained reference necessary for the selected operation.
 func (h *HumanAccess) ConnectionReuseSelections(ctx context.Context, session HumanAccessSession, q BrowseQuery, forTransfer bool) (BrowsePage[InspectSelection], error) {
-	out := BrowsePage[InspectSelection]{Items: []InspectSelection{}}
-	p, err := h.store.humanSessionPrincipal(ctx, session)
-	if err != nil {
-		return out, err
-	}
 	if !protocol.ValidID(q.Node) {
-		return out, accessInvalid()
+		return BrowsePage[InspectSelection]{Items: []InspectSelection{}}, accessInvalid()
 	}
 	op, actions := "connection_save", []string{""}
 	if forTransfer {
 		op, actions = "creation_pair_preview", []string{"", "ensure"}
+	}
+	return h.connectionSelections(ctx, session, q, op, actions)
+}
+
+// The advanced correction chooser projects only exact retained references
+// within the existing correction-preview grant, not general inventory.
+func (h *HumanAccess) ConnectionCorrectionSelections(ctx context.Context, session HumanAccessSession, q BrowseQuery) (BrowsePage[InspectSelection], error) {
+	return h.connectionSelections(ctx, session, q, "creation_correction_preview", []string{"", "ensure"})
+}
+
+func (h *HumanAccess) connectionSelections(ctx context.Context, session HumanAccessSession, q BrowseQuery, op string, actions []string) (BrowsePage[InspectSelection], error) {
+	out := BrowsePage[InspectSelection]{Items: []InspectSelection{}}
+	p, err := h.store.humanSessionPrincipal(ctx, session)
+	if err != nil {
+		return out, err
 	}
 	q, err = p.browseActions(op, q, false, "connection-reuse:"+op, actions...)
 	if errors.Is(err, ErrDenied) && q.Cursor == "" {

@@ -26,6 +26,8 @@ type panelOperations struct {
 	ConnectionStatus                                   *controller.CreationOwnerStatus
 	ConnectionOwner                                    string
 	ConnectionDraft                                    *panelConnectionDraft
+	CorrectionChoices                                  []panelConnectionChoice
+	CorrectionIncomplete                               bool
 	ConnectionEvidenceFailure, ConnectionStatusFailure *humanCatalogFailure
 
 	NodeMetadata                                *nodeMetadataDraft
@@ -72,6 +74,7 @@ type panelOperations struct {
 	Form                                        map[string]string
 	Prepared                                    *protocol.Command
 	PreparedJSON, Signature, ResourceJSON       string
+	ReviewRevision                              string
 }
 
 func (p *panel) operationalRoutes() {
@@ -131,6 +134,8 @@ func (p *panel) operationalRoutes() {
 		{"POST /operations/preview", p.operationalPreview},
 		{"POST /operations/submit", p.operationalSubmit},
 		{"POST /operations/{id}/lifecycle-preview", p.operationalLifecyclePreview},
+		{"POST /operations/repair-preview", p.operationalRepairPreview},
+		{"POST /operations/{id}/tuning-preview", p.operationalTuningPreview},
 		{"GET /operations/{id}", p.operationalJob},
 	} {
 		p.mux.HandleFunc(route.pattern, p.withOwner(route.handler))
@@ -493,6 +498,18 @@ func (p *panel) operationalRevoke(w http.ResponseWriter, r *http.Request, s pane
 	p.flash(r, "node", "node_revoked", node)
 	p.redirect(w, r, "/nodes/"+url.PathEscape(node))
 }
+func readInspectSelection(form url.Values) (controller.InspectSelection, error) {
+	fence, err := strconv.ParseInt(form.Get("fence"), 10, 64)
+	sel := controller.InspectSelection{ID: form.Get("id"), Node: form.Get("node"), Resource: form.Get("resource"), Source: form.Get("source"), OperationID: form.Get("operation"), Fence: fence, Epoch: form.Get("epoch"), WriterGeneration: form.Get("writer_generation"), Lifecycle: form.Get("lifecycle") == "yes"}
+	if err == nil && (sel.Epoch == "" || !form.Has("writer_generation")) {
+		err = diagnostic.Known("operations.inspect.writer", "validation", errors.New("reload the selected resource and writer"))
+	}
+	if err != nil && diagnostic.Describe(err).Class != "validation" {
+		err = diagnostic.WithDetail("operations.inspect.fence", "validation", "invalid authority fence", err)
+	}
+	return sel, err
+}
+
 func (p *panel) operationalInspect(w http.ResponseWriter, r *http.Request, s panelSession) {
 	if !panelForm(w, r, s) {
 		return
@@ -501,16 +518,9 @@ func (p *panel) operationalInspect(w http.ResponseWriter, r *http.Request, s pan
 	if !ok {
 		return
 	}
-	fence, err := strconv.ParseInt(r.PostForm.Get("fence"), 10, 64)
-	sel := controller.InspectSelection{ID: r.PostForm.Get("id"), Node: r.PostForm.Get("node"), Resource: r.PostForm.Get("resource"), Source: r.PostForm.Get("source"), OperationID: r.PostForm.Get("operation"), Fence: fence, Epoch: r.PostForm.Get("epoch"), WriterGeneration: r.PostForm.Get("writer_generation"), Lifecycle: r.PostForm.Get("lifecycle") == "yes"}
+	sel, err := readInspectSelection(r.PostForm)
 	v.Ops.InspectSelection = &sel
-	v.Ops.InspectRetry = err == nil && sel.Epoch != "" && r.PostForm.Has("writer_generation")
-	if err == nil && !v.Ops.InspectRetry {
-		err = diagnostic.Known("operations.inspect.writer", "validation", errors.New("reload the selected resource and writer"))
-	}
-	if err != nil && diagnostic.Describe(err).Class != "validation" {
-		err = diagnostic.WithDetail("operations.inspect.fence", "validation", "invalid authority fence", err)
-	}
+	v.Ops.InspectRetry = err == nil
 	v.Ops.Query = controller.BrowseQuery{Node: sel.Node, Search: sel.Resource, Limit: 25}
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
@@ -844,6 +854,7 @@ func (p *panel) takeFlash(r *http.Request, v *panelPage) {
 	}
 	if (v.Page == "job" && (v.Ops == nil || v.Ops.Job == nil || v.Ops.Job.Command.ID != s.NoticeID)) ||
 		(v.Page == "node" && (v.Ops == nil || v.Ops.Node == nil || v.Ops.Node.Node != s.NoticeID)) ||
+		(v.Page == "human_job" && (v.HumanView == nil || v.HumanView.Job == nil || v.HumanView.Job.Command.ID != s.NoticeID)) ||
 		(v.Page == "human_node" && (v.HumanView == nil || v.HumanView.Node == nil || v.HumanView.Node.Node != s.NoticeID)) ||
 		(v.Page == "service_edit" && (v.Ops == nil || v.Ops.Service == nil || v.Ops.Service.Record.ID != s.NoticeID)) {
 		return
@@ -851,4 +862,58 @@ func (p *panel) takeFlash(r *http.Request, v *panelPage) {
 	v.Notice, v.NoticeID = panelText(v.Lang, s.NoticeKey), s.NoticeID
 	s.NoticePage, s.NoticeKey, s.NoticeID = "", "", ""
 	p.sessions[h] = s
+}
+
+func (p *panel) operationalRepairPreview(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v, ok := p.livePage(w, r, s, "operation_new")
+	if !ok {
+		return
+	}
+	sel, err := readInspectSelection(r.PostForm)
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	var command protocol.Command
+	if err == nil {
+		command, err = p.backup.store.SelectedRepairCommand(ctx, sel, r.PostForm.Get("repair_revision"))
+	}
+	if err == nil {
+		command, err = p.backup.store.PreviewOperation(ctx, command, "panel-owner:"+p.cfg.Owner)
+	}
+	if err != nil {
+		p.fail(w, r, v, "repair.preview", err)
+		return
+	}
+	raw, _ := json.Marshal(command)
+	setPrepared(v.Ops, command, string(raw), operationSignature(s.ViewKey, string(raw)))
+	p.render(w, r, v, http.StatusOK)
+}
+
+func (p *panel) operationalTuningPreview(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v, ok := p.livePage(w, r, s, "operation_new")
+	if !ok {
+		return
+	}
+	request, err := readNativeTuning(r.PostForm)
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	var command protocol.Command
+	if err == nil {
+		command, err = p.backup.store.SelectedSTLTuningCommand(ctx, r.PathValue("id"), r.PostForm.Get("id"), request)
+	}
+	if err == nil {
+		command, err = p.backup.store.PreviewOperation(ctx, command, "panel-owner:"+p.cfg.Owner)
+	}
+	if err != nil {
+		p.fail(w, r, v, "tuning.preview", err)
+		return
+	}
+	raw, _ := json.Marshal(command)
+	setPrepared(v.Ops, command, string(raw), operationSignature(s.ViewKey, string(raw)))
+	p.render(w, r, v, http.StatusOK)
 }

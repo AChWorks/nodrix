@@ -115,6 +115,16 @@ func (p accessPrincipal) command(op string, c protocol.Command, byAction bool) e
 	if err := p.resource(op, c.Node, action, c.Resource); err != nil {
 		return err
 	}
+	// A native tuning request can explicitly affect other selected STL
+	// members. These are participants in the existing command authority,
+	// not an implied grant from the primary resource.
+	if byAction && c.STLTuning != nil {
+		for _, instance := range c.STLTuning.ExpectedDependents {
+			if err := p.require(op, c.Node, "stl:"+instance, action); err != nil {
+				return err
+			}
+		}
+	}
 	if byAction && c.CertificateRecovery != nil {
 		if err := p.resource(op, c.Node, protocol.CertificateApplyAction, c.Resource); err != nil {
 			return err

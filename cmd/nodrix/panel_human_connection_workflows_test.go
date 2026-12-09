@@ -225,12 +225,46 @@ func testHumanConnectionWorkflows(t *testing.T, ctx context.Context, store *cont
 	detail := p.get(base+"/workflow/"+review.Plan.WorkflowID+"?lang=en", 200)
 	requirePanelText(t, detail, `action="/human/connections/correction"`)
 	correction := url.Values{"workflow_id": {review.Plan.WorkflowID}, "plan_revision": {"1"}, "stage_revision": {"2"}, "retry": {bad.ID}}
+	requirePanelText(t, detail, "Advanced dependency correction")
+	requirePanelText(t, detail, `name="dependency_after"`)
+	stage := retained.Plan.Stages[1]
+	if len(stage.Dependencies) == 0 {
+		t.Fatal("missing retained dependency fixture")
+	}
+	before := stage.Dependencies[0]
+	// Refresh the same exact native resource using a synthetic verified
+	// receipt. A correction must select the new retained identity explicitly.
+	original, err := store.Job(ctx, before.OperationID)
+	must(err)
+	refreshID := "human-connection-refresh-dependency"
+	must(store.Enqueue(ctx, protocol.Command{ID: refreshID, Node: before.Node, Action: "ensure", Resource: original.Command.Resource}, "fixture-owner"))
+	inv, err := store.Inventory(ctx, before.Node)
+	must(err)
+	refreshed, err := store.Poll(ctx, before.Node, protocol.PollRequest{Version: protocol.Version, Node: before.Node, Epoch: epoch, WriterGeneration: inv.WriterGeneration, ConfiguredAdapters: []string{"stl", "backhaul"}, ResourceFeatures: protocol.ResourceFeatures()})
+	must(err)
+	if len(refreshed.Commands) != 1 || refreshed.Commands[0].ID != refreshID {
+		t.Fatal("missing synthetic dependency refresh")
+	}
+	refreshReceipt := protocol.NewReceipt(refreshed.Commands[0], "verified", "synthetic refreshed dependency")
+	refreshReceipt.Observed = "present"
+	must(store.AcceptReceipt(ctx, before.Node, refreshReceipt))
+	after := before
+	after.OperationID, after.Fence = refreshID, refreshed.Commands[0].Fence
+	after.Epoch, after.WriterGeneration = refreshed.Commands[0].Epoch, refreshed.Commands[0].WriterGeneration
+	detail = p.get(base+"/workflow/"+review.Plan.WorkflowID+"?lang=en", 200)
+	requirePanelText(t, detail, refreshID)
+	correction.Set("dependency_stage", stage.ID)
+	correction.Set("dependency_before", selectionJSON(before))
+	correction.Set("dependency_after", selectionJSON(after))
 	other.post(base+"/correction", correction, 403)
 	raw, _ = p.post(base+"/correction?lang=en", correction, 200)
 	var retry controller.CreationOwnerReview
 	must(json.Unmarshal([]byte(opsValue(t, raw, "prepared")), &retry))
 	if len(retry.Plan.Stages) != 1 || len(retry.Plan.Stages[0].Commands) != 2 {
 		t.Fatal("unexpected retry plan")
+	}
+	if retry.Plan.Stages[0].Dependencies[0] != after {
+		t.Fatal("explicit dependency replacement was not retained", retry.Plan.Stages[0].Dependencies)
 	}
 	var retryID string
 	for _, c := range retry.Plan.Stages[0].Commands {
@@ -263,6 +297,7 @@ func testHumanConnectionWorkflows(t *testing.T, ctx context.Context, store *cont
 		}
 	}
 	t.Log("HUMAN_CONNECTION_SELECTIVE_CORRECTION_PASS")
+	t.Log("HUMAN_CONNECTION_EXACT_DEPENDENCY_CORRECTION_PASS")
 
 	// Independent logical save without list/detail or native creation
 	// permission. Both pair participants are checked by the existing store.

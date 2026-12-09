@@ -42,7 +42,7 @@
 <button class="primary">{{t .Lang "login"}}</button>
 </form>
 </section>
-{{else if .HumanView}}{{if or (eq .Page "monitoring") (eq .Page "diagnosis")}}{{template "operational" .}}{{else if or (eq .Page "connections") (eq .Page "connection_new") (eq .Page "connection_detail")}}{{template "connections" .}}{{else if eq .Page "services"}}{{template "service_list" .}}{{else if eq .Page "service_edit"}}{{template "service_edit" .}}{{else}}{{template "human_access" .}}{{end}}
+{{else if .HumanView}}{{if or (eq .Page "monitoring") (eq .Page "diagnosis") (eq .Page "operation_new")}}{{template "operational" .}}{{else if or (eq .Page "connections") (eq .Page "connection_new") (eq .Page "connection_detail")}}{{template "connections" .}}{{else if eq .Page "services"}}{{template "service_list" .}}{{else if eq .Page "service_edit"}}{{template "service_edit" .}}{{else}}{{template "human_access" .}}{{end}}
 {{else if .Onboarding}}{{template "node_onboarding" .}}
 {{else if .Ops}}{{template "operational" .}}
 {{else if .Access}}{{template "access_management" .}}
