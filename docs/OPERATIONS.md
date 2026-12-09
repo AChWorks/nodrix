@@ -2915,7 +2915,20 @@ its returned review. After a recorded writer replacement, use the same
 correction operation (and current credentials for a delegated client).
 Explicitly select current retained records for dependencies on already
 admitted resources; dependencies between unadmitted planned commands
-are prepared with their exact earlier command in the new review.
+are prepared with their exact earlier command in the new review. For a
+settled protected-pairing creator, the correction preview can preserve the
+exact previously selected dependency after verifying the current resource,
+selected journal's pairing-receipt evidence and accepted writer ancestry.
+The same review selects an already received original receipt unchanged or
+a fresh recipient-bound delivery of the existing original. Confirming an
+incomplete delivery retains the review before admitting new native Jobs;
+status shows `waiting_handoff` and the ordinary scheduler continues after
+durable receipt and current-authority verification. The original stays
+node-local, and no successful creator is re-executed. Both participants
+must have completed the selected handover. Missing/conflicting current
+resource evidence, including an older Controller backup that predates the
+creator receipt, remains subject to explicit reconciliation. Do not
+replay an uncertain creator or substitute a new original.
 A settled historical partial/rejected stage can be corrected by explicitly
 selecting rejected children. Verified siblings stay in immutable history
 and the pair view, rather than being admitted into the new writer's stage.
@@ -2949,7 +2962,8 @@ TUI has the corresponding Connectivity group and guided New connection,
 details and correction. Both human interfaces compile the same typed
 pair selection and use the existing Controller review and ordinary Jobs.
 Select two Node IDs, direct/external connectivity, explicitly reused
-resources or a new plain STL link, with an optional Backhaul or FRP transfer.
+resources or a new plain STL link or protected pairing (WireGuard, IPsec,
+WSS, QUIC or MASQUE), with an optional Backhaul or FRP transfer.
 The forms derive complementary endpoints and allow independent bind/dial
 overrides. Capability and inventory observations are advisory; actual
 native validation, authority and claims remain the Agent/Store boundary.
@@ -2987,10 +3001,13 @@ Once confirmed, eligible stages continue under durable current authority
 without a browser session. Historical association revisions remain
 read-only; logical retirement does not cascade native removal.
 
-This increment does not yet provide complete guided protected STL pairing,
-automatic material provisioning, complete engine-specific editing/replacement, all advanced failure/dependency
-correction in both interfaces, or installed end-to-end
-operator acceptance. The FRP native omission change above preserves
+The guided protected modes use the selected compatible native provider,
+including reviewed original creation, protected delivery, exact recipient
+import and supported local MASQUE certificate-generation selection. General
+engine-specific editing/replacement, remaining advanced correction and
+provider-specific material provisioning, guarded recovery of missing native
+creator results, and installed end-to-end operator acceptance remain
+outstanding. The FRP native omission change above preserves
 previously materialized snapshots without rewriting them.
 
 ### Structured local creation workflow (R1 development)
