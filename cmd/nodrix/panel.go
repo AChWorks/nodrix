@@ -146,6 +146,7 @@ func newPanelTemplate() (*template.Template, error) {
 		"connectionServiceURL":      connectionServiceURL,
 		"connectionCanRetry":        connectionCanRetry,
 		"humanConnectionCanCorrect": humanConnectionCanCorrect,
+		"humanLifecycleAvailable":   humanLifecycleAvailable,
 		"humanConnectionServiceURL": humanConnectionServiceURL,
 		"connectionRejected":        connectionRejected,
 		"stlPlainModes":             protocol.STLPlainModes,
