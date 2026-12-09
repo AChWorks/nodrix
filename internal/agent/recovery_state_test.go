@@ -589,7 +589,7 @@ func TestOfflineStateReservedDestination(t *testing.T) {
 	if err := os.Symlink(source, alias); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"local.db.telemetry.lock", "local.db.telemetry", "local.db-wal", "local.db-shm", "local.db-journal", "local.db.telemetry-wal", "local.db.telemetry-shm", "local.db.telemetry-journal"} {
+	for _, name := range []string{"local.db.handoffs", "local.db.telemetry.lock", "local.db.telemetry", "local.db-wal", "local.db-shm", "local.db-journal", "local.db.telemetry-wal", "local.db.telemetry-shm", "local.db.telemetry-journal"} {
 		t.Run("capture/"+name, func(t *testing.T) {
 			// The caller may use a different spelling of the same parent.
 			dest := alias + "/./" + name
@@ -612,7 +612,7 @@ func TestOfflineStateReservedDestination(t *testing.T) {
 	if err := os.Symlink(archive, archiveAlias); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{recovery.AgentTelemetryMember, recovery.AgentJournalMember + "-wal", recovery.AgentTelemetryMember + "-shm", recovery.AgentTelemetryMember + "-journal", recovery.AgentJournalMember + ".lock"} {
+	for _, name := range []string{recovery.AgentHandoffMember, recovery.AgentTelemetryMember, recovery.AgentJournalMember + "-wal", recovery.AgentTelemetryMember + "-shm", recovery.AgentTelemetryMember + "-journal", recovery.AgentJournalMember + ".lock"} {
 		t.Run("stage/"+name, func(t *testing.T) {
 			dest := archiveAlias + "/./" + name
 			if err := StageOfflineState(ctx, archive, dest, m); err == nil {

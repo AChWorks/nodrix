@@ -104,6 +104,9 @@ func (s *Store) PrepareRoutePlan(ctx context.Context, p RoutePlan, actor string)
 	if err = s.prepareRoutePlanTx(ctx, tx, p, actor); err != nil {
 		return err
 	}
+	if err = s.checkHumanRequest(ctx, tx); err != nil {
+		return err
+	}
 	return tx.Commit(ctx)
 }
 func (s *Store) prepareRoutePlanTx(ctx context.Context, tx pgx.Tx, p RoutePlan, actor string) error {
@@ -277,6 +280,9 @@ func (s *Store) SubmitRoutePlan(ctx context.Context, in RoutePlanSubmission, act
 	if err = s.submitRoutePlanTx(ctx, tx, in, actor, ""); err != nil {
 		return err
 	}
+	if err = s.checkHumanRequest(ctx, tx); err != nil {
+		return err
+	}
 	return tx.Commit(ctx)
 }
 func (s *Store) submitRoutePlanTx(ctx context.Context, tx pgx.Tx, in RoutePlanSubmission, actor, recoverySHA string) error {
@@ -345,6 +351,9 @@ func (s *Store) CancelRoutePlan(ctx context.Context, id, actor string) (RoutePla
 		return v, routePlanConflict("route.plan.cancel.identity")
 	}
 	if len(v.Effects) > 0 && v.EffectResolution == "resolved" {
+		if err = s.checkHumanRequest(ctx, tx); err != nil {
+			return v, err
+		}
 		return v, tx.Commit(ctx)
 	}
 	// Lock existing active writer identity, not the remote node: an unavailable
@@ -359,6 +368,9 @@ func (s *Store) CancelRoutePlan(ctx context.Context, id, actor string) (RoutePla
 	}
 	_, err = tx.Exec(ctx, `UPDATE jobs SET cancel_requested=true WHERE command->'route_transition'->>'plan_id'=$1 AND coalesce(command->>'writer_generation','')=$2 AND (command->>'action'='route_prepare' OR (command->>'action'='route_switch' AND state IN ('queued','dispatched')))`, id, s.writerGeneration)
 	if err != nil {
+		return v, err
+	}
+	if err = s.checkHumanRequest(ctx, tx); err != nil {
 		return v, err
 	}
 	if err = tx.Commit(ctx); err != nil {

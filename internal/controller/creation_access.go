@@ -17,18 +17,41 @@ func validDelegatedCreationIdentity(actor string, generation int64) bool {
 
 // An independent delegated principal can revise only its own reviewed
 // workflow, not adopt a local, human or another client's prior effects.
-func ownsDelegatedCreation(plans []retainedCreationPlan, history CreationWorkflowView, actor string) bool {
+func scopedCreationOrigin(origin string) bool {
+	return origin == creationDelegatedOrigin || origin == creationHumanAccountOrigin
+}
+func (p accessPrincipal) creationOrigin() string {
+	if p.human != nil {
+		return creationHumanAccountOrigin
+	}
+	return creationDelegatedOrigin
+}
+func ownsScopedCreation(plans []retainedCreationPlan, history CreationWorkflowView, actor, origin string) bool {
 	if len(plans) == 0 {
 		return history.Revision == 0
 	}
 	p := plans[len(plans)-1]
-	return p.Origin == creationDelegatedOrigin && p.Actor == actor
+	return p.Origin == origin && p.Actor == actor
 }
 
 // A reviewed plan retains the principal's authority lifetime, not the
 // bearer, grant snapshot or credential revision. Read the one existing
 // client record; current grants govern each not-yet-admitted stage.
 func (s *Store) delegatedCreationPrincipal(ctx context.Context, q rowReader, plan CreationPlanRecord, lock bool, caller *accessPrincipal) (accessPrincipal, error) {
+	if plan.Origin == creationHumanAccountOrigin {
+		if plan.HumanAuthority == nil || plan.Actor != "human:"+plan.HumanAuthority.Account || plan.AuthorityGeneration != plan.HumanAuthority.AccountGeneration {
+			return accessPrincipal{}, accessDenied()
+		}
+		p, e := s.humanBoundPrincipal(ctx, q, *plan.HumanAuthority, lock)
+		if e != nil {
+			return accessPrincipal{}, e
+		}
+		if caller != nil && (caller.human == nil || *caller.human != *p.human || caller.credentialDigest != p.credentialDigest || caller.passwordGeneration != p.passwordGeneration) {
+			return accessPrincipal{}, accessDenied()
+		}
+		return p, nil
+	}
+
 	if !validDelegatedCreationIdentity(plan.Actor, plan.AuthorityGeneration) || plan.Origin != creationDelegatedOrigin {
 		return accessPrincipal{}, accessDenied()
 	}
@@ -36,7 +59,7 @@ func (s *Store) delegatedCreationPrincipal(ctx context.Context, q rowReader, pla
 	// Serialize the admission with grant edits/revocation/rotation, using
 	// the same lock ordering as accessTransaction (writer then client).
 	// No outside IO or bearer token is involved in worker admission.
-	query := "SELECT " + accessColumns + " FROM api_clients WHERE id=$2"
+	query := "SELECT " + accessColumns + " FROM api_clients WHERE id=$2 AND human_account_id IS NULL"
 	if lock {
 		var active bool
 		if err := q.QueryRow(ctx, "SELECT writer_generation=$1 FROM controller_identity WHERE singleton FOR SHARE", s.writerGeneration).Scan(&active); err != nil {
@@ -171,7 +194,7 @@ func (s *Store) previewDelegatedCreation(ctx context.Context, p accessPrincipal,
 	if err != nil {
 		return CreationOwnerReview{}, p.recordError(operation, err)
 	}
-	return s.previewHumanCreationFrom(ctx, tx, draft, p.actor(), creationDelegatedOrigin, p.AuthorityGeneration, plans, history)
+	return s.previewHumanCreationFrom(ctx, tx, draft, p.actor(), p.creationOrigin(), p.AuthorityGeneration, p.human, plans, history)
 }
 
 func (s *Store) previewDelegatedCorrection(ctx context.Context, p accessPrincipal, d CreationCorrectionDraft) (CreationOwnerReview, error) {
@@ -189,7 +212,7 @@ func (s *Store) previewDelegatedCorrection(ctx context.Context, p accessPrincipa
 	if err != nil {
 		return CreationOwnerReview{}, p.recordError(op, err)
 	}
-	if v.Plan.Actor != p.actor() || v.Plan.Origin != creationDelegatedOrigin {
+	if v.Plan.Actor != p.actor() || v.Plan.Origin != p.creationOrigin() {
 		return CreationOwnerReview{}, accessDenied()
 	}
 	var draft CreationPlanSubmission
@@ -210,14 +233,17 @@ func (s *Store) previewDelegatedCorrection(ctx context.Context, p accessPrincipa
 	if err = p.creationStages(op, draft.Stages, true); err != nil {
 		return CreationOwnerReview{}, err
 	}
-	return s.previewHumanCreationFrom(ctx, tx, draft, p.actor(), creationDelegatedOrigin, p.AuthorityGeneration, plans, history)
+	return s.previewHumanCreationFrom(ctx, tx, draft, p.actor(), p.creationOrigin(), p.AuthorityGeneration, p.human, plans, history)
 }
 
 func (s *Store) confirmDelegatedCreation(ctx context.Context, p accessPrincipal, v CreationOwnerReview) (CreationPlanRecord, error) {
 	plan := v.Plan
-	if plan.Origin != creationDelegatedOrigin || plan.Actor != p.actor() || plan.AuthorityGeneration != p.AuthorityGeneration ||
+	if plan.Origin != p.creationOrigin() || plan.Actor != p.actor() || plan.AuthorityGeneration != p.AuthorityGeneration ||
 		plan.Epoch != s.epoch || plan.WriterGeneration != s.writerGeneration {
 		return CreationPlanRecord{}, creationConflict("review_identity")
+	}
+	if (plan.HumanAuthority == nil) != (p.human == nil) || p.human != nil && *plan.HumanAuthority != *p.human {
+		return CreationPlanRecord{}, creationConflict("review_connection")
 	}
 	if plan.Revision == 1 {
 		if err := p.creationPairScope("creation_confirm", plan.Pair); err != nil {

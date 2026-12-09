@@ -109,49 +109,68 @@ func setProbePolicy(f map[string]string, p controller.DiscoveryPolicy) {
 
 var doctorIdentityFields = []string{"node", "resource", "source", "operation", "fence", "epoch", "writer_generation"}
 
-func (p *panel) operationalDoctor(w http.ResponseWriter, r *http.Request, s panelSession) {
-	v, ok := p.livePage(w, r, s, "diagnosis")
-	if !ok {
-		return
-	}
-	fields := append(append(append([]string{}, doctorIdentityFields...), probePolicyFields...), "diagnosis_operation_id")
-	values, err := probePageQuery(r, v.Ops, fields, nil)
+func doctorQueryFields() []string {
+	return append(append(append([]string{}, doctorIdentityFields...), probePolicyFields...), "diagnosis_operation_id")
+}
+func doctorQuery(r *http.Request, ops *panelOperations) (controller.DoctorQuery, error) {
+	fields := doctorQueryFields()
+	values, err := probePageQuery(r, ops, fields, nil)
 	if err != nil {
-		p.fail(w, r, v, "doctor.query", err)
-		return
+		return controller.DoctorQuery{}, err
 	}
 	for _, k := range doctorIdentityFields {
 		if a := values[k]; len(a) != 1 || (a[0] == "" && k != "writer_generation") {
-			p.fail(w, r, v, "doctor.query", controller.ErrBrowseQuery)
-			return
+			return controller.DoctorQuery{}, controller.ErrBrowseQuery
 		}
 		values.Del(k)
 	}
-	f := v.Ops.Form
+	f := ops.Form
 	fence, err := strconv.ParseInt(f["fence"], 10, 64)
 	if err != nil || fence < 0 {
-		p.fail(w, r, v, "doctor.query", controller.ErrBrowseQuery)
-		return
+		return controller.DoctorQuery{}, controller.ErrBrowseQuery
 	}
 	cursor := values.Get("probe_cursor")
 	if a, exists := values["probe_cursor"]; exists && (len(a) != 1 || cursor == "") {
-		p.fail(w, r, v, "doctor.query", controller.ErrBrowseQuery)
-		return
+		return controller.DoctorQuery{}, controller.ErrBrowseQuery
 	}
 	values.Del("probe_cursor")
 	if a, exists := values["diagnosis_operation_id"]; exists && len(a) != 1 {
-		p.fail(w, r, v, "doctor.query", controller.ErrBrowseQuery)
-		return
+		return controller.DoctorQuery{}, controller.ErrBrowseQuery
 	}
 	diagnosisID := values.Get("diagnosis_operation_id")
 	values.Del("diagnosis_operation_id")
 	policy, err := controller.ParseDiscoveryPolicy(values.Encode())
 	if err != nil {
-		p.fail(w, r, v, "doctor.query", controller.ErrBrowseQuery)
-		return
+		return controller.DoctorQuery{}, controller.ErrBrowseQuery
 	}
 	setProbePolicy(f, policy)
 	q := controller.DoctorQuery{Selection: controller.InspectSelection{Node: f["node"], Resource: f["resource"], Source: f["source"], OperationID: f["operation"], Fence: fence, Epoch: f["epoch"], WriterGeneration: f["writer_generation"]}, Policy: &policy, ProbeCursor: cursor, ProbeLimit: 25, DiagnosisOperationID: diagnosisID}
+	return q, nil
+}
+
+func setDoctorReport(ops *panelOperations, report controller.DoctorReport) {
+	ops.Doctor = &report
+	ops.ReadComplete = true
+	if report.Probes.NextCursor != "" {
+		next := url.Values{}
+		for _, k := range doctorQueryFields() {
+			next.Set(k, ops.Form[k])
+		}
+		next.Set("probe_cursor", report.Probes.NextCursor)
+		ops.Next = "?" + next.Encode()
+	}
+}
+
+func (p *panel) operationalDoctor(w http.ResponseWriter, r *http.Request, s panelSession) {
+	v, ok := p.livePage(w, r, s, "diagnosis")
+	if !ok {
+		return
+	}
+	q, err := doctorQuery(r, v.Ops)
+	if err != nil {
+		p.fail(w, r, v, "doctor.query", err)
+		return
+	}
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
 	report, err := p.backup.store.ReadDoctor(ctx, q)
@@ -159,15 +178,6 @@ func (p *panel) operationalDoctor(w http.ResponseWriter, r *http.Request, s pane
 		p.fail(w, r, v, "doctor.read", err)
 		return
 	}
-	v.Ops.Doctor = &report
-	v.Ops.ReadComplete = true
-	if report.Probes.NextCursor != "" {
-		next := url.Values{}
-		for _, k := range fields {
-			next.Set(k, f[k])
-		}
-		next.Set("probe_cursor", report.Probes.NextCursor)
-		v.Ops.Next = "?" + next.Encode()
-	}
+	setDoctorReport(v.Ops, report)
 	p.render(w, r, v, 200)
 }

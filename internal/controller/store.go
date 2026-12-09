@@ -14,6 +14,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -41,6 +42,7 @@ type Store struct {
 	stlPlainSchema               atomic.Bool
 	stlTuningSchema              atomic.Bool
 	stlProtectedSchema           atomic.Bool
+	humanAccessSchema            atomic.Bool
 }
 
 func Open(ctx context.Context, dsn, epoch string) (*Store, error) {
@@ -90,7 +92,7 @@ func OpenWithWriterKey(ctx context.Context, dsn, epoch, key string) (*Store, err
 // SupportsControllerSchema is the runtime and writer preparation capability,
 // not an archive-format or native data-only restore restriction.
 func SupportsControllerSchema(version int) bool {
-	return version >= 1 && version <= 14
+	return version >= 1 && version <= 16
 }
 
 func (s *Store) Close() {
@@ -171,6 +173,7 @@ func (s *Store) migrate(ctx context.Context, key string) error {
 	s.stlPlainSchema.Store(version >= 9)
 	s.stlTuningSchema.Store(version >= 11)
 	s.stlProtectedSchema.Store(version >= 13)
+	s.humanAccessSchema.Store(version >= 15)
 	return nil
 }
 func registrationIdentity(r protocol.NodeRegistration) (time.Time, error) {
@@ -192,7 +195,29 @@ func registrationExpiry(r protocol.NodeRegistration) (time.Time, error) {
 	return expiry, nil
 }
 
+type accessSQLWriter interface {
+	rowReader
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}
+
 func (s *Store) Register(ctx context.Context, r protocol.NodeRegistration) error {
+	if !hasHumanRequest(ctx) {
+		return s.registerFrom(ctx, s.db, r)
+	}
+	tx, e := s.db.Begin(ctx)
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback(ctx)
+	if e = s.registerFrom(ctx, tx, r); e != nil {
+		return e
+	}
+	if e = s.checkHumanRequest(ctx, tx); e != nil {
+		return e
+	}
+	return diagnostic.Wrap("register.commit", tx.Commit(ctx))
+}
+func (s *Store) registerFrom(ctx context.Context, q accessSQLWriter, r protocol.NodeRegistration) error {
 	expiry, e := registrationExpiry(r)
 	if e != nil {
 		return e
@@ -200,7 +225,7 @@ func (s *Store) Register(ctx context.Context, r protocol.NodeRegistration) error
 	// Never update an existing registration. A lost response can be
 	// reconciled by the exact same admission, including after enrollment,
 	// without renewing the credential, changing contact or reviving a node.
-	tag, e := s.db.Exec(ctx, `INSERT INTO nodes(id,certificate,join_digest,join_expires,writer_generation)
+	tag, e := q.Exec(ctx, `INSERT INTO nodes(id,certificate,join_digest,join_expires,writer_generation)
  SELECT $1,$2,$3,$4,$5 FROM controller_identity WHERE singleton AND writer_generation=$5
  ON CONFLICT DO NOTHING`, r.Node, r.CertificateSHA256, r.JoinSHA256, expiry, s.writerGeneration)
 	if e != nil {
@@ -213,7 +238,7 @@ func (s *Store) Register(ctx context.Context, r protocol.NodeRegistration) error
 	// have committed after the first statement's snapshot was acquired.
 	// Both the active writer and the complete immutable request must match.
 	var active, exact bool
-	e = s.db.QueryRow(ctx, `SELECT
+	e = q.QueryRow(ctx, `SELECT
  EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$5),
  EXISTS(SELECT 1 FROM nodes WHERE id=$1 AND certificate=$2 AND join_digest=$3 AND join_expires=$4
  AND writer_generation=$5 AND NOT revoked)`, r.Node, r.CertificateSHA256, r.JoinSHA256, expiry, s.writerGeneration).Scan(&active, &exact)
@@ -267,6 +292,9 @@ func (s *Store) Revoke(ctx context.Context, node string) error {
 	}
 	if _, err = tx.Exec(ctx, "UPDATE nodes SET revoked=true WHERE id=$1", node); err != nil {
 		return diagnostic.Wrap("revoke.update_node", err)
+	}
+	if err = s.checkHumanRequest(ctx, tx); err != nil {
+		return err
 	}
 	return diagnostic.Wrap("revoke.commit", tx.Commit(ctx))
 }
@@ -363,6 +391,9 @@ func (s *Store) enqueueCommands(ctx context.Context, commands []protocol.Command
 	}
 	defer tx.Rollback(ctx)
 	if err = s.enqueueCommandsTx(ctx, tx, commands, dependencies); err != nil {
+		return err
+	}
+	if err = s.checkHumanRequest(ctx, tx); err != nil {
 		return err
 	}
 	err = tx.Commit(ctx)

@@ -40,6 +40,22 @@ func catalogRevision(s string) (int64, error) {
 	return v, nil
 }
 
+func readNodeMetadataForm(form url.Values) (*nodeMetadataDraft, error) {
+	d := &nodeMetadataDraft{Writer: form.Get("writer_generation"), Revision: form.Get("expected_revision"), Groups: form["group_id"]}
+	keys, values := form["label_key"], form["label_value"]
+	for i, k := range keys {
+		value := ""
+		if i < len(values) {
+			value = values[i]
+		}
+		d.Labels = append(d.Labels, metadataLabelRow{k, value})
+	}
+	if len(keys) != len(values) {
+		return d, panelError("node_metadata.form", "Incomplete label rows.")
+	}
+	return d, nil
+}
+
 func parseNodeMetadataDraft(d *nodeMetadataDraft, node string) (controller.NodeMetadataChange, error) {
 	revision, e := catalogRevision(d.Revision)
 	v := controller.NodeMetadataChange{CatalogEdit: controller.CatalogEdit{WriterGeneration: d.Writer, ExpectedRevision: revision}, Node: node, Labels: map[string]string{}, Groups: []string{}}
@@ -82,18 +98,10 @@ func (p *panel) operationalNodeMetadata(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	v.Ops.Node = &n
-	d := &nodeMetadataDraft{Writer: r.PostForm.Get("writer_generation"), Revision: r.PostForm.Get("expected_revision"), Groups: r.PostForm["group_id"]}
-	keys, values := r.PostForm["label_key"], r.PostForm["label_value"]
-	for i, k := range keys {
-		value := ""
-		if i < len(values) {
-			value = values[i]
-		}
-		d.Labels = append(d.Labels, metadataLabelRow{k, value})
-	}
+	d, e := readNodeMetadataForm(r.PostForm)
 	v.Ops.NodeMetadata = d
-	if len(keys) != len(values) {
-		p.fail(w, r, v, "node.metadata", panelError("node_metadata.form", "Incomplete label rows."))
+	if e != nil {
+		p.fail(w, r, v, "node.metadata", e)
 		return
 	}
 	change, e := parseNodeMetadataDraft(d, n.Node)
@@ -145,11 +153,20 @@ func retainedServiceDraft(v controller.ServiceView) *serviceDraft {
 // Contextual attachment selection carries only the displayed record identity.
 // SaveService re-reads the exact record/fence and derives its own scope.
 func serviceAttachURL(row controller.ResourceInventory, snapshot *controller.ResourceSnapshot, source, epoch, writer string) string {
+	return serviceAttachLink(false, row, snapshot, source, epoch, writer)
+}
+func serviceAttachLink(human bool, row controller.ResourceInventory, snapshot *controller.ResourceSnapshot, source, epoch, writer string) string {
 	if snapshot == nil {
 		return ""
 	}
+	return serviceBase(human) + "?" + url.Values{"attach": {serviceAttachmentJSON(row, snapshot, source, epoch, writer)}}.Encode()
+}
+func serviceAttachmentJSON(row controller.ResourceInventory, snapshot *controller.ResourceSnapshot, source, epoch, writer string) string {
 	raw, _ := json.Marshal(controller.InspectSelection{Node: row.Node, Resource: row.Resource, Source: source, OperationID: snapshot.OperationID, Fence: row.Fence, Epoch: epoch, WriterGeneration: writer})
-	return "/connectivity/services?" + url.Values{"attach": {string(raw)}}.Encode()
+	return string(raw)
+}
+func serviceAttachNewLink(row controller.ResourceInventory, snapshot *controller.ResourceSnapshot, source, epoch, writer string) string {
+	return serviceEditLink(true, "", serviceAttachmentJSON(row, snapshot, source, epoch, writer))
 }
 func parseServiceAttach(raw string) (*controller.InspectSelection, error) {
 	if raw == "" {
@@ -161,7 +178,14 @@ func parseServiceAttach(raw string) (*controller.InspectSelection, error) {
 	}
 	return &s, nil
 }
-func serviceEditURL(id, attach string) string {
+func serviceBase(human bool) string {
+	if human {
+		return "/human/services"
+	}
+	return "/connectivity/services"
+}
+func serviceEditURL(id, attach string) string { return serviceEditLink(false, id, attach) }
+func serviceEditLink(human bool, id, attach string) string {
 	q := url.Values{}
 	if id != "" {
 		q.Set("id", id)
@@ -169,7 +193,7 @@ func serviceEditURL(id, attach string) string {
 	if attach != "" {
 		q.Set("attach", attach)
 	}
-	return "/connectivity/services/edit?" + q.Encode()
+	return serviceBase(human) + "/edit?" + q.Encode()
 }
 func selectionJSON(s controller.InspectSelection) string { b, _ := json.Marshal(s); return string(b) }
 func appendServiceAttachment(d *serviceDraft, s *controller.InspectSelection) {

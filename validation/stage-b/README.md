@@ -106,7 +106,27 @@ The default suite exercises typed envelopes and journal/fence/claims/uncertain-e
   real delegated TLS listener, reviews and confirms a second pair via
   HTTPS, rotates its credential before restart and verifies durable
   continuation via actual mTLS agents/SQLite/PG without a connected
-  delegated caller. The same executable lists the unified catalog and
+  delegated caller. For the affected product recovery case, also set
+  `NODRIX_TEST_CREATION_PROCESS_RESTORE_DSN` to a separate empty private
+  database named `nodrix_stage_b_test_creation_process_restore` on the same
+  selected Unix-socket cluster. The test uses the actual compact ZIP
+  backup and staged restore into a replacement Controller process
+  retaining the same writer/trust. It verifies exact previously admitted
+  receipts and grants, non-default delegated authority generation,
+  rejection of revoked/rotated credentials, continuation and an unchanged
+  source frontier (`DELEGATED_CREATION_PRODUCT_RESTORE_PASS`).
+  For a distinct writer, run the same test with a fresh source/restore
+  database pair and `NODRIX_TEST_CREATION_PROCESS_NEW_WRITER=1`.
+  It uses the recorded database restore, fresh TLS writer and verified
+  offline Agent handover, rejects retired credentials and review, then
+  completes the two remaining delegated stages after explicit re-review.
+  It also corrects a settled historical partial owner stage by retrying
+  only the rejected sibling, retains both original receipts and pair
+  membership, and leaves an unresolved retired Job unchanged
+  (`DELEGATED_CREATION_NEW_WRITER_PASS`,
+  `OWNER_CREATION_NEW_WRITER_PARTIAL_PASS`). Both modes use synthetic
+  native effects, not installed tunnel qualification.
+  The same executable lists the unified catalog and
   saves/reads an explicit existing-member
   group without a native effect. Agents use actual synchronization and private SQLite journals with synthetic
   address adapters (no host networking mutation or installed tunnel claim).
@@ -1868,3 +1888,107 @@ fixture exercises owner-local path dependency/prepare/submit against
 real PostgreSQL and Unix peer authorization, wrong actor rejection,
 preview without admission and exact replay. Native packet effects and
 installed terminal rendering are not established by these tests.
+
+### Local protected handoff recovery
+Run `go test -race -v -count=1 -run '^TestProtectedHandoffOfflineRecovery$' ./internal/agent`.
+This uses real SQLite offline capture/staging, private file publication and
+HPKE with a synthetic native preview. It checks the unchanged receiving
+key, original and receipt, pending envelope after recovery, preserved sender
+selection without copying the external source file, partial local state,
+exact layout/digest checks and the separate SQLite-only writer artifact.
+Legacy format 1, native binding and reserved destination tests remain valid.
+It does not prove installed native pairing or full automatic creation.
+
+
+### Human accounts and linked authority
+
+Use an authorized disposable PostgreSQL instance with an ordinary dedicated
+non-superuser database owner and Unix socket (no existing/live database).
+Create an empty `nodrix_stage_b_test_human_access` database, set
+`NODRIX_TEST_HUMAN_ACCESS_DSN` to that private connection, and run:
+
+```sh
+go test -race -v -count=1 -run '^TestNativeHumanAccess$' ./internal/controller
+```
+
+For native product ZIP restoration in the same fixture, also prepare
+independent empty `nodrix_stage_b_test_human_same` and
+`nodrix_stage_b_test_human_new` databases on that same private PostgreSQL
+instance with the same role, and set `NODRIX_TEST_HUMAN_SAME_RESTORE_DSN`
+and `NODRIX_TEST_HUMAN_NEW_RESTORE_DSN` respectively. The test requires
+both when exercising restore. Observe all applicable terminal markers:
+`HUMAN_SHARED_GRANTS_CHANNELS_AND_TRANSACTION_PASS`,
+`HUMAN_LINKED_ROTATE_DISABLE_REVIEW_CONTINUATION_PASS`,
+`HUMAN_EXPIRY_ACCOUNT_DISABLE_REVIEW_PASS`,
+`HUMAN_SAME_WRITER_NATIVE_RESTORE_PASS`, and
+`HUMAN_DISTINCT_WRITER_NATIVE_RESTORE_PASS`. Run the existing
+`TestNativeDelegatedAccess` with a separate empty
+`nodrix_stage_b_test_access` database and `NODRIX_TEST_ACCESS_DSN`
+to verify standalone compatibility.
+
+For the browser account/connection lifecycle, use an independent empty
+`nodrix_stage_b_test_human_panel` database on the same type of private
+PostgreSQL fixture, set `NODRIX_TEST_HUMAN_PANEL_DSN`, and run
+`go test -count=1 -v ./cmd/nodrix -run '^TestNativeHumanPanel$'`.
+This exercises independent cookie jars against the same actual panel,
+CSRF, current grants, scoped metadata, one-time secret presentation,
+exact confirmation/retry, channel controls, linked expiration/revocation
+and disabled-account session invalidation. It is not a physical network
+test. To also qualify the populated browser interface, set
+`NODRIX_HUMAN_PANEL_BROWSER=1` for the same test, use the printed
+`HUMAN_PANEL_BROWSER_READY` loopback URL with an isolated Chromium
+session and call `validateHumanPanelBrowser(page, base)` from
+`human-panel-browser.mjs`. After successful browser verification, close
+that browser and signal the exact printed private completion marker.
+This browser fixture uses only synthetic accounts; it exercises real
+login, forms, readback, responsive EN/FA themes, mobile navigation,
+repeat-row focus and a populated linked-credential lifecycle (issue,
+rotation, expiration and revocation), plus populated scoped resource/job tables,
+search, page continuation and exact authorized/denied job detail,
+separate retained Controller intent versus returned local observations,
+synthetic receipt and missing-receipt presentation, and preservation of
+Owner-only inspection actions. The same fixture exercises the shared Owner
+catalog regression and human logical-service list/history, revisioned
+metadata save and exact retry, participant scope, contextual association,
+failed-draft locale recovery, independent save-only grants for both node
+metadata and logical services, and current grant changes. Exact successful
+save-only replies include the recorded revision, while failed existing-record
+drafts and their expected revision survive locale changes without independent
+detail access or an invented current observation.
+The native panel verifies cross-account/stale cursor and signed-view
+rejection, durable catalog readback and absence of new native Jobs.
+The optional Chromium journey also edits a synthetic logical service,
+reconciles a competing revision across two tabs, changes locale on the
+failed draft, selects a historical record and creates a logical association.
+It also submits synthetic prepared stale existing-service and metadata edits
+under save-only authority and verifies mobile EN/FA draft recovery without
+current detail readback. The same fixture exercises scoped connection lists, historical
+association detail and independent member-evidence/workflow-history grants,
+including browser navigation and live grant changes. A separate synthetic
+retained workflow adds only two fixture Jobs; no Agent or worker runs.
+For the scoped monitoring/Doctor extension, the same fixture seeds
+synthetic capacity observations, native runtime evidence and a retained
+associated probe. It verifies independent capacity, stream and exact
+history grants, partial evidence, native cursor continuation, dependency
+authorization, contextual selection and unchanged native Jobs. Set
+NODRIX_HUMAN_PANEL_BROWSER=monitoring for focused Chromium qualification;
+call validateHumanMonitoringBrowser(page, base) from
+human-monitoring-browser.mjs on the printed private listener. This mode
+checks only the affected UI and unchanged workflow/Job readback. Mode 1
+retains the full earlier catalog journey and its durable mutation checks.
+Close the isolated browser before signaling the printed marker.
+The completion marker is accepted only after the selected journey's
+durable readback, unchanged workflow revision and unchanged fixture queue. These are retained synthetic
+management records, not installed engine or data-plane qualification.
+Never use an existing/live database or production URL.
+
+This fixture uses real PostgreSQL, verified Unix peer administration,
+TLS HTTPS/MCP, the shared in-process human application adapter,
+ordinary Jobs, real SQLite journals and synthetic native effects. It
+exercises grant edits without token reissue, transaction rollback on stale
+authority, independent accounts/channels, durable cross-channel review
+and continuation, expiry/account disablement and fresh review, retained
+credential/review state, native compact ZIP restore, writer handover,
+exact retired credential revocation/retry, and historical receipt
+preservation. It is not a browser login/session or installed native
+tunnel/traffic qualification. An opt-in skip is not a pass.

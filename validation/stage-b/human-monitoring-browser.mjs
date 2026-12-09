@@ -1,0 +1,77 @@
+// Exercise only the scoped monitoring extension; the earlier qualified
+// browser journeys remain independently reusable.
+export async function validateHumanMonitoringBrowser(page, base) {
+    page.setDefaultTimeout(8000);
+    const errors=[];
+    page.on("pageerror", error=>errors.push(String(error)));
+    const assert=(ok,message)=>{if(!ok)throw Error(message);};
+    const login=async user=>{
+        await page.goto(base+"/login?lang=en");
+        await page.locator('form[action="/login"] input[name=owner]').fill(user);
+        await page.locator('form[action="/login"] input[name=password]').fill("fixture-human-password-only");
+        await page.locator('form[action="/login"] button').click();
+        await page.locator("main").waitFor();
+        assert(new URL(page.url()).pathname!=="/login","fixture login failed");
+    };
+    const logout=async()=>{
+        await page.locator('form[action="/logout"] button').click();
+        await page.waitForURL("**/login");
+    };
+    const monitor="/human/monitoring?node=fixture-monitor-a&resource=node%3Aresources";
+    await login("operator-monitor");
+    await page.goto(base+"/human/resources?lang=en");
+    const link=page.locator('main a[href^="/human/diagnosis?"]').first();
+    assert(await link.count()===1,"missing exact selection");
+    const doctor=await link.getAttribute("href");
+    await link.click();
+    assert((await page.locator("main").innerText()).includes("fixture-monitor-probe"),"Doctor retained evidence");
+    const matrix=[];
+    for(const lang of ["en","fa"])for(const theme of ["light","dark"]){
+        await page.evaluate(t=>localStorage.setItem("nodrix-theme",t),theme);
+        await page.emulateMedia({colorScheme:theme});
+        for(const [width,height] of [[1440,900],[768,1024],[390,844]]){
+            await page.setViewportSize({width,height});
+            for(const path of [monitor,doctor]){
+                const target=new URL(base+path);target.searchParams.set("lang",lang);
+                const response=await page.goto(target.href);
+                await page.locator("main").waitFor();
+                await page.evaluate(async()=>{await document.fonts.ready;});
+                const actual=await page.evaluate(()=>({dir:document.documentElement.dir,scroll:document.documentElement.scrollWidth,theme:document.documentElement.dataset.theme,font:document.fonts.check("14px Vazirmatn"),current:document.querySelectorAll('#navigation nav [aria-current="page"]').length}));
+                assert(response.status()===200&&actual.scroll<=width+1&&actual.dir===(lang==="fa"?"rtl":"ltr")&&actual.theme===theme&&(lang!=="fa"||actual.font)&&actual.current===1,JSON.stringify({path,lang,theme,width,actual,status:response.status()}));
+                assert(await page.locator('main form[method=post],main a[href^="/connectivity/"],main a[href^="/monitoring/"],main a[href^="/nodes/"]').count()===0,"Owner actions present");
+                const body=await page.locator("main").innerText();
+                assert(body.includes(path===monitor?"30.0%":"fixture-monitor-probe"),"missing evidence");
+                assert(!body.includes("89.0%"),"foreign evidence");
+                matrix.push({lang,theme,width,kind:path===monitor?"monitoring":"doctor",scroll:actual.scroll});
+            }
+        }
+    }
+    await page.goto(base+monitor+"&lang=en");
+    const cap=page.locator('main a[href*="capacity_cursor="]');
+    assert(await cap.count()===1,"capacity continuation missing");
+    await cap.click();
+    assert(await page.locator('main a[href*="capacity_cursor="]').count()===0,"capacity next page not terminal");
+    const history=page.locator('main a[href*="history_cursor="]');
+    assert(await history.count()===1,"history independent continuation missing");
+    await history.click();
+    assert(await page.locator('main a[href*="history_cursor="]').count()===0,"history next page not terminal");
+    await page.locator('a[lang=fa]').click();
+    assert(await page.locator("html").getAttribute("dir")==="rtl","locale readback failed");
+    await page.goto(base+monitor+"&lang=en");
+    assert((await page.locator("main").innerText()).includes("Partial evidence"),"partial read not identified");
+    await logout();
+    await login("operator-stream");
+    const response=await page.goto(base+monitor+"&lang=en");
+    assert(response.status()===200&&(await page.locator("main").innerText()).includes("fixture-monitor-native-stream"),"independent stream read");
+    assert(!(await page.locator("main").innerText()).includes("30.0%"),"stream grant implied capacity");
+    await logout();
+    await login("operator-doctor-limited");
+    const denied=await page.goto(base+doctor+"&lang=en");
+    assert(denied.status()===403&&!(await page.locator("main").innerText()).includes("fixture-monitor-probe"),"unauthorized dependency rendered");
+    await logout();
+    await login("operator-monitor");
+    await page.setViewportSize({width:1024,height:720});
+    await page.goto(base+doctor+"&lang=fa");
+    assert(errors.length===0,JSON.stringify(errors));
+    return {matrixCount:matrix.length,matrix,partialEvidence:true,independentPaging:true,localeReadback:true,contextualSelection:true,independentStream:true,deniedDependency:true,ownerActionsAbsent:true,errors};
+}

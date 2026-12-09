@@ -21,11 +21,12 @@ import (
 )
 
 type panelOperations struct {
-	Connections      []controller.ConnectionSummary
-	Connection       *controller.ConnectionDetail
-	ConnectionStatus *controller.CreationOwnerStatus
-	ConnectionOwner  string
-	ConnectionDraft  *panelConnectionDraft
+	Connections                                        []controller.ConnectionSummary
+	Connection                                         *controller.ConnectionDetail
+	ConnectionStatus                                   *controller.CreationOwnerStatus
+	ConnectionOwner                                    string
+	ConnectionDraft                                    *panelConnectionDraft
+	ConnectionEvidenceFailure, ConnectionStatusFailure *humanCatalogFailure
 
 	NodeMetadata                                *nodeMetadataDraft
 	Services                                    []controller.ServiceSummary
@@ -54,6 +55,7 @@ type panelOperations struct {
 	Resources                                   []controller.ResourceInventory
 	Jobs                                        []controller.OperationSummary
 	Job                                         *controller.Job
+	Monitoring                                  *humanMonitoringReads
 	Streams                                     []controller.TelemetryStreamState
 	Capacity                                    []controller.CapacityObservation
 	History                                     []controller.TelemetryHistoryRow
@@ -334,15 +336,11 @@ func (p *panel) operationalJob(w http.ResponseWriter, r *http.Request, s panelSe
 	v.Ops.ResourceJSON = string(b)
 	p.render(w, r, v, 200)
 }
-func (p *panel) operationalMonitoring(w http.ResponseWriter, r *http.Request, s panelSession) {
-	v, ok := p.livePage(w, r, s, "monitoring")
-	if !ok {
-		return
-	}
+func monitoringQuery(r *http.Request, ops *panelOperations) (url.Values, error) {
 	values, queryErr := url.ParseQuery(r.URL.RawQuery)
 	node, resource := values.Get("node"), values.Get("resource")
-	v.Ops.Query.Node = node
-	v.Ops.Resource = resource
+	ops.Query.Node = node
+	ops.Resource = resource
 	for k, v := range values {
 		switch k {
 		case "lang":
@@ -361,6 +359,27 @@ func (p *panel) operationalMonitoring(w http.ResponseWriter, r *http.Request, s 
 			queryErr = controller.ErrBrowseQuery
 		}
 	}
+	return values, queryErr
+}
+
+func monitoringNext(node, resource, key, cursor string) string {
+	if cursor == "" {
+		return ""
+	}
+	q := url.Values{"node": {node}, key: {cursor}}
+	if resource != "" {
+		q.Set("resource", resource)
+	}
+	return "?" + q.Encode()
+}
+
+func (p *panel) operationalMonitoring(w http.ResponseWriter, r *http.Request, s panelSession) {
+	v, ok := p.livePage(w, r, s, "monitoring")
+	if !ok {
+		return
+	}
+	values, queryErr := monitoringQuery(r, v.Ops)
+	node, resource := v.Ops.Query.Node, v.Ops.Resource
 	if queryErr != nil {
 		p.fail(w, r, v, "monitoring.query", controller.ErrBrowseQuery)
 		return
@@ -377,21 +396,7 @@ func (p *panel) operationalMonitoring(w http.ResponseWriter, r *http.Request, s 
 		return
 	}
 	v.Ops.Node = &inv
-	base := url.Values{"node": {node}}
-	if resource != "" {
-		base.Set("resource", resource)
-	}
-	next := func(k, c string) string {
-		if c == "" {
-			return ""
-		}
-		q := url.Values{}
-		for a, b := range base {
-			q[a] = b
-		}
-		q.Set(k, c)
-		return "?" + q.Encode()
-	}
+	next := func(k, c string) string { return monitoringNext(node, resource, k, c) }
 	q := url.Values{"limit": {"25"}}
 	if cursor := values.Get("streams_cursor"); cursor != "" {
 		q.Set("cursor", cursor)
@@ -838,7 +843,9 @@ func (p *panel) takeFlash(r *http.Request, v *panelPage) {
 		return
 	}
 	if (v.Page == "job" && (v.Ops == nil || v.Ops.Job == nil || v.Ops.Job.Command.ID != s.NoticeID)) ||
-		(v.Page == "node" && (v.Ops == nil || v.Ops.Node == nil || v.Ops.Node.Node != s.NoticeID)) {
+		(v.Page == "node" && (v.Ops == nil || v.Ops.Node == nil || v.Ops.Node.Node != s.NoticeID)) ||
+		(v.Page == "human_node" && (v.HumanView == nil || v.HumanView.Node == nil || v.HumanView.Node.Node != s.NoticeID)) ||
+		(v.Page == "service_edit" && (v.Ops == nil || v.Ops.Service == nil || v.Ops.Service.Record.ID != s.NoticeID)) {
 		return
 	}
 	v.Notice, v.NoticeID = panelText(v.Lang, s.NoticeKey), s.NoticeID

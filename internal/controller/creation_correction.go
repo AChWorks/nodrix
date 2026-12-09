@@ -48,24 +48,44 @@ func compileCreationCorrection(v CreationPlanView, d CreationCorrectionDraft) (C
 	if d.WorkflowID != v.Plan.WorkflowID || d.ExpectedPlanRevision != v.Plan.Revision || d.ExpectedStageRevision != v.History.Revision {
 		return out, creationConflict("plan_revision")
 	}
-	if v.Progress.State != "partial" && v.Progress.State != "rejected" && v.Progress.State != "ready" {
+	if v.Progress.State != "partial" && v.Progress.State != "rejected" && v.Progress.State != "ready" && v.Progress.State != "historical" {
 		return out, creationConflict("correction_state")
 	}
 	admitted := v.History.Revision - v.Plan.BaseStageRevision
-	if admitted <= 0 || admitted > int64(len(v.Plan.Stages)) {
+	if admitted <= 0 || admitted > int64(len(v.Plan.Stages)) || v.History.Revision != int64(len(v.History.Stages)) {
 		return out, creationPlanIntegrity()
 	}
+	// A retired writer cannot drive its old review. A new review may
+	// continue a settled stage or explicitly retry its rejected children.
+	// Keep verified historical children as evidence, not new Jobs.
+	historical := v.Progress.State == "historical"
+	state := v.Progress.State
+	if historical {
+		state = v.History.Stages[v.History.Revision-1].EffectState
+		switch state {
+		case "verified":
+			state = "ready"
+		case "partial", "rejected":
+		default:
+			return out, creationConflict("correction_state")
+		}
+	}
+	ready := state == "ready"
 	first := admitted
 	rejected := map[string]bool{}
 	verified := map[string]bool{}
+	admittedOperations := map[string]bool{}
 	for _, stage := range v.History.Stages {
 		for _, child := range stage.Children {
+			if historical {
+				admittedOperations[child.Reference.ID] = true
+			}
 			if child.Job != nil && child.Job.State == "verified" {
 				verified[child.Job.Command.ID] = true
 			}
 		}
 	}
-	if v.Progress.State != "ready" {
+	if !ready {
 		first--
 		for _, child := range v.History.Stages[v.History.Revision-1].Children {
 			if child.Job == nil {
@@ -81,7 +101,7 @@ func compileCreationCorrection(v CreationPlanView, d CreationCorrectionDraft) (C
 			}
 		}
 	}
-	if first >= int64(len(v.Plan.Stages)) || len(d.Operations)+len(d.Dependencies) == 0 {
+	if first >= int64(len(v.Plan.Stages)) || ((!historical || !ready) && len(d.Operations)+len(d.Dependencies) == 0) {
 		return out, correctionSelectionError()
 	}
 	// Deep copy so deriving a corrected review never changes retained
@@ -92,6 +112,15 @@ func compileCreationCorrection(v CreationPlanView, d CreationCorrectionDraft) (C
 	}
 	if err = json.Unmarshal(raw, &out.Stages); err != nil {
 		return out, err
+	}
+	if historical && !ready {
+		commands := out.Stages[0].Commands[:0]
+		for _, c := range out.Stages[0].Commands {
+			if !verified[c.ID] {
+				commands = append(commands, c)
+			}
+		}
+		out.Stages[0].Commands = commands
 	}
 	changes := map[string]CreationOperationChange{}
 	for _, c := range d.Operations {
@@ -148,6 +177,11 @@ func compileCreationCorrection(v CreationPlanView, d CreationCorrectionDraft) (C
 	// Explicit replacements take precedence over mechanically updating
 	// references to the very same corrected native endpoint.
 	used := make([]bool, len(d.Dependencies))
+	// Only references to not-yet-admitted commands within this reviewed
+	// suffix can be prepared against the new writer automatically. Exact
+	// already admitted resource selections are left unchanged unless
+	// the caller explicitly selects their current retained record.
+	earlier := map[string]protocol.Command{}
 	for i := range out.Stages {
 		for j, dep := range out.Stages[i].Dependencies {
 			matched := -1
@@ -168,8 +202,22 @@ func compileCreationCorrection(v CreationPlanView, d CreationCorrectionDraft) (C
 					return out, correctionSelectionError()
 				}
 				dep.OperationID, dep.Fence, dep.Epoch, dep.WriterGeneration = c.ID, 0, "", ""
+			} else if historical && matched < 0 {
+				if c, ok := earlier[dep.OperationID]; ok && !admittedOperations[c.ID] &&
+					dep.Source == "central" && dep.Node == c.Node && dep.Resource == c.Resource.Key() &&
+					dep.Epoch == c.Epoch && dep.WriterGeneration == c.WriterGeneration && dep.Fence == c.Fence {
+					// The ordinary preview binds this planned dependency
+					// to the newly prepared earlier command. No existing
+					// resource's writer, fence or receipt is changed.
+					dep.Fence, dep.Epoch, dep.WriterGeneration = 0, "", ""
+				}
 			}
 			out.Stages[i].Dependencies[j] = dep
+		}
+		if historical {
+			for _, c := range v.Plan.Stages[int(first)+i].Commands {
+				earlier[c.ID] = c
+			}
 		}
 	}
 	for _, ok := range used {
@@ -208,7 +256,7 @@ func (s *Store) previewHumanCorrection(ctx context.Context, d CreationCorrection
 	if err != nil {
 		return CreationOwnerReview{}, err
 	}
-	return s.previewHumanCreationFrom(ctx, tx, p, actor, origin, 0, plans, history)
+	return s.previewHumanCreationFrom(ctx, tx, p, actor, origin, 0, nil, plans, history)
 }
 
 func (s *Store) registerCreationCorrection(m *http.ServeMux, timeout time.Duration, owner func(uint32) bool) {

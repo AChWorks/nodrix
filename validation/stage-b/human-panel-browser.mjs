@@ -1,0 +1,322 @@
+// Exercise the actual disposable TestNativeHumanPanel listener and synthetic
+// accounts. No production URL, real credentials or native engine effects.
+export async function validateHumanPanelBrowser(page, base) {
+    page.setDefaultTimeout(8000);
+    const errors = [];
+    page.on("pageerror", error => errors.push(String(error)));
+    const assert = (ok, message) => { if (!ok) throw Error(message); };
+    const login = async (user, password) => {
+        await page.goto(base+"/login?lang=en");
+        await page.locator('form[action="/login"] input[name=owner]').fill(user);
+        await page.locator('form[action="/login"] input[name=password]').fill(password);
+        await page.locator('form[action="/login"] button').click();
+        await page.locator("main .page-head, main h1").first().waitFor();
+        assert(new URL(page.url()).pathname!=="/login","fixture login failed");
+    };
+    const logout = async () => {
+        await page.locator('form[action="/logout"] button').click();
+        await page.waitForURL("**/login");
+    };
+    const matrix = [];
+    const check = async (paths) => {
+        for (const lang of ["en","fa"]) for (const theme of ["light","dark"]) {
+            await page.evaluate(t => localStorage.setItem("nodrix-theme",t), theme);
+            await page.emulateMedia({colorScheme:theme});
+            for (const [width,height] of [[1440,900],[768,1024],[390,844]]) {
+                await page.setViewportSize({width,height});
+                for (const path of paths) {
+                    const target = new URL(base+path); target.searchParams.set("lang",lang);
+                    const response = await page.goto(target.href);
+                    await page.locator("main").waitFor();
+                    await page.evaluate(async () => { await document.fonts.ready; });
+                    const actual = await page.evaluate(() => ({
+                        dir:document.documentElement.dir,
+                        scroll:document.documentElement.scrollWidth,
+                        theme:document.documentElement.dataset.theme,
+                        font:document.fonts.check("14px Vazirmatn"),
+                        current:document.querySelectorAll('#navigation nav [aria-current="page"]').length,
+                        currentTab:document.querySelectorAll('main nav.tabs [aria-current="page"]').length
+                    }));
+                    assert(response.status()===200 && actual.scroll<=width+1 &&
+                        actual.dir===(lang==="fa"?"rtl":"ltr") &&
+                        actual.theme===theme && (lang!=="fa"||actual.font) &&
+                        actual.current===1 && (path!=="/connectivity"||actual.currentTab===1), JSON.stringify({path,lang,theme,width,actual,status:response.status()}));
+                    assert(await page.locator("#panel-error").count()===0,"unexpected error on populated route");
+                    matrix.push({path,lang,theme,width,scroll:actual.scroll});
+                }
+            }
+        }
+    };
+    await login("fixture-owner","synthetic-panel-test-password-only");
+    await check(["/settings/users","/settings/users/operator-b","/connectivity","/connectivity/services","/connectivity/services/edit?id=fixture-service-b-one","/connectivity/connections","/connectivity/connections/group/fixture-conn-b-one"]);
+    await page.goto(base+"/connectivity?lang=en");
+    assert(await page.locator('form[action="/connectivity/inspect"]').count()>0,"shared state view lost Owner inspection action");
+    await page.goto(base+"/settings/users/operator-b?lang=fa");
+    const rows = page.locator("[data-repeat-list] [data-repeat-row]");
+    const initial = await rows.count();
+    await page.locator("[data-repeat-add]").click();
+    assert(await rows.count()===initial+1,"add grant row");
+    assert(await rows.last().locator("input").first().evaluate(e=>document.activeElement===e),"add grant focus");
+    await rows.last().locator("[data-repeat-remove]").click();
+    assert(await rows.count()===initial,"remove grant row");
+    assert(await page.locator("[data-repeat-add]").evaluate(e=>document.activeElement===e),"remove grant focus");
+    await logout();
+
+    await login("operator-b","fixture-human-password-only");
+    await page.setViewportSize({width:1024,height:720});
+    await page.goto(base+"/human/settings?lang=en");
+    const addConnection=page.locator('form:has(input[name=kind][value=connection]):has(input[name=action][value=issue])');
+    const connectionID="browser-fixture-link";
+    await addConnection.locator('input[name=id]').fill(connectionID);
+    await addConnection.locator('select[name=channel]').selectOption("api");
+    await addConnection.locator("button").click();
+    const firstCredential=page.locator("#human-credential");
+    await firstCredential.waitFor();
+    assert(await firstCredential.evaluate(e=>e.readOnly&&!e.hasAttribute("name")),"credential became a submitted or editable field");
+    const firstSecret=await firstCredential.inputValue();
+    assert(firstSecret.length>0,"missing privately prepared fixture credential");
+    await page.locator('a[lang=fa]').click();
+    assert(await page.locator("#human-credential").count()===0,"language navigation redisplayed credential");
+    const firstReview=page.locator("#operation-preview");
+    await firstReview.locator('input[name=confirm]').check();
+    await firstReview.locator("button").click();
+    await page.waitForURL("**/human/settings");
+    const connectionRecord=()=>page.locator("details.record").filter({hasText:connectionID});
+    assert(await connectionRecord().count()===1,"prepared connection not recorded");
+    assert(await connectionRecord().locator("summary .status").evaluate(e=>e.classList.contains("s-active")),"effective state not active");
+    assert(!(await page.locator("main").innerText()).includes(firstSecret),"secret present in readback");
+    await check(["/human/settings","/human/nodes","/human/nodes/fixture-node-b",
+        "/human/resources","/human/jobs","/human/jobs/fixture-job-b-visible-one",
+        "/human/services","/human/services/edit?id=fixture-service-b-one","/human/connections","/human/connections/group/fixture-conn-b-one","/human/connections/group/fixture-conn-b-one?revision=1"]);
+    const readMain=()=>page.locator("main").innerText();
+    assert(!(await readMain()).includes("fixture-node-a"),"foreign node in own detail");
+    // Real populated tables, actual filter form, scoped cursor navigation,
+    // exact detail and denial. No native engine is running in the fixture.
+    await page.setViewportSize({width:390,height:844});
+    for (const [path,first,second,filter] of [
+        ["/human/resources","address:visible-one","address:visible-two","engine=address"],
+        ["/human/jobs","fixture-job-b-visible-two","fixture-job-b-visible-one","q=visible"]
+    ]) {
+        await page.goto(base+path+"?lang=en&limit=1&"+filter);
+        const table=page.locator("main table");
+        assert((await table.innerText()).includes(first)&&!(await table.innerText()).includes(second),"wrong first scoped row");
+        const continuation=page.locator('main a[href*="cursor="]');
+        assert(await continuation.count()===1,"missing scoped pagination");
+        await continuation.click();
+        assert((await table.innerText()).includes(second)&&!(await table.innerText()).includes(first),"wrong second scoped row");
+        assert(!(await table.innerText()).includes("fixture-node-a")&&!(await table.innerText()).includes("hidden"),"foreign row in scoped table");
+        assert(await page.locator('main a[href*="cursor="]').count()===0,"unexpected extra page");
+        await page.goto(base+path+"?lang=fa");
+        const form=page.locator("main form.inline-form");
+        await form.locator('input[name=q]').fill("visible-one");
+        await form.locator("button").click();
+        const rows=await table.innerText();
+        assert(rows.includes("visible-one")&&!rows.includes("visible-two")&&!rows.includes("hidden"),"search did not filter authorized records");
+    }
+    await page.goto(base+"/human/resources?lang=en");
+    const verifiedRow=page.locator("main tbody tr").filter({hasText:"address:visible-one"});
+    const pendingRow=page.locator("main tbody tr").filter({hasText:"address:visible-two"});
+    assert((await verifiedRow.locator('td[data-label="Controller verified intent"] .status').innerText())==="Present","verified retained intent missing");
+    assert((await verifiedRow.locator('td[data-label="Returned local state"]').innerText()).includes("Not observed"),"native observation inferred from Controller intent");
+    assert((await pendingRow.locator('td[data-label="Controller verified intent"]').innerText()).includes("Not observed"),"pending admission presented as verified intent");
+    assert(await page.locator('main form[method="post"],main a[href^="/connectivity/"]').count()===0,"Owner action exposed in human state display");
+    await page.goto(base+"/human/jobs?lang=en");
+    await page.locator('main a[href="/human/jobs/fixture-job-b-visible-one"]').click();
+    assert((await readMain()).includes("fixture-job-b-visible-one"),"exact authorized detail missing");
+    assert((await readMain()).includes("address:visible-one")&&(await readMain()).includes("Agent receipt")&&(await page.locator("main dd").filter({hasText:/^Present$/}).count())===1,"receipt evidence not rendered");
+    assert(!(await readMain()).includes("synthetic retained fixture"),"raw receipt detail rendered");
+    for (const path of ["/human/jobs/fixture-job-a-visible-one","/human/jobs/fixture-job-b-visible-two"]) {
+        const result=await page.goto(base+path+"?lang=en");
+        assert(result.status()===403&&!(await readMain()).includes("fixture-job-"),"denied detail exposed a record");
+    }
+    // The logical catalog changes only versioned management records.
+    // Exercise the shared form, current revision and stale draft recovery.
+    await page.goto(base+"/human/services?lang=en&limit=1");
+    assert((await page.locator("main table").innerText()).includes("fixture-service-b-one"),"scoped service first page");
+    await page.locator('main a[href*="cursor="]').click();
+    assert((await page.locator("main table").innerText()).includes("fixture-service-b-two"),"scoped service continuation");
+    assert(!(await page.locator("main table").innerText()).includes("fixture-service-a-one"),"foreign service list");
+    const serviceURL=base+"/human/services/edit?id=fixture-service-b-one&lang=en";
+    await page.goto(serviceURL);
+    const serviceForm=page.locator('form[action="/human/services/save"]');
+    assert(await serviceForm.count()===1,"service editor not available");
+    const other=await page.context().newPage();
+    try {
+        await other.goto(serviceURL);
+        const otherForm=other.locator('form[action="/human/services/save"]');
+        await otherForm.locator('input[name=service_name]').fill("Browser current logical fixture");
+        await otherForm.locator('button.primary').click();
+        await other.waitForURL("**/human/services/edit?id=fixture-service-b-one");
+        assert((await other.locator("#operation-notice").innerText()).includes("Service revision saved."),"service save not confirmed");
+        await serviceForm.locator('input[name=service_name]').fill("Browser stale logical draft");
+        await serviceForm.locator('button.primary').click();
+        assert(await page.locator("#panel-error").count()===1,"stale service revision not reported");
+        assert(await serviceForm.locator('input[name=service_name]').inputValue()==="Browser stale logical draft","stale draft lost");
+        assert((await readMain()).includes("Browser current logical fixture"),"current service readback lost");
+        await page.locator('button[lang=fa]').click();
+        assert(await page.locator("html").getAttribute("dir")==="rtl","catalog language not changed");
+        assert(await serviceForm.locator('input[name=service_name]').inputValue()==="Browser stale logical draft","draft lost on locale switch");
+    } finally { await other.close(); }
+    await page.goto(serviceURL+"&revision=1");
+    assert(await serviceForm.count()===0,"historical revision editable");
+    const foreignService=await page.goto(base+"/human/services/edit?id=fixture-service-cross&lang=en");
+    assert(foreignService.status()===403&&!(await readMain()).includes("fixture-node-a"),"foreign service dependencies rendered");
+    await page.goto(base+"/human/resources?lang=en");
+    await page.locator('main a[href^="/human/services?attach="]').first().click();
+    await page.locator('main a.primary[href^="/human/services/edit"]').click();
+    assert(await serviceForm.locator('input[name=binding_selection]').count()===1,"contextual exact binding lost");
+    await serviceForm.locator('input[name=service_id]').fill("fixture-service-new-operator-b");
+    await serviceForm.locator('input[name=service_name]').fill("Browser new logical fixture");
+    await serviceForm.locator('button.primary').click();
+    await page.waitForURL("**/human/services/edit?id=fixture-service-new-operator-b");
+    assert((await readMain()).includes("fixture-job-b-visible-one"),"new service binding not recorded");
+    // Current and historical connection membership share the Owner's
+    // evidence renderer, without exposing Owner-only controls.
+    await page.goto(base+"/human/connections?lang=en&limit=1");
+    assert((await page.locator("main table").innerText()).includes("fixture-conn-b-one"),"scoped connection first page");
+    await page.locator('main a[href*="cursor="]').click();
+    assert((await page.locator("main table").innerText()).includes("fixture-conn-b-two"),"scoped connection second page");
+    await page.goto(base+"/human/connections/group/fixture-conn-b-one?lang=en");
+    assert((await readMain()).includes("2 / 2"),"current connection revision");
+    assert(await page.locator('main form[method=post], main a[href^="/connectivity/"], main a[href^="/operations/"]').count()===0,"Owner action exposed");
+    await page.locator('main input[name=revision]').fill("1");
+    await page.locator('main form.inline-form button').click();
+    assert((await readMain()).includes("fixture-conn-b-one original")&&(await readMain()).includes("1 / 2"),"historical connection revision");
+    await page.locator('a[lang=fa]').click();
+    assert((await readMain()).includes("fixture-conn-b-one original"),"history lost on locale change");
+    const deniedConnection=await page.goto(base+"/human/connections/group/fixture-conn-cross?lang=en");
+    assert(deniedConnection.status()===403&&!(await readMain()).includes("fixture-node-a"),"foreign connection evidence rendered");
+    // Exercise mobile navigation and actual form review/confirmation, not
+    // merely synthetic markup. Only the fixture's human settings are changed.
+    await page.setViewportSize({width:390,height:844});
+    await page.goto(base+"/human/settings?lang=en");
+    await page.locator("#nav-toggle").click();
+    assert(await page.locator("#nav-toggle").getAttribute("aria-expanded")==="true","mobile menu did not expand");
+    await page.locator('nav a[href="/human/nodes"]').click();
+    await page.waitForURL("**/human/nodes");
+    await page.goto(base+"/human/settings?lang=en");
+    const channels = page.locator('form:has(input[name=kind][value=channels])');
+    await channels.locator('input[name=api_enabled]').uncheck();
+    await channels.locator("button").click();
+    const review = page.locator("#operation-preview");
+    await review.waitFor();
+    assert(await review.locator('input[name=confirm][required]').count()===1,"explicit confirmation missing");
+    const revision = await review.locator('input[name=prepared]').inputValue();
+    await review.locator('input[name=confirm]').check();
+    await review.locator("button").click();
+    await page.waitForURL("**/human/settings");
+    assert(!await channels.locator('input[name=api_enabled]').isChecked(),"channel change not reflected");
+    assert(await channels.locator('input[name=mcp_enabled]').isChecked(),"unselected channel changed");
+    await page.goto(base+"/human/settings?lang=en&prepared="+encodeURIComponent(revision));
+    assert((await page.locator("#operation-preview").innerText()).includes("This exact change was recorded."),"recorded review not distinguished");
+    assert(await page.locator('#operation-preview input[name=confirm]').count()===0,"recorded review offers repeat confirmation");
+    await page.goto(base+"/human/settings?lang=en");
+    await channels.locator('input[name=api_enabled]').check();
+    await channels.locator("button").click();
+    await review.locator('input[name=confirm]').check();
+    await review.locator("button").click();
+    await page.waitForURL("**/human/settings");
+    assert(await channels.locator('input[name=api_enabled]').isChecked(),"channel re-enable not reflected");
+    // Exercise the existing connection edit/rotate/revoke forms against the
+    // disposable fixture. Never print either synthetic bearer value.
+    const openConnection=async () => {
+        const record=connectionRecord();
+        if (!await record.evaluate(e=>e.open)) await record.locator("summary").click();
+        return record.locator("form");
+    };
+    let connection=await openConnection();
+    await connection.locator('select[name=action]').selectOption("issue");
+    await connection.locator("button").click();
+    const nextSecret=await page.locator("#human-credential").inputValue();
+    assert(nextSecret.length>0&&nextSecret!==firstSecret,"rotation did not prepare a different credential");
+    await review.locator('input[name=confirm]').check();
+    await review.locator("button").click();
+    await page.waitForURL("**/human/settings");
+    connection=await openConnection();
+    await connection.locator('select[name=action]').selectOption("edit");
+    await connection.locator('input[name=expires_at]').fill("2020-01-01T00:00:00Z");
+    await connection.locator("button").click();
+    await review.locator('input[name=confirm]').check();
+    await review.locator("button").click();
+    await page.waitForURL("**/human/settings");
+    assert(await connectionRecord().locator("summary .status").evaluate(e=>e.classList.contains("s-expired")),"expiry readback");
+    connection=await openConnection();
+    await connection.locator('select[name=action]').selectOption("revoke");
+    await connection.locator("button").click();
+    await review.locator('input[name=confirm]').check();
+    await review.locator("button").click();
+    await page.waitForURL("**/human/settings");
+    assert(await connectionRecord().locator("summary .status").evaluate(e=>e.classList.contains("s-revoked")),"revocation readback");
+    assert(!(await page.locator("main").innerText()).includes(nextSecret),"rotated secret present in readback");
+    await logout();
+    await login("fixture-owner","synthetic-panel-test-password-only");
+    await page.goto(base+"/settings/users/operator-b?lang=fa");
+    assert(await connectionRecord().locator("summary .status").evaluate(e=>e.classList.contains("s-revoked")),"owner readback disagrees");
+    // A save-only operator may have an exact previously prepared document,
+    // even though the current independent detail operation is not granted.
+    // Submit only synthetic fixture inputs, through an ordinary browser POST.
+    await logout();
+    await login("operator-c","fixture-human-password-only");
+    await page.setViewportSize({width:390,height:844});
+    await page.goto(base+"/human/services/edit?lang=en");
+    const writer=await page.locator('form[action="/human/services/save"] input[name=writer_generation]').inputValue();
+    const csrf=await page.locator('form[action="/logout"] input[name=csrf]').inputValue();
+    const submitPrepared=async (path, fields) => {
+        const [response]=await Promise.all([
+            page.waitForNavigation(),
+            page.evaluate(({path,fields})=>{
+                const form=document.createElement("form");
+                form.method="post"; form.action=path;
+                for (const [name,value] of Object.entries(fields)) {
+                    const input=document.createElement("input");
+                    input.type="hidden"; input.name=name; input.value=value;
+                    form.append(input);
+                }
+                document.body.append(form);
+                form.requestSubmit();
+            },{path,fields:{...fields,csrf,writer_generation:writer,expected_revision:"1"}})
+        ]);
+        assert(response.status()===409,"prepared stale catalog request was not rejected");
+    };
+    const checkDraft=async (path, field, attempted, current) => {
+        const form=page.locator('form[action="'+path+'"]');
+        assert(await form.count()===1,"save-only draft form missing");
+        assert(await form.locator('[name="'+field+'"]').inputValue()===attempted,"attempted value lost");
+        assert(await form.locator('input[name=expected_revision]').inputValue()==="1","expected revision advanced");
+        assert(!(await readMain()).includes(current),"unauthorized current observation");
+        assert((await page.locator("#panel-error").innerText()).includes("Current record could not be read"),"missing readback limitation");
+        const response=await Promise.all([page.waitForNavigation(),page.locator('button[lang=fa]').click()]);
+        assert(response[0].status()===409&&await page.locator("html").getAttribute("dir")==="rtl","save-only locale recovery failed");
+        assert(await form.locator('[name="'+field+'"]').inputValue()===attempted,"localized draft lost");
+        assert(await form.locator('input[name=expected_revision]').inputValue()==="1","localized revision advanced");
+        assert(!(await readMain()).includes(current),"localized unauthorized observation");
+        assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"save-only draft overflow");
+    };
+    await submitPrepared("/human/services/save?lang=en",{service_id:"fixture-save-only",service_name:"Browser stale save-only service",existing:"yes"});
+    await checkDraft("/human/services/save","service_name","Browser stale save-only service","Save-only current service");
+    await submitPrepared("/human/nodes/fixture-node-a/metadata?lang=en",{group_id:"browser-stale-save-only",label_key:"browser",label_value:"Browser stale metadata"});
+    await checkDraft("/human/nodes/fixture-node-a/metadata","group_id","browser-stale-save-only","save-only-current-label");
+    await logout();
+    await login("operator-d","fixture-human-password-only");
+    const workflow="/human/connections/workflow/fixture-reviewed-connection";
+    await check(["/human/connections",workflow]);
+    await page.goto(base+workflow+"?lang=en");
+    assert((await readMain()).includes("fixture-reviewed-stage")&&(await readMain()).includes("Native runtime"),"complete authorized read missing");
+    assert(await page.locator('main form[method=post],main a[href^="/operations/"],main a[href^="/connectivity/"]').count()===0,"Owner control in human workflow history");
+    await logout();
+    await login("operator-e","fixture-human-password-only");
+    await page.goto(base+workflow+"?lang=en");
+    assert((await readMain()).includes("fixture-reviewed-stage")&&(await readMain()).includes("Read unavailable")&&!(await readMain()).includes("Native runtime"),"independent history read");
+    await page.locator('a[lang=fa]').click();
+    assert((await readMain()).includes("fixture-reviewed-stage")&&await page.locator("html").getAttribute("dir")==="rtl","localized independent history");
+    await logout();
+    await login("operator-f","fixture-human-password-only");
+    await page.goto(base+workflow+"?lang=en");
+    assert((await readMain()).includes("Native runtime")&&(await readMain()).includes("Read unavailable")&&!(await readMain()).includes("fixture-reviewed-stage"),"independent member evidence");
+    await logout();
+    await login("fixture-owner","synthetic-panel-test-password-only");
+    assert(errors.length===0,JSON.stringify(errors));
+    await page.setViewportSize({width:1024,height:720});
+    await page.goto(base+"/settings/users/operator-b?lang=fa");
+    return {matrixCount:matrix.length,noOverflow:matrix.every(v=>v.scroll<=v.width+1),repeatRowsAndFocus:true,mobileNavigation:true,channelReviewReadback:true,recordedReview:true,populatedLinkedConnection:true,populatedScopedResourcesJobs:true,scopedPaginationSearchDetail:true,independentRetainedStates:true,ownerActionsPreserved:true,logicalCatalog:true,logicalCatalogDraftRecovery:true,saveOnlyDraftRecovery:true,contextualLogicalAssociation:true,scopedConnectionCatalog:true,independentWorkflowHistory:true,linkedIssueRotationExpiryRevocation:true,ownerReadback:true,secretNotRepeated:true,errors};
+}

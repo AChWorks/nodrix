@@ -20,6 +20,8 @@ var panelConnectionMessages = map[string][2]string{
 	"connections":                  {"Connections", "اتصالات"},
 	"connection_new":               {"New connection", "اتصال جدید"},
 	"connection_detail":            {"Connection details", "جزئیات اتصال"},
+	"human_connections_help":       {"Browse authorized retained connections. Member evidence and workflow history are read separately.", "اتصال‌های ثبت‌شده و مجاز را مرور کنید. شواهد اعضا و تاریخچهٔ گردش‌کار جداگانه خوانده می‌شوند."},
+	"connection_next_stage":        {"Next recorded stage", "مرحلهٔ بعدی ثبت‌شده"},
 	"connections_help":             {"Create and organize connections; manage native members independently.", "ایجاد و سازمان‌دهی اتصال‌ها؛ مدیریت مستقل منابع بومی."},
 	"connection_members":           {"Members", "اعضا"},
 	"connection_retired":           {"Retired association", "ارتباط منطقی بازنشسته"},

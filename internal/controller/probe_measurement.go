@@ -22,7 +22,7 @@ func (s *Store) CancelMeasurement(ctx context.Context, id string) (Job, error) {
 	if j.Command.Action != "measure" || j.Command.WriterGeneration != s.writerGeneration || j.Command.Epoch != s.epoch {
 		return Job{}, diagnostic.Known("measurement.cancel", "conflict", ErrConflict)
 	}
-	if _, err = s.db.Exec(ctx, `UPDATE jobs SET cancel_requested=true WHERE id=$1 AND state IN ('queued','dispatched') AND fingerprint=$2
+	if _, err = s.execHumanMutation(ctx, `UPDATE jobs SET cancel_requested=true WHERE id=$1 AND state IN ('queued','dispatched') AND fingerprint=$2
  AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$3)`, id, j.Command.Fingerprint(), s.writerGeneration); err != nil {
 		return Job{}, diagnostic.Wrap("measurement.cancel", err)
 	}

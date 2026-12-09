@@ -264,6 +264,59 @@ DROP TRIGGER IF EXISTS nodrix_access_continuity ON api_clients;
 CREATE TRIGGER nodrix_access_continuity BEFORE INSERT OR UPDATE ON api_clients
  FOR EACH ROW EXECUTE FUNCTION nodrix_access_continuity();
 
+-- Human account grants are authoritative for every linked connection.
+-- Channel and account generations record interruption of a reviewed
+-- authority lifetime, independently of routine grant/password edits.
+CREATE TABLE IF NOT EXISTS human_accounts (
+ id text PRIMARY KEY,
+ revision text NOT NULL,
+ grants jsonb NOT NULL,
+ password_hash text NOT NULL,
+ enabled boolean NOT NULL,
+ api_enabled boolean NOT NULL,
+ mcp_enabled boolean NOT NULL,
+ authority_generation bigint NOT NULL DEFAULT 1,
+ password_generation bigint NOT NULL DEFAULT 1,
+ api_generation bigint NOT NULL DEFAULT 1,
+ mcp_generation bigint NOT NULL DEFAULT 1,
+ updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ updated_by text NOT NULL,
+ change_sha256 text NOT NULL
+);
+-- Changes in actual enablement and password identity, not ordinary
+-- grant edits, end the corresponding authority/session lifetime.
+CREATE OR REPLACE FUNCTION nodrix_human_continuity() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+ IF TG_OP='INSERT' THEN
+  NEW.authority_generation=1; NEW.password_generation=1;
+  NEW.api_generation=1; NEW.mcp_generation=1;
+ ELSE
+  NEW.authority_generation=OLD.authority_generation+CASE WHEN OLD.enabled IS DISTINCT FROM NEW.enabled THEN 1 ELSE 0 END;
+  NEW.password_generation=OLD.password_generation+CASE WHEN OLD.password_hash IS DISTINCT FROM NEW.password_hash THEN 1 ELSE 0 END;
+  NEW.api_generation=OLD.api_generation+CASE WHEN OLD.api_enabled IS DISTINCT FROM NEW.api_enabled THEN 1 ELSE 0 END;
+  NEW.mcp_generation=OLD.mcp_generation+CASE WHEN OLD.mcp_enabled IS DISTINCT FROM NEW.mcp_enabled THEN 1 ELSE 0 END;
+ END IF;
+ RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS nodrix_human_continuity ON human_accounts;
+CREATE TRIGGER nodrix_human_continuity BEFORE INSERT OR UPDATE ON human_accounts
+ FOR EACH ROW EXECUTE FUNCTION nodrix_human_continuity();
+ALTER TABLE api_clients ADD COLUMN IF NOT EXISTS human_account_id text REFERENCES human_accounts(id);
+ALTER TABLE api_clients ADD COLUMN IF NOT EXISTS human_channel text;
+-- Keep one credential namespace and the existing credential-continuity
+-- trigger. Linked credentials never own or retain copied grants.
+DO $$ BEGIN
+ IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.api_clients'::regclass AND conname='nodrix_access_linked_binding') THEN
+  ALTER TABLE api_clients ADD CONSTRAINT nodrix_access_linked_binding CHECK (
+   (human_account_id IS NULL AND human_channel IS NULL) OR
+   (human_account_id IS NOT NULL AND human_channel IS NOT NULL AND human_channel IN ('api','mcp') AND grants='[]'::jsonb)
+  );
+ END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS api_clients_human_account_idx ON api_clients(human_account_id) WHERE human_account_id IS NOT NULL;
+
 -- Optional Controller-only organizational metadata. It is separate from
 -- node contact/enrollment and does not confer grants or native ownership.
 CREATE TABLE IF NOT EXISTS node_metadata (

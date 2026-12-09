@@ -58,8 +58,8 @@ func samePairSelection(a, b InspectSelection) bool {
 
 // Include admitted prior stages and the complete latest review; never
 // include a superseded, unadmitted stage. A corrected rejected/partial
-// stage is replaced by its reviewed correction (verified siblings have
-// to be retained by ordinary correction validation). Preserve missing
+// stage is replaced by its reviewed correction; historical verified
+// siblings remain visible without joining the new writer's stage. Preserve missing
 // history as unknown; the complete historical evidence remains in History.
 func creationPairMembers(plans []retainedCreationPlan, history CreationWorkflowView) []CreationPairMember {
 	out := []CreationPairMember{}
@@ -87,12 +87,17 @@ func creationPairMembers(plans []retainedCreationPlan, history CreationWorkflowV
 		for j := 0; j < n; j++ {
 			stage := plan.Stages[j]
 			var states map[string]string
+			historicalCorrection := false
 			if j < admitted {
 				settled := history.Stages[int(plan.BaseStageRevision)+j]
 				if i+1 < len(plans) && j == admitted-1 &&
 					(settled.EffectState == "partial" || settled.EffectState == "rejected") &&
 					plans[i+1].Stages[0].ID == stage.ID {
-					continue
+					next := plans[i+1]
+					historicalCorrection = plan.Epoch != next.Epoch || plan.WriterGeneration != next.WriterGeneration
+					if !historicalCorrection {
+						continue
+					}
 				}
 				states = map[string]string{}
 				for _, child := range settled.Children {
@@ -103,11 +108,13 @@ func creationPairMembers(plans []retainedCreationPlan, history CreationWorkflowV
 					states[child.Reference.ID] = state
 				}
 			}
-			for _, dep := range stage.Dependencies {
-				put(CreationPairMember{StageID: stage.ID, Relation: "dependency", Selection: dep, Admission: "selected_dependency"})
+			if !historicalCorrection {
+				for _, dep := range stage.Dependencies {
+					put(CreationPairMember{StageID: stage.ID, Relation: "dependency", Selection: dep, Admission: "selected_dependency"})
+				}
 			}
 			for _, c := range stage.Commands {
-				if !c.UpdatesDesiredResource() {
+				if !c.UpdatesDesiredResource() || (historicalCorrection && states[c.ID] != "verified") {
 					continue
 				}
 				state := "not_admitted"

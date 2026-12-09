@@ -51,6 +51,8 @@ var panelOperationMessages = map[string][2]string{
 	"service_new":               {"New service", "سرویس جدید"},
 	"service_help":              {"Stable logical endpoints and exact retained resource associations, independent of native execution. Recorded references do not prove current service health.", "نقاط پایانی منطقی پایدار و ارتباط با سوابق دقیق منابع، مستقل از اجرای بومی؛ سوابق ثبت‌شده سلامت فعلی سرویس را اثبات نمی‌کنند."},
 	"services":                  {"Logical services", "سرویس‌های منطقی"},
+	"catalog_read_missing":      {"Current record could not be read. Only your submitted draft is shown; its expected revision has not changed.", "خواندن رکورد فعلی ممکن نبود. فقط پیش‌نویس ارسالی شما نمایش داده می‌شود؛ نسخهٔ مورد انتظار آن تغییر نکرده است."},
+	"catalog_expected_revision": {"Attempted expected revision", "نسخهٔ مورد انتظار در پیش‌نویس"},
 	"catalog_draft_help":        {"Review your uncommitted draft and the current revision; reload before preparing a different edit.", "پیش‌نویس ذخیره‌نشده و نسخه فعلی را بررسی کنید؛ پیش از ویرایش جدید، نسخه فعلی را بازخوانی کنید."},
 	"catalog_reload":            {"Reload current record", "بازخوانی نسخه فعلی"},
 	"record_revision":           {"Revision", "نسخه ثبت‌شده"},

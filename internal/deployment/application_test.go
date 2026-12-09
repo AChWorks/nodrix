@@ -175,4 +175,36 @@ func TestApplicationRechecksRetainedNativePreparation(t *testing.T) {
 	if err = a.verifyPreparedState(ctx, s); err == nil {
 		t.Fatal("changed journal member accepted")
 	}
+	// The same deployment retention check covers the additive local
+	// handoff snapshot, including files whose size can be zero.
+	file(t, member, journal)
+	handoff := filepath.Join(path, recovery.AgentHandoffMember)
+	if err := os.Mkdir(handoff, 0700); err != nil {
+		t.Fatal(err)
+	}
+	local := []byte("private fixture")
+	private := filepath.Join(handoff, "original")
+	file(t, private, local)
+	file(t, filepath.Join(handoff, "empty"), nil)
+	m.Version = 2
+	m.LocalHandoffDirectories = []string{recovery.AgentHandoffMember}
+	m.Components = append(m.Components,
+		recovery.AgentStateComponent{Component: recovery.Component{Name: recovery.AgentHandoffMember + "/empty", SHA256: protocol.Digest(nil)}},
+		recovery.AgentStateComponent{Component: recovery.Component{Name: recovery.AgentHandoffMember + "/original", Bytes: uint64(len(local)), SHA256: protocol.Digest(local)}})
+	raw, err = json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file(t, filepath.Join(path, recovery.AgentStateManifestMember), raw)
+	s.Identity, err = hashAgentPreparation(ctx, path, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = a.verifyPreparedState(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	file(t, private, []byte("changed fixture"))
+	if err = a.verifyPreparedState(ctx, s); err == nil {
+		t.Fatal("changed local handoff member accepted")
+	}
 }

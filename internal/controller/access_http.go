@@ -19,9 +19,10 @@ import (
 )
 
 type accessVerifiedRequest struct {
-	ctx    context.Context
-	digest string
-	id     string
+	ctx     context.Context
+	digest  string
+	id      string
+	channel string
 }
 
 const accessRequestKey = "nodrix.verified.request"
@@ -101,7 +102,7 @@ func (s *Store) callAccess(v accessVerifiedRequest, op accessOperation, raw json
 	// HTTP request. Revocation/rotation affects new admissions, not work
 	// already durably admitted. Do not retain an authenticated session or
 	// hold a database connection across the native operation.
-	p, err := s.authenticateAccess(v.ctx, v.digest)
+	p, err := s.authenticateAccessChannel(v.ctx, v.digest, v.channel)
 	if err != nil || p.ID != v.id {
 		if err == nil {
 			err = accessDenied()
@@ -110,24 +111,42 @@ func (s *Store) callAccess(v accessVerifiedRequest, op accessOperation, raw json
 		slog.Warn("delegated access authentication changed", "request_id", id, "operation", op.Name, "status", code, "class", out.Error.Class)
 		return code, out
 	}
+	return s.callAccessPrincipal(v.ctx, id, p, op, raw)
+}
+func (s *Store) callAccessPrincipal(ctx context.Context, id string, p accessPrincipal, op accessOperation, raw json.RawMessage) (int, accessResult) {
+	attrs := []any{"request_id", id, "actor", p.actor(), "operation", op.Name, "client_revision", p.Revision}
+	if p.human != nil {
+		attrs = append(attrs, "channel", p.human.Channel, "connection", p.human.Connection, "account", p.human.Account)
+	}
 	if !p.hasOperation(op.Name) {
 		code, out := accessResultError(id, accessDenied(), false)
-		slog.Warn("delegated operation denied", "request_id", id, "actor", p.actor(), "operation", op.Name, "client_revision", p.Revision)
+		slog.Warn("application access denied", attrs...)
 		return code, out
+	}
+	// The trusted invocation binds the exact current principal for ordinary
+	// mutations; native transaction admission rechecks before commit.
+	if op.Mutating && p.human != nil {
+		ctx = context.WithValue(ctx, humanRequestKey{}, p)
 	}
 	selection := accessAuditSelection(raw)
-	value, err := op.invoke(v.ctx, p, raw)
+	value, err := op.invoke(ctx, p, raw)
 	if err != nil {
 		code, out := accessResultError(id, err, op.Mutating)
-		slog.Warn("delegated operation failed", append([]any{"request_id", id, "actor", p.actor(), "operation", op.Name, "status", code, "outcome", out.Outcome, "class", out.Error.Class, "stage", out.Error.Stage}, selection...)...)
-		// Never include partial results on a failed scope check.
+		slog.Warn("application operation failed", append(append(attrs, "status", code, "outcome", out.Outcome, "class", out.Error.Class, "stage", out.Error.Stage), selection...)...)
 		return code, out
 	}
-	// Native effect state is carried by the typed result, never inferred
-	// from successful transport/admission.
-	slog.Info("delegated operation completed", append([]any{"request_id", id, "actor", p.actor(), "operation", op.Name, "client_revision", p.Revision}, selection...)...)
+	slog.Info("application operation completed", append(attrs, selection...)...)
 	return http.StatusOK, accessResult{RequestID: id, Outcome: "completed", Result: value}
 }
+
+func (s *Store) authenticateAccessChannel(ctx context.Context, digest, channel string) (accessPrincipal, error) {
+	p, e := s.authenticateAccess(ctx, digest)
+	if e == nil || !errors.Is(e, ErrDenied) {
+		return p, e
+	}
+	return s.authenticateLinked(ctx, digest, channel)
+}
+
 func verifiedAccess(t *auth.TokenInfo) (accessVerifiedRequest, bool) {
 	if t == nil {
 		return accessVerifiedRequest{}, false
@@ -233,7 +252,11 @@ func (s *Store) AccessHTTP(requestTimeout time.Duration, requestBytes int64, sou
 		if e != nil {
 			return nil, auth.ErrInvalidToken
 		}
-		p, e := s.authenticateAccess(ctx, digest)
+		channel := "api"
+		if r.URL.Path == "/mcp" {
+			channel = "mcp"
+		}
+		p, e := s.authenticateAccessChannel(ctx, digest, channel)
 		if e != nil {
 			if errors.Is(e, ErrDenied) {
 				return nil, auth.ErrInvalidToken
@@ -241,7 +264,7 @@ func (s *Store) AccessHTTP(requestTimeout time.Duration, requestBytes int64, sou
 			slog.Warn("delegated authentication unavailable", "request_id", diagnostic.NewRequestID(), "class", diagnostic.Describe(e).Class)
 			return nil, errors.New("authentication unavailable")
 		}
-		return &auth.TokenInfo{UserID: p.ID, Extra: map[string]any{accessRequestKey: accessVerifiedRequest{ctx, digest, p.ID}}}, nil
+		return &auth.TokenInfo{UserID: p.ID, Extra: map[string]any{accessRequestKey: accessVerifiedRequest{ctx, digest, p.ID, channel}}}, nil
 	}, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Del("WWW-Authenticate")
 		mux.ServeHTTP(w, r)

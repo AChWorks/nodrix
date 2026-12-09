@@ -35,6 +35,9 @@ func (s *Store) EnqueuePathRun(ctx context.Context, run protocol.PathRun, actor 
 	if err = s.enqueuePathRunTx(ctx, tx, run, actor); err != nil {
 		return err
 	}
+	if err = s.checkHumanRequest(ctx, tx); err != nil {
+		return err
+	}
 	return tx.Commit(ctx)
 }
 
@@ -361,7 +364,7 @@ func (s *Store) CancelPathRun(ctx context.Context, id string) (PathRunView, erro
 			return out, diagnostic.Known("path.run.cancel", "conflict", ErrConflict)
 		}
 	}
-	_, err = s.db.Exec(ctx, `UPDATE jobs SET cancel_requested=true WHERE command->>'action' IN ('path_measure','path_service_measure') AND command->'path_workload'->>'run_id'=$1
+	_, err = s.execHumanMutation(ctx, `UPDATE jobs SET cancel_requested=true WHERE command->>'action' IN ('path_measure','path_service_measure') AND command->'path_workload'->>'run_id'=$1
  AND state IN ('queued','dispatched') AND coalesce(command->>'writer_generation','')=$2
  AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$2)`, id, s.writerGeneration)
 	if err != nil {

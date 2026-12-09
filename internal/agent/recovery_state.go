@@ -26,7 +26,7 @@ import (
 // process loss. Never stop another process, initialize a missing database,
 // trim a spool, rewrite a fence, or reopen the source with runtime migration.
 func BackupOfflineState(ctx context.Context, journalPath, node, epoch, destination string) (recovery.AgentStateManifest, error) {
-	return backupOfflineState(ctx, journalPath, node, epoch, destination, nil)
+	return backupOfflineState(ctx, journalPath, node, epoch, destination, true, nil)
 }
 
 // BindAndBackupWriterGeneration commits the explicit binding and captures
@@ -35,7 +35,7 @@ func BackupOfflineState(ctx context.Context, journalPath, node, epoch, destinati
 // fails after the binding commits, repeat the same selection; no rollback
 // to the old writer or restoration of stale journal bytes is implied.
 func BindAndBackupWriterGeneration(ctx context.Context, journalPath, node, epoch, destination, previous, next string) (binding WriterBinding, manifest recovery.AgentStateManifest, err error) {
-	manifest, err = backupOfflineState(ctx, journalPath, node, epoch, destination, func() error {
+	manifest, err = backupOfflineState(ctx, journalPath, node, epoch, destination, false, func() error {
 		var e error
 		binding, e = bindLockedWriterGeneration(ctx, journalPath, node, epoch, previous, next)
 		return e
@@ -43,7 +43,7 @@ func BindAndBackupWriterGeneration(ctx context.Context, journalPath, node, epoch
 	return
 }
 
-func backupOfflineState(ctx context.Context, journalPath, node, epoch, destination string, beforeCapture func() error) (recovery.AgentStateManifest, error) {
+func backupOfflineState(ctx context.Context, journalPath, node, epoch, destination string, captureLocalHandoff bool, beforeCapture func() error) (recovery.AgentStateManifest, error) {
 	if err := ctx.Err(); err != nil {
 		return recovery.AgentStateManifest{}, diagnostic.Wrap("agent.recovery.before_capture", err)
 	}
@@ -55,7 +55,7 @@ func backupOfflineState(ctx context.Context, journalPath, node, epoch, destinati
 	// resolve link/.. lexically to a different parent from the filesystem
 	// namespace actually used by native SQLite and the ownership locks.
 	parent, name := filepath.Split(journalPath)
-	if err := recovery.CheckAgentStateDestination(destination, parent, []string{name, name + ".telemetry"}); err != nil {
+	if err := recovery.CheckAgentStateDestination(destination, parent, []string{name, name + ".telemetry"}, name+".handoffs"); err != nil {
 		return recovery.AgentStateManifest{}, err
 	}
 	// Check existence before acquiring a lock; recheck after both locks
@@ -88,7 +88,11 @@ func backupOfflineState(ctx context.Context, journalPath, node, epoch, destinati
 	// The migration-only callback runs inside the private publisher,
 	// after destination namespace/ownership preparation and before
 	// the first native snapshot; never run it for an occupied target.
-	return recovery.CreateAgentState(ctx, destination, node, epoch, telemetry, func(path, member string) (int, error) {
+	handoffSource := ""
+	if captureLocalHandoff {
+		handoffSource = journalPath + ".handoffs"
+	}
+	return recovery.CreateAgentState(ctx, destination, node, epoch, telemetry, handoffSource, func(path, member string) (int, error) {
 		if member == recovery.AgentJournalMember && beforeCapture != nil {
 			if err := beforeCapture(); err != nil {
 				return 0, err
