@@ -340,6 +340,69 @@ func testHumanConnectionWorkflows(t *testing.T, ctx context.Context, store *cont
 	g.post(base+"/group/save", input, 403)
 	g.get(base+"/group/"+group, 403)
 	t.Log("HUMAN_CONNECTION_SAVE_ONLY_RECEIPT_DRAFT_PASS")
+
+	// Exercise the same signed protected review with exact per-resource
+	// grants, without granting unrelated inventory, job or detail reads.
+	const pairUser = "operator-protected-create"
+	const pairID = "lnk_22222222333333334444444455555555"
+	pairValues := connectionFixtureForm()
+	pairValues.Set("workflow_id", "human-protected-review")
+	pairValues.Set("node_a", nodes[0])
+	pairValues.Set("node_b", nodes[1])
+	pairValues.Set("mode", protocol.STLModeIPsecNATT)
+	pairValues.Set("creator_side", "b")
+	pairValues.Set("link_id", pairID)
+	pairValues.Set("transfer", "none")
+	pairValues.Set("prefix_a", "10.217.0.1/30")
+	pairValues.Set("prefix_b", "10.217.0.2/30")
+	var pairGrants []controller.AccessGrant
+	for _, node := range nodes {
+		for _, op := range []string{"creation_pair_preview", "creation_confirm"} {
+			pairGrants = append(pairGrants, controller.AccessGrant{Operation: op, Node: node, Resource: "stl:" + pairID, Action: "ensure"})
+		}
+	}
+	limited := []controller.AccessGrant{pairGrants[0], pairGrants[1], {Operation: "creation_pair_preview", Node: nodes[1], Resource: "address:unrelated", Action: "ensure"}}
+	setGrants(pairUser, limited)
+	pairClient := login(pairUser)
+	pairClient.post(base+"/preview", pairValues, 403)
+	setGrants(pairUser, pairGrants)
+	pairPage, _ := pairClient.post(base+"/preview?lang=en", pairValues, 200)
+	var pairReview controller.CreationOwnerReview
+	must(json.Unmarshal([]byte(opsValue(t, pairPage, "prepared")), &pairReview))
+	if len(pairReview.Plan.Stages) != 2 || pairReview.Plan.Actor != "human:"+pairUser || pairReview.Plan.HumanAuthority == nil {
+		t.Fatal("incorrect scoped protected review")
+	}
+	create, receive := pairReview.Plan.Stages[0].Commands[0], pairReview.Plan.Stages[1].Commands[0]
+	if create.Node != nodes[1] || receive.Node != nodes[0] || create.Resource.Key() != "stl:"+pairID ||
+		receive.ValidateReviewedPairing() != nil || receive.Validate() == nil || receive.QuickPairing.SourceOperation != create.ID {
+		t.Fatal("protected review changed selection or future reference")
+	}
+	noJob(create.ID)
+	noJob(receive.ID)
+	fa, _ = pairClient.post("/human/catalog-language?lang=fa", humanCatalogViewValues(t, pairPage), 200)
+	if opsValue(t, fa, "prepared") != opsValue(t, pairPage, "prepared") || opsValue(t, fa, "signature") != opsValue(t, pairPage, "signature") {
+		t.Fatal("language switch changed protected review")
+	}
+	form = humanConnectionConfirmValues(t, fa)
+	setGrants(pairUser, []controller.AccessGrant{pairGrants[0], pairGrants[1], pairGrants[2]})
+	pairClient.post(base+"/confirm", form, 403)
+	noJob(create.ID)
+	noJob(receive.ID)
+	setGrants(pairUser, pairGrants)
+	pairReceipt, _ := pairClient.post(base+"/confirm?lang=en", form, 200)
+	requirePanelText(t, pairReceipt, "Connection confirmed and admitted.")
+	requirePanelText(t, pairReceipt, "human-protected-review / 1")
+	pairClient.post(base+"/confirm", form, 200)
+	pairClient.get(base+"/workflow/human-protected-review", 403)
+	pairClient.get("/human/resources", 403)
+	job, err := store.Job(ctx, create.ID)
+	must(err)
+	if job.State != "queued" || job.Command.Fingerprint() != create.Fingerprint() {
+		t.Fatal("incorrect creator admission")
+	}
+	noJob(receive.ID)
+	t.Log("HUMAN_PROTECTED_PAIRING_EXACT_REVIEW_PASS")
+
 }
 
 // Only private retained fixtures, not a live resource or engine operation.

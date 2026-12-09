@@ -3,6 +3,8 @@ package controller
 import (
 	"bytes"
 	"context"
+	"crypto/ecdh"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -347,6 +349,175 @@ func testDelegatedCreationWorkflow(t *testing.T, ctx context.Context, s *Store, 
 		t.Fatal("race recovery")
 	}
 	t.Log("DELEGATED_CREATION_DURABLE_PG_MCP_PASS exact TLS MCP review, HTTPS confirm/replay, session close, token rotation, process-independent worker, current scope loss/restoration, expiry/revoke and fresh remaining review, concurrent row-locked grant edit, prior receipts; synthetic native effects")
+}
+
+// The public result and delivery below are synthetic. Exercise real
+// scoped HTTPS calls, the durable Controller and its existing grant
+// semantics without executing native link creation on either node.
+func testDelegatedQuickPairing(t *testing.T, ctx context.Context, s *Store, call func(string, string, any, int) json.RawMessage, newChange func(string, []AccessGrant) (AccessChange, string)) {
+	t.Helper()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(diagnostic.Describe(err))
+		}
+	}
+	const id = "lnk_9876543210abcdef9876543210abcdef"
+	const workflow = "scoped-quick-pairing"
+	const owner = "fixture-owner"
+	selection := protocol.STLQuickPairing{
+		Handoff: protocol.HandoffSelection{ID: "scoped-quick-handoff", Sender: "node-a", Recipient: "node-b", Mode: "ipsec", LinkID: id},
+		IPsec:   &protocol.STLIPsecCreate{STLIPsecEndpoint: protocol.STLIPsecEndpoint{LinkID: id, Encapsulation: "nat-t", UnderlayLocal: "192.0.2.31", UnderlayPeer: "192.0.2.32", Local: "10.216.0.1/30", Peer: "10.216.0.2/30"}},
+	}
+	draft := PairCreationDraft{WorkflowID: workflow, Pair: CreationPair{NodeA: "node-a", NodeB: "node-b"}, QuickPairings: []protocol.STLQuickPairing{selection}}
+	resource := selection.Handoff.Resource()
+	var grants []AccessGrant
+	for _, node := range []string{"node-a", "node-b"} {
+		for _, op := range []string{"creation_pair_preview", "creation_confirm", "creation_status"} {
+			action := "ensure"
+			if op == "creation_status" {
+				action = ""
+			}
+			grants = append(grants, AccessGrant{op, node, resource, action})
+		}
+	}
+	// A grant on an unrelated resource at the second participant does
+	// not authorize the selected pairing, even though both nodes occur.
+	incomplete := slices.DeleteFunc(append([]AccessGrant{}, grants...), func(g AccessGrant) bool { return g.Node == "node-b" && g.Operation == "creation_pair_preview" })
+	incomplete = append(incomplete, AccessGrant{"creation_pair_preview", "node-b", "address:one", "ensure"})
+	limited, limitedToken := newChange("quick-pair-limited", incomplete)
+	_, err := s.SaveAccessClient(ctx, limited, owner)
+	must(err)
+	call(limitedToken, "creation_pair_preview", draft, 403)
+	change, token := newChange("quick-pair-scoped", grants)
+	_, err = s.SaveAccessClient(ctx, change, owner)
+	must(err)
+	edit := func(g []AccessGrant) {
+		t.Helper()
+		next := AccessChange{ID: change.ID, ExpectedRevision: change.Revision, Revision: diagnostic.NewRequestID(), Grants: g}
+		_, e := s.SaveAccessClient(ctx, next, owner)
+		must(e)
+		change = next
+	}
+	noJob := func(id string) {
+		t.Helper()
+		if _, e := s.Job(ctx, id); !errors.Is(e, pgx.ErrNoRows) {
+			t.Fatal("unexpected admitted effect", id, e)
+		}
+	}
+	var review CreationOwnerReview
+	must(json.Unmarshal(call(token, "creation_pair_preview", draft, 200), &review))
+	if len(review.Plan.Stages) != 2 || review.Plan.Origin != creationDelegatedOrigin {
+		t.Fatal("wrong reviewed scope")
+	}
+	create, ref := review.Plan.Stages[0].Commands[0], review.Plan.Stages[1].Commands[0]
+	if create.Validate() != nil || ref.ValidateReviewedPairing() != nil || ref.Validate() == nil {
+		t.Fatal("incorrect reviewed reference")
+	}
+	noJob(create.ID)
+	noJob(ref.ID)
+	if _, e := s.HandoffStatus(ctx, selection.Handoff.ID); !errors.Is(e, pgx.ErrNoRows) {
+		t.Fatal("preview persisted transfer", e)
+	}
+	withoutConfirm := slices.DeleteFunc(append([]AccessGrant{}, grants...), func(g AccessGrant) bool { return g.Node == "node-b" && g.Operation == "creation_confirm" })
+	edit(withoutConfirm)
+	call(token, "creation_confirm", review, 403)
+	noJob(create.ID)
+	edit(grants)
+	call(token, "creation_confirm", review, 200)
+	call(token, "creation_confirm", review, 200)
+	noJob(ref.ID)
+	// Older Agents retain ordinary compatibility, but do not receive an
+	// incomplete protected reservation under an older wire contract.
+	poll := func(node string, features []string) protocol.PollResult {
+		t.Helper()
+		out, e := s.Poll(ctx, node, protocol.PollRequest{Version: protocol.Version, Node: node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ConfiguredAdapters: []string{"stl"}, ResourceFeatures: features})
+		must(e)
+		return out
+	}
+	if len(poll(create.Node, nil).Commands) != 0 {
+		t.Fatal("legacy Agent received protected reservation")
+	}
+	actual := poll(create.Node, protocol.ResourceFeatures())
+	if len(actual.Commands) != 1 || actual.Commands[0].Fingerprint() != create.Fingerprint() {
+		t.Fatal("exact creator not dispatched")
+	}
+	public, err := selection.Reservation(create.Node)
+	must(err)
+	public.Link.IPsec = &protocol.STLIPsecLink{ProviderIncarnation: "i1:11111111111111111111111111111111"}
+	r := protocol.NewReceipt(create, "verified", "synthetic native result")
+	r.Observed, r.QuickPairingResource = "present", &public
+	must(s.AcceptReceipt(ctx, create.Node, r))
+	status := func() CreationOwnerStatus {
+		t.Helper()
+		var v CreationOwnerStatus
+		must(json.Unmarshal(call(token, "creation_status", accessID{workflow}, 200), &v))
+		return v
+	}
+	v := status()
+	if v.NextAdmission == nil || v.NextAdmission.State != "waiting_handoff" {
+		t.Fatal("incorrect waiting state", v.NextAdmission)
+	}
+	// Controller test uses an opaque synthetic envelope and exact ACK;
+	// cryptographic transport and actual Journal tests are separate.
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	must(err)
+	_, err = s.PollHandoff(ctx, ref.Node, protocol.HandoffPoll{Version: protocol.Version, Node: ref.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, PublicKey: key.PublicKey().Bytes()})
+	must(err)
+	h, err := s.HandoffStatus(ctx, selection.Handoff.ID)
+	must(err)
+	envelope := protocol.HandoffEnvelope{Binding: protocol.HandoffBinding{Intent: h.Intent, RecipientKeySHA256: protocol.Digest(key.PublicKey().Bytes())}, Ciphertext: bytes.Repeat([]byte{0x42}, 64)}
+	must(s.PublishHandoff(ctx, create.Node, envelope))
+	delivery := protocol.HandoffReceipt{Binding: envelope.Binding, EnvelopeSHA256: envelope.Fingerprint()}
+	edit(withoutConfirm)
+	must(s.AcceptHandoff(ctx, ref.Node, delivery))
+	allow := func(context.Context, CreationPlannedStage) error { return nil }
+	if _, e := s.AdvanceCreationPlan(ctx, workflow, review.Plan.Actor, allow); !errors.Is(e, ErrDenied) {
+		t.Fatal("current participant grant bypassed", e)
+	}
+	noJob(ref.ID)
+	v = status()
+	if v.NextAdmission == nil || v.NextAdmission.State != "blocked" {
+		t.Fatal("scope loss not projected", v.NextAdmission)
+	}
+	withoutRead := slices.DeleteFunc(append([]AccessGrant{}, grants...), func(g AccessGrant) bool { return g.Node == "node-b" && g.Operation == "creation_status" })
+	edit(withoutRead)
+	call(token, "creation_status", accessID{workflow}, 403)
+	// Restoring the existing scope in the same authority lifetime
+	// continues exactly the original review without a new confirmation.
+	edit(grants)
+	progress, err := s.AdvanceCreationPlan(ctx, workflow, review.Plan.Actor, allow)
+	must(err)
+	if progress.State != "admitted" {
+		t.Fatal("existing review did not continue", progress)
+	}
+	if len(poll(ref.Node, nil).Commands) != 0 {
+		t.Fatal("legacy Agent received resolved protected import")
+	}
+	actual = poll(ref.Node, protocol.ResourceFeatures())
+	if len(actual.Commands) != 1 {
+		t.Fatal("expected one recipient effect")
+	}
+	resolved := actual.Commands[0]
+	if resolved.ID != ref.ID || resolved.Validate() != nil || resolved.QuickPairing.Delivery == nil || *resolved.QuickPairing.Delivery != delivery ||
+		resolved.QuickPairing.Sender == nil || !samePairingResource(*resolved.QuickPairing.Sender, public) {
+		t.Fatal("resolved import changed exact selection")
+	}
+	recipient, err := selection.Reservation(ref.Node)
+	must(err)
+	recipient.Link.IPsec = &protocol.STLIPsecLink{ProviderIncarnation: "i1:22222222222222222222222222222222"}
+	r = protocol.NewReceipt(resolved, "verified", "synthetic recipient result")
+	r.Observed, r.QuickPairingResource = "present", &recipient
+	must(s.AcceptReceipt(ctx, ref.Node, r))
+	if status().Progress.State != "complete" {
+		t.Fatal("reviewed workflow did not complete")
+	}
+	job, err := s.Job(ctx, create.ID)
+	must(err)
+	if job.State != "verified" || job.Receipt == nil || job.Receipt.QuickPairingResource == nil || !samePairingResource(*job.Receipt.QuickPairingResource, public) {
+		t.Fatal("creator result lost")
+	}
+	t.Log("SCOPED_QUICK_PAIRING_HTTPS_PASS")
 }
 
 func testDelegatedConnections(t *testing.T, ctx context.Context, s *Store, call func(string, string, any, int) json.RawMessage, newChange func(string, []AccessGrant) (AccessChange, string), ownerToken string, a, b InspectSelection) {
