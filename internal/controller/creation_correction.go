@@ -40,20 +40,23 @@ func correctionSelectionError() error {
 	return diagnostic.Known("creation.correction.selection", "validation", errors.New("select affected remaining operations or exact dependencies; keep verified effects unchanged"))
 }
 
-// Build from the exact retained latest review. The caller supplies current
-// revisions, explicit affected native changes and explicit dependency
-// replacements. No native effect, automatic retry or new authority.
-func compileCreationCorrection(v CreationPlanView, d CreationCorrectionDraft) (CreationPlanSubmission, error) {
-	out := CreationPlanSubmission{WorkflowID: d.WorkflowID, ExpectedPlanRevision: d.ExpectedPlanRevision, ExpectedStageRevision: d.ExpectedStageRevision, Pair: v.Plan.Pair}
-	if d.WorkflowID != v.Plan.WorkflowID || d.ExpectedPlanRevision != v.Plan.Revision || d.ExpectedStageRevision != v.History.Revision {
-		return out, creationConflict("plan_revision")
+// CorrectionRemainingStages shares the compiler's stage boundary. It is
+// a presentation projection, never authority to admit or modify effects.
+func (v CreationPlanView) CorrectionRemainingStages() []CreationPlannedStage {
+	first, _, err := correctionStart(v)
+	if err != nil || first >= int64(len(v.Plan.Stages)) {
+		return nil
 	}
+	return v.Plan.Stages[first:]
+}
+
+func correctionStart(v CreationPlanView) (int64, bool, error) {
 	if v.Progress.State != "partial" && v.Progress.State != "rejected" && v.Progress.State != "ready" && v.Progress.State != "historical" {
-		return out, creationConflict("correction_state")
+		return 0, false, creationConflict("correction_state")
 	}
 	admitted := v.History.Revision - v.Plan.BaseStageRevision
 	if admitted <= 0 || admitted > int64(len(v.Plan.Stages)) || v.History.Revision != int64(len(v.History.Stages)) {
-		return out, creationPlanIntegrity()
+		return 0, false, creationPlanIntegrity()
 	}
 	// A retired writer cannot drive its old review. A new review may
 	// continue a settled stage or explicitly retry its rejected children.
@@ -67,11 +70,31 @@ func compileCreationCorrection(v CreationPlanView, d CreationCorrectionDraft) (C
 			state = "ready"
 		case "partial", "rejected":
 		default:
-			return out, creationConflict("correction_state")
+			return 0, false, creationConflict("correction_state")
 		}
 	}
 	ready := state == "ready"
 	first := admitted
+	if !ready {
+		first--
+	}
+	return first, ready, nil
+}
+
+// Build from the exact retained latest review. The caller supplies current
+// revisions, explicit affected native changes and explicit dependency
+// replacements. No native effect, automatic retry or new authority.
+func compileCreationCorrection(v CreationPlanView, d CreationCorrectionDraft) (CreationPlanSubmission, error) {
+	out := CreationPlanSubmission{WorkflowID: d.WorkflowID, ExpectedPlanRevision: d.ExpectedPlanRevision, ExpectedStageRevision: d.ExpectedStageRevision, Pair: v.Plan.Pair}
+	if d.WorkflowID != v.Plan.WorkflowID || d.ExpectedPlanRevision != v.Plan.Revision || d.ExpectedStageRevision != v.History.Revision {
+		return out, creationConflict("plan_revision")
+	}
+	first, ready, err := correctionStart(v)
+	if err != nil {
+		return out, err
+	}
+	admitted := v.History.Revision - v.Plan.BaseStageRevision
+	historical := v.Progress.State == "historical"
 	rejected := map[string]bool{}
 	verified := map[string]bool{}
 	admittedOperations := map[string]bool{}
@@ -86,7 +109,6 @@ func compileCreationCorrection(v CreationPlanView, d CreationCorrectionDraft) (C
 		}
 	}
 	if !ready {
-		first--
 		for _, child := range v.History.Stages[v.History.Revision-1].Children {
 			if child.Job == nil {
 				return out, creationConflict("missing_history")

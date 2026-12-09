@@ -72,5 +72,6 @@ func (p *panel) humanConnectionDetail(w http.ResponseWriter, r *http.Request, s 
 	}
 	v.Ops.ConnectionEvidenceFailure = detailFailure
 	v.Ops.ReadComplete = detailFailure == nil && v.Ops.ConnectionStatusFailure == nil
+	p.fillConnectionCorrection(ctx, s, &v)
 	p.render(w, r, v, http.StatusOK)
 }

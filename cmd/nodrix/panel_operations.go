@@ -26,6 +26,8 @@ type panelOperations struct {
 	ConnectionStatus                                   *controller.CreationOwnerStatus
 	ConnectionOwner                                    string
 	ConnectionDraft                                    *panelConnectionDraft
+	CorrectionChoices                                  []panelConnectionChoice
+	CorrectionIncomplete                               bool
 	ConnectionEvidenceFailure, ConnectionStatusFailure *humanCatalogFailure
 
 	NodeMetadata                                *nodeMetadataDraft
@@ -133,6 +135,7 @@ func (p *panel) operationalRoutes() {
 		{"POST /operations/submit", p.operationalSubmit},
 		{"POST /operations/{id}/lifecycle-preview", p.operationalLifecyclePreview},
 		{"POST /operations/repair-preview", p.operationalRepairPreview},
+		{"POST /operations/{id}/tuning-preview", p.operationalTuningPreview},
 		{"GET /operations/{id}", p.operationalJob},
 	} {
 		p.mux.HandleFunc(route.pattern, p.withOwner(route.handler))
@@ -881,6 +884,33 @@ func (p *panel) operationalRepairPreview(w http.ResponseWriter, r *http.Request,
 	}
 	if err != nil {
 		p.fail(w, r, v, "repair.preview", err)
+		return
+	}
+	raw, _ := json.Marshal(command)
+	setPrepared(v.Ops, command, string(raw), operationSignature(s.ViewKey, string(raw)))
+	p.render(w, r, v, http.StatusOK)
+}
+
+func (p *panel) operationalTuningPreview(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v, ok := p.livePage(w, r, s, "operation_new")
+	if !ok {
+		return
+	}
+	request, err := readNativeTuning(r.PostForm)
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	var command protocol.Command
+	if err == nil {
+		command, err = p.backup.store.SelectedSTLTuningCommand(ctx, r.PathValue("id"), r.PostForm.Get("id"), request)
+	}
+	if err == nil {
+		command, err = p.backup.store.PreviewOperation(ctx, command, "panel-owner:"+p.cfg.Owner)
+	}
+	if err != nil {
+		p.fail(w, r, v, "tuning.preview", err)
 		return
 	}
 	raw, _ := json.Marshal(command)

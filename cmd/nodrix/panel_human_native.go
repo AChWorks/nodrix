@@ -6,6 +6,9 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -244,6 +247,72 @@ func (p *panel) humanRepairPreview(w http.ResponseWriter, r *http.Request, s pan
 	if status == http.StatusOK {
 		if command, ok := result.Result.(protocol.Command); ok {
 			p.humanReviewCommand(w, r, s, v, command, nil)
+			return
+		}
+		status = http.StatusServiceUnavailable
+	}
+	f := &humanCatalogFailure{Status: status, RequestID: result.RequestID, Outcome: result.Outcome}
+	if result.Error != nil {
+		f.Stage, f.Class = result.Error.Stage, result.Error.Class
+	}
+	p.humanReviewCommand(w, r, s, v, protocol.Command{}, f)
+}
+
+// A selected setting is a native transaction, never a replacement Ensure.
+func readNativeTuning(form url.Values) (protocol.STLTuning, error) {
+	var request protocol.STLTuning
+	switch form.Get("setting") {
+	case "mtu":
+		m := &protocol.STLMTUPolicy{Mode: form.Get("mtu_mode")}
+		if m.Mode == "manual" {
+			n, err := strconv.ParseUint(form.Get("mtu_bytes"), 10, 32)
+			if err != nil {
+				return request, panelError("tuning.mtu", "Enter the selected manual MTU.")
+			}
+			m.Bytes = int(n)
+		}
+		request.MTU = m
+	case "tx_queue":
+		q := &protocol.STLTXQueuePolicy{Managed: form.Get("queue_mode") == "managed"}
+		if mode := form.Get("queue_mode"); mode != "managed" && mode != "unmanaged" {
+			return request, panelError("tuning.queue", "Select the native queue policy.")
+		}
+		if q.Managed {
+			n, err := strconv.ParseUint(form.Get("queue_packets"), 10, 32)
+			if err != nil {
+				return request, panelError("tuning.queue", "Enter the selected packet count.")
+			}
+			q.Packets = uint32(n)
+		}
+		request.TXQueue = q
+	default:
+		return request, panelError("tuning.selection", "Select one native setting.")
+	}
+	request.AllowDependent = form.Get("allow_dependent") == "yes"
+	request.ExpectedDependents = strings.FieldsFunc(form.Get("expected_dependents"), func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\r' || r == '\t' })
+	slices.Sort(request.ExpectedDependents)
+	return request, nil
+}
+
+func (p *panel) humanTuningPreview(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v, ok := p.humanNativePage(w, r, s)
+	if !ok {
+		return
+	}
+	request, err := readNativeTuning(r.PostForm)
+	if err != nil {
+		p.humanReviewCommand(w, r, s, v, protocol.Command{}, localCatalogFailure(err))
+		return
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	status, result := p.humanAccess.PreviewSelectedSTLTuning(ctx, *s.Human, r.PathValue("id"), r.PostForm.Get("id"), request)
+	if status == http.StatusOK {
+		if c, ok := result.Result.(protocol.Command); ok {
+			p.humanReviewCommand(w, r, s, v, c, nil)
 			return
 		}
 		status = http.StatusServiceUnavailable

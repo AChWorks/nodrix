@@ -78,6 +78,7 @@ func (p *panel) humanRoutes() {
 	p.mux.HandleFunc("POST /human/jobs/{id}/lifecycle-preview", p.withHuman(p.humanLifecyclePreview))
 	p.mux.HandleFunc("POST /human/jobs/submit", p.withHuman(p.humanNativeSubmit))
 	p.mux.HandleFunc("POST /human/jobs/repair-preview", p.withHuman(p.humanRepairPreview))
+	p.mux.HandleFunc("POST /human/jobs/{id}/tuning-preview", p.withHuman(p.humanTuningPreview))
 	p.mux.HandleFunc("GET /human/connections", p.withHuman(p.humanConnections))
 	p.mux.HandleFunc("GET /human/connections/new", p.withHuman(p.humanConnectionNew))
 	p.mux.HandleFunc("POST /human/connections/preview", p.withHuman(p.humanConnectionPreview))

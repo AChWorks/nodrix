@@ -38,7 +38,7 @@ func testHumanNativeMember(t *testing.T, ctx context.Context, store *controller.
 	must(err)
 	poll := func(id string) protocol.Command {
 		t.Helper()
-		out, err := store.Poll(ctx, node, protocol.PollRequest{Version: protocol.Version, Node: node, Epoch: epoch, WriterGeneration: inv.WriterGeneration, ConfiguredAdapters: []string{"backhaul"}, ResourceFeatures: protocol.ResourceFeatures(), NativeRepair: true})
+		out, err := store.Poll(ctx, node, protocol.PollRequest{Version: protocol.Version, Node: node, Epoch: epoch, WriterGeneration: inv.WriterGeneration, ConfiguredAdapters: []string{"backhaul", "stl"}, ResourceFeatures: protocol.ResourceFeatures(), NativeRepair: true})
 		must(err)
 		for _, c := range out.Commands {
 			if c.ID == id {
@@ -167,4 +167,63 @@ func testHumanNativeMember(t *testing.T, ctx context.Context, store *controller.
 	}
 	p.post("/human/jobs/submit", review, 200)
 	t.Log("HUMAN_NATIVE_MEMBER_INSPECT_LIFECYCLE_PASS")
+	// Exercise one independent native STL edit; no synthetic replacement
+	// of the resource and no unrelated grant is required.
+	link := protocol.Resource{Engine: "stl", Instance: "lnk_44444444444444444444444444444444", Link: &protocol.Link{Backend: "gre", UnderlayLocal: "192.0.2.1", UnderlayPeer: "192.0.2.2", Local: "198.18.10.1/30", Peer: "198.18.10.2/30"}}
+	const linkRetained = "human-native-stl-retained"
+	must(store.Enqueue(ctx, protocol.Command{ID: linkRetained, Node: node, Action: "ensure", Resource: link}, "fixture-owner"))
+	linkCreate := poll(linkRetained)
+	lr := protocol.NewReceipt(linkCreate, "verified", "synthetic native link")
+	lr.Observed = "present"
+	must(store.AcceptReceipt(ctx, node, lr))
+	const tuneAccount = "operator-native-tune"
+	tuneGrants := []controller.AccessGrant{
+		{Operation: "inspect", Node: node, Resource: link.Key()},
+		{Operation: "job", Node: node, Resource: link.Key()},
+		{Operation: "operation_preview", Node: node, Resource: link.Key(), Action: protocol.STLTuneAction},
+		{Operation: "operation_submit", Node: node, Resource: link.Key(), Action: protocol.STLTuneAction},
+	}
+	setGrants(tuneAccount, tuneGrants)
+	tuner := login(tuneAccount)
+	const linkInspection = "human-native-stl-inspection"
+	tuner.post("/human/resources/inspect", url.Values{"id": {linkInspection}, "node": {node}, "resource": {link.Key()}, "source": {"central"}, "operation": {linkRetained}, "fence": {"0"}, "epoch": {epoch}, "writer_generation": {inv.WriterGeneration}, "lifecycle": {"yes"}}, 303)
+	linkRead := poll(linkInspection)
+	lr = protocol.NewReceipt(linkRead, "verified", "synthetic selected STL observation")
+	lr.Observed, lr.DesiredLifecycle, lr.NativeLifecycle = "present", "active", "active"
+	lr.LifecycleRevision = protocol.Digest([]byte("stl-lifecycle"))
+	lr.NativeInstanceIdentity = protocol.Digest([]byte("stl-instance"))
+	lr.NativeInstanceRevision = protocol.Digest([]byte("stl-config"))
+	must(store.AcceptReceipt(ctx, node, lr))
+	tuneEndpoint := "/human/jobs/" + linkInspection + "/tuning-preview"
+	requirePanelText(t, tuner.get("/human/jobs/"+linkInspection+"?lang=en", 200), `action="`+tuneEndpoint+`"`)
+	const tuneID = "human-native-stl-queue"
+	const dependent = "lnk_55555555555555555555555555555555"
+	tuneForm := url.Values{"id": {tuneID}, "setting": {"tx_queue"}, "queue_mode": {"managed"}, "queue_packets": {"0"}, "allow_dependent": {"yes"}, "expected_dependents": {dependent}}
+	// Explicit dependent effect cannot borrow the primary member grant.
+	tuner.post(tuneEndpoint, tuneForm, 403)
+	dependentGrants := append(append([]controller.AccessGrant{}, tuneGrants...), controller.AccessGrant{Operation: "operation_preview", Node: node, Resource: "stl:" + dependent, Action: protocol.STLTuneAction})
+	setGrants(tuneAccount, dependentGrants)
+	tuned, _ := tuner.post(tuneEndpoint+"?lang=en", tuneForm, 200)
+	tuneConfirm := humanConnectionConfirmValues(t, tuned)
+	var tuneCommand protocol.Command
+	must(json.Unmarshal([]byte(tuneConfirm.Get("prepared")), &tuneCommand))
+	if tuneCommand.Action != protocol.STLTuneAction || tuneCommand.STLTuning == nil || tuneCommand.STLTuning.TXQueue == nil || !tuneCommand.STLTuning.TXQueue.Managed || tuneCommand.STLTuning.TXQueue.Packets != 0 || tuneCommand.STLTuning.Selection.NativeRevision != lr.NativeInstanceRevision {
+		t.Fatal("native tuning lost exact setting or selected revision")
+	}
+	tuner.post("/human/jobs/submit", tuneConfirm, 403)
+	if _, err := store.Job(ctx, tuneID); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatal("unauthorized dependent tuning admitted", err)
+	}
+	// Use the same primary operation, without any dependent effect.
+	tuneForm.Del("allow_dependent")
+	tuneForm.Del("expected_dependents")
+	tuned, _ = tuner.post(tuneEndpoint, tuneForm, 200)
+	tuneConfirm = humanConnectionConfirmValues(t, tuned)
+	tuner.post("/human/jobs/submit", tuneConfirm, 303)
+	tuneCommand = poll(tuneID)
+	if tuneCommand.STLTuning == nil || tuneCommand.STLTuning.AllowDependent || len(tuneCommand.STLTuning.ExpectedDependents) != 0 || tuneCommand.Resource.Key() != link.Key() {
+		t.Fatal("native tuning changed independent effect")
+	}
+	t.Log("HUMAN_NATIVE_STL_TUNING_SCOPE_PASS")
+
 }

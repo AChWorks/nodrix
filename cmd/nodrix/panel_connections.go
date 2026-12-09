@@ -110,6 +110,7 @@ func (p *panel) operationalConnectionDetail(w http.ResponseWriter, r *http.Reque
 		p.fail(w, r, v, "connections.detail", err)
 		return
 	}
+	p.fillConnectionCorrection(ctx, s, &v)
 	p.render(w, r, v, 200)
 }
 func newPanelConnectionDraft(values url.Values) *panelConnectionDraft {
@@ -333,8 +334,61 @@ func (p *panel) operationalConnectionGroupSave(w http.ResponseWriter, r *http.Re
 	p.redirect(w, r, connectionURL("group", change.ID))
 }
 func connectionCanRetry(s *controller.CreationOwnerStatus, owner string) bool {
-	return s != nil && s.Plan.Origin == "panel-owner" && s.Plan.Actor == "panel-owner:"+owner && (s.Progress.State == "partial" || s.Progress.State == "rejected")
+	if s == nil || s.Plan.Origin != "panel-owner" || s.Plan.Actor != "panel-owner:"+owner {
+		return false
+	}
+	if s.Progress.State == "partial" || s.Progress.State == "rejected" {
+		return true
+	}
+	for _, stage := range s.CorrectionRemainingStages() {
+		if len(stage.Dependencies) != 0 {
+			return true
+		}
+	}
+	return false
 }
+
+// Both browser roles use the same exact retained-reference projection.
+func (p *panel) fillConnectionCorrection(ctx context.Context, s panelSession, v *panelPage) {
+	status := v.Ops.ConnectionStatus
+	if status == nil || v.Human && !humanConnectionCanCorrect(v.HumanView, status) ||
+		!v.Human && !connectionCanRetry(status, v.Ops.ConnectionOwner) {
+		return
+	}
+	hasDependencies := false
+	for _, stage := range status.CorrectionRemainingStages() {
+		hasDependencies = hasDependencies || len(stage.Dependencies) != 0
+	}
+	if !hasDependencies {
+		return
+	}
+	q := controller.BrowseQuery{Limit: 25}
+	var choices []panelConnectionChoice
+	for {
+		var page controller.BrowsePage[controller.InspectSelection]
+		var err error
+		if v.Human {
+			page, err = p.humanAccess.ConnectionCorrectionSelections(ctx, *s.Human, q)
+		} else {
+			var resources controller.BrowsePage[controller.ResourceInventory]
+			resources, err = p.backup.store.ListResources(ctx, q)
+			page.Items, page.NextCursor = controller.ConnectionSelectableMembers(resources), resources.NextCursor
+		}
+		if err != nil {
+			v.Ops.CorrectionIncomplete = true
+			return
+		}
+		for _, sel := range page.Items {
+			choices = append(choices, panelConnectionChoice{Selection: sel, Raw: selectionJSON(sel)})
+		}
+		if page.NextCursor == "" {
+			v.Ops.CorrectionChoices = choices
+			return
+		}
+		q.Cursor = page.NextCursor
+	}
+}
+
 func connectionRejected(s *controller.CreationOwnerStatus) []controller.CreationStageChild {
 	var result []controller.CreationStageChild
 	if s == nil || len(s.History.Stages) == 0 {
@@ -377,6 +431,21 @@ func readConnectionCorrection(form url.Values) (controller.CreationCorrectionDra
 	draft := controller.CreationCorrectionDraft{WorkflowID: form.Get("workflow_id"), ExpectedPlanRevision: rev, ExpectedStageRevision: stage}
 	for _, id := range form["retry"] {
 		draft.Operations = append(draft.Operations, controller.CreationOperationChange{OperationID: id})
+	}
+	stages, before, after := form["dependency_stage"], form["dependency_before"], form["dependency_after"]
+	if len(stages) != len(before) || len(before) != len(after) {
+		return controller.CreationCorrectionDraft{}, connectionFormError("Reload the exact dependency selections.")
+	}
+	for i, raw := range after {
+		if raw == "" {
+			continue
+		}
+		b, err := parseServiceAttach(before[i])
+		a, err2 := parseServiceAttach(raw)
+		if err != nil || err2 != nil || b == nil || a == nil || !protocol.ValidID(stages[i]) {
+			return controller.CreationCorrectionDraft{}, connectionFormError("Select exact retained dependency records.")
+		}
+		draft.Dependencies = append(draft.Dependencies, controller.CreationDependencyChange{StageID: stages[i], Before: *b, After: *a})
 	}
 	return draft, nil
 }
