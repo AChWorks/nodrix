@@ -312,6 +312,20 @@ func (s *Store) creationStatusFrom(ctx context.Context, tx pgx.Tx, plans []retai
 		out.NextAdmission = &CreationAdmissionFinding{State: "blocked", Class: d.Class, Stage: d.Stage}
 		return out, nil
 	}
+	// The retained review can reference an earlier native result which
+	// is not yet a dispatchable command. Report actual delivery waiting,
+	// rather than implying import can be admitted before its original.
+	_, resolved, waiting, err := s.resolveCreationStage(ctx, tx, v.Plan, int(v.History.Revision-v.Plan.BaseStageRevision), history)
+	if err != nil {
+		d := diagnostic.Describe(err)
+		out.NextAdmission = &CreationAdmissionFinding{State: "blocked", Class: d.Class, Stage: d.Stage}
+		return out, nil
+	}
+	if waiting {
+		out.NextAdmission = &CreationAdmissionFinding{State: "waiting_handoff"}
+		return out, nil
+	}
+	next.Commands = resolved
 	// This is advisory only. Reuse ordinary exact replay, dependency and
 	// native operation preview in the same read-only history snapshot.
 	replay, err := exactStageReplay(ctx, tx, next.Commands)

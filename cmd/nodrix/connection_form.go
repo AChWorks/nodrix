@@ -62,12 +62,20 @@ func connectionFormDraft(v url.Values) (controller.PairCreationDraft, error) {
 		}
 	case "new":
 		mode := v.Get("mode")
-		if !slices.Contains(protocol.STLPlainModes(), mode) {
-			return d, connectionFormError("Select a supported plain STL mode.")
-		}
 		id := v.Get("link_id")
 		if id == "" {
 			id = "lnk_" + protocol.Digest([]byte(d.WorkflowID + "\x00connectivity"))[:32]
+		}
+		if connectionQuickMode(mode) {
+			pairing, err := connectionQuickPairing(v, d.Pair, id, mode)
+			if err != nil {
+				return d, err
+			}
+			d.QuickPairings = append(d.QuickPairings, pairing)
+			break
+		}
+		if !slices.Contains(protocol.STLPlainModes(), mode) {
+			return d, connectionFormError("Select an implemented STL mode.")
 		}
 		// Both sides use the same selected identity; all native validation
 		// and local resource effects remain the provider's responsibility.
@@ -199,6 +207,68 @@ func connectionFormDraft(v url.Values) (controller.PairCreationDraft, error) {
 	return d, nil
 }
 
+// Protected Quick Link inputs use the same selected connection and native
+// creation contract. Keys, original custody and receiver import are not
+// operator-supplied configuration or separate confirmation steps.
+func connectionQuickMode(mode string) bool {
+	return mode == protocol.STLModeWireGuard || mode == protocol.STLModeIPsecESP || mode == protocol.STLModeIPsecNATT
+}
+
+func connectionSTLModes() []string {
+	return append(protocol.STLPlainModes(), protocol.STLModeWireGuard, protocol.STLModeIPsecESP, protocol.STLModeIPsecNATT)
+}
+
+func connectionQuickPairing(v url.Values, pair controller.CreationPair, id, mode string) (protocol.STLQuickPairing, error) {
+	local, peer := "a", "b"
+	sender, recipient := pair.NodeA, pair.NodeB
+	switch v.Get("creator_side") {
+	case "", "a":
+	case "b":
+		local, peer = peer, local
+		sender, recipient = recipient, sender
+	default:
+		return protocol.STLQuickPairing{}, connectionFormError("Select the creator endpoint.")
+	}
+	// The compiler supplies the stable transfer ID for API callers too;
+	// the form uses the same deterministic domain as the reviewed workflow.
+	h := protocol.HandoffSelection{ID: controller.PairCreationHandoffID(v.Get("workflow_id"), sender, id), Sender: sender, Recipient: recipient, LinkID: id}
+	p := protocol.STLQuickPairing{Handoff: h}
+	if mode == protocol.STLModeWireGuard {
+		p.Handoff.Mode = "wireguard"
+		port, err := pairFormPort(v.Get("udp_port_" + local))
+		if err != nil {
+			return p, err
+		}
+		remotePort, err := pairFormPort(v.Get("udp_port_" + peer))
+		if err != nil {
+			return p, err
+		}
+		keepalive, err := pairFormPort(v.Get("keepalive_" + local))
+		if err != nil {
+			return p, err
+		}
+		peerKeepalive, err := pairFormPort(v.Get("keepalive_" + peer))
+		if err != nil {
+			return p, err
+		}
+		p.WireGuard = &protocol.STLWireGuardCreate{LinkID: id, UnderlayLocal: v.Get("underlay_" + local), UnderlayPeer: v.Get("underlay_" + peer),
+			Local: v.Get("prefix_" + local), Peer: v.Get("prefix_" + peer), ListenPort: port, PeerPort: remotePort,
+			LocalKeepalive: keepalive, PeerKeepalive: peerKeepalive,
+			LocalRoutedPrefixes: strings.Fields(strings.ReplaceAll(v.Get("routed_prefixes_"+local), ",", " ")),
+			PeerRoutedPrefixes:  strings.Fields(strings.ReplaceAll(v.Get("routed_prefixes_"+peer), ",", " "))}
+	} else {
+		p.Handoff.Mode = "ipsec"
+		_, encapsulation := (protocol.Link{Backend: mode}).STLNativeMode()
+		mtu, err := connectionMTU(v, local)
+		if err != nil {
+			return p, err
+		}
+		p.IPsec = &protocol.STLIPsecCreate{STLIPsecEndpoint: protocol.STLIPsecEndpoint{LinkID: id, Encapsulation: encapsulation,
+			UnderlayLocal: v.Get("underlay_" + local), UnderlayPeer: v.Get("underlay_" + peer), Local: v.Get("prefix_" + local), Peer: v.Get("prefix_" + peer)}, MTU: mtu}
+	}
+	return p, p.Validate()
+}
+
 // Metadata-only pair selection has no side effects. Both human interfaces
 // build the same catalog change from the explicit pair and current writer.
 func connectionGroupDraft(d controller.PairCreationDraft, name, writer string) controller.ConnectionChange {
@@ -212,7 +282,7 @@ func connectionGroupDraft(d controller.PairCreationDraft, name, writer string) c
 }
 
 func connectionHasEffects(d controller.PairCreationDraft) bool {
-	return len(d.Connectivity)+len(d.Transfer) > 0
+	return len(d.Connectivity)+len(d.QuickPairings)+len(d.Transfer) > 0
 }
 
 // Native omission is represented by a blank field. Explicit zero and false
@@ -289,8 +359,7 @@ func parseConnectionBackhaulOptions(v url.Values, mode, role string) (protocol.B
 	return out, out.Validate(b)
 }
 
-func connectionPlainOptions(v url.Values, side, backend string) (*protocol.STLPlainConfig, error) {
-	var n protocol.STLPlainConfig
+func connectionMTU(v url.Values, side string) (*protocol.STLMTUPolicy, error) {
 	mode, raw := v.Get("mtu_mode_"+side), v.Get("mtu_bytes_"+side)
 	if mode == "" {
 		mode, raw = v.Get("mtu_mode"), v.Get("mtu_bytes")
@@ -307,9 +376,19 @@ func connectionPlainOptions(v url.Values, side, backend string) (*protocol.STLPl
 				return nil, connectionFormError("Invalid MTU.")
 			}
 		}
-		n.MTU = &protocol.STLMTUPolicy{Mode: mode, Bytes: mtu}
+		return &protocol.STLMTUPolicy{Mode: mode, Bytes: mtu}, nil
 	}
-	mode = v.Get("tx_queue_mode_" + side)
+	return nil, nil
+}
+
+func connectionPlainOptions(v url.Values, side, backend string) (*protocol.STLPlainConfig, error) {
+	var n protocol.STLPlainConfig
+	var err error
+	n.MTU, err = connectionMTU(v, side)
+	if err != nil {
+		return nil, err
+	}
+	mode := v.Get("tx_queue_mode_" + side)
 	if mode == "" && v.Get("tx_queue_packets_"+side) != "" {
 		mode = "managed"
 	}

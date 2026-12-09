@@ -151,7 +151,7 @@ func (p PairCreationDraft) submission() (CreationPlanSubmission, error) {
 				return out, invalidCreationPair()
 			}
 			if selection.Handoff.ID == "" {
-				selection.Handoff.ID = creationPairOperationID(p.WorkflowID, "quick-handoff", selection.Handoff.Sender, selection.Handoff.LinkID)
+				selection.Handoff.ID = PairCreationHandoffID(p.WorkflowID, selection.Handoff.Sender, selection.Handoff.LinkID)
 			}
 			sender, err := selection.Reservation(selection.Handoff.Sender)
 			if err != nil {
@@ -188,6 +188,12 @@ func (p PairCreationDraft) submission() (CreationPlanSubmission, error) {
 		return out, diagnostic.Known("creation.pair.no_effects", "validation", errors.New("select native creation effects; existing resources can be managed or bound without creating them again"))
 	}
 	return out, validateCreationPair(out.Pair, out.Stages)
+}
+
+// PairCreationHandoffID is the stable default transfer identity shared by
+// the form and typed workflow compiler; an explicit reviewed ID is retained.
+func PairCreationHandoffID(workflow, sender, link string) string {
+	return creationPairOperationID(workflow, "quick-handoff", sender, link)
 }
 
 func creationPairOperationID(workflow, phase, node, key string) string {

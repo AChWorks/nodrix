@@ -121,6 +121,11 @@ func testQuickPairingPG(t *testing.T, ctx context.Context, s *controller.Store, 
 			if _, err = s.Job(ctx, importRef.ID); err == nil {
 				t.Fatal("waiting created recipient job")
 			}
+			status, err := s.ReadPanelCreation(ctx, draft.WorkflowID, owner)
+			must(err)
+			if status.NextAdmission == nil || status.NextAdmission.State != "waiting_handoff" {
+				t.Fatal("operator projection did not report original delivery wait", status.NextAdmission)
+			}
 			// Controller restart/re-open and sender/recipient journal reopen
 			// preserve the verified result and the exact original selection.
 			for _, n := range []*endpoint{a, b} {
@@ -148,6 +153,11 @@ func testQuickPairingPG(t *testing.T, ctx context.Context, s *controller.Store, 
 			must(err)
 			if delivery.State != "received" || delivery.Receipt == nil {
 				t.Fatal("delivery did not settle", delivery.State)
+			}
+			status, err = reopened.ReadPanelCreation(ctx, draft.WorkflowID, owner)
+			must(err)
+			if status.NextAdmission == nil || status.NextAdmission.State != "preview_current" {
+				t.Fatal("operator projection did not resolve delivered original", status.NextAdmission)
 			}
 			// Current authority is still required; previously selected actor
 			// alone cannot start the next effect.

@@ -155,6 +155,9 @@ func newPanelTemplate() (*template.Template, error) {
 		"isBackhaulTransfer":        isBackhaulTransfer,
 		"connectionTLS":             connectionTLS,
 		"connectionGRE":             connectionGRE,
+		"connectionSTLModes":        connectionSTLModes,
+		"connectionQuickMode":       connectionQuickMode,
+		"connectionCommandJSON":     connectionCommandJSON,
 		"connectionUDPPorts":        connectionUDPPorts,
 		"dict": func(values ...any) map[string]any {
 			m := map[string]any{}

@@ -406,6 +406,13 @@ func connectionResourceJSON(r protocol.Resource) string {
 	b, _ := json.MarshalIndent(r, "", "  ")
 	return string(b)
 }
+func connectionCommandJSON(c protocol.Command) string {
+	if c.QuickPairing != nil {
+		b, _ := json.MarshalIndent(c.QuickPairing.Selection, "", "  ")
+		return string(b)
+	}
+	return connectionResourceJSON(c.Resource)
+}
 func isBackhaulTransfer(t string) bool { return strings.HasPrefix(t, "backhaul:") }
 func connectionTLS(t string) bool {
 	m, ok := strings.CutPrefix(t, "backhaul:")

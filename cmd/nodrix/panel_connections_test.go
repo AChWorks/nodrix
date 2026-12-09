@@ -63,6 +63,79 @@ func TestConnectionFormAndTemplate(t *testing.T) {
 	}
 }
 
+func TestConnectionQuickPairingFormAndTemplate(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{protocol.STLModeWireGuard, protocol.STLModeIPsecESP, protocol.STLModeIPsecNATT} {
+		for _, side := range []string{"a", "b"} {
+			t.Run(mode+"/"+side, func(t *testing.T) {
+				v := connectionFixtureForm()
+				v.Set("mode", mode)
+				v.Set("creator_side", side)
+				v.Set("udp_port_a", "51820")
+				v.Set("udp_port_b", "51821")
+				v.Set("keepalive_a", "10")
+				v.Set("keepalive_b", "20")
+				v.Set("routed_prefixes_a", "10.10.0.0/24")
+				v.Set("routed_prefixes_b", "10.20.0.0/24")
+				d, err := connectionFormDraft(v)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !connectionHasEffects(d) || len(d.Connectivity) != 0 || len(d.QuickPairings) != 1 || len(d.Transfer) != 2 {
+					t.Fatal("pairing was not compiled as a native effect")
+				}
+				q := d.QuickPairings[0]
+				local, peer := "a", "b"
+				if side == "b" {
+					local, peer = peer, local
+				}
+				if q.Handoff.Sender != v.Get("node_"+local) || q.Handoff.Recipient != v.Get("node_"+peer) ||
+					q.Handoff.ID != controller.PairCreationHandoffID(d.WorkflowID, q.Handoff.Sender, q.Handoff.LinkID) {
+					t.Fatal("unstable or reversed transfer identity", q.Handoff)
+				}
+				if mode == protocol.STLModeWireGuard {
+					if q.WireGuard == nil || q.IPsec != nil ||
+						q.WireGuard.Local != v.Get("prefix_"+local) || q.WireGuard.Peer != v.Get("prefix_"+peer) ||
+						q.WireGuard.UnderlayLocal != v.Get("underlay_"+local) || q.WireGuard.UnderlayPeer != v.Get("underlay_"+peer) ||
+						len(q.WireGuard.LocalRoutedPrefixes) != 1 || q.WireGuard.LocalRoutedPrefixes[0] != v.Get("routed_prefixes_"+local) {
+						t.Fatal("WireGuard inputs lost or reversed", q)
+					}
+				} else if q.IPsec == nil || q.WireGuard != nil || q.IPsec.Local != v.Get("prefix_"+local) || q.IPsec.Peer != v.Get("prefix_"+peer) {
+					t.Fatal("IPsec inputs lost or reversed", q)
+				}
+				for _, lang := range []string{"en", "fa"} {
+					page := panelPage{Page: "connection_new", Lang: lang, CSRF: "fixture", Ops: &panelOperations{ConnectionDraft: newPanelConnectionDraft(v)}}
+					var out bytes.Buffer
+					if err := tpl.ExecuteTemplate(&out, "panel.html", page); err != nil {
+						t.Fatal(err)
+					}
+					html := out.String()
+					if !strings.Contains(html, `name="creator_side"`) {
+						t.Fatal("creator control missing")
+					}
+					if mode == protocol.STLModeWireGuard {
+						for _, field := range []string{"udp_port_a", "udp_port_b", "keepalive_a", "keepalive_b", "routed_prefixes_a", "routed_prefixes_b"} {
+							if strings.Count(html, `name="`+field+`"`) != 1 {
+								t.Fatalf("%s/%s: %s missing or duplicated", mode, lang, field)
+							}
+						}
+					} else if strings.Contains(html, `name="keepalive_a"`) {
+						t.Fatal("unrelated WireGuard options shown")
+					}
+				}
+				v.Set("transfer", "none")
+				only, err := connectionFormDraft(v)
+				if err != nil || !connectionHasEffects(only) || len(only.Transfer) != 0 || len(only.QuickPairings) != 1 {
+					t.Fatal("standalone pairing not supported", err)
+				}
+			})
+		}
+	}
+}
+
 // Real PostgreSQL, authenticated HTTP review/confirmation and the production
 // creation worker; receipts stand in for isolated native engine effects.
 func testPanelConnectionRuntime(t *testing.T, ctx context.Context, p *panelTestClient, s *controller.Store, epoch string) {
