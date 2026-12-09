@@ -417,7 +417,7 @@ func TestConnectionSelectionPrecedence(t *testing.T) {
 		{Node: "a", Resource: "stl:one", Fence: 2, CentralDesired: &controller.ResourceSnapshot{Fence: 2, Present: false, OperationID: "gone"}, ReturnedState: &controller.ResourceSnapshot{Fence: 2, Present: true, OperationID: "stale"}},
 		{Node: "a", Resource: "stl:two", Fence: 2, CentralDesired: &controller.ResourceSnapshot{Fence: 1, Present: true, OperationID: "old"}, ReturnedState: &controller.ResourceSnapshot{Fence: 2, Present: true, OperationID: "returned"}},
 	}}
-	got := connectionSelectableMembers(page)
+	got := controller.ConnectionSelectableMembers(page)
 	if len(got) != 1 || got[0].Resource != "stl:two" || got[0].Source != "returned" {
 		t.Fatal(got)
 	}

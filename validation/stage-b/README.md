@@ -1976,6 +1976,24 @@ call validateHumanMonitoringBrowser(page, base) from
 human-monitoring-browser.mjs on the printed private listener. This mode
 checks only the affected UI and unchanged workflow/Job readback. Mode 1
 retains the full earlier catalog journey and its durable mutation checks.
+The non-browser native fixture also exercises ordinary scoped human connection
+preview/confirmation without read grants, tampered or foreign review rejection,
+current grants, exact retry, post-logout continuation, settled partial selective
+correction, and save-only association creation/retirement with stale-draft locale
+recovery. All engine receipts in this test are synthetic. Use
+`NODRIX_HUMAN_PANEL_BROWSER=connections` and call
+`validateHumanConnectionWorkflowsBrowser(page, base)` from
+`human-connection-workflows-browser.mjs` for the focused shared-form matrix,
+signed locale, logical create/edit and historical read-only journey. This
+browser mode must preserve the native Job queue and verify the saved group.
+The native panel fixture additionally verifies operation-scoped existing
+resource selection without inventory access, separate read-only grants,
+current grant edits, exact retained-reference confirmation/save, and stale
+or unauthorized selection rejection. Set
+`NODRIX_HUMAN_PANEL_BROWSER=connection-reuse` and call
+`validateHumanConnectionReuseBrowser(page, base)` from the same module
+for the focused existing-resource checkbox journey without list/detail
+grants; the native fixture checks the recorded member and unchanged queue.
 Close the isolated browser before signaling the printed marker.
 The completion marker is accepted only after the selected journey's
 durable readback, unchanged workflow revision and unchanged fixture queue. These are retained synthetic

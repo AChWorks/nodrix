@@ -2719,7 +2719,21 @@ evidence and retained workflow history presentation. List, exact detail and
 workflow status have independent typed grants; a missing independent read
 is indicated without suppressing a successful observation or exposing
 Owner controls. Historical association revisions remain read-only. These
-GET views do not admit or advance operations.
+GET views do not admit or advance operations. The scoped ordinary connection
+forms below use the same pair preview, exact confirmation, correction preview
+and logical association save operations as the application adapter. Inventory
+and capability reads are independently scoped advisory operations. The
+existing-connectivity chooser lists only retained resources permitted by the
+selected task's existing grants: dependency preview for a transfer, or
+logical association save for reuse alone. General inventory/detail access
+is neither required nor implied; read-only resources do not become selectable.
+Submitted but unobserved references remain distinct from fresh choices.
+Preview, confirmation and save recheck the existing native authority and
+exact retained references. Confirmation and save return the recorded
+identity and revision even without detail/history read access. A signed
+session-bound review is reauthorized at confirmation; grant edits do not
+impose an extra admission restriction. Locale changes retain submitted
+values or the exact review, never old advisory observations.
 
 Human **Monitoring** uses the existing typed capacity, streams and history
 reads. Enter a node and optionally its resource identity; a resource-scoped
@@ -2735,8 +2749,8 @@ pagination and locale changes. These views do not admit native inspection,
 diagnosis execution, repair or other Jobs; those remain separate workflows.
 Native and browser qualification uses retained synthetic records, not live
 traffic. Comprehensive human-scoped operational
-forms, durable remaining-stage Web continuation and installed R1
-acceptance remain separate obligations.
+member lifecycle/edit and repair forms, advanced dependency correction and
+installed R1 acceptance remain separate obligations.
 
 ## Node organization and logical services (R1)
 
@@ -2902,7 +2916,11 @@ runtime evidence, exact inspection, lifecycle/edit and Service attachment
 actions. The TUI can retain the exact review privately, confirm once,
 inspect durable status and correct rejected members without replacing
 verified siblings. Web review remains session-bound until confirmation.
-Logical retirement does not cascade native removal. A retained reference
+Authorized human Web accounts use the same ordinary forms and native
+participant checks, including explicit rejected-stage correction and review
+of remaining intent. Once confirmed, eligible stages continue under durable
+current authority without a browser session. Historical association revisions
+remain read-only; logical retirement does not cascade native removal. A retained reference
 is not current traffic proof.
 
 This increment does not yet provide complete guided protected STL pairing,
@@ -3127,7 +3145,7 @@ These operations require the selected installed adapter's compatible native acti
 | Surface | Native implemented scope | Not implied |
 | --- | --- | --- |
 | Controller / Agent | Typed STL GRE and IPIP (native/FOU/GUE), L2TPv3, WireGuard, IPsec ESP/NAT-T, WireGuard WSS/QUIC and MASQUE through their compatible native contracts; Backhaul TCP/TCPMUX/WS/WSS/WSMUX/WSSMUX/UDP with native mappings/options; FRP forwarding; logical IPv4 and engine-neutral route bindings; independent engine installation/selection/migration, native lifecycle, enrollment, exact receipts, local authority, adapter discovery, directed manual path/probe operations and retained evidence; durable reviewed pair creation/correction, unified logical connections and explicit Service binding; recipient-bound protected native handoff delivery and durable receipts | Universal mode/environment or traffic support, managed Spoof attachment without a native witness, integrated automatic protected native create/import/adoption, arbitrary engine/provider management or automatic Service rebinding |
-| Web | Overview, profile-based Add node, prepared-bundle onboarding, node registration/details/revoke, labels/groups, revisioned logical services and endpoints, per-node discovery and contact evidence, scoped native resource/operation workflows including FRP and GRE/FOU, independent instance lifecycle inspection/review, contextual FRP registration diagnosis, manual path qualification and schedules, retained monitoring and recovery/storage/settings, owner-local delegated Client lifecycle, human login/session isolation, Owner account administration, own API/MCP channel and linked credential administration, scoped node/resource/job, logical-service, connection, retained workflow-history, monitoring and contextual Doctor reads, versioned node metadata and logical-service catalog edits; unified Connections list/detail, plain-STL/direct/reused + Backhaul/FRP reviewed creation with native role/transport options and per-end tuning, metadata grouping, selected retry, durable configured Owner continuation | Complete protected creation/material automation and correction paths, installed end-to-end onboarding qualification, implicit OS account/grant provisioning, protected WireGuard pairing through Web, live topology/health, automatic path optimization, complete alert/chart policy presentation, DNS/CDN or comprehensive human-scoped native operator workflows and durable Web continuation |
+| Web | Overview, profile-based Add node, prepared-bundle onboarding, node registration/details/revoke, labels/groups, revisioned logical services and endpoints, per-node discovery and contact evidence, scoped native resource/operation workflows including FRP and GRE/FOU, independent instance lifecycle inspection/review, contextual FRP registration diagnosis, manual path qualification and schedules, retained monitoring and recovery/storage/settings, owner-local delegated Client lifecycle, human login/session isolation, Owner account administration, own API/MCP channel and linked credential administration, scoped node/resource/job, logical-service, connection, retained workflow-history, monitoring and contextual Doctor reads, versioned node metadata and logical-service catalog edits; unified Connections list/detail, plain-STL/direct/reused + Backhaul/FRP reviewed creation with native role/transport options and per-end tuning, metadata grouping, selected retry, durable Owner and scoped human continuation | Complete protected creation/material automation and correction paths, installed end-to-end onboarding qualification, implicit OS account/grant provisioning, protected WireGuard pairing through Web, live topology/health, automatic path optimization, complete alert/chart policy presentation, DNS/CDN or comprehensive human-scoped native member lifecycle, edit and repair workflows |
 | Interactive CLI / TUI | Local role selection, EN/FA menus, guided private initial configuration, Node identity, local/release first-install and retained-worker preparation/confirmation, native lifecycle and enrollment preparation, guided native resource and independent instance lifecycle operations, optional Controller trust generation, explicit APT preview/apply and reuse, guided path/probe definitions, local WireGuard selected-document workflow, delegated-client and local Owner human-account/linked-connection private preparation and confirmed admission, typed metadata/service document operations, logs/recovery; guided unified Connections, direct/reused/plain-STL + optional Backhaul/FRP, review/status and rejected-stage correction | Complete protected pairing/material automation and advanced failure/dependency correction, unattended host provisioning, other native package-manager integration, all advanced workflows as forms, installed visual/operational acceptance, complete Web settings or complete delegated human operator parity |
 | Structured CLI / local API | Native owner reads, typed preview/queue/inspect, local native discovery and diagnosis, FRP correlation, protected operator-local native workflows and owner-authorized protected Agent handoff delivery, engine preparation/version selection and typed single-node remote update, local Agent operations, durable reviewed pair/correction and unified connection catalog with native detail, independent lifecycle, explicit Service binding, owner-local delegated client management and human-account/linked-connection reads, private preparation and exact submission over the local Unix API | Complete delegated human operator CLI parity, arbitrary remote local-owner access or integrated automatic protected native create/import/adoption |
 | HTTPS API / MCP | Optional separate TLS listener, current client credentials and scoped grants, shared typed operations/catalog including scoped logical services and node metadata, scoped Connections list/detail/save and native lifecycle preview, reviewed pair/remaining-stage confirmation with durable current-grant continuation, revocation/expiry/rotation and explicit fresh remaining review, scoped Recovery metadata; user-linked credentials with current account grants and channel-specific authority | Human account/channel/credential administration by a machine credential, automated protected cross-node handoff, arbitrary shell/files, archive download or local-owner delegation |
@@ -3208,7 +3226,7 @@ remain relevant; no claim for untested architectures or kernels is inferred.
 | STL Spoof | Released v0.1.41 native local observe/status/retire contract audited; exact saved intent/incarnation/revision and native lease evidence | Released public exact live attachment witness remains missing; do not infer ownership/identity from interface name or invent unsupported native lifecycle operations |
 | Backhaul / FRP | Actual installed owned-systemd lifecycle; Backhaul v0.7.2 all seven paired transports on direct IPv4 and existing IPIP paths (92 receiver-verified samples), selected stop/start with sibling continuity, native IPv6 control/entry and hostname backend loopback; FRP v0.71.1/v0.72.0 two-VM independent in-place migration and reverse (20 acknowledged operations, 24 matched TCP/UDP samples) | Complete operator forms/composed-service task, remaining applicable composition and field/mode qualification; explicit bracketed IPv6 backend resolver limitation belongs to Backhaul v0.7.2, not a NODRIX admission restriction |
 | Independent engine distribution | Exact verified released artifacts, compatible installed selection, native installation and independent version transitions/rollback for STL, Backhaul and FRP in scoped fixtures; native state and unrelated instances preserved | Complete installed operator workflow and selected distribution/mirror/field acceptance; no forced upgrade or fixed version ceiling |
-| Reviewed creation, unified Connections and Recovery | Actual PostgreSQL/mTLS/SQLite Controller and Agent workflow acceptance, durable selective correction, exact logical catalog and native detail, explicit Service binding, independent member lifecycle, actual Full/Compact ZIP restore and Controller process restart | Complete protected pairing/material automation and advanced operator correction, comprehensive human-scoped operator continuation and installed native pair plus application-traffic journey, remaining #28 external/live acceptance; synthetic native-effect fixtures do not certify installed traffic |
+| Reviewed creation, unified Connections and Recovery | Actual PostgreSQL/mTLS/SQLite Controller and Agent workflow acceptance, durable selective correction, exact logical catalog and native detail, explicit Service binding, independent member lifecycle, actual Full/Compact ZIP restore and Controller process restart | Complete protected pairing/material automation and advanced operator correction, advanced scoped member management and installed native pair plus application-traffic journey, remaining #28 external/live acceptance; synthetic native-effect fixtures do not certify installed traffic |
 | Native address and route / service composition | Representative shared and independent claims, typed route and service composition, directed repair and scoped cleanup; real shared logical address and paired FIB in private fleet | Remaining installed physical shared-address/FIB/RPF, independent-host service/performance acceptance |
 
 The existing A/B guests have separate kernels but share a single

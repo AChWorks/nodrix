@@ -32,7 +32,7 @@ func TestNativeHumanPanel(t *testing.T) {
 		t.Fatal("select private empty human panel fixture")
 	}
 	browserMode := os.Getenv("NODRIX_HUMAN_PANEL_BROWSER")
-	browser := browserMode == "1" || browserMode == "monitoring"
+	browser := browserMode == "1" || browserMode == "monitoring" || browserMode == "connections" || browserMode == "connection-reuse"
 	timeout := 2 * time.Minute
 	if browser {
 		timeout = 8 * time.Minute
@@ -448,6 +448,45 @@ func TestNativeHumanPanel(t *testing.T) {
 		return login(id)
 	}
 	testHumanMonitoring(t, ctx, store, owner, createMonitorAccount)
+	if !browser {
+		setGrants := func(id string, grants []controller.AccessGrant) {
+			t.Helper()
+			prior, err := store.ReadHumanAccount(ctx, id)
+			rev, password := "", pass
+			if err == nil {
+				rev, password = prior.Revision, ""
+			}
+			f := form(id, "fixture-node-a", rev, password, true)
+			for _, key := range []string{"grant_operation", "grant_node", "grant_resource", "grant_action"} {
+				delete(f, key)
+			}
+			for _, g := range grants {
+				f["grant_operation"] = append(f["grant_operation"], g.Operation)
+				f["grant_node"] = append(f["grant_node"], g.Node)
+				f["grant_resource"] = append(f["grant_resource"], g.Resource)
+				f["grant_action"] = append(f["grant_action"], g.Action)
+			}
+			raw, _ := owner.post("/settings/users/preview", f, 200)
+			submit(owner, "/settings/users", opsValue(t, raw, "prepared"), 303)
+		}
+		testHumanConnectionWorkflows(t, ctx, store, login, setGrants)
+		testHumanConnectionReuse(t, ctx, store, login, setGrants)
+	}
+	if browserMode == "connection-reuse" {
+		createMonitorAccount("operator-connection-reuse", [][3]string{
+			{"connection_save", "fixture-node-a", "address:visible-one"},
+			{"connection_save", "fixture-node-b", "connection:browser-human-reuse"},
+		})
+	}
+	if browserMode == "connections" {
+		var grants [][3]string
+		for _, node := range []string{"fixture-node-a", "fixture-node-b"} {
+			for _, operation := range []string{"connection_save", "connection_detail", "connections"} {
+				grants = append(grants, [3]string{operation, node, "*"})
+			}
+		}
+		createMonitorAccount("operator-connection-browser", grants)
+	}
 	if browser {
 		baselineJobs, err := store.ListJobs(ctx, controller.BrowseQuery{Limit: 25})
 		must(err)
@@ -470,6 +509,25 @@ func TestNativeHumanPanel(t *testing.T) {
 						t.Fatal("browser read changed native queue")
 					}
 					verifyHumanWorkflowUnchanged(t, ctx, store, len(baselineJobs.Items))
+					if browserMode == "connection-reuse" {
+						detail, err := store.ReadConnectionDetail(ctx, controller.ConnectionSelection{Kind: "group", ID: "browser-human-reuse"})
+						must(err)
+						sel := humanFixtureSelection(t, ctx, store, "fixture-node-a")
+						if detail.Group == nil || detail.Group.Revision != 1 || detail.Group.Name != "Browser selected association" || detail.Group.UpdatedBy != "human:operator-connection-reuse" || len(detail.Group.Members) != 1 || detail.Group.Members[0] != sel || detail.Group.Pair == nil || detail.Group.Pair.NodeA != "fixture-node-a" || detail.Group.Pair.NodeB != "fixture-node-b" {
+							t.Fatal("browser exact authorized member readback mismatch")
+						}
+						t.Log("HUMAN_BROWSER_OPERATION_SCOPED_REUSE_PASS")
+						return
+					}
+					if browserMode == "connections" {
+						detail, err := store.ReadConnectionDetail(ctx, controller.ConnectionSelection{Kind: "group", ID: "browser-human-connection"})
+						must(err)
+						if detail.Group == nil || detail.Group.Revision != 2 || detail.Group.Name != "Browser association revised" || detail.Group.UpdatedBy != "human:operator-connection-browser" || len(detail.Group.Members) != 0 || detail.Group.Pair == nil || detail.Group.Pair.NodeA != "fixture-node-a" || detail.Group.Pair.NodeB != "fixture-node-b" {
+							t.Fatal("browser connection readback changed")
+						}
+						t.Log("HUMAN_BROWSER_CONNECTION_WORKFLOWS_PASS")
+						return
+					}
 					if browserMode == "monitoring" {
 						t.Log("HUMAN_BROWSER_MONITORING_READBACK_PASS")
 						return

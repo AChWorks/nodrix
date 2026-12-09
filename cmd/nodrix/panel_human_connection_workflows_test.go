@@ -1,0 +1,439 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
+)
+
+func humanConnectionConfirmValues(t *testing.T, raw []byte) url.Values {
+	t.Helper()
+	return url.Values{"prepared": {opsValue(t, raw, "prepared")}, "signature": {opsValue(t, raw, "signature")}, "review_revision": {opsValue(t, raw, "review_revision")}, "confirm": {"yes"}}
+}
+
+func TestHumanConnectionTemplate(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		for _, method := range []string{"direct", "existing", "new"} {
+			for _, transfer := range []string{"none", "backhaul:tcp", "frp"} {
+				values := connectionFixtureForm()
+				values.Set("connectivity", method)
+				values.Set("transfer", transfer)
+				v := panelPage{Human: true, Page: "connection_new", Lang: lang, CSRF: "fixture", HumanView: &panelHumanView{CanConnectionNew: true, Selected: &controller.HumanAccount{ID: "fixture"}}, Ops: &panelOperations{ConnectionDraft: newPanelConnectionDraft(values)}}
+				var out bytes.Buffer
+				if err := tpl.ExecuteTemplate(&out, "panel.html", v); err != nil {
+					t.Fatal(lang, method, transfer, err)
+				}
+				requirePanelText(t, out.Bytes(), `action="/human/connections/preview"`)
+				excludeConnectionText(t, out.Bytes(), `action="/connectivity/connections/`)
+			}
+		}
+	}
+}
+
+func testHumanConnectionWorkflows(t *testing.T, ctx context.Context, store *controller.Store, login func(string) *panelTestClient, setGrants func(string, []controller.AccessGrant)) {
+	t.Helper()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	nodes := []string{"fixture-human-create-a", "fixture-human-create-b"}
+	const epoch = "human-panel-fixture"
+	for _, node := range nodes {
+		secret := strings.Repeat("private-synthetic-pair-", 3)
+		cert := protocol.Digest([]byte(node))
+		must(store.Register(ctx, protocol.NodeRegistration{Node: node, CertificateSHA256: cert, JoinSHA256: protocol.Digest([]byte(secret)), ExpiresAt: time.Now().Add(time.Hour).Format(time.RFC3339)}))
+		inv, err := store.Inventory(ctx, node)
+		must(err)
+		_, err = store.Join(ctx, cert, protocol.Join{Version: protocol.Version, Node: node, Epoch: epoch, WriterGeneration: inv.WriterGeneration, Secret: secret})
+		must(err)
+	}
+	var creationGrants []controller.AccessGrant
+	for _, node := range nodes {
+		for _, op := range []string{"creation_pair_preview", "creation_confirm", "creation_correction_preview"} {
+			creationGrants = append(creationGrants, controller.AccessGrant{Operation: op, Node: node, Resource: "*", Action: "ensure"})
+		}
+	}
+	const creator = "operator-create-only"
+	setGrants(creator, creationGrants)
+	setGrants("operator-other-create", creationGrants)
+	p, other := login(creator), login("operator-other-create")
+	const base = "/human/connections"
+	raw := p.get(base+"/new?lang=en", 200)
+	requirePanelText(t, raw, `action="/human/connections/new"`)
+	excludeConnectionText(t, raw, "fixture-node-a", "fixture-human-create-a")
+	p.get(base, 403)
+	values := connectionFixtureForm()
+	values.Set("workflow_id", "human-create-workflow")
+	values.Set("node_a", nodes[0])
+	values.Set("node_b", nodes[1])
+	query := url.Values{"node_a": {nodes[0]}, "node_b": {nodes[1]}, "connectivity": {"new"}, "mode": {"gre"}, "transfer": {"backhaul:tcp"}, "workflow_id": {"human-create-workflow"}, "lang": {"en"}}
+	raw = p.get(base+"/new?"+query.Encode(), 200)
+	requirePanelText(t, raw, "Some inventory or capabilities could not be read.")
+	excludeConnectionText(t, raw, "fixture-node-a", "fixture-node-b")
+	raw, _ = p.post(base+"/preview?lang=en", values, 200)
+	var review controller.CreationOwnerReview
+	must(json.Unmarshal([]byte(opsValue(t, raw, "prepared")), &review))
+	if review.Plan.Actor != "human:"+creator || review.Plan.HumanAuthority == nil || len(review.Plan.Stages) != 2 {
+		t.Fatal("incorrect human reviewed plan")
+	}
+	form := humanConnectionConfirmValues(t, raw)
+	view := humanCatalogViewValues(t, raw)
+	fa, _ := p.post("/human/catalog-language?lang=fa", view, 200)
+	requirePanelText(t, fa, `lang="fa" dir="rtl"`)
+	if opsValue(t, fa, "prepared") != form.Get("prepared") || opsValue(t, fa, "signature") != form.Get("signature") {
+		t.Fatal("locale switch changed review")
+	}
+	other.post("/human/catalog-language?lang=en", view, 400)
+	noJob := func(id string) {
+		t.Helper()
+		if _, err := store.Job(ctx, id); !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatal("unexpected admitted effect", id, err)
+		}
+	}
+	for _, stage := range review.Plan.Stages {
+		for _, c := range stage.Commands {
+			noJob(c.ID)
+		}
+	}
+	tampered := url.Values{"prepared": {form.Get("prepared") + " "}, "signature": form["signature"], "review_revision": form["review_revision"], "confirm": {"yes"}}
+	p.post(base+"/confirm", tampered, 422)
+	other.post(base+"/confirm", form, 422)
+	unconfirmed := url.Values{"prepared": form["prepared"], "signature": form["signature"], "review_revision": form["review_revision"]}
+	p.post(base+"/confirm", unconfirmed, 422)
+	var withoutConfirm []controller.AccessGrant
+	for _, g := range creationGrants {
+		if g.Operation != "creation_confirm" {
+			withoutConfirm = append(withoutConfirm, g)
+		}
+	}
+	setGrants(creator, withoutConfirm)
+	denied, _ := p.post(base+"/confirm", form, 403)
+	excludeConnectionText(t, denied, `name="prepared"`, "human-create-workflow")
+	for _, c := range review.Plan.Stages[0].Commands {
+		noJob(c.ID)
+	}
+	// Scope edits alone do not introduce an extra signature/admission
+	// restriction. The same current authorized principal may confirm.
+	setGrants(creator, creationGrants)
+	receipt, _ := p.post(base+"/confirm?lang=en", form, 200)
+	requirePanelText(t, receipt, "Connection confirmed and admitted.")
+	requirePanelText(t, receipt, "human-create-workflow / 1")
+	p.post(base+"/confirm", form, 200)
+	p.get(base+"/workflow/human-create-workflow", 403)
+	for _, c := range review.Plan.Stages[0].Commands {
+		job, err := store.Job(ctx, c.ID)
+		must(err)
+		if job.State != "queued" {
+			t.Fatal("incorrect admitted job")
+		}
+	}
+	for _, c := range review.Plan.Stages[1].Commands {
+		noJob(c.ID)
+	}
+	p.post("/logout", nil, 303)
+	// Only synthetic receipt fixtures, no native adapter or data-plane.
+	for _, c := range review.Plan.Stages[0].Commands {
+		inv, err := store.Inventory(ctx, c.Node)
+		must(err)
+		polled, err := store.Poll(ctx, c.Node, protocol.PollRequest{Version: protocol.Version, Node: c.Node, Epoch: epoch, WriterGeneration: inv.WriterGeneration, ConfiguredAdapters: []string{"stl", "backhaul"}, ResourceFeatures: protocol.ResourceFeatures()})
+		must(err)
+		if len(polled.Commands) != 1 || polled.Commands[0].ID != c.ID {
+			t.Fatal("unexpected synthetic stage admission")
+		}
+		receipt := protocol.NewReceipt(polled.Commands[0], "verified", "synthetic retained effect")
+		receipt.Observed = "present"
+		must(store.AcceptReceipt(ctx, c.Node, receipt))
+	}
+	worker, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); store.RunCreationPlans(worker, nil, "fixture-owner", 3*time.Second) }()
+	deadline := time.Now().Add(6 * time.Second)
+	for {
+		if j, e := store.Job(ctx, review.Plan.Stages[1].Commands[0].ID); e == nil && j.State == "queued" {
+			break
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			<-done
+			t.Fatal("confirmed human workflow did not continue after logout")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	retained, err := store.ReadCreationPlan(ctx, review.Plan.WorkflowID)
+	must(err)
+	if retained.History.Revision != 2 || retained.Plan.Revision != 1 {
+		t.Fatal("unexpected durable continuation")
+	}
+	t.Log("HUMAN_CONNECTION_EXACT_CONFIRM_LOGOUT_CONTINUATION_PASS")
+
+	// A settled partial stage can be explicitly reviewed again, without
+	// repeating an already successful sibling or changing its fingerprint.
+	var good, bad protocol.Command
+	for i, c := range review.Plan.Stages[1].Commands {
+		inv, err := store.Inventory(ctx, c.Node)
+		must(err)
+		polled, err := store.Poll(ctx, c.Node, protocol.PollRequest{Version: protocol.Version, Node: c.Node, Epoch: epoch, WriterGeneration: inv.WriterGeneration, ConfiguredAdapters: []string{"stl", "backhaul"}, ResourceFeatures: protocol.ResourceFeatures()})
+		must(err)
+		if len(polled.Commands) != 1 || polled.Commands[0].ID != c.ID {
+			t.Fatal("unexpected synthetic transfer admission")
+		}
+		state := "verified"
+		if i == 0 {
+			good = c
+		} else {
+			bad, state = c, "rejected"
+		}
+		r := protocol.NewReceipt(polled.Commands[0], state, "synthetic transfer result")
+		if state == "verified" {
+			r.Observed = "present"
+		}
+		must(store.AcceptReceipt(ctx, c.Node, r))
+	}
+	if good.ID == "" || bad.ID == "" {
+		t.Fatal("expected two transfer members")
+	}
+	retained, err = store.ReadCreationPlan(ctx, review.Plan.WorkflowID)
+	must(err)
+	if retained.Progress.State != "partial" {
+		t.Fatal("expected settled partial stage", retained.Progress)
+	}
+	readGrants := append([]controller.AccessGrant{}, creationGrants...)
+	for _, node := range nodes {
+		for _, op := range []string{"connection_detail", "creation_status"} {
+			readGrants = append(readGrants, controller.AccessGrant{Operation: op, Node: node, Resource: "*"})
+		}
+	}
+	setGrants(creator, readGrants)
+	p = login(creator)
+	detail := p.get(base+"/workflow/"+review.Plan.WorkflowID+"?lang=en", 200)
+	requirePanelText(t, detail, `action="/human/connections/correction"`)
+	correction := url.Values{"workflow_id": {review.Plan.WorkflowID}, "plan_revision": {"1"}, "stage_revision": {"2"}, "retry": {bad.ID}}
+	other.post(base+"/correction", correction, 403)
+	raw, _ = p.post(base+"/correction?lang=en", correction, 200)
+	var retry controller.CreationOwnerReview
+	must(json.Unmarshal([]byte(opsValue(t, raw, "prepared")), &retry))
+	if len(retry.Plan.Stages) != 1 || len(retry.Plan.Stages[0].Commands) != 2 {
+		t.Fatal("unexpected retry plan")
+	}
+	var retryID string
+	for _, c := range retry.Plan.Stages[0].Commands {
+		if c.Node == good.Node {
+			if c.Fingerprint() != good.Fingerprint() {
+				t.Fatal("successful sibling changed")
+			}
+		} else {
+			if c.ID == bad.ID || c.Resource.Key() != bad.Resource.Key() {
+				t.Fatal("failed member identity not renewed")
+			}
+			retryID = c.ID
+			noJob(c.ID)
+		}
+	}
+	if retryID == "" {
+		t.Fatal("retry member missing")
+	}
+	p.post(base+"/confirm", humanConnectionConfirmValues(t, raw), 303)
+	retained, err = store.ReadCreationPlan(ctx, review.Plan.WorkflowID)
+	must(err)
+	if retained.Plan.Revision != 2 || retained.History.Revision != 3 {
+		t.Fatal("correction did not advance exact revision")
+	}
+	for id, state := range map[string]string{good.ID: "verified", bad.ID: "rejected", retryID: "queued"} {
+		j, err := store.Job(ctx, id)
+		must(err)
+		if j.State != state {
+			t.Fatal("unexpected retained job", id, j.State)
+		}
+	}
+	t.Log("HUMAN_CONNECTION_SELECTIVE_CORRECTION_PASS")
+
+	// Independent logical save without list/detail or native creation
+	// permission. Both pair participants are checked by the existing store.
+	const saveOnly = "operator-connection-save"
+	const group = "human-save-only-connection"
+	var saveGrants []controller.AccessGrant
+	for _, node := range nodes {
+		saveGrants = append(saveGrants, controller.AccessGrant{Operation: "connection_save", Node: node, Resource: "connection:" + group})
+	}
+	setGrants(saveOnly, saveGrants)
+	g := login(saveOnly)
+	g.get(base+"/new", 200)
+	g.get(base, 403)
+	g.get(base+"/group/"+group, 403)
+	direct := url.Values{"workflow_id": {group}, "node_a": {nodes[0]}, "node_b": {nodes[1]}, "connectivity": {"direct"}, "transfer": {"none"}, "name": {"Synthetic direct association"}}
+	draft, _ := g.post(base+"/preview?lang=en", direct, 200)
+	requirePanelText(t, draft, `action="/human/connections/group/save"`)
+	input := url.Values{"id": {group}, "writer_generation": {opsValue(t, draft, "writer_generation")}, "expected_revision": {"0"}, "node_a": {nodes[0]}, "node_b": {nodes[1]}, "name": {"Synthetic direct association"}, "confirm": {"yes"}}
+	saved, _ := g.post(base+"/group/save?lang=en", input, 200)
+	requirePanelText(t, saved, group+" / 1")
+	g.post(base+"/group/save", input, 200)
+	input.Set("expected_revision", "1")
+	input.Set("name", "Synthetic retired association")
+	input.Set("retired", "yes")
+	saved, _ = g.post(base+"/group/save?lang=en", input, 200)
+	requirePanelText(t, saved, group+" / 2")
+	input.Set("name", "Stale submitted association")
+	conflict, _ := g.post(base+"/group/save?lang=en", input, 409)
+	requirePanelText(t, conflict, "Stale submitted association")
+	fa, _ = g.post("/human/catalog-language?lang=fa", humanCatalogViewValues(t, conflict), 409)
+	requirePanelText(t, fa, "Stale submitted association")
+	requirePanelText(t, fa, `name="expected_revision" value="1"`)
+	groupDetail, err := store.ReadConnectionDetail(ctx, controller.ConnectionSelection{Kind: "group", ID: group})
+	must(err)
+	if groupDetail.Group == nil || groupDetail.Group.Revision != 2 || !groupDetail.Group.Retired || len(groupDetail.Group.Members) != 0 || groupDetail.Group.UpdatedBy != "human:"+saveOnly {
+		t.Fatal("logical save readback mismatch")
+	}
+	input.Set("expected_revision", "2")
+	input.Set("node_b", "fixture-node-b")
+	g.post(base+"/group/save", input, 403)
+	g.get(base+"/group/"+group, 403)
+	t.Log("HUMAN_CONNECTION_SAVE_ONLY_RECEIPT_DRAFT_PASS")
+}
+
+// Only private retained fixtures, not a live resource or engine operation.
+func testHumanConnectionReuse(t *testing.T, ctx context.Context, store *controller.Store, login func(string) *panelTestClient, setGrants func(string, []controller.AccessGrant)) {
+	t.Helper()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const base = "/human/connections"
+	const group = "human-reuse-selection"
+	const transferID = "fixture-reused-transfer"
+	const user = "operator-reuse-selection"
+	a := humanFixtureSelection(t, ctx, store, "fixture-node-a")
+	b := humanFixtureSelection(t, ctx, store, "fixture-node-b")
+	groupGrants := []controller.AccessGrant{
+		{Operation: "connection_save", Node: a.Node, Resource: a.Resource},
+		{Operation: "connection_save", Node: b.Node, Resource: "connection:" + group},
+	}
+	setGrants(user, groupGrants)
+	g := login(user)
+	g.get("/human/resources", 403)
+	g.get(base, 403)
+	v := url.Values{"workflow_id": {group}, "node_a": {a.Node}, "node_b": {b.Node}, "connectivity": {"existing"}, "transfer": {"none"}, "name": {"Exact synthetic reuse"}, "lang": {"en"}}
+	raw := g.get(base+"/new?"+v.Encode(), 200)
+	if strings.Count(string(raw), `name="reuse"`) != 1 || opsValue(t, raw, "reuse") != selectionJSON(a) {
+		t.Fatal("expected exactly the authorized existing reference")
+	}
+	excludeConnectionText(t, raw, b.OperationID)
+	v.Set("reuse", opsValue(t, raw, "reuse"))
+	review, _ := g.post(base+"/preview?lang=en", v, 200)
+	if opsValue(t, review, "member") != selectionJSON(a) {
+		t.Fatal("review lost selected member")
+	}
+	fa, _ := g.post("/human/catalog-language?lang=fa", humanCatalogViewValues(t, review), 200)
+	if opsValue(t, fa, "member") != selectionJSON(a) {
+		t.Fatal("locale lost exact reference")
+	}
+	input := url.Values{"id": {group}, "writer_generation": {opsValue(t, review, "writer_generation")}, "expected_revision": {"0"}, "node_a": {a.Node}, "node_b": {b.Node}, "name": {"Exact synthetic reuse"}, "member": {opsValue(t, review, "member")}, "confirm": {"yes"}}
+	saved, _ := g.post(base+"/group/save?lang=en", input, 200)
+	requirePanelText(t, saved, group+" / 1")
+	detail, err := store.ReadConnectionDetail(ctx, controller.ConnectionSelection{Kind: "group", ID: group})
+	must(err)
+	if detail.Group == nil || len(detail.Group.Members) != 1 || detail.Group.Members[0] != a || detail.Group.UpdatedBy != "human:"+user {
+		t.Fatal("group did not retain exact authorized member")
+	}
+	input.Set("expected_revision", "1")
+	input.Set("member", selectionJSON(b))
+	g.post(base+"/group/save", input, 403)
+	stale := a
+	stale.OperationID = "fixture-superseded-selection"
+	input.Set("member", selectionJSON(stale))
+	g.post(base+"/group/save", input, 409)
+	// General read does not grant use, and losing use does not remove a
+	// separate general read grant. Never expose read-only rows as choices.
+	readOnly := controller.AccessGrant{Operation: "resources", Node: b.Node, Resource: b.Resource}
+	setGrants(user, append(append([]controller.AccessGrant{}, groupGrants...), readOnly))
+	raw = g.get(base+"/new?"+v.Encode(), 200)
+	if strings.Count(string(raw), `name="reuse"`) != 1 || opsValue(t, raw, "reuse") != selectionJSON(a) {
+		t.Fatal("read grant became use grant")
+	}
+	requirePanelText(t, g.get("/human/resources?node="+b.Node, 200), b.Resource)
+	setGrants(user, []controller.AccessGrant{groupGrants[1], readOnly})
+	v.Del("reuse")
+	raw = g.get(base+"/new?"+v.Encode(), 200)
+	requirePanelText(t, raw, "No selectable retained resources for this operation.")
+	excludeConnectionText(t, raw, `name="reuse"`, a.OperationID, b.OperationID)
+
+	// Transfer preview is a different authorization context. Dependencies
+	// accept actionless or Ensure grants; unrelated action scopes do not.
+	var grants []controller.AccessGrant
+	for _, op := range []string{"creation_pair_preview", "creation_confirm"} {
+		for _, node := range []string{a.Node, b.Node} {
+			grants = append(grants, controller.AccessGrant{Operation: op, Node: node, Resource: "backhaul:" + transferID, Action: "ensure"})
+		}
+		grants = append(grants, controller.AccessGrant{Operation: op, Node: a.Node, Resource: a.Resource})
+		grants = append(grants, controller.AccessGrant{Operation: op, Node: b.Node, Resource: b.Resource, Action: "inspect"})
+	}
+	setGrants(user, grants)
+	g.get("/human/resources", 403)
+	values := connectionFixtureForm()
+	values.Set("workflow_id", "human-existing-transfer")
+	values.Set("connectivity", "existing")
+	values.Set("server_host", "192.0.2.11")
+	values.Set("transfer_id", transferID)
+	query := url.Values{"workflow_id": {values.Get("workflow_id")}, "node_a": {a.Node}, "node_b": {b.Node}, "connectivity": {"existing"}, "transfer": {"backhaul:tcp"}, "lang": {"en"}}
+	raw = g.get(base+"/new?"+query.Encode(), 200)
+	if strings.Count(string(raw), `name="reuse"`) != 1 || opsValue(t, raw, "reuse") != selectionJSON(a) {
+		t.Fatal("transfer selection scope mismatch")
+	}
+	values.Set("reuse", selectionJSON(b))
+	g.post(base+"/preview", values, 403)
+	values.Set("reuse", selectionJSON(stale))
+	conflict, _ := g.post(base+"/preview?lang=en", values, 409)
+	requirePanelText(t, conflict, "Previously submitted selection; current record not verified.")
+	requirePanelText(t, conflict, stale.OperationID)
+	fa, _ = g.post("/human/catalog-language?lang=fa", humanCatalogViewValues(t, conflict), 409)
+	requirePanelText(t, fa, stale.OperationID)
+	values.Set("reuse", selectionJSON(a))
+	raw, _ = g.post(base+"/preview?lang=en", values, 200)
+	var prepared controller.CreationOwnerReview
+	must(json.Unmarshal([]byte(opsValue(t, raw, "prepared")), &prepared))
+	if len(prepared.Plan.Stages) != 1 || len(prepared.Plan.Stages[0].Dependencies) != 1 || prepared.Plan.Stages[0].Dependencies[0] != a {
+		t.Fatal("exact authorized dependency was not retained")
+	}
+	for _, c := range prepared.Plan.Stages[0].Commands {
+		if _, err := store.Job(ctx, c.ID); !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatal("preview admitted effect")
+		}
+	}
+	fa, _ = g.post("/human/catalog-language?lang=fa", humanCatalogViewValues(t, raw), 200)
+	if opsValue(t, fa, "prepared") != opsValue(t, raw, "prepared") {
+		t.Fatal("locale changed prepared plan")
+	}
+	receipt, _ := g.post(base+"/confirm?lang=en", humanConnectionConfirmValues(t, fa), 200)
+	requirePanelText(t, receipt, "human-existing-transfer / 1")
+	for _, c := range prepared.Plan.Stages[0].Commands {
+		job, err := store.Job(ctx, c.ID)
+		must(err)
+		if job.State != "queued" || c.Resource.Key() != "backhaul:"+transferID {
+			t.Fatal("wrong admitted effect")
+		}
+	}
+	old, err := store.Job(ctx, a.OperationID)
+	must(err)
+	if old.State != "verified" {
+		t.Fatal("reused resource effect changed")
+	}
+	t.Log("HUMAN_CONNECTION_OPERATION_SCOPED_REUSE_PASS")
+}

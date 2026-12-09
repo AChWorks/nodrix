@@ -1,0 +1,368 @@
+package main
+
+import (
+	"context"
+	"crypto/hmac"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+
+	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+// The ordinary form is shared with Owner. Advisory reads have their own
+// independent grants; none is a prerequisite to an authorized preview,
+// confirmation, or logical save.
+func (p *panel) fillHumanConnectionDraft(ctx context.Context, s panelSession, d *panelConnectionDraft) {
+	nodes, failed := humanCatalogCall[controller.BrowsePage[protocol.NodeInventory]](p, ctx, s, "nodes", humanBrowseInput(controller.BrowseQuery{Limit: 25}))
+	if failed == nil {
+		d.Nodes = nodes.Items
+	} else {
+		d.AdvisoryIncomplete = true
+	}
+	for _, node := range []string{d.Values.Get("node_a"), d.Values.Get("node_b")} {
+		if !protocol.ValidID(node) {
+			continue
+		}
+		discovery, failed := humanCatalogCall[controller.NodeDiscovery](p, ctx, s, "capabilities", map[string]string{"node": node})
+		if failed == nil {
+			d.Capabilities = append(d.Capabilities, connectionCapability(node, &discovery))
+		} else {
+			d.AdvisoryIncomplete = true
+			d.Capabilities = append(d.Capabilities, connectionCapability(node, nil))
+		}
+		if d.Values.Get("connectivity") != "existing" {
+			continue
+		}
+		q := controller.BrowseQuery{Node: node, Limit: 25}
+		transfer := d.Values.Get("transfer")
+		var choices []panelConnectionChoice
+		for {
+			page, err := p.humanAccess.ConnectionReuseSelections(ctx, *s.Human, q, transfer != "" && transfer != "none")
+			if err != nil {
+				d.ReuseIncomplete = true
+				// A failed continuation is not a complete current list.
+				break
+			}
+			for _, sel := range page.Items {
+				raw := selectionJSON(sel)
+				choices = append(choices, panelConnectionChoice{Selection: sel, Raw: raw, Selected: slices.Contains(d.Values["reuse"], raw)})
+			}
+			if page.NextCursor == "" {
+				d.Choices = append(d.Choices, choices...)
+				break
+			}
+			q.Cursor = page.NextCursor
+		}
+	}
+	// Keep previously submitted selections separate from fresh readback.
+	// They are merely form values; the typed operation rechecks them.
+	for _, raw := range d.Values["reuse"] {
+		if slices.ContainsFunc(d.Choices, func(c panelConnectionChoice) bool { return c.Raw == raw }) {
+			continue
+		}
+		sel, err := parseServiceAttach(raw)
+		if err == nil && sel != nil && (sel.Node == d.Values.Get("node_a") || sel.Node == d.Values.Get("node_b")) {
+			d.Choices = append(d.Choices, panelConnectionChoice{Selection: *sel, Raw: raw, Selected: true, Unobserved: true})
+		}
+	}
+}
+
+func humanConnectionServiceURL(v *panelHumanView, sel controller.InspectSelection) string {
+	if v.CanServices {
+		return serviceBase(true) + "?" + url.Values{"attach": {selectionJSON(sel)}}.Encode()
+	}
+	return serviceEditLink(true, "", selectionJSON(sel))
+}
+
+func humanConnectionCanCorrect(v *panelHumanView, status *controller.CreationOwnerStatus) bool {
+	// A presentation hint only. The native operation owns eligibility,
+	// including revision, remaining effects, principal and current grants.
+	if v == nil || v.Selected == nil || !v.CanConnectionCorrect || status == nil ||
+		status.Plan.HumanAuthority == nil || status.Plan.HumanAuthority.Account != v.Selected.ID {
+		return false
+	}
+	switch status.Progress.State {
+	case "ready", "partial", "rejected":
+		return true
+	case "historical":
+		if len(status.History.Stages) == 0 {
+			return false
+		}
+		last := status.History.Stages[len(status.History.Stages)-1]
+		return len(connectionRejected(status)) != 0 ||
+			(last.EffectState == "verified" && status.History.Revision < status.Plan.BaseStageRevision+int64(len(status.Plan.Stages)))
+	}
+	return false
+}
+
+func (p *panel) humanConnectionPage(w http.ResponseWriter, r *http.Request, s panelSession) (panelPage, bool) {
+	v, ok := p.humanCatalogPage(w, r, s, "connection_new", connectionBase(true))
+	if ok {
+		catalogLanguageLinks(&v, connectionBase(true)+"/new")
+	}
+	return v, ok
+}
+
+func (p *panel) humanConnectionNew(w http.ResponseWriter, r *http.Request, s panelSession) {
+	v, ok := p.humanConnectionPage(w, r, s)
+	if !ok {
+		return
+	}
+	if !v.HumanView.CanConnectionNew {
+		setHumanCatalogFailure(&v, &humanCatalogFailure{Status: http.StatusForbidden, Class: "denied"})
+		p.render(w, r, v, http.StatusForbidden)
+		return
+	}
+	d := newPanelConnectionDraft(r.URL.Query())
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	p.fillHumanConnectionDraft(ctx, s, d)
+	v.Ops.ConnectionDraft = d
+	catalogLanguageLinks(&v, connectionBase(true)+"/new?"+r.URL.Query().Encode())
+	p.render(w, r, v, http.StatusOK)
+}
+
+func humanConnectionSignature(s panelSession, revision, raw string) string {
+	return operationSignature(s.ViewKey, "human-connection\x00"+revision+"\x00"+raw)
+}
+
+func prepareHumanConnection(d *panelConnectionDraft, review controller.CreationOwnerReview, s panelSession, revision string) error {
+	raw, err := json.Marshal(review)
+	if err != nil {
+		return err
+	}
+	d.Review, d.Raw, d.ReviewRevision = &review, string(raw), revision
+	d.Signature = humanConnectionSignature(s, revision, d.Raw)
+	return nil
+}
+
+// Locale switches retain only submitted values and the exact prepared
+// view, never scoped list or capability observations. Current account
+// revision protects presentation, not the native confirmation contract.
+type humanConnectionView struct {
+	AccountRevision                         string
+	Values                                  url.Values
+	Raw, Signature, ReviewRevision, Outcome string
+	Group                                   *controller.ConnectionChange
+	Failure                                 *humanCatalogFailure
+}
+
+func (p *panel) renderHumanConnection(w http.ResponseWriter, r *http.Request, s panelSession, v panelPage, d *panelConnectionDraft, failure *humanCatalogFailure, revision string) {
+	status := http.StatusOK
+	if failure != nil {
+		status = failure.Status
+		setHumanCatalogFailure(&v, failure)
+		if failure.Outcome == "submission_unknown" {
+			v.ErrorGuidance = panelText(v.Lang, "ops_guidance_submission")
+		}
+	}
+	// Do not echo a formerly authorized server review after scope change.
+	// Confirmation itself always calls the actual current native authority.
+	fresh := &panelHumanView{Base: v.HumanView.Base, Back: v.HumanView.Back}
+	if err := p.ownHumanView(r, s, fresh); err != nil {
+		p.humanFailure(w, r, v, err)
+		return
+	}
+	v.HumanView = fresh
+	if d != nil && failure == nil && fresh.Selected.Revision != revision {
+		failure = &humanCatalogFailure{Status: http.StatusConflict, Class: "conflict"}
+		status = failure.Status
+		setHumanCatalogFailure(&v, failure)
+	}
+	if d != nil && (failure == nil || status != http.StatusForbidden) && fresh.Selected.Revision == revision {
+		if d.Review == nil && d.Group == nil && d.Values != nil {
+			ctx, cancel := p.operationContext(r)
+			p.fillHumanConnectionDraft(ctx, s, d)
+			cancel()
+		}
+		v.Ops.ConnectionDraft = d
+		view := humanConnectionView{AccountRevision: revision, Values: d.Values, Raw: d.Raw, Signature: d.Signature, ReviewRevision: d.ReviewRevision, Outcome: d.Outcome, Group: d.Group, Failure: failure}
+		if raw, err := json.Marshal(view); err == nil && s.ViewKey != "" && (view.Values != nil || view.Raw != "" || view.Group != nil) {
+			v.ViewState = string(raw)
+			v.ViewSignature = viewSignature(s.ViewKey, "human-connection:"+v.ViewState)
+		}
+	}
+	p.render(w, r, v, status)
+}
+
+// Shared language route dispatches this signed presentation-only state
+// separately from the existing service/node metadata state.
+func (p *panel) humanConnectionLanguage(w http.ResponseWriter, r *http.Request, s panelSession, raw, signature string) bool {
+	if s.ViewKey == "" || !hmac.Equal([]byte(viewSignature(s.ViewKey, "human-connection:"+raw)), []byte(signature)) {
+		return false
+	}
+	var view humanConnectionView
+	if json.Unmarshal([]byte(raw), &view) != nil || view.AccountRevision == "" {
+		http.Error(w, panelText(panelLang(r), "selection_changed"), http.StatusBadRequest)
+		return true
+	}
+	v, ok := p.humanConnectionPage(w, r, s)
+	if !ok {
+		return true
+	}
+	if view.AccountRevision != v.HumanView.Selected.Revision {
+		setHumanCatalogFailure(&v, &humanCatalogFailure{Status: http.StatusConflict, Class: "conflict"})
+		p.render(w, r, v, http.StatusConflict)
+		return true
+	}
+	d := &panelConnectionDraft{Group: view.Group, Raw: view.Raw, Signature: view.Signature, ReviewRevision: view.ReviewRevision, Outcome: view.Outcome}
+	if view.Raw != "" {
+		var review controller.CreationOwnerReview
+		if !hmac.Equal([]byte(humanConnectionSignature(s, view.ReviewRevision, view.Raw)), []byte(view.Signature)) || json.Unmarshal([]byte(view.Raw), &review) != nil {
+			http.Error(w, panelText(panelLang(r), "selection_changed"), http.StatusBadRequest)
+			return true
+		}
+		d.Review = &review
+	} else if view.Group == nil {
+		d = newPanelConnectionDraft(view.Values)
+	}
+	p.renderHumanConnection(w, r, s, v, d, view.Failure, view.AccountRevision)
+	return true
+}
+
+func (p *panel) humanConnectionPreview(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v, ok := p.humanConnectionPage(w, r, s)
+	if !ok {
+		return
+	}
+	revision := v.HumanView.Selected.Revision
+	d := newPanelConnectionDraft(r.PostForm)
+	d.Values.Del("csrf")
+	draft, err := connectionFormDraft(d.Values)
+	var failure *humanCatalogFailure
+	if err != nil {
+		failure = localCatalogFailure(err)
+	} else if !connectionHasEffects(draft) {
+		// Preview is only the submitted logical association, not an
+		// authorized save or a native Job. Use the verified session writer.
+		group := connectionGroupDraft(draft, d.Values.Get("name"), s.Human.WriterGeneration())
+		d = &panelConnectionDraft{Group: &group}
+	} else {
+		ctx, cancel := p.operationContext(r)
+		review, failed := humanCatalogCall[controller.CreationOwnerReview](p, ctx, s, "creation_pair_preview", draft)
+		cancel()
+		failure = failed
+		if failure == nil {
+			d = &panelConnectionDraft{}
+			if err = prepareHumanConnection(d, review, s, revision); err != nil {
+				failure = localCatalogFailure(err)
+			}
+		}
+	}
+	p.renderHumanConnection(w, r, s, v, d, failure, revision)
+}
+
+func (p *panel) humanConnectionConfirm(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v, ok := p.humanConnectionPage(w, r, s)
+	if !ok {
+		return
+	}
+	raw, sig, rev := r.PostForm.Get("prepared"), r.PostForm.Get("signature"), r.PostForm.Get("review_revision")
+	var review controller.CreationOwnerReview
+	if s.ViewKey == "" || rev == "" || !hmac.Equal([]byte(humanConnectionSignature(s, rev, raw)), []byte(sig)) || json.Unmarshal([]byte(raw), &review) != nil {
+		p.renderHumanConnection(w, r, s, v, nil, localCatalogFailure(connectionFormError("Review the exact connection again.")), rev)
+		return
+	}
+	d := &panelConnectionDraft{Review: &review, Raw: raw, Signature: sig, ReviewRevision: rev}
+	if r.PostForm.Get("confirm") != "yes" {
+		p.renderHumanConnection(w, r, s, v, d, localCatalogFailure(connectionFormError("Confirm the reviewed connection.")), rev)
+		return
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	plan, failure := humanCatalogCall[controller.CreationPlanRecord](p, ctx, s, "creation_confirm", review)
+	if failure != nil {
+		d.Outcome = "submission_rejected"
+		if failure.Outcome == "submission_unknown" {
+			d.Outcome = "submission_uncertain"
+		}
+		p.renderHumanConnection(w, r, s, v, d, failure, rev)
+		return
+	}
+	p.humanConnectionReceipt(w, r, s, v, ctx, "workflow", plan.WorkflowID, plan.Revision, "connection_confirmed")
+}
+
+func (p *panel) humanConnectionCorrection(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v, ok := p.humanConnectionPage(w, r, s)
+	if !ok {
+		return
+	}
+	revision := v.HumanView.Selected.Revision
+	draft, err := readConnectionCorrection(r.PostForm)
+	d := &panelConnectionDraft{}
+	var failure *humanCatalogFailure
+	if err != nil {
+		failure = localCatalogFailure(err)
+	} else {
+		ctx, cancel := p.operationContext(r)
+		review, failed := humanCatalogCall[controller.CreationOwnerReview](p, ctx, s, "creation_correction_preview", draft)
+		cancel()
+		failure = failed
+		if failure == nil {
+			if err = prepareHumanConnection(d, review, s, revision); err != nil {
+				failure = localCatalogFailure(err)
+			}
+		}
+	}
+	if failure != nil {
+		d = nil
+	}
+	p.renderHumanConnection(w, r, s, v, d, failure, revision)
+}
+
+func (p *panel) humanConnectionGroupSave(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v, ok := p.humanConnectionPage(w, r, s)
+	if !ok {
+		return
+	}
+	revision := v.HumanView.Selected.Revision
+	change, err := readConnectionGroup(r.PostForm)
+	if err == nil && r.PostForm.Get("confirm") != "yes" {
+		err = connectionFormError("Confirm the selected metadata change.")
+	}
+	d := &panelConnectionDraft{Group: &change}
+	if err != nil {
+		p.renderHumanConnection(w, r, s, v, d, localCatalogFailure(err), revision)
+		return
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	saved, failure := humanCatalogCall[controller.ConnectionRecord](p, ctx, s, "connection_save", change)
+	if failure != nil {
+		p.renderHumanConnection(w, r, s, v, d, failure, revision)
+		return
+	}
+	p.humanConnectionReceipt(w, r, s, v, ctx, "group", saved.ID, saved.Revision, "connection_saved")
+}
+
+func (p *panel) humanConnectionReceipt(w http.ResponseWriter, r *http.Request, s panelSession, v panelPage, ctx context.Context, kind, id string, revision int64, key string) {
+	// Successful admission/save is distinct from optional independent
+	// readback. Do not replace a known recorded receipt with a read error.
+	_, readFailed := humanCatalogCall[controller.ConnectionDetail](p, ctx, s, "connection_detail", controller.ConnectionSelection{Kind: kind, ID: id})
+	if readFailed != nil && kind == "workflow" {
+		_, readFailed = humanCatalogCall[controller.CreationOwnerStatus](p, ctx, s, "creation_status", map[string]string{"id": id})
+	}
+	if readFailed == nil {
+		p.flash(r, "connection_detail", key, id)
+		p.redirect(w, r, connectionLink(true, kind, id))
+		return
+	}
+	v.Notice, v.NoticeID = panelText(v.Lang, key), id+" / "+strconv.FormatInt(revision, 10)
+	p.render(w, r, v, http.StatusOK)
+}
