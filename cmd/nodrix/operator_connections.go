@@ -101,7 +101,7 @@ func (c *operatorConsole) connectionReuse(v url.Values) error {
 			if err := c.connectionRequest("resources", args, nil, &page); err != nil {
 				return err
 			}
-			choices := connectionSelectableMembers(page)
+			choices := controller.ConnectionSelectableMembers(page)
 			fmt.Fprintln(c.out, strconv.Quote(node))
 			for i, sel := range choices {
 				fmt.Fprintf(c.out, " %d. %s [%s]\n", i+1, strconv.Quote(sel.Resource), sel.Source)

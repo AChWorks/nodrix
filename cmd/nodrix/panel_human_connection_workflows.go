@@ -38,17 +38,21 @@ func (p *panel) fillHumanConnectionDraft(ctx context.Context, s panelSession, d 
 			continue
 		}
 		q := controller.BrowseQuery{Node: node, Limit: 25}
+		transfer := d.Values.Get("transfer")
+		var choices []panelConnectionChoice
 		for {
-			page, failure := humanCatalogCall[controller.BrowsePage[controller.ResourceInventory]](p, ctx, s, "resources", humanBrowseInput(q))
-			if failure != nil {
-				d.AdvisoryIncomplete = true
+			page, err := p.humanAccess.ConnectionReuseSelections(ctx, *s.Human, q, transfer != "" && transfer != "none")
+			if err != nil {
+				d.ReuseIncomplete = true
+				// A failed continuation is not a complete current list.
 				break
 			}
-			for _, sel := range connectionSelectableMembers(page) {
+			for _, sel := range page.Items {
 				raw := selectionJSON(sel)
-				d.Choices = append(d.Choices, panelConnectionChoice{Selection: sel, Raw: raw, Selected: slices.Contains(d.Values["reuse"], raw)})
+				choices = append(choices, panelConnectionChoice{Selection: sel, Raw: raw, Selected: slices.Contains(d.Values["reuse"], raw)})
 			}
 			if page.NextCursor == "" {
+				d.Choices = append(d.Choices, choices...)
 				break
 			}
 			q.Cursor = page.NextCursor

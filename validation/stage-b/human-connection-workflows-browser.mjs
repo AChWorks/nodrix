@@ -44,3 +44,51 @@ export async function validateHumanConnectionWorkflowsBrowser(page, base) {
     check(errors.length===0,JSON.stringify(errors));
     return {matrixCount,signedLocale:true,logicalCreateEdit:true,historicalReadOnly:true,ownerFormsAbsent:true,errors};
 }
+
+// Focus only on the reviewed missing ordinary existing-selection journey.
+// The account has connection_save but no independent inventory/list/detail.
+export async function validateHumanConnectionReuseBrowser(page, base) {
+    page.setDefaultTimeout(8000);
+    const errors=[];
+    page.on("pageerror", e=>errors.push(String(e)));
+    const check=(ok,msg)=>{if(!ok)throw Error(msg);};
+    const path="/human/connections";
+    await page.goto(base+"/login?lang=en");
+    await page.locator('form[action="/login"] input[name=owner]').fill("operator-connection-reuse");
+    await page.locator('form[action="/login"] input[name=password]').fill("fixture-human-password-only");
+    await page.locator('form[action="/login"] button').click();
+    check((await page.goto(base+"/human/resources?lang=en")).status()===403,"inventory unexpectedly granted");
+    check((await page.goto(base+path+"?lang=en")).status()===403,"connection list unexpectedly granted");
+    await page.setViewportSize({width:390,height:844});
+    await page.goto(base+path+"/new?workflow_id=browser-human-reuse&lang=en");
+    const choose=page.locator('form[action="/human/connections/new"]');
+    await choose.locator('input[name=node_a]').fill("fixture-node-a");
+    await choose.locator('input[name=node_b]').fill("fixture-node-b");
+    await choose.locator('select[name=connectivity]').selectOption("existing");
+    await choose.locator('select[name=transfer]').selectOption("none");
+    await choose.locator("button").click();
+    const preview=page.locator('form[action="/human/connections/preview"]');
+    const choices=preview.locator('input[name=reuse]');
+    check(await choices.count()===1,"incorrect scoped choices");
+    const selected=await choices.first().getAttribute("value");
+    const sel=JSON.parse(selected);
+    check(sel.node==="fixture-node-a"&&sel.resource==="address:visible-one"&&sel.source==="central","wrong exact selection");
+    check(!(await page.locator("main").innerText()).includes("fixture-node-b · address:visible-one"),"foreign choice exposed");
+    await choices.first().check();
+    await preview.locator('input[name=name]').fill("Browser selected association");
+    await preview.locator("button.primary").click();
+    const group=page.locator('form[action="/human/connections/group/save"]');
+    check(await group.locator('input[name=member]').count()===1,"review member missing");
+    check(await group.locator('input[name=member]').getAttribute("value")===selected,"review changed exact selection");
+    await page.locator('form.language-form button[lang=fa]').click();
+    check(await page.locator("html").getAttribute("dir")==="rtl","locale not RTL");
+    check(await group.locator('input[name=member]').getAttribute("value")===selected,"locale changed exact member");
+    check(await group.locator('input[name=member]').isChecked(),"locale lost checked selection");
+    check(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),"mobile overflow");
+    await group.locator('input[name=confirm]').check();
+    await group.locator("button.primary").click();
+    check((await page.locator("main").innerText()).includes("browser-human-reuse / 1"),"save-only receipt missing");
+    check((await page.goto(base+path+"/group/browser-human-reuse?lang=en")).status()===403,"detail unexpectedly granted");
+    check(errors.length===0,JSON.stringify(errors));
+    return {inventoryDenied:true,oneAuthorizedChoice:true,exactReview:true,signedLocale:true,saveOnlyReceipt:true,detailDenied:true,errors};
+}

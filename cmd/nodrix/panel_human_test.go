@@ -32,7 +32,7 @@ func TestNativeHumanPanel(t *testing.T) {
 		t.Fatal("select private empty human panel fixture")
 	}
 	browserMode := os.Getenv("NODRIX_HUMAN_PANEL_BROWSER")
-	browser := browserMode == "1" || browserMode == "monitoring" || browserMode == "connections"
+	browser := browserMode == "1" || browserMode == "monitoring" || browserMode == "connections" || browserMode == "connection-reuse"
 	timeout := 2 * time.Minute
 	if browser {
 		timeout = 8 * time.Minute
@@ -470,6 +470,13 @@ func TestNativeHumanPanel(t *testing.T) {
 			submit(owner, "/settings/users", opsValue(t, raw, "prepared"), 303)
 		}
 		testHumanConnectionWorkflows(t, ctx, store, login, setGrants)
+		testHumanConnectionReuse(t, ctx, store, login, setGrants)
+	}
+	if browserMode == "connection-reuse" {
+		createMonitorAccount("operator-connection-reuse", [][3]string{
+			{"connection_save", "fixture-node-a", "address:visible-one"},
+			{"connection_save", "fixture-node-b", "connection:browser-human-reuse"},
+		})
 	}
 	if browserMode == "connections" {
 		var grants [][3]string
@@ -502,6 +509,16 @@ func TestNativeHumanPanel(t *testing.T) {
 						t.Fatal("browser read changed native queue")
 					}
 					verifyHumanWorkflowUnchanged(t, ctx, store, len(baselineJobs.Items))
+					if browserMode == "connection-reuse" {
+						detail, err := store.ReadConnectionDetail(ctx, controller.ConnectionSelection{Kind: "group", ID: "browser-human-reuse"})
+						must(err)
+						sel := humanFixtureSelection(t, ctx, store, "fixture-node-a")
+						if detail.Group == nil || detail.Group.Revision != 1 || detail.Group.Name != "Browser selected association" || detail.Group.UpdatedBy != "human:operator-connection-reuse" || len(detail.Group.Members) != 1 || detail.Group.Members[0] != sel || detail.Group.Pair == nil || detail.Group.Pair.NodeA != "fixture-node-a" || detail.Group.Pair.NodeB != "fixture-node-b" {
+							t.Fatal("browser exact authorized member readback mismatch")
+						}
+						t.Log("HUMAN_BROWSER_OPERATION_SCOPED_REUSE_PASS")
+						return
+					}
 					if browserMode == "connections" {
 						detail, err := store.ReadConnectionDetail(ctx, controller.ConnectionSelection{Kind: "group", ID: "browser-human-connection"})
 						must(err)

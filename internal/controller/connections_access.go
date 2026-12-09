@@ -34,3 +34,59 @@ func (s *Store) registerAccessConnections(reg accessRegistry) error {
 		}),
 	)
 }
+
+// ConnectionSelectableMembers projects exact retained references for selection. Save/preview rechecks exact
+// current ownership, selection and fence; neither UI grants authority.
+func ConnectionSelectableMembers(page BrowsePage[ResourceInventory]) []InspectSelection {
+	var out []InspectSelection
+	for _, row := range page.Items {
+		snapshot, source := row.CentralDesired, "central"
+		if snapshot != nil && snapshot.Fence != row.Fence {
+			snapshot = nil
+		}
+		if row.ReturnedState != nil && row.ReturnedState.Fence == row.Fence && snapshot == nil {
+			snapshot, source = row.ReturnedState, "returned"
+		}
+		if snapshot == nil || !snapshot.Present {
+			continue
+		}
+		out = append(out, InspectSelection{Node: row.Node, Resource: row.Resource, Source: source, OperationID: snapshot.OperationID, Fence: row.Fence, Epoch: page.Epoch, WriterGeneration: page.WriterGeneration})
+	}
+	return out
+}
+
+// ConnectionReuseSelections is a task-specific read, not a grant to browse
+// inventory or detail. The ordinary pair compiler creates Ensure stages;
+// its dependency scope accepts either an actionless or Ensure grant.
+// A logical association instead uses the existing actionless save scope.
+// Return only the retained reference necessary for the selected operation.
+func (h *HumanAccess) ConnectionReuseSelections(ctx context.Context, session HumanAccessSession, q BrowseQuery, forTransfer bool) (BrowsePage[InspectSelection], error) {
+	out := BrowsePage[InspectSelection]{Items: []InspectSelection{}}
+	p, err := h.store.humanSessionPrincipal(ctx, session)
+	if err != nil {
+		return out, err
+	}
+	if !protocol.ValidID(q.Node) {
+		return out, accessInvalid()
+	}
+	op, actions := "connection_save", []string{""}
+	if forTransfer {
+		op, actions = "creation_pair_preview", []string{"", "ensure"}
+	}
+	q, err = p.browseActions(op, q, false, "connection-reuse:"+op, actions...)
+	if errors.Is(err, ErrDenied) && q.Cursor == "" {
+		// There is no eligible selection on this node. Do not query or
+		// expose inventory, and do not imply that the node is empty.
+		return out, nil
+	}
+	if err != nil {
+		return out, err
+	}
+	page, err := h.store.ListResources(ctx, q)
+	if err != nil {
+		return out, err
+	}
+	out.Epoch, out.WriterGeneration, out.AsOf, out.NextCursor = page.Epoch, page.WriterGeneration, page.AsOf, page.NextCursor
+	out.Items = append(out.Items, ConnectionSelectableMembers(page)...)
+	return out, nil
+}

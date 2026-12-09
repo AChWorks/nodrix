@@ -33,6 +33,7 @@ type panelConnectionDraft struct {
 	Raw, Signature, Outcome       string
 	ReviewRevision                string
 	AdvisoryIncomplete            bool
+	ReuseIncomplete               bool
 	Group                         *controller.ConnectionChange
 	Mappings, Proxies, PortRanges []map[string]string
 }
@@ -172,7 +173,7 @@ func (p *panel) fillConnectionDraft(ctx context.Context, d *panelConnectionDraft
 			if err != nil {
 				return err
 			}
-			for _, sel := range connectionSelectableMembers(page) {
+			for _, sel := range controller.ConnectionSelectableMembers(page) {
 				raw := selectionJSON(sel)
 				d.Choices = append(d.Choices, panelConnectionChoice{Selection: sel, Raw: raw, Selected: slices.Contains(d.Values["reuse"], raw)})
 			}

@@ -38,6 +38,8 @@ var panelConnectionMessages = map[string][2]string{
 	"connection_saved":               {"Association saved.", "ارتباط منطقی ذخیره شد."},
 	"connection_select":              {"Select endpoints and engines", "انتخاب دو سمت و انجین‌ها"},
 	"connection_direct":              {"Direct / external connectivity", "ارتباط مستقیم / خارجی"},
+	"connection_reuse_none":          {"No selectable retained resources for this operation.", "منبع ثبت‌شدهٔ قابل انتخاب برای این عملیات وجود ندارد."},
+	"connection_reuse_unobserved":    {"Previously submitted selection; current record not verified.", "انتخاب قبلاً ارسال‌شده؛ رکورد فعلی تأیید نشده است."},
 	"connection_existing":            {"Reuse existing resources", "استفاده از منابع موجود"},
 	"connection_plain_mode":          {"Plain STL mode (new link)", "حالت STL ساده (لینک جدید)"},
 	"connection_transfer":            {"Optional transfer engine", "انجین انتقال اختیاری"},

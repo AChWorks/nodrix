@@ -1986,6 +1986,14 @@ recovery. All engine receipts in this test are synthetic. Use
 `human-connection-workflows-browser.mjs` for the focused shared-form matrix,
 signed locale, logical create/edit and historical read-only journey. This
 browser mode must preserve the native Job queue and verify the saved group.
+The native panel fixture additionally verifies operation-scoped existing
+resource selection without inventory access, separate read-only grants,
+current grant edits, exact retained-reference confirmation/save, and stale
+or unauthorized selection rejection. Set
+`NODRIX_HUMAN_PANEL_BROWSER=connection-reuse` and call
+`validateHumanConnectionReuseBrowser(page, base)` from the same module
+for the focused existing-resource checkbox journey without list/detail
+grants; the native fixture checks the recorded member and unchanged queue.
 Close the isolated browser before signaling the printed marker.
 The completion marker is accepted only after the selected journey's
 durable readback, unchanged workflow revision and unchanged fixture queue. These are retained synthetic

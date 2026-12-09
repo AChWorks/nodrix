@@ -215,26 +215,6 @@ func connectionHasEffects(d controller.PairCreationDraft) bool {
 	return len(d.Connectivity)+len(d.Transfer) > 0
 }
 
-// Shared advisory selection projection. Save/preview rechecks exact
-// current ownership, selection and fence; neither UI grants authority.
-func connectionSelectableMembers(page controller.BrowsePage[controller.ResourceInventory]) []controller.InspectSelection {
-	var out []controller.InspectSelection
-	for _, row := range page.Items {
-		snapshot, source := row.CentralDesired, "central"
-		if snapshot != nil && snapshot.Fence != row.Fence {
-			snapshot = nil
-		}
-		if row.ReturnedState != nil && row.ReturnedState.Fence == row.Fence && snapshot == nil {
-			snapshot, source = row.ReturnedState, "returned"
-		}
-		if snapshot == nil || !snapshot.Present {
-			continue
-		}
-		out = append(out, controller.InspectSelection{Node: row.Node, Resource: row.Resource, Source: source, OperationID: snapshot.OperationID, Fence: row.Fence, Epoch: page.Epoch, WriterGeneration: page.WriterGeneration})
-	}
-	return out
-}
-
 // Native omission is represented by a blank field. Explicit zero and false
 // are retained; provider-specific applicability is owned by protocol.
 type connectionNativeField struct{ Key, Name, Type string }

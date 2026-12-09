@@ -3,6 +3,7 @@ package controller
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -22,9 +23,15 @@ func accessSQLScope(scope []accessPair) any {
 	return scope
 }
 func (p accessPrincipal) browse(op string, q BrowseQuery, nodeWide bool) (BrowseQuery, error) {
+	return p.browseActions(op, q, nodeWide, "", "")
+}
+
+// Project the same conjunctive grants for a task-specific selection.
+// The purpose binds its cursor separately from ordinary inventory reads.
+func (p accessPrincipal) browseActions(op string, q BrowseQuery, nodeWide bool, purpose string, actions ...string) (BrowseQuery, error) {
 	q.accessScope = []accessPair{}
 	for _, g := range p.Grants {
-		if !accessMatch(g.Operation, op) || !accessMatch(g.Action, "") || nodeWide && g.Resource != "*" || q.Node != "" && !accessMatch(g.Node, q.Node) {
+		if !accessMatch(g.Operation, op) || !slices.ContainsFunc(actions, func(action string) bool { return accessMatch(g.Action, action) }) || nodeWide && g.Resource != "*" || q.Node != "" && !accessMatch(g.Node, q.Node) {
 			continue
 		}
 		q.accessScope = append(q.accessScope, accessPair{g.Node, g.Resource})
@@ -37,7 +44,8 @@ func (p accessPrincipal) browse(op string, q BrowseQuery, nodeWide bool) (Browse
 	raw, _ := json.Marshal(struct {
 		ID, Revision string
 		Scope        []accessPair
-	}{p.ID, p.Revision, q.accessScope})
+		Purpose      string `json:",omitempty"`
+	}{p.ID, p.Revision, q.accessScope, purpose})
 	q.accessBinding = protocol.Digest(raw)
 	return q, nil
 }
