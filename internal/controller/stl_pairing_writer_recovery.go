@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/AChWorks/nodrix/internal/recovery"
 	"github.com/jackc/pgx/v5"
@@ -108,6 +109,88 @@ func selectedPairingReceipts(resources map[string]recovery.ManagementAuthority, 
 		}
 	}
 	return out
+}
+
+// A Controller snapshot may contain the reviewed stage and admitted Job
+// but predate its verified receipt. Handover already verifies and imports
+// the exact original receipt, and selects the actual current journal.
+// Restore only a missing derived desired row, without re-executing the
+// Job, changing a retained row or inferring a newer workflow admission.
+// If another effect could own the same current resource, keep it for
+// ordinary explicit reconciliation rather than guessing precedence.
+func restoreMissingPairingProjections(ctx context.Context, tx pgx.Tx, resources map[string]recovery.ManagementAuthority, ops []recovery.SavedWriterOperation, receipts map[string]string) error {
+	if len(receipts) == 0 {
+		return nil
+	}
+	type candidate struct {
+		command protocol.Command
+		receipt protocol.Receipt
+	}
+	selected := map[string]candidate{}
+	competing := map[string]bool{}
+	for _, op := range ops {
+		var c protocol.Command
+		if err := json.Unmarshal(op.Command, &c); err != nil {
+			return err
+		}
+		state, exists := resources[c.Resource.Key()]
+		if !exists || c.Fence != state.Fence || c.ReadOnlyOperation() || op.Evidence.State == "rejected" {
+			continue
+		}
+		key := c.Resource.Key()
+		if op.Evidence.Identity.Source == "remote" && receipts[c.ID] != "" &&
+			c.Action == "ensure" && c.QuickPairing != nil && state.Local != nil &&
+			state.Local.DesiredLifecycle == protocol.InstanceActive {
+			var r protocol.Receipt
+			if err := json.Unmarshal(op.Receipt, &r); err != nil {
+				return err
+			}
+			if _, exists := selected[key]; exists {
+				competing[key] = true
+			}
+			selected[key] = candidate{c, r}
+		} else {
+			// Pending/uncertain effects, local changes and later successful
+			// mutations are not evidence for the original creator's intent.
+			competing[key] = true
+		}
+	}
+	keys := make([]string, 0, len(selected))
+	for key := range selected {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		if competing[key] {
+			continue
+		}
+		v := selected[key]
+		c, r := v.command, v.receipt
+		actual, err := r.VerifiedResource(c)
+		if err != nil {
+			return err
+		}
+		spec, err := json.Marshal(actual)
+		if err != nil {
+			return err
+		}
+		// Require exact existing stage membership, even when the Job's
+		// receipt was absent from the restored database. The existing
+		// selected authority and no competing desired/returned record
+		// establish the same projection the ordinary receipt path makes.
+		// Other jobs/history are not promoted into recovered workflows.
+		_, err = tx.Exec(ctx, `INSERT INTO desired(node,resource,spec,present,operation_id,verified_fence)
+SELECT $1,$2,$3,true,$4,$5
+WHERE EXISTS (SELECT 1 FROM creation_workflow_stages
+ WHERE selection->'operations' @> jsonb_build_array(jsonb_build_object('id',$4::text,'fingerprint',$6::text)))
+AND EXISTS (SELECT 1 FROM resource_authority WHERE node=$1 AND resource=$2 AND fence=$5 AND NOT local_authority)
+AND NOT EXISTS (SELECT 1 FROM returned_state WHERE node=$1 AND resource=$2)
+ON CONFLICT(node,resource) DO NOTHING`, c.Node, key, spec, c.ID, c.Fence, c.Fingerprint())
+		if err != nil {
+			return diagnostic.Wrap("recovery.writer.handover.pairing_projection", err)
+		}
+	}
+	return nil
 }
 
 func (s *Store) checkPairingWriterEvidence(ctx context.Context, reader rowReader, job Job) error {

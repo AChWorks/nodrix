@@ -86,7 +86,7 @@ func TestNativePairingWriterRecovery(t *testing.T) {
 		frontier     controller.CreationPlanView
 		localReceipt *protocol.HandoffReceipt
 	}
-	cases := []scenario{{name: "received", mode: "wireguard"}, {name: "waiting-source", mode: "ipsec"}, {name: "waiting-recipient", mode: "wss"}, {name: "rejected-import", mode: "quic"}, {name: "settled-transfer", mode: "masque"}, {name: "changed-source", mode: "wireguard"}}
+	cases := []scenario{{name: "received", mode: "wireguard"}, {name: "waiting-source", mode: "ipsec"}, {name: "waiting-recipient", mode: "wss"}, {name: "rejected-import", mode: "quic"}, {name: "settled-transfer", mode: "masque"}, {name: "late-receipt", mode: "ipsec"}, {name: "late-removed", mode: "wireguard"}, {name: "changed-source", mode: "wireguard"}}
 	newEndpoint := func(id string, serial int64, original []byte) *endpoint {
 		t.Helper()
 		dir := filepath.Join(root, id)
@@ -157,6 +157,20 @@ func TestNativePairingWriterRecovery(t *testing.T) {
 		must(err)
 		_, err = old.ConfirmPanelCreation(ctx, c.review, owner)
 		must(err)
+		if c.name == "late-receipt" || c.name == "late-removed" {
+			// Capture a real backup with the exact admitted creator but
+			// before the Agent executes it or sends its verified receipt.
+			c.handoff, err = old.HandoffStatus(ctx, c.pair.Handoff.ID)
+			must(err)
+			c.frontier, err = old.ReadCreationPlan(ctx, draft.WorkflowID)
+			must(err)
+			queued, e := old.Job(ctx, c.review.Plan.Stages[0].Commands[0].ID)
+			must(e)
+			if queued.State != "queued" || queued.Receipt != nil || c.a.stl.creates != 0 {
+				t.Fatal("late receipt fixture already executed")
+			}
+			continue
+		}
 		must(c.a.sync.cycle(ctx))
 		c.source, err = old.Job(ctx, c.review.Plan.Stages[0].Commands[0].ID)
 		must(err)
@@ -208,6 +222,28 @@ func TestNativePairingWriterRecovery(t *testing.T) {
 	archive := filepath.Join(root, "source.zip")
 	_, err = old.CreateRecoveryBundle(ctx, archive, material, controller.BackupOptions{})
 	must(err)
+	for i := range cases {
+		c := &cases[i]
+		if c.name != "late-receipt" && c.name != "late-removed" {
+			continue
+		}
+		must(c.a.sync.cycle(ctx))
+		c.source, err = old.Job(ctx, c.review.Plan.Stages[0].Commands[0].ID)
+		must(err)
+		if c.source.State != "verified" || c.source.Receipt == nil || c.source.Receipt.QuickPairingResource == nil || c.a.stl.creates != 1 {
+			t.Fatal("late creator did not settle")
+		}
+		if c.name == "late-removed" {
+			remove := protocol.Command{ID: "late-creator-removed", Node: c.a.id, Action: "remove", Resource: *c.source.Receipt.QuickPairingResource}
+			must(old.Enqueue(ctx, remove, c.review.Plan.Actor))
+			must(c.a.sync.cycle(ctx))
+			job, e := old.Job(ctx, remove.ID)
+			must(e)
+			if job.State != "verified" {
+				t.Fatal("late fixture removal did not settle")
+			}
+		}
+	}
 	// A later old-writer removal is present in the selected Agent but not
 	// in the Controller backup. The historical desired row alone must
 	// never qualify the removed creator as the current native source.
@@ -286,14 +322,34 @@ func TestNativePairingWriterRecovery(t *testing.T) {
 				openEndpoint(n, nextServer.URL, nextLeaf)
 			}
 			review, err := s.PreviewPanelCreationCorrection(ctx, draft, owner)
-			if c.name == "changed-source" {
+			if c.name == "changed-source" || c.name == "late-removed" {
 				if err == nil {
 					t.Fatal("removed source from newer selected Journal accepted")
 				}
-				t.Log("PAIRING_WRITER_STALE_SOURCE_REJECTED")
+				if c.name == "late-removed" {
+					state, e := s.Authority(ctx, c.a.id, c.source.Command.Resource.Key())
+					must(e)
+					if _, exists := state["central_desired"]; exists {
+						t.Fatal("missing projection reconstructed for removed source")
+					}
+				}
+				t.Log("PAIRING_WRITER_STALE_SOURCE_REJECTED", c.name)
 				return
 			}
 			must(err)
+			if c.name == "late-receipt" {
+				state, e := s.Authority(ctx, c.a.id, c.source.Command.Resource.Key())
+				must(e)
+				if _, exists := state["central_desired"]; !exists {
+					t.Fatal("missing projection was not restored")
+				}
+				source, e := s.Job(ctx, c.source.Command.ID)
+				must(e)
+				if !reflect.DeepEqual(source, c.source) {
+					t.Fatal("late receipt or command identity changed")
+				}
+				t.Log("PAIRING_WRITER_LATE_RECEIPT_RESTORED")
+			}
 			if len(review.Plan.Stages) != 1 || review.Plan.WriterGeneration != generation {
 				t.Fatal("wrong remaining intent")
 			}
@@ -310,7 +366,7 @@ func TestNativePairingWriterRecovery(t *testing.T) {
 				if c.name == "rejected-import" && command.ID == c.review.Plan.Stages[1].Commands[0].ID {
 					t.Fatal("rejected operation identity reused")
 				}
-				if c.name == "waiting-source" || c.name == "waiting-recipient" {
+				if c.name == "waiting-source" || c.name == "waiting-recipient" || c.name == "late-receipt" {
 					if p.RecoveryDelivery == nil || p.RecoveryDelivery.RecoveryOriginalID != c.pair.Handoff.ID {
 						t.Fatal("missing exact successor delivery")
 					}
