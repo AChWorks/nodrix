@@ -26,7 +26,8 @@ type ReleaseInstallPlan struct {
 	Channel         string               `json:"channel"`
 	MetadataSources []ArtifactSource     `json:"metadata_sources"`
 	Sources         []ReleaseAssetSource `json:"sources"`
-	// Optional independently selected identity; compare accepted metadata before acquiring.
+	// Optional independently selected asset identity; compare accepted metadata before acquiring.
+	// It also supplies a missing metadata digest, never an invalid or conflicting digest.
 	ExpectedIdentity artifact.Identity `json:"expected_identity,omitzero"`
 }
 
@@ -46,23 +47,35 @@ func releaseInstallError(class, detail string) error {
 // Neither channel membership nor a digest from a selected mirror claims
 // signature, publisher proof or metadata freshness.
 func (s VersionStore) ResolveAndInstallRelease(ctx context.Context, p ReleaseInstallPlan, client *http.Client) (out ReleaseInstallResult, err error) {
+	out, sources, err := resolveReleaseSources(ctx, p, client)
+	if err != nil {
+		return out, err
+	}
+	acquired, err := s.InstallRelease(ctx, out.Resolution.Release, sources, client)
+	out.Acquisition = &acquired
+	return out, err
+}
+
+// Resolve once before any acquisition; raw executables and archives use
+// the same exact channel/identity and explicitly accepted source rules.
+func resolveReleaseSources(ctx context.Context, p ReleaseInstallPlan, client *http.Client) (out ReleaseInstallResult, sources []ArtifactSource, err error) {
 	if p.Request.Component == "" || p.Request.Version == "" || p.Request.OS == "" || p.Request.Arch == "" || p.Request.Asset == "" ||
 		(p.Channel != "stable" && p.Channel != "preview") {
-		return out, releaseInstallError("validation", "select an exact release/component/platform/asset and stable or preview channel")
+		return out, nil, releaseInstallError("validation", "select an exact release/component/platform/asset and stable or preview channel")
 	}
 	if p.ExpectedIdentity != (artifact.Identity{}) && !validVersion(p.ExpectedIdentity) {
-		return out, releaseInstallError("validation", "invalid expected executable identity")
+		return out, nil, releaseInstallError("validation", "invalid expected executable identity")
 	}
 	for _, source := range p.Sources {
 		if source.Advertised && (source.Locator != "" || (source.Kind != OfficialSource && source.Kind != MirrorSource)) {
-			return out, releaseInstallError("validation", "advertised acquisition requires an explicitly selected remote source kind and no competing locator")
+			return out, nil, releaseInstallError("validation", "advertised acquisition requires an explicitly selected remote source kind and no competing locator")
 		}
 	}
 	for index, source := range p.MetadataSources {
 		if err = ctx.Err(); err != nil {
-			return out, err
+			return out, nil, err
 		}
-		resolved, e := ResolveGitHubRelease(ctx, p.Request, source, client)
+		resolved, e := resolveGitHubRelease(ctx, p.Request, source, client, p.ExpectedIdentity)
 		resolved.Metadata.Index = index
 		if e == nil && resolved.Channel != p.Channel {
 			// A valid document for a different channel is an explicit
@@ -70,23 +83,26 @@ func (s VersionStore) ResolveAndInstallRelease(ctx context.Context, p ReleaseIns
 			a := resolved.Metadata
 			a.State, a.Failure, a.Stage = "failed", "conflict", "deployment.release_channel"
 			out.MetadataAttempts = append(out.MetadataAttempts, a)
-			return out, releaseInstallError("conflict", "resolved release channel differs from selected channel")
+			return out, nil, releaseInstallError("conflict", "resolved release channel differs from selected channel")
 		}
 		if e == nil && p.ExpectedIdentity != (artifact.Identity{}) && resolved.Release.Identity != p.ExpectedIdentity {
 			a := resolved.Metadata
 			a.State, a.Failure, a.Stage = "failed", "conflict", "deployment.release_identity"
 			out.MetadataAttempts = append(out.MetadataAttempts, a)
-			return out, releaseInstallError("conflict", "accepted release metadata differs from selected executable identity")
+			return out, nil, releaseInstallError("conflict", "accepted release metadata differs from selected asset identity")
 		}
 		out.MetadataAttempts = append(out.MetadataAttempts, resolved.Metadata)
 		if e != nil {
 			if ctx.Err() != nil {
-				return out, ctx.Err()
+				return out, nil, ctx.Err()
+			}
+			if diagnostic.Describe(e).Class == "conflict" {
+				return out, nil, e
 			}
 			continue
 		}
 		out.Resolution = &resolved
-		sources := make([]ArtifactSource, 0, len(p.Sources))
+		sources = make([]ArtifactSource, 0, len(p.Sources))
 		for _, entry := range p.Sources {
 			source := entry.ArtifactSource
 			if entry.Advertised {
@@ -94,9 +110,7 @@ func (s VersionStore) ResolveAndInstallRelease(ctx context.Context, p ReleaseIns
 			}
 			sources = append(sources, source)
 		}
-		acquired, e := s.InstallRelease(ctx, resolved.Release, sources, client)
-		out.Acquisition = &acquired
-		return out, e
+		return out, sources, nil
 	}
-	return out, releaseInstallError("source_unavailable", "no accepted metadata source resolved the selected release; use independently retained exact selection if available")
+	return out, nil, releaseInstallError("source_unavailable", "no accepted metadata source resolved the selected release; use independently retained exact selection if available")
 }

@@ -167,3 +167,81 @@ func TestBackhaulSharedRuntimeReadback(t *testing.T) {
 		t.Fatal("advisory mode admitted through effect readback")
 	}
 }
+
+func TestBackhaulUDPTransportSocketProjection(t *testing.T) {
+	v := backhaulRuntimeSpec()
+	v.Backhaul.Transport, v.Backhaul.UDP = protocol.BackhaulUDP, false
+	control := "tcp LISTEN 0 8 127.0.0.1:19000 0.0.0.0:* users:((\"backhaul\",pid=123,fd=3))\n"
+	tunnel := "udp UNCONN 0 0 127.0.0.1:19000 0.0.0.0:* users:((\"backhaul\",pid=123,fd=4))\n"
+	entry := "udp UNCONN 0 0 127.0.0.1:19001 0.0.0.0:* users:((\"backhaul\",pid=123,fd=5))\n"
+	for _, tc := range []struct {
+		raw           string
+		exact         bool
+		tunnel, entry string
+	}{
+		{control, true, "absent", "absent"},
+		{control + tunnel + entry, true, "verified", "verified"},
+		{control + tunnel + "udp UNCONN 0 0 127.0.0.1:19001 0.0.0.0:* users:((\"other\",pid=456,fd=4))\n", false, "verified", "conflict"},
+	} {
+		got, exact, _ := readBackhaulListeners(tc.raw, v, 123)
+		if exact != tc.exact || got.TunnelUDP == nil || got.TunnelUDP.State != tc.tunnel || got.EntryTCP.State != "not_applicable" || got.EntryUDP.State != tc.entry {
+			t.Fatalf("transport-specific readback: %+v exact=%t", got, exact)
+		}
+	}
+	want := []string{"tcp:127.0.0.1:19000", "udp:127.0.0.1:19000", "udp:127.0.0.1:19001"}
+	if got := (Backhaul{}).Claims(v); !reflect.DeepEqual(got, want) {
+		t.Fatalf("incorrect native claims %v", got)
+	}
+}
+
+func TestBackhaulNativeRangeReadback(t *testing.T) {
+	v := backhaulRuntimeSpec()
+	v.Backhaul.Entry, v.Backhaul.Backend, v.Backhaul.UDP = "", "", false
+	v.Backhaul.Native = &protocol.BackhaulNativeConfig{Mappings: []protocol.BackhaulMapping{{Bind: "127.0.0.2:19001", EndPort: 19003, Backend: "localhost:19010"}, {Bind: "127.0.0.1:19005"}}}
+	if err := v.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"tcp:127.0.0.1:19000", "tcp-range:127.0.0.2:19001-19003", "tcp:127.0.0.1:19005"}
+	if got := (Backhaul{}).Claims(v); !reflect.DeepEqual(got, want) {
+		t.Fatal("range expanded or lost", got)
+	}
+	control := "tcp LISTEN 0 8 127.0.0.1:19000 *:* users:((\"backhaul\",pid=123,fd=3))\n"
+	first := "tcp LISTEN 0 8 127.0.0.2:19001 *:* users:((\"backhaul\",pid=123,fd=4))\n"
+	second := "tcp LISTEN 0 8 127.0.0.2:19002 *:* users:((\"backhaul\",pid=123,fd=5))\n"
+	third := "tcp LISTEN 0 8 127.0.0.2:19003 *:* users:((\"backhaul\",pid=123,fd=6))\n"
+	point := "tcp LISTEN 0 8 127.0.0.1:19005 *:* users:((\"backhaul\",pid=123,fd=7))\n"
+	r, exact, _ := readBackhaulListeners(control+first+first+point, v, 123)
+	if !exact || len(r.Entries) != 2 || r.EntryTCP.State != "partial" || r.Entries[0].Listener.ExpectedPorts != 3 || r.Entries[0].Listener.ObservedPorts != 1 {
+		t.Fatalf("partial range incorrectly certified %+v", r)
+	}
+	r, exact, _ = readBackhaulListeners(control+first+second+third+point, v, 123)
+	if !exact || r.EntryTCP.State != "verified" || !r.EntryTCP.OwnedMatch {
+		t.Fatalf("full range unverified %+v", r)
+	}
+	r, exact, _ = readBackhaulListeners(control+first+second+third+point+"tcp LISTEN 0 8 *:19002 *:* users:((\"foreign\",pid=456,fd=8))\n", v, 123)
+	if exact || r.EntryTCP.State != "conflict" {
+		t.Fatalf("foreign range conflict ignored %+v", r)
+	}
+}
+
+func TestBackhaulDiagnosticReadbackSeparateFromActivation(t *testing.T) {
+	v := backhaulRuntimeSpec()
+	v.Backhaul.Entry, v.Backhaul.Backend = "", ""
+	v.Backhaul.Native = &protocol.BackhaulNativeConfig{Options: protocol.BackhaulOptions{WebPort: bhFixturePtr(uint16(19007)), PPROF: bhFixturePtr(true)}}
+	control := "tcp LISTEN 0 8 127.0.0.1:19000 *:* users:((\"backhaul\",pid=123,fd=3))\n"
+	web := "tcp LISTEN 0 8 *:19007 *:* users:((\"backhaul\",pid=123,fd=4))\n"
+	pprof := "tcp LISTEN 0 8 0.0.0.0:6060 *:* users:((\"backhaul\",pid=123,fd=5))\n"
+	r, ok, _ := readBackhaulListeners(control+web+pprof, v, 123)
+	if !ok || len(r.Diagnostics) != 2 || r.Diagnostics[0].Listener.State != "verified" || r.Diagnostics[1].Listener.State != "verified" {
+		t.Fatal(r, ok)
+	}
+	r, ok, _ = readBackhaulListeners(control+"tcp LISTEN 0 8 *:19007 *:* users:((\"foreign\",pid=456,fd=4))\n", v, 123)
+	if !ok || r.Diagnostics[0].Listener.State != "conflict" || r.Diagnostics[1].Listener.State != "absent" {
+		t.Fatal("diagnostic status mixed with activation", r, ok)
+	}
+	v.Backhaul.Role, v.Backhaul.UDP = protocol.BackhaulClient, false
+	r, ok, _ = readBackhaulListeners(web+"tcp LISTEN 0 8 0.0.0.0:6061 *:* users:((\"backhaul\",pid=123,fd=5))\n", v, 123)
+	if !ok || r.Control.State != "not_applicable" || r.Diagnostics[1].Listener.State != "verified" {
+		t.Fatal("client diagnostic projection", r, ok)
+	}
+}

@@ -90,11 +90,50 @@ Many-to-many, mixed roles, fan-in/fan-out, parallel same-peer instances and shar
 
 Claims are based on actual overlaps: address pool, namespace/family/protocol/local bind (wildcards and IPv6 dual-stack), interface, route/prefix/table/rule, firewall/NAT mark/chain, unit/process/config/storage, shared packages and host-wide settings. Inventory and reserve/recheck under the actual conflict scope at the effect boundary. Concurrent disjoint work can progress; shared/exclusive changes coordinate only affected dependencies. Controller DB reservation alone is not proof the host resource is free. Two registrations, namespaces of NODRIX identifiers or management routes to the same physical resources do not imply independent mutation authority: coordinate through the same local conflict/ownership boundary, or detect and reject overlapping writers. Check shared dependencies across workloads as well as tunnels; host-global effects have host-global scope even when initiated by one instance. Prefer independent supervised instances and native scoped resources; VRF or network namespace where real conflicts/isolation needs justify the overhead and compatibility is proven. No global firewall flush, blanket restart, unrelated tuning or cleanup by name.
 
+Backhaul and FRP share an exclusive local bind probe before publishing a new owned instance. It checks current host bind conflicts, not provider protocol validity or peer availability. It neither reserves a socket until native activation nor proves subsequent exclusivity; the journal claim and exact native ownership readback remain separate. A listening-only inventory omits bound-but-not-listening TCP sockets, and native reuse-port behavior can share traffic across independent processes. Do not interpret that as an authorized shared managed workload. Preserve selected bind spelling and compact range claims; walk actual preflight ranges sequentially with operation cancellation, not an artificial range cap.
+
+Protected WSS/QUIC/MASQUE local pairing consumes the original native
+creator document, provider public preview and exact native confirmation.
+No plaintext handoff or private recipient key enters central state. The
+optional protected delivery transport relays the exact original bytes in
+an RFC 9180 HPKE envelope (X25519, HKDF-SHA256, AES-256-GCM), using the
+existing authenticated Agent management channels. Controller admission
+binds transfer ID, sender, recipient, native family/Link ID, epoch,
+writer generation and actor; the encryption context additionally binds
+the recipient key digest. The Controller remains the trusted identity/key
+directory, not a malicious-coordinator-resistant trust architecture.
+Only a durable receipt remains in the active transfer record after
+acknowledged delivery. The recipient's original and key remain private
+local material. Delivery is not creation/import, managed Resource adoption,
+or proof of peer traffic. The existing Journal and native ownership
+boundary continue to own admission of any later effect. Native receipts
+and local read models are not managed Resource adoption. QUIC's boundary-correlated
+saved observation is distinct from a canonical Link lease; Spoof's
+native Setup Code and unsupported generic activation are distinct
+contracts. Do not weaken managed ownership/revision or infer claims from
+unavailable provider metadata to expose another mode. The existing
+Journal and authorization remain the owner of future managed integration.
+
 Address allocation/ownership and address/connectivity consumption are distinct. Compatible engines can bind to, source traffic from, reach peers/backends through or use as underlay existing physical/public/private addresses, independent logical addresses, and addresses/connectivity provided by STL or other supported engines. Backhaul, FRP and future compatible consumers may share an IP without owning its allocation; coordinate actual namespace/family/protocol/port conflicts and relevant dependency revisions rather than requiring an exclusive address or an STL attachment for every consumer. External addresses need not become managed resources merely to be used. Preserve independent operation and composed operation equally. Discover/verify real engine and host capabilities; track affected dependents, shared failure domains and dependency cycles, preserve unrelated consumers and reconcile lifecycle changes without implicit cascading removal. Reuse the existing local ownership/claims/journal and typed dependency/evidence contracts; no separate address authority or mandatory shared data-plane component.
 
 The Agent projects managed and unresolved STL overlay allocations from exact journal specs and pending commands alongside independent logical-address claims. No historical spec is rewritten or second allocation table is created. Actual local-address consumers (typed underlay, route source, Backhaul explicit local listeners) use shared locks; allocation/removal uses the same exclusive key. A pending provider is not certified as available by a stale native read, even after process restart. Route preparation binds any known managed source-allocation incarnation, independently of its route attachment. A route to a locally allocated destination or a newly closed allocation/underlay cycle is a configuration conflict. Distinct consumers with nonconflicting ports remain independent; removal does not cascade. Unknown externally provided addresses remain valid. Dynamic remote dial routing and actual end-to-end reachability require separate path/receiver evidence, not an inferred permanent local source binding. The hot pending-dependency lookup uses only unresolved rows and existing claim lookup; the additive nonunique pending index is compatible with historical SQLite journal versions. Full related intent traversal is used for allocation/removal, not each observation.
 
 Distinguish discovered/foreign, adopted/managed and created resources. Adoption is explicit, with ownership/baseline and conflict inspection. Detach from management without deleting existing workload where requested; removal of a managed resource checks live dependents and affects only its authorized ownership scope. Preserve shared dependencies until their own lifecycle action is justified. Host failure and shared resource contention remain real failure domains; report them instead of promising absolute isolation.
+
+**Logical connection catalog (R1).** Pair-creation workflows remain the
+authoritative reviewed membership and receipt history for created
+connections. Explicit logical groups for existing, adopted or standalone
+resources retain immutable metadata revisions and exact references to
+the existing managed records, not copied native specifications or an
+additional resource authority. Shared members can participate in multiple
+groups independently; grouping does not imply connectivity, a peer,
+authorization, native ownership or runtime health. A single catalog
+projection pages both kinds and qualifies detail from the existing
+current-record and causal Native evidence contracts. Changes to a member
+or retirement of an association do not implicitly rebind or remove other
+associations, Services or native resources. Full/Compact recovery preserves
+group revisions and operational references through the existing native
+database backup contract.
 
 **Independent instance lifecycle (R1).** Management intent (active, intentionally stopped, detached, absent) is independent of native activation/ownership and independent of payload health. Stop retains the exact configuration, artifact selection and claims; start/restart use the selected native lifecycle, not generic ensure or a blanket service restart. Detach relinquishes only management claims and preserves native activation/configuration and logical service references; adopt is explicit, including an already stopped instance. The Agent's existing journal and operation locks serialize the selected ownership revision and independently observed native identity/revision with local authority and writer fences. Uncertain native effects are reconciled from exact observations; an active observation alone cannot certify an earlier restart. Ordinary ensure/repair and boot reconciliation do not silently override a deliberate stop. STL uses its published conditional activation and durable pause contract; Backhaul/FRP use their selected owned unit/configuration and process evidence. Native support is capability-dependent, and a verified local activation does not guarantee a working peer or payload.
 
@@ -127,6 +166,47 @@ A compiled, versioned adapter registry exposes typed common operations plus vali
 Detect through actual package/service/binary identity and supported checks, not a guessed distro version or fixed installation path. Distinguish required vs optional features/prerequisites. Allow supported operator-selected paths/versions and artifact sources, including pre-existing distributions. Build/CI dependency pins and new download digests are for reproducibility and trust; they do not force every running host to use the same version. A real protocol/API/schema compatibility requirement or concrete security defect affecting the operation is not an arbitrary restriction; distinguish unknown compatibility from a demonstrated inability to perform that operation; explain evidence, offer safe alternatives and allow an authorized operator to accept discretionary risk where the operation remains valid. A newer release or advisory alone does not mandate an upgrade. Do not promise untested support or bypass mandatory integrity/authentication. Existing externally installed binary provenance can be unknown: record that explicitly, inspect and adopt under authorized trust policy, never call it NODRIX-verified distribution.
 
 Keep per-instance config and binary/version references independent. Using a compatible executable for a new managed instance is not adoption of other running instances; using an existing shared service (e.g. PostgreSQL) is not ownership of that service or its other consumers. Discover actual supported features, permissions, reachable interface and resource capacity; qualify the product's own database/schema and credentials separately. Track who may change/remove each dependency and which consumers would be affected. Where a shared installation cannot preserve independent versions/rollback, use an authorized isolated version or explicitly qualify the coupled change instead of claiming isolation. Track package/service ownership and actual running binary identity separately from the binary now present on disk. Reinspect material capability/ownership/version facts at apply; if an external update or change invalidates a pending plan, replan only the affected scope. Do not silently revert administrator changes or claim a restarted process is running the old version. Existing compatible databases/runtimes may be used; when a chosen dependency truly requires an incompatible major/version, evaluate a separate compatible instance or simpler product-local composition rather than replacing the host's shared service. Stage version changes, verify the selected instance/service and use compatible rollback; don't overwrite a shared binary used by other instances or restart all engines on panel upgrade. No unnecessary runtime compiler or development toolchain for a released binary. Installer preflight must be read-only until a plan is admitted; avoid global package updates, repository changes, host reboot or unrelated services without explicit need and authority.
+
+### Independent engine distribution and version lifecycle
+
+Use existing deployment acquisition, immutable artifact evidence, native
+adapter registration, claims/journal, and selected instance/role migration
+paths. Reuse native upstream installer/package/upgrade workflows when they
+own shared state, prerequisites or service lifecycle (e.g. STL); do not
+forge their ownership metadata or interpret a downloaded binary as a
+successful native install. For independent raw binaries or archives,
+select actual platform assets and expected source/member identity using
+provider release metadata, native format handling and the existing
+streaming/protected publication primitives. Distinguish archive identity,
+extracted executable identity, native installation, selected runtime,
+actual executing generation, retained state compatibility and application
+health. Preserve explicit external installations, manual and offline
+paths, and independent roles/instances. Prefer a compatible existing
+runtime for ordinary resource creation; discovering a newer version must
+not itself mutate or restart anything.
+
+The Agent's engine adapter owns native compatibility, prerequisites,
+installation and transition specifics; use a shared product-local
+discovery/acquisition/selection workflow, not one downloader or journal
+per provider. Controller and local machine operations consume that same
+typed lifecycle through existing authorization and recovery boundaries.
+Resolve the provider's current published latest or operator-selected
+release to exact metadata/asset/digest and evaluate real capabilities;
+a new release label, unknown optional feature, or unavailable origin
+alone is not incompatibility. Runtime digest identity is a per-selection
+integrity/ownership witness, not a build-time version gate. Stage and
+activate selected scope only after checking actual dependent readers/
+writers and shared-state compatibility. When versions cannot share a
+State format, coordinate the affected local consumers and native
+migration; a binary swap alone is not rollback. Keep the previous
+compatible selection or explicit compatible recovery/roll-forward path;
+retain and clean artifacts by actual references and operator retention,
+not a hardcoded version count. New machine-contract semantics may
+require targeted adapter support, not a mandatory NODRIX release for
+every upstream patch. Existing [Koinon release trust](https://github.com/AChWorks/koinon/blob/main/docs/contracts/release-trust-profiles.md)
+and [Linux distribution](https://github.com/AChWorks/koinon/blob/main/docs/contracts/linux-tool-distribution.md)
+contracts govern the trust/ownership boundary; no separate Foundation,
+daemon or parallel artifact store without demonstrated need.
 
 ### Portfolio and ownership
 
@@ -324,12 +404,28 @@ work/receipts are deferred, including earlier incompatible operations for the
 same resource. The separate telemetry envelope marks extended observation
 features and preserves the exact queued/delivery payload on incompatible intake.
 Capabilities report implemented shape, not an installed artifact guarantee.
-Native inspection requires exact GRE interface/encapsulation/ports and the
-actual source-bound FOU receive tuple (including underlay device) before
-qualifying a route attachment or passive reading. Only STL owns native creation
-and repair; NODRIX reserves the UDP bind against other managed services and
-reuses its existing operation/dependency authority. Missing/foreign mappings
-are not healthy links; independently verified local state is not peer delivery.
+The modern STL adapter consumes selected public saved intent and correlated
+native status under the provider's documented observation lease. Compare
+the requested configuration, lifecycle, incarnation and revision; trust
+the provider's verification/receipt for its native effect, not a second
+GRE/WireGuard/FOU/XFRM implementation. Native success is local evidence,
+not bilateral traffic proof. A correlated failed activation is retained
+as a managed saved resource, not a healthy or newly adopted tunnel.
+Linux counter/MTU sampling is optional telemetry selected by the reported
+attachment identity (missing data is unknown). A separate exact attachment
+check protects NODRIX-owned FIB operations and route dependencies; cross-engine
+bind claims protect NODRIX-owned scheduling, not the provider's internal
+resource admission. Legacy GRE/IPIP/FOU inspection is confined to providers
+that actually lack the saved-intent command; modern failures never downgrade.
+All STL modes share selected native repair/removal and receipt handling;
+mode-specific code maps public settings and native pairing contracts.
+NODRIX does not calculate protected native handles or reproduce runtime
+protocol checks. Backhaul and FRP lack an equivalent STL-style ownership
+API for their externally supervised instances: NODRIX owns rendered
+configuration, selected unit/process identity, native config checks where
+supported, and actual managed bind/attachment evidence. Keep these
+manager-owned checks, not duplicate native protocol validation.
+See the engine acceptance principle in [PROJECT-SPEC](PROJECT-SPEC.md).
 
 ## 8. Provider and interface boundaries
 

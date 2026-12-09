@@ -57,7 +57,11 @@ func link(id, local, peer string) protocol.Resource {
 	return protocol.Resource{Engine: "stl", Instance: "lnk_" + id, Link: &protocol.Link{Backend: "gre", UnderlayLocal: "192.0.2.1", UnderlayPeer: "192.0.2.2", Local: local, Peer: peer}}
 }
 func cmd(id, action string, v protocol.Resource, fence int64) protocol.Command {
-	return protocol.Command{Version: 1, ID: id, Node: "node-a", Epoch: "epoch-a", Fence: fence, Actor: "local-uid:0", Action: action, Resource: v}
+	c := protocol.Command{Version: 1, ID: id, Node: "node-a", Epoch: "epoch-a", Fence: fence, Actor: "local-uid:0", Action: action, Resource: v}
+	if v.Backhaul != nil {
+		c.Version = c.WireVersion()
+	}
+	return c
 }
 func open(t *testing.T, path string, a engine.Adapter) *Journal {
 	t.Helper()

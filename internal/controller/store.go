@@ -29,13 +29,18 @@ var ErrDenied = errors.New("not authorized")
 var ErrConflict = errors.New("operation identity or resource authority conflict")
 
 type Store struct {
-	db                      *pgxpool.Pool
-	alertDB                 *pgxpool.Pool
-	alertSlots              chan struct{}
-	epoch                   string
-	writerGeneration        string
-	sourceClock             *sourceClock
-	instanceLifecycleSchema atomic.Bool
+	db                           *pgxpool.Pool
+	alertDB                      *pgxpool.Pool
+	alertSlots                   chan struct{}
+	epoch                        string
+	writerGeneration             string
+	sourceClock                  *sourceClock
+	instanceLifecycleSchema      atomic.Bool
+	nativeBackhaulSchema         atomic.Bool
+	certificateApplicationSchema atomic.Bool
+	stlPlainSchema               atomic.Bool
+	stlTuningSchema              atomic.Bool
+	stlProtectedSchema           atomic.Bool
 }
 
 func Open(ctx context.Context, dsn, epoch string) (*Store, error) {
@@ -85,7 +90,7 @@ func OpenWithWriterKey(ctx context.Context, dsn, epoch, key string) (*Store, err
 // SupportsControllerSchema is the runtime and writer preparation capability,
 // not an archive-format or native data-only restore restriction.
 func SupportsControllerSchema(version int) bool {
-	return version >= 1 && version <= 4
+	return version >= 1 && version <= 14
 }
 
 func (s *Store) Close() {
@@ -161,6 +166,11 @@ func (s *Store) migrate(ctx context.Context, key string) error {
 	}
 	s.writerGeneration = generation
 	s.instanceLifecycleSchema.Store(version >= 3)
+	s.nativeBackhaulSchema.Store(version >= 5)
+	s.certificateApplicationSchema.Store(version >= 7)
+	s.stlPlainSchema.Store(version >= 9)
+	s.stlTuningSchema.Store(version >= 11)
+	s.stlProtectedSchema.Store(version >= 13)
 	return nil
 }
 func registrationIdentity(r protocol.NodeRegistration) (time.Time, error) {
@@ -229,7 +239,7 @@ func (s *Store) Join(ctx context.Context, cert string, j protocol.Join) (protoco
 	if tag.RowsAffected() != 1 {
 		return protocol.JoinResult{}, diagnostic.Known("join.admit", "denied", ErrDenied)
 	}
-	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true, NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true, TypedRouteAttachment: true, ResourceFeatures: protocol.ResourceFeatures(), AgentRuntime: true, AgentUpdate: true, AgentUpdateResolution: true}, nil
+	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true, NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true, TypedRouteAttachment: true, ResourceFeatures: protocol.ResourceFeatures(), AgentRuntime: true, AgentUpdate: true, AgentUpdateResolution: true, ProtectedHandoff: true}, nil
 }
 func (s *Store) Authenticate(ctx context.Context, cert string) (string, error) {
 	var node string
@@ -279,68 +289,167 @@ func (s *Store) lockActiveNodeFor(ctx context.Context, tx pgx.Tx, node, lock str
 	return e
 }
 func (s *Store) Enqueue(ctx context.Context, c protocol.Command, actor string) error {
-	if c.InstanceLifecycle != nil && c.Epoch != "" && (c.Epoch != s.epoch || c.WriterGeneration != s.writerGeneration) {
-		return diagnostic.Known("lifecycle.selection.writer", "conflict", ErrConflict)
+	c, err := s.prepareEnqueue(c, actor)
+	if err != nil {
+		return err
+	}
+	return s.enqueueCommands(ctx, []protocol.Command{c}, nil)
+}
+
+func (s *Store) prepareEnqueue(c protocol.Command, actor string) (protocol.Command, error) {
+	if (c.InstanceLifecycle != nil || c.CertificateApplication != nil || c.CertificateRecovery != nil || c.STLTuning != nil) && c.Epoch != "" && (c.Epoch != s.epoch || c.WriterGeneration != s.writerGeneration) {
+		return c, diagnostic.Known("lifecycle.selection.writer", "conflict", ErrConflict)
 	}
 	c.Actor = actor
 	c.Epoch = s.epoch
 	c.WriterGeneration = s.writerGeneration
 	if c.Version > protocol.Version && c.WireVersion() != c.Version {
-		return diagnostic.Known("enqueue.codec", "validation", errors.New("incomplete versioned resource command"))
+		return c, diagnostic.Known("enqueue.codec", "validation", errors.New("incomplete versioned resource command"))
 	}
 	c.Version = c.WireVersion()
 	if e := c.Validate(); e != nil {
-		return diagnostic.Known("enqueue.validate", "validation", e)
+		return c, diagnostic.Known("enqueue.validate", "validation", e)
 	}
 	if c.IsPathWorkload() {
-		return diagnostic.Known("enqueue.path_workload", "validation", errors.New("submit the complete coordinated path run"))
+		return c, diagnostic.Known("enqueue.path_workload", "validation", errors.New("submit the complete coordinated path run"))
 	}
 	if c.RouteTransition != nil && c.RouteTransition.PlanID != "" {
-		return diagnostic.Known("route.plan.submit", "validation", errors.New("submit the complete selected route transition plan"))
+		return c, diagnostic.Known("route.plan.submit", "validation", errors.New("submit the complete selected route transition plan"))
 	}
 	if c.Action == "takeover" || c.Action == "release" {
-		return diagnostic.Known("enqueue.validate_action", "validation", errors.New("local authority operation requires local peer"))
+		return c, diagnostic.Known("enqueue.validate_action", "validation", errors.New("local authority operation requires local peer"))
 	}
-	raw, e := json.Marshal(c)
-	if e != nil {
-		return diagnostic.Wrap("enqueue.marshal_command", e)
-	}
-	tx, e := s.db.Begin(ctx)
-	if e != nil {
-		return diagnostic.Wrap("enqueue.begin", e)
-	}
-	defer tx.Rollback(ctx)
-	if c.InstanceLifecycle != nil {
-		if e = s.requireInstanceLifecycleSchema(ctx, tx); e != nil {
+	return c, nil
+}
+
+func (s *Store) requireCommandSchema(ctx context.Context, tx pgx.Tx, c protocol.Command) error {
+	if c.Version == protocol.CommandSTLProtectedVersion {
+		if e := s.requireSTLProtectedSchema(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.Version == protocol.CommandSTLTuningVersion {
+		if e := s.requireSTLTuningSchema(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.Version == protocol.CommandSTLPlainVersion {
+		if e := s.requireSTLPlainSchema(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.Version == protocol.CommandCertificateApplicationVersion {
+		if e := s.requireCertificateApplicationSchema(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.Version == protocol.CommandNativeBackhaulVersion {
+		if e := s.requireNativeBackhaulSchema(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.InstanceLifecycle != nil {
+		if e := s.requireInstanceLifecycleSchema(ctx, tx); e != nil {
 			return e
 		}
 	}
-	if e = s.lockActiveNode(ctx, tx, c.Node); e != nil {
-		return diagnostic.Wrap("enqueue.lock_node", e)
+	return nil
+}
+
+// enqueueCommands admits a complete set of already normalized operations in
+// one Controller transaction. Native effects and receipts remain independent.
+// Lock nodes in a stable order (including reversed/overlapping submissions),
+// but enqueue in the caller's order to preserve per-resource FIFO. Schema
+// admission precedes all node locks, as in ordinary single-job submission.
+func (s *Store) enqueueCommands(ctx context.Context, commands []protocol.Command, dependencies []InspectSelection) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return diagnostic.Wrap("enqueue.begin", err)
 	}
-	if e = s.enqueueCommandTx(ctx, tx, c, raw); e != nil {
-		return e
+	defer tx.Rollback(ctx)
+	if err = s.enqueueCommandsTx(ctx, tx, commands, dependencies); err != nil {
+		return err
 	}
-	e = tx.Commit(ctx)
-	if e == nil && c.InstanceLifecycle != nil {
-		s.instanceLifecycleSchema.Store(true)
+	err = tx.Commit(ctx)
+	if err == nil {
+		s.recordEnqueuedSchemas(commands)
 	}
-	return diagnostic.Wrap("enqueue.commit", e)
+	return diagnostic.Wrap("enqueue.commit", err)
+}
+
+func (s *Store) recordEnqueuedSchemas(commands []protocol.Command) {
+	for _, c := range commands {
+		s.recordCommandSchema(c)
+	}
+}
+
+// The caller owns commit and post-commit schema cache publication. This
+// permits durable stage membership and ordinary jobs to commit atomically.
+func (s *Store) enqueueCommandsTx(ctx context.Context, tx pgx.Tx, commands []protocol.Command, dependencies []InspectSelection) error {
+	type encoded struct {
+		command protocol.Command
+		raw     []byte
+	}
+	items := make([]encoded, 0, len(commands))
+	nodes := make([]string, 0, len(commands))
+	seen := make(map[string]bool, len(commands))
+	for _, c := range commands {
+		raw, err := json.Marshal(c)
+		if err != nil {
+			return diagnostic.Wrap("enqueue.marshal_command", err)
+		}
+		items = append(items, encoded{c, raw})
+		if !seen[c.Node] {
+			seen[c.Node] = true
+			nodes = append(nodes, c.Node)
+		}
+	}
+	for _, dep := range dependencies {
+		if err := s.validateStageDependency(dep); err != nil {
+			return err
+		}
+		if !seen[dep.Node] {
+			seen[dep.Node] = true
+			nodes = append(nodes, dep.Node)
+		}
+	}
+	sort.Strings(nodes)
+	var err error
+	for _, item := range items {
+		if err = s.requireCommandSchema(ctx, tx, item.command); err != nil {
+			return err
+		}
+	}
+	for _, node := range nodes {
+		if err = s.lockActiveNode(ctx, tx, node); err != nil {
+			return diagnostic.Wrap("enqueue.lock_node", err)
+		}
+	}
+	// Existing exact retries reconcile retained jobs, not re-admit effects.
+	// Check the chosen dependencies only if this stage has new admissions.
+	// All participating nodes are locked, as they are for receipt publication.
+	if len(dependencies) != 0 {
+		replay, err := exactStageReplay(ctx, tx, commands)
+		if err != nil {
+			return err
+		}
+		if !replay {
+			for _, dep := range dependencies {
+				if err = checkStageDependency(ctx, tx, dep); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	for _, item := range items {
+		if err = s.enqueueCommandTx(ctx, tx, item.command, item.raw); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) enqueueCommandTx(ctx context.Context, tx pgx.Tx, c protocol.Command, raw []byte) error {
-	var e error
+	exists, e := exactRetainedJob(ctx, tx, c)
+	if e != nil || exists {
+		return e
+	}
 	var existing string
-	e = tx.QueryRow(ctx, "SELECT fingerprint FROM jobs WHERE id=$1", c.ID).Scan(&existing)
-	if e == nil {
-		if existing != c.Fingerprint() {
-			return diagnostic.Known("enqueue.existing_fingerprint", "conflict", ErrConflict)
-		}
-		return nil
-	}
-	if !errors.Is(e, pgx.ErrNoRows) {
-		return diagnostic.Wrap("enqueue.read_existing_job", e)
-	}
 	if _, e = tx.Exec(ctx, "INSERT INTO resource_authority(node,resource,fence,local_authority) VALUES($1,$2,0,false) ON CONFLICT DO NOTHING", c.Node, c.Resource.Key()); e != nil {
 		return diagnostic.Wrap("enqueue.initialize_authority", e)
 	}
@@ -352,7 +461,7 @@ func (s *Store) enqueueCommandTx(ctx context.Context, tx pgx.Tx, c protocol.Comm
 	if c.Fence != fence || (local && !c.ReadOnlyOperation()) {
 		return diagnostic.Known("enqueue.verify_authority", "conflict", ErrConflict)
 	}
-	if c.IsInstanceLifecycleMutation() {
+	if c.IsInstanceLifecycleMutation() || c.Action == protocol.CertificateApplyAction || c.Action == protocol.STLTuneAction {
 		if e = checkCurrentResourceIntent(ctx, tx, c.Node, c.Resource, c.Fence, true); e != nil {
 			return e
 		}
@@ -433,16 +542,26 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 	}
 	rows, e := tx.Query(ctx, `SELECT command,cancel_requested FROM jobs WHERE id IN (
  SELECT DISTINCT ON(resource) j.id FROM jobs j WHERE node=$1 AND state IN ('queued','dispatched') AND command->>'action' NOT IN ('path_measure','path_service_measure') AND coalesce(command->>'writer_generation','')=$2 AND (resource NOT LIKE 'probe:%' OR $3) AND (command->>'action'<>'measure' OR resource LIKE 'probe:%' OR $4) AND (command->>'action'<>'repair' OR $5) AND (command->>'action' NOT IN ('route_prepare','route_switch') OR $6) AND (coalesce(command->'route_transition'->>'recovery_sha256','')='' OR $8)
- AND (($9 AND $11=ANY($12::text[]) AND $13=ANY($12::text[]) AND $15=ANY($12::text[]) AND $16=ANY($12::text[]) AND $18=ANY($12::text[])) OR NOT EXISTS (SELECT 1 FROM jobs earlier WHERE earlier.node=j.node AND earlier.resource=j.resource AND earlier.seq<j.seq
+ AND (($9 AND $11=ANY($12::text[]) AND $13=ANY($12::text[]) AND $15=ANY($12::text[]) AND $16=ANY($12::text[]) AND $18=ANY($12::text[]) AND $19=ANY($12::text[]) AND $20=ANY($12::text[]) AND $21=ANY($12::text[]) AND $22=ANY($12::text[]) AND $23=ANY($12::text[]) AND $24=ANY($12::text[])) OR NOT EXISTS (SELECT 1 FROM jobs earlier WHERE earlier.node=j.node AND earlier.resource=j.resource AND earlier.seq<j.seq
    AND earlier.state IN ('queued','dispatched') AND coalesce(earlier.command->>'writer_generation','')=$2
    AND ((NOT $9 AND (earlier.command#>'{resource,route,attachment}' IS NOT NULL OR earlier.command#>'{route_transition,guard,route,attachment}' IS NOT NULL))
      OR (earlier.command#>>'{resource,link,backend}'=$10 AND NOT ($11=ANY($12::text[])))
      OR (earlier.command#>>'{resource,engine}'='frp' AND NOT ($13=ANY($12::text[])))
      OR (earlier.command#>>'{resource,link,backend}'=$14 AND NOT ($15=ANY($12::text[])))
      OR (earlier.command->>'version'=$17 AND NOT ($16=ANY($12::text[])))
- OR (earlier.command->>'version'='3' AND NOT ($18=ANY($12::text[]))))))
+ OR (earlier.command->>'version'='3' AND NOT ($18=ANY($12::text[])))
+ OR (earlier.command->>'version'='4' AND (NOT ($19=ANY($12::text[])) OR (earlier.command#>'{instance_lifecycle}' IS NOT NULL AND NOT ($18=ANY($12::text[])))))
+ OR (earlier.command->>'version'='8' AND (NOT ($23=ANY($12::text[])) OR (earlier.command#>'{resource,link,carrier}' IS NOT NULL AND NOT ($24=ANY($12::text[]))) OR (earlier.command#>'{stl_tuning}' IS NOT NULL AND NOT ($22=ANY($12::text[]))) OR (earlier.command#>'{instance_lifecycle}' IS NOT NULL AND NOT ($18=ANY($12::text[])))))
+ OR (earlier.command->>'version'='7' AND (NOT ($22=ANY($12::text[])) OR NOT ($21=ANY($12::text[])) OR (earlier.command#>'{instance_lifecycle}' IS NOT NULL AND NOT ($18=ANY($12::text[])))))
+ OR (earlier.command->>'version'='6' AND (NOT ($21=ANY($12::text[])) OR (earlier.command#>'{instance_lifecycle}' IS NOT NULL AND NOT ($18=ANY($12::text[])))))
+ OR (earlier.command->>'version'='5' AND (NOT ($20=ANY($12::text[]))
+   OR (earlier.command#>>'{resource,engine}'='backhaul' AND NOT ($19=ANY($12::text[])))
+   OR (earlier.command#>>'{resource,engine}'='frp' AND NOT ($16=ANY($12::text[]))
+      AND (earlier.command#>'{resource,frp,server,registration}' IS NOT NULL
+        OR coalesce(earlier.command#>>'{resource,frp,client,client_id}','')<>''
+        OR coalesce(earlier.command#>>'{resource,frp,client,user}','')<>'')))))))
  ORDER BY resource,seq
- ) AND (NOT cancel_requested OR command->>'action'<>'route_switch' OR $7) ORDER BY seq`, node, s.writerGeneration, report.ProbeControl, report.LinkDiagnosis, report.NativeRepair, report.RouteTransition, report.RouteCancellation, report.RouteRecovery, report.TypedRouteAttachment, protocol.STLModeGREFou, protocol.ResourceFeatureGREFou, append([]string{}, report.ResourceFeatures...), protocol.ResourceFeatureFRP, protocol.STLModeWireGuard, protocol.ResourceFeatureSTLWireGuard, protocol.ResourceFeatureFRPRegistration, "2", protocol.ResourceFeatureInstanceLifecycle)
+ ) AND (NOT cancel_requested OR command->>'action'<>'route_switch' OR $7) ORDER BY seq`, node, s.writerGeneration, report.ProbeControl, report.LinkDiagnosis, report.NativeRepair, report.RouteTransition, report.RouteCancellation, report.RouteRecovery, report.TypedRouteAttachment, protocol.STLModeGREFou, protocol.ResourceFeatureGREFou, append([]string{}, report.ResourceFeatures...), protocol.ResourceFeatureFRP, protocol.STLModeWireGuard, protocol.ResourceFeatureSTLWireGuard, protocol.ResourceFeatureFRPRegistration, "2", protocol.ResourceFeatureInstanceLifecycle, protocol.ResourceFeatureBackhaulTransports, protocol.ResourceFeatureCertificateApplication, protocol.ResourceFeatureSTLPlain, protocol.ResourceFeatureSTLTuning, protocol.ResourceFeatureSTLProtected, protocol.ResourceFeatureSTLCarrier)
 	if e != nil {
 		return result, diagnostic.Wrap("poll.read_commands", e)
 	}
@@ -481,6 +600,16 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return result, diagnostic.Wrap("poll.commit", err)
+	}
+	// Advertise only a lightweight opportunity; no idle payload poll,
+	// key generation or optional file IO in ordinary management. Failure
+	// of this advisory read must not invalidate already committed Jobs.
+	if report.ProtectedHandoff {
+		e = s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM protected_handoffs WHERE writer_generation=$1 AND sender=$2 AND published_at IS NULL AND canceled_at IS NULL)
+         OR EXISTS(SELECT 1 FROM protected_handoffs WHERE writer_generation=$1 AND recipient=$2 AND received_at IS NULL AND canceled_at IS NULL)`, s.writerGeneration, node).Scan(&result.ProtectedHandoffPending)
+		if e != nil {
+			result.ProtectedHandoffPending = false
+		}
 	}
 	result.SourceAnchor = protocol.SourceAnchor(s.sourceClock.stamp(pollClockScope(node, s.epoch)...))
 	return result, nil
@@ -603,7 +732,11 @@ func (s *Store) AcceptReceipt(ctx context.Context, node string, r protocol.Recei
 		return diagnostic.Wrap("receipt.update_authority", e)
 	}
 	if c.WriterGeneration == s.writerGeneration && r.State == "verified" && r.CurrentFence == c.Fence && !r.LocalAuthority && c.UpdatesDesiredResource() {
-		spec, e := json.Marshal(c.Resource)
+		v, e := c.VerifiedResource()
+		if e != nil {
+			return diagnostic.Wrap("receipt.verified_resource", e)
+		}
+		spec, e := json.Marshal(v)
 		if e != nil {
 			return diagnostic.Wrap("receipt.marshal_spec", e)
 		}
@@ -635,10 +768,8 @@ func (s *Store) AcceptLocal(ctx context.Context, node string, v protocol.LocalEv
 		return diagnostic.Wrap("local_evidence.begin", e)
 	}
 	defer tx.Rollback(ctx)
-	if c.InstanceLifecycle != nil {
-		if e = s.requireInstanceLifecycleSchema(ctx, tx); e != nil {
-			return e
-		}
+	if e = s.requireCommandSchema(ctx, tx, c); e != nil {
+		return e
 	}
 	if e = s.lockActiveNode(ctx, tx, node); e != nil {
 		return diagnostic.Wrap("local_evidence.lock_node", e)
@@ -652,8 +783,8 @@ func (s *Store) AcceptLocal(ctx context.Context, node string, v protocol.LocalEv
 		}
 		if priorR.Equal(r) {
 			e = tx.Commit(ctx)
-			if e == nil && c.InstanceLifecycle != nil {
-				s.instanceLifecycleSchema.Store(true)
+			if e == nil {
+				s.recordCommandSchema(c)
 			}
 			return diagnostic.Wrap("local_evidence.commit", e)
 		}
@@ -686,8 +817,8 @@ func (s *Store) AcceptLocal(ctx context.Context, node string, v protocol.LocalEv
 		}
 	}
 	e = tx.Commit(ctx)
-	if e == nil && c.InstanceLifecycle != nil {
-		s.instanceLifecycleSchema.Store(true)
+	if e == nil {
+		s.recordCommandSchema(c)
 	}
 	return diagnostic.Wrap("local_evidence.commit", e)
 }
@@ -700,9 +831,13 @@ type Job struct {
 }
 
 func (s *Store) Job(ctx context.Context, id string) (Job, error) {
+	return readJob(ctx, s.db, id)
+}
+
+func readJob(ctx context.Context, reader rowReader, id string) (Job, error) {
 	var j Job
 	var b []byte
-	e := s.db.QueryRow(ctx, "SELECT command,state,receipt,cancel_requested FROM jobs WHERE id=$1", id).Scan(&j.Command, &j.State, &b, &j.CancelRequested)
+	e := reader.QueryRow(ctx, "SELECT command,state,receipt,cancel_requested FROM jobs WHERE id=$1", id).Scan(&j.Command, &j.State, &b, &j.CancelRequested)
 	if e != nil {
 		return j, diagnostic.Wrap("job.read", e)
 	}
@@ -755,3 +890,35 @@ func (s *Store) Authority(ctx context.Context, node, resource string) (map[strin
 	return out, nil
 }
 func (s *Store) String() string { return fmt.Sprintf("controller %s", s.epoch) }
+
+// Only a committed admission changes the cached durable reader capability.
+func (s *Store) recordCommandSchema(c protocol.Command) {
+	if c.Version == protocol.CommandSTLProtectedVersion {
+		s.stlProtectedSchema.Store(true)
+		s.stlTuningSchema.Store(true)
+		s.stlPlainSchema.Store(true)
+		s.certificateApplicationSchema.Store(true)
+		s.nativeBackhaulSchema.Store(true)
+		s.instanceLifecycleSchema.Store(true)
+	} else if c.Version == protocol.CommandSTLTuningVersion {
+		s.stlTuningSchema.Store(true)
+		s.stlPlainSchema.Store(true)
+		s.certificateApplicationSchema.Store(true)
+		s.nativeBackhaulSchema.Store(true)
+		s.instanceLifecycleSchema.Store(true)
+	} else if c.Version == protocol.CommandSTLPlainVersion {
+		s.stlPlainSchema.Store(true)
+		s.certificateApplicationSchema.Store(true)
+		s.nativeBackhaulSchema.Store(true)
+		s.instanceLifecycleSchema.Store(true)
+	} else if c.Version == protocol.CommandCertificateApplicationVersion {
+		s.certificateApplicationSchema.Store(true)
+		s.nativeBackhaulSchema.Store(true)
+		s.instanceLifecycleSchema.Store(true)
+	} else if c.Version == protocol.CommandNativeBackhaulVersion {
+		s.nativeBackhaulSchema.Store(true)
+		s.instanceLifecycleSchema.Store(true)
+	} else if c.InstanceLifecycle != nil {
+		s.instanceLifecycleSchema.Store(true)
+	}
+}

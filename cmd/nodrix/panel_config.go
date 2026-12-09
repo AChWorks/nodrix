@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -20,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/certificates"
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/alexedwards/argon2id"
@@ -210,25 +210,30 @@ func writeNewPanelConfig(path string, p panelConfig) error {
 func panelTLS(p panelConfig) (*tls.Config, error) {
 	if p.Cert != "" {
 		get := func() (*tls.Certificate, error) {
-			c, err := tls.LoadX509KeyPair(p.Cert, p.Key)
+			cert, err := os.ReadFile(p.Cert)
 			if err != nil {
 				return nil, diagnostic.Wrap("panel.tls.certificate", err)
 			}
-			leaf, err := x509.ParseCertificate(c.Certificate[0])
+			key, err := os.ReadFile(p.Key)
 			if err != nil {
-				return nil, diagnostic.Wrap("panel.tls.parse", err)
+				return nil, diagnostic.Wrap("panel.tls.certificate", err)
 			}
+			defer clear(key)
+			c, err := certificates.ParsePair(cert, key)
+			if err != nil {
+				return nil, diagnostic.Wrap("panel.tls.certificate", err)
+			}
+			var names []string
 			if u, _ := p.origin(); u != nil {
-				if err := leaf.VerifyHostname(u.Hostname()); err != nil {
-					return nil, diagnostic.Wrap("panel.tls.hostname", err)
+				names = append(names, u.Hostname())
+			}
+			if err = certificates.CheckIdentity(c, names, time.Now()); err != nil {
+				if errors.Is(err, certificates.ErrNotCurrentlyValid) {
+					return nil, panelError("tls.validity", "The selected certificate is not currently valid.")
 				}
+				return nil, diagnostic.Wrap("panel.tls.hostname", err)
 			}
-			now := time.Now()
-			if now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) {
-				return nil, panelError("tls.validity", "The selected certificate is not currently valid.")
-			}
-			c.Leaf = leaf
-			return &c, nil
+			return c, nil
 		}
 		if _, err := get(); err != nil {
 			return nil, err

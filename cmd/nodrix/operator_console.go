@@ -256,6 +256,10 @@ func consoleActions(role string) []consoleAction {
 		{action: "nodes", en: "Nodes", fa: "نودها", fields: []consoleField{fieldSearch, {"group", "Group ID (optional)", "شناسه گروه (اختیاری)", false}, fieldCursor, fieldLimit}},
 		{action: "node", en: "Node inventory / management contact", fa: "موجودی نود و ارتباط مدیریتی", fields: []consoleField{fieldNode}},
 		{action: "node-metadata-save", en: "Edit selected node labels and groups (prepared document)", fa: "ویرایش برچسب‌ها و گروه‌های نود (سند آماده)", body: true, confirm: true},
+		{action: "connections", en: "Connections", fa: "اتصالات", fields: []consoleField{fieldNodeOptional, fieldSearch, fieldCursor, fieldLimit}},
+		{action: "creation-status", en: "Exact reviewed workflow status", fa: "وضعیت دقیق گردش کار", fields: []consoleField{fieldID}},
+		{action: "creation-confirm", en: "Resume exact retained review", fa: "ارسال مجدد بررسی ذخیره‌شده", body: true, confirm: true},
+		{action: "connection-save", en: "Save exact association document", fa: "ذخیره سند دقیق ارتباط منطقی", body: true, confirm: true},
 		{action: "services", en: "Logical services and endpoints", fa: "سرویس‌ها و نقاط پایانی منطقی", fields: []consoleField{fieldSearch, fieldCursor, fieldLimit}},
 		{action: "service", en: "Read service and exact binding revision", fa: "مشاهده سرویس و نسخه دقیق اتصال", fields: []consoleField{fieldID, {"service-revision", "Revision (optional)", "نسخه (اختیاری)", false}}},
 		{action: "service-save", en: "Save service and endpoint bindings (prepared document)", fa: "ذخیره سرویس و اتصال نقاط پایانی (سند آماده)", body: true, confirm: true},
@@ -571,7 +575,7 @@ func consoleGroups(role string) []consoleGroup {
 	}
 	return []consoleGroup{
 		{"Overview and nodes", "نمای کلی و نودها", []string{"overview", "nodes", "node", "capabilities", "guided-registration", "register", "revoke", "node-metadata-save"}},
-		{"Engines, tunnels and services", "انجین‌ها، تانل‌ها و سرویس‌ها", []string{"resources", "authority", "guided-resource", "preview", "submit", "inspect", "services", "service", "service-save", "guided-instance"}},
+		{"Connectivity — connections and resources", "اتصالات و منابع شبکه", []string{"connections", "guided-connection", "guided-connection-detail", "guided-connection-correction", "creation-status", "creation-confirm", "connection-save", "resources", "authority", "guided-resource", "preview", "submit", "inspect", "services", "service", "service-save", "guided-instance"}},
 		{"Operations and jobs", "عملیات و کارها", []string{"jobs", "job", "cancel-measurement", "agent-update", "agent-update-status"}},
 		{"Monitoring and Doctor", "مانیتورینگ و عیب‌یابی", []string{"diagnosis", "frp-registration", "capacity", "streams", "history", "probes", "probe-definitions", "incidents", "alert-configuration", "alert-deliveries", "guided-probe", "probe-definition", "probe-health"}},
 		{"Delegated API / MCP access", "دسترسی واگذارشده API / MCP", []string{"access-list", "access-client", "guided-access", "access-save", "access-revoke"}},
@@ -621,7 +625,13 @@ func (c *operatorConsole) actionMenu(g consoleGroup, actions map[string]consoleA
 		c.heading(g.en, g.fa)
 		for i, id := range g.actions {
 			a := actions[id]
-			if id == "guided-resource" {
+			if id == "guided-connection" {
+				a = consoleAction{en: "New connection", fa: "اتصال جدید"}
+			} else if id == "guided-connection-detail" {
+				a = consoleAction{en: "Connection details / association", fa: "جزئیات اتصال / ارتباط منطقی"}
+			} else if id == "guided-connection-correction" {
+				a = consoleAction{en: "Correct or retry rejected members", fa: "اصلاح یا تلاش مجدد اعضای ردشده"}
+			} else if id == "guided-resource" {
 				a = consoleAction{en: "Guided resource operation", fa: "عملیات راهنمای منابع"}
 			} else if id == "guided-instance" {
 				a = consoleAction{en: "Instance lifecycle (inspect / action)", fa: "چرخه عمر نمونه (بررسی / عملیات)"}
@@ -657,7 +667,13 @@ func (c *operatorConsole) actionMenu(g consoleGroup, actions map[string]consoleA
 			continue
 		}
 		id := g.actions[n-1]
-		if id == "guided-resource" {
+		if id == "guided-connection" {
+			err = c.guidedConnection()
+		} else if id == "guided-connection-detail" {
+			err = c.guidedConnectionDetail()
+		} else if id == "guided-connection-correction" {
+			err = c.guidedConnectionCorrection()
+		} else if id == "guided-resource" {
 			err = c.guidedResource()
 		} else if id == "guided-instance" {
 			err = c.guidedInstance()

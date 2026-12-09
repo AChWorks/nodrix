@@ -219,7 +219,18 @@ func TestRestoredManagementCapture(t *testing.T) {
 	a := &fakeEngine{state: map[string]bool{}}
 	path := filepath.Join(dir, "node-a.db")
 	life := &lifecycleFixture{states: map[string]engine.InstanceObservation{}, calls: map[string]int{}}
-	j, err := Open(ctx, path, "node-a", "epoch-a", engine.Registry{"stl": a, "backhaul": life})
+	registry := engine.Registry{"stl": a, "backhaul": life}
+	var certFixture certificateFixture
+	var tuneFixture writerTuningFixture
+	if writerTuningMode() {
+		tuneFixture = writerTuningAdapter(t, dir, a, false)
+		registry["stl"] = tuneFixture
+	}
+	if writerCertificateMode() {
+		certFixture = writerCertificateAdapter(t, dir, true)
+		registry["frp"] = certFixture
+	}
+	j, err := Open(ctx, path, "node-a", "epoch-a", registry)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,8 +291,41 @@ func TestRestoredManagementCapture(t *testing.T) {
 	// Native effects here are deliberately synthetic.
 	writer := os.Getenv("NODRIX_TEST_RECOVERY_WRITER") == "1"
 	postSnapshotLifecycle := os.Getenv("NODRIX_TEST_RECOVERY_MANAGEMENT_COMPACT") == "1"
-	instance := repairSpec()
-	instance.Instance = "writer-lifecycle"
+	instance, nativeBackhaul := writerLifecycleResource()
+	submitNative := func(c protocol.Command) (protocol.Command, protocol.Receipt) {
+		t.Helper()
+		enqueue(c)
+		poll()
+		got, err := s.Job(ctx, c.ID)
+		if err != nil || got.State != "dispatched" {
+			t.Fatal("native fixture dispatch", got, err)
+		}
+		r := execute(t, j, got.Command, "remote", "verified")
+		deliver()
+		return got.Command, r
+	}
+	if writerCertificateMode() {
+		if !writer || !nativeBackhaul {
+			t.Fatal("certificate scenario requires the writer and native Backhaul fixture")
+		}
+		// Even the compact snapshot contains the original FRP resource,
+		// before the certificate/lifecycle history advances its intent.
+		submitNative(cmd("writer-cert-ensure", "ensure", writerCertificateSpec(), 0))
+		if !postSnapshotLifecycle {
+			captureWriterCertificateHistory(t, j, dir, certFixture, submitNative)
+		}
+	}
+	if writerPlainMode() {
+		if !writer || !nativeBackhaul {
+			t.Fatal("plain scenario requires the writer and native Backhaul fixture")
+		}
+		if !postSnapshotLifecycle {
+			captureWriterPlainHistory(t, dir, submitNative)
+		}
+	}
+	if writerTuningMode() && !postSnapshotLifecycle {
+		captureWriterTuningHistory(t, dir, tuneFixture, submitNative)
+	}
 	stopInstance := func() {
 		c := cmd("writer-lifecycle-read", "inspect", instance, 0)
 		c.InstanceLifecycle = &protocol.InstanceLifecycleSelection{}
@@ -302,12 +346,15 @@ func TestRestoredManagementCapture(t *testing.T) {
 		}
 		deliver()
 	}
-	if writer {
+	createInstance := func() {
 		create := cmd("writer-lifecycle-create", "ensure", instance, 0)
 		enqueue(create)
 		poll()
 		execute(t, j, create, "remote", "verified")
 		deliver()
+	}
+	if writer && (!nativeBackhaul || !postSnapshotLifecycle) {
+		createInstance()
 		if !postSnapshotLifecycle {
 			stopInstance()
 		}
@@ -390,6 +437,21 @@ func TestRestoredManagementCapture(t *testing.T) {
 	writeManagementFixture(t, dir, "controller-accepted.json", m)
 	if writer {
 		want := 3
+		if nativeBackhaul {
+			want = 5
+		}
+		if writerCertificateMode() {
+			want = 7
+		}
+		if writerPlainMode() {
+			want = 9
+		}
+		if writerTuningMode() {
+			want = 11
+		}
+		if writerProtectedMode() {
+			want = 13
+		}
 		if postSnapshotLifecycle {
 			want = 1
 		}
@@ -397,7 +459,19 @@ func TestRestoredManagementCapture(t *testing.T) {
 			t.Fatalf("source lifecycle snapshot schema %d want %d", m.Snapshot.SchemaVersion, want)
 		}
 		if postSnapshotLifecycle {
+			if nativeBackhaul {
+				createInstance()
+			}
 			stopInstance()
+			if writerCertificateMode() {
+				captureWriterCertificateHistory(t, j, dir, certFixture, submitNative)
+			}
+			if writerPlainMode() {
+				captureWriterPlainHistory(t, dir, submitNative)
+			}
+			if writerTuningMode() {
+				captureWriterTuningHistory(t, dir, tuneFixture, submitNative)
+			}
 		}
 	}
 

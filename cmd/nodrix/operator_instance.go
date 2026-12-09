@@ -176,6 +176,7 @@ func (c *operatorConsole) guidedLocalInstance() error {
 		return err
 	}
 	inspect := protocol.Command{Version: protocol.CommandInstanceLifecycleVersion, ID: diagnostic.NewRequestID(), Node: node, Epoch: epoch, Actor: fmt.Sprintf("local-uid:%d", os.Geteuid()), Fence: selected.Fence, Resource: selected.Spec, Action: "inspect", InstanceLifecycle: &protocol.InstanceLifecycleSelection{}}
+	inspect.Version = inspect.WireVersion()
 	if err = inspect.Validate(); err != nil {
 		return err
 	}

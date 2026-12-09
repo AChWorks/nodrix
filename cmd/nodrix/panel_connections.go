@@ -1,0 +1,385 @@
+package main
+
+import (
+	"context"
+	"crypto/hmac"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+
+	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+type panelConnectionChoice struct {
+	Selection controller.InspectSelection
+	Raw       string
+	Selected  bool
+}
+type panelConnectionCapability struct {
+	Node, State string
+	Profiles    []string
+}
+type panelConnectionDraft struct {
+	Values                        url.Values
+	Nodes                         []protocol.NodeInventory
+	Choices                       []panelConnectionChoice
+	Capabilities                  []panelConnectionCapability
+	Review                        *controller.CreationOwnerReview
+	Raw, Signature, Outcome       string
+	Group                         *controller.ConnectionChange
+	Mappings, Proxies, PortRanges []map[string]string
+}
+
+func connectionURL(kind, id string) string {
+	return "/connectivity/connections/" + url.PathEscape(kind) + "/" + url.PathEscape(id)
+}
+func connectionServiceURL(s controller.InspectSelection) string {
+	return "/connectivity/services?" + url.Values{"attach": {selectionJSON(s)}}.Encode()
+}
+func (p *panel) operationalConnections(w http.ResponseWriter, r *http.Request, s panelSession) {
+	v, ok := p.livePage(w, r, s, "connections")
+	if !ok {
+		return
+	}
+	q, err := opQuery(r, "connections")
+	v.Ops.Query = q
+	if err != nil {
+		p.fail(w, r, v, "connections.query", err)
+		return
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	page, err := p.backup.store.ListConnections(ctx, q)
+	if err != nil {
+		p.fail(w, r, v, "connections", err)
+		return
+	}
+	v.Ops.Connections, v.Ops.AsOf, v.Ops.ReadComplete = page.Items, page.AsOf, true
+	v.Ops.Next = nextBrowse(q, page.NextCursor)
+	p.render(w, r, v, 200)
+}
+func (p *panel) connectionDetail(ctx context.Context, v *panelPage, kind, id string, revision int64) error {
+	x, err := p.backup.store.ReadConnectionDetail(ctx, controller.ConnectionSelection{Kind: kind, ID: id, Revision: revision})
+	if err != nil {
+		return err
+	}
+	v.Ops.Connection = &x
+	v.Ops.ReadComplete = true
+	if kind == "workflow" {
+		status, err := p.backup.store.ReadPanelCreation(ctx, id, p.cfg.Owner)
+		if err != nil {
+			return err
+		}
+		v.Ops.ConnectionStatus = &status
+		v.Ops.ConnectionOwner = p.cfg.Owner
+	}
+	return nil
+}
+func (p *panel) operationalConnectionDetail(w http.ResponseWriter, r *http.Request, s panelSession) {
+	v, ok := p.livePage(w, r, s, "connection_detail")
+	if !ok {
+		return
+	}
+	revision := int64(0)
+	if raw := r.URL.Query().Get("revision"); raw != "" {
+		var err error
+		revision, err = catalogRevision(raw)
+		if err != nil {
+			p.fail(w, r, v, "connections.revision", err)
+			return
+		}
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	if err := p.connectionDetail(ctx, &v, r.PathValue("kind"), r.PathValue("id"), revision); err != nil {
+		p.fail(w, r, v, "connections.detail", err)
+		return
+	}
+	p.render(w, r, v, 200)
+}
+func newPanelConnectionDraft(values url.Values) *panelConnectionDraft {
+	d := &panelConnectionDraft{Values: values}
+	if d.Values.Get("workflow_id") == "" {
+		d.Values.Set("workflow_id", "connection-"+diagnostic.NewRequestID())
+	}
+	if d.Values.Get("connectivity") == "" {
+		d.Values.Set("connectivity", "direct")
+	}
+	if d.Values.Get("mode") == "" {
+		d.Values.Set("mode", "gre")
+	}
+	if d.Values.Get("transfer") == "" {
+		d.Values.Set("transfer", "none")
+	}
+	if d.Values.Get("server_side") == "" {
+		d.Values.Set("server_side", "a")
+	}
+	d.Mappings, _ = frpFormRows(values, []string{"entry", "end_port", "backend"})
+	d.Proxies, _ = frpFormRows(values, []string{"proxy_name", "proxy_protocol", "proxy_backend", "proxy_port"})
+	d.PortRanges, _ = frpFormRows(values, frpPortFields)
+	if len(d.Mappings) == 0 {
+		d.Mappings = []map[string]string{{}}
+	}
+	if len(d.PortRanges) == 0 {
+		d.PortRanges = []map[string]string{{}}
+	}
+	if len(d.Proxies) == 0 {
+		d.Proxies = []map[string]string{{"proxy_protocol": "tcp"}}
+	}
+	return d
+}
+func (p *panel) fillConnectionDraft(ctx context.Context, d *panelConnectionDraft) error {
+	// A page of suggestions is not a fleet admission cap. Exact node
+	// identifiers remain editable; the selected pair is checked by Store.
+	page, err := p.backup.store.ListNodes(ctx, controller.BrowseQuery{Limit: 25})
+	if err != nil {
+		return err
+	}
+	d.Nodes = page.Items
+	for _, node := range []string{d.Values.Get("node_a"), d.Values.Get("node_b")} {
+		if node == "" || !protocol.ValidID(node) {
+			continue
+		}
+		r, err := p.backup.store.ReadNodeDiscovery(ctx, node, controller.DefaultDiscoveryPolicy())
+		if err != nil {
+			d.Capabilities = append(d.Capabilities, panelConnectionCapability{Node: node, State: "unknown"})
+		} else {
+			c := panelConnectionCapability{Node: node, State: r.Selection.State}
+			if r.Report != nil {
+				for _, a := range r.Report.Adapters {
+					for _, m := range a.Profiles {
+						c.Profiles = append(c.Profiles, a.Adapter+" / "+m.Mode+" / "+m.Role)
+					}
+				}
+				slices.Sort(c.Profiles)
+				c.Profiles = slices.Compact(c.Profiles)
+			}
+			d.Capabilities = append(d.Capabilities, c)
+		}
+		if d.Values.Get("connectivity") != "existing" {
+			continue
+		}
+		q := controller.BrowseQuery{Node: node, Limit: 25}
+		for {
+			page, err := p.backup.store.ListResources(ctx, q)
+			if err != nil {
+				return err
+			}
+			for _, sel := range connectionSelectableMembers(page) {
+				raw := selectionJSON(sel)
+				d.Choices = append(d.Choices, panelConnectionChoice{Selection: sel, Raw: raw, Selected: slices.Contains(d.Values["reuse"], raw)})
+			}
+			if page.NextCursor == "" {
+				break
+			}
+			q.Cursor = page.NextCursor
+		}
+	}
+	return nil
+}
+func (p *panel) operationalConnectionNew(w http.ResponseWriter, r *http.Request, s panelSession) {
+	v, ok := p.livePage(w, r, s, "connection_new")
+	if !ok {
+		return
+	}
+	d := newPanelConnectionDraft(r.URL.Query())
+	v.Ops.ConnectionDraft = d
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	if err := p.fillConnectionDraft(ctx, d); err != nil {
+		p.fail(w, r, v, "connections.selection", err)
+		return
+	}
+	p.render(w, r, v, 200)
+}
+func preparePanelConnection(d *panelConnectionDraft, review controller.CreationOwnerReview, s panelSession) error {
+	raw, err := json.Marshal(review)
+	if err != nil {
+		return err
+	}
+	d.Review = &review
+	d.Raw = string(raw)
+	// Distinct domain from ordinary single-command preview.
+	d.Signature = operationSignature(s.ViewKey, "connection\x00"+d.Raw)
+	return nil
+}
+func (p *panel) operationalConnectionPreview(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v, ok := p.livePage(w, r, s, "connection_new")
+	if !ok {
+		return
+	}
+	d := newPanelConnectionDraft(r.PostForm)
+	d.Values.Del("csrf")
+	v.Ops.ConnectionDraft = d
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	selection, err := connectionFormDraft(d.Values)
+	if err == nil && !connectionHasEffects(selection) {
+		// An existing-only association is metadata, not an invented native job.
+		page, e := p.backup.store.ListConnections(ctx, controller.BrowseQuery{Limit: 1})
+		err = e
+		if err == nil {
+			group := connectionGroupDraft(selection, d.Values.Get("name"), page.WriterGeneration)
+			d.Group = &group
+		}
+	} else if err == nil {
+		var review controller.CreationOwnerReview
+		review, err = p.backup.store.PreviewPanelCreationPair(ctx, selection, p.cfg.Owner)
+		if err == nil {
+			err = preparePanelConnection(d, review, s)
+		}
+	}
+	if err != nil {
+		// Preserve entered fields even if contextual inventory is unavailable.
+		_ = p.fillConnectionDraft(ctx, d)
+		p.fail(w, r, v, "connections.preview", err)
+		return
+	}
+	p.render(w, r, v, 200)
+}
+func (p *panel) operationalConnectionConfirm(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v, ok := p.livePage(w, r, s, "connection_new")
+	if !ok {
+		return
+	}
+	raw, sig := r.PostForm.Get("prepared"), r.PostForm.Get("signature")
+	var review controller.CreationOwnerReview
+	if !hmac.Equal([]byte(operationSignature(s.ViewKey, "connection\x00"+raw)), []byte(sig)) || json.Unmarshal([]byte(raw), &review) != nil {
+		p.fail(w, r, v, "connections.confirm", connectionFormError("Review the exact connection again."))
+		return
+	}
+	d := &panelConnectionDraft{Review: &review, Raw: raw, Signature: sig}
+	v.Ops.ConnectionDraft = d
+	if r.PostForm.Get("confirm") != "yes" {
+		p.fail(w, r, v, "connections.confirm", connectionFormError("Confirm the reviewed connection."))
+		return
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	plan, err := p.backup.store.ConfirmPanelCreation(ctx, review, p.cfg.Owner)
+	if err != nil {
+		d.Outcome = submissionOutcome(err)
+		p.fail(w, r, v, "connections.confirm", err)
+		return
+	}
+	p.flash(r, "connection_detail", "connection_confirmed", plan.WorkflowID)
+	p.redirect(w, r, connectionURL("workflow", plan.WorkflowID))
+}
+func (p *panel) operationalConnectionCorrection(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v, ok := p.livePage(w, r, s, "connection_new")
+	if !ok {
+		return
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	rev, e := catalogRevision(r.PostForm.Get("plan_revision"))
+	stage, e2 := catalogRevision(r.PostForm.Get("stage_revision"))
+	if e != nil || e2 != nil {
+		p.fail(w, r, v, "connections.correction", connectionFormError("Reload the current workflow revision."))
+		return
+	}
+	draft := controller.CreationCorrectionDraft{WorkflowID: r.PostForm.Get("workflow_id"), ExpectedPlanRevision: rev, ExpectedStageRevision: stage}
+	for _, id := range r.PostForm["retry"] {
+		draft.Operations = append(draft.Operations, controller.CreationOperationChange{OperationID: id})
+	}
+	review, err := p.backup.store.PreviewPanelCreationCorrection(ctx, draft, p.cfg.Owner)
+	if err != nil {
+		p.fail(w, r, v, "connections.correction", err)
+		return
+	}
+	d := &panelConnectionDraft{}
+	v.Ops.ConnectionDraft = d
+	if err = preparePanelConnection(d, review, s); err != nil {
+		p.fail(w, r, v, "connections.correction", err)
+		return
+	}
+	p.render(w, r, v, 200)
+}
+func (p *panel) operationalConnectionGroupSave(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v, ok := p.livePage(w, r, s, "connection_new")
+	if !ok {
+		return
+	}
+	rev, err := catalogRevision(r.PostForm.Get("expected_revision"))
+	change := controller.ConnectionChange{ID: r.PostForm.Get("id"), CatalogEdit: controller.CatalogEdit{WriterGeneration: r.PostForm.Get("writer_generation"), ExpectedRevision: rev}, ConnectionDocument: controller.ConnectionDocument{Name: r.PostForm.Get("name"), Retired: r.PostForm.Get("retired") == "yes", Members: []controller.InspectSelection{}}}
+	if a, b := r.PostForm.Get("node_a"), r.PostForm.Get("node_b"); a != "" || b != "" {
+		change.Pair = &controller.CreationPair{NodeA: a, NodeB: b}
+	}
+	for _, raw := range r.PostForm["member"] {
+		if err != nil {
+			break
+		}
+		var sel *controller.InspectSelection
+		sel, err = parseServiceAttach(raw)
+		if err == nil && sel != nil {
+			change.Members = append(change.Members, *sel)
+		} else if err == nil {
+			err = connectionFormError("Invalid selected member.")
+		}
+	}
+	v.Ops.ConnectionDraft = &panelConnectionDraft{Group: &change}
+	if r.PostForm.Get("confirm") != "yes" && err == nil {
+		err = connectionFormError("Confirm the selected metadata change.")
+	}
+	if err == nil {
+		ctx, cancel := p.operationContext(r)
+		defer cancel()
+		_, err = p.backup.store.SaveConnection(ctx, change, "panel-owner:"+p.cfg.Owner)
+	}
+	if err != nil {
+		p.fail(w, r, v, "connections.group", err)
+		return
+	}
+	p.flash(r, "connection_detail", "connection_saved", change.ID)
+	p.redirect(w, r, connectionURL("group", change.ID))
+}
+func connectionCanRetry(s *controller.CreationOwnerStatus, owner string) bool {
+	return s != nil && s.Plan.Origin == "panel-owner" && s.Plan.Actor == "panel-owner:"+owner && (s.Progress.State == "partial" || s.Progress.State == "rejected")
+}
+func connectionRejected(s *controller.CreationOwnerStatus) []controller.CreationStageChild {
+	var result []controller.CreationStageChild
+	if s == nil || len(s.History.Stages) == 0 {
+		return result
+	}
+	for _, c := range s.History.Stages[len(s.History.Stages)-1].Children {
+		if c.Job != nil && c.Job.State == "rejected" {
+			result = append(result, c)
+		}
+	}
+	return result
+}
+
+func connectionResourceJSON(r protocol.Resource) string {
+	b, _ := json.MarshalIndent(r, "", "  ")
+	return string(b)
+}
+func isBackhaulTransfer(t string) bool { return strings.HasPrefix(t, "backhaul:") }
+func connectionTLS(t string) bool {
+	m, ok := strings.CutPrefix(t, "backhaul:")
+	p, found := protocol.BackhaulProfile(m)
+	return ok && found && p.TLS
+}
+func connectionGRE(m string) bool {
+	backend, _ := (protocol.Link{Backend: m}).STLNativeMode()
+	return backend == "gre"
+}
+func connectionUDPPorts(m string) bool {
+	_, encap := (protocol.Link{Backend: m}).STLNativeMode()
+	return encap == "fou" || encap == "gue"
+}

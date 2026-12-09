@@ -107,6 +107,11 @@ func (p accessPrincipal) command(op string, c protocol.Command, byAction bool) e
 	if err := p.resource(op, c.Node, action, c.Resource); err != nil {
 		return err
 	}
+	if byAction && c.CertificateRecovery != nil {
+		if err := p.resource(op, c.Node, protocol.CertificateApplyAction, c.Resource); err != nil {
+			return err
+		}
+	}
 	if c.RouteTransition != nil {
 		if err := p.resource(op, c.Node, action, c.RouteTransition.Guard); err != nil {
 			return err

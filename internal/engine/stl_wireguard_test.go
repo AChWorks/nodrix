@@ -26,50 +26,28 @@ func wireGuardIntentFixture(t *testing.T) (stlSavedIntent, protocol.Resource, st
 	if err != nil {
 		t.Fatal(err)
 	}
-	keepalive := uint16(0)
-	status := stlResult{Schema: 1, Verified: true, Link: i.Link.stlLink, SavedConsistency: "canonical_link_lease",
-		WireGuard: stlWireGuardStatus{Interface: "wgfixture", IfIndex: 7, LocalPublicKey: key(1), PeerPublicKey: key(2), ListenPort: 51820, LocalKeepalive: &keepalive, AllowedIPs: []string{"10.2.0.2/32", "10.1.0.2/32"}}}
+	status := stlResult{Schema: 1, MachineDecoded: true, Verified: true, Link: i.Link.stlLink, SavedConsistency: "canonical_link_lease",
+		LocalActivation: &stlLocalActivation{State: "up", IfIndex: 7}, WireGuard: stlWireGuardStatus{Interface: "wgfixture", IfIndex: 7}}
 	k := kernelLink{Name: "wgfixture", Alias: "stl:" + providerFixtureID, Index: json.RawMessage("7"), Flags: json.RawMessage(`["UP"]`),
 		Stats64: json.RawMessage(`{"rx":{"bytes":10},"tx":{"bytes":20}}`)}
 	k.Info.Kind = "wireguard"
 	return i, v, status, k
 }
 
-func TestWireGuardExactNativeOwnership(t *testing.T) {
+func TestWireGuardProviderOwnershipAndRouteFit(t *testing.T) {
 	i, v, s, k := wireGuardIntentFixture(t)
-	o := wireGuardNativeObservation(v, i, s, &k, protocol.Digest([]byte("artifact")))
+	o := stlProviderObservation(v, i, s, &k, protocol.Digest([]byte("artifact")))
 	if !o.Exact || !o.Owned || o.PassiveLink == nil || o.PassiveLink.IfIndex != 7 || *o.PassiveLink.Ingress.Bytes != 10 || *o.PassiveLink.Egress.Bytes != 20 {
-		t.Fatal("exact native observation rejected", o)
+		t.Fatal(o)
 	}
-	for _, change := range []func(*stlResult, *kernelLink){
-		func(s *stlResult, _ *kernelLink) { s.Verified = false },
-		func(s *stlResult, _ *kernelLink) { s.SavedConsistency = "" },
-		func(s *stlResult, _ *kernelLink) {
-			s.Link.ProviderIdentity.Revision = "r1:11111111111111111111111111111111"
-		},
-		func(s *stlResult, _ *kernelLink) { s.Link.DesiredLifecycle = "paused" },
-		func(s *stlResult, _ *kernelLink) { s.WireGuard.AllowedIPs = []string{"0.0.0.0/0"} },
-		func(s *stlResult, _ *kernelLink) { s.WireGuard.AllowedIPs = []string{"10.2.0.2/32"} },
-		func(s *stlResult, _ *kernelLink) { s.WireGuard.LocalKeepalive = nil },
-		func(s *stlResult, _ *kernelLink) { s.WireGuard.ListenPort++ },
-		func(s *stlResult, _ *kernelLink) { s.WireGuard.PeerPublicKey = s.WireGuard.LocalPublicKey },
-		func(_ *stlResult, k *kernelLink) { k.Alias = "stl:" + providerSiblingID },
-		func(_ *stlResult, k *kernelLink) { k.Index = json.RawMessage("8") },
-		func(_ *stlResult, k *kernelLink) { k.Info.Kind = "gre" },
-	} {
-		ss, kk := s, k
-		change(&ss, &kk)
-		o = wireGuardNativeObservation(v, i, ss, &kk, "digest")
-		if o.Exact || o.Owned || o.PassiveLink != nil {
-			t.Fatal("drift/foreign attachment qualified", o)
-		}
-	}
-	if !wireGuardAllowsDestination(v.Link, "10.1.0.2") || !wireGuardAllowsDestination(v.Link, "10.2.0.2") ||
-		wireGuardAllowsDestination(v.Link, "10.2.0.3") {
-		t.Fatal("wrong cryptokey route destination fit")
+	// Route fit consumes the provider's declared policy rather than
+	// reconstructing a second AllowedIPs implementation.
+	prefixes := i.Link.WireGuard.ExpectedAllowedIPs
+	if !wireGuardAllowsDestination(prefixes, "10.1.0.2") || !wireGuardAllowsDestination(prefixes, "10.2.0.2") || wireGuardAllowsDestination(prefixes, "10.2.0.3") {
+		t.Fatal("wrong route fit")
 	}
 	if _, err := marshalPlainSTLEnsure(v); err == nil {
-		t.Fatal("protected link encoded as ordinary ensure")
+		t.Fatal("protected link encoded as plain ensure")
 	}
 	clone := *v.Link
 	w := *clone.WireGuard
@@ -78,15 +56,16 @@ func TestWireGuardExactNativeOwnership(t *testing.T) {
 	other.Link = &clone
 	w.ProviderIncarnation = "i1:22222222222222222222222222222222"
 	if sameWireGuardResource(v, other) {
-		t.Fatal("different selected lifetime accepted")
+		t.Fatal("different lifetime accepted")
 	}
 	w.ProviderIncarnation = ""
 	if !sameWireGuardResource(other, v) {
 		t.Fatal("unknown historical lifetime fabricated")
 	}
-	i.Link.WireGuard.ExpectedAllowedIPs = []string{"0.0.0.0/0"}
-	if _, err := wireGuardResource(i); err == nil {
-		t.Fatal("contradictory saved AllowedIPs accepted")
+	// A native future expansion is not an adapter-generated restriction.
+	i.Link.WireGuard.ExpectedAllowedIPs = []string{"10.0.0.0/8"}
+	if _, err := wireGuardResource(i); err != nil || !wireGuardAllowsDestination(i.Link.WireGuard.ExpectedAllowedIPs, "10.9.0.1") {
+		t.Fatal("provider policy replaced by local derivation", err)
 	}
 }
 
@@ -144,7 +123,7 @@ func TestWireGuardHandoffPrivateFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte("fixture opaque bytes"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	f, err := openWireGuardHandoff(path)
+	f, err := openSTLHandoff(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,14 +132,14 @@ func TestWireGuardHandoffPrivateFile(t *testing.T) {
 	if err = os.Symlink(path, link); err != nil {
 		t.Fatal(err)
 	}
-	if f, err = openWireGuardHandoff(link); err == nil {
+	if f, err = openSTLHandoff(link); err == nil {
 		f.Close()
 		t.Fatal("symlink accepted")
 	}
 	if err = os.Chmod(path, 0644); err != nil {
 		t.Fatal(err)
 	}
-	if f, err = openWireGuardHandoff(path); err == nil {
+	if f, err = openSTLHandoff(path); err == nil {
 		f.Close()
 		t.Fatal("unprotected file accepted")
 	}

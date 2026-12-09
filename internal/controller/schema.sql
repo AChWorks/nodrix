@@ -234,8 +234,35 @@ CREATE TABLE IF NOT EXISTS api_clients (
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  updated_by text NOT NULL,
- change_sha256 text NOT NULL
+ change_sha256 text NOT NULL,
+ authority_generation bigint NOT NULL DEFAULT 1
 );
+
+-- Keep the lifetime of a delegated principal separate from credential and
+-- grant revisions. The same database row owns continuity, including edits
+-- by a compatible predecessor. Rotation or a grant edit while active
+-- preserves the generation; revocation, expiry or a new writer ends it.
+ALTER TABLE api_clients ADD COLUMN IF NOT EXISTS authority_generation bigint NOT NULL DEFAULT 1;
+CREATE OR REPLACE FUNCTION nodrix_access_continuity() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+ IF TG_OP='INSERT' THEN
+  NEW.authority_generation=1;
+ ELSIF OLD.credential_sha256 IS NULL
+   OR NEW.credential_sha256 IS NULL
+   OR OLD.writer_generation IS DISTINCT FROM NEW.writer_generation
+   OR OLD.expires_at<=clock_timestamp()
+   OR NEW.expires_at<=clock_timestamp() THEN
+  NEW.authority_generation=OLD.authority_generation+1;
+ ELSE
+  NEW.authority_generation=OLD.authority_generation;
+ END IF;
+ RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS nodrix_access_continuity ON api_clients;
+CREATE TRIGGER nodrix_access_continuity BEFORE INSERT OR UPDATE ON api_clients
+ FOR EACH ROW EXECUTE FUNCTION nodrix_access_continuity();
 
 -- Optional Controller-only organizational metadata. It is separate from
 -- node contact/enrollment and does not confer grants or native ownership.
@@ -268,3 +295,96 @@ CREATE TABLE IF NOT EXISTS service_revisions (
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  PRIMARY KEY(service,revision)
 );
+
+
+-- Internal creation workflow membership, not a second queue. Stage records
+-- reference immutable ordinary job IDs/fingerprints and selected dependencies;
+-- no native command or receipt is copied. Old readers can still execute
+-- ordinary jobs and native full-database backups preserve these records.
+CREATE TABLE IF NOT EXISTS creation_workflow_stages (
+ workflow_id text NOT NULL,
+ revision bigint NOT NULL CHECK(revision>0),
+ selection jsonb NOT NULL,
+ selection_sha256 text NOT NULL,
+ PRIMARY KEY(workflow_id,revision)
+);
+CREATE INDEX IF NOT EXISTS creation_workflow_operation_refs ON creation_workflow_stages
+ USING gin ((selection->'operations') jsonb_path_ops);
+
+
+-- Immutable, reviewed *remaining* creation intent. Ordinary jobs are still
+-- the only effect queue. A plan revision is published atomically with its
+-- first stage; later admitted stages reference the exact reviewed revision.
+CREATE TABLE IF NOT EXISTS creation_workflow_plans (
+ workflow_id text NOT NULL,
+ revision bigint NOT NULL CHECK(revision>0),
+ admitted_through bigint NOT NULL CHECK(admitted_through>0),
+ selection jsonb NOT NULL,
+ selection_sha256 text NOT NULL,
+ PRIMARY KEY(workflow_id,revision)
+);
+CREATE INDEX IF NOT EXISTS creation_workflow_plan_operation_refs ON creation_workflow_plans
+ USING gin ((selection->'stages') jsonb_path_ops);
+-- Runtime scheduling index only; the immutable plan and Job receipts
+-- remain authoritative. Completed local-owner plans leave this index.
+CREATE INDEX IF NOT EXISTS creation_workflow_owner_pending ON creation_workflow_plans(workflow_id,revision)
+ WHERE selection->>'origin'='local-owner'
+ AND CASE WHEN jsonb_typeof(selection->'stages')='array'
+          AND jsonb_typeof(selection->'base_stage_revision')='number'
+    THEN admitted_through::numeric < (selection->>'base_stage_revision')::numeric+jsonb_array_length(selection->'stages')
+    ELSE false END;
+-- The same worker drives authenticated configured human Web reviews.
+CREATE INDEX IF NOT EXISTS creation_workflow_panel_pending ON creation_workflow_plans(workflow_id,revision)
+ WHERE selection->>'origin'='panel-owner'
+ AND CASE WHEN jsonb_typeof(selection->'stages')='array'
+          AND jsonb_typeof(selection->'base_stage_revision')='number'
+    THEN admitted_through::numeric < (selection->>'base_stage_revision')::numeric+jsonb_array_length(selection->'stages')
+    ELSE false END;
+CREATE INDEX IF NOT EXISTS creation_workflow_delegated_pending ON creation_workflow_plans(workflow_id,revision)
+ WHERE selection->>'origin'='api-client'
+ AND CASE WHEN jsonb_typeof(selection->'stages')='array'
+          AND jsonb_typeof(selection->'base_stage_revision')='number'
+    THEN admitted_through::numeric < (selection->>'base_stage_revision')::numeric+jsonb_array_length(selection->'stages')
+    ELSE false END;
+-- Pair-task browse only; durable reviewed intent is still the source.
+CREATE INDEX IF NOT EXISTS creation_workflow_pair_selection ON creation_workflow_plans(workflow_id,revision)
+ WHERE selection ? 'pair';
+
+
+-- Logical operator-selected connection membership for existing/standalone
+-- resources. Workflow-created connections are projected from their own
+-- retained review; no copied native spec, receipt, grant or effect.
+CREATE TABLE IF NOT EXISTS connection_revisions (
+ id text NOT NULL,
+ revision bigint NOT NULL CHECK(revision>0),
+ writer_generation text NOT NULL,
+ document jsonb NOT NULL,
+ change_sha256 text NOT NULL,
+ actor text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY(id,revision)
+);
+
+-- Recipient-bound protected file delivery. These are coordination
+-- receipts, never native effects or credential plaintext. The public
+-- key is advertised only by the authenticated enrolled Agent.
+ALTER TABLE nodes ADD COLUMN IF NOT EXISTS handoff_public_key bytea;
+ALTER TABLE nodes ADD COLUMN IF NOT EXISTS handoff_key_writer text;
+CREATE TABLE IF NOT EXISTS protected_handoffs (
+ id text PRIMARY KEY,
+ sender text NOT NULL REFERENCES nodes(id),
+ recipient text NOT NULL REFERENCES nodes(id),
+ writer_generation text NOT NULL,
+ intent jsonb NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ recipient_key_sha256 text,
+ ciphertext bytea,
+ envelope_sha256 text,
+ published_at timestamptz,
+ received_at timestamptz,
+ canceled_at timestamptz,
+ CHECK(sender<>recipient)
+);
+ALTER TABLE protected_handoffs ADD COLUMN IF NOT EXISTS canceled_at timestamptz;
+CREATE INDEX IF NOT EXISTS protected_handoffs_sender_pending ON protected_handoffs(sender,writer_generation,id) WHERE published_at IS NULL AND canceled_at IS NULL;
+CREATE INDEX IF NOT EXISTS protected_handoffs_recipient_pending ON protected_handoffs(recipient,writer_generation,id) WHERE received_at IS NULL AND canceled_at IS NULL;

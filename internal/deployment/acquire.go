@@ -76,32 +76,38 @@ func (s VersionStore) InstallRelease(ctx context.Context, release ReleaseExecuta
 		client = http.DefaultClient
 	}
 	out.Installed, err = s.install(ctx, release.Identity, func(stage *os.Root, member Member) error {
-		for i, source := range sources {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			attempt := AcquisitionAttempt{Index: i, Kind: source.Kind}
-			sourceErr := acquireMember(ctx, stage, member, source, client, &attempt)
-			if sourceErr == nil {
-				attempt.State = "verified_bytes"
-				out.Attempts = append(out.Attempts, attempt)
-				return nil
-			}
-			d := diagnostic.Describe(sourceErr)
-			attempt.State, attempt.Failure, attempt.Stage = "failed", d.Class, d.Stage
-			out.Attempts = append(out.Attempts, attempt)
-			if ctx.Err() != nil || !sourceOnly(sourceErr) {
-				return sourceErr
-			}
-			// The transaction owns this member. Never proceed after a
-			// failed destination write, close, sync or partial cleanup.
-			if cleanup := stage.Remove(member.Name); cleanup != nil && !errors.Is(cleanup, os.ErrNotExist) {
-				return errors.Join(sourceErr, diagnostic.Wrap("deployment.acquire_cleanup", cleanup))
-			}
-		}
-		return diagnostic.Known("deployment.acquire", "source_unavailable", errors.New("no accepted acquisition source supplied the selected verified bytes"))
+		return acquireSelectedMember(ctx, stage, member, sources, client, &out.Attempts)
 	})
 	return out, err
+}
+
+// Share source fallback, exact byte verification, and failure diagnostics
+// with native release archives. Only invocation-owned staging is changed.
+func acquireSelectedMember(ctx context.Context, stage *os.Root, member Member, sources []ArtifactSource, client *http.Client, attempts *[]AcquisitionAttempt) error {
+	for i, source := range sources {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		attempt := AcquisitionAttempt{Index: i, Kind: source.Kind}
+		sourceErr := acquireMember(ctx, stage, member, source, client, &attempt)
+		if sourceErr == nil {
+			attempt.State = "verified_bytes"
+			*attempts = append(*attempts, attempt)
+			return nil
+		}
+		d := diagnostic.Describe(sourceErr)
+		attempt.State, attempt.Failure, attempt.Stage = "failed", d.Class, d.Stage
+		*attempts = append(*attempts, attempt)
+		if ctx.Err() != nil || !sourceOnly(sourceErr) {
+			return sourceErr
+		}
+		// Never proceed after a failed destination write, close, sync
+		// or partial cleanup.
+		if cleanup := stage.Remove(member.Name); cleanup != nil && !errors.Is(cleanup, os.ErrNotExist) {
+			return errors.Join(sourceErr, diagnostic.Wrap("deployment.acquire_cleanup", cleanup))
+		}
+	}
+	return diagnostic.Known("deployment.acquire", "source_unavailable", errors.New("no accepted acquisition source supplied the selected verified bytes"))
 }
 
 func acquireMember(ctx context.Context, stage *os.Root, m Member, source ArtifactSource, client *http.Client, a *AcquisitionAttempt) error {

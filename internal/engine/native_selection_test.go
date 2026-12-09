@@ -115,7 +115,7 @@ func TestNativeInstanceCapabilityChecks(t *testing.T) {
 	sel.Binary = filepath.Join(t.TempDir(), "missing")
 	sel.Template = filepath.Join(t.TempDir(), "missing@.service")
 	selections := map[string]NativeArtifactSelection{"z": sel, "a": sel, "bad": {Binary: "relative"}}
-	checks := observeInstanceSelections(ctx, "server_", selections, nativeUnit{}, "frp_version_flag", []string{"--version"})
+	checks := observeConfiguredNativeSelections(ctx, "server_", selections, nil, nativeUnit{}, "frp_version_flag", []string{"--version"})
 	if len(checks) != 7 || checks[0].Name != "server_instance_a_artifact_identity" ||
 		checks[3].Name != "server_instance_bad_selection" || checks[4].Name != "server_instance_z_artifact_identity" {
 		t.Fatal("instance checks not scoped and deterministic", checks)
@@ -127,7 +127,29 @@ func TestNativeInstanceCapabilityChecks(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	cancel()
-	if got := observeInstanceSelections(ctx, "", selections, nativeUnit{}, "frp_version_flag", []string{"--version"}); len(got) != 0 {
+	if got := observeConfiguredNativeSelections(ctx, "", selections, nil, nativeUnit{}, "frp_version_flag", []string{"--version"}); len(got) != 0 {
 		t.Fatal("canceled traversal continued", got)
+	}
+}
+
+func TestNativeMigrationTargetCapabilityChecks(t *testing.T) {
+	ctx := context.Background()
+	sel := selectionFixture()
+	sel.Binary = filepath.Join(t.TempDir(), "missing")
+	sel.Template = filepath.Join(t.TempDir(), "missing@.service")
+	checks := observeConfiguredNativeSelections(ctx, "client_", nil, []NativeArtifactSelection{sel, sel, {}}, nativeUnit{}, "frp_version_flag", []string{"--version"})
+	if len(checks) != 4 || checks[0].Name != "client_migration_"+sel.ID()+"_artifact_identity" ||
+		checks[3].Name != "client_migration_selection" {
+		t.Fatal("migration target observations not exact and deduplicated", checks)
+	}
+	for _, check := range checks {
+		if check.State != "unknown" {
+			t.Fatal("unverified migration target claimed ready", check)
+		}
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if got := observeConfiguredNativeSelections(canceled, "", nil, []NativeArtifactSelection{sel, {}}, nativeUnit{}, "backhaul_version_flag", []string{"-v"}); len(got) != 0 {
+		t.Fatal("canceled target observation continued", got)
 	}
 }

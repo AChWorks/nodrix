@@ -69,6 +69,7 @@ func (p Policy) Allows(uid uint32, resource, action string) error {
 func (j *Journal) Local(policy Policy, effect time.Duration, configured *ReachabilitySelection) http.Handler {
 	probes := configured.clone()
 	m := http.NewServeMux()
+	j.registerHandoffLocal(m, policy, effect)
 	m.HandleFunc("POST /v1/probes/{id}/measure", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		if !protocol.ValidID(id) || r.URL.RawQuery != "" {

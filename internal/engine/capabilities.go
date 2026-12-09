@@ -67,14 +67,15 @@ type RoleArtifactEvidence struct {
 }
 
 type AdapterCapability struct {
-	Adapter       string                 `json:"adapter"`
-	StartedAt     time.Time              `json:"started_at"`
-	ObservedAt    time.Time              `json:"observed_at"`
-	Profiles      []ModeProfile          `json:"implemented_profiles"`
-	Artifact      *ArtifactEvidence      `json:"artifact,omitempty"`
-	RoleArtifacts []RoleArtifactEvidence `json:"role_artifacts,omitempty"`
-	Checks        []CapabilityCheck      `json:"checks"`
-	Qualification string                 `json:"operational_qualification"`
+	Adapter       string                   `json:"adapter"`
+	StartedAt     time.Time                `json:"started_at"`
+	ObservedAt    time.Time                `json:"observed_at"`
+	Profiles      []ModeProfile            `json:"implemented_profiles"`
+	Artifact      *ArtifactEvidence        `json:"artifact,omitempty"`
+	RoleArtifacts []RoleArtifactEvidence   `json:"role_artifacts,omitempty"`
+	Checks        []CapabilityCheck        `json:"checks"`
+	Qualification string                   `json:"operational_qualification"`
+	STLProvider   *STLProviderCapabilities `json:"stl_provider,omitempty"`
 }
 
 type capabilityObserver interface {
@@ -107,7 +108,7 @@ func configParameter(field, kind, scope string) Parameter {
 }
 
 func stlProfiles() []ModeProfile {
-	backends := protocol.NativeSTLBackends()
+	backends := protocol.STLPlainModes()
 	out := make([]ModeProfile, 0, len(backends))
 	for _, backend := range backends {
 		params := []Parameter{
@@ -116,41 +117,88 @@ func stlProfiles() []ModeProfile {
 			configParameter("link.local", "ipv4_prefix", "link_end"),
 			configParameter("link.peer", "ipv4_prefix", "link_end"),
 		}
-		if backend == "gre" || backend == protocol.STLModeGREFou {
+		native, encapsulation := (protocol.Link{Backend: backend}).STLNativeMode()
+		if native == "gre" {
 			key := configParameter("link.key", "uint32", "link_end")
 			key.Optional = true
 			params = append(params, key)
+			for _, field := range []string{"ttl", "tos", "disable_pmtud", "checksum", "sequence"} {
+				kind := "boolean"
+				if field == "ttl" || field == "tos" {
+					kind = "uint8"
+				}
+				p := configParameter("link.native.gre."+field, kind, "link_end")
+				p.Optional = true
+				params = append(params, p)
+			}
 		}
-		if backend == protocol.STLModeGREFou {
-			params = append(params, configParameter("link.udp_port", "uint16", "link_end"))
+		if encapsulation == "fou" || encapsulation == "gue" {
+			p := configParameter("link.udp_port", "uint16", "link_end")
+			p.Optional = native == "ipip"
+			params = append(params, p)
 		}
+		policy := configParameter("link.native.mtu.mode", "native_mtu_policy", "link_end")
+		policy.Optional = true
+		bytes := configParameter("link.native.mtu.bytes", "integer", "link_end")
+		bytes.Optional = true
+		bytes.Unit = "bytes"
+		params = append(params, policy, bytes)
 		params = append(params, Parameter{Field: "mtu_bytes", Type: "positive_integer", Scope: "link_end", Access: "observe", Unit: "bytes", Optional: true})
-		_, encapsulation := (protocol.Link{Backend: backend}).STLNativeMode()
 		out = append(out, ModeProfile{Mode: backend, Layer: "l3", Encapsulation: encapsulation, PayloadDirection: "local_peer_both", Role: "peer", Initiation: "none", Control: "none", AddressFamily: "ipv4", Payload: []string{"ipv4"}, Security: "native_no_authentication_or_encryption", Parameters: params})
 	}
 	return out
 }
 
 func backhaulProfiles() []ModeProfile {
-	out := make([]ModeProfile, 0, 2)
-	for _, role := range []string{protocol.BackhaulServer, protocol.BackhaulClient} {
-		p := ModeProfile{Mode: protocol.BackhaulTCP, Layer: "l4", PayloadDirection: "both_within_session", Role: role, AddressFamily: "endpoint_dependent", Control: "tcp_session", Payload: []string{"tcp", "udp"}, UDPCondition: "server_udp_enabled", Security: "configured_token_plain_tcp", Parameters: []Parameter{
-			configParameter("backhaul.tunnel", "endpoint", "instance"),
-			configParameter("backhaul.credential", "local_credential_reference", "instance"),
-		}}
-		if role == protocol.BackhaulServer {
-			p.Initiation = "listen"
-			udp := configParameter("backhaul.udp", "boolean", "instance")
-			udp.Optional = true
-			p.Parameters = append(p.Parameters,
-				configParameter("backhaul.entry", "bind_endpoint", "instance"),
-				configParameter("backhaul.backend", "dial_endpoint", "instance"), udp)
-			p.Parameters[0].Type = "bind_endpoint"
-		} else {
-			p.Initiation = "dial"
-			p.Parameters[0].Type = "dial_endpoint"
+	var out []ModeProfile
+	for _, mode := range protocol.NativeBackhaulTransports() {
+		native, _ := protocol.BackhaulProfile(mode)
+		for _, role := range []string{protocol.BackhaulServer, protocol.BackhaulClient} {
+			p := ModeProfile{Mode: mode, Layer: "l4", PayloadDirection: "both_within_session", Role: role, AddressFamily: "endpoint_dependent", Control: native.Control, Security: native.Security, Parameters: []Parameter{
+				configParameter("backhaul.tunnel", "endpoint", "instance"),
+				configParameter("backhaul.credential", "local_credential_reference", "instance"),
+			}}
+			if native.EntryTCP {
+				p.Payload = append(p.Payload, "tcp")
+			}
+			if native.EntryUDP || native.AcceptUDP {
+				p.Payload = append(p.Payload, "udp")
+			}
+			if native.AcceptUDP {
+				p.UDPCondition = "server_udp_enabled"
+			}
+			if role == protocol.BackhaulServer {
+				p.Initiation = "listen"
+				entry, backend := configParameter("backhaul.entry", "bind_endpoint", "instance"), configParameter("backhaul.backend", "dial_endpoint", "instance")
+				entry.Optional, backend.Optional = true, true // legacy alternative to native mappings
+				p.Parameters = append(p.Parameters, entry, backend)
+				if native.AcceptUDP {
+					udp := configParameter("backhaul.udp", "boolean", "instance")
+					udp.Optional = true
+					p.Parameters = append(p.Parameters, udp)
+				}
+				p.Parameters[0].Type = "bind_endpoint"
+				if native.TLS {
+					p.Parameters = append(p.Parameters, configParameter("backhaul.tls.certificate", "local_credential_reference", "instance"), configParameter("backhaul.tls.key", "local_credential_reference", "instance"))
+				}
+			} else {
+				p.Initiation = "dial"
+				p.Parameters[0].Type = "dial_endpoint"
+			}
+			if role == protocol.BackhaulServer {
+				m := configParameter("backhaul.native.mappings", "port_mappings", "instance")
+				m.Optional = true
+				p.Parameters = append(p.Parameters, m)
+			}
+			for _, option := range (protocol.BackhaulOptions{}).Entries(protocol.Backhaul{Transport: mode, Role: role}) {
+				if option.Applicable {
+					param := configParameter("backhaul.native.options."+option.Name, option.Type, "instance")
+					param.Optional = true
+					p.Parameters = append(p.Parameters, param)
+				}
+			}
+			out = append(out, p)
 		}
-		out = append(out, p)
 	}
 	return out
 }
@@ -268,6 +316,7 @@ func (s STL) observeCapabilities(ctx context.Context) AdapterCapability {
 		provider, err := s.providerCapabilities(ctx)
 		report.Checks = append(report.Checks, observedCheck(ctx, "stl_provider_contract", err))
 		if err == nil {
+			report.STLProvider = &provider
 			state := "not_advertised"
 			if provider.routedWireGuard() {
 				state = "advertised"
@@ -280,7 +329,7 @@ func (s STL) observeCapabilities(ctx context.Context) AdapterCapability {
 		if ctx.Err() != nil {
 			reason = "context_ended"
 		}
-		report.Checks = append(report.Checks, notObserved("stl_machine_list", reason))
+		report.Checks = append(report.Checks, notObserved("stl_machine_list", reason), notObserved("stl_provider_contract", reason))
 	}
 	if ctx.Err() == nil {
 		rows, err := s.kernel(ctx, false)
@@ -309,7 +358,7 @@ func (b Backhaul) observeCapabilities(ctx context.Context) AdapterCapability {
 	} else {
 		checks = append(checks, notObserved("configured_unit_template", "context_ended"))
 	}
-	checks = append(checks, observeInstanceSelections(ctx, "", b.Instances, b.nativeUnit(), "backhaul_version_flag", []string{"-v"})...)
+	checks = append(checks, observeConfiguredNativeSelections(ctx, "", b.Instances, b.MigrationTargets, b.nativeUnit(), "backhaul_version_flag", []string{"-v"})...)
 	return AdapterCapability{Profiles: backhaulProfiles(), Artifact: a, Checks: checks, Qualification: "needs_validation"}
 }
 

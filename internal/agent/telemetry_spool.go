@@ -372,6 +372,8 @@ func (s *TelemetrySpool) ack(ctx context.Context, tx *sql.Tx, stream string, seq
 
 func sampleRequiresExtendedStorage(sample evidence.TelemetrySample) bool {
 	switch v := sample.(type) {
+	case evidence.ManagedBackhaulEvidence:
+		return v.Reading != nil && protocol.BackhaulTelemetryFeature(v.Reading.Transport) != ""
 	case evidence.ManagedFRPEvidence:
 		return true
 	case evidence.ProbeEvidence:

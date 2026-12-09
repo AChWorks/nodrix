@@ -27,30 +27,75 @@ type ReleaseRequest struct {
 }
 
 type ResolvedRelease struct {
-	Release   ReleaseExecutable  `json:"release"`
-	Asset     string             `json:"asset"`
-	ReleaseID int64              `json:"release_id,omitempty"`
-	AssetID   int64              `json:"asset_id,omitempty"`
-	Channel   string             `json:"channel"`
-	Metadata  AcquisitionAttempt `json:"metadata"`
+	Release        ReleaseExecutable  `json:"release"`
+	Asset          string             `json:"asset"`
+	ReleaseID      int64              `json:"release_id,omitempty"`
+	AssetID        int64              `json:"asset_id,omitempty"`
+	Channel        string             `json:"channel"`
+	Metadata       AcquisitionAttempt `json:"metadata"`
+	IdentitySource string             `json:"identity_source"`
 	// The URL is a candidate locator, not authority to contact it. It may
 	// contain signed query parameters. Never include it in diagnostics.
 	DownloadURL string `json:"-"`
 }
 
+// ReleaseInventory describes one caller-selected release metadata document.
+// A source can be the publisher's latest endpoint, an exact tag endpoint,
+// an accepted mirror, or a retained local copy. The response is evidence
+// of that document, not proof that it is the globally newest release.
+type ReleaseInventory struct {
+	Version   string                    `json:"version"`
+	ReleaseID int64                     `json:"release_id,omitempty"`
+	Channel   string                    `json:"channel"`
+	Assets    []ReleaseAssetObservation `json:"assets"`
+	Metadata  AcquisitionAttempt        `json:"metadata"`
+}
+
+// Missing digest or upload state is still useful discovery evidence. Only
+// an uploaded asset with an exact valid identity can be resolved directly
+// by ResolveGitHubRelease. Do not guess from names or hide other assets.
+type ReleaseAssetObservation struct {
+	ID       int64              `json:"asset_id,omitempty"`
+	Name     string             `json:"name"`
+	State    string             `json:"state,omitempty"`
+	Bytes    int64              `json:"bytes,omitempty"`
+	Identity *artifact.Identity `json:"identity,omitempty"`
+}
+
+type releaseMetadataAsset struct {
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
+	State  string `json:"state"`
+	Size   int64  `json:"size"`
+	Digest string `json:"digest"`
+	URL    string `json:"browser_download_url"`
+}
+
 type releaseMetadata struct {
-	ID         int64  `json:"id"`
-	Tag        string `json:"tag_name"`
-	Draft      *bool  `json:"draft"`
-	Prerelease *bool  `json:"prerelease"`
-	Assets     []struct {
-		ID     int64  `json:"id"`
-		Name   string `json:"name"`
-		State  string `json:"state"`
-		Size   int64  `json:"size"`
-		Digest string `json:"digest"`
-		URL    string `json:"browser_download_url"`
-	} `json:"assets"`
+	ID         int64                  `json:"id"`
+	Tag        string                 `json:"tag_name"`
+	Draft      *bool                  `json:"draft"`
+	Prerelease *bool                  `json:"prerelease"`
+	Assets     []releaseMetadataAsset `json:"assets"`
+}
+
+func (m releaseMetadata) channel() string {
+	if m.Draft != nil && *m.Draft {
+		return "draft"
+	}
+	if m.Draft != nil && m.Prerelease != nil {
+		if *m.Prerelease {
+			return "preview"
+		}
+		return "stable"
+	}
+	return "unknown"
+}
+
+func (a releaseMetadataAsset) identity() (artifact.Identity, bool) {
+	digest, ok := strings.CutPrefix(a.Digest, "sha256:")
+	id := artifact.Identity{Bytes: a.Size, SHA256: digest}
+	return id, ok && validVersion(id) && a.State == "uploaded"
 }
 
 func metadataFailure(detail string) error {
@@ -65,17 +110,67 @@ func metadataFailure(detail string) error {
 // nor performs an install. Missing metadata is not proof of incompatible
 // installed software; callers can use independently selected S2 digests.
 func ResolveGitHubRelease(ctx context.Context, request ReleaseRequest, source ArtifactSource, client *http.Client) (out ResolvedRelease, err error) {
+	return resolveGitHubRelease(ctx, request, source, client, artifact.Identity{})
+}
+
+func resolveGitHubRelease(ctx context.Context, request ReleaseRequest, source ArtifactSource, client *http.Client, expected artifact.Identity) (out ResolvedRelease, err error) {
 	if request.Component == "" || request.Version == "" || request.OS == "" || request.Arch == "" || request.Asset == "" {
 		return out, diagnostic.Known("deployment.release_request", "validation", errors.New("exact component, release, platform and asset selection required"))
 	}
 	if err := ctx.Err(); err != nil {
 		return out, err
 	}
-	out.Metadata.Kind = source.Kind
+	meta, evidence, err := readGitHubReleaseMetadata(ctx, source, client)
+	if err == nil {
+		err = out.resolveMetadata(ctx, request, meta, expected)
+	}
+	if err != nil {
+		return ResolvedRelease{Metadata: failedMetadata(evidence, err)}, err
+	}
+	out.Metadata = evidence
+	out.Metadata.State = "resolved_metadata"
+	return out, nil
+}
+
+// DiscoverGitHubRelease shares the exact same source transport, document
+// validation and diagnostics as exact release resolution. It performs no
+// artifact download, installation, activation or version-policy decision.
+func DiscoverGitHubRelease(ctx context.Context, source ArtifactSource, client *http.Client) (ReleaseInventory, error) {
+	meta, evidence, err := readGitHubReleaseMetadata(ctx, source, client)
+	if err != nil {
+		return ReleaseInventory{Metadata: failedMetadata(evidence, err)}, err
+	}
+	out := ReleaseInventory{Version: meta.Tag, ReleaseID: meta.ID, Channel: meta.channel(),
+		Assets: make([]ReleaseAssetObservation, 0, len(meta.Assets)), Metadata: evidence}
+	for _, a := range meta.Assets {
+		if err := ctx.Err(); err != nil {
+			return ReleaseInventory{Metadata: failedMetadata(evidence, err)}, err
+		}
+		item := ReleaseAssetObservation{ID: a.ID, Name: a.Name, State: a.State, Bytes: a.Size}
+		if id, ok := a.identity(); ok {
+			item.Identity = &id
+		}
+		out.Assets = append(out.Assets, item)
+	}
+	out.Metadata.State = "discovered_metadata"
+	return out, nil
+}
+
+func failedMetadata(a AcquisitionAttempt, err error) AcquisitionAttempt {
+	d := diagnostic.Describe(err)
+	a.State, a.Failure, a.Stage = "failed", d.Class, d.Stage
+	return a
+}
+
+func readGitHubReleaseMetadata(ctx context.Context, source ArtifactSource, client *http.Client) (meta releaseMetadata, evidence AcquisitionAttempt, err error) {
+	if err = ctx.Err(); err != nil {
+		return meta, evidence, err
+	}
+	evidence.Kind = source.Kind
 	var input io.ReadCloser
 	switch source.Kind {
 	case OfficialSource, MirrorSource:
-		resp, e := openRemoteSource(ctx, source, client, &out.Metadata, "application/vnd.github+json")
+		resp, e := openRemoteSource(ctx, source, client, &evidence, "application/vnd.github+json")
 		if e != nil {
 			err = e
 		} else {
@@ -99,28 +194,22 @@ func ResolveGitHubRelease(ctx context.Context, request ReleaseRequest, source Ar
 		}
 		input = f
 	default:
-		out.Metadata.Kind = ""
+		evidence.Kind = ""
 		err = diagnostic.Known("deployment.release_metadata", "validation", errors.New("unrecognized metadata source kind"))
 	}
-	if err == nil {
-		defer input.Close()
-		err = out.resolveMetadata(ctx, request, input)
-	}
 	if err != nil {
-		// Never return a partially resolved executable as usable selection.
-		a := out.Metadata
-		d := diagnostic.Describe(err)
-		a.State, a.Failure, a.Stage = "failed", d.Class, d.Stage
-		return ResolvedRelease{Metadata: a}, err
+		return meta, evidence, err
 	}
-	out.Metadata.State = "resolved_metadata"
-	return out, nil
+	defer input.Close()
+	if err = decodeReleaseMetadata(ctx, input, &meta); err != nil {
+		return releaseMetadata{}, evidence, err
+	}
+	return meta, evidence, nil
 }
 
-func (out *ResolvedRelease) resolveMetadata(ctx context.Context, request ReleaseRequest, input io.Reader) error {
+func decodeReleaseMetadata(ctx context.Context, input io.Reader, meta *releaseMetadata) error {
 	dec := json.NewDecoder(input)
-	var meta releaseMetadata
-	if err := dec.Decode(&meta); err != nil {
+	if err := dec.Decode(meta); err != nil {
 		return diagnostic.Wrap("deployment.decode_release_metadata", err)
 	}
 	var trailing json.RawMessage
@@ -133,31 +222,43 @@ func (out *ResolvedRelease) resolveMetadata(ctx context.Context, request Release
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if meta.Tag == "" {
+		return metadataFailure("metadata does not identify a release")
+	}
+	return nil
+}
+
+func (out *ResolvedRelease) resolveMetadata(ctx context.Context, request ReleaseRequest, meta releaseMetadata, expected artifact.Identity) error {
 	if meta.Tag != request.Version {
 		return metadataFailure("metadata does not identify the selected release")
 	}
-	channel := "unknown"
-	if meta.Draft != nil && *meta.Draft {
-		channel = "draft"
-	} else if meta.Draft != nil && meta.Prerelease != nil {
-		channel = "stable"
-		if *meta.Prerelease {
-			channel = "preview"
-		}
-	}
+	channel := meta.channel()
 	found := false
 	for _, a := range meta.Assets {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if a.Name != request.Asset {
 			continue
 		}
 		if found {
 			return metadataFailure("selected asset name is ambiguous")
 		}
-		digest, ok := strings.CutPrefix(a.Digest, "sha256:")
-		identity := artifact.Identity{Bytes: a.Size, SHA256: digest}
-		if !ok || !validVersion(identity) || a.State != "uploaded" {
-			return metadataFailure("selected uploaded asset has no usable exact SHA256 and length")
+		identity, ok := a.identity()
+		identitySource := "metadata"
+		if !ok {
+			// Missing digest is not a compatibility or trust failure if
+			// an independently authenticated exact identity was selected.
+			// Never disregard a present but invalid/conflicting digest.
+			if a.Digest != "" || a.State != "uploaded" || !validVersion(expected) || a.Size <= 0 {
+				return metadataFailure("selected uploaded asset has no usable exact SHA256 and length")
+			}
+			if a.Size != expected.Bytes {
+				return releaseInstallError("conflict", "accepted release metadata length differs from selected asset identity")
+			}
+			identity, identitySource = expected, "independent_selection"
 		}
+		out.IdentitySource = identitySource
 		out.Release = ReleaseExecutable{Component: request.Component, Version: request.Version, OS: request.OS, Arch: request.Arch, Identity: identity}
 		out.Asset, out.AssetID, out.ReleaseID, out.Channel = a.Name, a.ID, meta.ID, channel
 		out.DownloadURL = a.URL

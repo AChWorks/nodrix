@@ -592,6 +592,7 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	if before.State != "verified" {
 		t.Fatal("service edit affected native job")
 	}
+	testDelegatedConnections(t, ctx, s, call, newChange, tokenB, doctor.Selection, foreignSel)
 	// Native authority state changes independently; service references
 	// retain history and report drift rather than silently rebinding.
 	must(s.Enqueue(ctx, protocol.Command{ID: "catalog-link-remove", Node: "node-a", Resource: link, Action: "remove", Fence: setup.Fence}, "fixture-owner"))
@@ -620,6 +621,8 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	if len(sv.Bindings) != 1 || sv.Bindings[0].State != "selection_changed" {
 		t.Fatal("service silently rebound", sv)
 	}
+	// A newly grouped member must still match its current exact selection.
+	call(tokenB, "connection_save", ConnectionChange{ID: "catalog-conn-stale", CatalogEdit: CatalogEdit{WriterGeneration: s.writerGeneration}, ConnectionDocument: ConnectionDocument{Name: "stale selection", Members: []InspectSelection{sel}}}, 409)
 	editSvc.ExpectedRevision = 2
 	editSvc.Name = "retained old reference"
 	call(tokenB, "service_save", editSvc, 200)
@@ -695,7 +698,7 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	cr := protocol.NewReceipt(created, "verified", "synthetic native instance")
 	cr.Observed = "present"
 	must(s.AcceptReceipt(ctx, node, cr))
-	scope := []AccessGrant{{"inspect", node, instance.Key(), ""}, {"job", node, instance.Key(), ""}, {"operation_preview", node, instance.Key(), "stop"}, {"operation_submit", node, instance.Key(), "stop"}}
+	scope := []AccessGrant{{"inspect", node, instance.Key(), ""}, {"job", node, instance.Key(), ""}, {"operation_preview", node, instance.Key(), "stop"}, {"instance_lifecycle_preview", node, instance.Key(), "stop"}, {"operation_submit", node, instance.Key(), "stop"}}
 	lifeClient, lifeToken := newChange("lifecycle-client", scope)
 	request(local, "POST", base+"/save", "", lifeClient, 200)
 	selection := InspectSelection{ID: "lifecycle-inspect", Node: node, Resource: instance.Key(), Source: "central", OperationID: created.ID, Epoch: s.epoch, WriterGeneration: s.writerGeneration, Lifecycle: true}
@@ -743,7 +746,13 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	if !result.IsError {
 		t.Fatal("MCP lifecycle action scope bypass")
 	}
+	call(lifeToken, "instance_lifecycle_preview", InstanceLifecyclePreview{InspectionID: inspection.ID, OperationID: "lifecycle-forbidden-preview", Action: "restart"}, 403)
+	var guided protocol.Command
+	must(json.Unmarshal(call(lifeToken, "instance_lifecycle_preview", InstanceLifecyclePreview{InspectionID: inspection.ID, OperationID: c.ID, Action: "stop"}, 200), &guided))
 	must(json.Unmarshal(call(lifeToken, "operation_preview", c, 200), &c))
+	if guided.Fingerprint() != c.Fingerprint() {
+		t.Fatal("guided lifecycle preview differs from ordinary command")
+	}
 	call(lifeToken, "operation_submit", c, 200)
 	call(lifeToken, "operation_submit", c, 200)
 	c = dispatched(c.ID)
@@ -836,6 +845,7 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	// Prove existing request-budget behavior; no independent response cap.
 	huge := strings.Repeat("x", 70000)
 	request(client, "POST", api+"/nodes", tokenB, map[string]string{"q": huge}, 413)
+	testDelegatedCreationWorkflow(t, ctx, s, tlsServer, client, call, newChange, tokenB)
 	// Synthetic writer fence change in this disposable database: old
 	// active client rows cannot authenticate across the generation boundary.
 	generation := protocol.Digest([]byte("fixture-new-writer"))

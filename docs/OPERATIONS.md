@@ -578,6 +578,19 @@ adapter implementation, not qualified behavior on the selected host/peer.
 Neither discovery nor freshness changes operation admission or native
 ownership.
 
+When the selected, digest-verified STL artifact supports its public
+capability contract, the same report also includes a separate optional
+`stl_provider` observation: native modes, role semantics, address families,
+create/ensure/pairing schemas, conditional operations and local tuning
+advertisements. The Web view distinguishes it from implemented adapter
+profiles. Missing observations remain unknown; an explicit false is not
+converted to a missing field. Older reports and compatible engines without
+this optional contract remain usable. This is a typed read-only projection
+of `stl link capabilities --json`, not an additional native prerequisite
+check, an effect admission rule, or proof of traffic and lifecycle support.
+No link state or credential contents are requested by this discovery.
+
+
 Enable the optional Agent telemetry source by adding
 `"engine_capabilities": {"interval": "15m"}` inside the existing
 `telemetry` settings. Select an appropriate positive duration for the
@@ -1120,6 +1133,25 @@ required configuration, account, database and prerequisites independently.
   prerequisite acquisition, actual enrollment/reconnect and SSH bootstrap
   are separate operator steps/acceptance; the private preparation is not
   the final public installer.
+- `release-discover` reads the selected GitHub-format release metadata
+  without requiring or opening a version store. For example a private
+  plan can contain only:
+  ```json
+  {"metadata":{"Kind":"official","Locator":"https://api.github.com/repos/ach1992/simple-tun-link/releases/latest"}}
+  ```
+  Run `nodrix deployment-local -plan PATH -action release-discover`.
+  The exact returned tag, channel, release ID and all returned asset names,
+  IDs, upload states and lengths are observations of the selected
+  document. An uploaded asset with valid SHA256 and length additionally
+  has an exact identity; a missing digest remains visible, not a hidden
+  compatibility failure. No asset URL is logged or contacted. Local
+  retained metadata and selected mirror metadata use the same parser;
+  discovery alone does not prove global freshness, publisher trust,
+  archive-member identity, installed compatibility or availability.
+  Use the selected tag/asset/identity in the existing exact acquisition
+  plan; do not silently re-resolve a mutable latest pointer during an
+  effect. Discovery is a shared distribution primitive, not yet the
+  full native engine installer/update/activation workflow.
 - `store-init` creates or verifies the selected store.
   `artifact-observe` inspects `source`; `artifact-adopt` copies the
   independently verified `artifact` identity into immutable storage
@@ -1129,16 +1161,41 @@ required configuration, account, database and prerequisites independently.
   `release-install` action takes `release_install.request`, an explicit
   `channel` (stable or preview), ordered `metadata_sources` and
   `sources`. It resolves the selected digest without manually copying
-  a checksum and independently verifies the binary. Each source has its
-  existing Kind/Locator fields; a selected remote asset source can use
+  a checksum and independently verifies the binary. For an uploaded asset
+  without a metadata digest, an independently selected
+  `release_install.expected_identity` (exact SHA256 and bytes) can supply
+  the identity when the metadata length agrees. A present invalid digest
+  is not replaced; conflicting accepted length/digest/channel stops the
+  resolution. The receipt identifies metadata versus independent selection.
+  Each source has its existing Kind/Locator fields; a selected remote asset source can use
   `advertised: true` instead of a locator to consume the resolved
   metadata's asset URL. The metadata URL is never implicitly contacted.
   Optional top-level `source_timeout` is the operator-selected duration
   for each HTTP request (zero/omitted uses the existing client defaults).
   Retain the accepted exact resolution for offline `release-acquire`
   reuse without requiring metadata freshness or any reachable origin.
-  Source attempts and observed channel are reported separately. For an
-  independently selected raw native executable, first prefer an existing
+  Source attempts and observed channel are reported separately.
+- `release-archive-acquire` acquires one exact tar.gz release asset using
+  either `release` with ordered `sources` (the archive identity, not a
+  member identity) or `release_install` with the same metadata/source
+  rules. Set `archive_members` to the selected native regular file paths,
+  e.g. `[{"name":"release/frps"},{"name":"release/frpc"}]`. A member may
+  specify `expected_identity` when independently known; otherwise its
+  exact bytes and SHA256 are derived from the verified archive. Paths are
+  member names, not filesystem destinations; auxiliary files, links and
+  archive permissions are not installed. A missing, ambiguous or corrupt
+  member/archive fails before any member publication. Ordinary zero tar
+  padding is accepted; nonzero data after the tar end is not interpreted
+  as another member set. All selected members are verified first, then
+  individually published through the existing immutable VersionStore.
+  Read each `installed.published` and `installed.durable` result; a
+  partial publication is not success for the whole plan. Correct the
+  reported failure and retry the exact archive selection to reuse any
+  already durable member. The original archive is not cached by this
+  action; retain selected archives independently for offline retry.
+  No role selection, native package/companion installation, execution,
+  service restart, or migration is performed by this action.
+- For an independently selected raw native executable, first prefer an existing
   compatible path. When another exact copy is needed, the same
   `release-acquire` contract can acquire or reuse verified bytes in a
   separately selected protected store; use its returned executable path
@@ -1253,14 +1310,201 @@ native unit. An invalid selected tuple is diagnosed for that instance,
 not silently replaced by the default. Existing configurations without
 `instances` retain their behavior and historical ownership/receipt bytes.
 The capability report's existing artifact fields describe the defaults;
-additional scoped checks identify selected instance artifact/template
-observations, with identical selections reused during one traversal.
+additional scoped checks identify selected instance and migration-target
+artifact/template observations, with identical selections reused during
+one traversal.
 They do not attest to running versions or peer health. Older Agent
 configuration readers may not understand the optional field; retain
 the previous compatible configuration for a selected rollback.
 
 For snapshot-preserving migration, independently stage and verify the
 source and target executable/template pairs for the same native role.
+
+The structured preparation workflow joins release acquisition, native unit
+installation and configuration selection without editing an active Agent
+configuration in place.
+
+For independent Backhaul and FRP services, use the composed
+`native-engine-install-prepare` action to acquire verified release bytes,
+derive version-specific native templates from the shipped service definitions,
+admit those exact fragments through the existing unit store, and prepare a new
+Agent configuration in one selected local operation. For example, a retained
+FRP release archive (illustrative paths, tag and digest placeholders):
+
+```json
+{
+  "store": "/opt/nodrix/engine-artifacts",
+  "source": "/etc/nodrix/agent.json",
+  "expected_configuration": {"bytes": 1234, "sha256": "<exact source SHA256>"},
+  "directory": "/etc/nodrix/prepared-frp",
+  "release": {
+    "Component": "frp", "Version": "<selected tag>",
+    "OS": "linux", "Arch": "amd64",
+    "Identity": {"bytes": 123456, "sha256": "<verified archive SHA256>"}
+  },
+  "sources": [{"Kind": "local", "Locator": "/protected/frp-release.tar.gz"}],
+  "targets": [
+    {
+      "component": "frps",
+      "member": "<exact archive member path for frps>",
+      "template": "/etc/systemd/system/selected-frps@.service",
+      "initial_profile": {
+        "root": "/var/lib/nodrix/frp/server",
+        "credentials": "/var/lib/nodrix/frp/credentials",
+        "systemctl": "/usr/bin/systemctl",
+        "ss": "/usr/bin/ss",
+        "engine_uid": 998, "engine_gid": 998, "observe_interval": "100ms"
+      }
+    }
+  ]
+}
+```
+
+Supply actual observed identities, existing service UID/GID, protected roots
+and native clients. Use another target for `frpc` from the same archive (one
+archive download/verification for both selected members), or `backhaul` for
+its selected artifact. For a raw executable omit `member`. Instead of the
+retained `release` and `sources`, use the existing `release_install` metadata
+selection, or exact `artifact` and absolute `artifact_source` for a locally
+selected executable. The ordinary release-discover action selects current
+publisher metadata; no upstream version label is embedded in this workflow.
+An optional per-member `expected_identity` is compared against the verified
+archive. Existing role profiles must omit `initial_profile`: their account,
+roots, defaults, instances and prior migration choices remain unchanged.
+
+Run `nodrix deployment-local -plan /absolute/private/engine-install.json -action native-engine-install-prepare`.
+Use a trusted store path accessible to the selected engine service account,
+a distinct template path per selection, and a new protected configuration
+directory. The action retains exact acquisition and per-unit receipts; it
+checks every selected fragment's native occupancy and ownership before
+publishing any new template, then rechecks each ordinary unit installation.
+It neither creates accounts nor installs unrelated packages, takes ownership
+of another native installation, starts/enables any instance, changes the
+running Agent or migrates existing ownership. Unit publication can require
+a native manager reload, not a service restart. The ordinary configuration
+preparation reports selected prerequisites; actual process/invocation and
+runtime readiness are still established by the ordinary native adapter.
+Existing custom units or independently installed artifacts remain supported
+through the explicit unit-install/adopt and native-engine-prepare steps
+below.
+
+### STL native release installation and maintenance
+
+STL has a shared binary and native State, not independently installed
+Backhaul/FRP service versions. Use the provider's native installer from
+the authenticated local-install release archive. NODRIX does not recreate
+STL's install records, companion pins, package logic or maintenance lock.
+
+1. Discover and select an exact published local-install archive (including
+   its authenticated SHA256 and length), or an independently retained
+   release. Run `deployment-local -action stl-release-prepare -plan PATH`.
+   The protected plan selects `directory` (new private input stage),
+   `bundle_directory` (distinct new private native bundle),
+   `archive_name` (exact native release asset name for this platform),
+   and either `release` with ordered `sources` or `release_install`
+   (exact selected metadata/asset and sources). Optional
+   `source_timeout` is the existing per-source HTTP budget.
+   It uses the shared acquisition/verification path, retains the exact
+   archive and its regular installer member as private data, invokes
+   the authenticated installer's own `unpack`, and publishes the
+   verified native bundle without replacement. The result contains
+   `archive`, `input` and `bundle` receipts. A failed native unpack
+   does not publish a partial bundle. Reuse the verified local archive
+   for a new preparation if the input stage was already published.
+2. Run `deployment-local -action stl-native-operation -plan PATH` with
+   the exact `directory` and `selection` from the bundle receipt.
+   Select the operation explicitly:
+   - `requirements` with optional native `backends` reports the
+     installer's actual package preview. It does not apply it.
+   - `install` or `update` with the existing resolved `prefix`
+     and optional native `backends` uses the exact offline bundle.
+     Review the native prerequisites and effects first. The provider
+     decides supported platforms, packaging, native ownership and
+     upgrade/downgrade compatibility. A nondefault prefix can be used
+     for an isolated offline installation under the native contract.
+   - `prepare` selects the native `backends`, existing `prefix`,
+     `expected_missing` (including an explicitly empty string),
+     and `expected_apt_plan_sha256` from the accepted native preview.
+     The native installer rechecks the actual package transaction.
+   - `companion-wss` / `companion-quic` select an existing
+     `prefix` and `companion` (absolute path and exact byte
+     `identity`). The selected file is privately staged with its
+     native basename, and the installer checks its own pin and
+     ownership. No independent NODRIX companion version table.
+   The local operator owns these explicit native effects. The
+   installer's diagnostics are emitted on stderr; stdout is the
+   structured result. A failed or interrupted effect can be partial;
+   reconcile native state before another invocation. Successful
+   install/update is followed by independent observation of the
+   exact installed core bytes; preparation/companion operations
+   observe unchanged core identity. These are native maintenance
+   receipts, not a running Agent or Link readiness verdict.
+3. Before updating a shared live installation, coordinate all existing
+   State readers/writers, current native operations, Agent/boot
+   configuration and verified recovery. The above local installer
+   operations do not quiesce or restart Agents, mutate their
+   configuration, permit a State migration or update a running
+   Controller. Use the existing native-engine-prepare and authorized
+   Agent deployment workflow below with the observed installed
+   executable. The native installer retains ownership of its
+   transaction/recovery; do not replace only a binary across an
+   incompatible native State schema.
+
+#### Explicit native engine preparation steps
+
+If acquisition or unit publication fails, retain the receipt, selected
+immutable artifacts and already admitted units. Reconcile the exact native
+state with unit-status; a repeat of the same plan can reuse an owned fragment
+and verified bytes, but never replaces foreign files or an existing output
+configuration. If the output already exists, inspect its identity and retain
+it, or choose a fresh destination for a new preparation. No partial stage
+is an activation or a reason to roll back unrelated native instances.
+
+The lower-level explicit preparation steps remain available:
+
+1. Discover and acquire the selected release/member through the shared
+   release actions above, or retain an independently verified existing
+   native installation. For Backhaul/FRP, publish the selected protected
+   executable and matching role-specific template using the existing
+   artifact and `unit-install` / `unit-adopt` actions. Supply a template
+   whose native invocation uses that exact executable, the same selected
+   state root, account and per-instance config path. Retain the source
+   tuple for recovery. A template's bytes and manager registration alone
+   do not establish an instance's running identity.
+2. Use `nodrix deployment-local -plan /absolute/private/engine-plan.json -action native-engine-prepare`.
+   Select the current protected Agent `source`, its exact
+   `expected_configuration` (bytes and sha256), a new private
+   `directory` and `selections`. Each entry has `component` (`stl`,
+   `backhaul`, `frps`, or `frpc`) and `selection` (binary, digest,
+   template, template_digest; STL uses only binary and digest).
+   Use the acquired member's actual immutable path and digest, or an
+   independently selected installed path. For an unconfigured component,
+   supply `initial_profile` with the existing Agent native role settings
+   (STL IP client, or the native role root, credentials, account, clients
+   and observation interval). Selected identity fields are filled from
+   the selection; a conflicting supplied identity is rejected.
+   Existing profiles retain defaults, instance selections and recovery
+   choices: the new tuple is appended only to migration_targets.
+   STL has one shared provider; prepare its selected binary/digest while
+   retaining its IP client. Install/upgrade STL itself through its native
+   installer, not by treating a copied executable as an installed provider.
+3. The preparation uses the existing protected configuration publication,
+   verifies exact selected artifact/template bytes and observes
+   prerequisites. It returns source/configuration identities, selected
+   tuple IDs and dispositions. No native instance starts, ownership
+   changes, journal initialization, Agent restart or shared-state write
+   is authorized by this action. Existing target directories are not
+   overwritten; retain the source and use a fresh directory for another
+   preparation. For an enrolled Agent, keep the current identity,
+   controller selection and TLS paths. Observe existing pending
+   operations and native state compatibility, then use an independently
+   authorized activation/update with recovery. For STL, coordinate all
+   readers/writers before permitting the selected native version to
+   upgrade the shared State. Do not roll back only a binary across an
+   incompatible State schema. For Backhaul/FRP, use the ordinary typed
+   migration below after the new local choices are loaded.
+
+
 Configure additional eligible local tuples in the optional
 `migration_targets` array using the same four fields as an instance
 selection; retain any source tuple needed for a future explicit reverse
@@ -1450,6 +1694,101 @@ route/dependency preflight. Route creation verifies that the selected
 WireGuard peer's actual AllowedIPs include the destination; route ownership
 and cleanup are separate from destination admission.
 
+### Protected native handoff delivery (R1 development)
+
+A Controller owner can authorize a durable transfer of an existing native
+protected handoff between two enrolled Agent identities. The sender local
+operator selects the exact original file, and the recipient receives the
+same bytes in its private Agent state directory. This supports WireGuard,
+IPsec (importable Quick Link), WSS, QUIC and MASQUE through their existing
+native preview contracts. Spoof Setup Code is a distinct provider contract.
+Use the selected compatible STL executable; this does not install or
+upgrade a provider, create/import a Link, adopt ownership, or initiate IKE.
+
+For example, create the following selection document on the Controller
+(actual distinct enrolled Node IDs and native Link ID must match):
+
+```json
+{
+  "id": "example-transfer",
+  "sender": "node-a",
+  "recipient": "node-b",
+  "mode": "wireguard",
+  "link_id": "lnk_11111111111111111111111111111111"
+}
+```
+
+```sh
+# Controller owner socket: authorize this exact transfer.
+nodrix ops -socket "$CONTROLLER_SOCKET" handoff-prepare < selection.json
+# Sender Agent socket: same selection plus an absolute private original
+# file path in the JSON field "path" (never send the file to Controller).
+nodrix ops -socket "$SENDER_SOCKET" handoff-source < source-selection.json
+# Controller owner: inspect durable delivery state.
+nodrix ops -socket "$CONTROLLER_SOCKET" -id example-transfer handoff-status
+# Recipient Agent socket: find its verified private original.
+nodrix ops -socket "$RECIPIENT_SOCKET" -id example-transfer handoff-local-status
+```
+
+The source selection may be made offline before Controller authorization;
+normal authenticated Agent polls automatically coordinate delivery when
+both participants are available. Source selection uses the existing local
+peer-UID grant boundary (`handoff-send` on the selected STL resource);
+local status uses `inspect`. The Controller authorizes the exact transfer
+through its existing owner socket. The recipient key is created only when
+needed, retained across restart and advertised on the authenticated
+management channel. No separate service, operator key exchange, idle
+handoff polling connection or new request-size limit is introduced.
+
+The sender revalidates the selected original digest and native preview,
+seals the original with standard HPKE and sends only ciphertext and
+nonsecret identity metadata. The Controller is trusted to associate the
+advertised key with the authenticated recipient; this does not defend
+against a malicious Controller substituting that identity/key. The
+recipient decrypts, validates the original through the native preview,
+and atomically publishes the private original plus an exact receipt.
+A lost response can be reconciled without recreating the native handoff
+or overwriting a previously received file. The current Controller record
+clears ciphertext after acknowledgment; historical database WAL, backups
+and storage remnants are not a secure-erasure claim.
+
+Use `handoff-status` to distinguish `waiting_source`,
+`waiting_recipient_key`, `waiting_recipient`, `recipient_key_changed`,
+`participant_unavailable`, `retired_writer`, `received` and cancellation
+states. A delivery receipt establishes the earlier durable receipt of
+validated bytes, not current file existence or a native tunnel effect.
+Use local status to check current integrity. `handoff-cancel` stops future
+coordination; cancellation after publication can be
+`canceled_delivery_unconfirmed` because a prior recipient request may have
+obtained the envelope. An exact late receipt remains valid evidence.
+Cancellation does not remove local originals or roll back native effects.
+
+Keep the sender's original, the recipient's private original and the
+Agent's private `<journal>.handoffs` directory (including its receiving
+key) with the corresponding local recovery material. The existing
+SQLite-only Agent snapshot does not capture this external directory.
+A lost recipient key cannot decrypt a retained envelope: recover the
+original private key, or explicitly cancel/reconcile the previous
+transfer and authorize a new transfer ID using the original source file.
+An old writer's transfer is not automatically authorized by a new writer.
+Do not regenerate tunnel credentials merely to retry delivery.
+
+Use the corresponding existing local WireGuard, IPsec or carrier native
+preview/import/resume and managed adoption procedures for the received
+file. Manual/offline and independent native paths remain available.
+The internal received-material boundary selects the exact retained
+receipt (including recipient, epoch, writer and envelope fingerprint)
+and verifies the private original before returning a byte snapshot.
+The native import adapter reuses the manual provider paths and binds
+the reviewed preview to that snapshot, not a later path lookup.
+It distinguishes a verified Quick Link public resource from a carrier
+invocation receipt; neither grants Journal ownership. Historical local
+status remains inspectable after writer change. These internal building
+blocks are not a new remote mutation endpoint. The integrated reviewed
+native creator/import/adoption workflow, delegated API/MCP and Web/TUI
+pairing controls, protected local recovery automation and complete
+installed bilateral native acceptance remain subsequent qualification.
+
 ### Protected operator-local WireGuard pairing and adoption
 
 Use the existing selected Agent configuration (including its verified STL
@@ -1493,9 +1832,24 @@ or peer traffic. If creation is interrupted or its reply is lost, retain
 the original offer and selected Link ID; review the original file and use
 `-action resume -handoff /private/link.offer -review /private/review.json`
 with the sender's config. Do not retry new creation with a new offer.
-Transfer the original protected offer using the operator's independently
-authorized private transfer path, retain the original for reconciliation,
-and restrict the recipient copy to its local operator. On the recipient:
+If a native crash left the original protected temporary instead of the
+final handoff, the same local CLI supports `-action recover-handoff`
+for native WireGuard and IPsec Quick Links. Select the original Link ID,
+absolute STL crash-temporary path (`-source`) and new absolute private
+destination (`-handoff`). Both entrypoints use the same native recovery
+command; the backend in the returned receipt is determined by STL, not by
+the entrypoint. STL validates the exact pending sender, original file and
+credential, reserved namespace and no-clobber publication under its native
+locks. NODRIX neither reads nor recreates the secret. Recovering the file
+is not activating a Link; review it and explicitly resume WireGuard or
+activate the staged IPsec sender as appropriate. After an uncertain
+result, inspect both original paths and `-action intent -link LINK_ID`
+before retrying. Do not regenerate the original sender.
+
+Transfer the original protected offer using the protected native handoff
+delivery procedure above or the operator's independently authorized
+private transfer path. Retain the original for reconciliation and restrict
+the recipient copy to its local operator. On the recipient:
 
 ```sh
 nodrix wireguard-local -config /etc/nodrix/agent.json -action preview -handoff /private/link.offer > /private/recipient-review.json
@@ -1525,6 +1879,22 @@ nodrix wireguard-local -config /etc/nodrix/agent.json -action adopt -resource /p
 # Only when the operator intends to return central authority:
 nodrix wireguard-local -config /etc/nodrix/agent.json -action release -resource /private/sender-public.json -operation wg-release-1 -fence 1
 ```
+
+After verified native WireGuard Remove, preserve the original endpoint's
+local **public** key. Credential retirement is separate and explicit:
+
+```sh
+nodrix wireguard-local -config /etc/nodrix/agent.json -action intent -link LINK_ID
+nodrix wireguard-local -config /etc/nodrix/agent.json -action retire -link LINK_ID -public-key ORIGINAL_LOCAL_PUBLIC_KEY
+```
+
+The public intent reports retained receipt presence, not key absence.
+The exact Link-specific successful-Remove receipt, matching public key,
+live resource absence and durable key retirement are STL's responsibility.
+A successful `retired:false` receipt means no unlink was needed (native
+absence verified); omitted/contradictory receipts or errors remain
+unconfirmed. Never supply private keys, retire automatically on Remove or
+reuse a retired identity.
 
 Use each actual local endpoint's retained public resource, distinct
 operation ID and current fence; check the receipt (including new
@@ -1586,9 +1956,19 @@ guarantee remote registration or exclude unmanaged native clients. Client
 server-side reservation. Observed server sockets identify that process's
 local listeners, not a named remote proxy, authenticated remote peer or
 verified application path. `proxy_bind` inherits the control address when
-omitted. Source binding is optional. Client login failure defaults to native
-retry (`login_fail_exit:false`); it can be explicitly changed. TLS
-configuration is explicit; TLS without an appropriate trusted CA or system
+omitted. Source binding is optional. For new native client snapshots,
+omitted `login_fail_exit` is omitted from FRP JSON, so the selected native
+release owns the default; explicit true (exit) and false (retry) remain
+available. Existing exact snapshots previously rendered as explicit
+`loginFailExit:false` for an omitted setting retain their original bytes,
+identity and behavior across lifecycle, artifact selection and certificate
+replacement. A complementary reviewed FRP pair with an omitted or explicit
+exit setting admits the selected server before the client; independent
+clients and explicit retry remain available without an added peer probe.
+An older Agent that predates this rendering change still uses its
+previous default for new snapshots. Explicit true/false choices are
+unambiguous across those versions; no forced upgrade is introduced.
+TLS configuration is explicit; TLS without an appropriate trusted CA or system
 trust does not establish the selected remote identity. No new proxy admission
 service or mandatory range policy is introduced.
 
@@ -2202,6 +2582,355 @@ Open **Connectivity → Logical services** to create a ServiceID and stable endp
 
 The structured owner-local equivalents are `nodrix ops -socket <controller-socket> -group <id> nodes`, `node-metadata-save`, `services`, `service`, and `service-save`. Read the existing node or service first to obtain the exact revision and writer generation; save actions accept the typed change document on stdin. Select an exact historical service revision with `-service-revision`. Interactive Controller menus expose these same operations, including prepared-document saves. The delegated catalog exposes `node_metadata_save`, `services`, `service`, and `service_save` with explicit operation/node/resource scope. Service reads and writes use exact binding and path dependencies; group membership does not imply authorization. Neither service catalog edits nor metadata edits submit a native operation. Native lifecycle remains separately explicit.
 
+## Internal multi-endpoint creation-stage admission (R1)
+
+The Controller's internal `SubmitPreparedStage` and `ReadPreparedStage`
+reuse the existing prepared operation envelopes, node/resource authority,
+schema activation and immutable Job/Receipt records. For a selected
+multi-endpoint stage, new admissions commit together or roll back together.
+Native execution is still independent per Agent; an uncertain or rejected
+effect on one side does not roll back the successful side. Read the exact
+selected children together from one retained snapshot. A missing history
+record is not proof that no effect occurred. Reconcile an uncertain native
+result with the existing Agent journal before considering another effect.
+
+An explicitly selected reused managed dependency binds its current
+effective central or returned operation record and authority fence. A
+takeover alone does not publish returned configuration. A later verified
+central operation supersedes the returned record even at the same fence.
+New dependent admissions check these selected records under the existing
+node locks; replay of already admitted exact children does not re-admit
+effects when a dependency changes. This check is neither a native
+reservation nor liveness, handshake or payload evidence. External/direct
+connectivity requires no managed dependency selection. Shared links can
+serve multiple independent consumers; ordinary native dependency and
+ownership checks remain authoritative. No new wire/storage schema,
+provider default, mandatory probe, or usage policy is introduced.
+
+The internal `SubmitCreationStage` / `ReadCreationWorkflow` contract
+persists the stable workflow ID, consecutive attempt revision, logical
+stage ID, actor/writer, ordered ordinary Job IDs/fingerprints and selected
+dependencies. Stage membership and new Job admission are one PostgreSQL
+transaction, with the existing schema and node locks. Reopening the
+Controller reconstructs stage selection and child outcomes from retained
+records; it does not queue work. Exact submission replay returns the
+original revision even after later attempts; changed membership at the
+same revision conflicts. Missing history is not proof of no effect and
+must not cause readmission of the recorded Job identity. A deliberate
+correction may retain the successful original Job and add a new reviewed
+operation for the affected endpoint in another revision. Receipt states
+are historical local effect evidence, not current native or bilateral
+payload health. Dependency selections are not live leases.
+
+The additive Controller-only `creation_workflow_stages` relation is
+operational data in the existing native full-database backup. It adds no
+new Agent command/receipt schema or incompatible native history meaning.
+Older readers continue ordinary jobs without presenting or advancing
+creation workflows; they are not complete workflow consumers.
+
+The internal `ConfirmCreationPlan` contract additionally retains exact ordered
+reviewed remaining stages in `creation_workflow_plans` (native operational
+data, included in full-database backup). It checks the application's current
+authority for every selected stage and atomically publishes the review and
+first admission. `AdvanceCreationPlan` consumes the latest retained review,
+admits at most the next selected stage after verified preceding receipts,
+and checks current scope and exact dependencies again. The admission
+frontier and stage membership commit together; missing history cannot
+be interpreted as new work. `ReadCreationPlan` reconstructs intent and
+receipt progress after restart without resubmitting caller commands.
+An explicit corrected review can retain successful Job identities and
+replace rejected attempts; unresolved effects must first be reconciled
+through existing receipts. Historical writers are not rebound automatically.
+The Controller's Unix-owner, configured human Web and independent
+delegated API/MCP creation applications share this consumer.
+Its confirmed plan carries authenticated local-owner review provenance
+and the actual peer UID, or authenticated panel-owner provenance and the loaded human principal; neither is a separate grant. A signed Web review is session-bound until confirmation, but the confirmed plan does not retain the session or password. Logout or session expiry does not cancel admitted intent. The worker compares the current loaded panel principal; disabling or replacing it stops new admission after configuration reload. The normal Controller
+worker finds current unfinished reviews whose previous stage is verified,
+rechecks the current authority for the recorded origin and exact plan revision,
+and admits the next stage through ordinary Jobs. Discovery is advisory
+and keyset-paged; contention, partial/uncertain effects, removed authority,
+changed dependency selection and historical writers do not silently admit
+new effects. On restart the worker reconstructs progress from PostgreSQL,
+not from a second queue or a caller resubmission. Generic internal plans
+are not automatically treated as authenticated owner reviews.
+
+### Delegated creation and connection management
+
+The shared HTTPS and MCP catalog exposes `creation_preview`,
+`creation_pair_preview`, `creation_correction_preview`, `creation_confirm`
+and `creation_status`. Submit the same typed drafts and review documents
+described below; HTTP uses POST to `/v1/api/<operation>`, with the existing
+bearer and result envelope. MCP uses the identical native operation names,
+schema, grants and result. Preview is read-only, and exact confirmation
+admits the first stage once. Retain the workflow ID and reviewed document.
+No open API/MCP connection, stored bearer, duplicate permission store or
+separate native Job queue is needed after confirmation.
+
+The review records the stable client ID, writer and the client row's
+authority generation. Token rotation and grant edits while authority remains
+active preserve this generation. Each new stage checks the current
+`creation_confirm` grants on its exact actions, resources and explicit
+dependencies inside the same PostgreSQL transaction that admits its Jobs.
+A grant edit and admission serialize on that existing client row. A
+selected dependency can be covered by the same action grant or an
+actionless grant for that operation; no additional `operation_submit`
+grant is required for the already reviewed workflow. Loss of scope blocks
+only new affected stages; restoring scope during the same active lifetime
+allows continuation. Revocation, expiry and writer retirement end that
+authority lifetime. A renewed client with the same ID can inspect its old
+history, but must explicitly re-review the remaining intent. For an
+unchanged ready frontier use `creation_correction_preview` with the
+workflow ID, current expected plan/stage revisions and empty operations
+and dependencies, then confirm its returned review. For a rejected stage,
+select the actual corrections or retries as below. No old admission or
+successful effect is re-created. Independent clients with the required
+current read scope may inspect exact workflow history; changing another
+principal's reviewed workflow does not transfer its confirmation authority.
+
+`connections`, `connection_detail` and `connection_save` reuse the
+revisioned unified catalog and member evidence. Each native member uses
+its actual resource scope. Pair-only endpoints without a managed member
+use the logical resource `connection:<id>` on the selected node (an empty
+non-pair association uses this logical resource with node `*`). Existing
+wildcard grants continue to work. A group edit checks both prior and
+proposed memberships; page slots and cursors contain only fully scoped
+connections. No metadata save grants native authority or creates a Job.
+Use `instance_lifecycle_preview` with the exact verified inspection ID,
+new operation ID and intended action, then the existing
+`operation_submit` for the resulting prepared lifecycle command.
+
+These operations currently use the existing independent scoped machine
+client model. User-linked human accounts and channel enablement remain
+separate work; no claim of complete human-account parity.
+
+### Connections in Web and interactive console (R1 development)
+
+Connectivity opens the unified Connections catalog in Web; the Controller
+TUI has the corresponding Connectivity group and guided New connection,
+details and correction. Both human interfaces compile the same typed
+pair selection and use the existing Controller review and ordinary Jobs.
+Select two Node IDs, direct/external connectivity, explicitly reused
+resources or a new plain STL link, with an optional Backhaul or FRP transfer.
+The forms derive complementary endpoints and allow independent bind/dial
+overrides. Capability and inventory observations are advisory; actual
+native validation, authority and claims remain the Agent/Store boundary.
+All seven plain STL modes, per-end MTU/TX Queue and applicable GRE settings,
+all implemented Backhaul role/transport options and mappings, and FRP
+port ranges, registration and independent TLS material/identity references
+are available without requiring advanced settings. Blank native settings
+remain omitted; explicit supported zero/false values are preserved.
+
+A direct or reused-only selection saves a revisioned logical association
+with its explicit pair, even when it has no managed members. No native
+Job or Service is invented. Existing standalone/multi-node associations
+without an explicit pair remain valid. Details show retained member and
+runtime evidence, exact inspection, lifecycle/edit and Service attachment
+actions. The TUI can retain the exact review privately, confirm once,
+inspect durable status and correct rejected members without replacing
+verified siblings. Web review remains session-bound until confirmation.
+Logical retirement does not cascade native removal. A retained reference
+is not current traffic proof.
+
+This increment does not yet provide complete guided protected STL pairing,
+automatic material provisioning, all advanced failure/dependency correction
+in both interfaces, or installed end-to-end
+operator acceptance. The FRP native omission change above preserves
+previously materialized snapshots without rewriting them.
+
+### Structured local creation workflow (R1 development)
+
+Use the configured Controller owner socket and the same Unix peer UID
+authorization as other `nodrix ops` operations. These structured local
+operations are an application integration and automation path, not the
+separate engine or authorization contract. The delegated listener uses the same
+typed workflows with the scope rules above.
+
+For the ordinary two-server task, select both Node IDs and the actual native
+resource specifications; the application prepares stable operation identities
+and stage dependencies for you. The draft is a JSON object with
+`workflow_id`, `pair` (with `node_a` and `node_b`), and optional
+`connectivity`, `reuse`, and `transfer` arrays. Each new connectivity or
+transfer entry contains `node` and the existing typed `resource`. Each
+reuse entry is an exact retained central/returned `InspectSelection`.
+Omitting new and reused connectivity uses the addresses in the selected
+native resources directly. Omitting transfer creates only the selected
+connectivity. These phases describe the task, not permanent engine
+categories or a limit on the general orchestration model. Existing-only or direct-only
+selection needs no native creation Job; use the logical connection catalog
+and optional explicit Service binding instead of inventing an effect.
+
+```sh
+nodrix ops -socket "$CONTROLLER_SOCKET" creation-pair-preview < pair-draft.json > review.json
+# Inspect the returned exact plan and digest.
+nodrix ops -socket "$CONTROLLER_SOCKET" creation-confirm < review.json
+nodrix ops -socket "$CONTROLLER_SOCKET" creation-pairs
+nodrix ops -socket "$CONTROLLER_SOCKET" -id "$WORKFLOW_ID" creation-status
+```
+
+The pair list supports the existing `-node`, `-q`, `-limit` and
+`-cursor` query contract. It groups retained reviewed pair-creation tasks,
+not arbitrary pre-existing standalone resources. The list shows the
+selected servers, constituent engines and receipt-derived progress;
+detail's `pair_details.resources` separates the historical operation
+admission or explicitly reused dependency from the current retained
+configuration selection. A changed selection stays visible alongside
+the original; it is not silently rebound. A current selection may be
+explicitly used in the existing `service-save` bindings, independently
+of the creation workflow. Neither the list nor current retained presence
+certifies native runtime/receiver health. No separate connection
+authority, native configuration store or automatic Service mutation
+is introduced. The unified local catalog below also exposes explicitly
+grouped existing resources. Human-oriented Web/TUI interaction remains
+separate from these structured local operations.
+
+For a general explicit plan or a corrected remaining-stage review, use:
+
+```sh
+nodrix ops -socket "$CONTROLLER_SOCKET" creation-preview < draft.json > review.json
+# Inspect the returned exact plan and digest; confirm only the intended review.
+nodrix ops -socket "$CONTROLLER_SOCKET" creation-confirm < review.json
+nodrix ops -socket "$CONTROLLER_SOCKET" -id "$WORKFLOW_ID" creation-status
+```
+
+The draft selects `workflow_id`, `expected_plan_revision`,
+`expected_stage_revision` (both zero for a new workflow), and ordered
+`stages`. Each stage contains its logical `id`, ordinary typed
+`commands`, and explicit `dependencies`. Use the native engine resource
+specifications and stable operation IDs already supported by ordinary
+operation preview. The single read-only PostgreSQL snapshot prepares
+current command identities/fences and exact dependencies. A dependency
+on an earlier planned command selects its node, resource key, operation
+ID and `source: central`; the review binds its prepared epoch, writer
+and fence. Reusing existing connectivity instead selects the exact retained
+central/returned resource revision. External/direct connectivity needs no
+managed dependency. No native settings or engine topology are inferred.
+Review the whole returned document before confirming it; a changed draft
+requires a new preview. Exact confirmation replay recovers the original
+admission. It is not a second execution or another native retry.
+
+Status distinguishes pending, uncertain, partial, rejected, ready,
+complete, missing history and historical writer. When ready, the next
+admission finding is a read-only preview of current authority, selected
+dependencies and commands, not a reservation or guarantee of success.
+For an uncertain child, use the existing exact reconciliation procedure.
+For a settled failure or changed selection, preview an explicit corrected
+remaining plan with the current plan/stage revisions, keeping successful
+retained commands exactly as observed and new IDs for corrected attempts.
+Do not silently re-preview a successful child's operation identity.
+For an existing pair workflow the general corrected review retains the
+same explicitly selected servers. The previous admitted stages and
+latest corrected selection remain separate from superseded unadmitted
+intent; an exact retry is not a fresh creation draft.
+For an ordinary rejected Ensure or a changed remaining selection, the
+correction helper derives the remaining plan from the retained review:
+
+```sh
+nodrix ops -socket "$CONTROLLER_SOCKET" creation-correction-preview < correction.json > review.json
+nodrix ops -socket "$CONTROLLER_SOCKET" creation-confirm < review.json
+```
+
+Select `workflow_id`, `expected_plan_revision` and
+`expected_stage_revision` from current status. The optional `operations`
+array selects each affected `operation_id` and an optional replacement
+typed `resource` of the same identity. Omitting the resource explicitly
+retries that rejected Ensure with unchanged settings; it receives a new
+stable attempt identity. Select each rejected child being retried; exact
+verified siblings and unchanged remaining commands are retained. The
+optional `dependencies` array selects `stage_id` and the exact
+`before` and `after` InspectSelection records. Dependencies pointing to
+an explicitly corrected earlier command follow its replacement identity.
+An uncertain or pending effect must first be reconciled. The general
+explicit remaining-plan preview remains available for other changes,
+including alternate resource identities and stage selection.
+
+For read-only connection evidence use:
+
+```sh
+printf '%s' '{"workflow_id":"example-workflow"}' |
+  nodrix ops -socket "$CONTROLLER_SOCKET" creation-evidence
+```
+
+Instead of a workflow, supply `members`, an array of exact retained
+central/returned InspectSelection records, for independent or adopted
+resources. These are explicit selections, not an inferred peer or a
+persisted connection group. An optional `policy` is the existing
+DiscoveryPolicy (`SourceMaxAge`, `ReceiptMaxAge`, `ContactMaxAge` as
+positive duration values in nanoseconds). The single read-only snapshot
+shows historical admission and the current retained selection separately,
+with management contact and qualified Native runtime observations for
+applicable STL, Backhaul and FRP members. Stale, unqualified or missing
+evidence is not treated as failure or success. Peer and payload are
+unmeasured by this view; use the existing independent diagnostic and
+receiver evidence paths. The read does not enqueue probes or effects.
+
+The runtime never automatically compensates or retries rejected native
+effects. Protected handoff delivery is a separate coordination contract;
+its receipt does not advance a reviewed native creation workflow. The
+integrated native creation/import/adoption and operator surfaces remain
+to be completed. Service bindings use the existing revisioned logical
+catalog; they do not allocate or remove network resources. Selected
+native observations and actual receiver evidence remain distinct from
+historical admission status.
+
+### Unified logical connection catalog (R1 development)
+
+```sh
+nodrix ops -socket "$CONTROLLER_SOCKET" connections
+printf '%s' '{"kind":"workflow","id":"example-workflow"}' |
+  nodrix ops -socket "$CONTROLLER_SOCKET" connection-detail
+nodrix ops -socket "$CONTROLLER_SOCKET" connection-save < group-edit.json
+printf '%s' '{"kind":"group","id":"existing-connection"}' |
+  nodrix ops -socket "$CONTROLLER_SOCKET" connection-detail
+```
+
+The list merges the retained pair-creation workflows and explicit logical
+groups using the distinct `kind,id` identities; no workflow row is copied
+into another table. Use `-node`, `-q`, `-limit` and `-cursor` as with
+ordinary list operations. It returns selected Nodes, constituent engines,
+group revision/retirement or receipt-derived workflow progress; runtime
+evidence is qualified on detail, not inferred from a list badge. A group
+may contain a single standalone member, existing/adopted members or shared
+members from different connections. No inferred peer or native effect.
+
+An explicit group edit selects `id`, `name`, `retired`, the current
+`writer_generation`, `expected_revision` (zero for a new group), and
+`members`, an array of exact central/returned InspectSelection records.
+Only explicitly selected new references must match the current retained
+record; unchanged historical references survive metadata edits. Saving an
+identical edit again returns the same revision; a stale edit does not
+overwrite newer intent. An explicit empty member array is valid metadata.
+Retirement or membership removal does not stop, detach or remove a
+native instance or change its other groups or Service bindings.
+For a historical explicit group revision, include `revision` in
+connection-detail. Workflow detail projects the latest reviewed plan;
+complete historical workflow evidence remains in creation-status.
+The detail reports both selected historical and current retained records,
+with the same management and qualified Native evidence as creation-evidence.
+Peer/payload must be established independently. Use the exact current
+member selection in the ordinary Service binding or resource operation
+path; a logical group is not a new scope of authority or a requirement
+for ordinary standalone engine management.
+
+For independent lifecycle actions, select the current member's record,
+set an explicit inspection operation `id` and `lifecycle: true`, and
+submit the ordinary `inspect` operation. After the verified inspection:
+
+```sh
+nodrix ops -socket "$CONTROLLER_SOCKET" instance-lifecycle-preview < lifecycle-selection.json > prepared.json
+# Review the exact prepared command and submit only the intended effect.
+nodrix ops -socket "$CONTROLLER_SOCKET" submit < prepared.json
+```
+
+The selection contains `inspection_id`, `operation_id`, and the selected
+native `action` (e.g. stop/start/restart/detach/adopt). The local preview
+and existing Web handler share the same verified inspection-to-command
+preparation and ordinary preview. The Agent remains responsible for
+exact ownership/native selection and effects. Lifecycle changes do not
+rewrite group history or silently rebind Services; refresh current detail
+and explicitly select a different reference when desired. These commands
+use the existing authenticated Unix owner socket. They are not an
+additional delegated API/MCP or new human-facing layout.
+
 ## Independent engine instance lifecycle (R1)
 
 In **Connectivity**, use **Inspect lifecycle** on the exact retained resource, then open its verified operation record. Review the independent management intent and native activation. Choose Start, Stop, Restart, Detach or explicit Adopt where applicable, review the exact prepared selection and confirm. Refresh the observation if its ownership or native revision has changed. The Controller queues the selected operation; the Agent independently verifies it before execution. An inspection or prepared preview does not change the instance.
@@ -2223,11 +2952,66 @@ These operations require the selected installed adapter's compatible native acti
 
 | Surface | Native implemented scope | Not implied |
 | --- | --- | --- |
-| Controller / Agent | Typed STL GRE/IPIP/GRE-FOU and protected native WireGuard, Backhaul TCP transport and FRP forwarding (TCP/UDP where qualified), logical IPv4 and engine-neutral route bindings, directed manual path and probe operations, independent instance lifecycle, enrollment, exact receipts, local authority, retained evidence and adapter discovery | Universal engine/environment or traffic support, automatic composed-service orchestration, arbitrary engine/provider management |
-| Web | Overview, profile-based Add node, prepared-bundle onboarding, node registration/details/revoke, labels/groups, revisioned logical services and endpoints, per-node discovery and contact evidence, scoped native resource/operation workflows including FRP and GRE/FOU, independent instance lifecycle inspection/review, contextual FRP registration diagnosis, manual path qualification and schedules, retained monitoring and recovery/storage/settings, owner-local delegated Client lifecycle | Installed end-to-end onboarding qualification, implicit OS account/grant provisioning, protected WireGuard pairing through Web, live topology/health, automatic path optimization, complete alert/chart policy presentation, DNS/CDN or general human-account delegation |
-| Interactive CLI / TUI | Local role selection, EN/FA menus, guided private initial configuration, Node identity, local/release first-install and retained-worker preparation/confirmation, native lifecycle and enrollment preparation, guided native resource and independent instance lifecycle operations, optional Controller trust generation, explicit APT preview/apply and reuse, guided path/probe definitions, local WireGuard selected-document workflow, delegated-client preparation/admission, typed metadata/service document operations, logs/recovery | Unattended host provisioning, other native package-manager integration, all advanced workflows as forms, installed visual/operational acceptance, complete Web settings |
-| Structured CLI / local API | Native owner reads, typed preview/queue and exact record inspect, retained/local native discovery and diagnosis, FRP correlation, protected operator-local WireGuard pairing/adoption, selected deployment preparation and typed single-node remote update, existing local Agent operations, metadata and logical service catalog, owner-local delegated client management | Arbitrary remote local-owner access |
-| HTTPS API / MCP | Optional separate TLS listener, current client credentials and scoped grants, shared typed operations/catalog including scoped logical services and node metadata, revocation and rotation, scoped Recovery metadata | Arbitrary shell/files, archive download or local-owner delegation |
+| Controller / Agent | Typed STL GRE and IPIP (native/FOU/GUE), L2TPv3, WireGuard, IPsec ESP/NAT-T, WireGuard WSS/QUIC and MASQUE through their compatible native contracts; Backhaul TCP/TCPMUX/WS/WSS/WSMUX/WSSMUX/UDP with native mappings/options; FRP forwarding; logical IPv4 and engine-neutral route bindings; independent engine installation/selection/migration, native lifecycle, enrollment, exact receipts, local authority, adapter discovery, directed manual path/probe operations and retained evidence; durable reviewed pair creation/correction, unified logical connections and explicit Service binding; recipient-bound protected native handoff delivery and durable receipts | Universal mode/environment or traffic support, managed Spoof attachment without a native witness, integrated automatic protected native create/import/adoption, arbitrary engine/provider management or automatic Service rebinding |
+| Web | Overview, profile-based Add node, prepared-bundle onboarding, node registration/details/revoke, labels/groups, revisioned logical services and endpoints, per-node discovery and contact evidence, scoped native resource/operation workflows including FRP and GRE/FOU, independent instance lifecycle inspection/review, contextual FRP registration diagnosis, manual path qualification and schedules, retained monitoring and recovery/storage/settings, owner-local delegated Client lifecycle; unified Connections list/detail, plain-STL/direct/reused + Backhaul/FRP reviewed creation with native role/transport options and per-end tuning, metadata grouping, selected retry, durable configured human continuation | Complete protected creation/material automation and correction paths, installed end-to-end onboarding qualification, implicit OS account/grant provisioning, protected WireGuard pairing through Web, live topology/health, automatic path optimization, complete alert/chart policy presentation, DNS/CDN or general human-account delegation |
+| Interactive CLI / TUI | Local role selection, EN/FA menus, guided private initial configuration, Node identity, local/release first-install and retained-worker preparation/confirmation, native lifecycle and enrollment preparation, guided native resource and independent instance lifecycle operations, optional Controller trust generation, explicit APT preview/apply and reuse, guided path/probe definitions, local WireGuard selected-document workflow, delegated-client preparation/admission, typed metadata/service document operations, logs/recovery; guided unified Connections, direct/reused/plain-STL + optional Backhaul/FRP, review/status and rejected-stage correction | Complete protected pairing/material automation and advanced failure/dependency correction, unattended host provisioning, other native package-manager integration, all advanced workflows as forms, installed visual/operational acceptance, complete Web settings |
+| Structured CLI / local API | Native owner reads, typed preview/queue/inspect, local native discovery and diagnosis, FRP correlation, protected operator-local native workflows and owner-authorized protected Agent handoff delivery, engine preparation/version selection and typed single-node remote update, local Agent operations, durable reviewed pair/correction and unified connection catalog with native detail, independent lifecycle, explicit Service binding, owner-local delegated client management | Arbitrary remote local-owner access or integrated automatic protected native create/import/adoption |
+| HTTPS API / MCP | Optional separate TLS listener, current client credentials and scoped grants, shared typed operations/catalog including scoped logical services and node metadata, scoped Connections list/detail/save and native lifecycle preview, reviewed pair/remaining-stage confirmation with durable current-grant continuation, revocation/expiry/rotation and explicit fresh remaining review, scoped Recovery metadata | User-linked human accounts, automated protected cross-node handoff, arbitrary shell/files, archive download or local-owner delegation |
+
+The typed Backhaul resource supports `tcp`, `tcpmux`, `ws`, `wss`, `wsmux`, `wssmux` and `udp`. Only TCP accepts the additional UDP forwarding flag; UDP transport claims a TCP control listener, UDP tunnel listener and UDP entries. TLS server material is referenced by protected local credential IDs and snapshotted with the owned instance; native client verification behavior is unchanged. The alternative `native` configuration supports multiple address/port mappings, inclusive ranges, explicit destinations, bare destination ports and same-port loopback forwarding. An empty native server mapping list is control-only. Shared interval claims and exact listener counts identify verified, missing, partial and conflicting ownership without implying payload delivery. Role/transport-specific options preserve omitted, explicit zero and false values; native behavior supplies defaults. Address-qualified ranges render as individual native mappings where upstream lacks an address-qualified range grammar. The upstream resolver's destination grammar and actual network reachability remain provider concerns. No new artificial range-count limit applies.
+
+Native Backhaul commands, including advanced TCP and instance lifecycle, use wire v4 and negotiated `backhaul_transports` (plus the applicable operation feature). Historical ordinary TCP and its v1/v3 operations retain their representations. Data-dependent Controller 5/6 and Agent journal 12/13 distinguish incompatible retained native records, including restored-writer handover. Use compatible readers for retained advanced state. Native v0.7.2 loopback qualification covers all seven transports, multiple mappings and bidirectional TCP/UDP payload where supported; it does not prove installed cross-host operation. Native diagnostics and storage are described below. Separate installed A/B direct and composed IPv4 evidence covers all seven transports; complete operator forms, additional applicable compositions and independent-host/field acceptance remain separate obligations.
+
+#### Shared local certificate material
+
+NODRIX owns an engine-independent local certificate generation store. It does not require a domain, a public CA, an active Controller, or any listening port to generate a self-signed pair or import an existing issuer's pair. Use the selected local OS provisioning account; the store is private to that account and may be configured on each authorized node independently. A generation identifier is the SHA-256 of the canonical public PEM chain prefixed by `cert-`, not a private key digest. The private key must match the leaf. Import validates the pair, current validity and optionally selected DNS/IP identities; public trust and the consumer's peer verification policy are separate. New generations are staged and durably published together without replacing older ones. Existing Certbot live symlinks are supported as explicitly selected import sources; their opened regular files must be trusted. No public ACME contact or DNS change is performed by these commands.
+
+Select an absolute store below an existing trusted parent and provide a protected local JSON plan:
+
+```json
+{"store":"/var/lib/nodrix/certificates","method":"self_signed","names":["localhost","127.0.0.1"],"validity":"8760h"}
+```
+
+```sh
+nodrix deployment-local -action certificate-provision -plan /path/to/plan.json
+```
+
+Omitted names default to localhost for self-signed generation; omitted validity defaults to 365 days. To import externally issued or renewed material instead, select `method: "import"` and absolute `certificate` and `key` source paths, with optional `names` for identity checks. The result contains public metadata, validity, generation and local material paths, never key bytes. `certificate-inspect` accepts a plan with `store` and `generation`; `certificate-list` accepts only `store`, listing qualified and individually unqualified generations without repairing them. Retained expired generations can be inspected. Reimport of the same valid pair is idempotent.
+
+To use a shared generation with Backhaul or FRP, select the optional Agent-level `certificates` store path and set the existing TLS `certificate` and `key` references to the same exact returned `cert-...` generation identifier. Independent legacy flat credential references and token/CA selection retain their existing meaning. A shared generation selection never falls back to another generation or flat file when unavailable. The native adapter snapshots the pair into the exact owned instance using its existing protected file layout; no service account needs broad access to the certificate store. Panel can use the returned exact PEM paths through its existing local TLS file configuration where the selected account has access, sharing the validation implementation while retaining existing optional ACME behavior. Do not automatically broaden access to a store or its key for a different service account.
+
+Importing a renewal stages a new generation, **not** a change to an already-owned native configuration. Apply a selected generation to an existing managed TLS consumer using the typed operation `certificate_apply`. Backhaul TLS server and FRP server/client with an existing certificate/key pair reuse the same protected snapshot transaction. The selected generation must be present in the node-local store. Trust anchors, credentials, native options, artifact selection, claims and desired active/stopped intent remain unchanged. An active instance may be interrupted while its owned service is restarted; an intentionally stopped instance stays stopped. This does not change the upstream verification policy.
+
+For the structured owner CLI or scoped HTTPS/MCP, request an exact lifecycle inspection of the current resource (see **Instance lifecycle** above), retrieve the verified command and receipt, then prepare a new command using the same `resource`, `node`, `epoch`, `writer_generation`, `fence` and authorized actor. Use a fresh ID, `version: 5`, `action: "certificate_apply"`, omit `instance_lifecycle`, and include:
+
+```json
+{
+  "certificate_application": {
+    "generation": "cert-<selected public chain SHA-256>",
+    "activation": "<receipt desired_lifecycle>",
+    "selection": {
+      "revision": "<receipt lifecycle_revision>",
+      "native_identity": "<receipt native_instance_identity>",
+      "native_revision": "<receipt native_instance_revision>",
+      "native_state": "<receipt native_lifecycle>"
+    }
+  }
+}
+```
+
+These are fields of the complete command; replace the placeholders using actual provisioned and inspected values. Review with `nodrix ops -socket /absolute/controller.sock preview < command.json`, submit the resulting exact prepared command with `nodrix ops -socket /absolute/controller.sock submit < prepared.json`, and inspect its job and receipt. A local Agent owner can use the existing `local-operation` command and exact local authority. A verified receipt changes the desired spec to the selected generation and reports `previous_certificate_generation` when the old pair was valid as retained material. The previous pair is preserved in the common store before inactive snapshot retirement; its current expiry remains separately observable. A malformed prior pair is not published as a qualified rollback generation.
+
+After an interrupted operation, ordinary `reconcile` observes the exact pending outcome and completes safe retirement without restarting the service. If activation or snapshot selection is unresolved, use a fresh typed `reconcile` command, version 5, same original resource/node/fence, no `certificate_application`, with `certificate_recovery` containing the original `operation_id`, `source` (`local` or `remote`), exact original `fingerprint`, and explicit `direction` (`resume` or `rollback`). Recovery uses the retained preparation, not a new certificate or a new configuration. A durably selected terminal outcome must finish reconciliation first; to reverse it afterward, inspect the current instance and select a retained qualified generation in a new `certificate_apply`. Same-document retries are idempotent. Review actual native activation and peer traffic independently; a management receipt is not proof of peer connectivity.
+
+Command v5 and negotiated `native_certificate_application` protect mixed-version execution; applicable engine features are also required. Controller schemas 7/8 and Agent journal 14/15 distinguish incompatible persisted history (unbound/bound writer). Restore using a compatible reader. Existing authorization, local authority, recovery and protected credential custody apply; no extra admission probe, public CA or listening port is required. Do not overwrite marker-bound files or treat native Backhaul WSS payload as proof of peer certificate validation. Automatic external issuance/renewal integration and additional DNS-01/TLS-ALPN-01 providers remain separate candidates, independent of the tunnel's listening port. Dedicated Web/TUI presentation remains part of the outstanding operator workflows.
+
+#### Native Backhaul diagnostics and usage storage
+
+Both roles support optional `backhaul.native.options.pprof`, `web_port` (native monitor disabled at zero), and `sniffer`. Omission does not enable a diagnostic listener. Backhaul v0.7.2 starts the Web monitor only when `web_port` is positive; with sniffer enabled it writes native per-port usage counters periodically (not captured packets). `pprof` uses native fixed TCP ports 6060 (server) / 6061 (client); the native Web and pprof listeners are wildcard, unauthenticated HTTP. They are opt-in native endpoints, not part of the authenticated NODRIX API. Select host exposure deliberately; do not enable them on an untrusted public interface without appropriate network access controls. Their actual binds participate in the shared socket claims. Diagnostic absence or an invalid usage sample is separate from native process/peer/payload activation evidence.
+
+The adapter maps the native `sniffer_log` file to `backhaul.json` within the exact owned instance, not a remote-selected host filesystem path. The published config, owner marker and TLS materials remain immutable; only that existing root-owned, engine-group-writable data file is mutable. The packaged systemd template grants write access to this file alone under `ProtectSystem=strict`. A custom locally selected template/root must supply the corresponding native write path. Update template selections through the existing authorized template/version lifecycle, not an in-place unverified fragment edit. Stop/start/restart and selected artifact rebind retain the usage file; explicit owned removal retires it with the instance. If a local administrator removed the data file, exact owned stopped start can recreate an empty native counter file without replacing existing data. Unexpected names, links or untrusted ownership are not accepted. Native file reads publish only an advisory persisted total, port count and file update time; incomplete/changed snapshots are unknown, not zero traffic or a reason to restart. Native counter semantics and reset behavior are not promoted to verified throughput.
+
+Native `skip_optz` preserves the provider's omission/explicit value semantics. The existing separate unprivileged service account and capability bounding set are unchanged. Backhaul may attempt host-wide sysctl tuning and fail under this authority; local service startup does not certify applied kernel tuning. Do not grant broader host authority or infer optimizer success from a configured flag.
 
 ### R1 engine and platform qualification boundary
 
@@ -2242,10 +3026,15 @@ remain relevant; no claim for untested architectures or kernels is inferred.
 | Linux amd64, Controller / Agent | Exact private artifact and source rebuild, native PostgreSQL/SQLite/mTLS; actual private systemd installation, independent update, compatible rollback/re-upgrade and selected local-file fallback under origin failure; manual/offline generated-identity enrollment; actual mTLS alternate path, total partition, local authority, stale-command rejection and Controller restart with uninterrupted native payload; composed owner Web/SSH prepared-bundle journey through real private SSH/SFTP and native preparation, with an isolated service-manager fixture; local generated-profile HTTP catalog/form validation, durable identity-view binding and native preparation with both issuer selections | Single-journey generated-profile Web/SSH composition and installed Web/SSH journey remain separately unqualified. Applicable field/mirror acceptance deferred; no public distribution yet |
 | Panel direct HTTPS / ACME | Real local direct HTTPS listener, trusted synthetic CA, certificate replacement on new handshakes, invalid material rejection and recovery, secure owner session and EN/FA; offline ACME cache reuse across independent listeners and configuration/ALPN checks | Live direct ACME issuance/renewal and selected installation/ingress qualification remain separate; no public CA contact in the local test |
 | STL native GRE | Actual native five-peer keyless GRE TCP/UDP, independent lifecycle and scoped removal, directed and shared-address FIB; bounded exact-candidate direct/GRE/IPIP/FOU comparison and existing A/B installed-baseline bidirectional comparison | Independent physical-host and field performance, including representative management cost at field scale |
-| STL native WireGuard | Actual protected operator-local pairing, keyed GRE/WireGuard independent lifecycle, directed traffic and exact scoped removal in native Linux fixtures | Installed/field qualification of applicable modes and operator workflows; no universal host compatibility claim |
+| STL native WireGuard | Actual protected operator-local pairing, keyed GRE/WireGuard independent lifecycle, directed traffic and exact scoped removal in native Linux fixtures; selected active/stopped tuning and repair/receipt replay with STL v0.1.41 | Full installed operator journey, remaining applicable composition and independent physical-host/field qualification; no universal host compatibility claim |
 | STL IPIP | Actual five-peer native mapped-user namespace lifecycle and bidirectional TCP/UDP on the selected Debian 13 guest; exact candidate private IPIP bidirectional comparison, existing installed baseline A/B IPIP simultaneous traffic | Exact installed field and sustained independent physical-host performance; earlier cross-VM baseline is not the current candidate |
 | STL GRE/FOU | Actual two-peer and five-peer native private Linux lifecycle, source-bound FIB and receive mappings; TCP/UDP in both directions, GRE standby and sibling continuity, exact stopped removal; exact candidate and STL v0.1.41 in the authorized Debian 13 guest; connected 60-second per-protocol bidirectional load with actual Controller/Agent/PostgreSQL management, telemetry and concurrent API reads; native Agent/Controller restart and alternate/partition continuity | Independent physical-host, field performance and larger/longer workload remain separate. Mapped unprivileged user namespaces cannot establish the required kernel authority for FOU mutation; module presence alone is not qualification |
-| Backhaul / FRP | Actual representative native TCP/qualified UDP composition, reconnect, migration and independent traffic evidence; actual private installed owned-systemd stop/start/restart/detach/adopt and scoped removal for Backhaul v0.7.2 and FRP v0.71.1 | Selected field/mode compatibility, exact installed cross-host composition and representative performance; no promise for every upstream mode |
+| STL GRE/GUE, IPIP/FOU/GUE, L2TPv3 | All seven plain profiles, including these modes, exercised in paired isolated native Linux namespaces: exact provider creation/readback, tuning, lifecycle, route witness, scoped removal and bidirectional ICMP; actual native bound database restore with synthetic management effects | End-to-end application TCP/UDP evidence for remaining compositions, installed operator journey and independent-host acceptance; ICMP is not application traffic |
+| STL WSS / QUIC / MASQUE / IPsec ESP and NAT-T | Actual A/B private installed native lifecycles with acknowledged Controller/Agent operations, receiver-hash-confirmed TCP/UDP and scoped retirements; separate selected native MASQUE recovery, WSS arming and protected handoff recovery fixtures | WSS positive post-reboot/extinction reconciliation and distinct QUIC/IPsec positive native reconciliation; installed protected cross-node transfer/native import and complete installed operator journey; no WAN, continuous-session or new reboot acceptance |
+| STL Spoof | Released v0.1.41 native local observe/status/retire contract audited; exact saved intent/incarnation/revision and native lease evidence | Released public exact live attachment witness remains missing; do not infer ownership/identity from interface name or invent unsupported native lifecycle operations |
+| Backhaul / FRP | Actual installed owned-systemd lifecycle; Backhaul v0.7.2 all seven paired transports on direct IPv4 and existing IPIP paths (92 receiver-verified samples), selected stop/start with sibling continuity, native IPv6 control/entry and hostname backend loopback; FRP v0.71.1/v0.72.0 two-VM independent in-place migration and reverse (20 acknowledged operations, 24 matched TCP/UDP samples) | Complete operator forms/composed-service task, remaining applicable composition and field/mode qualification; explicit bracketed IPv6 backend resolver limitation belongs to Backhaul v0.7.2, not a NODRIX admission restriction |
+| Independent engine distribution | Exact verified released artifacts, compatible installed selection, native installation and independent version transitions/rollback for STL, Backhaul and FRP in scoped fixtures; native state and unrelated instances preserved | Complete installed operator workflow and selected distribution/mirror/field acceptance; no forced upgrade or fixed version ceiling |
+| Reviewed creation, unified Connections and Recovery | Actual PostgreSQL/mTLS/SQLite Controller and Agent workflow acceptance, durable selective correction, exact logical catalog and native detail, explicit Service binding, independent member lifecycle, actual Full/Compact ZIP restore and Controller process restart | Complete protected pairing/material automation and advanced operator correction, user-linked human authority and installed native pair plus application-traffic journey, remaining #28 external/live acceptance; synthetic native-effect fixtures do not certify installed traffic |
 | Native address and route / service composition | Representative shared and independent claims, typed route and service composition, directed repair and scoped cleanup; real shared logical address and paired FIB in private fleet | Remaining installed physical shared-address/FIB/RPF, independent-host service/performance acceptance |
 
 The existing A/B guests have separate kernels but share a single
@@ -2261,6 +3050,17 @@ including [installation](https://github.com/AChWorks/nodrix/issues/69#issuecomme
 [exact native performance and Agent restart](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7470819403),
 [connected native management resilience](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7470852819)
 and [connected resource-cost comparison](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7470924056).
+Reuse the later exact [plain profiles, tuning and Backhaul matrix](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7484670198),
+[independent distribution and FRP migration](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7497389470),
+[installed WSS/QUIC/MASQUE/IPsec ESP](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7504571592),
+[protected recovery and Spoof contract](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7505288745),
+[installed IPsec NAT-T](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7505496450),
+[isolated native recovery](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7515042985),
+[reviewed creation, connection catalog and restore](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7519115814),
+and [remaining recovery acceptance](https://github.com/AChWorks/nodrix/issues/28#issuecomment-7518666221).
+Do not repeat qualified native transport tests absent a changed contract
+or material risk. The active R1 checkpoint owns current dependencies and
+unapproved interaction/security decisions, not this evidence summary.
 The connected comparison sustained 200 Mbps TCP in each direction for 60 seconds
 and approximately 100 Mbps UDP per direction for 60 seconds at selected offered
 rates in the 2-vCPU guest, while 937 Inventory/History reads and actual telemetry
@@ -2619,6 +3419,14 @@ This is separate from lightweight reachability scheduling, path ranking
 and automatic activation of a selected route.
 
 ### Explicit native repair (existing owned Backhaul)
+
+STL also delegates this existing management operation to native
+`link repair` for selected existing saved intent. It uses the provider's
+revision guard when available and the same Journal ownership/fence and
+repair revision. A correlated saved record with failed activation can
+be repaired by its existing authorized manager; it is not evidence of
+healthy activation or a basis for adoption. No internal repair
+implementation, automatic retry, or protected re-creation is introduced.
 
 Use the existing owner operation workflow; no second executor or
 automatic restart worker. The current implementation qualifies an
@@ -3218,3 +4026,421 @@ separate presentation/delivery decision.
 ### Recovery-bound native plans (internal development contract)
 
 The recovery consumer uses the existing route preparation/switch jobs and independent path workloads. It retains the selected policy/evidence and preparation digest atomically with the plan admission, requires negotiated native attachment provenance, and commits a new active selection only after fresh post-effect receiver evidence. It is not a live automatic-policy configuration or a new operator command. A pending/uncertain plan must be reconciled through the existing exact native effect receipts; cancellation remains intent rather than proof of no effect. The manual route plan workflow above is unchanged.
+
+### Structured STL native plain configuration
+
+The structured resource interface supports GRE (native, FOU, GUE), IPIP
+(native, FOU, GUE), and L2TPv3. Use backend names `gre`, `gre-fou`,
+`gre-gue`, `ipip`, `ipip-fou`, `ipip-gue`, and `l2tpv3`.
+For GRE, `link.key` preserves an explicitly enabled zero key;
+`link.native.gre` carries TTL, TOS, DisablePMTUD, checksum and sequence.
+GRE UDP encapsulation uses the selected nonzero `link.udp_port`.
+IPIP UDP encapsulation uses the selected port when nonzero, or STL's
+native deterministic Link-ID port when omitted. Native IPIP and L2TPv3
+do not use GRE options.
+
+For creation, `link.native.mtu` selects `manual` with `bytes`,
+`auto`, or `unmanaged`. Omitting the policy leaves existing local
+provider tuning to STL. Native configuration and activation remain separate;
+these fields are not an implicit live edit of existing managed intent.
+The adapter discovers the actual provider Ensure schema (1, 2, or 7),
+uses the provider's conditional saved-revision boundary, and consumes
+the correlated native status. Do not duplicate provider protocol or
+kernel configuration validation; effective MTU and counter observations
+are optional diagnostic evidence. Historical providers lacking saved
+intent retain the alias-selected kernel/public configuration match;
+optional telemetry correlation is not an ownership prerequisite. Actual
+NODRIX route effects still require the selected attachment and
+dependent-route checks.
+
+The extended shape uses command v6 and negotiated
+`stl_native_plain_v1` (plus any applicable lifecycle feature).
+Controller data-dependent schema 9/10 and Agent journal 16/17
+distinguish unbound/bound retained history. Use compatible readers;
+do not lower persisted schema markers. Legacy structured resources
+retain their previous wire representation. Guided Web/TUI forms and operator pairing integration remain separate work. An advertised mode alone is not a qualified installed tunnel.
+
+### Selected STL native live tuning
+
+The structured command action `stl_tune` changes one endpoint setting
+through STL's native guarded `set-mtu` or `set-tx-queue` transaction.
+It applies to managed plain STL, WireGuard, typed IPsec, WSS, QUIC and MASQUE resources when the installed
+provider advertises the corresponding mode and operation. Installed IPsec
+ESP/NAT-T lifecycle and selected native tuning evidence is recorded in the
+R1 work item; remaining positive native reconciliation and complete operator
+acceptance are separate. First inspect the
+exact managed resource with `instance_lifecycle` selection. Build the next
+command using `protocol.STLTuningFromInspection` and a fresh operation ID,
+or the equivalent structured JSON. The command retains the original resource
+and `stl_tuning` contains `selection` (revision, native identity, native
+revision and native state from the receipt), `activation` (the retained
+desired lifecycle), and exactly one of:
+- `"mtu":{"mode":"manual","bytes":1280}`, `{"mode":"auto"}`, or
+  `{"mode":"unmanaged"}`.
+- `"tx_queue":{"managed":true,"packets":0}` (zero is intentional), or
+  `{"managed":false,"packets":0}` to leave the effective setting unmanaged.
+
+Submit through the existing structured operation interface, not an
+implicit edit of an Ensure request. Create a native link first, then tune
+its queue; the native creation schema does not carry queue policy.
+Each operation retains the existing provider incarnation, claims,
+unrelated configuration and desired active/stopped lifecycle. An absent
+paused interface has a saved policy, not a live measurement; resume
+and readback consume the provider's committed policy and status.
+Effective values are reported when available, not an additional gate. Automatic MTU selection belongs
+to STL and is not a claim of measured path MTU. Unmanaged policy does not
+request a reset. The provider controls dependency impact; where explicitly
+authorized, `allow_dependent` and sorted `expected_dependents` select the
+exact dependent link IDs. The provider's saved revision and dependent set
+are checked atomically. An uncertain receipt is reconciled by exact
+readback of the original or target configuration; the journal does not
+repeat a write or guess rollback values. A further change is a fresh
+selected operation.
+
+Commands with tuning and retained queue/WireGuard tuning configuration
+use v7 and negotiated `stl_native_tuning_v1`; retained plain MTU-only
+configuration keeps its v6 shape. Controller schema 11/12 and Agent
+journal 18/19 distinguish unbound/bound retained tuning history.
+
+### Protected native STL IPsec
+
+The structured public link backends are `ipsec-esp` and `ipsec-nat-t`.
+Both use the native provider's concrete IPv4 underlay and matched IPv4
+/31 overlay contract. `link.ipsec.provider_incarnation` is the exact
+committed provider lifetime; it is not an authentication token. No PSK
+is accepted by this public resource or stored in Controller/Agent
+operation history. The native profile uses peer host traffic selectors,
+not arbitrary routed prefixes.
+
+The structured local pairing workflow reuses the selected verified STL binary,
+native create schema 1/2, private Quick Link v2 handoff and reviewed
+confirmation. Creation uses the native locked staging/publication;
+import passes the same private file descriptor and exact reviewed
+confirmation to STL. Legacy offers without an import confirmation remain
+previewable only, matching STL's own contract. The original private
+handoff belongs to the local operator/provider, not the Controller.
+Creation/import local configuration is separate from IKE initiation.
+A verified XFRM attachment and configured connection are not proof of
+an established SA or peer traffic. The typed IPsec observation reports
+the latter SA observation separately. Connect is explicit, never an
+automatic retry or general remote action.
+
+Native lifecycle, repair, removal and tuning reuse the guarded
+provider operations when supported. Ordinary ensure cannot create a
+protected resource from public fields alone. Native specialized staged
+activation, reconciliation, connect and credential retirement do not
+advertise the same conditional mutation contract in STL v0.1.41.
+Preserve the original handoff and inspect native intent/status before
+explicit provider-local recovery. Do not automatically retire credentials
+on generic removal or invent a new PSK. Specialized staged activation,
+transaction reconciliation and receipt-bound credential retirement remain
+provider-local operations, not new Controller mutations.
+
+#### Local protected pairing
+
+The existing WireGuard local workflow's file selection, owner socket,
+fence, receipt validation and authority operations are shared by
+`nodrix ipsec-local`. Select the native IPsec mode on the sender
+with a public JSON request (addresses are illustrative):
+
+```json
+{
+  "link_id": "lnk_11111111111111111111111111111111",
+  "encapsulation": "esp",
+  "underlay_local": "192.0.2.1",
+  "underlay_peer": "192.0.2.2",
+  "local": "10.31.0.0/31",
+  "peer": "10.31.0.1/31"
+}
+```
+
+`encapsulation` can be `esp` or `nat-t`. An optional `mtu` policy uses
+the native creator's advertised schema. No PSK input is accepted in this
+public request. As with WireGuard, retain the original private handoff,
+use operator-selected protected directories and avoid overwriting earlier
+results (`umask 077`, `set -C`).
+
+```sh
+nodrix ipsec-local -config /etc/nodrix/agent.json -action create -request /private/creator.json -handoff /private/link.offer > /private/sender-public.json
+# On the recipient, after independently authorized private transfer:
+nodrix ipsec-local -config /etc/nodrix/agent.json -action preview -handoff /private/link.offer > /private/recipient-review.json
+# Review the recipient-oriented public selection and confirmation first:
+nodrix ipsec-local -config /etc/nodrix/agent.json -action import -handoff /private/link.offer -review /private/recipient-review.json > /private/recipient-public.json
+```
+
+Use `-action observe -link LINK_ID` for an exact committed public resource.
+The same `takeover`, `adopt`, and `release` operations as WireGuard above
+use each endpoint's retained public resource, explicit operation ID and
+current fence. The shared owner-socket client selects the command's
+applicable wire version, including IPsec v8. A local provider create or
+import is not itself Journal adoption or permission to change central
+authority.
+
+After both endpoints are configured, the authorized local provider
+operator can explicitly initiate IKE:
+
+```sh
+nodrix ipsec-local -config /etc/nodrix/agent.json -action connect -resource /private/sender-public.json
+nodrix ipsec-local -config /etc/nodrix/agent.json -action status -resource /private/sender-public.json
+```
+
+Connect compares the selected saved public identity before invoking the
+native locked command. Native Connect owns the current activation and
+matching-SA/idempotence checks. Its accepted initiation receipt is not
+an established SA, a payload proof, or a revision-bound Controller
+receipt. v0.1.41 does not support atomically binding this invocation to
+the previously selected provider revision; keep this local explicit
+workflow separate from remote managed mutations. Status reports verified
+local configuration and SA presence when the provider supplies that
+observation; absence of the SA field means unknown, not false.
+No implicit retry, additional health gate, or automatic IKE is introduced.
+If effects are interrupted, preserve the original handoff and use the
+provider's documented exact staged activation/reconciliation and
+receipt-bound retirement instead of regenerating a secret.
+
+Command v8 negotiates `stl_native_protected_v1` plus applicable operation
+features. Controller schema 13/14 and Agent journal 20/21 distinguish
+unbound/bound retained history; older peers defer rather than downgrade
+or overtake protected work. PostgreSQL/SQLite/mTLS and full/compact
+bound recovery are exercised with synthetic native effects. The actual
+release Preview fixture verifies both ESP and NAT-T with canonical
+upstream-generated private offers, changed confirmation rejection and
+legacy preview-only handling. Build the optional fixture generator
+`validation/stage-b/stl-ipsec-preview-fixture.go` in a disposable copy
+of the exact selected upstream source (not its working repository);
+run `TestReleasedSTLIPsecPreview` with
+`NODRIX_TEST_IPSEC_PREVIEW_DIR`, `NODRIX_TEST_STL_BINARY`, and
+`NODRIX_TEST_STL_DIGEST` in the authorized lab with a trusted binary.
+Retire the private generated offer files after the run.
+
+The earlier release Preview and synthetic journal evidence is retained.
+The local structured pairing and explicit Connect/Status entrypoints,
+installed protected creation/import/adoption, repair, tuning, stop/start,
+bidirectional TCP/UDP and exact retirement are qualified for both
+[ESP](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7504571592)
+and [NAT-T](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7505496450)
+on the dedicated two-VM lab. [Protected crash-handoff file/State recovery](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7505288745)
+has its own narrower acceptance. These results do not qualify automatic
+protected two-node creation, every native reconciliation transition,
+guided operator workflows, arbitrary NAT topologies or field operation.
+Reuse STL's existing native qualification; do not repeat standalone
+IKE/SA/XFRM or exhaustive ESP/NAT-T transport tests. The selected lab
+provider prerequisites have been installed and verified at the recorded
+scope. For other targets use actual native prerequisite discovery; do
+not replace unrelated service ownership. A provider-contract gap is an
+integration dependency, not a reason to reimplement its engine.
+
+### Local protected WSS, QUIC and MASQUE workflows
+
+The structured `nodrix carrier-local -mode wss|quic|masque` command
+shares the existing protected local file/selection and verified binary
+execution boundary. Create reads the selected native public JSON creator
+document and streams it unchanged to the provider's `create-wss`,
+`create-quic` or `create-masque` command. Select a schema and options
+supported by the installed provider; the provider validates them,
+including role, topology and TLS. Do not recreate native defaulting or
+copy private offer contents into a public resource. An explicit native
+Link ID is bound to the returned receipt; omission permits the provider
+to allocate it. The receipt reports native completion and the original
+private handoff path, not a central ownership or peer-traffic result.
+
+Use a protected directory and preserve the original output on a lost or
+uncertain reply. As with protected WireGuard/IPsec, use a new destination,
+`umask 077`, and `set -C` for operator-created result files.
+
+```sh
+nodrix carrier-local -mode quic -config /etc/nodrix/agent.json -action create -request /private/native-creator.json -handoff /private/link.offer > /private/create-receipt.json
+# On the intended receiver, after authorized private transfer:
+nodrix carrier-local -mode quic -config /etc/nodrix/agent.json -action preview -handoff /private/link.offer > /private/review.json
+# Review the actual native public selection and retain the original file:
+nodrix carrier-local -mode quic -config /etc/nodrix/agent.json -action import -handoff /private/link.offer -review /private/review.json
+```
+
+Select the corresponding mode on both endpoints. The same opened
+private file is previewed and passed to native import with the exact
+reviewed confirmation; do not parse or reserialize the secret offer.
+For interrupted sender creation, explicitly select `resume` and the
+original handoff/review on the original sender. This invokes native
+sender resume, not receiver import or new credential generation.
+A changed review/file or mode is not accepted as the selected operation.
+For MASQUE create/import, the optional local `-certificate-file`,
+`-private-key-file` and `-web-origin` options are passed to the native
+provider, which decides whether they apply; resume retains the original
+material instead. No extra certificate or origin requirements are
+introduced. Native WSS preview currently supplies fewer public fields
+than QUIC/MASQUE; do not infer absent peer/port/TLS facts from the
+private handoff. Validation, unsupported and conflict diagnostics
+preserve safe native machine categories, not raw error text or an
+assertion of no effect.
+
+Use `-action observe -link LINK_ID` to read the native saved public
+intent, including pending/removal/recovery evidence. `-action status
+-link LINK_ID` correlates the native public observation to the exact
+saved provider identity and exposes the actual consistency basis,
+interface verification, optional activation and connectivity. For QUIC
+the selected release reports `same_saved_record_at_boundaries`;
+do not claim a canonical observation lease. Managed QUIC uses the exact
+provider revision correlated by this mode-specific observation; each
+mutation still needs its native precondition. Spoof's distinct Setup Code
+workflow remains provider-local; `-mode spoof` exposes saved intent,
+status and receipt-bound retirement, with no invented universal
+pause/resume support. Native diagnostics preserve optional helper, guard,
+interface, handshake, queue, runtime and private-L3 evidence as supplied
+by the provider. Spoof status also preserves the provider's helper
+executable generation, adaptive MTU, selected-path quality, recovery stage
+and observation times when present. These are native local/selected-path
+observations, not NODRIX application measurements. Source candidate
+identities and raw diagnostic error text are not retained. Missing values
+and unobserved zero timestamps remain unknown; foreign nested observations
+are not attributed to the selected Link. No peer application-success claim
+is derived from local readiness or an authenticated underlay.
+### Managed carriers through the shared API and CLI
+
+After native pairing, select the exact committed public resource with
+`carrier-local -action resource -link LINK_ID`. It includes the provider
+incarnation, observed private interface, public endpoint/role configuration
+and saved tuning policies; no protected handoff or credentials. A resource
+projection is neither adoption nor permission to mutate. Use the existing
+selected Agent ownership workflow (`takeover`, `adopt`, `release` with
+the retained resource document, exact operation ID and current fence).
+For stopped instances, use the shared lifecycle inspection and adoption
+selection rather than an active-only adoption shortcut.
+
+The same typed resource can be sent to the existing Controller operations
+API and `nodrix ops` commands. For node-bound local automation, use
+`nodrix ops -socket SOCKET local-operation-selected < command.json`;
+the existing selected endpoint verifies the command's node and epoch.
+The carrier codec is negotiated as `stl_native_carrier_v1`, using the
+unpublished protected wire/storage family (v8) and requiring the relevant
+lifecycle/tuning features. Unsupported carrier commands remain queued
+without letting later commands for that resource overtake them. Explicit
+adoption, removal, repair, lifecycle and tuning reuse the Journal and
+native guarded operations. Protected creation stays local; ordinary
+Ensure cannot create a missing protected carrier. Peer traffic is not
+inferred from local activation.
+
+Cross-engine claims describe only the committed local socket bindings:
+WireGuard wildcard UDP, carrier listen sockets or local dial forwarding
+UDP, and MASQUE listener TCP/UDP. The provider owns its own additional
+native resource claims. Route attachments follow the provider-selected
+interface and index, with native peer destination semantics. The exact
+MASQUE-owned private peer route is not a foreign dependency; unrelated
+routes still require reconciliation before removal.
+
+### Explicit native protected continuation
+
+Use the selected local provider, never a Controller recovery job, for the
+native journal and credential transitions below. The caller retains a
+public saved-intent review, not private credential data.
+
+```sh
+umask 077
+set -C
+# Read the exact native Link (including pending/removed identity):
+nodrix ipsec-local -config /etc/nodrix/agent.json -action intent -link LINK_ID > /private/ipsec-intent.json
+# For a carrier instead:
+nodrix carrier-local -mode masque -config /etc/nodrix/agent.json -action observe -link LINK_ID > /private/masque-intent.json
+# Example only, when the selected original MASQUE journal requires recovery:
+nodrix carrier-local -mode masque -config /etc/nodrix/agent.json -action reconcile -link LINK_ID -review /private/masque-intent.json
+```
+
+| Mode | Explicit continuation actions |
+| --- | --- |
+| IPsec | `activate-staged`, `reconcile`, `reconcile-xfrm`, `retire` |
+| WSS | `reconcile-original`, `reconcile-vacant`, `reconcile-repair-vacant`, `reconcile-removed`, `arm-cold-boot`, `reconcile-cold-boot`, `retire` |
+| QUIC | `reconcile-original`, `reconcile-cold-boot`, `retire` |
+| MASQUE | `reconcile`, `retire` |
+| Spoof | `retire` |
+
+Each requires `-link` and the exact retained `-review`. Select the action
+from native diagnostics and the original journal/receipt, not just a
+generic failed status. The CLI checks that the relevant native journal or
+receipt family exists and the public review has not changed, then invokes
+the corresponding native operation once. These specialized native
+commands do not expose an atomic caller-selected revision guard: the
+public review comparison is NOT one. The provider must perform the
+authoritative ownership, locking, vacancy, recovery and retirement checks.
+No automatic retry, replacement, reboot, recovery selection or
+central credential mutation is performed.
+
+`arm-cold-boot` is a native checkpoint operation, not a reboot. Use it
+only as part of an approved host-specific recovery plan. A native receipt
+may confirm scoped compensation while explicitly retaining its journal.
+Do not treat that result as completed recovery. A saved removal or
+abandonment receipt is not proof that protected credentials have retired.
+When native removal commits but cleanup fails, the manager may reconcile
+resource absence and release its own claims; both durable operation
+receipts retain the narrower scope of that observation. Perform native
+retirement explicitly against its original receipt when required.
+After a lost or partial reply, inspect the original native intent before
+selecting a continuation. Preserve the original private handoff and any
+native journals; do not repeat Remove or erase them to simulate success.
+
+The isolated installed-provider acceptance uses native-generated synthetic
+original journals, the released STL executable and real host inventory,
+with a private mount namespace containing only test State. MASQUE initial,
+repair, pause, remove and post-commit credential-retirement continuation
+are qualified at this boundary. WSS unarmed and same-boot rejection,
+native checkpoint arming, retained journal and exact arm replay are also
+qualified. These results do not claim actual process-crash injection,
+recovery of a live tunnel after a crash, original kernel extinction or
+post-reboot recovery. See the dedicated validation scripts and exact
+evidence recorded in R1 #69.
+
+### Explicit native WSS replacement
+
+For a WSS original, inspect its native persisted-authority assessment:
+
+```sh
+nodrix carrier-local -mode wss -config /etc/nodrix/agent.json -action replacement-plan -link OLD_LINK_ID > /private/replacement-review.json
+```
+
+The typed result preserves the committed/pending/reserved/quarantined
+facts. It proves neither live vacancy nor original deletion. If the
+original cannot be recovered, create/import a separate new pair with
+disjoint native resources and verify actual bilateral private traffic
+before switching workloads. Coordinate NODRIX management and dependent
+attachments separately; logical supersession is not a Controller job,
+manager detach, route switch or grant to release claims. Then, on each
+intended endpoint, explicitly select the retained original assessment
+and replacement identity:
+
+```sh
+nodrix carrier-local -mode wss -config /etc/nodrix/agent.json -action supersede -link OLD_LINK_ID -replacement NEW_LINK_ID -review /private/replacement-review.json
+```
+
+The local read comparison is not an atomic provider guard. STL owns the
+locked two-identity transition. The native receipt verifies only the
+original's logical quarantine/restore block; original resources,
+credentials and any recovery journal remain reserved. It does not
+terminate a kernel object or attest replacement traffic. Inspect the
+native replacement plan and original identity again after uncertain
+outcomes. Reconcile and retire only through the native exact original
+recovery contract. No implicit reboot, original credential deletion or
+automatic migration of NODRIX-managed resources.
+
+Exact installed carrier lifecycle and retirement evidence is recorded in
+[R1 #69](https://github.com/AChWorks/nodrix/issues/69); do not extend that
+evidence to distinct protected crash/replacement or recovery workflows.
+The separate Spoof setup and management workflow is not represented as
+one of these managed carrier resources. STL v0.1.41 advertises endpoint
+TX Queue editing but not generic local activation or MTU editing for
+Spoof. The native public status correlates saved intent under its Link
+lease and verifies local readiness, but does not publish the live private
+interface index. Its passive traffic report does not expose that index
+either. A saved interface name or Linux name lookup alone is not the
+native generation witness needed for NODRIX-owned route effects. Do not
+substitute a guessed identity, create a second native lifecycle or infer
+application reachability from the helper status.
+
+For regression of shared STL management, the existing isolated
+`validation/stage-b/stl-native-plain.sh` defaults to one GRE/FOU manager
+workflow with create/replay, selected repair, lifecycle, one receiver
+smoke check and scoped removal. Select an affected mode explicitly with
+`NODRIX_TEST_STL_PLAIN_MODE`; opt in to tuning with
+`NODRIX_TEST_STL_TUNING=1` (also enables the protected WireGuard
+fixture). The optional full matrix requires `NODRIX_TEST_STL_FULL_MATRIX=1`
+and is not a routine release criterion. Public configuration/receipt
+mapping for individual modes remains covered by inexpensive contract
+tests. The actual composed STL + Backhaul application workflow remains
+a NODRIX acceptance requirement.

@@ -15,11 +15,11 @@ import (
 // Roles can be installed, qualified and selected independently. An omitted
 // role is unconfigured, not a reason to disable the other role.
 type FRPRoleRuntime struct {
-	Binary, Digest, Root, Credentials, Systemctl, Busctl, SS, Template, TemplateDigest string
-	EngineUID, EngineGID                                                               int
-	ObserveInterval                                                                    time.Duration
-	Instances                                                                          map[string]NativeArtifactSelection
-	MigrationTargets                                                                   []NativeArtifactSelection
+	Binary, Digest, Root, Credentials, Certificates, Systemctl, Busctl, SS, Template, TemplateDigest string
+	EngineUID, EngineGID                                                                             int
+	ObserveInterval                                                                                  time.Duration
+	Instances                                                                                        map[string]NativeArtifactSelection
+	MigrationTargets                                                                                 []NativeArtifactSelection
 }
 
 type FRP struct {
@@ -63,13 +63,10 @@ func frpDefinition(v protocol.Resource) (frpNativeDefinition, error) {
 		c := f.Client
 		material(c.TLS)
 		host, port := protocol.SplitFRPEndpoint(c.Server)
-		// The independently supervised client may exist before its remote peer.
-		// Default to native reconnect; an explicit login-fail exit remains valid.
-		failExit := false
-		if c.LoginFailExit != nil {
-			failExit = *c.LoginFailExit
-		}
-		native := frpClientConfig{ServerAddr: host, ServerPort: port, LoginFailExit: &failExit, ClientID: c.ClientID, User: c.User,
+		// Preserve omission and explicit true/false. The selected native
+		// release owns its default; retained older snapshots are verified
+		// by their exact original rendering in inspectFRPFiles.
+		native := frpClientConfig{ServerAddr: host, ServerPort: port, LoginFailExit: c.LoginFailExit, ClientID: c.ClientID, User: c.User,
 			Transport: frpClientTransport{Protocol: "tcp", ConnectServerLocalIP: c.Source,
 				TLS: frpClientTLS{Enable: c.EnableTLS, ServerName: c.ServerName, UseSystemCA: c.UseSystemCA}},
 			Proxies: make([]frpProxyConfig, 0, len(c.Proxies))}
@@ -113,7 +110,7 @@ func (b FRP) instance(v protocol.Resource) (frpNativeInstance, error) {
 	if err != nil {
 		return frpNativeInstance{}, err
 	}
-	return newFRPNativeInstance(v.Key(), protocol.Digest(raw), runtime.Root, runtime.Credentials, runtime.SS, selected, runtime.ObserveInterval, d)
+	return newFRPNativeInstance(v.Key(), protocol.Digest(raw), runtime.Root, runtime.Credentials, runtime.Certificates, runtime.SS, selected, runtime.ObserveInterval, d)
 }
 
 func (b FRP) Inspect(ctx context.Context, v protocol.Resource) (Observation, error) {

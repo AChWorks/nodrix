@@ -107,3 +107,109 @@ func TestResolveLocalReleaseMetadata(t *testing.T) {
 		})
 	}
 }
+
+func TestDiscoverReleaseInventoryAndResolveSelectedArtifact(t *testing.T) {
+	ctx := context.Background()
+	payload := []byte("a new version outside any reference matrix")
+	id := versionBytes(payload)
+	var discoveryCalls, exactCalls, assetCalls atomic.Int32
+	var server *httptest.Server
+	metadata := func(tag string, prerelease bool) string {
+		// Report the whole document inventory, even assets that need
+		// independent integrity evidence or selection disambiguation.
+		return fmt.Sprintf(`{"id":456,"tag_name":%q,"draft":false,"prerelease":%t,"assets":[{"id":789,"name":"native-%s-linux-amd64","state":"uploaded","size":%d,"digest":"sha256:%s","browser_download_url":%q},{"id":790,"name":"other-architecture.tar.gz","state":"uploaded","size":99},{"id":791,"name":"pending","state":"new","size":%d,"digest":"sha256:%s"}]}`,
+			tag, prerelease, tag, id.Bytes, id.SHA256, server.URL+"/asset?credential=secret-fixture", id.Bytes, id.SHA256)
+	}
+	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/latest":
+			discoveryCalls.Add(1)
+			fmt.Fprint(w, metadata("arbitrary-future-release", false))
+		case "/tag":
+			exactCalls.Add(1)
+			fmt.Fprint(w, metadata("arbitrary-future-release", false))
+		case "/asset":
+			assetCalls.Add(1)
+			w.Write(payload)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	got, err := DiscoverGitHubRelease(ctx, ArtifactSource{OfficialSource, server.URL + "/latest?token=secret-fixture"}, server.Client())
+	if err != nil || got.Version != "arbitrary-future-release" || got.Channel != "stable" || got.ReleaseID != 456 ||
+		got.Metadata.State != "discovered_metadata" || got.Metadata.Origin != server.URL || len(got.Assets) != 3 {
+		t.Fatal(got, err)
+	}
+	a := got.Assets[0]
+	if a.ID != 789 || a.Identity == nil || *a.Identity != id || a.Bytes != id.Bytes ||
+		got.Assets[1].Identity != nil || got.Assets[1].Bytes != 99 || got.Assets[2].Identity != nil {
+		t.Fatal(got.Assets)
+	}
+	raw, err := json.Marshal(got)
+	if err != nil || strings.Contains(string(raw), "secret-fixture") || strings.Contains(string(raw), "browser_download_url") {
+		t.Fatal("locator leaked", string(raw), err)
+	}
+	if discoveryCalls.Load() != 1 || exactCalls.Load() != 0 || assetCalls.Load() != 0 {
+		t.Fatal("discovery made unintended requests")
+	}
+	// The existing exact acquisition transaction consumes the dynamic
+	// selection with its expected identity. Never execute the asset.
+	store, err := CreateVersionStore(ctx, filepath.Join(t.TempDir(), "store"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := ReleaseInstallPlan{
+		Request: ReleaseRequest{"native-fixture", got.Version, "linux", "amd64", a.Name},
+		Channel: got.Channel, ExpectedIdentity: *a.Identity,
+		MetadataSources: []ArtifactSource{{OfficialSource, server.URL + "/tag"}},
+		Sources:         []ReleaseAssetSource{{ArtifactSource: ArtifactSource{Kind: OfficialSource}, Advertised: true}},
+	}
+	installed, err := store.ResolveAndInstallRelease(ctx, p, server.Client())
+	if err != nil || installed.Acquisition == nil || !installed.Acquisition.Installed.Durable ||
+		installed.Acquisition.Installed.Identity != id || discoveryCalls.Load() != 1 || exactCalls.Load() != 1 || assetCalls.Load() != 1 {
+		t.Fatal(installed, err)
+	}
+	// A later conflicting immutable identity does not silently substitute.
+	p.ExpectedIdentity = versionBytes([]byte("different artifact"))
+	if _, err = store.ResolveAndInstallRelease(ctx, p, server.Client()); err == nil || assetCalls.Load() != 1 {
+		t.Fatal("conflicting selection downloaded", err)
+	}
+}
+
+func TestDiscoverReleaseDocuments(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	for _, tc := range []struct{ name, doc, channel string }{
+		{"stable", `{"tag_name":"v999.4","draft":false,"prerelease":false,"assets":[]}`, "stable"},
+		{"preview", `{"tag_name":"new","draft":false,"prerelease":true,"assets":[]}`, "preview"},
+		{"draft", `{"tag_name":"draft","draft":true,"assets":[]}`, "draft"},
+		{"unknown", `{"tag_name":"non-semver-release","assets":[{"name":"same"},{"name":"same"}]}`, "unknown"},
+		{"invalid", `{"assets":[]}`, ""},
+		{"null", `null`, ""},
+		{"extra", `{"tag_name":"tag"}{}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(dir, tc.name)
+			file(t, path, []byte(tc.doc))
+			got, err := DiscoverGitHubRelease(ctx, ArtifactSource{LocalSource, path}, nil)
+			if tc.channel == "" {
+				if err == nil || got.Version != "" || got.Metadata.State != "failed" {
+					t.Fatal(got, err)
+				}
+				return
+			}
+			if err != nil || got.Version == "" || got.Channel != tc.channel || got.Metadata.State != "discovered_metadata" || got.Assets == nil {
+				t.Fatal(got, err)
+			}
+			if tc.name == "unknown" && (len(got.Assets) != 2 || got.Assets[0].Name != got.Assets[1].Name) {
+				t.Fatal("ambiguous inventory hidden", got)
+			}
+		})
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := DiscoverGitHubRelease(cancelled, ArtifactSource{OfficialSource, "https://example.invalid"}, nil); err == nil {
+		t.Fatal("cancellation ignored")
+	}
+}

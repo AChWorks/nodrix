@@ -53,6 +53,37 @@ func TestSTLProviderCapabilitySelection(t *testing.T) {
 	}
 }
 
+func TestSTLProviderPublicProjection(t *testing.T) {
+	raw := strings.Replace(providerCapabilitiesFixture, `"backend":"gre"`, `"backend":"gre","role_semantics":"symmetric","local_activation":true,"local_mtu_edit":false,"local_tx_queue_edit":true,"local_prerequisites":"not_checked","private_key":"DO_NOT_RETAIN"`, 1)
+	raw = strings.Replace(raw, `"replacement_expected_phase":true`, `"replacement_expected_phase":true,"throughput_discovery_command":"stl link throughput-capabilities --json"`, 1)
+	c, err := decodeSTLProviderCapabilities([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, ok := c.mode("gre", "native")
+	if !ok || m.RoleSemantics != "symmetric" || m.LocalPrerequisites != "not_checked" ||
+		!providerAdvertises(m.LocalActivation) || m.LocalMTUEdit == nil || *m.LocalMTUEdit || !providerAdvertises(m.LocalTXQueueEdit) ||
+		c.Modes[1].LocalMTUEdit != nil || c.ThroughputDiscoveryCommand == "" {
+		t.Fatalf("native public metadata lost: %+v", m)
+	}
+	b, err := json.Marshal(c)
+	if err != nil || strings.Contains(string(b), "DO_NOT_RETAIN") {
+		t.Fatal("nonprojected data retained", err)
+	}
+	roundTrip, err := decodeSTLProviderCapabilities(b)
+	if err != nil || !reflect.DeepEqual(c, roundTrip) {
+		t.Fatal("provider projection round trip changed", err)
+	}
+	clone := c.Clone()
+	clone.ConditionalOperations[0] = "other"
+	clone.Modes[0].EnsureSchemas[0] = 42
+	*clone.Modes[0].LocalMTUEdit = true
+	*clone.ReplacementExpectedPhase = false
+	if c.ConditionalOperations[0] != "ensure" || c.Modes[0].EnsureSchemas[0] != 1 || *c.Modes[0].LocalMTUEdit || !*c.ReplacementExpectedPhase {
+		t.Fatal("provider snapshot aliases original")
+	}
+}
+
 func TestSTLSavedIntentProjection(t *testing.T) {
 	raw := `{"schema_version":1,"link_id":"` + providerFixtureID + `","saved_state":"committed","retained_identity":true,"known_dependent_links":["` + providerSiblingID + `"],"pending_operations":[],"removal_receipts":[],"recovery_receipts":[],"link":{"id":"` + providerFixtureID + `","backend":"wireguard","encapsulation":"udp","local_address":"10.0.0.1/30","peer_address":"10.0.0.2/30","local_underlay":"192.0.2.1","peer_underlay":"192.0.2.2","desired_lifecycle":"active","provider_identity":{"incarnation":"` + providerIncarnation + `","revision":"` + providerRevision + `"},"wireguard":{"local_public_key":"local-public","peer_public_key":"peer-public","listen_port":1234,"peer_port":1235,"local_routed_prefixes":["10.1.0.1/32"],"peer_routed_prefixes":["10.1.0.2/32"],"expected_allowed_ips":["10.0.0.2/32","10.1.0.2/32"],"private_key":"DO_NOT_RETAIN"},"unknown":"DO_NOT_RETAIN"}}`
 	i, err := decodeSTLSavedIntent([]byte(raw), providerFixtureID)

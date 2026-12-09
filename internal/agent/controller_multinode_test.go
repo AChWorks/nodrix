@@ -145,6 +145,12 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 		}
 		return n
 	}
+	t.Run("prepared_creation_batch", func(t *testing.T) {
+		testPreparedBatchMTLS(t, ctx, s, newNode("prepared-batch-a", "192.0.2.97", 151, true), newNode("prepared-batch-b", "192.0.2.98", 152, true))
+	})
+	t.Run("reviewed_creation_plan", func(t *testing.T) {
+		testCreationPlanMTLS(t, ctx, s, newNode("reviewed-plan-a", "192.0.2.197", 153, true), newNode("reviewed-plan-b", "192.0.2.198", 154, true))
+	})
 	a := newNode("fault-node-a", "192.0.2.11", 4, true)
 	b := newNode("fault-node-b", "192.0.2.12", 5, true)
 	enqueue := func(c protocol.Command) {
@@ -392,6 +398,11 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 		}
 		t.Log("populated pre-telemetry schema upgrade preserves enrollment and management receipts")
 	})
+	// The owner runtime now publishes authenticated Native evidence. Run it
+	// after the pre-telemetry migration fixture, which requires empty history.
+	t.Run("owner_creation_runtime", func(t *testing.T) {
+		testOwnerCreationRuntimeMTLS(t, ctx, s, newNode("owner-runtime-a", "192.0.2.199", 155, true), newNode("owner-runtime-b", "192.0.2.200", 156, true))
+	})
 	t.Run("telemetry_history", func(t *testing.T) {
 		testTelemetryHistory(t, ctx, s, a, b)
 	})
@@ -422,6 +433,9 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 	t.Run("wireguard_resource_negotiation", func(t *testing.T) {
 		testSTLWireGuardNegotiation(t, ctx, s, newNode("wg-node", "192.0.2.87", 31, true))
 	})
+	t.Run("backhaul_transport_negotiation", func(t *testing.T) {
+		testBackhaulTransportNegotiation(t, ctx, s, newNode("backhaul-mode-node", "192.0.2.91", 145, true))
+	})
 	t.Run("frp_resource_negotiation", func(t *testing.T) {
 		testFRPNegotiation(t, ctx, s, newNode("frp-node", "192.0.2.86", 30, true), serverCert, caDER)
 	})
@@ -430,6 +444,24 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 	})
 	t.Run("native_engine_migration_negotiation", func(t *testing.T) {
 		testNativeEngineMigrationMTLS(t, ctx, s, newNode("engine-migration-node", "192.0.2.88", 32, true), serverCert, caDER)
+	})
+	t.Run("certificate_application", func(t *testing.T) {
+		testCertificateApplicationMTLS(t, ctx, s, newNode("certificate-node", "192.0.2.92", 146, true))
+	})
+
+	t.Run("stl_plain_negotiation", func(t *testing.T) {
+		testSTLPlainNegotiation(t, ctx, s, newNode("stl-plain-node", "192.0.2.93", 147, true))
+	})
+
+	t.Run("stl_tuning_negotiation", func(t *testing.T) {
+		testSTLTuningNegotiation(t, ctx, s, newNode("stl-tuning-node", "192.0.2.94", 148, true))
+	})
+
+	t.Run("stl_protected_negotiation", func(t *testing.T) {
+		testSTLTuningNegotiation(t, ctx, s, newNode("stl-protected-node", "192.0.2.95", 149, true), "ipsec")
+	})
+	t.Run("stl_carrier_negotiation", func(t *testing.T) {
+		testSTLTuningNegotiation(t, ctx, s, newNode("stl-carrier-node", "192.0.2.96", 150, true), "carrier")
 	})
 	t.Run("native_route_transition", func(t *testing.T) {
 		testRoutePlanMTLS(t, ctx, s, newNode("route-plan-a", "192.0.2.55", 24, true), newNode("route-plan-b", "192.0.2.56", 25, true))

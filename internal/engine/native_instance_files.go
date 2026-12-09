@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"syscall"
 
@@ -90,7 +91,10 @@ func (i nativeInstanceIdentity) matches(m nativeInstanceMarker) bool {
 type nativeFileLayout struct {
 	Config    string
 	Materials []string
-	Group     *uint32
+	// Mutable is a narrow file allowlist chosen by the typed adapter.
+	// These files are root-owned and group-writable, never config/key material.
+	Mutable []string
+	Group   *uint32
 }
 
 func validNativeFileName(name string) bool {
@@ -107,11 +111,18 @@ func (l nativeFileLayout) manifest(m nativeInstanceMarker) (map[string]string, e
 		}
 		out[name] = m.Materials[name]
 	}
+	seen := map[string]bool{}
+	for _, name := range l.Mutable {
+		if _, immutable := out[name]; immutable || seen[name] || !validNativeFileName(name) || name == "owner.json" || l.Group == nil {
+			return nil, ErrForeign
+		}
+		seen[name] = true
+	}
 	return out, nil
 }
 func (l nativeFileLayout) names() []string {
 	// Stable legacy deletion order: config, optional material files, marker.
-	extra := append([]string(nil), l.Materials...)
+	extra := append(append([]string(nil), l.Materials...), l.Mutable...)
 	sort.Strings(extra)
 	return append(append([]string{l.Config}, extra...), "owner.json")
 }
@@ -151,13 +162,16 @@ func checkNativeFiles(dir string, r nativeRemoval, uid uint32, layout nativeFile
 	if err != nil {
 		return err
 	}
-	if complete && len(entries) != len(manifest)+1 {
-		return ErrForeign
-	}
+	// The mutable usage file is not configuration ownership. A local
+	// administrator may have removed it; the exact immutable snapshot
+	// can still be inspected and retired. A foreign replacement is not
+	// accepted. Explicit start can recreate a missing owned usage file.
+	immutableCount := 0
 	for _, entry := range entries {
 		name := entry.Name()
 		path := filepath.Join(dir, name)
 		if name == "owner.json" {
+			immutableCount++
 			actual, err := regularOwnedBy(path, true, uid)
 			if err != nil {
 				return err
@@ -172,9 +186,16 @@ func checkNativeFiles(dir string, r nativeRemoval, uid uint32, layout nativeFile
 			continue
 		}
 		digest, ok := manifest[name]
+		if !ok && slices.Contains(layout.Mutable, name) {
+			if err := checkNativeMutableFile(path, uid, layout.Group); err != nil {
+				return err
+			}
+			continue
+		}
 		if !ok {
 			return fmt.Errorf("%w: unexpected file in native instance", ErrForeign)
 		}
+		immutableCount++
 		actual, err := readNativeOwnedFile(path, false, uid, layout.Group)
 		if err != nil {
 			return err
@@ -182,6 +203,9 @@ func checkNativeFiles(dir string, r nativeRemoval, uid uint32, layout nativeFile
 		if protocol.Digest(actual) != digest {
 			return ErrForeign
 		}
+	}
+	if complete && immutableCount != len(manifest)+1 {
+		return ErrForeign
 	}
 	return nil
 }
@@ -246,13 +270,18 @@ func syncDir(path string) error {
 // Publish complete, fsynced configuration and any credential snapshots at
 // once. No-replace and nonrecursive cleanup protect unrelated instances.
 // The caller supplies the exact typed file set and private owner marker.
-func publishNativeInstance(dir string, ownerUID, ownerGID, engineGID int, files map[string][]byte) error {
+func publishNativeInstance(dir string, ownerUID, ownerGID, engineGID int, files map[string][]byte, mutable ...string) error {
 	root := filepath.Dir(dir)
 	if err := ownedDirBy(root, uint32(ownerUID)); err != nil {
 		return err
 	}
 	if _, ok := files["owner.json"]; !ok {
 		return errors.New("missing native instance owner marker")
+	}
+	for _, name := range mutable {
+		if _, ok := files[name]; !ok || name == "owner.json" {
+			return errors.New("invalid native mutable file selection")
+		}
 	}
 	names := make([]string, 0, len(files))
 	for name := range files {
@@ -282,6 +311,8 @@ func publishNativeInstance(dir string, ownerUID, ownerGID, engineGID int, files 
 		mode, gid := os.FileMode(0640), engineGID
 		if name == "owner.json" {
 			mode, gid = 0600, ownerGID
+		} else if slices.Contains(mutable, name) {
+			mode = 0660
 		}
 		if err = writeNativeFile(filepath.Join(staged, name), files[name], mode, ownerUID, gid); err != nil {
 			return err
@@ -294,4 +325,23 @@ func publishNativeInstance(dir string, ownerUID, ownerGID, engineGID int, files 
 		return err
 	}
 	return syncDir(root)
+}
+
+// Verify metadata only: a legitimate native writer can truncate/rewrite
+// counters while observed. No reading or digest of mutable bytes is part
+// of configuration ownership. The immutable directory anchors the name.
+func checkNativeMutableFile(path string, uid uint32, group *uint32) error {
+	st, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	return checkNativeMutableStat(st, uid, group)
+}
+
+func checkNativeMutableStat(st os.FileInfo, uid uint32, group *uint32) error {
+	info := st.Sys().(*syscall.Stat_t)
+	if group == nil || !st.Mode().IsRegular() || info.Uid != uid || info.Gid != *group || st.Mode().Perm() != 0660 || info.Nlink != 1 {
+		return fmt.Errorf("%w: untrusted native mutable file", ErrForeign)
+	}
+	return nil
 }

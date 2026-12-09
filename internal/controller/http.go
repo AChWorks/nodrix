@@ -96,8 +96,19 @@ func (s *Store) sendHistoryPage(w http.ResponseWriter, r *http.Request, page any
 }
 
 func (s *Store) Local(requestTimeout time.Duration, alerts ...AlertLocalOperations) http.Handler {
+	return s.LocalWithOwnerCreation(requestTimeout, nil, alerts...)
+}
+
+// The runtime supplies the same current Unix owner predicate to the
+// listener, creation application and durable-stage driver.
+func (s *Store) LocalWithOwnerCreation(requestTimeout time.Duration, owner func(uint32) bool, alerts ...AlertLocalOperations) http.Handler {
 	m := http.NewServeMux()
 	s.registerOperationalReads(m, requestTimeout)
+	if owner != nil {
+		s.registerCreationOwnerOperations(m, requestTimeout, owner)
+		s.registerConnectionOperations(m, requestTimeout, owner)
+		s.registerHandoffOwner(m, requestTimeout, owner)
+	}
 	s.registerAccessManagement(m, requestTimeout)
 	s.registerAlertOperations(m, requestTimeout, alerts)
 	m.HandleFunc("POST /v1/agent-updates", func(w http.ResponseWriter, r *http.Request) {
@@ -463,9 +474,10 @@ func (s *Store) Remote(requestTimeout time.Duration) http.Handler {
 	})
 	m.HandleFunc("GET /v1/session", func(w http.ResponseWriter, r *http.Request) {
 		if n, ok := auth(w, r); ok {
-			localapi.JSON(w, 200, protocol.JoinResult{Version: protocol.Version, Node: n, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true, NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true, TypedRouteAttachment: true, ResourceFeatures: protocol.ResourceFeatures(), AgentRuntime: true, AgentUpdate: true, AgentUpdateResolution: true})
+			localapi.JSON(w, 200, protocol.JoinResult{Version: protocol.Version, Node: n, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true, NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true, TypedRouteAttachment: true, ResourceFeatures: protocol.ResourceFeatures(), AgentRuntime: true, AgentUpdate: true, AgentUpdateResolution: true, ProtectedHandoff: true})
 		}
 	})
+	s.registerHandoffRemote(m, requestTimeout, auth)
 	m.HandleFunc("POST /v1/agent-updates/exchange", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
 		defer cancel()

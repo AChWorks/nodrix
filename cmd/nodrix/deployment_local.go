@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/artifact"
+	"github.com/AChWorks/nodrix/internal/certificates"
 	"github.com/AChWorks/nodrix/internal/deployment"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 )
@@ -20,19 +21,20 @@ import (
 // protected config and OS service identities. It does not accept
 // Controller/Agent network requests or arbitrary native commands.
 type localLifecyclePlan struct {
-	Store          string                         `json:"store"`
-	Unit           *deployment.NativeUnitPlan     `json:"unit,omitempty"`
-	UnitSource     string                         `json:"unit_source,omitempty"`
-	AdoptUnit      bool                           `json:"adopt_unit,omitempty"`
-	Binding        *deployment.SystemdBinding     `json:"binding,omitempty"`
-	Artifact       artifact.Identity              `json:"artifact,omitzero"`
-	Source         string                         `json:"source,omitempty"`
-	Release        *deployment.ReleaseExecutable  `json:"release,omitempty"`
-	Sources        []deployment.ArtifactSource    `json:"sources,omitempty"`
-	ReleaseRequest *deployment.ReleaseRequest     `json:"release_request,omitempty"`
-	Metadata       *deployment.ArtifactSource     `json:"metadata,omitempty"`
-	ReleaseInstall *deployment.ReleaseInstallPlan `json:"release_install,omitempty"`
-	Activation     *localDeploymentPlan           `json:"activation,omitempty"`
+	Store          string                              `json:"store"`
+	Unit           *deployment.NativeUnitPlan          `json:"unit,omitempty"`
+	UnitSource     string                              `json:"unit_source,omitempty"`
+	AdoptUnit      bool                                `json:"adopt_unit,omitempty"`
+	Binding        *deployment.SystemdBinding          `json:"binding,omitempty"`
+	Artifact       artifact.Identity                   `json:"artifact,omitzero"`
+	Source         string                              `json:"source,omitempty"`
+	Release        *deployment.ReleaseExecutable       `json:"release,omitempty"`
+	Sources        []deployment.ArtifactSource         `json:"sources,omitempty"`
+	ReleaseRequest *deployment.ReleaseRequest          `json:"release_request,omitempty"`
+	Metadata       *deployment.ArtifactSource          `json:"metadata,omitempty"`
+	ReleaseInstall *deployment.ReleaseInstallPlan      `json:"release_install,omitempty"`
+	ArchiveMembers []deployment.ArchiveMemberSelection `json:"archive_members,omitempty"`
+	Activation     *localDeploymentPlan                `json:"activation,omitempty"`
 	// Explicitly retain the prepared installation's target executable as
 	// its worker, using the existing immutable worker plan. No scheduling.
 	RetainWorkerPlan bool `json:"retain_worker_plan,omitempty"`
@@ -65,6 +67,26 @@ func runLocalLifecycle(ctx context.Context, args []string, out io.Writer) error 
 		return lifecycleArgument("select one protected local lifecycle plan and action")
 	}
 	switch *action {
+	case "certificate-provision", "certificate-inspect", "certificate-list":
+		var selection localCertificatePlan
+		if err := readSelectedConfig(*plan, &selection); err != nil {
+			return err
+		}
+		if *action == "certificate-list" {
+			if selection.Generation != "" || selection.Method != "" || selection.Certificate != "" || selection.Key != "" || selection.Validity != 0 || len(selection.Names) != 0 {
+				return lifecycleArgument("certificate listing selects only the local store")
+			}
+			entries, err := certificates.Inventory(ctx, selection.Store, uint32(os.Geteuid()))
+			if err != nil {
+				return diagnostic.Wrap("certificates.inventory", err)
+			}
+			return emitRecovery(out, entries)
+		}
+		result, err := runLocalCertificate(ctx, *action, selection)
+		if result.Generation == "" {
+			return err
+		}
+		return errors.Join(err, emitRecovery(out, result))
 	case "controller-trust-prepare":
 		var selection localControllerTrustPlan
 		if err := readSelectedConfig(*plan, &selection); err != nil {
@@ -85,6 +107,34 @@ func runLocalLifecycle(ctx context.Context, args []string, out io.Writer) error 
 			return errors.Join(err, emitRecovery(out, result))
 		}
 		result, err := applyNativePackage(ctx, selection, os.Stdin, os.Stderr)
+		return errors.Join(err, emitRecovery(out, result))
+	case "stl-release-prepare":
+		var selection localSTLReleasePlan
+		if err := readSelectedConfig(*plan, &selection); err != nil {
+			return err
+		}
+		result, err := prepareSTLRelease(ctx, selection, os.Stderr)
+		return errors.Join(err, emitRecovery(out, result))
+	case "stl-native-operation":
+		var selection localSTLNativePlan
+		if err := readSelectedConfig(*plan, &selection); err != nil {
+			return err
+		}
+		result, err := applyLocalSTLNative(ctx, selection, os.Stderr)
+		return errors.Join(err, emitRecovery(out, result))
+	case "native-engine-install-prepare":
+		var selection localEngineInstallPlan
+		if err := readSelectedConfig(*plan, &selection); err != nil {
+			return err
+		}
+		result, err := prepareLocalEngineInstall(ctx, selection)
+		return errors.Join(err, emitRecovery(out, result))
+	case "native-engine-prepare":
+		var selection localEngineConfigurationPlan
+		if err := readSelectedConfig(*plan, &selection); err != nil {
+			return err
+		}
+		result, err := prepareLocalEngineConfiguration(ctx, selection)
 		return errors.Join(err, emitRecovery(out, result))
 	case "configuration-prepare":
 		var selection localConfigurationPlan
@@ -157,15 +207,17 @@ func runLocalLifecyclePlan(ctx context.Context, p localLifecyclePlan, action str
 		}
 		return emitRecovery(out, registration)
 	}
-	if !filepath.IsAbs(p.Store) {
-		return lifecycleArgument("select an absolute version store path")
-	}
-	if action == "store-init" {
-		_, created, err := openOrCreateLocalStore(ctx, p.Store)
-		if err != nil {
-			return err
+	if action != "release-discover" {
+		if !filepath.IsAbs(p.Store) {
+			return lifecycleArgument("select an absolute version store path")
 		}
-		return emitRecovery(out, map[string]any{"store": p.Store, "created": created})
+		if action == "store-init" {
+			_, created, err := openOrCreateLocalStore(ctx, p.Store)
+			if err != nil {
+				return err
+			}
+			return emitRecovery(out, map[string]any{"store": p.Store, "created": created})
+		}
 	}
 	emit := func(v any, err error) error { return errors.Join(err, emitRecovery(out, v)) }
 	if p.SourceTimeout < 0 {
@@ -174,6 +226,13 @@ func runLocalLifecyclePlan(ctx context.Context, p localLifecyclePlan, action str
 	var client *http.Client
 	if p.SourceTimeout > 0 {
 		client = &http.Client{Timeout: time.Duration(p.SourceTimeout)}
+	}
+	if action == "release-discover" {
+		if p.Metadata == nil {
+			return lifecycleArgument("select accepted release metadata source")
+		}
+		result, err := deployment.DiscoverGitHubRelease(ctx, *p.Metadata, client)
+		return emit(result, err)
 	}
 
 	switch action {
@@ -200,6 +259,9 @@ func runLocalLifecyclePlan(ctx context.Context, p localLifecyclePlan, action str
 		}
 		resolved, e := deployment.ResolveGitHubRelease(ctx, *p.ReleaseRequest, *p.Metadata, client)
 		return emit(resolved, e)
+	case "release-archive-acquire":
+		result, e := store.AcquireReleaseArchive(ctx, deployment.ReleaseArchivePlan{Release: p.Release, Sources: p.Sources, ReleaseInstall: p.ReleaseInstall, Members: p.ArchiveMembers}, client)
+		return emit(result, e)
 	case "release-install":
 		if p.ReleaseInstall == nil {
 			return lifecycleArgument("select exact release installation plan")

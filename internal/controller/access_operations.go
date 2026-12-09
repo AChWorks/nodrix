@@ -696,6 +696,7 @@ func (s *Store) accessOperations(source AccessCatalogSource) (accessRegistry, er
 			return slices.Contains([]string{"version", "epoch", "fence", "actor"}, k)
 		})
 	}
+	add(s.registerAccessCreation(reg))
 	add(s.registerAccessRecovery(reg, source))
 	return reg, errors.Join(errs...)
 }

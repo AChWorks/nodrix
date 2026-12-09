@@ -44,23 +44,28 @@ const (
 )
 
 type Link struct {
-	UnderlayLocal string         `json:"underlay_local"`
-	UnderlayPeer  string         `json:"underlay_peer"`
-	Local         string         `json:"local"`
-	Peer          string         `json:"peer"`
-	Backend       string         `json:"backend"`
-	Key           *uint32        `json:"key,omitempty"`
-	UDPPort       uint16         `json:"udp_port,omitempty"`
-	WireGuard     *WireGuardLink `json:"wireguard,omitempty"`
+	UnderlayLocal string          `json:"underlay_local"`
+	UnderlayPeer  string          `json:"underlay_peer"`
+	Local         string          `json:"local"`
+	Peer          string          `json:"peer"`
+	Backend       string          `json:"backend"`
+	Key           *uint32         `json:"key,omitempty"`
+	UDPPort       uint16          `json:"udp_port,omitempty"`
+	WireGuard     *WireGuardLink  `json:"wireguard,omitempty"`
+	IPsec         *STLIPsecLink   `json:"ipsec,omitempty"`
+	Carrier       *STLCarrierLink `json:"carrier,omitempty"`
+	Native        *STLPlainConfig `json:"native,omitempty"`
 }
 type Backhaul struct {
-	Role       string `json:"role"`
-	Transport  string `json:"transport"`
-	Tunnel     string `json:"tunnel"`
-	Entry      string `json:"entry,omitempty"`
-	Backend    string `json:"backend,omitempty"`
-	Credential string `json:"credential"`
-	UDP        bool   `json:"udp,omitempty"`
+	Role       string                `json:"role"`
+	Transport  string                `json:"transport"`
+	Tunnel     string                `json:"tunnel"`
+	Entry      string                `json:"entry,omitempty"`
+	Backend    string                `json:"backend,omitempty"`
+	Credential string                `json:"credential"`
+	UDP        bool                  `json:"udp,omitempty"`
+	TLS        *BackhaulTLS          `json:"tls,omitempty"`
+	Native     *BackhaulNativeConfig `json:"native,omitempty"`
 }
 
 // LogicalAddress is a stable, separately managed IPv4 loopback host address.
@@ -160,12 +165,27 @@ func (r Resource) Validate() error {
 			return errors.New("STL link identity or payload invalid")
 		}
 		l := r.Link
-		if l.Backend != STLModeWireGuard && !slices.Contains(NativeSTLBackends(), l.Backend) {
+		if l.IsCarrier() {
+			return l.validateCarrier()
+		}
+		if l.Carrier != nil {
+			return errors.New("carrier configuration belongs to its native carrier mode")
+		}
+		if l.IsIPsec() {
+			return l.validateIPsec()
+		}
+		if l.IPsec != nil {
+			return errors.New("IPsec public identity belongs to IPsec")
+		}
+		if l.Backend != STLModeWireGuard && !slices.Contains(STLPlainModes(), l.Backend) {
 			return errors.New("native STL adapter does not implement this backend")
 		}
 		if l.Backend == STLModeWireGuard {
-			if l.WireGuard == nil || l.Key != nil {
+			if l.WireGuard == nil || l.Key != nil || l.Native != nil && l.Native.GRE != nil || l.UDPPort != 0 {
 				return errors.New("native WireGuard requires its public peer configuration, not GRE options")
+			}
+			if err := l.validateNativeTuning(); err != nil {
+				return err
 			}
 			if err := l.WireGuard.Validate(); err != nil {
 				return err
@@ -173,11 +193,10 @@ func (r Resource) Validate() error {
 		} else if l.WireGuard != nil {
 			return errors.New("WireGuard configuration belongs to native WireGuard")
 		}
-		if l.Backend == "ipip" && l.Key != nil {
-			return errors.New("GRE key not applicable to IPIP")
-		}
-		if (l.Backend == STLModeGREFou) != (l.UDPPort != 0) {
-			return errors.New("GRE/FOU requires a nonzero UDP port; native GRE/IPIP do not use one")
+		if l.Backend != STLModeWireGuard {
+			if err := l.validatePlain(); err != nil {
+				return err
+			}
 		}
 		if err := ValidateSTLIPv4Endpoints(l.UnderlayLocal, l.UnderlayPeer, l.Local, l.Peer); err != nil {
 			return err
@@ -186,33 +205,7 @@ func (r Resource) Validate() error {
 		if r.Backhaul == nil || r.Link != nil || r.Route != nil || r.Address != nil {
 			return errors.New("Backhaul payload required")
 		}
-		b := r.Backhaul
-		if b.Transport != BackhaulTCP {
-			return errors.New("initial Backhaul adapter has qualified TCP configuration only")
-		}
-		if !ValidID(b.Credential) {
-			return errors.New("invalid local credential reference")
-		}
-		switch b.Role {
-		case BackhaulServer:
-			tunnel, err := ParseBindEndpoint(b.Tunnel)
-			entry, entryErr := ParseBindEndpoint(b.Entry)
-			if err != nil || entryErr != nil || !dialEndpoint(b.Backend) {
-				return errors.New("server requires numeric local binds and a valid backend host:port")
-			}
-			if BindEndpointsOverlap(tunnel, entry) {
-				return errors.New("Backhaul TCP control and entry binds overlap")
-			}
-		case BackhaulClient:
-			if !dialEndpoint(b.Tunnel) {
-				return errors.New("client tunnel requires a valid remote host:port")
-			}
-			if b.Entry != "" || b.Backend != "" || b.UDP {
-				return errors.New("server-only fields on client")
-			}
-		default:
-			return errors.New("invalid Backhaul role")
-		}
+		return r.Backhaul.Validate()
 	case "address":
 		if r.Address == nil || r.Link != nil || r.Backhaul != nil || r.Route != nil {
 			return errors.New("logical address payload required")
@@ -341,21 +334,24 @@ func dialEndpoint(v string) bool {
 }
 
 type Command struct {
-	WriterGeneration      string                      `json:"writer_generation,omitempty"`
-	Version               int                         `json:"version"`
-	ID                    string                      `json:"id"`
-	Node                  string                      `json:"node"`
-	Epoch                 string                      `json:"epoch"`
-	Fence                 int64                       `json:"fence"`
-	Actor                 string                      `json:"actor"`
-	Action                string                      `json:"action"`
-	Resource              Resource                    `json:"resource"`
-	PreviousProbeRevision string                      `json:"previous_probe_revision,omitempty"`
-	RepairRevision        string                      `json:"repair_revision,omitempty"`
-	Path                  *PathTask                   `json:"path_workload,omitempty"`
-	RouteTransition       *RouteTransition            `json:"route_transition,omitempty"`
-	EngineMigration       *EngineMigration            `json:"engine_migration,omitempty"`
-	InstanceLifecycle     *InstanceLifecycleSelection `json:"instance_lifecycle,omitempty"`
+	WriterGeneration       string                      `json:"writer_generation,omitempty"`
+	Version                int                         `json:"version"`
+	ID                     string                      `json:"id"`
+	Node                   string                      `json:"node"`
+	Epoch                  string                      `json:"epoch"`
+	Fence                  int64                       `json:"fence"`
+	Actor                  string                      `json:"actor"`
+	Action                 string                      `json:"action"`
+	Resource               Resource                    `json:"resource"`
+	PreviousProbeRevision  string                      `json:"previous_probe_revision,omitempty"`
+	RepairRevision         string                      `json:"repair_revision,omitempty"`
+	Path                   *PathTask                   `json:"path_workload,omitempty"`
+	RouteTransition        *RouteTransition            `json:"route_transition,omitempty"`
+	EngineMigration        *EngineMigration            `json:"engine_migration,omitempty"`
+	InstanceLifecycle      *InstanceLifecycleSelection `json:"instance_lifecycle,omitempty"`
+	CertificateApplication *CertificateApplication     `json:"certificate_application,omitempty"`
+	CertificateRecovery    *CertificateRecovery        `json:"certificate_recovery,omitempty"`
+	STLTuning              *STLTuning                  `json:"stl_tuning,omitempty"`
 }
 
 // Distinct wire actions prevent a direct-only Controller from stripping
@@ -372,7 +368,7 @@ func (c Command) Validate() error {
 		return errors.New("invalid operation envelope")
 	}
 	if c.IsPathWorkload() {
-		if c.Path == nil || c.Path.Validate() != nil || c.Action != c.Path.Action() || c.ID != c.Path.OperationID() || c.Node != c.Path.Endpoint().Node || c.Fence != 0 || c.Resource != (Resource{}) || c.PreviousProbeRevision != "" || c.RepairRevision != "" || c.RouteTransition != nil || c.EngineMigration != nil || c.InstanceLifecycle != nil {
+		if c.Path == nil || c.Path.Validate() != nil || c.Action != c.Path.Action() || c.ID != c.Path.OperationID() || c.Node != c.Path.Endpoint().Node || c.Fence != 0 || c.Resource != (Resource{}) || c.PreviousProbeRevision != "" || c.RepairRevision != "" || c.RouteTransition != nil || c.EngineMigration != nil || c.InstanceLifecycle != nil || c.CertificateApplication != nil || c.CertificateRecovery != nil || c.STLTuning != nil {
 			return errors.New("invalid exact coordinated measurement command")
 		}
 		for _, d := range c.Path.Endpoint().Dependencies {
@@ -386,9 +382,15 @@ func (c Command) Validate() error {
 		return errors.New("path workload requires its typed action")
 	}
 	switch c.Action {
-	case "ensure", "adopt", "inspect", "remove", "takeover", "release", "reconcile", "measure", "repair", "start", "stop", "restart", "detach", RoutePrepareAction, RouteSwitchAction, EngineMigrateAction:
+	case "ensure", "adopt", "inspect", "remove", "takeover", "release", "reconcile", "measure", "repair", "start", "stop", "restart", "detach", RoutePrepareAction, RouteSwitchAction, EngineMigrateAction, CertificateApplyAction, STLTuneAction:
 	default:
 		return errors.New("unknown typed operation")
+	}
+	if err := c.validateSTLTuning(); err != nil {
+		return err
+	}
+	if err := c.validateCertificateApplication(); err != nil {
+		return err
 	}
 	if err := c.validateInstanceLifecycle(); err != nil {
 		return err
@@ -459,29 +461,30 @@ func (c Command) Scope() string {
 func (c Command) Fingerprint() string { b, _ := json.Marshal(c); return Digest(b) }
 
 type Receipt struct {
-	Version                int                    `json:"version"`
-	ID                     string                 `json:"id"`
-	Node                   string                 `json:"node"`
-	Epoch                  string                 `json:"epoch"`
-	Fence                  int64                  `json:"fence"`
-	CurrentFence           int64                  `json:"current_fence"`
-	LocalAuthority         bool                   `json:"local_authority"`
-	Fingerprint            string                 `json:"fingerprint"`
-	Actor                  string                 `json:"actor"`
-	Resource               string                 `json:"resource"`
-	State                  string                 `json:"state"`
-	Detail                 string                 `json:"detail"`
-	Observed               string                 `json:"observed,omitempty"`
-	DesiredLifecycle       string                 `json:"desired_lifecycle,omitempty"`
-	NativeLifecycle        string                 `json:"native_lifecycle,omitempty"`
-	LifecycleRevision      string                 `json:"lifecycle_revision,omitempty"`
-	NativeInstanceIdentity string                 `json:"native_instance_identity,omitempty"`
-	NativeInstanceRevision string                 `json:"native_instance_revision,omitempty"`
-	ProbeRevision          string                 `json:"probe_revision,omitempty"`
-	ProbeResult            *ProbeAttempt          `json:"probe_result,omitempty"`
-	LinkDiagnosis          *LinkDiagnosisAttempt  `json:"link_diagnosis,omitempty"`
-	PathResult             *PathAttempt           `json:"path_result,omitempty"`
-	RouteTransition        *RouteTransitionResult `json:"route_transition,omitempty"`
+	Version                       int                    `json:"version"`
+	ID                            string                 `json:"id"`
+	Node                          string                 `json:"node"`
+	Epoch                         string                 `json:"epoch"`
+	Fence                         int64                  `json:"fence"`
+	CurrentFence                  int64                  `json:"current_fence"`
+	LocalAuthority                bool                   `json:"local_authority"`
+	Fingerprint                   string                 `json:"fingerprint"`
+	Actor                         string                 `json:"actor"`
+	Resource                      string                 `json:"resource"`
+	State                         string                 `json:"state"`
+	Detail                        string                 `json:"detail"`
+	Observed                      string                 `json:"observed,omitempty"`
+	DesiredLifecycle              string                 `json:"desired_lifecycle,omitempty"`
+	NativeLifecycle               string                 `json:"native_lifecycle,omitempty"`
+	LifecycleRevision             string                 `json:"lifecycle_revision,omitempty"`
+	NativeInstanceIdentity        string                 `json:"native_instance_identity,omitempty"`
+	NativeInstanceRevision        string                 `json:"native_instance_revision,omitempty"`
+	PreviousCertificateGeneration string                 `json:"previous_certificate_generation,omitempty"`
+	ProbeRevision                 string                 `json:"probe_revision,omitempty"`
+	ProbeResult                   *ProbeAttempt          `json:"probe_result,omitempty"`
+	LinkDiagnosis                 *LinkDiagnosisAttempt  `json:"link_diagnosis,omitempty"`
+	PathResult                    *PathAttempt           `json:"path_result,omitempty"`
+	RouteTransition               *RouteTransitionResult `json:"route_transition,omitempty"`
 }
 
 func NewReceipt(c Command, state, detail string) Receipt {
@@ -552,6 +555,9 @@ func (r Receipt) ValidateFor(c Command, source string) error {
 		return errors.New("receipt identity mismatch")
 	}
 	if e := c.ValidateSource(source); e != nil {
+		return e
+	}
+	if e := r.validateCertificateApplication(c); e != nil {
 		return e
 	}
 	if e := r.validateInstanceLifecycle(c); e != nil {
@@ -634,7 +640,7 @@ func (r Receipt) ValidateFor(c Command, source string) error {
 		if c.RouteTransition == nil || (c.RemovesResource() && r.Observed != "absent") || (!c.RemovesResource() && r.Observed != "present") {
 			return errors.New("verified transition requires exact local effect readback")
 		}
-	case "repair", EngineMigrateAction:
+	case "repair", EngineMigrateAction, CertificateApplyAction, STLTuneAction:
 		if r.Observed != "present" {
 			return errors.New("verified native effect requires exact present observation")
 		}
@@ -669,6 +675,7 @@ type Join struct {
 	Secret           string `json:"secret"`
 }
 type JoinResult struct {
+	ProtectedHandoff      bool     `json:"protected_handoff,omitempty"`
 	WriterGeneration      string   `json:"writer_generation,omitempty"`
 	Version               int      `json:"version"`
 	Node                  string   `json:"node"`
@@ -694,6 +701,7 @@ type JoinResult struct {
 // installed-version qualification, authorization or a compatibility promise.
 // An empty array is valid for a management-only node.
 type PollRequest struct {
+	ProtectedHandoff     bool                `json:"protected_handoff,omitempty"`
 	WriterGeneration     string              `json:"writer_generation,omitempty"`
 	Version              int                 `json:"version"`
 	Node                 string              `json:"node"`
@@ -757,18 +765,19 @@ type NodeInventory struct {
 }
 
 type PollResult struct {
-	WriterGeneration       string                  `json:"writer_generation,omitempty"`
-	Version                int                     `json:"version"`
-	Epoch                  string                  `json:"epoch"`
-	AgentUpdate            *AgentUpdateRequest     `json:"agent_update,omitempty"`
-	Commands               []Command               `json:"commands"`
-	CancelMeasurements     []string                `json:"cancel_measurements,omitempty"`
-	CancelRouteTransitions []string                `json:"cancel_route_transitions,omitempty"`
-	PathDispatch           map[string]PathDispatch `json:"path_dispatch,omitempty"`
-	ProbeCatalogSequence   int64                   `json:"probe_catalog_sequence,omitempty"`
-	ProbeCatalogDigest     string                  `json:"probe_catalog_digest,omitempty"`
-	TelemetryKinds         []string                `json:"telemetry_kinds,omitempty"`
-	TelemetryFeatures      []string                `json:"telemetry_features,omitempty"`
+	ProtectedHandoffPending bool                    `json:"protected_handoff_pending,omitempty"`
+	WriterGeneration        string                  `json:"writer_generation,omitempty"`
+	Version                 int                     `json:"version"`
+	Epoch                   string                  `json:"epoch"`
+	AgentUpdate             *AgentUpdateRequest     `json:"agent_update,omitempty"`
+	Commands                []Command               `json:"commands"`
+	CancelMeasurements      []string                `json:"cancel_measurements,omitempty"`
+	CancelRouteTransitions  []string                `json:"cancel_route_transitions,omitempty"`
+	PathDispatch            map[string]PathDispatch `json:"path_dispatch,omitempty"`
+	ProbeCatalogSequence    int64                   `json:"probe_catalog_sequence,omitempty"`
+	ProbeCatalogDigest      string                  `json:"probe_catalog_digest,omitempty"`
+	TelemetryKinds          []string                `json:"telemetry_kinds,omitempty"`
+	TelemetryFeatures       []string                `json:"telemetry_features,omitempty"`
 	// Optional advisory causal anchor from this authenticated Controller.
 	// It is neither a credential nor a prerequisite for telemetry.
 	SourceAnchor SourceAnchor `json:"source_anchor,omitempty"`

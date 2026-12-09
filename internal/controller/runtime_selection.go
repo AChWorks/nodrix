@@ -254,6 +254,10 @@ func readRuntimeSelection[T evidence.TelemetrySample](ctx context.Context, s *St
 	if err != nil {
 		return RuntimeSelection{}, err
 	}
+	return qualifyRuntimeSelection(ctx, e, selection, candidate)
+}
+
+func qualifyRuntimeSelection(ctx context.Context, e evidence.RuntimeExpectation, selection RetainedSelection, candidate *SourceObservationAssessment) (RuntimeSelection, error) {
 	out := RuntimeSelection{Expectation: e, RetainedSelection: selection, SelectedRecentLocalState: "unknown", SelectedRecentLocalReason: "retained_selection_unqualified"}
 	if candidate == nil {
 		return out, ctx.Err()

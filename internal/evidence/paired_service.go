@@ -165,13 +165,28 @@ func (i BackhaulServiceIntent) AssessPairedService(c *PairedServiceCapture) (Ser
 	if len(c.BackendLog) > 0 {
 		out.BackendReportSHA256 = protocol.Digest(c.BackendLog)
 	}
-	entry, err := protocol.ParseBindEndpoint(i.Server.Resource.Backhaul.Entry)
-	if err != nil {
-		return out, err
+	// This capture codec proves TCP receiver streams, not a datagram
+	// service. UDP support is qualified by its own native payload fixture.
+	profile, _ := protocol.BackhaulProfile(i.Server.Resource.Backhaul.Transport)
+	if !profile.EntryTCP {
+		out.Reason = "workload_transport_unqualified"
+		return out, nil
 	}
-	backend, bok := protocol.ParseNumericEndpoint(i.Server.Resource.Backhaul.Backend)
+	matched := false
+	for _, mapping := range i.Server.Resource.Backhaul.PortMappings() {
+		entry, end, err := mapping.Interval()
+		if err != nil {
+			return out, err
+		}
+		backend, bok := protocol.ParseNumericEndpoint(mapping.BackendAt(c.Entry.Port()))
+		if validSocketEndpoint(c.Entry) && c.Entry.Port() >= entry.Port() && c.Entry.Port() <= end &&
+			(entry.Addr().IsUnspecified() || entry.Addr() == c.Entry.Addr()) && bok && backend == c.Backend {
+			matched = true
+			break
+		}
+	}
 	if c.Scope != scope || c.Origin != i.Server.Node || c.BackendNode != i.Client.Node || !protocol.ValidID(c.AttemptID) || c.CapturedAt.IsZero() ||
-		!c.ExitKnown || !bindContains(entry, c.Entry) || !bok || backend != c.Backend {
+		!c.ExitKnown || !matched {
 		return out, nil
 	}
 	var report pairReport

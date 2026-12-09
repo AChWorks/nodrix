@@ -17,6 +17,99 @@ go build ./cmd/nodrix
 The default suite exercises typed envelopes and journal/fence/claims/uncertain-effect recovery, including a real abrupt test subprocess exit. Integration tests are explicitly opt-in, so their default skips are not acceptance evidence.
 
 - For `TestControllerAgentPostgresTLS`, set `NODRIX_TEST_PG_DSN` to an explicitly provisioned, **empty dedicated** `nodrix_stage_b_test` (or suffixed `nodrix_stage_b_test_*`) PostgreSQL database. Use a dedicated non-superuser role. The suite leaves evidence in the database. Run `go test -v -count=1 -run '^TestControllerAgentPostgresTLS$' ./internal/agent`. It generates ephemeral test-only TLS material internally. Its effect adapter is synthetic, not the native engine. The alternate-management subtest uses actual independent transparent TCP paths to the same mTLS Controller, interrupts committed enrollment and operation replies, verifies exact receipt replay, complete partition/local authority, stale central command rejection and revocation. No installed relay, host routing changes or deployed credentials are involved.
+  The `multi_node_fault_matrix/prepared_creation_batch` subtest qualifies
+  the internal multi-endpoint stage consumer on actual PostgreSQL,
+  authenticated mTLS Agents and separate SQLite journals: atomic admission
+  rollback (including schema/authority), concurrent exact replay, FIFO,
+  exact child snapshot, independent partial failure and recovery without
+  duplicate effects, direct Backhaul, staged and shared STL + Backhaul
+  composition, stale/superseded/returned dependency selection, existing
+  local authority and dependent-removal checks, and logical Service
+  endpoint identity. The same subtest qualifies durable workflow revisions
+  and atomic Job membership, Controller reopen during uncertain effects,
+  corrected attempts retaining successful children, historical exact
+  replay and missing-history refusal through grouped and ordinary admission.
+  The `multi_node_fault_matrix/reviewed_creation_plan` subtest additionally
+  qualifies single-confirmation retained remaining-stage intent and the
+  engine-neutral advance consumer: direct/shared/new connectivity, exact
+  restart and concurrent replay, current scope denial, stale dependencies,
+  uncertainty, explicit corrected attempts preserving verified effects,
+  and missing plan/stage/job history. The
+  `multi_node_fault_matrix/owner_creation_runtime` subtest exercises the
+  actual authenticated owner Unix socket, one review/confirmation, real
+  runtime worker advancement (no direct Advance call), direct/reused/new
+  connectivity, Controller reopen, concurrent consumers, current owner
+  denial, uncertain-effect reconciliation, stale dependency correction,
+  and independent plan progress. It also exercises the typed pair-draft
+  application through the same socket: direct, new and reused connectivity,
+  exact prepared dependencies, stable selected Node pair across correction,
+  independent Service binding, changed retained selection, and paginated
+  pair list. The correction and connection-evidence paths additionally
+  verify selected rejected-child correction, retained verified receipts,
+  unchanged remaining commands, exact corrected dependency identity,
+  authenticated synthetic Native evidence with source/receipt freshness,
+  stale selection readback and separate management/peer/payload states.
+  The same subtest qualifies unified catalog paging across workflow and
+  explicit groups (including colliding IDs, standalone and shared
+  members), exact edit replay/stale revision rejection, owner socket
+  scope, independent FRP stop/start/detach/adopt through the common
+  inspected lifecycle preview, explicit group rebind and Service
+  binding, metadata retirement without cascading effects and reopen.
+  The runtime subtest publishes telemetry after the pre-telemetry schema
+  upgrade fixture. Generic internal intent is not inferred to have
+  authenticated owner provenance. No delegated or installed transport is
+  certified by these fixtures.
+  For native workflow archive readback, restore the full fixture database
+  with native pg_dump/pg_restore to a distinct empty private
+  `nodrix_stage_b_test_creation_restore` database, set
+  `NODRIX_TEST_CREATION_RESTORE_DSN` to its Unix-socket DSN and run
+  `go test -race ./internal/controller -run '^TestNativeCreationWorkflowRestore$' -count=1 -v`
+  with the source fixture DSN still selected. This compares every retained
+  reviewed plan, selected pair, owner review provenance, stage and receipt,
+  including deliberate missing history, and operational storage attribution.
+  To qualify the product ZIP backup and restore path, start with a
+  separate empty `nodrix_stage_b_test` source and populate only the
+  creation fixtures through authenticated management:
+  `go test -race -count=1 -v ./internal/agent -run '^TestControllerAgentPostgresTLS$/^multi_node_fault_matrix$/^(prepared_creation_batch|reviewed_creation_plan|owner_creation_runtime)$'`.
+  Do not use the complete fault/volume matrix as a Compact source: its
+  direct-SQL incident-volume fixture deliberately lacks Native admission
+  head proofs. Full can preserve that database, while Compact correctly
+  refuses inconsistent head evidence. Provide two distinct empty
+  databases on the same private Unix-socket fixture,
+  named `nodrix_stage_b_test_creation_full` and
+  `nodrix_stage_b_test_creation_compact`. Set their DSNs in
+  `NODRIX_TEST_CREATION_FULL_RESTORE_DSN` and
+  `NODRIX_TEST_CREATION_COMPACT_RESTORE_DSN`, respectively, and run
+  `go test -race ./internal/controller -run '^TestNativeCreationProductBackupRestore$' -count=1 -v`
+  against the populated `nodrix_stage_b_test` source. This exercises the
+  actual archive creation, target preview and native restore, comparing
+  workflow history, exact logical group revisions (including retired and
+  shared associations), current lifecycle, Service bindings and telemetry
+  stream frontiers in both scopes; Full retains observations, Compact omits
+  them. No writer is
+  activated on the restored databases.
+  Adapters are synthetic; this is not a new installed transport/payload
+  qualification or complete operator UI. Select this
+  subtest for focused development; use the full integration test for
+  shared Controller admission regression.
+- For `TestNativeOwnerCreationProcess`, select a separate empty private
+  PostgreSQL database named `nodrix_stage_b_test_creation_process` via
+  its absolute Unix-socket DSN in `NODRIX_TEST_CREATION_PROCESS_DSN`,
+  and the exact built candidate executable with
+  `NODRIX_TEST_CREATION_PROCESS_BIN`. Run
+  `go test -race -v -count=1 -run '^TestNativeOwnerCreationProcess$' ./cmd/nodrix`.
+  The test launches the actual Controller binary with private loopback
+  mTLS and Unix owner socket, invokes the actual `nodrix ops` executable
+  for pair-preview/confirm/list/status, restarts the Controller between
+  endpoint effects and verifies automatic completion, retained receipts,
+  and exact selected pair and resource details. It also configures the
+  real delegated TLS listener, reviews and confirms a second pair via
+  HTTPS, rotates its credential before restart and verifies durable
+  continuation via actual mTLS agents/SQLite/PG without a connected
+  delegated caller. The same executable lists the unified catalog and
+  saves/reads an explicit existing-member
+  group without a native effect. Agents use actual synchronization and private SQLite journals with synthetic
+  address adapters (no host networking mutation or installed tunnel claim).
 - Run `go test -v -count=1 -run '^TestSourceClockStoreLifecycle$' ./internal/controller` with the same `NODRIX_TEST_PG_DSN` convention pointing to a **separate empty disposable database**. The test creates a legacy Controller identity, opens concurrent Stores, verifies the committed advisory seed is shared, then deliberately corrupts only the fixture seed to prove local proof and management fallback. It requires the native Linux clock-domain evidence and PostgreSQL core random UUID support for this optional qualification; no production database or shared schema mutation.
 - For `TestBackhaulReleaseLoopback`, set `NODRIX_TEST_BACKHAUL_BINARY` to an absolute path to a verified upstream artifact. Run `go test -v -count=1 -run '^TestBackhaulReleaseLoopback$' ./internal/engine`. The test uses unprivileged local processes, the production config renderer, installed `ss` for actual listener readback, and loopback-only synthetic TCP/UDP traffic. Its numeric and hostname subtests use the same verified executable.
 - For `TestBackhaulNativeSystemdLifecycle`, only on the explicitly authorized dedicated VM with the recorded scope marker, installed verified Backhaul, separate service account and packaged systemd template: run `NODRIX_TEST_NATIVE_SYSTEMD=1 go test -v -count=1 -run '^TestBackhaulNativeSystemdLifecycle$' ./internal/engine` as root **inside the guest**. It creates unique, temporary loopback-only fixture instances and cleans its owned artifacts. This is not a general-purpose installer or permission to run on another host.
@@ -306,6 +399,17 @@ mode upgrades existing installed lab services. Keep the printed private
 fixture locator on failure and reconcile actual units and PostgreSQL
 status before disposing of state.
 
+**Isolated WireGuard retirement qualification.**
+Reuse the dedicated-guest `stl-native-plain.sh` fixture with
+`NODRIX_TEST_STL_PLAIN_MODE=wireguard NODRIX_TEST_STL_WG_RETIRE=1`.
+It performs the existing native protected pairing, managed adoption,
+repair, stop/start, receiver smoke check and removal in private network
+and mount namespaces. After removal on each endpoint, reject the
+peer public identity, retire the exact original local credential and
+verify the native repeat returns `retired:false`. Success markers
+`STL_NATIVE_WG_RETIRE_REPLAY_PASS` and `STL_PLAIN_TWO_PEER_PASS wireguard`
+are not qualification of any installed shared State mutation.
+
 **Actual two-VM composed native artifacts and receiver proof.**
 `native-composed-nodes.py host` selects the exact two authorized Incus lab
 guests, existing private IPIP addresses/interface, a new fixture label, and
@@ -336,6 +440,64 @@ association, geographically independent hosts or capacity. On success, remove
 only the selected owned test resources/units and retain the private evidence.
 On failure reconcile the exact printed guest roots, native units and host log
 before retrying. Never run the guest-only phase outside the scoped lab.
+
+**Controller-managed in-place FRP migration on the same two-VM path.**
+Select `--managed-frp` with the same exact guest, path, manifest and new
+fixture label inputs, but only the candidate, both old/current FRP
+server/client artifacts and four fixture scripts (no Backhaul artifact).
+This mode starts a private PostgreSQL and installed Controller on B,
+enrolls two isolated installed Agents using distinct fixture mTLS identities,
+and admits independent stable and canary pairs through the Controller's
+ordinary operations API. It selects the canary's exact existing resource,
+native migration source/target and repair revision, previews/submits
+`engine_migrate`, and compares the verified Controller job and acknowledged
+Agent journal receipt. It migrates the client and server independently,
+checks ordinary inspect/ensure, restarts and reconnects only the selected
+fixture Agent, checks immutable receipt replay, and reverses the migration
+without retiring/re-admitting the resource or restarting either stable
+instance or the unchanged peer. Every transition is receiver-qualified
+using the existing TCP/UDP proof. The final success marker
+`NATIVE_TWO_VM_MANAGED_FRP_MIGRATION_PASS` requires 20 verified acknowledged
+operations and 24 matched samples (12 TCP, 12 UDP), complete scoped removal,
+unchanged baseline and stopped fixture services/database. This is sampled
+cross-VM management and payload evidence on an existing path, not proof of
+continuous availability, WAN performance or independent physical hosts.
+Retain the printed private evidence; do not use fixture credentials or
+journal data for a real deployment.
+
+**Full Backhaul transport matrix on an existing two-VM path.**
+The same installed fixture accepts `--backhaul-matrix` with only the exact
+NODRIX candidate, Backhaul release binary, four fixture scripts and their
+complete verified manifest. Select an existing direct or overlay IPv4
+address pair and its FIB interface; do not provision or change network state.
+Seven independent Backhaul pairs use all native transports, distinct control
+and two entry mappings each (explicit endpoint and bare backend port),
+applicable typed pool/channel/keepalive/multiplexing options, and the shared
+imported certificate generation for WSS/WSSMUX. Independently verify the
+TLS leaf and hostname from the other guest. Correlate 65536-byte TCP and
+1024-byte UDP payloads with the distinct receiver's hashes. Stop the exact
+selected WSSMUX client, check both mappings fail to return the expected
+payload, verify the other transports and unchanged PIDs, explicitly start
+the selected instance and repeat the full matrix. The success marker
+`NATIVE_TWO_VM_BACKHAUL_MATRIX_PASS` requires 46 successful samples and
+durable retirement of every admitted fixture resource, not merely listeners
+or process activation. Reuse the same bundle for separate direct/overlay
+trials; both guests may share a physical host. This does not qualify WAN
+conditions, arbitrary option combinations, throughput or cross-host IPv6.
+
+**Native Backhaul IPv6 loopback.**
+`NODRIX_TEST_BACKHAUL_BINARY=/absolute/verified/backhaul go test ./internal/engine -run '^TestBackhaulReleaseIPv6Loopback$' -count=1 -v`
+uses real release processes, production rendering and owned listener
+evidence for IPv6 control and entry. It separately uses an IPv4 backend and
+an IPv6-only loopback receiver selected through an existing hostname that
+resolves exclusively to ::1 (the latter explicitly skips if unavailable).
+No addresses, hosts file or host-wide settings are changed. Backhaul v0.7.2
+uses a colon-splitting destination resolver (upstream
+`internal/utils/network/resolver.go:ResolveRemoteAddr`), so an explicit
+bracketed IPv6 backend can fail even when IPv6 control and entry work. A
+dual-stack hostname is not proof of an IPv6 backend. Preserve the native
+contract and document the observed provider limitation; no new admission
+restriction or silent endpoint rewriting is introduced.
 
 **Selected existing Agent migration and actual reboot.** The dedicated-guest
 `native-reboot-migration.py` fixture has two explicit phases. `prepare` creates
@@ -494,6 +656,22 @@ or end-to-end Controller/Agent service qualification. The separate
 PostgreSQL/mTLS matrix exercises actual negotiated queue behavior with
 synthetic native effects. Record exact candidate, artifact and job
 evidence in R1.
+
+**Installed managed native carriers.** The existing `native-stl-managed.py`
+fixture is for the exact authorized dedicated two-guest lab only. It
+uses the actual installed STL provider, separate authenticated fixture
+Agents and Controller, native recovery snapshot, protected pairing,
+adoption, selected repair/TX Queue/stop/start, receiver-hash-verified
+bidirectional TCP/UDP, and scoped removal/retirement. The selected
+`--modes ipsec-nat-t` exercises the distinct IPsec NAT-T profile using
+the same IPsec CLI and lifecycle; `ipsec` retains the ESP fixture.
+Select only the remaining affected mode instead of rerunning previously
+qualified modes. `python3 -B validation/stage-b/test-native-stl-managed.py`
+checks pure fixture planning and exact IPsec resource selection without
+host effects. See R1 #69 for exact artifact, lab authority, recovery,
+installed evidence and unresolved acceptance. The fixture's modes and
+private test allocations are not product restrictions. No baseline
+service replacement, new guest or external measurement is implied.
 
 **Composed native FRP and Backhaul.** The same two-node fixture supports
 the opt-in `NODRIX_TEST_COMPOSED_SERVICES=1` with independently verified
@@ -712,6 +890,8 @@ Run `python3 validation/stage-b/recovery-bundle.py --source both --management-on
 ### Selected restored Controller writer handover (Stage C)
 
 Run `go test -v -count=1 -run '^TestWriterBindingPreservesJournalAndSpool$' ./internal/agent` and `python3 validation/stage-b/recovery-bundle.py --source both --writer-only`. The latter reuses the two-phase native fixture above: actual old source PostgreSQL cluster is removed, the independently selected full socket or compact TLS archive is restored, and the original selected Agent journals/spools remain on the fixture host. The internal consumers prepare the selected restored writer, bind and capture the stopped Agent under existing locks, stage the exact accepted artifact, and admit one node at a time. Check exact preparation/admission retries, invalid source key and retired-key rejection, no mutation on contradictory fence/admission, real post-snapshot takeover receipts in disposable integrity-valid native Agent copies with regressed current fence, contradictory equal-fence local authority or missing current authority (accepted manifest/digests; ordinary capture/staging preserved; no partial Controller history, eligibility or handover record committed), valid older receipt fences and independent node admission, generation-independent local evidence (actual authenticated release evidence accepts the ordinary empty field and rejects current/other nonempty generations without database changes; historical remote receipt retry remains valid), saved post-snapshot receipt import, old dispatch exclusion, retained historical desired/returned/telemetry rows and pending local authority, independently delayed node and explicit orphan enrollment, unreachable/revoked isolation, real HTTPS mutual TLS and old endpoint key rejection despite ordinary TLS trust, exact readback and subsequent new-generation effect execution without repeating an old effect. The existing sender resolves the saved pending telemetry proof through its normal ACK path and continues FIFO. A subsequent native backup binds the actual loaded writer key and unchanged data epoch. The lifecycle-aware fixtures also verify a full source schema 3 to bound schema 4 recovery and a compact source schema 1 backup followed by post-snapshot lifecycle evidence from bound Agent journal 11. Admission upgrades the restored Controller marker atomically with history and authority; intentionally stopped state remains stopped, and only an explicit current-writer action starts it. The engine adapter in this integration fixture is simulated; native Linux effects, full installed service migration, deployment trust distribution, automatic rollback, global exclusivity and representative fleet capacity are not thereby qualified. The default SQLite regression separately covers populated V1/V2 journals, unchanged receipt/claim/spool evidence, existing/foreign/locked selection, exact retry and fresh-successor binding.
+
+The shared certificate-history variant is `python3 validation/stage-b/recovery-bundle.py --source both --writer-only --writer-certificate`. It extends the advanced Backhaul writer fixture with an independent FRP certificate consumer and the same actual PostgreSQL, SQLite, native backup/restore and mTLS paths. The full source schema 7 image prepares bound Controller schema 8; the compact source schema 1 image predates the retained Agent certificate and lifecycle history and upgrades the bound Controller atomically during admission from schema 2 to 8. The bound Agent journal is schema 15 in both. The fixture checks the exact acknowledged certificate receipt/fingerprint and retained native generation and claims, deliberately stopped activation, contradictory admission rollback, old-writer rejection, explicit current local authority return when central intent is stale, new-writer certificate application exactly once, preserved historical desired state until an actual verified new action, and subsequent bound backup. Markers `CERTIFICATE_WRITER_HANDOVER_PASS` in both modes and `RESTORED_POST_SNAPSHOT_CERTIFICATE_INTENT_PASS` in compact mode qualify the real management/data recovery contract; the native engine adapter is deterministic and does not substitute for installed TLS peer/payload qualification.
 
 ### Local operator recovery (Stage C)
 
@@ -1602,6 +1782,41 @@ perform unconditional cleanup on failures. Only the scoped test assets
 should be retired after successful verification and evidence capture.
 Exact installed qualification and unresolved approval/acceptance are
 recorded in Issue #69, not inferred from compilation or prepare success.
+
+
+### Protected native handoff delivery
+
+Run `go test -race ./internal/agent ./internal/engine ./internal/controller -run 'TestProtectedHandoff|TestHandoffRemoteDecodeDiagnostics' -count=1` for exact five-family native preview/import dispatch using public projection fixtures, HPKE context/key binding, byte-preserving private publication, replay/restart, receipt-bound private snapshot after restart, changed-file reconciliation, foreign receipt/current writer/tamper rejection and safe malformed/over-envelope diagnostics. The existing native provider executable verification is unchanged.
+
+The opt-in PostgreSQL integration subtest `TestControllerAgentPostgresTLS/protected_handoff` uses the same disposable test database contract (`NODRIX_TEST_PG_DSN`) and real owner Unix socket, authenticated Agent channels, PostgreSQL and local Journal files. It exercises asynchronous transfer with an offline source selection, recipient key publication, lost publish and receipt acknowledgments, exact durable local bytes and receipt, restart/key continuity, foreign Agent denial, replaced-key recovery, cancel before/after publication and an exact late receipt. Run it with `go test -race -v ./internal/agent -run '^TestControllerAgentPostgresTLS$/^protected_handoff$' -count=1` against an invocation-owned database. Check the terminal `PROTECTED_HANDOFF_PG_MTLS_PASS` marker. Native preview in this integration is synthetic; no real native tunnel creation, import, service activation, or traffic is inferred. Complete pairing orchestration and private local recovery remain separate.
+
+For the actual native WireGuard composition, select the existing isolated
+dedicated-guest fixture with
+`NODRIX_TEST_STL_PROTECTED_DELIVERY=1 NODRIX_TEST_STL_PLAIN_MODE=wireguard bash validation/stage-b/stl-native-plain.sh VERIFIED_STL SHA256 EXACT_AGENT_TEST_BINARY`.
+For native mutation fixtures on a guest with a managed STL installation,
+select its verified installed executable (normally `/usr/local/bin/stl`),
+not a retained copy with the same SHA256 but a different inode. STL
+v0.1.41's native maintenance gate checks the running executable against
+the installed identity after acquiring the lock. A copied binary can pass
+read-only preview and digest checks while native Create fails before
+staging. Keep that guard intact; verify the installed artifact and use the
+existing private network/State mounts. Do not replace the installed
+binary, alter the install record or mutate the live State for this test.
+Unmanaged or separately selected compatible provider environments
+retain their native admission behavior.
+The selected released provider creates the original offer on the sender.
+Only the recipient public key and HPKE envelope cross the fixture's
+endpoint boundary. The recipient restarts its Journal/key, reopens the
+same delivery, selects the exact durable receipt, checks the native
+public endpoint preview, rejects changed bytes, imports the original,
+and explicitly replays the original native import without rekeying.
+Both sides use existing lifecycle-aware Journal adoption and readback,
+repair/stop/start, bilateral private traffic smoke checks and exact
+fixture removal. Observe `NATIVE_PROTECTED_RECEIVE_IMPORT_REPLAY_PASS`
+and `STL_PLAIN_TWO_PEER_PASS wireguard`; neither is evidence of the
+automatic Controller stage driver, actual production/field operation
+or other protected native families. The existing isolated network and
+provider State mounts keep the live installed baseline outside the test.
 
 
 ### Private SSH bootstrap and saved credentials

@@ -1,0 +1,536 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+// The console shares the Web task's form compiler. Its own Unix peer
+// identity is resolved by the existing Controller listener, not by the UI.
+func (c *operatorConsole) connectionRequest(action string, args []string, input any, output any) error {
+	var raw []byte
+	var err error
+	if input != nil {
+		raw, err = json.Marshal(input)
+		if err != nil {
+			return err
+		}
+	}
+	return c.connectionRequestRaw(action, args, raw, output)
+}
+
+func (c *operatorConsole) connectionRequestRaw(action string, args []string, raw []byte, output any) error {
+	var result, messages bytes.Buffer
+	err := runOpsCommand(c.ctx, append(append([]string{"-socket", c.socket}, args...), action), bytes.NewReader(raw), &result, &messages)
+	c.noteLocalResponse(err)
+	if err != nil {
+		return err
+	}
+	if output == nil {
+		c.result(result.Bytes(), nil)
+		return nil
+	}
+	return decodeConfig(bytes.NewReader(result.Bytes()), output)
+}
+
+func (c *operatorConsole) connectionFields(v url.Values, keys ...string) error {
+	for _, key := range keys {
+		value, err := c.ask(panelText("en", key), panelText("fa", key), v.Get(key))
+		if err != nil {
+			return err
+		}
+		v.Set(key, value)
+	}
+	return nil
+}
+
+// List page sizes are presentation only. A node or retained resource
+// beyond the first page remains selectable, and no freshness gate is added.
+func (c *operatorConsole) connectionNode(key string) (string, error) {
+	var page controller.BrowsePage[protocol.NodeInventory]
+	cursor := ""
+	for {
+		args := []string{"-limit", "25"}
+		if cursor != "" {
+			args = append(args, "-cursor", cursor)
+		}
+		if err := c.connectionRequest("nodes", args, nil, &page); err != nil {
+			return "", err
+		}
+		for _, n := range page.Items {
+			fmt.Fprintf(c.out, "  %s (%s)\n", strconv.Quote(n.Node), panelNodeState(n))
+		}
+		label := panelText(c.lang, key)
+		selected, err := c.required(label+" (node ID; /next for more)", label+" (شناسه نود؛ /next صفحه بعد)", "")
+		if err != nil {
+			return "", err
+		}
+		if selected == "/next" {
+			if page.NextCursor == "" {
+				c.line("No further page.", "صفحه دیگری وجود ندارد.")
+				continue
+			}
+			cursor = page.NextCursor
+			continue
+		}
+		if protocol.ValidID(selected) {
+			return selected, nil
+		}
+		c.line("Enter a valid node ID.", "شناسه معتبر نود وارد کنید.")
+	}
+}
+
+func (c *operatorConsole) connectionReuse(v url.Values) error {
+	for _, node := range []string{v.Get("node_a"), v.Get("node_b")} {
+		cursor := ""
+		for {
+			args := []string{"-node", node, "-limit", "25"}
+			if cursor != "" {
+				args = append(args, "-cursor", cursor)
+			}
+			var page controller.BrowsePage[controller.ResourceInventory]
+			if err := c.connectionRequest("resources", args, nil, &page); err != nil {
+				return err
+			}
+			choices := connectionSelectableMembers(page)
+			fmt.Fprintln(c.out, strconv.Quote(node))
+			for i, sel := range choices {
+				fmt.Fprintf(c.out, " %d. %s [%s]\n", i+1, strconv.Quote(sel.Resource), sel.Source)
+			}
+			next := false
+			for {
+				s, err := c.ask("Select member numbers (space-separated; /next, Enter done)", "شماره منابع (با فاصله؛ /next صفحه بعد، Enter پایان)", "")
+				if err != nil {
+					return err
+				}
+				if s == "" {
+					break
+				}
+				if s == "/next" {
+					if page.NextCursor == "" {
+						c.line("No further page.", "صفحه دیگری وجود ندارد.")
+						continue
+					}
+					cursor = page.NextCursor
+					next = true
+					break
+				}
+				var selected []string
+				valid := true
+				for _, part := range strings.Fields(s) {
+					n, e := consoleNumber(part)
+					if e != nil || n < 1 || n > len(choices) {
+						valid = false
+						break
+					}
+					selected = append(selected, selectionJSON(choices[n-1]))
+				}
+				if !valid {
+					c.line("Select displayed numbers.", "شماره‌های نمایش داده شده را انتخاب کنید.")
+					continue
+				}
+				for _, raw := range selected {
+					found := false
+					for _, prior := range v["reuse"] {
+						if prior == raw {
+							found = true
+						}
+					}
+					if !found {
+						v.Add("reuse", raw)
+					}
+				}
+				c.line("Selected. Enter more numbers, /next, or Enter to finish.", "انتخاب شد. شماره‌های بیشتر، /next یا Enter برای پایان.")
+			}
+			if !next {
+				break
+			}
+		}
+	}
+	return nil
+}
+
+func (c *operatorConsole) connectionRows(v url.Values, keys []string) error {
+	for {
+		add, err := c.choice("Add a mapping?", "نگاشت اضافه شود؟", []string{"yes", "no"}, "no")
+		if err != nil {
+			return err
+		}
+		if add == "no" {
+			return nil
+		}
+		row := url.Values{}
+		if err := c.connectionFields(row, keys...); err != nil {
+			return err
+		}
+		for _, key := range keys {
+			v.Add(key, row.Get(key))
+		}
+	}
+}
+
+func (c *operatorConsole) guidedConnection() error {
+	v := url.Values{"workflow_id": {"connection-" + diagnostic.NewRequestID()}}
+	for _, key := range []string{"node_a", "node_b"} {
+		n, err := c.connectionNode(key)
+		if err != nil {
+			return err
+		}
+		v.Set(key, n)
+	}
+	method, err := c.choice("Connectivity", "ارتباط", []string{"direct", "existing", "new"}, "direct")
+	if err != nil {
+		return err
+	}
+	v.Set("connectivity", method)
+	if method == "existing" {
+		if err = c.connectionReuse(v); err != nil {
+			return err
+		}
+	} else if method == "new" {
+		mode, e := c.choice("Plain STL mode", "حالت ساده STL", protocol.STLPlainModes(), "gre")
+		if e != nil {
+			return e
+		}
+		v.Set("mode", mode)
+		if err = c.connectionFields(v, "underlay_a", "underlay_b", "prefix_a", "prefix_b"); err != nil {
+			return err
+		}
+		if connectionGRE(mode) {
+			if err = c.connectionFields(v, "gre_key"); err != nil {
+				return err
+			}
+		}
+		if connectionUDPPorts(mode) {
+			if err = c.connectionFields(v, "udp_port_a", "udp_port_b"); err != nil {
+				return err
+			}
+		}
+		mtu, e := c.choice("MTU policy", "سیاست MTU", []string{"native-default", "auto", "unmanaged", "manual"}, "native-default")
+		if e != nil {
+			return e
+		}
+		if mtu != "native-default" {
+			v.Set("mtu_mode", mtu)
+		}
+		if mtu == "manual" {
+			if err = c.connectionFields(v, "mtu_bytes"); err != nil {
+				return err
+			}
+		}
+		advanced, e := c.choice("Individual native settings?", "تنظیمات بومی اختصاصی هر سمت؟", []string{"yes", "no"}, "no")
+		if e != nil {
+			return e
+		}
+		if advanced == "yes" {
+			for _, side := range []string{"a", "b"} {
+				if e = c.connectionPlainAdvanced(v, side, connectionGRE(mode)); e != nil {
+					return e
+				}
+			}
+		}
+	}
+	transfers := []string{"none", "frp"}
+	for _, mode := range protocol.NativeBackhaulTransports() {
+		transfers = append(transfers, "backhaul:"+mode)
+	}
+	transfer, err := c.choice("Optional transfer engine", "انجین انتقال اختیاری", transfers, "none")
+	if err != nil {
+		return err
+	}
+	v.Set("transfer", transfer)
+	if transfer != "none" {
+		side, e := c.choice("Server endpoint", "سمت Server", []string{"a", "b"}, "a")
+		if e != nil {
+			return e
+		}
+		v.Set("server_side", side)
+		if err = c.connectionFields(v, "server_host", "control_port", "credential_a", "credential_b"); err != nil {
+			return err
+		}
+		advanced, e := c.choice("Override bind/dial?", "Bind/Dial تغییر کند؟", []string{"yes", "no"}, "no")
+		if e != nil {
+			return e
+		}
+		if advanced == "yes" {
+			if err = c.connectionFields(v, "control_bind", "control_dial", "transfer_id"); err != nil {
+				return err
+			}
+		}
+		if isBackhaulTransfer(transfer) {
+			if err = c.connectionRows(v, []string{"entry", "end_port", "backend"}); err != nil {
+				return err
+			}
+			if transfer == "backhaul:tcp" {
+				udp, e := c.choice("Accept UDP", "پذیرش UDP", []string{"yes", "no"}, "no")
+				if e != nil {
+					return e
+				}
+				v.Set("accept_udp", udp)
+			}
+			if connectionTLS(transfer) {
+				if err = c.connectionFields(v, "certificate", "private_key"); err != nil {
+					return err
+				}
+			}
+			native, e := c.choice("Advanced native Backhaul options?", "تنظیمات بومی پیشرفته Backhaul؟", []string{"yes", "no"}, "no")
+			if e != nil {
+				return e
+			}
+			if native == "yes" {
+				for _, role := range []string{"server", "client"} {
+					for _, field := range connectionBackhaulFields(transfer, role) {
+						var x string
+						if field.Type == "boolean" {
+							x, e = c.choice(role+" / "+field.Name, role+" / "+field.Name, []string{"default", "true", "false"}, "default")
+							if x == "default" {
+								x = ""
+							}
+						} else {
+							x, e = c.ask(role+" / "+field.Name, role+" / "+field.Name, "")
+						}
+						if e != nil {
+							return e
+						}
+						v.Set(field.Key, x)
+					}
+				}
+			}
+		} else {
+			if err = c.connectionRows(v, []string{"proxy_name", "proxy_protocol", "proxy_backend", "proxy_port"}); err != nil {
+				return err
+			}
+			tls, e := c.choice("Advanced FRP / TLS settings?", "تنظیمات پیشرفته FRP/TLS؟", []string{"yes", "no"}, "no")
+			if e != nil {
+				return e
+			}
+			if tls == "yes" {
+				if err = c.connectionFields(v, "proxy_bind", "client_source", "server_name", "certificate", "private_key", "trusted_ca", "server_trusted_ca", "client_certificate", "client_private_key", "client_id", "client_user", "registration_bind", "registration_credential"); err != nil {
+					return err
+				}
+				for _, key := range []string{"enable_tls", "force_tls", "system_ca"} {
+					x, e := c.choice(panelText("en", key), panelText("fa", key), []string{"yes", "no"}, "no")
+					if e != nil {
+						return e
+					}
+					v.Set(key, x)
+				}
+				x, e := c.choice("Login failure", "خطای ورود", []string{"default", "yes", "no"}, "default")
+				if e != nil {
+					return e
+				}
+				if x != "default" {
+					v.Set("login_fail_exit", x)
+				}
+				if e = c.connectionRows(v, frpPortFields); e != nil {
+					return e
+				}
+			}
+		}
+	}
+	d, err := connectionFormDraft(v)
+	if err != nil {
+		return err
+	}
+	if !connectionHasEffects(d) {
+		name, e := c.ask("Connection name", "نام اتصال", d.Pair.NodeA+" / "+d.Pair.NodeB)
+		if e != nil {
+			return e
+		}
+		var page controller.BrowsePage[controller.ConnectionSummary]
+		if err = c.connectionRequest("connections", []string{"-limit", "1"}, nil, &page); err != nil {
+			return err
+		}
+		group := connectionGroupDraft(d, name, page.WriterGeneration)
+		return c.confirmConnectionGroup(group)
+	}
+	return c.reviewConnection("creation-pair-preview", d, d.WorkflowID)
+}
+
+func (c *operatorConsole) reviewConnection(action string, draft any, id string) error {
+	var review controller.CreationOwnerReview
+	if err := c.connectionRequest(action, nil, draft, &review); err != nil {
+		return err
+	}
+	if review.Plan.WorkflowID != id || review.Plan.Origin != "local-owner" || !protocol.ValidDigest(review.Digest) || len(review.Plan.Stages) == 0 {
+		return errors.New("invalid exact Controller review")
+	}
+	for _, stage := range review.Plan.Stages {
+		if len(stage.Commands) == 0 {
+			return errors.New("empty reviewed stage")
+		}
+		for _, command := range stage.Commands {
+			if err := command.Validate(); err != nil {
+				return err
+			}
+		}
+	}
+	if err := c.show(review); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(review)
+	if err != nil {
+		return err
+	}
+	if err = c.retainPrepared(raw, "connection-review.json"); err != nil {
+		return err
+	}
+	if err = c.confirm("Confirm this exact reviewed connection?", "همین اتصال بررسی‌شده تأیید شود؟"); err != nil {
+		return err
+	}
+	// If the transport reply is lost, the retained workflow identity and
+	// optional exact document support readback/replay, not a fresh request.
+	fmt.Fprintln(c.out, "workflow:", id)
+	return c.connectionRequestRaw("creation-confirm", nil, raw, nil)
+}
+
+func (c *operatorConsole) confirmConnectionGroup(group controller.ConnectionChange) error {
+	if err := c.show(group); err != nil {
+		return err
+	}
+	if err := c.confirm("Save this association only (no native effects)?", "فقط همین ارتباط منطقی ذخیره شود (بدون عملیات بومی)؟"); err != nil {
+		return err
+	}
+	return c.connectionRequest("connection-save", nil, group, nil)
+}
+
+func (c *operatorConsole) guidedConnectionDetail() error {
+	kind, err := c.choice("Connection type", "نوع اتصال", []string{"group", "workflow"}, "workflow")
+	if err != nil {
+		return err
+	}
+	id, err := c.required("Connection ID", "شناسه اتصال", "")
+	if err != nil {
+		return err
+	}
+	var detail controller.ConnectionDetail
+	if err = c.connectionRequest("connection-detail", nil, controller.ConnectionSelection{Kind: kind, ID: id}, &detail); err != nil {
+		return err
+	}
+	if err = c.show(detail); err != nil {
+		return err
+	}
+	if detail.Group == nil || detail.Group.Revision != detail.CurrentRevision {
+		return nil
+	}
+	edit, err := c.choice("Edit association metadata?", "ویرایش ارتباط منطقی؟", []string{"yes", "no"}, "no")
+	if err != nil || edit == "no" {
+		return err
+	}
+	name, err := c.required("Name", "نام", detail.Group.Name)
+	if err != nil {
+		return err
+	}
+	retired := "no"
+	if detail.Group.Retired {
+		retired = "yes"
+	}
+	retired, err = c.choice("Retire logical association?", "بازنشستگی ارتباط منطقی؟", []string{"yes", "no"}, retired)
+	if err != nil {
+		return err
+	}
+	group := controller.ConnectionChange{ID: id, CatalogEdit: controller.CatalogEdit{WriterGeneration: detail.CurrentWriterGeneration, ExpectedRevision: detail.Group.Revision}, ConnectionDocument: detail.Group.ConnectionDocument}
+	group.Name, group.Retired = name, retired == "yes"
+	return c.confirmConnectionGroup(group)
+}
+
+func (c *operatorConsole) guidedConnectionCorrection() error {
+	id, err := c.required("Workflow ID", "شناسه گردش کار", "")
+	if err != nil {
+		return err
+	}
+	var status controller.CreationOwnerStatus
+	if err = c.connectionRequest("creation-status", []string{"-id", id}, nil, &status); err != nil {
+		return err
+	}
+	if status.Plan.Origin != "local-owner" || (status.Progress.State != "partial" && status.Progress.State != "rejected") {
+		return errors.New("select a correctable local-owner workflow")
+	}
+	draft := controller.CreationCorrectionDraft{WorkflowID: id, ExpectedPlanRevision: status.Plan.Revision, ExpectedStageRevision: status.History.Revision}
+	for _, child := range connectionRejected(&status) {
+		if err = c.show(child.Job); err != nil {
+			return err
+		}
+		path, e := c.ask("Optional corrected native resource JSON path (blank retries unchanged)", "مسیر اختیاری JSON منبع اصلاح‌شده (خالی: تلاش مجدد بدون تغییر)", "")
+		if e != nil {
+			return e
+		}
+		change := controller.CreationOperationChange{OperationID: child.Reference.ID}
+		if path != "" {
+			raw, e := consoleReadDocument(path)
+			if e != nil {
+				return e
+			}
+			var resource protocol.Resource
+			if e = decodeConfig(bytes.NewReader(raw), &resource); e != nil {
+				return e
+			}
+			change.Resource = &resource
+		}
+		draft.Operations = append(draft.Operations, change)
+	}
+	if len(draft.Operations) == 0 {
+		return errors.New("no rejected members in current stage")
+	}
+	return c.reviewConnection("creation-correction-preview", draft, id)
+}
+
+func (c *operatorConsole) connectionPlainAdvanced(v url.Values, side string, gre bool) error {
+	fmt.Fprintln(c.out, panelText(c.lang, "node_"+side))
+	mode, err := c.choice("Individual MTU", "MTU اختصاصی", []string{"shared", "auto", "unmanaged", "manual"}, "shared")
+	if err != nil {
+		return err
+	}
+	if mode != "shared" {
+		v.Set("mtu_mode_"+side, mode)
+	}
+	if mode == "manual" {
+		n, e := c.ask("MTU bytes", "MTU برحسب بایت", "")
+		if e != nil {
+			return e
+		}
+		v.Set("mtu_bytes_"+side, n)
+	}
+	queue, err := c.choice("TX Queue", "TX Queue", []string{"default", "managed", "unmanaged"}, "default")
+	if err != nil {
+		return err
+	}
+	if queue != "default" {
+		v.Set("tx_queue_mode_"+side, queue)
+	}
+	if queue == "managed" {
+		n, e := c.ask("Queue packets", "تعداد بسته‌های صف", "")
+		if e != nil {
+			return e
+		}
+		v.Set("tx_queue_packets_"+side, n)
+	}
+	if gre {
+		for _, key := range []string{"ttl", "tos"} {
+			x, e := c.ask("GRE "+key, "GRE "+key, "")
+			if e != nil {
+				return e
+			}
+			v.Set("gre_"+key+"_"+side, x)
+		}
+		for _, key := range []string{"disable_pmtud", "checksum", "sequence"} {
+			x, e := c.choice("GRE "+key, "GRE "+key, []string{"default", "yes", "no"}, "default")
+			if e != nil {
+				return e
+			}
+			if x != "default" {
+				v.Set("gre_"+key+"_"+side, x)
+			}
+		}
+	}
+	return nil
+}

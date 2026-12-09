@@ -38,6 +38,8 @@ type held struct {
 	refs int
 }
 type Journal struct {
+	path             string
+	handoffMu        sync.Mutex
 	db               *sql.DB
 	lock             *os.File
 	node, epoch      string
@@ -72,7 +74,7 @@ func Open(ctx context.Context, path, node, epoch string, adapters engine.Registr
 	if e != nil {
 		return nil, e
 	}
-	j := &Journal{db: db, lock: lock, node: node, epoch: epoch, adapters: adapters, locks: map[string]*held{}}
+	j := &Journal{path: path, db: db, lock: lock, node: node, epoch: epoch, adapters: adapters, locks: map[string]*held{}}
 	if e = j.init(ctx); e != nil {
 		j.Close()
 		return nil, e
@@ -147,6 +149,20 @@ func (j *Journal) init(ctx context.Context) error {
 				return errors.New("inconsistent interrupted workload admission")
 			}
 			r := protocol.NewReceipt(c, "uncertain", "workload interrupted; native cleanup or result not independently verified; use a new explicit run")
+			if e = updateReceipt(ctx, tx, op.source, r); e != nil {
+				return e
+			}
+			continue
+		}
+		if c.CertificateRecovery != nil {
+			if e = validateCertificateRecoveryAttempt(ctx, tx, c); e != nil {
+				return e
+			}
+			state, e := readState(ctx, tx, c.Resource.Key())
+			if e != nil {
+				return e
+			}
+			r := receipt(c, state, "uncertain", "certificate recovery attempt interrupted; reconcile the original pending effect")
 			if e = updateReceipt(ctx, tx, op.source, r); e != nil {
 				return e
 			}
@@ -393,7 +409,27 @@ func insertOperation(ctx context.Context, tx *sql.Tx, c protocol.Command, source
 	if e != nil {
 		return e
 	}
-	if c.Version == protocol.CommandInstanceLifecycleVersion {
+	if c.Version == protocol.CommandSTLProtectedVersion {
+		if e = requireSTLProtectedJournal(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.Version == protocol.CommandSTLTuningVersion {
+		if e = requireSTLTuningJournal(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.Version == protocol.CommandSTLPlainVersion {
+		if e = requireSTLPlainJournal(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.Version == protocol.CommandCertificateApplicationVersion {
+		if e = requireCertificateApplicationJournal(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.Version == protocol.CommandNativeBackhaulVersion {
+		if e = requireNativeBackhaulJournal(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.Version == protocol.CommandInstanceLifecycleVersion {
 		if e = requireInstanceLifecycleJournal(ctx, tx); e != nil {
 			return e
 		}
@@ -613,6 +649,12 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		s.Local = true
 		return terminal(ctx, tx, c, source, s, "verified", "local authority admitted; prior remote fence invalid")
 	}
+	if c.Action == protocol.STLTuneAction {
+		return j.executeSTLTuning(ctx, tx, c, source, s, a, authorize)
+	}
+	if c.Action == protocol.CertificateApplyAction {
+		return j.executeCertificateApplication(ctx, tx, c, source, s, a, authorize)
+	}
 	if c.Action == protocol.EngineMigrateAction {
 		return j.executeNativeMigration(ctx, tx, c, source, s, a, authorize)
 	}
@@ -756,7 +798,7 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	// Retire advisory counter lineage while holding the existing operation
 	// writer lock, before a possible native mutation or ownership transition.
 	// An exact already-owned ensure does not execute a native effect.
-	if c.Resource.Engine == "stl" && (c.Action == "remove" || c.Action == "adopt" ||
+	if c.Resource.Engine == "stl" && (c.Action == "remove" || c.Action == "adopt" || c.Action == "repair" ||
 		c.Action == "ensure" && (!o.Present || !o.Exact)) {
 		j.counterSeries.Delete(c.Resource.Key())
 	}
@@ -874,7 +916,11 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 func finishResource(ctx context.Context, tx *sql.Tx, c protocol.Command, verified bool) error {
 	key := c.Resource.Key()
 	if verified {
-		raw, e := json.Marshal(c.Resource)
+		v, e := c.VerifiedResource()
+		if e != nil {
+			return e
+		}
+		raw, e := json.Marshal(v)
 		if e != nil {
 			return e
 		}
@@ -915,6 +961,15 @@ func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command,
 	}
 	if old.Resource.Key() != c.Resource.Key() || !sameSpec(mustJSON(old.Resource), c.Resource) {
 		return terminal(ctx, tx, c, source, s, "rejected", "reconcile must reference exact pending desired effect")
+	}
+	if old.Action == protocol.STLTuneAction {
+		return j.reconcileSTLTuning(ctx, tx, c, source, s, old, oldSource, a, authorize)
+	}
+	if old.Action == protocol.CertificateApplyAction {
+		return j.reconcileCertificateApplication(ctx, tx, c, source, s, old, oldSource, a, authorize)
+	}
+	if c.CertificateRecovery != nil {
+		return terminal(ctx, tx, c, source, s, "rejected", "pending effect is not a certificate application")
 	}
 	if old.Action == protocol.EngineMigrateAction {
 		return j.reconcileNativeMigration(ctx, tx, c, source, s, old, oldSource, authorize)
@@ -1009,12 +1064,21 @@ func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command,
 			}
 		}
 	}
+	// A protected STL resource can be absent after a committed native
+	// removal while receipt-bound credential cleanup remains unresolved.
+	// Preserve the exact readback scope in both reconciled receipts.
+	reconciledDetail := "pending outcome reconciled by exact readback: " + result
+	if old.Action == "remove" && old.Resource.Engine == "stl" && old.Resource.Link != nil &&
+		old.Resource.Link.IsProtectedSTL() && o.Exact && !o.Present && o.Detail != "" {
+		detail += "; " + o.Detail
+		reconciledDetail += "; " + o.Detail
+	}
 	original := receipt(old, s, result, detail)
 	original.Observed = observed(o)
 	if e = updateReceipt(ctx, tx, oldSource, original); e != nil {
 		return protocol.Receipt{}, e
 	}
-	r := receipt(c, s, "verified", "pending outcome reconciled by exact readback: "+result)
+	r := receipt(c, s, "verified", reconciledDetail)
 	r.Observed = observed(o)
 	return commitTerminal(ctx, tx, c, source, r)
 }

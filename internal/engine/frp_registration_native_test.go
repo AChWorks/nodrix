@@ -117,7 +117,7 @@ func TestFRPNativeRegistrationEvidence(t *testing.T) {
 				t.Fatal(err)
 			}
 			layout := frpLayout(refs, uint32(os.Getegid()))
-			if err = publishFRPFiles(identity, raw, refs, root, dir, os.Geteuid(), os.Getegid(), os.Getegid()); err != nil {
+			if err = publishFRPFiles(identity, raw, refs, root, dir, os.Geteuid(), os.Getegid(), os.Getegid(), ""); err != nil {
 				t.Fatal(err)
 			}
 			if err = os.Remove(filepath.Join(root, "registration-admin")); err != nil {

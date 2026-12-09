@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/certificates"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
@@ -22,6 +23,14 @@ import (
 // TCP/UDP forwarding on the existing unprivileged Dev host. This does NOT
 // claim Journal/systemd, inter-node or managed ownership acceptance.
 func TestFRPReleaseLoopback(t *testing.T) {
+	testFRPReleaseLoopback(t, false)
+}
+
+func TestFRPReleaseSharedCertificate(t *testing.T) {
+	testFRPReleaseLoopback(t, true)
+}
+
+func testFRPReleaseLoopback(t *testing.T, shared bool) {
 	serverBin, clientBin := os.Getenv("NODRIX_TEST_FRPS_BINARY"), os.Getenv("NODRIX_TEST_FRPC_BINARY")
 	if serverBin == "" && clientBin == "" {
 		t.Skip("requires independently verified upstream FRP binaries")
@@ -67,6 +76,25 @@ func TestFRPReleaseLoopback(t *testing.T) {
 	endpoints := frpFixtureNetwork(t)
 	ctl, ent := endpoints.control, endpoints.entry
 	serverSpec, clientSpec := endpoints.resources("fixture", serverRefs, clientRefs, true, false)
+	certificateStore := ""
+	if shared {
+		certificateStore = filepath.Join(root, "certificates")
+		cert, err := certificates.ReadSelected(filepath.Join(credentials, serverRefs.Certificate), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, err := certificates.ReadSelected(filepath.Join(credentials, serverRefs.Key), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer clear(key)
+		m, err := certificates.Publish(ctx, certificateStore, cert, key, []string{frpFixtureServerName})
+		if err != nil {
+			t.Fatal(err)
+		}
+		serverSpec.FRP.Server.TLS.Certificate, serverSpec.FRP.Server.TLS.Key = m.Generation, m.Generation
+		t.Log("selected shared TLS generation", m.Generation)
+	}
 	var cli frpClientConfig
 	var err error
 	config := func(name, bin string, raw []byte, err error) string {
@@ -103,7 +131,7 @@ func TestFRPReleaseLoopback(t *testing.T) {
 		}
 		identity := nativeInstanceIdentity{Resource: v.Key(), Spec: protocol.Digest(spec), Binary: digest}
 		layout := frpLayout(refs, uint32(os.Getegid()))
-		if err := publishFRPFiles(identity, raw, refs, credentials, dir, os.Geteuid(), os.Getegid(), os.Getegid()); err != nil {
+		if err := publishFRPFiles(identity, raw, refs, credentials, dir, os.Geteuid(), os.Getegid(), os.Getegid(), certificateStore); err != nil {
 			t.Fatal(err)
 		}
 		if m, err := inspectFRPFiles(identity, raw, dir, uint32(os.Geteuid()), layout); err != nil || m == nil {
@@ -307,15 +335,22 @@ func TestFRPReleaseLoopback(t *testing.T) {
 	}
 	wrong = cli
 	wrong.Auth = frpFileAuth(write("wrong-token", []byte("not-the-fixture-token")))
-	wrong.LoginFailExit = &exit
-	raw, err = renderFRPClient(wrong)
-	wrongTokenPath := config("wrong-token-client", clientBin, raw, err)
-	out, e = exec.CommandContext(ctx, clientBin, "-c", wrongTokenPath).CombinedOutput()
-	if e == nil || !bytes.Contains(out, []byte("token in login doesn't match token from configuration")) || ctx.Err() != nil {
-		t.Fatal("incorrect token did not produce a native authentication failure", e)
+	// Native omission and explicit exit both terminate on an invalid token
+	// with the selected release. Do not infer this from a JSON field.
+	for _, choice := range []struct {
+		name  string
+		value *bool
+	}{{"omitted", nil}, {"exit", &exit}} {
+		wrong.LoginFailExit = choice.value
+		raw, err = renderFRPClient(wrong)
+		wrongTokenPath := config("wrong-token-"+choice.name, clientBin, raw, err)
+		out, e = exec.CommandContext(ctx, clientBin, "-c", wrongTokenPath).CombinedOutput()
+		if e == nil || !bytes.Contains(out, []byte("token in login doesn't match token from configuration")) || ctx.Err() != nil {
+			t.Fatal("incorrect token did not produce a native authentication failure", choice.name, e)
+		}
+		waitListeners(controlClaims, proxyClaims)
 	}
-	waitListeners(controlClaims, proxyClaims)
-	t.Log("wrong token rejected without proxy registration")
+	t.Log("FRP_NATIVE_LOGIN_DEFAULT_PASS omitted and explicit exit reject wrong token without proxy registration")
 	// Exercise native allocation (remotePort=0) within the explicit single-port reservation.
 	dynamic := cli
 	dynamic.Proxies = append([]frpProxyConfig(nil), cli.Proxies...)

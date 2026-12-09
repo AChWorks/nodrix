@@ -17,11 +17,11 @@ import (
 )
 
 type Backhaul struct {
-	Binary, Digest, Root, Credentials, Systemctl, Busctl, SS, Template, TemplateDigest string
-	EngineUID, EngineGID                                                               int
-	ObserveInterval                                                                    time.Duration
-	Instances                                                                          map[string]NativeArtifactSelection
-	MigrationTargets                                                                   []NativeArtifactSelection
+	Binary, Digest, Root, Credentials, Certificates, Systemctl, Busctl, SS, Template, TemplateDigest string
+	EngineUID, EngineGID                                                                             int
+	ObserveInterval                                                                                  time.Duration
+	Instances                                                                                        map[string]NativeArtifactSelection
+	MigrationTargets                                                                                 []NativeArtifactSelection
 }
 
 // Resolve once at the public effect/readback boundary. Do not allow
@@ -41,17 +41,7 @@ func (b Backhaul) instance(v protocol.Resource) (string, string) {
 	id := protocol.Digest([]byte(v.Key()))
 	return filepath.Join(b.Root, id), templateInstance(b.Template, "nodrix-backhaul", id)
 }
-func (b Backhaul) config(v protocol.Resource) ([]byte, error) {
-	if e := ownedDir(b.Credentials); e != nil {
-		return nil, e
-	}
-	secret, e := regularOwned(filepath.Join(b.Credentials, v.Backhaul.Credential), true)
-	if e != nil {
-		return nil, fmt.Errorf("local Backhaul credential unavailable: %w", e)
-	}
-	return renderBackhaul(v, strings.TrimSpace(string(secret)))
-}
-func renderBackhaul(v protocol.Resource, token string) ([]byte, error) {
+func renderBackhaul(v protocol.Resource, token, dir string) ([]byte, error) {
 	if e := v.Validate(); e != nil {
 		return nil, e
 	}
@@ -70,22 +60,62 @@ func renderBackhaul(v protocol.Resource, token string) ([]byte, error) {
 	}
 	c := v.Backhaul
 	var out strings.Builder
-	fmt.Fprintf(&out, "[%s]\ntransport = %s\ntoken = %s\nskip_optz = true\nlog_level = \"info\"\n", c.Role, strconv.Quote(c.Transport), strconv.Quote(token))
+	fmt.Fprintf(&out, "[%s]\ntransport = %s\ntoken = %s\n", c.Role, strconv.Quote(c.Transport), strconv.Quote(token))
+	if c.Native == nil {
+		out.WriteString("skip_optz = true\nlog_level = \"info\"\n")
+	} else {
+		for _, option := range c.Native.Options.Entries(*c) {
+			if !option.Present {
+				continue
+			}
+			switch value := option.Value.(type) {
+			case bool:
+				fmt.Fprintf(&out, "%s = %t\n", option.Name, value)
+			case int:
+				fmt.Fprintf(&out, "%s = %d\n", option.Name, value)
+			case uint16:
+				fmt.Fprintf(&out, "%s = %d\n", option.Name, value)
+			case string:
+				quoted, _ := json.Marshal(value)
+				fmt.Fprintf(&out, "%s = %s\n", option.Name, quoted)
+			}
+		}
+	}
 	if c.Role == "server" {
-		fmt.Fprintf(&out, "bind_addr = %s\naccept_udp = %t\nports = [%s]\n", strconv.Quote(c.Tunnel), c.UDP, strconv.Quote(c.Entry+"="+c.Backend))
+		fmt.Fprintf(&out, "bind_addr = %s\n", strconv.Quote(c.Tunnel))
+		if c.TLS != nil {
+			if !filepath.IsAbs(dir) {
+				return nil, errors.New("absolute Backhaul instance path required for TLS material")
+			}
+			fmt.Fprintf(&out, "tls_cert = %s\ntls_key = %s\n", strconv.Quote(filepath.Join(dir, "tls.crt")), strconv.Quote(filepath.Join(dir, "tls.key")))
+		}
+		if p, _ := protocol.BackhaulProfile(c.Transport); p.AcceptUDP {
+			fmt.Fprintf(&out, "accept_udp = %t\n", c.UDP)
+		}
+		if c.Native == nil {
+			fmt.Fprintf(&out, "ports = [%s]\n", strconv.Quote(c.Entry+"="+c.Backend))
+		} else {
+			var mappings []string
+			for _, m := range c.PortMappings() {
+				for _, spec := range m.NativePortSpecs() {
+					mappings = append(mappings, strconv.Quote(spec))
+				}
+			}
+			fmt.Fprintf(&out, "ports = [%s]\n", strings.Join(mappings, ", "))
+		}
 	} else {
 		fmt.Fprintf(&out, "remote_addr = %s\n", strconv.Quote(c.Tunnel))
 	}
-	out.WriteString("pprof = false\nsniffer = false\nweb_port = 0\n")
-	return []byte(out.String()), nil
-}
-func (b Backhaul) expected(v protocol.Resource) ([]byte, []byte, error) {
-	data, e := b.config(v)
-	if e != nil {
-		return nil, nil, e
+	if c.Native == nil {
+		out.WriteString("pprof = false\nsniffer = false\nweb_port = 0\n")
+	} else if c.HasUsageFile() {
+		if !filepath.IsAbs(dir) {
+			return nil, errors.New("absolute Backhaul instance path required for usage file")
+		}
+		quoted, _ := json.Marshal(filepath.Join(dir, backhaulUsageName))
+		fmt.Fprintf(&out, "sniffer_log = %s\n", quoted)
 	}
-	mark, e := json.Marshal(b.identity(v).marker(data, nil))
-	return data, mark, e
+	return []byte(out.String()), nil
 }
 func (b Backhaul) nativeUnit() nativeUnit {
 	return nativeUnit{Binary: b.Binary, Digest: b.Digest, Systemctl: b.Systemctl, Busctl: b.Busctl, Template: b.Template, TemplateDigest: b.TemplateDigest, ConfigName: "config.toml", EngineUID: b.EngineUID, EngineGID: b.EngineGID}
@@ -101,7 +131,7 @@ func (b Backhaul) unit(ctx context.Context, unit, dir string) (map[string]string
 	return b.nativeUnit().unit(ctx, unit, dir)
 }
 func (b Backhaul) files(v protocol.Resource, dir string) (bool, error) {
-	m, err := readNativeInstance(b.identity(v), dir, 0, backhaulFileLayout)
+	m, err := readNativeInstance(b.identity(v), dir, 0, b.layout(v))
 	// The exact root-owned marker binds the admitted public intent and
 	// immutable native configuration bytes, including the embedded token.
 	// Credential provisioning is not a continuing ownership dependency.
@@ -120,7 +150,7 @@ func inspectBackhaulListeners(raw string, v protocol.Resource, pid int) (bool, s
 }
 
 func (b Backhaul) listeners(ctx context.Context, v protocol.Resource, pid int) (*BackhaulListenerEvidence, bool, string, error) {
-	if v.Backhaul.Role != protocol.BackhaulServer {
+	if v.Backhaul.Role != protocol.BackhaulServer && len(v.Backhaul.DiagnosticBindings()) == 0 {
 		return nil, true, "client process running; peer connection not measured", nil
 	}
 	out, e := exec.CommandContext(ctx, b.SS, "-H", "-lntup").Output()
@@ -161,6 +191,11 @@ func (b Backhaul) ObserveBackhaulRuntime(ctx context.Context, v protocol.Resourc
 		return BackhaulRuntimeReading{}, errors.New("valid Backhaul resource required")
 	}
 	_, reading, err := b.readback(ctx, v, nil)
+	if err == nil && reading.ConfigurationState == "verified" && v.Backhaul.HasUsageFile() {
+		dir, _ := b.instance(v)
+		usage := readBackhaulUsage(filepath.Join(dir, backhaulUsageName), 0, uint32(b.EngineGID))
+		reading.Usage = &usage
+	}
 	// Peer acquisition is advisory only; failure must not erase local
 	// readback or alter operation receipts. Reuse this exact process scope.
 	if err == nil && reading.ConfigurationState == "verified" && reading.ProcessState == "verified" && reading.MainPID != nil && *reading.MainPID > 0 {
@@ -201,6 +236,7 @@ type backhaulReadbackSource interface {
 func readBackhaulRuntime(ctx context.Context, v protocol.Resource, dir, unit string, source backhaulReadbackSource, advisory bool, checkAbsence func() error) (Observation, BackhaulRuntimeReading, error) {
 	r := BackhaulRuntimeReading{
 		Role: v.Backhaul.Role, ConfigurationState: "unknown", ProcessState: "unknown",
+		Transport: v.Backhaul.EvidenceTransport(),
 	}
 	fail := func(stage string, err error) (Observation, BackhaulRuntimeReading, error) {
 		r.Reason = stage
@@ -278,6 +314,11 @@ func readBackhaulRuntime(ctx context.Context, v protocol.Resource, dir, unit str
 		}
 		return Observation{Present: true, Owned: true, Detail: "owned configuration verified; service not active/enabled"}, r, nil
 	}
+	// Client diagnostics are advisory; their optional inventory must not
+	// become a new client activation prerequisite.
+	if !advisory && v.Backhaul.Role == protocol.BackhaulClient && len(v.Backhaul.DiagnosticBindings()) > 0 {
+		return Observation{Present: true, Exact: true, Owned: true, Detail: "client process running; peer connection not measured"}, r, nil
+	}
 	var ok bool
 	var detail string
 	r.Listeners, ok, detail, e = source.listeners(ctx, v, pid)
@@ -286,46 +327,56 @@ func readBackhaulRuntime(ctx context.Context, v protocol.Resource, dir, unit str
 	}
 	return Observation{Present: true, Exact: ok, Owned: true, Detail: detail}, r, nil
 }
+func backhaulBindClaim(bind protocol.BackhaulBinding) string {
+	if bind.EndPort == 0 {
+		return bindClaim(bind.Network, bind.Endpoint)
+	}
+	return bindRangeClaim(bind.Network, bind.Endpoint, bind.EndPort)
+}
+
 func (b Backhaul) Claims(v protocol.Resource) []string {
-	if v.Backhaul.Role != "server" {
+	if v.Backhaul == nil {
 		return nil
 	}
-	c := v.Backhaul
-	out := []string{bindClaim("tcp", c.Tunnel), bindClaim("tcp", c.Entry)}
-	if c.UDP {
-		out = append(out, bindClaim("udp", c.Entry))
+	var out []string
+	for _, bind := range v.Backhaul.Bindings() {
+		out = append(out, backhaulBindClaim(bind))
 	}
 	return out
 }
-func (b Backhaul) preflight(v protocol.Resource) error {
-	// Probe exact local binds before writing any file. Kernel binding also
-	// detects existing wildcard conflicts; a later race is handled by readback.
-	if v.Backhaul.Role != "server" {
-		return nil
-	}
-	c := v.Backhaul
-	for _, endpoint := range []string{c.Tunnel, c.Entry} {
-		l, e := net.Listen("tcp", endpoint)
-		if e != nil {
-			return fmt.Errorf("required TCP bind unavailable: %w", e)
+
+func (b Backhaul) preflight(ctx context.Context, v protocol.Resource) error {
+	// Check only selected local claims, never peer/payload health.
+	// Walk ranges sequentially and honor the operation cancellation:
+	// do not hold every socket or impose an artificial range limit.
+	for _, bind := range v.Backhaul.Bindings() {
+		a, err := protocol.ParseBindEndpoint(bind.Endpoint)
+		if err != nil {
+			return err
 		}
-		defer l.Close()
-	}
-	if c.UDP {
-		l, e := net.ListenPacket("udp", c.Entry)
-		if e != nil {
-			return fmt.Errorf("required UDP bind unavailable: %w", e)
+		host, _, err := net.SplitHostPort(bind.Endpoint)
+		if err != nil {
+			return err
 		}
-		l.Close()
+		end := bind.EndPort
+		if end == 0 {
+			end = a.Port()
+		}
+		for port := int(a.Port()); port <= int(end); port++ {
+			endpoint := net.JoinHostPort(host, strconv.Itoa(port))
+			if err := probeExclusiveBind(ctx, bind.Network, endpoint); err != nil {
+				return fmt.Errorf("required %s bind unavailable: %w", bind.Network, err)
+			}
+		}
 	}
 	return nil
 }
 func (b Backhaul) publish(v protocol.Resource, dir string) error {
-	conf, mark, err := b.expected(v)
+	files, err := backhaulInstanceFiles(b.identity(v), v, b.Credentials, dir, 0, b.Certificates)
 	if err != nil {
 		return err
 	}
-	return publishNativeInstance(dir, 0, 0, b.EngineGID, map[string][]byte{"config.toml": conf, "owner.json": mark})
+	return publishNativeInstance(dir, 0, 0, b.EngineGID, files, b.layout(v).Mutable...)
 }
 func (b Backhaul) Ensure(ctx context.Context, v protocol.Resource) error {
 	selected, err := b.selected(v)
@@ -356,7 +407,7 @@ func (b Backhaul) Ensure(ctx context.Context, v protocol.Resource) error {
 			return NoEffect(ErrForeign)
 		}
 	} else {
-		if e = b.preflight(v); e != nil {
+		if e = b.preflight(ctx, v); e != nil {
 			return NoEffect(e)
 		}
 		if e = b.publish(v, dir); e != nil {
@@ -408,6 +459,33 @@ func backhaulRepairCondition(o Observation, r BackhaulRuntimeReading) error {
 }
 
 func (b Backhaul) startOwned(ctx context.Context, v protocol.Resource, unit string) error {
+	if v.Backhaul.HasUsageFile() {
+		dir, _ := b.instance(v)
+		path := filepath.Join(dir, backhaulUsageName)
+		_, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			// Restore only a missing mutable file of the exact owned
+			// stopped instance. Never overwrite existing usage data.
+			owned, e := b.files(v, dir)
+			if e != nil || !owned {
+				return NoEffect(errors.Join(ErrForeign, e))
+			}
+			props, e := b.unit(ctx, unit, dir)
+			if e != nil {
+				return NoEffect(e)
+			}
+			if props["MainPID"] == "0" && (props["ActiveState"] == "inactive" || props["ActiveState"] == "failed") {
+				if e = writeNativeFile(path, []byte("[]"), 0660, 0, b.EngineGID); e != nil {
+					return e
+				}
+				if e = syncDir(dir); e != nil {
+					return e
+				}
+			}
+		} else if err != nil {
+			return NoEffect(err)
+		}
+	}
 	return b.nativeUnit().start(ctx, unit, b.ObserveInterval, func(ctx context.Context) (Observation, error) { return b.Inspect(ctx, v) })
 }
 func (b Backhaul) Remove(ctx context.Context, v protocol.Resource) error {
@@ -439,7 +517,7 @@ func (b Backhaul) remove(ctx context.Context, v protocol.Resource, remove, syncD
 		return e
 	}
 	if removing == nil {
-		m, e := readNativeInstance(b.identity(v), dir, 0, backhaulFileLayout)
+		m, e := readNativeInstance(b.identity(v), dir, 0, b.layout(v))
 		if e != nil {
 			return e
 		}
@@ -450,9 +528,9 @@ func (b Backhaul) remove(ctx context.Context, v protocol.Resource, remove, syncD
 		if e != nil {
 			return e
 		}
-		if e = beginBackhaulRemoval(dir, mark, 0); e != nil {
+		if e = beginNativeRemoval(dir, mark, 0, b.layout(v)); e != nil {
 			return e
 		}
 	}
-	return finishNativeRemoval(b.identity(v), dir, 0, backhaulFileLayout, remove, syncDirectory)
+	return finishNativeRemoval(b.identity(v), dir, 0, b.layout(v), remove, syncDirectory)
 }

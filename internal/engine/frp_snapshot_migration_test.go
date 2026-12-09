@@ -36,14 +36,24 @@ func (m migrationProcessManager) start(ctx context.Context, _ string, _ time.Dur
 	if err := m.startProcess(); err != nil {
 		return err
 	}
-	o, err := inspect(ctx)
-	if err != nil {
-		return err
+	// A real process may not have completed exec at Start return. Wait
+	// for the same exact executable/config/owner evidence, not just a PID.
+	ready, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	for {
+		o, err := inspect(ready)
+		if err != nil {
+			return err
+		}
+		if o.Present && o.Owned && o.Exact {
+			return nil
+		}
+		select {
+		case <-ready.Done():
+			return errors.New("fixture native start not verified")
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
-	if !o.Present || !o.Owned || !o.Exact {
-		return errors.New("fixture native start not verified")
-	}
-	return nil
 }
 
 // This opt-in test exercises the private snapshot transfer with actual
@@ -104,7 +114,7 @@ func TestFRPNativeSnapshotVersionMigration(t *testing.T) {
 		endpoints frpLoopbackEndpoints
 		s, c      *role
 	}
-	publish := func(name string, v protocol.Resource, credentials string, a artifact) *role {
+	publish := func(name string, v protocol.Resource, credentials string, a artifact, retained bool) *role {
 		t.Helper()
 		dir := filepath.Join(root, name)
 		d, err := frpDefinition(v)
@@ -121,7 +131,23 @@ func TestFRPNativeSnapshotVersionMigration(t *testing.T) {
 		}
 		id := nativeInstanceIdentity{Resource: v.Key(), Spec: protocol.Digest(spec), Binary: a.digest}
 		layout := frpLayout(refs, uint32(gid))
-		if err := publishFRPFiles(id, raw, refs, credentials, dir, uid, gid, gid); err != nil {
+		published := raw
+		if retained {
+			if v.FRP.Client == nil || v.FRP.Client.LoginFailExit != nil {
+				t.Fatal("historical client fixture requires omitted intent")
+			}
+			var c frpClientConfig
+			if err := json.Unmarshal(raw, &c); err != nil {
+				t.Fatal(err)
+			}
+			retry := false
+			c.LoginFailExit = &retry
+			published, err = renderFRPClient(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := publishFRPFiles(id, published, refs, credentials, dir, uid, gid, gid, ""); err != nil {
 			t.Fatal(err)
 		}
 		m, err := inspectFRPFiles(id, raw, dir, uint32(uid), layout)
@@ -130,7 +156,7 @@ func TestFRPNativeSnapshotVersionMigration(t *testing.T) {
 		}
 		return &role{id: id, layout: layout, dir: dir, raw: raw, artifact: a, original: *m}
 	}
-	makePair := func(name string) pair {
+	makePair := func(name string, retained bool) pair {
 		t.Helper()
 		credentials := filepath.Join(root, name+"-provisioner")
 		if err := os.Mkdir(credentials, 0700); err != nil {
@@ -139,7 +165,7 @@ func TestFRPNativeSnapshotVersionMigration(t *testing.T) {
 		sr, cr := frpFixtureMaterial(t, credentials, name)
 		e := frpFixtureNetwork(t)
 		s, c := e.resources(name, sr, cr, true, false)
-		p := pair{e, publish(name+"-server", s, credentials, old.server), publish(name+"-client", c, credentials, old.client)}
+		p := pair{e, publish(name+"-server", s, credentials, old.server, false), publish(name+"-client", c, credentials, old.client, retained)}
 		for _, ref := range []string{sr.Token, sr.Certificate, sr.Key} {
 			if err := os.Remove(filepath.Join(credentials, ref)); err != nil {
 				t.Fatal(err)
@@ -229,12 +255,32 @@ func TestFRPNativeSnapshotVersionMigration(t *testing.T) {
 		}
 		verifyNativeForwardingEcho(t, ready, label, "4", p.endpoints.entry.String(), payload)
 	}
-	selected := makePair("migration")
+	waitServer := func(p pair) {
+		t.Helper()
+		ready, stop := context.WithTimeout(ctx, 10*time.Second)
+		defer stop()
+		composedWait(ready, t, func() bool {
+			if verifyNativeProcess(p.s.proc.Process.Pid, p.s.artifact.binary, config(p.s), uid, gid) != nil {
+				return false
+			}
+			raw, err := exec.CommandContext(ready, ss, "-H", "-lntup").Output()
+			if err != nil {
+				return false
+			}
+			claim := bindClaim("tcp", p.endpoints.control.String())
+			expected := map[string]*ListenerEvidence{claim: {State: "absent"}}
+			complete, conflict := readOwnedListeners(string(raw), expected, p.s.proc.Process.Pid)
+			return complete && conflict == "" && expected[claim].State == "verified"
+		}, "selected native server control listener unavailable")
+	}
+	selected := makePair("migration", true)
 	start(selected.s)
+	waitServer(selected)
 	start(selected.c)
 	verifyPair("FRP initial selected", selected)
-	sibling := makePair("sibling")
+	sibling := makePair("sibling", false)
 	start(sibling.s)
+	waitServer(sibling)
 	start(sibling.c)
 	verifyPair("FRP initial sibling", sibling)
 	stableServer, stableClient := sibling.s.proc.Process.Pid, sibling.c.proc.Process.Pid

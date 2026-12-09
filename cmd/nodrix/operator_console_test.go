@@ -25,6 +25,9 @@ func TestOperatorMenusCoverOnlyExistingRoutes(t *testing.T) {
 		seen := map[string]bool{}
 		actions := map[string]bool{"guided-resource": true, "guided-instance": true}
 		if role == "controller" {
+			actions["guided-connection"] = true
+			actions["guided-connection-detail"] = true
+			actions["guided-connection-correction"] = true
 			actions["guided-registration"] = true
 			actions["guided-access"] = true
 			actions["guided-path"] = true

@@ -16,6 +16,8 @@ type RuntimeExpectation struct {
 	Fence                 int64
 	SpecSHA256            string
 	BackhaulRole          string
+	BackhaulTransport     string `json:",omitempty"`
+	BackhaulControlOnly   bool   `json:",omitempty"`
 	FRPRole               string `json:",omitempty"`
 	RequireUDP            bool
 }
@@ -26,15 +28,20 @@ func (e RuntimeExpectation) Validate() error {
 	}
 	switch protocol.TelemetryKind(e.Resource) {
 	case protocol.TelemetrySTL:
-		if e.BackhaulRole == "" && e.FRPRole == "" && !e.RequireUDP {
+		if e.BackhaulRole == "" && e.BackhaulTransport == "" && !e.BackhaulControlOnly && e.FRPRole == "" && !e.RequireUDP {
 			return nil
 		}
 	case protocol.TelemetryBackhaul:
-		if e.FRPRole == "" && (e.BackhaulRole == protocol.BackhaulServer || e.BackhaulRole == protocol.BackhaulClient && !e.RequireUDP) {
+		transport := e.BackhaulTransport
+		if transport == "" {
+			transport = protocol.BackhaulTCP
+		}
+		p, ok := protocol.BackhaulProfile(transport)
+		if ok && e.FRPRole == "" && (!e.BackhaulControlOnly || e.BackhaulRole == protocol.BackhaulServer && e.BackhaulTransport != "") && (!e.RequireUDP || p.AcceptUDP) && (e.BackhaulRole == protocol.BackhaulServer || e.BackhaulRole == protocol.BackhaulClient && !e.RequireUDP) {
 			return nil
 		}
 	case protocol.TelemetryFRP:
-		if e.BackhaulRole == "" && !e.RequireUDP && (e.FRPRole == "server" || e.FRPRole == "client") {
+		if e.BackhaulRole == "" && e.BackhaulTransport == "" && !e.BackhaulControlOnly && !e.RequireUDP && (e.FRPRole == "server" || e.FRPRole == "client") {
 			return nil
 		}
 
@@ -146,8 +153,8 @@ func assessListener(name string, v engine.ListenerEvidence, complete bool) Runti
 		return runtimeComponent(name, v.State, nil, []string{"conflict"})
 	case complete && v.State == "verified" && v.OwnedMatch:
 		return runtimeComponent(name, v.State, []string{"verified"}, nil)
-	case complete && v.State == "absent" && !v.OwnedMatch:
-		return runtimeComponent(name, v.State, nil, []string{"absent"})
+	case complete && (v.State == "absent" || v.State == "partial") && !v.OwnedMatch:
+		return runtimeComponent(name, v.State, nil, []string{"absent", "partial"})
 	default:
 		out := runtimeComponent(name, v.State, nil, nil)
 		out.Reason = nonemptyReason(v.Reason, "listener_identity_or_inventory_unverified")
@@ -181,6 +188,10 @@ func AssessBackhaulLocalRuntime(s ManagedBackhaulEvidence, e RuntimeExpectation)
 		out.Reason = "backhaul_role_mismatch"
 		return out, nil
 	}
+	if r.Transport != e.BackhaulTransport {
+		out.Reason = "backhaul_transport_mismatch"
+		return out, nil
+	}
 	// Pending/contended/other non-runtime observations cannot be
 	// interpreted as verified native facts even if malformed input has
 	// attached a reading. Actual partial native failures are retained.
@@ -190,7 +201,16 @@ func AssessBackhaulLocalRuntime(s ManagedBackhaulEvidence, e RuntimeExpectation)
 	}
 	config, unit, process := assessNativeService(r.ConfigurationState, r.UnitActiveState, r.ProcessState, r.MainPID)
 	out.Components = append(out.Components, config, unit, process)
-	for _, name := range []string{"control_listener", "entry_tcp", "entry_udp"} {
+	transport := e.BackhaulTransport
+	if transport == "" {
+		transport = protocol.BackhaulTCP
+	}
+	profile, _ := protocol.BackhaulProfile(transport)
+	components := []string{"control_listener", "entry_tcp", "entry_udp"}
+	if profile.TunnelUDP && e.BackhaulRole == protocol.BackhaulServer {
+		components = append(components, "tunnel_udp")
+	}
+	for _, name := range components {
 		if e.BackhaulRole == protocol.BackhaulClient {
 			out.Components = append(out.Components, runtimeNA(name))
 			continue
@@ -209,25 +229,33 @@ func AssessBackhaulLocalRuntime(s ManagedBackhaulEvidence, e RuntimeExpectation)
 				v = r.Listeners.EntryTCP
 			case "entry_udp":
 				v = r.Listeners.EntryUDP
+			case "tunnel_udp":
+				if r.Listeners.TunnelUDP != nil {
+					v = *r.Listeners.TunnelUDP
+				}
 			}
 		}
-		if name == "entry_udp" {
-			// Applicability comes from the same exact managed runtime
-			// observation, not the caller's independent expectation alone.
-			// A mismatched or unavailable applicability cannot certify
-			// readiness of that revision, even with healthy TCP listeners.
+		if name == "entry_tcp" || name == "entry_udp" {
+			required := profile.EntryTCP && !e.BackhaulControlOnly
+			applicability := "tcp"
+			if name == "entry_udp" {
+				required = (profile.EntryUDP || profile.AcceptUDP && e.RequireUDP) && !e.BackhaulControlOnly
+				applicability = "udp"
+			}
+			// Applicability is an independently observed property of the
+			// exact revision. Missing or contradictory fields are unknown.
 			switch {
-			case !e.RequireUDP && v.State == "not_applicable" && !v.OwnedMatch:
+			case !required && v.State == "not_applicable" && !v.OwnedMatch:
 				c := runtimeNA(name)
 				c.Observed = v.State
 				out.Components = append(out.Components, c)
 				continue
-			case !e.RequireUDP || v.State == "not_applicable":
+			case !required || v.State == "not_applicable":
 				c := runtimeComponent(name, v.State, nil, nil)
 				if v.State == "" {
-					c.Reason = "udp_applicability_unverified"
+					c.Reason = applicability + "_applicability_unverified"
 				} else {
-					c.Reason = "udp_applicability_mismatch"
+					c.Reason = applicability + "_applicability_mismatch"
 				}
 				out.Components = append(out.Components, c)
 				continue

@@ -70,6 +70,21 @@ func (c Command) validateInstanceLifecycle() error {
 // A present stopped configuration is not a deleted instance; a detached
 // configuration is not NODRIX-managed even while its native workload runs.
 func (r Receipt) validateInstanceLifecycle(c Command) error {
+	if c.Action == STLTuneAction && r.State == "verified" {
+		t := c.STLTuning
+		if t == nil || r.Observed != "present" || r.DesiredLifecycle != t.Activation || r.NativeLifecycle != t.Activation || r.LifecycleRevision != t.Selection.Revision || r.NativeInstanceIdentity != t.Selection.NativeIdentity || !ValidDigest(r.NativeInstanceRevision) {
+			return errors.New("verified STL tuning requires exact retained activation and native identity")
+		}
+		return nil
+	}
+	if c.Action == CertificateApplyAction && r.State == "verified" {
+		a := c.CertificateApplication
+		if a == nil || r.Observed != "present" || r.DesiredLifecycle != a.Activation || r.NativeLifecycle != a.Activation ||
+			r.LifecycleRevision != a.Selection.Revision || !ValidDigest(r.NativeInstanceIdentity) || !ValidDigest(r.NativeInstanceRevision) {
+			return errors.New("verified certificate application requires exact retained activation and new native identity")
+		}
+		return nil
+	}
 	if c.InstanceLifecycle == nil || r.State != "verified" {
 		if r.DesiredLifecycle != "" || r.NativeLifecycle != "" || r.LifecycleRevision != "" || r.NativeInstanceIdentity != "" || r.NativeInstanceRevision != "" {
 			return errors.New("unexpected lifecycle evidence")
@@ -136,7 +151,7 @@ func (r Receipt) validateInstanceLifecycle(c Command) error {
 // For stored desired/returned intent, present denotes managed configuration,
 // not proof that a process is running or that a detached workload is absent.
 func (r Receipt) ManagedConfigurationPresent(c Command) bool {
-	if c.InstanceLifecycle != nil && r.DesiredLifecycle != "" {
+	if (c.InstanceLifecycle != nil || c.CertificateApplication != nil || c.STLTuning != nil) && r.DesiredLifecycle != "" {
 		return r.DesiredLifecycle == InstanceActive || r.DesiredLifecycle == InstanceStopped
 	}
 	return r.Observed == "present"

@@ -185,7 +185,7 @@ func recoveryComponentStep(v evidence.RuntimeComponent) DoctorRecoveryStep {
 		s.Code, s.NextCheck = "native_configuration_absent", "inspect_owned_configuration_and_removal_state"
 	case "unit_active", "process":
 		s.Code, s.NextCheck = "native_process_not_ready", "inspect_owned_unit_and_process"
-	case "control_listener", "entry_tcp", "entry_udp":
+	case "control_listener", "entry_tcp", "entry_udp", "tunnel_udp":
 		if v.Observed == "conflict" {
 			s.Code, s.NextCheck = "native_listener_conflict", "inspect_listener_owner_and_bind_claims"
 		} else {

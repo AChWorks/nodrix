@@ -43,6 +43,20 @@ func (v CapabilityEvidence) ValidateReport() error {
 				return errors.New("invalid verified artifact identity")
 			}
 		}
+		if a.STLProvider != nil {
+			if a.Adapter != "stl" || a.Artifact == nil || a.Artifact.VerifiedSHA256 == "" || a.STLProvider.Validate() != nil {
+				return errors.New("invalid STL provider observation")
+			}
+			observed := false
+			for _, check := range a.Checks {
+				if check.Name == "stl_provider_contract" && check.State == "observed" {
+					observed = true
+				}
+			}
+			if !observed {
+				return errors.New("missing STL provider observation check")
+			}
+		}
 		roles := map[string]bool{}
 		for _, r := range a.RoleArtifacts {
 			if a.Adapter != "frp" || (r.Role != "server" && r.Role != "client") || roles[r.Role] {
@@ -72,6 +86,9 @@ func cloneCapabilitySample(v CapabilityEvidence) CapabilityEvidence {
 	for i := range v.Adapters {
 		a := &v.Adapters[i]
 		a.Artifact = copyValue(a.Artifact)
+		if a.STLProvider != nil {
+			a.STLProvider = a.STLProvider.Clone()
+		}
 		a.RoleArtifacts = slices.Clone(a.RoleArtifacts)
 		a.Checks = slices.Clone(a.Checks)
 		a.Profiles = slices.Clone(a.Profiles)

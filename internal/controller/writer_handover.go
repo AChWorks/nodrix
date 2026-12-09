@@ -81,8 +81,33 @@ func (s *Store) AdmitWriterHandover(ctx context.Context, h recovery.WriterHandov
 	// the source Controller snapshot. Activate the compatible marker in
 	// the same transaction as history/authority import, before eligibility.
 	// A failed admission rolls back the marker and history together.
-	lifecycleHistory := journalVersion == recovery.AgentJournalInstanceLifecycleBound
-	if lifecycleHistory {
+	stlProtectedHistory := journalVersion >= recovery.AgentJournalSTLProtectedBound
+	stlTuningHistory := journalVersion >= recovery.AgentJournalSTLTuningBound
+	stlPlainHistory := journalVersion >= recovery.AgentJournalSTLPlainBound
+	certificateHistory := journalVersion >= recovery.AgentJournalCertificateApplicationBound
+	nativeBackhaulHistory := journalVersion >= recovery.AgentJournalNativeBackhaulBound
+	lifecycleHistory := journalVersion >= recovery.AgentJournalInstanceLifecycleBound
+	if stlProtectedHistory {
+		if err := s.requireSTLProtectedSchema(ctx, tx); err != nil {
+			return out, err
+		}
+	} else if stlTuningHistory {
+		if err := s.requireSTLTuningSchema(ctx, tx); err != nil {
+			return out, err
+		}
+	} else if stlPlainHistory {
+		if err := s.requireSTLPlainSchema(ctx, tx); err != nil {
+			return out, err
+		}
+	} else if certificateHistory {
+		if err := s.requireCertificateApplicationSchema(ctx, tx); err != nil {
+			return out, err
+		}
+	} else if nativeBackhaulHistory {
+		if err := s.requireNativeBackhaulSchema(ctx, tx); err != nil {
+			return out, err
+		}
+	} else if lifecycleHistory {
 		if err := s.requireInstanceLifecycleSchema(ctx, tx); err != nil {
 			return out, err
 		}
@@ -177,6 +202,21 @@ func (s *Store) AdmitWriterHandover(ctx context.Context, h recovery.WriterHandov
 	}
 	if lifecycleHistory {
 		s.instanceLifecycleSchema.Store(true)
+	}
+	if nativeBackhaulHistory {
+		s.nativeBackhaulSchema.Store(true)
+	}
+	if certificateHistory {
+		s.certificateApplicationSchema.Store(true)
+	}
+	if stlPlainHistory {
+		s.stlPlainSchema.Store(true)
+	}
+	if stlTuningHistory {
+		s.stlTuningSchema.Store(true)
+	}
+	if stlProtectedHistory {
+		s.stlProtectedSchema.Store(true)
 	}
 	out.State, out.Enrolled = "admitted", enrolled
 	return out, nil

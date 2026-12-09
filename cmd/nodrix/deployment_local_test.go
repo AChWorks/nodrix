@@ -1,7 +1,9 @@
 package main
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -122,5 +124,94 @@ func TestLocalLifecycleReleaseInstallTimeoutFallback(t *testing.T) {
 		result.Acquisition.Installed.Identity != id || len(result.MetadataAttempts) != 2 || result.MetadataAttempts[0].State != "failed" ||
 		result.MetadataAttempts[1].State != "resolved_metadata" {
 		t.Fatal(out.String(), err)
+	}
+}
+
+func TestLocalLifecycleDiscoversReleaseWithoutStore(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	plan := filepath.Join(dir, "plan.json")
+	metadata := filepath.Join(dir, "metadata.json")
+	if err := os.WriteFile(metadata, []byte(`{"tag_name":"new-provider-release","draft":false,"prerelease":false,"assets":[{"name":"new-linux-amd64.tar.gz","state":"uploaded","size":7}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p := localLifecyclePlan{Metadata: &deployment.ArtifactSource{Kind: deployment.LocalSource, Locator: metadata}}
+	raw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(plan, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err = runLocalLifecycle(ctx, []string{"-plan", plan, "-action", "release-discover"}, &out); err != nil {
+		t.Fatal(out.String(), err)
+	}
+	var got deployment.ReleaseInventory
+	if err = json.Unmarshal(out.Bytes(), &got); err != nil || got.Version != "new-provider-release" || got.Channel != "stable" || len(got.Assets) != 1 || got.Assets[0].Identity != nil {
+		t.Fatal(out.String(), err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 2 {
+		t.Fatal("read-only discovery created files", entries, err)
+	}
+}
+
+func TestLocalLifecycleArchiveAcquisitionReceipt(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	store := filepath.Join(dir, "store")
+	if _, err := deployment.CreateVersionStore(ctx, store); err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte("fixture native executable")
+	var raw bytes.Buffer
+	gz := gzip.NewWriter(&raw)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{Name: "release/native", Mode: 0755, Size: int64(len(payload))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(dir, "native.tar.gz")
+	if err := os.WriteFile(archive, raw.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	plan := filepath.Join(dir, "plan")
+	p := localLifecyclePlan{Store: store, Release: &deployment.ReleaseExecutable{Component: "native", Version: "future-tag", OS: "linux", Arch: "amd64", Identity: artifact.Identity{Bytes: int64(raw.Len()), SHA256: protocol.Digest(raw.Bytes())}},
+		Sources:        []deployment.ArtifactSource{{Kind: deployment.LocalSource, Locator: archive}},
+		ArchiveMembers: []deployment.ArchiveMemberSelection{{Name: "release/native"}}}
+	run := func() (deployment.ReleaseArchiveResult, error) {
+		t.Helper()
+		data, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(plan, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		runErr := runLocalLifecycle(ctx, []string{"-plan", plan, "-action", "release-archive-acquire"}, &out)
+		var got deployment.ReleaseArchiveResult
+		if err = json.Unmarshal(out.Bytes(), &got); err != nil {
+			t.Fatal(out.String(), err)
+		}
+		return got, runErr
+	}
+	got, err := run()
+	if err != nil || len(got.Members) != 1 || got.Members[0].Identity.SHA256 != protocol.Digest(payload) || got.Members[0].Installed == nil || !got.Members[0].Installed.Durable {
+		t.Fatal(got, err)
+	}
+	p.ArchiveMembers = append(p.ArchiveMembers, deployment.ArchiveMemberSelection{Name: "absent"})
+	got, err = run()
+	if err == nil || len(got.Members) != 0 || len(got.Attempts) != 1 || got.Attempts[0].State != "verified_bytes" {
+		t.Fatal(got, err)
 	}
 }

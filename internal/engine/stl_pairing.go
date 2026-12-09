@@ -57,7 +57,7 @@ type wireGuardCreatorRequest struct {
 
 // WireGuard setup uses the same public endpoint semantics as a managed
 // Link; use a shared helper for address syntax without generating dummy keys.
-func (c WireGuardCreate) request(cap stlProviderCapabilities) (wireGuardCreatorRequest, error) {
+func (c WireGuardCreate) request(cap STLProviderCapabilities) (wireGuardCreatorRequest, error) {
 	out := wireGuardCreatorRequest{ID: c.LinkID, Underlay: wireGuardPair{c.UnderlayLocal, c.UnderlayPeer},
 		Addresses: wireGuardPair{c.Local, c.Peer}, ListenPort: c.ListenPort, PeerPort: c.PeerPort,
 		LocalKeepalive: c.LocalKeepalive, PeerKeepalive: c.PeerKeepalive}
@@ -114,24 +114,28 @@ type WireGuardPreview struct {
 	Confirmation  string            `json:"import_confirmation"`
 }
 
+type stlQuickPreview struct {
+	Schema         int    `json:"schema_version"`
+	PairingSchema  int    `json:"pairing_schema_version"`
+	Mode           string `json:"mode"`
+	ID             string `json:"link_id"`
+	Backend        string `json:"backend"`
+	Encapsulation  string `json:"encapsulation"`
+	UnderlayLocal  string `json:"local_underlay"`
+	UnderlayPeer   string `json:"peer_underlay"`
+	Local          string `json:"local_address"`
+	Peer           string `json:"peer_address"`
+	HasCredential  bool   `json:"has_credential"`
+	Sensitive      bool   `json:"sensitive"`
+	CredentialKind string `json:"credential_kind"`
+	Confirmation   string `json:"import_confirmation"`
+}
+
 func decodeWireGuardPreview(raw []byte) (WireGuardPreview, error) {
 	var p struct {
-		Schema         int                     `json:"schema_version"`
-		PairingSchema  int                     `json:"pairing_schema_version"`
-		Mode           string                  `json:"mode"`
-		ID             string                  `json:"link_id"`
-		Backend        string                  `json:"backend"`
-		Encapsulation  string                  `json:"encapsulation"`
-		UnderlayLocal  string                  `json:"local_underlay"`
-		UnderlayPeer   string                  `json:"peer_underlay"`
-		Local          string                  `json:"local_address"`
-		Peer           string                  `json:"peer_address"`
-		HasCredential  bool                    `json:"has_credential"`
-		Sensitive      bool                    `json:"sensitive"`
-		CredentialKind string                  `json:"credential_kind"`
-		Confirmation   string                  `json:"import_confirmation"`
-		WireGuard      *protocol.WireGuardLink `json:"wireguard"`
-		Routing        *wireGuardRouting       `json:"wireguard_routing"`
+		stlQuickPreview
+		WireGuard *protocol.WireGuardLink `json:"wireguard"`
+		Routing   *wireGuardRouting       `json:"wireguard_routing"`
 	}
 	if json.Unmarshal(raw, &p) != nil || p.Schema != 1 || (p.PairingSchema != 3 && p.PairingSchema != 5) ||
 		p.Mode != "quick" || p.Backend != "wireguard" || p.Encapsulation != "udp" ||
@@ -170,7 +174,7 @@ func decodeWireGuardPreview(raw []byte) (WireGuardPreview, error) {
 // Open only the operator-selected protected regular file, without
 // following a final symlink. Use the same descriptor for review and
 // apply, and let the native provider validate original bytes/token.
-func openWireGuardHandoff(path string) (*os.File, error) {
+func openSTLHandoff(path string) (*os.File, error) {
 	if !filepath.IsAbs(path) {
 		return nil, errors.New("select an absolute protected handoff file")
 	}
@@ -202,14 +206,7 @@ func (s STL) pairingCall(ctx context.Context, in io.Reader, args ...string) ([]b
 	cmd.Stdin = in
 	out, err := cmd.Output()
 	if err != nil {
-		var r stlResult
-		r.MachineDecoded = json.Unmarshal(out, &r) == nil
-		// Do not relay arbitrary upstream text or include file/secret
-		// bytes. A typed conflict remains reconciliation, not success.
-		if r.MachineDecoded && r.Schema == 1 && r.Error.Code == "conflict" && r.Error.Reason == "saved_link_precondition_failed" {
-			return nil, diagnostic.Known("stl.pairing.conflict", "conflict", errors.New("selected provider intent changed; reconcile the original protected handoff"))
-		}
-		return nil, diagnostic.WithDetail("stl.pairing.native", "unknown", "native protected operation not confirmed; inspect saved intent and preserve the original handoff", err)
+		return nil, pairingNativeFailure(out, err)
 	}
 	if err = verifyBinary(ctx, s.Binary, s.Digest); err != nil {
 		return nil, diagnostic.Wrap("stl.pairing.artifact_changed", err)
@@ -217,11 +214,44 @@ func (s STL) pairingCall(ctx context.Context, in io.Reader, args ...string) ([]b
 	return out, nil
 }
 
-func (s STL) previewWireGuardFile(ctx context.Context, f *os.File) (WireGuardPreview, error) {
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return WireGuardPreview{}, err
+// Map only published native machine categories to authored diagnostics.
+// Never relay raw upstream detail, reason prose, protected bytes or stderr.
+// A category is not proof that a failed mutation had no effect.
+func pairingNativeFailure(raw []byte, cause error) error {
+	var r stlResult
+	if json.Unmarshal(raw, &r) == nil && r.Schema == 1 {
+		if evidence := r.Error.Evidence; evidence != nil && evidence.DesiredState == "committed" {
+			switch evidence.Stage {
+			case "credential_retirement":
+				return diagnostic.WithDetail("stl.protected.retirement", "unknown", "native desired-state commit completed but protected material retirement remains unconfirmed; preserve the original receipt and inspect exact native retirement", cause)
+			case "protected_handoff_cleanup":
+				return diagnostic.WithDetail("stl.protected.retirement", "unknown", "native desired-state commit completed but original protected handoff cleanup remains unconfirmed; inspect the native receipt without repeating Remove", cause)
+			}
+		}
+		switch r.Error.Code {
+		case "invalid", "validation_failed":
+			return diagnostic.WithDetail("stl.pairing.native", "validation", "native provider rejected the selected request or protected handoff; inspect original selection and saved intent", cause)
+		case "unsupported":
+			return diagnostic.WithDetail("stl.pairing.native", "unsupported", "selected native operation or prerequisite unavailable; inspect provider capabilities and diagnostics", cause)
+		case "conflict":
+			if r.Error.Reason == "saved_link_precondition_failed" {
+				return diagnostic.WithDetail("stl.pairing.conflict", "conflict", "selected provider intent changed; reconcile the original protected handoff", cause)
+			}
+			return diagnostic.WithDetail("stl.pairing.conflict", "conflict", "native protected operation conflicts with selected state; reconcile original intent before retry", cause)
+		}
 	}
-	raw, err := s.pairingCall(ctx, f, "link", "preview", "--stdin")
+	return diagnostic.WithDetail("stl.pairing.native", "unknown", "native protected operation not confirmed; inspect saved intent and preserve the original handoff", cause)
+}
+
+func (s STL) previewQuickFile(ctx context.Context, f io.ReadSeeker) ([]byte, error) {
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	return s.pairingCall(ctx, f, "link", "preview", "--stdin")
+}
+
+func (s STL) previewWireGuardFile(ctx context.Context, f io.ReadSeeker) (WireGuardPreview, error) {
+	raw, err := s.previewQuickFile(ctx, f)
 	if err != nil {
 		return WireGuardPreview{}, err
 	}
@@ -229,7 +259,7 @@ func (s STL) previewWireGuardFile(ctx context.Context, f *os.File) (WireGuardPre
 }
 
 func (s STL) PreviewWireGuard(ctx context.Context, path string) (WireGuardPreview, error) {
-	f, err := openWireGuardHandoff(path)
+	f, err := openSTLHandoff(path)
 	if err != nil {
 		return WireGuardPreview{}, err
 	}
@@ -306,15 +336,25 @@ func (s STL) CreateWireGuard(ctx context.Context, c WireGuardCreate, path string
 		return protocol.Resource{}, err
 	}
 	expected := invertWireGuardPreview(preview.Resource)
-	l, w := expected.Link, expected.Link.WireGuard
-	if expected.Instance != c.LinkID || preview.PairingSchema != wantPairing || l.UnderlayLocal != c.UnderlayLocal || l.UnderlayPeer != c.UnderlayPeer ||
-		l.Local != c.Local || l.Peer != c.Peer || w.ListenPort != c.ListenPort || w.PeerPort != c.PeerPort ||
-		w.LocalKeepalive != c.LocalKeepalive || w.PeerKeepalive != c.PeerKeepalive ||
-		!equalWireGuardPrefixes(w.LocalRoutedPrefixes, c.LocalRoutedPrefixes) || !equalWireGuardPrefixes(w.PeerRoutedPrefixes, c.PeerRoutedPrefixes) {
+	if preview.PairingSchema != wantPairing || !c.matchesPublicResource(expected) {
 		return protocol.Resource{}, errors.New("protected creator handoff public intent differs; preserve for reconciliation")
 	}
 	expected.Link.WireGuard.ProviderIncarnation = r.ProviderIdentity.Incarnation
 	return s.verifyPairedResource(ctx, expected)
+}
+
+// Compare the selected endpoint's reviewed public inputs with the
+// provider-generated public projection; keys and native incarnation are
+// readback, never fabricated creator inputs.
+func (c WireGuardCreate) matchesPublicResource(v protocol.Resource) bool {
+	if v.Instance != c.LinkID || v.Link == nil || v.Link.WireGuard == nil || v.Link.Backend != protocol.STLModeWireGuard {
+		return false
+	}
+	l, w := v.Link, v.Link.WireGuard
+	return l.UnderlayLocal == c.UnderlayLocal && l.UnderlayPeer == c.UnderlayPeer &&
+		l.Local == c.Local && l.Peer == c.Peer && w.ListenPort == c.ListenPort && w.PeerPort == c.PeerPort &&
+		w.LocalKeepalive == c.LocalKeepalive && w.PeerKeepalive == c.PeerKeepalive &&
+		equalWireGuardPrefixes(w.LocalRoutedPrefixes, c.LocalRoutedPrefixes) && equalWireGuardPrefixes(w.PeerRoutedPrefixes, c.PeerRoutedPrefixes)
 }
 
 func (s STL) verifyPairedResource(ctx context.Context, expected protocol.Resource) (protocol.Resource, error) {
@@ -333,15 +373,19 @@ func (s STL) verifyPairedResource(ctx context.Context, expected protocol.Resourc
 // local preview and exact confirmation. A newly opened, changed file
 // never silently replaces the reviewed selection.
 func (s STL) applyWireGuardHandoff(ctx context.Context, path string, review WireGuardPreview, sender bool) (protocol.Resource, error) {
-	if !protocol.ValidDigest(review.Confirmation) || review.Resource.Validate() != nil || review.Resource.Link == nil ||
-		review.Resource.Link.Backend != protocol.STLModeWireGuard {
-		return protocol.Resource{}, errors.New("select exact reviewed protected WireGuard handoff")
-	}
-	f, err := openWireGuardHandoff(path)
+	f, err := openSTLHandoff(path)
 	if err != nil {
 		return protocol.Resource{}, err
 	}
 	defer f.Close()
+	return s.applyWireGuardHandoffReader(ctx, f, review, sender)
+}
+
+func (s STL) applyWireGuardHandoffReader(ctx context.Context, f io.ReadSeeker, review WireGuardPreview, sender bool) (protocol.Resource, error) {
+	if !protocol.ValidDigest(review.Confirmation) || review.Resource.Validate() != nil || review.Resource.Link == nil ||
+		review.Resource.Link.Backend != protocol.STLModeWireGuard {
+		return protocol.Resource{}, errors.New("select exact reviewed protected WireGuard handoff")
+	}
 	current, err := s.previewWireGuardFile(ctx, f)
 	if err != nil {
 		return protocol.Resource{}, err
@@ -359,7 +403,7 @@ func (s STL) applyWireGuardHandoff(ctx context.Context, path string, review Wire
 	mode, ok := cap.mode("wireguard", "udp")
 	if !ok || cap.IntentSchema != 1 || cap.ResponseSchema != 1 ||
 		mode.PairingFormat != "quick_link" || !slices.Contains(mode.PairingSchemas, current.PairingSchema) ||
-		(current.PairingSchema == 5 && !mode.RoutedPeerPrefixes) {
+		(current.PairingSchema == 5 && !providerAdvertises(mode.RoutedPeerPrefixes)) {
 		return protocol.Resource{}, errors.New("selected provider does not advertise this native protected pairing")
 	}
 	op, expected := "import", current.Resource

@@ -8,27 +8,21 @@ import (
 	"strings"
 )
 
-// STL's native GRE v1 contract binds identical nonzero source/destination
-// encapsulation ports. Do not accept a different or unknown native shape.
+// Legacy provider status predates the exact public intent contract. Only
+// this historical fallback needs the local encapsulation field to match
+// the selected public configuration. New providers own this check.
 type kernelTunnelEncapsulation struct {
 	Type  string `json:"type"`
 	Sport uint16 `json:"sport"`
 	Dport uint16 `json:"dport"`
 }
 
-func observedFOUPort(encap *kernelTunnelEncapsulation) (uint16, bool) {
-	if encap == nil || encap.Type != "fou" || encap.Sport == 0 || encap.Sport != encap.Dport {
-		return 0, false
-	}
-	return encap.Sport, true
+func exactUDPEncapsulation(encap *kernelTunnelEncapsulation, mode string, port uint16) bool {
+	return encap != nil && encap.Type == mode && port != 0 && encap.Sport == port && encap.Dport == port
 }
 
-func exactFOUEncapsulation(encap *kernelTunnelEncapsulation, port uint16) bool {
-	p, ok := observedFOUPort(encap)
-	return ok && p == port
-}
-
-// Match upstream's exact source-bound underlay resolution and FOU receive
+// Only the legacy provider fallback needs this independent readback. Match
+// upstream's exact source-bound underlay resolution and FOU receive
 // tuple. The interface status alone cannot establish this mapping.
 // Never create, remove or repair a native mapping here: STL owns it.
 func verifyFOUReceiver(ctx context.Context, run func(context.Context, ...string) ([]byte, error), local, peer string, port uint16) (present, conflict bool, err error) {

@@ -28,7 +28,7 @@ var panelFRPMessages = map[string][2]string{
 	"frp_server_name":             {"TLS server name (optional)", "نام سرور TLS (اختیاری)"},
 	"frp_system_ca":               {"Use system CA trust", "استفاده از CA سیستم"},
 	"frp_login_fail_exit":         {"Login failure behavior", "رفتار هنگام ناموفق بودن ورود"},
-	"frp_login_default":           {"Default (retry)", "پیش‌فرض (تلاش مجدد)"},
+	"frp_login_default":           {"Engine default", "پیش‌فرض موتور"},
 	"frp_login_exit":              {"Exit on failure", "خروج در صورت خطا"},
 	"frp_login_retry":             {"Keep retrying", "ادامه تلاش مجدد"},
 	"frp_proxies":                 {"Proxies", "پراکسی‌ها"},

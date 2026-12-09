@@ -117,6 +117,29 @@ func TestFRPOperationForm(t *testing.T) {
 	}
 }
 
+func TestFRPLoginFailureChoices(t *testing.T) {
+	for _, choice := range []string{"", "yes", "no"} {
+		_, form := frpFixtureForms()
+		form.Set("frp_login_fail_exit", choice)
+		c, _, err := parseFixtureOperation(t, form)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := c.Resource.FRP.Client.LoginFailExit
+		if (got == nil) != (choice == "") || got != nil && *got != (choice == "yes") {
+			t.Fatal("login failure choice changed", choice, got)
+		}
+		o := &panelOperations{Form: map[string]string{}}
+		fillOperationForm(o, c)
+		if o.Form["frp_login_fail_exit"] != choice {
+			t.Fatal("login failure choice lost in edit", choice, o.Form["frp_login_fail_exit"])
+		}
+	}
+	if panelText("en", "frp_login_default") != "Engine default" {
+		t.Fatal("native default label still promises manager retry")
+	}
+}
+
 func TestGREFouOperationForm(t *testing.T) {
 	form := url.Values{"engine": {"stl"}, "node": {"fixture-node"}, "action": {"ensure"}, "backend": {"gre-fou"}, "underlay_local": {"192.0.2.1"}, "underlay_peer": {"192.0.2.2"}, "local": {"198.18.1.1/30"}, "peer": {"198.18.1.2/30"}, "udp_port": {"55347"}}
 	c, _, err := parseFixtureOperation(t, form)

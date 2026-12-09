@@ -10,7 +10,7 @@ const ResourceFeatureGREFou = "stl_gre_fou"
 // The codec features are independent of installed adapter readiness or
 // authorization. Advertise only understood shapes; echo the intersection.
 func ResourceFeatures() []string {
-	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle}
+	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle, ResourceFeatureBackhaulTransports, ResourceFeatureCertificateApplication, ResourceFeatureSTLPlain, ResourceFeatureSTLTuning, ResourceFeatureSTLProtected, ResourceFeatureSTLCarrier}
 }
 
 func SharedResourceFeatures(peer []string) []string {
@@ -27,7 +27,25 @@ func (r Resource) RequiredResourceFeature() string {
 	if r.Engine == "frp" || r.Engine == "probe" && r.Probe != nil && r.Probe.Spec.UsesFRPDependencies() {
 		return ResourceFeatureFRP
 	}
+	if r.Engine == "backhaul" && r.Backhaul != nil {
+		if r.Backhaul.UsesNativeConfig() {
+			return ResourceFeatureBackhaulTransports
+		}
+		return ""
+	}
 	if r.Engine == "stl" && r.Link != nil {
+		if r.Link.IsCarrier() {
+			return ResourceFeatureSTLCarrier
+		}
+		if r.Link.IsIPsec() {
+			return ResourceFeatureSTLProtected
+		}
+		if r.Link.UsesSTLTuningConfig() {
+			return ResourceFeatureSTLTuning
+		}
+		if r.Link.UsesPlainNativeConfig() {
+			return ResourceFeatureSTLPlain
+		}
 		return STLResourceFeature(r.Link.Backend)
 	}
 	return ""
@@ -37,6 +55,12 @@ func STLResourceFeature(backend string) string {
 	switch backend {
 	case STLModeGREFou:
 		return ResourceFeatureGREFou
+	case STLModeGREGue, STLModeIPIPFou, STLModeIPIPGue, STLModeL2TPv3:
+		return ResourceFeatureSTLPlain
+	case STLModeIPsecESP, STLModeIPsecNATT:
+		return ResourceFeatureSTLProtected
+	case STLModeWSS, STLModeQUIC, STLModeMASQUE:
+		return ResourceFeatureSTLCarrier
 	case STLModeWireGuard:
 		return ResourceFeatureSTLWireGuard
 	default:
@@ -45,6 +69,12 @@ func STLResourceFeature(backend string) string {
 }
 
 func (c Command) RequiredResourceFeature() string {
+	if c.STLTuning != nil || c.Action == STLTuneAction {
+		return ResourceFeatureSTLTuning
+	}
+	if c.Action == CertificateApplyAction || c.CertificateApplication != nil || c.CertificateRecovery != nil {
+		return ResourceFeatureCertificateApplication
+	}
 	if c.InstanceLifecycle != nil || c.IsInstanceLifecycleMutation() {
 		return ResourceFeatureInstanceLifecycle
 	}
@@ -60,7 +90,26 @@ func (c Command) RequiredResourceFeature() string {
 // v1 operation, even after an actual Controller rollback.
 const CommandFRPRegistrationVersion = 2
 
+// An earlier decoder cannot execute a native Backhaul configuration with
+// its mapping/options fields silently dropped, even during lifecycle actions.
+const CommandNativeBackhaulVersion = 4
+
 func (c Command) WireVersion() int {
+	if c.Resource.Link != nil && (c.Resource.Link.IsIPsec() || c.Resource.Link.IsCarrier()) {
+		return CommandSTLProtectedVersion
+	}
+	if c.STLTuning != nil || c.Action == STLTuneAction || c.Resource.Link != nil && c.Resource.Link.UsesSTLTuningConfig() {
+		return CommandSTLTuningVersion
+	}
+	if c.Resource.Link != nil && c.Resource.Link.UsesPlainNativeConfig() {
+		return CommandSTLPlainVersion
+	}
+	if c.Action == CertificateApplyAction || c.CertificateApplication != nil || c.CertificateRecovery != nil {
+		return CommandCertificateApplicationVersion
+	}
+	if c.Resource.Backhaul != nil && c.Resource.Backhaul.UsesNativeConfig() {
+		return CommandNativeBackhaulVersion
+	}
 	if c.InstanceLifecycle != nil || c.IsInstanceLifecycleMutation() {
 		return CommandInstanceLifecycleVersion
 	}
@@ -75,6 +124,28 @@ func (c Command) ResourceFeatureSupported(features []string) bool {
 	base := c.Resource.RequiredResourceFeature()
 	extended := c.Resource.FRP != nil && c.Resource.FRP.UsesRegistrationOptions()
 	versioned := c.Version > Version || c.WireVersion() > Version
+	// Carrier extends the same unpublished protected wire/storage family,
+	// but advertises a distinct mode codec for mixed development peers.
+	if c.Version == CommandSTLProtectedVersion && !slices.Contains(features, ResourceFeatureSTLProtected) {
+		return false
+	}
+	if c.Version == CommandSTLTuningVersion {
+		if !slices.Contains(features, ResourceFeatureSTLTuning) || !slices.Contains(features, ResourceFeatureSTLPlain) {
+			return false
+		}
+		if c.Resource.Link != nil {
+			switch c.Resource.Link.Backend {
+			case STLModeWireGuard:
+				if !slices.Contains(features, ResourceFeatureSTLWireGuard) {
+					return false
+				}
+			case STLModeGREFou:
+				if !slices.Contains(features, ResourceFeatureGREFou) {
+					return false
+				}
+			}
+		}
+	}
 	return (f == "" || slices.Contains(features, f)) && (base == "" || slices.Contains(features, base)) &&
 		(!extended || slices.Contains(features, ResourceFeatureFRPRegistration)) && (!versioned || c.Version == c.WireVersion())
 }
@@ -87,11 +158,25 @@ func (c Command) RequiresExtendedStorage() bool {
 
 // Map the NODRIX typed mode to the upstream STL native contract.
 func (l Link) STLNativeMode() (backend, encapsulation string) {
-	if l.Backend == STLModeGREFou {
+	switch l.Backend {
+	case STLModeIPsecESP:
+		return "ipsec", "esp"
+	case STLModeIPsecNATT:
+		return "ipsec", "nat-t"
+	case STLModeGREFou:
 		return "gre", "fou"
+	case STLModeGREGue:
+		return "gre", "gue"
+	case STLModeIPIPFou:
+		return "ipip", "fou"
+	case STLModeIPIPGue:
+		return "ipip", "gue"
 	}
-	if l.Backend == STLModeWireGuard {
-		return "wireguard", "udp"
+	switch l.Backend {
+	case STLModeWireGuard, STLModeWSS, STLModeQUIC:
+		return l.Backend, "udp"
+	case STLModeMASQUE:
+		return l.Backend, "tls"
 	}
 	return l.Backend, "native"
 }

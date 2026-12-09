@@ -60,10 +60,30 @@ func readNativeMigrationPlan(ctx context.Context, q migrationRowReader, key stri
 func decodeNativeSelection(binding, plan, command []byte, state string, v protocol.Resource) (engine.NativeVersionBinding, error) {
 	var b engine.NativeVersionBinding
 	var c protocol.Command
-	if json.Unmarshal(binding, &b) != nil || b.ValidateFor(v) != nil ||
-		json.Unmarshal(command, &c) != nil || !sameSpec(mustJSON(c.Resource), v) ||
+	if json.Unmarshal(binding, &b) != nil || b.ValidateFor(v) != nil || json.Unmarshal(command, &c) != nil ||
 		(state != "verified" && state != "rejected") {
 		return b, errors.New("invalid retained native engine selection")
+	}
+	if c.Action == protocol.CertificateApplyAction {
+		p, err := decodeCertificatePlan(plan, c)
+		if err != nil {
+			return b, err
+		}
+		expected, spec, outcome := p.Plan.Source, c.Resource, "source"
+		if state == "verified" {
+			expected, outcome = p.Plan.Target, "target"
+			spec, err = c.CertificateTarget()
+			if err != nil {
+				return b, err
+			}
+		}
+		if b != expected || p.Outcome != outcome || !sameSpec(mustJSON(spec), v) {
+			return b, errors.New("effective native selection lacks exact terminal certificate application evidence")
+		}
+		return b, nil
+	}
+	if !sameSpec(mustJSON(c.Resource), v) {
+		return b, errors.New("retained native engine selection differs from current spec")
 	}
 	p, err := decodeNativeMigrationPlan(plan, c)
 	if err != nil {
@@ -179,7 +199,7 @@ func validateNativeMigrationState(ctx context.Context, tx *sql.Tx, version int) 
 	if !journalSchemaNativeMigration(version) {
 		var incompatible bool
 		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM operations WHERE json_valid(CAST(command AS TEXT))
-AND json_extract(CAST(command AS TEXT),'$.action')=?)`, protocol.EngineMigrateAction).Scan(&incompatible)
+AND json_extract(CAST(command AS TEXT),'$.action') IN (?,?))`, protocol.EngineMigrateAction, protocol.CertificateApplyAction).Scan(&incompatible)
 		if err != nil {
 			return err
 		}
@@ -197,29 +217,46 @@ AND json_extract(CAST(command AS TEXT),'$.action')=?)`, protocol.EngineMigrateAc
 	}
 	// Check only engine migration history, not every historical operation.
 	// Also catch a plan incorrectly attached to a different action.
-	rows, err := tx.QueryContext(ctx, `SELECT o.id,o.source,o.fingerprint,o.command,o.state,m.plan
+	rows, err := tx.QueryContext(ctx, `SELECT o.id,o.source,o.fingerprint,o.command,o.state,m.plan,o.receipt
 FROM operations o LEFT JOIN native_engine_migrations m ON m.operation=o.id
-WHERE m.operation IS NOT NULL OR (json_valid(CAST(o.command AS TEXT)) AND json_extract(CAST(o.command AS TEXT),'$.action')=?)`, protocol.EngineMigrateAction)
+WHERE m.operation IS NOT NULL OR (json_valid(CAST(o.command AS TEXT)) AND json_extract(CAST(o.command AS TEXT),'$.action') IN (?,?))`, protocol.EngineMigrateAction, protocol.CertificateApplyAction)
 	if err != nil {
 		return err
 	}
 	for rows.Next() {
 		var id, source, fp, state string
-		var raw, plan []byte
+		var raw, plan, receipt []byte
 		var c protocol.Command
-		if err = rows.Scan(&id, &source, &fp, &raw, &state, &plan); err != nil {
+		if err = rows.Scan(&id, &source, &fp, &raw, &state, &plan, &receipt); err != nil {
 			rows.Close()
 			return err
 		}
-		if json.Unmarshal(raw, &c) != nil || c.Action != protocol.EngineMigrateAction || c.Validate() != nil ||
+		if json.Unmarshal(raw, &c) != nil || (c.Action != protocol.EngineMigrateAction && c.Action != protocol.CertificateApplyAction) || c.Validate() != nil ||
 			c.ValidateSource(source) != nil || id != operationKey(source, c.ID) || fp != c.Fingerprint() {
 			rows.Close()
 			return errors.New("invalid retained native engine migration operation")
+		}
+		if c.Action == protocol.CertificateApplyAction && version < journalCertificateApplication {
+			rows.Close()
+			return errors.New("certificate application history requires compatible journal schema")
 		}
 		if len(plan) == 0 {
 			if state != "rejected" {
 				rows.Close()
 				return errors.New("admitted native engine migration lacks preparation")
+			}
+		} else if c.Action == protocol.CertificateApplyAction {
+			p, e := decodeCertificatePlan(plan, c)
+			if e != nil || version < journalCertificateApplication || state == "verified" && p.Outcome != "target" || state == "rejected" && p.Outcome != "source" {
+				rows.Close()
+				return errors.Join(errors.New("invalid retained certificate application outcome"), e)
+			}
+			if state == "verified" {
+				var r protocol.Receipt
+				if json.Unmarshal(receipt, &r) != nil || r.ValidateFor(c, source) != nil || r.PreviousCertificateGeneration != p.Plan.PreviousGeneration {
+					rows.Close()
+					return errors.New("certificate receipt and retained previous generation differ")
+				}
 			}
 		} else if _, err = decodeNativeMigrationPlan(plan, c); err != nil {
 			rows.Close()

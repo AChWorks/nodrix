@@ -258,7 +258,8 @@ func (p NativeL3Pair) BackhaulControl(listener, dialer BackhaulControlEnd) (Back
 	}
 	if listener.Resource.Engine != "backhaul" || dialer.Resource.Engine != "backhaul" ||
 		listener.Resource.Validate() != nil || dialer.Resource.Validate() != nil ||
-		listener.Resource.Backhaul.Role != protocol.BackhaulServer || dialer.Resource.Backhaul.Role != protocol.BackhaulClient {
+		listener.Resource.Backhaul.Role != protocol.BackhaulServer || dialer.Resource.Backhaul.Role != protocol.BackhaulClient ||
+		listener.Resource.Backhaul.Transport != dialer.Resource.Backhaul.Transport {
 		return BackhaulControlDependency{}, errors.New("valid Backhaul listener and dialer intent required")
 	}
 	var d Direction

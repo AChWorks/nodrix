@@ -12,7 +12,20 @@ import (
 // PreviewOperation is a read-only preparation against the current writer and
 // authority. It is not a reservation or a native network preflight.
 func (s *Store) PreviewOperation(ctx context.Context, c protocol.Command, actor string) (protocol.Command, error) {
-	if c.InstanceLifecycle != nil && c.Epoch != "" && (c.Epoch != s.epoch || c.WriterGeneration != s.writerGeneration) {
+	c, err := s.normalizeOperationPreview(c, actor)
+	if err != nil {
+		return c, err
+	}
+	tx, _, err := beginBrowse(ctx, s)
+	if err != nil {
+		return c, err
+	}
+	defer tx.Rollback(ctx)
+	return s.previewOperationFrom(ctx, tx, c)
+}
+
+func (s *Store) normalizeOperationPreview(c protocol.Command, actor string) (protocol.Command, error) {
+	if (c.InstanceLifecycle != nil || c.CertificateApplication != nil || c.CertificateRecovery != nil) && c.Epoch != "" && (c.Epoch != s.epoch || c.WriterGeneration != s.writerGeneration) {
 		return c, diagnostic.Known("lifecycle.selection.writer", "conflict", ErrConflict)
 	}
 	if c.Version > protocol.Version && c.WireVersion() != c.Version {
@@ -31,14 +44,15 @@ func (s *Store) PreviewOperation(ctx context.Context, c protocol.Command, actor 
 	if c.Action == "takeover" || c.Action == "release" {
 		return c, diagnostic.Known("preview.action", "validation", errors.New("local authority operation requires local peer"))
 	}
-	tx, _, err := beginBrowse(ctx, s)
-	if err != nil {
-		return c, err
-	}
-	defer tx.Rollback(ctx)
+	return c, nil
+}
+
+// A normalized, validated command can be checked inside an existing
+// read-only snapshot without opening a second transaction.
+func (s *Store) previewOperationFrom(ctx context.Context, tx pgx.Tx, c protocol.Command) (protocol.Command, error) {
 	var enrolled, revoked bool
 	var writer string
-	err = tx.QueryRow(ctx, "SELECT enrolled AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$2),revoked,writer_generation FROM nodes WHERE id=$1", c.Node, s.writerGeneration).Scan(&enrolled, &revoked, &writer)
+	err := tx.QueryRow(ctx, "SELECT enrolled AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$2),revoked,writer_generation FROM nodes WHERE id=$1", c.Node, s.writerGeneration).Scan(&enrolled, &revoked, &writer)
 	if err != nil {
 		return c, diagnostic.Wrap("preview.node", err)
 	}
@@ -58,10 +72,10 @@ func (s *Store) PreviewOperation(ctx context.Context, c protocol.Command, actor 
 	// An exact native migration, repair or coordinated route selection
 	// belongs to the selected authority incarnation. Unlike an ordinary
 	// preview, it cannot be silently rebound to a newly observed fence.
-	if (c.Action == "repair" || c.Action == protocol.EngineMigrateAction || c.IsRouteTransition() || c.InstanceLifecycle != nil) && selectedFence != c.Fence {
+	if (c.Action == "repair" || c.Action == protocol.EngineMigrateAction || c.IsRouteTransition() || c.InstanceLifecycle != nil || c.CertificateApplication != nil || c.CertificateRecovery != nil) && selectedFence != c.Fence {
 		return c, diagnostic.Known("operation.preview.fence_changed", "conflict", ErrConflict)
 	}
-	if c.IsInstanceLifecycleMutation() {
+	if c.IsInstanceLifecycleMutation() || c.Action == protocol.CertificateApplyAction {
 		if err = checkCurrentResourceIntent(ctx, tx, c.Node, c.Resource, c.Fence, true); err != nil {
 			return c, err
 		}
@@ -82,8 +96,5 @@ func (s *Store) PreviewOperation(ctx context.Context, c protocol.Command, actor 
 // SubmitPrepared uses the same queue/fence/fingerprint checks as Enqueue,
 // while preserving the writer/epoch explicitly selected during preparation.
 func (s *Store) SubmitPrepared(ctx context.Context, c protocol.Command, actor string) error {
-	if c.Epoch != s.epoch || c.WriterGeneration != s.writerGeneration || c.Actor != actor || c.Version != c.WireVersion() {
-		return diagnostic.Known("submit.preview_changed", "conflict", ErrConflict)
-	}
-	return s.Enqueue(ctx, c, actor)
+	return s.SubmitPreparedStage(ctx, []protocol.Command{c}, nil, actor)
 }

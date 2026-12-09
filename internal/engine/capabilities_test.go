@@ -40,22 +40,22 @@ func TestModeProfilesMatchResourceContract(t *testing.T) {
 	for _, p := range stlProfiles() {
 		modes = append(modes, p.Mode)
 		_, _, v := nativeEvidenceFixture(t, p.Mode, "")
-		if p.Mode == protocol.STLModeGREFou {
+		native, encapsulation := v.Link.STLNativeMode()
+		if native == "gre" && encapsulation != "native" {
 			v.Link.UDPPort = 4500
 		}
-		_, encapsulation := v.Link.STLNativeMode()
 		if v.Validate() != nil || p.Role != "peer" || p.Initiation != "none" || p.Encapsulation != encapsulation || p.PayloadDirection != "local_peer_both" {
 			t.Fatalf("incorrect native profile: %+v", p)
 		}
-		if _, ok := parameterNamed(p, "link.key"); ok != (p.Mode == "gre" || p.Mode == protocol.STLModeGREFou) {
+		if _, ok := parameterNamed(p, "link.key"); ok != (native == "gre") {
 			t.Fatal("GRE key applicability differs from resource validation")
 		}
 		key := uint32(0)
 		v.Link.Key = &key
-		if (v.Validate() == nil) != (p.Mode == "gre" || p.Mode == protocol.STLModeGREFou) {
+		if (v.Validate() == nil) != (native == "gre") {
 			t.Fatal("profile and admission disagree about key")
 		}
-		if _, ok := parameterNamed(p, "link.udp_port"); ok != (p.Mode == protocol.STLModeGREFou) {
+		if _, ok := parameterNamed(p, "link.udp_port"); ok != (encapsulation == "fou" || encapsulation == "gue") {
 			t.Fatal("UDP port applicability differs")
 		}
 		mtu, ok := parameterNamed(p, "mtu_bytes")
@@ -63,7 +63,7 @@ func TestModeProfilesMatchResourceContract(t *testing.T) {
 			t.Fatal("MTU incorrectly offered as writable")
 		}
 	}
-	if !slices.Equal(modes, protocol.NativeSTLBackends()) {
+	if !slices.Equal(modes, protocol.STLPlainModes()) {
 		t.Fatal("native mode catalog drift")
 	}
 	for _, p := range backhaulProfiles() {
@@ -71,15 +71,19 @@ func TestModeProfilesMatchResourceContract(t *testing.T) {
 			Role: p.Role, Transport: p.Mode, Tunnel: "127.0.0.1:8071", Credential: "test",
 		}}
 		if p.Role == protocol.BackhaulServer {
-			v.Backhaul.Entry, v.Backhaul.Backend, v.Backhaul.UDP = "127.0.0.1:8075", "localhost:8080", true
+			v.Backhaul.Entry, v.Backhaul.Backend = "127.0.0.1:8075", "localhost:8080"
+			v.Backhaul.UDP = p.Mode == protocol.BackhaulTCP
+			if native, _ := protocol.BackhaulProfile(p.Mode); native.TLS {
+				v.Backhaul.TLS = &protocol.BackhaulTLS{Certificate: "cert", Key: "key"}
+			}
 		}
-		if v.Validate() != nil || p.PayloadDirection != "both_within_session" || p.UDPCondition != "server_udp_enabled" ||
+		if v.Validate() != nil || p.PayloadDirection != "both_within_session" || (p.UDPCondition == "server_udp_enabled") != (p.Mode == protocol.BackhaulTCP) ||
 			(p.Role == protocol.BackhaulServer && p.Initiation != "listen") ||
 			(p.Role == protocol.BackhaulClient && p.Initiation != "dial") {
 			t.Fatalf("incorrect session profile: %+v", p)
 		}
 		for _, field := range []string{"backhaul.entry", "backhaul.backend", "backhaul.udp"} {
-			if _, ok := parameterNamed(p, field); ok != (p.Role == protocol.BackhaulServer) {
+			if _, ok := parameterNamed(p, field); ok != (p.Role == protocol.BackhaulServer && (field != "backhaul.udp" || p.Mode == protocol.BackhaulTCP)) {
 				t.Fatalf("role-specific parameter %s", field)
 			}
 		}

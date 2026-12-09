@@ -212,7 +212,7 @@ func (b FRP) prepareVersionMigration(ctx context.Context, v protocol.Resource, s
 func (b Backhaul) versionEndpoint(v protocol.Resource) nativeVersionEndpoint {
 	dir, unit := b.instance(v)
 	return nativeVersionEndpoint{
-		identity: b.identity(v), dir: dir, unit: unit, layout: backhaulFileLayout,
+		identity: b.identity(v), dir: dir, unit: unit, layout: b.layout(v),
 		service: b.nativeUnit(), manager: b.nativeUnit(), interval: b.ObserveInterval,
 		inspect: func(ctx context.Context) (Observation, error) { return b.Inspect(ctx, v) },
 	}

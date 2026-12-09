@@ -27,8 +27,9 @@ func (e BackhaulServiceEnd) Expectation() (RuntimeExpectation, error) {
 		return RuntimeExpectation{}, err
 	}
 	b := e.Resource.Backhaul
+	transport := b.EvidenceTransport()
 	return RuntimeExpectation{Node: e.Node.Node, Epoch: e.Node.Epoch, Resource: e.Resource.Key(),
-		Fence: e.Fence, SpecSHA256: protocol.Digest(raw), BackhaulRole: b.Role, RequireUDP: b.UDP}, nil
+		Fence: e.Fence, SpecSHA256: protocol.Digest(raw), BackhaulRole: b.Role, BackhaulTransport: transport, BackhaulControlOnly: b.Role == protocol.BackhaulServer && b.Native != nil && len(b.Native.Mappings) == 0, RequireUDP: b.UDP}, nil
 }
 
 // ServiceScope is the detached revision identity for trusted workload
@@ -55,7 +56,7 @@ func (i BackhaulServiceIntent) Scope() (ServiceScope, error) {
 		return ServiceScope{}, err
 	}
 	if !protocol.ValidID(i.ID) || s.Node == c.Node || s.Epoch != c.Epoch ||
-		s.BackhaulRole != protocol.BackhaulServer || c.BackhaulRole != protocol.BackhaulClient {
+		s.BackhaulRole != protocol.BackhaulServer || c.BackhaulRole != protocol.BackhaulClient || i.Server.Resource.Backhaul.Transport != i.Client.Resource.Backhaul.Transport {
 		return ServiceScope{}, errors.New("valid two-node server/client service intent required")
 	}
 	return ServiceScope{ID: i.ID, Revision: i.Revision, Server: s, Client: c}, nil
@@ -104,7 +105,7 @@ func (i BackhaulServiceIntent) AssessPeers(server, client *ManagedBackhaulEviden
 	qualified := func(s *ManagedBackhaulEvidence, e RuntimeExpectation, server bool) (map[engine.PeerSocket]struct{}, bool, bool) {
 		r := s.Reading
 		if !e.matches(s.Node, s.Epoch, s.Resource, s.Fence, s.SpecSHA256) || s.Reason != "" || r == nil ||
-			r.Role != e.BackhaulRole || r.ConfigurationState != "verified" || r.ProcessState != "verified" ||
+			r.Role != e.BackhaulRole || r.Transport != e.BackhaulTransport || r.ConfigurationState != "verified" || r.ProcessState != "verified" ||
 			r.MainPID == nil || *r.MainPID <= 0 || r.Peers == nil || r.Peers.Source != engine.BackhaulPeerSocketSource ||
 			r.Peers.Sockets == nil || s.StartedAt.IsZero() || s.ObservedAt.IsZero() || s.ObservedAt.Before(s.StartedAt) {
 			return nil, false, false

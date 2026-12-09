@@ -21,6 +21,12 @@ import (
 )
 
 type panelOperations struct {
+	Connections      []controller.ConnectionSummary
+	Connection       *controller.ConnectionDetail
+	ConnectionStatus *controller.CreationOwnerStatus
+	ConnectionOwner  string
+	ConnectionDraft  *panelConnectionDraft
+
 	NodeMetadata                                *nodeMetadataDraft
 	Services                                    []controller.ServiceSummary
 	Service                                     *controller.ServiceView
@@ -85,6 +91,13 @@ func (p *panel) operationalRoutes() {
 		{"GET /nodes/{node}/capabilities", p.operationalCapabilities},
 		{"POST /nodes/{node}/revoke", p.operationalRevoke},
 		{"POST /nodes/{node}/metadata", p.operationalNodeMetadata},
+		{"GET /connectivity/connections", p.operationalConnections},
+		{"GET /connectivity/connections/new", p.operationalConnectionNew},
+		{"POST /connectivity/connections/preview", p.operationalConnectionPreview},
+		{"POST /connectivity/connections/confirm", p.operationalConnectionConfirm},
+		{"POST /connectivity/connections/correction", p.operationalConnectionCorrection},
+		{"GET /connectivity/connections/{kind}/{id}", p.operationalConnectionDetail},
+		{"POST /connectivity/connections/group/save", p.operationalConnectionGroupSave},
 		{"GET /connectivity/services", p.operationalServices},
 		{"GET /connectivity/services/edit", p.operationalServiceEdit},
 		{"POST /connectivity/services/save", p.operationalServiceSave},
@@ -155,7 +168,7 @@ func opQuery(r *http.Request, kind string) (controller.BrowseQuery, error) {
 	if kind == "jobs" {
 		allowedEmpty["node"], allowedEmpty["state"] = true, true
 	}
-	if kind == "probe_definitions" || kind == "path_runs" {
+	if kind == "probe_definitions" || kind == "path_runs" || kind == "connections" {
 		allowedEmpty["node"] = true
 	}
 	for k, v := range values {
@@ -709,21 +722,9 @@ func (p *panel) operationalLifecyclePreview(w http.ResponseWriter, r *http.Reque
 	}
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
-	job, err := p.backup.store.Job(ctx, r.PathValue("id"))
-	var c protocol.Command
-	if err == nil {
-		if job.State != "verified" || job.Receipt == nil {
-			err = diagnostic.Known("lifecycle.inspection", "validation", errors.New("select a verified lifecycle inspection"))
-		} else {
-			c, err = protocol.InstanceActionFromInspection(job.Command, *job.Receipt, r.PostForm.Get("id"), r.PostForm.Get("action"))
-			if err != nil {
-				err = diagnostic.Known("lifecycle.selection", "validation", err)
-			}
-		}
-	}
-	if err == nil {
-		c, err = p.backup.store.PreviewOperation(ctx, c, "panel-owner:"+p.cfg.Owner)
-	}
+	c, err := p.backup.store.PreviewInstanceLifecycle(ctx, controller.InstanceLifecyclePreview{
+		InspectionID: r.PathValue("id"), OperationID: r.PostForm.Get("id"), Action: r.PostForm.Get("action"),
+	}, "panel-owner:"+p.cfg.Owner)
 	if err != nil {
 		p.fail(w, r, v, "lifecycle.preview", err)
 		return

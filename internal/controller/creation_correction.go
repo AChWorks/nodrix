@@ -1,0 +1,239 @@
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/localapi"
+	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
+)
+
+// An operator edits only the affected native selection, not the previously
+// verified children or the entire remaining orchestration. An omitted
+// Resource explicitly retries the selected rejected Ensure with its same
+// settings, under a new operation identity. This convenience for ordinary
+// creation does not replace the general corrected plan path.
+type CreationCorrectionDraft struct {
+	WorkflowID            string                     `json:"workflow_id"`
+	ExpectedPlanRevision  int64                      `json:"expected_plan_revision"`
+	ExpectedStageRevision int64                      `json:"expected_stage_revision"`
+	Operations            []CreationOperationChange  `json:"operations"`
+	Dependencies          []CreationDependencyChange `json:"dependencies"`
+}
+type CreationOperationChange struct {
+	OperationID string             `json:"operation_id"`
+	Resource    *protocol.Resource `json:"resource,omitempty"`
+}
+type CreationDependencyChange struct {
+	StageID string           `json:"stage_id"`
+	Before  InspectSelection `json:"before"`
+	After   InspectSelection `json:"after"`
+}
+
+func correctionSelectionError() error {
+	return diagnostic.Known("creation.correction.selection", "validation", errors.New("select affected remaining operations or exact dependencies; keep verified effects unchanged"))
+}
+
+// Build from the exact retained latest review. The caller supplies current
+// revisions, explicit affected native changes and explicit dependency
+// replacements. No native effect, automatic retry or new authority.
+func compileCreationCorrection(v CreationPlanView, d CreationCorrectionDraft) (CreationPlanSubmission, error) {
+	out := CreationPlanSubmission{WorkflowID: d.WorkflowID, ExpectedPlanRevision: d.ExpectedPlanRevision, ExpectedStageRevision: d.ExpectedStageRevision, Pair: v.Plan.Pair}
+	if d.WorkflowID != v.Plan.WorkflowID || d.ExpectedPlanRevision != v.Plan.Revision || d.ExpectedStageRevision != v.History.Revision {
+		return out, creationConflict("plan_revision")
+	}
+	if v.Progress.State != "partial" && v.Progress.State != "rejected" && v.Progress.State != "ready" {
+		return out, creationConflict("correction_state")
+	}
+	admitted := v.History.Revision - v.Plan.BaseStageRevision
+	if admitted <= 0 || admitted > int64(len(v.Plan.Stages)) {
+		return out, creationPlanIntegrity()
+	}
+	first := admitted
+	rejected := map[string]bool{}
+	verified := map[string]bool{}
+	for _, stage := range v.History.Stages {
+		for _, child := range stage.Children {
+			if child.Job != nil && child.Job.State == "verified" {
+				verified[child.Job.Command.ID] = true
+			}
+		}
+	}
+	if v.Progress.State != "ready" {
+		first--
+		for _, child := range v.History.Stages[v.History.Revision-1].Children {
+			if child.Job == nil {
+				return out, creationConflict("missing_history")
+			}
+			switch child.Job.State {
+			case "verified":
+				verified[child.Job.Command.ID] = true
+			case "rejected":
+				rejected[child.Job.Command.ID] = true
+			default:
+				return out, creationConflict("correction_state")
+			}
+		}
+	}
+	if first >= int64(len(v.Plan.Stages)) || len(d.Operations)+len(d.Dependencies) == 0 {
+		return out, correctionSelectionError()
+	}
+	// Deep copy so deriving a corrected review never changes retained
+	// command pointers or dependencies in the read model.
+	raw, err := json.Marshal(v.Plan.Stages[first:])
+	if err != nil {
+		return out, err
+	}
+	if err = json.Unmarshal(raw, &out.Stages); err != nil {
+		return out, err
+	}
+	changes := map[string]CreationOperationChange{}
+	for _, c := range d.Operations {
+		if !protocol.ValidID(c.OperationID) || verified[c.OperationID] {
+			return out, correctionSelectionError()
+		}
+		if _, ok := changes[c.OperationID]; ok {
+			return out, correctionSelectionError()
+		}
+		changes[c.OperationID] = c
+	}
+	// Rejected children must be explicitly selected for this retry task.
+	// The general corrected plan remains available for explicit alternate
+	// topology or abandonment decisions; do not invent a retry policy.
+	for id := range rejected {
+		if _, ok := changes[id]; !ok {
+			return out, correctionSelectionError()
+		}
+	}
+	replacements := map[string]protocol.Command{}
+	for i := range out.Stages {
+		for j, c := range out.Stages[i].Commands {
+			change, ok := changes[c.ID]
+			if prior, exists := replacements[c.ID]; exists {
+				out.Stages[i].Commands[j] = prior
+				continue
+			}
+			if !ok {
+				continue
+			}
+			if c.Action != "ensure" || i == 0 && first < admitted && !rejected[c.ID] {
+				return out, correctionSelectionError()
+			}
+			oldID := c.ID
+			if change.Resource != nil {
+				if change.Resource.Key() != c.Resource.Key() || change.Resource.Validate() != nil {
+					return out, correctionSelectionError()
+				}
+				c.Resource = *change.Resource
+			}
+			// A new identity is required for a terminal rejected operation
+			// and for explicitly changed future intent. Never reuse a
+			// rejected ID or implicitly re-run an already verified sibling.
+			c.ID = "correction-" + protocol.Digest([]byte(d.WorkflowID+"\x00"+strconv.FormatInt(d.ExpectedPlanRevision+1, 10)+"\x00"+oldID))
+			c.Version, c.Fence, c.Actor, c.Epoch, c.WriterGeneration = 0, 0, "", "", ""
+			out.Stages[i].Commands[j] = c
+			replacements[oldID] = c
+			delete(changes, oldID)
+		}
+	}
+	if len(changes) != 0 {
+		return out, correctionSelectionError()
+	}
+	// Explicit replacements take precedence over mechanically updating
+	// references to the very same corrected native endpoint.
+	used := make([]bool, len(d.Dependencies))
+	for i := range out.Stages {
+		for j, dep := range out.Stages[i].Dependencies {
+			matched := -1
+			for k, change := range d.Dependencies {
+				if change.StageID == out.Stages[i].ID && samePairSelection(change.Before, dep) {
+					if matched >= 0 || used[k] {
+						return out, correctionSelectionError()
+					}
+					matched = k
+				}
+			}
+			if matched >= 0 {
+				used[matched] = true
+				dep = d.Dependencies[matched].After
+			}
+			if c, ok := replacements[dep.OperationID]; ok {
+				if dep.Source != "central" || dep.Node != c.Node || dep.Resource != c.Resource.Key() {
+					return out, correctionSelectionError()
+				}
+				dep.OperationID, dep.Fence, dep.Epoch, dep.WriterGeneration = c.ID, 0, "", ""
+			}
+			out.Stages[i].Dependencies[j] = dep
+		}
+	}
+	for _, ok := range used {
+		if !ok {
+			return out, correctionSelectionError()
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) previewCreationCorrection(ctx context.Context, d CreationCorrectionDraft, actor string) (CreationOwnerReview, error) {
+	return s.previewHumanCorrection(ctx, d, actor, creationLocalOwnerOrigin)
+}
+
+func (s *Store) previewHumanCorrection(ctx context.Context, d CreationCorrectionDraft, actor, origin string) (CreationOwnerReview, error) {
+	if !protocol.ValidID(d.WorkflowID) {
+		return CreationOwnerReview{}, correctionSelectionError()
+	}
+	tx, _, err := beginBrowse(ctx, s)
+	if err != nil {
+		return CreationOwnerReview{}, err
+	}
+	defer tx.Rollback(ctx)
+	plans, history, err := s.readCreationPlansFrom(ctx, tx, d.WorkflowID)
+	if err != nil {
+		return CreationOwnerReview{}, err
+	}
+	v, err := s.creationPlanView(plans, history)
+	if err != nil {
+		return CreationOwnerReview{}, err
+	}
+	if v.Plan.Actor != actor || v.Plan.Origin != origin {
+		return CreationOwnerReview{}, accessDenied()
+	}
+	p, err := compileCreationCorrection(v, d)
+	if err != nil {
+		return CreationOwnerReview{}, err
+	}
+	return s.previewHumanCreationFrom(ctx, tx, p, actor, origin, 0, plans, history)
+}
+
+func (s *Store) registerCreationCorrection(m *http.ServeMux, timeout time.Duration, owner func(uint32) bool) {
+	m.HandleFunc("POST /v1/creation-plans/correction-preview", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		actor, err := localCreationActor(ctx, owner)
+		if err != nil {
+			s.sendError(w, r, err)
+			return
+		}
+		var d CreationCorrectionDraft
+		if err = localapi.Decode(r, &d); err != nil {
+			s.invalid(w, r, "creation.correction.decode", err, "invalid corrected creation selection")
+			return
+		}
+		v, err := s.previewCreationCorrection(ctx, d, actor)
+		if errors.Is(err, pgx.ErrNoRows) {
+			s.failure(w, r, http.StatusNotFound, err, errors.New("unknown creation plan"))
+			return
+		}
+		if err != nil {
+			s.sendError(w, r, err, identityAttrs("", "", d.WorkflowID)...)
+			return
+		}
+		localapi.JSON(w, http.StatusOK, v)
+	})
+}

@@ -166,7 +166,7 @@ WantedBy=multi-user.target
                 "unit removal not verified")
 
 
-def certificates(root, names, controller_owner):
+def certificates(root, names, controller_owner, controller_ip="127.0.0.1"):
     ca = root/"ca.pem"
     run("openssl","req","-x509","-newkey","ed25519","-nodes","-days","1",
         "-subj","/CN=Disposable connected fixture CA",
@@ -178,7 +178,7 @@ def certificates(root, names, controller_owner):
         cert,key,csr,ext = (root/f"{name}.{suffix}" for suffix in ("pem","key","csr","ext"))
         write_private(ext,"basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n"
                           "authorityKeyIdentifier=keyid,issuer\nsubjectKeyIdentifier=hash\n"
-                          +("extendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\n" if name=="controller" else "extendedKeyUsage=clientAuth\n"))
+                          +(f"extendedKeyUsage=serverAuth\nsubjectAltName=IP:{controller_ip}\n" if name=="controller" else "extendedKeyUsage=clientAuth\n"))
         run("openssl","req","-new","-newkey","ed25519","-nodes","-subj","/CN="+name,
             "-keyout",str(key),"-out",str(csr))
         run("openssl","x509","-req","-in",str(csr),"-CA",str(ca),"-CAkey",str(root/"ca.key"),

@@ -140,6 +140,21 @@ func bindLockedWriterGeneration(ctx context.Context, path, node, epoch, previous
 		if version == journalInstanceLifecycle {
 			statement = writerBindingSchema + "PRAGMA user_version=11;"
 		}
+		if version == journalNativeBackhaul {
+			statement = writerBindingSchema + "PRAGMA user_version=13;"
+		}
+		if version == journalCertificateApplication {
+			statement = writerBindingSchema + "PRAGMA user_version=15;"
+		}
+		if version == journalSTLPlain {
+			statement = writerBindingSchema + "PRAGMA user_version=17;"
+		}
+		if version == journalSTLTuning {
+			statement = writerBindingSchema + "PRAGMA user_version=19;"
+		}
+		if version == journalSTLProtected {
+			statement = writerBindingSchema + "PRAGMA user_version=21;"
+		}
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return out, sqliteFailure("agent.writer_binding.create", err)
 		}

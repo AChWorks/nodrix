@@ -118,6 +118,7 @@ type agentConfig struct {
 	RouteBindings                bool                 `json:"route_bindings"`
 	LogicalAddressIP             string               `json:"logical_address_ip"`
 	Backhaul                     *nativeServiceConfig `json:"backhaul"`
+	Certificates                 string               `json:"certificates,omitempty"`
 	FRP                          *frpConfig           `json:"frp,omitempty"`
 	PathWorkload                 *engine.PathRunner   `json:"path_workload,omitempty"`
 	Telemetry                    json.RawMessage      `json:"telemetry,omitempty"`
@@ -328,7 +329,8 @@ func runControllerWithPanel(ctx context.Context, path, panelPath string) error {
 	defer runtime.store.Close()
 	c, t, s := runtime.config, runtime.tls, runtime.store
 	manager := newBackupManager(runtime, path)
-	admin, l, e := localapi.Listen(c.Socket, bound(s.Local(time.Duration(c.RequestTimeout), controller.AlertLocalOperations{Configuration: manager.alertConfiguration, Test: manager.testAlert}), c.RequestBytes), ownerFunc(c.LocalOwners))
+	owner := ownerFunc(c.LocalOwners)
+	admin, l, e := localapi.Listen(c.Socket, bound(s.LocalWithOwnerCreation(time.Duration(c.RequestTimeout), owner, controller.AlertLocalOperations{Configuration: manager.alertConfiguration, Test: manager.testAlert}), c.RequestBytes), owner)
 	if e != nil {
 		return e
 	}
@@ -339,7 +341,7 @@ func runControllerWithPanel(ctx context.Context, path, panelPath string) error {
 	}
 	defer tcp.Close()
 	remote := &http.Server{Handler: bound(s.Remote(time.Duration(c.RequestTimeout)), c.RequestBytes), ReadHeaderTimeout: time.Duration(c.RequestTimeout), ReadTimeout: time.Duration(c.RequestTimeout), WriteTimeout: time.Duration(c.RequestTimeout)}
-	slog.Info("controller ready", "epoch", c.Epoch, "address", c.Listen, "local_socket", c.Socket)
+	slog.Info("controller ready", "epoch", c.Epoch, "address", tcp.Addr().String(), "local_socket", c.Socket)
 	var workers []func(context.Context)
 	retention, err := parseRetention(c.TelemetryRetention, time.Duration(c.RequestTimeout))
 	if err != nil {
@@ -348,12 +350,19 @@ func runControllerWithPanel(ctx context.Context, path, panelPath string) error {
 		workers = append(workers, func(ctx context.Context) { s.RunTelemetryRetention(ctx, *retention) })
 	}
 	workers = append(workers, manager.run)
+	var panelCreationOwner string
+	workers = append(workers, func(ctx context.Context) {
+		s.RunCreationPlans(ctx, owner, panelCreationOwner, time.Duration(c.RequestTimeout))
+	})
 	var accessDefaultCatalog string
 	if panelPath != "" {
 		panelCtx, cancelPanel := context.WithCancel(ctx)
 		defer cancelPanel()
 		p, err := loadPanelConfig(panelPath)
 		if err == nil {
+			// The configured principal remains the authority for reviewed
+			// work even if the optional browser listener is unavailable.
+			panelCreationOwner = p.Owner
 			err = panelPrivateDir(p.State, false)
 		}
 		if err == nil {
@@ -417,14 +426,14 @@ func agentRegistry(c agentConfig) (engine.Registry, error) {
 		registry["address"] = engine.LogicalAddress{IP: c.LogicalAddressIP}
 	}
 	if b := c.Backhaul; b != nil {
-		registry["backhaul"] = engine.Backhaul{Binary: b.Binary, Digest: b.Digest, Root: b.Root, Credentials: b.Credentials, Systemctl: b.Systemctl, Busctl: b.Busctl, SS: b.SS, Template: b.Template, TemplateDigest: b.TemplateDigest, EngineUID: b.EngineUID, EngineGID: b.EngineGID, ObserveInterval: time.Duration(b.ObserveInterval), Instances: b.Instances, MigrationTargets: b.MigrationTargets}
+		registry["backhaul"] = engine.Backhaul{Binary: b.Binary, Digest: b.Digest, Root: b.Root, Credentials: b.Credentials, Certificates: c.Certificates, Systemctl: b.Systemctl, Busctl: b.Busctl, SS: b.SS, Template: b.Template, TemplateDigest: b.TemplateDigest, EngineUID: b.EngineUID, EngineGID: b.EngineGID, ObserveInterval: time.Duration(b.ObserveInterval), Instances: b.Instances, MigrationTargets: b.MigrationTargets}
 	}
 	if f := c.FRP; f != nil {
 		role := func(b *nativeServiceConfig) *engine.FRPRoleRuntime {
 			if b == nil {
 				return nil
 			}
-			return &engine.FRPRoleRuntime{Binary: b.Binary, Digest: b.Digest, Root: b.Root, Credentials: b.Credentials, Systemctl: b.Systemctl, Busctl: b.Busctl, SS: b.SS, Template: b.Template, TemplateDigest: b.TemplateDigest, EngineUID: b.EngineUID, EngineGID: b.EngineGID, ObserveInterval: time.Duration(b.ObserveInterval), Instances: b.Instances, MigrationTargets: b.MigrationTargets}
+			return &engine.FRPRoleRuntime{Binary: b.Binary, Digest: b.Digest, Root: b.Root, Credentials: b.Credentials, Certificates: c.Certificates, Systemctl: b.Systemctl, Busctl: b.Busctl, SS: b.SS, Template: b.Template, TemplateDigest: b.TemplateDigest, EngineUID: b.EngineUID, EngineGID: b.EngineGID, ObserveInterval: time.Duration(b.ObserveInterval), Instances: b.Instances, MigrationTargets: b.MigrationTargets}
 		}
 		if f.Server != nil || f.Client != nil {
 			registry["frp"] = engine.FRP{Server: role(f.Server), Client: role(f.Client)}
@@ -639,11 +648,18 @@ func main() {
 		}
 		return
 	}
-	if len(os.Args) >= 2 && os.Args[1] == "wireguard-local" {
+	if len(os.Args) >= 2 && (os.Args[1] == "wireguard-local" || os.Args[1] == "ipsec-local" || os.Args[1] == "carrier-local") {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
-		if err := runWireGuardLocal(ctx, os.Args[2:], os.Stdout, os.Stderr); err != nil {
-			slog.Error("local WireGuard operation stopped", diagnostic.Describe(err).Attrs()...)
+		run, name := runWireGuardLocal, "WireGuard"
+		switch os.Args[1] {
+		case "ipsec-local":
+			run, name = runIPsecLocal, "IPsec"
+		case "carrier-local":
+			run, name = runCarrierLocal, "STL carrier"
+		}
+		if err := run(ctx, os.Args[2:], os.Stdout, os.Stderr); err != nil {
+			slog.Error("local "+name+" operation stopped", diagnostic.Describe(err).Attrs()...)
 			os.Exit(1)
 		}
 		return
@@ -688,7 +704,7 @@ func main() {
 		return
 	}
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: nodrix controller|agent|restore-network -config /absolute/path | nodrix tui | nodrix install | nodrix recovery | nodrix panel | nodrix access -help | nodrix ops -help | nodrix wireguard-local -help")
+		fmt.Fprintln(os.Stderr, "usage: nodrix controller|agent|restore-network -config /absolute/path | nodrix tui | nodrix install | nodrix recovery | nodrix panel | nodrix access -help | nodrix ops -help | nodrix wireguard-local -help | nodrix ipsec-local -help | nodrix carrier-local -help")
 		os.Exit(2)
 	}
 	f := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
