@@ -37,9 +37,10 @@ func (r ProtectedHandoffReview) MatchesWireGuardRecipient(want WireGuardCreate) 
 	return r.mode == "wireguard" && want.matchesPublicResource(r.wireguard.Resource)
 }
 
-// ProtectedImportResult distinguishes Quick Link's verified native resource
-// from a carrier's invocation receipt. Neither establishes Journal
-// ownership. Carrier adoption still requires independent native readback.
+// ProtectedImportResult distinguishes a verified local native resource
+// from a carrier invocation receipt. For carriers, the resource is populated
+// only after independent active readback. Neither establishes Journal
+// ownership or verifies the remote endpoint.
 type ProtectedImportResult struct {
 	Resource *protocol.Resource
 	Carrier  *STLCarrierReceipt
@@ -110,7 +111,13 @@ type protectedHandoffImporter interface {
 // An error is not evidence of absence; the caller must reconcile the
 // original native effect, not fall back to create.
 func (s STL) ImportProtectedHandoff(ctx context.Context, review ProtectedHandoffReview, original []byte, local STLCarrierLocalOptions) (ProtectedImportResult, error) {
-	return importProtectedHandoff(ctx, s, review, original, local)
+	result, err := importProtectedHandoff(ctx, s, review, original, local)
+	if err != nil || result.Carrier == nil {
+		return result, err
+	}
+	return completeCarrierImportReadback(ctx, review, result, func(ctx context.Context, mode, id string) (protocol.Resource, error) {
+		return s.readCarrierResource(ctx, mode, id, true)
+	})
 }
 
 func importProtectedHandoff(ctx context.Context, s protectedHandoffImporter, review ProtectedHandoffReview, original []byte, local STLCarrierLocalOptions) (ProtectedImportResult, error) {

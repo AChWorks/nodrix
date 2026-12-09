@@ -81,6 +81,12 @@ func exactCarrierIntent(v protocol.Resource, i stlSavedIntent) bool {
 }
 
 func (s STL) ReadCarrierResource(ctx context.Context, mode, id string) (protocol.Resource, error) {
+	return s.readCarrierResource(ctx, mode, id, false)
+}
+
+// An import result requires active local ownership; ordinary resource
+// discovery still permits an independently paused native instance.
+func (s STL) readCarrierResource(ctx context.Context, mode, id string, activeOnly bool) (protocol.Resource, error) {
 	i, err := s.ReadCarrierIntent(ctx, mode, id)
 	if err != nil {
 		return protocol.Resource{}, err
@@ -90,7 +96,7 @@ func (s STL) ReadCarrierResource(ctx context.Context, mode, id string) (protocol
 		return protocol.Resource{}, err
 	}
 	o, _, err := s.observeInstance(ctx, v)
-	if err != nil || !o.Owned || (o.State != protocol.InstanceActive && o.State != protocol.InstanceStopped) {
+	if err != nil || !o.Owned || (o.State != protocol.InstanceActive && (activeOnly || o.State != protocol.InstanceStopped)) {
 		return protocol.Resource{}, errors.Join(ErrForeign, err)
 	}
 	return v, nil
