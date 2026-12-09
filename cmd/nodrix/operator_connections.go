@@ -440,6 +440,12 @@ func (c *operatorConsole) reviewConnection(action string, draft any, id string) 
 			}
 		}
 	}
+	if review.BindObservationUnavailable {
+		fmt.Fprintln(c.out, panelText(c.lang, "connection_bind_unavailable"))
+	}
+	for _, finding := range review.BindFindings {
+		fmt.Fprintln(c.out, panelText(c.lang, "connection_bind_recorded"), finding.Node, finding.Stage, finding.Resource, finding.Claim)
+	}
 	if err := c.show(review); err != nil {
 		return err
 	}

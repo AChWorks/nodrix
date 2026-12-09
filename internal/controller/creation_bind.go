@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -8,67 +9,154 @@ import (
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
 )
 
 var errCreationBindSelection = errors.New("overlapping selected local bind claims")
 
-// Validate only the mutually exclusive local reservations explicitly
-// selected in an ordinary create-only pair. These are the same claims
-// the Agent enforces, not a socket inventory or a claim that a host is
-// currently available. Retained/historical plans remain decodable.
-func validateCreationBindSelections(plan CreationPlanRecord) error {
+// Bind findings refer exclusively to the selected native resource. The
+// other managed resource may be outside the caller's read scope; do not
+// disclose its identity, specification, credentials or runtime details.
+type CreationBindFinding struct {
+	Node     string `json:"node"`
+	Stage    string `json:"stage"`
+	Resource string `json:"resource"`
+	Claim    string `json:"claim"`
+}
+
+func creationBindClaims(c protocol.Command) ([]string, error) {
+	switch c.Resource.Engine {
+	case "stl":
+		if c.QuickPairing != nil && c.QuickPairing.Selection.Carrier != nil {
+			return engine.ReviewedCarrierClaims(c.QuickPairing.Selection, c.Node)
+		}
+		return (engine.STL{}).Claims(c.Resource), nil
+	case "backhaul":
+		return (engine.Backhaul{}).Claims(c.Resource), nil
+	case "frp":
+		return (engine.FRP{}).Claims(c.Resource), nil
+	}
+	return nil, nil
+}
+
+// These are the same native reservations the Agent enforces, not a
+// socket inventory or a claim that the host is currently available.
+func creationBindSelections(plan CreationPlanRecord) ([]CreationBindFinding, error) {
 	if plan.Pair == nil {
-		return nil
+		return nil, nil
 	}
 	for _, stage := range plan.Stages {
 		for _, c := range stage.Commands {
 			if c.Action != "ensure" {
-				return nil
+				return nil, nil
 			}
 		}
 	}
-	type reservation struct {
-		node, resource, claim, stage string
-	}
-	var prior []reservation
+	var selections []CreationBindFinding
 	for _, stage := range plan.Stages {
 		for _, c := range stage.Commands {
-			var claims []string
-			switch c.Resource.Engine {
-			case "stl":
-				if c.QuickPairing != nil && c.QuickPairing.Selection.Carrier != nil {
-					var err error
-					claims, err = engine.ReviewedCarrierClaims(c.QuickPairing.Selection, c.Node)
-					if err != nil {
-						return diagnostic.Wrap("creation.preview.bind_selection", err)
-					}
-				} else {
-					claims = (engine.STL{}).Claims(c.Resource)
-				}
-			case "backhaul":
-				claims = (engine.Backhaul{}).Claims(c.Resource)
-			case "frp":
-				claims = (engine.FRP{}).Claims(c.Resource)
+			claims, err := creationBindClaims(c)
+			if err != nil {
+				return nil, diagnostic.Wrap("creation.preview.bind_selection", err)
 			}
 			for _, claim := range claims {
-				if _, ok := engine.ParseBindInterval(claim); !ok {
-					continue
+				if _, ok := engine.ParseBindInterval(claim); ok {
+					selections = append(selections, CreationBindFinding{Node: c.Node, Stage: stage.ID, Resource: c.Resource.Key(), Claim: claim})
 				}
-				for _, p := range prior {
-					if p.node != c.Node || p.resource == c.Resource.Key() || !engine.BindClaimsOverlap(p.claim, claim) {
-						continue
-					}
-					// All interpolated identifiers are validated protocol IDs
-					// and canonical typed bind claims from the user's selection.
-					detail := formatCreationBindConflict(
-						c.Node, claim, stage.ID, c.Resource.Key(), p.claim, p.stage, p.resource)
-					return diagnostic.WithDetail("creation.preview.bind_conflict", "validation", detail, errCreationBindSelection)
-				}
-				prior = append(prior, reservation{c.Node, c.Resource.Key(), claim, stage.ID})
 			}
+		}
+	}
+	return selections, nil
+}
+
+// Validate only mutually exclusive reservations selected in an ordinary
+// create-only pair. Retained/historical plans remain decodable.
+func validateCreationBindSelections(plan CreationPlanRecord) error {
+	selections, err := creationBindSelections(plan)
+	if err != nil {
+		return err
+	}
+	for i, c := range selections {
+		for _, p := range selections[:i] {
+			if p.Node != c.Node || p.Resource == c.Resource || !engine.BindClaimsOverlap(p.Claim, c.Claim) {
+				continue
+			}
+			detail := formatCreationBindConflict(c.Node, c.Claim, c.Stage, c.Resource, p.Claim, p.Stage, p.Resource)
+			return diagnostic.WithDetail("creation.preview.bind_conflict", "validation", detail, errCreationBindSelection)
 		}
 	}
 	return nil
+}
+
+// Current retained managed intent is useful early warning evidence, but
+// not proof of a live socket. Use the same effective-record precedence
+// as repair and dependency selection. No native IO, reservation, second
+// queue or new admission prerequisite. Only selected nodes are read.
+func observeCreationBindSelections(ctx context.Context, tx pgx.Tx, plan CreationPlanRecord) ([]CreationBindFinding, bool) {
+	selected, err := creationBindSelections(plan)
+	if err != nil {
+		return nil, false
+	}
+	if len(selected) == 0 {
+		return nil, true
+	}
+	nodes := map[string][]CreationBindFinding{}
+	for _, v := range selected {
+		nodes[v.Node] = append(nodes[v.Node], v)
+	}
+	matched := map[CreationBindFinding]bool{}
+	for node, claims := range nodes {
+		rows, err := tx.Query(ctx, "SELECT a.resource,"+currentResourceRecordFields+currentResourceRecordTables+
+			" WHERE a.node=$1 AND (a.resource LIKE 'stl:%' OR a.resource LIKE 'backhaul:%' OR a.resource LIKE 'frp:%') ORDER BY a.resource", node)
+		if err != nil {
+			return nil, false
+		}
+		for rows.Next() {
+			var key string
+			var r currentResourceRecord
+			if err := rows.Scan(&key, &r.spec, &r.present, &r.source, &r.operation, &r.localAuthority); err != nil {
+				rows.Close()
+				return nil, false
+			}
+			if r.localAuthority || r.present == nil || !*r.present {
+				continue
+			}
+			resource, err := r.resource(key)
+			if err != nil {
+				rows.Close()
+				return nil, false
+			}
+			existing, err := creationBindClaims(protocol.Command{Resource: resource})
+			if err != nil {
+				rows.Close()
+				return nil, false
+			}
+			for _, c := range claims {
+				if c.Resource == key || matched[c] {
+					continue
+				}
+				for _, prior := range existing {
+					if engine.BindClaimsOverlap(c.Claim, prior) {
+						matched[c] = true
+						break
+					}
+				}
+			}
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, false
+		}
+	}
+	var findings []CreationBindFinding
+	for _, c := range selected {
+		if matched[c] {
+			findings = append(findings, c)
+			delete(matched, c)
+		}
+	}
+	return findings, true
 }
 
 func formatCreationBindConflict(node, claim, stage, resource, priorClaim, priorStage, priorResource string) string {

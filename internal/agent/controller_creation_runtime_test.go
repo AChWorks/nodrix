@@ -687,6 +687,27 @@ func testOwnerCreationRuntimeMTLS(t *testing.T, ctx context.Context, s *controll
 	}
 	initial := create("catalog-create-standalone", standalone)
 	_ = create("catalog-create-unrelated", other)
+	// A retained reservation on the selected node is an early advisory,
+	// not a live socket verdict or a new admission prerequisite.
+	managedDraft := controller.PairCreationDraft{WorkflowID: "r1-recorded-bind", Pair: selectedPair,
+		Transfer: []controller.PairEndpoint{{Node: a.id, Resource: frpServerResource("r1-recorded-bind-new", "127.0.0.1:19700", "127.0.0.2")}}}
+	managedReview := previewPair(managedDraft)
+	wantFinding := controller.CreationBindFinding{Node: a.id, Stage: managedReview.Plan.Stages[0].ID, Resource: "frp:r1-recorded-bind-new", Claim: "tcp:127.0.0.1:19700"}
+	if managedReview.BindObservationUnavailable || !reflect.DeepEqual(managedReview.BindFindings, []controller.CreationBindFinding{wantFinding}) {
+		t.Fatal("missing exact recorded bind advisory", managedReview.BindFindings)
+	}
+	rawFinding, err := json.Marshal(managedReview.BindFindings)
+	must(err)
+	if strings.Contains(string(rawFinding), standalone.Key()) || strings.Contains(string(rawFinding), "fixture") {
+		t.Fatal("advisory disclosed another resource or material")
+	}
+	noJob(managedReview.Plan.Stages[0].Commands[0].ID)
+	managedDraft.Transfer[0].Resource = standalone
+	sameSelection := previewPair(managedDraft)
+	if sameSelection.BindObservationUnavailable || len(sameSelection.BindFindings) != 0 {
+		t.Fatal("same-resource ensure incorrectly reported independent claim")
+	}
+	managedDraft.Transfer[0].Resource = frpServerResource("r1-recorded-bind-new", "127.0.0.1:19700", "127.0.0.2")
 	originalSelection := dep(initial)
 	// An explicit ID collision is not mistaken for the workflow
 	// of the same name. A one-member group does not invent a peer.
@@ -810,6 +831,14 @@ func testOwnerCreationRuntimeMTLS(t *testing.T, ctx context.Context, s *controll
 	if d.Evidence.Members[0].Current.Present || d.Evidence.Members[0].RuntimeReason != "detached" || d.Evidence.Members[0].Current.NativeLifecycle != "active" || d.Evidence.Members[0].Current.Selection.OperationID != detach.ID {
 		t.Fatal("detach removed native configuration or lost association", d)
 	}
+	// Detach is not native absence; do not convert a lack of managed
+	// reservation into a positive availability result.
+	detachedReview := previewPair(managedDraft)
+	if detachedReview.BindObservationUnavailable || len(detachedReview.BindFindings) != 0 {
+		t.Fatal("superseded managed intent incorrectly reported as current reservation")
+	}
+	t.Log("R1_RECORDED_BIND_ADVISORY_PASS current retained claim only, same resource excluded, detached record not reported as current")
+
 	adopt := lifecycle("adopt", d.Evidence.Members[0].Current.Selection)
 	d = detail("group", group.ID, 0)
 	if d.Evidence.Members[0].Current.Selection.OperationID != adopt.ID || !d.Evidence.Members[0].Current.Present || d.Group.Members[0] != originalSelection {

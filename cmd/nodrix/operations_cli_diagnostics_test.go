@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -128,6 +129,32 @@ func TestOpsFailurePreservesFinalResponseReadFailure(t *testing.T) {
 			strings.Contains(out.String()+diagnostic.Describe(err).String(), cause.Error()) ||
 			strings.Contains(out.String(), "not authorized") {
 			t.Errorf("lost incomplete-response evidence or projected unverified message: err=%v out=%q", err, out.String())
+		}
+	}
+}
+
+func TestCreationBindFailurePreservesOnlyTypedSelectionDiagnostic(t *testing.T) {
+	const message = "node node-a: tcp:127.0.0.1:21001 (transfer, frp:second) overlaps tcp:[::]:21001 (connectivity, backhaul:first); select a different local bind address or port"
+	for _, tc := range []struct {
+		action, message, class string
+		visible                bool
+	}{
+		{"creation-pair-preview", message, "validation", true},
+		{"creation-confirm", message, "validation", true},
+		{"submit", message, "validation", false},
+		{"creation-pair-preview", message + " fixture-secret", "validation", false},
+		{"creation-pair-preview", message, "database", false},
+	} {
+		var out bytes.Buffer
+		raw, err := json.Marshal(map[string]string{"error": tc.message})
+		if err != nil {
+			t.Fatal(err)
+		}
+		response := &http.Response{StatusCode: http.StatusUnprocessableEntity, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(raw))}
+		response.Header.Set(diagnostic.FailureClassHeader, tc.class)
+		err = readOpsFailure(response, &out, diagnostic.NewRequestID(), tc.action == "creation-confirm", tc.action)
+		if err == nil || strings.Contains(out.String(), message) != tc.visible || strings.Contains(err.Error(), message) != tc.visible || strings.Contains(out.String()+err.Error(), "fixture-secret") {
+			t.Fatalf("unexpected diagnostic projection: action=%s, visible=%v, out=%q, err=%v", tc.action, tc.visible, out.String(), err)
 		}
 	}
 }

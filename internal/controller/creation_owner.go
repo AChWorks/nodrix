@@ -54,8 +54,10 @@ func creationHumanAuthorizer(origin, actor string, local func(uint32) bool, pane
 }
 
 type CreationOwnerReview struct {
-	Plan   CreationPlanRecord `json:"plan"`
-	Digest string             `json:"digest"`
+	Plan                       CreationPlanRecord    `json:"plan"`
+	Digest                     string                `json:"digest"`
+	BindFindings               []CreationBindFinding `json:"bind_findings,omitempty"`
+	BindObservationUnavailable bool                  `json:"bind_observation_unavailable,omitempty"`
 }
 
 func creationOwnerUID(actor string) (uint32, bool) {
@@ -225,7 +227,11 @@ func (s *Store) previewHumanCreationFrom(ctx context.Context, tx pgx.Tx, p Creat
 		}
 	}
 	_, fp, err := plan.encoded()
-	return CreationOwnerReview{Plan: plan, Digest: fp}, err
+	if err != nil {
+		return out, err
+	}
+	findings, available := observeCreationBindSelections(ctx, tx, plan)
+	return CreationOwnerReview{Plan: plan, Digest: fp, BindFindings: findings, BindObservationUnavailable: !available}, nil
 }
 
 // Confirmation consumes exactly the reviewed record. The digest detects a

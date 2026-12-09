@@ -29,17 +29,20 @@ type currentResourceRecord struct {
 	localAuthority bool
 }
 
-func readCurrentResourceRecord(ctx context.Context, reader rowReader, node, key string, fence int64) (currentResourceRecord, error) {
-	var r currentResourceRecord
-	err := reader.QueryRow(ctx, `SELECT CASE WHEN d.verified_fence=a.fence THEN d.spec WHEN r.fence=a.fence THEN r.spec END,
+const currentResourceRecordFields = `CASE WHEN d.verified_fence=a.fence THEN d.spec WHEN r.fence=a.fence THEN r.spec END,
  CASE WHEN d.verified_fence=a.fence THEN d.present WHEN r.fence=a.fence THEN r.present END,
  CASE WHEN d.verified_fence=a.fence THEN 'central' WHEN r.fence=a.fence THEN 'returned' ELSE '' END,
  coalesce(CASE WHEN d.verified_fence=a.fence THEN d.operation_id WHEN r.fence=a.fence THEN r.operation_id END,''),
- a.local_authority
- FROM resource_authority a
+ a.local_authority`
+const currentResourceRecordTables = ` FROM resource_authority a
  LEFT JOIN desired d ON d.node=a.node AND d.resource=a.resource
  LEFT JOIN returned_state r ON r.node=a.node AND r.resource=a.resource
- WHERE a.node=$1 AND a.resource=$2 AND a.fence=$3`,
+`
+
+func readCurrentResourceRecord(ctx context.Context, reader rowReader, node, key string, fence int64) (currentResourceRecord, error) {
+	var r currentResourceRecord
+	err := reader.QueryRow(ctx, "SELECT "+currentResourceRecordFields+currentResourceRecordTables+
+		" WHERE a.node=$1 AND a.resource=$2 AND a.fence=$3",
 		node, key, fence).Scan(&r.spec, &r.present, &r.source, &r.operation, &r.localAuthority)
 	return r, err
 }

@@ -1,6 +1,8 @@
 package main
 
 var panelConnectionMessages = map[string][2]string{
+	"connection_bind_recorded":           {"An existing managed configuration has an overlapping recorded reservation for this selection. Review the local address or port before confirming. This is not a live listener check.", "در تنظیمات ثبت‌شدهٔ یک منبع مدیریت‌شده، رزرو هم‌پوشان برای این انتخاب وجود دارد. پیش از تأیید، آدرس محلی یا پورت را بررسی کنید. این بررسی وضعیت زندهٔ Listener نیست."},
+	"connection_bind_unavailable":        {"Existing managed reservations could not be checked. Live availability is not established.", "بررسی رزروهای ثبت‌شدهٔ موجود ممکن نشد؛ آزاد بودن پورت تأیید نشده است."},
 	"connection_terminal_member_removed": {"Connection creation failed: a previously verified member was removed. Start a new connection after checking the remaining member effects. Existing independent resources have not been automatically removed.", "ایجاد اتصال ناموفق بود: یکی از اعضای قبلاً تأییدشده حذف شده است. پس از بررسی اثرهای باقی‌مانده، اتصال جدیدی ایجاد کنید. منابع مستقل موجود خودکار حذف نشده‌اند."},
 	"connection_bind_conflict":           {"Selected local port reservations overlap; correct the bind address or port.", "رزروهای پورت محلی انتخاب‌شده تداخل دارند؛ آدرس Bind یا پورت را اصلاح کنید."},
 	"connection_dependency_correction":   {"Advanced dependency correction", "اصلاح پیشرفتهٔ وابستگی‌ها"},
