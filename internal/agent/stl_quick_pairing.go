@@ -22,16 +22,18 @@ type quickPairingAdapter interface {
 	RecoverReviewedQuickLinkSender(context.Context, protocol.STLQuickPairing, []byte, *protocol.Resource) (protocol.Resource, error)
 }
 
-func (j *Journal) verifyQuickPairingResult(ctx context.Context, c protocol.Command, a quickPairingAdapter, v protocol.Resource) error {
+func (j *Journal) verifyQuickPairingResult(ctx context.Context, c protocol.Command, source string, a quickPairingAdapter, v protocol.Resource) error {
 	if !c.MatchesQuickPairingResult(v) {
 		return errors.New("native pairing result differs from the selected public intent")
+	}
+	if c.Node == c.QuickPairing.Selection.Handoff.Sender {
+		if err := j.stageGeneratedHandoffResult(ctx, c, source, v); err != nil {
+			return err
+		}
 	}
 	o, err := a.Inspect(ctx, v)
 	if err != nil || !o.Exact || !o.Present || !o.Owned {
 		return errors.Join(errors.New("native pairing ownership or local activation unconfirmed"), err)
-	}
-	if c.Node == c.QuickPairing.Selection.Handoff.Sender {
-		return j.stageGeneratedHandoffResult(ctx, c.QuickPairing.Selection, v)
 	}
 	return nil
 }
@@ -104,7 +106,7 @@ func (j *Journal) executeQuickPairing(ctx context.Context, tx *sql.Tx, c protoco
 	}
 	noEffect := engine.IsNoEffect(err)
 	if err == nil {
-		err = j.verifyQuickPairingResult(ctx, c, p, v)
+		err = j.verifyQuickPairingResult(ctx, c, source, p, v)
 	}
 	return j.settleQuickPairing(ctx, c, source, s, p, v, err, noEffect)
 }
@@ -169,7 +171,7 @@ func (j *Journal) finishQuickPairing(ctx context.Context, tx *sql.Tx, c protocol
 // Recover only the exact admitted operation and original material. A
 // missing file plus native proof of absence resolves a failed original;
 // a native/transport timeout alone never grants another creator attempt.
-func (j *Journal) recoverQuickPairing(ctx context.Context, c protocol.Command, a quickPairingAdapter) (v protocol.Resource, absent bool, err error) {
+func (j *Journal) recoverQuickPairing(ctx context.Context, c protocol.Command, source string, a quickPairingAdapter) (v protocol.Resource, absent bool, err error) {
 	p := c.QuickPairing
 	if c.Node == p.Selection.Handoff.Recipient {
 		original, err := j.receivedHandoffOriginal(ctx, *p.Delivery)
@@ -179,7 +181,7 @@ func (j *Journal) recoverQuickPairing(ctx context.Context, c protocol.Command, a
 		defer clear(original)
 		v, err = a.ImportReviewedQuickLink(ctx, p.Selection, *p.Sender, original)
 		if err == nil {
-			err = j.verifyQuickPairingResult(ctx, c, a, v)
+			err = j.verifyQuickPairingResult(ctx, c, source, a, v)
 		}
 		return v, false, err
 	}
@@ -192,7 +194,8 @@ func (j *Journal) recoverQuickPairing(ctx context.Context, c protocol.Command, a
 	record, err := j.readHandoffSource(p.Selection.Handoff.ID)
 	if err == nil {
 		if !record.Generated || record.HandoffSelection != p.Selection.Handoff ||
-			record.Epoch != c.Epoch || record.WriterGeneration != c.WriterGeneration {
+			record.Epoch != c.Epoch || record.WriterGeneration != c.WriterGeneration ||
+			(record.Result != nil && (record.Operation != operationKey(source, c.ID) || record.Fingerprint != c.Fingerprint())) {
 			return v, false, errors.New("retained original selection differs")
 		}
 		retained = record.Result
@@ -213,7 +216,7 @@ func (j *Journal) recoverQuickPairing(ctx context.Context, c protocol.Command, a
 	defer clear(original)
 	v, err = a.RecoverReviewedQuickLinkSender(ctx, p.Selection, original, retained)
 	if err == nil {
-		err = j.verifyQuickPairingResult(ctx, c, a, v)
+		err = j.verifyQuickPairingResult(ctx, c, source, a, v)
 	}
 	return v, false, err
 }
@@ -237,7 +240,7 @@ func (j *Journal) resumePendingQuickPairing(ctx context.Context, tx *sql.Tx, c p
 		return empty, err
 	}
 	j.counterSeries.Delete(c.Resource.Key())
-	v, absent, err := j.recoverQuickPairing(ctx, c, p)
+	v, absent, err := j.recoverQuickPairing(ctx, c, source, p)
 	return j.settleQuickPairing(ctx, c, source, s, p, v, err, absent)
 }
 
@@ -258,7 +261,7 @@ func (j *Journal) reconcileQuickPairing(ctx context.Context, tx *sql.Tx, c proto
 		return protocol.Receipt{}, ErrLocalDenied
 	}
 	j.counterSeries.Delete(c.Resource.Key())
-	v, absent, effectErr := j.recoverQuickPairing(ctx, old, p)
+	v, absent, effectErr := j.recoverQuickPairing(ctx, old, oldSource, p)
 	done := context.WithoutCancel(ctx)
 	tx, err := j.db.BeginTx(done, nil)
 	if err != nil {

@@ -25,6 +25,9 @@ type quickPairFixture struct {
 
 func (a *quickPairFixture) Inspect(_ context.Context, v protocol.Resource) (engine.Observation, error) {
 	actual, ok := a.native[v.Key()]
+	if ok && a.fault == "readback-unavailable" {
+		return engine.Observation{}, errors.New("synthetic readback temporarily unavailable")
+	}
 	return engine.Observation{Present: ok, Owned: ok, Exact: !ok || sameSpec(mustJSON(actual), v)}, nil
 }
 func (a *quickPairFixture) Ensure(context.Context, protocol.Resource) error {
@@ -100,6 +103,9 @@ func (a *quickPairFixture) VerifyReviewedQuickLinkOriginal(_ context.Context, p 
 }
 func (a *quickPairFixture) RecoverReviewedQuickLinkSender(_ context.Context, p protocol.STLQuickPairing, original []byte, retained *protocol.Resource) (protocol.Resource, error) {
 	a.recoveries++
+	if p.IPsec != nil && retained == nil {
+		return protocol.Resource{}, errors.New("IPsec recovery requires retained creator result")
+	}
 	v, ok := a.native[p.Handoff.Resource()]
 	if !ok || !bytes.Equal(original, a.original) || retained != nil && !sameSpec(mustJSON(*retained), v) {
 		return protocol.Resource{}, errors.New("synthetic recovery unavailable")
@@ -306,4 +312,101 @@ func TestQuickPairingJournalRecovery(t *testing.T) {
 		})
 	}
 	t.Log("QUICK_PAIRING_JOURNAL_RECOVERY_PASS")
+}
+
+// The native creator returned its verified result, but the additional
+// Journal readback failed. Preserve that result across an offline
+// snapshot; do not make a new creator or deliver before durable success.
+func TestQuickPairingRetainedResultRecovery(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	path := filepath.Join(root, "journal.db")
+	p := quickPairFixtureSelection("ipsec", "lnk_1234567890abcdef1234567890abcde5")
+	original := fixtureHandoff(t, p.Handoff.Mode, p.Handoff.LinkID)
+	a := &quickPairFixture{native: map[string]protocol.Resource{}, original: original, fault: "readback-unavailable"}
+	b := &quickPairFixture{native: map[string]protocol.Resource{}, original: original}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := func(path, node string, adapter *quickPairFixture) *Journal {
+		t.Helper()
+		j, err := Open(ctx, path, node, "epoch-a", engine.Registry{"stl": adapter})
+		must(err)
+		return j
+	}
+	ja := open(path, "a", a)
+	defer func() {
+		if ja != nil {
+			ja.Close()
+		}
+	}()
+	jb := open(filepath.Join(root, "recipient.db"), "b", b)
+	defer jb.Close()
+	c := quickPairFixtureCommand(p, "a", "creator")
+	r, err := ja.Execute(ctx, c, "remote", nil)
+	must(err)
+	if r.State != "uncertain" || a.creates != 1 {
+		t.Fatal("did not reproduce post-create readback failure", r.State)
+	}
+	rec, err := ja.readHandoffSource(p.Handoff.ID)
+	if err != nil || rec.Result == nil || !p.MatchesCommittedSender(*rec.Result) {
+		t.Fatal("verified native creator output lost after readback error", err)
+	}
+	key, err := jb.handoffKey(ctx)
+	must(err)
+	task := protocol.HandoffTask{Intent: protocol.HandoffIntent{HandoffSelection: p.Handoff, Epoch: c.Epoch, Actor: c.Actor}, RecipientKey: key.PublicKey().Bytes()}
+	if _, err = ja.sealHandoff(ctx, task); err == nil {
+		t.Fatal("uncertain creator published before durable verification")
+	}
+	ja.Close()
+	ja = nil
+	archive := filepath.Join(root, "archive")
+	manifest, err := BackupOfflineState(ctx, path, "a", "epoch-a", archive)
+	must(err)
+	restored := filepath.Join(root, "restored")
+	view, err := StageOfflineManagement(ctx, archive, restored, manifest)
+	must(err)
+	if view.Evidence == nil || len(view.Evidence.Operations) != 1 {
+		t.Fatal("restored management evidence unavailable", view.FailureStage, view.FailureClass)
+	}
+	op := view.Evidence.Operations[0]
+	if op.Identity.ID != c.ID || op.Identity.Source != "remote" || op.Fingerprint != c.Fingerprint() || op.State != "uncertain" {
+		t.Fatal("restored operation evidence differs", op)
+	}
+	a.fault = ""
+	ja = open(filepath.Join(restored, "journal.db"), "a", a)
+	reconcile := c
+	reconcile.ID, reconcile.Action = "reconcile", "reconcile"
+	r, err = ja.Execute(ctx, reconcile, "remote", nil)
+	must(err)
+	if r.State != "verified" {
+		t.Fatal("retained original did not recover", r.State)
+	}
+	r, err = ja.Execute(ctx, c, "remote", nil)
+	must(err)
+	if r.State != "verified" || r.QuickPairingResource == nil || a.creates != 1 || a.recoveries != 1 {
+		t.Fatal("original effect not reconciled exactly")
+	}
+	rec, err = ja.readHandoffSource(p.Handoff.ID)
+	must(err)
+	changed := rec
+	changed.Fingerprint = c.ID + "-changed"
+	if err := ja.verifiedGeneratedSource(ctx, changed); err == nil {
+		t.Fatal("unrelated operation fingerprint accepted")
+	}
+	envelope, err := ja.sealHandoff(ctx, task)
+	must(err)
+	task.Envelope = &envelope
+	receipt, err := jb.openHandoff(ctx, task, key)
+	must(err)
+	got, err := jb.receivedHandoffOriginal(ctx, receipt)
+	must(err)
+	defer clear(got)
+	if !bytes.Equal(got, original) {
+		t.Fatal("restored original changed")
+	}
+	t.Log("QUICK_PAIRING_RETAINED_RESULT_RECOVERY_PASS")
 }
