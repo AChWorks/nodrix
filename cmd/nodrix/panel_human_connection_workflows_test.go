@@ -245,9 +245,9 @@ func testHumanConnectionWorkflows(t *testing.T, ctx context.Context, store *cont
 	if len(refreshed.Commands) != 1 || refreshed.Commands[0].ID != refreshID {
 		t.Fatal("missing synthetic dependency refresh")
 	}
-	receipt := protocol.NewReceipt(refreshed.Commands[0], "verified", "synthetic refreshed dependency")
-	receipt.Observed = "present"
-	must(store.AcceptReceipt(ctx, before.Node, receipt))
+	refreshReceipt := protocol.NewReceipt(refreshed.Commands[0], "verified", "synthetic refreshed dependency")
+	refreshReceipt.Observed = "present"
+	must(store.AcceptReceipt(ctx, before.Node, refreshReceipt))
 	after := before
 	after.OperationID, after.Fence = refreshID, refreshed.Commands[0].Fence
 	after.Epoch, after.WriterGeneration = refreshed.Commands[0].Epoch, refreshed.Commands[0].WriterGeneration
