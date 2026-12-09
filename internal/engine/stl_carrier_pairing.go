@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/netip"
+	"os"
 	"slices"
+
+	"github.com/AChWorks/nodrix/internal/certificates"
 
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
@@ -78,12 +81,6 @@ func reviewedCarrierRequest(c protocol.STLCarrierCreate, caps STLProviderCapabil
 		p := c.MASQUE
 		r.Role, r.TCPPort, r.UDPPort, r.Transport, r.TLSServerName = p.Role, p.TCPPort, p.UDPPort, p.Transport, p.TLSServerName
 		r.PublicTLS, r.ServerTrust, r.CertificateValidityDays, r.MTU = p.PublicTLS, p.ServerTrust, c.CertificateValidityDays, c.MTU
-		// The released native system-trust listener requires a local
-		// certificate/key selection. No central reference exists yet;
-		// do not accept raw paths or start only one side of that workflow.
-		if p.ServerTrust == "system" {
-			return carrierCreatorRequest{}, errors.New("automatic MASQUE system-trust pairing needs a node-local certificate selection; native manual pairing remains available")
-		}
 	}
 	if !slices.Contains(m.CreateSchemas, r.Schema) || !slices.Contains(m.PairingSchemas, r.Schema) {
 		return carrierCreatorRequest{}, errors.New("selected provider lacks the requested carrier creator and handoff schema")
@@ -99,6 +96,37 @@ func (s STL) checkReviewedCarrierCapability(ctx context.Context, c protocol.STLC
 	return reviewedCarrierRequest(c, caps)
 }
 
+// Resolve only on the selected local listener. The reviewed command names
+// an immutable generation in the existing Agent certificate store, not a
+// remote path or private key. The native provider independently checks
+// its system trust and hostname requirements when it opens the files.
+func (s STL) reviewedCarrierLocalOptions(c protocol.STLCarrierCreate, recipient bool) (STLCarrierLocalOptions, error) {
+	var options STLCarrierLocalOptions
+	if err := c.Validate(); err != nil {
+		return options, err
+	}
+	if c.MASQUE == nil || c.MASQUE.ServerTrust != "system" {
+		return options, nil
+	}
+	listener := c.MASQUE.Role == "listen"
+	if recipient {
+		listener = !listener
+	}
+	if !listener {
+		return options, nil
+	}
+	if s.Certificates == "" {
+		return options, errors.New("local Agent certificate store not configured for the selected MASQUE listener")
+	}
+	cert, key, meta, err := certificates.Load(s.Certificates, c.ListenerCertificateGeneration, uint32(os.Geteuid()))
+	defer clear(cert)
+	defer clear(key)
+	if err != nil {
+		return options, errors.New("selected local MASQUE certificate generation is unavailable or invalid")
+	}
+	return STLCarrierLocalOptions{CertificateFile: meta.CertificatePath, PrivateKeyFile: meta.KeyPath}, nil
+}
+
 func (s STL) createReviewedCarrier(ctx context.Context, pair protocol.STLQuickPairing, path string) (protocol.Resource, error) {
 	if err := s.checkNewQuickPairingIdentity(ctx, pair.Handoff.LinkID); err != nil {
 		return protocol.Resource{}, NoEffect(err)
@@ -107,11 +135,15 @@ func (s STL) createReviewedCarrier(ctx context.Context, pair protocol.STLQuickPa
 	if err != nil {
 		return protocol.Resource{}, NoEffect(err)
 	}
+	local, err := s.reviewedCarrierLocalOptions(*pair.Carrier, false)
+	if err != nil {
+		return protocol.Resource{}, NoEffect(err)
+	}
 	raw, err := json.Marshal(r)
 	if err != nil {
 		return protocol.Resource{}, NoEffect(err)
 	}
-	if _, err = s.CreateCarrier(ctx, pair.Handoff.Mode, bytes.NewReader(raw), path, STLCarrierLocalOptions{}); err != nil {
+	if _, err = s.CreateCarrier(ctx, pair.Handoff.Mode, bytes.NewReader(raw), path, local); err != nil {
 		return protocol.Resource{}, err
 	}
 	actual, err := s.readCarrierResource(ctx, pair.Handoff.Mode, pair.Handoff.LinkID, true)
@@ -143,7 +175,11 @@ func (s STL) importReviewedCarrier(ctx context.Context, pair protocol.STLQuickPa
 	if !review.MatchesQuickLinkRecipient(pair, sender) {
 		return protocol.Resource{}, NoEffect(errors.New("native carrier original differs from reviewed recipient"))
 	}
-	result, err := s.ImportProtectedHandoff(ctx, review, original, STLCarrierLocalOptions{})
+	local, err := s.reviewedCarrierLocalOptions(*pair.Carrier, true)
+	if err != nil {
+		return protocol.Resource{}, NoEffect(err)
+	}
+	result, err := s.ImportProtectedHandoff(ctx, review, original, local)
 	if err != nil {
 		return protocol.Resource{}, err
 	}
@@ -160,6 +196,12 @@ func matchesReviewedCarrierPreview(pair protocol.STLQuickPairing, review Protect
 	receiver, err := pair.Reservation(pair.Handoff.Recipient)
 	if err != nil || !matchesCarrierPublicRecipient(review, receiver) {
 		return false
+	}
+	if m := review.carrier.MASQUE; m != nil {
+		required := receiver.Link.Carrier.MASQUE.Role == "listen" && receiver.Link.Carrier.MASQUE.ServerTrust == "system"
+		if m.LocalCertificateRequired == nil || *m.LocalCertificateRequired != required {
+			return false
+		}
 	}
 	if p := review.carrier.QUIC; p != nil {
 		sender, err := pair.Reservation(pair.Handoff.Sender)

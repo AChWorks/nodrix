@@ -385,11 +385,19 @@ func testConnectionOperatorParity(t *testing.T, ctx context.Context, p *panelTes
 	}
 	// The console must validate the reviewed future import reference,
 	// not require a dispatchable command before native material exists.
-	for _, mode := range []string{protocol.STLModeWireGuard, protocol.STLModeIPsecNATT} {
+	for _, mode := range []string{protocol.STLModeWireGuard, protocol.STLModeIPsecNATT, protocol.STLModeWSS, protocol.STLModeQUIC, protocol.STLModeMASQUE} {
 		args := []string{nodes[0], nodes[1], "new", mode, "192.0.2.41", "192.0.2.42", "10.213.1.1/30", "10.213.1.2/30", "b", ""}
-		if mode == protocol.STLModeWireGuard {
+		switch mode {
+		case protocol.STLModeWireGuard:
 			args = append(args, "51830", "51831", "0", "20", "", "")
-		} else {
+		case protocol.STLModeWSS:
+			args = append(args, "a", "1443", "fixture.invalid", "51900", "51840", "51841", "12", "24", "false")
+		case protocol.STLModeQUIC:
+			args = append(args, "a", "1444", "fixture.invalid", "51901", "51850", "51851", "12", "24", "plain", "false")
+		case protocol.STLModeMASQUE:
+			args[6], args[7] = "10.213.2.1/32", "10.213.2.2/32"
+			args = append(args, "a", "1445", "fixture.invalid", "h3", "true", "system", "cert-"+strings.Repeat("a", 64), "120", "native-default")
+		default:
 			args = append(args, "native-default")
 		}
 		args = append(args, "none", "")
@@ -432,6 +440,26 @@ func testConnectionOperatorParity(t *testing.T, ctx context.Context, p *panelTes
 		if create.Node != nodes[1] || receive.Node != nodes[0] || receive.ValidateReviewedPairing() != nil || receive.Validate() == nil || receive.QuickPairing.SourceOperation != create.ID {
 			t.Fatal("console lost selected direction or exact reference")
 		}
+		if connectionCarrierMode(mode) {
+			c := create.QuickPairing.Selection.Carrier
+			if c == nil || create.Resource.Link.Backend != mode {
+				t.Fatal("carrier console input lost")
+			}
+			switch mode {
+			case protocol.STLModeWSS:
+				if c.WSS.Role != "dial" || c.WSS.ForwardUDPPort != 51900 || c.WireGuard.ListenPort != 51841 {
+					t.Fatal("WSS console selected different listener/ports")
+				}
+			case protocol.STLModeQUIC:
+				if c.QUIC.Role != "dial" || c.QUIC.ForwardUDPPort != 51901 || c.WireGuard.ListenPort != 51851 {
+					t.Fatal("QUIC console selected different listener/ports")
+				}
+			case protocol.STLModeMASQUE:
+				if c.MASQUE.Role != "dial" || c.MASQUE.Transport != "h3" || c.MASQUE.UDPPort != 1445 || c.ListenerCertificateGeneration != "cert-"+strings.Repeat("a", 64) {
+					t.Fatal("MASQUE console selected different transport/certificate")
+				}
+			}
+		}
 		job, err := s.Job(ctx, create.ID)
 		must(err)
 		if job.State != "queued" || job.Command.Fingerprint() != create.Fingerprint() {
@@ -441,6 +469,58 @@ func testConnectionOperatorParity(t *testing.T, ctx context.Context, p *panelTes
 			t.Fatal("premature import admission", err)
 		}
 	}
+	// The Web form uses the identical compiler and retained review. No
+	// carrier-specific confirmation or alternate admission is introduced.
+	for _, mode := range []string{protocol.STLModeWSS, protocol.STLModeQUIC, protocol.STLModeMASQUE} {
+		v := connectionFixtureForm()
+		v.Set("node_a", nodes[0])
+		v.Set("node_b", nodes[1])
+		v.Set("workflow_id", "web-carrier-"+mode)
+		v.Set("mode", mode)
+		v.Set("transfer", "none")
+		v.Set("creator_side", "b")
+		v.Set("carrier_listener_side", "a")
+		v.Set("carrier_port", "2443")
+		v.Set("carrier_tls_server_name", "fixture.invalid")
+		v.Set("carrier_forward_udp_port", "52900")
+		v.Set("udp_port_a", "52820")
+		v.Set("udp_port_b", "52821")
+		if mode == protocol.STLModeMASQUE {
+			v.Set("prefix_a", "10.214.0.1/32")
+			v.Set("prefix_b", "10.214.0.2/32")
+			v.Set("carrier_transport", "h3")
+			v.Set("carrier_public_tls", "true")
+			v.Set("carrier_server_trust", "system")
+			v.Set("carrier_certificate_generation", "cert-"+strings.Repeat("b", 64))
+		}
+		page, _ := p.post("/connectivity/connections/preview", v, 200)
+		var review controller.CreationOwnerReview
+		must(json.Unmarshal([]byte(opsValue(t, page, "prepared")), &review))
+		if len(review.Plan.Stages) != 2 {
+			t.Fatal("carrier Web stage count")
+		}
+		create, receive := review.Plan.Stages[0].Commands[0], review.Plan.Stages[1].Commands[0]
+		d, e := connectionFormDraft(v)
+		must(e)
+		if len(d.QuickPairings) != 1 || !create.QuickPairing.Selection.Equal(d.QuickPairings[0]) || receive.QuickPairing.SourceOperation != create.ID {
+			t.Fatal("Web signed review changed carrier input")
+		}
+		if _, e = s.Job(ctx, create.ID); !errors.Is(e, pgx.ErrNoRows) {
+			t.Fatal("preview admitted creator", e)
+		}
+		form := url.Values{"prepared": {opsValue(t, page, "prepared")}, "signature": {opsValue(t, page, "signature")}, "confirm": {"yes"}}
+		p.post("/connectivity/connections/confirm", form, 303)
+		p.post("/connectivity/connections/confirm", form, 303)
+		job, e := s.Job(ctx, create.ID)
+		must(e)
+		if job.Command.Fingerprint() != create.Fingerprint() || job.State != "queued" {
+			t.Fatal("Web review/admission mismatch")
+		}
+		if _, e = s.Job(ctx, receive.ID); !errors.Is(e, pgx.ErrNoRows) {
+			t.Fatal("premature carrier import", e)
+		}
+	}
+	t.Log("CARRIER_CONNECTION_WEB_TUI_REVIEW_PASS")
 	t.Log("QUICK_PAIRING_CONSOLE_REVIEW_PASS")
 	t.Log("CONNECTION_OPERATOR_PARITY_PG_PASS metadata-only direct Web/TUI, exact node filtering and revision, cancel without effects, real Unix reviewed creation, synthetic partial receipt, selective correction preserving verified sibling")
 }

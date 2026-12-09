@@ -3,23 +3,26 @@ package protocol
 import (
 	"errors"
 	"net/netip"
+
+	"github.com/AChWorks/nodrix/internal/certificates"
 )
 
 // Public reviewed carrier inputs, distinct from generated managed identity.
 // Native creation, private material and final admission remain with STL.
 type STLCarrierCreate struct {
-	LinkID                  string                     `json:"link_id"`
-	UnderlayLocal           string                     `json:"underlay_local"`
-	UnderlayPeer            string                     `json:"underlay_peer"`
-	Local                   string                     `json:"local"`
-	Peer                    string                     `json:"peer"`
-	WSS                     *STLWSSConfig              `json:"wss,omitempty"`
-	QUIC                    *STLQUICConfig             `json:"quic,omitempty"`
-	MASQUE                  *STLMASQUEConfig           `json:"masque,omitempty"`
-	WireGuard               *STLCarrierWireGuardCreate `json:"wireguard,omitempty"`
-	PeerForwardUDPPort      uint16                     `json:"peer_forward_udp_port,omitempty"`
-	MTU                     *STLMTUPolicy              `json:"mtu,omitempty"`
-	CertificateValidityDays int                        `json:"certificate_validity_days,omitempty"`
+	LinkID                        string                     `json:"link_id"`
+	UnderlayLocal                 string                     `json:"underlay_local"`
+	UnderlayPeer                  string                     `json:"underlay_peer"`
+	Local                         string                     `json:"local"`
+	Peer                          string                     `json:"peer"`
+	WSS                           *STLWSSConfig              `json:"wss,omitempty"`
+	QUIC                          *STLQUICConfig             `json:"quic,omitempty"`
+	MASQUE                        *STLMASQUEConfig           `json:"masque,omitempty"`
+	WireGuard                     *STLCarrierWireGuardCreate `json:"wireguard,omitempty"`
+	PeerForwardUDPPort            uint16                     `json:"peer_forward_udp_port,omitempty"`
+	MTU                           *STLMTUPolicy              `json:"mtu,omitempty"`
+	CertificateValidityDays       int                        `json:"certificate_validity_days,omitempty"`
+	ListenerCertificateGeneration string                     `json:"listener_certificate_generation,omitempty"`
 }
 
 type STLCarrierWireGuardCreate struct {
@@ -137,13 +140,20 @@ func (c STLCarrierCreate) Validate() error {
 				m.Transport == "h3" && m.UDPPort != 0 && m.TCPPort == 0) {
 			return errors.New("select MASQUE role and native transport ports")
 		}
+		if m.ServerTrust == "system" {
+			if !certificates.GenerationID(c.ListenerCertificateGeneration) {
+				return errors.New("select the local MASQUE listener certificate generation")
+			}
+		} else if c.ListenerCertificateGeneration != "" {
+			return errors.New("listener certificate selection belongs to native system trust")
+		}
 		if c.MTU != nil {
 			return c.MTU.Validate()
 		}
 		return nil
 	}
 	if c.WireGuard == nil || c.WireGuard.ListenPort == 0 || c.WireGuard.PeerPort == 0 ||
-		c.MTU != nil || c.CertificateValidityDays != 0 {
+		c.MTU != nil || c.CertificateValidityDays != 0 || c.ListenerCertificateGeneration != "" {
 		return errors.New("select carrier WireGuard ports and applicable native options")
 	}
 	if c.WSS != nil && !validCarrierPortSelection(c.WSS.Role, c.WSS.TCPPort, c.WSS.ForwardUDPPort, c.PeerForwardUDPPort) ||

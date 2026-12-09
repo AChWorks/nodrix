@@ -1826,20 +1826,25 @@ reviewed public endpoints, requires the negotiated carrier-pairing
 capability, and records the actual active native resource rather than
 the pre-creation reservation. Recipient admission binds the retained
 original and verified sender result; both endpoint roles and the
-applicable public identity must match the reviewed pair. Carrier inputs
-in the operator Connections forms remain to be exposed. MASQUE
-system-trust listener creation requires an authorized node-local
-certificate selection that the reviewed workflow does not yet provide.
-The existing operator-local native procedure remains available.
+applicable public identity must match the reviewed pair. The existing
+Connections Web and guided CLI/TUI forms share the carrier inputs:
+creator and listener endpoints, native ports and applicable public
+options. MASQUE HTTP/2 and HTTP/3 share the native port selection; for
+system trust, select an existing certificate generation on the listener's
+configured Agent certificate store. The Agent resolves only that local
+generation; the provider verifies the actual certificate and trust.
+Neither the private material nor local paths are sent to Controller.
+Native origin selection and manual local certificate paths remain
+available in the operator-local provider procedure. The generation
+selection does not itself issue or renew certificates.
 
 A lost carrier creator result before durable evidence is recorded
 remains uncertain: the native original-resume commands currently use
 ordinary Ensure without a guarded original-sender witness. Do not
 replay an uncertain effect or infer the original from public addresses.
 Recovery from a retained verified result continues through existing
-Journal readback. The remaining operator surfaces, scoped MCP and
-successor-writer qualification, and installed bilateral native/traffic
-acceptance remain open.
+Journal readback. Successor-writer qualification, remaining native operator
+coverage and installed bilateral native/traffic acceptance remain open.
 
 ### Protected operator-local WireGuard pairing and adoption
 

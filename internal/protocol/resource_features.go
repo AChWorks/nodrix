@@ -7,11 +7,12 @@ import "slices"
 const STLModeGREFou = "gre-fou"
 const ResourceFeatureGREFou = "stl_gre_fou"
 const ResourceFeatureSTLCarrierPairing = "stl_carrier_pairing_v1"
+const ResourceFeatureSTLCarrierCertificate = "stl_carrier_certificate_generation_v1"
 
 // The codec features are independent of installed adapter readiness or
 // authorization. Advertise only understood shapes; echo the intersection.
 func ResourceFeatures() []string {
-	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle, ResourceFeatureBackhaulTransports, ResourceFeatureCertificateApplication, ResourceFeatureSTLPlain, ResourceFeatureSTLTuning, ResourceFeatureSTLProtected, ResourceFeatureSTLCarrier, ResourceFeatureSTLQuickPairing, ResourceFeatureSTLCarrierPairing}
+	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle, ResourceFeatureBackhaulTransports, ResourceFeatureCertificateApplication, ResourceFeatureSTLPlain, ResourceFeatureSTLTuning, ResourceFeatureSTLProtected, ResourceFeatureSTLCarrier, ResourceFeatureSTLQuickPairing, ResourceFeatureSTLCarrierPairing, ResourceFeatureSTLCarrierCertificate}
 }
 
 func SharedResourceFeatures(peer []string) []string {
@@ -134,8 +135,13 @@ func (c Command) ResourceFeatureSupported(features []string) bool {
 	base := c.Resource.RequiredResourceFeature()
 	extended := c.Resource.FRP != nil && c.Resource.FRP.UsesRegistrationOptions()
 	versioned := c.Version > Version || c.WireVersion() > Version
-	if c.QuickPairing != nil && !slices.Contains(features, ResourceFeatureSTLQuickPairing) {
-		return false
+	if c.QuickPairing != nil {
+		if !slices.Contains(features, ResourceFeatureSTLQuickPairing) {
+			return false
+		}
+		if carrier := c.QuickPairing.Selection.Carrier; carrier != nil && carrier.ListenerCertificateGeneration != "" && !slices.Contains(features, ResourceFeatureSTLCarrierCertificate) {
+			return false
+		}
 	}
 	// Carrier extends the same unpublished protected wire/storage family,
 	// but advertises a distinct mode codec for mixed development peers.

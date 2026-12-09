@@ -16,6 +16,8 @@ import (
 
 type STL struct {
 	Binary, IP, Digest string
+	// Reuse the Agent-owned certificate store; never accept remote paths.
+	Certificates string `json:"-"`
 	// Narrow read-only seam for deterministic route attachment tests.
 	routeReads *stlRouteReadback
 }

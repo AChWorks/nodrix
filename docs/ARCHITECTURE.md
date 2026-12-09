@@ -116,7 +116,11 @@ Journal and authorization also own typed reviewed carrier creation.
 The reviewed public reservation is distinct from the actual committed
 provider incarnation. Creation and adoption use the same durable
 workflow and receipts as protected Quick Links, with separately
-negotiated carrier-pairing support. A native invocation receipt alone
+negotiated carrier-pairing support. MASQUE system-trust listener
+selection uses the existing node-local immutable certificate generation
+store and an additional negotiated command capability. Only the selected
+generation identifier enters reviewed intent; provider-owned verification
+and local paths stay on the listener. A native invocation receipt alone
 does not establish a managed identity. Missing guarded original-sender
 evidence remains an unresolved recovery case; operator-local native
 pairing remains independent.

@@ -211,11 +211,11 @@ func connectionFormDraft(v url.Values) (controller.PairCreationDraft, error) {
 // creation contract. Keys, original custody and receiver import are not
 // operator-supplied configuration or separate confirmation steps.
 func connectionQuickMode(mode string) bool {
-	return mode == protocol.STLModeWireGuard || mode == protocol.STLModeIPsecESP || mode == protocol.STLModeIPsecNATT
+	return mode == protocol.STLModeWireGuard || mode == protocol.STLModeIPsecESP || mode == protocol.STLModeIPsecNATT || connectionCarrierMode(mode)
 }
 
 func connectionSTLModes() []string {
-	return append(protocol.STLPlainModes(), protocol.STLModeWireGuard, protocol.STLModeIPsecESP, protocol.STLModeIPsecNATT)
+	return append(protocol.STLPlainModes(), protocol.STLModeWireGuard, protocol.STLModeIPsecESP, protocol.STLModeIPsecNATT, protocol.STLModeWSS, protocol.STLModeQUIC, protocol.STLModeMASQUE)
 }
 
 func connectionQuickPairing(v url.Values, pair controller.CreationPair, id, mode string) (protocol.STLQuickPairing, error) {
@@ -233,6 +233,14 @@ func connectionQuickPairing(v url.Values, pair controller.CreationPair, id, mode
 	// the form uses the same deterministic domain as the reviewed workflow.
 	h := protocol.HandoffSelection{ID: controller.PairCreationHandoffID(v.Get("workflow_id"), sender, id), Sender: sender, Recipient: recipient, LinkID: id}
 	p := protocol.STLQuickPairing{Handoff: h}
+	if connectionCarrierMode(mode) {
+		c, err := connectionCarrierCreate(v, id, mode, local, peer)
+		if err != nil {
+			return p, err
+		}
+		p.Carrier, p.Handoff.Mode = c, c.Mode()
+		return p, p.Validate()
+	}
 	if mode == protocol.STLModeWireGuard {
 		p.Handoff.Mode = "wireguard"
 		port, err := pairFormPort(v.Get("udp_port_" + local))

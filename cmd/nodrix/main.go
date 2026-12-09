@@ -417,7 +417,9 @@ func runControllerWithPanel(ctx context.Context, path, panelPath string) error {
 func agentRegistry(c agentConfig) (engine.Registry, error) {
 	registry := engine.Registry{}
 	if c.STL != nil {
-		registry["stl"] = *c.STL
+		stl := *c.STL
+		stl.Certificates = c.Certificates
+		registry["stl"] = stl
 	}
 	if c.LogicalAddressIP != "" {
 		if !filepath.IsAbs(c.LogicalAddressIP) {

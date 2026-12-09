@@ -352,9 +352,9 @@ func testDelegatedCreationWorkflow(t *testing.T, ctx context.Context, s *Store, 
 }
 
 // The public result and delivery below are synthetic. Exercise real
-// scoped HTTPS calls, the durable Controller and its existing grant
-// semantics without executing native link creation on either node.
-func testDelegatedQuickPairing(t *testing.T, ctx context.Context, s *Store, call func(string, string, any, int) json.RawMessage, newChange func(string, []AccessGrant) (AccessChange, string)) {
+// scoped HTTPS and MCP calls, the durable Controller and its existing
+// grant semantics without executing native link creation on either node.
+func testDelegatedQuickPairing(t *testing.T, ctx context.Context, s *Store, server *httptest.Server, client *http.Client, call func(string, string, any, int) json.RawMessage, newChange func(string, []AccessGrant) (AccessChange, string)) {
 	t.Helper()
 	must := func(err error) {
 		t.Helper()
@@ -399,6 +399,36 @@ func testDelegatedQuickPairing(t *testing.T, ctx context.Context, s *Store, call
 	_, err := s.SaveAccessClient(ctx, limited, owner)
 	must(err)
 	call(limitedToken, "creation_pair_preview", draft, 403)
+	connectMCP := func(token string) *mcp.ClientSession {
+		t.Helper()
+		mc := mcp.NewClient(&mcp.Implementation{Name: "protected-pairing-fixture", Version: "1"}, nil)
+		hc := &http.Client{Transport: accessTestTransport{client.Transport, token}}
+		session, e := mc.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: server.URL + "/mcp", HTTPClient: hc, DisableStandaloneSSE: true, MaxRetries: -1}, nil)
+		must(e)
+		return session
+	}
+	mcpCall := func(session *mcp.ClientSession, name string, args any, want bool) json.RawMessage {
+		t.Helper()
+		res, e := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		must(e)
+		if res.IsError == want {
+			t.Fatalf("unexpected MCP %s outcome: %v", name, res.Content)
+		}
+		if !want {
+			return nil
+		}
+		raw, e := json.Marshal(res.StructuredContent)
+		must(e)
+		var envelope struct{ Result json.RawMessage }
+		must(json.Unmarshal(raw, &envelope))
+		if len(envelope.Result) == 0 {
+			t.Fatal("missing structured MCP result")
+		}
+		return envelope.Result
+	}
+	limitedSession := connectMCP(limitedToken)
+	mcpCall(limitedSession, "creation_pair_preview", draft, false)
+	must(limitedSession.Close())
 	change, token := newChange("quick-pair-scoped", grants)
 	_, err = s.SaveAccessClient(ctx, change, owner)
 	must(err)
@@ -416,7 +446,9 @@ func testDelegatedQuickPairing(t *testing.T, ctx context.Context, s *Store, call
 		}
 	}
 	var review CreationOwnerReview
-	must(json.Unmarshal(call(token, "creation_pair_preview", draft, 200), &review))
+	session := connectMCP(token)
+	defer session.Close()
+	must(json.Unmarshal(mcpCall(session, "creation_pair_preview", draft, true), &review))
 	if len(review.Plan.Stages) != 2 || review.Plan.Origin != creationDelegatedOrigin {
 		t.Fatal("wrong reviewed scope")
 	}
@@ -432,9 +464,10 @@ func testDelegatedQuickPairing(t *testing.T, ctx context.Context, s *Store, call
 	withoutConfirm := slices.DeleteFunc(append([]AccessGrant{}, grants...), func(g AccessGrant) bool { return g.Node == recipientNode && g.Operation == "creation_confirm" })
 	edit(withoutConfirm)
 	call(token, "creation_confirm", review, 403)
+	mcpCall(session, "creation_confirm", review, false)
 	noJob(create.ID)
 	edit(grants)
-	call(token, "creation_confirm", review, 200)
+	mcpCall(session, "creation_confirm", review, true)
 	call(token, "creation_confirm", review, 200)
 	noJob(ref.ID)
 	// Older Agents retain ordinary compatibility, but do not receive an
@@ -499,6 +532,7 @@ func testDelegatedQuickPairing(t *testing.T, ctx context.Context, s *Store, call
 	withoutRead := slices.DeleteFunc(append([]AccessGrant{}, grants...), func(g AccessGrant) bool { return g.Node == recipientNode && g.Operation == "creation_status" })
 	edit(withoutRead)
 	call(token, "creation_status", accessID{workflow}, 403)
+	mcpCall(session, "creation_status", accessID{workflow}, false)
 	// Restoring the existing scope in the same authority lifetime
 	// continues exactly the original review without a new confirmation.
 	edit(grants)
@@ -533,6 +567,12 @@ func testDelegatedQuickPairing(t *testing.T, ctx context.Context, s *Store, call
 	if job.State != "verified" || job.Receipt == nil || job.Receipt.QuickPairingResource == nil || !samePairingResource(*job.Receipt.QuickPairingResource, public) {
 		t.Fatal("creator result lost")
 	}
+	var mcpStatus CreationOwnerStatus
+	must(json.Unmarshal(mcpCall(session, "creation_status", accessID{workflow}, true), &mcpStatus))
+	if mcpStatus.Progress.State != "complete" {
+		t.Fatal("MCP did not project settled pairing")
+	}
+	t.Log("SCOPED_QUICK_PAIRING_MCP_PASS")
 	t.Log("SCOPED_QUICK_PAIRING_HTTPS_PASS")
 }
 

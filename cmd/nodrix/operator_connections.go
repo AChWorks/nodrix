@@ -376,6 +376,39 @@ func (c *operatorConsole) connectionQuickOptions(v url.Values, mode string) erro
 	if mode == protocol.STLModeWireGuard {
 		return c.connectionFields(v, "udp_port_a", "udp_port_b", "keepalive_a", "keepalive_b", "routed_prefixes_a", "routed_prefixes_b")
 	}
+	if connectionCarrierMode(mode) {
+		for _, f := range connectionCarrierFields(mode) {
+			if f.Key == "carrier_certificate_generation" && v.Get("carrier_server_trust") != "system" {
+				continue
+			}
+			en, fa := panelText("en", f.Key), panelText("fa", f.Key)
+			if len(f.Choices) > 0 {
+				choices := append([]string(nil), f.Choices...)
+				fallback := choices[0]
+				if fallback == "" {
+					choices[0] = "native-default"
+					fallback = choices[0]
+				}
+				x, e := c.choice(en, fa, choices, fallback)
+				if e != nil {
+					return e
+				}
+				if x == "native-default" {
+					x = ""
+				}
+				v.Set(f.Key, x)
+			} else {
+				x, e := c.ask(en, fa, v.Get(f.Key))
+				if e != nil {
+					return e
+				}
+				v.Set(f.Key, x)
+			}
+		}
+		if mode != protocol.STLModeMASQUE {
+			return nil
+		}
+	}
 	mtu, err := c.choice("Creator MTU policy", "سیاست MTU سمت ایجادکننده", []string{"native-default", "auto", "unmanaged", "manual"}, "native-default")
 	if err != nil {
 		return err

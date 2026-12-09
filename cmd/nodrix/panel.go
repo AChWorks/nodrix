@@ -157,6 +157,8 @@ func newPanelTemplate() (*template.Template, error) {
 		"connectionGRE":             connectionGRE,
 		"connectionSTLModes":        connectionSTLModes,
 		"connectionQuickMode":       connectionQuickMode,
+		"connectionCarrierMode":     connectionCarrierMode,
+		"connectionCarrierFields":   connectionCarrierFields,
 		"connectionCommandJSON":     connectionCommandJSON,
 		"connectionUDPPorts":        connectionUDPPorts,
 		"dict": func(values ...any) map[string]any {
