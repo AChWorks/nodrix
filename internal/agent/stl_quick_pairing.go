@@ -83,7 +83,16 @@ func (j *Journal) executeQuickPairing(ctx context.Context, tx *sql.Tx, c protoco
 	if prepareErr != nil {
 		return reject("native pairing preparation unavailable: " + prepareErr.Error())
 	}
-	if reason, err := reserveInstanceClaims(ctx, tx, c.Resource, a, false); err != nil {
+	claims := a.Claims(c.Resource)
+	if selection.Carrier != nil {
+		// The concrete generated Resource is not available yet. The
+		// reviewed reservation supplies the same actual socket claims.
+		claims, err = engine.ReviewedCarrierClaims(selection, c.Node)
+		if err != nil {
+			return reject("native pairing reservation unavailable: " + err.Error())
+		}
+	}
+	if reason, err := reserveInstanceClaimKeys(ctx, tx, c.Resource, claims, false); err != nil {
 		return empty, err
 	} else if reason != "" {
 		return reject(reason)

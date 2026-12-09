@@ -168,6 +168,8 @@ func (r ProtectedHandoffReview) MatchesQuickLinkRecipient(pair protocol.STLQuick
 		return pair.MatchesPair(sender, r.wireguard.Resource)
 	case "ipsec":
 		return pair.IPsec.Recipient() == protocol.STLIPsecEndpoint(r.ipsec.Endpoint)
+	case "wss", "quic", "masque":
+		return matchesReviewedCarrierPreview(pair, r)
 	}
 	return false
 }
@@ -177,6 +179,9 @@ func (r ProtectedHandoffReview) MatchesQuickLinkRecipient(pair protocol.STLQuick
 // ordinary durable admission and selects the exact retained original.
 // It performs no second confirmation ceremony, retry or key generation.
 func (s STL) ImportReviewedQuickLink(ctx context.Context, pair protocol.STLQuickPairing, sender protocol.Resource, original []byte) (protocol.Resource, error) {
+	if pair.Carrier != nil {
+		return s.importReviewedCarrier(ctx, pair, sender, original)
+	}
 	return importReviewedQuickLink(ctx, s, pair, sender, original)
 }
 
@@ -217,6 +222,8 @@ func (s STL) CreateReviewedQuickLink(ctx context.Context, pair protocol.STLQuick
 		v, err = s.CreateWireGuard(ctx, WireGuardCreate(*pair.WireGuard), originalPath)
 	case pair.IPsec != nil:
 		v, err = s.CreateIPsec(ctx, IPsecCreate{IPsecEndpoint: IPsecEndpoint(pair.IPsec.STLIPsecEndpoint), MTU: pair.IPsec.MTU}, originalPath)
+	case pair.Carrier != nil:
+		v, err = s.createReviewedCarrier(ctx, pair, originalPath)
 	}
 	if err != nil {
 		return protocol.Resource{}, err
@@ -234,7 +241,16 @@ func (s STL) CheckNewQuickPairing(ctx context.Context, pair protocol.STLQuickPai
 	if err := pair.Validate(); err != nil {
 		return err
 	}
-	i, err := s.savedIntent(ctx, pair.Handoff.LinkID)
+	if pair.Carrier != nil {
+		if _, err := s.checkReviewedCarrierCapability(ctx, *pair.Carrier); err != nil {
+			return err
+		}
+	}
+	return s.checkNewQuickPairingIdentity(ctx, pair.Handoff.LinkID)
+}
+
+func (s STL) checkNewQuickPairingIdentity(ctx context.Context, id string) error {
+	i, err := s.savedIntent(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -277,7 +293,16 @@ func (s STL) RecoverReviewedQuickLinkSender(ctx context.Context, pair protocol.S
 		}
 		return *retained, nil
 	}
-	if pair.Validate() != nil || pair.WireGuard == nil {
+	if err := pair.Validate(); err != nil {
+		return protocol.Resource{}, err
+	}
+	if pair.Carrier != nil {
+		// Released carrier Resume invokes ordinary Ensure, which may
+		// change committed settings. Without the retained verified result
+		// or a guarded original-sender witness, do not replay the effect.
+		return protocol.Resource{}, errors.New("native carrier creator outcome lacks retained original-result evidence; preserve the original for exact provider reconciliation")
+	}
+	if pair.WireGuard == nil {
 		return protocol.Resource{}, errors.New("native IPsec creator outcome lacks retained original-result evidence; preserve the original and inspect the provider recovery journal")
 	}
 	review, err := s.PreviewProtectedHandoff(ctx, pair.Handoff.Mode, pair.Handoff.LinkID, original)

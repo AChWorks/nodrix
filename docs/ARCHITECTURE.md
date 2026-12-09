@@ -112,7 +112,14 @@ saved observation is distinct from a canonical Link lease; Spoof's
 native Setup Code and unsupported generic activation are distinct
 contracts. Do not weaken managed ownership/revision or infer claims from
 unavailable provider metadata to expose another mode. The existing
-Journal and authorization remain the owner of future managed integration.
+Journal and authorization also own typed reviewed carrier creation.
+The reviewed public reservation is distinct from the actual committed
+provider incarnation. Creation and adoption use the same durable
+workflow and receipts as protected Quick Links, with separately
+negotiated carrier-pairing support. A native invocation receipt alone
+does not establish a managed identity. Missing guarded original-sender
+evidence remains an unresolved recovery case; operator-local native
+pairing remains independent.
 
 Address allocation/ownership and address/connectivity consumption are distinct. Compatible engines can bind to, source traffic from, reach peers/backends through or use as underlay existing physical/public/private addresses, independent logical addresses, and addresses/connectivity provided by STL or other supported engines. Backhaul, FRP and future compatible consumers may share an IP without owning its allocation; coordinate actual namespace/family/protocol/port conflicts and relevant dependency revisions rather than requiring an exclusive address or an STL attachment for every consumer. External addresses need not become managed resources merely to be used. Preserve independent operation and composed operation equally. Discover/verify real engine and host capabilities; track affected dependents, shared failure domains and dependency cycles, preserve unrelated consumers and reconcile lifecycle changes without implicit cascading removal. Reuse the existing local ownership/claims/journal and typed dependency/evidence contracts; no separate address authority or mandatory shared data-plane component.
 

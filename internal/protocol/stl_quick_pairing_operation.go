@@ -39,6 +39,8 @@ func (p STLQuickPairing) Reservation(node string) (Resource, error) {
 		v.Link = &Link{Backend: STLModeWireGuard, UnderlayLocal: c.UnderlayLocal, UnderlayPeer: c.UnderlayPeer, Local: c.Local, Peer: c.Peer,
 			WireGuard: &WireGuardLink{ListenPort: c.ListenPort, PeerPort: c.PeerPort, LocalKeepalive: c.LocalKeepalive,
 				PeerKeepalive: c.PeerKeepalive, LocalRoutedPrefixes: c.LocalRoutedPrefixes, PeerRoutedPrefixes: c.PeerRoutedPrefixes}}
+	} else if p.Carrier != nil {
+		v = p.Carrier.reservation(recipient)
 	} else {
 		e := p.IPsec.STLIPsecEndpoint
 		if recipient {
@@ -121,6 +123,9 @@ func (c Command) ValidateReviewedPairing() error {
 func committedQuickResource(v Resource) bool {
 	if v.Validate() != nil || v.Link == nil {
 		return false
+	}
+	if v.Link.IsCarrier() {
+		return ValidSTLProviderToken(v.Link.Carrier.ProviderIncarnation, "i1:")
 	}
 	if v.Link.WireGuard != nil {
 		return ValidSTLProviderToken(v.Link.WireGuard.ProviderIncarnation, "i1:")

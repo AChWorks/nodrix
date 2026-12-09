@@ -55,13 +55,20 @@ func testQuickPairingPG(t *testing.T, ctx context.Context, s *controller.Store, 
 		return n
 	}
 	a, b := newNode("quick-pair-a", 201), newNode("quick-pair-b", 202)
-	for i, mode := range []string{"wireguard", "ipsec"} {
+	for i, mode := range []string{"wireguard", "ipsec", "wss", "quic", "masque"} {
 		t.Run(mode, func(t *testing.T) {
-			p := quickPairFixtureSelection(mode, []string{"lnk_1234567890abcdef1234567890abcde1", "lnk_1234567890abcdef1234567890abcde2"}[i])
+			p := quickPairFixtureSelection(mode, []string{"lnk_1234567890abcdef1234567890abcde1", "lnk_1234567890abcdef1234567890abcde2", "lnk_1234567890abcdef1234567890abcde6", "lnk_1234567890abcdef1234567890abcde7", "lnk_1234567890abcdef1234567890abcde8"}[i])
 			p.Handoff.Sender, p.Handoff.Recipient = a.id, b.id
 			// Distinct local address and port for independent managed links.
 			if p.IPsec != nil {
 				p.IPsec.Local, p.IPsec.Peer = "10.2.0.1/30", "10.2.0.2/30"
+			}
+			if p.Carrier != nil {
+				p.Carrier.Local = []string{"", "", "10.6.0.1/30", "10.7.0.1/30", "10.8.0.1/32"}[i]
+				p.Carrier.Peer = []string{"", "", "10.6.0.2/30", "10.7.0.2/30", "10.8.0.2/32"}[i]
+				if w := p.Carrier.WireGuard; w != nil {
+					w.ListenPort, w.PeerPort = uint16(53000+i*10), uint16(53001+i*10)
+				}
 			}
 			original := fixtureHandoff(t, mode, p.Handoff.LinkID)
 			a.adapter.original, b.adapter.original = original, original

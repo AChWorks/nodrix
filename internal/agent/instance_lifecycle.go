@@ -39,7 +39,10 @@ func instanceIntent(ctx context.Context, tx *sql.Tx, key string, managed bool) (
 }
 
 func reserveInstanceClaims(ctx context.Context, tx *sql.Tx, v protocol.Resource, a engine.Adapter, requireExisting bool) (string, error) {
-	claims := a.Claims(v)
+	return reserveInstanceClaimKeys(ctx, tx, v, a.Claims(v), requireExisting)
+}
+
+func reserveInstanceClaimKeys(ctx context.Context, tx *sql.Tx, v protocol.Resource, claims []string, requireExisting bool) (string, error) {
 	for _, claim := range claims {
 		conflict, err := overlappingBindClaim(ctx, tx, claim, v.Key())
 		if err != nil {

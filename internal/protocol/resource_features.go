@@ -6,11 +6,12 @@ import "slices"
 // dropping an optional field must never turn GRE/FOU into ordinary GRE.
 const STLModeGREFou = "gre-fou"
 const ResourceFeatureGREFou = "stl_gre_fou"
+const ResourceFeatureSTLCarrierPairing = "stl_carrier_pairing_v1"
 
 // The codec features are independent of installed adapter readiness or
 // authorization. Advertise only understood shapes; echo the intersection.
 func ResourceFeatures() []string {
-	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle, ResourceFeatureBackhaulTransports, ResourceFeatureCertificateApplication, ResourceFeatureSTLPlain, ResourceFeatureSTLTuning, ResourceFeatureSTLProtected, ResourceFeatureSTLCarrier, ResourceFeatureSTLQuickPairing}
+	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle, ResourceFeatureBackhaulTransports, ResourceFeatureCertificateApplication, ResourceFeatureSTLPlain, ResourceFeatureSTLTuning, ResourceFeatureSTLProtected, ResourceFeatureSTLCarrier, ResourceFeatureSTLQuickPairing, ResourceFeatureSTLCarrierPairing}
 }
 
 func SharedResourceFeatures(peer []string) []string {
@@ -70,6 +71,9 @@ func STLResourceFeature(backend string) string {
 
 func (c Command) RequiredResourceFeature() string {
 	if c.QuickPairing != nil {
+		if c.QuickPairing.Selection.Carrier != nil {
+			return ResourceFeatureSTLCarrierPairing
+		}
 		return ResourceFeatureSTLQuickPairing
 	}
 	if c.STLTuning != nil || c.Action == STLTuneAction {
@@ -130,6 +134,9 @@ func (c Command) ResourceFeatureSupported(features []string) bool {
 	base := c.Resource.RequiredResourceFeature()
 	extended := c.Resource.FRP != nil && c.Resource.FRP.UsesRegistrationOptions()
 	versioned := c.Version > Version || c.WireVersion() > Version
+	if c.QuickPairing != nil && !slices.Contains(features, ResourceFeatureSTLQuickPairing) {
+		return false
+	}
 	// Carrier extends the same unpublished protected wire/storage family,
 	// but advertises a distinct mode codec for mixed development peers.
 	if c.Version == CommandSTLProtectedVersion && !slices.Contains(features, ResourceFeatureSTLProtected) {

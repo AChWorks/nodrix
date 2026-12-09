@@ -102,6 +102,20 @@ func (s STL) readCarrierResource(ctx context.Context, mode, id string, activeOnl
 	return v, nil
 }
 
+// ReviewedCarrierClaims projects the exact admitted public reservation.
+// A reservation deliberately lacks generated keys and incarnation, so it
+// must not pass ordinary committed Resource validation or lifecycle.
+func ReviewedCarrierClaims(pair protocol.STLQuickPairing, node string) ([]string, error) {
+	if pair.Carrier == nil {
+		return nil, errors.New("selected pairing is not a carrier")
+	}
+	v, err := pair.Reservation(node)
+	if err != nil {
+		return nil, err
+	}
+	return carrierClaims(v.Link), nil
+}
+
 // STL owns its internal/exclusive native claims. Only reflect the real
 // public local sockets that can collide with NODRIX-owned other engines.
 // Peer destinations and dynamically allocated client source ports are not

@@ -1818,10 +1818,28 @@ Full/Compact Controller ZIP backup and native restore retain exact
 reviewed revisions, resolved operation/receipt history, delivery receipts,
 management evidence and the unbound schema marker without changing the
 source. This is historical recovery evidence, not successor-writer
-activation or installed native/payload acceptance. Carrier-specific
-automatic pairing, remaining scoped MCP and successor-writer
-qualification and installed bilateral native/traffic acceptance remain
-open.
+activation or installed native/payload acceptance.
+
+The typed reviewed creation backend also supports WSS, QUIC and MASQUE
+with the provider's advertised creator/import contract. It reserves the
+reviewed public endpoints, requires the negotiated carrier-pairing
+capability, and records the actual active native resource rather than
+the pre-creation reservation. Recipient admission binds the retained
+original and verified sender result; both endpoint roles and the
+applicable public identity must match the reviewed pair. Carrier inputs
+in the operator Connections forms remain to be exposed. MASQUE
+system-trust listener creation requires an authorized node-local
+certificate selection that the reviewed workflow does not yet provide.
+The existing operator-local native procedure remains available.
+
+A lost carrier creator result before durable evidence is recorded
+remains uncertain: the native original-resume commands currently use
+ordinary Ensure without a guarded original-sender witness. Do not
+replay an uncertain effect or infer the original from public addresses.
+Recovery from a retained verified result continues through existing
+Journal readback. The remaining operator surfaces, scoped MCP and
+successor-writer qualification, and installed bilateral native/traffic
+acceptance remain open.
 
 ### Protected operator-local WireGuard pairing and adoption
 

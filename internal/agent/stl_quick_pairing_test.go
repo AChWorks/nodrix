@@ -62,9 +62,14 @@ func quickFixtureResult(p protocol.STLQuickPairing, node string) protocol.Resour
 			a, b = b, a
 		}
 		v.Link.WireGuard.LocalPublicKey, v.Link.WireGuard.PeerPublicKey = a, b
-		v.Link.WireGuard.ProviderIncarnation = token
-	} else {
+		if v.Link.Carrier == nil {
+			v.Link.WireGuard.ProviderIncarnation = token
+		}
+	} else if v.Link.Carrier == nil {
 		v.Link.IPsec = &protocol.STLIPsecLink{ProviderIncarnation: token}
+	}
+	if v.Link.Carrier != nil {
+		v.Link.Carrier.ProviderIncarnation, v.Link.Carrier.Interface = token, "stl-test"
 	}
 	return v
 }
@@ -103,8 +108,8 @@ func (a *quickPairFixture) VerifyReviewedQuickLinkOriginal(_ context.Context, p 
 }
 func (a *quickPairFixture) RecoverReviewedQuickLinkSender(_ context.Context, p protocol.STLQuickPairing, original []byte, retained *protocol.Resource) (protocol.Resource, error) {
 	a.recoveries++
-	if p.IPsec != nil && retained == nil {
-		return protocol.Resource{}, errors.New("IPsec recovery requires retained creator result")
+	if (p.IPsec != nil || p.Carrier != nil) && retained == nil {
+		return protocol.Resource{}, errors.New("provider recovery requires retained creator result")
 	}
 	v, ok := a.native[p.Handoff.Resource()]
 	if !ok || !bytes.Equal(original, a.original) || retained != nil && !sameSpec(mustJSON(*retained), v) {
@@ -118,8 +123,27 @@ func quickPairFixtureSelection(mode, id string) protocol.STLQuickPairing {
 	p := protocol.STLQuickPairing{Handoff: sel}
 	if mode == "wireguard" {
 		p.WireGuard = &protocol.STLWireGuardCreate{LinkID: id, UnderlayLocal: "192.0.2.1", UnderlayPeer: "192.0.2.2", Local: "10.1.0.1/30", Peer: "10.1.0.2/30", ListenPort: 51820, PeerPort: 51821, PeerKeepalive: 20}
-	} else {
+	} else if mode == "ipsec" {
 		p.IPsec = &protocol.STLIPsecCreate{STLIPsecEndpoint: protocol.STLIPsecEndpoint{LinkID: id, Encapsulation: "nat-t", UnderlayLocal: "192.0.2.1", UnderlayPeer: "192.0.2.2", Local: "10.1.0.1/30", Peer: "10.1.0.2/30"}}
+	} else {
+		f := false
+		c := &protocol.STLCarrierCreate{LinkID: id, UnderlayLocal: "192.0.2.1", UnderlayPeer: "192.0.2.2", Local: "10.1.0.1/30", Peer: "10.1.0.2/30"}
+		switch mode {
+		case "wss":
+			c.WSS = &protocol.STLWSSConfig{Role: "listen", TCPPort: 1443, TLSServerName: "fixture.example", PublicTLS: &f}
+		case "quic":
+			c.QUIC = &protocol.STLQUICConfig{Role: "dial", UDPPort: 1444, ForwardUDPPort: 51823, TLSServerName: "fixture.example", PublicHTTP3: &f}
+		case "masque":
+			c.MASQUE = &protocol.STLMASQUEConfig{Role: "listen", TCPPort: 1445, TLSServerName: "fixture.example", PublicTLS: &f}
+			c.Local, c.Peer = "10.1.0.1/32", "10.1.0.2/32"
+		}
+		if mode != "masque" {
+			c.WireGuard = &protocol.STLCarrierWireGuardCreate{ListenPort: 51820, PeerPort: 51821}
+			if mode == "wss" {
+				c.PeerForwardUDPPort = 51822
+			}
+		}
+		p.Carrier = c
 	}
 	return p
 }
@@ -133,7 +157,7 @@ func quickPairFixtureCommand(p protocol.STLQuickPairing, node, id string) protoc
 
 func TestQuickPairingJournal(t *testing.T) {
 	ctx := context.Background()
-	for _, mode := range []string{"wireguard", "ipsec"} {
+	for _, mode := range []string{"wireguard", "ipsec", "wss", "quic", "masque"} {
 		t.Run(mode, func(t *testing.T) {
 			p := quickPairFixtureSelection(mode, "lnk_1234567890abcdef1234567890abcdef")
 			original := fixtureHandoff(t, mode, p.Handoff.LinkID)

@@ -110,14 +110,15 @@ func (c STLIPsecCreate) MatchesResource(v Resource) bool {
 		(c.MTU == nil || v.Link.Native != nil && v.Link.Native.MTU != nil && *v.Link.Native.MTU == *c.MTU)
 }
 
-// The two native Quick Link families have a common reviewed selection;
-// carrier formats retain their own provider-specific inputs. This value
+// Native Quick Link and carrier families use a common reviewed selection;
+// the carrier inputs retain their distinct provider-specific shape. This value
 // describes the selected transfer and native inputs, not an admission,
 // executable command or receipt. Do not generate keys to fill it.
 type STLQuickPairing struct {
 	Handoff   HandoffSelection    `json:"handoff"`
 	WireGuard *STLWireGuardCreate `json:"wireguard,omitempty"`
 	IPsec     *STLIPsecCreate     `json:"ipsec,omitempty"`
+	Carrier   *STLCarrierCreate   `json:"carrier,omitempty"`
 }
 
 func (p STLQuickPairing) Validate() error {
@@ -126,11 +127,11 @@ func (p STLQuickPairing) Validate() error {
 	}
 	switch p.Handoff.Mode {
 	case "wireguard":
-		if p.WireGuard != nil && p.IPsec == nil && p.WireGuard.LinkID == p.Handoff.LinkID {
+		if p.WireGuard != nil && p.IPsec == nil && p.Carrier == nil && p.WireGuard.LinkID == p.Handoff.LinkID {
 			return p.WireGuard.Validate()
 		}
 	case "ipsec":
-		if p.IPsec != nil && p.WireGuard == nil && p.IPsec.LinkID == p.Handoff.LinkID {
+		if p.IPsec != nil && p.WireGuard == nil && p.Carrier == nil && p.IPsec.LinkID == p.Handoff.LinkID {
 			if err := p.IPsec.Validate(); err != nil {
 				return err
 			}
@@ -139,8 +140,12 @@ func (p STLQuickPairing) Validate() error {
 			}
 			return nil
 		}
+	case "wss", "quic", "masque":
+		if p.Carrier != nil && p.WireGuard == nil && p.IPsec == nil && p.Carrier.LinkID == p.Handoff.LinkID && p.Carrier.Mode() == p.Handoff.Mode {
+			return p.Carrier.Validate()
+		}
 	}
-	return errors.New("select exact native Quick Link creator and matching transfer identity")
+	return errors.New("select exact native protected creator and matching transfer identity")
 }
 
 func (p STLQuickPairing) MatchesSender(v Resource) bool {
@@ -149,6 +154,9 @@ func (p STLQuickPairing) MatchesSender(v Resource) bool {
 	}
 	if p.WireGuard != nil {
 		return p.WireGuard.MatchesResource(v)
+	}
+	if p.Carrier != nil {
+		return p.Carrier.matchesResource(v, false)
 	}
 	return p.IPsec.MatchesResource(v)
 }
@@ -167,6 +175,15 @@ func (p STLQuickPairing) MatchesPair(sender, recipient Resource) bool {
 		}
 		a, b := sender.Link.WireGuard, recipient.Link.WireGuard
 		return a.LocalPublicKey == b.PeerPublicKey && a.PeerPublicKey == b.LocalPublicKey
+	}
+	if p.Carrier != nil {
+		if !p.Carrier.matchesResource(recipient, true) {
+			return false
+		}
+		if a, b := sender.Link.WireGuard, recipient.Link.WireGuard; a != nil && b != nil {
+			return a.LocalPublicKey == b.PeerPublicKey && a.PeerPublicKey == b.LocalPublicKey
+		}
+		return sender.Link.WireGuard == nil && recipient.Link.WireGuard == nil
 	}
 	return p.IPsec.Recipient().MatchesResource(recipient)
 }

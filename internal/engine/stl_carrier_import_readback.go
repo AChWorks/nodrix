@@ -31,17 +31,23 @@ func completeCarrierImportReadback(ctx context.Context, review ProtectedHandoffR
 // committed public resource. This is local readback, not full pair proof.
 // Missing preview fields must not be reconstructed from protected bytes.
 func matchesCarrierRecipient(review ProtectedHandoffReview, v protocol.Resource) bool {
+	return v.Validate() == nil && matchesCarrierPublicRecipient(review, v)
+}
+
+// Also accepts the exact reviewed reservation, which has no generated
+// provider identity yet. Only compare fields actually exposed by preview.
+func matchesCarrierPublicRecipient(review ProtectedHandoffReview, v protocol.Resource) bool {
 	p := review.carrier
-	if v.Validate() != nil || v.Engine != "stl" || v.Instance != review.id ||
+	if v.Engine != "stl" || v.Instance != review.id ||
 		p.ID != review.id || p.Backend != STLCarrierBackend(review.mode) ||
-		v.Link == nil || !v.Link.IsCarrier() || v.Link.Backend != p.Backend {
+		v.Link == nil || v.Link.Carrier == nil || !v.Link.IsCarrier() || v.Link.Backend != p.Backend {
 		return false
 	}
 	l, c := v.Link, v.Link.Carrier
 	sameReceiver := func(r STLCarrierReceiver, role string) bool {
 		return r.Role == role && r.Underlay == l.UnderlayLocal && r.PrivateIP == l.Local
 	}
-	sameBool := func(a, b *bool) bool { return a != nil && b != nil && *a == *b }
+	sameBool := func(a, b *bool) bool { return a != nil && (b != nil && *a == *b || b == nil && !*a) }
 	switch review.mode {
 	case "wss":
 		a, b := p.WSS, c.WSS
