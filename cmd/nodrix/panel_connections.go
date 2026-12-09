@@ -295,8 +295,24 @@ func (p *panel) operationalConnectionCorrection(w http.ResponseWriter, r *http.R
 		p.fail(w, r, v, "connections.correction", err)
 		return
 	}
-	review, err := p.backup.store.PreviewPanelCreationCorrection(ctx, draft, p.cfg.Owner)
+	typed := hasCorrectionFields(r.PostForm)
+	err = applySignedCorrectionFields(s, &draft, r.PostForm)
+	var review controller.CreationOwnerReview
+	if err == nil {
+		review, err = p.backup.store.PreviewPanelCreationCorrection(ctx, draft, p.cfg.Owner)
+	}
 	if err != nil {
+		if typed {
+			// Re-read before presenting failed input: a concurrent
+			// revision or terminal outcome must not inherit old edits.
+			current, e := p.backup.store.ReadPanelCreation(ctx, draft.WorkflowID, p.cfg.Owner)
+			if e == nil && current.Plan.Revision == draft.ExpectedPlanRevision && current.History.Revision == draft.ExpectedStageRevision && connectionCanRetry(&current, p.cfg.Owner) {
+				v.Page = "connection_detail"
+				v.Ops.ConnectionStatus, v.Ops.ConnectionOwner = &current, p.cfg.Owner
+				v.Ops.CorrectionValues = r.PostForm
+				p.fillConnectionCorrection(ctx, s, &v)
+			}
+		}
 		p.fail(w, r, v, "connections.correction", err)
 		return
 	}
@@ -355,6 +371,7 @@ func (p *panel) fillConnectionCorrection(ctx context.Context, s panelSession, v 
 		!v.Human && !connectionCanRetry(status, v.Ops.ConnectionOwner) {
 		return
 	}
+	setCorrectionView(s, v.Ops)
 	hasDependencies := false
 	for _, stage := range status.CorrectionRemainingStages() {
 		hasDependencies = hasDependencies || len(stage.Dependencies) != 0

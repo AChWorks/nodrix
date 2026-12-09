@@ -66,7 +66,11 @@ func setHumanCatalogFailure(v *panelPage, f *humanCatalogFailure) {
 	}
 	v.Error, v.ErrorGuidance = panelText(v.Lang, key), panelText(v.Lang, guidance)
 	if f.SelectionMessage != "" {
-		v.Error = panelText(v.Lang, "connection_bind_conflict") + ": " + f.SelectionMessage
+		if f.Stage == "creation.preview.bind_conflict" {
+			v.Error = panelText(v.Lang, "connection_bind_conflict") + ": " + f.SelectionMessage
+		} else {
+			v.Error = v.Error + ": " + f.SelectionMessage
+		}
 	}
 }
 

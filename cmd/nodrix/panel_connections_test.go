@@ -230,6 +230,62 @@ func testPanelConnectionRuntime(t *testing.T, ctx context.Context, p *panelTestC
 	}
 	p.login()
 	requirePanelText(t, p.get(location+"?lang=fa", 200), `lang="fa" dir="rtl"`)
+	// The owner corrects the rejected member through the existing
+	// browser review form, preserving the independently verified sibling.
+	var good, rejected protocol.Command
+	for i, c := range review.Plan.Stages[1].Commands {
+		inv, err := s.Inventory(ctx, c.Node)
+		must(err)
+		polled, err := s.Poll(ctx, c.Node, protocol.PollRequest{Version: protocol.Version, Node: c.Node, Epoch: epoch, WriterGeneration: inv.WriterGeneration, ConfiguredAdapters: []string{"stl", "backhaul"}, ResourceFeatures: protocol.ResourceFeatures()})
+		must(err)
+		if len(polled.Commands) != 1 || polled.Commands[0].ID != c.ID {
+			t.Fatal("unexpected transfer dispatch")
+		}
+		state := "verified"
+		if i == 0 {
+			good = c
+		} else {
+			rejected = c
+			state = "rejected"
+		}
+		r := protocol.NewReceipt(polled.Commands[0], state, "fixture transfer")
+		if state == "verified" {
+			r.Observed = "present"
+		}
+		must(s.AcceptReceipt(ctx, c.Node, r))
+	}
+	field := correctionFieldName(rejected.ID, "tunnel", 0)
+	correction := url.Values{"workflow_id": {"web-pair"}, "plan_revision": {"1"}, "stage_revision": {"2"}, "retry": {rejected.ID}, field: {"bad-endpoint"}}
+	page := p.get(location+"?lang=en", 200)
+	requirePanelText(t, page, field)
+	requirePanelText(t, page, "Correct endpoint settings")
+	correction.Set("correction_view", opsValue(t, page, "correction_view"))
+	correction.Set("correction_signature", opsValue(t, page, "correction_signature"))
+	excludeConnectionText(t, page, correctionFieldPrefix+good.ID+".")
+	page, _ = p.post("/connectivity/connections/correction", correction, 422)
+	requirePanelText(t, page, "bad-endpoint")
+	requirePanelText(t, page, field)
+	correction.Set(field, "10.211.0.1:29942")
+	page, _ = p.post("/connectivity/connections/correction", correction, 200)
+	var fixed controller.CreationOwnerReview
+	must(json.Unmarshal([]byte(opsValue(t, page, "prepared")), &fixed))
+	if len(fixed.Plan.Stages) != 1 || len(fixed.Plan.Stages[0].Commands) != 2 {
+		t.Fatal("unexpected correction plan")
+	}
+	for _, c := range fixed.Plan.Stages[0].Commands {
+		if c.Node == good.Node {
+			if c.Fingerprint() != good.Fingerprint() {
+				t.Fatal("verified sibling changed")
+			}
+		} else {
+			if c.ID == rejected.ID || c.Resource.Key() != rejected.Resource.Key() || c.Resource.Backhaul.Tunnel != "10.211.0.1:29942" {
+				t.Fatal("incorrect correction field")
+			}
+			noJob(c.ID)
+		}
+	}
+	p.post("/connectivity/connections/confirm", url.Values{"prepared": {opsValue(t, page, "prepared")}, "signature": {opsValue(t, page, "signature")}, "confirm": {"yes"}}, 303)
+	t.Log("OWNER_WEB_CONNECTION_TYPED_FIELD_CORRECTION_PASS")
 	testConnectionOperatorParity(t, ctx, p, s, epoch)
 	t.Log("CONNECTION_WEB_RUNTIME_PG_PASS authenticated review, exact confirmation/replay, logout, replacement principal blocked, same configured owner automatically advances; synthetic receipts")
 }
@@ -372,7 +428,7 @@ func testConnectionOperatorParity(t *testing.T, ctx context.Context, p *panelTes
 	}
 	// Only the rejected endpoint is retried; successful sibling identity
 	// and the original exact resources remain retained.
-	must(console(strings.Join([]string{id, "", "", "yes", ""}, "\n"), (*operatorConsole).guidedConnectionCorrection))
+	must(console(strings.Join([]string{id, "/edit", "192.0.2.43", "", "", "", "", "yes", ""}, "\n"), (*operatorConsole).guidedConnectionCorrection))
 	corrected, err := s.ReadCreationPlan(ctx, id)
 	must(err)
 	if corrected.Plan.Revision != 2 || len(corrected.Plan.Stages[0].Commands) != 2 {
@@ -380,9 +436,10 @@ func testConnectionOperatorParity(t *testing.T, ctx context.Context, p *panelTes
 	}
 	old := view.Plan.Stages[0].Commands
 	next := corrected.Plan.Stages[0].Commands
-	if next[0].Fingerprint() != old[0].Fingerprint() || next[1].ID == old[1].ID || next[1].Resource.Key() != old[1].Resource.Key() {
-		t.Fatal("correction replaced verified sibling or changed resource identity")
+	if next[0].Fingerprint() != old[0].Fingerprint() || next[1].ID == old[1].ID || next[1].Resource.Key() != old[1].Resource.Key() || next[1].Resource.Link.UnderlayLocal != "192.0.2.43" {
+		t.Fatal("correction replaced verified sibling, changed resource identity or lost field edit")
 	}
+	t.Log("TUI_CONNECTION_TYPED_FIELD_CORRECTION_PASS")
 	// The console must validate the reviewed future import reference,
 	// not require a dispatchable command before native material exists.
 	for _, mode := range []string{protocol.STLModeWireGuard, protocol.STLModeIPsecNATT, protocol.STLModeWSS, protocol.STLModeQUIC, protocol.STLModeMASQUE} {

@@ -256,7 +256,26 @@ func testHumanConnectionWorkflows(t *testing.T, ctx context.Context, store *cont
 	correction.Set("dependency_stage", stage.ID)
 	correction.Set("dependency_before", selectionJSON(before))
 	correction.Set("dependency_after", selectionJSON(after))
-	other.post(base+"/correction", correction, 403)
+	fieldName := correctionFieldName(bad.ID, "tunnel", 0)
+	requirePanelText(t, detail, fieldName)
+	correction.Set("correction_view", opsValue(t, detail, "correction_view"))
+	correction.Set("correction_signature", opsValue(t, detail, "correction_signature"))
+	excludeConnectionText(t, detail, correctionFieldPrefix+good.ID+".")
+	correction.Set(fieldName, "invalid-endpoint")
+	invalid, _ := p.post(base+"/correction?lang=en", correction, 422)
+	requirePanelText(t, invalid, fieldName)
+	requirePanelText(t, invalid, "invalid-endpoint")
+	requirePanelText(t, invalid, "Correct endpoint settings")
+	noJob("correction-" + protocol.Digest([]byte(review.Plan.WorkflowID+"\x002\x00"+bad.ID)))
+	correction.Set(fieldName, "10.211.0.1:29941")
+	foreign := url.Values{}
+	for k, vs := range correction {
+		if !strings.HasPrefix(k, correctionFieldPrefix) {
+			foreign[k] = vs
+		}
+	}
+	other.post(base+"/correction", foreign, 403)
+	other.post(base+"/correction", correction, 422)
 	raw, _ = p.post(base+"/correction?lang=en", correction, 200)
 	var retry controller.CreationOwnerReview
 	must(json.Unmarshal([]byte(opsValue(t, raw, "prepared")), &retry))
@@ -273,8 +292,17 @@ func testHumanConnectionWorkflows(t *testing.T, ctx context.Context, store *cont
 				t.Fatal("successful sibling changed")
 			}
 		} else {
-			if c.ID == bad.ID || c.Resource.Key() != bad.Resource.Key() {
-				t.Fatal("failed member identity not renewed")
+			if c.ID == bad.ID || c.Resource.Key() != bad.Resource.Key() || c.Resource.Backhaul.Tunnel != "10.211.0.1:29941" {
+				t.Fatal("failed member identity not renewed or typed field edit lost")
+			}
+			want := bad.Resource
+			b := *want.Backhaul
+			b.Tunnel = "10.211.0.1:29941"
+			want.Backhaul = &b
+			a, _ := json.Marshal(c.Resource)
+			bb, _ := json.Marshal(want)
+			if string(a) != string(bb) {
+				t.Fatal("unselected native settings changed")
 			}
 			retryID = c.ID
 			noJob(c.ID)
@@ -296,6 +324,7 @@ func testHumanConnectionWorkflows(t *testing.T, ctx context.Context, store *cont
 			t.Fatal("unexpected retained job", id, j.State)
 		}
 	}
+	t.Log("HUMAN_CONNECTION_TYPED_FIELD_CORRECTION_PASS")
 	t.Log("HUMAN_CONNECTION_SELECTIVE_CORRECTION_PASS")
 	t.Log("HUMAN_CONNECTION_EXACT_DEPENDENCY_CORRECTION_PASS")
 

@@ -10,6 +10,7 @@ import (
 	"strconv"
 
 	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
@@ -303,12 +304,37 @@ func (p *panel) humanConnectionCorrection(w http.ResponseWriter, r *http.Request
 		failure = localCatalogFailure(err)
 	} else {
 		ctx, cancel := p.operationContext(r)
-		review, failed := humanCatalogCall[controller.CreationOwnerReview](p, ctx, s, "creation_correction_preview", draft)
-		cancel()
-		failure = failed
-		if failure == nil {
-			if err = prepareHumanConnection(d, review, s, revision); err != nil {
+		defer cancel()
+		typed := hasCorrectionFields(r.PostForm)
+		if typed {
+			if err = applySignedCorrectionFields(s, &draft, r.PostForm); err != nil {
 				failure = localCatalogFailure(err)
+				failure.SelectionMessage = diagnostic.Describe(err).Cause
+			}
+		}
+		if failure == nil {
+			review, failed := humanCatalogCall[controller.CreationOwnerReview](p, ctx, s, "creation_correction_preview", draft)
+			failure = failed
+			if failure == nil {
+				if err = prepareHumanConnection(d, review, s, revision); err != nil {
+					failure = localCatalogFailure(err)
+				}
+			}
+		}
+		if typed && failure != nil && failure.Status != http.StatusForbidden {
+			// Scoped read and account generation are rechecked. Keep
+			// the values only on the same currently correctable revision.
+			fresh := &panelHumanView{Base: v.HumanView.Base, Back: v.HumanView.Back}
+			if e := p.ownHumanView(r, s, fresh); e == nil && fresh.Selected.Revision == revision {
+				status, failed := humanCatalogCall[controller.CreationOwnerStatus](p, ctx, s, "creation_status", map[string]string{"id": draft.WorkflowID})
+				if failed == nil && humanConnectionCanCorrect(fresh, &status) && status.Plan.Revision == draft.ExpectedPlanRevision && status.History.Revision == draft.ExpectedStageRevision {
+					v.Page, v.HumanView = "connection_detail", fresh
+					v.Ops.ConnectionStatus, v.Ops.CorrectionValues = &status, r.PostForm
+					p.fillConnectionCorrection(ctx, s, &v)
+					setHumanCatalogFailure(&v, failure)
+					p.render(w, r, v, failure.Status)
+					return
+				}
 			}
 		}
 	}

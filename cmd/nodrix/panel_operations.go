@@ -30,6 +30,8 @@ type panelOperations struct {
 	ConnectionDraft                                    *panelConnectionDraft
 	CorrectionChoices                                  []panelConnectionChoice
 	CorrectionIncomplete                               bool
+	CorrectionValues                                   url.Values
+	CorrectionView, CorrectionSignature                string
 	ConnectionEvidenceFailure, ConnectionStatusFailure *humanCatalogFailure
 
 	NodeMetadata                                *nodeMetadataDraft

@@ -528,16 +528,19 @@ func (c *operatorConsole) guidedConnectionCorrection() error {
 		return errors.New("select a correctable local-owner workflow")
 	}
 	draft := controller.CreationCorrectionDraft{WorkflowID: id, ExpectedPlanRevision: status.Plan.Revision, ExpectedStageRevision: status.History.Revision}
+	editFields := false
 	for _, child := range connectionRejected(&status) {
 		if err = c.show(child.Job); err != nil {
 			return err
 		}
-		path, e := c.ask("Optional corrected native resource JSON path (blank retries unchanged)", "مسیر اختیاری JSON منبع اصلاح‌شده (خالی: تلاش مجدد بدون تغییر)", "")
+		path, e := c.ask("/edit: correct endpoint fields; JSON path: advanced edit; blank: retry unchanged", "/edit: اصلاح فیلدهای اتصال؛ مسیر JSON: اصلاح پیشرفته؛ خالی: تلاش بدون تغییر", "")
 		if e != nil {
 			return e
 		}
 		change := controller.CreationOperationChange{OperationID: child.Reference.ID}
-		if path != "" {
+		if path == "/edit" {
+			editFields = true
+		} else if path != "" {
 			raw, e := consoleReadDocument(path)
 			if e != nil {
 				return e
@@ -552,6 +555,43 @@ func (c *operatorConsole) guidedConnectionCorrection() error {
 	}
 	if len(draft.Operations) == 0 {
 		return errors.New("no rejected members in current stage")
+	}
+	if editFields {
+		// One form across the rejected and still unadmitted members.
+		// Explicit peer edits are possible without overwriting a
+		// previously verified endpoint or guessing topology.
+		values := url.Values{}
+		c.line(panelText("en", "connection_correct_fields_help"), panelText("fa", "connection_correct_fields_help"))
+		for _, member := range correctionMembers(&status) {
+			alreadyEdited := false
+			for _, change := range draft.Operations {
+				if change.OperationID == member.Command.ID && change.Resource != nil {
+					alreadyEdited = true
+					break
+				}
+			}
+			if alreadyEdited {
+				continue
+			}
+			fmt.Fprintln(c.out, member.Command.Node, member.Command.Resource.Key())
+			for _, f := range member.Fields {
+				en, fa := panelText("en", f.Label), panelText("fa", f.Label)
+				if f.Index != 0 {
+					en, fa = fmt.Sprintf("%s (%d)", en, f.Index), fmt.Sprintf("%s (%d)", fa, f.Index)
+				}
+				value, e := c.ask(en, fa, f.Value)
+				if e != nil {
+					return e
+				}
+				if value == "/clear" {
+					value = ""
+				}
+				values.Set(f.Name, value)
+			}
+		}
+		if err = applyCorrectionFields(&status, &draft, values); err != nil {
+			return err
+		}
 	}
 	return c.reviewConnection("creation-correction-preview", draft, id)
 }
