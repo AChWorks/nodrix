@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"os"
 	"reflect"
 	"slices"
@@ -92,7 +93,28 @@ func testSTLTuningNegotiation(t *testing.T, ctx context.Context, s *controller.S
 	if err != nil {
 		t.Fatal(err)
 	}
-	tune = enqueue(tune)
+	// Preview is read-only, but must retain the same exact selection that
+	// admission checks. A stale inspection cannot be rebound silently.
+	prepared, err := s.PreviewOperation(ctx, tune, tune.Actor)
+	if err != nil || prepared.Fingerprint() != tune.Fingerprint() {
+		t.Fatal("exact tuning preview changed", err)
+	}
+	for name, change := range map[string]func(*protocol.Command){
+		"writer": func(c *protocol.Command) { c.WriterGeneration = protocol.Digest([]byte("retired-writer")) },
+		"epoch":  func(c *protocol.Command) { c.Epoch = "retired-epoch" },
+		"fence":  func(c *protocol.Command) { c.Fence++ },
+	} {
+		stale := tune
+		stale.ID += "-stale-" + name
+		change(&stale)
+		if _, err := s.PreviewOperation(ctx, stale, stale.Actor); !errors.Is(err, controller.ErrConflict) {
+			t.Fatal("stale exact tuning preview accepted", name, err)
+		}
+		if _, err := s.Job(ctx, stale.ID); !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatal("preview created native job", name, err)
+		}
+	}
+	tune = enqueue(prepared)
 	sibling := enqueue(cmd("tuning-independent", "ensure", n.spec, 0))
 	report := protocol.PollRequest{Version: protocol.Version, Node: n.id, Epoch: "epoch-a", ConfiguredAdapters: []string{"stl", "address"}, ResourceFeatures: slices.DeleteFunc(protocol.ResourceFeatures(), func(f string) bool { return f == feature })}
 	p, err := s.Poll(ctx, n.id, report)
@@ -101,6 +123,14 @@ func testSTLTuningNegotiation(t *testing.T, ctx context.Context, s *controller.S
 	}
 	cycle(tune)
 	cycle(sibling)
+	stale := tune
+	stale.ID += "-old-intent"
+	if _, err := s.PreviewOperation(ctx, stale, stale.Actor); !errors.Is(err, controller.ErrConflict) {
+		t.Fatal("superseded managed specification preview accepted", err)
+	}
+	if _, err := s.Job(ctx, stale.ID); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatal("superseded preview created job", err)
+	}
 	v, err = tune.STLTuningTarget()
 	if err != nil {
 		t.Fatal(err)
@@ -117,7 +147,11 @@ func testSTLTuningNegotiation(t *testing.T, ctx context.Context, s *controller.S
 	if err != nil {
 		t.Fatal(err)
 	}
-	q = enqueue(q)
+	prepared, err = s.PreviewOperation(ctx, q, q.Actor)
+	if err != nil || prepared.Fingerprint() != q.Fingerprint() {
+		t.Fatal("exact stopped tuning preview changed", err)
+	}
+	q = enqueue(prepared)
 	r = cycle(q)
 	if r.DesiredLifecycle != protocol.InstanceStopped || a.writes != 2 {
 		t.Fatal("paused tuning changed activation", r, a.writes)

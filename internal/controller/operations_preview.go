@@ -28,8 +28,19 @@ func (s *Store) normalizeOperationPreview(c protocol.Command, actor string) (pro
 	return s.normalizeOperationPreviewMode(c, actor, false)
 }
 
+// The same exact native selection must survive both preview and direct
+// submission. Ordinary unselected commands still obtain current authority
+// through their existing preparation path.
+func exactNativeSelection(c protocol.Command) bool {
+	return c.InstanceLifecycle != nil || c.CertificateApplication != nil || c.CertificateRecovery != nil || c.STLTuning != nil
+}
+
+func needsCurrentManagedIntent(c protocol.Command) bool {
+	return c.IsInstanceLifecycleMutation() || c.Action == protocol.CertificateApplyAction || c.Action == protocol.STLTuneAction
+}
+
 func (s *Store) normalizeOperationPreviewMode(c protocol.Command, actor string, review bool) (protocol.Command, error) {
-	if (c.InstanceLifecycle != nil || c.CertificateApplication != nil || c.CertificateRecovery != nil) && c.Epoch != "" && (c.Epoch != s.epoch || c.WriterGeneration != s.writerGeneration) {
+	if exactNativeSelection(c) && c.Epoch != "" && (c.Epoch != s.epoch || c.WriterGeneration != s.writerGeneration) {
 		return c, diagnostic.Known("lifecycle.selection.writer", "conflict", ErrConflict)
 	}
 	if c.Version > protocol.Version && c.WireVersion() != c.Version {
@@ -82,10 +93,10 @@ func (s *Store) previewOperationFrom(ctx context.Context, tx pgx.Tx, c protocol.
 	// An exact native migration, repair or coordinated route selection
 	// belongs to the selected authority incarnation. Unlike an ordinary
 	// preview, it cannot be silently rebound to a newly observed fence.
-	if (c.Action == "repair" || c.Action == protocol.EngineMigrateAction || c.IsRouteTransition() || c.InstanceLifecycle != nil || c.CertificateApplication != nil || c.CertificateRecovery != nil) && selectedFence != c.Fence {
+	if (c.Action == "repair" || c.Action == protocol.EngineMigrateAction || c.IsRouteTransition() || exactNativeSelection(c)) && selectedFence != c.Fence {
 		return c, diagnostic.Known("operation.preview.fence_changed", "conflict", ErrConflict)
 	}
-	if c.IsInstanceLifecycleMutation() || c.Action == protocol.CertificateApplyAction {
+	if needsCurrentManagedIntent(c) {
 		if err = checkCurrentResourceIntent(ctx, tx, c.Node, c.Resource, c.Fence, true); err != nil {
 			return c, err
 		}

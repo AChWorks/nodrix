@@ -327,7 +327,7 @@ func (s *Store) Enqueue(ctx context.Context, c protocol.Command, actor string) e
 }
 
 func (s *Store) prepareEnqueue(c protocol.Command, actor string) (protocol.Command, error) {
-	if (c.InstanceLifecycle != nil || c.CertificateApplication != nil || c.CertificateRecovery != nil || c.STLTuning != nil) && c.Epoch != "" && (c.Epoch != s.epoch || c.WriterGeneration != s.writerGeneration) {
+	if exactNativeSelection(c) && c.Epoch != "" && (c.Epoch != s.epoch || c.WriterGeneration != s.writerGeneration) {
 		return c, diagnostic.Known("lifecycle.selection.writer", "conflict", ErrConflict)
 	}
 	c.Actor = actor
@@ -513,7 +513,7 @@ func (s *Store) enqueueCommandTx(ctx context.Context, tx pgx.Tx, c protocol.Comm
 	if c.Fence != fence || (local && !c.ReadOnlyOperation()) {
 		return diagnostic.Known("enqueue.verify_authority", "conflict", ErrConflict)
 	}
-	if c.IsInstanceLifecycleMutation() || c.Action == protocol.CertificateApplyAction || c.Action == protocol.STLTuneAction {
+	if needsCurrentManagedIntent(c) {
 		if e = checkCurrentResourceIntent(ctx, tx, c.Node, c.Resource, c.Fence, true); e != nil {
 			return e
 		}
