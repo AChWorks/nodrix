@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/hmac"
 	"encoding/json"
 	"errors"
@@ -60,13 +61,16 @@ func (p *panel) humanInspect(w http.ResponseWriter, r *http.Request, s panelSess
 		p.render(w, r, v, f.Status)
 		return
 	}
-	p.humanNativeAdmitted(w, r, s, v, sel.ID, sel.Node, sel.Resource)
+	p.humanNativeAdmitted(w, r, s, v, ctx, sel.ID)
 }
 
-func (p *panel) humanNativeAdmitted(w http.ResponseWriter, r *http.Request, s panelSession, v panelPage, id, node, resource string) {
-	// Independent submit/inspect grants need not include a job read grant.
-	// Report the admission regardless; never fall back to an Owner read.
-	if v.HumanView.Selected.Allows("job", node, resource, "") {
+func (p *panel) humanNativeAdmitted(w http.ResponseWriter, r *http.Request, s panelSession, v panelPage, ctx context.Context, id string) {
+	// Admission is already known. Use the authoritative Job read under
+	// current human authority, including every participant, only to
+	// decide whether detail is available. A failed optional read cannot
+	// turn successful admission into a failure or trigger another write.
+	_, readFailed := humanCatalogCall[controller.Job](p, ctx, s, "job", map[string]string{"id": id})
+	if readFailed == nil {
 		p.flash(r, "human_job", "operation_queued", id)
 		p.redirect(w, r, "/human/jobs/"+url.PathEscape(id))
 		return
@@ -183,7 +187,7 @@ func (p *panel) humanNativeSubmit(w http.ResponseWriter, r *http.Request, s pane
 		p.renderHumanNativeReview(w, r, s, v, review)
 		return
 	}
-	p.humanNativeAdmitted(w, r, s, v, c.ID, c.Node, c.Resource.Key())
+	p.humanNativeAdmitted(w, r, s, v, ctx, c.ID)
 }
 
 func (p *panel) humanNativeLanguage(w http.ResponseWriter, r *http.Request, s panelSession, raw, signature string) bool {

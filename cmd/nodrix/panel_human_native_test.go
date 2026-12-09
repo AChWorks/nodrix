@@ -38,7 +38,7 @@ func testHumanNativeMember(t *testing.T, ctx context.Context, store *controller.
 	must(err)
 	poll := func(id string) protocol.Command {
 		t.Helper()
-		out, err := store.Poll(ctx, node, protocol.PollRequest{Version: protocol.Version, Node: node, Epoch: epoch, WriterGeneration: inv.WriterGeneration, ConfiguredAdapters: []string{"backhaul", "stl"}, ResourceFeatures: protocol.ResourceFeatures(), NativeRepair: true})
+		out, err := store.Poll(ctx, node, protocol.PollRequest{Version: protocol.Version, Node: node, Epoch: epoch, WriterGeneration: inv.WriterGeneration, ConfiguredAdapters: []string{"backhaul", "stl", "route"}, ResourceFeatures: protocol.ResourceFeatures(), NativeRepair: true})
 		must(err)
 		for _, c := range out.Commands {
 			if c.ID == id {
@@ -176,6 +176,76 @@ func testHumanNativeMember(t *testing.T, ctx context.Context, store *controller.
 	lr := protocol.NewReceipt(linkCreate, "verified", "synthetic native link")
 	lr.Observed = "present"
 	must(store.AcceptReceipt(ctx, node, lr))
+
+	// A route has an independently authorized attachment. Admission
+	// and complete Job readback deliberately have different grants.
+	metric := uint32(20)
+	route := protocol.Resource{Engine: "route", Instance: "native-route-fixture", Route: &protocol.RouteBinding{LinkID: link.Instance, Source: "192.0.2.10", Destination: "192.0.2.11", Metric: &metric}}
+	const routeRetained = "human-native-route-retained"
+	must(store.Enqueue(ctx, protocol.Command{ID: routeRetained, Node: node, Action: "ensure", Resource: route}, "fixture-owner"))
+	routeCreate := poll(routeRetained)
+	routeReceipt := protocol.NewReceipt(routeCreate, "verified", "synthetic retained route")
+	routeReceipt.Observed = "present"
+	must(store.AcceptReceipt(ctx, node, routeReceipt))
+
+	const routeAccount = "operator-native-route-inspection"
+	routeGrants := []controller.AccessGrant{
+		{Operation: "resources", Node: node, Resource: route.Key()},
+		{Operation: "inspect", Node: node, Resource: route.Key()},
+		{Operation: "inspect", Node: node, Resource: link.Key()},
+		{Operation: "job", Node: node, Resource: route.Key()},
+	}
+	setGrants(routeAccount, routeGrants)
+	routeReader := login(routeAccount)
+	requirePanelText(t, routeReader.get("/human/resources?node="+node+"&lang=en", 200), `action="/human/resources/inspect"`)
+	const routeInspection = "human-native-route-inspection"
+	routeForm := url.Values{"id": {routeInspection}, "node": {node}, "resource": {route.Key()}, "source": {"central"}, "operation": {routeRetained}, "fence": {"0"}, "epoch": {epoch}, "writer_generation": {inv.WriterGeneration}}
+	accepted, location := routeReader.post("/human/resources/inspect?lang=en", routeForm, 200)
+	if location != "" {
+		t.Fatal("incomplete Job read authority redirected after admission", location)
+	}
+	requirePanelText(t, accepted, "Operation queued")
+	requirePanelText(t, accepted, routeInspection)
+	excludeConnectionText(t, accepted, link.Instance)
+	routeReader.get("/human/jobs/"+routeInspection, 403)
+	checkRouteInspection := func(id string) {
+		t.Helper()
+		recorded, err := store.Job(ctx, id)
+		must(err)
+		if recorded.State != "queued" || recorded.Command.ID != id || recorded.Command.Action != "inspect" || recorded.Command.Actor != "human:"+routeAccount || recorded.Command.Resource.Key() != route.Key() || recorded.Command.Resource.Route == nil || recorded.Command.Resource.Route.Attachment().Key() != link.Key() {
+			t.Fatal("admitted inspection identity or scope changed")
+		}
+		dispatched := poll(id)
+		if dispatched.Fingerprint() != recorded.Command.Fingerprint() {
+			t.Fatal("dispatch differs from admitted inspection")
+		}
+		result := protocol.NewReceipt(dispatched, "verified", "synthetic route inspection")
+		result.Observed = "present"
+		must(store.AcceptReceipt(ctx, node, result))
+	}
+	checkRouteInspection(routeInspection)
+
+	// The same existing operation redirects when the complete Job read
+	// grant is available. Adding read authority does not change admission.
+	setGrants(routeAccount, append(routeGrants, controller.AccessGrant{Operation: "job", Node: node, Resource: link.Key()}))
+	const routeReadable = "human-native-route-readable"
+	routeForm.Set("id", routeReadable)
+	_, location = routeReader.post("/human/resources/inspect?lang=en", routeForm, 303)
+	if location != "/human/jobs/"+routeReadable {
+		t.Fatal("authorized detail redirect changed", location)
+	}
+	detail := routeReader.get(location+"?lang=en", 200)
+	requirePanelText(t, detail, "Operation queued")
+	requirePanelText(t, detail, routeReadable)
+	checkRouteInspection(routeReadable)
+	// Inspection does not replace the retained managed route.
+	routes, err := store.ListResources(ctx, controller.BrowseQuery{Node: node, Engine: "route"})
+	must(err)
+	if len(routes.Items) != 1 || routes.Items[0].CentralDesired == nil || routes.Items[0].CentralDesired.OperationID != routeRetained {
+		t.Fatal("route inspection rewrote managed ownership")
+	}
+	t.Log("HUMAN_NATIVE_ADMISSION_DEPENDENT_READBACK_PASS")
+
 	const tuneAccount = "operator-native-tune"
 	tuneGrants := []controller.AccessGrant{
 		{Operation: "inspect", Node: node, Resource: link.Key()},
