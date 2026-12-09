@@ -410,3 +410,126 @@ func TestQuickPairingRetainedResultRecovery(t *testing.T) {
 	}
 	t.Log("QUICK_PAIRING_RETAINED_RESULT_RECOVERY_PASS")
 }
+
+// An IPsec native effect that loses its creator result before it is
+// retained cannot be certified from the public endpoints alone. Exercise
+// the exact unresolved history through restart, compatible offline
+// restore and an actual optional pre-feature SQLite reader.
+func TestQuickPairingUncertainOriginalCompatibility(t *testing.T) {
+	ctx := context.Background()
+	for _, bound := range []bool{false, true} {
+		name := "unbound"
+		if bound {
+			name = "bound"
+		}
+		t.Run(name, func(t *testing.T) {
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			root := t.TempDir()
+			path := filepath.Join(root, "journal.db")
+			p := quickPairFixtureSelection("ipsec", "lnk_1234567890abcdef1234567890abcde6")
+			p.Handoff.Sender, p.Handoff.Recipient = "node-a", "node-b"
+			original := fixtureHandoff(t, p.Handoff.Mode, p.Handoff.LinkID)
+			a := &quickPairFixture{native: map[string]protocol.Resource{}, original: original, fault: "lost-result"}
+			open := func(path string) *Journal {
+				t.Helper()
+				j, err := Open(ctx, path, p.Handoff.Sender, "epoch-a", engine.Registry{"stl": a})
+				must(err)
+				return j
+			}
+			j := open(path)
+			j.Close()
+			legacySQLiteReader(t, path, "journal", "")
+			generation := ""
+			want := journalSTLQuickPairing
+			if bound {
+				generation = protocol.Digest([]byte("quick-pairing-fixture-writer"))
+				_, err := BindWriterGeneration(ctx, path, p.Handoff.Sender, "epoch-a", "", generation)
+				must(err)
+				want = journalSTLQuickPairingBound
+				legacySQLiteReader(t, path, "journal", "")
+			}
+			j = open(path)
+			c := quickPairFixtureCommand(p, p.Handoff.Sender, "ambiguous-ipsec-creator")
+			c.WriterGeneration = generation
+			r, err := j.Execute(ctx, c, "remote", nil)
+			must(err)
+			if r.State != "uncertain" || r.QuickPairingResource != nil || a.creates != 1 {
+				t.Fatal("ambiguous result promoted to success or repeated")
+			}
+			assertSQLiteVersion(t, j.db, want)
+			before := j.generatedOriginal(p.Handoff.ID)
+			if _, err = j.readHandoffSource(p.Handoff.ID); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("unverified original published as source", err)
+			}
+			got, err := readHandoffPrivate(before)
+			must(err)
+			if !bytes.Equal(got, original) {
+				t.Fatal("original not retained")
+			}
+			clear(got)
+			j.Close()
+			legacySQLiteReader(t, path, "journal", "unsupported SQLite schema")
+			archive := filepath.Join(root, "archive")
+			manifest, err := BackupOfflineState(ctx, path, p.Handoff.Sender, "epoch-a", archive)
+			must(err)
+			if manifest.Components[0].SchemaVersion != want {
+				t.Fatal("backup lost compatibility marker")
+			}
+			restored := filepath.Join(root, "restored")
+			view, err := StageOfflineManagement(ctx, archive, restored, manifest)
+			must(err)
+			if view.Evidence == nil || view.Evidence.WriterGeneration != generation || len(view.Evidence.Operations) != 1 {
+				t.Fatal("retained operation evidence unavailable", view.FailureStage, view.FailureClass)
+			}
+			op := view.Evidence.Operations[0]
+			if op.Identity.ID != c.ID || op.Fingerprint != c.Fingerprint() || op.State != "uncertain" {
+				t.Fatal("original retained evidence changed", op)
+			}
+			staged := filepath.Join(restored, "journal.db")
+			legacySQLiteReader(t, staged, "journal", "unsupported SQLite schema")
+			j = open(staged)
+			defer j.Close()
+			assertSQLiteVersion(t, j.db, want)
+			a.fault = ""
+			reconcile := c
+			reconcile.ID, reconcile.Action = "ambiguous-ipsec-reconcile", "reconcile"
+			rr, err := j.Execute(ctx, reconcile, "remote", nil)
+			must(err)
+			if rr.State != "rejected" {
+				t.Fatal("unproven native original-result binding accepted", rr.State)
+			}
+			replay, err := j.Execute(ctx, c, "remote", nil)
+			must(err)
+			if !r.Equal(replay) || replay.State != "uncertain" || a.creates != 1 {
+				t.Fatal("uncertain creator history changed or native effect repeated")
+			}
+			another := c
+			another.ID = "ambiguous-ipsec-new"
+			next, err := j.Execute(ctx, another, "remote", nil)
+			must(err)
+			if next.State != "rejected" || a.creates != 1 {
+				t.Fatal("unresolved effect allowed replacement")
+			}
+			tx, err := j.db.BeginTx(ctx, nil)
+			must(err)
+			state, err := readState(ctx, tx, c.Resource.Key())
+			must(err)
+			must(tx.Commit())
+			if state.Managed || state.Pending.String != operationKey("remote", c.ID) {
+				t.Fatal("unresolved pending authority changed")
+			}
+			got, err = readHandoffPrivate(j.generatedOriginal(p.Handoff.ID))
+			must(err)
+			defer clear(got)
+			if !bytes.Equal(got, original) {
+				t.Fatal("original changed during restore or recovery attempt")
+			}
+			t.Log("QUICK_PAIRING_UNCERTAIN_COMPATIBILITY_PASS", name)
+		})
+	}
+}
