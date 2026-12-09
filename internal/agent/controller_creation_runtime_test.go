@@ -748,6 +748,9 @@ func testOwnerCreationRuntimeMTLS(t *testing.T, ctx context.Context, s *controll
 		}
 		request("GET", path, nil, 200, &page)
 		for _, item := range page.Items {
+			if item.ID == "r1-terminal" && (!item.Retired || item.Progress == nil || item.Progress.State != "failed") {
+				t.Fatal("terminal record must be retained as history, not a live workflow", item)
+			}
 			unified = append(unified, item.ID+":"+item.Kind)
 		}
 		if page.NextCursor == "" {
@@ -755,7 +758,7 @@ func testOwnerCreationRuntimeMTLS(t *testing.T, ctx context.Context, s *controll
 		}
 		cursor = page.NextCursor
 	}
-	if !reflect.DeepEqual(unified, []string{"owner-blocked:workflow", "owner-composed:workflow", "owner-correctable:workflow", "owner-direct:group", "owner-direct:workflow", "owner-existing-shared:group", "owner-shared:workflow"}) {
+	if !reflect.DeepEqual(unified, []string{"owner-blocked:workflow", "owner-composed:workflow", "owner-correctable:workflow", "owner-direct:group", "owner-direct:workflow", "owner-existing-shared:group", "owner-shared:workflow", "r1-terminal:workflow"}) {
 		t.Fatal("unified pagination", unified)
 	}
 	var noGroups controller.BrowsePage[controller.ConnectionSummary]
