@@ -92,6 +92,20 @@ The default suite exercises typed envelopes and journal/fence/claims/uncertain-e
   qualification or complete operator UI. Select this
   subtest for focused development; use the full integration test for
   shared Controller admission regression.
+- For the generated-result workflow archive regression, populate only
+  the dedicated private `nodrix_stage_b_test_quick_pairing` fixture via
+  `TestControllerAgentPostgresTLS/quick_pairing`. Select its Unix-socket
+  DSN through `NODRIX_TEST_PG_DSN` and two distinct empty databases on
+  the same private fixture, `nodrix_stage_b_test_quick_full` and
+  `nodrix_stage_b_test_quick_compact`, through
+  `NODRIX_TEST_QUICK_FULL_RESTORE_DSN` and
+  `NODRIX_TEST_QUICK_COMPACT_RESTORE_DSN`. Run
+  `go test -race ./internal/controller -run '^TestNativeQuickPairingProductBackupRestore$' -count=1 -v`.
+  Both native product archive scopes preserve complete typed reviewed
+  history including partial correction, exact resolved receipt identity,
+  the received-delivery records, historical management projection and the
+  unbound reader marker. The source must remain unchanged; no successor
+  writer or installed native effect is qualified by this readback.
 - For `TestNativeOwnerCreationProcess`, select a separate empty private
   PostgreSQL database named `nodrix_stage_b_test_creation_process` via
   its absolute Unix-socket DSN in `NODRIX_TEST_CREATION_PROCESS_DSN`,

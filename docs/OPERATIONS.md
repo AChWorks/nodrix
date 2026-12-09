@@ -1812,10 +1812,16 @@ retained, the outcome remains uncertain rather than inferring the private
 material from public endpoints. The guided CLI/TUI shares the reviewed
 Connections contract, and correction preserves verified stages while
 retrying rejected stages. Qualification covers real PostgreSQL, SQLite,
-mTLS, Unix owner API, HPKE delivery and offline restore with synthetic
-native effects. Carrier-specific automatic pairing, remaining scoped
-surface qualification and installed bilateral native/traffic acceptance
-are still open.
+mTLS, Unix owner API, scoped human Web and delegated HTTPS, HPKE delivery
+and offline Agent restore with synthetic native effects. The product
+Full/Compact Controller ZIP backup and native restore retain exact
+reviewed revisions, resolved operation/receipt history, delivery receipts,
+management evidence and the unbound schema marker without changing the
+source. This is historical recovery evidence, not successor-writer
+activation or installed native/payload acceptance. Carrier-specific
+automatic pairing, remaining scoped MCP and successor-writer
+qualification and installed bilateral native/traffic acceptance remain
+open.
 
 ### Protected operator-local WireGuard pairing and adoption
 
