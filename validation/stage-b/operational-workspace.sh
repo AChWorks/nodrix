@@ -22,6 +22,8 @@ go build -trimpath -o "$root/nodrix" ./cmd/nodrix
 if [ "${1:-}" != "--access-only" ]; then
 "$pg_bin/createdb" -h "$root/sock" -U fixture_admin -O fixture_app nodrix_ops
 NODRIX_OPS_BIN="$root/nodrix" NODRIX_OPS_FIXTURE="$root" go test -v ./cmd/nodrix -run '^TestNativeOperationalWorkspace$' -count=1 -timeout=9m
+"$pg_bin/createdb" -h "$root/sock" -U fixture_admin -O fixture_app nodrix_stage_b_test_native_edit_tui
+NODRIX_TEST_NATIVE_EDIT_TUI_DSN="postgresql://fixture_app@/nodrix_stage_b_test_native_edit_tui?host=$root/sock&sslmode=disable" go test -race -v ./cmd/nodrix -run '^TestNativeConfigurationOperatorPG$' -count=1 -timeout=3m
 fi
 "$pg_bin/createdb" -h "$root/sock" -U fixture_admin -O fixture_app nodrix_stage_b_test_access
 NODRIX_TEST_ACCESS_DSN="postgresql://fixture_app@/nodrix_stage_b_test_access?host=$root/sock&sslmode=disable" go test -race -v ./internal/controller -run '^TestNativeDelegatedAccess$' -count=1 -timeout=5m

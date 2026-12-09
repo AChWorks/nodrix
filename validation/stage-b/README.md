@@ -1214,6 +1214,15 @@ with durable PostgreSQL projections for stop, detach, adopt, start,
 restart and subsequent stop. Agent-side native receipts in this
 workspace are synthetic; real engine effects are qualified separately.
 
+The same script runs `TestNativeConfigurationOperatorPG` with the race
+detector against a separate empty private PostgreSQL database and the real
+owner Unix API. It exercises the guided TUI native editor for both Backhaul
+representations and FRP roles, including retained credentials, explicit
+zero/false values, rows, active/stopped state, cancellation, exact reviewed
+submission, private prepared files and stale selection rejection. Its Agent
+receipts are synthetic; this qualifies the operator workflow and durable
+Controller state, not installed engine changes or network payload.
+
 For the focused instance lifecycle browser matrix, run
 `NODRIX_LIFECYCLE_BROWSER=1 bash validation/stage-b/operational-workspace.sh`.
 Use the exact emitted `LIFECYCLE_BROWSER_READY` loopback URL and
