@@ -219,4 +219,131 @@ func testQuickPairingPG(t *testing.T, ctx context.Context, s *controller.Store, 
 			t.Log("QUICK_PAIRING_PG_MTLS_PASS", mode)
 		})
 	}
+	t.Run("partial_correction", func(t *testing.T) {
+		// Two opposite-direction pairs in one reviewed workflow: one
+		// successful sibling and one rejected effect at each stage.
+		pa := quickPairFixtureSelection("wireguard", "lnk_1234567890abcdef1234567890abcde3")
+		pb := quickPairFixtureSelection("wireguard", "lnk_1234567890abcdef1234567890abcde4")
+		pa.Handoff.Sender, pa.Handoff.Recipient = a.id, b.id
+		pb.Handoff.Sender, pb.Handoff.Recipient = b.id, a.id
+		pa.WireGuard.Local, pa.WireGuard.Peer = "10.3.0.1/30", "10.3.0.2/30"
+		pb.WireGuard.Local, pb.WireGuard.Peer = "10.4.0.1/30", "10.4.0.2/30"
+		pa.WireGuard.ListenPort, pa.WireGuard.PeerPort = 51830, 51831
+		pb.WireGuard.ListenPort, pb.WireGuard.PeerPort = 51832, 51833
+		oa, ob := fixtureHandoff(t, "wireguard", pa.Handoff.LinkID), fixtureHandoff(t, "wireguard", pb.Handoff.LinkID)
+		a.adapter.original, b.adapter.original = oa, ob
+		b.adapter.fault = "no-effect"
+		ac, bc, ai, bi := a.adapter.creates, b.adapter.creates, a.adapter.imports, b.adapter.imports
+		draft := controller.PairCreationDraft{WorkflowID: "fixture-quick-correction", Pair: controller.CreationPair{NodeA: a.id, NodeB: b.id}, QuickPairings: []protocol.STLQuickPairing{pa, pb}}
+		review, err := s.PreviewPanelCreationPair(ctx, draft, owner)
+		must(err)
+		_, err = s.ConfirmPanelCreation(ctx, review, owner)
+		must(err)
+		get := func(id string, state string) controller.Job {
+			t.Helper()
+			j, e := s.Job(ctx, id)
+			must(e)
+			if j.State != state || j.Receipt == nil {
+				t.Fatalf("job %s: got %s want %s", id, j.State, state)
+			}
+			return j
+		}
+		view := func(state string) controller.CreationPlanView {
+			t.Helper()
+			v, e := s.ReadCreationPlan(ctx, draft.WorkflowID)
+			must(e)
+			if v.Progress.State != state {
+				t.Fatalf("workflow: got %s want %s", v.Progress.State, state)
+			}
+			return v
+		}
+		correct := func(v controller.CreationPlanView, id string) controller.CreationOwnerReview {
+			t.Helper()
+			r, e := s.PreviewPanelCreationCorrection(ctx, controller.CreationCorrectionDraft{WorkflowID: draft.WorkflowID, ExpectedPlanRevision: v.Plan.Revision, ExpectedStageRevision: v.History.Revision, Operations: []controller.CreationOperationChange{{OperationID: id}}}, owner)
+			must(e)
+			_, e = s.ConfirmPanelCreation(ctx, r, owner)
+			must(e)
+			return r
+		}
+		must(a.sync.cycle(ctx))
+		must(b.sync.cycle(ctx))
+		firstA, firstB := review.Plan.Stages[0].Commands[0], review.Plan.Stages[0].Commands[1]
+		successA := get(firstA.ID, "verified")
+		get(firstB.ID, "rejected")
+		v := view("partial")
+		retry := correct(v, firstB.ID)
+		if retry.Plan.Stages[0].Commands[0].Fingerprint() != firstA.Fingerprint() {
+			t.Fatal("creator sibling changed")
+		}
+		secondB := retry.Plan.Stages[0].Commands[1]
+		if secondB.ID == firstB.ID || !secondB.QuickPairing.Selection.Equal(pb) || retry.Plan.Stages[1].Commands[1].QuickPairing.SourceOperation != secondB.ID {
+			t.Fatal("retry did not retain selection and replace source reference")
+		}
+		b.adapter.fault = ""
+		must(b.sync.cycle(ctx))
+		get(secondB.ID, "verified")
+		view("ready")
+		ka, err := a.j.handoffKey(ctx)
+		must(err)
+		kb, err := b.j.handoffKey(ctx)
+		must(err)
+		ca, cb := "", ""
+		for n := 0; n < 12; n++ {
+			must(a.sync.syncHandoff(ctx, 0, &ca, ka))
+			must(b.sync.syncHandoff(ctx, 0, &cb, kb))
+			x, e := s.HandoffStatus(ctx, pa.Handoff.ID)
+			must(e)
+			y, e := s.HandoffStatus(ctx, pb.Handoff.ID)
+			must(e)
+			if x.State == "received" && y.State == "received" {
+				break
+			}
+			if n == 11 {
+				t.Fatalf("delivery incomplete: %s %s", x.State, y.State)
+			}
+		}
+		authorize := func(context.Context, controller.CreationPlannedStage) error { return nil }
+		progress, err := s.AdvanceCreationPlan(ctx, draft.WorkflowID, retry.Plan.Actor, authorize)
+		must(err)
+		if progress.State != "admitted" {
+			t.Fatal("import not admitted", progress)
+		}
+		// The importer sees the opposite sender's original.
+		a.adapter.original, b.adapter.original = ob, oa
+		b.adapter.fault = "no-effect"
+		must(a.sync.cycle(ctx))
+		must(b.sync.cycle(ctx))
+		importB, importA := retry.Plan.Stages[1].Commands[0], retry.Plan.Stages[1].Commands[1]
+		successImport := get(importA.ID, "verified")
+		failedImport := get(importB.ID, "rejected")
+		v = view("partial")
+		last := correct(v, importB.ID)
+		kept := last.Plan.Stages[0].Commands[1]
+		if kept.Fingerprint() != successImport.Command.Fingerprint() {
+			t.Fatal("resolved successful import sibling was not preserved")
+		}
+		replacement := last.Plan.Stages[0].Commands[0]
+		if replacement.ID == importB.ID || replacement.QuickPairing.SourceOperation != firstA.ID {
+			t.Fatal("recipient retry changed original source")
+		}
+		b.adapter.fault = ""
+		must(b.sync.cycle(ctx))
+		done := view("complete")
+		if done.Plan.Revision != 3 || done.History.Revision != 4 {
+			t.Fatal("incorrect correction revisions", done.Progress)
+		}
+		final := get(replacement.ID, "verified")
+		if !reflect.DeepEqual(final.Command.QuickPairing.Delivery, failedImport.Command.QuickPairing.Delivery) ||
+			!reflect.DeepEqual(final.Command.QuickPairing.Sender, failedImport.Command.QuickPairing.Sender) {
+			t.Fatal("correction substituted original or sender")
+		}
+		if !get(firstA.ID, "verified").Receipt.Equal(*successA.Receipt) || !get(importA.ID, "verified").Receipt.Equal(*successImport.Receipt) {
+			t.Fatal("successful receipts changed")
+		}
+		if a.adapter.creates != ac+1 || b.adapter.creates != bc+2 || a.adapter.imports != ai+1 || b.adapter.imports != bi+2 {
+			t.Fatal("successful native sibling repeated or rejected child not retried")
+		}
+		t.Log("QUICK_PAIRING_PARTIAL_CORRECTION_PASS")
+	})
+
 }

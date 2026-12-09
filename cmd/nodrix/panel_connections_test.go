@@ -383,6 +383,65 @@ func testConnectionOperatorParity(t *testing.T, ctx context.Context, p *panelTes
 	if next[0].Fingerprint() != old[0].Fingerprint() || next[1].ID == old[1].ID || next[1].Resource.Key() != old[1].Resource.Key() {
 		t.Fatal("correction replaced verified sibling or changed resource identity")
 	}
+	// The console must validate the reviewed future import reference,
+	// not require a dispatchable command before native material exists.
+	for _, mode := range []string{protocol.STLModeWireGuard, protocol.STLModeIPsecNATT} {
+		args := []string{nodes[0], nodes[1], "new", mode, "192.0.2.41", "192.0.2.42", "10.213.1.1/30", "10.213.1.2/30", "b", ""}
+		if mode == protocol.STLModeWireGuard {
+			args = append(args, "51830", "51831", "0", "20", "", "")
+		} else {
+			args = append(args, "native-default")
+		}
+		args = append(args, "none", "")
+		previous, err := s.ListConnections(ctx, controller.BrowseQuery{Node: nodes[0], Limit: 25})
+		must(err)
+		err = console(strings.Join(append(append([]string{}, args...), "no", ""), "\n"), (*operatorConsole).guidedConnection)
+		if !errors.Is(err, errConsoleBack) {
+			t.Fatal("protected review cancellation", err)
+		}
+		unchanged, err := s.ListConnections(ctx, controller.BrowseQuery{Node: nodes[0], Limit: 25})
+		must(err)
+		if len(previous.Items) != len(unchanged.Items) {
+			t.Fatal("canceled protected preview persisted workflow")
+		}
+		must(console(strings.Join(append(append([]string{}, args...), "yes", ""), "\n"), (*operatorConsole).guidedConnection))
+		current, err := s.ListConnections(ctx, controller.BrowseQuery{Node: nodes[0], Limit: 25})
+		must(err)
+		known := map[string]bool{}
+		for _, x := range previous.Items {
+			known[x.ID] = true
+		}
+		var workflow string
+		for _, x := range current.Items {
+			if !known[x.ID] {
+				if workflow != "" {
+					t.Fatal("duplicate protected workflow")
+				}
+				workflow = x.ID
+			}
+		}
+		if workflow == "" {
+			t.Fatal("protected workflow missing")
+		}
+		v, err := s.ReadCreationPlan(ctx, workflow)
+		must(err)
+		if v.Plan.Origin != "local-owner" || len(v.Plan.Stages) != 2 || v.History.Revision != 1 {
+			t.Fatal("protected console workflow")
+		}
+		create, receive := v.Plan.Stages[0].Commands[0], v.Plan.Stages[1].Commands[0]
+		if create.Node != nodes[1] || receive.Node != nodes[0] || receive.ValidateReviewedPairing() != nil || receive.Validate() == nil || receive.QuickPairing.SourceOperation != create.ID {
+			t.Fatal("console lost selected direction or exact reference")
+		}
+		job, err := s.Job(ctx, create.ID)
+		must(err)
+		if job.State != "queued" || job.Command.Fingerprint() != create.Fingerprint() {
+			t.Fatal("incorrect creator admission")
+		}
+		if _, err = s.Job(ctx, receive.ID); !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatal("premature import admission", err)
+		}
+	}
+	t.Log("QUICK_PAIRING_CONSOLE_REVIEW_PASS")
 	t.Log("CONNECTION_OPERATOR_PARITY_PG_PASS metadata-only direct Web/TUI, exact node filtering and revision, cancel without effects, real Unix reviewed creation, synthetic partial receipt, selective correction preserving verified sibling")
 }
 

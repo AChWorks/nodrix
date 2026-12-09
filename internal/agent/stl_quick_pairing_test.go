@@ -82,6 +82,9 @@ func (a *quickPairFixture) CreateReviewedQuickLink(_ context.Context, p protocol
 }
 func (a *quickPairFixture) ImportReviewedQuickLink(_ context.Context, p protocol.STLQuickPairing, sender protocol.Resource, original []byte) (protocol.Resource, error) {
 	a.imports++
+	if a.fault == "no-effect" {
+		return protocol.Resource{}, engine.NoEffect(errors.New("synthetic native no effect"))
+	}
 	v := quickFixtureResult(p, p.Handoff.Recipient)
 	if !bytes.Equal(original, a.original) || !p.MatchesPair(sender, v) {
 		return protocol.Resource{}, engine.NoEffect(errors.New("synthetic original mismatch"))

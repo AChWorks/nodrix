@@ -197,7 +197,7 @@ func (c *operatorConsole) guidedConnection() error {
 			return err
 		}
 	} else if method == "new" {
-		mode, e := c.choice("Plain STL mode", "حالت ساده STL", protocol.STLPlainModes(), "gre")
+		mode, e := c.choice("STL mode", "حالت STL", connectionSTLModes(), "gre")
 		if e != nil {
 			return e
 		}
@@ -205,36 +205,42 @@ func (c *operatorConsole) guidedConnection() error {
 		if err = c.connectionFields(v, "underlay_a", "underlay_b", "prefix_a", "prefix_b"); err != nil {
 			return err
 		}
-		if connectionGRE(mode) {
-			if err = c.connectionFields(v, "gre_key"); err != nil {
+		if connectionQuickMode(mode) {
+			if err = c.connectionQuickOptions(v, mode); err != nil {
 				return err
 			}
-		}
-		if connectionUDPPorts(mode) {
-			if err = c.connectionFields(v, "udp_port_a", "udp_port_b"); err != nil {
-				return err
+		} else {
+			if connectionGRE(mode) {
+				if err = c.connectionFields(v, "gre_key"); err != nil {
+					return err
+				}
 			}
-		}
-		mtu, e := c.choice("MTU policy", "سیاست MTU", []string{"native-default", "auto", "unmanaged", "manual"}, "native-default")
-		if e != nil {
-			return e
-		}
-		if mtu != "native-default" {
-			v.Set("mtu_mode", mtu)
-		}
-		if mtu == "manual" {
-			if err = c.connectionFields(v, "mtu_bytes"); err != nil {
-				return err
+			if connectionUDPPorts(mode) {
+				if err = c.connectionFields(v, "udp_port_a", "udp_port_b"); err != nil {
+					return err
+				}
 			}
-		}
-		advanced, e := c.choice("Individual native settings?", "تنظیمات بومی اختصاصی هر سمت؟", []string{"yes", "no"}, "no")
-		if e != nil {
-			return e
-		}
-		if advanced == "yes" {
-			for _, side := range []string{"a", "b"} {
-				if e = c.connectionPlainAdvanced(v, side, connectionGRE(mode)); e != nil {
-					return e
+			mtu, e := c.choice("MTU policy", "سیاست MTU", []string{"native-default", "auto", "unmanaged", "manual"}, "native-default")
+			if e != nil {
+				return e
+			}
+			if mtu != "native-default" {
+				v.Set("mtu_mode", mtu)
+			}
+			if mtu == "manual" {
+				if err = c.connectionFields(v, "mtu_bytes"); err != nil {
+					return err
+				}
+			}
+			advanced, e := c.choice("Individual native settings?", "تنظیمات بومی اختصاصی هر سمت؟", []string{"yes", "no"}, "no")
+			if e != nil {
+				return e
+			}
+			if advanced == "yes" {
+				for _, side := range []string{"a", "b"} {
+					if e = c.connectionPlainAdvanced(v, side, connectionGRE(mode)); e != nil {
+						return e
+					}
 				}
 			}
 		}
@@ -356,6 +362,33 @@ func (c *operatorConsole) guidedConnection() error {
 	return c.reviewConnection("creation-pair-preview", d, d.WorkflowID)
 }
 
+// Use the same public native fields and single reviewed task as Web.
+// Unspecified optional settings stay with the native provider.
+func (c *operatorConsole) connectionQuickOptions(v url.Values, mode string) error {
+	side, err := c.choice(panelText("en", "connection_creator_side"), panelText("fa", "connection_creator_side"), []string{"a", "b"}, "a")
+	if err != nil {
+		return err
+	}
+	v.Set("creator_side", side)
+	if err = c.connectionFields(v, "link_id"); err != nil {
+		return err
+	}
+	if mode == protocol.STLModeWireGuard {
+		return c.connectionFields(v, "udp_port_a", "udp_port_b", "keepalive_a", "keepalive_b", "routed_prefixes_a", "routed_prefixes_b")
+	}
+	mtu, err := c.choice("Creator MTU policy", "سیاست MTU سمت ایجادکننده", []string{"native-default", "auto", "unmanaged", "manual"}, "native-default")
+	if err != nil {
+		return err
+	}
+	if mtu != "native-default" {
+		v.Set("mtu_mode", mtu)
+	}
+	if mtu == "manual" {
+		return c.connectionFields(v, "mtu_bytes")
+	}
+	return nil
+}
+
 func (c *operatorConsole) reviewConnection(action string, draft any, id string) error {
 	var review controller.CreationOwnerReview
 	if err := c.connectionRequest(action, nil, draft, &review); err != nil {
@@ -369,7 +402,7 @@ func (c *operatorConsole) reviewConnection(action string, draft any, id string) 
 			return errors.New("empty reviewed stage")
 		}
 		for _, command := range stage.Commands {
-			if err := command.Validate(); err != nil {
+			if err := command.ValidateReviewedPairing(); err != nil {
 				return err
 			}
 		}
