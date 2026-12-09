@@ -312,8 +312,9 @@ a released executable does not require a Go compiler or build toolchain.
 
 Use the [operational log guidance](#operational-logs-and-native-retention)
 for failures and the [recovery procedures](RECOVERY.md) before migration or
-restoration. Actual installed/physical-host and external acceptance remain
-tracked in [R1](https://github.com/AChWorks/nodrix/issues/69).
+restoration. The representative installed acceptance is tracked in
+[R1](https://github.com/AChWorks/nodrix/issues/69); additional physical-host
+and external qualification follows the later-release allocation in ROADMAP.
 
 ## Manual enrollment of a new or existing local-only Agent
 
@@ -2566,8 +2567,9 @@ catalog IDs, browsing selects a catalog and optional page limit/cursor,
 and detail selects the exact backup ID. Archive state and retained
 operation/delivery metadata are separate; arbitrary local paths, archive
 contents, credential material and provider destinations are not exposed.
-Installed public listener, field and independent review acceptance remain
-separate.
+Public-listener and field qualification remain distinct from the local
+fixture evidence; broader external and parity campaigns are deferred.
+Use ROADMAP and #69 for actual R1 gates.
 
 In the live owner Web interface, open **Settings → API / MCP access**.
 Use the grant rows and optional expiration to prepare the exact issue,
@@ -2888,10 +2890,16 @@ new operation ID and intended action, then the existing
 These operations use the shared typed application catalog with either
 independent scoped machine clients or linked credentials resolving the
 current human account grants and channel authority. The live Web human
-session uses the same application boundary; comprehensive scoped browser
-operator workflow parity remains outstanding.
+session uses the same application boundary. Comprehensive scoped browser
+operator workflow parity is deferred to R5; actual authorization remains required.
 
 ### Connections in Web and interactive console (R1 development)
+
+The behavior and coverage descriptions below document implementation, not an
+additional release checklist. Under the narrowed ROADMAP, verify the ordinary
+operator journey and safe failure disposition in #69. Existing correction and
+continuation paths remain available; advanced editing, parity and interrupted
+operation recovery gaps are deferred unless they demonstrably block ordinary use.
 
 Connectivity opens the unified Connections catalog in Web; the Controller
 TUI has the corresponding Connectivity group and guided New connection,
