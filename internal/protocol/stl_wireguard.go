@@ -59,6 +59,12 @@ func WireGuardPrefixSet(values []string) ([]string, error) {
 	return slices.Compact(out), nil
 }
 
+func SameWireGuardPrefixSet(a, b []string) bool {
+	x, err := WireGuardPrefixSet(a)
+	y, err2 := WireGuardPrefixSet(b)
+	return err == nil && err2 == nil && slices.Equal(x, y)
+}
+
 // Shared endpoint validation for plain links, native public managed
 // WireGuard and the local protected creator request.
 func ValidateSTLIPv4Endpoints(underlayLocal, underlayPeer, local, peer string) error {

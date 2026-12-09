@@ -147,3 +147,75 @@ func importProtectedHandoff(ctx context.Context, s protectedHandoffImporter, rev
 		return ProtectedImportResult{}, errors.New("unsupported native handoff family")
 	}
 }
+
+// MatchesQuickLinkRecipient compares the native local preview with the
+// reviewed public selection and the sender's actual verified result.
+// The latter is not guessed from the requested address or Link ID.
+// The protected confirmation and original bytes remain local.
+func (r ProtectedHandoffReview) MatchesQuickLinkRecipient(pair protocol.STLQuickPairing, sender protocol.Resource) bool {
+	if r.mode != pair.Handoff.Mode || r.id != pair.Handoff.LinkID || !pair.MatchesSender(sender) {
+		return false
+	}
+	switch r.mode {
+	case "wireguard":
+		return pair.MatchesPair(sender, r.wireguard.Resource)
+	case "ipsec":
+		return pair.IPsec.Recipient() == protocol.STLIPsecEndpoint(r.ipsec.Endpoint)
+	}
+	return false
+}
+
+// ImportReviewedQuickLink is the native operation adapter for a reviewed
+// pairing with a previously verified sender output. The caller owns the
+// ordinary durable admission and selects the exact retained original.
+// It performs no second confirmation ceremony, retry or key generation.
+func (s STL) ImportReviewedQuickLink(ctx context.Context, pair protocol.STLQuickPairing, sender protocol.Resource, original []byte) (protocol.Resource, error) {
+	return importReviewedQuickLink(ctx, s, pair, sender, original)
+}
+
+func importReviewedQuickLink(ctx context.Context, s protectedHandoffImporter, pair protocol.STLQuickPairing, sender protocol.Resource, original []byte) (protocol.Resource, error) {
+	if !pair.MatchesSender(sender) {
+		return protocol.Resource{}, errors.New("reviewed pairing differs from verified sender output")
+	}
+	review, err := previewProtectedHandoff(ctx, s, pair.Handoff.Mode, pair.Handoff.LinkID, original)
+	if err != nil {
+		return protocol.Resource{}, err
+	}
+	if !review.MatchesQuickLinkRecipient(pair, sender) {
+		return protocol.Resource{}, errors.New("received original differs from reviewed pairing and sender output")
+	}
+	result, err := importProtectedHandoff(ctx, s, review, original, STLCarrierLocalOptions{})
+	if err != nil {
+		return protocol.Resource{}, err
+	}
+	if result.Resource == nil || result.Carrier != nil || !pair.MatchesPair(sender, *result.Resource) {
+		// Native invocation may already have changed the host. Do not
+		// claim absence, recreate an offer or retry another effect.
+		return protocol.Resource{}, errors.New("native import result unconfirmed; reconcile original pairing")
+	}
+	return *result.Resource, nil
+}
+
+// CreateReviewedQuickLink reuses the actual provider creator and verifies
+// the resulting public endpoint. The original destination is chosen by
+// the caller's existing local durable material/Journal boundary.
+func (s STL) CreateReviewedQuickLink(ctx context.Context, pair protocol.STLQuickPairing, originalPath string) (protocol.Resource, error) {
+	if err := pair.Validate(); err != nil {
+		return protocol.Resource{}, err
+	}
+	var v protocol.Resource
+	var err error
+	switch {
+	case pair.WireGuard != nil:
+		v, err = s.CreateWireGuard(ctx, WireGuardCreate(*pair.WireGuard), originalPath)
+	case pair.IPsec != nil:
+		v, err = s.CreateIPsec(ctx, IPsecCreate{IPsecEndpoint: IPsecEndpoint(pair.IPsec.STLIPsecEndpoint), MTU: pair.IPsec.MTU}, originalPath)
+	}
+	if err != nil {
+		return protocol.Resource{}, err
+	}
+	if !pair.MatchesSender(v) {
+		return protocol.Resource{}, errors.New("native creator result unconfirmed; preserve original and reconcile")
+	}
+	return v, nil
+}
