@@ -216,6 +216,14 @@ func (s *Store) previewHumanCreationFrom(ctx context.Context, tx pgx.Tx, p Creat
 	if err = validateCreationCorrection(plan, history); err != nil {
 		return out, err
 	}
+	if err = validateCreationBindSelections(plan); err != nil {
+		return out, err
+	}
+	for _, dep := range correctionRetainedDependencies(plan, history) {
+		if err = checkStageDependency(ctx, tx, dep); err != nil {
+			return out, diagnostic.Wrap("creation.correction.retained_member", err)
+		}
+	}
 	_, fp, err := plan.encoded()
 	return CreationOwnerReview{Plan: plan, Digest: fp}, err
 }

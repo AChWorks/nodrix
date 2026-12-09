@@ -58,6 +58,7 @@ type CreationPlanProgress struct {
 	StageRevision int64
 	State         string
 	NextStageID   string
+	Failure       *CreationFailureFinding `json:",omitempty"`
 }
 
 type CreationPlanView struct {
@@ -274,6 +275,10 @@ func (s *Store) readCreationPlansFrom(ctx context.Context, tx pgx.Tx, id string)
 	if err = validateCreationPlanHistory(plans, history); err != nil {
 		return nil, history, err
 	}
+	rows.Close()
+	if err = s.observeCreationFailure(ctx, tx, plans, &history); err != nil {
+		return nil, history, err
+	}
 	return plans, history, nil
 }
 
@@ -291,6 +296,9 @@ func creationHistoryMissing(history CreationWorkflowView) bool {
 // applies to correction of a partially applied logical stage, not to
 // ordinary explicitly chosen new stages or independent workflows.
 func validateCreationCorrection(plan CreationPlanRecord, history CreationWorkflowView) error {
+	if history.terminalFailure != nil {
+		return diagnostic.Known("creation.correction.terminal_failure", "conflict", ErrConflict)
+	}
 	if creationHistoryMissing(history) {
 		return creationConflict("missing_history")
 	}
@@ -447,6 +455,9 @@ func (s *Store) confirmCreationPlanWithAccess(ctx context.Context, plan Creation
 	if err = validateQuickPairingReferences(plan, history); err != nil {
 		return empty, err
 	}
+	if err = validateCreationBindSelections(plan); err != nil {
+		return empty, err
+	}
 	if plan.hasQuickPairing() {
 		if err = s.requireSTLQuickPairingSchema(ctx, tx); err != nil {
 			return empty, err
@@ -470,7 +481,7 @@ func (s *Store) confirmCreationPlanWithAccess(ctx context.Context, plan Creation
 			return empty, err
 		}
 	} else {
-		if err = s.admitCreationStageTx(ctx, tx, record, commands); err != nil {
+		if err = s.admitCreationStageTx(ctx, tx, record, commands, correctionRetainedDependencies(plan, history)...); err != nil {
 			return empty, err
 		}
 		admittedThrough = record.Revision
@@ -498,6 +509,8 @@ func (s *Store) creationPlanProgress(plan CreationPlanRecord, history CreationWo
 	switch {
 	case creationHistoryMissing(history):
 		out.State = "history_missing"
+	case history.terminalFailure != nil:
+		out.State, out.Failure = "failed", history.terminalFailure
 	case plan.Epoch != s.epoch || plan.WriterGeneration != s.writerGeneration:
 		out.State = "historical"
 	case history.Revision == plan.BaseStageRevision && plan.Stages[0].hasRecoveryDelivery():

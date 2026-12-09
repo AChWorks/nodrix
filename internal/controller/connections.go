@@ -271,7 +271,7 @@ func (s *Store) connectionFrom(ctx context.Context, tx pgx.Tx, sel ConnectionSel
 		}
 		members := creationPairMembers(plans, history)
 		out.CurrentRevision = v.Plan.Revision
-		out.ConnectionSummary = summarizeConnection(sel.Kind, sel.ID, sel.ID, v.Plan.Revision, false, members, v.Plan.Pair, &v.Progress)
+		out.ConnectionSummary = summarizeConnection(sel.Kind, sel.ID, sel.ID, v.Plan.Revision, v.Progress.Failure != nil, members, v.Plan.Pair, &v.Progress)
 		out.Evidence.WorkflowID, out.Evidence.Pair, out.Evidence.Progress = sel.ID, v.Plan.Pair, &v.Progress
 		return out, members, nil
 	}

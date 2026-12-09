@@ -18,6 +18,7 @@ import (
 type humanCatalogFailure struct {
 	Status                           int
 	RequestID, Stage, Class, Outcome string
+	SelectionMessage                 string
 }
 
 func humanCatalogCall[T any](p *panel, ctx context.Context, s panelSession, operation string, input any) (T, *humanCatalogFailure) {
@@ -36,6 +37,9 @@ func humanCatalogCall[T any](p *panel, ctx context.Context, s panelSession, oper
 	f := &humanCatalogFailure{Status: status, RequestID: result.RequestID, Outcome: result.Outcome}
 	if result.Error != nil {
 		f.Stage, f.Class = result.Error.Stage, result.Error.Class
+		if f.Stage == "creation.preview.bind_conflict" && f.Class == "validation" {
+			f.SelectionMessage = result.Error.Message
+		}
 	}
 	return out, f
 }
@@ -61,6 +65,9 @@ func setHumanCatalogFailure(v *panelPage, f *humanCatalogFailure) {
 		}
 	}
 	v.Error, v.ErrorGuidance = panelText(v.Lang, key), panelText(v.Lang, guidance)
+	if f.SelectionMessage != "" {
+		v.Error = panelText(v.Lang, "connection_bind_conflict") + ": " + f.SelectionMessage
+	}
 }
 
 func catalogLanguageLinks(v *panelPage, path string) {

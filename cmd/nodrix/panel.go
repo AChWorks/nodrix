@@ -411,6 +411,9 @@ func (p *panel) fail(w http.ResponseWriter, r *http.Request, v panelPage, stage 
 	}
 	d := diagnostic.Describe(diagnostic.Wrap("panel."+stage, err))
 	v.Error = d.String()
+	if strings.HasSuffix(d.Stage, "creation.preview.bind_conflict") && d.Class == "validation" {
+		v.Error = panelText(v.Lang, "connection_bind_conflict") + ": " + d.Cause
+	}
 	v.FailureStage, v.FailureClass = d.Stage, d.Class
 	v.ErrorGuidance = viewFailureGuidance(v)
 

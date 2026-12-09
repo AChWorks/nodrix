@@ -55,9 +55,10 @@ type CreationStageView struct {
 }
 
 type CreationWorkflowView struct {
-	ID       string
-	Revision int64
-	Stages   []CreationStageView
+	terminalFailure *CreationFailureFinding
+	ID              string
+	Revision        int64
+	Stages          []CreationStageView
 }
 
 func creationConflict(stage string) error {
@@ -219,7 +220,7 @@ func lockCreationWorkflow(ctx context.Context, tx pgx.Tx, id string) error {
 
 // Caller holds the workflow lock and owns the transaction and post-commit
 // schema cache publication. All effect admission still uses ordinary Jobs.
-func (s *Store) admitCreationStageTx(ctx context.Context, tx pgx.Tx, r CreationStageRecord, commands []protocol.Command) error {
+func (s *Store) admitCreationStageTx(ctx context.Context, tx pgx.Tx, r CreationStageRecord, commands []protocol.Command, retained ...InspectSelection) error {
 	var latest, count int64
 	if err := tx.QueryRow(ctx, "SELECT COALESCE(MAX(revision),0),count(*) FROM creation_workflow_stages WHERE workflow_id=$1", r.WorkflowID).Scan(&latest, &count); err != nil {
 		return err
@@ -234,7 +235,8 @@ func (s *Store) admitCreationStageTx(ctx context.Context, tx pgx.Tx, r CreationS
 	if err = requireDurableCommit(ctx, tx); err != nil {
 		return err
 	}
-	if err = s.enqueueCommandsTx(ctx, tx, commands, r.Dependencies); err != nil {
+	dependencies := append(append([]InspectSelection{}, r.Dependencies...), retained...)
+	if err = s.enqueueCommandsTx(ctx, tx, commands, dependencies); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, "INSERT INTO creation_workflow_stages(workflow_id,revision,selection,selection_sha256) VALUES($1,$2,$3,$4)", r.WorkflowID, r.Revision, raw, fp)

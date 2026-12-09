@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -588,6 +589,79 @@ func testOwnerCreationRuntimeMTLS(t *testing.T, ctx context.Context, s *controll
 	if len(empty.Items) != 0 {
 		t.Fatal("pair list ignored node selection")
 	}
+	// Reject overlapping reservations before confirmation or Job admission.
+	bindA := frpServerResource("r1-bind-a", "0.0.0.0:21011", "127.0.0.1")
+	bindB := frpServerResource("r1-bind-b", "127.0.0.1:21011", "127.0.0.1")
+	bindDraft := controller.PairCreationDraft{WorkflowID: "r1-bind-preview", Pair: selectedPair,
+		Transfer: []controller.PairEndpoint{{Node: a.id, Resource: bindA}, {Node: a.id, Resource: bindB}}}
+	var bindErr map[string]string
+	request("POST", "/v1/creation-plans/pair-preview", bindDraft, 422, &bindErr)
+	if !strings.Contains(bindErr["error"], "21011") || !strings.Contains(bindErr["error"], a.id) {
+		t.Fatal("selected bind conflict lacks actionable evidence", bindErr)
+	}
+	bindB.FRP.Server.Control = "127.0.0.1:21012"
+	bindDraft.Transfer[1].Resource = bindB
+	bindReview := previewPair(bindDraft)
+	for _, stage := range bindReview.Plan.Stages {
+		for _, command := range stage.Commands {
+			noJob(command.ID)
+		}
+	}
+	if _, err := active.ReadCreationPlan(ctx, bindDraft.WorkflowID); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatal("preview persisted an attempt", err)
+	}
+	t.Log("R1_SELECTED_BIND_PREVIEW_PASS")
+
+	// Removing a verified member after a partial attempt makes its exact
+	// continuation invalid, even with a previously issued correction review.
+	terminal := pair("r1-terminal", "ee555555555555555555555555555555", "10.145.0.1/30", "10.145.0.2/30", "10.143.0.2/30", "10.143.0.1/30")
+	terminalReview := previewPair(controller.PairCreationDraft{WorkflowID: "r1-terminal", Pair: selectedPair,
+		Connectivity: endpoints(terminal), Transfer: endpoints(transfer("r1-terminal-transfer", "10.145.0.1", 19605))})
+	confirm(terminalReview)
+	cycle()
+	terminalPartial := status("r1-terminal", "partial")
+	good, rejected := terminalPartial.History.Stages[0].Children[0].Job, terminalPartial.History.Stages[0].Children[1].Job
+	if good.State != "verified" || rejected.State != "rejected" {
+		t.Fatal("terminal fixture not partial")
+	}
+	terminalFixed := pair("r1-terminal-fixed", "ee555555555555555555555555555555", "10.145.0.1/30", "10.145.0.2/30", "10.145.0.2/30", "10.145.0.1/30")[1].Resource
+	terminalEdit := controller.CreationCorrectionDraft{WorkflowID: "r1-terminal", ExpectedPlanRevision: 1, ExpectedStageRevision: 1,
+		Operations: []controller.CreationOperationChange{{OperationID: rejected.Command.ID, Resource: &terminalFixed}}}
+	var staleReview controller.CreationOwnerReview
+	request("POST", "/v1/creation-plans/correction-preview", terminalEdit, 200, &staleReview)
+	var removal protocol.Command
+	request("POST", "/v1/operations/preview", protocol.Command{ID: "r1-terminal-remove", Node: a.id, Action: "remove", Resource: good.Command.Resource}, 200, &removal)
+	request("POST", "/v1/operations/submit", removal, 202, nil)
+	cycle()
+	removed, err := active.Job(ctx, removal.ID)
+	must(err)
+	if removed.State != "verified" || removed.Receipt == nil || removed.Receipt.Observed != "absent" {
+		t.Fatal("fixture member removal not verified", removed)
+	}
+	terminalStatus := status("r1-terminal", "failed")
+	finding := terminalStatus.Progress.Failure
+	if finding == nil || finding.OperationID != good.Command.ID || finding.RemovalOperationID != removal.ID ||
+		terminalStatus.History.Revision != 1 || !terminalStatus.History.Stages[0].Children[0].Job.Receipt.Equal(*good.Receipt) {
+		t.Fatal("terminal disposition lost exact evidence", terminalStatus.Progress)
+	}
+	var terminalDetail controller.ConnectionSummary
+	request("POST", "/v1/connections/detail", controller.ConnectionSelection{Kind: "workflow", ID: "r1-terminal"}, 200, &terminalDetail)
+	if !terminalDetail.Retired || terminalDetail.Progress == nil || terminalDetail.Progress.State != "failed" {
+		t.Fatal("terminal workflow remains active", terminalDetail)
+	}
+	request("POST", "/v1/creation-plans/correction-preview", terminalEdit, 409, nil)
+	request("POST", "/v1/creation-plans/confirm", staleReview, 409, nil)
+	confirm(terminalReview) // Exact replay remains a read, not a new effect.
+	cycle()
+	for _, stage := range terminalReview.Plan.Stages[1:] {
+		for _, command := range stage.Commands {
+			noJob(command.ID)
+		}
+	}
+	noJob(staleReview.Plan.Stages[0].Commands[1].ID)
+	status("owner-correctable", "complete")
+	status("r1-terminal", "failed")
+	t.Log("R1_TERMINAL_CREATION_DISPOSITION_PASS exact retained removal, stale correction blocked, no future admission")
 	stopDriver()
 
 	// Independently created FRP, no pair-creation workflow. Use a
