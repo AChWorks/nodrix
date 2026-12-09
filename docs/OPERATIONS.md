@@ -2067,8 +2067,8 @@ epoch, writer_generation), `Proxy`, optional `Observation` (Node, Epoch,
 Resource, Stream, Sequence, PayloadSHA256), and optional `Policy`
 (DiscoveryPolicy durations in nanoseconds). It uses the same local owner
 authorization and request budget as diagnosis. It neither probes the
-network nor admits any operation. Native inter-node and installed release
-acceptance remain separate R1 gates.
+network nor admits any operation. Native inter-node and installed evidence is separate; only the
+representative core journey in [ROADMAP](ROADMAP.md) is an R1 gate.
 
 ## Directional reachability and contextual diagnosis
 
@@ -2748,9 +2748,9 @@ dependencies. The current account is revalidated on every read, including
 pagination and locale changes. These views do not admit native inspection,
 diagnosis execution, repair or other Jobs; those remain separate workflows.
 Native and browser qualification uses retained synthetic records, not live
-traffic. Comprehensive human-scoped operational
-member lifecycle/edit and repair forms, advanced dependency correction and
-installed R1 acceptance remain separate obligations.
+traffic. Subsequent operator increments are tracked in [#69](https://github.com/AChWorks/nodrix/issues/69).
+Only essential ordinary-use gaps and representative installed acceptance
+remain R1 gates; advanced correction and cross-interface expansion are deferred.
 
 ## Node organization and logical services (R1)
 
@@ -3226,7 +3226,12 @@ Debian 13 amd64 environments are tested references, not fixed runtime
 allowlists. Actual host prerequisites and selected provider capabilities
 remain relevant; no claim for untested architectures or kernels is inferred.
 
-| Target | Observed representative qualification | Remaining release acceptance / limitations |
+The table records historical qualification and unqualified cases, not an
+active backlog. The narrowed [ROADMAP](ROADMAP.md#2-release-r1--network-manager-active-target)
+and [#69](https://github.com/AChWorks/nodrix/issues/69) alone determine which
+gaps block R1. Deferred field, recovery and matrix coverage is not a release gate.
+
+| Target | Observed representative qualification | Unqualified cases / limitations (not all R1 gates) |
 | --- | --- | --- |
 | Linux amd64, Controller / Agent | Exact private artifact and source rebuild, native PostgreSQL/SQLite/mTLS; actual private systemd installation, independent update, compatible rollback/re-upgrade and selected local-file fallback under origin failure; manual/offline generated-identity enrollment; actual mTLS alternate path, total partition, local authority, stale-command rejection and Controller restart with uninterrupted native payload; composed owner Web/SSH prepared-bundle journey through real private SSH/SFTP and native preparation, with an isolated service-manager fixture; local generated-profile HTTP catalog/form validation, durable identity-view binding and native preparation with both issuer selections | Single-journey generated-profile Web/SSH composition and installed Web/SSH journey remain separately unqualified. Applicable field/mirror acceptance deferred; no public distribution yet |
 | Panel direct HTTPS / ACME | Real local direct HTTPS listener, trusted synthetic CA, certificate replacement on new handshakes, invalid material rejection and recovery, secure owner session and EN/FA; offline ACME cache reuse across independent listeners and configuration/ALPN checks | Live direct ACME issuance/renewal and selected installation/ingress qualification remain separate; no public CA contact in the local test |
@@ -4272,8 +4277,8 @@ through STL's native guarded `set-mtu` or `set-tx-queue` transaction.
 It applies to managed plain STL, WireGuard, typed IPsec, WSS, QUIC and MASQUE resources when the installed
 provider advertises the corresponding mode and operation. Installed IPsec
 ESP/NAT-T lifecycle and selected native tuning evidence is recorded in the
-R1 work item; remaining positive native reconciliation and complete operator
-acceptance are separate. First inspect the
+R1 work item; broader positive native reconciliation and extended operator
+qualification are deferred unless they block ordinary supported use. First inspect the
 exact managed resource with `instance_lifecycle` selection. Build the next
 command using `protocol.STLTuningFromInspection` and a fresh operation ID,
 or the equivalent structured JSON. The command retains the original resource
