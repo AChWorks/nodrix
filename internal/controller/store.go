@@ -353,7 +353,7 @@ func (s *Store) prepareEnqueue(c protocol.Command, actor string) (protocol.Comma
 }
 
 func (s *Store) requireCommandSchema(ctx context.Context, tx pgx.Tx, c protocol.Command) error {
-	if c.Version == protocol.CommandSTLQuickPairingVersion {
+	if c.Version == protocol.CommandSTLQuickPairingVersion || c.Version == protocol.CommandNativeConfigurationVersion {
 		if e := s.requireSTLQuickPairingSchema(ctx, tx); e != nil {
 			return e
 		}
@@ -949,7 +949,7 @@ func (s *Store) String() string { return fmt.Sprintf("controller %s", s.epoch) }
 
 // Only a committed admission changes the cached durable reader capability.
 func (s *Store) recordCommandSchema(c protocol.Command) {
-	if c.Version == protocol.CommandSTLQuickPairingVersion {
+	if c.Version == protocol.CommandSTLQuickPairingVersion || c.Version == protocol.CommandNativeConfigurationVersion {
 		s.stlQuickPairingSchema.Store(true)
 		s.humanAccessSchema.Store(true)
 		s.stlProtectedSchema.Store(true)

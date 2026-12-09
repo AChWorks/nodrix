@@ -395,7 +395,7 @@ func validateOfflineJournal(ctx context.Context, tx *sql.Tx, version int, node, 
 	}
 	mutations := 0
 	for _, op := range ops {
-		if op.command.Action != "measure" && !op.command.IsPathWorkload() && op.command.CertificateRecovery == nil {
+		if op.command.Action != "measure" && !op.command.IsPathWorkload() && op.command.SnapshotRecovery() == nil {
 			mutations++
 		}
 	}
@@ -413,7 +413,7 @@ func validateOfflineJournal(ctx context.Context, tx *sql.Tx, version int, node, 
 			}
 			continue
 		}
-		if op.command.CertificateRecovery != nil {
+		if op.command.SnapshotRecovery() != nil {
 			if err := validateCertificateRecoveryAttempt(ctx, tx, op.command); err != nil {
 				return err
 			}

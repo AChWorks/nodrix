@@ -14,16 +14,23 @@ import (
 // resources with the existing sorted dependency lock set. Ordinary
 // routes to other destinations remain independent. The guard is read-only.
 func (j *Journal) lockCommand(c protocol.Command) func() {
-	if !c.IsRouteTransition() {
+	if !c.IsRouteTransition() && c.ConfigurationTarget() == nil {
 		return j.lockOperation(c.Resource)
 	}
 	requests := operationLockRequests(c.Resource)
-	for key := range operationLockRequests(c.RouteTransition.Guard) {
-		if _, ok := requests[key]; !ok {
-			requests[key] = false
+	if target := c.ConfigurationTarget(); target != nil {
+		for key, exclusive := range operationLockRequests(*target) {
+			requests[key] = requests[key] || exclusive
 		}
 	}
-	requests["route-destination:"+c.Resource.Route.Destination] = true
+	if c.IsRouteTransition() {
+		for key := range operationLockRequests(c.RouteTransition.Guard) {
+			if _, ok := requests[key]; !ok {
+				requests[key] = false
+			}
+		}
+		requests["route-destination:"+c.Resource.Route.Destination] = true
+	}
 	keys := orderedResourceKeys(requests)
 	unlocks := make([]func(), 0, len(keys))
 	for _, key := range keys {

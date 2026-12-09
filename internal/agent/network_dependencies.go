@@ -232,6 +232,9 @@ func checkAddressDependencies(ctx context.Context, tx *sql.Tx, c protocol.Comman
 				return "", err
 			}
 			candidates = append(candidates, inFlight.Resource)
+			if target := inFlight.ConfigurationTarget(); target != nil {
+				candidates = append(candidates, *target)
+			}
 		}
 		for _, other := range candidates {
 			otherIP := allocatedAddress(other)

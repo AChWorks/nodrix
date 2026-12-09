@@ -84,7 +84,7 @@ func (c Command) validateQuickPairing(review bool) error {
 	p := c.QuickPairing
 	if p == nil || (c.Action != "ensure" && c.Action != "reconcile") || c.Path != nil ||
 		c.RouteTransition != nil || c.EngineMigration != nil || c.InstanceLifecycle != nil ||
-		c.CertificateApplication != nil || c.CertificateRecovery != nil || c.STLTuning != nil ||
+		c.CertificateApplication != nil || c.CertificateRecovery != nil || c.STLTuning != nil || c.ConfigurationTarget() != nil ||
 		c.PreviousProbeRevision != "" || c.RepairRevision != "" {
 		return errors.New("select a native pairing ensure or exact reconciliation")
 	}

@@ -126,6 +126,24 @@ func testHumanNativeMember(t *testing.T, ctx context.Context, store *controller.
 	requirePanelText(t, body, `action="/human/jobs/`+inspection+`/lifecycle-preview"`)
 	requirePanelText(t, body, `value="stop"`)
 	excludeConnectionText(t, body, `value="start"`, `value="restart"`, `value="detach"`, `action="/operations/`)
+	excludeConnectionText(t, body, "configuration-preview")
+	configurationGrants := append(append([]controller.AccessGrant{}, grants...), controller.AccessGrant{Operation: "operation_preview", Node: node, Resource: r.Key(), Action: protocol.NativeConfigurationAction}, controller.AccessGrant{Operation: "operation_submit", Node: node, Resource: r.Key(), Action: protocol.NativeConfigurationAction})
+	setGrants(account, configurationGrants)
+	editURL := "/human/jobs/" + inspection + "/configuration-preview?lang=en"
+	requirePanelText(t, p.get("/human/jobs/"+inspection+"?lang=en", 200), "configuration-preview")
+	edited, _ := p.post(editURL, url.Values{"id": {"human-configuration-review"}, "tunnel": {"127.0.0.1:19003"}}, 200)
+	var selected protocol.Command
+	must(json.Unmarshal([]byte(opsValue(t, edited, "prepared")), &selected))
+	if selected.Action != protocol.NativeConfigurationAction || selected.ConfigurationApplication == nil || selected.ConfigurationApplication.Target.Backhaul.Tunnel != "127.0.0.1:19003" {
+		t.Fatal("human configuration selection changed")
+	}
+	requirePanelText(t, edited, "Proposed configuration")
+	if _, err := store.Job(ctx, selected.ID); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatal("configuration preview admitted", err)
+	}
+	setGrants(account, grants)
+	deniedConfig, _ := p.post(editURL, url.Values{"id": {"human-configuration-denied"}, "tunnel": {"127.0.0.1:19004"}}, 403)
+	excludeConnectionText(t, deniedConfig, `name="prepared"`)
 	const stop = "human-native-stop"
 	endpoint := "/human/jobs/" + inspection + "/lifecycle-preview"
 	p.post(endpoint, url.Values{"id": {stop}, "action": {"start"}}, 403)

@@ -225,7 +225,7 @@ func newPanelTemplate() (*template.Template, error) {
 			return a.Intent.Multipart.Set.Count()
 		},
 	}
-	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/operations.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html", "panel_assets/access.html", "panel_assets/catalog.html", "panel_assets/connections.html", "panel_assets/human_access.html")
+	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/operations.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html", "panel_assets/access.html", "panel_assets/catalog.html", "panel_assets/connections.html", "panel_assets/configuration_edit.html", "panel_assets/human_access.html")
 }
 
 func newPanel(ctx context.Context, c panelConfig, b *backupManager, target string) (http.Handler, error) {

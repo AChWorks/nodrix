@@ -64,7 +64,7 @@ func decodeNativeSelection(binding, plan, command []byte, state string, v protoc
 		(state != "verified" && state != "rejected") {
 		return b, errors.New("invalid retained native engine selection")
 	}
-	if c.Action == protocol.CertificateApplyAction {
+	if c.IsSnapshotApplication() {
 		p, err := decodeCertificatePlan(plan, c)
 		if err != nil {
 			return b, err
@@ -72,7 +72,7 @@ func decodeNativeSelection(binding, plan, command []byte, state string, v protoc
 		expected, spec, outcome := p.Plan.Source, c.Resource, "source"
 		if state == "verified" {
 			expected, outcome = p.Plan.Target, "target"
-			spec, err = c.CertificateTarget()
+			spec, err = c.SnapshotTarget()
 			if err != nil {
 				return b, err
 			}
@@ -199,7 +199,7 @@ func validateNativeMigrationState(ctx context.Context, tx *sql.Tx, version int) 
 	if !journalSchemaNativeMigration(version) {
 		var incompatible bool
 		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM operations WHERE json_valid(CAST(command AS TEXT))
-AND json_extract(CAST(command AS TEXT),'$.action') IN (?,?))`, protocol.EngineMigrateAction, protocol.CertificateApplyAction).Scan(&incompatible)
+AND json_extract(CAST(command AS TEXT),'$.action') IN (?,?,?))`, protocol.EngineMigrateAction, protocol.CertificateApplyAction, protocol.NativeConfigurationAction).Scan(&incompatible)
 		if err != nil {
 			return err
 		}
@@ -219,7 +219,7 @@ AND json_extract(CAST(command AS TEXT),'$.action') IN (?,?))`, protocol.EngineMi
 	// Also catch a plan incorrectly attached to a different action.
 	rows, err := tx.QueryContext(ctx, `SELECT o.id,o.source,o.fingerprint,o.command,o.state,m.plan,o.receipt
 FROM operations o LEFT JOIN native_engine_migrations m ON m.operation=o.id
-WHERE m.operation IS NOT NULL OR (json_valid(CAST(o.command AS TEXT)) AND json_extract(CAST(o.command AS TEXT),'$.action') IN (?,?))`, protocol.EngineMigrateAction, protocol.CertificateApplyAction)
+WHERE m.operation IS NOT NULL OR (json_valid(CAST(o.command AS TEXT)) AND json_extract(CAST(o.command AS TEXT),'$.action') IN (?,?,?))`, protocol.EngineMigrateAction, protocol.CertificateApplyAction, protocol.NativeConfigurationAction)
 	if err != nil {
 		return err
 	}
@@ -231,12 +231,12 @@ WHERE m.operation IS NOT NULL OR (json_valid(CAST(o.command AS TEXT)) AND json_e
 			rows.Close()
 			return err
 		}
-		if json.Unmarshal(raw, &c) != nil || (c.Action != protocol.EngineMigrateAction && c.Action != protocol.CertificateApplyAction) || c.Validate() != nil ||
+		if json.Unmarshal(raw, &c) != nil || (c.Action != protocol.EngineMigrateAction && !c.IsSnapshotApplication()) || c.Validate() != nil ||
 			c.ValidateSource(source) != nil || id != operationKey(source, c.ID) || fp != c.Fingerprint() {
 			rows.Close()
 			return errors.New("invalid retained native engine migration operation")
 		}
-		if c.Action == protocol.CertificateApplyAction && version < journalCertificateApplication {
+		if c.IsSnapshotApplication() && version < journalCertificateApplication {
 			rows.Close()
 			return errors.New("certificate application history requires compatible journal schema")
 		}
@@ -245,7 +245,7 @@ WHERE m.operation IS NOT NULL OR (json_valid(CAST(o.command AS TEXT)) AND json_e
 				rows.Close()
 				return errors.New("admitted native engine migration lacks preparation")
 			}
-		} else if c.Action == protocol.CertificateApplyAction {
+		} else if c.IsSnapshotApplication() {
 			p, e := decodeCertificatePlan(plan, c)
 			if e != nil || version < journalCertificateApplication || state == "verified" && p.Outcome != "target" || state == "rejected" && p.Outcome != "source" {
 				rows.Close()

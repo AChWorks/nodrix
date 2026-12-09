@@ -141,8 +141,8 @@ func (c Command) VerifiedResource() (Resource, error) {
 	if c.Action == STLTuneAction {
 		return c.STLTuningTarget()
 	}
-	if c.Action == CertificateApplyAction {
-		return c.CertificateTarget()
+	if c.IsSnapshotApplication() {
+		return c.SnapshotTarget()
 	}
 	return c.Resource, nil
 }

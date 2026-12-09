@@ -295,6 +295,9 @@ OR coalesce(json_extract(CAST(command AS TEXT),'$.resource.backhaul.transport'),
  OR json_extract(CAST(command AS TEXT),'$.action')='stl_tune'
  OR json_type(CAST(command AS TEXT),'$.resource.link.native')='object'
  OR json_extract(CAST(command AS TEXT),'$.resource.link.backend') IN ('gre-gue','ipip-fou','ipip-gue','l2tpv3')
+ OR json_type(CAST(command AS TEXT),'$.configuration_application')='object'
+ OR json_type(CAST(command AS TEXT),'$.configuration_recovery')='object'
+ OR json_extract(CAST(command AS TEXT),'$.action')='configuration_apply'
  OR json_type(CAST(command AS TEXT),'$.certificate_application')='object'
  OR json_type(CAST(command AS TEXT),'$.certificate_recovery')='object'
  OR json_extract(CAST(command AS TEXT),'$.action')='certificate_apply'
@@ -311,11 +314,11 @@ OR coalesce(json_extract(CAST(command AS TEXT),'$.resource.backhaul.transport'),
 		if err := rows.Scan(&id, &source, &fp, &raw, &state, &receipt); err != nil {
 			return err
 		}
-		if version < journalVersionedCommands || json.Unmarshal(raw, &c) != nil || (c.Version != protocol.CommandFRPRegistrationVersion && c.Version != protocol.CommandInstanceLifecycleVersion && c.Version != protocol.CommandNativeBackhaulVersion && c.Version != protocol.CommandCertificateApplicationVersion && c.Version != protocol.CommandSTLPlainVersion && c.Version != protocol.CommandSTLTuningVersion && c.Version != protocol.CommandSTLProtectedVersion && c.Version != protocol.CommandSTLQuickPairingVersion) ||
+		if version < journalVersionedCommands || json.Unmarshal(raw, &c) != nil || (c.Version != protocol.CommandFRPRegistrationVersion && c.Version != protocol.CommandInstanceLifecycleVersion && c.Version != protocol.CommandNativeBackhaulVersion && c.Version != protocol.CommandCertificateApplicationVersion && c.Version != protocol.CommandSTLPlainVersion && c.Version != protocol.CommandSTLTuningVersion && c.Version != protocol.CommandSTLProtectedVersion && c.Version != protocol.CommandSTLQuickPairingVersion && c.Version != protocol.CommandNativeConfigurationVersion) ||
 			c.Validate() != nil || c.ValidateSource(source) != nil || id != operationKey(source, c.ID) || fp != c.Fingerprint() {
 			return errors.New("invalid retained versioned command or incompatible journal schema")
 		}
-		if c.Version == protocol.CommandSTLQuickPairingVersion && version < journalSTLQuickPairing {
+		if (c.Version == protocol.CommandSTLQuickPairingVersion || c.Version == protocol.CommandNativeConfigurationVersion) && version < journalSTLQuickPairing {
 			return errors.New("native pairing requires compatible journal schema")
 		}
 		if c.Version == protocol.CommandSTLProtectedVersion && version < journalSTLProtected {
@@ -330,7 +333,7 @@ OR coalesce(json_extract(CAST(command AS TEXT),'$.resource.backhaul.transport'),
 		if c.Version == protocol.CommandCertificateApplicationVersion && version < journalCertificateApplication {
 			return errors.New("certificate application requires compatible journal schema")
 		}
-		if c.Version == protocol.CommandNativeBackhaulVersion || c.Version == protocol.CommandInstanceLifecycleVersion || c.Version == protocol.CommandCertificateApplicationVersion || c.Version == protocol.CommandSTLPlainVersion || c.Version == protocol.CommandSTLTuningVersion || c.Version == protocol.CommandSTLProtectedVersion || c.Version == protocol.CommandSTLQuickPairingVersion {
+		if c.Version == protocol.CommandNativeBackhaulVersion || c.Version == protocol.CommandInstanceLifecycleVersion || c.Version == protocol.CommandCertificateApplicationVersion || c.Version == protocol.CommandSTLPlainVersion || c.Version == protocol.CommandSTLTuningVersion || c.Version == protocol.CommandSTLProtectedVersion || c.Version == protocol.CommandSTLQuickPairingVersion || c.Version == protocol.CommandNativeConfigurationVersion {
 			if c.Version == protocol.CommandNativeBackhaulVersion && version < journalNativeBackhaul {
 				return errors.New("native Backhaul command requires its compatible journal schema")
 			}

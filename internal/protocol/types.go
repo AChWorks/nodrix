@@ -334,25 +334,27 @@ func dialEndpoint(v string) bool {
 }
 
 type Command struct {
-	WriterGeneration       string                      `json:"writer_generation,omitempty"`
-	Version                int                         `json:"version"`
-	ID                     string                      `json:"id"`
-	Node                   string                      `json:"node"`
-	Epoch                  string                      `json:"epoch"`
-	Fence                  int64                       `json:"fence"`
-	Actor                  string                      `json:"actor"`
-	Action                 string                      `json:"action"`
-	Resource               Resource                    `json:"resource"`
-	PreviousProbeRevision  string                      `json:"previous_probe_revision,omitempty"`
-	RepairRevision         string                      `json:"repair_revision,omitempty"`
-	Path                   *PathTask                   `json:"path_workload,omitempty"`
-	RouteTransition        *RouteTransition            `json:"route_transition,omitempty"`
-	EngineMigration        *EngineMigration            `json:"engine_migration,omitempty"`
-	InstanceLifecycle      *InstanceLifecycleSelection `json:"instance_lifecycle,omitempty"`
-	CertificateApplication *CertificateApplication     `json:"certificate_application,omitempty"`
-	CertificateRecovery    *CertificateRecovery        `json:"certificate_recovery,omitempty"`
-	STLTuning              *STLTuning                  `json:"stl_tuning,omitempty"`
-	QuickPairing           *STLQuickPairingOperation   `json:"quick_pairing,omitempty"`
+	WriterGeneration         string                          `json:"writer_generation,omitempty"`
+	Version                  int                             `json:"version"`
+	ID                       string                          `json:"id"`
+	Node                     string                          `json:"node"`
+	Epoch                    string                          `json:"epoch"`
+	Fence                    int64                           `json:"fence"`
+	Actor                    string                          `json:"actor"`
+	Action                   string                          `json:"action"`
+	Resource                 Resource                        `json:"resource"`
+	PreviousProbeRevision    string                          `json:"previous_probe_revision,omitempty"`
+	RepairRevision           string                          `json:"repair_revision,omitempty"`
+	Path                     *PathTask                       `json:"path_workload,omitempty"`
+	RouteTransition          *RouteTransition                `json:"route_transition,omitempty"`
+	EngineMigration          *EngineMigration                `json:"engine_migration,omitempty"`
+	InstanceLifecycle        *InstanceLifecycleSelection     `json:"instance_lifecycle,omitempty"`
+	CertificateApplication   *CertificateApplication         `json:"certificate_application,omitempty"`
+	CertificateRecovery      *CertificateRecovery            `json:"certificate_recovery,omitempty"`
+	STLTuning                *STLTuning                      `json:"stl_tuning,omitempty"`
+	QuickPairing             *STLQuickPairingOperation       `json:"quick_pairing,omitempty"`
+	ConfigurationApplication *NativeConfigurationApplication `json:"configuration_application,omitempty"`
+	ConfigurationRecovery    *NativeConfigurationRecovery    `json:"configuration_recovery,omitempty"`
 }
 
 // Distinct wire actions prevent a direct-only Controller from stripping
@@ -367,6 +369,9 @@ func (c Command) IsPathWorkload() bool {
 func (c Command) Validate() error {
 	if c.Version != c.WireVersion() || !ValidID(c.ID) || !ValidID(c.Node) || !ValidID(c.Epoch) || c.Fence < 0 || c.Actor == "" || !ValidWriterGeneration(c.WriterGeneration) {
 		return errors.New("invalid operation envelope")
+	}
+	if err := c.validateNativeConfiguration(); err != nil {
+		return err
 	}
 	if c.QuickPairing != nil {
 		return c.validateQuickPairing(false)
@@ -386,7 +391,7 @@ func (c Command) Validate() error {
 		return errors.New("path workload requires its typed action")
 	}
 	switch c.Action {
-	case "ensure", "adopt", "inspect", "remove", "takeover", "release", "reconcile", "measure", "repair", "start", "stop", "restart", "detach", RoutePrepareAction, RouteSwitchAction, EngineMigrateAction, CertificateApplyAction, STLTuneAction:
+	case "ensure", "adopt", "inspect", "remove", "takeover", "release", "reconcile", "measure", "repair", "start", "stop", "restart", "detach", RoutePrepareAction, RouteSwitchAction, EngineMigrateAction, CertificateApplyAction, STLTuneAction, NativeConfigurationAction:
 	default:
 		return errors.New("unknown typed operation")
 	}
@@ -652,7 +657,7 @@ func (r Receipt) ValidateFor(c Command, source string) error {
 		if c.RouteTransition == nil || (c.RemovesResource() && r.Observed != "absent") || (!c.RemovesResource() && r.Observed != "present") {
 			return errors.New("verified transition requires exact local effect readback")
 		}
-	case "repair", EngineMigrateAction, CertificateApplyAction, STLTuneAction:
+	case "repair", EngineMigrateAction, CertificateApplyAction, STLTuneAction, NativeConfigurationAction:
 		if r.Observed != "present" {
 			return errors.New("verified native effect requires exact present observation")
 		}

@@ -17,7 +17,7 @@ func (c *operatorConsole) guidedInstance() error {
 	if c.role == "agent" {
 		return c.guidedLocalInstance()
 	}
-	mode, err := c.choice("Instance workflow", "گردش کار نمونه", []string{"inspect", "action"}, "inspect")
+	mode, err := c.choice("Instance workflow", "گردش کار نمونه", []string{"inspect", "action", "edit"}, "inspect")
 	if err != nil {
 		return err
 	}
@@ -98,11 +98,20 @@ func (c *operatorConsole) guidedInstance() error {
 	if job.Receipt.LocalAuthority {
 		return errors.New("selected instance is under local authority; use the local Agent workflow")
 	}
-	action, err := c.chooseInstanceAction(*job.Receipt, false)
-	if err != nil {
-		return err
+	var command protocol.Command
+	if mode == "edit" {
+		target, e := c.guidedConfigurationTarget(job)
+		if e != nil {
+			return e
+		}
+		command, err = protocol.ConfigurationActionFromInspection(job.Command, *job.Receipt, diagnostic.NewRequestID(), target)
+	} else {
+		action, e := c.chooseInstanceAction(*job.Receipt, false)
+		if e != nil {
+			return e
+		}
+		command, err = protocol.InstanceActionFromInspection(job.Command, *job.Receipt, diagnostic.NewRequestID(), action)
 	}
-	command, err := protocol.InstanceActionFromInspection(job.Command, *job.Receipt, diagnostic.NewRequestID(), action)
 	if err != nil {
 		return err
 	}

@@ -154,7 +154,7 @@ func (j *Journal) init(ctx context.Context) error {
 			}
 			continue
 		}
-		if c.CertificateRecovery != nil {
+		if c.SnapshotRecovery() != nil {
 			if e = validateCertificateRecoveryAttempt(ctx, tx, c); e != nil {
 				return e
 			}
@@ -415,7 +415,7 @@ func insertOperation(ctx context.Context, tx *sql.Tx, c protocol.Command, source
 	if e != nil {
 		return e
 	}
-	if c.Version == protocol.CommandSTLQuickPairingVersion {
+	if c.Version == protocol.CommandSTLQuickPairingVersion || c.Version == protocol.CommandNativeConfigurationVersion {
 		if e = requireSTLQuickPairingJournal(ctx, tx); e != nil {
 			return e
 		}
@@ -668,7 +668,7 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	if c.Action == protocol.STLTuneAction {
 		return j.executeSTLTuning(ctx, tx, c, source, s, a, authorize)
 	}
-	if c.Action == protocol.CertificateApplyAction {
+	if c.IsSnapshotApplication() {
 		return j.executeCertificateApplication(ctx, tx, c, source, s, a, authorize)
 	}
 	if c.Action == protocol.EngineMigrateAction {
@@ -988,10 +988,10 @@ func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command,
 	if old.Action == protocol.STLTuneAction {
 		return j.reconcileSTLTuning(ctx, tx, c, source, s, old, oldSource, a, authorize)
 	}
-	if old.Action == protocol.CertificateApplyAction {
+	if old.IsSnapshotApplication() {
 		return j.reconcileCertificateApplication(ctx, tx, c, source, s, old, oldSource, a, authorize)
 	}
-	if c.CertificateRecovery != nil {
+	if c.SnapshotRecovery() != nil {
 		return terminal(ctx, tx, c, source, s, "rejected", "pending effect is not a certificate application")
 	}
 	if old.Action == protocol.EngineMigrateAction {

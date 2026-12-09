@@ -36,10 +36,11 @@ type NativeCertificatePlan struct {
 	Selected           InstanceObservation
 	Activation         string
 	PreviousGeneration string
+	Configuration      bool `json:",omitempty"`
 }
 
 func (p NativeCertificatePlan) ValidateFor(from, to protocol.Resource, operation string) error {
-	if !exactCertificateIntent(from, to) || p.Source.ValidateFor(from) != nil || p.Target.ValidateFor(to) != nil ||
+	if p.Configuration || !exactCertificateIntent(from, to) || p.Source.ValidateFor(from) != nil || p.Target.ValidateFor(to) != nil ||
 		!protocol.ValidDigest(operation) || p.Snapshot.Operation != operation || p.Snapshot.Before.Ino == 0 || (p.PreviousGeneration != "" && !certificates.GenerationID(p.PreviousGeneration)) ||
 		!p.Selected.Owned || !protocol.ValidDigest(p.Selected.Identity) || !protocol.ValidDigest(p.Selected.Revision) ||
 		(p.Selected.State != protocol.InstanceActive && p.Selected.State != protocol.InstanceStopped && p.Selected.State != protocol.InstanceDrifted) ||
@@ -113,8 +114,14 @@ func clearMaterial(material map[string][]byte) {
 
 func certificateApplication(a certificateEndpoints, from, to protocol.Resource, p NativeCertificatePlan) (nativeCertificateApplication, error) {
 	var app nativeCertificateApplication
-	if err := p.ValidateFor(from, to, p.Snapshot.Operation); err != nil {
-		return app, err
+	var validation error
+	if p.Configuration {
+		validation = p.ValidateConfigurationFor(from, to, p.Snapshot.Operation)
+	} else {
+		validation = p.ValidateFor(from, to, p.Snapshot.Operation)
+	}
+	if validation != nil {
+		return app, validation
 	}
 	source, err := a.migrationEndpoint(from)
 	if err != nil {
@@ -131,9 +138,25 @@ func certificateApplication(a certificateEndpoints, from, to protocol.Resource, 
 	if err = p.Snapshot.validate(source.layout); err != nil {
 		return app, err
 	}
-	store, err := a.certificateStore(to)
-	if err != nil {
-		return app, err
+	var store string
+	var load func() (map[string][]byte, error)
+	if p.Configuration {
+		load = func() (map[string][]byte, error) {
+			prepared, raw, e := prepareNativeConfigurationReplacement(from, to, source.identity, target.identity, source.dir, 0, source.layout, p.Snapshot.Operation)
+			if e != nil || !reflect.DeepEqual(prepared, p.Snapshot) {
+				clear(raw)
+				return nil, errors.Join(ErrForeign, e)
+			}
+			return map[string][]byte{source.layout.Config: raw}, nil
+		}
+	} else {
+		store, err = a.certificateStore(to)
+		if err != nil {
+			return app, err
+		}
+		load = func() (map[string][]byte, error) {
+			return selectedCertificateMaterial(store, protocol.CertificateGeneration(to), 0)
+		}
 	}
 	return nativeCertificateApplication{
 		source: source, target: target, plan: p, store: store,
@@ -147,9 +170,7 @@ func certificateApplication(a certificateEndpoints, from, to protocol.Resource, 
 		},
 		startSource: func(ctx context.Context) error { return a.Repair(ctx, from) },
 		startTarget: func(ctx context.Context) error { return a.Repair(ctx, to) },
-		loadTarget: func() (map[string][]byte, error) {
-			return selectedCertificateMaterial(store, protocol.CertificateGeneration(to), 0)
-		},
+		loadTarget:  load,
 	}, nil
 }
 
@@ -259,7 +280,7 @@ func (a nativeCertificateApplication) apply(ctx context.Context, target, recover
 		return NoEffect(err)
 	}
 	if !recovery && (!target || current || o != a.plan.Selected) {
-		return NoEffect(errors.New("selected native certificate application state changed"))
+		return NoEffect(errors.New("selected native snapshot application state changed"))
 	}
 	if current == target && o.State == a.plan.Activation {
 		return nil
@@ -326,7 +347,7 @@ func (a nativeCertificateApplication) apply(ctx context.Context, target, recover
 		}
 	}
 	if current != target || o.State != a.plan.Activation {
-		return errors.New("selected certificate material or retained activation outcome unverified")
+		return errors.New("selected native snapshot or retained activation outcome unverified")
 	}
 	return nil
 }
@@ -445,7 +466,7 @@ func (a nativeCertificateApplication) finalize(ctx context.Context, target, reco
 		}
 	}
 	if o.State != a.plan.Activation && (target || o != a.plan.Selected) {
-		return empty, errors.New("selected certificate activation changed; explicit recovery required")
+		return empty, errors.New("selected native activation changed; explicit recovery required")
 	}
 	id := nativeInstanceIdentity{Resource: inactive.Resource, Spec: inactive.Spec, Binary: inactive.Binary, Unit: inactive.Unit}
 	proof, err := readNativeRemoval(id, slot, uid, layout)
@@ -462,7 +483,7 @@ func (a nativeCertificateApplication) finalize(ctx context.Context, target, reco
 	// If the source remains selected, its exact original material is
 	// still retained at the active instance; no archive dependency is
 	// needed to reject a missing-generation/no-effect attempt.
-	if target {
+	if target && !a.plan.Configuration {
 		// Preserve the original pair independently before removing its
 		// full snapshot. A partial retirement is recoverable using the
 		// already durable generation, including an expired old pair.
@@ -494,7 +515,12 @@ func (a nativeCertificateApplication) finalize(ctx context.Context, target, reco
 			}
 		}
 	} else if proof == nil && statErr == nil {
-		if err = checkReplacementMarker(slot, inactive, uid, layout); err != nil {
+		if target {
+			err = checkNativeFiles(slot, p.Before, uid, layout, true)
+		} else {
+			err = checkReplacementMarker(slot, inactive, uid, layout)
+		}
+		if err != nil {
 			return empty, err
 		}
 	}

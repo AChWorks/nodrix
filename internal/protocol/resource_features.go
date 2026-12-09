@@ -13,7 +13,7 @@ const ResourceFeatureSTLPairingWriterRecovery = "stl_pairing_writer_recovery_v1"
 // The codec features are independent of installed adapter readiness or
 // authorization. Advertise only understood shapes; echo the intersection.
 func ResourceFeatures() []string {
-	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle, ResourceFeatureBackhaulTransports, ResourceFeatureCertificateApplication, ResourceFeatureSTLPlain, ResourceFeatureSTLTuning, ResourceFeatureSTLProtected, ResourceFeatureSTLCarrier, ResourceFeatureSTLQuickPairing, ResourceFeatureSTLCarrierPairing, ResourceFeatureSTLCarrierCertificate, ResourceFeatureSTLPairingWriterRecovery}
+	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle, ResourceFeatureBackhaulTransports, ResourceFeatureCertificateApplication, ResourceFeatureSTLPlain, ResourceFeatureSTLTuning, ResourceFeatureSTLProtected, ResourceFeatureSTLCarrier, ResourceFeatureSTLQuickPairing, ResourceFeatureSTLCarrierPairing, ResourceFeatureSTLCarrierCertificate, ResourceFeatureSTLPairingWriterRecovery, ResourceFeatureNativeConfiguration}
 }
 
 func SharedResourceFeatures(peer []string) []string {
@@ -72,6 +72,9 @@ func STLResourceFeature(backend string) string {
 }
 
 func (c Command) RequiredResourceFeature() string {
+	if c.ConfigurationTarget() != nil || c.Action == NativeConfigurationAction {
+		return ResourceFeatureNativeConfiguration
+	}
 	if c.QuickPairing != nil {
 		if c.QuickPairing.Selection.Carrier != nil {
 			return ResourceFeatureSTLCarrierPairing
@@ -104,6 +107,9 @@ const CommandFRPRegistrationVersion = 2
 const CommandNativeBackhaulVersion = 4
 
 func (c Command) WireVersion() int {
+	if c.ConfigurationTarget() != nil || c.Action == NativeConfigurationAction {
+		return CommandNativeConfigurationVersion
+	}
 	if c.QuickPairing != nil {
 		return CommandSTLQuickPairingVersion
 	}
@@ -136,6 +142,14 @@ func (c Command) ResourceFeatureSupported(features []string) bool {
 	base := c.Resource.RequiredResourceFeature()
 	extended := c.Resource.FRP != nil && c.Resource.FRP.UsesRegistrationOptions()
 	versioned := c.Version > Version || c.WireVersion() > Version
+	if target := c.ConfigurationTarget(); target != nil {
+		if required := target.RequiredResourceFeature(); required != "" && !slices.Contains(features, required) {
+			return false
+		}
+		if target.FRP != nil && target.FRP.UsesRegistrationOptions() && !slices.Contains(features, ResourceFeatureFRPRegistration) {
+			return false
+		}
+	}
 	if c.QuickPairing != nil {
 		if c.QuickPairing.UsesHistoricalSource() && !slices.Contains(features, ResourceFeatureSTLPairingWriterRecovery) {
 			return false

@@ -32,11 +32,11 @@ func (s *Store) normalizeOperationPreview(c protocol.Command, actor string) (pro
 // submission. Ordinary unselected commands still obtain current authority
 // through their existing preparation path.
 func exactNativeSelection(c protocol.Command) bool {
-	return c.InstanceLifecycle != nil || c.CertificateApplication != nil || c.CertificateRecovery != nil || c.STLTuning != nil
+	return c.InstanceLifecycle != nil || c.IsSnapshotApplication() || c.SnapshotRecovery() != nil || c.STLTuning != nil
 }
 
 func needsCurrentManagedIntent(c protocol.Command) bool {
-	return c.IsInstanceLifecycleMutation() || c.Action == protocol.CertificateApplyAction || c.Action == protocol.STLTuneAction
+	return c.IsInstanceLifecycleMutation() || c.IsSnapshotApplication() || c.Action == protocol.STLTuneAction
 }
 
 func (s *Store) normalizeOperationPreviewMode(c protocol.Command, actor string, review bool) (protocol.Command, error) {

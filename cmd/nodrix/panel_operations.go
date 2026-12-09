@@ -21,6 +21,8 @@ import (
 )
 
 type panelOperations struct {
+	NativeEdit                                         *nativeEditDraft
+	TargetResourceJSON                                 string
 	Connections                                        []controller.ConnectionSummary
 	Connection                                         *controller.ConnectionDetail
 	ConnectionStatus                                   *controller.CreationOwnerStatus
@@ -136,6 +138,7 @@ func (p *panel) operationalRoutes() {
 		{"POST /operations/{id}/lifecycle-preview", p.operationalLifecyclePreview},
 		{"POST /operations/repair-preview", p.operationalRepairPreview},
 		{"POST /operations/{id}/tuning-preview", p.operationalTuningPreview},
+		{"POST /operations/{id}/configuration-preview", p.operationalConfigurationPreview},
 		{"GET /operations/{id}", p.operationalJob},
 	} {
 		p.mux.HandleFunc(route.pattern, p.withOwner(route.handler))
@@ -337,6 +340,7 @@ func (p *panel) operationalJob(w http.ResponseWriter, r *http.Request, s panelSe
 		return
 	}
 	v.Ops.Job = &j
+	fillConfigurationForm(v.Ops, j)
 	b, _ := json.MarshalIndent(j.Command.Resource, "", "  ")
 	v.Ops.ResourceJSON = string(b)
 	p.render(w, r, v, 200)
@@ -685,6 +689,11 @@ func setPrepared(o *panelOperations, c protocol.Command, raw, signature string) 
 	o.PreparedJSON = raw
 	o.Signature = signature
 	o.ResourceJSON = string(spec)
+	o.TargetResourceJSON = ""
+	if target := c.ConfigurationTarget(); target != nil {
+		raw, _ := json.MarshalIndent(target, "", "  ")
+		o.TargetResourceJSON = string(raw)
+	}
 }
 
 // A rejection of this request does not establish absence of an earlier

@@ -137,6 +137,19 @@ func (p accessPrincipal) command(op string, c protocol.Command, byAction bool) e
 			}
 		}
 	}
+	if target := c.ConfigurationTarget(); target != nil {
+		if err := p.resource(op, c.Node, action, *target); err != nil {
+			return err
+		}
+		if byAction && c.ConfigurationRecovery != nil {
+			if err := p.resource(op, c.Node, protocol.NativeConfigurationAction, c.Resource); err != nil {
+				return err
+			}
+			if err := p.resource(op, c.Node, protocol.NativeConfigurationAction, *target); err != nil {
+				return err
+			}
+		}
+	}
 	if byAction && c.CertificateRecovery != nil {
 		if err := p.resource(op, c.Node, protocol.CertificateApplyAction, c.Resource); err != nil {
 			return err
