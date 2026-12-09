@@ -168,6 +168,74 @@ func TestNativeSnapshotReplacementExactReplayAndRollback(t *testing.T) {
 	}
 }
 
+// Exercise the shared native exchange with configuration-only changes.
+// This is private filesystem qualification, not a new operator action:
+// rendering, service lifecycle and claim admission remain caller-owned.
+func TestNativeSnapshotConfigurationReplacement(t *testing.T) {
+	for _, engine := range []string{"frp", "backhaul"} {
+		t.Run(engine, func(t *testing.T) {
+			f := makeReplacementFixture(t, engine)
+			f.next = map[string][]byte{f.layout.Config: []byte("selected new private configuration")}
+			plan, err := prepareNativeSnapshotReplacement(f.before, f.after, f.dir, uint32(f.uid), f.layout, protocol.Digest([]byte("configuration edit")), f.next)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.plan = plan
+			if plan.After.Config != protocol.Digest(f.next[f.layout.Config]) || plan.Before.Marker.Config == plan.After.Config ||
+				!reflect.DeepEqual(plan.Before.Marker.Materials, plan.After.Materials) {
+				t.Fatal("configuration-only preparation changed other immutable material")
+			}
+			f.assertMaterial(t, false)
+			proof, err := json.Marshal(plan)
+			if err != nil || bytes.Contains(proof, f.next[f.layout.Config]) {
+				t.Fatal("private configuration copied into preparation", err)
+			}
+			// The prepared target must not be changed by subsequent input.
+			correct := f.next[f.layout.Config]
+			f.next[f.layout.Config] = []byte("different native configuration")
+			if err = f.exchange(true, syncDir); err == nil {
+				t.Fatal("changed configuration admitted")
+			}
+			f.assertMaterial(t, false)
+			f.next[f.layout.Config] = correct
+			for _, name := range []string{"owner.json", "../config", "unexpected", backhaulUsageName} {
+				if name == f.layout.Config {
+					continue
+				}
+				if _, err = prepareNativeSnapshotReplacement(f.before, f.after, f.dir, uint32(f.uid), f.layout,
+					protocol.Digest([]byte("foreign edit")), map[string][]byte{name: []byte("not selected")}); err == nil {
+					t.Fatal("unexpected snapshot member accepted", name)
+				}
+			}
+			// An interruption after exchange is resolved by the exact target
+			// proof, without needing the material source or re-rendering.
+			interrupted := errors.New("interrupted directory sync")
+			if err = f.exchange(true, func(string) error { return interrupted }); !errors.Is(err, interrupted) {
+				t.Fatal("missing interrupted exchange", err)
+			}
+			f.assertMaterial(t, true)
+			if err = f.plan.exchange(f.dir, f.uid, f.gid, f.gid, f.layout, nil, true, syncDir); err != nil {
+				t.Fatal("exact configuration recovery", err)
+			}
+			if engine == "backhaul" {
+				if err = os.WriteFile(filepath.Join(f.dir, backhaulUsageName), []byte("current usage"), 0660); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err = f.exchange(false, syncDir); err != nil {
+				t.Fatal("configuration rollback", err)
+			}
+			f.assertMaterial(t, false)
+			if engine == "backhaul" {
+				raw, err := os.ReadFile(filepath.Join(f.dir, backhaulUsageName))
+				if err != nil || string(raw) != "current usage" {
+					t.Fatal("configuration rollback lost current usage", err)
+				}
+			}
+		})
+	}
+}
+
 func TestNativeSnapshotReplacementRejectsForeignOrChangedInputs(t *testing.T) {
 	for _, change := range []string{"source material", "foreign target", "foreign mutable", "source incarnation", "removal", "new material"} {
 		t.Run(change, func(t *testing.T) {
