@@ -1,6 +1,6 @@
 # Stage B — real vertical slice: validation checkpoint
 
-The reviewed Stage B software baseline is integrated ([PR #3](https://github.com/AChWorks/nodrix/pull/3)); operational qualification remains incomplete and the product is not production-ready. [Issue #1](https://github.com/AChWorks/nodrix/issues/1) is the live work/authority record. No public UI or release. The initial qualified adapter scope is native IPv4 GRE/IPIP and Backhaul TCP (including tested UDP forwarding), not a product-wide capability ceiling.
+The original reviewed Stage B software baseline was integrated in [PR #3](https://github.com/AChWorks/nodrix/pull/3). The original qualification scope was native IPv4 GRE/IPIP and Backhaul TCP (including tested UDP forwarding), not a product-wide capability ceiling. This guide records reproducible component and historical evidence; it does not define R1 scope or a mandatory test campaign. [ROADMAP](../../docs/ROADMAP.md) and [R1 #69](https://github.com/AChWorks/nodrix/issues/69) own current release acceptance and execution. Reuse valid evidence and run only relevant checks for affected contracts and representative installed acceptance. [Program #1](https://github.com/AChWorks/nodrix/issues/1) is the program reference. Do not infer production readiness or release from any fixture.
 
 ## Reproduce
 
