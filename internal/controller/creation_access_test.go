@@ -365,14 +365,24 @@ func testDelegatedQuickPairing(t *testing.T, ctx context.Context, s *Store, call
 	const id = "lnk_9876543210abcdef9876543210abcdef"
 	const workflow = "scoped-quick-pairing"
 	const owner = "fixture-owner"
+	const senderNode = "scoped-quick-a"
+	const recipientNode = "scoped-quick-b"
+	for _, node := range []string{senderNode, recipientNode} {
+		secret := "synthetic-enrollment-" + node
+		cert := protocol.Digest([]byte(node))
+		must(s.Register(ctx, protocol.NodeRegistration{Node: node, CertificateSHA256: cert, JoinSHA256: protocol.Digest([]byte(secret)), ExpiresAt: time.Now().Add(time.Hour).UTC().Format(time.RFC3339)}))
+		_, err := s.Join(ctx, cert, protocol.Join{Version: protocol.Version, Node: node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, Secret: secret})
+		must(err)
+	}
+
 	selection := protocol.STLQuickPairing{
-		Handoff: protocol.HandoffSelection{ID: "scoped-quick-handoff", Sender: "node-a", Recipient: "node-b", Mode: "ipsec", LinkID: id},
+		Handoff: protocol.HandoffSelection{ID: "scoped-quick-handoff", Sender: senderNode, Recipient: recipientNode, Mode: "ipsec", LinkID: id},
 		IPsec:   &protocol.STLIPsecCreate{STLIPsecEndpoint: protocol.STLIPsecEndpoint{LinkID: id, Encapsulation: "nat-t", UnderlayLocal: "192.0.2.31", UnderlayPeer: "192.0.2.32", Local: "10.216.0.1/30", Peer: "10.216.0.2/30"}},
 	}
-	draft := PairCreationDraft{WorkflowID: workflow, Pair: CreationPair{NodeA: "node-a", NodeB: "node-b"}, QuickPairings: []protocol.STLQuickPairing{selection}}
+	draft := PairCreationDraft{WorkflowID: workflow, Pair: CreationPair{NodeA: senderNode, NodeB: recipientNode}, QuickPairings: []protocol.STLQuickPairing{selection}}
 	resource := selection.Handoff.Resource()
 	var grants []AccessGrant
-	for _, node := range []string{"node-a", "node-b"} {
+	for _, node := range []string{senderNode, recipientNode} {
 		for _, op := range []string{"creation_pair_preview", "creation_confirm", "creation_status"} {
 			action := "ensure"
 			if op == "creation_status" {
@@ -383,8 +393,8 @@ func testDelegatedQuickPairing(t *testing.T, ctx context.Context, s *Store, call
 	}
 	// A grant on an unrelated resource at the second participant does
 	// not authorize the selected pairing, even though both nodes occur.
-	incomplete := slices.DeleteFunc(append([]AccessGrant{}, grants...), func(g AccessGrant) bool { return g.Node == "node-b" && g.Operation == "creation_pair_preview" })
-	incomplete = append(incomplete, AccessGrant{"creation_pair_preview", "node-b", "address:one", "ensure"})
+	incomplete := slices.DeleteFunc(append([]AccessGrant{}, grants...), func(g AccessGrant) bool { return g.Node == recipientNode && g.Operation == "creation_pair_preview" })
+	incomplete = append(incomplete, AccessGrant{"creation_pair_preview", recipientNode, "address:one", "ensure"})
 	limited, limitedToken := newChange("quick-pair-limited", incomplete)
 	_, err := s.SaveAccessClient(ctx, limited, owner)
 	must(err)
@@ -419,7 +429,7 @@ func testDelegatedQuickPairing(t *testing.T, ctx context.Context, s *Store, call
 	if _, e := s.HandoffStatus(ctx, selection.Handoff.ID); !errors.Is(e, pgx.ErrNoRows) {
 		t.Fatal("preview persisted transfer", e)
 	}
-	withoutConfirm := slices.DeleteFunc(append([]AccessGrant{}, grants...), func(g AccessGrant) bool { return g.Node == "node-b" && g.Operation == "creation_confirm" })
+	withoutConfirm := slices.DeleteFunc(append([]AccessGrant{}, grants...), func(g AccessGrant) bool { return g.Node == recipientNode && g.Operation == "creation_confirm" })
 	edit(withoutConfirm)
 	call(token, "creation_confirm", review, 403)
 	noJob(create.ID)
@@ -431,13 +441,19 @@ func testDelegatedQuickPairing(t *testing.T, ctx context.Context, s *Store, call
 	// incomplete protected reservation under an older wire contract.
 	poll := func(node string, features []string) protocol.PollResult {
 		t.Helper()
-		out, e := s.Poll(ctx, node, protocol.PollRequest{Version: protocol.Version, Node: node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ConfiguredAdapters: []string{"stl"}, ResourceFeatures: features})
+		out, e := s.Poll(ctx, node, protocol.PollRequest{Version: protocol.Version, Node: node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ConfiguredAdapters: []string{"stl", "address"}, ResourceFeatures: features})
 		must(e)
 		return out
 	}
-	if len(poll(create.Node, nil).Commands) != 0 {
-		t.Fatal("legacy Agent received protected reservation")
+	ordinary := protocol.Command{ID: "scoped-quick-ordinary", Node: create.Node, Action: "ensure", Resource: protocol.Resource{Engine: "address", Instance: "scoped-quick-ordinary", Address: &protocol.LogicalAddress{IP: "192.0.2.210"}}}
+	must(s.Enqueue(ctx, ordinary, owner))
+	legacy := poll(create.Node, nil)
+	if len(legacy.Commands) != 1 || legacy.Commands[0].ID != ordinary.ID || legacy.Commands[0].Version != protocol.Version {
+		t.Fatal("legacy Agent did not receive exactly its ordinary operation")
 	}
+	legacyReceipt := protocol.NewReceipt(legacy.Commands[0], "verified", "synthetic ordinary result")
+	legacyReceipt.Observed = "present"
+	must(s.AcceptReceipt(ctx, create.Node, legacyReceipt))
 	actual := poll(create.Node, protocol.ResourceFeatures())
 	if len(actual.Commands) != 1 || actual.Commands[0].Fingerprint() != create.Fingerprint() {
 		t.Fatal("exact creator not dispatched")
@@ -480,7 +496,7 @@ func testDelegatedQuickPairing(t *testing.T, ctx context.Context, s *Store, call
 	if v.NextAdmission == nil || v.NextAdmission.State != "blocked" {
 		t.Fatal("scope loss not projected", v.NextAdmission)
 	}
-	withoutRead := slices.DeleteFunc(append([]AccessGrant{}, grants...), func(g AccessGrant) bool { return g.Node == "node-b" && g.Operation == "creation_status" })
+	withoutRead := slices.DeleteFunc(append([]AccessGrant{}, grants...), func(g AccessGrant) bool { return g.Node == recipientNode && g.Operation == "creation_status" })
 	edit(withoutRead)
 	call(token, "creation_status", accessID{workflow}, 403)
 	// Restoring the existing scope in the same authority lifetime
