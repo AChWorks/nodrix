@@ -32,7 +32,7 @@ func TestNativeHumanPanel(t *testing.T) {
 		t.Fatal("select private empty human panel fixture")
 	}
 	browserMode := os.Getenv("NODRIX_HUMAN_PANEL_BROWSER")
-	browser := browserMode == "1" || browserMode == "monitoring"
+	browser := browserMode == "1" || browserMode == "monitoring" || browserMode == "connections"
 	timeout := 2 * time.Minute
 	if browser {
 		timeout = 8 * time.Minute
@@ -471,6 +471,15 @@ func TestNativeHumanPanel(t *testing.T) {
 		}
 		testHumanConnectionWorkflows(t, ctx, store, login, setGrants)
 	}
+	if browserMode == "connections" {
+		var grants [][3]string
+		for _, node := range []string{"fixture-node-a", "fixture-node-b"} {
+			for _, operation := range []string{"connection_save", "connection_detail", "connections"} {
+				grants = append(grants, [3]string{operation, node, "*"})
+			}
+		}
+		createMonitorAccount("operator-connection-browser", grants)
+	}
 	if browser {
 		baselineJobs, err := store.ListJobs(ctx, controller.BrowseQuery{Limit: 25})
 		must(err)
@@ -493,6 +502,15 @@ func TestNativeHumanPanel(t *testing.T) {
 						t.Fatal("browser read changed native queue")
 					}
 					verifyHumanWorkflowUnchanged(t, ctx, store, len(baselineJobs.Items))
+					if browserMode == "connections" {
+						detail, err := store.ReadConnectionDetail(ctx, controller.ConnectionSelection{Kind: "group", ID: "browser-human-connection"})
+						must(err)
+						if detail.Group == nil || detail.Group.Revision != 2 || detail.Group.Name != "Browser association revised" || detail.Group.UpdatedBy != "human:operator-connection-browser" || len(detail.Group.Members) != 0 || detail.Group.Pair == nil || detail.Group.Pair.NodeA != "fixture-node-a" || detail.Group.Pair.NodeB != "fixture-node-b" {
+							t.Fatal("browser connection readback changed")
+						}
+						t.Log("HUMAN_BROWSER_CONNECTION_WORKFLOWS_PASS")
+						return
+					}
 					if browserMode == "monitoring" {
 						t.Log("HUMAN_BROWSER_MONITORING_READBACK_PASS")
 						return

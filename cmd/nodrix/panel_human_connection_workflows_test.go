@@ -183,6 +183,87 @@ func testHumanConnectionWorkflows(t *testing.T, ctx context.Context, store *cont
 	}
 	t.Log("HUMAN_CONNECTION_EXACT_CONFIRM_LOGOUT_CONTINUATION_PASS")
 
+	// A settled partial stage can be explicitly reviewed again, without
+	// repeating an already successful sibling or changing its fingerprint.
+	var good, bad protocol.Command
+	for i, c := range review.Plan.Stages[1].Commands {
+		inv, err := store.Inventory(ctx, c.Node)
+		must(err)
+		polled, err := store.Poll(ctx, c.Node, protocol.PollRequest{Version: protocol.Version, Node: c.Node, Epoch: epoch, WriterGeneration: inv.WriterGeneration, ConfiguredAdapters: []string{"stl", "backhaul"}, ResourceFeatures: protocol.ResourceFeatures()})
+		must(err)
+		if len(polled.Commands) != 1 || polled.Commands[0].ID != c.ID {
+			t.Fatal("unexpected synthetic transfer admission")
+		}
+		state := "verified"
+		if i == 0 {
+			good = c
+		} else {
+			bad, state = c, "rejected"
+		}
+		r := protocol.NewReceipt(polled.Commands[0], state, "synthetic transfer result")
+		if state == "verified" {
+			r.Observed = "present"
+		}
+		must(store.AcceptReceipt(ctx, c.Node, r))
+	}
+	if good.ID == "" || bad.ID == "" {
+		t.Fatal("expected two transfer members")
+	}
+	retained, err = store.ReadCreationPlan(ctx, review.Plan.WorkflowID)
+	must(err)
+	if retained.Progress.State != "partial" {
+		t.Fatal("expected settled partial stage", retained.Progress)
+	}
+	readGrants := append([]controller.AccessGrant{}, creationGrants...)
+	for _, node := range nodes {
+		for _, op := range []string{"connection_detail", "creation_status"} {
+			readGrants = append(readGrants, controller.AccessGrant{Operation: op, Node: node, Resource: "*"})
+		}
+	}
+	setGrants(creator, readGrants)
+	p = login(creator)
+	detail := p.get(base+"/workflow/"+review.Plan.WorkflowID+"?lang=en", 200)
+	requirePanelText(t, detail, `action="/human/connections/correction"`)
+	correction := url.Values{"workflow_id": {review.Plan.WorkflowID}, "plan_revision": {"1"}, "stage_revision": {"2"}, "retry": {bad.ID}}
+	other.post(base+"/correction", correction, 403)
+	raw, _ = p.post(base+"/correction?lang=en", correction, 200)
+	var retry controller.CreationOwnerReview
+	must(json.Unmarshal([]byte(opsValue(t, raw, "prepared")), &retry))
+	if len(retry.Plan.Stages) != 1 || len(retry.Plan.Stages[0].Commands) != 2 {
+		t.Fatal("unexpected retry plan")
+	}
+	var retryID string
+	for _, c := range retry.Plan.Stages[0].Commands {
+		if c.Node == good.Node {
+			if c.Fingerprint() != good.Fingerprint() {
+				t.Fatal("successful sibling changed")
+			}
+		} else {
+			if c.ID == bad.ID || c.Resource.Key() != bad.Resource.Key() {
+				t.Fatal("failed member identity not renewed")
+			}
+			retryID = c.ID
+			noJob(c.ID)
+		}
+	}
+	if retryID == "" {
+		t.Fatal("retry member missing")
+	}
+	p.post(base+"/confirm", humanConnectionConfirmValues(t, raw), 303)
+	retained, err = store.ReadCreationPlan(ctx, review.Plan.WorkflowID)
+	must(err)
+	if retained.Plan.Revision != 2 || retained.History.Revision != 3 {
+		t.Fatal("correction did not advance exact revision")
+	}
+	for id, state := range map[string]string{good.ID: "verified", bad.ID: "rejected", retryID: "queued"} {
+		j, err := store.Job(ctx, id)
+		must(err)
+		if j.State != state {
+			t.Fatal("unexpected retained job", id, j.State)
+		}
+	}
+	t.Log("HUMAN_CONNECTION_SELECTIVE_CORRECTION_PASS")
+
 	// Independent logical save without list/detail or native creation
 	// permission. Both pair participants are checked by the existing store.
 	const saveOnly = "operator-connection-save"
