@@ -296,3 +296,135 @@ func TestNativeCreationProductBackupRestore(t *testing.T) {
 		})
 	}
 }
+
+// Qualify product recovery of retained generated-result workflow
+// metadata using the existing disposable integration fixture. No Agent,
+// worker, native operation or listener is activated by this test.
+func TestNativeQuickPairingProductBackupRestore(t *testing.T) {
+	source := os.Getenv("NODRIX_TEST_PG_DSN")
+	full, compact := os.Getenv("NODRIX_TEST_QUICK_FULL_RESTORE_DSN"), os.Getenv("NODRIX_TEST_QUICK_COMPACT_RESTORE_DSN")
+	if full == "" && compact == "" {
+		t.Skip("requires dedicated private reviewed-workflow restore fixtures")
+	}
+	a, err := pgx.ParseConfig(source)
+	if err != nil || a.Database != "nodrix_stage_b_test_quick_pairing" || !filepath.IsAbs(a.Host) || a.Password != "" {
+		t.Fatal("select private reviewed-workflow source")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	original, err := Open(ctx, source, "epoch-a")
+	must(err)
+	defer original.Close()
+	var schemaVersion int
+	must(original.db.QueryRow(ctx, "SELECT schema_version FROM public.controller_identity WHERE singleton").Scan(&schemaVersion))
+	if schemaVersion != 17 {
+		t.Fatal("expected generated-result schema in unbound fixture", schemaVersion)
+	}
+	type snapshot struct {
+		plans      map[string]CreationPlanView
+		transfers  map[string]HandoffStatus
+		management map[string]recovery.ManagementEvidence
+	}
+	read := func(s *Store) snapshot {
+		t.Helper()
+		out := snapshot{plans: map[string]CreationPlanView{}, transfers: map[string]HandoffStatus{}, management: map[string]recovery.ManagementEvidence{}}
+		for _, id := range []string{"fixture-quick-wireguard", "fixture-quick-ipsec", "fixture-quick-correction"} {
+			v, e := s.ReadCreationPlan(ctx, id)
+			must(e)
+			if v.Progress.State != "complete" || v.Plan.Pair == nil {
+				t.Fatal("expected settled fixture history", id, v.Progress)
+			}
+			out.plans[id] = v
+			for _, stage := range v.History.Stages {
+				for _, child := range stage.Children {
+					j := child.Job
+					if j == nil || j.Command.QuickPairing == nil || j.Receipt == nil {
+						t.Fatal("fixture lost retained membership", id)
+					}
+					if j.Receipt.ValidateFor(j.Command, "remote") != nil {
+						t.Fatal("invalid retained receipt", j.Command.ID)
+					}
+					if j.State == "verified" {
+						actual, e := j.Receipt.VerifiedResource(j.Command)
+						must(e)
+						if actual.Validate() != nil {
+							t.Fatal("missing actual generated resource", j.Command.ID)
+						}
+					}
+					transfer := j.Command.QuickPairing.Selection.Handoff.ID
+					if _, ok := out.transfers[transfer]; !ok {
+						h, e := s.HandoffStatus(ctx, transfer)
+						must(e)
+						if h.State != "received" || h.Receipt == nil {
+							t.Fatal("expected retained completed transfer", transfer, h.State)
+						}
+						out.transfers[transfer] = h
+					}
+				}
+			}
+		}
+		tx, e := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		must(e)
+		defer tx.Rollback(ctx)
+		for _, node := range []string{"quick-pair-a", "quick-pair-b"} {
+			v, e := readControllerManagement(ctx, tx, node, "epoch-a")
+			must(e)
+			if len(v.Operations) == 0 || len(v.Resources) == 0 {
+				t.Fatal("missing saved management evidence", node)
+			}
+			out.management[node] = v
+		}
+		must(tx.Commit(ctx))
+		return out
+	}
+	before := read(original)
+	if len(before.transfers) != 4 || before.plans["fixture-quick-correction"].Plan.Revision != 3 {
+		t.Fatal("expected exact multi-revision correction fixture")
+	}
+	material := catalogFixtureMaterial(t, "epoch-a")
+	for _, tc := range []struct {
+		name, dsn string
+		scope     recovery.BackupHistoryScope
+	}{
+		{"full", full, recovery.FullDatabase},
+		{"compact", compact, recovery.WithoutTelemetryHistory},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, e := pgx.ParseConfig(tc.dsn)
+			must(e)
+			if b.Database != "nodrix_stage_b_test_quick_"+tc.name || b.Database == a.Database || b.Host != a.Host || b.Port != a.Port || b.User != a.User || b.Password != "" {
+				t.Fatal("select distinct private restore destination")
+			}
+			dir := t.TempDir()
+			archive := filepath.Join(dir, "recovery.zip")
+			manifest, e := original.CreateRecoveryBundle(ctx, archive, material, BackupOptions{HistoryScope: tc.scope})
+			must(e)
+			if manifest.Snapshot.SchemaVersion != schemaVersion || manifest.DatabaseScope != string(tc.scope) {
+				t.Fatal("backup lost schema or selected scope")
+			}
+			preview, e := PreviewRecoveryTarget(ctx, archive, b)
+			must(e)
+			result, e := RestoreRecoveryDatabase(ctx, archive, RestoreDatabaseInput{Expected: preview, Target: b, ScratchParent: dir})
+			must(e)
+			if result.State != RestoreIdentityVerified || result.RestoredEpoch != "epoch-a" || result.RestoredSchemaVersion != schemaVersion {
+				t.Fatal("native restore did not preserve identity", result.State, result.RestoredSchemaVersion)
+			}
+			restored, e := Open(ctx, tc.dsn, "epoch-a")
+			must(e)
+			defer restored.Close()
+			if got := read(restored); !reflect.DeepEqual(got, before) {
+				t.Fatal("archive changed reviewed history, exact receipts or management evidence")
+			}
+			if got := read(original); !reflect.DeepEqual(got, before) {
+				t.Fatal("backup altered source management evidence")
+			}
+			t.Log("QUICK_PAIRING_PRODUCT_BACKUP_RESTORE_PASS", tc.name)
+		})
+	}
+}
