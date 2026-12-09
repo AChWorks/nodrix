@@ -391,7 +391,7 @@ func (p *panel) fillConnectionCorrection(ctx context.Context, s panelSession, v 
 
 func connectionRejected(s *controller.CreationOwnerStatus) []controller.CreationStageChild {
 	var result []controller.CreationStageChild
-	if s == nil || len(s.History.Stages) == 0 {
+	if s == nil || len(s.History.Stages) == 0 || s.History.Revision == s.Plan.BaseStageRevision {
 		return result
 	}
 	for _, c := range s.History.Stages[len(s.History.Stages)-1].Children {
@@ -408,6 +408,10 @@ func connectionResourceJSON(r protocol.Resource) string {
 }
 func connectionCommandJSON(c protocol.Command) string {
 	if c.QuickPairing != nil {
+		if c.QuickPairing.UsesHistoricalSource() {
+			b, _ := json.MarshalIndent(c.QuickPairing, "", "  ")
+			return string(b)
+		}
 		b, _ := json.MarshalIndent(c.QuickPairing.Selection, "", "  ")
 		return string(b)
 	}

@@ -89,12 +89,7 @@ func humanConnectionCanCorrect(v *panelHumanView, status *controller.CreationOwn
 	case "ready", "partial", "rejected":
 		return true
 	case "historical":
-		if len(status.History.Stages) == 0 {
-			return false
-		}
-		last := status.History.Stages[len(status.History.Stages)-1]
-		return len(connectionRejected(status)) != 0 ||
-			(last.EffectState == "verified" && status.History.Revision < status.Plan.BaseStageRevision+int64(len(status.Plan.Stages)))
+		return len(status.CorrectionRemainingStages()) != 0
 	}
 	return false
 }

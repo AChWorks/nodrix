@@ -34,13 +34,37 @@ type HandoffIntent struct {
 	Epoch            string `json:"epoch"`
 	WriterGeneration string `json:"writer_generation,omitempty"`
 	Actor            string `json:"actor"`
+	// An explicitly reviewed successor delivery of the same retained
+	// generated original. The historical source and receipt are immutable.
+	RecoveryOriginalID        string `json:"recovery_original_id,omitempty"`
+	RecoverySourceOperation   string `json:"recovery_source_operation,omitempty"`
+	RecoverySourceFingerprint string `json:"recovery_source_fingerprint,omitempty"`
+	RecoverySourceWriter      string `json:"recovery_source_writer,omitempty"`
 }
 
 func (s HandoffIntent) Validate() error {
 	if s.HandoffSelection.Validate() != nil || !ValidID(s.Epoch) || !ValidWriterGeneration(s.WriterGeneration) || s.Actor == "" {
 		return errors.New("invalid protected handoff intent")
 	}
+	if s.RecoveryOriginalID != "" {
+		if !ValidID(s.RecoveryOriginalID) || s.RecoveryOriginalID == s.ID ||
+			!ValidID(s.RecoverySourceOperation) || !ValidDigest(s.RecoverySourceFingerprint) ||
+			!ValidWriterGeneration(s.RecoverySourceWriter) || !ValidDigest(s.WriterGeneration) ||
+			s.RecoverySourceWriter == s.WriterGeneration {
+			return errors.New("invalid successor handoff source binding")
+		}
+	} else if s.RecoverySourceOperation != "" || s.RecoverySourceFingerprint != "" || s.RecoverySourceWriter != "" {
+		return errors.New("unexpected successor handoff source")
+	}
 	return nil
+}
+
+func (s HandoffIntent) OriginalSelection() HandoffSelection {
+	out := s.HandoffSelection
+	if s.RecoveryOriginalID != "" {
+		out.ID = s.RecoveryOriginalID
+	}
+	return out
 }
 
 type HandoffBinding struct {
@@ -105,6 +129,7 @@ type HandoffPoll struct {
 	WriterGeneration string `json:"writer_generation,omitempty"`
 	PublicKey        []byte `json:"public_key"`
 	After            string `json:"after,omitempty"`
+	WriterRecovery   bool   `json:"writer_recovery,omitempty"`
 }
 
 func (p HandoffPoll) Validate() error {

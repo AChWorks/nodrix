@@ -16,10 +16,13 @@ const (
 // Resource is not. A recipient command binds the earlier verified
 // sender operation and the exact authenticated delivery receipt.
 type STLQuickPairingOperation struct {
-	Selection       STLQuickPairing `json:"selection"`
-	SourceOperation string          `json:"source_operation,omitempty"`
-	Sender          *Resource       `json:"sender,omitempty"`
-	Delivery        *HandoffReceipt `json:"delivery,omitempty"`
+	Selection                   STLQuickPairing `json:"selection"`
+	SourceOperation             string          `json:"source_operation,omitempty"`
+	Sender                      *Resource       `json:"sender,omitempty"`
+	Delivery                    *HandoffReceipt `json:"delivery,omitempty"`
+	HistoricalSourceFingerprint string          `json:"historical_source_fingerprint,omitempty"`
+	HistoricalSourceWriter      string          `json:"historical_source_writer,omitempty"`
+	RecoveryDelivery            *HandoffIntent  `json:"recovery_delivery,omitempty"`
 }
 
 func (p STLQuickPairing) Reservation(node string) (Resource, error) {
@@ -67,6 +70,12 @@ func (p STLQuickPairing) Equal(q STLQuickPairing) bool {
 	return err == nil && err2 == nil && string(a) == string(b)
 }
 
+// A successor review explicitly selects the immutable earlier creator.
+// This is not a change to the old command or its transfer receipt.
+func (p STLQuickPairingOperation) UsesHistoricalSource() bool {
+	return p.HistoricalSourceFingerprint != ""
+}
+
 func (p STLQuickPairingOperation) IsReference() bool {
 	return p.SourceOperation != "" && p.Sender == nil && p.Delivery == nil
 }
@@ -84,13 +93,26 @@ func (c Command) validateQuickPairing(review bool) error {
 		return errors.New("native pairing reservation differs from selected endpoint")
 	}
 	if c.Node == p.Selection.Handoff.Sender {
-		if p.SourceOperation != "" || p.Sender != nil || p.Delivery != nil {
+		if p.SourceOperation != "" || p.Sender != nil || p.Delivery != nil || p.UsesHistoricalSource() || p.HistoricalSourceWriter != "" || p.RecoveryDelivery != nil {
 			return errors.New("unexpected recipient delivery on creator operation")
 		}
 		return nil
 	}
 	if !ValidID(p.SourceOperation) || p.SourceOperation == c.ID {
 		return errors.New("select earlier native creator operation")
+	}
+	if p.UsesHistoricalSource() {
+		if !ValidDigest(p.HistoricalSourceFingerprint) || !ValidWriterGeneration(p.HistoricalSourceWriter) || !ValidDigest(c.WriterGeneration) || p.HistoricalSourceWriter == c.WriterGeneration {
+			return errors.New("invalid historical native creator selection")
+		}
+		if d := p.RecoveryDelivery; d != nil && (d.Validate() != nil || d.RecoveryOriginalID != p.Selection.Handoff.ID ||
+			d.OriginalSelection() != p.Selection.Handoff || d.Epoch != c.Epoch ||
+			d.RecoverySourceOperation != p.SourceOperation || d.RecoverySourceFingerprint != p.HistoricalSourceFingerprint ||
+			d.RecoverySourceWriter != p.HistoricalSourceWriter) {
+			return errors.New("recovery delivery does not bind historical native creator")
+		}
+	} else if p.HistoricalSourceWriter != "" || p.RecoveryDelivery != nil {
+		return errors.New("unexpected historical creator writer")
 	}
 	if review && c.Action == "ensure" && p.IsReference() {
 		return nil
@@ -99,8 +121,18 @@ func (c Command) validateQuickPairing(review bool) error {
 		return errors.New("recipient operation requires exact verified sender and original delivery")
 	}
 	i := p.Delivery.Binding.Intent
-	if i.HandoffSelection != p.Selection.Handoff ||
-		i.Epoch != c.Epoch || i.WriterGeneration != c.WriterGeneration {
+	if p.RecoveryDelivery != nil {
+		if i != *p.RecoveryDelivery {
+			return errors.New("delivery differs from reviewed successor transfer")
+		}
+		return nil
+	}
+	writer := c.WriterGeneration
+	if p.UsesHistoricalSource() {
+		writer = p.HistoricalSourceWriter
+	}
+	if i.HandoffSelection != p.Selection.Handoff || i.RecoveryOriginalID != "" ||
+		i.Epoch != c.Epoch || i.WriterGeneration != writer {
 		return errors.New("delivery does not bind selected native pairing")
 	}
 	return nil

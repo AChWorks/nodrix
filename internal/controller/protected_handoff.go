@@ -211,8 +211,9 @@ func (s *Store) PollHandoff(ctx context.Context, node string, p protocol.Handoff
  AND a.enrolled AND NOT a.revoked AND a.writer_generation=$1
  AND b.enrolled AND NOT b.revoked AND b.writer_generation=$1
  AND b.handoff_public_key IS NOT NULL AND b.handoff_key_writer=$1
+ AND ($5::boolean OR NOT (h.intent ? 'recovery_original_id'))
  AND ((h.sender=$3 AND h.published_at IS NULL) OR (h.recipient=$3 AND h.published_at IS NOT NULL AND h.recipient_key_sha256=$4))
- ORDER BY h.id LIMIT 1 FOR UPDATE OF h`, s.writerGeneration, p.After, node, protocol.Digest(p.PublicKey)).Scan(&id, &recipientKey)
+ ORDER BY h.id LIMIT 1 FOR UPDATE OF h`, s.writerGeneration, p.After, node, protocol.Digest(p.PublicKey), p.WriterRecovery).Scan(&id, &recipientKey)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, tx.Commit(ctx)
 	}

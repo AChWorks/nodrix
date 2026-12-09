@@ -174,8 +174,10 @@ func (r CreationPlanRecord) stageRecord(i int, selected []protocol.Command) (Cre
 	return record, commands, err
 }
 
-// Validate both revision histories. Each plan has at least its first
-// admitted stage (one transaction). A missing plan, stage, wrong plan
+// Validate both revision histories. A confirmed recovery review may
+// await its first stage's exact original delivery without admitting
+// any Jobs. All other plans commit with their first stage. A missing
+// plan, stage, wrong plan
 // revision or changed membership is not permission to re-create effects.
 type retainedCreationPlan struct {
 	CreationPlanRecord
@@ -204,8 +206,18 @@ func validateCreationPlanHistory(plans []retainedCreationPlan, history CreationW
 		if i+1 < len(plans) && end != plans[i+1].BaseStageRevision || i+1 == len(plans) && end != history.Revision {
 			return creationPlanIntegrity()
 		}
-		if plan.Revision != int64(i)+1 || plan.BaseStageRevision != base || end <= base || end > history.Revision || end-base > int64(len(plan.Stages)) {
+		if plan.Revision != int64(i)+1 || plan.BaseStageRevision != base || end < base || end > history.Revision || end-base > int64(len(plan.Stages)) ||
+			end == base && (base == 0 || !plan.Stages[0].hasRecoveryDelivery()) {
 			return creationPlanIntegrity()
+		}
+		if end == base {
+			prior := CreationWorkflowView{ID: history.ID, Revision: base, Stages: history.Stages[:base]}
+			if err := validateQuickPairingReferences(plan.CreationPlanRecord, prior); err != nil {
+				return creationPlanIntegrity()
+			}
+			if err := validateCreationCorrection(plan.CreationPlanRecord, prior); err != nil {
+				return creationPlanIntegrity()
+			}
 		}
 		for j := base; j < end; j++ {
 			prior := CreationWorkflowView{ID: history.ID, Revision: j, Stages: history.Stages[:j]}
@@ -356,7 +368,8 @@ func authorizeCreationStage(ctx context.Context, authorize CreationStageAuthoriz
 }
 
 // ConfirmCreationPlan records one authorized exact review and atomically
-// admits its first stage. Subsequent stages are not Jobs until the
+// admits its first stage, or prepares its selected successor delivery.
+// Subsequent stages are not Jobs until the
 // consumer observes the selected predecessors settled and authorizes the
 // next admission. Replaying a confirmation never queues a second effect.
 func (s *Store) ConfirmCreationPlan(ctx context.Context, p CreationPlanSubmission, actor string, authorize CreationStageAuthorizer) (CreationPlanRecord, error) {
@@ -443,7 +456,7 @@ func (s *Store) confirmCreationPlanWithAccess(ctx context.Context, plan Creation
 	if err != nil {
 		return empty, err
 	}
-	if waiting {
+	if waiting && !plan.Stages[0].hasRecoveryDelivery() {
 		return empty, errPairingWaiting
 	}
 	if scopedCreationOrigin(plan.Origin) {
@@ -451,10 +464,18 @@ func (s *Store) confirmCreationPlanWithAccess(ctx context.Context, plan Creation
 			return empty, err
 		}
 	}
-	if err = s.admitCreationStageTx(ctx, tx, record, commands); err != nil {
-		return empty, err
+	admittedThrough := history.Revision
+	if waiting {
+		if err = s.preparePairingRecoveryTransfers(ctx, tx, plan.Stages[0], history); err != nil {
+			return empty, err
+		}
+	} else {
+		if err = s.admitCreationStageTx(ctx, tx, record, commands); err != nil {
+			return empty, err
+		}
+		admittedThrough = record.Revision
 	}
-	if _, err = tx.Exec(ctx, "INSERT INTO creation_workflow_plans(workflow_id,revision,admitted_through,selection,selection_sha256) VALUES($1,$2,$3,$4,$5)", plan.WorkflowID, plan.Revision, record.Revision, raw, fp); err != nil {
+	if _, err = tx.Exec(ctx, "INSERT INTO creation_workflow_plans(workflow_id,revision,admitted_through,selection,selection_sha256) VALUES($1,$2,$3,$4,$5)", plan.WorkflowID, plan.Revision, admittedThrough, raw, fp); err != nil {
 		return empty, err
 	}
 	if scopedCreationOrigin(plan.Origin) {
@@ -479,6 +500,8 @@ func (s *Store) creationPlanProgress(plan CreationPlanRecord, history CreationWo
 		out.State = "history_missing"
 	case plan.Epoch != s.epoch || plan.WriterGeneration != s.writerGeneration:
 		out.State = "historical"
+	case history.Revision == plan.BaseStageRevision && plan.Stages[0].hasRecoveryDelivery():
+		out.State, out.NextStageID = "ready", plan.Stages[0].ID
 	default:
 		last := history.Stages[len(history.Stages)-1]
 		if last.EffectState != "verified" {
@@ -589,7 +612,7 @@ func (s *Store) advanceCreationPlan(ctx context.Context, id, actor string, revis
 	if err != nil {
 		return out, err
 	}
-	if waiting {
+	if waiting && !plan.Stages[i].hasRecoveryDelivery() {
 		out.State = "waiting_handoff"
 		return out, nil
 	}
@@ -599,6 +622,18 @@ func (s *Store) advanceCreationPlan(ctx context.Context, id, actor string, revis
 		}
 	} else if err = authorizeCreationStage(ctx, authorize, plan.Stages[i]); err != nil {
 		return out, err
+	}
+	if waiting {
+		if err = s.preparePairingRecoveryTransfers(ctx, tx, plan.Stages[i], history); err != nil {
+			return out, err
+		}
+		if scopedCreationOrigin(plan.Origin) {
+			if _, err = s.delegatedCreationPrincipal(ctx, tx, plan, false, nil); err != nil {
+				return out, err
+			}
+		}
+		out.State = "waiting_handoff"
+		return out, tx.Commit(ctx)
 	}
 	if err = s.admitCreationStageTx(ctx, tx, record, commands); err != nil {
 		return out, err

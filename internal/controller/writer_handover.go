@@ -195,7 +195,7 @@ func (s *Store) AdmitWriterHandover(ctx context.Context, h recovery.WriterHandov
 	if _, err := tx.Exec(ctx, "UPDATE public.nodes SET certificate=$2,writer_generation=$3 WHERE id=$1", node, selection.CertificateSHA256, s.writerGeneration); err != nil {
 		return out, diagnostic.Wrap("recovery.writer.handover.bind_node", err)
 	}
-	if _, err := tx.Exec(ctx, "INSERT INTO public.writer_handover_receipts(generation,node,journal_sha256,manifest_sha256,certificate,previous_generation) VALUES($1,$2,$3,$4,$5,$6)", s.writerGeneration, node, out.JournalSHA256, out.ManifestSHA256, selection.CertificateSHA256, h.PreviousGeneration); err != nil {
+	if _, err := tx.Exec(ctx, "INSERT INTO public.writer_handover_receipts(generation,node,journal_sha256,manifest_sha256,certificate,previous_generation,pairing_receipts) VALUES($1,$2,$3,$4,$5,$6,$7)", s.writerGeneration, node, out.JournalSHA256, out.ManifestSHA256, selection.CertificateSHA256, h.PreviousGeneration, selectedPairingReceipts(selectedAuthority, h.Operations)); err != nil {
 		return out, diagnostic.Wrap("recovery.writer.handover.record", err)
 	}
 	if err := countRetiredJobs(ctx, tx, node, s.writerGeneration, &out.RetiredUnresolvedJobs); err != nil {

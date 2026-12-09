@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -283,7 +284,11 @@ func (j *Journal) receivedHandoffOriginal(ctx context.Context, expected protocol
 	if expected.Validate() != nil || i.Recipient != j.node || i.Epoch != j.epoch || i.WriterGeneration != j.writerGeneration {
 		return nil, errors.New("received handoff does not match current recipient authority")
 	}
-	record, err := j.readHandoffReceipt(i.ID)
+	return j.readExpectedHandoffOriginal(expected)
+}
+
+func (j *Journal) readExpectedHandoffOriginal(expected protocol.HandoffReceipt) ([]byte, error) {
+	record, err := j.readHandoffReceipt(expected.Binding.Intent.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -427,14 +432,25 @@ func (j *Journal) sealHandoff(ctx context.Context, t protocol.HandoffTask) (prot
 	if t.Validate() != nil || t.Intent.Sender != j.node || t.Intent.Epoch != j.epoch || t.Intent.WriterGeneration != j.writerGeneration || t.Envelope != nil {
 		return out, errors.New("invalid sender task")
 	}
-	record, err := j.readHandoffSource(t.Intent.ID)
+	selection := t.Intent.OriginalSelection()
+	record, err := j.readHandoffSource(selection.ID)
 	if err != nil {
 		return out, err
 	}
-	if record.HandoffSelection != t.Intent.HandoffSelection || record.Epoch != t.Intent.Epoch || record.WriterGeneration != t.Intent.WriterGeneration {
+	writer := t.Intent.WriterGeneration
+	if t.Intent.RecoveryOriginalID != "" {
+		writer = t.Intent.RecoverySourceWriter
+	}
+	if record.HandoffSelection != selection || record.Epoch != t.Intent.Epoch || record.WriterGeneration != writer {
 		return out, errors.New("source selection does not match authorized transfer")
 	}
-	if err = j.verifiedGeneratedSource(ctx, record); err != nil {
+	if t.Intent.RecoveryOriginalID != "" {
+		unlock := j.lockResource(record.Resource(), false)
+		defer unlock()
+		if err = j.checkRecoveryHandoffSource(ctx, t.Intent, record); err != nil {
+			return out, err
+		}
+	} else if err = j.verifiedGeneratedSource(ctx, record); err != nil {
 		return out, err
 	}
 	data, err := j.readSourceOriginal(record)
@@ -627,7 +643,7 @@ func (j *Journal) registerHandoffLocal(m *http.ServeMux, policy Policy, timeout 
 // worker. File IO and HPKE never delay ordinary job/receipt admission.
 func (s *Syncer) syncHandoff(ctx context.Context, route int, after *string, key *ecdh.PrivateKey) error {
 	var err error
-	p := protocol.HandoffPoll{Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch, WriterGeneration: s.j.writerGeneration, PublicKey: key.PublicKey().Bytes(), After: *after}
+	p := protocol.HandoffPoll{Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch, WriterGeneration: s.j.writerGeneration, PublicKey: key.PublicKey().Bytes(), After: *after, WriterRecovery: slices.Contains(s.peerResourceFeatures, protocol.ResourceFeatureSTLPairingWriterRecovery)}
 	client := s.managementClientAt(route)
 	var out protocol.HandoffPollResult
 	if err = s.requestVia(ctx, client, "POST", "/v1/protected-handoffs/poll", p, &out, nil); err != nil {

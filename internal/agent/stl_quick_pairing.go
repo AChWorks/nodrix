@@ -66,7 +66,7 @@ func (j *Journal) executeQuickPairing(ctx context.Context, tx *sql.Tx, c protoco
 	if sender {
 		path, prepareErr = j.generatedHandoffDestination(ctx, selection.Handoff)
 	} else {
-		original, prepareErr = j.receivedHandoffOriginal(ctx, *c.QuickPairing.Delivery)
+		original, prepareErr = j.receivedQuickPairingOriginal(ctx, c)
 		if prepareErr == nil {
 			prepareErr = p.CheckNewQuickPairing(ctx, selection)
 		}
@@ -183,7 +183,7 @@ func (j *Journal) finishQuickPairing(ctx context.Context, tx *sql.Tx, c protocol
 func (j *Journal) recoverQuickPairing(ctx context.Context, c protocol.Command, source string, a quickPairingAdapter) (v protocol.Resource, absent bool, err error) {
 	p := c.QuickPairing
 	if c.Node == p.Selection.Handoff.Recipient {
-		original, err := j.receivedHandoffOriginal(ctx, *p.Delivery)
+		original, err := j.receivedQuickPairingOriginal(ctx, c)
 		if err != nil {
 			return v, false, err
 		}

@@ -29,12 +29,13 @@ AND CASE WHEN jsonb_typeof(p.selection->'stages')='array'
     THEN p.admitted_through::numeric < (p.selection->>'base_stage_revision')::numeric+jsonb_array_length(p.selection->'stages')
     ELSE false END
 AND NOT EXISTS (SELECT 1 FROM creation_workflow_plans newer WHERE newer.workflow_id=p.workflow_id AND newer.revision>p.revision)
-AND NOT EXISTS (
+AND (CASE WHEN jsonb_typeof(p.selection->'base_stage_revision')='number'
+    THEN p.admitted_through::numeric = (p.selection->>'base_stage_revision')::numeric ELSE false END OR NOT EXISTS (
  SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(st.selection->'operations')='array'
   THEN st.selection->'operations' ELSE '[]'::jsonb END) op
  LEFT JOIN jobs j ON j.id=op->>'id'
  WHERE j.state IS DISTINCT FROM 'verified'
-)
+))
 ORDER BY p.workflow_id LIMIT 64`, after, s.epoch, s.writerGeneration)
 	if err != nil {
 		return nil, diagnostic.Wrap("creation.runtime.discover", err)

@@ -26,9 +26,17 @@ func isPairingCreator(c protocol.Command) bool {
 }
 
 func pairingSourceMatches(c, source protocol.Command) bool {
-	return c.QuickPairing != nil && isPairingCreator(source) && source.ID == c.QuickPairing.SourceOperation &&
-		source.Epoch == c.Epoch && source.WriterGeneration == c.WriterGeneration &&
-		c.QuickPairing.Selection.Equal(source.QuickPairing.Selection)
+	p := c.QuickPairing
+	if p == nil || !isPairingCreator(source) || source.ID != p.SourceOperation ||
+		source.Epoch != c.Epoch || !p.Selection.Equal(source.QuickPairing.Selection) {
+		return false
+	}
+	if p.UsesHistoricalSource() {
+		return source.WriterGeneration != c.WriterGeneration &&
+			source.WriterGeneration == p.HistoricalSourceWriter &&
+			source.Fingerprint() == p.HistoricalSourceFingerprint
+	}
+	return source.WriterGeneration == c.WriterGeneration
 }
 
 func pairingSourceResult(c protocol.Command, source Job) (protocol.Resource, error) {
@@ -47,10 +55,12 @@ func pairingSourceResult(c protocol.Command, source Job) (protocol.Resource, err
 // stage, not to an arbitrary job ID or a same-stage unresolved output.
 func validateQuickPairingReferences(plan CreationPlanRecord, history CreationWorkflowView) error {
 	earlier := map[string]protocol.Command{}
+	verified := map[string]bool{}
 	for _, stage := range history.Stages {
 		for _, child := range stage.Children {
 			if child.Job != nil && child.Job.State == "verified" {
 				earlier[child.Reference.ID] = child.Job.Command
+				verified[child.Reference.ID] = true
 			}
 		}
 	}
@@ -58,7 +68,7 @@ func validateQuickPairingReferences(plan CreationPlanRecord, history CreationWor
 		for _, c := range stage.Commands {
 			if c.Action == "ensure" && c.QuickPairing != nil && c.Node == c.QuickPairing.Selection.Handoff.Recipient {
 				source, ok := earlier[c.QuickPairing.SourceOperation]
-				if !ok || !pairingSourceMatches(c, source) {
+				if !ok || !pairingSourceMatches(c, source) || c.QuickPairing.UsesHistoricalSource() && !verified[source.ID] {
 					return pairingConflict("reviewed_source")
 				}
 			}
@@ -102,20 +112,42 @@ func (s *Store) pairingMaterial(ctx context.Context, tx pgx.Tx, c protocol.Comma
 	if err != nil || !samePairingResource(actual, v) {
 		return v, nil, pairingConflict("source_changed")
 	}
-	rec, err := scanHandoff(tx.QueryRow(ctx, "SELECT "+handoffColumns+" FROM protected_handoffs WHERE id=$1", c.QuickPairing.Selection.Handoff.ID))
+	rec, err := readPairingOriginalHandoff(ctx, tx, c, source.Command)
 	if err != nil {
 		return v, nil, err
 	}
-	intent := rec.Intent
-	if intent.HandoffSelection != c.QuickPairing.Selection.Handoff || intent.Actor != source.Command.Actor ||
-		intent.Epoch != c.Epoch || intent.WriterGeneration != c.WriterGeneration {
-		return v, nil, pairingConflict("delivery_selection")
+	p := c.QuickPairing
+	if !p.UsesHistoricalSource() {
+		return v, rec.Receipt, nil
 	}
-	if rec.CanceledAt != nil {
-		return v, nil, pairingConflict("delivery_canceled")
+	if err = s.checkHistoricalPairingSource(ctx, tx, source); err != nil {
+		return v, nil, err
 	}
-	// A normal waiting transfer is not an error and does not create an
-	// extra job, expire the review or require another confirmation.
+	if p.RecoveryDelivery == nil {
+		if rec.Receipt == nil {
+			return v, nil, pairingConflict("historical_delivery_review")
+		}
+		return v, rec.Receipt, nil
+	}
+	d := *p.RecoveryDelivery
+	rec, err = readPairingRecoveryHandoff(ctx, tx, d)
+	if errors.Is(err, pgx.ErrNoRows) && d.WriterGeneration == s.writerGeneration {
+		// A fresh reviewed delivery is prepared only after authorization.
+		return v, nil, nil
+	}
+	if err != nil {
+		return v, nil, err
+	}
+	if d.WriterGeneration != s.writerGeneration {
+		if rec.Receipt == nil {
+			return v, nil, pairingConflict("historical_delivery_review")
+		}
+		for _, node := range []string{d.Sender, d.Recipient} {
+			if err = s.checkPairingWriterLineage(ctx, tx, node, d.WriterGeneration); err != nil {
+				return v, nil, err
+			}
+		}
+	}
 	return v, rec.Receipt, nil
 }
 
@@ -247,7 +279,7 @@ func (p CreationPlanRecord) expectedCreationStage(i int, prior CreationWorkflowV
 		if source := pairingHistoryJob(prior, ref.SourceOperation); source != nil {
 			v, err := pairingSourceResult(c, *source)
 			if err != nil || !samePairingResource(v, *resolved.QuickPairing.Sender) ||
-				resolved.QuickPairing.Delivery.Binding.Intent.Actor != source.Command.Actor {
+				(ref.RecoveryDelivery == nil && resolved.QuickPairing.Delivery.Binding.Intent.Actor != source.Command.Actor) {
 				return record, creationPlanIntegrity()
 			}
 		} else if !creationHistoryMissing(prior) {

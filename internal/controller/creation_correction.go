@@ -55,7 +55,13 @@ func correctionStart(v CreationPlanView) (int64, bool, error) {
 		return 0, false, creationConflict("correction_state")
 	}
 	admitted := v.History.Revision - v.Plan.BaseStageRevision
-	if admitted <= 0 || admitted > int64(len(v.Plan.Stages)) || v.History.Revision != int64(len(v.History.Stages)) {
+	if admitted < 0 || admitted > int64(len(v.Plan.Stages)) || v.History.Revision != int64(len(v.History.Stages)) {
+		return 0, false, creationPlanIntegrity()
+	}
+	if admitted == 0 {
+		if v.Plan.BaseStageRevision > 0 && v.Plan.Stages[0].hasRecoveryDelivery() {
+			return 0, true, nil
+		}
 		return 0, false, creationPlanIntegrity()
 	}
 	// A retired writer cannot drive its old review. A new review may
@@ -125,7 +131,7 @@ func compileCreationCorrection(v CreationPlanView, d CreationCorrectionDraft) (C
 			}
 		}
 	}
-	if first >= int64(len(v.Plan.Stages)) || ((!historical || !ready) && len(d.Operations)+len(d.Dependencies) == 0) {
+	if first >= int64(len(v.Plan.Stages)) || ((!historical || !ready) && admitted != 0 && len(d.Operations)+len(d.Dependencies) == 0) {
 		return out, correctionSelectionError()
 	}
 	// Deep copy so deriving a corrected review never changes retained
@@ -220,8 +226,16 @@ func compileCreationCorrection(v CreationPlanView, d CreationCorrectionDraft) (C
 				}
 				q := *c.QuickPairing
 				q.SourceOperation = source.ID
+				q.HistoricalSourceFingerprint, q.HistoricalSourceWriter, q.RecoveryDelivery = "", "", nil
 				c.QuickPairing = &q
 				out.Stages[i].Commands[j] = c
+			} else if historical {
+				if source, ok := verifiedCommands[c.QuickPairing.SourceOperation]; ok && isPairingCreator(source) {
+					q := *c.QuickPairing
+					q.HistoricalSourceFingerprint, q.HistoricalSourceWriter = source.Fingerprint(), source.WriterGeneration
+					c.QuickPairing = &q
+					out.Stages[i].Commands[j] = c
+				}
 			}
 		}
 		for j, dep := range out.Stages[i].Dependencies {

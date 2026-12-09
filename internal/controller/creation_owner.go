@@ -160,6 +160,12 @@ func (s *Store) previewHumanCreationFrom(ctx context.Context, tx pgx.Tx, p Creat
 			default:
 				return out, err
 			}
+			if c.QuickPairing != nil && c.QuickPairing.IsReference() && c.QuickPairing.UsesHistoricalSource() {
+				c, err = s.reviewHistoricalPairingDelivery(ctx, tx, c, history, p.WorkflowID, p.ExpectedPlanRevision+1)
+				if err != nil {
+					return out, err
+				}
+			}
 			v.Commands = append(v.Commands, c)
 		}
 		for _, dep := range stage.Dependencies {
@@ -173,6 +179,15 @@ func (s *Store) previewHumanCreationFrom(ctx context.Context, tx pgx.Tx, p Creat
 				}
 				dep.Epoch, dep.WriterGeneration, dep.Fence = c.Epoch, c.WriterGeneration, c.Fence
 			} else {
+				// Re-review may select the exact already verified native
+				// pairing endpoint after an admitted writer handover. Bind
+				// the new dependency selection, never its old Job/receipt.
+				if len(plans) > 0 && plans[len(plans)-1].WriterGeneration != s.writerGeneration {
+					dep, err = s.reviewHistoricalPairingDependency(ctx, tx, dep, history)
+					if err != nil {
+						return out, err
+					}
+				}
 				if err := s.validateStageDependency(dep); err != nil {
 					return out, err
 				}
