@@ -2722,8 +2722,9 @@ Owner controls. Historical association revisions remain read-only. These
 GET views do not admit or advance operations. The scoped ordinary connection
 forms below use the same pair preview, exact confirmation, correction preview
 and logical association save operations as the application adapter. Inventory
-and capability reads are independent advisory grants, not prerequisites to
-an otherwise authorized operation. Confirmation and save return the recorded
+and capability reads are independently scoped advisory operations; the typed
+admission operations do not require their grants. The resource chooser
+presents authorized retained observations separately from submitted selections. Confirmation and save return the recorded
 identity and revision even without detail/history read access. A signed
 session-bound review is reauthorized at confirmation; grant edits do not
 impose an extra admission restriction. Locale changes retain submitted
