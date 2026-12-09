@@ -2925,9 +2925,11 @@ incomplete delivery retains the review before admitting new native Jobs;
 status shows `waiting_handoff` and the ordinary scheduler continues after
 durable receipt and current-authority verification. The original stays
 node-local, and no successful creator is re-executed. Both participants
-must have completed the selected handover. Missing/conflicting current
-resource evidence, including an older Controller backup that predates the
-creator receipt, remains subject to explicit reconciliation. Do not
+must have completed the selected handover. A backup predating the creator receipt can recover the missing derived
+managed record from the exact selected current journal and already
+admitted workflow stage. It neither repeats native creation nor replaces
+an existing desired/returned record. Conflicting evidence or a backup
+predating workflow admission remains subject to explicit reconciliation. Do not
 replay an uncertain creator or substitute a new original.
 A settled historical partial/rejected stage can be corrected by explicitly
 selecting rejected children. Verified siblings stay in immutable history
