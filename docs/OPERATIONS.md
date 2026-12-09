@@ -4377,6 +4377,52 @@ use v7 and negotiated `stl_native_tuning_v1`; retained plain MTU-only
 configuration keeps its v6 shape. Controller schema 11/12 and Agent
 journal 18/19 distinguish unbound/bound retained tuning history.
 
+### Reviewed native Backhaul/FRP configuration edits
+
+For a managed Backhaul or FRP member, inspect the exact current instance
+lifecycle, then select Edit native configuration on the inspection detail
+or Edit in the existing interactive instance workflow. Review the
+retained and proposed settings before submitting the exact operation.
+The same typed resource forms retain native omission, zero, explicit
+false, credentials, role and current activation. Web and TUI cover
+configuration changes for the selected existing instance; role, material
+and file-layout transitions that require a different native workflow
+are not yet implemented by this editor. They are not a permanent
+provider policy or a change to the ordinary creation/native workflows.
+
+The owner-local structured CLI accepts `configuration-preview` with
+`inspection_id`, `operation_id` and the full typed public `target`
+resource, then the ordinary `submit` of the returned prepared command.
+The shared API/MCP preview and submission accept the versioned
+`configuration_apply` command: its source is the retained resource and
+`configuration_application` carries `target`, exact lifecycle
+`selection` and `activation`. This uses command v10 and negotiated
+`native_configuration_apply_v1` with the applicable underlying resource
+capabilities. An incompatible Agent defers the operation without
+reinterpreting it as Ensure. The feature uses the current R1
+versioned-history reader markers (Controller 17/18, Agent 22/23).
+No new grant model or execution path is introduced.
+
+Admission and preparation recheck current authority, fence, ownership,
+source revision, dependencies and prospective claims. The native
+snapshot transaction uses the existing protected material and verified
+configuration; it may interrupt the selected active instance, but a
+stopped instance stays stopped. The old and target claims remain reserved
+until the exact terminal outcome is reconciled. Ordinary reconcile is
+readback-only. An explicitly authorized resume or rollback of an
+uncertain application uses a `reconcile` command with
+`configuration_recovery` naming the original `operation_id`, `source`,
+`fingerprint`, `direction` (`resume` or `rollback`) and exact
+`target`. Recovery retains the existing local or remote authority and
+requires the original configuration-application effect permission.
+Do not construct a replacement instance or regenerate material to
+recover a lost result. After verified retirement of the inactive
+snapshot, a further change (including reversing the typed settings)
+is a fresh reviewed operation, not replay of the old recovery. Exact
+native configuration and activation receipts are not peer traffic
+measurements. Installed process and bilateral payload qualification are
+separate acceptance evidence.
+
 ### Protected native STL IPsec
 
 The structured public link backends are `ipsec-esp` and `ipsec-nat-t`.

@@ -29,7 +29,7 @@ func decodeCertificatePlan(raw []byte, c protocol.Command) (certificateOperation
 		p.Plan.Activation != activation ||
 		p.Plan.Selected != certificateSelected(c) ||
 		(p.Outcome != "" && p.Outcome != "target" && p.Outcome != "source") {
-		return p, errors.New("invalid retained native certificate application preparation")
+		return p, errors.New("invalid retained native snapshot application preparation")
 	}
 	return p, nil
 }
@@ -50,14 +50,14 @@ func readCertificatePlan(ctx context.Context, q migrationRowReader, op string, c
 func (j *Journal) certificatePreconditions(ctx context.Context, tx *sql.Tx, c protocol.Command, s resourceState, a engine.Adapter) (string, error) {
 	selection, activation := c.SnapshotSelection()
 	if !s.Managed || s.Pending.Valid || !sameSpec(s.Spec, c.Resource) || s.Lifecycle != activation {
-		return "certificate application requires exact managed intent and retained activation without unresolved effect", nil
+		return "native snapshot application requires exact managed intent and retained activation without unresolved effect", nil
 	}
 	revision, err := j.ownershipRevision(ctx, tx, c.Resource.Key(), s)
 	if err != nil {
 		return "", err
 	}
 	if revision == "" || revision != selection.Revision {
-		return "managed certificate consumer revision changed; inspect again", nil
+		return "managed native instance revision changed; inspect again", nil
 	}
 	if s.Lifecycle == protocol.InstanceActive {
 		check := c
@@ -84,7 +84,7 @@ func (j *Journal) executeCertificateApplication(ctx context.Context, tx *sql.Tx,
 	native, ok := a.(engine.NativeCertificateAdapter)
 	bindingAdapter, bound := a.(engine.NativeVersionAdapter)
 	if !ok || !bound {
-		return reject("configured native adapter lacks qualified certificate application")
+		return reject("configured native adapter lacks qualified snapshot application")
 	}
 	reason, err := j.certificatePreconditions(ctx, tx, c, s, a)
 	if err != nil {
@@ -125,11 +125,11 @@ func (j *Journal) executeCertificateApplication(ctx context.Context, tx *sql.Tx,
 		return empty, err
 	}
 	if current.Fence != s.Fence || current.Local != s.Local {
-		return terminal(ctx, tx, c, source, current, "rejected", "resource authority changed during certificate preparation")
+		return terminal(ctx, tx, c, source, current, "rejected", "resource authority changed during native snapshot preparation")
 	}
 	s = current
 	if authorize != nil && authorize(c) != nil {
-		return reject("local grant no longer permits certificate application")
+		return reject("local grant no longer permits native snapshot application")
 	}
 	reason, err = j.certificatePreconditions(ctx, tx, c, s, a)
 	if err != nil {
@@ -139,7 +139,7 @@ func (j *Journal) executeCertificateApplication(ctx context.Context, tx *sql.Tx,
 		return reject(reason)
 	}
 	if prepErr != nil {
-		return reject("native certificate preparation unavailable: " + prepErr.Error())
+		return reject("native snapshot preparation unavailable: " + prepErr.Error())
 	}
 	p := certificateOperationPlan{Plan: plan}
 	raw, err := json.Marshal(p)
@@ -147,7 +147,7 @@ func (j *Journal) executeCertificateApplication(ctx context.Context, tx *sql.Tx,
 		return empty, err
 	}
 	if _, err = decodeCertificatePlan(raw, c); err != nil || plan.Source != binding {
-		return reject("prepared certificate application differs from admitted native selection")
+		return reject("prepared snapshot application differs from admitted native selection")
 	}
 	// Preserve source and reserve all prospective target claims until
 	// exact completion or rollback. Pending target address dependencies
@@ -189,7 +189,7 @@ func (j *Journal) reconcileCertificateApplication(ctx context.Context, tx *sql.T
 	}
 	_, activation := old.SnapshotSelection()
 	if s.Pending.String != operationKey(oldSource, old.ID) || s.Fence != old.Fence || !s.Managed || !sameSpec(s.Spec, old.Resource) || s.Lifecycle != activation {
-		return reject("pending certificate application intent or authority changed")
+		return reject("pending native snapshot application intent or authority changed")
 	}
 	native, ok := a.(engine.NativeCertificateAdapter)
 	if !ok {
@@ -211,7 +211,7 @@ func (j *Journal) reconcileCertificateApplication(ctx context.Context, tx *sql.T
 	var effectErr error
 	if recovery := c.SnapshotRecovery(); recovery != nil {
 		if !matchesSnapshotRecovery(c, old, oldSource) {
-			return reject("selected pending certificate operation changed")
+			return reject("selected pending native snapshot operation changed")
 		}
 		want := "target"
 		if recovery.Direction == "rollback" {
@@ -221,7 +221,7 @@ func (j *Journal) reconcileCertificateApplication(ctx context.Context, tx *sql.T
 		// repeating cleanup. Finish its reconciliation, then select a
 		// new ordinary inverse certificate application if desired.
 		if p.Outcome != "" && p.Outcome != want {
-			return reject("pending certificate outcome already selected; reconcile retirement before selecting another generation")
+			return reject("pending native snapshot outcome already selected; reconcile retirement before selecting another configuration")
 		}
 		if authorize != nil {
 			grant := c
@@ -229,7 +229,7 @@ func (j *Journal) reconcileCertificateApplication(ctx context.Context, tx *sql.T
 			grant.CertificateApplication, grant.ConfigurationApplication = old.CertificateApplication, old.ConfigurationApplication
 			grant.CertificateRecovery, grant.ConfigurationRecovery = nil, nil
 			if authorize(grant) != nil {
-				return reject("local grant does not permit certificate recovery effect")
+				return reject("local grant does not permit native snapshot recovery effect")
 			}
 		}
 		if old.ConfigurationApplication != nil && p.Outcome == "" {
@@ -305,7 +305,7 @@ func (j *Journal) completeCertificateApplication(ctx context.Context, old protoc
 			return s, err
 		}
 		if s.Pending.String != op || s.Fence != before.Fence || s.Local != before.Local || !s.Managed || s.Lifecycle != before.Lifecycle || !sameSpec(s.Spec, old.Resource) {
-			return s, errors.New("certificate application pending journal identity changed")
+			return s, errors.New("native snapshot application pending journal identity changed")
 		}
 		return s, nil
 	}
@@ -340,7 +340,7 @@ func (j *Journal) completeCertificateApplication(ctx context.Context, old protoc
 			return empty, err
 		}
 	}
-	r := receipt(old, s, "uncertain", "native certificate application requires explicit reconciliation of selected snapshot and activation")
+	r := receipt(old, s, "uncertain", "native snapshot application requires explicit reconciliation of selected snapshot and activation")
 	if readErr != nil {
 		r.Detail += ": " + readErr.Error()
 	} else if effectErr != nil {
@@ -392,9 +392,9 @@ func (j *Journal) completeCertificateApplication(ctx context.Context, old protoc
 	if attempt == nil {
 		return r, tx.Commit()
 	}
-	result := receipt(*attempt, s, "rejected", "pending certificate application remains unresolved; claims retained")
+	result := receipt(*attempt, s, "rejected", "pending native snapshot application remains unresolved; claims retained")
 	if complete {
-		result = receipt(*attempt, s, "verified", "pending certificate application reconciled: "+r.State)
+		result = receipt(*attempt, s, "verified", "pending native snapshot application reconciled: "+r.State)
 		result.Observed = "present"
 	}
 	if attempt.SnapshotRecovery() != nil {
@@ -413,7 +413,7 @@ func (j *Journal) completeCertificateApplication(ctx context.Context, old protoc
 // original operation, not a second resource pending reference.
 func validateCertificateRecoveryAttempt(ctx context.Context, tx *sql.Tx, c protocol.Command) error {
 	if c.SnapshotRecovery() == nil || c.Validate() != nil {
-		return errors.New("invalid certificate recovery attempt")
+		return errors.New("invalid native snapshot recovery attempt")
 	}
 	var raw []byte
 	r := c.SnapshotRecovery()
@@ -423,7 +423,7 @@ func validateCertificateRecoveryAttempt(ctx context.Context, tx *sql.Tx, c proto
 	var old protocol.Command
 	if json.Unmarshal(raw, &old) != nil || !old.IsSnapshotApplication() || old.Validate() != nil || old.ValidateSource(r.Source) != nil || old.ID != r.OperationID || old.Fingerprint() != r.Fingerprint || !matchesSnapshotRecovery(c, old, r.Source) ||
 		old.Resource.Key() != c.Resource.Key() || !sameSpec(mustJSON(old.Resource), c.Resource) || old.Fence != c.Fence || old.Node != c.Node || old.Epoch != c.Epoch {
-		return errors.New("certificate recovery attempt lacks exact original operation")
+		return errors.New("native snapshot recovery attempt lacks exact original operation")
 	}
 	return nil
 }
