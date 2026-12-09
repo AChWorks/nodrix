@@ -298,6 +298,9 @@ func (p *panel) humanCatalogLanguage(w http.ResponseWriter, r *http.Request, s p
 		return
 	}
 	raw := r.PostForm.Get("view_state")
+	if p.humanConnectionLanguage(w, r, s, raw, r.PostForm.Get("view_signature")) {
+		return
+	}
 	var attempt humanCatalogAttempt
 	if s.ViewKey == "" || !hmac.Equal([]byte(viewSignature(s.ViewKey, "human-catalog:"+raw)), []byte(r.PostForm.Get("view_signature"))) ||
 		json.Unmarshal([]byte(raw), &attempt) != nil ||

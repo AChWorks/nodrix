@@ -15,9 +15,10 @@ import (
 )
 
 type panelConnectionChoice struct {
-	Selection controller.InspectSelection
-	Raw       string
-	Selected  bool
+	Selection  controller.InspectSelection
+	Raw        string
+	Selected   bool
+	Unobserved bool
 }
 type panelConnectionCapability struct {
 	Node, State string
@@ -30,6 +31,8 @@ type panelConnectionDraft struct {
 	Capabilities                  []panelConnectionCapability
 	Review                        *controller.CreationOwnerReview
 	Raw, Signature, Outcome       string
+	ReviewRevision                string
+	AdvisoryIncomplete            bool
 	Group                         *controller.ConnectionChange
 	Mappings, Proxies, PortRanges []map[string]string
 }
@@ -109,6 +112,9 @@ func (p *panel) operationalConnectionDetail(w http.ResponseWriter, r *http.Reque
 	p.render(w, r, v, 200)
 }
 func newPanelConnectionDraft(values url.Values) *panelConnectionDraft {
+	if values == nil {
+		values = url.Values{}
+	}
 	d := &panelConnectionDraft{Values: values}
 	if d.Values.Get("workflow_id") == "" {
 		d.Values.Set("workflow_id", "connection-"+diagnostic.NewRequestID())
@@ -153,19 +159,9 @@ func (p *panel) fillConnectionDraft(ctx context.Context, d *panelConnectionDraft
 		}
 		r, err := p.backup.store.ReadNodeDiscovery(ctx, node, controller.DefaultDiscoveryPolicy())
 		if err != nil {
-			d.Capabilities = append(d.Capabilities, panelConnectionCapability{Node: node, State: "unknown"})
+			d.Capabilities = append(d.Capabilities, connectionCapability(node, nil))
 		} else {
-			c := panelConnectionCapability{Node: node, State: r.Selection.State}
-			if r.Report != nil {
-				for _, a := range r.Report.Adapters {
-					for _, m := range a.Profiles {
-						c.Profiles = append(c.Profiles, a.Adapter+" / "+m.Mode+" / "+m.Role)
-					}
-				}
-				slices.Sort(c.Profiles)
-				c.Profiles = slices.Compact(c.Profiles)
-			}
-			d.Capabilities = append(d.Capabilities, c)
+			d.Capabilities = append(d.Capabilities, connectionCapability(node, &r))
 		}
 		if d.Values.Get("connectivity") != "existing" {
 			continue
@@ -292,15 +288,10 @@ func (p *panel) operationalConnectionCorrection(w http.ResponseWriter, r *http.R
 	}
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
-	rev, e := catalogRevision(r.PostForm.Get("plan_revision"))
-	stage, e2 := catalogRevision(r.PostForm.Get("stage_revision"))
-	if e != nil || e2 != nil {
-		p.fail(w, r, v, "connections.correction", connectionFormError("Reload the current workflow revision."))
+	draft, err := readConnectionCorrection(r.PostForm)
+	if err != nil {
+		p.fail(w, r, v, "connections.correction", err)
 		return
-	}
-	draft := controller.CreationCorrectionDraft{WorkflowID: r.PostForm.Get("workflow_id"), ExpectedPlanRevision: rev, ExpectedStageRevision: stage}
-	for _, id := range r.PostForm["retry"] {
-		draft.Operations = append(draft.Operations, controller.CreationOperationChange{OperationID: id})
 	}
 	review, err := p.backup.store.PreviewPanelCreationCorrection(ctx, draft, p.cfg.Owner)
 	if err != nil {
@@ -323,23 +314,7 @@ func (p *panel) operationalConnectionGroupSave(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
-	rev, err := catalogRevision(r.PostForm.Get("expected_revision"))
-	change := controller.ConnectionChange{ID: r.PostForm.Get("id"), CatalogEdit: controller.CatalogEdit{WriterGeneration: r.PostForm.Get("writer_generation"), ExpectedRevision: rev}, ConnectionDocument: controller.ConnectionDocument{Name: r.PostForm.Get("name"), Retired: r.PostForm.Get("retired") == "yes", Members: []controller.InspectSelection{}}}
-	if a, b := r.PostForm.Get("node_a"), r.PostForm.Get("node_b"); a != "" || b != "" {
-		change.Pair = &controller.CreationPair{NodeA: a, NodeB: b}
-	}
-	for _, raw := range r.PostForm["member"] {
-		if err != nil {
-			break
-		}
-		var sel *controller.InspectSelection
-		sel, err = parseServiceAttach(raw)
-		if err == nil && sel != nil {
-			change.Members = append(change.Members, *sel)
-		} else if err == nil {
-			err = connectionFormError("Invalid selected member.")
-		}
-	}
+	change, err := readConnectionGroup(r.PostForm)
 	v.Ops.ConnectionDraft = &panelConnectionDraft{Group: &change}
 	if r.PostForm.Get("confirm") != "yes" && err == nil {
 		err = connectionFormError("Confirm the selected metadata change.")
@@ -389,4 +364,57 @@ func connectionGRE(m string) bool {
 func connectionUDPPorts(m string) bool {
 	_, encap := (protocol.Link{Backend: m}).STLNativeMode()
 	return encap == "fou" || encap == "gue"
+}
+
+// Both presentation paths parse the same selected revisions and member inputs.
+func readConnectionCorrection(form url.Values) (controller.CreationCorrectionDraft, error) {
+	rev, e := catalogRevision(form.Get("plan_revision"))
+	stage, e2 := catalogRevision(form.Get("stage_revision"))
+	if e != nil || e2 != nil {
+		return controller.CreationCorrectionDraft{}, connectionFormError("Reload the current workflow revision.")
+	}
+	draft := controller.CreationCorrectionDraft{WorkflowID: form.Get("workflow_id"), ExpectedPlanRevision: rev, ExpectedStageRevision: stage}
+	for _, id := range form["retry"] {
+		draft.Operations = append(draft.Operations, controller.CreationOperationChange{OperationID: id})
+	}
+	return draft, nil
+}
+
+func readConnectionGroup(form url.Values) (controller.ConnectionChange, error) {
+	rev, err := catalogRevision(form.Get("expected_revision"))
+	change := controller.ConnectionChange{ID: form.Get("id"), CatalogEdit: controller.CatalogEdit{WriterGeneration: form.Get("writer_generation"), ExpectedRevision: rev}, ConnectionDocument: controller.ConnectionDocument{Name: form.Get("name"), Retired: form.Get("retired") == "yes", Members: []controller.InspectSelection{}}}
+	if a, b := form.Get("node_a"), form.Get("node_b"); a != "" || b != "" {
+		change.Pair = &controller.CreationPair{NodeA: a, NodeB: b}
+	}
+	for _, raw := range form["member"] {
+		if err != nil {
+			break
+		}
+		var sel *controller.InspectSelection
+		sel, err = parseServiceAttach(raw)
+		if err == nil && sel != nil {
+			change.Members = append(change.Members, *sel)
+		} else if err == nil {
+			err = connectionFormError("Invalid selected member.")
+		}
+	}
+	return change, err
+}
+
+func connectionCapability(node string, r *controller.NodeDiscovery) panelConnectionCapability {
+	c := panelConnectionCapability{Node: node, State: "unknown"}
+	if r == nil {
+		return c
+	}
+	c.State = r.Selection.State
+	if r.Report != nil {
+		for _, a := range r.Report.Adapters {
+			for _, m := range a.Profiles {
+				c.Profiles = append(c.Profiles, a.Adapter+" / "+m.Mode+" / "+m.Role)
+			}
+		}
+		slices.Sort(c.Profiles)
+		c.Profiles = slices.Compact(c.Profiles)
+	}
+	return c
 }

@@ -448,6 +448,29 @@ func TestNativeHumanPanel(t *testing.T) {
 		return login(id)
 	}
 	testHumanMonitoring(t, ctx, store, owner, createMonitorAccount)
+	if !browser {
+		setGrants := func(id string, grants []controller.AccessGrant) {
+			t.Helper()
+			prior, err := store.ReadHumanAccount(ctx, id)
+			rev, password := "", pass
+			if err == nil {
+				rev, password = prior.Revision, ""
+			}
+			f := form(id, "fixture-node-a", rev, password, true)
+			for _, key := range []string{"grant_operation", "grant_node", "grant_resource", "grant_action"} {
+				delete(f, key)
+			}
+			for _, g := range grants {
+				f["grant_operation"] = append(f["grant_operation"], g.Operation)
+				f["grant_node"] = append(f["grant_node"], g.Node)
+				f["grant_resource"] = append(f["grant_resource"], g.Resource)
+				f["grant_action"] = append(f["grant_action"], g.Action)
+			}
+			raw, _ := owner.post("/settings/users/preview", f, 200)
+			submit(owner, "/settings/users", opsValue(t, raw, "prepared"), 303)
+		}
+		testHumanConnectionWorkflows(t, ctx, store, login, setGrants)
+	}
 	if browser {
 		baselineJobs, err := store.ListJobs(ctx, controller.BrowseQuery{Limit: 25})
 		must(err)

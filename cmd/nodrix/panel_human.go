@@ -41,20 +41,21 @@ type panelHumanView struct {
 	Credential           string
 	// Navigation is a presentation hint. All effects/readbacks use
 	// the native shared authorization adapter, never these hints.
-	CanNodes, CanResources, CanJobs             bool
-	CanMonitoring                               bool
-	CanServices, CanServiceSave, CanConnections bool
-	Epoch, WriterGeneration                     string
-	Nodes                                       []protocol.NodeInventory
-	Resources                                   []controller.ResourceInventory
-	Jobs                                        []controller.OperationSummary
-	Node                                        *protocol.NodeInventory
-	Job                                         *controller.Job
-	Query                                       controller.BrowseQuery
-	Observed                                    bool
-	AsOf                                        time.Time
-	Metadata                                    *nodeMetadataDraft
-	MetadataNode                                string
+	CanNodes, CanResources, CanJobs                           bool
+	CanMonitoring                                             bool
+	CanServices, CanServiceSave, CanConnections               bool
+	CanConnectionNew, CanConnectionSave, CanConnectionCorrect bool
+	Epoch, WriterGeneration                                   string
+	Nodes                                                     []protocol.NodeInventory
+	Resources                                                 []controller.ResourceInventory
+	Jobs                                                      []controller.OperationSummary
+	Node                                                      *protocol.NodeInventory
+	Job                                                       *controller.Job
+	Query                                                     controller.BrowseQuery
+	Observed                                                  bool
+	AsOf                                                      time.Time
+	Metadata                                                  *nodeMetadataDraft
+	MetadataNode                                              string
 }
 
 func (p *panel) humanRoutes() {
@@ -74,6 +75,11 @@ func (p *panel) humanRoutes() {
 	p.mux.HandleFunc("POST /human/nodes/{node}/metadata", p.withHuman(p.humanMetadata))
 	p.mux.HandleFunc("GET /human/jobs/{id}", p.withHuman(p.humanDetail))
 	p.mux.HandleFunc("GET /human/connections", p.withHuman(p.humanConnections))
+	p.mux.HandleFunc("GET /human/connections/new", p.withHuman(p.humanConnectionNew))
+	p.mux.HandleFunc("POST /human/connections/preview", p.withHuman(p.humanConnectionPreview))
+	p.mux.HandleFunc("POST /human/connections/confirm", p.withHuman(p.humanConnectionConfirm))
+	p.mux.HandleFunc("POST /human/connections/correction", p.withHuman(p.humanConnectionCorrection))
+	p.mux.HandleFunc("POST /human/connections/group/save", p.withHuman(p.humanConnectionGroupSave))
 	p.mux.HandleFunc("GET /human/connections/{kind}/{id}", p.withHuman(p.humanConnectionDetail))
 	p.mux.HandleFunc("GET /human/services", p.withHuman(p.humanServices))
 	p.mux.HandleFunc("GET /human/services/edit", p.withHuman(p.humanServiceEdit))
@@ -140,6 +146,16 @@ func (p *panel) humanFailure(w http.ResponseWriter, r *http.Request, v panelPage
 }
 func humanNav(v *panelHumanView, a controller.HumanAccount) {
 	for _, g := range a.Grants {
+		// These are navigation hints only, including action-scoped grants.
+		if g.Operation == "creation_pair_preview" || g.Operation == "*" {
+			v.CanConnectionNew = true
+		}
+		if g.Operation == "creation_correction_preview" || g.Operation == "*" {
+			v.CanConnectionCorrect = true
+		}
+		if (g.Operation == "connection_save" || g.Operation == "*") && (g.Action == "" || g.Action == "*") {
+			v.CanConnectionSave, v.CanConnectionNew = true, true
+		}
 		if g.Action != "" && g.Action != "*" {
 			continue
 		}

@@ -57,7 +57,7 @@
 {{end}}{{end}}
 {{else}}
 <div class="page-head"><h1>{{t $.Lang $.Page}}</h1>{{if eq $.Page "human_resources"}}<p>{{t $.Lang "connectivity_desc"}}</p>{{else if eq $.Page "human_jobs"}}<p>{{t $.Lang "operations_desc"}}</p><p class="sub">{{t $.Lang "human_job_detail_scope"}}</p>{{end}}</div>
-{{if and (eq $.Page "human_resources") (or .CanConnections .CanServices .CanServiceSave)}}{{template "human_catalog_tabs" $}}{{end}}
+{{if and (eq $.Page "human_resources") (or .CanConnections .CanConnectionNew .CanServices .CanServiceSave)}}{{template "human_catalog_tabs" $}}{{end}}
 {{if or (eq $.Page "human_nodes") (eq $.Page "human_resources") (eq $.Page "human_jobs")}}
 <section class="card"><form method="get" class="inline-form">
 <label>{{t $.Lang "search"}}<input name="q" value="{{.Query.Search}}" dir="auto"></label>
