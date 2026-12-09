@@ -99,8 +99,8 @@ func (s *Store) prepareCreationPlanBound(p CreationPlanSubmission, actor, origin
 	}
 	stages, operations := map[string]bool{}, map[string]string{}
 	for i, stage := range p.Stages {
-		_, commands, err := s.prepareCreationStage(CreationStageSubmission{WorkflowID: p.WorkflowID,
-			ExpectedRevision: p.ExpectedStageRevision + int64(i), StageID: stage.ID, Commands: stage.Commands, Dependencies: stage.Dependencies}, actor)
+		_, commands, err := s.prepareCreationStageMode(CreationStageSubmission{WorkflowID: p.WorkflowID,
+			ExpectedRevision: p.ExpectedStageRevision + int64(i), StageID: stage.ID, Commands: stage.Commands, Dependencies: stage.Dependencies}, actor, true)
 		if err != nil {
 			return r, err
 		}
@@ -165,11 +165,11 @@ func creationPlanIntegrity() error {
 	return diagnostic.Known("creation.plan.history", "integrity", errors.New("retained reviewed plan and admitted stage history differ"))
 }
 
-func (r CreationPlanRecord) stageRecord(i int) (CreationStageRecord, []protocol.Command, error) {
+func (r CreationPlanRecord) stageRecord(i int, selected []protocol.Command) (CreationStageRecord, []protocol.Command, error) {
 	stage := r.Stages[i]
 	historical := Store{epoch: r.Epoch, writerGeneration: r.WriterGeneration}
 	record, commands, err := historical.prepareCreationStage(CreationStageSubmission{WorkflowID: r.WorkflowID,
-		ExpectedRevision: r.BaseStageRevision + int64(i), StageID: stage.ID, Commands: stage.Commands, Dependencies: stage.Dependencies}, r.Actor)
+		ExpectedRevision: r.BaseStageRevision + int64(i), StageID: stage.ID, Commands: selected, Dependencies: stage.Dependencies}, r.Actor)
 	record.PlanRevision = r.Revision
 	return record, commands, err
 }
@@ -208,7 +208,8 @@ func validateCreationPlanHistory(plans []retainedCreationPlan, history CreationW
 			return creationPlanIntegrity()
 		}
 		for j := base; j < end; j++ {
-			expected, _, err := plan.stageRecord(int(j - base))
+			prior := CreationWorkflowView{ID: history.ID, Revision: j, Stages: history.Stages[:j]}
+			expected, err := plan.expectedCreationStage(int(j-base), prior, history.Stages[j])
 			if err != nil {
 				return creationPlanIntegrity()
 			}
@@ -430,9 +431,20 @@ func (s *Store) confirmCreationPlanWithAccess(ctx context.Context, plan Creation
 	if err = validateCreationCorrection(plan, history); err != nil {
 		return empty, err
 	}
-	record, commands, err := plan.stageRecord(0)
+	if err = validateQuickPairingReferences(plan, history); err != nil {
+		return empty, err
+	}
+	if plan.hasQuickPairing() {
+		if err = s.requireSTLQuickPairingSchema(ctx, tx); err != nil {
+			return empty, err
+		}
+	}
+	record, commands, waiting, err := s.resolveCreationStage(ctx, tx, plan, 0, history)
 	if err != nil {
 		return empty, err
+	}
+	if waiting {
+		return empty, errPairingWaiting
 	}
 	if scopedCreationOrigin(plan.Origin) {
 		if err = s.checkDelegatedCreationAdmission(ctx, tx, plan, plan.Stages, commands, principal); err != nil {
@@ -454,6 +466,9 @@ func (s *Store) confirmCreationPlanWithAccess(ctx context.Context, plan Creation
 		return empty, diagnostic.Wrap("creation.plan.commit", err)
 	}
 	s.recordEnqueuedSchemas(commands)
+	if plan.hasQuickPairing() {
+		s.recordCommandSchema(protocol.Command{Version: protocol.CommandSTLQuickPairingVersion})
+	}
 	return plan, nil
 }
 
@@ -570,9 +585,13 @@ func (s *Store) advanceCreationPlan(ctx context.Context, id, actor string, revis
 		return out, nil
 	}
 	i := int(history.Revision - plan.BaseStageRevision)
-	record, commands, err := plan.stageRecord(i)
+	record, commands, waiting, err := s.resolveCreationStage(ctx, tx, plan, i, history)
 	if err != nil {
 		return out, err
+	}
+	if waiting {
+		out.State = "waiting_handoff"
+		return out, nil
 	}
 	if scopedCreationOrigin(plan.Origin) {
 		if err = s.checkDelegatedCreationAdmission(ctx, tx, plan, plan.Stages[i:i+1], commands, nil); err != nil {

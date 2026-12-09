@@ -175,14 +175,14 @@ func (s STL) ImportReviewedQuickLink(ctx context.Context, pair protocol.STLQuick
 
 func importReviewedQuickLink(ctx context.Context, s protectedHandoffImporter, pair protocol.STLQuickPairing, sender protocol.Resource, original []byte) (protocol.Resource, error) {
 	if !pair.MatchesSender(sender) {
-		return protocol.Resource{}, errors.New("reviewed pairing differs from verified sender output")
+		return protocol.Resource{}, NoEffect(errors.New("reviewed pairing differs from verified sender output"))
 	}
 	review, err := previewProtectedHandoff(ctx, s, pair.Handoff.Mode, pair.Handoff.LinkID, original)
 	if err != nil {
-		return protocol.Resource{}, err
+		return protocol.Resource{}, NoEffect(err)
 	}
 	if !review.MatchesQuickLinkRecipient(pair, sender) {
-		return protocol.Resource{}, errors.New("received original differs from reviewed pairing and sender output")
+		return protocol.Resource{}, NoEffect(errors.New("received original differs from reviewed pairing and sender output"))
 	}
 	result, err := importProtectedHandoff(ctx, s, review, original, STLCarrierLocalOptions{})
 	if err != nil {
@@ -218,4 +218,81 @@ func (s STL) CreateReviewedQuickLink(ctx context.Context, pair protocol.STLQuick
 		return protocol.Resource{}, errors.New("native creator result unconfirmed; preserve original and reconcile")
 	}
 	return v, nil
+}
+
+// CheckNewQuickPairing shares the provider's guarded new-link admission
+// semantics. Exact existing native resources remain independently
+// adoptable; a new paired ensure must not silently claim them.
+func (s STL) CheckNewQuickPairing(ctx context.Context, pair protocol.STLQuickPairing) error {
+	if err := pair.Validate(); err != nil {
+		return err
+	}
+	i, err := s.savedIntent(ctx, pair.Handoff.LinkID)
+	if err != nil {
+		return err
+	}
+	if i.State != "absent" || i.RetainedIdentity == nil || *i.RetainedIdentity || len(i.PendingOperations) != 0 {
+		return errors.New("selected Link has saved or retained native identity; use the existing exact recovery or adoption")
+	}
+	return nil
+}
+
+// Verify the original's native public preview against the actual sender.
+// Native Create establishes the original IPsec material; public address
+// equivalence alone is not evidence that an interrupted IPsec create
+// committed that original.
+func (s STL) VerifyReviewedQuickLinkOriginal(ctx context.Context, pair protocol.STLQuickPairing, sender protocol.Resource, original []byte) error {
+	r, err := s.PreviewProtectedHandoff(ctx, pair.Handoff.Mode, pair.Handoff.LinkID, original)
+	if err != nil {
+		return err
+	}
+	if !r.MatchesQuickLinkRecipient(pair, sender) {
+		return errors.New("original native pairing differs from verified sender")
+	}
+	return nil
+}
+
+// Recover a sender from the original material, not another Create.
+// WireGuard's public keys in the provider preview bind both endpoints.
+// IPsec requires retained creator readback because public endpoints
+// cannot establish original PSK equivalence after an ambiguous effect.
+func (s STL) RecoverReviewedQuickLinkSender(ctx context.Context, pair protocol.STLQuickPairing, original []byte, retained *protocol.Resource) (protocol.Resource, error) {
+	if retained != nil {
+		if !pair.MatchesCommittedSender(*retained) {
+			return protocol.Resource{}, errors.New("retained creator result differs from reviewed pairing")
+		}
+		if err := s.VerifyReviewedQuickLinkOriginal(ctx, pair, *retained, original); err != nil {
+			return protocol.Resource{}, err
+		}
+		o, err := s.Inspect(ctx, *retained)
+		if err != nil || !o.Exact || !o.Present || !o.Owned {
+			return protocol.Resource{}, errors.Join(errors.New("retained native creator result not verified"), err)
+		}
+		return *retained, nil
+	}
+	if pair.Validate() != nil || pair.WireGuard == nil {
+		return protocol.Resource{}, errors.New("native IPsec creator outcome lacks retained original-result evidence; preserve the original and inspect the provider recovery journal")
+	}
+	review, err := s.PreviewProtectedHandoff(ctx, pair.Handoff.Mode, pair.Handoff.LinkID, original)
+	if err != nil {
+		return protocol.Resource{}, err
+	}
+	expected := invertWireGuardPreview(review.wireguard.Resource)
+	if !pair.MatchesSender(expected) || !review.MatchesQuickLinkRecipient(pair, expected) {
+		return protocol.Resource{}, errors.New("original WireGuard pairing differs from selected creator")
+	}
+	actual, err := s.ReadWireGuardResource(ctx, pair.Handoff.LinkID)
+	if err == nil && pair.MatchesCommittedSender(actual) && review.MatchesQuickLinkRecipient(pair, actual) {
+		return actual, nil
+	}
+	// The provider owns exact original resume and its native admission.
+	// Never fall back to a new creator or another original.
+	actual, err = s.applyWireGuardHandoffReader(ctx, bytes.NewReader(original), review.wireguard, true)
+	if err != nil {
+		return protocol.Resource{}, err
+	}
+	if !pair.MatchesCommittedSender(actual) || !review.MatchesQuickLinkRecipient(pair, actual) {
+		return protocol.Resource{}, errors.New("native original resume result unconfirmed")
+	}
+	return actual, nil
 }

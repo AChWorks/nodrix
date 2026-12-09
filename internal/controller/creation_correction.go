@@ -97,6 +97,7 @@ func compileCreationCorrection(v CreationPlanView, d CreationCorrectionDraft) (C
 	historical := v.Progress.State == "historical"
 	rejected := map[string]bool{}
 	verified := map[string]bool{}
+	verifiedCommands := map[string]protocol.Command{}
 	admittedOperations := map[string]bool{}
 	for _, stage := range v.History.Stages {
 		for _, child := range stage.Children {
@@ -105,6 +106,7 @@ func compileCreationCorrection(v CreationPlanView, d CreationCorrectionDraft) (C
 			}
 			if child.Job != nil && child.Job.State == "verified" {
 				verified[child.Job.Command.ID] = true
+				verifiedCommands[child.Job.Command.ID] = child.Job.Command
 			}
 		}
 	}
@@ -171,6 +173,9 @@ func compileCreationCorrection(v CreationPlanView, d CreationCorrectionDraft) (C
 				continue
 			}
 			if !ok {
+				if actual, exists := verifiedCommands[c.ID]; exists && c.QuickPairing != nil && c.QuickPairing.IsReference() {
+					out.Stages[i].Commands[j] = actual
+				}
 				continue
 			}
 			if c.Action != "ensure" || i == 0 && first < admitted && !rejected[c.ID] {
@@ -178,7 +183,7 @@ func compileCreationCorrection(v CreationPlanView, d CreationCorrectionDraft) (C
 			}
 			oldID := c.ID
 			if change.Resource != nil {
-				if change.Resource.Key() != c.Resource.Key() || change.Resource.Validate() != nil {
+				if c.QuickPairing != nil || change.Resource.Key() != c.Resource.Key() || change.Resource.Validate() != nil {
 					return out, correctionSelectionError()
 				}
 				c.Resource = *change.Resource
@@ -205,6 +210,20 @@ func compileCreationCorrection(v CreationPlanView, d CreationCorrectionDraft) (C
 	// the caller explicitly selects their current retained record.
 	earlier := map[string]protocol.Command{}
 	for i := range out.Stages {
+		for j, c := range out.Stages[i].Commands {
+			if c.QuickPairing == nil || !c.QuickPairing.IsReference() {
+				continue
+			}
+			if source, ok := replacements[c.QuickPairing.SourceOperation]; ok {
+				if !isPairingCreator(source) || !source.QuickPairing.Selection.Equal(c.QuickPairing.Selection) {
+					return out, correctionSelectionError()
+				}
+				q := *c.QuickPairing
+				q.SourceOperation = source.ID
+				c.QuickPairing = &q
+				out.Stages[i].Commands[j] = c
+			}
+		}
 		for j, dep := range out.Stages[i].Dependencies {
 			matched := -1
 			for k, change := range d.Dependencies {

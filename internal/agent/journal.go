@@ -186,6 +186,12 @@ func (j *Journal) init(ctx context.Context) error {
 		if e != nil {
 			return e
 		}
+		if c.QuickPairing != nil && c.Action == "ensure" && op.source == "remote" &&
+			c.WriterGeneration == j.writerGeneration && c.Node == j.node && c.Epoch == j.epoch {
+			// Existing Controller redelivery can reconcile this exact
+			// original; never rerun the creator after interruption.
+			continue
+		}
 		r := receipt(c, state, "uncertain", "executor interrupted before terminal receipt; inspect/reconcile, do not replay")
 		if e = updateReceipt(ctx, tx, op.source, r); e != nil {
 			return e
@@ -409,7 +415,11 @@ func insertOperation(ctx context.Context, tx *sql.Tx, c protocol.Command, source
 	if e != nil {
 		return e
 	}
-	if c.Version == protocol.CommandSTLProtectedVersion {
+	if c.Version == protocol.CommandSTLQuickPairingVersion {
+		if e = requireSTLQuickPairingJournal(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.Version == protocol.CommandSTLProtectedVersion {
 		if e = requireSTLProtectedJournal(ctx, tx); e != nil {
 			return e
 		}
@@ -544,6 +554,9 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 			return empty, errors.New("operation ID reused with different fingerprint or authority")
 		}
 		if len(old) == 0 {
+			if c.QuickPairing != nil && c.Action == "ensure" && source == "remote" && adapterErr == nil {
+				return j.resumePendingQuickPairing(ctx, tx, c, source, a)
+			}
 			return empty, errors.New("operation pending; explicit reconcile required")
 		}
 		var r protocol.Receipt
@@ -587,6 +600,9 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		}
 	} else if source == "local" && !s.Local && c.Action != "takeover" && !c.ReadOnlyOperation() && c.Action != "reconcile" {
 		return reject("explicit local takeover required before mutation")
+	}
+	if c.QuickPairing != nil && c.Action == "ensure" {
+		return j.executeQuickPairing(ctx, tx, c, source, s, a, authorize)
 	}
 	if c.InstanceLifecycle != nil {
 		return j.executeInstanceLifecycle(ctx, tx, c, source, s, a, authorize)
@@ -920,26 +936,30 @@ func finishResource(ctx context.Context, tx *sql.Tx, c protocol.Command, verifie
 		if e != nil {
 			return e
 		}
-		raw, e := json.Marshal(v)
-		if e != nil {
-			return e
-		}
-		managed := !c.RemovesResource()
-		if _, e = tx.ExecContext(ctx, "UPDATE resources SET managed=?,spec=?,pending=NULL WHERE key=?", managed, raw, key); e != nil {
-			return e
-		}
-		if !managed {
-			if _, e = tx.ExecContext(ctx, "DELETE FROM native_engine_selections WHERE resource=?", key); e != nil {
-				return e
-			}
-			_, e = tx.ExecContext(ctx, "DELETE FROM claims WHERE resource=?", key)
-			return e
-		}
-		return nil
+		return finishVerifiedResource(ctx, tx, key, v, !c.RemovesResource())
 	}
 	_, e := tx.ExecContext(ctx, "UPDATE resources SET pending=NULL WHERE key=?", key)
 	return e
 }
+
+func finishVerifiedResource(ctx context.Context, tx *sql.Tx, key string, v protocol.Resource, managed bool) error {
+	raw, e := json.Marshal(v)
+	if e != nil {
+		return e
+	}
+	if _, e = tx.ExecContext(ctx, "UPDATE resources SET managed=?,spec=?,pending=NULL WHERE key=?", managed, raw, key); e != nil {
+		return e
+	}
+	if !managed {
+		if _, e = tx.ExecContext(ctx, "DELETE FROM native_engine_selections WHERE resource=?", key); e != nil {
+			return e
+		}
+		_, e = tx.ExecContext(ctx, "DELETE FROM claims WHERE resource=?", key)
+		return e
+	}
+	return nil
+}
+
 func observed(o engine.Observation) string {
 	if !o.Exact {
 		return ""
@@ -961,6 +981,9 @@ func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command,
 	}
 	if old.Resource.Key() != c.Resource.Key() || !sameSpec(mustJSON(old.Resource), c.Resource) {
 		return terminal(ctx, tx, c, source, s, "rejected", "reconcile must reference exact pending desired effect")
+	}
+	if old.QuickPairing != nil || c.QuickPairing != nil {
+		return j.reconcileQuickPairing(ctx, tx, c, source, s, old, oldSource, a, authorize)
 	}
 	if old.Action == protocol.STLTuneAction {
 		return j.reconcileSTLTuning(ctx, tx, c, source, s, old, oldSource, a, authorize)

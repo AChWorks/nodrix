@@ -65,11 +65,15 @@ func creationConflict(stage string) error {
 }
 
 func (s *Store) prepareCreationStage(p CreationStageSubmission, actor string) (CreationStageRecord, []protocol.Command, error) {
+	return s.prepareCreationStageMode(p, actor, false)
+}
+
+func (s *Store) prepareCreationStageMode(p CreationStageSubmission, actor string, review bool) (CreationStageRecord, []protocol.Command, error) {
 	var r CreationStageRecord
 	if !protocol.ValidID(p.WorkflowID) || !protocol.ValidID(p.StageID) || p.ExpectedRevision < 0 {
 		return r, nil, diagnostic.Known("creation.selection", "validation", errors.New("select workflow, stage and expected revision"))
 	}
-	commands, err := s.prepareStageCommands(p.Commands, actor)
+	commands, err := s.prepareStageCommandsMode(p.Commands, actor, review)
 	if err != nil {
 		return r, nil, err
 	}

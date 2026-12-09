@@ -115,6 +115,18 @@ func (p accessPrincipal) command(op string, c protocol.Command, byAction bool) e
 	if err := p.resource(op, c.Node, action, c.Resource); err != nil {
 		return err
 	}
+	if c.QuickPairing != nil && (!byAction || c.Action == "ensure") {
+		// Reviewed pairing selects both participants; no new grant
+		// type or independent approval. Reconciliation of a local
+		// admitted effect keeps its ordinary local scope.
+		other := c.QuickPairing.Selection.Handoff.Sender
+		if other == c.Node {
+			other = c.QuickPairing.Selection.Handoff.Recipient
+		}
+		if err := p.require(op, other, c.Resource.Key(), action); err != nil {
+			return err
+		}
+	}
 	// A native tuning request can explicitly affect other selected STL
 	// members. These are participants in the existing command authority,
 	// not an implied grant from the primary resource.

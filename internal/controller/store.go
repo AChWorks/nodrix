@@ -42,6 +42,7 @@ type Store struct {
 	stlPlainSchema               atomic.Bool
 	stlTuningSchema              atomic.Bool
 	stlProtectedSchema           atomic.Bool
+	stlQuickPairingSchema        atomic.Bool
 	humanAccessSchema            atomic.Bool
 }
 
@@ -92,7 +93,7 @@ func OpenWithWriterKey(ctx context.Context, dsn, epoch, key string) (*Store, err
 // SupportsControllerSchema is the runtime and writer preparation capability,
 // not an archive-format or native data-only restore restriction.
 func SupportsControllerSchema(version int) bool {
-	return version >= 1 && version <= 16
+	return version >= 1 && version <= 18
 }
 
 func (s *Store) Close() {
@@ -174,6 +175,7 @@ func (s *Store) migrate(ctx context.Context, key string) error {
 	s.stlTuningSchema.Store(version >= 11)
 	s.stlProtectedSchema.Store(version >= 13)
 	s.humanAccessSchema.Store(version >= 15)
+	s.stlQuickPairingSchema.Store(version >= 17)
 	return nil
 }
 func registrationIdentity(r protocol.NodeRegistration) (time.Time, error) {
@@ -351,7 +353,11 @@ func (s *Store) prepareEnqueue(c protocol.Command, actor string) (protocol.Comma
 }
 
 func (s *Store) requireCommandSchema(ctx context.Context, tx pgx.Tx, c protocol.Command) error {
-	if c.Version == protocol.CommandSTLProtectedVersion {
+	if c.Version == protocol.CommandSTLQuickPairingVersion {
+		if e := s.requireSTLQuickPairingSchema(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.Version == protocol.CommandSTLProtectedVersion {
 		if e := s.requireSTLProtectedSchema(ctx, tx); e != nil {
 			return e
 		}
@@ -419,6 +425,7 @@ func (s *Store) enqueueCommandsTx(ctx context.Context, tx pgx.Tx, commands []pro
 	items := make([]encoded, 0, len(commands))
 	nodes := make([]string, 0, len(commands))
 	seen := make(map[string]bool, len(commands))
+	hasPairing := false
 	for _, c := range commands {
 		raw, err := json.Marshal(c)
 		if err != nil {
@@ -428,6 +435,15 @@ func (s *Store) enqueueCommandsTx(ctx context.Context, tx pgx.Tx, commands []pro
 		if !seen[c.Node] {
 			seen[c.Node] = true
 			nodes = append(nodes, c.Node)
+		}
+		if c.QuickPairing != nil && c.Action == "ensure" {
+			hasPairing = true
+			for _, node := range []string{c.QuickPairing.Selection.Handoff.Sender, c.QuickPairing.Selection.Handoff.Recipient} {
+				if !seen[node] {
+					seen[node] = true
+					nodes = append(nodes, node)
+				}
+			}
 		}
 	}
 	for _, dep := range dependencies {
@@ -443,6 +459,11 @@ func (s *Store) enqueueCommandsTx(ctx context.Context, tx pgx.Tx, commands []pro
 	var err error
 	for _, item := range items {
 		if err = s.requireCommandSchema(ctx, tx, item.command); err != nil {
+			return err
+		}
+	}
+	if hasPairing {
+		if err = s.lockHandoffWriter(ctx, tx); err != nil {
 			return err
 		}
 	}
@@ -512,6 +533,9 @@ func (s *Store) enqueueCommandTx(ctx context.Context, tx pgx.Tx, c protocol.Comm
 			return e
 		}
 	}
+	if e = s.checkQuickPairingAdmission(ctx, tx, c); e != nil {
+		return e
+	}
 	// Unique operation ID handles concurrent replay; no duplicate job.
 	tag, e := tx.Exec(ctx, "INSERT INTO jobs(id,node,resource,command,fingerprint,state) VALUES($1,$2,$3,$4,$5,'queued') ON CONFLICT(id) DO NOTHING", c.ID, c.Node, c.Resource.Key(), raw, c.Fingerprint())
 	if e != nil {
@@ -573,7 +597,7 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 	}
 	rows, e := tx.Query(ctx, `SELECT command,cancel_requested FROM jobs WHERE id IN (
  SELECT DISTINCT ON(resource) j.id FROM jobs j WHERE node=$1 AND state IN ('queued','dispatched') AND command->>'action' NOT IN ('path_measure','path_service_measure') AND coalesce(command->>'writer_generation','')=$2 AND (resource NOT LIKE 'probe:%' OR $3) AND (command->>'action'<>'measure' OR resource LIKE 'probe:%' OR $4) AND (command->>'action'<>'repair' OR $5) AND (command->>'action' NOT IN ('route_prepare','route_switch') OR $6) AND (coalesce(command->'route_transition'->>'recovery_sha256','')='' OR $8)
- AND (($9 AND $11=ANY($12::text[]) AND $13=ANY($12::text[]) AND $15=ANY($12::text[]) AND $16=ANY($12::text[]) AND $18=ANY($12::text[]) AND $19=ANY($12::text[]) AND $20=ANY($12::text[]) AND $21=ANY($12::text[]) AND $22=ANY($12::text[]) AND $23=ANY($12::text[]) AND $24=ANY($12::text[])) OR NOT EXISTS (SELECT 1 FROM jobs earlier WHERE earlier.node=j.node AND earlier.resource=j.resource AND earlier.seq<j.seq
+ AND (($9 AND $11=ANY($12::text[]) AND $13=ANY($12::text[]) AND $15=ANY($12::text[]) AND $16=ANY($12::text[]) AND $18=ANY($12::text[]) AND $19=ANY($12::text[]) AND $20=ANY($12::text[]) AND $21=ANY($12::text[]) AND $22=ANY($12::text[]) AND $23=ANY($12::text[]) AND $24=ANY($12::text[]) AND $25=ANY($12::text[])) OR NOT EXISTS (SELECT 1 FROM jobs earlier WHERE earlier.node=j.node AND earlier.resource=j.resource AND earlier.seq<j.seq
    AND earlier.state IN ('queued','dispatched') AND coalesce(earlier.command->>'writer_generation','')=$2
    AND ((NOT $9 AND (earlier.command#>'{resource,route,attachment}' IS NOT NULL OR earlier.command#>'{route_transition,guard,route,attachment}' IS NOT NULL))
      OR (earlier.command#>>'{resource,link,backend}'=$10 AND NOT ($11=ANY($12::text[])))
@@ -582,6 +606,7 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
      OR (earlier.command->>'version'=$17 AND NOT ($16=ANY($12::text[])))
  OR (earlier.command->>'version'='3' AND NOT ($18=ANY($12::text[])))
  OR (earlier.command->>'version'='4' AND (NOT ($19=ANY($12::text[])) OR (earlier.command#>'{instance_lifecycle}' IS NOT NULL AND NOT ($18=ANY($12::text[])))))
+ OR (earlier.command->>'version'='9' AND (NOT ($25=ANY($12::text[])) OR (earlier.command#>>'{resource,link,backend}'=$14 AND NOT ($15=ANY($12::text[]))) OR (earlier.command#>>'{resource,link,backend}' IN ('ipsec-esp','ipsec-nat-t') AND NOT ($23=ANY($12::text[])))))
  OR (earlier.command->>'version'='8' AND (NOT ($23=ANY($12::text[])) OR (earlier.command#>'{resource,link,carrier}' IS NOT NULL AND NOT ($24=ANY($12::text[]))) OR (earlier.command#>'{stl_tuning}' IS NOT NULL AND NOT ($22=ANY($12::text[]))) OR (earlier.command#>'{instance_lifecycle}' IS NOT NULL AND NOT ($18=ANY($12::text[])))))
  OR (earlier.command->>'version'='7' AND (NOT ($22=ANY($12::text[])) OR NOT ($21=ANY($12::text[])) OR (earlier.command#>'{instance_lifecycle}' IS NOT NULL AND NOT ($18=ANY($12::text[])))))
  OR (earlier.command->>'version'='6' AND (NOT ($21=ANY($12::text[])) OR (earlier.command#>'{instance_lifecycle}' IS NOT NULL AND NOT ($18=ANY($12::text[])))))
@@ -592,7 +617,7 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
         OR coalesce(earlier.command#>>'{resource,frp,client,client_id}','')<>''
         OR coalesce(earlier.command#>>'{resource,frp,client,user}','')<>'')))))))
  ORDER BY resource,seq
- ) AND (NOT cancel_requested OR command->>'action'<>'route_switch' OR $7) ORDER BY seq`, node, s.writerGeneration, report.ProbeControl, report.LinkDiagnosis, report.NativeRepair, report.RouteTransition, report.RouteCancellation, report.RouteRecovery, report.TypedRouteAttachment, protocol.STLModeGREFou, protocol.ResourceFeatureGREFou, append([]string{}, report.ResourceFeatures...), protocol.ResourceFeatureFRP, protocol.STLModeWireGuard, protocol.ResourceFeatureSTLWireGuard, protocol.ResourceFeatureFRPRegistration, "2", protocol.ResourceFeatureInstanceLifecycle, protocol.ResourceFeatureBackhaulTransports, protocol.ResourceFeatureCertificateApplication, protocol.ResourceFeatureSTLPlain, protocol.ResourceFeatureSTLTuning, protocol.ResourceFeatureSTLProtected, protocol.ResourceFeatureSTLCarrier)
+ ) AND (NOT cancel_requested OR command->>'action'<>'route_switch' OR $7) ORDER BY seq`, node, s.writerGeneration, report.ProbeControl, report.LinkDiagnosis, report.NativeRepair, report.RouteTransition, report.RouteCancellation, report.RouteRecovery, report.TypedRouteAttachment, protocol.STLModeGREFou, protocol.ResourceFeatureGREFou, append([]string{}, report.ResourceFeatures...), protocol.ResourceFeatureFRP, protocol.STLModeWireGuard, protocol.ResourceFeatureSTLWireGuard, protocol.ResourceFeatureFRPRegistration, "2", protocol.ResourceFeatureInstanceLifecycle, protocol.ResourceFeatureBackhaulTransports, protocol.ResourceFeatureCertificateApplication, protocol.ResourceFeatureSTLPlain, protocol.ResourceFeatureSTLTuning, protocol.ResourceFeatureSTLProtected, protocol.ResourceFeatureSTLCarrier, protocol.ResourceFeatureSTLQuickPairing)
 	if e != nil {
 		return result, diagnostic.Wrap("poll.read_commands", e)
 	}
@@ -763,7 +788,7 @@ func (s *Store) AcceptReceipt(ctx context.Context, node string, r protocol.Recei
 		return diagnostic.Wrap("receipt.update_authority", e)
 	}
 	if c.WriterGeneration == s.writerGeneration && r.State == "verified" && r.CurrentFence == c.Fence && !r.LocalAuthority && c.UpdatesDesiredResource() {
-		v, e := c.VerifiedResource()
+		v, e := r.VerifiedResource(c)
 		if e != nil {
 			return diagnostic.Wrap("receipt.verified_resource", e)
 		}
@@ -924,7 +949,16 @@ func (s *Store) String() string { return fmt.Sprintf("controller %s", s.epoch) }
 
 // Only a committed admission changes the cached durable reader capability.
 func (s *Store) recordCommandSchema(c protocol.Command) {
-	if c.Version == protocol.CommandSTLProtectedVersion {
+	if c.Version == protocol.CommandSTLQuickPairingVersion {
+		s.stlQuickPairingSchema.Store(true)
+		s.humanAccessSchema.Store(true)
+		s.stlProtectedSchema.Store(true)
+		s.stlTuningSchema.Store(true)
+		s.stlPlainSchema.Store(true)
+		s.certificateApplicationSchema.Store(true)
+		s.nativeBackhaulSchema.Store(true)
+		s.instanceLifecycleSchema.Store(true)
+	} else if c.Version == protocol.CommandSTLProtectedVersion {
 		s.stlProtectedSchema.Store(true)
 		s.stlTuningSchema.Store(true)
 		s.stlPlainSchema.Store(true)

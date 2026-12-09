@@ -109,7 +109,7 @@ func ProjectManagementOperation(key OperationIdentity, node, epoch, state string
 	if err := json.Unmarshal(receipt, &r); err != nil {
 		return ManagementOperation{}, diagnostic.Wrap("recovery.management.receipt_decode", err)
 	}
-	if !r.Match(c) || r.State != state || r.Validate() != nil || c.InstanceLifecycle != nil && r.ValidateFor(c, key.Source) != nil {
+	if !r.Match(c) || r.State != state || r.Validate() != nil || (c.InstanceLifecycle != nil || c.QuickPairing != nil) && r.ValidateFor(c, key.Source) != nil {
 		return ManagementOperation{}, invalidManagement("receipt_identity", "saved receipt and operation evidence differ")
 	}
 	b, err := json.Marshal(r)

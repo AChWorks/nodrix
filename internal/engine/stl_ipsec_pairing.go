@@ -123,29 +123,29 @@ func (s STL) verifyIPsecPair(ctx context.Context, e IPsecEndpoint, mtu *protocol
 // existing/pending incompatible identities and never overwrites a PSK.
 func (s STL) CreateIPsec(ctx context.Context, c IPsecCreate, path string) (protocol.Resource, error) {
 	if !filepath.IsAbs(path) {
-		return protocol.Resource{}, errors.New("select an absolute private handoff destination")
+		return protocol.Resource{}, NoEffect(errors.New("select an absolute private handoff destination"))
 	}
 	cap, err := s.providerCapabilities(ctx)
 	if err != nil {
-		return protocol.Resource{}, err
+		return protocol.Resource{}, NoEffect(err)
 	}
 	req, err := c.request(cap)
 	if err != nil {
-		return protocol.Resource{}, err
+		return protocol.Resource{}, NoEffect(err)
 	}
 	if _, err = os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-		return protocol.Resource{}, errors.New("selected handoff destination is occupied or unavailable; preserve original")
+		return protocol.Resource{}, NoEffect(errors.New("selected handoff destination is occupied or unavailable; preserve original"))
 	}
 	i, err := s.savedIntent(ctx, c.LinkID)
 	if err != nil {
-		return protocol.Resource{}, err
+		return protocol.Resource{}, NoEffect(err)
 	}
 	if i.State != "absent" || i.RetainedIdentity == nil || *i.RetainedIdentity || len(i.PendingOperations) != 0 {
-		return protocol.Resource{}, errors.New("selected Link has saved or retained identity; recover original staged material")
+		return protocol.Resource{}, NoEffect(errors.New("selected Link has saved or retained identity; recover original staged material"))
 	}
 	input, err := json.Marshal(req)
 	if err != nil {
-		return protocol.Resource{}, err
+		return protocol.Resource{}, NoEffect(err)
 	}
 	raw, err := s.pairingCall(ctx, bytes.NewReader(input), "link", "create-ipsec", "--stdin", "--output", path)
 	if err != nil {

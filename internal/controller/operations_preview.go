@@ -25,6 +25,10 @@ func (s *Store) PreviewOperation(ctx context.Context, c protocol.Command, actor 
 }
 
 func (s *Store) normalizeOperationPreview(c protocol.Command, actor string) (protocol.Command, error) {
+	return s.normalizeOperationPreviewMode(c, actor, false)
+}
+
+func (s *Store) normalizeOperationPreviewMode(c protocol.Command, actor string, review bool) (protocol.Command, error) {
 	if (c.InstanceLifecycle != nil || c.CertificateApplication != nil || c.CertificateRecovery != nil) && c.Epoch != "" && (c.Epoch != s.epoch || c.WriterGeneration != s.writerGeneration) {
 		return c, diagnostic.Known("lifecycle.selection.writer", "conflict", ErrConflict)
 	}
@@ -32,8 +36,14 @@ func (s *Store) normalizeOperationPreview(c protocol.Command, actor string) (pro
 		return c, diagnostic.Known("preview.codec", "validation", errors.New("incomplete versioned resource command"))
 	}
 	c.Actor, c.Epoch, c.WriterGeneration, c.Version = actor, s.epoch, s.writerGeneration, c.WireVersion()
-	if err := c.Validate(); err != nil {
-		return c, diagnostic.Known("preview.validate", "validation", err)
+	var validation error
+	if review {
+		validation = c.ValidateReviewedPairing()
+	} else {
+		validation = c.Validate()
+	}
+	if validation != nil {
+		return c, diagnostic.Known("preview.validate", "validation", validation)
 	}
 	if c.IsPathWorkload() {
 		return c, diagnostic.Known("preview.path_workload", "validation", errors.New("preview the complete coordinated path run"))

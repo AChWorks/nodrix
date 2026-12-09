@@ -150,7 +150,7 @@ func (s *Store) previewHumanCreationFrom(ctx context.Context, tx pgx.Tx, p Creat
 				if err = checkMissingCreationJob(ctx, tx, c.ID); err != nil {
 					return out, err
 				}
-				c, err = s.normalizeOperationPreview(c, actor)
+				c, err = s.normalizeOperationPreviewMode(c, actor, true)
 				if err == nil {
 					c, err = s.previewOperationFrom(ctx, tx, c)
 				}
@@ -190,6 +190,9 @@ func (s *Store) previewHumanCreationFrom(ctx context.Context, tx pgx.Tx, p Creat
 	p.Stages = stages
 	plan, err := s.prepareCreationPlanBound(p, actor, origin, authorityGeneration, binding)
 	if err != nil {
+		return out, err
+	}
+	if err = validateQuickPairingReferences(plan, history); err != nil {
 		return out, err
 	}
 	if err = validateCreationPairContinuation(plan, plans, history); err != nil {

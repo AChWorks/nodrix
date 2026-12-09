@@ -28,6 +28,10 @@ func (s *Store) SubmitPreparedStage(ctx context.Context, commands []protocol.Com
 }
 
 func (s *Store) prepareStageCommands(commands []protocol.Command, actor string) ([]protocol.Command, error) {
+	return s.prepareStageCommandsMode(commands, actor, false)
+}
+
+func (s *Store) prepareStageCommandsMode(commands []protocol.Command, actor string, review bool) ([]protocol.Command, error) {
 	if len(commands) == 0 {
 		return nil, diagnostic.Known("submit.empty_selection", "validation", errors.New("select prepared operations"))
 	}
@@ -35,6 +39,13 @@ func (s *Store) prepareStageCommands(commands []protocol.Command, actor string) 
 	for _, c := range commands {
 		if c.Epoch != s.epoch || c.WriterGeneration != s.writerGeneration || c.Actor != actor || c.Version != c.WireVersion() {
 			return nil, diagnostic.Known("submit.preview_changed", "conflict", ErrConflict)
+		}
+		if review && c.QuickPairing != nil && c.QuickPairing.IsReference() {
+			if err := c.ValidateReviewedPairing(); err != nil {
+				return nil, diagnostic.Known("submit.review_reference", "validation", err)
+			}
+			prepared = append(prepared, c)
+			continue
 		}
 		v, err := s.prepareEnqueue(c, actor)
 		if err != nil {

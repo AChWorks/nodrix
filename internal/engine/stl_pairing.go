@@ -264,29 +264,29 @@ func invertWireGuardPreview(v protocol.Resource) protocol.Resource {
 // secondary key generation, State parser or new secret store exists here.
 func (s STL) CreateWireGuard(ctx context.Context, c WireGuardCreate, path string) (protocol.Resource, error) {
 	if !filepath.IsAbs(path) {
-		return protocol.Resource{}, errors.New("select an absolute private handoff destination")
+		return protocol.Resource{}, NoEffect(errors.New("select an absolute private handoff destination"))
 	}
 	cap, err := s.providerCapabilities(ctx)
 	if err != nil {
-		return protocol.Resource{}, err
+		return protocol.Resource{}, NoEffect(err)
 	}
 	req, err := c.request(cap)
 	if err != nil {
-		return protocol.Resource{}, err
+		return protocol.Resource{}, NoEffect(err)
 	}
 	if _, err = os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-		return protocol.Resource{}, errors.New("selected handoff destination is occupied or unavailable; preserve and reconcile it")
+		return protocol.Resource{}, NoEffect(errors.New("selected handoff destination is occupied or unavailable; preserve and reconcile it"))
 	}
 	i, err := s.savedIntent(ctx, c.LinkID)
 	if err != nil {
-		return protocol.Resource{}, err
+		return protocol.Resource{}, NoEffect(err)
 	}
 	if i.State != "absent" || i.RetainedIdentity == nil || *i.RetainedIdentity || len(i.PendingOperations) != 0 {
-		return protocol.Resource{}, errors.New("selected Link has saved or retained identity; use original protected recovery, not new creation")
+		return protocol.Resource{}, NoEffect(errors.New("selected Link has saved or retained identity; use original protected recovery, not new creation"))
 	}
 	input, err := json.Marshal(req)
 	if err != nil {
-		return protocol.Resource{}, err
+		return protocol.Resource{}, NoEffect(err)
 	}
 	raw, err := s.pairingCall(ctx, bytes.NewReader(input), "link", "create-wireguard", "--stdin", "--output", path, "--expected-absent")
 	if err != nil {

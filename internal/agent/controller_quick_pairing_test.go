@@ -1,0 +1,212 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/engine"
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+// Production plan scheduler, PostgreSQL, mTLS, Journal, private source,
+// HPKE and receipt replay. Native engine readback alone is synthetic.
+func testQuickPairingPG(t *testing.T, ctx context.Context, s *controller.Store, base string, pool *x509.CertPool, issue func(*testing.T, int64, x509.ExtKeyUsage) tls.Certificate) {
+	t.Helper()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const owner = "quick-pair-fixture-owner"
+	type endpoint struct {
+		id, path string
+		j        *Journal
+		sync     *Syncer
+		adapter  *quickPairFixture
+	}
+	newNode := func(id string, serial int64) *endpoint {
+		t.Helper()
+		cert := issue(t, serial, x509.ExtKeyUsageClientAuth)
+		dir := t.TempDir()
+		secret := "quick-pairing-fixture-" + id
+		join := filepath.Join(dir, "join")
+		must(os.WriteFile(join, []byte(secret), 0600))
+		must(s.Register(ctx, protocol.NodeRegistration{Node: id, CertificateSHA256: protocol.Digest(cert.Certificate[0]), JoinSHA256: protocol.Digest([]byte(secret)), ExpiresAt: time.Now().Add(time.Hour).UTC().Format(time.RFC3339)}))
+		path := filepath.Join(dir, "journal.db")
+		adapter := &quickPairFixture{native: map[string]protocol.Resource{}}
+		j, err := Open(ctx, path, id, "epoch-a", engine.Registry{"stl": adapter})
+		must(err)
+		sync, err := NewSyncer(j, SyncConfig{URL: base, JoinFile: join, TLS: &tls.Config{RootCAs: pool, Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}, RequestTimeout: 3 * time.Second, EffectTimeout: 3 * time.Second, PollInterval: 30 * time.Millisecond, Parallelism: 1})
+		must(err)
+		must(sync.session(ctx))
+		n := &endpoint{id, path, j, sync, adapter}
+		t.Cleanup(func() { n.sync.client.CloseIdleConnections(); n.j.Close() })
+		return n
+	}
+	a, b := newNode("quick-pair-a", 201), newNode("quick-pair-b", 202)
+	for i, mode := range []string{"wireguard", "ipsec"} {
+		t.Run(mode, func(t *testing.T) {
+			p := quickPairFixtureSelection(mode, []string{"lnk_1234567890abcdef1234567890abcde1", "lnk_1234567890abcdef1234567890abcde2"}[i])
+			p.Handoff.Sender, p.Handoff.Recipient = a.id, b.id
+			// Distinct local address and port for independent managed links.
+			if p.IPsec != nil {
+				p.IPsec.Local, p.IPsec.Peer = "10.2.0.1/30", "10.2.0.2/30"
+			}
+			original := fixtureHandoff(t, mode, p.Handoff.LinkID)
+			a.adapter.original, b.adapter.original = original, original
+			draft := controller.PairCreationDraft{WorkflowID: "fixture-quick-" + mode, Pair: controller.CreationPair{NodeA: a.id, NodeB: b.id}, QuickPairings: []protocol.STLQuickPairing{p}}
+			review, err := s.PreviewPanelCreationPair(ctx, draft, owner)
+			must(err)
+			if len(review.Plan.Stages) != 2 {
+				t.Fatal("expected creator and import stages")
+			}
+			creator := review.Plan.Stages[0].Commands[0]
+			importRef := review.Plan.Stages[1].Commands[0]
+			if creator.Validate() != nil || importRef.Validate() == nil || importRef.ValidateReviewedPairing() != nil {
+				t.Fatal("creator/reference codec")
+			}
+			if importRef.QuickPairing.SourceOperation != creator.ID {
+				t.Fatal("review lacks exact source")
+			}
+			if _, err = s.Job(ctx, creator.ID); err == nil {
+				t.Fatal("preview admitted effect")
+			}
+			confirmed, err := s.ConfirmPanelCreation(ctx, review, owner)
+			must(err)
+			if !reflect.DeepEqual(confirmed, review.Plan) {
+				t.Fatal("review mutated at confirmation")
+			}
+			if _, err = s.ConfirmPanelCreation(ctx, review, owner); err != nil {
+				t.Fatal("confirmation replay", err)
+			}
+			if _, err = s.Job(ctx, importRef.ID); err == nil {
+				t.Fatal("recipient admitted before original")
+			}
+			// Legacy codec on the same enrolled node receives no incomplete
+			// reservation as an ordinary native Ensure.
+			legacy := protocol.PollRequest{Version: protocol.Version, Node: a.id, Epoch: "epoch-a", ConfiguredAdapters: []string{"stl"}}
+			polled, err := s.Poll(ctx, a.id, legacy)
+			must(err)
+			if len(polled.Commands) != 0 {
+				t.Fatal("unsupported pairing dispatched")
+			}
+			must(a.sync.cycle(ctx))
+			source, err := s.Job(ctx, creator.ID)
+			must(err)
+			if source.State != "verified" || source.Receipt == nil || source.Receipt.QuickPairingResource == nil {
+				t.Fatalf("creator not verified: %s", source.State)
+			}
+			sourceSpec := *source.Receipt.QuickPairingResource
+			if !p.MatchesCommittedSender(sourceSpec) {
+				t.Fatal("actual source result absent")
+			}
+			// Even a fully authorized consumer cannot admit before receipt.
+			authorize := func(context.Context, controller.CreationPlannedStage) error { return nil }
+			progress, err := s.AdvanceCreationPlan(ctx, draft.WorkflowID, review.Plan.Actor, authorize)
+			must(err)
+			if progress.State != "waiting_handoff" {
+				t.Fatal("premature advance", progress)
+			}
+			if _, err = s.Job(ctx, importRef.ID); err == nil {
+				t.Fatal("waiting created recipient job")
+			}
+			// Controller restart/re-open and sender/recipient journal reopen
+			// preserve the verified result and the exact original selection.
+			for _, n := range []*endpoint{a, b} {
+				n.j.Close()
+				n.j, err = Open(ctx, n.path, n.id, "epoch-a", engine.Registry{"stl": n.adapter})
+				must(err)
+				n.sync.j = n.j
+			}
+			reopened, err := controller.Open(ctx, os.Getenv("NODRIX_TEST_PG_DSN"), "epoch-a")
+			must(err)
+			defer reopened.Close()
+			// Same production mTLS handoff worker without concurrent test
+			// scheduling: recipient advertises, source seals, recipient ACKs.
+			ka, err := a.j.handoffKey(ctx)
+			must(err)
+			kb, err := b.j.handoffKey(ctx)
+			must(err)
+			cursor := ""
+			must(b.sync.syncHandoff(ctx, 0, &cursor, kb))
+			cursor = ""
+			must(a.sync.syncHandoff(ctx, 0, &cursor, ka))
+			cursor = ""
+			must(b.sync.syncHandoff(ctx, 0, &cursor, kb))
+			delivery, err := s.HandoffStatus(ctx, p.Handoff.ID)
+			must(err)
+			if delivery.State != "received" || delivery.Receipt == nil {
+				t.Fatal("delivery did not settle", delivery.State)
+			}
+			// Current authority is still required; previously selected actor
+			// alone cannot start the next effect.
+			deny := func(context.Context, controller.CreationPlannedStage) error { return controller.ErrDenied }
+			if _, err = reopened.AdvanceCreationPlan(ctx, draft.WorkflowID, review.Plan.Actor, deny); !errors.Is(err, controller.ErrDenied) {
+				t.Fatal("authority recheck", err)
+			}
+			if _, err = s.Job(ctx, importRef.ID); err == nil {
+				t.Fatal("denied next stage admitted")
+			}
+			run, cancel := context.WithCancel(ctx)
+			done := make(chan struct{})
+			go func() { defer close(done); reopened.RunCreationPlans(run, nil, owner, 3*time.Second) }()
+			defer func() { cancel(); <-done }()
+			deadline := time.Now().Add(8 * time.Second)
+			for {
+				j, e := s.Job(ctx, importRef.ID)
+				if e == nil && j.State == "queued" {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("runtime did not admit import", e)
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+			must(b.sync.cycle(ctx))
+			view, err := s.ReadCreationPlan(ctx, draft.WorkflowID)
+			must(err)
+			if view.Progress.State != "complete" || !reflect.DeepEqual(view.Plan, review.Plan) {
+				t.Fatal("resolved history or immutable review", view.Progress)
+			}
+			imported, err := s.Job(ctx, importRef.ID)
+			must(err)
+			if imported.State != "verified" || imported.Receipt == nil || imported.Receipt.QuickPairingResource == nil ||
+				imported.Command.QuickPairing.Delivery == nil || *imported.Command.QuickPairing.Delivery != *delivery.Receipt ||
+				!p.MatchesPair(sourceSpec, *imported.Receipt.QuickPairingResource) {
+				t.Fatal("actual import/readback/receipt mismatch")
+			}
+			if imported.Command.Fingerprint() == importRef.Fingerprint() {
+				t.Fatal("resolved command not bound to actual source")
+			}
+			for _, job := range []controller.Job{source, imported} {
+				authority, err := s.Authority(ctx, job.Command.Node, job.Command.Resource.Key())
+				must(err)
+				state, ok := authority["central_desired"].(map[string]any)
+				if !ok || !reflect.DeepEqual(state["spec"], *job.Receipt.QuickPairingResource) {
+					t.Fatal("desired record not actual resource")
+				}
+			}
+			must(a.sync.cycle(ctx))
+			must(b.sync.cycle(ctx))
+			if a.adapter.creates != i+1 || b.adapter.imports != i+1 {
+				t.Fatal("native effect repeated")
+			}
+			raw, _ := json.Marshal(view)
+			if bytes.Contains(raw, original) {
+				t.Fatal("private original entered workflow history")
+			}
+			t.Log("QUICK_PAIRING_PG_MTLS_PASS", mode)
+		})
+	}
+}

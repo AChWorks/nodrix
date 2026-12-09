@@ -352,6 +352,7 @@ type Command struct {
 	CertificateApplication *CertificateApplication     `json:"certificate_application,omitempty"`
 	CertificateRecovery    *CertificateRecovery        `json:"certificate_recovery,omitempty"`
 	STLTuning              *STLTuning                  `json:"stl_tuning,omitempty"`
+	QuickPairing           *STLQuickPairingOperation   `json:"quick_pairing,omitempty"`
 }
 
 // Distinct wire actions prevent a direct-only Controller from stripping
@@ -366,6 +367,9 @@ func (c Command) IsPathWorkload() bool {
 func (c Command) Validate() error {
 	if c.Version != c.WireVersion() || !ValidID(c.ID) || !ValidID(c.Node) || !ValidID(c.Epoch) || c.Fence < 0 || c.Actor == "" || !ValidWriterGeneration(c.WriterGeneration) {
 		return errors.New("invalid operation envelope")
+	}
+	if c.QuickPairing != nil {
+		return c.validateQuickPairing(false)
 	}
 	if c.IsPathWorkload() {
 		if c.Path == nil || c.Path.Validate() != nil || c.Action != c.Path.Action() || c.ID != c.Path.OperationID() || c.Node != c.Path.Endpoint().Node || c.Fence != 0 || c.Resource != (Resource{}) || c.PreviousProbeRevision != "" || c.RepairRevision != "" || c.RouteTransition != nil || c.EngineMigration != nil || c.InstanceLifecycle != nil || c.CertificateApplication != nil || c.CertificateRecovery != nil || c.STLTuning != nil {
@@ -485,6 +489,7 @@ type Receipt struct {
 	LinkDiagnosis                 *LinkDiagnosisAttempt  `json:"link_diagnosis,omitempty"`
 	PathResult                    *PathAttempt           `json:"path_result,omitempty"`
 	RouteTransition               *RouteTransitionResult `json:"route_transition,omitempty"`
+	QuickPairingResource          *Resource              `json:"quick_pairing_resource,omitempty"`
 }
 
 func NewReceipt(c Command, state, detail string) Receipt {
@@ -500,6 +505,8 @@ func (r Receipt) Equal(other Receipt) bool {
 	x, y := r.LinkDiagnosis, other.LinkDiagnosis
 	p, q := r.PathResult, other.PathResult
 	u, v := r.RouteTransition, other.RouteTransition
+	j, k := r.QuickPairingResource, other.QuickPairingResource
+	r.QuickPairingResource, other.QuickPairingResource = nil, nil
 	r.RouteTransition, other.RouteTransition = nil, nil
 	r.PathResult, other.PathResult = nil, nil
 	r.ProbeResult, other.ProbeResult = nil, nil
@@ -507,7 +514,7 @@ func (r Receipt) Equal(other Receipt) bool {
 	if r != other {
 		return false
 	}
-	if a == nil && b == nil && x == nil && y == nil && p == nil && q == nil && u == nil && v == nil {
+	if a == nil && b == nil && x == nil && y == nil && p == nil && q == nil && u == nil && v == nil && j == nil && k == nil {
 		return true
 	}
 	left, le := json.Marshal(struct {
@@ -515,13 +522,15 @@ func (r Receipt) Equal(other Receipt) bool {
 		Link  *LinkDiagnosisAttempt
 		Path  *PathAttempt
 		Route *RouteTransitionResult
-	}{a, x, p, u})
+		Pair  *Resource
+	}{a, x, p, u, j})
 	right, re := json.Marshal(struct {
 		Probe *ProbeAttempt
 		Link  *LinkDiagnosisAttempt
 		Path  *PathAttempt
 		Route *RouteTransitionResult
-	}{b, y, q, v})
+		Pair  *Resource
+	}{b, y, q, v, k})
 	return le == nil && re == nil && string(left) == string(right)
 }
 
@@ -555,6 +564,9 @@ func (r Receipt) ValidateFor(c Command, source string) error {
 		return errors.New("receipt identity mismatch")
 	}
 	if e := c.ValidateSource(source); e != nil {
+		return e
+	}
+	if e := r.validateQuickPairing(c); e != nil {
 		return e
 	}
 	if e := r.validateCertificateApplication(c); e != nil {

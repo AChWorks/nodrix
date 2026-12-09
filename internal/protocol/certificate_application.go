@@ -135,6 +135,9 @@ func (c Command) validateCertificateApplication() error {
 // Only a verified certificate application advances the desired spec;
 // rejected and uncertain commands retain the original source spec.
 func (c Command) VerifiedResource() (Resource, error) {
+	if c.QuickPairing != nil {
+		return Resource{}, errors.New("native pairing result requires verified receipt")
+	}
 	if c.Action == STLTuneAction {
 		return c.STLTuningTarget()
 	}
