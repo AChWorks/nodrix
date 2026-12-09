@@ -132,6 +132,7 @@ func (p *panel) operationalRoutes() {
 		{"POST /operations/preview", p.operationalPreview},
 		{"POST /operations/submit", p.operationalSubmit},
 		{"POST /operations/{id}/lifecycle-preview", p.operationalLifecyclePreview},
+		{"POST /operations/repair-preview", p.operationalRepairPreview},
 		{"GET /operations/{id}", p.operationalJob},
 	} {
 		p.mux.HandleFunc(route.pattern, p.withOwner(route.handler))
@@ -858,4 +859,31 @@ func (p *panel) takeFlash(r *http.Request, v *panelPage) {
 	v.Notice, v.NoticeID = panelText(v.Lang, s.NoticeKey), s.NoticeID
 	s.NoticePage, s.NoticeKey, s.NoticeID = "", "", ""
 	p.sessions[h] = s
+}
+
+func (p *panel) operationalRepairPreview(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v, ok := p.livePage(w, r, s, "operation_new")
+	if !ok {
+		return
+	}
+	sel, err := readInspectSelection(r.PostForm)
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	var command protocol.Command
+	if err == nil {
+		command, err = p.backup.store.SelectedRepairCommand(ctx, sel, r.PostForm.Get("repair_revision"))
+	}
+	if err == nil {
+		command, err = p.backup.store.PreviewOperation(ctx, command, "panel-owner:"+p.cfg.Owner)
+	}
+	if err != nil {
+		p.fail(w, r, v, "repair.preview", err)
+		return
+	}
+	raw, _ := json.Marshal(command)
+	setPrepared(v.Ops, command, string(raw), operationSignature(s.ViewKey, string(raw)))
+	p.render(w, r, v, http.StatusOK)
 }

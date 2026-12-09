@@ -130,6 +130,10 @@ func (p *panel) humanLifecyclePreview(w http.ResponseWriter, r *http.Request, s 
 	c, f := humanCatalogCall[protocol.Command](p, ctx, s, "instance_lifecycle_preview", controller.InstanceLifecyclePreview{
 		InspectionID: r.PathValue("id"), OperationID: r.PostForm.Get("id"), Action: r.PostForm.Get("action"),
 	})
+	p.humanReviewCommand(w, r, s, v, c, f)
+}
+
+func (p *panel) humanReviewCommand(w http.ResponseWriter, r *http.Request, s panelSession, v panelPage, c protocol.Command, f *humanCatalogFailure) {
 	review := humanNativeReview{Revision: v.HumanView.Selected.Revision, Failure: f}
 	if f == nil {
 		raw, err := json.Marshal(c)
@@ -219,4 +223,34 @@ func humanLifecycleAvailable(account *controller.HumanAccount, job *controller.J
 		}
 	}
 	return false
+}
+
+func (p *panel) humanRepairPreview(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v, ok := p.humanNativePage(w, r, s)
+	if !ok {
+		return
+	}
+	sel, err := readInspectSelection(r.PostForm)
+	if err != nil {
+		p.humanReviewCommand(w, r, s, v, protocol.Command{}, localCatalogFailure(err))
+		return
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	status, result := p.humanAccess.PreviewSelectedRepair(ctx, *s.Human, sel, r.PostForm.Get("repair_revision"))
+	if status == http.StatusOK {
+		if command, ok := result.Result.(protocol.Command); ok {
+			p.humanReviewCommand(w, r, s, v, command, nil)
+			return
+		}
+		status = http.StatusServiceUnavailable
+	}
+	f := &humanCatalogFailure{Status: status, RequestID: result.RequestID, Outcome: result.Outcome}
+	if result.Error != nil {
+		f.Stage, f.Class = result.Error.Stage, result.Error.Class
+	}
+	p.humanReviewCommand(w, r, s, v, protocol.Command{}, f)
 }

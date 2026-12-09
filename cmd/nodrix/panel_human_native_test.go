@@ -38,7 +38,7 @@ func testHumanNativeMember(t *testing.T, ctx context.Context, store *controller.
 	must(err)
 	poll := func(id string) protocol.Command {
 		t.Helper()
-		out, err := store.Poll(ctx, node, protocol.PollRequest{Version: protocol.Version, Node: node, Epoch: epoch, WriterGeneration: inv.WriterGeneration, ConfiguredAdapters: []string{"backhaul"}, ResourceFeatures: protocol.ResourceFeatures()})
+		out, err := store.Poll(ctx, node, protocol.PollRequest{Version: protocol.Version, Node: node, Epoch: epoch, WriterGeneration: inv.WriterGeneration, ConfiguredAdapters: []string{"backhaul"}, ResourceFeatures: protocol.ResourceFeatures(), NativeRepair: true})
 		must(err)
 		for _, c := range out.Commands {
 			if c.ID == id {
@@ -61,6 +61,42 @@ func testHumanNativeMember(t *testing.T, ctx context.Context, store *controller.
 		{Operation: "instance_lifecycle_preview", Node: node, Resource: r.Key(), Action: "stop"},
 		{Operation: "operation_submit", Node: node, Resource: r.Key(), Action: "stop"},
 	}
+	// Repair uses the retained selection and explicit observed revision,
+	// without an unrelated read, diagnosis or lifecycle grant.
+	repairGrants := []controller.AccessGrant{
+		{Operation: "operation_preview", Node: node, Resource: r.Key(), Action: "repair"},
+		{Operation: "operation_submit", Node: node, Resource: r.Key(), Action: "repair"},
+	}
+	const repairAccount = "operator-native-repair"
+	setGrants(repairAccount, repairGrants)
+	repairer := login(repairAccount)
+	const repairID = "human-native-repair"
+	revision := protocol.Digest([]byte("synthetic-repair-revision"))
+	repairForm := url.Values{"id": {repairID}, "node": {node}, "resource": {r.Key()}, "source": {"central"}, "operation": {retained}, "fence": {"0"}, "epoch": {epoch}, "writer_generation": {inv.WriterGeneration}, "repair_revision": {revision}}
+	repairer.get("/human/resources", 403)
+	repairer.get("/human/jobs/"+retained, 403)
+	repairPreview, _ := repairer.post("/human/jobs/repair-preview?lang=en", repairForm, 200)
+	repairConfirm := humanConnectionConfirmValues(t, repairPreview)
+	var repaired protocol.Command
+	must(json.Unmarshal([]byte(repairConfirm.Get("prepared")), &repaired))
+	if repaired.ID != repairID || repaired.Action != "repair" || repaired.RepairRevision != revision || repaired.Resource.Key() != r.Key() {
+		t.Fatal("repair preview lost exact selection")
+	}
+	if _, err := store.Job(ctx, repairID); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatal("repair preview admitted a job", err)
+	}
+	repairer.post("/human/jobs/submit", repairConfirm, 200)
+	repaired = poll(repairID)
+	rr := protocol.NewReceipt(repaired, "verified", "synthetic native repair")
+	rr.Observed = "present"
+	must(store.AcceptReceipt(ctx, node, rr))
+	// Repair is not a new desired ownership intent.
+	page, err := store.ListResources(ctx, controller.BrowseQuery{Node: node})
+	must(err)
+	if len(page.Items) != 1 || page.Items[0].CentralDesired == nil || page.Items[0].CentralDesired.OperationID != retained {
+		t.Fatal("repair rewrote managed ownership")
+	}
+	t.Log("HUMAN_EXPLICIT_SELECTED_REPAIR_PASS")
 	setGrants(account, grants)
 	setGrants(otherAccount, grants[:1])
 	p, other := login(account), login(otherAccount)
@@ -71,6 +107,7 @@ func testHumanNativeMember(t *testing.T, ctx context.Context, store *controller.
 	const inspection = "human-native-inspection"
 	form := url.Values{"id": {inspection}, "node": {node}, "resource": {r.Key()}, "source": {"central"}, "operation": {retained}, "fence": {"0"}, "epoch": {epoch}, "writer_generation": {inv.WriterGeneration}, "lifecycle": {"yes"}}
 	other.post("/human/resources/inspect", form, 403)
+	other.post("/human/jobs/repair-preview", repairForm, 403)
 	if _, err := store.Job(ctx, inspection); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatal("denied inspection was admitted", err)
 	}
