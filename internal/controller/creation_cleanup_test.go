@@ -2,7 +2,9 @@ package controller
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
@@ -222,6 +224,20 @@ func TestNativeCreationCleanupArbitration(t *testing.T) {
 		t.Fatal("fresh use after verified removal unavailable", got)
 	}
 	receipt(recreate, "verified", "present", true)
+
+	later := prepare("later-ordinary-remove", "remove", recreate)
+	must(s.SubmitPrepared(ctx, later, actor))
+	got = poll("node-a", features)
+	if len(got) != 1 || got[0].ID != later.ID {
+		t.Fatal("later ordinary removal not admitted")
+	}
+	receipt(later, "verified", "absent", false)
+	view, e = s.ReadCreationPlan(ctx, p.WorkflowID)
+	must(e)
+	if view.Progress.State != "failed" || view.Progress.Failure == nil || view.Progress.Failure.OperationID != commands["removed"].ID || view.Progress.Failure.RemovalOperationID != removed.ID {
+		t.Fatal("later ordinary removal rewrote the terminal failure anchor")
+	}
+	t.Log("R1_TERMINAL_CAUSE_STABILITY_PASS")
 	var version int
 	must(s.db.QueryRow(ctx, "SELECT schema_version FROM controller_identity WHERE singleton").Scan(&version))
 	if version != 19 {
@@ -241,7 +257,8 @@ func TestNativeCreationCleanupArbitration(t *testing.T) {
 	}
 	t.Log("R1_CREATION_CLEANUP_PG_SHARED_USE_DISPATCH_REPLAY_RECONCILE_PASS")
 	// Optional ordinary product backup/restore acceptance, using the exact
-	// settled terminal history just qualified above. No writer activation.
+	// settled terminal history just qualified above. Only the isolated compact
+	// destination also qualifies preparation of a replacement writer.
 	full, compact := os.Getenv("NODRIX_TEST_CLEANUP_FULL_RESTORE_DSN"), os.Getenv("NODRIX_TEST_CLEANUP_COMPACT_RESTORE_DSN")
 	if full != "" || compact != "" {
 		type snapshot struct {
@@ -262,7 +279,7 @@ func TestNativeCreationCleanupArbitration(t *testing.T) {
 				}
 				result.Jobs[c.ID] = j
 			}
-			for _, id := range []string{recreate.ID, removed.ID, rec.ID, monitor.ID} {
+			for _, id := range []string{recreate.ID, removed.ID, rec.ID, monitor.ID, later.ID} {
 				j, err := store.Job(ctx, id)
 				must(err)
 				result.Jobs[id] = j
@@ -301,7 +318,8 @@ func TestNativeCreationCleanupArbitration(t *testing.T) {
 				}
 				preview, err := PreviewRecoveryTarget(ctx, archive, b)
 				must(err)
-				restored, err := RestoreRecoveryDatabase(ctx, archive, RestoreDatabaseInput{Expected: preview, Target: b, ScratchParent: dir})
+				recordPath := filepath.Join(dir, "restore-record")
+				restored, err := RestoreRecoveryDatabaseRecorded(ctx, archive, RestoreDatabaseInput{Expected: preview, Target: b, ScratchParent: dir}, recordPath)
 				must(err)
 				if restored.State != RestoreIdentityVerified || restored.RestoredSchemaVersion != version || restored.RestoredEpoch != "epoch-a" {
 					t.Fatal("restore identity", restored)
@@ -316,6 +334,60 @@ func TestNativeCreationCleanupArbitration(t *testing.T) {
 					t.Fatal("backup changed source history")
 				}
 				t.Log("R1_CREATION_CLEANUP_PRODUCT_RESTORE_PASS", tc.name)
+				if tc.name == "compact" {
+					// The selected replacement writer retains the actual schema
+					// and history. Do not enroll an Agent or execute restored Jobs.
+					store.Close()
+					next := catalogFixtureMaterial(t, "epoch-a")
+					block, _ := pem.Decode(next.Certificate)
+					if block == nil {
+						t.Fatal("missing fixture certificate")
+					}
+					leaf, err := x509.ParseCertificate(block.Bytes)
+					must(err)
+					record, err := ReadRestoreOperation(recordPath)
+					must(err)
+					in := WriterTransitionInput{Expected: record, SourceCertificatePEM: material.Certificate, SelectedCertificate: leaf}
+					transition, err := PrepareRestoredWriter(ctx, recordPath, b, in)
+					must(err)
+					generation := protocol.WriterKey(leaf)
+					if transition.State != "prepared" || transition.Generation != generation {
+						t.Fatal("replacement writer not prepared")
+					}
+					replay, err := PrepareRestoredWriter(ctx, recordPath, b, in)
+					must(err)
+					if replay.State != "already_prepared" {
+						t.Fatal("writer preparation replay changed")
+					}
+					bound, err := OpenWithWriterKey(ctx, tc.dsn, "epoch-a", generation)
+					must(err)
+					defer bound.Close()
+					var schemaVersion int
+					must(bound.db.QueryRow(ctx, "SELECT schema_version FROM controller_identity WHERE singleton").Scan(&schemaVersion))
+					if schemaVersion != 20 {
+						t.Fatal("bound cleanup schema not retained", schemaVersion)
+					}
+					boundPlan, err := bound.ReadCreationPlan(ctx, p.WorkflowID)
+					must(err)
+					if !reflect.DeepEqual(boundPlan.Plan, before.Plan.Plan) || !reflect.DeepEqual(boundPlan.Progress, before.Plan.Progress) {
+						t.Fatal("replacement writer changed retained terminal selection")
+					}
+					for id, want := range before.Jobs {
+						job, err := bound.Job(ctx, id)
+						must(err)
+						if !reflect.DeepEqual(job, want) {
+							t.Fatal("replacement writer changed exact saved job", id)
+						}
+					}
+					if _, err = bound.Poll(ctx, "node-a", protocol.PollRequest{Version: protocol.Version, Node: "node-a", Epoch: "epoch-a", WriterGeneration: generation, ResourceFeatures: features}); !errors.Is(err, ErrDenied) {
+						t.Fatal("restored agent admitted without selected handover", err)
+					}
+					if !reflect.DeepEqual(read(s), before) {
+						t.Fatal("replacement preparation changed source")
+					}
+					t.Log("R1_CREATION_CLEANUP_RESTORED_WRITER_SCHEMA_PASS")
+				}
+
 			})
 		}
 	}

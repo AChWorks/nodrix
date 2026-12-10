@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -34,6 +35,11 @@ func (s *Store) observeCreationFailure(ctx context.Context, tx pgx.Tx, plans []r
 	if last.EffectState != "partial" {
 		return nil
 	}
+	// Select the earliest retained verified ordinary removal across
+	// the partial stage, not the first member in presentation order or
+	// the latest removal of its name after a later fresh creation.
+	var firstTime time.Time
+	var firstSeq int64
 	for _, child := range last.Children {
 		j := child.Job
 		if j == nil || j.State != "verified" || j.Command.Action != "ensure" || j.Receipt == nil || j.Receipt.Observed != "present" {
@@ -54,13 +60,15 @@ func (s *Store) observeCreationFailure(ctx context.Context, tx pgx.Tx, plans []r
 		var removal protocol.Command
 		var receipt protocol.Receipt
 		var fingerprint string
-		err = tx.QueryRow(ctx, `SELECT r.command,r.receipt,r.fingerprint FROM jobs j JOIN jobs r
+		var finished time.Time
+		var seq int64
+		err = tx.QueryRow(ctx, `SELECT r.command,r.receipt,r.fingerprint,coalesce(r.finished_at,r.created_at),r.seq FROM jobs j JOIN jobs r
 ON r.node=j.node AND r.resource=j.resource AND r.seq>j.seq
 WHERE j.id=$1 AND j.fingerprint=$2 AND r.state='verified'
 AND r.command->>'action'='remove' AND NOT (r.command ? 'creation_cleanup') AND r.command->>'epoch'=$3
 AND coalesce(r.command->>'writer_generation','')=$4 AND r.command->'fence'=to_jsonb($5::bigint)
 AND r.command->'resource'=$6::jsonb AND r.receipt->>'observed'='absent'
-ORDER BY r.seq DESC LIMIT 1`, c.ID, c.Fingerprint(), c.Epoch, c.WriterGeneration, c.Fence, raw).Scan(&removal, &receipt, &fingerprint)
+ORDER BY coalesce(r.finished_at,r.created_at),r.seq LIMIT 1`, c.ID, c.Fingerprint(), c.Epoch, c.WriterGeneration, c.Fence, raw).Scan(&removal, &receipt, &fingerprint, &finished, &seq)
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue
 		}
@@ -70,7 +78,12 @@ ORDER BY r.seq DESC LIMIT 1`, c.ID, c.Fingerprint(), c.Epoch, c.WriterGeneration
 		if removal.Validate() != nil || removal.Fingerprint() != fingerprint || receipt.State != "verified" || receipt.ValidateFor(removal, "remote") != nil || !receipt.Match(removal) || receipt.Observed != "absent" {
 			return creationPlanIntegrity()
 		}
-		history.terminalFailure = &CreationFailureFinding{Reason: "verified_member_removed", Node: c.Node, Resource: c.Resource.Key(), OperationID: c.ID, RemovalOperationID: removal.ID}
+		if history.terminalFailure == nil || finished.Before(firstTime) || finished.Equal(firstTime) && seq < firstSeq {
+			firstTime, firstSeq = finished, seq
+			history.terminalFailure = &CreationFailureFinding{Reason: "verified_member_removed", Node: c.Node, Resource: c.Resource.Key(), OperationID: c.ID, RemovalOperationID: removal.ID}
+		}
+	}
+	if history.terminalFailure != nil {
 		return observeCleanupFindings(ctx, tx, plans[len(plans)-1].CreationPlanRecord, history)
 	}
 	return nil
