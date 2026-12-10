@@ -64,6 +64,9 @@ func TestNativeCreationCleanupArbitration(t *testing.T) {
 		t.Helper()
 		r := protocol.NewReceipt(c, state, "synthetic independently verified fixture")
 		r.Observed = observed
+		if c.Resource.Engine == "probe" && state == "verified" {
+			r.ProbeRevision = c.Fingerprint()
+		}
 		if proof {
 			r.CreationNativeIdentity = protocol.Digest([]byte(c.ID + "-native"))
 			r.CreationNativeRevision = protocol.Digest([]byte(c.ID + "-revision"))
