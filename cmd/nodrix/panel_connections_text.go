@@ -1,6 +1,8 @@
 package main
 
 var panelConnectionMessages = map[string][2]string{
+	"connection_node_suggestions":         {"Enter a node ID or choose from the available suggestions.", "شناسهٔ نود را وارد کنید یا از پیشنهادهای موجود انتخاب کنید."},
+	"connection_node_no_suggestions":      {"No node suggestions are available. Enter a known node ID or check the node inventory if available.", "پیشنهادی برای نود در دسترس نیست. شناسهٔ نود را در صورت اطلاع وارد کنید یا فهرست نودها را بررسی کنید."},
 	"connection_retained_member_guidance": {"Inspect the current member and reconcile unresolved effects if needed. Review again, or choose a new connection using the valid existing resource; do not remove a working resource merely to retry.", "عضو فعلی را بررسی کنید و در صورت نیاز اثر نامشخص را Reconcile کنید. دوباره Review بگیرید یا اتصال جدیدی با استفاده از منبع معتبر موجود انتخاب کنید؛ برای تکرار عملیات لازم نیست منبع سالم را حذف کنید."},
 	"connection_cleanup_conflict":         {"Automatic removal is unresolved", "نتیجهٔ حذف خودکار هنوز مشخص نیست"},
 	"connection_cleanup_guidance":         {"Inspect the selected resource and reconcile an unresolved effect if necessary. Refresh and retry, or select another resource. Independent operations remain available.", "منبع انتخاب‌شده را بررسی و در صورت نیاز اثر نامشخص را Reconcile کنید. سپس دوباره وضعیت را بخوانید و تلاش کنید یا منبع دیگری را انتخاب کنید. عملیات مستقل همچنان در دسترس است."},

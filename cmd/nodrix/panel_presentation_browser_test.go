@@ -32,6 +32,15 @@ func panelPresentationFixture(lang, page string) panelPage {
 		v.CatalogObserved = true
 		v.Catalog = "fixture"
 		v.Overview.Catalog.Entries = []controller.BackupEntry{{ID: strings.Repeat("b", 32), State: controller.BackupFailed, ArtifactState: controller.BackupArtifactMissing}}
+		if page == "storage" {
+			n := int64(9172659)
+			v.DatabaseStorage = &controller.ControllerStorageUsage{DatabaseBytes: &n,
+				Categories: []controller.ControllerStorageCategory{
+					{Category: "operational_data", ObservedBytes: 9172659, ObservedRelations: 3},
+					{Category: "telemetry_history", UnobservedRelations: 2},
+				}}
+		}
+
 	case "connection_new", "connection_wireguard", "connection_frp", "human_connection_new":
 		q := connectionFixtureForm()
 		if page == "connection_wireguard" {
@@ -223,6 +232,45 @@ func TestPanelCreationTaskLabels(t *testing.T) {
 					}
 				}
 			})
+		}
+	}
+}
+
+func TestPanelAdaptiveBytePresentation(t *testing.T) {
+	for _, tc := range []struct {
+		n    uint64
+		want string
+	}{
+		{0, "0 B"}, {512, "512 B"}, {999, "999 B"}, {1000, "1 kB"},
+		{15400, "15.4 kB"}, {999999, "1 MB"}, {9172659, "9.17 MB"},
+		{2500000000, "2.5 GB"}, {1500000000000, "1.5 TB"}, {^uint64(0), "18.45 EB"},
+	} {
+		if got := panelBytes(tc.n); got != tc.want {
+			t.Errorf("%d: %s != %s", tc.n, got, tc.want)
+		}
+	}
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		v := panelPresentationFixture(lang, "storage")
+		for _, n := range []*int64{v.DatabaseStorage.DatabaseBytes, nil, new(int64)} {
+			v.DatabaseStorage.DatabaseBytes = n
+			var out bytes.Buffer
+			if err := tpl.ExecuteTemplate(&out, "panel.html", v); err != nil {
+				t.Fatal(err)
+			}
+			raw := out.String()
+			if !strings.Contains(raw, "9172659 B") || !strings.Contains(raw, "9.17 MB") || !strings.Contains(raw, panelText(lang, "unknown")) {
+				t.Errorf("storage observations lost exact size or unknown state: %s", lang)
+			}
+			if n != nil && *n == 0 && !strings.Contains(raw, "<strong><bdi>0 B</bdi></strong>") {
+				t.Errorf("present zero lost: %s", lang)
+			}
+			if n == nil && !strings.Contains(raw, "<strong>"+panelText(lang, "unknown")+"</strong>") {
+				t.Errorf("nil database size not unknown: %s", lang)
+			}
 		}
 	}
 }

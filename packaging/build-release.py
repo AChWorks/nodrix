@@ -82,6 +82,7 @@ def collect_notices(out, deps, packages, goroot):
                 entries[key].append(name)
         font = Path("cmd/nodrix/panel_assets/Vazirmatn-OFL.txt")
         tar.add(font, arcname="Vazirmatn/OFL.txt", recursive=False)
+        tar.add("cmd/nodrix/panel_assets/Lucide-LICENSE.txt", arcname="Lucide@1.89.0/LICENSE", recursive=False)
         tar.add("LICENSE", arcname="NODRIX/LICENSE", recursive=False)
     return entries
 
@@ -237,6 +238,11 @@ def main():
         {"type": "library", "name": "Vazirmatn", "licenses": [{"license": {"id": "OFL-1.1"}}],
          "hashes": [{"alg": "SHA-256", "content": identity(Path("cmd/nodrix/panel_assets/Vazirmatn.woff2"))["sha256"]}],
          "properties": [{"name": "nodrix:notice:paths", "value": "Vazirmatn/OFL.txt"}]},
+        {"type": "library", "name": "Lucide", "version": "1.89.0",
+         "licenses": [{"license": {"id": "ISC"}}, {"license": {"id": "MIT"}}],
+         "hashes": [{"alg": "SHA-256", "content": identity(Path("cmd/nodrix/panel_assets/panel_icons.html"))["sha256"]}],
+         "properties": [{"name": "nodrix:notice:paths", "value": "Lucide@1.89.0/LICENSE"},
+                        {"name": "nodrix:upstream:revision", "value": "e284334dbe0a2d4ec1d6656f829b9c86355b9d8a"}]},
     ])
     write_json(out / "sbom.cdx.json", {"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
         "metadata": {"timestamp": datetime.now(timezone.utc).isoformat(),

@@ -65,6 +65,32 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
             failures.push({lang,issue:"overview heading/action alignment",summaryHeaders});
         if (await page.locator("#navigation nav a svg.panel-icon").count() !== 8)
             failures.push({lang,issue:"owner navigation icon consistency"});
+        // Check wide data composition and task-focused form bounds.
+        await page.setViewportSize({width:2400,height:1000});
+        await page.goto(url("overview",lang));
+        const wide = await page.locator("main").evaluate(el => ({
+            width:el.getBoundingClientRect().width,
+            sidebar:document.querySelector("aside").getBoundingClientRect().width
+        }));
+        if (wide.width < 2400-wide.sidebar-2)
+            failures.push({lang,issue:"wide data workspace is artificially constrained",wide});
+        const language = await page.locator(".language-switch").evaluate(el => ({
+            controls:el.querySelectorAll("[lang]").length,
+            selected:el.querySelectorAll("[aria-current=true],[aria-pressed=true]").length,
+            label:el.getAttribute("aria-label")
+        }));
+        if (language.controls!==2 || language.selected!==1 || !language.label)
+            failures.push({lang,issue:"language switch semantics",language});
+        await page.goto(url("node_add",lang));
+        const cards=await page.locator(".option-card").evaluateAll(es=>es.map(el=>{
+            const p=el.querySelector("p").getBoundingClientRect(), a=el.querySelector(".button").getBoundingClientRect(), c=el.getBoundingClientRect();
+            return {gap:a.top-p.bottom, bottom:c.bottom-a.bottom, top:a.top, width:c.width};
+        }));
+        if(cards.length!==2||cards.some(c=>c.gap<8||c.bottom<16||c.width>1200)||Math.abs(cards[0].top-cards[1].top)>1)
+            failures.push({lang,issue:"onboarding options hierarchy/action alignment",cards});
+        await page.goto(url("storage",lang));
+        if(!await page.locator("main").getByText("9.17 MB",{exact:true}).first().isVisible() || !await page.locator("main").getByText("9172659 B",{exact:true}).first().isVisible())
+            failures.push({lang,issue:"adaptive storage size or exact byte evidence missing"});
         await page.setViewportSize({width:390,height:844});
         await page.goto(url("connection_new",lang));
         const field = page.locator("label:has(input:not([type=hidden]):not([type=checkbox]))").first();
@@ -74,9 +100,18 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         }
         // Check the native select's visual wrapper, end inset and keyboard
         // semantics without replacing or intercepting the native control.
+        const suggestions = await page.locator("input[list='connection-node-list']").evaluateAll(es=>es.map(el=>({
+            editable:!el.readOnly&&!el.disabled,
+            list:!!el.list,
+            icon:!!el.parentElement.querySelector("svg.panel-icon"),
+            pointer:getComputedStyle(el.parentElement.querySelector("svg.panel-icon")).pointerEvents,
+            described:!!document.getElementById(el.getAttribute("aria-describedby"))
+        })));
+        if(suggestions.length!==2||suggestions.some(x=>!x.editable||!x.list||!x.icon||x.pointer!=="none"||!x.described))
+            failures.push({lang,issue:"editable node suggestion semantics",suggestions});
         const select = page.locator("select[name=connectivity]");
         const selectStyle = await select.evaluate(el => {
-            const w = el.parentElement, c = getComputedStyle(w, "::after"), s = getComputedStyle(el);
+            const w = el.parentElement, c = getComputedStyle(w.querySelector("svg.panel-icon")), s = getComputedStyle(el);
             return {wrapper:w.classList.contains("select-control"), inset:parseFloat(c.insetInlineEnd),
                 pointer:c.pointerEvents, padding:parseFloat(s.paddingInlineEnd), appearance:s.appearance};
         });

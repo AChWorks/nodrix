@@ -23,7 +23,7 @@
 <div class="page-head"><a href="/monitoring">{{t .Lang "monitoring"}}</a><h1>{{t .Lang "reachability"}}</h1><p>{{t .Lang "probe_notice"}}</p></div>{{template "probe_tabs" .}}
 <section class="card"><form method="get" action="/monitoring/reachability" class="fields">
 <div class="inline-form">{{template "ops_field" (dict "page" . "key" "node")}}{{template "ops_field" (dict "page" . "key" "id")}}{{template "ops_field" (dict "page" . "key" "source_group")}}{{template "ops_field" (dict "page" . "key" "target_group")}}</div>
-<details><summary>{{t .Lang "probe_more_filters"}}</summary><div class="inline-form">{{template "ops_field" (dict "page" . "key" "source_network")}}{{template "ops_field" (dict "page" . "key" "target_network")}}{{template "ops_field" (dict "page" . "key" "kind")}}{{template "probe_windows" .}}</div></details>
+<details><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "probe_more_filters"}}</summary><div class="inline-form">{{template "ops_field" (dict "page" . "key" "source_network")}}{{template "ops_field" (dict "page" . "key" "target_network")}}{{template "ops_field" (dict "page" . "key" "kind")}}{{template "probe_windows" .}}</div></details>
 <button type="submit">{{t .Lang "show"}}</button></form><p class="sub">{{t .Lang "probe_filter_notice"}}</p></section>
 {{with .Ops.ProbePage}}<section class="card table-card"><div class="section-head"><h2>{{t $.Lang "probe_directions"}}</h2><small class="sub">{{t $.Lang "as_of"}} <bdi>{{date .ScopeSnapshotAt}}</bdi></small></div>{{template "probe_rows" (dict "rows" .Items "page" $)}}{{template "ops_pagination" $}}</section>{{else}}{{if .Error}}<p class="empty">{{t .Lang "read_unavailable"}}</p>{{end}}{{end}}
 {{end}}

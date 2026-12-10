@@ -209,6 +209,7 @@ func newPanelTemplate() (*template.Template, error) {
 		"destinationLabel": panelDestinationLabel,
 		"deliveryLabel":    panelDeliveryLabel,
 		"bytes":            panelBytes,
+		"storageBytes":     panelStorageBytes,
 		"date": func(t time.Time) string {
 			if t.IsZero() {
 				return "—"
@@ -230,7 +231,7 @@ func newPanelTemplate() (*template.Template, error) {
 			return a.Intent.Multipart.Set.Count()
 		},
 	}
-	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/operations.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html", "panel_assets/access.html", "panel_assets/catalog.html", "panel_assets/connections.html", "panel_assets/configuration_edit.html", "panel_assets/human_access.html")
+	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/panel_icons.html", "panel_assets/operations.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html", "panel_assets/access.html", "panel_assets/catalog.html", "panel_assets/connections.html", "panel_assets/configuration_edit.html", "panel_assets/human_access.html")
 }
 
 func newPanel(ctx context.Context, c panelConfig, b *backupManager, target string) (http.Handler, error) {
@@ -354,11 +355,17 @@ func panelBytes(n uint64) string {
 	v := float64(n)
 	for _, unit := range []string{"kB", "MB", "GB", "TB", "PB", "EB"} {
 		v /= 1000
-		if v < 1000 || unit == "EB" {
-			return fmt.Sprintf("%.2f %s", v, unit)
+		if v < 999.995 || unit == "EB" {
+			return strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.2f", v), "0"), ".") + " " + unit
 		}
 	}
 	return fmt.Sprint(n)
+}
+func panelStorageBytes(n int64) string {
+	if n < 0 {
+		return fmt.Sprintf("%d B", n)
+	}
+	return panelBytes(uint64(n))
 }
 func panelLang(r *http.Request) string {
 	if s := r.URL.Query().Get("lang"); s == "fa" || s == "en" {

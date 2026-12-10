@@ -9,14 +9,14 @@
 <fieldset><legend>{{t .lang .label}}</legend>
 <label>{{t .lang "onboarding_auth_mode"}}<span class="select-control"><select name="{{.prefix}}_mode">
 <option value="password">{{t .lang "password"}}</option><option value="key">{{t .lang "onboarding_private_key"}}</option>{{if and .keyConfigured .choices}}<option value="saved">{{t .lang "onboarding_saved"}}</option>{{end}}
-</select></span></label>
+</select>{{template "panel_icon" "chevron-down"}}</span></label>
 <fieldset data-auth-when="{{.prefix}}_mode:password"><label>{{t .lang "password"}}<input type="password" name="{{.prefix}}_password" autocomplete="new-password" data-required-when-active></label></fieldset>
 <fieldset data-auth-when="{{.prefix}}_mode:key"><label>{{t .lang "onboarding_private_key"}}<textarea rows="4" name="{{.prefix}}_key" dir="ltr" spellcheck="false" autocomplete="off" data-required-when-active></textarea></label>
 <label>{{t .lang "onboarding_passphrase"}}<input type="password" name="{{.prefix}}_passphrase" autocomplete="new-password"></label></fieldset>
-{{if and .keyConfigured .choices}}<fieldset data-auth-when="{{.prefix}}_mode:saved"><label>{{t .lang "onboarding_saved"}}<span class="select-control"><select name="{{.prefix}}_saved" data-required-when-active><option value="">—</option>{{range .choices}}<option value="{{.ID}}:{{.Revision}}">{{.ID}}</option>{{end}}</select></span></label></fieldset>{{end}}
+{{if and .keyConfigured .choices}}<fieldset data-auth-when="{{.prefix}}_mode:saved"><label>{{t .lang "onboarding_saved"}}<span class="select-control"><select name="{{.prefix}}_saved" data-required-when-active><option value="">—</option>{{range .choices}}<option value="{{.ID}}:{{.Revision}}">{{.ID}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label></fieldset>{{end}}
 {{if .keyConfigured}}<fieldset data-auth-when="{{.prefix}}_mode:password,key"><legend>{{t .lang "onboarding_optional_save"}}</legend><p class="sub">{{t .lang "onboarding_save_help"}}</p>
 <label>{{t .lang "onboarding_save_id"}}<input name="{{.prefix}}_save_id" dir="ltr" autocomplete="off"></label>
-{{if .choices}}<label>{{t .lang "onboarding_replace"}}<span class="select-control"><select name="{{.prefix}}_replace"><option value="">—</option>{{range .choices}}<option value="{{.ID}}:{{.Revision}}">{{.ID}}</option>{{end}}</select></span></label>{{end}}</fieldset>{{end}}
+{{if .choices}}<label>{{t .lang "onboarding_replace"}}<span class="select-control"><select name="{{.prefix}}_replace"><option value="">—</option>{{range .choices}}<option value="{{.ID}}:{{.Revision}}">{{.ID}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>{{end}}</fieldset>{{end}}
 </fieldset>
 {{end}}
 {{define "onboarding_hidden"}}<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="manifest" value="{{.Onboarding.Manifest}}"><input type="hidden" name="revision" value="{{.Onboarding.Revision}}">{{end}}
@@ -31,7 +31,7 @@
 {{define "onboarding_remove"}}
 {{if .choices}}<form method="post" action="/node-onboarding/bundles/{{.page.Onboarding.Selected.ID}}" class="fields busy-form" data-working="{{t .page.Lang "working"}}">
 {{template "onboarding_hidden" .page}}<input type="hidden" name="action" value="credential-delete"><input type="hidden" name="peer" value="{{.peer}}">
-<label>{{t .page.Lang .label}}<span class="select-control"><select name="credential" required><option value="">—</option>{{range .choices}}<option value="{{.ID}}:{{.Revision}}">{{.ID}}</option>{{end}}</select></span></label>
+<label>{{t .page.Lang .label}}<span class="select-control"><select name="credential" required><option value="">—</option>{{range .choices}}<option value="{{.ID}}:{{.Revision}}">{{.ID}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>
 <label class="check"><input type="checkbox" name="confirm" value="yes" required>{{t .page.Lang "onboarding_confirm_remove"}}</label>
 <button type="submit" class="danger-button">{{t .page.Lang "onboarding_remove"}}</button>
 </form>{{end}}
@@ -49,14 +49,14 @@
 {{ $form := .Onboarding.Create }}
 <form method="post" action="/node-onboarding/bundles" class="fields busy-form" data-working="{{t .Lang "working"}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="operation" value="{{$form.Operation}}">
-<label>{{t .Lang "onboarding_profile"}}<span class="select-control"><select name="profile" required><option value="">—</option>{{range .Onboarding.Profiles}}<option value="{{.Selection}}" {{if eq $form.Profile .Selection}}selected{{end}}>{{.ID}} · {{.Version}}{{if .IssuerSHA256}} · {{t $.Lang "onboarding_issuer_configured"}}{{end}}</option>{{end}}</select></span></label>
+<label>{{t .Lang "onboarding_profile"}}<span class="select-control"><select name="profile" required><option value="">—</option>{{range .Onboarding.Profiles}}<option value="{{.Selection}}" {{if eq $form.Profile .Selection}}selected{{end}}>{{.ID}} · {{.Version}}{{if .IssuerSHA256}} · {{t $.Lang "onboarding_issuer_configured"}}{{end}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>
 <label>{{t .Lang "node"}}<input name="node" value="{{$form.Node}}" dir="ltr" required></label>
 <fieldset><legend>{{t .Lang "onboarding_target"}}</legend>{{template "onboarding_profile_peer" (dict "lang" .Lang "prefix" "target" "peer" $form.Target "optional" false)}}</fieldset>
-<label>{{t .Lang "onboarding_route"}}<span class="select-control"><select name="jump_enabled"><option value="no" {{if ne $form.JumpEnabled "yes"}}selected{{end}}>{{t .Lang "onboarding_direct"}}</option><option value="yes" {{if eq $form.JumpEnabled "yes"}}selected{{end}}>{{t .Lang "onboarding_jump"}}</option></select></span></label>
+<label>{{t .Lang "onboarding_route"}}<span class="select-control"><select name="jump_enabled"><option value="no" {{if ne $form.JumpEnabled "yes"}}selected{{end}}>{{t .Lang "onboarding_direct"}}</option><option value="yes" {{if eq $form.JumpEnabled "yes"}}selected{{end}}>{{t .Lang "onboarding_jump"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label>
 <fieldset data-auth-when="jump_enabled:yes"><legend>{{t .Lang "onboarding_jump"}}</legend>{{template "onboarding_profile_peer" (dict "lang" .Lang "prefix" "jump" "peer" $form.Jump "optional" true)}}</fieldset>
 <p class="sub">{{t .Lang "onboarding_peer_help"}}</p>
 <label>{{t .Lang "onboarding_registration_expiry"}}<input name="registration_expiry" type="datetime-local" dir="ltr" value="{{$form.RegistrationExpiry}}" required></label>
-<label>{{t .Lang "onboarding_issuance"}}<span class="select-control"><select name="issuer_mode"><option value="manual" {{if ne $form.IssuerMode "dedicated"}}selected{{end}}>{{t .Lang "onboarding_external_issuer"}}</option><option value="dedicated" {{if eq $form.IssuerMode "dedicated"}}selected{{end}}>{{t .Lang "onboarding_dedicated_issuer"}}</option></select></span></label>
+<label>{{t .Lang "onboarding_issuance"}}<span class="select-control"><select name="issuer_mode"><option value="manual" {{if ne $form.IssuerMode "dedicated"}}selected{{end}}>{{t .Lang "onboarding_external_issuer"}}</option><option value="dedicated" {{if eq $form.IssuerMode "dedicated"}}selected{{end}}>{{t .Lang "onboarding_dedicated_issuer"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label>
 <fieldset data-auth-when="issuer_mode:dedicated"><p class="sub">{{t .Lang "onboarding_issuer_help"}}</p><label>{{t .Lang "onboarding_certificate_expiry"}}<input name="certificate_expiry" type="datetime-local" dir="ltr" value="{{$form.CertificateExpiry}}" data-required-when-active></label></fieldset>
 <label class="check"><input type="checkbox" name="confirm" value="yes" required>{{t .Lang "onboarding_create_confirm"}}</label>
 <button class="primary" type="submit">{{t .Lang "onboarding_create_selection"}}</button>
@@ -67,9 +67,9 @@
 {{define "node_onboarding"}}
 {{if eq .Page "node_add"}}
 <div class="page-head"><a href="/nodes">{{t .Lang "fleet_nodes"}}</a><h1>{{t .Lang "node_add"}}</h1><p>{{t .Lang "onboarding_choose_help"}}</p></div>
-{{if not .Offline}}<div class="workspace-grid">
-<section class="card"><h2>{{t .Lang "onboarding_ssh"}}</h2><p>{{t .Lang "onboarding_ssh_help"}}</p><a class="button primary" href="/node-onboarding/bundles">{{t .Lang "onboarding_choose_bundle"}}</a></section>
-<section class="card"><h2>{{t .Lang "onboarding_manual"}}</h2><p>{{t .Lang "register_help"}}</p><a class="button" href="/nodes/register">{{t .Lang "register"}}</a></section>
+{{if not .Offline}}<div class="workspace-grid option-grid">
+<section class="card option-card"><h2>{{t .Lang "onboarding_ssh"}}</h2><p>{{t .Lang "onboarding_ssh_help"}}</p><a class="button primary" href="/node-onboarding/bundles">{{t .Lang "onboarding_choose_bundle"}}</a></section>
+<section class="card option-card"><h2>{{t .Lang "onboarding_manual"}}</h2><p>{{t .Lang "register_help"}}</p><a class="button" href="/nodes/register">{{t .Lang "register"}}</a></section>
 </div>{{end}}
 {{else if eq .Page "onboarding_catalog"}}
 <div class="page-head"><a href="/node-onboarding">{{t .Lang "node_add"}}</a><h1>{{t .Lang "onboarding_catalog"}}</h1><p>{{t .Lang "onboarding_catalog_help"}}</p></div>
@@ -113,7 +113,7 @@
 <section class="card"><div class="section-head"><h2>{{t $.Lang "onboarding_credentials"}}</h2>{{if .AuthReady}}<span class="status s-enrolled">{{t $.Lang "onboarding_auth_ready"}}</span>{{end}}</div>
 <p>{{t $.Lang "onboarding_credentials_help"}}</p>
 {{if not .KeyConfigured}}<p class="sub">{{t $.Lang "onboarding_key_not_configured"}}</p>{{end}}
-{{if .AuthReady}}<details class="record"><summary>{{t $.Lang "onboarding_change_auth"}}</summary>{{end}}
+{{if .AuthReady}}<details class="record"><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "onboarding_change_auth"}}</summary>{{end}}
 <form method="post" action="/node-onboarding/bundles/{{.Selected.ID}}" class="fields busy-form" data-working="{{t $.Lang "working"}}" autocomplete="off">
 {{template "onboarding_hidden" $}}<input type="hidden" name="action" value="connect">
 {{template "onboarding_fields" (dict "lang" $.Lang "label" "onboarding_target" "prefix" "target" "keyConfigured" .KeyConfigured "choices" .TargetChoices)}}
@@ -130,7 +130,7 @@
 {{else if .IdentityIssuerSHA256}}<p>{{t $.Lang "onboarding_issue_help"}}</p>
 {{else}}<p>{{t $.Lang "onboarding_external_help"}}</p>
 <label>{{t $.Lang "onboarding_public_csr"}}<textarea rows="6" readonly dir="ltr" spellcheck="false">{{.IdentityCSR}}</textarea></label>
-<details><summary>{{t $.Lang "onboarding_public_request"}}</summary><label>{{t $.Lang "onboarding_public_request"}}<textarea rows="5" readonly dir="ltr" spellcheck="false">{{.IdentityRequestJSON}}</textarea></label></details>
+<details><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "onboarding_public_request"}}</summary><label>{{t $.Lang "onboarding_public_request"}}<textarea rows="5" readonly dir="ltr" spellcheck="false">{{.IdentityRequestJSON}}</textarea></label></details>
 <label>{{t $.Lang "onboarding_public_certificate"}}<textarea name="certificate" rows="6" dir="ltr" spellcheck="false" autocomplete="off" required></textarea></label>{{end}}
 <label class="check"><input type="checkbox" name="confirm" value="yes" required>{{t $.Lang "onboarding_confirm_effect"}}</label>
 <button class="primary" type="submit">{{if and .IdentityIssuerSHA256 (not .IdentityResponseSelected)}}{{t $.Lang "onboarding_issue_finalize"}}{{else}}{{t $.Lang "onboarding_finalize"}}{{end}}</button>
@@ -142,7 +142,7 @@
 {{if .CanRetry}}{{template "onboarding_action" (dict "page" $ "action" "submit" "title" "onboarding_retry" "help" "onboarding_retry_help")}}{{end}}
 </section>{{end}}
 {{end}}
-{{if or .TargetChoices .JumpChoices}}<section class="card"><details><summary>{{t $.Lang "onboarding_manage_saved"}}</summary>
+{{if or .TargetChoices .JumpChoices}}<section class="card"><details><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "onboarding_manage_saved"}}</summary>
 {{template "onboarding_remove" (dict "page" $ "choices" .TargetChoices "peer" "target" "label" "onboarding_target")}}
 {{template "onboarding_remove" (dict "page" $ "choices" .JumpChoices "peer" "jump" "label" "onboarding_jump")}}
 </details></section>{{end}}
