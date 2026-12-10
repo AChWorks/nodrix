@@ -337,7 +337,7 @@ func TestPanelEndpointAndSettingsConflict(t *testing.T) {
 func TestNativePanelManagement(t *testing.T) {
 	root := os.Getenv("NODRIX_PANEL_FIXTURE")
 	if root == "" {
-		t.Skip("requires validation/stage-b/panel-management.sh")
+		t.Skip("requires validation/stage-b/recovery-fixture.sh panel")
 	}
 	if !filepath.IsAbs(root) || !strings.HasPrefix(filepath.Base(root), "nodrix-panel-") {
 		t.Fatal("select private panel fixture")

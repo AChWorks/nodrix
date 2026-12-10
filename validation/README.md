@@ -1,0 +1,57 @@
+# Development validation
+
+Use Go as specified by the root `go.mod` and the existing Python 3 standard
+library. Run from a clean or intentionally edited checkout of this repository.
+Use an unprivileged, isolated development workspace; real native, browser and
+database qualification uses the separately documented test environments.
+
+## Select affected checks
+
+```sh
+# Compare the current checkout (including tracked edits and untracked files)
+# with its integration base. Fetch the target first when freshness matters.
+base=$(git merge-base HEAD origin/main)
+python3 -B validation/check.py --base "$base"
+python3 -B validation/check.py --base "$base" --run
+```
+
+For an integrated commit, specify the intended prior revision explicitly.
+The first command only plans checks. The second runs them and performs
+basic diff, simple local Markdown inline-link/heading and Python/shell syntax checks; JavaScript syntax uses Node when
+available. Read any manual items: the selector does not certify an
+installed feature or authorize native effects. It never runs a real-host
+qualification suite automatically.
+
+| Actual change | Appropriate ordinary validation |
+| --- | --- |
+| Documentation or project metadata | Diff and affected links/schema; no Go discovery, build or functional tests |
+| Go implementation or embedded runtime input | Affected package and reverse transitive import consumers, including test imports |
+| Go test-only input | Its owning package |
+| Root module dependencies or unknown configuration | Conservative full root regression and packaging tests; inspect actual consumers |
+| Release Python tooling | Packaging unit tests; exact source/distribution verification when affected |
+| Validation fixture | Fixture-specific local tests when available; relevant documented opt-in checks only |
+| Validation selector | Its own selection tests |
+
+A genuinely comment-only or translation/display-text change embedded in
+executable source may need only diff review, syntax or the specific
+message/catalog test. The automatic planner conservatively treats changed
+Go source/templates as code because their paths alone cannot establish
+non-functional intent. Review that plan rather than running unrelated
+tests merely because a path matches. Never skip a behavioral, build-tag,
+embedded-template or contract change based on its label. No hosted
+workflow currently auto-runs these checks.
+
+Run the full race regression once where warranted; explicit `go vet` is
+followed by `go test -race -vet=off -count=1` rather than repeating vet
+and a second non-race test pass. Verify module contents for changed
+dependency inputs or release qualification. Reuse exact unaffected
+evidence; do not treat skips as passes.
+
+## Further qualification
+
+- [Stage B](stage-b/README.md): opt-in component, PostgreSQL, browser,
+  installed-runtime and native fixture procedures. Select actual consumers
+  and distinguish local test evidence from real installed acceptance.
+- [Stage A](stage-a/README.md): historical reproduction, not an ongoing gate.
+- [R1 #69](https://github.com/AChWorks/nodrix/issues/69): current delivery
+  requirements and evidence. [Roadmap](../docs/ROADMAP.md) owns release scope.

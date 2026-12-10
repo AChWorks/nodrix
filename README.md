@@ -50,6 +50,8 @@ Confirm that both the executable and Controller launcher report `OK`. Then repla
 sudo sh ./install-controller-linux-amd64.sh -ip SERVER_IP
 ```
 
+If already signed in as root, omit `sudo`.
+
 The native setup prepares the Controller service and local PostgreSQL database. No Go compiler is required on the target. See [Controller setup](docs/OPERATIONS.md#fresh-controller-host-setup) for prerequisites, database and HTTPS options, and [launcher verification](docs/OPERATIONS.md#release-bound-controller-launcher) for alternate artifact sources.
 
 ### 3. Open the dashboard
@@ -84,7 +86,7 @@ Check the [release notes](https://github.com/AChWorks/nodrix/releases) for the s
 
 ## Development
 
-For contributors and technical reviewers, the [project specification](docs/PROJECT-SPEC.md), [architecture](docs/ARCHITECTURE.md), [program](https://github.com/AChWorks/nodrix/issues/1), [recovery acceptance](https://github.com/AChWorks/nodrix/issues/28), [Stage A](validation/stage-a/README.md) and [Stage B](validation/stage-b/README.md) validation guides describe the development requirements, evidence and delivery process. Follow the applicable repository and review/authorization requirements. See also the [project descriptor](achworks.yaml) and [Koinon engineering contracts](https://github.com/AChWorks/koinon).
+For contributors and technical reviewers, the [project specification](docs/PROJECT-SPEC.md), [architecture](docs/ARCHITECTURE.md), [program](https://github.com/AChWorks/nodrix/issues/1), [recovery acceptance](https://github.com/AChWorks/nodrix/issues/28), [Stage A](validation/stage-a/README.md) and [Stage B](validation/stage-b/README.md) validation guides describe the development requirements, evidence and delivery process. Start with [development instructions](AGENTS.md) and [change-impact validation](validation/README.md). Follow the applicable repository and review/authorization requirements. See also the [project descriptor](achworks.yaml) and [Koinon engineering contracts](https://github.com/AChWorks/koinon).
 
 ## License
 

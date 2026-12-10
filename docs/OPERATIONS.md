@@ -1,5 +1,19 @@
 # Native operational management
 
+Use [Getting started](../README.md#getting-started) for the short user
+journey. This document is the detailed operations reference; select the
+section that matches the task.
+
+| Task | Section |
+| --- | --- |
+| Local setup / dashboard | [Controller](#fresh-controller-host-setup), [launcher](#release-bound-controller-launcher), [console](#local-interactive-console) |
+| Node setup / management | [Agent](#local-agent-host-installation), [Add node](#controller-panel-add-node), [manual enrollment](#manual-enrollment-of-a-new-or-existing-local-only-agent), [management paths](#alternate-authenticated-management-paths) |
+| Native resources | [Engine discovery](#engine-discovery), [deployment](#local-deployment-preparation-and-activation-r1-development-contract), [Connections](#connections-in-web-and-interactive-console-r1-development), [lifecycle](#independent-engine-instance-lifecycle-r1) |
+| Diagnose / operate | [Reachability](#directional-reachability-and-contextual-diagnosis), [logs and retention](#operational-logs-and-native-retention), [recovery](RECOVERY.md) |
+| Programmatic access | [HTTPS API/MCP](#delegated-https-api-and-mcp-r1-development-contract) |
+| Supported scope | [Actual coverage](#actual-coverage-boundary), [R1 acceptance](https://github.com/AChWorks/nodrix/issues/69) |
+
+
 The optional live Controller panel starts at Overview. Use Nodes to register
 already provisioned identities, inspect enrollment and last contact, and
 navigate to node-scoped Connectivity, Monitoring and Operations. Connectivity
