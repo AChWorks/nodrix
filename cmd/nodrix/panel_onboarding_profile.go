@@ -30,7 +30,7 @@ func newOnboardingCreate() onboardingCreateView {
 }
 
 func (p *panel) fillOnboardingProfiles(v *panelOnboardingView) {
-	if p.cfg.SSHOnboardingProfiles == "" || !v.CatalogConfigured {
+	if p.cfg.SSHOnboardingProfiles == "" {
 		return
 	}
 	v.ProfileConfigured = true

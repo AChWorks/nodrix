@@ -216,6 +216,9 @@ func TestIndependentOnboardingPostgres(t *testing.T) {
 	panelServer.URL = cfg.PublicURL
 	owner := panelClientAt(t, panelServer)
 	owner.login()
+	// Independent profiles remain selectable without an SSH bundle catalog.
+	requirePanelText(t, owner.get("/node-onboarding/command?lang=en", 200), "command:"+commandProfile.Revision)
+	requirePanelText(t, owner.get("/node-onboarding/offline?lang=en", 200), "offline:"+offlineProfile.Revision)
 	values := func(mode, id, node string, p resolvedOnboardingProfile) url.Values {
 		return url.Values{"operation": {id}, "node": {node}, "profile": {mode + ":" + p.Revision},
 			"registration_expiry": {time.Now().Add(10 * time.Minute).UTC().Format(time.RFC3339)},
@@ -293,6 +296,10 @@ func TestIndependentOnboardingPostgres(t *testing.T) {
 		_, _ = io.Copy(io.Discard, res2.Body)
 	}
 	joinMachine(config, "command-node")
+	if _, err = prepareIndependentJoin(ctx, code, commandProfile.Profile.Version, commandProfile.Profile.BinaryIdentity, config); err != nil {
+		t.Fatal("enrolled identity retry:", err)
+	}
+	requirePanelText(t, owner.get("/node-onboarding/command", 200), "/node-onboarding/command/"+operation)
 	detail := owner.get("/node-onboarding/command/"+operation, 200)
 	requirePanelText(t, detail, "command-node")
 	if bytes.Contains(detail, []byte(code)) {
