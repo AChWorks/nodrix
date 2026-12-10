@@ -246,12 +246,13 @@ implementation PR.
 
 ### Release-bound Controller launcher
 
-The Linux release candidate includes a platform-specific
-`install-controller-linux-ARCH.sh` alongside its executable. The
-launcher is generated from the tracked template and the exact candidate
-version, platform asset, byte count and SHA-256. It is covered by the
-same independently accepted release checksums. Obtain and verify the
-launcher itself from an accepted release before executing it; a digest
+The Linux release candidate includes platform-specific
+`install-controller-linux-ARCH.sh` and `install-agent-linux-ARCH.sh`
+alongside its executable. Both use one tracked template with their fixed
+local setup role and the exact candidate version, platform asset, byte
+count and SHA-256. Both are covered by the same independently accepted
+release checksums. Obtain and verify the selected launcher itself from
+an accepted release before executing it; a digest
 embedded in an unverified script does not establish publisher trust.
 
 For example, with an accepted Linux amd64 launcher already present,
@@ -266,7 +267,7 @@ otherwise the launcher selects the exact versioned official HTTPS asset
 URL. Select the accepted mirror asset URL or a verified local executable
 explicitly with `--artifact FILE_OR_HTTPS_URL` before native setup
 options. The launcher checks both selected length and SHA-256 before
-executing only the local Controller setup entry point. It does not
+executing only the selected local setup entry point. It does not
 fetch a mutable script, resolve a new version, disable TLS verification,
 or switch to another source after a mismatch. No mirror, network access
 or curl is required when the selected artifact is local. An HTTPS source
@@ -279,7 +280,7 @@ native installer retains its own recovery intent. Use `--help` for
 launcher usage or `-- -help` to inspect the verified executable's
 native options.
 
-The generated asset and actual local/HTTPS transfer, mismatched bytes,
+Both generated assets and actual local/HTTPS transfer, mismatched bytes,
 TLS failure, native exit status and cleanup are tested by the packaging
 suite. Private release metadata remains unpublished: the constructed
 official URL is a future distribution locator, not a claim that an
@@ -477,6 +478,20 @@ NODRIX executable:
 ```sh
 nodrix setup agent -version "$VERSION" -sha256 "$SHA256"
 ```
+
+For the matching independently verified Linux amd64 release launcher
+and an already prepared local configuration, the equivalent command is:
+
+```sh
+sh ./install-agent-linux-amd64.sh -config /absolute/prepared/agent.json
+```
+
+Omit `-config` to select the default prepared identity. The launcher
+uses the same exact-release acquisition and verification described in
+[Release-bound Controller launcher](#release-bound-controller-launcher).
+It does not prepare or join a Node, install an engine, or execute a remote
+command. Private candidates require the matching adjacent verified binary
+or an explicit verified local artifact source.
 
 The default configuration is the same finalized Node identity used by
 SSH-assisted first installation at

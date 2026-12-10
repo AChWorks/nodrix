@@ -10,9 +10,9 @@ import tempfile
 import threading
 import unittest
 
-from controller_installer import controller_installer
+from release_installer import installer_assets, release_installer
 
-TEMPLATE = Path(__file__).with_name("install-controller.sh.in").read_text()
+TEMPLATE = Path(__file__).with_name("install-release.sh.in").read_text()
 BINARY = b'#!/bin/sh\nprintf "%s\\n" "$@"\nexit 0\n'
 VERSION = "private-candidate+' exact"
 ASSET = "nodrix-linux-amd64"
@@ -22,7 +22,7 @@ def identity(raw):
     return {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
 
 
-class ControllerInstallerTest(unittest.TestCase):
+class InstallerChecks:
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="nodrix-launcher-")
         self.addCleanup(self.temp.cleanup)
@@ -31,14 +31,14 @@ class ControllerInstallerTest(unittest.TestCase):
         self.bundle.mkdir()
         self.scratch = self.root / "private scratch"
         self.scratch.mkdir(mode=0o700)
-        self.launcher = self.bundle / "install-controller-linux-amd64.sh"
+        self.launcher = self.bundle / installer_assets("linux", "amd64")[self.role]
         self.artifact = self.bundle / ASSET
         self.artifact.write_bytes(BINARY)
         self.write_launcher()
         self.env = dict(os.environ, TMPDIR=str(self.scratch))
 
     def write_launcher(self, raw=BINARY):
-        self.launcher.write_text(controller_installer(VERSION, ASSET, identity(raw), TEMPLATE))
+        self.launcher.write_text(release_installer(self.role, VERSION, ASSET, identity(raw), TEMPLATE))
 
     def invoke(self, *args, success=True, env=None):
         p = subprocess.run(["sh", str(self.launcher), *args], cwd=self.root,
@@ -50,14 +50,15 @@ class ControllerInstallerTest(unittest.TestCase):
 
     def check_identity(self, result, *args, raw=BINARY):
         self.assertEqual(result.stdout.splitlines(),
-                         ["setup", "controller", *args, "-version", VERSION,
+                         ["setup", self.role, *args, "-version", VERSION,
                           "-sha256", identity(raw)["sha256"]])
 
     def test_adjacent_exact_artifact_and_native_flags(self):
         # Deliberately run from another working directory. A selected
         # filename with spaces and quote-containing version stay literals.
-        args = ("-ip", "192.0.2.7", "-version", "operator-value",
-                "-owner", "test owner")
+        args = (("-ip", "192.0.2.7", "-owner", "test owner") if self.role == "controller"
+                else ("-config", "/private/prepared agent.json"))
+        args += ("-version", "operator-value")
         self.check_identity(self.invoke(*args), *args)
         self.assertEqual(self.artifact.read_bytes(), BINARY)
 
@@ -66,7 +67,11 @@ class ControllerInstallerTest(unittest.TestCase):
         other.write_bytes(BINARY)
         self.artifact.unlink()
         self.check_identity(self.invoke("--artifact", str(other), "--", "-help"), "-help")
-        self.assertIn("Controller installer", self.invoke("--help").stdout)
+        help_text = self.invoke("--help").stdout
+        self.assertIn(self.role.capitalize() + " installer", help_text)
+        if self.role == "agent":
+            self.assertIn("already prepared Agent configuration", help_text)
+            self.assertIn("does not enroll", help_text)
         self.assertIn("select an artifact", self.invoke("--artifact", success=False).stderr)
 
     def test_mismatch_and_no_implicit_fallback(self):
@@ -146,6 +151,14 @@ class ControllerInstallerTest(unittest.TestCase):
         subprocess.run(["sh", "-n", str(self.launcher)], check=True)
         if shutil.which("shellcheck"):
             subprocess.run(["shellcheck", str(self.launcher)], check=True)
+
+
+class ControllerInstallerTest(InstallerChecks, unittest.TestCase):
+    role = "controller"
+
+
+class AgentInstallerTest(InstallerChecks, unittest.TestCase):
+    role = "agent"
 
 
 if __name__ == "__main__":

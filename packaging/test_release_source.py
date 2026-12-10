@@ -1,6 +1,7 @@
 """Source archive identity checks against Git's native tree implementation."""
 from pathlib import Path
 import runpy
+import hashlib
 import subprocess
 import tempfile
 import unittest
@@ -8,6 +9,8 @@ import unittest
 verify = runpy.run_path(str(Path(__file__).with_name("verify-release-source.py")))
 unpack = verify["unpack"]
 verify_source_tree = verify["verify_source_tree"]
+verify_installers = verify["verify_installers"]
+from release_installer import installer_assets, release_installer
 
 
 class SourceTreeTest(unittest.TestCase):
@@ -68,6 +71,37 @@ class SourceTreeTest(unittest.TestCase):
                 verify_source_tree(work, files | {"outside"}, expected)
             with self.assertRaisesRegex(RuntimeError, "invalid expected Git tree identity"):
                 verify_source_tree(work, files, "not-a-tree")
+
+
+class InstallerManifestTest(unittest.TestCase):
+    def test_exact_role_assets_and_binding(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            source = root / "source"
+            (source / "packaging").mkdir(parents=True)
+            template = Path(__file__).with_name("install-release.sh.in").read_text()
+            (source / "packaging/install-release.sh.in").write_text(template)
+            roles = installer_assets("linux", "amd64")
+            asset = "nodrix-linux-amd64"
+            selected = {"bytes": 7, "sha256": hashlib.sha256(b"fixture").hexdigest()}
+            manifest = {"release": {"os": "linux", "arch": "amd64", "version": "preview",
+                                    "identity": selected}, "asset": asset,
+                        "installers": roles.copy(), "artifacts": {name: {} for name in roles.values()}}
+            for role, name in roles.items():
+                (root / name).write_text(release_installer(role, "preview", asset, selected, template))
+            verify_installers(root, source, manifest)
+            del manifest["installers"]["agent"]
+            with self.assertRaisesRegex(RuntimeError, "installer selection mismatch"):
+                verify_installers(root, source, manifest)
+            manifest["installers"] = roles
+            name = roles["agent"]
+            original = manifest["artifacts"].pop(name)
+            with self.assertRaisesRegex(RuntimeError, "missing from artifact inventory"):
+                verify_installers(root, source, manifest)
+            manifest["artifacts"][name] = original
+            (root / name).write_bytes((root / roles["controller"]).read_bytes())
+            with self.assertRaisesRegex(RuntimeError, "does not bind selected role"):
+                verify_installers(root, source, manifest)
 
 
 if __name__ == "__main__":

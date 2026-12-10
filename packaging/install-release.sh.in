@@ -6,13 +6,16 @@ set -eu
 umask 077
 
 usage() {
-    printf '%s\n' "NODRIX Controller installer: $version ($asset)" \
-        'Usage: sh INSTALLER [--artifact FILE_OR_HTTPS_URL] [--] [Controller setup options]' \
-        'Example: sh INSTALLER -ip SERVER_IP' \
+    printf '%s\n' "NODRIX $role_label installer: $version ($asset)" \
+        "Usage: sh INSTALLER [--artifact FILE_OR_HTTPS_URL] [--] [$role_label setup options]" \
+        "Example: sh INSTALLER $example" \
         'By default use the matching adjacent executable, or the exact official release URL.' \
         'Select an accepted mirror URL or local file with --artifact.' \
         'The installer must itself be obtained and verified from an accepted release.' \
         'Pass -- -help for the native setup options. Normal setup requires a local administrator.'
+    if [ "$role" = agent ]; then
+        printf '%s\n' 'Requires an already prepared Agent configuration; does not enroll a node.'
+    fi
 }
 fail() {
     printf 'NODRIX installer: %s\n' "$*" >&2
@@ -88,6 +91,6 @@ observed_digest=$(sha256sum < "$stage/nodrix") || fail 'cannot verify acquired a
 chmod 0500 "$stage/nodrix" || fail 'cannot prepare verified executable'
 
 # Fixed role and identity: user options select only the existing native
-# Controller setup. Append the bound flags so no ordinary option can
+# setup entry point. Append the bound flags so no ordinary option can
 # substitute a different release identity.
-"$stage/nodrix" setup controller "$@" -version "$version" -sha256 "$digest"
+"$stage/nodrix" setup "$role" "$@" -version "$version" -sha256 "$digest"

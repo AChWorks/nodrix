@@ -301,14 +301,15 @@ candidate PR and checklist, not this reproducibility command.
 
 For release launcher and source-tree regression, run
 `python3 -B -m unittest discover -s packaging -p 'test_*.py' -v`.
-The launcher tests exercise the generated script with a harmless local
-executable and actual loopback HTTPS (curl and openssl required for the
+The Controller and Agent launcher tests exercise the same template with
+a harmless local executable and actual loopback HTTPS (curl and openssl required for the
 TLS case), including exact adjacent/explicit local selection, accepted
 TLS, digest/length mismatch, rejected insecure redirect/untrusted CA,
 native exit status and scoped temporary cleanup. ShellCheck is used
-when present. The candidate verifier also compares the generated launcher
-to the source template and exact release identity; actual public release
-retrieval and native installation remain separate evidence.
+when present. The candidate verifier also checks the complete launcher
+inventory and binds each role to the source template and exact release
+identity; actual public release retrieval and native installation remain
+separate evidence.
 
 For native package ownership and selected-account diagnostic boundary
 checks, run the ordinary `TestNativePackageObservation*` and
