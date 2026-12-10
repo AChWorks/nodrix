@@ -13,8 +13,12 @@ import os
 import stat
 from pathlib import Path, PurePosixPath
 import subprocess
+import sys
 import tarfile
 import tempfile
+# Do not create untracked bytecode in an exact source checkout.
+sys.dont_write_bytecode = True
+from controller_installer import controller_installer
 
 
 def require(condition, message):
@@ -133,6 +137,22 @@ def main():
         source_files = unpack(root / "source.tar.gz", work)
         count = verify_source_tree(work, source_files, manifest["tree"])
         print("RELEASE_SOURCE_TREE_PASS", manifest["tree"], "files=" + str(count), flush=True)
+        # Older candidates predate this optional distribution member.
+        # When present, verify the generated asset against the exact
+        # accepted executable identity and archived template, not just
+        # its own manifest checksum.
+        installer = manifest.get("controller_installer")
+        if installer is not None:
+            release = manifest["release"]
+            expected = "install-controller-" + release["os"] + "-" + release["arch"] + ".sh"
+            require(release["os"] == "linux" and installer == expected and
+                    installer in manifest["artifacts"], "installer selection mismatch")
+            template = (work / "nodrix/packaging/install-controller.sh.in").read_text(encoding="utf-8")
+            rendered = controller_installer(release["version"], manifest["asset"],
+                                            release["identity"], template)
+            require((root / installer).read_bytes() == rendered.encode("utf-8"),
+                    "installer does not bind selected release and source template")
+            print("RELEASE_CONTROLLER_INSTALLER_BINDING_PASS", installer, flush=True)
         archive = unpack(root / source["artifact"], work / "modules")
         inventory = read_json(work / "modules" / "module-source.json")
         require(inventory["schema"] == 2 and len(inventory["modules"]) == source["modules"] and

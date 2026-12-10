@@ -9,8 +9,12 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tarfile
 from datetime import datetime, timezone
+# Do not create untracked bytecode in an exact source checkout.
+sys.dont_write_bytecode = True
+from controller_installer import controller_installer
 
 
 def run(*args):
@@ -227,6 +231,13 @@ def main():
     notices = collect_notices(out, deps, packages, Path(env["GOROOT"]))
     module_source = collect_module_source(out, deps, Path(env["GOMODCACHE"]))
     raw = identity(binary)
+    installer_name = None
+    if env["GOOS"] == "linux":
+        installer_name = "install-controller-" + env["GOOS"] + "-" + env["GOARCH"] + ".sh"
+        launcher = out / installer_name
+        launcher.write_text(controller_installer(a.version, binary.name, raw,
+            Path("packaging/install-controller.sh.in").read_text(encoding="utf-8")), encoding="utf-8")
+        launcher.chmod(0o755)
     components = []
     for name, m in sorted(deps.items()):
         components.append({"type": "library", "name": name, "version": m["Version"],
@@ -260,6 +271,7 @@ def main():
         "release": {"component": "nodrix", "version": a.version, "os": env["GOOS"], "arch": env["GOARCH"],
                     "identity": raw},
         "artifacts": {f.name: identity(f) for f in sorted(out.iterdir()) if f != pending},
+        **({"controller_installer": installer_name} if installer_name else {}),
         "module_source": module_source,
         "license_evidence": "linked module notices and exact module source collected; distribution and corresponding-source review pending"})
     (out / "SHA256SUMS").write_text("".join(

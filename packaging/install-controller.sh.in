@@ -1,0 +1,91 @@
+# Generated with the exact built release identity. Accept it independently.
+# This launcher is distributed as a checksummed release asset. It does
+# not select "latest", interpret downloaded scripts, or trust a digest
+# obtained from the artifact source. The native executable owns setup.
+set -eu
+umask 077
+
+usage() {
+    printf '%s\n' "NODRIX Controller installer: $version ($asset)" \
+        'Usage: sh INSTALLER [--artifact FILE_OR_HTTPS_URL] [--] [Controller setup options]' \
+        'Example: sh INSTALLER -ip SERVER_IP' \
+        'By default use the matching adjacent executable, or the exact official release URL.' \
+        'Select an accepted mirror URL or local file with --artifact.' \
+        'The installer must itself be obtained and verified from an accepted release.' \
+        'Pass -- -help for the native setup options. Normal setup requires a local administrator.'
+}
+fail() {
+    printf 'NODRIX installer: %s\n' "$*" >&2
+    exit 1
+}
+
+source=''
+if [ "${1-}" = --help ]; then
+    usage
+    exit 0
+fi
+if [ "${1-}" = --artifact ]; then
+    [ "$#" -ge 2 ] && [ -n "$2" ] || fail 'select an artifact file or HTTPS URL'
+    source=$2
+    shift 2
+fi
+if [ "${1-}" = -- ]; then
+    shift
+fi
+
+if [ -z "$source" ]; then
+    case $0 in
+        */*) adjacent=${0%/*}/$asset ;;
+        *) adjacent=./$asset ;;
+    esac
+    if [ -e "$adjacent" ] || [ -L "$adjacent" ]; then
+        source=$adjacent
+    else
+        source=$official
+    fi
+fi
+
+# Use an invocation-owned, private directory; no system-owned installation
+# file is written here. An operator can select an executable scratch
+# filesystem with a trusted parent via TMPDIR (for example noexec /tmp).
+stage=$(mktemp -d "${TMPDIR:-/tmp}/nodrix-bootstrap.XXXXXXXXXX") ||
+    fail 'cannot create private scratch directory'
+cleanup() {
+    rc=$?
+    trap - 0
+    if ! rm -f -- "$stage/nodrix" || ! rmdir -- "$stage"; then
+        printf '%s\n' 'NODRIX installer: private scratch cleanup incomplete' >&2
+    fi
+    exit "$rc"
+}
+trap cleanup 0
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+case $source in
+    https://*)
+        command -v curl >/dev/null 2>&1 || fail 'curl unavailable; use the verified local executable instead'
+        # No caller curl config, TLS bypass, protocol downgrade or
+        # implicit weaker fallback. Normal system/selected CA trust.
+        curl --disable --globoff --proto '=https' --proto-redir '=https' \
+            --location --fail --silent --show-error --max-filesize "$bytes" \
+            --output "$stage/nodrix" -- "$source" ||
+            fail 'artifact acquisition failed; select an accepted source and retry'
+        ;;
+    *://*) fail 'select an HTTPS artifact source or a local file' ;;
+    *)
+        [ -f "$source" ] || fail 'selected local artifact is not a regular file'
+        cp -- "$source" "$stage/nodrix" || fail 'cannot copy selected local artifact'
+        ;;
+esac
+observed_bytes=$(wc -c < "$stage/nodrix") || fail 'cannot measure acquired artifact'
+[ "$observed_bytes" -eq "$bytes" ] || fail 'artifact length differs from selected release'
+observed_digest=$(sha256sum < "$stage/nodrix") || fail 'cannot verify acquired artifact'
+[ "${observed_digest%% *}" = "$digest" ] || fail 'artifact SHA-256 differs from selected release'
+chmod 0500 "$stage/nodrix" || fail 'cannot prepare verified executable'
+
+# Fixed role and identity: user options select only the existing native
+# Controller setup. Append the bound flags so no ordinary option can
+# substitute a different release identity.
+"$stage/nodrix" setup controller "$@" -version "$version" -sha256 "$digest"

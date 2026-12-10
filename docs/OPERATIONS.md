@@ -180,9 +180,8 @@ verified executable, run as the local administrator:
 
 Replace the placeholders with the selected actual release, independently
 accepted digest and local server address. Do not calculate the expected
-digest solely from unknown downloaded bytes. This is a local-file entry
-point; a public one-line download/bootstrap and distribution acceptance
-remain separate. No Go compiler is required on the target.
+digest solely from unknown downloaded bytes. This is the local-file entry point also used by the release-bound
+Controller launcher described below. No Go compiler is required on the target.
 
 The ordinary default creates a dedicated unprivileged
 `nodrix-controller` service account, a protected setup intent, a marked
@@ -241,9 +240,51 @@ installation rather than changing first-install arguments to overwrite it.
 The private real-PostgreSQL/process qualification is
 `python3 -B validation/stage-b/controller-setup.py`. Actual native
 systemd installed evidence and the remaining clean-host acquisition,
-public bootstrap, independent Agent join, and physical acceptance gates
+published artifact retrieval, independent Agent join, and physical acceptance gates
 are in [R1 #69](https://github.com/AChWorks/nodrix/issues/69) and its
 implementation PR.
+
+### Release-bound Controller launcher
+
+The Linux release candidate includes a platform-specific
+`install-controller-linux-ARCH.sh` alongside its executable. The
+launcher is generated from the tracked template and the exact candidate
+version, platform asset, byte count and SHA-256. It is covered by the
+same independently accepted release checksums. Obtain and verify the
+launcher itself from an accepted release before executing it; a digest
+embedded in an unverified script does not establish publisher trust.
+
+For example, with an accepted Linux amd64 launcher already present,
+run as the local administrator (replace `SERVER_IP`):
+
+```sh
+sh ./install-controller-linux-amd64.sh -ip SERVER_IP
+```
+
+If the matching executable is next to the launcher, it is used directly;
+otherwise the launcher selects the exact versioned official HTTPS asset
+URL. Select the accepted mirror asset URL or a verified local executable
+explicitly with `--artifact FILE_OR_HTTPS_URL` before native setup
+options. The launcher checks both selected length and SHA-256 before
+executing only the local Controller setup entry point. It does not
+fetch a mutable script, resolve a new version, disable TLS verification,
+or switch to another source after a mismatch. No mirror, network access
+or curl is required when the selected artifact is local. An HTTPS source
+requires curl and the normal trusted CA configuration. The POSIX shell
+launcher uses native core utilities and a private invocation directory;
+choose an administrator-controlled executable scratch filesystem via
+`TMPDIR` if the default scratch location is mounted noexec. Ordinary
+completion/failure removes only the launcher's temporary copy; the
+native installer retains its own recovery intent. Use `--help` for
+launcher usage or `-- -help` to inspect the verified executable's
+native options.
+
+The generated asset and actual local/HTTPS transfer, mismatched bytes,
+TLS failure, native exit status and cleanup are tested by the packaging
+suite. Private release metadata remains unpublished: the constructed
+official URL is a future distribution locator, not a claim that an
+asset is available there. Actual official/mirror publication, retrieval,
+and clean-host installation remain separate acceptance evidence.
 
 ## Private evaluation: installation walkthrough
 
@@ -251,7 +292,7 @@ Use an exact, independently accepted Preview binary and matching source/unit
 templates from [candidate preparation](#private-release-candidate-preparation).
 This describes the administrator-assisted machine workflow also consumed
 by the local interactive console, independently of the fresh Controller
-host setup command and the remaining public bootstrap/short Agent
+host setup command and the remaining public retrieval/short Agent
 install/join work required by the active R1
 [installation and functional completion decision](https://github.com/AChWorks/nodrix/issues/69). It does not assume an empty host or authorize a new
 account, package, trust root, network listener or service replacement.
@@ -1725,7 +1766,8 @@ python3 packaging/build-release.py --version <intended-tag> --channel preview --
 (cd /absolute/new/candidate-dir && sha256sum -c SHA256SUMS)
 ```
 
-This prepares a raw executable for S2, an exact Git source archive,
+This prepares a raw executable for S2, a release-bound Controller
+launcher on Linux, an exact Git source archive,
 binary build information, a CycloneDX module-level SBOM, the selected
 Go module source archives, and the license and notice files found at the
 linked package/module source roots (including Go and the embedded
@@ -1754,6 +1796,9 @@ bytes, paths and executable modes and compares it to the candidate tree
 before rebuilding; an internally consistent archive checksum alone does
 not prove complete or matching project source. The tree check does not
 require Git in the receiving environment or establish publisher trust.
+For candidates containing a Controller launcher, the verifier also
+regenerates it from the archived template and selected release identity
+and compares the exact bytes.
 The verifier uses a temporary empty module and build cache and only the
 packaged local file proxy, with committed `go.sum` checksums. It checks
 the rebuilt program/module identity, not binary equality (the Git archive
@@ -1771,8 +1816,8 @@ accepted. No remote metadata or upload status is fabricated. Publish only
 after independent review, applicable corresponding-source and dependency
 license review, and Owner release authorization.
 
-For release preparation, retain the exact executable, manifest and
-checksums, source archive, module-source archive, build/verification
+For release preparation, retain the exact executable, platform launcher,
+manifest and checksums, source archive, module-source archive, build/verification
 instructions, build information, SBOM and notices together. The
 [AGPL v3 license](../LICENSE) distinguishes Corresponding Source (§1),
 non-source distribution (§6) and remote interaction with modified
