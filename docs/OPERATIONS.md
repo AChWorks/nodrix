@@ -319,6 +319,33 @@ restoration. The representative installed acceptance is tracked in
 [R1](https://github.com/AChWorks/nodrix/issues/69); additional physical-host
 and external qualification follows the later-release allocation in ROADMAP.
 
+### Prepare initial dashboard IP access
+
+On a newly prepared Controller, the existing local `panel init` command
+can generate the dashboard's independent IP-SAN TLS certificate with
+`-initial-ip SERVER_IP`. Omit `-listen` to bind on port 7788; select an
+explicit listener/port as needed. An explicitly selected HTTPS public
+origin for the same IP (for example with an externally mapped port) is
+preserved. Use the existing `-state`, `-catalog`, `-config`, owner and
+password options. The installer must run under the selected service
+identity with a suitable protected parent. This prepares configuration,
+not an installed Controller service or proof of external reachability.
+
+The command returns the HTTPS origin, public certificate path and its
+canonical PEM SHA-256 generation identity. Retrieve only the public
+certificate through authenticated local/SSH access and establish trust
+in that exact certificate on the operator's client before signing in.
+The self-signed certificate is not publicly trusted by default; client
+trust configuration depends on the OS/browser. Do not bypass certificate
+warnings. A selected publicly trusted certificate, direct ACME or
+existing trusted HTTPS ingress remains available through the ordinary
+panel configuration path. The initial TLS store reuses its exact
+published generation after an interrupted setup or listener conflict;
+existing owner settings and trust material are not replaced on rerun.
+An explicit certificate change is a separate selected configuration
+operation. No public CA, domain, or change to the machine mTLS identity
+is needed for the initial IP method.
+
 ## Manual enrollment of a new or existing local-only Agent
 
 Select the intended node identity and Controller epoch, an independently
@@ -903,11 +930,46 @@ Use the returned key-file location and keep the separately protected
 recovery copy; after migration use the existing key recovery procedure,
 not a newly generated replacement.
 
-**Reusable installation profile (automatic identity path).** Once per
-installation environment, the authorized local installation administrator
-places a protected `PROFILE_ID.json` in the configured profiles directory
-(owned by the panel identity, private directory). Use the same existing
-S2 artifact selection and native account/unit conventions as below:
+**Prepare the ordinary default installation profile.** The local
+installer can now call `nodrix deployment-local -action
+controller-onboarding-prepare -plan PATH` as the panel service identity
+with a protected plan selecting `directory` (a new private child under
+an owned parent), `controller_config`, `controller_url` (the machine
+HTTPS endpoint, not the browser URL), `server_ca`, optional `server_name`,
+`version`, `binary_source` and `binary_identity` (independently accepted
+byte count and SHA-256). The exact executable, Controller certificate
+name/trust, and optional selected `issuer_certificate` / `issuer_key`
+are verified before publication. Omit issuer material to use manual or
+external issuance. An optional `agent_template` selects existing runtime
+configuration settings; the generated template binds the selected
+Controller epoch, canonical endpoint and public trust without copying
+an Agent's private key or join secret.
+
+The result contains `catalog`, `profiles`, `profile_id` (default) and its
+revision. For ordinary panel setup, pass the same protected plan directly
+with `panel init -onboarding-plan PATH` or `panel configure -onboarding-plan PATH`;
+the preparation and configuration selection happen together. When the
+plan omits `directory`, this selects the `onboarding` child of the panel
+state directory. A standalone preparation may also be selected through
+the existing catalog/profile flags above. No manual profile JSON is
+needed. The default native service uses the existing root-operated
+Agent contract, systemd-managed runtime/journal directories, a separate
+protected identity directory and the ordinary version store. It does
+not depend on a precreated local-operator group. Existing custom profiles
+retain their selected native account, path, grant and unit behavior.
+A custom template with nondefault local directories must select suitable
+existing prerequisites. No engine installation or remote effect occurs
+in this preparation. Saved SSH authentication remains optional; use the
+existing key provisioning/recovery contract only when selecting it.
+Exact retries preserve existing catalog entries and do not replace a
+changed profile or generate a replacement key. Setup does not assert
+that the selected remote host is reachable or installed.
+
+**Reusable custom installation profile (automatic identity path).** The
+authorized local installation administrator may instead place a protected
+`PROFILE_ID.json` in the configured profiles directory (owned by the
+panel identity, private directory). Use the same existing S2 artifact
+selection and native account/unit conventions as below:
 
 - `version`, absolute `binary_source`, independently accepted
   `binary_identity` (bytes and sha256).

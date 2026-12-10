@@ -177,6 +177,16 @@ func runLocalLifecycle(ctx context.Context, args []string, out io.Writer) error 
 			return err
 		}
 		return emitRecovery(out, result)
+	case "controller-onboarding-prepare":
+		var selection localControllerOnboardingPlan
+		if err := readSelectedConfig(*plan, &selection); err != nil {
+			return err
+		}
+		result, err := prepareControllerOnboarding(ctx, selection)
+		if err != nil {
+			return err
+		}
+		return emitRecovery(out, result)
 	case "ssh-onboarding-stage":
 		return publishLocalOnboarding(ctx, *plan, out)
 	case "ssh-credential-key-provision":

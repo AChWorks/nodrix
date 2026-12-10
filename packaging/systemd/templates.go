@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-//go:embed nodrix-backhaul@.service nodrix-frp-client@.service nodrix-frp-server@.service
+//go:embed nodrix-agent.service nodrix-backhaul@.service nodrix-frp-client@.service nodrix-frp-server@.service
 var templates embed.FS
 
 // systemdWord quotes one literal unit-file argument. Percent specifiers
@@ -84,6 +84,34 @@ func NativeEngineTemplate(component, binary, root string, uid, gid int) ([]byte,
 	for _, change := range changes {
 		if strings.Count(text, change[0]) != 1 {
 			return nil, errors.New("canonical native template changed; reconcile its typed invocation binding")
+		}
+		text = strings.Replace(text, change[0], change[1], 1)
+	}
+	return []byte(text), nil
+}
+
+// DefaultAgentIdentityDirectory is separate from the systemd-owned journal
+// and socket directories. It can be prepared before the first service start.
+const DefaultAgentIdentityDirectory = "/var/lib/nodrix-agent-identity"
+
+// DefaultAgentBootstrapTemplate derives the ordinary fresh, root-operated
+// Agent service from the shipped unit. No separate local-operator group is
+// needed for a root-only installation; existing selected custom profiles
+// keep their own native accounts, grants and unit definitions.
+func DefaultAgentBootstrapTemplate() ([]byte, error) {
+	raw, err := templates.ReadFile("nodrix-agent.service")
+	if err != nil {
+		return nil, err
+	}
+	text := string(raw)
+	changes := [][2]string{
+		{"Group=nodrix-local\n", "Group=0\n"},
+		{"RuntimeDirectoryMode=0750\n", "RuntimeDirectoryMode=0750\nStateDirectory=nodrix-agent\nStateDirectoryMode=0700\n"},
+		{" -config /etc/nodrix/agent.json\n", " -config " + DefaultAgentIdentityDirectory + "/agent.json\n"},
+	}
+	for _, change := range changes {
+		if strings.Count(text, change[0]) != 1 {
+			return nil, errors.New("canonical Agent unit changed; reconcile the bootstrap binding")
 		}
 		text = strings.Replace(text, change[0], change[1], 1)
 	}

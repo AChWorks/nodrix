@@ -108,6 +108,36 @@ func issueLocalNodeClient(ctx context.Context, p localClientIssuePlan) (out clie
 	return issueSelectedNodeClient(ctx, p, requestRaw, cfg, trust, servingRaw)
 }
 
+// Shared validation of the selected dedicated Node issuer, without reading its private key.
+func selectedNodeIssuer(cfg controllerConfig, roots *x509.CertPool, servingRaw []byte, certFile, keyFile, expectedDigest string, times ...time.Time) (*x509.Certificate, []byte, error) {
+	_, serving, _, err := identityCertificateChain(servingRaw)
+	if err != nil {
+		return nil, nil, err
+	}
+	issuerRaw, err := readConfigBytes(certFile)
+	if err != nil {
+		return nil, nil, identityFailure("issuer", "configuration", "selected dedicated issuer certificate unavailable", err)
+	}
+	issuerChain, issuer, issuerPEM, err := identityCertificateChain(issuerRaw)
+	if err != nil {
+		return nil, nil, err
+	}
+	if expectedDigest != "" && protocol.Digest(issuerPEM) != expectedDigest {
+		return nil, nil, identityFailure("issuer", "conflict", "dedicated issuer differs from the exact selected certificate", nil)
+	}
+	sameServingKey, e := sameIdentityPublicKey(issuer.PublicKey, serving.PublicKey)
+	if e != nil || sameServingKey || !issuer.IsCA || !issuer.BasicConstraintsValid || issuer.KeyUsage != 0 && issuer.KeyUsage&x509.KeyUsageCertSign == 0 ||
+		filepath.Clean(keyFile) == filepath.Clean(cfg.TLS.Key) {
+		return nil, nil, identityFailure("issuer", "configuration", "select a dedicated CA signing key distinct from the Controller serving identity", nil)
+	}
+	for _, at := range times {
+		if err = verifyRecoveryChain(issuerChain, roots, "", x509.ExtKeyUsageClientAuth, at); err != nil {
+			return nil, nil, identityFailure("issuer_trust", "validation", "selected dedicated issuer is not trusted for the requested client lifetime", err)
+		}
+	}
+	return issuer, issuerPEM, nil
+}
+
 // The panel uses the running Controller's captured public trust and
 // serving certificate, rather than reading another config from disk.
 func issueSelectedNodeClient(ctx context.Context, p localClientIssuePlan, requestRaw []byte, cfg controllerConfig, trust, servingRaw []byte) (out clientIssueResult, err error) {
@@ -144,30 +174,9 @@ func issueSelectedNodeClient(ctx context.Context, p localClientIssuePlan, reques
 	if err != nil {
 		return out, err
 	}
-	_, serving, _, err := identityCertificateChain(servingRaw)
+	issuer, issuerPEM, err := selectedNodeIssuer(cfg, roots, servingRaw, p.IssuerCertificate, p.IssuerKey, p.IssuerSHA256, now, expiry)
 	if err != nil {
 		return out, err
-	}
-	issuerRaw, err := readConfigBytes(p.IssuerCertificate)
-	if err != nil {
-		return out, identityFailure("issuer", "configuration", "selected dedicated issuer certificate unavailable", err)
-	}
-	issuerChain, issuer, issuerPEM, err := identityCertificateChain(issuerRaw)
-	if err != nil {
-		return out, err
-	}
-	if p.IssuerSHA256 != "" && protocol.Digest(issuerPEM) != p.IssuerSHA256 {
-		return out, identityFailure("issuer", "conflict", "dedicated issuer differs from the exact selected certificate", nil)
-	}
-	sameServingKey, e := sameIdentityPublicKey(issuer.PublicKey, serving.PublicKey)
-	if e != nil || sameServingKey || !issuer.IsCA || !issuer.BasicConstraintsValid || issuer.KeyUsage != 0 && issuer.KeyUsage&x509.KeyUsageCertSign == 0 ||
-		filepath.Clean(p.IssuerKey) == filepath.Clean(cfg.TLS.Key) {
-		return out, identityFailure("issuer", "configuration", "select a dedicated CA signing key distinct from the Controller serving identity", nil)
-	}
-	for _, at := range []time.Time{now, expiry} {
-		if err = verifyRecoveryChain(issuerChain, roots, "", x509.ExtKeyUsageClientAuth, at); err != nil {
-			return out, identityFailure("issuer_trust", "validation", "selected dedicated issuer is not trusted for the requested client lifetime", err)
-		}
 	}
 	selection := clientIssueSelection{RequestSHA256: p.RequestSHA256, ClientCASHA256: req.ClientCASHA256, IssuerSHA256: protocol.Digest(issuerPEM), NotAfter: expiry.Format(time.RFC3339)}
 	selectionRaw, err := json.Marshal(selection)
