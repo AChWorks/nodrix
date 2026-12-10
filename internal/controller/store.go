@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"sync/atomic"
 	"time"
@@ -43,7 +44,9 @@ type Store struct {
 	stlTuningSchema              atomic.Bool
 	stlProtectedSchema           atomic.Bool
 	stlQuickPairingSchema        atomic.Bool
+	creationCleanupSchema        atomic.Bool
 	humanAccessSchema            atomic.Bool
+	creationCleanupAuthority     atomic.Pointer[creationCleanupAuthority]
 }
 
 func Open(ctx context.Context, dsn, epoch string) (*Store, error) {
@@ -93,7 +96,7 @@ func OpenWithWriterKey(ctx context.Context, dsn, epoch, key string) (*Store, err
 // SupportsControllerSchema is the runtime and writer preparation capability,
 // not an archive-format or native data-only restore restriction.
 func SupportsControllerSchema(version int) bool {
-	return version >= 1 && version <= 18
+	return version >= 1 && version <= 20
 }
 
 func (s *Store) Close() {
@@ -176,6 +179,7 @@ func (s *Store) migrate(ctx context.Context, key string) error {
 	s.stlProtectedSchema.Store(version >= 13)
 	s.humanAccessSchema.Store(version >= 15)
 	s.stlQuickPairingSchema.Store(version >= 17)
+	s.creationCleanupSchema.Store(version >= 19)
 	return nil
 }
 func registrationIdentity(r protocol.NodeRegistration) (time.Time, error) {
@@ -327,6 +331,9 @@ func (s *Store) Enqueue(ctx context.Context, c protocol.Command, actor string) e
 }
 
 func (s *Store) prepareEnqueue(c protocol.Command, actor string) (protocol.Command, error) {
+	if c.CreationCleanup != nil {
+		return c, diagnostic.Known("creation.cleanup.internal", "validation", errors.New("select ordinary removal; automatic cleanup is derived from retained creation history"))
+	}
 	if exactNativeSelection(c) && c.Epoch != "" && (c.Epoch != s.epoch || c.WriterGeneration != s.writerGeneration) {
 		return c, diagnostic.Known("lifecycle.selection.writer", "conflict", ErrConflict)
 	}
@@ -353,7 +360,11 @@ func (s *Store) prepareEnqueue(c protocol.Command, actor string) (protocol.Comma
 }
 
 func (s *Store) requireCommandSchema(ctx context.Context, tx pgx.Tx, c protocol.Command) error {
-	if c.Version == protocol.CommandSTLQuickPairingVersion || c.Version == protocol.CommandNativeConfigurationVersion {
+	if c.Version == protocol.CommandCreationCleanupVersion {
+		if e := s.requireCreationCleanupSchema(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.Version == protocol.CommandSTLQuickPairingVersion || c.Version == protocol.CommandNativeConfigurationVersion {
 		if e := s.requireSTLQuickPairingSchema(ctx, tx); e != nil {
 			return e
 		}
@@ -426,7 +437,15 @@ func (s *Store) enqueueCommandsTx(ctx context.Context, tx pgx.Tx, commands []pro
 	nodes := make([]string, 0, len(commands))
 	seen := make(map[string]bool, len(commands))
 	hasPairing := false
+	active := map[string]bool{}
 	for _, c := range commands {
+		active[c.Node] = true
+		for _, p := range commandCleanupUses(c) {
+			if !seen[p.Node] {
+				seen[p.Node] = true
+				nodes = append(nodes, p.Node)
+			}
+		}
 		raw, err := json.Marshal(c)
 		if err != nil {
 			return diagnostic.Wrap("enqueue.marshal_command", err)
@@ -439,6 +458,7 @@ func (s *Store) enqueueCommandsTx(ctx context.Context, tx pgx.Tx, commands []pro
 		if c.QuickPairing != nil && c.Action == "ensure" {
 			hasPairing = true
 			for _, node := range []string{c.QuickPairing.Selection.Handoff.Sender, c.QuickPairing.Selection.Handoff.Recipient} {
+				active[node] = true
 				if !seen[node] {
 					seen[node] = true
 					nodes = append(nodes, node)
@@ -447,6 +467,7 @@ func (s *Store) enqueueCommandsTx(ctx context.Context, tx pgx.Tx, commands []pro
 		}
 	}
 	for _, dep := range dependencies {
+		active[dep.Node] = true
 		if err := s.validateStageDependency(dep); err != nil {
 			return err
 		}
@@ -468,7 +489,12 @@ func (s *Store) enqueueCommandsTx(ctx context.Context, tx pgx.Tx, commands []pro
 		}
 	}
 	for _, node := range nodes {
-		if err = s.lockActiveNode(ctx, tx, node); err != nil {
+		if active[node] {
+			err = s.lockActiveNode(ctx, tx, node)
+		} else {
+			_, err = tx.Exec(ctx, "SELECT id FROM nodes WHERE id=$1 FOR NO KEY UPDATE", node)
+		}
+		if err != nil {
 			return diagnostic.Wrap("enqueue.lock_node", err)
 		}
 	}
@@ -500,6 +526,11 @@ func (s *Store) enqueueCommandTx(ctx context.Context, tx pgx.Tx, c protocol.Comm
 	exists, e := exactRetainedJob(ctx, tx, c)
 	if e != nil || exists {
 		return e
+	}
+	for _, use := range commandCleanupUses(c) {
+		if e = checkCreationCleanupInFlight(ctx, tx, use.Node, use.Resource); e != nil {
+			return e
+		}
 	}
 	var existing string
 	if _, e = tx.Exec(ctx, "INSERT INTO resource_authority(node,resource,fence,local_authority) VALUES($1,$2,0,false) ON CONFLICT DO NOTHING", c.Node, c.Resource.Key()); e != nil {
@@ -555,6 +586,12 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 	result := protocol.PollResult{Version: protocol.Version, Epoch: s.epoch, WriterGeneration: s.writerGeneration, Commands: []protocol.Command{}, TelemetryKinds: protocol.TelemetryKinds(), TelemetryFeatures: protocol.TelemetryFeatures()}
 	if report.Validate() != nil || report.Node != node || report.Epoch != s.epoch || report.WriterGeneration != s.writerGeneration {
 		return result, diagnostic.Known("poll.validate", "denied", ErrDenied)
+	}
+	// A compatible authenticated poll is the opportunity to admit
+	// compensation. Failure to qualify optional cleanup cannot prevent
+	// the ordinary management contact or independent commands.
+	if e := s.admitCleanupForPoll(ctx, node, report.ResourceFeatures); e != nil {
+		slog.WarnContext(ctx, "automatic creation cleanup unavailable", append([]any{"node", node}, diagnostic.Describe(e).Attrs()...)...)
 	}
 	adapters := append([]string{}, report.ConfiguredAdapters...)
 	sort.Strings(adapters)
@@ -949,7 +986,10 @@ func (s *Store) String() string { return fmt.Sprintf("controller %s", s.epoch) }
 
 // Only a committed admission changes the cached durable reader capability.
 func (s *Store) recordCommandSchema(c protocol.Command) {
-	if c.Version == protocol.CommandSTLQuickPairingVersion || c.Version == protocol.CommandNativeConfigurationVersion {
+	if c.Version == protocol.CommandCreationCleanupVersion {
+		s.creationCleanupSchema.Store(true)
+	}
+	if c.Version == protocol.CommandSTLQuickPairingVersion || c.Version == protocol.CommandNativeConfigurationVersion || c.Version == protocol.CommandCreationCleanupVersion {
 		s.stlQuickPairingSchema.Store(true)
 		s.humanAccessSchema.Store(true)
 		s.stlProtectedSchema.Store(true)

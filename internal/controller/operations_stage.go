@@ -37,6 +37,9 @@ func (s *Store) prepareStageCommandsMode(commands []protocol.Command, actor stri
 	}
 	prepared := make([]protocol.Command, 0, len(commands))
 	for _, c := range commands {
+		if c.CreationCleanup != nil {
+			return nil, diagnostic.Known("creation.cleanup.internal", "validation", errors.New("select ordinary removal; automatic cleanup is derived from retained creation history"))
+		}
 		if c.Epoch != s.epoch || c.WriterGeneration != s.writerGeneration || c.Actor != actor || c.Version != c.WireVersion() {
 			return nil, diagnostic.Known("submit.preview_changed", "conflict", ErrConflict)
 		}
@@ -140,6 +143,9 @@ func (s *Store) validateStageDependency(sel InspectSelection) error {
 }
 
 func checkStageDependency(ctx context.Context, reader rowReader, sel InspectSelection) error {
+	if err := checkCreationCleanupInFlight(ctx, reader, sel.Node, sel.Resource); err != nil {
+		return err
+	}
 	r, err := readCurrentResourceRecord(ctx, reader, sel.Node, sel.Resource, sel.Fence)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil &&
 		(r.source != sel.Source || r.operation != sel.OperationID || r.present == nil || !*r.present) {

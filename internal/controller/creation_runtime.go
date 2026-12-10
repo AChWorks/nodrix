@@ -71,6 +71,9 @@ func (s *Store) RunCreationPlans(ctx context.Context, owner func(uint32) bool, p
 	if requestTimeout <= 0 {
 		return
 	}
+	config := &creationCleanupAuthority{owner: owner, panelOwner: panelOwner}
+	s.creationCleanupAuthority.Store(config)
+	defer s.creationCleanupAuthority.CompareAndSwap(config, nil)
 	previous := map[string]string{}
 	var discoveryFailure string
 	for ctx.Err() == nil {

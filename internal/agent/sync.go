@@ -306,7 +306,7 @@ func (s *Syncer) flush(ctx context.Context) error {
 		// An older strict peer cannot admit the new typed configuration
 		// receipts. Preserve them and continue independent native receipts.
 		if (v.Command.UsesTypedAttachment() && !s.peerTypedRouteAttachment) || !v.Command.ResourceFeatureSupported(s.peerResourceFeatures) || (v.Command.IsRouteTransition() && (!s.peerRouteTransition || v.Command.RouteTransition.RecoverySHA256 != "" && !s.peerRouteRecovery)) || (v.Command.Action == "repair" && !s.peerNativeRepair) || (v.Command.Resource.Engine == "probe" && !s.peerProbeControl) ||
-			(v.Command.Action == "measure" && v.Command.Resource.Engine == "stl" && !s.peerLinkDiagnosis) || !s.acceptsPathReceipt(v) {
+			(v.Command.Action == "measure" && v.Command.Resource.Engine == "stl" && !s.peerLinkDiagnosis) || !s.acceptsPathReceipt(v) || (v.Receipt.CreationNativeIdentity != "" && !slices.Contains(s.peerResourceFeatures, protocol.ResourceFeatureCreationCleanup)) {
 			deferred = true
 			continue
 		}
@@ -475,7 +475,7 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 			defer func() { <-sem }()
 			op, cancel := context.WithTimeout(ctx, s.c.EffectTimeout)
 			defer cancel()
-			r, e := s.j.execute(op, c, "remote", nil, false, c.IsRouteTransition() && canceled[c.ID])
+			r, e := s.j.execute(op, c, "remote", nil, false, c.IsRouteTransition() && canceled[c.ID], slices.Contains(s.peerResourceFeatures, protocol.ResourceFeatureCreationCleanup))
 			if e != nil {
 				slog.Error("remote operation journal failure", "operation", c.ID, "resource", c.Resource.Key(), "error", e.Error())
 				return

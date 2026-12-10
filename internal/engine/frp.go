@@ -128,6 +128,21 @@ func (b FRP) Ensure(ctx context.Context, v protocol.Resource) error {
 	}
 	return i.ensure(ctx)
 }
+func (b FRP) EnsureCreated(ctx context.Context, v protocol.Resource) (proof InstanceObservation, err error) {
+	i, err := b.instance(v)
+	if err != nil {
+		return proof, NoEffect(err)
+	}
+	err = i.ensureWithProof(ctx, &proof)
+	return
+}
+func (b FRP) RemoveCreated(ctx context.Context, v protocol.Resource, selected InstanceObservation) error {
+	i, err := b.instance(v)
+	if err != nil {
+		return NoEffect(err)
+	}
+	return i.removeWithSelection(ctx, &selected)
+}
 func (b FRP) Repair(ctx context.Context, v protocol.Resource) error {
 	i, err := b.instance(v)
 	if err != nil {

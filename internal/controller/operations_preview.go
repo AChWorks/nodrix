@@ -40,6 +40,9 @@ func needsCurrentManagedIntent(c protocol.Command) bool {
 }
 
 func (s *Store) normalizeOperationPreviewMode(c protocol.Command, actor string, review bool) (protocol.Command, error) {
+	if c.CreationCleanup != nil {
+		return c, diagnostic.Known("creation.cleanup.internal", "validation", errors.New("select ordinary removal; automatic cleanup is derived from retained creation history"))
+	}
 	if exactNativeSelection(c) && c.Epoch != "" && (c.Epoch != s.epoch || c.WriterGeneration != s.writerGeneration) {
 		return c, diagnostic.Known("lifecycle.selection.writer", "conflict", ErrConflict)
 	}
@@ -86,6 +89,11 @@ func (s *Store) previewOperationFrom(ctx context.Context, tx pgx.Tx, c protocol.
 	err = tx.QueryRow(ctx, "SELECT fence,local_authority FROM resource_authority WHERE node=$1 AND resource=$2", c.Node, c.Resource.Key()).Scan(&c.Fence, &local)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return c, diagnostic.Wrap("preview.authority", err)
+	}
+	for _, use := range commandCleanupUses(c) {
+		if err = checkCreationCleanupInFlight(ctx, tx, use.Node, use.Resource); err != nil {
+			return c, err
+		}
 	}
 	if local && !c.ReadOnlyOperation() {
 		return c, diagnostic.Known("preview.authority", "conflict", ErrConflict)

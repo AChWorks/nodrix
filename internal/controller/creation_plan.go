@@ -475,6 +475,45 @@ func (s *Store) confirmCreationPlanWithAccess(ctx context.Context, plan Creation
 			return empty, err
 		}
 	}
+	for _, c := range commands {
+		if err = s.requireCommandSchema(ctx, tx, c); err != nil {
+			return empty, err
+		}
+	}
+	if plan.hasQuickPairing() {
+		if err = s.lockHandoffWriter(ctx, tx); err != nil {
+			return empty, err
+		}
+	}
+	var selectedUses []accessPair
+	for _, stage := range plan.Stages {
+		for _, c := range stage.Commands {
+			selectedUses = append(selectedUses, commandCleanupUses(c)...)
+			if c.QuickPairing != nil {
+				selectedUses = append(selectedUses, accessPair{c.QuickPairing.Selection.Handoff.Sender, ""}, accessPair{c.QuickPairing.Selection.Handoff.Recipient, ""})
+			}
+		}
+		for _, dep := range stage.Dependencies {
+			selectedUses = append(selectedUses, accessPair{dep.Node, dep.Resource})
+		}
+	}
+	// Include every actual stage node in the sorted lock order, even if
+	// its resource is not an engine instance. Do not invert enqueue's
+	// node lock order or impose an extra enrollment prerequisite.
+	for _, stage := range plan.Stages {
+		for _, c := range stage.Commands {
+			selectedUses = append(selectedUses, accessPair{c.Node, ""})
+		}
+		for _, dep := range stage.Dependencies {
+			selectedUses = append(selectedUses, accessPair{dep.Node, ""})
+		}
+	}
+	for _, dep := range correctionRetainedDependencies(plan, history) {
+		selectedUses = append(selectedUses, accessPair{dep.Node, dep.Resource})
+	}
+	if err = lockCleanupReferenceNodes(ctx, tx, selectedUses); err != nil {
+		return empty, err
+	}
 	admittedThrough := history.Revision
 	if waiting {
 		if err = s.preparePairingRecoveryTransfers(ctx, tx, plan.Stages[0], history); err != nil {

@@ -18,6 +18,7 @@ type CreationFailureFinding struct {
 	Resource           string
 	OperationID        string
 	RemovalOperationID string
+	Cleanup            []CreationCleanupFinding `json:",omitempty"`
 }
 
 // A partial stage may be corrected only while its exact successful
@@ -70,7 +71,7 @@ ORDER BY r.seq DESC LIMIT 1`, c.ID, c.Fingerprint(), c.Epoch, c.WriterGeneration
 			return creationPlanIntegrity()
 		}
 		history.terminalFailure = &CreationFailureFinding{Reason: "verified_member_removed", Node: c.Node, Resource: c.Resource.Key(), OperationID: c.ID, RemovalOperationID: removal.ID}
-		return nil
+		return observeCleanupFindings(ctx, tx, plans[len(plans)-1].CreationPlanRecord, history)
 	}
 	return nil
 }

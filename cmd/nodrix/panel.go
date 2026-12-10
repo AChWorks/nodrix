@@ -418,6 +418,9 @@ func (p *panel) fail(w http.ResponseWriter, r *http.Request, v panelPage, stage 
 	if strings.HasSuffix(d.Stage, "creation.preview.bind_conflict") && d.Class == "validation" {
 		v.Error = panelText(v.Lang, "connection_bind_conflict") + ": " + d.Cause
 	}
+	if d.Class == "conflict" && controller.IsCreationCleanupConflictDiagnostic(d.Cause) {
+		v.Error = panelText(v.Lang, "connection_cleanup_conflict") + ": " + d.Cause
+	}
 	v.FailureStage, v.FailureClass = d.Stage, d.Class
 	v.ErrorGuidance = viewFailureGuidance(v)
 

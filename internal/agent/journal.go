@@ -415,7 +415,11 @@ func insertOperation(ctx context.Context, tx *sql.Tx, c protocol.Command, source
 	if e != nil {
 		return e
 	}
-	if c.Version == protocol.CommandSTLQuickPairingVersion || c.Version == protocol.CommandNativeConfigurationVersion {
+	if c.Version == protocol.CommandCreationCleanupVersion {
+		if e = requireCreationCleanupJournal(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.Version == protocol.CommandSTLQuickPairingVersion || c.Version == protocol.CommandNativeConfigurationVersion {
 		if e = requireSTLQuickPairingJournal(ctx, tx); e != nil {
 			return e
 		}
@@ -501,13 +505,13 @@ func sameSpec(raw []byte, v protocol.Resource) bool {
 	return string(a) == string(b)
 }
 func (j *Journal) Execute(ctx context.Context, c protocol.Command, source string, authorize func(protocol.Command) error) (protocol.Receipt, error) {
-	return j.execute(ctx, c, source, authorize, false, false)
+	return j.execute(ctx, c, source, authorize, false, false, false)
 }
 
 // Boot restoration is an internal, explicitly enabled local policy. It can
 // repair the exact verified managed network specification at its current
 // fence without taking over central authority. No API caller can set it.
-func (j *Journal) execute(ctx context.Context, c protocol.Command, source string, authorize func(protocol.Command) error, bootRestore, cancelRoute bool) (protocol.Receipt, error) {
+func (j *Journal) execute(ctx context.Context, c protocol.Command, source string, authorize func(protocol.Command) error, bootRestore, cancelRoute, creationProof bool) (protocol.Receipt, error) {
 	var empty protocol.Receipt
 	if c.Node != j.node || c.Epoch != j.epoch || c.Validate() != nil || (source != "local" && source != "remote") {
 		return empty, errors.New("invalid or foreign command envelope")
@@ -683,6 +687,13 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	if (c.Action == "ensure" || c.Action == "adopt" || c.Action == "remove") && s.Managed && !sameSpec(s.Spec, c.Resource) {
 		return reject("resource spec differs from owned revision; explicit replan required")
 	}
+	if c.CreationCleanup != nil {
+		if reason, err := j.checkCreationCleanupOrigin(ctx, tx, c, s); err != nil {
+			return empty, err
+		} else if reason != "" {
+			return reject(reason)
+		}
+	}
 	if c.Action == "remove" && !s.Managed {
 		return reject("resource is not NODRIX-owned; explicit adopt required")
 	}
@@ -721,6 +732,11 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		return empty, e
 	}
 	o, observeErr := a.Inspect(ctx, c.Resource)
+	var selectedNative engine.InstanceObservation
+	var selectionErr error
+	if c.CreationCleanup != nil {
+		selectedNative, selectionErr = observeCreationNative(ctx, a, c.Resource)
+	}
 	// A paused native configuration may not satisfy an active inspection.
 	// Its exact saved ownership still permits explicit removal.
 	if c.Action == "remove" && s.Lifecycle == protocol.InstanceStopped {
@@ -751,6 +767,9 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	}
 	if observeErr != nil {
 		return reject("local observation unavailable: " + observeErr.Error())
+	}
+	if guard := c.CreationCleanup; guard != nil && (selectionErr != nil || !o.Exact || !o.Present || !o.Owned || !selectedNative.Owned || selectedNative.State != protocol.InstanceActive || selectedNative.Identity != guard.NativeIdentity || selectedNative.Revision != guard.NativeRevision) {
+		return reject("automatic cleanup skipped: exact native creation identity or activation changed; inspect and choose ordinary removal if still appropriate")
 	}
 	if c.Action == "inspect" {
 		if !o.Exact {
@@ -818,12 +837,17 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		c.Action == "ensure" && (!o.Present || !o.Exact)) {
 		j.counterSeries.Delete(c.Resource.Key())
 	}
+	var fresh engine.InstanceObservation
 	switch c.Action {
 	case "ensure":
 		// Exact already-owned state needs no second external effect. This
 		// also prevents a route add from being interpreted as an adoption.
 		if !o.Present || !o.Exact {
-			e = a.Ensure(ctx, c.Resource)
+			if provider, ok := a.(engine.FreshCreationAdapter); ok && creationProof && c.Resource.IsEngineInstance() && source == "remote" && !s.Managed && o.Exact && !o.Present {
+				fresh, e = provider.EnsureCreated(ctx, c.Resource)
+			} else {
+				e = a.Ensure(ctx, c.Resource)
+			}
 		}
 	case "repair":
 		e = repair.Repair(ctx, c.Resource)
@@ -859,7 +883,15 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		}
 	case "remove":
 		if o.Present {
-			e = a.Remove(ctx, c.Resource)
+			if c.CreationCleanup != nil {
+				if provider, ok := a.(engine.FreshCreationAdapter); ok {
+					e = provider.RemoveCreated(ctx, c.Resource, selectedNative)
+				} else {
+					e = engine.NoEffect(errors.New("exact native cleanup capability unavailable; inspect and select ordinary removal"))
+				}
+			} else {
+				e = a.Remove(ctx, c.Resource)
+			}
 		}
 	case "adopt": // no mutation
 	}
@@ -893,6 +925,9 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 			detail = "local route effect and scoped FIB selection verified; independent payload verification required"
 		}
 	}
+	if fresh.Owned && (result != "verified" || !post.Owned || !post.Exact || !post.Present || fresh.State != protocol.InstanceActive || !exactLifecycleObservation(fresh)) {
+		fresh = engine.InstanceObservation{}
+	}
 	// If an HTTP client disconnects/cancels, still persist outcome using
 	// the daemon-owned database. A hard crash is reconciled during startup.
 	done := context.WithoutCancel(ctx)
@@ -904,6 +939,9 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	r := receipt(c, s, result, detail)
 	if result == "verified" {
 		r.Observed = observed(post)
+		if fresh.Owned {
+			r.CreationNativeIdentity, r.CreationNativeRevision = fresh.Identity, fresh.Revision
+		}
 		if c.Action == protocol.RouteSwitchAction {
 			r.RouteTransition = &transitionResult
 		}

@@ -51,6 +51,8 @@ func (s *Store) failure(w http.ResponseWriter, r *http.Request, status int, caus
 
 func (s *Store) sendError(w http.ResponseWriter, r *http.Request, e error, attrs ...any) {
 	switch {
+	case errors.Is(e, errCleanupInFlight):
+		s.failure(w, r, http.StatusConflict, e, errors.New(diagnostic.Describe(e).Cause), attrs...)
 	case errors.Is(e, errCreationBindSelection):
 		s.failure(w, r, http.StatusUnprocessableEntity, e, errors.New(diagnostic.Describe(e).Cause), attrs...)
 	case errors.Is(e, ErrDenied):

@@ -275,6 +275,38 @@ func (s *Store) saveService(ctx context.Context, v ServiceChange, actor string, 
 		if e = serviceAllowed(allow, scope); e != nil {
 			return e
 		}
+		var newUses []accessPair
+		if !v.Retired {
+			for _, b := range d.Bindings {
+				if old.Retired || !slices.ContainsFunc(old.Bindings, func(x ServiceBinding) bool { return x.Selection == b.Selection }) {
+					newUses = append(newUses, b.Dependencies...)
+					newUses = append(newUses, accessPair{b.Selection.Node, ""})
+				}
+			}
+			for _, path := range d.Paths {
+				if old.Retired || !slices.ContainsFunc(old.Paths, func(x ServicePathEvidence) bool { return x.RunID == path.RunID }) {
+					newUses = append(newUses, path.Dependencies...)
+				}
+			}
+			if e = lockCleanupReferenceNodes(ctx, tx, newUses); e != nil {
+				return e
+			}
+			for _, b := range d.Bindings {
+				if !slices.ContainsFunc(old.Bindings, func(x ServiceBinding) bool { return x.Selection == b.Selection }) {
+					current, e := s.readInspectionRecordFrom(ctx, tx, b.Selection)
+					if e != nil {
+						return e
+					}
+					raw, e := json.Marshal(current.Spec)
+					if e != nil {
+						return e
+					}
+					if protocol.Digest(raw) != b.SpecSHA256 || current.Present != b.Present || current.LocalAuthority != b.LocalAuthority {
+						return catalogConflict("service")
+					}
+				}
+			}
+		}
 		next := v.ExpectedRevision + 1
 		if old.Revision == 0 {
 			_, e = tx.Exec(ctx, "INSERT INTO services(id,revision) VALUES($1,$2)", v.ID, next)

@@ -265,6 +265,13 @@ func (s STL) Ensure(ctx context.Context, v protocol.Resource) error {
 // EnsureSelected uses an explicitly selected optional provider guard.
 // Existing Adapter.Ensure remains compatible with legacy producers.
 func (s STL) EnsureSelected(ctx context.Context, v protocol.Resource, p *STLSavedPrecondition) error {
+	return s.ensureWithProof(ctx, v, p, nil)
+}
+func (s STL) EnsureCreated(ctx context.Context, v protocol.Resource) (proof InstanceObservation, err error) {
+	err = s.ensureWithProof(ctx, v, nil, &proof)
+	return
+}
+func (s STL) ensureWithProof(ctx context.Context, v protocol.Resource, p *STLSavedPrecondition, proof *InstanceObservation) error {
 	selected, err := s.selectMutation(ctx, v, p)
 	if err != nil {
 		return NoEffect(err)
@@ -292,6 +299,17 @@ func (s STL) EnsureSelected(ctx context.Context, v protocol.Resource, p *STLSave
 	}
 	if r.ID != v.Instance || r.Operation != "link_ensure" || r.Removed || !stlStatusOK(r) {
 		return errors.New("unexpected STL ensure receipt")
+	}
+	// A native conditional expected-absent creation plus returned
+	// incarnation is the proof. Legacy or incomplete producer receipts
+	// remain ordinary successful Ensure results without cleanup authority.
+	if proof != nil && selected.absent && selected.guard != nil && selected.guard.ExpectedAbsent &&
+		r.Changed && r.Link.ProviderIdentity != (stlProviderIdentity{}) && r.Link.ProviderIdentity.valid() {
+		if current, guard, observeErr := s.observeInstance(ctx, v); observeErr == nil && guard != nil &&
+			current.State == protocol.InstanceActive && current.Owned &&
+			guard.ExpectedIncarnation == r.Link.ProviderIdentity.Incarnation && guard.ExpectedRevision == r.Link.ProviderIdentity.Revision {
+			*proof = current
+		}
 	}
 	return nil
 }
@@ -393,6 +411,13 @@ func nativeMASQUEPeerRoute(raw json.RawMessage, row routeRow, v protocol.Resourc
 
 func (s STL) Remove(ctx context.Context, v protocol.Resource) error {
 	return s.RemoveSelected(ctx, v, nil)
+}
+func (s STL) RemoveCreated(ctx context.Context, v protocol.Resource, selected InstanceObservation) error {
+	current, guard, err := s.observeInstance(ctx, v)
+	if err != nil || guard == nil || current != selected || !current.Owned || current.State != protocol.InstanceActive {
+		return NoEffect(errors.New("native STL creation incarnation changed; inspect before removal"))
+	}
+	return s.RemoveSelected(ctx, v, guard)
 }
 
 // RemoveSelected retains all existing local route/dependency preflight.

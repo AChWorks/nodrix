@@ -171,7 +171,9 @@ ALTER TABLE public.controller_identity ADD CONSTRAINT controller_identity_schema
 		}
 	}
 	nextVersion := 2
-	if version >= 17 {
+	if version >= 19 {
+		nextVersion = 20
+	} else if version >= 17 {
 		nextVersion = 18
 	} else if version >= 15 {
 		nextVersion = 16

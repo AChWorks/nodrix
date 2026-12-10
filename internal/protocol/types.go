@@ -355,6 +355,7 @@ type Command struct {
 	QuickPairing             *STLQuickPairingOperation       `json:"quick_pairing,omitempty"`
 	ConfigurationApplication *NativeConfigurationApplication `json:"configuration_application,omitempty"`
 	ConfigurationRecovery    *NativeConfigurationRecovery    `json:"configuration_recovery,omitempty"`
+	CreationCleanup          *CreationCleanupSelection       `json:"creation_cleanup,omitempty"`
 }
 
 // Distinct wire actions prevent a direct-only Controller from stripping
@@ -369,6 +370,9 @@ func (c Command) IsPathWorkload() bool {
 func (c Command) Validate() error {
 	if c.Version != c.WireVersion() || !ValidID(c.ID) || !ValidID(c.Node) || !ValidID(c.Epoch) || c.Fence < 0 || c.Actor == "" || !ValidWriterGeneration(c.WriterGeneration) {
 		return errors.New("invalid operation envelope")
+	}
+	if err := c.validateCreationCleanup(); err != nil {
+		return err
 	}
 	if err := c.validateNativeConfiguration(); err != nil {
 		return err
@@ -455,6 +459,9 @@ func (c Command) ValidateSource(source string) error {
 	if source != "local" && source != "remote" {
 		return errors.New("invalid evidence source")
 	}
+	if source == "local" && c.CreationCleanup != nil {
+		return errors.New("guarded cleanup requires central workflow admission")
+	}
 	if source == "local" && c.WriterGeneration != "" {
 		return errors.New("local command must have an empty writer generation")
 	}
@@ -495,6 +502,8 @@ type Receipt struct {
 	PathResult                    *PathAttempt           `json:"path_result,omitempty"`
 	RouteTransition               *RouteTransitionResult `json:"route_transition,omitempty"`
 	QuickPairingResource          *Resource              `json:"quick_pairing_resource,omitempty"`
+	CreationNativeIdentity        string                 `json:"creation_native_identity,omitempty"`
+	CreationNativeRevision        string                 `json:"creation_native_revision,omitempty"`
 }
 
 func NewReceipt(c Command, state, detail string) Receipt {
@@ -540,6 +549,9 @@ func (r Receipt) Equal(other Receipt) bool {
 }
 
 func (r Receipt) Validate() error {
+	if (r.CreationNativeIdentity != "" || r.CreationNativeRevision != "") && (!ValidDigest(r.CreationNativeIdentity) || !ValidDigest(r.CreationNativeRevision)) {
+		return errors.New("invalid fresh creation proof")
+	}
 	if r.ProbeRevision != "" && !ValidDigest(r.ProbeRevision) {
 		return errors.New("invalid monitoring configuration revision")
 	}
@@ -569,6 +581,9 @@ func (r Receipt) ValidateFor(c Command, source string) error {
 		return errors.New("receipt identity mismatch")
 	}
 	if e := c.ValidateSource(source); e != nil {
+		return e
+	}
+	if e := r.validateCreationProof(c, source); e != nil {
 		return e
 	}
 	if e := r.validateQuickPairing(c); e != nil {

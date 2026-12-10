@@ -97,6 +97,13 @@ func (s *Store) enqueuePathRunTx(ctx context.Context, tx pgx.Tx, run protocol.Pa
 			return err
 		}
 	}
+	for _, d := range run.Directions {
+		for _, p := range directionAccessPairs(d) {
+			if err = checkCreationCleanupInFlight(ctx, tx, p.Node, p.Resource); err != nil {
+				return err
+			}
+		}
+	}
 	for _, c := range commands {
 		if err = checkMissingCreationJob(ctx, tx, c.ID); err != nil {
 			return err
