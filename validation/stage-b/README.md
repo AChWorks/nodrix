@@ -2033,3 +2033,19 @@ credential/review state, native compact ZIP restore, writer handover,
 exact retired credential revocation/retry, and historical receipt
 preservation. It is not a browser login/session or installed native
 tunnel/traffic qualification. An opt-in skip is not a pass.
+
+### Shared presentation regression (R1)
+
+`go test ./cmd/nodrix -run TestPanelSharedPresentationContract -count=1` checks literal
+template translation keys and both-language rendering of the shared synthetic views.
+The opt-in `NODRIX_UI_AUDIT=1 go test ./cmd/nodrix -run '^TestPanelPresentationBrowserFixture$' -count=1 -v`
+serves the actual embedded Web templates, stylesheet, scripts and fonts on a private
+loopback listener. Run `validatePanelPresentationBrowser(page, base)` from
+`presentation-browser.mjs` in an isolated Playwright browser, then create only the
+printed completion marker. Optional `{parts:N,part:i}` partitions the matrix for
+parallel isolated runs. This checks EN/FA, both themes, 320/390/800/1440 px widths,
+headings, visible control names, overflow, navigation hover and keyboard behavior,
+and the recovery detail disclosure and confirmation contract. No login, production
+data, native execution or POST action is installed. Existing feature-specific
+browser/operation tests still own their interaction and authorization contracts;
+this shared fixture is not exhaustive accessibility certification or user research.

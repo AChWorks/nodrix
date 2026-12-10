@@ -1,0 +1,185 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/controller"
+)
+
+var panelPresentationCases = []string{"login", "overview", "nodes", "node", "capabilities", "register", "connectivity", "monitoring", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_detail", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "settings", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
+
+func panelPresentationFixture(lang, page string) panelPage {
+	v := operationalTemplateFixture(lang, page)
+	v.Owner = "fixture-owner"
+	switch page {
+	case "login":
+		v.CSRF = ""
+		v.Ops = nil
+	case "backups", "backup", "schedules", "restore", "import", "plan", "storage", "settings":
+		v = panelReviewFixture(lang, page)
+		v.Ops = nil
+		v.ConfigWritable = true
+		v.CatalogObserved = true
+		v.Catalog = "fixture"
+		v.Overview.Catalog.Entries = []controller.BackupEntry{{ID: strings.Repeat("b", 32), State: controller.BackupFailed, ArtifactState: controller.BackupArtifactMissing}}
+	case "connection_new", "connection_wireguard", "connection_frp", "human_connection_new":
+		q := connectionFixtureForm()
+		if page == "connection_wireguard" {
+			q.Set("mode", "wireguard")
+		}
+		if page == "connection_frp" {
+			q.Set("transfer", "frp")
+		}
+		v.Page = "connection_new"
+		v.Ops.ConnectionDraft = newPanelConnectionDraft(q)
+		if page == "human_connection_new" {
+			v.Human = true
+			v.HumanView = &panelHumanView{CanConnectionNew: true}
+		}
+	case "connection_detail":
+		v.Ops.Connection = &controller.ConnectionDetail{ConnectionSummary: controller.ConnectionSummary{Kind: "group", ID: "fixture", Name: "Fixture connection", Revision: 1}, CurrentRevision: 1, Group: &controller.ConnectionRecord{ID: "fixture", Revision: 1, ConnectionDocument: controller.ConnectionDocument{Name: "Fixture connection"}}}
+	case "settings_access":
+		v.Ops = nil
+		v.Access = &panelAccessView{Enabled: true, ListObserved: true, Draft: &panelAccessDraft{Action: "issue", Grants: []controller.AccessGrant{{}}}, Operations: []string{"nodes", "recovery_backup"}, Clients: []controller.AccessClient{{ID: "fixture-automation", State: "active"}}}
+	case "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users":
+		v.Human = page != "owner_users"
+		if page == "owner_users" {
+			v.Page = "human_settings"
+		}
+		o := v.Ops
+		v.HumanView = &panelHumanView{CanNodes: true, CanResources: true, CanJobs: true, CanConnectionNew: true, Observed: true, Selected: &controller.HumanAccount{ID: "fixture", Enabled: true}, Nodes: o.Nodes, Node: o.Node, Resources: o.Resources, Jobs: o.Jobs, Job: o.Job}
+		v.Ops = nil
+	case "probe_definitions", "probe_definition", "probe_definition_form":
+		v.Ops.ProbeDefinitions = []controller.ProbeDefinitionRow{{Node: "fixture-node", ID: "fixture-probe", Active: true}}
+		v.Ops.ProbeDefinition = &v.Ops.ProbeDefinitions[0]
+	case "frp_registration":
+		v.Ops.FRPRegistration = &panelFRPRegistration{}
+	case "node_add":
+		v.Ops = nil
+		v.Onboarding = &panelOnboardingView{CatalogConfigured: true, KeyConfigured: true}
+	default:
+		if strings.HasPrefix(page, "onboarding_") {
+			if page == "onboarding_create" || page == "onboarding_external" || strings.HasPrefix(page, "onboarding_identity_") {
+				state := page
+				if page == "onboarding_create" {
+					state = "create"
+				}
+				if page == "onboarding_external" {
+					state = "external"
+				}
+				v = onboardingIdentityTemplateFixture(lang, state)
+			} else {
+				v = onboardingTemplateFixture(lang, page, true)
+			}
+		}
+	}
+	v.LanguageEN = "?lang=en&case=" + page
+	v.LanguageFA = "?lang=fa&case=" + page
+	return v
+}
+
+func TestPanelPresentationBrowserFixture(t *testing.T) {
+	if os.Getenv("NODRIX_UI_AUDIT") != "1" {
+		t.Skip("presentation only")
+	}
+	tpl, e := newPanelTemplate()
+	if e != nil {
+		t.Fatal(e)
+	}
+	p := panel{template: tpl}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /assets/panel.css", p.asset("panel.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("GET /assets/panel.js", p.asset("panel.js", "text/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /assets/Vazirmatn.woff2", p.asset("Vazirmatn.woff2", "font/woff2"))
+	cases := panelPresentationCases
+	mux.HandleFunc("GET /cases", func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(cases) })
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		lang, page := panelLang(r), r.URL.Query().Get("case")
+		valid := false
+		for _, c := range cases {
+			if c == page {
+				valid = true
+				break
+			}
+		}
+		if !valid {
+			http.NotFound(w, r)
+			return
+		}
+		v := panelPresentationFixture(lang, page)
+		var b bytes.Buffer
+		if e := tpl.ExecuteTemplate(&b, "panel.html", v); e != nil {
+			http.Error(w, e.Error(), 500)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; object-src 'none'; form-action 'none'")
+		w.Write(b.Bytes())
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	marker := filepath.Join(t.TempDir(), "browser-done")
+	t.Logf("PANEL_PRESENTATION_READY url=%s marker=%s", server.URL, marker)
+	for deadline := time.Now().Add(8 * time.Minute); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		if _, e := os.Stat(marker); e == nil {
+			return
+		}
+	}
+	t.Fatal("presentation fixture expired")
+}
+
+// Check literal presentation labels and all reusable page fixtures without
+// requiring a browser or a running Controller. Dynamic native state values
+// intentionally retain the existing fallback.
+func TestPanelSharedPresentationContract(t *testing.T) {
+	names, err := panelAssets.ReadDir("panel_assets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels := regexp.MustCompile(`\{\{[- ]*t\s+[^\s}]+\s+"([a-z][a-z0-9_]*)"`)
+	for _, n := range names {
+		if !strings.HasSuffix(n.Name(), ".html") {
+			continue
+		}
+		raw, err := panelAssets.ReadFile("panel_assets/" + n.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range labels.FindAllStringSubmatch(string(raw), -1) {
+			key := m[1]
+			if panelText("en", key) == key && panelText("fa", key) == key {
+				t.Errorf("%s: missing shared translation %s", n.Name(), key)
+			}
+		}
+	}
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		for _, name := range panelPresentationCases {
+			t.Run(lang+"/"+name, func(t *testing.T) {
+				v := panelPresentationFixture(lang, name)
+				var b bytes.Buffer
+				if err := tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
+					t.Fatal(err)
+				}
+				if panelPageTitle(lang, v.Page) == v.Page {
+					t.Errorf("untranslated document title: %s", v.Page)
+				}
+				if !strings.Contains(b.String(), "<h1") {
+					t.Error("page has no task heading")
+				}
+			})
+		}
+	}
+}

@@ -65,7 +65,7 @@ Distinguish correctable problems from definitive unsuccessful attempts. Detect k
 
 ### Interfaces and access
 
-Preserve the existing application and authorization contracts and approved operator UI. Additional interface/permission parity, Settings and broader design-system coverage move to R5. Correct actual authorization, security, integrity and core-use defects; deferral is not permission to weaken existing protections or remove working behavior. Material new UI or restrictions require Owner approval.
+Preserve the existing application and authorization contracts and approved operator UI. Before the first R1 publication, audit the shipped human-facing Web and interactive console against the approved shared presentation contract and correct demonstrated usability, localization, responsive and visual consistency defects through shared primitives and repeatable checks (Owner, 2026-12-10). Additional interface/permission parity, Settings and broader design-system coverage move to R5. Correct actual authorization, security, integrity and core-use defects; deferral is not permission to weaken existing protections or remove working behavior. Material new UI or restrictions require Owner approval.
 
 ### Architecture readiness before stable release
 

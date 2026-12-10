@@ -153,6 +153,13 @@ var panelMessages = map[string][2]string{
 	"download":                   {"Verify & download", "بررسی و دانلود"},
 	"no_backups":                 {"No matching backup records.", "هیچ پشتیبان مطابقی یافت نشد."},
 	"backup_detail":              {"Backup details", "جزئیات پشتیبان"},
+	"backup_record":              {"Backup record", "سابقهٔ پشتیبان"},
+	"technical_details":          {"Technical details", "جزئیات فنی"},
+	"delivery_attempt":           {"Delivery attempt", "تلاش ارسال"},
+	"status":                     {"Status", "وضعیت"},
+	"mode":                       {"Mode", "حالت"},
+	"management":                 {"Management", "مدیریت"},
+	"cancel":                     {"Cancel", "لغو"},
 	"format":                     {"Format / schema", "فرمت / طرح پایگاه داده"},
 	"checksum":                   {"SHA256", "SHA256"},
 	"deliveries":                 {"Delivery activity", "سوابق ارسال"},
@@ -324,5 +331,21 @@ func panelText(lang, key string) string {
 		return t[0]
 	}
 	return key
+}
+
+// A view route is not necessarily a translation key. Keep the document
+// title in the same task vocabulary as its visible page heading.
+func panelPageTitle(lang, page string) string {
+	switch page {
+	case "backup":
+		page = "backup_detail"
+	case "import":
+		page = "import_detail"
+	case "job":
+		page = "human_job"
+	case "path_runs":
+		page = "path_qualification"
+	}
+	return panelText(lang, page)
 }
 func panelStatus(lang, key string) string { return panelText(lang, key) }

@@ -204,6 +204,7 @@ func newPanelTemplate() (*template.Template, error) {
 			return []string{"service_id", "service_revision", "path_id", "path_revision", "dependency_node", "dependency_epoch", "dependency_resource", "dependency_fence", "dependency_digest"}
 		},
 		"t":                panelText,
+		"pageTitle":        panelPageTitle,
 		"status":           panelStatus,
 		"destinationLabel": panelDestinationLabel,
 		"deliveryLabel":    panelDeliveryLabel,
