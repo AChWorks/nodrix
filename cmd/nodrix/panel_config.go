@@ -22,8 +22,10 @@ import (
 	"github.com/AChWorks/nodrix/internal/certificates"
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/privatefs"
 	"github.com/alexedwards/argon2id"
 	"golang.org/x/crypto/acme/autocert"
+	"golang.org/x/sys/unix"
 )
 
 // Panel configuration is local installation material, independent of Agent
@@ -194,17 +196,37 @@ func writeNewPanelConfig(path string, p panelConfig) error {
 	if !filepath.IsAbs(path) {
 		return panelError("config", "Select an absolute panel configuration path.")
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0600)
+	parent, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return diagnostic.Wrap("panel.config.parent", err)
+	}
+	defer parent.Close()
+	directory, err := parent.Open(".")
+	if err != nil {
+		return diagnostic.Wrap("panel.config.parent", err)
+	}
+	defer directory.Close()
+	tmp := ".nodrix-panel-" + diagnostic.NewRequestID() + ".partial"
+	// Publish a complete, synced private file without replacing any
+	// existing owner configuration, even across an interrupted setup.
+	f, err := parent.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
 		return diagnostic.Wrap("panel.config.create", err)
 	}
-	defer f.Close()
+	defer parent.Remove(tmp)
 	enc := json.NewEncoder(f)
 	enc.SetIndent("", "  ")
-	if err := enc.Encode(p); err != nil {
-		return diagnostic.Wrap("panel.config.write", err)
+	if err = enc.Encode(p); err != nil {
+		return diagnostic.Wrap("panel.config.write", errors.Join(err, f.Close()))
 	}
-	return diagnostic.Wrap("panel.config.sync", f.Sync())
+	if err = errors.Join(f.Sync(), f.Close()); err != nil {
+		return diagnostic.Wrap("panel.config.sync", err)
+	}
+	fd := int(directory.Fd())
+	if err = unix.Renameat2(fd, tmp, fd, filepath.Base(path), unix.RENAME_NOREPLACE); err != nil {
+		return diagnostic.Wrap("panel.config.publish", err)
+	}
+	return diagnostic.Wrap("panel.config.sync_parent", privatefs.SyncDirectory(parent, "."))
 }
 
 func panelTLS(p panelConfig) (*tls.Config, error) {

@@ -38,6 +38,8 @@ type localLifecyclePlan struct {
 	// Explicitly retain the prepared installation's target executable as
 	// its worker, using the existing immutable worker plan. No scheduling.
 	RetainWorkerPlan bool `json:"retain_worker_plan,omitempty"`
+	// Selected ordinary boot enablement for the composed install-run action.
+	EnableOnBoot bool `json:"enable_on_boot,omitempty"`
 	// Caller-selected ordinary enrollment expiry; this action emits only
 	// the existing registration document, without contacting a Controller.
 	RegistrationExpiresAt string `json:"registration_expires_at,omitempty"`
@@ -177,6 +179,13 @@ func runLocalLifecycle(ctx context.Context, args []string, out io.Writer) error 
 			return err
 		}
 		return emitRecovery(out, result)
+	case "controller-setup-prepare":
+		var selection localControllerSetupPlan
+		if err := readSelectedConfig(*plan, &selection); err != nil {
+			return err
+		}
+		result, err := prepareControllerSetup(ctx, selection)
+		return errors.Join(err, emitRecovery(out, result))
 	case "controller-onboarding-prepare":
 		var selection localControllerOnboardingPlan
 		if err := readSelectedConfig(*plan, &selection); err != nil {
@@ -246,6 +255,9 @@ func runLocalLifecyclePlan(ctx context.Context, p localLifecyclePlan, action str
 	}
 
 	switch action {
+	case "install-run":
+		result, e := runPreparedLocalInstallation(ctx, p, client)
+		return emit(result, e)
 	case "install-preview", "install-prepare":
 		result, e := prepareLocalInstallation(ctx, p, client, action == "install-preview")
 		return emit(result, e)

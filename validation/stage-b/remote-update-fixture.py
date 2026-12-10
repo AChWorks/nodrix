@@ -178,24 +178,27 @@ class FirstInstallFixture(RemoteFixture):
     Reuse the private supervisor and exact manager client protocol. It
     owns a fresh fragment and foreground child only, never a host unit.
     """
-    def __init__(self, life, binary, name, role, checked_run):
+    def __init__(self, life, binary, name, role, checked_run, config=None, panel_config=None):
         self.life, self.node, self.binary = life, name, binary
         self.role = role
         self.root = life.root / ("first-" + name)
         self.root.mkdir(mode=0o700)
-        self.config = life.root / f"{name}.json"
+        self.config = config or life.root / f"{name}.json"
         self.store = self.root / "store"
         self.selector = self.store / role / "nodrix"
         self.unit = "nodrix-private-first-" + name + ".service"
         self.fragment = self.root / self.unit
         self.source = self.root / "unit-source"
         self.argv = [str(self.selector), role, "-config", str(self.config)]
+        if panel_config is not None:
+            self.argv += ["-panel-config", str(panel_config)]
         self.source.write_text("[Service]\nUser=" + str(os.getuid()) +
             "\nGroup=" + str(os.getgid()) + "\nExecStart=" +
             " ".join(self.argv) + "\n")
         self.unit_bytes = (f"# {self.fragment}\n" + self.source.read_text()).encode()
         self.manager_socket = self.root / "manager.sock"
         self.loaded = False
+        self.enabled = False
         self.calls, self.errors, self.submissions = [], [], 0
         self.new = identity(binary)
         self.arch = checked_run("go", "env", "GOARCH").decode().strip()
@@ -224,8 +227,13 @@ class FirstInstallFixture(RemoteFixture):
                           "Job": "", "NeedDaemonReload": "no",
                           "User": str(os.getuid()), "Group": str(os.getgid()),
                           "FragmentPath": str(self.fragment) if self.loaded else "",
-                          "UnitFileState": "disabled" if self.loaded else "", "DropInPaths": ""}
+                          "UnitFileState": ("enabled" if self.enabled else "disabled") if self.loaded else "", "DropInPaths": ""}
                 return 0, "".join(f"{k}={v}\n" for k, v in values.items())
+            if action == "enable":
+                assert self.loaded
+                self.enabled = True
+                self.calls.append("enable")
+                return 0, ""
             if action == "cat":
                 assert self.loaded
                 return 0, (f"# {self.fragment}\n" + self.fragment.read_text())
@@ -255,6 +263,21 @@ class FirstInstallFixture(RemoteFixture):
                 return 1, ""
             return 0, json.dumps({"type": "o", "data": ["/org/freedesktop/systemd1/job/12"]})
         return super().handle(client, args)
+
+    def composed_selection(self):
+        return {"store": str(self.store),
+                "unit": {"fragment": {"role": self.role, "path": str(self.fragment),
+                                      "identity": identity(self.source)}},
+                "unit_source": str(self.source),
+                "artifact": self.new, "source": str(self.binary),
+                "activation": {"operation": self.operation, "binding": {
+                    "Role": self.role, "Unit": self.unit, "Config": str(self.config),
+                    "UID": os.getuid(), "GID": os.getgid(),
+                    "Systemctl": str(self.root / "fixture-systemctl"),
+                    "Busctl": str(self.root / "fixture-busctl"),
+                    "Arguments": self.argv[1:]},
+                    "preparation": {"readiness_timeout": 10_000_000_000}},
+                "expected_configuration": identity(self.config), "enable_on_boot": True}
 
     def install(self, checked_run, wait, artifact_origin, native_ip=None):
         def local(action, selection):
