@@ -27,7 +27,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                             el.getAttribute("aria-label")?.trim() ||
                             el.getAttribute("aria-labelledby")?.split(/\s+/).some(id => document.getElementById(id)?.textContent.trim()) ||
                             [...(el.labels || [])].some(l => l.textContent.trim()) ||
-                            el.textContent.trim() || el.title ||
+                            (["BUTTON","A"].includes(el.tagName) && el.textContent.trim()) || el.title ||
                             (["button","submit","reset"].includes(el.type) && el.value)
                         )).map(el => el.tagName + ":" + (el.name || el.id || ""));
                     return {scroll: document.documentElement.scrollWidth,
@@ -44,7 +44,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                     failures.push({name,lang,theme,width,actual});
             }
         }
-        for (const nav of [page.locator("aside nav a").first(), page.locator("main nav a").first()]) {
+        for (const nav of [page.locator("aside nav a").first(), page.locator("main nav.tabs a").first()]) {
             if (await nav.isVisible()) {
                 await nav.hover();
                 if (await nav.evaluate(el => getComputedStyle(el).textDecorationLine.includes("underline")))
@@ -55,7 +55,20 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
     // Exercise the shared navigation and disclosure controls in both languages.
     if (!selection.part) for (const lang of ["en","fa"]) {
         await page.setViewportSize({width:390,height:844});
+        await page.goto(url("connection_new",lang));
+        const field = page.locator("label:has(input:not([type=hidden]):not([type=checkbox]))").first();
+        if (await field.count()) {
+            const weights = await field.evaluate(el => [Number(getComputedStyle(el).fontWeight),Number(getComputedStyle(el.querySelector("input")).fontWeight)]);
+            if (weights[1] >= weights[0]) failures.push({lang,issue:"label/value hierarchy",weights});
+        }
         await page.goto(url("backup",lang));
+        const theme = page.locator("#theme");
+        const before = await page.locator("html").getAttribute("data-theme");
+        await theme.click();
+        const after = await page.locator("html").getAttribute("data-theme");
+        await page.reload();
+        if (!after || before === after || await page.locator("html").getAttribute("data-theme") !== after)
+            failures.push({lang,issue:"theme selection not retained"});
         const nav = page.locator("#nav-toggle");
         await nav.focus();
         await nav.press("Enter");
@@ -73,7 +86,6 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
             failures.push({lang,issue:"retained backup identifier unavailable"});
         await page.goto(url("plan",lang));
         const apply = page.locator("form[action$='/apply']");
-        const evidence = page.locator("main details").filter({has:page.locator("summary")});
         if (await apply.count() !== 1 || await apply.locator("input[name=confirm][required]").count() !== 1)
             failures.push({lang,issue:"restore confirmation lost"});
         // Technical evidence rows must remain present and disclosed on demand,

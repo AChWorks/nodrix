@@ -20,6 +20,7 @@ var panelPresentationCases = []string{"login", "overview", "nodes", "node", "cap
 func panelPresentationFixture(lang, page string) panelPage {
 	v := operationalTemplateFixture(lang, page)
 	v.Owner = "fixture-owner"
+	v.Ops.Form["id"], v.Ops.Form["instance"] = "fixture-probe", "fixture-probe"
 	switch page {
 	case "login":
 		v.CSRF = ""
