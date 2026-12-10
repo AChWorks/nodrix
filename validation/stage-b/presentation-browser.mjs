@@ -30,17 +30,59 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                             (["BUTTON","A"].includes(el.tagName) && el.textContent.trim()) || el.title ||
                             (["button","submit","reset"].includes(el.type) && el.value)
                         )).map(el => el.tagName + ":" + (el.name || el.id || ""));
+                    // Measure actual chrome, not only the existence of a glyph.
+                    // The leading edge follows the field direction (technical
+                    // identifiers remain LTR in either locale).
+                    const geometry = [];
+                    for (const wrapper of document.querySelectorAll("main .select-control,main .suggestion-control")) {
+                        if (!visible(wrapper)) continue;
+                        const field = wrapper.querySelector("input,select"), glyph = wrapper.querySelector("svg.panel-icon");
+                        if (!field || !glyph || !visible(field) || !visible(glyph)) continue;
+                        const f = field.getBoundingClientRect(), g = glyph.getBoundingClientRect();
+                        const fs = getComputedStyle(field), gs = getComputedStyle(glyph);
+                        const select = field.tagName === "SELECT";
+                        const leading = !select;
+                        const left = leading === (fs.direction === "ltr");
+                        const reserved = parseFloat(left ? fs.paddingLeft : fs.paddingRight);
+                        const used = left ? g.right - f.left : f.right - g.left;
+                        const centered = Math.abs((g.top + g.bottom - f.top - f.bottom) / 2);
+                        if (reserved - used < 4 || centered > 2 || gs.pointerEvents !== "none" ||
+                            g.left < f.left || g.right > f.right ||
+                            fs.direction !== getComputedStyle(wrapper).direction)
+                            geometry.push({control:field.name, select, reserved, used, centered, dir:fs.direction});
+                    }
+                    // Compare meaningful vertical relationships rather than
+                    // imposing one universal gap on dense data or inline rows.
+                    const contentFlow = [];
+                    for (const parent of document.querySelectorAll("main .card:not(.metric,.summary-card),main .record:not([data-repeat-row],.section-head),main details[open]")) {
+                        if (!visible(parent)) continue;
+                        const children = [...parent.children].filter(visible);
+                        for (let i = 1; i < children.length; i++) {
+                            const a = children[i-1], b = children[i];
+                            const ar = a.getBoundingClientRect(), br = b.getBoundingClientRect();
+                            if (!a.matches("h1,h2,h3,p,.section-head,form,.table-wrap,.workspace-grid,dl") ||
+                                !b.matches("p,.sub,h3,.button,.context-actions,form,.table-wrap,.workspace-grid,details,dl") ||
+                                b.matches(".empty,.record") || a.matches(".empty,.record") ||
+                                br.top < ar.top + 1 || Math.min(ar.right,br.right) <= Math.max(ar.left,br.left))
+                                continue;
+                            const gap = br.top-ar.bottom;
+                            const isRelated = a.matches("h1,h2,h3,p,.section-head") && b.matches("p:not(.alert),small.sub");
+                            const minimum = isRelated ? 4 : 8;
+                            if (gap < minimum-1) contentFlow.push({before:a.tagName+"."+a.className, after:b.tagName+"."+b.className, gap, minimum});
+                        }
+                    }
                     return {scroll: document.documentElement.scrollWidth,
                         dir: document.documentElement.dir, lang: document.documentElement.lang,
                         theme: document.documentElement.dataset.theme, title: document.title,
                         font: document.fonts.check("14px Vazirmatn"),
                         headings: [...document.querySelectorAll("main h1")].filter(visible).length,
-                        unnamed};
+                        unnamed, geometry, contentFlow};
                 });
                 views++;
                 if (actual.scroll > width + 1 || actual.dir !== (lang === "fa" ? "rtl" : "ltr") ||
                     actual.lang !== lang || actual.theme !== theme || actual.headings !== 1 ||
-                    actual.unnamed.length || (lang === "fa" && !actual.font))
+                    actual.unnamed.length || actual.geometry.length || actual.contentFlow.length ||
+                    (lang === "fa" && !actual.font))
                     failures.push({name,lang,theme,width,actual});
             }
         }
@@ -81,6 +123,22 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         }));
         if (language.controls!==2 || language.selected!==1 || !language.label)
             failures.push({lang,issue:"language switch semantics",language});
+        // The reported Settings defect was the same semantic CTA
+        // receiving different spacing depending on its HTML wrapper.
+        for (const width of [390,1440,2400]) {
+            await page.setViewportSize({width,height:900});
+            await page.goto(url("settings",lang));
+            const settings = await page.locator("main > .card").evaluateAll(cards => cards.slice(0,2).map(card => {
+                const title=card.querySelector("h2").getBoundingClientRect(), description=card.querySelector("p").getBoundingClientRect();
+                const action=card.querySelector(".button").getBoundingClientRect();
+                return {titleGap:description.top-title.bottom,actionGap:action.top-description.bottom};
+            }));
+            if (settings.length!==2 || settings.some(c=>c.titleGap<4 || c.actionGap<12 || c.actionGap<=c.titleGap) ||
+                Math.abs(settings[0].titleGap-settings[1].titleGap)>1 ||
+                Math.abs(settings[0].actionGap-settings[1].actionGap)>1)
+                failures.push({lang,width,issue:"settings semantic card spacing",settings});
+        }
+        await page.setViewportSize({width:2400,height:1000});
         await page.goto(url("node_add",lang));
         const cards=await page.locator(".option-card").evaluateAll(es=>es.map(el=>{
             const p=el.querySelector("p").getBoundingClientRect(), a=el.querySelector(".button").getBoundingClientRect(), c=el.getBoundingClientRect();
