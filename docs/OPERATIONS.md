@@ -466,6 +466,38 @@ An explicit certificate change is a separate selected configuration
 operation. No public CA, domain, or change to the machine mTLS identity
 is needed for the initial IP method.
 
+## Local Agent host installation
+
+After preparing the selected Agent configuration and (for a new managed
+Agent) completing the existing identity/registration preparation and
+Controller admission, the local administrator can install and enable the
+ordinary native Agent service using the exact independently accepted
+NODRIX executable:
+
+```sh
+nodrix setup agent -version "$VERSION" -sha256 "$SHA256"
+```
+
+The default configuration is the same finalized Node identity used by
+SSH-assisted first installation at
+`/var/lib/nodrix-agent-identity/agent.json`. Use `-config /absolute/path`
+for an independently selected existing configuration, including a local-only
+Agent. The command reuses the shipped native unit, protected immutable
+version store, exact installation and activation record, current process
+readback and boot enablement; it does not create another service manager.
+It does not adopt an unrelated service, replace a different selected
+version or create new identity/registration credentials. Use the existing
+native update or recovery workflow for those operations. A matching retry
+reconciles the existing installation; preserve the selected configuration
+and journal. `-json` emits the structured local receipt.
+
+Local installation readiness is distinct from authenticated Controller
+contact. The output explicitly marks management as local-only or Controller
+contact unverified. Check the Controller's actual node inventory for
+enrollment/contact, and native application effects independently. This
+local stage is not the complete independent command-based identity exchange
+or a substitute for the existing supported manual/offline and SSH paths.
+
 ## Manual enrollment of a new or existing local-only Agent
 
 Select the intended node identity and Controller epoch, an independently

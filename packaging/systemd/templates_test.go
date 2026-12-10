@@ -153,3 +153,38 @@ func TestControllerBootstrapTemplateUsesNativeDefinition(t *testing.T) {
 		t.Fatal("invalid native instance accepted")
 	}
 }
+
+func TestAgentBootstrapTemplateSelectedConfiguration(t *testing.T) {
+	config := "/var/lib/selected config/$literal%N/agent.json"
+	raw, err := AgentBootstrapTemplate(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `ExecStart=":/usr/local/libexec/nodrix/agent/nodrix" "agent" "-config" "/var/lib/selected config/$literal%%N/agent.json"`
+	if !strings.Contains(string(raw), want) || strings.Contains(string(raw), DefaultAgentIdentityDirectory+"/agent.json") {
+		t.Fatal("selected configuration was not bound literally")
+	}
+	if _, err := AgentBootstrapTemplate("relative"); err == nil {
+		t.Fatal("relative configuration accepted")
+	}
+	analyzer, err := exec.LookPath("systemd-analyze")
+	if err != nil {
+		t.Skip("native systemd analyzer unavailable")
+	}
+	binary, err := exec.LookPath("true")
+	if err != nil {
+		t.Skip("native executable fixture unavailable")
+	}
+	binary, err = filepath.EvalSymlinks(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw = bytes.ReplaceAll(raw, []byte("/usr/local/libexec/nodrix/agent/nodrix"), []byte(binary))
+	path := filepath.Join(t.TempDir(), "nodrix-agent.service")
+	if err = os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := exec.Command(analyzer, "verify", path).CombinedOutput(); err != nil || bytes.Contains(bytes.ToLower(output), []byte("failed to parse")) || bytes.Contains(bytes.ToLower(output), []byte("invalid")) {
+		t.Fatalf("native template parse failed: %v %s", err, output)
+	}
+}

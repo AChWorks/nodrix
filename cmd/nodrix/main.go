@@ -724,7 +724,7 @@ func main() {
 		return
 	}
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: nodrix controller|agent|restore-network -config /absolute/path | nodrix tui | nodrix install | nodrix setup controller -help | nodrix recovery | nodrix panel | nodrix access -help | nodrix ops -help | nodrix wireguard-local -help | nodrix ipsec-local -help | nodrix carrier-local -help")
+		fmt.Fprintln(os.Stderr, "usage: nodrix controller|agent|restore-network -config /absolute/path | nodrix tui | nodrix install | nodrix setup controller|agent -help | nodrix recovery | nodrix panel | nodrix access -help | nodrix ops -help | nodrix wireguard-local -help | nodrix ipsec-local -help | nodrix carrier-local -help")
 		os.Exit(2)
 	}
 	f := flag.NewFlagSet(os.Args[1], flag.ExitOnError)

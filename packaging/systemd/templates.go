@@ -118,6 +118,29 @@ func DefaultAgentBootstrapTemplate() ([]byte, error) {
 	return []byte(text), nil
 }
 
+// AgentBootstrapTemplate uses the same ordinary native bootstrap unit for
+// locally selected configurations. The default selection keeps exactly the
+// bytes used by SSH-assisted installation.
+func AgentBootstrapTemplate(config string) ([]byte, error) {
+	if !filepath.IsAbs(config) || strings.ContainsRune(config, 0) {
+		return nil, errors.New("select an absolute Agent configuration")
+	}
+	raw, err := DefaultAgentBootstrapTemplate()
+	if err != nil || config == filepath.Join(DefaultAgentIdentityDirectory, "agent.json") {
+		return raw, err
+	}
+	old := "ExecStart=/usr/local/libexec/nodrix/agent/nodrix agent -config " + DefaultAgentIdentityDirectory + "/agent.json\n"
+	text := string(raw)
+	if strings.Count(text, old) != 1 {
+		return nil, errors.New("canonical Agent unit changed; reconcile the bootstrap binding")
+	}
+	args := []string{":/usr/local/libexec/nodrix/agent/nodrix", "agent", "-config", literalSpecifier(config)}
+	for i := range args {
+		args[i] = systemdWord(args[i])
+	}
+	return []byte(strings.Replace(text, old, "ExecStart="+strings.Join(args, " ")+"\n", 1)), nil
+}
+
 // ControllerBootstrapTemplate binds the shipped Controller unit to the
 // selected standard local instance, account and panel configuration.
 // The same native lifecycle admits and activates the resulting bytes.

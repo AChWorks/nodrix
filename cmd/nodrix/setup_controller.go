@@ -64,8 +64,11 @@ type controllerSetupInput struct {
 var setupInstanceName = regexp.MustCompile("^[a-z_][a-z0-9_-]*$")
 
 func setupCommand(ctx context.Context, args []string, out, prompts io.Writer) error {
+	if len(args) != 0 && args[0] == "agent" {
+		return setupAgentCommand(ctx, args[1:], out, prompts)
+	}
 	if len(args) == 0 || args[0] != "controller" {
-		return setupError("host_arguments", "use nodrix setup controller -help")
+		return setupError("host_arguments", "use nodrix setup controller -help or nodrix setup agent -help")
 	}
 	f := flag.NewFlagSet("setup controller", flag.ContinueOnError)
 	f.SetOutput(prompts)
