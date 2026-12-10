@@ -39,6 +39,9 @@ func setupAgentCommand(ctx context.Context, args []string, out, prompts io.Write
 	config := f.String("config", filepath.Join(native.DefaultAgentIdentityDirectory, nodeIdentityConfig), "selected existing Agent configuration (ordinary default: finalized node identity)")
 	digest := f.String("sha256", "", "independently accepted SHA-256 of this executable")
 	version := f.String("version", "", "selected release version")
+	join := f.String("join", "", "owner-issued independent enrollment invitation")
+	prepareProfile := f.String("prepare-profile", "", "prepare Node-local identity from an independently accepted Agent profile JSON")
+	finishProfile := f.String("finish-profile", "", "install from the selected admitted public Node response JSON")
 	asJSON := f.Bool("json", false, "emit the complete structured local installation receipt")
 	if err := f.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return nil
@@ -55,6 +58,58 @@ func setupAgentCommand(ctx context.Context, args []string, out, prompts io.Write
 	exe, err := os.Executable()
 	if err != nil {
 		return err
+	}
+	modes := 0
+	for _, value := range []string{*join, *prepareProfile, *finishProfile} {
+		if value != "" {
+			modes++
+		}
+	}
+	if modes > 1 {
+		return agentSetupError("arguments", "select one independent enrollment or offline preparation/finalization action")
+	}
+	configSelected := false
+	f.Visit(func(flag *flag.Flag) { configSelected = configSelected || flag.Name == "config" })
+	if *join != "" {
+		selected := ""
+		if configSelected {
+			selected = filepath.Clean(*config)
+		}
+		*config, err = prepareIndependentJoin(ctx, *join, *version, running.File.Identity, selected)
+		if err != nil {
+			return err
+		}
+	}
+	if *prepareProfile != "" {
+		var profile independentNodeProfile
+		if err = readIndependentDocument(*prepareProfile, &profile); err != nil {
+			return err
+		}
+		if configSelected && filepath.Clean(*config) != filepath.Join(profile.Directory, nodeIdentityConfig) {
+			return agentSetupError("configuration", "selected config differs from the independent profile")
+		}
+		request, e := profile.prepare(ctx, profile.Directory, *version, running.File.Identity)
+		if e != nil {
+			return e
+		}
+		return emitRecovery(out, request)
+	}
+	if *finishProfile != "" {
+		var response independentNodeResponse
+		if err = readIndependentDocument(*finishProfile, &response); err != nil {
+			return err
+		}
+		if response.Version != *version || response.Artifact != running.File.Identity {
+			return agentSetupError("artifact", "selected response requires the exact verified Agent artifact")
+		}
+		selected := filepath.Join(response.Directory, nodeIdentityConfig)
+		if configSelected && filepath.Clean(*config) != selected {
+			return agentSetupError("configuration", "selected config differs from the retained response")
+		}
+		if _, err = response.finish(ctx, response.Directory); err != nil {
+			return err
+		}
+		*config = selected
 	}
 	result, err := setupAgentHost(ctx, filepath.Clean(*config), exe, running.File.Identity)
 	if *asJSON {

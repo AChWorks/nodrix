@@ -305,6 +305,17 @@ func finalizeLocalNodeIdentity(ctx context.Context, p localNodeFinalizePlan) (ou
 	if err != nil {
 		return out, identityFailure("certificate", "configuration", "selected public client certificate unavailable", err)
 	}
+	return finalizeSelectedNodeIdentity(ctx, p.Directory, p.RegistrationExpiresAt, node, raw)
+}
+
+// Shared finalization for a locally selected public certificate response.
+func finalizeSelectedNodeIdentity(ctx context.Context, directory, registrationExpiry string, node localNodeIdentity, raw []byte) (out localNodeFinalizeResult, err error) {
+	if err = ctx.Err(); err != nil {
+		return
+	}
+	if _, err = time.Parse(time.RFC3339, registrationExpiry); err != nil {
+		return out, identityFailure("registration_expiry", "validation", "select ordinary registration expiry", err)
+	}
 	chain, leaf, canonical, err := identityCertificateChain(raw)
 	if err != nil {
 		return out, err
@@ -316,7 +327,7 @@ func finalizeLocalNodeIdentity(ctx context.Context, p localNodeFinalizePlan) (ou
 	if err = validateIdentityClient(chain, leaf, node.csr, roots, time.Now()); err != nil {
 		return out, err
 	}
-	destination := filepath.Join(p.Directory, nodeIdentityCertDir)
+	destination := filepath.Join(directory, nodeIdentityCertDir)
 	_, err = privatefs.Publish(ctx, destination, "deployment.identity.finalize", ".nodrix-client-", func(root *os.Root, _ string) error {
 		return identityWrite(root, nodeIdentityCert, canonical)
 	})
@@ -335,12 +346,12 @@ func finalizeLocalNodeIdentity(ctx context.Context, p localNodeFinalizePlan) (ou
 	}
 	// Reuse the actual registration consumer, including its existing join
 	// expiry semantics and exact TLS certificate digest.
-	reg, err := prepareAgentRegistration(node.configuration, p.RegistrationExpiresAt, node.result.Request.Epoch)
+	reg, err := prepareAgentRegistration(node.configuration, registrationExpiry, node.result.Request.Epoch)
 	if err != nil {
 		return out, err
 	}
 	if reg.CertificateSHA256 != protocol.Digest(leaf.Raw) || reg.JoinSHA256 != node.result.Request.JoinSHA256 || reg.Node != node.result.Request.Node {
 		return out, identityFailure("registration", "integrity", "observed registration differs from retained identity", nil)
 	}
-	return localNodeFinalizeResult{RequestSHA256: p.RequestSHA256, Configuration: node.result.Request.Configuration, Registration: reg}, nil
+	return localNodeFinalizeResult{RequestSHA256: node.result.RequestSHA256, Configuration: node.result.Request.Configuration, Registration: reg}, nil
 }

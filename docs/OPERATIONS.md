@@ -1120,8 +1120,37 @@ operations. A locally finalized receipt remains usable offline.
 
 #### Controller panel: Add node
 
-The Nodes workspace offers **Add node** with SSH-assisted first installation
-and the existing manual / existing Agent registration path. SSH-assisted
+The R1 development candidate offers four **Add node** paths: **Install with command**,
+**SSH-assisted installation**, **Connect existing Agent**, and **Manual / Offline
+installation**. These new independent flows require the matching R1 candidate
+launcher and executable; they are not claims about the earlier published Preview.
+
+For **Install with command**, select the Node, exact ordinary installation profile,
+registration expiry and (optionally) client certificate expiry. The generated
+one-line command verifies the exact release launcher before executing it; the
+launcher verifies the selected executable. Public acquisition needs the actual
+matching published release. For private qualification or offline acquisition use
+the independently verified matching local launcher and executable, or its existing
+`--artifact` option. The invitation authenticates a single selected enrollment
+over HTTPS (configured public trust or the explicit private TLS public-key pin);
+it is not a management credential. Keep the command private. The Node creates
+and retains its own private key and join secret. The Controller signs the selected
+public request using its configured dedicated issuer and admits the exact ordinary
+registration. Retry the original command for an interrupted exchange; cancel an
+unused/lost invitation and create another selection. Cancelling stops further
+exchange; it does not revoke an admitted Node or remove services.
+
+For **Manual / Offline installation**, save the selected profile as `profile.json`
+beside the matching verified local launcher and executable on the Node. Use the
+displayed `-prepare-profile` invocation to generate `request.json`, submit the
+public request on the retained selection, transfer the resulting `response.json`
+back to the same Node, and use the displayed `-finish-profile` invocation. This
+uses the same local identity, dedicated issuer, registration and native setup
+contracts as Install with command. Existing Agent registration and manual
+external-issuer/custom native preparation remain available. Check authenticated
+Agent contact separately from registration and local service activation.
+
+SSH-assisted
 installation consumes a trusted reusable installation profile or an
 independently prepared exact bundle, not browser-supplied commands or
 filesystem paths. Node-local private keys and join material must not be

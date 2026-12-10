@@ -70,8 +70,8 @@ class InstallerChecks:
         help_text = self.invoke("--help").stdout
         self.assertIn(self.role.capitalize() + " installer", help_text)
         if self.role == "agent":
-            self.assertIn("already prepared Agent configuration", help_text)
-            self.assertIn("does not enroll", help_text)
+            self.assertIn("-join INVITATION", help_text)
+            self.assertIn("-prepare-profile", help_text)
         self.assertIn("select an artifact", self.invoke("--artifact", success=False).stderr)
 
     def test_mismatch_and_no_implicit_fallback(self):

@@ -26,6 +26,7 @@ type onboardingPreviewView struct {
 	Checks                []onboardingCheckView
 }
 type panelOnboardingView struct {
+	Independent                                                                                         *panelIndependentView
 	Entries                                                                                             []onboardingCatalogEntry
 	Selected                                                                                            *onboardingCatalogEntry
 	Manifest, Revision, Operation, Artifact, Configuration, Phase                                       string

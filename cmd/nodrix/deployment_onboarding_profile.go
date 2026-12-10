@@ -194,23 +194,7 @@ func compileOnboardingProfile(ctx context.Context, p resolvedOnboardingProfile, 
 		}
 		identity.Issuer = &sshOnboardingIssuer{Certificate: profile.IssuerCertificate, Key: profile.IssuerKey, SHA256: p.IssuerSHA256, NotAfter: expiry.UTC().Truncate(time.Second).Format(time.RFC3339)}
 	}
-	var cfg agentConfig
-	if err = decodeConfig(bytes.NewReader(p.Template), &cfg); err != nil {
-		return
-	}
-	var fields map[string]json.RawMessage
-	if err = json.Unmarshal(p.Template, &fields); err != nil {
-		return
-	}
-	// Source template can be shared by all hosts. Its node, epoch and
-	// generated identity paths are selection-specific; other runtime
-	// settings (including engine paths) remain administrator-owned.
-	fields["node"], _ = json.Marshal(in.Node)
-	fields["epoch"], _ = json.Marshal(p.Epoch)
-	cfg.TLS.CA, cfg.TLS.Cert, cfg.TLS.Key = filepath.Join(remote, identityServerMember), "", ""
-	fields["tls"], _ = json.Marshal(cfg.TLS)
-	delete(fields, "join_file")
-	templateRaw, err := json.Marshal(fields)
+	templateRaw, err := renderOnboardingProfileTemplate(p, in.Node, filepath.Join(remote, identityServerMember))
 	if err != nil {
 		return
 	}
@@ -278,4 +262,28 @@ func compileOnboardingProfile(ctx context.Context, p resolvedOnboardingProfile, 
 	}
 	err = selected.RemoteStage.Validate()
 	return
+}
+
+// Use the same Node-specific template in SSH and independent installation.
+func renderOnboardingProfileTemplate(p resolvedOnboardingProfile, node, serverCA string) (raw []byte, err error) {
+	if !protocol.ValidID(node) || !protocol.ValidID(p.Epoch) {
+		return nil, onboardingError("profile", "select a valid Node and epoch")
+	}
+	var cfg agentConfig
+	if err = decodeConfig(bytes.NewReader(p.Template), &cfg); err != nil {
+		return
+	}
+	var fields map[string]json.RawMessage
+	if err = json.Unmarshal(p.Template, &fields); err != nil {
+		return
+	}
+	// Source template can be shared by all hosts. Its node, epoch and
+	// generated identity paths are selection-specific; other runtime
+	// settings (including engine paths) remain administrator-owned.
+	fields["node"], _ = json.Marshal(node)
+	fields["epoch"], _ = json.Marshal(p.Epoch)
+	cfg.TLS.CA, cfg.TLS.Cert, cfg.TLS.Key = serverCA, "", ""
+	fields["tls"], _ = json.Marshal(cfg.TLS)
+	delete(fields, "join_file")
+	return json.Marshal(fields)
 }
