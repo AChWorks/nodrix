@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/AChWorks/nodrix/internal/recovery"
 )
 
 type freshCreationFixture struct {
@@ -145,4 +147,116 @@ func TestCreationCleanupJournal(t *testing.T) {
 		t.Fatal("legacy receipt changed")
 	}
 	t.Log("R1_CREATION_CLEANUP_AGENT_PROOF_REPLAY_REUSE_RECONCILE_PASS")
+}
+
+// Qualify the exact guarded command and fresh source receipt across the
+// ordinary stopped-agent capture, staging and selected writer binding.
+// No remote activation or native effect is performed on restored state.
+func TestCreationCleanupOfflineRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	for _, bound := range []bool{false, true} {
+		name := "unbound"
+		if bound {
+			name = "bound"
+		}
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, "journal.db")
+			a := &freshCreationFixture{lifecycleFixture: &lifecycleFixture{states: map[string]engine.InstanceObservation{}, calls: map[string]int{}}}
+			registry := engine.Registry{"backhaul": a}
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			j, err := Open(ctx, path, "node-a", "epoch-a", registry)
+			must(err)
+			j.Close()
+			legacySQLiteReader(t, path, "journal", "")
+			generation := ""
+			if bound {
+				generation = protocol.Digest([]byte("selected-cleanup-writer"))
+				_, err = BindWriterGeneration(ctx, path, "node-a", "epoch-a", "", generation)
+				must(err)
+			}
+			j, err = Open(ctx, path, "node-a", "epoch-a", registry)
+			must(err)
+			origin := cmd("origin", "ensure", repairSpec(), 0)
+			origin.WriterGeneration = generation
+			proof, err := j.execute(ctx, origin, "remote", nil, false, false, true)
+			must(err)
+			guard, ok := proof.CleanupSelection(origin, "terminal-fixture")
+			if !ok {
+				t.Fatal("missing original proof")
+			}
+			c := cmd(guard.OperationID(), "remove", origin.Resource, 0)
+			c.WriterGeneration = generation
+			c.CreationCleanup = &guard
+			c.Version = c.WireVersion()
+			r, err := j.execute(ctx, c, "remote", nil, false, false, true)
+			must(err)
+			if r.State != "verified" || r.Observed != "absent" {
+				t.Fatal("guarded remove did not settle", r.State, r.Detail)
+			}
+			expected := journalCreationCleanup
+			if bound {
+				expected = journalCreationCleanupBound
+			}
+			assertSQLiteVersion(t, j.db, expected)
+			before, err := j.Outbox(ctx)
+			must(err)
+			if len(before) != 2 {
+				t.Fatal("missing exact origin or cleanup evidence")
+			}
+			j.Close()
+			sourceHash := fileDigest(t, path)
+			legacySQLiteReader(t, path, "journal", "unsupported journal schema")
+			if fileDigest(t, path) != sourceHash {
+				t.Fatal("legacy reader changed guarded state")
+			}
+			backup := filepath.Join(root, "backup")
+			manifest, err := BackupOfflineState(ctx, path, "node-a", "epoch-a", backup)
+			must(err)
+			if manifest.Components[0].SchemaVersion != expected {
+				t.Fatal("backup lost reader boundary")
+			}
+			stage := filepath.Join(root, "stage")
+			view, err := StageOfflineManagement(ctx, backup, stage, manifest)
+			must(err)
+			if view.Evidence == nil || view.Evidence.WriterGeneration != generation || len(view.Evidence.Operations) != 2 {
+				t.Fatal("staging lost management evidence")
+			}
+			staged := filepath.Join(stage, recovery.AgentJournalMember)
+			j, err = Open(ctx, staged, "node-a", "epoch-a", registry)
+			must(err)
+			got, err := j.Outbox(ctx)
+			must(err)
+			if !reflect.DeepEqual(got, before) {
+				t.Fatal("staging changed exact saved operations or receipts")
+			}
+			replay, err := j.execute(ctx, c, "remote", nil, false, false, true)
+			must(err)
+			if !replay.Equal(r) || a.calls["remove:"+origin.Resource.Key()] != 1 {
+				t.Fatal("restored exact replay caused a second native effect")
+			}
+			j.Close()
+			successor := protocol.Digest([]byte("selected-cleanup-successor"))
+			boundBackup := filepath.Join(root, "bound-backup")
+			binding, boundManifest, err := BindAndBackupWriterGeneration(ctx, staged, "node-a", "epoch-a", boundBackup, generation, successor)
+			must(err)
+			if binding.Generation != successor || boundManifest.Components[0].SchemaVersion != journalCreationCleanupBound {
+				t.Fatal("selected binding lost compatibility marker")
+			}
+			handover, err := StageWriterHandover(ctx, boundBackup, filepath.Join(root, "handover"), boundManifest)
+			must(err)
+			if handover.Generation != successor || handover.PreviousGeneration != generation || len(handover.Operations) != 2 {
+				t.Fatal("handover lost retained history")
+			}
+			if fileDigest(t, path) != sourceHash {
+				t.Fatal("capture or restore changed source")
+			}
+			t.Log("R1_CREATION_CLEANUP_AGENT_OFFLINE_ROUNDTRIP_PASS", name)
+		})
+	}
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/AChWorks/nodrix/internal/recovery"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -26,7 +28,7 @@ func TestNativeCreationCleanupArbitration(t *testing.T) {
 	if e != nil || !strings.HasPrefix(cfg.Database, "nodrix_stage_b_test_") || !filepath.IsAbs(cfg.Host) || cfg.Password != "" {
 		t.Fatal("select disposable private socket database")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	s, e := Open(ctx, dsn, "epoch-a")
 	if e != nil {
@@ -238,4 +240,83 @@ func TestNativeCreationCleanupArbitration(t *testing.T) {
 		t.Fatal("automatic removal repeated after restart", got)
 	}
 	t.Log("R1_CREATION_CLEANUP_PG_SHARED_USE_DISPATCH_REPLAY_RECONCILE_PASS")
+	// Optional ordinary product backup/restore acceptance, using the exact
+	// settled terminal history just qualified above. No writer activation.
+	full, compact := os.Getenv("NODRIX_TEST_CLEANUP_FULL_RESTORE_DSN"), os.Getenv("NODRIX_TEST_CLEANUP_COMPACT_RESTORE_DSN")
+	if full != "" || compact != "" {
+		type snapshot struct {
+			Plan     CreationPlanView
+			Jobs     map[string]Job
+			Evidence map[string]recovery.ManagementEvidence
+		}
+		read := func(store *Store) snapshot {
+			t.Helper()
+			plan, err := store.ReadCreationPlan(ctx, p.WorkflowID)
+			must(err)
+			result := snapshot{Plan: plan, Jobs: map[string]Job{}, Evidence: map[string]recovery.ManagementEvidence{}}
+			for _, c := range cleanup {
+				j, err := store.Job(ctx, c.ID)
+				must(err)
+				if j.Receipt == nil || j.Receipt.ValidateFor(j.Command, "remote") != nil || j.Command.CreationCleanup == nil {
+					t.Fatal("invalid saved guarded receipt", c.ID)
+				}
+				result.Jobs[c.ID] = j
+			}
+			for _, id := range []string{recreate.ID, removed.ID, rec.ID, monitor.ID} {
+				j, err := store.Job(ctx, id)
+				must(err)
+				result.Jobs[id] = j
+			}
+			tx, err := store.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+			must(err)
+			defer tx.Rollback(ctx)
+			for _, node := range []string{"node-a", "node-b"} {
+				evidence, err := readControllerManagement(ctx, tx, node, "epoch-a")
+				must(err)
+				result.Evidence[node] = evidence
+			}
+			must(tx.Commit(ctx))
+			return result
+		}
+		before := read(s)
+		material := catalogFixtureMaterial(t, "epoch-a")
+		for _, tc := range []struct {
+			name, dsn string
+			scope     recovery.BackupHistoryScope
+		}{
+			{"full", full, recovery.FullDatabase}, {"compact", compact, recovery.WithoutTelemetryHistory},
+		} {
+			t.Run("restore-"+tc.name, func(t *testing.T) {
+				b, err := pgx.ParseConfig(tc.dsn)
+				must(err)
+				if b.Database != "nodrix_stage_b_test_cleanup_"+tc.name || b.Database == cfg.Database || b.Host != cfg.Host || b.Port != cfg.Port || b.User != cfg.User || b.Password != "" {
+					t.Fatal("select distinct private cleanup restore target")
+				}
+				dir := t.TempDir()
+				archive := filepath.Join(dir, "recovery.zip")
+				m, err := s.CreateRecoveryBundle(ctx, archive, material, BackupOptions{HistoryScope: tc.scope})
+				must(err)
+				if m.Snapshot.SchemaVersion != version || m.DatabaseScope != string(tc.scope) {
+					t.Fatal("lost schema or scope")
+				}
+				preview, err := PreviewRecoveryTarget(ctx, archive, b)
+				must(err)
+				restored, err := RestoreRecoveryDatabase(ctx, archive, RestoreDatabaseInput{Expected: preview, Target: b, ScratchParent: dir})
+				must(err)
+				if restored.State != RestoreIdentityVerified || restored.RestoredSchemaVersion != version || restored.RestoredEpoch != "epoch-a" {
+					t.Fatal("restore identity", restored)
+				}
+				store, err := Open(ctx, tc.dsn, "epoch-a")
+				must(err)
+				defer store.Close()
+				if !reflect.DeepEqual(read(store), before) {
+					t.Fatal("restored terminal plan, guarded jobs, or management evidence differs")
+				}
+				if !reflect.DeepEqual(read(s), before) {
+					t.Fatal("backup changed source history")
+				}
+				t.Log("R1_CREATION_CLEANUP_PRODUCT_RESTORE_PASS", tc.name)
+			})
+		}
+	}
 }
