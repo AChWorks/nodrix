@@ -181,8 +181,8 @@ func TestConcurrentCounterLineageRetirement(t *testing.T) {
 				h := j.retainResourceLock(v.Key())
 				writerDone = make(chan struct{})
 				go func() {
-					//lint:ignore SA2001 The queued writer itself is the fixture; no protected data is modified.
 					h.mu.Lock()
+					//lint:ignore SA2001 The queued writer itself is the fixture; no protected data is modified.
 					h.mu.Unlock()
 					j.releaseResourceLock(v.Key(), h)
 					close(writerDone)
