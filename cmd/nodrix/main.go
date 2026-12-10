@@ -666,6 +666,15 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) >= 2 && os.Args[1] == "setup" {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		if err := setupCommand(ctx, os.Args[2:], os.Stdout, os.Stderr); err != nil {
+			slog.Error("setup stopped", diagnostic.Describe(err).Attrs()...)
+			os.Exit(1)
+		}
+		return
+	}
 	// Internal structured local lifecycle; the public interactive
 	// presentation will consume the same exact native contracts.
 	if len(os.Args) >= 2 && os.Args[1] == "deployment-local" {
@@ -677,6 +686,12 @@ func main() {
 		}
 		if len(os.Args) == 3 && os.Args[2] == "-prerequisite-probe-as-account" {
 			run = func() error { return runInstallationAccountPrerequisiteProbe(ctx, os.Stdin, os.Stdout) }
+		}
+		if len(os.Args) == 3 && os.Args[2] == "-controller-setup-input" {
+			run = func() error { return runControllerSetupInput(ctx, os.Stdin, os.Stdout) }
+		}
+		if len(os.Args) == 3 && os.Args[2] == "-provision-local-database" {
+			run = func() error { return runProvisionLocalDatabase(ctx, os.Stdin) }
 		}
 		if err := run(); err != nil {
 			slog.Error("local deployment stopped", diagnostic.Describe(err).Attrs()...)
@@ -706,7 +721,7 @@ func main() {
 		return
 	}
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: nodrix controller|agent|restore-network -config /absolute/path | nodrix tui | nodrix install | nodrix recovery | nodrix panel | nodrix access -help | nodrix ops -help | nodrix wireguard-local -help | nodrix ipsec-local -help | nodrix carrier-local -help")
+		fmt.Fprintln(os.Stderr, "usage: nodrix controller|agent|restore-network -config /absolute/path | nodrix tui | nodrix install | nodrix setup controller -help | nodrix recovery | nodrix panel | nodrix access -help | nodrix ops -help | nodrix wireguard-local -help | nodrix ipsec-local -help | nodrix carrier-local -help")
 		os.Exit(2)
 	}
 	f := flag.NewFlagSet(os.Args[1], flag.ExitOnError)

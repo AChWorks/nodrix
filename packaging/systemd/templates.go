@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-//go:embed nodrix-agent.service nodrix-backhaul@.service nodrix-frp-client@.service nodrix-frp-server@.service
+//go:embed nodrix-controller.service nodrix-agent.service nodrix-backhaul@.service nodrix-frp-client@.service nodrix-frp-server@.service
 var templates embed.FS
 
 // systemdWord quotes one literal unit-file argument. Percent specifiers
@@ -112,6 +112,39 @@ func DefaultAgentBootstrapTemplate() ([]byte, error) {
 	for _, change := range changes {
 		if strings.Count(text, change[0]) != 1 {
 			return nil, errors.New("canonical Agent unit changed; reconcile the bootstrap binding")
+		}
+		text = strings.Replace(text, change[0], change[1], 1)
+	}
+	return []byte(text), nil
+}
+
+// ControllerBootstrapTemplate binds the shipped Controller unit to the
+// selected standard local instance, account and panel configuration.
+// The same native lifecycle admits and activates the resulting bytes.
+func ControllerBootstrapTemplate(instance, store string, uid, gid uint32) ([]byte, error) {
+	if instance == "" || filepath.Base(instance) != instance || strings.ContainsAny(instance, " \t\r\n/%\\$") || !filepath.IsAbs(store) || uid == 0 || gid == 0 {
+		return nil, errors.New("select ordinary Controller instance, store and unprivileged account")
+	}
+	raw, err := templates.ReadFile("nodrix-controller.service")
+	if err != nil {
+		return nil, err
+	}
+	text := string(raw)
+	state := filepath.Join("/var/lib", instance)
+	args := []string{":" + literalSpecifier(filepath.Join(store, "controller", "nodrix")), "controller", "-config", literalSpecifier(filepath.Join(state, "configuration", "controller.json")), "-panel-config", literalSpecifier(filepath.Join(state, "panel.json"))}
+	for i := range args {
+		args[i] = systemdWord(args[i])
+	}
+	changes := [][2]string{
+		{"User=nodrix-controller\n", "User=" + strconv.FormatUint(uint64(uid), 10) + "\n"},
+		{"Group=nodrix-controller\n", "Group=" + strconv.FormatUint(uint64(gid), 10) + "\n"},
+		{"RuntimeDirectory=nodrix-controller\n", "RuntimeDirectory=" + instance + "\n"},
+		{"StateDirectory=nodrix-controller\n", "StateDirectory=" + instance + "\n"},
+		{"ExecStart=/usr/local/libexec/nodrix/controller/nodrix controller -config /etc/nodrix/controller.json\n", "ExecStart=" + strings.Join(args, " ") + "\n"},
+	}
+	for _, change := range changes {
+		if strings.Count(text, change[0]) != 1 {
+			return nil, errors.New("canonical Controller unit changed; reconcile the bootstrap binding")
 		}
 		text = strings.Replace(text, change[0], change[1], 1)
 	}

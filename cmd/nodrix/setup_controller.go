@@ -1,0 +1,509 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/url"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/artifact"
+	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/deployment"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/privatefs"
+	"github.com/AChWorks/nodrix/internal/protocol"
+	native "github.com/AChWorks/nodrix/packaging/systemd"
+	"golang.org/x/sys/unix"
+)
+
+// The host entry point owns only a fresh named installation. Native
+// recovery, upgrade and manually configured deployments remain independent.
+// Retain selections, not credentials, in the root-only installation intent.
+type controllerHostSelection struct {
+	Instance, Version, IP, ControllerURL, Listen, PanelListen, PanelURL string
+	Certificate, Key, Owner, PasswordFile, DSNFile, PGSocket, PGPort    string
+	SaveSSHCredentials, NoPackageInstall                                bool
+	Binary                                                              artifact.Identity
+}
+type controllerHostIntent struct {
+	Selection controllerHostSelection
+	Epoch     string
+}
+type controllerHostResult struct {
+	State             string                 `json:"state"`
+	Intent            string                 `json:"intent,omitempty"`
+	OwnerPasswordFile string                 `json:"owner_password_file,omitempty"`
+	Setup             *controllerSetupResult `json:"setup,omitempty"`
+	Installation      *localInstallationRun  `json:"installation,omitempty"`
+}
+type controllerSetupInput struct {
+	Plan          localControllerSetupPlan
+	DSN, Password []byte
+}
+
+var setupInstanceName = regexp.MustCompile("^[a-z_][a-z0-9_-]*$")
+
+func setupCommand(ctx context.Context, args []string, out, prompts io.Writer) error {
+	if len(args) == 0 || args[0] != "controller" {
+		return setupError("host_arguments", "use nodrix setup controller -help")
+	}
+	f := flag.NewFlagSet("setup controller", flag.ContinueOnError)
+	f.SetOutput(prompts)
+	p := controllerHostSelection{}
+	digest := f.String("sha256", "", "independently accepted SHA-256 of this executable")
+	f.StringVar(&p.Version, "version", "", "selected release version")
+	f.StringVar(&p.Instance, "instance", "nodrix-controller", "dedicated local Controller instance")
+	f.StringVar(&p.IP, "ip", "", "server IP used for initial dashboard HTTPS")
+	f.StringVar(&p.ControllerURL, "controller-url", "", "canonical machine HTTPS endpoint (defaults to selected IP:7790)")
+	f.StringVar(&p.Listen, "listen", ":7790", "machine HTTPS bind address")
+	f.StringVar(&p.PanelListen, "panel-listen", "", "dashboard bind address (default :7788 for direct TLS)")
+	f.StringVar(&p.PanelURL, "panel-url", "", "explicit dashboard HTTPS public URL")
+	f.StringVar(&p.Certificate, "panel-cert", "", "existing dashboard certificate readable by service account")
+	f.StringVar(&p.Key, "panel-key", "", "existing dashboard key readable by service account")
+	f.StringVar(&p.Owner, "owner", "owner", "initial dashboard owner name")
+	f.StringVar(&p.PasswordFile, "password-file", "", "private initial password file; otherwise generate one in root-only setup directory")
+	f.StringVar(&p.DSNFile, "dsn-file", "", "private existing dedicated PostgreSQL DSN; otherwise provision local PostgreSQL")
+	f.StringVar(&p.PGSocket, "pg-socket", "/var/run/postgresql", "selected local PostgreSQL Unix socket directory")
+	f.StringVar(&p.PGPort, "pg-port", "5432", "selected local PostgreSQL port")
+	f.BoolVar(&p.SaveSSHCredentials, "save-ssh-credentials", false, "enable optional saved SSH credentials")
+	f.BoolVar(&p.NoPackageInstall, "no-package-install", false, "use existing prerequisites only")
+	if err := f.Parse(args[1:]); errors.Is(err, flag.ErrHelp) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if f.NArg() != 0 || os.Geteuid() != 0 || !protocol.ValidDigest(*digest) || p.Version == "" || !setupInstanceName.MatchString(p.Instance) || p.Instance == "root" || p.Instance == "postgres" {
+		return setupError("host_arguments", "select a verified release and dedicated instance; fresh host setup requires a local administrator")
+	}
+	for _, path := range []string{p.PasswordFile, p.DSNFile, p.Certificate, p.Key, p.PGSocket} {
+		if path != "" && !filepath.IsAbs(path) {
+			return setupError("host_arguments", "select absolute local file and socket paths")
+		}
+	}
+	if (p.Certificate == "") != (p.Key == "") {
+		return setupError("host_arguments", "select both dashboard certificate and key")
+	}
+	if p.IP != "" {
+		ip := net.ParseIP(p.IP)
+		if ip == nil || ip.IsUnspecified() {
+			return setupError("host_arguments", "select the actual server IP")
+		}
+		p.IP = ip.String()
+	}
+	if p.ControllerURL == "" {
+		if p.IP == "" {
+			return setupError("host_arguments", "select the server IP or canonical machine HTTPS URL")
+		}
+		_, port, e := net.SplitHostPort(p.Listen)
+		if e != nil {
+			return setupError("host_arguments", "select machine bind host and port")
+		}
+		p.ControllerURL = "https://" + net.JoinHostPort(p.IP, port)
+	}
+	u, e := url.Parse(p.ControllerURL)
+	if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return setupError("host_arguments", "select the canonical machine HTTPS endpoint")
+	}
+	if p.IP == "" && p.PanelURL == "" {
+		p.IP = net.ParseIP(u.Hostname()).String()
+		if p.IP == "<nil>" {
+			return setupError("host_arguments", "select initial dashboard IP or explicit HTTPS dashboard URL")
+		}
+	}
+	if p.PanelListen == "" {
+		p.PanelListen = ":7788"
+		if p.PanelURL != "" && p.Certificate == "" && p.IP == "" {
+			p.PanelListen = "127.0.0.1:7788"
+		}
+	}
+	for _, addr := range []string{p.Listen, p.PanelListen} {
+		_, port, e := net.SplitHostPort(addr)
+		n, pe := strconv.ParseUint(port, 10, 16)
+		if e != nil || pe != nil || n == 0 {
+			return setupError("host_arguments", "select nonzero native bind ports")
+		}
+	}
+	if p.PanelURL != "" {
+		panelURL, e := url.Parse(p.PanelURL)
+		if e != nil || panelURL.Scheme != "https" || panelURL.Hostname() == "" || panelURL.User != nil || panelURL.RawQuery != "" || panelURL.Fragment != "" || (panelURL.Path != "" && panelURL.Path != "/") {
+			return setupError("host_arguments", "select an HTTPS dashboard URL")
+		}
+	}
+	// Check the actual kernel-selected executable and copy only the
+	// independently accepted bytes, never an unverified network source.
+	running := deployment.ObserveRunningProcess(ctx, os.Getpid())
+	if running.State != "observed" || running.File == nil || running.File.SHA256 != *digest {
+		return setupError("host_artifact", "running executable differs from independently accepted release digest")
+	}
+	p.Binary = running.File.Identity
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	result, err := setupControllerHost(ctx, p, exe, prompts)
+	return errors.Join(err, emitRecovery(out, result))
+}
+
+func hostNative(ctx context.Context, stage, program string, args ...string) error {
+	cmd := exec.CommandContext(ctx, program, args...)
+	cmd.Dir = "/"
+	cmd.Env = []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C", "HOME=/root"}
+	if err := cmd.Run(); err != nil {
+		return diagnostic.Wrap("deployment.controller_setup."+stage, err)
+	}
+	return nil
+}
+
+func hostMissing(path string) error {
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return setupError("host_conflict", "selected installation path is occupied; use existing lifecycle or choose a fresh instance")
+}
+
+func setupIDs(account *user.User) (uint32, uint32, error) {
+	uid, e := strconv.ParseUint(account.Uid, 10, 32)
+	gid, g := strconv.ParseUint(account.Gid, 10, 32)
+	if e != nil || g != nil || uid == 0 || gid == 0 {
+		return 0, 0, setupError("host_account", "select an unprivileged dedicated native service account")
+	}
+	return uint32(uid), uint32(gid), nil
+}
+
+func hostSetupChild(ctx context.Context, exe, action string, account *user.User, input any, out any, prompts io.Writer) error {
+	uid, gid, err := setupIDs(account)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return err
+	}
+	defer clear(raw)
+	cmd := exec.CommandContext(ctx, exe, "deployment-local", action)
+	cmd.Dir = "/"
+	if err = deployment.BindApplicationCommandAccount(cmd, uid, gid); err != nil {
+		return err
+	}
+	cmd.Env = []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C", "HOME=" + account.HomeDir, "USER=" + account.Username, "LOGNAME=" + account.Username}
+	cmd.Stdin = bytes.NewReader(raw)
+	cmd.Stderr = prompts
+	output, err := cmd.Output()
+	if out != nil && len(output) > 0 {
+		if e := decodeConfig(bytes.NewReader(output), out); e != nil {
+			return errors.Join(err, diagnostic.Wrap("deployment.controller_setup.child_output", e))
+		}
+	}
+	if err != nil {
+		return diagnostic.Wrap("deployment.controller_setup.child", err)
+	}
+	return nil
+}
+
+func setupControllerHost(ctx context.Context, p controllerHostSelection, source string, prompts io.Writer) (out controllerHostResult, err error) {
+	out.State = "not_prepared"
+	state := filepath.Join("/var/lib", p.Instance)
+	intentDir := state + "-setup"
+	unit := p.Instance + ".service"
+	unitPath := filepath.Join("/etc/systemd/system", unit)
+	storePath := filepath.Join("/usr/local/libexec", p.Instance)
+	if p.Instance == "nodrix-controller" {
+		storePath = "/usr/local/libexec/nodrix"
+	}
+	if _, err = exec.LookPath("systemctl"); err != nil {
+		return out, setupError("host_manager", "a running native systemd manager is required")
+	}
+	if _, err = exec.LookPath("busctl"); err != nil {
+		return out, setupError("host_manager", "native systemd D-Bus client is required")
+	}
+	intentPath := filepath.Join(intentDir, "intent.json")
+	out.Intent = intentPath
+	if _, err = os.Lstat(intentDir); errors.Is(err, os.ErrNotExist) {
+		if err = hostMissing(state); err != nil {
+			return out, err
+		}
+		if err = hostMissing(unitPath); err != nil {
+			return out, err
+		}
+		if _, e := user.Lookup(p.Instance); e == nil {
+			return out, setupError("host_conflict", "selected native account already exists; use existing installation or choose a fresh instance")
+		} else {
+			var missing user.UnknownUserError
+			if !errors.As(e, &missing) {
+				return out, e
+			}
+		}
+		// Refuse any already loaded/vendor unit, not only a file in /etc.
+		check := exec.CommandContext(ctx, "systemctl", "--system", "show", "-p", "LoadState", "--value", "--", unit)
+		value, e := check.Output()
+		if e != nil || strings.TrimSpace(string(value)) != "not-found" {
+			return out, setupError("host_conflict", "selected native service absence could not be established")
+		}
+		if err = deployment.TrustedInstallDirectory(filepath.Dir(intentDir)); err != nil {
+			return out, err
+		}
+		initial := controllerHostIntent{Selection: p, Epoch: "controller-" + diagnostic.NewRequestID()}
+		_, err = privatefs.Publish(ctx, intentDir, "deployment.controller_setup.intent", ".nodrix-setup-", func(root *os.Root, _ string) error {
+			if e := privatefs.WriteFile(root, "intent.json", 0600, func(w io.Writer) error { return json.NewEncoder(w).Encode(initial) }); e != nil {
+				return e
+			}
+			if p.PasswordFile != "" {
+				return nil
+			}
+			var password [32]byte
+			if _, e := rand.Read(password[:]); e != nil {
+				return e
+			}
+			defer clear(password[:])
+			return privatefs.WriteFile(root, "owner-password", 0600, func(w io.Writer) error {
+				_, e := io.WriteString(w, base64.RawURLEncoding.EncodeToString(password[:]))
+				return e
+			})
+		})
+		if err != nil {
+			return out, err
+		}
+	} else if err != nil {
+		return out, err
+	}
+	if err = deployment.TrustedInstallDirectory(intentDir); err != nil {
+		return out, err
+	}
+	if err = panelPrivateDir(intentDir, false); err != nil {
+		return out, err
+	}
+	lock, err := os.Open(intentDir)
+	if err != nil {
+		return out, err
+	}
+	defer lock.Close()
+	if err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return out, setupError("host_busy", "another setup for this installation is active")
+	}
+	var intent controllerHostIntent
+	if err = readSelectedConfig(intentPath, &intent); err != nil {
+		return out, err
+	}
+	if intent.Selection != p || !protocol.ValidID(intent.Epoch) {
+		return out, setupError("host_conflict", "retained setup selection differs; reuse original installation arguments or use native recovery/configuration")
+	}
+	out.State = "intent_retained"
+	marker := "NODRIX installation " + intent.Epoch
+	account, err := user.Lookup(p.Instance)
+	if err != nil {
+		var missing user.UnknownUserError
+		if !errors.As(err, &missing) {
+			return out, err
+		}
+		if err = hostNative(ctx, "host_account", "useradd", "--system", "--user-group", "--home-dir", state, "--no-create-home", "--shell", "/usr/sbin/nologin", "--comment", marker, "--", p.Instance); err != nil {
+			return out, err
+		}
+		account, err = user.Lookup(p.Instance)
+		if err != nil {
+			return out, err
+		}
+	}
+	uid, gid, err := setupIDs(account)
+	if err != nil {
+		return out, err
+	}
+	if account.Name != marker || account.HomeDir != state {
+		return out, setupError("host_account", "existing account does not belong to retained installation")
+	}
+	if _, err = os.Lstat(state); errors.Is(err, os.ErrNotExist) {
+		// Publish the private service-owned directory without an
+		// intermediate root-owned directory or an unsafe recursive chown.
+		_, err = privatefs.Publish(ctx, state, "deployment.controller_setup.state", ".nodrix-state-", func(root *os.Root, _ string) error {
+			f, e := root.Open(".")
+			if e != nil {
+				return e
+			}
+			defer f.Close()
+			return errors.Join(f.Chown(int(uid), int(gid)), f.Sync())
+		})
+		if err != nil {
+			return out, err
+		}
+	} else if err != nil {
+		return out, err
+	}
+	if err = privatefs.TrustedDirectory(state, uid); err != nil {
+		return out, err
+	}
+	st, err := os.Lstat(state)
+	if err != nil {
+		return out, err
+	}
+	if st.Mode().Perm()&0077 != 0 || st.Sys().(*syscall.Stat_t).Gid != gid {
+		return out, setupError("host_state", "existing installation state is not private to the selected service account")
+	}
+	// The existing immutable version store is the only artifact owner.
+	if err = os.MkdirAll(filepath.Dir(storePath), 0755); err != nil {
+		return out, err
+	}
+	store, _, err := openOrCreateLocalStore(ctx, storePath)
+	if err != nil {
+		return out, err
+	}
+	installed, err := store.Install(ctx, p.Binary, source)
+	if err != nil {
+		return out, err
+	}
+	executable := installed.Path
+	var dsn []byte
+	if p.DSNFile != "" {
+		dsn, err = readIdentityPrivate(p.DSNFile)
+		if err != nil {
+			return out, err
+		}
+	} else {
+		postgres, e := user.Lookup("postgres")
+		if e != nil {
+			var missing user.UnknownUserError
+			if !errors.As(e, &missing) || p.NoPackageInstall {
+				return out, setupError("host_prerequisite", "selected local PostgreSQL administrator is unavailable")
+			}
+			// The native distro package manager provisions PostgreSQL only
+			// when no local administrator exists. Never upgrade existing
+			// clusters, rewrite pg_hba, or remove unrelated packages.
+			if _, e = exec.LookPath("apt-get"); e != nil {
+				return out, setupError("host_prerequisite", "install native PostgreSQL for this distribution or select an existing dedicated database")
+			}
+			fmt.Fprintln(prompts, "Installing native PostgreSQL prerequisites...")
+			if e = hostNative(ctx, "host_packages", "apt-get", "update"); e != nil {
+				return out, e
+			}
+			if e = hostNative(ctx, "host_packages", "apt-get", "install", "-y", "postgresql"); e != nil {
+				return out, e
+			}
+			postgres, e = user.Lookup("postgres")
+			if e != nil {
+				return out, e
+			}
+			if e = hostNative(ctx, "host_postgresql", "systemctl", "start", "postgresql.service"); e != nil {
+				return out, e
+			}
+		}
+		db := controller.LocalDatabaseSelection{Socket: p.PGSocket, Port: p.PGPort, Administrator: "postgres", Name: p.Instance, Role: p.Instance, Epoch: intent.Epoch}
+		if err = hostSetupChild(ctx, executable, "-provision-local-database", postgres, db, nil, prompts); err != nil {
+			return out, err
+		}
+		dsn = []byte(db.DSN(false))
+	}
+	defer clear(dsn)
+	passwordPath := p.PasswordFile
+	if passwordPath == "" {
+		passwordPath = filepath.Join(intentDir, "owner-password")
+	}
+	out.OwnerPasswordFile = passwordPath
+	password, err := readIdentityPrivate(passwordPath)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return out, err
+	}
+	// Retrying a configured installation need not retain an initial password.
+	defer clear(password)
+	plan := localControllerSetupPlan{Directory: state, Epoch: intent.Epoch, ControllerURL: p.ControllerURL, Listen: p.Listen, Socket: filepath.Join("/run", p.Instance, "api.sock"), Version: p.Version, AgentBinary: executable, AgentIdentity: p.Binary, Panel: controllerSetupPanel{Owner: p.Owner, InitialIP: p.IP, Listen: p.PanelListen, PublicURL: p.PanelURL, Certificate: p.Certificate, Key: p.Key, SaveSSHCredentials: p.SaveSSHCredentials}}
+	if p.Certificate != "" || (p.PanelURL != "" && p.IP == "") {
+		plan.Panel.InitialIP = ""
+	}
+	var prepared controllerSetupResult
+	err = hostSetupChild(ctx, executable, "-controller-setup-input", account, controllerSetupInput{Plan: plan, DSN: dsn, Password: password}, &prepared, prompts)
+	out.Setup = &prepared
+	if err != nil {
+		return out, err
+	}
+	if prepared.State != "prepared" || prepared.Configuration != filepath.Join(state, "configuration", "controller.json") || prepared.PanelConfiguration != filepath.Join(state, "panel.json") || !exactArtifact(prepared.ConfigurationIdentity) {
+		return out, setupError("host_preparation", "service account did not establish selected setup")
+	}
+	raw, err := native.ControllerBootstrapTemplate(p.Instance, storePath, uid, gid)
+	if err != nil {
+		return out, err
+	}
+	binding := deployment.SystemdBinding{Role: deployment.ControllerRole, Unit: unit, Config: prepared.Configuration, UID: uid, GID: gid, Arguments: []string{"controller", "-config", prepared.Configuration, "-panel-config", prepared.PanelConfiguration}}
+	nativeDir := filepath.Join(intentDir, "native")
+	unitSource := filepath.Join(nativeDir, "unit.source")
+	install := localLifecyclePlan{Store: storePath, Unit: &deployment.NativeUnitPlan{Fragment: deployment.UnitFragment{Role: deployment.ControllerRole, Path: unitPath, Identity: bundleIdentity(raw)}}, UnitSource: unitSource, Artifact: p.Binary, Source: executable, ExpectedConfiguration: prepared.ConfigurationIdentity, EnableOnBoot: true, Activation: &localDeploymentPlan{Operation: intent.Epoch, Binding: binding, Preparation: deployment.ApplicationPreparation{ReadinessTimeout: 30 * time.Second}}}
+	installRaw, err := json.Marshal(install)
+	if err != nil {
+		return out, err
+	}
+	if _, err = os.Lstat(nativeDir); errors.Is(err, os.ErrNotExist) {
+		_, err = privatefs.Publish(ctx, nativeDir, "deployment.controller_setup.native", ".nodrix-native-", func(root *os.Root, _ string) error {
+			if e := privatefs.WriteFile(root, "unit.source", 0600, func(w io.Writer) error { _, e := w.Write(raw); return e }); e != nil {
+				return e
+			}
+			return privatefs.WriteFile(root, "install.json", 0600, func(w io.Writer) error { _, e := w.Write(installRaw); return e })
+		})
+		if err != nil {
+			return out, err
+		}
+	} else if err != nil {
+		return out, err
+	}
+	prior, err := readIdentityPrivate(filepath.Join(nativeDir, "install.json"))
+	if err != nil {
+		return out, err
+	}
+	if !bytes.Equal(prior, installRaw) {
+		return out, setupError("host_conflict", "retained native installation differs; inspect existing lifecycle")
+	}
+	result, err := runPreparedLocalInstallation(ctx, install, nil)
+	out.Installation = &result
+	out.State = result.State
+	return out, err
+}
+
+func runControllerSetupInput(ctx context.Context, in io.Reader, out io.Writer) error {
+	var input controllerSetupInput
+	if err := decodeConfig(in, &input); err != nil {
+		return err
+	}
+	defer clear(input.DSN)
+	defer clear(input.Password)
+	if err := panelPrivateDir(input.Plan.Directory, false); err != nil {
+		return err
+	}
+	// The account owns this unique temporary input directory only.
+	// No secret travels in argv or in an externally readable plan.
+	dir, err := os.MkdirTemp(input.Plan.Directory, ".setup-input-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	input.Plan.DSNFile = filepath.Join(dir, "dsn")
+	input.Plan.Panel.PasswordFile = filepath.Join(dir, "password")
+	if err = os.WriteFile(input.Plan.DSNFile, input.DSN, 0600); err != nil {
+		return err
+	}
+	if err = os.WriteFile(input.Plan.Panel.PasswordFile, input.Password, 0600); err != nil {
+		return err
+	}
+	result, err := prepareControllerSetup(ctx, input.Plan)
+	return errors.Join(err, emitRecovery(out, result))
+}
+
+func runProvisionLocalDatabase(ctx context.Context, in io.Reader) error {
+	var p controller.LocalDatabaseSelection
+	if err := decodeConfig(in, &p); err != nil {
+		return err
+	}
+	return controller.ProvisionLocalDatabase(ctx, p)
+}
