@@ -172,7 +172,9 @@ configuration.
 Use an exact, independently accepted Preview binary and matching source/unit
 templates from [candidate preparation](#private-release-candidate-preparation).
 This describes the administrator-assisted machine workflow also consumed
-by the local interactive console, not a complete unattended installer. It does not assume an empty host or authorize a new
+by the local interactive console, not the supported one-line Controller
+installer or short Agent install/join command required by the active R1
+[installation and functional completion decision](https://github.com/AChWorks/nodrix/issues/69). It does not assume an empty host or authorize a new
 account, package, trust root, network listener or service replacement.
 Actual private systemd installation, compatible rollback/re-upgrade and
 manual enrollment have been exercised on Debian 13 amd64; consult the
@@ -884,8 +886,15 @@ included in either bootstrap stage.
 Configure optional absolute panel settings `ssh_onboarding_catalog`
 (private local catalog), `ssh_onboarding_profiles` (optional private
 local reusable installation profiles) and `ssh_credential_key` (protected local encryption
-key file). Without the latter, operation-only authentication remains
-available. The catalog and local stage are private to the panel service
+key file). Select these paths with the local `nodrix panel init` or
+`nodrix panel configure` flags `-ssh-onboarding-catalog`,
+`-ssh-onboarding-profiles` and `-ssh-credential-key`. Omitted configure
+flags retain existing selections; explicitly empty values deselect the
+corresponding optional path without removing its material. This selects
+paths only: it does not provision a profile, issuer, key, OS account or
+SSH grant. The first-install workflow must prepare its actual required
+profiles and catalog using these native contracts. Without the latter
+key, operation-only authentication remains available. The catalog and local stage are private to the panel service
 identity; publish using that already authorized local identity. For saved
 credentials, provision the key explicitly on first setup using
 `nodrix deployment-local -action ssh-credential-key-provision -plan PATH`

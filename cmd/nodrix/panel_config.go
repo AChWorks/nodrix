@@ -299,6 +299,9 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 	psql := f.String("psql", "", "locally trusted native psql executable")
 	dbService := f.String("db-service", "", "locally trusted native PostgreSQL service")
 	dbServiceFile := f.String("db-service-file", "", "locally trusted native PostgreSQL service file")
+	sshCatalog := f.String("ssh-onboarding-catalog", "", "private local SSH onboarding bundle catalog")
+	sshProfiles := f.String("ssh-onboarding-profiles", "", "private local reusable Agent installation profiles")
+	sshKey := f.String("ssh-credential-key", "", "optional protected local saved SSH credential key file")
 
 	if err := f.Parse(args[1:]); err != nil {
 		return err
@@ -339,7 +342,7 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 		if err != nil {
 			return diagnostic.Wrap("panel.password_hash", err)
 		}
-		p := panelConfig{Listen: *listen, PublicURL: *public, State: *state, Catalog: *catalog, Owner: *owner, PasswordHash: hash, SessionLifetime: *session, Cert: *cert, Key: *key, ACMEDomain: *acme, ACMEEmail: *email, AcceptACMETerms: *terms, TrustedIngress: ingressNetworks(), LoginWorkers: *loginWorkers, NativeRestore: controller.NativeDumpProfile{Executable: *pgRestore, Service: *dbService, ServiceFile: *dbServiceFile}, Psql: *psql}
+		p := panelConfig{Listen: *listen, PublicURL: *public, State: *state, Catalog: *catalog, Owner: *owner, PasswordHash: hash, SessionLifetime: *session, Cert: *cert, Key: *key, ACMEDomain: *acme, ACMEEmail: *email, AcceptACMETerms: *terms, TrustedIngress: ingressNetworks(), LoginWorkers: *loginWorkers, NativeRestore: controller.NativeDumpProfile{Executable: *pgRestore, Service: *dbService, ServiceFile: *dbServiceFile}, Psql: *psql, SSHOnboardingCatalog: *sshCatalog, SSHOnboardingProfiles: *sshProfiles, SSHCredentialKey: *sshKey}
 		if err := p.validate(); err != nil {
 			return err
 		}
@@ -446,6 +449,15 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 			}
 			if selected["db-service-file"] {
 				p.NativeRestore.ServiceFile = *dbServiceFile
+			}
+			if selected["ssh-onboarding-catalog"] {
+				p.SSHOnboardingCatalog = *sshCatalog
+			}
+			if selected["ssh-onboarding-profiles"] {
+				p.SSHOnboardingProfiles = *sshProfiles
+			}
+			if selected["ssh-credential-key"] {
+				p.SSHCredentialKey = *sshKey
 			}
 		}
 		if err := p.validate(); err != nil {
