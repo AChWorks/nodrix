@@ -730,7 +730,14 @@ func runControllerSetupPanelProbe(ctx context.Context, in io.Reader, out io.Writ
 			timeout = 30 * time.Second
 		}
 		client := http.Client{Transport: tr, Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		req, e := http.NewRequestWithContext(ctx, http.MethodGet, origin.Scheme+"://"+origin.Host+"/login", nil)
+		// Browsers omit an explicit default port in the Host header.
+		// Check that ordinary serialization, not merely our configured
+		// spelling, when verifying the initial HTTPS endpoint.
+		authority := origin.Host
+		if aliases := panelOriginAuthorities(origin); len(aliases) == 2 && origin.Port() != "" {
+			authority = aliases[1]
+		}
+		req, e := http.NewRequestWithContext(ctx, http.MethodGet, origin.Scheme+"://"+authority+"/login", nil)
 		if e != nil {
 			return e
 		}

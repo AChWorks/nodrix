@@ -16,6 +16,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -390,4 +391,74 @@ func TestPanelSharedCertificateGeneration(t *testing.T) {
 	newClient := panelTLSFixtureServe(t, c, ca.roots)
 	panelTLSFixtureLogin(t, newClient, 22, "fa")
 	panelTLSFixtureLogin(t, client, 21, "en")
+}
+
+func TestPanelSelectedDefaultPortOrigin(t *testing.T) {
+	for _, tc := range []struct {
+		origin   string
+		hosts    []string
+		rejected string
+	}{
+		{"https://panel.example.invalid:443", []string{"panel.example.invalid", "panel.example.invalid:443"}, "panel.example.invalid:8443"},
+		{"https://panel.example.invalid", []string{"panel.example.invalid", "panel.example.invalid:443"}, "panel.example.invalid:8443"},
+		{"https://192.0.2.7:443", []string{"192.0.2.7", "192.0.2.7:443"}, "192.0.2.7:80"},
+		{"https://[2001:db8::1]:443", []string{"[2001:db8::1]", "[2001:db8::1]:443"}, "[2001:db8::1]:8443"},
+		{"https://panel.example.invalid:8443", []string{"panel.example.invalid:8443"}, "panel.example.invalid"},
+		{"http://localhost:80", []string{"localhost", "localhost:80"}, "localhost:443"},
+	} {
+		t.Run(tc.origin, func(t *testing.T) {
+			c := panelTestConfig(t, t.TempDir())
+			c.PublicURL = tc.origin
+			h, err := newPanel(context.Background(), c, nil, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			u, err := url.Parse(tc.origin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, host := range tc.hosts {
+				r := httptest.NewRequest("GET", u.Scheme+"://"+host+"/login", nil)
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, r)
+				if w.Code != http.StatusOK {
+					t.Fatalf("ordinary endpoint %s: %d", host, w.Code)
+				}
+				for _, browserHost := range tc.hosts {
+					values := url.Values{"owner": {"fixture-owner"}, "password": {panelTestPassword}}
+					r = httptest.NewRequest("POST", u.Scheme+"://"+host+"/login", strings.NewReader(values.Encode()))
+					r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+					r.Header.Set("Origin", u.Scheme+"://"+browserHost)
+					w = httptest.NewRecorder()
+					h.ServeHTTP(w, r)
+					if w.Code != http.StatusSeeOther {
+						t.Fatalf("same origin %s / %s: %d", host, browserHost, w.Code)
+					}
+				}
+			}
+			r := httptest.NewRequest("GET", u.Scheme+"://"+tc.rejected+"/login", nil)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("different authority accepted: %d", w.Code)
+			}
+			r = httptest.NewRequest("GET", u.Scheme+"://other.example.invalid/login", nil)
+			r.Header.Set("X-Forwarded-Host", tc.hosts[0])
+			w = httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("different forwarded authority accepted: %d", w.Code)
+			}
+			// Preserve the existing cross-origin guard: an equivalent
+			// default-port spelling is not a different origin/port grant.
+			r = httptest.NewRequest("POST", u.Scheme+"://"+tc.hosts[0]+"/login", nil)
+			r.Header.Set("Origin", u.Scheme+"://"+tc.rejected)
+			r.Header.Set("Sec-Fetch-Site", "same-site")
+			w = httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != http.StatusForbidden {
+				t.Fatalf("different-origin action accepted: %d", w.Code)
+			}
+		})
+	}
 }

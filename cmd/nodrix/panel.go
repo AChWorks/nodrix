@@ -319,9 +319,13 @@ func newPanel(ctx context.Context, c panelConfig, b *backupManager, target strin
 	p.mux.HandleFunc("POST /restore/{id}/plans/{plan}/apply", p.withOwner(p.applyRestore))
 	p.mux.HandleFunc("POST /restore/{id}/plans/{plan}/admit", p.withOwner(p.admitNode))
 	cross := http.NewCrossOriginProtection()
+	var authorities []string
 	if origin != nil {
-		if err := cross.AddTrustedOrigin(origin.Scheme + "://" + origin.Host); err != nil {
-			return nil, diagnostic.Wrap("panel.origin", err)
+		authorities = panelOriginAuthorities(origin)
+		for _, host := range authorities {
+			if err := cross.AddTrustedOrigin(origin.Scheme + "://" + host); err != nil {
+				return nil, diagnostic.Wrap("panel.origin", err)
+			}
 		}
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -331,7 +335,14 @@ func newPanel(ctx context.Context, c panelConfig, b *backupManager, target strin
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
 		w.Header().Set(diagnostic.RequestIDHeader, diagnostic.NewRequestID())
-		if origin != nil && !strings.EqualFold(r.Host, origin.Host) {
+		hostMatches := origin == nil
+		for _, host := range authorities {
+			if strings.EqualFold(r.Host, host) {
+				hostMatches = true
+				break
+			}
+		}
+		if !hostMatches {
 			// Ingress must preserve the explicitly selected public Host.
 			// Do not trust arbitrary forwarded Host/Proto headers.
 			http.Error(w, "Panel endpoint host does not match the selected origin.", http.StatusBadRequest)
