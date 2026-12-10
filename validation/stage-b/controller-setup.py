@@ -149,7 +149,7 @@ def qualify(life):
         login = prepared["panel_url"] + "/login"
         with opener.open(login, timeout=5) as res:
             assert res.status == 200
-            assert b"fixture-owner" not in res.read()  # no owner secret in login
+            assert password.encode() not in res.read()  # no owner secret in login
         request = urllib.request.Request(login, data=urllib.parse.urlencode(
             {"owner": "fixture-owner", "password": password}).encode())
         try:
