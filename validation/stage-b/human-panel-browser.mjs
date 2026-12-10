@@ -35,12 +35,12 @@ export async function validateHumanPanelBrowser(page, base) {
                         theme:document.documentElement.dataset.theme,
                         font:document.fonts.check("14px Vazirmatn"),
                         current:document.querySelectorAll('#navigation nav [aria-current="page"]').length,
-                        currentTab:document.querySelectorAll('main nav.tabs [aria-current="page"]').length
+                        currentTabs:[...document.querySelectorAll("main nav.tabs")].map(nav=>nav.querySelectorAll('[aria-current="page"]').length)
                     }));
                     assert(response.status()===200 && actual.scroll<=width+1 &&
                         actual.dir===(lang==="fa"?"rtl":"ltr") &&
                         actual.theme===theme && (lang!=="fa"||actual.font) &&
-                        actual.current===1 && (path!=="/connectivity"||actual.currentTab===1), JSON.stringify({path,lang,theme,width,actual,status:response.status()}));
+                        actual.current===1 && actual.currentTabs.every(n=>n===1) && (path!=="/connectivity"||actual.currentTabs.length===2), JSON.stringify({path,lang,theme,width,actual,status:response.status()}));
                     assert(await page.locator("#panel-error").count()===0,"unexpected error on populated route");
                     matrix.push({path,lang,theme,width,scroll:actual.scroll});
                 }
