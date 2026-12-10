@@ -3377,7 +3377,7 @@ gaps block R1. Deferred field, recovery and matrix coverage is not a release gat
 | STL GRE/FOU | Actual two-peer and five-peer native private Linux lifecycle, source-bound FIB and receive mappings; TCP/UDP in both directions, GRE standby and sibling continuity, exact stopped removal; exact candidate and STL v0.1.41 in the authorized Debian 13 guest; connected 60-second per-protocol bidirectional load with actual Controller/Agent/PostgreSQL management, telemetry and concurrent API reads; native Agent/Controller restart and alternate/partition continuity | Independent physical-host, field performance and larger/longer workload remain separate. Mapped unprivileged user namespaces cannot establish the required kernel authority for FOU mutation; module presence alone is not qualification |
 | STL GRE/GUE, IPIP/FOU/GUE, L2TPv3 | All seven plain profiles, including these modes, exercised in paired isolated native Linux namespaces: exact provider creation/readback, tuning, lifecycle, route witness, scoped removal and bidirectional ICMP; actual native bound database restore with synthetic management effects | End-to-end application TCP/UDP evidence for remaining compositions, installed operator journey and independent-host acceptance; ICMP is not application traffic |
 | STL WSS / QUIC / MASQUE / IPsec ESP and NAT-T | Actual A/B private installed native lifecycles with acknowledged Controller/Agent operations, receiver-hash-confirmed TCP/UDP and scoped retirements; separate selected native MASQUE recovery, WSS arming and protected handoff recovery fixtures | WSS positive post-reboot/extinction reconciliation and distinct QUIC/IPsec positive native reconciliation; installed protected cross-node transfer/native import and complete installed operator journey; no WAN, continuous-session or new reboot acceptance |
-| STL Spoof | Released v0.1.41 native local observe/status/retire contract audited; exact saved intent/incarnation/revision and native lease evidence | Released public exact live attachment witness remains missing; do not infer ownership/identity from interface name or invent unsupported native lifecycle operations |
+| STL Spoof | NODRIX local observe/status/retire contract audited against STL v0.1.41; exact saved intent/incarnation/revision and native lease evidence | STL [v0.1.42](https://github.com/ach1992/simple-tun-link/releases/tag/v0.1.42) introduced canonical Pause/Resume/Restart and verified private attachment/current-generation status, retained in [v0.1.43](https://github.com/ach1992/simple-tun-link/blob/v0.1.43/docs/CLI.md#L883). Upstream contract evidence is not NODRIX integration qualification; managed Spoof creation is deferred beyond R1. Preserve existing local capabilities. |
 | Backhaul / FRP | Actual installed owned-systemd lifecycle; Backhaul v0.7.2 all seven paired transports on direct IPv4 and existing IPIP paths (92 receiver-verified samples), selected stop/start with sibling continuity, native IPv6 control/entry and hostname backend loopback; FRP v0.71.1/v0.72.0 two-VM independent in-place migration and reverse (20 acknowledged operations, 24 matched TCP/UDP samples) | Complete operator forms/composed-service task, remaining applicable composition and field/mode qualification; explicit bracketed IPv6 backend resolver limitation belongs to Backhaul v0.7.2, not a NODRIX admission restriction |
 | Independent engine distribution | Exact verified released artifacts, compatible installed selection, native installation and independent version transitions/rollback for STL, Backhaul and FRP in scoped fixtures; native state and unrelated instances preserved | Complete installed operator workflow and selected distribution/mirror/field acceptance; no forced upgrade or fixed version ceiling |
 | Reviewed creation, unified Connections and Recovery | Actual PostgreSQL/mTLS/SQLite Controller and Agent workflow acceptance, durable selective correction, exact logical catalog and native detail, explicit Service binding, independent member lifecycle, actual Full/Compact ZIP restore and Controller process restart; installed FRP ordinary native edit, port-conflict correction, exact terminal automatic cleanup and independent TCP/UDP payload | Every protected pairing/provider combination and advanced operator correction/recovery; synthetic native-effect fixtures do not certify installed traffic |
@@ -4815,15 +4815,18 @@ Exact installed carrier lifecycle and retirement evidence is recorded in
 [R1 #69](https://github.com/AChWorks/nodrix/issues/69); do not extend that
 evidence to distinct protected crash/replacement or recovery workflows.
 The separate Spoof setup and management workflow is not represented as
-one of these managed carrier resources. STL v0.1.41 advertises endpoint
-TX Queue editing but not generic local activation or MTU editing for
-Spoof. The native public status correlates saved intent under its Link
-lease and verifies local readiness, but does not publish the live private
-interface index. Its passive traffic report does not expose that index
-either. A saved interface name or Linux name lookup alone is not the
-native generation witness needed for NODRIX-owned route effects. Do not
-substitute a guessed identity, create a second native lifecycle or infer
-application reachability from the helper status.
+one of these managed carrier resources in R1. The audited STL v0.1.41
+contract lacked the later verified attachment and canonical activation
+operations. STL [v0.1.42](https://github.com/ach1992/simple-tun-link/releases/tag/v0.1.42)
+introduced canonical Pause, Resume and Restart and verified private
+attachment/current-generation status; the published [v0.1.43 CLI contract](https://github.com/ach1992/simple-tun-link/blob/v0.1.43/docs/CLI.md#L883)
+retains that evidence. This is an upstream contract observation, not
+qualification of those operations in NODRIX. Preserve existing local
+observation, diagnostics and retirement. Managed Spoof creation and
+further engine coverage are explicitly deferred beyond R1 by
+[R1 #69](https://github.com/AChWorks/nodrix/issues/69). No forced upgrade,
+guessed ownership identity, duplicate lifecycle or inferred application
+reachability.
 
 For regression of shared STL management, the existing isolated
 `validation/stage-b/stl-native-plain.sh` defaults to one GRE/FOU manager
