@@ -40,7 +40,7 @@ On the selected test server, run the [Preview bootstrap](scripts/install-preview
 from the trusted NODRIX repository:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/AChWorks/nodrix/main/scripts/install-preview.sh | bash
+bash -c 's=$(curl -fsSL https://raw.githubusercontent.com/AChWorks/nodrix/main/scripts/install-preview.sh) && test -n "$s" && exec bash -c "$s" -- "$@"' --
 ```
 
 The installer detects the local server IP automatically. Leave the domain
@@ -56,7 +56,11 @@ service, and reports the dashboard and initial owner access details.
 No Go compiler or manual database creation is required for the ordinary
 supported installation.
 
-For automation, append `-s -- -ip SERVER_IP` to the Bash invocation.
+The command downloads the complete bootstrap before executing it and returns
+a failure status if acquisition or installation fails.
+
+For automation, append `-ip SERVER_IP` and any other native options after
+the final `--`.
 For existing installations, custom HTTPS/ingress, offline installation,
 or independently verified downloads, use the
 [Controller setup and release launcher guide](docs/OPERATIONS.md#fresh-controller-host-setup).

@@ -4,13 +4,19 @@ import os
 from pathlib import Path
 import pty
 import select
+import shlex
 import signal
 import subprocess
 import tempfile
 import time
 import unittest
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts/install-preview.sh"
+REPO = Path(__file__).resolve().parents[1]
+SCRIPT = REPO / "scripts/install-preview.sh"
+BOOTSTRAP_URL = "https://raw.githubusercontent.com/AChWorks/nodrix/main/scripts/install-preview.sh"
+# Exercise the actual documented command, not a second hardcoded equivalent.
+ENTRYPOINT = shlex.split(next(line for line in (REPO / "README.md").read_text().splitlines()
+                             if line.startswith("bash -c ") and BOOTSTRAP_URL in line))
 LAUNCHER = b'#!/bin/sh\nprintf "LAUNCH %s\\n" "$@"\nexit "${FIXTURE_EXIT:-0}"\n'
 
 
@@ -26,6 +32,7 @@ class PreviewBootstrapTests(unittest.TestCase):
         self.launcher = self.root / "release.sh"
         self.launcher.write_bytes(LAUNCHER)
         self.log = self.root / "curl.log"
+        self.acquisition_log = self.root / "bootstrap-download.log"
         self.script = self.root / "bootstrap.sh"
         source = SCRIPT.read_text()
         self.version = next(l.split("\x27")[1] for l in source.splitlines() if l.startswith("    local version="))
@@ -36,6 +43,18 @@ class PreviewBootstrapTests(unittest.TestCase):
         self.script.write_text(source.replace(line, prefix + hashlib.sha256(LAUNCHER).hexdigest() + "'"))
         self.tool("curl", """#!/bin/sh
 set -eu
+for arg do
+  if [ "$arg" = "$FIXTURE_BOOTSTRAP_URL" ]; then
+    printf '%s\\n' "$@" > "$FIXTURE_BOOTSTRAP_LOG"
+    case "${FIXTURE_BOOTSTRAP_MODE:-full}" in
+      full) cat "$FIXTURE_BOOTSTRAP"; exit 0 ;;
+      failed_empty) exit 22 ;;
+      failed_partial) cat "$FIXTURE_BOOTSTRAP"; exit 18 ;;
+      empty) exit 0 ;;
+      *) exit 2 ;;
+    esac
+  fi
+done
 printf '%s\\n' "$@" > "$FIXTURE_LOG"
 while [ "$#" -gt 0 ]; do
   if [ "$1" = --output ]; then
@@ -55,7 +74,11 @@ printf '%s\\n' "${FIXTURE_ADDRESSES:-192.0.2.9 192.0.2.10}"
 """)
         self.env = dict(os.environ, PATH=str(self.tools) + os.pathsep + os.environ["PATH"],
                         TMPDIR=str(self.scratch), FIXTURE_LOG=str(self.log),
-                        FIXTURE_LAUNCHER=str(self.launcher), SSH_CONNECTION="")
+                        FIXTURE_LAUNCHER=str(self.launcher),
+                        FIXTURE_BOOTSTRAP=str(self.script),
+                        FIXTURE_BOOTSTRAP_URL=BOOTSTRAP_URL,
+                        FIXTURE_BOOTSTRAP_LOG=str(self.acquisition_log),
+                        SSH_CONNECTION="")
 
     def tool(self, name, source):
         f = self.tools / name
@@ -63,18 +86,28 @@ printf '%s\\n' "${FIXTURE_ADDRESSES:-192.0.2.9 192.0.2.10}"
         f.chmod(0o700)
 
     def invoke(self, *args, **overrides):
-        # Simulate the copyable curl | bash command without a live network.
-        p = subprocess.run(["bash", "-s", "--", *args], input=self.script.read_text(),
+        # The documented command uses the fixture curl for both downloads.
+        p = subprocess.run([*ENTRYPOINT, *args], stdin=subprocess.DEVNULL,
                            env=dict(self.env, **overrides), cwd=self.root,
                            capture_output=True, text=True, timeout=10, start_new_session=True)
         self.assertEqual(list(self.scratch.iterdir()), [])
         return p
 
-    def test_help_does_not_download(self):
+    def test_help_does_not_download_release(self):
         p = self.invoke("--help")
         self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn(BOOTSTRAP_URL, self.acquisition_log.read_text().splitlines())
         self.assertIn("interactive first installation", p.stdout)
         self.assertFalse(self.log.exists())
+
+    def test_bootstrap_acquisition_failure_never_executes(self):
+        for mode, code in (("failed_empty", 22), ("failed_partial", 18), ("empty", 1)):
+            with self.subTest(mode=mode):
+                p = self.invoke("-ip", "192.0.2.8", FIXTURE_BOOTSTRAP_MODE=mode)
+                self.assertEqual(p.returncode, code, p.stderr)
+                self.assertIn(BOOTSTRAP_URL, self.acquisition_log.read_text().splitlines())
+                self.assertEqual(p.stdout, "")
+                self.assertFalse(self.log.exists())
 
     def test_noninteractive_preserves_native_flags(self):
         p = self.invoke("-ip", "192.0.2.8", "-owner", "Example Owner")
@@ -114,9 +147,7 @@ printf '%s\\n' "${FIXTURE_ADDRESSES:-192.0.2.9 192.0.2.10}"
         if pid == 0:
             try:
                 os.chdir(self.root)
-                with self.script.open("rb") as f:
-                    os.dup2(f.fileno(), 0)
-                    os.execvpe("bash", ["bash", "-s", "--"], dict(self.env, **overrides))
+                os.execvpe(ENTRYPOINT[0], ENTRYPOINT, dict(self.env, **overrides))
             finally:
                 os._exit(127)
         output = b""
@@ -164,7 +195,7 @@ printf '%s\\n' "${FIXTURE_ADDRESSES:-192.0.2.9 192.0.2.10}"
                     pass
 
 
-    def test_piped_script_detects_ip_without_asking(self):
+    def test_documented_command_detects_ip_without_asking(self):
         out = self.interactive([(b"Dashboard domain", b"")],
                                [b"Detected local server IP: 192.0.2.9", b"LAUNCH 192.0.2.9"])
         self.assertNotIn(b"No unambiguous local IP", out)
