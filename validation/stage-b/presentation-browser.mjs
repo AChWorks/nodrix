@@ -54,6 +54,17 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
     }
     // Exercise the shared navigation and disclosure controls in both languages.
     if (!selection.part) for (const lang of ["en","fa"]) {
+        await page.setViewportSize({width:1024,height:720});
+        await page.goto(url("overview",lang));
+        const summaryHeaders = await page.locator(".overview-grid .summary-card>.section-head").evaluateAll(xs => xs.map(x => ({
+            title:Math.round(x.querySelector("h2").getBoundingClientRect().top),
+            link:Math.round(x.querySelector("a").getBoundingClientRect().top)
+        })));
+        if (summaryHeaders.length !== 3 || new Set(summaryHeaders.map(x=>x.title)).size !== 1 ||
+            new Set(summaryHeaders.map(x=>x.link)).size !== 1)
+            failures.push({lang,issue:"overview heading/action alignment",summaryHeaders});
+        if (await page.locator("#navigation nav a svg.panel-icon").count() !== 8)
+            failures.push({lang,issue:"owner navigation icon consistency"});
         await page.setViewportSize({width:390,height:844});
         await page.goto(url("connection_new",lang));
         const field = page.locator("label:has(input:not([type=hidden]):not([type=checkbox]))").first();

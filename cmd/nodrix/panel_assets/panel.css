@@ -63,3 +63,4 @@ aside nav a[aria-current=page] .panel-icon,aside nav a:hover .panel-icon{color:i
 .restore-options>.card{display:flex;flex-direction:column}
 .restore-options>.card>.fields{flex:1}
 .restore-options>.card>.fields>button{margin-block-start:auto}
+.overview-grid .summary-card>.section-head{display:grid;justify-items:start;align-items:start;gap:.35rem}
