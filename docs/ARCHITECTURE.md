@@ -146,6 +146,19 @@ associations, Services or native resources. Full/Compact recovery preserves
 group revisions and operational references through the existing native
 database backup contract.
 
+**Ordinary terminal creation compensation (R1).** An exact verified later
+removal of a required member invalidates preservation of the partial pair;
+its retained attempt becomes terminal without rewriting its original
+receipts. Only fresh native creation proof from the owning adapter,
+unchanged current incarnation/authority and no independent reference can
+qualify a guarded ordinary Remove. The Controller arbitrates current use
+and cleanup dispatch through the existing node/Job boundary; the Agent
+rechecks the original receipt, local ownership and provider identity at
+effect time. Unknown, shared, reused or protected effects remain
+inspectable and explicitly manageable. No secondary executor, speculative
+absence, automatic replay or cascade follows from a failed workflow.
+Full/Compact and offline recovery retain the exact operation history.
+
 **Independent instance lifecycle (R1).** Management intent (active, intentionally stopped, detached, absent) is independent of native activation/ownership and independent of payload health. Stop retains the exact configuration, artifact selection and claims; start/restart use the selected native lifecycle, not generic ensure or a blanket service restart. Detach relinquishes only management claims and preserves native activation/configuration and logical service references; adopt is explicit, including an already stopped instance. The Agent's existing journal and operation locks serialize the selected ownership revision and independently observed native identity/revision with local authority and writer fences. Uncertain native effects are reconciled from exact observations; an active observation alone cannot certify an earlier restart. Ordinary ensure/repair and boot reconciliation do not silently override a deliberate stop. STL uses its published conditional activation and durable pause contract; Backhaul/FRP use their selected owned unit/configuration and process evidence. Native support is capability-dependent, and a verified local activation does not guarantee a working peer or payload.
 
 The existing Controller desired/returned records project the verified lifecycle receipt rather than creating a second instance store. The Service/Endpoint binding records retain the exact selected revision and historical lifecycle; they do not own the native engine. Command v3 and the negotiated native-instance-lifecycle feature distinguish the typed operation from legacy ensure/remove. On first durable incompatible record, Controller schema 3/4 and SQLite journal 10/11 preserve the ordinary/bound-writer distinction. Legacy-only stores retain their compatible schemas; old peers do not receive a lossy command or overtake an unsupported queued operation for the same instance. Upgrade and recovery use compatible readers; old software cannot safely interpret the new retained data. Qualification of actual installed engines and native service effects remains distinct from journal, protocol and management-surface qualification.

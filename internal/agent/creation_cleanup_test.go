@@ -211,7 +211,7 @@ func TestCreationCleanupOfflineRoundTrip(t *testing.T) {
 			}
 			j.Close()
 			sourceHash := fileDigest(t, path)
-			legacySQLiteReader(t, path, "journal", "unsupported journal schema")
+			legacySQLiteReader(t, path, "journal", "unsupported SQLite schema")
 			if fileDigest(t, path) != sourceHash {
 				t.Fatal("legacy reader changed guarded state")
 			}
