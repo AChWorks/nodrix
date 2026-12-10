@@ -96,7 +96,7 @@ var panelOperationMessages = map[string][2]string{
 	"monitoring_desc":            {"Inspect retained observations and collection coverage for a selected node or resource.", "مشاهدات ثبت‌شده و پوشش جمع‌آوری داده برای نود یا منبع انتخاب‌شده را بررسی کنید."},
 	"operations":                 {"Operations", "عملیات"},
 	"operations_desc":            {"Track operations or create a single-node operation. For paired setup, use Connections. Queued or dispatched does not mean the native change succeeded.", "عملیات را پیگیری کنید یا عملیات جدید روی یک نود انجام دهید. برای راه‌اندازی اتصال دو نود، از بخش اتصالات استفاده کنید. ثبت در صف یا ارسال فرمان به معنی اجرای موفق روی نود نیست."},
-	"operation_new":              {"New single-node operation", "عملیات جدید روی یک نود"},
+	"operation_new":              {"Node operation", "عملیات نود"},
 	"operation_help":             {"Create or manage a resource on one selected node. To configure both sides of a connection, use Connections when available. Review the resource specification and current authority before queuing; Agent execution is verified separately.", "روی یک نود انتخاب‌شده منبعی ایجاد یا مدیریت کنید. برای تنظیم هر دو سمت اتصال، در صورت دسترسی از بخش اتصالات استفاده کنید. پیش از ثبت در صف، مشخصات منبع و مالکیت فعلی را بررسی کنید؛ اجرای واقعی روی نود جداگانه تأیید می‌شود."},
 	"operation_id":               {"Operation ID", "شناسه عملیات"},
 	"recent_operations":          {"Recent operations", "عملیات اخیر"},

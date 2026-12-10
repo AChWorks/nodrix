@@ -34,7 +34,7 @@ var panelConnectionMessages = map[string][2]string{
 	"registration_credential":            {"Registration credential reference", "مرجع Credential ثبت"},
 
 	"connections":                       {"Connections", "اتصالات"},
-	"connection_new":                    {"New two-node connection", "اتصال جدید بین دو نود"},
+	"connection_new":                    {"New connection", "اتصال جدید"},
 	"connection_new_help":               {"Select two nodes and choose a direct, existing or new network path. NODRIX coordinates the required configuration and operations on both sides.", "دو نود را انتخاب کنید و مسیر مستقیم، موجود یا جدید را مشخص کنید. NODRIX تنظیمات و عملیات لازم در هر دو سمت را هماهنگ می‌کند."},
 	"connection_detail":                 {"Connection details", "جزئیات اتصال"},
 	"human_connections_help":            {"Browse authorized retained connections. Member evidence and workflow history are read separately.", "اتصال‌های ثبت‌شده و مجاز را مرور کنید. شواهد اعضا و تاریخچهٔ گردش‌کار جداگانه خوانده می‌شوند."},

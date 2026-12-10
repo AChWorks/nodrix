@@ -193,10 +193,10 @@ func TestPanelCreationTaskLabels(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, lang := range []string{"en", "fa"} {
-		paired, single, resources, all := "New two-node connection", "New single-node operation", "Native resources", "All"
+		paired, single, resources, all := "New connection", "Node operation", "Native resources", "All"
 		pairedHelp, singleHelp := "Select two nodes", "Create or manage a resource on one selected node."
 		if lang == "fa" {
-			paired, single, resources, all = "اتصال جدید بین دو نود", "عملیات جدید روی یک نود", "منابع بومی", "همه"
+			paired, single, resources, all = "اتصال جدید", "عملیات نود", "منابع بومی", "همه"
 			pairedHelp, singleHelp = "دو نود را انتخاب کنید", "روی یک نود انتخاب‌شده منبعی ایجاد یا مدیریت کنید."
 		}
 		for _, c := range []struct {
