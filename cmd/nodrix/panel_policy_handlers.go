@@ -116,13 +116,30 @@ func (p *panel) saveSchedule(w http.ResponseWriter, r *http.Request, s panelSess
 			return err
 		}
 		setPolicy(row, "catalog", catalog)
-		setPolicy(row, "interval", r.PostForm.Get("interval"))
+		if err := setPolicyDuration(row, "interval", "interval", r.PostForm.Get("interval"), false); err != nil {
+			return err
+		}
 		setPolicy(row, "history_scope", r.PostForm.Get("scope"))
 		setPolicy(row, "paused", r.PostForm.Get("paused") == "yes")
-		setOptionalText(row, "timeout", r.PostForm.Get("timeout"))
-		return nil
+		return setPolicyDuration(row, "timeout", "timeout", r.PostForm.Get("timeout"), true)
 	})
 }
+
+// Use the native duration syntax, but identify the submitted field before the
+// configuration decoder deliberately hides potentially sensitive parser details.
+// Optional empty fields retain their existing removal semantics.
+func setPolicyDuration(row map[string]json.RawMessage, key, label, val string, optional bool) error {
+	if optional && val == "" {
+		delete(row, key)
+		return nil
+	}
+	if _, err := time.ParseDuration(val); err != nil {
+		return diagnostic.WithDetail("panel.settings.duration."+label, "validation", "Enter a valid duration, such as 24h, 30m or 5s.", err)
+	}
+	setPolicy(row, key, val)
+	return nil
+}
+
 func setOptionalText(row map[string]json.RawMessage, key, val string) {
 	if val == "" {
 		delete(row, key)
@@ -193,9 +210,15 @@ func (p *panel) saveDestination(w http.ResponseWriter, r *http.Request, s panelS
 		}
 		schedule := r.PostForm.Get("schedule")
 		setPolicy(row, "schedule_id", schedule)
-		setPolicy(row, "check_interval", r.PostForm.Get("check"))
-		setOptionalText(row, "retry_interval", r.PostForm.Get("retry"))
-		setOptionalText(row, "timeout", r.PostForm.Get("timeout"))
+		if err := setPolicyDuration(row, "check_interval", "check_interval", r.PostForm.Get("check"), false); err != nil {
+			return err
+		}
+		if err := setPolicyDuration(row, "retry_interval", "retry_interval", r.PostForm.Get("retry"), true); err != nil {
+			return err
+		}
+		if err := setPolicyDuration(row, "timeout", "timeout", r.PostForm.Get("timeout"), true); err != nil {
+			return err
+		}
 		setPolicy(row, "paused", r.PostForm.Get("paused") == "yes")
 		var old map[string]json.RawMessage
 		_ = json.Unmarshal(oldTelegram, &old)
@@ -230,9 +253,15 @@ func (p *panel) saveRetention(w http.ResponseWriter, r *http.Request, s panelSes
 			return err
 		}
 		setPolicy(row, "catalog", catalog)
-		setPolicy(row, "sweep_interval", r.PostForm.Get("interval"))
-		setOptionalText(row, "timeout", r.PostForm.Get("timeout"))
-		setOptionalText(row, "max_age", r.PostForm.Get("age"))
+		if err := setPolicyDuration(row, "sweep_interval", "interval", r.PostForm.Get("interval"), false); err != nil {
+			return err
+		}
+		if err := setPolicyDuration(row, "timeout", "timeout", r.PostForm.Get("timeout"), true); err != nil {
+			return err
+		}
+		if err := setPolicyDuration(row, "max_age", "age", r.PostForm.Get("age"), true); err != nil {
+			return err
+		}
 		if err := setOptionalInt(row, "max_artifacts", r.PostForm.Get("count")); err != nil {
 			return err
 		}

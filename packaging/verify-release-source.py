@@ -13,8 +13,12 @@ import os
 import stat
 from pathlib import Path, PurePosixPath
 import subprocess
+import sys
 import tarfile
 import tempfile
+# Do not create untracked bytecode in an exact source checkout.
+sys.dont_write_bytecode = True
+from release_installer import installer_assets, release_installer
 
 
 def require(condition, message):
@@ -100,6 +104,22 @@ def verify_source_tree(work, files, expected):
     return len(files)
 
 
+def verify_installers(root, source_root, manifest):
+    release = manifest["release"]
+    expected = installer_assets(release["os"], release["arch"])
+    require(manifest.get("installers") == expected, "installer selection mismatch")
+    if not expected:
+        return
+    template = (source_root / "packaging/install-release.sh.in").read_text(encoding="utf-8")
+    for role, name in expected.items():
+        require(name in manifest["artifacts"], "installer missing from artifact inventory")
+        rendered = release_installer(role, release["version"], manifest["asset"],
+                                     release["identity"], template)
+        require((root / name).read_bytes() == rendered.encode("utf-8"),
+                "installer does not bind selected role, release and source template")
+        print("RELEASE_INSTALLER_BINDING_PASS", role, name, flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("candidate", type=Path)
@@ -133,6 +153,7 @@ def main():
         source_files = unpack(root / "source.tar.gz", work)
         count = verify_source_tree(work, source_files, manifest["tree"])
         print("RELEASE_SOURCE_TREE_PASS", manifest["tree"], "files=" + str(count), flush=True)
+        verify_installers(root, work / "nodrix", manifest)
         archive = unpack(root / source["artifact"], work / "modules")
         inventory = read_json(work / "modules" / "module-source.json")
         require(inventory["schema"] == 2 and len(inventory["modules"]) == source["modules"] and

@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-//go:embed nodrix-backhaul@.service nodrix-frp-client@.service nodrix-frp-server@.service
+//go:embed nodrix-controller.service nodrix-agent.service nodrix-backhaul@.service nodrix-frp-client@.service nodrix-frp-server@.service
 var templates embed.FS
 
 // systemdWord quotes one literal unit-file argument. Percent specifiers
@@ -84,6 +84,90 @@ func NativeEngineTemplate(component, binary, root string, uid, gid int) ([]byte,
 	for _, change := range changes {
 		if strings.Count(text, change[0]) != 1 {
 			return nil, errors.New("canonical native template changed; reconcile its typed invocation binding")
+		}
+		text = strings.Replace(text, change[0], change[1], 1)
+	}
+	return []byte(text), nil
+}
+
+// DefaultAgentIdentityDirectory is separate from the systemd-owned journal
+// and socket directories. It can be prepared before the first service start.
+const DefaultAgentIdentityDirectory = "/var/lib/nodrix-agent-identity"
+
+// DefaultAgentBootstrapTemplate derives the ordinary fresh, root-operated
+// Agent service from the shipped unit. No separate local-operator group is
+// needed for a root-only installation; existing selected custom profiles
+// keep their own native accounts, grants and unit definitions.
+func DefaultAgentBootstrapTemplate() ([]byte, error) {
+	raw, err := templates.ReadFile("nodrix-agent.service")
+	if err != nil {
+		return nil, err
+	}
+	text := string(raw)
+	changes := [][2]string{
+		{"Group=nodrix-local\n", "Group=0\n"},
+		{"RuntimeDirectoryMode=0750\n", "RuntimeDirectoryMode=0750\nStateDirectory=nodrix-agent\nStateDirectoryMode=0700\n"},
+		{" -config /etc/nodrix/agent.json\n", " -config " + DefaultAgentIdentityDirectory + "/agent.json\n"},
+	}
+	for _, change := range changes {
+		if strings.Count(text, change[0]) != 1 {
+			return nil, errors.New("canonical Agent unit changed; reconcile the bootstrap binding")
+		}
+		text = strings.Replace(text, change[0], change[1], 1)
+	}
+	return []byte(text), nil
+}
+
+// AgentBootstrapTemplate uses the same ordinary native bootstrap unit for
+// locally selected configurations. The default selection keeps exactly the
+// bytes used by SSH-assisted installation.
+func AgentBootstrapTemplate(config string) ([]byte, error) {
+	if !filepath.IsAbs(config) || strings.ContainsRune(config, 0) {
+		return nil, errors.New("select an absolute Agent configuration")
+	}
+	raw, err := DefaultAgentBootstrapTemplate()
+	if err != nil || config == filepath.Join(DefaultAgentIdentityDirectory, "agent.json") {
+		return raw, err
+	}
+	old := "ExecStart=/usr/local/libexec/nodrix/agent/nodrix agent -config " + DefaultAgentIdentityDirectory + "/agent.json\n"
+	text := string(raw)
+	if strings.Count(text, old) != 1 {
+		return nil, errors.New("canonical Agent unit changed; reconcile the bootstrap binding")
+	}
+	args := []string{":/usr/local/libexec/nodrix/agent/nodrix", "agent", "-config", literalSpecifier(config)}
+	for i := range args {
+		args[i] = systemdWord(args[i])
+	}
+	return []byte(strings.Replace(text, old, "ExecStart="+strings.Join(args, " ")+"\n", 1)), nil
+}
+
+// ControllerBootstrapTemplate binds the shipped Controller unit to the
+// selected standard local instance, account and panel configuration.
+// The same native lifecycle admits and activates the resulting bytes.
+func ControllerBootstrapTemplate(instance, store string, uid, gid uint32) ([]byte, error) {
+	if instance == "" || filepath.Base(instance) != instance || strings.ContainsAny(instance, " \t\r\n/%\\$") || !filepath.IsAbs(store) || uid == 0 || gid == 0 {
+		return nil, errors.New("select ordinary Controller instance, store and unprivileged account")
+	}
+	raw, err := templates.ReadFile("nodrix-controller.service")
+	if err != nil {
+		return nil, err
+	}
+	text := string(raw)
+	state := filepath.Join("/var/lib", instance)
+	args := []string{":" + literalSpecifier(filepath.Join(store, "controller", "nodrix")), "controller", "-config", literalSpecifier(filepath.Join(state, "configuration", "controller.json")), "-panel-config", literalSpecifier(filepath.Join(state, "panel.json"))}
+	for i := range args {
+		args[i] = systemdWord(args[i])
+	}
+	changes := [][2]string{
+		{"User=nodrix-controller\n", "User=" + strconv.FormatUint(uint64(uid), 10) + "\n"},
+		{"Group=nodrix-controller\n", "Group=" + strconv.FormatUint(uint64(gid), 10) + "\n"},
+		{"RuntimeDirectory=nodrix-controller\n", "RuntimeDirectory=" + instance + "\n"},
+		{"StateDirectory=nodrix-controller\n", "StateDirectory=" + instance + "\n"},
+		{"ExecStart=/usr/local/libexec/nodrix/controller/nodrix controller -config /etc/nodrix/controller.json\n", "ExecStart=" + strings.Join(args, " ") + "\n"},
+	}
+	for _, change := range changes {
+		if strings.Count(text, change[0]) != 1 {
+			return nil, errors.New("canonical Controller unit changed; reconcile the bootstrap binding")
 		}
 		text = strings.Replace(text, change[0], change[1], 1)
 	}

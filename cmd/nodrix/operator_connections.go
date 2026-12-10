@@ -210,12 +210,12 @@ func (c *operatorConsole) guidedConnection() error {
 				return err
 			}
 		} else {
-			if connectionGRE(mode) {
+			if stlModeGRE(mode) {
 				if err = c.connectionFields(v, "gre_key"); err != nil {
 					return err
 				}
 			}
-			if connectionUDPPorts(mode) {
+			if stlModeUDPPorts(mode) {
 				if err = c.connectionFields(v, "udp_port_a", "udp_port_b"); err != nil {
 					return err
 				}
@@ -238,7 +238,7 @@ func (c *operatorConsole) guidedConnection() error {
 			}
 			if advanced == "yes" {
 				for _, side := range []string{"a", "b"} {
-					if e = c.connectionPlainAdvanced(v, side, connectionGRE(mode)); e != nil {
+					if e = c.guidedPlainSTLAdvanced(v, side, stlModeGRE(mode)); e != nil {
 						return e
 					}
 				}
@@ -273,10 +273,10 @@ func (c *operatorConsole) guidedConnection() error {
 			}
 		}
 		if isBackhaulTransfer(transfer) {
-			if err = c.connectionRows(v, []string{"entry", "end_port", "backend"}); err != nil {
+			if err = c.connectionRows(v, backhaulMappingFields); err != nil {
 				return err
 			}
-			if transfer == "backhaul:tcp" {
+			if connectionAcceptUDP(transfer) {
 				udp, e := c.choice("Accept UDP", "پذیرش UDP", []string{"yes", "no"}, "no")
 				if e != nil {
 					return e
@@ -293,21 +293,10 @@ func (c *operatorConsole) guidedConnection() error {
 				return e
 			}
 			if native == "yes" {
-				for _, role := range []string{"server", "client"} {
-					for _, field := range connectionBackhaulFields(transfer, role) {
-						var x string
-						if field.Type == "boolean" {
-							x, e = c.choice(role+" / "+field.Name, role+" / "+field.Name, []string{"default", "true", "false"}, "default")
-							if x == "default" {
-								x = ""
-							}
-						} else {
-							x, e = c.ask(role+" / "+field.Name, role+" / "+field.Name, "")
-						}
-						if e != nil {
-							return e
-						}
-						v.Set(field.Key, x)
+				mode, _ := strings.CutPrefix(transfer, "backhaul:")
+				for _, role := range []string{protocol.BackhaulServer, protocol.BackhaulClient} {
+					if err = c.guidedBackhaulOptions(v, mode, role); err != nil {
+						return err
 					}
 				}
 			}
@@ -596,35 +585,39 @@ func (c *operatorConsole) guidedConnectionCorrection() error {
 	return c.reviewConnection("creation-correction-preview", draft, id)
 }
 
-func (c *operatorConsole) connectionPlainAdvanced(v url.Values, side string, gre bool) error {
-	fmt.Fprintln(c.out, panelText(c.lang, "node_"+side))
-	mode, err := c.choice("Individual MTU", "MTU اختصاصی", []string{"shared", "auto", "unmanaged", "manual"}, "shared")
+func (c *operatorConsole) guidedPlainSTLAdvanced(v url.Values, side string, gre bool) error {
+	fallback := "native-default"
+	if side != "" {
+		fmt.Fprintln(c.out, panelText(c.lang, "node_"+side))
+		fallback = "shared"
+	}
+	mode, err := c.choice("MTU policy", "سیاست MTU", []string{fallback, "auto", "unmanaged", "manual"}, fallback)
 	if err != nil {
 		return err
 	}
-	if mode != "shared" {
-		v.Set("mtu_mode_"+side, mode)
+	if mode != fallback {
+		v.Set(stlFieldName("mtu_mode", side), mode)
 	}
 	if mode == "manual" {
 		n, e := c.ask("MTU bytes", "MTU برحسب بایت", "")
 		if e != nil {
 			return e
 		}
-		v.Set("mtu_bytes_"+side, n)
+		v.Set(stlFieldName("mtu_bytes", side), n)
 	}
 	queue, err := c.choice("TX Queue", "TX Queue", []string{"default", "managed", "unmanaged"}, "default")
 	if err != nil {
 		return err
 	}
 	if queue != "default" {
-		v.Set("tx_queue_mode_"+side, queue)
+		v.Set(stlFieldName("tx_queue_mode", side), queue)
 	}
 	if queue == "managed" {
 		n, e := c.ask("Queue packets", "تعداد بسته‌های صف", "")
 		if e != nil {
 			return e
 		}
-		v.Set("tx_queue_packets_"+side, n)
+		v.Set(stlFieldName("tx_queue_packets", side), n)
 	}
 	if gre {
 		for _, key := range []string{"ttl", "tos"} {
@@ -632,7 +625,7 @@ func (c *operatorConsole) connectionPlainAdvanced(v url.Values, side string, gre
 			if e != nil {
 				return e
 			}
-			v.Set("gre_"+key+"_"+side, x)
+			v.Set(stlFieldName("gre_"+key, side), x)
 		}
 		for _, key := range []string{"disable_pmtud", "checksum", "sequence"} {
 			x, e := c.choice("GRE "+key, "GRE "+key, []string{"default", "yes", "no"}, "default")
@@ -640,9 +633,30 @@ func (c *operatorConsole) connectionPlainAdvanced(v url.Values, side string, gre
 				return e
 			}
 			if x != "default" {
-				v.Set("gre_"+key+"_"+side, x)
+				v.Set(stlFieldName("gre_"+key, side), x)
 			}
 		}
+	}
+	return nil
+}
+
+func (c *operatorConsole) guidedBackhaulOptions(v url.Values, mode, role string) error {
+	for _, field := range backhaulFormFields(mode, role) {
+		label := role + " / " + field.Name
+		var value string
+		var err error
+		if field.Type == "boolean" {
+			value, err = c.choice(label, label, []string{"default", "true", "false"}, "default")
+			if value == "default" {
+				value = ""
+			}
+		} else {
+			value, err = c.ask(label, label, "")
+		}
+		if err != nil {
+			return err
+		}
+		v.Set(field.Key, value)
 	}
 	return nil
 }

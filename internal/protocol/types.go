@@ -32,11 +32,6 @@ func ValidDigest(s string) bool {
 	return e == nil && len(b) == sha256.Size && strings.ToLower(s) == s
 }
 
-// NativeSTLBackends describes the ordinary public Ensure modes supported
-// by the existing plain-link form. Protected WireGuard setup has its own
-// native lifecycle; do not offer it through that incomplete form.
-func NativeSTLBackends() []string { return []string{"gre", "ipip", STLModeGREFou} }
-
 const (
 	BackhaulTCP    = "tcp"
 	BackhaulServer = "server"

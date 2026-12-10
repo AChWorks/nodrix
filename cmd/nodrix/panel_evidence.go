@@ -282,6 +282,12 @@ func panelBackupFailures(lang string, e controller.BackupEntry) []panelFailureVi
 	return out
 }
 func panelFailureGuidance(lang, stage, class string) string {
+	// Match only the form's known duration fields, never arbitrary parser text.
+	for _, field := range []string{"interval", "timeout", "check_interval", "retry_interval", "age"} {
+		if strings.HasSuffix(stage, "panel.settings.duration."+field) {
+			return panelText(lang, field) + ": " + panelText(lang, "guidance_policy_duration")
+		}
+	}
 	key := "guidance_inspect"
 	switch {
 	case strings.Contains(stage, "settings.uncertain") || strings.Contains(stage, "settings.publication"):

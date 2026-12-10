@@ -369,3 +369,24 @@ func TestServiceAdmissionSelectedParallelism(t *testing.T) {
 		t.Fatal("normal selected parallelism restricted", seen, stats)
 	}
 }
+
+// Verify the native Linux accept error classification independently of the
+// deprecated net.Error.Temporary contract. These are fabricated error
+// values; the fixture does not consume host descriptors or change limits.
+func TestServiceAcceptErrorClassification(t *testing.T) {
+	for _, tc := range []struct {
+		err   error
+		retry bool
+	}{
+		{syscall.ECONNRESET, true}, {syscall.ECONNABORTED, true},
+		{syscall.EINTR, true}, {syscall.EAGAIN, true}, {syscall.ETIMEDOUT, true},
+		{syscall.EMFILE, true}, {syscall.ENFILE, true}, {syscall.ENOBUFS, true}, {syscall.ENOMEM, true},
+		{net.ErrClosed, false}, {syscall.EINVAL, false}, {syscall.EBADF, false},
+		{errors.New("unknown listener failure"), false},
+	} {
+		err := &net.OpError{Op: "accept", Net: "tcp4", Err: tc.err}
+		if got := serviceTemporaryAccept(err); got != tc.retry {
+			t.Errorf("accept %v: retry=%v want %v", tc.err, got, tc.retry)
+		}
+	}
+}

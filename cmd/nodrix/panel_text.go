@@ -14,7 +14,7 @@ var panelMessages = map[string][2]string{
 	"human_no_accounts":        {"No human accounts in this page.", "در این صفحه حساب کاربری انسانی وجود ندارد."},
 	"human_no_connections":     {"No linked connections in this page.", "در این صفحه اتصال وابسته‌ای وجود ندارد."},
 	"human_standalone":         {"Standalone machine clients", "Clientهای ماشینی مستقل"},
-	"human_access_help":        {"Human accounts own their permissions. Linked API and MCP credentials use those current permissions; independent clients retain their own grants.", "مجوزها متعلق به حساب انسانی هستند. Credentialهای وابسته API و MCP از مجوزهای فعلی آن استفاده می‌کنند؛ Clientهای مستقل مجوزهای خود را دارند."},
+	"human_access_help":        {"Manage user accounts and their permissions. Linked API and MCP connections inherit the account’s current permissions. Standalone clients have their own permissions.", "حساب‌های کاربری و مجوزهای آن‌ها را مدیریت کنید. اتصال‌های وابسته API و MCP از مجوزهای فعلی حساب استفاده می‌کنند؛ کلاینت‌های مستقل مجوزهای جداگانه دارند."},
 	"human_live_grants":        {"These are the account's current permissions. Each linked connection uses them without a separate grant set.", "این‌ها مجوزهای فعلی حساب هستند. هر اتصال وابسته بدون مجموعه مجوز جداگانه از آن‌ها استفاده می‌کند."},
 	"human_channels":           {"API & MCP Access", "دسترسی API و MCP"},
 	"human_channels_help":      {"Control the two connection paths. Disabling a channel does not cancel admitted jobs; remaining work may require a new review.", "مسیرهای اتصال را مدیریت کنید. غیرفعال‌کردن کانال عملیات پذیرفته‌شده را لغو نمی‌کند؛ ادامه کار ممکن است به بررسی مجدد نیاز داشته باشد."},
@@ -68,7 +68,7 @@ var panelMessages = map[string][2]string{
 	"access_next":                {"Next page", "صفحه بعد"},
 	"access_change":              {"Prepare selected change", "آماده‌سازی تغییر انتخاب‌شده"},
 	"access_add":                 {"Add client", "افزودن Client"},
-	"access_grant_help":          {"Each row is one independent grant. Use * explicitly for every scope you intend to grant fully. Leave action empty for non-command operations; use an exact native action or * for commands. Blank rows grant nothing.", "هر ردیف یک مجوز مستقل است. برای هر محدوده کامل، * را صریح وارد کنید. برای عملیات غیر فرمانی اقدام را خالی بگذارید؛ برای فرمان، اقدام دقیق یا * را تعیین کنید. ردیف خالی مجوزی ایجاد نمی‌کند."},
+	"access_grant_help":          {"Each row grants access to one operation and scope. Enter * only where you intend to allow every value in that scope. For command operations, choose the native action or *; for other operations, leave action empty. An empty row grants nothing.", "هر ردیف، دسترسی به یک عملیات و محدوده را تعیین می‌کند. فقط برای دسترسی به تمام مقادیر یک محدوده، * وارد کنید. برای فرمان‌ها، اقدام بومی یا * را مشخص کنید؛ برای سایر عملیات، اقدام را خالی بگذارید. ردیف خالی هیچ مجوزی نمی‌دهد."},
 	"access_grants":              {"Grants", "مجوزها"},
 	"access_grant":               {"Grant", "مجوز"},
 	"access_operation":           {"Operation", "عملیات"},
@@ -125,6 +125,10 @@ var panelMessages = map[string][2]string{
 	"theme":                      {"Change theme", "تغییر پوسته"},
 	"menu":                       {"Navigation", "منو"},
 	"reference":                  {"Request reference", "شناسه درخواست"},
+	"nav_loading":                {"Loading…", "در حال بارگذاری…"},
+	"nav_error":                  {"Could not load this page. Your current view has been kept.", "بارگذاری صفحه ممکن نشد. نمای فعلی حفظ شده است."},
+	"nav_retry":                  {"Try again", "تلاش دوباره"},
+	"nav_discard":                {"Leave this page? Unsaved changes will be lost.", "از این صفحه خارج می‌شوید؟ تغییرات ذخیره‌نشده از دست می‌روند."},
 	"working":                    {"Processing — check the recorded outcome before retrying.", "در حال انجام؛ پیش از تلاش مجدد، نتیجه ثبت‌شده را بررسی کنید."},
 	"backups_desc":               {"Create and manage verified native backups. Delivery and local archive status are independent.", "ایجاد و مدیریت نسخه‌های پشتیبان بومی. وضعیت ارسال از وضعیت فایل محلی مستقل است."},
 	"catalog":                    {"Backup catalog", "مخزن پشتیبان‌ها"},
@@ -153,6 +157,13 @@ var panelMessages = map[string][2]string{
 	"download":                   {"Verify & download", "بررسی و دانلود"},
 	"no_backups":                 {"No matching backup records.", "هیچ پشتیبان مطابقی یافت نشد."},
 	"backup_detail":              {"Backup details", "جزئیات پشتیبان"},
+	"backup_record":              {"Backup record", "سابقهٔ پشتیبان"},
+	"technical_details":          {"Technical details", "جزئیات فنی"},
+	"delivery_attempt":           {"Delivery attempt", "تلاش ارسال"},
+	"status":                     {"Status", "وضعیت"},
+	"mode":                       {"Mode", "حالت"},
+	"management":                 {"Management", "مدیریت"},
+	"cancel":                     {"Cancel", "لغو"},
 	"format":                     {"Format / schema", "فرمت / طرح پایگاه داده"},
 	"checksum":                   {"SHA256", "SHA256"},
 	"deliveries":                 {"Delivery activity", "سوابق ارسال"},
@@ -164,12 +175,12 @@ var panelMessages = map[string][2]string{
 	"confirm_send":               {"I selected this private destination and intend to send this backup. Repeated sending may create another message.", "این مقصد خصوصی را انتخاب کرده‌ام و قصد ارسال این پشتیبان را دارم. ارسال دوباره ممکن است پیام دیگری ایجاد کند."},
 	"delivery_help":              {"Telegram stores delivered ZIP files; download them with a Telegram client and restore locally. No Telegram access is needed for recovery.", "تلگرام محل نگهداری فایل‌های ZIP ارسالی است؛ فایل‌ها را از برنامه تلگرام دانلود و محلی بازیابی کنید. بازیابی به تلگرام وابسته نیست."},
 	"retry_after":                {"Provider retry after (seconds)", "مهلت تلاش مجدد اعلام‌شده از سرویس (ثانیه)"},
-	"schedules_desc":             {"Manage the effective Controller configuration. Fixed delays are measured after each attempt; saving drains admitted work before applying the new settings.", "مدیریت تنظیمات مؤثر کنترلر. فاصله زمانی از پایان هر تلاش محاسبه می‌شود؛ هنگام ذخیره، عملیات پذیرفته‌شده تکمیل و سپس تنظیمات جدید اعمال می‌شوند."},
+	"schedules_desc":             {"Schedule automatic backups and their delivery. The interval starts when the previous attempt finishes. Saving waits for admitted work before applying the new settings.", "پشتیبان‌گیری خودکار و ارسال فایل‌ها را زمان‌بندی کنید. فاصله زمانی از پایان تلاش قبلی محاسبه می‌شود. هنگام ذخیره، ابتدا عملیات پذیرفته‌شده تکمیل و سپس تنظیمات جدید اعمال می‌شوند."},
 	"applying":                   {"Settings are being applied or require local reconciliation. Existing admitted work is not blindly replayed.", "تنظیمات در حال اعمال است یا نیاز به بررسی محلی دارد. عملیات قبلی کورکورانه تکرار نمی‌شود."},
 	"configured_schedules":       {"Backup schedules", "زمان‌بندی پشتیبان‌گیری"},
 	"new_schedule":               {"Add schedule", "افزودن زمان‌بندی"},
 	"edit":                       {"Edit", "ویرایش"},
-	"interval":                   {"Interval (Go duration, e.g. 24h)", "فاصله اجرا (مانند 24h)"},
+	"interval":                   {"Interval (e.g. 24h or 30m)", "فاصله زمانی (مانند 24h یا 30m)"},
 	"timeout":                    {"Optional operation timeout", "مهلت اختیاری عملیات"},
 	"paused":                     {"Paused", "متوقف"},
 	"active":                     {"Enabled", "فعال"},
@@ -204,7 +215,7 @@ var panelMessages = map[string][2]string{
 	"candidate_bytes":            {"Candidate archive bytes", "حجم فایل‌های انتخاب‌شده"},
 	"confirm_retention":          {"Enable the configured recurring deletion policy. No deletion eligibility is inferred from disk size.", "سیاست حذف دوره‌ای تنظیم‌شده فعال شود. حجم دیسک به تنهایی مجوز حذف نیست."},
 	"new_retention":              {"Add retention policy", "افزودن سیاست نگهداری"},
-	"restore_desc":               {"Import a native ZIP or all downloaded ZIP parts, inspect the independent destination, then apply the reviewed native plan.", "یک ZIP بومی یا همه بخش‌های دانلودشده را وارد کنید، مقصد مستقل را بررسی کنید و سپس برنامه تأییدشده بازیابی را اجرا کنید."},
+	"restore_desc":               {"First import and verify a complete ZIP or all parts. Then review the destination and restore plan before applying it.", "ابتدا فایل ZIP کامل یا همه بخش‌های آن را وارد و بررسی کنید. سپس مقصد و برنامه بازیابی را بازبینی کنید و پس از آن اجرا کنید."},
 	"upload":                     {"Upload ZIP files", "بارگذاری فایل‌های ZIP"},
 	"local_files":                {"Select files on the destination server", "انتخاب فایل‌های موجود روی سرور مقصد"},
 	"ordinary":                   {"Complete native ZIP", "ZIP کامل بومی"},
@@ -291,38 +302,47 @@ var panelMessages = map[string][2]string{
 	"staging":                    {"Staging", "فایل‌های موقت"},
 }
 
+// A message key has one owner. Keep lookup and the uniqueness test
+// on the same catalog list so newly added groups cannot shadow old text.
+var panelMessageCatalogs = []map[string][2]string{
+	panelMessages,
+	panelEvidenceMessages,
+	panelOperationMessages,
+	panelConnectionMessages,
+	panelFRPMessages,
+	panelCapabilityMessages,
+	panelProbeMessages,
+	panelPathMessages,
+	panelOnboardingMessages,
+}
+
 func panelText(lang, key string) string {
-	t, ok := panelMessages[key]
-	if !ok {
-		t, ok = panelEvidenceMessages[key]
-	}
-	if !ok {
-		t, ok = panelOperationMessages[key]
-	}
-	if !ok {
-		t, ok = panelConnectionMessages[key]
-	}
-	if !ok {
-		t, ok = panelFRPMessages[key]
-	}
-	if !ok {
-		t, ok = panelCapabilityMessages[key]
-	}
-	if !ok {
-		t, ok = panelProbeMessages[key]
-	}
-	if !ok {
-		t, ok = panelPathMessages[key]
-	}
-	if !ok {
-		t, ok = panelOnboardingMessages[key]
-	}
-	if ok {
-		if lang == "fa" {
-			return t[1]
+	for _, catalog := range panelMessageCatalogs {
+		if t, ok := catalog[key]; ok {
+			if lang == "fa" {
+				return t[1]
+			}
+			return t[0]
 		}
-		return t[0]
 	}
 	return key
+}
+
+// A view route is not necessarily a translation key. Keep the document
+// title in the same task vocabulary as its visible page heading.
+func panelPageTitle(lang, page string) string {
+	switch page {
+	case "backup":
+		page = "backup_detail"
+	case "import":
+		page = "import_detail"
+	case "job":
+		page = "human_job"
+	case "path_runs":
+		page = "path_qualification"
+	case "connectivity":
+		page = "native_resources"
+	}
+	return panelText(lang, page)
 }
 func panelStatus(lang, key string) string { return panelText(lang, key) }

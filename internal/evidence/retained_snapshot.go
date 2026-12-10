@@ -144,7 +144,7 @@ func (b RetainedBuilder[T]) Seal() RetainedSnapshot[T] {
 	if !b.data.sealed {
 		b.data.sealed = true
 	}
-	return RetainedSnapshot[T]{b.data}
+	return RetainedSnapshot[T](b)
 }
 func (s RetainedSnapshot[T]) Len() int {
 	if s.data == nil {

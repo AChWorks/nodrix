@@ -128,9 +128,10 @@ preparation and recovery remain the existing typed consumers.
 
 **Operations and monitoring** uses the actual selected Unix socket and
 its existing peer authorization, never an inferred owner UID. The
-Controller guide prepares supported STL GRE/IPIP/GRE-FOU, Backhaul, FRP,
-logical address and route operations through the existing Web form
-mapping and native validation. Review the exact prepared command and
+Controller guide prepares all seven plain STL modes, all seven native
+Backhaul transports, FRP, logical address and typed route operations
+through the shared native form compiler and protocol validation. Protected
+STL pairing uses the Connections workflow instead of the plain-link form. Review the exact prepared command and
 optionally save its protected JSON before separately confirming queue
 submission; queue admission is not proof of native execution. Agent
 guided operations bind the explicitly selected node and epoch to the
@@ -166,12 +167,135 @@ the eventual selected service account's installation preview separately.
 Delegated API/MCP activation remains the independently selected Controller
 configuration.
 
+## Fresh Controller host setup
+
+For a fresh, explicitly selected Linux systemd installation, obtain an
+independently accepted exact executable from the approved release or
+private candidate distribution first. From the directory containing that
+verified executable, run as the local administrator:
+
+```sh
+./nodrix setup controller -version RELEASE -sha256 ACCEPTED_SHA256 -ip SERVER_IP
+```
+
+Replace the placeholders with the selected actual release, independently
+accepted digest and local server address. Do not calculate the expected
+digest solely from unknown downloaded bytes. This is the local-file entry point also used by the release-bound
+Controller launcher described below. No Go compiler is required on the target.
+
+The ordinary default creates a dedicated unprivileged
+`nodrix-controller` service account, a protected setup intent, a marked
+dedicated local PostgreSQL role/database using Unix-socket authentication,
+and the same existing immutable executable store, Controller trust/config,
+IP-SAN dashboard certificate, owner, default SSH onboarding catalog/profile,
+and native systemd ownership/activation contracts. The default dashboard
+is HTTPS on port 7788, the Agent management listener is on 7790.
+The short result identifies the selected dashboard endpoint, public
+certificate and root-only initial password file. Retrieve the public
+certificate over the independently authenticated administrative channel
+and establish trust before opening the dashboard; self-signed trust is
+not a public browser CA. The generated password file can be removed
+after the operator has securely saved or changed the initial password.
+Use `-json` for the full structured receipt. The result distinguishes
+actual service readiness and direct local verified HTTPS from an
+observed local listener with an unverified external HTTPS ingress.
+
+Use `-help` for the actual options. `-listen`, `-panel-listen`,
+`-controller-url` and `-panel-url` select different local/public
+endpoints. An existing service-readable certificate pair is selectable
+with `-panel-cert` and `-panel-key`; a selected domain URL without a
+pair uses existing same-host HTTPS ingress. The command does not create
+or modify that ingress or prove its external reachability. The existing
+panel configuration and native certificate/ACME workflow remain available
+for explicit later changes. Saved SSH credentials are opt-in
+(`-save-ssh-credentials`); no SSH password/key is required to set up
+the Controller. Agent artifacts in the generated default profile are
+the selected same-platform executable; use a separately verified
+profile for another architecture.
+
+Compatible local PostgreSQL is reused. If its administrator account is
+absent on an APT host, the command can request ordinary native PostgreSQL
+installation, inspecting the transaction and preserving existing
+packages. `-no-package-install` selects existing dependencies only;
+`-pg-socket` and `-pg-port` select an existing local cluster, while
+`-dsn-file` selects a protected existing dedicated database connection.
+Native peer authentication is required for the automatic local
+database path; custom authentication or other package managers use the
+explicit native prerequisite and existing database workflow. Automatic
+missing-package acquisition has not yet received installed qualification.
+
+An identical retry reuses the selected epoch, config, certificate,
+catalog, owner settings and native activation receipt, without a second
+restart when the current process is still ready. A historical verified
+receipt is not enough: current process, local readiness and native
+enablement are observed again. A conflicting selection or occupied
+foreign installation is reported instead of replacing it. If the
+selected Controller is stopped after installation, use its existing
+native lifecycle to start/recover it; setup does not implicitly reapply
+an uncertain effect. The root-only setup intent and retained native
+installation plan identify the failed stage for reconciliation.
+Use the ordinary configuration/update/recovery workflows for an existing
+installation rather than changing first-install arguments to overwrite it.
+
+The private real-PostgreSQL/process qualification is
+`python3 -B validation/stage-b/controller-setup.py`. Actual native
+systemd installed evidence and the remaining clean-host acquisition,
+published artifact retrieval, independent Agent join, and physical acceptance gates
+are in [R1 #69](https://github.com/AChWorks/nodrix/issues/69) and its
+implementation PR.
+
+### Release-bound Controller launcher
+
+The Linux release candidate includes platform-specific
+`install-controller-linux-ARCH.sh` and `install-agent-linux-ARCH.sh`
+alongside its executable. Both use one tracked template with their fixed
+local setup role and the exact candidate version, platform asset, byte
+count and SHA-256. Both are covered by the same independently accepted
+release checksums. Obtain and verify the selected launcher itself from
+an accepted release before executing it; a digest
+embedded in an unverified script does not establish publisher trust.
+
+For example, with an accepted Linux amd64 launcher already present,
+run as the local administrator (replace `SERVER_IP`):
+
+```sh
+sh ./install-controller-linux-amd64.sh -ip SERVER_IP
+```
+
+If the matching executable is next to the launcher, it is used directly;
+otherwise the launcher selects the exact versioned official HTTPS asset
+URL. Select the accepted mirror asset URL or a verified local executable
+explicitly with `--artifact FILE_OR_HTTPS_URL` before native setup
+options. The launcher checks both selected length and SHA-256 before
+executing only the selected local setup entry point. It does not
+fetch a mutable script, resolve a new version, disable TLS verification,
+or switch to another source after a mismatch. No mirror, network access
+or curl is required when the selected artifact is local. An HTTPS source
+requires curl and the normal trusted CA configuration. The POSIX shell
+launcher uses native core utilities and a private invocation directory;
+choose an administrator-controlled executable scratch filesystem via
+`TMPDIR` if the default scratch location is mounted noexec. Ordinary
+completion/failure removes only the launcher's temporary copy; the
+native installer retains its own recovery intent. Use `--help` for
+launcher usage or `-- -help` to inspect the verified executable's
+native options.
+
+Both generated assets and actual local/HTTPS transfer, mismatched bytes,
+TLS failure, native exit status and cleanup are tested by the packaging
+suite. Private release metadata remains unpublished: the constructed
+official URL is a future distribution locator, not a claim that an
+asset is available there. Actual official/mirror publication, retrieval,
+and clean-host installation remain separate acceptance evidence.
+
 ## Private evaluation: installation walkthrough
 
 Use an exact, independently accepted Preview binary and matching source/unit
 templates from [candidate preparation](#private-release-candidate-preparation).
 This describes the administrator-assisted machine workflow also consumed
-by the local interactive console, not a complete unattended installer. It does not assume an empty host or authorize a new
+by the local interactive console, independently of the fresh Controller
+host setup command and the remaining public retrieval/short Agent
+install/join work required by the active R1
+[installation and functional completion decision](https://github.com/AChWorks/nodrix/issues/69). It does not assume an empty host or authorize a new
 account, package, trust root, network listener or service replacement.
 Actual private systemd installation, compatible rollback/re-upgrade and
 manual enrollment have been exercised on Debian 13 amd64; consult the
@@ -315,6 +439,79 @@ for failures and the [recovery procedures](RECOVERY.md) before migration or
 restoration. The representative installed acceptance is tracked in
 [R1](https://github.com/AChWorks/nodrix/issues/69); additional physical-host
 and external qualification follows the later-release allocation in ROADMAP.
+
+### Prepare initial dashboard IP access
+
+On a newly prepared Controller, the existing local `panel init` command
+can generate the dashboard's independent IP-SAN TLS certificate with
+`-initial-ip SERVER_IP`. Omit `-listen` to bind on port 7788; select an
+explicit listener/port as needed. An explicitly selected HTTPS public
+origin for the same IP (for example with an externally mapped port) is
+preserved. Use the existing `-state`, `-catalog`, `-config`, owner and
+password options. The installer must run under the selected service
+identity with a suitable protected parent. This prepares configuration,
+not an installed Controller service or proof of external reachability.
+
+The command returns the HTTPS origin, public certificate path and its
+canonical PEM SHA-256 generation identity. Retrieve only the public
+certificate through authenticated local/SSH access and establish trust
+in that exact certificate on the operator's client before signing in.
+The self-signed certificate is not publicly trusted by default; client
+trust configuration depends on the OS/browser. Do not bypass certificate
+warnings. A selected publicly trusted certificate, direct ACME or
+existing trusted HTTPS ingress remains available through the ordinary
+panel configuration path. The initial TLS store reuses its exact
+published generation after an interrupted setup or listener conflict;
+existing owner settings and trust material are not replaced on rerun.
+An explicit certificate change is a separate selected configuration
+operation. No public CA, domain, or change to the machine mTLS identity
+is needed for the initial IP method.
+
+## Local Agent host installation
+
+After preparing the selected Agent configuration and (for a new managed
+Agent) completing the existing identity/registration preparation and
+Controller admission, the local administrator can install and enable the
+ordinary native Agent service using the exact independently accepted
+NODRIX executable:
+
+```sh
+nodrix setup agent -version "$VERSION" -sha256 "$SHA256"
+```
+
+For the matching independently verified Linux amd64 release launcher
+and an already prepared local configuration, the equivalent command is:
+
+```sh
+sh ./install-agent-linux-amd64.sh -config /absolute/prepared/agent.json
+```
+
+Omit `-config` to select the default prepared identity. The launcher
+uses the same exact-release acquisition and verification described in
+[Release-bound Controller launcher](#release-bound-controller-launcher).
+It does not prepare or join a Node, install an engine, or execute a remote
+command. Private candidates require the matching adjacent verified binary
+or an explicit verified local artifact source.
+
+The default configuration is the same finalized Node identity used by
+SSH-assisted first installation at
+`/var/lib/nodrix-agent-identity/agent.json`. Use `-config /absolute/path`
+for an independently selected existing configuration, including a local-only
+Agent. The command reuses the shipped native unit, protected immutable
+version store, exact installation and activation record, current process
+readback and boot enablement; it does not create another service manager.
+It does not adopt an unrelated service, replace a different selected
+version or create new identity/registration credentials. Use the existing
+native update or recovery workflow for those operations. A matching retry
+reconciles the existing installation; preserve the selected configuration
+and journal. `-json` emits the structured local receipt.
+
+Local installation readiness is distinct from authenticated Controller
+contact. The output explicitly marks management as local-only or Controller
+contact unverified. Check the Controller's actual node inventory for
+enrollment/contact, and native application effects independently. This
+local stage is not the complete independent command-based identity exchange
+or a substitute for the existing supported manual/offline and SSH paths.
 
 ## Manual enrollment of a new or existing local-only Agent
 
@@ -883,8 +1080,15 @@ included in either bootstrap stage.
 Configure optional absolute panel settings `ssh_onboarding_catalog`
 (private local catalog), `ssh_onboarding_profiles` (optional private
 local reusable installation profiles) and `ssh_credential_key` (protected local encryption
-key file). Without the latter, operation-only authentication remains
-available. The catalog and local stage are private to the panel service
+key file). Select these paths with the local `nodrix panel init` or
+`nodrix panel configure` flags `-ssh-onboarding-catalog`,
+`-ssh-onboarding-profiles` and `-ssh-credential-key`. Omitted configure
+flags retain existing selections; explicitly empty values deselect the
+corresponding optional path without removing its material. This selects
+paths only: it does not provision a profile, issuer, key, OS account or
+SSH grant. The first-install workflow must prepare its actual required
+profiles and catalog using these native contracts. Without the latter
+key, operation-only authentication remains available. The catalog and local stage are private to the panel service
 identity; publish using that already authorized local identity. For saved
 credentials, provision the key explicitly on first setup using
 `nodrix deployment-local -action ssh-credential-key-provision -plan PATH`
@@ -893,11 +1097,46 @@ Use the returned key-file location and keep the separately protected
 recovery copy; after migration use the existing key recovery procedure,
 not a newly generated replacement.
 
-**Reusable installation profile (automatic identity path).** Once per
-installation environment, the authorized local installation administrator
-places a protected `PROFILE_ID.json` in the configured profiles directory
-(owned by the panel identity, private directory). Use the same existing
-S2 artifact selection and native account/unit conventions as below:
+**Prepare the ordinary default installation profile.** The local
+installer can now call `nodrix deployment-local -action
+controller-onboarding-prepare -plan PATH` as the panel service identity
+with a protected plan selecting `directory` (a new private child under
+an owned parent), `controller_config`, `controller_url` (the machine
+HTTPS endpoint, not the browser URL), `server_ca`, optional `server_name`,
+`version`, `binary_source` and `binary_identity` (independently accepted
+byte count and SHA-256). The exact executable, Controller certificate
+name/trust, and optional selected `issuer_certificate` / `issuer_key`
+are verified before publication. Omit issuer material to use manual or
+external issuance. An optional `agent_template` selects existing runtime
+configuration settings; the generated template binds the selected
+Controller epoch, canonical endpoint and public trust without copying
+an Agent's private key or join secret.
+
+The result contains `catalog`, `profiles`, `profile_id` (default) and its
+revision. For ordinary panel setup, pass the same protected plan directly
+with `panel init -onboarding-plan PATH` or `panel configure -onboarding-plan PATH`;
+the preparation and configuration selection happen together. When the
+plan omits `directory`, this selects the `onboarding` child of the panel
+state directory. A standalone preparation may also be selected through
+the existing catalog/profile flags above. No manual profile JSON is
+needed. The default native service uses the existing root-operated
+Agent contract, systemd-managed runtime/journal directories, a separate
+protected identity directory and the ordinary version store. It does
+not depend on a precreated local-operator group. Existing custom profiles
+retain their selected native account, path, grant and unit behavior.
+A custom template with nondefault local directories must select suitable
+existing prerequisites. No engine installation or remote effect occurs
+in this preparation. Saved SSH authentication remains optional; use the
+existing key provisioning/recovery contract only when selecting it.
+Exact retries preserve existing catalog entries and do not replace a
+changed profile or generate a replacement key. Setup does not assert
+that the selected remote host is reachable or installed.
+
+**Reusable custom installation profile (automatic identity path).** The
+authorized local installation administrator may instead place a protected
+`PROFILE_ID.json` in the configured profiles directory (owned by the
+panel identity, private directory). Use the same existing S2 artifact
+selection and native account/unit conventions as below:
 
 - `version`, absolute `binary_source`, independently accepted
   `binary_identity` (bytes and sha256).
@@ -1574,7 +1813,8 @@ python3 packaging/build-release.py --version <intended-tag> --channel preview --
 (cd /absolute/new/candidate-dir && sha256sum -c SHA256SUMS)
 ```
 
-This prepares a raw executable for S2, an exact Git source archive,
+This prepares a raw executable for S2, a release-bound Controller
+launcher on Linux, an exact Git source archive,
 binary build information, a CycloneDX module-level SBOM, the selected
 Go module source archives, and the license and notice files found at the
 linked package/module source roots (including Go and the embedded
@@ -1603,6 +1843,9 @@ bytes, paths and executable modes and compares it to the candidate tree
 before rebuilding; an internally consistent archive checksum alone does
 not prove complete or matching project source. The tree check does not
 require Git in the receiving environment or establish publisher trust.
+For candidates containing a Controller launcher, the verifier also
+regenerates it from the archived template and selected release identity
+and compares the exact bytes.
 The verifier uses a temporary empty module and build cache and only the
 packaged local file proxy, with committed `go.sum` checksums. It checks
 the rebuilt program/module identity, not binary equality (the Git archive
@@ -1620,8 +1863,8 @@ accepted. No remote metadata or upload status is fabricated. Publish only
 after independent review, applicable corresponding-source and dependency
 license review, and Owner release authorization.
 
-For release preparation, retain the exact executable, manifest and
-checksums, source archive, module-source archive, build/verification
+For release preparation, retain the exact executable, platform launcher,
+manifest and checksums, source archive, module-source archive, build/verification
 instructions, build information, SBOM and notices together. The
 [AGPL v3 license](../LICENSE) distinguishes Corresponding Source (§1),
 non-source distribution (§6) and remote interaction with modified
@@ -3294,12 +3537,20 @@ These operations require the selected installed adapter's compatible native acti
 | Surface | Native implemented scope | Not implied |
 | --- | --- | --- |
 | Controller / Agent | Typed STL GRE and IPIP (native/FOU/GUE), L2TPv3, WireGuard, IPsec ESP/NAT-T, WireGuard WSS/QUIC and MASQUE through their compatible native contracts; Backhaul TCP/TCPMUX/WS/WSS/WSMUX/WSSMUX/UDP with native mappings/options; FRP forwarding; logical IPv4 and engine-neutral route bindings; independent engine installation/selection/migration, native lifecycle, enrollment, exact receipts, local authority, adapter discovery, directed manual path/probe operations and retained evidence; durable reviewed pair creation/correction, unified logical connections and explicit Service binding; recipient-bound protected native handoff delivery and durable receipts, reviewed automatic WireGuard/IPsec/WSS/QUIC/MASQUE pairing and import, exact guarded terminal compensation | Universal mode/environment or traffic support, managed Spoof attachment without a native witness, installed automatic pairing across every provider, arbitrary engine/provider management or automatic Service rebinding |
-| Web | Overview, profile-based Add node, prepared-bundle onboarding, node registration/details/revoke, labels/groups, revisioned logical services and endpoints, per-node discovery and contact evidence, scoped native resource/operation workflows including FRP and GRE/FOU, independent instance lifecycle inspection/review, contextual FRP registration diagnosis, manual path qualification and schedules, retained monitoring and recovery/storage/settings, owner-local delegated Client lifecycle, human login/session isolation, Owner account administration, own API/MCP channel and linked credential administration, scoped node/resource/job, logical-service, connection, retained workflow-history, monitoring and contextual Doctor reads, versioned node metadata and logical-service catalog edits; unified Connections list/detail, plain-STL/direct/reused and WireGuard/IPsec/WSS/QUIC/MASQUE Quick Link + optional Backhaul/FRP reviewed creation with native role/transport options and per-end tuning, metadata grouping, typed rejected-member correction and exact dependency correction, scoped member inspection/lifecycle, Backhaul/FRP native configuration edit, targeted repair and STL tuning, durable Owner and scoped human continuation | Universal protected material/role transitions and advanced correction, installed generated-profile Web/SSH onboarding and installed Web pairing acceptance, implicit OS account/grant provisioning, live topology/health, automatic path optimization, complete alert/chart policy presentation, DNS/CDN or comprehensive provider-specific native editing/replacement workflows |
-| Interactive CLI / TUI | Local role selection, EN/FA menus, guided private initial configuration, Node identity, local/release first-install and retained-worker preparation/confirmation, native lifecycle and enrollment preparation, guided native resource and independent instance lifecycle operations, optional Controller trust generation, explicit APT preview/apply and reuse, guided path/probe definitions, local WireGuard selected-document workflow, delegated-client and local Owner human-account/linked-connection private preparation and confirmed admission, typed metadata/service document operations, logs/recovery; guided unified Connections, direct/reused/plain-STL and WireGuard/IPsec/WSS/QUIC/MASQUE Quick Link + optional Backhaul/FRP, review/status, typed rejected-member correction and ordinary native edits | Universal protected material transitions and advanced failure/dependency correction, unattended host provisioning, other native package-manager integration, all advanced workflows as forms, installed visual/operational acceptance, complete Web settings or complete delegated human operator parity |
-| Structured CLI / local API | Native owner reads, typed preview/queue/inspect, local native discovery and diagnosis, FRP correlation, protected operator-local native workflows and owner-authorized protected Agent handoff delivery, engine preparation/version selection and typed single-node remote update, local Agent operations, durable reviewed pair/correction and unified connection catalog with native detail, independent lifecycle, explicit Service binding, owner-local delegated client management and human-account/linked-connection reads, private preparation and exact submission over the local Unix API | Complete delegated human operator CLI parity, arbitrary remote local-owner access or universal native protected material automation |
+| Web | Overview, profile-based Add node, prepared-bundle onboarding, node registration/details/revoke, labels/groups, revisioned logical services and endpoints, per-node discovery and contact evidence, scoped native resource/operation workflows covering all plain STL modes, native Backhaul transports and role-specific options, FRP and typed route attachments, independent instance lifecycle inspection/review, contextual FRP registration diagnosis, manual path qualification and schedules, retained monitoring and recovery/storage/settings, owner-local delegated Client lifecycle, human login/session isolation, Owner account administration, own API/MCP channel and linked credential administration, scoped node/resource/job, logical-service, connection, retained workflow-history, monitoring and contextual Doctor reads, versioned node metadata and logical-service catalog edits; unified Connections list/detail, plain-STL/direct/reused and WireGuard/IPsec/WSS/QUIC/MASQUE Quick Link + optional Backhaul/FRP reviewed creation with native role/transport options and per-end tuning, metadata grouping, typed rejected-member correction and exact dependency correction, scoped member inspection/lifecycle, Backhaul/FRP native configuration edit, targeted repair and STL tuning, durable Owner and scoped human continuation | Universal protected material/role transitions and advanced correction, installed generated-profile Web/SSH onboarding and installed Web pairing acceptance, implicit OS account/grant provisioning, live topology/health, automatic path optimization, complete alert/chart policy presentation, DNS/CDN or comprehensive provider-specific native editing/replacement workflows |
+| Interactive CLI / TUI | Local role selection, EN/FA menus, guided private initial configuration, Node identity, local/release first-install and retained-worker preparation/confirmation, native lifecycle and enrollment preparation, guided native resource operations sharing the Web native mode catalogs and form compiler, independent instance lifecycle operations, optional Controller trust generation, explicit APT preview/apply and reuse, guided path/probe definitions, local WireGuard selected-document workflow, delegated-client and local Owner human-account/linked-connection private preparation and confirmed admission, typed metadata/service document operations, logs/recovery; guided unified Connections, direct/reused/plain-STL and WireGuard/IPsec/WSS/QUIC/MASQUE Quick Link + optional Backhaul/FRP, review/status, typed rejected-member correction and ordinary native edits | Universal protected material transitions and advanced failure/dependency correction, full public-bootstrap and independent Agent install/join, other native package-manager integration, all advanced workflows as forms, installed visual/operational acceptance, complete Web settings or complete delegated human operator parity |
+| Structured CLI / local API | Fresh Controller local host setup, dedicated native database provisioning, resumable local installation with actual process/panel readiness, native owner reads, typed preview/queue/inspect, local native discovery and diagnosis, FRP correlation, protected operator-local native workflows and owner-authorized protected Agent handoff delivery, engine preparation/version selection and typed single-node remote update, local Agent operations, durable reviewed pair/correction and unified connection catalog with native detail, independent lifecycle, explicit Service binding, owner-local delegated client management and human-account/linked-connection reads, private preparation and exact submission over the local Unix API | Complete delegated human operator CLI parity, arbitrary remote local-owner access or universal native protected material automation |
 | HTTPS API / MCP | Optional separate TLS listener, current client credentials and scoped grants, shared typed operations/catalog including scoped logical services and node metadata, scoped Connections list/detail/save and native lifecycle preview, reviewed pair/remaining-stage confirmation with durable current-grant continuation, revocation/expiry/rotation and explicit fresh remaining review, scoped Recovery metadata; user-linked credentials with current account grants and channel-specific authority | Human account/channel/credential administration by a machine credential, unrestricted protected material access, arbitrary shell/files, archive download or local-owner delegation |
 
 The typed Backhaul resource supports `tcp`, `tcpmux`, `ws`, `wss`, `wsmux`, `wssmux` and `udp`. Only TCP accepts the additional UDP forwarding flag; UDP transport claims a TCP control listener, UDP tunnel listener and UDP entries. TLS server material is referenced by protected local credential IDs and snapshotted with the owned instance; native client verification behavior is unchanged. The alternative `native` configuration supports multiple address/port mappings, inclusive ranges, explicit destinations, bare destination ports and same-port loopback forwarding. An empty native server mapping list is control-only. Shared interval claims and exact listener counts identify verified, missing, partial and conflicting ownership without implying payload delivery. Role/transport-specific options preserve omitted, explicit zero and false values; native behavior supplies defaults. Address-qualified ranges render as individual native mappings where upstream lacks an address-qualified range grammar. The upstream resolver's destination grammar and actual network reachability remain provider concerns. No new artificial range-count limit applies.
+
+The single-node Web form, Connections endpoint configuration and guided
+console share the native STL and Backhaul mode catalogs and endpoint
+compiler. Provider-specific applicability controls fields and options;
+FRP reuses its native compiler, and route attachments use the same typed
+representation in the console and Web. Catalog round-trip and browser
+regressions detect presentation drift. Protected STL handoff remains a
+separate pairing workflow rather than a substitute plain-link operation.
 
 Native Backhaul commands, including advanced TCP and instance lifecycle, use wire v4 and negotiated `backhaul_transports` (plus the applicable operation feature). Historical ordinary TCP and its v1/v3 operations retain their representations. Data-dependent Controller 5/6 and Agent journal 12/13 distinguish incompatible retained native records, including restored-writer handover. Use compatible readers for retained advanced state. Native v0.7.2 loopback qualification covers all seven transports, multiple mappings and bidirectional TCP/UDP payload where supported; it does not prove installed cross-host operation. Native diagnostics and storage are described below. Separate installed A/B direct and composed IPv4 evidence covers all seven transports; complete operator forms, additional applicable compositions and independent-host/field acceptance remain separate obligations.
 
@@ -3377,7 +3628,7 @@ gaps block R1. Deferred field, recovery and matrix coverage is not a release gat
 | STL GRE/FOU | Actual two-peer and five-peer native private Linux lifecycle, source-bound FIB and receive mappings; TCP/UDP in both directions, GRE standby and sibling continuity, exact stopped removal; exact candidate and STL v0.1.41 in the authorized Debian 13 guest; connected 60-second per-protocol bidirectional load with actual Controller/Agent/PostgreSQL management, telemetry and concurrent API reads; native Agent/Controller restart and alternate/partition continuity | Independent physical-host, field performance and larger/longer workload remain separate. Mapped unprivileged user namespaces cannot establish the required kernel authority for FOU mutation; module presence alone is not qualification |
 | STL GRE/GUE, IPIP/FOU/GUE, L2TPv3 | All seven plain profiles, including these modes, exercised in paired isolated native Linux namespaces: exact provider creation/readback, tuning, lifecycle, route witness, scoped removal and bidirectional ICMP; actual native bound database restore with synthetic management effects | End-to-end application TCP/UDP evidence for remaining compositions, installed operator journey and independent-host acceptance; ICMP is not application traffic |
 | STL WSS / QUIC / MASQUE / IPsec ESP and NAT-T | Actual A/B private installed native lifecycles with acknowledged Controller/Agent operations, receiver-hash-confirmed TCP/UDP and scoped retirements; separate selected native MASQUE recovery, WSS arming and protected handoff recovery fixtures | WSS positive post-reboot/extinction reconciliation and distinct QUIC/IPsec positive native reconciliation; installed protected cross-node transfer/native import and complete installed operator journey; no WAN, continuous-session or new reboot acceptance |
-| STL Spoof | Released v0.1.41 native local observe/status/retire contract audited; exact saved intent/incarnation/revision and native lease evidence | Released public exact live attachment witness remains missing; do not infer ownership/identity from interface name or invent unsupported native lifecycle operations |
+| STL Spoof | NODRIX local observe/status/retire contract audited against STL v0.1.41; exact saved intent/incarnation/revision and native lease evidence | STL [v0.1.42](https://github.com/ach1992/simple-tun-link/releases/tag/v0.1.42) introduced canonical Pause/Resume/Restart and verified private attachment/current-generation status, retained in [v0.1.43](https://github.com/ach1992/simple-tun-link/blob/v0.1.43/docs/CLI.md#L883). Upstream contract evidence is not NODRIX integration qualification; managed Spoof creation is deferred beyond R1. Preserve existing local capabilities. |
 | Backhaul / FRP | Actual installed owned-systemd lifecycle; Backhaul v0.7.2 all seven paired transports on direct IPv4 and existing IPIP paths (92 receiver-verified samples), selected stop/start with sibling continuity, native IPv6 control/entry and hostname backend loopback; FRP v0.71.1/v0.72.0 two-VM independent in-place migration and reverse (20 acknowledged operations, 24 matched TCP/UDP samples) | Complete operator forms/composed-service task, remaining applicable composition and field/mode qualification; explicit bracketed IPv6 backend resolver limitation belongs to Backhaul v0.7.2, not a NODRIX admission restriction |
 | Independent engine distribution | Exact verified released artifacts, compatible installed selection, native installation and independent version transitions/rollback for STL, Backhaul and FRP in scoped fixtures; native state and unrelated instances preserved | Complete installed operator workflow and selected distribution/mirror/field acceptance; no forced upgrade or fixed version ceiling |
 | Reviewed creation, unified Connections and Recovery | Actual PostgreSQL/mTLS/SQLite Controller and Agent workflow acceptance, durable selective correction, exact logical catalog and native detail, explicit Service binding, independent member lifecycle, actual Full/Compact ZIP restore and Controller process restart; installed FRP ordinary native edit, port-conflict correction, exact terminal automatic cleanup and independent TCP/UDP payload | Every protected pairing/provider combination and advanced operator correction/recovery; synthetic native-effect fixtures do not certify installed traffic |
@@ -4815,15 +5066,18 @@ Exact installed carrier lifecycle and retirement evidence is recorded in
 [R1 #69](https://github.com/AChWorks/nodrix/issues/69); do not extend that
 evidence to distinct protected crash/replacement or recovery workflows.
 The separate Spoof setup and management workflow is not represented as
-one of these managed carrier resources. STL v0.1.41 advertises endpoint
-TX Queue editing but not generic local activation or MTU editing for
-Spoof. The native public status correlates saved intent under its Link
-lease and verifies local readiness, but does not publish the live private
-interface index. Its passive traffic report does not expose that index
-either. A saved interface name or Linux name lookup alone is not the
-native generation witness needed for NODRIX-owned route effects. Do not
-substitute a guessed identity, create a second native lifecycle or infer
-application reachability from the helper status.
+one of these managed carrier resources in R1. The audited STL v0.1.41
+contract lacked the later verified attachment and canonical activation
+operations. STL [v0.1.42](https://github.com/ach1992/simple-tun-link/releases/tag/v0.1.42)
+introduced canonical Pause, Resume and Restart and verified private
+attachment/current-generation status; the published [v0.1.43 CLI contract](https://github.com/ach1992/simple-tun-link/blob/v0.1.43/docs/CLI.md#L883)
+retains that evidence. This is an upstream contract observation, not
+qualification of those operations in NODRIX. Preserve existing local
+observation, diagnostics and retirement. Managed Spoof creation and
+further engine coverage are explicitly deferred beyond R1 by
+[R1 #69](https://github.com/AChWorks/nodrix/issues/69). No forced upgrade,
+guessed ownership identity, duplicate lifecycle or inferred application
+reachability.
 
 For regression of shared STL management, the existing isolated
 `validation/stage-b/stl-native-plain.sh` defaults to one GRE/FOU manager

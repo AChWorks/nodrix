@@ -3,7 +3,6 @@ package main
 var panelFRPMessages = map[string][2]string{
 	"engine_frp":                  {"FRP forwarding", "انتقال FRP"},
 	"udp_port":                    {"UDP port", "پورت UDP"},
-	"fou_port_help":               {"Select the GRE/FOU UDP port; other link modes do not use it.", "پورت UDP حالت GRE/FOU را انتخاب کنید؛ سایر حالت‌های لینک از آن استفاده نمی‌کنند."},
 	"frp_server_role":             {"FRP server", "سرور FRP"},
 	"frp_client_role":             {"FRP client", "کلاینت FRP"},
 	"frp_control":                 {"Control bind (IP:Port)", "آدرس و پورت کنترل"},

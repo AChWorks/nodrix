@@ -1,0 +1,448 @@
+// Shared presentation regression. Uses actual embedded assets and synthetic
+// views only; never submits forms or calls the Controller.
+export async function validatePanelPresentationBrowser(page, base, selection = {}) {
+    const cases = await (await page.request.get(base + "/cases")).json();
+    const errors = [];
+    const failures = [];
+    let views = 0;
+    page.on("pageerror", error => errors.push(String(error)));
+    const chosen = selection.names ? cases.filter(name => selection.names.includes(name)) : cases.filter((_, i) => i % (selection.parts || 1) === (selection.part || 0));
+    const url = (name, lang) => base + "?case=" + encodeURIComponent(name) + "&lang=" + lang;
+    for (const name of chosen) for (const lang of ["en", "fa"]) {
+        await page.setViewportSize({width: 1440, height: 900});
+        const response = await page.goto(url(name, lang), {waitUntil: "load"});
+        if (!response.ok()) { failures.push({name, lang, status: response.status()}); continue; }
+        await page.evaluate(() => document.fonts.ready);
+        for (const theme of ["light", "dark"]) {
+            await page.evaluate(t => document.documentElement.dataset.theme = t, theme);
+            for (const width of [320, 390, 800, 1440]) {
+                await page.setViewportSize({width, height: 900});
+                const actual = await page.evaluate(() => {
+                    const visible = el => {
+                        const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+                        return r.width > 0 && r.height > 0 && s.visibility !== "hidden";
+                    };
+                    const unnamed = [...document.querySelectorAll("input:not([type=hidden]),select,textarea,button,a[href]")]
+                        .filter(visible).filter(el => !(
+                            el.getAttribute("aria-label")?.trim() ||
+                            el.getAttribute("aria-labelledby")?.split(/\s+/).some(id => document.getElementById(id)?.textContent.trim()) ||
+                            [...(el.labels || [])].some(l => l.textContent.trim()) ||
+                            (["BUTTON","A"].includes(el.tagName) && el.textContent.trim()) || el.title ||
+                            (["button","submit","reset"].includes(el.type) && el.value)
+                        )).map(el => el.tagName + ":" + (el.name || el.id || ""));
+                    // Measure actual chrome, not only the existence of a glyph.
+                    // The leading edge follows the field direction (technical
+                    // identifiers remain LTR in either locale).
+                    const geometry = [];
+                    for (const wrapper of document.querySelectorAll("main .select-control,main .suggestion-control")) {
+                        if (!visible(wrapper)) continue;
+                        const field = wrapper.querySelector("input,select"), glyph = wrapper.querySelector("svg.panel-icon");
+                        if (!field || !glyph || !visible(field) || !visible(glyph)) continue;
+                        const f = field.getBoundingClientRect(), g = glyph.getBoundingClientRect();
+                        const fs = getComputedStyle(field), gs = getComputedStyle(glyph);
+                        const select = field.tagName === "SELECT";
+                        const leading = !select;
+                        const left = leading === (fs.direction === "ltr");
+                        const reserved = parseFloat(left ? fs.paddingLeft : fs.paddingRight);
+                        const used = left ? g.right - f.left : f.right - g.left;
+                        const centered = Math.abs((g.top + g.bottom - f.top - f.bottom) / 2);
+                        if (reserved - used < 4 || centered > 2 || gs.pointerEvents !== "none" ||
+                            g.left < f.left || g.right > f.right ||
+                            fs.direction !== getComputedStyle(wrapper).direction)
+                            geometry.push({control:field.name, select, reserved, used, centered, dir:fs.direction});
+                    }
+                    // Compare meaningful vertical relationships rather than
+                    // imposing one universal gap on dense data or inline rows.
+                    const contentFlow = [];
+                    for (const parent of document.querySelectorAll("main .card:not(.metric,.summary-card),main .record:not([data-repeat-row],.section-head),main details[open]")) {
+                        if (!visible(parent)) continue;
+                        const children = [...parent.children].filter(visible);
+                        for (let i = 1; i < children.length; i++) {
+                            const a = children[i-1], b = children[i];
+                            const ar = a.getBoundingClientRect(), br = b.getBoundingClientRect();
+                            if (!a.matches("h1,h2,h3,p,.section-head,form,.table-wrap,.workspace-grid,dl") ||
+                                !b.matches("p,.sub,h3,.button,.context-actions,form,.table-wrap,.workspace-grid,details,dl") ||
+                                b.matches(".empty,.record") || a.matches(".empty,.record") ||
+                                br.top < ar.top + 1 || Math.min(ar.right,br.right) <= Math.max(ar.left,br.left))
+                                continue;
+                            const gap = br.top-ar.bottom;
+                            const isRelated = a.matches("h1,h2,h3,p,.section-head") && b.matches("p:not(.alert),small.sub");
+                            const minimum = isRelated ? 4 : 8;
+                            if (gap < minimum-1) contentFlow.push({before:a.tagName+"."+a.className, after:b.tagName+"."+b.className, gap, minimum});
+                        }
+                    }
+                    const fieldHelp = [];
+                    for (const help of document.querySelectorAll("main .field-help")) {
+                        if (!visible(help)) continue;
+                        const group=help.closest(".field,.field-group");
+                        const previous=[...group.children].filter(e=>e!==help&&visible(e)).at(-1);
+                        const controls=[...group.querySelectorAll("input:not([type=hidden]),select,textarea")].filter(visible);
+                        const gap=previous ? help.getBoundingClientRect().top-previous.getBoundingClientRect().bottom : -1;
+                        if (!help.id || !controls.some(c=>(c.getAttribute("aria-describedby")||"").split(/\s+/).includes(help.id)) || gap<0 || gap>8)
+                            fieldHelp.push({id:help.id,gap,controls:controls.length});
+                    }
+                    const backLinks=[...document.querySelectorAll("main .back-link")].filter(visible).filter(a=>{
+                        const icon=a.querySelector("svg.panel-icon");
+                        return !icon || getComputedStyle(a).textDecorationLine.includes("underline") ||
+                            (document.documentElement.dir==="rtl" ? getComputedStyle(icon).transform!=="none" : getComputedStyle(icon).transform==="none");
+                    }).map(a=>a.getAttribute("href"));
+                    return {scroll: document.documentElement.scrollWidth,
+                        dir: document.documentElement.dir, lang: document.documentElement.lang,
+                        theme: document.documentElement.dataset.theme, title: document.title,
+                        font: document.fonts.check("14px Vazirmatn"),
+                        headings: [...document.querySelectorAll("main h1")].filter(visible).length,
+                        unnamed, geometry, contentFlow, fieldHelp, backLinks};
+                });
+                views++;
+                if (actual.scroll > width + 1 || actual.dir !== (lang === "fa" ? "rtl" : "ltr") ||
+                    actual.lang !== lang || actual.theme !== theme || actual.headings !== 1 ||
+                    actual.unnamed.length || actual.geometry.length || actual.contentFlow.length || actual.fieldHelp.length || actual.backLinks.length ||
+                    (lang === "fa" && !actual.font))
+                    failures.push({name,lang,theme,width,actual});
+            }
+        }
+        for (const nav of [page.locator("aside nav a").first(), page.locator("main nav.tabs a").first()]) {
+            if (await nav.isVisible()) {
+                await nav.hover();
+                if (await nav.evaluate(el => getComputedStyle(el).textDecorationLine.includes("underline")))
+                    failures.push({name,lang,issue:"navigation hover underline"});
+            }
+        }
+    }
+    // Exercise the shared navigation and disclosure controls in both languages.
+    if (!selection.part && !selection.names) for (const lang of ["en","fa"]) {
+        await page.setViewportSize({width:1024,height:720});
+        await page.goto(url("overview",lang));
+        const summaryHeaders = await page.locator(".overview-grid .summary-card>.section-head").evaluateAll(xs => xs.map(x => ({
+            title:Math.round(x.querySelector("h2").getBoundingClientRect().top),
+            link:Math.round(x.querySelector("a").getBoundingClientRect().top)
+        })));
+        if (summaryHeaders.length !== 3 || new Set(summaryHeaders.map(x=>x.title)).size !== 1 ||
+            new Set(summaryHeaders.map(x=>x.link)).size !== 1)
+            failures.push({lang,issue:"overview heading/action alignment",summaryHeaders});
+        if (await page.locator("#navigation nav a svg.panel-icon").count() !== 8)
+            failures.push({lang,issue:"owner navigation icon consistency"});
+        // Check wide data composition and task-focused form bounds.
+        await page.setViewportSize({width:2400,height:1000});
+        await page.goto(url("overview",lang));
+        const wide = await page.locator("main").evaluate(el => ({
+            width:el.getBoundingClientRect().width,
+            sidebar:document.querySelector("aside").getBoundingClientRect().width
+        }));
+        if (wide.width < 2400-wide.sidebar-2)
+            failures.push({lang,issue:"wide data workspace is artificially constrained",wide});
+        const language = await page.locator(".language-switch").evaluate(el => ({
+            controls:el.querySelectorAll("[lang]").length,
+            selected:el.querySelectorAll("[aria-current=true],[aria-pressed=true]").length,
+            label:el.getAttribute("aria-label")
+        }));
+        if (language.controls!==2 || language.selected!==1 || !language.label)
+            failures.push({lang,issue:"language switch semantics",language});
+        // The reported Settings defect was the same semantic CTA
+        // receiving different spacing depending on its HTML wrapper.
+        for (const width of [390,1440,2400]) {
+            await page.setViewportSize({width,height:900});
+            await page.goto(url("settings",lang));
+            const settings = await page.locator("main > .card").evaluateAll(cards => cards.slice(0,2).map(card => {
+                const title=card.querySelector("h2").getBoundingClientRect(), description=card.querySelector("p").getBoundingClientRect();
+                const action=card.querySelector(".button").getBoundingClientRect();
+                return {titleGap:description.top-title.bottom,actionGap:action.top-description.bottom};
+            }));
+            if (settings.length!==2 || settings.some(c=>c.titleGap<4 || c.actionGap<12 || c.actionGap<=c.titleGap) ||
+                Math.abs(settings[0].titleGap-settings[1].titleGap)>1 ||
+                Math.abs(settings[0].actionGap-settings[1].actionGap)>1)
+                failures.push({lang,width,issue:"settings semantic card spacing",settings});
+        }
+        await page.setViewportSize({width:2400,height:1000});
+        await page.goto(url("node_add",lang));
+        const cards=await page.locator(".option-card").evaluateAll(es=>es.map(el=>{
+            const p=el.querySelector("p").getBoundingClientRect(), a=el.querySelector(".button").getBoundingClientRect(), c=el.getBoundingClientRect();
+            return {gap:a.top-p.bottom, bottom:c.bottom-a.bottom, top:a.top, width:c.width};
+        }));
+        if(cards.length!==2||cards.some(c=>c.gap<8||c.bottom<16||c.width>1200)||Math.abs(cards[0].top-cards[1].top)>1)
+            failures.push({lang,issue:"onboarding options hierarchy/action alignment",cards});
+        await page.goto(url("storage",lang));
+        if(!await page.locator("main").getByText("9.17 MB",{exact:true}).first().isVisible() || !await page.locator("main").getByText("9172659 B",{exact:true}).first().isVisible())
+            failures.push({lang,issue:"adaptive storage size or exact byte evidence missing"});
+        await page.setViewportSize({width:390,height:844});
+        await page.goto(url("connection_new",lang));
+        const field = page.locator("label:has(input:not([type=hidden]):not([type=checkbox]))").first();
+        if (await field.count()) {
+            const weights = await field.evaluate(el => [Number(getComputedStyle(el).fontWeight),Number(getComputedStyle(el.querySelector("input")).fontWeight)]);
+            if (weights[1] >= weights[0]) failures.push({lang,issue:"label/value hierarchy",weights});
+        }
+        // Check the native select's visual wrapper, end inset and keyboard
+        // semantics without replacing or intercepting the native control.
+        const suggestions = await page.locator("input[list='connection-node-list']").evaluateAll(es=>es.map(el=>({
+            editable:!el.readOnly&&!el.disabled,
+            list:!!el.list,
+            icon:!!el.parentElement.querySelector("svg.panel-icon"),
+            pointer:getComputedStyle(el.parentElement.querySelector("svg.panel-icon")).pointerEvents,
+            described:!!document.getElementById(el.getAttribute("aria-describedby"))
+        })));
+        if(suggestions.length!==2||suggestions.some(x=>!x.editable||!x.list||!x.icon||x.pointer!=="none"||!x.described))
+            failures.push({lang,issue:"editable node suggestion semantics",suggestions});
+        const select = page.locator("select[name=connectivity]");
+        const selectStyle = await select.evaluate(el => {
+            const w = el.parentElement, c = getComputedStyle(w.querySelector("svg.panel-icon")), s = getComputedStyle(el);
+            return {wrapper:w.classList.contains("select-control"), inset:parseFloat(c.insetInlineEnd),
+                pointer:c.pointerEvents, padding:parseFloat(s.paddingInlineEnd), appearance:s.appearance};
+        });
+        if (!selectStyle.wrapper || selectStyle.inset < 12 || selectStyle.padding < 32 ||
+            selectStyle.pointer !== "none" || selectStyle.appearance !== "none")
+            failures.push({lang,issue:"native select affordance geometry",selectStyle});
+        await select.focus();
+        if (!await select.evaluate(el => document.activeElement === el && getComputedStyle(el).outlineStyle !== "none"))
+            failures.push({lang,issue:"native select keyboard focus"});
+        await page.goto(url("settings_access",lang));
+        for (const width of [390,1024]) {
+            await page.setViewportSize({width,height:720});
+            for (const theme of ["light","dark"]) {
+                await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
+                const grant = page.locator("[data-repeat-row]").first();
+                const geometry = await grant.evaluate(row => {
+                    const fields=[...row.querySelectorAll("input:not([type=hidden])")].filter(x=>x.getClientRects().length);
+                    const remove=row.querySelector("[data-repeat-remove]"), list=row.closest("[data-repeat-list]");
+                    const add=list.parentElement.querySelector("[data-repeat-add]");
+                    const rr=remove.getBoundingClientRect(), rb=row.getBoundingClientRect(), ab=add.getBoundingClientRect();
+                    return {gap:rr.top-Math.max(...fields.map(x=>x.getBoundingClientRect().bottom)),
+                        addGap:ab.top-list.getBoundingClientRect().bottom, border:getComputedStyle(row).borderTopWidth,
+                        removeHeight:rr.height, icon:!!remove.querySelector("svg"), rowWidth:rb.width};
+                });
+                if (geometry.gap < 12 || geometry.addGap < 8 || parseFloat(geometry.border) < 1 ||
+                    geometry.removeHeight < 36 || !geometry.icon)
+                    failures.push({lang,width,theme,issue:"editable grant row spacing",geometry});
+            }
+        }
+        const rowCount=await page.locator("[data-repeat-row]").count();
+        await page.locator("[data-repeat-add]").click();
+        if (await page.locator("[data-repeat-row]").count() !== rowCount+1 ||
+            !await page.locator("[data-repeat-row]").last().locator("input").first().evaluate(el=>document.activeElement===el))
+            failures.push({lang,issue:"adding grant row loses focus or row"});
+        await page.locator("[data-repeat-remove]").last().click();
+        if (await page.locator("[data-repeat-row]").count() !== rowCount)
+            failures.push({lang,issue:"removing grant row does not restore count"});
+        await page.setViewportSize({width:390,height:844});
+        await page.goto(url("connection_new",lang));
+        // Actual form controls, not snapshots: preserve draft data across
+        // changes and never expose stale connection configuration.
+        const selectionForm = page.locator("[data-connection-selection]");
+        const networkPath = selectionForm.locator("select[name=connectivity]");
+        const stlMode = selectionForm.locator("select[name=mode]");
+        const configured = page.locator("[data-connection-configuration]");
+        const selectionNotice = page.locator("[data-selection-changed]");
+        const initialPath = await networkPath.inputValue();
+        const initialMode = await stlMode.inputValue();
+        await networkPath.selectOption("direct");
+        if (await stlMode.isVisible() || await configured.isVisible() || !await selectionNotice.isVisible())
+            failures.push({lang,issue:"direct path still shows link mode or stale draft"});
+        await networkPath.selectOption("existing");
+        if (await stlMode.isVisible()) failures.push({lang,issue:"reuse path shows new-link mode"});
+        await networkPath.selectOption(initialPath);
+        if (!await stlMode.isVisible() || await stlMode.inputValue() !== initialMode ||
+            !await configured.isVisible() || await selectionNotice.isVisible())
+            failures.push({lang,issue:"restoring path does not recover original draft"});
+        await page.goto(url("path_new",lang));
+        const directions = page.locator("select[name=mode]");
+        const forward = page.locator('fieldset[data-display-when="mode:both,forward"]');
+        const reverse = page.locator('fieldset[data-display-when="mode:both,reverse"]');
+        await directions.selectOption("both");
+        await reverse.locator("input[name=r_duration]").fill("9");
+        await directions.selectOption("forward");
+        if (!await forward.isVisible() || await reverse.isVisible()) failures.push({lang,issue:"forward path form visibility"});
+        await directions.selectOption("reverse");
+        if (await forward.isVisible() || !await reverse.isVisible() || await reverse.locator("input[name=r_duration]").inputValue() !== "9")
+            failures.push({lang,issue:"reverse path form or retained input"});
+        await directions.selectOption("both");
+        if (!await forward.isVisible() || !await reverse.isVisible()) failures.push({lang,issue:"both direction form visibility"});
+        await page.setViewportSize({width:1024,height:720});
+        await page.locator("main button.primary").last().scrollIntoViewIfNeeded();
+        const sidebar = await page.locator("#navigation").evaluate(el => ({top:el.getBoundingClientRect().top, position:getComputedStyle(el).position}));
+        if (sidebar.top < 0 || sidebar.position !== "sticky") failures.push({lang,issue:"desktop navigation lost while scrolling",sidebar});
+        await page.goto(url("probe_definition_form",lang));
+        const protocol = page.locator("select[name=probe_kind]");
+        if (await protocol.count()) {
+            await protocol.selectOption("https");
+            const host = page.locator("input[name=probe_host]"), path = page.locator("input[name=probe_http_path]"), port = page.locator("input[name=probe_port]"), dns = page.locator("input[name=probe_dns_query]");
+            await path.fill("/status");
+            await protocol.selectOption("icmp");
+            if (await host.isVisible() || await path.isVisible() || await port.isVisible() || !await path.isDisabled() || !await port.isDisabled())
+                failures.push({lang,issue:"ICMP shows or submits inapplicable fields"});
+            await protocol.selectOption("dns");
+            if (!await host.isVisible() || !await dns.isVisible() || !await port.isVisible() || await path.isVisible())
+                failures.push({lang,issue:"DNS field visibility"});
+            await protocol.selectOption("https");
+            if (!await path.isVisible() || await path.isDisabled() || await path.inputValue() !== "/status" || await dns.isVisible())
+                failures.push({lang,issue:"HTTP draft input not restored"});
+        } else failures.push({lang,issue:"probe fixture missing protocol selection"});
+        await page.setViewportSize({width:390,height:844});
+        await page.goto(url("backup",lang));
+        const theme = page.locator("#theme");
+        const before = await page.locator("html").getAttribute("data-theme");
+        await theme.click();
+        const after = await page.locator("html").getAttribute("data-theme");
+        await page.reload();
+        if (!after || before === after || await page.locator("html").getAttribute("data-theme") !== after)
+            failures.push({lang,issue:"theme selection not retained"});
+        const nav = page.locator("#nav-toggle");
+        await nav.focus();
+        await nav.press("Enter");
+        if (await nav.getAttribute("aria-expanded") !== "true" || !await page.locator("#navigation a").first().isVisible())
+            failures.push({lang,issue:"keyboard navigation opening"});
+        await nav.press("Enter");
+        if (await nav.getAttribute("aria-expanded") !== "false")
+            failures.push({lang,issue:"keyboard navigation closing"});
+        const heading = await page.locator("main h2").first().innerText();
+        const details = page.locator("main details.technical-details").first();
+        if (/^[a-f0-9]{32,}$/i.test(heading.trim()) || await details.getAttribute("open") !== null)
+            failures.push({lang,issue:"technical identifier in primary heading"});
+        await details.locator("summary").click();
+        if (!await details.locator("dd").first().isVisible() || !await details.textContent().then(s => s.includes("a".repeat(32))))
+            failures.push({lang,issue:"retained backup identifier unavailable"});
+        await page.goto(url("plan",lang));
+        const apply = page.locator("form[action$='/apply']");
+        if (await apply.count() !== 1 || await apply.locator("input[name=confirm][required]").count() !== 1)
+            failures.push({lang,issue:"restore confirmation lost"});
+        // Technical evidence rows must remain present and disclosed on demand,
+        // rather than pushing the action beneath all expanded tables.
+        const tables = page.locator("main details:has(table)");
+        if (!await tables.count() || await tables.first().getAttribute("open") !== null)
+            failures.push({lang,issue:"restore evidence missing or expanded by default"});
+        else {
+            await tables.first().locator("summary").first().click();
+            if (!await tables.first().locator("table").isVisible())
+                failures.push({lang,issue:"restore evidence cannot be disclosed"});
+        }
+    }
+    if (!selection.part && !selection.names) await validateNativeEngineFormsBrowser(page, base);
+    if (failures.length || errors.length)
+        throw Error(JSON.stringify({views, cases:chosen.length, failures:failures.slice(0,30), failureCount:failures.length, errors}));
+    return {views,cases:chosen.length,errors:0,failures:0};
+}
+
+// Exercise the actual shared native controls against the native protocol's
+// own profile catalog. No network operation or form submission is made.
+export async function validateNativeEngineFormsBrowser(page, base) {
+    const profiles = await (await page.request.get(base + "/native-form-profiles")).json();
+    const failures = [];
+    let checks = 0;
+    const verify = (ok, label) => { checks++; if (!ok) failures.push(label); };
+    const same = (a,b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+    const form = () => page.locator('form[action="/operations/preview"]');
+    const data = () => form().evaluate(el => [...new FormData(el).entries()]);
+    const keys = async () => (await data()).map(([k]) => k);
+    const goto = async (engine,lang) => {
+        await page.goto(base + "?case=operation_" + engine + "&lang=" + lang);
+        await page.evaluate(() => window.__nativeFormDocument = true);
+    };
+    const sameDocument = () => page.evaluate(() => window.__nativeFormDocument === true);
+    for (const lang of ["en","fa"]) {
+        await page.setViewportSize({width:390,height:844});
+        await goto("stl",lang);
+        const backend = form().locator('select[name=backend]');
+        verify(same(await backend.locator("option").evaluateAll(es => es.map(e=>e.value)), profiles.plain.map(p=>p.mode)),lang+"/stl catalog");
+        await form().locator("details summary").click();
+        await backend.selectOption("gre");
+        await form().locator('[name=key]').fill("0");
+        await form().locator('[name=gre_ttl]').fill("64");
+        for (const p of profiles.plain) {
+            await backend.selectOption(p.mode);
+            const submitted = await keys();
+            const udp = form().locator('[name=udp_port]');
+            verify(submitted.includes("key") === p.gre && submitted.includes("gre_ttl") === p.gre,lang+"/"+p.mode+"/GRE controls");
+            verify(submitted.includes("udp_port") === p.udp && await udp.isVisible() === p.udp,lang+"/"+p.mode+"/UDP controls");
+            verify(await udp.evaluate(e=>e.required) === (p.udp && p.gre),lang+"/"+p.mode+"/UDP requirement");
+            verify(await sameDocument(),lang+"/"+p.mode+"/same document");
+        }
+        await backend.selectOption("gre");
+        verify(await form().locator('[name=key]').inputValue()==="0" && await form().locator('[name=gre_ttl]').inputValue()==="64",lang+"/STL retained draft");
+        // Mode-dependent fields retain their draft, but only selected
+        // policy values participate in the review submission.
+        async function policySwitch(owner, modeName, valueName, active, alternatives, value) {
+            const select=owner.locator('[name='+modeName+']'), input=owner.locator('[name='+valueName+']');
+            const submitted=()=>owner.evaluate((el,name)=>new FormData(el).has(name),valueName);
+            await select.selectOption(active);
+            await input.fill(value);
+            verify(await input.isVisible() && await submitted(),lang+"/"+modeName+"/active");
+            for (const alternative of alternatives) {
+                await select.selectOption(alternative);
+                verify(!await input.isVisible() && !await submitted(),lang+"/"+modeName+"/"+alternative+"/omitted");
+            }
+            await select.selectOption(active);
+            verify(await input.inputValue()===value && await submitted(),lang+"/"+modeName+"/retained");
+        }
+        await policySwitch(form(),"mtu_mode","mtu_bytes","manual",["auto","unmanaged",""],"1400");
+        await policySwitch(form(),"tx_queue_mode","tx_queue_packets","managed",["unmanaged",""],"0");
+        await page.goto(base+"?case=connection_new&lang="+lang);
+        const pair=page.locator('form[action="/connectivity/connections/preview"]');
+        await pair.locator('[name="mtu_mode_a"]').locator("xpath=ancestor::details[1]/summary").click();
+        await policySwitch(pair,"mtu_mode","mtu_bytes","manual",["auto","unmanaged",""],"1350");
+        for (const side of ["a","b"]) {
+            await policySwitch(pair,"mtu_mode_"+side,"mtu_bytes_"+side,"manual",["auto","unmanaged",""],"1400");
+            await policySwitch(pair,"tx_queue_mode_"+side,"tx_queue_packets_"+side,"managed",["unmanaged",""],"0");
+        }
+        await page.goto(base+"?case=operation_tuning&lang="+lang);
+        const tune=page.locator('form[action$="/tuning-preview"]');
+        await tune.locator("xpath=ancestor::details[1]/summary").click();
+        await policySwitch(tune,"mtu_mode","mtu_bytes","manual",["auto","unmanaged"],"1400");
+        await tune.locator('[name=setting]').selectOption("tx_queue");
+        await policySwitch(tune,"queue_mode","queue_packets","managed",["unmanaged"],"0");
+        verify(!await tune.locator('[name=mtu_mode]').isVisible() && !await tune.evaluate(el=>new FormData(el).has("mtu_mode")),lang+"/tuning MTU omitted");
+        await tune.locator('[name=setting]').selectOption("mtu");
+        verify(!await tune.locator('[name=queue_mode]').isVisible() && !await tune.evaluate(el=>new FormData(el).has("queue_mode")),lang+"/tuning queue omitted");
+        verify(await tune.locator('[name=mtu_bytes]').inputValue()==="1400",lang+"/tuning retained MTU");
+        await goto("backhaul",lang);
+        const transport=form().locator('select[name=transport]'), role=form().locator('select[name=role]');
+        verify(same(await transport.locator("option").evaluateAll(es=>es.map(e=>e.value)),profiles.backhaul.map(p=>p.mode)),lang+"/Backhaul catalog");
+        await form().locator("details summary").click();
+        await role.selectOption("server");
+        await transport.selectOption("tcp");
+        await form().locator("[data-repeat-add]").click();
+        await form().locator("[data-repeat-row] [name=entry]").fill("19942");
+        await form().locator("[data-repeat-row] [name=end_port]").fill("19945");
+        await form().locator("[data-repeat-row] [name=backend]").fill("8080");
+        await form().locator('[name=bh_server_nodelay]').selectOption("false");
+        for (const p of profiles.backhaul) {
+            await transport.selectOption(p.mode);
+            for (const r of ["server","client"]) {
+                await role.selectOption(r);
+                const submitted=await keys();
+                const activeOptions=submitted.filter(k=>k.startsWith("bh_"));
+                verify(same(activeOptions,p.roles[r]),lang+"/"+p.mode+"/"+r+"/native options");
+                verify(submitted.includes("entry")===(r==="server"),lang+"/"+p.mode+"/"+r+"/mapping");
+                verify(submitted.includes("accept_udp")===(r==="server"&&p.acceptUDP&&await form().locator('[name=accept_udp]').isChecked()),lang+"/"+p.mode+"/"+r+"/UDP submission");
+                verify(await form().locator('[name=accept_udp]').isVisible()===(r==="server"&&p.acceptUDP),lang+"/"+p.mode+"/"+r+"/UDP visibility");
+                for (const k of ["certificate","private_key"]) {
+                    const field=form().locator('[name='+k+']');
+                    verify(submitted.includes(k)===(r==="server"&&p.tls) && await field.evaluate(e=>e.required)===(r==="server"&&p.tls),lang+"/"+p.mode+"/"+r+"/"+k);
+                }
+                verify(await sameDocument(),lang+"/"+p.mode+"/"+r+"/same document");
+            }
+        }
+        await role.selectOption("server");
+        await transport.selectOption("tcp");
+        verify(await form().locator("[data-repeat-row] [name=entry]").inputValue()==="19942" && await form().locator('[name=bh_server_nodelay]').inputValue()==="false",lang+"/Backhaul retained draft");
+        await form().locator("[data-repeat-remove]").click();
+        verify(!(await keys()).includes("entry"),lang+"/Backhaul remove mapping");
+        await goto("frp",lang);
+        const frpRole=form().locator('[name=role]');
+        await frpRole.selectOption("server");
+        await form().locator('[name=frp_control]').fill("192.0.2.11:7000");
+        await frpRole.selectOption("client");
+        verify(!(await keys()).includes("frp_control") && (await keys()).includes("frp_server"),lang+"/FRP role fields");
+        await frpRole.selectOption("server");
+        verify(await form().locator('[name=frp_control]').inputValue()==="192.0.2.11:7000",lang+"/FRP retained draft");
+        await goto("route",lang);
+        const attachment=form().locator('[name=attachment_kind]');
+        await attachment.selectOption("typed");
+        await form().locator('[name=attachment_engine]').fill("stl");
+        await form().locator('[name=attachment_instance]').fill("lnk_11111111111111111111111111111111");
+        verify(!(await keys()).includes("link_id") && (await keys()).includes("attachment_instance"),lang+"/typed route fields");
+        await attachment.selectOption("stl-link");
+        verify((await keys()).includes("link_id") && !(await keys()).includes("attachment_instance"),lang+"/plain route fields");
+        await attachment.selectOption("typed");
+        verify(await form().locator('[name=attachment_engine]').inputValue()==="stl",lang+"/route retained draft");
+    }
+    if (failures.length) throw Error(JSON.stringify({checks,failures}));
+    return {checks,failures:0};
+}

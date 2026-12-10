@@ -534,6 +534,9 @@ func (c *operatorConsole) menu(installOnly bool) error {
 					c.lang = lang
 				} else {
 					c.line("Unknown language.", "زبان نامعتبر است.")
+					if c.full {
+						_, err = c.ask("Enter to continue", "برای ادامه Enter بزنید", "")
+					}
 				}
 			}
 		default:

@@ -22,8 +22,10 @@ import (
 	"github.com/AChWorks/nodrix/internal/certificates"
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/privatefs"
 	"github.com/alexedwards/argon2id"
 	"golang.org/x/crypto/acme/autocert"
+	"golang.org/x/sys/unix"
 )
 
 // Panel configuration is local installation material, independent of Agent
@@ -194,17 +196,37 @@ func writeNewPanelConfig(path string, p panelConfig) error {
 	if !filepath.IsAbs(path) {
 		return panelError("config", "Select an absolute panel configuration path.")
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0600)
+	parent, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return diagnostic.Wrap("panel.config.parent", err)
+	}
+	defer parent.Close()
+	directory, err := parent.Open(".")
+	if err != nil {
+		return diagnostic.Wrap("panel.config.parent", err)
+	}
+	defer directory.Close()
+	tmp := ".nodrix-panel-" + diagnostic.NewRequestID() + ".partial"
+	// Publish a complete, synced private file without replacing any
+	// existing owner configuration, even across an interrupted setup.
+	f, err := parent.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
 		return diagnostic.Wrap("panel.config.create", err)
 	}
-	defer f.Close()
+	defer parent.Remove(tmp)
 	enc := json.NewEncoder(f)
 	enc.SetIndent("", "  ")
-	if err := enc.Encode(p); err != nil {
-		return diagnostic.Wrap("panel.config.write", err)
+	if err = enc.Encode(p); err != nil {
+		return diagnostic.Wrap("panel.config.write", errors.Join(err, f.Close()))
 	}
-	return diagnostic.Wrap("panel.config.sync", f.Sync())
+	if err = errors.Join(f.Sync(), f.Close()); err != nil {
+		return diagnostic.Wrap("panel.config.sync", err)
+	}
+	fd := int(directory.Fd())
+	if err = unix.Renameat2(fd, tmp, fd, filepath.Base(path), unix.RENAME_NOREPLACE); err != nil {
+		return diagnostic.Wrap("panel.config.publish", err)
+	}
+	return diagnostic.Wrap("panel.config.sync_parent", privatefs.SyncDirectory(parent, "."))
 }
 
 func panelTLS(p panelConfig) (*tls.Config, error) {
@@ -287,6 +309,7 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 	owner := f.String("owner", "owner", "local owner login")
 	passwordFile := f.String("password-file", "", "optional protected local password file; otherwise generate a random password")
 	session := f.String("session-lifetime", "", "configurable lifetime, default 24h")
+	initialIP := f.String("initial-ip", "", "prepare initial direct HTTPS for this server IP (init only)")
 	cert := f.String("cert", "", "existing TLS certificate")
 	key := f.String("key", "", "existing TLS private key")
 	acme := f.String("acme-domain", "", "automatic certificate domain (TLS-ALPN-01, public 443)")
@@ -299,6 +322,10 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 	psql := f.String("psql", "", "locally trusted native psql executable")
 	dbService := f.String("db-service", "", "locally trusted native PostgreSQL service")
 	dbServiceFile := f.String("db-service-file", "", "locally trusted native PostgreSQL service file")
+	onboardingPlan := f.String("onboarding-plan", "", "prepare and select ordinary SSH onboarding from a protected local plan")
+	sshCatalog := f.String("ssh-onboarding-catalog", "", "private local SSH onboarding bundle catalog")
+	sshProfiles := f.String("ssh-onboarding-profiles", "", "private local reusable Agent installation profiles")
+	sshKey := f.String("ssh-credential-key", "", "optional protected local saved SSH credential key file")
 
 	if err := f.Parse(args[1:]); err != nil {
 		return err
@@ -308,6 +335,12 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 	}
 	selected := map[string]bool{}
 	f.Visit(func(v *flag.Flag) { selected[v.Name] = true })
+	if selected["onboarding-plan"] && ((args[0] != "init" && args[0] != "configure") || *onboardingPlan == "" || selected["ssh-onboarding-catalog"] || selected["ssh-onboarding-profiles"]) {
+		return panelError("onboarding", "Select one local onboarding plan during init/configure, or the independently prepared catalog and profile paths.")
+	}
+	if selected["initial-ip"] && args[0] != "init" {
+		return panelError("initial_ip", "Initial IP TLS is a first-install selection; configure an existing panel with the ordinary certificate options.")
+	}
 	ingressNetworks := func() []string {
 		var out []string
 		for _, x := range strings.Split(*ingress, ",") {
@@ -339,8 +372,14 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 		if err != nil {
 			return diagnostic.Wrap("panel.password_hash", err)
 		}
-		p := panelConfig{Listen: *listen, PublicURL: *public, State: *state, Catalog: *catalog, Owner: *owner, PasswordHash: hash, SessionLifetime: *session, Cert: *cert, Key: *key, ACMEDomain: *acme, ACMEEmail: *email, AcceptACMETerms: *terms, TrustedIngress: ingressNetworks(), LoginWorkers: *loginWorkers, NativeRestore: controller.NativeDumpProfile{Executable: *pgRestore, Service: *dbService, ServiceFile: *dbServiceFile}, Psql: *psql}
-		if err := p.validate(); err != nil {
+		p := panelConfig{Listen: *listen, PublicURL: *public, State: *state, Catalog: *catalog, Owner: *owner, PasswordHash: hash, SessionLifetime: *session, Cert: *cert, Key: *key, ACMEDomain: *acme, ACMEEmail: *email, AcceptACMETerms: *terms, TrustedIngress: ingressNetworks(), LoginWorkers: *loginWorkers, NativeRestore: controller.NativeDumpProfile{Executable: *pgRestore, Service: *dbService, ServiceFile: *dbServiceFile}, Psql: *psql, SSHOnboardingCatalog: *sshCatalog, SSHOnboardingProfiles: *sshProfiles, SSHCredentialKey: *sshKey}
+		var initialAddress string
+		if selected["initial-ip"] {
+			initialAddress, err = initialPanelEndpoint(&p, *initialIP, selected["listen"])
+			if err != nil {
+				return err
+			}
+		} else if err := p.validate(); err != nil {
 			return err
 		}
 		if _, err := os.Lstat(*path); err == nil {
@@ -354,15 +393,34 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 		if err := panelCatalogDir(p.Catalog, true); err != nil {
 			return err
 		}
+		var initialMaterial certificates.Metadata
+		if initialAddress != "" {
+			initialMaterial, err = prepareInitialPanelTLS(ctx, p.State, initialAddress)
+			if err != nil {
+				return err
+			}
+			p.Cert, p.Key = initialMaterial.CertificatePath, initialMaterial.KeyPath
+		}
 		l, err := panelListener(p)
 		if err != nil {
 			return err
 		}
 		l.Close()
+		if *onboardingPlan != "" {
+			if err = preparePanelOnboarding(ctx, &p, *onboardingPlan); err != nil {
+				return err
+			}
+		}
 		if err := writeNewPanelConfig(*path, p); err != nil {
 			return err
 		}
 		fmt.Fprintln(out, "Panel configuration created. Keep it private. Owner:", p.Owner)
+		if initialAddress != "" {
+			fmt.Fprintln(out, "HTTPS access:", p.PublicURL)
+			fmt.Fprintln(out, "Initial public certificate (retrieve through authenticated local/SSH access):", p.Cert)
+			fmt.Fprintln(out, "Public certificate generation (canonical PEM SHA-256):", initialMaterial.Generation)
+			fmt.Fprintln(out, "Establish trust in that exact certificate before signing in, or configure a publicly trusted certificate/domain.")
+		}
 		if *passwordFile == "" {
 			fmt.Fprintln(out, "Generated owner password (shown once; keep it private):", password)
 		}
@@ -447,6 +505,15 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 			if selected["db-service-file"] {
 				p.NativeRestore.ServiceFile = *dbServiceFile
 			}
+			if selected["ssh-onboarding-catalog"] {
+				p.SSHOnboardingCatalog = *sshCatalog
+			}
+			if selected["ssh-onboarding-profiles"] {
+				p.SSHOnboardingProfiles = *sshProfiles
+			}
+			if selected["ssh-credential-key"] {
+				p.SSHCredentialKey = *sshKey
+			}
 		}
 		if err := p.validate(); err != nil {
 			return err
@@ -461,6 +528,11 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 					return err
 				}
 				l.Close()
+			}
+		}
+		if *onboardingPlan != "" {
+			if err = preparePanelOnboarding(ctx, &p, *onboardingPlan); err != nil {
+				return err
 			}
 		}
 		raw, err := json.MarshalIndent(p, "", "  ")

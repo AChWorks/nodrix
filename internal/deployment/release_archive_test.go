@@ -285,3 +285,26 @@ func TestStageNativeArchiveInput(t *testing.T) {
 	}
 	assertArchiveClean(t, s, 0)
 }
+
+// Reader.Next, rather than our extractor, normalizes historical regular
+// file headers. Preserve valid upstream archive compatibility.
+func TestArchiveAcquisitionHistoricalRegularHeader(t *testing.T) {
+	raw := archiveTar(t, archiveFixtureMember{"selected", "fixture bytes", tar.TypeReg})
+	if len(raw) < 512 || raw[156] != tar.TypeReg {
+		t.Fatal("unexpected fixture header")
+	}
+	raw[156] = 0
+	copy(raw[148:156], "        ")
+	sum := 0
+	for _, b := range raw[:512] {
+		sum += int(b)
+	}
+	copy(raw[148:156], fmt.Sprintf("%06o\x00 ", sum))
+	want := versionBytes([]byte("fixture bytes"))
+	s, p := archiveFixture(t, archiveGzip(t, raw), ArchiveMemberSelection{Name: "selected", ExpectedIdentity: want})
+	out, err := s.AcquireReleaseArchive(context.Background(), p, nil)
+	if err != nil || len(out.Members) != 1 || out.Members[0].Identity != want || out.Members[0].Installed == nil || !out.Members[0].Installed.Durable {
+		t.Fatal("historical regular file not accepted", err)
+	}
+	assertArchiveClean(t, s, 1)
+}

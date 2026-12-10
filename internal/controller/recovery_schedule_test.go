@@ -98,7 +98,7 @@ func TestBackupScheduleWorker(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		runBackupSchedule(ctx, p, func(attemptCtx context.Context) (BackupEntry, error) {
+		runBackupScheduleUntil(ctx, ctx, p, func(attemptCtx context.Context) (BackupEntry, error) {
 			select {
 			case started <- time.Now():
 			case <-ctx.Done():

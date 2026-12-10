@@ -30,8 +30,7 @@ func TestResolveAndInstallReleaseFallbackAndReuse(t *testing.T) {
 		w.WriteHeader(http.StatusUnavailableForLegalReasons)
 	}))
 	defer origin.Close()
-	var mirror *httptest.Server
-	mirror = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mirror := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/metadata":
 			metadataCalls.Add(1)

@@ -64,29 +64,6 @@ func fillFRPOperationForm(o *panelOperations, v protocol.FRP) {
 	f["frp_certificate"], f["frp_key"], f["frp_trusted_ca"] = tls.Certificate, tls.Key, tls.TrustedCA
 }
 
-// Keep all attempted values on validation failure. Repeated fields are
-// positional rows, not independent arrays that can silently lose a column.
-func frpFormRows(values url.Values, fields []string) ([]map[string]string, bool) {
-	count := 0
-	for _, k := range fields {
-		count = max(count, len(values[k]))
-	}
-	rows := make([]map[string]string, count)
-	complete := true
-	for i := range rows {
-		rows[i] = map[string]string{}
-		for _, k := range fields {
-			if len(values[k]) != count {
-				complete = false
-			}
-			if i < len(values[k]) {
-				rows[i][k] = values[k][i]
-			}
-		}
-	}
-	return rows, complete
-}
-
 func frpFormError(stage, detail string) error {
 	return diagnostic.Known("operations.spec."+stage, "validation", errors.New(detail))
 }
@@ -96,8 +73,8 @@ func parseFRPOperationForm(o *panelOperations, values url.Values) (protocol.FRP,
 	for _, k := range frpFormFields {
 		f[k] = values.Get(k)
 	}
-	proxies, proxiesOK := frpFormRows(values, frpProxyFields)
-	ports, portsOK := frpFormRows(values, frpPortFields)
+	proxies, proxiesOK := nativeFormRows(values, frpProxyFields)
+	ports, portsOK := nativeFormRows(values, frpPortFields)
 	o.FRPProxyRows, o.FRPPortRows = proxies, ports
 	v := protocol.FRP{Credential: f["credential"]}
 	tls := protocol.FRPMaterial{Certificate: f["frp_certificate"], Key: f["frp_key"], TrustedCA: f["frp_trusted_ca"]}

@@ -260,7 +260,8 @@ func extractArchiveMembers(ctx context.Context, stage *os.Root, archiveName stri
 			return nil, archiveError("integrity", "selected archive member is ambiguous")
 		}
 		seen[i] = true
-		if (h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeRegA) || h.Size <= 0 {
+		// tar.Reader.Next normalizes historical regular-file headers to TypeReg.
+		if h.Typeflag != tar.TypeReg || h.Size <= 0 {
 			return nil, archiveError("integrity", "selected archive member is not a nonempty regular file")
 		}
 		expected := members[i].ExpectedIdentity

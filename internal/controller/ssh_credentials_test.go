@@ -224,6 +224,7 @@ func TestNativeSSHCredentialLifecycle(t *testing.T) {
 		if login.Peer() != peer || copy == peer {
 			t.Fatal("saved login metadata changed")
 		}
+		//lint:ignore SA9005 Deliberately verify private credential material cannot be JSON serialized.
 		data, e := json.Marshal(login)
 		if e != nil || string(data) != "{}" {
 			t.Fatal("secret serialized")

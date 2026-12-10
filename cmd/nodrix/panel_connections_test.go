@@ -587,7 +587,7 @@ func TestConnectionNativeOptions(t *testing.T) {
 		v := connectionFixtureForm()
 		v.Set("mode", mode)
 		v.Set("transfer", "none")
-		if connectionUDPPorts(mode) {
+		if stlModeUDPPorts(mode) {
 			v.Set("udp_port_a", "18301")
 			v.Set("udp_port_b", "18302")
 		}
@@ -596,7 +596,7 @@ func TestConnectionNativeOptions(t *testing.T) {
 		v.Set("mtu_bytes_b", "1300")
 		v.Set("tx_queue_mode_a", "managed")
 		v.Set("tx_queue_packets_a", "0")
-		if connectionGRE(mode) {
+		if stlModeGRE(mode) {
 			v.Set("gre_ttl_a", "64")
 			v.Set("gre_checksum_a", "yes")
 		}
@@ -608,7 +608,7 @@ func TestConnectionNativeOptions(t *testing.T) {
 		if a.Native.MTU.Mode != "auto" || b.Native.MTU.Bytes != 1300 || !a.Native.TXQueue.Managed || a.Native.TXQueue.Packets != 0 || b.Native.TXQueue != nil {
 			t.Fatal("lost per-end tuning", mode, a, b)
 		}
-		if connectionGRE(mode) && (a.Native.GRE.TTL != 64 || !a.Native.GRE.Checksum || b.Native.GRE != nil) {
+		if stlModeGRE(mode) && (a.Native.GRE.TTL != 64 || !a.Native.GRE.Checksum || b.Native.GRE != nil) {
 			t.Fatal("lost per-end GRE", mode)
 		}
 	}

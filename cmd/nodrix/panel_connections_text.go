@@ -1,6 +1,8 @@
 package main
 
 var panelConnectionMessages = map[string][2]string{
+	"connection_node_suggestions":         {"Enter a node ID or choose from the available suggestions.", "شناسهٔ نود را وارد کنید یا از پیشنهادهای موجود انتخاب کنید."},
+	"connection_node_no_suggestions":      {"No node suggestions are available. Enter a known node ID or check the node inventory if available.", "پیشنهادی برای نود در دسترس نیست. شناسهٔ نود را در صورت اطلاع وارد کنید یا فهرست نودها را بررسی کنید."},
 	"connection_retained_member_guidance": {"Inspect the current member and reconcile unresolved effects if needed. Review again, or choose a new connection using the valid existing resource; do not remove a working resource merely to retry.", "عضو فعلی را بررسی کنید و در صورت نیاز اثر نامشخص را Reconcile کنید. دوباره Review بگیرید یا اتصال جدیدی با استفاده از منبع معتبر موجود انتخاب کنید؛ برای تکرار عملیات لازم نیست منبع سالم را حذف کنید."},
 	"connection_cleanup_conflict":         {"Automatic removal is unresolved", "نتیجهٔ حذف خودکار هنوز مشخص نیست"},
 	"connection_cleanup_guidance":         {"Inspect the selected resource and reconcile an unresolved effect if necessary. Refresh and retry, or select another resource. Independent operations remain available.", "منبع انتخاب‌شده را بررسی و در صورت نیاز اثر نامشخص را Reconcile کنید. سپس دوباره وضعیت را بخوانید و تلاش کنید یا منبع دیگری را انتخاب کنید. عملیات مستقل همچنان در دسترس است."},
@@ -35,10 +37,11 @@ var panelConnectionMessages = map[string][2]string{
 
 	"connections":                       {"Connections", "اتصالات"},
 	"connection_new":                    {"New connection", "اتصال جدید"},
+	"connection_new_help":               {"Select two nodes and choose a direct, existing or new network path. NODRIX coordinates the required configuration and operations on both sides.", "دو نود را انتخاب کنید و مسیر مستقیم، موجود یا جدید را مشخص کنید. NODRIX تنظیمات و عملیات لازم در هر دو سمت را هماهنگ می‌کند."},
 	"connection_detail":                 {"Connection details", "جزئیات اتصال"},
 	"human_connections_help":            {"Browse authorized retained connections. Member evidence and workflow history are read separately.", "اتصال‌های ثبت‌شده و مجاز را مرور کنید. شواهد اعضا و تاریخچهٔ گردش‌کار جداگانه خوانده می‌شوند."},
 	"connection_next_stage":             {"Next recorded stage", "مرحلهٔ بعدی ثبت‌شده"},
-	"connections_help":                  {"Create and organize connections; manage native members independently.", "ایجاد و سازمان‌دهی اتصال‌ها؛ مدیریت مستقل منابع بومی."},
+	"connections_help":                  {"Create and organize connections between two nodes. Manage the individual members of each connection here.", "اتصال‌های بین دو نود را ایجاد و سازمان‌دهی کنید و اجزای هر اتصال را در همین بخش به‌صورت مستقل مدیریت کنید."},
 	"connection_members":                {"Members", "اعضا"},
 	"connection_retired":                {"Retired association", "ارتباط منطقی بازنشسته"},
 	"connection_group":                  {"Logical association", "ارتباط منطقی"},
@@ -52,7 +55,7 @@ var panelConnectionMessages = map[string][2]string{
 	"connection_confirm_notice":         {"Confirm once. Subsequent eligible stages continue under your configured authority without an open browser.", "یک‌بار تأیید کنید. مراحل بعدی واجد شرایط، بدون باز بودن مرورگر و تحت اختیار تنظیم‌شدهٔ شما ادامه می‌یابند."},
 	"connection_confirmed":              {"Connection confirmed and admitted.", "اتصال تأیید و ثبت شد."},
 	"connection_saved":                  {"Association saved.", "ارتباط منطقی ذخیره شد."},
-	"connection_select":                 {"Select endpoints and engines", "انتخاب دو سمت و انجین‌ها"},
+	"connection_select":                 {"Select nodes and path", "انتخاب نودها و مسیر"},
 	"connection_direct":                 {"Direct / external connectivity", "ارتباط مستقیم / خارجی"},
 	"connection_reuse_none":             {"No selectable retained resources for this operation.", "منبع ثبت‌شدهٔ قابل انتخاب برای این عملیات وجود ندارد."},
 	"connection_reuse_unobserved":       {"Previously submitted selection; current record not verified.", "انتخاب قبلاً ارسال‌شده؛ رکورد فعلی تأیید نشده است."},
@@ -75,7 +78,7 @@ var panelConnectionMessages = map[string][2]string{
 	"keepalive_b":                       {"Keepalive B (seconds, optional)", "Keepalive سمت B (ثانیه، اختیاری)"},
 	"routed_prefixes_a":                 {"Routed prefixes A (space or comma separated)", "Prefixهای مسیریابی A (جداشده با فاصله یا کاما)"},
 	"routed_prefixes_b":                 {"Routed prefixes B (space or comma separated)", "Prefixهای مسیریابی B (جداشده با فاصله یا کاما)"},
-	"connection_transfer":               {"Optional transfer engine", "انجین انتقال اختیاری"},
+	"connection_transfer":               {"Optional transfer engine", "موتور انتقال (اختیاری)"},
 	"connection_none":                   {"No additional engine", "بدون انجین اضافی"},
 	"connection_configure":              {"Configure selected connection", "تنظیم اتصال انتخاب‌شده"},
 	"connection_capability_notice":      {"Reported capabilities are advisory, not proof of installed readiness or healthy traffic. Native validation applies when executed.", "قابلیت‌های گزارش‌شده اطلاع‌رسانی هستند، نه اثبات آمادگی نصب یا سلامت ترافیک. اعتبارسنجی بومی هنگام اجرا اعمال می‌شود."},
@@ -105,7 +108,6 @@ var panelConnectionMessages = map[string][2]string{
 	"private_key":                       {"Private key reference", "مرجع Private key"},
 	"proxy_bind":                        {"Proxy bind", "Proxy bind"},
 	"client_source":                     {"Client source", "مبدأ Client"},
-	"server_name":                       {"TLS server name", "نام TLS Server"},
 	"trusted_ca":                        {"Trusted CA reference", "مرجع CA مورد اعتماد"},
 	"enable_tls":                        {"Enable TLS", "فعال‌سازی TLS"},
 	"force_tls":                         {"Require TLS", "الزام TLS"},

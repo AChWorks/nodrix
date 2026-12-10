@@ -184,18 +184,10 @@ type NodeResourceHistoryView struct {
 	Analysis     evidence.NodeResourceHistory
 }
 
-func (h NodeResourceHistory) Streams() []TelemetryStreamState        { return copyStreamStates(h.streams) }
-func (h NodeResourceHistory) Analysis() evidence.NodeResourceHistory { return h.qualified.Analysis() }
 func (h NodeResourceHistory) View() NodeResourceHistoryView {
 	source := h.qualified.Source()
 	return NodeResourceHistoryView{Query: NodeResourceHistoryQuery{Node: h.node, Range: h.qualified.Range()}, Epoch: h.epoch, SnapshotAt: h.snapshotAt,
 		Streams: copyStreamStates(h.streams), References: source.References(), Observations: source.Observations(), Analysis: h.qualified.Analysis()}
-}
-func (h NodeResourceHistory) Provenance() evidence.PublicationProvenance {
-	return h.qualified.Source().Provenance()
-}
-func (h NodeResourceHistory) Observation(i int) (evidence.NodeResourceEvidence, bool) {
-	return h.qualified.Source().Observation(i)
 }
 
 func (s *Store) ReadNodeResourceHistory(ctx context.Context, q NodeResourceHistoryQuery) (NodeResourceHistory, error) {

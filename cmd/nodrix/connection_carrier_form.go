@@ -73,30 +73,30 @@ func connectionCarrierCreate(v url.Values, id, mode, local, peer string) (*proto
 	if listener == local {
 		role = "listen"
 	}
-	port, err := pairFormPort(v.Get("carrier_port"))
+	port, err := nativeFormPort(v.Get("carrier_port"))
 	if err != nil {
 		return nil, err
 	}
 	name := v.Get("carrier_tls_server_name")
 	if mode != protocol.STLModeMASQUE {
-		a, err := pairFormPort(v.Get("udp_port_" + local))
+		a, err := nativeFormPort(v.Get("udp_port_" + local))
 		if err != nil {
 			return nil, err
 		}
-		b, err := pairFormPort(v.Get("udp_port_" + peer))
+		b, err := nativeFormPort(v.Get("udp_port_" + peer))
 		if err != nil {
 			return nil, err
 		}
-		k, err := pairFormPort(v.Get("keepalive_" + local))
+		k, err := nativeFormPort(v.Get("keepalive_" + local))
 		if err != nil {
 			return nil, err
 		}
-		l, err := pairFormPort(v.Get("keepalive_" + peer))
+		l, err := nativeFormPort(v.Get("keepalive_" + peer))
 		if err != nil {
 			return nil, err
 		}
 		c.WireGuard = &protocol.STLCarrierWireGuardCreate{ListenPort: a, PeerPort: b, LocalKeepalive: k, PeerKeepalive: l}
-		forward, err := pairFormPort(v.Get("carrier_forward_udp_port"))
+		forward, err := nativeFormPort(v.Get("carrier_forward_udp_port"))
 		if err != nil {
 			return nil, err
 		}
@@ -136,7 +136,7 @@ func connectionCarrierCreate(v url.Values, id, mode, local, peer string) (*proto
 				return nil, connectionFormError("Invalid certificate validity days.")
 			}
 		}
-		c.MTU, err = connectionMTU(v, local)
+		c.MTU, err = stlFormMTU(v, local)
 		if err != nil {
 			return nil, err
 		}

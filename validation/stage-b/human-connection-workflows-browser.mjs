@@ -67,6 +67,8 @@ export async function validateHumanConnectionReuseBrowser(page, base) {
     await choose.locator('select[name=connectivity]').selectOption("existing");
     await choose.locator('select[name=transfer]').selectOption("none");
     await choose.locator("button").click();
+    await page.waitForURL(u=>u.pathname===path+"/new"&&u.searchParams.get("connectivity")==="existing");
+    await page.waitForFunction(()=>!document.querySelector("main[aria-busy=true]"));
     const preview=page.locator('form[action="/human/connections/preview"]');
     const choices=preview.locator('input[name=reuse]');
     check(await choices.count()===1,"incorrect scoped choices");

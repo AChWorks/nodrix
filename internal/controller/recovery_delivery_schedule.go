@@ -278,9 +278,6 @@ func sweepScheduledBackupDeliveryUntil(ctx, stop context.Context, p BackupDelive
 	return ctx.Err()
 }
 
-func RunBackupDeliveryPolicy(ctx context.Context, p BackupDeliveryPolicy, client *http.Client) {
-	RunBackupDeliveryPolicyUntil(ctx, ctx, p, client)
-}
 func RunBackupDeliveryPolicyUntil(ctx, stop context.Context, p BackupDeliveryPolicy, client *http.Client) {
 	if p.Paused {
 		return

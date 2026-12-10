@@ -66,6 +66,7 @@ class Lifetime:
         self.children = {}
         self.postgres = None
         self.pg_ctl = None
+        self.pg_data = None
         self.interrupted = None
 
     def interrupt(self, signum, _frame):
@@ -89,6 +90,7 @@ class Lifetime:
     def start_postgres(self, pg, data, pg_socket):
         self.check()
         self.pg_ctl = pg / "pg_ctl"
+        self.pg_data = data
         # Foreground postmaster is an exact owned child, not an indirectly
         # launched daemon whose identity/startup might be uncertain.
         with (self.root / "pg.log").open("ab") as log:
@@ -139,7 +141,7 @@ class Lifetime:
                     p.wait(timeout=30)
                 if p.returncode != 0:
                     raise RuntimeError(f"postmaster exit={p.returncode}; clean shutdown unverified")
-                data = self.root / "pg"
+                data = self.pg_data
                 status = subprocess.run([str(self.pg_ctl), "-D", str(data), "status"],
                                         capture_output=True, timeout=15)
                 if status.returncode != 3 or (data / "postmaster.pid").exists():

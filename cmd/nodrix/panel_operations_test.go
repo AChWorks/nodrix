@@ -48,34 +48,39 @@ func opsReading[T any](v T) evidence.ResourceReading[T] {
 	return evidence.ResourceReading[T]{State: "observed", Value: &v}
 }
 
+func operationalTemplateFixture(lang, page string) panelPage {
+	now := time.Now().UTC()
+	n := protocol.NodeInventory{Node: "fixture-node", Enrolled: true, LastSeen: &now, ConfiguredAdapters: []string{"stl", "address"}}
+	c := protocol.Command{ID: "fixture-op", Node: n.Node, Action: "ensure", Resource: protocol.Resource{Engine: "address", Instance: "one", Address: &protocol.LogicalAddress{IP: "198.18.0.1"}}}
+	v := panelPage{Lang: lang, Dir: "ltr", Page: page, CSRF: "fixture-csrf", Ops: &panelOperations{ReadComplete: true, Form: map[string]string{"node": n.Node, "action": "ensure"}, Engine: "address", Node: &n}}
+	if lang == "fa" {
+		v.Dir = "rtl"
+	}
+	o := v.Ops
+	o.Overview = &controller.OperationalOverview{AsOf: now, Nodes: []controller.OperationalCount{{State: "enrolled", Count: 1}}, Resources: []controller.OperationalCount{{State: "route", Count: 2}}, Jobs: []controller.OperationalCount{{State: "uncertain", Count: 3}}}
+	o.Nodes = []protocol.NodeInventory{n}
+	o.NodeMetadata = metadataDraft(n)
+	o.Services = []controller.ServiceSummary{{ID: "svc", Name: "Fixture service", Revision: 1}}
+	o.Service = &controller.ServiceView{Record: controller.ServiceRecord{ID: "svc", Revision: 1, ServiceDocument: controller.ServiceDocument{Name: "Fixture service", Endpoints: []controller.ServiceEndpoint{{ID: "entry", Address: "example.test", Protocol: "tcp", Port: 443}}, Bindings: []controller.ServiceBinding{{ServiceBindingSelection: controller.ServiceBindingSelection{Selection: controller.InspectSelection{Node: n.Node, Resource: "address:one", OperationID: c.ID}, Endpoints: []string{"entry"}}}}, Paths: []controller.ServicePathEvidence{{RunID: "run", PlanID: "plan", Revision: 1}}}}, CurrentRevision: 1, Bindings: []controller.ServiceBindingState{{Node: n.Node, Resource: "address:one", State: "retained_match"}}}
+	o.ServiceDraft = retainedServiceDraft(*o.Service)
+
+	o.Resources = []controller.ResourceInventory{{Node: n.Node, Resource: "address:one", CentralDesired: &controller.ResourceSnapshot{Present: true, OperationID: c.ID, At: &now}, ReturnedState: &controller.ResourceSnapshot{Present: false, Fence: 1, OperationID: "returned-op", At: &now}}}
+	o.Jobs = []controller.OperationSummary{{ID: c.ID, Node: n.Node, Resource: "address:one", Action: "ensure", State: "uncertain", CreatedAt: now}}
+	o.Job = &controller.Job{Command: c, State: "rejected", Receipt: &protocol.Receipt{State: "rejected", Detail: "synthetic failure"}}
+	o.Prepared = &c
+	o.Capacity = []controller.CapacityObservation{{ObservedAt: now, ReceivedAt: now, Filesystems: []string{"/fixture"}, Capacity: evidence.NodeCapacitySnapshot{MemoryUnavailable: evidence.CapacityUsage{State: "observed", UsedFraction: opsPtr(.3), UsedBytes: opsPtr(uint64(30)), TotalBytes: opsPtr(uint64(100))}, SwapUsed: evidence.CapacityUsage{State: "unknown", Reason: "unavailable"}, Filesystems: []evidence.NodeFilesystemUsage{{Used: evidence.CapacityUsage{State: "unknown", Reason: "unavailable"}}}}}}
+	o.Streams = []controller.TelemetryStreamState{{Stream: "fixture-stream", AcceptedSequence: 2, LastSequence: 3, ReportedAt: now}}
+	return v
+}
+
 func TestOperationalTemplateStates(t *testing.T) {
 	tpl, err := newPanelTemplate()
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now().UTC()
-	n := protocol.NodeInventory{Node: "fixture-node", Enrolled: true, LastSeen: &now, ConfiguredAdapters: []string{"stl", "address"}}
-	c := protocol.Command{ID: "fixture-op", Node: n.Node, Action: "ensure", Resource: protocol.Resource{Engine: "address", Instance: "one", Address: &protocol.LogicalAddress{IP: "198.18.0.1"}}}
 	for _, lang := range []string{"en", "fa"} {
 		for _, page := range []string{"overview", "nodes", "node", "capabilities", "register", "connectivity", "monitoring", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "path_runs", "path_new", "path_detail", "services", "service_edit"} {
-			v := panelPage{Lang: lang, Dir: "ltr", Page: page, CSRF: "fixture-csrf", Ops: &panelOperations{ReadComplete: true, Form: map[string]string{"node": n.Node, "action": "ensure"}, Engine: "address", Node: &n}}
-			if lang == "fa" {
-				v.Dir = "rtl"
-			}
-			o := v.Ops
-			o.Overview = &controller.OperationalOverview{AsOf: now, Nodes: []controller.OperationalCount{{State: "enrolled", Count: 1}}, Resources: []controller.OperationalCount{{State: "route", Count: 2}}, Jobs: []controller.OperationalCount{{State: "uncertain", Count: 3}}}
-			o.Nodes = []protocol.NodeInventory{n}
-			o.NodeMetadata = metadataDraft(n)
-			o.Services = []controller.ServiceSummary{{ID: "svc", Name: "Fixture service", Revision: 1}}
-			o.Service = &controller.ServiceView{Record: controller.ServiceRecord{ID: "svc", Revision: 1, ServiceDocument: controller.ServiceDocument{Name: "Fixture service", Endpoints: []controller.ServiceEndpoint{{ID: "entry", Address: "example.test", Protocol: "tcp", Port: 443}}, Bindings: []controller.ServiceBinding{{ServiceBindingSelection: controller.ServiceBindingSelection{Selection: controller.InspectSelection{Node: n.Node, Resource: "address:one", OperationID: c.ID}, Endpoints: []string{"entry"}}}}, Paths: []controller.ServicePathEvidence{{RunID: "run", PlanID: "plan", Revision: 1}}}}, CurrentRevision: 1, Bindings: []controller.ServiceBindingState{{Node: n.Node, Resource: "address:one", State: "retained_match"}}}
-			o.ServiceDraft = retainedServiceDraft(*o.Service)
-
-			o.Resources = []controller.ResourceInventory{{Node: n.Node, Resource: "address:one", CentralDesired: &controller.ResourceSnapshot{Present: true, OperationID: c.ID, At: &now}, ReturnedState: &controller.ResourceSnapshot{Present: false, Fence: 1, OperationID: "returned-op", At: &now}}}
-			o.Jobs = []controller.OperationSummary{{ID: c.ID, Node: n.Node, Resource: "address:one", Action: "ensure", State: "uncertain", CreatedAt: now}}
-			o.Job = &controller.Job{Command: c, State: "rejected", Receipt: &protocol.Receipt{State: "rejected", Detail: "synthetic failure"}}
-			o.Prepared = &c
-			o.Capacity = []controller.CapacityObservation{{ObservedAt: now, ReceivedAt: now, Filesystems: []string{"/fixture"}, Capacity: evidence.NodeCapacitySnapshot{MemoryUnavailable: evidence.CapacityUsage{State: "observed", UsedFraction: opsPtr(.3), UsedBytes: opsPtr(uint64(30)), TotalBytes: opsPtr(uint64(100))}, SwapUsed: evidence.CapacityUsage{State: "unknown", Reason: "unavailable"}, Filesystems: []evidence.NodeFilesystemUsage{{Used: evidence.CapacityUsage{State: "unknown", Reason: "unavailable"}}}}}}
-			o.Streams = []controller.TelemetryStreamState{{Stream: "fixture-stream", AcceptedSequence: 2, LastSequence: 3, ReportedAt: now}}
+			v := operationalTemplateFixture(lang, page)
 			var b bytes.Buffer
 			if err = tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
 				t.Fatalf("%s %s: %v", lang, page, err)
@@ -204,7 +209,7 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	for _, path := range []string{"/nodes?q=%zz", "/nodes?q=&q=duplicate", "/nodes?engine=", "/nodes?limit=0", "/nodes?node=unused", "/nodes?cursor=" + url.QueryEscape(n.NextCursor) + "&q=other", "/monitoring?node=" + node + "&resource=%zz"} {
 		failed := p.get(path, 422)
 		requirePanelText(t, failed, "Read unavailable")
-		if bytes.Contains(failed, []byte("No matching records.")) {
+		if bytes.Contains(failed, []byte("No matching records.")) || bytes.Contains(failed, []byte("No nodes in this selection. Add a node or change your filters.")) {
 			t.Fatal("failed read rendered absence")
 		}
 	}
@@ -215,11 +220,12 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	requirePanelText(t, localized, `lang="fa" dir="rtl"`)
 	p.get("/nodes?lang=en", 200)
 	empty := p.get("/nodes?q=does-not-exist", 200)
-	requirePanelText(t, empty, "No matching records.")
+	requirePanelText(t, empty, "No nodes in this selection. Add a node or change your filters.")
+	requirePanelText(t, empty, `href="/node-onboarding"`)
 	cancelRead.Store(true)
 	failed = p.get("/nodes?q=fixture", 422)
 	requirePanelText(t, failed, "Read unavailable")
-	if bytes.Contains(failed, []byte("No matching records.")) {
+	if bytes.Contains(failed, []byte("No matching records.")) || bytes.Contains(failed, []byte("No nodes in this selection. Add a node or change your filters.")) {
 		t.Fatal("unavailable query rendered absence")
 	}
 	rejected, _ := p.post("/operations/preview", url.Values{"node": {node}, "engine": {"address"}, "action": {"ensure"}, "ip": {"invalid-address"}, "draft_id": {"invalid-draft"}}, 422)

@@ -36,7 +36,7 @@ func TestNativeWireGuardWireAndTelemetry(t *testing.T) {
 	if lossy.Validate() == nil || lossy.Fingerprint() == original || !lossy.RequiresExtendedStorage() {
 		t.Fatal("lossy WG admitted")
 	}
-	for _, backend := range NativeSTLBackends() {
+	for _, backend := range STLPlainModes() {
 		v.Link.Backend = backend
 		if v.Validate() == nil {
 			t.Fatal("WG config admitted on plain mode")

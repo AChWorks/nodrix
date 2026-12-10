@@ -23,14 +23,14 @@ func TestVersionStoreIndependentSelectionAndReuse(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "store")
-	store, err := CreateVersionStore(ctx, path)
+	_, err := CreateVersionStore(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err = CreateVersionStore(ctx, path); !errors.Is(err, os.ErrExist) {
 		t.Fatal("existing store initialized", err)
 	}
-	store, err = OpenVersionStore(ctx, path)
+	store, err := OpenVersionStore(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,333 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+var panelPresentationCases = []string{"login", "overview", "nodes", "node", "capabilities", "register", "connectivity", "monitoring", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "operation_stl", "operation_backhaul", "operation_frp", "operation_route", "operation_tuning", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_detail", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "settings", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
+
+func panelPresentationFixture(lang, page string) panelPage {
+	v := operationalTemplateFixture(lang, page)
+	v.Owner = "fixture-owner"
+	v.Ops.Form["id"], v.Ops.Form["instance"] = "fixture-probe", "fixture-probe"
+	switch page {
+	case "login":
+		v.CSRF = ""
+		v.Ops = nil
+	case "backups", "backup", "schedules", "restore", "import", "plan", "storage", "settings":
+		v = panelReviewFixture(lang, page)
+		v.Ops = nil
+		v.ConfigWritable = true
+		v.CatalogObserved = true
+		v.Catalog = "fixture"
+		v.Overview.Catalog.Entries = []controller.BackupEntry{{ID: strings.Repeat("b", 32), State: controller.BackupFailed, ArtifactState: controller.BackupArtifactMissing}}
+		if page == "storage" {
+			n := int64(9172659)
+			v.DatabaseStorage = &controller.ControllerStorageUsage{DatabaseBytes: &n,
+				Categories: []controller.ControllerStorageCategory{
+					{Category: "operational_data", ObservedBytes: 9172659, ObservedRelations: 3},
+					{Category: "telemetry_history", UnobservedRelations: 2},
+				}}
+		}
+
+	case "operation_stl", "operation_backhaul", "operation_frp", "operation_route":
+		v.Page, v.Ops.Engine = "operation_new", strings.TrimPrefix(page, "operation_")
+		v.Ops.Prepared = nil
+		v.Ops.Form = map[string]string{"node": "fixture-node", "action": "ensure", "backend": "gre", "role": "server", "transport": "tcp", "attachment_kind": "stl-link"}
+	case "operation_tuning":
+		v.Page = "job"
+		v.Ops.Job.Command.Action = "inspect"
+		v.Ops.Job.Command.InstanceLifecycle = &protocol.InstanceLifecycleSelection{}
+		v.Ops.Job.Command.Resource = protocol.Resource{Engine: "stl", Instance: "lnk_11111111111111111111111111111111", Link: &protocol.Link{Backend: "gre", UnderlayLocal: "192.0.2.11", UnderlayPeer: "192.0.2.12", Local: "198.18.0.1/30", Peer: "198.18.0.2/30"}}
+		v.Ops.Job.State = "verified"
+		v.Ops.Job.Receipt = &protocol.Receipt{State: "verified", DesiredLifecycle: "active", NativeLifecycle: "active", Observed: "present", LifecycleRevision: protocol.Digest([]byte("lifecycle")), NativeInstanceIdentity: protocol.Digest([]byte("identity")), NativeInstanceRevision: protocol.Digest([]byte("revision"))}
+	case "connection_new", "connection_wireguard", "connection_frp", "human_connection_new":
+		q := connectionFixtureForm()
+		if page == "connection_wireguard" {
+			q.Set("mode", "wireguard")
+		}
+		if page == "connection_frp" {
+			q.Set("transfer", "frp")
+		}
+		v.Page = "connection_new"
+		v.Ops.ConnectionDraft = newPanelConnectionDraft(q)
+		if page == "human_connection_new" {
+			v.Human = true
+			v.HumanView = &panelHumanView{CanConnectionNew: true}
+		}
+	case "connection_detail":
+		v.Ops.Connection = &controller.ConnectionDetail{ConnectionSummary: controller.ConnectionSummary{Kind: "group", ID: "fixture", Name: "Fixture connection", Revision: 1}, CurrentRevision: 1, Group: &controller.ConnectionRecord{ID: "fixture", Revision: 1, ConnectionDocument: controller.ConnectionDocument{Name: "Fixture connection"}}}
+	case "settings_access":
+		v.Ops = nil
+		v.Access = &panelAccessView{Enabled: true, ListObserved: true, Draft: &panelAccessDraft{Action: "issue", Grants: []controller.AccessGrant{{}}}, Operations: []string{"nodes", "recovery_backup"}, Clients: []controller.AccessClient{{ID: "fixture-automation", State: "active"}}}
+	case "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users":
+		v.Human = page != "owner_users"
+		if page == "owner_users" {
+			v.Page = "human_settings"
+		}
+		o := v.Ops
+		v.HumanView = &panelHumanView{CanNodes: true, CanResources: true, CanJobs: true, CanConnectionNew: true, Observed: true, Selected: &controller.HumanAccount{ID: "fixture", Enabled: true}, Nodes: o.Nodes, Node: o.Node, Resources: o.Resources, Jobs: o.Jobs, Job: o.Job}
+		v.Ops = nil
+	case "probe_definitions", "probe_definition", "probe_definition_form":
+		v.Ops.ProbeDefinitions = []controller.ProbeDefinitionRow{{Node: "fixture-node", ID: "fixture-probe", Active: true}}
+		v.Ops.ProbeDefinition = &v.Ops.ProbeDefinitions[0]
+	case "frp_registration":
+		v.Ops.FRPRegistration = &panelFRPRegistration{}
+	case "node_add":
+		v.Ops = nil
+		v.Onboarding = &panelOnboardingView{CatalogConfigured: true, KeyConfigured: true}
+	default:
+		if strings.HasPrefix(page, "onboarding_") {
+			if page == "onboarding_create" || page == "onboarding_external" || strings.HasPrefix(page, "onboarding_identity_") {
+				state := page
+				if page == "onboarding_create" {
+					state = "create"
+				}
+				if page == "onboarding_external" {
+					state = "external"
+				}
+				v = onboardingIdentityTemplateFixture(lang, state)
+			} else {
+				v = onboardingTemplateFixture(lang, page, true)
+			}
+		}
+	}
+	v.LanguageEN = "?lang=en&case=" + page
+	v.LanguageFA = "?lang=fa&case=" + page
+	return v
+}
+
+func TestPanelPresentationBrowserFixture(t *testing.T) {
+	if os.Getenv("NODRIX_UI_AUDIT") != "1" {
+		t.Skip("presentation only")
+	}
+	tpl, e := newPanelTemplate()
+	if e != nil {
+		t.Fatal(e)
+	}
+	p := panel{template: tpl}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /assets/panel.css", p.asset("panel.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("GET /assets/panel.js", p.asset("panel.js", "text/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /assets/Vazirmatn.woff2", p.asset("Vazirmatn.woff2", "font/woff2"))
+	cases := panelPresentationCases
+	mux.HandleFunc("GET /cases", func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(cases) })
+	// Expectations come directly from the native protocol, not from the
+	// presentation projection being exercised.
+	mux.HandleFunc("GET /native-form-profiles", func(w http.ResponseWriter, r *http.Request) {
+		plain, backhaul := []map[string]any{}, []map[string]any{}
+		for _, mode := range protocol.STLPlainModes() {
+			backend, encapsulation := (protocol.Link{Backend: mode}).STLNativeMode()
+			plain = append(plain, map[string]any{"mode": mode, "gre": backend == "gre", "udp": encapsulation == "fou" || encapsulation == "gue"})
+		}
+		for _, mode := range protocol.NativeBackhaulTransports() {
+			profile, _ := protocol.BackhaulProfile(mode)
+			roles := map[string][]string{}
+			for _, role := range []string{protocol.BackhaulServer, protocol.BackhaulClient} {
+				for _, option := range (protocol.BackhaulOptions{}).Entries(protocol.Backhaul{Role: role, Transport: mode}) {
+					if option.Applicable {
+						roles[role] = append(roles[role], "bh_"+role+"_"+option.Name)
+					}
+				}
+			}
+			backhaul = append(backhaul, map[string]any{"mode": mode, "tls": profile.TLS, "acceptUDP": profile.AcceptUDP, "roles": roles})
+		}
+		json.NewEncoder(w).Encode(map[string]any{"plain": plain, "backhaul": backhaul})
+	})
+
+	serveFixture := func(w http.ResponseWriter, r *http.Request, page string, readNavigation bool) {
+		lang := panelLang(r)
+		valid := false
+		for _, c := range cases {
+			if c == page {
+				valid = true
+				break
+			}
+		}
+		if !valid {
+			http.NotFound(w, r)
+			return
+		}
+		v := panelPresentationFixture(lang, page)
+		v.ReadNavigation = readNavigation && v.CSRF != ""
+		var b bytes.Buffer
+		if e := tpl.ExecuteTemplate(&b, "panel.html", v); e != nil {
+			http.Error(w, e.Error(), 500)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; object-src 'none'; form-action 'none'")
+		w.Write(b.Bytes())
+	}
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		serveFixture(w, r, r.URL.Query().Get("case"), false)
+	})
+	// Canonical test-only GET destinations exercise the real embedded
+	// navigation layer without granting any Controller capabilities.
+	for path, view := range map[string]string{
+		"/overview": "overview", "/nodes": "nodes", "/settings": "settings",
+		"/settings/access": "settings_access", "/monitoring": "monitoring",
+		"/connectivity/connections": "connections", "/connectivity/connections/new": "connection_new",
+		"/connectivity": "connectivity", "/connectivity/services": "services",
+		"/connectivity/path-qualification": "path_runs", "/login": "login",
+		"/operations": "operations", "/human/nodes": "human_nodes", "/human/resources": "human_resources",
+	} {
+		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("fixture-expired") == "1" {
+				http.Redirect(w, r, "/login", http.StatusSeeOther)
+				return
+			}
+			serveFixture(w, r, view, true)
+		})
+	}
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	marker := filepath.Join(t.TempDir(), "browser-done")
+	t.Logf("PANEL_PRESENTATION_READY url=%s marker=%s", server.URL, marker)
+	for deadline := time.Now().Add(8 * time.Minute); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		if _, e := os.Stat(marker); e == nil {
+			return
+		}
+	}
+	t.Fatal("presentation fixture expired")
+}
+
+// Check literal presentation labels and all reusable page fixtures without
+// requiring a browser or a running Controller. Dynamic native state values
+// intentionally retain the existing fallback.
+func TestPanelSharedPresentationContract(t *testing.T) {
+	names, err := panelAssets.ReadDir("panel_assets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels := regexp.MustCompile(`\{\{[- ]*t\s+[^\s}]+\s+"([a-z][a-z0-9_]*)"`)
+	for _, n := range names {
+		if !strings.HasSuffix(n.Name(), ".html") {
+			continue
+		}
+		raw, err := panelAssets.ReadFile("panel_assets/" + n.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range labels.FindAllStringSubmatch(string(raw), -1) {
+			key := m[1]
+			if panelText("en", key) == key && panelText("fa", key) == key {
+				t.Errorf("%s: missing shared translation %s", n.Name(), key)
+			}
+		}
+	}
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		for _, name := range panelPresentationCases {
+			t.Run(lang+"/"+name, func(t *testing.T) {
+				v := panelPresentationFixture(lang, name)
+				var b bytes.Buffer
+				if err := tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
+					t.Fatal(err)
+				}
+				if panelPageTitle(lang, v.Page) == v.Page {
+					t.Errorf("untranslated document title: %s", v.Page)
+				}
+				if !strings.Contains(b.String(), "<h1") {
+					t.Error("page has no task heading")
+				}
+			})
+		}
+	}
+}
+
+// The two creation paths serve different operator tasks, even though both
+// ultimately admit native operations. Their visible scope must remain clear.
+func TestPanelCreationTaskLabels(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		paired, single, resources, all := "New connection", "Node operation", "Native resources", "All"
+		pairedHelp, singleHelp := "Select two nodes", "Create or manage a resource on one selected node."
+		if lang == "fa" {
+			paired, single, resources, all = "اتصال جدید", "عملیات نود", "منابع بومی", "همه"
+			pairedHelp, singleHelp = "دو نود را انتخاب کنید", "روی یک نود انتخاب‌شده منبعی ایجاد یا مدیریت کنید."
+		}
+		for _, c := range []struct {
+			page string
+			want []string
+		}{
+			{"overview", []string{single}},
+			{"node", []string{single}},
+			{"connectivity", []string{single, resources}},
+			{"operations", []string{single, "<option value=\"\">" + all + "</option>"}},
+			{"operation_new", []string{"<h1>" + single + "</h1>", singleHelp}},
+			{"connections", []string{paired, resources}},
+			{"connection_new", []string{"<h1>" + paired + "</h1>", pairedHelp, resources}},
+			{"human_connection_new", []string{"<h1>" + paired + "</h1>", pairedHelp}},
+		} {
+			t.Run(lang+"/"+c.page, func(t *testing.T) {
+				var b bytes.Buffer
+				if err := tpl.ExecuteTemplate(&b, "panel.html", panelPresentationFixture(lang, c.page)); err != nil {
+					t.Fatal(err)
+				}
+				for _, want := range c.want {
+					if !strings.Contains(b.String(), want) {
+						t.Errorf("missing task-specific text: %q", want)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestPanelAdaptiveBytePresentation(t *testing.T) {
+	for _, tc := range []struct {
+		n    uint64
+		want string
+	}{
+		{0, "0 B"}, {512, "512 B"}, {999, "999 B"}, {1000, "1 kB"},
+		{15400, "15.4 kB"}, {999999, "1 MB"}, {9172659, "9.17 MB"},
+		{2500000000, "2.5 GB"}, {1500000000000, "1.5 TB"}, {^uint64(0), "18.45 EB"},
+	} {
+		if got := panelBytes(tc.n); got != tc.want {
+			t.Errorf("%d: %s != %s", tc.n, got, tc.want)
+		}
+	}
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		v := panelPresentationFixture(lang, "storage")
+		for _, n := range []*int64{v.DatabaseStorage.DatabaseBytes, nil, new(int64)} {
+			v.DatabaseStorage.DatabaseBytes = n
+			var out bytes.Buffer
+			if err := tpl.ExecuteTemplate(&out, "panel.html", v); err != nil {
+				t.Fatal(err)
+			}
+			raw := out.String()
+			if !strings.Contains(raw, "9172659 B") || !strings.Contains(raw, "9.17 MB") || !strings.Contains(raw, panelText(lang, "unknown")) {
+				t.Errorf("storage observations lost exact size or unknown state: %s", lang)
+			}
+			if n != nil && *n == 0 && !strings.Contains(raw, "<strong><bdi>0 B</bdi></strong>") {
+				t.Errorf("present zero lost: %s", lang)
+			}
+			if n == nil && !strings.Contains(raw, "<strong>"+panelText(lang, "unknown")+"</strong>") {
+				t.Errorf("nil database size not unknown: %s", lang)
+			}
+		}
+	}
+}

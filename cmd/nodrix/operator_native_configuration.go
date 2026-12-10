@@ -72,8 +72,8 @@ func (c *operatorConsole) guidedConfigurationTarget(j controller.Job) (protocol.
 			return r, err
 		}
 		if b.Role == protocol.BackhaulServer {
-			if b.Transport == protocol.BackhaulTCP {
-				if err := edit("udp"); err != nil {
+			if profile, _ := protocol.BackhaulProfile(b.Transport); profile.AcceptUDP {
+				if err := edit("accept_udp"); err != nil {
 					return r, err
 				}
 			}
@@ -81,7 +81,7 @@ func (c *operatorConsole) guidedConfigurationTarget(j controller.Job) (protocol.
 				if err := edit("entry", "backend_endpoint"); err != nil {
 					return r, err
 				}
-			} else if err := rows([]string{"entry", "end_port", "backend"}, o.NativeEdit.Mappings); err != nil {
+			} else if err := rows(backhaulMappingFields, o.NativeEdit.Mappings); err != nil {
 				return r, err
 			}
 		}

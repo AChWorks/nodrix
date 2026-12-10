@@ -88,7 +88,6 @@ func (e *pairEndpoint) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-type pairReceipt = protocol.PairedPayloadReceipt
 type pairStream = protocol.PairedStreamCapture
 type pairReport struct {
 	Event    string       `json:"event"`

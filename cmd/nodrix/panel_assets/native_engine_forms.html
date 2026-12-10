@@ -1,0 +1,44 @@
+{{define "backhaul_map_row"}}<fieldset data-repeat-row><div class="two-col"><label>{{t .lang "entry"}}<input name="entry" value="{{index .row "entry"}}" dir="ltr"></label><label>{{t .lang "end_port"}}<input name="end_port" value="{{index .row "end_port"}}" inputmode="numeric" dir="ltr"></label><label>{{t .lang "backend_endpoint"}}<input name="backend" value="{{index .row "backend"}}" dir="ltr"></label></div><button type="button" data-repeat-remove>{{template "panel_icon" "remove"}}{{t .lang "remove"}}</button></fieldset>{{end}}
+{{define "backhaul_native_options"}}{{$v := .values}}<div class="two-col">{{range .fields}}<label{{if .When}} data-operation-when="{{.When}}"{{end}}><bdi>{{.Name}}</bdi>{{if eq .Type "boolean"}}<span class="select-control"><select name="{{.Key}}"><option value="">{{t $.lang "connection_native_default"}}</option><option value="true" {{if eq ($v.Get .Key) "true"}}selected{{end}}>true</option><option value="false" {{if eq ($v.Get .Key) "false"}}selected{{end}}>false</option></select>{{template "panel_icon" "chevron-down"}}</span>{{else}}<input name="{{.Key}}" value="{{$v.Get .Key}}" dir="ltr" {{if ne .Type "string"}}inputmode="numeric"{{end}} placeholder="{{t $.lang "connection_native_default"}}">{{end}}</label>{{end}}</div>{{end}}
+{{define "stl_plain_advanced"}}{{$v := .values}}{{$side := .side}}{{if $side}}<fieldset><legend>{{t .lang (printf "node_%s" $side)}}</legend>{{end}}<div class="two-col"><label>MTU<span class="select-control"><select name="{{stlFieldName "mtu_mode" $side}}"><option value="">{{if $side}}{{t .lang "connection_shared_default"}}{{else}}{{t .lang "connection_native_default"}}{{end}}</option>{{range $m := (connectionOptions "auto" "unmanaged" "manual")}}<option value="{{$m}}" {{if eq ($v.Get (stlFieldName "mtu_mode" $side)) $m}}selected{{end}}>{{$m}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label><label data-operation-when="{{stlFieldName "mtu_mode" $side}}:manual">{{t .lang "mtu_bytes"}}<input dir="ltr" name="{{stlFieldName "mtu_bytes" $side}}" inputmode="numeric" value="{{$v.Get (stlFieldName "mtu_bytes" $side)}}"></label><label>TX Queue<span class="select-control"><select name="{{stlFieldName "tx_queue_mode" $side}}"><option value="">{{t .lang "connection_native_default"}}</option><option value="managed" {{if eq ($v.Get (stlFieldName "tx_queue_mode" $side)) "managed"}}selected{{end}}>managed</option><option value="unmanaged" {{if eq ($v.Get (stlFieldName "tx_queue_mode" $side)) "unmanaged"}}selected{{end}}>unmanaged</option></select>{{template "panel_icon" "chevron-down"}}</span></label><label data-operation-when="{{stlFieldName "tx_queue_mode" $side}}:managed">{{t .lang "connection_queue_packets"}}<input name="{{stlFieldName "tx_queue_packets" $side}}" value="{{$v.Get (stlFieldName "tx_queue_packets" $side)}}" inputmode="numeric" dir="ltr"></label>{{if .gre}}{{range $key := (connectionOptions "ttl" "tos")}}<label{{if $.greWhen}} data-operation-when="{{$.greWhen}}"{{end}}><bdi>GRE {{$key}}</bdi><input name="{{stlFieldName (printf "gre_%s" $key) $side}}" value="{{$v.Get (stlFieldName (printf "gre_%s" $key) $side)}}" inputmode="numeric" dir="ltr"></label>{{end}}{{range $key := (connectionOptions "disable_pmtud" "checksum" "sequence")}}<label{{if $.greWhen}} data-operation-when="{{$.greWhen}}"{{end}}><bdi>GRE {{$key}}</bdi><span class="select-control"><select name="{{stlFieldName (printf "gre_%s" $key) $side}}"><option value="">{{t $.lang "connection_native_default"}}</option><option value="yes" {{if eq ($v.Get (stlFieldName (printf "gre_%s" $key) $side)) "yes"}}selected{{end}}>true</option><option value="no" {{if eq ($v.Get (stlFieldName (printf "gre_%s" $key) $side)) "no"}}selected{{end}}>false</option></select>{{template "panel_icon" "chevron-down"}}</span></label>{{end}}{{end}}</div>{{if $side}}</fieldset>{{end}}{{end}}
+{{define "backhaul_mappings"}}
+<fieldset{{if .when}} data-operation-when="{{.when}}"{{end}}><legend>{{t .lang "connection_mappings"}}</legend>
+<div data-repeat-list>{{range .rows}}{{template "backhaul_map_row" (dict "lang" $.lang "row" .)}}{{end}}</div>
+<template data-repeat-template>{{template "backhaul_map_row" (dict "lang" .lang "row" (dict))}}</template>
+<button type="button" data-repeat-add>{{template "panel_icon" "add"}}{{t .lang "add"}}</button></fieldset>
+{{end}}
+
+{{define "stl_operation_fields"}}
+{{$v := operationFormValues .Ops.Form}}
+<div class="native-engine-fields fields"><div class="two-col">
+<label>{{t .Lang "backend"}}<span class="select-control"><select name="backend">{{range stlPlainModes}}<option value="{{.}}" {{if eq ($v.Get "backend") .}}selected{{end}}>{{.}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>
+{{range $k := (connectionOptions "underlay_local" "underlay_peer" "local" "peer")}}{{template "connection_field" (dict "lang" $.Lang "key" $k "values" $v "required" true)}}{{end}}
+<label data-operation-when="{{stlGREConditions}}">{{t .Lang "key"}}<input name="key" value="{{$v.Get "key"}}" dir="ltr" inputmode="numeric"></label>
+<fieldset data-operation-when="{{stlUDPConditions}}" data-operation-required="{{stlGREUDPConditions}}"><legend>{{t .Lang "udp_port"}}</legend>
+<label>{{t .Lang "native_receive_port"}}<input name="udp_port" value="{{$v.Get "udp_port"}}" dir="ltr" inputmode="numeric" data-required-when-active></label>
+<small class="sub" data-operation-when="{{stlGREUDPConditions}}">{{t .Lang "stl_gre_udp_help"}}</small>
+<small class="sub" data-operation-when="{{stlIPIPUDPConditions}}">{{t .Lang "stl_ipip_udp_help"}}</small>
+</fieldset></div>
+<details class="field-group"><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "advanced"}}</summary>
+<p class="sub">{{t .Lang "native_options_help"}}</p>{{template "stl_plain_advanced" (dict "lang" .Lang "values" $v "side" "" "gre" true "greWhen" (stlGREConditions))}}
+</details>
+<p class="sub">{{t .Lang "stl_pairing_help"}}</p></div>
+{{end}}
+
+{{define "backhaul_operation_fields"}}
+{{$v := operationFormValues .Ops.Form}}
+<div class="native-engine-fields fields"><div class="two-col">
+<label>{{t .Lang "role"}}<span class="select-control"><select name="role">{{range (connectionOptions "server" "client")}}<option value="{{.}}" {{if eq ($v.Get "role") .}}selected{{end}}>{{t $.Lang (printf "backhaul_%s" .)}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>
+<label>{{t .Lang "transport"}}<span class="select-control"><select name="transport">{{range backhaulTransports}}<option value="{{.}}" {{if eq ($v.Get "transport") .}}selected{{end}}>{{.}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>
+{{template "connection_field" (dict "lang" .Lang "key" "tunnel" "values" $v "required" true)}}
+<div class="field">{{template "connection_field" (dict "lang" .Lang "key" "credential" "values" $v "required" true)}}
+<small class="field-help" data-field-help>{{t .Lang "frp_reference_help"}}</small></div></div>
+{{template "backhaul_mappings" (dict "lang" .Lang "rows" .Ops.BackhaulMappings "when" "role:server")}}
+<label class="check" data-operation-when="role:server;{{backhaulUDPCondition}}"><input type="checkbox" name="accept_udp" value="yes" {{if eq ($v.Get "accept_udp") "yes"}}checked{{end}}>UDP</label>
+<fieldset data-operation-when="role:server;{{backhaulTLSCondition}}"><legend>TLS</legend><div class="two-col">
+{{range $k := (connectionOptions "certificate" "private_key")}}<label>{{t $.Lang $k}}<input name="{{$k}}" dir="ltr" value="{{$v.Get $k}}" data-required-when-active></label>{{end}}
+</div></fieldset>
+<details><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "advanced"}}</summary><p class="sub">{{t .Lang "native_options_help"}}</p>
+{{range $role := (connectionOptions "server" "client")}}<fieldset data-operation-when="role:{{$role}}"><legend>{{t $.Lang (printf "backhaul_%s" $role)}}</legend>{{template "backhaul_native_options" (dict "lang" $.Lang "values" $v "fields" (backhaulRoleFields $role))}}</fieldset>{{end}}
+</details></div>
+{{end}}

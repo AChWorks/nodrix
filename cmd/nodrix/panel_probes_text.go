@@ -76,7 +76,6 @@ var panelProbeMessages = map[string][2]string{
 	"source_asn":                    {"Source ASN", "ASN مبدأ"},
 	"target_country":                {"Target country label", "برچسب کشور مقصد"},
 	"target_asn":                    {"Target ASN", "ASN مقصد"},
-	"service_id":                    {"Service ID", "شناسهٔ سرویس"},
 	"service_revision":              {"Service revision", "نسخهٔ سرویس"},
 	"path_id":                       {"Path ID", "شناسهٔ مسیر"},
 	"path_revision":                 {"Path revision", "نسخهٔ مسیر"},

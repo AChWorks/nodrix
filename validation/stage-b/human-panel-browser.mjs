@@ -35,12 +35,12 @@ export async function validateHumanPanelBrowser(page, base) {
                         theme:document.documentElement.dataset.theme,
                         font:document.fonts.check("14px Vazirmatn"),
                         current:document.querySelectorAll('#navigation nav [aria-current="page"]').length,
-                        currentTab:document.querySelectorAll('main nav.tabs [aria-current="page"]').length
+                        currentTabs:[...document.querySelectorAll("main nav.tabs")].map(nav=>nav.querySelectorAll('[aria-current="page"]').length)
                     }));
                     assert(response.status()===200 && actual.scroll<=width+1 &&
                         actual.dir===(lang==="fa"?"rtl":"ltr") &&
                         actual.theme===theme && (lang!=="fa"||actual.font) &&
-                        actual.current===1 && (path!=="/connectivity"||actual.currentTab===1), JSON.stringify({path,lang,theme,width,actual,status:response.status()}));
+                        actual.current===1 && actual.currentTabs.every(n=>n===1) && (path!=="/connectivity"||actual.currentTabs.length===2), JSON.stringify({path,lang,theme,width,actual,status:response.status()}));
                     assert(await page.locator("#panel-error").count()===0,"unexpected error on populated route");
                     matrix.push({path,lang,theme,width,scroll:actual.scroll});
                 }
@@ -103,6 +103,7 @@ export async function validateHumanPanelBrowser(page, base) {
         const continuation=page.locator('main a[href*="cursor="]');
         assert(await continuation.count()===1,"missing scoped pagination");
         await continuation.click();
+        await page.waitForFunction(()=>!document.querySelector("main[aria-busy=true]"));
         assert((await table.innerText()).includes(second)&&!(await table.innerText()).includes(first),"wrong second scoped row");
         assert(!(await table.innerText()).includes("fixture-node-a")&&!(await table.innerText()).includes("hidden"),"foreign row in scoped table");
         assert(await page.locator('main a[href*="cursor="]').count()===0,"unexpected extra page");
@@ -110,6 +111,7 @@ export async function validateHumanPanelBrowser(page, base) {
         const form=page.locator("main form.inline-form");
         await form.locator('input[name=q]').fill("visible-one");
         await form.locator("button").click();
+        await page.waitForFunction(()=>!document.querySelector("main[aria-busy=true]"));
         const rows=await table.innerText();
         assert(rows.includes("visible-one")&&!rows.includes("visible-two")&&!rows.includes("hidden"),"search did not filter authorized records");
     }
@@ -122,6 +124,7 @@ export async function validateHumanPanelBrowser(page, base) {
     assert(await page.locator('main form[method="post"],main a[href^="/connectivity/"]').count()===0,"Owner action exposed in human state display");
     await page.goto(base+"/human/jobs?lang=en");
     await page.locator('main a[href="/human/jobs/fixture-job-b-visible-one"]').click();
+    await page.waitForFunction(()=>!document.querySelector("main[aria-busy=true]"));
     assert((await readMain()).includes("fixture-job-b-visible-one"),"exact authorized detail missing");
     assert((await readMain()).includes("address:visible-one")&&(await readMain()).includes("Agent receipt")&&(await page.locator("main dd").filter({hasText:/^Present$/}).count())===1,"receipt evidence not rendered");
     assert(!(await readMain()).includes("synthetic retained fixture"),"raw receipt detail rendered");
@@ -134,6 +137,7 @@ export async function validateHumanPanelBrowser(page, base) {
     await page.goto(base+"/human/services?lang=en&limit=1");
     assert((await page.locator("main table").innerText()).includes("fixture-service-b-one"),"scoped service first page");
     await page.locator('main a[href*="cursor="]').click();
+    await page.waitForFunction(()=>!document.querySelector("main[aria-busy=true]"));
     assert((await page.locator("main table").innerText()).includes("fixture-service-b-two"),"scoped service continuation");
     assert(!(await page.locator("main table").innerText()).includes("fixture-service-a-one"),"foreign service list");
     const serviceURL=base+"/human/services/edit?id=fixture-service-b-one&lang=en";
@@ -163,7 +167,9 @@ export async function validateHumanPanelBrowser(page, base) {
     assert(foreignService.status()===403&&!(await readMain()).includes("fixture-node-a"),"foreign service dependencies rendered");
     await page.goto(base+"/human/resources?lang=en");
     await page.locator('main a[href^="/human/services?attach="]').first().click();
+    await page.waitForFunction(()=>!document.querySelector("main[aria-busy=true]"));
     await page.locator('main a.primary[href^="/human/services/edit"]').click();
+    await page.waitForFunction(()=>!document.querySelector("main[aria-busy=true]"));
     assert(await serviceForm.locator('input[name=binding_selection]').count()===1,"contextual exact binding lost");
     await serviceForm.locator('input[name=service_id]').fill("fixture-service-new-operator-b");
     await serviceForm.locator('input[name=service_name]').fill("Browser new logical fixture");
@@ -175,12 +181,14 @@ export async function validateHumanPanelBrowser(page, base) {
     await page.goto(base+"/human/connections?lang=en&limit=1");
     assert((await page.locator("main table").innerText()).includes("fixture-conn-b-one"),"scoped connection first page");
     await page.locator('main a[href*="cursor="]').click();
+    await page.waitForFunction(()=>!document.querySelector("main[aria-busy=true]"));
     assert((await page.locator("main table").innerText()).includes("fixture-conn-b-two"),"scoped connection second page");
     await page.goto(base+"/human/connections/group/fixture-conn-b-one?lang=en");
     assert((await readMain()).includes("2 / 2"),"current connection revision");
     assert(await page.locator('main form[method=post], main a[href^="/connectivity/"], main a[href^="/operations/"]').count()===0,"Owner action exposed");
     await page.locator('main input[name=revision]').fill("1");
     await page.locator('main form.inline-form button').click();
+    await page.waitForFunction(()=>!document.querySelector("main[aria-busy=true]"));
     assert((await readMain()).includes("fixture-conn-b-one original")&&(await readMain()).includes("1 / 2"),"historical connection revision");
     await page.locator('a[lang=fa]').click();
     assert((await readMain()).includes("fixture-conn-b-one original"),"history lost on locale change");

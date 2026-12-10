@@ -39,7 +39,9 @@ func testPanelCatalog(t *testing.T, ctx context.Context, p *panelTestClient, s *
 		t.Fatal("stale metadata mutated", e, n.Metadata)
 	}
 	requirePanelText(t, p.get("/nodes?group=edge&lang=en", 200), row.Node)
-	requirePanelText(t, p.get("/nodes?group=obsolete", 200), "No matching records.")
+	empty := p.get("/nodes?group=obsolete", 200)
+	requirePanelText(t, empty, "No nodes in this selection. Add a node or change your filters.")
+	requirePanelText(t, empty, `href="/node-onboarding"`)
 	// Select an exact native record from Connectivity, then use the same
 	// revisioned service API as CLI and MCP through the ordinary form.
 	attach := serviceAttachURL(row, row.CentralDesired, "central", page.Epoch, page.WriterGeneration)

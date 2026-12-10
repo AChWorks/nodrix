@@ -180,7 +180,13 @@ func TestConcurrentCounterLineageRetirement(t *testing.T) {
 				// while the old read is still in flight.
 				h := j.retainResourceLock(v.Key())
 				writerDone = make(chan struct{})
-				go func() { h.mu.Lock(); h.mu.Unlock(); j.releaseResourceLock(v.Key(), h); close(writerDone) }()
+				go func() {
+					h.mu.Lock()
+					//lint:ignore SA2001 The queued writer itself is the fixture; no protected data is modified.
+					h.mu.Unlock()
+					j.releaseResourceLock(v.Key(), h)
+					close(writerDone)
+				}()
 				defer func() {
 					cancel()
 					select {

@@ -47,12 +47,12 @@ func (c *operatorConsole) formFields(values url.Values, fields ...consoleField) 
 
 func (c *operatorConsole) guidedResource() error {
 	v := url.Values{}
-	eng, err := c.choice("Native resource kind", "نوع منبع بومی", []string{"stl", "backhaul", "frp", "address", "route"}, "")
+	eng, err := c.choice("Native resource kind", "نوع منبع بومی", nativeOperationEngines(), "")
 	if err != nil {
 		return err
 	}
 	v.Set("engine", eng)
-	options := []string{"ensure", "adopt", "inspect", "remove", "reconcile"}
+	options := nativeOperationActions()
 	if c.role == "agent" {
 		options = append(options, "takeover", "release")
 	}
@@ -86,7 +86,7 @@ func (c *operatorConsole) guidedResource() error {
 	// native engine remain responsible for validation and authorization.
 	switch eng {
 	case "stl":
-		backend, err := c.choice("STL backend", "Backend تانل STL", protocol.NativeSTLBackends(), "gre")
+		backend, err := c.choice("STL backend", "Backend تانل STL", protocol.STLPlainModes(), "gre")
 		if err != nil {
 			return err
 		}
@@ -98,35 +98,65 @@ func (c *operatorConsole) guidedResource() error {
 			consoleField{"peer", "Peer tunnel IPv4", "IPv4 تانل مقابل", true}); err != nil {
 			return err
 		}
-		if backend != "ipip" {
+		if stlModeGRE(backend) {
 			if err = c.formFields(v, consoleField{"key", "Optional GRE key", "کلید اختیاری GRE", false}); err != nil {
 				return err
 			}
 		}
-		if backend == protocol.STLModeGREFou {
-			if err = c.formFields(v, consoleField{"udp_port", "UDP port", "پورت UDP", true}); err != nil {
+		if stlModeUDPPorts(backend) {
+			if err = c.formFields(v, consoleField{"udp_port", "UDP receive port", "پورت دریافت UDP", stlModeGRE(backend)}); err != nil {
+				return err
+			}
+		}
+		advanced, e := c.choice("Advanced native STL settings?", "تنظیمات بومی پیشرفته STL؟", []string{"yes", "no"}, "no")
+		if e != nil {
+			return e
+		}
+		if advanced == "yes" {
+			if err = c.guidedPlainSTLAdvanced(v, "", stlModeGRE(backend)); err != nil {
 				return err
 			}
 		}
 	case "backhaul":
-		role, err := c.choice("Backhaul role", "نقش Backhaul", []string{"server", "client"}, "")
+		role, err := c.choice("Backhaul role", "نقش Backhaul", []string{protocol.BackhaulServer, protocol.BackhaulClient}, "")
 		if err != nil {
 			return err
 		}
 		v.Set("role", role)
-		v.Set("transport", "tcp")
+		mode, err := c.choice("Backhaul transport", "انتقال Backhaul", protocol.NativeBackhaulTransports(), protocol.BackhaulTCP)
+		if err != nil {
+			return err
+		}
+		v.Set("transport", mode)
 		if err = c.formFields(v, consoleField{"tunnel", "Tunnel endpoint host:port", "آدرس و پورت تانل", true}, consoleField{"credential", "Local credential reference (not secret)", "مرجع محلی Credential (نه مقدار محرمانه)", true}); err != nil {
 			return err
 		}
-		if role == "server" {
-			if err = c.formFields(v, consoleField{"entry", "Entry bind host:port", "آدرس و پورت ورودی", true}, consoleField{"backend_endpoint", "Backend endpoint host:port", "آدرس و پورت Backend", true}); err != nil {
+		if role == protocol.BackhaulServer {
+			if err = c.connectionRows(v, backhaulMappingFields); err != nil {
 				return err
 			}
-			udp, err := c.choice("UDP forwarding", "ارسال UDP", []string{"yes", "no"}, "no")
-			if err != nil {
+			profile, _ := protocol.BackhaulProfile(mode)
+			if profile.AcceptUDP {
+				udp, e := c.choice("UDP forwarding", "ارسال UDP", []string{"yes", "no"}, "no")
+				if e != nil {
+					return e
+				}
+				v.Set("accept_udp", udp)
+			}
+			if profile.TLS {
+				if err = c.formFields(v, consoleField{"certificate", "Local certificate reference", "مرجع محلی گواهی", true}, consoleField{"private_key", "Local key reference", "مرجع محلی کلید", true}); err != nil {
+					return err
+				}
+			}
+		}
+		advanced, e := c.choice("Advanced native Backhaul settings?", "تنظیمات بومی پیشرفته Backhaul؟", []string{"yes", "no"}, "no")
+		if e != nil {
+			return e
+		}
+		if advanced == "yes" {
+			if err = c.guidedBackhaulOptions(v, mode, role); err != nil {
 				return err
 			}
-			v.Set("udp", udp)
 		}
 	case "frp":
 		if err = c.frpForm(v); err != nil {
@@ -141,6 +171,7 @@ func (c *operatorConsole) guidedResource() error {
 		if e != nil {
 			return e
 		}
+		v.Set("attachment_kind", attachment)
 		if attachment == "typed" {
 			if err = c.formFields(v, consoleField{"attachment_engine", "Attachment engine", "انجین اتصال", true}, consoleField{"attachment_instance", "Attachment instance ID", "شناسه اتصال", true}); err != nil {
 				return err
@@ -158,9 +189,6 @@ func (c *operatorConsole) guidedResource() error {
 	command, err := parseNativeOperationForm(&panelOperations{Form: map[string]string{}}, v)
 	if err != nil {
 		return err
-	}
-	if eng == "route" && v.Get("attachment_engine") != "" {
-		command.Resource.Route.AttachmentRef = &protocol.AttachmentRef{Engine: v.Get("attachment_engine"), Instance: v.Get("attachment_instance")}
 	}
 	if err = command.Resource.Validate(); err != nil {
 		return diagnostic.Known("console.resource", "validation", err)

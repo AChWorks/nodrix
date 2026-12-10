@@ -81,6 +81,17 @@ func TestOperatorRoleLanguagePlainMenu(t *testing.T) {
 	}
 }
 
+func TestOperatorInvalidLanguageFeedbackFullScreen(t *testing.T) {
+	t.Setenv("TERM", "xterm")
+	var out bytes.Buffer
+	if err := runOperatorConsole(context.Background(), []string{"-role", "agent"}, strings.NewReader("6\ninvalid\n\n6\nfa\n0\n"), &out, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Unknown language.\nEnter to continue") || !strings.Contains(out.String(), "زبان") {
+		t.Fatalf("invalid language feedback was not retained: %s", out.String())
+	}
+}
+
 func operatorTestSocket(t *testing.T, handler http.HandlerFunc) string {
 	t.Helper()
 	sock := filepath.Join(t.TempDir(), "api.sock")

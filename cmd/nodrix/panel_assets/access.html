@@ -49,13 +49,13 @@
 <form method="post" action="/settings/access/preview" class="fields">
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="expected_revision" value="{{.ExpectedRevision}}">
 <label>{{t $.Lang "id"}}<input name="id" dir="ltr" value="{{.ID}}" required {{if .ExpectedRevision}}readonly{{end}}></label>
-{{if .ExpectedRevision}}<label>{{t $.Lang "access_action"}}<select name="action"><option value="edit" {{if eq .Action "edit"}}selected{{end}}>{{t $.Lang "access_edit"}}</option><option value="issue" {{if eq .Action "issue"}}selected{{end}}>{{t $.Lang "access_rotate"}}</option><option value="revoke" {{if eq .Action "revoke"}}selected{{end}}>{{t $.Lang "access_revoke"}}</option></select></label>{{else}}<input type="hidden" name="action" value="issue">{{end}}
+{{if .ExpectedRevision}}<label>{{t $.Lang "access_action"}}<span class="select-control"><select name="action"><option value="edit" {{if eq .Action "edit"}}selected{{end}}>{{t $.Lang "access_edit"}}</option><option value="issue" {{if eq .Action "issue"}}selected{{end}}>{{t $.Lang "access_rotate"}}</option><option value="revoke" {{if eq .Action "revoke"}}selected{{end}}>{{t $.Lang "access_revoke"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label>{{else}}<input type="hidden" name="action" value="issue">{{end}}
 <label>{{t $.Lang "access_expiry"}}<input name="expires_at" value="{{.Expiry}}" placeholder="2027-01-01T00:00:00Z" dir="ltr"></label>
 <p class="sub">{{t $.Lang "access_grant_help"}}</p>
 <fieldset><legend>{{t $.Lang "access_grants"}}</legend>
 <div data-repeat-list>{{range .Grants}}{{template "access_grant_row" (dict "lang" $.Lang "grant" .)}}{{end}}</div>
 <template data-repeat-template>{{template "access_grant_row" (dict "lang" $.Lang)}}</template>
-<button type="button" data-repeat-add>{{t $.Lang "access_add_grant"}}</button>
+<button type="button" data-repeat-add>{{template "panel_icon" "add"}}{{t $.Lang "access_add_grant"}}</button>
 </fieldset>
 <datalist id="access-operations"><option value="*"></option>{{range $.Access.Operations}}<option value="{{.}}"></option>{{end}}</datalist>
 <datalist id="access-resources"><option value="*"></option>{{range $.Access.Catalogs}}<option value="backup_catalog:{{.ID}}">{{.Path}}</option>{{end}}</datalist>
@@ -66,12 +66,12 @@
 {{end}}
 {{end}}
 {{define "access_grant_row"}}
-<fieldset data-repeat-row class="record"><legend>{{t .lang "access_grant"}}</legend><div class="two-col">
-<label>{{t .lang "access_operation"}}<input list="access-operations" name="grant_operation" dir="ltr" value="{{with .grant}}{{.Operation}}{{end}}"></label>
+<fieldset data-repeat-row><legend>{{t .lang "access_grant"}}</legend><div class="two-col">
+<label>{{t .lang "access_operation"}}<span class="suggestion-control" dir="ltr"><input list="access-operations" name="grant_operation" dir="ltr" value="{{with .grant}}{{.Operation}}{{end}}">{{template "panel_icon" "search"}}</span></label>
 <label>{{t .lang "access_node"}}<input name="grant_node" dir="ltr" value="{{with .grant}}{{.Node}}{{end}}"></label>
-<label>{{t .lang "access_resource"}}<input list="access-resources" name="grant_resource" dir="ltr" value="{{with .grant}}{{.Resource}}{{end}}"></label>
+<label>{{t .lang "access_resource"}}<span class="suggestion-control" dir="ltr"><input list="access-resources" name="grant_resource" dir="ltr" value="{{with .grant}}{{.Resource}}{{end}}">{{template "panel_icon" "search"}}</span></label>
 <label>{{t .lang "access_native_action"}}<input name="grant_action" dir="ltr" value="{{with .grant}}{{.Action}}{{end}}"></label>
-</div><button type="button" data-repeat-remove>{{t .lang "access_remove_grant"}}</button></fieldset>
+</div><button type="button" data-repeat-remove>{{template "panel_icon" "remove"}}{{t .lang "access_remove_grant"}}</button></fieldset>
 {{end}}
 {{define "access_grants_table"}}
 <div class="table-wrap"><table><thead><tr><th>{{t .lang "access_operation"}}</th><th>{{t .lang "access_node"}}</th><th>{{t .lang "access_resource"}}</th><th>{{t .lang "access_native_action"}}</th></tr></thead><tbody>{{range .grants}}<tr><td data-label="{{t $.lang "access_operation"}}"><bdi>{{.Operation}}</bdi></td><td data-label="{{t $.lang "access_node"}}"><bdi>{{.Node}}</bdi></td><td data-label="{{t $.lang "access_resource"}}"><bdi class="mono">{{.Resource}}</bdi></td><td data-label="{{t $.lang "access_native_action"}}"><bdi>{{if .Action}}{{.Action}}{{else}}—{{end}}</bdi></td></tr>{{else}}<tr><td colspan="4">{{t .lang "access_no_grants"}}</td></tr>{{end}}</tbody></table></div>

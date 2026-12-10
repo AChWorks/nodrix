@@ -286,6 +286,31 @@ verified separately from the denied local readiness receipt. Requires
 the native `ip` executable. This is not a host package install, external
 network outage, installed systemd acceptance or SSH qualification.
 
+For the ordinary fresh Controller composition, run
+`python3 -B validation/stage-b/controller-setup.py` as an unprivileged
+test user with Go and native PostgreSQL tools. It creates a private
+cluster, qualifies marked dedicated database/role provisioning, exact
+replay and foreign ownership conflicts, exercises bind-conflict recovery,
+then verifies the actual Controller process, HTTPS owner login and
+onboarding catalog through the selected certificate. It checks the local
+dashboard probe, retained configuration and activation identity, stale
+receipt rejection after stopping the process, and scoped cleanup. The
+manager in this fixture is intentionally private, not actual systemd.
+Current real native systemd installed evidence belongs to the R1
+candidate PR and checklist, not this reproducibility command.
+
+For release launcher and source-tree regression, run
+`python3 -B -m unittest discover -s packaging -p 'test_*.py' -v`.
+The Controller and Agent launcher tests exercise the same template with
+a harmless local executable and actual loopback HTTPS (curl and openssl required for the
+TLS case), including exact adjacent/explicit local selection, accepted
+TLS, digest/length mismatch, rejected insecure redirect/untrusted CA,
+native exit status and scoped temporary cleanup. ShellCheck is used
+when present. The candidate verifier also checks the complete launcher
+inventory and binds each role to the source template and exact release
+identity; actual public release retrieval and native installation remain
+separate evidence.
+
 For native package ownership and selected-account diagnostic boundary
 checks, run the ordinary `TestNativePackageObservation*` and
 `TestInstallationProbeFailureDiagnostics` tests. On a selected
@@ -2033,3 +2058,27 @@ credential/review state, native compact ZIP restore, writer handover,
 exact retired credential revocation/retry, and historical receipt
 preservation. It is not a browser login/session or installed native
 tunnel/traffic qualification. An opt-in skip is not a pass.
+
+### Shared presentation regression (R1)
+
+`go test ./cmd/nodrix -run TestPanelSharedPresentationContract -count=1` checks literal
+template translation keys and both-language rendering of the shared synthetic views.
+The opt-in `NODRIX_UI_AUDIT=1 go test ./cmd/nodrix -run '^TestPanelPresentationBrowserFixture$' -count=1 -v`
+serves the actual embedded Web templates, stylesheet, scripts and fonts on a private
+loopback listener. Run `validatePanelPresentationBrowser(page, base)` from
+`presentation-browser.mjs` in an isolated Playwright browser, and run `validateReadNavigationBrowser(page, base)` from `navigation-browser.mjs` in a separate isolated browser. After both pass, create only the printed completion marker. Optional `{parts:N,part:i}` partitions the matrix for
+parallel isolated runs. This checks EN/FA, both themes, 320/390/800/1440 px widths,
+headings, visible control names, overflow, navigation hover and keyboard behavior,
+and the recovery detail disclosure and confirmation contract. No login, production
+data, native execution or POST action is installed. Existing feature-specific
+browser/operation tests still own their interaction and authorization contracts;
+this shared fixture is not exhaustive accessibility certification or user research.
+
+The canonical fixture GET destinations exercise the embedded progressive
+navigation enhancement: actual same-document GETs, stable shell, active-tab
+no-op, native local field updates, URL/history, draft-discard cancellation,
+request interruption/retry, stale-read cancellation and login-document
+fallback. All fixture data is synthetic; this does not replace real protected
+session and permission-scoped browser qualification. The production server
+continues to render and authorize every routed read. Native POST/review,
+download and authentication boundaries retain their existing document behavior.

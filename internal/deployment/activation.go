@@ -617,46 +617,84 @@ func (s VersionStore) applyPreparedActivation(ctx context.Context, root *os.Root
 	return out, nil
 }
 
-func (s VersionStore) finishActivation(ctx context.Context, root *os.Root, name string, record ActivationRecord, executable string, runtime ActivationRuntime) (ActivationRecord, error) {
-	selected, err := readSelection(root, record.Request.Role)
+// VerifyActivationReadiness observes current health of an already verified
+// activation. A historical receipt is not evidence that its service is
+// still running. No restart, state change or receipt rewrite is implied.
+func (s VersionStore) VerifyActivationReadiness(ctx context.Context, p ActivationRequest, runtime ActivationRuntime) (ProcessEvidence, error) {
+	if err := p.validate(runtime); err != nil {
+		return ProcessEvidence{}, err
+	}
+	root, err := s.open(ctx)
 	if err != nil {
-		return record, err
+		return ProcessEvidence{}, err
 	}
-	if selected != record.Request.Target.SHA256 {
-		return record, activationError("reconcile", "conflict", "selected target not established; inspect before further effects")
+	defer root.Close()
+	lock, err := lockRole(root, p.Role)
+	if err != nil {
+		return ProcessEvidence{}, err
 	}
-	if err = inspectVersion(ctx, root, record.Request.Target); err != nil {
-		return record, err
+	defer lock.Close()
+	record, err := readActivation(root, activationName(p))
+	if err != nil {
+		return ProcessEvidence{}, err
+	}
+	executable, _ := s.Executable(p.Role)
+	if record.Request != p || record.Phase != "verified" || runtime.Executable != executable {
+		return ProcessEvidence{}, activationError("readiness", "conflict", "select an exact verified activation and service binding")
+	}
+	return verifyActivatedProcess(ctx, root, p, executable, runtime)
+}
+
+// Caller holds the role lock. Reuse this same fresh identity and
+// application readiness qualification when completing an activation.
+func verifyActivatedProcess(ctx context.Context, root *os.Root, p ActivationRequest, executable string, runtime ActivationRuntime) (ProcessEvidence, error) {
+	selected, err := readSelection(root, p.Role)
+	if err != nil {
+		return ProcessEvidence{}, err
+	}
+	if selected != p.Target.SHA256 {
+		return ProcessEvidence{}, activationError("reconcile", "conflict", "selected target not established; inspect before further effects")
+	}
+	if err = inspectVersion(ctx, root, p.Target); err != nil {
+		return ProcessEvidence{}, err
 	}
 	o, err := inspectActivationProcess(ctx, executable, runtime)
 	if err != nil {
-		return record, err
+		return ProcessEvidence{}, err
 	}
-	if !exactActivated(o, record.Request.Target) {
-		return record, activationError("reconcile", "unknown", "selected target not verified as the running service")
+	if !exactActivated(o, p.Target) {
+		return ProcessEvidence{}, activationError("reconcile", "unknown", "selected target not verified as the running service")
 	}
 	if err = runtime.Ready(ctx, o.Running.PID); err != nil {
-		return record, diagnostic.Wrap("deployment.activation_readiness", err)
+		return ProcessEvidence{}, diagnostic.Wrap("deployment.activation_readiness", err)
 	}
 	again, err := inspectActivationProcess(ctx, executable, runtime)
 	if err != nil {
-		return record, err
+		return ProcessEvidence{}, err
 	}
-	if !exactActivated(again, record.Request.Target) || !sameActivationProcess(o.Running, again.Running) {
-		return record, activationError("reconcile", "conflict", "service incarnation changed during readiness verification")
+	if !exactActivated(again, p.Target) || !sameActivationProcess(o.Running, again.Running) {
+		return ProcessEvidence{}, activationError("reconcile", "conflict", "service incarnation changed during readiness verification")
 	}
-	selected, err = readSelection(root, record.Request.Role)
+	selected, err = readSelection(root, p.Role)
+	if err != nil {
+		return ProcessEvidence{}, err
+	}
+	if selected != p.Target.SHA256 {
+		return ProcessEvidence{}, activationError("reconcile", "conflict", "target selection changed during readiness verification")
+	}
+	return *again.Running, nil
+}
+
+func (s VersionStore) finishActivation(ctx context.Context, root *os.Root, name string, record ActivationRecord, executable string, runtime ActivationRuntime) (ActivationRecord, error) {
+	process, err := verifyActivatedProcess(ctx, root, record.Request, executable, runtime)
 	if err != nil {
 		return record, err
-	}
-	if selected != record.Request.Target.SHA256 {
-		return record, activationError("reconcile", "conflict", "target selection changed during readiness verification")
 	}
 	// Historical receipt is published only after positive native and
 	// application evidence for the same selected service incarnation.
 	now := time.Now().UTC()
 	verified := record
-	verified.Phase, verified.VerifiedAt, verified.VerifiedProcess = "verified", &now, again.Running
+	verified.Phase, verified.VerifiedAt, verified.VerifiedProcess = "verified", &now, &process
 	if err = writeActivation(ctx, root, name, verified, false); err != nil {
 		return record, err
 	}

@@ -539,7 +539,7 @@ func TestTelemetryConflictSurvivesEvictionAndRestart(t *testing.T) {
 			// immutable diagnostic snapshot even if the FIFO is empty.
 			sp = openSpool(t, path, 1)
 			p, conflicted, exists, err = readDelivery(ctx, sp.db)
-			if err != nil || !exists || !reflect.DeepEqual(p, original) {
+			if err != nil || !exists || !reflect.DeepEqual(p, original) || conflicted != (mode != "failed_latch") {
 				t.Fatal("restart lost conflict evidence", p, err)
 			}
 			if _, err = syncer.publishTelemetry(ctx, sp, protocol.TelemetryPosition{}); !errors.Is(err, ErrTelemetryReconciliation) {

@@ -141,7 +141,7 @@ func TestNativeHumanPanel(t *testing.T) {
 		}
 		return rev
 	}
-	rev := create("operator-a", "fixture-node-a")
+	create("operator-a", "fixture-node-a")
 	create("operator-b", "fixture-node-b")
 	saveOnly := form("operator-c", "fixture-node-a", "", pass, true)
 	saveOnly["grant_operation"] = []string{"service_save", "node_metadata_save"}
@@ -330,7 +330,7 @@ func TestNativeHumanPanel(t *testing.T) {
 	channels.Set("expected_revision", channelRev)
 	channels.Set("api_enabled", "yes")
 	body, _ = a.post("/human/settings/preview", channels, 200)
-	rev = opsValue(t, body, "prepared")
+	rev := opsValue(t, body, "prepared")
 	submit(a, "/human/settings", rev, 303)
 	linked, e = store.ReadLinkedConnection(ctx, "fixture-linked", "operator-a", "api")
 	must(e)
