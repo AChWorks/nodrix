@@ -138,3 +138,18 @@ func TestDefaultAgentBootstrapTemplateSystemdSyntax(t *testing.T) {
 		t.Fatalf("native template parse failed: %v %s", err, output)
 	}
 }
+
+func TestControllerBootstrapTemplateUsesNativeDefinition(t *testing.T) {
+	raw, err := ControllerBootstrapTemplate("nodrix-test", "/usr/local/libexec/nodrix-test", 123, 456)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"User=123\n", "Group=456\n", "RuntimeDirectory=nodrix-test\n", "StateDirectory=nodrix-test\n", "ProtectSystem=strict\n", "ProtectHome=true\n", "\"-panel-config\" \"/var/lib/nodrix-test/panel.json\"", "\"-config\" \"/var/lib/nodrix-test/configuration/controller.json\""} {
+		if !strings.Contains(string(raw), want) {
+			t.Fatalf("missing %q", want)
+		}
+	}
+	if _, err := ControllerBootstrapTemplate("../other", "/opt/nodrix", 123, 456); err == nil {
+		t.Fatal("invalid native instance accepted")
+	}
+}

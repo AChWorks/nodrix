@@ -55,6 +55,13 @@ func ProvisionLocalDatabase(ctx context.Context, p LocalDatabaseSelection) (err 
 		return diagnostic.WithDetail("controller.database.provision.connect", "unavailable", "selected local PostgreSQL administrator connection unavailable", err)
 	}
 	defer conn.Close(context.Background())
+	var maxIdentifierBytes int
+	if err = conn.QueryRow(ctx, "SELECT current_setting('max_identifier_length')::int").Scan(&maxIdentifierBytes); err != nil {
+		return err
+	}
+	if len(p.Name) > maxIdentifierBytes || len(p.Role) > maxIdentifierBytes {
+		return localDatabaseError("selection", "selected native identifier exceeds PostgreSQL's actual identifier length; choose a shorter instance name")
+	}
 	// Serialize cooperating first installations of this role/database.
 	if _, err = conn.Exec(ctx, "SELECT pg_advisory_lock(hashtext($1)::bigint)", "nodrix-setup:"+p.Role); err != nil {
 		return err

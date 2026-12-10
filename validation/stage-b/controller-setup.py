@@ -69,8 +69,21 @@ def qualify(life):
     process.wait_for("private PostgreSQL", pg_ready, check=life.check)
     admin = [str(pg / "psql"), "-X", "-v", "ON_ERROR_STOP=1", "-h", str(pg_socket),
              "-p", "5432", "-U", "fixture_admin", "-d", "postgres"]
-    run(*admin, "-c", "CREATE ROLE fixture_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE")
-    run(*admin, "-c", "CREATE DATABASE nodrix_setup_fixture OWNER fixture_app")
+    db_selection = {"socket": str(pg_socket), "port": "5432", "administrator": "fixture_admin",
+                    "name": "nodrix_setup_fixture", "role": "fixture_app",
+                    "epoch": "fixture-controller-setup"}
+    def provision(selection, expect=True):
+        result = subprocess.run([str(binary), "deployment-local", "-provision-local-database"],
+                                input=json.dumps(selection).encode(), capture_output=True, timeout=30)
+        assert (result.returncode == 0) == expect, result.stderr.decode()
+    provision(db_selection)
+    provision(db_selection)
+    conflicting = dict(db_selection, epoch="unrelated-installation")
+    provision(conflicting, expect=False)
+    run(*admin, "-c", "CREATE ROLE fixture_foreign LOGIN")
+    provision(dict(db_selection, role="fixture_foreign", name="foreign_database"), expect=False)
+    assert run(*admin, "-Atc", "SELECT count(*) FROM pg_database WHERE datname='foreign_database'").strip() == b"0"
+    print("CONTROLLER_SETUP_NATIVE_DATABASE_PROVISION_REPLAY_CONFLICT_PASS", flush=True)
 
     state = root / "state"
     state.mkdir()
@@ -168,6 +181,11 @@ def qualify(life):
         with opener.open(request, timeout=5) as res:
             assert res.status == 200
             assert ("default:" + prepared["onboarding"]["revision"]).encode() in res.read()
+        panel_probe = subprocess.run([str(binary), "deployment-local", "-controller-setup-panel-probe"],
+                                     input=json.dumps(prepared["panel_configuration"]).encode(),
+                                     capture_output=True, timeout=35)
+        assert panel_probe.returncode == 0, panel_probe.stderr.decode()
+        assert json.loads(panel_probe.stdout)["state"] == "local_https_verified"
         print("CONTROLLER_SETUP_NATIVE_PROCESS_HTTPS_OWNER_CATALOG_PASS", flush=True)
 
         # Exact replay needs neither the initial password file nor an
@@ -201,6 +219,10 @@ def qualify(life):
         assert stopped["state"] == "readiness_unconfirmed"
         assert stopped["activation"]["phase"] == "verified"
         assert manager.calls == ["reload", "restart", "enable"]
+        stopped_panel = subprocess.run([str(binary), "deployment-local", "-controller-setup-panel-probe"],
+                                       input=json.dumps(prepared["panel_configuration"]).encode(),
+                                       capture_output=True, timeout=35)
+        assert stopped_panel.returncode != 0
         print("CONTROLLER_SETUP_EXACT_REPLAY_AND_STALE_RECEIPT_PASS", flush=True)
 
     print("CONTROLLER_SETUP_COMPOSED_INSTALL_PASS", identity["sha256"], identity["bytes"],

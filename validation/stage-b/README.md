@@ -286,6 +286,19 @@ verified separately from the denied local readiness receipt. Requires
 the native `ip` executable. This is not a host package install, external
 network outage, installed systemd acceptance or SSH qualification.
 
+For the ordinary fresh Controller composition, run
+`python3 -B validation/stage-b/controller-setup.py` as an unprivileged
+test user with Go and native PostgreSQL tools. It creates a private
+cluster, qualifies marked dedicated database/role provisioning, exact
+replay and foreign ownership conflicts, exercises bind-conflict recovery,
+then verifies the actual Controller process, HTTPS owner login and
+onboarding catalog through the selected certificate. It checks the local
+dashboard probe, retained configuration and activation identity, stale
+receipt rejection after stopping the process, and scoped cleanup. The
+manager in this fixture is intentionally private, not actual systemd.
+Current real native systemd installed evidence belongs to the R1
+candidate PR and checklist, not this reproducibility command.
+
 For native package ownership and selected-account diagnostic boundary
 checks, run the ordinary `TestNativePackageObservation*` and
 `TestInstallationProbeFailureDiagnostics` tests. On a selected

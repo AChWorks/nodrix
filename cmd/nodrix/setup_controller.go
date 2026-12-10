@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -11,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -47,6 +50,7 @@ type controllerHostIntent struct {
 }
 type controllerHostResult struct {
 	State             string                 `json:"state"`
+	PanelState        string                 `json:"panel_state,omitempty"`
 	Intent            string                 `json:"intent,omitempty"`
 	OwnerPasswordFile string                 `json:"owner_password_file,omitempty"`
 	Setup             *controllerSetupResult `json:"setup,omitempty"`
@@ -67,6 +71,7 @@ func setupCommand(ctx context.Context, args []string, out, prompts io.Writer) er
 	f.SetOutput(prompts)
 	p := controllerHostSelection{}
 	digest := f.String("sha256", "", "independently accepted SHA-256 of this executable")
+	asJSON := f.Bool("json", false, "emit the complete structured installation receipt")
 	f.StringVar(&p.Version, "version", "", "selected release version")
 	f.StringVar(&p.Instance, "instance", "nodrix-controller", "dedicated local Controller instance")
 	f.StringVar(&p.IP, "ip", "", "server IP used for initial dashboard HTTPS")
@@ -126,9 +131,20 @@ func setupCommand(ctx context.Context, args []string, out, prompts io.Writer) er
 			return setupError("host_arguments", "select initial dashboard IP or explicit HTTPS dashboard URL")
 		}
 	}
+	if p.PanelURL != "" {
+		panelURL, e := url.Parse(p.PanelURL)
+		if e != nil || panelURL.Scheme != "https" || panelURL.Hostname() == "" || panelURL.User != nil || panelURL.RawQuery != "" || panelURL.Fragment != "" || (panelURL.Path != "" && panelURL.Path != "/") {
+			return setupError("host_arguments", "select an HTTPS dashboard URL")
+		}
+		// A selected domain origin without a certificate uses an existing
+		// trusted HTTPS ingress, even if the machine identity is an IP.
+		if p.IP == "" && p.Certificate == "" && net.ParseIP(panelURL.Hostname()) != nil {
+			p.IP = net.ParseIP(panelURL.Hostname()).String()
+		}
+	}
 	if p.PanelListen == "" {
 		p.PanelListen = ":7788"
-		if p.PanelURL != "" && p.Certificate == "" && p.IP == "" {
+		if p.PanelURL != "" && p.Certificate == "" && hostPanelInitialIP(p) == "" {
 			p.PanelListen = "127.0.0.1:7788"
 		}
 	}
@@ -139,11 +155,9 @@ func setupCommand(ctx context.Context, args []string, out, prompts io.Writer) er
 			return setupError("host_arguments", "select nonzero native bind ports")
 		}
 	}
-	if p.PanelURL != "" {
-		panelURL, e := url.Parse(p.PanelURL)
-		if e != nil || panelURL.Scheme != "https" || panelURL.Hostname() == "" || panelURL.User != nil || panelURL.RawQuery != "" || panelURL.Fragment != "" || (panelURL.Path != "" && panelURL.Path != "/") {
-			return setupError("host_arguments", "select an HTTPS dashboard URL")
-		}
+	if p.Certificate != "" && p.PanelURL == "" {
+		_, port, _ := net.SplitHostPort(p.PanelListen)
+		p.PanelURL = "https://" + net.JoinHostPort(p.IP, port)
 	}
 	// Check the actual kernel-selected executable and copy only the
 	// independently accepted bytes, never an unverified network source.
@@ -157,7 +171,39 @@ func setupCommand(ctx context.Context, args []string, out, prompts io.Writer) er
 		return err
 	}
 	result, err := setupControllerHost(ctx, p, exe, prompts)
-	return errors.Join(err, emitRecovery(out, result))
+	if *asJSON {
+		return errors.Join(err, emitRecovery(out, result))
+	}
+	fmt.Fprintln(out, "Controller setup:", result.State)
+	if result.Setup != nil && result.Setup.PanelURL != "" {
+		fmt.Fprintln(out, "Dashboard:", result.Setup.PanelURL)
+		fmt.Fprintln(out, "Dashboard readiness:", result.PanelState)
+		if result.Setup.PanelCertificate != "" {
+			fmt.Fprintln(out, "Selected public certificate:", result.Setup.PanelCertificate)
+		}
+	}
+	if result.OwnerPasswordFile != "" {
+		fmt.Fprintln(out, "Owner:", p.Owner)
+		fmt.Fprintln(out, "Initial password file (local administrator only):", result.OwnerPasswordFile)
+	}
+	if result.Intent != "" {
+		fmt.Fprintln(out, "Installation receipt:", result.Intent)
+	}
+	return err
+}
+
+func hostPanelInitialIP(p controllerHostSelection) string {
+	if p.Certificate != "" {
+		return ""
+	}
+	if p.PanelURL == "" {
+		return p.IP
+	}
+	u, err := url.Parse(p.PanelURL)
+	if err == nil && p.IP != "" && net.ParseIP(u.Hostname()) != nil && net.ParseIP(u.Hostname()).Equal(net.ParseIP(p.IP)) {
+		return p.IP
+	}
+	return ""
 }
 
 func hostNative(ctx context.Context, stage, program string, args ...string) error {
@@ -391,9 +437,30 @@ func setupControllerHost(ctx context.Context, p controllerHostSelection, source 
 			if e = hostNative(ctx, "host_packages", "apt-get", "update"); e != nil {
 				return out, e
 			}
-			if e = hostNative(ctx, "host_packages", "apt-get", "install", "-y", "postgresql"); e != nil {
+			// Reuse the native preview parser. An automatic first-install
+			// transaction may add missing dependencies, not silently
+			// remove or upgrade a shared installed prerequisite.
+			effects, _, e := nativeAPTSimulation(ctx, "apt-get", []string{"postgresql"})
+			if e != nil {
 				return out, e
 			}
+			for _, effect := range effects {
+				if effect.Action == "Remv" || effect.Action == "Purg" || (effect.Action == "Inst" && effect.Previous != "" && effect.Previous != effect.Selected) {
+					return out, setupError("host_packages", "native prerequisite installation would alter installed packages; review the native transaction or select an existing database")
+				}
+			}
+			// Let a native transaction finish even if the setup caller
+			// disconnects; its actual subsequent readback determines reuse.
+			if e = ctx.Err(); e != nil {
+				return out, e
+			}
+			cmd := exec.Command("apt-get", "install", "-y", "--no-remove", "--no-upgrade", "postgresql")
+			cmd.Stdin = os.Stdin
+			cmd.Stdout, cmd.Stderr = prompts, prompts
+			if e = cmd.Run(); e != nil {
+				return out, diagnostic.Wrap("deployment.controller_setup.host_packages", e)
+			}
+
 			postgres, e = user.Lookup("postgres")
 			if e != nil {
 				return out, e
@@ -420,10 +487,7 @@ func setupControllerHost(ctx context.Context, p controllerHostSelection, source 
 	}
 	// Retrying a configured installation need not retain an initial password.
 	defer clear(password)
-	plan := localControllerSetupPlan{Directory: state, Epoch: intent.Epoch, ControllerURL: p.ControllerURL, Listen: p.Listen, Socket: filepath.Join("/run", p.Instance, "api.sock"), Version: p.Version, AgentBinary: executable, AgentIdentity: p.Binary, Panel: controllerSetupPanel{Owner: p.Owner, InitialIP: p.IP, Listen: p.PanelListen, PublicURL: p.PanelURL, Certificate: p.Certificate, Key: p.Key, SaveSSHCredentials: p.SaveSSHCredentials}}
-	if p.Certificate != "" || (p.PanelURL != "" && p.IP == "") {
-		plan.Panel.InitialIP = ""
-	}
+	plan := localControllerSetupPlan{Directory: state, Epoch: intent.Epoch, ControllerURL: p.ControllerURL, Listen: p.Listen, Socket: filepath.Join("/run", p.Instance, "api.sock"), Version: p.Version, AgentBinary: executable, AgentIdentity: p.Binary, Panel: controllerSetupPanel{Owner: p.Owner, InitialIP: hostPanelInitialIP(p), Listen: p.PanelListen, PublicURL: p.PanelURL, Certificate: p.Certificate, Key: p.Key, SaveSSHCredentials: p.SaveSSHCredentials}}
 	var prepared controllerSetupResult
 	err = hostSetupChild(ctx, executable, "-controller-setup-input", account, controllerSetupInput{Plan: plan, DSN: dsn, Password: password}, &prepared, prompts)
 	out.Setup = &prepared
@@ -468,7 +532,21 @@ func setupControllerHost(ctx context.Context, p controllerHostSelection, source 
 	result, err := runPreparedLocalInstallation(ctx, install, nil)
 	out.Installation = &result
 	out.State = result.State
-	return out, err
+	if err != nil {
+		return out, err
+	}
+	// Controller mTLS readiness is independent of the optional panel.
+	// The ordinary setup selected a panel: verify the actual listener
+	// separately rather than calling a failed dashboard ready.
+	var panelState struct {
+		State string `json:"state"`
+	}
+	if err = hostSetupChild(ctx, executable, "-controller-setup-panel-probe", account, prepared.PanelConfiguration, &panelState, prompts); err != nil {
+		out.State = "panel_unconfirmed"
+		return out, err
+	}
+	out.PanelState = panelState.State
+	return out, nil
 }
 
 func runControllerSetupInput(ctx context.Context, in io.Reader, out io.Writer) error {
@@ -506,4 +584,76 @@ func runProvisionLocalDatabase(ctx context.Context, in io.Reader) error {
 		return err
 	}
 	return controller.ProvisionLocalDatabase(ctx, p)
+}
+
+// Observe the actual locally selected dashboard, without sending an
+// owner password, bypassing TLS validation or inferring public ingress.
+func runControllerSetupPanelProbe(ctx context.Context, in io.Reader, out io.Writer) error {
+	var path string
+	if err := decodeConfig(in, &path); err != nil {
+		return err
+	}
+	p, err := loadPanelConfig(path)
+	if err != nil {
+		return err
+	}
+	host, port, err := net.SplitHostPort(p.Listen)
+	if err != nil {
+		return err
+	}
+	switch host {
+	case "", "0.0.0.0":
+		host = "127.0.0.1"
+	case "::":
+		host = "::1"
+	}
+	target := net.JoinHostPort(host, port)
+	state := "local_listener_observed_public_ingress_unverified"
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	if p.Cert == "" {
+		conn, e := dialer.DialContext(ctx, "tcp", target)
+		if e != nil {
+			return diagnostic.Wrap("deployment.controller_setup.panel_listener", e)
+		}
+		conn.Close()
+	} else {
+		cert, e := os.ReadFile(p.Cert)
+		if e != nil {
+			return diagnostic.Wrap("deployment.controller_setup.panel_certificate", e)
+		}
+		roots := x509.NewCertPool()
+		if !roots.AppendCertsFromPEM(cert) {
+			return setupError("panel_probe", "selected dashboard public certificate is invalid")
+		}
+		origin, e := p.origin()
+		if e != nil {
+			return e
+		}
+		if origin == nil {
+			return setupError("panel_probe", "selected dashboard HTTPS origin is unavailable")
+		}
+		// Dial the local native bind, preserving the selected TLS name
+		// and HTTP Host; no external network request or credential.
+		tr := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}, DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, network, target)
+		}}
+		defer tr.CloseIdleConnections()
+		client := http.Client{Transport: tr, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		req, e := http.NewRequestWithContext(ctx, http.MethodGet, origin.Scheme+"://"+origin.Host+"/login", nil)
+		if e != nil {
+			return e
+		}
+		resp, e := client.Do(req)
+		if e != nil {
+			return diagnostic.Wrap("deployment.controller_setup.panel_https", e)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return setupError("panel_probe", "dashboard login endpoint did not report ready")
+		}
+		state = "local_https_verified"
+	}
+	return emitRecovery(out, map[string]string{"state": state})
 }

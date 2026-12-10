@@ -690,6 +690,9 @@ func main() {
 		if len(os.Args) == 3 && os.Args[2] == "-controller-setup-input" {
 			run = func() error { return runControllerSetupInput(ctx, os.Stdin, os.Stdout) }
 		}
+		if len(os.Args) == 3 && os.Args[2] == "-controller-setup-panel-probe" {
+			run = func() error { return runControllerSetupPanelProbe(ctx, os.Stdin, os.Stdout) }
+		}
 		if len(os.Args) == 3 && os.Args[2] == "-provision-local-database" {
 			run = func() error { return runProvisionLocalDatabase(ctx, os.Stdin) }
 		}

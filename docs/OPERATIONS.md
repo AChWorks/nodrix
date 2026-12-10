@@ -167,13 +167,92 @@ the eventual selected service account's installation preview separately.
 Delegated API/MCP activation remains the independently selected Controller
 configuration.
 
+## Fresh Controller host setup
+
+For a fresh, explicitly selected Linux systemd installation, obtain an
+independently accepted exact executable from the approved release or
+private candidate distribution first. From the directory containing that
+verified executable, run as the local administrator:
+
+```sh
+./nodrix setup controller -version RELEASE -sha256 ACCEPTED_SHA256 -ip SERVER_IP
+```
+
+Replace the placeholders with the selected actual release, independently
+accepted digest and local server address. Do not calculate the expected
+digest solely from unknown downloaded bytes. This is a local-file entry
+point; a public one-line download/bootstrap and distribution acceptance
+remain separate. No Go compiler is required on the target.
+
+The ordinary default creates a dedicated unprivileged
+`nodrix-controller` service account, a protected setup intent, a marked
+dedicated local PostgreSQL role/database using Unix-socket authentication,
+and the same existing immutable executable store, Controller trust/config,
+IP-SAN dashboard certificate, owner, default SSH onboarding catalog/profile,
+and native systemd ownership/activation contracts. The default dashboard
+is HTTPS on port 7788, the Agent management listener is on 7790.
+The short result identifies the selected dashboard endpoint, public
+certificate and root-only initial password file. Retrieve the public
+certificate over the independently authenticated administrative channel
+and establish trust before opening the dashboard; self-signed trust is
+not a public browser CA. The generated password file can be removed
+after the operator has securely saved or changed the initial password.
+Use `-json` for the full structured receipt. The result distinguishes
+actual service readiness and direct local verified HTTPS from an
+observed local listener with an unverified external HTTPS ingress.
+
+Use `-help` for the actual options. `-listen`, `-panel-listen`,
+`-controller-url` and `-panel-url` select different local/public
+endpoints. An existing service-readable certificate pair is selectable
+with `-panel-cert` and `-panel-key`; a selected domain URL without a
+pair uses existing same-host HTTPS ingress. The command does not create
+or modify that ingress or prove its external reachability. The existing
+panel configuration and native certificate/ACME workflow remain available
+for explicit later changes. Saved SSH credentials are opt-in
+(`-save-ssh-credentials`); no SSH password/key is required to set up
+the Controller. Agent artifacts in the generated default profile are
+the selected same-platform executable; use a separately verified
+profile for another architecture.
+
+Compatible local PostgreSQL is reused. If its administrator account is
+absent on an APT host, the command can request ordinary native PostgreSQL
+installation, inspecting the transaction and preserving existing
+packages. `-no-package-install` selects existing dependencies only;
+`-pg-socket` and `-pg-port` select an existing local cluster, while
+`-dsn-file` selects a protected existing dedicated database connection.
+Native peer authentication is required for the automatic local
+database path; custom authentication or other package managers use the
+explicit native prerequisite and existing database workflow. Automatic
+missing-package acquisition has not yet received installed qualification.
+
+An identical retry reuses the selected epoch, config, certificate,
+catalog, owner settings and native activation receipt, without a second
+restart when the current process is still ready. A historical verified
+receipt is not enough: current process, local readiness and native
+enablement are observed again. A conflicting selection or occupied
+foreign installation is reported instead of replacing it. If the
+selected Controller is stopped after installation, use its existing
+native lifecycle to start/recover it; setup does not implicitly reapply
+an uncertain effect. The root-only setup intent and retained native
+installation plan identify the failed stage for reconciliation.
+Use the ordinary configuration/update/recovery workflows for an existing
+installation rather than changing first-install arguments to overwrite it.
+
+The private real-PostgreSQL/process qualification is
+`python3 -B validation/stage-b/controller-setup.py`. Actual native
+systemd installed evidence and the remaining clean-host acquisition,
+public bootstrap, independent Agent join, and physical acceptance gates
+are in [R1 #69](https://github.com/AChWorks/nodrix/issues/69) and its
+implementation PR.
+
 ## Private evaluation: installation walkthrough
 
 Use an exact, independently accepted Preview binary and matching source/unit
 templates from [candidate preparation](#private-release-candidate-preparation).
 This describes the administrator-assisted machine workflow also consumed
-by the local interactive console, not the supported one-line Controller
-installer or short Agent install/join command required by the active R1
+by the local interactive console, independently of the fresh Controller
+host setup command and the remaining public bootstrap/short Agent
+install/join work required by the active R1
 [installation and functional completion decision](https://github.com/AChWorks/nodrix/issues/69). It does not assume an empty host or authorize a new
 account, package, trust root, network listener or service replacement.
 Actual private systemd installation, compatible rollback/re-upgrade and
@@ -3367,8 +3446,8 @@ These operations require the selected installed adapter's compatible native acti
 | --- | --- | --- |
 | Controller / Agent | Typed STL GRE and IPIP (native/FOU/GUE), L2TPv3, WireGuard, IPsec ESP/NAT-T, WireGuard WSS/QUIC and MASQUE through their compatible native contracts; Backhaul TCP/TCPMUX/WS/WSS/WSMUX/WSSMUX/UDP with native mappings/options; FRP forwarding; logical IPv4 and engine-neutral route bindings; independent engine installation/selection/migration, native lifecycle, enrollment, exact receipts, local authority, adapter discovery, directed manual path/probe operations and retained evidence; durable reviewed pair creation/correction, unified logical connections and explicit Service binding; recipient-bound protected native handoff delivery and durable receipts, reviewed automatic WireGuard/IPsec/WSS/QUIC/MASQUE pairing and import, exact guarded terminal compensation | Universal mode/environment or traffic support, managed Spoof attachment without a native witness, installed automatic pairing across every provider, arbitrary engine/provider management or automatic Service rebinding |
 | Web | Overview, profile-based Add node, prepared-bundle onboarding, node registration/details/revoke, labels/groups, revisioned logical services and endpoints, per-node discovery and contact evidence, scoped native resource/operation workflows covering all plain STL modes, native Backhaul transports and role-specific options, FRP and typed route attachments, independent instance lifecycle inspection/review, contextual FRP registration diagnosis, manual path qualification and schedules, retained monitoring and recovery/storage/settings, owner-local delegated Client lifecycle, human login/session isolation, Owner account administration, own API/MCP channel and linked credential administration, scoped node/resource/job, logical-service, connection, retained workflow-history, monitoring and contextual Doctor reads, versioned node metadata and logical-service catalog edits; unified Connections list/detail, plain-STL/direct/reused and WireGuard/IPsec/WSS/QUIC/MASQUE Quick Link + optional Backhaul/FRP reviewed creation with native role/transport options and per-end tuning, metadata grouping, typed rejected-member correction and exact dependency correction, scoped member inspection/lifecycle, Backhaul/FRP native configuration edit, targeted repair and STL tuning, durable Owner and scoped human continuation | Universal protected material/role transitions and advanced correction, installed generated-profile Web/SSH onboarding and installed Web pairing acceptance, implicit OS account/grant provisioning, live topology/health, automatic path optimization, complete alert/chart policy presentation, DNS/CDN or comprehensive provider-specific native editing/replacement workflows |
-| Interactive CLI / TUI | Local role selection, EN/FA menus, guided private initial configuration, Node identity, local/release first-install and retained-worker preparation/confirmation, native lifecycle and enrollment preparation, guided native resource operations sharing the Web native mode catalogs and form compiler, independent instance lifecycle operations, optional Controller trust generation, explicit APT preview/apply and reuse, guided path/probe definitions, local WireGuard selected-document workflow, delegated-client and local Owner human-account/linked-connection private preparation and confirmed admission, typed metadata/service document operations, logs/recovery; guided unified Connections, direct/reused/plain-STL and WireGuard/IPsec/WSS/QUIC/MASQUE Quick Link + optional Backhaul/FRP, review/status, typed rejected-member correction and ordinary native edits | Universal protected material transitions and advanced failure/dependency correction, unattended host provisioning, other native package-manager integration, all advanced workflows as forms, installed visual/operational acceptance, complete Web settings or complete delegated human operator parity |
-| Structured CLI / local API | Native owner reads, typed preview/queue/inspect, local native discovery and diagnosis, FRP correlation, protected operator-local native workflows and owner-authorized protected Agent handoff delivery, engine preparation/version selection and typed single-node remote update, local Agent operations, durable reviewed pair/correction and unified connection catalog with native detail, independent lifecycle, explicit Service binding, owner-local delegated client management and human-account/linked-connection reads, private preparation and exact submission over the local Unix API | Complete delegated human operator CLI parity, arbitrary remote local-owner access or universal native protected material automation |
+| Interactive CLI / TUI | Local role selection, EN/FA menus, guided private initial configuration, Node identity, local/release first-install and retained-worker preparation/confirmation, native lifecycle and enrollment preparation, guided native resource operations sharing the Web native mode catalogs and form compiler, independent instance lifecycle operations, optional Controller trust generation, explicit APT preview/apply and reuse, guided path/probe definitions, local WireGuard selected-document workflow, delegated-client and local Owner human-account/linked-connection private preparation and confirmed admission, typed metadata/service document operations, logs/recovery; guided unified Connections, direct/reused/plain-STL and WireGuard/IPsec/WSS/QUIC/MASQUE Quick Link + optional Backhaul/FRP, review/status, typed rejected-member correction and ordinary native edits | Universal protected material transitions and advanced failure/dependency correction, full public-bootstrap and independent Agent install/join, other native package-manager integration, all advanced workflows as forms, installed visual/operational acceptance, complete Web settings or complete delegated human operator parity |
+| Structured CLI / local API | Fresh Controller local host setup, dedicated native database provisioning, resumable local installation with actual process/panel readiness, native owner reads, typed preview/queue/inspect, local native discovery and diagnosis, FRP correlation, protected operator-local native workflows and owner-authorized protected Agent handoff delivery, engine preparation/version selection and typed single-node remote update, local Agent operations, durable reviewed pair/correction and unified connection catalog with native detail, independent lifecycle, explicit Service binding, owner-local delegated client management and human-account/linked-connection reads, private preparation and exact submission over the local Unix API | Complete delegated human operator CLI parity, arbitrary remote local-owner access or universal native protected material automation |
 | HTTPS API / MCP | Optional separate TLS listener, current client credentials and scoped grants, shared typed operations/catalog including scoped logical services and node metadata, scoped Connections list/detail/save and native lifecycle preview, reviewed pair/remaining-stage confirmation with durable current-grant continuation, revocation/expiry/rotation and explicit fresh remaining review, scoped Recovery metadata; user-linked credentials with current account grants and channel-specific authority | Human account/channel/credential administration by a machine credential, unrestricted protected material access, arbitrary shell/files, archive download or local-owner delegation |
 
 The typed Backhaul resource supports `tcp`, `tcpmux`, `ws`, `wss`, `wsmux`, `wssmux` and `udp`. Only TCP accepts the additional UDP forwarding flag; UDP transport claims a TCP control listener, UDP tunnel listener and UDP entries. TLS server material is referenced by protected local credential IDs and snapshotted with the owned instance; native client verification behavior is unchanged. The alternative `native` configuration supports multiple address/port mappings, inclusive ranges, explicit destinations, bare destination ports and same-port loopback forwarding. An empty native server mapping list is control-only. Shared interval claims and exact listener counts identify verified, missing, partial and conflicting ownership without implying payload delivery. Role/transport-specific options preserve omitted, explicit zero and false values; native behavior supplies defaults. Address-qualified ranges render as individual native mappings where upstream lacks an address-qualified range grammar. The upstream resolver's destination grammar and actual network reachability remain provider concerns. No new artificial range-count limit applies.
