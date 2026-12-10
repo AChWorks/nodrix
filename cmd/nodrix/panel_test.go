@@ -388,9 +388,15 @@ func TestNativePanelManagement(t *testing.T) {
 	invalid, _ := p.post("/schedules", url.Values{"revision": {g.revision}, "id": {savedID}, "catalog_path": {c.Catalog}, "interval": {"invalid-interval"}, "scope": {"full_database"}, "paused": {"yes"}}, 422)
 	requirePanelText(t, invalid, "Unapplied settings")
 	requirePanelText(t, invalid, `name="interval" value="invalid-interval"`)
+	requirePanelText(t, invalid, panelText("en", "interval")+": "+panelText("en", "guidance_policy_duration"))
+	unchanged, _ := manager.snapshot()
+	if unchanged.revision != g.revision {
+		t.Fatal("invalid duration changed saved configuration")
+	}
 	localized := switchFixtureView(t, p, invalid, "fa", 422)
 	requirePanelText(t, localized, `lang="fa" dir="rtl"`)
 	requirePanelText(t, localized, `name="interval" value="invalid-interval"`)
+	requirePanelText(t, localized, panelText("fa", "interval")+": "+panelText("fa", "guidance_policy_duration"))
 	invalid = switchFixtureView(t, p, localized, "en", 422)
 	requirePanelText(t, invalid, "Unapplied settings")
 	stale, _ := p.post("/schedules", url.Values{"revision": {"stale"}, "id": {savedID}, "catalog_path": {c.Catalog}, "interval": {"1h"}}, 422)
