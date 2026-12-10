@@ -64,7 +64,8 @@ func qualifyGeneratedOnboardingProfile(t *testing.T, binary string, binaryIdenti
 			if err := os.Mkdir(profiles, 0700); err != nil {
 				t.Fatal(err)
 			}
-			profile := localOnboardingProfile{Version: "fixture", BinarySource: native.artifactSource, BinaryIdentity: native.input.Artifact, ConfigTemplate: f.template, UnitSource: native.unitSource, UnitPath: native.fragment, Store: native.input.Store, RemoteParent: f.dir, IdentityDirectory: identity, Binding: binding}
+			enableOnBoot := true
+			profile := localOnboardingProfile{EnableOnBoot: &enableOnBoot, Version: "fixture", BinarySource: native.artifactSource, BinaryIdentity: native.input.Artifact, ConfigTemplate: f.template, UnitSource: native.unitSource, UnitPath: native.fragment, Store: native.input.Store, RemoteParent: f.dir, IdentityDirectory: identity, Binding: binding}
 			if dedicated {
 				profile.IssuerCertificate, profile.IssuerKey = f.issuerCert, f.issuerKey
 			}
@@ -414,6 +415,16 @@ func qualifyGeneratedOnboardingProfile(t *testing.T, binary string, binaryIdenti
 				t.Fatal("generated native preparation", err)
 			}
 			native.assertPrepared(prepared)
+			if !recovered.install.Activation.EnableOnBoot || !prepared.Update.Plan.EnableOnBoot || !prepared.Update.Plan.ExpectedRequest.EnableOnBoot {
+				t.Fatal("ordinary SSH first installation lost its boot enablement selection")
+			}
+			changedBoot := *prepared.Update.Plan
+			changedBoot.EnableOnBoot = false
+			changedPreparation := prepared
+			changedPreparation.Update.Plan = &changedBoot
+			if recovered.validatePreparation(changedPreparation) == nil {
+				t.Fatal("changed boot enablement selection accepted")
+			}
 			if err = recovered.validatePreparation(prepared); err != nil {
 				t.Fatal(err)
 			}

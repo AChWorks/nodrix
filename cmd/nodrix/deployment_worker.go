@@ -29,6 +29,7 @@ type localDeploymentPlan struct {
 	ExpectedRunning     artifact.Identity                 `json:"expected_running,omitzero"`
 	Preparation         deployment.ApplicationPreparation `json:"preparation"`
 	Quiesce             bool                              `json:"quiesce,omitempty"`
+	EnableOnBoot        bool                              `json:"enable_on_boot,omitempty"`
 	ExpectedRequest     *deployment.ActivationRequest     `json:"expected_request,omitempty"`
 	OwnedUnit           *deployment.NativeUnitPlan        `json:"owned_unit,omitempty"`
 	RemoteRequestSHA256 string                            `json:"remote_request_sha256,omitempty"`
@@ -93,10 +94,19 @@ func bindLocalDeployment(ctx context.Context, p localDeploymentPlan) (deployment
 	if err != nil {
 		return store, runtime, deployment.ActivationRequest{}, err
 	}
+	if p.EnableOnBoot {
+		if p.OwnedUnit == nil {
+			return store, runtime, deployment.ActivationRequest{}, lifecycleArgument("boot enablement requires the selected owned application unit")
+		}
+		runtime, err = store.BindActivationBootEnablement(*p.OwnedUnit, runtime)
+		if err != nil {
+			return store, runtime, deployment.ActivationRequest{}, err
+		}
+	}
 	request := deployment.ActivationRequest{
 		ID: p.Operation, Role: p.Binding.Role, Service: runtime.Service,
 		Previous: p.Previous, Target: p.Target, ExpectedRunning: p.ExpectedRunning,
-		Preparation: runtime.Preparation, Quiesce: p.Quiesce,
+		Preparation: runtime.Preparation, Quiesce: p.Quiesce, EnableOnBoot: p.EnableOnBoot,
 	}
 	if p.ExpectedRequest != nil && *p.ExpectedRequest != request {
 		return store, runtime, request, diagnostic.Known("deployment.worker.binding", "conflict", errors.New("scheduled activation binding changed; inspect the selected service and configuration"))

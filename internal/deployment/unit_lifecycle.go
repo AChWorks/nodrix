@@ -383,7 +383,41 @@ func (s VersionStore) ManageSystemdApplication(ctx context.Context, p NativeUnit
 		return out, err
 	}
 	err = s.withLifecycleRole(ctx, p, func() error {
-		owner, e := s.observeUnit(ctx, p.Fragment)
+		var e error
+		out, e = s.manageSystemdApplicationLocked(ctx, m, runtime, action, nil)
+		return e
+	})
+	return
+}
+
+// BindActivationBootEnablement selects the same owned native unit for the
+// ordinary activation completion step. The callback is private to Activate
+// and runs under its existing role lock; it never acquires that lock twice.
+func (s VersionStore) BindActivationBootEnablement(p NativeUnitPlan, runtime ActivationRuntime) (ActivationRuntime, error) {
+	m, err := newUnitLifecycle(p)
+	if err != nil {
+		return runtime, err
+	}
+	return s.bindActivationBootEnablement(m, runtime)
+}
+
+func (s VersionStore) bindActivationBootEnablement(m unitLifecycle, runtime ActivationRuntime) (ActivationRuntime, error) {
+	if m.plan.Fragment.Role != runtime.Role || runtime.UnitGeneration == "" || runtime.MainPID == nil {
+		return runtime, unitError("enable", "conflict", "select the exact owned activation unit")
+	}
+	selected := runtime
+	runtime.enableBoot = func(ctx context.Context, expected ProcessEvidence) error {
+		_, err := s.manageSystemdApplicationLocked(ctx, m, selected, "enable", &expected)
+		return err
+	}
+	return runtime, nil
+}
+
+// The caller holds the role lock. Reuse one native manager effect and
+// readback implementation for explicit lifecycle and activation completion.
+func (s VersionStore) manageSystemdApplicationLocked(ctx context.Context, m unitLifecycle, runtime ActivationRuntime, action string, expected *ProcessEvidence) (out NativeUnitStatus, err error) {
+	err = func() error {
+		owner, e := s.observeUnit(ctx, m.plan.Fragment)
 		if e != nil {
 			return e
 		}
@@ -398,6 +432,18 @@ func (s VersionStore) ManageSystemdApplication(ctx context.Context, p NativeUnit
 		pid, e := runtime.MainPID(ctx)
 		if e != nil {
 			return e
+		}
+		if expected != nil {
+			if owner.Generation != runtime.UnitGeneration || pid != expected.PID || out.MainPID != pid {
+				return unitError("enable", "conflict", "selected native ownership or process changed")
+			}
+			o, e := inspectActivationProcess(ctx, runtime.Executable, runtime)
+			if e != nil {
+				return e
+			}
+			if !sameActivationProcess(expected, o.Running) {
+				return unitError("enable", "conflict", "selected process incarnation changed")
+			}
 		}
 		switch action {
 		case "stop":
@@ -414,9 +460,12 @@ func (s VersionStore) ManageSystemdApplication(ctx context.Context, p NativeUnit
 				}
 			}
 		case "enable", "disable":
-			_, e = m.control(ctx, action, "--", m.unit())
-			if e != nil {
-				return diagnostic.Wrap("deployment.unit_"+action, e)
+			// Reconcile an already enabled unit without repeating a manager effect.
+			if expected == nil || out.UnitFileState != "enabled" {
+				_, e = m.control(ctx, action, "--", m.unit())
+				if e != nil {
+					return diagnostic.Wrap("deployment.unit_"+action, e)
+				}
 			}
 		}
 		out, e = m.inspect(ctx)
@@ -430,6 +479,22 @@ func (s VersionStore) ManageSystemdApplication(ctx context.Context, p NativeUnit
 		afterPID, e := runtime.MainPID(ctx)
 		if e != nil {
 			return e
+		}
+		if expected != nil {
+			currentOwner, e := s.observeUnit(ctx, m.plan.Fragment)
+			if e != nil {
+				return e
+			}
+			if currentOwner != owner || afterPID != expected.PID {
+				return unitError("enable", "conflict", "selected native ownership or process changed during enablement")
+			}
+			o, e := inspectActivationProcess(ctx, runtime.Executable, runtime)
+			if e != nil {
+				return e
+			}
+			if !sameActivationProcess(expected, o.Running) {
+				return unitError("enable", "conflict", "selected process incarnation changed during enablement")
+			}
 		}
 		if afterPID != out.MainPID {
 			return unitError("action", "conflict", "native process changed during readback")
@@ -449,6 +514,6 @@ func (s VersionStore) ManageSystemdApplication(ctx context.Context, p NativeUnit
 			}
 		}
 		return nil
-	})
+	}()
 	return
 }

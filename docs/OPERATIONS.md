@@ -1174,6 +1174,8 @@ Agent contract, systemd-managed runtime/journal directories, a separate
 protected identity directory and the ordinary version store. It does
 not depend on a precreated local-operator group. Existing custom profiles
 retain their selected native account, path, grant and unit behavior.
+Ordinary first installation with the shipped unit includes verified persistent
+boot enablement, without reinstalling the service on a retry.
 A custom template with nondefault local directories must select suitable
 existing prerequisites. No engine installation or remote effect occurs
 in this preparation. Saved SSH authentication remains optional; use the
@@ -1201,6 +1203,9 @@ selection and native account/unit conventions as below:
   must already be suitable protected directories for the selected
   authorized installation account; no arbitrary host paths are accepted
   from the browser. The installer uses ordinary native prerequisites.
+- Optional `enable_on_boot` selects persistent native boot enablement. If
+  omitted, the exact shipped ordinary Agent unit enables by default; other
+  custom units retain their existing lifecycle.
 - Existing native `binding` (UID/GID, selected unit/native clients and
   optional arguments). Its config may be omitted or must match the
   generated Agent config path. Node-local identity preparation runs as
@@ -1280,6 +1285,8 @@ these two input forms:
   files), `unit_path`, `store`, `operation`, the existing native
   `binding` (selected UID/GID and optional native clients/arguments),
   `registration_expires_at`, `target_peer` and optional `jump_peer`.
+  Optional `enable_on_boot: true` includes verified persistent enablement
+  in the selected native activation.
   Node/epoch, exact configuration/unit/plan identities, first-install
   worker retention and matching enrollment plan are derived from those
   inputs. Use the ordinary native binding field names. Optional
@@ -1314,7 +1321,12 @@ registration identity in its receipt. An interrupted preparation re-observes
 that same identity; changed TLS/join material requires reconciliation rather
 than silently attaching a new registration to earlier effects.
 Preparation does not start the Agent. Submission is worker acknowledgement,
-not readiness. **Observe native activation** reads its exact receipt;
+not readiness. When boot enablement is selected, native activation is not
+verified until the owned unit is enabled and the same process remains ready.
+If enablement fails or its reply is lost, retain and reconcile the operation;
+retry does not restart a process that already became ready. Verified receipts
+remain historical and observing one does not re-enable a deliberately disabled
+service. **Observe native activation** reads its exact receipt;
 refresh the page to correlate authenticated Agent contact. On interruption,
 revisit the same retained receipt, select authentication again if needed,
 observe/reconcile, and explicitly retry only the retained exact intent.

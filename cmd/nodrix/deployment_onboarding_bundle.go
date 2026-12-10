@@ -27,6 +27,7 @@ type localOnboardingBundle struct {
 	BinaryIdentity        artifact.Identity         `json:"binary_identity"`
 	ConfigurationSource   string                    `json:"configuration_source"`
 	StageConfiguration    bool                      `json:"stage_configuration,omitempty"`
+	EnableOnBoot          bool                      `json:"enable_on_boot,omitempty"`
 	UnitSource            string                    `json:"unit_source"`
 	UnitPath              string                    `json:"unit_path"`
 	Store                 string                    `json:"store"`
@@ -127,7 +128,7 @@ func compileLocalOnboardingBundle(ctx context.Context, p localOnboardingBundle) 
 		Store: p.Store, Artifact: p.BinaryIdentity, Source: filepath.Join(p.RemoteDirectory, "nodrix"),
 		Unit:             &deployment.NativeUnitPlan{Fragment: deployment.UnitFragment{Role: deployment.AgentRole, Path: p.UnitPath, Identity: bundleIdentity(rawUnit)}, Systemctl: b.Systemctl},
 		UnitSource:       filepath.Join(p.RemoteDirectory, "unit.source"),
-		Activation:       &localDeploymentPlan{Operation: p.Operation, Binding: b},
+		Activation:       &localDeploymentPlan{Operation: p.Operation, Binding: b, EnableOnBoot: p.EnableOnBoot},
 		RetainWorkerPlan: true, ExpectedConfiguration: configIdentity,
 	}
 	enroll := localLifecyclePlan{Binding: &b, ExpectedConfiguration: configIdentity, RegistrationEpoch: cfg.Epoch, RegistrationExpiresAt: p.RegistrationExpiresAt}

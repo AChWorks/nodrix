@@ -258,7 +258,7 @@ func (o sshOnboarding) validatePreparation(out localInstallationPreparation) err
 		out.Inspection.Native.Fragment != o.install.Unit.Fragment || out.Inspection.Target != o.worker.Worker ||
 		p == nil || p.OwnedUnit == nil || p.ExpectedRequest == nil || w == nil || preview == nil ||
 		p.Store != o.worker.Store || p.Operation != o.worker.Operation || p.Target != o.worker.Worker ||
-		p.Previous != a.Previous || p.ExpectedRunning != a.ExpectedRunning || p.Quiesce != a.Quiesce ||
+		p.Previous != a.Previous || p.ExpectedRunning != a.ExpectedRunning || p.Quiesce != a.Quiesce || p.EnableOnBoot != a.EnableOnBoot ||
 		p.Preparation != a.Preparation || p.OwnedUnit.Fragment != o.install.Unit.Fragment ||
 		p.Binding.Role != a.Binding.Role || p.Binding.Unit != a.Binding.Unit || p.Binding.Config != a.Binding.Config ||
 		p.Binding.UID != a.Binding.UID || p.Binding.GID != a.Binding.GID || !slices.Equal(p.Binding.Arguments, a.Binding.Arguments) ||
@@ -269,7 +269,7 @@ func (o sshOnboarding) validatePreparation(out localInstallationPreparation) err
 		*p.ExpectedRequest != preview.Request || p.ExpectedRequest.ID != p.Operation ||
 		p.ExpectedRequest.Role != deployment.AgentRole || p.ExpectedRequest.Target != p.Target ||
 		p.ExpectedRequest.Previous != p.Previous || p.ExpectedRequest.ExpectedRunning != p.ExpectedRunning ||
-		p.ExpectedRequest.Quiesce != p.Quiesce ||
+		p.ExpectedRequest.Quiesce != p.Quiesce || p.ExpectedRequest.EnableOnBoot != p.EnableOnBoot ||
 		(preview.State != "preflight_passed" && preview.State != "recorded") ||
 		w.Operation != p.Operation || w.Worker != p.Target || w.State != "not_submitted" || w.Job != "" {
 		return onboardingError("preparation", "retained worker or activation differs from selected preparation")

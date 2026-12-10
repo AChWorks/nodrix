@@ -268,6 +268,113 @@ func TestActivationReadinessFailureReconcilesWithoutRestart(t *testing.T) {
 	}
 }
 
+// Exercise real receiver/process readiness and a private native-manager fixture.
+// No systemd service on the host is changed. Lost replies retain restart intent
+// and reconcile the selected unit rather than restarting the process again.
+func TestActivationBootEnablementReconciliation(t *testing.T) {
+	for _, mode := range []string{"success", "failed", "lost_reply", "unverified"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newActivationFixture(t)
+			request := f.request("selected-boot")
+			request.EnableOnBoot = true
+			if _, err := f.store.Activate(f.ctx, request, f.runtime); err == nil || f.restarts != 0 {
+				t.Fatal("boot request without native binding was admitted", err)
+			}
+			m := newLifecycleFixture(t, "fixture-agent.service", AgentRole)
+			m.store = f.store
+			status, err := m.install(m.data, false)
+			if err != nil || status.Ownership == nil {
+				t.Fatal(status, err)
+			}
+			selectPID := func() {
+				o := m.native[m.unit()]
+				o.MainPID = f.agent.cmd.Process.Pid
+				o.ActiveState = "active"
+				m.native[m.unit()] = o
+			}
+			selectPID()
+			restart := f.runtime.Restart
+			f.runtime.Restart = func(ctx context.Context, p *ProcessEvidence) error {
+				if err := restart(ctx, p); err != nil {
+					return err
+				}
+				selectPID()
+				return nil
+			}
+			f.runtime.UnitGeneration = status.Ownership.Generation
+			originalRun := m.manager.run
+			enables := 0
+			m.manager.run = func(ctx context.Context, path string, args ...string) ([]byte, error) {
+				if len(args) > 3 && args[3] == "enable" {
+					if len(args) != 6 || args[4] != "--" || args[5] != m.unit() {
+						t.Fatal("unexpected enable selection", args)
+					}
+					enables++
+					if enables == 1 && mode == "failed" {
+						return nil, errors.New("fixture enable failed")
+					}
+					if enables == 1 && mode == "unverified" {
+						return nil, nil
+					}
+					o := m.native[m.unit()]
+					o.UnitFileState = "enabled"
+					m.native[m.unit()] = o
+					if enables == 1 && mode == "lost_reply" {
+						return nil, errors.New("fixture reply lost after enable")
+					}
+					return nil, nil
+				}
+				return originalRun(ctx, path, args...)
+			}
+			f.runtime, err = f.store.bindActivationBootEnablement(m.manager, f.runtime)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pending, err := f.store.Activate(f.ctx, request, f.runtime)
+			if mode == "success" {
+				if err != nil || pending.Phase != "verified" {
+					t.Fatal(pending, err)
+				}
+			} else {
+				if err == nil || pending.Phase != "restart_requested" || f.restarts != 1 {
+					t.Fatal("unverified boot incorrectly completed", pending, err, f.restarts)
+				}
+				if retained := f.record(t, request); retained.Phase != "restart_requested" || !retained.Request.EnableOnBoot {
+					t.Fatal(retained)
+				}
+				pid := f.agent.cmd.Process.Pid
+				pending, err = f.store.Activate(f.ctx, request, f.runtime)
+				if err != nil || pending.Phase != "verified" || pending.VerifiedProcess.PID != pid {
+					t.Fatal(pending, err)
+				}
+			}
+			expectedEnables := 1
+			if mode == "failed" || mode == "unverified" {
+				expectedEnables = 2
+			}
+			if enables != expectedEnables || f.restarts != 1 || m.native[m.unit()].UnitFileState != "enabled" {
+				t.Fatal("unexpected effects", enables, f.restarts, m.native[m.unit()])
+			}
+			// Status, fresh readiness and verified replay must not become another
+			// enablement action if the administrator later disables the unit.
+			o := m.native[m.unit()]
+			o.UnitFileState = "disabled"
+			m.native[m.unit()] = o
+			if _, err = f.store.VerifyActivationReadiness(f.ctx, request, f.runtime); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = f.store.Activate(f.ctx, request, f.runtime); err != nil || enables != expectedEnables || f.restarts != 1 {
+				t.Fatal(err, enables, f.restarts)
+			}
+			changed := request
+			changed.EnableOnBoot = false
+			if _, err = f.store.Activate(f.ctx, changed, f.runtime); err == nil {
+				t.Fatal("changed boot selection accepted")
+			}
+		})
+	}
+}
+
 func TestActivationFailedEffectExplicitCompatibleRollback(t *testing.T) {
 	f := newActivationFixture(t)
 	p := f.request("failed")
