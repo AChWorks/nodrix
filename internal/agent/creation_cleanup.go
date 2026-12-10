@@ -60,3 +60,55 @@ func (j *Journal) checkCreationCleanupOrigin(ctx context.Context, tx *sql.Tx, c 
 	}
 	return "", nil
 }
+
+// Capture the last exact managed Ensure before recording the new intent.
+// No effect, pending or adopted incarnation is promoted to a retained
+// origin. A known native origin witness must also match current readback.
+func retainedEnsureOrigin(ctx context.Context, tx *sql.Tx, c protocol.Command) (string, protocol.Receipt, error) {
+	var empty protocol.Receipt
+	var seq int64
+	var source, fp string
+	err := tx.QueryRowContext(ctx, repairRevisionSQL, c.Resource.Key()).Scan(&seq, &source, &fp)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && source != "remote" {
+		return "", empty, nil
+	}
+	if err != nil {
+		return "", empty, err
+	}
+	read := func(selected string) (protocol.Receipt, bool, error) {
+		var raw, receipt []byte
+		var state string
+		err := tx.QueryRowContext(ctx, "SELECT command,receipt,state FROM operations WHERE source='remote' AND fingerprint=?", selected).Scan(&raw, &receipt, &state)
+		if errors.Is(err, sql.ErrNoRows) {
+			return empty, false, nil
+		}
+		if err != nil {
+			return empty, false, err
+		}
+		var prior protocol.Command
+		var r protocol.Receipt
+		if json.Unmarshal(raw, &prior) != nil || json.Unmarshal(receipt, &r) != nil ||
+			prior.Validate() != nil || prior.Fingerprint() != selected || state != "verified" || r.State != state || r.ValidateFor(prior, "remote") != nil ||
+			prior.Action != "ensure" || prior.QuickPairing != nil || prior.Node != c.Node || prior.Epoch != c.Epoch || prior.WriterGeneration != c.WriterGeneration ||
+			prior.Fence != c.Fence || !sameSpec(mustJSON(prior.Resource), c.Resource) {
+			return empty, false, nil
+		}
+		return r, true, nil
+	}
+	previous, ok, err := read(fp)
+	if err != nil || !ok {
+		return "", empty, err
+	}
+	if protocol.ValidDigest(previous.EnsureContinuity) {
+		fp = previous.EnsureContinuity
+		origin, ok, err := read(fp)
+		if err != nil || !ok {
+			return "", empty, err
+		}
+		if protocol.ValidDigest(origin.EnsureContinuity) {
+			return "", empty, nil
+		}
+		return fp, origin, nil
+	}
+	return fp, previous, nil
+}

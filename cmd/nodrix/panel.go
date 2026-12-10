@@ -423,6 +423,10 @@ func (p *panel) fail(w http.ResponseWriter, r *http.Request, v panelPage, stage 
 	}
 	v.FailureStage, v.FailureClass = d.Stage, d.Class
 	v.ErrorGuidance = viewFailureGuidance(v)
+	if d.Class == "conflict" && controller.IsCreationRetainedMemberConflictDiagnostic(d.Cause) {
+		v.Error = panelText(v.Lang, "selection_changed") + ": " + d.Cause
+		v.ErrorGuidance = panelText(v.Lang, "connection_retained_member_guidance")
+	}
 
 	actor := "panel-owner:" + p.cfg.Owner
 	if session, ok := p.session(r); ok && session.Human != nil {

@@ -8,6 +8,13 @@ import "errors"
 const ResourceFeatureCreationCleanup = "creation_cleanup_v1"
 const CommandCreationCleanupVersion = 11
 
+// Optional evidence, not a prerequisite for ordinary Ensure. A digest
+// identifies a retained managed Ensure origin; unqualified distinguishes
+// a current peer that cannot attest no-effect continuity from legacy
+// receipts which did not report that observation.
+const ResourceFeatureEnsureContinuity = "creation_ensure_continuity_v1"
+const EnsureContinuityUnqualified = "unqualified"
+
 // A guarded ordinary Remove. The source is a specific freshly created
 // native incarnation, not a Resource name or an arbitrary old Ensure.
 // Distinct wire version prevents older peers stripping this guard.
@@ -41,6 +48,13 @@ func (c Command) validateCreationCleanup() error {
 }
 
 func (r Receipt) validateCreationProof(c Command, source string) error {
+	if r.EnsureContinuity != "" {
+		if source != "remote" || c.Action != "ensure" || !c.Resource.IsEngineInstance() || c.QuickPairing != nil ||
+			r.State != "verified" || r.Observed != "present" || r.LocalAuthority || r.CurrentFence != c.Fence ||
+			(r.EnsureContinuity != EnsureContinuityUnqualified && (!ValidDigest(r.EnsureContinuity) || r.EnsureContinuity == c.Fingerprint() || r.CreationNativeIdentity != "" || r.CreationNativeRevision != "")) {
+			return errors.New("invalid retained Ensure continuity evidence")
+		}
+	}
 	if r.CreationNativeIdentity == "" && r.CreationNativeRevision == "" {
 		return nil
 	}

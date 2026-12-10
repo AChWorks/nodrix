@@ -133,6 +133,12 @@ func (s *Store) previewHumanCreationFrom(ctx context.Context, tx pgx.Tx, p Creat
 	if err = checkCreationPairNodes(ctx, tx, p.Pair); err != nil {
 		return out, err
 	}
+	// A refreshed retained member is part of the exact review, not
+	// an implicit rebind at confirmation.
+	p.Stages = append([]CreationPlannedStage{}, p.Stages...)
+	if err = reviewCorrectionMembers(ctx, tx, &p, s.epoch, s.writerGeneration, history); err != nil {
+		return out, err
+	}
 	stages := make([]CreationPlannedStage, 0, len(p.Stages))
 	earlier := map[string]protocol.Command{}
 	for _, stage := range p.Stages {
@@ -220,11 +226,6 @@ func (s *Store) previewHumanCreationFrom(ctx context.Context, tx pgx.Tx, p Creat
 	}
 	if err = validateCreationBindSelections(plan); err != nil {
 		return out, err
-	}
-	for _, dep := range correctionRetainedDependencies(plan, history) {
-		if err = checkStageDependency(ctx, tx, dep); err != nil {
-			return out, diagnostic.Wrap("creation.correction.retained_member", err)
-		}
 	}
 	_, fp, err := plan.encoded()
 	if err != nil {

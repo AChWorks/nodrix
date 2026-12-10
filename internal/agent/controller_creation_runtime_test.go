@@ -538,9 +538,48 @@ func testOwnerCreationRuntimeMTLS(t *testing.T, ctx context.Context, s *controll
 	invalid = edit
 	invalid.ExpectedPlanRevision = 0
 	request("POST", "/v1/creation-plans/correction-preview", invalid, 409, nil)
+	var beforeRefresh controller.CreationOwnerReview
+	request("POST", "/v1/creation-plans/correction-preview", edit, 200, &beforeRefresh)
+	var refresh protocol.Command
+	request("POST", "/v1/operations/preview", protocol.Command{ID: "retained-member-refresh", Node: okChild.Command.Node, Action: "ensure", Resource: okChild.Command.Resource}, 200, &refresh)
+	request("POST", "/v1/operations/submit", refresh, 202, nil)
+	var busy map[string]string
+	request("POST", "/v1/creation-plans/correction-preview", edit, 409, &busy)
+	if !controller.IsCreationRetainedMemberConflictDiagnostic(busy["error"]) {
+		t.Fatal("pending refresh lacks actionable member conflict", busy)
+	}
+	cycle()
+	refreshed, refreshErr := active.Job(ctx, refresh.ID)
+	must(refreshErr)
+	if refreshed.State != "verified" || refreshed.Receipt.EnsureContinuity != okChild.Command.Fingerprint() || fa.count != acount+1 {
+		t.Fatal("independent refresh did not retain exact managed origin without native effect", refreshed)
+	}
+	request("POST", "/v1/creation-plans/confirm", beforeRefresh, 409, nil)
+	noJob(beforeRefresh.Plan.Stages[0].Commands[1].ID)
 	var retry, repeat controller.CreationOwnerReview
 	request("POST", "/v1/creation-plans/correction-preview", edit, 200, &retry)
 	request("POST", "/v1/creation-plans/correction-preview", edit, 200, &repeat)
+	if len(retry.Plan.Stages[0].Dependencies) != 1 || retry.Plan.Stages[0].Dependencies[0] != dep(refresh) || retry.Plan.Stages[1].Dependencies[0] != dep(refresh) {
+		t.Fatal("exact refresh not included in reviewed current and future dependencies", retry.Plan.Stages)
+	}
+	// A later equivalent refresh still invalidates the prior exact review,
+	// but an ordinary fresh review must remain possible.
+	refresh2 := refresh
+	refresh2.ID = "retained-member-refresh-again"
+	request("POST", "/v1/operations/submit", refresh2, 202, nil)
+	cycle()
+	secondRefreshJob, refreshErr := active.Job(ctx, refresh2.ID)
+	must(refreshErr)
+	if secondRefreshJob.State != "verified" || secondRefreshJob.Receipt.EnsureContinuity != okChild.Command.Fingerprint() || fa.count != acount+1 {
+		t.Fatal("repeated refresh lost origin", secondRefreshJob)
+	}
+	request("POST", "/v1/creation-plans/confirm", retry, 409, nil)
+	request("POST", "/v1/creation-plans/correction-preview", edit, 200, &retry)
+	request("POST", "/v1/creation-plans/correction-preview", edit, 200, &repeat)
+	if retry.Plan.Stages[0].Dependencies[0] != dep(refresh2) || retry.Plan.Stages[1].Dependencies[0] != dep(refresh2) {
+		t.Fatal("new exact current selection missing")
+	}
+
 	if !reflect.DeepEqual(retry, repeat) || retry.Plan.Stages[0].Commands[0].Fingerprint() != okChild.Command.Fingerprint() ||
 		retry.Plan.Stages[0].Commands[1].ID == badChild.Command.ID ||
 		retry.Plan.Stages[1].Dependencies[1].OperationID != retry.Plan.Stages[0].Commands[1].ID ||
@@ -557,6 +596,7 @@ func testOwnerCreationRuntimeMTLS(t *testing.T, ctx context.Context, s *controll
 		!recovered.History.Stages[1].Children[0].Job.Receipt.Equal(*okChild.Receipt) || fa.count != acount+1 || fb.count != bcount+1 {
 		t.Fatal("correction repeated a successful effect or lost original receipt")
 	}
+	t.Log("R1_RETAINED_MEMBER_REFRESH_CONTINUATION_PASS exact reviewed refresh, stale review, pending effect, original receipt, no duplicate native effect")
 	t.Log("OWNER_CREATION_CORRECTION_EVIDENCE_PASS exact remaining-stage correction, rejected child only, authenticated native local evidence and stale selection, separate peer/payload")
 
 	// Paginate pair summaries before loading detail. Unrelated generic

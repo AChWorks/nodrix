@@ -58,7 +58,7 @@ func accessResultError(id string, err error, mutating bool) (int, accessResult) 
 		code, outcome, message = 400, "request_rejected", "Correct the typed input or query."
 		d.Class = "validation"
 	}
-	if errors.Is(err, errCreationBindSelection) || errors.Is(err, errCleanupInFlight) {
+	if errors.Is(err, errCreationBindSelection) || errors.Is(err, errCleanupInFlight) || errors.Is(err, errRetainedMemberConflict) {
 		message = d.Cause
 	}
 	return code, accessResult{RequestID: id, Outcome: outcome, Error: &accessFailure{d.Class, d.Stage, message}}

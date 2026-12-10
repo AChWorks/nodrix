@@ -54,7 +54,7 @@ func TestCreationCleanupJournal(t *testing.T) {
 	v := repairSpec()
 	run := func(c protocol.Command, proof bool, want string) protocol.Receipt {
 		t.Helper()
-		r, e := j.execute(ctx, c, "remote", nil, false, false, proof)
+		r, e := j.execute(ctx, c, "remote", nil, false, false, proof, false)
 		if e != nil || r.State != want || r.ValidateFor(c, "remote") != nil {
 			t.Fatalf("%s: receipt=%+v err=%v want=%s", c.ID, r, e, want)
 		}
@@ -184,7 +184,7 @@ func TestCreationCleanupOfflineRoundTrip(t *testing.T) {
 			must(err)
 			origin := cmd("origin", "ensure", repairSpec(), 0)
 			origin.WriterGeneration = generation
-			proof, err := j.execute(ctx, origin, "remote", nil, false, false, true)
+			proof, err := j.execute(ctx, origin, "remote", nil, false, false, true, false)
 			must(err)
 			guard, ok := proof.CleanupSelection(origin, "terminal-fixture")
 			if !ok {
@@ -194,7 +194,7 @@ func TestCreationCleanupOfflineRoundTrip(t *testing.T) {
 			c.WriterGeneration = generation
 			c.CreationCleanup = &guard
 			c.Version = c.WireVersion()
-			r, err := j.execute(ctx, c, "remote", nil, false, false, true)
+			r, err := j.execute(ctx, c, "remote", nil, false, false, true, false)
 			must(err)
 			if r.State != "verified" || r.Observed != "absent" {
 				t.Fatal("guarded remove did not settle", r.State, r.Detail)
@@ -235,7 +235,7 @@ func TestCreationCleanupOfflineRoundTrip(t *testing.T) {
 			if !reflect.DeepEqual(got, before) {
 				t.Fatal("staging changed exact saved operations or receipts")
 			}
-			replay, err := j.execute(ctx, c, "remote", nil, false, false, true)
+			replay, err := j.execute(ctx, c, "remote", nil, false, false, true, false)
 			must(err)
 			if !replay.Equal(r) || a.calls["remove:"+origin.Resource.Key()] != 1 {
 				t.Fatal("restored exact replay caused a second native effect")
@@ -259,4 +259,62 @@ func TestCreationCleanupOfflineRoundTrip(t *testing.T) {
 			t.Log("R1_CREATION_CLEANUP_AGENT_OFFLINE_ROUNDTRIP_PASS", name)
 		})
 	}
+}
+
+func TestRetainedEnsureContinuity(t *testing.T) {
+	ctx := context.Background()
+	a := &freshCreationFixture{lifecycleFixture: &lifecycleFixture{states: map[string]engine.InstanceObservation{}, calls: map[string]int{}}}
+	path := filepath.Join(t.TempDir(), "journal.db")
+	j, err := Open(ctx, path, "node-a", "epoch-a", engine.Registry{"backhaul": a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { j.Close() }()
+	v := repairSpec()
+	run := func(id string, continuity bool) (protocol.Command, protocol.Receipt) {
+		t.Helper()
+		c := cmd(id, "ensure", v, 0)
+		r, e := j.execute(ctx, c, "remote", nil, false, false, true, continuity)
+		if e != nil || r.State != "verified" || r.ValidateFor(c, "remote") != nil {
+			t.Fatalf("%s: %+v %v", id, r, e)
+		}
+		return c, r
+	}
+	origin, proof := run("origin", true)
+	if !proof.HasCreationProof(origin) || proof.EnsureContinuity != protocol.EnsureContinuityUnqualified {
+		t.Fatal("fresh creation proof", proof)
+	}
+	_, refresh := run("refresh", true)
+	if refresh.EnsureContinuity != origin.Fingerprint() || refresh.CreationNativeIdentity != "" || a.calls["ensure:"+v.Key()] != 1 {
+		t.Fatal("refresh proof or native effect changed", refresh)
+	}
+	j.Close()
+	j, err = Open(ctx, path, "node-a", "epoch-a", engine.Registry{"backhaul": a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, again := run("refresh-again", true)
+	if again.EnsureContinuity != origin.Fingerprint() || a.calls["ensure:"+v.Key()] != 1 {
+		t.Fatal("origin lost across reopen", again)
+	}
+	// A same-spec native replacement is not the original incarnation.
+	if err = a.Ensure(ctx, v); err != nil {
+		t.Fatal(err)
+	}
+	_, changed := run("after-replacement", true)
+	if changed.EnsureContinuity != protocol.EnsureContinuityUnqualified {
+		t.Fatal("replacement mislabeled retained", changed)
+	}
+	if err = a.Remove(ctx, v); err != nil {
+		t.Fatal(err)
+	}
+	_, recreated := run("after-absence", true)
+	if recreated.EnsureContinuity != protocol.EnsureContinuityUnqualified || a.calls["ensure:"+v.Key()] != 3 {
+		t.Fatal("native Ensure mislabeled retained", recreated)
+	}
+	_, legacy := run("legacy-peer", false)
+	if legacy.EnsureContinuity != "" {
+		t.Fatal("unnegotiated receipt shape", legacy)
+	}
+	t.Log("R1_AGENT_ENSURE_CONTINUITY_PASS")
 }

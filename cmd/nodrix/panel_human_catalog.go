@@ -37,7 +37,7 @@ func humanCatalogCall[T any](p *panel, ctx context.Context, s panelSession, oper
 	f := &humanCatalogFailure{Status: status, RequestID: result.RequestID, Outcome: result.Outcome}
 	if result.Error != nil {
 		f.Stage, f.Class = result.Error.Stage, result.Error.Class
-		if (f.Stage == "creation.preview.bind_conflict" && f.Class == "validation") || (f.Class == "conflict" && controller.IsCreationCleanupConflictDiagnostic(result.Error.Message)) {
+		if (f.Stage == "creation.preview.bind_conflict" && f.Class == "validation") || (f.Class == "conflict" && (controller.IsCreationCleanupConflictDiagnostic(result.Error.Message) || controller.IsCreationRetainedMemberConflictDiagnostic(result.Error.Message))) {
 			f.SelectionMessage = result.Error.Message
 		}
 	}
@@ -69,6 +69,9 @@ func setHumanCatalogFailure(v *panelPage, f *humanCatalogFailure) {
 		if controller.IsCreationCleanupConflictDiagnostic(f.SelectionMessage) {
 			v.Error = panelText(v.Lang, "connection_cleanup_conflict") + ": " + f.SelectionMessage
 			v.ErrorGuidance = panelText(v.Lang, "connection_cleanup_guidance")
+		} else if controller.IsCreationRetainedMemberConflictDiagnostic(f.SelectionMessage) {
+			v.Error = panelText(v.Lang, "selection_changed") + ": " + f.SelectionMessage
+			v.ErrorGuidance = panelText(v.Lang, "connection_retained_member_guidance")
 		} else if f.Stage == "creation.preview.bind_conflict" {
 			v.Error = panelText(v.Lang, "connection_bind_conflict") + ": " + f.SelectionMessage
 		} else {

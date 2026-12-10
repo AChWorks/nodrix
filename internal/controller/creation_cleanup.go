@@ -186,6 +186,8 @@ func cleanupMayDispatch(ctx context.Context, tx pgx.Tx, c protocol.Command) (boo
 EXISTS(SELECT 1 FROM jobs original JOIN jobs j ON j.node=original.node AND j.resource=original.resource AND j.seq>original.seq
  WHERE original.id=$1 AND j.command->>'action' NOT IN ('inspect','measure','route_prepare') AND j.state IN ('queued','dispatched','verified','uncertain'))
 OR EXISTS(SELECT 1 FROM jobs j WHERE j.node=$2 AND j.resource=$3 AND j.state IN ('queued','dispatched','uncertain'))
+OR EXISTS(SELECT 1 FROM jobs j WHERE j.node=$2 AND $5='stl' AND j.state IN ('queued','dispatched','uncertain')
+ AND j.command->>'action'='stl_tune' AND j.command#>'{stl_tuning,expected_dependents}' @> jsonb_build_array($6::text))
 OR EXISTS(SELECT 1 FROM connection_revisions r WHERE r.document->'members' @> jsonb_build_array(jsonb_build_object('node',$2::text,'resource',$3::text)))
 OR EXISTS(SELECT 1 FROM service_revisions r WHERE r.scope @> jsonb_build_array(jsonb_build_object('node',$2::text,'resource',$3::text)))
 OR EXISTS(SELECT 1 FROM creation_workflow_plans p WHERE p.workflow_id<>$4 AND

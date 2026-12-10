@@ -234,7 +234,7 @@ func TestRouteCancellationPreservesJournalOutcome(t *testing.T) {
 	prepare := fixtureRouteTransition("cancel-prepare", "withdraw", p, g)
 	r := execute(t, j, prepare, "remote", "verified")
 	canceled := switchFromPreparation("cancel-switch", prepare, r)
-	receipt, err := j.execute(ctx, canceled, "remote", nil, false, true, false)
+	receipt, err := j.execute(ctx, canceled, "remote", nil, false, true, false, false)
 	if err != nil || receipt.State != "rejected" || !a.state[p.Key()] || a.removes != 0 || receipt.ValidateFor(canceled, "remote") != nil {
 		t.Fatal(receipt, err)
 	}
@@ -249,7 +249,7 @@ func TestRouteCancellationPreservesJournalOutcome(t *testing.T) {
 	uncertain := execute(t, j, active, "remote", "uncertain")
 	j.Close()
 	j = open()
-	again, err = j.execute(ctx, active, "remote", nil, false, true, false)
+	again, err = j.execute(ctx, active, "remote", nil, false, true, false, false)
 	if err != nil || !again.Equal(uncertain) || a.removes != 1 {
 		t.Fatal("cancel rewrote admitted outcome", again, err)
 	}

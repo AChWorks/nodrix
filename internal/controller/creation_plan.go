@@ -508,10 +508,14 @@ func (s *Store) confirmCreationPlanWithAccess(ctx context.Context, plan Creation
 			selectedUses = append(selectedUses, accessPair{dep.Node, ""})
 		}
 	}
-	for _, dep := range correctionRetainedDependencies(plan, history) {
-		selectedUses = append(selectedUses, accessPair{dep.Node, dep.Resource})
+	for _, j := range correctionRetainedJobs(plan.Pair, plan.Epoch, plan.WriterGeneration, history) {
+		selectedUses = append(selectedUses, accessPair{j.Command.Node, j.Command.Resource.Key()})
 	}
 	if err = lockCleanupReferenceNodes(ctx, tx, selectedUses); err != nil {
+		return empty, err
+	}
+	retained, err := confirmCorrectionMembers(ctx, tx, plan, history)
+	if err != nil {
 		return empty, err
 	}
 	admittedThrough := history.Revision
@@ -520,7 +524,7 @@ func (s *Store) confirmCreationPlanWithAccess(ctx context.Context, plan Creation
 			return empty, err
 		}
 	} else {
-		if err = s.admitCreationStageTx(ctx, tx, record, commands, correctionRetainedDependencies(plan, history)...); err != nil {
+		if err = s.admitCreationStageTx(ctx, tx, record, commands, retained...); err != nil {
 			return empty, err
 		}
 		admittedThrough = record.Revision

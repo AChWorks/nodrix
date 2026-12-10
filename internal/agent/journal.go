@@ -505,13 +505,13 @@ func sameSpec(raw []byte, v protocol.Resource) bool {
 	return string(a) == string(b)
 }
 func (j *Journal) Execute(ctx context.Context, c protocol.Command, source string, authorize func(protocol.Command) error) (protocol.Receipt, error) {
-	return j.execute(ctx, c, source, authorize, false, false, false)
+	return j.execute(ctx, c, source, authorize, false, false, false, false)
 }
 
 // Boot restoration is an internal, explicitly enabled local policy. It can
 // repair the exact verified managed network specification at its current
 // fence without taking over central authority. No API caller can set it.
-func (j *Journal) execute(ctx context.Context, c protocol.Command, source string, authorize func(protocol.Command) error, bootRestore, cancelRoute, creationProof bool) (protocol.Receipt, error) {
+func (j *Journal) execute(ctx context.Context, c protocol.Command, source string, authorize func(protocol.Command) error, bootRestore, cancelRoute, creationProof, continuityProof bool) (protocol.Receipt, error) {
 	var empty protocol.Receipt
 	if c.Node != j.node || c.Epoch != j.epoch || c.Validate() != nil || (source != "local" && source != "remote") {
 		return empty, errors.New("invalid or foreign command envelope")
@@ -682,7 +682,7 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		if !s.Pending.Valid {
 			return reject("no unresolved effect")
 		}
-		return j.reconcile(ctx, tx, c, source, s, a, authorize)
+		return j.reconcile(ctx, tx, c, source, s, a, authorize, continuityProof)
 	}
 	if (c.Action == "ensure" || c.Action == "adopt" || c.Action == "remove") && s.Managed && !sameSpec(s.Spec, c.Resource) {
 		return reject("resource spec differs from owned revision; explicit replan required")
@@ -819,6 +819,24 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 			return reject(reason)
 		}
 	}
+	// Capture continuity only in the exact already-managed no-effect
+	// branch. An actual provider Ensure (including repair/recreation) is
+	// not evidence that the preceding incarnation was retained.
+	continuity := ""
+	var originWitness protocol.Receipt
+	if continuityProof && source == "remote" && c.Action == "ensure" && c.Resource.IsEngineInstance() {
+		continuity = protocol.EnsureContinuityUnqualified
+		if s.Managed && o.Present && o.Exact {
+			var origin string
+			origin, originWitness, e = retainedEnsureOrigin(ctx, tx, c)
+			if e != nil {
+				return empty, e
+			}
+			if origin != "" {
+				continuity = origin
+			}
+		}
+	}
 	if e = insertOperation(ctx, tx, c, source, "pending"); e != nil {
 		return empty, e
 	}
@@ -928,6 +946,15 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	if fresh.Owned && (result != "verified" || !post.Owned || !post.Exact || !post.Present || fresh.State != protocol.InstanceActive || !exactLifecycleObservation(fresh)) {
 		fresh = engine.InstanceObservation{}
 	}
+	// The selected provider's known incarnation is an additional
+	// witness when the origin had fresh native proof. Do not manufacture
+	// that proof for legacy providers which never reported it.
+	if result == "verified" && protocol.ValidDigest(continuity) && originWitness.CreationNativeIdentity != "" {
+		native, err := observeCreationNative(ctx, a, c.Resource)
+		if err != nil || !native.Owned || native.State != protocol.InstanceActive || native.Identity != originWitness.CreationNativeIdentity || native.Revision != originWitness.CreationNativeRevision {
+			continuity = protocol.EnsureContinuityUnqualified
+		}
+	}
 	// If an HTTP client disconnects/cancels, still persist outcome using
 	// the daemon-owned database. A hard crash is reconciled during startup.
 	done := context.WithoutCancel(ctx)
@@ -939,6 +966,7 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	r := receipt(c, s, result, detail)
 	if result == "verified" {
 		r.Observed = observed(post)
+		r.EnsureContinuity = continuity
 		if fresh.Owned {
 			r.CreationNativeIdentity, r.CreationNativeRevision = fresh.Identity, fresh.Revision
 		}
@@ -1007,7 +1035,7 @@ func observed(o engine.Observation) string {
 	}
 	return "absent"
 }
-func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command, source string, s resourceState, a engine.Adapter, authorize func(protocol.Command) error) (protocol.Receipt, error) {
+func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command, source string, s resourceState, a engine.Adapter, authorize func(protocol.Command) error, continuityProof bool) (protocol.Receipt, error) {
 	var old protocol.Command
 	var oldSource string
 	var b []byte
@@ -1136,6 +1164,9 @@ func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command,
 	}
 	original := receipt(old, s, result, detail)
 	original.Observed = observed(o)
+	if continuityProof && oldSource == "remote" && old.Action == "ensure" && old.QuickPairing == nil && old.Resource.IsEngineInstance() && result == "verified" && original.Observed == "present" && !original.LocalAuthority && original.CurrentFence == old.Fence {
+		original.EnsureContinuity = protocol.EnsureContinuityUnqualified
+	}
 	if e = updateReceipt(ctx, tx, oldSource, original); e != nil {
 		return protocol.Receipt{}, e
 	}

@@ -504,6 +504,7 @@ type Receipt struct {
 	QuickPairingResource          *Resource              `json:"quick_pairing_resource,omitempty"`
 	CreationNativeIdentity        string                 `json:"creation_native_identity,omitempty"`
 	CreationNativeRevision        string                 `json:"creation_native_revision,omitempty"`
+	EnsureContinuity              string                 `json:"ensure_continuity,omitempty"`
 }
 
 func NewReceipt(c Command, state, detail string) Receipt {
