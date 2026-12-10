@@ -19,19 +19,7 @@ import (
 // Local protected sender request. There is deliberately no private-key
 // field, central job, credential reference or remote delivery mechanism.
 // The selected stable Link ID and private destination survive lost ACKs.
-type WireGuardCreate struct {
-	LinkID              string   `json:"link_id"`
-	UnderlayLocal       string   `json:"underlay_local"`
-	UnderlayPeer        string   `json:"underlay_peer"`
-	Local               string   `json:"local"`
-	Peer                string   `json:"peer"`
-	ListenPort          uint16   `json:"listen_port"`
-	PeerPort            uint16   `json:"peer_port"`
-	LocalKeepalive      uint16   `json:"local_keepalive,omitempty"`
-	PeerKeepalive       uint16   `json:"peer_keepalive,omitempty"`
-	LocalRoutedPrefixes []string `json:"local_routed_prefixes,omitempty"`
-	PeerRoutedPrefixes  []string `json:"peer_routed_prefixes,omitempty"`
-}
+type WireGuardCreate protocol.STLWireGuardCreate
 
 type wireGuardRouting struct {
 	Local []string `json:"local_routed_prefixes"`
@@ -61,20 +49,11 @@ func (c WireGuardCreate) request(cap STLProviderCapabilities) (wireGuardCreatorR
 	out := wireGuardCreatorRequest{ID: c.LinkID, Underlay: wireGuardPair{c.UnderlayLocal, c.UnderlayPeer},
 		Addresses: wireGuardPair{c.Local, c.Peer}, ListenPort: c.ListenPort, PeerPort: c.PeerPort,
 		LocalKeepalive: c.LocalKeepalive, PeerKeepalive: c.PeerKeepalive}
-	if !protocol.ValidSTLLinkID(c.LinkID) || c.ListenPort == 0 || c.PeerPort == 0 {
-		return out, errors.New("select exact new WireGuard Link identity and UDP ports")
-	}
-	if err := protocol.ValidateSTLIPv4Endpoints(c.UnderlayLocal, c.UnderlayPeer, c.Local, c.Peer); err != nil {
-		return out, err
-	}
-	local, err := protocol.WireGuardPrefixSet(c.LocalRoutedPrefixes)
+	reviewed, err := protocol.STLWireGuardCreate(c).Canonical()
 	if err != nil {
 		return out, err
 	}
-	peer, err := protocol.WireGuardPrefixSet(c.PeerRoutedPrefixes)
-	if err != nil {
-		return out, err
-	}
+	local, peer := reviewed.LocalRoutedPrefixes, reviewed.PeerRoutedPrefixes
 	mode, ok := cap.mode("wireguard", "udp")
 	if !ok || cap.IntentSchema != 1 || cap.ResponseSchema != 1 || mode.CreateCommand != "create-wireguard" ||
 		mode.PairingFormat != "quick_link" || !slices.Contains(mode.UnderlayFamilies, "ipv4") ||
@@ -285,29 +264,29 @@ func invertWireGuardPreview(v protocol.Resource) protocol.Resource {
 // secondary key generation, State parser or new secret store exists here.
 func (s STL) CreateWireGuard(ctx context.Context, c WireGuardCreate, path string) (protocol.Resource, error) {
 	if !filepath.IsAbs(path) {
-		return protocol.Resource{}, errors.New("select an absolute private handoff destination")
+		return protocol.Resource{}, NoEffect(errors.New("select an absolute private handoff destination"))
 	}
 	cap, err := s.providerCapabilities(ctx)
 	if err != nil {
-		return protocol.Resource{}, err
+		return protocol.Resource{}, NoEffect(err)
 	}
 	req, err := c.request(cap)
 	if err != nil {
-		return protocol.Resource{}, err
+		return protocol.Resource{}, NoEffect(err)
 	}
 	if _, err = os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-		return protocol.Resource{}, errors.New("selected handoff destination is occupied or unavailable; preserve and reconcile it")
+		return protocol.Resource{}, NoEffect(errors.New("selected handoff destination is occupied or unavailable; preserve and reconcile it"))
 	}
 	i, err := s.savedIntent(ctx, c.LinkID)
 	if err != nil {
-		return protocol.Resource{}, err
+		return protocol.Resource{}, NoEffect(err)
 	}
 	if i.State != "absent" || i.RetainedIdentity == nil || *i.RetainedIdentity || len(i.PendingOperations) != 0 {
-		return protocol.Resource{}, errors.New("selected Link has saved or retained identity; use original protected recovery, not new creation")
+		return protocol.Resource{}, NoEffect(errors.New("selected Link has saved or retained identity; use original protected recovery, not new creation"))
 	}
 	input, err := json.Marshal(req)
 	if err != nil {
-		return protocol.Resource{}, err
+		return protocol.Resource{}, NoEffect(err)
 	}
 	raw, err := s.pairingCall(ctx, bytes.NewReader(input), "link", "create-wireguard", "--stdin", "--output", path, "--expected-absent")
 	if err != nil {
@@ -347,14 +326,7 @@ func (s STL) CreateWireGuard(ctx context.Context, c WireGuardCreate, path string
 // provider-generated public projection; keys and native incarnation are
 // readback, never fabricated creator inputs.
 func (c WireGuardCreate) matchesPublicResource(v protocol.Resource) bool {
-	if v.Instance != c.LinkID || v.Link == nil || v.Link.WireGuard == nil || v.Link.Backend != protocol.STLModeWireGuard {
-		return false
-	}
-	l, w := v.Link, v.Link.WireGuard
-	return l.UnderlayLocal == c.UnderlayLocal && l.UnderlayPeer == c.UnderlayPeer &&
-		l.Local == c.Local && l.Peer == c.Peer && w.ListenPort == c.ListenPort && w.PeerPort == c.PeerPort &&
-		w.LocalKeepalive == c.LocalKeepalive && w.PeerKeepalive == c.PeerKeepalive &&
-		equalWireGuardPrefixes(w.LocalRoutedPrefixes, c.LocalRoutedPrefixes) && equalWireGuardPrefixes(w.PeerRoutedPrefixes, c.PeerRoutedPrefixes)
+	return protocol.STLWireGuardCreate(c).MatchesResource(v)
 }
 
 func (s STL) verifyPairedResource(ctx context.Context, expected protocol.Resource) (protocol.Resource, error) {

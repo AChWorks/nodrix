@@ -235,6 +235,9 @@ func (i frpNativeInstance) startOwned(ctx context.Context) error {
 }
 
 func (i frpNativeInstance) ensure(ctx context.Context) error {
+	return i.ensureWithProof(ctx, nil)
+}
+func (i frpNativeInstance) ensureWithProof(ctx context.Context, proof *InstanceObservation) error {
 	o, s, err := i.inspect(ctx)
 	if err != nil {
 		return NoEffect(err)
@@ -268,6 +271,12 @@ func (i frpNativeInstance) ensure(ctx context.Context) error {
 	if err = publishNativeInstance(i.dir, 0, 0, i.service.EngineGID, files); err != nil {
 		return err
 	}
+	// Publication is atomic and no-replace. Bind proof to this actual
+	// directory/marker incarnation, not to the earlier absence check.
+	var published string
+	if proof != nil {
+		published, _ = nativeActivationIdentity(i.dir)
+	}
 	// Check the just-published exact snapshot before invoking the service.
 	o, s, err = i.inspect(ctx)
 	if err != nil {
@@ -276,7 +285,13 @@ func (i frpNativeInstance) ensure(ctx context.Context) error {
 	if !o.Present || !o.Owned || s.marker == nil || s.removing || !i.verifyStopped(s) {
 		return ErrForeign
 	}
-	return i.startOwned(ctx)
+	err = i.startOwned(ctx)
+	if err == nil && proof != nil && published != "" {
+		if current, observeErr := i.observeInstance(ctx); observeErr == nil && current.Owned && current.State == protocol.InstanceActive && current.Identity == published {
+			*proof = current
+		}
+	}
+	return err
 }
 
 func (i frpNativeInstance) repair(ctx context.Context) error {
@@ -297,6 +312,9 @@ func (i frpNativeInstance) repair(ctx context.Context) error {
 }
 
 func (i frpNativeInstance) remove(ctx context.Context) error {
+	return i.removeWithSelection(ctx, nil)
+}
+func (i frpNativeInstance) removeWithSelection(ctx context.Context, selected *InstanceObservation) error {
 	o, s, err := i.inspect(ctx)
 	if err != nil {
 		return NoEffect(err)
@@ -306,6 +324,12 @@ func (i frpNativeInstance) remove(ctx context.Context) error {
 	}
 	if !o.Owned {
 		return NoEffect(ErrForeign)
+	}
+	if selected != nil {
+		current, e := i.observeInstance(ctx)
+		if e != nil || current != *selected || !current.Owned || current.State != protocol.InstanceActive {
+			return NoEffect(errors.New("native FRP creation incarnation changed; inspect before removal"))
+		}
 	}
 	if !nativeUnitStopped(s.unit) {
 		if err = i.service.stop(ctx, i.unit, i.dir); err != nil {
@@ -320,6 +344,12 @@ func (i frpNativeInstance) remove(ctx context.Context) error {
 	}
 	if !o.Present || !o.Owned || !nativeUnitStopped(s.unit) {
 		return ErrForeign
+	}
+	if selected != nil {
+		current, e := nativeActivationIdentity(i.dir)
+		if e != nil || current != selected.Identity {
+			return errors.New("native FRP creation incarnation changed during removal; reconcile before mutation")
+		}
 	}
 	if !s.removing {
 		if s.marker == nil {

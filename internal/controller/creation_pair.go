@@ -45,7 +45,8 @@ func validateCreationPair(pair *CreationPair, stages []CreationPlannedStage) err
 	}
 	for _, stage := range stages {
 		for _, c := range stage.Commands {
-			if !pair.contains(c.Node) {
+			if !pair.contains(c.Node) || c.QuickPairing != nil &&
+				(!pair.contains(c.QuickPairing.Selection.Handoff.Sender) || !pair.contains(c.QuickPairing.Selection.Handoff.Recipient)) {
 				return invalidCreationPair()
 			}
 		}
@@ -102,11 +103,12 @@ type PairEndpoint struct {
 // directly. It is a convenience input for the same general plan, not a
 // new maximum layer count or a requirement for a managed underlay.
 type PairCreationDraft struct {
-	WorkflowID   string             `json:"workflow_id"`
-	Pair         CreationPair       `json:"pair"`
-	Connectivity []PairEndpoint     `json:"connectivity,omitempty"`
-	Reuse        []InspectSelection `json:"reuse,omitempty"`
-	Transfer     []PairEndpoint     `json:"transfer,omitempty"`
+	WorkflowID    string                     `json:"workflow_id"`
+	Pair          CreationPair               `json:"pair"`
+	Connectivity  []PairEndpoint             `json:"connectivity,omitempty"`
+	Reuse         []InspectSelection         `json:"reuse,omitempty"`
+	Transfer      []PairEndpoint             `json:"transfer,omitempty"`
+	QuickPairings []protocol.STLQuickPairing `json:"quick_pairings,omitempty"`
 }
 
 func (p PairCreationDraft) submission() (CreationPlanSubmission, error) {
@@ -141,6 +143,38 @@ func (p PairCreationDraft) submission() (CreationPlanSubmission, error) {
 			deps = append(deps, InspectSelection{Node: c.Node, Resource: c.Resource.Key(), Source: "central", OperationID: c.ID})
 		}
 	}
+	if len(p.QuickPairings) != 0 {
+		creators := CreationPlannedStage{ID: "quick-create", Dependencies: append([]InspectSelection{}, deps...)}
+		imports := CreationPlannedStage{ID: "quick-import", Dependencies: append([]InspectSelection{}, deps...)}
+		for _, selection := range p.QuickPairings {
+			if !p.Pair.contains(selection.Handoff.Sender) || !p.Pair.contains(selection.Handoff.Recipient) {
+				return out, invalidCreationPair()
+			}
+			if selection.Handoff.ID == "" {
+				selection.Handoff.ID = PairCreationHandoffID(p.WorkflowID, selection.Handoff.Sender, selection.Handoff.LinkID)
+			}
+			sender, err := selection.Reservation(selection.Handoff.Sender)
+			if err != nil {
+				return out, err
+			}
+			recipient, err := selection.Reservation(selection.Handoff.Recipient)
+			if err != nil {
+				return out, err
+			}
+			create := protocol.Command{ID: creationPairOperationID(p.WorkflowID, creators.ID, selection.Handoff.Sender, sender.Key()),
+				Node: selection.Handoff.Sender, Action: "ensure", Resource: sender,
+				QuickPairing: &protocol.STLQuickPairingOperation{Selection: selection}}
+			receive := protocol.Command{ID: creationPairOperationID(p.WorkflowID, imports.ID, selection.Handoff.Recipient, recipient.Key()),
+				Node: selection.Handoff.Recipient, Action: "ensure", Resource: recipient,
+				QuickPairing: &protocol.STLQuickPairingOperation{Selection: selection, SourceOperation: create.ID}}
+			creators.Commands = append(creators.Commands, create)
+			imports.Commands = append(imports.Commands, receive)
+			source := InspectSelection{Node: create.Node, Resource: create.Resource.Key(), Source: "central", OperationID: create.ID}
+			imports.Dependencies = append(imports.Dependencies, source)
+			deps = append(deps, source, InspectSelection{Node: receive.Node, Resource: receive.Resource.Key(), Source: "central", OperationID: receive.ID})
+		}
+		out.Stages = append(out.Stages, creators, imports)
+	}
 	if len(p.Transfer) != 0 {
 		stage, err := makeStage("transfer", p.Transfer)
 		if err != nil {
@@ -154,6 +188,12 @@ func (p PairCreationDraft) submission() (CreationPlanSubmission, error) {
 		return out, diagnostic.Known("creation.pair.no_effects", "validation", errors.New("select native creation effects; existing resources can be managed or bound without creating them again"))
 	}
 	return out, validateCreationPair(out.Pair, out.Stages)
+}
+
+// PairCreationHandoffID is the stable default transfer identity shared by
+// the form and typed workflow compiler; an explicit reviewed ID is retained.
+func PairCreationHandoffID(workflow, sender, link string) string {
+	return creationPairOperationID(workflow, "quick-handoff", sender, link)
 }
 
 func creationPairOperationID(workflow, phase, node, key string) string {

@@ -197,3 +197,137 @@ func TestProtectedHandoffOfflineRecovery(t *testing.T) {
 	requireAbsent(t, failed)
 	t.Log("PROTECTED_HANDOFF_OFFLINE_RECOVERY_PASS same receiving key, original receipt/replay, pending envelope, private layout and separate SQLite-only migration")
 }
+
+// The automatic creator chooses an original inside the existing local
+// handoff sidecar. Retain the same bytes across a moved local recovery,
+// without retaining an external path or another plaintext copy. Native
+// creation itself is simulated by publishing a synthetic private file.
+func TestGeneratedHandoffSourceRecovery(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	reg := handoffFixtureRegistry()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	openAt := func(path, node string) *Journal {
+		t.Helper()
+		must(os.MkdirAll(filepath.Dir(path), 0700))
+		j, err := Open(ctx, path, node, "epoch-a", reg)
+		must(err)
+		return j
+	}
+	ap := filepath.Join(root, "a", "journal.db")
+	a := openAt(ap, "a")
+	defer func() {
+		if a != nil {
+			a.Close()
+		}
+	}()
+	b := openAt(filepath.Join(root, "b", "journal.db"), "b")
+	defer b.Close()
+	key, err := b.handoffKey(ctx)
+	must(err)
+	sel := protocol.HandoffSelection{ID: "generated", Sender: "a", Recipient: "b", Mode: "wireguard", LinkID: "lnk_33333333333333333333333333333333"}
+	original, err := a.generatedHandoffDestination(ctx, sel)
+	must(err)
+	requireAbsent(t, original)
+	repeated, err := a.generatedHandoffDestination(ctx, sel)
+	must(err)
+	if repeated != original {
+		t.Fatal("retry selected a different native output path")
+	}
+	data := fixtureHandoff(t, sel.Mode, sel.LinkID)
+	must(os.WriteFile(original, data, 0600))
+	status, err := a.stageGeneratedHandoffSource(ctx, sel)
+	must(err)
+	if status.Path != original || status.State != "source_selected" {
+		t.Fatal("generated source not published")
+	}
+	_, err = a.stageGeneratedHandoffSource(ctx, sel)
+	must(err)
+	record, err := a.readHandoffSource(sel.ID)
+	must(err)
+	if !record.Generated || record.Path != "" || record.Digest != protocol.Digest(data) {
+		t.Fatal("generated selection retained an external path or changed digest")
+	}
+	other := sel
+	other.Recipient = "c"
+	if _, err := a.generatedHandoffDestination(ctx, other); err == nil {
+		t.Fatal("rebound a published transfer")
+	}
+	if _, err := a.StageHandoffSource(ctx, HandoffSourceSelection{sel, original}); err == nil {
+		t.Fatal("silently replaced generated custody with manual path")
+	}
+
+	// Simulate a crash after the creator published its original but
+	// before the application recorded source readiness.
+	partial := sel
+	partial.ID = "interrupted"
+	partialPath, err := a.generatedHandoffDestination(ctx, partial)
+	must(err)
+	partialData := fixtureHandoff(t, partial.Mode, partial.LinkID)
+	must(os.WriteFile(partialPath, partialData, 0600))
+	a.Close()
+	a = nil
+	archive := filepath.Join(root, "backup")
+	m, err := BackupOfflineState(ctx, ap, "a", "epoch-a", archive)
+	must(err)
+	if m.Version != 2 {
+		t.Fatal("generated originals omitted from existing local backup")
+	}
+	dest := filepath.Join(root, "restored")
+	must(StageOfflineState(ctx, archive, dest, m))
+	// Ensure the restored journal cannot use the old absolute source.
+	must(os.Remove(original))
+	must(os.Remove(partialPath))
+	a = openAt(filepath.Join(dest, recovery.AgentJournalMember), "a")
+	moved, err := a.generatedHandoffDestination(ctx, sel)
+	must(err)
+	if moved == original {
+		t.Fatal("restored original still depends on previous path")
+	}
+	status, err = a.LocalHandoff(ctx, sel.ID)
+	must(err)
+	if status.Path != moved || status.State != "source_selected" {
+		t.Fatal("restored selection unavailable")
+	}
+	resumedPartial, err := a.generatedHandoffDestination(ctx, partial)
+	must(err)
+	got, err := os.ReadFile(resumedPartial)
+	must(err)
+	if !bytes.Equal(got, partialData) {
+		t.Fatal("interrupted original was not preserved")
+	}
+	_, err = a.stageGeneratedHandoffSource(ctx, partial)
+	must(err)
+
+	task := protocol.HandoffTask{Intent: protocol.HandoffIntent{HandoffSelection: sel, Epoch: "epoch-a", Actor: "fixture"}, RecipientKey: key.PublicKey().Bytes()}
+	envelope, err := a.sealHandoff(ctx, task)
+	must(err)
+	task.Envelope = &envelope
+	receipt, err := b.openHandoff(ctx, task, key)
+	must(err)
+	got, err = b.receivedHandoffOriginal(ctx, receipt)
+	must(err)
+	if !bytes.Equal(got, data) {
+		t.Fatal("restored sender did not deliver original bytes")
+	}
+	clear(got)
+	must(os.WriteFile(moved, fixtureHandoff(t, sel.Mode, sel.LinkID), 0600))
+	status, err = a.LocalHandoff(ctx, sel.ID)
+	must(err)
+	if status.State != "source_file_changed" {
+		t.Fatal("changed original not reported")
+	}
+	task.Envelope = nil
+	if _, err := a.sealHandoff(ctx, task); err == nil {
+		t.Fatal("substituted restored source was sealed")
+	}
+	if _, err := a.stageGeneratedHandoffSource(ctx, sel); err == nil {
+		t.Fatal("replaced retained original digest")
+	}
+	t.Log("GENERATED_HANDOFF_SOURCE_RECOVERY_PASS")
+}

@@ -197,7 +197,7 @@ func (c *operatorConsole) guidedConnection() error {
 			return err
 		}
 	} else if method == "new" {
-		mode, e := c.choice("Plain STL mode", "حالت ساده STL", protocol.STLPlainModes(), "gre")
+		mode, e := c.choice("STL mode", "حالت STL", connectionSTLModes(), "gre")
 		if e != nil {
 			return e
 		}
@@ -205,36 +205,42 @@ func (c *operatorConsole) guidedConnection() error {
 		if err = c.connectionFields(v, "underlay_a", "underlay_b", "prefix_a", "prefix_b"); err != nil {
 			return err
 		}
-		if connectionGRE(mode) {
-			if err = c.connectionFields(v, "gre_key"); err != nil {
+		if connectionQuickMode(mode) {
+			if err = c.connectionQuickOptions(v, mode); err != nil {
 				return err
 			}
-		}
-		if connectionUDPPorts(mode) {
-			if err = c.connectionFields(v, "udp_port_a", "udp_port_b"); err != nil {
-				return err
+		} else {
+			if connectionGRE(mode) {
+				if err = c.connectionFields(v, "gre_key"); err != nil {
+					return err
+				}
 			}
-		}
-		mtu, e := c.choice("MTU policy", "سیاست MTU", []string{"native-default", "auto", "unmanaged", "manual"}, "native-default")
-		if e != nil {
-			return e
-		}
-		if mtu != "native-default" {
-			v.Set("mtu_mode", mtu)
-		}
-		if mtu == "manual" {
-			if err = c.connectionFields(v, "mtu_bytes"); err != nil {
-				return err
+			if connectionUDPPorts(mode) {
+				if err = c.connectionFields(v, "udp_port_a", "udp_port_b"); err != nil {
+					return err
+				}
 			}
-		}
-		advanced, e := c.choice("Individual native settings?", "تنظیمات بومی اختصاصی هر سمت؟", []string{"yes", "no"}, "no")
-		if e != nil {
-			return e
-		}
-		if advanced == "yes" {
-			for _, side := range []string{"a", "b"} {
-				if e = c.connectionPlainAdvanced(v, side, connectionGRE(mode)); e != nil {
-					return e
+			mtu, e := c.choice("MTU policy", "سیاست MTU", []string{"native-default", "auto", "unmanaged", "manual"}, "native-default")
+			if e != nil {
+				return e
+			}
+			if mtu != "native-default" {
+				v.Set("mtu_mode", mtu)
+			}
+			if mtu == "manual" {
+				if err = c.connectionFields(v, "mtu_bytes"); err != nil {
+					return err
+				}
+			}
+			advanced, e := c.choice("Individual native settings?", "تنظیمات بومی اختصاصی هر سمت؟", []string{"yes", "no"}, "no")
+			if e != nil {
+				return e
+			}
+			if advanced == "yes" {
+				for _, side := range []string{"a", "b"} {
+					if e = c.connectionPlainAdvanced(v, side, connectionGRE(mode)); e != nil {
+						return e
+					}
 				}
 			}
 		}
@@ -356,6 +362,66 @@ func (c *operatorConsole) guidedConnection() error {
 	return c.reviewConnection("creation-pair-preview", d, d.WorkflowID)
 }
 
+// Use the same public native fields and single reviewed task as Web.
+// Unspecified optional settings stay with the native provider.
+func (c *operatorConsole) connectionQuickOptions(v url.Values, mode string) error {
+	side, err := c.choice(panelText("en", "connection_creator_side"), panelText("fa", "connection_creator_side"), []string{"a", "b"}, "a")
+	if err != nil {
+		return err
+	}
+	v.Set("creator_side", side)
+	if err = c.connectionFields(v, "link_id"); err != nil {
+		return err
+	}
+	if mode == protocol.STLModeWireGuard {
+		return c.connectionFields(v, "udp_port_a", "udp_port_b", "keepalive_a", "keepalive_b", "routed_prefixes_a", "routed_prefixes_b")
+	}
+	if connectionCarrierMode(mode) {
+		for _, f := range connectionCarrierFields(mode) {
+			if f.Key == "carrier_certificate_generation" && v.Get("carrier_server_trust") != "system" {
+				continue
+			}
+			en, fa := panelText("en", f.Key), panelText("fa", f.Key)
+			if len(f.Choices) > 0 {
+				choices := append([]string(nil), f.Choices...)
+				fallback := choices[0]
+				if fallback == "" {
+					choices[0] = "native-default"
+					fallback = choices[0]
+				}
+				x, e := c.choice(en, fa, choices, fallback)
+				if e != nil {
+					return e
+				}
+				if x == "native-default" {
+					x = ""
+				}
+				v.Set(f.Key, x)
+			} else {
+				x, e := c.ask(en, fa, v.Get(f.Key))
+				if e != nil {
+					return e
+				}
+				v.Set(f.Key, x)
+			}
+		}
+		if mode != protocol.STLModeMASQUE {
+			return nil
+		}
+	}
+	mtu, err := c.choice("Creator MTU policy", "سیاست MTU سمت ایجادکننده", []string{"native-default", "auto", "unmanaged", "manual"}, "native-default")
+	if err != nil {
+		return err
+	}
+	if mtu != "native-default" {
+		v.Set("mtu_mode", mtu)
+	}
+	if mtu == "manual" {
+		return c.connectionFields(v, "mtu_bytes")
+	}
+	return nil
+}
+
 func (c *operatorConsole) reviewConnection(action string, draft any, id string) error {
 	var review controller.CreationOwnerReview
 	if err := c.connectionRequest(action, nil, draft, &review); err != nil {
@@ -369,10 +435,16 @@ func (c *operatorConsole) reviewConnection(action string, draft any, id string) 
 			return errors.New("empty reviewed stage")
 		}
 		for _, command := range stage.Commands {
-			if err := command.Validate(); err != nil {
+			if err := command.ValidateReviewedPairing(); err != nil {
 				return err
 			}
 		}
+	}
+	if review.BindObservationUnavailable {
+		fmt.Fprintln(c.out, panelText(c.lang, "connection_bind_unavailable"))
+	}
+	for _, finding := range review.BindFindings {
+		fmt.Fprintln(c.out, panelText(c.lang, "connection_bind_recorded"), finding.Node, finding.Stage, finding.Resource, finding.Claim)
 	}
 	if err := c.show(review); err != nil {
 		return err
@@ -456,16 +528,19 @@ func (c *operatorConsole) guidedConnectionCorrection() error {
 		return errors.New("select a correctable local-owner workflow")
 	}
 	draft := controller.CreationCorrectionDraft{WorkflowID: id, ExpectedPlanRevision: status.Plan.Revision, ExpectedStageRevision: status.History.Revision}
+	editFields := false
 	for _, child := range connectionRejected(&status) {
 		if err = c.show(child.Job); err != nil {
 			return err
 		}
-		path, e := c.ask("Optional corrected native resource JSON path (blank retries unchanged)", "مسیر اختیاری JSON منبع اصلاح‌شده (خالی: تلاش مجدد بدون تغییر)", "")
+		path, e := c.ask("/edit: correct endpoint fields; JSON path: advanced edit; blank: retry unchanged", "/edit: اصلاح فیلدهای اتصال؛ مسیر JSON: اصلاح پیشرفته؛ خالی: تلاش بدون تغییر", "")
 		if e != nil {
 			return e
 		}
 		change := controller.CreationOperationChange{OperationID: child.Reference.ID}
-		if path != "" {
+		if path == "/edit" {
+			editFields = true
+		} else if path != "" {
 			raw, e := consoleReadDocument(path)
 			if e != nil {
 				return e
@@ -480,6 +555,43 @@ func (c *operatorConsole) guidedConnectionCorrection() error {
 	}
 	if len(draft.Operations) == 0 {
 		return errors.New("no rejected members in current stage")
+	}
+	if editFields {
+		// One form across the rejected and still unadmitted members.
+		// Explicit peer edits are possible without overwriting a
+		// previously verified endpoint or guessing topology.
+		values := url.Values{}
+		c.line(panelText("en", "connection_correct_fields_help"), panelText("fa", "connection_correct_fields_help"))
+		for _, member := range correctionMembers(&status) {
+			alreadyEdited := false
+			for _, change := range draft.Operations {
+				if change.OperationID == member.Command.ID && change.Resource != nil {
+					alreadyEdited = true
+					break
+				}
+			}
+			if alreadyEdited {
+				continue
+			}
+			fmt.Fprintln(c.out, member.Command.Node, member.Command.Resource.Key())
+			for _, f := range member.Fields {
+				en, fa := panelText("en", f.Label), panelText("fa", f.Label)
+				if f.Index != 0 {
+					en, fa = fmt.Sprintf("%s (%d)", en, f.Index), fmt.Sprintf("%s (%d)", fa, f.Index)
+				}
+				value, e := c.ask(en, fa, f.Value)
+				if e != nil {
+					return e
+				}
+				if value == "/clear" {
+					value = ""
+				}
+				values.Set(f.Name, value)
+			}
+		}
+		if err = applyCorrectionFields(&status, &draft, values); err != nil {
+			return err
+		}
 	}
 	return c.reviewConnection("creation-correction-preview", draft, id)
 }

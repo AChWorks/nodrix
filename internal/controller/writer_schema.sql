@@ -20,3 +20,7 @@ CREATE TABLE IF NOT EXISTS public.writer_handover_receipts (
  accepted_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  PRIMARY KEY(generation,node)
 );
+-- Exact receipt identities whose generated result is still the selected
+-- journal's managed spec at handover. Historical desired rows alone
+-- cannot prove this when a Controller backup predates later effects.
+ALTER TABLE public.writer_handover_receipts ADD COLUMN IF NOT EXISTS pairing_receipts jsonb NOT NULL DEFAULT '{}'::jsonb;

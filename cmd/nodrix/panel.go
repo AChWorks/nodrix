@@ -129,33 +129,42 @@ type panel struct {
 
 func newPanelTemplate() (*template.Template, error) {
 	funcs := template.FuncMap{
-		"pathOfferedBytes":          pathOfferedBytes,
-		"pathComparisons":           pathComparisons,
-		"serviceAttachURL":          serviceAttachURL,
-		"serviceEditURL":            serviceEditURL,
-		"serviceBase":               serviceBase,
-		"serviceEditLink":           serviceEditLink,
-		"serviceAttachLink":         serviceAttachLink,
-		"serviceAttachNewLink":      serviceAttachNewLink,
-		"selectionJSON":             selectionJSON,
-		"connectionBackhaulFields":  connectionBackhaulFields,
-		"connectionOptions":         func(v ...string) []string { return v },
-		"connectionURL":             connectionURL,
-		"connectionBase":            connectionBase,
-		"connectionLink":            connectionLink,
-		"connectionServiceURL":      connectionServiceURL,
-		"connectionCanRetry":        connectionCanRetry,
-		"humanConnectionCanCorrect": humanConnectionCanCorrect,
-		"humanLifecycleAvailable":   humanLifecycleAvailable,
-		"humanConnectionServiceURL": humanConnectionServiceURL,
-		"connectionRejected":        connectionRejected,
-		"stlPlainModes":             protocol.STLPlainModes,
-		"backhaulTransports":        protocol.NativeBackhaulTransports,
-		"connectionResourceJSON":    connectionResourceJSON,
-		"isBackhaulTransfer":        isBackhaulTransfer,
-		"connectionTLS":             connectionTLS,
-		"connectionGRE":             connectionGRE,
-		"connectionUDPPorts":        connectionUDPPorts,
+		"pathOfferedBytes":             pathOfferedBytes,
+		"pathComparisons":              pathComparisons,
+		"serviceAttachURL":             serviceAttachURL,
+		"serviceEditURL":               serviceEditURL,
+		"serviceBase":                  serviceBase,
+		"serviceEditLink":              serviceEditLink,
+		"serviceAttachLink":            serviceAttachLink,
+		"serviceAttachNewLink":         serviceAttachNewLink,
+		"selectionJSON":                selectionJSON,
+		"connectionBackhaulFields":     connectionBackhaulFields,
+		"connectionOptions":            func(v ...string) []string { return v },
+		"connectionURL":                connectionURL,
+		"connectionBase":               connectionBase,
+		"connectionLink":               connectionLink,
+		"connectionServiceURL":         connectionServiceURL,
+		"connectionCanRetry":           connectionCanRetry,
+		"humanConnectionCanCorrect":    humanConnectionCanCorrect,
+		"humanLifecycleAvailable":      humanLifecycleAvailable,
+		"humanConnectionServiceURL":    humanConnectionServiceURL,
+		"connectionRejected":           connectionRejected,
+		"correctionMembers":            correctionMembers,
+		"correctionFieldValue":         correctionFieldValue,
+		"correctionRetrySelected":      correctionRetrySelected,
+		"correctionDependencySelected": correctionDependencySelected,
+		"stlPlainModes":                protocol.STLPlainModes,
+		"backhaulTransports":           protocol.NativeBackhaulTransports,
+		"connectionResourceJSON":       connectionResourceJSON,
+		"isBackhaulTransfer":           isBackhaulTransfer,
+		"connectionTLS":                connectionTLS,
+		"connectionGRE":                connectionGRE,
+		"connectionSTLModes":           connectionSTLModes,
+		"connectionQuickMode":          connectionQuickMode,
+		"connectionCarrierMode":        connectionCarrierMode,
+		"connectionCarrierFields":      connectionCarrierFields,
+		"connectionCommandJSON":        connectionCommandJSON,
+		"connectionUDPPorts":           connectionUDPPorts,
 		"dict": func(values ...any) map[string]any {
 			m := map[string]any{}
 			for i := 0; i+1 < len(values); i += 2 {
@@ -220,7 +229,7 @@ func newPanelTemplate() (*template.Template, error) {
 			return a.Intent.Multipart.Set.Count()
 		},
 	}
-	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/operations.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html", "panel_assets/access.html", "panel_assets/catalog.html", "panel_assets/connections.html", "panel_assets/human_access.html")
+	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/operations.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html", "panel_assets/access.html", "panel_assets/catalog.html", "panel_assets/connections.html", "panel_assets/configuration_edit.html", "panel_assets/human_access.html")
 }
 
 func newPanel(ctx context.Context, c panelConfig, b *backupManager, target string) (http.Handler, error) {
@@ -406,8 +415,18 @@ func (p *panel) fail(w http.ResponseWriter, r *http.Request, v panelPage, stage 
 	}
 	d := diagnostic.Describe(diagnostic.Wrap("panel."+stage, err))
 	v.Error = d.String()
+	if strings.HasSuffix(d.Stage, "creation.preview.bind_conflict") && d.Class == "validation" {
+		v.Error = panelText(v.Lang, "connection_bind_conflict") + ": " + d.Cause
+	}
+	if d.Class == "conflict" && controller.IsCreationCleanupConflictDiagnostic(d.Cause) {
+		v.Error = panelText(v.Lang, "connection_cleanup_conflict") + ": " + d.Cause
+	}
 	v.FailureStage, v.FailureClass = d.Stage, d.Class
 	v.ErrorGuidance = viewFailureGuidance(v)
+	if d.Class == "conflict" && controller.IsCreationRetainedMemberConflictDiagnostic(d.Cause) {
+		v.Error = panelText(v.Lang, "selection_changed") + ": " + d.Cause
+		v.ErrorGuidance = panelText(v.Lang, "connection_retained_member_guidance")
+	}
 
 	actor := "panel-owner:" + p.cfg.Owner
 	if session, ok := p.session(r); ok && session.Human != nil {

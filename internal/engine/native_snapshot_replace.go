@@ -16,7 +16,7 @@ import (
 )
 
 // nativeSnapshotReplacement is private preparation evidence for an exact
-// in-place native material replacement. The caller must persist it with
+// in-place native configuration/material replacement. The caller must persist it with
 // the admitted operation and hold the resource lock before applying it.
 // The retained sibling is a rollback source, not a second native instance.
 // It never has its own unit or claims.
@@ -31,7 +31,7 @@ func prepareNativeSnapshotReplacement(from, to nativeInstanceIdentity, dir strin
 	if from.Resource == "" || from.Resource != to.Resource || from.Binary != to.Binary || from.Unit != to.Unit ||
 		!protocol.ValidDigest(from.Spec) || !protocol.ValidDigest(to.Spec) || from.Spec == to.Spec ||
 		!protocol.ValidDigest(from.Binary) || !protocol.ValidDigest(operation) || len(replacements) == 0 {
-		return p, errors.New("exact same-instance material replacement required")
+		return p, errors.New("exact same-instance snapshot replacement required")
 	}
 	if err := checkNoNativeRemoval(dir, uid); err != nil {
 		return p, err
@@ -51,10 +51,17 @@ func prepareNativeSnapshotReplacement(from, to nativeInstanceIdentity, dir strin
 	p.After.Spec = to.Spec
 	p.After.Materials = maps.Clone(m.Materials)
 	for name, raw := range replacements {
-		if !slices.Contains(layout.Materials, name) || len(raw) == 0 {
-			return nativeSnapshotReplacement{}, errors.New("replacement must select existing immutable material")
+		if len(raw) == 0 {
+			return nativeSnapshotReplacement{}, errors.New("replacement must select existing immutable snapshot content")
 		}
-		p.After.Materials[name] = protocol.Digest(raw)
+		switch {
+		case name == layout.Config:
+			p.After.Config = protocol.Digest(raw)
+		case slices.Contains(layout.Materials, name):
+			p.After.Materials[name] = protocol.Digest(raw)
+		default:
+			return nativeSnapshotReplacement{}, errors.New("replacement must select existing immutable snapshot content")
+		}
 	}
 	if err = p.validate(layout); err != nil {
 		return nativeSnapshotReplacement{}, err
@@ -74,7 +81,7 @@ func prepareNativeSnapshotReplacement(from, to nativeInstanceIdentity, dir strin
 func (p nativeSnapshotReplacement) validate(layout nativeFileLayout) error {
 	b, a := p.Before.Marker, p.After
 	if p.Before.Ino == 0 || !protocol.ValidDigest(p.Operation) || b.Resource == "" ||
-		b.Resource != a.Resource || b.Binary != a.Binary || b.Unit != a.Unit || b.Config != a.Config ||
+		b.Resource != a.Resource || b.Binary != a.Binary || b.Unit != a.Unit ||
 		!protocol.ValidDigest(b.Binary) || !protocol.ValidDigest(b.Spec) || !protocol.ValidDigest(a.Spec) ||
 		b.Spec == a.Spec {
 		return ErrForeign
@@ -225,7 +232,7 @@ func (p nativeSnapshotReplacement) stage(dir string, uid, ownerGID, engineGID in
 	}()
 	for name, digest := range manifest {
 		if raw, ok := replacements[name]; ok {
-			if !slices.Contains(layout.Materials, name) || protocol.Digest(raw) != digest {
+			if (name != layout.Config && !slices.Contains(layout.Materials, name)) || protocol.Digest(raw) != digest {
 				return ErrForeign
 			}
 			files[name] = slices.Clone(raw)

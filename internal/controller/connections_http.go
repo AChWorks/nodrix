@@ -60,6 +60,13 @@ func (s *Store) registerConnectionOperations(m *http.ServeMux, timeout time.Dura
 		}
 		return s.ReadConnectionDetail(ctx, v)
 	})
+	handle("POST /v1/configuration/preview", func(ctx context.Context, r *http.Request, actor string) (any, error) {
+		var v NativeConfigurationPreview
+		if err := localapi.Decode(r, &v); err != nil {
+			return nil, diagnostic.Known("configuration.decode", "validation", errors.New("invalid configuration selection"))
+		}
+		return s.PreviewNativeConfiguration(ctx, v, actor)
+	})
 	handle("POST /v1/instance-lifecycle/preview", func(ctx context.Context, r *http.Request, actor string) (any, error) {
 		var v InstanceLifecyclePreview
 		if err := localapi.Decode(r, &v); err != nil {

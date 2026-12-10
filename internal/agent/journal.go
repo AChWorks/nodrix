@@ -154,7 +154,7 @@ func (j *Journal) init(ctx context.Context) error {
 			}
 			continue
 		}
-		if c.CertificateRecovery != nil {
+		if c.SnapshotRecovery() != nil {
 			if e = validateCertificateRecoveryAttempt(ctx, tx, c); e != nil {
 				return e
 			}
@@ -185,6 +185,12 @@ func (j *Journal) init(ctx context.Context) error {
 		state, e := unresolvedResourceState(ctx, tx, op, 2)
 		if e != nil {
 			return e
+		}
+		if c.QuickPairing != nil && c.Action == "ensure" && op.source == "remote" &&
+			c.WriterGeneration == j.writerGeneration && c.Node == j.node && c.Epoch == j.epoch {
+			// Existing Controller redelivery can reconcile this exact
+			// original; never rerun the creator after interruption.
+			continue
 		}
 		r := receipt(c, state, "uncertain", "executor interrupted before terminal receipt; inspect/reconcile, do not replay")
 		if e = updateReceipt(ctx, tx, op.source, r); e != nil {
@@ -409,7 +415,15 @@ func insertOperation(ctx context.Context, tx *sql.Tx, c protocol.Command, source
 	if e != nil {
 		return e
 	}
-	if c.Version == protocol.CommandSTLProtectedVersion {
+	if c.Version == protocol.CommandCreationCleanupVersion {
+		if e = requireCreationCleanupJournal(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.Version == protocol.CommandSTLQuickPairingVersion || c.Version == protocol.CommandNativeConfigurationVersion {
+		if e = requireSTLQuickPairingJournal(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.Version == protocol.CommandSTLProtectedVersion {
 		if e = requireSTLProtectedJournal(ctx, tx); e != nil {
 			return e
 		}
@@ -491,13 +505,13 @@ func sameSpec(raw []byte, v protocol.Resource) bool {
 	return string(a) == string(b)
 }
 func (j *Journal) Execute(ctx context.Context, c protocol.Command, source string, authorize func(protocol.Command) error) (protocol.Receipt, error) {
-	return j.execute(ctx, c, source, authorize, false, false)
+	return j.execute(ctx, c, source, authorize, false, false, false, false)
 }
 
 // Boot restoration is an internal, explicitly enabled local policy. It can
 // repair the exact verified managed network specification at its current
 // fence without taking over central authority. No API caller can set it.
-func (j *Journal) execute(ctx context.Context, c protocol.Command, source string, authorize func(protocol.Command) error, bootRestore, cancelRoute bool) (protocol.Receipt, error) {
+func (j *Journal) execute(ctx context.Context, c protocol.Command, source string, authorize func(protocol.Command) error, bootRestore, cancelRoute, creationProof, continuityProof bool) (protocol.Receipt, error) {
 	var empty protocol.Receipt
 	if c.Node != j.node || c.Epoch != j.epoch || c.Validate() != nil || (source != "local" && source != "remote") {
 		return empty, errors.New("invalid or foreign command envelope")
@@ -544,6 +558,9 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 			return empty, errors.New("operation ID reused with different fingerprint or authority")
 		}
 		if len(old) == 0 {
+			if c.QuickPairing != nil && c.Action == "ensure" && source == "remote" && adapterErr == nil {
+				return j.resumePendingQuickPairing(ctx, tx, c, source, a)
+			}
 			return empty, errors.New("operation pending; explicit reconcile required")
 		}
 		var r protocol.Receipt
@@ -587,6 +604,9 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		}
 	} else if source == "local" && !s.Local && c.Action != "takeover" && !c.ReadOnlyOperation() && c.Action != "reconcile" {
 		return reject("explicit local takeover required before mutation")
+	}
+	if c.QuickPairing != nil && c.Action == "ensure" {
+		return j.executeQuickPairing(ctx, tx, c, source, s, a, authorize)
 	}
 	if c.InstanceLifecycle != nil {
 		return j.executeInstanceLifecycle(ctx, tx, c, source, s, a, authorize)
@@ -652,7 +672,7 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	if c.Action == protocol.STLTuneAction {
 		return j.executeSTLTuning(ctx, tx, c, source, s, a, authorize)
 	}
-	if c.Action == protocol.CertificateApplyAction {
+	if c.IsSnapshotApplication() {
 		return j.executeCertificateApplication(ctx, tx, c, source, s, a, authorize)
 	}
 	if c.Action == protocol.EngineMigrateAction {
@@ -662,10 +682,17 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		if !s.Pending.Valid {
 			return reject("no unresolved effect")
 		}
-		return j.reconcile(ctx, tx, c, source, s, a, authorize)
+		return j.reconcile(ctx, tx, c, source, s, a, authorize, continuityProof)
 	}
 	if (c.Action == "ensure" || c.Action == "adopt" || c.Action == "remove") && s.Managed && !sameSpec(s.Spec, c.Resource) {
 		return reject("resource spec differs from owned revision; explicit replan required")
+	}
+	if c.CreationCleanup != nil {
+		if reason, err := j.checkCreationCleanupOrigin(ctx, tx, c, s); err != nil {
+			return empty, err
+		} else if reason != "" {
+			return reject(reason)
+		}
 	}
 	if c.Action == "remove" && !s.Managed {
 		return reject("resource is not NODRIX-owned; explicit adopt required")
@@ -705,6 +732,11 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		return empty, e
 	}
 	o, observeErr := a.Inspect(ctx, c.Resource)
+	var selectedNative engine.InstanceObservation
+	var selectionErr error
+	if c.CreationCleanup != nil {
+		selectedNative, selectionErr = observeCreationNative(ctx, a, c.Resource)
+	}
 	// A paused native configuration may not satisfy an active inspection.
 	// Its exact saved ownership still permits explicit removal.
 	if c.Action == "remove" && s.Lifecycle == protocol.InstanceStopped {
@@ -735,6 +767,9 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	}
 	if observeErr != nil {
 		return reject("local observation unavailable: " + observeErr.Error())
+	}
+	if guard := c.CreationCleanup; guard != nil && (selectionErr != nil || !o.Exact || !o.Present || !o.Owned || !selectedNative.Owned || selectedNative.State != protocol.InstanceActive || selectedNative.Identity != guard.NativeIdentity || selectedNative.Revision != guard.NativeRevision) {
+		return reject("automatic cleanup skipped: exact native creation identity or activation changed; inspect and choose ordinary removal if still appropriate")
 	}
 	if c.Action == "inspect" {
 		if !o.Exact {
@@ -784,6 +819,24 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 			return reject(reason)
 		}
 	}
+	// Capture continuity only in the exact already-managed no-effect
+	// branch. An actual provider Ensure (including repair/recreation) is
+	// not evidence that the preceding incarnation was retained.
+	continuity := ""
+	var originWitness protocol.Receipt
+	if continuityProof && source == "remote" && c.Action == "ensure" && c.Resource.IsEngineInstance() {
+		continuity = protocol.EnsureContinuityUnqualified
+		if s.Managed && o.Present && o.Exact {
+			var origin string
+			origin, originWitness, e = retainedEnsureOrigin(ctx, tx, c)
+			if e != nil {
+				return empty, e
+			}
+			if origin != "" {
+				continuity = origin
+			}
+		}
+	}
 	if e = insertOperation(ctx, tx, c, source, "pending"); e != nil {
 		return empty, e
 	}
@@ -802,12 +855,17 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		c.Action == "ensure" && (!o.Present || !o.Exact)) {
 		j.counterSeries.Delete(c.Resource.Key())
 	}
+	var fresh engine.InstanceObservation
 	switch c.Action {
 	case "ensure":
 		// Exact already-owned state needs no second external effect. This
 		// also prevents a route add from being interpreted as an adoption.
 		if !o.Present || !o.Exact {
-			e = a.Ensure(ctx, c.Resource)
+			if provider, ok := a.(engine.FreshCreationAdapter); ok && creationProof && c.Resource.EligibleForCreationCleanup() && source == "remote" && !s.Managed && o.Exact && !o.Present {
+				fresh, e = provider.EnsureCreated(ctx, c.Resource)
+			} else {
+				e = a.Ensure(ctx, c.Resource)
+			}
 		}
 	case "repair":
 		e = repair.Repair(ctx, c.Resource)
@@ -843,7 +901,15 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		}
 	case "remove":
 		if o.Present {
-			e = a.Remove(ctx, c.Resource)
+			if c.CreationCleanup != nil {
+				if provider, ok := a.(engine.FreshCreationAdapter); ok {
+					e = provider.RemoveCreated(ctx, c.Resource, selectedNative)
+				} else {
+					e = engine.NoEffect(errors.New("exact native cleanup capability unavailable; inspect and select ordinary removal"))
+				}
+			} else {
+				e = a.Remove(ctx, c.Resource)
+			}
 		}
 	case "adopt": // no mutation
 	}
@@ -877,6 +943,18 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 			detail = "local route effect and scoped FIB selection verified; independent payload verification required"
 		}
 	}
+	if fresh.Owned && (result != "verified" || !post.Owned || !post.Exact || !post.Present || fresh.State != protocol.InstanceActive || !exactLifecycleObservation(fresh)) {
+		fresh = engine.InstanceObservation{}
+	}
+	// The selected provider's known incarnation is an additional
+	// witness when the origin had fresh native proof. Do not manufacture
+	// that proof for legacy providers which never reported it.
+	if result == "verified" && protocol.ValidDigest(continuity) && originWitness.CreationNativeIdentity != "" {
+		native, err := observeCreationNative(ctx, a, c.Resource)
+		if err != nil || !native.Owned || native.State != protocol.InstanceActive || native.Identity != originWitness.CreationNativeIdentity || native.Revision != originWitness.CreationNativeRevision {
+			continuity = protocol.EnsureContinuityUnqualified
+		}
+	}
 	// If an HTTP client disconnects/cancels, still persist outcome using
 	// the daemon-owned database. A hard crash is reconciled during startup.
 	done := context.WithoutCancel(ctx)
@@ -888,6 +966,10 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	r := receipt(c, s, result, detail)
 	if result == "verified" {
 		r.Observed = observed(post)
+		r.EnsureContinuity = continuity
+		if fresh.Owned {
+			r.CreationNativeIdentity, r.CreationNativeRevision = fresh.Identity, fresh.Revision
+		}
 		if c.Action == protocol.RouteSwitchAction {
 			r.RouteTransition = &transitionResult
 		}
@@ -920,26 +1002,30 @@ func finishResource(ctx context.Context, tx *sql.Tx, c protocol.Command, verifie
 		if e != nil {
 			return e
 		}
-		raw, e := json.Marshal(v)
-		if e != nil {
-			return e
-		}
-		managed := !c.RemovesResource()
-		if _, e = tx.ExecContext(ctx, "UPDATE resources SET managed=?,spec=?,pending=NULL WHERE key=?", managed, raw, key); e != nil {
-			return e
-		}
-		if !managed {
-			if _, e = tx.ExecContext(ctx, "DELETE FROM native_engine_selections WHERE resource=?", key); e != nil {
-				return e
-			}
-			_, e = tx.ExecContext(ctx, "DELETE FROM claims WHERE resource=?", key)
-			return e
-		}
-		return nil
+		return finishVerifiedResource(ctx, tx, key, v, !c.RemovesResource())
 	}
 	_, e := tx.ExecContext(ctx, "UPDATE resources SET pending=NULL WHERE key=?", key)
 	return e
 }
+
+func finishVerifiedResource(ctx context.Context, tx *sql.Tx, key string, v protocol.Resource, managed bool) error {
+	raw, e := json.Marshal(v)
+	if e != nil {
+		return e
+	}
+	if _, e = tx.ExecContext(ctx, "UPDATE resources SET managed=?,spec=?,pending=NULL WHERE key=?", managed, raw, key); e != nil {
+		return e
+	}
+	if !managed {
+		if _, e = tx.ExecContext(ctx, "DELETE FROM native_engine_selections WHERE resource=?", key); e != nil {
+			return e
+		}
+		_, e = tx.ExecContext(ctx, "DELETE FROM claims WHERE resource=?", key)
+		return e
+	}
+	return nil
+}
+
 func observed(o engine.Observation) string {
 	if !o.Exact {
 		return ""
@@ -949,7 +1035,7 @@ func observed(o engine.Observation) string {
 	}
 	return "absent"
 }
-func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command, source string, s resourceState, a engine.Adapter, authorize func(protocol.Command) error) (protocol.Receipt, error) {
+func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command, source string, s resourceState, a engine.Adapter, authorize func(protocol.Command) error, continuityProof bool) (protocol.Receipt, error) {
 	var old protocol.Command
 	var oldSource string
 	var b []byte
@@ -962,13 +1048,16 @@ func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command,
 	if old.Resource.Key() != c.Resource.Key() || !sameSpec(mustJSON(old.Resource), c.Resource) {
 		return terminal(ctx, tx, c, source, s, "rejected", "reconcile must reference exact pending desired effect")
 	}
+	if old.QuickPairing != nil || c.QuickPairing != nil {
+		return j.reconcileQuickPairing(ctx, tx, c, source, s, old, oldSource, a, authorize)
+	}
 	if old.Action == protocol.STLTuneAction {
 		return j.reconcileSTLTuning(ctx, tx, c, source, s, old, oldSource, a, authorize)
 	}
-	if old.Action == protocol.CertificateApplyAction {
+	if old.IsSnapshotApplication() {
 		return j.reconcileCertificateApplication(ctx, tx, c, source, s, old, oldSource, a, authorize)
 	}
-	if c.CertificateRecovery != nil {
+	if c.SnapshotRecovery() != nil {
 		return terminal(ctx, tx, c, source, s, "rejected", "pending effect is not a certificate application")
 	}
 	if old.Action == protocol.EngineMigrateAction {
@@ -1075,6 +1164,9 @@ func (j *Journal) reconcile(ctx context.Context, tx *sql.Tx, c protocol.Command,
 	}
 	original := receipt(old, s, result, detail)
 	original.Observed = observed(o)
+	if continuityProof && oldSource == "remote" && old.Action == "ensure" && old.QuickPairing == nil && old.Resource.IsEngineInstance() && result == "verified" && original.Observed == "present" && !original.LocalAuthority && original.CurrentFence == old.Fence {
+		original.EnsureContinuity = protocol.EnsureContinuityUnqualified
+	}
 	if e = updateReceipt(ctx, tx, oldSource, original); e != nil {
 		return protocol.Receipt{}, e
 	}

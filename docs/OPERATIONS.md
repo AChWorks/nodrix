@@ -1788,12 +1788,63 @@ and verifies the private original before returning a byte snapshot.
 The native import adapter reuses the manual provider paths and binds
 the reviewed preview to that snapshot, not a later path lookup.
 It distinguishes a verified Quick Link public resource from a carrier
-invocation receipt; neither grants Journal ownership. Historical local
-status remains inspectable after writer change. These internal building
-blocks are not a new remote mutation endpoint. The integrated reviewed
-native creator/import/adoption workflow, delegated API/MCP and Web/TUI
-pairing controls, protected local recovery automation and complete
-installed bilateral native acceptance remain subsequent qualification.
+invocation receipt; neither alone grants Journal ownership. Historical
+local status remains inspectable after writer change.
+
+For WireGuard and IPsec ESP/NAT-T, the existing reviewed Connections
+workflow now accepts the public creator inputs. Select the creator side,
+endpoint addresses and native options; the Agent generates and retains
+the original locally. The existing durable creation stages coordinate
+delivery and import automatically after one review, using the exact
+verified creator result and receipt, and rechecking current authority
+at admission. No new mutation endpoint, independent approval or
+mandatory traffic probe is required. The actual verified native
+resource is recorded in Journal ownership; no placeholder identity is
+adopted. The original remains in private local recovery custody.
+The provider-returned creator result is retained with the original
+and exact admitted operation before the additional Journal readback;
+delivery of that generated source waits for the matching verified
+receipt. A transient readback failure can therefore recover the same
+result and original, including after offline restore. An uncertain
+native outcome is reconciled with retained evidence, not by regenerating
+credentials. If IPsec creation loses its result before that evidence is
+retained, the outcome remains uncertain rather than inferring the private
+material from public endpoints. The guided CLI/TUI shares the reviewed
+Connections contract, and correction preserves verified stages while
+retrying rejected stages. Qualification covers real PostgreSQL, SQLite,
+mTLS, Unix owner API, scoped human Web and delegated HTTPS, HPKE delivery
+and offline Agent restore with synthetic native effects. The product
+Full/Compact Controller ZIP backup and native restore retain exact
+reviewed revisions, resolved operation/receipt history, delivery receipts,
+management evidence and the unbound schema marker without changing the
+source. This is historical recovery evidence, not successor-writer
+activation or installed native/payload acceptance.
+
+The typed reviewed creation backend also supports WSS, QUIC and MASQUE
+with the provider's advertised creator/import contract. It reserves the
+reviewed public endpoints, requires the negotiated carrier-pairing
+capability, and records the actual active native resource rather than
+the pre-creation reservation. Recipient admission binds the retained
+original and verified sender result; both endpoint roles and the
+applicable public identity must match the reviewed pair. The existing
+Connections Web and guided CLI/TUI forms share the carrier inputs:
+creator and listener endpoints, native ports and applicable public
+options. MASQUE HTTP/2 and HTTP/3 share the native port selection; for
+system trust, select an existing certificate generation on the listener's
+configured Agent certificate store. The Agent resolves only that local
+generation; the provider verifies the actual certificate and trust.
+Neither the private material nor local paths are sent to Controller.
+Native origin selection and manual local certificate paths remain
+available in the operator-local provider procedure. The generation
+selection does not itself issue or renew certificates.
+
+A lost carrier creator result before durable evidence is recorded
+remains uncertain: the native original-resume commands currently use
+ordinary Ensure without a guarded original-sender witness. Do not
+replay an uncertain effect or infer the original from public addresses.
+Recovery from a retained verified result continues through existing
+Journal readback. Successor-writer qualification, remaining native operator
+coverage and installed bilateral native/traffic acceptance remain open.
 
 ### Protected operator-local WireGuard pairing and adoption
 
@@ -2864,7 +2915,22 @@ its returned review. After a recorded writer replacement, use the same
 correction operation (and current credentials for a delegated client).
 Explicitly select current retained records for dependencies on already
 admitted resources; dependencies between unadmitted planned commands
-are prepared with their exact earlier command in the new review.
+are prepared with their exact earlier command in the new review. For a
+settled protected-pairing creator, the correction preview can preserve the
+exact previously selected dependency after verifying the current resource,
+selected journal's pairing-receipt evidence and accepted writer ancestry.
+The same review selects an already received original receipt unchanged or
+a fresh recipient-bound delivery of the existing original. Confirming an
+incomplete delivery retains the review before admitting new native Jobs;
+status shows `waiting_handoff` and the ordinary scheduler continues after
+durable receipt and current-authority verification. The original stays
+node-local, and no successful creator is re-executed. Both participants
+must have completed the selected handover. A backup predating the creator receipt can recover the missing derived
+managed record from the exact selected current journal and already
+admitted workflow stage. It neither repeats native creation nor replaces
+an existing desired/returned record. Conflicting evidence or a backup
+predating workflow admission remains subject to explicit reconciliation. Do not
+replay an uncertain creator or substitute a new original.
 A settled historical partial/rejected stage can be corrected by explicitly
 selecting rejected children. Verified siblings stay in immutable history
 and the pair view, rather than being admitted into the new writer's stage.
@@ -2898,7 +2964,8 @@ TUI has the corresponding Connectivity group and guided New connection,
 details and correction. Both human interfaces compile the same typed
 pair selection and use the existing Controller review and ordinary Jobs.
 Select two Node IDs, direct/external connectivity, explicitly reused
-resources or a new plain STL link, with an optional Backhaul or FRP transfer.
+resources or a new plain STL link or protected pairing (WireGuard, IPsec,
+WSS, QUIC or MASQUE), with an optional Backhaul or FRP transfer.
 The forms derive complementary endpoints and allow independent bind/dial
 overrides. Capability and inventory observations are advisory; actual
 native validation, authority and claims remain the Agent/Store boundary.
@@ -2927,6 +2994,15 @@ operations, including current participant authority for explicitly selected
 dependent effects. Inspection, preview, submission and job read remain
 independently granted. A successful submission is reported even without
 job readback permission; a retained observation is not live health proof.
+For an ordinary rejected native member, select the rejected attempt in
+the existing correction form and edit the relevant typed fields (including
+the matching unadmitted peer when needed). Web and TUI retain the other
+settings and material references; unchanged settings can be retried.
+An exact preview identifies conflicting selected bind claims; a known
+retained managed reservation is an advisory, not a live socket check or
+a guarantee of availability. The Agent revalidates the actual effect.
+The verified siblings and original receipts remain in history.
+
 In the Web correction form, Advanced dependency correction explicitly
 replaces selected exact references in remaining stages. The chooser
 projects retained records under the existing correction-preview scope;
@@ -2936,10 +3012,14 @@ Once confirmed, eligible stages continue under durable current authority
 without a browser session. Historical association revisions remain
 read-only; logical retirement does not cascade native removal.
 
-This increment does not yet provide complete guided protected STL pairing,
-automatic material provisioning, complete engine-specific editing/replacement, all advanced failure/dependency
-correction in both interfaces, or installed end-to-end
-operator acceptance. The FRP native omission change above preserves
+The guided protected modes use the selected compatible native provider,
+including reviewed original creation, protected delivery, exact recipient
+import and supported local MASQUE certificate-generation selection.
+Use the reviewed Backhaul/FRP native configuration editor and STL tuning
+for ordinary applicable member edits. Role/material/layout replacements,
+advanced correction and guarded recovery of missing creator results are
+not implied. See the R1 work item for representative installed evidence
+and deferred cases. The FRP native omission change above preserves
 previously materialized snapshots without rewriting them.
 
 ### Structured local creation workflow (R1 development)
@@ -3044,9 +3124,57 @@ verified siblings and unchanged remaining commands are retained. The
 optional `dependencies` array selects `stage_id` and the exact
 `before` and `after` InspectSelection records. Dependencies pointing to
 an explicitly corrected earlier command follow its replacement identity.
+An independent verified, equivalent no-effect Ensure of a successful
+ordinary member does not invalidate correction permanently. The preview
+includes the exact current retained selection in its reviewed dependencies
+while preserving the original successful Job and receipt. A later refresh
+requires a new review; confirmation never silently rebinds the member.
+Compatible peers can report optional `creation_ensure_continuity_v1`
+evidence (the exact retained Ensure origin, not permission to remove).
+The native incarnation witness, where available, must agree. Legacy
+receipts without that witness qualify only retained managed-record
+continuity, not proof of an unobserved native incarnation. Changed or
+unqualified evidence requires inspection/reconciliation or a new reviewed
+selection of the valid resource; no automatic inspection or upgrade
+prerequisite is added to ordinary Ensure.
+
 An uncertain or pending effect must first be reconciled. The general
 explicit remaining-plan preview remains available for other changes,
 including alternate resource identities and stage selection.
+
+#### Terminal failed creation and safe cleanup
+
+A correctable rejected stage stays available for reviewed correction.
+If a verified required member of a partial ordinary pair is subsequently
+verified removed, preserving that stage is no longer possible: the
+attempt becomes terminal and leaves the active connection workflow.
+The original failure/receipt history remains visible. Do not confirm a
+stale correction or recreate the successful members automatically.
+Refresh current state and use a new reviewed creation when appropriate.
+
+Automatic cleanup may remove only an exact fresh native incarnation
+proved by its original successful Ensure receipt, with unchanged
+ownership, current removal authority and no retained independent/shared
+use. Protected STL identities/material, preexisting or reused resources,
+and unproved or changed effects remain untouched. The provider and Agent
+recheck the selected incarnation. A legitimate new use before cleanup
+dispatch wins, including an unsettled STL tuning operation explicitly
+selecting the candidate as a provider dependent; during a dispatched or uncertain cleanup only conflicting
+new use of that resource receives a retryable conflict. Inspect and use
+ordinary Reconcile for an unresolved effect, then refresh/retry or choose
+another resource. Independent operations and explicit authorized
+management remain available. No timeout establishes verified absence.
+
+The internal guarded Remove is command v11 with negotiated
+`creation_cleanup_v1`. It uses the ordinary Job and Journal rather than
+a second queue; Controller schema 19/20 and Agent journal 24/25 protect
+durable guarded operation history from incompatible readers. The
+optional fresh-creation proof does not itself grant removal authority.
+Retain the exact compatible reader for backups containing guarded
+operations. Earlier compatible peers can continue ordinary operations;
+do not strip a retained guarded selection or proof to force replay.
+Inspect the retained cleanup status and its exact Job where authorized;
+a preserved or unresolved resource is not a verified deletion.
 
 For read-only connection evidence use:
 
@@ -3157,11 +3285,11 @@ These operations require the selected installed adapter's compatible native acti
 
 | Surface | Native implemented scope | Not implied |
 | --- | --- | --- |
-| Controller / Agent | Typed STL GRE and IPIP (native/FOU/GUE), L2TPv3, WireGuard, IPsec ESP/NAT-T, WireGuard WSS/QUIC and MASQUE through their compatible native contracts; Backhaul TCP/TCPMUX/WS/WSS/WSMUX/WSSMUX/UDP with native mappings/options; FRP forwarding; logical IPv4 and engine-neutral route bindings; independent engine installation/selection/migration, native lifecycle, enrollment, exact receipts, local authority, adapter discovery, directed manual path/probe operations and retained evidence; durable reviewed pair creation/correction, unified logical connections and explicit Service binding; recipient-bound protected native handoff delivery and durable receipts | Universal mode/environment or traffic support, managed Spoof attachment without a native witness, integrated automatic protected native create/import/adoption, arbitrary engine/provider management or automatic Service rebinding |
-| Web | Overview, profile-based Add node, prepared-bundle onboarding, node registration/details/revoke, labels/groups, revisioned logical services and endpoints, per-node discovery and contact evidence, scoped native resource/operation workflows including FRP and GRE/FOU, independent instance lifecycle inspection/review, contextual FRP registration diagnosis, manual path qualification and schedules, retained monitoring and recovery/storage/settings, owner-local delegated Client lifecycle, human login/session isolation, Owner account administration, own API/MCP channel and linked credential administration, scoped node/resource/job, logical-service, connection, retained workflow-history, monitoring and contextual Doctor reads, versioned node metadata and logical-service catalog edits; unified Connections list/detail, plain-STL/direct/reused + Backhaul/FRP reviewed creation with native role/transport options and per-end tuning, metadata grouping, selected retry and exact dependency correction, scoped member inspection/lifecycle, targeted repair and STL tuning, durable Owner and scoped human continuation | Complete protected creation/material automation and remaining engine-specific editing/correction paths, installed end-to-end onboarding qualification, implicit OS account/grant provisioning, protected WireGuard pairing through Web, live topology/health, automatic path optimization, complete alert/chart policy presentation, DNS/CDN or comprehensive provider-specific native editing/replacement workflows |
-| Interactive CLI / TUI | Local role selection, EN/FA menus, guided private initial configuration, Node identity, local/release first-install and retained-worker preparation/confirmation, native lifecycle and enrollment preparation, guided native resource and independent instance lifecycle operations, optional Controller trust generation, explicit APT preview/apply and reuse, guided path/probe definitions, local WireGuard selected-document workflow, delegated-client and local Owner human-account/linked-connection private preparation and confirmed admission, typed metadata/service document operations, logs/recovery; guided unified Connections, direct/reused/plain-STL + optional Backhaul/FRP, review/status and rejected-stage correction | Complete protected pairing/material automation and advanced failure/dependency correction, unattended host provisioning, other native package-manager integration, all advanced workflows as forms, installed visual/operational acceptance, complete Web settings or complete delegated human operator parity |
-| Structured CLI / local API | Native owner reads, typed preview/queue/inspect, local native discovery and diagnosis, FRP correlation, protected operator-local native workflows and owner-authorized protected Agent handoff delivery, engine preparation/version selection and typed single-node remote update, local Agent operations, durable reviewed pair/correction and unified connection catalog with native detail, independent lifecycle, explicit Service binding, owner-local delegated client management and human-account/linked-connection reads, private preparation and exact submission over the local Unix API | Complete delegated human operator CLI parity, arbitrary remote local-owner access or integrated automatic protected native create/import/adoption |
-| HTTPS API / MCP | Optional separate TLS listener, current client credentials and scoped grants, shared typed operations/catalog including scoped logical services and node metadata, scoped Connections list/detail/save and native lifecycle preview, reviewed pair/remaining-stage confirmation with durable current-grant continuation, revocation/expiry/rotation and explicit fresh remaining review, scoped Recovery metadata; user-linked credentials with current account grants and channel-specific authority | Human account/channel/credential administration by a machine credential, automated protected cross-node handoff, arbitrary shell/files, archive download or local-owner delegation |
+| Controller / Agent | Typed STL GRE and IPIP (native/FOU/GUE), L2TPv3, WireGuard, IPsec ESP/NAT-T, WireGuard WSS/QUIC and MASQUE through their compatible native contracts; Backhaul TCP/TCPMUX/WS/WSS/WSMUX/WSSMUX/UDP with native mappings/options; FRP forwarding; logical IPv4 and engine-neutral route bindings; independent engine installation/selection/migration, native lifecycle, enrollment, exact receipts, local authority, adapter discovery, directed manual path/probe operations and retained evidence; durable reviewed pair creation/correction, unified logical connections and explicit Service binding; recipient-bound protected native handoff delivery and durable receipts, reviewed automatic WireGuard/IPsec/WSS/QUIC/MASQUE pairing and import, exact guarded terminal compensation | Universal mode/environment or traffic support, managed Spoof attachment without a native witness, installed automatic pairing across every provider, arbitrary engine/provider management or automatic Service rebinding |
+| Web | Overview, profile-based Add node, prepared-bundle onboarding, node registration/details/revoke, labels/groups, revisioned logical services and endpoints, per-node discovery and contact evidence, scoped native resource/operation workflows including FRP and GRE/FOU, independent instance lifecycle inspection/review, contextual FRP registration diagnosis, manual path qualification and schedules, retained monitoring and recovery/storage/settings, owner-local delegated Client lifecycle, human login/session isolation, Owner account administration, own API/MCP channel and linked credential administration, scoped node/resource/job, logical-service, connection, retained workflow-history, monitoring and contextual Doctor reads, versioned node metadata and logical-service catalog edits; unified Connections list/detail, plain-STL/direct/reused and WireGuard/IPsec/WSS/QUIC/MASQUE Quick Link + optional Backhaul/FRP reviewed creation with native role/transport options and per-end tuning, metadata grouping, typed rejected-member correction and exact dependency correction, scoped member inspection/lifecycle, Backhaul/FRP native configuration edit, targeted repair and STL tuning, durable Owner and scoped human continuation | Universal protected material/role transitions and advanced correction, installed generated-profile Web/SSH onboarding and installed Web pairing acceptance, implicit OS account/grant provisioning, live topology/health, automatic path optimization, complete alert/chart policy presentation, DNS/CDN or comprehensive provider-specific native editing/replacement workflows |
+| Interactive CLI / TUI | Local role selection, EN/FA menus, guided private initial configuration, Node identity, local/release first-install and retained-worker preparation/confirmation, native lifecycle and enrollment preparation, guided native resource and independent instance lifecycle operations, optional Controller trust generation, explicit APT preview/apply and reuse, guided path/probe definitions, local WireGuard selected-document workflow, delegated-client and local Owner human-account/linked-connection private preparation and confirmed admission, typed metadata/service document operations, logs/recovery; guided unified Connections, direct/reused/plain-STL and WireGuard/IPsec/WSS/QUIC/MASQUE Quick Link + optional Backhaul/FRP, review/status, typed rejected-member correction and ordinary native edits | Universal protected material transitions and advanced failure/dependency correction, unattended host provisioning, other native package-manager integration, all advanced workflows as forms, installed visual/operational acceptance, complete Web settings or complete delegated human operator parity |
+| Structured CLI / local API | Native owner reads, typed preview/queue/inspect, local native discovery and diagnosis, FRP correlation, protected operator-local native workflows and owner-authorized protected Agent handoff delivery, engine preparation/version selection and typed single-node remote update, local Agent operations, durable reviewed pair/correction and unified connection catalog with native detail, independent lifecycle, explicit Service binding, owner-local delegated client management and human-account/linked-connection reads, private preparation and exact submission over the local Unix API | Complete delegated human operator CLI parity, arbitrary remote local-owner access or universal native protected material automation |
+| HTTPS API / MCP | Optional separate TLS listener, current client credentials and scoped grants, shared typed operations/catalog including scoped logical services and node metadata, scoped Connections list/detail/save and native lifecycle preview, reviewed pair/remaining-stage confirmation with durable current-grant continuation, revocation/expiry/rotation and explicit fresh remaining review, scoped Recovery metadata; user-linked credentials with current account grants and channel-specific authority | Human account/channel/credential administration by a machine credential, unrestricted protected material access, arbitrary shell/files, archive download or local-owner delegation |
 
 The typed Backhaul resource supports `tcp`, `tcpmux`, `ws`, `wss`, `wsmux`, `wssmux` and `udp`. Only TCP accepts the additional UDP forwarding flag; UDP transport claims a TCP control listener, UDP tunnel listener and UDP entries. TLS server material is referenced by protected local credential IDs and snapshotted with the owned instance; native client verification behavior is unchanged. The alternative `native` configuration supports multiple address/port mappings, inclusive ranges, explicit destinations, bare destination ports and same-port loopback forwarding. An empty native server mapping list is control-only. Shared interval claims and exact listener counts identify verified, missing, partial and conflicting ownership without implying payload delivery. Role/transport-specific options preserve omitted, explicit zero and false values; native behavior supplies defaults. Address-qualified ranges render as individual native mappings where upstream lacks an address-qualified range grammar. The upstream resolver's destination grammar and actual network reachability remain provider concerns. No new artificial range-count limit applies.
 
@@ -3239,7 +3367,7 @@ remain relevant; no claim for untested architectures or kernels is inferred.
 | STL Spoof | Released v0.1.41 native local observe/status/retire contract audited; exact saved intent/incarnation/revision and native lease evidence | Released public exact live attachment witness remains missing; do not infer ownership/identity from interface name or invent unsupported native lifecycle operations |
 | Backhaul / FRP | Actual installed owned-systemd lifecycle; Backhaul v0.7.2 all seven paired transports on direct IPv4 and existing IPIP paths (92 receiver-verified samples), selected stop/start with sibling continuity, native IPv6 control/entry and hostname backend loopback; FRP v0.71.1/v0.72.0 two-VM independent in-place migration and reverse (20 acknowledged operations, 24 matched TCP/UDP samples) | Complete operator forms/composed-service task, remaining applicable composition and field/mode qualification; explicit bracketed IPv6 backend resolver limitation belongs to Backhaul v0.7.2, not a NODRIX admission restriction |
 | Independent engine distribution | Exact verified released artifacts, compatible installed selection, native installation and independent version transitions/rollback for STL, Backhaul and FRP in scoped fixtures; native state and unrelated instances preserved | Complete installed operator workflow and selected distribution/mirror/field acceptance; no forced upgrade or fixed version ceiling |
-| Reviewed creation, unified Connections and Recovery | Actual PostgreSQL/mTLS/SQLite Controller and Agent workflow acceptance, durable selective correction, exact logical catalog and native detail, explicit Service binding, independent member lifecycle, actual Full/Compact ZIP restore and Controller process restart | Complete protected pairing/material automation and advanced operator correction, advanced scoped member management and installed native pair plus application-traffic journey, remaining #28 external/live acceptance; synthetic native-effect fixtures do not certify installed traffic |
+| Reviewed creation, unified Connections and Recovery | Actual PostgreSQL/mTLS/SQLite Controller and Agent workflow acceptance, durable selective correction, exact logical catalog and native detail, explicit Service binding, independent member lifecycle, actual Full/Compact ZIP restore and Controller process restart; installed FRP ordinary native edit, port-conflict correction, exact terminal automatic cleanup and independent TCP/UDP payload | Every protected pairing/provider combination and advanced operator correction/recovery; synthetic native-effect fixtures do not certify installed traffic |
 | Native address and route / service composition | Representative shared and independent claims, typed route and service composition, directed repair and scoped cleanup; real shared logical address and paired FIB in private fleet | Remaining installed physical shared-address/FIB/RPF, independent-host service/performance acceptance |
 
 The existing A/B guests have separate kernels but share a single
@@ -4306,6 +4434,52 @@ Commands with tuning and retained queue/WireGuard tuning configuration
 use v7 and negotiated `stl_native_tuning_v1`; retained plain MTU-only
 configuration keeps its v6 shape. Controller schema 11/12 and Agent
 journal 18/19 distinguish unbound/bound retained tuning history.
+
+### Reviewed native Backhaul/FRP configuration edits
+
+For a managed Backhaul or FRP member, inspect the exact current instance
+lifecycle, then select Edit native configuration on the inspection detail
+or Edit in the existing interactive instance workflow. Review the
+retained and proposed settings before submitting the exact operation.
+The same typed resource forms retain native omission, zero, explicit
+false, credentials, role and current activation. Web and TUI cover
+configuration changes for the selected existing instance; role, material
+and file-layout transitions that require a different native workflow
+are not yet implemented by this editor. They are not a permanent
+provider policy or a change to the ordinary creation/native workflows.
+
+The owner-local structured CLI accepts `configuration-preview` with
+`inspection_id`, `operation_id` and the full typed public `target`
+resource, then the ordinary `submit` of the returned prepared command.
+The shared API/MCP preview and submission accept the versioned
+`configuration_apply` command: its source is the retained resource and
+`configuration_application` carries `target`, exact lifecycle
+`selection` and `activation`. This uses command v10 and negotiated
+`native_configuration_apply_v1` with the applicable underlying resource
+capabilities. An incompatible Agent defers the operation without
+reinterpreting it as Ensure. The feature uses the current R1
+versioned-history reader markers (Controller 17/18, Agent 22/23).
+No new grant model or execution path is introduced.
+
+Admission and preparation recheck current authority, fence, ownership,
+source revision, dependencies and prospective claims. The native
+snapshot transaction uses the existing protected material and verified
+configuration; it may interrupt the selected active instance, but a
+stopped instance stays stopped. The old and target claims remain reserved
+until the exact terminal outcome is reconciled. Ordinary reconcile is
+readback-only. An explicitly authorized resume or rollback of an
+uncertain application uses a `reconcile` command with
+`configuration_recovery` naming the original `operation_id`, `source`,
+`fingerprint`, `direction` (`resume` or `rollback`) and exact
+`target`. Recovery retains the existing local or remote authority and
+requires the original configuration-application effect permission.
+Do not construct a replacement instance or regenerate material to
+recover a lost result. After verified retirement of the inactive
+snapshot, a further change (including reversing the typed settings)
+is a fresh reviewed operation, not replay of the old recovery. Exact
+native configuration and activation receipts are not peer traffic
+measurements. Installed process and bilateral payload qualification are
+separate acceptance evidence.
 
 ### Protected native STL IPsec
 

@@ -23,6 +23,15 @@ type InstanceObservation struct {
 	Revision string
 }
 
+// Optional proof of a genuinely new native incarnation. Ordinary Ensure
+// still works if a provider cannot prove creation, or if an already
+// existing configuration is repaired/reused. Removal must recheck the
+// same incarnation at the provider boundary, never just its name.
+type FreshCreationAdapter interface {
+	EnsureCreated(context.Context, protocol.Resource) (InstanceObservation, error)
+	RemoveCreated(context.Context, protocol.Resource, InstanceObservation) error
+}
+
 type InstanceLifecycleAdapter interface {
 	ObserveInstance(context.Context, protocol.Resource) (InstanceObservation, error)
 	ChangeInstance(context.Context, protocol.Resource, string, InstanceObservation) error

@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -537,14 +538,76 @@ func testOwnerCreationRuntimeMTLS(t *testing.T, ctx context.Context, s *controll
 	invalid = edit
 	invalid.ExpectedPlanRevision = 0
 	request("POST", "/v1/creation-plans/correction-preview", invalid, 409, nil)
+	var beforeRefresh controller.CreationOwnerReview
+	request("POST", "/v1/creation-plans/correction-preview", edit, 200, &beforeRefresh)
+	var refresh protocol.Command
+	request("POST", "/v1/operations/preview", protocol.Command{ID: "retained-member-refresh", Node: okChild.Command.Node, Action: "ensure", Resource: okChild.Command.Resource}, 200, &refresh)
+	request("POST", "/v1/operations/submit", refresh, 202, nil)
+	var busy map[string]string
+	request("POST", "/v1/creation-plans/correction-preview", edit, 409, &busy)
+	if !controller.IsCreationRetainedMemberConflictDiagnostic(busy["error"]) {
+		t.Fatal("pending refresh lacks actionable member conflict", busy)
+	}
+	cycle()
+	refreshed, refreshErr := active.Job(ctx, refresh.ID)
+	must(refreshErr)
+	if refreshed.State != "verified" || refreshed.Receipt.EnsureContinuity != okChild.Command.Fingerprint() || fa.count != acount+1 {
+		t.Fatal("independent refresh did not retain exact managed origin without native effect", refreshed)
+	}
+	request("POST", "/v1/creation-plans/confirm", beforeRefresh, 409, nil)
+	noJob(beforeRefresh.Plan.Stages[0].Commands[1].ID)
 	var retry, repeat controller.CreationOwnerReview
 	request("POST", "/v1/creation-plans/correction-preview", edit, 200, &retry)
 	request("POST", "/v1/creation-plans/correction-preview", edit, 200, &repeat)
+	if len(retry.Plan.Stages[0].Dependencies) != 1 || retry.Plan.Stages[0].Dependencies[0] != dep(refresh) || retry.Plan.Stages[1].Dependencies[0] != dep(refresh) {
+		t.Fatal("exact refresh not included in reviewed current and future dependencies", retry.Plan.Stages)
+	}
+	// A later equivalent refresh still invalidates the prior exact review,
+	// but an ordinary fresh review must remain possible.
+	refresh2 := refresh
+	refresh2.ID = "retained-member-refresh-again"
+	request("POST", "/v1/operations/submit", refresh2, 202, nil)
+	cycle()
+	secondRefreshJob, refreshErr := active.Job(ctx, refresh2.ID)
+	must(refreshErr)
+	if secondRefreshJob.State != "verified" || secondRefreshJob.Receipt.EnsureContinuity != okChild.Command.Fingerprint() || fa.count != acount+1 {
+		t.Fatal("repeated refresh lost origin", secondRefreshJob)
+	}
+	request("POST", "/v1/creation-plans/confirm", retry, 409, nil)
+	request("POST", "/v1/creation-plans/correction-preview", edit, 200, &retry)
+	request("POST", "/v1/creation-plans/correction-preview", edit, 200, &repeat)
+	if retry.Plan.Stages[0].Dependencies[0] != dep(refresh2) || retry.Plan.Stages[1].Dependencies[0] != dep(refresh2) {
+		t.Fatal("new exact current selection missing")
+	}
+
 	if !reflect.DeepEqual(retry, repeat) || retry.Plan.Stages[0].Commands[0].Fingerprint() != okChild.Command.Fingerprint() ||
 		retry.Plan.Stages[0].Commands[1].ID == badChild.Command.ID ||
 		retry.Plan.Stages[1].Dependencies[1].OperationID != retry.Plan.Stages[0].Commands[1].ID ||
 		!reflect.DeepEqual(retry.Plan.Stages[1].Commands, badReview.Plan.Stages[1].Commands) {
 		t.Fatal("correction did not preserve verified and remaining intent")
+	}
+	// An unchanged retry may itself be rejected. A later refresh must
+	// update its already-reviewed equivalent dependency, not force the
+	// user to reconstruct the entire correction.
+	unchangedEdit := edit
+	unchangedEdit.Operations = []controller.CreationOperationChange{{OperationID: badChild.Command.ID}}
+	var unchangedRetry controller.CreationOwnerReview
+	request("POST", "/v1/creation-plans/correction-preview", unchangedEdit, 200, &unchangedRetry)
+	confirm(unchangedRetry)
+	cycle()
+	partialAgain := status("owner-correctable", "partial")
+	if partialAgain.History.Stages[1].Children[1].Job.State != "rejected" || fa.count != acount+1 || fb.count != bcount {
+		t.Fatal("unchanged retry unexpectedly repeated successful effect")
+	}
+	refresh3 := refresh
+	refresh3.ID = "retained-member-refresh-after-rejection"
+	request("POST", "/v1/operations/submit", refresh3, 202, nil)
+	cycle()
+	edit.ExpectedPlanRevision, edit.ExpectedStageRevision = 2, 2
+	edit.Operations = []controller.CreationOperationChange{{OperationID: partialAgain.History.Stages[1].Children[1].Job.Command.ID, Resource: &fixedResource}}
+	request("POST", "/v1/creation-plans/correction-preview", edit, 200, &retry)
+	if len(retry.Plan.Stages[0].Dependencies) != 1 || retry.Plan.Stages[0].Dependencies[0] != dep(refresh3) || retry.Plan.Stages[1].Dependencies[0] != dep(refresh3) {
+		t.Fatal("repeated correction stranded previously reviewed equivalent dependency")
 	}
 	noJob(retry.Plan.Stages[0].Commands[1].ID)
 	confirm(retry)
@@ -552,10 +615,11 @@ func testOwnerCreationRuntimeMTLS(t *testing.T, ctx context.Context, s *controll
 	waitState("owner-correctable", "pending")
 	cycle()
 	recovered := status("owner-correctable", "complete")
-	if recovered.Progress.PlanRevision != 2 || recovered.Progress.StageRevision != 3 ||
-		!recovered.History.Stages[1].Children[0].Job.Receipt.Equal(*okChild.Receipt) || fa.count != acount+1 || fb.count != bcount+1 {
+	if recovered.Progress.PlanRevision != 3 || recovered.Progress.StageRevision != 4 ||
+		!recovered.History.Stages[2].Children[0].Job.Receipt.Equal(*okChild.Receipt) || fa.count != acount+1 || fb.count != bcount+1 {
 		t.Fatal("correction repeated a successful effect or lost original receipt")
 	}
+	t.Log("R1_RETAINED_MEMBER_REFRESH_CONTINUATION_PASS exact reviewed refresh, stale review, pending effect, original receipt, no duplicate native effect")
 	t.Log("OWNER_CREATION_CORRECTION_EVIDENCE_PASS exact remaining-stage correction, rejected child only, authenticated native local evidence and stale selection, separate peer/payload")
 
 	// Paginate pair summaries before loading detail. Unrelated generic
@@ -588,6 +652,79 @@ func testOwnerCreationRuntimeMTLS(t *testing.T, ctx context.Context, s *controll
 	if len(empty.Items) != 0 {
 		t.Fatal("pair list ignored node selection")
 	}
+	// Reject overlapping reservations before confirmation or Job admission.
+	bindA := frpServerResource("r1-bind-a", "0.0.0.0:21011", "127.0.0.1")
+	bindB := frpServerResource("r1-bind-b", "127.0.0.1:21011", "127.0.0.1")
+	bindDraft := controller.PairCreationDraft{WorkflowID: "r1-bind-preview", Pair: selectedPair,
+		Transfer: []controller.PairEndpoint{{Node: a.id, Resource: bindA}, {Node: a.id, Resource: bindB}}}
+	var bindErr map[string]string
+	request("POST", "/v1/creation-plans/pair-preview", bindDraft, 422, &bindErr)
+	if !strings.Contains(bindErr["error"], "21011") || !strings.Contains(bindErr["error"], a.id) {
+		t.Fatal("selected bind conflict lacks actionable evidence", bindErr)
+	}
+	bindB.FRP.Server.Control = "127.0.0.1:21012"
+	bindDraft.Transfer[1].Resource = bindB
+	bindReview := previewPair(bindDraft)
+	for _, stage := range bindReview.Plan.Stages {
+		for _, command := range stage.Commands {
+			noJob(command.ID)
+		}
+	}
+	if _, err := active.ReadCreationPlan(ctx, bindDraft.WorkflowID); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatal("preview persisted an attempt", err)
+	}
+	t.Log("R1_SELECTED_BIND_PREVIEW_PASS")
+
+	// Removing a verified member after a partial attempt makes its exact
+	// continuation invalid, even with a previously issued correction review.
+	terminal := pair("r1-terminal", "ee555555555555555555555555555555", "10.145.0.1/30", "10.145.0.2/30", "10.143.0.2/30", "10.143.0.1/30")
+	terminalReview := previewPair(controller.PairCreationDraft{WorkflowID: "r1-terminal", Pair: selectedPair,
+		Connectivity: endpoints(terminal), Transfer: endpoints(transfer("r1-terminal-transfer", "10.145.0.1", 19605))})
+	confirm(terminalReview)
+	cycle()
+	terminalPartial := status("r1-terminal", "partial")
+	good, rejected := terminalPartial.History.Stages[0].Children[0].Job, terminalPartial.History.Stages[0].Children[1].Job
+	if good.State != "verified" || rejected.State != "rejected" {
+		t.Fatal("terminal fixture not partial")
+	}
+	terminalFixed := pair("r1-terminal-fixed", "ee555555555555555555555555555555", "10.145.0.1/30", "10.145.0.2/30", "10.145.0.2/30", "10.145.0.1/30")[1].Resource
+	terminalEdit := controller.CreationCorrectionDraft{WorkflowID: "r1-terminal", ExpectedPlanRevision: 1, ExpectedStageRevision: 1,
+		Operations: []controller.CreationOperationChange{{OperationID: rejected.Command.ID, Resource: &terminalFixed}}}
+	var staleReview controller.CreationOwnerReview
+	request("POST", "/v1/creation-plans/correction-preview", terminalEdit, 200, &staleReview)
+	var removal protocol.Command
+	request("POST", "/v1/operations/preview", protocol.Command{ID: "r1-terminal-remove", Node: a.id, Action: "remove", Resource: good.Command.Resource}, 200, &removal)
+	request("POST", "/v1/operations/submit", removal, 202, nil)
+	cycle()
+	removed, err := active.Job(ctx, removal.ID)
+	must(err)
+	if removed.State != "verified" || removed.Receipt == nil || removed.Receipt.Observed != "absent" {
+		t.Fatal("fixture member removal not verified", removed)
+	}
+	terminalStatus := status("r1-terminal", "failed")
+	finding := terminalStatus.Progress.Failure
+	if finding == nil || finding.OperationID != good.Command.ID || finding.RemovalOperationID != removal.ID ||
+		terminalStatus.History.Revision != 1 || !terminalStatus.History.Stages[0].Children[0].Job.Receipt.Equal(*good.Receipt) {
+		t.Fatal("terminal disposition lost exact evidence", terminalStatus.Progress)
+	}
+	var terminalDetail controller.ConnectionSummary
+	request("POST", "/v1/connections/detail", controller.ConnectionSelection{Kind: "workflow", ID: "r1-terminal"}, 200, &terminalDetail)
+	if !terminalDetail.Retired || terminalDetail.Progress == nil || terminalDetail.Progress.State != "failed" {
+		t.Fatal("terminal workflow remains active", terminalDetail)
+	}
+	request("POST", "/v1/creation-plans/correction-preview", terminalEdit, 409, nil)
+	request("POST", "/v1/creation-plans/confirm", staleReview, 409, nil)
+	confirm(terminalReview) // Exact replay remains a read, not a new effect.
+	cycle()
+	for _, stage := range terminalReview.Plan.Stages[1:] {
+		for _, command := range stage.Commands {
+			noJob(command.ID)
+		}
+	}
+	noJob(staleReview.Plan.Stages[0].Commands[1].ID)
+	status("owner-correctable", "complete")
+	status("r1-terminal", "failed")
+	t.Log("R1_TERMINAL_CREATION_DISPOSITION_PASS exact retained removal, stale correction blocked, no future admission")
 	stopDriver()
 
 	// Independently created FRP, no pair-creation workflow. Use a
@@ -613,6 +750,27 @@ func testOwnerCreationRuntimeMTLS(t *testing.T, ctx context.Context, s *controll
 	}
 	initial := create("catalog-create-standalone", standalone)
 	_ = create("catalog-create-unrelated", other)
+	// A retained reservation on the selected node is an early advisory,
+	// not a live socket verdict or a new admission prerequisite.
+	managedDraft := controller.PairCreationDraft{WorkflowID: "r1-recorded-bind", Pair: selectedPair,
+		Transfer: []controller.PairEndpoint{{Node: a.id, Resource: frpServerResource("r1-recorded-bind-new", "127.0.0.1:19700", "127.0.0.2")}}}
+	managedReview := previewPair(managedDraft)
+	wantFinding := controller.CreationBindFinding{Node: a.id, Stage: managedReview.Plan.Stages[0].ID, Resource: "frp:r1-recorded-bind-new", Claim: "tcp:127.0.0.1:19700"}
+	if managedReview.BindObservationUnavailable || !reflect.DeepEqual(managedReview.BindFindings, []controller.CreationBindFinding{wantFinding}) {
+		t.Fatal("missing exact recorded bind advisory", managedReview.BindFindings)
+	}
+	rawFinding, err := json.Marshal(managedReview.BindFindings)
+	must(err)
+	if strings.Contains(string(rawFinding), standalone.Key()) || strings.Contains(string(rawFinding), "fixture") {
+		t.Fatal("advisory disclosed another resource or material")
+	}
+	noJob(managedReview.Plan.Stages[0].Commands[0].ID)
+	managedDraft.Transfer[0].Resource = standalone
+	sameSelection := previewPair(managedDraft)
+	if sameSelection.BindObservationUnavailable || len(sameSelection.BindFindings) != 0 {
+		t.Fatal("same-resource ensure incorrectly reported independent claim")
+	}
+	managedDraft.Transfer[0].Resource = frpServerResource("r1-recorded-bind-new", "127.0.0.1:19700", "127.0.0.2")
 	originalSelection := dep(initial)
 	// An explicit ID collision is not mistaken for the workflow
 	// of the same name. A one-member group does not invent a peer.
@@ -674,6 +832,9 @@ func testOwnerCreationRuntimeMTLS(t *testing.T, ctx context.Context, s *controll
 		}
 		request("GET", path, nil, 200, &page)
 		for _, item := range page.Items {
+			if item.ID == "r1-terminal" && (!item.Retired || item.Progress == nil || item.Progress.State != "failed") {
+				t.Fatal("terminal record must be retained as history, not a live workflow", item)
+			}
 			unified = append(unified, item.ID+":"+item.Kind)
 		}
 		if page.NextCursor == "" {
@@ -681,7 +842,7 @@ func testOwnerCreationRuntimeMTLS(t *testing.T, ctx context.Context, s *controll
 		}
 		cursor = page.NextCursor
 	}
-	if !reflect.DeepEqual(unified, []string{"owner-blocked:workflow", "owner-composed:workflow", "owner-correctable:workflow", "owner-direct:group", "owner-direct:workflow", "owner-existing-shared:group", "owner-shared:workflow"}) {
+	if !reflect.DeepEqual(unified, []string{"owner-blocked:workflow", "owner-composed:workflow", "owner-correctable:workflow", "owner-direct:group", "owner-direct:workflow", "owner-existing-shared:group", "owner-shared:workflow", "r1-terminal:workflow"}) {
 		t.Fatal("unified pagination", unified)
 	}
 	var noGroups controller.BrowsePage[controller.ConnectionSummary]
@@ -733,6 +894,14 @@ func testOwnerCreationRuntimeMTLS(t *testing.T, ctx context.Context, s *controll
 	if d.Evidence.Members[0].Current.Present || d.Evidence.Members[0].RuntimeReason != "detached" || d.Evidence.Members[0].Current.NativeLifecycle != "active" || d.Evidence.Members[0].Current.Selection.OperationID != detach.ID {
 		t.Fatal("detach removed native configuration or lost association", d)
 	}
+	// Detach is not native absence; do not convert a lack of managed
+	// reservation into a positive availability result.
+	detachedReview := previewPair(managedDraft)
+	if detachedReview.BindObservationUnavailable || len(detachedReview.BindFindings) != 0 {
+		t.Fatal("superseded managed intent incorrectly reported as current reservation")
+	}
+	t.Log("R1_RECORDED_BIND_ADVISORY_PASS current retained claim only, same resource excluded, detached record not reported as current")
+
 	adopt := lifecycle("adopt", d.Evidence.Members[0].Current.Selection)
 	d = detail("group", group.ID, 0)
 	if d.Evidence.Members[0].Current.Selection.OperationID != adopt.ID || !d.Evidence.Members[0].Current.Present || d.Group.Members[0] != originalSelection {

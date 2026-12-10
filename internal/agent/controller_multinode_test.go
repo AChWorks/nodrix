@@ -445,6 +445,9 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 	t.Run("native_engine_migration_negotiation", func(t *testing.T) {
 		testNativeEngineMigrationMTLS(t, ctx, s, newNode("engine-migration-node", "192.0.2.88", 32, true), serverCert, caDER)
 	})
+	t.Run("native_configuration", func(t *testing.T) {
+		testNativeConfigurationMTLS(t, ctx, s, newNode("configuration-node", "192.0.2.121", 191, true))
+	})
 	t.Run("certificate_application", func(t *testing.T) {
 		testCertificateApplicationMTLS(t, ctx, s, newNode("certificate-node", "192.0.2.92", 146, true))
 	})

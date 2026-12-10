@@ -118,7 +118,20 @@ func (s *Store) PrepareHandoff(ctx context.Context, selection protocol.HandoffSe
 	if err = s.lockHandoffParticipants(ctx, tx, selection); err != nil {
 		return HandoffStatus{}, err
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO protected_handoffs(id,sender,recipient,writer_generation,intent) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, intent.ID, intent.Sender, intent.Recipient, intent.WriterGeneration, intent); err != nil {
+	status, err := prepareHandoffTx(ctx, tx, intent)
+	if err != nil {
+		return HandoffStatus{}, err
+	}
+	return status, tx.Commit(ctx)
+}
+
+// Caller holds the existing writer/participant locks. Pairing creator
+// admission and the same protected transfer can commit atomically.
+func prepareHandoffTx(ctx context.Context, tx pgx.Tx, intent protocol.HandoffIntent) (HandoffStatus, error) {
+	if err := intent.Validate(); err != nil {
+		return HandoffStatus{}, err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO protected_handoffs(id,sender,recipient,writer_generation,intent) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, intent.ID, intent.Sender, intent.Recipient, intent.WriterGeneration, intent); err != nil {
 		return HandoffStatus{}, err
 	}
 	r, err := scanHandoff(tx.QueryRow(ctx, "SELECT "+handoffColumns+" FROM protected_handoffs WHERE id=$1", intent.ID))
@@ -128,8 +141,9 @@ func (s *Store) PrepareHandoff(ctx context.Context, selection protocol.HandoffSe
 	if r.Intent != intent {
 		return HandoffStatus{}, ErrConflict
 	}
-	return r.HandoffStatus, tx.Commit(ctx)
+	return r.HandoffStatus, nil
 }
+
 func (s *Store) HandoffStatus(ctx context.Context, id string) (HandoffStatus, error) {
 	if !protocol.ValidID(id) {
 		return HandoffStatus{}, catalogInvalid("handoff")
@@ -197,8 +211,9 @@ func (s *Store) PollHandoff(ctx context.Context, node string, p protocol.Handoff
  AND a.enrolled AND NOT a.revoked AND a.writer_generation=$1
  AND b.enrolled AND NOT b.revoked AND b.writer_generation=$1
  AND b.handoff_public_key IS NOT NULL AND b.handoff_key_writer=$1
+ AND ($5::boolean OR NOT (h.intent ? 'recovery_original_id'))
  AND ((h.sender=$3 AND h.published_at IS NULL) OR (h.recipient=$3 AND h.published_at IS NOT NULL AND h.recipient_key_sha256=$4))
- ORDER BY h.id LIMIT 1 FOR UPDATE OF h`, s.writerGeneration, p.After, node, protocol.Digest(p.PublicKey)).Scan(&id, &recipientKey)
+ ORDER BY h.id LIMIT 1 FOR UPDATE OF h`, s.writerGeneration, p.After, node, protocol.Digest(p.PublicKey), p.WriterRecovery).Scan(&id, &recipientKey)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, tx.Commit(ctx)
 	}

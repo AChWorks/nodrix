@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/netip"
 	"reflect"
-	"slices"
 	"strings"
 
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -54,12 +53,6 @@ func savedWireGuardLink(l *stlSavedLink) (*protocol.WireGuardLink, error) {
 		LocalRoutedPrefixes: local, PeerRoutedPrefixes: peer}, nil
 }
 
-func equalWireGuardPrefixes(a, b []string) bool {
-	x, err := protocol.WireGuardPrefixSet(a)
-	y, err2 := protocol.WireGuardPrefixSet(b)
-	return err == nil && err2 == nil && slices.Equal(x, y)
-}
-
 func sameWireGuardResource(want, actual protocol.Resource) bool {
 	if want.Validate() != nil || actual.Validate() != nil || want.Key() != actual.Key() || want.Link == nil || actual.Link == nil ||
 		want.Link.Backend != protocol.STLModeWireGuard || actual.Link.Backend != protocol.STLModeWireGuard {
@@ -76,8 +69,8 @@ func sameWireGuardPublic(want, actual *protocol.WireGuardLink, historical bool) 
 		return want == actual
 	}
 	x, y := *want, *actual
-	if !equalWireGuardPrefixes(x.LocalRoutedPrefixes, y.LocalRoutedPrefixes) ||
-		!equalWireGuardPrefixes(x.PeerRoutedPrefixes, y.PeerRoutedPrefixes) {
+	if !protocol.SameWireGuardPrefixSet(x.LocalRoutedPrefixes, y.LocalRoutedPrefixes) ||
+		!protocol.SameWireGuardPrefixSet(x.PeerRoutedPrefixes, y.PeerRoutedPrefixes) {
 		return false
 	}
 	x.LocalRoutedPrefixes, x.PeerRoutedPrefixes, y.LocalRoutedPrefixes, y.PeerRoutedPrefixes = nil, nil, nil, nil

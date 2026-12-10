@@ -79,6 +79,7 @@ func (p *panel) humanRoutes() {
 	p.mux.HandleFunc("POST /human/jobs/submit", p.withHuman(p.humanNativeSubmit))
 	p.mux.HandleFunc("POST /human/jobs/repair-preview", p.withHuman(p.humanRepairPreview))
 	p.mux.HandleFunc("POST /human/jobs/{id}/tuning-preview", p.withHuman(p.humanTuningPreview))
+	p.mux.HandleFunc("POST /human/jobs/{id}/configuration-preview", p.withHuman(p.humanConfigurationPreview))
 	p.mux.HandleFunc("GET /human/connections", p.withHuman(p.humanConnections))
 	p.mux.HandleFunc("GET /human/connections/new", p.withHuman(p.humanConnectionNew))
 	p.mux.HandleFunc("POST /human/connections/preview", p.withHuman(p.humanConnectionPreview))
@@ -603,6 +604,12 @@ func (p *panel) humanDetail(w http.ResponseWriter, r *http.Request, s panelSessi
 		}
 	case controller.Job:
 		h.Job = &x
+		if h.Selected.Allows("operation_preview", x.Command.Node, x.Command.Resource.Key(), protocol.NativeConfigurationAction) {
+			if v.Ops == nil {
+				v.Ops = &panelOperations{}
+			}
+			fillConfigurationForm(v.Ops, x)
+		}
 	default:
 		p.humanFailure(w, r, v, errors.New("unexpected result"))
 		return

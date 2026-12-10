@@ -6,6 +6,7 @@ import (
 	"crypto/ecdh"
 	"crypto/hpke"
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -13,6 +14,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -43,6 +46,13 @@ type localHandoffSource struct {
 	Epoch            string
 	WriterGeneration string
 	Digest           string
+	// A workflow-generated original is owned by the existing private
+	// handoff sidecar. Store its relative identity, not a path that
+	// becomes stale when a local backup is restored elsewhere.
+	Generated   bool               `json:"generated,omitempty"`
+	Result      *protocol.Resource `json:"result,omitempty"`
+	Operation   string             `json:"operation,omitempty"`
+	Fingerprint string             `json:"fingerprint,omitempty"`
 }
 type localHandoffReceipt struct {
 	Receipt protocol.HandoffReceipt
@@ -160,15 +170,76 @@ func (j *Journal) handoffKey(ctx context.Context) (*ecdh.PrivateKey, error) {
 }
 func (j *Journal) sourceDir(id string) string   { return filepath.Join(j.handoffDir(), "sources", id) }
 func (j *Journal) receivedDir(id string) string { return filepath.Join(j.handoffDir(), "received", id) }
+
+func (j *Journal) generatedOriginal(id string) string {
+	return filepath.Join(j.handoffDir(), "originals", id, "offer")
+}
+
+func (j *Journal) sourceOriginalPath(record localHandoffSource) string {
+	if record.Generated {
+		return j.generatedOriginal(record.ID)
+	}
+	return record.Path
+}
+
+// The caller owns an exact already-admitted native creator selection.
+// Allocate no new identity, secret or external path. If creation was
+// interrupted the same private destination survives; the caller must
+// reconcile the original and the native result before any further effect.
+func (j *Journal) generatedHandoffDestination(ctx context.Context, sel protocol.HandoffSelection) (string, error) {
+	if sel.Validate() != nil || sel.Sender != j.node {
+		return "", errors.New("select exact generated native handoff and sender")
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	j.handoffMu.Lock()
+	defer j.handoffMu.Unlock()
+	if err := j.handoffDirectories(); err != nil {
+		return "", err
+	}
+	old, err := j.readHandoffSource(sel.ID)
+	if err == nil {
+		if !old.Generated || old.HandoffSelection != sel || old.Epoch != j.epoch || old.WriterGeneration != j.writerGeneration {
+			return "", errors.New("transfer source already selected; reconcile existing original")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	path := j.generatedOriginal(sel.ID)
+	if err := handoffPrivateDir(filepath.Dir(filepath.Dir(path))); err != nil {
+		return "", err
+	}
+	if err := handoffPrivateDir(filepath.Dir(path)); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+func (j *Journal) readSourceOriginal(record localHandoffSource) ([]byte, error) {
+	path := j.sourceOriginalPath(record)
+	if record.Generated {
+		return readHandoffPrivate(path)
+	}
+	return engine.ReadOriginalHandoff(path)
+}
 func (j *Journal) readHandoffSource(id string) (out localHandoffSource, err error) {
 	if !protocol.ValidID(id) {
 		return out, errors.New("invalid transfer identity")
 	}
 	err = handoffReadJSON(filepath.Join(j.sourceDir(id), "selection.json"), &out)
-	if err == nil && (out.ID != id || out.HandoffSelection.Validate() != nil || out.Sender != j.node || out.Epoch != j.epoch || !protocol.ValidWriterGeneration(out.WriterGeneration) || !protocol.ValidDigest(out.Digest) || !filepath.IsAbs(out.Path)) {
+	if err == nil && (out.ID != id || out.HandoffSelection.Validate() != nil || out.Sender != j.node || out.Epoch != j.epoch || !protocol.ValidWriterGeneration(out.WriterGeneration) || !protocol.ValidDigest(out.Digest) || (out.Generated && out.Path != "") || (!out.Generated && (!filepath.IsAbs(out.Path) || out.Result != nil)) || (out.Result != nil && (out.Result.Validate() != nil || out.Result.Key() != out.Resource())) || !out.resultBindingValid()) {
 		return localHandoffSource{}, errors.New("retained source selection differs")
 	}
 	return
+}
+
+func (r localHandoffSource) resultBindingValid() bool {
+	if r.Result == nil {
+		return r.Operation == "" && r.Fingerprint == ""
+	}
+	source, id, ok := strings.Cut(r.Operation, ":")
+	return r.Generated && ok && (source == "remote" || source == "local") && protocol.ValidID(id) && protocol.ValidDigest(r.Fingerprint)
 }
 
 // Read retained metadata independently of current writer so historical
@@ -213,7 +284,11 @@ func (j *Journal) receivedHandoffOriginal(ctx context.Context, expected protocol
 	if expected.Validate() != nil || i.Recipient != j.node || i.Epoch != j.epoch || i.WriterGeneration != j.writerGeneration {
 		return nil, errors.New("received handoff does not match current recipient authority")
 	}
-	record, err := j.readHandoffReceipt(i.ID)
+	return j.readExpectedHandoffOriginal(expected)
+}
+
+func (j *Journal) readExpectedHandoffOriginal(expected protocol.HandoffReceipt) ([]byte, error) {
+	record, err := j.readHandoffReceipt(expected.Binding.Intent.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -228,22 +303,68 @@ func (j *Journal) receivedHandoffOriginal(ctx context.Context, expected protocol
 // plaintext. Re-read/validate the same bytes before sealing; changing
 // the file cannot silently substitute a different handoff.
 func (j *Journal) StageHandoffSource(ctx context.Context, v HandoffSourceSelection) (LocalHandoffStatus, error) {
-	if v.HandoffSelection.Validate() != nil || v.Sender != j.node || !filepath.IsAbs(v.Path) {
+	return j.stageHandoffSource(ctx, localHandoffSource{HandoffSourceSelection: v}, nil)
+}
+
+// Bind the exact original generated by the already-admitted native
+// creator. Native creation/readback and journal admission remain the
+// caller's responsibility; this is only existing handoff publication.
+func (j *Journal) stageGeneratedHandoffSource(ctx context.Context, sel protocol.HandoffSelection) (LocalHandoffStatus, error) {
+	if _, err := j.generatedHandoffDestination(ctx, sel); err != nil {
+		return LocalHandoffStatus{}, err
+	}
+	return j.stageHandoffSource(ctx, localHandoffSource{HandoffSourceSelection: HandoffSourceSelection{HandoffSelection: sel}, Generated: true}, nil)
+}
+
+// A provider-returned, verified creator result is retained with the
+// exact admitted operation and original before further Journal readback.
+// Delivery remains pending until that operation's receipt is verified.
+func (j *Journal) stageGeneratedHandoffResult(ctx context.Context, c protocol.Command, source string, result protocol.Resource) error {
+	if c.QuickPairing == nil || c.Action != "ensure" || c.Validate() != nil || c.ValidateSource(source) != nil {
+		return errors.New("invalid admitted native creator")
+	}
+	pair := c.QuickPairing.Selection
+	sel := pair.Handoff
+	if _, err := j.generatedHandoffDestination(ctx, sel); err != nil {
+		return err
+	}
+	if !pair.MatchesCommittedSender(result) {
+		return errors.New("generated original has no exact native result")
+	}
+	record := localHandoffSource{HandoffSourceSelection: HandoffSourceSelection{HandoffSelection: sel}, Generated: true,
+		Result: &result, Operation: operationKey(source, c.ID), Fingerprint: c.Fingerprint()}
+	_, err := j.stageHandoffSource(ctx, record, &pair)
+	return err
+}
+
+func (j *Journal) stageHandoffSource(ctx context.Context, record localHandoffSource, pair *protocol.STLQuickPairing) (LocalHandoffStatus, error) {
+	v, generated, result := record.HandoffSourceSelection, record.Generated, record.Result
+	if v.HandoffSelection.Validate() != nil || v.Sender != j.node || (generated && v.Path != "") || (!generated && !filepath.IsAbs(v.Path)) || !record.resultBindingValid() {
 		return LocalHandoffStatus{}, errors.New("select exact sender and original private handoff")
 	}
 	p := j.handoffProvider()
 	if p == nil {
 		return LocalHandoffStatus{}, errors.New("native protected preview provider unavailable")
 	}
-	data, err := engine.ReadOriginalHandoff(v.Path)
+	record.Epoch, record.WriterGeneration = j.epoch, j.writerGeneration
+	data, err := j.readSourceOriginal(record)
 	if err != nil {
 		return LocalHandoffStatus{}, err
 	}
 	defer clear(data)
-	if err = p.ValidateProtectedHandoff(ctx, v.Mode, v.LinkID, data); err != nil {
+	if result != nil {
+		a, ok := j.adapters["stl"].(quickPairingAdapter)
+		if !ok || pair == nil {
+			return LocalHandoffStatus{}, errors.New("native pairing result verifier unavailable")
+		}
+		err = a.VerifyReviewedQuickLinkOriginal(ctx, *pair, *result, data)
+	} else {
+		err = p.ValidateProtectedHandoff(ctx, v.Mode, v.LinkID, data)
+	}
+	if err != nil {
 		return LocalHandoffStatus{}, err
 	}
-	record := localHandoffSource{HandoffSourceSelection: v, Epoch: j.epoch, WriterGeneration: j.writerGeneration, Digest: protocol.Digest(data)}
+	record.Digest = protocol.Digest(data)
 	j.handoffMu.Lock()
 	defer j.handoffMu.Unlock()
 	if err = j.handoffDirectories(); err != nil {
@@ -251,7 +372,7 @@ func (j *Journal) StageHandoffSource(ctx context.Context, v HandoffSourceSelecti
 	}
 	old, err := j.readHandoffSource(v.ID)
 	if err == nil {
-		if old != record {
+		if !bytes.Equal(mustJSON(old), mustJSON(record)) {
 			return LocalHandoffStatus{}, errors.New("transfer source already bound to another original selection")
 		}
 		parent, err := os.Open(filepath.Dir(j.sourceDir(v.ID)))
@@ -273,21 +394,66 @@ func (j *Journal) StageHandoffSource(ctx context.Context, v HandoffSourceSelecti
 	} else {
 		return LocalHandoffStatus{}, err
 	}
-	return LocalHandoffStatus{Selection: v.HandoffSelection, State: "source_selected", Path: v.Path}, nil
+	return LocalHandoffStatus{Selection: v.HandoffSelection, State: "source_selected", Path: j.sourceOriginalPath(record)}, nil
 }
+
+// The local retained result can survive a failed follow-up observation.
+// Only the exact settled Journal receipt makes it ready for delivery.
+// Manual sources continue to use their existing explicit selection.
+func (j *Journal) verifiedGeneratedSource(ctx context.Context, record localHandoffSource) error {
+	if record.Result == nil {
+		return nil
+	}
+	var state, fp string
+	var command, raw []byte
+	err := j.db.QueryRowContext(ctx, "SELECT state,fingerprint,command,receipt FROM operations WHERE id=?", record.Operation).Scan(&state, &fp, &command, &raw)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && state != "verified" {
+		return os.ErrNotExist // normal pending source, not a transfer failure
+	}
+	if err != nil {
+		return err
+	}
+	var c protocol.Command
+	var r protocol.Receipt
+	source, _, _ := strings.Cut(record.Operation, ":")
+	if json.Unmarshal(command, &c) != nil || json.Unmarshal(raw, &r) != nil ||
+		fp != record.Fingerprint || c.Fingerprint() != fp || operationKey(source, c.ID) != record.Operation ||
+		c.Node != record.Sender || c.Epoch != record.Epoch || c.WriterGeneration != record.WriterGeneration ||
+		c.Action != "ensure" || c.QuickPairing == nil || c.QuickPairing.Selection.Handoff != record.HandoffSelection ||
+		r.State != "verified" || r.ValidateFor(c, source) != nil || r.QuickPairingResource == nil ||
+		!sameSpec(mustJSON(*r.QuickPairingResource), *record.Result) {
+		return errors.New("generated source differs from settled native creator receipt")
+	}
+	return nil
+}
+
 func (j *Journal) sealHandoff(ctx context.Context, t protocol.HandoffTask) (protocol.HandoffEnvelope, error) {
 	var out protocol.HandoffEnvelope
 	if t.Validate() != nil || t.Intent.Sender != j.node || t.Intent.Epoch != j.epoch || t.Intent.WriterGeneration != j.writerGeneration || t.Envelope != nil {
 		return out, errors.New("invalid sender task")
 	}
-	record, err := j.readHandoffSource(t.Intent.ID)
+	selection := t.Intent.OriginalSelection()
+	record, err := j.readHandoffSource(selection.ID)
 	if err != nil {
 		return out, err
 	}
-	if record.HandoffSelection != t.Intent.HandoffSelection || record.Epoch != t.Intent.Epoch || record.WriterGeneration != t.Intent.WriterGeneration {
+	writer := t.Intent.WriterGeneration
+	if t.Intent.RecoveryOriginalID != "" {
+		writer = t.Intent.RecoverySourceWriter
+	}
+	if record.HandoffSelection != selection || record.Epoch != t.Intent.Epoch || record.WriterGeneration != writer {
 		return out, errors.New("source selection does not match authorized transfer")
 	}
-	data, err := engine.ReadOriginalHandoff(record.Path)
+	if t.Intent.RecoveryOriginalID != "" {
+		unlock := j.lockResource(record.Resource(), false)
+		defer unlock()
+		if err = j.checkRecoveryHandoffSource(ctx, t.Intent, record); err != nil {
+			return out, err
+		}
+	} else if err = j.verifiedGeneratedSource(ctx, record); err != nil {
+		return out, err
+	}
+	data, err := j.readSourceOriginal(record)
 	if err != nil {
 		return out, err
 	}
@@ -423,7 +589,7 @@ func (j *Journal) localHandoff(ctx context.Context, id string, authorize func(pr
 		}
 	}
 	state := "source_selected"
-	data, err := engine.ReadOriginalHandoff(source.Path)
+	data, err := j.readSourceOriginal(source)
 	if err != nil {
 		state = "source_unavailable"
 	} else {
@@ -432,7 +598,7 @@ func (j *Journal) localHandoff(ctx context.Context, id string, authorize func(pr
 		}
 		clear(data)
 	}
-	return LocalHandoffStatus{Selection: source.HandoffSelection, State: state, Path: source.Path}, nil
+	return LocalHandoffStatus{Selection: source.HandoffSelection, State: state, Path: j.sourceOriginalPath(source)}, nil
 }
 func (j *Journal) registerHandoffLocal(m *http.ServeMux, policy Policy, timeout time.Duration) {
 	m.HandleFunc("POST /v1/protected-handoffs/source", func(w http.ResponseWriter, r *http.Request) {
@@ -477,7 +643,7 @@ func (j *Journal) registerHandoffLocal(m *http.ServeMux, policy Policy, timeout 
 // worker. File IO and HPKE never delay ordinary job/receipt admission.
 func (s *Syncer) syncHandoff(ctx context.Context, route int, after *string, key *ecdh.PrivateKey) error {
 	var err error
-	p := protocol.HandoffPoll{Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch, WriterGeneration: s.j.writerGeneration, PublicKey: key.PublicKey().Bytes(), After: *after}
+	p := protocol.HandoffPoll{Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch, WriterGeneration: s.j.writerGeneration, PublicKey: key.PublicKey().Bytes(), After: *after, WriterRecovery: slices.Contains(s.peerResourceFeatures, protocol.ResourceFeatureSTLPairingWriterRecovery)}
 	client := s.managementClientAt(route)
 	var out protocol.HandoffPollResult
 	if err = s.requestVia(ctx, client, "POST", "/v1/protected-handoffs/poll", p, &out, nil); err != nil {

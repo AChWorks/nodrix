@@ -194,3 +194,128 @@ func TestProtectedHandoffNativePreviewDispatch(t *testing.T) {
 		t.Fatal("non-importable IPsec preview accepted as protected delivery")
 	}
 }
+
+// A reviewed pairing can consume provider-generated public identity
+// without asking the operator for it or changing the original bytes.
+// This fixture exercises adapter dispatch, not actual native activation.
+func TestReviewedQuickLinkImport(t *testing.T) {
+	ctx := context.Background()
+	original := []byte("synthetic original fixture")
+	for _, mode := range []string{"wireguard", "esp", "nat-t"} {
+		t.Run(mode, func(t *testing.T) {
+			pair := protocol.STLQuickPairing{Handoff: protocol.HandoffSelection{ID: "reviewed-pair", Sender: "sender", Recipient: "recipient", LinkID: providerFixtureID, Mode: "ipsec"}}
+			var sender, recipient protocol.Resource
+			var preview map[string]any
+			if mode == "wireguard" {
+				pair.Handoff.Mode = mode
+				_, sender, _, _ = wireGuardIntentFixture(t)
+				l, w := sender.Link, sender.Link.WireGuard
+				pair.WireGuard = &protocol.STLWireGuardCreate{LinkID: sender.Instance,
+					UnderlayLocal: l.UnderlayLocal, UnderlayPeer: l.UnderlayPeer, Local: l.Local, Peer: l.Peer,
+					ListenPort: w.ListenPort, PeerPort: w.PeerPort, LocalKeepalive: w.LocalKeepalive,
+					PeerKeepalive: w.PeerKeepalive, LocalRoutedPrefixes: w.LocalRoutedPrefixes, PeerRoutedPrefixes: w.PeerRoutedPrefixes}
+				recipient = invertWireGuardPreview(sender)
+				recipient.Link.WireGuard.ProviderIncarnation = "i1:22222222222222222222222222222222"
+				rl, rw := recipient.Link, recipient.Link.WireGuard
+				preview = map[string]any{"schema_version": 1, "pairing_schema_version": 5, "mode": "quick", "link_id": recipient.Instance,
+					"backend": "wireguard", "encapsulation": "udp", "local_underlay": rl.UnderlayLocal,
+					"peer_underlay": rl.UnderlayPeer, "local_address": rl.Local, "peer_address": rl.Peer,
+					"has_credential": true, "sensitive": true, "credential_kind": "wireguard_private_key",
+					"import_confirmation": protocol.Digest(original), "wireguard": rw,
+					"wireguard_routing": wireGuardRouting{Local: rw.LocalRoutedPrefixes, Peer: rw.PeerRoutedPrefixes}}
+			} else {
+				_, sender, _, _ = ipsecIntentFixture(t, mode)
+				e := protocol.STLIPsecEndpoint(ipsecEndpoint(sender))
+				pair.IPsec = &protocol.STLIPsecCreate{STLIPsecEndpoint: e, MTU: sender.Link.Native.MTU}
+				peer := e.Recipient()
+				l := *sender.Link
+				l.UnderlayLocal, l.UnderlayPeer, l.Local, l.Peer = peer.UnderlayLocal, peer.UnderlayPeer, peer.Local, peer.Peer
+				l.IPsec = &protocol.STLIPsecLink{ProviderIncarnation: "i1:22222222222222222222222222222222"}
+				l.Native = nil
+				recipient = protocol.Resource{Engine: "stl", Instance: sender.Instance, Link: &l}
+				preview = map[string]any{"schema_version": 1, "pairing_schema_version": 2, "mode": "quick", "link_id": peer.LinkID,
+					"backend": "ipsec", "encapsulation": peer.Encapsulation, "local_underlay": peer.UnderlayLocal,
+					"peer_underlay": peer.UnderlayPeer, "local_address": peer.Local, "peer_address": peer.Peer,
+					"has_credential": true, "sensitive": true, "credential_kind": "ipsec_psk", "import_confirmation": protocol.Digest(original)}
+			}
+			raw, err := json.Marshal(preview)
+			if err != nil || !pair.MatchesPair(sender, recipient) {
+				t.Fatal("invalid fixture", err)
+			}
+			imports, previews := 0, 0
+			result := recipient
+			var nativeErr error
+			readExact := func(f io.Reader) {
+				t.Helper()
+				data, err := io.ReadAll(f)
+				if err != nil || !bytes.Equal(data, original) {
+					t.Fatal("review/import did not receive exact original")
+				}
+			}
+			importer := protectedImportFixture{
+				carrierCallFunc: func(_ context.Context, f io.Reader, args ...string) ([]byte, error) {
+					previews++
+					readExact(f)
+					if !reflect.DeepEqual(args, []string{"link", "preview", "--stdin"}) {
+						t.Fatal("unexpected preview operation", args)
+					}
+					return raw, nil
+				},
+				wireguard: func(f io.ReadSeeker, r WireGuardPreview, resume bool) (protocol.Resource, error) {
+					imports++
+					readExact(f)
+					if mode != "wireguard" || resume || r.Confirmation != protocol.Digest(original) {
+						t.Fatal("native import selection changed")
+					}
+					return result, nativeErr
+				},
+				ipsec: func(f io.ReadSeeker, r IPsecPreview) (protocol.Resource, error) {
+					imports++
+					readExact(f)
+					if mode == "wireguard" || r.Confirmation != protocol.Digest(original) {
+						t.Fatal("native import selection changed")
+					}
+					return result, nativeErr
+				},
+			}
+			wrongSender := sender
+			wrongSender.Instance = providerSiblingID
+			if _, err := importReviewedQuickLink(ctx, importer, pair, wrongSender, original); err == nil || previews != 0 || imports != 0 {
+				t.Fatal("wrong sender reached native operation")
+			}
+			// A different public recipient projection must fail before
+			// the native effect, even when it uses the same Link ID.
+			preview["local_underlay"] = "192.0.2.99"
+			raw, _ = json.Marshal(preview)
+			if _, err := importReviewedQuickLink(ctx, importer, pair, sender, original); err == nil || imports != 0 {
+				t.Fatal("mismatched received endpoint reached import")
+			}
+			preview["local_underlay"] = recipient.Link.UnderlayLocal
+			if mode == "wireguard" {
+				w := *recipient.Link.WireGuard
+				w.LocalPublicKey, w.PeerPublicKey = w.PeerPublicKey, w.LocalPublicKey
+				preview["wireguard"] = &w
+				raw, _ = json.Marshal(preview)
+				if _, err := importReviewedQuickLink(ctx, importer, pair, sender, original); err == nil || imports != 0 {
+					t.Fatal("wrong generated peer keys reached import")
+				}
+				preview["wireguard"] = recipient.Link.WireGuard
+			}
+			raw, _ = json.Marshal(preview)
+			nativeErr = context.DeadlineExceeded
+			if got, err := importReviewedQuickLink(ctx, importer, pair, sender, original); !errors.Is(err, nativeErr) || got != (protocol.Resource{}) || imports != 1 {
+				t.Fatal("uncertain native effect retried or promoted", err)
+			}
+			nativeErr = nil
+			result = sender
+			if got, err := importReviewedQuickLink(ctx, importer, pair, sender, original); err == nil || got != (protocol.Resource{}) || imports != 2 {
+				t.Fatal("wrong native result promoted or retried", err)
+			}
+			result = recipient
+			got, err := importReviewedQuickLink(ctx, importer, pair, sender, original)
+			if err != nil || imports != 3 || !reflect.DeepEqual(got, recipient) {
+				t.Fatal("exact received resource lost", err)
+			}
+		})
+	}
+}

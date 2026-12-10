@@ -379,6 +379,13 @@ func (b Backhaul) publish(v protocol.Resource, dir string) error {
 	return publishNativeInstance(dir, 0, 0, b.EngineGID, files, b.layout(v).Mutable...)
 }
 func (b Backhaul) Ensure(ctx context.Context, v protocol.Resource) error {
+	return b.ensureWithProof(ctx, v, nil)
+}
+func (b Backhaul) EnsureCreated(ctx context.Context, v protocol.Resource) (proof InstanceObservation, err error) {
+	err = b.ensureWithProof(ctx, v, &proof)
+	return
+}
+func (b Backhaul) ensureWithProof(ctx context.Context, v protocol.Resource, proof *InstanceObservation) error {
 	selected, err := b.selected(v)
 	if err != nil {
 		return NoEffect(err)
@@ -399,6 +406,7 @@ func (b Backhaul) Ensure(ctx context.Context, v protocol.Resource) error {
 	if e != nil {
 		return NoEffect(e)
 	}
+	var published string
 	if o.Present {
 		if o.Exact {
 			return nil
@@ -413,8 +421,17 @@ func (b Backhaul) Ensure(ctx context.Context, v protocol.Resource) error {
 		if e = b.publish(v, dir); e != nil {
 			return e
 		}
+		if proof != nil {
+			published, _ = nativeActivationIdentity(dir)
+		}
 	}
-	return b.startOwned(ctx, v, unit)
+	e = b.startOwned(ctx, v, unit)
+	if e == nil && proof != nil && published != "" {
+		if current, observeErr := b.ObserveInstance(ctx, v); observeErr == nil && current.Owned && current.State == protocol.InstanceActive && current.Identity == published {
+			*proof = current
+		}
+	}
+	return e
 }
 
 // Repair starts only the exact existing owned configuration when its unit
@@ -497,7 +514,17 @@ func (b Backhaul) Remove(ctx context.Context, v protocol.Resource) error {
 	return b.remove(ctx, v, os.Remove, syncDir)
 }
 
+func (b Backhaul) RemoveCreated(ctx context.Context, v protocol.Resource, proof InstanceObservation) error {
+	selected, err := b.selected(v)
+	if err != nil {
+		return NoEffect(err)
+	}
+	return selected.removeWithSelection(ctx, v, os.Remove, syncDir, &proof)
+}
 func (b Backhaul) remove(ctx context.Context, v protocol.Resource, remove, syncDirectory func(string) error) error {
+	return b.removeWithSelection(ctx, v, remove, syncDirectory, nil)
+}
+func (b Backhaul) removeWithSelection(ctx context.Context, v protocol.Resource, remove, syncDirectory func(string) error, selected *InstanceObservation) error {
 	dir, unit := b.instance(v)
 	o, e := b.inspect(ctx, v, syncDirectory)
 	if e != nil {
@@ -509,8 +536,20 @@ func (b Backhaul) remove(ctx context.Context, v protocol.Resource, remove, syncD
 	if !o.Exact && !o.Owned {
 		return NoEffect(ErrForeign)
 	}
+	if selected != nil {
+		current, err := b.ObserveInstance(ctx, v)
+		if err != nil || current != *selected || !current.Owned || current.State != protocol.InstanceActive {
+			return NoEffect(errors.New("native Backhaul creation incarnation changed; inspect before removal"))
+		}
+	}
 	if e = b.nativeUnit().stop(ctx, unit, dir); e != nil {
 		return e
+	}
+	if selected != nil {
+		current, err := nativeActivationIdentity(dir)
+		if err != nil || current != selected.Identity {
+			return errors.New("native Backhaul creation incarnation changed during removal; reconcile before mutation")
+		}
 	}
 	removing, e := b.removal(v, dir)
 	if e != nil {

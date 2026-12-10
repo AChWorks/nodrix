@@ -1244,6 +1244,18 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 		body := p.get(loc+"?lang=en", 200)
 		requirePanelText(t, body, "Instance lifecycle")
 		requirePanelText(t, body, "web-life-inspect/lifecycle-preview")
+		requirePanelText(t, body, "web-life-inspect/configuration-preview")
+		edit, _ := p.post(loc+"/configuration-preview?lang=en", url.Values{"id": {"web-config-review"}, "tunnel": {"127.0.0.1:19002"}}, 200)
+		var reviewed protocol.Command
+		must(json.Unmarshal([]byte(opsValue(t, edit, "prepared")), &reviewed))
+		if reviewed.Action != protocol.NativeConfigurationAction || reviewed.ConfigurationApplication == nil || reviewed.ConfigurationApplication.Target.Backhaul.Tunnel != "127.0.0.1:19002" || reviewed.ConfigurationApplication.Target.Backhaul.Credential != instance.Backhaul.Credential {
+			t.Fatal("edit did not retain selected native settings")
+		}
+		requirePanelText(t, edit, "Current retained configuration")
+		requirePanelText(t, edit, "Proposed configuration")
+		if _, e := store.Job(ctx, reviewed.ID); !errors.Is(e, pgx.ErrNoRows) {
+			t.Fatal("preview queued configuration", e)
+		}
 		requirePanelText(t, p.get(loc+"?lang=fa", 200), "چرخه عمر نمونه")
 		preview, _ := p.post(loc+"/lifecycle-preview", url.Values{"id": {"web-life-stop"}, "action": {"stop"}}, 200)
 		var stopLife protocol.Command

@@ -2,7 +2,6 @@ package protocol
 
 import (
 	"errors"
-	"net/netip"
 	"strings"
 )
 
@@ -108,13 +107,8 @@ func (l Link) validateCarrier() error {
 		default:
 			return errors.New("unknown MASQUE transport socket contract")
 		}
-		a, e := netip.ParseAddr(l.UnderlayLocal)
-		b, f := netip.ParseAddr(l.UnderlayPeer)
-		local, g := netip.ParsePrefix(l.Local)
-		peer, h := netip.ParsePrefix(l.Peer)
-		if e != nil || f != nil || g != nil || h != nil || a.BitLen() != b.BitLen() || a.IsUnspecified() || b.IsUnspecified() || a.IsMulticast() || b.IsMulticast() || a.Zone() != "" || b.Zone() != "" ||
-			a == b || !local.Addr().Is4() || !peer.Addr().Is4() || local.Addr() == peer.Addr() {
-			return errors.New("invalid public MASQUE endpoint selection")
+		if err := validateCarrierAddresses(l.Backend, l.UnderlayLocal, l.UnderlayPeer, l.Local, l.Peer); err != nil {
+			return err
 		}
 	default:
 		return errors.New("unknown native carrier mode")

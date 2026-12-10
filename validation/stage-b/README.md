@@ -92,6 +92,20 @@ The default suite exercises typed envelopes and journal/fence/claims/uncertain-e
   qualification or complete operator UI. Select this
   subtest for focused development; use the full integration test for
   shared Controller admission regression.
+- For the generated-result workflow archive regression, populate only
+  the dedicated private `nodrix_stage_b_test_quick_pairing` fixture via
+  `TestControllerAgentPostgresTLS/quick_pairing`. Select its Unix-socket
+  DSN through `NODRIX_TEST_PG_DSN` and two distinct empty databases on
+  the same private fixture, `nodrix_stage_b_test_quick_full` and
+  `nodrix_stage_b_test_quick_compact`, through
+  `NODRIX_TEST_QUICK_FULL_RESTORE_DSN` and
+  `NODRIX_TEST_QUICK_COMPACT_RESTORE_DSN`. Run
+  `go test -race ./internal/controller -run '^TestNativeQuickPairingProductBackupRestore$' -count=1 -v`.
+  Both native product archive scopes preserve complete typed reviewed
+  history including partial correction, exact resolved receipt identity,
+  the received-delivery records, historical management projection and the
+  unbound reader marker. The source must remain unchanged; no successor
+  writer or installed native effect is qualified by this readback.
 - For `TestNativeOwnerCreationProcess`, select a separate empty private
   PostgreSQL database named `nodrix_stage_b_test_creation_process` via
   its absolute Unix-socket DSN in `NODRIX_TEST_CREATION_PROCESS_DSN`,
@@ -1199,6 +1213,15 @@ entire instance lifecycle via signed owner HTTP preview/submit/replay,
 with durable PostgreSQL projections for stop, detach, adopt, start,
 restart and subsequent stop. Agent-side native receipts in this
 workspace are synthetic; real engine effects are qualified separately.
+
+The same script runs `TestNativeConfigurationOperatorPG` with the race
+detector against a separate empty private PostgreSQL database and the real
+owner Unix API. It exercises the guided TUI native editor for both Backhaul
+representations and FRP roles, including retained credentials, explicit
+zero/false values, rows, active/stopped state, cancellation, exact reviewed
+submission, private prepared files and stale selection rejection. Its Agent
+receipts are synthetic; this qualifies the operator workflow and durable
+Controller state, not installed engine changes or network payload.
 
 For the focused instance lifecycle browser matrix, run
 `NODRIX_LIFECYCLE_BROWSER=1 bash validation/stage-b/operational-workspace.sh`.

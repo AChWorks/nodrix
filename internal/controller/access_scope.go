@@ -115,12 +115,37 @@ func (p accessPrincipal) command(op string, c protocol.Command, byAction bool) e
 	if err := p.resource(op, c.Node, action, c.Resource); err != nil {
 		return err
 	}
+	if c.QuickPairing != nil && (!byAction || c.Action == "ensure") {
+		// Reviewed pairing selects both participants; no new grant
+		// type or independent approval. Reconciliation of a local
+		// admitted effect keeps its ordinary local scope.
+		other := c.QuickPairing.Selection.Handoff.Sender
+		if other == c.Node {
+			other = c.QuickPairing.Selection.Handoff.Recipient
+		}
+		if err := p.require(op, other, c.Resource.Key(), action); err != nil {
+			return err
+		}
+	}
 	// A native tuning request can explicitly affect other selected STL
 	// members. These are participants in the existing command authority,
 	// not an implied grant from the primary resource.
 	if byAction && c.STLTuning != nil {
 		for _, instance := range c.STLTuning.ExpectedDependents {
 			if err := p.require(op, c.Node, "stl:"+instance, action); err != nil {
+				return err
+			}
+		}
+	}
+	if target := c.ConfigurationTarget(); target != nil {
+		if err := p.resource(op, c.Node, action, *target); err != nil {
+			return err
+		}
+		if byAction && c.ConfigurationRecovery != nil {
+			if err := p.resource(op, c.Node, protocol.NativeConfigurationAction, c.Resource); err != nil {
+				return err
+			}
+			if err := p.resource(op, c.Node, protocol.NativeConfigurationAction, *target); err != nil {
 				return err
 			}
 		}

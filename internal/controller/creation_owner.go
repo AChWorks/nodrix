@@ -54,8 +54,10 @@ func creationHumanAuthorizer(origin, actor string, local func(uint32) bool, pane
 }
 
 type CreationOwnerReview struct {
-	Plan   CreationPlanRecord `json:"plan"`
-	Digest string             `json:"digest"`
+	Plan                       CreationPlanRecord    `json:"plan"`
+	Digest                     string                `json:"digest"`
+	BindFindings               []CreationBindFinding `json:"bind_findings,omitempty"`
+	BindObservationUnavailable bool                  `json:"bind_observation_unavailable,omitempty"`
 }
 
 func creationOwnerUID(actor string) (uint32, bool) {
@@ -131,6 +133,12 @@ func (s *Store) previewHumanCreationFrom(ctx context.Context, tx pgx.Tx, p Creat
 	if err = checkCreationPairNodes(ctx, tx, p.Pair); err != nil {
 		return out, err
 	}
+	// A refreshed retained member is part of the exact review, not
+	// an implicit rebind at confirmation.
+	p.Stages = append([]CreationPlannedStage{}, p.Stages...)
+	if err = reviewCorrectionMembers(ctx, tx, &p, s.epoch, s.writerGeneration, history); err != nil {
+		return out, err
+	}
 	stages := make([]CreationPlannedStage, 0, len(p.Stages))
 	earlier := map[string]protocol.Command{}
 	for _, stage := range p.Stages {
@@ -150,7 +158,7 @@ func (s *Store) previewHumanCreationFrom(ctx context.Context, tx pgx.Tx, p Creat
 				if err = checkMissingCreationJob(ctx, tx, c.ID); err != nil {
 					return out, err
 				}
-				c, err = s.normalizeOperationPreview(c, actor)
+				c, err = s.normalizeOperationPreviewMode(c, actor, true)
 				if err == nil {
 					c, err = s.previewOperationFrom(ctx, tx, c)
 				}
@@ -159,6 +167,12 @@ func (s *Store) previewHumanCreationFrom(ctx context.Context, tx pgx.Tx, p Creat
 				}
 			default:
 				return out, err
+			}
+			if c.QuickPairing != nil && c.QuickPairing.IsReference() && c.QuickPairing.UsesHistoricalSource() {
+				c, err = s.reviewHistoricalPairingDelivery(ctx, tx, c, history, p.WorkflowID, p.ExpectedPlanRevision+1)
+				if err != nil {
+					return out, err
+				}
 			}
 			v.Commands = append(v.Commands, c)
 		}
@@ -173,6 +187,15 @@ func (s *Store) previewHumanCreationFrom(ctx context.Context, tx pgx.Tx, p Creat
 				}
 				dep.Epoch, dep.WriterGeneration, dep.Fence = c.Epoch, c.WriterGeneration, c.Fence
 			} else {
+				// Re-review may select the exact already verified native
+				// pairing endpoint after an admitted writer handover. Bind
+				// the new dependency selection, never its old Job/receipt.
+				if len(plans) > 0 && plans[len(plans)-1].WriterGeneration != s.writerGeneration {
+					dep, err = s.reviewHistoricalPairingDependency(ctx, tx, dep, history)
+					if err != nil {
+						return out, err
+					}
+				}
 				if err := s.validateStageDependency(dep); err != nil {
 					return out, err
 				}
@@ -192,14 +215,24 @@ func (s *Store) previewHumanCreationFrom(ctx context.Context, tx pgx.Tx, p Creat
 	if err != nil {
 		return out, err
 	}
+	if err = validateQuickPairingReferences(plan, history); err != nil {
+		return out, err
+	}
 	if err = validateCreationPairContinuation(plan, plans, history); err != nil {
 		return out, err
 	}
 	if err = validateCreationCorrection(plan, history); err != nil {
 		return out, err
 	}
+	if err = validateCreationBindSelections(plan); err != nil {
+		return out, err
+	}
 	_, fp, err := plan.encoded()
-	return CreationOwnerReview{Plan: plan, Digest: fp}, err
+	if err != nil {
+		return out, err
+	}
+	findings, available := observeCreationBindSelections(ctx, tx, plan)
+	return CreationOwnerReview{Plan: plan, Digest: fp, BindFindings: findings, BindObservationUnavailable: !available}, nil
 }
 
 // Confirmation consumes exactly the reviewed record. The digest detects a
@@ -309,6 +342,20 @@ func (s *Store) creationStatusFrom(ctx context.Context, tx pgx.Tx, plans []retai
 		out.NextAdmission = &CreationAdmissionFinding{State: "blocked", Class: d.Class, Stage: d.Stage}
 		return out, nil
 	}
+	// The retained review can reference an earlier native result which
+	// is not yet a dispatchable command. Report actual delivery waiting,
+	// rather than implying import can be admitted before its original.
+	_, resolved, waiting, err := s.resolveCreationStage(ctx, tx, v.Plan, int(v.History.Revision-v.Plan.BaseStageRevision), history)
+	if err != nil {
+		d := diagnostic.Describe(err)
+		out.NextAdmission = &CreationAdmissionFinding{State: "blocked", Class: d.Class, Stage: d.Stage}
+		return out, nil
+	}
+	if waiting {
+		out.NextAdmission = &CreationAdmissionFinding{State: "waiting_handoff"}
+		return out, nil
+	}
+	next.Commands = resolved
 	// This is advisory only. Reuse ordinary exact replay, dependency and
 	// native operation preview in the same read-only history snapshot.
 	replay, err := exactStageReplay(ctx, tx, next.Commands)

@@ -63,6 +63,79 @@ func TestConnectionFormAndTemplate(t *testing.T) {
 	}
 }
 
+func TestConnectionQuickPairingFormAndTemplate(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{protocol.STLModeWireGuard, protocol.STLModeIPsecESP, protocol.STLModeIPsecNATT} {
+		for _, side := range []string{"a", "b"} {
+			t.Run(mode+"/"+side, func(t *testing.T) {
+				v := connectionFixtureForm()
+				v.Set("mode", mode)
+				v.Set("creator_side", side)
+				v.Set("udp_port_a", "51820")
+				v.Set("udp_port_b", "51821")
+				v.Set("keepalive_a", "10")
+				v.Set("keepalive_b", "20")
+				v.Set("routed_prefixes_a", "10.10.0.0/24")
+				v.Set("routed_prefixes_b", "10.20.0.0/24")
+				d, err := connectionFormDraft(v)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !connectionHasEffects(d) || len(d.Connectivity) != 0 || len(d.QuickPairings) != 1 || len(d.Transfer) != 2 {
+					t.Fatal("pairing was not compiled as a native effect")
+				}
+				q := d.QuickPairings[0]
+				local, peer := "a", "b"
+				if side == "b" {
+					local, peer = peer, local
+				}
+				if q.Handoff.Sender != v.Get("node_"+local) || q.Handoff.Recipient != v.Get("node_"+peer) ||
+					q.Handoff.ID != controller.PairCreationHandoffID(d.WorkflowID, q.Handoff.Sender, q.Handoff.LinkID) {
+					t.Fatal("unstable or reversed transfer identity", q.Handoff)
+				}
+				if mode == protocol.STLModeWireGuard {
+					if q.WireGuard == nil || q.IPsec != nil ||
+						q.WireGuard.Local != v.Get("prefix_"+local) || q.WireGuard.Peer != v.Get("prefix_"+peer) ||
+						q.WireGuard.UnderlayLocal != v.Get("underlay_"+local) || q.WireGuard.UnderlayPeer != v.Get("underlay_"+peer) ||
+						len(q.WireGuard.LocalRoutedPrefixes) != 1 || q.WireGuard.LocalRoutedPrefixes[0] != v.Get("routed_prefixes_"+local) {
+						t.Fatal("WireGuard inputs lost or reversed", q)
+					}
+				} else if q.IPsec == nil || q.WireGuard != nil || q.IPsec.Local != v.Get("prefix_"+local) || q.IPsec.Peer != v.Get("prefix_"+peer) {
+					t.Fatal("IPsec inputs lost or reversed", q)
+				}
+				for _, lang := range []string{"en", "fa"} {
+					page := panelPage{Page: "connection_new", Lang: lang, CSRF: "fixture", Ops: &panelOperations{ConnectionDraft: newPanelConnectionDraft(v)}}
+					var out bytes.Buffer
+					if err := tpl.ExecuteTemplate(&out, "panel.html", page); err != nil {
+						t.Fatal(err)
+					}
+					html := out.String()
+					if !strings.Contains(html, `name="creator_side"`) {
+						t.Fatal("creator control missing")
+					}
+					if mode == protocol.STLModeWireGuard {
+						for _, field := range []string{"udp_port_a", "udp_port_b", "keepalive_a", "keepalive_b", "routed_prefixes_a", "routed_prefixes_b"} {
+							if strings.Count(html, `name="`+field+`"`) != 1 {
+								t.Fatalf("%s/%s: %s missing or duplicated", mode, lang, field)
+							}
+						}
+					} else if strings.Contains(html, `name="keepalive_a"`) {
+						t.Fatal("unrelated WireGuard options shown")
+					}
+				}
+				v.Set("transfer", "none")
+				only, err := connectionFormDraft(v)
+				if err != nil || !connectionHasEffects(only) || len(only.Transfer) != 0 || len(only.QuickPairings) != 1 {
+					t.Fatal("standalone pairing not supported", err)
+				}
+			})
+		}
+	}
+}
+
 // Real PostgreSQL, authenticated HTTP review/confirmation and the production
 // creation worker; receipts stand in for isolated native engine effects.
 func testPanelConnectionRuntime(t *testing.T, ctx context.Context, p *panelTestClient, s *controller.Store, epoch string) {
@@ -157,6 +230,62 @@ func testPanelConnectionRuntime(t *testing.T, ctx context.Context, p *panelTestC
 	}
 	p.login()
 	requirePanelText(t, p.get(location+"?lang=fa", 200), `lang="fa" dir="rtl"`)
+	// The owner corrects the rejected member through the existing
+	// browser review form, preserving the independently verified sibling.
+	var good, rejected protocol.Command
+	for i, c := range review.Plan.Stages[1].Commands {
+		inv, err := s.Inventory(ctx, c.Node)
+		must(err)
+		polled, err := s.Poll(ctx, c.Node, protocol.PollRequest{Version: protocol.Version, Node: c.Node, Epoch: epoch, WriterGeneration: inv.WriterGeneration, ConfiguredAdapters: []string{"stl", "backhaul"}, ResourceFeatures: protocol.ResourceFeatures()})
+		must(err)
+		if len(polled.Commands) != 1 || polled.Commands[0].ID != c.ID {
+			t.Fatal("unexpected transfer dispatch")
+		}
+		state := "verified"
+		if i == 0 {
+			good = c
+		} else {
+			rejected = c
+			state = "rejected"
+		}
+		r := protocol.NewReceipt(polled.Commands[0], state, "fixture transfer")
+		if state == "verified" {
+			r.Observed = "present"
+		}
+		must(s.AcceptReceipt(ctx, c.Node, r))
+	}
+	field := correctionFieldName(rejected.ID, "tunnel", 0)
+	correction := url.Values{"workflow_id": {"web-pair"}, "plan_revision": {"1"}, "stage_revision": {"2"}, "retry": {rejected.ID}, field: {"bad-endpoint"}}
+	page := p.get(location+"?lang=en", 200)
+	requirePanelText(t, page, field)
+	requirePanelText(t, page, "Correct endpoint settings")
+	correction.Set("correction_view", opsValue(t, page, "correction_view"))
+	correction.Set("correction_signature", opsValue(t, page, "correction_signature"))
+	excludeConnectionText(t, page, correctionFieldPrefix+good.ID+".")
+	page, _ = p.post("/connectivity/connections/correction", correction, 422)
+	requirePanelText(t, page, "bad-endpoint")
+	requirePanelText(t, page, field)
+	correction.Set(field, "10.211.0.1:29942")
+	page, _ = p.post("/connectivity/connections/correction", correction, 200)
+	var fixed controller.CreationOwnerReview
+	must(json.Unmarshal([]byte(opsValue(t, page, "prepared")), &fixed))
+	if len(fixed.Plan.Stages) != 1 || len(fixed.Plan.Stages[0].Commands) != 2 {
+		t.Fatal("unexpected correction plan")
+	}
+	for _, c := range fixed.Plan.Stages[0].Commands {
+		if c.Node == good.Node {
+			if c.Fingerprint() != good.Fingerprint() {
+				t.Fatal("verified sibling changed")
+			}
+		} else {
+			if c.ID == rejected.ID || c.Resource.Key() != rejected.Resource.Key() || c.Resource.Backhaul.Tunnel != "10.211.0.1:29942" {
+				t.Fatal("incorrect correction field")
+			}
+			noJob(c.ID)
+		}
+	}
+	p.post("/connectivity/connections/confirm", url.Values{"prepared": {opsValue(t, page, "prepared")}, "signature": {opsValue(t, page, "signature")}, "confirm": {"yes"}}, 303)
+	t.Log("OWNER_WEB_CONNECTION_TYPED_FIELD_CORRECTION_PASS")
 	testConnectionOperatorParity(t, ctx, p, s, epoch)
 	t.Log("CONNECTION_WEB_RUNTIME_PG_PASS authenticated review, exact confirmation/replay, logout, replacement principal blocked, same configured owner automatically advances; synthetic receipts")
 }
@@ -299,7 +428,7 @@ func testConnectionOperatorParity(t *testing.T, ctx context.Context, p *panelTes
 	}
 	// Only the rejected endpoint is retried; successful sibling identity
 	// and the original exact resources remain retained.
-	must(console(strings.Join([]string{id, "", "", "yes", ""}, "\n"), (*operatorConsole).guidedConnectionCorrection))
+	must(console(strings.Join([]string{id, "/edit", "192.0.2.43", "", "", "", "", "yes", ""}, "\n"), (*operatorConsole).guidedConnectionCorrection))
 	corrected, err := s.ReadCreationPlan(ctx, id)
 	must(err)
 	if corrected.Plan.Revision != 2 || len(corrected.Plan.Stages[0].Commands) != 2 {
@@ -307,9 +436,149 @@ func testConnectionOperatorParity(t *testing.T, ctx context.Context, p *panelTes
 	}
 	old := view.Plan.Stages[0].Commands
 	next := corrected.Plan.Stages[0].Commands
-	if next[0].Fingerprint() != old[0].Fingerprint() || next[1].ID == old[1].ID || next[1].Resource.Key() != old[1].Resource.Key() {
-		t.Fatal("correction replaced verified sibling or changed resource identity")
+	if next[0].Fingerprint() != old[0].Fingerprint() || next[1].ID == old[1].ID || next[1].Resource.Key() != old[1].Resource.Key() || next[1].Resource.Link.UnderlayLocal != "192.0.2.43" {
+		t.Fatal("correction replaced verified sibling, changed resource identity or lost field edit")
 	}
+	t.Log("TUI_CONNECTION_TYPED_FIELD_CORRECTION_PASS")
+	// The console must validate the reviewed future import reference,
+	// not require a dispatchable command before native material exists.
+	for _, mode := range []string{protocol.STLModeWireGuard, protocol.STLModeIPsecNATT, protocol.STLModeWSS, protocol.STLModeQUIC, protocol.STLModeMASQUE} {
+		args := []string{nodes[0], nodes[1], "new", mode, "192.0.2.41", "192.0.2.42", "10.213.1.1/30", "10.213.1.2/30", "b", ""}
+		switch mode {
+		case protocol.STLModeWireGuard:
+			args = append(args, "51830", "51831", "0", "20", "", "")
+		case protocol.STLModeWSS:
+			args = append(args, "a", "1443", "fixture.invalid", "51900", "51840", "51841", "12", "24", "false")
+		case protocol.STLModeQUIC:
+			args = append(args, "a", "1444", "fixture.invalid", "51901", "51850", "51851", "12", "24", "plain", "false")
+		case protocol.STLModeMASQUE:
+			args[6], args[7] = "10.213.2.1/32", "10.213.2.2/32"
+			args = append(args, "a", "1445", "fixture.invalid", "h3", "true", "system", "cert-"+strings.Repeat("a", 64), "120", "native-default")
+		default:
+			args = append(args, "native-default")
+		}
+		args = append(args, "none", "")
+		previous, err := s.ListConnections(ctx, controller.BrowseQuery{Node: nodes[0], Limit: 25})
+		must(err)
+		err = console(strings.Join(append(append([]string{}, args...), "no", ""), "\n"), (*operatorConsole).guidedConnection)
+		if !errors.Is(err, errConsoleBack) {
+			t.Fatal("protected review cancellation", err)
+		}
+		unchanged, err := s.ListConnections(ctx, controller.BrowseQuery{Node: nodes[0], Limit: 25})
+		must(err)
+		if len(previous.Items) != len(unchanged.Items) {
+			t.Fatal("canceled protected preview persisted workflow")
+		}
+		must(console(strings.Join(append(append([]string{}, args...), "yes", ""), "\n"), (*operatorConsole).guidedConnection))
+		current, err := s.ListConnections(ctx, controller.BrowseQuery{Node: nodes[0], Limit: 25})
+		must(err)
+		known := map[string]bool{}
+		for _, x := range previous.Items {
+			known[x.ID] = true
+		}
+		var workflow string
+		for _, x := range current.Items {
+			if !known[x.ID] {
+				if workflow != "" {
+					t.Fatal("duplicate protected workflow")
+				}
+				workflow = x.ID
+			}
+		}
+		if workflow == "" {
+			t.Fatal("protected workflow missing")
+		}
+		v, err := s.ReadCreationPlan(ctx, workflow)
+		must(err)
+		if v.Plan.Origin != "local-owner" || len(v.Plan.Stages) != 2 || v.History.Revision != 1 {
+			t.Fatal("protected console workflow")
+		}
+		create, receive := v.Plan.Stages[0].Commands[0], v.Plan.Stages[1].Commands[0]
+		if create.Node != nodes[1] || receive.Node != nodes[0] || receive.ValidateReviewedPairing() != nil || receive.Validate() == nil || receive.QuickPairing.SourceOperation != create.ID {
+			t.Fatal("console lost selected direction or exact reference")
+		}
+		if connectionCarrierMode(mode) {
+			c := create.QuickPairing.Selection.Carrier
+			if c == nil || create.Resource.Link.Backend != mode {
+				t.Fatal("carrier console input lost")
+			}
+			switch mode {
+			case protocol.STLModeWSS:
+				if c.WSS.Role != "dial" || c.WSS.ForwardUDPPort != 51900 || c.WireGuard.ListenPort != 51841 {
+					t.Fatal("WSS console selected different listener/ports")
+				}
+			case protocol.STLModeQUIC:
+				if c.QUIC.Role != "dial" || c.QUIC.ForwardUDPPort != 51901 || c.WireGuard.ListenPort != 51851 {
+					t.Fatal("QUIC console selected different listener/ports")
+				}
+			case protocol.STLModeMASQUE:
+				if c.MASQUE.Role != "dial" || c.MASQUE.Transport != "h3" || c.MASQUE.UDPPort != 1445 || c.ListenerCertificateGeneration != "cert-"+strings.Repeat("a", 64) {
+					t.Fatal("MASQUE console selected different transport/certificate")
+				}
+			}
+		}
+		job, err := s.Job(ctx, create.ID)
+		must(err)
+		if job.State != "queued" || job.Command.Fingerprint() != create.Fingerprint() {
+			t.Fatal("incorrect creator admission")
+		}
+		if _, err = s.Job(ctx, receive.ID); !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatal("premature import admission", err)
+		}
+	}
+	// The Web form uses the identical compiler and retained review. No
+	// carrier-specific confirmation or alternate admission is introduced.
+	for _, mode := range []string{protocol.STLModeWSS, protocol.STLModeQUIC, protocol.STLModeMASQUE} {
+		v := connectionFixtureForm()
+		v.Set("node_a", nodes[0])
+		v.Set("node_b", nodes[1])
+		v.Set("workflow_id", "web-carrier-"+mode)
+		v.Set("mode", mode)
+		v.Set("transfer", "none")
+		v.Set("creator_side", "b")
+		v.Set("carrier_listener_side", "a")
+		v.Set("carrier_port", "2443")
+		v.Set("carrier_tls_server_name", "fixture.invalid")
+		v.Set("carrier_forward_udp_port", "52900")
+		v.Set("udp_port_a", "52820")
+		v.Set("udp_port_b", "52821")
+		if mode == protocol.STLModeMASQUE {
+			v.Set("prefix_a", "10.214.0.1/32")
+			v.Set("prefix_b", "10.214.0.2/32")
+			v.Set("carrier_transport", "h3")
+			v.Set("carrier_public_tls", "true")
+			v.Set("carrier_server_trust", "system")
+			v.Set("carrier_certificate_generation", "cert-"+strings.Repeat("b", 64))
+		}
+		page, _ := p.post("/connectivity/connections/preview", v, 200)
+		var review controller.CreationOwnerReview
+		must(json.Unmarshal([]byte(opsValue(t, page, "prepared")), &review))
+		if len(review.Plan.Stages) != 2 {
+			t.Fatal("carrier Web stage count")
+		}
+		create, receive := review.Plan.Stages[0].Commands[0], review.Plan.Stages[1].Commands[0]
+		d, e := connectionFormDraft(v)
+		must(e)
+		if len(d.QuickPairings) != 1 || !create.QuickPairing.Selection.Equal(d.QuickPairings[0]) || receive.QuickPairing.SourceOperation != create.ID {
+			t.Fatal("Web signed review changed carrier input")
+		}
+		if _, e = s.Job(ctx, create.ID); !errors.Is(e, pgx.ErrNoRows) {
+			t.Fatal("preview admitted creator", e)
+		}
+		form := url.Values{"prepared": {opsValue(t, page, "prepared")}, "signature": {opsValue(t, page, "signature")}, "confirm": {"yes"}}
+		p.post("/connectivity/connections/confirm", form, 303)
+		p.post("/connectivity/connections/confirm", form, 303)
+		job, e := s.Job(ctx, create.ID)
+		must(e)
+		if job.Command.Fingerprint() != create.Fingerprint() || job.State != "queued" {
+			t.Fatal("Web review/admission mismatch")
+		}
+		if _, e = s.Job(ctx, receive.ID); !errors.Is(e, pgx.ErrNoRows) {
+			t.Fatal("premature carrier import", e)
+		}
+	}
+	t.Log("CARRIER_CONNECTION_WEB_TUI_REVIEW_PASS")
+	t.Log("QUICK_PAIRING_CONSOLE_REVIEW_PASS")
 	t.Log("CONNECTION_OPERATOR_PARITY_PG_PASS metadata-only direct Web/TUI, exact node filtering and revision, cancel without effects, real Unix reviewed creation, synthetic partial receipt, selective correction preserving verified sibling")
 }
 

@@ -187,6 +187,15 @@ func (s *Store) saveConnection(ctx context.Context, v ConnectionChange, actor st
 				return e
 			}
 		}
+		var newUses []accessPair
+		for _, sel := range v.Members {
+			if !v.Retired && (old.Retired || !slices.Contains(old.Members, sel)) {
+				newUses = append(newUses, accessPair{sel.Node, sel.Resource})
+			}
+		}
+		if e = lockCleanupReferenceNodes(ctx, tx, newUses); e != nil {
+			return e
+		}
 		// A metadata edit may preserve a historical selection. A newly
 		// selected member must be the current effective record at review.
 		// The selection can subsequently become stale; never auto-rebind.
@@ -271,7 +280,7 @@ func (s *Store) connectionFrom(ctx context.Context, tx pgx.Tx, sel ConnectionSel
 		}
 		members := creationPairMembers(plans, history)
 		out.CurrentRevision = v.Plan.Revision
-		out.ConnectionSummary = summarizeConnection(sel.Kind, sel.ID, sel.ID, v.Plan.Revision, false, members, v.Plan.Pair, &v.Progress)
+		out.ConnectionSummary = summarizeConnection(sel.Kind, sel.ID, sel.ID, v.Plan.Revision, v.Progress.Failure != nil, members, v.Plan.Pair, &v.Progress)
 		out.Evidence.WorkflowID, out.Evidence.Pair, out.Evidence.Progress = sel.ID, v.Plan.Pair, &v.Progress
 		return out, members, nil
 	}

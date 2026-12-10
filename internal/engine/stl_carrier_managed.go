@@ -81,6 +81,12 @@ func exactCarrierIntent(v protocol.Resource, i stlSavedIntent) bool {
 }
 
 func (s STL) ReadCarrierResource(ctx context.Context, mode, id string) (protocol.Resource, error) {
+	return s.readCarrierResource(ctx, mode, id, false)
+}
+
+// An import result requires active local ownership; ordinary resource
+// discovery still permits an independently paused native instance.
+func (s STL) readCarrierResource(ctx context.Context, mode, id string, activeOnly bool) (protocol.Resource, error) {
 	i, err := s.ReadCarrierIntent(ctx, mode, id)
 	if err != nil {
 		return protocol.Resource{}, err
@@ -90,10 +96,24 @@ func (s STL) ReadCarrierResource(ctx context.Context, mode, id string) (protocol
 		return protocol.Resource{}, err
 	}
 	o, _, err := s.observeInstance(ctx, v)
-	if err != nil || !o.Owned || (o.State != protocol.InstanceActive && o.State != protocol.InstanceStopped) {
+	if err != nil || !o.Owned || (o.State != protocol.InstanceActive && (activeOnly || o.State != protocol.InstanceStopped)) {
 		return protocol.Resource{}, errors.Join(ErrForeign, err)
 	}
 	return v, nil
+}
+
+// ReviewedCarrierClaims projects the exact admitted public reservation.
+// A reservation deliberately lacks generated keys and incarnation, so it
+// must not pass ordinary committed Resource validation or lifecycle.
+func ReviewedCarrierClaims(pair protocol.STLQuickPairing, node string) ([]string, error) {
+	if pair.Carrier == nil {
+		return nil, errors.New("selected pairing is not a carrier")
+	}
+	v, err := pair.Reservation(node)
+	if err != nil {
+		return nil, err
+	}
+	return carrierClaims(v.Link), nil
 }
 
 // STL owns its internal/exclusive native claims. Only reflect the real

@@ -81,13 +81,23 @@ func (s *Store) AdmitWriterHandover(ctx context.Context, h recovery.WriterHandov
 	// the source Controller snapshot. Activate the compatible marker in
 	// the same transaction as history/authority import, before eligibility.
 	// A failed admission rolls back the marker and history together.
+	cleanupHistory := journalVersion >= recovery.AgentJournalCreationCleanupBound
+	stlQuickPairingHistory := journalVersion >= recovery.AgentJournalSTLQuickPairingBound
 	stlProtectedHistory := journalVersion >= recovery.AgentJournalSTLProtectedBound
 	stlTuningHistory := journalVersion >= recovery.AgentJournalSTLTuningBound
 	stlPlainHistory := journalVersion >= recovery.AgentJournalSTLPlainBound
 	certificateHistory := journalVersion >= recovery.AgentJournalCertificateApplicationBound
 	nativeBackhaulHistory := journalVersion >= recovery.AgentJournalNativeBackhaulBound
 	lifecycleHistory := journalVersion >= recovery.AgentJournalInstanceLifecycleBound
-	if stlProtectedHistory {
+	if cleanupHistory {
+		if err := s.requireCreationCleanupSchema(ctx, tx); err != nil {
+			return out, err
+		}
+	} else if stlQuickPairingHistory {
+		if err := s.requireSTLQuickPairingSchema(ctx, tx); err != nil {
+			return out, err
+		}
+	} else if stlProtectedHistory {
 		if err := s.requireSTLProtectedSchema(ctx, tx); err != nil {
 			return out, err
 		}
@@ -185,12 +195,19 @@ func (s *Store) AdmitWriterHandover(ctx context.Context, h recovery.WriterHandov
 	if err := reconcileWriterAuthority(ctx, tx, node, selectedAuthority); err != nil {
 		return out, err
 	}
+	// Recover a missing derived projection only for an exact settled
+	// pairing stage that was already admitted in the saved workflow.
+	// Existing desired/returned rows and unrelated history stay intact.
+	pairingReceipts := selectedPairingReceipts(selectedAuthority, h.Operations)
+	if err := restoreMissingPairingProjections(ctx, tx, selectedAuthority, h.Operations, pairingReceipts); err != nil {
+		return out, err
+	}
 	// Eligibility is the final effect of the same transaction. Historical
 	// last contact is not fresh contact under the newly selected writer.
 	if _, err := tx.Exec(ctx, "UPDATE public.nodes SET certificate=$2,writer_generation=$3 WHERE id=$1", node, selection.CertificateSHA256, s.writerGeneration); err != nil {
 		return out, diagnostic.Wrap("recovery.writer.handover.bind_node", err)
 	}
-	if _, err := tx.Exec(ctx, "INSERT INTO public.writer_handover_receipts(generation,node,journal_sha256,manifest_sha256,certificate,previous_generation) VALUES($1,$2,$3,$4,$5,$6)", s.writerGeneration, node, out.JournalSHA256, out.ManifestSHA256, selection.CertificateSHA256, h.PreviousGeneration); err != nil {
+	if _, err := tx.Exec(ctx, "INSERT INTO public.writer_handover_receipts(generation,node,journal_sha256,manifest_sha256,certificate,previous_generation,pairing_receipts) VALUES($1,$2,$3,$4,$5,$6,$7)", s.writerGeneration, node, out.JournalSHA256, out.ManifestSHA256, selection.CertificateSHA256, h.PreviousGeneration, pairingReceipts); err != nil {
 		return out, diagnostic.Wrap("recovery.writer.handover.record", err)
 	}
 	if err := countRetiredJobs(ctx, tx, node, s.writerGeneration, &out.RetiredUnresolvedJobs); err != nil {
@@ -217,6 +234,13 @@ func (s *Store) AdmitWriterHandover(ctx context.Context, h recovery.WriterHandov
 	}
 	if stlProtectedHistory {
 		s.stlProtectedSchema.Store(true)
+	}
+	if cleanupHistory {
+		s.creationCleanupSchema.Store(true)
+	}
+	if stlQuickPairingHistory {
+		s.stlQuickPairingSchema.Store(true)
+		s.humanAccessSchema.Store(true)
 	}
 	out.State, out.Enrolled = "admitted", enrolled
 	return out, nil

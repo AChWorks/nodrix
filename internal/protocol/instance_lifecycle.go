@@ -77,11 +77,11 @@ func (r Receipt) validateInstanceLifecycle(c Command) error {
 		}
 		return nil
 	}
-	if c.Action == CertificateApplyAction && r.State == "verified" {
-		a := c.CertificateApplication
-		if a == nil || r.Observed != "present" || r.DesiredLifecycle != a.Activation || r.NativeLifecycle != a.Activation ||
-			r.LifecycleRevision != a.Selection.Revision || !ValidDigest(r.NativeInstanceIdentity) || !ValidDigest(r.NativeInstanceRevision) {
-			return errors.New("verified certificate application requires exact retained activation and new native identity")
+	if c.IsSnapshotApplication() && r.State == "verified" {
+		selection, activation := c.SnapshotSelection()
+		if activation == "" || r.Observed != "present" || r.DesiredLifecycle != activation || r.NativeLifecycle != activation ||
+			r.LifecycleRevision != selection.Revision || !ValidDigest(r.NativeInstanceIdentity) || !ValidDigest(r.NativeInstanceRevision) {
+			return errors.New("verified snapshot application requires exact retained activation and new native identity")
 		}
 		return nil
 	}
@@ -151,7 +151,7 @@ func (r Receipt) validateInstanceLifecycle(c Command) error {
 // For stored desired/returned intent, present denotes managed configuration,
 // not proof that a process is running or that a detached workload is absent.
 func (r Receipt) ManagedConfigurationPresent(c Command) bool {
-	if (c.InstanceLifecycle != nil || c.CertificateApplication != nil || c.STLTuning != nil) && r.DesiredLifecycle != "" {
+	if (c.InstanceLifecycle != nil || c.IsSnapshotApplication() || c.STLTuning != nil) && r.DesiredLifecycle != "" {
 		return r.DesiredLifecycle == InstanceActive || r.DesiredLifecycle == InstanceStopped
 	}
 	return r.Observed == "present"

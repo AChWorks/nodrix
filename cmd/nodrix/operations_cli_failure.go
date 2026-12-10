@@ -102,6 +102,14 @@ func readOpsFailure(resp *http.Response, out io.Writer, id string, mutating bool
 	}
 	decodeErr := localapi.DecodeDocument(resp.Body, &envelope, false)
 	message := safeOpsMessage(envelope.Error)
+	if decodeErr == nil && status == 422 && class == "validation" &&
+		(action == "creation-pair-preview" || action == "creation-preview" || action == "creation-correction-preview" || action == "creation-confirm") &&
+		controller.IsCreationBindConflictDiagnostic(envelope.Error) {
+		message, detail = envelope.Error, envelope.Error
+	}
+	if decodeErr == nil && status == 409 && class == "conflict" && (controller.IsCreationCleanupConflictDiagnostic(envelope.Error) || controller.IsCreationRetainedMemberConflictDiagnostic(envelope.Error)) {
+		message, detail = envelope.Error, envelope.Error
+	}
 	if decodeErr != nil || message == "" {
 		message = detail
 	}
