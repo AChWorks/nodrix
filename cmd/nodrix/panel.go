@@ -159,13 +159,13 @@ func newPanelTemplate() (*template.Template, error) {
 		"connectionResourceJSON":       connectionResourceJSON,
 		"isBackhaulTransfer":           isBackhaulTransfer,
 		"connectionTLS":                connectionTLS,
-		"connectionGRE":                connectionGRE,
+		"stlModeGRE":                   stlModeGRE,
 		"connectionSTLModes":           connectionSTLModes,
 		"connectionQuickMode":          connectionQuickMode,
 		"connectionCarrierMode":        connectionCarrierMode,
 		"connectionCarrierFields":      connectionCarrierFields,
 		"connectionCommandJSON":        connectionCommandJSON,
-		"connectionUDPPorts":           connectionUDPPorts,
+		"stlModeUDPPorts":              stlModeUDPPorts,
 		"dict": func(values ...any) map[string]any {
 			m := map[string]any{}
 			for i := 0; i+1 < len(values); i += 2 {
@@ -174,27 +174,38 @@ func newPanelTemplate() (*template.Template, error) {
 			return m
 		},
 
-		"policyField":      panelPolicyField,
-		"policyOpen":       panelPolicyOpen,
-		"engines":          func() []string { return []string{"stl", "backhaul", "frp", "address", "route"} },
-		"jobStates":        func() []string { return []string{"queued", "dispatched", "verified", "rejected", "uncertain"} },
-		"opActions":        func() []string { return []string{"ensure", "inspect", "adopt", "remove", "reconcile"} },
-		"telemetryKind":    protocol.TelemetryKind,
-		"stlBackends":      protocol.NativeSTLBackends,
-		"frpSelectionURL":  frpSelectionURL,
-		"payloadText":      func(b []byte) string { return string(b) },
-		"hasAdapterReport": func(s []string) bool { return s != nil },
-		"providerFlag":     panelProviderFlag,
-		"engineName":       func(lang, kind string) string { return panelText(lang, "engine_"+kind) },
-		"nodeState":        panelNodeState,
-		"percent":          panelPercent,
-		"capacity":         capacityValue,
-		"engine":           panelEngine,
-		"opID":             diagnostic.NewRequestID,
-		"elapsed":          func(ns int64) string { return time.Duration(ns).String() },
-		"doctorFields":     func() []string { return doctorIdentityFields },
-		"probeKinds":       func() []string { return []string{"icmp", "tcp", "udp_echo", "tls", "http", "https", "dns"} },
-		"probeLayers":      func() []string { return []string{"reachability", "underlay", "overlay", "endpoint", "application"} },
+		"policyField":              panelPolicyField,
+		"policyOpen":               panelPolicyOpen,
+		"engines":                  nativeOperationEngines,
+		"jobStates":                func() []string { return []string{"queued", "dispatched", "verified", "rejected", "uncertain"} },
+		"opActions":                nativeOperationActions,
+		"telemetryKind":            protocol.TelemetryKind,
+		"nativeRecordForm":         nativeRecordForm,
+		"nativeResourceCatalogURL": nativeResourceCatalogURL,
+		"operationFormValues":      operationFormValues,
+		"stlFieldName":             stlFieldName,
+		"stlGREConditions":         stlGREConditions,
+		"stlUDPConditions":         stlUDPConditions,
+		"stlGREUDPConditions":      stlGREUDPConditions,
+		"stlIPIPUDPConditions":     stlIPIPUDPConditions,
+		"backhaulRoleFields":       backhaulRoleFields,
+		"backhaulTLSCondition":     backhaulTLSCondition,
+		"backhaulUDPCondition":     backhaulUDPCondition,
+		"connectionAcceptUDP":      connectionAcceptUDP,
+		"frpSelectionURL":          frpSelectionURL,
+		"payloadText":              func(b []byte) string { return string(b) },
+		"hasAdapterReport":         func(s []string) bool { return s != nil },
+		"providerFlag":             panelProviderFlag,
+		"engineName":               func(lang, kind string) string { return panelText(lang, "engine_"+kind) },
+		"nodeState":                panelNodeState,
+		"percent":                  panelPercent,
+		"capacity":                 capacityValue,
+		"engine":                   panelEngine,
+		"opID":                     diagnostic.NewRequestID,
+		"elapsed":                  func(ns int64) string { return time.Duration(ns).String() },
+		"doctorFields":             func() []string { return doctorIdentityFields },
+		"probeKinds":               func() []string { return []string{"icmp", "tcp", "udp_echo", "tls", "http", "https", "dns"} },
+		"probeLayers":              func() []string { return []string{"reachability", "underlay", "overlay", "endpoint", "application"} },
 		"probeProtocolFields": func() []string {
 			return []string{"probe_target_id", "probe_bind_address", "probe_interface"}
 		},
@@ -232,7 +243,7 @@ func newPanelTemplate() (*template.Template, error) {
 			return a.Intent.Multipart.Set.Count()
 		},
 	}
-	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/panel_icons.html", "panel_assets/operations.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html", "panel_assets/access.html", "panel_assets/catalog.html", "panel_assets/connections.html", "panel_assets/configuration_edit.html", "panel_assets/human_access.html")
+	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/panel_icons.html", "panel_assets/operations.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html", "panel_assets/access.html", "panel_assets/catalog.html", "panel_assets/connections.html", "panel_assets/native_engine_forms.html", "panel_assets/configuration_edit.html", "panel_assets/human_access.html")
 }
 
 func newPanel(ctx context.Context, c panelConfig, b *backupManager, target string) (http.Handler, error) {

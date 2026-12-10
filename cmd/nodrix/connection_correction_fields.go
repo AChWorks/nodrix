@@ -242,7 +242,7 @@ func applyProjectedCorrectionFields(members []correctionMember, draft *controlle
 			}
 		}, func(key, _ string, index int, value *uint16) {
 			if v, ok := get(key, index); ok {
-				n, e := pairFormPort(v)
+				n, e := nativeFormPort(v)
 				if e != nil {
 					fieldErr = connectionFormError(fmt.Sprintf("Invalid %s on selected %s.", key, c.Resource.Key()))
 				} else if n != *value {

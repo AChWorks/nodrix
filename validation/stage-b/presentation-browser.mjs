@@ -6,7 +6,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
     const failures = [];
     let views = 0;
     page.on("pageerror", error => errors.push(String(error)));
-    const chosen = cases.filter((_, i) => i % (selection.parts || 1) === (selection.part || 0));
+    const chosen = selection.names ? cases.filter(name => selection.names.includes(name)) : cases.filter((_, i) => i % (selection.parts || 1) === (selection.part || 0));
     const url = (name, lang) => base + "?case=" + encodeURIComponent(name) + "&lang=" + lang;
     for (const name of chosen) for (const lang of ["en", "fa"]) {
         await page.setViewportSize({width: 1440, height: 900});
@@ -110,7 +110,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         }
     }
     // Exercise the shared navigation and disclosure controls in both languages.
-    if (!selection.part) for (const lang of ["en","fa"]) {
+    if (!selection.part && !selection.names) for (const lang of ["en","fa"]) {
         await page.setViewportSize({width:1024,height:720});
         await page.goto(url("overview",lang));
         const summaryHeaders = await page.locator(".overview-grid .summary-card>.section-head").evaluateAll(xs => xs.map(x => ({
@@ -314,7 +314,100 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                 failures.push({lang,issue:"restore evidence cannot be disclosed"});
         }
     }
+    if (!selection.part && !selection.names) await validateNativeEngineFormsBrowser(page, base);
     if (failures.length || errors.length)
         throw Error(JSON.stringify({views, cases:chosen.length, failures:failures.slice(0,30), failureCount:failures.length, errors}));
     return {views,cases:chosen.length,errors:0,failures:0};
+}
+
+// Exercise the actual shared native controls against the native protocol's
+// own profile catalog. No network operation or form submission is made.
+export async function validateNativeEngineFormsBrowser(page, base) {
+    const profiles = await (await page.request.get(base + "/native-form-profiles")).json();
+    const failures = [];
+    let checks = 0;
+    const verify = (ok, label) => { checks++; if (!ok) failures.push(label); };
+    const same = (a,b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+    const form = () => page.locator('form[action="/operations/preview"]');
+    const data = () => form().evaluate(el => [...new FormData(el).entries()]);
+    const keys = async () => (await data()).map(([k]) => k);
+    const goto = async (engine,lang) => {
+        await page.goto(base + "?case=operation_" + engine + "&lang=" + lang);
+        await page.evaluate(() => window.__nativeFormDocument = true);
+    };
+    const sameDocument = () => page.evaluate(() => window.__nativeFormDocument === true);
+    for (const lang of ["en","fa"]) {
+        await page.setViewportSize({width:390,height:844});
+        await goto("stl",lang);
+        const backend = form().locator('select[name=backend]');
+        verify(same(await backend.locator("option").evaluateAll(es => es.map(e=>e.value)), profiles.plain.map(p=>p.mode)),lang+"/stl catalog");
+        await form().locator("details summary").click();
+        await backend.selectOption("gre");
+        await form().locator('[name=key]').fill("0");
+        await form().locator('[name=gre_ttl]').fill("64");
+        for (const p of profiles.plain) {
+            await backend.selectOption(p.mode);
+            const submitted = await keys();
+            const udp = form().locator('[name=udp_port]');
+            verify(submitted.includes("key") === p.gre && submitted.includes("gre_ttl") === p.gre,lang+"/"+p.mode+"/GRE controls");
+            verify(submitted.includes("udp_port") === p.udp && await udp.isVisible() === p.udp,lang+"/"+p.mode+"/UDP controls");
+            verify(await udp.evaluate(e=>e.required) === (p.udp && p.gre),lang+"/"+p.mode+"/UDP requirement");
+            verify(await sameDocument(),lang+"/"+p.mode+"/same document");
+        }
+        await backend.selectOption("gre");
+        verify(await form().locator('[name=key]').inputValue()==="0" && await form().locator('[name=gre_ttl]').inputValue()==="64",lang+"/STL retained draft");
+        await goto("backhaul",lang);
+        const transport=form().locator('select[name=transport]'), role=form().locator('select[name=role]');
+        verify(same(await transport.locator("option").evaluateAll(es=>es.map(e=>e.value)),profiles.backhaul.map(p=>p.mode)),lang+"/Backhaul catalog");
+        await form().locator("details summary").click();
+        await role.selectOption("server");
+        await transport.selectOption("tcp");
+        await form().locator("[data-repeat-add]").click();
+        await form().locator("[data-repeat-row] [name=entry]").fill("19942");
+        await form().locator("[data-repeat-row] [name=end_port]").fill("19945");
+        await form().locator("[data-repeat-row] [name=backend]").fill("8080");
+        await form().locator('[name=bh_server_nodelay]').selectOption("false");
+        for (const p of profiles.backhaul) {
+            await transport.selectOption(p.mode);
+            for (const r of ["server","client"]) {
+                await role.selectOption(r);
+                const submitted=await keys();
+                const activeOptions=submitted.filter(k=>k.startsWith("bh_"));
+                verify(same(activeOptions,p.roles[r]),lang+"/"+p.mode+"/"+r+"/native options");
+                verify(submitted.includes("entry")===(r==="server"),lang+"/"+p.mode+"/"+r+"/mapping");
+                verify(submitted.includes("accept_udp")===(r==="server"&&p.acceptUDP&&await form().locator('[name=accept_udp]').isChecked()),lang+"/"+p.mode+"/"+r+"/UDP submission");
+                verify(await form().locator('[name=accept_udp]').isVisible()===(r==="server"&&p.acceptUDP),lang+"/"+p.mode+"/"+r+"/UDP visibility");
+                for (const k of ["certificate","private_key"]) {
+                    const field=form().locator('[name='+k+']');
+                    verify(submitted.includes(k)===(r==="server"&&p.tls) && await field.evaluate(e=>e.required)===(r==="server"&&p.tls),lang+"/"+p.mode+"/"+r+"/"+k);
+                }
+                verify(await sameDocument(),lang+"/"+p.mode+"/"+r+"/same document");
+            }
+        }
+        await role.selectOption("server");
+        await transport.selectOption("tcp");
+        verify(await form().locator("[data-repeat-row] [name=entry]").inputValue()==="19942" && await form().locator('[name=bh_server_nodelay]').inputValue()==="false",lang+"/Backhaul retained draft");
+        await form().locator("[data-repeat-remove]").click();
+        verify(!(await keys()).includes("entry"),lang+"/Backhaul remove mapping");
+        await goto("frp",lang);
+        const frpRole=form().locator('[name=role]');
+        await frpRole.selectOption("server");
+        await form().locator('[name=frp_control]').fill("192.0.2.11:7000");
+        await frpRole.selectOption("client");
+        verify(!(await keys()).includes("frp_control") && (await keys()).includes("frp_server"),lang+"/FRP role fields");
+        await frpRole.selectOption("server");
+        verify(await form().locator('[name=frp_control]').inputValue()==="192.0.2.11:7000",lang+"/FRP retained draft");
+        await goto("route",lang);
+        const attachment=form().locator('[name=attachment_kind]');
+        await attachment.selectOption("typed");
+        await form().locator('[name=attachment_engine]').fill("stl");
+        await form().locator('[name=attachment_instance]').fill("lnk_11111111111111111111111111111111");
+        verify(!(await keys()).includes("link_id") && (await keys()).includes("attachment_instance"),lang+"/typed route fields");
+        await attachment.selectOption("stl-link");
+        verify((await keys()).includes("link_id") && !(await keys()).includes("attachment_instance"),lang+"/plain route fields");
+        await attachment.selectOption("typed");
+        verify(await form().locator('[name=attachment_engine]').inputValue()==="stl",lang+"/route retained draft");
+    }
+    if (failures.length) throw Error(JSON.stringify({checks,failures}));
+    return {checks,failures:0};
 }

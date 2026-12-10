@@ -13,9 +13,10 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
-var panelPresentationCases = []string{"login", "overview", "nodes", "node", "capabilities", "register", "connectivity", "monitoring", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_detail", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "settings", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
+var panelPresentationCases = []string{"login", "overview", "nodes", "node", "capabilities", "register", "connectivity", "monitoring", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "operation_stl", "operation_backhaul", "operation_frp", "operation_route", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_detail", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "settings", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
 
 func panelPresentationFixture(lang, page string) panelPage {
 	v := operationalTemplateFixture(lang, page)
@@ -41,6 +42,10 @@ func panelPresentationFixture(lang, page string) panelPage {
 				}}
 		}
 
+	case "operation_stl", "operation_backhaul", "operation_frp", "operation_route":
+		v.Page, v.Ops.Engine = "operation_new", strings.TrimPrefix(page, "operation_")
+		v.Ops.Prepared = nil
+		v.Ops.Form = map[string]string{"node": "fixture-node", "action": "ensure", "backend": "gre", "role": "server", "transport": "tcp", "attachment_kind": "stl-link"}
 	case "connection_new", "connection_wireguard", "connection_frp", "human_connection_new":
 		q := connectionFixtureForm()
 		if page == "connection_wireguard" {
@@ -112,6 +117,29 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 	mux.HandleFunc("GET /assets/Vazirmatn.woff2", p.asset("Vazirmatn.woff2", "font/woff2"))
 	cases := panelPresentationCases
 	mux.HandleFunc("GET /cases", func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(cases) })
+	// Expectations come directly from the native protocol, not from the
+	// presentation projection being exercised.
+	mux.HandleFunc("GET /native-form-profiles", func(w http.ResponseWriter, r *http.Request) {
+		plain, backhaul := []map[string]any{}, []map[string]any{}
+		for _, mode := range protocol.STLPlainModes() {
+			backend, encapsulation := (protocol.Link{Backend: mode}).STLNativeMode()
+			plain = append(plain, map[string]any{"mode": mode, "gre": backend == "gre", "udp": encapsulation == "fou" || encapsulation == "gue"})
+		}
+		for _, mode := range protocol.NativeBackhaulTransports() {
+			profile, _ := protocol.BackhaulProfile(mode)
+			roles := map[string][]string{}
+			for _, role := range []string{protocol.BackhaulServer, protocol.BackhaulClient} {
+				for _, option := range (protocol.BackhaulOptions{}).Entries(protocol.Backhaul{Role: role, Transport: mode}) {
+					if option.Applicable {
+						roles[role] = append(roles[role], "bh_"+role+"_"+option.Name)
+					}
+				}
+			}
+			backhaul = append(backhaul, map[string]any{"mode": mode, "tls": profile.TLS, "acceptUDP": profile.AcceptUDP, "roles": roles})
+		}
+		json.NewEncoder(w).Encode(map[string]any{"plain": plain, "backhaul": backhaul})
+	})
+
 	serveFixture := func(w http.ResponseWriter, r *http.Request, page string, readNavigation bool) {
 		lang := panelLang(r)
 		valid := false

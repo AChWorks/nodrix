@@ -96,19 +96,26 @@ function bindPanelView() {
   bindRepeatRows("[data-add-probe-dependency]", "[data-probe-dependency-list]", "[data-probe-dependency-template]", "[data-probe-dependency-row]", "[data-remove-probe-dependency]");
   bindRepeatRows("[data-repeat-add]", "[data-repeat-list]", "[data-repeat-template]", "[data-repeat-row]", "[data-repeat-remove]");
 
-  // Disable only fields belonging to the inactive role or link mode.
-  // Without JavaScript the server still validates the selected native intent.
+  // Applicability comes from the native form profile. Keep inactive
+  // draft values in the UI, but exclude their controls from submission.
   for (const section of document.querySelectorAll("[data-operation-when]")) {
-    const [name, value] = section.dataset.operationWhen.split(":");
-    const select = section.closest("form")?.elements.namedItem(name);
-    if (!select) continue;
+    const conditionsFor = expression => expression.split(";").map(condition => {
+      const [name, values] = condition.split(":");
+      return {control: section.closest("form")?.elements.namedItem(name), values: values.split(",")};
+    });
+    const conditions = conditionsFor(section.dataset.operationWhen);
+    const required = section.dataset.operationRequired ? conditionsFor(section.dataset.operationRequired) : [];
+    if ([...conditions, ...required].some(({control}) => !control)) continue;
+    const matches = list => list.every(({control, values}) => values.includes(control.value));
     const update = () => {
-      const active = select.value === value;
+      const active = matches(conditions);
       section.hidden = !active;
-      section.disabled = !active;
-      for (const input of section.querySelectorAll("[data-required-when-active]")) input.required = active;
+      if (section.tagName === "FIELDSET") section.disabled = !active;
+      else for (const input of section.querySelectorAll("input,select,textarea")) input.disabled = !active;
+      for (const input of section.querySelectorAll("[data-required-when-active]")) input.required = active && matches(required);
     };
-    listen(select,"change", update);
+    for (const control of new Set([...conditions, ...required].map(item => item.control))) listen(control,"change", update);
+    listen(window,"pageshow", update);
     update();
   }
 

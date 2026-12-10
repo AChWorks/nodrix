@@ -15,8 +15,7 @@ const (
 	CommandSTLPlainVersion  = 6
 )
 
-// Ordinary structured management modes. The existing guided forms have
-// their own legacy subset until the approved operator workflow is completed.
+// Plain modes are shared by structured, single-node and paired management.
 func STLPlainModes() []string {
 	return []string{"gre", STLModeGREFou, STLModeGREGue, "ipip", STLModeIPIPFou, STLModeIPIPGue, STLModeL2TPv3}
 }

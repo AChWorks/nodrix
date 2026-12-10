@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/url"
 
@@ -44,21 +43,13 @@ func fillConfigurationForm(o *panelOperations, j controller.Job) {
 		v.Set("backend_endpoint", b.Backend)
 	}
 	if b.UDP {
-		v.Set("udp", "yes")
+		v.Set("accept_udp", "yes")
 	}
 	if b.Native != nil {
-		for _, f := range b.Native.Options.Entries(*b) {
-			if f.Present {
-				v.Set("bh_"+b.Role+"_"+f.Name, fmt.Sprint(f.Value))
-			}
+		for k, values := range backhaulOptionValues(*b) {
+			v[k] = values
 		}
-		for _, m := range b.Native.Mappings {
-			end := ""
-			if m.EndPort != 0 {
-				end = fmt.Sprint(m.EndPort)
-			}
-			o.NativeEdit.Mappings = append(o.NativeEdit.Mappings, map[string]string{"entry": m.Bind, "end_port": end, "backend": m.Backend})
-		}
+		o.NativeEdit.Mappings = backhaulMappingRows(*b)
 	}
 }
 
@@ -71,28 +62,17 @@ func readNativeConfigurationTarget(from protocol.Resource, v url.Values) (protoc
 	case from.Backhaul != nil:
 		b := *from.Backhaul
 		b.Tunnel = v.Get("tunnel")
-		b.UDP = v.Get("udp") == "yes"
+		b.UDP = v.Get("accept_udp") == "yes"
 		if b.Native != nil {
-			opts, err := parseConnectionBackhaulOptions(v, b.Transport, b.Role)
+			opts, err := parseBackhaulOptions(v, b.Transport, b.Role)
 			if err != nil {
 				return to, err
 			}
 			n := *b.Native
 			n.Options = opts
-			rows, complete := frpFormRows(v, []string{"entry", "end_port", "backend"})
-			if !complete {
-				return to, connectionFormError("Incomplete Backhaul mapping row.")
-			}
-			n.Mappings = nil
-			for _, row := range rows {
-				if row["entry"] == "" && row["end_port"] == "" && row["backend"] == "" {
-					continue
-				}
-				end, err := pairFormPort(row["end_port"])
-				if err != nil {
-					return to, err
-				}
-				n.Mappings = append(n.Mappings, protocol.BackhaulMapping{Bind: row["entry"], EndPort: end, Backend: row["backend"]})
+			n.Mappings, err = parseBackhaulMappings(v)
+			if err != nil {
+				return to, err
 			}
 			b.Native = &n
 		} else {
@@ -204,7 +184,7 @@ func editNativeFieldValues(o *panelOperations) url.Values {
 		v.Set(k, s)
 	}
 	for _, row := range o.NativeEdit.Mappings {
-		for _, k := range []string{"entry", "end_port", "backend"} {
+		for _, k := range backhaulMappingFields {
 			v.Add(k, row[k])
 		}
 	}

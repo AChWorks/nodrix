@@ -133,9 +133,9 @@ func newPanelConnectionDraft(values url.Values) *panelConnectionDraft {
 	if d.Values.Get("server_side") == "" {
 		d.Values.Set("server_side", "a")
 	}
-	d.Mappings, _ = frpFormRows(values, []string{"entry", "end_port", "backend"})
-	d.Proxies, _ = frpFormRows(values, []string{"proxy_name", "proxy_protocol", "proxy_backend", "proxy_port"})
-	d.PortRanges, _ = frpFormRows(values, frpPortFields)
+	d.Mappings, _ = nativeFormRows(values, []string{"entry", "end_port", "backend"})
+	d.Proxies, _ = nativeFormRows(values, []string{"proxy_name", "proxy_protocol", "proxy_backend", "proxy_port"})
+	d.PortRanges, _ = nativeFormRows(values, frpPortFields)
 	if len(d.Mappings) == 0 {
 		d.Mappings = []map[string]string{{}}
 	}
@@ -439,14 +439,6 @@ func connectionTLS(t string) bool {
 	m, ok := strings.CutPrefix(t, "backhaul:")
 	p, found := protocol.BackhaulProfile(m)
 	return ok && found && p.TLS
-}
-func connectionGRE(m string) bool {
-	backend, _ := (protocol.Link{Backend: m}).STLNativeMode()
-	return backend == "gre"
-}
-func connectionUDPPorts(m string) bool {
-	_, encap := (protocol.Link{Backend: m}).STLNativeMode()
-	return encap == "fou" || encap == "gue"
 }
 
 // Both presentation paths parse the same selected revisions and member inputs.

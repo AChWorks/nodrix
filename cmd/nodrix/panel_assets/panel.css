@@ -289,7 +289,7 @@ legend { font-size: .93rem; font-weight: 650; padding-inline: var(--s2); }
 .inline-form > .field { flex: 1 1 170px; max-width: 100%; }
 .compact-form { margin-block: var(--s2); }
 .compact-form button { min-height: var(--compact-control-height); font-size: .85rem; }
-.frp-fields { grid-column: 1/-1; min-width: 0; }
+.frp-fields,.native-engine-fields { grid-column: 1/-1; min-width: 0; }
 .frp-fields .check { align-self: center; }
 .restore-options > .card { display: flex; flex-direction: column; }
 .restore-options > .card > .fields { flex: 1; }

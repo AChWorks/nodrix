@@ -54,6 +54,7 @@ type panelOperations struct {
 	Doctor                                      *controller.DoctorReport
 	FRPRegistration                             *panelFRPRegistration
 	FRPProxyRows, FRPPortRows                   []map[string]string
+	BackhaulMappings                            []map[string]string
 	Discovery                                   *controller.NodeDiscovery
 	Overview                                    *controller.OperationalOverview
 	Nodes                                       []protocol.NodeInventory
@@ -560,6 +561,7 @@ func (p *panel) operationalDraft(w http.ResponseWriter, r *http.Request, s panel
 	v.Ops.Form["transport"] = "tcp"
 	v.Ops.Form["backend"] = "gre"
 	v.Ops.Form["role"] = "server"
+	v.Ops.Form["attachment_kind"] = "stl-link"
 	if job := r.URL.Query().Get("job"); job != "" {
 		ctx, cancel := p.operationContext(r)
 		defer cancel()
@@ -570,6 +572,10 @@ func (p *panel) operationalDraft(w http.ResponseWriter, r *http.Request, s panel
 		}
 		if j.Command.Resource.Engine == "probe" {
 			p.redirect(w, r, probeDefinitionURL(j.Command.Node, j.Command.Resource.Instance))
+			return
+		}
+		if !nativeRecordForm(j.Command.Resource) {
+			p.redirect(w, r, nativeResourceCatalogURL(j.Command.Node, j.Command.Resource.Key()))
 			return
 		}
 		fillOperationForm(v.Ops, j.Command)
@@ -585,19 +591,20 @@ func fillOperationForm(o *panelOperations, c protocol.Command) {
 	f["instance"] = r.Instance
 	f["action"] = c.Action
 	if l := r.Link; l != nil {
-		f["underlay_local"], f["underlay_peer"], f["local"], f["peer"], f["backend"] = l.UnderlayLocal, l.UnderlayPeer, l.Local, l.Peer, l.Backend
-		if l.UDPPort != 0 {
-			f["udp_port"] = fmt.Sprint(l.UDPPort)
-		}
-		if l.Key != nil {
-			f["key"] = fmt.Sprint(*l.Key)
-		}
+		fillPlainSTLFields(f, *l)
 	}
 	if b := r.Backhaul; b != nil {
-		f["role"], f["transport"], f["tunnel"], f["entry"], f["backend_endpoint"], f["credential"] = b.Role, b.Transport, b.Tunnel, b.Entry, b.Backend, b.Credential
+		f["role"], f["transport"], f["tunnel"], f["credential"] = b.Role, b.Transport, b.Tunnel, b.Credential
 		if b.UDP {
-			f["udp"] = "yes"
+			f["accept_udp"] = "yes"
 		}
+		if b.TLS != nil {
+			f["certificate"], f["private_key"] = b.TLS.Certificate, b.TLS.Key
+		}
+		for k, values := range backhaulOptionValues(*b) {
+			f[k] = values[0]
+		}
+		o.BackhaulMappings = backhaulMappingRows(*b)
 	}
 	if r.FRP != nil {
 		fillFRPOperationForm(o, *r.FRP)
@@ -607,6 +614,10 @@ func fillOperationForm(o *panelOperations, c protocol.Command) {
 	}
 	if b := r.Route; b != nil {
 		f["link_id"], f["source"], f["destination"] = b.LinkID, b.Source, b.Destination
+		f["attachment_kind"] = "stl-link"
+		if b.AttachmentRef != nil {
+			f["attachment_kind"], f["attachment_engine"], f["attachment_instance"] = "typed", b.AttachmentRef.Engine, b.AttachmentRef.Instance
+		}
 		if b.Metric != nil {
 			f["metric"] = fmt.Sprint(*b.Metric)
 		}
@@ -617,7 +628,7 @@ func parseOperationForm(o *panelOperations, r *http.Request) (protocol.Command, 
 }
 
 func parseNativeOperationForm(o *panelOperations, values url.Values) (protocol.Command, error) {
-	for _, k := range []string{"node", "instance", "action", "underlay_local", "underlay_peer", "local", "peer", "backend", "key", "udp_port", "role", "transport", "tunnel", "entry", "backend_endpoint", "credential", "udp", "ip", "link_id", "source", "destination", "metric"} {
+	for _, k := range []string{"node", "instance", "action", "underlay_local", "underlay_peer", "local", "peer", "backend", "key", "udp_port", "role", "transport", "tunnel", "credential", "ip", "link_id", "attachment_kind", "attachment_engine", "attachment_instance", "source", "destination", "metric"} {
 		o.Form[k] = values.Get(k)
 	}
 	f := o.Form
@@ -645,20 +656,29 @@ func parseNativeOperationForm(o *panelOperations, values url.Values) (protocol.C
 	}
 	switch o.Engine {
 	case "stl":
-		key, e := number("key")
-		if e != nil {
-			return c, diagnostic.WithDetail("operations.spec.key", "validation", "invalid GRE key", e)
+		for _, k := range plainSTLOptionFields {
+			f[k] = values.Get(k)
 		}
-		var port uint64
-		if f["udp_port"] != "" {
-			port, e = strconv.ParseUint(f["udp_port"], 10, 16)
-			if e != nil {
-				return c, diagnostic.WithDetail("operations.spec.udp_port", "validation", "invalid GRE/FOU UDP port", e)
+		var err error
+		c.Resource.Link, err = parsePlainSTLForm(values, "", "")
+		if err != nil {
+			return c, err
+		}
+	case "backhaul":
+		for _, k := range []string{"accept_udp", "certificate", "private_key"} {
+			f[k] = values.Get(k)
+		}
+		for _, role := range []string{protocol.BackhaulServer, protocol.BackhaulClient} {
+			for _, field := range backhaulRoleFields(role) {
+				f[field.Key] = values.Get(field.Key)
 			}
 		}
-		c.Resource.Link = &protocol.Link{UDPPort: uint16(port), UnderlayLocal: f["underlay_local"], UnderlayPeer: f["underlay_peer"], Local: f["local"], Peer: f["peer"], Backend: f["backend"], Key: key}
-	case "backhaul":
-		c.Resource.Backhaul = &protocol.Backhaul{Role: f["role"], Transport: f["transport"], Tunnel: f["tunnel"], Entry: f["entry"], Backend: f["backend_endpoint"], Credential: f["credential"], UDP: f["udp"] == "yes"}
+		o.BackhaulMappings, _ = nativeFormRows(values, backhaulMappingFields)
+		var err error
+		c.Resource.Backhaul, err = parseBackhaulForm(values, f["transport"], f["role"], f["tunnel"], f["credential"])
+		if err != nil {
+			return c, err
+		}
 	case "frp":
 		spec, err := parseFRPOperationForm(o, values)
 		if err != nil {
@@ -672,7 +692,15 @@ func parseNativeOperationForm(o *panelOperations, values url.Values) (protocol.C
 		if e != nil {
 			return c, diagnostic.WithDetail("operations.spec.metric", "validation", "invalid route metric", e)
 		}
-		c.Resource.Route = &protocol.RouteBinding{LinkID: f["link_id"], Source: f["source"], Destination: f["destination"], Metric: m}
+		c.Resource.Route = &protocol.RouteBinding{Source: f["source"], Destination: f["destination"], Metric: m}
+		switch f["attachment_kind"] {
+		case "", "stl-link":
+			c.Resource.Route.LinkID = f["link_id"]
+		case "typed":
+			c.Resource.Route.AttachmentRef = &protocol.AttachmentRef{Engine: f["attachment_engine"], Instance: f["attachment_instance"]}
+		default:
+			return c, panelError("attachment", "Select an attachment identity.")
+		}
 	default:
 		return c, panelError("engine", "Select an implemented native engine.")
 	}

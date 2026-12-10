@@ -1,6 +1,20 @@
 package main
 
 var panelOperationMessages = map[string][2]string{
+	"attachment_kind":     {"Attachment identity", "هویت اتصال"},
+	"attachment_stl":      {"STL link", "لینک STL"},
+	"attachment_typed":    {"Native resource", "منبع بومی"},
+	"attachment_engine":   {"Attachment engine", "موتور اتصال"},
+	"attachment_instance": {"Attachment instance ID", "شناسه نمونه اتصال"},
+
+	"native_receive_port": {"UDP receive port", "پورت دریافت UDP"},
+	"stl_gre_udp_help":    {"Enter the native GRE UDP receive port.", "پورت دریافت UDP حالت GRE را وارد کنید."},
+	"stl_ipip_udp_help":   {"Leave empty to use the provider's native port selection.", "برای انتخاب پورت توسط موتور بومی، این مقدار را خالی بگذارید."},
+	"stl_pairing_help":    {"For WireGuard, IPsec and carrier modes that require protected pairing, use New connection.", "برای WireGuard، IPsec و حالت‌های نیازمند جفت‌سازی محافظت‌شده، از اتصال جدید استفاده کنید."},
+	"native_options_help": {"Leave unspecified settings at the native default; explicit zero and false are preserved.", "تنظیمات خالی از پیش‌فرض بومی استفاده می‌کنند؛ صفر و false صریح حفظ می‌شوند."},
+	"backhaul_server":     {"Server", "سرور"},
+	"backhaul_client":     {"Client", "کلاینت"},
+
 	"lifecycle_title":              {"Instance lifecycle", "چرخه عمر نمونه"},
 	"lifecycle_inspect":            {"Inspect lifecycle", "بررسی چرخه عمر"},
 	"lifecycle_active":             {"Active", "فعال"},

@@ -1,13 +1,10 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"net"
 	"net/netip"
 	"net/url"
-	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/AChWorks/nodrix/internal/controller"
@@ -26,17 +23,6 @@ func pairPrefixAddress(raw string) string {
 		return p.Addr().String()
 	}
 	return ""
-}
-
-func pairFormPort(raw string) (uint16, error) {
-	if raw == "" {
-		return 0, nil
-	}
-	p, err := strconv.ParseUint(raw, 10, 16)
-	if err != nil {
-		return 0, connectionFormError("Invalid selected port.")
-	}
-	return uint16(p), nil
 }
 
 func connectionFormDraft(v url.Values) (controller.PairCreationDraft, error) {
@@ -74,34 +60,13 @@ func connectionFormDraft(v url.Values) (controller.PairCreationDraft, error) {
 			d.QuickPairings = append(d.QuickPairings, pairing)
 			break
 		}
-		if !slices.Contains(protocol.STLPlainModes(), mode) {
-			return d, connectionFormError("Select an implemented STL mode.")
-		}
 		// Both sides use the same selected identity; all native validation
 		// and local resource effects remain the provider's responsibility.
 		for _, side := range []struct{ node, local, peer string }{{d.Pair.NodeA, "a", "b"}, {d.Pair.NodeB, "b", "a"}} {
-			l := &protocol.Link{Backend: mode, UnderlayLocal: v.Get("underlay_" + side.local), UnderlayPeer: v.Get("underlay_" + side.peer), Local: v.Get("prefix_" + side.local), Peer: v.Get("prefix_" + side.peer)}
-			backend, encapsulation := l.STLNativeMode()
-			if backend == "gre" && v.Get("gre_key") != "" {
-				n, err := strconv.ParseUint(v.Get("gre_key"), 10, 32)
-				if err != nil {
-					return d, connectionFormError("Invalid GRE key.")
-				}
-				key := uint32(n)
-				l.Key = &key
-			}
-			if encapsulation == "fou" || encapsulation == "gue" {
-				p, err := pairFormPort(v.Get("udp_port_" + side.local))
-				if err != nil {
-					return d, err
-				}
-				l.UDPPort = p
-			}
-			native, err := connectionPlainOptions(v, side.local, backend)
+			l, err := parsePlainSTLForm(v, side.local, side.peer)
 			if err != nil {
 				return d, err
 			}
-			l.Native = native
 			resource := protocol.Resource{Engine: "stl", Instance: id, Link: l}
 			if err := resource.Validate(); err != nil {
 				return d, connectionFormError(err.Error())
@@ -151,43 +116,16 @@ func connectionFormDraft(v url.Values) (controller.PairCreationDraft, error) {
 	}
 	var server, client protocol.Resource
 	if mode, ok := strings.CutPrefix(transfer, "backhaul:"); ok {
-		profile, known := protocol.BackhaulProfile(mode)
-		if !known {
-			return d, connectionFormError("Select a supported Backhaul transport.")
-		}
-		b := &protocol.Backhaul{Role: protocol.BackhaulServer, Transport: mode, Tunnel: bind, Credential: serverCredential, UDP: v.Get("accept_udp") == "yes", Native: &protocol.BackhaulNativeConfig{}}
-		mappings, complete := frpFormRows(v, []string{"entry", "end_port", "backend"})
-		if !complete {
-			return d, connectionFormError("Incomplete port mapping row.")
-		}
-		for _, m := range mappings {
-			if m["entry"] == "" && m["end_port"] == "" && m["backend"] == "" {
-				continue
-			}
-			end, err := pairFormPort(m["end_port"])
-			if err != nil {
-				return d, err
-			}
-			b.Native.Mappings = append(b.Native.Mappings, protocol.BackhaulMapping{Bind: m["entry"], EndPort: end, Backend: m["backend"]})
-		}
-		if profile.TLS {
-			b.TLS = &protocol.BackhaulTLS{Certificate: v.Get("certificate"), Key: v.Get("private_key")}
-		}
-		serverOptions, err := parseConnectionBackhaulOptions(v, mode, protocol.BackhaulServer)
+		serverSpec, err := parseBackhaulForm(v, mode, protocol.BackhaulServer, bind, serverCredential)
 		if err != nil {
 			return d, err
 		}
-		clientOptions, err := parseConnectionBackhaulOptions(v, mode, protocol.BackhaulClient)
+		clientSpec, err := parseBackhaulForm(v, mode, protocol.BackhaulClient, dial, clientCredential)
 		if err != nil {
 			return d, err
 		}
-		b.Native.Options = serverOptions
-		cli := &protocol.Backhaul{Role: protocol.BackhaulClient, Transport: mode, Tunnel: dial, Credential: clientCredential}
-		if clientOptions != (protocol.BackhaulOptions{}) {
-			cli.Native = &protocol.BackhaulNativeConfig{Options: clientOptions}
-		}
-		server = protocol.Resource{Engine: "backhaul", Instance: instance, Backhaul: b}
-		client = protocol.Resource{Engine: "backhaul", Instance: instance, Backhaul: cli}
+		server = protocol.Resource{Engine: "backhaul", Instance: instance, Backhaul: serverSpec}
+		client = protocol.Resource{Engine: "backhaul", Instance: instance, Backhaul: clientSpec}
 	} else if transfer == "frp" {
 		serverFRP, clientFRP, err := connectionFRPSpecs(v, bind, dial, serverCredential, clientCredential)
 		if err != nil {
@@ -243,19 +181,19 @@ func connectionQuickPairing(v url.Values, pair controller.CreationPair, id, mode
 	}
 	if mode == protocol.STLModeWireGuard {
 		p.Handoff.Mode = "wireguard"
-		port, err := pairFormPort(v.Get("udp_port_" + local))
+		port, err := nativeFormPort(v.Get("udp_port_" + local))
 		if err != nil {
 			return p, err
 		}
-		remotePort, err := pairFormPort(v.Get("udp_port_" + peer))
+		remotePort, err := nativeFormPort(v.Get("udp_port_" + peer))
 		if err != nil {
 			return p, err
 		}
-		keepalive, err := pairFormPort(v.Get("keepalive_" + local))
+		keepalive, err := nativeFormPort(v.Get("keepalive_" + local))
 		if err != nil {
 			return p, err
 		}
-		peerKeepalive, err := pairFormPort(v.Get("keepalive_" + peer))
+		peerKeepalive, err := nativeFormPort(v.Get("keepalive_" + peer))
 		if err != nil {
 			return p, err
 		}
@@ -267,7 +205,7 @@ func connectionQuickPairing(v url.Values, pair controller.CreationPair, id, mode
 	} else {
 		p.Handoff.Mode = "ipsec"
 		_, encapsulation := (protocol.Link{Backend: mode}).STLNativeMode()
-		mtu, err := connectionMTU(v, local)
+		mtu, err := stlFormMTU(v, local)
 		if err != nil {
 			return p, err
 		}
@@ -291,165 +229,6 @@ func connectionGroupDraft(d controller.PairCreationDraft, name, writer string) c
 
 func connectionHasEffects(d controller.PairCreationDraft) bool {
 	return len(d.Connectivity)+len(d.QuickPairings)+len(d.Transfer) > 0
-}
-
-// Native omission is represented by a blank field. Explicit zero and false
-// are retained; provider-specific applicability is owned by protocol.
-type connectionNativeField struct{ Key, Name, Type string }
-
-func connectionBackhaulFields(transfer, role string) []connectionNativeField {
-	mode, ok := strings.CutPrefix(transfer, "backhaul:")
-	if !ok {
-		return nil
-	}
-	var fields []connectionNativeField
-	for _, o := range (protocol.BackhaulOptions{}).Entries(protocol.Backhaul{Role: role, Transport: mode}) {
-		if o.Applicable {
-			fields = append(fields, connectionNativeField{Key: "bh_" + role + "_" + o.Name, Name: o.Name, Type: o.Type})
-		}
-	}
-	return fields
-}
-func parseConnectionBackhaulOptions(v url.Values, mode, role string) (protocol.BackhaulOptions, error) {
-	var out protocol.BackhaulOptions
-	prefix := "bh_" + role + "_"
-	values := map[string]any{}
-	// Parse every known field so invalid role/transport selections fail
-	// explicitly instead of silently dropping the operator's intent.
-	known := map[string]bool{}
-	b := protocol.Backhaul{Role: role, Transport: mode}
-	for _, o := range out.Entries(b) {
-		key := prefix + o.Name
-		known[key] = true
-		raw := v.Get(key)
-		if raw == "" {
-			continue
-		}
-		if !o.Applicable {
-			return out, connectionFormError("Backhaul option not applicable: " + o.Name)
-		}
-		switch o.Type {
-		case "boolean":
-			if raw != "true" && raw != "false" {
-				return out, connectionFormError("Invalid Backhaul boolean: " + o.Name)
-			}
-			values[o.Name] = raw == "true"
-		case "integer":
-			n, e := strconv.Atoi(raw)
-			if e != nil {
-				return out, connectionFormError("Invalid Backhaul integer: " + o.Name)
-			}
-			values[o.Name] = n
-		case "uint16":
-			n, e := pairFormPort(raw)
-			if e != nil {
-				return out, e
-			}
-			values[o.Name] = n
-		case "string":
-			values[o.Name] = raw
-		default:
-			return out, connectionFormError("Unknown Backhaul option type: " + o.Type)
-		}
-	}
-	for key := range v {
-		if strings.HasPrefix(key, prefix) && !known[key] && v.Get(key) != "" {
-			return out, connectionFormError("Unknown Backhaul option: " + key)
-		}
-	}
-	raw, err := json.Marshal(values)
-	if err != nil {
-		return out, err
-	}
-	if err = json.Unmarshal(raw, &out); err != nil {
-		return out, err
-	}
-	return out, out.Validate(b)
-}
-
-func connectionMTU(v url.Values, side string) (*protocol.STLMTUPolicy, error) {
-	mode, raw := v.Get("mtu_mode_"+side), v.Get("mtu_bytes_"+side)
-	if mode == "" {
-		mode, raw = v.Get("mtu_mode"), v.Get("mtu_bytes")
-	}
-	if mode == "" && raw != "" {
-		mode = "manual"
-	}
-	if mode != "" {
-		mtu := 0
-		if mode == "manual" && raw != "" {
-			var err error
-			mtu, err = strconv.Atoi(raw)
-			if err != nil {
-				return nil, connectionFormError("Invalid MTU.")
-			}
-		}
-		return &protocol.STLMTUPolicy{Mode: mode, Bytes: mtu}, nil
-	}
-	return nil, nil
-}
-
-func connectionPlainOptions(v url.Values, side, backend string) (*protocol.STLPlainConfig, error) {
-	var n protocol.STLPlainConfig
-	var err error
-	n.MTU, err = connectionMTU(v, side)
-	if err != nil {
-		return nil, err
-	}
-	mode := v.Get("tx_queue_mode_" + side)
-	if mode == "" && v.Get("tx_queue_packets_"+side) != "" {
-		mode = "managed"
-	}
-	if mode != "" {
-		q := protocol.STLTXQueuePolicy{Managed: mode == "managed"}
-		if mode != "managed" && mode != "unmanaged" {
-			return nil, connectionFormError("Invalid TX queue policy.")
-		}
-		if raw := v.Get("tx_queue_packets_" + side); raw != "" {
-			x, err := strconv.ParseUint(raw, 10, 32)
-			if err != nil {
-				return nil, connectionFormError("Invalid TX queue count.")
-			}
-			q.Packets = uint32(x)
-		}
-		n.TXQueue = &q
-	}
-	if backend == "gre" {
-		g := protocol.STLGREOptions{}
-		selected := false
-		for _, o := range []struct {
-			key string
-			dst *uint8
-		}{{"ttl", &g.TTL}, {"tos", &g.TOS}} {
-			if raw := v.Get("gre_" + o.key + "_" + side); raw != "" {
-				x, err := strconv.ParseUint(raw, 10, 8)
-				if err != nil {
-					return nil, connectionFormError("Invalid GRE " + o.key)
-				}
-				*o.dst = uint8(x)
-				selected = true
-			}
-		}
-		for _, o := range []struct {
-			key string
-			dst *bool
-		}{{"disable_pmtud", &g.DisablePMTUD}, {"checksum", &g.Checksum}, {"sequence", &g.Sequence}} {
-			if raw := v.Get("gre_" + o.key + "_" + side); raw != "" {
-				if raw != "yes" && raw != "no" {
-					return nil, connectionFormError("Invalid GRE " + o.key)
-				}
-				*o.dst = raw == "yes"
-				selected = true
-			}
-		}
-		if selected {
-			n.GRE = &g
-		}
-	}
-	if n.MTU == nil && n.TXQueue == nil && n.GRE == nil {
-		return nil, nil
-	}
-	return &n, nil
 }
 
 // Use the same native role parser as the standalone FRP workflow; only
