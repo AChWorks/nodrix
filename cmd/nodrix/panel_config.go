@@ -86,6 +86,32 @@ func (p panelConfig) origin() (*url.URL, error) {
 	return u, nil
 }
 
+// The URL origin has one authority, with two equivalent serializations
+// when the selected scheme's default port is present or omitted. Do not
+// normalize arbitrary request URLs or infer any forwarded authority.
+func panelOriginAuthorities(u *url.URL) []string {
+	authorities := []string{u.Host}
+	var defaultPort string
+	switch u.Scheme {
+	case "https":
+		defaultPort = "443"
+	case "http":
+		defaultPort = "80"
+	default:
+		return authorities
+	}
+	if u.Port() == "" {
+		authorities = append(authorities, net.JoinHostPort(u.Hostname(), defaultPort))
+	} else if u.Port() == defaultPort {
+		host := u.Hostname()
+		if strings.Contains(host, ":") {
+			host = "[" + host + "]"
+		}
+		authorities = append(authorities, host)
+	}
+	return authorities
+}
+
 func panelLoopback(host string) bool {
 	return strings.EqualFold(host, "localhost") || (net.ParseIP(host) != nil && net.ParseIP(host).IsLoopback())
 }

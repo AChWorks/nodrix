@@ -29,7 +29,7 @@ import (
 func TestNativeMultipartRecovery(t *testing.T) {
 	root := os.Getenv("NODRIX_MULTIPART_FIXTURE")
 	if root == "" {
-		t.Skip("requires validation/stage-b/multipart-recovery.sh")
+		t.Skip("requires validation/stage-b/recovery-fixture.sh multipart")
 	}
 	if !filepath.IsAbs(root) || !strings.HasPrefix(filepath.Base(root), "nodrix-multipart-") {
 		t.Fatal("select the private multipart fixture")

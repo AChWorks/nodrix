@@ -1,5 +1,19 @@
 # Native operational management
 
+Use [Getting started](../README.md#getting-started) for the short user
+journey. This document is the detailed operations reference; select the
+section that matches the task.
+
+| Task | Section |
+| --- | --- |
+| Local setup / dashboard | [Controller](#fresh-controller-host-setup), [launcher](#release-bound-controller-launcher), [console](#local-interactive-console) |
+| Node setup / management | [Agent](#local-agent-host-installation), [Add node](#controller-panel-add-node), [manual enrollment](#manual-enrollment-of-a-new-or-existing-local-only-agent), [management paths](#alternate-authenticated-management-paths) |
+| Native resources | [Engine discovery](#engine-discovery), [deployment](#local-deployment-preparation-and-activation-r1-development-contract), [Connections](#connections-in-web-and-interactive-console-r1-development), [lifecycle](#independent-engine-instance-lifecycle-r1) |
+| Diagnose / operate | [Reachability](#directional-reachability-and-contextual-diagnosis), [logs and retention](#operational-logs-and-native-retention), [recovery](RECOVERY.md) |
+| Programmatic access | [HTTPS API/MCP](#delegated-https-api-and-mcp-r1-development-contract) |
+| Supported scope | [Actual coverage](#actual-coverage-boundary), [R1 acceptance](https://github.com/AChWorks/nodrix/issues/69) |
+
+
 The optional live Controller panel starts at Overview. Use Nodes to register
 already provisioned identities, inspect enrollment and last contact, and
 navigate to node-scoped Connectivity, Monitoring and Operations. Connectivity
@@ -207,7 +221,21 @@ with `-panel-cert` and `-panel-key`; a selected domain URL without a
 pair uses existing same-host HTTPS ingress. The command does not create
 or modify that ingress or prove its external reachability. The existing
 panel configuration and native certificate/ACME workflow remain available
-for explicit later changes. Saved SSH credentials are opt-in
+for explicit later changes. In the post-Preview development candidate,
+`setup controller -ip SERVER_IP -acme-domain DOMAIN -accept-acme-terms`
+also selects native automatic TLS at first installation; its default local
+listener is :443. Both native listeners respect the host's current
+unprivileged-port boundary; the setup child and service receive the
+low-port bind capability only when their selected listeners need it,
+without changing the host sysctl. Public DNS and TLS-ALPN-01 access to port 443
+must actually reach the selected listener. A selected local forwarded
+port is possible; arbitrary public ports use the existing certificate or
+HTTPS ingress path. The native first-install probe attempts HTTPS with the selected domain
+and normal system CA trust; it reports a specific unconfirmed readiness
+error if certificate issuance or the HTTPS endpoint is not ready. Local
+verified HTTPS is not proof of external reachability. The current published Preview pin does not expose
+these new native setup flags; the bootstrap enables them only after a
+verified supporting release is published. Saved SSH credentials are opt-in
 (`-save-ssh-credentials`); no SSH password/key is required to set up
 the Controller. Agent artifacts in the generated default profile are
 the selected same-platform executable; use a separately verified
@@ -247,6 +275,26 @@ independent Agent join and remaining field acceptance gates are in [R1 #69](http
 implementation PR.
 
 ### Release-bound Controller launcher
+
+For the ordinary interactive Preview first installation, see
+[README Getting started](../README.md#getting-started). The trusted
+repository bootstrap selects the explicitly pinned published Preview
+launcher by SHA-256, discovers the local IP from SSH/route/interface evidence,
+asks for an optional domain and public port, and only asks for an IP when
+no unambiguous local address is available. Local discovery is not proof of
+external NAT reachability. The pinned Preview's domain path requires an
+existing same-host HTTPS ingress and leaves it unchanged. It delegates setup to the verified launcher below. It does not select a
+different release implicitly. An operator can pass native flags for
+unattended setup or download and verify the launcher independently.
+The repository script itself must come from a trusted source; it is not
+a self-authenticating trust mechanism. Refresh its version/digest only
+after verifying the corresponding published Preview. Promote the automatic
+domain flag only after verifying that release's native setup options and
+its supported first-install path. Include the pin, capability and README
+reconciliation in the publication readback; the prior pin remains usable
+until then. There is no Stable bootstrap until a Stable release is actually
+available.
+
 
 The Linux release candidate includes platform-specific
 `install-controller-linux-ARCH.sh` and `install-agent-linux-ARCH.sh`

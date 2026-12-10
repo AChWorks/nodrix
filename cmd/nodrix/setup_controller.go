@@ -41,6 +41,8 @@ import (
 type controllerHostSelection struct {
 	Instance, Version, IP, ControllerURL, Listen, PanelListen, PanelURL string
 	Certificate, Key, Owner, PasswordFile, DSNFile, PGSocket, PGPort    string
+	ACMEDomain, ACMEEmail                                               string
+	AcceptACMETerms                                                     bool
 	SaveSSHCredentials, NoPackageInstall                                bool
 	Binary                                                              artifact.Identity
 }
@@ -84,6 +86,9 @@ func setupCommand(ctx context.Context, args []string, out, prompts io.Writer) er
 	f.StringVar(&p.PanelURL, "panel-url", "", "explicit dashboard HTTPS public URL")
 	f.StringVar(&p.Certificate, "panel-cert", "", "existing dashboard certificate readable by service account")
 	f.StringVar(&p.Key, "panel-key", "", "existing dashboard key readable by service account")
+	f.StringVar(&p.ACMEDomain, "acme-domain", "", "automatic dashboard TLS domain (public HTTPS port 443)")
+	f.StringVar(&p.ACMEEmail, "acme-email", "", "optional certificate authority contact")
+	f.BoolVar(&p.AcceptACMETerms, "accept-acme-terms", false, "accept the certificate authority terms for automatic TLS")
 	f.StringVar(&p.Owner, "owner", "owner", "initial dashboard owner name")
 	f.StringVar(&p.PasswordFile, "password-file", "", "private initial password file; otherwise generate one in root-only setup directory")
 	f.StringVar(&p.DSNFile, "dsn-file", "", "private existing dedicated PostgreSQL DSN; otherwise provision local PostgreSQL")
@@ -127,6 +132,9 @@ func setupCommand(ctx context.Context, args []string, out, prompts io.Writer) er
 	u, e := url.Parse(p.ControllerURL)
 	if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
 		return setupError("host_arguments", "select the canonical machine HTTPS endpoint")
+	}
+	if err := selectHostACME(&p); err != nil {
+		return err
 	}
 	if p.IP == "" && p.PanelURL == "" {
 		p.IP = net.ParseIP(u.Hostname()).String()
@@ -195,8 +203,38 @@ func setupCommand(ctx context.Context, args []string, out, prompts io.Writer) er
 	return err
 }
 
+// Select the existing native ACME mode before creating any installation
+// state. TLS-ALPN-01 uses public port 443; other public HTTPS ports use
+// the existing certificate or ingress path instead.
+func selectHostACME(p *controllerHostSelection) error {
+	if p.ACMEDomain == "" {
+		if p.AcceptACMETerms || p.ACMEEmail != "" {
+			return setupError("host_arguments", "select the automatic TLS domain")
+		}
+		return nil
+	}
+	domain := strings.TrimSpace(p.ACMEDomain)
+	if domain != p.ACMEDomain || !p.AcceptACMETerms || p.Certificate != "" || p.Key != "" ||
+		net.ParseIP(domain) != nil || strings.ContainsAny(domain, "/:@?#*[] ") {
+		return setupError("host_arguments", "select a DNS hostname, accept CA terms and omit manual certificate paths for automatic TLS")
+	}
+	p.ACMEDomain = strings.ToLower(domain)
+	if p.PanelURL == "" {
+		p.PanelURL = "https://" + p.ACMEDomain
+	}
+	u, err := url.Parse(p.PanelURL)
+	if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Hostname(), p.ACMEDomain) || (u.Port() != "" && u.Port() != "443") ||
+		u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return setupError("host_arguments", "automatic TLS requires the selected HTTPS domain on public port 443; use existing certificate or ingress for another public port")
+	}
+	if p.PanelListen == "" {
+		p.PanelListen = ":443"
+	}
+	return nil
+}
+
 func hostPanelInitialIP(p controllerHostSelection) string {
-	if p.Certificate != "" {
+	if p.Certificate != "" || p.ACMEDomain != "" {
 		return ""
 	}
 	if p.PanelURL == "" {
@@ -237,6 +275,29 @@ func setupIDs(account *user.User) (uint32, uint32, error) {
 	return uint32(uid), uint32(gid), nil
 }
 
+// Respect the host's actual unprivileged-port boundary without modifying
+// any sysctl. The ordinary Linux default is a conservative fallback.
+func hostUnprivilegedPortStart() uint64 {
+	raw, err := os.ReadFile("/proc/sys/net/ipv4/ip_unprivileged_port_start")
+	if err == nil {
+		if n, e := strconv.ParseUint(strings.TrimSpace(string(raw)), 10, 16); e == nil {
+			return n
+		}
+	}
+	return 1024
+}
+
+func hostNeedsBindCapability(firstUnprivileged uint64, listens ...string) bool {
+	for _, listen := range listens {
+		_, port, err := net.SplitHostPort(listen)
+		n, parseErr := strconv.ParseUint(port, 10, 16)
+		if err == nil && parseErr == nil && n > 0 && n < firstUnprivileged {
+			return true
+		}
+	}
+	return false
+}
+
 func hostSetupChild(ctx context.Context, exe, action string, account *user.User, input any, out any, prompts io.Writer) error {
 	uid, gid, err := setupIDs(account)
 	if err != nil {
@@ -251,6 +312,16 @@ func hostSetupChild(ctx context.Context, exe, action string, account *user.User,
 	cmd.Dir = "/"
 	if err = deployment.BindApplicationCommandAccount(cmd, uid, gid); err != nil {
 		return err
+	}
+	// The existing panel initializer binds the selected listener during
+	// its preflight. Give only that exact preparation child the same
+	// low-port capability as the selected native service, not root UID.
+	if selection, ok := input.(controllerSetupInput); action == "-controller-setup-input" && ok &&
+		hostNeedsBindCapability(hostUnprivilegedPortStart(), selection.Plan.Panel.Listen) {
+		if cmd.SysProcAttr == nil {
+			return setupError("host_account", "select an unprivileged setup child")
+		}
+		cmd.SysProcAttr.AmbientCaps = []uintptr{unix.CAP_NET_BIND_SERVICE}
 	}
 	cmd.Env = []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C", "HOME=" + account.HomeDir, "USER=" + account.Username, "LOGNAME=" + account.Username}
 	cmd.Stdin = bytes.NewReader(raw)
@@ -490,7 +561,7 @@ func setupControllerHost(ctx context.Context, p controllerHostSelection, source 
 	}
 	// Retrying a configured installation need not retain an initial password.
 	defer clear(password)
-	plan := localControllerSetupPlan{Directory: state, Epoch: intent.Epoch, ControllerURL: p.ControllerURL, Listen: p.Listen, Socket: filepath.Join("/run", p.Instance, "api.sock"), Version: p.Version, AgentBinary: executable, AgentIdentity: p.Binary, Panel: controllerSetupPanel{Owner: p.Owner, InitialIP: hostPanelInitialIP(p), Listen: p.PanelListen, PublicURL: p.PanelURL, Certificate: p.Certificate, Key: p.Key, SaveSSHCredentials: p.SaveSSHCredentials}}
+	plan := localControllerSetupPlan{Directory: state, Epoch: intent.Epoch, ControllerURL: p.ControllerURL, Listen: p.Listen, Socket: filepath.Join("/run", p.Instance, "api.sock"), Version: p.Version, AgentBinary: executable, AgentIdentity: p.Binary, Panel: controllerSetupPanel{Owner: p.Owner, InitialIP: hostPanelInitialIP(p), Listen: p.PanelListen, PublicURL: p.PanelURL, Certificate: p.Certificate, Key: p.Key, ACMEDomain: p.ACMEDomain, ACMEEmail: p.ACMEEmail, AcceptACMETerms: p.AcceptACMETerms, SaveSSHCredentials: p.SaveSSHCredentials}}
 	var prepared controllerSetupResult
 	err = hostSetupChild(ctx, executable, "-controller-setup-input", account, controllerSetupInput{Plan: plan, DSN: dsn, Password: password}, &prepared, prompts)
 	out.Setup = &prepared
@@ -500,7 +571,10 @@ func setupControllerHost(ctx context.Context, p controllerHostSelection, source 
 	if prepared.State != "prepared" || prepared.Configuration != filepath.Join(state, "configuration", "controller.json") || prepared.PanelConfiguration != filepath.Join(state, "panel.json") || !exactArtifact(prepared.ConfigurationIdentity) {
 		return out, setupError("host_preparation", "service account did not establish selected setup")
 	}
-	raw, err := native.ControllerBootstrapTemplate(p.Instance, storePath, uid, gid)
+	// Either selected native listener may require the bind capability,
+	// whether it serves IP TLS, an existing certificate or ACME. Keep
+	// ordinary unprivileged-port unit bytes unchanged.
+	raw, err := native.ControllerBootstrapTemplate(p.Instance, storePath, uid, gid, hostNeedsBindCapability(hostUnprivilegedPortStart(), p.Listen, p.PanelListen))
 	if err != nil {
 		return out, err
 	}
@@ -546,6 +620,7 @@ func setupControllerHost(ctx context.Context, p controllerHostSelection, source 
 	}
 	if err = hostSetupChild(ctx, executable, "-controller-setup-panel-probe", account, prepared.PanelConfiguration, &panelState, prompts); err != nil {
 		out.State = "panel_unconfirmed"
+		out.PanelState = "unconfirmed"
 		return out, err
 	}
 	out.PanelState = panelState.State
@@ -615,20 +690,27 @@ func runControllerSetupPanelProbe(ctx context.Context, in io.Reader, out io.Writ
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	dialer := net.Dialer{Timeout: 5 * time.Second}
-	if p.Cert == "" {
+	if p.Cert == "" && p.ACMEDomain == "" {
 		conn, e := dialer.DialContext(ctx, "tcp", target)
 		if e != nil {
 			return diagnostic.Wrap("deployment.controller_setup.panel_listener", e)
 		}
 		conn.Close()
 	} else {
-		cert, e := os.ReadFile(p.Cert)
-		if e != nil {
-			return diagnostic.Wrap("deployment.controller_setup.panel_certificate", e)
-		}
-		roots := x509.NewCertPool()
-		if !roots.AppendCertsFromPEM(cert) {
-			return setupError("panel_probe", "selected dashboard public certificate is invalid")
+		// Explicit certificates use the selected trust material. Automatic
+		// TLS uses normal system CA trust and the selected DNS identity.
+		// A first handshake can initiate the operator-authorized issuance;
+		// never report HTTPS ready from a TCP connection alone.
+		var roots *x509.CertPool
+		if p.Cert != "" {
+			cert, e := os.ReadFile(p.Cert)
+			if e != nil {
+				return diagnostic.Wrap("deployment.controller_setup.panel_certificate", e)
+			}
+			roots = x509.NewCertPool()
+			if !roots.AppendCertsFromPEM(cert) {
+				return setupError("panel_probe", "selected dashboard public certificate is invalid")
+			}
 		}
 		origin, e := p.origin()
 		if e != nil {
@@ -643,13 +725,27 @@ func runControllerSetupPanelProbe(ctx context.Context, in io.Reader, out io.Writ
 			return dialer.DialContext(ctx, network, target)
 		}}
 		defer tr.CloseIdleConnections()
-		client := http.Client{Transport: tr, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		req, e := http.NewRequestWithContext(ctx, http.MethodGet, origin.Scheme+"://"+origin.Host+"/login", nil)
+		timeout := 5 * time.Second
+		if p.ACMEDomain != "" {
+			timeout = 30 * time.Second
+		}
+		client := http.Client{Transport: tr, Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		// Browsers omit an explicit default port in the Host header.
+		// Check that ordinary serialization, not merely our configured
+		// spelling, when verifying the initial HTTPS endpoint.
+		authority := origin.Host
+		if aliases := panelOriginAuthorities(origin); len(aliases) == 2 && origin.Port() != "" {
+			authority = aliases[1]
+		}
+		req, e := http.NewRequestWithContext(ctx, http.MethodGet, origin.Scheme+"://"+authority+"/login", nil)
 		if e != nil {
 			return e
 		}
 		resp, e := client.Do(req)
 		if e != nil {
+			if p.ACMEDomain != "" {
+				return diagnostic.WithDetail("deployment.controller_setup.panel_https", "unavailable", "Automatic dashboard TLS is not yet verified; check the selected domain, public port 443 and certificate authority readiness, then retry the same installation or inspect the service.", e)
+			}
 			return diagnostic.Wrap("deployment.controller_setup.panel_https", e)
 		}
 		resp.Body.Close()

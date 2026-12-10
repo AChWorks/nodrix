@@ -144,7 +144,7 @@ func AgentBootstrapTemplate(config string) ([]byte, error) {
 // ControllerBootstrapTemplate binds the shipped Controller unit to the
 // selected standard local instance, account and panel configuration.
 // The same native lifecycle admits and activates the resulting bytes.
-func ControllerBootstrapTemplate(instance, store string, uid, gid uint32) ([]byte, error) {
+func ControllerBootstrapTemplate(instance, store string, uid, gid uint32, bindLowPort bool) ([]byte, error) {
 	if instance == "" || filepath.Base(instance) != instance || strings.ContainsAny(instance, " \t\r\n/%\\$") || !filepath.IsAbs(store) || uid == 0 || gid == 0 {
 		return nil, errors.New("select ordinary Controller instance, store and unprivileged account")
 	}
@@ -164,6 +164,11 @@ func ControllerBootstrapTemplate(instance, store string, uid, gid uint32) ([]byt
 		{"RuntimeDirectory=nodrix-controller\n", "RuntimeDirectory=" + instance + "\n"},
 		{"StateDirectory=nodrix-controller\n", "StateDirectory=" + instance + "\n"},
 		{"ExecStart=/usr/local/libexec/nodrix/controller/nodrix controller -config /etc/nodrix/controller.json\n", "ExecStart=" + strings.Join(args, " ") + "\n"},
+	}
+	if bindLowPort {
+		// Grant only the native capability required for the selected
+		// privileged native listener bind, not root service execution.
+		changes = append(changes, [2]string{"NoNewPrivileges=true\n", "NoNewPrivileges=true\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\nAmbientCapabilities=CAP_NET_BIND_SERVICE\n"})
 	}
 	for _, change := range changes {
 		if strings.Count(text, change[0]) != 1 {

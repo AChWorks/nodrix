@@ -140,7 +140,7 @@ func TestDefaultAgentBootstrapTemplateSystemdSyntax(t *testing.T) {
 }
 
 func TestControllerBootstrapTemplateUsesNativeDefinition(t *testing.T) {
-	raw, err := ControllerBootstrapTemplate("nodrix-test", "/usr/local/libexec/nodrix-test", 123, 456)
+	raw, err := ControllerBootstrapTemplate("nodrix-test", "/usr/local/libexec/nodrix-test", 123, 456, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,8 +149,46 @@ func TestControllerBootstrapTemplateUsesNativeDefinition(t *testing.T) {
 			t.Fatalf("missing %q", want)
 		}
 	}
-	if _, err := ControllerBootstrapTemplate("../other", "/opt/nodrix", 123, 456); err == nil {
+	if strings.Contains(string(raw), "AmbientCapabilities=") {
+		t.Fatal("ordinary high-port install acquired an unnecessary capability")
+	}
+	low, err := ControllerBootstrapTemplate("nodrix-test", "/usr/local/libexec/nodrix-test", 123, 456, true)
+	if err != nil || !strings.Contains(string(low), "AmbientCapabilities=CAP_NET_BIND_SERVICE\n") ||
+		!strings.Contains(string(low), "CapabilityBoundingSet=CAP_NET_BIND_SERVICE\n") ||
+		!strings.Contains(string(low), "User=123\n") {
+		t.Fatalf("selected low-port template: %v %s", err, low)
+	}
+	if _, err := ControllerBootstrapTemplate("../other", "/opt/nodrix", 123, 456, false); err == nil {
 		t.Fatal("invalid native instance accepted")
+	}
+}
+
+func TestControllerBootstrapTemplateSystemdSyntax(t *testing.T) {
+	analyzer, err := exec.LookPath("systemd-analyze")
+	if err != nil {
+		t.Skip("native systemd analyzer unavailable")
+	}
+	binary, err := exec.LookPath("true")
+	if err != nil {
+		t.Skip("native executable fixture unavailable")
+	}
+	binary, err = filepath.EvalSymlinks(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bind := range []bool{false, true} {
+		raw, err := ControllerBootstrapTemplate("nodrix-test", "/usr/local/libexec/nodrix-test", 123, 456, bind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw = bytes.ReplaceAll(raw, []byte("/usr/local/libexec/nodrix-test/controller/nodrix"), []byte(binary))
+		path := filepath.Join(t.TempDir(), "nodrix-test.service")
+		if err = os.WriteFile(path, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if output, err := exec.Command(analyzer, "verify", path).CombinedOutput(); err != nil || bytes.Contains(bytes.ToLower(output), []byte("failed to parse")) || bytes.Contains(bytes.ToLower(output), []byte("invalid")) {
+			t.Fatalf("native template parse (bind=%v): %v %s", bind, err, output)
+		}
 	}
 }
 

@@ -1,28 +1,104 @@
 # NODRIX
 
-**Unified Network Orchestration** — an AChWorks project.
+**Manage your Linux servers, network tunnels and service connections from one place.**
 
-NODRIX is intended to unify Linux node, tunnel, private link, service, path selection, monitoring, recovery and DNS/CDN management for human and AI operators. Independent engines carry traffic; a coherent management layer coordinates them.
+NODRIX is an open-source, self-hosted network management platform. Instead of maintaining separate configurations and tools on every server, use a central dashboard to organize nodes, manage supported network engines, inspect connections and diagnose problems.
 
-The architecture baseline is accepted and implementation is under scoped qualification. The [five-release roadmap](docs/ROADMAP.md) defines cumulative stable operator outcomes; the current target is R1 Network Manager, not the entire future portfolio. Existing Controller/Agent, native engine, monitoring and recovery slices remain experimental until their applicable installed/release gates pass. No supported production runtime or Stable release is claimed. The [public Preview releases](https://github.com/AChWorks/nodrix/releases) are experimental and intended for isolated evaluation.
+[Download Preview](https://github.com/AChWorks/nodrix/releases) · [Getting started](#getting-started) · [Documentation](#documentation)
 
-## Project map
+> **Preview:** NODRIX is under active development. The current release is intended for evaluation on isolated test servers, not production use. Some onboarding workflows are still incomplete.
 
-- [Project specification](docs/PROJECT-SPEC.md) — canonical product intent, requirements and acceptance.
-- [Stable release roadmap](docs/ROADMAP.md) — five cumulative releases, scope, dependencies and stable acceptance.
-- [Architecture](docs/ARCHITECTURE.md) — accepted component boundaries, extensibility and validation contracts.
-- [Stage A validation](validation/stage-a/README.md) — reproducible decision experiments, not product runtime.
-- [Operational management](docs/OPERATIONS.md) — native Web/CLI/API workflow and actual capability boundaries.
-- [Local recovery and migration](docs/RECOVERY.md) — experimental operator workflow and recovery boundaries.
-- [Stage B validation](validation/stage-b/README.md) — reproducible runtime checks, evidence and unresolved acceptance.
-- [Program #1](https://github.com/AChWorks/nodrix/issues/1) and [milestones](https://github.com/AChWorks/nodrix/milestones) — program scope; [R1 #69](https://github.com/AChWorks/nodrix/issues/69) — live delivery checklist and candidate; [Recovery #28](https://github.com/AChWorks/nodrix/issues/28) — recovery-specific acceptance. PRs and checks own exact implementation and validation evidence.
-- [AChWorks descriptor](achworks.yaml) — discovery metadata.
-- [Koinon](https://github.com/AChWorks/koinon) — relevant ecosystem engineering contracts and project intake.
+## What you can do
 
-Start with the roadmap, specification, architecture and active release work from Program #1. Follow the recorded authorization and validation gates; architecture acceptance does not itself authorize production effects or implementation outside the approved scope. Keep code/behavior changes subject to independent review, respect repository mutation scope and obtain Owner approval for user-visible UX and consequential decisions. Related repositories are read-only unless expressly authorized.
+- **Manage nodes:** organize Linux servers, inspect available resources and check their management status.
+- **Manage network connections:** configure supported private links, tunnels and service forwarding through a shared interface.
+- **Use existing engines:** work with compatible [Simple Tun Link](https://github.com/ach1992/simple-tun-link), [Backhaul](https://github.com/Musixal/Backhaul) and [FRP](https://github.com/fatedier/frp) installations instead of replacing their native implementations.
+- **Operate and troubleshoot:** inspect supported resources, review operation results, monitor recorded health information and use native lifecycle and recovery workflows.
+- **Choose your interface:** use the web dashboard, interactive terminal console or supported API/MCP operations.
 
-The local console is available as `nodrix tui` or `nodrix install` ([scope and usage](docs/OPERATIONS.md#local-interactive-console)). For an isolated evaluation of the fresh Controller, use the [local host setup command](docs/OPERATIONS.md#fresh-controller-host-setup), or follow the [installation walkthrough](docs/OPERATIONS.md#private-evaluation-installation-walkthrough) and [local installation/activation contracts](docs/OPERATIONS.md#local-deployment-preparation-and-activation-r1-development-contract), then the [Add node workflow](docs/OPERATIONS.md#controller-panel-add-node) or [manual enrollment](docs/OPERATIONS.md#manual-enrollment-of-a-new-or-existing-local-only-agent). The [release-bound local setup launchers](docs/OPERATIONS.md#release-bound-controller-launcher) use the selected exact verified executable from an adjacent file, an explicitly selected local file or an accepted HTTPS source. Native host setup owns PostgreSQL, service account, identity, panel preparation and activation. The [local Agent host installation](docs/OPERATIONS.md#local-agent-host-installation) composes the same native installation and activation for an already prepared Agent configuration. The independent short Agent install/join workflow and ordinary managed-engine onboarding remain R1 implementation work. Preview evaluation uses the documented prepared-configuration path and does not establish Stable readiness. See [active R1 acceptance](https://github.com/AChWorks/nodrix/issues/69) for installation/onboarding completion and verified operator scope. Use the [native operational log guidance](docs/OPERATIONS.md#operational-logs-and-native-retention) for diagnosis. Review the [actual coverage boundary](docs/OPERATIONS.md#actual-coverage-boundary) and active R1 acceptance before evaluation. Use a selected Preview release and its matching source, checksums and notices; do not treat it as a production distribution.
+These capabilities exist at different stages of qualification. See [Preview limitations](#preview-limitations) and the [implemented coverage](docs/OPERATIONS.md#actual-coverage-boundary) before evaluating a specific workflow.
+
+## How it works
+
+NODRIX separates the management application from the engines that carry network traffic.
+
+- **Controller:** the central management application, including the web dashboard and its PostgreSQL database.
+- **Agent:** a small node-local management service that runs on each managed server, with its own local state.
+- **Network engines:** independently running services that provide the actual connectivity. NODRIX manages compatible engines; it is not itself a replacement tunnel protocol or a mandatory central traffic relay.
+
+The Controller and Agent are distributed in the same NODRIX executable with different setup roles.
+
+## Getting started
+
+### 1. Choose a test server
+
+The current Preview is distributed for Linux AMD64 with systemd and a compatible libc runtime (GLIBC_2.34 or newer required by the published binary). Debian 13 was used for representative installed testing. Start with a fresh or isolated server that you administer.
+
+### 2. Install the Controller
+
+On the selected test server, run the [Preview bootstrap](scripts/install-preview.sh)
+from the trusted NODRIX repository:
+
+```sh
+bash -c 's=$(curl -fsSL https://raw.githubusercontent.com/AChWorks/nodrix/main/scripts/install-preview.sh) && test -n "$s" && exec bash -c "$s" -- "$@"' --
+```
+
+The installer detects the local server IP automatically. Leave the domain
+empty for direct IP HTTPS on port 7788. If using an existing same-host
+HTTPS ingress, enter its domain and optional public port (default 443).
+The published Preview does not automatically provision domain HTTPS at first
+installation. If address discovery is ambiguous, select the server IP;
+for NAT or a different public endpoint, pass explicit native options.
+The installer requests administrator
+access if needed, verifies the pinned published Preview launcher and
+executable, prepares native prerequisites, PostgreSQL and the Controller
+service, and reports the dashboard and initial owner access details.
+No Go compiler or manual database creation is required for the ordinary
+supported installation.
+
+The command downloads the complete bootstrap before executing it and returns
+a failure status if acquisition or installation fails.
+
+For automation, append `-ip SERVER_IP` and any other native options after
+the final `--`.
+For existing installations, custom HTTPS/ingress, offline installation,
+or independently verified downloads, use the
+[Controller setup and release launcher guide](docs/OPERATIONS.md#fresh-controller-host-setup).
+
+### 3. Open the dashboard
+
+The installer reports the dashboard address (normally `https://SERVER_IP:7788`), the public certificate and the protected initial owner password file. Use those values to establish certificate trust and sign in. Initial IP-based HTTPS uses a self-signed certificate unless you select another trusted configuration.
+
+Once signed in, explore the node inventory, connection views, settings and monitoring. See the [HTTPS and setup instructions](docs/OPERATIONS.md#fresh-controller-host-setup) for domain and certificate options.
+
+### 4. Add a test node
+
+The Controller manages enrolled Agents. In this Preview, Agent installation requires an already prepared local configuration. Follow the [node onboarding guide](docs/OPERATIONS.md#controller-panel-add-node), [manual enrollment guide](docs/OPERATIONS.md#manual-enrollment-of-a-new-or-existing-local-only-agent) and [Agent installation guide](docs/OPERATIONS.md#local-agent-host-installation) for the documented paths.
+
+The Agent launcher is a local installation tool, not an automatic enrollment tool. Native engine executables are not included in the release bundle.
+
+## Preview limitations
+
+The current Preview does not yet provide a fully automatic short install-and-join flow for Agents, all planned Add node entry paths, or ordinary automatic fresh-node engine acquisition and activation. Full enrolled-node, connection, lifecycle and operator acceptance remains in progress. Additional planned engines and DNS/CDN functionality are not part of the initial Preview claim.
+
+Check the [release notes](https://github.com/AChWorks/nodrix/releases) for the selected version and [R1 acceptance](https://github.com/AChWorks/nodrix/issues/69) for verified outcomes and remaining work. A successful local installation is not proof of managed-node connectivity or application traffic.
+
+## Documentation
+
+| I want to... | Guide |
+| --- | --- |
+| Install and configure the Controller | [Controller setup](docs/OPERATIONS.md#fresh-controller-host-setup) |
+| Install or enroll an Agent | [Agent installation](docs/OPERATIONS.md#local-agent-host-installation) |
+| Use the interactive terminal console | [Local console](docs/OPERATIONS.md#local-interactive-console) |
+| Learn supported operations and limitations | [Operations](docs/OPERATIONS.md) |
+| Back up or recover an installation | [Recovery](docs/RECOVERY.md) |
+| Understand planned features | [Roadmap](docs/ROADMAP.md) |
+| Report a bug or request a feature | [GitHub Issues](https://github.com/AChWorks/nodrix/issues) |
+
+## Development
+
+For contributors and technical reviewers, the [project specification](docs/PROJECT-SPEC.md), [architecture](docs/ARCHITECTURE.md), [program](https://github.com/AChWorks/nodrix/issues/1), [recovery acceptance](https://github.com/AChWorks/nodrix/issues/28), [Stage A](validation/stage-a/README.md) and [Stage B](validation/stage-b/README.md) validation guides describe the development requirements, evidence and delivery process. Start with [development instructions](AGENTS.md) and [change-impact validation](validation/README.md). Follow the applicable repository and review/authorization requirements. See also the [project descriptor](achworks.yaml) and [Koinon engineering contracts](https://github.com/AChWorks/koinon).
 
 ## License
 
-NODRIX-owned software is licensed under the [GNU Affero General Public License, version 3 only](LICENSE) (SPDX: `AGPL-3.0-only`). Third-party components retain their respective licenses. Distribution notices, corresponding-source obligations and independently acquired engine distribution rights remain part of the release gate in the [roadmap](docs/ROADMAP.md#7-common-stable-release-gate-every-release).
+NODRIX is an [AChWorks](https://github.com/AChWorks) project licensed under the [GNU Affero General Public License v3.0 only](LICENSE) (AGPL-3.0-only). Third-party components retain their respective licenses; matching source and notices are included with the published release assets.
