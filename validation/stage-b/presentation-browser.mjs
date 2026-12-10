@@ -72,6 +72,50 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
             const weights = await field.evaluate(el => [Number(getComputedStyle(el).fontWeight),Number(getComputedStyle(el.querySelector("input")).fontWeight)]);
             if (weights[1] >= weights[0]) failures.push({lang,issue:"label/value hierarchy",weights});
         }
+        // Check the native select's visual wrapper, end inset and keyboard
+        // semantics without replacing or intercepting the native control.
+        const select = page.locator("select[name=connectivity]");
+        const selectStyle = await select.evaluate(el => {
+            const w = el.parentElement, c = getComputedStyle(w, "::after"), s = getComputedStyle(el);
+            return {wrapper:w.classList.contains("select-control"), inset:parseFloat(c.insetInlineEnd),
+                pointer:c.pointerEvents, padding:parseFloat(s.paddingInlineEnd), appearance:s.appearance};
+        });
+        if (!selectStyle.wrapper || selectStyle.inset < 12 || selectStyle.padding < 32 ||
+            selectStyle.pointer !== "none" || selectStyle.appearance !== "none")
+            failures.push({lang,issue:"native select affordance geometry",selectStyle});
+        await select.focus();
+        if (!await select.evaluate(el => document.activeElement === el && getComputedStyle(el).outlineStyle !== "none"))
+            failures.push({lang,issue:"native select keyboard focus"});
+        await page.goto(url("settings_access",lang));
+        for (const width of [390,1024]) {
+            await page.setViewportSize({width,height:720});
+            for (const theme of ["light","dark"]) {
+                await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
+                const grant = page.locator("[data-repeat-row]").first();
+                const geometry = await grant.evaluate(row => {
+                    const fields=[...row.querySelectorAll("input:not([type=hidden])")].filter(x=>x.getClientRects().length);
+                    const remove=row.querySelector("[data-repeat-remove]"), list=row.closest("[data-repeat-list]");
+                    const add=list.parentElement.querySelector("[data-repeat-add]");
+                    const rr=remove.getBoundingClientRect(), rb=row.getBoundingClientRect(), ab=add.getBoundingClientRect();
+                    return {gap:rr.top-Math.max(...fields.map(x=>x.getBoundingClientRect().bottom)),
+                        addGap:ab.top-list.getBoundingClientRect().bottom, border:getComputedStyle(row).borderTopWidth,
+                        removeHeight:rr.height, icon:!!remove.querySelector("svg"), rowWidth:rb.width};
+                });
+                if (geometry.gap < 12 || geometry.addGap < 8 || parseFloat(geometry.border) < 1 ||
+                    geometry.removeHeight < 36 || !geometry.icon)
+                    failures.push({lang,width,theme,issue:"editable grant row spacing",geometry});
+            }
+        }
+        const rowCount=await page.locator("[data-repeat-row]").count();
+        await page.locator("[data-repeat-add]").click();
+        if (await page.locator("[data-repeat-row]").count() !== rowCount+1 ||
+            !await page.locator("[data-repeat-row]").last().locator("input").first().evaluate(el=>document.activeElement===el))
+            failures.push({lang,issue:"adding grant row loses focus or row"});
+        await page.locator("[data-repeat-remove]").last().click();
+        if (await page.locator("[data-repeat-row]").count() !== rowCount)
+            failures.push({lang,issue:"removing grant row does not restore count"});
+        await page.setViewportSize({width:390,height:844});
+        await page.goto(url("connection_new",lang));
         // Actual form controls, not snapshots: preserve draft data across
         // changes and never expose stale connection configuration.
         const selectionForm = page.locator("[data-connection-selection]");

@@ -37,7 +37,7 @@
 <label class="check"><input type="checkbox" name="enabled" value="yes" {{if .Selected}}{{if .Selected.Enabled}}checked{{end}}{{else}}checked{{end}}>{{t $.Lang "human_account_enabled"}}</label>
 <label class="check"><input type="checkbox" name="api_enabled" value="yes" {{with .Selected}}{{if .APIEnabled}}checked{{end}}{{end}}>API</label>
 <label class="check"><input type="checkbox" name="mcp_enabled" value="yes" {{with .Selected}}{{if .MCPEnabled}}checked{{end}}{{end}}>MCP</label>
-<p class="sub">{{t $.Lang "access_grant_help"}}</p><fieldset><legend>{{t $.Lang "access_grants"}}</legend><div data-repeat-list>{{with .Selected}}{{range .Grants}}{{template "access_grant_row" (dict "lang" $.Lang "grant" .)}}{{end}}{{end}}</div><template data-repeat-template>{{template "access_grant_row" (dict "lang" $.Lang)}}</template><button type="button" data-repeat-add>{{t $.Lang "access_add_grant"}}</button></fieldset>
+<p class="sub">{{t $.Lang "access_grant_help"}}</p><fieldset><legend>{{t $.Lang "access_grants"}}</legend><div data-repeat-list>{{with .Selected}}{{range .Grants}}{{template "access_grant_row" (dict "lang" $.Lang "grant" .)}}{{end}}{{end}}</div><template data-repeat-template>{{template "access_grant_row" (dict "lang" $.Lang)}}</template><button type="button" data-repeat-add>{{template "panel_icon" "add"}}{{t $.Lang "access_add_grant"}}</button></fieldset>
 <datalist id="access-operations"><option value="*"></option>{{range .Operations}}<option value="{{.}}"></option>{{end}}</datalist><datalist id="access-resources"><option value="*"></option>{{range .Catalogs}}<option value="backup_catalog:{{.ID}}">{{.Path}}</option>{{end}}</datalist><button class="primary">{{t $.Lang "access_prepare"}}</button>
 </form></section>
 {{else}}
@@ -84,8 +84,8 @@
 <form method="post" action="{{.page.HumanView.Base}}/preview" class="fields">
 <input type="hidden" name="csrf" value="{{.page.CSRF}}"><input type="hidden" name="kind" value="connection"><input type="hidden" name="account" value="{{.account}}"><input type="hidden" name="expected_revision" value="{{with .connection}}{{.Revision}}{{end}}">
 <label>{{t .page.Lang "id"}}<input name="id" dir="ltr" required value="{{with .connection}}{{.ID}}{{end}}" {{if .connection}}readonly{{end}}></label>
-<label>{{t .page.Lang "human_channel"}}{{if .connection}}<input readonly name="channel" value="{{.connection.Channel}}" dir="ltr">{{else}}<select name="channel"><option value="api">API</option><option value="mcp">MCP</option></select>{{end}}</label>
-{{if .connection}}<label>{{t .page.Lang "action"}}<select name="action"><option value="edit">{{t .page.Lang "human_expiry_edit"}}</option><option value="issue">{{t .page.Lang "human_rotate"}}</option><option value="revoke">{{t .page.Lang "access_revoke"}}</option></select></label>{{else}}<input type="hidden" name="action" value="issue">{{end}}
+<label>{{t .page.Lang "human_channel"}}{{if .connection}}<input readonly name="channel" value="{{.connection.Channel}}" dir="ltr">{{else}}<span class="select-control"><select name="channel"><option value="api">API</option><option value="mcp">MCP</option></select></span>{{end}}</label>
+{{if .connection}}<label>{{t .page.Lang "action"}}<span class="select-control"><select name="action"><option value="edit">{{t .page.Lang "human_expiry_edit"}}</option><option value="issue">{{t .page.Lang "human_rotate"}}</option><option value="revoke">{{t .page.Lang "access_revoke"}}</option></select></span></label>{{else}}<input type="hidden" name="action" value="issue">{{end}}
 <label>{{t .page.Lang "access_expiry"}}<input name="expires_at" dir="ltr" value="{{with .connection}}{{accessExpiry .ExpiresAt}}{{end}}"></label>
 <button class="primary">{{t .page.Lang "access_prepare"}}</button>
 </form>{{end}}
