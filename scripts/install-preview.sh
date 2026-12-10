@@ -71,10 +71,14 @@ main() {
     if [[ ${1:-} == --help ]]; then
         printf '%s\n' "NODRIX Controller Preview ($version)" \
             'Run without arguments for interactive first installation (automatic local IP discovery).' \
-            'An optional domain uses an existing HTTPS ingress in this published Preview.' \
             'For unattended or NAT/custom endpoints, supply -ip SERVER_IP and native options.' \
             'Use -- -help for native setup options (no installation).' \
             'For Agent installation and existing deployments, see the Operations guide.'
+        if [[ $native_domain_setup == true ]]; then
+            printf '%s\n' 'Domain HTTPS supports automatic TLS on public port 443 or an existing HTTPS ingress.'
+        else
+            printf '%s\n' 'An optional domain uses an existing HTTPS ingress in this published Preview.'
+        fi
         return
     fi
     if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
@@ -109,33 +113,29 @@ main() {
             port=$((10#$port))
             origin="https://$domain"
             if [[ $port != 443 ]]; then origin="$origin:$port"; fi
-            if [[ $native_domain_setup == true && $port == 443 ]]; then
-                read_choice 'Use existing same-host HTTPS ingress? [y/N]: ' answer || return 1
-                if [[ $answer != [yY] && $answer != [yY][eE][sS] ]]; then
-                    printf '%s\n' 'Automatic TLS requires the domain to reach this server on public TCP 443.' >&2
-                    printf '%s\n' 'Certificate authority terms: https://letsencrypt.org/repository/' >&2
-                    read_choice 'Accept CA terms for automatic TLS? [y/N]: ' answer || return 1
-                    if [[ $answer == [yY] || $answer == [yY][eE][sS] ]]; then
-                        set -- "$@" -acme-domain "$domain" -accept-acme-terms
-                    else
-                        printf '%s\n' 'Automatic TLS not selected. Run without a domain or use an existing HTTPS ingress/certificate.' >&2
-                        return 1
-                    fi
-                else
-                    set -- "$@" -panel-url "$origin" -panel-listen 127.0.0.1:7788
-                fi
-            else
-                # Preserve existing arbitrary public ingress ports; the
-                # native TLS-ALPN-01 challenge uses public port 443.
-                printf '%s\n' 'This selection requires an existing same-host HTTPS ingress.' >&2
-                printf 'Selected public origin: %s; backend: http://127.0.0.1:7788\n' "$origin" >&2
-                read_choice 'Use this existing ingress? [y/N]: ' answer || return 1
+            if [[ $native_domain_setup != true || $port != 443 ]]; then
+                # The current pin and nonstandard public ports use the
+                # established ingress/certificate contracts.
+                printf '%s\n' 'This selection requires an existing HTTPS ingress or certificate.' >&2
+            fi
+            printf 'Selected public origin: %s\n' "$origin" >&2
+            read_choice 'Use existing same-host HTTPS ingress? [y/N]: ' answer || return 1
+            if [[ $answer == [yY] || $answer == [yY][eE][sS] ]]; then
+                printf '%s\n' 'Existing ingress backend: http://127.0.0.1:7788' >&2
+                set -- "$@" -panel-url "$origin" -panel-listen 127.0.0.1:7788
+            elif [[ $native_domain_setup == true && $port == 443 ]]; then
+                printf '%s\n' 'Automatic TLS requires the domain to reach this server on public TCP 443.' >&2
+                printf '%s\n' 'Certificate authority terms: https://letsencrypt.org/repository/' >&2
+                read_choice 'Accept CA terms for automatic TLS? [y/N]: ' answer || return 1
                 if [[ $answer == [yY] || $answer == [yY][eE][sS] ]]; then
-                    set -- "$@" -panel-url "$origin" -panel-listen 127.0.0.1:7788
+                    set -- "$@" -acme-domain "$domain" -accept-acme-terms
                 else
-                    printf '%s\n' 'Domain setup not applied. Run without a domain for direct IP HTTPS, or select verified native certificate options.' >&2
+                    printf '%s\n' 'Automatic TLS not selected. Run without a domain or use an existing HTTPS ingress/certificate.' >&2
                     return 1
                 fi
+            else
+                printf '%s\n' 'Domain setup not applied. Run without a domain for direct IP HTTPS, or select verified native certificate options.' >&2
+                return 1
             fi
         fi
     fi
@@ -159,7 +159,17 @@ main() {
     stage=$(mktemp -d "${TMPDIR:-/tmp}/nodrix-preview.XXXXXXXXXX")
     # The subshell owns precisely this temporary file and directory.
     (
-        trap 'rm -f -- "$stage/$asset"; rmdir -- "$stage"' EXIT
+        # Invoked by the EXIT trap in this invocation-owned subshell.
+        # shellcheck disable=SC2329
+        cleanup() {
+            local rc=$?
+            trap - EXIT
+            if ! rm -f -- "$stage/$asset" || ! rmdir -- "$stage"; then
+                printf 'NODRIX installer: scratch cleanup incomplete: %s\n' "$stage" >&2
+            fi
+            exit "$rc"
+        }
+        trap cleanup EXIT
         trap 'exit 129' HUP
         trap 'exit 130' INT
         trap 'exit 143' TERM

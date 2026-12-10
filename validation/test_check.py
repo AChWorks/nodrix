@@ -48,6 +48,7 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(path=p):
                 self.assertEqual(self.go([p]), ["./..."])
         self.assertTrue(check.classify(["go.mod"], GRAPH)[1])
+        self.assertEqual(self.go(["internal/shared/removed/old.go"]), ["./..."])
 
     def test_packaging_and_selector_independent(self):
         p = check.plan(["packaging/install-release.sh.in", "validation/check.py"], GRAPH)
@@ -79,6 +80,15 @@ class SelectionTests(unittest.TestCase):
         self.assertNotIn(check.CATALOG_CHECK, mixed["commands"])
         self.assertEqual(check.plan(["validation/impact/main.go"], GRAPH)["commands"],
                          [["go", "test", "./validation/impact"]])
+
+    def test_selector_changes_do_not_self_narrow_or_repeat_full_go_test(self):
+        source = "internal/leaf/a.go"
+        with patch.object(check, "git", side_effect=AssertionError("unexpected comparator input")):
+            self.assertEqual(check.text_modes("base", [source, "validation/impact/main.go"]), {})
+            self.assertEqual(check.text_modes("base", [source, "validation/check.py"]), {})
+        plan = check.plan(["go.mod", "validation/impact/main.go"], GRAPH)
+        self.assertNotIn(["go", "test", "./validation/impact"], plan["commands"])
+        self.assertEqual(sum(c[:2] == ["go", "test"] for c in plan["commands"]), 1)
 
     def test_transitive_fixture_inputs(self):
         for path in ("native-composed-nodes.py", "native-connected-lifecycle.py", "native-unit-lifecycle.py"):

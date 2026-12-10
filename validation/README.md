@@ -40,6 +40,8 @@ focused presentation/catalog tests. New/deleted sources, compiler/build
 directives, non-prose comments, unexpected structures and unclassified
 template/label edits keep ordinary validation. Mixed changes combine the
 affected checks; the classifier is not a proof of arbitrary behavior.
+Changes to the selector/comparator itself retain ordinary checks for any
+accompanying source changes rather than using new logic to narrow them.
 The planner never runs the Go comparator for documentation-only work.
 No hosted workflow currently auto-runs these checks.
 

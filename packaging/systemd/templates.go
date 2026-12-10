@@ -167,7 +167,7 @@ func ControllerBootstrapTemplate(instance, store string, uid, gid uint32, bindLo
 	}
 	if bindLowPort {
 		// Grant only the native capability required for the selected
-		// privileged dashboard bind, not root service execution.
+		// privileged native listener bind, not root service execution.
 		changes = append(changes, [2]string{"NoNewPrivileges=true\n", "NoNewPrivileges=true\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\nAmbientCapabilities=CAP_NET_BIND_SERVICE\n"})
 	}
 	for _, change := range changes {

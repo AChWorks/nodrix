@@ -163,6 +163,35 @@ func TestControllerBootstrapTemplateUsesNativeDefinition(t *testing.T) {
 	}
 }
 
+func TestControllerBootstrapTemplateSystemdSyntax(t *testing.T) {
+	analyzer, err := exec.LookPath("systemd-analyze")
+	if err != nil {
+		t.Skip("native systemd analyzer unavailable")
+	}
+	binary, err := exec.LookPath("true")
+	if err != nil {
+		t.Skip("native executable fixture unavailable")
+	}
+	binary, err = filepath.EvalSymlinks(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bind := range []bool{false, true} {
+		raw, err := ControllerBootstrapTemplate("nodrix-test", "/usr/local/libexec/nodrix-test", 123, 456, bind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw = bytes.ReplaceAll(raw, []byte("/usr/local/libexec/nodrix-test/controller/nodrix"), []byte(binary))
+		path := filepath.Join(t.TempDir(), "nodrix-test.service")
+		if err = os.WriteFile(path, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if output, err := exec.Command(analyzer, "verify", path).CombinedOutput(); err != nil || bytes.Contains(bytes.ToLower(output), []byte("failed to parse")) || bytes.Contains(bytes.ToLower(output), []byte("invalid")) {
+			t.Fatalf("native template parse (bind=%v): %v %s", bind, err, output)
+		}
+	}
+}
+
 func TestAgentBootstrapTemplateSelectedConfiguration(t *testing.T) {
 	config := "/var/lib/selected config/$literal%N/agent.json"
 	raw, err := AgentBootstrapTemplate(config)

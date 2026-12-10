@@ -51,19 +51,22 @@ func TestHostAutomaticTLSSelection(t *testing.T) {
 	}
 }
 
-func TestHostAutomaticTLSLowPortCapability(t *testing.T) {
+func TestHostSelectedListenerBindCapability(t *testing.T) {
 	for _, tc := range []struct {
-		domain, listen string
-		want           bool
+		first   uint64
+		listens []string
+		want    bool
 	}{
-		{"panel.example.test", ":443", true},
-		{"panel.example.test", ":8443", false},
-		{"panel.example.test", ":0", false},
-		{"panel.example.test", "invalid", false},
-		{"", ":443", false},
+		{1024, []string{":7790", ":443"}, true},
+		{1024, []string{":443", ":7788"}, true},
+		{1024, []string{":7790", ":8443"}, false},
+		{0, []string{":443"}, false},
+		{2000, []string{"127.0.0.1:1999"}, true},
+		{2000, []string{":2000"}, false},
+		{1024, []string{":0", "invalid", ":65536"}, false},
 	} {
-		if got := hostACMELowPort(tc.domain, tc.listen); got != tc.want {
-			t.Errorf("%q %q: %v want %v", tc.domain, tc.listen, got, tc.want)
+		if got := hostNeedsBindCapability(tc.first, tc.listens...); got != tc.want {
+			t.Errorf("%d %q: %v want %v", tc.first, tc.listens, got, tc.want)
 		}
 	}
 }

@@ -152,8 +152,8 @@ printf '%s\\n' "${FIXTURE_ADDRESSES:-192.0.2.9 192.0.2.10}"
             self.assertEqual(sent, len(choices), output)
             for line in expected:
                 self.assertIn(line, output)
-            return output
             self.assertEqual(list(self.scratch.iterdir()), [])
+            return output
         finally:
             os.close(fd)
             if status is None:
@@ -172,7 +172,7 @@ printf '%s\\n' "${FIXTURE_ADDRESSES:-192.0.2.9 192.0.2.10}"
     def test_existing_domain_ingress_and_custom_port(self):
         self.interactive([(b"Dashboard domain", b"panel.example.test"),
                           (b"Public HTTPS port", b"8443"),
-                          (b"Use this existing ingress", b"y")],
+                          (b"Use existing same-host HTTPS ingress", b"y")],
                          [b"LAUNCH 192.0.2.9", b"LAUNCH -panel-url",
                           b"LAUNCH https://panel.example.test:8443",
                           b"LAUNCH 127.0.0.1:7788"])
@@ -180,7 +180,7 @@ printf '%s\\n' "${FIXTURE_ADDRESSES:-192.0.2.9 192.0.2.10}"
     def test_domain_requires_real_ingress_selection(self):
         out = self.interactive([(b"Dashboard domain", b"panel.example.test"),
                                 (b"Public HTTPS port", b""),
-                                (b"Use this existing ingress", b"n")],
+                                (b"Use existing same-host HTTPS ingress", b"n")],
                                [b"Domain setup not applied"], success=False)
         self.assertNotIn(b"LAUNCH", out)
         self.assertFalse(self.log.exists())
@@ -188,7 +188,7 @@ printf '%s\\n' "${FIXTURE_ADDRESSES:-192.0.2.9 192.0.2.10}"
     def test_ssh_ip_preferred_and_domain_default_port(self):
         self.interactive([(b"Dashboard domain", b"panel.example.test"),
                           (b"Public HTTPS port", b""),
-                          (b"Use this existing ingress", b"yes")],
+                          (b"Use existing same-host HTTPS ingress", b"yes")],
                          [b"Detected local server IP: 2001:db8::7",
                           b"LAUNCH https://panel.example.test\r\n"],
                          SSH_CONNECTION="2001:db8::4 12345 2001:db8::7 22")

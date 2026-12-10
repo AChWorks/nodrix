@@ -224,8 +224,10 @@ panel configuration and native certificate/ACME workflow remain available
 for explicit later changes. In the post-Preview development candidate,
 `setup controller -ip SERVER_IP -acme-domain DOMAIN -accept-acme-terms`
 also selects native automatic TLS at first installation; its default local
-listener is :443, with the service account receiving only the required
-low-port bind capability. Public DNS and TLS-ALPN-01 access to port 443
+listener is :443. Both native listeners respect the host's current
+unprivileged-port boundary; the setup child and service receive the
+low-port bind capability only when their selected listeners need it,
+without changing the host sysctl. Public DNS and TLS-ALPN-01 access to port 443
 must actually reach the selected listener. A selected local forwarded
 port is possible; arbitrary public ports use the existing certificate or
 HTTPS ingress path. The native first-install probe attempts HTTPS with the selected domain
@@ -286,8 +288,12 @@ different release implicitly. An operator can pass native flags for
 unattended setup or download and verify the launcher independently.
 The repository script itself must come from a trusted source; it is not
 a self-authenticating trust mechanism. Refresh its version/digest only
-after verifying the corresponding published Preview. There is no Stable
-bootstrap until a Stable release is actually available.
+after verifying the corresponding published Preview. Promote the automatic
+domain flag only after verifying that release's native setup options and
+its supported first-install path. Include the pin, capability and README
+reconciliation in the publication readback; the prior pin remains usable
+until then. There is no Stable bootstrap until a Stable release is actually
+available.
 
 
 The Linux release candidate includes platform-specific

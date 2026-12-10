@@ -54,6 +54,10 @@ def doc(path):
 
 
 def text_modes(base, paths):
+    # A change to the selector itself must not use its own new logic to
+    # narrow the accompanying application checks.
+    if any(p in SELECTOR or p.startswith(IMPACT) for p in paths):
+        return {}
     pairs = []
     for path in paths:
         if not path.endswith(".go") or path.startswith(IMPACT):
@@ -142,8 +146,11 @@ def classify(paths, graph=None):
     impacted, changed_runtime = set(), set()
     for path in go_paths:
         parent = Path(path).parent
-        while parent.as_posix() not in by_dir and parent != Path("."):
-            parent = parent.parent
+        # Go source belongs to its exact package directory. Walking up
+        # would hide a deleted or build-excluded nested Go package.
+        if not path.endswith(".go"):
+            while parent.as_posix() not in by_dir and parent != Path("."):
+                parent = parent.parent
         p = by_dir.get(parent.as_posix())
         if p is None:
             # Includes deleted/renamed whole packages and build-excluded roots.
@@ -173,7 +180,7 @@ def plan(paths, graph=None, modes=None):
     ordinary = [p for p in paths if modes.get(p) not in {"comment_or_format", "catalog_text"}]
     go, pkg, selector, fixtures, manual = classify(ordinary, graph)
     commands = []
-    if any(p.startswith(IMPACT) for p in paths):
+    if any(p.startswith(IMPACT) for p in paths) and "./..." not in go and "./validation/impact" not in go:
         commands.append(["go", "test", "./validation/impact"])
     if any(modes.get(p) == "catalog_text" for p in paths) and "./..." not in go and "./cmd/nodrix" not in go:
         commands.append(list(CATALOG_CHECK))

@@ -275,10 +275,27 @@ func setupIDs(account *user.User) (uint32, uint32, error) {
 	return uint32(uid), uint32(gid), nil
 }
 
-func hostACMELowPort(domain, listen string) bool {
-	_, port, err := net.SplitHostPort(listen)
-	n, parseErr := strconv.ParseUint(port, 10, 16)
-	return domain != "" && err == nil && parseErr == nil && n > 0 && n < 1024
+// Respect the host's actual unprivileged-port boundary without modifying
+// any sysctl. The ordinary Linux default is a conservative fallback.
+func hostUnprivilegedPortStart() uint64 {
+	raw, err := os.ReadFile("/proc/sys/net/ipv4/ip_unprivileged_port_start")
+	if err == nil {
+		if n, e := strconv.ParseUint(strings.TrimSpace(string(raw)), 10, 16); e == nil {
+			return n
+		}
+	}
+	return 1024
+}
+
+func hostNeedsBindCapability(firstUnprivileged uint64, listens ...string) bool {
+	for _, listen := range listens {
+		_, port, err := net.SplitHostPort(listen)
+		n, parseErr := strconv.ParseUint(port, 10, 16)
+		if err == nil && parseErr == nil && n > 0 && n < firstUnprivileged {
+			return true
+		}
+	}
+	return false
 }
 
 func hostSetupChild(ctx context.Context, exe, action string, account *user.User, input any, out any, prompts io.Writer) error {
@@ -300,7 +317,7 @@ func hostSetupChild(ctx context.Context, exe, action string, account *user.User,
 	// its preflight. Give only that exact preparation child the same
 	// low-port capability as the selected native service, not root UID.
 	if selection, ok := input.(controllerSetupInput); action == "-controller-setup-input" && ok &&
-		hostACMELowPort(selection.Plan.Panel.ACMEDomain, selection.Plan.Panel.Listen) {
+		hostNeedsBindCapability(hostUnprivilegedPortStart(), selection.Plan.Panel.Listen) {
 		if cmd.SysProcAttr == nil {
 			return setupError("host_account", "select an unprivileged setup child")
 		}
@@ -554,10 +571,10 @@ func setupControllerHost(ctx context.Context, p controllerHostSelection, source 
 	if prepared.State != "prepared" || prepared.Configuration != filepath.Join(state, "configuration", "controller.json") || prepared.PanelConfiguration != filepath.Join(state, "panel.json") || !exactArtifact(prepared.ConfigurationIdentity) {
 		return out, setupError("host_preparation", "service account did not establish selected setup")
 	}
-	// An explicitly selected direct automatic TLS listener may need
-	// the native low-port bind capability. Keep the previous high-port
-	// and existing-ingress unit bytes unchanged.
-	raw, err := native.ControllerBootstrapTemplate(p.Instance, storePath, uid, gid, hostACMELowPort(p.ACMEDomain, p.PanelListen))
+	// Either selected native listener may require the bind capability,
+	// whether it serves IP TLS, an existing certificate or ACME. Keep
+	// ordinary unprivileged-port unit bytes unchanged.
+	raw, err := native.ControllerBootstrapTemplate(p.Instance, storePath, uid, gid, hostNeedsBindCapability(hostUnprivilegedPortStart(), p.Listen, p.PanelListen))
 	if err != nil {
 		return out, err
 	}
@@ -603,6 +620,7 @@ func setupControllerHost(ctx context.Context, p controllerHostSelection, source 
 	}
 	if err = hostSetupChild(ctx, executable, "-controller-setup-panel-probe", account, prepared.PanelConfiguration, &panelState, prompts); err != nil {
 		out.State = "panel_unconfirmed"
+		out.PanelState = "unconfirmed"
 		return out, err
 	}
 	out.PanelState = panelState.State
