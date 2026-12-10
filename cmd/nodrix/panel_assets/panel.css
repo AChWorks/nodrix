@@ -82,8 +82,18 @@ h1 { font-size: clamp(1.5rem, 2.2vw, 1.9rem); line-height: 1.3; font-weight: 720
 h2 { font-size: 1.13rem; font-weight: 680; line-height: 1.4; }
 h3 { font-size: 1rem; font-weight: 650; line-height: 1.4; }
 html[lang=fa] h1,html[lang=fa] .brand,html[lang=fa] .nav-caption { letter-spacing: normal; }
-a { color: var(--accent); text-underline-offset: .2em; }
+a { color: var(--accent); text-decoration: none; text-underline-offset: .2em; }
 a:hover { text-decoration: underline; }
+/* Links in prose require a non-color-only affordance; standalone
+   navigation and data links are distinguished by context and weight. */
+:is(p,.field-help,small.sub) a:not(.button,.back-link) { text-decoration: underline; }
+:is(td,dd,.record,.section-head) a:not(.button,.back-link) { font-weight: 600; }
+.back-link { display: inline-flex; align-items: center; gap: var(--s1); align-self: start;
+  width: fit-content; max-width: 100%; color: var(--muted); font-size: .875rem; font-weight: 550; }
+.back-link .panel-icon { width: 17px; height: 17px; transform: rotate(180deg); }
+[dir=rtl] .back-link .panel-icon { transform: none; }
+.back-link:hover { color: var(--accent); text-decoration: none; }
+.back-link:focus-visible { border-radius: 4px; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
 button,input,select,textarea { font: inherit; color: inherit; }
 button,.button {
@@ -270,7 +280,13 @@ legend { font-size: .93rem; font-weight: 650; padding-inline: var(--s2); }
 .fields .sub { font-weight: 400; }
 .sub,.small,small { font-size: var(--support-text); }
 .sub { display: block; color: var(--muted); line-height: 1.6; }
+/* A field and its own description form one unit. Group descriptions
+   belong to the controls as a whole; form-level instructions stay separate. */
+.field,.field-group { display: flex; flex-direction: column; gap: var(--s1); min-width: 0; }
+.field > label:has(+ input),.field > label:has(+ .select-control) { margin-block-end: var(--s1); }
+.field-help { display: block; color: var(--muted); font-size: var(--support-text); font-weight: 400; line-height: 1.5; margin: 0; }
 .fields label > .sub { margin: 0; }
+.inline-form > .field { flex: 1 1 170px; max-width: 100%; }
 .compact-form { margin-block: var(--s2); }
 .compact-form button { min-height: var(--compact-control-height); font-size: .85rem; }
 .frp-fields { grid-column: 1/-1; min-width: 0; }
@@ -406,3 +422,12 @@ html[dir=rtl] .mono,bdi { unicode-bidi: isolate; }
   .select-control > select { appearance: auto; padding-inline-end: var(--s3); }
   .select-control > .panel-icon { display: none; }
 }
+
+/* Same-document navigation leaves the application shell in place. */
+.navigation-feedback { position: fixed; inset-block-end: var(--s4); inset-inline-end: var(--s4); z-index: 20;
+  max-inline-size: calc(100% - 2 * var(--s4)); padding: var(--s2) var(--s4); background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--radius-small); box-shadow: var(--shadow);
+  color: var(--muted); font-size: var(--support-text); }
+.navigation-feedback.error { color: var(--danger); }
+.navigation-feedback button { margin-inline-start: var(--s3); min-height: var(--compact-control-height); }
+main[aria-busy=true] { cursor: progress; }

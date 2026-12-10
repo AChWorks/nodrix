@@ -2041,11 +2041,19 @@ template translation keys and both-language rendering of the shared synthetic vi
 The opt-in `NODRIX_UI_AUDIT=1 go test ./cmd/nodrix -run '^TestPanelPresentationBrowserFixture$' -count=1 -v`
 serves the actual embedded Web templates, stylesheet, scripts and fonts on a private
 loopback listener. Run `validatePanelPresentationBrowser(page, base)` from
-`presentation-browser.mjs` in an isolated Playwright browser, then create only the
-printed completion marker. Optional `{parts:N,part:i}` partitions the matrix for
+`presentation-browser.mjs` in an isolated Playwright browser, and run `validateReadNavigationBrowser(page, base)` from `navigation-browser.mjs` in a separate isolated browser. After both pass, create only the printed completion marker. Optional `{parts:N,part:i}` partitions the matrix for
 parallel isolated runs. This checks EN/FA, both themes, 320/390/800/1440 px widths,
 headings, visible control names, overflow, navigation hover and keyboard behavior,
 and the recovery detail disclosure and confirmation contract. No login, production
 data, native execution or POST action is installed. Existing feature-specific
 browser/operation tests still own their interaction and authorization contracts;
 this shared fixture is not exhaustive accessibility certification or user research.
+
+The canonical fixture GET destinations exercise the embedded progressive
+navigation enhancement: actual same-document GETs, stable shell, active-tab
+no-op, native local field updates, URL/history, draft-discard cancellation,
+request interruption/retry, stale-read cancellation and login-document
+fallback. All fixture data is synthetic; this does not replace real protected
+session and permission-scoped browser qualification. The production server
+continues to render and authorize every routed read. Native POST/review,
+download and authentication boundaries retain their existing document behavior.

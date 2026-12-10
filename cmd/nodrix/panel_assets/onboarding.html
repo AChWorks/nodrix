@@ -66,20 +66,20 @@
 {{end}}
 {{define "node_onboarding"}}
 {{if eq .Page "node_add"}}
-<div class="page-head"><a href="/nodes">{{t .Lang "fleet_nodes"}}</a><h1>{{t .Lang "node_add"}}</h1><p>{{t .Lang "onboarding_choose_help"}}</p></div>
+<div class="page-head"><a class="back-link" href="/nodes">{{template "panel_icon" "chevron-right"}}{{t .Lang "fleet_nodes"}}</a><h1>{{t .Lang "node_add"}}</h1><p>{{t .Lang "onboarding_choose_help"}}</p></div>
 {{if not .Offline}}<div class="workspace-grid option-grid">
 <section class="card option-card"><h2>{{t .Lang "onboarding_ssh"}}</h2><p>{{t .Lang "onboarding_ssh_help"}}</p><a class="button primary" href="/node-onboarding/bundles">{{t .Lang "onboarding_choose_bundle"}}</a></section>
 <section class="card option-card"><h2>{{t .Lang "onboarding_manual"}}</h2><p>{{t .Lang "register_help"}}</p><a class="button" href="/nodes/register">{{t .Lang "register"}}</a></section>
 </div>{{end}}
 {{else if eq .Page "onboarding_catalog"}}
-<div class="page-head"><a href="/node-onboarding">{{t .Lang "node_add"}}</a><h1>{{t .Lang "onboarding_catalog"}}</h1><p>{{t .Lang "onboarding_catalog_help"}}</p></div>
+<div class="page-head"><a class="back-link" href="/node-onboarding">{{template "panel_icon" "chevron-right"}}{{t .Lang "node_add"}}</a><h1>{{t .Lang "onboarding_catalog"}}</h1><p>{{t .Lang "onboarding_catalog_help"}}</p></div>
 {{if not .Offline}}{{if .Onboarding.ProfileConfigured}}{{template "onboarding_profile_create" .}}{{end}}<section class="card"><h2>{{t .Lang "onboarding_existing_bundles"}}</h2>
 {{if not .Onboarding.CatalogConfigured}}<p class="alert">{{t .Lang "onboarding_catalog_not_configured"}}</p>
 {{else if .Onboarding.Entries}}{{range .Onboarding.Entries}}<div class="record section-head"><div><strong><bdi>{{if .Node}}{{.Node}}{{else}}{{.ID}}{{end}}</bdi></strong><small class="sub"><bdi>{{.ID}} · {{.Target.Address}} · {{.Version}}</bdi></small><span class="status">{{t $.Lang .Phase}}</span></div><a class="button" href="/node-onboarding/bundles/{{.ID}}">{{t $.Lang "details"}}</a></div>{{end}}
 {{else}}<p class="empty">{{t .Lang "onboarding_catalog_empty"}}</p>{{end}}
 </section><a href="/nodes/register">{{t .Lang "onboarding_manual"}}</a>{{end}}
 {{else if eq .Page "onboarding_detail"}}
-<div class="page-head"><a href="/node-onboarding/bundles">{{t .Lang "onboarding_catalog"}}</a><h1>{{t .Lang "onboarding_detail"}}{{with .Onboarding.Selected}} · <bdi>{{.Node}}</bdi>{{end}}</h1><p>{{t .Lang "onboarding_detail_help"}}</p></div>
+<div class="page-head"><a class="back-link" href="/node-onboarding/bundles">{{template "panel_icon" "chevron-right"}}{{t .Lang "onboarding_catalog"}}</a><h1>{{t .Lang "onboarding_detail"}}{{with .Onboarding.Selected}} · <bdi>{{.Node}}</bdi>{{end}}</h1><p>{{t .Lang "onboarding_detail_help"}}</p></div>
 {{if and (not .Offline) .Onboarding.Selected}}
 {{with .Onboarding}}
 <section class="card">

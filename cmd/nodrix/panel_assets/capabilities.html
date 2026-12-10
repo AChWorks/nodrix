@@ -1,13 +1,13 @@
 {{define "capabilities"}}
-<div class="page-head"><a href="/nodes/{{.Ops.Query.Node}}">{{t .Lang "fleet_nodes"}} · <bdi>{{.Ops.Query.Node}}</bdi></a><h1>{{t .Lang "capabilities"}}</h1><p>{{t .Lang "capability_notice"}}</p></div>
+<div class="page-head"><a class="back-link" href="/nodes/{{.Ops.Query.Node}}">{{template "panel_icon" "chevron-right"}}{{t .Lang "fleet_nodes"}} · <bdi>{{.Ops.Query.Node}}</bdi></a><h1>{{t .Lang "capabilities"}}</h1><p>{{t .Lang "capability_notice"}}</p></div>
 <section class="card">
 <h2>{{t .Lang "capability_windows"}}</h2>
-<form method="get" action="/nodes/{{.Ops.Query.Node}}/capabilities" class="inline-form">
+<div class="field-group"><form method="get" action="/nodes/{{.Ops.Query.Node}}/capabilities" class="inline-form">
 {{template "ops_field" (dict "page" . "key" "source_age" "required" true "placeholder" "15m")}}
 {{template "ops_field" (dict "page" . "key" "receipt_age" "required" true "placeholder" "15m")}}
 {{template "ops_field" (dict "page" . "key" "contact_age" "required" true "placeholder" "2m")}}
 <button>{{t .Lang "show"}}</button></form>
-<p class="sub">{{t .Lang "capability_windows_help"}}</p>
+<small class="field-help" data-field-help>{{t .Lang "capability_windows_help"}}</small></div>
 </section>
 {{with .Ops.Discovery}}
 <div class="workspace-grid">

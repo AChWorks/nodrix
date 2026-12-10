@@ -112,8 +112,8 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 	mux.HandleFunc("GET /assets/Vazirmatn.woff2", p.asset("Vazirmatn.woff2", "font/woff2"))
 	cases := panelPresentationCases
 	mux.HandleFunc("GET /cases", func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(cases) })
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		lang, page := panelLang(r), r.URL.Query().Get("case")
+	serveFixture := func(w http.ResponseWriter, r *http.Request, page string, readNavigation bool) {
+		lang := panelLang(r)
 		valid := false
 		for _, c := range cases {
 			if c == page {
@@ -126,6 +126,7 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 			return
 		}
 		v := panelPresentationFixture(lang, page)
+		v.ReadNavigation = readNavigation && v.CSRF != ""
 		var b bytes.Buffer
 		if e := tpl.ExecuteTemplate(&b, "panel.html", v); e != nil {
 			http.Error(w, e.Error(), 500)
@@ -134,7 +135,28 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; object-src 'none'; form-action 'none'")
 		w.Write(b.Bytes())
+	}
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		serveFixture(w, r, r.URL.Query().Get("case"), false)
 	})
+	// Canonical test-only GET destinations exercise the real embedded
+	// navigation layer without granting any Controller capabilities.
+	for path, view := range map[string]string{
+		"/overview": "overview", "/nodes": "nodes", "/settings": "settings",
+		"/settings/access": "settings_access", "/monitoring": "monitoring",
+		"/connectivity/connections": "connections", "/connectivity/connections/new": "connection_new",
+		"/connectivity": "connectivity", "/connectivity/services": "services",
+		"/connectivity/path-qualification": "path_runs", "/login": "login",
+		"/operations": "operations", "/human/nodes": "human_nodes", "/human/resources": "human_resources",
+	} {
+		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("fixture-expired") == "1" {
+				http.Redirect(w, r, "/login", http.StatusSeeOther)
+				return
+			}
+			serveFixture(w, r, view, true)
+		})
+	}
 	server := httptest.NewServer(mux)
 	defer server.Close()
 	marker := filepath.Join(t.TempDir(), "browser-done")

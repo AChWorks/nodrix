@@ -62,6 +62,7 @@ type panelRetentionView struct {
 }
 type panelPage struct {
 	Human                                                  bool
+	ReadNavigation                                         bool
 	HumanView                                              *panelHumanView
 	Access                                                 *panelAccessView
 	Onboarding                                             *panelOnboardingView
@@ -408,6 +409,7 @@ func (p *panel) render(w http.ResponseWriter, r *http.Request, v panelPage, stat
 		v.RequestID = w.Header().Get(diagnostic.RequestIDHeader)
 	}
 	p.prepareLanguageView(r, &v, status)
+	v.ReadNavigation = r.Method == http.MethodGet && status == http.StatusOK && v.CSRF != ""
 	var rendered bytes.Buffer
 	if err := p.template.ExecuteTemplate(&rendered, "panel.html", v); err != nil {
 		slog.Error("panel render failed", diagnostic.Describe(err).Attrs()...)

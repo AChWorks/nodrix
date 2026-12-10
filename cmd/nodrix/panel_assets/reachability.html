@@ -20,15 +20,15 @@
 </tbody></table></div>{{else}}<p class="empty">{{t .page.Lang "probe_no_retained"}}</p>{{end}}
 {{end}}
 {{define "reachability"}}
-<div class="page-head"><a href="/monitoring">{{t .Lang "monitoring"}}</a><h1>{{t .Lang "reachability"}}</h1><p>{{t .Lang "probe_notice"}}</p></div>{{template "probe_tabs" .}}
-<section class="card"><form method="get" action="/monitoring/reachability" class="fields">
+<div class="page-head"><a class="back-link" href="/monitoring">{{template "panel_icon" "chevron-right"}}{{t .Lang "monitoring"}}</a><h1>{{t .Lang "reachability"}}</h1><p>{{t .Lang "probe_notice"}}</p></div>{{template "probe_tabs" .}}
+<section class="card"><p class="sub">{{t .Lang "probe_filter_notice"}}</p><form method="get" action="/monitoring/reachability" class="fields">
 <div class="inline-form">{{template "ops_field" (dict "page" . "key" "node")}}{{template "ops_field" (dict "page" . "key" "id")}}{{template "ops_field" (dict "page" . "key" "source_group")}}{{template "ops_field" (dict "page" . "key" "target_group")}}</div>
 <details><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "probe_more_filters"}}</summary><div class="inline-form">{{template "ops_field" (dict "page" . "key" "source_network")}}{{template "ops_field" (dict "page" . "key" "target_network")}}{{template "ops_field" (dict "page" . "key" "kind")}}{{template "probe_windows" .}}</div></details>
-<button type="submit">{{t .Lang "show"}}</button></form><p class="sub">{{t .Lang "probe_filter_notice"}}</p></section>
+<button type="submit">{{t .Lang "show"}}</button></form></section>
 {{with .Ops.ProbePage}}<section class="card table-card"><div class="section-head"><h2>{{t $.Lang "probe_directions"}}</h2><small class="sub">{{t $.Lang "as_of"}} <bdi>{{date .ScopeSnapshotAt}}</bdi></small></div>{{template "probe_rows" (dict "rows" .Items "page" $)}}{{template "ops_pagination" $}}</section>{{else}}{{if .Error}}<p class="empty">{{t .Lang "read_unavailable"}}</p>{{end}}{{end}}
 {{end}}
 {{define "probe_detail"}}
-<div class="page-head"><a href="/monitoring/reachability?node={{index .Ops.Form "node"}}">{{t .Lang "reachability"}}</a><h1><bdi>{{index .Ops.Form "id"}}</bdi></h1><p><bdi>{{index .Ops.Form "node"}}</bdi> · {{t .Lang "probe_notice"}}</p></div>
+<div class="page-head"><a class="back-link" href="/monitoring/reachability?node={{index .Ops.Form "node"}}">{{template "panel_icon" "chevron-right"}}{{t .Lang "reachability"}}</a><h1><bdi>{{index .Ops.Form "id"}}</bdi></h1><p><bdi>{{index .Ops.Form "node"}}</bdi> · {{t .Lang "probe_notice"}}</p></div>
 <nav class="context-actions"><a class="button" href="/monitoring/reachability/definitions/{{index .Ops.Form "node"}}/{{index .Ops.Form "id"}}">{{t .Lang "probe_definition"}}</a></nav><section class="card"><form method="get" action="/monitoring/reachability/{{index .Ops.Form "node"}}/{{index .Ops.Form "id"}}" class="inline-form">{{template "probe_windows" .}}<button>{{t .Lang "show"}}</button></form></section>
 {{with .Ops.Probe}}
 <section class="card"><h2>{{t $.Lang "probe_evidence"}}</h2><p><strong>{{if .Qualified}}{{t $.Lang "probe_qualified"}}{{else}}{{t $.Lang "probe_unqualified"}}{{end}}</strong> · {{t $.Lang (printf "cap_state_%s" .Selection.State)}}</p><dl>
@@ -59,7 +59,7 @@
 {{else}}{{if .Error}}<p class="empty">{{t .Lang "read_unavailable"}}</p>{{end}}{{end}}
 {{end}}
 {{define "diagnosis"}}
-<div class="page-head">{{if .Human}}{{if .HumanView.CanResources}}<a href="/human/resources?node={{index .Ops.Form "node"}}">{{t .Lang "connectivity"}}</a>{{end}}{{else}}<a href="/connectivity?node={{index .Ops.Form "node"}}">{{t .Lang "connectivity"}}</a>{{end}}<h1>{{t .Lang "diagnosis"}}</h1><p><bdi>{{index .Ops.Form "node"}} / {{index .Ops.Form "resource"}}</bdi></p><p>{{t .Lang "doctor_notice"}}</p></div>
+<div class="page-head">{{if .Human}}{{if .HumanView.CanResources}}<a class="back-link" href="/human/resources?node={{index .Ops.Form "node"}}">{{template "panel_icon" "chevron-right"}}{{t .Lang "connectivity"}}</a>{{end}}{{else}}<a class="back-link" href="/connectivity?node={{index .Ops.Form "node"}}">{{template "panel_icon" "chevron-right"}}{{t .Lang "connectivity"}}</a>{{end}}<h1>{{t .Lang "diagnosis"}}</h1><p><bdi>{{index .Ops.Form "node"}} / {{index .Ops.Form "resource"}}</bdi></p><p>{{t .Lang "doctor_notice"}}</p></div>
 <section class="card"><form method="get" action="{{if .Human}}/human/diagnosis{{else}}/connectivity/diagnosis{{end}}" class="inline-form">
 {{range $key := (doctorFields)}}<input type="hidden" name="{{$key}}" value="{{index $.Ops.Form $key}}">{{end}}
 {{template "ops_field" (dict "page" . "key" "diagnosis_operation_id")}}{{template "probe_windows" .}}{{template "ops_field" (dict "page" . "key" "contact_age" "required" true "placeholder" "2m")}}<button>{{t .Lang "show"}}</button></form></section>

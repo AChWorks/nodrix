@@ -24,6 +24,7 @@ export async function validateHumanMonitoringBrowser(page, base) {
     assert(await link.count()===1,"missing exact selection");
     const doctor=await link.getAttribute("href");
     await link.click();
+    await page.waitForFunction(()=>!document.querySelector("main[aria-busy=true]"));
     assert((await page.locator("main").innerText()).includes("fixture-monitor-probe"),"Doctor retained evidence");
     const matrix=[];
     for(const lang of ["en","fa"])for(const theme of ["light","dark"]){
@@ -50,10 +51,12 @@ export async function validateHumanMonitoringBrowser(page, base) {
     const cap=page.locator('main a[href*="capacity_cursor="]');
     assert(await cap.count()===1,"capacity continuation missing");
     await cap.click();
+    await page.waitForFunction(()=>!document.querySelector("main[aria-busy=true]"));
     assert(await page.locator('main a[href*="capacity_cursor="]').count()===0,"capacity next page not terminal");
     const history=page.locator('main a[href*="history_cursor="]');
     assert(await history.count()===1,"history independent continuation missing");
     await history.click();
+    await page.waitForFunction(()=>!document.querySelector("main[aria-busy=true]"));
     assert(await page.locator('main a[href*="history_cursor="]').count()===0,"history next page not terminal");
     await page.locator('a[lang=fa]').click();
     assert(await page.locator("html").getAttribute("dir")==="rtl","locale readback failed");

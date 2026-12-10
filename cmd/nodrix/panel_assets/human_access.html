@@ -33,7 +33,7 @@
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="kind" value="account">
 <input type="hidden" name="expected_revision" value="{{with .Selected}}{{.Revision}}{{end}}">
 <label>{{t $.Lang "human_account"}}<input name="account" dir="ltr" value="{{with .Selected}}{{.ID}}{{end}}" required {{if .Selected}}readonly{{end}}></label>
-<label>{{t $.Lang "password"}}<input type="password" name="password" autocomplete="new-password" {{if not .Selected}}required{{end}}>{{if .Selected}}<small>{{t $.Lang "human_password_help"}}</small>{{end}}</label>
+<div class="field"><label for="account-password">{{t $.Lang "password"}}</label><input id="account-password" type="password" name="password" autocomplete="new-password" {{if not .Selected}}required{{else}}aria-describedby="account-password-help"{{end}}>{{if .Selected}}<small class="field-help" id="account-password-help">{{t $.Lang "human_password_help"}}</small>{{end}}</div>
 <label class="check"><input type="checkbox" name="enabled" value="yes" {{if .Selected}}{{if .Selected.Enabled}}checked{{end}}{{else}}checked{{end}}>{{t $.Lang "human_account_enabled"}}</label>
 <label class="check"><input type="checkbox" name="api_enabled" value="yes" {{with .Selected}}{{if .APIEnabled}}checked{{end}}{{end}}>API</label>
 <label class="check"><input type="checkbox" name="mcp_enabled" value="yes" {{with .Selected}}{{if .MCPEnabled}}checked{{end}}{{end}}>MCP</label>

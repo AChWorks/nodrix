@@ -178,7 +178,7 @@ var panelOperationMessages = map[string][2]string{
 	"uncertain":                  {"Execution uncertain", "نتیجه اجرا نامطمئن"},
 	"observed":                   {"Observed", "مشاهده‌شده"},
 	"not_applicable":             {"Not applicable", "قابل اعمال نیست"},
-	"choose_node":                {"Select a node to inspect its observations.", "نودی را برای بررسی مشاهدات انتخاب کنید."},
+	"choose_node":                {"Enter a node ID to inspect its observations.", "شناسه نود را برای بررسی مشاهدات وارد کنید."},
 	"capacity_history":           {"Retained capacity observations", "مشاهدات ثبت‌شده ظرفیت"},
 	"capacity_notice":            {"Historical OS gauges in their observed scope; no CPU utilization or traffic rate is inferred from a single sample.", "شاخص‌های تاریخی سیستم‌عامل در محدوده مشاهده‌شده؛ از یک نمونه، مصرف CPU یا نرخ ترافیک استنتاج نمی‌شود."},
 	"memory_unavailable":         {"Memory unavailable", "حافظه غیرقابل‌دسترس"},

@@ -71,17 +71,32 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                             if (gap < minimum-1) contentFlow.push({before:a.tagName+"."+a.className, after:b.tagName+"."+b.className, gap, minimum});
                         }
                     }
+                    const fieldHelp = [];
+                    for (const help of document.querySelectorAll("main .field-help")) {
+                        if (!visible(help)) continue;
+                        const group=help.closest(".field,.field-group");
+                        const previous=[...group.children].filter(e=>e!==help&&visible(e)).at(-1);
+                        const controls=[...group.querySelectorAll("input:not([type=hidden]),select,textarea")].filter(visible);
+                        const gap=previous ? help.getBoundingClientRect().top-previous.getBoundingClientRect().bottom : -1;
+                        if (!help.id || !controls.some(c=>(c.getAttribute("aria-describedby")||"").split(/\s+/).includes(help.id)) || gap<0 || gap>8)
+                            fieldHelp.push({id:help.id,gap,controls:controls.length});
+                    }
+                    const backLinks=[...document.querySelectorAll("main .back-link")].filter(visible).filter(a=>{
+                        const icon=a.querySelector("svg.panel-icon");
+                        return !icon || getComputedStyle(a).textDecorationLine.includes("underline") ||
+                            (document.documentElement.dir==="rtl" ? getComputedStyle(icon).transform!=="none" : getComputedStyle(icon).transform==="none");
+                    }).map(a=>a.getAttribute("href"));
                     return {scroll: document.documentElement.scrollWidth,
                         dir: document.documentElement.dir, lang: document.documentElement.lang,
                         theme: document.documentElement.dataset.theme, title: document.title,
                         font: document.fonts.check("14px Vazirmatn"),
                         headings: [...document.querySelectorAll("main h1")].filter(visible).length,
-                        unnamed, geometry, contentFlow};
+                        unnamed, geometry, contentFlow, fieldHelp, backLinks};
                 });
                 views++;
                 if (actual.scroll > width + 1 || actual.dir !== (lang === "fa" ? "rtl" : "ltr") ||
                     actual.lang !== lang || actual.theme !== theme || actual.headings !== 1 ||
-                    actual.unnamed.length || actual.geometry.length || actual.contentFlow.length ||
+                    actual.unnamed.length || actual.geometry.length || actual.contentFlow.length || actual.fieldHelp.length || actual.backLinks.length ||
                     (lang === "fa" && !actual.font))
                     failures.push({name,lang,theme,width,actual});
             }
