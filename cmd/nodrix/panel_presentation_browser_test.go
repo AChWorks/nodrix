@@ -16,7 +16,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
-var panelPresentationCases = []string{"login", "overview", "nodes", "node", "capabilities", "register", "connectivity", "monitoring", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "operation_stl", "operation_backhaul", "operation_frp", "operation_route", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_detail", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "settings", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
+var panelPresentationCases = []string{"login", "overview", "nodes", "node", "capabilities", "register", "connectivity", "monitoring", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "operation_stl", "operation_backhaul", "operation_frp", "operation_route", "operation_tuning", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_detail", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "settings", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
 
 func panelPresentationFixture(lang, page string) panelPage {
 	v := operationalTemplateFixture(lang, page)
@@ -46,6 +46,13 @@ func panelPresentationFixture(lang, page string) panelPage {
 		v.Page, v.Ops.Engine = "operation_new", strings.TrimPrefix(page, "operation_")
 		v.Ops.Prepared = nil
 		v.Ops.Form = map[string]string{"node": "fixture-node", "action": "ensure", "backend": "gre", "role": "server", "transport": "tcp", "attachment_kind": "stl-link"}
+	case "operation_tuning":
+		v.Page = "job"
+		v.Ops.Job.Command.Action = "inspect"
+		v.Ops.Job.Command.InstanceLifecycle = &protocol.InstanceLifecycleSelection{}
+		v.Ops.Job.Command.Resource = protocol.Resource{Engine: "stl", Instance: "lnk_11111111111111111111111111111111", Link: &protocol.Link{Backend: "gre", UnderlayLocal: "192.0.2.11", UnderlayPeer: "192.0.2.12", Local: "198.18.0.1/30", Peer: "198.18.0.2/30"}}
+		v.Ops.Job.State = "verified"
+		v.Ops.Job.Receipt = &protocol.Receipt{State: "verified", DesiredLifecycle: "active", NativeLifecycle: "active", Observed: "present", LifecycleRevision: protocol.Digest([]byte("lifecycle")), NativeInstanceIdentity: protocol.Digest([]byte("identity")), NativeInstanceRevision: protocol.Digest([]byte("revision"))}
 	case "connection_new", "connection_wireguard", "connection_frp", "human_connection_new":
 		q := connectionFixtureForm()
 		if page == "connection_wireguard" {

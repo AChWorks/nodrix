@@ -264,3 +264,49 @@ func TestGuidedNativeResourceProfiles(t *testing.T) {
 		})
 	}
 }
+
+// Stale dependent values must not implicitly change an explicitly selected
+// policy or interfere with the shared policy inherited by one endpoint.
+func TestNativeSTLFormPolicyApplicability(t *testing.T) {
+	for _, side := range []string{"", "a", "b"} {
+		t.Run("side="+side, func(t *testing.T) {
+			v := url.Values{}
+			if side != "" {
+				v.Set("mtu_mode", "manual")
+				v.Set("mtu_bytes", "1350")
+			}
+			v.Set(stlFieldName("mtu_bytes", side), "stale")
+			v.Set(stlFieldName("tx_queue_packets", side), "stale")
+			n, err := parsePlainSTLOptions(v, side, "gre")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if side == "" && n != nil {
+				t.Fatal("native defaults were replaced by inactive values")
+			}
+			if side != "" && (n == nil || n.MTU == nil || n.MTU.Mode != "manual" || n.MTU.Bytes != 1350 || n.TXQueue != nil) {
+				t.Fatal("shared policy not inherited", n)
+			}
+			for _, mode := range []string{"auto", "unmanaged"} {
+				v.Set(stlFieldName("mtu_mode", side), mode)
+				v.Set(stlFieldName("tx_queue_mode", side), "unmanaged")
+				n, err = parsePlainSTLOptions(v, side, "gre")
+				if err != nil || n == nil || n.MTU == nil || n.MTU.Mode != mode || n.MTU.Bytes != 0 || n.TXQueue == nil || n.TXQueue.Managed || n.TXQueue.Packets != 0 {
+					t.Fatal("inactive values changed selected policy", n, err)
+				}
+			}
+			v.Set(stlFieldName("mtu_mode", side), "manual")
+			v.Set(stlFieldName("tx_queue_mode", side), "managed")
+			v.Set(stlFieldName("mtu_bytes", side), "1400")
+			v.Set(stlFieldName("tx_queue_packets", side), "0")
+			n, err = parsePlainSTLOptions(v, side, "gre")
+			if err != nil || n == nil || n.MTU == nil || n.MTU.Bytes != 1400 || n.TXQueue == nil || !n.TXQueue.Managed || n.TXQueue.Packets != 0 {
+				t.Fatal("explicit values lost", n, err)
+			}
+			v.Set(stlFieldName("tx_queue_packets", side), "invalid")
+			if _, err = parsePlainSTLOptions(v, side, "gre"); err == nil {
+				t.Fatal("active invalid input accepted")
+			}
+		})
+	}
+}

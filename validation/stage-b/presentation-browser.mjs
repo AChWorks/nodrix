@@ -356,6 +356,41 @@ export async function validateNativeEngineFormsBrowser(page, base) {
         }
         await backend.selectOption("gre");
         verify(await form().locator('[name=key]').inputValue()==="0" && await form().locator('[name=gre_ttl]').inputValue()==="64",lang+"/STL retained draft");
+        // Mode-dependent fields retain their draft, but only selected
+        // policy values participate in the review submission.
+        async function policySwitch(owner, modeName, valueName, active, alternatives, value) {
+            const select=owner.locator('[name='+modeName+']'), input=owner.locator('[name='+valueName+']');
+            const submitted=()=>owner.evaluate((el,name)=>new FormData(el).has(name),valueName);
+            await select.selectOption(active);
+            await input.fill(value);
+            verify(await input.isVisible() && await submitted(),lang+"/"+modeName+"/active");
+            for (const alternative of alternatives) {
+                await select.selectOption(alternative);
+                verify(!await input.isVisible() && !await submitted(),lang+"/"+modeName+"/"+alternative+"/omitted");
+            }
+            await select.selectOption(active);
+            verify(await input.inputValue()===value && await submitted(),lang+"/"+modeName+"/retained");
+        }
+        await policySwitch(form(),"mtu_mode","mtu_bytes","manual",["auto","unmanaged",""],"1400");
+        await policySwitch(form(),"tx_queue_mode","tx_queue_packets","managed",["unmanaged",""],"0");
+        await page.goto(base+"?case=connection_new&lang="+lang);
+        const pair=page.locator('form[action="/connectivity/connections/preview"]');
+        await pair.locator('[name="mtu_mode_a"]').locator("xpath=ancestor::details[1]/summary").click();
+        await policySwitch(pair,"mtu_mode","mtu_bytes","manual",["auto","unmanaged",""],"1350");
+        for (const side of ["a","b"]) {
+            await policySwitch(pair,"mtu_mode_"+side,"mtu_bytes_"+side,"manual",["auto","unmanaged",""],"1400");
+            await policySwitch(pair,"tx_queue_mode_"+side,"tx_queue_packets_"+side,"managed",["unmanaged",""],"0");
+        }
+        await page.goto(base+"?case=operation_tuning&lang="+lang);
+        const tune=page.locator('form[action$="/tuning-preview"]');
+        await tune.locator("xpath=ancestor::details[1]/summary").click();
+        await policySwitch(tune,"mtu_mode","mtu_bytes","manual",["auto","unmanaged"],"1400");
+        await tune.locator('[name=setting]').selectOption("tx_queue");
+        await policySwitch(tune,"queue_mode","queue_packets","managed",["unmanaged"],"0");
+        verify(!await tune.locator('[name=mtu_mode]').isVisible() && !await tune.evaluate(el=>new FormData(el).has("mtu_mode")),lang+"/tuning MTU omitted");
+        await tune.locator('[name=setting]').selectOption("mtu");
+        verify(!await tune.locator('[name=queue_mode]').isVisible() && !await tune.evaluate(el=>new FormData(el).has("queue_mode")),lang+"/tuning queue omitted");
+        verify(await tune.locator('[name=mtu_bytes]').inputValue()==="1400",lang+"/tuning retained MTU");
         await goto("backhaul",lang);
         const transport=form().locator('select[name=transport]'), role=form().locator('select[name=role]');
         verify(same(await transport.locator("option").evaluateAll(es=>es.map(e=>e.value)),profiles.backhaul.map(p=>p.mode)),lang+"/Backhaul catalog");

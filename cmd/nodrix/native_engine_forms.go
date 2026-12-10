@@ -359,9 +359,6 @@ func stlFormMTU(v url.Values, side string) (*protocol.STLMTUPolicy, error) {
 	if mode == "" {
 		mode, raw = v.Get("mtu_mode"), v.Get("mtu_bytes")
 	}
-	if mode == "" && raw != "" {
-		mode = "manual"
-	}
 	if mode != "" {
 		mtu := 0
 		if mode == "manual" && raw != "" {
@@ -384,15 +381,12 @@ func parsePlainSTLOptions(v url.Values, side, backend string) (*protocol.STLPlai
 		return nil, err
 	}
 	mode := v.Get(stlFieldName("tx_queue_mode", side))
-	if mode == "" && v.Get(stlFieldName("tx_queue_packets", side)) != "" {
-		mode = "managed"
-	}
 	if mode != "" {
 		q := protocol.STLTXQueuePolicy{Managed: mode == "managed"}
 		if mode != "managed" && mode != "unmanaged" {
 			return nil, nativeFormError("Invalid TX queue policy.")
 		}
-		if raw := v.Get(stlFieldName("tx_queue_packets", side)); raw != "" {
+		if raw := v.Get(stlFieldName("tx_queue_packets", side)); q.Managed && raw != "" {
 			x, err := strconv.ParseUint(raw, 10, 32)
 			if err != nil {
 				return nil, nativeFormError("Invalid TX queue count.")
