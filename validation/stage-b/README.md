@@ -395,8 +395,10 @@ NODRIX_TEST_NATIVE_SYSTEMD=1 python3 -B validation/stage-b/native-unit-lifecycle
 
 The fixture provisions only a newly named local-only Agent/unit and
 private store under /opt, checks exact artifact and sibling process
-identity, first start, enablement, detach/re-adoption without restart,
-independent native worker update with preserved backup, and selected
+identity, first start with typed boot enablement verified by native systemd,
+exact activation replay with unchanged service incarnation, explicit idempotent
+enablement, detach/re-adoption without restart, independent native worker
+update with preserved backup, and selected
 unit removal without deleting the journal. It prints the private
 fixture locator; retain that state and any failed unit/worker evidence
 until an exact readback proves the fixture has stopped. This is not
