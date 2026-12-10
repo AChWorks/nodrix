@@ -45,7 +45,7 @@ func TestNativeCreationCleanupArbitration(t *testing.T) {
 	}
 	for _, node := range []string{"node-a", "node-b"} {
 		cert := protocol.Digest([]byte(node + "-cert"))
-		secret := node + "-fixture-secret"
+		secret := node + "-fixture-enrollment-secret"
 		must(s.Register(ctx, protocol.NodeRegistration{Node: node, CertificateSHA256: cert, JoinSHA256: protocol.Digest([]byte(secret)), ExpiresAt: time.Now().Add(time.Hour).UTC().Format(time.RFC3339)}))
 		_, e = s.Join(ctx, cert, protocol.Join{Version: protocol.Version, Node: node, Epoch: s.epoch, Secret: secret})
 		must(e)
