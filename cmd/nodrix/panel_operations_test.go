@@ -209,7 +209,7 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	for _, path := range []string{"/nodes?q=%zz", "/nodes?q=&q=duplicate", "/nodes?engine=", "/nodes?limit=0", "/nodes?node=unused", "/nodes?cursor=" + url.QueryEscape(n.NextCursor) + "&q=other", "/monitoring?node=" + node + "&resource=%zz"} {
 		failed := p.get(path, 422)
 		requirePanelText(t, failed, "Read unavailable")
-		if bytes.Contains(failed, []byte("No matching records.")) {
+		if bytes.Contains(failed, []byte("No matching records.")) || bytes.Contains(failed, []byte("No nodes in this selection. Add a node or change your filters.")) {
 			t.Fatal("failed read rendered absence")
 		}
 	}
@@ -220,11 +220,12 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	requirePanelText(t, localized, `lang="fa" dir="rtl"`)
 	p.get("/nodes?lang=en", 200)
 	empty := p.get("/nodes?q=does-not-exist", 200)
-	requirePanelText(t, empty, "No matching records.")
+	requirePanelText(t, empty, "No nodes in this selection. Add a node or change your filters.")
+	requirePanelText(t, empty, `href="/node-onboarding"`)
 	cancelRead.Store(true)
 	failed = p.get("/nodes?q=fixture", 422)
 	requirePanelText(t, failed, "Read unavailable")
-	if bytes.Contains(failed, []byte("No matching records.")) {
+	if bytes.Contains(failed, []byte("No matching records.")) || bytes.Contains(failed, []byte("No nodes in this selection. Add a node or change your filters.")) {
 		t.Fatal("unavailable query rendered absence")
 	}
 	rejected, _ := p.post("/operations/preview", url.Values{"node": {node}, "engine": {"address"}, "action": {"ensure"}, "ip": {"invalid-address"}, "draft_id": {"invalid-draft"}}, 422)
