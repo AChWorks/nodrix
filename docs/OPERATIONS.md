@@ -222,7 +222,10 @@ packages. `-no-package-install` selects existing dependencies only;
 Native peer authentication is required for the automatic local
 database path; custom authentication or other package managers use the
 explicit native prerequisite and existing database workflow. Automatic
-missing-package acquisition has not yet received installed qualification.
+missing-package acquisition passed representative installed Debian 13
+qualification at the earlier 726502a candidate; see the exact evidence
+in [R1 #69](https://github.com/AChWorks/nodrix/issues/69). This does not
+qualify every platform or repeat the full installed run for each release.
 
 An identical retry reuses the selected epoch, config, certificate,
 catalog, owner settings and native activation receipt, without a second
@@ -239,9 +242,8 @@ installation rather than changing first-install arguments to overwrite it.
 
 The private real-PostgreSQL/process qualification is
 `python3 -B validation/stage-b/controller-setup.py`. Actual native
-systemd installed evidence and the remaining clean-host acquisition,
-published artifact retrieval, independent Agent join, and physical acceptance gates
-are in [R1 #69](https://github.com/AChWorks/nodrix/issues/69) and its
+systemd installed evidence, publication and retrieval qualification,
+independent Agent join and remaining field acceptance gates are in [R1 #69](https://github.com/AChWorks/nodrix/issues/69) and its
 implementation PR.
 
 ### Release-bound Controller launcher
@@ -282,10 +284,10 @@ native options.
 
 Both generated assets and actual local/HTTPS transfer, mismatched bytes,
 TLS failure, native exit status and cleanup are tested by the packaging
-suite. Private release metadata remains unpublished: the constructed
-official URL is a future distribution locator, not a claim that an
-asset is available there. Actual official/mirror publication, retrieval,
-and clean-host installation remain separate acceptance evidence.
+suite. A candidate manifest records prepublication build intent; actual
+availability is established by the selected [GitHub release](https://github.com/AChWorks/nodrix/releases).
+Official/mirror retrieval and clean-host installation are separate
+acceptance evidence. The first Preview is public, not access-restricted.
 
 ## Private evaluation: installation walkthrough
 
@@ -1813,12 +1815,12 @@ python3 packaging/build-release.py --version <intended-tag> --channel preview --
 (cd /absolute/new/candidate-dir && sha256sum -c SHA256SUMS)
 ```
 
-This prepares a raw executable for S2, a release-bound Controller
-launcher on Linux, an exact Git source archive,
+This prepares a raw executable for S2, both release-bound Controller
+and Agent launchers on Linux, an exact Git source archive,
 binary build information, a CycloneDX module-level SBOM, the selected
 Go module source archives, and the license and notice files found at the
-linked package/module source roots (including Go and the embedded
-Vazirmatn font). The linked module identities are checked against Go
+linked package/module source roots (including Go, the embedded
+Vazirmatn font and Lucide icons). The linked module identities are checked against Go
 build information, not inferred from all entries in `go.sum`.
 `module-source.tar.gz` contains the exact public module proxy responses
 (`.info`, `.mod`, `.zip`) selected by Go, with an inventory of versions,
@@ -1843,9 +1845,11 @@ bytes, paths and executable modes and compares it to the candidate tree
 before rebuilding; an internally consistent archive checksum alone does
 not prove complete or matching project source. The tree check does not
 require Git in the receiving environment or establish publisher trust.
-For candidates containing a Controller launcher, the verifier also
-regenerates it from the archived template and selected release identity
-and compares the exact bytes.
+For Linux candidates, the verifier also checks the required Controller
+and Agent launcher inventory, regenerates both from the archived shared
+template and selected release identity, and compares the exact bytes.
+The manifest counts packaged source modules and additional graph metadata
+separately; the verifier reports their combined graph metadata count.
 The verifier uses a temporary empty module and build cache and only the
 packaged local file proxy, with committed `go.sum` checksums. It checks
 the rebuilt program/module identity, not binary equality (the Git archive
