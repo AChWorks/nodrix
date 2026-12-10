@@ -184,3 +184,45 @@ func TestPanelSharedPresentationContract(t *testing.T) {
 		}
 	}
 }
+
+// The two creation paths serve different operator tasks, even though both
+// ultimately admit native operations. Their visible scope must remain clear.
+func TestPanelCreationTaskLabels(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		paired, single, resources, all := "New two-node connection", "New single-node operation", "Native resources", "All"
+		pairedHelp, singleHelp := "Select two nodes", "Create or manage a resource on one selected node."
+		if lang == "fa" {
+			paired, single, resources, all = "اتصال جدید بین دو نود", "عملیات جدید روی یک نود", "منابع بومی", "همه"
+			pairedHelp, singleHelp = "دو نود را انتخاب کنید", "روی یک نود انتخاب‌شده منبعی ایجاد یا مدیریت کنید."
+		}
+		for _, c := range []struct {
+			page string
+			want []string
+		}{
+			{"overview", []string{single}},
+			{"node", []string{single}},
+			{"connectivity", []string{single, resources}},
+			{"operations", []string{single, "<option value=\"\">" + all + "</option>"}},
+			{"operation_new", []string{"<h1>" + single + "</h1>", singleHelp}},
+			{"connections", []string{paired, resources}},
+			{"connection_new", []string{"<h1>" + paired + "</h1>", pairedHelp, resources}},
+			{"human_connection_new", []string{"<h1>" + paired + "</h1>", pairedHelp}},
+		} {
+			t.Run(lang+"/"+c.page, func(t *testing.T) {
+				var b bytes.Buffer
+				if err := tpl.ExecuteTemplate(&b, "panel.html", panelPresentationFixture(lang, c.page)); err != nil {
+					t.Fatal(err)
+				}
+				for _, want := range c.want {
+					if !strings.Contains(b.String(), want) {
+						t.Errorf("missing task-specific text: %q", want)
+					}
+				}
+			})
+		}
+	}
+}
