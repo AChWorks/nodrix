@@ -164,7 +164,7 @@ func IsCreationRetainedMemberConflictDiagnostic(message string) bool {
 // when a fresh native witness exists, do not substitute name/spec equality
 // for that witness. A matching existing lifecycle inspection can establish
 // the same incarnation for a peer which did not report Ensure continuity.
-func correctionCurrentMember(ctx context.Context, tx pgx.Tx, original Job) (InspectSelection, error) {
+func correctionCurrentMember(ctx context.Context, tx pgx.Tx, original Job, remember func(InspectSelection)) (InspectSelection, error) {
 	c := original.Command
 	sel := retainedCorrectionSelection(c)
 	conflict := func(reason string) (InspectSelection, error) { return sel, correctionMemberConflict(c, reason) }
@@ -208,6 +208,9 @@ func correctionCurrentMember(ctx context.Context, tx pgx.Tx, original Job) (Insp
 	}
 	if record.operation == c.ID {
 		return sel, checkStageDependency(ctx, tx, sel)
+	}
+	if remember != nil {
+		remember(sel)
 	}
 	if c.QuickPairing != nil {
 		return conflict("protected pairing selection changed")
@@ -277,6 +280,9 @@ func correctionCurrentMember(ctx context.Context, tx pgx.Tx, original Job) (Insp
 		if j.Receipt.EnsureContinuity == protocol.EnsureContinuityUnqualified || j.Receipt.EnsureContinuity == "" && witness.CreationNativeIdentity != "" {
 			needNativeReadback = true
 		}
+		if remember != nil {
+			remember(retainedCorrectionSelection(q))
+		}
 		if q.ID == record.operation {
 			found = true
 			latestSeq = seq
@@ -336,7 +342,8 @@ func reviewCorrectionMembers(ctx context.Context, tx pgx.Tx, p *CreationPlanSubm
 			return creationConflict("correction_preserve_verified")
 		}
 		old := retainedCorrectionSelection(j.Command)
-		selected, err := correctionCurrentMember(ctx, tx, j)
+		var equivalent []InspectSelection
+		selected, err := correctionCurrentMember(ctx, tx, j, func(sel InspectSelection) { equivalent = append(equivalent, sel) })
 		if err != nil {
 			return err
 		}
@@ -346,7 +353,7 @@ func reviewCorrectionMembers(ctx context.Context, tx pgx.Tx, p *CreationPlanSubm
 		for i := range p.Stages {
 			deps := append([]InspectSelection{}, p.Stages[i].Dependencies...)
 			for k, dep := range deps {
-				if samePairSelection(dep, old) {
+				if slices.ContainsFunc(equivalent, func(prior InspectSelection) bool { return samePairSelection(dep, prior) }) {
 					deps[k] = selected
 				}
 			}
@@ -374,7 +381,7 @@ func confirmCorrectionMembers(ctx context.Context, tx pgx.Tx, plan CreationPlanR
 	var retained []InspectSelection
 	for _, j := range correctionRetainedJobs(plan.Pair, plan.Epoch, plan.WriterGeneration, history) {
 		old := retainedCorrectionSelection(j.Command)
-		current, err := correctionCurrentMember(ctx, tx, j)
+		current, err := correctionCurrentMember(ctx, tx, j, nil)
 		if err != nil {
 			return nil, err
 		}

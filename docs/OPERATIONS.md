@@ -3124,6 +3124,20 @@ verified siblings and unchanged remaining commands are retained. The
 optional `dependencies` array selects `stage_id` and the exact
 `before` and `after` InspectSelection records. Dependencies pointing to
 an explicitly corrected earlier command follow its replacement identity.
+An independent verified, equivalent no-effect Ensure of a successful
+ordinary member does not invalidate correction permanently. The preview
+includes the exact current retained selection in its reviewed dependencies
+while preserving the original successful Job and receipt. A later refresh
+requires a new review; confirmation never silently rebinds the member.
+Compatible peers can report optional `creation_ensure_continuity_v1`
+evidence (the exact retained Ensure origin, not permission to remove).
+The native incarnation witness, where available, must agree. Legacy
+receipts without that witness qualify only retained managed-record
+continuity, not proof of an unobserved native incarnation. Changed or
+unqualified evidence requires inspection/reconciliation or a new reviewed
+selection of the valid resource; no automatic inspection or upgrade
+prerequisite is added to ordinary Ensure.
+
 An uncertain or pending effect must first be reconciled. The general
 explicit remaining-plan preview remains available for other changes,
 including alternate resource identities and stage selection.
@@ -3144,7 +3158,8 @@ ownership, current removal authority and no retained independent/shared
 use. Protected STL identities/material, preexisting or reused resources,
 and unproved or changed effects remain untouched. The provider and Agent
 recheck the selected incarnation. A legitimate new use before cleanup
-dispatch wins; during a dispatched or uncertain cleanup only conflicting
+dispatch wins, including an unsettled STL tuning operation explicitly
+selecting the candidate as a provider dependent; during a dispatched or uncertain cleanup only conflicting
 new use of that resource receives a retryable conflict. Inspect and use
 ordinary Reconcile for an unresolved effect, then refresh/retry or choose
 another resource. Independent operations and explicit authorized

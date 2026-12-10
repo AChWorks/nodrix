@@ -586,14 +586,37 @@ func testOwnerCreationRuntimeMTLS(t *testing.T, ctx context.Context, s *controll
 		!reflect.DeepEqual(retry.Plan.Stages[1].Commands, badReview.Plan.Stages[1].Commands) {
 		t.Fatal("correction did not preserve verified and remaining intent")
 	}
+	// An unchanged retry may itself be rejected. A later refresh must
+	// update its already-reviewed equivalent dependency, not force the
+	// user to reconstruct the entire correction.
+	unchangedEdit := edit
+	unchangedEdit.Operations = []controller.CreationOperationChange{{OperationID: badChild.Command.ID}}
+	var unchangedRetry controller.CreationOwnerReview
+	request("POST", "/v1/creation-plans/correction-preview", unchangedEdit, 200, &unchangedRetry)
+	confirm(unchangedRetry)
+	cycle()
+	partialAgain := status("owner-correctable", "partial")
+	if partialAgain.History.Stages[1].Children[1].Job.State != "rejected" || fa.count != acount+1 || fb.count != bcount {
+		t.Fatal("unchanged retry unexpectedly repeated successful effect")
+	}
+	refresh3 := refresh
+	refresh3.ID = "retained-member-refresh-after-rejection"
+	request("POST", "/v1/operations/submit", refresh3, 202, nil)
+	cycle()
+	edit.ExpectedPlanRevision, edit.ExpectedStageRevision = 2, 2
+	edit.Operations = []controller.CreationOperationChange{{OperationID: partialAgain.History.Stages[1].Children[1].Job.Command.ID, Resource: &fixedResource}}
+	request("POST", "/v1/creation-plans/correction-preview", edit, 200, &retry)
+	if len(retry.Plan.Stages[0].Dependencies) != 1 || retry.Plan.Stages[0].Dependencies[0] != dep(refresh3) || retry.Plan.Stages[1].Dependencies[0] != dep(refresh3) {
+		t.Fatal("repeated correction stranded previously reviewed equivalent dependency")
+	}
 	noJob(retry.Plan.Stages[0].Commands[1].ID)
 	confirm(retry)
 	cycle()
 	waitState("owner-correctable", "pending")
 	cycle()
 	recovered := status("owner-correctable", "complete")
-	if recovered.Progress.PlanRevision != 2 || recovered.Progress.StageRevision != 3 ||
-		!recovered.History.Stages[1].Children[0].Job.Receipt.Equal(*okChild.Receipt) || fa.count != acount+1 || fb.count != bcount+1 {
+	if recovered.Progress.PlanRevision != 3 || recovered.Progress.StageRevision != 4 ||
+		!recovered.History.Stages[2].Children[0].Job.Receipt.Equal(*okChild.Receipt) || fa.count != acount+1 || fb.count != bcount+1 {
 		t.Fatal("correction repeated a successful effect or lost original receipt")
 	}
 	t.Log("R1_RETAINED_MEMBER_REFRESH_CONTINUATION_PASS exact reviewed refresh, stale review, pending effect, original receipt, no duplicate native effect")
