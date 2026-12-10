@@ -195,7 +195,7 @@ func newPanelTemplate() (*template.Template, error) {
 		"probeKinds":       func() []string { return []string{"icmp", "tcp", "udp_echo", "tls", "http", "https", "dns"} },
 		"probeLayers":      func() []string { return []string{"reachability", "underlay", "overlay", "endpoint", "application"} },
 		"probeProtocolFields": func() []string {
-			return []string{"probe_target_id", "probe_bind_address", "probe_interface", "probe_host", "probe_http_path", "probe_expected_status", "probe_dns_query"}
+			return []string{"probe_target_id", "probe_bind_address", "probe_interface"}
 		},
 		"probeSourceFields":     func() []string { return []string{"source_group", "source_country", "source_network", "source_asn"} },
 		"probeTargetFields":     func() []string { return []string{"target_group", "target_country", "target_network", "target_asn"} },

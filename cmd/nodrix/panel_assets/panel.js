@@ -103,3 +103,45 @@ for (const section of document.querySelectorAll("[data-auth-when]")) {
   select.addEventListener("change", update);
   update();
 }
+
+// Presentation only: the server still receives and validates the same values.
+// Hidden optional controls keep their values when a user switches back.
+for (const section of document.querySelectorAll("[data-display-when]")) {
+  const [name, values] = section.dataset.displayWhen.split(":");
+  const control = section.closest("form")?.elements.namedItem(name);
+  if (!control) continue;
+  const update = () => {
+    const active = values.split(",").includes(control.value);
+    section.hidden = !active;
+    // Probe-specific values that are invalid for the selected protocol must
+    // not be submitted. Re-enabling restores the unsaved input.
+    if (section.hasAttribute("data-omit-when-hidden"))
+      for (const input of section.querySelectorAll("input,select,textarea")) input.disabled = !active;
+  };
+  control.addEventListener("change", update);
+  addEventListener("pageshow", update);
+  update();
+}
+
+// A configured draft belongs to the submitted endpoint/path selection.
+for (const form of document.querySelectorAll("[data-connection-selection]")) {
+  const configuration = document.querySelector("[data-connection-configuration]");
+  const notice = document.querySelector("[data-selection-changed]");
+  if (!configuration || !notice) continue;
+  const key = values => {
+    return JSON.stringify(["node_a", "node_b", "connectivity", "transfer",
+      ...(values.get("connectivity") === "new" ? ["mode"] : [])].map(name => values.get(name)));
+  };
+  const draftForm = configuration.querySelector("form");
+  if (!draftForm) continue;
+  const initial = key(new FormData(draftForm));
+  const update = () => {
+    const changed = initial !== key(new FormData(form));
+    configuration.hidden = changed;
+    notice.hidden = !changed;
+  };
+  form.addEventListener("input", update);
+  form.addEventListener("change", update);
+  addEventListener("pageshow", update);
+  update();
+}

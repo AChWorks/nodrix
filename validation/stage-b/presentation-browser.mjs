@@ -61,6 +61,58 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
             const weights = await field.evaluate(el => [Number(getComputedStyle(el).fontWeight),Number(getComputedStyle(el.querySelector("input")).fontWeight)]);
             if (weights[1] >= weights[0]) failures.push({lang,issue:"label/value hierarchy",weights});
         }
+        // Actual form controls, not snapshots: preserve draft data across
+        // changes and never expose stale connection configuration.
+        const selectionForm = page.locator("[data-connection-selection]");
+        const networkPath = selectionForm.locator("select[name=connectivity]");
+        const stlMode = selectionForm.locator("select[name=mode]");
+        const configured = page.locator("[data-connection-configuration]");
+        const selectionNotice = page.locator("[data-selection-changed]");
+        const initialPath = await networkPath.inputValue();
+        const initialMode = await stlMode.inputValue();
+        await networkPath.selectOption("direct");
+        if (await stlMode.isVisible() || await configured.isVisible() || !await selectionNotice.isVisible())
+            failures.push({lang,issue:"direct path still shows link mode or stale draft"});
+        await networkPath.selectOption("existing");
+        if (await stlMode.isVisible()) failures.push({lang,issue:"reuse path shows new-link mode"});
+        await networkPath.selectOption(initialPath);
+        if (!await stlMode.isVisible() || await stlMode.inputValue() !== initialMode ||
+            !await configured.isVisible() || await selectionNotice.isVisible())
+            failures.push({lang,issue:"restoring path does not recover original draft"});
+        await page.goto(url("path_new",lang));
+        const directions = page.locator("select[name=mode]");
+        const forward = page.locator('fieldset[data-display-when="mode:both,forward"]');
+        const reverse = page.locator('fieldset[data-display-when="mode:both,reverse"]');
+        await directions.selectOption("both");
+        await reverse.locator("input[name=r_duration]").fill("9");
+        await directions.selectOption("forward");
+        if (!await forward.isVisible() || await reverse.isVisible()) failures.push({lang,issue:"forward path form visibility"});
+        await directions.selectOption("reverse");
+        if (await forward.isVisible() || !await reverse.isVisible() || await reverse.locator("input[name=r_duration]").inputValue() !== "9")
+            failures.push({lang,issue:"reverse path form or retained input"});
+        await directions.selectOption("both");
+        if (!await forward.isVisible() || !await reverse.isVisible()) failures.push({lang,issue:"both direction form visibility"});
+        await page.setViewportSize({width:1024,height:720});
+        await page.locator("main button.primary").last().scrollIntoViewIfNeeded();
+        const sidebar = await page.locator("#navigation").evaluate(el => ({top:el.getBoundingClientRect().top, position:getComputedStyle(el).position}));
+        if (sidebar.top < 0 || sidebar.position !== "sticky") failures.push({lang,issue:"desktop navigation lost while scrolling",sidebar});
+        await page.goto(url("probe_definition_form",lang));
+        const protocol = page.locator("select[name=probe_kind]");
+        if (await protocol.count()) {
+            await protocol.selectOption("https");
+            const host = page.locator("input[name=probe_host]"), path = page.locator("input[name=probe_http_path]"), port = page.locator("input[name=probe_port]"), dns = page.locator("input[name=probe_dns_query]");
+            await path.fill("/status");
+            await protocol.selectOption("icmp");
+            if (await host.isVisible() || await path.isVisible() || await port.isVisible() || !await path.isDisabled() || !await port.isDisabled())
+                failures.push({lang,issue:"ICMP shows or submits inapplicable fields"});
+            await protocol.selectOption("dns");
+            if (!await host.isVisible() || !await dns.isVisible() || !await port.isVisible() || await path.isVisible())
+                failures.push({lang,issue:"DNS field visibility"});
+            await protocol.selectOption("https");
+            if (!await path.isVisible() || await path.isDisabled() || await path.inputValue() !== "/status" || await dns.isVisible())
+                failures.push({lang,issue:"HTTP draft input not restored"});
+        } else failures.push({lang,issue:"probe fixture missing protocol selection"});
+        await page.setViewportSize({width:390,height:844});
         await page.goto(url("backup",lang));
         const theme = page.locator("#theme");
         const before = await page.locator("html").getAttribute("data-theme");
