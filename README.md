@@ -34,25 +34,32 @@ The Controller and Agent are distributed in the same NODRIX executable with diff
 
 The current Preview is distributed for Linux AMD64 with systemd and a compatible libc runtime (GLIBC_2.34 or newer required by the published binary). Debian 13 was used for representative installed testing. Start with a fresh or isolated server that you administer.
 
-### 2. Download and install the Controller
+### 2. Install the Controller
 
-Open the [Preview release page](https://github.com/AChWorks/nodrix/releases) and select a version. Download its `install-controller-linux-amd64.sh`, `nodrix-linux-amd64` and `SHA256SUMS` into the same directory. Establish trust in the selected release and its checksums before execution.
-
-From that directory, verify the downloaded files against the accepted checksums:
-
-```sh
-sha256sum -c --ignore-missing SHA256SUMS
-```
-
-Confirm that both the executable and Controller launcher report `OK`. Then replace `SERVER_IP` with your test server's IP address and run as a local administrator:
+On the selected test server, run the [Preview bootstrap](scripts/install-preview.sh)
+from the trusted NODRIX repository:
 
 ```sh
-sudo sh ./install-controller-linux-amd64.sh -ip SERVER_IP
+curl -fsSL https://raw.githubusercontent.com/AChWorks/nodrix/main/scripts/install-preview.sh | bash
 ```
 
-If already signed in as root, omit `sudo`.
+The installer detects the local server IP automatically. Leave the domain
+empty for direct IP HTTPS on port 7788. If using an existing same-host
+HTTPS ingress, enter its domain and optional public port (default 443).
+The published Preview does not automatically provision domain HTTPS at first
+installation. If address discovery is ambiguous, select the server IP;
+for NAT or a different public endpoint, pass explicit native options.
+The installer requests administrator
+access if needed, verifies the pinned published Preview launcher and
+executable, prepares native prerequisites, PostgreSQL and the Controller
+service, and reports the dashboard and initial owner access details.
+No Go compiler or manual database creation is required for the ordinary
+supported installation.
 
-The native setup prepares the Controller service and local PostgreSQL database. No Go compiler is required on the target. See [Controller setup](docs/OPERATIONS.md#fresh-controller-host-setup) for prerequisites, database and HTTPS options, and [launcher verification](docs/OPERATIONS.md#release-bound-controller-launcher) for alternate artifact sources.
+For automation, append `-s -- -ip SERVER_IP` to the Bash invocation.
+For existing installations, custom HTTPS/ingress, offline installation,
+or independently verified downloads, use the
+[Controller setup and release launcher guide](docs/OPERATIONS.md#fresh-controller-host-setup).
 
 ### 3. Open the dashboard
 

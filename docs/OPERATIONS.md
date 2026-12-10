@@ -221,7 +221,19 @@ with `-panel-cert` and `-panel-key`; a selected domain URL without a
 pair uses existing same-host HTTPS ingress. The command does not create
 or modify that ingress or prove its external reachability. The existing
 panel configuration and native certificate/ACME workflow remain available
-for explicit later changes. Saved SSH credentials are opt-in
+for explicit later changes. In the post-Preview development candidate,
+`setup controller -ip SERVER_IP -acme-domain DOMAIN -accept-acme-terms`
+also selects native automatic TLS at first installation; its default local
+listener is :443, with the service account receiving only the required
+low-port bind capability. Public DNS and TLS-ALPN-01 access to port 443
+must actually reach the selected listener. A selected local forwarded
+port is possible; arbitrary public ports use the existing certificate or
+HTTPS ingress path. The native first-install probe attempts HTTPS with the selected domain
+and normal system CA trust; it reports a specific unconfirmed readiness
+error if certificate issuance or the HTTPS endpoint is not ready. Local
+verified HTTPS is not proof of external reachability. The current published Preview pin does not expose
+these new native setup flags; the bootstrap enables them only after a
+verified supporting release is published. Saved SSH credentials are opt-in
 (`-save-ssh-credentials`); no SSH password/key is required to set up
 the Controller. Agent artifacts in the generated default profile are
 the selected same-platform executable; use a separately verified
@@ -261,6 +273,22 @@ independent Agent join and remaining field acceptance gates are in [R1 #69](http
 implementation PR.
 
 ### Release-bound Controller launcher
+
+For the ordinary interactive Preview first installation, see
+[README Getting started](../README.md#getting-started). The trusted
+repository bootstrap selects the explicitly pinned published Preview
+launcher by SHA-256, discovers the local IP from SSH/route/interface evidence,
+asks for an optional domain and public port, and only asks for an IP when
+no unambiguous local address is available. Local discovery is not proof of
+external NAT reachability. The pinned Preview's domain path requires an
+existing same-host HTTPS ingress and leaves it unchanged. It delegates setup to the verified launcher below. It does not select a
+different release implicitly. An operator can pass native flags for
+unattended setup or download and verify the launcher independently.
+The repository script itself must come from a trusted source; it is not
+a self-authenticating trust mechanism. Refresh its version/digest only
+after verifying the corresponding published Preview. There is no Stable
+bootstrap until a Stable release is actually available.
+
 
 The Linux release candidate includes platform-specific
 `install-controller-linux-ARCH.sh` and `install-agent-linux-ARCH.sh`

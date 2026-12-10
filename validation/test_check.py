@@ -53,15 +53,37 @@ class SelectionTests(unittest.TestCase):
         p = check.plan(["packaging/install-release.sh.in", "validation/check.py"], GRAPH)
         self.assertEqual(len(p["commands"]), 2)
         self.assertTrue(all(c[0] == "python3" for c in p["commands"]))
+        self.assertEqual(check.plan(["scripts/install-preview.sh"], GRAPH)["commands"],
+                         [list(check.PACKAGING)])
 
     def test_fixture_and_historical(self):
         p = check.plan(["validation/stage-b/paired-receiver.py"], GRAPH)
         self.assertEqual(p["commands"], [["python3", "-B", "validation/stage-b/test-paired-receiver.py"]])
         self.assertEqual(check.plan(["validation/stage-a/local/go.mod"], GRAPH)["commands"], [])
         p = check.plan(["validation/stage-b/installed-process.py"], GRAPH)
-        self.assertEqual(p["commands"], [])
+        self.assertEqual(p["commands"], [["python3", "-B", "validation/stage-b/test-native-stl-managed.py"]])
         self.assertTrue(any("Opt-in installed-process" in item for item in p["manual"]))
         self.assertEqual(self.go(["cmd/nodrix/panel_assets/notice.md"]), ["./cmd/nodrix"])
+
+    def test_reviewed_native_text_modes_and_mixed(self):
+        comment = "internal/shared/a.go"
+        catalog = "cmd/nodrix/panel_text.go"
+        modes = {comment: "comment_or_format", catalog: "catalog_text"}
+        self.assertEqual(check.plan([comment], GRAPH, modes)["commands"], [])
+        self.assertEqual(check.plan([catalog], GRAPH, modes)["commands"], [check.CATALOG_CHECK])
+        mixed = check.plan([comment, catalog, "internal/leaf/a.go"], GRAPH, modes)
+        self.assertEqual(mixed["commands"][0], check.CATALOG_CHECK)
+        self.assertIn("./internal/leaf", mixed["commands"][-1])
+        self.assertNotIn("./internal/shared", mixed["commands"][-1])
+        mixed = check.plan([catalog, "cmd/nodrix/main.go"], GRAPH, modes)
+        self.assertNotIn(check.CATALOG_CHECK, mixed["commands"])
+        self.assertEqual(check.plan(["validation/impact/main.go"], GRAPH)["commands"],
+                         [["go", "test", "./validation/impact"]])
+
+    def test_transitive_fixture_inputs(self):
+        for path in ("native-composed-nodes.py", "native-connected-lifecycle.py", "native-unit-lifecycle.py"):
+            self.assertEqual(check.plan(["validation/stage-b/" + path], GRAPH)["commands"],
+                             [["python3", "-B", "validation/stage-b/test-native-stl-managed.py"]])
 
     def test_markdown_local_links(self):
         with tempfile.TemporaryDirectory() as d:

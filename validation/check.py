@@ -11,9 +11,16 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGING = ("python3", "-B", "-m", "unittest", "discover", "-s", "packaging", "-p", "test_*.py")
 FIXTURE_TESTS = {
-    "native-stl-managed.py": "test-native-stl-managed.py",
-    "paired-receiver.py": "test-paired-receiver.py",
+    # Local tests and the actual helper inputs they load transitively.
+    "test-native-stl-managed.py": {
+        "native-stl-managed.py", "native-composed-nodes.py",
+        "native-connected-lifecycle.py", "native-unit-lifecycle.py", "installed-process.py",
+    },
+    "test-paired-receiver.py": {"paired-receiver.py"},
 }
+IMPACT = "validation/impact/"
+CATALOG_CHECK = ["go", "test", "-count=1", "./cmd/nodrix", "-run",
+                 "^TestPanel.*(Presentation|Catalog|Labels|Text)"]
 META = {"achworks.yaml", ".gitignore", "LICENSE"}
 SELECTOR = {"validation/check.py", "validation/test_check.py"}
 
@@ -46,6 +53,38 @@ def doc(path):
             or (path.endswith(".md") and path.startswith(("docs/", "validation/"))))
 
 
+def text_modes(base, paths):
+    pairs = []
+    for path in paths:
+        if not path.endswith(".go") or path.startswith(IMPACT):
+            continue
+        source = ROOT / path
+        if not source.is_file():
+            continue
+        previous = subprocess.run(["git", "show", f"{base}:{path}"], cwd=ROOT,
+                                  capture_output=True)
+        if previous.returncode != 0:
+            continue  # new or renamed source, not a proved text-only edit
+        try:
+            pairs.append({"Path": path, "Before": previous.stdout.decode("utf-8"),
+                          "After": source.read_text(encoding="utf-8")})
+        except UnicodeError:
+            continue
+    if not pairs:
+        return {}
+    # Standard-library-only native Go syntax/token comparison; never run
+    # it for Markdown-only work. Failure is conservative, not a skipped gate.
+    try:
+        result = subprocess.run(["go", "run", "./validation/impact"], cwd=ROOT,
+                                input=json.dumps(pairs), text=True, capture_output=True)
+        if result.returncode == 0:
+            return json.loads(result.stdout)
+    except (OSError, ValueError):
+        pass
+    print("Text-only classification unavailable; retaining ordinary validation.", flush=True)
+    return {}
+
+
 def classify(paths, graph=None):
     """Returns (Go package paths, packaging checks, selector checks, fixture paths, manual review)."""
     go_paths, fixtures, manual = set(), set(), set()
@@ -60,19 +99,20 @@ def classify(paths, graph=None):
         if path in SELECTOR:
             selector = True
             continue
+        if path.startswith(IMPACT):
+            continue
         if path.startswith("validation/stage-a/"):
             # Concluded experiment; archived, not part of runtime validation.
             manual.add("Historical Stage A changes: verify the pinned reproduction reference.")
             continue
-        if path.startswith("packaging/") and not path.startswith("packaging/systemd/"):
+        if path == "scripts/install-preview.sh" or (path.startswith("packaging/") and not path.startswith("packaging/systemd/")):
             package_checks = True
             continue
         if path.startswith("validation/stage-b/") and not path.endswith(".go"):
             name = Path(path).name
-            if name in FIXTURE_TESTS:
-                fixtures.add(FIXTURE_TESTS[name])
-            elif name in FIXTURE_TESTS.values():
-                fixtures.add(name)
+            for test, inputs in FIXTURE_TESTS.items():
+                if name == test or name in inputs:
+                    fixtures.add(test)
             # Other fixtures can dynamically load installed-process helpers.
             if name in {"installed-process.py", "test-installed-process-lifecycle.py"}:
                 manual.add("Opt-in installed-process lifecycle checks: see validation/stage-b/README.md; no automatic private PostgreSQL/process run.")
@@ -128,9 +168,15 @@ def classify(paths, graph=None):
     return selected, package_checks, selector, sorted(fixtures), sorted(manual)
 
 
-def plan(paths, graph=None):
-    go, pkg, selector, fixtures, manual = classify(paths, graph)
+def plan(paths, graph=None, modes=None):
+    modes = modes or {}
+    ordinary = [p for p in paths if modes.get(p) not in {"comment_or_format", "catalog_text"}]
+    go, pkg, selector, fixtures, manual = classify(ordinary, graph)
     commands = []
+    if any(p.startswith(IMPACT) for p in paths):
+        commands.append(["go", "test", "./validation/impact"])
+    if any(modes.get(p) == "catalog_text" for p in paths) and "./..." not in go and "./cmd/nodrix" not in go:
+        commands.append(list(CATALOG_CHECK))
     if selector:
         commands.append(["python3", "-B", "-m", "unittest", "discover", "-s", "validation", "-p", "test_check.py"])
     if pkg:
@@ -143,7 +189,9 @@ def plan(paths, graph=None):
         manual.append("Select applicable opt-in browser, database, native or release qualification; default skips are not evidence.")
     for f in fixtures:
         commands.append(["python3", "-B", f"validation/stage-b/{f}"])
-    return {"paths": paths, "commands": commands, "manual": manual}
+    return {"paths": paths, "nonfunctional": {p: modes[p] for p in paths
+             if modes.get(p) in {"comment_or_format", "catalog_text"}},
+            "commands": commands, "manual": manual}
 
 
 def markdown_lines(path):
@@ -208,7 +256,7 @@ def main():
     args = parser.parse_args()
     base = git("rev-parse", "--verify", "--end-of-options", args.base + "^{commit}").decode().strip()
     paths = changed(base)
-    result = plan(paths)
+    result = plan(paths, modes=text_modes(base, paths))
     print(json.dumps(result, indent=2), flush=True)
     if args.run:
         subprocess.run(["git", "diff", "--check", base, "--"], cwd=ROOT, check=True)
@@ -221,7 +269,7 @@ def main():
                 compile(source.read_bytes(), path, "exec")
             elif path.endswith(".sh") and source.is_file():
                 subprocess.run(["bash", "-n", path], cwd=ROOT, check=True)
-            elif path.endswith(".mjs") and source.is_file():
+            elif path.endswith((".mjs", ".js")) and source.is_file():
                 if shutil.which("node"):
                     subprocess.run(["node", "--check", path], cwd=ROOT, check=True)
                 else:

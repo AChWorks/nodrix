@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -8,6 +9,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"io"
@@ -105,6 +107,12 @@ func panelTLSFixtureWrite(t *testing.T, path string, data []byte) {
 // DNS-independent loopback transport. Each HTTP request uses a new handshake.
 func panelTLSFixtureServe(t *testing.T, cfg panelConfig, roots *x509.CertPool) *http.Client {
 	t.Helper()
+	client, _ := panelTLSFixtureServeAt(t, cfg, roots)
+	return client
+}
+
+func panelTLSFixtureServeAt(t *testing.T, cfg panelConfig, roots *x509.CertPool) (*http.Client, string) {
+	t.Helper()
 	h, err := newPanel(context.Background(), cfg, nil, "")
 	if err != nil {
 		t.Fatal(err)
@@ -136,7 +144,7 @@ func panelTLSFixtureServe(t *testing.T, cfg panelConfig, roots *x509.CertPool) *
 		}
 	})
 	return &http.Client{Transport: tr, Timeout: 5 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, l.Addr().String()
 }
 
 func panelTLSFixtureLogin(t *testing.T, client *http.Client, serial int64, lang string) {
@@ -321,6 +329,32 @@ func TestPanelACMEOfflineCache(t *testing.T) {
 			client := panelTLSFixtureServe(t, c, ca.roots)
 			panelTLSFixtureLogin(t, client, 20, "en")
 		})
+	}
+	// The host installer must verify the actual HTTPS endpoint using
+	// normal trust rather than report readiness from a TCP connection.
+	// Set the test-only CA in this already isolated subprocess before
+	// the native probe's system root lookup.
+	trustFile := filepath.Join(t.TempDir(), "fixture-ca.pem")
+	panelTLSFixtureWrite(t, trustFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.cert.Raw}))
+	t.Setenv("SSL_CERT_FILE", trustFile)
+	_, address := panelTLSFixtureServeAt(t, c, ca.roots)
+	selected := c
+	selected.Listen = address
+	path := filepath.Join(t.TempDir(), "panel.json")
+	if err := writeNewPanelConfig(path, selected); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result bytes.Buffer
+	if err := runControllerSetupPanelProbe(context.Background(), bytes.NewReader(raw), &result); err != nil {
+		t.Fatal(err)
+	}
+	var observed map[string]string
+	if err := json.Unmarshal(result.Bytes(), &observed); err != nil || observed["state"] != "local_https_verified" {
+		t.Fatalf("native automatic TLS probe: %v %s", err, result.String())
 	}
 	if n := guard.attempts.Load(); n != 0 {
 		t.Fatalf("unexpected ACME HTTP attempt: %d", n)

@@ -140,7 +140,7 @@ func TestDefaultAgentBootstrapTemplateSystemdSyntax(t *testing.T) {
 }
 
 func TestControllerBootstrapTemplateUsesNativeDefinition(t *testing.T) {
-	raw, err := ControllerBootstrapTemplate("nodrix-test", "/usr/local/libexec/nodrix-test", 123, 456)
+	raw, err := ControllerBootstrapTemplate("nodrix-test", "/usr/local/libexec/nodrix-test", 123, 456, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,16 @@ func TestControllerBootstrapTemplateUsesNativeDefinition(t *testing.T) {
 			t.Fatalf("missing %q", want)
 		}
 	}
-	if _, err := ControllerBootstrapTemplate("../other", "/opt/nodrix", 123, 456); err == nil {
+	if strings.Contains(string(raw), "AmbientCapabilities=") {
+		t.Fatal("ordinary high-port install acquired an unnecessary capability")
+	}
+	low, err := ControllerBootstrapTemplate("nodrix-test", "/usr/local/libexec/nodrix-test", 123, 456, true)
+	if err != nil || !strings.Contains(string(low), "AmbientCapabilities=CAP_NET_BIND_SERVICE\n") ||
+		!strings.Contains(string(low), "CapabilityBoundingSet=CAP_NET_BIND_SERVICE\n") ||
+		!strings.Contains(string(low), "User=123\n") {
+		t.Fatalf("selected low-port template: %v %s", err, low)
+	}
+	if _, err := ControllerBootstrapTemplate("../other", "/opt/nodrix", 123, 456, false); err == nil {
 		t.Fatal("invalid native instance accepted")
 	}
 }

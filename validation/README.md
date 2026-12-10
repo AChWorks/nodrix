@@ -32,14 +32,16 @@ qualification suite automatically.
 | Validation fixture | Fixture-specific local tests when available; relevant documented opt-in checks only |
 | Validation selector | Its own selection tests |
 
-A genuinely comment-only or translation/display-text change embedded in
-executable source may need only diff review, syntax or the specific
-message/catalog test. The automatic planner conservatively treats changed
-Go source/templates as code because their paths alone cannot establish
-non-functional intent. Review that plan rather than running unrelated
-tests merely because a path matches. Never skip a behavioral, build-tag,
-embedded-template or contract change based on its label. No hosted
-workflow currently auto-runs these checks.
+The standard-library Go comparator proves ordinary comment/format-only
+changes by comparing parsed source tokens. For the known bilingual panel
+catalogs it can also prove edits to existing literal display values,
+without masking keys, types or other expressions. Such catalog edits run
+focused presentation/catalog tests. New/deleted sources, compiler/build
+directives, non-prose comments, unexpected structures and unclassified
+template/label edits keep ordinary validation. Mixed changes combine the
+affected checks; the classifier is not a proof of arbitrary behavior.
+The planner never runs the Go comparator for documentation-only work.
+No hosted workflow currently auto-runs these checks.
 
 Run the full race regression once where warranted; explicit `go vet` is
 followed by `go test -race -vet=off -count=1` rather than repeating vet
