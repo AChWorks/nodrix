@@ -25,7 +25,9 @@ if [ "${1-}" = --help ]; then
     exit 0
 fi
 if [ "${1-}" = --artifact ]; then
-    [ "$#" -ge 2 ] && [ -n "$2" ] || fail 'select an artifact file or HTTPS URL'
+    if [ "$#" -lt 2 ] || [ -z "$2" ]; then
+        fail 'select an artifact file or HTTPS URL'
+    fi
     source=$2
     shift 2
 fi
