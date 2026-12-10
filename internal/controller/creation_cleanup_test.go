@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -55,7 +56,7 @@ func TestNativeCreationCleanupArbitration(t *testing.T) {
 	features := protocol.ResourceFeatures()
 	poll := func(node string, f []string) []protocol.Command {
 		t.Helper()
-		r, e := s.Poll(ctx, node, protocol.PollRequest{Version: protocol.Version, Node: node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ConfiguredAdapters: []string{"frp"}, ResourceFeatures: f})
+		r, e := s.Poll(ctx, node, protocol.PollRequest{Version: protocol.Version, Node: node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ConfiguredAdapters: []string{"frp", "probe"}, ProbeControl: true, ResourceFeatures: f})
 		must(e)
 		return r.Commands
 	}
@@ -71,7 +72,7 @@ func TestNativeCreationCleanupArbitration(t *testing.T) {
 	}
 	commands := map[string]protocol.Command{}
 	var endpoints []PairEndpoint
-	for i, key := range []string{"removed", "shared", "clean", "unknown-result", "no-proof", "rejected"} {
+	for i, key := range []string{"clean", "removed", "shared", "unknown-result", "no-proof", "probe-shared", "rejected"} {
 		node := "node-a"
 		if key == "rejected" {
 			node = "node-b"
@@ -130,6 +131,22 @@ func TestNativeCreationCleanupArbitration(t *testing.T) {
 	}
 	// A legitimate new relationship admitted before dispatch wins.
 	must(group("preserve-shared", commands["shared"]))
+	// A monitoring resource explicitly referencing this member is also
+	// independent use, even without a connection or service association.
+	target := commands["probe-shared"]
+	raw, err := json.Marshal(target.Resource)
+	must(err)
+	probe := protocol.Resource{Engine: "probe", Instance: "keep-monitoring", Probe: &protocol.ProbeDefinition{
+		Interval: "60s", Spec: protocol.NativeProbeSpec{ID: "keep-monitoring", Kind: "tcp", Layer: "endpoint", Address: "127.0.0.1", Port: 24006,
+			Dependency: &protocol.ProbeDependency{Node: target.Node, Epoch: target.Epoch, Resource: target.Resource.Key(), Fence: target.Fence, SpecSHA256: protocol.Digest(raw)}}}}
+	monitor, err := s.PreviewOperation(ctx, protocol.Command{ID: "monitor-keep", Node: "node-b", Action: "ensure", Resource: probe}, actor)
+	must(err)
+	must(s.SubmitPrepared(ctx, monitor, actor))
+	got = poll("node-b", features)
+	if len(got) != 1 || got[0].ID != monitor.ID {
+		t.Fatal("monitor not dispatched", got)
+	}
+	receipt(monitor, "verified", "present", false)
 	staleEnsure := prepare("stale-ensure", "ensure", commands["clean"])
 	s.creationCleanupAuthority.Store(&authority)
 	oldFeatures := slices.DeleteFunc(slices.Clone(features), func(f string) bool { return f == protocol.ResourceFeatureCreationCleanup })
@@ -167,6 +184,12 @@ func TestNativeCreationCleanupArbitration(t *testing.T) {
 	inspect := prepare("inspect-in-flight", "inspect", commands["clean"])
 	must(s.SubmitPrepared(ctx, inspect, actor))
 	receipt(cleanup["clean"], "verified", "absent", false)
+	view, e = s.ReadCreationPlan(ctx, p.WorkflowID)
+	must(e)
+	if view.Progress.Failure == nil || view.Progress.Failure.OperationID != commands["removed"].ID || view.Progress.Failure.RemovalOperationID != removed.ID {
+		t.Fatal("compensation rewrote original failure anchor", view.Progress)
+	}
+
 	receipt(cleanup["unknown-result"], "uncertain", "", false)
 	conflict(group("unknown-use", commands["unknown-result"]))
 	rec := prepare("reconcile-unknown", "reconcile", commands["unknown-result"])

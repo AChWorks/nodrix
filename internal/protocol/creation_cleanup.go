@@ -28,7 +28,7 @@ func (c Command) validateCreationCleanup() error {
 	if s == nil {
 		return nil
 	}
-	if c.Action != "remove" || !c.Resource.IsEngineInstance() || c.ID != s.OperationID() ||
+	if c.Action != "remove" || !c.Resource.EligibleForCreationCleanup() || c.ID != s.OperationID() ||
 		!ValidID(s.WorkflowID) || !ValidID(s.SourceOperation) || !ValidDigest(s.SourceFingerprint) ||
 		!ValidDigest(s.NativeIdentity) || !ValidDigest(s.NativeRevision) ||
 		c.Path != nil || c.RouteTransition != nil || c.EngineMigration != nil || c.InstanceLifecycle != nil ||
@@ -44,7 +44,7 @@ func (r Receipt) validateCreationProof(c Command, source string) error {
 	if r.CreationNativeIdentity == "" && r.CreationNativeRevision == "" {
 		return nil
 	}
-	if source != "remote" || c.Action != "ensure" || !c.Resource.IsEngineInstance() ||
+	if source != "remote" || c.Action != "ensure" || !c.Resource.EligibleForCreationCleanup() ||
 		c.QuickPairing != nil || c.CreationCleanup != nil || r.State != "verified" ||
 		r.Observed != "present" || r.LocalAuthority || r.CurrentFence != c.Fence ||
 		!ValidDigest(r.CreationNativeIdentity) || !ValidDigest(r.CreationNativeRevision) {
@@ -63,4 +63,10 @@ func (r Receipt) CleanupSelection(c Command, workflow string) (CreationCleanupSe
 	}
 	return CreationCleanupSelection{WorkflowID: workflow, SourceOperation: c.ID, SourceFingerprint: c.Fingerprint(),
 		NativeIdentity: r.CreationNativeIdentity, NativeRevision: r.CreationNativeRevision}, true
+}
+
+// Protected STL identity/material is retained for explicit lifecycle management.
+// Only ordinary non-protected native resources qualify for compensation.
+func (r Resource) EligibleForCreationCleanup() bool {
+	return r.IsEngineInstance() && (r.Link == nil || !r.Link.IsProtectedSTL())
 }

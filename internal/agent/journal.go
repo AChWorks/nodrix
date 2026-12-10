@@ -843,7 +843,7 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		// Exact already-owned state needs no second external effect. This
 		// also prevents a route add from being interpreted as an adoption.
 		if !o.Present || !o.Exact {
-			if provider, ok := a.(engine.FreshCreationAdapter); ok && creationProof && c.Resource.IsEngineInstance() && source == "remote" && !s.Managed && o.Exact && !o.Present {
+			if provider, ok := a.(engine.FreshCreationAdapter); ok && creationProof && c.Resource.EligibleForCreationCleanup() && source == "remote" && !s.Managed && o.Exact && !o.Present {
 				fresh, e = provider.EnsureCreated(ctx, c.Resource)
 			} else {
 				e = a.Ensure(ctx, c.Resource)

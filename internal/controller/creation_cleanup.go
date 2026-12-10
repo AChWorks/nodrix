@@ -198,6 +198,17 @@ OR EXISTS(SELECT 1 FROM creation_workflow_stages st JOIN jobs dependent ON st.se
  LEFT JOIN desired live ON live.node=dependent.node AND live.resource=dependent.resource
  WHERE st.workflow_id=$4 AND st.selection->'dependencies' @> jsonb_build_array(jsonb_build_object('node',$2::text,'resource',$3::text))
  AND (dependent.node<>$2 OR dependent.resource<>$3) AND (dependent.state IN ('queued','dispatched','uncertain') OR live.present))
+OR EXISTS(
+ SELECT 1 FROM (
+  SELECT node,spec FROM desired WHERE present AND (resource LIKE 'route:%' OR resource LIKE 'probe:%')
+  UNION ALL SELECT node,spec FROM returned_state WHERE present AND (resource LIKE 'route:%' OR resource LIKE 'probe:%')
+  UNION ALL SELECT node,command->'resource' FROM jobs WHERE state IN ('queued','dispatched','uncertain') AND (resource LIKE 'route:%' OR resource LIKE 'probe:%')
+  UNION ALL SELECT node,command#>'{route_transition,guard}' FROM jobs WHERE state IN ('queued','dispatched','uncertain') AND command ? 'route_transition'
+ ) d WHERE (d.node=$2 AND (
+  d.spec#>'{route,attachment}' @> jsonb_build_object('engine',$5::text,'instance',$6::text)
+  OR ($5='stl' AND d.spec#>>'{route,link_id}'=$6)))
+ OR d.spec#>'{probe,spec,dependency}' @> jsonb_build_object('node',$2::text,'resource',$3::text)
+ OR d.spec#>'{probe,spec,dependencies}' @> jsonb_build_array(jsonb_build_object('node',$2::text,'resource',$3::text)))
 OR EXISTS(SELECT 1 FROM jobs j WHERE j.state IN ('queued','dispatched','uncertain') AND j.command->>'action' IN ('path_measure','path_service_measure') AND
  (j.command#>'{path_workload,direction,sender,dependencies}' @> jsonb_build_array(jsonb_build_object('node',$2::text,'resource',$3::text)) OR
  j.command#>'{path_workload,direction,receiver,dependencies}' @> jsonb_build_array(jsonb_build_object('node',$2::text,'resource',$3::text))))
@@ -221,7 +232,7 @@ AND NOT EXISTS(SELECT 1 FROM creation_workflow_plans newer WHERE newer.workflow_
 AND EXISTS(SELECT 1 FROM jsonb_array_elements(last.selection->'operations') ref JOIN jobs bad ON bad.id=ref->>'id' WHERE bad.state='rejected')
 AND EXISTS(SELECT 1 FROM jsonb_array_elements(last.selection->'operations') ref JOIN jobs good ON good.id=ref->>'id'
  JOIN jobs removed ON removed.node=good.node AND removed.resource=good.resource AND removed.seq>good.seq
- WHERE good.state='verified' AND removed.state='verified' AND removed.command->>'action'='remove' AND removed.receipt->>'observed'='absent')
+ WHERE good.state='verified' AND removed.state='verified' AND removed.command->>'action'='remove' AND NOT (removed.command ? 'creation_cleanup') AND removed.receipt->>'observed'='absent')
 AND NOT EXISTS(SELECT 1 FROM jobs done WHERE done.command#>>'{creation_cleanup,source_operation}'=j.id AND done.command#>>'{creation_cleanup,workflow_id}'=st.workflow_id)
 ORDER BY st.workflow_id`, node, s.epoch, s.writerGeneration)
 	if err != nil {

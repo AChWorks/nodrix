@@ -57,7 +57,7 @@ func (s *Store) observeCreationFailure(ctx context.Context, tx pgx.Tx, plans []r
 		err = tx.QueryRow(ctx, `SELECT r.command,r.receipt,r.fingerprint FROM jobs j JOIN jobs r
 ON r.node=j.node AND r.resource=j.resource AND r.seq>j.seq
 WHERE j.id=$1 AND j.fingerprint=$2 AND r.state='verified'
-AND r.command->>'action'='remove' AND r.command->>'epoch'=$3
+AND r.command->>'action'='remove' AND NOT (r.command ? 'creation_cleanup') AND r.command->>'epoch'=$3
 AND coalesce(r.command->>'writer_generation','')=$4 AND r.command->'fence'=to_jsonb($5::bigint)
 AND r.command->'resource'=$6::jsonb AND r.receipt->>'observed'='absent'
 ORDER BY r.seq DESC LIMIT 1`, c.ID, c.Fingerprint(), c.Epoch, c.WriterGeneration, c.Fence, raw).Scan(&removal, &receipt, &fingerprint)
