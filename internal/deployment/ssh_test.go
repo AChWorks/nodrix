@@ -179,6 +179,9 @@ func TestSSHCredentialEncryptionAndSelection(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	if fmt.Sprint(key) != "[protected SSH credential key]" || fmt.Sprintf("%#v", key) != "[protected SSH credential key]" {
+		t.Fatal("credential key formatting exposed private state")
+	}
 	wrong, e := LoadSSHCredentialKey(writeKey("other"))
 	if e != nil {
 		t.Fatal(e)
@@ -212,6 +215,7 @@ func TestSSHCredentialEncryptionAndSelection(t *testing.T) {
 			t.Fatal("invalid selection admitted", e)
 		}
 	}
+	//lint:ignore SA9005 Deliberately verify private authentication material cannot be JSON serialized.
 	encoded, e := json.Marshal(auth)
 	if e != nil || string(encoded) != "{}" || strings.Contains(fmt.Sprintf("%+v %#v", auth, auth), "fixture-secret") {
 		t.Fatal("secret exposed")

@@ -75,8 +75,6 @@ var panelOnboardingMessages = map[string][2]string{
 	"onboarding_observation_unconfirmed":      {"Native observation unavailable / reconcile", "مشاهده وضعیت بومی ناموفق / نیازمند تطبیق"},
 	"onboarding_native_verified":              {"Native activation verified", "فعال‌سازی بومی تأیید شده"},
 	"onboarding_unavailable":                  {"Selection unavailable", "انتخاب در دسترس نیست"},
-	"certificate":                             {"Certificate", "گواهی"},
-	"private_key":                             {"Private key", "کلید خصوصی"},
 	"ca":                                      {"Certificate authority", "مرجع صدور گواهی"},
 	"onboarding_other_check":                  {"Other native check", "بررسی بومی دیگر"},
 	"matching_authenticated_runtime_observed": {"Matching authenticated runtime observed", "فرایند احراز هویت‌شده منطبق مشاهده شد"},

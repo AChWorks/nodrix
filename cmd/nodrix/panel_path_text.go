@@ -9,7 +9,6 @@ var panelPathMessages = map[string][2]string{
 	"path_run_id":                    {"Run ID", "شناسه آزمایش"},
 	"path_pair":                      {"Node pair", "جفت نود"},
 	"path_plan":                      {"Plan ID", "شناسه برنامه"},
-	"path_revision":                  {"Plan revision", "نسخه برنامه"},
 	"path_progress":                  {"Child operations", "عملیات فرعی"},
 	"path_form_help":                 {"Select one or both directions. Actual test traffic is sent without changing links, routes, or MTU.", "یک یا هر دو جهت را انتخاب کنید. ترافیک واقعی آزمایشی ارسال می‌شود؛ لینک، Route یا MTU تغییر نمی‌کند."},
 	"path_node_a":                    {"Node A", "نود A"},

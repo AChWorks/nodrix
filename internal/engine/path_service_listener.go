@@ -329,9 +329,13 @@ func serviceTemporaryAccept(err error) bool {
 	if errors.Is(err, net.ErrClosed) {
 		return false
 	}
-	if serviceResourcePressure(err) || errors.Is(err, syscall.ECONNABORTED) || errors.Is(err, syscall.EINTR) || errors.Is(err, syscall.EAGAIN) {
+	// A native TCP accept can be interrupted or lose a pending connection.
+	// Preserve those explicit cases and native resource-pressure handling
+	// without relying on the deprecated, ambiguous Temporary method.
+	if serviceResourcePressure(err) || errors.Is(err, syscall.ECONNABORTED) || errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.EINTR) || errors.Is(err, syscall.EAGAIN) {
 		return true
 	}
 	var e net.Error
-	return errors.As(err, &e) && (e.Timeout() || e.Temporary())
+	return errors.As(err, &e) && e.Timeout()
 }

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -1062,9 +1061,4 @@ func (p *panel) restoreDir(id string) (string, error) {
 		return "", err
 	}
 	return dir, nil
-}
-func closePanelFile(f io.Closer) {
-	if f != nil {
-		_ = f.Close()
-	}
 }

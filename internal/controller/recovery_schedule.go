@@ -93,16 +93,12 @@ func backupScheduleWait(ctx context.Context, delay time.Duration) bool {
 	}
 }
 
-// RunBackupSchedule operates on the already loaded configuration/trust
+// RunBackupScheduleUntil operates on the already loaded configuration/trust
 // generation and Store. Delivery selections are recorded, but the independent
 // configured delivery worker owns transfer. No deletion, automatic restoration or
 // catch-up burst is implied. The Controller owns a single worker per
 // configured schedule; schedules in independently managed processes are
 // not a distributed singleton. A new invocation always has a new ID.
-func (s *Store) RunBackupSchedule(ctx context.Context, p BackupSchedule, material recovery.Material) {
-	s.RunBackupScheduleUntil(ctx, ctx, p, material)
-}
-
 // stop ends admission and waits without canceling an already admitted native
 // attempt. ctx remains the service lifetime and cancels actual work on shutdown.
 func (s *Store) RunBackupScheduleUntil(ctx, stop context.Context, p BackupSchedule, material recovery.Material) {
@@ -112,9 +108,6 @@ func (s *Store) RunBackupScheduleUntil(ctx, stop context.Context, p BackupSchedu
 	})
 }
 
-func runBackupSchedule(ctx context.Context, p BackupSchedule, create func(context.Context) (BackupEntry, error)) {
-	runBackupScheduleUntil(ctx, ctx, p, create)
-}
 func runBackupScheduleUntil(ctx, stop context.Context, p BackupSchedule, create func(context.Context) (BackupEntry, error)) {
 	if p.Paused {
 		return

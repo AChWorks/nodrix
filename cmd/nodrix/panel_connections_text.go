@@ -108,7 +108,6 @@ var panelConnectionMessages = map[string][2]string{
 	"private_key":                       {"Private key reference", "مرجع Private key"},
 	"proxy_bind":                        {"Proxy bind", "Proxy bind"},
 	"client_source":                     {"Client source", "مبدأ Client"},
-	"server_name":                       {"TLS server name", "نام TLS Server"},
 	"trusted_ca":                        {"Trusted CA reference", "مرجع CA مورد اعتماد"},
 	"enable_tls":                        {"Enable TLS", "فعال‌سازی TLS"},
 	"force_tls":                         {"Require TLS", "الزام TLS"},

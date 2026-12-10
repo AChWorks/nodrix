@@ -5,7 +5,6 @@ package engine_test
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"os"
 	"os/user"
@@ -236,7 +235,7 @@ func TestNativeBackhaulRemovalJournalFaults(t *testing.T) {
 				t.Fatal("independent sibling affected", o, err)
 			}
 			execute(cmd("remove-sibling", "remove", sibling), "remote", "verified")
-			t.Log(fmt.Sprintf("native deletion boundary %s: recovered same journal, released claims only after absence, sibling preserved", boundary))
+			t.Logf("native deletion boundary %s: recovered same journal, released claims only after absence, sibling preserved", boundary)
 		})
 	}
 }

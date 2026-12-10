@@ -302,37 +302,28 @@ var panelMessages = map[string][2]string{
 	"staging":                    {"Staging", "فایل‌های موقت"},
 }
 
+// A message key has one owner. Keep lookup and the uniqueness test
+// on the same catalog list so newly added groups cannot shadow old text.
+var panelMessageCatalogs = []map[string][2]string{
+	panelMessages,
+	panelEvidenceMessages,
+	panelOperationMessages,
+	panelConnectionMessages,
+	panelFRPMessages,
+	panelCapabilityMessages,
+	panelProbeMessages,
+	panelPathMessages,
+	panelOnboardingMessages,
+}
+
 func panelText(lang, key string) string {
-	t, ok := panelMessages[key]
-	if !ok {
-		t, ok = panelEvidenceMessages[key]
-	}
-	if !ok {
-		t, ok = panelOperationMessages[key]
-	}
-	if !ok {
-		t, ok = panelConnectionMessages[key]
-	}
-	if !ok {
-		t, ok = panelFRPMessages[key]
-	}
-	if !ok {
-		t, ok = panelCapabilityMessages[key]
-	}
-	if !ok {
-		t, ok = panelProbeMessages[key]
-	}
-	if !ok {
-		t, ok = panelPathMessages[key]
-	}
-	if !ok {
-		t, ok = panelOnboardingMessages[key]
-	}
-	if ok {
-		if lang == "fa" {
-			return t[1]
+	for _, catalog := range panelMessageCatalogs {
+		if t, ok := catalog[key]; ok {
+			if lang == "fa" {
+				return t[1]
+			}
+			return t[0]
 		}
-		return t[0]
 	}
 	return key
 }
