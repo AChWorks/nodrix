@@ -117,12 +117,20 @@ func TestManagedSTLCompanionNativeInstaller(t *testing.T) {
 		t.Fatal(err)
 	}
 	prefix := filepath.Join(filepath.Dir(path), "prefix")
-	if err = os.Mkdir(prefix, 0700); err != nil {
-		t.Fatal(err)
+	// The canonical upstream installer requires an existing prefix with
+	// bin and lib directories. Only this test-owned prefix is initialized.
+	for _, directory := range []string{"bin", "lib"} {
+		if err = os.MkdirAll(filepath.Join(prefix, directory), 0700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	err = m.withNativeSTLBundle(ctx, func(bundle deployment.Staged) error {
-		out, err := applyLocalSTLNative(ctx, localSTLNativePlan{Directory: bundle.Directory, Selection: bundle.Selection, Operation: "install", Prefix: prefix, Backends: "native"}, io.Discard)
+		var nativeLog bytes.Buffer
+		out, err := applyLocalSTLNative(ctx, localSTLNativePlan{Directory: bundle.Directory, Selection: bundle.Selection, Operation: "install", Prefix: prefix, Backends: "native"}, &nativeLog)
 		if err != nil || out.State != "native_completed" {
+			// Only the isolated public-release fixture can print this
+			// diagnostic; no real credentials or host state are involved.
+			t.Log(nativeLog.String())
 			return fmt.Errorf("private native core install: %s %w", out.State, err)
 		}
 		for _, mode := range []string{protocol.STLModeWSS, protocol.STLModeQUIC} {
