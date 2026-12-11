@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -22,10 +21,11 @@ import (
 )
 
 type independentOnboardingRecord struct {
-	Mode        string                 `json:"mode"`
-	Profile     independentNodeProfile `json:"profile"`
-	Issuer      sshOnboardingIssuer    `json:"issuer"`
-	TokenSHA256 string                 `json:"token_sha256,omitempty"`
+	Mode         string                 `json:"mode"`
+	LauncherArch string                 `json:"launcher_arch,omitempty"`
+	Profile      independentNodeProfile `json:"profile"`
+	Issuer       sshOnboardingIssuer    `json:"issuer"`
+	TokenSHA256  string                 `json:"token_sha256,omitempty"`
 }
 
 type independentSelectionLink struct{ ID, Node, Version, Expiry string }
@@ -65,6 +65,7 @@ func (p *panel) loadIndependentRecord(id string) (r independentOnboardingRecord,
 		return
 	}
 	if r.Profile.ID != id || (r.Mode != "command" && r.Mode != "offline") ||
+		(r.LauncherArch != "" && !protocol.ValidID(r.LauncherArch)) ||
 		(r.Mode == "command" && !protocol.ValidDigest(r.TokenSHA256)) ||
 		(r.Mode == "offline" && r.TokenSHA256 != "") {
 		return r, onboardingError("record", "retained independent enrollment differs from selection")
@@ -273,7 +274,16 @@ func (p *panel) independentCreateAction(mode string) ownerHandler {
 			fail(err)
 			return
 		}
-		record := independentOnboardingRecord{Mode: mode, Profile: profile, Issuer: sshOnboardingIssuer{
+		arch, err := independentLauncherArch(r.Context(), resolved.Profile)
+		if err != nil {
+			fail(err)
+			return
+		}
+		if mode == "command" && arch == "" {
+			fail(onboardingError("profile", "Agent release launcher target is unverified; select the exact release target metadata or use the independently selected local launcher with offline enrollment"))
+			return
+		}
+		record := independentOnboardingRecord{Mode: mode, LauncherArch: arch, Profile: profile, Issuer: sshOnboardingIssuer{
 			Certificate: resolved.Profile.IssuerCertificate, Key: resolved.Profile.IssuerKey,
 			SHA256: resolved.IssuerSHA256, NotAfter: certEnd.Format(time.RFC3339)}}
 		var code string
@@ -315,7 +325,7 @@ func (p *panel) independentCreateAction(mode string) ownerHandler {
 			return
 		}
 		if mode == "command" {
-			view.Command, view.LocalCommand = independentCommands(profile, code)
+			view.Command, view.LocalCommand = independentCommands(profile, record.LauncherArch, code)
 		}
 		p.render(w, r, page, http.StatusOK)
 	}
@@ -324,13 +334,23 @@ func (p *panel) independentCreateAction(mode string) ownerHandler {
 // Pin the exact public release launcher generated from the same template
 // and profile artifact as the release builder. No unverified curl | sh.
 // Offline and selected mirror acquisition retain the existing launcher path.
-func independentCommands(profile independentNodeProfile, code string) (string, string) {
-	launcher, source := releasepackaging.AgentReleaseLauncher(profile.Version, runtime.GOOS, runtime.GOARCH, profile.Artifact)
+func independentCommands(profile independentNodeProfile, arch, code string) (string, string) {
+	launcher, source := releasepackaging.AgentReleaseLauncher(profile.Version, "linux", arch, profile.Artifact)
 	q := releasepackaging.ShellQuote
 	script := "umask 077; d=$(mktemp -d) || exit; trap 'rm -f -- \"$d/install\"; rmdir -- \"$d\"' 0; " +
 		"curl --disable --globoff --proto '=https' --proto-redir '=https' -fsSL -o \"$d/install\" -- " + q(source) +
 		" && printf '%s  %s\\n' " + q(protocol.Digest(launcher)) + " \"$d/install\" | sha256sum -c - && sh \"$d/install\" -- -join \"$1\""
-	return "sh -c " + q(script) + " sh " + q(code), "sh install-agent-" + runtime.GOOS + "-" + runtime.GOARCH + ".sh -- -join " + q(code)
+	return "sh -c " + q(script) + " sh " + q(code), "sh " + independentLocalLauncher(arch) + " -- -join " + q(code)
+}
+
+// The native installation profile selects Linux systemd. The unknown
+// target case remains usable with an explicitly chosen matching local
+// launcher, without guessing the Controller's platform or a public URL.
+func independentLocalLauncher(arch string) string {
+	if arch == "" {
+		return "install-agent.sh"
+	}
+	return "install-agent-linux-" + arch + ".sh"
 }
 
 func (p *panel) fillIndependentDetail(r *http.Request, view *panelIndependentView, record independentOnboardingRecord) error {
@@ -367,7 +387,7 @@ func (p *panel) fillIndependentDetail(r *http.Request, view *panelIndependentVie
 		view.State = observation.State
 	}
 	if view.Mode == "offline" {
-		launcher := "sh install-agent-" + runtime.GOOS + "-" + runtime.GOARCH + ".sh -- "
+		launcher := "sh " + independentLocalLauncher(record.LauncherArch) + " -- "
 		view.PrepareCommand = launcher + `-prepare-profile "$PWD/profile.json" > request.json`
 		view.FinishCommand = launcher + `-finish-profile "$PWD/response.json"`
 		raw, err := json.Marshal(record.Profile)

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"debug/elf"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"html"
@@ -24,6 +26,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/deployment"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
+	releasepackaging "github.com/AChWorks/nodrix/packaging"
 	native "github.com/AChWorks/nodrix/packaging/systemd"
 	"github.com/jackc/pgx/v5"
 )
@@ -49,7 +52,11 @@ func independentFixtureProfile(t *testing.T, f *identityFixture, g backupGenerat
 	unitPath := filepath.Join(f.dir, name+".service")
 	f.write(unitPath, unit)
 	binary := filepath.Join(f.dir, name+"-artifact")
-	payload := []byte("independently selected fixture artifact")
+	arch := "amd64"
+	if name == "command" {
+		arch = "arm64"
+	}
+	payload := independentFixtureELF(arch)
 	f.write(binary, payload)
 	profile := localOnboardingProfile{
 		Version: "v0.0.0-fixture", BinarySource: binary, BinaryIdentity: bundleIdentity(payload),
@@ -147,7 +154,7 @@ func TestIndependentOnboardingIdentity(t *testing.T) {
 	if bytes.Contains(raw, bytes.TrimSpace(secret)) || bytes.Contains(raw, []byte("PRIVATE KEY")) || bytes.Contains(raw, []byte(f.issuerKey)) {
 		t.Fatal("private enrollment material escaped Node or issuer")
 	}
-	command, _ := independentCommands(p, "synthetic-fixture-code")
+	command, _ := independentCommands(p, "amd64", "synthetic-fixture-code")
 	if out, err := exec.Command("sh", "-n", "-c", command).CombinedOutput(); err != nil {
 		t.Fatalf("command syntax: %v: %s", err, out)
 	}
@@ -229,6 +236,10 @@ func TestIndependentOnboardingPostgres(t *testing.T) {
 	match := regexp.MustCompile(`-- -join ([A-Za-z0-9_-]+)</textarea>`).FindStringSubmatch(html.UnescapeString(string(raw)))
 	if len(match) != 2 {
 		t.Fatal("generated install command missing")
+	}
+	requirePanelText(t, raw, "install-agent-linux-arm64.sh")
+	if bytes.Contains(raw, []byte("install-agent-linux-amd64.sh")) {
+		t.Fatal("command selected Controller architecture instead of the exact ARM64 profile")
 	}
 	code := match[1]
 	invitation, err := decodeIndependentJoinCode(code)
@@ -332,4 +343,63 @@ func TestIndependentOnboardingPostgres(t *testing.T) {
 	detail = owner.get("/node-onboarding/offline/"+offlineID, 200)
 	requirePanelText(t, detail, "offline-node")
 	t.Log("owner command/offline selection, pinned HTTPS, denial, replay, durable registration, and real mTLS Join/session passed")
+}
+
+// A fixture ELF identity is not an executable or a compatibility claim.
+// These fixed public header bytes exercise the real observed platform and
+// exact artifact identity, without executing foreign-architecture code.
+func independentFixtureELF(arch string) []byte {
+	h := make([]byte, 20)
+	copy(h, elf.ELFMAG)
+	h[elf.EI_CLASS] = byte(elf.ELFCLASS64)
+	h[elf.EI_DATA] = byte(elf.ELFDATA2LSB)
+	h[elf.EI_VERSION] = byte(elf.EV_CURRENT)
+	machine := elf.EM_X86_64
+	if arch == "arm64" {
+		machine = elf.EM_AARCH64
+	}
+	binary.LittleEndian.PutUint16(h[18:20], uint16(machine))
+	return h
+}
+
+func TestIndependentLauncherUsesExactAgentTarget(t *testing.T) {
+	ctx := context.Background()
+	for _, arch := range []string{"amd64", "arm64"} {
+		t.Run(arch, func(t *testing.T) {
+			raw := independentFixtureELF(arch)
+			path := filepath.Join(t.TempDir(), "selected-agent")
+			if err := os.WriteFile(path, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			p := localOnboardingProfile{Version: "v0.0.0-fixture", BinarySource: path, BinaryIdentity: bundleIdentity(raw)}
+			got, err := independentLauncherArch(ctx, p)
+			if err != nil || got != arch {
+				t.Fatal(got, err)
+			}
+			profile := independentNodeProfile{Version: p.Version, Artifact: p.BinaryIdentity}
+			command, local := independentCommands(profile, got, "synthetic-code")
+			name := "install-agent-linux-" + arch + ".sh"
+			launcher, source := releasepackaging.AgentReleaseLauncher(profile.Version, "linux", arch, p.BinaryIdentity)
+			if !strings.Contains(command, source) || !strings.Contains(command, protocol.Digest(launcher)) || !strings.Contains(local, name) {
+				t.Fatal("launcher does not match exact selected artifact")
+			}
+			p.BinaryArch = "other"
+			if _, err = independentLauncherArch(ctx, p); err == nil {
+				t.Fatal("conflicting selected metadata accepted")
+			}
+			p.BinaryArch = ""
+			p.BinaryIdentity = bundleIdentity([]byte("other exact release"))
+			if got, err = independentLauncherArch(ctx, p); err != nil || got != "" {
+				t.Fatal("derived target from different bytes", got, err)
+			}
+			p.BinaryArch = arch
+			p.BinarySource = filepath.Join(filepath.Dir(path), "not-local")
+			if got, err = independentLauncherArch(ctx, p); err != nil || got != arch {
+				t.Fatal("explicit release target unavailable without local bytes", got, err)
+			}
+		})
+	}
+	if independentLocalLauncher("") != "install-agent.sh" {
+		t.Fatal("unknown target guessed a published launcher")
+	}
 }

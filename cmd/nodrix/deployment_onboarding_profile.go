@@ -23,6 +23,7 @@ type localOnboardingProfile struct {
 	Version           string                    `json:"version"`
 	BinarySource      string                    `json:"binary_source"`
 	BinaryIdentity    artifact.Identity         `json:"binary_identity"`
+	BinaryArch        string                    `json:"binary_arch,omitempty"` // optional exact release target metadata
 	ConfigTemplate    string                    `json:"config_template"`
 	UnitSource        string                    `json:"unit_source"`
 	UnitPath          string                    `json:"unit_path"`

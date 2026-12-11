@@ -1128,8 +1128,12 @@ launcher and executable; they are not claims about the earlier published Preview
 For **Install with command**, select the Node, exact ordinary installation profile,
 registration expiry and (optionally) client certificate expiry. The generated
 one-line command verifies the exact release launcher before executing it; the
-launcher verifies the selected executable. Public acquisition needs the actual
-matching published release. For private qualification or offline acquisition use
+launcher verifies the selected executable. Launcher naming follows the exact
+selected Agent artifact (observed ELF target or independently selected
+`binary_arch` metadata in the protected installation profile), not the
+Controller architecture. Public acquisition needs the actual matching published
+release; if the target is unknown, select the exact target metadata or use the
+offline path rather than guessing a public launcher. For private qualification or offline acquisition use
 the independently verified matching local launcher and executable, or its existing
 `--artifact` option. The invitation authenticates a single selected enrollment
 over HTTPS (configured public trust or the explicit private TLS public-key pin);
@@ -1141,7 +1145,9 @@ unused/lost invitation and create another selection. Cancelling stops further
 exchange; it does not revoke an admitted Node or remove services.
 
 For **Manual / Offline installation**, save the selected profile as `profile.json`
-beside the matching verified local launcher and executable on the Node. Use the
+beside the matching verified local launcher and executable on the Node. If no
+launcher target is known, name that independently verified matching local
+launcher `install-agent.sh`. Use the
 displayed `-prepare-profile` invocation to generate `request.json`, submit the
 public request on the retained selection, transfer the resulting `response.json`
 back to the same Node, and use the displayed `-finish-profile` invocation. This

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/artifact"
+	"github.com/AChWorks/nodrix/internal/deployment"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	native "github.com/AChWorks/nodrix/packaging/systemd"
 )
@@ -37,6 +38,41 @@ type independentNodeResponse struct {
 	RequestSHA256 string                    `json:"request_sha256"`
 	Certificate   string                    `json:"certificate"`
 	Registration  protocol.NodeRegistration `json:"registration"`
+}
+
+// The local selected release identity owns launcher naming. The Controller's
+// process architecture says nothing about the destination Agent. Observe
+// only the exact selected bytes and the existing fixed ELF identification;
+// custom profiles can also retain their independently selected target metadata
+// when the executable is not locally available. Native install/identity
+// admission still verifies the actual selected executable.
+func independentLauncherArch(ctx context.Context, p localOnboardingProfile) (string, error) {
+	if p.BinaryArch != "" && !protocol.ValidID(p.BinaryArch) {
+		return "", onboardingError("profile", "invalid selected Agent release target metadata")
+	}
+	observed, err := deployment.Observe(ctx, p.BinarySource, nil)
+	if err != nil {
+		return "", err
+	}
+	var arch string
+	if observed.Disk.State == "observed" && observed.Disk.File != nil && observed.Disk.File.Identity == p.BinaryIdentity && observed.Disk.File.ELFClass == "ELFCLASS64" {
+		switch observed.Disk.File.ELFMachine {
+		case "EM_X86_64":
+			arch = "amd64"
+		case "EM_AARCH64":
+			arch = "arm64"
+		}
+	}
+	if arch != "" {
+		if p.BinaryArch != "" && p.BinaryArch != arch {
+			return "", onboardingError("profile", "selected Agent release target metadata differs from observed exact executable")
+		}
+		return arch, nil
+	}
+	// The shipped public launcher inventory is not a platform cap.
+	// An independently selected custom release may name another target.
+	// Do not invent a target for missing, foreign or unrecognized bytes.
+	return p.BinaryArch, nil
 }
 
 // Ordinary independent setup uses the same shipped native unit and
