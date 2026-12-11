@@ -142,6 +142,9 @@ func (c Command) validateQuickPairing(review bool) error {
 // is an admitted command. Ordinary enqueue, poll and Journal execution
 // continue to require Validate, with the concrete delivery and sender.
 func (c Command) ValidateReviewedPairing() error {
+	if err := c.validateCreationMaterial(); err != nil {
+		return err
+	}
 	if err := c.validateCreationCleanup(); err != nil {
 		return err
 	}

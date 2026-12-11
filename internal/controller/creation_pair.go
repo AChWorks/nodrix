@@ -111,6 +111,8 @@ type PairCreationDraft struct {
 	QuickPairings []protocol.STLQuickPairing `json:"quick_pairings,omitempty"`
 }
 
+func (p PairCreationDraft) Validate() error { _, err := p.submission(); return err }
+
 func (p PairCreationDraft) submission() (CreationPlanSubmission, error) {
 	out := CreationPlanSubmission{WorkflowID: p.WorkflowID, Pair: &p.Pair}
 	if !protocol.ValidID(p.WorkflowID) || !p.Pair.valid() {
@@ -119,7 +121,11 @@ func (p PairCreationDraft) submission() (CreationPlanSubmission, error) {
 	deps := append([]InspectSelection{}, p.Reuse...)
 	makeStage := func(id string, endpoints []PairEndpoint) (CreationPlannedStage, error) {
 		stage := CreationPlannedStage{ID: id, Commands: []protocol.Command{}, Dependencies: append([]InspectSelection{}, deps...)}
-		for _, ep := range endpoints {
+		commands, err := pairMaterialCommands(p.WorkflowID, endpoints)
+		if err != nil {
+			return stage, err
+		}
+		for _, ep := range commands {
 			if !p.Pair.contains(ep.Node) {
 				return stage, invalidCreationPair()
 			}
@@ -129,7 +135,8 @@ func (p PairCreationDraft) submission() (CreationPlanSubmission, error) {
 			// Stable IDs are based on the explicit task, phase and native
 			// resource identity, not array position or a random retry.
 			operation := creationPairOperationID(p.WorkflowID, id, ep.Node, ep.Resource.Key())
-			stage.Commands = append(stage.Commands, protocol.Command{ID: operation, Node: ep.Node, Action: "ensure", Resource: ep.Resource})
+			ep.ID = operation
+			stage.Commands = append(stage.Commands, ep)
 		}
 		return stage, nil
 	}

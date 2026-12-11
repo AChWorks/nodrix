@@ -487,7 +487,7 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 			defer func() { <-sem }()
 			op, cancel := context.WithTimeout(ctx, s.c.EffectTimeout)
 			defer cancel()
-			r, e := s.j.executeWithPreparation(op, c, "remote", nil, false, c.IsRouteTransition() && canceled[c.ID], slices.Contains(s.peerResourceFeatures, protocol.ResourceFeatureCreationCleanup), slices.Contains(s.peerResourceFeatures, protocol.ResourceFeatureEnsureContinuity), prepareDeferred)
+			r, e := s.j.executeWithPreparation(op, c, "remote", nil, false, c.IsRouteTransition() && canceled[c.ID], slices.Contains(s.peerResourceFeatures, protocol.ResourceFeatureCreationCleanup), slices.Contains(s.peerResourceFeatures, protocol.ResourceFeatureEnsureContinuity), prepareDeferred, p.CreationMaterials[c.ID])
 			if errors.Is(e, errEnginePreparationDeferred) {
 				deferredMu.Lock()
 				deferredPreparation[c.ID] = true

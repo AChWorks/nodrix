@@ -3768,6 +3768,39 @@ separate pairing workflow rather than a substitute plain-link operation.
 
 Native Backhaul commands, including advanced TCP and instance lifecycle, use wire v4 and negotiated `backhaul_transports` (plus the applicable operation feature). Historical ordinary TCP and its v1/v3 operations retain their representations. Data-dependent Controller 5/6 and Agent journal 12/13 distinguish incompatible retained native records, including restored-writer handover. Use compatible readers for retained advanced state. Native v0.7.2 loopback qualification covers all seven transports, multiple mappings and bidirectional TCP/UDP payload where supported; it does not prove installed cross-host operation. Native diagnostics and storage are described below. Separate installed A/B direct and composed IPv4 evidence covers all seven transports; complete operator forms, additional applicable compositions and independent-host/field acceptance remain separate obligations.
 
+#### Automatic material for reviewed pair creation
+
+Leave both Backhaul or FRP token references empty to select one new shared
+token for the reviewed pair. The Controller preview is read-only; confirmed
+stage admission generates and retains the selected token once. Backhaul WSS
+and WSSMUX servers with both TLS references empty select a self-signed
+certificate/key for the chosen dial host (365-day default). This does not
+change native client verification or establish public trust. An FRP
+registration listener with an empty credential reference selects generated
+registration material. FRP TLS otherwise keeps native defaults or the
+explicitly selected references. Existing named references are preserved;
+when only one token reference is supplied, the other selects that existing
+reference and it must be available to its native role.
+
+The existing Controller PostgreSQL store retains generated sources;
+authenticated job dispatch delivers only the exact selected material to the
+authorized Agent, which publishes it in the configured native credential
+directory without replacing a different existing source. Ordinary plan,
+job and receipt documents carry references, not credential bytes. Full and
+compact Controller backups include the retained sources. Exact replay and
+remaining-stage correction reuse retained generated material; removing one
+instance does not retire shared sources or another instance's snapshot.
+Retained material is not automatically rotated or garbage-collected with
+instance removal. Use existing explicit native configuration and certificate
+lifecycle operations for changes. A missing retained source needs recovery,
+not silent generation of a different credential.
+
+Automatic pair material uses command v12 and negotiated
+`creation_material_v1`; compatible readers are needed for retained
+Controller schemas 21/22 and Agent journals 26/27. Existing named local
+references and ordinary jobs do not require new engine versions. An
+incompatible Agent cannot receive the generated material job.
+
 #### Shared local certificate material
 
 NODRIX owns an engine-independent local certificate generation store. It does not require a domain, a public CA, an active Controller, or any listening port to generate a self-signed pair or import an existing issuer's pair. Use the selected local OS provisioning account; the store is private to that account and may be configured on each authorized node independently. A generation identifier is the SHA-256 of the canonical public PEM chain prefixed by `cert-`, not a private key digest. The private key must match the leaf. Import validates the pair, current validity and optionally selected DNS/IP identities; public trust and the consumer's peer verification policy are separate. New generations are staged and durably published together without replacing older ones. Existing Certbot live symlinks are supported as explicitly selected import sources; their opened regular files must be trusted. No public ACME contact or DNS change is performed by these commands.

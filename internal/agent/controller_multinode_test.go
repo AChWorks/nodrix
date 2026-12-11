@@ -504,4 +504,8 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 	t.Run("service_monitoring", func(t *testing.T) {
 		testBackhaulMonitoring(t, ctx, s, newNode("monitor-node-a", "192.0.2.31", 8, true), newNode("monitor-node-b", "192.0.2.32", 9, true))
 	})
+	t.Run("creation_material", func(t *testing.T) {
+		testCreationMaterialMTLS(t, ctx, s, newNode("material-node-a", "192.0.2.201", 192, true), newNode("material-node-b", "192.0.2.202", 193, true))
+	})
+
 }

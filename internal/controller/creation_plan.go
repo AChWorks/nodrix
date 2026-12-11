@@ -458,6 +458,11 @@ func (s *Store) confirmCreationPlanWithAccess(ctx context.Context, plan Creation
 	if err = validateCreationBindSelections(plan); err != nil {
 		return empty, err
 	}
+	if plan.hasCreationMaterial() {
+		if err = s.requireCreationMaterialSchema(ctx, tx); err != nil {
+			return empty, err
+		}
+	}
 	if plan.hasQuickPairing() {
 		if err = s.requireSTLQuickPairingSchema(ctx, tx); err != nil {
 			return empty, err
@@ -541,6 +546,9 @@ func (s *Store) confirmCreationPlanWithAccess(ctx context.Context, plan Creation
 		return empty, diagnostic.Wrap("creation.plan.commit", err)
 	}
 	s.recordEnqueuedSchemas(commands)
+	if plan.hasCreationMaterial() {
+		s.recordCommandSchema(protocol.Command{Version: protocol.CommandCreationMaterialVersion})
+	}
 	if plan.hasQuickPairing() {
 		s.recordCommandSchema(protocol.Command{Version: protocol.CommandSTLQuickPairingVersion})
 	}

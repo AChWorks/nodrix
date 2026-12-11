@@ -45,6 +45,7 @@ type Store struct {
 	stlProtectedSchema           atomic.Bool
 	stlQuickPairingSchema        atomic.Bool
 	creationCleanupSchema        atomic.Bool
+	creationMaterialSchema       atomic.Bool
 	humanAccessSchema            atomic.Bool
 	creationCleanupAuthority     atomic.Pointer[creationCleanupAuthority]
 }
@@ -96,7 +97,7 @@ func OpenWithWriterKey(ctx context.Context, dsn, epoch, key string) (*Store, err
 // SupportsControllerSchema is the runtime and writer preparation capability,
 // not an archive-format or native data-only restore restriction.
 func SupportsControllerSchema(version int) bool {
-	return version >= 1 && version <= 20
+	return version >= 1 && version <= 22
 }
 
 func (s *Store) Close() {
@@ -180,6 +181,7 @@ func (s *Store) migrate(ctx context.Context, key string) error {
 	s.humanAccessSchema.Store(version >= 15)
 	s.stlQuickPairingSchema.Store(version >= 17)
 	s.creationCleanupSchema.Store(version >= 19)
+	s.creationMaterialSchema.Store(version >= 21)
 	return nil
 }
 func registrationIdentity(r protocol.NodeRegistration) (time.Time, error) {
@@ -360,7 +362,11 @@ func (s *Store) prepareEnqueue(c protocol.Command, actor string) (protocol.Comma
 }
 
 func (s *Store) requireCommandSchema(ctx context.Context, tx pgx.Tx, c protocol.Command) error {
-	if c.Version == protocol.CommandCreationCleanupVersion {
+	if c.Version == protocol.CommandCreationMaterialVersion {
+		if e := s.requireCreationMaterialSchema(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.Version == protocol.CommandCreationCleanupVersion {
 		if e := s.requireCreationCleanupSchema(ctx, tx); e != nil {
 			return e
 		}
@@ -428,7 +434,7 @@ func (s *Store) recordEnqueuedSchemas(commands []protocol.Command) {
 
 // The caller owns commit and post-commit schema cache publication. This
 // permits durable stage membership and ordinary jobs to commit atomically.
-func (s *Store) enqueueCommandsTx(ctx context.Context, tx pgx.Tx, commands []protocol.Command, dependencies []InspectSelection) error {
+func (s *Store) enqueueCommandsTx(ctx context.Context, tx pgx.Tx, commands []protocol.Command, dependencies []InspectSelection, workflow ...string) error {
 	type encoded struct {
 		command protocol.Command
 		raw     []byte
@@ -439,6 +445,9 @@ func (s *Store) enqueueCommandsTx(ctx context.Context, tx pgx.Tx, commands []pro
 	hasPairing := false
 	active := map[string]bool{}
 	for _, c := range commands {
+		if c.CreationMaterial != nil && (len(workflow) != 1 || c.CreationMaterial.WorkflowID != workflow[0]) {
+			return diagnostic.Known("creation.material.scope", "validation", ErrDenied)
+		}
 		active[c.Node] = true
 		for _, p := range commandCleanupUses(c) {
 			if !seen[p.Node] {
@@ -515,6 +524,11 @@ func (s *Store) enqueueCommandsTx(ctx context.Context, tx pgx.Tx, commands []pro
 		}
 	}
 	for _, item := range items {
+		if item.command.CreationMaterial != nil {
+			if err = retainCreationMaterial(ctx, tx, item.command); err != nil {
+				return err
+			}
+		}
 		if err = s.enqueueCommandTx(ctx, tx, item.command, item.raw); err != nil {
 			return err
 		}
@@ -683,6 +697,24 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 	if e != nil {
 		return result, diagnostic.Wrap("poll.iterate_commands", e)
 	}
+	ready := result.Commands[:0]
+	for _, c := range result.Commands {
+		if c.CreationMaterial != nil {
+			bundle, err := loadCreationMaterial(ctx, tx, c)
+			if err != nil {
+				// Missing retained material must not rotate the identity
+				// or prevent unrelated admitted work from progressing.
+				slog.WarnContext(ctx, "selected creation material unavailable", "node", node, "operation", c.ID)
+				continue
+			}
+			if result.CreationMaterials == nil {
+				result.CreationMaterials = map[string]protocol.MaterialBundle{}
+			}
+			result.CreationMaterials[c.ID] = bundle
+		}
+		ready = append(ready, c)
+	}
+	result.Commands = ready
 	if e = s.pollPathJobs(ctx, tx, node, report, &result); e != nil {
 		return result, diagnostic.Wrap("poll.path_workloads", e)
 	}
@@ -986,10 +1018,13 @@ func (s *Store) String() string { return fmt.Sprintf("controller %s", s.epoch) }
 
 // Only a committed admission changes the cached durable reader capability.
 func (s *Store) recordCommandSchema(c protocol.Command) {
-	if c.Version == protocol.CommandCreationCleanupVersion {
+	if c.Version == protocol.CommandCreationMaterialVersion {
+		s.creationMaterialSchema.Store(true)
+	}
+	if c.Version == protocol.CommandCreationCleanupVersion || c.Version == protocol.CommandCreationMaterialVersion {
 		s.creationCleanupSchema.Store(true)
 	}
-	if c.Version == protocol.CommandSTLQuickPairingVersion || c.Version == protocol.CommandNativeConfigurationVersion || c.Version == protocol.CommandCreationCleanupVersion {
+	if c.Version == protocol.CommandSTLQuickPairingVersion || c.Version == protocol.CommandNativeConfigurationVersion || c.Version == protocol.CommandCreationCleanupVersion || c.Version == protocol.CommandCreationMaterialVersion {
 		s.stlQuickPairingSchema.Store(true)
 		s.humanAccessSchema.Store(true)
 		s.stlProtectedSchema.Store(true)

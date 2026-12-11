@@ -420,7 +420,11 @@ func insertOperation(ctx context.Context, tx *sql.Tx, c protocol.Command, source
 	if e != nil {
 		return e
 	}
-	if c.Version == protocol.CommandCreationCleanupVersion {
+	if c.Version == protocol.CommandCreationMaterialVersion {
+		if e = requireCreationMaterialJournal(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.Version == protocol.CommandCreationCleanupVersion {
 		if e = requireCreationCleanupJournal(ctx, tx); e != nil {
 			return e
 		}
@@ -520,7 +524,7 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	return j.executeWithPreparation(ctx, c, source, authorize, bootRestore, cancelRoute, creationProof, continuityProof, prepareInline)
 }
 
-func (j *Journal) executeWithPreparation(ctx context.Context, c protocol.Command, source string, authorize func(protocol.Command) error, bootRestore, cancelRoute, creationProof, continuityProof bool, preparation preparationMode) (protocol.Receipt, error) {
+func (j *Journal) executeWithPreparation(ctx context.Context, c protocol.Command, source string, authorize func(protocol.Command) error, bootRestore, cancelRoute, creationProof, continuityProof bool, preparation preparationMode, delivery ...protocol.MaterialBundle) (protocol.Receipt, error) {
 	var empty protocol.Receipt
 	if c.Node != j.node || c.Epoch != j.epoch || c.Validate() != nil || (source != "local" && source != "remote") {
 		return empty, errors.New("invalid or foreign command envelope")
@@ -672,7 +676,13 @@ func (j *Journal) executeWithPreparation(ctx context.Context, c protocol.Command
 		return empty, tx.Commit()
 	}
 	if adapterErr != nil && c.Resource.Engine != "probe" {
-		return reject(adapterErr.Error())
+		// Another admitted operation can publish the selected provider
+		// while this operation is waiting for its initial transaction.
+		// Recheck the current registry instead of rejecting a stale read.
+		a, adapterErr = j.adapterFor(ctx, c.Resource)
+		if adapterErr != nil {
+			return reject(adapterErr.Error())
+		}
 	}
 	if c.QuickPairing != nil && c.Action == "ensure" {
 		return j.executeQuickPairing(ctx, tx, c, source, s, a, authorize)
@@ -930,6 +940,17 @@ func (j *Journal) executeWithPreparation(ctx context.Context, c protocol.Command
 		// Exact already-owned state needs no second external effect. This
 		// also prevents a route add from being interpreted as an adoption.
 		if !o.Present || !o.Exact {
+			if c.CreationMaterial != nil {
+				provider, ok := a.(engine.NativeMaterialProvisioner)
+				if !ok || len(delivery) != 1 {
+					e = engine.NoEffect(errors.New("generated native material delivery or provider unavailable"))
+					break
+				}
+				if err := provider.ProvisionCreationMaterial(c, delivery[0]); err != nil {
+					e = engine.NoEffect(err)
+					break
+				}
+			}
 			if provider, ok := a.(engine.FreshCreationAdapter); ok && creationProof && c.Resource.EligibleForCreationCleanup() && source == "remote" && !s.Managed && o.Exact && !o.Present {
 				fresh, e = provider.EnsureCreated(ctx, c.Resource)
 			} else {

@@ -89,6 +89,9 @@ func (s *Store) prepareCreationStageMode(p CreationStageSubmission, actor string
 	seen := map[string]string{}
 	unique := make([]protocol.Command, 0, len(commands))
 	for _, c := range commands {
+		if c.CreationMaterial != nil && c.CreationMaterial.WorkflowID != p.WorkflowID {
+			return r, nil, creationConflict("material_scope")
+		}
 		fp := c.Fingerprint()
 		if prior, ok := seen[c.ID]; ok {
 			if prior != fp {
@@ -236,7 +239,7 @@ func (s *Store) admitCreationStageTx(ctx context.Context, tx pgx.Tx, r CreationS
 		return err
 	}
 	dependencies := append(append([]InspectSelection{}, r.Dependencies...), retained...)
-	if err = s.enqueueCommandsTx(ctx, tx, commands, dependencies); err != nil {
+	if err = s.enqueueCommandsTx(ctx, tx, commands, dependencies, r.WorkflowID); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, "INSERT INTO creation_workflow_stages(workflow_id,revision,selection,selection_sha256) VALUES($1,$2,$3,$4)", r.WorkflowID, r.Revision, raw, fp)

@@ -53,8 +53,8 @@ ORDER BY p.workflow_id LIMIT 64`, after, s.epoch, s.writerGeneration)
 }
 
 // RunOwnerCreationPlans is driven by the existing Controller lifecycle,
-// including after process restart. No additional effect queue, credential
-// store, persisted permission, native retry or transport-specific rule.
+// including after process restart. No additional effect queue, persisted
+// permission, native retry or transport-specific rule.
 // Each scan is keyset-paged, and each independent workflow uses the same
 // configured management request budget. A blocked workflow does not
 // prevent another selected workflow from progressing.
