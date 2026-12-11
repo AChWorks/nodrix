@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os/exec"
 	"slices"
+	"syscall"
 
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
@@ -16,25 +17,26 @@ import (
 // STLProviderMode is the advertised public contract for a native mode.
 // Optional observations distinguish missing metadata from an explicit false.
 type STLProviderMode struct {
-	Backend                 string   `json:"backend"`
-	Encapsulation           string   `json:"encapsulation"`
-	Implementation          string   `json:"implementation"`
-	UnderlayFamilies        []string `json:"underlay_families"`
-	LinkAddressFamilies     []string `json:"link_address_families"`
-	RoleSemantics           string   `json:"role_semantics,omitempty"`
-	EnsureSchemas           []int    `json:"ensure_schema_versions"`
-	CreateCommand           string   `json:"create_command"`
-	CreateSchemas           []int    `json:"create_schema_versions"`
-	PairingFormat           string   `json:"pairing_format"`
-	PairingSchemas          []int    `json:"pairing_schema_versions"`
-	RoutedPeerPrefixes      *bool    `json:"routed_peer_prefixes,omitempty"`
-	LocalActivation         *bool    `json:"local_activation,omitempty"`
-	LocalMTUEdit            *bool    `json:"local_mtu_edit,omitempty"`
-	LocalTXQueueEdit        *bool    `json:"local_tx_queue_edit,omitempty"`
-	LocalPrerequisites      string   `json:"local_prerequisites,omitempty"`
-	PrerequisiteScope       string   `json:"prerequisite_scope,omitempty"`
-	PrerequisiteReason      string   `json:"prerequisite_reason,omitempty"`
-	PrerequisitePlanCommand string   `json:"prerequisite_plan_command,omitempty"`
+	Backend                       string   `json:"backend"`
+	Encapsulation                 string   `json:"encapsulation"`
+	Implementation                string   `json:"implementation"`
+	UnderlayFamilies              []string `json:"underlay_families"`
+	LinkAddressFamilies           []string `json:"link_address_families"`
+	RoleSemantics                 string   `json:"role_semantics,omitempty"`
+	EnsureSchemas                 []int    `json:"ensure_schema_versions"`
+	CreateCommand                 string   `json:"create_command"`
+	CreateSchemas                 []int    `json:"create_schema_versions"`
+	PairingFormat                 string   `json:"pairing_format"`
+	PairingSchemas                []int    `json:"pairing_schema_versions"`
+	RoutedPeerPrefixes            *bool    `json:"routed_peer_prefixes,omitempty"`
+	LocalActivation               *bool    `json:"local_activation,omitempty"`
+	LocalMTUEdit                  *bool    `json:"local_mtu_edit,omitempty"`
+	LocalTXQueueEdit              *bool    `json:"local_tx_queue_edit,omitempty"`
+	LocalPrerequisites            string   `json:"local_prerequisites,omitempty"`
+	PrerequisiteScope             string   `json:"prerequisite_scope,omitempty"`
+	PrerequisiteReason            string   `json:"prerequisite_reason,omitempty"`
+	PrerequisitePlanCommand       string   `json:"prerequisite_plan_command,omitempty"`
+	RuntimePreparationPlanCommand string   `json:"runtime_preparation_plan_command,omitempty"`
 }
 
 // STLProviderCapabilities contains only typed, public provider metadata.
@@ -62,8 +64,12 @@ func decodeSTLProviderCapabilities(raw []byte) (STLProviderCapabilities, error) 
 	// Project only the known public prerequisite command. Never retain arbitrary provider command text.
 	for i := range c.Modes {
 		m := &c.Modes[i]
-		if m.PrerequisitePlanCommand != "stl link prerequisites --backend "+m.Backend+" --encapsulation "+m.Encapsulation+" --json" {
+		prefix := "stl link prerequisites --backend " + m.Backend + " --encapsulation " + m.Encapsulation
+		if m.PrerequisitePlanCommand != prefix+" --json" {
 			m.PrerequisitePlanCommand = ""
+		}
+		if m.RuntimePreparationPlanCommand != prefix+" --runtime --json" {
+			m.RuntimePreparationPlanCommand = ""
 		}
 	}
 	return c, nil
@@ -252,12 +258,32 @@ func decodeSTLSavedIntent(raw []byte, id string) (stlSavedIntent, error) {
 // Keep failed machine stdout private to consumers that understand its
 // exact typed contract. Ordinary callers still receive no failed output.
 func (s STL) providerReadResult(ctx context.Context, args ...string) ([]byte, error) {
+	return s.providerCommandResult(ctx, false, args...)
+}
+
+// Selected runtime preparation has its own graceful signal contract. Let
+// native package/installer phases settle; cancellation stops later phases
+// instead of killing a child transaction or reporting successful readiness.
+func (s STL) providerCommandResult(ctx context.Context, graceful bool, args ...string) ([]byte, error) {
 	if err := verifyBinary(ctx, s.Binary, s.Digest); err != nil {
 		return nil, err
 	}
-	raw, err := exec.CommandContext(ctx, s.Binary, append(args, "--json")...).Output()
-	if identityErr := verifyBinary(ctx, s.Binary, s.Digest); identityErr != nil {
+	cmd := exec.CommandContext(ctx, s.Binary, append(args, "--json")...)
+	if graceful {
+		cmd.Cancel = func() error {
+			return cmd.Process.Signal(syscall.SIGTERM)
+		}
+	}
+	raw, err := cmd.Output()
+	verifyCtx := ctx
+	if graceful {
+		verifyCtx = context.WithoutCancel(ctx)
+	}
+	if identityErr := verifyBinary(verifyCtx, s.Binary, s.Digest); identityErr != nil {
 		return nil, identityErr
+	}
+	if graceful && ctx.Err() != nil {
+		err = errors.Join(err, ctx.Err())
 	}
 	return raw, err
 }

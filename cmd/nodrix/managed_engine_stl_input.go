@@ -98,16 +98,16 @@ func (m *managedEngineRuntime) withSTLInput(ctx context.Context, use func(*manag
 	return use(m.stlInput)
 }
 
-// A native first use without a preceding preview does not need a second
-// staged executable. When preview already acquired the same release, reuse
-// its verified archive instead of contacting the original source again.
-func (m *managedEngineRuntime) withSTLInstallSource(ctx context.Context, use func(managedEngineSource) error) error {
+// First install and legacy helper preparation share the same verified
+// input lifetime. An installed digest only selects the previous default
+// when no explicit source overrides it; it never changes the Core.
+func (m *managedEngineRuntime) withSTLInstallSource(ctx context.Context, installedDigest string, use func(managedEngineSource) error) error {
 	m.stlMu.Lock()
 	defer m.stlMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	src, err := m.source("stl")
+	src, err := m.stlInstallSource(installedDigest)
 	if err != nil {
 		return err
 	}

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"runtime"
 
 	"github.com/AChWorks/nodrix/internal/agent"
 	"github.com/AChWorks/nodrix/internal/artifact"
@@ -118,25 +119,75 @@ func managedIPTools(ctx context.Context, names ...string) (map[string]string, er
 	return result, nil
 }
 
-func managedSTLBackends(mode string) string {
+func managedSTLBackends(mode string, preparation engine.STLPreparation) string {
 	switch mode {
 	case protocol.STLModeWireGuard:
 		return "wireguard"
-	case protocol.STLModeIPsecESP, protocol.STLModeIPsecNATT:
-		// Native installation cannot admit missing strongSwan packages
-		// without the installed provider's exact PREPARE plan. Install
-		// only the core first; PrepareProviderMode owns selected packages
-		// and independent runtime admission after publication.
+	case protocol.STLModeWSS, protocol.STLModeQUIC:
+		if preparation == engine.STLPreparationLegacy {
+			// Pre-planner STL uses its shared QUIC prerequisite group
+			// (WireGuard tools and nftables) for managed carriers. Older
+			// installers may not yet accept a separate WSS selector.
+			// This selects packages, not a QUIC helper or Link.
+			return "quic"
+		}
 		return "native"
-	case protocol.STLModeWSS:
-		return "wss"
-	case protocol.STLModeQUIC:
-		return "quic"
+	case protocol.STLModeIPsecESP, protocol.STLModeIPsecNATT:
+		return "native"
 	case protocol.STLModeMASQUE:
 		return "masque"
 	default:
 		return "native"
 	}
+}
+
+// Inspect the exact private staged executable, not the configured version
+// label or a different installed Core. Static discovery does not prepare a
+// host. An unavailable optional advertisement retains legacy admission.
+func stagedSTLPreparation(ctx context.Context, mode string, bundle deployment.Staged) (engine.STLPreparation, error) {
+	if err := inspectNativeSTLBundle(ctx, bundle.Directory, bundle.Selection); err != nil {
+		return engine.STLPreparationLegacy, err
+	}
+	name := "stl_" + bundle.Selection.Version + "_" + runtime.GOOS + "_" + runtime.GOARCH
+	raw, readErr := exec.CommandContext(ctx, filepath.Join(bundle.Directory, name), "link", "capabilities", "--json").Output()
+	if err := inspectNativeSTLBundle(ctx, bundle.Directory, bundle.Selection); err != nil {
+		return engine.STLPreparationLegacy, err
+	}
+	if readErr != nil {
+		return engine.STLPreparationLegacy, nil
+	}
+	preparation, err := engine.DecodeSTLPreparation(raw, mode)
+	if err != nil {
+		return engine.STLPreparationLegacy, nil
+	}
+	return preparation, nil
+}
+
+// The same verified bundle owns both fresh legacy Core installation and
+// its selected helper. Unified providers handle that helper later through
+// their installed machine contract. Package-only providers can prepare
+// their independent helper here; selected packages remain machine-owned.
+func (m *managedEngineRuntime) prepareFreshSTLBundle(ctx context.Context, mode, prefix string, bundle deployment.Staged, nativeLog io.Writer) (localSTLNativeResult, error) {
+	preparation := engine.STLPreparationLegacy
+	_, companion := selectedSTLCompanion(mode)
+	if companion {
+		var err error
+		preparation, err = stagedSTLPreparation(ctx, mode, bundle)
+		if err != nil {
+			return localSTLNativeResult{}, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return localSTLNativeResult{}, err
+	}
+	out, err := applyLocalSTLNative(context.WithoutCancel(ctx), localSTLNativePlan{
+		Directory: bundle.Directory, Selection: bundle.Selection,
+		Operation: "install", Prefix: prefix, Backends: managedSTLBackends(mode, preparation),
+	}, nativeLog)
+	if err != nil || !companion || preparation == engine.STLPreparationRuntime {
+		return out, err
+	}
+	return out, m.prepareSTLCompanionFromBundle(ctx, mode, prefix, bundle)
 }
 
 func (m *managedEngineRuntime) prepareNative(ctx context.Context, req agent.EngineRequirement, c agentConfig) (managedEngineProfile, error) {
@@ -169,20 +220,13 @@ func (m *managedEngineRuntime) prepareNative(ctx context.Context, req agent.Engi
 	if req.Component == "stl" {
 		path, id, err := managedExecutable(ctx, "stl")
 		if errors.Is(err, exec.ErrNotFound) {
-			err = m.withNativeSTLBundle(ctx, func(bundle deployment.Staged) error {
-				// The existing canonical installer owns first installation.
-				if e := ctx.Err(); e != nil {
-					return e
-				}
-				out, e := applyLocalSTLNative(context.WithoutCancel(ctx), localSTLNativePlan{
-					Directory: bundle.Directory, Selection: bundle.Selection,
-					Operation: "install", Prefix: "/usr/local", Backends: managedSTLBackends(req.Mode),
-				}, io.Discard)
+			err = m.withNativeSTLBundle(ctx, "", func(bundle deployment.Staged) error {
+				out, e := m.prepareFreshSTLBundle(ctx, req.Mode, "/usr/local", bundle, io.Discard)
 				if e != nil {
 					return e
 				}
 				path, id = out.Binary, out.Identity
-				return m.prepareSTLCompanionFromBundle(ctx, req.Mode, "/usr/local", bundle)
+				return nil
 			})
 			if err != nil {
 				return managedEngineProfile{}, err

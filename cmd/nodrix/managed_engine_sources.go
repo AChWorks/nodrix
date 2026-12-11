@@ -26,11 +26,11 @@ func initialManagedEngineSource(component, osName, arch string) (managedEngineSo
 	var ids map[string]artifact.Identity
 	switch component {
 	case "stl":
-		repo, version = "ach1992/simple-tun-link", "v0.1.43"
+		repo, version = "ach1992/simple-tun-link", "v0.1.45"
 		name = nativeSTLArchiveName(version, osName, arch)
 		ids = map[string]artifact.Identity{
-			"amd64": {Bytes: 7406229, SHA256: "b8f769fcb951da8c168b629b3713242598911bf3031c7afe86bc5ca501a31bce"},
-			"arm64": {Bytes: 6681826, SHA256: "51fa94676a58f56411a07873f67603b3e2f31c94cea84e35b9607d570bd2cea0"},
+			"amd64": {Bytes: 7492031, SHA256: "870ffbcf40217ea4994c919d2ecb1545e908c22e54dc27df961b29247b6fdb91"},
+			"arm64": {Bytes: 6768812, SHA256: "1691833c71e7fafe1a8ab418a800905678cf81ae173944c544b860a863d09710"},
 		}
 	case "stl-wss":
 		repo, version = "erebe/wstunnel", "v11.0.0"
@@ -71,18 +71,66 @@ func initialManagedEngineSource(component, osName, arch string) (managedEngineSo
 	return managedEngineSource{Release: deployment.ReleaseExecutable{Component: component, Version: version, OS: osName, Arch: arch, Identity: id}, Sources: []deployment.ArtifactSource{{Kind: deployment.OfficialSource, Locator: "https://github.com/" + repo + "/releases/download/" + version + "/" + name}}, Member: member}, nil
 }
 
-func (m *managedEngineRuntime) source(component string) (managedEngineSource, error) {
+// The previous default is needed only for a still-installed exact Core
+// lacking the unified runtime contract. Its matching installer can prepare
+// a missing helper without upgrading Core. Do not select by version alone
+// or override an explicitly selected source.
+func previousManagedSTLSource(osName, arch, digest string) (managedEngineSource, bool) {
+	if osName != "linux" {
+		return managedEngineSource{}, false
+	}
+	var core string
+	var id artifact.Identity
+	switch arch {
+	case "amd64":
+		core = "edc165780cee44f95e254e2a7bbb2223ba2c83e5c231ac37f369b5414cb94fd0"
+		id = artifact.Identity{Bytes: 7406229, SHA256: "b8f769fcb951da8c168b629b3713242598911bf3031c7afe86bc5ca501a31bce"}
+	case "arm64":
+		core = "47f96093461a680ea7b5ba37cb22dae107f82bb2032e8de7308eed896a2c6f09"
+		id = artifact.Identity{Bytes: 6681826, SHA256: "51fa94676a58f56411a07873f67603b3e2f31c94cea84e35b9607d570bd2cea0"}
+	default:
+		return managedEngineSource{}, false
+	}
+	if digest != core {
+		return managedEngineSource{}, false
+	}
+	const version = "v0.1.43"
+	return managedEngineSource{
+		Release: deployment.ReleaseExecutable{Component: "stl", Version: version, OS: osName, Arch: arch, Identity: id},
+		Sources: []deployment.ArtifactSource{{Kind: deployment.OfficialSource, Locator: "https://github.com/ach1992/simple-tun-link/releases/download/" + version + "/" + nativeSTLArchiveName(version, osName, arch)}},
+	}, true
+}
+
+func (m *managedEngineRuntime) selectedSource(component string) (managedEngineSource, bool, error) {
 	// This protected file is read locally. No source, path or digest is
-	// accepted in a remote resource command. A missing override uses defaults.
+	// accepted in a remote resource command.
 	sources := map[string]managedEngineSource{}
 	if err := readOptionalManagedSources(m.configPath+".engine-sources.json", &sources); err != nil {
-		return managedEngineSource{}, err
+		return managedEngineSource{}, false, err
 	}
-	if s, ok := sources[component]; ok {
-		if s.Release.Component != component || s.Release.OS != runtime.GOOS || s.Release.Arch != runtime.GOARCH || ((component == "stl" || component == "stl-wss" || component == "stl-quic") && s.Member != "") {
-			return managedEngineSource{}, errors.New("local engine source does not match requested component and platform")
-		}
-		return s, nil
+	s, ok := sources[component]
+	if ok && (s.Release.Component != component || s.Release.OS != runtime.GOOS || s.Release.Arch != runtime.GOARCH || ((component == "stl" || component == "stl-wss" || component == "stl-quic") && s.Member != "")) {
+		return managedEngineSource{}, false, errors.New("local engine source does not match requested component and platform")
+	}
+	return s, ok, nil
+}
+
+func (m *managedEngineRuntime) source(component string) (managedEngineSource, error) {
+	s, selected, err := m.selectedSource(component)
+	if err != nil || selected {
+		return s, err
 	}
 	return initialManagedEngineSource(component, runtime.GOOS, runtime.GOARCH)
+}
+
+// Preserve explicit source precedence for a fresh or retained Core.
+func (m *managedEngineRuntime) stlInstallSource(installedDigest string) (managedEngineSource, error) {
+	src, selected, err := m.selectedSource("stl")
+	if err != nil || selected {
+		return src, err
+	}
+	if previous, ok := previousManagedSTLSource(runtime.GOOS, runtime.GOARCH, installedDigest); ok {
+		return previous, nil
+	}
+	return initialManagedEngineSource("stl", runtime.GOOS, runtime.GOARCH)
 }

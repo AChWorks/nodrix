@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/AChWorks/nodrix/internal/deployment"
 	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -63,8 +65,8 @@ func (s stlCompanionSelection) absent(prefix string) (bool, error) {
 	return true, nil
 }
 
-func (m *managedEngineRuntime) withNativeSTLBundle(ctx context.Context, use func(deployment.Staged) error) error {
-	return m.withSTLInstallSource(ctx, func(src managedEngineSource) error {
+func (m *managedEngineRuntime) withNativeSTLBundle(ctx context.Context, installedDigest string, use func(deployment.Staged) error) error {
+	return m.withSTLInstallSource(ctx, installedDigest, func(src managedEngineSource) error {
 		parent := filepath.Dir(m.dir)
 		if err := ensureManagedDirectory(parent, 0700); err != nil {
 			return err
@@ -137,25 +139,96 @@ func (m *managedEngineRuntime) prepareSTLCompanionFromBundle(ctx context.Context
 	return err
 }
 
-func (m *managedEngineRuntime) prepareSTLMode(ctx context.Context, s engine.STL, mode string) error {
-	if err := s.PrepareProviderMode(ctx, mode); err != nil {
+// A protected local/mirror override supplies the exact native-pinned asset
+// through STL's canonical local input. Stage using the existing acquisition
+// contract, publish without replacement, and let STL verify the retained
+// source and perform the only installation. The public asset may be reused
+// by either native surface; never delete or overwrite another owner's input.
+func stageSTLLocalCompanion(ctx context.Context, directory string, input engine.STLCompanionInput, src managedEngineSource) (err error) {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	selection, ok := selectedSTLCompanion(mode)
-	if !ok {
-		return nil
+	if input.Asset == "" || input.Asset == "." || input.Asset == ".." || strings.ContainsAny(input.Asset, "/\\\x00") ||
+		src.Release.Identity.Bytes <= 0 || src.Release.Identity.SHA256 != input.SHA256 || !protocol.ValidDigest(input.SHA256) {
+		return errors.New("configured companion source does not match the selected native asset identity")
 	}
+	if err := ensureManagedDirectory(directory, 0700); err != nil {
+		return err
+	}
+	info, err := os.Lstat(directory)
+	if err != nil {
+		return err
+	}
+	if info.Mode().Perm() != 0700 {
+		return errors.New("STL local input directory must use the native 0700 mode")
+	}
+	destination := filepath.Join(directory, input.Asset)
+	if _, err = os.Lstat(destination); err == nil {
+		// STL owns exact source verification, including ownership/mode,
+		// link count and digest. Preserve an existing canonical input.
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	work, err := os.MkdirTemp(directory, ".nodrix-companion-")
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, os.RemoveAll(work)) }()
+	staged, _, err := deployment.StageReleaseInput(ctx, filepath.Join(work, "input"), input.Asset, src.Release, src.Sources, nil)
+	if err != nil {
+		return err
+	}
+	if !staged.Durable {
+		return errors.New("native companion input publication unconfirmed")
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	if err = unix.Renameat2(unix.AT_FDCWD, filepath.Join(staged.Directory, input.Asset), unix.AT_FDCWD, destination, unix.RENAME_NOREPLACE); errors.Is(err, os.ErrExist) {
+		return nil // concurrent publication; STL rechecks the exact input
+	} else if err != nil {
+		return err
+	}
+	d, err := os.Open(directory)
+	if err != nil {
+		return err
+	}
+	return errors.Join(d.Sync(), d.Close())
+}
+
+func (m *managedEngineRuntime) prepareSTLMode(ctx context.Context, s engine.STL, mode string) error {
+	selection, companion := selectedSTLCompanion(mode)
+	var local func(context.Context, engine.STLCompanionInput) error
+	if companion {
+		src, selected, sourceErr := m.selectedSource(selection.component)
+		if selected || sourceErr != nil {
+			// A source is needed only for a missing helper. An invalid
+			// acquisition selection must not prevent reuse of an already
+			// admitted native helper or silently switch to online.
+			local = func(ctx context.Context, input engine.STLCompanionInput) error {
+				if sourceErr != nil {
+					return sourceErr
+				}
+				return stageSTLLocalCompanion(ctx, "/root/stl", input, src)
+			}
+		}
+	}
+	unified, err := s.PrepareProviderMode(ctx, mode, local)
+	if err != nil || unified || !companion {
+		return err
+	}
+	// Only older installed providers without the shared preparation
+	// capability use the existing exact-core installer contract.
 	const prefix = "/usr/local"
 	absent, err := selection.absent(prefix)
 	if err != nil || !absent {
 		return err
 	}
-	// The published native companion contract owns the canonical core
-	// prefix; noncanonical installations retain their explicit selection.
 	if s.Binary != filepath.Join(prefix, "bin", "stl") {
 		return errors.New("selected STL installation lacks the companion; use its own compatible native installation source")
 	}
-	return m.withNativeSTLBundle(ctx, func(bundle deployment.Staged) error {
+	return m.withNativeSTLBundle(ctx, s.Digest, func(bundle deployment.Staged) error {
 		return m.prepareSTLCompanionFromBundle(ctx, mode, prefix, bundle)
 	})
 }

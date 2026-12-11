@@ -16,7 +16,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/deployment"
 )
 
-func stlFixtureArchive(t *testing.T, dir, version, script string) (string, artifact.Identity) {
+func stlFixtureArchive(t *testing.T, dir, version, script string, core ...string) (string, artifact.Identity) {
 	t.Helper()
 	var b bytes.Buffer
 	gz := gzip.NewWriter(&b)
@@ -26,6 +26,15 @@ func stlFixtureArchive(t *testing.T, dir, version, script string) (string, artif
 	}
 	if _, err := io.WriteString(w, script); err != nil {
 		t.Fatal(err)
+	}
+	if len(core) != 0 {
+		name := "stl_" + version + "_" + runtime.GOOS + "_" + runtime.GOARCH
+		if err := w.WriteHeader(&tar.Header{Name: name, Mode: 0700, Size: int64(len(core[0]))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(w, core[0]); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
