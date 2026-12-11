@@ -678,8 +678,8 @@ func (j *Journal) executeWithPreparation(ctx context.Context, c protocol.Command
 	if adapterErr != nil && c.Resource.Engine != "probe" {
 		// Another admitted operation can publish the selected provider
 		// while this operation is waiting for its initial transaction.
-		// Recheck the current registry instead of rejecting a stale read.
-		a, adapterErr = j.adapterFor(ctx, c.Resource)
+		// Recheck the current registry using the admitted transaction.
+		a, adapterErr = j.adapterForSelection(ctx, tx, c.Resource)
 		if adapterErr != nil {
 			return reject(adapterErr.Error())
 		}

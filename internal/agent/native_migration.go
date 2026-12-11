@@ -115,11 +115,16 @@ LEFT JOIN operations o ON o.id=s.operation WHERE s.resource=?`, v.Key()).Scan(&b
 // cache. In particular an ambiguous SQLite commit cannot leave a stale
 // in-memory adapter active; the next operation reads the durable selection.
 func (j *Journal) adapterFor(ctx context.Context, v protocol.Resource) (engine.Adapter, error) {
+	return j.adapterForSelection(ctx, j.db, v)
+}
+
+// The caller may already hold the journal's sole SQLite connection.
+func (j *Journal) adapterForSelection(ctx context.Context, q migrationRowReader, v protocol.Resource) (engine.Adapter, error) {
 	base, err := j.adapterRegistry().For(v)
 	if err != nil || (v.Engine != "frp" && v.Engine != "backhaul") {
 		return base, err
 	}
-	b, found, err := readNativeSelection(ctx, j.db, v)
+	b, found, err := readNativeSelection(ctx, q, v)
 	if err != nil {
 		return nil, err
 	}
