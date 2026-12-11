@@ -1825,11 +1825,30 @@ Missing credentials, protected peer material and native compatibility are
 still separately checked by the existing resource lifecycle. Never overwrite
 foreign account, unit, executable or tunnel state to make a selection fit.
 
-This increment covers the first admitted creation path and profile reload.
-Fresh recipient preparation before a protected pairing handoff, complete
-companion/material workflows, long acquisition scheduling and actual installed
-first-use/traffic qualification still require completion or separate evidence.
-Do not treat a prepared adapter or a simulated test as field acceptance.
+Remote first-use preparation runs independently of the management poll and
+ordinary native-effect deadline. The existing native setup serializer is
+shared; the Controller's durable queue retains pending jobs. Conflicting
+resource operations wait while unrelated operations and receipt exchange
+continue. Successful preparation is not a resource receipt. The original
+operation must be admitted again through the next authenticated dispatch,
+with a fresh native-effect budget. After shutdown or cancellation, ordinary
+dispatch and the retained native/profile state determine what can be reused.
+
+A managed fresh receiver can validate a protected STL handoff before its
+native provider is installed. It uses an existing verified executable or
+stages the exact locally selected release's read-only parser, with no
+installer, native resource activation, or import. The existing authenticated
+handoff and receipt binding remain mandatory. Only subsequent admission of
+the ordinary resource operation can prepare and import the native resource.
+A later admitted installation can reuse the same verified archive; first-use
+installation without a preceding preview uses the ordinary acquisition path.
+
+The private managed-profile directory is included in local Agent snapshot
+format 3; retain native binaries, units, dependencies and external materials
+separately. See [Recovery](RECOVERY.md). Actual installed first-use and
+complete companion/material workflows, interoperability and traffic still
+require qualification. Do not treat preparation or a synthetic provider
+fixture as native field acceptance.
 
 #### Explicit native engine preparation steps
 

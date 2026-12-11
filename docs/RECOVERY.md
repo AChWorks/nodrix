@@ -154,19 +154,21 @@ requirements.
   ```
 
   This does not bind, start, restore or alter the Agent. It includes committed
-  journal, optional spool, and the private `<journal>.handoffs` directory
-  when present (local snapshot format 2). This includes the receiving key,
-  retained original/receipt and source-selection metadata, not externally
-  selected native source files. Preserve those separately. The directory
-  is sensitive local recovery material, not a Controller migration artifact.
-  Existing format 1 snapshots remain readable; they do not prove handoff
-  material was captured. Use a compatible reader for format 2. For local
-  recovery, preserve the entire verified snapshot together with the
-  selected Agent's configuration, certificates and actual native effects;
-  the staged journal is `journal.db` and the associated private directory
-  is `journal.db.handoffs`. If the actual journal uses another basename,
-  the associated spool and handoff directory use that same basename plus
-  their respective suffixes. Keep the prior live state and reconcile
+  journal, optional spool, and private local sidecars when present:
+  `<journal>.handoffs` (receiving key, retained original/receipt and source
+  selection metadata) and `<journal>.engine-profiles` (managed provider
+  profile selections bound to node/epoch). Local snapshot format 3 includes
+  managed engine profiles, with or without handoffs; format 2 includes handoffs,
+  and format 1 is the SQLite-only form. Existing formats remain readable.
+  The private local sidecars are not Controller writer-migration artifacts.
+  They do not include externally selected source files or installed engine
+  binaries, units, packages and credentials; retain those separately.
+  For local recovery preserve the entire verified snapshot together with the
+  selected Agent configuration, certificates and actual native effects.
+  The staged journal is `journal.db`, and sidecars use
+  `journal.db.handoffs` and `journal.db.engine-profiles`. When the journal
+  uses another basename, preserve the same basename and respective suffixes
+  when placing the restored files. Keep the prior live state and reconcile
   identity, receipts, fences and native effects before activating a
   selected recovered copy. This is not a complete host/engine backup.
   Do not restore a stale copy as an active writer after subsequent effects.

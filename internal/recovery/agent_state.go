@@ -17,7 +17,7 @@ import (
 )
 
 // A node-local snapshot is distinct from a Controller recovery ZIP. It
-// preserves SQLite and optional local handoff state of one stopped Agent,
+// preserves SQLite and optional local handoff and engine selection state of one stopped Agent,
 // not its deployment configuration, TLS trust, external effects or authority
 // to run a clone.
 const (
@@ -25,6 +25,7 @@ const (
 	AgentJournalMember       = "journal.db"
 	AgentTelemetryMember     = AgentJournalMember + ".telemetry"
 	AgentHandoffMember       = AgentJournalMember + ".handoffs"
+	AgentEngineProfileMember = AgentJournalMember + ".engine-profiles"
 )
 
 type AgentStateComponent struct {
@@ -41,6 +42,7 @@ type AgentStateManifest struct {
 	TelemetryPresent        bool                  `json:"telemetry_present"`
 	Components              []AgentStateComponent `json:"components"`
 	LocalHandoffDirectories []string              `json:"local_handoff_directories,omitempty"`
+	LocalEngineDirectories  []string              `json:"local_engine_directories,omitempty"`
 }
 
 func agentStateMembers(telemetry bool) []string {
@@ -52,7 +54,7 @@ func agentStateMembers(telemetry bool) []string {
 }
 
 func ValidateAgentStateManifest(m AgentStateManifest) error {
-	if (m.Version != 1 && m.Version != 2) || !protocol.ValidID(m.Node) || !protocol.ValidID(m.Epoch) ||
+	if (m.Version != 1 && m.Version != 2 && m.Version != 3) || !protocol.ValidID(m.Node) || !protocol.ValidID(m.Epoch) ||
 		m.StartedAt.IsZero() || m.FinishedAt.IsZero() {
 		return invalid("agent_state.manifest", "invalid node-local snapshot format or identity")
 	}
@@ -65,7 +67,7 @@ func ValidateAgentStateManifest(m AgentStateManifest) error {
 			return invalid("agent_state.manifest", "invalid node-local component identity")
 		}
 	}
-	return validateAgentHandoffManifest(m, len(names))
+	return validateAgentLocalStateManifest(m, len(names))
 }
 
 // CheckAgentStateDestination protects the selected source namespace even
@@ -115,12 +117,12 @@ func CheckAgentStateDestination(destination, sourceDirectory string, sqliteMembe
 // SQLite snapshot acquisition and native validation belong to the Agent.
 type NativeAgentCapture func(path, member string) (int, error)
 
-func CreateAgentState(ctx context.Context, destination, node, epoch string, telemetry bool, handoffSource string, capture NativeAgentCapture) (AgentStateManifest, error) {
+func CreateAgentState(ctx context.Context, destination, node, epoch string, telemetry bool, handoffSource, engineSource string, capture NativeAgentCapture) (AgentStateManifest, error) {
 	if !protocol.ValidID(node) || !protocol.ValidID(epoch) || capture == nil {
 		return AgentStateManifest{}, invalid("agent_state.capture", "explicit node, epoch and native capture required")
 	}
 	m := AgentStateManifest{Version: 1, Node: node, Epoch: epoch, StartedAt: time.Now().UTC(), TelemetryPresent: telemetry}
-	handoff, err := openLocalHandoffSnapshot(ctx, handoffSource, destination)
+	handoff, err := openLocalAgentSidecarSnapshot(ctx, handoffSource, destination, AgentHandoffMember)
 	if err != nil {
 		return AgentStateManifest{}, err
 	}
@@ -128,6 +130,15 @@ func CreateAgentState(ctx context.Context, destination, node, epoch string, tele
 		defer handoff.root.Close()
 		m.Version = 2
 		m.LocalHandoffDirectories = handoff.dirs
+	}
+	engines, err := openLocalAgentSidecarSnapshot(ctx, engineSource, destination, AgentEngineProfileMember)
+	if err != nil {
+		return AgentStateManifest{}, err
+	}
+	if engines != nil {
+		defer engines.root.Close()
+		m.Version = 3
+		m.LocalEngineDirectories = engines.dirs
 	}
 	published, err := publishPrivateStage(ctx, destination, func(stage *os.Root, _ string) error {
 		for _, name := range agentStateMembers(telemetry) {
@@ -152,12 +163,14 @@ func CreateAgentState(ctx context.Context, destination, node, epoch string, tele
 				SchemaVersion: version,
 			})
 		}
-		if handoff != nil {
-			components, err := handoff.capture(ctx, stage)
-			if err != nil {
-				return err
+		for _, sidecar := range []*localAgentSidecarSnapshot{handoff, engines} {
+			if sidecar != nil {
+				components, err := sidecar.capture(ctx, stage)
+				if err != nil {
+					return err
+				}
+				m.Components = append(m.Components, components...)
 			}
-			m.Components = append(m.Components, components...)
 		}
 		m.FinishedAt = time.Now().UTC()
 		if err := ValidateAgentStateManifest(m); err != nil {
@@ -254,7 +267,10 @@ func checkAgentStateLayout(ctx context.Context, root *os.Root, m AgentStateManif
 			return err
 		}
 	}
-	return checkAgentHandoffLayout(ctx, root, m)
+	if err := checkAgentSidecarLayout(ctx, root, m, AgentHandoffMember, m.LocalHandoffDirectories); err != nil {
+		return err
+	}
+	return checkAgentSidecarLayout(ctx, root, m, AgentEngineProfileMember, m.LocalEngineDirectories)
 }
 
 // NativeAgentVerification checks a private staged copy without mutating its
@@ -278,7 +294,7 @@ func StageAgentState(ctx context.Context, directory, destination string, expecte
 		return diagnostic.Wrap("recovery.agent_state.open_directory", err)
 	}
 	defer root.Close()
-	if err := CheckAgentStateDestination(destination, directory, agentStateMembers(true), AgentStateManifestMember, AgentHandoffMember); err != nil {
+	if err := CheckAgentStateDestination(destination, directory, agentStateMembers(true), AgentStateManifestMember, AgentHandoffMember, AgentEngineProfileMember); err != nil {
 		return err
 	}
 	m, err := readAgentStateManifest(ctx, root)
@@ -291,11 +307,12 @@ func StageAgentState(ctx context.Context, directory, destination string, expecte
 	if err := checkAgentStateLayout(ctx, root, m); err != nil {
 		return err
 	}
-	if err := checkHandoffDestination(root, m.LocalHandoffDirectories, destination); err != nil {
+	directories := append(append([]string(nil), m.LocalHandoffDirectories...), m.LocalEngineDirectories...)
+	if err := checkAgentSidecarDestination(root, directories, destination); err != nil {
 		return err
 	}
 	_, err = publishPrivateStage(ctx, destination, func(stage *os.Root, _ string) error {
-		if err := makeHandoffDirectories(stage, m.LocalHandoffDirectories); err != nil {
+		if err := makeAgentSidecarDirectories(stage, directories); err != nil {
 			return err
 		}
 		for _, c := range m.Components {
@@ -323,7 +340,7 @@ func StageAgentState(ctx context.Context, directory, destination string, expecte
 				}
 			}
 		}
-		if err := syncHandoffDirectories(stage, m.LocalHandoffDirectories); err != nil {
+		if err := syncAgentSidecarDirectories(stage, directories); err != nil {
 			return err
 		}
 		return writeAgentStateManifest(stage, m)

@@ -13,10 +13,7 @@ import (
 // Serialize the native destination selection boundary and both exact
 // resources with the existing sorted dependency lock set. Ordinary
 // routes to other destinations remain independent. The guard is read-only.
-func (j *Journal) lockCommand(c protocol.Command) func() {
-	if !c.IsRouteTransition() && c.ConfigurationTarget() == nil {
-		return j.lockOperation(c.Resource)
-	}
+func commandLockRequests(c protocol.Command) map[string]bool {
 	requests := operationLockRequests(c.Resource)
 	if target := c.ConfigurationTarget(); target != nil {
 		for key, exclusive := range operationLockRequests(*target) {
@@ -31,6 +28,11 @@ func (j *Journal) lockCommand(c protocol.Command) func() {
 		}
 		requests["route-destination:"+c.Resource.Route.Destination] = true
 	}
+	return requests
+}
+
+func (j *Journal) lockCommand(c protocol.Command) func() {
+	requests := commandLockRequests(c)
 	keys := orderedResourceKeys(requests)
 	unlocks := make([]func(), 0, len(keys))
 	for _, key := range keys {

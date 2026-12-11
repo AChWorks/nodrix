@@ -36,7 +36,7 @@ type SyncConfig struct {
 type Syncer struct {
 	peerProtectedHandoff bool
 	handoffPending       bool
-	handoffReady         chan int
+	handoffReady         chan handoffOpportunity
 	j                    *Journal
 	c                    SyncConfig
 	client               *http.Client
@@ -78,6 +78,9 @@ type Syncer struct {
 	catalogProof                   atomic.Pointer[probeCatalogProof]
 	measurementReceiptDeferred     bool
 	nativeDiagnosisCommandDeferred bool
+	preparationMu                  sync.Mutex
+	preparation                    *activeEnginePreparation
+	preparationWG                  sync.WaitGroup
 	measureMu                      sync.Mutex
 	measureWG                      sync.WaitGroup
 	measurements                   map[string]activeMeasurement
@@ -117,7 +120,7 @@ func NewSyncer(j *Journal, c SyncConfig) (*Syncer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Syncer{j: j, c: c, handoffReady: make(chan int), client: managementClient(tr, c.RequestTimeout), alternateClients: alternates, telemetryReady: make(chan struct{}), catalogReady: make(chan probeCatalogTicket, 1), updateReady: make(chan agentUpdateTicket)}, nil
+	return &Syncer{j: j, c: c, handoffReady: make(chan handoffOpportunity), client: managementClient(tr, c.RequestTimeout), alternateClients: alternates, telemetryReady: make(chan struct{}), catalogReady: make(chan probeCatalogTicket, 1), updateReady: make(chan agentUpdateTicket)}, nil
 }
 
 type httpStatus int
@@ -369,7 +372,7 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 		Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch, WriterGeneration: s.j.writerGeneration,
 		ConfiguredAdapters: s.j.adapterRegistry().Configured(), ProbeControl: s.peerProbeControl && s.j.SupportsProbeControl(),
 	}
-	report.ProtectedHandoff = s.peerProtectedHandoff && s.j.handoffProvider() != nil
+	report.ProtectedHandoff = s.peerProtectedHandoff && s.j.supportsHandoffDelivery()
 	report.Runtime = s.runtimeReport(ctx)
 	report.AgentUpdate = s.peerAgentUpdate && s.c.HandleUpdate != nil && report.Runtime != nil
 	report.AgentUpdateResolution = s.peerAgentUpdateResolution && s.c.HandleUpdate != nil && report.Runtime == nil
@@ -390,6 +393,10 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 	if proof := s.catalogProof.Load(); report.ProbeCatalog && proof != nil && proof.version == s.j.probeChange.Load() && (!proof.usesFRP || supportsFRP) {
 		report.ProbeCatalogDigest = proof.digest
 	}
+	// Snapshot the active preparation before the authenticated poll. Even
+	// if it completes during this request, a subsequent poll must supply
+	// the command for ordinary effect admission.
+	activePreparation := s.enginePreparationSnapshot()
 	pollStart := time.Now()
 	if e := s.request(ctx, "POST", "/v1/poll", report, &p); e != nil {
 		return e
@@ -407,6 +414,8 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 	s.j.sourceAnchor.Store(&p.SourceAnchor)
 	sem := make(chan struct{}, s.c.Parallelism)
 	var wg sync.WaitGroup
+	var deferredMu sync.Mutex
+	deferredPreparation := map[string]bool{}
 	canceled := make(map[string]bool, len(p.CancelMeasurements))
 	for _, id := range p.CancelMeasurements {
 		canceled[id] = true
@@ -463,6 +472,9 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 			s.dispatchMeasurement(ctx, c, canceled[c.ID], compatible)
 			continue
 		}
+		if activePreparation.blocks(c) {
+			continue
+		}
 		select {
 		case sem <- struct{}{}:
 		case <-ctx.Done():
@@ -475,7 +487,13 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 			defer func() { <-sem }()
 			op, cancel := context.WithTimeout(ctx, s.c.EffectTimeout)
 			defer cancel()
-			r, e := s.j.execute(op, c, "remote", nil, false, c.IsRouteTransition() && canceled[c.ID], slices.Contains(s.peerResourceFeatures, protocol.ResourceFeatureCreationCleanup), slices.Contains(s.peerResourceFeatures, protocol.ResourceFeatureEnsureContinuity))
+			r, e := s.j.executeWithPreparation(op, c, "remote", nil, false, c.IsRouteTransition() && canceled[c.ID], slices.Contains(s.peerResourceFeatures, protocol.ResourceFeatureCreationCleanup), slices.Contains(s.peerResourceFeatures, protocol.ResourceFeatureEnsureContinuity), prepareDeferred)
+			if errors.Is(e, errEnginePreparationDeferred) {
+				deferredMu.Lock()
+				deferredPreparation[c.ID] = true
+				deferredMu.Unlock()
+				return
+			}
 			if e != nil {
 				slog.Error("remote operation journal failure", "operation", c.ID, "resource", c.Resource.Key(), "error", e.Error())
 				return
@@ -490,6 +508,17 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 	wg.Wait()
 	if err := s.flush(ctx); err != nil {
 		return err
+	}
+	// Start only after all ordinary workers release their locks. The
+	// Controller retains the other dispatched jobs; do not build a
+	// duplicate queue or execute them on stale in-memory admissions.
+	if activePreparation == nil {
+		for _, c := range p.Commands {
+			if deferredPreparation[c.ID] {
+				s.dispatchEnginePreparation(ctx, c)
+				break
+			}
+		}
 	}
 	// The existing authenticated poll carries the exact pending head.
 	// No separate idle network poll; slow acquisition does not block
@@ -524,7 +553,7 @@ func (s *Syncer) scheduledCycle(ctx context.Context) error {
 	s.telemetryAllowed.Store(true)
 	if s.handoffPending {
 		select {
-		case s.handoffReady <- int(s.activeRoute.Load()):
+		case s.handoffReady <- s.handoffOpportunity():
 		default:
 		}
 	}
@@ -548,9 +577,10 @@ func (s *Syncer) scheduledCycle(ctx context.Context) error {
 
 func (s *Syncer) Run(ctx context.Context) {
 	defer s.stopMeasurements()
+	defer s.stopEnginePreparation()
 	defer s.closeManagementClients()
 	defer s.telemetryAllowed.Store(false)
-	if s.j.handoffProvider() != nil || s.j.provisionEngine != nil {
+	if s.j.supportsHandoffDelivery() || s.j.provisionEngine != nil {
 		// A managed provider may become available during this Agent process.
 		// Start the existing worker now, but advertise/poll only when its
 		// actual protected preview adapter has been established.

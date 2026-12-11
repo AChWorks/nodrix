@@ -47,7 +47,8 @@ type Journal struct {
 	adapters         atomic.Pointer[engine.Registry]
 	provisionMu      sync.Mutex
 	provisionEngine  EngineProvisioner
-	preparedModes    map[string]bool
+	handoffPreview   HandoffPreviewer
+	preparedModes    sync.Map
 	locksMu          sync.Mutex
 	locks            map[string]*held
 	counterSeries    sync.Map // sampled managed STL resource -> *linkCounterLineage
@@ -516,6 +517,10 @@ func (j *Journal) Execute(ctx context.Context, c protocol.Command, source string
 // repair the exact verified managed network specification at its current
 // fence without taking over central authority. No API caller can set it.
 func (j *Journal) execute(ctx context.Context, c protocol.Command, source string, authorize func(protocol.Command) error, bootRestore, cancelRoute, creationProof, continuityProof bool) (protocol.Receipt, error) {
+	return j.executeWithPreparation(ctx, c, source, authorize, bootRestore, cancelRoute, creationProof, continuityProof, prepareInline)
+}
+
+func (j *Journal) executeWithPreparation(ctx context.Context, c protocol.Command, source string, authorize func(protocol.Command) error, bootRestore, cancelRoute, creationProof, continuityProof bool, preparation preparationMode) (protocol.Receipt, error) {
 	var empty protocol.Receipt
 	if c.Node != j.node || c.Epoch != j.epoch || c.Validate() != nil || (source != "local" && source != "remote") {
 		return empty, errors.New("invalid or foreign command envelope")
@@ -529,6 +534,9 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	}
 	if c.IsPathWorkload() {
 		return empty, errors.New("coordinated workload requires authenticated run dispatch")
+	}
+	if preparation == prepareOnly && (source != "remote" || c.Action != "ensure" || bootRestore || cancelRoute) {
+		return empty, errors.New("provider preparation requires an admitted ordinary remote ensure")
 	}
 	if c.Action == "measure" && !bootRestore {
 		return j.executeMeasurement(ctx, c, source, authorize, false)
@@ -562,7 +570,7 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 			return empty, errors.New("operation ID reused with different fingerprint or authority")
 		}
 		if len(old) == 0 {
-			if c.QuickPairing != nil && c.Action == "ensure" && source == "remote" && adapterErr == nil {
+			if preparation != prepareOnly && c.QuickPairing != nil && c.Action == "ensure" && source == "remote" && adapterErr == nil {
 				return j.resumePendingQuickPairing(ctx, tx, c, source, a)
 			}
 			return empty, errors.New("operation pending; explicit reconcile required")
@@ -611,16 +619,28 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	// for inspection, stale/replayed commands, removal or reconciliation.
 	// No SQL transaction is held across native prerequisite work.
 	req := requirementFor(c.Resource)
-	if !bootRestore && !s.Managed && !s.Pending.Valid && s.Lifecycle != protocol.InstanceStopped && s.Lifecycle != protocol.InstanceDetached && c.Action == "ensure" && j.provisionEngine != nil && supportsEnginePreparation(req) && (req.Component == "stl" || engineRequirementMissing(j.adapterRegistry(), req)) {
+	if !bootRestore && !s.Managed && !s.Pending.Valid && s.Lifecycle != protocol.InstanceStopped && s.Lifecycle != protocol.InstanceDetached && c.Action == "ensure" && j.needsEnginePreparation(req) {
 		if reason, err := checkAddressDependencies(ctx, tx, c); err != nil {
 			return empty, err
 		} else if reason != "" {
 			return reject(reason)
 		}
+		if preparation == prepareDeferred {
+			// The ordinary poll must not wait on acquisition. The exact
+			// same command is readmitted by the separate preparation worker.
+			return empty, errEnginePreparationDeferred
+		}
 		if e = tx.Commit(); e != nil {
 			return empty, e
 		}
 		provisionErr := j.ensureEngine(ctx, req)
+		// Cancellation does not prove a failed native package transaction.
+		// Keep the dispatched job eligible for exact readmission. The
+		// provider's durable local selections and native ownership govern
+		// reuse; no managed resource effect has been attempted here.
+		if preparation == prepareOnly && ctx.Err() != nil {
+			return empty, ctx.Err()
+		}
 		a, adapterErr = j.adapterFor(ctx, c.Resource)
 		tx, e = j.db.BeginTx(ctx, nil)
 		if e != nil {
@@ -640,6 +660,12 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		if provisionErr != nil {
 			return reject("selected engine preparation failed: " + provisionErr.Error())
 		}
+	}
+	if preparation == prepareOnly {
+		// No claims, pending native effect, success receipt or tunnel
+		// mutation are published by preparation. The next authenticated
+		// dispatch owns ordinary effect admission and its own deadline.
+		return empty, tx.Commit()
 	}
 	if adapterErr != nil && c.Resource.Engine != "probe" {
 		return reject(adapterErr.Error())

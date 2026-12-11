@@ -135,11 +135,30 @@ func testQuickPairingPG(t *testing.T, ctx context.Context, s *controller.Store, 
 			}
 			// Controller restart/re-open and sender/recipient journal reopen
 			// preserve the verified result and the exact original selection.
+			prepared := 0
 			for _, n := range []*endpoint{a, b} {
 				n.j.Close()
-				n.j, err = Open(ctx, n.path, n.id, "epoch-a", engine.Registry{"stl": n.adapter})
+				registry := engine.Registry{"stl": n.adapter}
+				if i == 0 && n == b {
+					registry = nil
+				}
+				n.j, err = Open(ctx, n.path, n.id, "epoch-a", registry)
 				must(err)
 				n.sync.j = n.j
+				if i == 0 && n == b {
+					n.j.ConfigureHandoffPreview(n.adapter.ValidateProtectedHandoff)
+					n.j.ConfigureEngineProvisioning(func(_ context.Context, req EngineRequirement) (engine.Registry, error) {
+						if req.Component != "stl" || req.Mode != "wireguard" {
+							return nil, errors.New("unexpected native requirement")
+						}
+						prepared++
+						return engine.Registry{"stl": b.adapter}, nil
+					})
+					must(n.sync.cycle(ctx))
+					if !n.sync.handoffPending || n.j.adapterRegistry()["stl"] != nil {
+						t.Fatal("fresh receiver did not advertise read-only preview")
+					}
+				}
 			}
 			reopened, err := controller.Open(ctx, os.Getenv("NODRIX_TEST_PG_DSN"), "epoch-a")
 			must(err)
@@ -151,15 +170,18 @@ func testQuickPairingPG(t *testing.T, ctx context.Context, s *controller.Store, 
 			kb, err := b.j.handoffKey(ctx)
 			must(err)
 			cursor := ""
-			must(b.sync.syncHandoff(ctx, 0, &cursor, kb))
+			must(b.sync.syncHandoff(ctx, b.sync.handoffOpportunity(), &cursor, kb))
 			cursor = ""
-			must(a.sync.syncHandoff(ctx, 0, &cursor, ka))
+			must(a.sync.syncHandoff(ctx, a.sync.handoffOpportunity(), &cursor, ka))
 			cursor = ""
-			must(b.sync.syncHandoff(ctx, 0, &cursor, kb))
+			must(b.sync.syncHandoff(ctx, b.sync.handoffOpportunity(), &cursor, kb))
 			delivery, err := s.HandoffStatus(ctx, p.Handoff.ID)
 			must(err)
 			if delivery.State != "received" || delivery.Receipt == nil {
 				t.Fatal("delivery did not settle", delivery.State)
+			}
+			if i == 0 && (prepared != 0 || b.j.adapterRegistry()["stl"] != nil || b.adapter.imports != 0) {
+				t.Fatal("handoff delivery prepared or activated a native resource")
 			}
 			status, err = reopened.ReadPanelCreation(ctx, draft.WorkflowID, owner)
 			must(err)
@@ -191,6 +213,13 @@ func testQuickPairingPG(t *testing.T, ctx context.Context, s *controller.Store, 
 				time.Sleep(25 * time.Millisecond)
 			}
 			must(b.sync.cycle(ctx))
+			if i == 0 {
+				b.sync.preparationWG.Wait()
+				if prepared != 1 || b.adapter.imports != 0 || b.j.adapterRegistry()["stl"] == nil {
+					t.Fatal("admitted preparation did not remain separate from import")
+				}
+				must(b.sync.cycle(ctx))
+			}
 			view, err := s.ReadCreationPlan(ctx, draft.WorkflowID)
 			must(err)
 			if view.Progress.State != "complete" || !reflect.DeepEqual(view.Plan, review.Plan) {
@@ -296,8 +325,8 @@ func testQuickPairingPG(t *testing.T, ctx context.Context, s *controller.Store, 
 		must(err)
 		ca, cb := "", ""
 		for n := 0; n < 12; n++ {
-			must(a.sync.syncHandoff(ctx, 0, &ca, ka))
-			must(b.sync.syncHandoff(ctx, 0, &cb, kb))
+			must(a.sync.syncHandoff(ctx, a.sync.handoffOpportunity(), &ca, ka))
+			must(b.sync.syncHandoff(ctx, b.sync.handoffOpportunity(), &cb, kb))
 			x, e := s.HandoffStatus(ctx, pa.Handoff.ID)
 			must(e)
 			y, e := s.HandoffStatus(ctx, pb.Handoff.ID)

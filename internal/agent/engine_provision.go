@@ -19,6 +19,30 @@ type EngineRequirement struct {
 
 type EngineProvisioner func(context.Context, EngineRequirement) (engine.Registry, error)
 
+type preparationMode uint8
+
+const (
+	prepareInline preparationMode = iota
+	prepareDeferred
+	prepareOnly
+)
+
+var errEnginePreparationDeferred = errors.New("admitted operation awaits local provider preparation")
+
+func (j *Journal) needsEnginePreparation(req EngineRequirement) bool {
+	if j.provisionEngine == nil || !supportsEnginePreparation(req) {
+		return false
+	}
+	if engineRequirementMissing(j.adapterRegistry(), req) {
+		return true
+	}
+	if req.Component == "stl" {
+		_, prepared := j.preparedModes.Load(req.Mode)
+		return !prepared
+	}
+	return false
+}
+
 func requirementFor(v protocol.Resource) EngineRequirement {
 	req := EngineRequirement{Component: v.Engine}
 	switch v.Engine {
@@ -91,7 +115,10 @@ func (j *Journal) ensureEngine(ctx context.Context, req EngineRequirement) error
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !engineRequirementMissing(j.adapterRegistry(), req) && (req.Component != "stl" || j.preparedModes[req.Mode]) {
+	if !j.needsEnginePreparation(req) {
+		if engineRequirementMissing(j.adapterRegistry(), req) {
+			return errors.New("selected engine is not configured")
+		}
 		return nil
 	}
 	if j.provisionEngine == nil {
@@ -112,10 +139,7 @@ func (j *Journal) ensureEngine(ctx context.Context, req EngineRequirement) error
 	}
 	j.publishAdapters(next)
 	if req.Component == "stl" {
-		if j.preparedModes == nil {
-			j.preparedModes = map[string]bool{}
-		}
-		j.preparedModes[req.Mode] = true
+		j.preparedModes.Store(req.Mode, true)
 	}
 	return nil
 }

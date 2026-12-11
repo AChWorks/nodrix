@@ -15,6 +15,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/agent"
 	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/AChWorks/nodrix/internal/recovery"
 )
 
 func managedRuntimeFixture(t *testing.T, extra string) (string, agentConfig, []byte) {
@@ -137,5 +138,90 @@ func TestManagedEngineSourceSelection(t *testing.T) {
 	}
 	if _, err := initialManagedEngineSource("stl", "linux", "other"); err == nil {
 		t.Fatal("invented default artifact")
+	}
+}
+
+// A local snapshot must restore the actual managed role configuration,
+// not merely reproduce its Journal without the adapter selections.
+func TestManagedEngineLocalBackupRestore(t *testing.T) {
+	for _, handoff := range []bool{false, true} {
+		t.Run(fmt.Sprintf("handoff=%t", handoff), func(t *testing.T) {
+			ctx := context.Background()
+			path, c, raw := managedRuntimeFixture(t, "")
+			m, _, err := newManagedEngineRuntime(ctx, path, c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			j, err := agent.Open(ctx, c.Journal, c.Node, c.Epoch, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			selection := engineTuple("frpc")
+			p := managedEngineProfile{Component: "frpc", Selection: &localEngineSelection{Component: "frpc", Selection: selection, InitialProfile: engineProfile(t, selection)}}
+			if err = m.retain(ctx, p); err != nil {
+				j.Close()
+				t.Fatal(err)
+			}
+			j.Close()
+			if handoff {
+				dir := c.Journal + ".handoffs"
+				if err = os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err = os.WriteFile(filepath.Join(dir, "local-fixture"), []byte("private local fixture"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			root := filepath.Dir(path)
+			archive := filepath.Join(root, "snapshot")
+			manifest, err := agent.BackupOfflineState(ctx, c.Journal, c.Node, c.Epoch, archive)
+			if err != nil || manifest.Version != 3 || len(manifest.LocalEngineDirectories) == 0 || (len(manifest.LocalHandoffDirectories) > 0) != handoff {
+				t.Fatal(manifest, err)
+			}
+			if err = recovery.CheckAgentStateSnapshotLayout(ctx, archive, manifest); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = agent.StageWriterHandover(ctx, archive, filepath.Join(root, "writer"), manifest); err == nil {
+				t.Fatal("local engine sidecars admitted as transferable writer state")
+			}
+			if _, err = os.Stat(filepath.Join(root, "writer")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("private snapshot was published as a writer handover", err)
+			}
+			restored := filepath.Join(root, "restored")
+			if err = agent.StageOfflineState(ctx, archive, restored, manifest); err != nil {
+				t.Fatal(err)
+			}
+			nextPath := filepath.Join(restored, "agent.json")
+			// The operator selects the restored local journal explicitly.
+			nextRaw := bytes.Replace(raw, []byte(c.Journal), []byte(filepath.Join(restored, recovery.AgentJournalMember)), 1)
+			if err = os.WriteFile(nextPath, nextRaw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			var next agentConfig
+			if err = config(nextPath, &next); err != nil {
+				t.Fatal(err)
+			}
+			_, r, err := newManagedEngineRuntime(ctx, nextPath, next)
+			if err != nil {
+				t.Fatal(err)
+			}
+			frp, ok := r["frp"].(engine.FRP)
+			if !ok || frp.Client == nil || frp.Client.Binary != selection.Binary || frp.Client.Digest != selection.Digest || frp.Server != nil {
+				t.Fatal("restored profile was not loaded exactly")
+			}
+			// Copying a changed profile under the accepted manifest must
+			// fail without publishing an incomplete restore.
+			member := filepath.Join(archive, recovery.AgentEngineProfileMember, "frpc", "profile.json")
+			if err = os.WriteFile(member, []byte("{}"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			bad := filepath.Join(root, "tampered")
+			if err = agent.StageOfflineState(ctx, archive, bad, manifest); err == nil {
+				t.Fatal("modified engine profile admitted")
+			}
+			if _, err = os.Stat(bad); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("failed stage published destination", err)
+			}
+		})
 	}
 }

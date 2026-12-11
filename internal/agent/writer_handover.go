@@ -15,10 +15,10 @@ import (
 // return a usable handover. The caller independently establishes selected
 // source ownership; a digest is not authentication or current liveness.
 func StageWriterHandover(ctx context.Context, directory, destination string, expected recovery.AgentStateManifest) (out recovery.WriterHandover, err error) {
-	// The new local snapshot format carries recipient-owned plaintext and
-	// a private receiving key. A controller migration consumes the
-	// existing SQLite-only artifact from node prepare, never those bytes.
-	if expected.Version == 2 {
+	// Local sidecars can contain protected handoff or deployment material.
+	// Controller migration consumes only the existing SQLite-only artifact
+	// from node prepare, never those bytes.
+	if expected.Version != 1 {
 		return recovery.WriterHandover{}, diagnostic.Known("agent.writer_handover.artifact", "validation", errors.New("local private snapshot; select the node prepare migration artifact"))
 	}
 	out.Manifest = expected

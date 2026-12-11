@@ -149,33 +149,43 @@ func (m *managedEngineRuntime) prepareNative(ctx context.Context, req agent.Engi
 	if req.Component == "stl" {
 		path, id, err := managedExecutable(ctx, "stl")
 		if errors.Is(err, exec.ErrNotFound) {
-			src, e := m.source("stl")
-			if e != nil {
-				return managedEngineProfile{}, e
+			err = m.withSTLInstallSource(ctx, func(src managedEngineSource) error {
+				// Native installation remains exclusively in the admitted
+				// ensure path. Reuse the exact locally staged archive.
+				if e := ensureManagedDirectory(filepath.Dir(m.dir), 0700); e != nil {
+					return e
+				}
+				work, e := os.MkdirTemp(filepath.Dir(m.dir), ".stl-native-")
+				if e != nil {
+					return e
+				}
+				defer os.RemoveAll(work)
+				bundle, e := prepareSTLRelease(ctx, localSTLReleasePlan{
+					Directory:       filepath.Join(work, "input"),
+					BundleDirectory: filepath.Join(work, "bundle"),
+					ArchiveName:     nativeSTLArchiveName(src.Release.Version, src.Release.OS, src.Release.Arch),
+					Release:         &src.Release,
+					Sources:         src.Sources,
+				}, io.Discard)
+				if e != nil {
+					return e
+				}
+				if e = ctx.Err(); e != nil {
+					return e
+				}
+				out, e := applyLocalSTLNative(context.WithoutCancel(ctx), localSTLNativePlan{
+					Directory: bundle.Bundle.Directory, Selection: bundle.Bundle.Selection,
+					Operation: "install", Prefix: "/usr/local", Backends: managedSTLBackends(req.Mode),
+				}, io.Discard)
+				if e != nil {
+					return e
+				}
+				path, id = out.Binary, out.Identity
+				return nil
+			})
+			if err != nil {
+				return managedEngineProfile{}, err
 			}
-			if e = ensureManagedDirectory(filepath.Dir(m.dir), 0700); e != nil {
-				return managedEngineProfile{}, e
-			}
-			work, e := os.MkdirTemp(filepath.Dir(m.dir), ".stl-acquire-")
-			if e != nil {
-				return managedEngineProfile{}, e
-			}
-			defer os.RemoveAll(work)
-			bundle, e := prepareSTLRelease(ctx, localSTLReleasePlan{Directory: filepath.Join(work, "input"), BundleDirectory: filepath.Join(work, "bundle"), ArchiveName: nativeSTLArchiveName(src.Release.Version, src.Release.OS, src.Release.Arch), Release: &src.Release, Sources: src.Sources}, io.Discard)
-			if e != nil {
-				return managedEngineProfile{}, e
-			}
-			if e = ctx.Err(); e != nil {
-				return managedEngineProfile{}, e
-			}
-			// First install only. The native installer owns compatibility,
-			// its maintenance lease and no-replacement policy. Do not
-			// interrupt its package transaction on a request timeout.
-			out, e := applyLocalSTLNative(context.WithoutCancel(ctx), localSTLNativePlan{Directory: bundle.Bundle.Directory, Selection: bundle.Bundle.Selection, Operation: "install", Prefix: "/usr/local", Backends: managedSTLBackends(req.Mode)}, io.Discard)
-			if e != nil {
-				return managedEngineProfile{}, e
-			}
-			path, id = out.Binary, out.Identity
 		} else if err != nil {
 			return managedEngineProfile{}, err
 		}

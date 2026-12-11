@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sync"
 
 	"github.com/AChWorks/nodrix/internal/agent"
 	"github.com/AChWorks/nodrix/internal/deployment"
@@ -35,6 +36,8 @@ type managedEngineRuntime struct {
 	raw             []byte
 	prepare         func(context.Context, agent.EngineRequirement, agentConfig) (managedEngineProfile, error)
 	prepareMode     func(context.Context, engine.STL, string) error
+	stlMu           sync.Mutex
+	stlInput        *managedSTLInput
 }
 
 func readOptionalManagedSources(path string, out any) error {

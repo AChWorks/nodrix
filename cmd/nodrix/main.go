@@ -505,6 +505,8 @@ func runAgent(ctx context.Context, path string) error {
 	defer j.Close()
 	if managed != nil {
 		j.ConfigureEngineProvisioning(managed.provision)
+		j.ConfigureHandoffPreview(managed.previewHandoff)
+		defer managed.closeSTLInput()
 	}
 	var syncWorker func(context.Context)
 	var telemetrySync *agent.Syncer
