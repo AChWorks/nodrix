@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -38,6 +39,30 @@ func TestManagedEngineSelectedReleaseArchives(t *testing.T) {
 					t.Fatal("native bundle preparation not verified", err)
 				}
 				t.Log("STL native unpack and exact bundle identity verified")
+				src.Sources = local
+				input, err := stageManagedSTLInput(ctx, dir, src)
+				if err != nil {
+					t.Fatal("read-only preview input", err)
+				}
+				t.Cleanup(func() {
+					if err := os.RemoveAll(input.work); err != nil {
+						t.Error(err)
+					}
+				})
+				if err = input.verify(ctx); err != nil {
+					t.Fatal("preview input verification", err)
+				}
+				member := input.preview.Selection.Members[0]
+				nativeName := "stl_" + src.Release.Version + "_" + src.Release.OS + "_" + src.Release.Arch
+				if member.Identity != memberIdentity(r.Bundle.Selection, nativeName) {
+					t.Fatal("preview executable differs from verified native bundle")
+				}
+				// This unprivileged fixture checks the published executable,
+				// not root-owned runtime admission or actual native import.
+				if err := exec.CommandContext(ctx, filepath.Join(input.preview.Directory, member.Name), "version", "--json").Run(); err != nil {
+					t.Fatal("staged read-only native version query", err)
+				}
+				t.Log("STL staged preview executable matches native bundle and runs read-only version query")
 				return
 			}
 			p := deployment.ReleaseArchivePlan{Release: &src.Release, Sources: local, Members: []deployment.ArchiveMemberSelection{{Name: src.Member}}}
