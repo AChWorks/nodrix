@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/AChWorks/nodrix/internal/engine"
@@ -27,6 +28,7 @@ type migrationFixtureState struct {
 type migrationFixtureControl struct {
 	mode                        string
 	applied, prepared, repaired int
+	ensures                     atomic.Int32
 }
 type migrationFixture struct {
 	root     string
@@ -102,6 +104,7 @@ func (a migrationFixture) Inspect(_ context.Context, v protocol.Resource) (engin
 	return engine.Observation{Present: true, Owned: true, Exact: s.Exact}, nil
 }
 func (a migrationFixture) Ensure(_ context.Context, v protocol.Resource) error {
+	a.control.ensures.Add(1)
 	b, e := a.NativeBinding(v)
 	if e != nil {
 		return e

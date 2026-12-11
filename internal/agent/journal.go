@@ -551,7 +551,6 @@ func (j *Journal) executeWithPreparation(ctx context.Context, c protocol.Command
 	}
 	unlock := j.lockCommand(c)
 	defer unlock()
-	a, adapterErr := j.adapterFor(ctx, c.Resource)
 	if authorize != nil {
 		if e := authorize(c); e != nil {
 			return empty, e
@@ -575,8 +574,11 @@ func (j *Journal) executeWithPreparation(ctx context.Context, c protocol.Command
 			return empty, errors.New("operation ID reused with different fingerprint or authority")
 		}
 		if len(old) == 0 {
-			if preparation != prepareOnly && c.QuickPairing != nil && c.Action == "ensure" && source == "remote" && adapterErr == nil {
-				return j.resumePendingQuickPairing(ctx, tx, c, source, a)
+			if preparation != prepareOnly && c.QuickPairing != nil && c.Action == "ensure" && source == "remote" {
+				a, err := j.adapterForSelection(ctx, tx, c.Resource)
+				if err == nil {
+					return j.resumePendingQuickPairing(ctx, tx, c, source, a)
+				}
 			}
 			return empty, errors.New("operation pending; explicit reconcile required")
 		}
@@ -649,7 +651,6 @@ func (j *Journal) executeWithPreparation(ctx context.Context, c protocol.Command
 		if preparation == prepareOnly && ctx.Err() != nil {
 			return empty, ctx.Err()
 		}
-		a, adapterErr = j.adapterFor(ctx, c.Resource)
 		tx, e = j.db.BeginTx(ctx, nil)
 		if e != nil {
 			return empty, e
@@ -675,14 +676,14 @@ func (j *Journal) executeWithPreparation(ctx context.Context, c protocol.Command
 		// dispatch owns ordinary effect admission and its own deadline.
 		return empty, tx.Commit()
 	}
+	// Resolve the effective adapter only after the readiness decision.
+	// An independent preparation may publish a complete registry during
+	// admission, including a missing role of an already configured FRP
+	// adapter. Never carry the earlier partial adapter into native IO.
+	// Read any retained instance selection through the admitted transaction.
+	a, adapterErr := j.adapterForSelection(ctx, tx, c.Resource)
 	if adapterErr != nil && c.Resource.Engine != "probe" {
-		// Another admitted operation can publish the selected provider
-		// while this operation is waiting for its initial transaction.
-		// Recheck the current registry using the admitted transaction.
-		a, adapterErr = j.adapterForSelection(ctx, tx, c.Resource)
-		if adapterErr != nil {
-			return reject(adapterErr.Error())
-		}
+		return reject(adapterErr.Error())
 	}
 	if c.QuickPairing != nil && c.Action == "ensure" {
 		return j.executeQuickPairing(ctx, tx, c, source, s, a, authorize)
