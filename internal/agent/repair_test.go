@@ -15,9 +15,14 @@ import (
 // Deliberate fault injection in the native adapter boundary; not a
 // claim of installed process or data-plane recovery.
 type repairFixture struct {
-	engine.Backhaul
 	exists, running, foreign, failAfter bool
 	ensures, starts                     int
+}
+
+// Only expose the fixture's implemented capabilities. Embedding the native
+// adapter would also expose native creation methods with no configured runtime.
+func (a *repairFixture) Claims(v protocol.Resource) []string {
+	return (engine.Backhaul{}).Claims(v)
 }
 
 func (a *repairFixture) Inspect(context.Context, protocol.Resource) (engine.Observation, error) {

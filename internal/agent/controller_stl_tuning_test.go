@@ -24,6 +24,7 @@ func ipsecFixtureResource(v protocol.Resource) protocol.Resource {
 }
 func testSTLTuningNegotiation(t *testing.T, ctx context.Context, s *controller.Store, n *fixtureNode, kind ...string) {
 	t.Helper()
+	schemaBefore := fixtureControllerSchema(t, ctx)
 	a := newTuningFixture()
 	n.registry["stl"] = a
 	n.reopen(t, ctx)
@@ -178,15 +179,7 @@ func testSTLTuningNegotiation(t *testing.T, ctx context.Context, s *controller.S
 			t.Fatal("deferred operation changed", j, e)
 		}
 	}
-	conn, err := pgx.Connect(ctx, os.Getenv("NODRIX_TEST_PG_DSN"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close(ctx)
-	var version int
-	if err = conn.QueryRow(ctx, "SELECT schema_version FROM controller_identity WHERE singleton").Scan(&version); err != nil || version != controllerVersion {
-		t.Fatal("tuning controller marker", version, err)
-	}
+	assertFixtureControllerSchema(t, ctx, schemaBefore, controllerVersion)
 	reopened, err := controller.Open(ctx, os.Getenv("NODRIX_TEST_PG_DSN"), "epoch-a")
 	if err != nil {
 		t.Fatal(err)
