@@ -110,6 +110,43 @@ func runtimePreparationKind(mode string) string {
 	}
 }
 
+// STLPreparation identifies the applicable machine preparation contract.
+// It is derived from the exact selected mode, not the provider version.
+type STLPreparation int
+
+const (
+	STLPreparationLegacy STLPreparation = iota
+	STLPreparationPackages
+	STLPreparationRuntime
+)
+
+func (c STLProviderCapabilities) preparation(mode string) STLPreparation {
+	backend, encapsulation := (protocol.Link{Backend: mode}).STLNativeMode()
+	for _, m := range c.Modes {
+		if m.Backend != backend || m.Encapsulation != encapsulation {
+			continue
+		}
+		if runtimePreparationKind(mode) != "" && m.RuntimePreparationPlanCommand != "" {
+			return STLPreparationRuntime
+		}
+		if m.PrerequisitePlanCommand != "" {
+			return STLPreparationPackages
+		}
+		break
+	}
+	return STLPreparationLegacy
+}
+
+// DecodeSTLPreparation uses the same typed capability projection as the
+// installed provider for an independently verified staged release.
+func DecodeSTLPreparation(raw []byte, mode string) (STLPreparation, error) {
+	caps, err := decodeSTLProviderCapabilities(raw)
+	if err != nil {
+		return STLPreparationLegacy, err
+	}
+	return caps.preparation(mode), nil
+}
+
 // PrepareProviderMode is invoked only for an admitted operation on a locally
 // enabled managed provider. The result says whether the unified native
 // runtime contract handled the shared resource. Older compatible providers
@@ -132,18 +169,12 @@ func (s STL) PrepareProviderMode(ctx context.Context, mode string, local func(co
 func prepareSTLProviderMode(ctx context.Context, mode string, capabilities STLProviderCapabilities, local func(context.Context, STLCompanionInput) error,
 	read, apply func(context.Context, ...string) ([]byte, error), observe func(context.Context, string) error) (bool, error) {
 	backend, encapsulation := (protocol.Link{Backend: mode}).STLNativeMode()
-	var advertised STLProviderMode
-	for _, m := range capabilities.Modes {
-		if m.Backend == backend && m.Encapsulation == encapsulation {
-			advertised = m
-			break
-		}
-	}
-	kind := runtimePreparationKind(mode)
-	unified := kind != "" && advertised.RuntimePreparationPlanCommand != ""
-	if !unified && advertised.PrerequisitePlanCommand == "" {
+	preparation := capabilities.preparation(mode)
+	if preparation == STLPreparationLegacy {
 		return false, nil
 	}
+	kind := runtimePreparationKind(mode)
+	unified := preparation == STLPreparationRuntime
 	// The provider advertisement selects only this fixed typed operation.
 	args := []string{"--backend", backend, "--encapsulation", encapsulation}
 	var source string

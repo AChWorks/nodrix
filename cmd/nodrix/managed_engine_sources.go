@@ -122,3 +122,15 @@ func (m *managedEngineRuntime) source(component string) (managedEngineSource, er
 	}
 	return initialManagedEngineSource(component, runtime.GOOS, runtime.GOARCH)
 }
+
+// Preserve explicit source precedence for a fresh or retained Core.
+func (m *managedEngineRuntime) stlInstallSource(installedDigest string) (managedEngineSource, error) {
+	src, selected, err := m.selectedSource("stl")
+	if err != nil || selected {
+		return src, err
+	}
+	if previous, ok := previousManagedSTLSource(runtime.GOOS, runtime.GOARCH, installedDigest); ok {
+		return previous, nil
+	}
+	return initialManagedEngineSource("stl", runtime.GOOS, runtime.GOARCH)
+}

@@ -1812,11 +1812,18 @@ raw artifact, with dedicated unprivileged accounts and NODRIX-owned template
 and instance paths. The native STL installer owns its core installation and
 mode prerequisites. Where advertised, its typed `link prerequisites` and
 `link prepare-prerequisites` contract supplies the exact selected mode and
-confirmed plan. The installed provider's
+confirmed plan. The exact selected provider's
 `runtime_preparation_plan_command` advertisement selects its unified
-`--runtime` workflow for IPsec ESP/NAT-T and WSS/QUIC. A fresh Core uses
-the ordinary native baseline for those modes; the Agent retains Core before
-preparing its selected packages and shared private service or companion.
+`--runtime` workflow for IPsec ESP/NAT-T and WSS/QUIC. For the unified
+contract a fresh Core uses the ordinary native baseline; the Agent retains
+Core before preparing its selected packages and shared private service or
+companion. For fresh WSS/QUIC, discover the applicable preparation
+contract from the verified staged Core before selecting the installer
+backend. A compatible pre-planner Core retains the native installer's
+carrier prerequisite group (WireGuard tools and nftables, named `quic`
+in the older installer for that shared group). The name selects packages,
+not another helper or Link. For a package-only provider, the installed
+machine planner still owns selected package preparation.
 Read-only observations distinguish already-ready reuse, preparation needed,
 conditional missing packages, blocked and unverified states. A confirmed
 apply must return verified prerequisites and the same selected ready
@@ -1856,8 +1863,13 @@ observation, and exact matching native installer bundle for a selected
 missing companion. The previously selected v0.1.43 default bundle is
 available only for its exact installed executable identity, so moving the
 fresh default to v0.1.45 does not force that Core to upgrade. Other older
-Core selections may use their explicitly matching installer source;
-existing or partial helper evidence is preserved, and no new service
+Core selections may use their explicitly matching installer source. A fresh
+legacy or package-only carrier installs its selected helper using the
+already verified Core bundle before disposing of that temporary bundle.
+A later missing-helper operation reuses the same exact-release retained
+preview archive when available, including the previous default by matching
+installed executable identity; explicit source selection takes precedence.
+Existing or partial helper evidence is preserved, and no new service
 controller is introduced. Older native IPsec without the unified capability
 may require the provider's guided preparation. Do not emulate that consent
 or interrupt an existing VPN. All modes still require actual native Link

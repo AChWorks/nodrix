@@ -65,30 +65,26 @@ func (s stlCompanionSelection) absent(prefix string) (bool, error) {
 	return true, nil
 }
 
-func (m *managedEngineRuntime) withNativeSTLBundle(ctx context.Context, use func(deployment.Staged) error) error {
-	return m.withSTLInstallSource(ctx, func(src managedEngineSource) error {
-		return m.withSelectedSTLBundle(ctx, src, use)
+func (m *managedEngineRuntime) withNativeSTLBundle(ctx context.Context, installedDigest string, use func(deployment.Staged) error) error {
+	return m.withSTLInstallSource(ctx, installedDigest, func(src managedEngineSource) error {
+		parent := filepath.Dir(m.dir)
+		if err := ensureManagedDirectory(parent, 0700); err != nil {
+			return err
+		}
+		work, err := os.MkdirTemp(parent, ".stl-native-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(work)
+		bundle, err := prepareSTLRelease(ctx, localSTLReleasePlan{
+			Directory: filepath.Join(work, "input"), BundleDirectory: filepath.Join(work, "bundle"),
+			ArchiveName: nativeSTLArchiveName(src.Release.Version, src.Release.OS, src.Release.Arch), Release: &src.Release, Sources: src.Sources,
+		}, io.Discard)
+		if err != nil {
+			return err
+		}
+		return use(bundle.Bundle)
 	})
-}
-
-func (m *managedEngineRuntime) withSelectedSTLBundle(ctx context.Context, src managedEngineSource, use func(deployment.Staged) error) error {
-	parent := filepath.Dir(m.dir)
-	if err := ensureManagedDirectory(parent, 0700); err != nil {
-		return err
-	}
-	work, err := os.MkdirTemp(parent, ".stl-native-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(work)
-	bundle, err := prepareSTLRelease(ctx, localSTLReleasePlan{
-		Directory: filepath.Join(work, "input"), BundleDirectory: filepath.Join(work, "bundle"),
-		ArchiveName: nativeSTLArchiveName(src.Release.Version, src.Release.OS, src.Release.Arch), Release: &src.Release, Sources: src.Sources,
-	}, io.Discard)
-	if err != nil {
-		return err
-	}
-	return use(bundle.Bundle)
 }
 
 // The exact installer bundle must match the installed core. Never upgrade
@@ -232,21 +228,7 @@ func (m *managedEngineRuntime) prepareSTLMode(ctx context.Context, s engine.STL,
 	if s.Binary != filepath.Join(prefix, "bin", "stl") {
 		return errors.New("selected STL installation lacks the companion; use its own compatible native installation source")
 	}
-	src, selected, err := m.selectedSource("stl")
-	if err != nil {
-		return err
-	}
-	if !selected {
-		if previous, ok := previousManagedSTLSource(runtime.GOOS, runtime.GOARCH, s.Digest); ok {
-			src = previous
-		} else {
-			src, err = initialManagedEngineSource("stl", runtime.GOOS, runtime.GOARCH)
-			if err != nil {
-				return err
-			}
-		}
-	}
-	return m.withSelectedSTLBundle(ctx, src, func(bundle deployment.Staged) error {
+	return m.withNativeSTLBundle(ctx, s.Digest, func(bundle deployment.Staged) error {
 		return m.prepareSTLCompanionFromBundle(ctx, mode, prefix, bundle)
 	})
 }
