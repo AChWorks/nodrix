@@ -4,9 +4,9 @@
 
 NODRIX is an open-source, self-hosted network management platform. Instead of maintaining separate configurations and tools on every server, use a central dashboard to organize nodes, manage supported network engines, inspect connections and diagnose problems.
 
-[Download Preview](https://github.com/AChWorks/nodrix/releases) · [Getting started](#getting-started) · [Documentation](#documentation)
+[Download Preview](https://github.com/AChWorks/nodrix/releases/tag/v1.0.0-preview.2) · [Getting started](#getting-started) · [Documentation](#documentation)
 
-> **Preview:** NODRIX is under active development. The current release is intended for evaluation on isolated test servers, not production use. Some onboarding workflows are still incomplete.
+> **Preview:** NODRIX is under active development. The current release is intended for evaluation on isolated test servers, not production use. Full installed onboarding and operator acceptance is still in progress.
 
 ## What you can do
 
@@ -44,10 +44,11 @@ bash -c 's=$(curl -fsSL https://raw.githubusercontent.com/AChWorks/nodrix/main/s
 ```
 
 The installer detects the local server IP automatically. Leave the domain
-empty for direct IP HTTPS on port 7788. If using an existing same-host
-HTTPS ingress, enter its domain and optional public port (default 443).
-The published Preview does not automatically provision domain HTTPS at first
-installation. If address discovery is ambiguous, select the server IP;
+empty for direct IP HTTPS on port 7788. For a domain, select its public HTTPS port (default 443) and either
+existing same-host HTTPS ingress or native automatic TLS on port 443
+with reachable DNS and acceptance of the certificate authority terms.
+Other public ports need an existing HTTPS ingress or explicit certificate
+configuration. If address discovery is ambiguous, select the server IP;
 for NAT or a different public endpoint, pass explicit native options.
 The installer requests administrator
 access if needed, verifies the pinned published Preview launcher and
@@ -73,13 +74,13 @@ Once signed in, explore the node inventory, connection views, settings and monit
 
 ### 4. Add a test node
 
-The Controller manages enrolled Agents. The earlier published Preview requires an already prepared local Agent configuration. The R1 development candidate adds Install with command and Manual / Offline enrollment through the same native installation workflow; use its matching verified release bundle when available. Follow the [node onboarding guide](docs/OPERATIONS.md#controller-panel-add-node), [manual enrollment guide](docs/OPERATIONS.md#manual-enrollment-of-a-new-or-existing-local-only-agent) and [Agent installation guide](docs/OPERATIONS.md#local-agent-host-installation) for the documented paths.
+In the dashboard, open **Add node** and select **Install with command**, **SSH-assisted installation**, **Connect existing Agent**, or **Manual / Offline installation**. Use the matching verified Agent release and follow the [node onboarding guide](docs/OPERATIONS.md#controller-panel-add-node). Verify authenticated Agent contact separately from installation.
 
-The Agent launcher is a local installation tool, not an automatic enrollment tool. Native engine executables are not included in the release bundle.
+The ordinary generated Agent profile prepares the selected supported engine on first authorized managed use. Compatible installed engines can be reused; native engine executables are not bundled. See [managed first-use preparation](docs/OPERATIONS.md#managed-first-use-engine-preparation-r1-development-candidate).
 
 ## Preview limitations
 
-The published Preview does not include the newer R1 development onboarding flows or ordinary automatic fresh-node engine acquisition and activation. R1 development and its field acceptance remain separate from Preview publication. Full enrolled-node, connection, lifecycle and operator acceptance remains in progress. Additional planned engines and DNS/CDN functionality are not part of the initial Preview claim.
+The current Preview includes independent enrollment and ordinary managed engine preparation. Full installed enrolled-node, connection, application traffic, lifecycle, domain HTTPS and operator acceptance remain open. Preview publication is not a Stable support declaration. Deferred engines and DNS/CDN functionality are outside R1.
 
 Check the [release notes](https://github.com/AChWorks/nodrix/releases) for the selected version and [R1 acceptance](https://github.com/AChWorks/nodrix/issues/69) for verified outcomes and remaining work. A successful local installation is not proof of managed-node connectivity or application traffic.
 

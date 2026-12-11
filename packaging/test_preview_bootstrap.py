@@ -208,11 +208,20 @@ printf '%s\\n' "${FIXTURE_ADDRESSES:-192.0.2.9 192.0.2.10}"
                           b"LAUNCH https://panel.example.test:8443",
                           b"LAUNCH 127.0.0.1:7788"])
 
-    def test_domain_requires_real_ingress_selection(self):
+    def test_nonstandard_port_requires_real_ingress_selection(self):
         out = self.interactive([(b"Dashboard domain", b"panel.example.test"),
-                                (b"Public HTTPS port", b""),
+                                (b"Public HTTPS port", b"8443"),
                                 (b"Use existing same-host HTTPS ingress", b"n")],
                                [b"Domain setup not applied"], success=False)
+        self.assertNotIn(b"LAUNCH", out)
+        self.assertFalse(self.log.exists())
+
+    def test_domain_tls_declined_never_installs(self):
+        out = self.interactive([(b"Dashboard domain", b"panel.example.test"),
+                                (b"Public HTTPS port", b""),
+                                (b"Use existing same-host HTTPS ingress", b"n"),
+                                (b"Accept CA terms", b"no")],
+                               [b"Automatic TLS not selected"], success=False)
         self.assertNotIn(b"LAUNCH", out)
         self.assertFalse(self.log.exists())
 
@@ -229,11 +238,8 @@ printf '%s\\n' "${FIXTURE_ADDRESSES:-192.0.2.9 192.0.2.10}"
                           (b"No unambiguous local IP", b"192.0.2.8")],
                          [b"LAUNCH 192.0.2.8"], FIXTURE_ROUTE="unavailable")
 
-    def test_domain_tls_when_release_supports_it(self):
-        # Qualify the next-release path without pretending the current
-        # published release already implements these native flags.
-        self.script.write_text(self.script.read_text().replace(
-            "local native_domain_setup=false", "local native_domain_setup=true"))
+    def test_domain_tls_with_current_published_pin(self):
+        # Exercise the actual published pin's capability selection.
         self.interactive([(b"Dashboard domain", b"panel.example.test"),
                           (b"Public HTTPS port", b""),
                           (b"Use existing same-host HTTPS ingress", b"n"),

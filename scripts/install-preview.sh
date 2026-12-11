@@ -60,12 +60,12 @@ read_choice() {
 }
 
 main() {
-    local version='v1.0.0-preview.1'
-    local digest='8ac5190bc903847ca6031aa988a7794a299dfb4205c914ce132a33ae97dc410d'
+    local version='v1.0.0-preview.2'
+    local digest='1101894548c22d15f3c6dad0afae51dc1398887e11b416489dac5b05296f6162'
     local asset='install-controller-linux-amd64.sh'
-    # The verified published pin predates native first-install domain ACME.
-    # Promote this capability only together with the verified release pin.
-    local native_domain_setup=false
+    # This verified release supports native first-install domain ACME.
+    # Keep capability selection bound to the exact published pin.
+    local native_domain_setup=true
     local ip stage observed domain port origin answer
     local -a admin=()
     if [[ ${1:-} == --help ]]; then
@@ -114,7 +114,7 @@ main() {
             origin="https://$domain"
             if [[ $port != 443 ]]; then origin="$origin:$port"; fi
             if [[ $native_domain_setup != true || $port != 443 ]]; then
-                # The current pin and nonstandard public ports use the
+                # Pins without native ACME and nonstandard public ports use the
                 # established ingress/certificate contracts.
                 printf '%s\n' 'This selection requires an existing HTTPS ingress or certificate.' >&2
             fi

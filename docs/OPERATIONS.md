@@ -221,7 +221,7 @@ with `-panel-cert` and `-panel-key`; a selected domain URL without a
 pair uses existing same-host HTTPS ingress. The command does not create
 or modify that ingress or prove its external reachability. The existing
 panel configuration and native certificate/ACME workflow remain available
-for explicit later changes. In the post-Preview development candidate,
+for explicit later changes. In Preview 2 and later compatible releases,
 `setup controller -ip SERVER_IP -acme-domain DOMAIN -accept-acme-terms`
 also selects native automatic TLS at first installation; its default local
 listener is :443. Both native listeners respect the host's current
@@ -233,9 +233,9 @@ port is possible; arbitrary public ports use the existing certificate or
 HTTPS ingress path. The native first-install probe attempts HTTPS with the selected domain
 and normal system CA trust; it reports a specific unconfirmed readiness
 error if certificate issuance or the HTTPS endpoint is not ready. Local
-verified HTTPS is not proof of external reachability. The current published Preview pin does not expose
-these new native setup flags; the bootstrap enables them only after a
-verified supporting release is published. Saved SSH credentials are opt-in
+verified HTTPS is not proof of external reachability. The Preview 2 bootstrap
+selects these native options for public port 443 when automatic TLS is chosen.
+Saved SSH credentials are opt-in
 (`-save-ssh-credentials`); no SSH password/key is required to set up
 the Controller. Agent artifacts in the generated default profile are
 the selected same-platform executable; use a separately verified
@@ -282,8 +282,9 @@ repository bootstrap selects the explicitly pinned published Preview
 launcher by SHA-256, discovers the local IP from SSH/route/interface evidence,
 asks for an optional domain and public port, and only asks for an IP when
 no unambiguous local address is available. Local discovery is not proof of
-external NAT reachability. The pinned Preview's domain path requires an
-existing same-host HTTPS ingress and leaves it unchanged. It delegates setup to the verified launcher below. It does not select a
+external NAT reachability. The pinned Preview supports native automatic domain TLS on public port 443
+with the selected CA consent, or existing same-host HTTPS ingress. It leaves
+existing ingress unchanged and delegates setup to the verified launcher below. It does not select a
 different release implicitly. An operator can pass native flags for
 unattended setup or download and verify the launcher independently.
 The repository script itself must come from a trusted source; it is not
@@ -539,9 +540,12 @@ sh ./install-agent-linux-amd64.sh -config /absolute/prepared/agent.json
 Omit `-config` to select the default prepared identity. The launcher
 uses the same exact-release acquisition and verification described in
 [Release-bound Controller launcher](#release-bound-controller-launcher).
-It does not prepare or join a Node, install an engine, or execute a remote
-command. Private candidates require the matching adjacent verified binary
-or an explicit verified local artifact source.
+This prepared-config invocation does not independently enroll a Node. For
+Install with command and Manual / Offline, use the same release launcher with
+the selected enrollment options described in [Add node](#controller-panel-add-node).
+The launcher does not itself install engines or execute remote commands.
+Private candidates require the matching adjacent verified binary or an
+explicit verified local artifact source.
 
 The default configuration is the same finalized Node identity used by
 SSH-assisted first installation at
@@ -1120,10 +1124,10 @@ operations. A locally finalized receipt remains usable offline.
 
 #### Controller panel: Add node
 
-The R1 development candidate offers four **Add node** paths: **Install with command**,
+Preview 2 offers four **Add node** paths: **Install with command**,
 **SSH-assisted installation**, **Connect existing Agent**, and **Manual / Offline
-installation**. These new independent flows require the matching R1 candidate
-launcher and executable; they are not claims about the earlier published Preview.
+installation**. The independent flows require the matching release launcher and executable;
+Preview 1 does not provide them.
 
 For **Install with command**, select the Node, exact ordinary installation profile,
 registration expiry and (optionally) client certificate expiry. The generated
@@ -3903,7 +3907,7 @@ gaps block R1. Deferred field, recovery and matrix coverage is not a release gat
 
 | Target | Observed representative qualification | Unqualified cases / limitations (not all R1 gates) |
 | --- | --- | --- |
-| Linux amd64, Controller / Agent | Exact private artifact and source rebuild, native PostgreSQL/SQLite/mTLS; actual private systemd installation, independent update, compatible rollback/re-upgrade and selected local-file fallback under origin failure; manual/offline generated-identity enrollment; actual mTLS alternate path, total partition, local authority, stale-command rejection and Controller restart with uninterrupted native payload; composed owner Web/SSH prepared-bundle journey through real private SSH/SFTP and native preparation, with an isolated service-manager fixture; local generated-profile HTTP catalog/form validation, durable identity-view binding and native preparation with both issuer selections | Single-journey generated-profile Web/SSH composition and installed Web/SSH journey remain separately unqualified. Applicable field/mirror acceptance deferred; no public distribution yet |
+| Linux amd64, Controller / Agent | Exact private artifact and source rebuild, native PostgreSQL/SQLite/mTLS; actual private systemd installation, independent update, compatible rollback/re-upgrade and selected local-file fallback under origin failure; manual/offline generated-identity enrollment; actual mTLS alternate path, total partition, local authority, stale-command rejection and Controller restart with uninterrupted native payload; composed owner Web/SSH prepared-bundle journey through real private SSH/SFTP and native preparation, with an isolated service-manager fixture; local generated-profile HTTP catalog/form validation, durable identity-view binding and native preparation with both issuer selections | Single-journey generated-profile Web/SSH composition and installed Web/SSH journey remain separately unqualified. Public Preview distribution verified; applicable field and mirror acceptance remain separate |
 | Panel direct HTTPS / ACME | Real local direct HTTPS listener, trusted synthetic CA, certificate replacement on new handshakes, invalid material rejection and recovery, secure owner session and EN/FA; offline ACME cache reuse across independent listeners and configuration/ALPN checks | Live direct ACME issuance/renewal and selected installation/ingress qualification remain separate; no public CA contact in the local test |
 | STL native GRE | Actual native five-peer keyless GRE TCP/UDP, independent lifecycle and scoped removal, directed and shared-address FIB; bounded exact-candidate direct/GRE/IPIP/FOU comparison and existing A/B installed-baseline bidirectional comparison | Independent physical-host and field performance, including representative management cost at field scale |
 | STL native WireGuard | Actual protected operator-local pairing, keyed GRE/WireGuard independent lifecycle, directed traffic and exact scoped removal in native Linux fixtures; selected active/stopped tuning and repair/receipt replay with STL v0.1.41 | Full installed operator journey, remaining applicable composition and independent physical-host/field qualification; no universal host compatibility claim |
