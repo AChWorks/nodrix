@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
@@ -13,15 +15,16 @@ import (
 // Use the selected provider's native planner rather than maintaining a
 // parallel distribution/package/kernel dependency table in NODRIX.
 type stlPrerequisitePlan struct {
-	Schema        int    `json:"schema_version"`
-	Backend       string `json:"backend"`
-	Encapsulation string `json:"encapsulation"`
-	KernelScope   string `json:"kernel_scope"`
-	ManageIngress bool   `json:"manage_ingress"`
-	Packages      string `json:"package_status"`
-	Artifacts     string `json:"kernel_artifact_status"`
-	Runtime       string `json:"runtime_status"`
-	Confirmation  string `json:"confirmation_sha256"`
+	Schema             int                    `json:"schema_version"`
+	Backend            string                 `json:"backend"`
+	Encapsulation      string                 `json:"encapsulation"`
+	KernelScope        string                 `json:"kernel_scope"`
+	ManageIngress      bool                   `json:"manage_ingress"`
+	Packages           string                 `json:"package_status"`
+	Artifacts          string                 `json:"kernel_artifact_status"`
+	Runtime            string                 `json:"runtime_status"`
+	Confirmation       string                 `json:"confirmation_sha256"`
+	RuntimePreparation *stlRuntimePreparation `json:"runtime_preparation,omitempty"`
 }
 
 func decodeSTLPrerequisites(raw []byte, backend, encapsulation string) (stlPrerequisitePlan, error) {
@@ -36,62 +39,199 @@ func (p stlPrerequisitePlan) ready() bool {
 	return p.Packages == "verified" && p.Artifacts == "verified" && (p.Runtime == "observed_available" || p.Runtime == "requires_backend_admission")
 }
 
-// PrepareProviderMode is invoked only for an admitted operation on a locally
-// enabled managed provider. An older compatible provider can still perform
-// its ordinary native admission; no release number is an admission rule.
-func (s STL) PrepareProviderMode(ctx context.Context, mode string) error {
-	if !slices.Contains(protocol.STLPlainModes(), mode) && !slices.Contains([]string{protocol.STLModeWireGuard, protocol.STLModeIPsecESP, protocol.STLModeIPsecNATT, protocol.STLModeWSS, protocol.STLModeQUIC, protocol.STLModeMASQUE}, mode) {
-		return errors.New("unknown selected STL mode")
+// The local source is supplied only by the Agent's protected configuration.
+// STL owns the pinned asset identity, canonical local input path and
+// companion installation. NODRIX never executes provider-supplied commands.
+type STLCompanionInput struct {
+	Asset, SHA256, LocalAsset string
+}
+
+type stlRuntimePreparation struct {
+	Kind           string `json:"kind"`
+	Status         string `json:"status"`
+	Reason         string `json:"reason_code"`
+	Source         string `json:"source"`
+	Component      string `json:"component"`
+	Version        string `json:"version"`
+	Asset          string `json:"asset"`
+	AssetSHA256    string `json:"asset_sha256"`
+	OfficialURL    string `json:"official_url"`
+	LocalAsset     string `json:"local_asset"`
+	BootEnablement string `json:"boot_enablement"`
+}
+
+func (p stlRuntimePreparation) input() STLCompanionInput {
+	return STLCompanionInput{Asset: p.Asset, SHA256: p.AssetSHA256, LocalAsset: p.LocalAsset}
+}
+
+func (p stlRuntimePreparation) sameTarget(q stlRuntimePreparation) bool {
+	return p.Kind == q.Kind && p.Source == q.Source && p.Component == q.Component &&
+		p.Version == q.Version && p.input() == q.input() && p.OfficialURL == q.OfficialURL
+}
+
+// The selected backend and source must match the admitted request, even
+// after preparation. A read-only blocked observation is not permission to
+// use the old installer or stop a foreign service.
+func (p *stlRuntimePreparation) validate(kind, source string) error {
+	if p == nil || p.Kind != kind || p.Source != source {
+		return errors.New("native runtime preparation does not match the selected mode and source")
 	}
-	backend, encapsulation := (protocol.Link{Backend: mode}).STLNativeMode()
+	switch p.Status {
+	case "blocked", "unverified":
+		return nil
+	case "ready", "needs_prepare", "requires_packages":
+	default:
+		return errors.New("unrecognized native runtime preparation state")
+	}
+	if kind == "companion" {
+		if p.Asset == "" || p.Asset == "." || p.Asset == ".." || strings.ContainsAny(p.Asset, "/\\\x00") ||
+			p.LocalAsset != filepath.Join("/root/stl", p.Asset) || !protocol.ValidDigest(p.AssetSHA256) {
+			return errors.New("native companion input identity is incomplete")
+		}
+	}
+	return nil
+}
+
+func (p stlRuntimePreparation) blockedError() error {
+	if p.Status != "blocked" && p.Status != "unverified" {
+		return nil
+	}
+	return stlPreparationReason(p.Reason, errors.New("selected STL shared runtime is blocked or unverified; inspect the native prerequisite plan"))
+}
+
+func runtimePreparationKind(mode string) string {
+	switch mode {
+	case protocol.STLModeIPsecESP, protocol.STLModeIPsecNATT:
+		return "ipsec_private_service"
+	case protocol.STLModeWSS, protocol.STLModeQUIC:
+		return "companion"
+	default:
+		return ""
+	}
+}
+
+// PrepareProviderMode is invoked only for an admitted operation on a locally
+// enabled managed provider. The result says whether the unified native
+// runtime contract handled the shared resource. Older compatible providers
+// retain ordinary native admission and the existing explicit source path.
+func (s STL) PrepareProviderMode(ctx context.Context, mode string, local func(context.Context, STLCompanionInput) error) (bool, error) {
+	if !slices.Contains(protocol.STLPlainModes(), mode) && !slices.Contains([]string{protocol.STLModeWireGuard, protocol.STLModeIPsecESP, protocol.STLModeIPsecNATT, protocol.STLModeWSS, protocol.STLModeQUIC, protocol.STLModeMASQUE}, mode) {
+		return false, errors.New("unknown selected STL mode")
+	}
 	capabilities, err := s.providerCapabilities(ctx)
 	if err != nil {
-		// Legacy providers may support ordinary native operations without this optional planner.
-		// Do not infer readiness or run package commands from missing capability evidence.
-		return verifyBinary(ctx, s.Binary, s.Digest)
+		// Legacy providers may support ordinary native operations without
+		// this optional planner. Missing discovery is not readiness.
+		return false, verifyBinary(ctx, s.Binary, s.Digest)
 	}
-	var advertised bool
+	return prepareSTLProviderMode(ctx, mode, capabilities, local, s.providerPrerequisites, s.applyProviderPrerequisites, s.observePreparedMode)
+}
+
+// Share the typed plan/apply flow with ordinary package-only preparation.
+// The separate call functions keep fixture testing at the provider boundary.
+func prepareSTLProviderMode(ctx context.Context, mode string, capabilities STLProviderCapabilities, local func(context.Context, STLCompanionInput) error,
+	read, apply func(context.Context, ...string) ([]byte, error), observe func(context.Context, string) error) (bool, error) {
+	backend, encapsulation := (protocol.Link{Backend: mode}).STLNativeMode()
+	var advertised STLProviderMode
 	for _, m := range capabilities.Modes {
 		if m.Backend == backend && m.Encapsulation == encapsulation {
-			advertised = m.PrerequisitePlanCommand != ""
+			advertised = m
 			break
 		}
 	}
-	if !advertised {
-		return nil
+	kind := runtimePreparationKind(mode)
+	unified := kind != "" && advertised.RuntimePreparationPlanCommand != ""
+	if !unified && advertised.PrerequisitePlanCommand == "" {
+		return false, nil
 	}
-	// Never execute a command string returned by a provider; the advertised
-	// feature merely selects this fixed, typed native operation.
+	// The provider advertisement selects only this fixed typed operation.
 	args := []string{"--backend", backend, "--encapsulation", encapsulation}
-	raw, err := s.providerPrerequisites(ctx, append([]string{"link", "prerequisites"}, args...)...)
+	var source string
+	if unified {
+		args = append(args, "--runtime")
+		if kind == "companion" {
+			source = "online"
+			if local != nil {
+				source = "local"
+			}
+			args = append(args, "--companion-source", source)
+		}
+	}
+	raw, err := read(ctx, append([]string{"link", "prerequisites"}, args...)...)
 	if err != nil {
-		return fmt.Errorf("observe STL mode prerequisites: %w", err)
+		return unified, fmt.Errorf("observe STL mode prerequisites: %w", err)
 	}
 	plan, err := decodeSTLPrerequisites(raw, backend, encapsulation)
 	if err != nil {
-		return err
+		return unified, err
 	}
-	if plan.ready() {
-		return s.observePreparedMode(ctx, mode)
+	if unified {
+		if err = plan.RuntimePreparation.validate(kind, source); err != nil {
+			return true, err
+		}
+		if err = plan.RuntimePreparation.blockedError(); err != nil {
+			return true, err
+		}
+		if plan.ready() && plan.RuntimePreparation.Status == "ready" {
+			return true, nil
+		}
+		if local != nil && kind == "companion" && plan.RuntimePreparation.Status != "ready" {
+			if err = local(ctx, plan.RuntimePreparation.input()); err != nil {
+				return true, fmt.Errorf("prepare selected STL local companion input: %w", err)
+			}
+		}
+	} else if plan.ready() {
+		return false, observe(ctx, mode)
 	}
-	apply := append([]string{"link", "prepare-prerequisites"}, args...)
-	apply = append(apply, "--confirm", plan.Confirmation)
+	command := append([]string{"link", "prepare-prerequisites"}, args...)
+	command = append(command, "--confirm", plan.Confirmation)
 	if err = ctx.Err(); err != nil {
-		return err
+		return unified, err
 	}
-	// Once admitted, let the provider finish its native package transaction.
-	raw, err = s.providerPrerequisites(context.WithoutCancel(ctx), apply...)
+	// Older package-only providers have no graceful whole-operation
+	// cancellation contract. Let their admitted transaction settle.
+	applyCtx := ctx
+	if !unified {
+		applyCtx = context.WithoutCancel(ctx)
+	}
+	raw, err = apply(applyCtx, command...)
 	if err != nil {
-		return fmt.Errorf("native STL prerequisite preparation failed: %w", err)
+		return unified, fmt.Errorf("native STL prerequisite preparation failed: %w", err)
+	}
+	if err = ctx.Err(); err != nil {
+		return unified, err
 	}
 	after, err := decodeSTLPrerequisites(raw, backend, encapsulation)
 	if err != nil {
-		return err
+		return unified, err
 	}
 	if !after.ready() {
-		return errors.New("selected STL prerequisites remain unverified after preparation")
+		return unified, errors.New("selected STL prerequisites remain unverified after preparation")
 	}
-	return s.observePreparedMode(ctx, mode)
+	if unified {
+		if err = after.RuntimePreparation.validate(kind, source); err != nil {
+			return true, err
+		}
+		if err = after.RuntimePreparation.blockedError(); err != nil {
+			return true, err
+		}
+		if after.RuntimePreparation.Status != "ready" || !plan.RuntimePreparation.sameTarget(*after.RuntimePreparation) {
+			return true, errors.New("selected STL shared runtime remains unverified or changed after preparation")
+		}
+		// The native apply verifies boot enablement when it publishes a
+		// private service. An independently admitted existing live service
+		// may have a separate unknown boot edge; do not invent a new gate.
+		return true, nil
+	}
+	return false, observe(ctx, mode)
+}
+
+func (s STL) applyProviderPrerequisites(ctx context.Context, args ...string) ([]byte, error) {
+	raw, err := s.providerCommandResult(ctx, slices.Contains(args, "--runtime"), args...)
+	if err != nil {
+		return nil, stlPrerequisiteFailure(raw, err)
+	}
+	return raw, nil
 }
 
 // Keep the provider's known machine reason and authored corrective
@@ -108,8 +248,12 @@ func stlPrerequisiteFailure(raw []byte, cause error) error {
 	if json.Unmarshal(raw, &r) != nil || r.Schema != 1 {
 		return cause
 	}
+	return stlPreparationReason(r.Error.Reason, cause)
+}
+
+func stlPreparationReason(reason string, cause error) error {
 	var detail string
-	switch r.Error.Reason {
+	switch reason {
 	case "prerequisite_plan_changed", "kernel_plan_changed":
 		detail = "selected native prerequisite plan changed; obtain a fresh observation"
 	case "distro_signature_verifier_missing":
@@ -120,12 +264,28 @@ func stlPrerequisiteFailure(raw []byte, cause error) error {
 		detail = "native package or kernel preparation incomplete; inspect dpkg --audit and the selected current inventory before retry"
 	case "kernel_inventory_unverified", "kernel_release_not_verified_installed", "kernel_module_provider_incomplete", "kernel_runtime_unverified":
 		detail = "selected native kernel or module readiness unverified; inspect the actual kernel and required modules"
-	case "installed_prerequisite_unusable", "installed_identity_changed":
+	case "installed_prerequisite_unusable", "installed_identity_changed", "installed_identity_unverified":
 		detail = "installed prerequisite or STL identity unverified; inspect existing installation before retry"
 	case "requirements_inventory_contract_invalid", "requirements_capture_unavailable", "requirements_inventory_unverified", "requirements_check_timeout", "requirements_check_interrupted", "unsupported_or_unverified_os", "invalid_prerequisite_selection":
 		detail = "selected native prerequisite inventory could not be verified; inspect the local provider and host"
+	case "runtime_preparation_plan_changed", "companion_plan_changed", "companion_identity_changed":
+		detail = "selected shared runtime or companion plan changed; obtain a fresh observation"
+	case "ipsec_native_executable_stale":
+		detail = "existing private service uses a stale strongSwan executable; arrange native maintenance without automatic restart"
+	case "ipsec_provisioning_host_unverified", "ipsec_provisioning_executable_unverified", "ipsec_provisioning_private_publication_conflict", "ipsec_provisioning_private_unit_conflict", "ipsec_provisioning_vici_conflict", "ipsec_provisioning_daemon_conflict", "ipsec_provisioning_ports_conflict", "ipsec_provisioning_vendor_activity_unverified", "ipsec_provisioning_vendor_enablement_unverified", "ipsec_provisioning_gate_unavailable":
+		detail = "native private service ownership or eligibility is blocked or unverified; inspect stl doctor ipsec --json"
+	case "ipsec_provisioning_incomplete", "ipsec_config_publication_incomplete", "ipsec_unit_publication_incomplete", "ipsec_systemd_reload_incomplete", "ipsec_pre_start_admission_denied", "ipsec_service_start_incomplete", "ipsec_first_start_unverified", "ipsec_boot_enablement_incomplete", "ipsec_final_admission_unverified":
+		detail = "private service preparation incomplete; retained effects may exist; inspect native ownership and readiness before retry"
+	case "companion_architecture_unsupported", "companion_owner_inspection_unverified", "companion_identity_unverified", "companion_staging_unverified", "companion_postflight_unverified", "companion_installation_incomplete", "companion_preparation_unverified":
+		detail = "selected native companion identity or preparation unverified; inspect the native record before retry"
+	case "companion_acquisition_unverified", "companion_source_read_incomplete", "local_source_unavailable_or_unsafe", "download_timeout_invalid", "official_download_unreachable", "official_download_rejected", "companion_size_unverified", "companion_sha256_mismatch", "private_staging_unavailable":
+		detail = "selected native companion acquisition unavailable or unverified; inspect the selected source"
+	case "prerequisite_preparation_cancelled", "runtime_preparation_cancelled", "runtime_preparation_observation_interrupted", "package_preparation_interrupted", "post_package_verification_interrupted", "kernel_preparation_interrupted", "post_module_verification_interrupted", "runtime_preparation_postflight_interrupted", "ipsec_provisioning_interrupted_before_publication", "companion_installation_interrupted", "companion_acquisition_cancelled":
+		detail = "selected native preparation interrupted; re-observe actual state before retry"
+	case "runtime_prerequisite_inventory_unverified", "runtime_postflight_inventory_unverified", "runtime_preparation_postflight_unverified":
+		detail = "selected shared runtime postflight unverified; inspect retained native effects before retry"
 	default:
 		return cause
 	}
-	return fmt.Errorf("%s (%s): %w", detail, r.Error.Reason, cause)
+	return fmt.Errorf("%s (%s): %w", detail, reason, cause)
 }

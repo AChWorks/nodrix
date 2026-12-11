@@ -1811,43 +1811,67 @@ and FRP executables are acquired from an exact selected release archive or
 raw artifact, with dedicated unprivileged accounts and NODRIX-owned template
 and instance paths. The native STL installer owns its core installation and
 mode prerequisites. Where advertised, its typed `link prerequisites` and
-`link prepare-prerequisites` contract supplies the exact mode and confirmed
-plan; other providers retain ordinary native admission. Known native
-prerequisite error codes retain actionable, secret-safe diagnostics. For
-IPsec, a fresh Core installation selects the ordinary native baseline;
-the installed provider's exact-plan preparation handles the separately
-selected StrongSwan packages. The native `doctor ipsec --json` contract
-then distinguishes current admitted private runtime from a read-only
-preflight or observed blocker. A verified blocked report rejects the
-creation before a Link effect, without treating it as an uncertain Link
-mutation. An unfamiliar optional diagnostic does not replace ordinary
-native admission. STL v0.1.43 and v0.1.44 expose service provisioning only
-through the guided native PREPARE flow, not a supported machine service
-activation action; NODRIX does not emulate its consent, duplicate service
-publication, stop an existing VPN or restart a reported stale service.
-Full automatic private-service readiness remains a provider integration
-dependency. A version or prepared unit alone is not a running tunnel or
-proof of compatibility.
+`link prepare-prerequisites` contract supplies the exact selected mode and
+confirmed plan. The installed provider's
+`runtime_preparation_plan_command` advertisement selects its unified
+`--runtime` workflow for IPsec ESP/NAT-T and WSS/QUIC. A fresh Core uses
+the ordinary native baseline for those modes; the Agent retains Core before
+preparing its selected packages and shared private service or companion.
+Read-only observations distinguish already-ready reuse, preparation needed,
+conditional missing packages, blocked and unverified states. A confirmed
+apply must return verified prerequisites and the same selected ready
+runtime. Native preparation owns the actual package, service, helper,
+ownership and boot-edge checks. An existing admitted private IPsec service
+is not restarted to enforce a separate boot-edge observation. A blocked or
+unverified shared runtime does not fall back to another installer. Native
+preparation never creates a Link: fresh authenticated dispatch, ordinary
+native admission and exact effect readback are still required. Cancellation
+of a unified preparation signals the provider's graceful cancellation
+contract; earlier package/service/helper effects may persist. Re-observe
+actual state and use a fresh plan rather than restarting or reinstalling
+blindly. Known native reasons retain actionable, secret-safe diagnostics.
 
-Default initial acquisition identities are STL v0.1.43, Backhaul v0.7.2 and
-FRP v0.71.1 for Linux amd64/arm64. For the selected STL native release,
-WSS uses the official wstunnel v11.0.0 archive and QUIC uses the official
-Hysteria app/v2.13.0 binary, both exact size/SHA-256 identities. The native
-installer owns the additional pinned companion verification and the
-installation record. Only a selected missing companion is acquired, never
-both by default. Existing or partial companion evidence is preserved;
-ordinary native admission verifies its usability. A missing companion for
-an existing core uses its matching verified installer bundle; a different
-core is not upgraded just to install a helper. These are reproducible
-defaults, not an installed-version requirement. For another release/platform or an ordered
-mirror/local source, select the exact release identity, sources and archive
-member in the protected local file `<agent-config>.engine-sources.json`.
-Each key is the component (`stl`, `backhaul`, `frps`, `frpc`, `stl-wss`,
-or `stl-quic`); each value
-has `release` (component, version, os, arch, identity with byte count and
-SHA-256), `sources` (Kind and Locator), and optional `member`. STL selects
-its native local-install bundle, not an arbitrary executable/script source.
-No remote resource request can supply these paths, sources or commands.
+Default initial acquisition identities are STL v0.1.45, Backhaul v0.7.2 and
+FRP v0.71.1 for Linux amd64/arm64. They are reproducible acquisition
+defaults, not requirements to upgrade a compatible installed engine.
+The [STL v0.1.45 machine contract](https://github.com/ach1992/simple-tun-link/blob/v0.1.45/docs/CLI.md#versioned-external-provider-contract)
+owns native shared runtime preparation and the actual pinned WSS/QUIC
+helper selections. Without an explicit helper source override, the unified
+provider uses its official online source. An explicitly configured
+`stl-wss` or `stl-quic` source retains the selected ordered
+official/mirror/local acquisition routes and exact asset identity. When the
+helper is missing, the Agent obtains the exact selected pinned bytes through
+its existing acquisition mechanism and publishes them without replacement
+as STL's canonical local input in `/root/stl/`. STL verifies this native
+root-owned input and performs the installation, using a plan and apply with
+`--companion-source local`. Existing inputs are preserved and verified by
+STL; conflicting or unsafe inputs require operator reconciliation, not
+overwriting or automatic online fallback. A successfully published public
+input is retained for native reuse; temporary acquisition stages are removed.
+No helper is acquired when the selected native runtime is already ready.
+
+Older compatible installed providers without the unified advertisement
+retain the ordinary package-only contract, optional typed IPsec Doctor
+observation, and exact matching native installer bundle for a selected
+missing companion. The previously selected v0.1.43 default bundle is
+available only for its exact installed executable identity, so moving the
+fresh default to v0.1.45 does not force that Core to upgrade. Other older
+Core selections may use their explicitly matching installer source;
+existing or partial helper evidence is preserved, and no new service
+controller is introduced. Older native IPsec without the unified capability
+may require the provider's guided preparation. Do not emulate that consent
+or interrupt an existing VPN. All modes still require actual native Link
+admission; readiness is not proof of traffic.
+
+For another release/platform or an ordered mirror/local source, select the
+exact release identity, sources and archive member in the protected local
+file `<agent-config>.engine-sources.json`. Each key is the component
+(`stl`, `backhaul`, `frps`, `frpc`, `stl-wss`, or `stl-quic`); each
+value has `release` (component, version, os, arch, identity with byte count
+and SHA-256), `sources` (Kind and Locator), and optional `member`.
+STL Core selects its native local-install bundle, not an arbitrary
+executable/script source. No remote resource request can supply these paths,
+sources or commands.
 
 The Agent retains successful local provider profile selections beside its
 journal in `<journal>.engine-profiles`, bound to the enrolled node and epoch.

@@ -122,16 +122,10 @@ func managedSTLBackends(mode string) string {
 	switch mode {
 	case protocol.STLModeWireGuard:
 		return "wireguard"
-	case protocol.STLModeIPsecESP, protocol.STLModeIPsecNATT:
-		// Native installation cannot admit missing strongSwan packages
-		// without the installed provider's exact PREPARE plan. Install
-		// only the core first; PrepareProviderMode owns selected packages
-		// and independent runtime admission after publication.
+	case protocol.STLModeIPsecESP, protocol.STLModeIPsecNATT, protocol.STLModeWSS, protocol.STLModeQUIC:
+		// Publish the core first. The installed provider's selected
+		// plan owns packages, shared runtime and companion admission.
 		return "native"
-	case protocol.STLModeWSS:
-		return "wss"
-	case protocol.STLModeQUIC:
-		return "quic"
 	case protocol.STLModeMASQUE:
 		return "masque"
 	default:
@@ -182,7 +176,7 @@ func (m *managedEngineRuntime) prepareNative(ctx context.Context, req agent.Engi
 					return e
 				}
 				path, id = out.Binary, out.Identity
-				return m.prepareSTLCompanionFromBundle(ctx, req.Mode, "/usr/local", bundle)
+				return nil
 			})
 			if err != nil {
 				return managedEngineProfile{}, err

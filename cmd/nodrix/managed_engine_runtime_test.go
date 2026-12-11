@@ -136,6 +136,22 @@ func TestManagedEngineSourceSelection(t *testing.T) {
 			}
 		}
 	}
+	for _, tc := range []struct {
+		arch, digest string
+		size         int64
+	}{
+		{"amd64", "edc165780cee44f95e254e2a7bbb2223ba2c83e5c231ac37f369b5414cb94fd0", 7406229},
+		{"arm64", "47f96093461a680ea7b5ba37cb22dae107f82bb2032e8de7308eed896a2c6f09", 6681826},
+	} {
+		src, ok := previousManagedSTLSource("linux", tc.arch, tc.digest)
+		current, err := initialManagedEngineSource("stl", "linux", tc.arch)
+		if !ok || src.Release.Version != "v0.1.43" || src.Release.Identity.Bytes != tc.size || current.Release.Version != "v0.1.45" || err != nil {
+			t.Fatal("fresh or retained Core source changed", tc.arch, src, current, err)
+		}
+		if _, ok := previousManagedSTLSource("linux", tc.arch, protocol.Digest([]byte("other"))); ok {
+			t.Fatal("unrelated Core selected a legacy source")
+		}
+	}
 	if _, err := initialManagedEngineSource("stl", "linux", "other"); err == nil {
 		t.Fatal("invented default artifact")
 	}
