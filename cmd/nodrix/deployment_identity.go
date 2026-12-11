@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/AChWorks/nodrix/internal/agent"
 	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/deployment"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
@@ -296,6 +297,9 @@ func renderNodeIdentityConfig(original []byte, directory string) (raw []byte, c 
 	if !protocol.ValidID(c.Node) || !protocol.ValidID(c.Epoch) || e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") ||
 		c.RequestBytes <= 0 || c.RequestTimeout <= 0 || c.EffectTimeout <= 0 || c.PollInterval <= 0 || c.Parallelism <= 0 {
 		return nil, c, identityFailure("template", "validation", "select valid Agent identity, trusted HTTPS Controller and existing positive runtime settings", nil)
+	}
+	if e = agent.ValidateManagementAlternateAddresses(c.ControllerAlternateAddresses); e != nil {
+		return nil, c, identityFailure("template_management_path", "validation", e.Error(), e)
 	}
 	var fields map[string]json.RawMessage
 	if e = json.Unmarshal(original, &fields); e != nil {

@@ -14,18 +14,30 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
+// ValidateManagementAlternateAddresses applies the existing runtime address
+// grammar without opening a connection. Enrollment uses the same validation
+// before retaining identity files; no new endpoint or trust rules are added.
+func ValidateManagementAlternateAddresses(addresses []string) error {
+	for i, address := range addresses {
+		host, port, err := net.SplitHostPort(address)
+		n, portErr := strconv.ParseUint(port, 10, 16)
+		if err != nil || host == "" || portErr != nil || n == 0 {
+			return fmt.Errorf("alternate management path %d requires a TCP host:port address", i+1)
+		}
+	}
+	return nil
+}
+
 // Alternate paths change the TCP destination, never the HTTPS authority,
 // TLS name/verification, client identity or writer-generation verifier.
 // A configured transparent relay does not receive plaintext credentials
 // and cannot grant a node authority. Each route owns its connection pool.
 func alternateManagementClients(base *http.Transport, addresses []string, timeout time.Duration) ([]*http.Client, error) {
+	if err := ValidateManagementAlternateAddresses(addresses); err != nil {
+		return nil, err
+	}
 	out := make([]*http.Client, 0, len(addresses))
-	for i, address := range addresses {
-		host, port, err := net.SplitHostPort(address)
-		n, portErr := strconv.ParseUint(port, 10, 16)
-		if err != nil || host == "" || portErr != nil || n == 0 {
-			return nil, fmt.Errorf("alternate management path %d requires a TCP host:port address", i+1)
-		}
+	for _, address := range addresses {
 		transport := base.Clone()
 		dial := transport.DialContext
 		if dial == nil {

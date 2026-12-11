@@ -18,6 +18,9 @@ type EngineRequirement struct {
 	ReuseOnly bool // explicit adoption: bind existing provider, never install
 }
 
+// On a mode-specific failure after durable local profile selection, return
+// the complete verified configured registry and the original error. A nil
+// registry means no new verified configuration is available.
 type EngineProvisioner func(context.Context, EngineRequirement) (engine.Registry, error)
 
 type preparationMode uint8
@@ -132,19 +135,28 @@ func (j *Journal) ensureEngine(ctx context.Context, req EngineRequirement) error
 		return errors.New("selected engine is not configured")
 	}
 	next, err := j.provisionEngine(ctx, req)
-	if err != nil {
-		return err
+	if next == nil {
+		if err != nil {
+			return err
+		}
+		return errors.New("selected engine preparation did not establish configured capability")
 	}
 	if engineRequirementMissing(next, req) {
-		return errors.New("selected engine preparation did not establish configured capability")
+		return errors.Join(err, errors.New("selected engine preparation did not establish configured capability"))
 	}
 	// Existing capabilities must not disappear during first-use setup.
 	for name, a := range j.adapterRegistry() {
 		if a != nil && next[name] == nil {
-			return errors.New("engine preparation lost an existing configured adapter")
+			return errors.Join(err, errors.New("engine preparation lost an existing configured adapter"))
 		}
 	}
+	// A provisioner can return the complete verified configured snapshot
+	// with a mode-specific error. The configuration remains observable,
+	// but the original effect must fail and later preparation must retry.
 	j.publishAdapters(next)
+	if err != nil {
+		return err
+	}
 	if req.Component == "stl" && !req.ReuseOnly {
 		j.preparedModes.Store(req.Mode, true)
 	}

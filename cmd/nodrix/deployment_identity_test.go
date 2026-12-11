@@ -706,3 +706,38 @@ func TestNodeIdentityChangedRequestAndTrust(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestNodeIdentityRejectsUnusableManagementPathBeforePublication(t *testing.T) {
+	f := newIdentityFixture(t)
+	raw, err := os.ReadFile(f.template)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err = json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"127.0.0.1", "localhost:0", "[::1]:65536"} {
+		fields["controller_alternate_addresses"] = []string{"localhost:8443", bad}
+		f.writeJSON(f.template, fields)
+		dir := filepath.Join(f.dir, "identity")
+		p := localNodeIdentityPlan{Directory: dir, ConfigTemplate: f.template, ClientCA: f.clientCA}
+		var result localNodeIdentityResult
+		err = f.run("node-identity-prepare", p, &result)
+		if err == nil || !strings.Contains(err.Error(), "alternate management path 2") {
+			t.Fatal("unusable configured address not identified", err)
+		}
+		f.absent(dir)
+	}
+	fields["controller_alternate_addresses"] = []string{"localhost:8443", "[::1]:9443"}
+	f.writeJSON(f.template, fields)
+	dir := filepath.Join(f.dir, "identity")
+	var result localNodeIdentityResult
+	if err = f.run("node-identity-prepare", localNodeIdentityPlan{Directory: dir, ConfigTemplate: f.template, ClientCA: f.clientCA}, &result); err != nil {
+		t.Fatal(err)
+	}
+	var c agentConfig
+	if err = config(filepath.Join(dir, nodeIdentityConfig), &c); err != nil || len(c.ControllerAlternateAddresses) != 2 || c.ControllerAlternateAddresses[1] != "[::1]:9443" {
+		t.Fatal("valid selection not preserved", err)
+	}
+}

@@ -249,15 +249,21 @@ func decodeSTLSavedIntent(raw []byte, id string) (stlSavedIntent, error) {
 	return i, nil
 }
 
-func (s STL) providerRead(ctx context.Context, args ...string) ([]byte, error) {
+// Keep failed machine stdout private to consumers that understand its
+// exact typed contract. Ordinary callers still receive no failed output.
+func (s STL) providerReadResult(ctx context.Context, args ...string) ([]byte, error) {
 	if err := verifyBinary(ctx, s.Binary, s.Digest); err != nil {
 		return nil, err
 	}
 	raw, err := exec.CommandContext(ctx, s.Binary, append(args, "--json")...).Output()
-	if err != nil {
-		return nil, err
+	if identityErr := verifyBinary(ctx, s.Binary, s.Digest); identityErr != nil {
+		return nil, identityErr
 	}
-	if err = verifyBinary(ctx, s.Binary, s.Digest); err != nil {
+	return raw, err
+}
+func (s STL) providerRead(ctx context.Context, args ...string) ([]byte, error) {
+	raw, err := s.providerReadResult(ctx, args...)
+	if err != nil {
 		return nil, err
 	}
 	return raw, nil

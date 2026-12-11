@@ -1806,8 +1806,22 @@ raw artifact, with dedicated unprivileged accounts and NODRIX-owned template
 and instance paths. The native STL installer owns its core installation and
 mode prerequisites. Where advertised, its typed `link prerequisites` and
 `link prepare-prerequisites` contract supplies the exact mode and confirmed
-plan; other providers retain ordinary native admission. A version or a
-prepared unit alone is not a running tunnel or proof of compatibility.
+plan; other providers retain ordinary native admission. Known native
+prerequisite error codes retain actionable, secret-safe diagnostics. For
+IPsec, a fresh Core installation selects the ordinary native baseline;
+the installed provider's exact-plan preparation handles the separately
+selected StrongSwan packages. The native `doctor ipsec --json` contract
+then distinguishes current admitted private runtime from a read-only
+preflight or observed blocker. A verified blocked report rejects the
+creation before a Link effect, without treating it as an uncertain Link
+mutation. An unfamiliar optional diagnostic does not replace ordinary
+native admission. STL v0.1.43 and v0.1.44 expose service provisioning only
+through the guided native PREPARE flow, not a supported machine service
+activation action; NODRIX does not emulate its consent, duplicate service
+publication, stop an existing VPN or restart a reported stale service.
+Full automatic private-service readiness remains a provider integration
+dependency. A version or prepared unit alone is not a running tunnel or
+proof of compatibility.
 
 Default initial acquisition identities are STL v0.1.43, Backhaul v0.7.2 and
 FRP v0.71.1 for Linux amd64/arm64. For the selected STL native release,
@@ -1832,8 +1846,16 @@ No remote resource request can supply these paths, sources or commands.
 The Agent retains successful local provider profile selections beside its
 journal in `<journal>.engine-profiles`, bound to the enrolled node and epoch.
 The enrollment configuration is unchanged; normal Agent restart and boot
-network restoration load the same retained profiles. Preserve that directory
-with the Agent journal. Explicit profile selection remains authoritative.
+network restoration load the same retained profiles. Generated Node
+identity preparation validates configured alternate management addresses
+using the existing Agent runtime host:port grammar before publishing
+identity files; valid selections, endpoint authority and TLS are unchanged. Preserve that directory
+with the Agent journal. Installation prerequisite observations use the
+same retained profile compiler without opening the journal or preparing
+a provider. A successfully retained configuration remains observable
+even when one selected mode fails preparation; this does not mark its
+mode ready, and a new authorized attempt rechecks preparation. Explicit
+profile selection remains authoritative.
 Ordinary newly generated Agent profiles also select the existing shared
 certificate generation store at `/var/lib/nodrix-agent/certificates`.
 Explicit/custom profiles and earlier enrolled configurations remain

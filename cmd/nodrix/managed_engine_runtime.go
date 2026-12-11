@@ -68,11 +68,18 @@ func newManagedEngineRuntime(ctx context.Context, path string, c agentConfig) (*
 	if !reflect.DeepEqual(readback, c) {
 		return nil, nil, errors.New("Agent configuration changed during managed provider startup")
 	}
+	m := managedEngineFromVerifiedConfig(path, c, raw)
+	_, r, err := m.registry()
+	return m, r, err
+}
+
+// Compose retained profiles from the already observed local configuration.
+// Installation observations and the Agent use exactly the same compiler.
+func managedEngineFromVerifiedConfig(path string, c agentConfig, raw []byte) *managedEngineRuntime {
 	m := &managedEngineRuntime{configPath: path, dir: c.Journal + ".engine-profiles", base: c, raw: raw}
 	m.prepare = m.prepareNative
 	m.prepareMode = m.prepareSTLMode
-	_, r, err := m.registry()
-	return m, r, err
+	return m
 }
 
 func (m *managedEngineRuntime) read(component string) (managedEngineProfile, bool, error) {
@@ -213,7 +220,10 @@ func (m *managedEngineRuntime) provision(ctx context.Context, req agent.EngineRe
 			return nil, errors.New("selected STL provider not established")
 		}
 		if err = m.prepareMode(ctx, s, req.Mode); err != nil {
-			return nil, err
+			// A retained verified configuration is independent of one
+			// mode's readiness. Publish that capability without marking
+			// the failed mode ready or admitting the resource effect.
+			return r, err
 		}
 	}
 	return r, nil

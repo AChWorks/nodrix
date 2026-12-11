@@ -250,3 +250,31 @@ func TestManagedEngineReuseOnlySkipsNativeModePreparation(t *testing.T) {
 		t.Fatal(err, calls, modes)
 	}
 }
+
+func TestManagedEngineModeFailureReturnsRetainedConfiguration(t *testing.T) {
+	ctx := context.Background()
+	path, c, _ := managedRuntimeFixture(t, "")
+	m, _, err := newManagedEngineRuntime(ctx, path, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	m.prepare = func(context.Context, agent.EngineRequirement, agentConfig) (managedEngineProfile, error) {
+		calls++
+		return managedEngineProfile{Component: "stl", Selection: &localEngineSelection{Component: "stl", Selection: engine.NativeArtifactSelection{Binary: "/usr/local/bin/stl", Digest: protocol.Digest([]byte("retained"))}, InitialProfile: json.RawMessage(`{"IP":"/usr/sbin/ip"}`)}}, nil
+	}
+	blocked := errors.New("fixture mode unready")
+	m.prepareMode = func(context.Context, engine.STL, string) error { return blocked }
+	r, err := m.provision(ctx, agent.EngineRequirement{Component: "stl", Mode: protocol.STLModeIPsecESP})
+	if !errors.Is(err, blocked) || r["stl"] == nil || calls != 1 {
+		t.Fatal(err, r, calls)
+	}
+	_, restored, err := newManagedEngineRuntime(ctx, path, c)
+	if err != nil || restored["stl"] == nil {
+		t.Fatal("retained selection lost", err)
+	}
+	m.prepareMode = func(context.Context, engine.STL, string) error { return nil }
+	if _, err = m.provision(ctx, agent.EngineRequirement{Component: "stl", Mode: protocol.STLModeIPsecESP}); err != nil || calls != 1 {
+		t.Fatal("mode retry reinstalled core", err, calls)
+	}
+}

@@ -556,3 +556,51 @@ func TestInstallationPrerequisiteNativeMigrationTargets(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallationPrerequisitesObserveRetainedManagedProfiles(t *testing.T) {
+	ctx := context.Background()
+	path, c, raw := managedRuntimeFixture(t, "")
+	m, _, err := newManagedEngineRuntime(ctx, path, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(filepath.Dir(path), "missing-ip")
+	if err = m.retain(ctx, managedEngineProfile{Component: "network", IP: missing}); err != nil {
+		t.Fatal(err)
+	}
+	req := installationProbeRequest{Role: deployment.AgentRole, Config: path, Configuration: installIdentity(raw), UID: uint32(os.Geteuid()), GID: uint32(os.Getegid())}
+	result, err := inspectInstallationApplication(ctx, req)
+	if err != nil || len(result.Adapters) != 2 {
+		t.Fatal(result, err)
+	}
+	if check := findInstallCheck(t, result.Checks, "address_ip"); check.State != "missing" || check.Path != missing {
+		t.Fatal(check)
+	}
+	if check := findInstallCheck(t, result.Checks, "route_ip"); check.State != "missing" || check.Path != missing {
+		t.Fatal(check)
+	}
+	for _, file := range []string{c.Journal, c.Journal + "-wal", c.Journal + "-shm", missing} {
+		if _, err = os.Stat(file); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("read-only diagnostic initialized or changed local state", file, err)
+		}
+	}
+	// A retained profile belonging to a different identity must not be
+	// reported as a verified adapter, or rewritten during observation.
+	profilePath := filepath.Join(m.dir, "network", "profile.json")
+	stale, err := os.ReadFile(profilePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale = bytes.Replace(stale, []byte(`"node":"fixture"`), []byte(`"node":"other"`), 1)
+	if err = os.WriteFile(profilePath, stale, 0600); err != nil {
+		t.Fatal(err)
+	}
+	result, err = inspectInstallationApplication(ctx, req)
+	if err != nil || len(result.Adapters) != 0 || findInstallCheck(t, result.Checks, "configured_adapters").State == "observed" {
+		t.Fatal(result, err)
+	}
+	after, err := os.ReadFile(profilePath)
+	if err != nil || !bytes.Equal(after, stale) {
+		t.Fatal("diagnostics modified retained profile", err)
+	}
+}

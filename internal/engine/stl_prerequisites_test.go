@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -37,5 +38,18 @@ func TestSTLPrerequisiteCommandProjection(t *testing.T) {
 	cap, err = decodeSTLProviderCapabilities([]byte(raw))
 	if err != nil || cap.Modes[0].PrerequisitePlanCommand != "" {
 		t.Fatal("unrecognized command projected", err)
+	}
+}
+
+func TestSTLPrerequisiteFailureProjection(t *testing.T) {
+	cause := errors.New("native exit status")
+	raw := []byte(`{"schema_version":1,"error":{"code":"inspect","reason_code":"apt_index_unverified","next_step":"private sentinel","message":"private sentinel"}}`)
+	err := stlPrerequisiteFailure(raw, cause)
+	if !errors.Is(err, cause) || !strings.Contains(err.Error(), "apt_index_unverified") || strings.Contains(err.Error(), "private sentinel") {
+		t.Fatal(err)
+	}
+	raw = []byte(`{"schema_version":1,"error":{"code":"inspect","reason_code":"private-sentinel"}}`)
+	if err = stlPrerequisiteFailure(raw, cause); err != cause {
+		t.Fatal("unrecognized raw reason leaked", err)
 	}
 }

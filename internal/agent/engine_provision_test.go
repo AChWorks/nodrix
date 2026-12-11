@@ -150,3 +150,32 @@ func TestManagedEngineExplicitSTLAdoptionReuseOnly(t *testing.T) {
 		t.Fatal("reuse-only binding falsely marked prerequisites prepared", requests, a.count)
 	}
 }
+
+func TestManagedEngineModeFailureRetainsConfiguredCapability(t *testing.T) {
+	ctx := context.Background()
+	j, err := Open(ctx, filepath.Join(t.TempDir(), "journal.db"), "node-a", "epoch-a", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	v := link("11111111111111111111111111111111", "10.1.0.1/30", "10.1.0.2/30")
+	a := &fakeEngine{state: map[string]bool{}}
+	calls := 0
+	j.ConfigureEngineProvisioning(func(context.Context, EngineRequirement) (engine.Registry, error) {
+		calls++
+		r := engine.Registry{"stl": a}
+		if calls == 1 {
+			return r, errors.New("selected native mode not ready")
+		}
+		return r, nil
+	})
+	first := execute(t, j, cmd("first", "ensure", v, 0), "remote", "rejected")
+	if !strings.Contains(first.Detail, "selected native mode not ready") || a.count != 0 || j.adapterRegistry()["stl"] == nil {
+		t.Fatal("configured provider lost or resource effected", first, a.count)
+	}
+	execute(t, j, cmd("inspect", "inspect", v, 0), "remote", "verified")
+	execute(t, j, cmd("retry", "ensure", v, 0), "remote", "verified")
+	if calls != 2 || a.count != 1 {
+		t.Fatal("failed mode incorrectly cached as ready", calls, a.count)
+	}
+}

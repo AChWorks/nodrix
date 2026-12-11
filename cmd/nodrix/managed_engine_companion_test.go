@@ -48,3 +48,14 @@ func TestManagedCompanionAbsencePreservesExistingEvidence(t *testing.T) {
 		t.Fatal("native WireGuard unnecessarily selects a companion")
 	}
 }
+
+func TestManagedSTLIPsecCoreInstallUsesSeparateNativePreparation(t *testing.T) {
+	for _, mode := range []string{protocol.STLModeIPsecESP, protocol.STLModeIPsecNATT} {
+		if got := managedSTLBackends(mode); got != "native" {
+			t.Fatal("fresh core install must not attempt unconfirmed IPsec package setup", mode, got)
+		}
+	}
+	if managedSTLBackends(protocol.STLModeWireGuard) != "wireguard" || managedSTLBackends(protocol.STLModeWSS) != "wss" {
+		t.Fatal("unrelated provider preparation changed")
+	}
+}

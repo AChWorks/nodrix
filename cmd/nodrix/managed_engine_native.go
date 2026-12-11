@@ -123,7 +123,11 @@ func managedSTLBackends(mode string) string {
 	case protocol.STLModeWireGuard:
 		return "wireguard"
 	case protocol.STLModeIPsecESP, protocol.STLModeIPsecNATT:
-		return "ipsec"
+		// Native installation cannot admit missing strongSwan packages
+		// without the installed provider's exact PREPARE plan. Install
+		// only the core first; PrepareProviderMode owns selected packages
+		// and independent runtime admission after publication.
+		return "native"
 	case protocol.STLModeWSS:
 		return "wss"
 	case protocol.STLModeQUIC:
