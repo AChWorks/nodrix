@@ -127,7 +127,7 @@ func qualifyControllerOnboardingDefaults(t *testing.T, binary string, id artifac
 			if err = decodeConfig(bytes.NewReader(resolved.Template), &template); err != nil {
 				t.Fatal(err)
 			}
-			if template.ControllerURL != p.ControllerURL || template.Epoch != runtime.config.Epoch || template.Journal != "/var/lib/nodrix-agent/journal.db" || template.Socket != "/run/nodrix-agent/api.sock" || template.JoinFile != "" || template.TLS.Key != "" || template.TLS.Cert != "" {
+			if template.ControllerURL != p.ControllerURL || template.Epoch != runtime.config.Epoch || template.Journal != "/var/lib/nodrix-agent/journal.db" || template.Socket != "/run/nodrix-agent/api.sock" || template.JoinFile != "" || template.TLS.Key != "" || template.TLS.Cert != "" || !template.ManagedEngineProvisioning || template.Certificates != "/var/lib/nodrix-agent/certificates" {
 				t.Fatal("wrong default Agent template")
 			}
 			for _, line := range []string{"User=root\n", "Group=0\n", "StateDirectory=nodrix-agent\n", " -config " + native.DefaultAgentIdentityDirectory + "/agent.json\n"} {

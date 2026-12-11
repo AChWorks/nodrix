@@ -129,7 +129,7 @@ func TestManagedEngineExplicitSelectionAndFailure(t *testing.T) {
 }
 func TestManagedEngineSourceSelection(t *testing.T) {
 	for _, arch := range []string{"amd64", "arm64"} {
-		for _, component := range []string{"stl", "backhaul", "frps", "frpc"} {
+		for _, component := range []string{"stl", "backhaul", "frps", "frpc", "stl-wss", "stl-quic"} {
 			s, err := initialManagedEngineSource(component, "linux", arch)
 			if err != nil || s.Release.Component != component || s.Release.Arch != arch || s.Release.Identity.Bytes <= 0 || !protocol.ValidDigest(s.Release.Identity.SHA256) || len(s.Sources) != 1 || !strings.HasPrefix(s.Sources[0].Locator, "https://github.com/") {
 				t.Fatal(component, arch, s, err)
@@ -223,5 +223,30 @@ func TestManagedEngineLocalBackupRestore(t *testing.T) {
 				t.Fatal("failed stage published destination", err)
 			}
 		})
+	}
+}
+
+func TestManagedEngineReuseOnlySkipsNativeModePreparation(t *testing.T) {
+	ctx := context.Background()
+	path, c, _ := managedRuntimeFixture(t, "")
+	m, _, err := newManagedEngineRuntime(ctx, path, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	m.prepare = func(_ context.Context, req agent.EngineRequirement, _ agentConfig) (managedEngineProfile, error) {
+		calls++
+		if !req.ReuseOnly || req.Component != "stl" {
+			t.Fatal(req)
+		}
+		return managedEngineProfile{Component: "stl", Selection: &localEngineSelection{Component: "stl", Selection: engine.NativeArtifactSelection{Binary: "/usr/local/bin/stl", Digest: protocol.Digest([]byte("existing"))}, InitialProfile: json.RawMessage(`{"IP":"/usr/sbin/ip"}`)}}, nil
+	}
+	modes := 0
+	m.prepareMode = func(context.Context, engine.STL, string) error { modes++; return nil }
+	if _, err = m.provision(ctx, agent.EngineRequirement{Component: "stl", Mode: "gre", ReuseOnly: true}); err != nil || calls != 1 || modes != 0 {
+		t.Fatal(err, calls, modes)
+	}
+	if _, err = m.provision(ctx, agent.EngineRequirement{Component: "stl", Mode: "gre"}); err != nil || calls != 1 || modes != 1 {
+		t.Fatal(err, calls, modes)
 	}
 }

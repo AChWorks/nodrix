@@ -535,8 +535,9 @@ func (j *Journal) executeWithPreparation(ctx context.Context, c protocol.Command
 	if c.IsPathWorkload() {
 		return empty, errors.New("coordinated workload requires authenticated run dispatch")
 	}
-	if preparation == prepareOnly && (source != "remote" || c.Action != "ensure" || bootRestore || cancelRoute) {
-		return empty, errors.New("provider preparation requires an admitted ordinary remote ensure")
+	reuseProvider := c.Action == "adopt" && c.Resource.Engine == "stl"
+	if preparation == prepareOnly && (source != "remote" || (c.Action != "ensure" && !reuseProvider) || bootRestore || cancelRoute) {
+		return empty, errors.New("provider preparation requires an admitted remote ensure or explicit STL adoption")
 	}
 	if c.Action == "measure" && !bootRestore {
 		return j.executeMeasurement(ctx, c, source, authorize, false)
@@ -615,11 +616,14 @@ func (j *Journal) executeWithPreparation(ctx context.Context, c protocol.Command
 		return reject("explicit local takeover required before mutation")
 	}
 	// The selected provider may be missing on a freshly enrolled node.
-	// Provision only for a new, authorized resource admission, never
-	// for inspection, stale/replayed commands, removal or reconciliation.
+	// Provision only for a new authorized creation, or bind an existing
+	// STL provider for explicit adoption without preparing its host.
+	// Never do either on inspection, stale/replayed commands, removal
+	// or reconciliation.
 	// No SQL transaction is held across native prerequisite work.
 	req := requirementFor(c.Resource)
-	if !bootRestore && !s.Managed && !s.Pending.Valid && s.Lifecycle != protocol.InstanceStopped && s.Lifecycle != protocol.InstanceDetached && c.Action == "ensure" && j.needsEnginePreparation(req) {
+	req.ReuseOnly = reuseProvider
+	if !bootRestore && !s.Managed && !s.Pending.Valid && s.Lifecycle != protocol.InstanceStopped && s.Lifecycle != protocol.InstanceDetached && (c.Action == "ensure" || reuseProvider) && j.needsEnginePreparation(req) {
 		if reason, err := checkAddressDependencies(ctx, tx, c); err != nil {
 			return empty, err
 		} else if reason != "" {

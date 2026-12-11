@@ -139,6 +139,22 @@ func (m *managedEngineRuntime) prepareNative(ctx context.Context, req agent.Engi
 	if os.Geteuid() != 0 {
 		return managedEngineProfile{}, errors.New("native engine preparation requires the selected local installation authority")
 	}
+	if req.ReuseOnly {
+		// Adoption can bind a previously installed STL only. Do not
+		// install a missing executable, acquire packages or prepare modes.
+		if req.Component != "stl" {
+			return managedEngineProfile{}, errors.New("selected role requires an explicit existing native profile")
+		}
+		path, id, err := managedExecutable(ctx, "stl")
+		if err != nil {
+			return managedEngineProfile{}, fmt.Errorf("observe existing STL for adoption: %w", err)
+		}
+		ip, _, err := managedExecutable(ctx, "ip")
+		if err != nil {
+			return managedEngineProfile{}, fmt.Errorf("observe existing IP utility for adoption: %w", err)
+		}
+		return managedSTLProfile(path, id, ip), nil
+	}
 	if req.Component == "address" || req.Component == "route" {
 		tools, err := managedIPTools(ctx, "ip")
 		if err != nil {
@@ -149,39 +165,20 @@ func (m *managedEngineRuntime) prepareNative(ctx context.Context, req agent.Engi
 	if req.Component == "stl" {
 		path, id, err := managedExecutable(ctx, "stl")
 		if errors.Is(err, exec.ErrNotFound) {
-			err = m.withSTLInstallSource(ctx, func(src managedEngineSource) error {
-				// Native installation remains exclusively in the admitted
-				// ensure path. Reuse the exact locally staged archive.
-				if e := ensureManagedDirectory(filepath.Dir(m.dir), 0700); e != nil {
-					return e
-				}
-				work, e := os.MkdirTemp(filepath.Dir(m.dir), ".stl-native-")
-				if e != nil {
-					return e
-				}
-				defer os.RemoveAll(work)
-				bundle, e := prepareSTLRelease(ctx, localSTLReleasePlan{
-					Directory:       filepath.Join(work, "input"),
-					BundleDirectory: filepath.Join(work, "bundle"),
-					ArchiveName:     nativeSTLArchiveName(src.Release.Version, src.Release.OS, src.Release.Arch),
-					Release:         &src.Release,
-					Sources:         src.Sources,
-				}, io.Discard)
-				if e != nil {
-					return e
-				}
-				if e = ctx.Err(); e != nil {
+			err = m.withNativeSTLBundle(ctx, func(bundle deployment.Staged) error {
+				// The existing canonical installer owns first installation.
+				if e := ctx.Err(); e != nil {
 					return e
 				}
 				out, e := applyLocalSTLNative(context.WithoutCancel(ctx), localSTLNativePlan{
-					Directory: bundle.Bundle.Directory, Selection: bundle.Bundle.Selection,
+					Directory: bundle.Directory, Selection: bundle.Selection,
 					Operation: "install", Prefix: "/usr/local", Backends: managedSTLBackends(req.Mode),
 				}, io.Discard)
 				if e != nil {
 					return e
 				}
 				path, id = out.Binary, out.Identity
-				return nil
+				return m.prepareSTLCompanionFromBundle(ctx, req.Mode, "/usr/local", bundle)
 			})
 			if err != nil {
 				return managedEngineProfile{}, err
@@ -196,10 +193,14 @@ func (m *managedEngineRuntime) prepareNative(ctx context.Context, req agent.Engi
 		if err != nil {
 			return managedEngineProfile{}, err
 		}
-		raw, _ := json.Marshal(map[string]string{"IP": tools["ip"]})
-		return managedEngineProfile{Component: "stl", Selection: &localEngineSelection{Component: "stl", Selection: engine.NativeArtifactSelection{Binary: path, Digest: id.SHA256}, InitialProfile: raw}}, nil
+		return managedSTLProfile(path, id, tools["ip"]), nil
 	}
 	return m.prepareNativeService(ctx, req.Component, c)
+}
+
+func managedSTLProfile(path string, id artifact.Identity, ip string) managedEngineProfile {
+	raw, _ := json.Marshal(map[string]string{"IP": ip})
+	return managedEngineProfile{Component: "stl", Selection: &localEngineSelection{Component: "stl", Selection: engine.NativeArtifactSelection{Binary: path, Digest: id.SHA256}, InitialProfile: raw}}
 }
 
 func managedServiceAccount(ctx context.Context, name, root, component string) (uint32, uint32, error) {

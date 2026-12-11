@@ -1791,7 +1791,11 @@ an Agent does not install engines. An admitted first `ensure` of a new owned
 resource can prepare only its selected provider/role (STL, Backhaul, FRP server
 or client, or the shared native IP tools). Inspection, replay, stale or denied
 operations, existing stopped/detached resources and removal do not acquire
-engines. Existing explicitly configured engine selections are not replaced.
+engines. Explicit STL adoption can bind an already installed, verified
+provider and IP utility when its adapter is missing; it never installs a
+missing component or prepares a mode. The normal exact native readback and
+ownership admission still decide whether the selected Link is adoptable.
+Existing explicitly configured engine selections are not replaced.
 
 The Agent uses the existing verified artifact acquisition, native systemd
 unit installer and configuration compiler. Local installed executable reuse
@@ -1806,11 +1810,20 @@ plan; other providers retain ordinary native admission. A version or a
 prepared unit alone is not a running tunnel or proof of compatibility.
 
 Default initial acquisition identities are STL v0.1.43, Backhaul v0.7.2 and
-FRP v0.71.1 for Linux amd64/arm64. These are reproducible defaults, not an
-installed-version requirement. For another release/platform or an ordered
+FRP v0.71.1 for Linux amd64/arm64. For the selected STL native release,
+WSS uses the official wstunnel v11.0.0 archive and QUIC uses the official
+Hysteria app/v2.13.0 binary, both exact size/SHA-256 identities. The native
+installer owns the additional pinned companion verification and the
+installation record. Only a selected missing companion is acquired, never
+both by default. Existing or partial companion evidence is preserved;
+ordinary native admission verifies its usability. A missing companion for
+an existing core uses its matching verified installer bundle; a different
+core is not upgraded just to install a helper. These are reproducible
+defaults, not an installed-version requirement. For another release/platform or an ordered
 mirror/local source, select the exact release identity, sources and archive
 member in the protected local file `<agent-config>.engine-sources.json`.
-Each key is the component (`stl`, `backhaul`, `frps`, or `frpc`); each value
+Each key is the component (`stl`, `backhaul`, `frps`, `frpc`, `stl-wss`,
+or `stl-quic`); each value
 has `release` (component, version, os, arch, identity with byte count and
 SHA-256), `sources` (Kind and Locator), and optional `member`. STL selects
 its native local-install bundle, not an arbitrary executable/script source.
@@ -1821,8 +1834,15 @@ journal in `<journal>.engine-profiles`, bound to the enrolled node and epoch.
 The enrollment configuration is unchanged; normal Agent restart and boot
 network restoration load the same retained profiles. Preserve that directory
 with the Agent journal. Explicit profile selection remains authoritative.
-Missing credentials, protected peer material and native compatibility are
-still separately checked by the existing resource lifecycle. Never overwrite
+Ordinary newly generated Agent profiles also select the existing shared
+certificate generation store at `/var/lib/nodrix-agent/certificates`.
+Explicit/custom profiles and earlier enrolled configurations remain
+unchanged. Backhaul/FRP continue to resolve their explicitly selected local
+credential references through the existing protected file and certificate
+contracts. A missing Backhaul material before publication is a definitive
+no-effect rejection, not an uncertain instance mutation. No automatic
+cross-node generation or transfer of token/key material is implied.
+Native compatibility remains separately checked by the resource lifecycle. Never overwrite
 foreign account, unit, executable or tunnel state to make a selection fit.
 
 Remote first-use preparation runs independently of the management poll and
@@ -1845,10 +1865,14 @@ installation without a preceding preview uses the ordinary acquisition path.
 
 The private managed-profile directory is included in local Agent snapshot
 format 3; retain native binaries, units, dependencies and external materials
-separately. See [Recovery](RECOVERY.md). Actual installed first-use and
-complete companion/material workflows, interoperability and traffic still
-require qualification. Do not treat preparation or a synthetic provider
-fixture as native field acceptance.
+separately. See [Recovery](RECOVERY.md). Actual system-wide first-use,
+native resource interoperability and traffic still require qualification.
+The ordinary companion installation reuses the native installer; a
+private-prefix installation fixture is not system-wide activation or
+traffic. Automatic Backhaul/FRP shared credential creation/delivery would
+require an explicit material authority/lifecycle decision rather than
+implicit secret generation from a public reference. Do not treat
+preparation or a synthetic provider fixture as native field acceptance.
 
 #### Explicit native engine preparation steps
 

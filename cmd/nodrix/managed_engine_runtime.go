@@ -70,7 +70,7 @@ func newManagedEngineRuntime(ctx context.Context, path string, c agentConfig) (*
 	}
 	m := &managedEngineRuntime{configPath: path, dir: c.Journal + ".engine-profiles", base: c, raw: raw}
 	m.prepare = m.prepareNative
-	m.prepareMode = func(ctx context.Context, s engine.STL, mode string) error { return s.PrepareProviderMode(ctx, mode) }
+	m.prepareMode = m.prepareSTLMode
 	_, r, err := m.registry()
 	return m, r, err
 }
@@ -207,7 +207,7 @@ func (m *managedEngineRuntime) provision(ctx context.Context, req agent.EngineRe
 			return nil, err
 		}
 	}
-	if component == "stl" && req.Mode != "" && m.base.STL == nil {
+	if component == "stl" && req.Mode != "" && !req.ReuseOnly && m.base.STL == nil {
 		s, ok := r["stl"].(engine.STL)
 		if !ok {
 			return nil, errors.New("selected STL provider not established")

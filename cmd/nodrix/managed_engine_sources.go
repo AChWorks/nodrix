@@ -32,6 +32,20 @@ func initialManagedEngineSource(component, osName, arch string) (managedEngineSo
 			"amd64": {Bytes: 7406229, SHA256: "b8f769fcb951da8c168b629b3713242598911bf3031c7afe86bc5ca501a31bce"},
 			"arm64": {Bytes: 6681826, SHA256: "51fa94676a58f56411a07873f67603b3e2f31c94cea84e35b9607d570bd2cea0"},
 		}
+	case "stl-wss":
+		repo, version = "erebe/wstunnel", "v11.0.0"
+		name = "wstunnel_11.0.0_linux_" + arch + ".tar.gz"
+		ids = map[string]artifact.Identity{
+			"amd64": {Bytes: 5597883, SHA256: "9708a99717b5a951453c2ff7c14c25d3418d02ca7fcb96fdb382a8f2083bab5e"},
+			"arm64": {Bytes: 5194307, SHA256: "b86abf73e340ed0c3ff9a77a5458aa27213784920ec65513132b36def45edc94"},
+		}
+	case "stl-quic":
+		repo, version = "HyNetwork/hysteria", "app/v2.13.0"
+		name = "hysteria-linux-" + arch
+		ids = map[string]artifact.Identity{
+			"amd64": {Bytes: 23924898, SHA256: "907ba8c9693edb104b20582681fb7dc15639d5b64a9cbb616a7b539190a86691"},
+			"arm64": {Bytes: 22151330, SHA256: "a68a61a84452ca250ce0368202521965ca9cc9d801a404f1dc9008ac6cf677a7"},
+		}
 	case "backhaul":
 		repo, version = "Musixal/Backhaul", "v0.7.2"
 		name, member = "backhaul_linux_"+arch+".tar.gz", "backhaul"
@@ -65,7 +79,7 @@ func (m *managedEngineRuntime) source(component string) (managedEngineSource, er
 		return managedEngineSource{}, err
 	}
 	if s, ok := sources[component]; ok {
-		if s.Release.Component != component || s.Release.OS != runtime.GOOS || s.Release.Arch != runtime.GOARCH || (component == "stl" && s.Member != "") {
+		if s.Release.Component != component || s.Release.OS != runtime.GOOS || s.Release.Arch != runtime.GOARCH || ((component == "stl" || component == "stl-wss" || component == "stl-quic") && s.Member != "") {
 			return managedEngineSource{}, errors.New("local engine source does not match requested component and platform")
 		}
 		return s, nil

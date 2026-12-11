@@ -109,3 +109,44 @@ func TestEngineProvisioningFailureAndRoleSelection(t *testing.T) {
 		t.Fatal("FRP role availability conflated")
 	}
 }
+
+func TestManagedEngineExplicitSTLAdoptionReuseOnly(t *testing.T) {
+	ctx := context.Background()
+	j, err := Open(ctx, filepath.Join(t.TempDir(), "journal.db"), "node-a", "epoch-a", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	v := link("11111111111111111111111111111111", "10.1.0.1/30", "10.1.0.2/30")
+	other := link("22222222222222222222222222222222", "10.2.0.1/30", "10.2.0.2/30")
+	a := &fakeEngine{state: map[string]bool{v.Key(): true}}
+	var requests []EngineRequirement
+	j.ConfigureEngineProvisioning(func(_ context.Context, req EngineRequirement) (engine.Registry, error) {
+		requests = append(requests, req)
+		return engine.Registry{"stl": a}, nil
+	})
+	execute(t, j, cmd("stale-adopt", "adopt", v, 1), "remote", "rejected")
+	if _, err = j.Execute(ctx, cmd("denied-adopt", "adopt", v, 0), "remote", func(protocol.Command) error { return errors.New("denied") }); err == nil {
+		t.Fatal("denied adoption accepted")
+	}
+	if len(requests) != 0 {
+		t.Fatal("unauthorized adoption attempted provider binding")
+	}
+	c := cmd("adopt-existing", "adopt", v, 0)
+	if _, err = j.executeWithPreparation(ctx, c, "remote", nil, false, false, false, false, prepareDeferred); !errors.Is(err, errEnginePreparationDeferred) {
+		t.Fatal(err)
+	}
+	r, err := j.executeWithPreparation(ctx, c, "remote", nil, false, false, false, false, prepareOnly)
+	if err != nil || r.ID != "" || a.count != 0 || len(requests) != 1 || !requests[0].ReuseOnly {
+		t.Fatal("adoption preparation installed or adopted a resource", r, err, requests)
+	}
+	r, err = j.executeWithPreparation(ctx, c, "remote", nil, false, false, false, false, prepareDeferred)
+	if err != nil || r.State != "verified" || !r.Match(c) || a.count != 0 {
+		t.Fatal("exact adoption did not verify existing native resource", r, err)
+	}
+	execute(t, j, c, "remote", "verified")
+	execute(t, j, cmd("new-ensure", "ensure", other, 0), "remote", "verified")
+	if len(requests) != 2 || requests[1].ReuseOnly || a.count != 1 {
+		t.Fatal("reuse-only binding falsely marked prerequisites prepared", requests, a.count)
+	}
+}

@@ -15,6 +15,7 @@ import (
 type EngineRequirement struct {
 	Component string
 	Mode      string
+	ReuseOnly bool // explicit adoption: bind existing provider, never install
 }
 
 type EngineProvisioner func(context.Context, EngineRequirement) (engine.Registry, error)
@@ -35,6 +36,9 @@ func (j *Journal) needsEnginePreparation(req EngineRequirement) bool {
 	}
 	if engineRequirementMissing(j.adapterRegistry(), req) {
 		return true
+	}
+	if req.ReuseOnly {
+		return false
 	}
 	if req.Component == "stl" {
 		_, prepared := j.preparedModes.Load(req.Mode)
@@ -102,6 +106,9 @@ func (j *Journal) ConfigureEngineProvisioning(p EngineProvisioner) {
 }
 
 func supportsEnginePreparation(req EngineRequirement) bool {
+	if req.ReuseOnly {
+		return req.Component == "stl"
+	}
 	switch req.Component {
 	case "stl", "backhaul", "frps", "frpc", "address", "route":
 		return true
@@ -138,7 +145,7 @@ func (j *Journal) ensureEngine(ctx context.Context, req EngineRequirement) error
 		}
 	}
 	j.publishAdapters(next)
-	if req.Component == "stl" {
+	if req.Component == "stl" && !req.ReuseOnly {
 		j.preparedModes.Store(req.Mode, true)
 	}
 	return nil
