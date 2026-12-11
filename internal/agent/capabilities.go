@@ -39,7 +39,7 @@ func captureCapabilities(ctx context.Context, node, epoch string, registry engin
 func (j *Journal) ObserveCapabilities(ctx context.Context) (evidence.CapabilityEvidence, error) {
 	registry, err := j.capabilityRegistry(ctx)
 	if err != nil {
-		return capabilitySelectionFailure(j.node, j.epoch, j.adapters, err), err
+		return capabilitySelectionFailure(j.node, j.epoch, j.adapterRegistry(), err), err
 	}
 	return captureCapabilities(ctx, j.node, j.epoch, registry)
 }
@@ -54,7 +54,7 @@ JOIN native_engine_migrations m ON m.operation=s.operation JOIN operations o ON 
 		return nil, err
 	}
 	defer rows.Close()
-	registry := maps.Clone(j.adapters)
+	registry := maps.Clone(j.adapterRegistry())
 	for rows.Next() {
 		var spec, binding, plan, command []byte
 		var state string

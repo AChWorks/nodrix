@@ -43,7 +43,7 @@ func BindAndBackupWriterGeneration(ctx context.Context, journalPath, node, epoch
 	return
 }
 
-func backupOfflineState(ctx context.Context, journalPath, node, epoch, destination string, captureLocalHandoff bool, beforeCapture func() error) (recovery.AgentStateManifest, error) {
+func backupOfflineState(ctx context.Context, journalPath, node, epoch, destination string, captureLocalState bool, beforeCapture func() error) (recovery.AgentStateManifest, error) {
 	if err := ctx.Err(); err != nil {
 		return recovery.AgentStateManifest{}, diagnostic.Wrap("agent.recovery.before_capture", err)
 	}
@@ -55,7 +55,7 @@ func backupOfflineState(ctx context.Context, journalPath, node, epoch, destinati
 	// resolve link/.. lexically to a different parent from the filesystem
 	// namespace actually used by native SQLite and the ownership locks.
 	parent, name := filepath.Split(journalPath)
-	if err := recovery.CheckAgentStateDestination(destination, parent, []string{name, name + ".telemetry"}, name+".handoffs"); err != nil {
+	if err := recovery.CheckAgentStateDestination(destination, parent, []string{name, name + ".telemetry"}, name+".handoffs", name+".engine-profiles"); err != nil {
 		return recovery.AgentStateManifest{}, err
 	}
 	// Check existence before acquiring a lock; recheck after both locks
@@ -88,11 +88,12 @@ func backupOfflineState(ctx context.Context, journalPath, node, epoch, destinati
 	// The migration-only callback runs inside the private publisher,
 	// after destination namespace/ownership preparation and before
 	// the first native snapshot; never run it for an occupied target.
-	handoffSource := ""
-	if captureLocalHandoff {
+	handoffSource, engineSource := "", ""
+	if captureLocalState {
 		handoffSource = journalPath + ".handoffs"
+		engineSource = journalPath + ".engine-profiles"
 	}
-	return recovery.CreateAgentState(ctx, destination, node, epoch, telemetry, handoffSource, func(path, member string) (int, error) {
+	return recovery.CreateAgentState(ctx, destination, node, epoch, telemetry, handoffSource, engineSource, func(path, member string) (int, error) {
 		if member == recovery.AgentJournalMember && beforeCapture != nil {
 			if err := beforeCapture(); err != nil {
 				return 0, err

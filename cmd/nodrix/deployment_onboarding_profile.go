@@ -13,6 +13,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/deployment"
 	"github.com/AChWorks/nodrix/internal/protocol"
+	native "github.com/AChWorks/nodrix/packaging/systemd"
 )
 
 // A reusable installation profile is local administrator-owned deployment
@@ -22,6 +23,7 @@ type localOnboardingProfile struct {
 	Version           string                    `json:"version"`
 	BinarySource      string                    `json:"binary_source"`
 	BinaryIdentity    artifact.Identity         `json:"binary_identity"`
+	BinaryArch        string                    `json:"binary_arch,omitempty"` // optional exact release target metadata
 	ConfigTemplate    string                    `json:"config_template"`
 	UnitSource        string                    `json:"unit_source"`
 	UnitPath          string                    `json:"unit_path"`
@@ -31,6 +33,7 @@ type localOnboardingProfile struct {
 	Binding           deployment.SystemdBinding `json:"binding"`
 	IssuerCertificate string                    `json:"issuer_certificate,omitempty"`
 	IssuerKey         string                    `json:"issuer_key,omitempty"`
+	EnableOnBoot      *bool                     `json:"enable_on_boot,omitempty"`
 }
 
 type resolvedOnboardingProfile struct {
@@ -164,6 +167,19 @@ func compileOnboardingProfile(ctx context.Context, p resolvedOnboardingProfile, 
 		return selected, nil, nil, onboardingError("profile", "select the ordinary registration expiry in RFC3339 format")
 	}
 	profile := p.Profile
+	// Existing custom units keep their selected lifecycle unless the owner
+	// requests boot enablement. The shipped ordinary unit enables by default,
+	// including profiles created before the option existed.
+	enableOnBoot := false
+	if profile.EnableOnBoot != nil {
+		enableOnBoot = *profile.EnableOnBoot
+	} else {
+		ordinary, e := native.DefaultAgentBootstrapTemplate()
+		if e != nil {
+			return selected, nil, nil, e
+		}
+		enableOnBoot = bytes.Equal(p.Unit, ordinary)
+	}
 	remote := filepath.Join(profile.RemoteParent, "nodrix-onboarding-"+in.Operation)
 	if pathsOverlap(remote, profile.IdentityDirectory) || pathsOverlap(remote+"-identity-response", profile.IdentityDirectory) {
 		return selected, nil, nil, onboardingError("profile", "select disjoint native identity and bootstrap directories")
@@ -179,23 +195,7 @@ func compileOnboardingProfile(ctx context.Context, p resolvedOnboardingProfile, 
 		}
 		identity.Issuer = &sshOnboardingIssuer{Certificate: profile.IssuerCertificate, Key: profile.IssuerKey, SHA256: p.IssuerSHA256, NotAfter: expiry.UTC().Truncate(time.Second).Format(time.RFC3339)}
 	}
-	var cfg agentConfig
-	if err = decodeConfig(bytes.NewReader(p.Template), &cfg); err != nil {
-		return
-	}
-	var fields map[string]json.RawMessage
-	if err = json.Unmarshal(p.Template, &fields); err != nil {
-		return
-	}
-	// Source template can be shared by all hosts. Its node, epoch and
-	// generated identity paths are selection-specific; other runtime
-	// settings (including engine paths) remain administrator-owned.
-	fields["node"], _ = json.Marshal(in.Node)
-	fields["epoch"], _ = json.Marshal(p.Epoch)
-	cfg.TLS.CA, cfg.TLS.Cert, cfg.TLS.Key = filepath.Join(remote, identityServerMember), "", ""
-	fields["tls"], _ = json.Marshal(cfg.TLS)
-	delete(fields, "join_file")
-	templateRaw, err := json.Marshal(fields)
+	templateRaw, err := renderOnboardingProfileTemplate(p, in.Node, filepath.Join(remote, identityServerMember))
 	if err != nil {
 		return
 	}
@@ -241,7 +241,7 @@ func compileOnboardingProfile(ctx context.Context, p resolvedOnboardingProfile, 
 	selected, sources, bundleCleanup, err = compileLocalOnboardingBundle(ctx, localOnboardingBundle{
 		LocalStage: stage, RemoteDirectory: remote, Version: profile.Version, BinarySource: profile.BinarySource, BinaryIdentity: profile.BinaryIdentity,
 		ConfigurationSource: conf, UnitSource: unit, UnitPath: profile.UnitPath, Store: profile.Store, Operation: in.Operation, Binding: binding,
-		RegistrationExpiresAt: in.RegistrationExpiresAt, TargetPeer: in.Target, JumpPeer: in.Jump,
+		RegistrationExpiresAt: in.RegistrationExpiresAt, TargetPeer: in.Target, JumpPeer: in.Jump, EnableOnBoot: enableOnBoot,
 	})
 	if err != nil {
 		return
@@ -263,4 +263,28 @@ func compileOnboardingProfile(ctx context.Context, p resolvedOnboardingProfile, 
 	}
 	err = selected.RemoteStage.Validate()
 	return
+}
+
+// Use the same Node-specific template in SSH and independent installation.
+func renderOnboardingProfileTemplate(p resolvedOnboardingProfile, node, serverCA string) (raw []byte, err error) {
+	if !protocol.ValidID(node) || !protocol.ValidID(p.Epoch) {
+		return nil, onboardingError("profile", "select a valid Node and epoch")
+	}
+	var cfg agentConfig
+	if err = decodeConfig(bytes.NewReader(p.Template), &cfg); err != nil {
+		return
+	}
+	var fields map[string]json.RawMessage
+	if err = json.Unmarshal(p.Template, &fields); err != nil {
+		return
+	}
+	// Source template can be shared by all hosts. Its node, epoch and
+	// generated identity paths are selection-specific; other runtime
+	// settings (including engine paths) remain administrator-owned.
+	fields["node"], _ = json.Marshal(node)
+	fields["epoch"], _ = json.Marshal(p.Epoch)
+	cfg.TLS.CA, cfg.TLS.Cert, cfg.TLS.Key = serverCA, "", ""
+	fields["tls"], _ = json.Marshal(cfg.TLS)
+	delete(fields, "join_file")
+	return json.Marshal(fields)
 }

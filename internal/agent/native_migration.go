@@ -115,11 +115,16 @@ LEFT JOIN operations o ON o.id=s.operation WHERE s.resource=?`, v.Key()).Scan(&b
 // cache. In particular an ambiguous SQLite commit cannot leave a stale
 // in-memory adapter active; the next operation reads the durable selection.
 func (j *Journal) adapterFor(ctx context.Context, v protocol.Resource) (engine.Adapter, error) {
-	base, err := j.adapters.For(v)
+	return j.adapterForSelection(ctx, j.db, v)
+}
+
+// The caller may already hold the journal's sole SQLite connection.
+func (j *Journal) adapterForSelection(ctx context.Context, q migrationRowReader, v protocol.Resource) (engine.Adapter, error) {
+	base, err := j.adapterRegistry().For(v)
 	if err != nil || (v.Engine != "frp" && v.Engine != "backhaul") {
 		return base, err
 	}
-	b, found, err := readNativeSelection(ctx, j.db, v)
+	b, found, err := readNativeSelection(ctx, q, v)
 	if err != nil {
 		return nil, err
 	}
@@ -352,7 +357,7 @@ func (j *Journal) executeNativeMigration(ctx context.Context, tx *sql.Tx, c prot
 		return terminal(ctx, tx, c, source, s, "rejected", detail)
 	}
 	native, ok := a.(engine.NativeVersionAdapter)
-	baseAdapter, baseErr := j.adapters.For(c.Resource)
+	baseAdapter, baseErr := j.adapterRegistry().For(c.Resource)
 	base, baseOK := baseAdapter.(engine.NativeVersionAdapter)
 	if !ok || baseErr != nil || !baseOK {
 		return reject("native engine version migration capability unavailable")
@@ -490,7 +495,7 @@ func (j *Journal) reconcileNativeMigration(ctx context.Context, tx *sql.Tx, c pr
 	if err != nil {
 		return empty, err
 	}
-	a, err := j.adapters.For(old.Resource)
+	a, err := j.adapterRegistry().For(old.Resource)
 	native, ok := a.(engine.NativeVersionAdapter)
 	if err != nil || !ok {
 		return reject("native migration reconciliation capability unavailable")

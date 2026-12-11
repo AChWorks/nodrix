@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/AChWorks/nodrix/internal/agent"
 	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/deployment"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
@@ -297,6 +298,9 @@ func renderNodeIdentityConfig(original []byte, directory string) (raw []byte, c 
 		c.RequestBytes <= 0 || c.RequestTimeout <= 0 || c.EffectTimeout <= 0 || c.PollInterval <= 0 || c.Parallelism <= 0 {
 		return nil, c, identityFailure("template", "validation", "select valid Agent identity, trusted HTTPS Controller and existing positive runtime settings", nil)
 	}
+	if e = agent.ValidateManagementAlternateAddresses(c.ControllerAlternateAddresses); e != nil {
+		return nil, c, identityFailure("template_management_path", "validation", e.Error(), e)
+	}
 	var fields map[string]json.RawMessage
 	if e = json.Unmarshal(original, &fields); e != nil {
 		return nil, c, e
@@ -364,8 +368,18 @@ func prepareNodeIdentity(ctx context.Context, p localNodeIdentityPlan) (localNod
 	if err != nil {
 		return out, err
 	}
+	return prepareSelectedNodeIdentity(ctx, p.Directory, cfg, server, client, c)
+}
+
+// All preparation paths converge on this existing private identity publication.
+// The caller must render the exact local config and canonicalize the public trust.
+func prepareSelectedNodeIdentity(ctx context.Context, directory string, cfg, server, client []byte, c agentConfig) (localNodeIdentityResult, error) {
+	var out localNodeIdentityResult
+	if err := ctx.Err(); err != nil {
+		return out, err
+	}
 	reconcile := func() (localNodeIdentityResult, error) {
-		v, e := readLocalNodeIdentity(p.Directory)
+		v, e := readLocalNodeIdentity(directory)
 		if e != nil {
 			return out, e
 		}
@@ -375,15 +389,15 @@ func prepareNodeIdentity(ctx context.Context, p localNodeIdentityPlan) (localNod
 		}
 		return v.result, nil
 	}
-	if _, e := os.Lstat(p.Directory); e == nil {
+	if _, e := os.Lstat(directory); e == nil {
 		return reconcile()
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return out, e
 	}
-	if err = deployment.TrustedInstallDirectory(filepath.Dir(p.Directory)); err != nil {
+	if err := deployment.TrustedInstallDirectory(filepath.Dir(directory)); err != nil {
 		return out, err
 	}
-	_, err = privatefs.Publish(ctx, p.Directory, "deployment.identity.prepare", ".nodrix-identity-", func(root *os.Root, _ string) error {
+	_, err := privatefs.Publish(ctx, directory, "deployment.identity.prepare", ".nodrix-identity-", func(root *os.Root, _ string) error {
 		key, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if e != nil {
 			return identityFailure("generate_key", "internal_error", "could not generate node key", e)

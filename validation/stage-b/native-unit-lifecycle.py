@@ -118,15 +118,22 @@ WantedBy=multi-user.target
     effective = local("unit-effective-identity", {"unit":unit_plan})
     binding = {"Role":"agent","Unit":unit,"Config":str(config),"EffectiveUnit":effective,"UID":0,"GID":0}
     actions = {"unit":unit_plan,"binding":binding}
-    activation("first-start",old)
+    activation("first-start",old,enable_on_boot=True)
     first = json.loads(run(candidate,"deployment-worker","-plan",str(plan_file)))
-    require(first["phase"] == "verified", "initial native application readiness not verified")
-    pid = int(native_state(unit)["MainPID"])
+    require(first["phase"] == "verified" and first["request"]["enable_on_boot"],
+            "initial native application readiness and selected boot enablement not verified")
+    started = native_state(unit)
+    pid = int(started["MainPID"])
     require(pid > 0 and identity(Path("/proc")/str(pid)/"exe") == old, "wrong running executable")
+    require(started["UnitFileState"] == "enabled", "boot enablement not observed in native manager")
+    replay = json.loads(run(candidate,"deployment-worker","-plan",str(plan_file)))
+    require(replay == first and native_state(unit) == started,
+            "exact activation replay changed receipt or native service incarnation")
     ensure_sibling()
     print("NATIVE_INSTALL_START_PASS", pid, flush=True)
+    print("NATIVE_ACTIVATION_BOOT_ENABLEMENT_PASS", pid, flush=True)
     local("unit-enable",actions)
-    require(native_state(unit)["UnitFileState"] == "enabled", "boot enablement not observed")
+    require(native_state(unit) == started, "explicit enablement changed native service state")
     local("unit-remove",{"unit":unit_plan},ok=False)
     local("unit-detach",{"unit":unit_plan})
     require(int(native_state(unit)["MainPID"]) == pid, "detach restarted service")

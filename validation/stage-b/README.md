@@ -395,8 +395,10 @@ NODRIX_TEST_NATIVE_SYSTEMD=1 python3 -B validation/stage-b/native-unit-lifecycle
 
 The fixture provisions only a newly named local-only Agent/unit and
 private store under /opt, checks exact artifact and sibling process
-identity, first start, enablement, detach/re-adoption without restart,
-independent native worker update with preserved backup, and selected
+identity, first start with typed boot enablement verified by native systemd,
+exact activation replay with unchanged service incarnation, explicit idempotent
+enablement, detach/re-adoption without restart, independent native worker
+update with preserved backup, and selected
 unit removal without deleting the journal. It prints the private
 fixture locator; retain that state and any failed unit/worker evidence
 until an exact readback proves the fixture has stopped. This is not
@@ -1849,6 +1851,14 @@ journey has been observed. Check exact terminal markers and authoritative
 R1 evidence: a default opt-in skip is not a pass. The private
 fixture is not proof of installed systemd scheduling, actual installed
 operator elevation, public provider behavior or installed Agent activation.
+
+`TestActivationBootEnablementReconciliation` exercises actual local process
+readiness with the private native-manager fixture: successful enablement,
+failure, lost reply, unverified readback, exact retry without another restart,
+and historical observation without re-enabling a deliberately disabled unit.
+Profile tests bind the ordinary shipped unit to boot enablement, preserve a
+custom unit without that selection and reject changed prepared-worker intent.
+These tests do not establish installed systemd enablement or boot persistence.
 
 The opt-in `ssh-installed.go` validation helper (excluded from the product build) composes the production typed transport, stage verification, preview/prepare/enrollment, retained worker observation and native submission/status operations against an independently selected protected fixture manifest. It provisions neither access nor accounts, packages, TLS material or services outside those selected typed operations. Installed evidence requires an explicitly authorized disposable fixture on an existing native target: observed private SSH scope and pin, exact binary, distinct unit/database/journal paths, native effective service credentials and process digest, durable worker completion, ordinary enrollment and reconnect without initial join material, continued Agent contact after SSH retirement, and owned-unit retirement with state preserved. The selected-account probe must work even when the bootstrap executable is private to the existing root caller; do not widen its permissions for the daemon account. Record actual native observations and fixture disposition in Issue #69; do not infer other elevation mechanisms, public operator workflow, or real Internet-origin failure from this bounded acceptance.
 

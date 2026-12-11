@@ -13,7 +13,7 @@ const ResourceFeatureSTLPairingWriterRecovery = "stl_pairing_writer_recovery_v1"
 // The codec features are independent of installed adapter readiness or
 // authorization. Advertise only understood shapes; echo the intersection.
 func ResourceFeatures() []string {
-	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle, ResourceFeatureBackhaulTransports, ResourceFeatureCertificateApplication, ResourceFeatureSTLPlain, ResourceFeatureSTLTuning, ResourceFeatureSTLProtected, ResourceFeatureSTLCarrier, ResourceFeatureSTLQuickPairing, ResourceFeatureSTLCarrierPairing, ResourceFeatureSTLCarrierCertificate, ResourceFeatureSTLPairingWriterRecovery, ResourceFeatureNativeConfiguration, ResourceFeatureCreationCleanup, ResourceFeatureEnsureContinuity}
+	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle, ResourceFeatureBackhaulTransports, ResourceFeatureCertificateApplication, ResourceFeatureSTLPlain, ResourceFeatureSTLTuning, ResourceFeatureSTLProtected, ResourceFeatureSTLCarrier, ResourceFeatureSTLQuickPairing, ResourceFeatureSTLCarrierPairing, ResourceFeatureSTLCarrierCertificate, ResourceFeatureSTLPairingWriterRecovery, ResourceFeatureNativeConfiguration, ResourceFeatureCreationCleanup, ResourceFeatureEnsureContinuity, ResourceFeatureCreationMaterial}
 }
 
 func SharedResourceFeatures(peer []string) []string {
@@ -72,6 +72,9 @@ func STLResourceFeature(backend string) string {
 }
 
 func (c Command) RequiredResourceFeature() string {
+	if c.CreationMaterial != nil {
+		return ResourceFeatureCreationMaterial
+	}
 	if c.CreationCleanup != nil {
 		return ResourceFeatureCreationCleanup
 	}
@@ -110,6 +113,9 @@ const CommandFRPRegistrationVersion = 2
 const CommandNativeBackhaulVersion = 4
 
 func (c Command) WireVersion() int {
+	if c.CreationMaterial != nil {
+		return CommandCreationMaterialVersion
+	}
 	if c.CreationCleanup != nil {
 		return CommandCreationCleanupVersion
 	}

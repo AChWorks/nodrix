@@ -374,7 +374,7 @@ func (b Backhaul) preflight(ctx context.Context, v protocol.Resource) error {
 func (b Backhaul) publish(v protocol.Resource, dir string) error {
 	files, err := backhaulInstanceFiles(b.identity(v), v, b.Credentials, dir, 0, b.Certificates)
 	if err != nil {
-		return err
+		return NoEffect(err)
 	}
 	return publishNativeInstance(dir, 0, 0, b.EngineGID, files, b.layout(v).Mutable...)
 }

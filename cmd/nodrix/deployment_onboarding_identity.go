@@ -113,17 +113,7 @@ func (o sshOnboarding) identityRequest(r localNodeIdentityResult) (raw []byte, c
 	if o.identity == nil {
 		return nil, nil, onboardingError("identity", "select generated identity")
 	}
-	raw, err = json.Marshal(r.Request)
-	if err != nil {
-		return
-	}
-	if protocol.Digest(raw) != r.RequestSHA256 || r.Request.Node != o.selected.Node ||
-		r.Request.Epoch != o.selected.ControllerEpoch || r.Request.Configuration != o.install.ExpectedConfiguration ||
-		r.Request.ServerCASHA256 != o.identity.serverSHA || r.Request.ClientCASHA256 != o.identity.clientSHA {
-		return nil, nil, onboardingError("identity", "public Node request differs from the exact selected configuration, epoch or trust")
-	}
-	_, csr, err = decodeNodeIdentityRequest(raw)
-	return
+	return selectedIdentityRequest(r, o.selected.Node, o.selected.ControllerEpoch, o.install.ExpectedConfiguration, o.identity.serverSHA, o.identity.clientSHA)
 }
 
 func (o sshOnboarding) prepareIdentity(ctx context.Context, access deployment.SSHAccess) (out localNodeIdentityResult, err error) {

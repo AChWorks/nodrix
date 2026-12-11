@@ -26,6 +26,7 @@ type onboardingPreviewView struct {
 	Checks                []onboardingCheckView
 }
 type panelOnboardingView struct {
+	Independent                                                                                         *panelIndependentView
 	Entries                                                                                             []onboardingCatalogEntry
 	Selected                                                                                            *onboardingCatalogEntry
 	Manifest, Revision, Operation, Artifact, Configuration, Phase                                       string
@@ -78,10 +79,10 @@ func (p *panel) onboardingCatalogPage(w http.ResponseWriter, r *http.Request, s 
 }
 
 func (p *panel) fillOnboardingCatalog(v *panelOnboardingView) error {
-	p.fillOnboardingProfiles(v)
 	if !v.CatalogConfigured {
 		return nil
 	}
+	p.fillOnboardingProfiles(v)
 	if err := panelPrivateDir(p.cfg.SSHOnboardingCatalog, false); err != nil {
 		// A configured catalog may be created by the explicit profile
 		// publication; a GET never creates any directory.

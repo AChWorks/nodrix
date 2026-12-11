@@ -461,6 +461,21 @@ func inspectInstallationApplication(ctx context.Context, req installationProbeRe
 			return r, nil
 		}
 		r.Checks = append(r.Checks, component("configuration", "observed", req.Config, "decoded"))
+		// Retained managed profile selection is local configuration, not
+		// journal state or an instruction to prepare an engine. Observe
+		// the same effective configuration used by Agent restart/restore.
+		var registry engine.Registry
+		var registryErr error
+		if c.ManagedEngineProvisioning {
+			m := managedEngineFromVerifiedConfig(req.Config, c, raw)
+			effective, selected, e := m.registry()
+			registry, registryErr = selected, e
+			if registryErr == nil {
+				c = effective
+			}
+		} else {
+			registry, registryErr = agentRegistry(c)
+		}
 		// The journal is intentionally not opened: even a SQLite read
 		// can need WAL/shm activity. Absence is valid for first install.
 		r.journal(c.Journal)
@@ -496,9 +511,8 @@ func inspectInstallationApplication(ctx context.Context, req installationProbeRe
 			r.executable("path_iperf3", c.PathWorkload.IPerf, "iperf3")
 			r.executable("path_ss", c.PathWorkload.SS, "ss")
 		}
-		registry, err := agentRegistry(c)
-		if err != nil {
-			r.Checks = append(r.Checks, componentError("configured_adapters", "", err))
+		if registryErr != nil {
+			r.Checks = append(r.Checks, componentError("configured_adapters", "", registryErr))
 			return r, nil
 		}
 		if c.EffectTimeout <= 0 {

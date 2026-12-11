@@ -1120,8 +1120,43 @@ operations. A locally finalized receipt remains usable offline.
 
 #### Controller panel: Add node
 
-The Nodes workspace offers **Add node** with SSH-assisted first installation
-and the existing manual / existing Agent registration path. SSH-assisted
+The R1 development candidate offers four **Add node** paths: **Install with command**,
+**SSH-assisted installation**, **Connect existing Agent**, and **Manual / Offline
+installation**. These new independent flows require the matching R1 candidate
+launcher and executable; they are not claims about the earlier published Preview.
+
+For **Install with command**, select the Node, exact ordinary installation profile,
+registration expiry and (optionally) client certificate expiry. The generated
+one-line command verifies the exact release launcher before executing it; the
+launcher verifies the selected executable. Launcher naming follows the exact
+selected Agent artifact (observed ELF target or independently selected
+`binary_arch` metadata in the protected installation profile), not the
+Controller architecture. Public acquisition needs the actual matching published
+release; if the target is unknown, select the exact target metadata or use the
+offline path rather than guessing a public launcher. For private qualification or offline acquisition use
+the independently verified matching local launcher and executable, or its existing
+`--artifact` option. The invitation authenticates a single selected enrollment
+over HTTPS (configured public trust or the explicit private TLS public-key pin);
+it is not a management credential. Keep the command private. The Node creates
+and retains its own private key and join secret. The Controller signs the selected
+public request using its configured dedicated issuer and admits the exact ordinary
+registration. Retry the original command for an interrupted exchange; cancel an
+unused/lost invitation and create another selection. Cancelling stops further
+exchange; it does not revoke an admitted Node or remove services.
+
+For **Manual / Offline installation**, save the selected profile as `profile.json`
+beside the matching verified local launcher and executable on the Node. If no
+launcher target is known, name that independently verified matching local
+launcher `install-agent.sh`. Use the
+displayed `-prepare-profile` invocation to generate `request.json`, submit the
+public request on the retained selection, transfer the resulting `response.json`
+back to the same Node, and use the displayed `-finish-profile` invocation. This
+uses the same local identity, dedicated issuer, registration and native setup
+contracts as Install with command. Existing Agent registration and manual
+external-issuer/custom native preparation remain available. Check authenticated
+Agent contact separately from registration and local service activation.
+
+SSH-assisted
 installation consumes a trusted reusable installation profile or an
 independently prepared exact bundle, not browser-supplied commands or
 filesystem paths. Node-local private keys and join material must not be
@@ -1174,6 +1209,8 @@ Agent contract, systemd-managed runtime/journal directories, a separate
 protected identity directory and the ordinary version store. It does
 not depend on a precreated local-operator group. Existing custom profiles
 retain their selected native account, path, grant and unit behavior.
+Ordinary first installation with the shipped unit includes verified persistent
+boot enablement, without reinstalling the service on a retry.
 A custom template with nondefault local directories must select suitable
 existing prerequisites. No engine installation or remote effect occurs
 in this preparation. Saved SSH authentication remains optional; use the
@@ -1201,6 +1238,9 @@ selection and native account/unit conventions as below:
   must already be suitable protected directories for the selected
   authorized installation account; no arbitrary host paths are accepted
   from the browser. The installer uses ordinary native prerequisites.
+- Optional `enable_on_boot` selects persistent native boot enablement. If
+  omitted, the exact shipped ordinary Agent unit enables by default; other
+  custom units retain their existing lifecycle.
 - Existing native `binding` (UID/GID, selected unit/native clients and
   optional arguments). Its config may be omitted or must match the
   generated Agent config path. Node-local identity preparation runs as
@@ -1280,6 +1320,8 @@ these two input forms:
   files), `unit_path`, `store`, `operation`, the existing native
   `binding` (selected UID/GID and optional native clients/arguments),
   `registration_expires_at`, `target_peer` and optional `jump_peer`.
+  Optional `enable_on_boot: true` includes verified persistent enablement
+  in the selected native activation.
   Node/epoch, exact configuration/unit/plan identities, first-install
   worker retention and matching enrollment plan are derived from those
   inputs. Use the ordinary native binding field names. Optional
@@ -1314,7 +1356,12 @@ registration identity in its receipt. An interrupted preparation re-observes
 that same identity; changed TLS/join material requires reconciliation rather
 than silently attaching a new registration to earlier effects.
 Preparation does not start the Agent. Submission is worker acknowledgement,
-not readiness. **Observe native activation** reads its exact receipt;
+not readiness. When boot enablement is selected, native activation is not
+verified until the owned unit is enabled and the same process remains ready.
+If enablement fails or its reply is lost, retain and reconcile the operation;
+retry does not restart a process that already became ready. Verified receipts
+remain historical and observing one does not re-enable a deliberately disabled
+service. **Observe native activation** reads its exact receipt;
 refresh the page to correlate authenticated Agent contact. On interruption,
 revisit the same retained receipt, select authentication again if needed,
 observe/reconcile, and explicitly retry only the retained exact intent.
@@ -1739,6 +1786,121 @@ STL's install records, companion pins, package logic or maintenance lock.
    executable. The native installer retains ownership of its
    transaction/recovery; do not replace only a binary across an
    incompatible native State schema.
+
+#### Managed first-use engine preparation (R1 development candidate)
+
+The ordinary generated fresh Agent profile opts into
+`managed_engine_provisioning`. An explicitly selected custom or existing
+profile retains its configured behavior; an administrator can select the
+same managed policy in a protected local configuration. Starting or enrolling
+an Agent does not install engines. An admitted first `ensure` of a new owned
+resource can prepare only its selected provider/role (STL, Backhaul, FRP server
+or client, or the shared native IP tools). Inspection, replay, stale or denied
+operations, existing stopped/detached resources and removal do not acquire
+engines. Explicit STL adoption can bind an already installed, verified
+provider and IP utility when its adapter is missing; it never installs a
+missing component or prepares a mode. The normal exact native readback and
+ownership admission still decide whether the selected Link is adoptable.
+Existing explicitly configured engine selections are not replaced.
+
+The Agent uses the existing verified artifact acquisition, native systemd
+unit installer and configuration compiler. Local installed executable reuse
+requires the existing protected executable identity check; actual provider
+operation admission and native readback remain necessary. Missing Backhaul
+and FRP executables are acquired from an exact selected release archive or
+raw artifact, with dedicated unprivileged accounts and NODRIX-owned template
+and instance paths. The native STL installer owns its core installation and
+mode prerequisites. Where advertised, its typed `link prerequisites` and
+`link prepare-prerequisites` contract supplies the exact mode and confirmed
+plan; other providers retain ordinary native admission. Known native
+prerequisite error codes retain actionable, secret-safe diagnostics. For
+IPsec, a fresh Core installation selects the ordinary native baseline;
+the installed provider's exact-plan preparation handles the separately
+selected StrongSwan packages. The native `doctor ipsec --json` contract
+then distinguishes current admitted private runtime from a read-only
+preflight or observed blocker. A verified blocked report rejects the
+creation before a Link effect, without treating it as an uncertain Link
+mutation. An unfamiliar optional diagnostic does not replace ordinary
+native admission. STL v0.1.43 and v0.1.44 expose service provisioning only
+through the guided native PREPARE flow, not a supported machine service
+activation action; NODRIX does not emulate its consent, duplicate service
+publication, stop an existing VPN or restart a reported stale service.
+Full automatic private-service readiness remains a provider integration
+dependency. A version or prepared unit alone is not a running tunnel or
+proof of compatibility.
+
+Default initial acquisition identities are STL v0.1.43, Backhaul v0.7.2 and
+FRP v0.71.1 for Linux amd64/arm64. For the selected STL native release,
+WSS uses the official wstunnel v11.0.0 archive and QUIC uses the official
+Hysteria app/v2.13.0 binary, both exact size/SHA-256 identities. The native
+installer owns the additional pinned companion verification and the
+installation record. Only a selected missing companion is acquired, never
+both by default. Existing or partial companion evidence is preserved;
+ordinary native admission verifies its usability. A missing companion for
+an existing core uses its matching verified installer bundle; a different
+core is not upgraded just to install a helper. These are reproducible
+defaults, not an installed-version requirement. For another release/platform or an ordered
+mirror/local source, select the exact release identity, sources and archive
+member in the protected local file `<agent-config>.engine-sources.json`.
+Each key is the component (`stl`, `backhaul`, `frps`, `frpc`, `stl-wss`,
+or `stl-quic`); each value
+has `release` (component, version, os, arch, identity with byte count and
+SHA-256), `sources` (Kind and Locator), and optional `member`. STL selects
+its native local-install bundle, not an arbitrary executable/script source.
+No remote resource request can supply these paths, sources or commands.
+
+The Agent retains successful local provider profile selections beside its
+journal in `<journal>.engine-profiles`, bound to the enrolled node and epoch.
+The enrollment configuration is unchanged; normal Agent restart and boot
+network restoration load the same retained profiles. Generated Node
+identity preparation validates configured alternate management addresses
+using the existing Agent runtime host:port grammar before publishing
+identity files; valid selections, endpoint authority and TLS are unchanged. Preserve that directory
+with the Agent journal. Installation prerequisite observations use the
+same retained profile compiler without opening the journal or preparing
+a provider. A successfully retained configuration remains observable
+even when one selected mode fails preparation; this does not mark its
+mode ready, and a new authorized attempt rechecks preparation. Explicit
+profile selection remains authoritative.
+Ordinary newly generated Agent profiles also select the existing shared
+certificate generation store at `/var/lib/nodrix-agent/certificates`.
+Explicit/custom profiles and earlier enrolled configurations remain
+unchanged. Backhaul/FRP continue to resolve their explicitly selected local
+credential references through the existing protected file and certificate
+contracts. A missing Backhaul material before publication is a definitive
+no-effect rejection, not an uncertain instance mutation. No automatic
+cross-node generation or transfer of token/key material is implied.
+Native compatibility remains separately checked by the resource lifecycle. Never overwrite
+foreign account, unit, executable or tunnel state to make a selection fit.
+
+Remote first-use preparation runs independently of the management poll and
+ordinary native-effect deadline. The existing native setup serializer is
+shared; the Controller's durable queue retains pending jobs. Conflicting
+resource operations wait while unrelated operations and receipt exchange
+continue. Successful preparation is not a resource receipt. The original
+operation must be admitted again through the next authenticated dispatch,
+with a fresh native-effect budget. After shutdown or cancellation, ordinary
+dispatch and the retained native/profile state determine what can be reused.
+
+A managed fresh receiver can validate a protected STL handoff before its
+native provider is installed. It uses an existing verified executable or
+stages the exact locally selected release's read-only parser, with no
+installer, native resource activation, or import. The existing authenticated
+handoff and receipt binding remain mandatory. Only subsequent admission of
+the ordinary resource operation can prepare and import the native resource.
+A later admitted installation can reuse the same verified archive; first-use
+installation without a preceding preview uses the ordinary acquisition path.
+
+The private managed-profile directory is included in local Agent snapshot
+format 3; retain native binaries, units, dependencies and external materials
+separately. See [Recovery](RECOVERY.md). Actual system-wide first-use,
+native resource interoperability and traffic still require qualification.
+The ordinary companion installation reuses the native installer; a
+private-prefix installation fixture is not system-wide activation or
+traffic. Automatic Backhaul/FRP shared credential creation/delivery would
+require an explicit material authority/lifecycle decision rather than
+implicit secret generation from a public reference. Do not treat
+preparation or a synthetic provider fixture as native field acceptance.
 
 #### Explicit native engine preparation steps
 
@@ -3605,6 +3767,39 @@ regressions detect presentation drift. Protected STL handoff remains a
 separate pairing workflow rather than a substitute plain-link operation.
 
 Native Backhaul commands, including advanced TCP and instance lifecycle, use wire v4 and negotiated `backhaul_transports` (plus the applicable operation feature). Historical ordinary TCP and its v1/v3 operations retain their representations. Data-dependent Controller 5/6 and Agent journal 12/13 distinguish incompatible retained native records, including restored-writer handover. Use compatible readers for retained advanced state. Native v0.7.2 loopback qualification covers all seven transports, multiple mappings and bidirectional TCP/UDP payload where supported; it does not prove installed cross-host operation. Native diagnostics and storage are described below. Separate installed A/B direct and composed IPv4 evidence covers all seven transports; complete operator forms, additional applicable compositions and independent-host/field acceptance remain separate obligations.
+
+#### Automatic material for reviewed pair creation
+
+Leave both Backhaul or FRP token references empty to select one new shared
+token for the reviewed pair. The Controller preview is read-only; confirmed
+stage admission generates and retains the selected token once. Backhaul WSS
+and WSSMUX servers with both TLS references empty select a self-signed
+certificate/key for the chosen dial host (365-day default). This does not
+change native client verification or establish public trust. An FRP
+registration listener with an empty credential reference selects generated
+registration material. FRP TLS otherwise keeps native defaults or the
+explicitly selected references. Existing named references are preserved;
+when only one token reference is supplied, the other selects that existing
+reference and it must be available to its native role.
+
+The existing Controller PostgreSQL store retains generated sources;
+authenticated job dispatch delivers only the exact selected material to the
+authorized Agent, which publishes it in the configured native credential
+directory without replacing a different existing source. Ordinary plan,
+job and receipt documents carry references, not credential bytes. Full and
+compact Controller backups include the retained sources. Exact replay and
+remaining-stage correction reuse retained generated material; removing one
+instance does not retire shared sources or another instance's snapshot.
+Retained material is not automatically rotated or garbage-collected with
+instance removal. Use existing explicit native configuration and certificate
+lifecycle operations for changes. A missing retained source needs recovery,
+not silent generation of a different credential.
+
+Automatic pair material uses command v12 and negotiated
+`creation_material_v1`; compatible readers are needed for retained
+Controller schemas 21/22 and Agent journals 26/27. Existing named local
+references and ordinary jobs do not require new engine versions. An
+incompatible Agent cannot receive the generated material job.
 
 #### Shared local certificate material
 

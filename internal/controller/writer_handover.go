@@ -81,6 +81,7 @@ func (s *Store) AdmitWriterHandover(ctx context.Context, h recovery.WriterHandov
 	// the source Controller snapshot. Activate the compatible marker in
 	// the same transaction as history/authority import, before eligibility.
 	// A failed admission rolls back the marker and history together.
+	materialHistory := journalVersion >= recovery.AgentJournalCreationMaterialBound
 	cleanupHistory := journalVersion >= recovery.AgentJournalCreationCleanupBound
 	stlQuickPairingHistory := journalVersion >= recovery.AgentJournalSTLQuickPairingBound
 	stlProtectedHistory := journalVersion >= recovery.AgentJournalSTLProtectedBound
@@ -89,7 +90,11 @@ func (s *Store) AdmitWriterHandover(ctx context.Context, h recovery.WriterHandov
 	certificateHistory := journalVersion >= recovery.AgentJournalCertificateApplicationBound
 	nativeBackhaulHistory := journalVersion >= recovery.AgentJournalNativeBackhaulBound
 	lifecycleHistory := journalVersion >= recovery.AgentJournalInstanceLifecycleBound
-	if cleanupHistory {
+	if materialHistory {
+		if err := s.requireCreationMaterialSchema(ctx, tx); err != nil {
+			return out, err
+		}
+	} else if cleanupHistory {
 		if err := s.requireCreationCleanupSchema(ctx, tx); err != nil {
 			return out, err
 		}
@@ -234,6 +239,9 @@ func (s *Store) AdmitWriterHandover(ctx context.Context, h recovery.WriterHandov
 	}
 	if stlProtectedHistory {
 		s.stlProtectedSchema.Store(true)
+	}
+	if materialHistory {
+		s.creationMaterialSchema.Store(true)
 	}
 	if cleanupHistory {
 		s.creationCleanupSchema.Store(true)

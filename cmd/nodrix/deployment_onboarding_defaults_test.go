@@ -127,7 +127,7 @@ func qualifyControllerOnboardingDefaults(t *testing.T, binary string, id artifac
 			if err = decodeConfig(bytes.NewReader(resolved.Template), &template); err != nil {
 				t.Fatal(err)
 			}
-			if template.ControllerURL != p.ControllerURL || template.Epoch != runtime.config.Epoch || template.Journal != "/var/lib/nodrix-agent/journal.db" || template.Socket != "/run/nodrix-agent/api.sock" || template.JoinFile != "" || template.TLS.Key != "" || template.TLS.Cert != "" {
+			if template.ControllerURL != p.ControllerURL || template.Epoch != runtime.config.Epoch || template.Journal != "/var/lib/nodrix-agent/journal.db" || template.Socket != "/run/nodrix-agent/api.sock" || template.JoinFile != "" || template.TLS.Key != "" || template.TLS.Cert != "" || !template.ManagedEngineProvisioning || template.Certificates != "/var/lib/nodrix-agent/certificates" {
 				t.Fatal("wrong default Agent template")
 			}
 			for _, line := range []string{"User=root\n", "Group=0\n", "StateDirectory=nodrix-agent\n", " -config " + native.DefaultAgentIdentityDirectory + "/agent.json\n"} {
@@ -151,8 +151,38 @@ func qualifyControllerOnboardingDefaults(t *testing.T, binary string, id artifac
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err = newSSHOnboarding(ctx, saved); err != nil {
-				t.Fatal("generated profile did not yield usable native selection", err)
+			ordinary, err := newSSHOnboarding(ctx, saved)
+			if err != nil || !ordinary.install.Activation.EnableOnBoot {
+				t.Fatal("generated ordinary profile did not bind boot enablement", err)
+			}
+			// A custom unit without an explicit policy must retain its existing
+			// lifecycle. An explicit false also works with the shipped unit.
+			for _, mode := range []string{"custom-omitted", "explicit-false"} {
+				q := resolved
+				if mode == "custom-omitted" {
+					q.Unit = append(bytes.Clone(q.Unit), []byte("\n# custom unit\n")...)
+				} else {
+					off := false
+					q.Profile.EnableOnBoot = &off
+				}
+				input := in
+				input.Operation = mode
+				selection, sources, done, e := compileOnboardingProfile(ctx, q, input, filepath.Join(f.dir, mode))
+				if e != nil {
+					t.Fatal(e)
+				}
+				defer done()
+				if e = publishOnboardingSelection(ctx, got.Catalog, mode, selection, sources, io.Discard); e != nil {
+					t.Fatal(e)
+				}
+				saved, _, e := loadOnboardingSelection(got.Catalog, mode)
+				if e != nil {
+					t.Fatal(e)
+				}
+				custom, e := newSSHOnboarding(ctx, saved)
+				if e != nil || custom.install.Activation.EnableOnBoot {
+					t.Fatal("custom lifecycle changed", mode, e)
+				}
 			}
 			// Preserve already created catalog entries on exact rerun;
 			// conflicting selection never replaces the retained profile.

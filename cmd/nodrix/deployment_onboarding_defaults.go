@@ -145,6 +145,13 @@ func prepareControllerOnboarding(ctx context.Context, p localControllerOnboardin
 	}
 	put := func(key string, value any) { fields[key], _ = json.Marshal(value) }
 	defaults := map[string]any{"socket": "/run/nodrix-agent/api.sock", "journal": "/var/lib/nodrix-agent/journal.db", "request_bytes": cfg.RequestBytes, "request_timeout": time.Duration(cfg.RequestTimeout).String(), "effect_timeout": "60s", "poll_interval": "2s", "parallelism": 1}
+	if p.AgentTemplate == "" {
+		defaults["managed_engine_provisioning"] = true
+		// The existing engine-independent certificate generation store
+		// is available to ordinary fresh Agents without changing the
+		// behavior of explicitly supplied local profiles.
+		defaults["certificates"] = "/var/lib/nodrix-agent/certificates"
+	}
 	for key, value := range defaults {
 		if _, ok := fields[key]; !ok {
 			put(key, value)

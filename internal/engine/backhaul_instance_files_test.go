@@ -128,3 +128,19 @@ func TestBackhaulTLSMaterialSnapshotLifecycle(t *testing.T) {
 		})
 	}
 }
+
+// Missing material is a definitive failure before native publication;
+// it must not force uncertain-effect reconciliation of a nonexistent instance.
+func TestBackhaulMissingMaterialIsNoEffect(t *testing.T) {
+	root := t.TempDir()
+	v := backhaulRuntimeSpec()
+	b := Backhaul{Credentials: filepath.Join(root, "absent-credentials"), Digest: protocol.Digest([]byte("test"))}
+	dir := filepath.Join(root, "instance")
+	err := b.publish(v, dir)
+	if !IsNoEffect(err) {
+		t.Fatal("missing material not classified as no effect", err)
+	}
+	if _, err = os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("instance unexpectedly published", err)
+	}
+}

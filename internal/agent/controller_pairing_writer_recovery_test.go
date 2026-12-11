@@ -141,7 +141,7 @@ func TestNativePairingWriterRecovery(t *testing.T) {
 		key, err := n.j.handoffKey(ctx)
 		must(err)
 		cursor := ""
-		must(n.sync.syncHandoff(ctx, 0, &cursor, key))
+		must(n.sync.syncHandoff(ctx, n.sync.handoffOpportunity(), &cursor, key))
 	}
 	allow := func(context.Context, controller.CreationPlannedStage) error { return nil }
 	deny := func(context.Context, controller.CreationPlannedStage) error { return controller.ErrDenied }

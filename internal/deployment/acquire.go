@@ -11,6 +11,7 @@ import (
 
 	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/privatefs"
 )
 
 // ReleaseExecutable binds the selected exact artifact to the caller's
@@ -79,6 +80,27 @@ func (s VersionStore) InstallRelease(ctx context.Context, release ReleaseExecuta
 		return acquireSelectedMember(ctx, stage, member, sources, client, &out.Attempts)
 	})
 	return out, err
+}
+
+// StageReleaseInput acquires an exact selected release asset as private
+// non-executable input to an existing native installer. It neither installs
+// a version nor selects an active executable. The native consumer owns its
+// additional format, compatibility and ownership checks.
+func StageReleaseInput(ctx context.Context, directory, name string, release ReleaseExecutable, sources []ArtifactSource, client *http.Client) (out Staged, attempts []AcquisitionAttempt, err error) {
+	selection := Selection{Component: release.Component, Version: release.Version, Members: []Member{{Name: name, Identity: release.Identity}}}
+	if err = selection.validate(); err != nil || release.OS == "" || release.Arch == "" || !validVersion(release.Identity) || !filepath.IsAbs(directory) || filepath.Clean(directory) != directory || directory == "/" {
+		return out, nil, diagnostic.Known("deployment.release_input", "validation", errors.New("select an exact release asset and new absolute private destination"))
+	}
+	if err = TrustedInstallDirectory(filepath.Dir(directory)); err != nil {
+		return out, nil, err
+	}
+	published, err := privatefs.Publish(ctx, directory, "deployment.release_input", ".nodrix-release-input-", func(root *os.Root, _ string) error {
+		return acquireSelectedMember(ctx, root, selection.Members[0], sources, client, &attempts)
+	})
+	if published {
+		out = Staged{Selection: selection, Directory: directory, Published: true, Durable: err == nil}
+	}
+	return out, attempts, err
 }
 
 // Share source fallback, exact byte verification, and failure diagnostics

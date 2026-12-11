@@ -98,7 +98,7 @@ var panelConnectionMessages = map[string][2]string{
 	"control_port":                      {"Control port", "پورت کنترل"},
 	"credential_a":                      {"Credential reference on A", "مرجع Credential در A"},
 	"credential_b":                      {"Credential reference on B", "مرجع Credential در B"},
-	"connection_endpoint_help":          {"Select the control endpoint and existing credential references. When a new link is selected, its server address is derived automatically. Bind and dial can be overridden independently.", "نقطهٔ کنترل و مراجع Credential موجود را انتخاب کنید. در لینک جدید، آدرس سمت Server خودکار تعیین می‌شود. Bind و Dial مستقلاً قابل تغییرند."},
+	"connection_endpoint_help":          {"Select the control endpoint. Leave both credential references empty to generate a shared token. Existing references remain selectable. When a new link is selected, its server address is derived automatically. Bind and dial can be overridden independently.", "نقطهٔ کنترل را انتخاب کنید. برای تولید Token مشترک هر دو مرجع Credential را خالی بگذارید؛ مراجع موجود همچنان قابل انتخاب هستند. در لینک جدید، آدرس سمت Server خودکار تعیین می‌شود. Bind و Dial مستقلاً قابل تغییرند."},
 	"control_bind":                      {"Control bind override", "تغییر Control bind"},
 	"control_dial":                      {"Control dial override", "تغییر Control dial"},
 	"transfer_id":                       {"Transfer instance ID (optional)", "شناسه نمونه انتقال (اختیاری)"},

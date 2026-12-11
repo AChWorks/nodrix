@@ -44,7 +44,11 @@ type Journal struct {
 	lock             *os.File
 	node, epoch      string
 	writerGeneration string
-	adapters         engine.Registry
+	adapters         atomic.Pointer[engine.Registry]
+	provisionMu      sync.Mutex
+	provisionEngine  EngineProvisioner
+	handoffPreview   HandoffPreviewer
+	preparedModes    sync.Map
 	locksMu          sync.Mutex
 	locks            map[string]*held
 	counterSeries    sync.Map // sampled managed STL resource -> *linkCounterLineage
@@ -74,7 +78,8 @@ func Open(ctx context.Context, path, node, epoch string, adapters engine.Registr
 	if e != nil {
 		return nil, e
 	}
-	j := &Journal{path: path, db: db, lock: lock, node: node, epoch: epoch, adapters: adapters, locks: map[string]*held{}}
+	j := &Journal{path: path, db: db, lock: lock, node: node, epoch: epoch, locks: map[string]*held{}}
+	j.publishAdapters(adapters)
 	if e = j.init(ctx); e != nil {
 		j.Close()
 		return nil, e
@@ -415,7 +420,11 @@ func insertOperation(ctx context.Context, tx *sql.Tx, c protocol.Command, source
 	if e != nil {
 		return e
 	}
-	if c.Version == protocol.CommandCreationCleanupVersion {
+	if c.Version == protocol.CommandCreationMaterialVersion {
+		if e = requireCreationMaterialJournal(ctx, tx); e != nil {
+			return e
+		}
+	} else if c.Version == protocol.CommandCreationCleanupVersion {
 		if e = requireCreationCleanupJournal(ctx, tx); e != nil {
 			return e
 		}
@@ -512,6 +521,10 @@ func (j *Journal) Execute(ctx context.Context, c protocol.Command, source string
 // repair the exact verified managed network specification at its current
 // fence without taking over central authority. No API caller can set it.
 func (j *Journal) execute(ctx context.Context, c protocol.Command, source string, authorize func(protocol.Command) error, bootRestore, cancelRoute, creationProof, continuityProof bool) (protocol.Receipt, error) {
+	return j.executeWithPreparation(ctx, c, source, authorize, bootRestore, cancelRoute, creationProof, continuityProof, prepareInline)
+}
+
+func (j *Journal) executeWithPreparation(ctx context.Context, c protocol.Command, source string, authorize func(protocol.Command) error, bootRestore, cancelRoute, creationProof, continuityProof bool, preparation preparationMode, delivery ...protocol.MaterialBundle) (protocol.Receipt, error) {
 	var empty protocol.Receipt
 	if c.Node != j.node || c.Epoch != j.epoch || c.Validate() != nil || (source != "local" && source != "remote") {
 		return empty, errors.New("invalid or foreign command envelope")
@@ -526,6 +539,10 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	if c.IsPathWorkload() {
 		return empty, errors.New("coordinated workload requires authenticated run dispatch")
 	}
+	reuseProvider := c.Action == "adopt" && c.Resource.Engine == "stl"
+	if preparation == prepareOnly && (source != "remote" || (c.Action != "ensure" && !reuseProvider) || bootRestore || cancelRoute) {
+		return empty, errors.New("provider preparation requires an admitted remote ensure or explicit STL adoption")
+	}
 	if c.Action == "measure" && !bootRestore {
 		return j.executeMeasurement(ctx, c, source, authorize, false)
 	}
@@ -534,7 +551,6 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	}
 	unlock := j.lockCommand(c)
 	defer unlock()
-	a, adapterErr := j.adapterFor(ctx, c.Resource)
 	if authorize != nil {
 		if e := authorize(c); e != nil {
 			return empty, e
@@ -558,8 +574,11 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 			return empty, errors.New("operation ID reused with different fingerprint or authority")
 		}
 		if len(old) == 0 {
-			if c.QuickPairing != nil && c.Action == "ensure" && source == "remote" && adapterErr == nil {
-				return j.resumePendingQuickPairing(ctx, tx, c, source, a)
+			if preparation != prepareOnly && c.QuickPairing != nil && c.Action == "ensure" && source == "remote" {
+				a, err := j.adapterForSelection(ctx, tx, c.Resource)
+				if err == nil {
+					return j.resumePendingQuickPairing(ctx, tx, c, source, a)
+				}
 			}
 			return empty, errors.New("operation pending; explicit reconcile required")
 		}
@@ -588,9 +607,6 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	if c.Fence != s.Fence {
 		return reject("stale resource fence")
 	}
-	if adapterErr != nil && c.Resource.Engine != "probe" {
-		return reject(adapterErr.Error())
-	}
 	if source == "remote" && (c.Action == "takeover" || c.Action == "release" || (s.Local && !c.ReadOnlyOperation())) {
 		return reject("resource under local authority or local-only operation")
 	}
@@ -604,6 +620,70 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		}
 	} else if source == "local" && !s.Local && c.Action != "takeover" && !c.ReadOnlyOperation() && c.Action != "reconcile" {
 		return reject("explicit local takeover required before mutation")
+	}
+	// The selected provider may be missing on a freshly enrolled node.
+	// Provision only for a new authorized creation, or bind an existing
+	// STL provider for explicit adoption without preparing its host.
+	// Never do either on inspection, stale/replayed commands, removal
+	// or reconciliation.
+	// No SQL transaction is held across native prerequisite work.
+	req := requirementFor(c.Resource)
+	req.ReuseOnly = reuseProvider
+	if !bootRestore && !s.Managed && !s.Pending.Valid && s.Lifecycle != protocol.InstanceStopped && s.Lifecycle != protocol.InstanceDetached && (c.Action == "ensure" || reuseProvider) && j.needsEnginePreparation(req) {
+		if reason, err := checkAddressDependencies(ctx, tx, c); err != nil {
+			return empty, err
+		} else if reason != "" {
+			return reject(reason)
+		}
+		if preparation == prepareDeferred {
+			// The ordinary poll must not wait on acquisition. The exact
+			// same command is readmitted by the separate preparation worker.
+			return empty, errEnginePreparationDeferred
+		}
+		if e = tx.Commit(); e != nil {
+			return empty, e
+		}
+		provisionErr := j.ensureEngine(ctx, req)
+		// Cancellation does not prove a failed native package transaction.
+		// Keep the dispatched job eligible for exact readmission. The
+		// provider's durable local selections and native ownership govern
+		// reuse; no managed resource effect has been attempted here.
+		if preparation == prepareOnly && ctx.Err() != nil {
+			return empty, ctx.Err()
+		}
+		tx, e = j.db.BeginTx(ctx, nil)
+		if e != nil {
+			return empty, e
+		}
+		defer tx.Rollback()
+		s, e = readState(ctx, tx, c.Resource.Key())
+		if e != nil {
+			return empty, e
+		}
+		if c.Fence != s.Fence || s.Managed || s.Pending.Valid || (source == "remote" && s.Local) {
+			return reject("resource authority or ownership changed during provider preparation")
+		}
+		if authorize != nil && authorize(c) != nil {
+			return reject("local grant no longer permits operation")
+		}
+		if provisionErr != nil {
+			return reject("selected engine preparation failed: " + provisionErr.Error())
+		}
+	}
+	if preparation == prepareOnly {
+		// No claims, pending native effect, success receipt or tunnel
+		// mutation are published by preparation. The next authenticated
+		// dispatch owns ordinary effect admission and its own deadline.
+		return empty, tx.Commit()
+	}
+	// Resolve the effective adapter only after the readiness decision.
+	// An independent preparation may publish a complete registry during
+	// admission, including a missing role of an already configured FRP
+	// adapter. Never carry the earlier partial adapter into native IO.
+	// Read any retained instance selection through the admitted transaction.
+	a, adapterErr := j.adapterForSelection(ctx, tx, c.Resource)
+	if adapterErr != nil && c.Resource.Engine != "probe" {
+		return reject(adapterErr.Error())
 	}
 	if c.QuickPairing != nil && c.Action == "ensure" {
 		return j.executeQuickPairing(ctx, tx, c, source, s, a, authorize)
@@ -861,6 +941,17 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		// Exact already-owned state needs no second external effect. This
 		// also prevents a route add from being interpreted as an adoption.
 		if !o.Present || !o.Exact {
+			if c.CreationMaterial != nil {
+				provider, ok := a.(engine.NativeMaterialProvisioner)
+				if !ok || len(delivery) != 1 {
+					e = engine.NoEffect(errors.New("generated native material delivery or provider unavailable"))
+					break
+				}
+				if err := provider.ProvisionCreationMaterial(c, delivery[0]); err != nil {
+					e = engine.NoEffect(err)
+					break
+				}
+			}
 			if provider, ok := a.(engine.FreshCreationAdapter); ok && creationProof && c.Resource.EligibleForCreationCleanup() && source == "remote" && !s.Managed && o.Exact && !o.Present {
 				fresh, e = provider.EnsureCreated(ctx, c.Resource)
 			} else {
@@ -1234,7 +1325,7 @@ func (j *Journal) Status(ctx context.Context, key string) (map[string]any, error
 				out["lifecycle_revision"] = revision
 			}
 		}
-		if a, err := j.adapters.For(spec); err == nil {
+		if a, err := j.adapterRegistry().For(spec); err == nil {
 			if native, ok := a.(engine.NativeVersionAdapter); ok && (s.Managed || s.Lifecycle == protocol.InstanceDetached) {
 				if err := j.nativeSelectionStatus(ctx, tx, s, spec, native, out); err != nil {
 					return nil, err

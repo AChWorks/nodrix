@@ -11,7 +11,6 @@ import (
 
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/protocol"
-	"github.com/jackc/pgx/v5"
 )
 
 func plainFixtureResource() protocol.Resource {
@@ -24,6 +23,7 @@ func plainFixtureResource() protocol.Resource {
 
 func testSTLPlainNegotiation(t *testing.T, ctx context.Context, s *controller.Store, n *fixtureNode) {
 	t.Helper()
+	schemaBefore := fixtureControllerSchema(t, ctx)
 	a := &fakeEngine{state: map[string]bool{}}
 	n.registry["stl"] = a
 	n.reopen(t, ctx)
@@ -75,15 +75,7 @@ func testSTLPlainNegotiation(t *testing.T, ctx context.Context, s *controller.St
 			t.Fatal("deferred operation altered", j, e)
 		}
 	}
-	conn, err := pgx.Connect(ctx, os.Getenv("NODRIX_TEST_PG_DSN"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close(ctx)
-	var version int
-	if err = conn.QueryRow(ctx, "SELECT schema_version FROM controller_identity WHERE singleton").Scan(&version); err != nil || version != 9 {
-		t.Fatal("plain controller schema", version, err)
-	}
+	assertFixtureControllerSchema(t, ctx, schemaBefore, 9)
 	reopened, err := controller.Open(ctx, os.Getenv("NODRIX_TEST_PG_DSN"), "epoch-a")
 	if err != nil {
 		t.Fatal(err)

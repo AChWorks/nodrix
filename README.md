@@ -73,13 +73,13 @@ Once signed in, explore the node inventory, connection views, settings and monit
 
 ### 4. Add a test node
 
-The Controller manages enrolled Agents. In this Preview, Agent installation requires an already prepared local configuration. Follow the [node onboarding guide](docs/OPERATIONS.md#controller-panel-add-node), [manual enrollment guide](docs/OPERATIONS.md#manual-enrollment-of-a-new-or-existing-local-only-agent) and [Agent installation guide](docs/OPERATIONS.md#local-agent-host-installation) for the documented paths.
+The Controller manages enrolled Agents. The earlier published Preview requires an already prepared local Agent configuration. The R1 development candidate adds Install with command and Manual / Offline enrollment through the same native installation workflow; use its matching verified release bundle when available. Follow the [node onboarding guide](docs/OPERATIONS.md#controller-panel-add-node), [manual enrollment guide](docs/OPERATIONS.md#manual-enrollment-of-a-new-or-existing-local-only-agent) and [Agent installation guide](docs/OPERATIONS.md#local-agent-host-installation) for the documented paths.
 
 The Agent launcher is a local installation tool, not an automatic enrollment tool. Native engine executables are not included in the release bundle.
 
 ## Preview limitations
 
-The current Preview does not yet provide a fully automatic short install-and-join flow for Agents, all planned Add node entry paths, or ordinary automatic fresh-node engine acquisition and activation. Full enrolled-node, connection, lifecycle and operator acceptance remains in progress. Additional planned engines and DNS/CDN functionality are not part of the initial Preview claim.
+The published Preview does not include the newer R1 development onboarding flows or ordinary automatic fresh-node engine acquisition and activation. R1 development and its field acceptance remain separate from Preview publication. Full enrolled-node, connection, lifecycle and operator acceptance remains in progress. Additional planned engines and DNS/CDN functionality are not part of the initial Preview claim.
 
 Check the [release notes](https://github.com/AChWorks/nodrix/releases) for the selected version and [R1 acceptance](https://github.com/AChWorks/nodrix/issues/69) for verified outcomes and remaining work. A successful local installation is not proof of managed-node connectivity or application traffic.
 

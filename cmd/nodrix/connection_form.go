@@ -137,10 +137,10 @@ func connectionFormDraft(v url.Values) (controller.PairCreationDraft, error) {
 		return d, connectionFormError("Select an implemented transfer configuration.")
 	}
 	for _, ep := range []controller.PairEndpoint{{Node: serverNode, Resource: server}, {Node: clientNode, Resource: client}} {
-		if err := ep.Resource.Validate(); err != nil {
-			return d, connectionFormError(err.Error())
-		}
 		d.Transfer = append(d.Transfer, ep)
+	}
+	if err := d.Validate(); err != nil {
+		return d, connectionFormError(err.Error())
 	}
 	return d, nil
 }

@@ -11,11 +11,11 @@ import (
 
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/protocol"
-	"github.com/jackc/pgx/v5"
 )
 
 func testCertificateApplicationMTLS(t *testing.T, ctx context.Context, s *controller.Store, n *fixtureNode) {
 	t.Helper()
+	schemaBefore := fixtureControllerSchema(t, ctx)
 	a := certificateFixture{newMigrationFixture(t.TempDir())}
 	n.registry["backhaul"] = a
 	n.reopen(t, ctx)
@@ -88,7 +88,7 @@ func testCertificateApplicationMTLS(t *testing.T, ctx context.Context, s *contro
 	successor := enqueue(cmd("cert-successor-old", "inspect", v, 0))
 	sibling := enqueue(n.command("cert-independent", "ensure", 0))
 	features := slices.DeleteFunc(protocol.ResourceFeatures(), func(f string) bool { return f == protocol.ResourceFeatureCertificateApplication })
-	report := protocol.PollRequest{Version: protocol.Version, Node: n.id, Epoch: n.j.epoch, WriterGeneration: n.j.writerGeneration, ConfiguredAdapters: n.j.adapters.Configured(), ResourceFeatures: features, TypedRouteAttachment: true}
+	report := protocol.PollRequest{Version: protocol.Version, Node: n.id, Epoch: n.j.epoch, WriterGeneration: n.j.writerGeneration, ConfiguredAdapters: n.j.adapterRegistry().Configured(), ResourceFeatures: features, TypedRouteAttachment: true}
 	var poll protocol.PollResult
 	if e := n.sync.request(ctx, "POST", "/v1/poll", report, &poll); e != nil {
 		t.Fatal(e)
@@ -171,15 +171,7 @@ func testCertificateApplicationMTLS(t *testing.T, ctx context.Context, s *contro
 		t.Fatal(e)
 	}
 	checkDesired(fourth, protocol.InstanceActive)
-	conn, e := pgx.Connect(ctx, os.Getenv("NODRIX_TEST_PG_DSN"))
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer conn.Close(ctx)
-	var version int
-	if e = conn.QueryRow(ctx, "SELECT schema_version FROM controller_identity WHERE singleton").Scan(&version); e != nil || version != 7 {
-		t.Fatal("certificate controller schema", version, e)
-	}
+	assertFixtureControllerSchema(t, ctx, schemaBefore, 7)
 	// Independently reopen the actual database and project the same
 	// verified receipt, source history and selected target.
 	reopened, e := controller.Open(ctx, os.Getenv("NODRIX_TEST_PG_DSN"), n.j.epoch)

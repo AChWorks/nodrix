@@ -33,8 +33,30 @@ type handoffProvider interface {
 }
 
 func (j *Journal) handoffProvider() handoffProvider {
-	a, _ := j.adapters["stl"].(handoffProvider)
+	a, _ := j.adapterRegistry()["stl"].(handoffProvider)
 	return a
+}
+
+// HandoffPreviewer is a local read-only validation hook. It is deliberately
+// separate from EngineProvisioner: delivery is not native effect authority.
+type HandoffPreviewer func(context.Context, string, string, []byte) error
+
+func (j *Journal) ConfigureHandoffPreview(p HandoffPreviewer) {
+	j.handoffPreview = p
+}
+
+func (j *Journal) supportsHandoffDelivery() bool {
+	return j.handoffProvider() != nil || j.handoffPreview != nil
+}
+
+func (j *Journal) validateReceivedHandoff(ctx context.Context, mode, id string, data []byte) error {
+	if p := j.handoffProvider(); p != nil {
+		return p.ValidateProtectedHandoff(ctx, mode, id, data)
+	}
+	if j.handoffPreview != nil {
+		return j.handoffPreview(ctx, mode, id, data)
+	}
+	return errors.New("native protected preview provider unavailable")
 }
 
 type HandoffSourceSelection struct {
@@ -353,7 +375,7 @@ func (j *Journal) stageHandoffSource(ctx context.Context, record localHandoffSou
 	}
 	defer clear(data)
 	if result != nil {
-		a, ok := j.adapters["stl"].(quickPairingAdapter)
+		a, ok := j.adapterRegistry()["stl"].(quickPairingAdapter)
 		if !ok || pair == nil {
 			return LocalHandoffStatus{}, errors.New("native pairing result verifier unavailable")
 		}
@@ -504,11 +526,7 @@ func (j *Journal) openHandoff(ctx context.Context, t protocol.HandoffTask, key *
 		return receipt, errors.New("sealed handoff authentication failed")
 	}
 	defer clear(data)
-	p := j.handoffProvider()
-	if p == nil {
-		return receipt, errors.New("native protected preview provider unavailable")
-	}
-	if err = p.ValidateProtectedHandoff(ctx, t.Intent.Mode, t.Intent.LinkID, data); err != nil {
+	if err = j.validateReceivedHandoff(ctx, t.Intent.Mode, t.Intent.LinkID, data); err != nil {
 		return receipt, err
 	}
 	record := localHandoffReceipt{Receipt: receipt, Digest: protocol.Digest(data)}
@@ -641,10 +659,19 @@ func (j *Journal) registerHandoffLocal(m *http.ServeMux, policy Policy, timeout 
 
 // The authenticated management cycle offers a route to the same optional
 // worker. File IO and HPKE never delay ordinary job/receipt admission.
-func (s *Syncer) syncHandoff(ctx context.Context, route int, after *string, key *ecdh.PrivateKey) error {
+type handoffOpportunity struct {
+	route          int
+	writerRecovery bool
+}
+
+func (s *Syncer) handoffOpportunity() handoffOpportunity {
+	return handoffOpportunity{route: int(s.activeRoute.Load()), writerRecovery: slices.Contains(s.peerResourceFeatures, protocol.ResourceFeatureSTLPairingWriterRecovery)}
+}
+
+func (s *Syncer) syncHandoff(ctx context.Context, ticket handoffOpportunity, after *string, key *ecdh.PrivateKey) error {
 	var err error
-	p := protocol.HandoffPoll{Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch, WriterGeneration: s.j.writerGeneration, PublicKey: key.PublicKey().Bytes(), After: *after, WriterRecovery: slices.Contains(s.peerResourceFeatures, protocol.ResourceFeatureSTLPairingWriterRecovery)}
-	client := s.managementClientAt(route)
+	p := protocol.HandoffPoll{Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch, WriterGeneration: s.j.writerGeneration, PublicKey: key.PublicKey().Bytes(), After: *after, WriterRecovery: ticket.writerRecovery}
+	client := s.managementClientAt(ticket.route)
 	var out protocol.HandoffPollResult
 	if err = s.requestVia(ctx, client, "POST", "/v1/protected-handoffs/poll", p, &out, nil); err != nil {
 		return err
@@ -678,6 +705,13 @@ func (s *Syncer) syncHandoff(ctx context.Context, route int, after *string, key 
 		return s.requestVia(ctx, client, "POST", "/v1/protected-handoffs/publish", e, nil, nil)
 	case t.Intent.Recipient == s.j.node && t.Envelope != nil:
 		op, cancel := context.WithTimeout(ctx, s.c.EffectTimeout)
+		if s.j.handoffProvider() == nil && s.j.handoffPreview != nil {
+			// A locally selected verified parser may have to be acquired.
+			// This independent read-only worker must not inherit the
+			// native resource effect deadline or block management.
+			cancel()
+			op, cancel = context.WithCancel(ctx)
+		}
 		r, err := s.j.openHandoff(op, t, key)
 		cancel()
 		if err != nil {
@@ -698,7 +732,7 @@ func (s *Syncer) runHandoffs(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case route := <-s.handoffReady:
+		case ticket := <-s.handoffReady:
 			var err error
 			if recipientKey == nil {
 				recipientKey, err = s.j.handoffKey(ctx)
@@ -707,7 +741,7 @@ func (s *Syncer) runHandoffs(ctx context.Context) {
 				}
 			}
 			if err == nil {
-				err = s.syncHandoff(ctx, route, &after, recipientKey)
+				err = s.syncHandoff(ctx, ticket, &after, recipientKey)
 			}
 			if err == nil {
 				lastFailure = ""

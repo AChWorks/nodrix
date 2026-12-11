@@ -34,6 +34,11 @@ CREATE TABLE IF NOT EXISTS jobs (
  receipt jsonb, created_at timestamptz NOT NULL DEFAULT now(),
  finished_at timestamptz
 );
+-- Generated native sources are private Controller runtime data. Public
+-- operations retain only the selected reference, never these bytes.
+CREATE TABLE IF NOT EXISTS creation_materials (
+ reference text PRIMARY KEY, material bytea NOT NULL
+);
 -- Cancellation is intent, not proof of a canceled native measurement.
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS cancel_requested boolean NOT NULL DEFAULT false;
 -- Recovery policy provenance is retained on the first immutable route-plan

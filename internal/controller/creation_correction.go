@@ -193,6 +193,9 @@ func compileCreationCorrection(v CreationPlanView, d CreationCorrectionDraft) (C
 					return out, correctionSelectionError()
 				}
 				c.Resource = *change.Resource
+				if c.CreationMaterial != nil {
+					c.CreationMaterial = c.CreationMaterial.RetainSelected(c.Resource, c.Node)
+				}
 			}
 			// A new identity is required for a terminal rejected operation
 			// and for explicitly changed future intent. Never reuse a

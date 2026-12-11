@@ -14,7 +14,7 @@ usage() {
         'The installer must itself be obtained and verified from an accepted release.' \
         'Pass -- -help for the native setup options. Normal setup requires a local administrator.'
     if [ "$role" = agent ]; then
-        printf '%s\n' 'Requires an already prepared Agent configuration; does not enroll a node.'
+        printf '%s\n' 'Use -join INVITATION for Install & Join, -prepare-profile /absolute/profile.json or -finish-profile /absolute/response.json for offline onboarding, or -config for an existing prepared Agent.'
     fi
 }
 fail() {

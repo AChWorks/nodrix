@@ -248,7 +248,7 @@ func TestRestoredManagementCapture(t *testing.T) {
 	}
 	poll := func() {
 		t.Helper()
-		if _, err := s.Poll(ctx, "node-a", protocol.PollRequest{Version: protocol.Version, Node: "node-a", Epoch: "epoch-a", ConfiguredAdapters: j.adapters.Configured(), ResourceFeatures: protocol.ResourceFeatures()}); err != nil {
+		if _, err := s.Poll(ctx, "node-a", protocol.PollRequest{Version: protocol.Version, Node: "node-a", Epoch: "epoch-a", ConfiguredAdapters: j.adapterRegistry().Configured(), ResourceFeatures: protocol.ResourceFeatures()}); err != nil {
 			t.Fatal(err)
 		}
 	}

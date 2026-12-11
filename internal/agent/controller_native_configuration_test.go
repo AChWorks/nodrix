@@ -78,7 +78,7 @@ func testNativeConfigurationMTLS(t *testing.T, ctx context.Context, s *controlle
 	}
 	sibling := enqueue(n.command("cfg-sibling", "ensure", 0))
 	features := slices.DeleteFunc(protocol.ResourceFeatures(), func(f string) bool { return f == protocol.ResourceFeatureNativeConfiguration })
-	report := protocol.PollRequest{Version: protocol.Version, Node: n.id, Epoch: n.j.epoch, WriterGeneration: n.j.writerGeneration, ConfiguredAdapters: n.j.adapters.Configured(), ResourceFeatures: features, TypedRouteAttachment: true}
+	report := protocol.PollRequest{Version: protocol.Version, Node: n.id, Epoch: n.j.epoch, WriterGeneration: n.j.writerGeneration, ConfiguredAdapters: n.j.adapterRegistry().Configured(), ResourceFeatures: features, TypedRouteAttachment: true}
 	var poll protocol.PollResult
 	if e = n.sync.request(ctx, "POST", "/v1/poll", report, &poll); e != nil {
 		t.Fatal(e)

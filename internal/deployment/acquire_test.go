@@ -223,3 +223,36 @@ func TestSourceFailureClassification(t *testing.T) {
 		}
 	}
 }
+
+func TestStageReleaseInputRetainsNonExecutableVerifiedBytes(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	data := []byte("selected private native installer input")
+	release := releaseFixture(data)
+	bad := filepath.Join(dir, "bad")
+	good := filepath.Join(dir, "good")
+	file(t, bad, []byte("incorrect"))
+	file(t, good, data)
+	dst := filepath.Join(dir, "input")
+	s, attempts, err := StageReleaseInput(ctx, dst, "asset.tar.gz", release, []ArtifactSource{{Kind: LocalSource, Locator: bad}, {Kind: LocalSource, Locator: good}}, nil)
+	if err != nil || !s.Durable || len(attempts) != 2 || s.Selection.Members[0].Executable {
+		t.Fatal(s, attempts, err)
+	}
+	if err = InspectStage(ctx, dst, s.Selection); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(filepath.Join(dst, "asset.tar.gz"))
+	if err != nil || st.Mode().Perm() != 0600 {
+		t.Fatal(st, err)
+	}
+	if _, _, err = StageReleaseInput(ctx, dst, "asset.tar.gz", release, []ArtifactSource{{Kind: LocalSource, Locator: good}}, nil); err == nil {
+		t.Fatal("existing asset replaced")
+	}
+	fail := filepath.Join(dir, "fail")
+	if _, _, err = StageReleaseInput(ctx, fail, "asset.tar.gz", release, []ArtifactSource{{Kind: LocalSource, Locator: bad}}, nil); err == nil {
+		t.Fatal("bad input accepted")
+	}
+	if _, err = os.Stat(fail); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("unverified stage published", err)
+	}
+}

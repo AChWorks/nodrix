@@ -285,6 +285,8 @@ func newPanel(ctx context.Context, c panelConfig, b *backupManager, target strin
 		p.secure = true
 	}
 	p.operationalRoutes()
+	p.mux.HandleFunc("GET /v1/node-enrollment/{id}", p.independentExchange)
+	p.mux.HandleFunc("POST /v1/node-enrollment/{id}", p.independentExchange)
 	p.humanRoutes()
 	p.mux.HandleFunc("POST /view-language", p.withOwner(p.viewLanguage))
 	p.mux.HandleFunc("GET /assets/Vazirmatn.woff2", p.asset("Vazirmatn.woff2", "font/woff2"))

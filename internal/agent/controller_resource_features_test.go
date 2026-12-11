@@ -16,7 +16,6 @@ import (
 	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
-	"github.com/jackc/pgx/v5"
 )
 
 func testGREFouNegotiation(t *testing.T, ctx context.Context, s *controller.Store, n *fixtureNode, serverCert tls.Certificate, caDER []byte) {
@@ -418,6 +417,7 @@ func testSTLWireGuardNegotiation(t *testing.T, ctx context.Context, s *controlle
 
 func testBackhaulTransportNegotiation(t *testing.T, ctx context.Context, s *controller.Store, n *fixtureNode) {
 	t.Helper()
+	schemaBefore := fixtureControllerSchema(t, ctx)
 	a := &backhaulAddressFixtureEngine{routeFixtureEngine{state: map[string]bool{}}}
 	n.registry["backhaul"] = a
 	n.reopen(t, ctx)
@@ -473,15 +473,7 @@ func testBackhaulTransportNegotiation(t *testing.T, ctx context.Context, s *cont
 		t.Fatal("reopen replayed or lost native intent", err, a.count)
 	}
 	dsn := os.Getenv("NODRIX_TEST_PG_DSN")
-	db, err := pgx.Connect(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close(ctx)
-	var version int
-	if err = db.QueryRow(ctx, "SELECT schema_version FROM public.controller_identity WHERE singleton").Scan(&version); err != nil || version != 5 {
-		t.Fatal("native Backhaul Controller schema", version, err)
-	}
+	assertFixtureControllerSchema(t, ctx, schemaBefore, 5)
 	reopened, err := controller.Open(ctx, dsn, "epoch-a")
 	if err != nil {
 		t.Fatal(err)
@@ -491,5 +483,5 @@ func testBackhaulTransportNegotiation(t *testing.T, ctx context.Context, s *cont
 	if err != nil || job.Command.Fingerprint() != first.Fingerprint() || job.Receipt == nil || !job.Receipt.Match(first) {
 		t.Fatal("Controller reopen changed native intent or receipt", job, err)
 	}
-	t.Log("BACKHAUL_TRANSPORT_NEGOTIATION_PASS native TCP v4, old Agent deferral, independent sibling, exact extended receipts, durable journal and Controller schema=5 reopen")
+	t.Log("BACKHAUL_TRANSPORT_NEGOTIATION_PASS native TCP v4, old Agent deferral, independent sibling, exact extended receipts, durable journal and monotonic Controller schema reopen")
 }

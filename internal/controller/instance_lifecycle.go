@@ -11,7 +11,7 @@ import (
 // only in the transaction that first retains a lifecycle command or
 // local evidence; a predecessor must not open and misproject its intent.
 func controllerSchemaBound(version int) bool {
-	return version == 2 || version == 4 || version == 6 || version == 8 || version == 10 || version == 12 || version == 14 || version == 16 || version == 18 || version == 20
+	return version == 2 || version == 4 || version == 6 || version == 8 || version == 10 || version == 12 || version == 14 || version == 16 || version == 18 || version == 20 || version == 22
 }
 func (s *Store) requireInstanceLifecycleSchema(ctx context.Context, tx pgx.Tx) error {
 	if s.instanceLifecycleSchema.Load() {
@@ -282,4 +282,33 @@ ALTER TABLE public.controller_identity ADD CONSTRAINT controller_identity_schema
 	}
 	_, err := tx.Exec(ctx, "UPDATE public.controller_identity SET schema_version=$1 WHERE singleton", target)
 	return diagnostic.Wrap("creation_cleanup.schema.activate", err)
+}
+
+func (s *Store) requireCreationMaterialSchema(ctx context.Context, tx pgx.Tx) error {
+	if s.creationMaterialSchema.Load() {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", schemaMigrationLock); err != nil {
+		return diagnostic.Wrap("creation_material.schema.lock", err)
+	}
+	var v int
+	if err := tx.QueryRow(ctx, "SELECT schema_version FROM public.controller_identity WHERE singleton FOR UPDATE").Scan(&v); err != nil {
+		return diagnostic.Wrap("creation_material.schema.read", err)
+	}
+	if !SupportsControllerSchema(v) {
+		return diagnostic.Known("creation_material.schema", "configuration", ErrConflict)
+	}
+	if v >= 21 {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `ALTER TABLE public.controller_identity DROP CONSTRAINT IF EXISTS controller_identity_schema_version_check;
+ALTER TABLE public.controller_identity ADD CONSTRAINT controller_identity_schema_version_check CHECK(schema_version BETWEEN 1 AND 22)`); err != nil {
+		return diagnostic.Wrap("creation_material.schema.constraint", err)
+	}
+	target := 21
+	if controllerSchemaBound(v) {
+		target = 22
+	}
+	_, err := tx.Exec(ctx, "UPDATE public.controller_identity SET schema_version=$1 WHERE singleton", target)
+	return diagnostic.Wrap("creation_material.schema.activate", err)
 }

@@ -34,6 +34,8 @@ type ActivationRequest struct {
 	// product-wide requirement to stop every service for an upgrade.
 	Preparation string `json:"preparation,omitempty"`
 	Quiesce     bool   `json:"quiesce,omitempty"`
+	// Ordinary first installation may require verified persistent service enablement.
+	EnableOnBoot bool `json:"enable_on_boot,omitempty"`
 }
 
 // ActivationRuntime is the narrow local service boundary. Its implementation
@@ -78,6 +80,9 @@ type ActivationRuntime struct {
 	Stop                func(context.Context, *ProcessEvidence) error
 	Restart             func(context.Context, *ProcessEvidence) error
 	Ready               func(context.Context, int) error
+	// Selected owned native boot enablement, executed only while completing
+	// an admitted activation under the existing role lock.
+	enableBoot func(context.Context, ProcessEvidence) error
 }
 
 type ActivationRecord struct {
@@ -100,7 +105,7 @@ func (p ActivationRequest) validate(runtime ActivationRuntime) error {
 	if !protocol.ValidID(p.ID) || (p.Role != AgentRole && p.Role != ControllerRole) ||
 		p.Service == "" || p.Service != runtime.Service || p.Role != runtime.Role ||
 		p.Preparation != runtime.Preparation || (p.Preparation != "" && !protocol.ValidDigest(p.Preparation)) ||
-		(p.Quiesce && p.Preparation == "") ||
+		(p.Quiesce && p.Preparation == "") || (p.EnableOnBoot && runtime.enableBoot == nil) ||
 		(p.ExpectedRunning != (artifact.Identity{}) && !validVersion(p.ExpectedRunning)) ||
 		(p.Previous != (artifact.Identity{}) && !validVersion(p.Previous)) || !validVersion(p.Target) ||
 		runtime.MainPID == nil || runtime.Ready == nil {
@@ -689,6 +694,19 @@ func (s VersionStore) finishActivation(ctx context.Context, root *os.Root, name 
 	process, err := verifyActivatedProcess(ctx, root, record.Request, executable, runtime)
 	if err != nil {
 		return record, err
+	}
+	if record.Request.EnableOnBoot {
+		if err = runtime.enableBoot(ctx, process); err != nil {
+			return record, diagnostic.Wrap("deployment.activation_enablement", err)
+		}
+		current, e := verifyActivatedProcess(ctx, root, record.Request, executable, runtime)
+		if e != nil {
+			return record, e
+		}
+		if !sameActivationProcess(&process, &current) {
+			return record, activationError("enablement", "conflict", "service incarnation changed during boot enablement")
+		}
+		process = current
 	}
 	// Historical receipt is published only after positive native and
 	// application evidence for the same selected service incarnation.

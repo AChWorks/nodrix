@@ -16,24 +16,25 @@ import (
 // STLProviderMode is the advertised public contract for a native mode.
 // Optional observations distinguish missing metadata from an explicit false.
 type STLProviderMode struct {
-	Backend             string   `json:"backend"`
-	Encapsulation       string   `json:"encapsulation"`
-	Implementation      string   `json:"implementation"`
-	UnderlayFamilies    []string `json:"underlay_families"`
-	LinkAddressFamilies []string `json:"link_address_families"`
-	RoleSemantics       string   `json:"role_semantics,omitempty"`
-	EnsureSchemas       []int    `json:"ensure_schema_versions"`
-	CreateCommand       string   `json:"create_command"`
-	CreateSchemas       []int    `json:"create_schema_versions"`
-	PairingFormat       string   `json:"pairing_format"`
-	PairingSchemas      []int    `json:"pairing_schema_versions"`
-	RoutedPeerPrefixes  *bool    `json:"routed_peer_prefixes,omitempty"`
-	LocalActivation     *bool    `json:"local_activation,omitempty"`
-	LocalMTUEdit        *bool    `json:"local_mtu_edit,omitempty"`
-	LocalTXQueueEdit    *bool    `json:"local_tx_queue_edit,omitempty"`
-	LocalPrerequisites  string   `json:"local_prerequisites,omitempty"`
-	PrerequisiteScope   string   `json:"prerequisite_scope,omitempty"`
-	PrerequisiteReason  string   `json:"prerequisite_reason,omitempty"`
+	Backend                 string   `json:"backend"`
+	Encapsulation           string   `json:"encapsulation"`
+	Implementation          string   `json:"implementation"`
+	UnderlayFamilies        []string `json:"underlay_families"`
+	LinkAddressFamilies     []string `json:"link_address_families"`
+	RoleSemantics           string   `json:"role_semantics,omitempty"`
+	EnsureSchemas           []int    `json:"ensure_schema_versions"`
+	CreateCommand           string   `json:"create_command"`
+	CreateSchemas           []int    `json:"create_schema_versions"`
+	PairingFormat           string   `json:"pairing_format"`
+	PairingSchemas          []int    `json:"pairing_schema_versions"`
+	RoutedPeerPrefixes      *bool    `json:"routed_peer_prefixes,omitempty"`
+	LocalActivation         *bool    `json:"local_activation,omitempty"`
+	LocalMTUEdit            *bool    `json:"local_mtu_edit,omitempty"`
+	LocalTXQueueEdit        *bool    `json:"local_tx_queue_edit,omitempty"`
+	LocalPrerequisites      string   `json:"local_prerequisites,omitempty"`
+	PrerequisiteScope       string   `json:"prerequisite_scope,omitempty"`
+	PrerequisiteReason      string   `json:"prerequisite_reason,omitempty"`
+	PrerequisitePlanCommand string   `json:"prerequisite_plan_command,omitempty"`
 }
 
 // STLProviderCapabilities contains only typed, public provider metadata.
@@ -57,6 +58,13 @@ func decodeSTLProviderCapabilities(raw []byte) (STLProviderCapabilities, error) 
 	}
 	if err := c.Validate(); err != nil {
 		return STLProviderCapabilities{}, err
+	}
+	// Project only the known public prerequisite command. Never retain arbitrary provider command text.
+	for i := range c.Modes {
+		m := &c.Modes[i]
+		if m.PrerequisitePlanCommand != "stl link prerequisites --backend "+m.Backend+" --encapsulation "+m.Encapsulation+" --json" {
+			m.PrerequisitePlanCommand = ""
+		}
 	}
 	return c, nil
 }
@@ -241,15 +249,21 @@ func decodeSTLSavedIntent(raw []byte, id string) (stlSavedIntent, error) {
 	return i, nil
 }
 
-func (s STL) providerRead(ctx context.Context, args ...string) ([]byte, error) {
+// Keep failed machine stdout private to consumers that understand its
+// exact typed contract. Ordinary callers still receive no failed output.
+func (s STL) providerReadResult(ctx context.Context, args ...string) ([]byte, error) {
 	if err := verifyBinary(ctx, s.Binary, s.Digest); err != nil {
 		return nil, err
 	}
 	raw, err := exec.CommandContext(ctx, s.Binary, append(args, "--json")...).Output()
-	if err != nil {
-		return nil, err
+	if identityErr := verifyBinary(ctx, s.Binary, s.Digest); identityErr != nil {
+		return nil, identityErr
 	}
-	if err = verifyBinary(ctx, s.Binary, s.Digest); err != nil {
+	return raw, err
+}
+func (s STL) providerRead(ctx context.Context, args ...string) ([]byte, error) {
+	raw, err := s.providerReadResult(ctx, args...)
+	if err != nil {
 		return nil, err
 	}
 	return raw, nil

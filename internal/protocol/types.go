@@ -350,6 +350,7 @@ type Command struct {
 	QuickPairing             *STLQuickPairingOperation       `json:"quick_pairing,omitempty"`
 	ConfigurationApplication *NativeConfigurationApplication `json:"configuration_application,omitempty"`
 	ConfigurationRecovery    *NativeConfigurationRecovery    `json:"configuration_recovery,omitempty"`
+	CreationMaterial         *CreationMaterial               `json:"creation_material,omitempty"`
 	CreationCleanup          *CreationCleanupSelection       `json:"creation_cleanup,omitempty"`
 }
 
@@ -365,6 +366,9 @@ func (c Command) IsPathWorkload() bool {
 func (c Command) Validate() error {
 	if c.Version != c.WireVersion() || !ValidID(c.ID) || !ValidID(c.Node) || !ValidID(c.Epoch) || c.Fence < 0 || c.Actor == "" || !ValidWriterGeneration(c.WriterGeneration) {
 		return errors.New("invalid operation envelope")
+	}
+	if err := c.validateCreationMaterial(); err != nil {
+		return err
 	}
 	if err := c.validateCreationCleanup(); err != nil {
 		return err
@@ -453,6 +457,9 @@ func (c Command) Validate() error {
 func (c Command) ValidateSource(source string) error {
 	if source != "local" && source != "remote" {
 		return errors.New("invalid evidence source")
+	}
+	if source == "local" && c.CreationMaterial != nil {
+		return errors.New("generated material requires authenticated central workflow admission")
 	}
 	if source == "local" && c.CreationCleanup != nil {
 		return errors.New("guarded cleanup requires central workflow admission")
@@ -793,19 +800,20 @@ type NodeInventory struct {
 }
 
 type PollResult struct {
-	ProtectedHandoffPending bool                    `json:"protected_handoff_pending,omitempty"`
-	WriterGeneration        string                  `json:"writer_generation,omitempty"`
-	Version                 int                     `json:"version"`
-	Epoch                   string                  `json:"epoch"`
-	AgentUpdate             *AgentUpdateRequest     `json:"agent_update,omitempty"`
-	Commands                []Command               `json:"commands"`
-	CancelMeasurements      []string                `json:"cancel_measurements,omitempty"`
-	CancelRouteTransitions  []string                `json:"cancel_route_transitions,omitempty"`
-	PathDispatch            map[string]PathDispatch `json:"path_dispatch,omitempty"`
-	ProbeCatalogSequence    int64                   `json:"probe_catalog_sequence,omitempty"`
-	ProbeCatalogDigest      string                  `json:"probe_catalog_digest,omitempty"`
-	TelemetryKinds          []string                `json:"telemetry_kinds,omitempty"`
-	TelemetryFeatures       []string                `json:"telemetry_features,omitempty"`
+	ProtectedHandoffPending bool                      `json:"protected_handoff_pending,omitempty"`
+	WriterGeneration        string                    `json:"writer_generation,omitempty"`
+	Version                 int                       `json:"version"`
+	Epoch                   string                    `json:"epoch"`
+	AgentUpdate             *AgentUpdateRequest       `json:"agent_update,omitempty"`
+	Commands                []Command                 `json:"commands"`
+	CreationMaterials       map[string]MaterialBundle `json:"creation_materials,omitempty"`
+	CancelMeasurements      []string                  `json:"cancel_measurements,omitempty"`
+	CancelRouteTransitions  []string                  `json:"cancel_route_transitions,omitempty"`
+	PathDispatch            map[string]PathDispatch   `json:"path_dispatch,omitempty"`
+	ProbeCatalogSequence    int64                     `json:"probe_catalog_sequence,omitempty"`
+	ProbeCatalogDigest      string                    `json:"probe_catalog_digest,omitempty"`
+	TelemetryKinds          []string                  `json:"telemetry_kinds,omitempty"`
+	TelemetryFeatures       []string                  `json:"telemetry_features,omitempty"`
 	// Optional advisory causal anchor from this authenticated Controller.
 	// It is neither a credential nor a prerequisite for telemetry.
 	SourceAnchor SourceAnchor `json:"source_anchor,omitempty"`

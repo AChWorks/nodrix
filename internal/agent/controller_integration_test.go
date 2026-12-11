@@ -24,6 +24,34 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// Several negotiation fixtures share this disposable database. Each feature
+// must activate its required reader without downgrading an earlier feature
+// or losing the existing writer-binding parity.
+func fixtureControllerSchema(t *testing.T, ctx context.Context) int {
+	t.Helper()
+	conn, err := pgx.Connect(ctx, os.Getenv("NODRIX_TEST_PG_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	var version int
+	if err = conn.QueryRow(ctx, "SELECT schema_version FROM controller_identity WHERE singleton").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	return version
+}
+
+func assertFixtureControllerSchema(t *testing.T, ctx context.Context, before, minimum int) {
+	t.Helper()
+	want := max(before, minimum)
+	if before%2 == 0 && want%2 != 0 {
+		want++
+	}
+	if got := fixtureControllerSchema(t, ctx); got != want {
+		t.Fatalf("Controller schema: before=%d required=%d got=%d want=%d", before, minimum, got, want)
+	}
+}
+
 // This test is deliberately restricted to an explicitly provisioned disposable
 // database. It exercises real PostgreSQL, SQLite and the production HTTPS
 // handlers and sync client using process-local, short-lived test credentials.
@@ -169,7 +197,7 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A dispatched mutation with no readback is not a verified effect.
-	if p, e := s.Poll(ctx, "node-a", protocol.PollRequest{Version: protocol.Version, Node: "node-a", Epoch: "epoch-a", ConfiguredAdapters: j.adapters.Configured()}); e != nil || len(p.Commands) != 1 || p.Commands[0].ID != c.ID {
+	if p, e := s.Poll(ctx, "node-a", protocol.PollRequest{Version: protocol.Version, Node: "node-a", Epoch: "epoch-a", ConfiguredAdapters: j.adapterRegistry().Configured()}); e != nil || len(p.Commands) != 1 || p.Commands[0].ID != c.ID {
 		t.Fatalf("dispatch: %+v, %v", p, e)
 	}
 	unsupported := protocol.NewReceipt(c, "verified", "no observation")
