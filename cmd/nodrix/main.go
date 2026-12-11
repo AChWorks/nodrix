@@ -100,6 +100,7 @@ type frpConfig struct {
 }
 
 type agentConfig struct {
+	ManagedEngineProvisioning    bool                 `json:"managed_engine_provisioning,omitempty"`
 	Node                         string               `json:"node"`
 	Epoch                        string               `json:"epoch"`
 	Journal                      string               `json:"journal"`
@@ -471,7 +472,7 @@ func runNetworkRestore(ctx context.Context, path string) error {
 	if c.EffectTimeout <= 0 {
 		return errors.New("positive effect budget required")
 	}
-	registry, e := agentRegistry(c)
+	_, registry, e := newManagedEngineRuntime(ctx, path, c)
 	if e != nil {
 		return e
 	}
@@ -493,7 +494,7 @@ func runAgent(ctx context.Context, path string) error {
 	if c.RequestBytes <= 0 || c.EffectTimeout <= 0 {
 		return errors.New("positive request envelope and effect budget required")
 	}
-	registry, e := agentRegistry(c)
+	managed, registry, e := newManagedEngineRuntime(ctx, path, c)
 	if e != nil {
 		return e
 	}
@@ -502,6 +503,9 @@ func runAgent(ctx context.Context, path string) error {
 		return e
 	}
 	defer j.Close()
+	if managed != nil {
+		j.ConfigureEngineProvisioning(managed.provision)
+	}
 	var syncWorker func(context.Context)
 	var telemetrySync *agent.Syncer
 	if c.ControllerURL == "" {

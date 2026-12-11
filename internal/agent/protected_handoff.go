@@ -33,7 +33,7 @@ type handoffProvider interface {
 }
 
 func (j *Journal) handoffProvider() handoffProvider {
-	a, _ := j.adapters["stl"].(handoffProvider)
+	a, _ := j.adapterRegistry()["stl"].(handoffProvider)
 	return a
 }
 
@@ -353,7 +353,7 @@ func (j *Journal) stageHandoffSource(ctx context.Context, record localHandoffSou
 	}
 	defer clear(data)
 	if result != nil {
-		a, ok := j.adapters["stl"].(quickPairingAdapter)
+		a, ok := j.adapterRegistry()["stl"].(quickPairingAdapter)
 		if !ok || pair == nil {
 			return LocalHandoffStatus{}, errors.New("native pairing result verifier unavailable")
 		}

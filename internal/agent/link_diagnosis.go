@@ -51,7 +51,7 @@ func (j *Journal) captureLinkDiagnosis(ctx context.Context, c protocol.Command, 
 		}
 		return
 	}
-	a, err := j.adapters.For(c.Resource)
+	a, err := j.adapterRegistry().For(c.Resource)
 	if err != nil {
 		out.Reason = "adapter_unavailable"
 		return

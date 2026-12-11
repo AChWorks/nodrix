@@ -129,15 +129,15 @@ func TestManagedBackhaulRuntimeEvidenceIsolation(t *testing.T) {
 		t.Fatal("partial runtime failure evidence/cause lost", got, err)
 	}
 	a.readErr = nil
-	j.adapters["backhaul"] = &a.backhaulAddressFixtureEngine
+	j.adapterRegistry()["backhaul"] = &a.backhaulAddressFixtureEngine
 	skip(v, "runtime_observation_unavailable")
-	delete(j.adapters, "backhaul")
+	delete(j.adapterRegistry(), "backhaul")
 	reads := a.reads
 	got, err = j.ObserveManagedBackhaul(ctx, v)
 	if err == nil || got.Reason != "adapter_unavailable" || got.Reading != nil || a.reads != reads {
 		t.Fatal(got, err)
 	}
-	j.adapters["backhaul"] = a
+	j.adapterRegistry()["backhaul"] = a
 	after, err := j.Outbox(ctx)
 	if err != nil || !reflect.DeepEqual(before, after) || a.count != 1 {
 		t.Fatal("observation changed effect/receipt state", err)

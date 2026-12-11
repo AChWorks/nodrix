@@ -200,7 +200,7 @@ func testRuntimeSelection(t *testing.T, ctx context.Context, s *controller.Store
 	// Store, then admit there using the existing authenticated Store
 	// boundary. A delayed exact retry on the original Store cannot
 	// replace the new head. The suite's mTLS paths were already tested.
-	polled, err := reopened.Poll(ctx, b.id, protocol.PollRequest{Version: protocol.Version, Node: b.id, Epoch: "epoch-a", ConfiguredAdapters: b.j.adapters.Configured()})
+	polled, err := reopened.Poll(ctx, b.id, protocol.PollRequest{Version: protocol.Version, Node: b.id, Epoch: "epoch-a", ConfiguredAdapters: b.j.adapterRegistry().Configured()})
 	if err != nil || polled.SourceAnchor == "" {
 		t.Fatal("reopened poll", err)
 	}

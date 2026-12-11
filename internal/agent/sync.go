@@ -367,7 +367,7 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 	var p protocol.PollResult
 	report := protocol.PollRequest{
 		Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch, WriterGeneration: s.j.writerGeneration,
-		ConfiguredAdapters: s.j.adapters.Configured(), ProbeControl: s.peerProbeControl && s.j.SupportsProbeControl(),
+		ConfiguredAdapters: s.j.adapterRegistry().Configured(), ProbeControl: s.peerProbeControl && s.j.SupportsProbeControl(),
 	}
 	report.ProtectedHandoff = s.peerProtectedHandoff && s.j.handoffProvider() != nil
 	report.Runtime = s.runtimeReport(ctx)
@@ -550,7 +550,10 @@ func (s *Syncer) Run(ctx context.Context) {
 	defer s.stopMeasurements()
 	defer s.closeManagementClients()
 	defer s.telemetryAllowed.Store(false)
-	if s.j.handoffProvider() != nil {
+	if s.j.handoffProvider() != nil || s.j.provisionEngine != nil {
+		// A managed provider may become available during this Agent process.
+		// Start the existing worker now, but advertise/poll only when its
+		// actual protected preview adapter has been established.
 		handoffCtx, stopHandoff := context.WithCancel(ctx)
 		done := make(chan struct{})
 		go func() { defer close(done); s.runHandoffs(handoffCtx) }()

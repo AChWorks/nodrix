@@ -17,7 +17,7 @@ func TestRouteTelemetryCollector(t *testing.T) {
 	ctx := context.Background()
 	j, linkSpec, bh, _ := typedTelemetryJournal(t, "node-a")
 	adapter := &routeEvidenceEngine{routeFixtureEngine: routeFixtureEngine{state: map[string]bool{}}}
-	j.adapters["route"] = adapter
+	j.adapterRegistry()["route"] = adapter
 	r := fixtureBinding("primary", linkSpec.Instance, 100)
 	alternate := fixtureBinding("secondary", linkSpec.Instance, 200)
 	for _, v := range []protocol.Resource{r, alternate} {

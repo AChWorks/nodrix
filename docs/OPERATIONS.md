@@ -1781,6 +1781,56 @@ STL's install records, companion pins, package logic or maintenance lock.
    transaction/recovery; do not replace only a binary across an
    incompatible native State schema.
 
+#### Managed first-use engine preparation (R1 development candidate)
+
+The ordinary generated fresh Agent profile opts into
+`managed_engine_provisioning`. An explicitly selected custom or existing
+profile retains its configured behavior; an administrator can select the
+same managed policy in a protected local configuration. Starting or enrolling
+an Agent does not install engines. An admitted first `ensure` of a new owned
+resource can prepare only its selected provider/role (STL, Backhaul, FRP server
+or client, or the shared native IP tools). Inspection, replay, stale or denied
+operations, existing stopped/detached resources and removal do not acquire
+engines. Existing explicitly configured engine selections are not replaced.
+
+The Agent uses the existing verified artifact acquisition, native systemd
+unit installer and configuration compiler. Local installed executable reuse
+requires the existing protected executable identity check; actual provider
+operation admission and native readback remain necessary. Missing Backhaul
+and FRP executables are acquired from an exact selected release archive or
+raw artifact, with dedicated unprivileged accounts and NODRIX-owned template
+and instance paths. The native STL installer owns its core installation and
+mode prerequisites. Where advertised, its typed `link prerequisites` and
+`link prepare-prerequisites` contract supplies the exact mode and confirmed
+plan; other providers retain ordinary native admission. A version or a
+prepared unit alone is not a running tunnel or proof of compatibility.
+
+Default initial acquisition identities are STL v0.1.43, Backhaul v0.7.2 and
+FRP v0.71.1 for Linux amd64/arm64. These are reproducible defaults, not an
+installed-version requirement. For another release/platform or an ordered
+mirror/local source, select the exact release identity, sources and archive
+member in the protected local file `<agent-config>.engine-sources.json`.
+Each key is the component (`stl`, `backhaul`, `frps`, or `frpc`); each value
+has `release` (component, version, os, arch, identity with byte count and
+SHA-256), `sources` (Kind and Locator), and optional `member`. STL selects
+its native local-install bundle, not an arbitrary executable/script source.
+No remote resource request can supply these paths, sources or commands.
+
+The Agent retains successful local provider profile selections beside its
+journal in `<journal>.engine-profiles`, bound to the enrolled node and epoch.
+The enrollment configuration is unchanged; normal Agent restart and boot
+network restoration load the same retained profiles. Preserve that directory
+with the Agent journal. Explicit profile selection remains authoritative.
+Missing credentials, protected peer material and native compatibility are
+still separately checked by the existing resource lifecycle. Never overwrite
+foreign account, unit, executable or tunnel state to make a selection fit.
+
+This increment covers the first admitted creation path and profile reload.
+Fresh recipient preparation before a protected pairing handoff, complete
+companion/material workflows, long acquisition scheduling and actual installed
+first-use/traffic qualification still require completion or separate evidence.
+Do not treat a prepared adapter or a simulated test as field acceptance.
+
 #### Explicit native engine preparation steps
 
 If acquisition or unit publication fails, retain the receipt, selected

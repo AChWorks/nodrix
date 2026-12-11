@@ -38,7 +38,7 @@ func testRetainedRouteMonitoring(t *testing.T, ctx context.Context, s *controlle
 		}
 		j.sourceAnchor.Store(anchor)
 		adapter := &routeEvidenceEngine{routeFixtureEngine: routeFixtureEngine{state: map[string]bool{}}}
-		j.adapters["route"] = adapter
+		j.adapterRegistry()["route"] = adapter
 		spec := fixtureBinding("monitor-route", linkSpec.Instance, 100)
 		spec.Route.Source, spec.Route.Destination = source, dest
 		c := cmd("route-monitor-fixture", "ensure", spec, 0)

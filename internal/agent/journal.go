@@ -44,7 +44,10 @@ type Journal struct {
 	lock             *os.File
 	node, epoch      string
 	writerGeneration string
-	adapters         engine.Registry
+	adapters         atomic.Pointer[engine.Registry]
+	provisionMu      sync.Mutex
+	provisionEngine  EngineProvisioner
+	preparedModes    map[string]bool
 	locksMu          sync.Mutex
 	locks            map[string]*held
 	counterSeries    sync.Map // sampled managed STL resource -> *linkCounterLineage
@@ -74,7 +77,8 @@ func Open(ctx context.Context, path, node, epoch string, adapters engine.Registr
 	if e != nil {
 		return nil, e
 	}
-	j := &Journal{path: path, db: db, lock: lock, node: node, epoch: epoch, adapters: adapters, locks: map[string]*held{}}
+	j := &Journal{path: path, db: db, lock: lock, node: node, epoch: epoch, locks: map[string]*held{}}
+	j.publishAdapters(adapters)
 	if e = j.init(ctx); e != nil {
 		j.Close()
 		return nil, e
@@ -588,9 +592,6 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 	if c.Fence != s.Fence {
 		return reject("stale resource fence")
 	}
-	if adapterErr != nil && c.Resource.Engine != "probe" {
-		return reject(adapterErr.Error())
-	}
 	if source == "remote" && (c.Action == "takeover" || c.Action == "release" || (s.Local && !c.ReadOnlyOperation())) {
 		return reject("resource under local authority or local-only operation")
 	}
@@ -604,6 +605,44 @@ func (j *Journal) execute(ctx context.Context, c protocol.Command, source string
 		}
 	} else if source == "local" && !s.Local && c.Action != "takeover" && !c.ReadOnlyOperation() && c.Action != "reconcile" {
 		return reject("explicit local takeover required before mutation")
+	}
+	// The selected provider may be missing on a freshly enrolled node.
+	// Provision only for a new, authorized resource admission, never
+	// for inspection, stale/replayed commands, removal or reconciliation.
+	// No SQL transaction is held across native prerequisite work.
+	req := requirementFor(c.Resource)
+	if !bootRestore && !s.Managed && !s.Pending.Valid && s.Lifecycle != protocol.InstanceStopped && s.Lifecycle != protocol.InstanceDetached && c.Action == "ensure" && j.provisionEngine != nil && supportsEnginePreparation(req) && (req.Component == "stl" || engineRequirementMissing(j.adapterRegistry(), req)) {
+		if reason, err := checkAddressDependencies(ctx, tx, c); err != nil {
+			return empty, err
+		} else if reason != "" {
+			return reject(reason)
+		}
+		if e = tx.Commit(); e != nil {
+			return empty, e
+		}
+		provisionErr := j.ensureEngine(ctx, req)
+		a, adapterErr = j.adapterFor(ctx, c.Resource)
+		tx, e = j.db.BeginTx(ctx, nil)
+		if e != nil {
+			return empty, e
+		}
+		defer tx.Rollback()
+		s, e = readState(ctx, tx, c.Resource.Key())
+		if e != nil {
+			return empty, e
+		}
+		if c.Fence != s.Fence || s.Managed || s.Pending.Valid || (source == "remote" && s.Local) {
+			return reject("resource authority or ownership changed during provider preparation")
+		}
+		if authorize != nil && authorize(c) != nil {
+			return reject("local grant no longer permits operation")
+		}
+		if provisionErr != nil {
+			return reject("selected engine preparation failed: " + provisionErr.Error())
+		}
+	}
+	if adapterErr != nil && c.Resource.Engine != "probe" {
+		return reject(adapterErr.Error())
 	}
 	if c.QuickPairing != nil && c.Action == "ensure" {
 		return j.executeQuickPairing(ctx, tx, c, source, s, a, authorize)
@@ -1234,7 +1273,7 @@ func (j *Journal) Status(ctx context.Context, key string) (map[string]any, error
 				out["lifecycle_revision"] = revision
 			}
 		}
-		if a, err := j.adapters.For(spec); err == nil {
+		if a, err := j.adapterRegistry().For(spec); err == nil {
 			if native, ok := a.(engine.NativeVersionAdapter); ok && (s.Managed || s.Lifecycle == protocol.InstanceDetached) {
 				if err := j.nativeSelectionStatus(ctx, tx, s, spec, native, out); err != nil {
 					return nil, err

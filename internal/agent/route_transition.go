@@ -80,7 +80,7 @@ func (j *Journal) routeTransitionRevisions(ctx context.Context, tx *sql.Tx, c pr
 		if err != nil || reason != "" {
 			return result, reason, err
 		}
-		adapter, err := j.adapters.For(v)
+		adapter, err := j.adapterRegistry().For(v)
 		if err != nil {
 			return result, err.Error(), nil
 		}

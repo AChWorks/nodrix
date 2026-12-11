@@ -88,7 +88,7 @@ func testCertificateApplicationMTLS(t *testing.T, ctx context.Context, s *contro
 	successor := enqueue(cmd("cert-successor-old", "inspect", v, 0))
 	sibling := enqueue(n.command("cert-independent", "ensure", 0))
 	features := slices.DeleteFunc(protocol.ResourceFeatures(), func(f string) bool { return f == protocol.ResourceFeatureCertificateApplication })
-	report := protocol.PollRequest{Version: protocol.Version, Node: n.id, Epoch: n.j.epoch, WriterGeneration: n.j.writerGeneration, ConfiguredAdapters: n.j.adapters.Configured(), ResourceFeatures: features, TypedRouteAttachment: true}
+	report := protocol.PollRequest{Version: protocol.Version, Node: n.id, Epoch: n.j.epoch, WriterGeneration: n.j.writerGeneration, ConfiguredAdapters: n.j.adapterRegistry().Configured(), ResourceFeatures: features, TypedRouteAttachment: true}
 	var poll protocol.PollResult
 	if e := n.sync.request(ctx, "POST", "/v1/poll", report, &poll); e != nil {
 		t.Fatal(e)

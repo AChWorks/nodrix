@@ -98,7 +98,7 @@ func testNativeEngineMigrationMTLS(t *testing.T, ctx context.Context, s *control
 			previous := protocol.ResourceFeatures()
 			previous = slices.DeleteFunc(previous, func(feature string) bool { return feature == protocol.ResourceFeatureEngineMigration })
 			report := protocol.PollRequest{Version: protocol.Version, Node: n.id, Epoch: n.j.epoch, WriterGeneration: n.j.writerGeneration,
-				ConfiguredAdapters: n.j.adapters.Configured(), TypedRouteAttachment: true, ResourceFeatures: previous}
+				ConfiguredAdapters: n.j.adapterRegistry().Configured(), TypedRouteAttachment: true, ResourceFeatures: previous}
 			var polled protocol.PollResult
 			pollIndependent := func() {
 				t.Helper()

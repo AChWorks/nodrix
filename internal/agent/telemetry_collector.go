@@ -387,7 +387,7 @@ func (c *TelemetryCollector) startCapabilities(ctx context.Context) {
 	observe, node, epoch := c.observeCapabilities, c.j.node, c.j.epoch
 	registry, selectionErr := c.j.capabilityRegistry(readCtx)
 	if selectionErr != nil {
-		sample := capabilitySelectionFailure(node, epoch, c.j.adapters, selectionErr)
+		sample := capabilitySelectionFailure(node, epoch, c.j.adapterRegistry(), selectionErr)
 		sample.SourceAnchor, sample.RuntimeOrder = anchor, order
 		result <- capabilityAcquisition{sample, selectionErr}
 		cancel()

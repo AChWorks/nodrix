@@ -86,7 +86,7 @@ func (j *Journal) ObserveManagedLink(ctx context.Context, key string) (out evide
 	if err != nil || out.Reason != "" {
 		return out, err
 	}
-	a, e := j.adapters.For(v)
+	a, e := j.adapterRegistry().For(v)
 	if e != nil {
 		out.Reason = "adapter_unavailable"
 		return out, e
