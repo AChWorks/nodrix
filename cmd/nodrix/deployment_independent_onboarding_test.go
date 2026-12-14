@@ -233,6 +233,10 @@ func testIndependentOnboardingPostgres(t *testing.T, dsn, database string, useRe
 	offlineProfile := independentFixtureProfile(t, f, g, catalog, "offline", machineOrigin)
 	cfg := panelTestConfig(t, t.TempDir())
 	cfg.SSHOnboardingProfiles = catalog
+	if useRelay {
+		cfg.SSHCredentialKey, err = deployment.ProvisionSSHCredentialKey(ctx, filepath.Join(t.TempDir(), "key"))
+		must(err)
+	}
 	cfg.Cert, cfg.Key = f.servingCert, f.servingKey
 	panelServer := httptest.NewUnstartedServer(nil)
 	defer panelServer.Close()
@@ -467,6 +471,40 @@ func testIndependentOnboardingPostgres(t *testing.T, dsn, database string, useRe
 			_, err := prepareIndependentJoin(ctx, invitation, profileSource.Version, profileSource.BinaryIdentity, "")
 			return err
 		})
+		// Exercise owner-only discovery and exact-peer metadata through
+		// the actual panel handler before any installation is attempted.
+		observe := url.Values{"action": {"observe"}, "peer": {"target"}, "target_address": {peer.Address}, "target_user": {peer.User}}
+		anonymous := panelClientAt(t, panelServer)
+		anonymous.post("/node-onboarding/ssh/peer", observe, 401)
+		owner.request("POST", "/node-onboarding/ssh/peer", "application/x-www-form-urlencoded", strings.NewReader(observe.Encode()), 403)
+		raw, _ := owner.post("/node-onboarding/ssh/peer", observe, 200)
+		var observation onboardingPeerResult
+		must(json.Unmarshal(raw, &observation))
+		if observation.Observation == nil || observation.Observation.Peer != peer || observation.Observation.Algorithm == "" || downloads.Load() != 0 {
+			t.Fatal("peer observation changed selection or invoked installer")
+		}
+		key, err := deployment.LoadSSHCredentialKey(cfg.SSHCredentialKey)
+		must(err)
+		auth, err := deployment.SSHPassword("fixture-password")
+		must(err)
+		credential, err := store.SaveSSHCredential(ctx, key, "fixture-target", "", peer, auth)
+		must(err)
+		observe.Set("action", "credentials")
+		observe.Set("target_host_key", peer.HostKeySHA256)
+		raw, _ = owner.post("/node-onboarding/ssh/peer", observe, 200)
+		var choices onboardingPeerResult
+		must(json.Unmarshal(raw, &choices))
+		if len(choices.Credentials) != 1 || choices.Credentials[0] != credential || bytes.Contains(raw, []byte("fixture-password")) {
+			t.Fatal("saved credential lookup returned incorrect or private data")
+		}
+		observe.Set("target_user", "different-account")
+		raw, _ = owner.post("/node-onboarding/ssh/peer", observe, 200)
+		// Decode into a fresh value because omitted JSON fields retain old values.
+		choices = onboardingPeerResult{}
+		must(json.Unmarshal(raw, &choices))
+		if len(choices.Credentials) != 0 {
+			t.Fatal("saved credential returned for different peer")
+		}
 		sshID := diagnostic.NewRequestID()
 		v := values("ssh", sshID, "ssh-node", sshProfile)
 		v.Set("mirror_url", mirror.URL)
@@ -484,7 +522,7 @@ func testIndependentOnboardingPostgres(t *testing.T, dsn, database string, useRe
 			t.Fatal("wrong SSH pin reached installer")
 		}
 		v.Set("target_host_key", peer.HostKeySHA256)
-		raw, _ := owner.post("/node-onboarding/ssh", v, 422)
+		raw, _ = owner.post("/node-onboarding/ssh", v, 422)
 		requirePanelText(t, raw, "Installer did not return success")
 		match := regexp.MustCompile("name=\"invitation\" value=\"([A-Za-z0-9_-]+)\"").FindStringSubmatch(string(raw))
 		if len(match) != 2 {
@@ -504,8 +542,9 @@ func testIndependentOnboardingPostgres(t *testing.T, dsn, database string, useRe
 		if bytes.Contains(detail, []byte(sshCode)) {
 			t.Fatal("GET exposed invitation")
 		}
+		requirePanelText(t, detail, credential.ID+":"+credential.Revision)
 		tampered.Store(false)
-		retry := url.Values{"action": {"ssh-install"}, "confirm": {"yes"}, "invitation": {sshCode}, "target_mode": {"password"}, "target_password": {"fixture-password"}}
+		retry := url.Values{"action": {"ssh-install"}, "confirm": {"yes"}, "invitation": {sshCode}, "target_mode": {"saved"}, "target_saved": {credential.ID + ":" + credential.Revision}}
 		owner.post("/node-onboarding/ssh/"+sshID, retry, 303)
 		if executed.Load() != 1 || downloads.Load() != 3 {
 			t.Fatal("shared SSH did not download and invoke the exact installer")

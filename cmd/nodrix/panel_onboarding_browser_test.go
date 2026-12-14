@@ -34,6 +34,12 @@ func TestOnboardingBrowserFixture(t *testing.T) {
 		if state == "create" || state == "external" || strings.HasPrefix(state, "onboarding_identity_") {
 			view = onboardingIdentityTemplateFixture(lang, state)
 		}
+		if state == "independent-ssh" {
+			view = onboardingIdentityTemplateFixture(lang, "create")
+			view.Page = "onboarding_ssh"
+			view.Onboarding.Independent = &panelIndependentView{Mode: "ssh", ID: "fixture-install", Node: "fixture-node", Profile: view.Onboarding.Profiles[0].Selection, JumpEnabled: "no"}
+			view.Onboarding.TargetChoices, view.Onboarding.JumpChoices = nil, nil
+		}
 		view.LanguageEN = "?lang=en&state=" + state
 		view.LanguageFA = "?lang=fa&state=" + state
 		var raw bytes.Buffer
@@ -42,7 +48,7 @@ func TestOnboardingBrowserFixture(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; object-src 'none'; form-action 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; form-action 'none'")
 		_, _ = w.Write(raw.Bytes())
 	})
 	server := httptest.NewServer(mux)

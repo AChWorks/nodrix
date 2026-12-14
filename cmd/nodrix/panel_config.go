@@ -60,6 +60,12 @@ func panelError(stage, detail string) error {
 	return diagnostic.Known("panel."+stage, "configuration", errors.New(detail))
 }
 
+// Password files accept one trailing newline (including CRLF), as
+// before. Use the same interpretation for setup verification/display.
+func panelPasswordText(raw []byte) string {
+	return strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
+}
+
 func panelToken() string {
 	var b [32]byte
 	rand.Read(b[:])
@@ -395,7 +401,7 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 			if err != nil {
 				return diagnostic.Wrap("panel.password_file", err)
 			}
-			password = strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
+			password = panelPasswordText(raw)
 			if password == "" {
 				return panelError("owner", "The selected password file is empty.")
 			}
@@ -480,7 +486,7 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 				if err != nil {
 					return diagnostic.Wrap("panel.password_file", err)
 				}
-				password = strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
+				password = panelPasswordText(raw)
 				if password == "" {
 					return panelError("owner", "The selected password file is empty.")
 				}

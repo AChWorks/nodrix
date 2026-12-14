@@ -8,15 +8,15 @@
 {{define "onboarding_fields"}}
 <fieldset><legend>{{t .lang .label}}</legend>
 <label>{{t .lang "onboarding_auth_mode"}}<span class="select-control"><select name="{{.prefix}}_mode">
-<option value="password">{{t .lang "password"}}</option><option value="key">{{t .lang "onboarding_private_key"}}</option>{{if and .keyConfigured .choices}}<option value="saved">{{t .lang "onboarding_saved"}}</option>{{end}}
+<option value="password">{{t .lang "password"}}</option><option value="key">{{t .lang "onboarding_private_key"}}</option>{{if and .keyConfigured (or .choices .dynamicChoices)}}<option value="saved">{{t .lang "onboarding_saved"}}</option>{{end}}
 </select>{{template "panel_icon" "chevron-down"}}</span></label>
 <fieldset data-auth-when="{{.prefix}}_mode:password"><label>{{t .lang "password"}}<input type="password" name="{{.prefix}}_password" autocomplete="new-password" data-required-when-active></label></fieldset>
 <fieldset data-auth-when="{{.prefix}}_mode:key"><label>{{t .lang "onboarding_private_key"}}<textarea rows="4" name="{{.prefix}}_key" dir="ltr" spellcheck="false" autocomplete="off" data-required-when-active></textarea></label>
 <label>{{t .lang "onboarding_passphrase"}}<input type="password" name="{{.prefix}}_passphrase" autocomplete="new-password"></label></fieldset>
-{{if and .keyConfigured .choices}}<fieldset data-auth-when="{{.prefix}}_mode:saved"><label>{{t .lang "onboarding_saved"}}<span class="select-control"><select name="{{.prefix}}_saved" data-required-when-active><option value="">—</option>{{range .choices}}<option value="{{.ID}}:{{.Revision}}">{{.ID}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label></fieldset>{{end}}
+{{if and .keyConfigured (or .choices .dynamicChoices)}}<fieldset data-auth-when="{{.prefix}}_mode:saved"><label>{{t .lang "onboarding_saved"}}<span class="select-control"><select name="{{.prefix}}_saved" data-required-when-active><option value="">—</option>{{range .choices}}<option value="{{.ID}}:{{.Revision}}">{{.ID}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label></fieldset>{{end}}
 {{if .keyConfigured}}<fieldset data-auth-when="{{.prefix}}_mode:password,key"><legend>{{t .lang "onboarding_optional_save"}}</legend><p class="sub">{{t .lang "onboarding_save_help"}}</p>
 <label>{{t .lang "onboarding_save_id"}}<input name="{{.prefix}}_save_id" dir="ltr" autocomplete="off"></label>
-{{if .choices}}<label>{{t .lang "onboarding_replace"}}<span class="select-control"><select name="{{.prefix}}_replace"><option value="">—</option>{{range .choices}}<option value="{{.ID}}:{{.Revision}}">{{.ID}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>{{end}}</fieldset>{{end}}
+{{if or .choices .dynamicChoices}}<label>{{t .lang "onboarding_replace"}}<span class="select-control"><select name="{{.prefix}}_replace"><option value="">—</option>{{range .choices}}<option value="{{.ID}}:{{.Revision}}">{{.ID}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>{{end}}</fieldset>{{end}}
 </fieldset>
 {{end}}
 {{define "onboarding_hidden"}}<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="manifest" value="{{.Onboarding.Manifest}}"><input type="hidden" name="revision" value="{{.Onboarding.Revision}}">{{end}}
@@ -37,9 +37,19 @@
 </form>{{end}}
 {{end}}
 {{define "onboarding_profile_peer"}}
+{{if .observe}}<div class="fields" data-ssh-peer="{{.prefix}}" data-observed="{{t .lang "onboarding_observed_key"}}" data-selected="{{t .lang "onboarding_key_selected"}}" data-failed="{{t .lang "onboarding_peer_lookup_failed"}}" data-saved-found="{{t .lang "onboarding_saved_found"}}" data-saved-empty="{{t .lang "onboarding_saved_empty"}}" data-working="{{t .lang "working"}}">{{end}}
 <label>{{t .lang "onboarding_endpoint"}}<input name="{{.prefix}}_address" value="{{.peer.Address}}" dir="ltr" placeholder="host:22" {{if .optional}}data-required-when-active{{else}}required{{end}}></label>
 <label>{{t .lang "onboarding_account"}}<input name="{{.prefix}}_user" value="{{.peer.User}}" dir="ltr" {{if .optional}}data-required-when-active{{else}}required{{end}}></label>
 <label>{{t .lang "onboarding_host_key"}}<input name="{{.prefix}}_host_key" value="{{.peer.HostKeySHA256}}" dir="ltr" placeholder="SHA256:…" spellcheck="false" {{if .optional}}data-required-when-active{{else}}required{{end}}></label>
+{{if .observe}}
+<small class="field-help">{{t .lang "onboarding_observe_key_help"}}</small>
+<div class="context-actions">
+<button type="button" data-ssh-observe>{{t .lang "onboarding_observe_key"}}</button>
+{{if .keyConfigured}}<button type="button" data-ssh-find-saved>{{t .lang "onboarding_find_saved"}}</button>{{end}}
+</div>
+<p class="sub" role="status" aria-live="polite" data-ssh-result></p>
+<button type="button" data-ssh-use-key hidden>{{t .lang "onboarding_select_key"}}</button>
+</div>{{end}}
 {{end}}
 {{define "onboarding_profile_create"}}
 <section class="card"><h2>{{t .Lang "onboarding_create"}}</h2>
@@ -163,7 +173,7 @@
 <section class="card"><p>{{t .Lang "onboarding_independent_help"}}</p>
 {{if .Onboarding.ProfilesUnavailable}}<p class="alert">{{t .Lang "onboarding_profiles_unavailable"}}</p>{{end}}
 {{if .Onboarding.Profiles}}
-<form method="post" action="/node-onboarding/{{$i.Mode}}" class="fields busy-form" data-working="{{t .Lang "working"}}">
+<form method="post" action="/node-onboarding/{{$i.Mode}}" class="fields busy-form" data-working="{{t .Lang "working"}}" {{if eq $i.Mode "ssh"}}data-ssh-selection{{end}}>
 <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="operation" value="{{$i.ID}}">
 <label>{{t .Lang "node"}}<input name="node" value="{{$i.Node}}" dir="ltr" required></label>
 <label>{{t .Lang "onboarding_profile"}}<span class="select-control"><select name="profile" required><option value="">—</option>{{range .Onboarding.Profiles}}<option value="{{.Selection}}" {{if or (eq $i.Profile .Selection) (and (not $i.Profile) (eq .ID "default"))}}selected{{end}}>{{.ID}} · {{.Version}}{{if .IssuerSHA256}} · {{t $.Lang "onboarding_issuer_configured"}}{{end}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>
@@ -176,16 +186,16 @@
 <div class="field"><label for="independent-cert-expiry">{{t .Lang "onboarding_certificate_expiry"}}</label><input id="independent-cert-expiry" name="certificate_expiry" type="datetime-local" dir="ltr" value="{{$i.CertificateExpiry}}" aria-describedby="independent-cert-help"><small id="independent-cert-help" class="field-help">{{t .Lang "onboarding_cert_default"}}</small></div>
 {{if eq $i.Mode "ssh"}}
 <fieldset><legend>{{t .Lang "onboarding_target"}}</legend>
-{{template "onboarding_profile_peer" (dict "lang" .Lang "prefix" "target" "peer" $i.Target "optional" false)}}
-{{template "onboarding_fields" (dict "lang" .Lang "prefix" "target" "label" "onboarding_auth_mode" "keyConfigured" .Onboarding.KeyConfigured)}}
+{{template "onboarding_profile_peer" (dict "lang" .Lang "prefix" "target" "peer" $i.Target "optional" false "observe" true "keyConfigured" .Onboarding.KeyConfigured)}}
+{{template "onboarding_fields" (dict "lang" .Lang "prefix" "target" "label" "onboarding_auth_mode" "keyConfigured" .Onboarding.KeyConfigured "dynamicChoices" true "choices" .Onboarding.TargetChoices)}}
 </fieldset>
 <label>{{t .Lang "onboarding_route"}}<span class="select-control"><select name="jump_enabled"><option value="no" {{if ne $i.JumpEnabled "yes"}}selected{{end}}>{{t .Lang "onboarding_direct"}}</option><option value="yes" {{if eq $i.JumpEnabled "yes"}}selected{{end}}>{{t .Lang "onboarding_jump"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label>
 <fieldset data-auth-when="jump_enabled:yes"><legend>{{t .Lang "onboarding_jump"}}</legend>
-{{template "onboarding_profile_peer" (dict "lang" .Lang "prefix" "jump" "peer" $i.Jump "optional" true)}}
-{{template "onboarding_fields" (dict "lang" .Lang "prefix" "jump" "label" "onboarding_auth_mode" "keyConfigured" .Onboarding.KeyConfigured)}}
+{{template "onboarding_profile_peer" (dict "lang" .Lang "prefix" "jump" "peer" $i.Jump "optional" true "observe" true "keyConfigured" .Onboarding.KeyConfigured)}}
+{{template "onboarding_fields" (dict "lang" .Lang "prefix" "jump" "label" "onboarding_auth_mode" "keyConfigured" .Onboarding.KeyConfigured "dynamicChoices" true "choices" .Onboarding.JumpChoices)}}
 </fieldset>
 <p class="sub">{{t .Lang "onboarding_ssh_privilege_help"}}</p>
-<label class="check"><input type="checkbox" name="confirm" value="yes" required>{{t .Lang "onboarding_confirm_effect"}}</label>
+<label class="check"><input type="checkbox" name="confirm" value="yes" required>{{t .Lang "onboarding_create_confirm"}}</label>
 {{end}}
 <button class="primary" type="submit">{{if eq $i.Mode "ssh"}}{{t .Lang "onboarding_ssh_install"}}{{else if eq $i.Mode "command"}}{{t .Lang "onboarding_command_create"}}{{else}}{{t .Lang "onboarding_independent_create"}}{{end}}</button>
 </form>
@@ -206,11 +216,12 @@
 <p class="sub">{{t .Lang "onboarding_ssh_status_help"}}</p></section>
 {{if and (ne $i.State "onboarding_cancelled") (or (not $i.SSHResult) (ne $i.SSHResult.State "onboarding_ssh_completed"))}}
 <section class="card"><h2>{{t .Lang "onboarding_ssh_retry"}}</h2><p>{{t .Lang "onboarding_ssh_retry_help"}}</p>
+{{if .Onboarding.SSHChoicesUnavailable}}<p class="sub" role="status">{{t .Lang "onboarding_saved_unavailable"}}</p>{{end}}
 <form method="post" action="/node-onboarding/ssh/{{$i.ID}}" class="fields busy-form" data-working="{{t .Lang "working"}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <label>{{t .Lang "onboarding_ssh_invitation"}}<input type="password" name="invitation" value="{{$i.Invitation}}" dir="ltr" autocomplete="off" required></label>
-{{template "onboarding_fields" (dict "lang" .Lang "prefix" "target" "label" "onboarding_target" "keyConfigured" .Onboarding.KeyConfigured)}}
-{{if eq $i.JumpEnabled "yes"}}{{template "onboarding_fields" (dict "lang" .Lang "prefix" "jump" "label" "onboarding_jump" "keyConfigured" .Onboarding.KeyConfigured)}}{{end}}
+{{template "onboarding_fields" (dict "lang" .Lang "prefix" "target" "label" "onboarding_target" "keyConfigured" .Onboarding.KeyConfigured "choices" .Onboarding.TargetChoices)}}
+{{if eq $i.JumpEnabled "yes"}}{{template "onboarding_fields" (dict "lang" .Lang "prefix" "jump" "label" "onboarding_jump" "keyConfigured" .Onboarding.KeyConfigured "choices" .Onboarding.JumpChoices)}}{{end}}
 <label class="check"><input type="checkbox" name="confirm" value="yes" required>{{t .Lang "onboarding_confirm_effect"}}</label>
 <button class="primary" name="action" value="ssh-install">{{t .Lang "onboarding_ssh_retry"}}</button></form></section>
 {{end}}

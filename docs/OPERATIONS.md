@@ -229,6 +229,21 @@ and the same existing immutable executable store, Controller trust/config,
 IP-SAN dashboard certificate, owner, default SSH onboarding catalog/profile,
 and native systemd ownership/activation contracts. The default dashboard
 is HTTPS on port 7788, the Agent management listener is on 7790.
+In the R1 development candidate, interactive native setup prompts for the
+initial Owner name (Enter selects the default) and a password (Enter
+generates one). Custom password entry is not echoed and requires
+confirmation. The secret is retained in the existing protected setup
+intent directory, never in its JSON, a command argument or a log.
+When the verified installation completes, the private controlling
+terminal can display the initial credential only if it still matches
+the current Owner and password hash. Take care when recording a terminal
+session. A changed or removed credential is not reset or reconstructed.
+Retrying the same retained setup reuses omitted Owner/password-file
+choices; an explicitly different selection still requires reconciliation.
+Use `-non-interactive`, or `-json`, for automation without prompts or
+credential display. The existing explicit `-owner` and `-password-file`
+options remain available. This behavior requires the new native
+candidate executable, not the currently published Preview 2 launcher.
 The short result identifies the selected dashboard endpoint, public
 certificate and root-only initial password file. Retrieve the public
 certificate over the independently authenticated administrative channel
@@ -237,7 +252,11 @@ not a public browser CA. The generated password file can be removed
 after the operator has securely saved or changed the initial password.
 Use `-json` for the full structured receipt. The result distinguishes
 actual service readiness and direct local verified HTTPS from an
-observed local listener with an unverified external HTTPS ingress.
+locally verified dashboard HTTP backend behind an unverified external
+HTTPS ingress, or a TCP-only observation for a separately configured
+non-loopback remote ingress. A same-host backend must answer the actual
+login endpoint with the selected public Host; an open socket alone is
+not sufficient evidence. No external reachability is inferred.
 
 Use `-help` for the actual options. `-listen`, `-panel-listen`,
 `-controller-url` and `-panel-url` select different local/public
@@ -1219,7 +1238,18 @@ Relay provisioning remains separate work. Use only a release implementing the se
 For ordinary **SSH-assisted installation → Install & Connect**, select the
 same verified release/profile, optional mirror, enrollment and management
 routes, and the authorized target SSH administrator with independently
-verified host-key pin. An optional separately pinned SSH jump is a transport
+verified host-key pin. The development form can explicitly observe the
+negotiated fingerprint and algorithm before sending credentials to the
+target. Compare the observed key against trusted host information and
+select it explicitly, or enter the known pin manually; observation does
+not establish trust automatically. When observing the target through a
+jump, the already pinned jump alone authenticates with the selected
+operation-only or saved credentials. No target credentials or install
+command are sent during observation. Saved credential lookup returns
+only metadata matching the exact address, account and pin, and retry
+offers matching choices from the retained peer. No automatic saving or
+selection occurs; manual authentication remains available.
+An optional separately pinned SSH jump is a transport
 for installation, not an Agent relay. The ordinary path downloads the
 matching launcher and executable directly on the target, using the same
 release-bound script as Install with command; it does not stage a bundle

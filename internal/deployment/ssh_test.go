@@ -383,3 +383,69 @@ func TestSSHIdentityActionSelection(t *testing.T) {
 		t.Fatal("unselected executable accepted")
 	}
 }
+
+func TestSSHHostKeyObservationBeforeAuthentication(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	target := startSSHFixture(t, "target-fixture-secret", nil, "")
+	unknown := target.peer
+	unknown.HostKeySHA256 = ""
+	got, err := ObserveSSHHostKey(ctx, unknown, nil)
+	if err != nil || got.Peer != target.peer || got.Algorithm != ssh.KeyAlgoED25519 || got.ObservedAt.IsZero() {
+		t.Fatal("unexpected negotiated host key", got, err)
+	}
+	if target.authAttempts.Load() != 0 {
+		t.Fatal("target authentication attempted during key discovery")
+	}
+	jump := startSSHFixture(t, "jump-fixture-secret", nil, target.peer.Address)
+	auth, err := SSHPassword("jump-fixture-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	login, err := NewSSHLogin(jump.peer, auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = ObserveSSHHostKey(ctx, unknown, &login)
+	if err != nil || got.Peer != target.peer || jump.authAttempts.Load() != 1 || target.authAttempts.Load() != 0 {
+		t.Fatal("jump observation did not preserve independent trust", got, err)
+	}
+	wrong := jump.peer
+	wrong.HostKeySHA256 = target.peer.HostKeySHA256
+	bad, err := NewSSHLogin(wrong, auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err = ObserveSSHHostKey(ctx, unknown, &bad); err == nil || got.Peer.HostKeySHA256 != "" || jump.authAttempts.Load() != 1 {
+		t.Fatal("untrusted jump authenticated", got, err)
+	}
+}
+
+func TestSSHHostKeyObservationCancellation(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		conn, e := listener.Accept()
+		if e == nil {
+			defer conn.Close()
+			// A peer which never completes the handshake.
+			io.Copy(io.Discard, conn)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	got, err := ObserveSSHHostKey(ctx, SSHPeer{Address: listener.Addr().String(), User: "fixture"}, nil)
+	if err == nil || got.Peer.HostKeySHA256 != "" {
+		t.Fatal("uncompleted observation accepted", got, err)
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("observation connection was not closed")
+	}
+}

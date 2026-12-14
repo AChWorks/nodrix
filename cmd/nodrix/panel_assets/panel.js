@@ -21,6 +21,126 @@ function bindFieldDescriptions(root) {
     }
   }
 }
+// Observing a negotiated host key never selects/trusts it automatically.
+// Keep the draft and operation-only credentials in the existing form;
+// send only the exact fields needed by the owner-authorized action.
+function bindSSHPeerSelection(form, listen, signal) {
+  const value = name => form.elements.namedItem(name)?.value || "";
+  const peerValues = (prefix, withPin) => ["address", "user", ...(withPin ? ["host_key"] : [])].map(key => value(prefix + "_" + key));
+  const observeKey = prefix => JSON.stringify([
+    ...peerValues(prefix, false),
+    ...(prefix === "target" ? [value("jump_enabled"), ...(value("jump_enabled") === "yes" ? peerValues("jump", true) : [])] : [])
+  ]);
+  const choicesKey = prefix => JSON.stringify(peerValues(prefix, true));
+  function parameters(prefix, action) {
+    const params = new URLSearchParams({csrf:value("csrf"), peer:prefix, action});
+    const add = names => names.forEach(name => params.set(name, value(name)));
+    add([prefix + "_address", prefix + "_user", prefix + "_host_key"]);
+    if (action === "observe" && prefix === "target" && value("jump_enabled") === "yes") {
+      add(["jump_enabled", "jump_address", "jump_user", "jump_host_key", "jump_mode"]);
+      const names = {password:["jump_password"], key:["jump_key","jump_passphrase"], saved:["jump_saved"]};
+      add(names[value("jump_mode")] || []);
+    }
+    return params;
+  }
+  for (const group of form.querySelectorAll("[data-ssh-peer]")) {
+    const prefix = group.dataset.sshPeer;
+    const status = group.querySelector("[data-ssh-result]");
+    const observe = group.querySelector("[data-ssh-observe]");
+    const use = group.querySelector("[data-ssh-use-key]");
+    const saved = group.querySelector("[data-ssh-find-saved]");
+    const pin = form.elements.namedItem(prefix + "_host_key");
+    let observation = null, observedSelection = "", listedSelection = choicesKey(prefix), serial = 0;
+    const lists = [form.elements.namedItem(prefix + "_saved"), form.elements.namedItem(prefix + "_replace")].filter(Boolean);
+    function setChoices(items) {
+      for (const list of lists) {
+        const selected = list.value;
+        while (list.options.length > 1) list.remove(1);
+        for (const item of items) {
+          const option = document.createElement("option");
+          option.value = item.id + ":" + item.revision;
+          option.textContent = item.id;
+          list.appendChild(option);
+        }
+        if ([...list.options].some(option => option.value === selected)) list.value = selected;
+      }
+    }
+    const invalidate = () => {
+      if (observation && observedSelection !== observeKey(prefix)) {
+        observation = null;
+        use.hidden = true;
+        status.textContent = "";
+      }
+      const current = choicesKey(prefix);
+      if (listedSelection !== current) {
+        setChoices([]);
+        listedSelection = current;
+        if (!observation) status.textContent = "";
+      }
+    };
+    listen(form, "input", invalidate);
+    listen(form, "change", invalidate);
+    async function request(action) {
+      const seq = ++serial;
+      const key = action === "observe" ? observeKey(prefix) : choicesKey(prefix);
+      if (action === "observe") {
+        observation = null;
+        use.hidden = true;
+      }
+      const payload = parameters(prefix, action);
+      status.textContent = group.dataset.working;
+      observe.disabled = true;
+      if (saved) saved.disabled = true;
+      try {
+        const response = await fetch("/node-onboarding/ssh/peer", {
+          method:"POST", credentials:"same-origin", cache:"no-store", body:payload, signal
+        });
+        const data = await response.json();
+        if (signal.aborted || seq !== serial) return;
+        if (key !== (action === "observe" ? observeKey(prefix) : choicesKey(prefix))) {
+          status.textContent = "";
+          return;
+        }
+        if (!response.ok || data.error) {
+          status.textContent = group.dataset.failed + (data.error ? " " + data.error : "");
+          return;
+        }
+        if (action === "observe") {
+          const result = data.observation;
+          if (!result?.peer?.host_key_sha256) throw new Error("missing observation");
+          observation = result;
+          observedSelection = key;
+          status.textContent = group.dataset.observed + " — " + result.algorithm + " · " + result.peer.host_key_sha256;
+          use.hidden = false;
+        } else {
+          const choices = data.credentials || [];
+          setChoices(choices);
+          listedSelection = key;
+          status.textContent = choices.length ? group.dataset.savedFound : group.dataset.savedEmpty;
+        }
+      } catch (_) {
+        if (!signal.aborted && seq === serial) status.textContent = group.dataset.failed;
+      } finally {
+        if (!signal.aborted && seq === serial) {
+          observe.disabled = false;
+          if (saved) saved.disabled = false;
+        }
+      }
+    }
+    listen(observe, "click", () => request("observe"));
+    listen(saved, "click", () => request("credentials"));
+    listen(use, "click", () => {
+      if (!observation || observedSelection !== observeKey(prefix)) return;
+      pin.value = observation.peer.host_key_sha256;
+      observation = null;
+      pin.dispatchEvent(new Event("input", {bubbles:true}));
+      status.textContent = group.dataset.selected;
+      use.hidden = true;
+      pin.focus();
+    });
+  }
+}
+
 function bindPanelView() {
   viewBindings?.abort();
   viewBindings = new AbortController();
@@ -133,6 +253,10 @@ function bindPanelView() {
     };
     listen(select,"change", update);
     update();
+  }
+
+  for (const form of document.querySelectorAll("[data-ssh-selection]")) {
+    bindSSHPeerSelection(form, listen, viewBindings.signal);
   }
 
   // Presentation only: the server still receives and validates the same values.

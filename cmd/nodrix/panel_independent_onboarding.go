@@ -398,7 +398,7 @@ func (p *panel) independentCreateAction(mode string) ownerHandler {
 			// lifetime, not the short Controller database query timeout.
 			err = p.executeIndependentSSH(r.Context(), record, sshAuth, code)
 		}
-		readErr := p.fillIndependentDetail(r, view, record)
+		readErr := p.fillIndependentDetail(r, page.Onboarding, record)
 		view.Command, view.LocalCommand = command, localCommand
 		if mode == "ssh" {
 			if err == nil {
@@ -439,7 +439,8 @@ func independentLocalLauncher(arch string) string {
 	return "install-agent-linux-" + arch + ".sh"
 }
 
-func (p *panel) fillIndependentDetail(r *http.Request, view *panelIndependentView, record independentOnboardingRecord) error {
+func (p *panel) fillIndependentDetail(r *http.Request, onboarding *panelOnboardingView, record independentOnboardingRecord) error {
+	view := onboarding.Independent
 	view.ID, view.Mode, view.Version = record.Profile.ID, record.Mode, record.Profile.Version
 	_, cfg, err := record.Profile.validate(record.Profile.Directory)
 	if err != nil {
@@ -457,6 +458,9 @@ func (p *panel) fillIndependentDetail(r *http.Request, view *panelIndependentVie
 		if err != nil {
 			return err
 		}
+		ctx, cancel := p.operationContext(r)
+		p.fillIndependentSSHChoices(ctx, onboarding, *record.Target, record.Jump)
+		cancel()
 	}
 	view.RegistrationExpiry = record.Profile.RegistrationExpiresAt
 	view.CertificateExpiry = record.Issuer.NotAfter
@@ -520,7 +524,7 @@ func (p *panel) independentDetail(mode string, submit bool) ownerHandler {
 			return
 		}
 		fail := func(err error) {
-			_ = p.fillIndependentDetail(r, view, record)
+			_ = p.fillIndependentDetail(r, page.Onboarding, record)
 			p.fail(w, r, page, "onboarding.independent", err)
 		}
 		if submit {
@@ -586,7 +590,7 @@ func (p *panel) independentDetail(mode string, submit bool) ownerHandler {
 			p.redirect(w, r, independentURL(mode, record.Profile.ID))
 			return
 		}
-		if err = p.fillIndependentDetail(r, view, record); err != nil {
+		if err = p.fillIndependentDetail(r, page.Onboarding, record); err != nil {
 			fail(err)
 			return
 		}

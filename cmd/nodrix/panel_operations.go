@@ -97,6 +97,7 @@ func (p *panel) operationalRoutes() {
 		{"POST /node-onboarding/command/{id}", p.independentDetail("command", true)},
 		{"GET /node-onboarding/ssh", p.independentCreatePage("ssh")},
 		{"POST /node-onboarding/ssh", p.independentCreateAction("ssh")},
+		{"POST /node-onboarding/ssh/peer", p.onboardingPeerAction},
 		{"GET /node-onboarding/ssh/{id}", p.independentDetail("ssh", false)},
 		{"POST /node-onboarding/ssh/{id}", p.independentDetail("ssh", true)},
 		{"GET /node-onboarding/offline", p.independentCreatePage("offline")},

@@ -75,6 +75,7 @@ func setupAgentCommand(ctx context.Context, args []string, out, prompts io.Write
 		if configSelected {
 			selected = filepath.Clean(*config)
 		}
+		fmt.Fprintln(prompts, "Preparing the selected Node identity and enrollment...")
 		*config, err = prepareIndependentJoin(ctx, *join, *version, running.File.Identity, selected)
 		if err != nil {
 			return err
@@ -88,6 +89,7 @@ func setupAgentCommand(ctx context.Context, args []string, out, prompts io.Write
 		if configSelected && filepath.Clean(*config) != filepath.Join(profile.Directory, nodeIdentityConfig) {
 			return agentSetupError("configuration", "selected config differs from the independent profile")
 		}
+		fmt.Fprintln(prompts, "Preparing the local identity and public enrollment request...")
 		request, e := profile.prepare(ctx, profile.Directory, *version, running.File.Identity)
 		if e != nil {
 			return e
@@ -106,11 +108,13 @@ func setupAgentCommand(ctx context.Context, args []string, out, prompts io.Write
 		if configSelected && filepath.Clean(*config) != selected {
 			return agentSetupError("configuration", "selected config differs from the retained response")
 		}
+		fmt.Fprintln(prompts, "Finalizing the selected local Node identity...")
 		if _, err = response.finish(ctx, response.Directory); err != nil {
 			return err
 		}
 		*config = selected
 	}
+	fmt.Fprintln(prompts, "Installing and checking the native Agent service...")
 	result, err := setupAgentHost(ctx, filepath.Clean(*config), exe, running.File.Identity)
 	if *asJSON {
 		return errors.Join(err, emitRecovery(out, result))

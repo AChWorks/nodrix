@@ -31,6 +31,7 @@ type panelOnboardingView struct {
 	Selected                                                                                            *onboardingCatalogEntry
 	Manifest, Revision, Operation, Artifact, Configuration, Phase                                       string
 	KeyConfigured, AuthReady, CatalogConfigured, Ready                                                  bool
+	SSHChoicesUnavailable                                                                               bool
 	TargetChoices, JumpChoices                                                                          []controller.SSHCredentialSelection
 	Preview                                                                                             *onboardingPreviewView
 	RegistrationState, NativePhase, ContactState                                                        string
