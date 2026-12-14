@@ -48,8 +48,21 @@
 {{else if eq .Page "capabilities"}}
 {{template "capabilities" .}}
 {{else if eq .Page "register"}}
-<div class="page-head"><a class="back-link" href="/node-onboarding">{{template "panel_icon" "chevron-right"}}{{t .Lang "node_add"}}</a><h1>{{t .Lang "register"}}</h1><p>{{t .Lang "register_help"}}</p></div>
-<section class="card"><form method="post" action="/nodes/register" class="fields busy-form" data-working="{{t .Lang "working"}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><div class="two-col">{{template "ops_field" (dict "page" . "key" "node" "required" true)}}{{template "ops_field" (dict "page" . "key" "expires_at" "required" true "placeholder" "YYYY-MM-DDTHH:MM:SSZ")}}</div>{{template "ops_field" (dict "page" . "key" "certificate_sha256" "required" true)}}{{template "ops_field" (dict "page" . "key" "join_sha256" "required" true)}}<button class="primary">{{t .Lang "register"}}</button></form></section>
+<div class="page-head"><a class="back-link" href="/node-onboarding">{{template "panel_icon" "chevron-right"}}{{t .Lang "node_add"}}</a><h1>{{t .Lang "onboarding_existing"}}</h1><p>{{t .Lang "register_help"}}</p></div>
+<section class="card fields"><h2>{{t .Lang "register_export"}}</h2><p>{{t .Lang "register_export_help"}}</p>
+{{template "onboarding_copy_command" (dict "lang" .Lang "id" "registration-export-command" "label" "register_export_command" "command" "nodrix enrollment export")}}
+<form method="post" action="/nodes/register" class="fields busy-form" data-working="{{t .Lang "working"}}">
+<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="registration_input" value="document">
+<label>{{t .Lang "register_document"}}<textarea name="registration_document" rows="7" dir="ltr" spellcheck="false" required>{{index .Ops.Form "registration_document"}}</textarea></label>
+<button class="primary" type="submit">{{t .Lang "register"}}</button>
+</form></section>
+<section class="card"><details {{if eq (index .Ops.Form "registration_input") "manual"}}open{{end}}><summary>{{t .Lang "register_manual"}}</summary><p>{{t .Lang "register_help"}}</p>
+<form method="post" action="/nodes/register" class="fields busy-form" data-working="{{t .Lang "working"}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="registration_input" value="manual">
+{{template "ops_field" (dict "page" . "key" "node" "required" true)}}
+{{template "ops_field" (dict "page" . "key" "certificate_sha256" "required" true)}}
+{{template "ops_field" (dict "page" . "key" "join_sha256" "required" true)}}
+{{template "registration_expiry_fields" (dict "lang" .Lang "name" "expires_at" "mode" (index .Ops.Form "registration_expiry_mode") "value" (index .Ops.Form "expires_at"))}}
+<button class="primary" type="submit">{{t .Lang "register"}}</button></form></details></section>
 {{else if eq .Page "services"}}{{template "service_list" .}}
 {{else if eq .Page "service_edit"}}{{template "service_edit" .}}
 {{else if or (eq .Page "connections") (eq .Page "connection_new") (eq .Page "connection_detail")}}{{template "connections" .}}

@@ -374,6 +374,24 @@ func (c *operatorConsole) recoveryMenu() error {
 	}
 }
 
+// The TUI offers a clear human choice, then uses the same optional
+// RFC3339 value as the native/API registration document.
+func (c *operatorConsole) registrationExpirySelection() (string, error) {
+	for {
+		v, err := c.required("Enrollment expiry: never or RFC3339 date", "انقضای عضویت: never یا تاریخ RFC3339", "never")
+		if err != nil {
+			return "", err
+		}
+		if v == "never" {
+			return "", nil
+		}
+		if _, err := protocol.ParseRegistrationExpiry(v); err == nil {
+			return v, nil
+		}
+		c.line("Enter never or a valid RFC3339 date.", "never یا تاریخ معتبر RFC3339 وارد کنید.")
+	}
+}
+
 func (c *operatorConsole) guidedRegistration() error {
 	v := url.Values{}
 	if err := c.formFields(v, fieldNode); err != nil {
@@ -387,7 +405,7 @@ func (c *operatorConsole) guidedRegistration() error {
 	if err != nil {
 		return err
 	}
-	expiry, err := c.required("Selected future RFC3339 expiration", "زمان انقضای انتخابی RFC3339", "")
+	expiry, err := c.registrationExpirySelection()
 	if err != nil {
 		return err
 	}

@@ -291,7 +291,7 @@ func finalizeLocalNodeIdentity(ctx context.Context, p localNodeFinalizePlan) (ou
 	if err = ctx.Err(); err != nil {
 		return
 	}
-	if _, err = time.Parse(time.RFC3339, p.RegistrationExpiresAt); err != nil {
+	if _, err = protocol.ParseRegistrationExpiry(p.RegistrationExpiresAt); err != nil {
 		return out, identityFailure("registration_expiry", "validation", "select ordinary registration expiry", err)
 	}
 	node, err := readLocalNodeIdentity(p.Directory)
@@ -313,7 +313,7 @@ func finalizeSelectedNodeIdentity(ctx context.Context, directory, registrationEx
 	if err = ctx.Err(); err != nil {
 		return
 	}
-	if _, err = time.Parse(time.RFC3339, registrationExpiry); err != nil {
+	if _, err = protocol.ParseRegistrationExpiry(registrationExpiry); err != nil {
 		return out, identityFailure("registration_expiry", "validation", "select ordinary registration expiry", err)
 	}
 	chain, leaf, canonical, err := identityCertificateChain(raw)

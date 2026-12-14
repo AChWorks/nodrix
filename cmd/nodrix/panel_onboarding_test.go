@@ -277,3 +277,30 @@ func TestOnboardingPeerEndpointFields(t *testing.T) {
 		t.Fatal(view)
 	}
 }
+
+func TestOnboardingRegistrationExpiryFields(t *testing.T) {
+	for _, tc := range []struct {
+		mode, value, want string
+		invalid           bool
+	}{
+		{"", "", "", true},
+		{"never", "", "", false},
+		{"never", "2027-01-01T00:00:00Z", "", false},
+		{"date", "2027-01-01T00:00:00Z", "2027-01-01T00:00:00Z", false},
+		{"date", "2027-01-01T03:30:00+03:30", "2027-01-01T00:00:00Z", false},
+		{"date", "", "", true},
+		{"date", "never", "", true},
+		{"unknown", "", "", true},
+	} {
+		got, err := onboardingRegistrationExpiry(tc.mode, tc.value)
+		if (err != nil) != tc.invalid || got != tc.want {
+			t.Fatal(tc, got, err)
+		}
+	}
+	if v := registrationExpiryForm("", "2027-01-01T00:00:00Z"); v.Mode != "date" || v.Date != "2027-01-01T00:00:00" {
+		t.Fatal(v)
+	}
+	if v := registrationExpiryForm("date", ""); v.Mode != "date" || v.Date != "" {
+		t.Fatal("invalid custom date selection silently reset", v)
+	}
+}

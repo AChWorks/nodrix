@@ -34,6 +34,10 @@ func TestOnboardingBrowserFixture(t *testing.T) {
 		if state == "create" || state == "external" || strings.HasPrefix(state, "onboarding_identity_") {
 			view = onboardingIdentityTemplateFixture(lang, state)
 		}
+		if state == "existing-agent" {
+			view.Page = "register"
+			view.Ops = &panelOperations{Form: map[string]string{}}
+		}
 		if state == "independent-ssh" {
 			view = onboardingIdentityTemplateFixture(lang, "create")
 			view.Page = "onboarding_ssh"

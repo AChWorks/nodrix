@@ -477,12 +477,44 @@ func (p *panel) operationalRegister(w http.ResponseWriter, r *http.Request, s pa
 	if !ok {
 		return
 	}
-	for _, k := range []string{"node", "certificate_sha256", "join_sha256", "expires_at"} {
-		v.Ops.Form[k] = r.PostForm.Get(k)
+	var x protocol.NodeRegistration
+	switch r.PostForm.Get("registration_input") {
+	case "document":
+		// The pasted document is untrusted and could contain accidentally
+		// pasted private material. Never retain or echo its raw contents.
+		if err := decodeConfig(strings.NewReader(r.PostForm.Get("registration_document")), &x); err != nil ||
+			!protocol.ValidID(x.Node) || !protocol.ValidDigest(x.CertificateSHA256) || !protocol.ValidDigest(x.JoinSHA256) {
+			p.fail(w, r, v, "register", panelError("registration.document", "Paste the registration JSON with the Node ID and SHA-256 digests only."))
+			return
+		}
+		if _, err := protocol.ParseRegistrationExpiry(x.ExpiresAt); err != nil {
+			p.fail(w, r, v, "register", panelError("registration.document", "The optional registration expiry must be an RFC3339 timestamp."))
+			return
+		}
+		// Retain only the validated typed, non-secret selection on error.
+		raw, err := json.MarshalIndent(x, "", "  ")
+		if err != nil {
+			p.fail(w, r, v, "register", err)
+			return
+		}
+		v.Ops.Form["registration_document"] = string(raw)
+	case "manual":
+		for _, k := range []string{"node", "certificate_sha256", "join_sha256", "expires_at", "registration_expiry_mode"} {
+			v.Ops.Form[k] = r.PostForm.Get(k)
+		}
+		v.Ops.Form["registration_input"] = "manual"
+		expiry, err := onboardingRegistrationExpiry(v.Ops.Form["registration_expiry_mode"], v.Ops.Form["expires_at"])
+		if err != nil {
+			p.fail(w, r, v, "register", err)
+			return
+		}
+		x = protocol.NodeRegistration{Node: v.Ops.Form["node"], CertificateSHA256: v.Ops.Form["certificate_sha256"], JoinSHA256: v.Ops.Form["join_sha256"], ExpiresAt: expiry}
+	default:
+		p.fail(w, r, v, "register", panelError("registration.input", "Select a registration document or manual digests."))
+		return
 	}
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
-	x := protocol.NodeRegistration{Node: v.Ops.Form["node"], CertificateSHA256: v.Ops.Form["certificate_sha256"], JoinSHA256: v.Ops.Form["join_sha256"], ExpiresAt: v.Ops.Form["expires_at"]}
 	if err := p.backup.store.Register(ctx, x); err != nil {
 		p.fail(w, r, v, "register", err)
 		return

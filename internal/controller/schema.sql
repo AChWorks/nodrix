@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS controller_identity (
 ALTER TABLE controller_identity ADD COLUMN IF NOT EXISTS source_clock_seed bytea;
 CREATE TABLE IF NOT EXISTS nodes (
  id text PRIMARY KEY, certificate text NOT NULL UNIQUE,
- join_digest text NOT NULL, join_expires timestamptz NOT NULL,
+ join_digest text NOT NULL, join_expires timestamptz,
  enrolled boolean NOT NULL DEFAULT false, revoked boolean NOT NULL DEFAULT false,
  last_seen timestamptz
 );

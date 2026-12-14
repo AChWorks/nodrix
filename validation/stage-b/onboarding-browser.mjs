@@ -49,6 +49,14 @@ export async function validateOnboardingBrowser(page, base) {
     await route.selectOption("no"); await issuer.selectOption("manual");
     const profileFields=await route.evaluate(e=>Array.from(new FormData(e.form).keys()));
     if(profileFields.includes("jump_address")||profileFields.includes("certificate_expiry"))throw Error("inactive profile fields included");
+    const expiryMode=page.locator('select[name=registration_expiry_mode]');
+    const expiryDate=page.locator('input[name=registration_expiry]');
+    if(await expiryMode.inputValue()!=="never"||await expiryDate.isVisible()||await expiryDate.isEnabled())throw Error("expiry default differs");
+    await expiryMode.selectOption("date");
+    if(!await expiryDate.isVisible()||!await expiryDate.isEnabled()||!await expiryDate.evaluate(e=>e.required))throw Error("finite expiry control missing");
+    await expiryDate.fill("2027-01-01T12:30");
+    await expiryMode.selectOption("never");
+    if(await expiryDate.isEnabled()||(await expiryMode.evaluate(e=>new FormData(e.form).has("registration_expiry"))))throw Error("inactive date submitted");
     if(errors.length)throw Error(JSON.stringify(errors));
     await page.setViewportSize({width:1024,height:720});
     await page.goto(base+"?lang=fa&state=create");
@@ -86,6 +94,24 @@ export async function validateIndependentSSHBrowser(page, base) {
             if(await page.locator("[name=target_port]").inputValue()!=="22")throw Error("default port missing");
             matrix.push({lang,theme,width});
         }
+        const existing=[];
+        for(const lang of ["en","fa"])for(const theme of ["light","dark"])for(const width of [1440,768,390,320]){
+            await page.setViewportSize({width,height:900});
+            await page.goto(base+"?lang="+lang+"&state=existing-agent");
+            await page.evaluate(t=>{localStorage.setItem("nodrix-theme",t);document.documentElement.dataset.theme=t;},theme);
+            await page.evaluate(()=>document.fonts.ready);
+            const actual=await page.evaluate(()=>({width:document.documentElement.scrollWidth,dir:document.documentElement.dir}));
+            if(actual.width>width+1||actual.dir!==(lang==="fa"?"rtl":"ltr")||!await page.locator('[name=registration_document]').isVisible())throw Error("existing Agent view differs "+JSON.stringify(actual));
+            const manual=page.locator('details').filter({has:page.locator('input[name=registration_input][value=manual]')});
+            await manual.locator("summary").click();
+            const mode=manual.locator('[name=registration_expiry_mode]');
+            const date=manual.locator('[name=expires_at]');
+            if(await mode.inputValue()!=="never"||await date.isEnabled())throw Error("manual expiry default");
+            await mode.selectOption("date");
+            if(!await date.isVisible()||!await date.evaluate(e=>e.required))throw Error("manual finite selection");
+            existing.push({lang,theme,width});
+        }
+        await page.goto(base+"?lang=fa&state=independent-ssh");
         const target=page.locator('[data-ssh-peer=target]');
         const pin=page.locator('[name=target_host_key]');
         await page.locator('[name=target_host]').fill("127.0.0.1");
@@ -128,7 +154,7 @@ export async function validateIndependentSSHBrowser(page, base) {
         await page.locator('[data-copy-target=join-command]').click();
         await page.waitForFunction(()=>{const e=document.querySelector("#join-command");return e.selectionStart===0&&e.selectionEnd===e.value.length;});
         if(errors.length)throw Error(JSON.stringify(errors));
-        return {matrixCount:matrix.length,explicitTrust:true,splitEndpoint:true,staleCredentialReset:true,jumpOnly:true,staleObservationInvalidated:true,clipboardExact:true,manualCopyFallback:true,errors};
+        return {matrixCount:matrix.length,existingAgentMatrix:existing.length,expirySelection:true,explicitTrust:true,splitEndpoint:true,staleCredentialReset:true,jumpOnly:true,staleObservationInvalidated:true,clipboardExact:true,manualCopyFallback:true,errors};
     } finally {
         await page.unroute(pattern,reply);
         await page.context().clearPermissions();

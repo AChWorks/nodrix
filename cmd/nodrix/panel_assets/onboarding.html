@@ -70,7 +70,7 @@
 <label>{{t .Lang "onboarding_route"}}<span class="select-control"><select name="jump_enabled"><option value="no" {{if ne $form.JumpEnabled "yes"}}selected{{end}}>{{t .Lang "onboarding_direct"}}</option><option value="yes" {{if eq $form.JumpEnabled "yes"}}selected{{end}}>{{t .Lang "onboarding_jump"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label>
 <fieldset data-auth-when="jump_enabled:yes"><legend>{{t .Lang "onboarding_jump"}}</legend>{{template "onboarding_profile_peer" (dict "lang" .Lang "prefix" "jump" "peer" $form.Jump "optional" true)}}</fieldset>
 <p class="sub">{{t .Lang "onboarding_peer_help"}}</p>
-<label>{{t .Lang "onboarding_registration_expiry"}}<input name="registration_expiry" type="datetime-local" dir="ltr" value="{{$form.RegistrationExpiry}}" required></label>
+{{template "registration_expiry_fields" (dict "lang" .Lang "name" "registration_expiry" "mode" $form.RegistrationExpiryMode "value" $form.RegistrationExpiry)}}
 <label>{{t .Lang "onboarding_issuance"}}<span class="select-control"><select name="issuer_mode"><option value="manual" {{if ne $form.IssuerMode "dedicated"}}selected{{end}}>{{t .Lang "onboarding_external_issuer"}}</option><option value="dedicated" {{if eq $form.IssuerMode "dedicated"}}selected{{end}}>{{t .Lang "onboarding_dedicated_issuer"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label>
 <fieldset data-auth-when="issuer_mode:dedicated"><p class="sub">{{t .Lang "onboarding_issuer_help"}}</p><label>{{t .Lang "onboarding_certificate_expiry"}}<input name="certificate_expiry" type="datetime-local" dir="ltr" value="{{$form.CertificateExpiry}}" data-required-when-active></label></fieldset>
 <label class="check"><input type="checkbox" name="confirm" value="yes" required>{{t .Lang "onboarding_create_confirm"}}</label>
@@ -187,7 +187,7 @@
 <div class="field"><label for="independent-enrollment-route">{{t .Lang "onboarding_enrollment_route"}}</label><input id="independent-enrollment-route" name="enrollment_dial_address" dir="ltr" value="{{$i.EnrollmentDialAddress}}" placeholder="relay.example.com:443" aria-describedby="independent-enrollment-route-help"><small id="independent-enrollment-route-help" class="field-help">{{t .Lang "onboarding_enrollment_route_help"}}</small></div>
 {{end}}
 <div class="field"><label for="independent-management-route">{{t .Lang "onboarding_management_route"}}</label><input id="independent-management-route" name="management_dial_address" dir="ltr" value="{{$i.ManagementDialAddress}}" placeholder="relay.example.com:7790" aria-describedby="independent-management-route-help"><small id="independent-management-route-help" class="field-help">{{t .Lang "onboarding_management_route_help"}}</small></div>
-<label>{{t .Lang "onboarding_registration_expiry"}}<input name="registration_expiry" type="datetime-local" dir="ltr" value="{{$i.RegistrationExpiry}}" required></label>
+{{template "registration_expiry_fields" (dict "lang" .Lang "name" "registration_expiry" "mode" $i.RegistrationExpiryMode "value" $i.RegistrationExpiry)}}
 <div class="field"><label for="independent-cert-expiry">{{t .Lang "onboarding_certificate_expiry"}}</label><input id="independent-cert-expiry" name="certificate_expiry" type="datetime-local" dir="ltr" value="{{$i.CertificateExpiry}}" aria-describedby="independent-cert-help"><small id="independent-cert-help" class="field-help">{{t .Lang "onboarding_cert_default"}}</small></div>
 {{if eq $i.Mode "ssh"}}
 <fieldset><legend>{{t .Lang "onboarding_target"}}</legend>
@@ -206,10 +206,10 @@
 </form>
 {{else}}<p class="empty">{{t .Lang "onboarding_profiles_empty"}}</p>{{end}}
 {{if eq $i.Mode "ssh"}}<p><a href="/node-onboarding/bundles">{{t .Lang "onboarding_ssh_advanced"}}</a></p>{{end}}<p><a href="https://github.com/AChWorks/nodrix/blob/main/docs/OPERATIONS.md#prepare-a-new-node-identity-localindependent-issuer">{{t .Lang "onboarding_manual_guide"}}</a></p></section>
-{{if $i.Selections}}<section class="card"><h2>{{t .Lang "onboarding_command_status"}}</h2><ul class="plain-list">{{range $i.Selections}}<li><a href="/node-onboarding/{{$i.Mode}}/{{.ID}}"><bdi>{{.Node}}</bdi> · <bdi>{{.Version}}</bdi> · <bdi>{{.Expiry}}</bdi></a></li>{{end}}</ul></section>{{end}}
+{{if $i.Selections}}<section class="card"><h2>{{t .Lang "onboarding_command_status"}}</h2><ul class="plain-list">{{range $i.Selections}}<li><a href="/node-onboarding/{{$i.Mode}}/{{.ID}}"><bdi>{{.Node}}</bdi> · <bdi>{{.Version}}</bdi> · {{template "registration_expiry_display" (dict "lang" $.Lang "value" .Expiry)}}</a></li>{{end}}</ul></section>{{end}}
 {{else}}
 <section class="card"><div class="section-head"><h2>{{t .Lang "onboarding_command_status"}}</h2><span class="status">{{t .Lang $i.State}}</span></div>
-<dl><dt>{{t .Lang "node"}}</dt><dd><bdi>{{$i.Node}}</bdi></dd><dt>{{t .Lang "id"}}</dt><dd><bdi>{{$i.ID}}</bdi></dd><dt>{{t .Lang "onboarding_version"}}</dt><dd><bdi>{{$i.Version}}</bdi></dd>{{if ne $i.Mode "offline"}}<dt>{{t .Lang "onboarding_mirror"}}</dt><dd>{{if $i.MirrorURL}}<bdi>{{$i.MirrorURL}}</bdi>{{else}}{{t .Lang "onboarding_official_source"}}{{end}}</dd><dt>{{t .Lang "onboarding_enrollment_route"}}</dt><dd>{{if $i.EnrollmentDialAddress}}<bdi>{{$i.EnrollmentDialAddress}}</bdi>{{else}}{{t .Lang "onboarding_direct_route"}}{{end}}</dd>{{end}}<dt>{{t .Lang "onboarding_management_route"}}</dt><dd>{{if $i.ManagementDialAddress}}<bdi>{{$i.ManagementDialAddress}}</bdi>{{else}}{{t .Lang "onboarding_profile_route"}}{{end}}</dd><dt>{{t .Lang "onboarding_registration_expiry"}}</dt><dd><bdi>{{$i.RegistrationExpiry}}</bdi></dd><dt>{{t .Lang "onboarding_certificate_expiry"}}</dt><dd><bdi>{{$i.CertificateExpiry}}</bdi></dd></dl>
+<dl><dt>{{t .Lang "node"}}</dt><dd><bdi>{{$i.Node}}</bdi></dd><dt>{{t .Lang "id"}}</dt><dd><bdi>{{$i.ID}}</bdi></dd><dt>{{t .Lang "onboarding_version"}}</dt><dd><bdi>{{$i.Version}}</bdi></dd>{{if ne $i.Mode "offline"}}<dt>{{t .Lang "onboarding_mirror"}}</dt><dd>{{if $i.MirrorURL}}<bdi>{{$i.MirrorURL}}</bdi>{{else}}{{t .Lang "onboarding_official_source"}}{{end}}</dd><dt>{{t .Lang "onboarding_enrollment_route"}}</dt><dd>{{if $i.EnrollmentDialAddress}}<bdi>{{$i.EnrollmentDialAddress}}</bdi>{{else}}{{t .Lang "onboarding_direct_route"}}{{end}}</dd>{{end}}<dt>{{t .Lang "onboarding_management_route"}}</dt><dd>{{if $i.ManagementDialAddress}}<bdi>{{$i.ManagementDialAddress}}</bdi>{{else}}{{t .Lang "onboarding_profile_route"}}{{end}}</dd><dt>{{t .Lang "onboarding_registration_expiry"}}</dt><dd>{{template "registration_expiry_display" (dict "lang" .Lang "value" $i.RegistrationExpiry)}}</dd><dt>{{t .Lang "onboarding_certificate_expiry"}}</dt><dd><bdi>{{$i.CertificateExpiry}}</bdi></dd></dl>
 <p>{{t .Lang "onboarding_registration_wait"}}</p><div class="context-actions"><a class="button" href="/node-onboarding/{{$i.Mode}}/{{$i.ID}}">{{t .Lang "refresh"}}</a>{{if eq $i.State "enrolled"}}<a class="button" href="/nodes/{{$i.Node}}">{{t .Lang "node"}}</a>{{end}}</div></section>
 {{if ne $i.Mode "offline"}}
 {{if eq $i.Mode "ssh"}}
@@ -250,3 +250,13 @@
 <div class="context-actions"><button type="button" hidden data-copy-target="{{.id}}" data-copy-success="{{t .lang "onboarding_copied"}}" data-copy-manual="{{t .lang "onboarding_copy_manual"}}">{{template "panel_icon" "copy"}}{{t .lang "onboarding_copy"}}</button><span class="sub" role="status" aria-live="polite" data-copy-status></span></div>
 </div>
 {{end}}
+
+{{define "registration_expiry_fields"}}
+{{$choice := registrationExpiryForm .mode .value}}
+<div class="fields">
+<label>{{t .lang "onboarding_registration_expiry"}}<span class="select-control"><select name="registration_expiry_mode"><option value="never" {{if ne $choice.Mode "date"}}selected{{end}}>{{t .lang "onboarding_never_expires"}}</option><option value="date" {{if eq $choice.Mode "date"}}selected{{end}}>{{t .lang "onboarding_expiry_date"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label>
+<fieldset data-auth-when="registration_expiry_mode:date"><label>{{t .lang "onboarding_registration_expiry"}}<input name="{{.name}}" type="datetime-local" step="any" dir="ltr" value="{{$choice.Date}}" data-required-when-active></label></fieldset>
+<small class="field-help">{{t .lang "onboarding_expiry_help"}}</small>
+</div>
+{{end}}
+{{define "registration_expiry_display"}}{{if eq .value ""}}{{t .lang "onboarding_never_expires"}}{{else}}<bdi>{{.value}}</bdi>{{end}}{{end}}

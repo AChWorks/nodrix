@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"time"
 
 	"github.com/AChWorks/nodrix/internal/agent"
 	"github.com/AChWorks/nodrix/internal/artifact"
@@ -18,8 +17,8 @@ import (
 // issuing credentials, opening the Journal or contacting a Controller.
 // A prepared registration is not admission, enrollment or writer handover.
 func prepareLocalEnrollment(ctx context.Context, p localLifecyclePlan) (protocol.NodeRegistration, error) {
-	if p.Binding == nil || p.Binding.Role != deployment.AgentRole || p.RegistrationExpiresAt == "" {
-		return protocol.NodeRegistration{}, lifecycleArgument("select one Agent configuration/account and registration expiration")
+	if p.Binding == nil || p.Binding.Role != deployment.AgentRole {
+		return protocol.NodeRegistration{}, lifecycleArgument("select one Agent configuration/account for enrollment")
 	}
 	b := p.Binding
 	_, id, err := deployment.ReadApplicationConfiguration(ctx, b.Config, b.UID)
@@ -31,7 +30,7 @@ func prepareLocalEnrollment(ctx context.Context, p localLifecyclePlan) (protocol
 	}
 	result, err := observeSelectedApplication(ctx, installationProbeRequest{
 		Role: b.Role, Config: b.Config, Configuration: id, UID: b.UID, GID: b.GID,
-		RegistrationExpiresAt: p.RegistrationExpiresAt, RegistrationEpoch: p.RegistrationEpoch,
+		Enrollment: true, RegistrationExpiresAt: p.RegistrationExpiresAt, RegistrationEpoch: p.RegistrationEpoch,
 	})
 	if err != nil {
 		return protocol.NodeRegistration{}, err
@@ -53,8 +52,8 @@ func prepareAgentRegistration(raw []byte, expiry, expectedEpoch string) (protoco
 	if expectedEpoch != "" && c.Epoch != expectedEpoch {
 		return protocol.NodeRegistration{}, lifecycleArgument("selected Agent configuration has a different Controller epoch")
 	}
-	if _, err := time.Parse(time.RFC3339, expiry); err != nil {
-		return protocol.NodeRegistration{}, lifecycleArgument("select a registration expiration in RFC3339 format")
+	if _, err := protocol.ParseRegistrationExpiry(expiry); err != nil {
+		return protocol.NodeRegistration{}, lifecycleArgument("select an optional registration expiration in RFC3339 format")
 	}
 	// Expiration is evaluated by the actual Controller's admission clock.
 	// Do not impose a second local-clock validity policy on offline prep.

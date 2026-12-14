@@ -112,7 +112,7 @@ func (p independentNodeProfile) validate(directory string) ([]byte, agentConfig,
 	if !protocol.ValidID(p.ID) || p.Directory != directory || !identityDirectory(directory) || p.Version == "" || !exactArtifact(p.Artifact) || !exactArtifact(p.Configuration) {
 		return nil, cfg, onboardingError("profile", "invalid selected independent Agent profile")
 	}
-	if _, err := time.Parse(time.RFC3339, p.RegistrationExpiresAt); err != nil {
+	if _, err := protocol.ParseRegistrationExpiry(p.RegistrationExpiresAt); err != nil {
 		return nil, cfg, onboardingError("profile", "select the ordinary registration expiry")
 	}
 	for _, ca := range [][]byte{p.ServerCA, p.ClientCA} {
@@ -220,8 +220,8 @@ func issueIndependentNode(ctx context.Context, p independentNodeProfile, issuer 
 	if err != nil || !bytes.Equal(trust, p.ClientCA) || g.config.Epoch != r.Request.Epoch {
 		return out, onboardingError("identity", "running Controller epoch or client trust differs from selected profile")
 	}
-	expiry, err := time.Parse(time.RFC3339, p.RegistrationExpiresAt)
-	if err != nil || !expiry.After(time.Now()) {
+	expiry, err := protocol.ParseRegistrationExpiry(p.RegistrationExpiresAt)
+	if err != nil || expiry.ExpiredAt(time.Now()) {
 		return out, onboardingError("identity", "selected registration has expired")
 	}
 	if !protocol.ValidDigest(issuer.SHA256) {

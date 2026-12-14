@@ -7,7 +7,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/deployment"
@@ -120,7 +119,7 @@ func compileLocalOnboardingBundle(ctx context.Context, p localOnboardingBundle) 
 		registration = &r
 		p.RegistrationExpiresAt = r.ExpiresAt
 	}
-	if _, e := time.Parse(time.RFC3339, p.RegistrationExpiresAt); e != nil {
+	if _, e := protocol.ParseRegistrationExpiry(p.RegistrationExpiresAt); e != nil {
 		err = onboardingError("bundle", "select the ordinary registration expiry")
 		return
 	}

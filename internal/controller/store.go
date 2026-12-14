@@ -184,23 +184,28 @@ func (s *Store) migrate(ctx context.Context, key string) error {
 	s.creationMaterialSchema.Store(version >= 21)
 	return nil
 }
-func registrationIdentity(r protocol.NodeRegistration) (time.Time, error) {
-	expiry, e := time.Parse(time.RFC3339, r.ExpiresAt)
+
+// A nullable deadline is the ordinary registration model. Node identity
+// and the single-use credential remain independent of whether a deadline
+// was selected. SQL comparisons must distinguish a real deadline from
+// its absence without changing the exact selected registration.
+func registrationIdentity(r protocol.NodeRegistration) (protocol.RegistrationExpiry, error) {
+	expiry, e := protocol.ParseRegistrationExpiry(r.ExpiresAt)
 	if e != nil || !protocol.ValidID(r.Node) || !protocol.ValidDigest(r.CertificateSHA256) || !protocol.ValidDigest(r.JoinSHA256) {
-		return time.Time{}, diagnostic.Known("register.validate", "validation", errors.New("invalid registration or join expiry"))
+		return protocol.RegistrationExpiry{}, diagnostic.Known("register.validate", "validation", errors.New("invalid registration or join expiry"))
 	}
 	return expiry, nil
 }
 
-func registrationExpiry(r protocol.NodeRegistration) (time.Time, error) {
+func registrationExpiry(r protocol.NodeRegistration) (*time.Time, error) {
 	expiry, err := registrationIdentity(r)
 	if err != nil {
-		return time.Time{}, err
+		return nil, err
 	}
-	if !expiry.After(time.Now()) {
-		return time.Time{}, diagnostic.Known("register.validate", "validation", errors.New("invalid registration or join expiry"))
+	if expiry.ExpiredAt(time.Now()) {
+		return nil, diagnostic.Known("register.validate", "validation", errors.New("invalid registration or join expiry"))
 	}
-	return expiry, nil
+	return expiry.Deadline(), nil
 }
 
 type accessSQLWriter interface {
@@ -248,7 +253,7 @@ func (s *Store) registerFrom(ctx context.Context, q accessSQLWriter, r protocol.
 	var active, exact bool
 	e = q.QueryRow(ctx, `SELECT
  EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$5),
- EXISTS(SELECT 1 FROM nodes WHERE id=$1 AND certificate=$2 AND join_digest=$3 AND join_expires=$4
+ EXISTS(SELECT 1 FROM nodes WHERE id=$1 AND certificate=$2 AND join_digest=$3 AND join_expires IS NOT DISTINCT FROM $4
  AND writer_generation=$5 AND NOT revoked)`, r.Node, r.CertificateSHA256, r.JoinSHA256, expiry, s.writerGeneration).Scan(&active, &exact)
 	if e != nil {
 		return diagnostic.Wrap("register.read_existing", e)
@@ -265,7 +270,7 @@ func (s *Store) Join(ctx context.Context, cert string, j protocol.Join) (protoco
 	if j.Version != protocol.Version || j.Epoch != s.epoch || j.WriterGeneration != s.writerGeneration || !protocol.ValidID(j.Node) || !protocol.ValidJoinSecret(j.Secret) {
 		return protocol.JoinResult{}, diagnostic.Known("join.validate", "denied", ErrDenied)
 	}
-	tag, e := s.db.Exec(ctx, "UPDATE nodes SET enrolled=true,last_seen=now(),contact_generation=$4 WHERE id=$1 AND certificate=$2 AND join_digest=$3 AND join_expires>now() AND NOT enrolled AND NOT revoked AND writer_generation=$4 AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$4)", j.Node, cert, protocol.Digest([]byte(j.Secret)), s.writerGeneration)
+	tag, e := s.db.Exec(ctx, "UPDATE nodes SET enrolled=true,last_seen=now(),contact_generation=$4 WHERE id=$1 AND certificate=$2 AND join_digest=$3 AND (join_expires IS NULL OR join_expires>now()) AND NOT enrolled AND NOT revoked AND writer_generation=$4 AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$4)", j.Node, cert, protocol.Digest([]byte(j.Secret)), s.writerGeneration)
 	if e != nil {
 		return protocol.JoinResult{}, diagnostic.Wrap("join.enroll_node", e)
 	}

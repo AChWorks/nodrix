@@ -72,6 +72,7 @@ type installationProbeRequest struct {
 	Configuration         artifact.Identity
 	UID, GID              uint32
 	PGDump                string
+	Enrollment            bool
 	RegistrationExpiresAt string
 	RegistrationEpoch     string
 }
@@ -403,7 +404,7 @@ func inspectInstallationApplication(ctx context.Context, req installationProbeRe
 		return r, lifecycleArgument("selected configuration changed during prerequisite observation")
 	}
 	r.Configuration = id
-	if req.RegistrationExpiresAt != "" {
+	if req.Enrollment {
 		if req.Role != deployment.AgentRole {
 			return r, lifecycleArgument("select one Agent configuration for ordinary enrollment")
 		}

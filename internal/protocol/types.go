@@ -700,7 +700,7 @@ type NodeRegistration struct {
 	Node              string `json:"node"`
 	CertificateSHA256 string `json:"certificate_sha256"`
 	JoinSHA256        string `json:"join_sha256"`
-	ExpiresAt         string `json:"expires_at"`
+	ExpiresAt         string `json:"expires_at,omitempty" jsonschema:"Optional one-use enrollment deadline in RFC3339; omit for no deadline. Independent of TLS certificate validity."`
 }
 type Join struct {
 	WriterGeneration string `json:"writer_generation,omitempty"`

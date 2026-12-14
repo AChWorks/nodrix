@@ -645,27 +645,48 @@ the exact whitespace-trimmed value read by the Agent. The private
 instead produce the exact ordinary registration document from an already
 selected Agent configuration. Its protected local plan selects
 `binding` with Role=agent, Config, UID and GID (the local service account),
-and `registration_expires_at` in RFC3339 format. A version store, running
+and optional `registration_expires_at` in RFC3339 format
+(omit for no deadline in R1). A version store, running
 Agent, active Controller connection and existing journal are not needed.
 It loads the same configured TLS pair and CA and the same trimmed join
 credential as the Agent runtime, checks the existing join condition,
-and emits only the four existing registration fields. It neither creates
+and emits only the Node ID, certificate and join digests, and optional expiry. It neither creates
 credentials nor sends a registration, changes a file, opens the journal
 or establishes Controller trust; the actual Controller owns expiry and
 admission. Use a previously selected proposed configuration for offline
 enrollment; retain the existing journal/identity on adoption. Only the
-digests, node ID and the selected future RFC3339 expiration are needed for
-registration. Prepare the exact JSON document (the following is a shape
+digests, node ID and optional enrollment deadline are needed for
+registration. A new R1 selection defaults to no enrollment deadline;
+select a future RFC3339 timestamp for a finite deadline. Previously
+selected finite records are never extended. Certificate validity is
+independent; an expired certificate cannot authenticate merely because
+enrollment has no deadline. Prepare the exact JSON document (the following is a shape
 with placeholders, not live values):
 
 ```json
 {
   "node": "selected-node",
   "certificate_sha256": "CERTIFICATE_SHA256",
-  "join_sha256": "JOIN_SHA256",
-  "expires_at": "SELECTED_FUTURE_RFC3339_TIME"
+  "join_sha256": "JOIN_SHA256"
 }
 ```
+
+For the ordinary existing-Agent workflow in R1, use the same preparation
+without a plan on the Agent host:
+
+```sh
+nodrix enrollment export
+```
+
+The optional `-config`, `-uid`, `-gid`, `-epoch` and
+`-expires-at` arguments select the existing protected configuration,
+service identity and actual finite deadline if required. The command
+emits only the typed non-secret registration document, without modifying
+identity, journal, service or Controller. Paste that document in
+**Add node / Connect existing Agent**; the manual digest form remains
+available. If the selected join material is unavailable, inspect the
+actual existing identity/admission state rather than generating another
+identity or silently extending a previously selected finite deadline.
 
 On the Controller, using its existing authorized owner socket:
 
@@ -675,7 +696,7 @@ nodrix ops -socket "$CONTROLLER_SOCKET" -node "$NODE" node
 ```
 
 Registration is not authenticated contact. If the response is lost,
-resubmit the identical registration while its chosen expiry is valid.
+resubmit the identical registration while its chosen expiry (if any) is valid.
 The Controller preserves the existing row even if the node has since
 enrolled; a different identity, digest, expiry or revoked record is a
 conflict, not implicit renewal, replacement or reactivation.
@@ -1151,7 +1172,7 @@ is created by these actions.
    `nodrix deployment-local -action node-identity-finalize -plan PATH`
    with the retained `directory`, exact `request_sha256`,
    `certificate` (absolute selected public chain file), and
-   `registration_expires_at` (ordinary RFC3339 join expiry).
+   `registration_expires_at` (optional RFC3339 join expiry (omit for no deadline)).
    This verifies the retained config, key and join digest, certificate
    key/chain/client usage and validity, publishes `client/cert.pem`
    without replacing a different existing certificate, and emits the
@@ -1180,7 +1201,8 @@ installation**. The independent flows require the matching release launcher and 
 Preview 1 does not provide them.
 
 For **Install with command**, select the Node, exact ordinary installation profile,
-registration expiry and (optionally) client certificate expiry. The generated
+optional registration expiry (R1 default Never expires) and (optionally)
+finite client certificate expiry. The generated
 one-line command verifies the exact release launcher before executing it; the
 launcher verifies the selected executable. Launcher naming follows the exact
 selected Agent artifact (observed ELF target or independently selected
@@ -1387,7 +1409,7 @@ selection and native account/unit conventions as below:
 
 In **Add node → SSH-assisted installation → Prepared-bundle / recovery installation**, select the profile, Node ID,
 target SSH account and independently verified host-key pin, optional
-independently pinned jump, ordinary registration expiry (UTC), and
+independently pinned jump, optional ordinary registration expiry (UTC), and
 manual/external or configured dedicated issuance (explicit certificate
 expiry for the latter). **Create installation selection** compiles
 and publishes exact stage/configuration/plan identities locally. No SSH
@@ -1439,7 +1461,7 @@ these two input forms:
   can be reused. Installation and enrollment select the same Agent
   configuration identity and service UID/GID; select first installation
   and retain its worker plan. Enrollment selects the same Controller
-  epoch and explicit registration expiry. See the native fields below.
+  epoch and optional registration expiry (RFC3339 or omitted). See the native fields below.
 
 **Prepared local files (convenience input).** Instead of `selection` and
 `sources`, supply a `prepared` object with:
@@ -1451,7 +1473,7 @@ these two input forms:
 - `configuration_source` and `unit_source` (selected absolute local
   files), `unit_path`, `store`, `operation`, the existing native
   `binding` (selected UID/GID and optional native clients/arguments),
-  `registration_expires_at`, `target_peer` and optional `jump_peer`.
+  optional `registration_expires_at` (omit for no deadline), `target_peer` and optional `jump_peer`.
   Optional `enable_on_boot: true` includes verified persistent enablement
   in the selected native activation.
   Node/epoch, exact configuration/unit/plan identities, first-install

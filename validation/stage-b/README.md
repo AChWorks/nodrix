@@ -1249,7 +1249,8 @@ presentation checks cover six stages, both languages/themes, three
 viewport sizes, independent target/jump conditional controls and
 completed-state actions. Also run `validateIndependentSSHBrowser(page, base)`
 in the same module for the ordinary SSH/command views: four widths,
-separate host/port, intercepted synthetic peer metadata responses, explicit
+separate host/port, no-expiry/finite choice, existing-Agent document and
+manual-digest views, intercepted synthetic peer metadata responses, explicit
 fingerprint selection, stale-selection invalidation, jump-only request
 credentials and exact clipboard/manual fallback. No live POST effects,
 Controller store, login, SSH effects or installed native verification

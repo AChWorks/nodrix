@@ -38,6 +38,7 @@ type independentSelectionLink struct{ ID, Node, Version, Expiry string }
 type panelIndependentView struct {
 	Selections                                                       []independentSelectionLink
 	Mode, ID, Node, Profile, RegistrationExpiry, CertificateExpiry   string
+	RegistrationExpiryMode                                           string
 	ProfileJSON, ResponseJSON, Command, LocalCommand, State, Version string
 	PrepareCommand, FinishCommand                                    string
 	MirrorURL, EnrollmentDialAddress, ManagementDialAddress          string
@@ -181,7 +182,7 @@ func (p *panel) independentView(w http.ResponseWriter, r *http.Request, s panelS
 		return page, false
 	}
 	page.Onboarding.Independent = &panelIndependentView{Mode: mode, ID: diagnostic.NewRequestID(),
-		RegistrationExpiry: time.Now().UTC().Add(24 * time.Hour).Format("2006-01-02T15:04"), MirrorURL: p.cfg.AgentMirrorURL}
+		RegistrationExpiryMode: "never", MirrorURL: p.cfg.AgentMirrorURL}
 	if mode == "ssh" {
 		page.Onboarding.Independent.Target.User = "root"
 		page.Onboarding.Independent.JumpEnabled = "no"
@@ -231,6 +232,7 @@ func (p *panel) independentCreateAction(mode string) ownerHandler {
 		get := r.PostForm.Get
 		view.ID, view.Node, view.Profile = get("operation"), strings.TrimSpace(get("node")), get("profile")
 		view.RegistrationExpiry, view.CertificateExpiry = get("registration_expiry"), get("certificate_expiry")
+		view.RegistrationExpiryMode = get("registration_expiry_mode")
 		view.ManagementDialAddress = strings.TrimSpace(get("management_dial_address"))
 		if mode == "ssh" {
 			sshForm := onboardingCreateForm(r)
@@ -261,13 +263,13 @@ func (p *panel) independentCreateAction(mode string) ownerHandler {
 			fail(onboardingError("profile", "installation profile changed; select its current revision"))
 			return
 		}
-		expiry, err := onboardingUTC(view.RegistrationExpiry)
+		expiry, err := onboardingRegistrationExpiry(view.RegistrationExpiryMode, view.RegistrationExpiry)
 		if err != nil {
 			fail(err)
 			return
 		}
-		end, _ := time.Parse(time.RFC3339, expiry)
-		if !end.After(time.Now()) {
+		end, err := protocol.ParseRegistrationExpiry(expiry)
+		if err != nil || end.ExpiredAt(time.Now()) {
 			fail(onboardingError("profile", "select a future registration expiry"))
 			return
 		}
@@ -471,7 +473,7 @@ func (p *panel) fillIndependentDetail(r *http.Request, onboarding *panelOnboardi
 	if cancelled {
 		view.State = "onboarding_cancelled"
 	}
-	if expiry, _ := time.Parse(time.RFC3339, record.Profile.RegistrationExpiresAt); !cancelled && !expiry.After(time.Now()) {
+	if expiry, e := protocol.ParseRegistrationExpiry(record.Profile.RegistrationExpiresAt); !cancelled && (e != nil || expiry.ExpiredAt(time.Now())) {
 		view.State = "pending_expired"
 	}
 	response, err := p.independentResponse(view.ID)
@@ -614,8 +616,8 @@ func (p *panel) independentExchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cancelled, err := independentCancelled(p.independentDir(record.Profile.ID))
-	expiry, _ := time.Parse(time.RFC3339, record.Profile.RegistrationExpiresAt)
-	if err != nil || cancelled || !expiry.After(time.Now()) {
+	expiry, expiryErr := protocol.ParseRegistrationExpiry(record.Profile.RegistrationExpiresAt)
+	if err != nil || cancelled || expiryErr != nil || expiry.ExpiredAt(time.Now()) {
 		http.Error(w, "Enrollment unavailable", http.StatusForbidden)
 		return
 	}

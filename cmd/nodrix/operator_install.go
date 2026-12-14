@@ -19,6 +19,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/privatefs"
 	"github.com/AChWorks/nodrix/internal/protocol"
+	native "github.com/AChWorks/nodrix/packaging/systemd"
 )
 
 func consoleInstallError(detail string) error {
@@ -402,20 +403,24 @@ func (c *operatorConsole) nativeLifecycle(a installMenuAction) error {
 }
 
 func (c *operatorConsole) enrollment() error {
-	path, err := c.absPath("Protected enrollment preparation plan", "برنامه محافظت‌شده آماده‌سازی ثبت نود", "")
+	path, err := c.absPath("Existing Agent configuration", "پیکربندی Agent موجود", filepath.Join(native.DefaultAgentIdentityDirectory, nodeIdentityConfig))
 	if err != nil {
 		return err
 	}
-	var p localLifecyclePlan
-	if err = readSelectedConfig(path, &p); err != nil {
-		return err
-	}
-	v, err := prepareLocalEnrollment(c.ctx, p)
+	expiry, err := c.registrationExpirySelection()
 	if err != nil {
 		return err
 	}
-	c.line("Registration digests only; submit through the authorized Controller. This does not enroll or start the Agent.", "فقط Digestهای ثبت نود؛ از Controller مجاز ارسال کنید. Agent ثبت یا اجرا نشده است.")
-	return c.show(v)
+	uid, err := c.required("Selected service UID", "شناسه کاربر سرویس (UID)", strconv.Itoa(os.Geteuid()))
+	if err != nil {
+		return err
+	}
+	gid, err := c.required("Selected service GID", "شناسه گروه سرویس (GID)", strconv.Itoa(os.Getegid()))
+	if err != nil {
+		return err
+	}
+	c.line("Copy the registration document to the authorized Controller. No Agent installation or registration is performed here.", "سند ثبت را در Controller مجاز کپی کنید. در این مرحله Agent نصب یا ثبت نمی‌شود.")
+	return runEnrollmentCommand(c.ctx, []string{"export", "-config", path, "-uid", uid, "-gid", gid, "-expires-at", expiry}, c.out, c.out)
 }
 
 func (c *operatorConsole) installMenu() error {

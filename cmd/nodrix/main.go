@@ -673,6 +673,15 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) >= 2 && os.Args[1] == "enrollment" {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		if err := runEnrollmentCommand(ctx, os.Args[2:], os.Stdout, os.Stderr); err != nil {
+			slog.Error("enrollment export stopped", diagnostic.Describe(err).Attrs()...)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) >= 2 && os.Args[1] == "setup" {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
@@ -731,7 +740,7 @@ func main() {
 		return
 	}
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: nodrix [controller|agent] (interactive) | nodrix controller|agent|restore-network -config /absolute/path | nodrix tui | nodrix install | nodrix setup controller|agent -help | nodrix recovery | nodrix panel | nodrix access -help | nodrix ops -help | nodrix wireguard-local -help | nodrix ipsec-local -help | nodrix carrier-local -help")
+		fmt.Fprintln(os.Stderr, "usage: nodrix [controller|agent] (interactive) | nodrix controller|agent|restore-network -config /absolute/path | nodrix tui | nodrix install | nodrix setup controller|agent -help | nodrix enrollment export -help | nodrix recovery | nodrix panel | nodrix access -help | nodrix ops -help | nodrix wireguard-local -help | nodrix ipsec-local -help | nodrix carrier-local -help")
 		os.Exit(2)
 	}
 	f := flag.NewFlagSet(os.Args[1], flag.ExitOnError)

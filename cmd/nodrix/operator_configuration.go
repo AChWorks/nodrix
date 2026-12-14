@@ -298,7 +298,7 @@ func (c *operatorConsole) finalizeIdentity() error {
 	if err != nil {
 		return err
 	}
-	expiry, err := c.required("Registration expiration (RFC3339)", "انقضای ثبت نود (RFC3339)", "")
+	expiry, err := c.registrationExpirySelection()
 	if err != nil {
 		return err
 	}

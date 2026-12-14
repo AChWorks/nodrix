@@ -270,13 +270,43 @@ func testIndependentOnboardingPostgres(t *testing.T, dsn, database string, useRe
 		owner.client.Transport = transport
 	}
 	owner.login()
+
+	// The existing-Agent workflow accepts the same native registration
+	// document and the independently selected manual digest alternative.
+	requirePanelText(t, owner.get("/nodes/register?lang=en", 200), "nodrix enrollment export")
+	for _, mode := range []string{"document", "manual"} {
+		r := protocol.NodeRegistration{Node: "existing-" + mode, CertificateSHA256: protocol.Digest([]byte("certificate-" + mode)), JoinSHA256: protocol.Digest([]byte("join-" + mode))}
+		v := url.Values{"registration_input": {mode}}
+		if mode == "document" {
+			raw, err := json.Marshal(r)
+			must(err)
+			v.Set("registration_document", string(raw))
+		} else {
+			v.Set("node", r.Node)
+			v.Set("certificate_sha256", r.CertificateSHA256)
+			v.Set("join_sha256", r.JoinSHA256)
+			v.Set("registration_expiry_mode", "date")
+			r.ExpiresAt = time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+			v.Set("expires_at", r.ExpiresAt)
+		}
+		owner.post("/nodes/register", v, 303)
+		seen, e := store.ObserveRegistration(ctx, loaded.config.Epoch, r)
+		if e != nil || seen.State != "pending" {
+			t.Fatal("existing registration differs", seen, e)
+		}
+	}
+	invalid, _ := owner.post("/nodes/register", url.Values{"registration_input": {"document"}, "registration_document": {`{"private_key":"fixture-not-a-real-key"}`}}, 422)
+	if bytes.Contains(invalid, []byte("fixture-not-a-real-key")) {
+		t.Fatal("unvalidated import echoed")
+	}
 	// Independent profiles remain selectable without an SSH bundle catalog.
 	requirePanelText(t, owner.get("/node-onboarding/command?lang=en", 200), "command:"+commandProfile.Revision)
 	requirePanelText(t, owner.get("/node-onboarding/offline?lang=en", 200), "offline:"+offlineProfile.Revision)
 	values := func(mode, id, node string, p resolvedOnboardingProfile) url.Values {
 		v := url.Values{"operation": {id}, "node": {node}, "profile": {mode + ":" + p.Revision},
-			"registration_expiry": {time.Now().Add(10 * time.Minute).UTC().Format(time.RFC3339)},
-			"certificate_expiry":  {time.Now().Add(20 * time.Minute).UTC().Format(time.RFC3339)}}
+			"registration_expiry_mode": {"date"},
+			"registration_expiry":      {time.Now().Add(10 * time.Minute).UTC().Format(time.RFC3339)},
+			"certificate_expiry":       {time.Now().Add(20 * time.Minute).UTC().Format(time.RFC3339)}}
 		if useRelay {
 			v.Set("management_dial_address", managementDial)
 			if mode == "command" {
@@ -286,7 +316,14 @@ func testIndependentOnboardingPostgres(t *testing.T, dsn, database string, useRe
 		return v
 	}
 	operation := diagnostic.NewRequestID()
-	raw, _ := owner.post("/node-onboarding/command", values("command", operation, "command-node", commandProfile), 200)
+	commandValues := values("command", operation, "command-node", commandProfile)
+	// The ordinary command default is retained without a deadline.
+	commandValues.Del("registration_expiry")
+	commandValues.Set("registration_expiry_mode", "date")
+	owner.post("/node-onboarding/command", commandValues, 422)
+	f.absent(filepath.Join(cfg.State, "onboarding-independent-"+operation))
+	commandValues.Set("registration_expiry_mode", "never")
+	raw, _ := owner.post("/node-onboarding/command", commandValues, 200)
 	match := regexp.MustCompile(`-- -join ([A-Za-z0-9_-]+)</textarea>`).FindStringSubmatch(html.UnescapeString(string(raw)))
 	if len(match) != 2 {
 		t.Fatal("generated install command missing")
@@ -339,6 +376,11 @@ func testIndependentOnboardingPostgres(t *testing.T, dsn, database string, useRe
 	}
 	persisted, err := os.ReadFile(filepath.Join(cfg.State, "onboarding-independent-"+operation, "selection.json"))
 	must(err)
+	var commandRecord independentOnboardingRecord
+	must(json.Unmarshal(persisted, &commandRecord))
+	if commandRecord.Profile.RegistrationExpiresAt != "" {
+		t.Fatal("command default has an unexpected deadline")
+	}
 	if bytes.Contains(persisted, []byte(invitation.Secret)) {
 		t.Fatal("invitation secret persisted")
 	}
@@ -382,6 +424,12 @@ func testIndependentOnboardingPostgres(t *testing.T, dsn, database string, useRe
 		if res.StatusCode != 200 {
 			t.Fatalf("mTLS Join status %d", res.StatusCode)
 		}
+		replay, e := client.Post(c.ControllerURL+"/v1/join", "application/json", bytes.NewReader(body))
+		must(e)
+		replay.Body.Close()
+		if replay.StatusCode != http.StatusForbidden {
+			t.Fatal("one-use join was reused", replay.StatusCode)
+		}
 		res2, e := client.Get(c.ControllerURL + "/v1/session")
 		must(e)
 		defer res2.Body.Close()
@@ -406,12 +454,22 @@ func testIndependentOnboardingPostgres(t *testing.T, dsn, database string, useRe
 	}
 
 	offlineID := diagnostic.NewRequestID()
-	owner.post("/node-onboarding/offline", values("offline", offlineID, "offline-node", offlineProfile), 200)
+	offlineValues := values("offline", offlineID, "offline-node", offlineProfile)
+	// Exercise both the explicit finite selection and default absence
+	// through the independent offline response path.
+	if useRelay {
+		offlineValues.Del("registration_expiry")
+		offlineValues.Set("registration_expiry_mode", "never")
+	}
+	owner.post("/node-onboarding/offline", offlineValues, 200)
 	var record independentOnboardingRecord
 	recordPath := filepath.Join(cfg.State, "onboarding-independent-"+offlineID)
 	data, err := os.ReadFile(filepath.Join(recordPath, "selection.json"))
 	must(err)
 	must(json.Unmarshal(data, &record))
+	if useRelay && record.Profile.RegistrationExpiresAt != "" || !useRelay && record.Profile.RegistrationExpiresAt == "" {
+		t.Fatal("offline expiry differs from selected policy")
+	}
 	req, err := record.Profile.prepare(ctx, record.Profile.Directory, record.Profile.Version, record.Profile.Artifact)
 	must(err)
 	reqRaw, err := json.Marshal(req)
@@ -508,6 +566,8 @@ func testIndependentOnboardingPostgres(t *testing.T, dsn, database string, useRe
 		}
 		sshID := diagnostic.NewRequestID()
 		v := values("ssh", sshID, "ssh-node", sshProfile)
+		v.Del("registration_expiry")
+		v.Set("registration_expiry_mode", "never")
 		v.Set("mirror_url", mirror.URL)
 		v.Set("enrollment_dial_address", enrollmentDial)
 		v.Set("target_address", peer.Address)
@@ -536,6 +596,11 @@ func testIndependentOnboardingPostgres(t *testing.T, dsn, database string, useRe
 		sshRecordPath := filepath.Join(cfg.State, "onboarding-independent-"+sshID, "selection.json")
 		saved, err := os.ReadFile(sshRecordPath)
 		must(err)
+		var sshRecord independentOnboardingRecord
+		must(json.Unmarshal(saved, &sshRecord))
+		if sshRecord.Profile.RegistrationExpiresAt != "" {
+			t.Fatal("SSH selection lost no-expiry policy")
+		}
 		if bytes.Contains(saved, []byte(sshCode)) || bytes.Contains(saved, []byte("fixture-password")) {
 			t.Fatal("readable credentials persisted")
 		}
@@ -564,7 +629,7 @@ func testIndependentOnboardingPostgres(t *testing.T, dsn, database string, useRe
 		}
 		t.Log("shared SSH installer, pinned authentication, target-side mirror, tamper failure, exact retry, real relay enrollment and duplicate reconciliation passed")
 	}
-	t.Log("owner command/offline selection, pinned HTTPS, denial, replay, durable registration, and real mTLS Join/session passed")
+	t.Log("owner command/offline selection, optional finite/never expiry, pinned HTTPS, denial, one-use join, replay, durable registration, and real mTLS Join/session passed")
 }
 
 // A fixture ELF identity is not an executable or a compatibility claim.

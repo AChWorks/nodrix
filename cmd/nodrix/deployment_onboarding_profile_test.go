@@ -109,8 +109,9 @@ func qualifyGeneratedOnboardingProfile(t *testing.T, binary string, binaryIdenti
 				"operation": {string(operation[1])}, "profile": {"fixture:" + r.Revision},
 				"node": {"selected-node"}, "target_address": {peer.Address}, "target_user": {peer.User}, "target_host_key": {peer.HostKeySHA256},
 				"jump_enabled": {"no"}, "issuer_mode": {mode}, "confirm": {"yes"},
-				"registration_expiry": {now.Add(10 * time.Minute).Format("2006-01-02T15:04")},
-				"certificate_expiry":  {now.Add(20 * time.Minute).Format("2006-01-02T15:04:05")},
+				"registration_expiry_mode": {"date"},
+				"registration_expiry":      {now.Add(10 * time.Minute).Format("2006-01-02T15:04")},
+				"certificate_expiry":       {now.Add(20 * time.Minute).Format("2006-01-02T15:04:05")},
 			}
 			f.absent(catalog, identity, native.input.Store, native.fragment)
 			// Exercise the actual browser-form parser and UTC conversion;
@@ -125,7 +126,7 @@ func qualifyGeneratedOnboardingProfile(t *testing.T, binary string, binaryIdenti
 				t.Fatal(err)
 			}
 			form := onboardingCreateForm(request)
-			regExpiry, err := onboardingUTC(form.RegistrationExpiry)
+			regExpiry, err := onboardingRegistrationExpiry(form.RegistrationExpiryMode, form.RegistrationExpiry)
 			if err != nil {
 				t.Fatal(err)
 			}
