@@ -160,12 +160,13 @@ func testPanelConnectionRuntime(t *testing.T, ctx context.Context, p *panelTestC
 	}
 	v.Set("node_a", nodes[0])
 	v.Set("node_b", nodes[1])
+	v.Set("name", "Owner named connection")
 	raw := p.get("/connectivity/connections/new?"+url.Values{"node_a": {nodes[0]}, "node_b": {nodes[1]}, "connectivity": {"new"}, "mode": {"gre"}, "transfer": {"backhaul:tcp"}, "workflow_id": {"web-pair"}, "lang": {"en"}}.Encode(), 200)
 	requirePanelText(t, raw, "Configure selected connection")
 	raw, _ = p.post("/connectivity/connections/preview", v, 200)
 	var review controller.CreationOwnerReview
 	must(json.Unmarshal([]byte(opsValue(t, raw, "prepared")), &review))
-	if review.Plan.Origin != "panel-owner" || review.Plan.Actor != "panel-owner:fixture-owner" || len(review.Plan.Stages) != 2 {
+	if review.Plan.Origin != "panel-owner" || review.Plan.Actor != "panel-owner:fixture-owner" || review.Plan.Name != "Owner named connection" || len(review.Plan.Stages) != 2 {
 		t.Fatal("incorrect Web review provenance", review.Plan)
 	}
 	noJob := func(id string) {
@@ -190,6 +191,15 @@ func testPanelConnectionRuntime(t *testing.T, ctx context.Context, p *panelTestC
 	p.post("/connectivity/connections/confirm", form, 303)
 	requirePanelText(t, p.get(location, 200), "web-pair")
 	requirePanelText(t, p.get("/connectivity/connections?q=web-pair", 200), "web-pair")
+	requirePanelText(t, p.get(location, 200), "Owner named connection")
+	rename := url.Values{"kind": {"workflow"}, "id": {review.Plan.WorkflowID}, "writer_generation": {review.Plan.WriterGeneration}, "expected_revision": {"0"}, "name": {"Owner renamed connection"}, "confirm": {"yes"}}
+	_, renamedLocation := p.post("/connectivity/connections/group/save?lang=en", rename, 303)
+	if renamedLocation != location {
+		t.Fatal(renamedLocation)
+	}
+	requirePanelText(t, p.get(location, 200), "Owner renamed connection")
+	requirePanelText(t, p.get("/connectivity/connections?q=Owner+renamed+connection", 200), "Owner renamed connection")
+	t.Log("OWNER_WEB_CONNECTION_RENAME_PASS")
 	p.post("/logout", nil, 303)
 	p.get(location, 303)
 	for _, c := range review.Plan.Stages[0].Commands {
@@ -469,7 +479,7 @@ func testConnectionOperatorParity(t *testing.T, ctx context.Context, p *panelTes
 		t.Fatal("missing TUI name revision", detail.Name)
 	}
 	t.Log("TUI_CONNECTION_RENAME_PASS")
-	must(console(strings.Join([]string{"workflow", id, "retire", "detach", "yes", ""}, "\n"), (*operatorConsole).guidedConnectionDetail))
+	must(console(strings.Join([]string{"workflow", id, "retire", "yes", "detach", "yes", ""}, "\n"), (*operatorConsole).guidedConnectionDetail))
 	closed, err := s.ReadCreationPlan(ctx, id)
 	must(err)
 	if closed.Progress.State != "retired" || closed.History.Retirement == nil || closed.History.Retirement.Mode != controller.ConnectionRetirementDetach {

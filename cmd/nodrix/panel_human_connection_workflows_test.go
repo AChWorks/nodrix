@@ -233,6 +233,7 @@ func testHumanConnectionWorkflows(t *testing.T, ctx context.Context, store *cont
 	}
 	detail = p.get(base+"/workflow/"+review.Plan.WorkflowID+"?lang=en", 200)
 	requirePanelText(t, detail, "Human renamed connection")
+	t.Log("HUMAN_CONNECTION_RENAME_PASS")
 	correction := url.Values{"workflow_id": {review.Plan.WorkflowID}, "plan_revision": {"1"}, "stage_revision": {"2"}, "retry": {bad.ID}}
 	requirePanelText(t, detail, "Advanced dependency correction")
 	requirePanelText(t, detail, `name="dependency_after"`)
