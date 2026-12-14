@@ -1254,8 +1254,10 @@ manual-digest views, intercepted synthetic peer metadata responses, explicit
 fingerprint selection, stale-selection invalidation, jump-only request
 credentials and exact clipboard/manual fallback. Also run
 `validatePreparedIdentityRecoveryBrowser(page, base)` for the retained public request/response recovery states, cancellation separate from admission, EN/FA responsive views and exact clipboard commands. Use
+`validateConnectedSourceBrowser(page, base)` for the connected local ZIP and separate-file Join alternatives (EN/FA, themes, four widths and exact clipboard commands). Run
 `validateSSHInstallationProgressBrowser(page, base)` for intercepted
-synthetic single-POST progress, failed/lost response reconciliation,
+synthetic single-POST progress, observed source and previous source failure,
+failed/lost response reconciliation,
 and offline download/upload presentation at four widths in both languages
 and themes. It also checks exact clipboard contents for both offline
 commands and the separate-file alternative in EN/FA, the rejected
@@ -1272,7 +1274,14 @@ verified offline archive/member downloads, same-length source tampering,
 multipart public-request CSRF/validation/replay, and a deliberately
 paused artifact transfer so an intermediate target-reported file length,
 measured SSH stream and final outcome can be observed through the
-authorized receipt endpoint. The downloaded shell fixture is inert;
+authorized receipt endpoint. The relay fixture also exercises automatic
+Controller-local fallback on the same SSH selection and authentic enrollment,
+without manual request/response exchange. The deployment package's
+`TestSSHAgentInstallSourceSelection` runs exact launchers through real private
+SSH and HTTPS, exercising ordinary target download, source unavailability,
+wrong/missing local bytes, integrity failures, native failure and lost
+terminal results. It compares actual native invocation arguments/counts,
+SSH stream bytes and private scratch cleanup. The shell fixtures are inert;
 these tests do not establish installed native service readiness or WAN
 performance.
 

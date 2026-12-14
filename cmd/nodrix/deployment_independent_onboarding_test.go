@@ -24,6 +24,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -333,6 +334,9 @@ func testIndependentOnboardingPostgres(t *testing.T, dsn, database string, useRe
 		t.Fatal("generated install command missing")
 	}
 	requirePanelText(t, raw, "install-agent-linux-arm64.sh")
+	requirePanelText(t, raw, "local-join-files-command")
+	requirePanelText(t, raw, "sha256sum -c SHA256SUMS")
+	requirePanelText(t, raw, "/node-onboarding/command/"+operation+"/bundle.zip/download")
 	if bytes.Contains(raw, []byte("install-agent-linux-amd64.sh")) {
 		t.Fatal("command selected Controller architecture instead of the exact ARM64 profile")
 	}
@@ -792,12 +796,16 @@ func testIndependentOnboardingPostgres(t *testing.T, dsn, database string, useRe
 		must(err)
 		launcher, _ := releasepackaging.AgentReleaseLauncher(profileSource.Version, "linux", "amd64", profileSource.BinaryIdentity)
 		var downloads atomic.Int64
-		var tampered atomic.Bool
+		var tampered, unavailable atomic.Bool
 		tampered.Store(true)
 		mirror := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			downloads.Add(1)
 			switch filepath.Base(r.URL.Path) {
 			case "install-agent-linux-amd64.sh":
+				if unavailable.Load() {
+					http.Error(w, "source unavailable", 503)
+					return
+				}
 				if tampered.Load() {
 					w.Write([]byte("bad launcher"))
 					return
@@ -825,8 +833,10 @@ func testIndependentOnboardingPostgres(t *testing.T, dsn, database string, useRe
 		must(err)
 		exactCommand, err := plan.SSHCommand()
 		must(err)
+		localCommand, err := plan.SSHLocalCommand()
+		must(err)
 		var executed atomic.Int64
-		peer := independentSSHFixture(t, ctx, exactCommand, ca, func(invitation string) error {
+		peer := independentSSHFixture(t, ctx, []string{exactCommand, localCommand}, ca, func(invitation string) error {
 			executed.Add(1)
 			_, err := prepareIndependentJoin(ctx, invitation, profileSource.Version, profileSource.BinaryIdentity, "")
 			return err
@@ -1004,6 +1014,49 @@ func testIndependentOnboardingPostgres(t *testing.T, dsn, database string, useRe
 		if executed.Load() != 1 {
 			t.Fatal("duplicate create executed installer again")
 		}
+
+		// The target cannot acquire the selected release, but can reach
+		// the pinned enrollment/management paths. The same Owner POST,
+		// invitation, SSH connection and exact installer automatically
+		// consume the verified Controller-local source. No offline CSR
+		// exchange and no second native setup invocation.
+		fallback := independentFixtureProfile(t, f, g, catalog, "ssh-local-source", machineOrigin)
+		fp := fallback.Profile
+		fp.BinaryArch = profileSource.BinaryArch
+		fp.BinaryIdentity = profileSource.BinaryIdentity
+		f.write(fp.BinarySource, payload)
+		f.writeJSON(filepath.Join(catalog, "ssh-local-source.json"), fp)
+		fallback, err = resolveOnboardingProfile(catalog, "ssh-local-source", g)
+		must(err)
+		fallbackID := diagnostic.NewRequestID()
+		fv := values("ssh-local-source", fallbackID, "ssh-local-source-node", fallback)
+		for _, name := range []string{"mirror_url", "enrollment_dial_address", "target_address", "target_user", "target_host_key", "target_mode", "target_password", "confirm"} {
+			fv.Set(name, v.Get(name))
+		}
+		fv.Del("registration_expiry")
+		fv.Set("registration_expiry_mode", "never")
+		unavailable.Store(true)
+		owner.post("/node-onboarding/ssh", fv, 200)
+		fallbackRoute := "/node-onboarding/ssh/" + fallbackID
+		raw = owner.get(fallbackRoute+"/progress", 200)
+		report = struct {
+			Attempt                                    int
+			Stage, State, Elapsed, Failure, ObservedAt string
+			Progress                                   deployment.SSHInstallProgress
+		}{}
+		must(json.Unmarshal(raw, &report))
+		if executed.Load() != 2 || downloads.Load() != 4 || report.Attempt != 1 || report.Progress.Source != "controller_local" || report.Progress.UnavailableSource != "mirror" || report.Progress.UnavailableStage != "launcher_acquire" || report.Progress.AcquisitionExit != 22 || report.Progress.SSHWrittenBytes < int64(len(payload)) || report.Failure != "" {
+			t.Fatal("Controller-local SSH acquisition differs", report, executed.Load(), downloads.Load())
+		}
+		joinMachine(filepath.Join(fp.IdentityDirectory, nodeIdentityConfig), "ssh-local-source-node")
+		detail = owner.get(fallbackRoute+"?lang=en", 200)
+		requirePanelText(t, detail, "Verified Controller-local release via SSH")
+		requirePanelText(t, detail, "ssh-local-source-node")
+		owner.post("/node-onboarding/ssh", fv, 303)
+		if executed.Load() != 2 || downloads.Load() != 4 {
+			t.Fatal("duplicate fallback selection replayed native setup")
+		}
+		t.Logf("SSH_CONTROLLER_ARTIFACT_PASS same selection, native invocation=1, artifact=%d target_ssh_tx=%d elapsed=%s; real mTLS Join/session", len(payload), report.Progress.SSHWrittenBytes, report.Elapsed)
 		t.Log("shared SSH installer, pinned authentication, target-side mirror, tamper failure, exact retry, real relay enrollment and duplicate reconciliation passed")
 	}
 	t.Log("owner command/offline selection, optional finite/never expiry, pinned HTTPS, denial, one-use join, replay, durable registration, and real mTLS Join/session passed")
@@ -1233,7 +1286,7 @@ func TestIndependentMirrorCommand(t *testing.T) {
 
 // Only the exact generated shared Installer is accepted, and the secret
 // is read from authenticated SSH stdin rather than the exec request.
-func independentSSHFixture(t *testing.T, ctx context.Context, exactCommand, ca string, afterInstall func(string) error) deployment.SSHPeer {
+func independentSSHFixture(t *testing.T, ctx context.Context, exactCommands []string, ca string, afterInstall func(string) error) deployment.SSHPeer {
 	t.Helper()
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -1282,7 +1335,7 @@ func independentSSHFixture(t *testing.T, ctx context.Context, exactCommand, ca s
 						defer ch.Close()
 						for req := range reqs {
 							var x struct{ Command string }
-							if req.Type != "exec" || ssh.Unmarshal(req.Payload, &x) != nil || x.Command != exactCommand {
+							if req.Type != "exec" || ssh.Unmarshal(req.Payload, &x) != nil || !slices.Contains(exactCommands, x.Command) {
 								req.Reply(false, nil)
 								continue
 							}
@@ -1294,8 +1347,16 @@ func independentSSHFixture(t *testing.T, ctx context.Context, exactCommand, ca s
 								cmd.Env = append(os.Environ(), "CURL_CA_BUNDLE="+ca)
 								cmd.Stdin = bytes.NewReader(input)
 								cmd.Stdout, cmd.Stderr = ch, ch.Stderr()
-								if cmd.Run() == nil && afterInstall(strings.TrimSuffix(string(input), "\n")) == nil {
-									status = 0
+								if err := cmd.Run(); err == nil {
+									invitation, _, ok := bytes.Cut(input, []byte("\n"))
+									if ok && afterInstall(string(invitation)) == nil {
+										status = 0
+									}
+								} else {
+									var exit *exec.ExitError
+									if errors.As(err, &exit) && exit.ExitCode() >= 0 {
+										status = uint32(exit.ExitCode())
+									}
 								}
 							}
 							ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{status}))

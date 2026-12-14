@@ -1273,9 +1273,11 @@ exact displayed command is used, without browser storage of the invitation.
 The Node creates
 and retains its own private key and join secret. The Controller signs the selected
 public request using its configured dedicated issuer and admits the exact ordinary
-registration. Retry the original command for an interrupted exchange; cancel an
-unused/lost invitation and create another selection. Cancelling stops further
-exchange; it does not revoke an admitted Node or remove services.
+registration. Retry the original command for an interrupted exchange. If the invitation
+or response is lost, recover the same prepared identity and selection as
+described above; only a genuinely unused selection may be cancelled and
+replaced. Cancelling stops further invitation exchange; it does not revoke
+an admitted Node or remove services.
 
 **Operator HTTPS Mirror:** copy the unchanged published
 `install-agent-linux-ARCH.sh` and `nodrix-linux-ARCH` files from the same
@@ -1290,8 +1292,18 @@ generated command fetches the exact selected launcher and verifies its
 digest, then supplies the matching mirror binary URL to the existing
 launcher `--artifact` option. The native launcher verifies size and
 digest before executing setup. Both downloads are from the selected
-mirror, not a hidden official-origin fallback. The independently verified
-local launcher/binary path remains available. Selection is not proof of
+mirror, not a hidden official-origin fallback. When the Node cannot
+download releases but can reach the authenticated enrollment endpoint,
+expand **Use local release files instead** on the original command page.
+Download the matching verified ZIP when available, transfer it without
+renaming to /root/nodrix/, and run its copy-ready extraction, checksum
+and local Install & Join command. The matching separately acquired
+launcher/executable remain an alternative; their command pins the launcher
+digest and explicitly selects the local artifact. The original invitation
+is used, and enrollment happens normally over the selected HTTPS route;
+no offline public request/response exchange is required just because
+GitHub or the mirror is unavailable. If the invitation is lost, use the
+same-selection identity recovery instead. Selection is not proof of
 publication, host reachability or successful installation. Existing
 installations do not depend on the mirror.
 
@@ -1333,14 +1345,26 @@ selection occurs; manual authentication remains available.
 An optional separately pinned SSH jump is a transport
 for installation, not an Agent relay. The ordinary path downloads the
 matching launcher and executable directly on the target, using the same
-release-bound script as Install with command; it does not stage a bundle
-or transfer the executable through the Controller. The invitation is sent
+release-bound script as Install with command. Only if the exact launcher
+returns an explicit pre-native acquisition-unavailable result does it
+select the independently verified matching Controller-local release
+from the original profile, when available. On that same pinned SSH
+connection the Controller verifies its opened local file and streams its
+bytes into invocation-owned target scratch, together with the exact
+generated release launcher. The launcher independently checks the
+received artifact and invokes the same Install & Join native entry with
+explicit local --artifact. No SFTP dependency, second installer, external
+mirror fallback, or duplicate native execution is introduced. Ordinary
+target downloads do not transfer the binary through SSH. A tampered
+launcher/artifact, local write/size-integrity failure, native failure or
+unknown result is not a source fallback trigger. The invitation is sent
 through authenticated SSH stdin, not in the SSH exec request. Native setup
 requires root privileges on the selected host. Operation-only SSH
 credentials are not retained; explicitly selected encrypted credential
 storage uses the existing credential contract. The per-selection invocation
-receipt retains attempt, actual start/end time, latest installation
-observation and safe outcome class separately from registration and live
+receipt retains attempt, actual start/end time, observed acquisition
+source, prior unavailable source/stage and exit code when applicable,
+latest installation observation and safe outcome class separately from registration and live
 authenticated Agent state. The matching release launcher reports typed
 stages and observed local download file lengths, including partial Agent
 artifact acquisition. Expected lengths come from the selected release.
@@ -1359,7 +1383,8 @@ A missing invitation after an interruption does not imply permission to
 replace an admitted identity; use the existing prepared configuration/
 identity recovery path. The initial failed invocation can also return
 the corresponding manual command to the authorized Owner. No automatic
-retry, managed relay listener or parallel installation executor is added.
+retry of native setup, managed relay listener or parallel installation
+executor is added.
 Progress-enabled installation requires the matching release launcher;
 the previously published Preview is not modified.
 

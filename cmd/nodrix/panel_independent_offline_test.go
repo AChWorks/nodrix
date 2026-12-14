@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	releasepackaging "github.com/AChWorks/nodrix/packaging"
 )
 
 // Exercise the actual copy-ready shell commands and archive/launcher
@@ -32,6 +34,9 @@ case "$3" in
 -finish-profile)
     [ "$4" = "$PWD/response.json" ] && [ -s "$4" ]
     printf '%s\n' finished
+    ;;
+-join)
+    printf 'joined:%s\n' "$4"
     ;;
 *) exit 1 ;;
 esac
@@ -97,8 +102,36 @@ esac
 	if !bytes.Contains(run(view.FinishCommand, true), []byte("finished")) {
 		t.Fatal("finish did not use selected response")
 	}
+	// A connected Node with no release-network access uses the same
+	// explicit local launcher and invitation, not prepare/finish exchange.
+	plan, e := releasepackaging.NewAgentInstallPlan(record.Profile.Version, "linux", arch, record.Profile.Artifact, "")
+	must(e)
+	_, local := plan.Commands("fixture-join")
+	connected := localBundleJoinCommand(view, local)
+	if !bytes.Contains(run(connected, true), []byte("joined:fixture-join")) {
+		t.Fatal("connected local command did not use normal Join")
+	}
+	// Even a replaced launcher plus matching rewritten archive checksum
+	// cannot bypass the independently selected launcher digest in the
+	// copy-ready Join command.
+	launcherPath := filepath.Join(work, view.OfflineLauncherName)
+	launcherBefore, e := os.ReadFile(launcherPath)
+	must(e)
+	sumsPath := filepath.Join(work, "SHA256SUMS")
+	sumsBefore, e := os.ReadFile(sumsPath)
+	must(e)
+	alteredLauncher := []byte("#!/bin/sh\nprintf 'unexpected launcher\\n'\n")
+	must(os.WriteFile(launcherPath, alteredLauncher, 0700))
+	alteredSums := strings.Replace(string(sumsBefore), bundleIdentity(launcherBefore).SHA256, bundleIdentity(alteredLauncher).SHA256, 1)
+	must(os.WriteFile(sumsPath, []byte(alteredSums), 0600))
+	run(connected, false)
+	must(os.WriteFile(launcherPath, launcherBefore, 0700))
+	must(os.WriteFile(sumsPath, sumsBefore, 0600))
 	must(os.Remove(filepath.Join(work, view.OfflineArtifactName)))
 	run(view.FinishCommand, false)
+	// The separate-file path is explicit; missing bytes never contact
+	// the network. It is run from the selected files' directory.
+	run("(cd "+releasepackaging.ShellQuote(work)+"; "+local+")", false)
 	if temps, e := filepath.Glob(filepath.Join(work, ".request.*")); e != nil || len(temps) != 0 {
 		t.Fatal("request scratch retained", temps, e)
 	}

@@ -95,7 +95,7 @@ var installProgressShell = func() string {
 }()
 
 func (p AgentInstallPlan) ExpectedBytes() (launcher, artifact int64) {
-	return p.launcherBytes, p.artifactBytes
+	return int64(len(p.launcher)), p.artifact.Bytes
 }
 
 // AgentInstallPlan builds the same release-bound launcher invocation for
@@ -103,11 +103,18 @@ func (p AgentInstallPlan) ExpectedBytes() (launcher, artifact int64) {
 // no invitation secret and does not accept an arbitrary command or URL
 // pointing at a different executable.
 type AgentInstallPlan struct {
-	script        string
-	localLauncher string
-	launcherBytes int64
-	artifactBytes int64
+	script, localLauncher, localArtifact string
+	launcher                             []byte
+	artifact                             artifact.Identity
+	source                               string
 }
+
+func (p AgentInstallPlan) Artifact() artifact.Identity { return p.artifact }
+func (p AgentInstallPlan) Source() string              { return p.source }
+
+// The exact observed launcher reserves this status solely for positively
+// reported pre-native acquisition unavailability.
+const AgentAcquisitionUnavailableExit = 75
 
 func NewAgentInstallPlan(version, osName, arch string, selected artifact.Identity, mirror string) (AgentInstallPlan, error) {
 	launcher, source, artifactURL, err := AgentReleaseSources(version, osName, arch, selected, mirror)
@@ -128,15 +135,23 @@ func NewAgentInstallPlan(version, osName, arch string, selected artifact.Identit
 	// outer launcher is small; report its acquired size, not an estimate.
 	script := installProgressShell + "umask 077; d=$(mktemp -d) || exit; trap 'rm -f -- \"$d/install\"; rmdir -- \"$d\"' 0; " +
 		"nodrix_progress launcher_acquire 0; rc=0; curl --disable --globoff --proto '=https' --proto-redir '=https' -fsSL -o \"$d/install\" -- " + ShellQuote(source) +
-		" || rc=$?; if [ -f \"$d/install\" ]; then n=$(wc -c < \"$d/install\") && nodrix_progress launcher_acquire \"$n\"; fi; [ \"$rc\" -eq 0 ] || exit \"$rc\"; " +
+		" || rc=$?; if [ -f \"$d/install\" ]; then n=$(wc -c < \"$d/install\") && nodrix_progress launcher_acquire \"$n\"; fi; [ \"$rc\" -eq 0 ] || nodrix_acquisition_failed \"$rc\"; " +
 		"n=$(wc -c < \"$d/install\") && nodrix_progress launcher_verify \"$n\" && printf '%s  %s\\n' " + hex.EncodeToString(digest[:]) + " \"$d/install\" | sha256sum -c - && sh \"$d/install\"" + artifactOption + " -- -join \"$1\""
-	return AgentInstallPlan{script: script, localLauncher: "install-agent-" + osName + "-" + arch + ".sh", launcherBytes: int64(len(launcher)), artifactBytes: selected.Bytes}, nil
+	sourceKind := "official"
+	if mirror != "" {
+		sourceKind = "mirror"
+	}
+	return AgentInstallPlan{script: script, localLauncher: "install-agent-" + osName + "-" + arch + ".sh",
+		localArtifact: "nodrix-" + osName + "-" + arch, launcher: launcher, artifact: selected, source: sourceKind}, nil
 }
 
 // Commands returns the existing manual and locally verified alternatives.
 // The invitation is quoted data, never shell syntax.
 func (p AgentInstallPlan) Commands(invitation string) (string, string) {
-	return "sh -c " + ShellQuote(p.script) + " sh " + ShellQuote(invitation), "sh " + ShellQuote(p.localLauncher) + " -- -join " + ShellQuote(invitation)
+	digest := sha256.Sum256(p.launcher)
+	local := "printf '%s  %s\\n' " + hex.EncodeToString(digest[:]) + " " + ShellQuote("./"+p.localLauncher) +
+		" | sha256sum -c - && sh " + ShellQuote("./"+p.localLauncher) + " --artifact " + ShellQuote("./"+p.localArtifact) + " -- -join " + ShellQuote(invitation)
+	return "sh -c " + ShellQuote(p.script) + " sh " + ShellQuote(invitation), local
 }
 
 // SSHCommand runs precisely the same script. Read the invitation over
@@ -146,4 +161,29 @@ func (p AgentInstallPlan) SSHCommand() (string, error) {
 		return "", errors.New("select a verified Agent installation plan")
 	}
 	return "sh -c " + ShellQuote("IFS= read -r invitation || exit 1; set -- \"$invitation\"; NODRIX_INSTALL_PROGRESS=1; export NODRIX_INSTALL_PROGRESS; "+p.script), nil
+}
+
+// SSHLocalCommand supplies only the exact selected release bytes using
+// the already authenticated connection. The first stdin line is the
+// same invitation; the remaining bytes are the verified local artifact.
+// It never accepts shell text, remote paths, or a different artifact
+// from the caller. The exact common launcher still owns native setup.
+func (p AgentInstallPlan) SSHLocalCommand() (string, error) {
+	if p.script == "" || len(p.launcher) == 0 {
+		return "", errors.New("select a verified Agent installation plan")
+	}
+	digest := sha256.Sum256(p.launcher)
+	// Only invocation-owned scratch. The parent uses the target's usual
+	// temporary directory; neither installation data nor retained
+	// identity is changed. A lost result is not automatically replayed.
+	script := "IFS= read -r invitation || exit 1; NODRIX_INSTALL_PROGRESS=1; export NODRIX_INSTALL_PROGRESS; " +
+		installProgressShell + "set -eu; umask 077; d=$(mktemp -d) || exit; pid=; " +
+		"cleanup() { rc=$?; if [ -n \"$pid\" ]; then kill \"$pid\" 2>/dev/null || :; wait \"$pid\" 2>/dev/null || :; fi; trap - 0; rm -f -- \"$d/install\" \"$d/artifact\" || :; rmdir -- \"$d\" || :; exit \"$rc\"; }; trap cleanup 0; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM; " +
+		"nodrix_progress launcher_acquire 0; printf '%s' " + ShellQuote(string(p.launcher)) + " > \"$d/install\"; n=$(wc -c < \"$d/install\"); nodrix_progress launcher_verify \"$n\"; " +
+		"printf '%s  %s\n' " + hex.EncodeToString(digest[:]) + " \"$d/install\" | sha256sum -c -; " +
+		"nodrix_progress artifact_acquire 0; exec 3<&0; cat <&3 > \"$d/artifact\" & pid=$!; exec 3<&-; " +
+		"while kill -0 \"$pid\" 2>/dev/null; do if [ -f \"$d/artifact\" ]; then n=$(wc -c < \"$d/artifact\") && nodrix_progress artifact_acquire \"$n\"; fi; sleep 1; done; " +
+		"rc=0; wait \"$pid\" || rc=$?; pid=; [ \"$rc\" -eq 0 ] || exit \"$rc\"; n=$(wc -c < \"$d/artifact\"); nodrix_progress artifact_acquire \"$n\"; " +
+		"sh \"$d/install\" --artifact \"$d/artifact\" -- -join \"$invitation\""
+	return "sh -c " + ShellQuote(script), nil
 }

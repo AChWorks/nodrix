@@ -218,7 +218,7 @@
 {{template "onboarding_peer" (dict "lang" .Lang "peer" $i.Target)}}
 {{if eq $i.JumpEnabled "yes"}}<h3>{{t .Lang "onboarding_jump"}}</h3>{{template "onboarding_peer" (dict "lang" .Lang "peer" $i.Jump)}}{{end}}
 {{if $i.SSHResult}}<dl><dt>{{t .Lang "status"}}</dt><dd>{{t .Lang $i.SSHResult.State}}</dd><dt>{{t .Lang "onboarding_ssh_attempt"}}</dt><dd>{{$i.SSHResult.Attempt}}</dd>{{if $i.SSHResult.StartedAt}}<dt>{{t .Lang "onboarding_ssh_started"}}</dt><dd><bdi>{{$i.SSHResult.StartedAt}}</bdi></dd>{{end}}{{if $i.SSHResult.FinishedAt}}<dt>{{t .Lang "onboarding_ssh_finished"}}</dt><dd><bdi>{{$i.SSHResult.FinishedAt}}</bdi></dd>{{end}}{{if $i.SSHResult.Elapsed}}<dt>{{t .Lang "onboarding_ssh_elapsed"}}</dt><dd><bdi>{{$i.SSHResult.Elapsed}}</bdi></dd>{{end}}
-{{with $i.SSHResult.Progress}}{{if .Stage}}<dt>{{t $.Lang "onboarding_progress_stage"}}</dt><dd>{{t $.Lang (printf "onboarding_progress_%s" .Stage)}}</dd>{{end}}{{end}}
+{{with $i.SSHResult.Progress}}{{if .Source}}<dt>{{t $.Lang "onboarding_progress_source"}}</dt><dd>{{t $.Lang (printf "onboarding_source_%s" .Source)}}</dd>{{end}}{{if .UnavailableSource}}<dt>{{t $.Lang "onboarding_source_unavailable"}}</dt><dd>{{t $.Lang (printf "onboarding_source_%s" .UnavailableSource)}} · {{t $.Lang (printf "onboarding_progress_%s" .UnavailableStage)}} ({{.AcquisitionExit}})</dd>{{end}}{{if .Stage}}<dt>{{t $.Lang "onboarding_progress_stage"}}</dt><dd>{{t $.Lang (printf "onboarding_progress_%s" .Stage)}}</dd>{{end}}{{end}}
 {{if $i.SSHResult.LauncherProgress}}<dt>{{t .Lang "onboarding_progress_launcher"}}</dt><dd><bdi>{{$i.SSHResult.LauncherProgress}}</bdi></dd>{{end}}
 {{if $i.SSHResult.ArtifactProgress}}<dt>{{t .Lang "onboarding_progress_artifact"}}</dt><dd><bdi>{{$i.SSHResult.ArtifactProgress}}</bdi></dd>{{end}}
 {{if $i.SSHResult.Progress.Stage}}<dt>{{t .Lang "onboarding_progress_read"}}</dt><dd><bdi>{{$i.SSHResult.Progress.SSHReadBytes}} B</bdi></dd><dt>{{t .Lang "onboarding_progress_written"}}</dt><dd><bdi>{{$i.SSHResult.Progress.SSHWrittenBytes}} B</bdi></dd>{{end}}
@@ -238,7 +238,7 @@
 <button class="primary" type="submit">{{t .Lang "onboarding_ssh_retry"}}</button></form></section>
 {{end}}
 {{end}}
-{{if $i.Command}}<section class="card fields"><p>{{t .Lang "onboarding_command_once"}}</p>{{template "onboarding_copy_command" (dict "lang" .Lang "id" "join-command" "label" "onboarding_command" "command" $i.Command)}}<details><summary>{{t .Lang "onboarding_command_local"}}</summary>{{template "onboarding_copy_command" (dict "lang" .Lang "id" "local-join-command" "label" "onboarding_command_local" "command" $i.LocalCommand)}}</details></section>
+{{if $i.Command}}<section class="card fields"><p>{{t .Lang "onboarding_command_once"}}</p>{{template "onboarding_copy_command" (dict "lang" .Lang "id" "join-command" "label" "onboarding_command" "command" $i.Command)}}<details><summary>{{t .Lang "onboarding_command_local"}}</summary><div class="fields">{{if $i.LocalBundleJoinCommand}}<p>{{t .Lang "onboarding_connected_bundle_help"}}</p><a class="button" href="/node-onboarding/{{$i.Mode}}/{{$i.ID}}/bundle.zip/download" download>{{t .Lang "onboarding_offline_bundle"}}</a><p class="sub"><bdi dir="ltr">{{$i.OfflineBundleName}}</bdi></p>{{template "onboarding_copy_command" (dict "lang" .Lang "id" "local-join-command" "label" "onboarding_command_local" "command" $i.LocalBundleJoinCommand "rows" 9)}}<details><summary>{{t .Lang "onboarding_connected_separate_files"}}</summary><p>{{t .Lang "onboarding_connected_separate_help"}}</p>{{template "onboarding_copy_command" (dict "lang" .Lang "id" "local-join-files-command" "label" "onboarding_command_local" "command" $i.LocalCommand "rows" 4)}}</details>{{else}}<p>{{t .Lang "onboarding_connected_separate_help"}}</p>{{template "onboarding_copy_command" (dict "lang" .Lang "id" "local-join-command" "label" "onboarding_command_local" "command" $i.LocalCommand "rows" 4)}}{{end}}</div></details></section>
 {{else if and (eq $i.Mode "command") (eq $i.State "onboarding_new")}}<section class="card"><p>{{t .Lang "onboarding_command_lost"}}</p></section>{{end}}
 {{if and $i.RecoveryPrepareCommand (or (not $i.Cancelled) $i.RecoveryResponseAvailable)}}
 <section class="card fields"><details data-identity-recovery><summary>{{t .Lang "onboarding_recovery_title"}}</summary>
@@ -323,6 +323,8 @@
 <h3>{{t .lang "onboarding_progress_heading"}}</h3>
 <p role="status" aria-live="polite" data-progress-status>{{t .lang "onboarding_progress_waiting"}}</p>
 <dl hidden data-progress-details>
+<dt>{{t .lang "onboarding_progress_source"}}</dt><dd data-progress-source>—</dd>
+<dt>{{t .lang "onboarding_source_unavailable"}}</dt><dd data-progress-unavailable-source>—</dd>
 <dt>{{t .lang "onboarding_progress_stage"}}</dt><dd data-progress-stage>—</dd>
 <dt>{{t .lang "onboarding_progress_launcher"}}</dt><dd><bdi data-progress-launcher>—</bdi></dd>
 <dt>{{t .lang "onboarding_progress_artifact"}}</dt><dd><bdi data-progress-artifact>—</bdi></dd>

@@ -39,9 +39,7 @@ func fillIndependentRecoveryCommands(view *panelIndependentView, profile indepen
 	if view.OfflineBundleAvailable {
 		// The local bundle can recover a previously selected identity
 		// without executing the native installation phase.
-		view.RecoveryLocalFinishCommand = "(\nset -e\numask 077\ncd " + q(offlineTransferDirectory) +
-			"\nunzip -n " + q(view.OfflineBundleName) + " -d " + q(work) +
-			"\ncd " + q(work) + "\nsha256sum -c SHA256SUMS\n" +
+		view.RecoveryLocalFinishCommand = localBundleHeader(view) +
 			q("./"+view.OfflineArtifactName) + " enrollment finish -directory " + q(profile.Directory) + " -response " + q(view.RecoveryResponsePath) + "\n)"
 	}
 }
@@ -73,12 +71,23 @@ func fillIndependentOfflineCommands(view *panelIndependentView, id, arch string)
 	view.ManualPrepareCommand = header + "cd " + q(work) + "\n" + prepare + "\n)"
 	view.PrepareCommand = view.ManualPrepareCommand
 	if view.OfflineBundleAvailable {
-		view.PrepareCommand = header + "cd " + q(offlineTransferDirectory) + "\n" +
-			"unzip -n " + q(archive) + " -d " + q(work) + "\n" +
-			"cd " + q(work) + "\nsha256sum -c SHA256SUMS\n" + prepare + "\n)"
+		view.PrepareCommand = localBundleHeader(view) + prepare + "\n)"
 	}
 	view.FinishCommand = header + "cd " + q(work) + "\n" +
 		launcher + "-finish-profile \"$PWD/response.json\"\n)"
+}
+
+// One exact extraction/verification prefix for the same selection's
+// connected Join, disconnected prepare and identity-only recovery.
+func localBundleHeader(view *panelIndependentView) string {
+	q := releasepackaging.ShellQuote
+	return "(\nset -e\numask 077\ncd " + q(offlineTransferDirectory) + "\n" +
+		"unzip -n " + q(view.OfflineBundleName) + " -d " + q(view.OfflineWorkDirectory) + "\n" +
+		"cd " + q(view.OfflineWorkDirectory) + "\nsha256sum -c SHA256SUMS\n"
+}
+
+func localBundleJoinCommand(view *panelIndependentView, verifiedLocalCommand string) string {
+	return localBundleHeader(view) + verifiedLocalCommand + "\n)"
 }
 
 // Stream the same public identity request as the existing paste/native

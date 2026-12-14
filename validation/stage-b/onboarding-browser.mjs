@@ -186,7 +186,7 @@ export async function validateSSHInstallationProgressBrowser(page,base) {
     const progress=async route=>{
         if(route.request().method()!=="GET")throw Error("progress request not read-only");
         polls++;
-        await route.fulfill({json:{Attempt:1,State:"Started; final result unconfirmed",Stage:"Receiving Agent",ObservedAt:"2026-12-14T03:00:02Z",Elapsed:"2s",Progress:{Stage:"artifact_acquire",LauncherBytes:4096,ExpectedLauncherBytes:4096,ArtifactBytes:524288,ExpectedArtifactBytes:1048576,SSHReadBytes:1500,SSHWrittenBytes:1200}}});
+        await route.fulfill({json:{Attempt:1,State:"Started; final result unconfirmed",Stage:"Receiving Agent",Source:"Verified Controller-local release via SSH",UnavailableSource:"Selected HTTPS mirror · Receiving installer (22)",ObservedAt:"2026-12-14T03:00:02Z",Elapsed:"2s",Progress:{Stage:"artifact_acquire",Source:"controller_local",UnavailableSource:"mirror",UnavailableStage:"launcher_acquire",AcquisitionExit:22,LauncherBytes:4096,ExpectedLauncherBytes:4096,ArtifactBytes:524288,ExpectedArtifactBytes:1048576,SSHReadBytes:1500,SSHWrittenBytes:1200}}});
     };
     await page.route(postPattern,post);
     await page.route(progressPattern,progress);
@@ -205,12 +205,13 @@ export async function validateSSHInstallationProgressBrowser(page,base) {
         await setup();
         await page.waitForFunction(()=>document.querySelector('[data-progress-artifact]')?.textContent==="524,288 B / 1,048,576 B");
         if(posts!==1||polls<1||posted.target_password!=="synthetic-operation-secret"||posted.confirm!=="yes"||posted.operation!=="fixture-install"||posted.jump_password!==undefined)throw Error("live request scope or duplicate effect");
-        if(!await page.locator('[data-ssh-install-progress] button[type=submit]').isDisabled()||await page.locator('[data-progress-elapsed]').textContent()!=="2s")throw Error("progress or duplicate suppression differs");
+        if(!await page.locator('[data-ssh-install-progress] button[type=submit]').isDisabled()||await page.locator('[data-progress-elapsed]').textContent()!=="2s"||await page.locator('[data-progress-source]').textContent()!=="Verified Controller-local release via SSH"||await page.locator('[data-progress-unavailable-source]').textContent()!=="Selected HTTPS mirror · Receiving installer (22)")throw Error("progress, source or duplicate suppression differs");
         const progressWidth=await page.evaluate(()=>document.documentElement.scrollWidth);
         if(progressWidth>391)throw Error("live progress horizontal overflow");
         release();
         await page.waitForURL("**/node-onboarding/ssh/fixture-install?lang=en");
         await page.locator("#panel-error").waitFor();
+        if(!await page.getByText("Verified Controller-local release via SSH",{exact:true}).isVisible()||!await page.getByText("Selected HTTPS mirror · Receiving installer (22)",{exact:true}).isVisible())throw Error("retained source evidence missing");
         if(await page.locator('[name=invitation]').inputValue()!=="synthetic-retained-invitation"||await page.locator('[name=action][value=ssh-install]').count()!==1||await page.locator('[name=target_password]').inputValue()!=="")throw Error("retained failure or native retry input differs");
         if(posts!==1)throw Error("failure replayed installation");
         // A failed response must never replay the mutation or discard
@@ -341,6 +342,52 @@ export async function validatePreparedIdentityRecoveryBrowser(page,base) {
         }
         if(errors.length)throw Error(JSON.stringify(errors));
         return {preparedRecoveryMatrix:cases,exactRecoveryClipboard:copies,errors};
+    }finally {
+        await page.context().clearPermissions();
+        page.off("pageerror",onError);
+    }
+}
+
+export async function validateConnectedSourceBrowser(page,base) {
+    const errors=[];
+    const onError=e=>errors.push(String(e));
+    page.on("pageerror",onError);
+    let cases=0,copies=0;
+    try {
+        for(const lang of ["en","fa"])for(const theme of ["light","dark"])for(const width of [1440,768,390,320]) {
+            await page.setViewportSize({width,height:900});
+            await page.goto(base+"?lang="+lang+"&state=independent-command");
+            await page.evaluate(t=>{localStorage.setItem("nodrix-theme",t);document.documentElement.dataset.theme=t;},theme);
+            await page.evaluate(()=>document.fonts.ready);
+            const bundle=page.locator("#local-join-command");
+            await bundle.locator("xpath=ancestor::details[1]/summary").click();
+            if(!await page.locator('a[download][href="/node-onboarding/command/fixture-install/bundle.zip/download"]').isVisible())throw Error("connected bundle absent");
+            const separate=page.locator("#local-join-files-command");
+            await separate.locator("xpath=ancestor::details[1]/summary").click();
+            const bundled=await bundle.inputValue();
+            const files=await separate.inputValue();
+            if(!bundled.includes("unzip -n")||!bundled.includes("sha256sum -c SHA256SUMS")||!bundled.includes(files)||
+               !files.includes("sha256sum -c -")||!files.includes("--artifact ./nodrix-linux-amd64 -- -join fixture-invitation")||
+               bundled.includes("-prepare-profile")||bundled.includes("-finish-profile"))throw Error("connected local source command differs");
+            const actual=await page.evaluate(()=>({width:document.documentElement.scrollWidth,dir:document.documentElement.dir}));
+            if(actual.width>width+1||actual.dir!==(lang==="fa"?"rtl":"ltr"))throw Error("connected local command layout "+JSON.stringify({lang,theme,width,actual}));
+            cases++;
+        }
+        await page.context().grantPermissions(["clipboard-read","clipboard-write"],{origin:base});
+        for(const lang of ["en","fa"]) {
+            await page.setViewportSize({width:390,height:900});
+            await page.goto(base+"?lang="+lang+"&state=independent-command");
+            for(const id of ["local-join-command","local-join-files-command"]) {
+                const field=page.locator("#"+id);
+                await field.locator("xpath=ancestor::details[1]/summary").click();
+                const value=await field.inputValue();
+                await page.locator('[data-copy-target="'+id+'"]').click();
+                await page.waitForFunction(v=>navigator.clipboard.readText().then(actual=>actual===v),value);
+                copies++;
+            }
+        }
+        if(errors.length)throw Error(JSON.stringify(errors));
+        return {connectedLocalSourceMatrix:cases,exactLocalSourceClipboard:copies,errors};
     }finally {
         await page.context().clearPermissions();
         page.off("pageerror",onError);

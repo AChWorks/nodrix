@@ -11,6 +11,19 @@ nodrix_progress() {
         printf 'NODRIX_INSTALL_PROGRESS_V1 %s %s\n' "$1" "$2" >&2 || :
     fi
 }
+# Only a positively classified failure before native setup can select a
+# second, independently verified acquisition source. Exit 75 is reserved
+# in the observed SSH path; native exit status cannot impersonate it.
+nodrix_acquisition_failed() {
+    rc=$1
+    # curl write failure (23) and size limit (63) are not source
+    # availability failures. Keep local/storage and integrity failures.
+    if [ "$rc" -ne 23 ] && [ "$rc" -ne 63 ] && [ "${NODRIX_INSTALL_PROGRESS:-}" = 1 ]; then
+        nodrix_progress source_unavailable "$rc"
+        exit 75
+    fi
+    exit "$rc"
+}
 # END NODRIX_PROGRESS_HELPER
 
 usage() {
@@ -65,7 +78,7 @@ stage=$(mktemp -d "${TMPDIR:-/tmp}/nodrix-bootstrap.XXXXXXXXXX") ||
     fail 'cannot create private scratch directory'
 acquisition_pid=
 cleanup() {
-    rc=$?
+    rc=$1
     if [ -n "$acquisition_pid" ]; then
         kill "$acquisition_pid" 2>/dev/null || :
         wait "$acquisition_pid" 2>/dev/null || :
@@ -76,7 +89,7 @@ cleanup() {
     fi
     exit "$rc"
 }
-trap cleanup 0
+trap 'cleanup "$?"' 0
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -114,8 +127,13 @@ acquire_https() {
 nodrix_progress artifact_acquire 0
 case $source in
     https://*)
-        command -v curl >/dev/null 2>&1 || fail 'curl unavailable; use the verified local executable instead'
-        acquire_https || fail 'artifact acquisition failed; select an accepted source and retry'
+        command -v curl >/dev/null 2>&1 || { printf '%s\n' 'NODRIX installer: curl unavailable; use the verified local executable instead' >&2; nodrix_acquisition_failed 127; }
+        rc=0
+        acquire_https || rc=$?
+        if [ "$rc" -ne 0 ]; then
+            printf '%s\n' 'NODRIX installer: artifact acquisition failed; select an accepted source and retry' >&2
+            nodrix_acquisition_failed "$rc"
+        fi
         ;;
     *://*) fail 'select an HTTPS artifact source or a local file' ;;
     *)
@@ -134,4 +152,9 @@ chmod 0500 "$stage/nodrix" || fail 'cannot prepare verified executable'
 # setup entry point. Append the bound flags so no ordinary option can
 # substitute a different release identity.
 nodrix_progress native_setup -
-"$stage/nodrix" setup "$role" "$@" -version "$version" -sha256 "$digest"
+native_rc=0
+"$stage/nodrix" setup "$role" "$@" -version "$version" -sha256 "$digest" || native_rc=$?
+if [ "${NODRIX_INSTALL_PROGRESS:-}" = 1 ] && [ "$native_rc" -eq 75 ]; then
+    native_rc=1
+fi
+cleanup "$native_rc"

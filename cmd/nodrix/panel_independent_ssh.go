@@ -151,9 +151,10 @@ func (p *panel) executeIndependentSSH(ctx context.Context, record independentOnb
 	// updates at a presentation cadence to avoid excessive disk writes.
 	var progressErr error
 	var lastSaved time.Time
-	report, err := deployment.RunSSHAgentInstallObserved(ctx, access, plan, invitation, func(progress deployment.SSHInstallProgress) {
+	report, err := deployment.RunSSHAgentInstallObserved(ctx, access, plan, invitation, record.LocalArtifactSource, func(progress deployment.SSHInstallProgress) {
 		now := time.Now().UTC()
-		stageChanged := receipt.Progress.Stage != progress.Stage
+		stageChanged := receipt.Progress.Stage != progress.Stage || receipt.Progress.Source != progress.Source ||
+			receipt.Progress.AcquisitionExit != progress.AcquisitionExit
 		receipt.Progress = progress
 		receipt.ObservedAt = now.Format(time.RFC3339Nano)
 		if stageChanged || lastSaved.IsZero() || now.Sub(lastSaved) >= time.Second {
@@ -220,9 +221,17 @@ func (p *panel) independentSSHProgress(w http.ResponseWriter, r *http.Request, _
 		}
 	}
 	failure := strings.TrimSpace(receipt.FailureStage + " " + receipt.FailureClass)
+	source, unavailableSource := "", ""
+	if receipt.Progress.Source != "" {
+		source = panelText(lang, "onboarding_source_"+receipt.Progress.Source)
+	}
+	if receipt.Progress.UnavailableSource != "" {
+		unavailableSource = fmt.Sprintf("%s · %s (%d)", panelText(lang, "onboarding_source_"+receipt.Progress.UnavailableSource), panelText(lang, "onboarding_progress_"+receipt.Progress.UnavailableStage), receipt.Progress.AcquisitionExit)
+	}
 	localapi.JSON(w, http.StatusOK, struct {
 		State, Stage, Elapsed, Failure, ObservedAt string
+		Source, UnavailableSource                  string
 		Attempt                                    int
 		Progress                                   deployment.SSHInstallProgress
-	}{panelText(lang, receipt.State), stage, elapsed, failure, receipt.ObservedAt, receipt.Attempt, receipt.Progress})
+	}{panelText(lang, receipt.State), stage, elapsed, failure, receipt.ObservedAt, source, unavailableSource, receipt.Attempt, receipt.Progress})
 }

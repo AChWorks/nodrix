@@ -263,6 +263,25 @@ of an expiry as an operation discriminator. Preview compatibility is not
 a design constraint before Stable; current-schema backup and restore
 must preserve the same exact selected deadline and identity.
 
+**Release acquisition for ordinary Agent installation.** The shared
+release-bound Install & Join plan selects official GitHub or the
+operator-selected HTTPS mirror for ordinary target acquisition. The
+same verified Controller-local artifact may be supplied automatically
+over the existing authenticated, pinned SSH transport after a positively
+classified pre-native source-unavailable terminal result. The fixed
+typed observation and reserved launcher exit are both required; native
+setup status, integrity failure and uncertain completion never trigger
+automatic replay. Stream the opened verified local file into private
+invocation-owned target scratch, verify independently through the same
+release launcher and use its explicit local artifact option. No extra
+SFTP requirement, unverified origin switch, durable artifact store or
+second lifecycle executor. Source selection and observed target/SSH byte
+counts are part of the existing invocation receipt; they do not
+establish native readiness. The same Controller-local ZIP may also
+serve a connected Node using its original invitation and exact local
+Join command, rather than requiring disconnected document exchange.
+The separate verified-file alternative remains available.
+
 **Prepared identity and route recovery.** The existing owner-scoped
 installation receipt remains the selection for public CSR/request
 recovery, exact issuer response readback, and registration reconciliation

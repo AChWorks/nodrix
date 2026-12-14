@@ -559,6 +559,8 @@ function enableReadNavigation() {
               lastObservation=result.ObservedAt;
               status.textContent=result.Stage || result.State;
             }
+            value("[data-progress-source]",result.Source);
+            value("[data-progress-unavailable-source]",result.UnavailableSource);
             value("[data-progress-stage]",result.Stage);
             value("[data-progress-launcher]",file(v.LauncherBytes,v.ExpectedLauncherBytes));
             value("[data-progress-artifact]",file(v.ArtifactBytes,v.ExpectedArtifactBytes));

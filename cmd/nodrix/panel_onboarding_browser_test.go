@@ -52,7 +52,7 @@ func TestOnboardingBrowserFixture(t *testing.T) {
 			view = onboardingIdentityTemplateFixture(lang, "create")
 			view.Page = "onboarding_ssh"
 			observed, expected := int64(524288), int64(1048576)
-			view.Onboarding.Independent = &panelIndependentView{Mode: "ssh", ID: "fixture-install", Node: "fixture-node", State: "onboarding_new", Invitation: "synthetic-retained-invitation", SSHResult: &independentSSHReceipt{State: "onboarding_ssh_failed", Attempt: 1, StartedAt: "2026-12-14T03:00:00Z", FinishedAt: "2026-12-14T03:00:03Z", ObservedAt: "2026-12-14T03:00:03Z", FailureStage: "deployment.ssh.exit", FailureClass: "native_failure", Progress: deployment.SSHInstallProgress{Stage: "artifact_acquire", ArtifactBytes: &observed, ExpectedArtifactBytes: expected, SSHReadBytes: 1500, SSHWrittenBytes: 1200}}}
+			view.Onboarding.Independent = &panelIndependentView{Mode: "ssh", ID: "fixture-install", Node: "fixture-node", State: "onboarding_new", Invitation: "synthetic-retained-invitation", SSHResult: &independentSSHReceipt{State: "onboarding_ssh_failed", Attempt: 1, StartedAt: "2026-12-14T03:00:00Z", FinishedAt: "2026-12-14T03:00:03Z", ObservedAt: "2026-12-14T03:00:03Z", FailureStage: "deployment.ssh.exit", FailureClass: "native_failure", Progress: deployment.SSHInstallProgress{Stage: "artifact_acquire", Source: "controller_local", UnavailableSource: "mirror", UnavailableStage: "launcher_acquire", AcquisitionExit: 22, ArtifactBytes: &observed, ExpectedArtifactBytes: expected, SSHReadBytes: 1500, SSHWrittenBytes: 1200}}}
 			view.Error = "Synthetic installer failure"
 		}
 		if state == "independent-offline" || state == "independent-offline-issued" {
@@ -68,7 +68,16 @@ func TestOnboardingBrowserFixture(t *testing.T) {
 		if state == "independent-command" {
 			view = onboardingIdentityTemplateFixture(lang, "create")
 			view.Page = "onboarding_command"
-			view.Onboarding.Independent = &panelIndependentView{Mode: "command", ID: "fixture-install", Node: "fixture-node", State: "onboarding_new", Command: "printf '%s\n' fixture-command", LocalCommand: "printf '%s\n' fixture-local"}
+			profile := independentNodeProfile{Version: "v0.0.0-fixture", Artifact: bundleIdentity([]byte("inert fixture"))}
+			command, local, err := independentCommands(profile, "amd64", "fixture-invitation", "")
+			if err != nil {
+				http.Error(w, "fixture command unavailable", 500)
+				return
+			}
+			i := &panelIndependentView{Mode: "command", ID: "fixture-install", Node: "fixture-node", State: "onboarding_new", OfflineBundleAvailable: true, Command: command, LocalCommand: local}
+			fillIndependentOfflineCommands(i, i.ID, "amd64")
+			i.LocalBundleJoinCommand = localBundleJoinCommand(i, i.LocalCommand)
+			view.Onboarding.Independent = i
 		}
 		if strings.HasPrefix(state, "independent-recovery-") {
 			view = onboardingIdentityTemplateFixture(lang, "create")

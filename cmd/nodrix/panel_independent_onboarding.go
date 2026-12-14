@@ -45,7 +45,7 @@ type panelIndependentView struct {
 	ManualPrepareCommand, OfflineWorkDirectory, OfflineBundleName, OfflineArtifactName, OfflineLauncherName string
 	OfflineBundleAvailable                                                                                  bool
 	RecoveryPrepareCommand, RecoveryFinishCommand, RecoveryRequestPath, RecoveryResponsePath                string
-	RecoveryLocalFinishCommand                                                                              string
+	LocalBundleJoinCommand, RecoveryLocalFinishCommand                                                      string
 	RecoveryResponseAvailable, Cancelled                                                                    bool
 	MirrorURL, EnrollmentDialAddress, ManagementDialAddress                                                 string
 	Target, Jump                                                                                            deployment.SSHPeer
@@ -410,11 +410,14 @@ func (p *panel) independentCreateAction(mode string) ownerHandler {
 		}
 		readErr := p.fillIndependentDetail(r, page.Onboarding, record)
 		view.Command, view.LocalCommand = command, localCommand
+		if view.OfflineBundleAvailable && command != "" {
+			view.LocalBundleJoinCommand = localBundleJoinCommand(view, localCommand)
+		}
 		if mode == "ssh" {
 			if err == nil {
 				// The installer returned success. Do not expose the
 				// invitation unnecessarily, and observe Join separately.
-				view.Command, view.LocalCommand = "", ""
+				view.Command, view.LocalCommand, view.LocalBundleJoinCommand = "", "", ""
 			} else {
 				view.Invitation = code
 			}
