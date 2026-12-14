@@ -1247,8 +1247,13 @@ completion marker. Use `validateOnboardingBrowser(page, base)` in
 then close the browser and signal the exact marker. Its synthetic
 presentation checks cover six stages, both languages/themes, three
 viewport sizes, independent target/jump conditional controls and
-completed-state actions. No POST operations, Controller store, login,
-SSH effects or installed native verification are provided. Treat the
+completed-state actions. Also run `validateIndependentSSHBrowser(page, base)`
+in the same module for the ordinary SSH/command views: four widths,
+separate host/port, intercepted synthetic peer metadata responses, explicit
+fingerprint selection, stale-selection invalidation, jump-only request
+credentials and exact clipboard/manual fallback. No live POST effects,
+Controller store, login, SSH effects or installed native verification
+are provided. Treat the
 browser observations and any captures, not a fixture exit alone, as
 the presentation evidence.
 

@@ -129,6 +129,7 @@ type panel struct {
 
 func newPanelTemplate() (*template.Template, error) {
 	funcs := template.FuncMap{
+		"sshEndpointView":              sshEndpointView,
 		"pathOfferedBytes":             pathOfferedBytes,
 		"pathComparisons":              pathComparisons,
 		"serviceAttachURL":             serviceAttachURL,

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -244,5 +246,34 @@ func TestOnboardingRegistrationSurvivesInterruptedPreparation(t *testing.T) {
 	after, err := reopened.readOnboardingRecord(id, manifest)
 	if err != nil || after.Registration == nil || *after.Registration != reg || after.Revision != before {
 		t.Fatal("retained selection changed", err)
+	}
+}
+
+func TestOnboardingPeerEndpointFields(t *testing.T) {
+	for _, test := range []struct {
+		values url.Values
+		want   string
+	}{
+		{url.Values{"target_host": {"example.test"}, "target_port": {"2201"}}, "example.test:2201"},
+		{url.Values{"target_host": {"2001:db8::1"}, "target_port": {"22"}}, "[2001:db8::1]:22"},
+		{url.Values{"target_host": {"[2001:db8::1]"}, "target_port": {"2222"}}, "[2001:db8::1]:2222"},
+		{url.Values{"target_address": {"legacy.example:2223"}}, "legacy.example:2223"},
+		{url.Values{"target_host": {"example.test"}, "target_port": {"invalid"}}, "example.test:invalid"},
+	} {
+		r := httptest.NewRequest("POST", "/", strings.NewReader(test.values.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if err := r.ParseForm(); err != nil {
+			t.Fatal(err)
+		}
+		got := onboardingCreateForm(r).Target.Address
+		if got != test.want {
+			t.Fatalf("got %q want %q", got, test.want)
+		}
+	}
+	if view := sshEndpointView("[2001:db8::1]:2222"); view.Host != "2001:db8::1" || view.Port != "2222" {
+		t.Fatal(view)
+	}
+	if view := sshEndpointView(""); view.Port != "22" || view.Host != "" {
+		t.Fatal(view)
 	}
 }

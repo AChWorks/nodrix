@@ -38,7 +38,12 @@
 {{end}}
 {{define "onboarding_profile_peer"}}
 {{if .observe}}<div class="fields" data-ssh-peer="{{.prefix}}" data-observed="{{t .lang "onboarding_observed_key"}}" data-selected="{{t .lang "onboarding_key_selected"}}" data-failed="{{t .lang "onboarding_peer_lookup_failed"}}" data-saved-found="{{t .lang "onboarding_saved_found"}}" data-saved-empty="{{t .lang "onboarding_saved_empty"}}" data-working="{{t .lang "working"}}">{{end}}
-<label>{{t .lang "onboarding_endpoint"}}<input name="{{.prefix}}_address" value="{{.peer.Address}}" dir="ltr" placeholder="host:22" {{if .optional}}data-required-when-active{{else}}required{{end}}></label>
+{{if .observe}}{{$endpoint := sshEndpointView .peer.Address}}
+<div class="inline-form">
+<label>{{t .lang "onboarding_ssh_host"}}<input name="{{.prefix}}_host" value="{{$endpoint.Host}}" dir="ltr" placeholder="host.example.com" spellcheck="false" {{if .optional}}data-required-when-active{{else}}required{{end}}></label>
+<label>{{t .lang "onboarding_ssh_port"}}<input name="{{.prefix}}_port" value="{{$endpoint.Port}}" dir="ltr" inputmode="numeric" {{if .optional}}data-required-when-active{{else}}required{{end}}></label>
+</div>
+{{else}}<label>{{t .lang "onboarding_endpoint"}}<input name="{{.prefix}}_address" value="{{.peer.Address}}" dir="ltr" placeholder="host:22" {{if .optional}}data-required-when-active{{else}}required{{end}}></label>{{end}}
 <label>{{t .lang "onboarding_account"}}<input name="{{.prefix}}_user" value="{{.peer.User}}" dir="ltr" {{if .optional}}data-required-when-active{{else}}required{{end}}></label>
 <label>{{t .lang "onboarding_host_key"}}<input name="{{.prefix}}_host_key" value="{{.peer.HostKeySHA256}}" dir="ltr" placeholder="SHA256:…" spellcheck="false" {{if .optional}}data-required-when-active{{else}}required{{end}}></label>
 {{if .observe}}
@@ -211,7 +216,7 @@
 <section class="card"><h2>{{t .Lang "onboarding_ssh_status"}}</h2>
 {{template "onboarding_peer" (dict "lang" .Lang "peer" $i.Target)}}
 {{if eq $i.JumpEnabled "yes"}}<h3>{{t .Lang "onboarding_jump"}}</h3>{{template "onboarding_peer" (dict "lang" .Lang "peer" $i.Jump)}}{{end}}
-{{if $i.SSHResult}}<dl><dt>{{t .Lang "status"}}</dt><dd>{{t .Lang $i.SSHResult.State}}</dd><dt>{{t .Lang "onboarding_ssh_attempt"}}</dt><dd>{{$i.SSHResult.Attempt}}</dd>
+{{if $i.SSHResult}}<dl><dt>{{t .Lang "status"}}</dt><dd>{{t .Lang $i.SSHResult.State}}</dd><dt>{{t .Lang "onboarding_ssh_attempt"}}</dt><dd>{{$i.SSHResult.Attempt}}</dd>{{if $i.SSHResult.StartedAt}}<dt>{{t .Lang "onboarding_ssh_started"}}</dt><dd><bdi>{{$i.SSHResult.StartedAt}}</bdi></dd>{{end}}{{if $i.SSHResult.FinishedAt}}<dt>{{t .Lang "onboarding_ssh_finished"}}</dt><dd><bdi>{{$i.SSHResult.FinishedAt}}</bdi></dd>{{end}}{{if $i.SSHResult.Elapsed}}<dt>{{t .Lang "onboarding_ssh_elapsed"}}</dt><dd><bdi>{{$i.SSHResult.Elapsed}}</bdi></dd>{{end}}
 {{if $i.SSHResult.FailureStage}}<dt>{{t .Lang "onboarding_ssh_failure"}}</dt><dd><bdi>{{$i.SSHResult.FailureStage}} / {{$i.SSHResult.FailureClass}}</bdi></dd>{{end}}</dl>{{else}}<p>{{t .Lang "onboarding_ssh_not_started"}}</p>{{end}}
 <p class="sub">{{t .Lang "onboarding_ssh_status_help"}}</p></section>
 {{if and (ne $i.State "onboarding_cancelled") (or (not $i.SSHResult) (ne $i.SSHResult.State "onboarding_ssh_completed"))}}
@@ -226,7 +231,7 @@
 <button class="primary" name="action" value="ssh-install">{{t .Lang "onboarding_ssh_retry"}}</button></form></section>
 {{end}}
 {{end}}
-{{if $i.Command}}<section class="card fields"><p>{{t .Lang "onboarding_command_once"}}</p><label>{{t .Lang "onboarding_command"}}<textarea readonly rows="4" dir="ltr" spellcheck="false">{{$i.Command}}</textarea></label><details><summary>{{t .Lang "onboarding_command_local"}}</summary><textarea readonly aria-label="{{t .Lang "onboarding_command_local"}}" rows="4" dir="ltr" spellcheck="false">{{$i.LocalCommand}}</textarea></details></section>
+{{if $i.Command}}<section class="card fields"><p>{{t .Lang "onboarding_command_once"}}</p>{{template "onboarding_copy_command" (dict "lang" .Lang "id" "join-command" "label" "onboarding_command" "command" $i.Command)}}<details><summary>{{t .Lang "onboarding_command_local"}}</summary>{{template "onboarding_copy_command" (dict "lang" .Lang "id" "local-join-command" "label" "onboarding_command_local" "command" $i.LocalCommand)}}</details></section>
 {{else if and (eq $i.Mode "command") (eq $i.State "onboarding_new")}}<section class="card"><p>{{t .Lang "onboarding_command_lost"}}</p></section>{{end}}
 {{else if ne $i.State "onboarding_cancelled"}}
 <section class="card fields"><p>{{t .Lang "onboarding_offline_prepare"}}</p><label>{{t .Lang "onboarding_profile_json"}}<textarea readonly rows="6" dir="ltr" spellcheck="false">{{$i.ProfileJSON}}</textarea></label><pre dir="ltr" class="mono">{{$i.PrepareCommand}}</pre>
@@ -236,4 +241,12 @@
 {{if ne $i.State "onboarding_cancelled"}}<section class="card"><p class="sub">{{t .Lang "onboarding_cancel_help"}}</p><form method="post" action="/node-onboarding/{{$i.Mode}}/{{$i.ID}}" class="compact-form"><input type="hidden" name="csrf" value="{{.CSRF}}"><button name="action" value="cancel">{{t .Lang "onboarding_cancel_invitation"}}</button></form></section>{{end}}
 {{end}}
 {{end}}
+{{end}}
+
+
+{{define "onboarding_copy_command"}}
+<div class="fields" data-copy-field>
+<label>{{t .lang .label}}<textarea id="{{.id}}" readonly rows="4" dir="ltr" spellcheck="false">{{.command}}</textarea></label>
+<div class="context-actions"><button type="button" hidden data-copy-target="{{.id}}" data-copy-success="{{t .lang "onboarding_copied"}}" data-copy-manual="{{t .lang "onboarding_copy_manual"}}">{{template "panel_icon" "copy"}}{{t .lang "onboarding_copy"}}</button><span class="sub" role="status" aria-live="polite" data-copy-status></span></div>
+</div>
 {{end}}

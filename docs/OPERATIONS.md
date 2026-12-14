@@ -1191,7 +1191,10 @@ offline path rather than guessing a public launcher. For private qualification o
 the independently verified matching local launcher and executable, or its existing
 `--artifact` option. The invitation authenticates a single selected enrollment
 over HTTPS (configured public trust or the explicit private TLS public-key pin);
-it is not a management credential. Keep the command private. The Node creates
+it is not a management credential. Keep the command private. The development panel offers an explicit Copy
+command action with localized success or manual selection fallback; the
+exact displayed command is used, without browser storage of the invitation.
+The Node creates
 and retains its own private key and join secret. The Controller signs the selected
 public request using its configured dedicated issuer and admits the exact ordinary
 registration. Retry the original command for an interrupted exchange; cancel an
@@ -1238,7 +1241,9 @@ Relay provisioning remains separate work. Use only a release implementing the se
 For ordinary **SSH-assisted installation → Install & Connect**, select the
 same verified release/profile, optional mirror, enrollment and management
 routes, and the authorized target SSH administrator with independently
-verified host-key pin. The development form can explicitly observe the
+verified host-key pin. Ordinary SSH uses separate host/IP and port inputs
+(default 22, editable), including IPv6 and custom ports; the retained
+native peer still uses its exact address with port. The development form can explicitly observe the
 negotiated fingerprint and algorithm before sending credentials to the
 target. Compare the observed key against trusted host information and
 select it explicitly, or enter the known pin manually; observation does
@@ -1258,8 +1263,10 @@ through authenticated SSH stdin, not in the SSH exec request. Native setup
 requires root privileges on the selected host. Operation-only SSH
 credentials are not retained; explicitly selected encrypted credential
 storage uses the existing credential contract. The per-selection invocation
-receipt retains attempt, timing and safe outcome class separately from the
-registration and live authenticated Agent state. A disconnected or lost
+receipt retains attempt, actual start/end time and safe outcome class
+separately from registration and live authenticated Agent state. The
+panel displays measured elapsed invocation time only when the two observed
+timestamps exist; it does not invent download bytes or progress. A disconnected or lost
 terminal result remains unconfirmed. Inspect native state and the retained
 selection before an explicit retry with the original invitation and same
 pinned peers. A missing invitation after an interruption does not imply

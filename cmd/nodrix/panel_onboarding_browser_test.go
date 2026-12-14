@@ -40,6 +40,11 @@ func TestOnboardingBrowserFixture(t *testing.T) {
 			view.Onboarding.Independent = &panelIndependentView{Mode: "ssh", ID: "fixture-install", Node: "fixture-node", Profile: view.Onboarding.Profiles[0].Selection, JumpEnabled: "no"}
 			view.Onboarding.TargetChoices, view.Onboarding.JumpChoices = nil, nil
 		}
+		if state == "independent-command" {
+			view = onboardingIdentityTemplateFixture(lang, "create")
+			view.Page = "onboarding_command"
+			view.Onboarding.Independent = &panelIndependentView{Mode: "command", ID: "fixture-install", Node: "fixture-node", State: "onboarding_new", Command: "printf '%s\n' fixture-command", LocalCommand: "printf '%s\n' fixture-local"}
+		}
 		view.LanguageEN = "?lang=en&state=" + state
 		view.LanguageFA = "?lang=fa&state=" + state
 		var raw bytes.Buffer

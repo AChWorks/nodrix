@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -65,10 +66,34 @@ func (p *panel) fillOnboardingProfiles(v *panelOnboardingView) {
 	}
 }
 
+// Separate presentation fields retain the same canonical SSH peer address.
+// The existing prepared-bundle form and previously submitted address values
+// remain supported. A default is offered only for a new empty selection.
+type sshEndpointFields struct{ Host, Port string }
+
+func sshEndpointView(address string) sshEndpointFields {
+	if address == "" {
+		return sshEndpointFields{Port: "22"}
+	}
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return sshEndpointFields{Host: address}
+	}
+	return sshEndpointFields{Host: host, Port: port}
+}
+
 func onboardingCreateForm(r *http.Request) onboardingCreateView {
 	get := r.PostForm.Get
 	peer := func(prefix string) deployment.SSHPeer {
-		return deployment.SSHPeer{Address: strings.TrimSpace(get(prefix + "_address")), User: get(prefix + "_user"), HostKeySHA256: strings.TrimSpace(get(prefix + "_host_key"))}
+		address := strings.TrimSpace(get(prefix + "_address"))
+		if r.PostForm.Has(prefix+"_host") || r.PostForm.Has(prefix+"_port") {
+			host := strings.TrimSpace(get(prefix + "_host"))
+			if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+				host = host[1 : len(host)-1]
+			}
+			address = net.JoinHostPort(host, strings.TrimSpace(get(prefix+"_port")))
+		}
+		return deployment.SSHPeer{Address: address, User: get(prefix + "_user"), HostKeySHA256: strings.TrimSpace(get(prefix + "_host_key"))}
 	}
 	return onboardingCreateView{Operation: get("operation"), Profile: get("profile"), Node: strings.TrimSpace(get("node")), RegistrationExpiry: get("registration_expiry"),
 		CertificateExpiry: get("certificate_expiry"), IssuerMode: get("issuer_mode"), Target: peer("target"), Jump: peer("jump"), JumpEnabled: get("jump_enabled")}

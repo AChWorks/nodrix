@@ -54,3 +54,84 @@ export async function validateOnboardingBrowser(page, base) {
     await page.goto(base+"?lang=fa&state=create");
     return {matrixCount:matrix.length, noOverflow:matrix.every(v=>v.scroll<=v.width+1),authSelection:true,profileSelection:true,verifiedState:true,errors};
 }
+
+// Independent ordinary SSH and command views. Only the synthetic browser
+// response is intercepted; actual owner/CSRF, SSH, PostgreSQL and retry
+// contracts are qualified separately by the backend integration fixture.
+export async function validateIndependentSSHBrowser(page, base) {
+    page.setDefaultTimeout(5000);
+    const errors=[];
+    const onError=e=>errors.push(String(e));
+    page.on("pageerror",onError);
+    const fp="SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    const requests=[];
+    const pattern="**/node-onboarding/ssh/peer";
+    const reply=async route=>{
+        const data=Object.fromEntries(new URLSearchParams(route.request().postData()||""));
+        requests.push(data);
+        const peer={address:data[data.peer+"_host"]+":"+data[data.peer+"_port"],user:data[data.peer+"_user"],host_key_sha256:fp};
+        await route.fulfill({json:data.action==="observe"?{observation:{peer,algorithm:"ssh-ed25519",observed_at:"2026-12-14T03:20:00Z"}}:{credentials:[{id:"fixture-saved",revision:"fixture-revision",peer}]}});
+    };
+    await page.route(pattern,reply);
+    try {
+        const matrix=[];
+        for(const lang of ["en","fa"]) for(const theme of ["light","dark"]) for(const width of [1440,768,390,320]){
+            await page.setViewportSize({width,height:900});
+            await page.goto(base+"?lang="+lang+"&state=independent-ssh");
+            await page.evaluate(t=>{localStorage.setItem("nodrix-theme",t);document.documentElement.dataset.theme=t;},theme);
+            await page.evaluate(()=>document.fonts.ready);
+            if(await page.locator("[data-ssh-selection]").count()!==1) throw Error("missing ordinary SSH form");
+            const actual=await page.evaluate(()=>({width:document.documentElement.scrollWidth,dir:document.documentElement.dir}));
+            if(actual.width>width+1||actual.dir!==(lang==="fa"?"rtl":"ltr"))throw Error(JSON.stringify({lang,width,actual}));
+            if(await page.locator("[name=target_port]").inputValue()!=="22")throw Error("default port missing");
+            matrix.push({lang,theme,width});
+        }
+        const target=page.locator('[data-ssh-peer=target]');
+        const pin=page.locator('[name=target_host_key]');
+        await page.locator('[name=target_host]').fill("127.0.0.1");
+        await page.locator('[name=target_port]').fill("2222");
+        await page.locator('[name=target_user]').fill("fixture");
+        await page.locator('[name=target_password]').fill("synthetic-target-password");
+        await target.locator('[data-ssh-observe]').click();
+        await target.locator('[data-ssh-use-key]').waitFor({state:"visible"});
+        if(await pin.inputValue()!==""||requests.at(-1).target_password!==undefined||requests.at(-1).target_port!=="2222")throw Error("observation selected trust or sent unrelated data");
+        await target.locator('[data-ssh-use-key]').click();
+        if(await pin.inputValue()!==fp)throw Error("explicit selection failed");
+        await target.locator('[data-ssh-find-saved]').click();
+        await page.waitForFunction(()=>document.querySelector('[name=target_saved]').options.length===2);
+        await page.locator('[name=target_mode]').selectOption("saved");
+        await page.locator('[name=target_saved]').selectOption("fixture-saved:fixture-revision");
+        await page.locator('[name=target_user]').fill("different");
+        if(await page.locator('[name=target_saved]').inputValue()!==""||await page.locator('[name=target_saved] option').count()!==1)throw Error("stale saved selection");
+        await page.locator('[name=target_user]').fill("fixture");
+        await page.locator('[name=jump_enabled]').selectOption("yes");
+        await page.locator('[name=jump_host]').fill("127.0.0.1");
+        await page.locator('[name=jump_port]').fill("2223");
+        await page.locator('[name=jump_user]').fill("fixture-jump");
+        await page.locator('[name=jump_host_key]').fill(fp);
+        await page.locator('[name=jump_password]').fill("synthetic-jump-password");
+        await target.locator('[data-ssh-observe]').click();
+        await target.locator('[data-ssh-use-key]').waitFor({state:"visible"});
+        const last=requests.at(-1);
+        if(last.jump_password!=="synthetic-jump-password"||last.target_password!==undefined||last.target_saved!==undefined)throw Error("incorrect jump-only credential scope");
+        await page.locator('[name=jump_port]').fill("2224");
+        if(await target.locator('[data-ssh-use-key]').isVisible())throw Error("stale observation available");
+
+        await page.context().grantPermissions(["clipboard-read","clipboard-write"],{origin:base});
+        await page.goto(base+"?lang=fa&state=independent-command");
+        const command=page.locator("#join-command");
+        const expected=await command.inputValue();
+        await page.locator('[data-copy-target=join-command]').click();
+        await page.waitForFunction(()=>document.querySelector('[data-copy-field] [data-copy-status]').textContent==="کپی شد");
+        if(await page.evaluate(()=>navigator.clipboard.readText())!==expected)throw Error("clipboard differs from selected exact command");
+        await page.evaluate(()=>Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:()=>Promise.reject(new Error("fixture clipboard unavailable"))}}));
+        await page.locator('[data-copy-target=join-command]').click();
+        await page.waitForFunction(()=>{const e=document.querySelector("#join-command");return e.selectionStart===0&&e.selectionEnd===e.value.length;});
+        if(errors.length)throw Error(JSON.stringify(errors));
+        return {matrixCount:matrix.length,explicitTrust:true,splitEndpoint:true,staleCredentialReset:true,jumpOnly:true,staleObservationInvalidated:true,clipboardExact:true,manualCopyFallback:true,errors};
+    } finally {
+        await page.unroute(pattern,reply);
+        await page.context().clearPermissions();
+        page.off("pageerror",onError);
+    }
+}

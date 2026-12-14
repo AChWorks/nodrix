@@ -26,7 +26,7 @@ function bindFieldDescriptions(root) {
 // send only the exact fields needed by the owner-authorized action.
 function bindSSHPeerSelection(form, listen, signal) {
   const value = name => form.elements.namedItem(name)?.value || "";
-  const peerValues = (prefix, withPin) => ["address", "user", ...(withPin ? ["host_key"] : [])].map(key => value(prefix + "_" + key));
+  const peerValues = (prefix, withPin) => ["host", "port", "user", ...(withPin ? ["host_key"] : [])].map(key => value(prefix + "_" + key));
   const observeKey = prefix => JSON.stringify([
     ...peerValues(prefix, false),
     ...(prefix === "target" ? [value("jump_enabled"), ...(value("jump_enabled") === "yes" ? peerValues("jump", true) : [])] : [])
@@ -35,9 +35,9 @@ function bindSSHPeerSelection(form, listen, signal) {
   function parameters(prefix, action) {
     const params = new URLSearchParams({csrf:value("csrf"), peer:prefix, action});
     const add = names => names.forEach(name => params.set(name, value(name)));
-    add([prefix + "_address", prefix + "_user", prefix + "_host_key"]);
+    add([prefix + "_host", prefix + "_port", prefix + "_user", prefix + "_host_key"]);
     if (action === "observe" && prefix === "target" && value("jump_enabled") === "yes") {
-      add(["jump_enabled", "jump_address", "jump_user", "jump_host_key", "jump_mode"]);
+      add(["jump_enabled", "jump_host", "jump_port", "jump_user", "jump_host_key", "jump_mode"]);
       const names = {password:["jump_password"], key:["jump_key","jump_passphrase"], saved:["jump_saved"]};
       add(names[value("jump_mode")] || []);
     }
@@ -257,6 +257,25 @@ function bindPanelView() {
 
   for (const form of document.querySelectorAll("[data-ssh-selection]")) {
     bindSSHPeerSelection(form, listen, viewBindings.signal);
+  }
+
+  // Copy exact textarea bytes on explicit user action. Never persist a
+  // command/invitation in browser storage or send it to another endpoint.
+  for (const button of document.querySelectorAll("[data-copy-target]")) {
+    const field = document.getElementById(button.dataset.copyTarget);
+    const status = button.closest("[data-copy-field]")?.querySelector("[data-copy-status]");
+    if (!field || !status) continue;
+    button.hidden = false;
+    listen(button, "click", async () => {
+      try {
+        await navigator.clipboard.writeText(field.value);
+        status.textContent = button.dataset.copySuccess;
+      } catch (_) {
+        field.focus();
+        field.select();
+        status.textContent = button.dataset.copyManual;
+      }
+    });
   }
 
   // Presentation only: the server still receives and validates the same values.

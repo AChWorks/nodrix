@@ -475,6 +475,7 @@ func testIndependentOnboardingPostgres(t *testing.T, dsn, database string, useRe
 		// the actual panel handler before any installation is attempted.
 		observe := url.Values{"action": {"observe"}, "peer": {"target"}, "target_address": {peer.Address}, "target_user": {peer.User}}
 		anonymous := panelClientAt(t, panelServer)
+		anonymous.client.Transport = owner.client.Transport // Same selected route, independent cookie jar.
 		anonymous.post("/node-onboarding/ssh/peer", observe, 401)
 		owner.request("POST", "/node-onboarding/ssh/peer", "application/x-www-form-urlencoded", strings.NewReader(observe.Encode()), 403)
 		raw, _ := owner.post("/node-onboarding/ssh/peer", observe, 200)

@@ -25,6 +25,17 @@ type independentSSHReceipt struct {
 	FailureStage, FailureClass string
 }
 
+// Elapsed is presentation derived from retained observed timestamps.
+// An unfinished or invalid interval is not an elapsed-time estimate.
+func (r independentSSHReceipt) Elapsed() string {
+	start, e1 := time.Parse(time.RFC3339Nano, r.StartedAt)
+	finish, e2 := time.Parse(time.RFC3339Nano, r.FinishedAt)
+	if e1 != nil || e2 != nil || finish.Before(start) {
+		return ""
+	}
+	return finish.Sub(start).Round(time.Millisecond).String()
+}
+
 func (p *panel) readIndependentSSHReceipt(id string) (*independentSSHReceipt, error) {
 	raw, err := readIdentityPrivate(filepath.Join(p.onboardingRecordDir("ssh-execution-"+id), "receipt.json"))
 	if errors.Is(err, os.ErrNotExist) {
