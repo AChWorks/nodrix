@@ -185,7 +185,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         const selected = picker.locator("input[name]");
         const search = picker.locator("[data-node-search]");
         const choices = picker.locator("[data-node-choice]");
-        const before = await selected.inputValue();
+        const previousNode = await selected.inputValue();
         await picker.locator("summary").focus();
         await page.keyboard.press("Enter");
         await choices.first().waitFor();
@@ -199,12 +199,13 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
             failures.push({lang,issue:"node picker incomplete pagination"});
         await search.fill("fixture-picker-060");
         await picker.locator('[data-node-choice="fixture-picker-060"]').waitFor();
-        if (await choices.count()!==1 || await selected.inputValue()!==before)
+        if (await choices.count()!==1 || await selected.inputValue()!==previousNode)
             failures.push({lang,issue:"node search changed selection or kept stale results"});
         await search.press("Escape");
         if (await search.isVisible() || !await picker.locator("summary").evaluate(el=>document.activeElement===el))
             failures.push({lang,issue:"node picker Escape/focus"});
         await picker.locator("summary").click();
+        await choices.first().waitFor();
         await search.fill("fixture-no-match");
         await page.waitForFunction(()=>{const s=document.querySelector("[data-node-status]");return s.textContent===s.closest("[data-node-picker]").dataset.empty;});
         await search.fill("fixture-error");
@@ -215,7 +216,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
             !await selected.evaluate(el=>document.activeElement===el) ||
             await page.locator("[data-connection-configuration]").isVisible())
             failures.push({lang,issue:"node choice did not update draft/focus"});
-        await selected.fill(before);
+        await selected.fill(previousNode);
         if (!await page.locator("[data-connection-configuration]").isVisible())
             failures.push({lang,issue:"manual node restoration failed"});
         const select = page.locator("select[name=connectivity]");
