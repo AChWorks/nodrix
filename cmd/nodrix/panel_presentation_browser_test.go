@@ -19,7 +19,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
-var panelPresentationCases = []string{"login", "overview", "nodes", "node", "node_management", "node_management_review", "node_management_pending", "node_management_unavailable", "capabilities", "register", "connectivity", "monitoring", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "operation_stl", "operation_backhaul", "operation_frp", "operation_route", "operation_tuning", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_review", "connection_detail", "connection_retirement_review", "connection_retirement_clean", "connection_retirement_done", "connection_delete_review", "connection_delete_retry_review", "connection_delete_pending", "connection_delete_done", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "settings", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
+var panelPresentationCases = []string{"login", "overview", "nodes", "node", "node_management", "node_management_review", "node_management_pending", "node_management_unavailable", "capabilities", "register", "connectivity", "monitoring", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "operation_stl", "operation_backhaul", "operation_frp", "operation_route", "operation_tuning", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_review", "connection_detail", "human_connection_detail", "connection_retirement_review", "connection_retirement_clean", "connection_retirement_done", "connection_delete_review", "connection_delete_retry_review", "connection_delete_pending", "connection_delete_done", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "settings", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
 
 func panelPresentationFixture(lang, page string) panelPage {
 	v := operationalTemplateFixture(lang, page)
@@ -163,8 +163,24 @@ func panelPresentationFixture(lang, page string) panelPage {
 			raw, _ := json.Marshal(review)
 			v.Ops.ConnectionRetirement = &panelConnectionRetirement{Review: review, Raw: string(raw), Signature: "fixture-signed-review"}
 		}
-	case "connection_detail":
-		v.Ops.Connection = &controller.ConnectionDetail{ConnectionSummary: controller.ConnectionSummary{Kind: "group", ID: "fixture", Name: "Fixture connection", Revision: 1}, CurrentRevision: 1, Group: &controller.ConnectionRecord{ID: "fixture", Revision: 1, ConnectionDocument: controller.ConnectionDocument{Name: "Fixture connection"}}}
+	case "connection_detail", "human_connection_detail":
+		v.Page = "connection_detail"
+		old := controller.InspectSelection{Node: "fixture-node", Resource: "backhaul:fixture-a", OperationID: "fixture-original", Source: "central", Epoch: "fixture-epoch", WriterGeneration: "fixture-writer", Fence: 1}
+		current := old
+		current.OperationID, current.Fence = "fixture-current", 2
+		second := controller.InspectSelection{Node: "fixture-peer", Resource: "frp:fixture-b", OperationID: "fixture-peer-create", Source: "central", Epoch: old.Epoch, WriterGeneration: old.WriterGeneration, Fence: 1}
+		missing := controller.InspectSelection{Node: old.Node, Resource: "stl:fixture-c", OperationID: "fixture-unavailable", Source: "central", Epoch: old.Epoch, WriterGeneration: old.WriterGeneration, Fence: 1}
+		at := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+		v.Ops.Connection = &controller.ConnectionDetail{ConnectionSummary: controller.ConnectionSummary{Kind: "group", ID: "fixture", Name: "Fixture connection", Revision: 1}, CurrentRevision: 1, CurrentWriterGeneration: old.WriterGeneration, Group: &controller.ConnectionRecord{ID: "fixture", Revision: 1, ConnectionDocument: controller.ConnectionDocument{Name: "Fixture connection", Members: []controller.InspectSelection{old, second, missing}}}, Evidence: controller.CreationEvidenceReport{AsOf: at, Members: []controller.CreationEvidenceMember{
+			{CreationPairMember: controller.CreationPairMember{Selection: old, Admission: "selected_record", RecordState: "selection_changed", Current: &controller.CreationPairCurrentRecord{Selection: current, Present: true, DesiredLifecycle: "active", NativeLifecycle: "active"}}, RuntimeState: "healthy", PeerState: "unmeasured", PayloadState: "unmeasured", Inspection: &controller.ConnectionMemberInspection{ID: "fixture-inspection", State: "verified", FinishedAt: &at}},
+			{CreationPairMember: controller.CreationPairMember{Selection: second, Admission: "selected_record", RecordState: "retained_match", Current: &controller.CreationPairCurrentRecord{Selection: second, Present: true}}, RuntimeState: "unknown", PeerState: "unmeasured", PayloadState: "unmeasured", Inspection: &controller.ConnectionMemberInspection{ID: "fixture-pending", State: "queued"}},
+			{CreationPairMember: controller.CreationPairMember{Selection: missing, Admission: "selected_record", RecordState: "unknown"}, RuntimeState: "unknown", PeerState: "unmeasured", PayloadState: "unmeasured"},
+		}}}
+		if page == "human_connection_detail" {
+			v.Human = true
+			v.Ops.Connection.Evidence.Members[1].Inspection = nil
+			v.HumanView = &panelHumanView{CanConnections: true, CanJobs: true, Selected: &controller.HumanAccount{ID: "fixture", Enabled: true, Grants: []controller.AccessGrant{{Operation: "inspect", Node: old.Node, Resource: old.Resource}, {Operation: "job", Node: old.Node, Resource: old.Resource}}}}
+		}
 	case "settings_access":
 		v.Ops = nil
 		v.Access = &panelAccessView{Enabled: true, ListObserved: true, Draft: &panelAccessDraft{Action: "issue", Grants: []controller.AccessGrant{{}}}, Operations: []string{"nodes", "recovery_backup"}, Clients: []controller.AccessClient{{ID: "fixture-automation", State: "active"}}}

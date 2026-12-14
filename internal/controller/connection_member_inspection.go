@@ -58,7 +58,7 @@ func (s *Store) fillConnectionMemberInspections(ctx context.Context, tx pgx.Tx, 
             SELECT j.id,j.state,j.finished_at,j.command FROM jobs j
             WHERE j.node=x.node AND j.resource=x.resource
             AND j.command->>'action'='inspect' AND j.command ? 'instance_lifecycle'
-            AND j.command->>'writer_generation'=x.writer_generation AND j.command->>'epoch'=x.epoch
+            AND coalesce(j.command->>'writer_generation','')=coalesce(x.writer_generation,'') AND j.command->>'epoch'=x.epoch
             AND j.command->'fence'=to_jsonb(x.fence)
             AND j.command->'resource'=coalesce(d.spec,r.spec)
             AND j.created_at>=coalesce(origin.finished_at,r.received_at)
