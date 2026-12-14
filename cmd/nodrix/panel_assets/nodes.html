@@ -11,7 +11,7 @@
 <td data-label="{{t $p.Lang "last_contact"}}">{{with .LastSeen}}<bdi>{{date .}}</bdi>{{else}}{{t $p.Lang "unknown"}}{{end}}</td>
 <td data-label="{{t $p.Lang "reported_adapters"}}">{{template "node_adapters" (dict "page" $p "node" .)}}</td>
 <td data-label="{{t $p.Lang "management_reported"}}">{{template "node_reported_route" (dict "page" $p "node" .)}}{{with .LastRuntime}}<small class="sub"><bdi dir="ltr">{{.Identity.OS}} / {{.Identity.Arch}}</bdi></small>{{end}}</td>
-</tr>{{end}}</tbody></table></div>{{else}}<p class="empty">{{if .complete}}{{t $p.Lang "no_operational_records"}}{{else}}{{t $p.Lang "read_unavailable"}}{{end}}</p>{{end}}
+</tr>{{end}}</tbody></table></div>{{else if and .complete (not $p.Human)}}<div class="empty"><p>{{t $p.Lang "ui_nodes_empty"}}</p><a class="button" href="/node-onboarding">{{t $p.Lang "node_add"}}</a></div>{{else}}<p class="empty">{{if .complete}}{{t $p.Lang "no_operational_records"}}{{else}}{{t $p.Lang "read_unavailable"}}{{end}}</p>{{end}}
 {{end}}
 {{define "node_inventory_summary"}}
 {{$p := .page}}{{$n := .node}}<dl>

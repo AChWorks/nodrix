@@ -118,3 +118,32 @@ func TestNodeInventorySharedScopedPresentation(t *testing.T) {
 		t.Fatal("list-only display or permission hint changed")
 	}
 }
+
+func TestNodeInventoryEmptyStates(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		for _, human := range []bool{false, true} {
+			for _, complete := range []bool{false, true} {
+				v := panelPresentationFixture(lang, "nodes")
+				v.Human = human
+				var b bytes.Buffer
+				if err := tpl.ExecuteTemplate(&b, "node_inventory_table", map[string]any{"page": v, "nodes": []protocol.NodeInventory{}, "complete": complete}); err != nil {
+					t.Fatal(err)
+				}
+				want := "read_unavailable"
+				if complete {
+					want = "no_operational_records"
+					if !human {
+						want = "ui_nodes_empty"
+					}
+				}
+				if !strings.Contains(b.String(), panelText(lang, want)) || strings.Contains(b.String(), `href="/node-onboarding"`) != (complete && !human) {
+					t.Fatalf("wrong empty state: lang=%s human=%t complete=%t", lang, human, complete)
+				}
+			}
+		}
+	}
+}
