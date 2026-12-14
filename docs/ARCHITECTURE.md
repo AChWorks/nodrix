@@ -282,6 +282,25 @@ serve a connected Node using its original invitation and exact local
 Join command, rather than requiring disconnected document exchange.
 The separate verified-file alternative remains available.
 
+**Standalone Agent setup.** The omitted-choice interactive launcher
+selects an ordinary invitation, offline profile/response, local-only
+configuration, external certificate preparation/finalization, or existing
+configuration. The guide and explicit CLI converge on one native setup
+consumer; no second installer, enrollment ledger or service manager is
+introduced. Fresh local-only setup uses the shared runtime defaults and
+publishes a protected configuration with a retained local or explicitly
+selected epoch, without generating fictitious Controller credentials.
+External issuance uses independently accepted server/client trust and the
+existing Node-local key/CSR/join preparation and certificate finalization.
+It emits only the public request and ordinary registration document;
+Controller Owner admission and authenticated contact remain separately
+observed facts. Existing configured Agents retain their identity and can
+export registration independently of installation. A change from an
+existing local-only identity to managed operation is not an implicit
+configuration rewrite or native install replay; preserve the selected
+node, epoch, journal and native ownership under the existing transition
+and recovery contracts.
+
 **Prepared identity and route recovery.** The existing owner-scoped
 installation receipt remains the selection for public CSR/request
 recovery, exact issuer response readback, and registration reconciliation

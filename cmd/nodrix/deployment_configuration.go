@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/deployment"
@@ -90,7 +91,37 @@ func validateConfigurationPreparation(role deployment.Role, mode string, raw []b
 	}
 }
 
+// Common ordinary fresh runtime settings, not fixed runtime policy.
+// Custom configurations retain their selected budgets and capabilities.
+const ordinaryRequestBytes = 1048576
+const ordinaryRequestTimeout = 5 * time.Second
+
+func ordinaryAgentRuntimeDefaults(requestBytes int64, requestTimeout time.Duration, fresh bool) map[string]any {
+	fields := map[string]any{"socket": "/run/nodrix-agent/api.sock", "journal": "/var/lib/nodrix-agent/journal.db",
+		"request_bytes": requestBytes, "request_timeout": requestTimeout.String(), "effect_timeout": "60s",
+		"poll_interval": "2s", "parallelism": 1}
+	if fresh {
+		fields["managed_engine_provisioning"] = true
+		fields["certificates"] = "/var/lib/nodrix-agent/certificates"
+	}
+	return fields
+}
+
 func prepareLocalConfiguration(ctx context.Context, role deployment.Role, mode string, raw []byte, directory string) (localConfigurationResult, error) {
+	r, err := publishLocalConfiguration(ctx, role, mode, raw, directory)
+	if err != nil || mode == "identity-template" {
+		return r, err
+	}
+	// Observe as the actual preparation account. No readiness claim
+	// for another service user or the systemd sandbox is implied.
+	observed, err := inspectInstallationApplication(ctx, installationProbeRequest{Role: role, Config: r.Path, Configuration: r.Identity, UID: r.UID, GID: r.GID})
+	r.Prerequisites = &observed
+	return r, err
+}
+
+// Native first installation already owns prerequisite observation;
+// share only the exact protected configuration publication there.
+func publishLocalConfiguration(ctx context.Context, role deployment.Role, mode string, raw []byte, directory string) (localConfigurationResult, error) {
 	name, err := validateConfigurationPreparation(role, mode, raw, directory)
 	if err != nil {
 		return localConfigurationResult{}, err
@@ -115,15 +146,6 @@ func prepareLocalConfiguration(ctx context.Context, role deployment.Role, mode s
 	_, actual, err := deployment.ReadApplicationConfiguration(ctx, r.Path, r.UID)
 	if err != nil || actual != r.Identity {
 		return r, diagnostic.Known("deployment.configuration.readback", "observation", errors.New("published configuration requires reconciliation"))
-	}
-	if mode != "identity-template" {
-		// Observe as the actual preparation account. No readiness claim
-		// for another service user or the systemd sandbox is implied.
-		observed, err := inspectInstallationApplication(ctx, installationProbeRequest{Role: role, Config: r.Path, Configuration: r.Identity, UID: r.UID, GID: r.GID})
-		r.Prerequisites = &observed
-		if err != nil {
-			return r, err
-		}
 	}
 	return r, nil
 }

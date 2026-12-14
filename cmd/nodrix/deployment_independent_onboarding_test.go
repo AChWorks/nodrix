@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/agent"
+	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/deployment"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
@@ -377,8 +378,32 @@ func testIndependentOnboardingPostgres(t *testing.T, dsn, database string, useRe
 		t.Fatal("wrong invitation accepted")
 	}
 	f.absent(commandProfile.Profile.IdentityDirectory)
-	config, err := prepareIndependentJoin(ctx, code, commandProfile.Profile.Version, commandProfile.Profile.BinaryIdentity, "")
-	must(err)
+	// Exercise the ordinary setup dispatcher used by the guide and
+	// release launcher without activating host systemd services.
+	version, artifactID := commandProfile.Profile.Version, commandProfile.Profile.BinaryIdentity
+	var config string
+	setupInvocations := 0
+	observeSetup := func(_ context.Context, path, exe string, identity artifact.Identity) (agentHostResult, error) {
+		setupInvocations++
+		raw, e := readIdentityPrivate(path)
+		if e != nil {
+			return agentHostResult{}, e
+		}
+		plan, result, _, e := agentHostPlan(path, exe, filepath.Join(f.dir, "observed-agent.service"), raw, identity)
+		if e != nil {
+			return result, e
+		}
+		if identity != artifactID || plan.ExpectedConfiguration != bundleIdentity(raw) || plan.Activation.Binding.Config != path || !plan.EnableOnBoot {
+			t.Fatal("setup dispatcher changed the selected native plan")
+		}
+		config = path
+		result.State = "fixture_plan_observed"
+		return result, nil
+	}
+	must(runSelectedAgentSetup(ctx, agentSetupSelection{Config: filepath.Join(commandProfile.Profile.IdentityDirectory, nodeIdentityConfig), Join: code}, version, "/fixture/nodrix", artifactID, true, "en", io.Discard, io.Discard, observeSetup))
+	if setupInvocations != 1 || config != filepath.Join(commandProfile.Profile.IdentityDirectory, nodeIdentityConfig) {
+		t.Fatal("ordinary Join did not dispatch exactly one native plan")
+	}
 	if _, err = prepareIndependentJoin(ctx, code, commandProfile.Profile.Version, commandProfile.Profile.BinaryIdentity, config); err != nil {
 		t.Fatal(err)
 	}
@@ -447,6 +472,67 @@ func testIndependentOnboardingPostgres(t *testing.T, dsn, database string, useRe
 		_, _ = io.Copy(io.Discard, res2.Body)
 	}
 	joinMachine(config, "command-node")
+
+	// External issuance uses the same node-owned identity and ordinary
+	// existing-Agent registration. Local setup cannot attest admission.
+	standaloneDir := filepath.Join(f.dir, "standalone-external")
+	standalone := agentSetupSelection{
+		Config: filepath.Join(standaloneDir, nodeIdentityConfig),
+		Mode:   "external-issuer", Node: "standalone-external",
+		Epoch: loaded.config.Epoch, ControllerURL: machineOrigin,
+		ServerCA: f.serverCA, ClientCA: f.clientCA,
+		ManagementDialAddress: managementDial,
+	}
+	var standaloneOut bytes.Buffer
+	must(runSelectedAgentSetup(ctx, standalone, version, "/fixture/nodrix", artifactID, true, "en", &standaloneOut, io.Discard, observeSetup))
+	if setupInvocations != 1 {
+		t.Fatal("CSR preparation activated a native installation")
+	}
+	var standaloneRequest localNodeIdentityResult
+	must(json.Unmarshal(standaloneOut.Bytes(), &standaloneRequest))
+	issue := f.issue(localNodeIdentityPlan{Directory: standaloneDir}, standaloneRequest, "standalone-issued")
+	issued, standaloneErr := issueLocalNodeClient(ctx, issue)
+	must(standaloneErr)
+	standaloneOut.Reset()
+	originalConfig, standaloneErr := readIdentityPrivate(standalone.Config)
+	must(standaloneErr)
+	commandConfig := config
+	must(runSelectedAgentSetup(ctx, agentSetupSelection{Config: standalone.Config, FinishCertificate: filepath.Join(issue.Directory, nodeIdentityCert)}, version, "/fixture/nodrix", artifactID, true, "en", &standaloneOut, io.Discard, observeSetup))
+	if setupInvocations != 2 || config != standalone.Config {
+		t.Fatal("certificate finalization did not dispatch exactly one native plan")
+	}
+	config = commandConfig
+	var standaloneResult agentHostResult
+	must(json.Unmarshal(standaloneOut.Bytes(), &standaloneResult))
+	standaloneReg := standaloneResult.Registration
+	if standaloneReg == nil || standaloneReg.Node != standalone.Node || standaloneReg.CertificateSHA256 != issued.CertificateSHA256 || standaloneReg.JoinSHA256 != standaloneRequest.Request.JoinSHA256 || standaloneReg.ExpiresAt != "" || standaloneResult.RegistrationState != "admission_unverified" || standaloneResult.Management != "controller_contact_unverified" {
+		t.Fatal("standalone finalization did not report exact registration separately from admission")
+	}
+	standaloneSeen, standaloneErr := store.ObserveRegistration(ctx, standalone.Epoch, *standaloneReg)
+	must(standaloneErr)
+	if standaloneSeen.State != "absent" {
+		t.Fatal("local setup admitted the Node without the Controller Owner")
+	}
+	registrationDocument, standaloneErr := json.Marshal(standaloneReg)
+	must(standaloneErr)
+	owner.post("/nodes/register", url.Values{"registration_input": {"document"}, "registration_document": {string(registrationDocument)}}, 303)
+	standaloneSeen, standaloneErr = store.ObserveRegistration(ctx, standalone.Epoch, *standaloneReg)
+	must(standaloneErr)
+	if standaloneSeen.State != "pending" {
+		t.Fatal("explicit ordinary registration did not admit the prepared identity")
+	}
+	joinMachine(standalone.Config, standalone.Node)
+	standaloneSeen, standaloneErr = store.ObserveRegistration(ctx, standalone.Epoch, *standaloneReg)
+	must(standaloneErr)
+	if standaloneSeen.State != "enrolled" {
+		t.Fatal("standalone mTLS Join did not enroll the exact registration")
+	}
+	retainedConfig, standaloneErr := readIdentityPrivate(standalone.Config)
+	must(standaloneErr)
+	if !bytes.Equal(retainedConfig, originalConfig) {
+		t.Fatal("standalone enrollment rewrote the generated configuration")
+	}
+	t.Log("STANDALONE_EXTERNAL_ADMISSION_PASS: public CSR, trusted issuer, single native plan, explicit Owner registration and authenticated mTLS session")
 	if _, err = prepareIndependentJoin(ctx, code, commandProfile.Profile.Version, commandProfile.Profile.BinaryIdentity, config); err != nil {
 		t.Fatal("enrolled identity retry:", err)
 	}

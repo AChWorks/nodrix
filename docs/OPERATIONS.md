@@ -570,52 +570,120 @@ is needed for the initial IP method.
 
 ## Local Agent host installation
 
-After preparing the selected Agent configuration and (for a new managed
-Agent) completing the existing identity/registration preparation and
-Controller admission, the local administrator can install and enable the
-ordinary native Agent service using the exact independently accepted
-NODRIX executable:
+Use the matching independently verified release launcher, on the Agent host,
+as the local administrator. For example, for Linux amd64:
+
+```sh
+sh ./install-agent-linux-amd64.sh
+sh ./install-agent-linux-amd64.sh -- -lang fa
+```
+
+When no explicit operation is selected and the default configuration is
+missing, an interactive terminal presents the guided setup. Choose Install
+& Join with the Controller invitation (hidden terminal input), prepare or
+finish using the Controller's downloaded documents, install a local-only
+Agent, prepare or finish an identity with an external issuer, or select an
+existing configuration. An incomplete generated identity presents recovery
+choices rather than implicitly activating it. Cancel before confirmation
+to leave the selected identity and native services unchanged. The same
+launcher and native setup consumer are used by every installation path.
+All ordinary noninteractive commands remain available; use explicit
+arguments (or `-non-interactive` when appropriate).
+
+### Independent local-only Agent
+
+```sh
+sh ./install-agent-linux-amd64.sh -- -mode local-only -node NODE
+```
+
+No Controller connection, certificate, invitation, or hand-authored
+configuration is required. The ordinary runtime defaults include managed
+engine provisioning. Local installation does not itself install engines.
+An independent epoch is generated once and retained across retries.
+If the operator intends subsequent enrollment into a known Controller,
+select that Controller's actual epoch with `-epoch EPOCH` from the outset.
+Independent epochs cannot be silently exchanged. The guide does not
+convert an already installed local-only Agent into a managed identity or
+replace its journal; use the existing selected-configuration and manual
+enrollment/recovery contracts for that transition.
+
+### Independent enrollment with an external issuer
+
+If an invitation or selected Controller profile is available, prefer that
+ordinary path. Otherwise obtain the actual Controller machine HTTPS
+authority, its exact epoch and independently trusted public server and
+client CA files. A URL alone does not establish trust or grant admission.
+
+```sh
+sh ./install-agent-linux-amd64.sh -- -mode external-issuer \
+  -node NODE -epoch EPOCH -controller-url https://controller.example:7790 \
+  -server-ca /absolute/server-ca.pem -client-ca /absolute/client-ca.pem \
+  > request.pem
+```
+
+The Agent prepares and retains its own private key, join secret, selected
+configuration and public request. Only the public CSR is emitted in PEM
+format; `-json` selects the existing typed request document instead.
+No service is activated and no Controller registration is performed in
+this step. The optional `-server-name` and `-management-dial-address`
+select the canonical TLS name and authorized management TCP destination
+respectively; a dial route never substitutes for TLS identity.
+Send the public CSR (never the key or join secret) to the selected issuer.
+The same selection can be retried without regenerating the identity;
+the verified executable's `enrollment request -directory DIRECTORY -pem`
+also recovers the retained public CSR directly.
+
+After obtaining the issued public client certificate, complete setup:
+
+```sh
+sh ./install-agent-linux-amd64.sh -- -finish-certificate /absolute/client.pem
+```
+
+This validates the issued certificate against the retained identity and
+client trust, then uses the ordinary native installation path and emits
+the exact digest-only registration document. The default deadline is
+absent; `-expires-at RFC3339` selects a finite registration deadline.
+Reuse that exact selection on retry. The native service can operate
+locally while Controller admission/contact is pending. Paste the document
+into **Add node / Connect existing Agent** on the authorized Controller
+and check the actual Node state and authenticated session. Local receipt
+states distinguish native readiness, unverified admission, and unverified
+Controller contact. Existing managed Agents can export registration
+without reinstallation, as described below.
+
+### Existing prepared configurations and recovery
+
+Use the independently accepted native executable or the release launcher:
 
 ```sh
 nodrix setup agent -version "$VERSION" -sha256 "$SHA256"
+sh ./install-agent-linux-amd64.sh -- -config /absolute/prepared/agent.json
 ```
 
-For the matching independently verified Linux amd64 release launcher
-and an already prepared local configuration, the equivalent command is:
+The default configuration is
+`/var/lib/nodrix-agent-identity/agent.json`, the same identity used by
+SSH-assisted first installation. An explicit `-config` selects an
+existing configuration; standalone identity generation uses an intended
+protected directory's `agent.json`. For an already selected complete
+default configuration, the omitted-choice invocation reconciles the
+existing native installation. It does not independently enroll a Node.
 
-```sh
-sh ./install-agent-linux-amd64.sh -config /absolute/prepared/agent.json
-```
+The launcher uses the same exact-release acquisition and verification
+described in [Release-bound Controller launcher](#release-bound-controller-launcher).
+For Install with command and Manual / Offline, use the selected enrollment
+options described in [Add node](#controller-panel-add-node). Private
+candidates require the matching adjacent verified binary or an explicit
+verified local artifact source.
 
-Omit `-config` to select the default prepared identity. The launcher
-uses the same exact-release acquisition and verification described in
-[Release-bound Controller launcher](#release-bound-controller-launcher).
-This prepared-config invocation does not independently enroll a Node. For
-Install with command and Manual / Offline, use the same release launcher with
-the selected enrollment options described in [Add node](#controller-panel-add-node).
-The launcher does not itself install engines or execute remote commands.
-Private candidates require the matching adjacent verified binary or an
-explicit verified local artifact source.
-
-The default configuration is the same finalized Node identity used by
-SSH-assisted first installation at
-`/var/lib/nodrix-agent-identity/agent.json`. Use `-config /absolute/path`
-for an independently selected existing configuration, including a local-only
-Agent. The command reuses the shipped native unit, protected immutable
-version store, exact installation and activation record, current process
-readback and boot enablement; it does not create another service manager.
-It does not adopt an unrelated service, replace a different selected
-version or create new identity/registration credentials. Use the existing
-native update or recovery workflow for those operations. A matching retry
-reconciles the existing installation; preserve the selected configuration
-and journal. `-json` emits the structured local receipt.
-
-Local installation readiness is distinct from authenticated Controller
-contact. The output explicitly marks management as local-only or Controller
-contact unverified. Check the Controller's actual node inventory for
-enrollment/contact, and native application effects independently. This
-local stage is not the complete independent command-based identity exchange
-or a substitute for the existing supported manual/offline and SSH paths.
+The command reuses the shipped native unit, protected immutable version
+store, exact installation and activation record, current process readback
+and boot enablement; it does not create another service manager or adopt
+an unrelated service. Use the existing native update or recovery workflow
+for a changed selected version or identity. A matching retry reconciles
+the existing installation; preserve the selected configuration and journal.
+`-json` emits the structured local receipt. Local installation readiness
+is distinct from actual authenticated Controller contact and native
+application effects.
 
 ## Manual enrollment of a new or existing local-only Agent
 

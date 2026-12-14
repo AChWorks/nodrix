@@ -61,6 +61,7 @@ func recoverPreparedEnrollment(ctx context.Context, action string, args []string
 	f.SetOutput(help)
 	directory := f.String("directory", native.DefaultAgentIdentityDirectory, "existing protected Node identity directory")
 	response := f.String("response", "", "selected public response JSON (finish only)")
+	pem := f.Bool("pem", false, "emit the public CSR PEM instead of JSON (request only)")
 	if err := f.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return nil
 	} else if err != nil {
@@ -80,9 +81,13 @@ func recoverPreparedEnrollment(ctx context.Context, action string, args []string
 		if err != nil {
 			return err
 		}
+		if *pem {
+			_, err = io.WriteString(out, node.result.Request.CSR)
+			return err
+		}
 		return emitRecovery(out, node.result)
 	}
-	if action != "finish" || !filepath.IsAbs(*response) {
+	if action != "finish" || *pem || !filepath.IsAbs(*response) {
 		return lifecycleArgument("select the exact downloaded public response with -response")
 	}
 	var selected independentNodeResponse

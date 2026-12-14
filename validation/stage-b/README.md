@@ -1267,6 +1267,21 @@ or installed native verification are provided by the browser fixture.
 Treat the browser observations and any captures, not fixture exit alone,
 as presentation evidence.
 
+The standalone setup tests (`TestStandaloneLocalAgentSetup`,
+`TestStandaloneExternalAgentSetup`, `TestAgentSetupGuideSelections`) use
+the actual protected configuration and identity consumers in private
+directories. They assert local-only epoch/config replay, concurrent
+preparation, conflict and cancellation behavior, public-only CSR
+recovery, trust/certificate rejection, registration readback and resume
+after Join consumption. Guide choices are exercised in EN/FA, including
+actual PTY invitation hiding and terminal-state restoration. Native
+installation is observed through the exact shared plan consumer, not
+executed against host systemd. The private PostgreSQL cases also exercise
+ordinary invitation setup dispatch and external issuance, confirm absence
+of local admission, submit the exact registration via the authenticated
+Owner endpoint, and observe ordinary mTLS Join and session over direct
+and relay paths. Neither fixture alone attests installed service readiness.
+
 The separate `TestIndependentOnboardingPostgres` and
 `TestIndependentOnboardingRelayPostgres` use explicitly selected private
 PostgreSQL databases and actual loopback TLS/SSH transports. They exercise
