@@ -478,6 +478,34 @@ verify the native repeat returns `retired:false`. Success markers
 `STL_NATIVE_WG_RETIRE_REPLAY_PASS` and `STL_PLAIN_TWO_PEER_PASS wireguard`
 are not qualification of any installed shared State mutation.
 
+**Native STL receipt-boundary crash qualification.**
+The opt-in `TestNativeSTLReceiptCrashLab` in the exact Agent test binary
+uses the real STL provider and a fresh private Journal, not a live Agent.
+Select a root-owned 0700 fixture directory containing `SCOPE` with the
+line `AChWorks/nodrix isolated native receipt crash fixture`, an empty
+`stl-state/` directory and `fixture.json` with the exact selected
+`stl_binary`, `stl_digest`, `ip_binary` and a validated GRE-FOU
+`resource` with a unique link ID, private underlay/overlay addresses and
+a nonzero receiver port. Use the existing dedicated-guest private
+network/mount namespace pattern in `stl-native-plain.sh`: provision
+only disposable underlay endpoints, bind the fixture's `stl-state/`
+onto `/var/lib/simple-tun-link`, isolate `/run` with tmpfs, and run:
+
+```sh
+NODRIX_TEST_NATIVE_STL_RECEIPT_CRASH="$FIXTURE" "$AGENT_TEST_BINARY" \
+  -test.run '^TestNativeSTLReceiptCrashLab$' -test.v -test.timeout 300s
+```
+
+The test deliberately exits its child process after the actual create
+and remove effects but before the Journal receipt. It checks retained
+claims, blocked competing operations, exact reconciliation, verified
+replay without a second native effect, stable creation identity and
+final absence. The success marker is `NATIVE_STL_RECEIPT_CRASH_PASS`.
+Retain the private fixture and output on failure; reconcile or dispose
+only its verified isolated namespaces, never replay against an installed
+provider or Journal. This is native effect-boundary coverage, not a
+claim that an installed Agent or Controller was killed.
+
 **Actual two-VM composed native artifacts and receiver proof.**
 `native-composed-nodes.py host` selects the exact two authorized Incus lab
 guests, existing private IPIP addresses/interface, a new fixture label, and
