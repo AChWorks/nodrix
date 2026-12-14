@@ -30,6 +30,10 @@ func connectionFormDraft(v url.Values) (controller.PairCreationDraft, error) {
 	if !protocol.ValidID(d.WorkflowID) || !protocol.ValidID(d.Pair.NodeA) || !protocol.ValidID(d.Pair.NodeB) || d.Pair.NodeA == d.Pair.NodeB {
 		return d, connectionFormError("Select two distinct nodes.")
 	}
+	d.Name = v.Get("name")
+	if strings.TrimSpace(d.Name) == "" {
+		d.Name = d.Pair.NodeA + " / " + d.Pair.NodeB
+	}
 	switch v.Get("connectivity") {
 	case "direct":
 	case "existing":
@@ -217,7 +221,8 @@ func connectionQuickPairing(v url.Values, pair controller.CreationPair, id, mode
 
 // Metadata-only pair selection has no side effects. Both human interfaces
 // build the same catalog change from the explicit pair and current writer.
-func connectionGroupDraft(d controller.PairCreationDraft, name, writer string) controller.ConnectionChange {
+func connectionGroupDraft(d controller.PairCreationDraft, writer string) controller.ConnectionChange {
+	name := d.Name
 	if strings.TrimSpace(name) == "" {
 		name = d.Pair.NodeA + " / " + d.Pair.NodeB
 	}

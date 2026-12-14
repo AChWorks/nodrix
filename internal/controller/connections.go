@@ -31,10 +31,12 @@ type ConnectionDocument struct {
 }
 type ConnectionChange struct {
 	CatalogEdit
-	ID string `json:"id"`
+	Kind string `json:"kind,omitempty"`
+	ID   string `json:"id"`
 	ConnectionDocument
 }
 type ConnectionRecord struct {
+	Kind             string `json:"kind,omitempty"`
 	ID               string `json:"id"`
 	Revision         int64  `json:"revision"`
 	WriterGeneration string `json:"writer_generation"`
@@ -65,14 +67,19 @@ type ConnectionSelection struct {
 }
 type ConnectionDetail struct {
 	ConnectionSummary
+	NameRevision            int64                  `json:"name_revision,omitempty"`
 	Group                   *ConnectionRecord      `json:"group,omitempty"`
 	CurrentRevision         int64                  `json:"current_revision"`
 	CurrentWriterGeneration string                 `json:"current_writer_generation"`
 	Evidence                CreationEvidenceReport `json:"evidence"`
 }
 
+func validConnectionName(name string) bool {
+	return strings.TrimSpace(name) != "" && !strings.ContainsRune(name, 0)
+}
+
 func normalizeConnectionChange(v ConnectionChange) (ConnectionChange, error) {
-	if !v.CatalogEdit.valid() || !protocol.ValidID(v.ID) || strings.TrimSpace(v.Name) == "" || strings.ContainsRune(v.Name, 0) || v.Members == nil {
+	if !v.CatalogEdit.valid() || !protocol.ValidID(v.ID) || !validConnectionName(v.Name) || v.Kind != "" || v.Members == nil {
 		return v, catalogInvalid("connection")
 	}
 	if v.Pair != nil && !v.Pair.valid() {
@@ -146,6 +153,12 @@ func connectionReadScope(d ConnectionDetail, members []CreationPairMember) []acc
 	return connectionScope(d.ID, d.Evidence.Pair, selections)
 }
 func (s *Store) saveConnection(ctx context.Context, v ConnectionChange, actor string, allow connectionAuthorize) (out ConnectionRecord, err error) {
+	if v.Kind == connectionWorkflow {
+		return s.saveWorkflowConnectionName(ctx, v, actor, allow)
+	}
+	if v.Kind == connectionGroup {
+		v.Kind = ""
+	}
 	v, err = normalizeConnectionChange(v)
 	if err != nil {
 		return out, err
@@ -280,7 +293,17 @@ func (s *Store) connectionFrom(ctx context.Context, tx pgx.Tx, sel ConnectionSel
 		}
 		members := creationPairMembers(plans, history)
 		out.CurrentRevision = v.Plan.Revision
-		out.ConnectionSummary = summarizeConnection(sel.Kind, sel.ID, sel.ID, v.Plan.Revision, history.Retirement != nil || history.Deletion == nil && v.Progress.Failure != nil, members, v.Plan.Pair, &v.Progress)
+		name := plans[0].Name
+		if name == "" {
+			name = sel.ID
+		}
+		named, err := readWorkflowConnectionName(ctx, tx, sel.ID)
+		if err == nil {
+			name, out.NameRevision = named.Name, named.Revision
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return out, nil, err
+		}
+		out.ConnectionSummary = summarizeConnection(sel.Kind, sel.ID, name, v.Plan.Revision, history.Retirement != nil || history.Deletion == nil && v.Progress.Failure != nil, members, v.Plan.Pair, &v.Progress)
 		out.Evidence.WorkflowID, out.Evidence.Pair, out.Evidence.Progress = sel.ID, v.Plan.Pair, &v.Progress
 		return out, members, nil
 	}
@@ -350,10 +373,12 @@ AND ($4='' OR strpos(lower(r.id),lower($4))>0 OR strpos(lower(r.document->>'name
  OR EXISTS(SELECT 1 FROM jsonb_array_elements(r.document->'members') m WHERE strpos(lower(m->>'node'),lower($4))>0))
 UNION ALL
 SELECT p.workflow_id,'workflow' FROM creation_workflow_plans p
+JOIN creation_workflow_plans initial ON initial.workflow_id=p.workflow_id AND initial.revision=1
+LEFT JOIN LATERAL (SELECT name FROM connection_workflow_names n WHERE n.workflow_id=p.workflow_id ORDER BY revision DESC LIMIT 1) named ON true
 WHERE p.workflow_id >= $1 AND p.selection ? 'pair'
 AND NOT EXISTS(SELECT 1 FROM creation_workflow_plans newer WHERE newer.workflow_id=p.workflow_id AND newer.revision>p.revision)
 AND ($3='' OR p.selection->'pair'->>'node_a'=$3 OR p.selection->'pair'->>'node_b'=$3)
-AND ($4='' OR strpos(lower(p.workflow_id),lower($4))>0 OR strpos(lower(p.selection->'pair'->>'node_a'),lower($4))>0 OR strpos(lower(p.selection->'pair'->>'node_b'),lower($4))>0)
+AND ($4='' OR strpos(lower(p.workflow_id),lower($4))>0 OR strpos(lower(COALESCE(named.name,NULLIF(initial.selection->>'name',''),p.workflow_id)),lower($4))>0 OR strpos(lower(p.selection->'pair'->>'node_a'),lower($4))>0 OR strpos(lower(p.selection->'pair'->>'node_b'),lower($4))>0)
 ) SELECT id,kind FROM candidates WHERE (id,kind)>($1,$2) ORDER BY id,kind LIMIT $5`
 	// Scan bounded batches within the same snapshot. Scope filtering
 	// precedes the visible limit/lookahead, so a foreign row never

@@ -133,6 +133,12 @@ func (s *Store) previewHumanCreationFrom(ctx context.Context, tx pgx.Tx, p Creat
 	if p.Pair == nil && len(plans) > 0 {
 		p.Pair = plans[len(plans)-1].Pair
 	}
+	if len(plans) > 0 && p.Name != "" {
+		if p.Name != plans[0].Name {
+			return out, creationConflict("connection_name_changed")
+		}
+		p.Name = "" // The initial name is retained once; corrections are native intent only.
+	}
 	if err = checkCreationPairNodes(ctx, tx, p.Pair); err != nil {
 		return out, err
 	}

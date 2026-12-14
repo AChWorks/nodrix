@@ -3931,6 +3931,12 @@ port ranges, registration and independent TLS material/identity references
 are available without requiring advanced settings. Blank native settings
 remain omitted; explicit supported zero/false values are preserved.
 
+Every connection has an operator-editable display name, suggested from the
+selected pair when omitted in Web/TUI. The name in a native creation review
+is part of the exact first reviewed plan; later corrections do not revise it.
+Rename an existing connection in its detail view without changing its ID,
+reviewed plan, member ownership, native configuration or Jobs.
+
 A direct or reused-only selection saves a revisioned logical association
 with its explicit pair, even when it has no managed members. No native
 Job or Service is invented. Existing standalone/multi-node associations
@@ -4193,6 +4199,16 @@ native instance or change its other groups or Service bindings.
 For a historical explicit group revision, include `revision` in
 connection-detail. Workflow detail projects the latest reviewed plan;
 complete historical workflow evidence remains in creation-status.
+Workflow detail returns the independent current name revision (absent/zero
+before the first rename). Save a workflow name using the same connection-save
+operation with kind set to workflow, id, name, current writer_generation and
+expected_revision equal to name_revision (zero initially). Do not supply
+membership, pair or retirement changes with a rename. The Controller checks
+current authorization over the retained participants and exact writer/revision;
+identical replay returns the retained receipt. Names are searchable before
+pagination, without a parallel association. The first persisted named plan or
+rename activates Controller schema 29 (30 for a bound writer). Native database
+backup includes the name revisions; older readers cannot reopen that schema.
 
 For a reviewed workflow, use **Review deletion** on its detail page or
 the equivalent guided console task. Review the exact eligible native

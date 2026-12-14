@@ -2166,6 +2166,18 @@ saved route selection. This is not installed systemd or WAN acceptance.
 The shared presentation fixture covers populated, review, pending and
 unavailable states in EN/FA.
 
+### Integrated connection display names (R1)
+
+Use a dedicated empty private PostgreSQL socket database named
+`nodrix_stage_b_test_connection_names` with
+`NODRIX_TEST_CONNECTION_NAMES_DSN` and run
+`go test -race -v ./internal/controller -run '^TestWorkflowConnectionNamesPostgres$' -count=1`.
+The fixture covers initial exact-review name binding, scoped metadata-only
+rename, search, exact replay, stale revision conflict, independent group
+namespace, reader restart, and unchanged native Job history. The ordinary
+operational workspace and human-panel fixtures cover the Web and TUI paths.
+These fixtures are not installed fleet or ordinary recovery qualification.
+
 ### Reviewed connection deletion (R1)
 
 Use an empty, dedicated private PostgreSQL database named

@@ -22,6 +22,7 @@ type CreationPlannedStage struct {
 
 type CreationPlanSubmission struct {
 	WorkflowID            string                 `json:"workflow_id"`
+	Name                  string                 `json:"name,omitempty"`
 	ExpectedPlanRevision  int64                  `json:"expected_plan_revision"`
 	ExpectedStageRevision int64                  `json:"expected_stage_revision"`
 	Pair                  *CreationPair          `json:"pair,omitempty"`
@@ -33,6 +34,7 @@ type CreationPlanSubmission struct {
 // not a public read model, credential-transfer contract, or effect queue.
 type CreationPlanRecord struct {
 	WorkflowID          string                 `json:"workflow_id"`
+	Name                string                 `json:"name,omitempty"`
 	Revision            int64                  `json:"revision"`
 	BaseStageRevision   int64                  `json:"base_stage_revision"`
 	Epoch               string                 `json:"epoch"`
@@ -79,6 +81,9 @@ func (s *Store) prepareCreationPlanBound(p CreationPlanSubmission, actor, origin
 	if !protocol.ValidID(p.WorkflowID) || p.ExpectedPlanRevision < 0 || p.ExpectedStageRevision < 0 || len(p.Stages) == 0 || actor == "" {
 		return r, diagnostic.Known("creation.plan.selection", "validation", errors.New("select exact workflow revision and reviewed stages"))
 	}
+	if p.Name != "" && (p.Pair == nil || !validConnectionName(p.Name)) {
+		return r, catalogInvalid("connection")
+	}
 	switch origin {
 	case creationDelegatedOrigin:
 		if binding != nil || !validDelegatedCreationIdentity(actor, authorityGeneration) {
@@ -93,7 +98,7 @@ func (s *Store) prepareCreationPlanBound(p CreationPlanSubmission, actor, origin
 			return r, creationPlanIntegrity()
 		}
 	}
-	r = CreationPlanRecord{WorkflowID: p.WorkflowID, Revision: p.ExpectedPlanRevision + 1, BaseStageRevision: p.ExpectedStageRevision,
+	r = CreationPlanRecord{WorkflowID: p.WorkflowID, Name: p.Name, Revision: p.ExpectedPlanRevision + 1, BaseStageRevision: p.ExpectedStageRevision,
 		Epoch: s.epoch, WriterGeneration: s.writerGeneration, Actor: actor, Origin: origin, AuthorityGeneration: authorityGeneration, HumanAuthority: binding, Pair: p.Pair, Stages: []CreationPlannedStage{}}
 	if r.Revision <= 0 {
 		return r, creationConflict("plan_revision")
@@ -150,7 +155,7 @@ func decodeCreationPlan(raw []byte, fp, id string, revision int64) (CreationPlan
 	// Validate against the recorded writer, not the current writer. Old
 	// reviews remain readable and must never be silently rebound.
 	historical := Store{epoch: r.Epoch, writerGeneration: r.WriterGeneration}
-	canonical, err := historical.prepareCreationPlanBound(CreationPlanSubmission{WorkflowID: id, ExpectedPlanRevision: revision - 1,
+	canonical, err := historical.prepareCreationPlanBound(CreationPlanSubmission{WorkflowID: id, Name: r.Name, ExpectedPlanRevision: revision - 1,
 		ExpectedStageRevision: r.BaseStageRevision, Pair: r.Pair, Stages: r.Stages}, r.Actor, r.Origin, r.AuthorityGeneration, r.HumanAuthority)
 	if err != nil {
 		return r, creationPlanIntegrity()
@@ -200,7 +205,7 @@ func validateCreationPlanHistory(plans []retainedCreationPlan, history CreationW
 	}
 	for i, plan := range plans {
 		if (plan.Pair != nil && i == 0 && base != 0) ||
-			(i > 0 && !equalCreationPair(plan.Pair, plans[i-1].Pair)) {
+			(i > 0 && (!equalCreationPair(plan.Pair, plans[i-1].Pair) || plan.Name != "")) {
 			return creationPlanIntegrity()
 		}
 		end := plan.AdmittedThrough
@@ -484,6 +489,11 @@ func (s *Store) confirmCreationPlanWithAccess(ctx context.Context, plan Creation
 	if err = validateCreationBindSelections(plan); err != nil {
 		return empty, err
 	}
+	if plan.Name != "" {
+		if err = s.requireConnectionNameSchema(ctx, tx); err != nil {
+			return empty, err
+		}
+	}
 	if plan.hasCreationMaterial() {
 		if err = s.requireCreationMaterialSchema(ctx, tx); err != nil {
 			return empty, err
@@ -572,6 +582,9 @@ func (s *Store) confirmCreationPlanWithAccess(ctx context.Context, plan Creation
 		return empty, diagnostic.Wrap("creation.plan.commit", err)
 	}
 	s.recordEnqueuedSchemas(commands)
+	if plan.Name != "" {
+		s.connectionNameSchema.Store(true)
+	}
 	if plan.hasCreationMaterial() {
 		s.recordCommandSchema(protocol.Command{Version: protocol.CommandCreationMaterialVersion})
 	}

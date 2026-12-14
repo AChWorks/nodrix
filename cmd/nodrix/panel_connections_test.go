@@ -395,7 +395,7 @@ func testConnectionOperatorParity(t *testing.T, ctx context.Context, p *panelTes
 	}
 	// New plain link is the same typed pair compiler used by Web. Cancel
 	// after a real preview and then confirm a separate deliberate task.
-	base := []string{nodes[0], nodes[1], "new", "gre", "192.0.2.41", "192.0.2.42", "10.211.1.1/30", "10.211.1.2/30", "", "native-default", "no", "none", ""}
+	base := []string{nodes[0], nodes[1], "new", "gre", "192.0.2.41", "192.0.2.42", "10.211.1.1/30", "10.211.1.2/30", "", "native-default", "no", "none", "TUI Native", ""}
 	err = console(strings.Join(append(append([]string{}, base...), "no", ""), "\n"), (*operatorConsole).guidedConnection)
 	if !errors.Is(err, errConsoleBack) {
 		t.Fatal("cancel failed", err, out.String())
@@ -424,7 +424,7 @@ func testConnectionOperatorParity(t *testing.T, ctx context.Context, p *panelTes
 	}
 	view, err := s.ReadCreationPlan(ctx, id)
 	must(err)
-	if view.Plan.Origin != "local-owner" || len(view.Plan.Stages) != 1 || len(view.Plan.Stages[0].Commands) != 2 {
+	if view.Plan.Origin != "local-owner" || view.Plan.Name != "TUI Native" || len(view.Plan.Stages) != 1 || len(view.Plan.Stages[0].Commands) != 2 {
 		t.Fatal("incorrect TUI plan", view)
 	}
 	for i, command := range view.Plan.Stages[0].Commands {
@@ -462,7 +462,14 @@ func testConnectionOperatorParity(t *testing.T, ctx context.Context, p *panelTes
 		t.Fatal("correction replaced verified sibling, changed resource identity or lost field edit")
 	}
 	t.Log("TUI_CONNECTION_TYPED_FIELD_CORRECTION_PASS")
-	must(console(strings.Join([]string{"workflow", id, "yes", "detach", "yes", ""}, "\n"), (*operatorConsole).guidedConnectionDetail))
+	must(console(strings.Join([]string{"workflow", id, "rename", "TUI Renamed", "yes", ""}, "\n"), (*operatorConsole).guidedConnectionDetail))
+	detail, err := s.ReadConnectionDetail(ctx, controller.ConnectionSelection{Kind: "workflow", ID: id})
+	must(err)
+	if detail.Name != "TUI Renamed" || detail.NameRevision != 1 {
+		t.Fatal("missing TUI name revision", detail.Name)
+	}
+	t.Log("TUI_CONNECTION_RENAME_PASS")
+	must(console(strings.Join([]string{"workflow", id, "retire", "detach", "yes", ""}, "\n"), (*operatorConsole).guidedConnectionDetail))
 	closed, err := s.ReadCreationPlan(ctx, id)
 	must(err)
 	if closed.Progress.State != "retired" || closed.History.Retirement == nil || closed.History.Retirement.Mode != controller.ConnectionRetirementDetach {
@@ -487,7 +494,7 @@ func testConnectionOperatorParity(t *testing.T, ctx context.Context, p *panelTes
 		default:
 			args = append(args, "native-default")
 		}
-		args = append(args, "none", "")
+		args = append(args, "none", "TUI "+mode, "")
 		previous, err := s.ListConnections(ctx, controller.BrowseQuery{Node: nodes[0], Limit: 25})
 		must(err)
 		err = console(strings.Join(append(append([]string{}, args...), "no", ""), "\n"), (*operatorConsole).guidedConnection)

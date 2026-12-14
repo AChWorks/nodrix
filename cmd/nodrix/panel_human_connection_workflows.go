@@ -238,7 +238,7 @@ func (p *panel) humanConnectionPreview(w http.ResponseWriter, r *http.Request, s
 	} else if !connectionHasEffects(draft) {
 		// Preview is only the submitted logical association, not an
 		// authorized save or a native Job. Use the verified session writer.
-		group := connectionGroupDraft(draft, d.Values.Get("name"), s.Human.WriterGeneration())
+		group := connectionGroupDraft(draft, s.Human.WriterGeneration())
 		d = &panelConnectionDraft{Group: &group}
 	} else {
 		ctx, cancel := p.operationContext(r)
@@ -369,7 +369,11 @@ func (p *panel) humanConnectionGroupSave(w http.ResponseWriter, r *http.Request,
 		p.renderHumanConnection(w, r, s, v, d, failure, revision)
 		return
 	}
-	p.humanConnectionReceipt(w, r, s, v, ctx, "group", saved.ID, saved.Revision, "connection_saved")
+	kind, key := "group", "connection_saved"
+	if saved.Kind == "workflow" {
+		kind, key = "workflow", "connection_name_saved"
+	}
+	p.humanConnectionReceipt(w, r, s, v, ctx, kind, saved.ID, saved.Revision, key)
 }
 
 func (p *panel) humanConnectionReceipt(w http.ResponseWriter, r *http.Request, s panelSession, v panelPage, ctx context.Context, kind, id string, revision int64, key string) {

@@ -283,7 +283,7 @@ func (p *panel) operationalConnectionPreview(w http.ResponseWriter, r *http.Requ
 		page, e := p.backup.store.ListConnections(ctx, controller.BrowseQuery{Limit: 1})
 		err = e
 		if err == nil {
-			group := connectionGroupDraft(selection, d.Values.Get("name"), page.WriterGeneration)
+			group := connectionGroupDraft(selection, page.WriterGeneration)
 			d.Group = &group
 		}
 	} else if err == nil {
@@ -398,8 +398,12 @@ func (p *panel) operationalConnectionGroupSave(w http.ResponseWriter, r *http.Re
 		p.fail(w, r, v, "connections.group", err)
 		return
 	}
-	p.flash(r, "connection_detail", "connection_saved", change.ID)
-	p.redirect(w, r, connectionURL("group", change.ID))
+	kind, key := "group", "connection_saved"
+	if change.Kind == "workflow" {
+		kind, key = "workflow", "connection_name_saved"
+	}
+	p.flash(r, "connection_detail", key, change.ID)
+	p.redirect(w, r, connectionURL(kind, change.ID))
 }
 func connectionCanRetry(s *controller.CreationOwnerStatus, owner string) bool {
 	if s == nil || s.History.Deletion != nil || s.History.Retirement != nil || s.Plan.Origin != "panel-owner" || s.Plan.Actor != "panel-owner:"+owner {
@@ -524,7 +528,7 @@ func readConnectionCorrection(form url.Values) (controller.CreationCorrectionDra
 
 func readConnectionGroup(form url.Values) (controller.ConnectionChange, error) {
 	rev, err := catalogRevision(form.Get("expected_revision"))
-	change := controller.ConnectionChange{ID: form.Get("id"), CatalogEdit: controller.CatalogEdit{WriterGeneration: form.Get("writer_generation"), ExpectedRevision: rev}, ConnectionDocument: controller.ConnectionDocument{Name: form.Get("name"), Retired: form.Get("retired") == "yes", Members: []controller.InspectSelection{}}}
+	change := controller.ConnectionChange{Kind: form.Get("kind"), ID: form.Get("id"), CatalogEdit: controller.CatalogEdit{WriterGeneration: form.Get("writer_generation"), ExpectedRevision: rev}, ConnectionDocument: controller.ConnectionDocument{Name: form.Get("name"), Retired: form.Get("retired") == "yes", Members: []controller.InspectSelection{}}}
 	if a, b := form.Get("node_a"), form.Get("node_b"); a != "" || b != "" {
 		change.Pair = &controller.CreationPair{NodeA: a, NodeB: b}
 	}

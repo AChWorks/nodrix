@@ -441,6 +441,18 @@ CREATE TABLE IF NOT EXISTS connection_revisions (
  PRIMARY KEY(id,revision)
 );
 
+-- Name revisions belong to the existing workflow identity, not to a group or native effect.
+CREATE TABLE IF NOT EXISTS connection_workflow_names (
+ workflow_id text NOT NULL,
+ revision bigint NOT NULL CHECK(revision>0),
+ writer_generation text NOT NULL,
+ name text NOT NULL,
+ change_sha256 text NOT NULL,
+ actor text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY(workflow_id,revision)
+);
+
 -- Recipient-bound protected file delivery. These are coordination
 -- receipts, never native effects or credential plaintext. The public
 -- key is advertised only by the authenticated enrolled Agent.

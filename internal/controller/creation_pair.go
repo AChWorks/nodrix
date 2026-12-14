@@ -83,6 +83,9 @@ func validateCreationPairContinuation(plan CreationPlanRecord, previous []retain
 		}
 		return nil
 	}
+	if plan.Name != "" {
+		return creationConflict("connection_name_changed")
+	}
 	if !equalCreationPair(plan.Pair, previous[len(previous)-1].Pair) {
 		return creationConflict("pair_changed")
 	}
@@ -104,6 +107,7 @@ type PairEndpoint struct {
 // new maximum layer count or a requirement for a managed underlay.
 type PairCreationDraft struct {
 	WorkflowID    string                     `json:"workflow_id"`
+	Name          string                     `json:"name,omitempty"`
 	Pair          CreationPair               `json:"pair"`
 	Connectivity  []PairEndpoint             `json:"connectivity,omitempty"`
 	Reuse         []InspectSelection         `json:"reuse,omitempty"`
@@ -114,7 +118,7 @@ type PairCreationDraft struct {
 func (p PairCreationDraft) Validate() error { _, err := p.submission(); return err }
 
 func (p PairCreationDraft) submission() (CreationPlanSubmission, error) {
-	out := CreationPlanSubmission{WorkflowID: p.WorkflowID, Pair: &p.Pair}
+	out := CreationPlanSubmission{WorkflowID: p.WorkflowID, Name: p.Name, Pair: &p.Pair}
 	if !protocol.ValidID(p.WorkflowID) || !p.Pair.valid() {
 		return out, invalidCreationPair()
 	}

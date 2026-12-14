@@ -217,7 +217,7 @@ func testHumanConnectionWorkflows(t *testing.T, ctx context.Context, store *cont
 	}
 	readGrants := append([]controller.AccessGrant{}, creationGrants...)
 	for _, node := range nodes {
-		for _, op := range []string{"connection_detail", "creation_status"} {
+		for _, op := range []string{"connection_detail", "creation_status", "connection_save"} {
 			readGrants = append(readGrants, controller.AccessGrant{Operation: op, Node: node, Resource: "*"})
 		}
 	}
@@ -225,6 +225,14 @@ func testHumanConnectionWorkflows(t *testing.T, ctx context.Context, store *cont
 	p = login(creator)
 	detail := p.get(base+"/workflow/"+review.Plan.WorkflowID+"?lang=en", 200)
 	requirePanelText(t, detail, `action="/human/connections/correction"`)
+	requirePanelText(t, detail, "Rename connection")
+	rename := url.Values{"kind": {"workflow"}, "id": {review.Plan.WorkflowID}, "writer_generation": {review.Plan.WriterGeneration}, "expected_revision": {"0"}, "name": {"Human renamed connection"}, "confirm": {"yes"}}
+	_, location := p.post(base+"/group/save?lang=en", rename, 303)
+	if !strings.Contains(location, "/workflow/"+review.Plan.WorkflowID) {
+		t.Fatal(location)
+	}
+	detail = p.get(base+"/workflow/"+review.Plan.WorkflowID+"?lang=en", 200)
+	requirePanelText(t, detail, "Human renamed connection")
 	correction := url.Values{"workflow_id": {review.Plan.WorkflowID}, "plan_revision": {"1"}, "stage_revision": {"2"}, "retry": {bad.ID}}
 	requirePanelText(t, detail, "Advanced dependency correction")
 	requirePanelText(t, detail, `name="dependency_after"`)

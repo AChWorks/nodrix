@@ -46,6 +46,7 @@ type Store struct {
 	stlQuickPairingSchema        atomic.Bool
 	creationCleanupSchema        atomic.Bool
 	creationMaterialSchema       atomic.Bool
+	connectionNameSchema         atomic.Bool
 	humanAccessSchema            atomic.Bool
 	creationCleanupAuthority     atomic.Pointer[creationCleanupAuthority]
 }
@@ -97,7 +98,7 @@ func OpenWithWriterKey(ctx context.Context, dsn, epoch, key string) (*Store, err
 // SupportsControllerSchema is the runtime and writer preparation capability,
 // not an archive-format or native data-only restore restriction.
 func SupportsControllerSchema(version int) bool {
-	return version >= 1 && version <= 28
+	return version >= 1 && version <= 30
 }
 
 func (s *Store) Close() {
@@ -182,6 +183,7 @@ func (s *Store) migrate(ctx context.Context, key string) error {
 	s.stlQuickPairingSchema.Store(version >= 17)
 	s.creationCleanupSchema.Store(version >= 19)
 	s.creationMaterialSchema.Store(version >= 21)
+	s.connectionNameSchema.Store(version >= 29)
 	return nil
 }
 

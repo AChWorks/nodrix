@@ -332,20 +332,21 @@ func (c *operatorConsole) guidedConnection() error {
 			}
 		}
 	}
+	name, err := c.ask("Connection name", "نام اتصال", v.Get("node_a")+" / "+v.Get("node_b"))
+	if err != nil {
+		return err
+	}
+	v.Set("name", name)
 	d, err := connectionFormDraft(v)
 	if err != nil {
 		return err
 	}
 	if !connectionHasEffects(d) {
-		name, e := c.ask("Connection name", "نام اتصال", d.Pair.NodeA+" / "+d.Pair.NodeB)
-		if e != nil {
-			return e
-		}
 		var page controller.BrowsePage[controller.ConnectionSummary]
 		if err = c.connectionRequest("connections", []string{"-limit", "1"}, nil, &page); err != nil {
 			return err
 		}
-		group := connectionGroupDraft(d, name, page.WriterGeneration)
+		group := connectionGroupDraft(d, page.WriterGeneration)
 		return c.confirmConnectionGroup(group)
 	}
 	return c.reviewConnection("creation-pair-preview", d, d.WorkflowID)
@@ -469,7 +470,11 @@ func (c *operatorConsole) confirmConnectionGroup(group controller.ConnectionChan
 	if err := c.show(group); err != nil {
 		return err
 	}
-	if err := c.confirm("Save this association only (no native effects)?", "فقط همین ارتباط منطقی ذخیره شود (بدون عملیات بومی)؟"); err != nil {
+	en, fa := "Save this association only (no native effects)?", "فقط همین ارتباط منطقی ذخیره شود (بدون عملیات بومی)؟"
+	if group.Kind == "workflow" {
+		en, fa = "Save the new connection name (no native effects)?", "نام جدید اتصال ذخیره شود (بدون عملیات بومی)؟"
+	}
+	if err := c.confirm(en, fa); err != nil {
 		return err
 	}
 	return c.connectionRequest("connection-save", nil, group, nil)
@@ -491,22 +496,25 @@ func (c *operatorConsole) guidedConnectionDetail() error {
 	if err = c.show(detail); err != nil {
 		return err
 	}
-	if kind == "workflow" && detail.Progress != nil && detail.Progress.State != "retired" {
-		options := []string{"retire", "cancel"}
-		if detail.Progress.State != "deleting" && detail.Progress.State != "delete_blocked" {
-			options = append([]string{"delete"}, options...)
-		} else {
-			c.line(panelText("en", "connection_delete_progress_notice"), panelText("fa", "connection_delete_progress_notice"))
-			var status controller.CreationOwnerStatus
-			if err = c.connectionRequest("creation-status", []string{"-id", detail.ID}, nil, &status); err == nil {
-				if err = c.show(status.History.Deletion); err != nil {
+	if kind == "workflow" {
+		options := []string{"rename", "cancel"}
+		if detail.Progress != nil && detail.Progress.State != "retired" {
+			options = append([]string{"retire"}, options...)
+			if detail.Progress.State != "deleting" && detail.Progress.State != "delete_blocked" {
+				options = append([]string{"delete"}, options...)
+			} else {
+				c.line(panelText("en", "connection_delete_progress_notice"), panelText("fa", "connection_delete_progress_notice"))
+				var status controller.CreationOwnerStatus
+				if err = c.connectionRequest("creation-status", []string{"-id", detail.ID}, nil, &status); err == nil {
+					if err = c.show(status.History.Deletion); err != nil {
+						return err
+					}
+					if detail.Progress.State == "delete_blocked" {
+						options = append([]string{"retry"}, options...)
+					}
+				} else {
 					return err
 				}
-				if detail.Progress.State == "delete_blocked" {
-					options = append([]string{"retry"}, options...)
-				}
-			} else {
-				return err
 			}
 		}
 		action, e := c.choice("Connection action", "عملیات اتصال", options, "cancel")
@@ -514,6 +522,12 @@ func (c *operatorConsole) guidedConnectionDetail() error {
 			return e
 		}
 		switch action {
+		case "rename":
+			name, err := c.required("Connection name", "نام اتصال", detail.Name)
+			if err != nil {
+				return err
+			}
+			return c.confirmConnectionGroup(controller.ConnectionChange{Kind: "workflow", ID: id, CatalogEdit: controller.CatalogEdit{WriterGeneration: detail.CurrentWriterGeneration, ExpectedRevision: detail.NameRevision}, ConnectionDocument: controller.ConnectionDocument{Name: name}})
 		case "delete", "retry":
 			return c.guidedWorkflowDelete(detail)
 		case "retire":
