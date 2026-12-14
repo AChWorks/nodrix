@@ -747,6 +747,7 @@ func TestNativeDelegatedAccess(t *testing.T) {
 		t.Fatal("MCP lifecycle action scope bypass")
 	}
 	call(lifeToken, "instance_lifecycle_preview", InstanceLifecyclePreview{InspectionID: inspection.ID, OperationID: "lifecycle-forbidden-preview", Action: "restart"}, 403)
+	call(lifeToken, "instance_lifecycle_preview", InstanceLifecyclePreview{InspectionID: inspection.ID, OperationID: "lifecycle-forbidden-remove", Action: "remove"}, 403)
 	var guided protocol.Command
 	must(json.Unmarshal(call(lifeToken, "instance_lifecycle_preview", InstanceLifecyclePreview{InspectionID: inspection.ID, OperationID: c.ID, Action: "stop"}, 200), &guided))
 	must(json.Unmarshal(call(lifeToken, "operation_preview", c, 200), &c))

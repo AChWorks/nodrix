@@ -688,7 +688,7 @@ func (j *Journal) executeWithPreparation(ctx context.Context, c protocol.Command
 	if c.QuickPairing != nil && c.Action == "ensure" {
 		return j.executeQuickPairing(ctx, tx, c, source, s, a, authorize)
 	}
-	if c.InstanceLifecycle != nil {
+	if c.InstanceLifecycle != nil && c.Action != "remove" {
 		return j.executeInstanceLifecycle(ctx, tx, c, source, s, a, authorize)
 	}
 	if s.Lifecycle == protocol.InstanceStopped && (c.Action == "ensure" || c.Action == "repair" || c.Action == protocol.EngineMigrateAction || c.Action == "adopt") {
@@ -777,6 +777,15 @@ func (j *Journal) executeWithPreparation(ctx context.Context, c protocol.Command
 	if c.Action == "remove" && !s.Managed {
 		return reject("resource is not NODRIX-owned; explicit adopt required")
 	}
+	if c.Action == "remove" && c.InstanceLifecycle != nil {
+		revision, err := j.ownershipRevision(ctx, tx, c.Resource.Key(), s)
+		if err != nil {
+			return empty, err
+		}
+		if revision == "" || revision != c.InstanceLifecycle.Revision {
+			return reject("instance ownership revision changed; inspect before removal")
+		}
+	}
 	if c.Resource.Route != nil && (c.Action == "ensure" || c.Action == "adopt") {
 		pending, err := pendingResourceDependency(ctx, tx, c.Resource.Route.Attachment().Key())
 		if err != nil {
@@ -814,14 +823,17 @@ func (j *Journal) executeWithPreparation(ctx context.Context, c protocol.Command
 	o, observeErr := a.Inspect(ctx, c.Resource)
 	var selectedNative engine.InstanceObservation
 	var selectionErr error
-	if c.CreationCleanup != nil {
+	if c.CreationCleanup != nil || c.Action == "remove" && c.InstanceLifecycle != nil {
 		selectedNative, selectionErr = observeCreationNative(ctx, a, c.Resource)
 	}
 	// A paused native configuration may not satisfy an active inspection.
 	// Its exact saved ownership still permits explicit removal.
 	if c.Action == "remove" && s.Lifecycle == protocol.InstanceStopped {
 		if lifecycle, ok := a.(engine.InstanceLifecycleAdapter); ok {
-			native, err := lifecycle.ObserveInstance(ctx, c.Resource)
+			native, err := selectedNative, selectionErr
+			if c.InstanceLifecycle == nil {
+				native, err = lifecycle.ObserveInstance(ctx, c.Resource)
+			}
 			if err == nil && native.Owned && native.State == protocol.InstanceStopped {
 				o, observeErr = engine.Observation{Present: true, Owned: true, Detail: "exact stopped native configuration"}, nil
 			}
@@ -850,6 +862,9 @@ func (j *Journal) executeWithPreparation(ctx context.Context, c protocol.Command
 	}
 	if guard := c.CreationCleanup; guard != nil && (selectionErr != nil || !o.Exact || !o.Present || !o.Owned || !selectedNative.Owned || selectedNative.State != protocol.InstanceActive || selectedNative.Identity != guard.NativeIdentity || selectedNative.Revision != guard.NativeRevision) {
 		return reject("automatic cleanup skipped: exact native creation identity or activation changed; inspect and choose ordinary removal if still appropriate")
+	}
+	if guard := c.InstanceLifecycle; c.Action == "remove" && guard != nil && (selectionErr != nil || !selectedNative.Owned || !exactLifecycleObservation(selectedNative) || selectedNative.Identity != guard.NativeIdentity || selectedNative.Revision != guard.NativeRevision || !o.Present || !o.Owned) {
+		return reject("native instance identity or revision changed; inspect before removal")
 	}
 	if c.Action == "inspect" {
 		if !o.Exact {
@@ -997,6 +1012,12 @@ func (j *Journal) executeWithPreparation(ctx context.Context, c protocol.Command
 					e = provider.RemoveCreated(ctx, c.Resource, selectedNative)
 				} else {
 					e = engine.NoEffect(errors.New("exact native cleanup capability unavailable; inspect and select ordinary removal"))
+				}
+			} else if c.InstanceLifecycle != nil {
+				if provider, ok := a.(engine.SelectedRemovalAdapter); ok {
+					e = provider.RemoveInstance(ctx, c.Resource, selectedNative)
+				} else {
+					e = engine.NoEffect(errors.New("exact native removal capability unavailable"))
 				}
 			} else {
 				e = a.Remove(ctx, c.Resource)

@@ -198,11 +198,22 @@ func TestBackhaulNativeSystemdLifecycle(t *testing.T) {
 		t.Fatal("repair", e)
 	}
 	echo(entryAddr)
-	if _, e = b.control(ctx, "stop", unit); e != nil {
+	active, e := b.ObserveInstance(ctx, cli)
+	if e != nil {
 		t.Fatal(e)
 	}
-	if e = b.Remove(ctx, cli); e != nil {
-		t.Fatal("remove stopped owned instance", e)
+	if e = b.ChangeInstance(ctx, cli, "stop", active); e != nil {
+		t.Fatal(e)
+	}
+	stopped, e := b.ObserveInstance(ctx, cli)
+	if e != nil || stopped.State != protocol.InstanceStopped {
+		t.Fatal("stopped selection", stopped, e)
+	}
+	if e = b.RemoveInstance(ctx, cli, active); !IsNoEffect(e) {
+		t.Fatal("stale removal selection was not refused", e)
+	}
+	if e = b.RemoveInstance(ctx, cli, stopped); e != nil {
+		t.Fatal("remove selected stopped owned instance", e)
 	}
 	o, e = b.Inspect(ctx, cli)
 	if e != nil || o.Present || !o.Exact {

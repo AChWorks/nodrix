@@ -167,3 +167,26 @@ func TestNativeConfigurationJournalLifecycle(t *testing.T) {
 		})
 	}
 }
+
+func TestConfigurationRoundTripInvalidatesOwnershipSelection(t *testing.T) {
+	root := t.TempDir()
+	a := certificateFixture{newMigrationFixture(root)}
+	j := openCertificateJournal(t, filepath.Join(root, "journal.db"), a)
+	defer j.Close()
+	v := migrationResource("selected", "39771")
+	next := migrationResource("selected", "39772")
+	execute(t, j, cmd("initial", "ensure", v, 0), "remote", "verified")
+	inspect := func(id string) protocol.Receipt {
+		c := cmd(id, "inspect", v, 0)
+		c.InstanceLifecycle = &protocol.InstanceLifecycleSelection{}
+		c.Version = c.WireVersion()
+		return execute(t, j, c, "remote", "verified")
+	}
+	before := inspect("before")
+	execute(t, j, configurationCommand(t, j, "edit", v, next), "remote", "verified")
+	execute(t, j, configurationCommand(t, j, "revert", next, v), "remote", "verified")
+	after := inspect("after")
+	if before.LifecycleRevision == "" || after.LifecycleRevision == "" || before.LifecycleRevision == after.LifecycleRevision {
+		t.Fatal("configuration round trip reused previous ownership revision")
+	}
+}

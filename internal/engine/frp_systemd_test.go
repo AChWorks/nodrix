@@ -161,7 +161,18 @@ func TestFRPNativeSystemdLifecycle(t *testing.T) {
 	must(a.client.repair(ctx))
 	echo(a)
 	echo(b)
-	must(a.client.remove(ctx))
+	active, err := a.adapter.ObserveInstance(ctx, a.resource)
+	must(err)
+	must(a.adapter.ChangeInstance(ctx, a.resource, "stop", active))
+	stopped, err := a.adapter.ObserveInstance(ctx, a.resource)
+	must(err)
+	if stopped.State != protocol.InstanceStopped {
+		t.Fatal("stopped FRP selection", stopped)
+	}
+	if err = a.adapter.RemoveInstance(ctx, a.resource, active); !IsNoEffect(err) {
+		t.Fatal("stale FRP removal selection was not refused", err)
+	}
+	must(a.adapter.RemoveInstance(ctx, a.resource, stopped))
 	inspect(a.client, false, true)
 	inspect(a.server, true, true)
 	must(a.server.remove(ctx))

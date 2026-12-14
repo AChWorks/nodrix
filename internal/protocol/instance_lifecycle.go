@@ -56,7 +56,7 @@ func (c Command) validateInstanceLifecycle() error {
 		if l.NativeIdentity == "" || l.NativeState != InstanceActive && l.NativeState != InstanceStopped {
 			return errors.New("select the observed active or stopped native state for adoption")
 		}
-	case "start", "stop", "restart", "detach", "release":
+	case "start", "stop", "restart", "detach", "release", "remove":
 		if l.NativeState != "" || !ValidDigest(l.Revision) || c.Action != "release" && l.NativeIdentity == "" {
 			return errors.New("exact current instance ownership revision required")
 		}
@@ -85,7 +85,11 @@ func (r Receipt) validateInstanceLifecycle(c Command) error {
 		}
 		return nil
 	}
-	if c.InstanceLifecycle == nil || r.State != "verified" {
+	// A selected Remove retains the ordinary exact-absence receipt contract.
+	if c.Action == "remove" && c.InstanceLifecycle != nil && r.State == "verified" && r.Observed != "absent" {
+		return errors.New("verified selected removal requires exact absent observation")
+	}
+	if c.InstanceLifecycle == nil || c.Action == "remove" || r.State != "verified" {
 		if r.DesiredLifecycle != "" || r.NativeLifecycle != "" || r.LifecycleRevision != "" || r.NativeInstanceIdentity != "" || r.NativeInstanceRevision != "" {
 			return errors.New("unexpected lifecycle evidence")
 		}
@@ -170,7 +174,10 @@ func InstanceActionFromInspection(inspect Command, r Receipt, id, action string)
 	if action == "adopt" {
 		c.InstanceLifecycle.NativeState = r.NativeLifecycle
 	}
-	if action != "adopt" && action != "release" && !c.IsInstanceLifecycleMutation() {
+	if action == "remove" && (r.DesiredLifecycle != InstanceActive && r.DesiredLifecycle != InstanceStopped || r.NativeInstanceIdentity == "") {
+		return Command{}, errors.New("select an exactly observed managed native configuration for removal")
+	}
+	if action != "adopt" && action != "release" && action != "remove" && !c.IsInstanceLifecycleMutation() {
 		return Command{}, errors.New("select an explicit instance lifecycle action")
 	}
 	if err := c.Validate(); err != nil {

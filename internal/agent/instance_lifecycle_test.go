@@ -53,6 +53,20 @@ func (a *lifecycleFixture) Remove(_ context.Context, v protocol.Resource) error 
 	a.calls["remove:"+v.Key()]++
 	return nil
 }
+func (a *lifecycleFixture) RemoveInstance(_ context.Context, v protocol.Resource, selected engine.InstanceObservation) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if current, ok := a.states[v.Key()]; !ok || !current.Owned || current != selected {
+		return engine.NoEffect(engine.ErrForeign)
+	}
+	delete(a.states, v.Key())
+	a.calls["remove:"+v.Key()]++
+	if a.loseAck {
+		a.loseAck = false
+		return errors.New("fixture removal acknowledgement lost")
+	}
+	return nil
+}
 func (a *lifecycleFixture) Claims(v protocol.Resource) []string {
 	return []string{"fixture:" + v.Key()}
 }
@@ -344,4 +358,94 @@ func selectedNativeBackhaulPredecessor(t *testing.T) string {
 		t.Fatal("select the exact independently verified pre-Backhaul executable")
 	}
 	return path
+}
+
+func TestSelectedInstanceRemovalJournal(t *testing.T) {
+	ctx := context.Background()
+	a := &lifecycleFixture{states: map[string]engine.InstanceObservation{}, calls: map[string]int{}}
+	path := filepath.Join(t.TempDir(), "journal.db")
+	j, err := Open(ctx, path, "node-a", "epoch-a", engine.Registry{"backhaul": a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { j.Close() }()
+	v := repairSpec()
+	other := v
+	other.Instance = "independent"
+	run := func(c protocol.Command, state string) protocol.Receipt {
+		t.Helper()
+		r := execute(t, j, c, "remote", state)
+		if e := r.ValidateFor(c, "remote"); e != nil {
+			t.Fatalf("%s: %v", c.ID, e)
+		}
+		return r
+	}
+	selection := func(id, action string) protocol.Command {
+		t.Helper()
+		c := cmd(id+"-inspect", "inspect", v, 0)
+		c.InstanceLifecycle = &protocol.InstanceLifecycleSelection{}
+		c.Version = c.WireVersion()
+		r := run(c, "verified")
+		out, e := protocol.InstanceActionFromInspection(c, r, id, action)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return out
+	}
+	countClaims := func(resource protocol.Resource, want int) {
+		t.Helper()
+		var count int
+		if e := j.db.QueryRow("SELECT count(*) FROM claims WHERE resource=?", resource.Key()).Scan(&count); e != nil || count != want {
+			t.Fatalf("claims=%d want=%d err=%v", count, want, e)
+		}
+	}
+	run(cmd("initial", "ensure", v, 0), "verified")
+	run(cmd("independent", "ensure", other, 0), "verified")
+	before, _ := a.ObserveInstance(ctx, other)
+	stale := selection("stale-remove", "remove")
+	run(selection("stop", "stop"), "verified")
+	run(stale, "rejected")
+	countClaims(v, 1)
+	staleNative := selection("stale-native", "remove")
+	a.mu.Lock()
+	native := a.states[v.Key()]
+	native.Revision = protocol.Digest([]byte("changed-outside-journal"))
+	a.states[v.Key()] = native
+	a.mu.Unlock()
+	run(staleNative, "rejected")
+	if a.calls["remove:"+v.Key()] != 0 {
+		t.Fatal("stale command removed an instance")
+	}
+	selected := selection("exact-stopped", "remove")
+	a.loseAck = true
+	run(selected, "uncertain")
+	countClaims(v, 1)
+	if a.calls["remove:"+v.Key()] != 1 {
+		t.Fatal("removal was not attempted exactly once")
+	}
+	j.Close()
+	j, err = Open(ctx, path, "node-a", "epoch-a", engine.Registry{"backhaul": a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(cmd("reconcile-remove", "reconcile", v, 0), "verified")
+	r := run(selected, "verified")
+	if r.Observed != "absent" || r.ManagedConfigurationPresent(selected) || a.calls["remove:"+v.Key()] != 1 {
+		t.Fatal("reconciliation repeated effect or lacked absence")
+	}
+	countClaims(v, 0)
+	countClaims(other, 1)
+	if after, _ := a.ObserveInstance(ctx, other); after != before {
+		t.Fatal("independent resource changed")
+	}
+	// A new native incarnation must not be removed by replaying the old job.
+	run(cmd("recreate", "ensure", v, 0), "verified")
+	run(selected, "verified")
+	if a.calls["remove:"+v.Key()] != 1 {
+		t.Fatal("replayed removal removed replacement")
+	}
+	countClaims(v, 1)
+	// The unselected ordinary native Remove remains available.
+	run(cmd("ordinary-remove", "remove", v, 0), "verified")
+	countClaims(v, 0)
 }

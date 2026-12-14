@@ -249,12 +249,67 @@ func TestConnectionRetirementPostgres(t *testing.T) {
 			t.Fatalf("filter %s: %s != %s", q.state, a, b)
 		}
 	}
-	// Reopening the exact same database preserves both records and the
+	// Reviewed native selection reuses the ordinary queue and receipts.
+	// A stopped member remains managed until an exact verified removal,
+	// including reconciliation of the original uncertain removal result.
+	create(PairCreationDraft{WorkflowID: "d-selected", Pair: pair, Transfer: []PairEndpoint{endpoint(pair.NodeA, "selected-a", 24005), endpoint(pair.NodeB, "selected-b", 24006)}})
+	for i, node := range []string{pair.NodeA, pair.NodeB} {
+		jobs := poll(node)
+		if len(jobs) != 1 {
+			t.Fatal(jobs)
+		}
+		created := jobs[0]
+		receipt(created, "verified", "present")
+		inspectID := fmt.Sprintf("selected-inspection-%d", i)
+		must(s.QueueResourceInspection(ctx, InspectSelection{ID: inspectID, Node: node, Resource: created.Resource.Key(), Source: "central", OperationID: created.ID, Fence: created.Fence, Epoch: created.Epoch, WriterGeneration: created.WriterGeneration, Lifecycle: true}, actor))
+		jobs = poll(node)
+		if len(jobs) != 1 || jobs[0].ID != inspectID {
+			t.Fatal(jobs)
+		}
+		inspection := jobs[0]
+		ir := protocol.NewReceipt(inspection, "verified", "synthetic selected native configuration")
+		ir.Observed = "present"
+		ir.DesiredLifecycle = protocol.InstanceStopped
+		ir.NativeLifecycle = protocol.InstanceStopped
+		ir.LifecycleRevision = protocol.Digest([]byte("ownership-" + node))
+		ir.NativeInstanceIdentity = protocol.Digest([]byte("native-" + node))
+		ir.NativeInstanceRevision = protocol.Digest([]byte("revision-" + node))
+		must(s.AcceptReceipt(ctx, node, ir))
+		id := fmt.Sprintf("selected-removal-%d", i)
+		remove, e := s.PreviewInstanceLifecycle(ctx, InstanceLifecyclePreview{InspectionID: inspectID, OperationID: id, Action: "remove"}, actor)
+		must(e)
+		if remove.InstanceLifecycle == nil || remove.InstanceLifecycle.Revision != ir.LifecycleRevision || remove.InstanceLifecycle.NativeIdentity != ir.NativeInstanceIdentity || remove.InstanceLifecycle.NativeRevision != ir.NativeInstanceRevision {
+			t.Fatal("preview dropped exact selection", remove)
+		}
+		must(s.SubmitPrepared(ctx, remove, actor))
+		must(s.SubmitPrepared(ctx, remove, actor))
+		jobs = poll(node)
+		if len(jobs) != 1 || jobs[0].Fingerprint() != remove.Fingerprint() {
+			t.Fatal("dispatch dropped exact selection", jobs)
+		}
+		if i == 0 {
+			receipt(remove, "uncertain", "")
+			if preview("d-selected").CleanupVerified {
+				t.Fatal("uncertain removal reported clean")
+			}
+			receipt(remove, "verified", "absent")
+		} else {
+			receipt(remove, "verified", "absent")
+		}
+	}
+	selectedClean := preview("d-selected")
+	if !selectedClean.CleanupVerified || len(selectedClean.Findings) != 2 {
+		t.Fatal(selectedClean)
+	}
+	_, e = s.ConfirmPanelConnectionRetirement(ctx, selectedClean, ConnectionRetirementCleanup, owner)
+	must(e)
+	t.Log("SELECTED_REMOVAL_RETIREMENT_PASS: exact typed preview, ordinary idempotent jobs, uncertain-to-verified receipt, retirement; synthetic native receipts")
+	// Reopening the exact same database preserves the records and the
 	// original authority/receipts. No native effects are performed here.
 	s.Close()
 	s, e = Open(ctx, dsn, "epoch-a")
 	must(e)
-	for id, mode := range map[string]string{"a-failed": ConnectionRetirementCleanup, "b-detach": ConnectionRetirementDetach} {
+	for id, mode := range map[string]string{"a-failed": ConnectionRetirementCleanup, "b-detach": ConnectionRetirementDetach, "d-selected": ConnectionRetirementCleanup} {
 		v, e := s.ReadCreationPlan(ctx, id)
 		must(e)
 		if v.History.Retirement == nil || v.History.Retirement.Mode != mode || v.Progress.State != "retired" {

@@ -4221,7 +4221,16 @@ The selection contains `inspection_id`, `operation_id`, and the selected
 native `action` (e.g. stop/start/restart/detach/adopt). The local preview
 and existing Web handler share the same verified inspection-to-command
 preparation and ordinary preview. The Agent remains responsible for
-exact ownership/native selection and effects. Lifecycle changes do not
+exact ownership/native selection and effects. An explicit `remove` can
+also be prepared from the verified managed native inspection. The
+ordinary Remove journal, claims, dependency checks and receipt contract
+are retained; the Agent and native provider recheck the selected
+ownership/identity/revision. An owned stopped or drifted configuration
+does not require activation before removal. An uncertain removal retains
+its claims until exact reconciliation; replaying its Job does not remove
+a replacement instance. This is an individual native operation, not
+connection-level cascading Delete. Ordinary unselected Remove remains
+available under its existing ownership contract. Lifecycle changes do not
 rewrite group history or silently rebind Services; refresh current detail
 and explicitly select a different reference when desired. These commands
 use the existing authenticated Unix owner socket. They are not an
