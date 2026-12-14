@@ -258,8 +258,14 @@ port is possible; arbitrary public ports use the existing certificate or
 HTTPS ingress path. The native first-install probe attempts HTTPS with the selected domain
 and normal system CA trust; it reports a specific unconfirmed readiness
 error if certificate issuance or the HTTPS endpoint is not ready. Local
-verified HTTPS is not proof of external reachability. The Preview 2 bootstrap
-selects these native options for public port 443 when automatic TLS is chosen.
+verified HTTPS is not proof of external reachability. The R1 development bootstrap explicitly selects the HTTPS method before
+invoking the same verified Preview 2 launcher: automatic TLS is the
+recommended default on public port 443 (CA consent remains explicit),
+existing ingress uses an already configured same-host reverse proxy,
+and existing certificate/key uses direct native HTTPS on the selected
+port. The latter two are independently selectable; no proxy is created
+or public reachability inferred. The published main bootstrap remains
+unchanged until this candidate is integrated.
 Saved SSH credentials are opt-in
 (`-save-ssh-credentials`); no SSH password/key is required to set up
 the Controller. Agent artifacts in the generated default profile are

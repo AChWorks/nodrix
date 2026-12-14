@@ -203,7 +203,7 @@ printf '%s\\n' "${FIXTURE_ADDRESSES:-192.0.2.9 192.0.2.10}"
     def test_existing_domain_ingress_and_custom_port(self):
         self.interactive([(b"Dashboard domain", b"panel.example.test"),
                           (b"Public HTTPS port", b"8443"),
-                          (b"Use existing same-host HTTPS ingress", b"y")],
+                          (b"HTTPS method", b"2")],
                          [b"LAUNCH 192.0.2.9", b"LAUNCH -panel-url",
                           b"LAUNCH https://panel.example.test:8443",
                           b"LAUNCH 127.0.0.1:7788"])
@@ -211,15 +211,15 @@ printf '%s\\n' "${FIXTURE_ADDRESSES:-192.0.2.9 192.0.2.10}"
     def test_nonstandard_port_requires_real_ingress_selection(self):
         out = self.interactive([(b"Dashboard domain", b"panel.example.test"),
                                 (b"Public HTTPS port", b"8443"),
-                                (b"Use existing same-host HTTPS ingress", b"n")],
-                               [b"Domain setup not applied"], success=False)
+                                (b"HTTPS method", b"1")],
+                               [b"Automatic TLS requires public TCP 443"], success=False)
         self.assertNotIn(b"LAUNCH", out)
         self.assertFalse(self.log.exists())
 
     def test_domain_tls_declined_never_installs(self):
         out = self.interactive([(b"Dashboard domain", b"panel.example.test"),
                                 (b"Public HTTPS port", b""),
-                                (b"Use existing same-host HTTPS ingress", b"n"),
+                                (b"HTTPS method", b"1"),
                                 (b"Accept CA terms", b"no")],
                                [b"Automatic TLS not selected"], success=False)
         self.assertNotIn(b"LAUNCH", out)
@@ -228,7 +228,7 @@ printf '%s\\n' "${FIXTURE_ADDRESSES:-192.0.2.9 192.0.2.10}"
     def test_ssh_ip_preferred_and_domain_default_port(self):
         self.interactive([(b"Dashboard domain", b"panel.example.test"),
                           (b"Public HTTPS port", b""),
-                          (b"Use existing same-host HTTPS ingress", b"yes")],
+                          (b"HTTPS method", b"2")],
                          [b"Detected local server IP: 2001:db8::7",
                           b"LAUNCH https://panel.example.test\r\n"],
                          SSH_CONNECTION="2001:db8::4 12345 2001:db8::7 22")
@@ -242,10 +242,41 @@ printf '%s\\n' "${FIXTURE_ADDRESSES:-192.0.2.9 192.0.2.10}"
         # Exercise the actual published pin's capability selection.
         self.interactive([(b"Dashboard domain", b"panel.example.test"),
                           (b"Public HTTPS port", b""),
-                          (b"Use existing same-host HTTPS ingress", b"n"),
+                          (b"HTTPS method", b""),
                           (b"Accept CA terms", b"yes")],
                          [b"LAUNCH -acme-domain", b"LAUNCH panel.example.test",
                           b"LAUNCH -accept-acme-terms"])
+
+    def test_existing_certificate_direct_https(self):
+        self.interactive([(b"Dashboard domain", b"panel.example.test"),
+                          (b"Public HTTPS port", b"8443"),
+                          (b"HTTPS method", b"3"),
+                          (b"Certificate (absolute file path)", b"/etc/example/cert.pem"),
+                          (b"Private key (absolute file path)", b"/etc/example/key.pem")],
+                         [b"LAUNCH -panel-url", b"LAUNCH https://panel.example.test:8443",
+                          b"LAUNCH -panel-listen", b"LAUNCH :8443",
+                          b"LAUNCH -panel-cert", b"LAUNCH /etc/example/cert.pem",
+                          b"LAUNCH -panel-key", b"LAUNCH /etc/example/key.pem"])
+
+    def test_unselected_or_invalid_method_never_installs(self):
+        for method in (b"", b"9"):
+            with self.subTest(method=method):
+                out = self.interactive([(b"Dashboard domain", b"panel.example.test"),
+                                        (b"Public HTTPS port", b"8443"),
+                                        (b"HTTPS method", method)],
+                                       [b"Select a listed HTTPS method"], success=False)
+                self.assertNotIn(b"LAUNCH", out)
+                self.assertFalse(self.log.exists())
+
+    def test_invalid_certificate_path_never_installs(self):
+        out = self.interactive([(b"Dashboard domain", b"panel.example.test"),
+                                (b"Public HTTPS port", b"443"),
+                                (b"HTTPS method", b"3"),
+                                (b"Certificate (absolute file path)", b"cert.pem"),
+                                (b"Private key (absolute file path)", b"/etc/example/key.pem")],
+                               [b"Select absolute certificate and key paths"], success=False)
+        self.assertNotIn(b"LAUNCH", out)
+        self.assertFalse(self.log.exists())
 
     def test_invalid_domain_and_port_do_not_install(self):
         self.interactive([(b"Dashboard domain", b"https://panel.example.test")],
