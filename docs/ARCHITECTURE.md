@@ -327,7 +327,18 @@ unchanged process; replay observes the retained operation rather than
 repeating uncertain effects. The optional negotiated runtime report
 carries the loaded ordered route selection with the existing
 authenticated process/contact observation. Saved settings, local
-readiness and matching authenticated contact remain distinct. Preserve the
+readiness and matching authenticated contact remain distinct. The connected
+owner workflow uses a separately negotiated typed management-path-change
+variant of the existing Agent maintenance queue, journal and worker. Retain
+the exact reviewed previous and desired routes, compare with authenticated
+loaded and locally saved selections, and publish under the existing
+configuration and native activation ownership locks after durable restart
+intent. The ordinary local service is discovered from its owned binding;
+custom local selection remains supported. A terminal verified result
+requires native activation and an authenticated poll of the desired route
+fingerprint by the matching running process. Cancellation is only definitive
+before dispatch; independent local recovery retains the previous routes.
+Existing release-update grants do not extend to this owner action. Preserve the
 setting with the Agent deployment configuration, independently of journal
 backup. See [operator recovery](OPERATIONS.md#recover-an-existing-prepared-identity)
 and [management paths](OPERATIONS.md#alternate-authenticated-management-paths).

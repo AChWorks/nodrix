@@ -314,6 +314,7 @@ var panelMessageCatalogs = []map[string][2]string{
 	panelProbeMessages,
 	panelPathMessages,
 	panelOnboardingMessages,
+	panelManagementMessages,
 }
 
 func panelText(lang, key string) string {

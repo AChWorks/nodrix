@@ -213,6 +213,10 @@ CREATE INDEX IF NOT EXISTS agent_updates_pending ON agent_updates(node,writer_ge
 
 -- Preserve the last native report separately from explicit local resolution.
 ALTER TABLE agent_updates ADD COLUMN IF NOT EXISTS resolution jsonb;
+ALTER TABLE agent_updates ADD COLUMN IF NOT EXISTS reconnect_management_sha256 text;
+ALTER TABLE agent_updates ADD COLUMN IF NOT EXISTS cancelled_at timestamptz;
+CREATE INDEX IF NOT EXISTS agent_updates_management_latest ON agent_updates(node,seq DESC)
+ WHERE request ? 'management_change';
 
 -- Optional, explicitly saved SSH bootstrap/recovery credentials. The
 -- application-encryption key is independently selected outside PostgreSQL.

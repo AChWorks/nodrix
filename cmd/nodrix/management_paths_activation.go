@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"syscall"
 	"time"
@@ -36,7 +35,13 @@ func bindManagementPathsActivation(ctx context.Context, p localDeploymentPlan, r
 	if p.Binding.Role != deployment.AgentRole || !protocol.ValidDigest(p.ManagementPathsSHA256) {
 		return runtime, lifecycleArgument("select the existing Agent's exact management route settings")
 	}
-	check := func(ctx context.Context) error {
+	if change := p.ManagementChange; change != nil {
+		if change.Validate() != nil || change.Desired.Fingerprint() != p.ManagementPathsSHA256 || !p.Restart ||
+			p.Previous != p.Target || p.ExpectedRunning != p.Target || !protocol.ValidDigest(p.RemoteRequestSHA256) {
+			return runtime, lifecycleArgument("select the exact same-version management route activation")
+		}
+	}
+	check := func(ctx context.Context, before bool) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -48,33 +53,40 @@ func bindManagementPathsActivation(ctx context.Context, p localDeploymentPlan, r
 		if err != nil {
 			return err
 		}
-		if observed.Fingerprint() != p.ManagementPathsSHA256 {
+		if change := p.ManagementChange; change != nil && !observed.ManagementPathSelection.SameAuthority(change.Desired) {
+			return operatorError("management_paths", "management route authority changed")
+		}
+		if observed.Fingerprint() != p.ManagementPathsSHA256 &&
+			(!before || p.ManagementChange == nil || observed.Fingerprint() != p.ManagementChange.ExpectedSHA256()) {
 			return operatorError("management_paths", "management route selection changed; inspect the retained operation and current settings")
 		}
 		return nil
 	}
-	if err := check(ctx); err != nil {
+	if err := check(ctx, true); err != nil {
 		return runtime, err
 	}
 	// Preserve the established native/configuration binding. Replays must
 	// concern the same route settings, not merely the same executable.
 	runtime.Service = protocol.Digest([]byte(runtime.Service + ":" + p.ManagementPathsSHA256))
+	if p.ManagementChange != nil {
+		runtime.Service = protocol.Digest([]byte(runtime.Service + ":" + p.RemoteRequestSHA256))
+	}
 	prior := runtime.Preflight
 	runtime.Preflight = func(ctx context.Context, request deployment.ActivationRequest, observed deployment.Observation) error {
-		if err := check(ctx); err != nil {
+		if err := check(ctx, true); err != nil {
 			return err
 		}
 		return prior(ctx, request, observed)
 	}
 	ready := runtime.Ready
 	runtime.Ready = func(ctx context.Context, pid int) error {
-		if err := check(ctx); err != nil {
+		if err := check(ctx, false); err != nil {
 			return err
 		}
 		if err := ready(ctx, pid); err != nil {
 			return err
 		}
-		return check(ctx)
+		return check(ctx, false)
 	}
 	return runtime, nil
 }
@@ -87,20 +99,11 @@ func activateLocalManagementPaths(ctx context.Context, s managementPathsActivati
 	if !identityDirectory(s.Config) || !protocol.ValidID(s.Operation) || s.ReadinessTimeout < 0 {
 		return out, lifecycleArgument("select the existing Agent configuration, operation and readiness budget")
 	}
-	if err = deployment.TrustedInstallDirectory(filepath.Dir(s.Config)); err != nil {
-		return
-	}
-	dir, err := os.Open(filepath.Dir(s.Config))
+	lock, err := lockManagementPaths(ctx, s.Config, syscall.LOCK_SH)
 	if err != nil {
 		return out, err
 	}
-	defer dir.Close()
-	// Cooperate with the ordinary settings writer for this short
-	// activation. The new runtime can read the complete retained file.
-	if err = syscall.Flock(int(dir.Fd()), syscall.LOCK_SH); err != nil {
-		return
-	}
-	defer syscall.Flock(int(dir.Fd()), syscall.LOCK_UN)
+	defer lock.Close()
 	var cfg agentConfig
 	if err = config(s.Config, &cfg); err != nil {
 		return

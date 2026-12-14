@@ -21,6 +21,7 @@ import (
 )
 
 type panelOperations struct {
+	ManagementPaths                                    *panelManagementPaths
 	NativeEdit                                         *nativeEditDraft
 	TargetResourceJSON                                 string
 	Connections                                        []controller.ConnectionSummary
@@ -115,6 +116,8 @@ func (p *panel) operationalRoutes() {
 		{"GET /nodes/register", p.operationalRegisterPage},
 		{"POST /nodes/register", p.operationalRegister},
 		{"GET /nodes/{node}", p.operationalNode},
+		{"GET /nodes/{node}/management", p.operationalManagementPaths},
+		{"POST /nodes/{node}/management", p.operationalManagementPathsAction},
 		{"GET /nodes/{node}/capabilities", p.operationalCapabilities},
 		{"POST /nodes/{node}/revoke", p.operationalRevoke},
 		{"POST /nodes/{node}/metadata", p.operationalNodeMetadata},

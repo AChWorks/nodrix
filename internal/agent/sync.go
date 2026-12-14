@@ -27,6 +27,7 @@ type SyncConfig struct {
 	URL, JoinFile, PrimaryAddress               string
 	AlternateAddresses                          []string
 	ObserveRuntime                              func(context.Context) (protocol.AgentRuntimeIdentity, error)
+	ManagementChanges                           bool
 	HandleUpdate                                func(context.Context, protocol.AgentUpdateRequest, protocol.AgentRuntimeIdentity) (protocol.AgentUpdateReport, error)
 	RequestTimeout, PollInterval, EffectTimeout time.Duration
 	Parallelism                                 int
@@ -54,6 +55,7 @@ type Syncer struct {
 	telemetryCapabilities          atomic.Pointer[telemetryPeerCapabilities]
 	peerAgentRuntime               bool
 	peerManagementPaths            bool
+	peerManagementChanges          bool
 	managementPaths                protocol.ManagementPathSelection
 	peerAgentUpdate                bool
 	peerAgentUpdateResolution      bool
@@ -279,6 +281,7 @@ func (s *Syncer) session(ctx context.Context) error {
 	s.peerProtectedHandoff = v.ProtectedHandoff
 	s.peerAgentRuntime = v.AgentRuntime
 	s.peerManagementPaths = v.AgentRuntime && v.ManagementPaths
+	s.peerManagementChanges = v.AgentUpdate && v.ManagementChanges
 	s.peerAgentUpdate = v.AgentUpdate
 	s.peerAgentUpdateResolution = v.AgentUpdate && v.AgentUpdateResolution
 	s.peerProbeControl = v.ProbeControl
@@ -383,6 +386,7 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 	}
 	report.ProtectedHandoff = s.peerProtectedHandoff && s.j.supportsHandoffDelivery()
 	report.Runtime = s.runtimeReport(ctx)
+	report.ManagementChanges = s.peerManagementChanges && s.c.ManagementChanges && s.c.HandleUpdate != nil
 	report.AgentUpdate = s.peerAgentUpdate && s.c.HandleUpdate != nil && report.Runtime != nil
 	report.AgentUpdateResolution = s.peerAgentUpdateResolution && s.c.HandleUpdate != nil && report.Runtime == nil
 	report.ProbeCatalog = s.peerProbeCatalog && s.j.SupportsProbeControl()
@@ -533,15 +537,17 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 	// No separate idle network poll; slow acquisition does not block
 	// ordinary management or telemetry. Never queue stale opportunities.
 	if (report.AgentUpdate || report.AgentUpdateResolution) && p.AgentUpdate != nil {
-		if err := s.j.checkUpdateRequest(*p.AgentUpdate); err != nil {
+		if err := s.j.checkUpdateRequest(*p.AgentUpdate); err != nil || (p.AgentUpdate.ManagementChange != nil && !report.ManagementChanges) {
 			slog.WarnContext(ctx, "invalid Agent update scope", "node", s.j.node)
 		} else {
 			var runtime *protocol.AgentRuntimeIdentity
+			var paths *protocol.ManagementPathSelection
 			if report.Runtime != nil {
 				runtime = &report.Runtime.Identity
+				paths = report.Runtime.ManagementPaths
 			}
 			select {
-			case s.updateReady <- agentUpdateTicket{Request: *p.AgentUpdate, Runtime: runtime, Route: int(s.activeRoute.Load()), ResolutionSupported: s.peerAgentUpdateResolution}:
+			case s.updateReady <- agentUpdateTicket{Request: *p.AgentUpdate, Runtime: runtime, ManagementPaths: paths, Route: int(s.activeRoute.Load()), ResolutionSupported: s.peerAgentUpdateResolution}:
 			default:
 			}
 		}

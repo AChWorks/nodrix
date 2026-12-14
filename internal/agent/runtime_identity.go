@@ -35,6 +35,7 @@ func (s *Syncer) runtimeReport(ctx context.Context) *protocol.AgentRuntimeReport
 	if s.peerManagementPaths && s.managementPaths.Validate() == nil {
 		paths := s.managementPaths
 		r.ManagementPaths = &paths
+		r.ManagementChanges = s.peerManagementChanges && s.c.ManagementChanges && s.c.HandleUpdate != nil
 	}
 	return r
 }

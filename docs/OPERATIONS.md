@@ -1036,6 +1036,40 @@ another canonical authority, remote synchronization stays unavailable
 with a diagnostic while local authority remains active; correct it with
 `set` or `inherit`.
 
+### Change a connected Agent from the Controller
+
+Open **Nodes / selected node / Management routes** as the Controller owner.
+The page reports the latest authenticated loaded route, not a live health
+check. Select a primary TCP destination (blank means canonical direct) and
+ordered alternate destinations, review the exact old and new selections,
+then choose **Apply & reconnect**. A supported ordinary installation uses
+its locally owned native service and currently selected executable; a
+custom deployment may use its existing local maintenance companion.
+The Controller does not select a unit, command, executable or config path.
+
+This uses the durable Agent maintenance queue and independent local
+deployment worker. The request retains both route selections. Before
+admission and publication it checks the reviewed selection against the
+loaded and separately saved settings. It changes no TLS trust, identity,
+journal, workload or OS network configuration. No artifact acquisition
+or mandatory direct-path probe is required. The selected service is
+explicitly restarted; verified native activation plus authenticated
+contact reporting the exact desired routes is needed for completion.
+A disconnected Agent or missing reply is not a confirmed failure.
+Cancel an exact queued request before dispatch. After dispatch, inspect
+the retained operation rather than repeating an uncertain effect.
+
+The page includes the previous reviewed settings and exact request JSON.
+If the new routes cannot reconnect, use independent access to the selected
+Agent and the local show/set/activate commands above. For an unresolved
+dispatched operation, inspect the original worker and service first;
+after reconciling effects, the local owner may use the existing
+`nodrix recovery node resolve-update` procedure with the exact request
+and stopped Agent. Reconciliation without matching evidence is not
+reported as verified success. Release-update grants do not authorize
+Controller-originated management route changes.
+
+
 When a transport attempt fails, the next read-only session query may use
 an alternate. Each route uses the existing request budget and independent
 connection pool. Successful sessions must still match the node, epoch,

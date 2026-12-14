@@ -12,6 +12,7 @@ import (
 type agentUpdateTicket struct {
 	Request             protocol.AgentUpdateRequest
 	Runtime             *protocol.AgentRuntimeIdentity
+	ManagementPaths     *protocol.ManagementPathSelection
 	Route               int
 	ResolutionSupported bool
 }
@@ -42,7 +43,25 @@ func (s *Syncer) syncAgentUpdate(ctx context.Context, ticket agentUpdateTicket) 
 		if ticket.Runtime == nil || ticket.Runtime.Validate() != nil {
 			return nil
 		}
-		report, err := s.c.HandleUpdate(ctx, req, *ticket.Runtime)
+		var report protocol.AgentUpdateReport
+		if change := req.ManagementChange; change != nil {
+			// A newer local runtime may have changed routes after the
+			// Controller queued the request. Reject only a fresh intent;
+			// a retained admission must be reconciled after its restart.
+			_, admitted, e := s.j.UpdateAdmission(ctx, req)
+			if e != nil {
+				return e
+			}
+			if !admitted && (ticket.ManagementPaths == nil || ticket.ManagementPaths.Fingerprint() != change.ExpectedSHA256()) {
+				if e = s.j.RejectUpdate(ctx, req, "management_selection_changed"); e != nil {
+					return e
+				}
+				report = protocol.AgentUpdateReport{Operation: req.ID, Fingerprint: req.Fingerprint(), Phase: protocol.UpdateRejected, Failure: "management_selection_changed"}
+			}
+		}
+		if report.Phase == "" {
+			report, err = s.c.HandleUpdate(ctx, req, *ticket.Runtime)
+		}
 		if err != nil {
 			return err
 		}

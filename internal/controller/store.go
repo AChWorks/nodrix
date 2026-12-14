@@ -277,7 +277,7 @@ func (s *Store) Join(ctx context.Context, cert string, j protocol.Join) (protoco
 	if tag.RowsAffected() != 1 {
 		return protocol.JoinResult{}, diagnostic.Known("join.admit", "denied", ErrDenied)
 	}
-	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true, NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true, TypedRouteAttachment: true, ResourceFeatures: protocol.ResourceFeatures(), AgentRuntime: true, ManagementPaths: true, AgentUpdate: true, AgentUpdateResolution: true, ProtectedHandoff: true}, nil
+	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true, NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true, TypedRouteAttachment: true, ResourceFeatures: protocol.ResourceFeatures(), AgentRuntime: true, ManagementPaths: true, ManagementChanges: true, AgentUpdate: true, AgentUpdateResolution: true, ProtectedHandoff: true}, nil
 }
 func (s *Store) Authenticate(ctx context.Context, cert string) (string, error) {
 	var node string
@@ -644,7 +644,7 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 		return result, diagnostic.Known("poll.admit", "denied", ErrDenied)
 	}
 	if report.AgentUpdate || report.AgentUpdateResolution {
-		result.AgentUpdate, e = s.pollAgentUpdate(ctx, tx, node)
+		result.AgentUpdate, e = s.pollAgentUpdate(ctx, tx, node, report.ManagementChanges)
 		if e != nil {
 			return result, e
 		}

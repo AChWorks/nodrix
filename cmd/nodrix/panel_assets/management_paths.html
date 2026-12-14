@@ -1,0 +1,49 @@
+{{define "management_route_values"}}
+<dl>
+<dt>{{t .lang "management_primary"}}</dt><dd>{{if .paths.Primary}}<bdi>{{.paths.Primary}}</bdi>{{else}}{{t .lang "management_direct"}}{{end}}</dd>
+<dt>{{t .lang "management_alternates"}}</dt><dd>{{range .paths.Alternates}}<div><bdi>{{.}}</bdi></div>{{else}}—{{end}}</dd>
+</dl>
+{{end}}
+{{define "node_management_paths"}}
+{{with .Ops.ManagementPaths}}{{$v := .}}
+<div class="page-head section-head"><div><a class="back-link" href="/nodes/{{.Node}}">{{template "panel_icon" "chevron-right"}}<bdi>{{.Node}}</bdi></a><h1>{{t $.Lang "node_management"}}</h1><p>{{t $.Lang "management_intro"}}</p></div><a class="button" href="/nodes/{{.Node}}/management{{with .Operation}}?operation={{.Request.ID}}{{end}}">{{t $.Lang "refresh"}}</a></div>
+<div class="workspace-grid two-col">
+<section class="card">
+<h2>{{t $.Lang "management_reported"}}</h2>
+{{with .Runtime}}{{with .ManagementPaths}}
+<dl><dt>{{t $.Lang "management_authority"}}</dt><dd><bdi>{{.ControllerURL}}</bdi></dd>{{if .ServerName}}<dt>{{t $.Lang "management_tls_name"}}</dt><dd><bdi>{{.ServerName}}</bdi></dd>{{end}}<dt>{{t $.Lang "last_contact"}}</dt><dd><bdi>{{date $v.Runtime.ReceivedAt}}</bdi></dd></dl>
+<div class="table-wrap"><table><thead><tr><th>{{t $.Lang "management_order"}}</th><th>{{t $.Lang "management_locator"}}</th><th>{{t $.Lang "state"}}</th></tr></thead><tbody>
+<tr><td data-label="{{t $.Lang "management_order"}}">{{t $.Lang "management_primary"}}</td><td data-label="{{t $.Lang "management_locator"}}">{{if .Primary}}<bdi>{{.Primary}}</bdi>{{else}}{{t $.Lang "management_direct"}}{{end}}</td><td data-label="{{t $.Lang "state"}}">{{if eq $v.Runtime.ManagementPath 0}}<span class="status s-verified">{{t $.Lang "management_active"}}</span>{{else}}—{{end}}</td></tr>
+{{range $i,$a := .Alternates}}<tr><td data-label="{{t $.Lang "management_order"}}">{{t $.Lang "management_alternates"}} <bdi>{{routeOrder $i}}</bdi></td><td data-label="{{t $.Lang "management_locator"}}"><bdi>{{$a}}</bdi></td><td data-label="{{t $.Lang "state"}}">{{if eq $v.Runtime.ManagementPath (routeOrder $i)}}<span class="status s-verified">{{t $.Lang "management_active"}}</span>{{else}}—{{end}}</td></tr>{{end}}
+</tbody></table></div>
+<p class="sub">{{t $.Lang "management_reported_help"}}</p>
+{{else}}<p class="empty">{{t $.Lang "management_no_report"}}</p>{{end}}{{else}}<p class="empty">{{t $.Lang "management_no_report"}}</p>{{end}}
+</section>
+<section class="card fields"><h2>{{t $.Lang "management_edit"}}</h2>
+{{if .Review}}
+<div class="two-col"><div><h3>{{t $.Lang "management_previous"}}</h3>{{template "management_route_values" (dict "lang" $.Lang "paths" .Review.ManagementChange.Previous)}}</div><div><h3>{{t $.Lang "management_desired"}}</h3>{{template "management_route_values" (dict "lang" $.Lang "paths" .Review.ManagementChange.Desired)}}</div></div>
+<p>{{t $.Lang "management_review_help"}}</p>
+{{if .Uncertain}}<p class="alert" role="status">{{t $.Lang "management_uncertain"}}</p><a class="button" href="/nodes/{{.Node}}/management?operation={{.AttemptID}}">{{t $.Lang "management_lookup"}} <bdi>{{.AttemptID}}</bdi></a>{{end}}
+<form method="post" action="/nodes/{{.Node}}/management" class="fields busy-form" data-working="{{t $.Lang "working"}}">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="apply"><input type="hidden" name="selection" value="{{.Raw}}"><input type="hidden" name="signature" value="{{.Signature}}">
+<div class="context-actions"><button class="primary">{{t $.Lang "management_apply"}}</button><a class="button" href="/nodes/{{.Node}}/management">{{t $.Lang "management_new_review"}}</a></div></form>
+{{else if .CanEdit}}
+<form method="post" action="/nodes/{{.Node}}/management" class="fields">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="review"><input type="hidden" name="expected" value="{{.Expected}}">
+<div class="field"><label for="management-primary">{{t $.Lang "management_primary"}}</label><input id="management-primary" name="primary" value="{{.Primary}}" dir="ltr" spellcheck="false" aria-describedby="management-primary-help"><small class="field-help" id="management-primary-help">{{t $.Lang "management_primary_help"}}</small></div>
+<div class="field"><label for="management-alternates">{{t $.Lang "management_alternates"}}</label><textarea id="management-alternates" name="alternates" rows="4" dir="ltr" spellcheck="false" aria-describedby="management-alternates-help">{{.Alternates}}</textarea><small class="field-help" id="management-alternates-help">{{t $.Lang "management_alternates_help"}}</small></div>
+<div class="context-actions"><button class="primary">{{t $.Lang "management_review"}}</button></div></form>
+{{else}}<p>{{t $.Lang "management_no_remote"}}</p>{{end}}</section>
+</div>
+{{with .Operation}}<section class="card fields"><div class="section-head"><h2>{{t $.Lang "management_operation"}}</h2><span class="status s-{{.State}}">{{t $.Lang (printf "management_status_%s" .State)}}</span></div>
+<dl><dt>{{t $.Lang "operation_id"}}</dt><dd><bdi class="mono">{{.Request.ID}}</bdi></dd><dt>{{t $.Lang "created"}}</dt><dd><bdi>{{date .CreatedAt}}</bdi></dd>{{with .FinishedAt}}<dt>{{t $.Lang "management_finished"}}</dt><dd><bdi>{{date .}}</bdi></dd>{{end}}{{with .Report}}{{if .Failure}}<dt>{{t $.Lang "management_reason"}}</dt><dd><bdi>{{.Failure}}</bdi></dd>{{end}}{{end}}</dl>
+<div class="two-col"><div><h3>{{t $.Lang "management_previous"}}</h3>{{template "management_route_values" (dict "lang" $.Lang "paths" .Request.ManagementChange.Previous)}}</div><div><h3>{{t $.Lang "management_desired"}}</h3>{{template "management_route_values" (dict "lang" $.Lang "paths" .Request.ManagementChange.Desired)}}</div></div>
+<p class="sub">{{t $.Lang "management_status_help"}}</p>
+{{if $v.CanCancel}}<form method="post" action="/nodes/{{$v.Node}}/management" class="compact-form"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="cancel"><input type="hidden" name="operation" value="{{.Request.ID}}"><button>{{t $.Lang "management_cancel_queued"}}</button></form>{{end}}</section>{{end}}
+<section class="card fields"><h2>{{t $.Lang "management_recovery"}}</h2><p>{{t $.Lang "management_recovery_help"}}</p>
+{{template "onboarding_copy_command" (dict "lang" $.Lang "id" "management-show" "label" "management_local_show" "command" "nodrix recovery node management-paths show" "rows" 2)}}
+{{if .RecoveryCommand}}{{template "onboarding_copy_command" (dict "lang" $.Lang "id" "management-restore" "label" "management_recovery_command" "command" .RecoveryCommand "rows" 3)}}{{end}}
+{{if .RequestJSON}}<details><summary>{{t $.Lang "management_recovery_request"}}</summary><p>{{t $.Lang "management_resolve_help"}}</p><p><bdi>{{.Operation.NativeOperation}}</bdi></p>{{template "onboarding_copy_command" (dict "lang" $.Lang "id" "management-request" "label" "management_recovery_request" "command" .RequestJSON "rows" 6)}}</details>{{end}}
+</section>
+{{else}}<div class="page-head"><h1>{{t .Lang "node_management"}}</h1><a class="button" href="/nodes">{{t .Lang "fleet_nodes"}}</a></div>{{end}}
+{{end}}

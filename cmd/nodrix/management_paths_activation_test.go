@@ -5,11 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/AChWorks/nodrix/internal/artifact"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -67,75 +70,9 @@ func TestLocalManagementPathsNativeActivation(t *testing.T) {
 	selection, err := store.Select(ctx, deployment.AgentRole, "", selected)
 	must(err)
 
-	var mu sync.Mutex
-	var child *exec.Cmd
-	var done chan error
-	var restarts int
-	var refuse bool
-	log, err := os.Create(filepath.Join(f.dir, "agent.log"))
-	must(err)
-	defer log.Close()
-	stop := func() {
-		if child == nil {
-			return
-		}
-		_ = child.Process.Signal(os.Interrupt)
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			_ = child.Process.Kill()
-			<-done
-		}
-		child = nil
-	}
-	manager := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		switch {
-		case r.Method == "GET" && r.URL.Path == "/show":
-			pid, active, sub := 0, "inactive", "dead"
-			if child != nil {
-				pid, active, sub = child.Process.Pid, "active", "running"
-			}
-			fmt.Fprintf(w, "Id=fixture-agent.service\nLoadState=loaded\nActiveState=%s\nSubState=%s\nMainPID=%d\nJob=\nNeedDaemonReload=no\nFragmentPath=%s\nUnitFileState=disabled\nDropInPaths=\nUser=%d\nGroup=%d\n", active, sub, pid, f.fragment, os.Getuid(), os.Getgid())
-		case r.Method == "POST" && r.URL.Path == "/restart":
-			restarts++
-			if refuse {
-				http.Error(w, "fixture refused restart", http.StatusServiceUnavailable)
-				return
-			}
-			stop()
-			cmd := exec.Command(selection.Executable, "agent", "-config", f.config)
-			cmd.Stdout, cmd.Stderr = log, log
-			if e := cmd.Start(); e != nil {
-				http.Error(w, e.Error(), http.StatusInternalServerError)
-				return
-			}
-			child, done = cmd, make(chan error, 1)
-			ch := done
-			go func() { ch <- cmd.Wait() }()
-		default:
-			http.Error(w, "unexpected native request", http.StatusBadRequest)
-		}
-	}))
-	defer func() {
-		manager.Close()
-		mu.Lock()
-		defer mu.Unlock()
-		stop()
-	}()
-	f.write(f.input.Unit.Systemctl, []byte(fmt.Sprintf(`#!/bin/sh
-for arg do last=$arg; done
-[ "$last" = fixture-agent.service ] || exit 97
-case "$4" in
-show) exec curl -fsS %q/show ;;
-cat) printf '# %%s\n' %q; cat %q ;;
-restart) exec curl -fsS -X POST %q/restart ;;
-*) exit 98;;
-esac
-`, manager.URL, f.fragment, f.fragment, manager.URL)), 0700)
+	native := newRouteNativeFixture(t, ctx, f, store, selection, selected)
 
-	count := func() int { mu.Lock(); defer mu.Unlock(); return restarts }
+	count := func() int { n, _ := native.counts(); return n }
 	activate := func(operation string) (managementPathsActivationResult, error) {
 		t.Helper()
 		cmd := exec.CommandContext(ctx, binary, "recovery", "node", "management-paths", "activate",
@@ -178,9 +115,7 @@ esac
 	if _, err = activate("route-first"); err == nil || count() != 2 {
 		t.Fatal("conflicting retained route operation was repeated", err)
 	}
-	mu.Lock()
-	refuse = true
-	mu.Unlock()
+	native.refuse()
 	failed, err := activate("route-refused")
 	if err == nil || failed.Activation == nil || failed.Activation.Phase != "restart_requested" || count() != 3 {
 		t.Fatal("unchanged process was qualified as a requested restart", failed, err)
@@ -198,4 +133,154 @@ esac
 		t.Fatal("route activation replaced configuration, journal or unit")
 	}
 	t.Log("MANAGEMENT_PATHS_NATIVE_ACTIVATION_PASS: actual candidate, selected native process, exact replay, unchanged journal and unit, refusal reconciliation")
+}
+
+type routeNativeFixture struct {
+	start  func() error
+	stop   func()
+	counts func() (int, int)
+	refuse func()
+}
+
+func newRouteNativeFixture(t *testing.T, ctx context.Context, f *installFixture, store deployment.VersionStore, selection deployment.VersionSelection, selected artifact.Identity) *routeNativeFixture {
+	t.Helper()
+	must := func(e error) {
+		t.Helper()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	var mu sync.Mutex
+	var child *exec.Cmd
+	var done chan error
+	var restarts int
+	var refuse bool
+	var submissions int
+	var workers sync.WaitGroup
+	log, err := os.Create(filepath.Join(f.dir, "agent.log"))
+	must(err)
+
+	stop := func() {
+		if child == nil {
+			return
+		}
+		_ = child.Process.Signal(os.Interrupt)
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			_ = child.Process.Kill()
+			<-done
+		}
+		child = nil
+	}
+	start := func() error {
+		cmd := exec.Command(selection.Executable, "agent", "-config", f.config)
+		cmd.Stdout, cmd.Stderr = log, log
+		if e := cmd.Start(); e != nil {
+			return e
+		}
+		child, done = cmd, make(chan error, 1)
+		ch := done
+		go func() { ch <- cmd.Wait() }()
+		return nil
+	}
+	workerExe, err := store.VerifiedExecutable(ctx, selected)
+	must(err)
+	manager := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/show":
+			pid, active, sub := 0, "inactive", "dead"
+			if child != nil {
+				pid, active, sub = child.Process.Pid, "active", "running"
+			}
+			fmt.Fprintf(w, "Id=fixture-agent.service\nLoadState=loaded\nActiveState=%s\nSubState=%s\nMainPID=%d\nJob=\nNeedDaemonReload=no\nFragmentPath=%s\nUnitFileState=disabled\nDropInPaths=\nUser=%d\nGroup=%d\n", active, sub, pid, f.fragment, os.Getuid(), os.Getgid())
+		case r.Method == "POST" && r.URL.Path == "/restart":
+			restarts++
+			if refuse {
+				http.Error(w, "fixture refused restart", http.StatusServiceUnavailable)
+				return
+			}
+			stop()
+			if e := start(); e != nil {
+				http.Error(w, e.Error(), 500)
+			}
+		case r.Method == "POST" && r.URL.Path == "/worker":
+			data, e := io.ReadAll(io.LimitReader(r.Body, 32768))
+			args := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+			// The fake manager only accepts the independently retained owned plan.
+			if e != nil || len(args) != 44 || args[8] != "StartTransientUnit" || args[11] != "fail" || args[31] != "ExecStart" || args[32] != "a(sasb)" || args[33] != "1" || args[34] != workerExe || args[35] != "6" || args[36] != workerExe || args[37] != "deployment-worker" || args[38] != "-plan" || args[40] != "-plan-sha256" {
+				http.Error(w, "unexpected worker arguments", 400)
+				return
+			}
+			planRaw, e := os.ReadFile(args[39])
+			if e != nil || protocol.Digest(planRaw) != args[41] {
+				http.Error(w, "invalid plan", 400)
+				return
+			}
+			var p localDeploymentPlan
+			if json.Unmarshal(planRaw, &p) != nil || p.Store != f.input.Store || p.Binding.Config != f.config || p.ManagementChange == nil {
+				http.Error(w, "invalid selected worker", 400)
+				return
+			}
+			kept, e := store.ObserveWorkerPlan(ctx, p.Operation)
+			if e != nil || kept.Plan != args[39] || kept.PlanIdentity.SHA256 != args[41] || kept.Unit != args[10] || kept.Worker != selected {
+				http.Error(w, "worker retention mismatch", 400)
+				return
+			}
+			cmd := exec.CommandContext(ctx, workerExe, "deployment-worker", "-plan", kept.Plan, "-plan-sha256", kept.PlanIdentity.SHA256)
+			cmd.Stdout, cmd.Stderr = log, log
+			if e = cmd.Start(); e != nil {
+				http.Error(w, e.Error(), 500)
+				return
+			}
+			submissions++
+			workers.Add(1)
+			go func() { defer workers.Done(); _ = cmd.Wait() }()
+			fmt.Fprint(w, `{"type":"o","data":["/org/freedesktop/systemd1/job/123"]}`)
+
+		default:
+			http.Error(w, "unexpected native request", http.StatusBadRequest)
+		}
+	}))
+	t.Cleanup(func() {
+		mu.Lock()
+		stop()
+		mu.Unlock()
+		workers.Wait()
+		manager.Close()
+		_ = log.Close()
+		if t.Failed() {
+			raw, _ := os.ReadFile(filepath.Join(f.dir, "agent.log"))
+			if len(raw) > 16000 {
+				raw = raw[len(raw)-16000:]
+			}
+			t.Logf("native fixture: %s", raw)
+		}
+	})
+	f.write(f.input.Unit.Systemctl, []byte(fmt.Sprintf(`#!/bin/sh
+for arg do last=$arg; done
+[ "$last" = fixture-agent.service ] || exit 97
+case "$4" in
+show) exec curl -fsS %q/show ;;
+cat) printf '# %%s\n' %q; cat %q ;;
+restart) exec curl -fsS -X POST %q/restart ;;
+*) exit 98;;
+esac
+`, manager.URL, f.fragment, f.fragment, manager.URL)), 0700)
+
+	bus := f.input.Activation.Binding.Busctl
+	must(os.Rename(bus, bus+".read"))
+	f.write(bus, []byte(fmt.Sprintf(`#!/bin/sh
+if [ "${9:-}" = StartTransientUnit ]; then
+ printf '%%s\n' "$@" | curl -fsS -X POST --data-binary @- %q/worker
+else exec %q "$@"; fi
+`, manager.URL, bus+".read")), 0700)
+	return &routeNativeFixture{
+		start:  func() error { mu.Lock(); defer mu.Unlock(); return start() },
+		stop:   func() { mu.Lock(); defer mu.Unlock(); stop() },
+		counts: func() (int, int) { mu.Lock(); defer mu.Unlock(); return restarts, submissions },
+		refuse: func() { mu.Lock(); defer mu.Unlock(); refuse = true },
+	}
 }

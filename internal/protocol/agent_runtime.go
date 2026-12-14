@@ -37,7 +37,8 @@ type AgentRuntimeReport struct {
 	ManagementPath int `json:"management_path"`
 	// The exact loaded dial selection, only when negotiated. This is
 	// historical authenticated runtime evidence, not current reachability.
-	ManagementPaths *ManagementPathSelection `json:"management_paths,omitempty"`
+	ManagementPaths   *ManagementPathSelection `json:"management_paths,omitempty"`
+	ManagementChanges bool                     `json:"management_changes,omitempty"`
 }
 
 func (v AgentRuntimeReport) Validate() error {

@@ -50,7 +50,7 @@ func remoteUpdateError(stage, detail string) error {
 // it cannot change URL authority or become a local filesystem traversal.
 // Exact fixed metadata and local retained release selections also work.
 func remoteUpdateSelection(profile remoteUpdateSource, req protocol.AgentUpdateRequest) (p localLifecyclePlan, err error) {
-	if req.Validate() != nil || req.OS != runtime.GOOS || req.Arch != runtime.GOARCH {
+	if req.ManagementChange != nil || req.Validate() != nil || req.OS != runtime.GOOS || req.Arch != runtime.GOARCH {
 		return p, remoteUpdateError("platform", "selected release does not match this Agent platform")
 	}
 	if (profile.Release == nil) == (profile.ReleaseInstall == nil) || profile.SourceTimeout < 0 {
@@ -150,6 +150,16 @@ func observeRemoteUpdate(ctx context.Context, req protocol.AgentUpdateRequest, a
 		out.Failure = "plan_conflict"
 		return out, nil
 	}
+	if req.ManagementChange != nil {
+		if plan.ManagementChange == nil || !plan.Restart || plan.ManagementChange.ExpectedSHA256() != req.ManagementChange.ExpectedSHA256() ||
+			plan.ManagementPathsSHA256 != req.ManagementChange.Desired.Fingerprint() || plan.ManagementChange.Desired.Fingerprint() != plan.ManagementPathsSHA256 {
+			out.Failure = "plan_conflict"
+			return out, nil
+		}
+	} else if plan.ManagementChange != nil {
+		out.Failure = "plan_conflict"
+		return out, nil
+	}
 	record, err := store.ActivationStatus(ctx, a.Operation)
 	if errors.Is(err, os.ErrNotExist) {
 		return out, nil
@@ -195,6 +205,13 @@ func makeRemoteUpdateHandler(j *agent.Journal, configPath string) func(context.C
 				return protocol.AgentUpdateReport{}, err
 			}
 			return updateReport(req, protocol.UpdateRejected, code), nil
+		}
+		if req.ManagementChange != nil {
+			store, plan, err := prepareRemoteManagementChange(ctx, configPath, req, current)
+			if err != nil {
+				return reject("management_selection", err)
+			}
+			return admitRemoteDeployment(ctx, j, req, store, plan, current.Artifact, reject)
 		}
 		local, localDigest, err := readRemoteUpdateLocal(configPath)
 		if err != nil {
@@ -272,30 +289,35 @@ func makeRemoteUpdateHandler(j *agent.Journal, configPath string) func(context.C
 			}
 			return reject("local_selection_changed", err)
 		}
-		raw, err := json.Marshal(prepared.Plan)
-		if err != nil {
-			return reject("plan_encoding", err)
-		}
-		if _, err = store.PrepareWorkerPlan(ctx, p.Operation, current.Artifact, raw); err != nil {
-			return reject("plan_preparation", err)
-		}
-		first, err := j.AdmitUpdate(ctx, req, local.Store, protocol.Digest(raw))
-		if err != nil {
-			// A commit error may be uncertain. Do not schedule or reject.
-			return protocol.AgentUpdateReport{}, err
-		}
-		if first {
-			if err = scheduleLocalDeployment(ctx, *prepared.Plan, current.Artifact, io.Discard); err != nil {
-				slog.WarnContext(ctx, "Agent update worker submission unconfirmed", append([]any{"operation", req.ID}, diagnostic.Describe(err).Attrs()...)...)
-			}
-		}
-		a, found, err := j.UpdateAdmission(ctx, req)
-		if err != nil || !found {
-			if err == nil {
-				err = remoteUpdateError("admission", "durable update admission unavailable")
-			}
-			return protocol.AgentUpdateReport{}, err
-		}
-		return observeRemoteUpdate(ctx, req, a)
+		return admitRemoteDeployment(ctx, j, req, store, *prepared.Plan, current.Artifact, reject)
 	}
+}
+
+// Both typed maintenance operations share the protected immutable plan,
+// journal admission and one native worker submission/reconciliation.
+func admitRemoteDeployment(ctx context.Context, j *agent.Journal, req protocol.AgentUpdateRequest, store deployment.VersionStore, p localDeploymentPlan, worker artifact.Identity, reject func(string, error) (protocol.AgentUpdateReport, error)) (protocol.AgentUpdateReport, error) {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return reject("plan_encoding", err)
+	}
+	if _, err = store.PrepareWorkerPlan(ctx, p.Operation, worker, raw); err != nil {
+		return reject("plan_preparation", err)
+	}
+	first, err := j.AdmitUpdate(ctx, req, p.Store, protocol.Digest(raw))
+	if err != nil {
+		return protocol.AgentUpdateReport{}, err
+	}
+	if first {
+		if err = scheduleLocalDeployment(ctx, p, worker, io.Discard); err != nil {
+			slog.WarnContext(ctx, "Agent maintenance worker submission unconfirmed", append([]any{"operation", req.ID}, diagnostic.Describe(err).Attrs()...)...)
+		}
+	}
+	a, found, err := j.UpdateAdmission(ctx, req)
+	if err != nil || !found {
+		if err == nil {
+			err = remoteUpdateError("admission", "durable Agent maintenance admission unavailable")
+		}
+		return protocol.AgentUpdateReport{}, err
+	}
+	return observeRemoteUpdate(ctx, req, a)
 }

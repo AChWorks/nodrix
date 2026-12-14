@@ -63,18 +63,60 @@ func readLocalManagementPaths(path string, c agentConfig) (localManagementPathsR
 	return result, nil
 }
 
-// The ordinary local configuration owner selects routes independently of
-// network availability. An atomic replacement is readable during Agent
-// operation; selection takes effect on the next ordinary Agent start.
-// No service action or network call is performed by this command.
-func saveLocalManagementPaths(ctx context.Context, path string, c agentConfig, p *protocol.ManagementPathSelection) (localManagementPathsResult, error) {
-	var result localManagementPathsResult
+type managementPathsLock struct {
+	root *os.Root
+	dir  *os.File
+}
+
+// A single protected directory lock coordinates the settings writer and
+// native activation. Startup reads the atomic file without taking a lock.
+func lockManagementPaths(ctx context.Context, path string, mode int) (*managementPathsLock, error) {
 	if !identityDirectory(path) {
-		return result, operatorError("management_paths", "select an absolute resolved Agent configuration path")
+		return nil, operatorError("management_paths", "select an absolute resolved Agent configuration path")
 	}
 	if err := deployment.TrustedInstallDirectory(filepath.Dir(path)); err != nil {
-		return result, err
+		return nil, err
 	}
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	dir, err := root.Open(".")
+	if err != nil {
+		root.Close()
+		return nil, err
+	}
+	l := &managementPathsLock{root: root, dir: dir}
+	if err = syscall.Flock(int(dir.Fd()), mode); err != nil {
+		l.Close()
+		return nil, err
+	}
+	if err = ctx.Err(); err != nil {
+		l.Close()
+		return nil, err
+	}
+	return l, nil
+}
+
+func (l *managementPathsLock) Close() {
+	_ = syscall.Flock(int(l.dir.Fd()), syscall.LOCK_UN)
+	_ = l.dir.Close()
+	_ = l.root.Close()
+}
+
+// The ordinary local configuration owner selects routes independently of
+// network availability. No service effect is performed by a save.
+func saveLocalManagementPaths(ctx context.Context, path string, c agentConfig, p *protocol.ManagementPathSelection) (localManagementPathsResult, error) {
+	lock, err := lockManagementPaths(ctx, path, syscall.LOCK_EX)
+	if err != nil {
+		return localManagementPathsResult{}, err
+	}
+	defer lock.Close()
+	return saveLocalManagementPathsLocked(ctx, path, c, p, "", lock)
+}
+
+func saveLocalManagementPathsLocked(ctx context.Context, path string, c agentConfig, p *protocol.ManagementPathSelection, expected string, lock *managementPathsLock) (localManagementPathsResult, error) {
+	var result localManagementPathsResult
 	if p != nil {
 		if !p.SameAuthority(configuredManagementPaths(c)) {
 			return result, operatorError("management_paths", "route selection differs from the selected Agent authority")
@@ -85,22 +127,8 @@ func saveLocalManagementPaths(ctx context.Context, path string, c agentConfig, p
 	} else if err := configuredManagementPaths(c).Validate(); err != nil {
 		return result, err
 	}
-	root, err := os.OpenRoot(filepath.Dir(path))
-	if err != nil {
-		return result, err
-	}
-	defer root.Close()
-	dir, err := root.Open(".")
-	if err != nil {
-		return result, err
-	}
-	defer dir.Close()
-	// Serialize the short local selection/publication interval. Readers
-	// need no lock: only complete synced files are published.
-	if err = syscall.Flock(int(dir.Fd()), syscall.LOCK_EX); err != nil {
-		return result, err
-	}
-	defer syscall.Flock(int(dir.Fd()), syscall.LOCK_UN)
+	root, dir := lock.root, lock.dir
+	var err error
 	if err = ctx.Err(); err != nil {
 		return result, err
 	}
@@ -110,6 +138,25 @@ func saveLocalManagementPaths(ctx context.Context, path string, c agentConfig, p
 	}
 	if !reflect.DeepEqual(current, c) {
 		return result, operatorError("management_paths", "Agent configuration changed; inspect the current selection and retry")
+	}
+	// The remote worker may only publish against the reviewed selection.
+	// An already matching desired selection is harmless, and is synced
+	// without replacing it. This check is under the same local writer lock.
+	if expected != "" {
+		observed, e := readLocalManagementPaths(path, current)
+		if e != nil {
+			return result, e
+		}
+		if p != nil && observed.Fingerprint() == p.Fingerprint() {
+			if e = dir.Sync(); e != nil {
+				return result, e
+			}
+			observed.State = "saved_for_next_start"
+			return observed, nil
+		}
+		if observed.Fingerprint() != expected {
+			return result, operatorError("management_paths", "saved management routes changed; review the current selection")
+		}
 	}
 	name := filepath.Base(managementPathsFilename(path))
 	if st, e := root.Lstat(name); e == nil {

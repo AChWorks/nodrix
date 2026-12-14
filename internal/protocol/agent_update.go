@@ -8,24 +8,35 @@ import (
 	"github.com/AChWorks/nodrix/internal/artifact"
 )
 
-// AgentUpdateSelection is the exact operator-selected release and named
-// locally accepted source. It carries no locator, service/config path,
-// native command, credential or worker input.
+// AgentUpdateSelection is a typed Agent maintenance operation. A release
+// update selects locally accepted acquisition; a management path change
+// selects only dial locators for the same Controller authority. Neither
+// carries native commands, credentials, service/config paths or worker input.
 type AgentUpdateSelection struct {
-	ID       string            `json:"id"`
-	Node     string            `json:"node"`
-	Release  string            `json:"release"`
-	OS       string            `json:"os"`
-	Arch     string            `json:"arch"`
-	Artifact artifact.Identity `json:"artifact"`
-	Source   string            `json:"source"`
+	ID               string                `json:"id"`
+	Node             string                `json:"node"`
+	Release          string                `json:"release"`
+	OS               string                `json:"os"`
+	Arch             string                `json:"arch"`
+	Artifact         artifact.Identity     `json:"artifact"`
+	Source           string                `json:"source"`
+	ManagementChange *ManagementPathChange `json:"management_change,omitempty"`
 }
 
 func (s AgentUpdateSelection) Validate() error {
-	if !ValidID(s.ID) || !ValidID(s.Node) || s.Release == "" ||
-		!ValidID(s.OS) || !ValidID(s.Arch) || !ValidID(s.Source) ||
+	if !ValidID(s.ID) || !ValidID(s.Node) ||
+		!ValidID(s.OS) || !ValidID(s.Arch) ||
 		s.Artifact.Bytes <= 0 || !ValidDigest(s.Artifact.SHA256) {
-		return errors.New("exact Agent update operation, node, release, platform, artifact and source required")
+		return errors.New("exact Agent operation, node, platform and artifact required")
+	}
+	if s.ManagementChange != nil {
+		if s.Release != "" || s.Source != "" || s.ManagementChange.Desired.Node != s.Node {
+			return errors.New("select only a management path change for the same node")
+		}
+		return s.ManagementChange.Validate()
+	}
+	if s.Release == "" || !ValidID(s.Source) {
+		return errors.New("exact Agent release and source required")
 	}
 	return nil
 }
@@ -41,6 +52,9 @@ type AgentUpdateRequest struct {
 func (r AgentUpdateRequest) Validate() error {
 	if r.Version != Version || !ValidID(r.Epoch) || !ValidWriterGeneration(r.WriterGeneration) || r.Actor == "" {
 		return errors.New("invalid Agent update authority identity")
+	}
+	if r.ManagementChange != nil && r.ManagementChange.Desired.Epoch != r.Epoch {
+		return errors.New("management path change belongs to another epoch")
 	}
 	return r.AgentUpdateSelection.Validate()
 }
@@ -153,10 +167,13 @@ func (x AgentUpdateExchange) Validate() error {
 // Reconnect classification is historical activation plus current matching
 // bytes on an authenticated request. A later process (including after a
 // reboot) is distinguished from the exact originally verified incarnation.
-func (r AgentUpdateReport) Reconnect(req AgentUpdateRequest, runtime *AgentRuntimeIdentity) string {
+func (r AgentUpdateReport) Reconnect(req AgentUpdateRequest, runtime *AgentRuntimeIdentity, managementSHA256 string) string {
 	if r.Phase != UpdateActivated || r.ValidateFor(req) != nil || runtime == nil ||
 		runtime.Validate() != nil || runtime.Artifact != req.Artifact ||
 		runtime.OS != req.OS || runtime.Arch != req.Arch {
+		return ""
+	}
+	if req.ManagementChange != nil && managementSHA256 != req.ManagementChange.Desired.Fingerprint() {
 		return ""
 	}
 	if *runtime == *r.Activated {

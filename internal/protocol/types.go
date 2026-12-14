@@ -728,6 +728,7 @@ type JoinResult struct {
 	ResourceFeatures      []string `json:"resource_features,omitempty"`
 	AgentRuntime          bool     `json:"agent_runtime,omitempty"`
 	ManagementPaths       bool     `json:"management_paths,omitempty"`
+	ManagementChanges     bool     `json:"management_changes,omitempty"`
 	AgentUpdate           bool     `json:"agent_update,omitempty"`
 	AgentUpdateResolution bool     `json:"agent_update_resolution,omitempty"`
 	PathSTLNativeReport   bool     `json:"path_stl_native_report,omitempty"`
@@ -757,6 +758,7 @@ type PollRequest struct {
 	ResourceFeatures     []string            `json:"resource_features,omitempty"`
 	Runtime              *AgentRuntimeReport `json:"agent_runtime,omitempty"`
 	AgentUpdate          bool                `json:"agent_update,omitempty"`
+	ManagementChanges    bool                `json:"management_changes,omitempty"`
 	// An Agent can reconcile a durable local resolution without runtime evidence.
 	AgentUpdateResolution bool        `json:"agent_update_resolution,omitempty"`
 	PathReady             []PathReady `json:"path_ready,omitempty"`

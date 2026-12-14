@@ -2116,3 +2116,24 @@ fallback. All fixture data is synthetic; this does not replace real protected
 session and permission-scoped browser qualification. The production server
 continues to render and authorize every routed read. Native POST/review,
 download and authentication boundaries retain their existing document behavior.
+
+
+### Connected Agent management routes (private native-manager fixture)
+
+`TestConnectedManagementPathsPostgres` requires the exact built candidate
+(`NODRIX_TEST_MANAGEMENT_BIN`, `NODRIX_TEST_MANAGEMENT_SHA256`), a private
+empty PostgreSQL Unix-socket database named
+`nodrix_stage_b_test_connected_management`
+(`NODRIX_TEST_CONNECTED_MANAGEMENT_DSN`) and an isolated administrator
+filesystem/process/network fixture. Use a private root-owned ancestry;
+an unprivileged user/mount/PID/network namespace with a private tmpfs
+chroot is sufficient. No real host service or production database is
+needed. The test uses an actual Owner panel, real PostgreSQL, mTLS,
+Agent and worker processes, and transparent TCP forwarding. The native
+manager transport is simulated against the fixture's exact owned unit.
+Verify pre-dispatch cancellation, signed review/replay, a single native
+worker and restart, blocked primary and authenticated alternate reconnect,
+preserved journal/base configuration, and rejection of a stale separately
+saved route selection. This is not installed systemd or WAN acceptance.
+The shared presentation fixture covers populated, review, pending and
+unavailable states in EN/FA.

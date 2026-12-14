@@ -12,17 +12,42 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
-var panelPresentationCases = []string{"login", "overview", "nodes", "node", "capabilities", "register", "connectivity", "monitoring", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "operation_stl", "operation_backhaul", "operation_frp", "operation_route", "operation_tuning", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_detail", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "settings", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
+var panelPresentationCases = []string{"login", "overview", "nodes", "node", "node_management", "node_management_review", "node_management_pending", "node_management_unavailable", "capabilities", "register", "connectivity", "monitoring", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "operation_stl", "operation_backhaul", "operation_frp", "operation_route", "operation_tuning", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_detail", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "settings", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
 
 func panelPresentationFixture(lang, page string) panelPage {
 	v := operationalTemplateFixture(lang, page)
 	v.Owner = "fixture-owner"
 	v.Ops.Form["id"], v.Ops.Form["instance"] = "fixture-probe", "fixture-probe"
 	switch page {
+	case "node_management", "node_management_review", "node_management_pending", "node_management_unavailable":
+		v.Page = "node_management"
+		n := v.Ops.Node
+		n.WriterGeneration, n.ControllerWriterGeneration = "fixture-writer", "fixture-writer"
+		paths := protocol.ManagementPathSelection{Node: n.Node, Epoch: "fixture-epoch", ControllerURL: "https://controller.example.invalid:7443", Primary: "192.0.2.18:7443", Alternates: []string{"[2001:db8::20]:17443"}}
+		identity := protocol.AgentRuntimeIdentity{Artifact: artifact.Identity{Bytes: 123456, SHA256: protocol.Digest([]byte("fixture-candidate"))}, OS: "linux", Arch: "amd64", PID: 123, BootID: "fixture-boot", StartTicks: "123456"}
+		if page != "node_management_unavailable" {
+			n.LastRuntime = &protocol.AgentRuntimeObservation{AgentRuntimeReport: protocol.AgentRuntimeReport{Identity: identity, ManagementPaths: &paths, ManagementPath: 1, ManagementChanges: true}, ReceivedAt: time.Now().UTC()}
+		}
+		desired := paths
+		desired.Primary = "relay.example.invalid:7443"
+		sel := protocol.AgentUpdateSelection{ID: "fixture-route-change", Node: n.Node, OS: identity.OS, Arch: identity.Arch, Artifact: identity.Artifact, ManagementChange: &protocol.ManagementPathChange{Previous: paths, Desired: desired}}
+		var op *controller.AgentUpdateStatus
+		if page == "node_management_pending" {
+			op = &controller.AgentUpdateStatus{Request: protocol.AgentUpdateRequest{AgentUpdateSelection: sel, Epoch: paths.Epoch, Version: protocol.Version, Actor: "fixture"}, State: "queued", CreatedAt: time.Now().UTC()}
+		}
+		view := managementPathsView(*n, op)
+		if page == "node_management_review" {
+			view.Review = &sel
+			raw, _ := json.Marshal(sel)
+			view.Raw = string(raw)
+			view.Signature = "fixture-signed-review"
+		}
+		v.Ops.ManagementPaths = view
 	case "login":
 		v.CSRF = ""
 		v.Ops = nil

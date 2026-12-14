@@ -72,3 +72,26 @@ func (p ManagementPathSelection) Fingerprint() string {
 	raw, _ := json.Marshal(p)
 	return Digest(raw)
 }
+
+// ManagementPathChange retains the exact reviewed before/after routes.
+// Retaining the previous locators (not only a digest) gives the operator
+// an independent local recovery path after an unsuccessful reconnect.
+type ManagementPathChange struct {
+	Previous ManagementPathSelection `json:"previous"`
+	Desired  ManagementPathSelection `json:"desired"`
+}
+
+func (c ManagementPathChange) Validate() error {
+	if err := c.Previous.Validate(); err != nil {
+		return fmt.Errorf("previous management paths: %w", err)
+	}
+	if err := c.Desired.Validate(); err != nil {
+		return fmt.Errorf("desired management paths: %w", err)
+	}
+	if !c.Previous.SameAuthority(c.Desired) {
+		return errors.New("select valid previous and desired routes for the same Controller authority")
+	}
+	return nil
+}
+
+func (c ManagementPathChange) ExpectedSHA256() string { return c.Previous.Fingerprint() }
