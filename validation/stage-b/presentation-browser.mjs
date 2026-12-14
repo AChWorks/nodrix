@@ -173,15 +173,51 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         }
         // Check the native select's visual wrapper, end inset and keyboard
         // semantics without replacing or intercepting the native control.
-        const suggestions = await page.locator("input[list='connection-node-list']").evaluateAll(es=>es.map(el=>({
+        const suggestions = await page.locator("[data-node-picker] input[name]").evaluateAll(es=>es.map(el=>({
             editable:!el.readOnly&&!el.disabled,
-            list:!!el.list,
-            icon:!!el.parentElement.querySelector("svg.panel-icon"),
-            pointer:getComputedStyle(el.parentElement.querySelector("svg.panel-icon")).pointerEvents,
-            described:!!document.getElementById(el.getAttribute("aria-describedby"))
+            disclosure:!!el.closest("[data-node-picker]").querySelector("details:not([hidden]) summary"),
+            described:!!document.getElementById(el.getAttribute("aria-describedby")),
+            labelled:!!el.labels?.length
         })));
-        if(suggestions.length!==2||suggestions.some(x=>!x.editable||!x.list||!x.icon||x.pointer!=="none"||!x.described))
-            failures.push({lang,issue:"editable node suggestion semantics",suggestions});
+        if(suggestions.length!==2||suggestions.some(x=>!x.editable||!x.disclosure||!x.described||!x.labelled))
+            failures.push({lang,issue:"searchable node selection semantics",suggestions});
+        const picker = page.locator("[data-node-picker]").first();
+        const selected = picker.locator("input[name]");
+        const search = picker.locator("[data-node-search]");
+        const choices = picker.locator("[data-node-choice]");
+        const before = await selected.inputValue();
+        await picker.locator("summary").focus();
+        await page.keyboard.press("Enter");
+        await choices.first().waitFor();
+        if (await choices.count()!==25 || !await search.evaluate(el=>document.activeElement===el))
+            failures.push({lang,issue:"node picker initial page/focus"});
+        await picker.locator("[data-node-more]").click();
+        await choices.nth(49).waitFor();
+        await picker.locator("[data-node-more]").click();
+        await choices.nth(60).waitFor();
+        if (await choices.count()!==61 || await picker.locator("[data-node-more]").isVisible())
+            failures.push({lang,issue:"node picker incomplete pagination"});
+        await search.fill("fixture-picker-060");
+        await picker.locator('[data-node-choice="fixture-picker-060"]').waitFor();
+        if (await choices.count()!==1 || await selected.inputValue()!==before)
+            failures.push({lang,issue:"node search changed selection or kept stale results"});
+        await search.press("Escape");
+        if (await search.isVisible() || !await picker.locator("summary").evaluate(el=>document.activeElement===el))
+            failures.push({lang,issue:"node picker Escape/focus"});
+        await picker.locator("summary").click();
+        await search.fill("fixture-no-match");
+        await page.waitForFunction(()=>{const s=document.querySelector("[data-node-status]");return s.textContent===s.closest("[data-node-picker]").dataset.empty;});
+        await search.fill("fixture-error");
+        await page.waitForFunction(()=>{const s=document.querySelector("[data-node-status]");return s.textContent===s.closest("[data-node-picker]").dataset.failed;});
+        await search.fill("fixture-picker-060");
+        await picker.locator('[data-node-choice="fixture-picker-060"]').click();
+        if (await selected.inputValue()!=="fixture-picker-060" || await search.isVisible() ||
+            !await selected.evaluate(el=>document.activeElement===el) ||
+            await page.locator("[data-connection-configuration]").isVisible())
+            failures.push({lang,issue:"node choice did not update draft/focus"});
+        await selected.fill(before);
+        if (!await page.locator("[data-connection-configuration]").isVisible())
+            failures.push({lang,issue:"manual node restoration failed"});
         const select = page.locator("select[name=connectivity]");
         const selectStyle = await select.evaluate(el => {
             const w = el.parentElement, c = getComputedStyle(w.querySelector("svg.panel-icon")), s = getComputedStyle(el);

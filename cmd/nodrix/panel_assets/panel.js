@@ -141,11 +141,118 @@ function bindSSHPeerSelection(form, listen, signal) {
   }
 }
 
+// A native disclosure and ordinary buttons remain keyboard/touch operable.
+// The read endpoint uses current session scope and the existing browse cursor.
+function bindNodePickers(listen, signal) {
+  for (const field of document.querySelectorAll("[data-node-picker]")) {
+    const value = field.querySelector("input[name]");
+    const disclosure = field.querySelector("[data-node-disclosure]");
+    const summary = disclosure.querySelector("summary");
+    const search = field.querySelector("[data-node-search]");
+    const status = field.querySelector("[data-node-status]");
+    const results = field.querySelector("[data-node-results]");
+    const more = field.querySelector("[data-node-more]");
+    let next = "", serial = 0, timer, request;
+    disclosure.hidden = false;
+    value.removeAttribute("list");
+    function cancel() {
+      ++serial;
+      clearTimeout(timer);
+      request?.abort();
+      next = "";
+      more.hidden = true;
+    }
+    function reset() {
+      cancel();
+      results.replaceChildren();
+      status.textContent = "";
+    }
+    function select(id) {
+      value.value = id;
+      value.dispatchEvent(new Event("input", {bubbles:true}));
+      value.dispatchEvent(new Event("change", {bubbles:true}));
+      disclosure.open = false;
+      value.focus();
+    }
+    async function read(cursor = "") {
+      if (!disclosure.open || signal.aborted) return;
+      const current = ++serial;
+      request?.abort();
+      request = new AbortController();
+      more.hidden = true;
+      if (!cursor) results.replaceChildren();
+      status.textContent = field.dataset.loading;
+      const params = new URLSearchParams({q:search.value.trim()});
+      if (cursor) params.set("cursor",cursor);
+      try {
+        const response = await fetch(field.dataset.nodeOptions+"?"+params, {
+          credentials:"same-origin", cache:"no-store", signal:request.signal
+        });
+        if (!response.ok || response.redirected) throw new Error("read unavailable");
+        const page = await response.json();
+        if (signal.aborted || current !== serial || !disclosure.open) return;
+        if (!cursor) results.replaceChildren();
+        for (const id of page.items) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.dataset.nodeChoice = id;
+          button.textContent = id;
+          button.dir = "auto";
+          if (id === value.value) button.setAttribute("aria-current","true");
+          results.appendChild(button);
+        }
+        next = page.next_cursor || "";
+        more.hidden = !next;
+        status.textContent = results.childElementCount ? "" : field.dataset.empty;
+        if (cursor && page.items.length && (document.activeElement === more || document.activeElement === document.body))
+          results.children[results.childElementCount-page.items.length].focus();
+      } catch (_) {
+        if (signal.aborted || current !== serial || !disclosure.open) return;
+        reset();
+        status.textContent = field.dataset.failed;
+        search.focus();
+      }
+    }
+    listen(disclosure,"toggle", () => {
+      reset();
+      if (!disclosure.open) return;
+      for (const other of document.querySelectorAll("[data-node-disclosure][open]"))
+        if (other !== disclosure) other.open = false;
+      search.value = "";
+      search.focus();
+      read();
+    });
+    listen(search,"input", () => {
+      reset();
+      status.textContent = field.dataset.loading;
+      timer = setTimeout(() => read(), 180);
+    });
+    listen(results,"click", event => {
+      const button = event.target.closest("[data-node-choice]");
+      if (button && results.contains(button)) select(button.dataset.nodeChoice);
+    });
+    listen(more,"click", () => { if (next) read(next); });
+    listen(disclosure,"keydown", event => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        disclosure.open = false;
+        summary.focus();
+      } else if (event.target === search && event.key === "Enter") {
+        event.preventDefault();
+        clearTimeout(timer);
+        read();
+      }
+    });
+    signal.addEventListener("abort", cancel, {once:true});
+  }
+}
+
 function bindPanelView() {
   viewBindings?.abort();
   viewBindings = new AbortController();
   const listen = (element, event, handler) => element?.addEventListener(event, handler, {signal:viewBindings.signal});
   bindFieldDescriptions(document);
+  bindNodePickers(listen, viewBindings.signal);
   listen(document.getElementById("theme"),"click", () => {
     const root = document.documentElement;
     const dark = root.dataset.theme === "dark" || (!root.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
@@ -364,7 +471,7 @@ function enableReadNavigation() {
   };
   const changed = form => {
     for (const el of form.elements) {
-      if (el.name==="confirm" || el.type==="hidden") continue;
+      if (el.name==="confirm" || el.type==="hidden" || el.hasAttribute("data-node-search")) continue;
       if (el instanceof HTMLSelectElement) {
         const initial=originalSelections.get(el);
         if(initial && (el.options.length!==initial.length || [...el.options].some((o,i)=>o.selected!==initial[i]))) return true;
@@ -458,7 +565,7 @@ function enableReadNavigation() {
     }
   }
   for (const name of ["input","change"]) document.addEventListener(name,event=>{
-    if (event.target.matches?.("input:not([type=hidden]):not([name=confirm]),select,textarea")) markEdited(event.target.form);
+    if (event.target.matches?.("input:not([type=hidden]):not([name=confirm]):not([data-node-search]),select,textarea")) markEdited(event.target.form);
   });
   document.addEventListener("click",event=>{
     const edit=event.target.closest?.("[data-repeat-add],[data-repeat-remove],[data-add-probe-dependency],[data-remove-probe-dependency]");

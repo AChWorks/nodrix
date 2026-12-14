@@ -267,6 +267,11 @@ select { cursor: pointer; }
 /* Editable suggestions remain native datalists. A search glyph identifies
    editable suggestions; retain the browser's own operable list affordance. */
 .suggestion-control > .panel-icon { inset-inline-start: var(--s3); }
+.node-picker-panel { display: grid; gap: var(--s2); margin-block-start: var(--s2); min-width: 0; }
+.node-picker-results { display: grid; gap: var(--s1); max-height: 18rem; overflow-y: auto; }
+.node-picker-results:empty { display: none; }
+.node-picker-results button { justify-content: flex-start; text-align: start; overflow-wrap: anywhere; min-width: 0; }
+.node-picker-results button[aria-current=true] { border-color: var(--accent); background: var(--hover); }
 .suggestion-control > input[list] { padding-inline-start: calc(var(--s3) + 18px + var(--s2)); }
 input[list] { padding-inline-end: var(--s3); }
 input[list]::-webkit-calendar-picker-indicator { opacity: .8; margin-inline-end: var(--s1); width: 16px; cursor: pointer; }

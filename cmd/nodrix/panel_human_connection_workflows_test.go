@@ -76,6 +76,7 @@ func testHumanConnectionWorkflows(t *testing.T, ctx context.Context, store *cont
 	raw := p.get(base+"/new?lang=en", 200)
 	requirePanelText(t, raw, `action="/human/connections/new"`)
 	excludeConnectionText(t, raw, "fixture-node-a", "fixture-human-create-a")
+	p.get(base+"/node-options", 403) // advisory read is not required for native creation
 	p.get(base, 403)
 	values := connectionFixtureForm()
 	values.Set("workflow_id", "human-create-workflow")

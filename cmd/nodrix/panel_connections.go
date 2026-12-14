@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -189,6 +190,54 @@ func (p *panel) fillConnectionDraft(ctx context.Context, d *panelConnectionDraft
 	}
 	return nil
 }
+
+// The picker is advisory and uses the existing node browse contract and
+// current caller authority. Exact manual selections are still checked by the
+// native preview; an inventory grant is not a new creation prerequisite.
+func (p *panel) connectionNodeOptions(w http.ResponseWriter, r *http.Request, s panelSession) {
+	w.Header().Set("Cache-Control", "no-store")
+	q, err := opQuery(r, "nodes")
+	if err != nil {
+		http.Error(w, panelText(panelLang(r), "read_unavailable"), http.StatusBadRequest)
+		return
+	}
+	if p.backup == nil || p.backup.store == nil {
+		http.Error(w, panelText(panelLang(r), "read_unavailable"), http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	var page controller.BrowsePage[protocol.NodeInventory]
+	if s.Human != nil {
+		var failure *humanCatalogFailure
+		page, failure = humanCatalogCall[controller.BrowsePage[protocol.NodeInventory]](p, ctx, s, "nodes", humanBrowseInput(q))
+		if failure != nil {
+			http.Error(w, panelText(panelLang(r), "read_unavailable"), failure.Status)
+			return
+		}
+	} else {
+		page, err = p.backup.store.ListNodes(ctx, q)
+		if err != nil {
+			status := http.StatusServiceUnavailable
+			if errors.Is(err, controller.ErrBrowseQuery) {
+				status = http.StatusBadRequest
+			}
+			http.Error(w, panelText(panelLang(r), "read_unavailable"), status)
+			return
+		}
+	}
+	// Project only node IDs, not complete inventory or private metadata.
+	result := struct {
+		Items      []string `json:"items"`
+		NextCursor string   `json:"next_cursor,omitempty"`
+	}{Items: make([]string, 0, len(page.Items)), NextCursor: page.NextCursor}
+	for _, n := range page.Items {
+		result.Items = append(result.Items, n.Node)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(result)
+}
+
 func (p *panel) operationalConnectionNew(w http.ResponseWriter, r *http.Request, s panelSession) {
 	v, ok := p.livePage(w, r, s, "connection_new")
 	if !ok {

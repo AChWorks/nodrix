@@ -60,6 +60,9 @@ var panelConnectionMessages = map[string][2]string{
 	"connection_retirement_mode_detach":           {"Association detached; native removal was not requested.", "ارتباط منطقی جدا شد؛ حذف منابع بومی درخواست نشده است."},
 	"connection_retirement_history":               {"Original plans, operations and receipts remain available.", "برنامه‌ها، عملیات و رسیدهای اصلی در دسترس باقی مانده‌اند."},
 
+	"connection_pick_node":                {"Choose node", "انتخاب نود"},
+	"connection_find_node":                {"Search ID, labels or groups", "جستجوی شناسه، برچسب یا گروه"},
+	"connection_more_nodes":               {"More nodes", "نودهای بیشتر"},
 	"connection_node_suggestions":         {"Enter a node ID or choose from the available suggestions.", "شناسهٔ نود را وارد کنید یا از پیشنهادهای موجود انتخاب کنید."},
 	"connection_node_no_suggestions":      {"No node suggestions are available. Enter a known node ID or check the node inventory if available.", "پیشنهادی برای نود در دسترس نیست. شناسهٔ نود را در صورت اطلاع وارد کنید یا فهرست نودها را بررسی کنید."},
 	"connection_retained_member_guidance": {"Inspect the current member and reconcile unresolved effects if needed. Review again, or choose a new connection using the valid existing resource; do not remove a working resource merely to retry.", "عضو فعلی را بررسی کنید و در صورت نیاز اثر نامشخص را Reconcile کنید. دوباره Review بگیرید یا اتصال جدیدی با استفاده از منبع معتبر موجود انتخاب کنید؛ برای تکرار عملیات لازم نیست منبع سالم را حذف کنید."},

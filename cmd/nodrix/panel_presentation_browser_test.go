@@ -3,11 +3,13 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -207,6 +209,35 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 	mux.HandleFunc("GET /assets/Vazirmatn.woff2", p.asset("Vazirmatn.woff2", "font/woff2"))
 	cases := panelPresentationCases
 	mux.HandleFunc("GET /cases", func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(cases) })
+	// Synthetic browse data for DOM interaction only. The real authorized
+	// endpoint, scope changes and cursors have independent PostgreSQL tests.
+	mux.HandleFunc("GET /connectivity/connections/node-options", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("q") == "fixture-error" {
+			http.Error(w, "fixture read failure", 503)
+			return
+		}
+		items := []string{}
+		for i := 0; i < 61; i++ {
+			id := fmt.Sprintf("fixture-picker-%03d", i)
+			if strings.Contains(id, q.Get("q")) {
+				items = append(items, id)
+			}
+		}
+		start, _ := strconv.Atoi(q.Get("cursor"))
+		if start < 0 || start > len(items) {
+			http.Error(w, "invalid fixture cursor", 400)
+			return
+		}
+		end := min(start+25, len(items))
+		next := ""
+		if end < len(items) {
+			next = strconv.Itoa(end)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"items": items[start:end], "next_cursor": next})
+	})
+
 	// Expectations come directly from the native protocol, not from the
 	// presentation projection being exercised.
 	mux.HandleFunc("GET /native-form-profiles", func(w http.ResponseWriter, r *http.Request) {
