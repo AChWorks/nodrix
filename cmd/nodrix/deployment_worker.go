@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -119,7 +120,18 @@ func executeLocalDeployment(ctx context.Context, p localDeploymentPlan) (deploym
 	if err != nil {
 		return deployment.ActivationRecord{}, err
 	}
-	return store.Activate(ctx, request, runtime)
+	record, err := store.Activate(ctx, request, runtime)
+	// PATH publication is separate from the historical activation receipt.
+	// Repair it on successful native updates, including upgrades from an
+	// older installation that had no command link.
+	if err == nil && record.Phase == "verified" && p.OwnedUnit != nil &&
+		deployment.IsOrdinaryApplication(p.Store, p.OwnedUnit.Fragment) {
+		status := deployment.ReconcileOrdinaryCommand(ctx)
+		if status.State != "available" {
+			fmt.Fprintln(os.Stderr, "Local operator command:", status.State, status.Detail)
+		}
+	}
+	return record, err
 }
 
 // Prepare the exact native binding at scheduling time, without performing

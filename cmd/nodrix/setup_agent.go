@@ -116,6 +116,9 @@ func setupAgentCommand(ctx context.Context, args []string, out, prompts io.Write
 		return errors.Join(err, emitRecovery(out, result))
 	}
 	fmt.Fprintln(out, "Agent local installation:", result.State)
+	if result.Installation != nil {
+		writeOperatorCommand(out, result.Installation.Command)
+	}
 	if result.Node != "" {
 		fmt.Fprintln(out, "Node:", result.Node)
 	}

@@ -18,12 +18,13 @@ import (
 // and the existing activation record are the recovery boundary; this is
 // not another installer ledger or a remote execution API.
 type localInstallationRun struct {
-	State       string                        `json:"state"`
-	Preparation *localInstallationPreparation `json:"preparation,omitempty"`
-	Retained    *deployment.WorkerSubmission  `json:"retained,omitempty"`
-	Activation  *deployment.ActivationRecord  `json:"activation,omitempty"`
-	Process     *deployment.ProcessEvidence   `json:"process,omitempty"`
-	Unit        *deployment.NativeUnitStatus  `json:"unit,omitempty"`
+	State       string                            `json:"state"`
+	Preparation *localInstallationPreparation     `json:"preparation,omitempty"`
+	Retained    *deployment.WorkerSubmission      `json:"retained,omitempty"`
+	Activation  *deployment.ActivationRecord      `json:"activation,omitempty"`
+	Process     *deployment.ProcessEvidence       `json:"process,omitempty"`
+	Unit        *deployment.NativeUnitStatus      `json:"unit,omitempty"`
+	Command     *deployment.OperatorCommandStatus `json:"operator_command,omitempty"`
 }
 
 // The install-run entry uses an independently selected exact target.
@@ -148,6 +149,10 @@ func runPreparedLocalInstallation(ctx context.Context, input localLifecyclePlan,
 		out.Process = &process
 	}
 	out.State = "ready"
+	if deployment.IsOrdinaryApplication(input.Store, input.Unit.Fragment) {
+		command := deployment.ReconcileOrdinaryCommand(ctx)
+		out.Command = &command
+	}
 	return out, nil
 }
 

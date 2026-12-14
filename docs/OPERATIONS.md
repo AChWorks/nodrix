@@ -53,6 +53,23 @@ returns to the Controller. This is discovery, not service readiness.
 Explicit role/socket selections remain available for stopped services and
 custom deployments. The native service forms with `-config` are unchanged.
 
+The R1 development candidate publishes `/usr/local/bin/nodrix` for an
+ordinary owned native installation, through an owned alias in the shared
+version store. It follows the selected Controller version when both roles
+are installed, otherwise the installed Agent version. No additional
+executable copy is required. Upgrade and rollback follow native version
+selection; removal or detachment of an owned unit reconciles the alias
+without deleting retained executable versions, identities or data.
+An unrelated file or symlink at the command path is left intact.
+Publication is reported separately from service readiness. If it remains
+unconfirmed, use the installed role executable and resolve the reported
+conflict, then run its `setup command` action as the local administrator
+to reconcile the ordinary entrypoint. Custom installations keep explicit
+executable paths. Published Preview 2 predates this PATH integration;
+use its installed executable directly if no command exists, for example
+`/usr/local/libexec/nodrix/controller/nodrix` or
+`/usr/local/libexec/nodrix/agent/nodrix`.
+
 ```sh
 nodrix controller
 nodrix agent

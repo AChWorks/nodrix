@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -324,9 +325,21 @@ func runLocalLifecyclePlan(ctx context.Context, p localLifecyclePlan, action str
 		if e := store.DetachSystemdUnit(ctx, *p.Unit); e != nil {
 			return e
 		}
+		if deployment.IsOrdinaryApplication(p.Store, p.Unit.Fragment) {
+			status := deployment.ReconcileOrdinaryCommand(ctx)
+			if status.State == "unconfirmed" {
+				fmt.Fprintln(os.Stderr, "Local operator command:", status.State, status.Detail)
+			}
+		}
 		return emitRecovery(out, map[string]any{"fragment": p.Unit.Fragment, "detached": true})
 	case "unit-remove":
 		status, e := store.RemoveSystemdUnit(ctx, *p.Unit)
+		if e == nil && deployment.IsOrdinaryApplication(p.Store, p.Unit.Fragment) {
+			command := deployment.ReconcileOrdinaryCommand(ctx)
+			if command.State == "unconfirmed" {
+				fmt.Fprintln(os.Stderr, "Local operator command:", command.State, command.Detail)
+			}
+		}
 		return emit(status, e)
 	case "unit-stop", "unit-enable", "unit-disable":
 		if p.Binding == nil {

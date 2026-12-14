@@ -66,11 +66,20 @@ type controllerSetupInput struct {
 var setupInstanceName = regexp.MustCompile("^[a-z_][a-z0-9_-]*$")
 
 func setupCommand(ctx context.Context, args []string, out, prompts io.Writer) error {
+	if len(args) == 1 && args[0] == "command" {
+		status := deployment.ReconcileOrdinaryCommand(ctx)
+		writeOperatorCommand(out, &status)
+		if status.State == "unconfirmed" {
+			return setupError("operator_command", "PATH command remains unconfirmed; inspect the displayed reason and use the explicit installed executable")
+		}
+		return nil
+	}
+
 	if len(args) != 0 && args[0] == "agent" {
 		return setupAgentCommand(ctx, args[1:], out, prompts)
 	}
 	if len(args) == 0 || args[0] != "controller" {
-		return setupError("host_arguments", "use nodrix setup controller -help or nodrix setup agent -help")
+		return setupError("host_arguments", "use nodrix setup controller -help, nodrix setup agent -help or nodrix setup command")
 	}
 	f := flag.NewFlagSet("setup controller", flag.ContinueOnError)
 	f.SetOutput(prompts)
@@ -186,6 +195,9 @@ func setupCommand(ctx context.Context, args []string, out, prompts io.Writer) er
 		return errors.Join(err, emitRecovery(out, result))
 	}
 	fmt.Fprintln(out, "Controller setup:", result.State)
+	if result.Installation != nil {
+		writeOperatorCommand(out, result.Installation.Command)
+	}
 	if result.Setup != nil && result.Setup.PanelURL != "" {
 		fmt.Fprintln(out, "Dashboard:", result.Setup.PanelURL)
 		fmt.Fprintln(out, "Dashboard readiness:", result.PanelState)
