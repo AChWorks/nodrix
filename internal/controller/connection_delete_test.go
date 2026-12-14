@@ -243,5 +243,197 @@ func TestConnectionDeletePostgres(t *testing.T) {
 	if len(raw) == 0 {
 		t.Fatal("missing durable review")
 	}
+	// Retry only a blocked member. A peer can finish while the retry is
+	// being reviewed; that makes the old document stale, not a second
+	// permission to repeat the peer's removal.
+	sel = create("retry", 24031)
+	a, b = next(pair.NodeA, "ensure"), next(pair.NodeB, "ensure")
+	accept(a, "verified", "present")
+	accept(b, "verified", "present")
+	initial := review(sel)
+	confirm(initial)
+	ia = next(pair.NodeA, "inspect")
+	accept(ia, "rejected", "")
+	empty(pair.NodeA)
+	if view(sel.WorkflowID).Progress.State != "delete_blocked" {
+		t.Fatal("inspection failure was not blocked")
+	}
+	stale := review(sel)
+	if !protocol.ValidDigest(stale.RetryOf) || len(stale.Targets) != 1 || stale.Targets[0].Node != pair.NodeA {
+		t.Fatal("retry must select only blocked member", stale)
+	}
+	ib = next(pair.NodeB, "inspect")
+	inspect(ib, b, protocol.InstanceActive, protocol.InstanceActive)
+	rb = next(pair.NodeB, "remove")
+	accept(rb, "verified", "absent")
+	empty(pair.NodeB)
+	if _, e = s.ConfirmPanelConnectionDelete(ctx, stale, owner); !errors.Is(e, ErrConflict) {
+		t.Fatalf("retry stale after peer progress: %v", e)
+	}
+	retry := review(sel)
+	d := confirm(retry)
+	if len(d.Retries) != 1 || len(d.Retries[0].Previous) != 1 || d.Retries[0].Previous[0].Inspection.ID != ia.ID {
+		t.Fatal("lost prior inspection", d)
+	}
+	confirm(initial)
+	confirm(retry)
+	empty(pair.NodeB)
+	ia2 := next(pair.NodeA, "inspect")
+	if ia2.ID == ia.ID {
+		t.Fatal("retry reused terminal inspection")
+	}
+	inspect(ia2, a, protocol.InstanceStopped, protocol.InstanceStopped)
+	ra = next(pair.NodeA, "remove")
+	accept(ra, "rejected", "")
+	empty(pair.NodeA)
+	retry = review(sel)
+	confirm(retry)
+	ia3 := next(pair.NodeA, "inspect")
+	if ia3.ID == ia2.ID {
+		t.Fatal("removal rejection reused stale inspection")
+	}
+	inspect(ia3, a, protocol.InstanceStopped, protocol.InstanceStopped)
+	ra2 := next(pair.NodeA, "remove")
+	if ra2.ID == ra.ID {
+		t.Fatal("removal rejection reused terminal mutation")
+	}
+	accept(ra2, "uncertain", "")
+	recovery = next(pair.NodeA, "reconcile")
+	accept(recovery, "rejected", "")
+	empty(pair.NodeA)
+	if !errors.Is(checkCreationCleanupInFlight(ctx, s.db, pair.NodeA, a.Resource.Key()), ErrConflict) {
+		t.Fatal("uncertain removal lost shared-use guard")
+	}
+	// A new retry of an uncertain Remove reconciles the SAME operation.
+	// It cannot issue another Remove until the earlier receipt settles.
+	retry = review(sel)
+	if retry.Targets[0].Reason != "reconciling_removal" {
+		t.Fatal(retry)
+	}
+	d = confirm(retry)
+	for i, target := range d.Review.Targets {
+		if target.Node == pair.NodeA && (d.Steps[i].Removal == nil || d.Steps[i].Removal.ID != ra2.ID || d.Steps[i].Recovery != nil) {
+			t.Fatal("uncertain removal was dropped", d)
+		}
+	}
+	if !errors.Is(checkCreationCleanupInFlight(ctx, s.db, pair.NodeA, a.Resource.Key()), ErrConflict) {
+		t.Fatal("retry bypassed unresolved native-use guard")
+	}
+	rec2 := next(pair.NodeA, "reconcile")
+	if rec2.ID == recovery.ID || rec2.Resource.Key() != ra2.Resource.Key() {
+		t.Fatal("wrong recovery selection", rec2)
+	}
+	accept(rec2, "verified", "present")
+	accept(ra2, "rejected", "present")
+	empty(pair.NodeA)
+	retry = review(sel)
+	confirm(retry)
+	ia4 := next(pair.NodeA, "inspect")
+	// Independent replacement at the same native key is never selected
+	// simply because the operator requested Retry.
+	foreign := a
+	foreign.ID = "independent-native-identity"
+	inspect(ia4, foreign, protocol.InstanceActive, protocol.InstanceActive)
+	empty(pair.NodeA)
+	if view(sel.WorkflowID).Progress.State != "delete_blocked" {
+		t.Fatal("changed native identity not blocked")
+	}
+	retry = review(sel)
+	confirm(retry)
+	ia5 := next(pair.NodeA, "inspect")
+	inspect(ia5, a, protocol.InstanceActive, protocol.InstanceActive)
+	ra3 := next(pair.NodeA, "remove")
+	accept(ra3, "verified", "absent")
+	empty(pair.NodeA)
+	v = view(sel.WorkflowID)
+	if v.Progress.State != "retired" || !v.History.Retirement.Review.CleanupVerified ||
+		len(v.History.Deletion.Retries) != 5 {
+		t.Fatal("retry did not retire", v)
+	}
+	confirm(initial)
+	confirm(retry)
+	empty(pair.NodeA)
+	empty(pair.NodeB)
+	for _, id := range []string{ia.ID, ia2.ID, ra.ID, ia3.ID, ra2.ID, recovery.ID, rec2.ID, ia4.ID} {
+		if !errors.Is(checkMissingCreationJob(ctx, s.db, id), ErrConflict) {
+			t.Fatalf("archived reference %s no longer protects identity", id)
+		}
+	}
+	var schema int
+	must(s.db.QueryRow(ctx, "SELECT schema_version FROM controller_identity WHERE singleton").Scan(&schema))
+	if schema != 27 {
+		t.Fatalf("unbound retry reader schema=%d", schema)
+	}
+	s.Close()
+	s, e = Open(ctx, dsn, "epoch-a")
+	must(e)
+	s.creationCleanupAuthority.Store(&creationCleanupAuthority{panelOwner: owner})
+	if view(sel.WorkflowID).Progress.State != "retired" || view("direct").Progress.State != "retired" {
+		t.Fatal("retry or original record lost on reopen")
+	}
+	// A failed reconciliation of an uncertain Ensure gets a new
+	// reconciliation, not a second creation attempt.
+	sel = create("retry-creation", 24041)
+	a, b = next(pair.NodeA, "ensure"), next(pair.NodeB, "ensure")
+	accept(a, "uncertain", "")
+	accept(b, "rejected", "")
+	confirm(review(sel))
+	rec = next(pair.NodeA, "reconcile")
+	accept(rec, "rejected", "")
+	empty(pair.NodeA)
+	retry = review(sel)
+	if retry.Targets[0].Reason != "reconciling_creation" {
+		t.Fatal(retry)
+	}
+	confirm(retry)
+	rec2 = next(pair.NodeA, "reconcile")
+	if rec2.ID == rec.ID {
+		t.Fatal("terminal reconcile reused")
+	}
+	accept(rec2, "verified", "absent")
+	accept(a, "rejected", "absent")
+	ia = next(pair.NodeA, "inspect")
+	inspect(ia, a, protocol.InstanceAbsent, protocol.InstanceAbsent)
+	empty(pair.NodeA)
+	ib = next(pair.NodeB, "inspect")
+	inspect(ib, b, protocol.InstanceAbsent, protocol.InstanceAbsent)
+	empty(pair.NodeB)
+	if view(sel.WorkflowID).Progress.State != "retired" {
+		t.Fatal("reconciled creation was not retired")
+	}
+
+	// New legitimate use after a review invalidates it. A fresh review
+	// preserves the shared member rather than silently deleting it.
+	sel = create("retry-shared", 24051)
+	a, b = next(pair.NodeA, "ensure"), next(pair.NodeB, "ensure")
+	accept(a, "verified", "present")
+	accept(b, "verified", "present")
+	confirm(review(sel))
+	ia = next(pair.NodeA, "inspect")
+	accept(ia, "rejected", "")
+	empty(pair.NodeA)
+	retry = review(sel)
+	selection = InspectSelection{Node: a.Node, Resource: a.Resource.Key(), Source: "central", OperationID: a.ID, Fence: a.Fence, Epoch: a.Epoch, WriterGeneration: a.WriterGeneration}
+	_, e = s.SaveConnection(ctx, ConnectionChange{ID: "retry-reused", ConnectionDocument: ConnectionDocument{Name: "new independent use", Members: []InspectSelection{selection}}}, actor)
+	must(e)
+	if _, e = s.ConfirmPanelConnectionDelete(ctx, retry, owner); !errors.Is(e, ErrConflict) {
+		t.Fatalf("retry must recheck shared use: %v", e)
+	}
+	retry = review(sel)
+	if len(retry.Targets) != 1 || retry.Targets[0].Disposition != deletePreserved {
+		t.Fatal("fresh review must preserve shared member", retry)
+	}
+	confirm(retry)
+	empty(pair.NodeA)
+	ib = next(pair.NodeB, "inspect")
+	inspect(ib, b, protocol.InstanceActive, protocol.InstanceActive)
+	rb = next(pair.NodeB, "remove")
+	accept(rb, "verified", "absent")
+	empty(pair.NodeB)
+	v = view(sel.WorkflowID)
+	if v.Progress.State != "retired" || v.History.Retirement.Review.CleanupVerified {
+		t.Fatal("shared retry outcome not preserved", v)
+	}
+	t.Log("CONNECTION_DELETE_RETRY_PASS: exact retry, stale preview, settled peer, rejected inspection/removal, uncertain prior removal/creation, shared guard, identity mismatch, retained references, restart")
 	t.Log("CONNECTION_DELETE_PASS: single confirmation, pending creation, exact stopped/active removal, uncertain reconciliation, offline peer, restart, shared preservation, rejected/absent readback")
 }

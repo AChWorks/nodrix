@@ -32,9 +32,11 @@ type ConnectionDeleteReview struct {
 	Selection ConnectionRetirementSelection `json:"selection"`
 	Actor     string                        `json:"actor"`
 	Targets   []ConnectionDeleteTarget      `json:"targets"`
+	RetryOf   string                        `json:"retry_of,omitempty"`
 }
 
 type ConnectionDeleteStep struct {
+	Retry      int                   `json:"retry,omitempty"`
 	State      string                `json:"state"`
 	Reason     string                `json:"reason,omitempty"`
 	Reconcile  *CreationOperationRef `json:"reconcile,omitempty"`
@@ -45,8 +47,9 @@ type ConnectionDeleteStep struct {
 }
 
 type ConnectionDeleteRecord struct {
-	Review ConnectionDeleteReview `json:"review"`
-	Steps  []ConnectionDeleteStep `json:"steps"`
+	Review  ConnectionDeleteReview  `json:"review"`
+	Steps   []ConnectionDeleteStep  `json:"steps"`
+	Retries []ConnectionDeleteRetry `json:"retries,omitempty"`
 }
 
 const (
@@ -82,37 +85,19 @@ func decodeConnectionDelete(raw []byte, digest *string, id string, revision, thr
 		!protocol.ValidWriterGeneration(sel.WriterGeneration) || d.Review.Actor == "" || d.Review.Targets == nil || d.Steps == nil || len(d.Review.Targets) != len(d.Steps) {
 		return nil, creationPlanIntegrity()
 	}
+	if d.Review.RetryOf != "" {
+		return nil, creationPlanIntegrity()
+	}
 	seen := map[accessPair]bool{}
-	for i, t := range d.Review.Targets {
-		step := d.Steps[i]
+	for _, t := range d.Review.Targets {
 		key := accessPair{t.Node, t.Resource}
-		if !protocol.ValidID(t.Origin.ID) || !protocol.ValidDigest(t.Origin.Fingerprint) || !protocol.ValidID(t.Node) || t.Resource == "" || t.Fence < 0 || t.StageRevision <= 0 || t.StageRevision > through || seen[key] {
+		if !validDeleteTarget(t, through) || seen[key] {
 			return nil, creationPlanIntegrity()
 		}
 		seen[key] = true
-		if t.Disposition != deleteWaiting && t.Disposition != deletePreserved && t.Disposition != deleteAbsent && t.Disposition != deleteBlocked {
-			return nil, creationPlanIntegrity()
-		}
-		if step.State != deleteWaiting && step.State != deleteBlocked && !deleteSettled(step.State) {
-			return nil, creationPlanIntegrity()
-		}
-		if deleteSettled(t.Disposition) && (step.State != t.Disposition || step.Evidence != t.Evidence || step.Reconcile != nil || step.Inspection != nil || step.Removal != nil || step.Recovery != nil) {
-			return nil, creationPlanIntegrity()
-		}
-		if t.Disposition == deleteWaiting && !protocol.ValidDigest(t.Specification) {
-			return nil, creationPlanIntegrity()
-		}
-		if t.NativeIdentity != "" && !protocol.ValidDigest(t.NativeIdentity) {
-			return nil, creationPlanIntegrity()
-		}
-		if (step.State == deleteAbsent || step.State == deleteNoEffect) && !protocol.ValidID(step.Evidence) {
-			return nil, creationPlanIntegrity()
-		}
-		for phase, ref := range map[string]*CreationOperationRef{"reconcile": step.Reconcile, "inspect": step.Inspection, "remove": step.Removal, "recover": step.Recovery} {
-			if ref != nil && (ref.ID != deletionJobID(d.Review, t, phase) || !protocol.ValidDigest(ref.Fingerprint)) {
-				return nil, creationPlanIntegrity()
-			}
-		}
+	}
+	if !d.validDeleteRetries() {
+		return nil, creationPlanIntegrity()
 	}
 	return &d, nil
 }
@@ -301,6 +286,10 @@ func (s *Store) previewConnectionDelete(ctx context.Context, sel ConnectionRetir
 	if err != nil {
 		return ConnectionDeleteReview{}, err
 	}
+	if history.Deletion != nil {
+		r, _, e := s.prepareDeleteRetry(ctx, tx, sel, actor, plans, history)
+		return r, e
+	}
 	return s.reviewConnectionDelete(ctx, tx, sel, actor, plans, history)
 }
 
@@ -361,11 +350,14 @@ func (s *Store) confirmConnectionDelete(ctx context.Context, review ConnectionDe
 		return out, err
 	}
 	if history.Deletion != nil {
-		_, old, _ := deleteEncoded(history.Deletion.Review)
-		if old != fp {
+		if history.Deletion.replayedReview(fp) {
+			return *history.Deletion, nil
+		}
+		if review.RetryOf == "" {
 			return out, creationConflict("delete_replay")
 		}
-		return *history.Deletion, nil
+	} else if review.RetryOf != "" {
+		return out, creationConflict("delete_replay")
 	}
 	if len(plans) == 0 {
 		return out, pgx.ErrNoRows
@@ -376,6 +368,9 @@ func (s *Store) confirmConnectionDelete(ctx context.Context, review ConnectionDe
 	plans, history, err = s.readCreationPlansFrom(ctx, tx, sel.WorkflowID)
 	if err != nil {
 		return out, err
+	}
+	if history.Deletion != nil {
+		return s.confirmDeleteRetry(ctx, tx, review, actor, version, plans, history)
 	}
 	current, err := s.reviewConnectionDelete(ctx, tx, sel, actor, plans, history)
 	if err != nil {
@@ -548,14 +543,6 @@ func (s *Store) advanceConnectionDelete(ctx context.Context, node, id string, fe
 		return nil
 	}
 	d = *v.History.Deletion
-	origin := creationPanelOwnerOrigin
-	if _, ok := creationOwnerUID(d.Review.Actor); ok {
-		origin = creationLocalOwnerOrigin
-	}
-	authorize := creationHumanAuthorizer(origin, d.Review.Actor, authority.owner, authority.panelOwner)
-	if authorizeCreationStage(ctx, authorize, CreationPlannedStage{ID: "delete"}) != nil {
-		return nil
-	}
 	_, before, _ := deleteEncoded(d)
 	for i, t := range d.Review.Targets {
 		if t.Node != node || deleteSettled(d.Steps[i].State) {
@@ -573,11 +560,23 @@ func (s *Store) advanceConnectionDelete(ctx context.Context, node, id string, fe
 		if laterPending {
 			continue
 		}
+		review, target, ok := d.targetFor(i, d.Steps[i])
+		if !ok {
+			return creationPlanIntegrity()
+		}
+		origin := creationPanelOwnerOrigin
+		if _, ok := creationOwnerUID(review.Actor); ok {
+			origin = creationLocalOwnerOrigin
+		}
+		authorize := creationHumanAuthorizer(origin, review.Actor, authority.owner, authority.panelOwner)
+		if authorizeCreationStage(ctx, authorize, CreationPlannedStage{ID: "delete"}) != nil {
+			continue
+		}
 		if d.Steps[i].Removal == nil && deletePreservedDependency(v.History, d, t) {
 			d.Steps[i].State, d.Steps[i].Reason = deletePreserved, "shared_or_reused"
 			continue
 		}
-		if err = s.advanceDeleteTarget(ctx, tx, d.Review, t, &d.Steps[i], features, authorize); err != nil {
+		if err = s.advanceDeleteTarget(ctx, tx, review, target, &d.Steps[i], features, authorize); err != nil {
 			return err
 		}
 	}
@@ -688,7 +687,11 @@ func (s *Store) advanceDeleteTarget(ctx context.Context, tx pgx.Tx, review Conne
 	// A confirmed ordinary removal receipt is evidence even if an
 	// independent resource has since been admitted at the same key.
 	if step.Removal != nil {
-		removed, e := readDeleteJob(ctx, tx, *step.Removal, t, s.epoch, s.writerGeneration, review.Actor, "remove")
+		removalActor := review.Actor
+		if review.RetryOf != "" && t.Reason == "reconciling_removal" {
+			removalActor = ""
+		}
+		removed, e := readDeleteJob(ctx, tx, *step.Removal, t, s.epoch, s.writerGeneration, removalActor, "remove")
 		if errors.Is(e, pgx.ErrNoRows) {
 			set(deleteBlocked, "history_missing", "")
 			return nil

@@ -263,7 +263,12 @@ func checkMissingCreationJob(ctx context.Context, reader rowReader, id string) e
           WHERE p.deletion->'steps' @> jsonb_build_array(jsonb_build_object('inspection',jsonb_build_object('id',$1::text)))
           OR p.deletion->'steps' @> jsonb_build_array(jsonb_build_object('reconcile',jsonb_build_object('id',$1::text)))
           OR p.deletion->'steps' @> jsonb_build_array(jsonb_build_object('removal',jsonb_build_object('id',$1::text)))
-          OR p.deletion->'steps' @> jsonb_build_array(jsonb_build_object('recovery',jsonb_build_object('id',$1::text))))`, id).Scan(&retained); err != nil {
+          OR p.deletion->'steps' @> jsonb_build_array(jsonb_build_object('recovery',jsonb_build_object('id',$1::text)))
+          OR (p.deletion ? 'retries' AND (
+            p.deletion->'retries' @> jsonb_build_array(jsonb_build_object('previous',jsonb_build_array(jsonb_build_object('inspection',jsonb_build_object('id',$1::text)))))
+            OR p.deletion->'retries' @> jsonb_build_array(jsonb_build_object('previous',jsonb_build_array(jsonb_build_object('reconcile',jsonb_build_object('id',$1::text)))))
+            OR p.deletion->'retries' @> jsonb_build_array(jsonb_build_object('previous',jsonb_build_array(jsonb_build_object('removal',jsonb_build_object('id',$1::text)))))
+            OR p.deletion->'retries' @> jsonb_build_array(jsonb_build_object('previous',jsonb_build_array(jsonb_build_object('recovery',jsonb_build_object('id',$1::text))))))))`, id).Scan(&retained); err != nil {
 		return diagnostic.Wrap("creation.check_job_reference", err)
 	}
 	if retained {

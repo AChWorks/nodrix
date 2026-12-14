@@ -394,6 +394,8 @@ ALTER TABLE creation_workflow_plans ADD COLUMN IF NOT EXISTS deletion jsonb;
 ALTER TABLE creation_workflow_plans ADD COLUMN IF NOT EXISTS deletion_sha256 text;
 CREATE INDEX IF NOT EXISTS creation_workflow_delete_steps ON creation_workflow_plans
  USING gin ((deletion->'steps') jsonb_path_ops) WHERE deletion IS NOT NULL;
+CREATE INDEX IF NOT EXISTS creation_workflow_delete_retry_refs ON creation_workflow_plans
+ USING gin ((deletion->'retries') jsonb_path_ops) WHERE deletion ? 'retries';
 CREATE INDEX IF NOT EXISTS creation_workflow_delete_pending ON creation_workflow_plans
  USING gin ((deletion#>'{review,targets}') jsonb_path_ops)
  WHERE deletion IS NOT NULL AND retirement IS NULL;

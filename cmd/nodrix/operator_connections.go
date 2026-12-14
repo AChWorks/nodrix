@@ -491,6 +491,9 @@ func (c *operatorConsole) guidedConnectionDetail() error {
 				if err = c.show(status.History.Deletion); err != nil {
 					return err
 				}
+				if detail.Progress.State == "delete_blocked" {
+					options = append([]string{"retry"}, options...)
+				}
 			} else {
 				return err
 			}
@@ -500,7 +503,7 @@ func (c *operatorConsole) guidedConnectionDetail() error {
 			return e
 		}
 		switch action {
-		case "delete":
+		case "delete", "retry":
 			return c.guidedWorkflowDelete(detail)
 		case "retire":
 			return c.guidedWorkflowRetirement(detail)
@@ -729,8 +732,12 @@ func (c *operatorConsole) guidedWorkflowDelete(detail controller.ConnectionDetai
 	if err := c.show(review); err != nil {
 		return err
 	}
-	c.line(panelText("en", "connection_delete_notice"), panelText("fa", "connection_delete_notice"))
-	if err := c.confirm(panelText("en", "connection_delete_confirm"), panelText("fa", "connection_delete_confirm")); err != nil {
+	notice, confirm := "connection_delete_notice", "connection_delete_confirm"
+	if review.RetryOf != "" {
+		notice, confirm = "connection_delete_retry_notice", "connection_delete_retry_confirm"
+	}
+	c.line(panelText("en", notice), panelText("fa", notice))
+	if err := c.confirm(panelText("en", confirm), panelText("fa", confirm)); err != nil {
 		return err
 	}
 	if err := c.connectionRequest("connection-delete-confirm", nil, review, nil); err != nil {

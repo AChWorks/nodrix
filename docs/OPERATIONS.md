@@ -4205,8 +4205,21 @@ then pass it to `connection-delete-confirm`. Exact confirmation replay
 recovers a lost acknowledgment without duplicating effects.
 `creation-status` exposes the retained deletion commitment and its
 progress. There is no separate delegated Delete grant or native executor.
-A fresh guided retry after blocked cleanup is not yet implemented;
-use the ordinary exact native recovery and removal operations as appropriate.
+For blocked cleanup, correct the reported cause and use **Review retry**
+on the same connection detail (or choose Retry in the guided console).
+The same preview/confirm CLI selects only currently eligible blocked
+members. The new review is bound to the committed deletion and its
+current progress; changed authority, selection, shared use or intervening
+progress requires another review. Completed and pending peers are
+untouched. A rejected inspection or removal can receive a new exact
+inspection and selected removal; an uncertain prior removal retains
+its original operation and shared-use guard, with a new reconciliation
+rather than a second removal. A failed reconciliation of an uncertain
+ordinary creation can likewise be reviewed again without repeating
+creation. Earlier review and Job references remain in history.
+Unqualified native identity, changed authority, missing history or
+protected pairing recovery can still require the appropriate ordinary
+exact recovery; Retry never adopts a replacement or bypasses it.
 
 For metadata-only closure of a reviewed workflow, use **Review retirement** on its detail page or
 the equivalent guided console task. The review is read-only. Retire

@@ -157,6 +157,20 @@ does not discard historical records or change authorization. The first
 retirement activates controller schema 23/24 (unbound/bound); writer
 recovery preserves the activated capability level.
 
+A reviewed Connection Delete freezes further stage admission and
+uses the existing ordinary Jobs, claims and exact native inspection/removal
+contract. It retains the original commitment and per-member progress,
+settling only with verified receipts or explicit preservation (schema
+25/26). Explicit retry of blocked members adds a review bound to the
+current deletion digest and archives only the previous selected steps.
+Already admitted, settled and unrelated members retain their exact
+operations. Unknown Remove outcomes carry the original Job reference
+and use a new reconciliation; no new native mutation precedes a
+definitive result. Current ownership, dependency and native identity
+checks remain authoritative. Retained retries activate reader schema
+27/28, preserving unbound/bound writer parity and existing deletion
+history. No separate native queue or effect executor.
+
 **Ordinary terminal creation compensation (R1).** An exact verified later
 removal of a required member invalidates preservation of the partial pair;
 its retained attempt becomes terminal without rewriting its original
