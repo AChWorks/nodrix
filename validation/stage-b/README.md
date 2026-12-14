@@ -1256,7 +1256,10 @@ credentials and exact clipboard/manual fallback. Also run
 `validateSSHInstallationProgressBrowser(page, base)` for intercepted
 synthetic single-POST progress, failed/lost response reconciliation,
 and offline download/upload presentation at four widths in both languages
-and themes. No actual POST effects, Controller store, login, SSH effects
+and themes. It also checks exact clipboard contents for both offline
+commands and the separate-file alternative in EN/FA, the rejected
+clipboard/manual-selection fallback, and the readonly commands and native
+upload affordance without JavaScript. No actual POST effects, Controller store, login, SSH effects
 or installed native verification are provided by the browser fixture.
 Treat the browser observations and any captures, not fixture exit alone,
 as presentation evidence.

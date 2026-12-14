@@ -238,14 +238,55 @@ export async function validateSSHInstallationProgressBrowser(page,base) {
             }else if(await page.locator('a[download][href$="response.json/download"]').count()!==1||await page.locator('input[name=request_file]').count()!==0)throw Error("final response download state differs");
             offline.push({lang,theme,width,state});
         }
+        // Qualify actual operator copy actions, not just rendered text.
+        // Revisit only representative widths; the matrix above covers
+        // the responsive presentation of both request/response states.
+        const copied=[];
+        await page.context().grantPermissions(["clipboard-read","clipboard-write"],{origin:base});
+        for(const lang of ["en","fa"]){
+            await page.setViewportSize({width:lang==="fa"?390:1280,height:900});
+            await page.goto(base+"?lang="+lang+"&state=independent-offline-issued");
+            for(const id of ["offline-prepare-command","offline-finish-command","offline-manual-prepare-command"]){
+                const field=page.locator("#"+id);
+                if(!await field.isVisible())await field.locator("xpath=ancestor::details[1]/summary").click();
+                const value=await field.inputValue();
+                if(!value.includes("--artifact")||!value.includes("/root/nodrix/nodrix-agent-fixture-install")||
+                    (id==="offline-prepare-command"&&(!value.includes("unzip -n")||!value.includes("sha256sum -c SHA256SUMS"))))throw Error("local offline command differs: "+id);
+                await page.locator('[data-copy-target="'+id+'"]').click();
+                await page.waitForFunction(v=>navigator.clipboard.readText().then(actual=>actual===v),value);
+                const status=field.locator("xpath=ancestor::*[@data-copy-field][1]").locator("[data-copy-status]");
+                await status.filter({hasText:lang==="fa"?"کپی شد":"Copied"}).waitFor();
+                copied.push({lang,id});
+            }
+            // Force a rejected Clipboard API call to verify the
+            // normal manual-selection fallback, without device access.
+            await page.evaluate(()=>Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:()=>Promise.reject(new Error("fixture clipboard unavailable"))}}));
+            await page.locator('[data-copy-target="offline-finish-command"]').click();
+            await page.waitForFunction(()=>{const e=document.querySelector("#offline-finish-command");return e.selectionStart===0&&e.selectionEnd===e.value.length;});
+        }
+        // A browser without JS still exposes both native file upload and
+        // copyable readonly commands. The fixture never submits a real form.
+        const nojs=await page.context().browser().newContext({javaScriptEnabled:false,viewport:{width:390,height:800}});
+        try{
+            const fallback=await nojs.newPage();
+            await fallback.goto(base+"?lang=fa&state=independent-offline");
+            const field=fallback.locator("#offline-prepare-command");
+            if(!await field.isVisible()||await field.getAttribute("readonly")===null||
+                await fallback.locator('[data-copy-target="offline-prepare-command"]').isVisible())throw Error("offline no-JS command fallback missing");
+            const upload=fallback.locator('form[enctype="multipart/form-data"]');
+            if(await upload.getAttribute("method")!=="post"||await upload.locator('input[type=file][required]').count()!==1)throw Error("native upload fallback missing");
+            await fallback.goto(base+"?lang=fa&state=independent-offline-issued");
+            if(!await fallback.locator("#offline-finish-command").isVisible())throw Error("offline finish fallback missing");
+        }finally{await nojs.close();}
         if(errors.length)throw Error(JSON.stringify(errors));
         await page.setViewportSize({width:1024,height:720});
         await page.goto(base+"?lang=fa&state=independent-offline-issued");
-        return {liveBytes:true,exactSinglePOST:true,retainedFailure:true,lostResponseRecovery:true,offlineMatrix:offline.length,errors};
+        return {liveBytes:true,exactSinglePOST:true,retainedFailure:true,lostResponseRecovery:true,offlineMatrix:offline.length,offlineClipboard:copied.length,offlineManualCopyFallback:true,offlineNoJSFallback:true,errors};
     }finally{
         release?.();
         await page.unroute(postPattern,post);
         await page.unroute(progressPattern,progress);
+        await page.context().clearPermissions();
         page.off("pageerror",onError);
     }
 }
