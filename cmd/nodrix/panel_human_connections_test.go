@@ -112,7 +112,9 @@ func testHumanConnectionCatalog(t *testing.T, owner, a, b *panelTestClient) stri
 	excludeConnectionText(t, selected, "fixture-conn-b-one", "fixture-conn-cross", `action="/connectivity/inspect"`)
 	denied := a.get(node+"fixture-conn-b-one", 200)
 	requirePanelText(t, denied, panelText("en", "node_selected_evidence_unavailable"))
-	excludeConnectionText(t, denied, `data-connection-member`, "fixture-conn-b-one")
+	// Locale links retain the caller-supplied URL selection, which is not
+	// catalog disclosure. Assert the rendered evidence/name, not URL echo.
+	excludeConnectionText(t, denied, `data-connection-member`, `>fixture-conn-b-one</bdi>`)
 	t.Log("HUMAN_SCOPED_CONNECTION_CATALOG_PASS")
 	return cursor
 }
