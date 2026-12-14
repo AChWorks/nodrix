@@ -157,9 +157,9 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         await page.goto(url("node_add",lang));
         const cards=await page.locator(".option-card").evaluateAll(es=>es.map(el=>{
             const p=el.querySelector("p").getBoundingClientRect(), a=el.querySelector(".button").getBoundingClientRect(), c=el.getBoundingClientRect();
-            return {gap:a.top-p.bottom, bottom:c.bottom-a.bottom, top:a.top, width:c.width};
+            return {gap:a.top-p.bottom, bottom:c.bottom-a.bottom, actionTop:a.top, rowTop:c.top, width:c.width};
         }));
-        if(cards.length!==2||cards.some(c=>c.gap<8||c.bottom<16||c.width>1200)||Math.abs(cards[0].top-cards[1].top)>1)
+        if(cards.length!==4||cards.some(c=>c.gap<8||c.bottom<16||c.width>1200)||cards.some(a=>cards.some(b=>Math.abs(a.rowTop-b.rowTop)<1&&Math.abs(a.actionTop-b.actionTop)>1)))
             failures.push({lang,issue:"onboarding options hierarchy/action alignment",cards});
         await page.goto(url("storage",lang));
         if(!await page.locator("main").getByText("9.17 MB",{exact:true}).first().isVisible() || !await page.locator("main").getByText("9172659 B",{exact:true}).first().isVisible())

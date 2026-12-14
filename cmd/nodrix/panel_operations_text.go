@@ -1,6 +1,17 @@
 package main
 
 var panelOperationMessages = map[string][2]string{
+	"node_id":                    {"Node ID", "شناسه نود"},
+	"node_location":              {"Location", "موقعیت"},
+	"node_reported_platform":     {"Reported platform", "پلتفرم گزارش‌شده"},
+	"node_contact_notice":        {"Contact freshness is evaluated at the page observation time, not live reachability or engine health. Window:", "تازگی تماس در زمان مشاهده صفحه ارزیابی می‌شود، نه دسترسی زنده یا سلامت موتور. بازه:"},
+	"node_contact_recent":        {"Recent authenticated contact", "تماس احرازشده اخیر"},
+	"node_contact_stale":         {"Contact outside freshness window", "تماس قدیمی‌تر از بازه تازگی"},
+	"node_contact_unknown":       {"Contact not qualified", "تازگی تماس تأیید نشده"},
+	"node_route_index":           {"Reported path index", "شماره مسیر گزارش‌شده"},
+	"node_route_alternate":       {"Alternate route", "مسیر جایگزین"},
+	"node_metadata_display_help": {"Optional labels name and location are displayed in inventory; the Node ID stays unchanged.", "برچسب‌های اختیاری name و location در فهرست نمایش داده می‌شوند؛ شناسه نود تغییر نمی‌کند."},
+
 	"attachment_kind":     {"Attachment identity", "هویت اتصال"},
 	"attachment_stl":      {"STL link", "لینک STL"},
 	"attachment_typed":    {"Native resource", "منبع بومی"},

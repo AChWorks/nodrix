@@ -1,0 +1,28 @@
+{{define "node_name"}}<bdi dir="auto">{{nodeName .}}</bdi>{{end}}
+{{define "node_adapters"}}{{range .node.ConfiguredAdapters}}<span class="chip"><bdi dir="ltr">{{nativeEngineLabel .}}</bdi></span> {{else}}<span class="sub">{{if hasAdapterReport .node.ConfiguredAdapters}}{{t .page.Lang "no_adapters"}}{{else}}{{t .page.Lang "unknown"}}{{end}}</span>{{end}}{{end}}
+{{define "node_reported_route"}}{{with nodeReportedRoute .node}}<span>{{t $.page.Lang .Label}}{{if or (eq .Label "node_route_index") (eq .Label "node_route_alternate")}} <bdi>{{.Index}}</bdi>{{end}}</span>{{if .Locator}}<small class="sub"><bdi dir="ltr">{{.Locator}}</bdi></small>{{end}}{{else}}<span class="sub">{{t .page.Lang "unknown"}}</span>{{end}}{{end}}
+{{define "node_labels"}}{{with .node.Metadata}}{{range .Groups}}{{if not $.page.Human}}<a class="chip" href="/nodes?group={{.}}"><bdi>{{.}}</bdi></a>{{else}}<span class="chip"><bdi>{{.}}</bdi></span>{{end}} {{end}}{{range $k,$v:=.Labels}}{{if and (ne $k "name") (ne $k "location")}}<span class="chip"><bdi>{{$k}}: {{$v}}</bdi></span> {{end}}{{end}}{{end}}{{end}}
+{{define "node_inventory_table"}}
+{{$p := .page}}
+{{if .nodes}}<p class="sub">{{t $p.Lang "node_contact_notice"}} <bdi>{{nodeContactWindow}}</bdi>.</p><div class="table-wrap"><table data-node-inventory><thead><tr><th>{{t $p.Lang "node"}}</th><th>{{t $p.Lang "state"}}</th><th>{{t $p.Lang "last_contact"}}</th><th>{{t $p.Lang "reported_adapters"}}</th><th>{{t $p.Lang "management_reported"}}</th></tr></thead><tbody>
+{{range .nodes}}{{$detail := or (not $p.Human) (and $p.HumanView.Selected ($p.HumanView.Selected.Allows "node" .Node "*" ""))}}<tr>
+<td data-label="{{t $p.Lang "node"}}"><div>{{if $detail}}<a href="{{nodeURL $p.Human .Node}}">{{template "node_name" .}}</a>{{else}}{{template "node_name" .}}{{end}}</div>{{if ne (nodeName .) .Node}}<small class="sub"><bdi dir="ltr">{{.Node}}</bdi></small>{{end}}{{with nodeLocation .}}<small class="sub"><bdi dir="auto">{{.}}</bdi></small>{{end}}<div>{{template "node_labels" (dict "page" $p "node" .)}}</div>{{if and $detail (or (not $p.Human) ($p.HumanView.Selected.Allows "node_metadata_save" .Node "*" ""))}}<a href="{{nodeURL $p.Human .Node}}#node-metadata">{{t $p.Lang "edit"}}</a>{{end}}</td>
+<td data-label="{{t $p.Lang "state"}}"><span class="status s-{{nodeState .}}">{{t $p.Lang (nodeState .)}}</span>{{with nodeContact . $.epoch $.at}}<div class="sub"><span data-contact-state="{{.}}" class="status s-{{.}}">{{t $p.Lang (printf "node_contact_%s" .)}}</span></div>{{end}}</td>
+<td data-label="{{t $p.Lang "last_contact"}}">{{with .LastSeen}}<bdi>{{date .}}</bdi>{{else}}{{t $p.Lang "unknown"}}{{end}}</td>
+<td data-label="{{t $p.Lang "reported_adapters"}}">{{template "node_adapters" (dict "page" $p "node" .)}}</td>
+<td data-label="{{t $p.Lang "management_reported"}}">{{template "node_reported_route" (dict "page" $p "node" .)}}{{with .LastRuntime}}<small class="sub"><bdi dir="ltr">{{.Identity.OS}} / {{.Identity.Arch}}</bdi></small>{{end}}</td>
+</tr>{{end}}</tbody></table></div>{{else}}<p class="empty">{{if .complete}}{{t $p.Lang "no_operational_records"}}{{else}}{{t $p.Lang "read_unavailable"}}{{end}}</p>{{end}}
+{{end}}
+{{define "node_inventory_summary"}}
+{{$p := .page}}{{$n := .node}}<dl>
+<dt>{{t $p.Lang "node_id"}}</dt><dd><bdi dir="ltr">{{$n.Node}}</bdi></dd>
+{{with nodeLocation $n}}<dt>{{t $p.Lang "node_location"}}</dt><dd><bdi dir="auto">{{.}}</bdi></dd>{{end}}
+<dt>{{t $p.Lang "state"}}</dt><dd><span class="status s-{{nodeState $n}}">{{t $p.Lang (nodeState $n)}}</span></dd>
+<dt>{{t $p.Lang "last_contact"}}</dt><dd>{{with $n.LastSeen}}<bdi>{{date .}}</bdi>{{else}}{{t $p.Lang "unknown"}}{{end}}</dd>
+<dt>{{t $p.Lang "reported_adapters"}}</dt><dd>{{template "node_adapters" (dict "page" $p "node" $n)}}</dd>
+<dt>{{t $p.Lang "management_reported"}}</dt><dd>{{template "node_reported_route" (dict "page" $p "node" $n)}}</dd>
+{{with $n.LastRuntime}}<dt>{{t $p.Lang "node_reported_platform"}}</dt><dd><bdi dir="ltr">{{.Identity.OS}} / {{.Identity.Arch}}</bdi></dd><dt>{{t $p.Lang "received_at"}}</dt><dd><bdi>{{date .ReceivedAt}}</bdi></dd>{{end}}
+<dt>{{t $p.Lang "writer"}}</dt><dd class="mono"><bdi>{{$n.WriterGeneration}}</bdi></dd>
+{{with $n.Metadata}}<dt>{{t $p.Lang "groups"}}</dt><dd>{{range .Groups}}{{if not $p.Human}}<a class="chip" href="/nodes?group={{.}}"><bdi>{{.}}</bdi></a>{{else}}<span class="chip"><bdi>{{.}}</bdi></span>{{end}} {{else}}{{t $p.Lang "unknown"}}{{end}}</dd><dt>{{t $p.Lang "labels"}}</dt><dd>{{range $k,$v:=.Labels}}<span class="chip"><bdi>{{$k}}: {{$v}}</bdi></span> {{else}}{{t $p.Lang "unknown"}}{{end}}</dd>{{end}}
+</dl><p class="sub">{{t $p.Lang "inventory_notice"}} {{t $p.Lang "management_reported_help"}}</p>
+{{end}}

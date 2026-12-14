@@ -566,6 +566,7 @@ func (p *panel) humanBrowse(w http.ResponseWriter, r *http.Request, s panelSessi
 	switch x := result.Result.(type) {
 	case controller.BrowsePage[protocol.NodeInventory]:
 		h.Nodes, h.Next, h.AsOf = x.Items, nextBrowse(q, x.NextCursor), x.AsOf
+		h.Epoch, h.WriterGeneration = x.Epoch, x.WriterGeneration
 	case controller.BrowsePage[controller.ResourceInventory]:
 		h.Resources, h.Next, h.AsOf = x.Items, nextBrowse(q, x.NextCursor), x.AsOf
 		h.Epoch, h.WriterGeneration = x.Epoch, x.WriterGeneration

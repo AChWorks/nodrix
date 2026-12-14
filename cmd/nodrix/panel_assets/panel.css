@@ -338,9 +338,9 @@ th,td { text-align: start; padding: var(--s3); border-block-end: 1px solid var(-
 th { color: var(--muted); background: var(--sub); font-weight: 650; }
 tr:last-child td { border: 0; }
 .status { display: inline-block; font-weight: 600; color: var(--muted); font-size: .86rem; }
-.s-completed,.s-delivered,.s-verified,.s-prepared,.s-restored_identity_verified,.s-enrolled,.s-present { color: var(--success); }
+.s-completed,.s-delivered,.s-verified,.s-prepared,.s-restored_identity_verified,.s-enrolled,.s-present,.s-recent { color: var(--success); }
 .s-failed,.s-rejected,.s-record_invalid,.s-invalid_archive,.s-revoked { color: var(--danger); }
-.s-outcome_unknown,.s-publication_uncertain,.s-restored_unverified,.s-preparing,.s-uncertain,.s-historical_writer { color: var(--warning); }
+.s-outcome_unknown,.s-publication_uncertain,.s-restored_unverified,.s-preparing,.s-uncertain,.s-historical_writer,.s-stale { color: var(--warning); }
 .s-queued,.s-dispatched { color: var(--accent); }
 .chip { display: inline-block; padding: var(--s1) var(--s2); border: 1px solid var(--line); border-radius: 6px; background: var(--sub); font-size: .8rem; }
 .alert { border: 1px solid var(--line); border-inline-start: 4px solid var(--warning); background: var(--surface); border-radius: var(--radius-small); padding: var(--s3) var(--s4); color: var(--ink); overflow-wrap: anywhere; }

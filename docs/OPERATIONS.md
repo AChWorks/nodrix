@@ -3763,7 +3763,23 @@ remain R1 gates; advanced correction and cross-interface expansion are deferred.
 
 ## Node organization and logical services (R1)
 
-In the Owner or appropriately authorized human Web workspace, open a node to edit its groups and labels. In Nodes, use the group filter or search across the node identity, labels and groups. A metadata edit carries the current revision and Controller writer generation; the same retry is idempotent, while a competing edit requires reloading and explicit reconciliation. Failed catalog saves retain the submitted non-secret draft with an authorized current readback when available. Changing the language retains only a signed session-bound submitted draft, not an old server observation; the human view re-reads current authority and records. A grant change invalidates the stale presentation, not the native exact-retry contract.
+In the Owner or appropriately authorized human Web workspace, open a node
+to edit its groups and labels. The optional `name` and `location` labels
+provide operator-friendly display values; the authenticated Node ID remains
+visible and is the selection identity in every operation. Use the quick
+Edit link where both detail and metadata editing are authorized. In Nodes,
+use the group filter or search across the node identity, labels and groups.
+Owner and Human lists reuse the same paginated inventory presentation:
+administrative enrollment/writer state, last authenticated contact and its
+freshness at the Controller's page observation time, reported adapters,
+and the last authenticated management-route and platform report. The
+freshness window uses the existing default discovery policy; missing,
+historical or inconsistent evidence is not a live health verdict. A loaded
+route index without exact route settings is displayed as an index, not
+inferred direct reachability. The guided TUI node selection also displays
+the optional name/location and contact qualification while retaining exact
+Node ID input and paging. Detail links retain their existing authorization
+and no extra heartbeat, per-row lookup, native effect or grant is added. A metadata edit carries the current revision and Controller writer generation; the same retry is idempotent, while a competing edit requires reloading and explicit reconciliation. Failed catalog saves retain the submitted non-secret draft with an authorized current readback when available. Changing the language retains only a signed session-bound submitted draft, not an old server observation; the human view re-reads current authority and records. A grant change invalidates the stale presentation, not the native exact-retry contract.
 
 Open **Connectivity → Services** to create a ServiceID and stable endpoint IDs with logical address, protocol and port. To associate an existing resource, choose its exact central or returned record on Connectivity, then choose an existing or new service. Keep or remove associations independently of native resources. Enter selected retained path run IDs as evidence. Review the saved revision, recorded binding state, and historical revisions. Retiring a service is a logical catalog change, not native removal. A reference matching the retained record is not a live health check. After a writer change or resource replacement, explicitly select a new binding when needed. The human workspace uses the same forms through the typed scoped service operations; service list visibility, exact record/history read and save are independent grants, with existing participant checks. A save-only grant does not require list or detail access: a successful save is reported with its recorded identity and revision even if subsequent detail readback is unavailable. The UI preserves selected retained path references without linking a human account to Owner-only native operation pages.
 

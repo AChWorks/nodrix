@@ -1,7 +1,7 @@
 {{define "metadata_label_row"}}<div data-repeat-row class="record"><div class="two-col"><label>{{t .lang "label_key"}}<input name="label_key" dir="auto" value="{{.row.Key}}"></label><label>{{t .lang "value"}}<textarea name="label_value" rows="2" dir="auto">{{.row.Value}}</textarea></label></div><button type="button" data-repeat-remove>{{template "panel_icon" "remove"}}{{t .lang "remove"}}</button></div>{{end}}
 {{define "metadata_group_row"}}<div data-repeat-row class="record"><label>{{t .lang "group_id"}}<input name="group_id" dir="ltr" value="{{.value}}"></label><button type="button" data-repeat-remove>{{template "panel_icon" "remove"}}{{t .lang "remove"}}</button></div>{{end}}
 {{define "node_metadata_form"}}{{if and .Ops.Node .Ops.NodeMetadata}}{{template "node_metadata_fields" (dict "page" . "node" .Ops.Node "id" .Ops.Node.Node "draft" .Ops.NodeMetadata "base" "/nodes")}}{{end}}{{end}}
-{{define "node_metadata_fields"}}<section class="card"><h2>{{t .page.Lang "node_metadata"}}</h2><p class="sub">{{t .page.Lang "node_metadata_help"}}</p>
+{{define "node_metadata_fields"}}<section class="card" id="node-metadata"><h2>{{t .page.Lang "node_metadata"}}</h2><p class="sub">{{t .page.Lang "node_metadata_help"}} {{t .page.Lang "node_metadata_display_help"}}</p>
 {{with .node}}{{with .Metadata}}<p>{{t $.page.Lang "record_revision"}}: <bdi>{{.Revision}}</bdi> · <bdi>{{date .UpdatedAt}}</bdi></p>{{end}}{{else}}<p><bdi>{{.id}}</bdi> · {{t .page.Lang "catalog_expected_revision"}}: <bdi>{{.draft.Revision}}</bdi></p>{{end}}
 {{if and .page.Error .node}}<p><a href="{{.base}}/{{.id}}">{{t .page.Lang "catalog_reload"}}</a></p>{{end}}
 <form action="{{.base}}/{{.id}}/metadata" method="post" class="fields busy-form" data-working="{{t .page.Lang "working"}}">

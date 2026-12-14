@@ -26,6 +26,11 @@ func panelPresentationFixture(lang, page string) panelPage {
 	v.Owner = "fixture-owner"
 	v.Ops.Form["id"], v.Ops.Form["instance"] = "fixture-probe", "fixture-probe"
 	switch page {
+	case "nodes", "node":
+		v.Ops.AsOf, v.Ops.Nodes = inventoryPresentationFixture()
+		v.Ops.Epoch = "fixture-epoch"
+		v.Ops.Node = &v.Ops.Nodes[0]
+		v.Ops.NodeMetadata = metadataDraft(*v.Ops.Node)
 	case "node_management", "node_management_review", "node_management_pending", "node_management_unavailable":
 		v.Page = "node_management"
 		n := v.Ops.Node
@@ -191,6 +196,15 @@ func panelPresentationFixture(lang, page string) panelPage {
 		}
 		o := v.Ops
 		v.HumanView = &panelHumanView{CanNodes: true, CanResources: true, CanJobs: true, CanConnectionNew: true, Observed: true, Selected: &controller.HumanAccount{ID: "fixture", Enabled: true}, Nodes: o.Nodes, Node: o.Node, Resources: o.Resources, Jobs: o.Jobs, Job: o.Job}
+		if page == "human_nodes" || page == "human_node" {
+			at, nodes := inventoryPresentationFixture()
+			v.HumanView.Nodes, v.HumanView.Node, v.HumanView.AsOf, v.HumanView.Epoch = nodes, &nodes[0], at, "fixture-epoch"
+			v.HumanView.Selected.Grants = []controller.AccessGrant{{Operation: "node", Node: nodes[0].Node, Resource: "*"}, {Operation: "node_metadata_save", Node: nodes[0].Node, Resource: "*"}}
+			if page == "human_node" {
+				v.HumanView.Metadata = metadataDraft(nodes[0])
+				v.HumanView.MetadataNode = nodes[0].Node
+			}
+		}
 		v.Ops = nil
 	case "probe_definitions", "probe_definition", "probe_definition_form":
 		v.Ops.ProbeDefinitions = []controller.ProbeDefinitionRow{{Node: "fixture-node", ID: "fixture-probe", Active: true}}

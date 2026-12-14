@@ -197,6 +197,12 @@ func TestNativeHumanPanel(t *testing.T) {
 	a.post("/human/nodes/fixture-node-a/metadata", metadata, 303)
 	a.post("/human/nodes/fixture-node-b/metadata", metadata, 403)
 	requirePanelText(t, a.get("/human/nodes/fixture-node-a", 200), "fixture-label")
+	fleet := a.get("/human/nodes?q=fixture-label&lang=en", 200)
+	requirePanelText(t, fleet, "fixture-label")
+	requirePanelText(t, fleet, `href="/human/nodes/fixture-node-a#node-metadata"`)
+	excludeConnectionText(t, fleet, "fixture-node-b", `href="/nodes/fixture-node-a"`)
+	requirePanelText(t, owner.get("/nodes?q=fixture-label&lang=en", 200), "fixture-label")
+
 	requirePanelText(t, a.get(picker+"?q=fixture-label", 200), "fixture-node-a")
 	requirePanelText(t, a.get(picker+"?q=fixture-group", 200), "fixture-node-a")
 

@@ -67,7 +67,18 @@ func (c *operatorConsole) connectionNode(key string) (string, error) {
 			return "", err
 		}
 		for _, n := range page.Items {
-			fmt.Fprintf(c.out, "  %s (%s)\n", strconv.Quote(n.Node), panelNodeState(n))
+			fmt.Fprintf(c.out, "  %s (%s", strconv.Quote(n.Node), panelText(c.lang, panelNodeState(n)))
+			if contact := panelNodeContact(n, page.Epoch, page.AsOf); contact != "" {
+				fmt.Fprintf(c.out, " · %s", panelText(c.lang, "node_contact_"+contact))
+			}
+			fmt.Fprint(c.out, ")")
+			if name := panelNodeName(n); name != n.Node {
+				fmt.Fprintf(c.out, " — %s", strconv.Quote(name))
+			}
+			if location := panelNodeLocation(n); location != "" {
+				fmt.Fprintf(c.out, " · %s", strconv.Quote(location))
+			}
+			fmt.Fprintln(c.out)
 		}
 		label := panelText(c.lang, key)
 		selected, err := c.required(label+" (node ID; /next for more)", label+" (شناسه نود؛ /next صفحه بعد)", "")

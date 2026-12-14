@@ -280,6 +280,7 @@ func (p *panel) operationalNodes(w http.ResponseWriter, r *http.Request, s panel
 	v.Ops.ReadComplete = true
 	v.Ops.Nodes = x.Items
 	v.Ops.AsOf = x.AsOf
+	v.Ops.Epoch, v.Ops.WriterGeneration = x.Epoch, x.WriterGeneration
 	v.Ops.Next = nextBrowse(q, x.NextCursor)
 	p.render(w, r, v, 200)
 }
